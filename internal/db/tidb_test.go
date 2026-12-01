@@ -256,7 +256,7 @@ func TestTiDBAdvice(t *testing.T) {
 		n := newNode()
 		n.Op, n.Rows, n.Target = op, adviseRows, "t"
 		advised := false
-		r.AdvisePlanStep(n, func(*PlanNode, string, ...any) { advised = true })
+		r.AdvisePlanStep(n, func(*PlanNode, string, ...any) *Advice { advised = true; return &Advice{} })
 		if !advised {
 			t.Errorf("%s: no advice", op)
 		}

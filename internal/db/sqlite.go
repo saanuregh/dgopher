@@ -330,7 +330,7 @@ func (sqliteEngine) ScansOf([][]string, [][][]any) []Scan { return nil }
 func (sqliteEngine) TableRowsSQL([]Scan) (string, []any)  { return "", nil }
 func (s sqliteEngine) PreviewNewName(col string) string   { return s.Quote(col + " → new") }
 
-func (sqliteEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any)) {
+func (sqliteEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
 	switch {
 	case strings.HasPrefix(n.Op, "SCAN ") && !strings.Contains(n.Op, "USING"):
 		add(n, "SCAN reads every row of %s: an index on the columns of the WHERE may let SQLite SEARCH it instead.", n.Target)

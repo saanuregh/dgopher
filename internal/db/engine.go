@@ -229,7 +229,7 @@ type queryRules interface {
 	// ParsePlan reads the rows of an EXPLAIN in the forms Explain asks for,
 	// and reports whether they were one.
 	ParsePlan(cols []string, rows [][]any) (*Plan, bool)
-	AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any))
+	AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice)
 	// ScanCheck is the run that tells a statement's scans, without running
 	// it, false when the engine estimates none (LargeScans).
 	ScanCheck(statement string) (ExplainRun, bool)

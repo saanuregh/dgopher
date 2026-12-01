@@ -73,6 +73,10 @@ type result struct {
 	advice   []db.Advice
 	planMode int
 	planSel  *db.PlanNode
+	// compareWith is the plan it is compared with (compareOptions), and
+	// compareSel the step chosen of that plan.
+	compareWith *db.Plan
+	compareSel  *db.PlanNode
 	// preview is what Preview Changes read the rows for, nil for another
 	// result.
 	preview *writePreview
@@ -125,6 +129,9 @@ type Tab struct {
 	stmtOK    bool
 	// newTab keeps the results of earlier runs for the next one.
 	newTab bool
+	// previousPlan is the plan of the explain a run last replaced, to
+	// compare the next with; nil before one.
+	previousPlan *planSide
 	// askInRun makes the next run ask inside itself, before each
 	// statement that needs it (askStep); nil for a run that asked before
 	// it, or asks nothing.

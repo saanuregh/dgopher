@@ -579,13 +579,14 @@ func (postgresEngine) ParsePlan(_ []string, rows [][]any) (*Plan, bool) {
 	return parsePostgresPlan(planText(rows))
 }
 
-func (postgresEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any)) {
+func (p postgresEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
 	switch {
 	case strings.HasPrefix(n.Op, "Seq Scan"):
 		// Only a plan that ran tells how few rows the filter keeps.
 		removed, _ := strconv.ParseFloat(n.Prop("Rows Removed by Filter"), 64)
 		if filter := n.Prop("Filter"); filter != "" && removed >= adviseRows && removed > 10*rowsOf(n) {
-			add(n, "Seq Scan reads every row of %s to keep the few of %s: an index on (%s) may let it read only those.", n.Target, filter, columnsIn(filter))
+			add(n, "Seq Scan reads every row of %s to keep the few of %s: an index on (%s) may let it read only those.", n.Target, filter, columnsIn(filter, n.Prop("Alias"))).
+				SQL = createIndex(p.dialect(), n.Prop("Schema"), n.Prop("Relation Name"), indexColumns(filter, n.Prop("Alias")), nil)
 		}
 	case n.Op == "Sort" && n.Prop("Sort Space Type") == "Disk":
 		add(n, "The sort spills to disk (%s kB): more work_mem, or an index in the sort's order, avoids it.", n.Prop("Sort Space Used"))

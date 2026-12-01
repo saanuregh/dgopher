@@ -420,7 +420,8 @@ func (d duckdbEngine) TableRowsSQL(scans []Scan) (string, []any) {
 
 func (d duckdbEngine) PreviewNewName(col string) string { return d.Quote(col + " → new") }
 
-func (duckdbEngine) AdvisePlanStep(*PlanNode, func(n *PlanNode, format string, args ...any)) {}
+func (duckdbEngine) AdvisePlanStep(*PlanNode, func(n *PlanNode, format string, args ...any) *Advice) {
+}
 
 func (duckdbEngine) UseSchemaSQL(schema string) string {
 	return "USE " + duckdbDialect{}.Quote(schema)

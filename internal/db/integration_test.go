@@ -1915,6 +1915,7 @@ func TestIntegrationPlans(t *testing.T) {
 			d.SQL.ExecContext(ctx, "DROP TABLE IF EXISTS "+table)
 			defer d.SQL.ExecContext(ctx, "DROP TABLE IF EXISTS "+table)
 			mustExec(t, d, c.setup...)
+			var indexes []string
 			for _, analyze := range []bool{false, true} {
 				run, ok := Explain(c.cfg.Engine, c.query, analyze)
 				if !ok {
@@ -1960,6 +1961,21 @@ func TestIntegrationPlans(t *testing.T) {
 				wantAdvice := c.advice != "" && (analyze || c.cfg.Engine != Postgres && c.cfg.Engine != YugabyteDB && c.cfg.Engine != TimescaleDB)
 				if got := strings.Join(texts, "\n"); wantAdvice && !strings.Contains(strings.ToLower(got), strings.ToLower(c.advice)) {
 					t.Errorf("%s: %d steps, advice %q, want %q", prefix, steps, got, c.advice)
+				}
+				for _, a := range advice {
+					if a.SQL != "" && !slices.Contains(indexes, a.SQL) {
+						indexes = append(indexes, a.SQL)
+					}
+				}
+			}
+			// The index the advice offers is one the server takes. TimescaleDB
+			// offers none here: the scans read the hypertable's chunks.
+			if suggests := !slices.Contains([]Engine{MySQL, MariaDB, TiDB, SQLite, DuckDB, ClickHouse, TimescaleDB}, c.cfg.Engine); suggests && len(indexes) == 0 {
+				t.Error("no index suggested")
+			}
+			for _, sql := range indexes {
+				if _, err := d.SQL.ExecContext(ctx, sql); err != nil {
+					t.Errorf("%s: %v", sql, err)
 				}
 			}
 		})

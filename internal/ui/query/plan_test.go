@@ -9,6 +9,7 @@ import (
 
 	"dgopher/internal/audit"
 	"dgopher/internal/db"
+	"dgopher/internal/lists"
 	"dgopher/internal/safety"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/optionalserver"
@@ -143,5 +144,92 @@ func TestExplainStepsRunAroundStatement(t *testing.T) {
 	}
 	if r := run("SELECT * FROM plan_steps", nil); !strings.Contains(r.err, "no such table") {
 		t.Fatalf("After did not run: %q", r.err)
+	}
+}
+
+// Compare shows the plan of the explain before, kept when a run replaced
+// it, beside the new one, with how the query changed; advice naming an
+// index offers its CREATE INDEX to put in the editor after the statement,
+// never running it.
+func TestPlanCompare(t *testing.T) {
+	_, tt, cn, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1400, 800, "SELECT * FROM things WHERE kind = 'a'")
+	cn.DB().SQL.Exec(`CREATE TABLE things (name TEXT, kind TEXT)`)
+	explain := func() *result {
+		t.Helper()
+		q.Run(RunExplain)
+		testutil.WaitFor(t, tt, "the plan", func() bool { r := q.current(); return !q.Running && r != nil && r.plan != nil })
+		return q.current()
+	}
+	r := explain()
+	r.planMode = planCompare
+	tt.Frame()
+	if !tt.HasText("No plan to compare with yet") {
+		t.Fatalf("no empty state: %q", tt.Texts())
+	}
+
+	cn.DB().SQL.Exec(`CREATE INDEX things_kind ON things (kind)`)
+	r = explain()
+	r.planMode = planCompare
+	tt.Frame()
+	if r.compareWith != q.previousPlan.plan || !tt.HasText("SCAN things") || !testutil.HasTextContaining(tt, "SEARCH things USING INDEX things_kind") ||
+		!tt.HasText(previousPlanName) || !tt.HasText("This explain") || !testutil.HasTextContaining(tt, "SCAN reads every row of things") {
+		t.Fatalf("compare with %p, previous %p: %q", r.compareWith, q.previousPlan.plan, tt.Texts())
+	}
+	testutil.Snapshot(t, tt, "plan-compare")
+	if err := tt.Click("SCAN things"); err != nil {
+		t.Fatal(err)
+	}
+	if r.compareSel == nil || r.planSel != nil {
+		t.Fatalf("chose %+v of the plan before, %+v of this", r.compareSel, r.planSel)
+	}
+
+	// A pinned plan result stays, one more to compare with; the previous
+	// explain is still the one a run last replaced.
+	first := q.previousPlan.plan
+	r.pinned = true
+	pinned := r
+	r = explain()
+	options := q.compareOptions(r)
+	if len(options) != 2 || options[0].plan != first || options[1].plan != pinned.plan {
+		t.Fatalf("options %q", lists.Map(options, func(s planSide) string { return s.name }))
+	}
+
+	// The statement of advice shows with Insert into Editor and Copy.
+	r.planMode = planTree
+	r.advice = append(r.advice, db.Advice{Node: r.plan.Root, Text: "An index would help.", SQL: "CREATE INDEX t_k_idx ON things (kind);"})
+	tt.Frame()
+	testutil.Snapshot(t, tt, "plan-index-advice")
+	if err := tt.Click("Insert into Editor"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if q.Editor.Text() != "SELECT * FROM things WHERE kind = 'a';\n\nCREATE INDEX t_k_idx ON things (kind);" {
+		t.Fatalf("editor %q", q.Editor.Text())
+	}
+	var count int
+	cn.DB().SQL.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name = 't_k_idx'`).Scan(&count)
+	if count != 0 {
+		t.Fatal("Insert ran the statement")
+	}
+}
+
+func TestPlanChange(t *testing.T) {
+	plan := func(analyzed bool, cost, time float64) *db.Plan {
+		n := &db.PlanNode{Cost: cost, Rows: -1, ActualRows: -1, Time: time, Loops: -1}
+		return &db.Plan{Root: n, Analyzed: analyzed}
+	}
+	for _, c := range []struct {
+		before, after *db.Plan
+		text          string
+		better        int
+	}{
+		{plan(true, 100, 412.3), plan(true, 4, 0.9), "ran in 412.3 ms → 0.900 ms (-99.8%)", 1},
+		{plan(false, 100, -1), plan(true, 200, 3), "estimated cost 100 → 200 (+100.0%)", -1},
+		{plan(false, -1, -1), plan(false, -1, -1), "1 → 1 steps", 0},
+		{plan(false, 0, -1), plan(false, 0, -1), "estimated cost 0 → 0", 0},
+	} {
+		if text, better := planChange(c.before, c.after); text != c.text || better != c.better {
+			t.Errorf("%q %d, want %q %d", text, better, c.text, c.better)
+		}
 	}
 }

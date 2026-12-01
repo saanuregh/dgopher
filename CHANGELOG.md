@@ -34,6 +34,23 @@ The changes of each version of DGopher.
   JavaScript and no transactions.
 - MongoDB statements and commands go into the audit log, of kind
   **mongo**, with passwords hidden.
+- **Compare plans:** a Compare view beside Plan and Flame Graph shows
+  another plan next to this one, each with its advice, and how the time or
+  estimated cost changed: by default the explain the last run replaced,
+  as before and after adding an index. DBeaver has no plan comparison.
+- **Index suggestions:** advice about a scan that reads every row to keep
+  few, on PostgreSQL, YugabyteDB, TimescaleDB, SQL Server and Oracle, and
+  the indexes SQL Server finds missing, show the `CREATE INDEX`; the
+  indexes CockroachDB recommends show its statements. Insert into Editor
+  and Copy; nothing runs from there.
+
+### Fixed
+
+- Plan advice no longer names a cast's type, as `text`, a word of a
+  string, or an outer query's column among the columns of a PostgreSQL
+  filter, and now names a column read through a cast.
+- Every index CockroachDB recommends for a plan is advised, not only the
+  first.
 
 ## 0.9.0
 

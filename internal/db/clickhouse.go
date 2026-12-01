@@ -395,7 +395,7 @@ func (clickhouseEngine) TableRowsSQL([]Scan) (string, []any) { return "", nil }
 
 func (c clickhouseEngine) PreviewNewName(col string) string { return c.Quote(col + " → new") }
 
-func (clickhouseEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any)) {
+func (clickhouseEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
 	if !strings.HasPrefix(n.Op, "ReadFromMergeTree") {
 		return
 	}

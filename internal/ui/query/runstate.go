@@ -65,6 +65,9 @@ func (q *Tab) replaceResults(stmts []safety.Statement, newTab bool) []func() {
 	// comes or the run ends: a quick run then replaces them in one frame.
 	if len(kept) < len(q.results) {
 		q.stale, q.staleIdx, q.staleFrom = q.results, q.resultIdx, len(kept)
+		if !newTab {
+			q.keepPreviousPlan(q.results)
+		}
 	}
 	q.results = kept
 	q.resultIdx = len(kept)

@@ -189,7 +189,7 @@ func (mariadbEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
 	})
 }
 
-func (mariadbEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any)) {
+func (mariadbEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
 	adviseMySQLFamilyStep("MariaDB", n, add)
 	if n.Op == mariadbBlockJoin && len(n.Children) == 1 && rowsOf(n.Children[0]) >= adviseRows {
 		add(n, "A block nested-loop join compares the rows of %s with each batch of the rows before it: an index on its join columns may let MariaDB look them up instead.",

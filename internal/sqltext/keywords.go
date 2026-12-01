@@ -95,6 +95,10 @@ func keywordSet(d Dialect) map[string]bool {
 	return keywordSets[Generic]
 }
 
+// IsKeyword reports whether a word, in any case, is a keyword of the
+// dialect.
+func IsKeyword(word string, d Dialect) bool { return keywordSet(d)[strings.ToUpper(word)] }
+
 // Keywords returns the sorted upper-case keyword list for the dialect.
 func Keywords(d Dialect) []string {
 	set := keywordSet(d)

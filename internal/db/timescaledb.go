@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -492,6 +493,22 @@ func policyValue(key string, v json.RawMessage) (string, bool) {
 type timescaledbEngine struct{ postgresEngine }
 
 var _ SQLRules = timescaledbEngine{}
+
+// timescaleChunk matches the name of a chunk of a hypertable, or of its
+// compressed rows.
+var timescaleChunk = regexp.MustCompile(`^(?:compress)?_hyper_\d+_\d+_chunk$`)
+
+// AdvisePlanStep advises as PostgreSQL, but offers no index on a chunk:
+// it belongs on the chunk's hypertable, which the plan does not name.
+func (t timescaledbEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
+	t.postgresEngine.AdvisePlanStep(n, func(at *PlanNode, format string, args ...any) *Advice {
+		a := add(at, format, args...)
+		if timescaleChunk.MatchString(at.Prop("Relation Name")) {
+			return &Advice{} // a statement set on it goes nowhere
+		}
+		return a
+	})
+}
 
 func (timescaledbEngine) Engine() Engine       { return TimescaleDB }
 func (timescaledbEngine) dialect() Dialect     { return timescaledbDialect{} }
