@@ -678,7 +678,7 @@ func (p postgresEngine) tablePairs(n int) string {
 
 // flatPairs are the values of (schema, table) pairs, one after another.
 func flatPairs(tables [][2]string) []any {
-	args := make([]any, 0, 2*len(tables))
+	var args []any
 	for _, t := range tables {
 		args = append(args, t[0], t[1])
 	}
