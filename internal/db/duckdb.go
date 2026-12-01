@@ -418,6 +418,9 @@ func (d duckdbEngine) TableRowsSQL(scans []Scan) (string, []any) {
 	return "SELECT schema_name, table_name, estimated_size FROM duckdb_tables() WHERE " + strings.Join(match, " OR "), args
 }
 
+// IndexParentsSQL is "": DuckDB's tables have no parts.
+func (duckdbEngine) IndexParentsSQL([][2]string) (string, []any) { return "", nil }
+
 func (d duckdbEngine) PreviewNewName(col string) string { return d.Quote(col + " → new") }
 
 func (duckdbEngine) AdvisePlanStep(*PlanNode, func(n *PlanNode, format string, args ...any) *Advice) {

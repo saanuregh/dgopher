@@ -498,16 +498,21 @@ var _ SQLRules = timescaledbEngine{}
 // compressed rows.
 var timescaleChunk = regexp.MustCompile(`^(?:compress)?_hyper_\d+_\d+_chunk$`)
 
-// AdvisePlanStep advises as PostgreSQL, but offers no index on a chunk:
-// it belongs on the chunk's hypertable, which the plan does not name.
+// AdvisePlanStep advises as PostgreSQL, but offers an index on a chunk
+// only on its hypertable, which the plan does not name: IndexParentsSQL
+// finds it.
 func (t timescaledbEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
 	t.postgresEngine.AdvisePlanStep(n, func(at *PlanNode, format string, args ...any) *Advice {
 		a := add(at, format, args...)
-		if timescaleChunk.MatchString(at.Prop("Relation Name")) {
-			return &Advice{} // a statement set on it goes nowhere
-		}
+		a.parentOnly = timescaleChunk.MatchString(at.Prop("Relation Name"))
 		return a
 	})
+}
+
+// IndexParentsSQL finds a partition's table as PostgreSQL does, and a
+// chunk's hypertable, which the chunk inherits from.
+func (t timescaledbEngine) IndexParentsSQL(tables [][2]string) (string, []any) {
+	return t.indexParentsSQL(tables, `c.relname ~ '^_hyper_[0-9]+_[0-9]+_chunk$'`)
 }
 
 func (timescaledbEngine) Engine() Engine       { return TimescaleDB }

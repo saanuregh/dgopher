@@ -103,7 +103,7 @@ func (y yugabytedbEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, form
 	if strings.HasPrefix(n.Op, "Seq Scan") && filter != "" && err == nil && n.Loops > 0 {
 		if removed := scanned*n.Loops - n.ActualRows; removed >= adviseRows && removed > 10*rowsOf(n) {
 			add(n, "Seq Scan reads every row of %s to keep the few of %s: an index on (%s) may let it read only those.", n.Target, filter, columnsIn(filter, n.Prop("Alias"))).
-				SQL = createIndex(y.dialect(), n.Prop("Schema"), n.Prop("Relation Name"), indexColumns(filter, n.Prop("Alias")), nil)
+				suggestIndex(y.dialect(), n.Prop("Schema"), n.Prop("Relation Name"), indexColumns(filter, n.Prop("Alias")), nil)
 			return
 		}
 	}

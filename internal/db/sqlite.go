@@ -328,7 +328,10 @@ func (sqliteEngine) ParsePlan(cols []string, rows [][]any) (*Plan, bool) {
 func (sqliteEngine) ScanCheck(string) (ExplainRun, bool)  { return ExplainRun{}, false }
 func (sqliteEngine) ScansOf([][]string, [][][]any) []Scan { return nil }
 func (sqliteEngine) TableRowsSQL([]Scan) (string, []any)  { return "", nil }
-func (s sqliteEngine) PreviewNewName(col string) string   { return s.Quote(col + " → new") }
+
+// IndexParentsSQL is "": the plans advise no index on a part of a table.
+func (sqliteEngine) IndexParentsSQL([][2]string) (string, []any) { return "", nil }
+func (s sqliteEngine) PreviewNewName(col string) string          { return s.Quote(col + " → new") }
 
 func (sqliteEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
 	switch {

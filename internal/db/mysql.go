@@ -473,6 +473,9 @@ func (mysqlEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
 
 func (mysqlEngine) TableRowsSQL([]Scan) (string, []any) { return "", nil }
 
+// IndexParentsSQL is "": the plans advise no index on a part of a table.
+func (mysqlEngine) IndexParentsSQL([][2]string) (string, []any) { return "", nil }
+
 func (m mysqlEngine) PreviewNewName(col string) string { return m.Quote(col + " → new") }
 
 func (mysqlEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {

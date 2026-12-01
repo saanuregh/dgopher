@@ -199,7 +199,7 @@ func (o oracleEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format s
 		}
 		add(n, "A full scan reads all %s rows of %s to keep %s of them: an index on %s may let it read only those.",
 			count(read), n.Target, count(rowsOf(n)), where).
-			SQL = createIndex(o.dialect(), n.Prop("Object owner"), n.Prop("Object name"), cols, nil)
+			suggestIndex(o.dialect(), n.Prop("Object owner"), n.Prop("Object name"), cols, nil)
 	}
 }
 
@@ -219,6 +219,9 @@ func (oracleEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
 }
 
 func (oracleEngine) TableRowsSQL([]Scan) (string, []any) { return "", nil }
+
+// IndexParentsSQL is "": the plans advise no index on a part of a table.
+func (oracleEngine) IndexParentsSQL([][2]string) (string, []any) { return "", nil }
 
 // PreviewNewName ends the name with _new, not " → new": a name holds 128
 // bytes, and a database whose character set is not AL32UTF8 may hold no

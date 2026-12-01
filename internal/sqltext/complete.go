@@ -252,12 +252,13 @@ func NeedsQuote(s string) bool {
 	return false
 }
 
-// NeedsQuoteIn is NeedsQuote for dialect d. Oracle folds an unquoted name
-// to upper case, so there a name needs quotes unless it is upper-case
-// ASCII letters, then digits, '_', '$' and '#', and no reserved word.
+// NeedsQuoteIn is NeedsQuote for dialect d, where a reserved word needs
+// quotes too. Oracle folds an unquoted name to upper case, so there a
+// name needs quotes unless it is upper-case ASCII letters, then digits,
+// '_', '$' and '#', and no reserved word.
 func NeedsQuoteIn(s string, d Dialect) bool {
 	if d != Oracle {
-		return NeedsQuote(s)
+		return NeedsQuote(s) || IsReserved(s, d)
 	}
 	if s == "" || oracleReserved[s] {
 		return true

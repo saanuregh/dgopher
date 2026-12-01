@@ -472,6 +472,12 @@ Why these choices:
   PostgreSQL would load different bytes and SQLite would store text.
 - MySQL strings double their quotes, so a dump also loads under
   `NO_BACKSLASH_ESCAPES`.
+- Where a name is written as people write them (completion, hovers,
+  fixes, suggested indexes), it stays bare unless it must be quoted: it
+  holds anything but lower-case letters, digits and `_`, or it is a
+  reserved word of the dialect (`sqltext.IsReserved`), as `order` or
+  `user`. ClickHouse reserves none. Oracle's rule is in
+  [Lexing rules](#lexing-rules).
 
 ## Parameters
 

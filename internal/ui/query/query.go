@@ -1261,6 +1261,9 @@ func (q *Tab) execute(stmts []safety.Statement, writes bool, explain *db.Explain
 			var cursor *db.Cursor
 			var first [][]any
 			var done bool
+			// planRead: the plan's rows are all read, its cursor done with
+			// the session.
+			var planRead bool
 			// following are the results after the first of a statement
 			// that returns several, as a T-SQL batch.
 			var following []followingResult
@@ -1363,6 +1366,7 @@ func (q *Tab) execute(stmts []safety.Statement, writes bool, explain *db.Explain
 					// MariaDB's Explain Analyze reads as the SELECT it runs.
 					if explain != nil || strings.EqualFold(res.verb, "EXPLAIN") {
 						first, following = readPlan(cfg.Engine, res, cursor, first, following)
+						planRead = done
 					}
 				}
 				if err == nil {
@@ -1409,6 +1413,10 @@ func (q *Tab) execute(stmts []safety.Statement, writes bool, explain *db.Explain
 			res.elapsed = time.Since(start)
 			q.a.RecordTyped(cfg, audit.TypedRun{Kind: audit.KindStatement, Database: database, Sent: s.SQL, Typed: s.Typed, Params: s.Shown,
 				Rows: rows, Took: res.elapsed, Err: err, History: true, Purpose: purpose})
+			if planRead && err == nil {
+				// After the statement's time and timeout: the app's own read.
+				q.indexesOnParents(ctx, sess, &cfg, database, res, following)
+			}
 			if guard != nil {
 				err = guard.finish(ctx, rows, err)
 			}
@@ -1627,6 +1635,17 @@ func readPlan(e db.Engine, res *result, cursor *db.Cursor, first [][]any, follow
 		}
 	}
 	return first, kept
+}
+
+// indexesOnParents moves the indexes a statement's plans advise onto the
+// tables their tables are part of, read from the catalog on sess. A failed read leaves them where they were:
+// the audit log holds why.
+func (q *Tab) indexesOnParents(ctx context.Context, sess *db.Session, cfg *db.Config, database string, res *result, following []followingResult) {
+	ran := func(sql string, took time.Duration, err error) { q.recordExplainStep(cfg, database, sql, took, err) }
+	_ = db.IndexesOnParents(ctx, sess, res.advice, ran)
+	for _, f := range following {
+		_ = db.IndexesOnParents(ctx, sess, f.advice, ran)
+	}
 }
 
 // notifyRun tells of the end of a run by a system notification, when it

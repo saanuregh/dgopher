@@ -393,6 +393,9 @@ func (clickhouseEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
 
 func (clickhouseEngine) TableRowsSQL([]Scan) (string, []any) { return "", nil }
 
+// IndexParentsSQL is "": the plans advise no index on a part of a table.
+func (clickhouseEngine) IndexParentsSQL([][2]string) (string, []any) { return "", nil }
+
 func (c clickhouseEngine) PreviewNewName(col string) string { return c.Quote(col + " → new") }
 
 func (clickhouseEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {

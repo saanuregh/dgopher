@@ -13,6 +13,7 @@ import (
 	"dgopher/internal/safety"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/optionalserver"
+	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -206,6 +207,24 @@ func TestPlanCompare(t *testing.T) {
 	if q.Editor.Text() != "SELECT * FROM things WHERE kind = 'a';\n\nCREATE INDEX t_k_idx ON things (kind);" {
 		t.Fatalf("editor %q", q.Editor.Text())
 	}
+	// The palette has the plan's views and the statement's actions too.
+	run := func(title string) {
+		t.Helper()
+		i := slices.IndexFunc(q.resultCommands(), func(c widgets.Command) bool { return c.Title == title })
+		if i < 0 {
+			t.Fatalf("no command %q", title)
+		}
+		q.resultCommands()[i].Run()
+		tt.Frame()
+	}
+	run("Compare Plans")
+	if r.planMode != planCompare {
+		t.Fatalf("plan mode %d", r.planMode)
+	}
+	run("Insert Suggested Index into Editor")
+	if got := strings.Count(q.Editor.Text(), "CREATE INDEX t_k_idx ON things (kind);"); got != 2 {
+		t.Fatalf("editor %q", q.Editor.Text())
+	}
 	var count int
 	cn.DB().SQL.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name = 't_k_idx'`).Scan(&count)
 	if count != 0 {
@@ -231,5 +250,33 @@ func TestPlanChange(t *testing.T) {
 		if text, better := planChange(c.before, c.after); text != c.text || better != c.better {
 			t.Errorf("%q %d, want %q %d", text, better, c.text, c.better)
 		}
+	}
+}
+
+// Explain Analyze of a partitioned table on PostgreSQL offers one index,
+// on the table: the catalog tells what each partition is part of.
+func TestIntegrationPlanIndexOnPartitionedTable(t *testing.T) {
+	testutil.Integration(t)
+	_, tt, cn, q := openEditor(t, testutil.PGConfig(), 1200, 760, "SELECT * FROM zz_plan_parts WHERE g = 5")
+	for _, sql := range []string{"DROP TABLE IF EXISTS zz_plan_parts",
+		"CREATE TABLE zz_plan_parts (id int, g int) PARTITION BY RANGE (id)",
+		"CREATE TABLE zz_plan_parts_a PARTITION OF zz_plan_parts FOR VALUES FROM (0) TO (10001)",
+		"CREATE TABLE zz_plan_parts_b PARTITION OF zz_plan_parts FOR VALUES FROM (10001) TO (20001)",
+		"INSERT INTO zz_plan_parts SELECT i, i % 1000 FROM generate_series(1, 20000) i", "ANALYZE zz_plan_parts"} {
+		if _, err := cn.DB().SQL.Exec(sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	t.Cleanup(func() { cn.DB().SQL.Exec("DROP TABLE IF EXISTS zz_plan_parts") })
+	q.Run(RunExplainAnalyze)
+	testutil.WaitFor(t, tt, "the plan", func() bool { r := q.current(); return !q.Running && r != nil && r.plan != nil })
+	var offered []string
+	for _, a := range q.current().advice {
+		if a.SQL != "" {
+			offered = append(offered, a.SQL)
+		}
+	}
+	if want := []string{"CREATE INDEX zz_plan_parts_g_idx ON public.zz_plan_parts (g);"}; !slices.Equal(offered, want) {
+		t.Fatalf("offered %q, want %q", offered, want)
 	}
 }

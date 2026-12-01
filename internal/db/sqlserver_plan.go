@@ -470,7 +470,7 @@ func (s sqlserverEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, forma
 			}
 			if missing < len(n.missingIndexes) {
 				ix := n.missingIndexes[missing]
-				a.SQL = createIndex(s.dialect(), ix.schema, ix.table, ix.keys, ix.include)
+				a.suggestIndex(s.dialect(), ix.schema, ix.table, ix.keys, ix.include)
 			}
 			missing++
 		case "Spill to tempdb":
@@ -501,7 +501,7 @@ func (s sqlserverEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, forma
 			where = "(" + strings.Join(cols, ", ") + ")"
 		}
 		add(n, "A %s reads %s rows of %s to keep %s of them: an index on %s may let it read only those.", n.Op, count(read), table, count(rowsOf(n)), where).
-			SQL = createIndex(s.dialect(), n.Prop("Schema"), n.Prop("Table"), cols, nil)
+			suggestIndex(s.dialect(), n.Prop("Schema"), n.Prop("Table"), cols, nil)
 	case (strings.HasPrefix(n.Op, "Key Lookup") || n.Op == "RID Lookup") && rowsOf(n) >= adviseRows:
 		name, _, _ := strings.Cut(n.Op, " (")
 		cols := cmp.Or(n.Prop("Output"), "the columns it reads")
@@ -534,5 +534,8 @@ func (sqlserverEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
 }
 
 func (sqlserverEngine) TableRowsSQL([]Scan) (string, []any) { return "", nil }
+
+// IndexParentsSQL is "": the plans advise no index on a part of a table.
+func (sqlserverEngine) IndexParentsSQL([][2]string) (string, []any) { return "", nil }
 
 func (s sqlserverEngine) PreviewNewName(col string) string { return s.Quote(col + " → new") }

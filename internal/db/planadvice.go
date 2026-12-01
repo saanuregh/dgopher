@@ -1,15 +1,16 @@
 package db
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"dgopher/internal/lists"
-	"dgopher/internal/sqltext"
 )
 
 // Advice is what a plan suggests to make its query faster, about a step.
@@ -19,6 +20,33 @@ type Advice struct {
 	// SQL is a statement that acts on the advice, as the CREATE INDEX it
 	// names; "" when there is none.
 	SQL string
+	// index is the index SQL creates, to move onto the table its table is
+	// part of (IndexesOnParents).
+	index *indexTarget
+	// parentOnly holds back SQL until the table its index's table is part
+	// of is known, as for a TimescaleDB chunk.
+	parentOnly bool
+}
+
+// indexTarget is an index advice offers: its table, its columns and those
+// it holds beside them, in dialect d.
+type indexTarget struct {
+	d             Dialect
+	schema, table string
+	columns       []string
+	include       []string
+}
+
+// suggestIndex offers the CREATE INDEX of the columns of a table, with
+// the include columns beside them; nothing without columns.
+func (a *Advice) suggestIndex(d Dialect, schema, table string, columns, include []string) {
+	if len(columns) == 0 {
+		return
+	}
+	a.index = &indexTarget{d, schema, table, columns, include}
+	if !a.parentOnly {
+		a.SQL = createIndex(d, schema, table, columns, include)
+	}
 }
 
 // adviseRows is how many rows a step must read for advice about reading
@@ -84,14 +112,7 @@ func createIndex(d Dialect, schema, table string, columns, include []string) str
 	if r, ok := SQL(d.Engine()); ok && r.NameFolding() == NamesFoldToUpper {
 		name = strings.ToUpper(name)
 	}
-	lex := LexDialect(d.Engine())
-	// A keyword, as SQL Server's KEY, is quoted too.
-	quoteOne := func(n string) string {
-		if sqltext.IsKeyword(n, lex) {
-			return d.Quote(n)
-		}
-		return QuoteIfNeeded(d, n)
-	}
+	quoteOne := func(n string) string { return QuoteIfNeeded(d, n) }
 	quote := func(names []string) string { return strings.Join(lists.Map(names, quoteOne), ", ") }
 	on := quoteOne(table)
 	if schema != "" {
@@ -126,17 +147,72 @@ func Advise(e Engine, p *Plan) []Advice {
 				count(n.Rows), n.Target, count(n.ActualRows))
 		}
 	})
-	// One statement offered once: SQL Server's own missing index and the
-	// scan's may be the same.
+	advice := lists.Map(out, func(a *Advice) Advice { return *a })
+	offerOnce(advice)
+	return advice
+}
+
+// offerOnce offers each statement once: SQL Server's own missing index
+// and the scan's may be the same, as may the indexes of the partitions of
+// one table moved onto it.
+func offerOnce(advice []Advice) {
 	var offered []string
-	for _, a := range out {
-		if slices.Contains(offered, a.SQL) {
-			a.SQL = ""
-		} else if a.SQL != "" {
-			offered = append(offered, a.SQL)
+	for i := range advice {
+		if slices.Contains(offered, advice[i].SQL) {
+			advice[i].SQL = ""
+		} else if advice[i].SQL != "" {
+			offered = append(offered, advice[i].SQL)
 		}
 	}
-	return lists.Map(out, func(a *Advice) Advice { return *a })
+}
+
+// IndexesOnParents moves the indexes the advice offers onto the table
+// each one's table is part of, as a partitioned table of its partition or
+// a hypertable of its chunk, which the catalog tells: an index there
+// covers every part. It reads aside on sess; ran reports what it sent.
+func IndexesOnParents(ctx context.Context, sess *Session, advice []Advice, ran func(sql string, took time.Duration, err error)) error {
+	r, ok := SQL(sess.db.Config.Engine)
+	if !ok {
+		return nil
+	}
+	var tables [][2]string
+	for _, a := range advice {
+		if a.index != nil && !slices.Contains(tables, [2]string{a.index.schema, a.index.table}) {
+			tables = append(tables, [2]string{a.index.schema, a.index.table})
+		}
+	}
+	sql, args := r.IndexParentsSQL(tables)
+	if sql == "" {
+		return nil
+	}
+	parents := map[[2]string][2]string{}
+	err := sess.ReadAside(ctx, func(ctx context.Context) error {
+		start := time.Now()
+		_, results, err := queryResults(ctx, sess, sql, args...)
+		ran(sql, time.Since(start), err)
+		for _, res := range results {
+			for _, row := range res {
+				if len(row) >= 4 {
+					parents[[2]string{Display(row[0]), Display(row[1])}] = [2]string{Display(row[2]), Display(row[3])}
+				}
+			}
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	for i := range advice {
+		ix := advice[i].index
+		if ix == nil {
+			continue
+		}
+		if p, ok := parents[[2]string{ix.schema, ix.table}]; ok {
+			advice[i].SQL = createIndex(ix.d, p[0], p[1], ix.columns, ix.include)
+		}
+	}
+	offerOnce(advice)
+	return nil
 }
 
 func count(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
