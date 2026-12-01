@@ -229,7 +229,7 @@ type queryRules interface {
 	// ParsePlan reads the rows of an EXPLAIN in the forms Explain asks for,
 	// and reports whether they were one.
 	ParsePlan(cols []string, rows [][]any) (*Plan, bool)
-	AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any))
+	AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice)
 	// ScanCheck is the run that tells a statement's scans, without running
 	// it, false when the engine estimates none (LargeScans).
 	ScanCheck(statement string) (ExplainRun, bool)
@@ -239,6 +239,11 @@ type queryRules interface {
 	// TableRowsSQL reads the rows of the tables of the scans whose Rows is
 	// -1, as rows of (schema, table, rows); "" when the plan tells them.
 	TableRowsSQL(scans []Scan) (string, []any)
+	// IndexParentsSQL reads the table each (schema, table) is part of,
+	// where an index on it covers the part, as a partitioned table of its
+	// partition: rows of (schema, table, its schema, its table); "" for an
+	// engine whose parts take no index of their own.
+	IndexParentsSQL(tables [][2]string) (string, []any)
 	// PreviewNewName is the quoted alias of a SET column's new value in
 	// Preview Changes.
 	PreviewNewName(col string) string

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -492,6 +493,27 @@ func policyValue(key string, v json.RawMessage) (string, bool) {
 type timescaledbEngine struct{ postgresEngine }
 
 var _ SQLRules = timescaledbEngine{}
+
+// timescaleChunk matches the name of a chunk of a hypertable, or of its
+// compressed rows.
+var timescaleChunk = regexp.MustCompile(`^(?:compress)?_hyper_\d+_\d+_chunk$`)
+
+// AdvisePlanStep advises as PostgreSQL, but offers an index on a chunk
+// only on its hypertable, which the plan does not name: IndexParentsSQL
+// finds it.
+func (t timescaledbEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
+	t.postgresEngine.AdvisePlanStep(n, func(at *PlanNode, format string, args ...any) *Advice {
+		a := add(at, format, args...)
+		a.parentOnly = timescaleChunk.MatchString(at.Prop("Relation Name"))
+		return a
+	})
+}
+
+// IndexParentsSQL finds a partition's table as PostgreSQL does, and a
+// chunk's hypertable, which the chunk inherits from.
+func (t timescaledbEngine) IndexParentsSQL(tables [][2]string) (string, []any) {
+	return t.indexParentsSQL(tables, `c.relname ~ '^_hyper_[0-9]+_[0-9]+_chunk$'`)
+}
 
 func (timescaledbEngine) Engine() Engine       { return TimescaleDB }
 func (timescaledbEngine) dialect() Dialect     { return timescaledbDialect{} }

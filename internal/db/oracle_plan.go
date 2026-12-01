@@ -171,7 +171,7 @@ var oracleConverted = regexp.MustCompile(`\b(?:TO_NUMBER|TO_BINARY_DOUBLE|TO_BIN
 // oracleCompared finds the columns a predicate compares, written quoted.
 var oracleCompared = regexp.MustCompile(`"([^"]+)"\s*(?:=|<>|!=|<=|>=|<|>|(?i:like|in|is|between)\b)`)
 
-func (oracleEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any)) {
+func (o oracleEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
 	filter := n.Prop("Filter predicates")
 	for _, pred := range []string{n.Prop("Access predicates"), filter} {
 		for _, m := range oracleConverted.FindAllStringSubmatch(pred, -1) {
@@ -198,7 +198,8 @@ func (oracleEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format str
 			where = "(" + strings.Join(cols, ", ") + ")"
 		}
 		add(n, "A full scan reads all %s rows of %s to keep %s of them: an index on %s may let it read only those.",
-			count(read), n.Target, count(rowsOf(n)), where)
+			count(read), n.Target, count(rowsOf(n)), where).
+			suggestIndex(o.dialect(), n.Prop("Object owner"), n.Prop("Object name"), cols, nil)
 	}
 }
 
@@ -218,6 +219,9 @@ func (oracleEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
 }
 
 func (oracleEngine) TableRowsSQL([]Scan) (string, []any) { return "", nil }
+
+// IndexParentsSQL is "": the plans advise no index on a part of a table.
+func (oracleEngine) IndexParentsSQL([][2]string) (string, []any) { return "", nil }
 
 // PreviewNewName ends the name with _new, not " → new": a name holds 128
 // bytes, and a database whose character set is not AL32UTF8 may hold no

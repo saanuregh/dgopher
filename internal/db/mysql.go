@@ -473,15 +473,18 @@ func (mysqlEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
 
 func (mysqlEngine) TableRowsSQL([]Scan) (string, []any) { return "", nil }
 
+// IndexParentsSQL is "": the plans advise no index on a part of a table.
+func (mysqlEngine) IndexParentsSQL([][2]string) (string, []any) { return "", nil }
+
 func (m mysqlEngine) PreviewNewName(col string) string { return m.Quote(col + " → new") }
 
-func (mysqlEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any)) {
+func (mysqlEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
 	adviseMySQLFamilyStep("MySQL", n, add)
 }
 
 // adviseMySQLFamilyStep advises on a step of MySQL's plan, or one named
 // as MySQL names it, server naming the server.
-func adviseMySQLFamilyStep(server string, n *PlanNode, add func(n *PlanNode, format string, args ...any)) {
+func adviseMySQLFamilyStep(server string, n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
 	switch {
 	case strings.HasPrefix(n.Op, "Table scan") && rowsOf(n) >= adviseRows:
 		add(n, "A table scan reads every row of %s: an index on the columns of the WHERE may let it read only those it keeps.", n.Target)

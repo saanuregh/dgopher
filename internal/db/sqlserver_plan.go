@@ -151,7 +151,8 @@ func sqlserverStatement(p *Plan, stmt *showplanNode) *PlanNode {
 		root.Props = append(root.Props, sqlserverWarnings(w)...)
 	}
 	if missing := plan.child("MissingIndexes"); missing != nil {
-		root.Props = append(root.Props, sqlserverMissingIndexes(missing)...)
+		props, indexes := sqlserverMissingIndexes(missing)
+		root.Props, root.missingIndexes = append(root.Props, props...), indexes
 	}
 	n := newNode()
 	n.Op = stmt.attr("StatementType")
@@ -184,6 +185,7 @@ func sqlserverStep(p *Plan, op *showplanNode) *PlanNode {
 	}
 	if obj := op.within("Object"); obj != nil && obj.attr("Table") != "" {
 		n.Target = sqlserverName(obj.attr("Schema"), obj.attr("Table"))
+		n.Props = append(n.Props, [2]string{"Schema", sqltext.DecodeQuoted(obj.attr("Schema"), sqltext.TSQL)}, [2]string{"Table", sqltext.DecodeQuoted(obj.attr("Table"), sqltext.TSQL)})
 		if index := obj.attr("Index"); index != "" {
 			n.Target += " using " + sqltext.DecodeQuoted(index, sqltext.TSQL)
 		}
@@ -357,11 +359,19 @@ func sqlserverWarnings(w *showplanNode) [][2]string {
 	return out
 }
 
+// sqlserverMissingIndex is an index SQL Server found missing: its table, its key
+// columns and those it holds beside them.
+type sqlserverMissingIndex struct {
+	schema, table string
+	keys, include []string
+}
+
 // sqlserverMissingIndexes reads the indexes SQL Server found missing as
-// it planned, each with the share of the query's cost it estimates the
-// index saves.
-func sqlserverMissingIndexes(m *showplanNode) [][2]string {
+// it planned, each as properties with the share of the query's cost it
+// estimates the index saves, and as an index, in the same order.
+func sqlserverMissingIndexes(m *showplanNode) ([][2]string, []sqlserverMissingIndex) {
 	var out [][2]string
+	var indexes []sqlserverMissingIndex
 	for i := range m.Children {
 		group := &m.Children[i]
 		for j := range group.Children {
@@ -386,9 +396,10 @@ func sqlserverMissingIndexes(m *showplanNode) [][2]string {
 				text += " INCLUDE (" + strings.Join(include, ", ") + ")"
 			}
 			out = append(out, [2]string{"Missing index", text}, [2]string{"Missing index impact", group.attr("Impact")})
+			indexes = append(indexes, sqlserverMissingIndex{sqltext.DecodeQuoted(idx.attr("Schema"), sqltext.TSQL), sqltext.DecodeQuoted(idx.attr("Table"), sqltext.TSQL), keys, include})
 		}
 	}
-	return out
+	return out, indexes
 }
 
 // sqlserverColumns are the columns an element lists, as "[a], [b]".
@@ -442,19 +453,26 @@ func sqlserverName(schema, table string) string {
 // sqlserverFilterColumns are the columns a predicate compares.
 var sqlserverFilterColumns = regexp.MustCompile(`\[([^\]@]+)\]\s*(?:=|<>|!=|<=|>=|<|>|(?i:like|in|is|between)\b)`)
 
-func (sqlserverEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any)) {
+func (s sqlserverEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
+	missing := 0
 	for i, p := range n.Props {
 		switch p[0] {
 		case "Missing index":
+			var a *Advice
 			impact := ""
 			if i+1 < len(n.Props) && n.Props[i+1][0] == "Missing index impact" {
 				impact = n.Props[i+1][1]
 			}
 			if f, err := strconv.ParseFloat(impact, 64); err == nil {
-				add(n, "SQL Server suggests an index on %s, which it estimates makes the query %s%% cheaper.", p[1], strconv.FormatFloat(f, 'f', 1, 64))
+				a = add(n, "SQL Server suggests an index on %s, which it estimates makes the query %s%% cheaper.", p[1], strconv.FormatFloat(f, 'f', 1, 64))
 			} else {
-				add(n, "SQL Server suggests an index on %s.", p[1])
+				a = add(n, "SQL Server suggests an index on %s.", p[1])
 			}
+			if missing < len(n.missingIndexes) {
+				ix := n.missingIndexes[missing]
+				a.suggestIndex(s.dialect(), ix.schema, ix.table, ix.keys, ix.include)
+			}
+			missing++
 		case "Spill to tempdb":
 			add(n, "The %s spills to tempdb (%s): its memory grant was too small; fresher statistics, or an index in the order it needs, may avoid it.", n.Op, p[1])
 		case "No join predicate":
@@ -482,7 +500,8 @@ func (sqlserverEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format 
 		if len(cols) > 0 {
 			where = "(" + strings.Join(cols, ", ") + ")"
 		}
-		add(n, "A %s reads %s rows of %s to keep %s of them: an index on %s may let it read only those.", n.Op, count(read), table, count(rowsOf(n)), where)
+		add(n, "A %s reads %s rows of %s to keep %s of them: an index on %s may let it read only those.", n.Op, count(read), table, count(rowsOf(n)), where).
+			suggestIndex(s.dialect(), n.Prop("Schema"), n.Prop("Table"), cols, nil)
 	case (strings.HasPrefix(n.Op, "Key Lookup") || n.Op == "RID Lookup") && rowsOf(n) >= adviseRows:
 		name, _, _ := strings.Cut(n.Op, " (")
 		cols := cmp.Or(n.Prop("Output"), "the columns it reads")
@@ -515,5 +534,8 @@ func (sqlserverEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
 }
 
 func (sqlserverEngine) TableRowsSQL([]Scan) (string, []any) { return "", nil }
+
+// IndexParentsSQL is "": the plans advise no index on a part of a table.
+func (sqlserverEngine) IndexParentsSQL([][2]string) (string, []any) { return "", nil }
 
 func (s sqlserverEngine) PreviewNewName(col string) string { return s.Quote(col + " → new") }

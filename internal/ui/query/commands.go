@@ -71,8 +71,34 @@ func (q *Tab) switchCommands() []widgets.Command {
 	return cmds
 }
 
+// planCommands show an explain's plan each way, and put in the editor or
+// copy each statement its advice offers, as the plan view's controls do.
+func (q *Tab) planCommands(r *result) []widgets.Command {
+	if r.plan == nil {
+		return nil
+	}
+	show := func(mode int) func() { return func() { r.planMode = mode } }
+	cmds := []widgets.Command{
+		{Title: "Show Plan", Icon: widgets.IconLayers, Run: show(planTree)},
+		{Title: "Show Plan as Flame Graph", Icon: widgets.IconChart, Run: show(planFlame)},
+		{Title: "Compare Plans", Detail: "with the explain before, or another plan result", Icon: widgets.IconCompare, Run: show(planCompare)},
+	}
+	for _, a := range r.advice {
+		if a.SQL == "" {
+			continue
+		}
+		sql := a.SQL
+		detail := widgets.OneLine(sql, 80)
+		cmds = append(cmds,
+			widgets.Command{Title: "Insert Suggested Index into Editor", Detail: detail, Icon: widgets.IconPlus, Run: func() { q.insertAfterStatement(sql) }},
+			widgets.Command{Title: "Copy Suggested Index", Detail: detail, Icon: widgets.IconCopy, Run: func() { q.a.WriteClipboard(sql) }})
+	}
+	return cmds
+}
+
 // resultCommands move between the result tabs, and pin or close the one
-// shown, as their pills do.
+// shown, as their pills do, and offer its plan's views and suggested
+// statements (planCommands).
 func (q *Tab) resultCommands() []widgets.Command {
 	var shown []int // the results with a pill
 	for i, r := range q.results {
@@ -108,6 +134,7 @@ func (q *Tab) resultCommands() []widgets.Command {
 		pin = "Unpin Result"
 	}
 	cmds = append(cmds, widgets.Command{Title: pin, Icon: widgets.IconLock, Run: func() { r.pinned = !r.pinned }})
+	cmds = append(cmds, q.planCommands(r)...)
 	if !q.Running && (r.view == nil || !r.view.Applying() && !r.view.Counting()) {
 		cmds = append(cmds, widgets.Command{Title: "Close Result", Icon: widgets.IconX, Run: func() {
 			q.a.Post(func() { q.settlePending([]*result{r}, func() { q.closeResult(r) }) })

@@ -15,6 +15,7 @@ import (
 const (
 	planTree = iota
 	planFlame
+	planCompare
 	planRows
 )
 
@@ -69,13 +70,17 @@ func formatNumber(f float64) string {
 }
 
 // planView shows an explain's plan: its steps as a tree with what they
-// take and the advice about them, as a flame graph, or the rows as the
-// server gave them.
+// take and the advice about them, as a flame graph, beside another plan,
+// or the rows as the server gave them.
 func (q *Tab) planView(c *ui.Context, r *result) {
 	pal := widgets.PaletteOf(c)
 	ui.Column(c).Grow(1).Children(func() {
 		widgets.Bar(c, "Plan", func() {
-			ui.Segmented(c, &r.planMode, "Plan", "Flame Graph", "Rows").Label("Plan view").FontSize(widgets.TextBody)
+			ui.Segmented(c, &r.planMode, "Plan", "Flame Graph", "Compare", "Rows").Label("Plan view").FontSize(widgets.TextBody)
+			if r.planMode == planCompare {
+				q.compareBar(c, r)
+				return
+			}
 			ui.Text(c, planSummary(r.plan)).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Shrink(1).Margin(0, 0, 0, 8)
 		})
 		switch r.planMode {
@@ -83,12 +88,14 @@ func (q *Tab) planView(c *ui.Context, r *result) {
 			r.view.View(c)
 		case planFlame:
 			q.flameView(c, r)
+		case planCompare:
+			q.compareView(c, r)
 		default:
 			ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
 				ui.Scroll(c).Grow(1).Children(func() {
 					ui.Column(c).Padding(6, 0).Children(func() {
-						q.adviceView(c, r)
-						q.treeView(c, r)
+						q.adviceView(c, r.advice, &r.planSel)
+						treeView(c, r.plan, &r.planSel)
 					})
 				})
 				q.stepView(c, r)
@@ -97,42 +104,87 @@ func (q *Tab) planView(c *ui.Context, r *result) {
 	})
 }
 
-func (q *Tab) adviceView(c *ui.Context, r *result) {
-	if len(r.advice) == 0 {
+// adviceView lists the advice about a plan; a click on one chooses its
+// step. Advice holding a statement, as the CREATE INDEX it names, shows
+// it, to put in the editor or copy: never to run from here.
+func (q *Tab) adviceView(c *ui.Context, advice []db.Advice, sel **db.PlanNode) {
+	if len(advice) == 0 {
 		return
 	}
 	th := c.Theme()
+	pal := widgets.PaletteOf(c)
 	ui.Column(c).Padding(4, 12, 8, 12).Gap(4).Children(func() {
-		for i, a := range r.advice {
-			row := ui.ButtonBase(c.Key(fmt.Sprint("advice-", i))).Padding(6, 10).Radius(widgets.RadiusMedium).Background(widgets.TintNotice(th.Warning)).Label(a.Text)
-			row.Children(func() {
-				ui.Row(c).Gap(8).FillWidth().Children(func() {
-					ui.Icon(c, widgets.IconAlert).TextColor(th.Warning).FontSize(widgets.IconMedium)
-					ui.Text(c, a.Text).FontSize(widgets.TextBody).Grow(1).Shrink(1)
+		for i, a := range advice {
+			key := fmt.Sprintf("advice-%p-%d", a.Node, i)
+			ui.Column(c.Key(key)).Radius(widgets.RadiusMedium).Background(widgets.TintNotice(th.Warning)).Children(func() {
+				row := ui.ButtonBase(c.Key(key+"-text")).Padding(6, 10).Radius(widgets.RadiusMedium).Label(a.Text)
+				row.Children(func() {
+					ui.Row(c).Gap(8).FillWidth().Children(func() {
+						ui.Icon(c, widgets.IconAlert).TextColor(th.Warning).FontSize(widgets.IconMedium)
+						ui.Text(c, a.Text).FontSize(widgets.TextBody).Grow(1).Shrink(1)
+					})
+				})
+				if row.Clicked() {
+					*sel = a.Node
+				}
+				if a.SQL == "" {
+					return
+				}
+				ui.Row(c).Margin(0, 10, 6, 30).Padding(4, 8).Gap(8).AlignItems(ui.Center).Radius(widgets.RadiusSmall).Background(pal.EditorBg).Children(func() {
+					ui.Text(c, a.SQL).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Selectable().Grow(1).Shrink(1)
+					if ui.Button(c.Key(key+"-insert"), "Insert into Editor").FontSize(widgets.TextSmall).
+						Tooltip("Put the statement after the one at the caret, to look over and run; undo takes it back").Clicked() {
+						q.insertAfterStatement(a.SQL)
+					}
+					if ui.Button(c.Key(key+"-copy"), "Copy").FontSize(widgets.TextSmall).Tooltip("Copy the statement").Clicked() {
+						q.a.WriteClipboard(a.SQL)
+					}
 				})
 			})
-			if row.Clicked() {
-				r.planSel = a.Node
-			}
 		}
 	})
 }
 
-// treeView lists the steps, each under the one taking its rows, with its
-// rows and its share of the query.
-func (q *Tab) treeView(c *ui.Context, r *result) {
+// insertAfterStatement puts a statement of its own after the one at the
+// caret, or the selection, a blank line between, and a ';' ending the one
+// before where it has none; undo takes it back.
+func (q *Tab) insertAfterStatement(sql string) {
+	text := q.Editor.Text()
+	_, at := q.Editor.Selection()
+	if _, end, ok := q.currentStatement(); ok {
+		at = end
+	}
+	if rest := strings.TrimLeft(text[at:], " \t"); strings.HasPrefix(rest, ";") {
+		at = len(text) - len(rest) + 1
+	}
+	before := strings.TrimRight(text[:at], " \t\n")
+	switch {
+	case before == "":
+		sql += "\n"
+	case strings.HasSuffix(before, ";"):
+		sql = "\n\n" + sql
+	default:
+		sql = ";\n\n" + sql
+	}
+	q.Editor.Select(at, at)
+	q.InsertSQL(sql)
+}
+
+// treeView lists a plan's steps, each under the one taking its rows, with
+// its rows and its share of the query; a click chooses one.
+func treeView(c *ui.Context, plan *db.Plan, sel **db.PlanNode) {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
-	metric, _ := planMetric(r.plan)
-	total := max(metric(r.plan.Root), 1e-9)
+	metric, _ := planMetric(plan)
+	total := max(metric(plan.Root), 1e-9)
 	ui.Row(c).Padding(4, 12).Gap(10).Children(func() {
 		ui.Text(c, "Step").FontSize(widgets.TextMeta).Bold().TextColor(pal.Muted).Grow(1)
 		ui.Text(c, "Rows").FontSize(widgets.TextMeta).Bold().TextColor(pal.Muted).Width(140).TextAlign(ui.End)
 		ui.Text(c, "Share").FontSize(widgets.TextMeta).Bold().TextColor(pal.Muted).Width(160)
 	})
-	r.plan.Root.Walk(func(n *db.PlanNode, depth int) {
+	plan.Root.Walk(func(n *db.PlanNode, depth int) {
 		row := ui.ButtonBase(c.Key(fmt.Sprintf("step-%p", n))).Padding(4, 12).Label(n.Op)
-		if n == r.planSel {
+		if n == *sel {
 			row.Background(widgets.TintNotice(th.Accent))
 		} else if row.Hovered() {
 			row.Background(pal.Hover)
@@ -159,7 +211,7 @@ func (q *Tab) treeView(c *ui.Context, r *result) {
 			})
 		})
 		if row.Clicked() {
-			r.planSel = n
+			*sel = n
 		}
 	})
 }

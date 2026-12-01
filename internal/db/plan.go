@@ -32,6 +32,9 @@ type PlanNode struct {
 	// Props is everything the engine tells of the step.
 	Props    [][2]string
 	Children []*PlanNode
+	// missingIndexes are the indexes the engine found missing, in the
+	// order of the step's "Missing index" properties.
+	missingIndexes []sqlserverMissingIndex
 }
 
 func newNode() *PlanNode { return &PlanNode{Cost: -1, Rows: -1, ActualRows: -1, Time: -1, Loops: -1} }

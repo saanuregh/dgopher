@@ -151,6 +151,24 @@ See [How SQL is read](../sql.md#parameters).
   reading every row to keep few, estimates far from what happened, a sort or
   hash spilling to disk, a nested loop rescanning a table, or a ClickHouse
   key that narrows nothing.
+- **Index suggestions:** where the advice finds a scan that reads every row
+  to keep few, on PostgreSQL, YugabyteDB, TimescaleDB, SQL Server and
+  Oracle, and where SQL Server finds an index missing, the advice shows the
+  `CREATE INDEX`, named after its table and columns. Where CockroachDB
+  recommends an index, it shows CockroachDB's statements, which may drop an
+  index it replaces. A scan of a partition, or of a TimescaleDB chunk,
+  gets the index on its partitioned table or hypertable, which covers
+  every part: the app reads which from the catalog after the explain.
+  **Insert into Editor** puts the statement after the one at the caret, to
+  look over and run; **Copy** copies it. Neither runs it.
+- **Compare** shows another plan beside this one, each with its advice and
+  steps, and how the time (when both ran) or estimated cost changed. It
+  compares with the explain the last run replaced, or with any other plan
+  result in the tab, such as a pinned one: explain, add the index or
+  rewrite the query, and explain again. DBeaver has no plan comparison.
+- The command palette has **Show Plan**, **Show Plan as Flame Graph**,
+  **Compare Plans**, and, for each suggested index, **Insert Suggested
+  Index into Editor** and **Copy Suggested Index**.
 - A typed `EXPLAIN` in one of these forms shows the same way.
 - **Preview Changes** (⌥⌘E), in the same menu, shows the rows an `UPDATE`
   or `DELETE` would change and how many, with each new value beside the

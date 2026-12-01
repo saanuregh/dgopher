@@ -149,7 +149,7 @@ func (tidbEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
 
 // AdvisePlanStep reads a step's operator without its part in a join, as
 // "TableFullScan (Build)".
-func (tidbEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any)) {
+func (tidbEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
 	op, _, _ := strings.Cut(n.Op, " (")
 	switch {
 	case op == "TableFullScan" && rowsOf(n) >= adviseRows:

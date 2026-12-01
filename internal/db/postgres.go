@@ -579,13 +579,14 @@ func (postgresEngine) ParsePlan(_ []string, rows [][]any) (*Plan, bool) {
 	return parsePostgresPlan(planText(rows))
 }
 
-func (postgresEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any)) {
+func (p postgresEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
 	switch {
 	case strings.HasPrefix(n.Op, "Seq Scan"):
 		// Only a plan that ran tells how few rows the filter keeps.
 		removed, _ := strconv.ParseFloat(n.Prop("Rows Removed by Filter"), 64)
 		if filter := n.Prop("Filter"); filter != "" && removed >= adviseRows && removed > 10*rowsOf(n) {
-			add(n, "Seq Scan reads every row of %s to keep the few of %s: an index on (%s) may let it read only those.", n.Target, filter, columnsIn(filter))
+			add(n, "Seq Scan reads every row of %s to keep the few of %s: an index on (%s) may let it read only those.", n.Target, filter, columnsIn(filter, n.Prop("Alias"))).
+				suggestIndex(p.dialect(), n.Prop("Schema"), n.Prop("Relation Name"), indexColumns(filter, n.Prop("Alias")), nil)
 		}
 	case n.Op == "Sort" && n.Prop("Sort Space Type") == "Disk":
 		add(n, "The sort spills to disk (%s kB): more work_mem, or an index in the sort's order, avoids it.", n.Prop("Sort Space Used"))
@@ -625,14 +626,63 @@ func (p postgresEngine) TableRowsSQL(scans []Scan) (string, []any) {
 	if len(tables) == 0 {
 		return "", nil
 	}
-	var pairs []string
+	return "SELECT n.nspname, c.relname, c.reltuples FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE (n.nspname, c.relname) IN (" +
+		p.tablePairs(len(tables)) + ")", flatPairs(tables)
+}
+
+// IndexParentsSQL finds the partitioned table at the top of each
+// partition's, as rows of (schema, table, its schema, its table); a table
+// that is no partition is left out. A table without its schema, as a plan
+// without VERBOSE names it, is found on the search path.
+func (p postgresEngine) IndexParentsSQL(tables [][2]string) (string, []any) {
+	return p.indexParentsSQL(tables, "")
+}
+
+// indexParentsSQL is IndexParentsSQL, the tables matching also taken as
+// parts, as TimescaleDB's chunks of their hypertable, which are no
+// partitions.
+func (p postgresEngine) indexParentsSQL(tables [][2]string, also string) (string, []any) {
+	if len(tables) == 0 {
+		return "", nil
+	}
+	part := "c.relispartition"
+	if also != "" {
+		part = "(" + part + " OR " + also + ")"
+	}
+	return `WITH RECURSIVE asked(schema, tab) AS (VALUES ` + p.tablePairs(len(tables)) + `),
+up(schema, tab, parent) AS (
+  SELECT a.schema, a.tab, i.inhparent
+  FROM asked a
+  JOIN pg_class c ON c.oid = to_regclass(CASE WHEN a.schema = '' THEN quote_ident(a.tab) ELSE quote_ident(a.schema) || '.' || quote_ident(a.tab) END)
+  JOIN pg_inherits i ON i.inhrelid = c.oid
+  WHERE ` + part + `
+  UNION ALL
+  SELECT up.schema, up.tab, i.inhparent
+  FROM up JOIN pg_class c ON c.oid = up.parent JOIN pg_inherits i ON i.inhrelid = c.oid
+  WHERE c.relispartition
+)
+SELECT up.schema::text, up.tab::text, n.nspname::text, c.relname::text
+FROM up JOIN pg_class c ON c.oid = up.parent JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE NOT c.relispartition`, flatPairs(tables)
+}
+
+// tablePairs are the placeholders of n (schema, table) pairs, as
+// flatPairs gives their values.
+func (p postgresEngine) tablePairs(n int) string {
+	pairs := make([]string, n)
+	for i := range pairs {
+		pairs[i] = "(" + p.Placeholder(2*i+1) + ", " + p.Placeholder(2*i+2) + ")"
+	}
+	return strings.Join(pairs, ", ")
+}
+
+// flatPairs are the values of (schema, table) pairs, one after another.
+func flatPairs(tables [][2]string) []any {
 	var args []any
 	for _, t := range tables {
-		pairs = append(pairs, "("+p.Placeholder(len(args)+1)+", "+p.Placeholder(len(args)+2)+")")
 		args = append(args, t[0], t[1])
 	}
-	return "SELECT n.nspname, c.relname, c.reltuples FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE (n.nspname, c.relname) IN (" +
-		strings.Join(pairs, ", ") + ")", args
+	return args
 }
 
 func (p postgresEngine) PreviewNewName(col string) string { return p.Quote(col + " → new") }

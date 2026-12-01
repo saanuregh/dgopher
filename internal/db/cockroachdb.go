@@ -223,9 +223,11 @@ func (cockroachdbEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
 // the table's statistics, nothing does.
 func (cockroachdbEngine) TableRowsSQL([]Scan) (string, []any) { return "", nil }
 
-func (cockroachdbEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any)) {
-	if index := n.Prop("index recommendation"); index != "" {
-		add(n, "CockroachDB recommends an index: %s", index)
+func (cockroachdbEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
+	for _, p := range n.Props {
+		if p[0] == "index recommendation" {
+			add(n, "CockroachDB recommends an index: %s", p[1]).SQL = p[1]
+		}
 	}
 	if n.Op == "scan" && n.Prop("spans") == "FULL SCAN" && rowsOf(n) >= adviseRows {
 		table, _, _ := strings.Cut(n.Target, " using ")
