@@ -695,9 +695,10 @@ func isMemory(path string) bool {
 	return path == ":memory:" || strings.Contains(path, "mode=memory")
 }
 
-// ExpandPath resolves a leading ~ to the home directory.
+// ExpandPath resolves a leading ~ to the home directory, before either
+// separator the system reads: ~\ on Windows as ~/ is.
 func ExpandPath(p string) string {
-	if p == "~" || strings.HasPrefix(p, "~/") {
+	if p == "~" || len(p) > 1 && p[0] == '~' && os.IsPathSeparator(p[1]) {
 		if home, err := os.UserHomeDir(); err == nil {
 			return filepath.Join(home, p[1:])
 		}
