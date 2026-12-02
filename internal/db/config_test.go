@@ -169,6 +169,15 @@ func TestValidateIdleConnectionTimeout(t *testing.T) {
 	}
 }
 
+func TestValidateKeepAlive(t *testing.T) {
+	for interval, bad := range map[int]bool{-1: true, 0: false, 60: false} {
+		c := Config{Name: "x", Engine: Postgres, Host: "h", KeepAlive: interval}
+		if err := c.Validate(); (err != nil) != bad {
+			t.Errorf("%d: %v", interval, err)
+		}
+	}
+}
+
 // A ClickHouse connection talks HTTP when it says so, or, saved before
 // it could, on the HTTP ports; its default port follows the protocol and
 // TLS that is sure to be on.

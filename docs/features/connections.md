@@ -45,7 +45,8 @@ change the form's.
   connects and where the password comes from, the environment, a color, and
   read-only.
 - **Options** holds auto-connect, the commit mode, the idle-transaction and
-  idle-connection limits, and the statement timeout.
+  idle-connection limits, the [keep-alive](#keep-alive) interval, and the
+  statement timeout.
 - **Network** holds TLS, the proxy and SSH. It is marked when SSH, a proxy
   or a client certificate is set.
 - **Test Connection** shows that it is testing, then reports the server's
@@ -146,8 +147,9 @@ saved into a project.
   cannot be DGopher's, so the connection stops in the folder above it.
 - Carried over: the engine, host, port, database, user, TLS mode and
   certificate files, the SSH tunnel and its jump hosts, a SOCKS proxy,
-  read-only, and the environment from DBeaver's connection type: `prod`
-  is Production, `test` Staging, `dev` Development. A custom type that
+  read-only, the keep-alive interval, and the environment from DBeaver's
+  connection type: `prod` is Production, `test` Staging, `dev`
+  Development. A custom type that
   confirms every statement is Production, one that confirms data
   changes Staging. Auto-commit is kept where it differs from the
   environment's default.
@@ -239,6 +241,33 @@ offline, the check after a wake waits for the network to come back.
 
 The idle limits ([safety](../safety.md#idle-transactions)) start again at
 the wake, so sleep does not count as idle time.
+
+## Keep-alive
+
+**Keep-alive** on the Options page pings each idle session of a
+connection every so many seconds, so that a firewall, NAT or proxy with
+an idle timeout does not drop it. A session is an editor's or a data
+grid's own connection to the server. It is off (0) by default, as in
+DBeaver.
+
+- Only a session that sent nothing for the interval is pinged; one
+  running a statement, or still reading rows, is left alone.
+- Pings do not count as use: the idle-connection and idle-transaction
+  limits run as without them.
+- Each ping is in the [audit log](../audit-log.md) as traffic.
+- Nothing is pinged while the system is offline, and after a wake the
+  interval starts again, once the check after sleep has run.
+- SQL servers only. SQLite and DuckDB are local files. Redis and Valkey
+  connections ping by themselves, through their client. MongoDB keeps no
+  connection for a tab, and its driver retries on a fresh one.
+
+Where DGopher differs from DBeaver:
+
+- DBeaver pings every session, busy ones included; DGopher pings only
+  idle ones.
+- After a failed ping, DBeaver reconnects at once. DGopher lets the
+  connection go and connects again at the next statement; a transaction
+  that was open is reported lost by that statement, never hidden.
 
 ## Proxies
 

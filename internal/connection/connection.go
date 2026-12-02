@@ -48,6 +48,10 @@ type Conn struct {
 	// HeldAt is when something last held the connection, as a tab open
 	// on it; its pool keeps when it last sent something (db.DB.LastUsed).
 	HeldAt time.Time
+	// KeepAliveAt is when the sessions are next looked at to be kept
+	// alive; KeepAliveRunning, while they are (app keepConnectionsAlive).
+	KeepAliveAt      time.Time
+	KeepAliveRunning bool
 
 	// The schema, as far as it was read.
 	DefaultSchema string
@@ -533,6 +537,17 @@ func IdleConnectionLimit(cfg *db.Config) time.Duration {
 		return time.Duration(cfg.IdleConnectionTimeout) * time.Second
 	}
 	return DefaultIdleConnection(cfg.Env)
+}
+
+// KeepAliveInterval is how often a connection's idle sessions are pinged;
+// 0 for never, as for local files, which have no network, and for the
+// engines that are not SQL: Redis's client pings by itself, and MongoDB
+// keeps no session on a connection of its own.
+func KeepAliveInterval(cfg *db.Config) time.Duration {
+	if !cfg.Engine.IsSQL() || cfg.Engine.IsFile() || cfg.KeepAlive <= 0 {
+		return 0
+	}
+	return time.Duration(cfg.KeepAlive) * time.Second
 }
 
 // HeaderLine is what starts a query file of a connection.

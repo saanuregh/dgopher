@@ -213,6 +213,7 @@ type configuration struct {
 	User               string             `json:"user"`
 	Password           string             `json:"password"`
 	AuthModel          string             `json:"auth-model"`
+	KeepAlive          int                `json:"keepAlive"` // seconds; written only when on
 	ProviderProperties map[string]any     `json:"provider-properties"`
 	Handlers           map[string]handler `json:"handlers"`
 	Bootstrap          struct {

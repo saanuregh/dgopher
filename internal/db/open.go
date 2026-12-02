@@ -82,6 +82,8 @@ type DB struct {
 
 	mu        sync.Mutex
 	databases map[string]*DB // other databases of a PostgreSQL server
+	// sessions are the pool's sessions not closed yet (KeepAlive).
+	sessions map[*Session]struct{}
 
 	catalog catalogLog
 

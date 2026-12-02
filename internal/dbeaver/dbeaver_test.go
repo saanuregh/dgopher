@@ -79,6 +79,20 @@ func TestRead(t *testing.T) {
 			want:  Entry{ID: "c1", Folder: "Work/EU", Config: db.Config{Name: "Shop", Engine: db.Postgres, Host: "db.example", Port: 5433, Database: "shop", User: "ann", Password: "pw", Env: db.Development}},
 		},
 		{
+			name: "keep-alive",
+			conn: `{"provider":"postgresql","driver":"postgres-jdbc","name":"K","configuration":{"host":"h","port":"5432","keepAlive":120}}`,
+			want: Entry{ID: "c1", Config: db.Config{Name: "K", Engine: db.Postgres, Host: "h", Port: 5432, Env: db.Development, KeepAlive: 120}},
+		},
+		{
+			name: "keep-alive of a URL connection",
+			conn: `{"provider":"postgresql","driver":"postgres-jdbc","name":"KU","configuration":{"configurationType":"URL","url":"jdbc:postgresql://u.example:6543/metrics","keepAlive":60}}`,
+			check: func(t *testing.T, e Entry) {
+				if e.Config.KeepAlive != 60 {
+					t.Fatalf("keep-alive %d, want 60", e.Config.KeepAlive)
+				}
+			},
+		},
+		{
 			name: "timescale driver",
 			conn: `{"provider":"postgresql","driver":"postgres-timescale-jdbc","name":"T","configuration":{"host":"h","port":"5432"}}`,
 			want: Entry{ID: "c1", Config: db.Config{Name: "T", Engine: db.TimescaleDB, Host: "h", Port: 5432, Env: db.Development}},

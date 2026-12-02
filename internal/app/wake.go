@@ -70,6 +70,7 @@ func (a *App) restartIdleClocksAfterWake() {
 		if cn.Status == connection.StatusConnected {
 			cn.HeldAt = a.now
 		}
+		cn.KeepAliveAt = time.Time{} // a whole interval after the wake (keepConnectionsAlive)
 	}
 }
 

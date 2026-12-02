@@ -116,6 +116,7 @@ func (a *App) view(c *ui.Context) {
 	a.restartIdleClocksAfterWake()
 	a.checkIdleTransactions(c)
 	a.checkIdleConnections(c)
+	a.keepConnectionsAlive(c)
 	// The dialogs and toasts show in the window the user uses.
 	if a.window == a.focusedWindow() {
 		a.overlays(c)

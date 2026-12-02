@@ -61,6 +61,7 @@ type connForm struct {
 	identity   string           // the cloud identity's label, when the source is one
 	sshSource  string           // where the SSH secret comes from: keychain or command
 	timeout    float64          // statement timeout, seconds, 0 for none
+	keepAlive  float64          // keep-alive interval, seconds, 0 for off
 	idleMin    float64          // idle transaction timeout, minutes, 0 for the environment's
 	idleNever  bool
 	// idleConnMin is the idle connection timeout, minutes, 0 for the
@@ -158,6 +159,7 @@ func (a *App) openConnForm(cn *connection.Conn) {
 	}
 	f.projectSel = a.projectLabel(f.project)
 	f.timeout = float64(f.cfg.StatementTimeout)
+	f.keepAlive = float64(f.cfg.KeepAlive)
 	f.idleNever = f.cfg.IdleTxTimeout < 0
 	if f.cfg.IdleTxTimeout > 0 {
 		f.idleMin = float64(f.cfg.IdleTxTimeout) / 60
@@ -231,6 +233,7 @@ func (f *connForm) config() db.Config {
 	cfg.Name = strings.TrimSpace(cfg.Name)
 	cfg.Host = strings.TrimSpace(cfg.Host)
 	cfg.StatementTimeout = int(f.timeout)
+	cfg.KeepAlive = int(f.keepAlive)
 	switch {
 	case f.idleNever:
 		cfg.IdleTxTimeout = -1
@@ -456,7 +459,7 @@ func (f *connForm) pageLabel(page int) string {
 		}
 		return "Network"
 	case pageOptions:
-		if f.cfg.AutoConnect || f.commit != commitLabels[0] || f.idleNever || f.idleMin > 0 || f.idleConnNever || f.idleConnMin > 0 || f.timeout > 0 {
+		if f.cfg.AutoConnect || f.commit != commitLabels[0] || f.idleNever || f.idleMin > 0 || f.idleConnNever || f.idleConnMin > 0 || f.timeout > 0 || f.keepAlive > 0 {
 			return "Options •"
 		}
 		return "Options"
@@ -754,51 +757,6 @@ func (a *App) networkPage(c *ui.Context, f *connForm) {
 		a.fileField(c, &f.cfg.SSH.KeyPath, "~/.ssh/id_ed25519", "Choose a Private Key")
 	})
 	a.sshSecretFields(c, f)
-}
-
-// optionsPage holds how the app behaves with the connection: when it
-// connects, commits, and gives up on idle transactions and slow
-// statements.
-func optionsPage(c *ui.Context, f *connForm, engine db.Engine) {
-	pal := widgets.PaletteOf(c)
-	ui.Field(c, "Auto-connect", func() {
-		ui.Checkbox(c, &f.cfg.AutoConnect, "Connect as DGopher starts, and when its editors are shown")
-	}).Description("Off, the connection opens when you open it, or run a statement in one of its editors.")
-	if engine.Transactions() {
-		ui.Field(c, "Commit", func() {
-			ui.Select(c, &f.commit, commitLabels).Label("Commit mode")
-		})
-		ui.Field(c, "Idle transactions", func() {
-			ui.Row(c).Gap(8).Children(func() {
-				if !f.idleNever {
-					ui.NumberInput(c, &f.idleMin, 0, 1440, 5).Label("Minutes")
-					ui.Text(c, "minutes").TextColor(pal.Muted)
-				}
-				ui.Checkbox(c, &f.idleNever, "Never roll back")
-			})
-		}).Description(fmt.Sprintf("A transaction left idle this long is rolled back, after a warning you can cancel. 0 takes the environment's default: %d minutes on %s.",
-			int(connection.DefaultIdleTx(db.Environments()[f.env]).Minutes()), db.Environments()[f.env].Label()))
-	}
-	if !engine.IsFile() {
-		ui.Field(c, "Idle connection", func() {
-			ui.Row(c).Gap(8).Children(func() {
-				if !f.idleConnNever {
-					ui.NumberInput(c, &f.idleConnMin, 0, 1440, 5).Label("Minutes")
-					ui.Text(c, "minutes").TextColor(pal.Muted)
-				}
-				ui.Checkbox(c, &f.idleConnNever, "Never disconnect")
-			})
-		}).Description(fmt.Sprintf("A connection unused this long disconnects; its editors stay, and connect it again when you run. 0 takes the environment's default: %s on %s.",
-			idleSpan(connection.DefaultIdleConnection(db.Environments()[f.env])), db.Environments()[f.env].Label()))
-	}
-	if engine.IsSQL() {
-		ui.Field(c, "Statement timeout", func() {
-			ui.Row(c).Gap(8).Children(func() {
-				ui.NumberInput(c, &f.timeout, 0, 86400, 30).Label("Seconds")
-				ui.Text(c, "seconds, 0 for none").TextColor(pal.Muted)
-			})
-		})
-	}
 }
 
 func (f *connForm) fileError(e db.Engine) string {
@@ -1213,7 +1171,7 @@ func remote(cfg *db.Config) bool {
 func reconnectNeeded(old, cfg db.Config) bool {
 	strip := func(c db.Config) db.Config {
 		c.ID, c.Name, c.Folder, c.Color, c.Env, c.Commit = "", "", "", "", "", ""
-		c.StatementTimeout, c.IdleTxTimeout, c.IdleConnectionTimeout = 0, 0, 0
+		c.StatementTimeout, c.IdleTxTimeout, c.IdleConnectionTimeout, c.KeepAlive = 0, 0, 0, 0
 		c.KeySeparator, c.Catalog = "", nil
 		return c
 	}

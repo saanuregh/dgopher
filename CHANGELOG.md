@@ -6,6 +6,9 @@ The changes of each version of DGopher.
 
 ### Added
 
+- **Keep-alive** on a connection's Options page pings its idle sessions
+  every so many seconds, so that firewalls and proxies do not drop them,
+  as DBeaver's Keep-Alive does. Off by default; imported from DBeaver.
 - **MongoDB** as an engine family of its own, and **FerretDB** as an
   engine of it, with its own name and version. Connect to one server, a
   replica set or a sharded cluster, with `mongodb://` and
