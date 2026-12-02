@@ -48,7 +48,8 @@ func check(s system) error {
 	if err := s.run(nil, "go", "vet", "./..."); err != nil {
 		return err
 	}
-	return s.run(nil, "go", "test", "./...")
+	// The app package alone passes go test's ten minutes on a slow runner.
+	return s.run(nil, "go", "test", "-timeout", "30m", "./...")
 }
 
 func test(s system, args []string) error {

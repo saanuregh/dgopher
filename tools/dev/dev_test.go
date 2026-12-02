@@ -321,7 +321,7 @@ func TestCheckStopsAtUnformattedFiles(t *testing.T) {
 	if err := check(f.system()); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"go vet ./...", "go test ./..."}; !slices.Equal(f.ran, want) {
+	if want := []string{"go vet ./...", "go test -timeout 30m ./..."}; !slices.Equal(f.ran, want) {
 		t.Errorf("ran %q, want %q", f.ran, want)
 	}
 
