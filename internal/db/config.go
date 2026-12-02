@@ -194,6 +194,9 @@ type Config struct {
 	// IdleConnectionTimeout disconnects the connection after so many
 	// seconds without use; 0 takes the environment's default, -1 never.
 	IdleConnectionTimeout int `json:"idleConnectionTimeout,omitempty"`
+	// KeepAlive pings the connection's idle sessions every so many
+	// seconds, so that firewalls and proxies do not drop them; 0 never.
+	KeepAlive int `json:"keepAlive,omitempty"`
 	// AutoConnect opens the connection as the app starts, and lets an
 	// editor shown while it is closed open it; off, it opens when asked.
 	AutoConnect bool `json:"autoConnect,omitempty"`
@@ -515,6 +518,9 @@ func (c *Config) Validate() error {
 	}
 	if c.IdleConnectionTimeout < -1 {
 		errs = append(errs, "the idle connection timeout must be -1 (never), 0 (default) or more")
+	}
+	if c.KeepAlive < 0 {
+		errs = append(errs, "the keep-alive interval cannot be negative")
 	}
 	if sources > 1 {
 		errs = append(errs, "choose one way to get the password: ask, an environment variable, a command or a cloud identity")

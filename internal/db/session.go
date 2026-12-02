@@ -50,6 +50,11 @@ type Session struct {
 	// the next statement is refused (ErrSessionReset).
 	ran          bool
 	resetPending bool
+	// sentAt is when the session last sent something, a keep-alive ping
+	// included (DB.KeepAlive); txLost, the loss of the transaction a
+	// failed keep-alive ping found open, which the next statement reports.
+	sentAt time.Time
+	txLost error
 	// messages keeps what the server said besides results and errors, as
 	// SQL Server's PRINT, until TakeMessages.
 	messages messageLog
@@ -129,10 +134,11 @@ var ErrSessionReset = errors.New("the connection was lost and made again: USE, s
 // Session starts a session on a connection of its own.
 func (d *DB) Session(ctx context.Context) (*Session, error) {
 	d.touch()
-	s := &Session{db: d}
+	s := &Session{db: d, sentAt: time.Now()}
 	if err := s.connect(ctx); err != nil {
 		return nil, err
 	}
+	d.addSession(s)
 	return s, nil
 }
 
@@ -191,6 +197,7 @@ func (s *Session) Close() error {
 	defer s.mu.Unlock()
 	s.closeCursor()
 	s.closed = true
+	s.db.removeSession(s)
 	if s.q == nil {
 		return nil
 	}
@@ -1149,7 +1156,11 @@ func (s *Session) SessionDatabase(ctx context.Context) (name string, ok bool, er
 // statements had run on the lost one.
 func (s *Session) ready(ctx context.Context) error {
 	s.db.touch()
+	s.sentAt = time.Now()
 	if err := s.ensureConnection(ctx); err != nil {
+		return err
+	}
+	if err := s.takeTxLost(); err != nil {
 		return err
 	}
 	return s.takeReset()

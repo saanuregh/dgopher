@@ -157,6 +157,7 @@ func mapConnection(id string, c connection, types map[string]connectionType, cre
 	if cfg.ClickHouseProtocol == "" {
 		cfg.ClickHouseProtocol = t.protocol
 	}
+	cfg.KeepAlive = max(0, conf.KeepAlive)
 	cfg.User = cmp.Or(creds.get(id, "#connection", "user"), conf.User, cfg.User)
 	cfg.Password = cmp.Or(creds.get(id, "#connection", "password"), conf.Password, cfg.Password)
 	if conf.AuthModel != "" && conf.AuthModel != "native" {

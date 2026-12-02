@@ -145,6 +145,8 @@ To build from source, see [Development](docs/development.md).
   Entra ID, or Kerberos on PostgreSQL and SQL Server.
 - TLS with a custom CA and client certificates, SSH tunnels through jump
   hosts with host keys checked, and SOCKS5 or HTTP proxies.
+- Keep-alive: idle sessions pinged so that firewalls and proxies do not
+  drop them.
 - Read-only connections are enforced in the app and on the server (on
   TiDB, which refuses the server's setting, by the app alone).
 - Columns such as `password`, `token` or `card_number` show `••••••`, and

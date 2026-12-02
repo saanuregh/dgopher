@@ -28,3 +28,25 @@ func TestIdleConnectionLimit(t *testing.T) {
 		}
 	}
 }
+
+// Only a SQL server's sessions are kept alive: local files have no
+// network, Redis's client pings by itself, and MongoDB holds no session.
+func TestKeepAliveInterval(t *testing.T) {
+	cases := []struct {
+		cfg  db.Config
+		want time.Duration
+	}{
+		{db.Config{Engine: db.Postgres}, 0},
+		{db.Config{Engine: db.Postgres, KeepAlive: 120}, 2 * time.Minute},
+		{db.Config{Engine: db.SQLServer, KeepAlive: 30}, 30 * time.Second},
+		{db.Config{Engine: db.SQLite, KeepAlive: 60}, 0},
+		{db.Config{Engine: db.DuckDB, KeepAlive: 60}, 0},
+		{db.Config{Engine: db.Redis, KeepAlive: 60}, 0},
+		{db.Config{Engine: db.MongoDB, KeepAlive: 60}, 0},
+	}
+	for _, tc := range cases {
+		if got := KeepAliveInterval(&tc.cfg); got != tc.want {
+			t.Errorf("%s %d: %s, want %s", tc.cfg.Engine, tc.cfg.KeepAlive, got, tc.want)
+		}
+	}
+}
