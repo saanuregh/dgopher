@@ -20,8 +20,7 @@ type ConfirmRequest struct {
 	Conn      *connection.Conn
 	Title     string
 	Reasons   []string
-	Preview   string          // the statements, as they will run
-	Details   []ConfirmDetail // what the user agrees to, as where a password goes
+	Preview   string // the statements, as they will run
 	TypeName  bool
 	Typed     string
 	Action    string
@@ -38,22 +37,13 @@ type ConfirmRequest struct {
 	// with OnExtra, as one to look before running.
 	Extra   string
 	OnExtra func()
-	// Trust marks the question whether to connect to a destination.
-	Trust bool
-	// Harmless marks a request by which nothing is lost, as connecting or
-	// watching a server: its button is the accent's, not red, which stays
+	// Harmless marks a request by which nothing is lost, as watching a
+	// server: its button is the accent's, not red, which stays
 	// for what changes or deletes.
 	Harmless bool
 	// Answered is set by the buttons: closed otherwise, the request was
 	// cancelled.
 	Answered bool
-}
-
-// ConfirmDetail is a row of what a request asks the user to agree to.
-type ConfirmDetail struct {
-	Label, Value string
-	// Changed marks a row that differs from what the user agreed to last.
-	Changed bool
 }
 
 // EnvBand is the band across the top of a dialog that names the
@@ -106,15 +96,6 @@ func ConfirmView(c *ui.Context, r *ConfirmRequest) {
 				ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
 					ui.Icon(c, IconInfo).TextColor(pal.Muted).FontSize(IconMedium)
 					ui.Text(c, note).TextColor(pal.Muted).Grow(1).Shrink(1)
-				})
-			}
-			if len(r.Details) > 0 {
-				ui.Scroll(c).MaxHeight(300).Radius(RadiusLarge).Border(1, t.Border).Children(func() {
-					ui.Column(c).Padding(10).Gap(6).Children(func() {
-						for _, d := range r.Details {
-							detailRow(c, d)
-						}
-					})
 				})
 			}
 			if r.Preview != "" {
@@ -180,22 +161,5 @@ func ConfirmView(c *ui.Context, r *ConfirmRequest) {
 				}
 			})
 		})
-	})
-}
-
-// detailRow draws a row of a request's details, a changed one in the
-// warning color and said to be changed, which a color alone would not
-// tell everyone.
-func detailRow(c *ui.Context, d ConfirmDetail) {
-	t := c.Theme()
-	pal := PaletteOf(c)
-	ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-		label := ui.Text(c, d.Label).FontSize(TextBody).Width(140).Shrink(0).TextColor(pal.Muted)
-		value := ui.Text(c, d.Value).FontSize(TextBody).Grow(1).Shrink(1).Selectable()
-		if d.Changed {
-			label.TextColor(t.Warning).Bold()
-			value.TextColor(t.Warning)
-			ui.Text(c, "changed").FontSize(TextMeta).Bold().TextColor(t.Warning).Shrink(0)
-		}
 	})
 }

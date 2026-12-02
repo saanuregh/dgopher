@@ -193,18 +193,24 @@ var appearing = &ui.Motion{Opacity: 0, Scale: 0.9, Collapse: true}
 // IconButton is a borderless button showing an icon, muted until pointed
 // at, so that the chrome stays behind the work.
 func IconButton(c *ui.Context, ic *ui.SVG, label string) ui.Element {
-	return iconButton(c, ic, label, false)
+	return iconButton(c, ic, label, label, false)
 }
 
 // ToggleIconButton is an IconButton that shows whether what it switches
 // is on.
 func ToggleIconButton(c *ui.Context, ic *ui.SVG, label string, on bool) ui.Element {
-	return iconButton(c, ic, label, on)
+	return iconButton(c, ic, label, label, on)
 }
 
-func iconButton(c *ui.Context, ic *ui.SVG, label string, on bool) ui.Element {
+// ToggleIconButtonTip is ToggleIconButton whose tooltip says tip, where
+// label names it for assistive technology, as an action said in full.
+func ToggleIconButtonTip(c *ui.Context, ic *ui.SVG, label, tip string, on bool) ui.Element {
+	return iconButton(c, ic, label, tip, on)
+}
+
+func iconButton(c *ui.Context, ic *ui.SVG, label, tip string, on bool) ui.Element {
 	t := c.Theme()
-	b := ui.ButtonBase(c).Label(label).Tooltip(label).Padding(4).Radius(RadiusMedium)
+	b := ui.ButtonBase(c).Label(label).Tooltip(tip).Padding(4).Radius(RadiusMedium)
 	col := PaletteOf(c).Muted
 	switch {
 	case on:

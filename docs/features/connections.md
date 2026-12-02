@@ -41,19 +41,88 @@ change the form's.
 
 ## The connection form
 
-- **General** holds what most connections need: where the database is, who
-  connects and where the password comes from, the environment, a color, and
-  read-only.
-- **Options** holds auto-connect, the commit mode, the idle-transaction and
-  idle-connection limits, the [keep-alive](#keep-alive) interval, and the
-  statement timeout.
-- **Network** holds TLS, the proxy and SSH. It is marked when SSH, a proxy
-  or a client certificate is set.
-- **Test Connection** shows that it is testing, then reports the server's
-  version and how long connecting took. A failure shows in full above the
-  dialog's buttons, to read and copy.
+**New connection** (⌘N) opens one large sheet in three parts: the engine
+list, the form, and a panel with the connection's route.
+
+- **The engine list** is grouped by kind. Its search box (⌘K) finds an
+  engine, and also takes a pasted [connection URL](#connection-urls) or a
+  file's path. The form follows the engine chosen at once. Editing a
+  connection hides the list; **Change engine** brings it back.
+- **The form** is one scroll, in sections:
+  - **Server**: where the database is, or its file.
+  - **Sign in**: the user, and the password. Where the password comes
+    from (the keychain, an environment variable, a command, asked every
+    time, or a cloud identity) is a menu on the Password label's line. A
+    password kept in the keychain shows a lock in its field, whose tooltip
+    says where; the other sources have one line under the field.
+  - **Safety**: the environment, read-only, and no rows to the AI chat.
+  - **Shown as**: the name, the color (**Auto** takes the environment's),
+    the ID when editing, the project (when there are several) and the
+    folder. Editing, the header names the project.
+  - **Network**: TLS, the SSH tunnel and the proxy, each opening in place.
+  - **Options**: auto-connect, the commit mode, the idle-transaction and
+    idle-connection limits, the [keep-alive](#keep-alive) interval, and the
+    statement timeout. The heading opens and closes them.
+- **The route panel** shows the connection's row as the navigator will
+  show it, and the route to the server as hops: a proxy, an SSH tunnel,
+  then the server and sign in. A file has a single hop.
+- **Test Connection** (⌘T) ticks each hop with how long it took, then
+  reports the server's version and whether TLS was used. A failure marks
+  its hop and keeps the reason, to read and copy; **Show Field** (F6) goes
+  to the field it is about. ⌘T or **Stop** stops a test that runs. Any
+  change to the form sets the route back to not tested.
+- A test that needs a password, a new SSH host key trusted, or your
+  agreement to a shared connection asks in the route panel.
+- **Save** (⌘S) saves. A refused Save says why under the field at fault,
+  or over the buttons.
+- **Save and Connect** keeps the sheet open while it connects, the route
+  ticking, and closes it once connected. A failure stays in the panel.
 - **Auto-connect** (off by default) opens the connection when DGopher
   starts, and connects its editors as they come into view.
+- In a narrow window the route panel goes first, then the engine list;
+  the result of a test then shows over the buttons.
+
+With no project open, the sheet opens at once. **Save in**, under Shown
+as, names the folder of a new project, made when you save; **Choose…**
+picks another, and **Add Existing Folder…** lists one that exists
+instead.
+
+The sheet's keys are fixed: they cannot be changed in the keymap.
+
+Where DGopher differs from DBeaver:
+
+- One sheet in place of a wizard with pages and tabs.
+- A URL goes in the engine list's search box; there is no separate URL
+  field.
+- A connection to another machine shows no environment chosen until you
+  pick one, and does not save without it.
+- Test Connection reports each hop of the route, with where a failure
+  happened.
+
+## While connecting
+
+A connect that needs nothing from you stays silent. One that asks
+something, or fails, shows one connecting surface, drawn on the
+connection's route:
+
+- **Questions** sit on the hop they are about: agreeing to a shared
+  connection's route ([why](../safety.md#connections-from-a-project-file)),
+  the password, and a new SSH host key to compare and trust. The
+  password is still asked before anything opens. When several connects
+  wait, the surface counts them, as "1 of 3".
+- **Once answered,** the hops tick as they connect; the surface closes by
+  itself once connected. **Stop** stops the connect; Esc hides the
+  surface and the connect goes on. Esc on a question cancels it.
+- **"Could not connect"** marks the hop that failed and gives the reason,
+  with **Copy**. Its main button follows the cause: **Edit Connection**
+  for a setting at fault, which opens the form at that field, or
+  **Retry** for what may pass next time. The failure is also in the
+  notifications.
+- A changed SSH host key is refused: the surface says so and offers only
+  **Copy** and **Close**.
+
+Quiet reconnects ([after sleep](#after-sleep-or-a-network-change)) and
+a failure an open view reports itself show no surface.
 
 ## Folders
 
@@ -65,8 +134,8 @@ Folders nest, and belong to one project; they are saved in its
   folder's, and a connection's. From a connection, the folder is made beside it and the
   connection moves into it.
 - Move a connection by dragging it onto a folder, or onto the project's
-  name for the top level; by its **Move to Folder** menu; or with **Folder** on
-  the form's General page, shown once the project has a folder. Folders
+  name for the top level; by its **Move to Folder** menu; or with **Folder**
+  under the form's Shown as, shown once the project has a folder. Folders
   drag too, but not into themselves.
 - **Rename…** (F2) renames a folder, and the folders in it follow.
 - **Delete…** (Delete) asks first, then deletes the folder and the folders
@@ -102,9 +171,10 @@ It decides what asks before running; see [Safety model](../safety.md).
 
 ## Connection URLs
 
-Paste a URL, or a file path, into **From URL** to fill in the form,
-including TLS. The field shows for a new connection; one being edited is
-filled in already.
+Paste a URL, or a file path, into the engine list's search box to fill in
+the form, including TLS. It is read on paste or ↵; a URL it cannot read
+says why, and changes nothing. Editing a connection shows the
+list after **Change engine**.
 
 - Schemes: `postgres://`, `postgresql://`, `cockroachdb://`,
   `cockroach://`, `yugabytedb://`, `timescaledb://`, `mysql://`,
@@ -195,14 +265,20 @@ asked every time. [Secrets](../safety.md#secrets) explains each.
 
 ## SSH tunnels
 
-- Log in with the SSH agent, a key file with a passphrase, or a password.
-  The passphrase or password can come from the keychain or a command.
+- **Sign in with** ticks the ways to try, in turn: the SSH agent, a key
+  file with a passphrase, a password. Each shows only its own fields, and
+  only the ways ticked are saved. **Jump hosts…** adds the jump hosts.
+- **Secrets from** (keychain or command) is one menu for the tunnel. A
+  command prints the key's passphrase while a key file is ticked, else the
+  password.
 - Jump hosts work as `ssh -J` does. A jump host logs in with the key file
   or the agent; the password goes only to the final SSH host. So a tunnel
   through jump hosts needs a key or the agent.
 - Host keys are checked against `known_hosts`, including each jump host's.
-  A new host must be trusted explicitly after you compare its fingerprint.
-  A changed host key is refused as a possible attack.
+  A new host must be trusted explicitly after you compare its fingerprint:
+  when connecting, the question shows on the SSH tunnel's hop of the
+  [connecting route](#while-connecting); in the form's test, in its route
+  panel. A changed host key is refused as a possible attack.
 - **A tunnel that ends after connecting,** as when the network drops or
   the SSH server restarts, fails its connection with "SSH tunnel closed"
   and the reason, in a dialog. Open transactions were lost with it: each
@@ -244,7 +320,7 @@ the wake, so sleep does not count as idle time.
 
 ## Keep-alive
 
-**Keep-alive** on the Options page pings each idle session of a
+**Keep-alive**, under the form's Options, pings each idle session of a
 connection every so many seconds, so that a firewall, NAT or proxy with
 an idle timeout does not drop it. A session is an editor's or a data
 grid's own connection to the server. It is off (0) by default, as in

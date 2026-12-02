@@ -223,18 +223,27 @@ func Open(ctx context.Context, cfg Config, knownHosts []string) (*DB, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
+	// A proxy alone only listens here, and is dialed as the driver first
+	// connects: its stage, then the server's, are reported before either
+	// is reached.
+	reportRoute(ctx, &cfg)
 	ep, r, err := openRoute(ctx, &cfg, knownHosts)
 	if err != nil {
 		return nil, redact(err, cfg)
 	}
+	reportStage(ctx, StageServer)
 	d, err := openWith(ctx, cfg, ep, r)
 	if err != nil {
+		if f, ok := r.(*netproxy.Forwarder); ok {
+			err = withProxyFailure(err, f.DialErr())
+		}
 		if r != nil {
 			r.Close()
 		}
 		return nil, redact(err, cfg)
 	}
 	d.ownsRoute = r != nil
+	reportStage(ctx, StageDone)
 	return d, nil
 }
 
@@ -802,7 +811,7 @@ func redact(err error, cfg Config) error {
 	if msg == err.Error() {
 		return err
 	}
-	re := &redactedError{msg: msg, kind: ClassifyConnectError(err)}
+	re := &redactedError{msg: msg, kind: ClassifyConnectError(err), hop: HopOf(err)}
 	var ce *secretcmd.CommandError
 	var hk *sshtunnel.HostKeyError
 	switch {
@@ -861,11 +870,13 @@ func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) 
 // failure, its own text redacted too, for the audit log to leave out what
 // the command printed; an unknown SSH host key, for the app to ask about.
 // Nothing else of the original is reachable, as it may quote a secret, so
-// it keeps the original's class for ClassifyConnectError.
+// it keeps the original's class for ClassifyConnectError, and where it
+// happened for HopOf.
 type redactedError struct {
 	msg  string
 	kept error
 	kind ProblemKind
+	hop  ConnectStage
 }
 
 func (e *redactedError) Error() string { return e.msg }

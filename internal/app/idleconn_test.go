@@ -208,22 +208,21 @@ func TestConnFormIdleConnection(t *testing.T) {
 	f := a.connForm
 	tt := ui.NewTester(a.view, 1000, 1400)
 	tt.Frame()
-	if err := tt.Click("Options •"); err != nil {
-		t.Fatalf("%v: %q", err, tt.Texts())
+	if !tt.HasText("1 changed") {
+		t.Fatalf("the Options heading does not count the limit: %q", tt.Texts())
 	}
-	tt.Frame()
-	if f.idleConnMin != 90 || !testutil.HasTextContaining(tt, "1 hour on Production") {
-		t.Fatalf("loaded %v: %q", f.idleConnMin, tt.Texts())
+	clickOptions(t, tt)
+	if tip, _ := tt.Access("Disconnect when idle for"); f.idleConnText != "90" || !strings.Contains(tip.Description, "1 hour on Production") {
+		t.Fatalf("loaded %q, tooltip %q: %q", f.idleConnText, tip.Description, tt.Texts())
 	}
 	for _, c := range []struct {
-		min   float64
-		never bool
-		want  int
-	}{{30, false, 1800}, {30, true, -1}, {0, false, 0}} {
-		f.idleConnMin, f.idleConnNever = c.min, c.never
+		text string
+		want int
+	}{{"30", 1800}, {"never", -1}, {"", 0}} {
+		f.idleConnText = c.text
 		cfg := f.config()
 		if cfg.IdleConnectionTimeout != c.want {
-			t.Errorf("%v minutes, never %v: saved %d", c.min, c.never, cfg.IdleConnectionTimeout)
+			t.Errorf("%q: saved %d", c.text, cfg.IdleConnectionTimeout)
 		}
 		if reconnectNeeded(f.loaded, cfg) {
 			t.Errorf("%d asks to reconnect", cfg.IdleConnectionTimeout)
@@ -231,7 +230,7 @@ func TestConnFormIdleConnection(t *testing.T) {
 	}
 	a.syncEngineChoice(f, db.SQLite)
 	tt.Frame()
-	if testutil.HasTextContaining(tt, "Idle connection") {
+	if testutil.HasTextContaining(tt, "Disconnect when idle for") {
 		t.Fatalf("a file offers to disconnect: %q", tt.Texts())
 	}
 }

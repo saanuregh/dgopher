@@ -8,23 +8,62 @@ import (
 	"dgopher/internal/db"
 )
 
-// formError is a reason the connection form is refused, with the page
-// holding the field it is about, which the form switches to.
+// formField is a field of the connection form a refusal can point at:
+// the form shows the refusal under it and puts the focus there.
+// fieldNone is a refusal of no field, shown over the buttons.
+type formField int
+
+const (
+	fieldNone formField = iota
+	fieldHost
+	fieldPort
+	fieldDatabase
+	fieldNodes
+	fieldMaster
+	fieldUser
+	fieldPassword
+	fieldSentinelPassword
+	fieldEnvironment
+	fieldName
+	fieldID
+	fieldColor
+	fieldProject
+	fieldSaveIn
+	fieldIdleTx
+	fieldIdleConn
+	fieldKeepAlive
+	fieldTimeout
+	fieldTLS
+	fieldClientCert
+	fieldClientKey
+	fieldSSHHost
+	fieldSSHPort
+	fieldSSHUser
+	fieldSSHJump
+	fieldSSHKey
+	fieldSSHPassword
+	fieldSSHSecret
+	fieldProxyHost
+	fieldProxyPort
+	fieldProxyPassword
+)
+
+// formError is a reason the connection form is refused, with the field it
+// is about.
 type formError struct {
-	page int
-	err  error
+	field formField
+	err   error
 }
 
 func (e formError) Error() string { return e.err.Error() }
 func (e formError) Unwrap() error { return e.err }
 
-// pageOf is the page holding what err is about: the General page unless
-// err says otherwise.
-func pageOf(err error) int {
+// fieldOf is the field err is about, fieldNone when it names none.
+func fieldOf(err error) formField {
 	if fe, ok := errors.AsType[formError](err); ok {
-		return fe.page
+		return fe.field
 	}
-	return pageGeneral
+	return fieldNone
 }
 
 // portProblem is why a port typed in the form is refused, "" when it is
@@ -47,32 +86,106 @@ func (f *connForm) portsProblem(e db.Engine) error {
 		return nil
 	}
 	if why := portProblem(f.port, "port"); why != "" {
-		return formError{pageGeneral, errors.New(why)}
+		return formError{fieldPort, errors.New(why)}
 	}
 	if f.cfg.SSH.Enabled {
 		if why := portProblem(f.sshPort, "SSH port"); why != "" {
-			return formError{pageNetwork, errors.New(why)}
+			return formError{fieldSSHPort, errors.New(why)}
 		}
 	}
 	if f.proxy != 0 {
 		if why := portProblem(f.proxyPort, "proxy port"); why != "" {
-			return formError{pageNetwork, errors.New(why)}
+			return formError{fieldProxyPort, errors.New(why)}
 		}
 	}
 	return nil
 }
 
-// validateForm is cfg.Validate, its error on the Network page when only
-// the network's settings fail.
+// validateForm is cfg.Validate, its error about the first field of the
+// form it names.
 func validateForm(cfg *db.Config) error {
 	err := cfg.Validate()
 	if err == nil {
 		return nil
 	}
-	rest := *cfg
-	rest.SSH, rest.Proxy, rest.CertFile, rest.KeyFile = db.SSHConfig{}, db.ProxyConfig{}, "", ""
-	if rest.Validate() == nil {
-		return formError{pageNetwork, err}
+	return formError{validationField(cfg, err), err}
+}
+
+// validationField is the first field, in the form's order, whose value
+// cfg.Validate refuses with err: the one whose repair changes what
+// Validate says. Validate names every problem in one error, so the field
+// is found by trying each repair rather than by reading the text.
+func validationField(cfg *db.Config, err error) formField {
+	switch {
+	case cfg.Engine.IsFile() && strings.TrimSpace(cfg.Database) == "":
+		return fieldDatabase
+	case !cfg.Engine.IsFile() && strings.TrimSpace(cfg.Host) == "":
+		return fieldHost
+	case strings.TrimSpace(cfg.Name) == "":
+		return fieldName
 	}
-	return err
+	for _, repair := range validationRepairs {
+		c := *cfg
+		field := repair(&c)
+		if field == fieldNone {
+			continue
+		}
+		if again := c.Validate(); again == nil || again.Error() != err.Error() {
+			return field
+		}
+	}
+	return fieldNone
+}
+
+// validationRepairs each set one field of a config to a value Validate
+// takes, in the form's order, and return that field; fieldNone when the
+// field is empty and needs no repair.
+var validationRepairs = []func(c *db.Config) formField{
+	func(c *db.Config) formField {
+		if c.Engine.IsFile() || c.Database == "" {
+			return fieldNone
+		}
+		c.Database = ""
+		return fieldDatabase
+	},
+	func(c *db.Config) formField { c.Redis.Nodes = ""; return fieldNodes },
+	func(c *db.Config) formField { c.Redis.Master = "master"; return fieldMaster },
+	func(c *db.Config) formField { c.Port = 0; return fieldPort },
+	func(c *db.Config) formField { c.TLS = db.TLSVerifyFull; return fieldTLS },
+	func(c *db.Config) formField {
+		c.Identity, c.IdentityRegion, c.IdentityProfile, c.ClearTextPassword = "", "", "", false
+		return fieldPassword
+	},
+	func(c *db.Config) formField {
+		field := fieldClientCert
+		if c.CertFile != "" && c.KeyFile == "" {
+			field = fieldClientKey
+		}
+		c.CertFile, c.KeyFile = "", ""
+		return field
+	},
+	func(c *db.Config) formField {
+		if strings.TrimSpace(c.SSH.Host) != "" {
+			return fieldNone
+		}
+		c.SSH.Host = "ssh"
+		return fieldSSHHost
+	},
+	func(c *db.Config) formField {
+		if strings.TrimSpace(c.SSH.User) != "" {
+			return fieldNone
+		}
+		c.SSH.User = "ssh"
+		return fieldSSHUser
+	},
+	func(c *db.Config) formField { c.SSH.Port = 0; return fieldSSHPort },
+	func(c *db.Config) formField { c.SSH.Jump = ""; return fieldSSHJump },
+	func(c *db.Config) formField {
+		field := fieldProxyPort
+		if strings.TrimSpace(c.Proxy.Host) == "" {
+			field = fieldProxyHost
+		}
+		c.Proxy.Host, c.Proxy.Port = "proxy", 1080
+		return field
+	},
 }

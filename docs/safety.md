@@ -474,7 +474,7 @@ while it shows. An editor brought back into view reconnects it if the
 connection auto-connects, and so does opening it in the sidebar again. The
 next run reconnects it and is refused once, as after a lost connection.
 
-Each connection can set its own limits on the Options page of its form:
+Each connection can set its own limits under Options in its form:
 a number of minutes, 0 for the environment's default, or Never roll back
 and Never disconnect.
 
@@ -568,10 +568,13 @@ Each connection takes its password from one source:
 | Ask every time | Not stored. Kept in memory until you disconnect. |
 | Cloud identity | Not stored. A short-lived token from `aws`, `gcloud` or `az` (PostgreSQL and MySQL). |
 
-- Before you save, the connection form says exactly where the password
-  will be kept; for the keychain, the service and the account name.
+- The password's source is a menu on the Password label's line in the
+  connection form. Before you save, the form says exactly where the
+  password will be kept: for the keychain, the lock in the field gives the
+  service and the account name in its tooltip; for the other sources, the
+  line under the field says it.
 - If no keychain is available, the app asks for passwords at each connect
-  instead of storing them.
+  instead of storing them, and the line under the field says so.
 - Project files (`dgopher.json`) never hold passwords.
 - Environment variables must start with `DGOPHER_`, so a cloned repository
   cannot make the app send, say, `GITHUB_TOKEN` to a host it chooses.
@@ -591,8 +594,10 @@ Each connection takes its password from one source:
 
 A connection you create or edit in the app is trusted when you save it. A
 connection that arrived in `dgopher.json` from someone else asks before it
-first connects. The prompt lists every field that decides where the
-password goes and how safely:
+first connects. The question shows on the
+[connecting surface](features/connections.md#while-connecting), or in the
+route panel when the form tests it. It lists every field that decides
+where the password goes and how safely:
 
 - the server, TLS and whether it is verified, the CA file, and a client
   certificate;

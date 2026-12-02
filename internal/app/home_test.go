@@ -37,9 +37,9 @@ func TestStartPageLeadsWithWhatThereIsToOpen(t *testing.T) {
 	if tt.HasText("Dig into your databases.") || tt.HasText("Try the sample") {
 		t.Errorf("a project with a connection is still shown how to begin: %q", tt.Texts())
 	}
-	conns, recent, begin := named(t, tt, "Open lite"), named(t, tt, "Open new.sql"), named(t, tt, "Paste a URL…")
+	conns, recent, begin := named(t, tt, "Open lite"), named(t, tt, "Open new.sql"), named(t, tt, "New Connection…")
 	if !(conns.Y < recent.Y && recent.Y < begin.Y) {
-		t.Fatalf("the connection at %v, the recent query at %v, Paste a URL at %v: not in that order", conns, recent, begin)
+		t.Fatalf("the connection at %v, the recent query at %v, New Connection at %v: not in that order", conns, recent, begin)
 	}
 	if !tt.HasText("Recent Queries") {
 		t.Error("the query files have no heading")

@@ -90,7 +90,7 @@ To build from source, see [Development](docs/development.md).
 2. Take the one-minute tour the start page offers.
 3. Press ⇧⌘P (Ctrl+Shift+P on Linux and Windows) for the command palette, or ⌘N
    for a new connection. You can paste a connection URL such as
-   `postgres://user@host/db` into the form, or choose Neon or Supabase.
+   `postgres://user@host/db` into its engine search, or choose Neon or Supabase.
 
 ## Features
 

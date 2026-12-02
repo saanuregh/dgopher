@@ -7,8 +7,10 @@ import (
 	"errors"
 	"net"
 	"strings"
+	"sync"
 	"syscall"
 
+	"dgopher/internal/netproxy"
 	"dgopher/internal/sshtunnel"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/proto"
@@ -40,6 +42,11 @@ const (
 	ProblemTunnelClosed
 	ProblemKeychain
 	ProblemReadOnlyRefused
+	ProblemProxy
+
+	// lastProblemKind is the last kind above, for the tests that cover
+	// every kind.
+	lastProblemKind = ProblemProxy
 )
 
 var problemHints = map[ProblemKind]string{
@@ -55,6 +62,7 @@ var problemHints = map[ProblemKind]string{
 	ProblemTunnelClosed:     "The SSH tunnel closed, so the connection to the database was lost.",
 	ProblemKeychain:         "A saved password could not be read from the keychain. Unlock the keychain, or edit the connection.",
 	ProblemReadOnlyRefused:  "This server refuses the read-only setting, as TiDB does: set the connection's engine to TiDB, whose read-only is the app's check.",
+	ProblemProxy:            "The proxy could not be reached, or it refused the connection or its user and password. Check the proxy's host, port and login.",
 }
 
 // Hint is a short plain-language cause and next step, "" for ProblemUnknown.
@@ -86,11 +94,64 @@ func (e *SecretReadError) Error() string {
 }
 func (e *SecretReadError) Unwrap() error { return e.Err }
 
+// proxyFailedError is a driver's error whose cause is the proxy's
+// failure, which the driver could not see: it dialed a local port that
+// forwards through the proxy, or the proxy's error stayed inside the
+// driver. Its text is the driver's.
+type proxyFailedError struct {
+	err   error
+	proxy *netproxy.Error
+}
+
+func (e *proxyFailedError) Error() string   { return e.err.Error() }
+func (e *proxyFailedError) Unwrap() []error { return []error{e.err, e.proxy} }
+
+// withProxyFailure puts the proxy's failure, when dialErr is one, under
+// err, unless err already reaches it, or says a cause of its own, as
+// another server's refused login: one dial's failure through the proxy
+// must not hide it. A driver that waited for a server, as MongoDB's
+// server selection, says only that it timed out: the proxy is why.
+func withProxyFailure(err, dialErr error) error {
+	var proxyErr *netproxy.Error
+	if err == nil || !errors.As(dialErr, &proxyErr) || errors.As(err, new(*netproxy.Error)) {
+		return err
+	}
+	if kind := ClassifyConnectError(err); kind != ProblemUnknown && kind != ProblemTimeout {
+		return err
+	}
+	return &proxyFailedError{err: err, proxy: proxyErr}
+}
+
+// lastDialErr is the last error of dials made on a driver's goroutines,
+// nil once one succeeds.
+type lastDialErr struct {
+	mu  sync.Mutex
+	err error
+}
+
+func (l *lastDialErr) set(err error) {
+	l.mu.Lock()
+	l.err = err
+	l.mu.Unlock()
+}
+
+func (l *lastDialErr) get() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.err
+}
+
 // ClassifyConnectError reads what a connect or connection error means; a
 // *redactedError answers with the class it kept.
 func ClassifyConnectError(err error) ProblemKind {
 	if err == nil {
 		return ProblemUnknown
+	}
+	// The proxy's own failure comes first: the driver's error over it,
+	// a connection that closed, does not say why.
+	var proxyErr *netproxy.Error
+	if errors.As(err, &proxyErr) {
+		return ProblemProxy
 	}
 	var redacted *redactedError
 	if errors.As(err, &redacted) {

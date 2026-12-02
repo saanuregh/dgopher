@@ -76,6 +76,18 @@ func (e *HostKeyError) Error() string {
 	return fmt.Sprintf("ssh host %s is not in known_hosts (key %s)", e.Host, e.Fingerprint)
 }
 
+// HopError is a failure to reach one of the tunnel's SSH servers, or to
+// finish the SSH handshake with it: Op is "dial" or "handshake with".
+// A failure of what the last server connects to is not a HopError.
+type HopError struct {
+	Op   string
+	Addr string // host:port as dialed
+	Err  error
+}
+
+func (e *HopError) Error() string { return "sshtunnel: " + e.Op + " " + e.Addr + ": " + e.Err.Error() }
+func (e *HopError) Unwrap() error { return e.Err }
+
 type Tunnel struct {
 	client *ssh.Client
 	// jumps are the clients of the servers before the last, closed after
@@ -171,7 +183,7 @@ func connect(ctx context.Context, cfg Config, knownHostsFiles []string, listener
 			conn, err = clients[i-1].DialContext(ctx, "tcp", addr)
 		}
 		if err != nil {
-			return fail(fmt.Errorf("sshtunnel: dial %s: %w", addr, err))
+			return fail(&HopError{Op: "dial", Addr: addr, Err: err})
 		}
 		methods := auth
 		if i < len(hops)-1 {
@@ -232,9 +244,9 @@ func handshake(ctx context.Context, conn net.Conn, addr, user string, auth []ssh
 			return nil, hostKeyErr
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, fmt.Errorf("sshtunnel: handshake with %s: %w", addr, ctxErr)
+			return nil, &HopError{Op: "handshake with", Addr: addr, Err: ctxErr}
 		}
-		return nil, fmt.Errorf("sshtunnel: handshake with %s: %w", addr, err)
+		return nil, &HopError{Op: "handshake with", Addr: addr, Err: err}
 	}
 	conn.SetDeadline(time.Time{})
 	return ssh.NewClient(clientConn, chans, reqs), nil

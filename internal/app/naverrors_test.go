@@ -192,11 +192,11 @@ func TestWelcomeCardShowsFailure(t *testing.T) {
 	if err := tt.Click("Retry"); err != nil {
 		t.Fatalf("no Retry in %q: %v", tt.Texts(), err)
 	}
-	testutil.WaitFor(t, tt, "the alert", func() bool { return countAlerts(a, "Could not connect to pg") == 1 })
+	testutil.WaitFor(t, tt, "the alert", func() bool { return failureShown(a) != nil && len(a.flows) == 1 })
 	if n := a.tabs().Len(); n != 0 {
 		t.Fatalf("Retry opened %d tabs", n)
 	}
-	a.alerts = nil
+	a.flows = nil
 	tt.Frame()
 	if err := tt.Click("Open pg"); err != nil {
 		t.Fatal(err)

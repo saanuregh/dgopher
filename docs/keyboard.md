@@ -211,6 +211,10 @@ A notebook's cells are editors: the SQL editor's keys work in them too.
 | Dashboard | F5 | Run the panels again |
 | ER diagram | ↵ | Open the chosen table's data |
 | ER diagram | Arrows | Move the chosen table |
+| Connection form | ⌘K (fixed) | Go to the engine list's search box, which also takes a URL |
+| Connection form | ⌘T (fixed) | Test the connection, or stop the test |
+| Connection form | ⌘S (fixed) | Save |
+| Connection form | F6 (fixed) | Go to the field a failed test is about |
 
 ## Your keymap file
 

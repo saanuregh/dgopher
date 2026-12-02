@@ -85,28 +85,29 @@ func TestKeepAliveOff(t *testing.T) {
 	}
 }
 
-// The Options page holds the keep-alive interval of a SQL server's
-// connection, marks itself when one is set, and saves it back; a local
-// file and Redis have none. Changing it needs no reconnect.
+// The Options section holds the keep-alive interval of a SQL server's
+// connection, counts it as changed when one is set, and saves it back; a
+// local file and Redis have none. Changing it needs no reconnect.
 func TestConnFormKeepAlive(t *testing.T) {
 	a := newTestApp(t)
 	cfg := db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "db.example", Port: 5432, Env: db.Development, KeepAlive: 120}
 	a.openConnForm(&connection.Conn{Config: cfg, Project: a.projects[0]})
 	tt := ui.NewTester(a.view, 1000, 1400)
 	tt.Frame()
-	if err := tt.Click("Options •"); err != nil {
-		t.Fatalf("the Options page is not marked: %v %q", err, tt.Texts())
+	if !tt.HasText("1 changed") {
+		t.Fatalf("the Options heading does not count it: %q", tt.Texts())
 	}
+	clickOptions(t, tt)
 	tt.Advance(time.Second) // the dialog done coming in
 	testutil.Snapshot(t, tt, "connection-form-keep-alive")
-	if !tt.HasText("Keep-alive") || !tt.HasText("seconds, 0 for off") {
+	if !tt.HasText("Keep-alive") || !tt.HasText("sec") {
 		t.Fatalf("no keep-alive field: %q", tt.Texts())
 	}
 	f := a.connForm
 	if got := f.config().KeepAlive; got != 120 {
 		t.Fatalf("saved keep-alive %d, want 120", got)
 	}
-	f.keepAlive = 0
+	f.keepAliveText = ""
 	if got := f.config(); got.KeepAlive != 0 || reconnectNeeded(f.loaded, got) {
 		t.Fatalf("turned off: keep-alive %d, reconnect %v", got.KeepAlive, reconnectNeeded(f.loaded, got))
 	}

@@ -87,8 +87,8 @@ func TestWakeReconnectFailureOnlyNotifies(t *testing.T) {
 	connects := countEvents(t, a, cn, audit.KindConnect)
 	a.checkConnectionsAfterWake()
 	testutil.WaitFor(t, tt, "the reconnect to fail", func() bool { return cn.Status == connection.StatusFailed })
-	if a.frontAlert() != nil {
-		t.Fatalf("an alert showed: %q", a.frontAlert().report.Title)
+	if a.frontAlert() != nil || a.frontFlow() != nil {
+		t.Fatalf("an alert showed: %v, surface %v", a.frontAlert(), a.frontFlow())
 	}
 	if got := countEvents(t, a, cn, audit.KindConnect); got != connects+1 {
 		t.Fatalf("%d connect attempts audited, want 1", got-connects)
@@ -127,8 +127,8 @@ func TestWakeReconnectsDeadIdleConnection(t *testing.T) {
 	testutil.WaitFor(t, tt, "the reconnect", func() bool {
 		return cn.Status == connection.StatusConnected && cn.Generation != gen && cn.Store != dead
 	})
-	if a.frontAlert() != nil {
-		t.Fatalf("an alert showed: %q", a.frontAlert().report.Title)
+	if a.frontAlert() != nil || a.frontFlow() != nil {
+		t.Fatalf("an alert showed: %v, surface %v", a.frontAlert(), a.frontFlow())
 	}
 	if !a.holds(q) || q.Conn != cn {
 		t.Fatal("the editor closed")
@@ -336,15 +336,15 @@ func TestWakeNeedsPasswordNotifies(t *testing.T) {
 	a.checkConnectionsAfterWake()
 	testutil.WaitFor(t, tt, "the connection to fail", func() bool { return cn.Status == connection.StatusFailed })
 	settle(t, a, tt)
-	if a.prompt != nil || len(a.promptQueue) > 0 || a.frontAlert() != nil {
-		t.Fatalf("prompt %v, queue %d, alert %v", a.prompt != nil, len(a.promptQueue), a.frontAlert())
+	if len(a.flows) > 0 || a.frontAlert() != nil {
+		t.Fatalf("surface %d, alert %v", len(a.flows), a.frontAlert())
 	}
 	n := a.notes[len(a.notes)-1]
 	if n.title != "Reconnect pg: a password is needed" || !slices.Contains(actionLabels(n), "Reconnect") {
 		t.Fatalf("last note %q, actions %q", n.title, actionLabels(n))
 	}
 	n.actions[slices.Index(actionLabels(n), "Reconnect")].Run()
-	testutil.WaitFor(t, tt, "the password prompt", func() bool { return a.prompt != nil })
+	testutil.WaitFor(t, tt, "the password prompt", func() bool { return asked(a, stepPassword) != nil })
 }
 
 // A quiet reconnect that would ask whether the destination is trusted
@@ -358,8 +358,8 @@ func TestWakeNeedsTrustNotifies(t *testing.T) {
 	a.checkConnectionsAfterWake()
 	testutil.WaitFor(t, tt, "the connection to fail", func() bool { return cn.Status == connection.StatusFailed })
 	settle(t, a, tt)
-	if a.confirm != nil || a.frontAlert() != nil {
-		t.Fatalf("confirm %v, alert %v", a.confirm != nil, a.frontAlert())
+	if a.confirm != nil || len(a.flows) > 0 || a.frontAlert() != nil {
+		t.Fatalf("confirm %v, surface %d, alert %v", a.confirm != nil, len(a.flows), a.frontAlert())
 	}
 	n := a.notes[len(a.notes)-1]
 	if !strings.HasPrefix(n.title, "Reconnect pg: ") || !slices.Contains(actionLabels(n), "Reconnect") {

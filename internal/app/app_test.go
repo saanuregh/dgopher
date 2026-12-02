@@ -84,13 +84,18 @@ func TestWelcome(t *testing.T) {
 		t.Fatalf("texts %q", tt.Texts())
 	}
 	testutil.Snapshot(t, tt, "welcome")
-	// No connection without a project: the project comes first.
+	// The first connection needs no project first: the sheet keeps it in
+	// one it makes on Save.
 	if err := tt.Click("New connection"); err != nil {
 		t.Fatal(err)
 	}
-	if a.connForm != nil || a.newProject == nil {
-		t.Fatal("a connection form opened without a project")
+	if a.connForm == nil || a.newProject != nil || a.connForm.saveIn == "" {
+		t.Fatal("a project was asked for before the connection")
 	}
+	a.connForm.open = false
+	tt.Frame()
+	// New Project, from the sidebar's menu, makes one as before.
+	a.openNewProject(nil)
 	a.newProject.name = "billing"
 	a.newProject.parent = t.TempDir()
 	tt.Frame()
@@ -99,7 +104,8 @@ func TestWelcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if len(a.projects) != 1 || a.connForm == nil || a.connForm.project != a.projects[0] {
+	a.openConnForm(nil)
+	if len(a.projects) != 1 || a.connForm == nil || a.connForm.project != a.projects[0] || a.connForm.saveIn != "" {
 		t.Fatalf("after creating the project: %d projects, form %+v", len(a.projects), a.connForm)
 	}
 	dir := a.projects[0].Dir
@@ -816,9 +822,9 @@ func TestConnectionFromURL(t *testing.T) {
 	a.openConnForm(nil)
 	tt.Frame()
 	f := a.connForm
-	f.url = "mysql://app:pw@db.internal:3307/shop?tls=true"
+	f.query = "mysql://app:pw@db.internal:3307/shop?tls=true"
 	a.fillFromURL(f)
-	if f.engine != "MySQL" || f.cfg.Host != "db.internal" || f.port != "3307" || f.cfg.Password != "pw" || f.url != "" || f.tls != tlsLabels[db.TLSVerifyFull] {
+	if f.engine != "MySQL" || f.cfg.Host != "db.internal" || f.port != "3307" || f.cfg.Password != "pw" || f.query != "" || f.tls != tlsLabels[db.TLSVerifyFull] {
 		t.Fatalf("form %+v", f)
 	}
 	tt.Frame()
@@ -1198,24 +1204,23 @@ func TestSharedConnectionAsksBeforeConnecting(t *testing.T) {
 	a.settings.TrustedShared = nil // as if it arrived in a pull
 	tt := ui.NewTester(a.view, 1000, 700)
 	a.Connect(cn, nil)
-	if a.confirm == nil || cn.Status != connection.StatusIdle {
+	if asked(a, stepAgree) == nil || cn.Status != connection.StatusIdle {
 		t.Fatalf("connected without asking: status %v", cn.Status)
 	}
 	tt.Frame()
 	testutil.Snapshot(t, tt, "shared-trust")
-	a.confirm.OnConfirm()
-	a.confirm = nil
+	a.answerFlow(asked(a, stepAgree))
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.disconnect(cn)
 	a.Connect(cn, nil)
-	if a.confirm != nil {
+	if a.frontFlow() != nil {
 		t.Fatal("asked again for the same destination")
 	}
 	testutil.WaitFor(t, tt, "reconnect", func() bool { return cn.Status == connection.StatusConnected })
 	a.disconnect(cn)
 	cn.Config.Database = file + "-elsewhere"
 	a.Connect(cn, nil)
-	if a.confirm == nil {
+	if asked(a, stepAgree) == nil {
 		t.Fatal("a changed destination did not ask")
 	}
 }

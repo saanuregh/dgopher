@@ -179,9 +179,10 @@ func TestMissingProjectStaysListed(t *testing.T) {
 	if !tt.HasText("gone") {
 		t.Fatalf("the missing project is not shown: %q", tt.Texts())
 	}
+	homeIn(t)
 	b.openConnForm(nil)
-	if b.connForm != nil || b.newProject == nil {
-		t.Fatal("a connection form opened for a project that cannot be read")
+	if f := b.connForm; f == nil || f.project != nil || f.saveIn == "" {
+		t.Fatal("a connection form would keep its connection in a project that cannot be read")
 	}
 }
 
@@ -403,19 +404,18 @@ func TestChangedCommandAsksAgain(t *testing.T) {
 	cn := addConn(a, db.Config{ID: "r", Name: "r", Engine: db.Redis, Host: "127.0.0.1", Port: 1, PasswordCommand: "touch " + marker})
 	a.settings.TrustedShared = nil // as if it arrived in a pull
 	a.Connect(cn, nil)
-	if a.confirm == nil || !strings.Contains(strings.Join(a.confirm.Reasons, " "), "touch "+marker) {
-		t.Fatalf("the prompt does not show the command: %+v", a.confirm)
+	if r := asked(a, stepAgree); r == nil || !strings.Contains(strings.Join(r.reasons, " "), "touch "+marker) {
+		t.Fatalf("the prompt does not show the command: %+v", r)
 	}
 	time.Sleep(100 * time.Millisecond)
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("the command ran before it was approved")
 	}
-	a.confirm.OnConfirm()
-	a.confirm = nil
+	a.answerFlow(asked(a, stepAgree))
 	a.disconnect(cn)
 	cn.Config.PasswordCommand = "touch " + marker + "-changed"
 	a.Connect(cn, nil)
-	if a.confirm == nil {
+	if asked(a, stepAgree) == nil {
 		t.Fatal("a changed command ran without asking")
 	}
 }
@@ -432,7 +432,7 @@ func TestOwnConnectionIsTrusted(t *testing.T) {
 	tt := ui.NewTester(a.view, 1000, 700)
 	cn := a.conns[0]
 	a.Connect(cn, nil)
-	if a.confirm != nil {
+	if a.frontFlow() != nil {
 		t.Fatal("asked about a connection the user made")
 	}
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
@@ -554,9 +554,9 @@ func TestDeclinedTrustPromptSticks(t *testing.T) {
 	a.tabs().Add(query.New(a, cn, "", "q.sql", "SELECT 1;"))
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
-	first := a.confirm
+	first := asked(a, stepAgree)
 	tt.Frame()
-	if first == nil || a.confirm != first {
+	if first == nil || asked(a, stepAgree) != first {
 		t.Fatal("the prompt was not shown, or was replaced as frames went by")
 	}
 	if err := tt.Click("Cancel"); err != nil {
@@ -564,8 +564,8 @@ func TestDeclinedTrustPromptSticks(t *testing.T) {
 	}
 	tt.Frame()
 	tt.Frame()
-	if a.confirm != nil || cn.Status != connection.StatusFailed {
-		t.Fatalf("after Cancel: prompt %v, status %v", a.confirm != nil, cn.Status)
+	if a.frontFlow() != nil || cn.Status != connection.StatusFailed {
+		t.Fatalf("after Cancel: prompt %v, status %v", a.frontFlow() != nil, cn.Status)
 	}
 }
 
@@ -581,7 +581,7 @@ func TestTestButtonAsksForAPulledCommand(t *testing.T) {
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("Test ran a pulled command without asking")
 	}
-	if a.confirm == nil {
+	if q := a.connForm.question; q == nil || q.step != stepAgree {
 		t.Fatal("Test did not ask")
 	}
 	// Renamed only, it stays as untrusted as it came.
@@ -626,6 +626,7 @@ func TestEditAndDuplicateKeepSecrets(t *testing.T) {
 	f.envChosen = true
 	f.source = passwordSources[sourceEnv]
 	f.cfg.SSH = db.SSHConfig{Enabled: true, Host: "bastion", User: "u", Password: "sshpw"}
+	f.initSSHChips()
 	a.saveConnForm(f, false)
 	cn := a.conns[0]
 	a.openConnForm(cn)
@@ -744,16 +745,14 @@ func TestTestConnectionAsksForThePassword(t *testing.T) {
 	f.source = passwordSources[sourceAsk]
 	a.testConnection(f)
 	tt.Frame()
-	if a.prompt == nil || f.testing || !tt.HasText("Password for ask") {
-		t.Fatalf("no prompt before the test: prompt %v, testing %v", a.prompt != nil, f.testing)
+	if f.question == nil || f.question.step != stepPassword || f.testing || !tt.HasText("Password for "+pg.User) {
+		t.Fatalf("no prompt before the test: prompt %v, testing %v", f.question != nil, f.testing)
 	}
 	if os.Getenv("DGOPHER_IT") == "" {
 		return
 	}
-	a.prompt.password = pg.Password
-	if err := tt.Click("Test"); err != nil {
-		t.Fatal(err)
-	}
+	tt.Type(pg.Password)
+	tt.Key(0, ui.KeyEnter)
 	testutil.WaitFor(t, tt, "the test", func() bool { return !f.testing && f.testResult != "" })
 	if !f.testOK {
 		t.Fatalf("test failed: %s", f.testResult)
@@ -763,19 +762,34 @@ func TestTestConnectionAsksForThePassword(t *testing.T) {
 	}
 }
 
-// The number fields' steppers stay beside their input, clear of the unit
-// after them.
-func TestConnFormSteppersDoNotOverlap(t *testing.T) {
+// The Options section's boxes and units stand in two columns: every box
+// ends where the others do, clear of its unit, which starts where the
+// others do.
+func TestConnFormOptionColumnsLineUp(t *testing.T) {
 	a := newTestApp(t)
 	a.openConnForm(nil)
 	tt := ui.NewTester(a.view, 1000, 1400)
 	tt.Frame()
-	if err := tt.Click("Options"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
+	clickOptions(t, tt)
 	testutil.Snapshot(t, tt, "connection-form-numbers")
-	stepperClearOf(t, tt, "minutes")
+	var boxes []ui.Rect
+	for _, name := range []string{"Roll back when idle for, minutes", "Disconnect when idle for, minutes", "Keep-alive, seconds", "Statement timeout, seconds"} {
+		box, ok := tt.Access(name)
+		if !ok {
+			t.Fatalf("no box %q: %q", name, tt.Texts())
+		}
+		boxes = append(boxes, box.Bounds)
+	}
+	for _, b := range boxes[1:] {
+		if abs(b.X+b.W-(boxes[0].X+boxes[0].W)) > 0.5 || abs(b.W-boxes[0].W) > 0.5 {
+			t.Fatalf("the boxes do not line up: %v", boxes)
+		}
+	}
+	unit, _ := tt.Find("min")
+	sec, _ := tt.Find("sec")
+	if unit.X != sec.X || unit.X < boxes[0].X+boxes[0].W {
+		t.Fatalf("units at %v and %v, boxes end at %.0f", unit, sec, boxes[0].X+boxes[0].W)
+	}
 }
 
 // stepperClearOf fails the test when the first number input's + button
@@ -925,10 +939,10 @@ func TestOpenQueryFileWaitsToConnect(t *testing.T) {
 		tt.Frame()
 		var ok bool
 		if q, ok = a.ActiveTab().(*query.Tab); !ok || filepath.Base(q.Path) != name {
-			t.Fatalf("opening %s: no editor of it, password asked %v", name, a.prompt != nil)
+			t.Fatalf("opening %s: no editor of it, password asked %v", name, a.frontFlow() != nil)
 		}
-		if q.Conn.Status != connection.StatusIdle || a.prompt != nil {
-			t.Fatalf("opening %s: status %v, password asked %v", name, q.Conn.Status, a.prompt != nil)
+		if q.Conn.Status != connection.StatusIdle || a.frontFlow() != nil {
+			t.Fatalf("opening %s: status %v, password asked %v", name, q.Conn.Status, a.frontFlow() != nil)
 		}
 	}
 	// Running connects it.
@@ -1020,11 +1034,8 @@ func TestConnFormAutoConnect(t *testing.T) {
 	}
 	f.cfg.Name, f.cfg.Engine, f.cfg.Database = "lite", db.SQLite, file
 	tt.Frame()
-	if err := tt.Click("Options"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if err := tt.Click("Connect as DGopher starts, and when its editors are shown"); err != nil {
+	clickOptions(t, tt)
+	if err := tt.Click("Connect as DGopher starts"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -1035,26 +1046,32 @@ func TestConnFormAutoConnect(t *testing.T) {
 	}
 }
 
-// The form puts what most connections need first: a file has no Network
-// page, and a page holding a choice other than the default says so.
-func TestConnFormPages(t *testing.T) {
+// The form is one scroll of sections, what most connections need first: a
+// file has no Network section, and a network choice turned on opens its
+// fields in place, where they show.
+func TestConnFormSections(t *testing.T) {
 	a := newTestApp(t)
 	a.openConnForm(nil)
 	tt := ui.NewTester(a.view, 1000, 900)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-form-general")
 	f := a.connForm
-	if !tt.HasText("Network") || !tt.HasText("Host") {
-		t.Fatalf("server form: %q", tt.Texts())
+	for _, l := range []string{"Server", "Sign in", "Safety", "Shown as", "Network", "Options", "Host"} {
+		if !tt.HasText(l) {
+			t.Fatalf("server form has no %q: %q", l, tt.Texts())
+		}
 	}
-	f.cfg.SSH.Enabled = true
+	if _, ok := tt.Find("SSH host"); ok {
+		t.Fatal("the SSH fields show with the tunnel off")
+	}
+	f.cfg.SSH.Enabled, f.sshKey = true, true
 	tt.Frame()
-	if _, ok := tt.Find("Network •"); !ok {
-		t.Fatalf("the SSH tunnel is not marked: %q", tt.Texts())
+	if _, ok := tt.Find("SSH host"); !ok || !tt.HasText("Choose a Private Key") {
+		t.Fatalf("the SSH tunnel opened no fields: %q", tt.Texts())
 	}
 	a.syncEngineChoice(f, db.DuckDB)
 	tt.Frame()
-	if tt.HasText("Network") || !tt.HasText("File") {
+	if tt.HasText("Network") || tt.HasText("Sign in") || !tt.HasText("File") || !tt.HasText("Database file") {
 		t.Fatalf("file form: %q", tt.Texts())
 	}
 }
@@ -1151,20 +1168,20 @@ func TestConnectLoadsSecretsInBackground(t *testing.T) {
 	ask2 := addConn(a, db.Config{ID: "pg2", Name: "pg2", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "u", AskPassword: true})
 	a.Connect(ask, nil)
 	a.Connect(ask2, nil)
-	if a.prompt != nil {
+	if a.frontFlow() != nil {
 		t.Fatal("the password was asked before the keychain answered")
 	}
-	testutil.WaitFor(t, tt, "the password prompts", func() bool { return a.prompt != nil && len(a.promptQueue) == 1 })
-	first := a.prompt.conn
+	testutil.WaitFor(t, tt, "the password prompts", func() bool { return asked(a, stepPassword) != nil && len(a.surfaceFlows()) == 2 })
+	first := a.frontFlow().conn
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if first.Status != connection.StatusFailed || a.prompt == nil || a.prompt.conn == first {
-		t.Fatalf("after Escape: status %v, prompt %+v", first.Status, a.prompt)
+	if first.Status != connection.StatusFailed || asked(a, stepPassword) == nil || a.frontFlow().conn == first {
+		t.Fatalf("after Escape: status %v, prompt %+v", first.Status, a.frontFlow())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if ask.Status != connection.StatusFailed || ask2.Status != connection.StatusFailed || a.prompt != nil {
-		t.Fatalf("statuses %v %v, prompt %+v", ask.Status, ask2.Status, a.prompt)
+	if ask.Status != connection.StatusFailed || ask2.Status != connection.StatusFailed || a.frontFlow() != nil {
+		t.Fatalf("statuses %v %v, prompt %+v", ask.Status, ask2.Status, a.frontFlow())
 	}
 
 	// Disconnected while the keychain answers: nothing opens.
@@ -1314,7 +1331,7 @@ func TestConnFormClickHouseProtocol(t *testing.T) {
 
 	// A JDBC URL picks the protocol.
 	a.openConnForm(nil)
-	a.connForm.url = "jdbc:clickhouse:https://ch.example.com/logs"
+	a.connForm.query = "jdbc:clickhouse:https://ch.example.com/logs"
 	a.fillFromURL(a.connForm)
 	if got := a.connForm.config(); got.ClickHouseProtocol != db.ClickHouseHTTP || got.TLS != db.TLSVerifyFull {
 		t.Fatalf("from URL: %+v", got)
@@ -1436,15 +1453,16 @@ func TestFieldDescriptionBelowInput(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 900)
 	a.openConnForm(nil)
 	f := a.connForm
-	f.page, f.tls = pageNetwork, tlsLabels[db.TLSRequire]
+	f.cfg.SSH.Enabled, f.sshSource, f.sshPassword = true, sshSources[1], true
+	f.focus = fieldSSHSecret
 	tt.Frame()
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-form-network")
-	input, ok := tt.Find("Choose the Client Certificate")
+	input, ok := tt.Find("SSH command")
 	if !ok {
-		t.Fatalf("no certificate field: %q", tt.Texts())
+		t.Fatalf("no SSH command field: %q", tt.Texts())
 	}
-	note, ok := tt.Find("A PEM certificate the server may ask the connection to log in with.")
+	note, ok := tt.Find("Not stored. Prints the key's passphrase when a key is set, else the SSH password.")
 	if !ok {
 		t.Fatal("no description")
 	}
@@ -1560,15 +1578,15 @@ func TestNavigatorSkipsNotes(t *testing.T) {
 }
 
 // trustDetail is the row of a trust prompt with a label.
-func trustDetail(t *testing.T, r *widgets.ConfirmRequest, label string) widgets.ConfirmDetail {
+func trustDetail(t *testing.T, r *connectFlow, label string) agreementRow {
 	t.Helper()
-	for _, d := range r.Details {
+	for _, d := range r.details {
 		if d.Label == label {
 			return d
 		}
 	}
-	t.Fatalf("the prompt has no %s row: %+v", label, r.Details)
-	return widgets.ConfirmDetail{}
+	t.Fatalf("the prompt has no %s row: %+v", label, r.details)
+	return agreementRow{}
 }
 
 // legacyPasswordKey is the keychain key a password was kept under before
@@ -1606,7 +1624,7 @@ func TestPulledProxyAsksWithDetails(t *testing.T) {
 	}
 	tt := ui.NewTester(a.view, 1000, 900)
 	a.Connect(cn, nil)
-	r := a.confirm
+	r := asked(a, stepAgree)
 	if r == nil {
 		t.Fatal("a pull that added a proxy connected without asking")
 	}
@@ -1629,14 +1647,12 @@ func TestPulledProxyAsksWithDetails(t *testing.T) {
 	if cfg.Password != "" {
 		t.Fatal("the password kept for the direct route was loaded for the proxy")
 	}
-	r.OnConfirm()
-	a.confirm = nil
-	testutil.WaitFor(t, tt, "the password prompt", func() bool { return a.prompt != nil })
-	if !a.prompt.offerKeep {
+	a.answerFlow(r)
+	testutil.WaitFor(t, tt, "the password prompt", func() bool { return asked(a, stepPassword) != nil })
+	if !asked(a, stepPassword).offerKeep {
 		t.Fatal("the prompt does not offer to keep the password")
 	}
-	a.prompt.onCancel()
-	a.prompt = nil
+	a.cancelFlow(asked(a, stepPassword))
 }
 
 // The proxy's password is kept for the proxy it was typed for; the
@@ -1693,10 +1709,10 @@ func TestLoweredProtectionAsks(t *testing.T) {
 			cn := addConn(a, db.Config{ID: "s", Name: "s", Engine: db.SQLite, Database: file, Env: db.Production, ReadOnly: true, NoRowsToChat: true})
 			lower(&cn.Config)
 			a.Connect(cn, nil)
-			if a.confirm == nil {
+			if asked(a, stepAgree) == nil {
 				t.Fatal("connected without asking")
 			}
-			if d := trustDetail(t, a.confirm, name); !d.Changed {
+			if d := trustDetail(t, asked(a, stepAgree), name); !d.Changed {
 				t.Fatalf("the row is not marked: %+v", d)
 			}
 		})
@@ -1713,29 +1729,29 @@ func TestRaisedProtectionDoesNot(t *testing.T) {
 	cn := addConn(a, db.Config{ID: "s", Name: "s", Engine: db.SQLite, Database: file, Env: db.Development})
 	cn.Config.Env, cn.Config.ReadOnly = db.Production, true
 	a.Connect(cn, nil)
-	if a.confirm != nil {
+	if a.frontFlow() != nil {
 		t.Fatal("raising the protection asked")
 	}
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.disconnect(cn)
 	cn.Config.ReadOnly = false
 	a.Connect(cn, nil)
-	if a.confirm == nil {
+	if asked(a, stepAgree) == nil {
 		t.Fatal("lowering the raised protection did not ask")
 	}
-	a.confirm = nil
+	a.flows = nil
 	cn.Status = connection.StatusIdle
 	// As an entry kept before the details were.
 	a.settings.TrustedDetails = nil
 	a.Connect(cn, nil)
-	if a.confirm != nil {
+	if a.frontFlow() != nil {
 		t.Fatal("an entry from before the details asked")
 	}
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.disconnect(cn)
 	cn.Config.Env = db.Development
 	a.Connect(cn, nil)
-	if a.confirm == nil {
+	if asked(a, stepAgree) == nil {
 		t.Fatal("the values at the first connect are not the baseline")
 	}
 }
@@ -1748,14 +1764,14 @@ func TestIdentityPromptNamesCommand(t *testing.T) {
 		TLS: db.TLSVerifyFull, Identity: db.IdentityAWS, IdentityRegion: "eu-west-1", IdentityProfile: "prod"})
 	a.settings.TrustedShared = nil
 	a.Connect(cn, nil)
-	if a.confirm == nil {
+	if asked(a, stepAgree) == nil {
 		t.Fatal("a pulled identity connected without asking")
 	}
 	argv := "aws rds generate-db-auth-token --hostname orders.rds.amazonaws.com --port 5432 --username app --region eu-west-1 --profile prod"
-	if d := trustDetail(t, a.confirm, "Identity"); !strings.Contains(d.Value, argv) || !strings.Contains(d.Value, "token") {
+	if d := trustDetail(t, asked(a, stepAgree), "Identity"); !strings.Contains(d.Value, argv) || !strings.Contains(d.Value, "token") {
 		t.Fatalf("identity row %+v", d)
 	}
-	reason := strings.Join(a.confirm.Reasons, " ")
+	reason := strings.Join(asked(a, stepAgree).reasons, " ")
 	if !strings.Contains(reason, argv) || strings.Contains(reason, "password") {
 		t.Fatalf("the reason: %s", reason)
 	}
@@ -1771,14 +1787,14 @@ func TestMissingKeychainPasswordAsks(t *testing.T) {
 	legacy := legacyPasswordKey(&cn.Config)
 	a.st.Secrets().Set(legacy, "old")
 	a.Connect(cn, nil)
-	testutil.WaitFor(t, tt, "the password prompt", func() bool { return a.prompt != nil })
-	if !a.prompt.offerKeep || !testutil.HasTextContaining(tt, "Keep it in the keychain") {
+	testutil.WaitFor(t, tt, "the password prompt", func() bool { return asked(a, stepPassword) != nil })
+	tt.Frame()
+	if !asked(a, stepPassword).offerKeep || !testutil.HasTextContaining(tt, "Keep it in the system keychain") {
 		t.Fatalf("the prompt does not offer to keep it: %q", tt.Texts())
 	}
 	testutil.Snapshot(t, tt, "keychain-password-lost")
-	a.prompt.keep = true
-	a.prompt.onSubmit("typed")
-	a.prompt = nil
+	asked(a, stepPassword).keep = true
+	submitPassword(a, "typed")
 	if pw, _ := a.st.Secrets().Get(secretKey(&cn.Config, "password")); pw != "typed" {
 		t.Fatalf("kept %q", pw)
 	}
@@ -1791,7 +1807,7 @@ func TestMissingKeychainPasswordAsks(t *testing.T) {
 	none := addConn(a, db.Config{ID: "none", Name: "none", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "u", Proxy: proxy})
 	a.Connect(none, nil)
 	testutil.WaitFor(t, tt, "the failure", func() bool { return none.Status == connection.StatusFailed })
-	if a.prompt != nil {
+	if asked(a, stepPassword) != nil {
 		t.Fatal("asked for the password of a connection that never had one")
 	}
 }

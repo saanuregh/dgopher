@@ -23,9 +23,8 @@ func TestNewEditorAsksWhereWithThePlaceAtHandFirst(t *testing.T) {
 	a.NewQueryTab(cn, "reports", "")
 	// The editor tries its server, which is not there: done with first.
 	testutil.WaitFor(t, tt, "the connection to fail", func() bool { return cn.Status == connection.StatusFailed })
-	if err := tt.Click("OK"); err != nil { // the dialog that says so
-		t.Fatal(err)
-	}
+	testutil.WaitFor(t, tt, "the surface that says so", func() bool { return failureShown(a) != nil })
+	tt.Key(0, ui.KeyEscape) // closes it
 	tt.Frame()
 	before := a.tabs().Len()
 	a.menuAction(keymap.NewEditor)()

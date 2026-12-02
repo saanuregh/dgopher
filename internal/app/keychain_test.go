@@ -100,7 +100,7 @@ func TestKeychainReadFailureStopsConnect(t *testing.T) {
 	a, _, cn := newLockedKeychainApp(t, lockedPostgres)
 	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
 	a.Connect(cn, nil)
-	testutil.WaitFor(t, tt, "the alert", func() bool { return a.frontAlert() != nil })
+	testutil.WaitFor(t, tt, "the alert", func() bool { return failureShown(a) != nil })
 	if cn.Status != connection.StatusFailed || cn.ErrKind != db.ProblemKeychain {
 		t.Fatalf("status %v, kind %v, err %q", cn.Status, cn.ErrKind, cn.Err)
 	}
@@ -108,7 +108,7 @@ func TestKeychainReadFailureStopsConnect(t *testing.T) {
 		t.Fatalf("err %q", cn.Err)
 	}
 	var labels []string
-	for _, act := range a.frontAlert().report.Actions {
+	for _, act := range failureShown(a).report.Actions {
 		labels = append(labels, act.Label)
 	}
 	if !slices.Contains(labels, "Retry") || !slices.Contains(labels, "Edit Connection") {
@@ -123,11 +123,11 @@ func TestKeychainReadFailureStopsConnect(t *testing.T) {
 
 	// Connected inline, the failure shows where the view shows it.
 	other := addConn(a, db.Config{ID: "pg2", Name: "pg2", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "y", Database: "y"})
-	alerts := len(a.alerts)
+	alerts := len(a.alerts) + len(a.flows)
 	a.ConnectInline(other, nil)
 	testutil.WaitFor(t, tt, "the inline failure", func() bool { return other.Status == connection.StatusFailed })
-	if other.ErrKind != db.ProblemKeychain || len(a.alerts) != alerts {
-		t.Fatalf("inline: kind %v, alerts %d then %d", other.ErrKind, alerts, len(a.alerts))
+	if other.ErrKind != db.ProblemKeychain || len(a.alerts)+len(a.flows) != alerts {
+		t.Fatalf("inline: kind %v, alerts %d then %d", other.ErrKind, alerts, len(a.alerts)+len(a.flows))
 	}
 }
 
@@ -211,8 +211,8 @@ func TestKeychainReadFailureIgnoredWhenPasswordIsNotKept(t *testing.T) {
 	ask.ID, ask.Name, ask.AskPassword = "ask", "ask", true
 	asked := addConn(a, ask)
 	a.Connect(asked, nil)
-	testutil.WaitFor(t, tt, "the password prompt", func() bool { return a.prompt != nil || asked.Status == connection.StatusFailed })
-	if a.prompt == nil {
+	testutil.WaitFor(t, tt, "the password prompt", func() bool { return a.flowOf(asked) != nil || asked.Status == connection.StatusFailed })
+	if fl := a.flowOf(asked); fl == nil || fl.step != stepPassword {
 		t.Fatalf("asking: status %v, err %q", asked.Status, asked.Err)
 	}
 }

@@ -370,8 +370,9 @@ func TestPinConnectionFormKeepsRedisFields(t *testing.T) {
 }
 
 // The connection form shows the topology and key separator for Redis
-// only, and the statement timeout for SQL engines only (connform.go
-// generalPage and optionsPage).
+// only, and the statement timeout for SQL engines only
+// (connform_sections.go serverSection, connform_options.go
+// optionsSection, opened).
 func TestPinConnectionFormRedisFieldsShown(t *testing.T) {
 	labels := []string{"Topology", "Key separator", "Statement timeout"}
 	pinValues(t, "connection form redis fields shown", map[string]string{
@@ -388,19 +389,17 @@ func TestPinConnectionFormRedisFieldsShown(t *testing.T) {
 		tt := ui.NewTester(a.view, 1200, 1400)
 		for _, e := range pinEngines {
 			var shown []string
-			for _, page := range []int{pageGeneral, pageOptions} {
-				a.openConnForm(nil)
-				a.connForm.engine = e.Label()
-				a.connForm.page = page
-				tt.Frame()
-				for _, l := range labels {
-					if tt.HasText(l) {
-						shown = append(shown, l)
-					}
+			a.openConnForm(nil)
+			a.connForm.engine = e.Label()
+			a.connForm.optionsOpen = true
+			tt.Frame()
+			for _, l := range labels {
+				if tt.HasText(l) {
+					shown = append(shown, l)
 				}
-				a.connForm = nil
-				tt.Frame()
 			}
+			a.connForm = nil
+			tt.Frame()
 			add(string(e), strings.Join(shown, ", "))
 		}
 	})

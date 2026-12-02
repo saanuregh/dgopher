@@ -39,6 +39,9 @@ type Conn struct {
 	Status           Status
 	Err              string
 	ErrKind          db.ProblemKind // what Err most likely means
+	// Cause is why the connection last failed, as Fail keeps it, nil
+	// unless it is failed.
+	Cause *Failure
 	// Store is the open pool or client, nil when not connected. Only a
 	// store that opened is assigned: a nil *db.DB in it would read as
 	// connected.
@@ -106,9 +109,11 @@ func (cn *Conn) PlaceOf(database string) Place {
 	return Place{Conn: cn, Database: database}
 }
 
-// Fail marks the connection failed by err, keeping its text and kind.
+// Fail marks the connection failed by err, keeping its text and kind,
+// and its Failure.
 func (cn *Conn) Fail(err error) {
 	cn.Status, cn.Err, cn.ErrKind = StatusFailed, err.Error(), db.ClassifyConnectError(err)
+	cn.Cause = failureOf(err)
 }
 
 // Rank orders connections problems first: failed, then not open, then
@@ -145,6 +150,7 @@ func (cn *Conn) Reset() {
 	cn.LoadErr = map[any]string{}
 	cn.Databases = nil
 	cn.DefaultSchema = ""
+	cn.Cause = nil
 }
 
 // ForgetCatalog forgets the tables, items and columns read, for the

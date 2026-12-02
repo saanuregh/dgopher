@@ -122,37 +122,37 @@ func formWith(t *testing.T, a *App) *connForm {
 	return f
 }
 
-// A port that is not a number is refused on its field and its page, not
-// saved as the default.
+// A port that is not a number is refused on its field, which takes the
+// focus, not saved as the default.
 func TestConnFormRefusesBadPorts(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1000, 900)
 	for _, c := range []struct {
-		name string
-		set  func(f *connForm)
-		page int
+		name  string
+		set   func(f *connForm)
+		field formField
 	}{
-		{"port", func(f *connForm) { f.port = "5433x" }, pageGeneral},
+		{"port", func(f *connForm) { f.port = "5433x" }, fieldPort},
 		{"SSH port", func(f *connForm) {
 			f.cfg.SSH = db.SSHConfig{Enabled: true, Host: "bastion", User: "u"}
 			f.sshPort = "22x"
-		}, pageNetwork},
+		}, fieldSSHPort},
 		{"proxy port", func(f *connForm) {
 			f.proxy, f.cfg.Proxy.Host = 1, "proxy"
 			f.proxyPort = "99999"
-		}, pageNetwork},
+		}, fieldProxyPort},
 	} {
 		n := len(a.conns)
 		f := formWith(t, a)
 		c.set(f)
-		f.page = pageOptions
+		f.optionsOpen = true
 		a.saveConnForm(f, false)
 		tt.Frame()
 		if len(a.conns) != n || !strings.Contains(f.err, c.name) {
 			t.Fatalf("%s: saved, or error %q", c.name, f.err)
 		}
-		if f.page != c.page {
-			t.Fatalf("%s: page %d, want %d", c.name, f.page, c.page)
+		if f.errField != c.field {
+			t.Fatalf("%s: about field %d, want %d", c.name, f.errField, c.field)
 		}
 		if !strings.Contains(strings.Join(tt.Texts(), "\n"), "must be a number") {
 			t.Fatalf("%s: the field shows no error: %q", c.name, tt.Texts())
@@ -162,16 +162,21 @@ func TestConnFormRefusesBadPorts(t *testing.T) {
 	}
 }
 
-// A save error about the network page switches to it.
-func TestConnFormSaveErrorSwitchesPage(t *testing.T) {
+// A save error about the SSH tunnel shows under its field, which takes
+// the focus, and not over the buttons.
+func TestConnFormSaveErrorShowsOnItsField(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1000, 900)
 	f := formWith(t, a)
 	f.cfg.SSH = db.SSHConfig{Enabled: true, User: "u"}
 	tt.Frame()
 	a.saveConnForm(f, false)
-	if f.err == "" || f.page != pageNetwork {
-		t.Fatalf("error %q on page %d", f.err, f.page)
+	if f.err == "" || f.errField != fieldSSHHost {
+		t.Fatalf("error %q about field %d", f.err, f.errField)
+	}
+	tt.Frame()
+	if !tt.HasText("The SSH host is required") || !f.errShown || !tt.Focused("SSH host") {
+		t.Fatalf("not shown under the SSH host, focused %v: %q", tt.Focused("SSH host"), tt.Texts())
 	}
 }
 
@@ -187,8 +192,9 @@ func TestConnFormTestErrorInFull(t *testing.T) {
 	}
 }
 
-// Test Connection shows its work on the button, which keeps its place and
-// its name, and a failure over the buttons, inside the dialog.
+// Test Connection turns to Stop while it runs, in its place; where the
+// route panel is not shown, a failure shows over the buttons, inside the
+// dialog, which do not move as it comes.
 func TestConnectionTestShowsProgressAndFailure(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1000, 900)
@@ -197,20 +203,24 @@ func TestConnectionTestShowsProgressAndFailure(t *testing.T) {
 	tt.Advance(time.Second) // the dialog has come in
 	tt.Frame()
 	before, _ := tt.Access("Test Connection")
-	cancel, _ := tt.Find("Cancel")
 	f.testing = true
 	tt.Frame()
-	during, ok := tt.Access("Test Connection")
-	if !ok || !tt.HasText("Testing…") {
+	tt.Advance(time.Second) // the label done changing
+	during, ok := tt.Access("Stop")
+	if !ok || !tt.HasText("Reading the saved passwords…") {
 		t.Fatalf("a running test shows %q", tt.Texts())
 	}
 	if during.Bounds != before.Bounds {
 		t.Errorf("the button moved from %v to %v as the test began", before.Bounds, during.Bounds)
 	}
-	if !during.Disabled || !during.Focusable {
-		t.Errorf("while testing the button is disabled %v, focusable %v", during.Disabled, during.Focusable)
+	if during.Disabled || !during.Focusable {
+		t.Errorf("while testing Stop is disabled %v, focusable %v", during.Disabled, during.Focusable)
 	}
-	f.testing, f.testResult, f.testOK = false, "dial tcp: refused", false
+	f.testing = false
+	tt.SetSize(900, 700)
+	tt.Frame()
+	cancel, _ := tt.Find("Cancel")
+	f.testResult, f.testOK = "dial tcp: refused", false
 	tt.Frame()
 	why, ok := tt.Find("dial tcp: refused")
 	after, _ := tt.Find("Cancel")

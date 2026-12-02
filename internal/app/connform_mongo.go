@@ -23,8 +23,11 @@ type mongoForm struct{ hosts, auth, read string }
 // db.MongoAuthMechanisms and db.MongoReadPreferences, in their order,
 // "" named for what it leaves to the server.
 var (
-	mongoAuthLabels = mongoChoiceLabels(db.MongoAuthMechanisms, "Default (the server's)")
-	mongoReadLabels = mongoChoiceLabels(db.MongoReadPreferences, "Default (primary)")
+	// "Default" alone, closed and open: MyGo's select shows the same
+	// words in both, and longer ones are cut; the fields' tooltips say what
+	// each default is.
+	mongoAuthLabels = mongoChoiceLabels(db.MongoAuthMechanisms, "Default")
+	mongoReadLabels = mongoChoiceLabels(db.MongoReadPreferences, "Default")
 )
 
 func mongoChoiceLabels(values []string, unset string) []string {
@@ -38,23 +41,31 @@ func mongoChoiceLabels(values []string, unset string) []string {
 }
 
 // mongoChoice is the value of a label of labels, which values holds at
-// its place; a label none has is a value kept as it was, which Save
-// refuses.
+// its place; a label none has is a value kept as it was (mongoLabel),
+// which Save refuses.
 func mongoChoice(values, labels []string, label string) string {
 	if i := slices.Index(labels, label); i >= 0 {
 		return values[i]
 	}
-	return label
+	return strings.TrimSuffix(label, notAChoice)
 }
 
-// mongoLabel is the label of a value of values; a value none has shows
-// as it is, rather than as the default it is not.
+// mongoLabel is the label of a value of values. A value none has shows as
+// it is, rather than as the default it is not; one that reads as a label,
+// as "Default", is marked, so as not to save as that label's value.
 func mongoLabel(values, labels []string, value string) string {
 	if i := slices.Index(values, value); i >= 0 {
 		return labels[i]
 	}
+	if slices.Contains(labels, value) {
+		return value + notAChoice
+	}
 	return value
 }
+
+// notAChoice marks a value of the file that is none of the choices but
+// reads as one.
+const notAChoice = " (not a choice)"
 
 // loadMongo shows cfg's MongoDB settings in the form.
 func (f *connForm) loadMongo(cfg *db.Config) {
@@ -127,48 +138,65 @@ func mongoMoreHosts(cfg *db.Config) []string {
 	return cfg.Mongo.Hosts
 }
 
-// mongoSRVField chooses, for a document engine, whether the host is a
-// DNS SRV record's, as a mongodb+srv:// URL's is, and reports whether it
-// is.
-func mongoSRVField(c *ui.Context, f *connForm, engine db.Engine) bool {
-	if !engine.IsDocument() {
-		return false
+// mongoSRVChoice chooses, for a document engine, whether the servers are
+// found by the host's DNS SRV record, as a mongodb+srv:// URL's are, or
+// listed.
+func mongoSRVChoice(c *ui.Context, f *connForm) {
+	chosen := 0
+	if f.cfg.Mongo.SRV {
+		chosen = 1
 	}
-	ui.Field(c, "DNS SRV", func() {
-		ui.Checkbox(c, &f.cfg.Mongo.SRV, "Find the servers by the host's DNS SRV record (mongodb+srv://)")
-	}).Description("The record names the servers and their ports, as hosted services such as MongoDB Atlas publish them.")
-	return f.cfg.Mongo.SRV
+	if ui.Segmented(c, &chosen, "Hosts", "DNS SRV").Label("DNS SRV").
+		Tooltip("DNS SRV: find the servers by the host's DNS SRV record (mongodb+srv://), as hosted services such as MongoDB Atlas publish them.").Changed() {
+		f.cfg.Mongo.SRV = chosen == 1
+	}
 }
 
-// mongoHostsField lists, for a document engine not found by DNS SRV, the
-// servers to start from beside the host.
-func mongoHostsField(c *ui.Context, f *connForm, engine db.Engine, port int) {
-	if !engine.IsDocument() || f.cfg.Mongo.SRV {
+// mongoServerFields are a document engine's servers: its host and port,
+// its replica set and more hosts, or the host whose DNS SRV record names
+// them; and the database.
+func mongoServerFields(c *ui.Context, f *connForm, host, port, database func(), defaultPort int) {
+	replicaSet := func() {
+		sheetField(c, "Replica set", "The replica set the servers must belong to.", nil, func() {
+			ui.TextInput(c, &f.cfg.Mongo.ReplicaSet).Placeholder("none, or rs0").Label("Replica set")
+		})
+	}
+	if f.cfg.Mongo.SRV {
+		// Kept with SRV too, as a mongodb+srv:// URL's replicaSet sets it.
+		fieldRow(c, span(6, host), span(3, replicaSet), span(3, database))
+		ui.Text(c, "The record names the servers and their ports.").FontSize(widgets.TextSmall).TextColor(widgets.PaletteOf(c).Muted)
 		return
 	}
-	p := strconv.Itoa(port)
-	ui.Field(c, "More hosts", func() {
-		ui.TextInput(c, &f.mongo.hosts).Placeholder("10.0.0.2:" + p + ", 10.0.0.3:" + p).Font(widgets.MonoFont).FontSize(widgets.TextBody).Label("More hosts")
-	}).Description("Other members of the replica set or routers of the cluster: any one that answers is enough.")
+	fieldRow(c, span(7, host), span(2, port), span(3, replicaSet))
+	p := strconv.Itoa(defaultPort)
+	fieldRow(c, span(8, func() {
+		sheetField(c, "More hosts", "Other members of the replica set or routers of the cluster: any one that answers is enough.", nil, func() {
+			ui.TextInput(c, &f.mongo.hosts).Placeholder("10.0.0.2:" + p + ", 10.0.0.3:" + p).Font(widgets.MonoFont).FontSize(widgets.TextBody).Label("More hosts")
+		})
+	}), span(4, database))
 }
 
-// mongoLoginFields hold how a document engine's connection joins its
-// deployment, logs in and chooses the server it reads from.
+// mongoLoginFields hold how a document engine's connection logs in and
+// chooses the server it reads from, and whether it talks to one server
+// alone.
 func mongoLoginFields(c *ui.Context, f *connForm, engine db.Engine) {
 	if !engine.IsDocument() {
 		return
 	}
-	textField(c, "Replica set", &f.cfg.Mongo.ReplicaSet, "none, or rs0").Description("The replica set the servers must belong to.")
-	textField(c, "Auth source", &f.cfg.Mongo.AuthSource, "the database above, else admin").Description("The database the user is defined in.")
-	ui.Field(c, "Auth mechanism", func() {
-		ui.Select(c, &f.mongo.auth, mongoAuthLabels).Label("Auth mechanism")
-	})
-	ui.Field(c, "Read preference", func() {
-		ui.Select(c, &f.mongo.read, mongoReadLabels).Label("Read preference")
-	}).Description("The members of a replica set reads go to; writes always go to the primary.")
-	if !f.cfg.Mongo.SRV && strings.TrimSpace(f.mongo.hosts) == "" {
-		ui.Field(c, "", func() {
-			ui.Checkbox(c, &f.cfg.Mongo.DirectConnection, "Direct connection: talk to this server alone, not to its replica set")
+	fieldRow(c, span(4, func() {
+		sheetField(c, "Auth source", "The database the user is defined in.", nil, func() {
+			ui.TextInput(c, &f.cfg.Mongo.AuthSource).Placeholder("else admin").Label("Auth source")
 		})
+	}), span(4, func() {
+		sheetField(c, "Auth mechanism", "Default: the server's. How the user's password is checked.", nil, func() {
+			ui.Select(c, &f.mongo.auth, mongoAuthLabels).Label("Auth mechanism")
+		})
+	}), span(4, func() {
+		sheetField(c, "Read from", "Default: primary. The members of a replica set reads go to; writes always go to the primary.", nil, func() {
+			ui.Select(c, &f.mongo.read, mongoReadLabels).Label("Read preference")
+		})
+	}))
+	if !f.cfg.Mongo.SRV && strings.TrimSpace(f.mongo.hosts) == "" {
+		ui.Checkbox(c, &f.cfg.Mongo.DirectConnection, "Direct connection: talk to this server alone, not to its replica set")
 	}
 }

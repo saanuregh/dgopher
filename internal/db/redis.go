@@ -79,6 +79,7 @@ func OpenRedis(ctx context.Context, cfg Config, knownHosts []string) (*KV, error
 		d := net.Dialer{Timeout: 15 * time.Second}
 		return d.DialContext(ctx, "tcp", addr)
 	}
+	reportRoute(ctx, &cfg)
 	switch {
 	case cfg.SSH.Enabled:
 		if tunnel, err = sshtunnel.Connect(ctx, sshConfig(&cfg), knownHosts); err != nil {
@@ -89,6 +90,9 @@ func OpenRedis(ctx context.Context, cfg Config, knownHosts []string) (*KV, error
 		proxy := cfg.Proxy.dialer()
 		dialTCP = func(ctx context.Context, addr string) (net.Conn, error) { return proxy(ctx, "tcp", addr) }
 	}
+	// The server is first reached as TLS is probed, or as the client dials;
+	// a proxy alone is dialed there too.
+	reportStage(ctx, StageServer)
 	fail := func(err error) (*KV, error) {
 		if tunnel != nil {
 			tunnel.Close()
@@ -201,6 +205,7 @@ func OpenRedis(ctx context.Context, cfg Config, knownHosts []string) (*KV, error
 			}
 		}
 	}
+	reportStage(ctx, StageDone)
 	return k, nil
 }
 
