@@ -35,6 +35,33 @@ type Config struct {
 
 const dialTimeout = 15 * time.Second
 
+// Error is a failure to reach the proxy, or the proxy's own refusal:
+// its login or ways of logging in refused, its rules refusing the
+// connection (SOCKS5's "not allowed", HTTP's 403 and 407), an answer the
+// app cannot read. Any other failure, which some proxies report for a
+// server beyond them that is down, is not an Error; nor is a handshake
+// the context ended, as the proxy may have been waiting on the server.
+type Error struct {
+	Proxy string // host:port
+	// To is the address asked for, "" when the proxy could not be reached.
+	To  string
+	Err error
+}
+
+func (e *Error) Error() string {
+	if e.To == "" {
+		return "proxy " + e.Proxy + ": " + e.Err.Error()
+	}
+	return "proxy " + e.Proxy + " to " + e.To + ": " + e.Err.Error()
+}
+
+func (e *Error) Unwrap() error { return e.Err }
+
+// ownError is a failure that is the proxy's own, as Error says.
+type ownError struct{ error }
+
+func (e ownError) Unwrap() error { return e.error }
+
 // Dial connects to addr, host:port, through the proxy.
 func (p Config) Dial(ctx context.Context, network, addr string) (net.Conn, error) {
 	if _, ok := ctx.Deadline(); !ok {
@@ -46,7 +73,7 @@ func (p Config) Dial(ctx context.Context, network, addr string) (net.Conn, error
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "tcp", proxyAddr)
 	if err != nil {
-		return nil, fmt.Errorf("proxy %s: %w", proxyAddr, err)
+		return nil, &Error{Proxy: proxyAddr, Err: err}
 	}
 	if deadline, ok := ctx.Deadline(); ok {
 		conn.SetDeadline(deadline)
@@ -65,6 +92,10 @@ func (p Config) Dial(ctx context.Context, network, addr string) (net.Conn, error
 	}
 	if err != nil {
 		conn.Close()
+		var own ownError
+		if errors.As(err, &own) && ctx.Err() == nil {
+			return nil, &Error{Proxy: proxyAddr, To: addr, Err: err}
+		}
 		return nil, fmt.Errorf("proxy %s to %s: %w", proxyAddr, addr, err)
 	}
 	conn.SetDeadline(time.Time{})
@@ -108,10 +139,10 @@ func (p Config) socks5(conn net.Conn, addr string) error {
 			return err
 		}
 		if reply[1] != 0x00 {
-			return errors.New("the proxy refused the user and password")
+			return ownError{errors.New("the proxy refused the user and password")}
 		}
 	default:
-		return errors.New("the proxy accepts no way of logging in the app has: give it a user and password")
+		return ownError{errors.New("the proxy accepts no way of logging in the app has: give it a user and password")}
 	}
 	req := []byte{0x05, 0x01, 0x00}
 	if ip := net.ParseIP(host); ip != nil && ip.To4() != nil {
@@ -132,7 +163,11 @@ func (p Config) socks5(conn net.Conn, addr string) error {
 		return err
 	}
 	if head[1] != 0x00 {
-		return fmt.Errorf("the proxy did not connect: %s", socksReply(head[1]))
+		err := fmt.Errorf("the proxy did not connect: %s", socksReply(head[1]))
+		if head[1] == 0x02 { // not allowed by its rules
+			return ownError{err}
+		}
+		return err
 	}
 	// The address the proxy connected from, which the app has no use for.
 	skip := 0
@@ -148,7 +183,7 @@ func (p Config) socks5(conn net.Conn, addr string) error {
 		}
 		skip = int(n[0])
 	default:
-		return errors.New("the proxy answered an address of an unknown type")
+		return ownError{errors.New("the proxy answered an address of an unknown type")}
 	}
 	_, err = io.ReadFull(conn, make([]byte, skip+2))
 	return err
@@ -178,11 +213,19 @@ func (p Config) connect(conn net.Conn, addr string) (net.Conn, error) {
 	br := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(br, req)
 	if err != nil {
-		return conn, err
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, new(net.Error)) {
+			return conn, err
+		}
+		return conn, ownError{err} // not HTTP
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return conn, fmt.Errorf("the proxy answered %s", resp.Status)
+		err := fmt.Errorf("the proxy answered %s", resp.Status)
+		switch resp.StatusCode {
+		case http.StatusProxyAuthRequired, http.StatusForbidden:
+			return conn, ownError{err}
+		}
+		return conn, err
 	}
 	return &bufferedConn{Conn: conn, r: br}, nil
 }
@@ -204,6 +247,8 @@ type Forwarder struct {
 	mu     sync.Mutex
 	conns  map[net.Conn]struct{}
 	closed bool
+	// dialErr is the last dial's failure, nil once a dial succeeds.
+	dialErr error
 }
 
 // Forward listens on 127.0.0.1 and connects each connection made there
@@ -227,6 +272,15 @@ func (f *Forwarder) Done() <-chan struct{} { return nil }
 
 // Err is always nil; see Done.
 func (f *Forwarder) Err() error { return nil }
+
+// DialErr is why the last connection made to the local port could not be
+// forwarded, nil when it was or none was made: the driver only sees its
+// connection close.
+func (f *Forwarder) DialErr() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.dialErr
+}
 
 // Close stops listening, and closes the connections forwarded.
 func (f *Forwarder) Close() error {
@@ -269,6 +323,9 @@ func (f *Forwarder) accept() {
 func (f *Forwarder) forward(local net.Conn) {
 	defer local.Close()
 	remote, err := f.dial(context.Background(), "tcp", f.addr)
+	f.mu.Lock()
+	f.dialErr = err
+	f.mu.Unlock()
 	if err != nil {
 		return // the driver sees its connection close, and says so
 	}

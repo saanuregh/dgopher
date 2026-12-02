@@ -61,9 +61,9 @@ func TestConnectFailureOffersRetryAndEdit(t *testing.T) {
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: filepath.Join(t.TempDir(), "no", "x.sqlite")})
 	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
 	a.Connect(cn, nil)
-	testutil.WaitFor(t, tt, "the alert", func() bool { return a.frontAlert() != nil })
+	testutil.WaitFor(t, tt, "the alert", func() bool { return failureShown(a) != nil })
 	tt.Frame()
-	al := a.frontAlert()
+	al := failureShown(a)
 	var labels []string
 	for _, act := range al.report.Actions {
 		labels = append(labels, act.Label)
@@ -77,12 +77,12 @@ func TestConnectFailureOffersRetryAndEdit(t *testing.T) {
 	if err := tt.Click("Retry"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the alert to close", func() bool { return a.frontAlert() != al })
+	testutil.WaitFor(t, tt, "the alert to close", func() bool { return failureShown(a) != al })
 	if cn.Status != connection.StatusConnecting && cn.Status != connection.StatusFailed {
 		t.Fatalf("after Retry: status %v", cn.Status)
 	}
 	// Only a connect that ran again fails again, with its own alert.
-	testutil.WaitFor(t, tt, "the alert again", func() bool { return a.frontAlert() != nil })
+	testutil.WaitFor(t, tt, "the alert again", func() bool { return failureShown(a) != nil })
 	if cn.Status != connection.StatusFailed {
 		t.Fatalf("after the retry failed: status %v", cn.Status)
 	}
@@ -90,7 +90,7 @@ func TestConnectFailureOffersRetryAndEdit(t *testing.T) {
 	if err := tt.Click("Edit Connection"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the connection's form", func() bool { return a.frontAlert() == nil && a.connForm != nil })
+	testutil.WaitFor(t, tt, "the connection's form", func() bool { return failureShown(a) == nil && a.connForm != nil })
 	if a.connForm.editing != cn {
 		t.Fatalf("the form edits %+v", a.connForm.editing)
 	}
@@ -103,9 +103,9 @@ func TestConnectFailureKeepsItsKind(t *testing.T) {
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
 	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
 	a.Connect(cn, nil)
-	testutil.WaitFor(t, tt, "the alert", func() bool { return a.frontAlert() != nil })
-	if cn.ErrKind != db.ProblemRefused || a.frontAlert().report.Hint != db.ProblemRefused.Hint() {
-		t.Fatalf("kind %v, alert %+v", cn.ErrKind, a.frontAlert().report)
+	testutil.WaitFor(t, tt, "the alert", func() bool { return failureShown(a) != nil })
+	if cn.ErrKind != db.ProblemRefused || failureShown(a).report.Hint != db.ProblemRefused.Hint() {
+		t.Fatalf("kind %v, alert %+v", cn.ErrKind, failureShown(a).report)
 	}
 	tt.Frame()
 	if !tt.HasText(db.ProblemRefused.Hint()) {
@@ -191,8 +191,8 @@ func TestInlineConnectFailureIsNoted(t *testing.T) {
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
 	tt.Frame()
 	added := a.notes[before:]
-	if a.frontAlert() != nil || len(added) != 1 {
-		t.Fatalf("alert %v, notes %+v", a.frontAlert(), added)
+	if a.frontAlert() != nil || a.frontFlow() != nil || len(added) != 1 {
+		t.Fatalf("alert %v, surface %v, notes %+v", a.frontAlert(), a.frontFlow(), added)
 	}
 	n := added[0]
 	if !n.isError || n.title != "Could not connect to pg" || n.hint != db.ProblemRefused.Hint() || n.detail != cn.Err || len(n.actions) != 2 {
@@ -237,11 +237,11 @@ func TestConnectAfterPasswordPromptAlerts(t *testing.T) {
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x", AskPassword: true})
 	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
 	a.Connect(cn, nil)
-	testutil.WaitFor(t, tt, "the password prompt", func() bool { return a.prompt != nil })
-	a.prompt.onSubmit("wrong")
+	testutil.WaitFor(t, tt, "the password prompt", func() bool { return asked(a, stepPassword) != nil })
+	submitPassword(a, "wrong")
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
 	tt.Frame()
-	if al := a.frontAlert(); al == nil || al.report.Title != "Could not connect to pg" {
+	if al := failureShown(a); al == nil || al.report.Title != "Could not connect to pg" {
 		t.Fatalf("no alert after the prompt: %v", al)
 	}
 }

@@ -271,7 +271,7 @@ func TestWaitingTabFailureSaysWhyAndAlerts(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
 	tt.Frame()
-	testutil.WaitFor(t, tt, "the alert", func() bool { return a.frontAlert() != nil })
+	testutil.WaitFor(t, tt, "the alert", func() bool { return failureShown(a) != nil })
 	if !tt.HasText("Not connected: ") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
@@ -288,7 +288,7 @@ func TestWaitingTabConnectClickAlerts(t *testing.T) {
 	if err := tt.Click("Connect"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the alert", func() bool { return a.frontAlert() != nil })
+	testutil.WaitFor(t, tt, "the alert", func() bool { return failureShown(a) != nil })
 }
 
 // A waiting tab connecting by itself fails inline: no alert, one error note.
@@ -309,7 +309,7 @@ func TestWaitingTabAutoConnectDoesNotAlert(t *testing.T) {
 			added++
 		}
 	}
-	if a.frontAlert() != nil || added != 1 {
-		t.Fatalf("alert %v, error notes %d", a.frontAlert(), added)
+	if a.frontAlert() != nil || a.frontFlow() != nil || added != 1 {
+		t.Fatalf("alert %v, surface %v, error notes %d", a.frontAlert(), a.frontFlow(), added)
 	}
 }

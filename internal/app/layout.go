@@ -1005,13 +1005,7 @@ func (a *App) welcome(c *ui.Context) {
 						onClick()
 					}
 				}
-				card(widgets.IconPlus, "New connection", "A server or a file", keymap.NewConnection, func() { a.openConnForm(nil) })
-				card(widgets.IconPlug, "Paste a URL", "postgres://, mysql://, redis://…", "", func() {
-					a.openConnForm(nil)
-					if a.connForm != nil {
-						a.connForm.urlFocus = true
-					}
-				})
+				card(widgets.IconPlus, "New connection", "A server, a file, or a pasted URL", keymap.NewConnection, func() { a.openConnForm(nil) })
 				card(widgets.IconLayers, "Try the sample", "A small shop in SQLite, to explore", "", a.openSample)
 				card(widgets.IconFolder, "Add a project folder", "A Git repository's connections and .sql files", keymap.AddFolder, a.addExistingProject)
 			})
@@ -1060,14 +1054,8 @@ func (a *App) home(c *ui.Context) {
 				})
 			}
 			ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-				if ui.Button(c, "New Connection…").Tooltip(keymap.Hint("A server or a file", keymap.NewConnection)).Clicked() {
+				if ui.Button(c, "New Connection…").Tooltip(keymap.Hint("A server, a file, or a pasted URL", keymap.NewConnection)).Clicked() {
 					a.openConnForm(nil)
-				}
-				if ui.Button(c, "Paste a URL…").Tooltip("postgres://, mysql://, redis://…").Clicked() {
-					a.openConnForm(nil)
-					if a.connForm != nil {
-						a.connForm.urlFocus = true
-					}
 				}
 				if ui.Button(c, "Add Existing Folder…").Tooltip(keymap.Hint("A Git repository's connections and .sql files", keymap.AddFolder)).Clicked() {
 					a.addExistingProject()

@@ -63,6 +63,10 @@ func OpenMongo(ctx context.Context, cfg Config, knownHosts []string) (*Doc, erro
 		d := net.Dialer{Timeout: 15 * time.Second}
 		return d.DialContext(ctx, "tcp", addr)
 	}
+	// The driver keeps its dials' errors to itself: the proxy's failure is
+	// kept here, for the error to carry.
+	var proxyDial lastDialErr
+	reportRoute(ctx, &cfg)
 	switch {
 	case cfg.SSH.Enabled:
 		if tunnel, err = sshtunnel.Connect(ctx, sshConfig(&cfg), knownHosts); err != nil {
@@ -77,10 +81,18 @@ func OpenMongo(ctx context.Context, cfg Config, knownHosts []string) (*Doc, erro
 		}
 	case cfg.Proxy.Kind != "":
 		proxy := cfg.Proxy.dialer()
-		dialTCP = func(ctx context.Context, addr string) (net.Conn, error) { return proxy(ctx, "tcp", addr) }
+		dialTCP = func(ctx context.Context, addr string) (net.Conn, error) {
+			c, err := proxy(ctx, "tcp", addr)
+			proxyDial.set(err)
+			return c, err
+		}
 	}
+	// The server is first reached as TLS is probed, or as the client
+	// pings; a proxy alone is dialed there too.
+	reportStage(ctx, StageServer)
 	var client *mongo.Client
 	fail := func(err error) (*Doc, error) {
+		err = withProxyFailure(err, proxyDial.get())
 		if client != nil {
 			dctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			client.Disconnect(dctx)
@@ -166,6 +178,7 @@ func OpenMongo(ctx context.Context, cfg Config, knownHosts []string) (*Doc, erro
 	if err != nil {
 		return fail(err)
 	}
+	reportStage(ctx, StageDone)
 	return &Doc{Config: cfg, Client: client, who: who, tunnel: tunnel, tlsState: tlsWord(tc != nil), topo: topo}, nil
 }
 

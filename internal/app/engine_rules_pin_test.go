@@ -481,10 +481,11 @@ func TestPinConnectionFormDatabaseField(t *testing.T) {
 		"oracle":     "Database=false Database index=false Database file=false",
 		"clickhouse": "Database=true Database index=false Database file=false",
 		"redis":      "Database=true Database index=true Database file=false",
-		"sqlite":     "Database=false Database index=false Database file=false",
-		"duckdb":     "Database=false Database index=false Database file=false",
-		"mongodb":    "Database=true Database index=false Database file=false",
-		"ferretdb":   "Database=true Database index=false Database file=false",
+		// A file's field is "Database file", which holds "Database" too.
+		"sqlite":   "Database=true Database index=false Database file=true",
+		"duckdb":   "Database=true Database index=false Database file=true",
+		"mongodb":  "Database=true Database index=false Database file=false",
+		"ferretdb": "Database=true Database index=false Database file=false",
 
 		// The flavors, as their parents.
 		"cockroachdb": "Database=true Database index=false Database file=false",

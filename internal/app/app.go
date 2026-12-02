@@ -26,7 +26,6 @@ import (
 	"dgopher/internal/lists"
 	"dgopher/internal/project"
 	"dgopher/internal/redact"
-	"dgopher/internal/safety"
 	"dgopher/internal/secretcmd"
 	"dgopher/internal/settings"
 	"dgopher/internal/sshtunnel"
@@ -116,17 +115,16 @@ type App struct {
 	confirm    *widgets.ConfirmRequest
 	// confirmQueue are the requests asked while another was shown.
 	confirmQueue []*widgets.ConfirmRequest
-	prompt       *passwordPrompt
-	// promptQueue are the passwords asked while another was asked.
-	promptQueue []*passwordPrompt
-	hostKey     *hostKeyRequest
-	alerts      []*alertRequest // the first is shown, the others wait
-	palette     *paletteState
-	closing     *closeRequest
-	pending     *pendingAsk
-	importing   *importState
-	sqlFile     *sqlFileRun
-	projects    []*project.Project
+	// flows are the connects that need the user: the connecting surface
+	// shows the first of those it shows (surfaceFlows), the others wait.
+	flows     []*connectFlow
+	alerts    []*alertRequest // the first is shown, the others wait
+	palette   *paletteState
+	closing   *closeRequest
+	pending   *pendingAsk
+	importing *importState
+	sqlFile   *sqlFileRun
+	projects  []*project.Project
 	// queryWatches follow the projects' query folders; a project without
 	// one has its folder walked every few seconds instead.
 	queryWatches map[*project.Project]query.FileWatch
@@ -609,6 +607,13 @@ func (a *App) saveSecrets(cfg *db.Config, savePassword bool, keep map[string]err
 		set("sentinel-password", cfg.Redis.SentinelPassword), set("proxy-password", cfg.Proxy.Password))
 }
 
+// withoutSecrets is cfg without the secrets secretNames names, as a
+// connection keeps it in memory once they are in the keychain.
+func withoutSecrets(cfg db.Config) db.Config {
+	cfg.Password, cfg.SSH.Password, cfg.SSH.KeyPassphrase, cfg.Redis.SentinelPassword, cfg.Proxy.Password = "", "", "", "", ""
+	return cfg
+}
+
 // secretNames are what a connection keeps in the keychain, as secretKey
 // names them.
 var secretNames = []string{"password", "ssh-password", "ssh-passphrase", "sentinel-password", "proxy-password"}
@@ -727,13 +732,16 @@ type connectAttempt struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	started time.Time
-	// alert has a failure raise the error alert: unset while only views
-	// that show it themselves asked (ConnectInline).
+	// alert has a failure show on the connecting surface: unset while
+	// only views that show it themselves asked (ConnectInline).
 	alert bool
 	// quiet has the attempt ask nothing, as a reconnect after a wake:
 	// what would prompt leaves the connection failed, with a notification
 	// (reconnectNeeds). Connect asking for the same attempt unsets it.
 	quiet bool
+	// progress, when set, hears each stage of the route as the connect
+	// reaches it, on the connect's goroutine (db.WithConnectProgress).
+	progress func(db.ConnectStage)
 }
 
 // startAttempt begins a connect attempt of cn, in place of any before;
@@ -743,6 +751,13 @@ func (a *App) startAttempt(cn *connection.Conn, alert, quiet bool) *connectAttem
 	a.endAttempt(cn, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	at := &connectAttempt{ctx: ctx, cancel: cancel, started: time.Now(), alert: alert, quiet: quiet}
+	switch fl := a.flowOf(cn); {
+	case fl == nil:
+	case fl.step == stepFailed || fl.step == stepHostKeyChanged:
+		a.dropFlow(fl) // what it says is the attempt's before
+	default:
+		at.progress = fl.progress // heard before a question came between
+	}
 	if a.connecting == nil {
 		a.connecting = map[*connection.Conn]*connectAttempt{}
 	}
@@ -789,12 +804,13 @@ func (a *App) CancelConnect(cn *connection.Conn) {
 }
 
 // Connect opens a connection, then runs then on the main thread; a
-// failure raises the error alert.
+// failure shows on the connecting surface.
 func (a *App) Connect(cn *connection.Conn, then func()) { a.connect(cn, then, true, false) }
 
 // ConnectInline is Connect for a view that shows a failure itself, as a
-// dashboard's panel or a tab waiting for its connection: no alert says it
-// again, unless something else asks for the same attempt with Connect.
+// dashboard's panel or a tab waiting for its connection: the connecting
+// surface does not say it again, unless something else asks for the same
+// attempt with Connect, or the user answered a question of it there.
 func (a *App) ConnectInline(cn *connection.Conn, then func()) { a.connect(cn, then, false, false) }
 
 // connect connects cn, then runs then; alert is whether a failure raises
@@ -827,31 +843,27 @@ func (a *App) connect(cn *connection.Conn, then func(), alert, quiet bool) {
 			a.reconnectNeeds(cn, "its destination needs your agreement")
 			return
 		}
-		if a.asking(func(r *widgets.ConfirmRequest) bool { return r.Trust && r.Conn == cn }) {
-			return // asking already
-		}
-		r := a.askTrust(cn, &cfg, details, "Connect to "+cfg.Name+"?", "Connect", func() {
+		a.askTrust(cn, &cfg, details, func() {
 			a.trust(cn)
 			a.connect(cn, then, alert, false)
-		})
-		r.Trust = true
-		r.OnCancel = func() {
+		}, func() {
 			// Not idle: what connects as it comes into view, as an
 			// editor, would ask again each time.
 			cn.Fail(errors.New("not connected: you did not agree to its destination"))
-		}
+		})
 		return
 	}
 	// What a later pull is compared with: the connection as it was when
 	// trusted before the details were kept, or with its care raised since.
 	a.trust(cn)
 	if why := envAllowed(&cfg); why != "" {
-		cn.Fail(errors.New(why))
+		err := errors.New(why)
+		cn.Fail(err)
 		cn.Waiters = nil
 		a.connectFailed(cn, alert, time.Now())
 		return
 	}
-	cn.Status, cn.Err, cn.ErrKind = connection.StatusConnecting, "", db.ProblemUnknown
+	cn.Status, cn.Err, cn.ErrKind, cn.Cause = connection.StatusConnecting, "", db.ProblemUnknown, nil
 	gen := cn.Generation
 	at := a.startAttempt(cn, alert, quiet)
 	dataview.BackgroundResetOnPanic(a, func() {
@@ -890,34 +902,22 @@ func (a *App) connect(cn *connection.Conn, then func(), alert, quiet bool) {
 
 // askPasswordOrOpen opens a connection, once asked for its password when
 // it is asked every time, or when the keychain lost it (passwordLost),
-// which the user may then keep; alert is whether a failure raises its
-// error, past the prompt.
+// which the user may then keep; alert is whether a failure shows on the
+// connecting surface, past the question.
 func (a *App) askPasswordOrOpen(cn *connection.Conn, cfg db.Config, lost, alert bool) {
 	if (cfg.AskPassword || lost) && cfg.Password == "" && !cfg.Engine.IsFile() {
-		if at := a.connecting[cn]; at != nil && at.quiet {
+		at := a.connecting[cn]
+		if at != nil && at.quiet {
 			a.reconnectNeeds(cn, "a password is needed")
 			return
 		}
-		// The prompt is the user's to cancel; its time is not connecting's.
+		var progress func(db.ConnectStage)
+		if at != nil {
+			progress = at.progress
+		}
+		// The question is the user's to cancel; its time is not connecting's.
 		a.endAttempt(cn, nil)
-		if a.prompt != nil && a.prompt.conn == cn || slices.ContainsFunc(a.promptQueue, func(p *passwordPrompt) bool { return p.conn == cn }) {
-			return // asking already
-		}
-		p := &passwordPrompt{conn: cn, open: true, name: cfg.Name, where: cfg.User + "@" + cfg.Host, action: "Connect", offerKeep: lost, keep: lost}
-		p.onSubmit = func(pw string) {
-			if p.keep && pw != "" {
-				a.keepPassword(&cfg, pw)
-			}
-			cfg.Password = pw
-			a.open(cn, cfg, alert)
-		}
-		p.onCancel = func() {
-			cn.Waiters = nil
-			// Not idle: what connects as it comes into view would ask
-			// again each time.
-			cn.Fail(errors.New("no password was given"))
-		}
-		a.askPassword(p)
+		a.askPassword(cn, cfg, lost, alert, progress)
 		return
 	}
 	if at := a.connecting[cn]; at != nil && at.quiet && runsPasswordCommand(&cfg) {
@@ -927,25 +927,20 @@ func (a *App) askPasswordOrOpen(cn *connection.Conn, cfg db.Config, lost, alert 
 	a.open(cn, cfg, alert)
 }
 
-// askPassword shows a password prompt, after the one shown if any.
-func (a *App) askPassword(p *passwordPrompt) {
-	if a.prompt != nil {
-		a.promptQueue = append(a.promptQueue, p)
-		return
-	}
-	a.prompt = p
-}
-
-// open connects cn with cfg; alert is whether a failure raises its error
-// when no attempt runs already, as after a prompt.
+// open connects cn with cfg; alert is whether a failure shows on the
+// connecting surface when no attempt runs already, as after a question.
 func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
-	cn.Status, cn.Err, cn.ErrKind = connection.StatusConnecting, "", db.ProblemUnknown
+	cn.Status, cn.Err, cn.ErrKind, cn.Cause = connection.StatusConnecting, "", db.ProblemUnknown, nil
 	known := a.knownHosts()
 	gen := cn.Generation
-	// Connect's, from the keychain on, unless a prompt came between.
+	// Connect's, from the keychain on, unless a question came between.
 	at := a.connecting[cn]
 	if at == nil {
 		at = a.startAttempt(cn, alert, false)
+	}
+	progress := at.progress
+	if fl := a.flowOf(cn); fl != nil && fl.step == stepConnecting {
+		progress = a.flowProgress(fl, progress)
 	}
 	// What the work opened, which the reset closes, tunnel and all, when
 	// the work stops on a panic before the main thread takes it.
@@ -960,6 +955,7 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 	}, func() func() {
 		ctx, cancel := context.WithTimeout(at.ctx, 45*time.Second+secretcmd.Timeout)
 		defer cancel()
+		ctx = db.WithConnectProgress(ctx, progress)
 		var version string
 		var server identifiedServer
 		err := resolveCommandSecrets(ctx, &cfg)
@@ -1001,7 +997,7 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 					return
 				}
 				if errors.As(err, &hk) {
-					a.askHostKey(cn, cfg, hk, at.alert)
+					a.askHostKey(cn, cfg, hk, at.alert, at.progress)
 					return
 				}
 				a.connectFailed(cn, at.alert, at.started)
@@ -1029,25 +1025,6 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 			}
 		}
 	})
-}
-
-// askHostKey asks whether to trust an SSH server seen for the first time.
-func (a *App) askHostKey(cn *connection.Conn, cfg db.Config, hk *sshtunnel.HostKeyError, alert bool) {
-	if hk.Mismatch {
-		a.ShowError("The SSH host key changed",
-			fmt.Sprintf("%s presented the key %s, which differs from the one in known_hosts. "+
-				"Someone may be intercepting the connection, or the server was reinstalled. "+
-				"Check with its administrator and remove the old key from known_hosts before connecting.", hk.Host, hk.Fingerprint))
-		return
-	}
-	a.hostKey = &hostKeyRequest{open: true, host: hk.Host, fingerprint: hk.Fingerprint, onTrust: func() {
-		if err := sshtunnel.Trust(a.appKnownHosts, hk.Host, hk.Key); err != nil {
-			a.ShowReport(widgets.ErrorReportOf("Could not save the host key", err))
-			return
-		}
-		a.Record(&cfg, audit.Event{Kind: audit.KindTrust, Detail: "trusted SSH host " + hk.Host + " with key " + hk.Fingerprint})
-		a.open(cn, cfg, alert)
-	}}
 }
 
 // disconnect closes a connection the user disconnected, keeping its tabs:
@@ -1110,7 +1087,7 @@ func (a *App) dropConnection(cn *connection.Conn, detail string) {
 	if opened != nil {
 		a.Record(&cn.Config, audit.Event{Kind: audit.KindDisconnect, Detail: detail})
 	}
-	cn.Store, cn.Status, cn.Err, cn.ErrKind = nil, connection.StatusIdle, "", db.ProblemUnknown
+	cn.Store, cn.Status, cn.Err, cn.ErrKind, cn.Cause = nil, connection.StatusIdle, "", db.ProblemUnknown, nil
 	cn.Reset()
 	go func() {
 		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
@@ -1325,17 +1302,21 @@ func (a *App) noteReport(r widgets.ErrorReport) {
 	a.note(notification{isError: true, title: r.Title, hint: r.Hint, detail: redact.Secrets(r.Detail), actions: r.Actions})
 }
 
-// connectFailed reports cn's failed connect, begun at started: in an
-// alert when asked for one, else in the notifications alone, as the view
-// that asked shows it.
+// connectFailed reports cn's failed connect, begun at started:
+// on the connecting surface when asked for an alert, or when the user
+// answered a question of it there, else in the notifications alone, as
+// the view that asked shows it; the sheet that connects cn in place
+// shows it on its route.
 func (a *App) connectFailed(cn *connection.Conn, alert bool, started time.Time) {
 	r := a.connectionReport(cn, nil)
 	a.Notify(dataview.Notice{Started: started, Title: "Could not connect " + cn.Config.Name, Body: dataview.NoticeError(cn.Err)})
-	if alert {
-		a.ShowReport(r)
+	fl := a.flowOf(cn)
+	if a.sheetConnects(cn) || !alert && (fl == nil || fl.inSheet) {
+		a.dropFlow(fl)
+		a.noteReport(r)
 		return
 	}
-	a.noteReport(r)
+	a.showFailure(cn, r)
 }
 
 // ConnectionReport is a failed connection's report, for a view that shows
@@ -1350,17 +1331,24 @@ func (a *App) ConnectionReport(cn *connection.Conn) widgets.ErrorReport {
 // ID rather than the connection and its catalog.
 func (a *App) connectionReport(cn *connection.Conn, retry func(*connection.Conn)) widgets.ErrorReport {
 	if retry == nil {
-		retry = func(cn *connection.Conn) { a.Connect(cn, nil) }
+		retry = a.connectAgain
 	}
+	return widgets.ConnectionReport(cn, a.kept(cn, retry), a.kept(cn, a.openConnForm))
+}
+
+// connectAgain connects cn, as Retry of a failed connect does.
+func (a *App) connectAgain(cn *connection.Conn) { a.Connect(cn, nil) }
+
+// kept is run on cn, while a connection of cn's project and ID exists:
+// it holds those, not the connection and its catalog, as a notification
+// keeps it for the session.
+func (a *App) kept(cn *connection.Conn, run func(*connection.Conn)) func() {
 	p, id := cn.Project, cn.Config.ID
-	kept := func(run func(*connection.Conn)) func() {
-		return func() {
-			if i := slices.IndexFunc(a.conns, func(x *connection.Conn) bool { return x.Project == p && x.Config.ID == id }); i >= 0 {
-				run(a.conns[i])
-			}
+	return func() {
+		if i := slices.IndexFunc(a.conns, func(x *connection.Conn) bool { return x.Project == p && x.Config.ID == id }); i >= 0 {
+			run(a.conns[i])
 		}
 	}
-	return widgets.ConnectionReport(cn, kept(retry), kept(a.openConnForm))
 }
 
 // frontAlert is the error shown, nil when there is none.
@@ -1447,8 +1435,8 @@ func trustSnapshot(cfg *db.Config) settings.TrustedDetail {
 }
 
 // detailRows are details as a snapshot keeps them, "Label: value".
-func detailRows(details []widgets.ConfirmDetail) []string {
-	return lists.Map(details, func(d widgets.ConfirmDetail) string { return d.Label + ": " + d.Value })
+func detailRows(details []agreementRow) []string {
+	return lists.Map(details, func(d agreementRow) string { return d.Label + ": " + d.Value })
 }
 
 // trustCheck compares a connection with what the user last agreed to:
@@ -1458,7 +1446,7 @@ func detailRows(details []widgets.ConfirmDetail) []string {
 // dropped. A connection trusted before the details were kept has none to
 // compare with: it asks only for a new fingerprint, and trust keeps the
 // values it has as the baseline.
-func (a *App) trustCheck(cn *connection.Conn) (ask bool, details []widgets.ConfirmDetail) {
+func (a *App) trustCheck(cn *connection.Conn) (ask bool, details []agreementRow) {
 	cfg := &cn.Config
 	ask = !slices.Contains(a.settings.TrustedShared, sharedFingerprint(cfg, cn.Project.Dir))
 	details = secretDetails(cfg)
@@ -1489,25 +1477,12 @@ func protectionDropped(was settings.TrustedDetail, cfg *db.Config) bool {
 		was.NoRowsToChat && !cfg.NoRowsToChat
 }
 
-// askTrust asks whether a shared connection may connect as cfg says,
-// listing the details, with what changed since the user last agreed.
-func (a *App) askTrust(cn *connection.Conn, cfg *db.Config, details []widgets.ConfirmDetail, title, action string, onConfirm func()) *widgets.ConfirmRequest {
-	reasons := []string{sharedDestination(cfg, cn.Project.Name)}
-	if slices.ContainsFunc(details, func(d widgets.ConfirmDetail) bool { return d.Changed }) {
-		reasons = append(reasons, "What changed since you last agreed to it is marked.")
-	}
-	r := a.AskConfirm(cn, safety.Verdict{Reasons: reasons}, title, action, "", onConfirm)
-	r.Details = details
-	r.Harmless = true
-	return r
-}
-
 // secretDetails lists what decides where a connection sends its secrets,
 // how safely, and what it runs to get them, a row each: what the user
 // agrees to before a shared connection connects. None holds a secret.
-func secretDetails(cfg *db.Config) []widgets.ConfirmDetail {
-	var out []widgets.ConfirmDetail
-	add := func(label, value string) { out = append(out, widgets.ConfirmDetail{Label: label, Value: value}) }
+func secretDetails(cfg *db.Config) []agreementRow {
+	var out []agreementRow
+	add := func(label, value string) { out = append(out, agreementRow{Label: label, Value: value}) }
 	file := cfg.Engine.IsFile()
 	if file {
 		add("File", serverText(cfg))
@@ -1585,12 +1560,12 @@ func secretDetails(cfg *db.Config) []widgets.ConfirmDetail {
 
 // protectionDetails says how carefully the app treats a connection, each
 // row marked when it differs from was, when the user agreed to one.
-func protectionDetails(cfg *db.Config, was *settings.TrustedDetail) []widgets.ConfirmDetail {
+func protectionDetails(cfg *db.Config, was *settings.TrustedDetail) []agreementRow {
 	readOnly := "no"
 	if cfg.ReadOnly {
 		readOnly = "yes: the app refuses writes"
 	}
-	out := []widgets.ConfirmDetail{
+	out := []agreementRow{
 		{Label: "Environment", Value: cfg.Env.Label(), Changed: was != nil && db.NormalizeEnvironment(was.Env) != db.NormalizeEnvironment(cfg.Env)},
 		{Label: "Read-only", Value: readOnly, Changed: was != nil && was.ReadOnly != cfg.ReadOnly},
 	}
@@ -1598,13 +1573,13 @@ func protectionDetails(cfg *db.Config, was *settings.TrustedDetail) []widgets.Co
 	if cfg.NoRowsToChat {
 		chatRows = "no: the AI chat's agent sees the schema, no data"
 	}
-	out = append(out, widgets.ConfirmDetail{Label: "Rows to the AI chat", Value: chatRows, Changed: was != nil && was.NoRowsToChat != cfg.NoRowsToChat})
+	out = append(out, agreementRow{Label: "Rows to the AI chat", Value: chatRows, Changed: was != nil && was.NoRowsToChat != cfg.NoRowsToChat})
 	if cfg.Engine.Transactions() {
 		commit := "automatic: each statement commits"
 		if cfg.ManualCommit() {
 			commit = "manual: writes wait for Commit"
 		}
-		out = append(out, widgets.ConfirmDetail{Label: "Commit", Value: commit, Changed: was != nil && was.ManualCommit != cfg.ManualCommit()})
+		out = append(out, agreementRow{Label: "Commit", Value: commit, Changed: was != nil && was.ManualCommit != cfg.ManualCommit()})
 	}
 	return out
 }

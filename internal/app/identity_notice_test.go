@@ -209,20 +209,21 @@ func dismissedVersion(t *testing.T, cn *connection.Conn) string {
 	return version
 }
 
-// The new-connection form lists every engine by name, and Neon and
+// The new-connection sheet lists every engine by name, and Neon and
 // Supabase as PostgreSQL filled in for them, not as engines.
 func TestNewConnectionListsPresets(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.windowView(a.main), 1200, 900)
 	a.openConnForm(nil)
 	tt.Frame()
-	if err := tt.Click("PostgreSQL"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
 	for _, label := range append(engineLabels(), "Neon (PostgreSQL)", "Supabase (PostgreSQL)") {
-		if !tt.HasText(label) {
+		if _, ok := tt.AccessByRole(ui.RoleOption, label); !ok {
 			t.Errorf("the engine list has no %q: %q", label, tt.Texts())
+		}
+	}
+	for _, label := range []string{"Neon", "Supabase"} {
+		if !tt.HasText(label) {
+			t.Errorf("no row reads %q", label)
 		}
 	}
 	if err := tt.Click("Supabase (PostgreSQL)"); err != nil {

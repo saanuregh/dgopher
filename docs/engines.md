@@ -447,7 +447,7 @@ which needs no Oracle client installed.
   Kerberos is not offered. URLs:
   `oracle://user@host:1521/service`, with `?SID=…` instead of a service,
   and `SSL`, `SSL VERIFY` and `WALLET` as go-ora writes them; any other
-  parameter is refused. From URL also reads a connect descriptor,
+  parameter is refused. The engine list's search box also reads a connect descriptor,
   `(DESCRIPTION=…)` as `tnsnames.ora` holds one, with a single address.
 - **Statements**: the editor runs one SQL statement or one PL/SQL unit at a
   time, split at `;`, at a line holding only `/`, and around PL/SQL

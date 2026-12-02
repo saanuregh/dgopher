@@ -34,5 +34,5 @@ func folderField(c *ui.Context, f *connForm) {
 				f.cfg.Folder = ""
 			}
 		}
-	}).Description("Where it shows in the navigator.")
+	}).Tooltip("Where it shows in the navigator.")
 }

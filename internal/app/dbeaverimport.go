@@ -424,8 +424,7 @@ func (a *App) importDBeaver(d *dbeaverImport) {
 		if !d.chosen[i] || e.Skip != "" {
 			continue
 		}
-		cfg, secret := e.Config, e.Config
-		cfg.Password, cfg.SSH.Password, cfg.SSH.KeyPassphrase, cfg.Redis.SentinelPassword, cfg.Proxy.Password = "", "", "", "", ""
+		cfg, secret := withoutSecrets(e.Config), e.Config
 		keep := d.passwords && keychain
 		if secret.Password != "" && !keep && !cfg.Engine.IsFile() {
 			// DBeaver had it: asked for, rather than failing to log in

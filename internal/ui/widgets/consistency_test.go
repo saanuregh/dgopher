@@ -71,15 +71,17 @@ func TestBarsUseNamedPaddings(t *testing.T) {
 // StatusButton, SmallIconButton) or added on purpose.
 func TestHandBuiltButtonsAreCounted(t *testing.T) {
 	want := map[string]int{
-		"app/layout.go":           6, // a tab, its close button, a start page's cards, the status bar's chips
-		"app/navfoot.go":          1, // the sidebar's foot's chip of the memory used, an icon before its figure
-		"app/titlebar.go":         1, // a window button
-		"app/txsafety.go":         1, // the title bar's chip of open transactions
-		"ui/chat/modelpicker.go":  0,
-		"ui/chat/view.go":         6, // a suggestion, a reply's parts and buttons, Send
-		"ui/dataview/jsontree.go": 2, // a JSON tree's fold and key
-		"ui/query/notebook.go":    1, // a Markdown cell, pressed to edit it
-		"ui/query/plan.go":        3, // a plan's advice, step and flame bar
+		"app/connform_options.go":  1, // the Options heading, which opens its section
+		"app/connform_sections.go": 1, // the swatch of a color of the user's own, which opens a picker
+		"app/layout.go":            6, // a tab, its close button, a start page's cards, the status bar's chips
+		"app/navfoot.go":           1, // the sidebar's foot's chip of the memory used, an icon before its figure
+		"app/titlebar.go":          1, // a window button
+		"app/txsafety.go":          1, // the title bar's chip of open transactions
+		"ui/chat/modelpicker.go":   0,
+		"ui/chat/view.go":          6, // a suggestion, a reply's parts and buttons, Send
+		"ui/dataview/jsontree.go":  2, // a JSON tree's fold and key
+		"ui/query/notebook.go":     1, // a Markdown cell, pressed to edit it
+		"ui/query/plan.go":         3, // a plan's advice, step and flame bar
 	}
 	got := map[string]int{}
 	eachSourceLine(t, func(rel string, _ int, line string) {

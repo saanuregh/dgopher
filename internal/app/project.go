@@ -108,7 +108,7 @@ func (a *App) adoptProject(p *project.Project, pc project.Config, i int) {
 		}
 		// Whatever a file says, it holds no secrets, and an environment
 		// it misspells is production.
-		cfg.Password, cfg.SSH.Password, cfg.SSH.KeyPassphrase = "", "", ""
+		cfg = withoutSecrets(cfg)
 		cfg.Env = db.NormalizeEnvironment(cfg.Env)
 		cfg.ID = p.Prefix + cfg.ID
 		if cfg.Engine.IsFile() {
@@ -641,24 +641,8 @@ func (a *App) openNewProject(then func(*project.Project)) {
 
 // createProject makes the folder of a new project and lists it.
 func (a *App) createProject(f *newProjectForm) {
-	name := strings.TrimSpace(f.name)
-	switch {
-	case name == "" || name == "." || name == "..":
-		f.err = "A name is required."
-		return
-	case strings.ContainsAny(name, `/\:*?"<>|`):
-		f.err = `A name may not hold / \ : * ? " < > or |.`
-		return
-	case strings.TrimSpace(f.parent) == "":
-		f.err = "Choose where to create it."
-		return
-	}
-	dir := filepath.Join(db.ExpandPath(strings.TrimSpace(f.parent)), name)
-	if _, err := os.Stat(dir); err == nil {
-		f.err = dir + " exists already: use Add Existing Folder to list it."
-		return
-	}
-	if err := os.MkdirAll(filepath.Join(dir, "queries"), 0o755); err != nil {
+	dir, err := newProjectFolder(f.parent, f.name)
+	if err != nil {
 		f.err = err.Error()
 		return
 	}
@@ -672,6 +656,28 @@ func (a *App) createProject(f *newProjectForm) {
 	if f.then != nil {
 		f.then(p)
 	}
+}
+
+// newProjectFolder makes the folder of a project named name in parent,
+// with its queries folder, and returns it; or says why it does not.
+func newProjectFolder(parent, name string) (string, error) {
+	name = strings.TrimSpace(name)
+	switch {
+	case name == "" || name == "." || name == "..":
+		return "", errors.New("A name is required.")
+	case strings.ContainsAny(name, `/\:*?"<>|`):
+		return "", errors.New(`A name may not hold / \ : * ? " < > or |.`)
+	case strings.TrimSpace(parent) == "":
+		return "", errors.New("Choose where to create it.")
+	}
+	dir := filepath.Join(db.ExpandPath(strings.TrimSpace(parent)), name)
+	if _, err := os.Stat(dir); err == nil {
+		return "", errors.New(dir + " exists already: use Add Existing Folder to list it.")
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "queries"), 0o755); err != nil {
+		return "", err
+	}
+	return dir, nil
 }
 
 func (a *App) newProjectView(c *ui.Context) {

@@ -39,45 +39,21 @@ func (a *App) AskConfirm(cn *connection.Conn, v safety.Verdict, title, action, p
 	return r
 }
 
-// asking reports whether a request matching ok is shown or waiting.
-func (a *App) asking(ok func(*widgets.ConfirmRequest) bool) bool {
-	if a.confirm != nil && ok(a.confirm) {
-		return true
-	}
-	return slices.ContainsFunc(a.confirmQueue, ok)
-}
-
 // RecordBlocked notes in the audit log what the safety policy refused.
 func (a *App) RecordBlocked(cn *connection.Conn, why, what string) {
 	a.Record(&cn.Config, audit.Event{Kind: audit.KindBlocked, Statement: what, Detail: why})
-}
-
-type passwordPrompt struct {
-	open     bool
-	conn     *connection.Conn // nil when the form's Test asks
-	name     string           // what the password is for
-	where    string
-	action   string
-	password string
-	onSubmit func(string)
-	onCancel func()
-	answered bool
-	// offerKeep offers to keep the password in the keychain, as keep
-	// says to.
-	offerKeep, keep bool
-}
-
-type hostKeyRequest struct {
-	open              bool
-	host, fingerprint string
-	onTrust           func()
 }
 
 // dialogs builds the window's dialogs.
 func (a *App) dialogs(c *ui.Context) {
 	if a.connForm != nil {
 		a.connFormView(c)
-		if !a.connForm.open {
+		if f := a.connForm; !f.open {
+			// What its route asked of the connect it began is not asked
+			// elsewhere once the sheet is closed: it is cancelled.
+			if fl := a.flowOf(f.connecting); f.connecting != nil && fl != nil && fl.asking() {
+				a.cancelFlow(fl)
+			}
 			a.connForm = nil
 		}
 	}
@@ -91,7 +67,6 @@ func (a *App) dialogs(c *ui.Context) {
 
 // questions draws the questions, above every other dialog that may ask them.
 func (a *App) questions(c *ui.Context) {
-	pal := widgets.PaletteOf(c)
 	if r := a.confirm; r != nil {
 		widgets.ConfirmView(c, r)
 		if !r.Open {
@@ -104,56 +79,7 @@ func (a *App) questions(c *ui.Context) {
 			}
 		}
 	}
-	if p := a.prompt; p != nil {
-		widgets.Modal(c, &p.open, widgets.DialogSmall, func() {
-			ui.Column(c).Gap(12).Children(func() {
-				widgets.DialogTitle(c, "Password for "+p.name)
-				ui.Text(c, p.where).TextColor(pal.Muted)
-				if p.offerKeep {
-					ui.Text(c, "Its password is kept for its server alone, without the proxy, client certificate, jump hosts or identity it now has: type it again to send it with them.").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-				}
-				submit := ui.TextInput(c, &p.password).Password().AutoFocus().Label("Password").Submitted()
-				if p.offerKeep {
-					ui.Checkbox(c, &p.keep, "Keep it in the keychain")
-				}
-				if widgets.DialogFooter(c, &p.open, p.action, submit) {
-					p.open, p.answered = false, true
-					p.onSubmit(p.password)
-				}
-			})
-		})
-		if !p.open {
-			// Escape and a click outside close it too: all but submitting cancel.
-			if !p.answered {
-				p.onCancel()
-			}
-			a.prompt = nil
-			if len(a.promptQueue) > 0 {
-				a.prompt, a.promptQueue = a.promptQueue[0], a.promptQueue[1:]
-			}
-		}
-	}
-	if h := a.hostKey; h != nil {
-		widgets.Modal(c, &h.open, widgets.DialogSmall, func() {
-			ui.Column(c).Gap(12).Children(func() {
-				widgets.DialogTitle(c, "Trust this SSH server?")
-				ui.Text(c, h.host+" has not been seen before. Compare its fingerprint with the one its administrator gives, then trust it to connect.")
-				ui.Text(c, h.fingerprint).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Padding(8).Radius(widgets.RadiusMedium).Background(pal.EditorBg).Selectable()
-				ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-					if ui.Button(c, "Cancel").Clicked() {
-						h.open = false
-					}
-					if ui.PrimaryButton(c, "Trust and Connect").Clicked() {
-						h.open = false
-						h.onTrust()
-					}
-				})
-			})
-		})
-		if !h.open {
-			a.hostKey = nil
-		}
-	}
+	a.connectSurface(c)
 	if p := a.pending; p != nil {
 		title := "Apply " + widgets.Count(p.n, "pending change") + " first?"
 		switch widgets.Prompt(c, &p.open, title, "Reading the rows again shows them as the database has them: the changes not applied yet are written first, or dropped.", "Cancel", "Discard", "Apply…") {
@@ -256,8 +182,7 @@ func (a *App) duplicateConn(cn *connection.Conn) {
 		a.ShowReport(widgets.ErrorReportOf("Could not save the password in the keychain", err))
 		return
 	}
-	cfg.Password, cfg.SSH.Password, cfg.SSH.KeyPassphrase = "", "", ""
-	dup := &connection.Conn{Config: cfg, Project: cn.Project}
+	dup := &connection.Conn{Config: withoutSecrets(cfg), Project: cn.Project}
 	dup.Reset()
 	a.conns = append(a.conns, dup)
 	if a.trusted(cn) {

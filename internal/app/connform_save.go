@@ -1,0 +1,381 @@
+package app
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+
+	"dgopher/internal/audit"
+	"dgopher/internal/connection"
+	"dgopher/internal/db"
+	"dgopher/internal/lists"
+	"dgopher/internal/project"
+	"dgopher/internal/redact"
+	"dgopher/internal/secretcmd"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// checkConnForm says what keeps the form's connection from being saved.
+func (a *App) checkConnForm(f *connForm, cfg *db.Config) error {
+	if !cfg.Engine.IsFile() && hostHoldsURL(cfg.Host) {
+		return formError{fieldHost, errHostHoldsURL}
+	}
+	if err := f.portsProblem(cfg.Engine); err != nil {
+		return err
+	}
+	if err := f.optionsProblem(cfg.Engine); err != nil {
+		return err
+	}
+	if err := validateForm(cfg); err != nil {
+		return err
+	}
+	if (f.project == nil || f.project.Err != "") && (f.project != nil || f.saveIn == "") {
+		return formError{fieldProject, errors.New("choose the project to keep the connection in")}
+	}
+	if why := envAllowed(cfg); why != "" {
+		return formError{fieldPassword, errors.New(why)}
+	}
+	// Only the form refuses a malformed color: one from a shared file is
+	// drawn as the environment's, and does not stop a connect.
+	if cfg.Color != "" && !db.ValidColor(cfg.Color) {
+		return formError{fieldColor, fmt.Errorf("the color %q is not #rrggbb: choose one", cfg.Color)}
+	}
+	if sourceOf(cfg) == sourceEnv && cfg.PasswordEnv == "" {
+		return formError{fieldPassword, errors.New("name the environment variable holding the password")}
+	}
+	for _, cmd := range []struct {
+		text  string
+		field formField
+	}{{cfg.PasswordCommand, fieldPassword}, {cfg.SSH.PasswordCommand, fieldSSHSecret}} {
+		if cmd.text == "" {
+			continue
+		}
+		if _, err := secretcmd.Split(cmd.text); err != nil {
+			return formError{cmd.field, err}
+		}
+	}
+	if sourceOf(cfg) == sourceCommand && cfg.PasswordCommand == "" {
+		return formError{fieldPassword, errors.New("type the command that prints the password")}
+	}
+	if cfg.Redis.SentinelPassword != "" && !a.st.Secrets().Available() {
+		return formError{fieldSentinelPassword, errors.New("no system keychain is available to keep the sentinels' password")}
+	}
+	if cfg.Proxy.Password != "" && !a.st.Secrets().Available() {
+		return formError{fieldProxyPassword, errors.New("no system keychain is available to keep the proxy's password")}
+	}
+	return nil
+}
+
+func (a *App) saveConnForm(f *connForm, connect bool) {
+	cfg := f.config()
+	f.seenInputs = fmt.Sprint(f.inputs())
+	if err := a.checkConnForm(f, &cfg); err != nil {
+		f.refuse(err)
+		return
+	}
+	if cn := f.editing; cn != nil {
+		if id, old := strings.TrimSpace(f.id), strings.TrimPrefix(cn.Config.ID, cn.Project.Prefix); id != old {
+			if why := a.connIDProblem(cn, id); why != "" {
+				f.refuse(formError{fieldID, errors.New(why)})
+				return
+			}
+			a.askRenameConn(cn, old, id, func() {
+				// The secrets the form read, under the old ID, moved too.
+				f.cfg.ID, f.loaded.ID, f.id = cn.Config.ID, cn.Config.ID, id
+				a.saveConnForm(f, connect)
+			})
+			return
+		}
+	}
+	if f.environmentUnchosen(&cfg) {
+		f.envAsked = true
+		f.refuse(formError{fieldEnvironment, errors.New("Choose the environment of " + destination(cfg) + ".")})
+		return
+	}
+	if f.project == nil {
+		if err := a.makeSaveIn(f); err != nil {
+			f.refuse(formError{fieldSaveIn, err})
+			return
+		}
+		// The project made changed the form's inputs: a refusal after it,
+		// as the keychain's, stays shown.
+		f.seenInputs = fmt.Sprint(f.inputs())
+	}
+	if !a.st.Secrets().Available() && !cfg.Engine.IsFile() && cfg.Password != "" {
+		cfg.AskPassword = true
+	}
+	cn := f.editing
+	if cn != nil && cn.Status != connection.StatusIdle && reconnectNeeded(f.loaded, cfg) {
+		// The open connection no longer matches: it closes, its tabs wait.
+		a.requestDisconnect("Apply the changes to "+cn.Config.Name+"?", "Apply", []*connection.Conn{cn}, func() {
+			a.disconnect(cn)
+			a.finishConnForm(f, cfg, connect)
+		})
+		return
+	}
+	a.finishConnForm(f, cfg, connect)
+}
+
+// destination is where a connection goes: its host and port, and a Redis
+// connection's other nodes, through its SSH server if it tunnels.
+func destination(cfg db.Config) string {
+	at := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	if cfg.Engine.Base() == db.Redis && strings.TrimSpace(cfg.Redis.Nodes) != "" {
+		at += ", " + strings.TrimSpace(cfg.Redis.Nodes)
+	}
+	at = mongoDestination(&cfg, at)
+	if cfg.SSH.Enabled {
+		at += " through " + net.JoinHostPort(cfg.SSH.Host, strconv.Itoa(cfg.SSH.Port))
+	}
+	return at
+}
+
+// remote reports whether a connection goes to another machine than this
+// one: not a file, a socket or the loopback, nor another node elsewhere.
+func remote(cfg *db.Config) bool {
+	local := func(host string) bool {
+		host = strings.TrimSpace(host)
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		if host == "" || host == "localhost" || strings.HasPrefix(host, "/") {
+			return true
+		}
+		ip := net.ParseIP(host)
+		return ip != nil && ip.IsLoopback()
+	}
+	if cfg.Engine.IsFile() {
+		return false
+	}
+	hosts := []string{cfg.Host}
+	if cfg.SSH.Enabled {
+		hosts = append(hosts, cfg.SSH.Host)
+	}
+	if cfg.Engine.Base() == db.Redis {
+		hosts = append(hosts, strings.Split(cfg.Redis.Nodes, ",")...)
+	}
+	hosts = append(hosts, mongoMoreHosts(cfg)...)
+	return slices.ContainsFunc(hosts, func(h string) bool { return !local(h) })
+}
+
+// reconnectNeeded reports whether an edit changes how the app reaches the
+// database, rather than only its ID, name, color or safety prompts.
+func reconnectNeeded(old, cfg db.Config) bool {
+	strip := func(c db.Config) db.Config {
+		c.ID, c.Name, c.Folder, c.Color, c.Env, c.Commit = "", "", "", "", "", ""
+		c.StatementTimeout, c.IdleTxTimeout, c.IdleConnectionTimeout, c.KeepAlive = 0, 0, 0, 0
+		c.KeySeparator, c.Catalog = "", nil
+		return c
+	}
+	return !reflect.DeepEqual(strip(old), strip(cfg))
+}
+
+func (a *App) finishConnForm(f *connForm, cfg db.Config, connect bool) {
+	if err := f.project.Writable(); err != nil {
+		f.refuse(fmt.Errorf("Could not save %s: %w", project.File, err))
+		return
+	}
+	cn := f.editing
+	if cn == nil {
+		cfg.ID = a.uniqueConnID(f.project, cfg.Name)
+	}
+	// A secret the keychain could not read stays as it is, unless its way
+	// to sign in is turned off: then it goes, as one read would.
+	dropped := map[string]bool{"ssh-password": !f.sshPassword, "ssh-passphrase": !f.sshKey}
+	keep := map[string]error{}
+	for what, why := range f.unread {
+		if !dropped[what] {
+			keep[what] = why
+		}
+	}
+	if err := a.saveSecrets(&cfg, !cfg.AskPassword, keep); err != nil {
+		f.refuse(fmt.Errorf("Could not save the password in the keychain: %w", err))
+		return
+	}
+	// Secrets are kept for the host they were given for: those of the
+	// old destination go, once the new ones are safe.
+	if f.editing != nil {
+		for _, what := range secretNames {
+			// One the keychain could not read was never moved to the new key.
+			if keep[what] != nil && secretValue(&cfg, what) == "" {
+				continue
+			}
+			if secretKey(&f.loaded, what) != secretKey(&cfg, what) {
+				a.st.Secrets().Delete(secretKey(&f.loaded, what))
+			}
+		}
+	}
+	password := cfg.Password
+	cfg = withoutSecrets(cfg)
+	if cn == nil {
+		cn = &connection.Conn{Project: f.project}
+		cn.Reset()
+		a.conns = append(a.conns, cn)
+	}
+	untrusted := f.editing != nil && !a.trusted(f.editing)
+	cn.Config = cfg
+	relabel(cn)
+	// Typed here: the user chose where it goes and what it runs. A
+	// connection from the file that is only renamed is not.
+	if !untrusted || reconnectNeeded(f.loaded, cfg) {
+		a.trust(cn)
+	}
+	a.saveProject(cn.Project)
+	verb := "changed"
+	if f.editing == nil {
+		verb = "added"
+	}
+	a.Record(&cfg, audit.Event{Kind: audit.KindConfig, Detail: "connection " + verb + ": " + cfg.Env.Label() + ", " + connectionSummary(&cfg)})
+	if !connect {
+		f.open = false
+		return
+	}
+	typed := ""
+	if cfg.AskPassword {
+		typed = password // typed just now: used once, not kept
+	}
+	a.connectSaved(f, cn, typed)
+}
+
+// fillFromURL fills the form from the URL or the path in the search box,
+// then forgets it, as it may hold a password; one that cannot be read
+// stays, with the reason.
+func (a *App) fillFromURL(f *connForm) {
+	if why := a.fillPasted(f, f.query); why != "" {
+		f.urlErr = why
+		return
+	}
+	f.urlErr, f.query = "", ""
+}
+
+// fillPasted fills the form from text, a URL or a database file's path
+// pasted or entered in the search box or in Host. It says why it could
+// not, in words that hold none of text, which may hold a password.
+func (a *App) fillPasted(f *connForm, text string) string {
+	err := a.fillFromText(f, text)
+	if err == nil {
+		return ""
+	}
+	why := err.Error()
+	if t := strings.TrimSpace(text); t != "" {
+		why = strings.ReplaceAll(why, t, "the URL")
+	}
+	if pw := urlPassword(text); pw != "" {
+		why = strings.ReplaceAll(why, pw, "•••")
+	}
+	return redact.Secrets(why)
+}
+
+// pastedOrEntered reports whether the text of in went from before to now
+// at once, as a paste, or was entered: what reads a URL then. Typed a key
+// at a time, it is left as typed.
+func pastedOrEntered(in ui.Element, before, now string) bool {
+	return in.Submitted() || in.Changed() && len(now)-len(before) > 1
+}
+
+// urlPassword is the password of a URL's user information, "" for none.
+func urlPassword(text string) string {
+	_, rest, ok := strings.Cut(text, "://")
+	if !ok {
+		return ""
+	}
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	at := strings.LastIndex(rest, "@")
+	if at < 0 {
+		return ""
+	}
+	_, pw, _ := strings.Cut(rest[:at], ":")
+	return pw
+}
+
+// hostHoldsURL reports whether a host as typed holds a URL, or a user's
+// name and password before an @: what the form never keeps as a host.
+func hostHoldsURL(host string) bool {
+	if strings.Contains(host, "://") {
+		return true
+	}
+	at := strings.Index(host, "@")
+	if at < 0 {
+		return false
+	}
+	if slash := strings.Index(host, "/"); slash >= 0 && slash < at {
+		return false
+	}
+	return strings.Contains(host[:at], ":")
+}
+
+// errHostHoldsURL refuses a host that holds a URL, without repeating it.
+var errHostHoldsURL = errors.New("Host holds a URL: paste it into the search box, or type the host's name.")
+
+// fillFromText fills the form from a URL or a database file's path.
+func (a *App) fillFromText(f *connForm, text string) error {
+	cfg, err := db.ParseURL(text)
+	if err != nil {
+		return err
+	}
+	keepName := f.cfg.Name != ""
+	name := f.cfg.Name
+	f.cfg.Engine, f.cfg.Host, f.cfg.User, f.cfg.Database = cfg.Engine, cfg.Host, cfg.User, cfg.Database
+	if cfg.Password != "" {
+		f.cfg.Password = cfg.Password
+	}
+	if keepName {
+		f.cfg.Name = name
+	} else {
+		f.cfg.Name = cfg.Name
+	}
+	f.engine, f.preset = cfg.Engine.Label(), nil
+	f.port = portText(cfg.Port)
+	if cfg.TLS != "" {
+		f.tls = tlsLabels[cfg.TLS]
+	}
+	f.chProtocol = chProtocolOf(&cfg)
+	f.fillMongo(&cfg)
+	return nil
+}
+
+// usableProjects are the projects a connection may be added to.
+func (a *App) usableProjects() []*project.Project {
+	var out []*project.Project
+	for _, p := range a.projects {
+		if p.Err == "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// projectLabel names a project in a choice; folders of the same name
+// show where they are.
+func (a *App) projectLabel(p *project.Project) string {
+	if p == nil {
+		return ""
+	}
+	for _, q := range a.projects {
+		if q != p && q.Name == p.Name {
+			return p.Name + " (" + filepath.Dir(p.Dir) + ")"
+		}
+	}
+	return p.Name
+}
+
+func (a *App) projectLabels() []string {
+	return lists.Map(a.usableProjects(), a.projectLabel)
+}
+
+func (a *App) projectByLabel(label string) *project.Project {
+	for _, p := range a.usableProjects() {
+		if a.projectLabel(p) == label {
+			return p
+		}
+	}
+	return nil
+}

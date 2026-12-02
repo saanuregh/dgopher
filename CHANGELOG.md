@@ -6,7 +6,20 @@ The changes of each version of DGopher.
 
 ### Added
 
-- **Keep-alive** on a connection's Options page pings its idle sessions
+- **A new connection form:** one large sheet. Search the engine list, or
+  paste a URL or a file's path into its search box; fill in one scroll of
+  sections (Server, Sign in, Safety, Shown as, Network, Options); and see
+  the connection's row and its route beside it. Test Connection ticks
+  each hop (proxy, SSH tunnel, server and sign in) with its time, marks
+  the hop that failed, goes to its field with Show Field, and can be
+  stopped. Save and Connect stays open until connected. Keys: ⌘K search,
+  ⌘T test, ⌘S save, F6 show field.
+- **One connecting surface,** drawn on the route, asks to agree to a
+  shared connection, for a password, or to trust a new SSH host key, and
+  shows "Could not connect" with Edit Connection or Retry first by the
+  cause. Inside the form's test these questions show in its route panel,
+  and a new SSH host key can now be trusted there.
+- **Keep-alive**, under a connection's Options, pings its idle sessions
   every so many seconds, so that firewalls and proxies do not drop them,
   as DBeaver's Keep-Alive does. Off by default; imported from DBeaver.
 - **MongoDB** as an engine family of its own, and **FerretDB** as an
@@ -48,6 +61,20 @@ The changes of each version of DGopher.
   TimescaleDB chunk's index goes on its partitioned table or hypertable,
   read from the catalog. Insert into Editor and Copy, in the plan and the
   command palette; nothing runs from there.
+
+### Changed
+
+- The connection form's General, Options and Network tabs, and its From
+  URL field, are gone; see the new form above. A connection to another
+  machine shows no environment chosen until you pick one. The password's
+  source is a menu beside its label.
+- With no project, New connection opens the form at once; **Save in**
+  names a new project folder, made on Save.
+- The start page has one **New connection** card in place of New
+  connection and Paste a URL. In a narrow window the form drops the route
+  panel, then the engine list.
+- The trust question, the password prompt, the new host key dialog and
+  the "Could not connect" alert are now the connecting surface.
 
 ### Fixed
 

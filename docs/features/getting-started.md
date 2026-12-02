@@ -1,7 +1,8 @@
 # Getting started
 
 - **The start page.** Before a project has a connection, it shows how to
-  begin: a new connection, a pasted URL, the sample, a project folder.
+  begin: a new connection (a server, a file, or a pasted URL), the
+  sample, a project folder.
   Once there are connections, it leads with them and with the query files
   last worked on, the latest first; how to begin is a row of buttons under
   them.
@@ -12,8 +13,12 @@
   guarded, and the sample database. It highlights the part of the window
   each step is about. The start page offers it until you take it; the
   Help menu and the palette always do.
-- **Paste a connection URL** into the connection form to fill it in. See
+- **Paste a connection URL** into the search box of the connection form's
+  engine list to fill the form in. See
   [Connection URLs](connections.md#connection-urls).
+- **The first connection** needs no project first: the connection form
+  opens at once, and **Save in** names the folder of a new project, made
+  when you save. See [The connection form](connections.md#the-connection-form).
 - **Drag and drop** a file onto the window:
 
   | File | What happens |
