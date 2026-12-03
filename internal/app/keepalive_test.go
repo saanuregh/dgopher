@@ -62,6 +62,8 @@ func TestKeepAliveWaitsWhileOffline(t *testing.T) {
 	runAt(t, tt, q, "SELECT", query.RunStatement)
 	testutil.WaitFor(t, tt, "the result", func() bool { return resultRows(tt, q, 2) })
 	a.offline = true
+	// A ping started before is still counted when it ends.
+	testutil.WaitFor(t, tt, "the ping in flight", func() bool { return !cn.KeepAliveRunning })
 	before := pings(t, a)
 	stillConnected(t, tt, cn, time.Second, "while offline")
 	if n := pings(t, a) - before; n != 0 {

@@ -48,6 +48,10 @@ func TestKeepAlivePingsIdleSessions(t *testing.T) {
 	const interval = 50 * time.Millisecond
 	time.Sleep(2 * interval)
 	recent := session()
+	// Windows' clock moves in steps: the ping must fall on a later one.
+	for !time.Now().After(recent.sentAt) {
+		time.Sleep(time.Millisecond)
+	}
 	l.take()
 	used := d.LastUsed()
 
