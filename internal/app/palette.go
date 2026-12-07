@@ -63,6 +63,9 @@ type paletteState struct {
 	// typed, under heading, or message says why there are none.
 	urls             bool
 	heading, message string
+	// label and hint name a picker whose rows are given, as the
+	// connections an import can go into (importURL), "" for the palette's.
+	label, hint string
 }
 
 func (a *App) openPalette(tables bool) {
@@ -366,6 +369,8 @@ func (a *App) paletteView(c *ui.Context) {
 			label = "New SQL editor"
 		case p.urls:
 			label = "Open URL"
+		case p.label != "":
+			label = p.label
 		}
 		panel.Label(label)
 		ui.Row(c).Padding(widgets.PadSectionY, widgets.PadSectionX).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
@@ -378,6 +383,8 @@ func (a *App) paletteView(c *ui.Context) {
 				placeholder = "New SQL editor on…"
 			case p.urls:
 				placeholder = "Paste or type a URL: s3://, gs://, r2://, az://, https://"
+			case p.hint != "":
+				placeholder = p.hint
 			}
 			in := ui.TextInputBase(c, &p.query).Placeholder(placeholder).AutoFocus().Grow(1).FontSize(widgets.TextTitle).Label("Search")
 			// Alt+Enter imports the URL: Open URL's second row.

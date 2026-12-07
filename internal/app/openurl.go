@@ -1,6 +1,8 @@
 package app
 
 import (
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"dgopher/internal/connection"
@@ -134,20 +136,57 @@ func (a *App) openURL(p *project.Project, url string) {
 	a.withProject(open)
 }
 
-// importURL imports url's file into a new table of the connection chosen
-// in the navigator, as an Excel file dropped on the window is.
+// importURL imports url's file into a new table of a connection of p's
+// picked first, the one chosen in the navigator first and picked, as an
+// Excel file dropped on the window is imported. With one connection that
+// can take it, it goes there at once, as New SQL Editor opens.
 func (a *App) importURL(p *project.Project, url string) {
+	name := fileimport.Name(url)
 	if _, why := urlFormat(url); why != "" {
-		a.ShowError("Could not import "+fileimport.Name(url), why)
+		a.ShowError("Could not import "+name, why)
 		return
 	}
-	cn := a.activeConn()
-	if cn == nil || !cn.Config.Engine.IsSQL() {
-		a.ShowError("Which connection?", "Choose a connection in the navigator, then import "+fileimport.Name(url)+" again: it is imported into a new table there.")
+	conns := a.importTargets(p)
+	if len(conns) == 0 {
+		a.ShowError("No connection to import into", "Add a SQL connection, then import "+name+" again: it is imported into a new table there.")
 		return
 	}
-	a.recordRecentURL(p, url)
-	a.Connect(cn, func() { a.openImportOf(cn, "", cn.DefaultSchema, nil, url) })
+	into := func(cn *connection.Conn) {
+		a.recordRecentURL(p, url)
+		a.Connect(cn, func() { a.openImportOf(cn, "", cn.DefaultSchema, nil, url) })
+	}
+	if len(conns) == 1 {
+		into(conns[0])
+		return
+	}
+	picker := &paletteState{open: true, shownQ: "\x00", label: "Import " + name, hint: "Import " + name + " into…"}
+	for _, cn := range conns {
+		detail, group := cn.Config.Database, cn.Config.Engine.Label()
+		if cn.Config.Engine.IsFile() {
+			detail = filepath.Base(detail)
+		}
+		if cn == a.activeConn() {
+			group = "where you are"
+		}
+		picker.items = append(picker.items, paletteItem{title: cn.Config.Name, detail: detail, group: group, conn: cn,
+			run: func() { into(cn) }})
+	}
+	a.palette = picker
+}
+
+// importTargets are p's connections an import can go into, the SQL ones,
+// with the one at hand first.
+func (a *App) importTargets(p *project.Project) []*connection.Conn {
+	var out []*connection.Conn
+	for _, cn := range a.conns {
+		if cn.Config.Engine.IsSQL() && (p == nil || cn.Project == p) {
+			out = append(out, cn)
+		}
+	}
+	if at := slices.Index(out, a.activeConn()); at > 0 {
+		out = slices.Insert(slices.Delete(out, at, at+1), 0, a.activeConn())
+	}
+	return out
 }
 
 // urlGrant is the cloud access a read of a URL for p has: the Files

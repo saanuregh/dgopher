@@ -12,8 +12,10 @@ DuckDB, but has no credentials, bucket browsing or URL opening.
   `az://` or `https://` URL. Globs pass through, as
   `s3://lake/2026/*.parquet`. Enter opens an editor on the Files (DuckDB)
   connection with `SELECT * FROM read_parquet('…') LIMIT 1000`, as a
-  dropped local file does. ⌥Enter imports the file into the connection
-  chosen in the navigator ([Import files](moving-data.md#import-files)).
+  dropped local file does. ⌥Enter imports the file into a new table of a
+  connection you pick, the one chosen in the navigator first; with one SQL
+  connection it goes there at once
+  ([Import files](moving-data.md#import-files)).
 - Each row names what signs the URL: a storage credential and its
   environment, your AWS chain for an `s3://` URL no credential covers, or
   "public". A URL no credential covers offers **New Storage Credential for
