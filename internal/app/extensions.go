@@ -52,11 +52,13 @@ type extensionAsk struct {
 	open  bool
 	cn    *connection.Conn
 	names []string
-	// verb is what the download is followed by, as "Run": its button
-	// says "Download and Run".
-	verb  string
-	then  func()
-	stage extensionStage
+	// reason says what needs the extensions; button is the download's.
+	reason string
+	button string
+	// cancel is the label of the button that declines.
+	cancel string
+	then   func()
+	stage  extensionStage
 	// connecting is set while the download waits for its connection to
 	// open: a failure to open ends it (extensionsView).
 	connecting bool
@@ -77,10 +79,16 @@ func (a *App) AskExtensions(cn *connection.Conn, names []string, verb string, th
 // then runs. Nothing is asked off DuckDB, nor while another such question is
 // open: the error that asked keeps its button to ask again.
 func (a *App) askExtensions(cn *connection.Conn, names []string, verb string, then func()) {
+	a.askExtensionsAs(cn, names, extensionsReason(verb, len(names)), "Download and "+verb, "Cancel", then)
+}
+
+// askExtensionsAs is askExtensions with the question's sentence, reason,
+// and its buttons' labels: the download's, and cancel's.
+func (a *App) askExtensionsAs(cn *connection.Conn, names []string, reason, button, cancel string, then func()) {
 	if len(names) == 0 || a.extensions != nil || a.cloudAccessFor(cn) == nil {
 		return
 	}
-	a.extensions = &extensionAsk{open: true, cn: cn, names: names, verb: verb, then: then}
+	a.extensions = &extensionAsk{open: true, cn: cn, names: names, reason: reason, button: button, cancel: cancel, then: then}
 }
 
 // downloadExtensions downloads x's extensions off the main thread, on a
@@ -319,7 +327,7 @@ func (a *App) extensionsQuestion(c *ui.Context, x *extensionAsk, title string) {
 	pal := widgets.PaletteOf(c)
 	widgets.DialogBody(c, func() {
 		widgets.DialogTitle(c, title)
-		ui.Text(c, extensionsReason(x.verb, len(x.names)))
+		ui.Text(c, x.reason)
 		ui.Column(c).Radius(widgets.RadiusLarge).Border(1, t.Border).Children(func() {
 			for i, n := range x.names {
 				row := ui.Row(c.Key(i)).Padding(8, 12).Gap(12).AlignItems(ui.Center)
@@ -344,10 +352,10 @@ func (a *App) extensionsQuestion(c *ui.Context, x *extensionAsk, title string) {
 	})
 	widgets.DialogActions(c, func() {
 		ui.Spacer(c)
-		if ui.Button(c, "Cancel").Clicked() {
+		if ui.Button(c, x.cancel).Clicked() {
 			x.open = false
 		}
-		if widgets.Activated(c, ui.PrimaryButton(c, "Download and "+x.verb)) {
+		if widgets.Activated(c, ui.PrimaryButton(c, x.button)) {
 			a.downloadExtensions(x)
 		}
 	})

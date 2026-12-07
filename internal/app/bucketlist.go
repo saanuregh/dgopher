@@ -184,9 +184,14 @@ func (s *storageStatus) missingExtensions(c storage.Credential) []string {
 	if s.installed == nil {
 		return nil
 	}
+	return missingFrom(s.installed, c)
+}
+
+// missingFrom are the extensions c needs that installed lacks.
+func missingFrom(installed map[string]bool, c storage.Credential) []string {
 	var out []string
 	for _, e := range c.Extensions() {
-		if !s.installed[e] {
+		if !installed[e] {
 			out = append(out, e)
 		}
 	}

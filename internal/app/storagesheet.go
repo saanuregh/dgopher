@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -259,6 +260,41 @@ func (a *App) saveStorageSheet(s *storageSheet) {
 	}
 	s.open = false
 	a.refreshCloudAccess(p, c.ID, "storage credential "+c.Name+" saved")
+	a.askSavedExtensions(p, c)
+}
+
+// askSavedExtensions asks, once the save is done, to download the
+// extensions saved credential c needs that are not installed. Later
+// leaves its row's state, whose expansion asks again.
+func (a *App) askSavedExtensions(p *project.Project, c storage.Credential) {
+	go func() {
+		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
+		installed, err := installedExtensions(context.Background())
+		if err != nil {
+			log.Println("installed DuckDB extensions:", err)
+			return // the row's state says what is missing, and asks on expand
+		}
+		missing := missingFrom(installed, c)
+		if len(missing) == 0 {
+			return
+		}
+		a.Post(func() {
+			files := a.filesConnection(p)
+			if files == nil {
+				return
+			}
+			reason := fmt.Sprintf("%s needs DuckDB's %s %s.", c.Name, andList(missing), plural("extension", len(missing)))
+			a.askExtensionsAs(files, missing, reason, "Download Now", "Later", a.forgetStatus)
+		})
+	}()
+}
+
+// andList joins names as "a, b and c".
+func andList(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // deleteStorageCredential asks, then removes p's credential id from the
