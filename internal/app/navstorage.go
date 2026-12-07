@@ -7,9 +7,11 @@ import (
 	"strings"
 
 	"dgopher/internal/db"
+	"dgopher/internal/fileimport"
 	"dgopher/internal/keymap"
 	"dgopher/internal/project"
 	"dgopher/internal/storage"
+	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -290,6 +292,36 @@ func (a *App) activateStorage(n navNode) {
 // ** matches no folder as well as several.
 func parquetGlob(folder string) string { return folder + "**/*.parquet" }
 
+// bucketRead is the DuckDB call reading a bucket's file in place, or a
+// folder's Parquet files; "" for a file DuckDB does not read. A URL is
+// not glob-escaped, as Open URL reads it.
+func bucketRead(n navNode) string {
+	url, reader := parquetGlob(n.name), "read_parquet"
+	if n.kind != nodeBucketFolder {
+		format, _ := fileimport.FormatOf(n.name)
+		url, reader = n.name, format.Reader()
+	}
+	if reader == "" {
+		return ""
+	}
+	return reader + "(" + db.Literal(db.DuckDB, url) + ")"
+}
+
+// insertBucketRead writes the read of a bucket's file or folder at the
+// caret of the editor in front, when it reads cloud storage.
+func (a *App) insertBucketRead(n navNode) {
+	text := bucketRead(n)
+	if text == "" {
+		return
+	}
+	q, ok := a.ActiveTab().(*query.Tab)
+	if !ok || q.Connection() == nil || a.CloudScan(q.Connection()) == nil {
+		a.toast("Open an editor on Files (DuckDB) first", "", nil)
+		return
+	}
+	q.InsertSQL(text)
+}
+
 // storageMenu is the context menu of a credential, a folder or a file.
 func (a *App) storageMenu(m *ui.Menu, p *project.Project, n navNode) {
 	cred, ok := credentialOf(p, n)
@@ -325,6 +357,9 @@ func (a *App) storageMenu(m *ui.Menu, p *project.Project, n navNode) {
 		if m.Item("Import All into a Connection…").Chosen() {
 			a.importURL(p, parquetGlob(n.name))
 		}
+		if keymap.Item(m.Item("Insert into Editor"), keymap.NavigatorInsert).Chosen() {
+			a.insertBucketRead(n)
+		}
 		if keymap.Item(m.Item("Copy URL"), keymap.NavigatorCopyName).Chosen() {
 			a.WriteClipboard(n.name)
 		}
@@ -337,6 +372,9 @@ func (a *App) storageMenu(m *ui.Menu, p *project.Project, n navNode) {
 		}
 		if m.Item("Import into a Connection…").Chosen() {
 			a.importURL(p, n.name)
+		}
+		if bucketRead(n) != "" && keymap.Item(m.Item("Insert into Editor"), keymap.NavigatorInsert).Chosen() {
+			a.insertBucketRead(n)
 		}
 		if keymap.Item(m.Item("Copy URL"), keymap.NavigatorCopyName).Chosen() {
 			a.WriteClipboard(n.name)
@@ -389,6 +427,8 @@ func (a *App) storageKeys(c *ui.Context, l *ui.ListState, p *project.Project, n 
 		a.refreshStorage(n)
 	case n.kind != nodeCredential && keymap.ListPressed(c, l, keymap.NavigatorCopyName):
 		a.WriteClipboard(n.name)
+	case n.kind != nodeCredential && keymap.ListPressed(c, l, keymap.NavigatorInsert):
+		a.insertBucketRead(n)
 	case n.kind == nodeCredential && keymap.ListPressed(c, l, keymap.NavigatorStructure):
 		a.openStorageSheet(p, cred.ID)
 	case n.kind == nodeCredential && keymap.ListPressed(c, l, keymap.NavigatorDrop):

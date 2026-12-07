@@ -68,8 +68,12 @@ Storage Credential…** is in the palette and the project's + menu.
   list is incomplete; Esc or collapsing stops it.
 - **Menus:** a credential has Open URL in it, Edit (F4), Test, Refresh,
   Copy Scope URL and Delete; a folder has Open All Parquet Files, Import
-  All into a Connection, Copy URL and Refresh; a file has Open, Import into
-  a Connection and Copy URL.
+  All into a Connection, Insert into Editor (⌥↵), Copy URL and Refresh; a
+  file has Open, Import into a Connection, Insert into Editor (⌥↵) and Copy
+  URL. Insert into Editor writes `read_parquet('<url>')`, `read_csv(…)` or
+  `read_json(…)` (a folder's `<folder>**/*.parquet`) at the caret of the
+  editor in front, when that editor reads cloud storage, as Files (DuckDB);
+  dragging the row onto the editor does the same.
 
 ## DuckDB extensions
 

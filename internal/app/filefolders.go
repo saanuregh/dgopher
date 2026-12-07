@@ -166,13 +166,20 @@ func (a *App) fileFolderKeys(c *ui.Context, l *ui.ListState, p *project.Project,
 type fileDrag struct{ node navNode }
 
 // fileDragRows is what a drag of the files pane's rows carries, as its
-// list's DragRows: a file or a folder of a section, to a folder; nil for
-// the other rows, which do not drag.
+// list's DragRows: a file or a folder of a section, to a folder; a
+// bucket's file or folder, its read to an editor; nil for the other rows,
+// which do not drag.
 func (a *App) fileDragRows(rows []int) any {
 	if len(rows) != 1 {
 		return nil
 	}
 	n := a.nav.files.tree.Item(rows[0])
+	if n.kind == nodeBucketFile || n.kind == nodeBucketFolder {
+		if text := bucketRead(n); text != "" {
+			return widgets.NameDrag{Text: text}
+		}
+		return nil
+	}
 	if s, ok := sectionOf(n); ok && n.kind != s.heading {
 		return fileDrag{node: n}
 	}

@@ -79,6 +79,7 @@ Keys marked *fixed* below cannot be changed.
 | F4 | The table's structure; on a connection, edit it |
 | Delete | A `DROP` of the table, in a new editor to review and run; on a connection, folder, query file, dashboard or data model, delete it once you agree; on a bookmark, remove it |
 | ⌘⌥⇧D | Add a bookmark of the table, view, routine or file, or remove it, as DBeaver's Ctrl+Alt+Shift+D |
+| ⌥↵ | Write the read of a bucket's file or folder at the caret of the editor in front |
 | ↑, ↓ (fixed) | Move; type a name's first letters to jump to it |
 | →, ← (fixed) | Open or close |
 | ↵ (fixed) | Connect, or open a table's data |
