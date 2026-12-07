@@ -7,6 +7,8 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+
+	"github.com/egoist/mygo/ui"
 )
 
 const (
@@ -96,5 +98,46 @@ func TestNotebookSizingRunsAskingCell(t *testing.T) {
 	second, _, _ := q.cellResults(q.nb.cells[1])
 	if len(first) != 1 || len(second) != 0 || q.nb.cells[1].count != 0 {
 		t.Fatalf("results: first %d, second %d (run %d)", len(first), len(second), q.nb.cells[1].count)
+	}
+}
+
+// While a run's cloud files are sized, the tab shows it as it shows a
+// run going on: a Stop, and what is being done.
+func TestSizingShowsState(t *testing.T) {
+	h, tt, _, q := openEditor(t, db.Config{ID: sizingTestConn, Name: sizingTestConn, Engine: db.SQLite, Database: ":memory:"}, 1100, 800, cloudRead+";\n")
+	started, _ := slowSizing(t, h)
+	q.Run(RunStatement)
+	<-started
+	testutil.WaitFor(t, tt, "the sizing state", func() bool { return tt.HasText("Stop") && testutil.HasTextContaining(tt, sizingTooltip) })
+	testutil.Snapshot(t, tt, "sizing")
+}
+
+// Stop, or Cancel Query's key, during the sizing ends it: the run does
+// not start, and the tab is idle again.
+func TestStopSizingDoesNotRun(t *testing.T) {
+	for _, how := range []string{"button", "key"} {
+		t.Run(how, func(t *testing.T) {
+			h, tt, _, q := openEditor(t, db.Config{ID: sizingTestConn, Name: sizingTestConn, Engine: db.SQLite, Database: ":memory:"}, 1100, 800, cloudRead+";\n")
+			started, release := slowSizing(t, h)
+			q.Run(RunStatement)
+			<-started
+			testutil.WaitFor(t, tt, "Stop", func() bool { return tt.HasText("Stop") })
+			if how == "button" {
+				if err := tt.Click("Stop"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				q.Editor.WantFocus = false
+				tt.Key(0, ui.KeyEscape)
+			}
+			testutil.WaitFor(t, tt, "the sizing to end", func() bool { return !q.scan.sizing })
+			release()
+			for range 5 {
+				tt.Frame()
+			}
+			if ranTimes(h, cloudRead) != 0 || q.Running || testutil.HasTextContaining(tt, sizingTooltip) {
+				t.Fatalf("after Stop: ran %d, running %v, %q", ranTimes(h, cloudRead), q.Running, tt.Texts())
+			}
+		})
 	}
 }

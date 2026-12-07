@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
+	"dgopher/internal/keymap"
 	"dgopher/internal/safety"
 	"dgopher/internal/storage"
 	"dgopher/internal/ui/dataview"
@@ -41,6 +43,11 @@ type scanCheck struct {
 	asked bool
 	// sizing is set while the files are sized before a run.
 	sizing bool
+	// sizingSince is when the sizing began; stopSizing cancels it, and
+	// sizingRun tells a sizing stopped from one begun after it.
+	sizingSince time.Time
+	stopSizing  context.CancelFunc
+	sizingRun   int
 	// pass lets the next run through, as the check already ran for it.
 	pass bool
 	// sizes are the latest sizes, by URL.
@@ -61,17 +68,31 @@ func (q *Tab) refuseWhileSizing() bool {
 	return q.scan.sizing
 }
 
+// sizingLabel is what the tab shows doing while a run's cloud files are
+// sized.
+const sizingLabel = "Sizing cloud files…"
+
 // runButton is the toolbar's Run, labelled label: busy, and not to be
-// pressed, while the cloud files of a run are sized.
-func (q *Tab) runButton(c *ui.Context, label, tip string) ui.Element {
+// pressed, while the cloud files of a run are sized; once the sizing
+// lasts, a Stop, as for a run, and what is being done. It reports
+// whether Run was pressed.
+func (q *Tab) runButton(c *ui.Context, label, tip string) bool {
+	if q.scan.sizing && widgets.Lasted(c, q.scan.sizingSince) {
+		b := widgets.TimedToolButton(c.Key("run"), widgets.IconStop, "Stop", keymap.Hint("Stop sizing the cloud files; the run does not start", keymap.CancelQuery), c.Theme().Danger, q.scan.sizingSince)
+		if b.Clicked() {
+			q.cancelSizing()
+		}
+		ui.Text(c, sizingLabel).FontSize(widgets.TextSmall).TextColor(widgets.PaletteOf(c).Muted)
+		return false
+	}
 	if q.scan.sizing {
-		tip = "Sizing cloud files…"
+		tip = sizingLabel
 	}
 	b := widgets.LeadToolButton(c.Key("run"), widgets.IconPlay, label, tip, c.Theme().Success)
 	if q.scan.sizing {
 		b.Disabled(true).Busy(true)
 	}
-	return b
+	return b.Clicked()
 }
 
 // checkScanSize sizes, before a run, the cloud files its statements
@@ -102,17 +123,22 @@ func (q *Tab) checkScanSize(stmts []safety.Statement, then func()) bool {
 	if q.refuseWhileSizing() {
 		return true
 	}
-	q.scan.sizing = true
+	ctx, stop := context.WithCancel(context.Background())
+	q.scan.sizingRun++
+	q.scan.sizing, q.scan.sizingSince, q.scan.stopSizing = true, time.Now(), stop
+	id := q.scan.sizingRun
 	cn := q.Conn
 	var cl *cell
 	if q.nb != nil {
 		cl = q.nb.running
 	}
 	go func() {
-		defer dataview.RecoverBackground(q.a.Post, q.a.ShowReport, func() { q.scan.sizing = false })
-		sizes := cs.Estimate(context.Background(), urls)
+		defer dataview.RecoverBackground(q.a.Post, q.a.ShowReport, func() { q.endSizing(id) })
+		sizes := cs.Estimate(ctx, urls)
 		q.a.Post(func() {
-			q.scan.sizing = false
+			if !q.endSizing(id) {
+				return // stopped
+			}
 			if q.closed || q.Conn != cn {
 				return
 			}
@@ -143,6 +169,29 @@ func (q *Tab) checkScanSize(stmts []safety.Statement, then func()) bool {
 		})
 	}()
 	return true
+}
+
+// endSizing ends sizing id, reporting false when it was stopped, or
+// another began since.
+func (q *Tab) endSizing(id int) bool {
+	if id != q.scan.sizingRun || !q.scan.sizing {
+		return false
+	}
+	q.scan.stopSizing()
+	q.scan.sizing, q.scan.stopSizing = false, nil
+	return true
+}
+
+// cancelSizing stops the sizing going on: its run does not start, and in
+// a notebook the cells after it do not run.
+func (q *Tab) cancelSizing() {
+	if !q.endSizing(q.scan.sizingRun) {
+		return
+	}
+	if nb := q.nb; nb != nil {
+		nb.queue, nb.running = nil, nil
+	}
+	q.chartSkipped()
 }
 
 // askScanSize asks before a run reads total bytes of cloud files.

@@ -1932,7 +1932,7 @@ func (q *Tab) View(c *ui.Context) {
 	if q.pressed(c, keymap.PreviewChanges) {
 		q.Run(RunPreview)
 	}
-	if q.Running {
+	if q.Running || q.scan.sizing {
 		q.cancelQueryKey(c)
 	}
 	if q.pressed(c, keymap.Save) {

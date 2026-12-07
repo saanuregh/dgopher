@@ -816,7 +816,7 @@ func (q *Tab) notebookBar(c *ui.Context) {
 	nb := q.nb
 	if q.Running && widgets.Lasted(c, q.StartedAt) {
 		q.stopButton(c, "Stop the running cell; the cells after it do not run")
-	} else if q.runButton(c, "Run Cell", keymap.Hint("Run the cell", keymap.RunCellAdvance)).Clicked() {
+	} else if q.runButton(c, "Run Cell", keymap.Hint("Run the cell", keymap.RunCellAdvance)) {
 		q.runCell(nb.focused)
 	}
 	if widgets.ToolButton(c.Key("run-all"), widgets.IconLayers, "Run All", keymap.Hint("Run every cell, from the first", keymap.RunAllCells)).Clicked() {
