@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -304,7 +305,11 @@ func TestApartOnlyDuckDB(t *testing.T) {
 func TestDuckDBCreateFileRefusesHash(t *testing.T) {
 	duckhome.Isolate(t)
 	dir := t.TempDir()
-	for _, c := range []string{"?", "#"} {
+	chars := []string{"?", "#"}
+	if runtime.GOOS == "windows" {
+		chars = []string{"#"} // Windows itself refuses a '?' in a file name.
+	}
+	for _, c := range chars {
 		path := filepath.Join(dir, "a"+c+"b.duckdb")
 		if err := CreateFile(context.Background(), DuckDB, path); err == nil || !strings.Contains(err.Error(), "contains '"+c+"'") {
 			t.Errorf("CreateFile of a path with '%s': %v", c, err)

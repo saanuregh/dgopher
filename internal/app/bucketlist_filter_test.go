@@ -32,10 +32,15 @@ func TestFilterListingKeepsLevelFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	prefix := dir + "/"
+	// Buckets name objects with '/'; DuckDB lists local files on Windows
+	// with '\'.
+	prefix := filepath.ToSlash(dir) + "/"
 	files, err := globObjects(context.Background(), d, prefix, "a", nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for i := range files {
+		files[i] = filepath.ToSlash(files[i])
 	}
 	page := groupObjects(prefix, files)
 	var got []string

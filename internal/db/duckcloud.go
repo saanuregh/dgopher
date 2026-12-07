@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 
@@ -38,6 +39,11 @@ const remoteFileSystems = "HTTPFileSystem,S3FileSystem,AzureBlobStorageFileSyste
 // none) locked down, with cloud access as access allows.
 func duckDBConnector(path string, readOnly bool, access *CloudAccess) (*duckdb.Connector, error) {
 	dsn := path + "?" + duckDBLockDown
+	// DuckDB finds its home through the C runtime, which on Windows keeps
+	// the environment as it was at start: name the one Go sees.
+	if home, err := os.UserHomeDir(); err == nil {
+		dsn += "&home_directory=" + url.QueryEscape(home)
+	}
 	if readOnly {
 		dsn += "&access_mode=READ_ONLY"
 	}
