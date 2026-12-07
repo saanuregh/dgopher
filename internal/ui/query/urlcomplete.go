@@ -1,0 +1,288 @@
+package query
+
+import (
+	"strings"
+	"time"
+
+	"dgopher/internal/sqltext"
+	"dgopher/internal/storage"
+	"dgopher/internal/ui/widgets"
+
+	"github.com/egoist/mygo/ui"
+	code "github.com/egoist/mygo/ui/editor"
+)
+
+// BucketPath is a folder or a file directly in a cloud folder: its name
+// there, a folder's ending in "/", and its size, -1 when not known.
+type BucketPath struct {
+	Name string
+	Size int64
+}
+
+// ListingState is how far the host's listing of a cloud folder is.
+type ListingState int
+
+const (
+	// ListingNone: nothing lists the folder for the connection, as none
+	// of its project's credentials signs it, it reads no cloud files, or
+	// its listing failed.
+	ListingNone ListingState = iota
+	// ListingNotStarted: the folder may be listed, and is not.
+	ListingNotStarted
+	// ListingRunning: its listing runs.
+	ListingRunning
+	// ListingDone: the paths are the folder's.
+	ListingDone
+)
+
+// pathListDelay is how long typing pauses in a cloud folder not listed
+// yet before it is listed, so no listing goes out at each key.
+const pathListDelay = 300 * time.Millisecond
+
+// pathCompletion is the cloud folder whose listing a tab's completion
+// waits for: due once typing pauses, then running.
+type pathCompletion struct {
+	// folder is the folder waited for, "" for none.
+	folder string
+	// gen counts the waits, so a pause timed for one that ended does
+	// nothing.
+	gen   int
+	timer *time.Timer
+	// due is set once typing paused: the folder is to be listed.
+	due bool
+	// started is set once the tab's request started the folder's listing,
+	// which it stops if the caret leaves before it ends.
+	started bool
+	// buffer and version are the editor's text as last looked at for a
+	// "/" typed: a notebook's cells each have their own.
+	buffer  *code.Buffer
+	version uint64
+}
+
+// bucketPathAt finds, for a caret inside a string literal whose text
+// before it is a URL of a scheme a storage credential signs (not HTTP),
+// the folder of the path typed, up to its last "/", and where the
+// segment after it starts.
+func bucketPathAt(text string, caret int, d sqltext.Dialect) (folder string, at int, ok bool) {
+	if caret <= 0 || caret > len(text) {
+		return "", 0, false
+	}
+	// Cheap first: a URL's "://" on the caret's line.
+	line := text[strings.LastIndexByte(text[:caret], '\n')+1 : caret]
+	if !strings.Contains(line, "://") {
+		return "", 0, false
+	}
+	toks := sqltext.Tokenize(text[:caret], d)
+	if len(toks) == 0 {
+		return "", 0, false
+	}
+	// Cut at the caret, a literal it is inside is not closed.
+	t := toks[len(toks)-1]
+	if t.Kind != sqltext.String || t.End != caret || !strings.HasPrefix(t.Text, "'") {
+		return "", 0, false
+	}
+	typed := t.Text[1:]
+	if strings.ContainsAny(typed, "'\\\n") {
+		return "", 0, false
+	}
+	switch storage.Scheme(typed) {
+	case "", "http", "https":
+		return "", 0, false
+	}
+	slash := strings.LastIndexByte(typed, '/')
+	if slash <= strings.Index(typed, "://")+2 {
+		return "", 0, false // no bucket yet
+	}
+	return typed[:slash+1], t.Start + 1 + slash + 1, true
+}
+
+// suggestPath gives the editor the paths that complete the one typed in
+// a cloud URL's literal at the caret, from the folder's listing; one not
+// listed yet is listed once typing pauses. It reports false, doing
+// nothing, when the caret is not in such a literal.
+func (q *Tab) suggestPath(text string, caret int) bool {
+	folder, at, ok := bucketPathAt(text, caret, q.Editor.Dialect)
+	if !ok {
+		q.stopPathListing()
+		return false
+	}
+	paths, state := q.a.BucketPaths(q.Conn, folder, false)
+	switch state {
+	case ListingDone:
+		q.stopPathListing()
+		q.showPaths(at, folder, paths)
+	case ListingNotStarted, ListingRunning:
+		q.show(-1, nil)
+		q.listAfterPause(folder, state == ListingRunning)
+	default:
+		q.stopPathListing()
+		q.show(-1, nil)
+	}
+	return true
+}
+
+// showPaths shows a folder's paths, folders first, as completions of the
+// segment typed from at.
+func (q *Tab) showPaths(at int, folder string, paths []BucketPath) {
+	items := make([]suggestion, len(paths))
+	for i, p := range paths {
+		it := suggestion{text: p.Name, label: p.Name, kind: "file"}
+		if strings.HasSuffix(p.Name, "/") {
+			it.kind = "folder"
+		} else if p.Size >= 0 {
+			it.detail = widgets.HumanBytes(p.Size)
+		}
+		items[i] = it
+	}
+	q.ac.pathsOf = folder
+	q.show(at, items)
+}
+
+// listAfterPause waits for typing in folder to pause, then has it
+// listed. Typing again in the same folder restarts the wait; a listing
+// already running is waited for.
+func (q *Tab) listAfterPause(folder string, running bool) {
+	p := &q.ac.path
+	if p.folder != folder {
+		q.stopPathListing()
+		p.folder = folder
+	}
+	if running || p.due {
+		return
+	}
+	if p.timer != nil {
+		p.timer.Stop()
+	}
+	p.gen++
+	gen := p.gen
+	p.timer = time.AfterFunc(pathListDelay, func() {
+		q.a.Post(func() {
+			if p.gen == gen && !q.closed {
+				p.timer, p.due = nil, true
+			}
+		})
+	})
+}
+
+// stopPathListing ends the wait for a folder's listing: its pause, and
+// its listing when the tab started it and it runs.
+func (q *Tab) stopPathListing() {
+	p := &q.ac.path
+	if p.timer != nil {
+		p.timer.Stop()
+		p.timer = nil
+	}
+	if p.started {
+		q.a.StopBucketListing(q.Conn, p.folder)
+	}
+	p.folder, p.due, p.started = "", false, false
+	p.gen++
+}
+
+// pathKeys follows, at each frame, the folder a completion waits for:
+// listed once typing paused, and shown once listed, while the caret stays
+// in it; else waited for no more. After a "/" typed in a cloud URL's
+// literal, which the editor does not complete after, it completes the
+// folder the "/" ends.
+func (q *Tab) pathKeys() {
+	p := &q.ac.path
+	e := q.Editor
+	if p.folder != "" {
+		folder, at, ok := bucketPathAt(e.Text(), e.Caret(), e.Dialect)
+		switch {
+		case !ok || folder != p.folder || !e.HasFocus():
+			q.stopPathListing()
+		case p.timer == nil:
+			ask := p.due && !p.started
+			switch paths, state := q.a.BucketPaths(q.Conn, folder, ask); state {
+			case ListingDone:
+				p.started = false
+				q.stopPathListing()
+				q.ac.retry = false
+				q.showPaths(at, folder, paths)
+			case ListingRunning:
+				p.started = p.started || ask
+			case ListingNotStarted:
+				switch {
+				case p.started:
+					// Stopped by the user, or failed: listed again only
+					// after more typing.
+					q.stopPathListing()
+				case !p.due:
+					// The listing waited for, another's, stopped.
+					q.listAfterPause(folder, false)
+				}
+			case ListingNone:
+				q.stopPathListing()
+			}
+		}
+	}
+	if b, v := e.State.Buffer, e.State.Buffer.Version(); b != p.buffer || v != p.version {
+		edited := b == p.buffer
+		p.buffer, p.version = b, v
+		caret := e.Caret()
+		if edited && e.HasFocus() && caret > 0 && e.State.Buffer.Slice(caret-1, caret) == "/" && !e.State.CompletionsOpen() {
+			if _, _, ok := bucketPathAt(e.Text(), caret, e.Dialect); ok {
+				q.suggest(caret, true)
+			}
+		}
+	}
+}
+
+// acceptPath inserts a path accepted: a folder completes inside it at
+// once, as path completion does.
+func (q *Tab) acceptPath(it code.Completion, start, end int) bool {
+	if !strings.HasSuffix(it.Label, "/") {
+		return false
+	}
+	q.typeAtCarets(start, end, func(int) (string, int, int) { return it.Label, len(it.Label), len(it.Label) })
+	q.suggest(q.Editor.Caret(), true)
+	return true
+}
+
+// renderCompletions builds the editor's completions as it would, but for
+// a cloud folder's paths, which show a folder's or a file's icon.
+func (q *Tab) renderCompletions(c *ui.Context, panel ui.Element, m *code.CompletionMenu) {
+	if q.ac.pathsOf == "" {
+		code.DefaultCompletions(c, panel, m)
+		return
+	}
+	t := c.Theme()
+	font := m.Font()
+	lh := m.LineHeight()
+	// The panel and rows of code.DefaultCompletions.
+	panel.Background(t.Surface).Border(1, t.Border).Radius(t.Radius).Shadow(0, 4, 16, 0, ui.RGBA(0, 0, 0, 0.2)).
+		Padding(t.Space(1)).MaxHeight(lh*9 + t.Space(2)).MinWidth(t.Space(60)).MaxWidth(t.Space(150))
+	items := m.Items()
+	panel.Children(func() {
+		ui.Scroll(c).Key("rows").MaxHeight(lh * 9).Children(func() {
+			for i, it := range items {
+				if i >= maxPathRows {
+					break
+				}
+				row := m.Item(i).Row().Justify(ui.Start).Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(0.5), t.Space(1.5)).
+					Radius(t.Radius - 2).Height(lh + 2)
+				if i == m.Selected() {
+					// The editor's own is 0.18 of the accent; the app names its tints.
+					row.Background(widgets.TintStrong(t.Accent))
+				}
+				row.Children(func() {
+					icon := widgets.IconFile
+					if strings.HasSuffix(it.Label, "/") {
+						icon = widgets.IconFolder
+					}
+					ui.Box(c).Width(t.Space(3)).Children(func() {
+						ui.Icon(c, icon).TextColor(t.TextMuted).FontSize(font.Size - 1)
+					})
+					ui.Text(c, it.Label).Font(font.Family).FontSize(font.Size).TextColor(m.Theme().Text).SingleLine().Shrink(1)
+					if it.Detail != "" {
+						ui.Text(c, it.Detail).FontSize(font.Size - 1).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine().Shrink(1).Grow(1).TextAlign(ui.End)
+					}
+				})
+			}
+		})
+	})
+}
+
+// maxPathRows is how many paths the list shows, as the editor's own.
+const maxPathRows = 200

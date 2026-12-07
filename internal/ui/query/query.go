@@ -286,6 +286,7 @@ func (q *Tab) newEditor(text string) *editor.Editor {
 	e.KeyHook = q.editorInput
 	e.State.OnCompletion = q.complete
 	e.State.OnAcceptCompletion = q.acceptCompletion
+	e.State.RenderCompletions = q.renderCompletions
 	e.State.ContextMenu = q.editorMenu
 	e.State.OnHover = q.hover
 	e.State.LinkAt = q.linkAt
@@ -401,6 +402,7 @@ func (q *Tab) Mark() string {
 // thread, and what may block runs on another goroutine.
 func (q *Tab) Close() {
 	q.closed = true
+	q.stopPathListing()
 	if q.chat.Chat != nil {
 		q.chat.Close()
 	}

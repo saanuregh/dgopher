@@ -18,6 +18,10 @@ DuckDB, but has no credentials, bucket browsing or URL opening.
   environment, your AWS chain for an `s3://` URL no credential covers, or
   "public". A URL no credential covers offers **New Storage Credential for
   …**.
+- In an editor on a DuckDB connection with cloud access, typing inside an
+  `s3://`, `gs://`, `r2://` or `az://` string under a credential's scope
+  completes the next folder or file from the bucket's listing; a folder
+  not listed yet is listed once you pause typing.
 - Excel and XML files cannot be read from a URL: download them, then drop
   the file.
 - Recent URLs are listed in the empty box and in Open Recent, kept without

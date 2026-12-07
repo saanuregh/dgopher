@@ -52,4 +52,14 @@ type Host interface {
 	CloudAccessFile(cn *connection.Conn) (path string, on bool)
 	// AskCloudAccess asks to let cn's DuckDB file read cloud storage.
 	AskCloudAccess(cn *connection.Conn)
+	// BucketPaths are the folders, then the files, directly in folder, a
+	// cloud URL ending in "/", as the credential of cn's project that
+	// signs it lists them, with how far that listing is; with list, the
+	// tab waits for the listing, started when it is not kept or failed.
+	// Off the credentials' scopes, and for a connection that reads no
+	// cloud files, nothing lists.
+	BucketPaths(cn *connection.Conn, folder string, list bool) ([]BucketPath, ListingState)
+	// StopBucketListing tells that a tab that listed folder for cn waits
+	// for it no more: it stops unless something else waits for it.
+	StopBucketListing(cn *connection.Conn, folder string)
 }

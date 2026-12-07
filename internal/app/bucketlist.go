@@ -43,13 +43,17 @@ type bucketPage struct {
 type bucketKey struct{ project, cred, prefix string }
 
 // bucketListing is a listing running or done. seen counts the objects
-// read so far, from the goroutine that reads them.
+// read so far, from the goroutine that reads them. While it runs, an open
+// navigator row (shown) and editors completing a path in it (editors)
+// wait for it: once neither does, it stops.
 type bucketListing struct {
-	done bool
-	page bucketPage
-	err  *navError
-	seen atomic.Int64
-	stop context.CancelFunc
+	shown   bool
+	editors int
+	done    bool
+	page    bucketPage
+	err     *navError
+	seen    atomic.Int64
+	stop    context.CancelFunc
 }
 
 // navStorage is what the navigator's Storage heading shows besides the

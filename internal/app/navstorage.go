@@ -90,7 +90,12 @@ func (a *App) storageChildren(p *project.Project, n navNode) []navNode {
 	}
 	key := bucketKey{p.Dir, c.ID, prefix}
 	if !a.nav.isOpen(n) {
-		a.stopListing(key)
+		if l := a.nav.storage.lists[key]; l != nil {
+			l.shown = false
+			if l.editors == 0 {
+				a.stopListing(key)
+			}
+		}
 		delete(a.nav.storage.asked, key)
 		return []navNode{}
 	}
@@ -107,6 +112,7 @@ func (a *App) storageChildren(p *project.Project, n navNode) []navNode {
 		}
 	}
 	l := a.listing(p, c, key)
+	l.shown = true
 	switch {
 	case !l.done:
 		return []navNode{storageNote(p, c.ID, prefix, noteListing)}

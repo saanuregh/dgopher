@@ -21,7 +21,7 @@ type suggestion struct {
 	text   string // what is inserted: a snippet's SQL, with its fields
 	label  string
 	detail string // its type or kind
-	kind   string // "table", "view", "column", "keyword", "schema", "function", "snippet" or "connection"
+	kind   string // "table", "view", "column", "keyword", "schema", "function", "snippet", "connection", or a cloud path's "folder" or "file"
 }
 
 // completionKinds are the editor's kinds of the suggestions', which its
@@ -46,6 +46,11 @@ type completion struct {
 	// from those of tables, the statement's others.
 	inQueryFrom bool
 	tables      []sqltext.TableRef
+	// pathsOf is the cloud folder whose paths the items are, "" when
+	// they are not paths.
+	pathsOf string
+	// path is the cloud folder whose listing a completion waits for.
+	path pathCompletion
 }
 
 // IsIdentRune reports whether a rune may be part of a word completion
@@ -69,6 +74,7 @@ func (q *Tab) completionKeys(c *ui.Context) {
 			q.suggest(e.Caret(), ac.explicit)
 		}
 	}
+	q.pathKeys()
 }
 
 // complete answers the editor's request for completions.
@@ -85,9 +91,12 @@ func (q *Tab) suggest(caret int, explicit bool) {
 	text := e.Text()
 	caret = max(0, min(caret, len(text)))
 	ac.retry, ac.retryAt, ac.explicit = false, caret, explicit
-	ac.inQueryFrom, ac.tables, ac.items = false, nil, nil
+	ac.inQueryFrom, ac.tables, ac.items, ac.pathsOf = false, nil, nil, ""
 	if start, _, ok := project.HeaderAt(text, caret); ok {
 		q.show(start, q.connectionSuggestions(q.a))
+		return
+	}
+	if q.suggestPath(text, caret) {
 		return
 	}
 	cc := sqltext.CompletionAt(text, caret, e.Dialect)
@@ -115,6 +124,9 @@ func (q *Tab) show(start int, items []suggestion) {
 // table in FROM or JOIN with an alias, a snippet with its fields. It
 // leaves the others to the editor.
 func (q *Tab) acceptCompletion(it code.Completion, start, end int) bool {
+	if q.ac.pathsOf != "" {
+		return q.acceptPath(it, start, end)
+	}
 	e := q.Editor
 	text := e.Text()
 	ins := cmp.Or(it.Insert, it.Label)

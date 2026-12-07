@@ -36,6 +36,10 @@ type fakeQueryHost struct {
 	extensionAsks [][]string
 	// cloudScan is what CloudScan gives, nil for no cloud access.
 	cloudScan *CloudScan
+	// paths are the cloud folders listed, by URL, for any connection.
+	paths map[string][]BucketPath
+	// pathAsks counts the calls of BucketPaths.
+	pathAsks int
 }
 
 func (h *fakeQueryHost) RecordRun(cfg db.Config, kind, database, stmt string, rows int64, d time.Duration, err error) {
@@ -71,6 +75,16 @@ func (h *fakeQueryHost) AskExtensions(cn *connection.Conn, names []string, verb 
 }
 
 func (h *fakeQueryHost) CloudScan(*connection.Conn) *CloudScan { return h.cloudScan }
+
+func (h *fakeQueryHost) BucketPaths(_ *connection.Conn, folder string, _ bool) ([]BucketPath, ListingState) {
+	h.pathAsks++
+	if p, ok := h.paths[folder]; ok {
+		return p, ListingDone
+	}
+	return nil, ListingNone
+}
+
+func (h *fakeQueryHost) StopBucketListing(*connection.Conn, string) {}
 
 func (h *fakeQueryHost) StorageSigner(*connection.Conn) func(string) (string, db.Environment, bool) {
 	return nil
