@@ -282,7 +282,7 @@ func TestSQLFileSurveyWarnsImplicitCommit(t *testing.T) {
 	} {
 		path := writeSQL(t, "file.sql", c.text)
 		var progress atomic.Int64
-		sum, err := surveySQLFile(context.Background(), c.cfg, path, &progress)
+		sum, err := surveySQLFile(context.Background(), c.cfg, nil, path, &progress)
 		if err != nil {
 			t.Fatalf("%q: %v", c.text, err)
 		}
@@ -297,7 +297,7 @@ func TestSQLFileSurveyWarnsImplicitCommit(t *testing.T) {
 	// Many are named up to a few, and counted past them.
 	path := writeSQL(t, "many.sql", strings.Repeat("BEGIN;\nINSERT INTO t VALUES (1);\nALTER TABLE t ADD COLUMN c INT;\nCOMMIT;\n", 7))
 	var progress atomic.Int64
-	sum, err := surveySQLFile(context.Background(), my, path, &progress)
+	sum, err := surveySQLFile(context.Background(), my, nil, path, &progress)
 	if err != nil {
 		t.Fatal(err)
 	}

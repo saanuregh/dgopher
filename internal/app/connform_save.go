@@ -170,7 +170,7 @@ func reconnectNeeded(old, cfg db.Config) bool {
 	strip := func(c db.Config) db.Config {
 		c.ID, c.Name, c.Folder, c.Color, c.Env, c.Commit = "", "", "", "", "", ""
 		c.StatementTimeout, c.IdleTxTimeout, c.IdleConnectionTimeout, c.KeepAlive = 0, 0, 0, 0
-		c.KeySeparator, c.Catalog = "", nil
+		c.KeySeparator, c.Catalog, c.Cloud = "", nil, nil
 		return c
 	}
 	return !reflect.DeepEqual(strip(old), strip(cfg))

@@ -51,6 +51,9 @@
                 # socket. Podman and Docker themselves come from the system.
                 pkgs.podman-compose
                 pkgs.docker-compose
+                # A local S3 server (rclone serve s3) for the cloud storage tests
+                # (internal/testutil/s3server).
+                pkgs.rclone
               ];
               # DuckDB's driver is a cgo package; mygo keeps CGO_ENABLED when set.
               CGO_ENABLED = "1";

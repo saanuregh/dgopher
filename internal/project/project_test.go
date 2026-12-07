@@ -4,11 +4,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
 
 	"dgopher/internal/db"
+	"dgopher/internal/storage"
 )
 
 // Save writes connections without secrets and without the app's ID
@@ -213,5 +215,61 @@ func TestHeaderView(t *testing.T) {
 	}
 	if HeaderView("SELECT 1;\n-- view: notebook\n") != NotebookView {
 		t.Fatal("a view line among the first lines is the header's")
+	}
+}
+
+// Storage credentials are saved with their fields, sorted by ID, and
+// never their secret; a file without them saves as it was.
+func TestStorageCredentialsRoundTripWithoutSecret(t *testing.T) {
+	dir := t.TempDir()
+	p, _, err := Load(dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	cfg := db.Config{ID: p.Prefix + "pg", Name: "Shop", Engine: db.Postgres, Host: "localhost"}
+	if err := p.Save([]db.Config{cfg}); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(filepath.Join(dir, File))
+	again, _, err := Load(dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := again.Save([]db.Config{cfg}); err != nil {
+		t.Fatal(err)
+	}
+	again.Close()
+	if after, _ := os.ReadFile(filepath.Join(dir, File)); string(after) != string(before) || strings.Contains(string(after), "storage") {
+		t.Fatalf("a file without credentials changed on save:\n%s\nwas\n%s", after, before)
+	}
+
+	const secret = "wJalrXUtnFEMI-secret"
+	p.StorageCredentials = []storage.Credential{
+		{ID: "lake", Name: "Lake", Kind: storage.S3, Scope: "s3://lake/", Env: db.Production, SignIn: storage.Keys, Region: "eu-west-1", KeyID: "AKIA1", Secret: secret},
+		{ID: "archive", Name: "Archive", Kind: storage.S3, Scope: "s3://archive/", SignIn: storage.AWSChain, Profile: "ops"},
+	}
+	if err := p.Save([]db.Config{cfg}); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, File))
+	if strings.Contains(string(data), secret) {
+		t.Fatalf("%s holds the secret:\n%s", File, data)
+	}
+	if !strings.Contains(string(data), `"storageCredentials"`) || strings.Index(string(data), `"archive"`) > strings.Index(string(data), `"lake"`) {
+		t.Fatalf("credentials not saved sorted by ID:\n%s", data)
+	}
+	loaded, pc, err := Load(dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer loaded.Close()
+	want := []storage.Credential{p.StorageCredentials[1], p.StorageCredentials[0]}
+	want[1].Secret = ""
+	if !reflect.DeepEqual(loaded.StorageCredentials, want) || !reflect.DeepEqual(pc.StorageCredentials, want) {
+		t.Fatalf("read back %+v, want %+v", loaded.StorageCredentials, want)
+	}
+	if p.StorageCredentials[0].Secret != secret {
+		t.Error("saving cleared the secret the project holds in memory")
 	}
 }

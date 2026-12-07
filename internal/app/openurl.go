@@ -1,0 +1,161 @@
+package app
+
+import (
+	"strings"
+
+	"dgopher/internal/connection"
+	"dgopher/internal/db"
+	"dgopher/internal/fileimport"
+	"dgopher/internal/project"
+	"dgopher/internal/storage"
+	"dgopher/internal/ui/widgets"
+)
+
+// The messages of Open URL for what it cannot open.
+const (
+	urlNotSupported = "Not a URL DGopher can open. Use s3://, gs://, r2://, az:// or https://."
+	urlNotReadable  = "DGopher reads CSV, JSON and Parquet files from a URL."
+	urlNoneYet      = "No URL opened yet."
+)
+
+// openURLPalette opens the palette as Open URL: a URL typed or pasted
+// opens in an editor on Files (DuckDB), or is imported.
+func (a *App) openURLPalette() {
+	a.palette = &paletteState{open: true, urls: true, shownQ: "\x00"}
+}
+
+// urlRows are Open URL's rows for what is typed in p, the current
+// project's: the recent URLs when nothing is, else Open and Import, or a
+// message saying why the URL cannot be opened.
+func (a *App) urlRows(p *project.Project, typed string) (rows []paletteItem, heading, message string) {
+	var creds []storage.Credential
+	if p != nil {
+		creds = p.StorageCredentials
+	}
+	if typed == "" {
+		for _, u := range loadRecentURLs(p) {
+			signer, _ := urlSigner(creds, u)
+			rows = append(rows, paletteItem{title: u, detail: signer, group: "Command", icon: widgets.IconTable, run: func() { a.openURL(p, u) }})
+		}
+		if len(rows) == 0 {
+			return nil, "", urlNoneYet
+		}
+		return rows, "RECENT", ""
+	}
+	format, why := urlFormat(typed)
+	if why != "" {
+		return nil, "", why
+	}
+	_, signs := urlSigner(creds, typed)
+	rows = []paletteItem{
+		{title: "Open", detail: format.Label() + " · " + signs, keys: "↵", group: "Command", icon: widgets.IconTable, run: func() { a.openURL(p, typed) }},
+		{title: "Import into a Connection…", keys: "⌥↵", group: "Command", icon: widgets.IconDownload, run: func() { a.importURL(p, typed) }},
+	}
+	if kind, scope, ok := uncoveredBucket(creds, typed); ok && p != nil {
+		rows = append(rows, paletteItem{title: "New Storage Credential for " + scope + "…", group: "Command", icon: widgets.IconKey,
+			run: func() { a.openNewStorageSheet(p, kind, scope) }})
+	}
+	return rows, "", ""
+}
+
+// uncoveredBucket is the kind and bucket of a cloud URL no credential
+// signs, for a new credential's Kind and Scope.
+func uncoveredBucket(creds []storage.Credential, url string) (storage.Kind, string, bool) {
+	if _, ok := storage.Signer(creds, url); ok {
+		return "", "", false
+	}
+	scheme := storage.Scheme(url)
+	kind, ok := map[string]storage.Kind{"s3": storage.S3, "gs": storage.GCS, "r2": storage.R2,
+		"az": storage.Azure, "azure": storage.Azure, "abfss": storage.Azure}[storage.Service(url)]
+	if !ok {
+		return "", "", false
+	}
+	bucket, _, _ := strings.Cut(url[len(scheme)+3:], "/")
+	if bucket == "" {
+		return "", "", false
+	}
+	return kind, scheme + "://" + bucket + "/", true
+}
+
+// urlFormat is the format of the file a URL names, or why it cannot be
+// read from there: DuckDB reads CSV, JSON and Parquet remotely; Excel
+// and XML are read in Go, from local files only.
+func urlFormat(url string) (fileimport.Format, string) {
+	if !storage.IsURL(url) {
+		return "", urlNotSupported
+	}
+	format, ok := fileimport.FormatOf(url)
+	switch {
+	case !ok:
+		return "", urlNotReadable
+	case format == fileimport.Excel:
+		return "", "Excel files can't be read from a URL yet. Download it, then drop the file."
+	case format == fileimport.XML:
+		return "", "XML files can't be read from a URL yet. Download it, then drop the file."
+	}
+	return format, ""
+}
+
+// urlSigner names what signs a read of url among creds: short, as a
+// recent URL's detail, and as the Open row says it. A credential's
+// environment is named when it is not Development.
+func urlSigner(creds []storage.Credential, url string) (short, signs string) {
+	if c, ok := storage.Signer(creds, url); ok {
+		env := ""
+		if c.Env != "" && c.Env != db.Development {
+			env = " · " + c.Env.Label()
+		}
+		return c.Name + env, c.Name + " signs" + env
+	}
+	switch storage.Service(url) {
+	case "s3":
+		return "AWS chain", "signed by your AWS chain (no storage credential)"
+	case "http", "https":
+		return "public", "public"
+	}
+	return "no storage credential", "no storage credential"
+}
+
+// openURL opens an editor on Files (DuckDB) reading url in place.
+func (a *App) openURL(p *project.Project, url string) {
+	format, why := urlFormat(url)
+	if why != "" {
+		a.ShowError("Could not open "+fileimport.Name(url), why)
+		return
+	}
+	open := func(p *project.Project) {
+		a.recordRecentURL(p, url)
+		a.queryDataFileIn(p, url, format)
+	}
+	if p != nil && p.Err == "" {
+		open(p)
+		return
+	}
+	a.withProject(open)
+}
+
+// importURL imports url's file into a new table of the connection chosen
+// in the navigator, as an Excel file dropped on the window is.
+func (a *App) importURL(p *project.Project, url string) {
+	if _, why := urlFormat(url); why != "" {
+		a.ShowError("Could not import "+fileimport.Name(url), why)
+		return
+	}
+	cn := a.activeConn()
+	if cn == nil || !cn.Config.Engine.IsSQL() {
+		a.ShowError("Which connection?", "Choose a connection in the navigator, then import "+fileimport.Name(url)+" again: it is imported into a new table there.")
+		return
+	}
+	a.recordRecentURL(p, url)
+	a.Connect(cn, func() { a.openImportOf(cn, "", cn.DefaultSchema, nil, url) })
+}
+
+// urlGrant is the cloud access a read of a URL for p has: the Files
+// connection's, an in-memory DuckDB of p's, so the rule stays
+// cloudAccessFor's.
+func (a *App) urlGrant(p *project.Project) *cloudGrant {
+	if p == nil {
+		return nil
+	}
+	return a.cloudAccessFor(&connection.Conn{Config: db.Config{Engine: db.DuckDB, Database: ":memory:"}, Project: p})
+}

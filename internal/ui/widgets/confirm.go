@@ -16,12 +16,16 @@ const OneRowEach = "Each statement must change exactly one row, or every change 
 
 // ConfirmRequest asks before running something the safety policy flags.
 type ConfirmRequest struct {
-	Open      bool
-	Conn      *connection.Conn
-	Title     string
-	Reasons   []string
-	Preview   string // the statements, as they will run
-	TypeName  bool
+	Open     bool
+	Conn     *connection.Conn
+	Title    string
+	Reasons  []string
+	Preview  string // the statements, as they will run
+	TypeName bool
+	// TypeWhat is the name TypeName asks for when it is not the
+	// connection's, as a production storage credential's: the band names
+	// it, as production. "" is the connection's.
+	TypeWhat  string
 	Typed     string
 	Action    string
 	OnConfirm func()
@@ -41,6 +45,9 @@ type ConfirmRequest struct {
 	// server: its button is the accent's, not red, which stays
 	// for what changes or deletes.
 	Harmless bool
+	// NoBand leaves out the band naming the connection, for a question
+	// about what a run reads rather than where it runs.
+	NoBand bool
 	// Answered is set by the buttons: closed otherwise, the request was
 	// cancelled.
 	Answered bool
@@ -68,7 +75,13 @@ func ConfirmView(c *ui.Context, r *ConfirmRequest) {
 	pal := PaletteOf(c)
 	Dialog(c, &r.Open, DialogMedium, func(panel ui.Element) {
 		panel.MaxHeightPercent(90).Role(ui.RoleAlertDialog).Label(r.Title)
-		EnvBand(c, &r.Conn.Config)
+		switch {
+		case r.TypeName && r.TypeWhat != "":
+			band := db.Config{Name: r.TypeWhat, Env: db.Production}
+			EnvBand(c, &band)
+		case !r.NoBand:
+			EnvBand(c, &r.Conn.Config)
+		}
 		DialogBody(c, func() {
 			DialogTitle(c, r.Title)
 			// What could go wrong in one callout; how the app guards
@@ -104,9 +117,12 @@ func ConfirmView(c *ui.Context, r *ConfirmRequest) {
 				})
 			}
 			ready := true
+			name, what, whose := r.Conn.Config.Name, "Connection name", "the connection's name"
+			if r.TypeWhat != "" {
+				name, what, whose = r.TypeWhat, "Storage credential name", "the storage credential's name"
+			}
 			if r.TypeName {
-				ready = strings.TrimSpace(r.Typed) == r.Conn.Config.Name
-				name := r.Conn.Config.Name
+				ready = strings.TrimSpace(r.Typed) == name
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
 					ui.Text(c, "Type").TextColor(pal.Muted)
 					// Not selectable: copied and pasted, it would not be typed.
@@ -115,7 +131,7 @@ func ConfirmView(c *ui.Context, r *ConfirmRequest) {
 				})
 				// No placeholder: the name in it would look typed already.
 				// The check says it matches before the button does.
-				in := ui.TextInput(c, &r.Typed).AutoFocus().Label("Connection name")
+				in := ui.TextInput(c, &r.Typed).AutoFocus().Label(what)
 				if ready {
 					in.DrawOver(func(p *ui.Painter, r ui.Rect) {
 						p.Icon(IconCheck, ui.Rect{X: r.X + r.W - 26, Y: r.Y + (r.H-14)/2, W: 14, H: 14}, t.Success)
@@ -149,7 +165,7 @@ func ConfirmView(c *ui.Context, r *ConfirmRequest) {
 					r.OnRunAll()
 				}
 				var confirm ui.Element
-				why := When(!ready, "Type the connection's name first")
+				why := When(!ready, "Type "+whose+" first")
 				if r.Harmless {
 					confirm = Unavailable(ui.PrimaryButton(c, r.Action), why)
 				} else {

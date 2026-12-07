@@ -294,8 +294,11 @@ func (duckdbEngine) ActivityPages() []ActivityPage    { return nil }
 func (duckdbEngine) dialect() Dialect                 { return duckdbDialect{} }
 
 func (duckdbEngine) open(_ context.Context, cfg Config, _ endpoint, tc *tls.Config, w wire) (openedPool, error) {
-	sqldb, err := openDuckDB(cfg, w)
-	return openedPool{sql: sqldb, single: true, tls: tc}, err
+	connector, err := openDuckDB(cfg, w)
+	if err != nil {
+		return openedPool{}, err
+	}
+	return openedPool{sql: sql.OpenDB(connector), apart: connector, single: true, tls: tc}, nil
 }
 
 func (duckdbEngine) tlsState(context.Context, *sql.DB, Config, *tls.Config) string { return "" }
@@ -319,9 +322,10 @@ func (duckdbEngine) CopyFromStdin() bool         { return false }
 
 func (duckdbEngine) CreateFile(ctx context.Context, path string) error {
 	// An empty file is not a DuckDB database: DuckDB writes its header as
-	// it opens a path that does not exist.
-	if strings.Contains(path, "?") {
-		return fmt.Errorf("%s: DuckDB cannot open a path that contains '?'", path)
+	// it opens a path that does not exist. A path openDuckDB refuses is
+	// refused here too.
+	if err := duckDBPathRefusal(path); err != nil {
+		return err
 	}
 	sqldb, err := sql.Open("duckdb", path)
 	if err != nil {

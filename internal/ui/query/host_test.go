@@ -32,6 +32,10 @@ type fakeQueryHost struct {
 	// goroutine that ran it.
 	afterRun func(kind string)
 	chatDir  string
+	// extensionAsks are the extensions asked for, one list per question.
+	extensionAsks [][]string
+	// cloudScan is what CloudScan gives, nil for no cloud access.
+	cloudScan *CloudScan
 }
 
 func (h *fakeQueryHost) RecordRun(cfg db.Config, kind, database, stmt string, rows int64, d time.Duration, err error) {
@@ -61,6 +65,20 @@ func (h *fakeQueryHost) Online() bool { return true }
 func (h *fakeQueryHost) ChatDir() string { return h.chatDir }
 
 func (h *fakeQueryHost) Disconnect(cn *connection.Conn) { h.disconnects++ }
+
+func (h *fakeQueryHost) AskExtensions(cn *connection.Conn, names []string, verb string, then func()) {
+	h.extensionAsks = append(h.extensionAsks, names)
+}
+
+func (h *fakeQueryHost) CloudScan(*connection.Conn) *CloudScan { return h.cloudScan }
+
+func (h *fakeQueryHost) StorageSigner(*connection.Conn) func(string) (string, db.Environment, bool) {
+	return nil
+}
+
+func (h *fakeQueryHost) CloudAccessFile(*connection.Conn) (string, bool) { return "", false }
+
+func (h *fakeQueryHost) AskCloudAccess(*connection.Conn) {}
 
 func (h *fakeQueryHost) SaveSQLFile(*Tab, bool) { h.saves++ }
 

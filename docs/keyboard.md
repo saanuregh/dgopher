@@ -27,6 +27,7 @@ action by the name keymap.json gives it, as `editor::Run`.
 | ⌘K ⌘I | The editor's AI chat: show it, or hide it |
 | ⌘N | New connection |
 | ⌘O | Open a SQL script |
+| ⌥⌘O | Open a file by URL: s3://, gs://, r2://, az:// or https:// |
 | ⌘W | Close the tab |
 | ⇧⌘W | Close every tab of the group but the pinned ones |
 | ⇧⌘T | Reopen the tab closed last |

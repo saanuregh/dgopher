@@ -10,6 +10,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/sqltext"
+	"dgopher/internal/storage"
 )
 
 // Verdict is what the safety policy says of statements about to run.
@@ -22,6 +23,10 @@ type Verdict struct {
 	// TypeName asks the user to type the connection's name, for what
 	// cannot be undone on production.
 	TypeName bool
+	// TypeWhat is the name TypeName asks for when it is not the
+	// connection's: a production storage credential's, for a write to
+	// its bucket. "" is the connection's.
+	TypeWhat string
 	// Writes reports statements that change data or schema, which open a
 	// transaction first in manual-commit mode; those that cannot run in
 	// one, as VACUUM, do not count.
@@ -107,6 +112,40 @@ func ReviewSQL(cfg *db.Config, stmts []Statement) Verdict {
 		case env == db.Staging && cls == sqltext.DDL:
 			v.Confirm = true
 			v.Reasons = append(v.Reasons, fmt.Sprintf("%s changes the schema of staging", verbOf(s.Analysis)))
+		}
+	}
+	v.Reasons = dedupe(v.Reasons)
+	return v
+}
+
+// ReviewStorageWrites applies the policy to the cloud files statements
+// write (storage.WriteTargets), by the environment of the storage
+// credential that signs each, whatever the connection's own: a write
+// under a production credential's scope asks for that credential's name
+// typed, one under a staging credential's asks. signer names the
+// credential that signs a URL, false for none; nil, as for a connection
+// without cloud access, signs nothing.
+func ReviewStorageWrites(cfg *db.Config, stmts []Statement, signer func(url string) (name string, env db.Environment, ok bool)) Verdict {
+	var v Verdict
+	if signer == nil {
+		return v
+	}
+	for _, s := range stmts {
+		writer := "COPY"
+		if s.Analysis.Verb == "EXPORT" {
+			writer = "EXPORT DATABASE"
+		}
+		for _, url := range storage.WriteTargets(cfg.Engine, PolicyText(cfg.Engine, s.SQL)) {
+			name, env, ok := signer(url)
+			if !ok || env != db.Production && env != db.Staging {
+				continue
+			}
+			v.Confirm = true
+			// A pre-signed URL's signature stays out of the question.
+			v.Reasons = append(v.Reasons, fmt.Sprintf("%s writes to %s, signed by %s (%s)", writer, storage.WithoutQuery(url), name, env.Label()))
+			if env == db.Production && !v.TypeName {
+				v.TypeName, v.TypeWhat = true, name
+			}
 		}
 	}
 	v.Reasons = dedupe(v.Reasons)
@@ -390,13 +429,23 @@ func (v *Verdict) Add(w Verdict) {
 		v.Blocked = w.Blocked
 	}
 	v.Confirm = v.Confirm || w.Confirm
+	switch {
+	case !w.TypeName:
+	case !v.TypeName:
+		v.TypeWhat = w.TypeWhat
+	case w.TypeWhat == "":
+		// One question: the connection's name, which the policy asks
+		// for its own reasons, with the buckets' listed beside them.
+		v.TypeWhat = ""
+	}
 	v.TypeName = v.TypeName || w.TypeName
 	v.Writes = v.Writes || w.Writes
 	v.Reasons = dedupe(append(v.Reasons, w.Reasons...))
 }
 
 // Covers reports whether agreeing to v agreed to w as well: it confirms
-// no less, and blocks nothing.
+// no less, and blocks nothing. A typed name covers another's: either is
+// the most care a question takes.
 func (v Verdict) Covers(w Verdict) bool {
 	return w.Blocked == "" && (v.Confirm || !w.Confirm) && (v.TypeName || !w.TypeName)
 }

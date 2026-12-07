@@ -275,6 +275,8 @@ func (a *App) shortcuts(c *ui.Context) {
 		if !a.layout.SidebarHidden && (a.nav.hasKeys || a.ActiveTab() == nil) {
 			a.focusWant = "nav-filter"
 		}
+	case keymap.Pressed(c, keymap.OpenURL):
+		a.openURLPalette()
 	case keymap.Pressed(c, keymap.ShortcutsList):
 		a.shortcutsOpen = !a.shortcutsOpen
 	case keymap.Pressed(c, keymap.NextTab):

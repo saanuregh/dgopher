@@ -112,6 +112,11 @@ func TestRedactMoreSQL(t *testing.T) {
 		{`CREATE SECRET h (TYPE http, EXTRA_HTTP_HEADERS MAP {'X-Api-Key': 'apikey777'}, SCOPE 's3://b')`, "apikey777", "SCOPE 's3://b'"},
 		{`SELECT * FROM read_csv('x.csv', headers = {'Authorization': 'Bearer tok888'})`, "tok888", "read_csv('x.csv'"},
 		{`ATTACH 'md:my_db?motherduck_token=mdtok55' AS md`, "mdtok55", "AS md"},
+		// Pre-signed URLs carry their signature in the query string.
+		{`SELECT * FROM 'https://b.s3.amazonaws.com/x.csv?X-Amz-Credential=AKIA1%2F2026&X-Amz-Signature=amzsig4242'`, "amzsig4242", "SELECT * FROM"},
+		{`SELECT * FROM 'https://b.s3.amazonaws.com/x.csv?X-Amz-Security-Token=amztok4343&X-Amz-Date=1'`, "amztok4343", "SELECT * FROM"},
+		{`SELECT * FROM 'https://storage.googleapis.com/b/x.csv?X-Goog-Signature=googsig44'`, "googsig44", "SELECT * FROM"},
+		{`SELECT * FROM 'https://acct.blob.core.windows.net/c/x.csv?sv=2022-11-02&sig=azsas4545%3D'`, "azsas4545", "SELECT * FROM"},
 		{`ALTER ROLE "日本🙂" PASSWORD 'cafépw' VALID UNTIL 'infinity' -- é`, "cafépw", `ALTER ROLE "日本🙂" PASSWORD '•••' VALID UNTIL 'infinity' -- é`},
 	}
 	for _, engine := range []string{"MaterializedPostgreSQL", "MaterializedMySQL", "S3Queue", "AzureQueue",

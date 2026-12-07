@@ -206,6 +206,9 @@ func (a *App) nodeKeys(c *ui.Context, pane navPane) {
 		case nodeBookmark:
 			a.bookmarkKeys(c, l, p, n)
 			return
+		case nodeCredential, nodeBucketFolder, nodeBucketFile:
+			a.storageKeys(c, l, p, n)
+			return
 		}
 		if rename, del := a.fileActions(p, n); rename != nil {
 			switch {
@@ -267,6 +270,9 @@ func (a *App) activate(n navNode) {
 		} else {
 			a.nav.expand(n)
 		}
+		return
+	case nodeStorage, nodeCredential, nodeBucketFolder, nodeBucketFile:
+		a.activateStorage(n)
 		return
 	case nodeBookmark:
 		if p := a.projectByDir(n.projectDir); p != nil {

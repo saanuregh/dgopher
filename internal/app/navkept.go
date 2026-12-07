@@ -23,6 +23,8 @@ func headingKey(n navNode) string {
 		return "queries:" + n.projectDir
 	case nodeBookmarks:
 		return "bookmarks:" + n.projectDir
+	case nodeStorage:
+		return "storage:" + n.projectDir
 	}
 	return ""
 }

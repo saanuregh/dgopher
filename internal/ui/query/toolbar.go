@@ -71,7 +71,7 @@ func (q *Tab) runTools(c *ui.Context) {
 	case q.Running && widgets.Lasted(c, q.StartedAt):
 		q.stopButton(c, "Stop the running statement")
 	default:
-		if widgets.LeadToolButton(c.Key("run"), widgets.IconPlay, "Run", keymap.Hint("Run statement", keymap.Run), c.Theme().Success).Clicked() {
+		if q.runButton(c, "Run", keymap.Hint("Run statement", keymap.Run)).Clicked() {
 			q.Run(RunStatement)
 		}
 	}

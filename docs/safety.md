@@ -243,6 +243,48 @@ to see the plan instead. DBeaver has no such check.
   ([After a lost connection](#after-a-lost-connection)): the check and
   the count do not use up that refusal.
 
+## Cloud storage
+
+DuckDB reads files on S3, Google Cloud Storage, Azure and HTTPS
+([Cloud files](features/cloud-files.md)). These rules hold on every DuckDB
+connection:
+
+- **No silent downloads.** DuckDB's automatic extension install is off;
+  the app asks before downloading `httpfs`, `aws` or `azure`, and audits
+  the download.
+- **No secrets on disk.** Saved DuckDB secrets are off, so
+  `CREATE PERSISTENT SECRET` is refused and `~/.duckdb/stored_secrets` is
+  neither read nor written. The app's storage credentials are loaded as
+  temporary secrets when a connection opens, outside the history and the
+  audit log. After an extension download, or when you save or delete a
+  credential, they are loaded again on a separate connection to the same
+  database, outside any transaction you have open: those statements
+  appear in the audit log's traffic with their secrets masked, never in
+  the history. The audit log names the credentials loaded, never their
+  secrets. Pre-signed URLs have their signature masked in the history and
+  the audit log, and an editor opened on one keeps no query file.
+- **DuckDB files read no URL until you allow it.** A shared `.duckdb` file
+  can hold views that fetch URLs; with your credentials loaded, they could
+  read your private buckets. So a DuckDB file connection starts with every
+  remote file system turned off (`disabled_filesystems`), which a typed
+  `SET` cannot turn back on, until you allow that file. The choice is kept
+  in your own settings, by the file's path, never in `dgopher.json`.
+  Turning it on or off reconnects every open connection to that file,
+  after asking what disconnecting would lose. In-memory DuckDB
+  connections, as Files (DuckDB), read with the project's credentials.
+- **Writes to a production bucket ask.** A `COPY … TO` or an
+  `EXPORT DATABASE` to a URL under a Production storage credential's scope
+  asks you to type the credential's name, whatever the connection's own
+  environment; under a Staging
+  credential it asks to confirm. When the connection's own rules already
+  ask for its name, that name is typed and the bucket is listed among the
+  reasons. A URL no credential covers is signed by your AWS chain and does
+  not ask.
+- **Large cloud scans ask.** See
+  [Large scans and the result footer](features/cloud-files.md#large-scans-and-the-result-footer).
+- A DuckDB file whose path holds `?` or `#` is refused: the driver would
+  drop the options after them, read-only and these rules among them.
+
 ## Scripts and SQL files
 
 **Scripts in an editor.** On production, a script asks before each write:

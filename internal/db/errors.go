@@ -96,6 +96,8 @@ func DescribeError(err error) ErrorInfo {
 			info.Message = strings.TrimSpace(duck.Msg[:strings.Index(duck.Msg, m[0])])
 			info.Detail = strings.TrimSpace(duck.Msg[strings.Index(duck.Msg, m[0]):])
 		}
+		info.Hint = duckCloudHint(duck)
+		duckMissingExtension(&info, duck)
 	case errors.As(err, &lite):
 		info.Code = fmt.Sprint(lite.Code())
 	case errors.As(err, &ora):

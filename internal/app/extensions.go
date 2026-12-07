@@ -1,0 +1,400 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"dgopher/internal/audit"
+	"dgopher/internal/connection"
+	"dgopher/internal/db"
+	"dgopher/internal/keymap"
+	"dgopher/internal/project"
+	"dgopher/internal/redact"
+	"dgopher/internal/store"
+	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/widgets"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// installExtensions downloads and loads DuckDB extensions; tests replace
+// it so as not to download.
+var installExtensions = db.InstallExtensions
+
+// extensionUses say what each extension cloud files need is for.
+var extensionUses = map[string]string{
+	"httpfs": "reads s3://, gs:// and https://",
+	"aws":    "signs in through the AWS chain",
+	"azure":  "reads az:// and Azure Blob",
+}
+
+// extensionsTimeout bounds a download of extensions and the credentials'
+// reload after it, so its dialog cannot wait forever; tests shorten it.
+var extensionsTimeout = 10 * time.Minute
+
+// purposeExtensions is the audit's note of the app's own INSTALL.
+const purposeExtensions = "to download DuckDB extensions the user agreed to"
+
+type extensionStage int
+
+const (
+	extensionsAsking extensionStage = iota
+	extensionsDownloading
+	extensionsFailed
+)
+
+// extensionAsk is the question before DuckDB extensions are downloaded,
+// then the download and how it failed.
+type extensionAsk struct {
+	open  bool
+	cn    *connection.Conn
+	names []string
+	// verb is what the download is followed by, as "Run": its button
+	// says "Download and Run".
+	verb  string
+	then  func()
+	stage extensionStage
+	// connecting is set while the download waits for its connection to
+	// open: a failure to open ends it (extensionsView).
+	connecting bool
+	stop       context.CancelFunc
+	err        error
+	// details is whether the failure's full text shows.
+	details bool
+}
+
+// AskExtensions is askExtensions, for the query tab.
+func (a *App) AskExtensions(cn *connection.Conn, names []string, verb string, then func()) {
+	a.askExtensions(cn, names, verb, then)
+}
+
+// askExtensions asks, in one dialog, to download the DuckDB extensions
+// names, which cn needs; once they are downloaded and loaded into cn's
+// database, the storage credentials skipped for want of them load, and
+// then runs. Nothing is asked off DuckDB, nor while another such question is
+// open: the error that asked keeps its button to ask again.
+func (a *App) askExtensions(cn *connection.Conn, names []string, verb string, then func()) {
+	if len(names) == 0 || a.extensions != nil || a.cloudAccessFor(cn) == nil {
+		return
+	}
+	a.extensions = &extensionAsk{open: true, cn: cn, names: names, verb: verb, then: then}
+}
+
+// downloadExtensions downloads x's extensions off the main thread, on a
+// connection of its connection's DuckDB database apart from the pool
+// (db.DB.Apart): neither a transaction nor a long query of the user's
+// holds it up. INSTALL works there even with cloud access off, as DuckDB's
+// disabled file systems are not what it downloads with, and LOAD loads
+// for the whole database. It stops after extensionsTimeout.
+func (a *App) downloadExtensions(x *extensionAsk) {
+	x.stage, x.err, x.details = extensionsDownloading, nil, false
+	cn := x.cn
+	if cn.Status != connection.StatusConnected {
+		a.Connect(cn, func() {
+			if a.extensions == x {
+				x.connecting = false
+				a.downloadExtensions(x)
+			}
+		})
+		switch cn.Status {
+		case connection.StatusConnecting:
+			x.connecting = true
+		case connection.StatusFailed:
+			x.stage, x.err = extensionsFailed, errors.New(cn.Err)
+		case connection.StatusIdle:
+			x.stage = extensionsAsking // the connect asks something first
+		}
+		return
+	}
+	d, cfg, names := cn.DB(), cn.Config, x.names
+	reload := a.secretReloads(nil)
+	ctx, cancel := context.WithTimeout(context.Background(), extensionsTimeout)
+	x.stop = cancel
+	started := time.Now()
+	go func() {
+		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
+		err := installApart(ctx, d, names)
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = fmt.Errorf("the download took longer than %s: %w", extensionsTimeout, err)
+		}
+		var loaded map[*connection.Conn]string
+		var problems []string
+		if err == nil {
+			loaded, problems = a.reloadSecrets(ctx, reload)
+		}
+		a.Post(func() {
+			cancel()
+			var stmts []string
+			for _, n := range names {
+				stmts = append(stmts, "INSTALL "+n, "LOAD "+n)
+			}
+			a.Record(&cfg, audit.Event{Kind: audit.KindStatement, Statement: strings.Join(stmts, ";\n"), Purpose: purposeExtensions,
+				Rows: -1, DurationMS: time.Since(started).Milliseconds(), Err: err})
+			for c, note := range loaded {
+				a.Record(&c.Config, audit.Event{Kind: audit.KindConfig, Detail: "DuckDB extensions downloaded" + note})
+			}
+			if a.extensions != x {
+				return // stopped
+			}
+			if err != nil {
+				x.stage, x.err = extensionsFailed, err
+				return
+			}
+			a.extensions = nil
+			a.showReloadProblems(problems)
+			x.then()
+		})
+	}()
+}
+
+// installApart installs extensions on a connection of d's database apart
+// from its pool.
+func installApart(ctx context.Context, d *db.DB, names []string) error {
+	apart, err := d.Apart()
+	if err != nil {
+		return err
+	}
+	defer apart.Close()
+	return installExtensions(ctx, apart, names)
+}
+
+// secretReload is a connected DuckDB connection's cloud access, whose
+// credentials load again once an extension they need is there, or they
+// change.
+type secretReload struct {
+	cn    *connection.Conn
+	pool  *db.DB
+	grant *cloudGrant
+}
+
+// secretReloads are the connected DuckDB connections with cloud access,
+// of project p or of every project when p is nil, read on the main
+// thread.
+func (a *App) secretReloads(p *project.Project) []secretReload {
+	var out []secretReload
+	for _, c := range a.conns {
+		if p != nil && c.Project != p || c.Status != connection.StatusConnected || c.DB() == nil {
+			continue
+		}
+		if g := a.cloudAccessFor(c); g != nil && g.allowed {
+			out = append(out, secretReload{cn: c, pool: c.DB(), grant: g})
+		}
+	}
+	return out
+}
+
+// reloadSecrets loads each connection's storage credentials again, as its
+// connect did, on a connection of its DuckDB database apart from the pool
+// (db.DB.Apart), so a transaction of the user's neither holds nor undoes
+// them: DuckDB's temporary secrets are its database's, so the pool's
+// connection has them too, once any transaction open on it ends. The
+// app's secrets of credentials gone are dropped, and those a missing
+// extension skipped load now. It returns each connection's audit note of
+// the credentials it holds, and what failed, without secrets. The
+// statements reach the audit's traffic, their secrets hidden, and never
+// the history.
+func (a *App) reloadSecrets(ctx context.Context, reloads []secretReload) (map[*connection.Conn]string, []string) {
+	loaded := map[*connection.Conn]string{}
+	var problems []string
+	for _, r := range reloads {
+		note, err := reloadOn(ctx, r, a.st.Secrets())
+		if err != nil {
+			problems = append(problems, r.cn.Config.Name+": "+err.Error())
+		}
+		if note != "" {
+			loaded[r.cn] = note
+		}
+	}
+	return loaded, problems
+}
+
+// reloadOn is reloadSecrets for one connection: its audit note, and what
+// failed, its secrets hidden.
+func reloadOn(ctx context.Context, r secretReload, sec store.Secrets) (string, error) {
+	apart, err := r.pool.Apart()
+	if err != nil {
+		return "", err
+	}
+	defer apart.Close()
+	access, names := r.grant.access(sec)
+	held, err := appSecrets(ctx, apart)
+	if err != nil {
+		return "", err
+	}
+	var errs []error
+	for _, n := range held {
+		// A credential deleted, or one the connection opened with that
+		// the connection apart loaded again as it opened.
+		if names[n] == "" {
+			// The names are the app's own (dg_ and the ID's letters): they
+			// need no quoting.
+			if _, err := apart.ExecContext(ctx, "DROP TEMPORARY SECRET IF EXISTS "+n); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	for _, stmt := range access.Secrets {
+		_, err := apart.ExecContext(ctx, stmt)
+		if _, missing := db.MissingExtension(err); err != nil && !missing {
+			errs = append(errs, errors.New(redact.Secrets(redact.Error(err.Error(), stmt))))
+		}
+	}
+	return credentialsLoaded(ctx, apart, names), errors.Join(errs...)
+}
+
+// showReloadProblems says what a reload of storage credentials could not
+// load.
+func (a *App) showReloadProblems(problems []string) {
+	if len(problems) > 0 {
+		a.ShowError("Storage credentials could not be loaded", strings.Join(problems, "\n"))
+	}
+}
+
+// extensionsView draws the extension question, the download, or its
+// failure.
+func (a *App) extensionsView(c *ui.Context) {
+	x := a.extensions
+	if x == nil {
+		return
+	}
+	if x.connecting && x.cn.Status != connection.StatusConnecting {
+		// Opened, the download follows; else it ends on the connect's error.
+		x.connecting = false
+		if x.cn.Status == connection.StatusFailed {
+			x.stage, x.err = extensionsFailed, errors.New(x.cn.Err)
+		}
+	}
+	title := "Download DuckDB extensions?"
+	if x.stage == extensionsDownloading {
+		title = "Downloading DuckDB extensions"
+	}
+	widgets.Dialog(c, &x.open, widgets.DialogMedium, func(panel ui.Element) {
+		panel.Role(ui.RoleAlertDialog).Label(title)
+		switch x.stage {
+		case extensionsAsking:
+			a.extensionsQuestion(c, x, title)
+		case extensionsDownloading:
+			widgets.DialogBody(c, func() {
+				widgets.DialogTitle(c, title)
+				ui.Progress(c, -1).Height(4).Label("Downloading")
+				ui.Text(c, strings.Join(x.names, ", ")+total(x.names, " · ")).FontSize(widgets.TextSmall).TextColor(widgets.PaletteOf(c).Muted)
+			})
+			widgets.DialogActions(c, func() {
+				ui.Spacer(c)
+				if ui.Button(c, "Stop").Tooltip("Stop the download").Clicked() {
+					x.open = false
+				}
+			})
+		case extensionsFailed:
+			ui.Column(c).Padding(18, widgets.DialogPad).Children(func() {
+				r := widgets.ErrorReport{Title: "Couldn't download " + failedExtension(x), Hint: db.DescribeError(x.err).Hint,
+					Detail: redact.Secrets(x.err.Error()), Actions: []widgets.ErrorAction{
+						{Label: "Cancel", Run: func() { x.open = false }},
+						{Label: "Retry", Run: func() { a.downloadExtensions(x) }},
+					}}
+				if !widgets.ErrorCard(c, r, &x.details, a.WriteClipboard) && keymap.Pressed(c, keymap.ConfirmDialog) {
+					a.downloadExtensions(x)
+				}
+			})
+		}
+	})
+	if !x.open {
+		if x.stop != nil {
+			x.stop()
+		}
+		if a.extensions == x {
+			a.extensions = nil
+		}
+	}
+}
+
+// extensionsQuestion is the question's body: each extension with what
+// it is for and its size, where they come from, Cancel and the button
+// that downloads them.
+func (a *App) extensionsQuestion(c *ui.Context, x *extensionAsk, title string) {
+	t := c.Theme()
+	pal := widgets.PaletteOf(c)
+	widgets.DialogBody(c, func() {
+		widgets.DialogTitle(c, title)
+		ui.Text(c, extensionsReason(x.verb, len(x.names)))
+		ui.Column(c).Radius(widgets.RadiusLarge).Border(1, t.Border).Children(func() {
+			for i, n := range x.names {
+				row := ui.Row(c.Key(i)).Padding(8, 12).Gap(12).AlignItems(ui.Center)
+				if i > 0 {
+					row.BorderWidth(1, 0, 0, 0).BorderColor(t.Border)
+				}
+				row.Children(func() {
+					ui.Text(c, n).Bold().Width(64)
+					ui.Text(c, extensionUses[n]).TextColor(pal.Muted).Grow(1).Shrink(1)
+					ui.Text(c, db.ExtensionSize(n)).TextColor(pal.Muted)
+				})
+			}
+		})
+		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
+			ui.Icon(c, widgets.IconInfo).TextColor(pal.Muted).FontSize(widgets.IconMedium)
+			note := "Downloaded once from extensions.duckdb.org to ~/.duckdb/extensions. DuckDB checks their signatures."
+			if size := total(x.names, ""); size != "" {
+				note = strings.ToUpper(size[:1]) + size[1:] + ", downloaded once from extensions.duckdb.org to ~/.duckdb/extensions. DuckDB checks their signatures."
+			}
+			ui.Text(c, note).TextColor(pal.Muted).Grow(1).Shrink(1)
+		})
+	})
+	widgets.DialogActions(c, func() {
+		ui.Spacer(c)
+		if ui.Button(c, "Cancel").Clicked() {
+			x.open = false
+		}
+		if widgets.Activated(c, ui.PrimaryButton(c, "Download and "+x.verb)) {
+			a.downloadExtensions(x)
+		}
+	})
+}
+
+// extensionsReason says what needs n extensions, by the verb of what
+// follows the download.
+func extensionsReason(verb string, n int) string {
+	what := map[string]string{"Run": "Running this query", "Test": "Testing the credential", "List": "Listing the bucket"}[verb]
+	if what == "" {
+		what = "This"
+	}
+	if n == 1 {
+		return what + " needs a DuckDB extension that isn't built into DGopher."
+	}
+	return fmt.Sprintf("%s needs %d DuckDB extensions that aren't built into DGopher.", what, n)
+}
+
+// total is the extensions' download size, after prefix: "" when none is
+// known, "at least" when only some are.
+func total(names []string, prefix string) string {
+	mb, unknown := 0, false
+	for _, n := range names {
+		var size int
+		if _, err := fmt.Sscanf(db.ExtensionSize(n), "%d MB", &size); err != nil {
+			unknown = true
+			continue
+		}
+		mb += size
+	}
+	switch {
+	case mb == 0:
+		return ""
+	case unknown:
+		return fmt.Sprintf("%sat least %d MB", prefix, mb)
+	}
+	return fmt.Sprintf("%s%d MB", prefix, mb)
+}
+
+// failedExtension names the extension whose INSTALL or LOAD failed, by
+// how db.InstallExtensions says it; all of them when it does not.
+func failedExtension(x *extensionAsk) string {
+	msg := x.err.Error()
+	for _, n := range x.names {
+		if strings.HasPrefix(msg, "INSTALL "+n+":") || strings.HasPrefix(msg, "LOAD "+n+":") {
+			return n
+		}
+	}
+	return strings.Join(x.names, ", ")
+}

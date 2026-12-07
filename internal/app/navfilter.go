@@ -39,6 +39,8 @@ func (a *App) navName(n navNode) string {
 			b, _ := a.bookmark(p, n)
 			return b.Name
 		}
+	case nodeCredential, nodeBucketFolder, nodeBucketFile:
+		return a.storageName(n)
 	case nodeDatabase, nodeDocDatabase:
 		return n.database
 	case nodeDocCollection:
@@ -90,7 +92,7 @@ func (a *App) navMatches(n navNode) bool {
 // down to the tables and the files, not into a table's columns.
 func (a *App) navHolds(n navNode) bool {
 	switch n.kind {
-	case nodeObject, nodeItem, nodeColumn, nodeInfo, nodeQueryFile, nodeDashboard, nodeModel, nodeBookmark, nodeDocCollection, nodeDocIndex:
+	case nodeObject, nodeItem, nodeColumn, nodeInfo, nodeQueryFile, nodeDashboard, nodeModel, nodeBookmark, nodeDocCollection, nodeDocIndex, nodeBucketFile:
 		return false
 	}
 	// Asked of a node by each row above it: answered once a frame.

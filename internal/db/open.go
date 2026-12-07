@@ -27,7 +27,6 @@ import (
 	"dgopher/internal/sshtunnel"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
-	"github.com/duckdb/duckdb-go/v2"
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -79,6 +78,9 @@ type DB struct {
 	// it that cancel a statement (killQuery), the same way: through the
 	// tunnel or proxy, with the TLS and identity token of the pool's.
 	mysqlConnector driver.Connector
+	// apart makes connections to the pool's database outside the pool
+	// (Apart); nil for an engine without them.
+	apart driver.Connector
 
 	mu        sync.Mutex
 	databases map[string]*DB // other databases of a PostgreSQL server
@@ -282,7 +284,7 @@ func openWire(ctx context.Context, cfg Config, ep endpoint, r route, w wire) (*D
 		sqldb.Close()
 		return nil, redact(err, cfg)
 	}
-	d := &DB{Config: cfg, Dialect: DialectOf(cfg.Engine), SQL: sqldb, who: w.who, route: r, single: single, mysqlConnector: p.connector, used: new(atomic.Int64),
+	d := &DB{Config: cfg, Dialect: DialectOf(cfg.Engine), SQL: sqldb, who: w.who, route: r, single: single, mysqlConnector: p.connector, apart: p.apart, used: new(atomic.Int64),
 		retired: w.retired}
 	d.touch()
 	d.tlsState = rules.tlsState(pingCtx, sqldb, cfg, p.tls)
@@ -312,6 +314,9 @@ type openedPool struct {
 	// connector makes the pool's connections, for the MySQL pool's
 	// mysqlConnector; nil for the other engines.
 	connector driver.Connector
+	// apart makes connections to the pool's database outside the pool,
+	// for DB.Apart; nil for an engine without them.
+	apart driver.Connector
 	// single: the pool is one connection every session shares.
 	single bool
 	// tls is the TLS configuration the pool connects with, nil for none.
@@ -753,27 +758,36 @@ func CreateFile(ctx context.Context, e Engine, path string) error {
 // noFileError is CreateFile's error for an engine without files.
 func noFileError(e Engine) error { return fmt.Errorf("%s keeps no database in a file", e.Label()) }
 
-func openDuckDB(cfg Config, w wire) (*sql.DB, error) {
+// openDuckDB is the connector of the DuckDB database cfg names, whose
+// connections record what they send.
+func openDuckDB(cfg Config, w wire) (driver.Connector, error) {
 	path := ExpandPath(cfg.Database)
 	if path != ":memory:" && !cfg.ReadOnly {
 		if _, err := os.Stat(path); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 	}
-	// The driver cuts the path at its first ?, so a path holding one
-	// cannot be named.
-	if strings.Contains(path, "?") {
-		return nil, fmt.Errorf("%s: DuckDB cannot open a path that contains '?'", path)
+	if err := duckDBPathRefusal(path); err != nil {
+		return nil, err
 	}
-	dsn := path
-	if cfg.ReadOnly {
-		dsn = path + "?access_mode=READ_ONLY"
-	}
-	connector, err := duckdb.NewConnector(dsn, nil)
+	connector, err := duckDBConnector(path, cfg.ReadOnly, cfg.Cloud)
 	if err != nil {
 		return nil, err
 	}
-	return sql.OpenDB(w.connector(connector)), nil
+	return w.connector(connector), nil
+}
+
+// duckDBPathRefusal says why DuckDB's driver cannot open path, nil when
+// it can. The driver cuts the path at its first ?, so a path holding one
+// cannot be named; it reads the rest as a URL, so after a # the options,
+// read-only and the lock-down among them, would be lost.
+func duckDBPathRefusal(path string) error {
+	for _, c := range []string{"?", "#"} {
+		if strings.Contains(path, c) {
+			return fmt.Errorf("%s: DuckDB cannot open a path that contains '%s'", path, c)
+		}
+	}
+	return nil
 }
 
 // speaksTLS reports whether the server completes a TLS handshake, which

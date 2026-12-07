@@ -12,6 +12,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
 	"dgopher/internal/lists"
+	"dgopher/internal/project"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/panes"
 	"dgopher/internal/ui/query"
@@ -25,7 +26,9 @@ type paletteItem struct {
 	title  string
 	detail string
 	// key is the keymap command whose keys the row shows, "" for none.
-	key   string
+	key string
+	// keys are the keys the row shows when it has no command, as "⌥↵".
+	keys  string
 	group string
 	icon  *ui.SVG
 	// conn is the connection a row is of, which then shows its badge in
@@ -56,6 +59,10 @@ type paletteState struct {
 	// placesOf is what the places listed were made of, to list them again
 	// when it changes, as a server connects (listPlaces).
 	placesOf string
+	// urls is Open URL (openURLPalette): its rows are made from what is
+	// typed, under heading, or message says why there are none.
+	urls             bool
+	heading, message string
 }
 
 func (a *App) openPalette(tables bool) {
@@ -104,6 +111,10 @@ func (a *App) paletteItems(tablesFirst bool) []paletteItem {
 		paletteItem{title: "New Project…", group: "Command", icon: widgets.IconFolder, run: func() { a.openNewProject(nil) }},
 		paletteItem{title: "AI Chat", detail: "Claude Code, Codex or pi, beside the editor", key: keymap.ToggleChat, group: "Command", icon: widgets.IconSparkles, run: a.toggleChat},
 		paletteItem{title: "Add Existing Folder…", detail: "list a project folder", key: keymap.AddFolder, group: "Command", icon: widgets.IconFolder, run: a.addExistingProject},
+		paletteItem{title: "Open URL…", detail: "a file of s3://, gs://, r2://, az:// or https://", key: keymap.OpenURL, group: "Command", icon: widgets.IconTable, run: a.openURLPalette},
+		paletteItem{title: "New Storage Credential…", detail: "signs reads of s3://, gs://, r2:// or az://", group: "Command", icon: widgets.IconKey, run: func() {
+			a.withProject(func(p *project.Project) { a.openStorageSheet(p, "") })
+		}},
 	)
 	// A dashboard's and a data model's headings show once there is one:
 	// the first is made from here, or from the sidebar's +.
@@ -318,6 +329,11 @@ func (a *App) paletteView(c *ui.Context) {
 	if p.places {
 		a.listPlaces(p)
 	}
+	if p.urls && p.query != p.shownQ {
+		p.shownQ = p.query
+		p.shown, p.heading, p.message = a.urlRows(a.currentProject(), strings.TrimSpace(p.query))
+		p.index = 0
+	}
 	if p.query != p.shownQ {
 		p.shownQ = p.query
 		p.shown = p.shown[:0]
@@ -344,7 +360,14 @@ func (a *App) paletteView(c *ui.Context) {
 		}
 	}
 	widgets.Picker(c, &p.open, func(panel ui.Element) {
-		panel.Label(map[bool]string{false: "Command palette", true: "New SQL editor"}[p.places])
+		label := "Command palette"
+		switch {
+		case p.places:
+			label = "New SQL editor"
+		case p.urls:
+			label = "Open URL"
+		}
+		panel.Label(label)
 		ui.Row(c).Padding(widgets.PadSectionY, widgets.PadSectionX).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
 			ui.Icon(c, widgets.IconSearch).TextColor(pal.Muted).FontSize(widgets.IconLarge)
 			placeholder := "Search commands, connections and tables"
@@ -353,9 +376,19 @@ func (a *App) paletteView(c *ui.Context) {
 				placeholder = "Open a table, a routine or a query file"
 			case p.places:
 				placeholder = "New SQL editor on…"
+			case p.urls:
+				placeholder = "Paste or type a URL: s3://, gs://, r2://, az://, https://"
 			}
 			in := ui.TextInputBase(c, &p.query).Placeholder(placeholder).AutoFocus().Grow(1).FontSize(widgets.TextTitle).Label("Search")
-			if widgets.ListKeys(in, &p.index, len(p.shown), &p.list, paletteRows) {
+			// Alt+Enter imports the URL: Open URL's second row.
+			alt := p.urls && in.Shortcut(ui.Alt, ui.KeyEnter)
+			submitted := widgets.ListKeys(in, &p.index, len(p.shown), &p.list, paletteRows)
+			switch {
+			case alt || submitted && p.urls && c.Modifiers()&ui.Alt != 0:
+				if p.query != "" && len(p.shown) >= 2 {
+					run(1)
+				}
+			case submitted:
 				run(p.index)
 			}
 		})
@@ -372,6 +405,9 @@ func (a *App) paletteView(c *ui.Context) {
 // paletteList is the palette's commands, the chosen one tinted.
 func (a *App) paletteList(c *ui.Context, p *paletteState, run func(int)) {
 	pal := widgets.PaletteOf(c)
+	if p.heading != "" {
+		ui.Text(c, p.heading).FontSize(widgets.TextMeta).Bold().TextColor(pal.Muted).Padding(10, 20, 0, 20)
+	}
 	ui.List(c, &p.list, len(p.shown), func(i int) {
 		it := p.shown[i]
 		row := ui.Row(c).Padding(7, 14).Gap(10)
@@ -385,7 +421,7 @@ func (a *App) paletteList(c *ui.Context, p *paletteState, run func(int)) {
 			}
 			ui.Text(c, it.title).SingleLine().Shrink(1)
 			ui.Text(c, it.detail).FontSize(widgets.TextSmall).TextColor(col).SingleLine().Grow(1).Shrink(1)
-			if k := keymap.First(it.key); k != "" {
+			if k := cmp.Or(keymap.First(it.key), it.keys); k != "" {
 				widgets.Keycap(c, k)
 			}
 			// Commands are most of the list: only the other kinds say
@@ -398,7 +434,13 @@ func (a *App) paletteList(c *ui.Context, p *paletteState, run func(int)) {
 			run(i)
 		}
 	}).MaxHeight(380).Padding(6).Children(func() {
-		if len(p.shown) == 0 {
+		switch {
+		case p.message != "":
+			ui.Row(c).Padding(8).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, widgets.IconInfo).FontSize(widgets.IconMedium).TextColor(pal.Muted)
+				ui.Text(c, p.message).TextColor(pal.Muted).Shrink(1)
+			})
+		case len(p.shown) == 0:
 			ui.Text(c, "Nothing matches.").TextColor(pal.Muted).Padding(8)
 		}
 	})

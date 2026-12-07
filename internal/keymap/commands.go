@@ -11,6 +11,7 @@ const (
 	NewNotebook         = "workspace::NewNotebook"
 	NewConnection       = "workspace::NewConnection"
 	OpenScript          = "workspace::Open"
+	OpenURL             = "workspace::OpenURL"
 	AddFolder           = "workspace::AddFolderToProject"
 	CloseTab            = "pane::CloseActiveItem"
 	CloseAllTabs        = "pane::CloseAllItems"
@@ -196,6 +197,7 @@ var Commands = []Command{
 	command(NewNotebook, Global, "New SQL notebook on the current connection", "cmd-k cmd-t"),
 	command(NewConnection, Global, "New connection", "cmd-n"),
 	command(OpenScript, Global, "Open a SQL script", "cmd-o"),
+	command(OpenURL, Global, "Open a file by URL: s3://, gs://, r2://, az:// or https://", "cmd-alt-o"),
 	command(AddFolder, Global, "Add an existing folder as a project"),
 	command(CloseTab, Global, "Close the tab", "cmd-w"),
 	command(CloseAllTabs, Global, "Close every tab of the group but the pinned ones", "cmd-shift-w"),

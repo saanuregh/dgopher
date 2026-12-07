@@ -284,11 +284,31 @@ func EngineBadge(c *ui.Context, e db.Engine, lit bool) ui.Element {
 	if !lit {
 		fill, ink = c.Theme().Text.Alpha(0.10), PaletteOf(c).Muted
 	}
-	b := ui.Box(c).Size(20, 15).Radius(RadiusSmall).Background(fill).Center().Shrink(0).Label(e.Label())
+	return letterBadge(c, e.Mark(), e.Label(), fill, ink)
+}
+
+// letterBadge is a badge of two letters, as an engine's, named label.
+func letterBadge(c *ui.Context, mark, label string, fill, ink ui.Color) ui.Element {
+	b := ui.Box(c).Size(20, 15).Radius(RadiusSmall).Background(fill).Center().Shrink(0).Label(label)
 	b.Children(func() {
-		ui.Text(c, e.Mark()).FontSize(TextMark).FontWeight(700).LetterSpacing(0.2).TextColor(ink)
+		ui.Text(c, mark).FontSize(TextMark).FontWeight(700).LetterSpacing(0.2).TextColor(ink)
 	})
 	return b
+}
+
+// StorageBadge is a storage credential's mark, drawn as ConnBadge draws a
+// connection's: two letters, as S3 or GS, gray, since a credential is
+// never connected, with the dot of its environment's color on the corner.
+// label names it; under is the color the badge is on.
+func StorageBadge(c *ui.Context, mark, label string, env db.Environment, under ui.Color) ui.Element {
+	box := ui.Box(c).Size(26, 20).Shrink(0)
+	box.Children(func() {
+		letterBadge(c, mark, label, c.Theme().Text.Alpha(0.10), PaletteOf(c).Muted).Absolute().Left(0).Top(1)
+		ui.Box(c).Absolute().Right(0).Bottom(0).Size(10, 10).Radius(RadiusRound).Background(under).Center().Children(func() {
+			ui.Box(c).Size(7, 7).Radius(RadiusRound).Background(EnvironmentColor(env))
+		})
+	})
+	return box
 }
 
 // ConnBadge is a connection's engine badge with the connection's dot on
