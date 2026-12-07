@@ -358,6 +358,8 @@ func TestDescribeErrorCloudHints(t *testing.T) {
 			"Can't reach 127.0.0.1:1: offline, or a proxy is needed."},
 		{"download failed", &duckdb.Error{Type: duckdb.ErrorTypeIO, Msg: `IO Error: Failed to download extension "httpfs" at URL "http://extensions.duckdb.org/v2.0.1/linux_amd64/httpfs.duckdb_extension.gz"`},
 			"Can't reach extensions.duckdb.org: offline, or a proxy is needed."},
+		{"azure sign-in", &duckdb.Error{Type: duckdb.ErrorTypeIO, Msg: "IO Error: AzureStorageFileSystem could not open file: 'az://c/x.parquet', unknown error occurred, this could mean the credentials used were wrong. Original error message: 'Failed to get token from ChainedTokenCredential.'"},
+			"Azure sign-in failed: run `az login`, or check the credential's sign-in."},
 		{"404 gets none", &duckdb.Error{Type: duckdb.ErrorTypeHTTP, Msg: "HTTP Error: HTTP HEAD error on 'https://www.google.com/nonexistent-zzz.csv' (HTTP 404 Not Found)"}, ""},
 		{"local file gets none", &duckdb.Error{Type: duckdb.ErrorTypeIO, Msg: `IO Error: No files found that match the pattern "/tmp/x.csv"`}, ""},
 	} {

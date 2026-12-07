@@ -120,6 +120,7 @@ func (a *App) queryDataFileIn(p *project.Project, path string, format fileimport
 		text = connection.HeaderLine(cn) + text
 		q := query.New(a, cn, "", storage.DisplayName(path), text)
 		q.Created = text
+		q.NoFileWhy = "Not saved to a file: the URL carries a signature"
 		a.AddTab(q)
 		a.Connect(cn, func() { q.Run(query.RunScript) })
 		return

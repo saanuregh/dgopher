@@ -197,6 +197,8 @@ func duckCloudHint(duck *duckdb.Error) string {
 		return "Can't reach extensions.duckdb.org: offline, or a proxy is needed."
 	case strings.Contains(msg, "has been disabled by configuration"):
 		return "Cloud access is off for this DuckDB connection."
+	case strings.Contains(msg, "Failed to get token from ChainedTokenCredential"):
+		return "Azure sign-in failed: run `az login`, or check the credential's sign-in."
 	case strings.Contains(msg, "(HTTP 403"):
 		return "Access denied: the storage credential that signs this URL can't read it."
 	case strings.Contains(msg, "Could not resolve hostname"), strings.Contains(msg, "Could not connect to server"),

@@ -275,8 +275,6 @@ func (a *App) shortcuts(c *ui.Context) {
 		if !a.layout.SidebarHidden && (a.nav.hasKeys || a.ActiveTab() == nil) {
 			a.focusWant = "nav-filter"
 		}
-	case keymap.Pressed(c, keymap.OpenURL):
-		a.openURLPalette()
 	case keymap.Pressed(c, keymap.ShortcutsList):
 		a.shortcutsOpen = !a.shortcutsOpen
 	case keymap.Pressed(c, keymap.NextTab):
@@ -710,6 +708,9 @@ func (a *App) tabBar(c *ui.Context, g *panes.Group) {
 								ui.Text(c, sub).SingleLine().FontSize(widgets.TextMeta).TextColor(col)
 							}
 						})
+						if n, ok := tb.(widgets.Noted); ok && n.TabNote() != "" {
+							ui.Icon(c, widgets.IconLock).FontSize(widgets.IconSmall).TextColor(pal.Muted).Label("No file").Tooltip(n.TabNote())
+						}
 						var r string
 						if m, ok := tb.(widgets.Marked); ok {
 							r = m.Mark()

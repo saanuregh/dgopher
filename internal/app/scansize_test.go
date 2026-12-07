@@ -101,6 +101,9 @@ func TestCancelScanDoesNotRun(t *testing.T) {
 	cn, q := filesEditor(t, a, tt, stmt)
 	startRun(t, tt, q)
 	testutil.WaitFor(t, tt, "the question", func() bool { return tt.HasText("Run on 38.0 GB of cloud files?") })
+	if !testutil.HasTextContaining(tt, "matches 4,182 files, 38.0 GB in total.") {
+		t.Fatalf("the count without its thousands apart: %q", tt.Texts())
+	}
 	if err := tt.Click("Cancel"); err != nil {
 		t.Fatal(err)
 	}
@@ -170,6 +173,24 @@ func TestFooterNamesSchemeAndSigner(t *testing.T) {
 		t.Fatalf("no footer note: %q", tt.Texts())
 	}
 	testutil.Snapshot(t, tt, "scan-footer-s3")
+}
+
+// The footer writes a large file count with its thousands apart.
+func TestFooterGroupsFileCount(t *testing.T) {
+	duckhome.Isolate(t)
+	lowerLargeScan(t, 1<<60)
+	fakeSizeScan(t, func(context.Context, []string) ([]query.ScanSize, error) {
+		return []query.ScanSize{{Files: 4182, Bytes: 1 << 20}}, nil
+	})
+	a := newTestAppOn(t, store.MemorySecrets())
+	tt := ui.NewTester(a.view, 1200, 800)
+	const stmt = "SELECT 1 AS one WHERE 's3://lake/big/*.parquet' <> ''"
+	_, q := filesEditor(t, a, tt, stmt)
+	startRun(t, tt, q)
+	testutil.WaitFor(t, tt, "the result", func() bool { return resultRows(tt, q, 1) })
+	if !testutil.HasTextContaining(tt, "s3 · 4,182 files") {
+		t.Fatalf("no grouped count in the footer: %q", tt.Texts())
+	}
 }
 
 // A query of local files sizes nothing and notes nothing.

@@ -115,6 +115,9 @@ type Tab struct {
 	// editor of no file, it is the text it opened with: closing it with
 	// other text asks first (Mark).
 	Created string
+	// NoFileWhy says why an editor keeps no file; its tab shows it
+	// (TabNote).
+	NoFileWhy string
 	// Typed and typedAt are the text as last seen changing, and when:
 	// the file is saved once typing stops.
 	Typed   string
@@ -378,6 +381,14 @@ func (q *Tab) CloseReason() string {
 		return q.chat.CloseReason()
 	}
 	return ""
+}
+
+// TabNote is why the editor keeps no file, "" once it has one.
+func (q *Tab) TabNote() string {
+	if q.Path != "" {
+		return ""
+	}
+	return q.NoFileWhy
 }
 
 // Mark is what closing the editor loses that stays: its text, changes, a

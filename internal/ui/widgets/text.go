@@ -3,10 +3,13 @@ package widgets
 import (
 	"fmt"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"dgopher/internal/settings"
 )
 
 // KeyLabel writes a shortcut as the platform does: ⌘ on macOS, Ctrl
@@ -56,6 +59,11 @@ func HumanBytes(n int64) string {
 // row", "3 rows".
 func Count[N ~int | ~int64](n N, noun string) string {
 	return fmt.Sprintf("%d %s%s", n, noun, Plural(int(n)))
+}
+
+// GroupedCount is Count with the thousands apart: "4,182 files".
+func GroupedCount[N ~int | ~int64](n N, noun string) string {
+	return settings.GroupDigits(strconv.FormatInt(int64(n), 10)) + " " + noun + Plural(int(n))
 }
 
 func Plural(n int) string {

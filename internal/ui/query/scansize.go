@@ -199,7 +199,7 @@ func (q *Tab) askScanSize(cs *CloudScan, stmts []safety.Statement, urls []string
 	var lines []string
 	for i, u := range urls {
 		if sizes[i].Why == "" {
-			lines = append(lines, fmt.Sprintf("%s matches %s, %s in total.", u, widgets.Count(sizes[i].Files, "file"), widgets.HumanBytes(sizes[i].Bytes)))
+			lines = append(lines, fmt.Sprintf("%s matches %s, %s in total.", u, widgets.GroupedCount(sizes[i].Files, "file"), widgets.HumanBytes(sizes[i].Bytes)))
 		}
 	}
 	if len(lines) > 3 {
@@ -271,7 +271,7 @@ func (q *Tab) cloudNote(sql string) func(c *ui.Context) {
 		}
 	}
 	if counted {
-		parts = append(parts, widgets.Count(files, "file"))
+		parts = append(parts, widgets.GroupedCount(files, "file"))
 	}
 	var signers []string
 	for _, u := range urls {

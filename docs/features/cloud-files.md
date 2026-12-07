@@ -8,7 +8,7 @@ DuckDB, but has no credentials, bucket browsing or URL opening.
 
 ## Open a URL
 
-- **Open URL…** in the palette (⌥⌘O) takes an `s3://`, `gs://`, `r2://`,
+- **Open URL…** in the File menu and the palette (⌥⌘O) takes an `s3://`, `gs://`, `r2://`,
   `az://` or `https://` URL. Globs pass through, as
   `s3://lake/2026/*.parquet`. Enter opens an editor on the Files (DuckDB)
   connection with `SELECT * FROM read_parquet('…') LIMIT 1000`, as a
@@ -29,8 +29,8 @@ DuckDB, but has no credentials, bucket browsing or URL opening.
 - Recent URLs are listed in the empty box and in Open Recent, kept without
   their query string, which may hold a pre-signed URL's signature. A URL
   with a query string opens in an editor that keeps no query file, so the
-  signature never lands in the project; closing it after editing asks,
-  and Save asks where to save it.
+  signature never lands in the project; its tab shows a lock that says
+  so. Closing it after editing asks, and Save asks where to save it.
 - Pasting works in the Open URL box. Dropping URL text from a browser on
   the window does not open it.
 
@@ -49,6 +49,9 @@ Storage Credential…** is in the palette and the project's + menu.
   | Cloudflare R2 | access keys and the account ID |
   | Google Cloud Storage | HMAC keys |
   | Azure Blob | the Azure CLI's sign-in, a managed identity, or a connection string |
+
+  When Azure's sign-in fails, the error says to run `az login` or check
+  the credential's sign-in.
 
 - **Scope** is the bucket or prefix it signs, as `s3://lake/2026/`. As
   in DuckDB, it signs only URLs that start with it as written: an
@@ -100,7 +103,7 @@ button to ask again.
   Parquet often reads only the columns it needs, so less may be read.
   HTTPS and Azure files are not sized, and sizing gives up after 5 seconds.
 - The result's footer names the scheme, the number of files and what
-  signed them, as `s3 · 2 files · prod-lake`, or says **size not checked**.
+  signed them, as `s3 · 4,182 files · prod-lake`, or says **size not checked**.
 
 ## Which connections read the cloud
 

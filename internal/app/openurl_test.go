@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
@@ -305,4 +306,71 @@ func TestImportFromURLAsksForExtension(t *testing.T) {
 		t.Fatal(err)
 	}
 	testutil.WaitFor(t, tt, "the read again", func() bool { return installs.count() == 1 && x.reads > reads })
+}
+
+// The File menu lists Open URL… with its key, and choosing it opens Open
+// URL.
+func TestFileMenuOpensURL(t *testing.T) {
+	a := newTestApp(t)
+	file := a.appMenus()[0]
+	at := slices.IndexFunc(file.items, func(e menuEntry) bool { return e.label == "Open URL…" })
+	if at < 0 || file.items[at].id != keymap.OpenURL || accelerator(keymap.OpenURL) == "" || !slices.Contains(menuCommands, keymap.OpenURL) {
+		t.Fatalf("File has no Open URL… with its key: %+v", file.items)
+	}
+	tt := ui.NewTester(a.view, 1000, 700)
+	tt.Frame()
+	if err := tt.Click("Menu"); err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := tt.Find("File"); ok {
+		tt.Move(r.X+r.W/2, r.Y+r.H/2) // opens File, for the snapshot
+		tt.Advance(time.Second)
+	}
+	tt.Frame()
+	testutil.Snapshot(t, tt, "file-menu-open-url")
+	if err := tt.ChooseMenuItem("File", "Open URL…"); err != nil {
+		t.Fatalf("%v; texts %q", err, tt.Texts())
+	}
+	tt.Frame()
+	if a.palette == nil || !a.palette.urls {
+		t.Fatalf("choosing Open URL… did not open it: %+v", a.palette)
+	}
+}
+
+const signedTabTip = "Not saved to a file: the URL carries a signature"
+
+// The tab of a signed URL's editor, which keeps no file, carries a mark
+// saying why; an ordinary URL's tab carries none.
+func TestSignedURLTabMark(t *testing.T) {
+	duckhome.Isolate(t)
+	fakeInstall(t)
+	a := newTestAppOn(t, store.MemorySecrets())
+	tt := ui.NewTester(a.view, 1000, 700)
+	open := func(url string) {
+		t.Helper()
+		typeURL(t, a, tt, url)
+		tt.Key(0, ui.KeyEnter)
+		testutil.WaitFor(t, tt, "the editor's run to ask for httpfs", func() bool {
+			q, ok := a.ActiveTab().(*query.Tab)
+			return ok && !q.Running && a.extensions != nil
+		})
+		a.confirm, a.extensions = nil, nil
+		tt.Frame()
+	}
+	open("https://data.example.org/plain.csv")
+	if _, ok := tt.Find("No file"); ok {
+		t.Fatal("an ordinary URL's tab has the mark")
+	}
+	open("https://data.example.org/trips.csv?X-Amz-Signature=secret")
+	r, ok := tt.Find("No file")
+	if !ok {
+		t.Fatalf("no mark on the signed URL's tab: %q", tt.Texts())
+	}
+	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	if !tt.HasText(signedTabTip) {
+		t.Fatalf("no tooltip: %q", tt.Texts())
+	}
+	testutil.Snapshot(t, tt, "signed-url-tab-mark")
 }
