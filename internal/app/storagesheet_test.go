@@ -198,23 +198,8 @@ func TestOverlapWarning(t *testing.T) {
 func TestTestListsScope(t *testing.T) {
 	srv := s3server.Start(t)
 	duckhome.Isolate(t, "httpfs")
-	srv.Bucket(t, "lake")
-	for _, name := range []string{"a.csv", "b.csv"} {
-		if err := os.WriteFile(srv.Path(t, "lake", name), []byte("id\n1\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	a := newTestAppOn(t, store.MemorySecrets())
-	tt := ui.NewTester(a.view, 1000, 800)
-	s := newSheet(t, a, tt)
-	s.kind, s.cred.Name, s.cred.Scope, s.cred.Endpoint, s.cred.Region = "S3-compatible", "local", "s3://lake/", srv.Endpoint, s3server.Region
-	s.https, s.cred.KeyID, s.secret = false, s3server.KeyID, s3server.Secret
-	tt.Frame()
-	if err := tt.Click("Test"); err != nil {
-		t.Fatal(err)
-	}
-	testutil.WaitFor(t, tt, "the listing", func() bool { return s.test != nil && s.test.state != testRunning })
-	if s.test.state != testListed || !testutil.HasTextContaining(tt, "Listed s3://lake/ in") || !tt.HasText("a.csv · b.csv") {
+	a, tt, s := testScope(t, srv, "2025/a.parquet", "2026/b.parquet", "top.csv")
+	if s.test.state != testListed || !testutil.HasTextContaining(tt, "Listed s3://lake/ in") || !tt.HasText("2025/ · 2026/ · top.csv") {
 		t.Fatalf("test %+v: %q", s.test, tt.Texts())
 	}
 	testutil.Snapshot(t, tt, "storage-test-listed")
@@ -241,6 +226,50 @@ func TestTestListsScope(t *testing.T) {
 		t.Fatalf("running: %q", tt.Texts())
 	}
 	testutil.Snapshot(t, tt, "storage-test-running")
+}
+
+// testScope tests a credential for s3://lake/ on srv, the bucket
+// holding objects, and waits for the result.
+func testScope(t *testing.T, srv *s3server.Server, objects ...string) (*App, *ui.Tester, *storageSheet) {
+	t.Helper()
+	srv.Bucket(t, "lake")
+	for _, name := range objects {
+		if err := os.WriteFile(srv.Path(t, "lake", name), []byte("id\n1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := newTestAppOn(t, store.MemorySecrets())
+	tt := ui.NewTester(a.view, 1000, 800)
+	s := newSheet(t, a, tt)
+	s.kind, s.cred.Name, s.cred.Scope, s.cred.Endpoint, s.cred.Region = "S3-compatible", "local", "s3://lake/", srv.Endpoint, s3server.Region
+	s.https, s.cred.KeyID, s.secret = false, s3server.KeyID, s3server.Secret
+	tt.Frame()
+	if err := tt.Click("Test"); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WaitFor(t, tt, "the listing", func() bool { return s.test != nil && s.test.state != testRunning })
+	return a, tt, s
+}
+
+// A bucket holding only folders lists them, not as empty; past three
+// names the rest are counted.
+func TestTestListsOnlyFolders(t *testing.T) {
+	srv := s3server.Start(t)
+	duckhome.Isolate(t, "httpfs")
+	_, tt, s := testScope(t, srv, "a/1.csv", "b/1.csv", "c/1.csv", "d/1.csv", "e/2.csv")
+	if s.test.state != testListed || !tt.HasText("a/ · b/ · c/ … and 2 more") {
+		t.Fatalf("test %+v: %q", s.test, tt.Texts())
+	}
+}
+
+// A scope with no objects says it is empty.
+func TestTestEmptyScope(t *testing.T) {
+	srv := s3server.Start(t)
+	duckhome.Isolate(t, "httpfs")
+	_, tt, s := testScope(t, srv)
+	if s.test.state != testListed || !tt.HasText("Listed s3://lake/: empty") {
+		t.Fatalf("test %+v: %q", s.test, tt.Texts())
+	}
 }
 
 // Testing an AWS-chain credential without DuckDB's aws extension asks

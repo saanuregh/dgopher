@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"dgopher/internal/db"
@@ -311,9 +312,17 @@ func (a *App) storageStrip(c *ui.Context, s *storageSheet) {
 	case testListed:
 		strip(c, t.Success, func() {
 			icon(widgets.IconCheck, t.Success)
-			detail := strings.Join(x.names, " · ")
-			if len(x.names) == 0 {
-				detail = "Nothing there yet"
+			if len(x.listed.names) == 0 {
+				message("Listed "+x.scope+": empty", "", "")
+				return
+			}
+			detail := strings.Join(x.listed.names, " · ")
+			if x.listed.more > 0 {
+				more := strconv.Itoa(x.listed.more)
+				if x.listed.capped {
+					more += "+"
+				}
+				detail += " … and " + more + " more"
 			}
 			message(fmt.Sprintf("Listed %s in %d ms", x.scope, x.took.Milliseconds()), detail, "")
 		})

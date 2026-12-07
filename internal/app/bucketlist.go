@@ -215,21 +215,8 @@ var listBucket = func(ctx context.Context, c storage.Credential, prefix string, 
 		return bucketPage{}, err
 	}
 	defer d.Close()
-	rows, err := d.QueryContext(ctx, "SELECT file FROM glob("+db.Literal(db.DuckDB, prefix)+" || '**') LIMIT "+strconv.Itoa(listCap+1))
+	files, err := globObjects(ctx, d, prefix, seen)
 	if err != nil {
-		return bucketPage{}, err
-	}
-	var files []string
-	for rows.Next() {
-		var f string
-		if err := rows.Scan(&f); err != nil {
-			rows.Close()
-			return bucketPage{}, err
-		}
-		files = append(files, f)
-		seen.Add(1)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return bucketPage{}, err
 	}
 	page := groupObjects(prefix, files)
@@ -237,6 +224,32 @@ var listBucket = func(ctx context.Context, c storage.Credential, prefix string, 
 		readSizes(ctx, d, &page)
 	}
 	return page, nil
+}
+
+// globObjects lists the objects under prefix on d, up to listCap and one
+// more, so that groupObjects can tell the page is capped. seen, when
+// set, counts the objects as they are read.
+func globObjects(ctx context.Context, d *sql.DB, prefix string, seen *atomic.Int64) ([]string, error) {
+	rows, err := d.QueryContext(ctx, "SELECT file FROM glob("+db.Literal(db.DuckDB, prefix)+" || '**') LIMIT "+strconv.Itoa(listCap+1))
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for rows.Next() {
+		var f string
+		if err := rows.Scan(&f); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		files = append(files, f)
+		if seen != nil {
+			seen.Add(1)
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	return files, nil
 }
 
 // sizedScheme says whether DuckDB reads the sizes of a scheme's files

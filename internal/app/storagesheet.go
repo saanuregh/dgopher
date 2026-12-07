@@ -124,7 +124,7 @@ type storageTest struct {
 	state   storageTestState
 	scope   string
 	took    time.Duration
-	names   []string
+	listed  scopeSummary
 	missing []string
 	// title and hint say why it failed; raw is the error's text, without
 	// the credential's secrets.
@@ -377,14 +377,14 @@ func (a *App) testStorageSheet(s *storageSheet) {
 	go func() {
 		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
 		started := time.Now()
-		names, missing, err := listScope(ctx, c)
+		listed, missing, err := listScope(ctx, c)
 		took := time.Since(started)
 		a.Post(func() {
 			cancel()
 			if s.test != t {
 				return // stopped, or tested again
 			}
-			t.took, t.names, t.missing = took, names, missing
+			t.took, t.listed, t.missing = took, listed, missing
 			switch {
 			case len(missing) > 0:
 				t.state = testNeedsExtensions
@@ -407,17 +407,29 @@ func (a *App) testStorageSheet(s *storageSheet) {
 	}()
 }
 
-// listScope lists up to three names under c's scope through a scratch
+// scopeShown is how many names of a scope's first level Test shows.
+const scopeShown = 3
+
+// scopeSummary is the first level of a scope as Test shows it: its first
+// names, folders first as the navigator lists them, and how many more
+// there are; capped says the listing stopped at listCap objects.
+type scopeSummary struct {
+	names  []string
+	more   int
+	capped bool
+}
+
+// listScope lists the first level under c's scope through a scratch
 // DuckDB that holds c's secret only, or names the extensions it needs.
-func listScope(ctx context.Context, c storage.Credential) (names, missing []string, err error) {
+func listScope(ctx context.Context, c storage.Credential) (sum scopeSummary, missing []string, err error) {
 	d, err := db.OpenScratchDuckDB(&db.CloudAccess{Allowed: true, Secrets: []string{c.SecretSQL()}})
 	if err != nil {
-		return nil, nil, err
+		return scopeSummary{}, nil, err
 	}
 	defer d.Close()
 	installed, err := extensionsIn(ctx, d)
 	if err != nil {
-		return nil, nil, err
+		return scopeSummary{}, nil, err
 	}
 	for _, e := range c.Extensions() {
 		if !installed[e] {
@@ -425,24 +437,25 @@ func listScope(ctx context.Context, c storage.Credential) (names, missing []stri
 		}
 	}
 	if len(missing) > 0 {
-		return nil, missing, nil
+		return scopeSummary{}, missing, nil
 	}
-	rows, err := d.QueryContext(ctx, "SELECT file FROM glob("+db.Literal(db.DuckDB, c.Scope)+" || '*') LIMIT 3")
+	files, err := globObjects(ctx, d, c.Scope, nil)
 	if err != nil {
 		if name, ok := db.MissingExtension(err); ok {
-			return nil, []string{name}, nil
+			return scopeSummary{}, []string{name}, nil
 		}
-		return nil, nil, err
+		return scopeSummary{}, nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var f string
-		if err := rows.Scan(&f); err != nil {
-			return nil, nil, err
+	page := groupObjects(c.Scope, files)
+	for i, e := range page.entries {
+		if i == scopeShown {
+			sum.more = len(page.entries) - scopeShown
+			break
 		}
-		names = append(names, strings.TrimPrefix(f, c.Scope))
+		sum.names = append(sum.names, strings.TrimPrefix(e.url, c.Scope))
 	}
-	return names, nil, rows.Err()
+	sum.capped = page.capped
+	return sum, nil, nil
 }
 
 // downloadAndTest asks to download the extensions Test needs, on the
