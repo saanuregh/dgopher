@@ -498,20 +498,6 @@ func TestFilterVariants(t *testing.T) {
 	}
 }
 
-func TestFilterCompletion(t *testing.T) {
-	cols := []db.ColumnInfo{{Name: "customer_id"}, {Name: "created_at"}, {Name: "status"}}
-	history := []string{"status = 'new'"}
-	if got := filterSuggestions("", cols, history); !slices.Equal(got, []string{"status = 'new'"}) {
-		t.Fatalf("empty: %v", got)
-	}
-	if got := filterSuggestions("total > 0 AND c", cols, history); !slices.Equal(got, []string{"customer_id", "created_at"}) {
-		t.Fatalf("word: %v", got)
-	}
-	if got := completeFilter("total > 0 AND cus", "customer_id"); got != "total > 0 AND customer_id" {
-		t.Fatalf("complete: %q", got)
-	}
-}
-
 func TestFilterHistory(t *testing.T) {
 	a := NewFakeHost(t)
 	p := a.Project

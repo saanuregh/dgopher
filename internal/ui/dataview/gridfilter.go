@@ -283,49 +283,6 @@ func typedFilterValue(s string) any {
 	return s
 }
 
-// filterSuggestions are what the filter bar offers: the recent filters
-// when it is empty, else the columns whose names start with the word
-// being typed.
-func filterSuggestions(text string, cols []db.ColumnInfo, history []string) []string {
-	if strings.TrimSpace(text) == "" {
-		return history
-	}
-	word := lastWord(text)
-	if word == "" {
-		return nil
-	}
-	var out []string
-	for _, c := range cols {
-		if strings.HasPrefix(strings.ToLower(c.Name), strings.ToLower(word)) && !strings.EqualFold(c.Name, word) {
-			out = append(out, c.Name)
-		}
-	}
-	return out
-}
-
-// lastWord is the name being typed at the end of a text.
-func lastWord(text string) string {
-	i := len(text)
-	for i > 0 {
-		r := text[i-1]
-		if r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
-			i--
-			continue
-		}
-		break
-	}
-	return text[i:]
-}
-
-// completeFilter puts a chosen suggestion in the filter: a column name in
-// place of the word being typed, else a whole recent filter.
-func completeFilter(text, choice string) string {
-	if strings.TrimSpace(text) == "" {
-		return choice
-	}
-	return text[:len(text)-len(lastWord(text))] + choice
-}
-
 // filterHistoryFile keeps each table's recent filters, in the project's
 // own folder.
 const filterHistoryFile = "filters.json"

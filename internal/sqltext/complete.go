@@ -33,14 +33,7 @@ var tableKeywords = map[string]bool{"FROM": true, "JOIN": true, "UPDATE": true, 
 func CompletionAt(src string, caret int, d Dialect) CompletionContext {
 	caret = min(max(caret, 0), len(src))
 	var ctx CompletionContext
-	start := caret
-	for start > 0 && identPartAt(src, start-1, d) {
-		start--
-	}
-	// A name never starts with '$': there it is a parameter's sigil.
-	for start < caret && src[start] == '$' {
-		start++
-	}
+	start := NameStart(src, caret, d)
 	ctx.Prefix = src[start:caret]
 	ctx.PrefixStart = start
 
@@ -250,6 +243,21 @@ func NeedsQuote(s string) bool {
 		return true
 	}
 	return false
+}
+
+// NameStart returns where the name typed before caret starts, a byte
+// offset: the prefix a completion replaces.
+func NameStart(src string, caret int, d Dialect) int {
+	caret = min(max(caret, 0), len(src))
+	start := caret
+	for start > 0 && identPartAt(src, start-1, d) {
+		start--
+	}
+	// A name never starts with '$': there it is a parameter's sigil.
+	for start < caret && src[start] == '$' {
+		start++
+	}
+	return start
 }
 
 // NeedsQuoteIn is NeedsQuote for dialect d, where a reserved word needs
