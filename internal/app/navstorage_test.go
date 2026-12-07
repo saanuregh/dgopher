@@ -55,12 +55,13 @@ func (f *fakeInstalled) set(names ...string) {
 	}
 }
 
-// fakeLister stands for a bucket's listing: list answers each prefix.
+// fakeLister stands for a bucket's listing: list answers each prefix,
+// followed by the glob a filter's listing matches names with.
 func fakeLister(t *testing.T, list func(ctx context.Context, prefix string, seen *atomic.Int64) (bucketPage, error)) {
 	t.Helper()
 	old := listBucket
-	listBucket = func(ctx context.Context, _ storage.Credential, prefix string, seen *atomic.Int64) (bucketPage, error) {
-		return list(ctx, prefix, seen)
+	listBucket = func(ctx context.Context, _ storage.Credential, prefix, match string, seen *atomic.Int64) (bucketPage, error) {
+		return list(ctx, prefix+match, seen)
 	}
 	t.Cleanup(func() { listBucket = old })
 }

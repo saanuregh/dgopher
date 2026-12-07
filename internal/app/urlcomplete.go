@@ -88,5 +88,5 @@ func (a *App) folderListing(cn *connection.Conn, folder string) (*cloudGrant, st
 	if !ok {
 		return nil, storage.Credential{}, bucketKey{}, false
 	}
-	return g, *c, bucketKey{g.project.Dir, c.ID, folder}, true
+	return g, *c, bucketKey{g.project.Dir, c.ID, folder, ""}, true
 }

@@ -22,7 +22,7 @@ import (
 
 // listCap is how many objects a listing reads under a prefix: one more
 // tells that there are more.
-const listCap = 10_000
+var listCap = 10_000 // tests lower it
 
 // bucketEntry is a folder or a file a listing found at its level: a
 // folder's URL ends in "/"; size is -1 when not known.
@@ -39,8 +39,10 @@ type bucketPage struct {
 	capped  bool
 }
 
-// bucketKey names a listing: of a project's credential, under a prefix.
-type bucketKey struct{ project, cred, prefix string }
+// bucketKey names a listing: of a project's credential, under a prefix;
+// with match, a glob, only of the names there that match it, as the
+// navigator's filter lists a capped folder.
+type bucketKey struct{ project, cred, prefix, match string }
 
 // bucketListing is a listing running or done. seen counts the objects
 // read so far, from the goroutine that reads them. While it runs, an open
@@ -65,6 +67,8 @@ type navStorage struct {
 	// asked are the credentials, by key, whose missing extensions were
 	// asked for since they opened: once per opening.
 	asked map[bucketKey]bool
+	// filter is the navigator's filter as capped folders list it.
+	filter storageFilter
 }
 
 // storageStatus is what the credentials' rows say of this computer: the
@@ -206,16 +210,17 @@ func missingFrom(installed map[string]bool, c storage.Credential) []string {
 func (a *App) forgetStatus() { a.nav.storage.status.read = false }
 
 // listBucket lists the objects under prefix, up to listCap and one more,
+// those whose names there match match when it is set (globObjects),
 // on a DuckDB of its own that holds c's secret alone, so no query of the
 // project's connections waits on it; tests replace it. seen counts the
 // objects as they are read.
-var listBucket = func(ctx context.Context, c storage.Credential, prefix string, seen *atomic.Int64) (bucketPage, error) {
+var listBucket = func(ctx context.Context, c storage.Credential, prefix, match string, seen *atomic.Int64) (bucketPage, error) {
 	d, err := db.OpenScratchDuckDB(&db.CloudAccess{Allowed: true, Secrets: []string{c.SecretSQL()}})
 	if err != nil {
 		return bucketPage{}, err
 	}
 	defer d.Close()
-	files, err := globObjects(ctx, d, prefix, seen)
+	files, err := globObjects(ctx, d, prefix, match, seen)
 	if err != nil {
 		return bucketPage{}, err
 	}
@@ -227,10 +232,33 @@ var listBucket = func(ctx context.Context, c storage.Credential, prefix string, 
 }
 
 // globObjects lists the objects under prefix on d, up to listCap and one
-// more, so that groupObjects can tell the page is capped. seen, when
-// set, counts the objects as they are read.
-func globObjects(ctx context.Context, d *sql.DB, prefix string, seen *atomic.Int64) ([]string, error) {
-	rows, err := d.QueryContext(ctx, "SELECT file FROM glob("+db.Literal(db.DuckDB, prefix)+" || '**') LIMIT "+strconv.Itoa(listCap+1))
+// more, so that groupObjects can tell the page is capped. With match, a
+// glob (globEscape), it lists only the files at prefix's level and the
+// objects in its folders whose names start with it: DuckDB's "x**"
+// matches no folder, so two globs, which ask S3 for the same prefix. Each
+// has its own limit and the level's comes first, so a large folder never
+// crowds out the level's files: groupObjects cuts from the end.
+// seen, when set, counts the objects as they are read.
+func globObjects(ctx context.Context, d *sql.DB, prefix, match string, seen *atomic.Int64) ([]string, error) {
+	globs := []string{prefix + "**"}
+	if match != "" {
+		globs = []string{prefix + match + "*", prefix + match + "*/**"}
+	}
+	var files []string
+	for _, g := range globs {
+		more, err := globFiles(ctx, d, g, seen)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, more...)
+	}
+	return files, nil
+}
+
+// globFiles lists the objects glob matches on d, up to listCap and one
+// more.
+func globFiles(ctx context.Context, d *sql.DB, glob string, seen *atomic.Int64) ([]string, error) {
+	rows, err := d.QueryContext(ctx, "SELECT file FROM glob("+db.Literal(db.DuckDB, glob)+") LIMIT "+strconv.Itoa(listCap+1))
 	if err != nil {
 		return nil, err
 	}
@@ -250,6 +278,22 @@ func globObjects(ctx context.Context, d *sql.DB, prefix string, seen *atomic.Int
 		return nil, err
 	}
 	return files, nil
+}
+
+// globEscape is text as a DuckDB glob matching it alone: each of *, ?
+// and [ in a class of its own, which DuckDB's globs, local and S3's,
+// match as the letter (checked on DuckDB 2.0); a backslash escapes
+// nothing in them.
+func globEscape(text string) string {
+	var b strings.Builder
+	for _, r := range text {
+		if r == '*' || r == '?' || r == '[' {
+			b.WriteString("[" + string(r) + "]")
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // sizedScheme says whether DuckDB reads the sizes of a scheme's files
@@ -347,7 +391,7 @@ func (a *App) listing(p *project.Project, c storage.Credential, key bucketKey) *
 				return bucketPage{}, err
 			}
 			c.Secret = secret
-			return listBucket(ctx, c, key.prefix, &l.seen)
+			return listBucket(ctx, c, key.prefix, key.match, &l.seen)
 		}()
 		secretSQL := c.SecretSQL()
 		a.Post(func() {

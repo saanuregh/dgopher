@@ -90,13 +90,16 @@ func (a *App) storageChildren(p *project.Project, n navNode) []navNode {
 	if n.kind == nodeBucketFolder {
 		prefix = n.name
 	}
-	key := bucketKey{p.Dir, c.ID, prefix}
+	key := bucketKey{p.Dir, c.ID, prefix, ""}
 	if !a.nav.isOpen(n) {
 		if l := a.nav.storage.lists[key]; l != nil {
 			l.shown = false
 			if l.editors == 0 {
 				a.stopListing(key)
 			}
+		}
+		if a.nav.storage.filter.text != "" {
+			a.stopListing(a.matchesKey(key))
 		}
 		delete(a.nav.storage.asked, key)
 		return []navNode{}
@@ -131,6 +134,7 @@ func (a *App) storageChildren(p *project.Project, n navNode) []navNode {
 	}
 	if l.page.capped {
 		out = append(out, storageNote(p, c.ID, prefix, noteCapped))
+		out = append(out, a.filterMatches(p, c, key, l.page.entries)...)
 	}
 	if len(out) == 0 {
 		out = append(out, storageNote(p, c.ID, prefix, noteEmpty))
@@ -224,16 +228,22 @@ func (a *App) storageRow(c *ui.Context, p *project.Project, n navNode) {
 	}
 }
 
+// noteSpinner is the spinner a note of a listing still running shows.
+func noteSpinner(c *ui.Context) {
+	ui.Box(c).Size(widgets.IconSmall, widgets.IconSmall).Center().Children(func() { ui.Spinner(c).FontSize(widgets.TextMeta) })
+}
+
 // bucketSize is the size of a file's object as its listing read it, -1
 // when not known.
 func (a *App) bucketSize(n navNode) int64 {
-	l := a.nav.storage.lists[bucketKey{n.projectDir, n.folder, n.under}]
-	if l == nil {
-		return -1
-	}
-	for _, e := range l.page.entries {
-		if e.url == n.name {
-			return e.size
+	key := bucketKey{n.projectDir, n.folder, n.under, ""}
+	for _, k := range []bucketKey{key, a.matchesKey(key)} {
+		if l := a.nav.storage.lists[k]; l != nil {
+			for _, e := range l.page.entries {
+				if e.url == n.name {
+					return e.size
+				}
+			}
 		}
 	}
 	return -1
@@ -250,9 +260,9 @@ func (a *App) storageNoteRow(c *ui.Context, row ui.Element, n navNode) {
 	}
 	switch n.name {
 	case noteListing:
-		ui.Box(c).Size(widgets.IconSmall, widgets.IconSmall).Center().Children(func() { ui.Spinner(c).FontSize(widgets.TextMeta) })
+		noteSpinner(c)
 		text := noteListing
-		if l := a.nav.storage.lists[bucketKey{n.projectDir, n.folder, n.under}]; l != nil {
+		if l := a.nav.storage.lists[bucketKey{n.projectDir, n.folder, n.under, ""}]; l != nil {
 			if seen := l.seen.Load(); seen > 0 {
 				text += " " + groupedInt(int(seen)) + " objects"
 			}
@@ -262,6 +272,10 @@ func (a *App) storageNoteRow(c *ui.Context, row ui.Element, n navNode) {
 		ui.Icon(c, widgets.IconInfo).TextColor(muted).FontSize(widgets.IconSmall)
 		ui.Text(c, n.name).FontSize(widgets.TextSmall).TextColor(muted).SingleLine().Tooltip(cappedTip)
 	default:
+		if isMatchesNote(n) {
+			a.matchesNoteRow(c, n)
+			return
+		}
 		ui.Text(c, n.name).FontSize(widgets.TextSmall).TextColor(muted).Italic().SingleLine()
 	}
 }
@@ -416,7 +430,7 @@ func (a *App) storageKeys(c *ui.Context, l *ui.ListState, p *project.Project, n 
 	if n.kind == nodeCredential {
 		prefix = cred.Scope
 	}
-	key := bucketKey{p.Dir, cred.ID, prefix}
+	key := bucketKey{p.Dir, cred.ID, prefix, ""}
 	if run := a.nav.storage.lists[key]; run != nil && !run.done && n.kind != nodeBucketFile && l.Shortcut(c, 0, ui.KeyEscape) {
 		a.stopListing(key)
 		a.nav.collapse(n)

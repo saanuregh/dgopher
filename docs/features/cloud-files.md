@@ -67,7 +67,11 @@ Storage Credential…** is in the palette and the project's + menu.
 - **Browsing:** expanding a credential lists its scope one level at a time,
   folders first, then files with their size (sizes on S3, S3-compatible, R2
   and Google Cloud Storage). A listing stops at 10,000 objects and says the
-  list is incomplete; Esc or collapsing stops it.
+  list is incomplete; Esc or collapsing stops it. In such an open folder, the
+  navigator's filter lists again the names that start with what you typed
+  (case-sensitive), once typing pauses, under **Matches for "…"**.
+  Unlike the rest of the filter, which matches any part of a name in any
+  case, this remote match is case-sensitive and matches the start of a name.
 - **Menus:** a credential has Open URL in it, Edit (F4), Test, Refresh,
   Copy Scope URL and Delete; a folder has Open All Parquet Files, Import
   All into a Connection, Insert into Editor (⌥↵), Copy URL and Refresh; a

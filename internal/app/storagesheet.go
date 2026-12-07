@@ -439,7 +439,7 @@ func listScope(ctx context.Context, c storage.Credential) (sum scopeSummary, mis
 	if len(missing) > 0 {
 		return scopeSummary{}, missing, nil
 	}
-	files, err := globObjects(ctx, d, c.Scope, nil)
+	files, err := globObjects(ctx, d, c.Scope, "", nil)
 	if err != nil {
 		if name, ok := db.MissingExtension(err); ok {
 			return scopeSummary{}, []string{name}, nil
