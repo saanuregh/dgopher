@@ -1321,7 +1321,8 @@ func (v *Viewer) View(c *ui.Context) {
 					refresh()
 					return
 				}
-				suggestions := filterSuggestions(v.whereIn, v.src.Cols, filterHistory(v.source.Conn.Project, v.historyKey()))
+				_, caret := in.TextAnchorCaret()
+				suggestions := filterSuggestions(v.dialect(), v.whereIn, caret, v.src.Cols, filterHistory(v.source.Conn.Project, v.historyKey()))
 				cb.Popup(func(panel ui.Element) {
 					panel.Padding(4).Background(th.Background).Border(1, th.Border).Radius(widgets.RadiusMedium).MaxHeight(260)
 					for _, s := range suggestions {
@@ -1333,7 +1334,8 @@ func (v *Viewer) View(c *ui.Context) {
 					}
 				})
 				if s, ok := cb.Chosen(); ok {
-					v.whereIn = completeFilter(v.whereIn, s)
+					// As an edit, which puts the caret after the name.
+					in.ReplaceText(completeFilter(v.dialect(), v.whereIn, caret, s, v.src.Cols))
 				}
 				if in.Submitted() {
 					if v.historyKey() != "" {
