@@ -62,8 +62,10 @@ type extensionAsk struct {
 	// connecting is set while the download waits for its connection to
 	// open: a failure to open ends it (extensionsView).
 	connecting bool
-	stop       context.CancelFunc
-	err        error
+	// step is the index in names of the extension downloading.
+	step int
+	stop context.CancelFunc
+	err  error
 	// details is whether the failure's full text shows.
 	details bool
 }
@@ -98,7 +100,7 @@ func (a *App) askExtensionsAs(cn *connection.Conn, names []string, reason, butto
 // disabled file systems are not what it downloads with, and LOAD loads
 // for the whole database. It stops after extensionsTimeout.
 func (a *App) downloadExtensions(x *extensionAsk) {
-	x.stage, x.err, x.details = extensionsDownloading, nil, false
+	x.stage, x.err, x.details, x.step = extensionsDownloading, nil, false, 0
 	cn := x.cn
 	if cn.Status != connection.StatusConnected {
 		a.Connect(cn, func() {
@@ -124,7 +126,13 @@ func (a *App) downloadExtensions(x *extensionAsk) {
 	started := time.Now()
 	go func() {
 		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
-		err := installApart(ctx, d, names)
+		err := installApart(ctx, d, names, func(i int) {
+			a.Post(func() {
+				if a.extensions == x {
+					x.step = i
+				}
+			})
+		})
 		if errors.Is(err, context.DeadlineExceeded) {
 			err = fmt.Errorf("the download took longer than %s: %w", extensionsTimeout, err)
 		}
@@ -159,14 +167,21 @@ func (a *App) downloadExtensions(x *extensionAsk) {
 }
 
 // installApart installs extensions on a connection of d's database apart
-// from its pool.
-func installApart(ctx context.Context, d *db.DB, names []string) error {
+// from its pool, one at a time, calling step with the index of each
+// before it starts.
+func installApart(ctx context.Context, d *db.DB, names []string, step func(int)) error {
 	apart, err := d.Apart()
 	if err != nil {
 		return err
 	}
 	defer apart.Close()
-	return installExtensions(ctx, apart, names)
+	for i, n := range names {
+		step(i)
+		if err := installExtensions(ctx, apart, []string{n}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // secretReload is a connected DuckDB connection's cloud access, whose
@@ -288,7 +303,7 @@ func (a *App) extensionsView(c *ui.Context) {
 			widgets.DialogBody(c, func() {
 				widgets.DialogTitle(c, title)
 				ui.Progress(c, -1).Height(4).Label("Downloading")
-				ui.Text(c, strings.Join(x.names, ", ")+total(x.names, " · ")).FontSize(widgets.TextSmall).TextColor(widgets.PaletteOf(c).Muted)
+				ui.Text(c, downloadStep(x)).FontSize(widgets.TextSmall).TextColor(widgets.PaletteOf(c).Muted)
 			})
 			widgets.DialogActions(c, func() {
 				ui.Spacer(c)
@@ -405,4 +420,18 @@ func failedExtension(x *extensionAsk) string {
 		}
 	}
 	return strings.Join(x.names, ", ")
+}
+
+// downloadStep says which extension is downloading, with its size, and
+// which are done.
+func downloadStep(x *extensionAsk) string {
+	n := x.names[x.step]
+	s := "Downloading " + n
+	if size := db.ExtensionSize(n); size != "" {
+		s += " (" + size + ")"
+	}
+	if x.step > 0 {
+		s += " · " + strings.Join(x.names[:x.step], ", ") + " done"
+	}
+	return s
 }

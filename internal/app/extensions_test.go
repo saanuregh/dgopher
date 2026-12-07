@@ -53,6 +53,13 @@ func fakeInstall(t *testing.T, errs ...error) *fakeInstalls {
 	return f
 }
 
+// installed is every extension asked for, in order.
+func (f *fakeInstalls) installed() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Concat(f.calls...)
+}
+
 func (f *fakeInstalls) count() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -163,7 +170,7 @@ func TestOneDialogForSeveralExtensions(t *testing.T) {
 	}
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	testutil.WaitFor(t, tt, "the download and what followed", func() bool { return ran == 1 && !tt.HasText(extensionTitle) })
-	if installs.count() != 1 || !slices.Equal(installs.calls[0], []string{"httpfs", "aws"}) {
+	if !slices.Equal(installs.installed(), []string{"httpfs", "aws"}) {
 		t.Fatalf("installs %q", installs.calls)
 	}
 }
@@ -224,7 +231,9 @@ func TestStopEndsDownload(t *testing.T) {
 	if err := tt.Click("Download and Run"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the download", func() bool { return tt.HasText("Downloading DuckDB extensions") && tt.HasText("httpfs, aws · 97 MB") })
+	testutil.WaitFor(t, tt, "the download", func() bool {
+		return tt.HasText("Downloading DuckDB extensions") && tt.HasText("Downloading httpfs (25 MB)")
+	})
 	testutil.Snapshot(t, tt, "extensions-downloading")
 	if err := tt.Click("Stop"); err != nil {
 		t.Fatal(err)
@@ -431,5 +440,48 @@ func TestTypedS3QueryAsksForHttpfsThenRuns(t *testing.T) {
 	})
 	if _, err := os.Stat(filepath.Join(home, ".duckdb", "extensions")); err != nil {
 		t.Errorf("not downloaded into the test's home: %v", err)
+	}
+}
+
+// Extensions download one at a time, and the dialog says which one it is
+// on and which are done.
+func TestDownloadShowsEachStep(t *testing.T) {
+	duckhome.Isolate(t)
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var calls [][]string
+	old := installExtensions
+	installExtensions = func(ctx context.Context, _ *sql.DB, names []string) error {
+		mu.Lock()
+		calls = append(calls, slices.Clone(names))
+		mu.Unlock()
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	t.Cleanup(func() { installExtensions = old })
+	a := newTestAppOn(t, store.MemorySecrets())
+	tt := ui.NewTester(a.view, 1200, 800)
+	cn := filesConn(a)
+	connectNow(t, a, tt, cn)
+	ran := 0
+	a.askExtensions(cn, []string{"httpfs", "aws"}, "Run", func() { ran++ })
+	testutil.WaitFor(t, tt, "the question", func() bool { return tt.HasText("Download and Run") })
+	if err := tt.Click("Download and Run"); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WaitFor(t, tt, "the first step", func() bool { return tt.HasText("Downloading httpfs (25 MB)") })
+	release <- struct{}{}
+	testutil.WaitFor(t, tt, "the second step", func() bool { return tt.HasText("Downloading aws (72 MB) · httpfs done") })
+	testutil.Snapshot(t, tt, "extensions-downloading-steps")
+	release <- struct{}{}
+	testutil.WaitFor(t, tt, "the end", func() bool { return ran == 1 && a.extensions == nil })
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.EqualFunc(calls, [][]string{{"httpfs"}, {"aws"}}, slices.Equal) {
+		t.Fatalf("installs %q", calls)
 	}
 }

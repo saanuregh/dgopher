@@ -301,12 +301,12 @@ func TestTestAsksForAwsExtension(t *testing.T) {
 	}
 	tt.Key(k.Mods, k.Key)
 	testutil.WaitFor(t, tt, "the download and the test again", func() bool {
-		return installs.count() == 1 && a.extensions == nil && s.test != nil && s.test.state != testRunning
+		return installs.count() > 0 && a.extensions == nil && s.test != nil && s.test.state != testRunning
 	})
 	if a.storageSheet != s || len(a.projects[0].StorageCredentials) != 0 {
 		t.Fatal("Ctrl+Enter saved the sheet")
 	}
-	if got := installs.calls[0]; !slices.Contains(got, "aws") {
+	if got := installs.installed(); !slices.Contains(got, "aws") {
 		t.Fatalf("installed %q", got)
 	}
 }

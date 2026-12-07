@@ -51,7 +51,7 @@ func TestSaveAsksForMissingExtensions(t *testing.T) {
 	testutil.WaitFor(t, tt, "the download", func() bool {
 		return a.extensions == nil && tt.HasText("local-lake") && !testutil.HasTextContaining(tt, "needs ")
 	})
-	if installs.count() != 1 || len(installs.calls[0]) != 2 {
+	if len(installs.installed()) != 2 {
 		t.Fatalf("installs %q", installs.calls)
 	}
 }
