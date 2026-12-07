@@ -113,6 +113,7 @@ func (a *App) navConnMenu(m *ui.Menu, cn *connection.Conn, n navNode) {
 		a.duplicateConn(cn)
 	}
 	a.connFolderItems(m, cn)
+	a.cloudAccessItem(m, cn)
 	m.Separator()
 	if m.Item("Delete Connection…").Chosen() {
 		a.askDeleteConn(cn)

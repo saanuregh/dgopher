@@ -39,6 +39,14 @@ const (
 	nodeDocFolder
 	nodeDocCollection
 	nodeDocIndex
+	// A project's storage credentials (navstorage.go): their heading, a
+	// credential (folder: its ID), and a folder or a file of what it
+	// signs (name: its URL; folder: the credential's ID; under: the URL
+	// of the folder listed it).
+	nodeStorage
+	nodeCredential
+	nodeBucketFolder
+	nodeBucketFile
 )
 
 // The folders of a schema besides those of its items, by their kind;
@@ -152,6 +160,9 @@ type navState struct {
 	// docs are the catalogs of the document connections, by ID
 	// (navmongo.go).
 	docs map[string]*docCatalog
+	// storage is what the Storage heading shows: the buckets' listings and
+	// the credentials' states (bucketlist.go).
+	storage navStorage
 }
 
 // navSpacing is the unit of the room the navigator's rows leave around
@@ -196,7 +207,8 @@ func (p navPane) chosen() (navNode, bool) {
 // files: a section of them, a file, or a project's node there.
 func inFilesPane(n navNode) bool {
 	switch n.kind {
-	case nodeQueries, nodeQueryFile, nodeDashboards, nodeDashboard, nodeModels, nodeModel, nodeFileFolder, nodeBookmarks, nodeBookmark:
+	case nodeQueries, nodeQueryFile, nodeDashboards, nodeDashboard, nodeModels, nodeModel, nodeFileFolder, nodeBookmarks, nodeBookmark,
+		nodeStorage, nodeCredential, nodeBucketFolder, nodeBucketFile:
 		return true
 	}
 	return n.files

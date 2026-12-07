@@ -155,6 +155,10 @@ func (q *Tab) cancelQueryKey(c *ui.Context) {
 // stop asks the run to stop; in a notebook, the cells after it do not
 // run.
 func (q *Tab) stop() {
+	if q.scan.sizing {
+		q.cancelSizing()
+		return
+	}
 	if !q.Running || q.cancel == nil {
 		return
 	}

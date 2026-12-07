@@ -74,6 +74,9 @@ type ViewerSource struct {
 	Rerun func()
 	// Bars draws the owner's bars between the toolbar and the rows.
 	Bars func(c *ui.Context)
+	// Note draws the owner's note at the start of the status line, as
+	// what a query read from cloud storage; nil for none.
+	Note func(c *ui.Context)
 	// Lead draws the owner's controls before the toolbar's and Trail after
 	// them, both outside the toolbar's overflow; nil for none.
 	Lead, Trail func(c *ui.Context)
@@ -1489,6 +1492,9 @@ func (v *Viewer) View(c *ui.Context) {
 		bar.Background(pal.Modified)
 	}
 	bar.Children(func() {
+		if v.source.Note != nil {
+			v.source.Note(c)
+		}
 		v.editButtons(c, readOnly)
 		if readOnly == "" {
 			readOnly = v.grid.readOnlyCols[v.grid.selCol]

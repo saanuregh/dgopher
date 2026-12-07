@@ -56,6 +56,8 @@ var keptEngineComparisons = []struct{ file, line string }{
 	{"app/connform_save.go", `if cfg.Engine.Base() == db.Redis && strings.TrimSpace(cfg.Redis.Nodes) != "" {`},
 	{"app/connform_save.go", `if cfg.Engine.Base() == db.Redis {`},
 	{"app/dropfiles.go", `if c.Config.Engine == db.DuckDB && c.Config.Database == ":memory:" {`},
+	// Cloud access is a field only DuckDB has (db.CloudAccess).
+	{"app/cloudaccess.go", `if cn.Config.Engine != db.DuckDB {`},
 	{"app/sample.go", `if cn.Config.Engine == db.SQLite && cn.Config.Database == path {`},
 	{"db/config.go", `if c.Engine != ClickHouse {`},
 	{"db/config.go", `if c.Engine.Base() == Redis && c.Database != "" {`},

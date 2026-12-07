@@ -44,6 +44,9 @@ type inRunAsk struct {
 	// starts are where the run's statements start in the editor, which
 	// Show Plan selects.
 	starts []int
+	// signer names the storage credentials of the run's writes to cloud
+	// files, read as it began (Host.StorageSigner).
+	signer storageSigner
 	// Filled in as the run starts.
 	sess      *db.Session
 	database  string
@@ -71,7 +74,7 @@ func (q *Tab) askStep(ctx context.Context, ask *inRunAsk, s safety.Statement, i,
 		v = ask.verdict
 		v.Reasons = slices.Clone(v.Reasons)
 	case ask.verdict.Confirm:
-		v = safety.ReviewSQL(&cfg, []safety.Statement{s})
+		v = reviewSQL(&cfg, []safety.Statement{s}, ask.signer)
 		commits = open && (safety.CommitsImplicitly(cfg.Engine, s) || safety.TakesEffectAtOnce(cfg.Engine, s))
 		v.EndsTransaction(&cfg, []safety.Statement{s}, commits)
 	}

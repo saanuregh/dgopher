@@ -368,7 +368,7 @@ func (h *FakeHost) NewQueryTab(cn *connection.Conn, database, text string) {
 
 func (h *FakeHost) AskConfirm(cn *connection.Conn, v safety.Verdict, title, action, preview string, onConfirm func()) *widgets.ConfirmRequest {
 	h.Confirm = &widgets.ConfirmRequest{Open: true, Conn: cn, Title: title, Reasons: v.Reasons, Preview: preview,
-		TypeName: v.TypeName, Action: action, OnConfirm: onConfirm}
+		TypeName: v.TypeName, TypeWhat: v.TypeWhat, Action: action, OnConfirm: onConfirm}
 	return h.Confirm
 }
 

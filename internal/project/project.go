@@ -25,6 +25,7 @@ import (
 	"dgopher/internal/audit"
 	"dgopher/internal/db"
 	"dgopher/internal/state"
+	"dgopher/internal/storage"
 )
 
 // A project is a folder, as a Git repository, that holds connections,
@@ -53,6 +54,10 @@ type Config struct {
 	// HiddenValues are the columns whose values the grids hide on
 	// screen, by "connection/schema.table", as the team agreed on them.
 	HiddenValues map[string][]string `json:"hiddenValues,omitempty"`
+	// StorageCredentials sign the project's reads of cloud storage; their
+	// secrets are in the keychain. Their IDs carry no prefix: unlike
+	// connections, they are never listed beside another project's.
+	StorageCredentials []storage.Credential `json:"storageCredentials,omitempty"`
 }
 
 type Project struct {
@@ -87,6 +92,9 @@ type Project struct {
 	disk []byte
 	// Workspace is .dgopher/workspace.json as last read or written.
 	Workspace []byte
+
+	// StorageCredentials are as in Config, without their secrets.
+	StorageCredentials []storage.Credential
 }
 
 // Prefix scopes a project's connection IDs, and their secrets in
@@ -177,6 +185,7 @@ func Load(dir string, create bool) (*Project, Config, error) {
 		p.Audit = l
 	}
 	p.Snippets, p.VirtualKeys, p.HiddenValues = pc.Snippets, pc.VirtualKeys, pc.HiddenValues
+	p.StorageCredentials = pc.StorageCredentials
 	cleanFolders(&pc)
 	p.Folders = MergeFolders(slices.Collect(maps.Keys(pc.Folders)), connFolders(pc.Connections)...)
 	return p, pc, nil
@@ -270,6 +279,11 @@ func (p *Project) Save(cfgs []db.Config) error {
 	sort.SliceStable(pc.Snippets, func(i, j int) bool {
 		return strings.ToLower(pc.Snippets[i].Name) < strings.ToLower(pc.Snippets[j].Name)
 	})
+	pc.StorageCredentials = slices.Clone(p.StorageCredentials)
+	for i := range pc.StorageCredentials {
+		pc.StorageCredentials[i].Secret = ""
+	}
+	slices.SortStableFunc(pc.StorageCredentials, func(a, b storage.Credential) int { return strings.Compare(a.ID, b.ID) })
 	data, err := encodeProject(pc)
 	if err != nil {
 		return err

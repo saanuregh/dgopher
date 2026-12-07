@@ -17,7 +17,9 @@ import (
 // typed and the rows that hold such rows, and the trees' keys, menus and
 // drags work on what shows. Only what is known is searched: walking a closed
 // node reads nothing (navChildren), so no connection is opened and no
-// catalog read to be matched.
+// catalog read to be matched. The one exception: an open bucket folder
+// listed past the cap lists the names starting with the text once typing
+// pauses (navstoragefilter.go).
 
 // navName is what a node shows as its name: "" for a section, a folder of
 // a schema and a note, which have none of their own.
@@ -39,6 +41,8 @@ func (a *App) navName(n navNode) string {
 			b, _ := a.bookmark(p, n)
 			return b.Name
 		}
+	case nodeCredential, nodeBucketFolder, nodeBucketFile:
+		return a.storageName(n)
 	case nodeDatabase, nodeDocDatabase:
 		return n.database
 	case nodeDocCollection:
@@ -90,7 +94,7 @@ func (a *App) navMatches(n navNode) bool {
 // down to the tables and the files, not into a table's columns.
 func (a *App) navHolds(n navNode) bool {
 	switch n.kind {
-	case nodeObject, nodeItem, nodeColumn, nodeInfo, nodeQueryFile, nodeDashboard, nodeModel, nodeBookmark, nodeDocCollection, nodeDocIndex:
+	case nodeObject, nodeItem, nodeColumn, nodeInfo, nodeQueryFile, nodeDashboard, nodeModel, nodeBookmark, nodeDocCollection, nodeDocIndex, nodeBucketFile:
 		return false
 	}
 	// Asked of a node by each row above it: answered once a frame.
@@ -99,7 +103,7 @@ func (a *App) navHolds(n navNode) bool {
 	}
 	held := false
 	for _, ch := range a.navChildren(n) {
-		if ch.kind != nodeInfo && (a.navMatches(ch) || a.navHolds(ch)) {
+		if isMatchesNote(ch) || ch.kind != nodeInfo && (a.navMatches(ch) || a.navHolds(ch)) {
 			held = true
 			break
 		}
@@ -112,7 +116,7 @@ func (a *App) navHolds(n navNode) bool {
 func (a *App) navKeep(nodes []navNode) []navNode {
 	out := make([]navNode, 0, len(nodes))
 	for _, n := range nodes {
-		if n.kind != nodeInfo && (a.navMatches(n) || a.navHolds(n)) {
+		if isMatchesNote(n) || n.kind != nodeInfo && (a.navMatches(n) || a.navHolds(n)) {
 			out = append(out, n)
 		}
 	}
@@ -132,7 +136,7 @@ func (a *App) navShownRoots(files bool) []navNode {
 // node that matches, else those that match or hold a match.
 func (a *App) navShown(n navNode) []navNode {
 	kids := a.navChildren(n)
-	if a.nav.needle == "" || a.navMatches(n) {
+	if kids == nil || a.nav.needle == "" || a.navMatches(n) { // nil: a leaf, as a note
 		return kids
 	}
 	return a.navKeep(kids)
@@ -147,6 +151,7 @@ func (a *App) navFilterSync() {
 		a.nav.holds = map[navNode]bool{}
 	}
 	clear(a.nav.holds) // what a node holds is asked again each frame
+	a.storageFilterSync(strings.TrimSpace(a.nav.filter))
 	needle := strings.ToLower(strings.TrimSpace(a.nav.filter))
 	if needle == a.nav.needle {
 		return

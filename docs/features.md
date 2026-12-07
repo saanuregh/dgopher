@@ -13,6 +13,7 @@ lists the default keys.
 | [AI chat](features/ai-chat.md) | the AI chat beside each editor, what it can see and do |
 | [Charts and dashboards](features/charts-and-dashboards.md) | charting a result and building dashboards |
 | [Schema tools](features/schema-tools.md) | the table form, ER diagrams, data models, the query builder, generating SQL and documentation, search and rename |
+| [Cloud files](features/cloud-files.md) | opening S3, Google Cloud Storage, Azure and HTTPS files by URL, storage credentials, bucket browsing and DuckDB's extensions |
 | [Moving data](features/moving-data.md) | importing files, copying tables, comparing rows, test data, backup and restore, running SQL files |
 | [Server administration](features/administration.md) | server activity, users and privileges, maintenance |
 | [Redis](features/redis.md) | keys, values, search, the console and the server panels |

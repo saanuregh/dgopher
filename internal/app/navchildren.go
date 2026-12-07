@@ -54,7 +54,9 @@ func (a *App) projectChildren(n navNode) []navNode {
 				out = append(out, s.folderNode(p, ""))
 			}
 		}
-		return out
+		return append(out, a.storageHeading(p)...)
+	case nodeStorage, nodeCredential, nodeBucketFolder:
+		return a.storageChildren(p, n)
 	case nodeBookmarks:
 		return a.bookmarkChildren(p)
 	case nodeConnections:
@@ -146,9 +148,10 @@ func (a *App) schemaChildren(cn *connection.Conn, n navNode, open bool) []navNod
 // node is open and they are not known yet.
 func (a *App) navChildren(n navNode) []navNode {
 	switch n.kind {
-	case nodeProject, nodeConnections, nodeConnFolder, nodeQueries, nodeDashboards, nodeModels, nodeFileFolder, nodeBookmarks:
+	case nodeProject, nodeConnections, nodeConnFolder, nodeQueries, nodeDashboards, nodeModels, nodeFileFolder, nodeBookmarks,
+		nodeStorage, nodeCredential, nodeBucketFolder:
 		return a.projectChildren(n)
-	case nodeQueryFile, nodeDashboard, nodeModel, nodeBookmark, nodeInfo:
+	case nodeQueryFile, nodeDashboard, nodeModel, nodeBookmark, nodeInfo, nodeBucketFile:
 		return nil
 	}
 	cn := a.connByID(n.conn)

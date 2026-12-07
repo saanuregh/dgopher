@@ -101,6 +101,7 @@ func (a *App) navConnRow(c *ui.Context, row ui.Element, cn *connection.Conn, n n
 	if cn.Config.ReadOnly {
 		ui.Icon(c, widgets.IconLock).TextColor(muted).FontSize(widgets.IconSmall).Tooltip("Read-only")
 	}
+	a.cloudMark(c, cn)
 }
 
 // navDatabaseRow is a database's row, with the button that opens an
@@ -269,7 +270,7 @@ func (a *App) projectRow(c *ui.Context, n navNode) {
 		switch n.kind {
 		case nodeProject:
 			a.projectName(c, p)
-		case nodeConnections, nodeQueries, nodeDashboards, nodeModels, nodeBookmarks:
+		case nodeConnections, nodeQueries, nodeDashboards, nodeModels, nodeBookmarks, nodeStorage:
 			_, label, count := a.section(p, n.kind)
 			at, ok := a.nav.paneOf(n).chosen()
 			chosen := ok && at == n
@@ -332,7 +333,13 @@ func (a *App) projectRow(c *ui.Context, n navNode) {
 			a.fileFolderRow(c, p, n)
 		case nodeBookmark:
 			a.bookmarkRow(c, p, n)
+		case nodeCredential, nodeBucketFolder, nodeBucketFile:
+			a.storageRow(c, p, n)
 		case nodeInfo:
+			if isStorageNote(n) {
+				a.storageNoteRow(c, row, n)
+				break
+			}
 			if e, ok := a.nav.errors[n]; ok {
 				a.errorNoteText(c, row, n, e)
 				break
@@ -378,6 +385,8 @@ func (a *App) section(p *project.Project, kind nodeKind) (*ui.SVG, string, int) 
 		return widgets.IconSchema, "Data Models", len(a.sectionFiles(p, modelsSection).Files)
 	case nodeBookmarks:
 		return widgets.IconPin, "Bookmarks", len(a.bookmarks(p).list)
+	case nodeStorage:
+		return widgets.IconKey, "Storage", len(p.StorageCredentials)
 	}
 	return widgets.IconCode, "Queries", len(p.Files)
 }
@@ -402,6 +411,8 @@ func (a *App) sectionNew(p *project.Project, kind nodeKind) (string, func()) {
 	case nodeDashboards, nodeModels:
 		s, _ := sectionOf(navNode{kind: kind})
 		return a.newFileIn(p, s, "")
+	case nodeStorage:
+		return "New Storage Credential…", func() { a.openStorageSheet(p, "") }
 	}
 	return "", nil
 }

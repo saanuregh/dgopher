@@ -507,6 +507,23 @@ func (q *Tab) focusCell(cl *cell) {
 	}
 }
 
+// resumeCell makes cl the running cell again, for a run that goes on
+// after waiting, as for a download or a sizing: false when the cell, or
+// the notebook view, went meanwhile. A nil cl, of a script, goes on.
+func (q *Tab) resumeCell(cl *cell) bool {
+	if cl == nil {
+		return true
+	}
+	nb := q.nb
+	if nb == nil || nb.index(cl) < 0 {
+		return false
+	}
+	q.focusCell(cl)
+	q.bindCell(cl)
+	nb.running, nb.startedAt = cl, time.Now()
+	return true
+}
+
 // bindCell makes a cell's results the tab's, which a run replaces and
 // adds to, keeping the cell's that were. Never during a run, whose
 // results come to the tab's as it goes.
@@ -796,11 +813,10 @@ func (q *Tab) notebookKeys(c *ui.Context) {
 
 // notebookBar is the notebook's toolbar.
 func (q *Tab) notebookBar(c *ui.Context) {
-	th := c.Theme()
 	nb := q.nb
 	if q.Running && widgets.Lasted(c, q.StartedAt) {
 		q.stopButton(c, "Stop the running cell; the cells after it do not run")
-	} else if widgets.LeadToolButton(c.Key("run"), widgets.IconPlay, "Run Cell", keymap.Hint("Run the cell", keymap.RunCellAdvance), th.Success).Clicked() {
+	} else if q.runButton(c, "Run Cell", keymap.Hint("Run the cell", keymap.RunCellAdvance)) {
 		q.runCell(nb.focused)
 	}
 	if widgets.ToolButton(c.Key("run-all"), widgets.IconLayers, "Run All", keymap.Hint("Run every cell, from the first", keymap.RunAllCells)).Clicked() {

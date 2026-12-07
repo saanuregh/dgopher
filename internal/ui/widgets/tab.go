@@ -54,6 +54,12 @@ type Marked interface {
 	Mark() string
 }
 
+// Noted is a tab whose title carries a small mark, TabNote its tooltip;
+// "" for none.
+type Noted interface {
+	TabNote() string
+}
+
 // Worker is a tab that says when it works, as it reads rows on its own:
 // the status bar shows work going on. Work through the host's Background
 // shows without it.

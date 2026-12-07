@@ -224,6 +224,9 @@ type Config struct {
 	// database/schema for another of PostgreSQL's databases; a schema not
 	// named is read as needed.
 	Catalog map[string]CatalogDepth `json:"catalog,omitempty"`
+	// Cloud is what a DuckDB connection may read beyond local files, set
+	// by the app before each connect; nil blocks every remote read.
+	Cloud *CloudAccess `json:"-"`
 }
 
 // OracleConfig is what an Oracle connection says beyond the others.

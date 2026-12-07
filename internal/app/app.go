@@ -132,6 +132,14 @@ type App struct {
 	// it could not be: a folder too big to watch is not walked at each poll.
 	queryWatchAt map[*project.Project]time.Time
 	newProject   *newProjectForm
+	// extensions is the question before DuckDB extensions download, nil
+	// for none (askExtensions).
+	extensions *extensionAsk
+	// cloudOptIn asks to let a DuckDB file read cloud storage, nil when
+	// closed (AskCloudAccess).
+	cloudOptIn *cloudOptIn
+	// storageSheet is the storage credential sheet, nil when closed.
+	storageSheet *storageSheet
 	schemaPicker *schemaPicker
 	renaming     *renameForm
 	generating   *generateState
@@ -932,6 +940,9 @@ func (a *App) askPasswordOrOpen(cn *connection.Conn, cfg db.Config, lost, alert 
 func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 	cn.Status, cn.Err, cn.ErrKind, cn.Cause = connection.StatusConnecting, "", db.ProblemUnknown, nil
 	known := a.knownHosts()
+	// Every open, a reconnect too, takes up the opt-ins and credentials as
+	// they are now; the pool's later connections keep what it opened with.
+	cloud := a.cloudAccessFor(cn)
 	gen := cn.Generation
 	// Connect's, from the keychain on, unless a question came between.
 	at := a.connecting[cn]
@@ -956,13 +967,18 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 		ctx, cancel := context.WithTimeout(at.ctx, 45*time.Second+secretcmd.Timeout)
 		defer cancel()
 		ctx = db.WithConnectProgress(ctx, progress)
-		var version string
+		var version, cloudNote string
 		var server identifiedServer
+		var cloudNames map[string]string
 		err := resolveCommandSecrets(ctx, &cfg)
 		if err == nil {
+			cfg.Cloud, cloudNames = cloud.access(a.st.Secrets())
 			opened, err = db.OpenStore(ctx, cfg, known)
 		}
 		if err == nil {
+			if d, ok := opened.(*db.DB); ok {
+				cloudNote = credentialsLoaded(ctx, d.SQL, cloudNames)
+			}
 			server = identifyStore(ctx, opened)
 			version = server.shownVersion(cfg.Engine, opened.ServerVersion(ctx))
 		}
@@ -986,6 +1002,7 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 				if s := tlsStateOf(opened); s != "" {
 					ev.Detail += ", " + s
 				}
+				ev.Detail += cloudNote
 			}
 			a.Record(&cfg, ev)
 			if err != nil {

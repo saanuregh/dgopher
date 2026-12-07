@@ -11,6 +11,7 @@ const (
 	NewNotebook         = "workspace::NewNotebook"
 	NewConnection       = "workspace::NewConnection"
 	OpenScript          = "workspace::Open"
+	OpenURL             = "workspace::OpenURL"
 	AddFolder           = "workspace::AddFolderToProject"
 	CloseTab            = "pane::CloseActiveItem"
 	CloseAllTabs        = "pane::CloseAllItems"
@@ -64,6 +65,7 @@ const (
 	NavigatorStructure = "navigator::Structure"
 	NavigatorDrop      = "navigator::Drop"
 	NavigatorBookmark  = "navigator::Bookmark"
+	NavigatorInsert    = "navigator::InsertIntoEditor"
 
 	Run             = "editor::Run"
 	CancelQuery     = "editor::CancelQuery"
@@ -196,6 +198,7 @@ var Commands = []Command{
 	command(NewNotebook, Global, "New SQL notebook on the current connection", "cmd-k cmd-t"),
 	command(NewConnection, Global, "New connection", "cmd-n"),
 	command(OpenScript, Global, "Open a SQL script", "cmd-o"),
+	command(OpenURL, Global, "Open a file by URL: s3://, gs://, r2://, az:// or https://", "cmd-alt-o"),
 	command(AddFolder, Global, "Add an existing folder as a project"),
 	command(CloseTab, Global, "Close the tab", "cmd-w"),
 	command(CloseAllTabs, Global, "Close every tab of the group but the pinned ones", "cmd-shift-w"),
@@ -247,6 +250,7 @@ var Commands = []Command{
 	command(NavigatorStructure, Navigator, "The table's structure", "f4"),
 	command(NavigatorDrop, Navigator, "A DROP of the table, in a new editor to review and run", "delete"),
 	command(NavigatorBookmark, Navigator, "Add a bookmark of the table, routine or file, or remove it", "cmd-alt-shift-d"),
+	command(NavigatorInsert, Navigator, "Write the read of a bucket's file or folder at the caret of the editor in front", "alt-enter"),
 
 	command(Run, Editor, "Run the statement at the caret (blank lines and ; end it), or the selection", "cmd-enter", "f5"),
 	command(RunInNewTab, Editor, "Run it into a new result tab, keeping the results shown", "cmd-alt-\\"),

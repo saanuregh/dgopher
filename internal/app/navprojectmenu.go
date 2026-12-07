@@ -30,10 +30,15 @@ func (a *App) projectMenu(m *ui.Menu, n navNode) {
 			a.bookmarkMenu(m, p, n)
 		}
 		return
+	case nodeCredential, nodeBucketFolder, nodeBucketFile:
+		if p.Err == "" {
+			a.storageMenu(m, p, n)
+		}
+		return
 	}
 	if p.Err == "" {
 		// The sidebar lists what is there: the menu makes more.
-		for _, kind := range []nodeKind{nodeConnections, nodeDashboards, nodeModels, nodeQueries} {
+		for _, kind := range []nodeKind{nodeConnections, nodeStorage, nodeDashboards, nodeModels, nodeQueries} {
 			if label, run := a.sectionNew(p, kind); label != "" && m.Item(label).Chosen() {
 				run()
 			}
@@ -83,6 +88,9 @@ func (a *App) projectMenu(m *ui.Menu, n navNode) {
 func (a *App) addMenu(m *ui.Menu) {
 	if len(a.usableProjects()) > 0 && m.Item("New Connection…").Chosen() {
 		a.openConnForm(nil)
+	}
+	if p := a.currentProject(); p != nil && p.Err == "" && m.Item("New Storage Credential…").Chosen() {
+		a.openStorageSheet(p, "")
 	}
 	// What a project holds, in the project in use: a folder of
 	// connections at its top level, and a dashboard or a data model, whose

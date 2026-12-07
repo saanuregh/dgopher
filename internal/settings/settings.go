@@ -5,6 +5,8 @@ package settings
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -93,6 +95,50 @@ type Settings struct {
 	// later prompt marks what changed since, and a pull that lowers the
 	// care taken with one asks again.
 	TrustedDetails map[string]TrustedDetail `json:"trustedDetails,omitempty"`
+	// CloudAccessFiles are the DuckDB files, by absolute path, the user
+	// allowed to read cloud storage and load the project's storage
+	// credentials. Kept here, as TrustedShared is, for a shared file not
+	// to allow itself.
+	CloudAccessFiles []string `json:"cloudAccessFiles,omitempty"`
+}
+
+// CloudAccessPath is the form CloudAccessFiles keeps a DuckDB file's path
+// in: absolute and clean, ~ expanded as the open does. Two paths of one
+// file, written differently, have the same.
+func CloudAccessPath(path string) string {
+	path = db.ExpandPath(path)
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return filepath.Clean(path)
+}
+
+// CloudAccessAllowed says whether the user allowed the DuckDB file at
+// path to read cloud storage.
+func (s Settings) CloudAccessAllowed(path string) bool {
+	return slices.Contains(s.CloudAccessFiles, CloudAccessPath(path))
+}
+
+// AllowCloudAccess lets the DuckDB file at path read cloud storage, and
+// says whether that changed the settings.
+func (s *Settings) AllowCloudAccess(path string) bool {
+	path = CloudAccessPath(path)
+	if slices.Contains(s.CloudAccessFiles, path) {
+		return false
+	}
+	s.CloudAccessFiles = append(s.CloudAccessFiles, path)
+	return true
+}
+
+// RemoveCloudAccess takes back AllowCloudAccess, and says whether that
+// changed the settings.
+func (s *Settings) RemoveCloudAccess(path string) bool {
+	i := slices.Index(s.CloudAccessFiles, CloudAccessPath(path))
+	if i < 0 {
+		return false
+	}
+	s.CloudAccessFiles = slices.Delete(s.CloudAccessFiles, i, i+1)
+	return true
 }
 
 // HoverCardPrefs are the user's choices of hover cards: none, how long

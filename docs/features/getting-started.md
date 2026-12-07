@@ -29,6 +29,8 @@
   | A gzip or zstd copy of a CSV or JSON file, such as `events.jsonl.gz` or `data.csv.zst` | queried in place with DuckDB |
   | Excel (`.xlsx`) or XML | imported into a new table of the connection chosen in the navigator |
 
+- **Open URL…** (⌥⌘O, in the File menu) queries a file on S3, Google Cloud Storage, Azure or
+  HTTPS in place, as a dropped file. See [Cloud files](cloud-files.md).
 - **Open Recent** in the File menu (and the Dock, the jump list on Windows,
   and recent files on Linux) lists the last SQL, SQLite and DuckDB files
   opened, which open as a dropped file does.

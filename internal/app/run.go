@@ -255,7 +255,7 @@ func accelerator(id string) string {
 // menuCommands are the commands of the menus that have keys: the system's
 // menu bar takes the first key of each, where there is one, and the window
 // the others.
-var menuCommands = []string{keymap.Settings, keymap.NewConnection, keymap.NewEditor, keymap.OpenScript, keymap.AddFolder,
+var menuCommands = []string{keymap.Settings, keymap.NewConnection, keymap.NewEditor, keymap.OpenScript, keymap.OpenURL, keymap.AddFolder,
 	keymap.CloseTab, keymap.CloseAllTabs, keymap.ReopenTab, keymap.Palette, keymap.OpenTable, keymap.History, keymap.AuditLog, keymap.ToggleSidebar, keymap.FullScreen, keymap.Quit, keymap.OpenKeymap, keymap.NewNotebook, keymap.ToggleChat, keymap.ShowLatestError, keymap.ToggleNotifications,
 	keymap.ZoomIn, keymap.ZoomOut, keymap.ZoomReset}
 
@@ -287,6 +287,8 @@ func (a *App) menuAction(id string) func() {
 				a.ShowError("Choose a connection first", "A script opens in an editor of the connection chosen in the navigator.")
 			}
 		}
+	case keymap.OpenURL:
+		return a.openURLPalette
 	case keymap.AddFolder:
 		return a.addExistingProject
 	case keymap.CloseTab:
@@ -373,6 +375,7 @@ func (a *App) appMenus() []menuGroup {
 			cmd("New SQL Notebook", keymap.NewNotebook),
 			cmd("Open SQL Script…", keymap.OpenScript),
 			{label: "Open Recent", openRecent: true},
+			cmd("Open URL…", keymap.OpenURL),
 			{label: "Run SQL File…", run: func() {
 				if cn := a.activeConn(); cn != nil && cn.Config.Engine.IsSQL() {
 					a.openSQLFileRun(cn, "")

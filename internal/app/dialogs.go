@@ -21,16 +21,23 @@ import (
 // set the returned request's other answers.
 func (a *App) AskConfirm(cn *connection.Conn, v safety.Verdict, title, action, preview string, onConfirm func()) *widgets.ConfirmRequest {
 	cfg := cn.Config
+	if v.TypeName && v.TypeWhat != "" {
+		// The bucket is what it asks about, whatever runs the write.
+		title = "Write to a production bucket?"
+	}
 	confirmed := func() {
 		detail := title + " — " + strings.Join(v.Reasons, "; ")
-		if v.TypeName {
+		switch {
+		case v.TypeName && v.TypeWhat != "":
+			detail += " (confirmed by typing the storage credential's name)"
+		case v.TypeName:
 			detail += " (confirmed by typing the connection's name)"
 		}
 		a.Record(&cfg, audit.Event{Kind: audit.KindConfirm, Statement: preview, Detail: detail})
 		onConfirm()
 	}
 	r := &widgets.ConfirmRequest{Open: true, Conn: cn, Title: title, Reasons: v.Reasons, Preview: preview,
-		TypeName: v.TypeName, Action: action, OnConfirm: confirmed}
+		TypeName: v.TypeName, TypeWhat: v.TypeWhat, Action: action, OnConfirm: confirmed}
 	if a.confirm != nil {
 		a.confirmQueue = append(a.confirmQueue, r)
 	} else {
@@ -57,6 +64,7 @@ func (a *App) dialogs(c *ui.Context) {
 			a.connForm = nil
 		}
 	}
+	a.storageSheetView(c)
 	if a.palette != nil {
 		a.paletteView(c)
 	}
@@ -80,6 +88,8 @@ func (a *App) questions(c *ui.Context) {
 		}
 	}
 	a.connectSurface(c)
+	a.extensionsView(c)
+	a.cloudOptInView(c)
 	if p := a.pending; p != nil {
 		title := "Apply " + widgets.Count(p.n, "pending change") + " first?"
 		switch widgets.Prompt(c, &p.open, title, "Reading the rows again shows them as the database has them: the changes not applied yet are written first, or dropped.", "Cancel", "Discard", "Apply…") {

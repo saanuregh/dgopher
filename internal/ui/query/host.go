@@ -2,6 +2,7 @@ package query
 
 import (
 	"dgopher/internal/connection"
+	"dgopher/internal/db"
 	"dgopher/internal/project"
 	"dgopher/internal/ui/dataview"
 )
@@ -35,4 +36,30 @@ type Host interface {
 	// ChatDir is the folder the AI chat of an editor without a project
 	// works in.
 	ChatDir() string
+	// AskExtensions asks to download the DuckDB extensions names that cn
+	// needs, then runs then; verb is what follows, as "Run".
+	AskExtensions(cn *connection.Conn, names []string, verb string, then func())
+	// CloudScan is how cn sizes and signs the cloud files a statement
+	// names; nil when it reads none, as off DuckDB.
+	CloudScan(cn *connection.Conn) *CloudScan
+	// StorageSigner names the storage credential of cn's project that
+	// signs a write to url, with its environment; nil when cn reads no
+	// cloud files.
+	StorageSigner(cn *connection.Conn) func(url string) (name string, env db.Environment, ok bool)
+	// CloudAccessFile is the file cn opens when it is a DuckDB file, whose
+	// cloud access the user turns on and off, and whether it is on; ""
+	// for another connection.
+	CloudAccessFile(cn *connection.Conn) (path string, on bool)
+	// AskCloudAccess asks to let cn's DuckDB file read cloud storage.
+	AskCloudAccess(cn *connection.Conn)
+	// BucketPaths are the folders, then the files, directly in folder, a
+	// cloud URL ending in "/", as the credential of cn's project that
+	// signs it lists them, with how far that listing is; with list, the
+	// tab waits for the listing, started when it is not kept or failed.
+	// Off the credentials' scopes, and for a connection that reads no
+	// cloud files, nothing lists.
+	BucketPaths(cn *connection.Conn, folder string, list bool) ([]BucketPath, ListingState)
+	// StopBucketListing tells that a tab that listed folder for cn waits
+	// for it no more: it stops unless something else waits for it.
+	StopBucketListing(cn *connection.Conn, folder string)
 }

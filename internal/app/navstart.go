@@ -137,7 +137,7 @@ func rowAdd(c *ui.Context, row ui.Element, chosen bool, label string) bool {
 // by its button where it has one.
 func (a *App) quietHeading(c *ui.Context, n navNode) ui.Color {
 	switch n.kind {
-	case nodeConnections, nodeQueries, nodeDashboards, nodeModels, nodeBookmarks, nodeFolder, nodeDocFolder:
+	case nodeConnections, nodeQueries, nodeDashboards, nodeModels, nodeBookmarks, nodeStorage, nodeFolder, nodeDocFolder:
 		if at, ok := a.nav.paneOf(n).chosen(); ok && at == n {
 			return widgets.PaletteOf(c).Sidebar
 		}

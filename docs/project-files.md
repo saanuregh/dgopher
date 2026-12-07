@@ -29,6 +29,7 @@ The project's root file. A new project starts as:
 | `snippets` | array | the project's snippets: `name`, `sql`, and an optional `keyword` that inserts it when typed in an editor |
 | `virtualKeys` | object | key columns for tables without a primary key, by table |
 | `hiddenValues` | object | columns whose values the grid hides, by table |
+| `storageCredentials` | array | the project's [storage credentials](#storage-credentials); written only when there are some |
 
 `virtualKeys` and `hiddenValues` are keyed by `<connection-id>/<schema>.<table>`.
 
@@ -171,6 +172,40 @@ No password, passphrase or proxy password is ever written to the file.
 A connection that arrives in `dgopher.json` from someone else asks before
 it first connects, and again when a pull changes where it connects or how
 safely. See [Connections from a project file](safety.md#connections-from-a-project-file).
+
+## Storage credentials
+
+Each signs cloud storage URLs under its scope for DuckDB
+([Cloud files](features/cloud-files.md#storage-credentials)). Its secret
+(secret key or connection string) is kept in the system keychain, never
+here.
+
+| Field | What |
+| --- | --- |
+| `id` | the credential's ID in the project |
+| `name` | its name in the navigator |
+| `kind` | `s3`, `s3-compatible`, `r2`, `gcs` or `azure` |
+| `scope` | the URL prefix it signs, as `s3://lake/2026/` |
+| `environment` | `development` (when omitted), `staging` or `production` |
+| `signIn` | `aws-chain`, `keys`, `azure-cli`, `managed-identity` or `connection-string` |
+| `profile`, `region` | the AWS profile and region, when set |
+| `endpoint`, `pathStyle`, `noTLS` | an S3-compatible store's host:port, path-style URLs, and plain HTTP |
+| `account` | the R2 account ID or the Azure storage account |
+| `keyID` | the access key ID or HMAC access ID (not secret) |
+
+```json
+"storageCredentials": [
+  {
+    "id": "prod-lake",
+    "name": "prod-lake",
+    "kind": "s3",
+    "scope": "s3://acme-prod-lake/",
+    "environment": "production",
+    "signIn": "aws-chain",
+    "region": "eu-west-1"
+  }
+]
+```
 
 ## Query files
 

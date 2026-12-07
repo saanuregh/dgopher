@@ -15,6 +15,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/fileimport"
 	"dgopher/internal/safety"
+	"dgopher/internal/storage"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/widgets"
 
@@ -34,7 +35,9 @@ type importState struct {
 	columns []db.Column // obj's
 	table   string
 
-	path    string
+	path string
+	// cloud is what a URL is read with, nil for a local file.
+	cloud   *cloudGrant
 	opt     fileimport.Options
 	file    *fileimport.File
 	loading bool
@@ -97,11 +100,20 @@ func (a *App) openImport(cn *connection.Conn, database, schema string, obj *db.O
 }
 
 // openImportOf imports a file already chosen, as one dropped on the
-// window.
+// window, or a URL, read with the Files connection's access.
 func (a *App) openImportOf(cn *connection.Conn, database, schema string, obj *db.Object, path string) {
 	if !refuseReadOnly(a, cn) {
 		a.startImport(cn, database, schema, obj, path)
 	}
+}
+
+// importSource is an import's source as shown and logged: a URL without
+// its query string, where a pre-signed URL keeps its signature.
+func importSource(path string) string {
+	if storage.IsURL(path) {
+		return storage.WithoutQuery(path)
+	}
+	return path
 }
 
 // refuseReadOnly says so and reports true when a connection is read-only.
@@ -114,6 +126,9 @@ func refuseReadOnly(a *App, cn *connection.Conn) bool {
 
 func (a *App) startImport(cn *connection.Conn, database, schema string, obj *db.Object, path string) {
 	x := &importState{open: true, conn: cn, database: database, schema: schema, obj: obj, path: path, header: true}
+	if storage.IsURL(path) {
+		x.cloud = a.urlGrant(cmp.Or(cn.Project, a.currentProject()))
+	}
 	if obj != nil {
 		x.schema = obj.Schema
 		connection.LoadColumns(a, cn, database, obj.Schema, obj.Name, func(cols []db.Column) {
@@ -134,7 +149,8 @@ func (a *App) startImport(cn *connection.Conn, database, schema string, obj *db.
 // tableNameOf names a table after a file: its name, without its extension,
 // in letters, digits and underscores.
 func tableNameOf(path string) string {
-	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	file := fileimport.Name(path)
+	base := strings.TrimSuffix(file, filepath.Ext(file))
 	name := strings.Map(func(r rune) rune {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			return unicode.ToLower(r)
@@ -153,10 +169,11 @@ func tableNameOf(path string) string {
 func (a *App) readImportFile(x *importState) {
 	x.reads++
 	x.loading, x.err = true, ""
-	path, opt, read := x.path, x.opt, x.reads
+	path, opt, read, grant, sec := x.path, x.opt, x.reads, x.cloud, a.st.Secrets()
 	dataview.BackgroundResetOnPanic(a, func() { x.loading = false }, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
+		opt.Cloud, _ = grant.access(sec)
 		f, err := fileimport.Open(ctx, path, opt)
 		var preview [][]any
 		var total int64
@@ -190,6 +207,7 @@ func (a *App) readImportFile(x *importState) {
 				// Nothing read is importable: the file shown before was
 				// read with other options.
 				x.closeFile()
+				a.askImportExtension(x, err)
 				return
 			}
 			x.closeFile()
@@ -199,6 +217,22 @@ func (a *App) readImportFile(x *importState) {
 			x.mapColumns()
 		}
 	})
+}
+
+// askImportExtension asks to download the DuckDB extension a URL's read
+// failed without, on the Files connection, then reads it again.
+func (a *App) askImportExtension(x *importState, err error) {
+	name, missing := db.MissingExtension(err)
+	if !missing || x.cloud == nil {
+		return
+	}
+	if files := a.filesConnection(x.cloud.project); files != nil {
+		a.askExtensions(files, []string{name}, "Import", func() {
+			if a.importing == x && x.open {
+				a.readImportFile(x)
+			}
+		})
+	}
 }
 
 // closeFile drops the file read, which leaves nothing to import.
@@ -361,7 +395,7 @@ func (a *App) confirmImport(x *importState) {
 		return
 	}
 	if v.Confirm {
-		a.AskConfirm(x.conn, v, "Import "+filepath.Base(x.path)+" into "+x.targetName()+"?", "Import", preview, func() { a.runImport(x) })
+		a.AskConfirm(x.conn, v, "Import "+fileimport.Name(x.path)+" into "+x.targetName()+"?", "Import", preview, func() { a.runImport(x) })
 		return
 	}
 	a.runImport(x)
@@ -386,7 +420,7 @@ func (a *App) runImport(x *importState) {
 	x.dismiss.Used()
 	f, cfg, database, path := x.file, cn.Config, x.database, x.path
 	started := time.Now()
-	job := fmt.Sprintf("Importing %s into %s on %s: %s", filepath.Base(path), target.Table, cfg.Name, writeStopLoss(cfg.Engine, create != ""))
+	job := fmt.Sprintf("Importing %s into %s on %s: %s", fileimport.Name(path), target.Table, cfg.Name, writeStopLoss(cfg.Engine, create != ""))
 	stopped := func() { x.running, x.err = false, "The import stopped on an internal error." }
 	dataview.RunJob(a, cn, job, cancel, stopped, func() func() {
 		defer cancel()
@@ -408,7 +442,7 @@ func (a *App) runImport(x *importState) {
 			},
 			progress: func(done int64) { a.Post(func() { x.done = done }) }})
 		ev := audit.Event{Kind: audit.KindImport, Database: database, Rows: n,
-			Statement: "INSERT INTO " + target.Table, Detail: "imported from " + path, Err: err}
+			Statement: "INSERT INTO " + target.Table, Detail: "imported from " + importSource(path), Err: err}
 		a.Record(&cfg, ev)
 		return func() {
 			x.running = false
@@ -576,7 +610,7 @@ func (a *App) importView(c *ui.Context) {
 		panel.Label("Import")
 		widgets.EnvBand(c, &x.conn.Config)
 		widgets.DialogBody(c, func() {
-			title := "Import " + filepath.Base(x.path) + " into "
+			title := "Import " + fileimport.Name(x.path) + " into "
 			if x.obj != nil {
 				title += x.schema + "." + x.obj.Name
 			} else {
@@ -586,7 +620,7 @@ func (a *App) importView(c *ui.Context) {
 			format, _ := fileimport.FormatOf(x.path)
 			ui.Row(c).Gap(8).Children(func() {
 				ui.Badge(c, format.Label())
-				ui.Text(c, x.path).Font(widgets.MonoFont).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().TruncateStart().Shrink(1)
+				ui.Text(c, importSource(x.path)).Font(widgets.MonoFont).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().TruncateStart().Shrink(1)
 			})
 			a.importOptions(c, x, format)
 			if x.obj == nil {

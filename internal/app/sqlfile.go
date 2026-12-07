@@ -77,9 +77,10 @@ func (a *App) startSQLFileRun(cn *connection.Conn, database, path, restore strin
 	ctx, cancel := context.WithCancel(context.Background())
 	x.cancel = cancel
 	cfg := cn.Config
+	signer := a.StorageSigner(cn)
 	dataview.BackgroundResetOnPanic(a, func() { x.reading, x.cancel = false, nil }, func() func() {
 		defer cancel()
-		sum, err := surveySQLFile(ctx, &cfg, path, &x.progress)
+		sum, err := surveySQLFile(ctx, &cfg, signer, path, &x.progress)
 		return func() {
 			untouched := !x.dismiss.Edited([2]bool{x.stopOnError, x.oneTx})
 			defer func() {
@@ -114,8 +115,9 @@ type fileSurvey struct {
 }
 
 // surveySQLFile reads a file of SQL through, reviewing each statement as
-// the safety policy reviews an editor's, and counting what it holds.
-func surveySQLFile(ctx context.Context, cfg *db.Config, path string, progress *atomic.Int64) (fileSurvey, error) {
+// the safety policy reviews an editor's, its writes to cloud files by
+// the credentials signer names, and counting what it holds.
+func surveySQLFile(ctx context.Context, cfg *db.Config, signer func(string) (string, db.Environment, bool), path string, progress *atomic.Int64) (fileSurvey, error) {
 	sum := fileSurvey{verbs: map[string]int{}}
 	f, err := os.Open(path)
 	if err != nil {
@@ -160,6 +162,7 @@ func surveySQLFile(ctx context.Context, cfg *db.Config, path string, progress *a
 			}
 		}
 		sum.verdict.Add(safety.ReviewSQL(cfg, an))
+		sum.verdict.Add(safety.ReviewStorageWrites(cfg, an, signer))
 		if sum.verdict.Blocked != "" {
 			return sum, fmt.Errorf("line %d: %s", st.Line, sum.verdict.Blocked)
 		}
@@ -314,7 +317,8 @@ func (a *App) confirmSQLFile(x *sqlFileRun) {
 		return
 	}
 	if x.conn.Config.Env == db.Production {
-		v.TypeName = true
+		// The connection's name, which a production bucket's lists with it.
+		v.TypeName, v.TypeWhat = true, ""
 	}
 	preview := fmt.Sprintf("%s of %s", widgets.Count(x.statements, "statement"), filepath.Base(x.path))
 	if len(x.dangerous) > 0 {
@@ -341,6 +345,7 @@ func (a *App) runSQLFile(x *sqlFileRun) {
 	x.progress.Store(0)
 	cn, cfg, database := x.conn, x.conn.Config, x.database
 	approved, stopOnError, oneTx := x.verdict, x.stopOnError, x.oneTx
+	signer := a.StorageSigner(cn)
 	path, hash := x.path, x.hash
 	started := time.Now()
 	pool := cn.DB()
@@ -396,7 +401,9 @@ func (a *App) runSQLFile(x *sqlFileRun) {
 					return err
 				}
 				an := safety.Analyze(&cfg, []string{st.SQL})
-				if w := safety.ReviewSQL(&cfg, an); !approved.Covers(w) {
+				w := safety.ReviewSQL(&cfg, an)
+				w.Add(safety.ReviewStorageWrites(&cfg, an, signer))
+				if !approved.Covers(w) {
 					return fmt.Errorf("line %d asks for what was not agreed to: the file changed since it was read", st.Line)
 				}
 				start := time.Now()

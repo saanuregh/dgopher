@@ -80,6 +80,12 @@ type result struct {
 	// preview is what Preview Changes read the rows for, nil for another
 	// result.
 	preview *writePreview
+	// missing is the DuckDB extension the statement failed without, nil
+	// for none.
+	missing *missingExtension
+	// cloudOff is where a DuckDB file without cloud access was refused
+	// reading from, as "S3"; "" for another error (cloudOffOf).
+	cloudOff string
 }
 
 type message struct {
@@ -105,8 +111,13 @@ type Tab struct {
 	Path     string // the file the SQL was opened from or saved to
 	Saved    string // the text as last read from or written to path
 	// Created is what the app first wrote in a new query file: closed
-	// with only that, the file goes, as a look that kept nothing.
+	// with only that, the file goes, as a look that kept nothing. For an
+	// editor of no file, it is the text it opened with: closing it with
+	// other text asks first (Mark).
 	Created string
+	// NoFileWhy says why an editor keeps no file; its tab shows it
+	// (TabNote).
+	NoFileWhy string
 	// Typed and typedAt are the text as last seen changing, and when:
 	// the file is saved once typing stops.
 	Typed   string
@@ -136,6 +147,13 @@ type Tab struct {
 	// statement that needs it (askStep); nil for a run that asked before
 	// it, or asks nothing.
 	askInRun *inRunAsk
+	// extensionsAsked makes the next run one that runs again after a
+	// download of DuckDB extensions, which asks for none (extensionRerun).
+	// A run the user starts clears it.
+	extensionsAsked bool
+	// scan is what the tab knows of its statements' cloud files
+	// (checkScanSize).
+	scan scanCheck
 	// toRun is the statement a preview's Run runs next (runPreviewed).
 	toRun *writePreview
 	// readingPlan is set while a run reads a statement's plan before it
@@ -271,6 +289,7 @@ func (q *Tab) newEditor(text string) *editor.Editor {
 	e.KeyHook = q.editorInput
 	e.State.OnCompletion = q.complete
 	e.State.OnAcceptCompletion = q.acceptCompletion
+	e.State.RenderCompletions = q.renderCompletions
 	e.State.ContextMenu = q.editorMenu
 	e.State.OnHover = q.hover
 	e.State.LinkAt = q.linkAt
@@ -364,12 +383,22 @@ func (q *Tab) CloseReason() string {
 	return ""
 }
 
+// TabNote is why the editor keeps no file, "" once it has one.
+func (q *Tab) TabNote() string {
+	if q.Path != "" {
+		return ""
+	}
+	return q.NoFileWhy
+}
+
 // Mark is what closing the editor loses that stays: its text, changes, a
 // transaction.
 func (q *Tab) Mark() string {
 	switch {
 	case q.Path != "" && q.DiskConflict != "" && q.FileText() != q.Saved:
 		return q.Name + " " + q.DiskConflict + ". Closing the editor leaves the file as it is on disk, losing the editor's text."
+	case q.Path == "" && q.Created != "" && q.FileText() != q.Created:
+		return q.Name + "'s text is in no file. Closing the editor loses it: save it first to keep it."
 	case q.pendingCount() > 0:
 		return fmt.Sprintf("%s to %s in the results not applied. Closing discards them.", widgets.Count(q.pendingCount(), "change"), q.pendingTable())
 	case q.Tx != db.TxNone:
@@ -384,6 +413,7 @@ func (q *Tab) Mark() string {
 // thread, and what may block runs on another goroutine.
 func (q *Tab) Close() {
 	q.closed = true
+	q.stopPathListing()
 	if q.chat.Chat != nil {
 		q.chat.Close()
 	}
@@ -766,9 +796,10 @@ func (q *Tab) Run(mode RunMode) {
 	if q.nb != nil {
 		q.nb.fromRunAll = q.nb.fromQueue
 	}
-	if q.Running || q.refuseWhileResultsWork() || q.refuseAnotherConnection() {
+	if q.Running || q.refuseWhileSizing() || q.refuseWhileResultsWork() || q.refuseAnotherConnection() {
 		return // a chart's run going on stays the chart's
 	}
+	q.extensionsAsked = false
 	if !q.chartRun {
 		// A run of the user's own: a chart the chat asked for whose run
 		// never started (a form cancelled, a run refused) goes, lest this
@@ -986,7 +1017,7 @@ func (q *Tab) review(an []safety.Statement) (safety.Verdict, bool) {
 	if q.refuseEndingOthersTx(an) {
 		return safety.Verdict{}, false
 	}
-	v := safety.ReviewSQL(cfg, an)
+	v := reviewSQL(cfg, an, q.a.StorageSigner(q.Conn))
 	q.warnImplicitCommits(&v, an)
 	q.warnUncounted(&v, an)
 	if v.Blocked != "" {
@@ -1007,28 +1038,21 @@ func (q *Tab) review(an []safety.Statement) (safety.Verdict, bool) {
 // is on, which the question shows; run are those it runs: the same, or
 // a preview's rows without its count.
 func (q *Tab) runReviewed(v safety.Verdict, reviewed, run []safety.Statement, starts []int, explain *db.ExplainRun, prev *writePreview) {
+	if explain == nil && q.checkScanSize(reviewed, func() { q.runReviewed(v, reviewed, run, starts, explain, prev) }) {
+		return
+	}
 	cfg := &q.Conn.Config
 	if cfg.Env == db.Production && explain == nil && (v.Confirm || q.a.Settings().ScanLimit > 0) {
 		// On production a run asks inside itself, before each statement
 		// as it comes, once its plan is read: one question holds the
 		// policy's reasons, the plan's large scans and the rows counted.
-		q.askInRun = &inRunAsk{verdict: v, starts: starts}
+		q.askInRun = &inRunAsk{verdict: v, starts: starts, signer: q.a.StorageSigner(q.Conn)}
 		q.execute(run, v.Writes, explain, prev)
 		return
 	}
 	if v.Confirm {
 		title := fmt.Sprintf("Run %d statement%s on %s?", len(reviewed), widgets.Plural(len(reviewed)), cfg.Name)
-		sqls := make([]string, len(reviewed))
-		for i, s := range reviewed {
-			sqls[i] = s.SQL
-		}
-		preview := strings.Join(sqls, ";\n\n") + ";"
-		for _, s := range reviewed {
-			if s.Shown != "" {
-				preview += "\n-- " + s.Shown
-			}
-		}
-		q.a.AskConfirm(q.Conn, v, title, "Run", preview, func() { q.execute(run, v.Writes, explain, prev) })
+		q.a.AskConfirm(q.Conn, v, title, "Run", statementsPreview(reviewed), func() { q.execute(run, v.Writes, explain, prev) })
 		return
 	}
 	q.execute(run, v.Writes, explain, prev)
@@ -1095,6 +1119,7 @@ func (q *Tab) execute(stmts []safety.Statement, writes bool, explain *db.Explain
 		})
 		return
 	}
+	again, extensionsAsked := q.extensionRerun(stmts, explain, prev)
 	if q.sessionLost {
 		q.sessionLost, q.askInRun = false, nil
 		q.noteDetail("The connection was closed and opened again: run again to use it.",
@@ -1424,6 +1449,8 @@ func (q *Tab) execute(stmts []safety.Statement, writes bool, explain *db.Explain
 				res.err = err.Error()
 				res.errInfo = db.DescribeError(err)
 				res.errHint = runErrorHint(err, timedOut.Load())
+				res.missing = missingExtensionOf(err, i)
+				res.cloudOff = cloudOffOf(err)
 				if timedOut.Load() {
 					res.errInfo.Message = fmt.Sprintf("Stopped after the connection's statement timeout of %s. %s", timeout, res.errInfo.Message)
 				}
@@ -1547,6 +1574,7 @@ func (q *Tab) execute(stmts []safety.Statement, writes bool, explain *db.Explain
 			if afterRun != nil {
 				afterRun()
 			}
+			q.askMissingExtensions(run, extensionsAsked, again)
 		})
 	}()
 }
@@ -1915,7 +1943,7 @@ func (q *Tab) View(c *ui.Context) {
 	if q.pressed(c, keymap.PreviewChanges) {
 		q.Run(RunPreview)
 	}
-	if q.Running {
+	if q.Running || q.scan.sizing {
 		q.cancelQueryKey(c)
 	}
 	if q.pressed(c, keymap.Save) {
@@ -2416,6 +2444,7 @@ func (q *Tab) newView(res *result, c *db.Cursor, rows [][]any, done bool, stop c
 		SessionReset:   q.rereadSchema,
 		Rerun:          func() { q.rerun(s) },
 		Bars:           q.previewBar(res),
+		Note:           q.cloudNote(s.SQL),
 	})
 	if res.preview != nil {
 		v.SetTint(res.preview.tint)
@@ -2534,16 +2563,17 @@ func matchName(names []string, name string, quoted bool, engine db.Engine) int {
 // that writes: always once confirmed, as DBeaver does, since it writes
 // again.
 func (q *Tab) rerun(s safety.Statement) {
-	if q.Running || q.refuseWhileResultsWork() {
+	if q.Running || q.refuseWhileSizing() || q.refuseWhileResultsWork() {
 		return
 	}
+	q.extensionsAsked = false
 	q.settlePending(q.replaced(RunStatement), func() {
 		cfg := &q.Conn.Config
 		s.Start = -1 // the editor's text may have moved since the run
 		if q.refuseEndingOthersTx([]safety.Statement{s}) {
 			return
 		}
-		v := safety.ReviewSQL(cfg, []safety.Statement{s})
+		v := reviewSQL(cfg, []safety.Statement{s}, q.a.StorageSigner(q.Conn))
 		q.warnImplicitCommits(&v, []safety.Statement{s})
 		q.warnUncounted(&v, []safety.Statement{s})
 		if v.Blocked != "" {
@@ -2839,14 +2869,15 @@ func (q *Tab) errorPanel(c *ui.Context, r *result) {
 	if info.Message == "" {
 		info.Message = r.err
 	}
+	hint := q.cloudOffCard(r, &info)
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(16, 20).Gap(12).MaxWidth(900).Children(func() {
 			ui.Row(c).Gap(10).Children(func() {
 				ui.Icon(c, widgets.IconAlert).TextColor(t.Danger).FontSize(widgets.IconLarge)
 				ui.Text(c, info.Message).FontSize(widgets.TextTitle).Bold().Selectable().Grow(1).Shrink(1)
 			})
-			if r.errHint != "" {
-				ui.Text(c, r.errHint).FontSize(widgets.TextBody).TextColor(pal.Muted).Selectable()
+			if hint != "" {
+				ui.Text(c, hint).FontSize(widgets.TextBody).TextColor(pal.Muted).Selectable()
 			}
 			field := func(label, value string) {
 				if value == "" {
@@ -2872,7 +2903,13 @@ func (q *Tab) errorPanel(c *ui.Context, r *result) {
 			field("Where", where)
 			ui.Text(c, r.sql).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Padding(10).Radius(widgets.RadiusMedium).Background(pal.EditorBg).Selectable()
 			ui.Row(c).Gap(8).Children(func() {
-				if where != "" && ui.PrimaryButton(c, "Go to Error").Tooltip(keymap.Hint("Put the caret where the statement failed", keymap.GoToError)).Clicked() {
+				// One main button: the panel's own fix when it has one.
+				fix, fixTip, fixRun := q.errorAction(r)
+				goTo := ui.PrimaryButton
+				if fixRun != nil {
+					goTo = ui.Button
+				}
+				if where != "" && goTo(c, "Go to Error").Tooltip(keymap.Hint("Put the caret where the statement failed", keymap.GoToError)).Clicked() {
 					q.goToError(r)
 				}
 				if ui.Button(c, "Copy Error").Clicked() {
@@ -2883,6 +2920,9 @@ func (q *Tab) errorPanel(c *ui.Context, r *result) {
 						}
 					}
 					q.a.WriteClipboard(text + "\n\n" + r.sql)
+				}
+				if fixRun != nil && ui.PrimaryButton(c, fix).Tooltip(fixTip).Clicked() {
+					fixRun()
 				}
 			})
 		})

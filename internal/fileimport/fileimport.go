@@ -16,6 +16,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/export"
+	"dgopher/internal/storage"
 )
 
 // Format is a kind of file an import reads.
@@ -33,9 +34,10 @@ const (
 var Extensions = []string{"csv", "tsv", "txt", "json", "jsonl", "ndjson", "ldjson", "jsonlines", "parquet", "xlsx", "xml", "gz", "zst"}
 
 // FormatOf is the format of a file by its extension; for a gzip or zstd
-// copy, by the extension before .gz or .zst.
+// copy, by the extension before .gz or .zst. A URL's query string is not
+// part of its name.
 func FormatOf(path string) (Format, bool) {
-	name := strings.ToLower(filepath.Base(path))
+	name := strings.ToLower(Name(path))
 	// DuckDB reads gzip and zstd copies of CSV and JSON files as they are.
 	ext := filepath.Ext(name)
 	compressed := ext == ".gz" || ext == ".zst"
@@ -87,6 +89,15 @@ func EscapeGlob(path string) string {
 	return strings.NewReplacer("[", "[[]", "*", "[*]", "?", "[?]").Replace(path)
 }
 
+// Name is a file's name: a URL's last path segment, without its query
+// string, where pre-signed URLs carry their signature.
+func Name(path string) string {
+	if storage.IsURL(path) {
+		return storage.DisplayName(path)
+	}
+	return filepath.Base(path)
+}
+
 func (f Format) Label() string {
 	switch f {
 	case CSV:
@@ -125,6 +136,8 @@ type Options struct {
 	// Rows is the element of an XML file each of which is a row, as a
 	// path from the root such as "orders/order"; "" for the most repeated.
 	Rows string
+	// Cloud is what a URL is read with, nil for local files alone.
+	Cloud *db.CloudAccess
 }
 
 // Column is a column of a file, with the type DuckDB reads it as.
@@ -152,6 +165,8 @@ type File struct {
 }
 
 // Open reads what a file holds: its columns, and how to read its rows.
+// A URL, as s3://, is read by DuckDB with opt.Cloud; a URL's glob
+// characters are DuckDB's pattern, as typed.
 func Open(ctx context.Context, path string, opt Options) (file *File, err error) {
 	var f *File
 	defer func() {
@@ -159,17 +174,24 @@ func Open(ctx context.Context, path string, opt Options) (file *File, err error)
 			if f != nil {
 				f.Close()
 			}
-			file, err = nil, fmt.Errorf("%s could not be read: %v", filepath.Base(path), p)
+			file, err = nil, fmt.Errorf("%s could not be read: %v", Name(path), p)
 		}
 	}()
 	format, ok := FormatOf(path)
 	if !ok {
-		return nil, fmt.Errorf("%s: DGopher imports CSV, JSON, Parquet, Excel and XML files", filepath.Base(path))
+		return nil, fmt.Errorf("%s: DGopher imports CSV, JSON, Parquet, Excel and XML files", Name(path))
 	}
-	if _, err := os.Stat(path); err != nil {
-		return nil, err
+	url := storage.IsURL(path)
+	switch {
+	case url && format.Reader() == "":
+		// Excel and XML are read in Go, from local files.
+		return nil, fmt.Errorf("%s: DGopher imports CSV, JSON and Parquet files from a URL", Name(path))
+	case !url:
+		if _, err := os.Stat(path); err != nil {
+			return nil, err
+		}
 	}
-	sqldb, err := sql.Open("duckdb", "")
+	sqldb, err := db.OpenScratchDuckDB(opt.Cloud)
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +248,7 @@ func (f *File) load(ctx context.Context, opt Options) error {
 		}
 	}
 	if len(cols) > export.ExcelMaxColumns {
-		return fmt.Errorf("%s has %d columns; an import takes at most %d", filepath.Base(f.Path), len(cols), export.ExcelMaxColumns)
+		return fmt.Errorf("%s has %d columns; an import takes at most %d", Name(f.Path), len(cols), export.ExcelMaxColumns)
 	}
 	// Nested values, as a JSON object in a column, go as JSON text; exact
 	// numbers, which the driver would read as floats, as their digits.
@@ -250,9 +272,9 @@ func (f *File) load(ctx context.Context, opt Options) error {
 
 // readablePath is the file's path as DuckDB reads it: DuckDB takes *, ?
 // and [ for patterns of many files, so a name holding one is read through
-// a link without them.
+// a link without them. A URL is read as it is, its pattern DuckDB's.
 func (f *File) readablePath() (string, error) {
-	if !strings.ContainsAny(f.Path, "*?[") {
+	if storage.IsURL(f.Path) || !strings.ContainsAny(f.Path, "*?[") {
 		return f.Path, nil
 	}
 	abs, err := filepath.Abs(f.Path)
@@ -347,7 +369,7 @@ func (f *File) csvArgs(ctx context.Context, lit string, opt Options) ([]string, 
 	var header bool
 	err := f.db.QueryRowContext(ctx, "SELECT Delimiter, HasHeader FROM sniff_csv("+lit+")").Scan(&delim, &header)
 	if err != nil {
-		return nil, fmt.Errorf("reading %s as CSV: %w", filepath.Base(f.Path), err)
+		return nil, fmt.Errorf("reading %s as CSV: %w", Name(f.Path), err)
 	}
 	f.Delimiter, f.HasHeader = []rune(delim + ",")[0], header
 	if opt.Delimiter != 0 {
@@ -396,7 +418,7 @@ func (f *File) Preview(ctx context.Context, n int) ([][]any, error) {
 func (f *File) Read(ctx context.Context, batch int, each func(rows [][]any) error) (n int64, err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			err = fmt.Errorf("%s could not be read: %v", filepath.Base(f.Path), p)
+			err = fmt.Errorf("%s could not be read: %v", Name(f.Path), p)
 		}
 	}()
 	rows := make([][]any, 0, batch)

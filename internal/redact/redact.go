@@ -32,11 +32,15 @@ var aclPassword = regexp.MustCompile(`([\s'"])([<>])[^\s'"]+`)
 var aclSetUser = regexp.MustCompile(`(?i)\bacl\s+setuser\b`)
 
 // connPassword finds the password of a connection string.
-var connPassword = regexp.MustCompile(`(?i)\b(?:password|pwd|passwd|accountkey|motherduck_token)\s*=\s*'?([^\s'";]+)`)
+var connPassword = regexp.MustCompile(`(?i)\b(?:password|pwd|passwd|accountkey|motherduck_token|` + urlSignatures + `)\s*=\s*'?([^\s'";]+)`)
 
 // passwordKey finds the keys of a connection string, URL query or HTTP
 // header that hold a secret.
-var passwordKey = regexp.MustCompile(`(?i)(?:password|pwd|passwd|accountkey|motherduck_token)\s*=|bearer\s`)
+var passwordKey = regexp.MustCompile(`(?i)(?:password|pwd|passwd|accountkey|motherduck_token|` + urlSignatures + `)\s*=|bearer\s`)
+
+// urlSignatures are the query parameters that sign a pre-signed URL:
+// S3's, Google Cloud Storage's and an Azure SAS's.
+const urlSignatures = `x-amz-signature|x-amz-security-token|x-goog-signature|\bsig`
 
 var bearerToken = regexp.MustCompile(`(?i)\bbearer\s+([^\s'",}]+)`)
 
@@ -505,7 +509,7 @@ func secretWord(w string) bool {
 // password or a token, as 'host=h password=x', 'md:db?motherduck_token=x'
 // and 'Bearer x' do.
 func carriesPassword(text string) bool {
-	return mayContainFold(text, "password", "pwd", "passwd", "accountkey", "motherduck_token", "bearer") &&
+	return mayContainFold(text, "password", "pwd", "passwd", "accountkey", "motherduck_token", "bearer", "x-amz-", "x-goog-signature", "sig") &&
 		passwordKey.MatchString(text)
 }
 
