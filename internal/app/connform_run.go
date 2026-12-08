@@ -33,6 +33,9 @@ func untrustedKey(err error) bool {
 // failureHint says in plain words why err failed, "" when it is not
 // known.
 func failureHint(err error) string {
+	if n, of := failedStatement(err); n > 0 {
+		return "Statement " + strconv.Itoa(n) + " of " + strconv.Itoa(of) + " failed, so the connect stopped."
+	}
 	if kind, _ := failureOf(err); kind != db.ProblemSSHHostKey || !untrustedKey(err) {
 		return kind.Hint()
 	}
@@ -170,12 +173,16 @@ func askedStates(states []hopShown, q *connectFlow) []hopShown {
 	return states
 }
 
-// millis writes a duration in whole milliseconds.
-func millis(d time.Duration) string {
+// shortDuration writes a hop's time: whole milliseconds under a second,
+// else seconds to a tenth.
+func shortDuration(d time.Duration) string {
 	if d < time.Millisecond {
 		return "<1 ms"
 	}
-	return strconv.FormatInt(d.Milliseconds(), 10) + " ms"
+	if d < time.Second {
+		return strconv.FormatInt(d.Milliseconds(), 10) + " ms"
+	}
+	return strconv.FormatFloat(d.Seconds(), 'f', 1, 64) + " s"
 }
 
 // hopName names a stage of the route in a sentence, as "the SSH tunnel".
@@ -187,6 +194,10 @@ func hopName(stage db.ConnectStage, file bool) string {
 		return "the proxy"
 	case db.StageSSH:
 		return "the SSH tunnel"
+	case db.StageCommand:
+		return "the command"
+	case db.StageStatements:
+		return "the statements"
 	}
 	if file {
 		return "the file"
@@ -261,6 +272,9 @@ func (f *connForm) showFailedField() {
 	field, why := failureField(kind, untrustedKey(err), hop, &cfg)
 	f.revealField(field)
 	f.err, f.errField, f.focus = why, field, field
+	if n, _ := failedStatement(err); n > 0 {
+		f.selectStatement = n
+	}
 }
 
 // connectSaved connects cn, which Save and Connect just saved, keeping
@@ -290,7 +304,8 @@ func (a *App) connectSaved(f *connForm, cn *connection.Conn, typed string) {
 		}
 		a.activate(navNode{kind: nodeConn, conn: cn.Config.ID})
 	}
-	if typed != "" {
+	if typed != "" && a.trusted(cn) {
+		// Not yet agreed to, the connect asks first, then for the password.
 		cfg := cn.Config
 		cfg.Password = typed
 		cn.Waiters = append(cn.Waiters, connected)

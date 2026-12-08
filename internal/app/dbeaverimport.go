@@ -448,6 +448,11 @@ func (a *App) importDBeaver(d *dbeaverImport) {
 		if cn == nil {
 			return // it said why
 		}
+		if runsCommand(&cn.Config) {
+			// Another's file chose what runs on this computer: its first
+			// connect asks, as a teammate's would.
+			a.distrust(cn)
+		}
 		a.expandFolder(d.project, cfg.Folder)
 		d.chosen[i] = false
 		a.Record(&cn.Config, audit.Event{Kind: audit.KindConfig, Detail: "connection added from DBeaver: " + cn.Config.Env.Label() + ", " + connectionSummary(&cn.Config)})

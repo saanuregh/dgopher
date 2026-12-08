@@ -35,6 +35,7 @@ const (
 	KindRestore    = "restore"   // a backup restored into a database
 	KindRecovered  = "recovered" // a damaged end of the log set aside
 	KindTraffic    = "traffic"   // a statement or command as it went to the server
+	KindShell      = "shell"     // a Run before command got ready, ended or was stopped, or a Run after command ran
 )
 
 // Who wrote a statement or command.

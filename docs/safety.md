@@ -632,6 +632,23 @@ Each connection takes its password from one source:
 - A command from a project file is shown and must be approved before it
   first runs.
 
+### Commands and statements on connect
+
+- A Run before or Run after command runs directly, never through a shell.
+  The approval below, not the missing shell, is what keeps a shared file
+  from running code on your computer: such a command is shown in full and
+  must be approved, and any change asks again.
+- What a command prints is never logged or audited. A failure shows its
+  exit status and its last line of output, long tokens masked; the audit
+  log keeps only the status.
+- Statements on connect go through the policy: when you save or test
+  them, one that writes, changes the schema, or turns the session's
+  read-only off is refused on a read-only connection, and what the policy
+  confirms (a write on production, a `DELETE` without `WHERE` anywhere) is
+  asked once, listing them. Statements from a project file are checked
+  again at each connect. Each statement is audited as it is sent, on every
+  session.
+
 ### Connections from a project file
 
 A connection you create or edit in the app is trusted when you save it. A
@@ -643,7 +660,10 @@ where the password goes and how safely:
 
 - the server, TLS and whether it is verified, the CA file, and a client
   certificate;
-- a proxy, SSH and jump hosts;
+- a proxy, SSH and jump hosts, with an SSH host of `~/.ssh/config` as
+  this computer's file resolves it;
+- the commands run before connecting and after disconnecting, and the
+  statements run on every session;
 - where the password comes from: a variable, a command's exact text, or a
   cloud identity's command;
 - clear-text passwords;

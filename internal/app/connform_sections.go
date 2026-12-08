@@ -30,6 +30,7 @@ func (a *App) formSections(c *ui.Context, f *connForm, engine db.Engine, cfg *db
 		if !engine.IsFile() {
 			section(func() { a.networkSection(c, f, cfg) })
 		}
+		section(func() { a.onConnectSection(c, f, engine) })
 		section(func() { optionsSection(c, f, engine) })
 	})
 }
@@ -111,6 +112,9 @@ func (a *App) serverSection(c *ui.Context, f *connForm, engine db.Engine) {
 				a.hostPaste(f, in, before)
 				f.focusIf(fieldHost, in)
 			}).Error(f.showError(fieldHost, f.hostURLErr))
+			if note := f.hostSetNote(); note != "" {
+				fieldNote(c, note, "", widgets.PaletteOf(c).Muted)
+			}
 		}
 	}
 	portCell := func() { f.portCell(c, fieldPort, &f.port, strconv.Itoa(port), "", "port") }

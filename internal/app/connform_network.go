@@ -32,8 +32,11 @@ func (a *App) networkSection(c *ui.Context, f *connForm, cfg *db.Config) {
 		}, problem: f.fieldError(fieldTLS)})
 		a.tlsFields(c, f)
 		sshNote := ""
-		if s := cfg.SSH; s.Enabled && strings.TrimSpace(s.Host) != "" {
+		if s := withAlias(*cfg).SSH; s.Enabled && strings.TrimSpace(s.Host) != "" {
 			sshNote = strings.TrimPrefix(strings.TrimSpace(s.User)+"@"+strings.TrimSpace(s.Host), "@")
+			if s.Alias != "" {
+				sshNote = s.Alias + " → " + sshNote
+			}
 		}
 		sheetRow(c, rowOf{name: "SSH tunnel", tip: "Reach the server through an SSH server.", note: sshNote, control: func() {
 			ui.Switch(c, &f.cfg.SSH.Enabled).Label("SSH tunnel")
@@ -63,6 +66,7 @@ type rowOf struct {
 	name, tip     string
 	mark          bool
 	note, noteTip string
+	mono          bool // the note is code, as a command
 	extra         func()
 	control       func()
 	problem       string
@@ -87,7 +91,10 @@ func sheetRow(c *ui.Context, r rowOf) {
 			})
 			ui.Row(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 				if r.note != "" {
-					ui.Text(c, r.note).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Shrink(1).Tooltip(cmp.Or(r.noteTip, r.note))
+					n := ui.Text(c, r.note).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Shrink(1).Tooltip(cmp.Or(r.noteTip, r.note))
+					if r.mono {
+						n.Font(widgets.MonoFont)
+					}
 				}
 			})
 			if r.extra != nil {

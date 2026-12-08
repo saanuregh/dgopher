@@ -60,12 +60,17 @@ list, the form, and a panel with the connection's route.
     the ID when editing, the project (when there are several) and the
     folder. Editing, the header names the project.
   - **Network**: TLS, the SSH tunnel and the proxy, each opening in place.
+  - **On connect**: a command run before connecting, one run after
+    disconnecting, and statements run on every session
+    ([On connect](#on-connect)).
   - **Options**: auto-connect, the commit mode, the idle-transaction and
     idle-connection limits, the [keep-alive](#keep-alive) interval, and the
     statement timeout. The heading opens and closes them.
 - **The route panel** shows the connection's row as the navigator will
-  show it, and the route to the server as hops: a proxy, an SSH tunnel,
-  then the server and sign in. A file has a single hop.
+  show it, and the route to the server as hops: the Run before command, a
+  proxy, an SSH tunnel, the server and sign in, then the statements on
+  connect. A file has a single hop, and its statements. Run after shows
+  under the route, past a dashed rule.
 - **Test Connection** (⌘T) ticks each hop with how long it took, then
   reports the server's version and whether TLS was used. A failure marks
   its hop and keeps the reason, to read and copy; **Show Field** (F6) goes
@@ -217,7 +222,9 @@ saved into a project.
   cannot be DGopher's, so the connection stops in the folder above it.
 - Carried over: the engine, host, port, database, user, TLS mode and
   certificate files, the SSH tunnel and its jump hosts, a SOCKS proxy,
-  read-only, the keep-alive interval, and the environment from DBeaver's
+  read-only, the keep-alive interval, the bootstrap queries as
+  Statements, the before-connect and after-disconnect shell commands
+  (asked about before they first run, as a teammate's are), and the environment from DBeaver's
   connection type: `prod` is Production, `test` Staging, `dev`
   Development. A custom type that
   confirms every statement is Production, one that confirms data
@@ -271,6 +278,20 @@ asked every time. [Secrets](../safety.md#secrets) explains each.
 - **Secrets from** (keychain or command) is one menu for the tunnel. A
   command prints the key's passphrase while a key file is ticked, else the
   password.
+- **SSH host** also takes a `Host` of your `~/.ssh/config`. The button
+  beside it (or Alt+↓ in the field) lists them. The fields left empty
+  take the file's values: the address, port, user, key file and jump
+  hosts (`HostName`, `Port`, `User`, the first readable `IdentityFile`,
+  `ProxyJump`, and `Include`d files). A field you type wins, and says
+  what the file has under it. A line under the fields says what the
+  host resolves to, and the route shows `bastion → user@host:port`.
+- The alias is saved, not what it resolves to, and resolved again at
+  each connect: a bastion that moves in the file follows. A host that
+  uses `ProxyCommand`, or reaches a jump host that does, is refused, since
+  DGopher never runs it. A `Match` block other than `Match host` or
+  `Match all`, as `Match exec`, is skipped. `/etc/ssh/ssh_config` is not
+  read. A host name with a dot keeps reaching that host unless its block
+  sets a `HostName`.
 - Jump hosts work as `ssh -J` does. A jump host logs in with the key file
   or the agent; the password goes only to the final SSH host. So a tunnel
   through jump hosts needs a key or the agent.
@@ -344,6 +365,55 @@ Where DGopher differs from DBeaver:
 - After a failed ping, DBeaver reconnects at once. DGopher lets the
   connection go and connects again at the next statement; a transaction
   that was open is reported lost by that statement, never hidden.
+
+## On connect
+
+The **On connect** section runs things as the connection connects and
+disconnects. Each row is off until switched on.
+
+- **Run before** runs a command before connecting, as a VPN, a tunnel
+  or `kubectl port-forward`. **After it starts** chooses:
+  - **Wait for it to end**: it must end with status 0 within 30 seconds,
+    as `wg-quick up corp`.
+  - **Keep it running**: it runs until the connection closes, as a port
+    forward. **Ready when open** names a `host:port` the connect waits for
+    (within 15 seconds unless **Within** says otherwise); without one, the
+    command is ready once it has run for a second.
+- **kubectl port-forward…**, at the end of the Command's label, fills in
+  the command from a namespace, a service or pod and its port. It also
+  points the server at `127.0.0.1` and a free local port, keeps the
+  command running and waits for that port; **Undo** in the toast puts it
+  all back. With TLS on Verify, it warns that `127.0.0.1` will not match
+  the server's certificate.
+- **Run after** runs a command after every disconnect: one you ask for,
+  an idle one, a lost tunnel or command, and quitting. Its failure is a
+  toast and an audit entry; the disconnect does not wait for it.
+- **Statements** run, in order, on every new session: the editors', the
+  navigator's and the reads' the app makes, and each reconnect's. A
+  failing statement stops the connect, and the route says which one. SQL
+  engines only, SQLite and DuckDB included.
+
+Commands start directly, without a shell; for pipes or `&&`, write
+`sh -c '…'`. A kept command that ends while connected drops the
+connection, as a closed SSH tunnel does, and **Reconnect** starts it again.
+A reconnect after sleep does not run a command on its own: it waits for
+you, as a password command does. A connect waits for the last session's
+Run after to end first. Test Connection runs the commands too, and
+reports each; testing a connection that is open uses its running
+command, and does not run Run after. Test asks, as Save does, before
+statements the safety policy confirms.
+
+Where DGopher differs from DBeaver:
+
+- DBeaver has four events (before and after connect, before and after
+  disconnect); DGopher has the two that start and stop what a connection
+  needs.
+- DBeaver fills in `${host}` and other variables; DGopher runs the command
+  as written.
+- DBeaver can ignore a failing bootstrap query; DGopher stops the connect,
+  so a session never runs without the settings it was given.
+- DGopher adds readiness on a port and the kubectl preset, and shows both
+  commands and the statements as hops of the route.
 
 ## Proxies
 

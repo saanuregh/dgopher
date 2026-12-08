@@ -265,6 +265,7 @@ func openWire(ctx context.Context, cfg Config, ep endpoint, r route, w wire) (*D
 		return nil, fmt.Errorf("%s is not a SQL database", cfg.Engine.Label())
 	}
 	w.retired = new(atomic.Int64)
+	w.statements = cfg.OnConnectStatements()
 	p, err := rules.open(ctx, cfg, ep, tc, w)
 	if err != nil {
 		return nil, err

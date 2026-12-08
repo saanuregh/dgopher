@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"dgopher/internal/audit"
+	"dgopher/internal/connectcmd"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
@@ -113,6 +114,11 @@ type App struct {
 	data       dataview.Dialogs
 	queries    query.Dialogs
 	confirm    *widgets.ConfirmRequest
+	// endings close, by connection (trustKey), once what its last session
+	// started on this computer has ended; a connect or a test waits for
+	// it. Kept apart from the connection, which a project's reload makes
+	// anew while its commands may still be ending.
+	endings map[string]<-chan struct{}
 	// confirmQueue are the requests asked while another was shown.
 	confirmQueue []*widgets.ConfirmRequest
 	// flows are the connects that need the user: the connecting surface
@@ -932,6 +938,11 @@ func (a *App) askPasswordOrOpen(cn *connection.Conn, cfg db.Config, lost, alert 
 		a.reconnectNeeds(cn, "its password command may ask you")
 		return
 	}
+	if at := a.connecting[cn]; at != nil && at.quiet && cfg.RunsBefore() {
+		// A VPN or a cloud login may open a browser, or ask for a code.
+		a.reconnectNeeds(cn, "its Run before command may ask you")
+		return
+	}
 	a.open(cn, cfg, alert)
 }
 
@@ -954,23 +965,34 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 		progress = a.flowProgress(fl, progress)
 	}
 	// What the work opened, which the reset closes, tunnel and all, when
-	// the work stops on a panic before the main thread takes it.
+	// the work stops on a panic before the main thread takes it, with the
+	// Run before command kept running.
 	var opened db.Store
+	var proc *connectcmd.Process
+	beforeRan := false
+	// This session's ending, which a connect after it waits for, follows
+	// the last session's: it closes once the commands it started ended.
+	prior, ending := a.nextEnding(cn)
 	dataview.BackgroundResetOnPanic(a, func() {
 		go closeStore(opened)
+		a.endInBackground(ending, cfg, proc, beforeRan || opened != nil)
 		a.endAttempt(cn, at)
 		if gen == cn.Generation {
 			cn.Fail(errors.New("stopped on an internal error"))
 			cn.Waiters = nil
 		}
 	}, func() func() {
-		ctx, cancel := context.WithTimeout(at.ctx, 45*time.Second+secretcmd.Timeout)
+		ctx, cancel := context.WithTimeout(at.ctx, 45*time.Second+secretcmd.Timeout+readyWait(&cfg))
 		defer cancel()
 		ctx = db.WithConnectProgress(ctx, progress)
 		var version, cloudNote string
 		var server identifiedServer
 		var cloudNames map[string]string
-		err := resolveCommandSecrets(ctx, &cfg)
+		err := prepareConnect(ctx, &cfg, prior)
+		if err == nil {
+			proc, err = startBefore(ctx, &cfg, progress)
+			beforeRan = err == nil && cfg.RunsBefore()
+		}
 		if err == nil {
 			cfg.Cloud, cloudNames = cloud.access(a.st.Secrets())
 			opened, err = db.OpenStore(ctx, cfg, known)
@@ -988,6 +1010,7 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 				// Disconnected, or edited, meanwhile: this pool is not the
 				// connection's any more.
 				go closeStore(opened)
+				a.endInBackground(ending, cfg, proc, beforeRan || opened != nil)
 				return
 			}
 			ev := audit.Event{Kind: audit.KindConnect, Detail: connectionSummary(&cfg)}
@@ -1006,6 +1029,9 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 			}
 			a.Record(&cfg, ev)
 			if err != nil {
+				// What it started is ended, and Run after cleans up after
+				// it, while the failure shows.
+				a.endInBackground(ending, cfg, proc, beforeRan)
 				cn.Fail(err)
 				cn.Waiters = nil
 				var hk *sshtunnel.HostKeyError
@@ -1020,8 +1046,14 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 				a.connectFailed(cn, at.alert, at.started)
 				return
 			}
+			// Its commands now end with the connection, as dropConnection ends them.
+			close(ending)
 			cn.Reset()
-			cn.Status, cn.Store, cn.Version = connection.StatusConnected, opened, version
+			cn.Status, cn.Store, cn.Version, cn.Command = connection.StatusConnected, opened, version, proc
+			if beforeRan {
+				a.Record(&cfg, beforeAudit(&cfg))
+			}
+			a.watchCommand(cn, cn.Generation, cfg, proc)
 			cn.HeldAt = time.Now()
 			// A pool every session shares is a local file's: no tunnel
 			// to watch, and none to lose its transaction under.
@@ -1100,16 +1132,19 @@ func (a *App) dropConnection(cn *connection.Conn, detail string) {
 	// A connect under way stops, and what waited for it never runs.
 	a.endAttempt(cn, nil)
 	cn.Waiters = nil
-	opened := cn.Store
+	opened, proc, cfg := cn.Store, cn.Command, cn.Config
 	if opened != nil {
 		a.Record(&cn.Config, audit.Event{Kind: audit.KindDisconnect, Detail: detail})
 	}
-	cn.Store, cn.Status, cn.Err, cn.ErrKind, cn.Cause = nil, connection.StatusIdle, "", db.ProblemUnknown, nil
+	cn.Store, cn.Command, cn.Status, cn.Err, cn.ErrKind, cn.Cause = nil, nil, connection.StatusIdle, "", db.ProblemUnknown, nil
 	cn.Reset()
+	// The work running on the pool ends first, rolling back what it left
+	// open there; then what connecting started on this computer, which a
+	// connect after this one waits for.
+	ended := a.endingOf(cn, cfg, proc, opened != nil)
 	go func() {
+		defer ended()
 		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
-		// The work running on the pool ends first, rolling back what it
-		// left open there.
 		stopJobs(jobs)
 		closeStore(opened)
 	}()
@@ -1404,7 +1439,7 @@ type closeRequest struct {
 func sharedFingerprint(cfg *db.Config, projectDir string) string {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%s|%s|%d|%s|%s|%s|%q|%v|%s|%d|%s|%q|%s|%q|%q%s", projectDir, cfg.ID, cfg.Engine, cfg.Host, cfg.Port,
 		cfg.User, cfg.Database, cfg.TLS, cfg.CAFile, cfg.SSH.Enabled, cfg.SSH.Host, cfg.SSH.Port, cfg.SSH.User, cfg.SSH.KeyPath,
-		cfg.PasswordEnv, cfg.PasswordCommand, cfg.SSH.PasswordCommand, redisWhere(cfg)+mongoWhere(cfg)+clientCertWhere(cfg)+jumpWhere(cfg)+proxyWhere(cfg)+identityWhere(cfg))))
+		cfg.PasswordEnv, cfg.PasswordCommand, cfg.SSH.PasswordCommand, redisWhere(cfg)+mongoWhere(cfg)+clientCertWhere(cfg)+jumpWhere(cfg)+proxyWhere(cfg)+identityWhere(cfg)+onConnectWhere(cfg))))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -1498,6 +1533,11 @@ func protectionDropped(was settings.TrustedDetail, cfg *db.Config) bool {
 // how safely, and what it runs to get them, a row each: what the user
 // agrees to before a shared connection connects. None holds a secret.
 func secretDetails(cfg *db.Config) []agreementRow {
+	// An SSH host of ~/.ssh/config is agreed to as this computer's file
+	// resolves it, so that a changed bastion asks again.
+	typedJump := strings.TrimSpace(cfg.SSH.Jump)
+	resolved := withAlias(*cfg)
+	cfg = &resolved
 	var out []agreementRow
 	add := func(label, value string) { out = append(out, agreementRow{Label: label, Value: value}) }
 	file := cfg.Engine.IsFile()
@@ -1529,10 +1569,17 @@ func secretDetails(cfg *db.Config) []agreementRow {
 			if s.UseAgent {
 				ssh += ", the SSH agent"
 			}
+			if s.Alias != "" {
+				ssh = s.Alias + ", from ~/.ssh/config on this computer: " + ssh
+			}
 		}
 		add("SSH", ssh)
 		if cfg.SSH.Enabled {
-			add("Jump hosts", cmp.Or(cfg.SSH.Jump, "none"))
+			jumps := cmp.Or(cfg.SSH.Jump, "none")
+			if cfg.SSH.Alias != "" && typedJump == "" && cfg.SSH.Jump != "" {
+				jumps += ", from ~/.ssh/config"
+			}
+			add("Jump hosts", jumps)
 		}
 	}
 	switch src := sourceOf(cfg); {
@@ -1564,6 +1611,15 @@ func secretDetails(cfg *db.Config) []agreementRow {
 	}
 	if cfg.Identity != "" {
 		add("Identity", cfg.Identity.Label()+": runs "+commandText(db.IdentityCommand(cfg))+" on this computer, and sends the cloud token it prints")
+	}
+	if o := cfg.OnConnect; strings.TrimSpace(o.Before) != "" {
+		add("Run before", beforeText(o))
+		add("Run after", cmp.Or(commandRuns(o.After), "none"))
+	} else if strings.TrimSpace(o.After) != "" {
+		add("Run after", commandRuns(o.After))
+	}
+	if s := strings.TrimSpace(cfg.OnConnect.Statements); s != "" {
+		add("Statements", s)
 	}
 	if cfg.Engine.ClearTextPassword() || cfg.ClearTextPassword {
 		clear := "no"

@@ -12,6 +12,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/netproxy"
 	"dgopher/internal/redact"
+	"dgopher/internal/secretcmd"
 )
 
 // target is what a DBeaver driver maps to.
@@ -166,6 +167,7 @@ func mapConnection(id string, c connection, types map[string]connectionType, cre
 	mapTLS(cfg, conf.Handlers)
 	e.Notes = append(e.Notes, mapSSH(cfg, conf.Handlers["ssh_tunnel"], creds[id]["network/ssh_tunnel"])...)
 	mapProxy(cfg, conf.Handlers["socks_proxy"], creds[id]["network/socks_proxy"])
+	e.Notes = append(e.Notes, mapOnConnect(cfg, conf)...)
 	if cfg.Port == 0 && !cfg.Engine.IsFile() {
 		// After TLS: ClickHouse's follows its protocol and TLS.
 		cfg.Port = cfg.DefaultPort()
@@ -286,4 +288,76 @@ func mapProxy(cfg *db.Config, h handler, secrets map[string]string) {
 		User:     cmp.Or(secrets["user"], h.User),
 		Password: cmp.Or(secrets["password"], h.Password),
 	}
+}
+
+const noteIgnoreErrors = "DBeaver skipped failing bootstrap queries; DGopher stops the connect at one"
+
+// mapOnConnect sets the bootstrap queries and the before-connect and
+// after-disconnect commands, and returns the notes on what it could not.
+func mapOnConnect(cfg *db.Config, conf configuration) []string {
+	var notes []string
+	var queries []string
+	for _, q := range conf.Bootstrap.Query {
+		if q = strings.TrimSpace(q); q != "" {
+			queries = append(queries, q)
+		}
+	}
+	switch {
+	case len(queries) == 0:
+	case !cfg.Engine.IsSQL():
+		notes = append(notes, "DBeaver's bootstrap queries were not imported; "+cfg.Engine.Label()+" has no SQL")
+	default:
+		for i, q := range queries[:len(queries)-1] {
+			switch {
+			case strings.HasSuffix(q, ";"):
+			case strings.Contains(q[strings.LastIndex(q, "\n")+1:], "--"):
+				// On its own line: after a -- comment it would be part of it.
+				queries[i] = q + "\n;"
+			default:
+				queries[i] = q + ";"
+			}
+		}
+		cfg.OnConnect.Statements = strings.Join(queries, "\n")
+		if conf.Bootstrap.IgnoreErrors {
+			notes = append(notes, noteIgnoreErrors)
+		}
+	}
+	command := func(key, label string) string {
+		ev := conf.Events[key]
+		line := strings.TrimSpace(ev.Command)
+		if !ev.Enabled || line == "" {
+			return ""
+		}
+		prefix := "DBeaver's " + label + " command"
+		if cfg.Engine.IsFile() {
+			notes = append(notes, prefix+" was not imported: a file opens without commands")
+			return ""
+		}
+		if _, err := secretcmd.Split(line); err != nil {
+			notes = append(notes, prefix+" was not imported: "+err.Error())
+			return ""
+		}
+		if strings.Contains(line, "${") {
+			notes = append(notes, prefix+" uses ${…} variables, which DGopher does not fill in; edit it")
+		}
+		if dir := strings.TrimSpace(ev.WorkingDirectory); dir != "" {
+			notes = append(notes, prefix+" ran in "+dir+"; DGopher starts it in its own working folder, so give full paths")
+		}
+		return line
+	}
+	if before := command("BEFORE_CONNECT", "before-connect"); before != "" {
+		cfg.OnConnect.Before = before
+		ev := conf.Events["BEFORE_CONNECT"]
+		cfg.OnConnect.KeepRunning = ev.TerminateAtDisconnect && !ev.WaitProcess
+	}
+	cfg.OnConnect.After = command("AFTER_DISCONNECT", "after-disconnect")
+	for _, skipped := range []struct{ key, label string }{{"AFTER_CONNECT", "after-connect"}, {"BEFORE_DISCONNECT", "before-disconnect"}} {
+		if ev := conf.Events[skipped.key]; ev.Enabled && strings.TrimSpace(ev.Command) != "" {
+			notes = append(notes, "DBeaver's "+skipped.label+" command was not imported; DGopher has no such step")
+		}
+	}
+	if cfg.OnConnect.Before != "" || cfg.OnConnect.After != "" {
+		notes = append(notes, "DGopher asks before its commands first run on this computer")
+	}
+	return notes
 }

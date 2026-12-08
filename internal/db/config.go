@@ -112,6 +112,9 @@ type SSHConfig struct {
 	// no user. They log in with the key file or the agent only: the
 	// tunnel's password is the target's, never sent to a jump host.
 	Jump string `json:"jump,omitempty"`
+	// Alias is the ~/.ssh/config Host the saved Host named, once that
+	// was resolved into Host and the fields left empty; never saved.
+	Alias string `json:"-"`
 }
 
 // Jumps reads the jump hosts of Jump.
@@ -206,6 +209,9 @@ type Config struct {
 	// Proxy is a SOCKS5 or HTTP proxy the connection goes through to its
 	// server, or to its SSH host when it has one.
 	Proxy ProxyConfig `json:"proxy,omitzero"`
+	// OnConnect runs commands around the connection and statements on
+	// each of its sessions.
+	OnConnect OnConnect `json:"onConnect,omitzero"`
 	// Redis says how a Redis connection reaches its data, when not on the
 	// one server of Host and Port.
 	Redis RedisConfig `json:"redis,omitzero"`
@@ -498,6 +504,7 @@ func (c *Config) Validate() error {
 			errs = append(errs, err.Error())
 		}
 	}
+	errs = append(errs, c.onConnectProblems()...)
 	switch c.Proxy.Kind {
 	case "":
 	case netproxy.SOCKS5, netproxy.HTTP:
