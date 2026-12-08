@@ -328,11 +328,12 @@ func TestLiteralHostNotAnAlias(t *testing.T) {
 }
 
 // A connect cancelled after its Run before got ready still has the next
-// connect wait for its commands to end.
+// connect wait for its commands to end. Run after
+// takes 5 s, so a slow runner still checks before it ends.
 func TestCancelledConnectStillWaitedFor(t *testing.T) {
 	a, tt, cn, dir := onConnectApp(t, refused)
 	cn.Config.OnConnect = db.OnConnect{Before: helperLine(t, "keep", filepath.Join(dir, "before"), "0", "0"), KeepRunning: true,
-		After: helperLine(t, "keep", filepath.Join(dir, "after"), "1", "0")}
+		After: helperLine(t, "keep", filepath.Join(dir, "after"), "5", "0")}
 	a.trust(cn)
 	a.Connect(cn, nil)
 	eventually(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
