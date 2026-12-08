@@ -46,6 +46,11 @@ const (
 	fieldProxyHost
 	fieldProxyPort
 	fieldProxyPassword
+	fieldBefore
+	fieldReadyAt
+	fieldReadyWithin
+	fieldAfter
+	fieldStatements
 )
 
 // formError is a reason the connection form is refused, with the field it
@@ -180,6 +185,18 @@ var validationRepairs = []func(c *db.Config) formField{
 	},
 	func(c *db.Config) formField { c.SSH.Port = 0; return fieldSSHPort },
 	func(c *db.Config) formField { c.SSH.Jump = ""; return fieldSSHJump },
+	func(c *db.Config) formField {
+		if strings.TrimSpace(c.OnConnect.Before) == "" {
+			c.OnConnect.KeepRunning, c.OnConnect.ReadyAt, c.OnConnect.ReadyWithin = false, "", 0
+		} else {
+			c.OnConnect.Before = "true"
+		}
+		return fieldBefore
+	},
+	func(c *db.Config) formField { c.OnConnect.ReadyAt = ""; return fieldReadyAt },
+	func(c *db.Config) formField { c.OnConnect.ReadyWithin = 0; return fieldReadyWithin },
+	func(c *db.Config) formField { c.OnConnect.After = ""; return fieldAfter },
+	func(c *db.Config) formField { c.OnConnect.Statements = ""; return fieldStatements },
 	func(c *db.Config) formField {
 		field := fieldProxyPort
 		if strings.TrimSpace(c.Proxy.Host) == "" {

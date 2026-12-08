@@ -55,6 +55,10 @@ type connForm struct {
 	// in ticked, beside its agent (cfg.SSH.UseAgent): a key file, a
 	// password and jump hosts. What a way off holds is not saved.
 	sshKey, sshPassword, sshJump bool
+	// aliasMenu shows the menu of the hosts of ~/.ssh/config; aliasSeen
+	// is the host of it last resolved.
+	aliasMenu bool
+	aliasSeen aliasMemo
 	// formWidth is the width the form's content has in the window, for
 	// what lays itself out by it.
 	formWidth float32
@@ -111,6 +115,18 @@ type connForm struct {
 	testErr     error
 	testTLS     string
 	testVersion string
+	// testAfter is how the test's Run after command went, and
+	// testAfterErr why it failed; testReused is set when the test used
+	// the open connection's Run before command instead of starting one.
+	testAfter    hopShown
+	testAfterErr error
+	testReused   bool
+	// testAfterSkipped is set when Run after did not run, as the
+	// connection tested is open.
+	testAfterSkipped bool
+
+	onConnectForm
+	kubectl kubectlForm
 	// question is what the test asks before it runs, or before it runs
 	// again, on the route: the agreement, a password, a new host key.
 	question *connectFlow
@@ -225,6 +241,7 @@ func (a *App) openConnForm(cn *connection.Conn) {
 		f.sshSource = sshSources[1]
 	}
 	f.initSSHChips()
+	f.initOnConnect()
 	f.engine = f.cfg.Engine.Label()
 	f.port, f.sshPort = portText(f.cfg.Port), portText(f.cfg.SSH.Port)
 	f.proxy = max(0, slices.Index(proxyKinds, f.cfg.Proxy.Kind))
@@ -391,6 +408,7 @@ func (f *connForm) config() db.Config {
 		}
 	}
 	f.mongoConfig(&cfg)
+	f.onConnectConfig(&cfg)
 	return cfg
 }
 
@@ -430,6 +448,7 @@ func (f *connForm) followInputs() {
 		}
 		f.testResult, f.testOK, f.testStopped, f.testServer = "", false, false, identifiedServer{}
 		f.testErr, f.testTLS, f.testEnded, f.connecting, f.question = nil, "", time.Time{}, nil, nil
+		f.testAfter, f.testAfterErr, f.testReused, f.testAfterSkipped = hopShown{}, nil, false, false
 		if !f.testing {
 			f.testStarted = nil // a test running goes on, its stages with it
 		}

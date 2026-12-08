@@ -296,10 +296,7 @@ func TestOptionsHeadingOpens(t *testing.T) {
 	if !tt.HasText("Auto-connect, commit, idle limits, keep-alive, timeout") || tt.HasText("Keep-alive") {
 		t.Fatalf("closed: %q", tt.Texts())
 	}
-	if err := tt.Click("Options"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
+	clickOptions(t, tt)
 	if !f.optionsOpen || !tt.HasText("Keep-alive") || !tt.HasText("Statement timeout") {
 		t.Fatalf("open: %q", tt.Texts())
 	}

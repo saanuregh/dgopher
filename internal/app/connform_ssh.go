@@ -1,6 +1,8 @@
 package app
 
 import (
+	"cmp"
+
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -37,16 +39,21 @@ func (f *connForm) revealField(field formField) {
 func (a *App) sshFields(c *ui.Context, f *connForm) {
 	fieldsUnder(c, func() {
 		fieldRow(c, span(7, func() {
-			ui.Field(c, "SSH host", func() {
-				f.focusIf(fieldSSHHost, ui.TextInput(c, &f.cfg.SSH.Host).Placeholder("bastion.example.com"))
-			}).Error(f.fieldError(fieldSSHHost))
+			ui.Field(c, "SSH host", func() { f.sshHostInput(c) }).Error(f.fieldError(fieldSSHHost))
 		}), span(2, func() {
-			f.portCell(c, fieldSSHPort, &f.sshPort, "22", "SSH port", "SSH port")
+			f.portCell(c, fieldSSHPort, &f.sshPort, cmp.Or(f.aliasPlaceholder(aliasPort, "22"), "22"), "SSH port", "SSH port")
+			if note := f.typedOverNote(f.sshPort, aliasPort); note != "" {
+				fieldNote(c, note, "", c.Theme().Accent)
+			}
 		}), span(3, func() {
 			ui.Field(c, "User", func() {
-				f.focusIf(fieldSSHUser, ui.TextInput(c, &f.cfg.SSH.User).Placeholder("ubuntu").Label("SSH user"))
+				f.focusIf(fieldSSHUser, ui.TextInput(c, &f.cfg.SSH.User).Placeholder(f.aliasPlaceholder(aliasUser, "ubuntu")).Label("SSH user"))
 			}).Error(f.fieldError(fieldSSHUser))
+			if note := f.typedOverNote(f.cfg.SSH.User, aliasUser); note != "" {
+				fieldNote(c, note, "", c.Theme().Accent)
+			}
 		}))
+		f.aliasLine(c)
 		a.sshSignIn(c, f)
 	})
 }

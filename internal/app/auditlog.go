@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"dgopher/internal/audit"
+	"dgopher/internal/connectcmd"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/project"
@@ -75,7 +77,11 @@ func sealed(cfg *db.Config, e audit.Event) audit.Event {
 		e.Database = cmp.Or(e.Database, cfg.Database)
 	}
 	if e.Err != nil && e.Error == "" {
+		// Without what a command printed, which may hold a secret.
 		e.Error = secretcmd.AuditText(e.Err)
+		if errors.As(e.Err, new(*connectcmd.Error)) {
+			e.Error = connectcmd.AuditText(e.Err)
+		}
 	}
 	if cfg != nil && cfg.Engine.IsDocument() {
 		// The error is searched for the secrets of the statement as it

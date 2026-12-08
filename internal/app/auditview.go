@@ -42,7 +42,7 @@ type auditState struct {
 
 var auditKinds = []string{"All kinds", audit.KindStatement, audit.KindEdit, audit.KindCommand, audit.KindMongo, audit.KindScript, audit.KindImport, audit.KindExport,
 	audit.KindBackup, audit.KindRestore,
-	audit.KindKill, audit.KindConfirm, audit.KindBlocked, audit.KindConnect, audit.KindDisconnect, audit.KindTrust, audit.KindConfig}
+	audit.KindKill, audit.KindConfirm, audit.KindBlocked, audit.KindConnect, audit.KindDisconnect, audit.KindShell, audit.KindTrust, audit.KindConfig}
 
 // auditOrigins are the choices of who wrote a statement, and
 // auditOriginValues the Origin each stands for.

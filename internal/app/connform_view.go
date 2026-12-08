@@ -188,11 +188,16 @@ func (a *App) resultLine(c *ui.Context, f *connForm, panel bool, cfg *db.Config)
 		return
 	}
 	switch err := f.runError(); {
-	case err != nil:
-		_, stage := failureOf(err)
-		title := hopName(stage, cfg.Engine.IsFile())
-		if h, ok := hopAt(shownRoute(f, cfg), stage); ok {
-			title = h.title
+	case err != nil, f.passed() && f.testAfterErr != nil:
+		var title string
+		if err == nil {
+			err, title = f.testAfterErr, "Run after"
+		} else {
+			_, stage := failureOf(err)
+			title = hopName(stage, cfg.Engine.IsFile())
+			if h, ok := hopAt(shownRoute(f, cfg), stage); ok {
+				title = h.title
+			}
 		}
 		text := redact.Secrets(err.Error())
 		band(t.Danger, func() {

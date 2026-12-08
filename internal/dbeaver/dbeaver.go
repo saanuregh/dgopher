@@ -217,8 +217,20 @@ type configuration struct {
 	ProviderProperties map[string]any     `json:"provider-properties"`
 	Handlers           map[string]handler `json:"handlers"`
 	Bootstrap          struct {
-		Autocommit *bool `json:"autocommit"`
+		Autocommit   *bool    `json:"autocommit"`
+		IgnoreErrors bool     `json:"ignoreErrors"`
+		Query        []string `json:"query"`
 	} `json:"bootstrap"`
+	Events map[string]event `json:"events"` // by DBeaver's event name, as BEFORE_CONNECT
+}
+
+// event is a shell command DBeaver runs at a step of the connection.
+type event struct {
+	Enabled               bool   `json:"enabled"`
+	WaitProcess           bool   `json:"wait-process"`
+	TerminateAtDisconnect bool   `json:"terminate-at-disconnect"`
+	WorkingDirectory      string `json:"workingDirectory"`
+	Command               string `json:"command"`
 }
 
 // handler is a network handler: SSH, TLS or a proxy.

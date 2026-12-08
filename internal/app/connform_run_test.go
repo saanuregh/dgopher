@@ -448,3 +448,18 @@ func TestSaveAndConnectFailureStays(t *testing.T) {
 		t.Fatalf("notes %+v, connect events %d", a.notes, countEvents(t, a, cn, audit.KindConnect))
 	}
 }
+
+func TestShortDuration(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		500 * time.Microsecond:  "<1 ms",
+		84 * time.Millisecond:   "84 ms",
+		999 * time.Millisecond:  "999 ms",
+		time.Second:             "1.0 s",
+		1240 * time.Millisecond: "1.2 s",
+		15 * time.Second:        "15.0 s",
+	} {
+		if got := shortDuration(d); got != want {
+			t.Errorf("shortDuration(%v) = %q, want %q", d, got, want)
+		}
+	}
+}

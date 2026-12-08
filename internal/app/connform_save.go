@@ -32,7 +32,16 @@ func (a *App) checkConnForm(f *connForm, cfg *db.Config) error {
 	if err := f.optionsProblem(cfg.Engine); err != nil {
 		return err
 	}
-	if err := validateForm(cfg); err != nil {
+	if err := f.onConnectProblem(cfg); err != nil {
+		return err
+	}
+	// Validated as it connects: an SSH host of ~/.ssh/config gives the
+	// fields it fills, as the user.
+	resolved := *cfg
+	if err := resolveSSHAlias(&resolved); err != nil {
+		return formError{fieldSSHHost, err}
+	}
+	if err := validateForm(&resolved); err != nil {
 		return err
 	}
 	if (f.project == nil || f.project.Err != "") && (f.project != nil || f.saveIn == "") {
@@ -92,6 +101,9 @@ func (a *App) saveConnForm(f *connForm, connect bool) {
 			})
 			return
 		}
+	}
+	if a.confirmStatements(f, cfg, func() { a.saveConnForm(f, connect) }) {
+		return
 	}
 	if f.environmentUnchosen(&cfg) {
 		f.envAsked = true

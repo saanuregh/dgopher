@@ -7,6 +7,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/netproxy"
+	"dgopher/internal/ui/widgets"
 )
 
 // routeHop is a step of the way a connection takes to its database, as
@@ -18,6 +19,12 @@ type routeHop struct {
 	stage         db.ConnectStage
 	tls           db.TLSMode
 	field         formField
+	// mono draws the detail as code, as a command or a statement; more is
+	// a second line under it, which the run may replace (hopMore).
+	mono bool
+	more string
+	// tip is the detail's tooltip, when it says more than the detail.
+	tip string
 }
 
 // formRoute is the way cfg takes: a proxy, an SSH tunnel through its jump
@@ -26,7 +33,12 @@ type routeHop struct {
 func formRoute(cfg db.Config) []routeHop {
 	var route []routeHop
 	if cfg.Engine.IsFile() {
-		return append(route, routeHop{title: "File", detail: cfg.Database, stage: db.StageServer, field: fieldDatabase})
+		route = append(route, routeHop{title: "File", detail: cfg.Database, stage: db.StageServer, field: fieldDatabase})
+		return appendStatementsHop(route, cfg)
+	}
+	if o := cfg.OnConnect; strings.TrimSpace(o.Before) != "" {
+		route = append(route, routeHop{title: "Command", detail: strings.TrimSpace(o.Before), stage: db.StageCommand, field: fieldBefore,
+			mono: true, more: commandPlan(o)})
 	}
 	if p := cfg.Proxy; p.Kind != "" {
 		title := "HTTP proxy"
@@ -43,6 +55,9 @@ func formRoute(cfg db.Config) []routeHop {
 		detail := userAt(s.User, s.Host, port)
 		if jumps := jumpList(s.Jump); jumps != "" {
 			detail += " through " + jumps
+		}
+		if s.Alias != "" {
+			detail = s.Alias + " → " + detail
 		}
 		route = append(route, routeHop{title: "SSH tunnel", detail: detail, stage: db.StageSSH, field: fieldSSHHost})
 	}
@@ -63,7 +78,34 @@ func formRoute(cfg db.Config) []routeHop {
 	if tls == db.TLSDisable {
 		tls = ""
 	}
-	return append(route, routeHop{title: title, detail: detail, stage: db.StageServer, tls: tls, field: fieldHost})
+	route = append(route, routeHop{title: title, detail: detail, stage: db.StageServer, tls: tls, field: fieldHost})
+	return appendStatementsHop(route, cfg)
+}
+
+// appendStatementsHop adds the statements on connect to route, as its
+// last hop, when cfg has any: the first, and how many more.
+func appendStatementsHop(route []routeHop, cfg db.Config) []routeHop {
+	stmts := cfg.OnConnectStatements()
+	if len(stmts) == 0 {
+		return route
+	}
+	detail := widgets.FirstLine(stmts[0])
+	if len(stmts) > 1 {
+		detail += " · +" + strconv.Itoa(len(stmts)-1)
+	}
+	return append(route, routeHop{title: "Statements", detail: detail, stage: db.StageStatements, field: fieldStatements, mono: true})
+}
+
+// commandPlan says what the Run before command of o will do, before a
+// run says what it did.
+func commandPlan(o db.OnConnect) string {
+	switch {
+	case !o.KeepRunning:
+		return "wait for it to end"
+	case o.ReadyAt != "":
+		return "keep running · ready when " + o.ReadyAt + " opens"
+	}
+	return "keep running · ready after 1 s"
 }
 
 // hopAt is the last hop of route standing for stage; ok is false when

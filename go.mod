@@ -9,6 +9,7 @@ require (
 	github.com/egoist/mygo v0.10.0
 	github.com/go-sql-driver/mysql v1.10.2
 	github.com/jackc/pgx/v5 v5.13.0
+	github.com/kevinburke/ssh_config v1.6.0
 	github.com/klauspost/compress v1.20.5
 	github.com/microsoft/go-mssqldb v1.12.0
 	github.com/otan/gopgkrb5 v1.0.6

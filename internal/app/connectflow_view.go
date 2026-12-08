@@ -16,8 +16,9 @@ import (
 const connectSurfaceWidth = 560
 
 // rowStages are the hops the agreement's rows belong to, by label; a row
-// not here, or of a hop the route has not, belongs to the last.
-var rowStages = map[string]db.ConnectStage{"Proxy": db.StageProxy, "SSH": db.StageSSH, "Jump hosts": db.StageSSH, "SSH secret": db.StageSSH}
+// not here, or of a hop the route has not, belongs to the server's.
+var rowStages = map[string]db.ConnectStage{"Proxy": db.StageProxy, "SSH": db.StageSSH, "Jump hosts": db.StageSSH, "SSH secret": db.StageSSH,
+	"Run before": db.StageCommand, "Run after": db.StageCommand, "Statements": db.StageStatements}
 
 // flowTitle is the surface's title for fl.
 func flowTitle(fl *connectFlow) string {
@@ -61,8 +62,12 @@ func askedHop(states []hopShown, fl *connectFlow) int {
 func agreementRows(route []routeHop, fl *connectFlow) (byHop [][]agreementRow, care []agreementRow) {
 	n := min(fl.routeRows, len(fl.details))
 	byHop = make([][]agreementRow, len(route))
+	server := slices.IndexFunc(route, func(h routeHop) bool { return h.stage == db.StageServer })
+	if server < 0 {
+		server = len(route) - 1
+	}
 	for _, d := range fl.details[:n] {
-		i := len(route) - 1
+		i := server
 		if s, ok := rowStages[d.Label]; ok {
 			if j := slices.IndexFunc(route, func(h routeHop) bool { return h.stage == s }); j >= 0 {
 				i = j
@@ -86,7 +91,7 @@ func (a *App) connectSurface(c *ui.Context) {
 	fl := flows[0]
 	cfg := &fl.cfg
 	title := flowTitle(fl)
-	route := formRoute(fl.cfg)
+	route := formRoute(withAlias(fl.cfg))
 	states := askedStates(fl.run().states(route), fl)
 	open := true
 	widgets.Dialog(c, &open, connectSurfaceWidth, func(panel ui.Element) {
@@ -134,6 +139,8 @@ func agreementNotice(c *ui.Context, fl *connectFlow) {
 	what, sets, ask := "where this connection sends your password", "sets", "Agree to the route below, or cancel and ask whoever set it."
 	if fl.cfg.Engine.IsFile() {
 		what = "the file this connection opens"
+	} else if runsCommand(&fl.cfg) {
+		what += ", and a command it runs on this computer"
 	}
 	if fl.changed() {
 		sets, ask = "changed", "Agree to the route below, or cancel and ask whoever changed it."
@@ -164,7 +171,7 @@ func (a *App) surfaceRoute(c *ui.Context, fl *connectFlow, route []routeHop, sta
 			switch {
 			case fl.step == stepAgree && len(rows[i]) > 0:
 				below = func() { factRows(c, rows[i], fl.changed()) }
-				h.detail = "" // its address is among its facts
+				h.detail, h.more = "", "" // its address is among its facts
 			case i != at:
 			case fl.step == stepPassword:
 				below = func() {

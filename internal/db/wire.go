@@ -80,6 +80,9 @@ type wire struct {
 	// hidesDeadlines gives the driver contexts without their deadlines,
 	// still cancelled when the deadline passes (driverContext).
 	hidesDeadlines bool
+	// statements are the connection's statements on connect, run in
+	// order on each new driver connection (runStatements).
+	statements []string
 }
 
 // driverContext is the context the driver is given for ctx.
@@ -146,7 +149,48 @@ func (c *wireConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	for _, text := range c.onConnect {
 		c.record(text, 0, time.Now(), nil)
 	}
-	return c.wrap(dc), nil
+	wc := c.wrap(dc)
+	if err := c.runStatements(ctx, wc.(interface{ wired() *wireConn }).wired()); err != nil {
+		dc.Close()
+		return nil, err
+	}
+	return wc, nil
+}
+
+// runStatements runs the statements on connect on a new connection, each
+// recorded as it is sent; the first that fails is a *StatementError. Only
+// the first connection's open is under a progress function, so the stage
+// is reported once.
+func (w wire) runStatements(ctx context.Context, c *wireConn) error {
+	if len(w.statements) > 0 {
+		reportStage(ctx, StageStatements)
+	}
+	for i, text := range w.statements {
+		if err := execOn(ctx, c, text); err != nil {
+			return &StatementError{N: i + 1, Of: len(w.statements), Text: text, Err: err}
+		}
+	}
+	return nil
+}
+
+// execOn runs text on c as database/sql's ExecContext would: directly
+// when the driver can, else prepared.
+func execOn(ctx context.Context, c *wireConn, text string) error {
+	_, err := c.ExecContext(ctx, text, nil)
+	if err != driver.ErrSkip {
+		return err
+	}
+	stmt, err := c.PrepareContext(ctx, text)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	if s, ok := stmt.(driver.StmtExecContext); ok {
+		_, err = s.ExecContext(ctx, nil)
+		return err
+	}
+	_, err = stmt.Exec(nil) //nolint:staticcheck // a driver without the context variant
+	return err
 }
 
 func (c *wireConnector) Driver() driver.Driver { return c.inner.Driver() }

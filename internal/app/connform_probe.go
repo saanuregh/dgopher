@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"dgopher/internal/audit"
+	"dgopher/internal/connectcmd"
+	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/secretcmd"
 	"dgopher/internal/sshtunnel"
@@ -29,6 +31,11 @@ func (a *App) testConnection(f *connForm) {
 	if err := a.checkConnForm(f, &cfg); err != nil {
 		// Refused as a save is: under its field, or over the buttons.
 		f.refuse(err)
+		return
+	}
+	// The test runs the statements on the server, as a save would let a
+	// connect: what the safety policy confirms is asked first.
+	if a.confirmStatements(f, cfg, func() { a.testConnection(f) }) {
 		return
 	}
 	f.question = nil
@@ -102,8 +109,24 @@ func (a *App) runTest(f *connForm, cfg db.Config) {
 	f.testing, f.testResult, f.testOK, f.testServer, f.testStale, f.testStopped = true, "", false, identifiedServer{}, false, false
 	f.testErr, f.testTLS, f.testEnded, f.testVersion, f.testStage, f.connecting = nil, "", time.Time{}, "", db.StageSecrets, nil
 	f.testStarted, f.question = map[db.ConnectStage]time.Time{}, nil
+	f.testAfter, f.testAfterErr = hopShown{}, nil
 	orig := cfg
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second+secretcmd.Timeout)
+	// While the connection tested is open, its Run before command runs
+	// for it: one the same is not started again, as a second would find
+	// its port taken, and Run after, which would end it under the
+	// connection, does not run.
+	// A connection connecting counts as open: its own connect runs them.
+	open := f.editing != nil && (f.editing.Status == connection.StatusConnected || f.editing.Status == connection.StatusConnecting)
+	reuse := open && f.editing.Config.RunsBefore() && sameBefore(f.editing.Config.OnConnect, cfg.OnConnect)
+	f.testReused, f.testAfterSkipped = reuse, open && cfg.RunsAfter()
+	// The test's commands end before a connect of the connection starts
+	// its own, as a session's do.
+	var prior <-chan struct{}
+	ending := make(chan struct{})
+	if f.editing != nil {
+		prior, ending = a.nextEnding(f.editing)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second+secretcmd.Timeout+readyWait(&cfg))
 	f.testCancel = cancel
 	reached := func(s db.ConnectStage) {
 		at := time.Now()
@@ -115,30 +138,69 @@ func (a *App) runTest(f *connForm, cfg db.Config) {
 	}
 	ctx = db.WithConnectProgress(ctx, reached)
 	known := a.knownHosts()
-	dataview.BackgroundResetOnPanic(a, func() { f.testing = false }, func() func() {
+	// The command the test started, which the reset stops when the test
+	// stops on a panic.
+	var proc *connectcmd.Process
+	dataview.BackgroundResetOnPanic(a, func() {
+		f.testing = false
+		a.endInBackground(ending, cfg, proc, false)
+	}, func() func() {
 		defer cancel()
 		start := time.Now()
 		var version, tlsState string
 		var server identifiedServer
 		reached(db.StageSecrets)
-		err := resolveCommandSecrets(ctx, &cfg)
+		err := prepareConnect(ctx, &cfg, prior)
+		beforeRan := false
+		if err == nil && reuse {
+			reached(db.StageCommand)
+		} else if err == nil {
+			proc, err = startBefore(ctx, &cfg, reached)
+			beforeRan = err == nil && cfg.RunsBefore()
+		}
+		opened := false
 		if err == nil {
-			var opened db.Store
-			if opened, err = db.OpenStore(ctx, cfg, known); err == nil {
-				server = identifyStore(ctx, opened)
-				version = cfg.Engine.Label() + " " + server.shownVersion(cfg.Engine, opened.ServerVersion(ctx))
-				tlsState = tlsStateOf(opened)
-				opened.Close()
+			var store db.Store
+			if store, err = db.OpenStore(ctx, cfg, known); err == nil {
+				opened = true
+				server = identifyStore(ctx, store)
+				version = cfg.Engine.Label() + " " + server.shownVersion(cfg.Engine, store.ServerVersion(ctx))
+				tlsState = tlsStateOf(store)
+				store.Close()
 			}
 		}
 		ended := time.Now()
 		elapsed := ended.Sub(start).Round(time.Millisecond)
+		ranAfter := !open && (beforeRan || opened)
+		if ranAfter && cfg.RunsAfter() {
+			a.Post(func() {
+				if f.testRun == run {
+					f.testAfter = hopShown{state: hopRunning}
+				}
+			})
+		}
+		afterAt := time.Now()
+		end := endCommands(cfg, proc, ranAfter)
+		afterTook := time.Since(afterAt)
+		close(ending)
 		return func() {
 			if f.testRun != run {
 				return
 			}
 			f.testing, f.testCancel = false, nil
 			f.testErr, f.testTLS, f.testEnded, f.testVersion = err, tlsState, ended, version
+			// What it ran on this computer is audited, as a connect's is; the
+			// route shows how it went.
+			if beforeRan {
+				a.Record(&cfg, beforeAudit(&cfg))
+			}
+			a.commandsEnded(cfg, end, false)
+			if end.ranAfter {
+				f.testAfter, f.testAfterErr = hopShown{state: hopPassed, took: afterTook}, end.afterErr
+				if end.afterErr != nil {
+					f.testAfter.state = hopFailed
+				}
+			}
 			var hk *sshtunnel.HostKeyError
 			switch {
 			case errors.As(err, &hk) && !hk.Mismatch:
@@ -203,4 +265,10 @@ func (a *App) cancelSheet(f *connForm, q *connectFlow) {
 		return
 	}
 	a.cancelFlow(q)
+}
+
+// sameBefore reports whether a and b run the same Run before command, the
+// same way.
+func sameBefore(a, b db.OnConnect) bool {
+	return a.Before == b.Before && a.KeepRunning == b.KeepRunning && a.ReadyAt == b.ReadyAt
 }

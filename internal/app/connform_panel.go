@@ -31,11 +31,12 @@ func hopView(c *ui.Context, h routeHop, shown hopShown, mark string, markColor u
 	pal := widgets.PaletteOf(c)
 	took := ""
 	if shown.took > 0 {
-		took = millis(shown.took)
+		took = shortDuration(shown.took)
 	}
 	if took != "" {
+		// The time, and the gaps on both sides of the spacer before it.
 		w, _ := c.MeasureText(0, ui.Span{Text: took, Size: widgets.TextMeta})
-		room -= w + 6
+		room -= w + 12
 	}
 	titleW, _ := c.MeasureText(0, ui.Span{Text: h.title, Size: widgets.TextBody, Weight: 600})
 	markW, _ := c.MeasureText(0, ui.Span{Text: mark, Size: widgets.TextMeta})
@@ -96,9 +97,15 @@ func hopView(c *ui.Context, h routeHop, shown hopShown, mark string, markColor u
 						tlsMark()
 					}
 					if h.detail != "" {
-						ui.Text(c, h.detail).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Shrink(1).Tooltip(h.detail)
+						d := ui.Text(c, h.detail).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Shrink(1).Tooltip(cmp.Or(h.tip, h.detail))
+						if h.mono {
+							d.Font(widgets.MonoFont)
+						}
 					}
 				})
+			}
+			if h.more != "" {
+				ui.Text(c, h.more).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Shrink(1).Tooltip(h.more)
 			}
 			if below != nil {
 				below()
@@ -151,7 +158,9 @@ func (a *App) routePanel(c *ui.Context, f *connForm, cfg *db.Config) {
 						mark, col := f.tlsMark(c, h, states[i].state)
 						below := a.panelAsk(c, f, q, route, states, i)
 						if facts != nil && len(facts[i]) > 0 {
-							h.detail = ""
+							h.detail, h.more = "", ""
+						} else {
+							h.more = f.hopMore(h, states[i].state)
 						}
 						switch {
 						case below != nil:
@@ -163,6 +172,9 @@ func (a *App) routePanel(c *ui.Context, f *connForm, cfg *db.Config) {
 						hopView(c, h, states[i], mark, col, i == len(route)-1, hopTitleRoom, below)
 					}
 				})
+				if q == nil || q.step != stepAgree {
+					runAfterHop(c, f, cfg)
+				}
 				ui.Box(c).Height(4)
 				routeResult(c, f, q, cfg)
 				a.testButton(c, f).FillWidth()
@@ -181,7 +193,7 @@ func shownRoute(f *connForm, cfg *db.Config) []routeHop {
 	case strings.TrimSpace(shown.Host) == "":
 		shown.Host = f.hostPlaceholder()
 	}
-	return formRoute(shown)
+	return formRoute(withAlias(shown))
 }
 
 // failureBlock holds, under the hop that failed, why: in plain words when
@@ -252,6 +264,10 @@ func routeResult(c *ui.Context, f *connForm, q *connectFlow, cfg *db.Config) {
 		text = "Saved. Connecting…"
 	case f.running() && f.testStage == db.StageSecrets:
 		text = "Reading the saved passwords…"
+	case f.running() && f.testStage == db.StageCommand:
+		text = "Starting the command…"
+	case f.running() && f.testStage == db.StageStatements:
+		text = "Running the statements…"
 	case f.running():
 		text = "Reaching " + hopName(f.testStage, cfg.Engine.IsFile()) + "…"
 	case f.runError() != nil && f.connecting != nil:
@@ -261,6 +277,8 @@ func routeResult(c *ui.Context, f *connForm, q *connectFlow, cfg *db.Config) {
 		icon, text, col = widgets.IconAlert, "Stopped at "+hopName(hop, cfg.Engine.IsFile()), t.Danger
 	case f.testStopped:
 		text = "Stopped"
+	case f.passed() && f.testAfterErr != nil:
+		icon, text, col = widgets.IconAlert, f.passedText(cfg)+", but Run after failed", t.Warning
 	case f.passed():
 		icon, text, col = widgets.IconCheck, f.passedText(cfg), t.Text
 	case f.testStale:
@@ -284,7 +302,7 @@ func (f *connForm) passedText(cfg *db.Config) string {
 		verb = "Opened"
 	}
 	if start, ok := f.testStarted[db.StageSecrets]; ok && !f.testEnded.IsZero() {
-		verb += " in " + millis(f.testEnded.Sub(start))
+		verb += " in " + shortDuration(f.testEnded.Sub(start))
 	}
 	if f.testVersion != "" {
 		verb += " · " + f.testVersion

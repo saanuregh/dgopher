@@ -139,8 +139,9 @@ No password, passphrase or proxy password is ever written to the file.
 | `tls` | `disable`, `prefer`, `require` or `verify-full` |
 | `caFile` | the CA certificate (PEM) to verify the server with |
 | `certFile`, `keyFile` | a client certificate and its key (PEM): both or neither, and only with TLS on |
-| `ssh` | an object: `enabled`, `host` and `user`; optional `port`, `keyPath`, `useAgent`, `passwordCommand`, and `jump`, a comma-separated list of `[user@]host[:port]` jump hosts. Ignored for SQLite and DuckDB. |
+| `ssh` | an object: `enabled`, `host` (a host name, or a `Host` of the user's `~/.ssh/config`) and `user` (optional when that `Host` sets `User`); optional `port`, `keyPath`, `useAgent`, `passwordCommand`, and `jump`, a comma-separated list of `[user@]host[:port]` jump hosts. Ignored for SQLite and DuckDB. |
 | `proxy` | an object: `kind` (`socks5` or `http`), `host`, `port`, and optional `user`; `host` and `port` are required with a `kind` |
+| `onConnect` | an object: `before` and `after` (command lines, run without a shell; not for SQLite and DuckDB), `keepRunning`, `readyAt` (`host:port`, with `keepRunning`), `readyWithin` (seconds, 0 to 300; 15 when omitted), and `statements` (SQL run on every session; SQL engines only) |
 
 ### Behavior
 

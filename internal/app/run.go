@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"dgopher/internal/db"
 	"dgopher/internal/keymap"
 	"dgopher/internal/settings"
 	"dgopher/internal/state"
@@ -235,13 +236,47 @@ func (a *App) shutdown() {
 		t.Close()
 	}
 	stopJobs(a.runningJobs())
+	// What connecting started on this computer ends with the app: connects
+	// and tests under way stop, kept commands stop and Run after commands
+	// run, for a while at most; how each went is recorded here, on the
+	// main thread.
+	for cn := range a.connecting {
+		a.endAttempt(cn, nil)
+	}
+	if f := a.connForm; f != nil && f.testCancel != nil {
+		f.testCancel()
+	}
+	type ending struct {
+		cfg db.Config
+		end commandsEnd
+	}
+	results := make(chan ending, len(a.conns))
+	var ends sync.WaitGroup
 	for _, cn := range a.conns {
 		closeStore(cn.Store)
+		if cn.Store != nil || cn.Command != nil {
+			cfg, proc, ran := cn.Config, cn.Command, cn.Store != nil
+			ends.Go(func() { results <- ending{cfg, endCommands(cfg, proc, ran)} })
+		}
+	}
+	ends.Go(stopLiveCommands)
+	ended := make(chan struct{})
+	go func() { ends.Wait(); close(ended) }()
+	select {
+	case <-ended:
+	case <-time.After(quitCommandsWait):
+	}
+	for len(results) > 0 {
+		r := <-results
+		a.commandsEnded(r.cfg, r.end, false)
 	}
 	for _, p := range a.projects {
 		p.Close()
 	}
 }
+
+// quitCommandsWait is how long quitting waits for Run after commands.
+const quitCommandsWait = 5 * time.Second
 
 // accelerator is a command's first key as the menu bar takes it, "" for
 // none.

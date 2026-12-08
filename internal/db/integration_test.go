@@ -2751,3 +2751,80 @@ func TestIntegrationIndexParentsWithoutSchema(t *testing.T) {
 		t.Fatalf("%q, want %q", advice[0].SQL, want)
 	}
 }
+
+// Statements on connect run on every connection of a server's pool, and
+// of the pool of another of its databases, after what the driver sends
+// as it connects.
+func TestITStatements(t *testing.T) {
+	integration(t)
+	ctx := context.Background()
+	pg := Config{Name: "pg statements", Engine: Postgres, Host: "127.0.0.1", Port: 15432, User: "postgres", Password: "dgopher", Database: "postgres"}
+	mysql := Config{Name: "mysql statements", Engine: MySQL, Host: "127.0.0.1", Port: 13306, User: "root", Password: "dgopher", Database: "shop", ReadOnly: true}
+	ch := Config{Name: "ch statements", Engine: ClickHouse, Host: "127.0.0.1", Port: 19000, User: "default", Password: "dgopher", Database: "default"}
+	for _, c := range []struct {
+		cfg        Config
+		statements string
+		sent       []string // recorded as a connection opens
+		check      string
+		want       string
+		database   string // another database whose pool runs them too
+	}{
+		{pg, "SET search_path = it_statements, public; SET application_name = 'dgopher-it'",
+			[]string{"SET search_path = it_statements, public", "SET application_name = 'dgopher-it'"},
+			"SELECT current_setting('search_path') || ' ' || current_setting('application_name')", "it_statements, public dgopher-it", "template1"},
+		{mysql, "SET SESSION sql_mode = 'ANSI_QUOTES'; SET @dgopher_it = 42",
+			[]string{"SET transaction_read_only = 1", "SET SESSION sql_mode = 'ANSI_QUOTES'", "SET @dgopher_it = 42"},
+			"SELECT CONCAT(@@SESSION.sql_mode, ' ', @dgopher_it)", "ANSI_QUOTES 42", ""},
+		{ch, "SET max_threads = 3", []string{"SET max_threads = 3"},
+			"SELECT toString(getSetting('max_threads'))", "3", ""},
+	} {
+		t.Run(c.cfg.Name, func(t *testing.T) {
+			skipUnlessRunning(t, c.cfg)
+			cfg := c.cfg
+			cfg.OnConnect.Statements = c.statements
+			l := captureSends(t, cfg.Name)
+			d, err := Open(ctx, cfg, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			if got := texts(l.take()); len(got) < len(c.sent) || !slices.Equal(got[:len(c.sent)], c.sent) {
+				t.Fatalf("recorded as it opened %q, want first %q", got, c.sent)
+			}
+			// Two sessions at once hold two connections of the pool.
+			check := func(d *DB, which string) {
+				var sessions []*Session
+				for range 2 {
+					s, err := d.Session(ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer s.Close()
+					sessions = append(sessions, s)
+				}
+				for i, s := range sessions {
+					if row, _ := queryOne(t, s, c.check); Display(row[0]) != c.want {
+						t.Errorf("%s, session %d: %v, want %q", which, i+1, row, c.want)
+					}
+				}
+			}
+			check(d, "the pool")
+			if c.database != "" {
+				other, err := d.Database(ctx, c.database)
+				if err != nil {
+					t.Fatal(err)
+				}
+				check(other, c.database)
+			}
+
+			bad := c.cfg
+			bad.OnConnect.Statements = c.statements + "; SELECT no_such_column_xyz"
+			_, err = Open(ctx, bad, nil)
+			var se *StatementError
+			n := strings.Count(c.statements, ";") + 2
+			if !errors.As(err, &se) || se.N != n || se.Of != n || HopOf(err) != StageStatements {
+				t.Fatalf("a failing statement: %v (%+v), hop %v", err, se, HopOf(err))
+			}
+		})
+	}
+}

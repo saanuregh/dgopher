@@ -17,11 +17,16 @@ const (
 	// StageSecrets reads the connection's saved secrets. The app reads
 	// them before calling Open, so it reports this stage itself.
 	StageSecrets ConnectStage = iota
+	// StageCommand runs the Run before command, which the app runs and
+	// reports itself, as StageSecrets.
+	StageCommand
 	StageProxy
 	StageSSH
 	// StageServer connects to the server and logs in, in one step: every
 	// driver does both in one call.
 	StageServer
+	// StageStatements runs the statements on connect on the first session.
+	StageStatements
 	// StageDone: the store is open.
 	StageDone
 )
@@ -31,12 +36,16 @@ func (s ConnectStage) Label() string {
 	switch s {
 	case StageSecrets:
 		return "Saved secrets"
+	case StageCommand:
+		return "Command"
 	case StageProxy:
 		return "Proxy"
 	case StageSSH:
 		return "SSH tunnel"
 	case StageServer:
 		return "Server"
+	case StageStatements:
+		return "Statements"
 	case StageDone:
 		return "Connected"
 	}
@@ -104,7 +113,16 @@ func HopOf(err error) ConnectStage {
 	var proxyErr *netproxy.Error
 	var redacted *redactedError
 	var sshErr *sshtunnel.HopError
+	var cmdErr *CommandError
+	var stmtErr *StatementError
+	var sshConfigErr *SSHConfigError
 	switch {
+	case errors.As(err, &sshConfigErr):
+		return StageSSH
+	case errors.As(err, &cmdErr):
+		return StageCommand
+	case errors.As(err, &stmtErr):
+		return StageStatements
 	case errors.As(err, &proxyErr):
 		return StageProxy
 	case errors.As(err, &redacted):

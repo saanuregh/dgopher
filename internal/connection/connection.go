@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"dgopher/internal/connectcmd"
 	"dgopher/internal/db"
 	"dgopher/internal/project"
 	"dgopher/internal/sqltext"
@@ -47,6 +48,9 @@ type Conn struct {
 	// connected.
 	Store   db.Store
 	Version string
+	// Command is the Run before command kept running for the open
+	// store, nil when there is none; it stops when the store closes.
+	Command *connectcmd.Process
 	Waiters []func()
 	// HeldAt is when something last held the connection, as a tab open
 	// on it; its pool keeps when it last sent something (db.DB.LastUsed).

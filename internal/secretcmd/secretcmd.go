@@ -112,13 +112,9 @@ func RunArgv(ctx context.Context, argv []string) (string, error) {
 	if len(argv) == 0 {
 		return "", errors.New("the command is empty")
 	}
-	argv = slices.Clone(argv)
-	if strings.HasPrefix(argv[0], "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("expanding ~ in the command: %w", err)
-		}
-		argv[0] = filepath.Join(home, argv[0][2:])
+	argv, err := ExpandHome(argv)
+	if err != nil {
+		return "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
@@ -131,7 +127,7 @@ func RunArgv(ctx context.Context, argv []string) (string, error) {
 	cmd.Stderr = &stderr
 	// A child that hands its pipes to a grandchild would otherwise keep Wait blocked after the kill.
 	cmd.WaitDelay = 2 * time.Second
-	err := cmd.Run()
+	err = cmd.Run()
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return "", errors.New("the command was cancelled")
 	}
@@ -142,7 +138,7 @@ func RunArgv(ctx context.Context, argv []string) (string, error) {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			msg := stderr.data[:min(len(stderr.data), stderrShown)]
-			detail := maskTokens(strings.TrimSpace(strings.ToValidUTF8(string(msg), "")))
+			detail := MaskTokens(strings.TrimSpace(strings.ToValidUTF8(string(msg), "")))
 			return "", &CommandError{Command: argv[0], Status: exitErr.ExitCode(), Stderr: detail}
 		}
 		return "", fmt.Errorf("running %s: %w", argv[0], err)
@@ -160,6 +156,20 @@ func RunArgv(ctx context.Context, argv []string) (string, error) {
 		return "", errors.New("the command printed nothing")
 	}
 	return out, nil
+}
+
+// ExpandHome returns argv with a leading "~/" of its program expanded
+// to the home folder, as a shell would; argv itself is not changed.
+func ExpandHome(argv []string) ([]string, error) {
+	argv = slices.Clone(argv)
+	if len(argv) > 0 && strings.HasPrefix(argv[0], "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, fmt.Errorf("expanding ~ in the command: %w", err)
+		}
+		argv[0] = filepath.Join(home, argv[0][2:])
+	}
+	return argv, nil
 }
 
 // CommandError is a command that exited with a status other than 0. Its
@@ -208,8 +218,8 @@ func AuditText(err error) string {
 
 var tokenRe = regexp.MustCompile(`[A-Za-z0-9_\-+/=.:]{20,}`)
 
-// maskTokens hides long runs that may be a secret a tool printed in its
+// MaskTokens hides long runs that may be a secret a tool printed in its
 // diagnostics, as a token in a verbose log.
-func maskTokens(s string) string {
+func MaskTokens(s string) string {
 	return tokenRe.ReplaceAllString(s, "[hidden]")
 }
