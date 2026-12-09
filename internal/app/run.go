@@ -291,7 +291,7 @@ func accelerator(id string) string {
 // menu bar takes the first key of each, where there is one, and the window
 // the others.
 var menuCommands = []string{keymap.Settings, keymap.NewConnection, keymap.NewEditor, keymap.OpenScript, keymap.OpenURL, keymap.AddFolder,
-	keymap.CloseTab, keymap.CloseAllTabs, keymap.ReopenTab, keymap.Palette, keymap.OpenTable, keymap.History, keymap.AuditLog, keymap.ToggleSidebar, keymap.FullScreen, keymap.Quit, keymap.OpenKeymap, keymap.NewNotebook, keymap.ToggleChat, keymap.ShowLatestError, keymap.ToggleNotifications,
+	keymap.CloseTab, keymap.CloseAllTabs, keymap.ReopenTab, keymap.Palette, keymap.OpenTable, keymap.History, keymap.AuditLog, keymap.ToggleSidebar, keymap.FullScreen, keymap.Quit, keymap.OpenKeymap, keymap.NewNotebook, keymap.ToggleChat, keymap.ShowLatestError, keymap.PendingTransactions, keymap.ToggleNotifications,
 	keymap.ZoomIn, keymap.ZoomOut, keymap.ZoomReset}
 
 // menuAction is what a command of the menu bar does.
@@ -345,6 +345,8 @@ func (a *App) menuAction(id string) func() {
 		return a.openAudit
 	case keymap.ShowLatestError:
 		return a.showLatestError
+	case keymap.PendingTransactions:
+		return a.openPendingTx
 	case keymap.ToggleNotifications:
 		return a.toggleNotificationsByKey
 	case keymap.ToggleSidebar:
@@ -431,6 +433,7 @@ func (a *App) appMenus() []menuGroup {
 			cmd("Open Table…", keymap.OpenTable),
 			cmd("Query History", keymap.History),
 			cmd("Audit Log", keymap.AuditLog),
+			cmd("Pending Transactions", keymap.PendingTransactions),
 			cmd("Toggle Sidebar", keymap.ToggleSidebar),
 			cmd("AI Chat", keymap.ToggleChat),
 			{},

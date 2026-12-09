@@ -62,6 +62,9 @@ type ViewerSource struct {
 	// TxChanged reports the session's transaction state after a read or an apply, as SessionTx
 	// reads it.
 	TxChanged func(own, inside db.TxState)
+	// Logged, when set, is told of the changes an apply ran, before TxChanged, and the session's
+	// transaction after them, its own or the one it runs inside (connection.TxLog.Add).
+	Logged func(changes []connection.TxStatement, after db.TxState)
 	// TxOwner names the tab whose transaction the session's statements run
 	// inside, on a connection every session shares, "" when unknown; nil
 	// when no tab names it.
@@ -1107,6 +1110,7 @@ func (v *Viewer) apply(stmts, shown []db.Statement) {
 		} else {
 			err = fmt.Errorf("a transaction is open and %s cannot nest the changes in it (%w): commit or roll it back first", engine, err)
 		}
+		var logged []connection.TxStatement
 		for i := 0; err == nil && i < len(stmts); i++ {
 			if applyStep != nil {
 				applyStep("statement", i)
@@ -1122,7 +1126,14 @@ func (v *Viewer) apply(stmts, shown []db.Statement) {
 			if err == nil && s.Want >= 0 && n >= 0 && n != s.Want {
 				err = fmt.Errorf("%s\nchanged %d rows instead of %d: nothing was applied", shown[i].Preview(), n, s.Want)
 			}
-			v.a.RecordRun(cfg, audit.KindEdit, database, shown[i].Preview(), n, time.Since(start), err)
+			took := time.Since(start)
+			v.a.RecordRun(cfg, audit.KindEdit, database, shown[i].Preview(), n, took, err)
+			// A preview, its values inlined for reading: not to be run as it is.
+			ran := connection.TxStatement{At: start, SQL: shown[i].Preview(), Rows: n, Writes: true, Took: took, Partial: true}
+			if err != nil {
+				ran.Err = err.Error()
+			}
+			logged = append(logged, ran)
 		}
 		if applyStep != nil {
 			applyStep("finish", len(stmts))
@@ -1188,8 +1199,14 @@ func (v *Viewer) apply(stmts, shown []db.Statement) {
 		}
 		v.a.Record(&cfg, outcome)
 		own, inside := SessionTx(sess)
+		if err != nil && undoErr == nil {
+			logged = nil // rolled back, to the savepoint or with the batch's own transaction
+		}
 		v.a.Post(func() {
 			v.applying = false
+			if v.source.Logged != nil && len(logged) > 0 {
+				v.source.Logged(logged, cmp.Or(own, inside))
+			}
 			v.source.TxChanged(own, inside)
 			// A lost connection took what the session had set with it, as
 			// a refusal says (noteReset); the owner reads its schema

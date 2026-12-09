@@ -1445,6 +1445,12 @@ func (q *Tab) execute(stmts []safety.Statement, writes bool, explain *db.Explain
 			if guard != nil {
 				err = guard.finish(ctx, rows, err)
 			}
+			ran := connection.TxStatement{At: start, SQL: cmp.Or(s.Typed, s.SQL), Rows: rows, Writes: !res.rowsMode,
+				Control: safety.ControlsTransaction(cfg.Engine, s), Took: res.elapsed}
+			if err != nil {
+				ran.Err = err.Error()
+			}
+			txOwn, txInside := dataview.SessionTx(sess)
 			if err != nil {
 				res.err = err.Error()
 				res.errInfo = db.DescribeError(err)
@@ -1460,6 +1466,11 @@ func (q *Tab) execute(stmts []safety.Statement, writes bool, explain *db.Explain
 			}
 			messages := sess.TakeMessages()
 			q.a.Post(func() {
+				// A statement may end the transaction and the next begin
+				// another, within the run: each is followed as it ends, so
+				// that the next has its own log and opening time.
+				q.Log().Add(ran, cmp.Or(txOwn, txInside))
+				q.Times().Set(txOwn, q.a.Now())
 				for _, m := range messages {
 					q.note(m, res.sql, false)
 				}
@@ -2440,6 +2451,7 @@ func (q *Tab) newView(res *result, c *db.Cursor, rows [][]any, done bool, stop c
 		AdoptSession:   q.adoptSession,
 		SessionBusy:    func() string { return q.sessionBusy(res) },
 		TxChanged:      q.setTx,
+		Logged:         q.LogRan,
 		TxOwner:        q.TxOwner,
 		SessionReset:   q.rereadSchema,
 		Rerun:          func() { q.rerun(s) },

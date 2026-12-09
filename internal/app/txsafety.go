@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,9 +21,13 @@ import (
 type txHolder interface {
 	widgets.Tab
 	OpenTx() bool
+	// TxFailed reports the transaction failed: it only rolls back.
+	TxFailed() bool
 	// Busy reports work on the session, which keeps the transaction in use.
 	Busy() bool
 	Times() *connection.TxTimes
+	// Log is what the session ran in its transaction.
+	Log() *connection.TxLog
 	// FinishTx commits or rolls back, then calls then on the main thread.
 	FinishTx(commit bool, then func(error))
 	// RefreshTx reads the transaction again on a connection every session
@@ -78,19 +83,32 @@ func (a *App) openTxTabs(conns ...*connection.Conn) []txHolder {
 // then does not run and the failures are shown, the others committed. A
 // transaction another tab already ended has nothing left to commit.
 func (a *App) commitThen(txs []txHolder, then func()) {
-	left := len(txs)
-	var errs []string
-	for _, h := range txs {
-		h.FinishTx(true, func(err error) {
+	endEach(txs, true, func(errs []error) {
+		var failed []string
+		for i, err := range errs {
 			if err != nil && !errors.Is(err, db.ErrNoTransaction) {
-				errs = append(errs, h.Title()+": "+err.Error())
+				failed = append(failed, txs[i].Title()+": "+err.Error())
 			}
+		}
+		if len(failed) > 0 {
+			a.ShowError("Could not commit", strings.Join(failed, "\n"))
+			return
+		}
+		then()
+	})
+}
+
+// endEach commits or rolls back each transaction (FinishTx), then calls
+// then once all have answered, with each one's error by index; with none
+// to end, then is not called.
+func endEach(txs []txHolder, commit bool, then func(errs []error)) {
+	errs := make([]error, len(txs))
+	left := len(txs)
+	for i, h := range txs {
+		h.FinishTx(commit, func(err error) {
+			errs[i] = err
 			if left--; left == 0 {
-				if len(errs) > 0 {
-					a.ShowError("Could not commit", strings.Join(errs, "\n"))
-					return
-				}
-				then()
+				then(errs)
 			}
 		})
 	}
@@ -102,6 +120,13 @@ type idleWarning struct {
 	tab      txHolder
 	deadline time.Time
 	used     time.Time // the tab's last use when warned: a newer one cancels
+}
+
+// idleRollback is the transaction the idle limit rolled back last, which
+// Pending Transactions names so.
+type idleRollback struct {
+	h      txHolder
+	opened time.Time
 }
 
 // idleWarnAhead is how long the warning shows before the rollback.
@@ -173,6 +198,15 @@ func (a *App) followSharedTx(c *ui.Context) {
 // their transactions (followSharedTx).
 func (a *App) checkIdleTransactions(c *ui.Context) {
 	a.followSharedTx(c)
+	if h := a.idleRolledBack.h; h != nil {
+		open := false
+		for _, t := range a.everyTab() {
+			open = open || t == h
+		}
+		if !open {
+			a.idleRolledBack = idleRollback{} // its tab closed: kept, it would hold it
+		}
+	}
 	if w := a.idleWarn; w != nil {
 		if !w.tab.OpenTx() || !w.tab.Times().Used.Equal(w.used) {
 			a.idleWarn = nil // ended, or used since the warning
@@ -184,6 +218,7 @@ func (a *App) checkIdleTransactions(c *ui.Context) {
 			if h.Busy() {
 				return // it came back to work: no longer idle
 			}
+			opened := h.Times().Opened
 			h.FinishTx(false, func(err error) {
 				switch {
 				case errors.Is(err, db.ErrNoTransaction):
@@ -192,6 +227,7 @@ func (a *App) checkIdleTransactions(c *ui.Context) {
 					a.ShowReport(widgets.ErrorReportOf("Could not roll back the idle transaction of "+h.Title(), err))
 					return
 				}
+				a.idleRolledBack = idleRollback{h: h, opened: opened}
 				a.Record(&cfg, audit.Event{Kind: audit.KindConfirm, Detail: "rolled back the transaction of " + h.Title() + ", idle past the connection's limit"})
 				a.Toast("Rolled back the idle transaction of "+h.Title(), "", nil)
 				a.notifyIdleTx(h, "Rolled back idle transaction", "idle past the connection's limit")
@@ -278,7 +314,9 @@ func (a *App) idleWarningView(c *ui.Context) {
 	}
 }
 
-// txIndicator lists the open transactions in the status bar.
+// txIndicator lists the open transactions in the status bar. It says,
+// in its text and its color, when one failed or is on production, so
+// that the risk shows without opening it.
 func (a *App) txIndicator(c *ui.Context) {
 	txs := a.openTxTabs()
 	if len(txs) == 0 {
@@ -288,12 +326,45 @@ func (a *App) txIndicator(c *ui.Context) {
 	if len(txs) > 1 {
 		label = fmt.Sprintf("%d open transactions", len(txs))
 	}
-	b := widgets.Appear(ui.ButtonBase(c.Key("open-transactions")).Padding(1, 8).Radius(widgets.RadiusSmall).Background(widgets.TintStrong(c.Theme().Warning)).Label(label))
+	var failed, prod []string
+	for _, h := range txs {
+		if h.TxFailed() {
+			failed = append(failed, h.Title())
+		}
+		if h.Connection().Config.Env == db.Production {
+			prod = append(prod, h.Connection().Config.Name)
+		}
+	}
+	tone := c.Theme().Warning
+	var tips []string
+	if len(failed) > 0 {
+		label += fmt.Sprintf(" · %d failed", len(failed))
+		tone = c.Theme().Danger
+		tips = append(tips, "Failed, roll back to go on: "+strings.Join(failed, ", "))
+	}
+	if len(prod) > 0 {
+		label += " · PROD"
+		if len(failed) == 0 {
+			tone = widgets.EnvironmentColor(db.Production)
+		}
+		tips = append(tips, "On production: "+strings.Join(slices.Compact(slices.Sorted(slices.Values(prod))), ", "))
+	}
+	b := widgets.Appear(ui.ButtonBase(c.Key("open-transactions")).Padding(1, 8).Radius(widgets.RadiusSmall).Background(widgets.TintStrong(tone)).Label(label))
+	if len(tips) > 0 {
+		b.Tooltip(strings.Join(tips, "\n"))
+	}
 	b.Children(func() { ui.Text(c, label).FontSize(widgets.TextSmall).Bold().ContentTransition(ui.ContentTransition{}) })
 	b.Menu(func(m *ui.Menu) {
+		if m.Item("Pending Transactions…").Chosen() {
+			a.openPendingTx()
+		}
+		m.Separator()
 		for _, h := range txs {
-			age := a.now.Sub(h.Times().Opened).Round(time.Second)
-			if m.Item(fmt.Sprintf("%s — %s — open %s", h.Title(), h.Connection().Config.Name, age)).Chosen() {
+			item := h.Title() + " — " + h.Connection().Config.Name
+			if opened := h.Times().Opened; !opened.IsZero() {
+				item += " — open " + a.now.Sub(opened).Round(time.Second).String()
+			}
+			if m.Item(item).Chosen() {
 				a.ActivateTab(func(t widgets.Tab) bool { return t == h })
 			}
 		}

@@ -319,7 +319,42 @@ statement was written. A comment before `BEGIN`, `ROLLBACK TO SAVEPOINT`,
 an implicit commit ends it.
 
 The title bar lists every open transaction and how long it has been
-open.
+open. Its button turns red and says so when one of them is on production
+("· PROD") or has failed ("· 1 failed"); hover it for which.
+
+### Pending transactions
+
+**Pending Transactions** (⌘K ⌘P, the palette, the View menu, or the first
+item of the title bar's "open transactions" menu) lists every open
+transaction of every editor and table tab in one tab:
+
+- One row per transaction: environment, connection, tab, state, rows
+  changed, statements and how long it has been open. A row's state says
+  when the transaction failed (it only rolls back), when a statement is
+  running in it, and when the idle limit is about to roll it back.
+- Below the list are the statements the cursor row's transaction ran, in
+  order: time, text, rows changed or returned, and duration. They are kept
+  in memory only, the latest 1,000 per transaction, with secrets hidden as
+  in the audit log. Query history keeps every run as before.
+- **Commit** (`c`) and **Roll Back** (`r`) end the chosen transactions;
+  ⌘⌥⇧↵ and ⌘⌥⇧R work too. ↑ ↓ move, ⇧↑ ⇧↓ and Space choose several, ⌘A
+  chooses all, `g` or ↵ goes to the tab, and ⌘C copies the statements
+  as a script to run again, leaving out those not kept as they ran: one
+  with a secret hidden, cut at 4 KiB, or a grid change.
+- A commit of more than one transaction, or of one on production, asks
+  once, naming each. A rollback never asks, as the idle rollback does not.
+- Each commit and rollback goes the way the tab's own Commit and Roll Back
+  go, so the audit log has the same entries.
+- An ended row stays, dimmed, with its statements, until you leave the
+  tab.
+
+On DuckDB and in-memory SQLite, where every tab shares one transaction,
+only the tab that began it has a row; the statements of the tabs running
+inside it show in that row, marked with their tab.
+
+DBeaver shows pending transactions in a dialog and a transaction log per
+editor. Here it is one tab, with several transactions ended at once, the
+environment and state of each, and single keys.
 
 MySQL's `SET autocommit = 0` does not open a transaction. The next
 statement that reads or writes a table does. Until then the editor's bar
