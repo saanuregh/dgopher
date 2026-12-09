@@ -177,9 +177,11 @@ type App struct {
 	bookmarkLists map[string]bookmarkList
 	quitting      bool // the user agreed to what quitting loses
 	idleWarn      *idleWarning
-	snippetForm   *snippetForm
-	history       *historyState
-	toasts        []pendingToast // shown in the next frame
+	// idleRolledBack is the transaction the idle limit rolled back last.
+	idleRolledBack idleRollback
+	snippetForm    *snippetForm
+	history        *historyState
+	toasts         []pendingToast // shown in the next frame
 	// identified are the servers found on connect to be other engines
 	// than their connections are set to, told of in the next frame.
 	identified []identifiedConn

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"strings"
 
+	"dgopher/internal/db"
 	"dgopher/internal/project"
 	"dgopher/internal/store"
 	"dgopher/internal/ui/widgets"
@@ -156,7 +157,12 @@ func (a *App) queriesTab(c *ui.Context, h *historyState) {
 						ui.Text(c, "failed").FontSize(widgets.TextMeta).TextColor(t.Danger).Tooltip(e.Error)
 					}
 				})
-				ui.Text(c, widgets.OneLine(e.SQL, 220)).Font(widgets.MonoFont).FontSize(widgets.TextSmall).SingleLine()
+				if cn := a.connByID(e.ConnectionID); cn != nil && cn.Config.Engine.IsSQL() {
+					widgets.SQLLine(c, e.SQL, db.LexDialect(cn.Config.Engine), 220).FontSize(widgets.TextSmall).SingleLine()
+				} else {
+					// Redis and MongoDB commands, and those of a connection since removed.
+					ui.Text(c, widgets.OneLine(e.SQL, 220)).Font(widgets.MonoFont).FontSize(widgets.TextSmall).SingleLine()
+				}
 			})
 		}).Grow(1).Label("History").Dividers(1, t.Border)
 	})

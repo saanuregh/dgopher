@@ -37,6 +37,7 @@ action by the name keymap.json gives it, as `editor::Run`.
 | ⌘Y | Query history |
 | ⌘⇧A | Audit log |
 | ⌘K ⌘E | Show the latest error |
+| ⌘K ⌘P | Pending transactions: every open transaction, to commit or roll back |
 | ⌘⇧N | Notifications: every error and message of this session |
 | ⌘, | Settings |
 | ⌘K ⌘S | Open keymap.json |
@@ -211,6 +212,12 @@ A notebook's cells are editors: the SQL editor's keys work in them too.
 | MongoDB console | ⌘↵, F5 | Run the statement at the caret, or those selected |
 | MongoDB console | ⌘⇧↵, ⌥X | Run every statement |
 | Dashboard | F5 | Run the panels again |
+| Pending transactions | ↑, ↓ (fixed) | Move to the next or previous transaction |
+| Pending transactions | ⇧↑, ⇧↓, Space, ⌘A (fixed) | Choose several transactions, or all |
+| Pending transactions | c (fixed), ⌘⌥⇧↵ | Commit the chosen transactions |
+| Pending transactions | r (fixed), ⌘⌥⇧R | Roll back the chosen transactions |
+| Pending transactions | g, ↵ (fixed) | Go to the transaction's tab |
+| Pending transactions | ⌘C (fixed) | Copy the transaction's statements as a script |
 | ER diagram | ↵ | Open the chosen table's data |
 | ER diagram | Arrows | Move the chosen table |
 | Connection form | ⌘K (fixed) | Go to the engine list's search box, which also takes a URL |

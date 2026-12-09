@@ -77,6 +77,7 @@ func NewTableTabWith(a Host, cn *connection.Conn, database string, obj db.Object
 		Session:      func() *db.Session { return t.sess },
 		AdoptSession: t.adoptSession,
 		TxChanged:    t.setTx,
+		Logged:       t.LogRan,
 		TxOwner:      t.TxOwner,
 		Bars:         t.txBar,
 		ShowDDL:      func() { t.Page = PageDDL },

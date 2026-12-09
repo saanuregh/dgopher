@@ -19,6 +19,7 @@ const (
 	History             = "workspace::QueryHistory"
 	AuditLog            = "workspace::AuditLog"
 	ShowLatestError     = "workspace::ShowLatestError"
+	PendingTransactions = "workspace::PendingTransactions"
 	ToggleNotifications = "workspace::ToggleNotifications"
 	Settings            = "app::OpenSettings"
 	OpenKeymap          = "app::OpenKeymap"
@@ -206,6 +207,7 @@ var Commands = []Command{
 	command(History, Global, "Query history", "cmd-y"),
 	command(AuditLog, Global, "Audit log", "cmd-shift-a"),
 	command(ShowLatestError, Global, "Show the latest error", "cmd-k cmd-e"),
+	command(PendingTransactions, Global, "Pending transactions: every open transaction, to commit or roll back", "cmd-k cmd-p"),
 	command(ToggleNotifications, Global, "Notifications: every error and message of this session", "cmd-shift-n"),
 	command(Settings, Global, "Settings", "cmd-,"),
 	command(OpenKeymap, Global, "Open keymap.json, the keys you set", "cmd-k cmd-s"),
@@ -287,10 +289,10 @@ var Commands = []Command{
 	command(GoToError, Editor, "Put the caret where the statement failed", "f8"),
 	command(Save, Editor, "Save the file now (it also saves as you type)", "cmd-s"),
 	command(SaveAs, Editor, "Save the editor as a file", "cmd-shift-s"),
-	command(Commit, Editor, "Commit the open transaction, an editor's or a table's", "cmd-alt-shift-enter"),
+	command(Commit, Editor, "Commit the open transaction, an editor's or a table's, or those chosen in Pending Transactions", "cmd-alt-shift-enter"),
 	// Rolling back loses the transaction's work: its key takes three
 	// modifiers, so it is hard to press by accident.
-	command(Rollback, Editor, "Roll back the open transaction, an editor's or a table's", "cmd-alt-shift-r"),
+	command(Rollback, Editor, "Roll back the open transaction, an editor's or a table's, or those chosen in Pending Transactions", "cmd-alt-shift-r"),
 	command(ToggleNotebook, Editor, "Show the editor as a notebook of cells, or as one script", "cmd-k cmd-n"),
 
 	command(RunCellAdvance, Notebook, "Run the cell and go to the next, made when there is none", "shift-enter"),

@@ -102,6 +102,7 @@ func (a *App) paletteItems(tablesFirst bool) []paletteItem {
 		paletteItem{title: "Import from DBeaver…", detail: "its saved connections", group: "Command", icon: widgets.IconPlug, run: func() { a.openDBeaverImport(nil) }},
 		paletteItem{title: "Query History", key: keymap.History, group: "Command", icon: widgets.IconHistory, run: func() { a.openHistory() }},
 		paletteItem{title: "Audit Log", detail: "who did what, verifiable", key: keymap.AuditLog, group: "Command", icon: widgets.IconShield, run: a.openAudit},
+		paletteItem{title: "Pending Transactions", detail: "every open transaction, to commit or roll back", key: keymap.PendingTransactions, group: "Command", icon: widgets.IconLayers, run: a.openPendingTx},
 		paletteItem{title: "Show Latest Error", key: keymap.ShowLatestError, group: "Command", icon: widgets.IconAlert, run: a.showLatestError},
 		paletteItem{title: "Notifications", detail: "every error and message of this session", key: keymap.ToggleNotifications, group: "Command", icon: widgets.IconBell, run: a.toggleNotificationsByKey},
 		paletteItem{title: "Settings…", key: keymap.Settings, group: "Command", icon: widgets.IconSettings, run: a.openSettings},

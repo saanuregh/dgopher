@@ -58,11 +58,28 @@ type SessionTxState struct {
 	owner    string
 	// times is when the session's transaction opened and was last used.
 	times connection.TxTimes
+	// log is what the session ran in its transaction.
+	log connection.TxLog
 }
 
 func (s *SessionTxState) OpenTx() bool { return s.Tx != db.TxNone }
 
+// TxFailed reports the session's transaction failed: it only rolls back.
+func (s *SessionTxState) TxFailed() bool { return s.Tx == db.TxFailed }
+
 func (s *SessionTxState) Times() *connection.TxTimes { return &s.times }
+
+// Log is what the session ran since its transaction began, its own or one
+// it runs inside.
+func (s *SessionTxState) Log() *connection.TxLog { return &s.log }
+
+// LogRan keeps statements the session ran, with its transaction after
+// them (ViewerSource.Logged).
+func (s *SessionTxState) LogRan(ran []connection.TxStatement, after db.TxState) {
+	for _, st := range ran {
+		s.log.Add(st, after)
+	}
+}
 
 // InTx reports a transaction open on the session, its own or one it runs
 // inside.
@@ -72,6 +89,9 @@ func (s *SessionTxState) InTx() bool { return s.Tx != db.TxNone || s.InsideTx !=
 func (s *SessionTxState) KeepTx(own, inside db.TxState, now time.Time) {
 	s.Tx, s.InsideTx = own, inside
 	s.times.Set(own, now)
+	if own == db.TxNone && inside == db.TxNone {
+		s.log.End()
+	}
 }
 
 // TellFinishTx tells what waited for the transaction's end (FinishTx)

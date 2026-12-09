@@ -2,6 +2,7 @@ package widgets
 
 import (
 	"fmt"
+	"hash/maphash"
 	"runtime"
 	"strconv"
 	"strings"
@@ -10,6 +11,9 @@ import (
 	"unicode/utf8"
 
 	"dgopher/internal/settings"
+	"dgopher/internal/sqltext"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // KeyLabel writes a shortcut as the platform does: ⌘ on macOS, Ctrl
@@ -129,6 +133,97 @@ func OneLine(s string, n int) string {
 		return string(r[:n]) + "…"
 	}
 	return s
+}
+
+// SQLLine is a statement on one line, as OneLine writes it, in the
+// editor's colors for d: for lists of statements, as query history's.
+func SQLLine(c *ui.Context, sql string, d sqltext.Dialect, n int) ui.Element {
+	pal := PaletteOf(c)
+	key := sqlLineKey{dialect: d, n: n, palette: pal}
+	if len(sql) <= sqlLineKeyMax {
+		key.sql = sql
+	} else {
+		// A large script is kept by its hash, not held whole.
+		key.sum, key.size = maphash.String(sqlLineSeed, sql), len(sql)
+	}
+	line, ok := sqlLines[key]
+	if !ok {
+		if len(sqlLines) >= sqlLinesMax {
+			clear(sqlLines)
+		}
+		line = sqlLineDrawn{spans: sqlLineSpans(sql, d, pal.Syntax, n), text: OneLine(sql, n)}
+		sqlLines[key] = line
+	}
+	return ui.RichText(c, line.spans...).Font(MonoFont).Label(line.text)
+}
+
+// sqlLines keeps the runs of the lines SQLLine drew, as tokenizing a
+// thousand statements every frame takes tens of milliseconds; it is
+// emptied once it holds sqlLinesMax, and read on the main thread alone.
+var sqlLines = map[sqlLineKey]sqlLineDrawn{}
+
+type sqlLineDrawn struct {
+	spans []ui.Span
+	text  string
+}
+
+const sqlLinesMax = 4096
+
+type sqlLineKey struct {
+	sql     string
+	sum     uint64
+	size    int
+	dialect sqltext.Dialect
+	n       int
+	palette *Palette
+}
+
+// sqlLineKeyMax is the longest statement sqlLines holds as its key.
+const sqlLineKeyMax = 4096
+
+var sqlLineSeed = maphash.MakeSeed()
+
+// sqlLineSpans are the runs of SQLLine, each token in its kind's color;
+// identifiers, punctuation and what has no color take the text's. The
+// statement is read in its lines, so that a line comment ends where its
+// line did, then put on one, cut at n characters as OneLine cuts it.
+func sqlLineSpans(sql string, d sqltext.Dialect, syntax map[sqltext.Kind]ui.Color, n int) []ui.Span {
+	var spans []ui.Span
+	left, space := n, false
+	add := func(text string, col ui.Color) {
+		if last := len(spans) - 1; last >= 0 && spans[last].Color == col {
+			spans[last].Text += text
+			return
+		}
+		spans = append(spans, ui.Span{Text: text, Color: col})
+	}
+	for _, tok := range sqltext.Tokenize(sql, d) {
+		text := strings.Join(strings.Fields(tok.Text), " ")
+		if text == "" {
+			space = len(spans) > 0
+			continue
+		}
+		if space {
+			if left <= 0 {
+				add("…", ui.Color{})
+				return spans
+			}
+			add(" ", ui.Color{})
+			left--
+			space = false
+		}
+		r := []rune(text)
+		if len(r) > left {
+			if left > 0 {
+				add(string(r[:left]), syntax[tok.Kind])
+			}
+			add("…", ui.Color{})
+			return spans
+		}
+		add(text, syntax[tok.Kind])
+		left -= len(r)
+	}
+	return spans
 }
 
 // TextStart is a text's first n bytes, then an ellipsis: a text area lays
