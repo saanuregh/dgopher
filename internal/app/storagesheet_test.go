@@ -314,6 +314,7 @@ func TestTestAsksForAwsExtension(t *testing.T) {
 // A credential whose secret this computer's keychain lacks says so, and
 // is not saved without one.
 func TestTeammateCredentialAsksForSecret(t *testing.T) {
+	installedAre(t, "httpfs", "aws")
 	a := newTestAppOn(t, store.MemorySecrets())
 	p := a.projects[0]
 	p.StorageCredentials = append(p.StorageCredentials, storage.Credential{ID: "minio", Name: "local-minio", Kind: storage.S3Compatible,

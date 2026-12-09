@@ -58,7 +58,7 @@ func newBareApp(t *testing.T) *App {
 // a file still open.
 func startApp(t *testing.T, st *store.Store) *App {
 	a := newApp(st, nil)
-	t.Cleanup(a.shutdown)
+	t.Cleanup(checkStateReleased(t, a))
 	return a
 }
 
