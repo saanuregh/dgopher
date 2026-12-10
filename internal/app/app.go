@@ -7,6 +7,7 @@ import (
 	"log"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"dgopher/internal/connection"
@@ -19,6 +20,8 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
+
+	"github.com/egoist/mygo"
 )
 
 // App is the state of the app and its windows.
@@ -51,6 +54,13 @@ type App struct {
 	// Work finished on other goroutines, applied as the next frame starts.
 	queueMu sync.Mutex
 	queue   []func()
+	// wake is the main window's system window once Run made it. Post,
+	// called on any goroutine, wakes the main thread through it, since
+	// only the main thread may read the windows to draw them again.
+	wake atomic.Pointer[mygo.Window]
+	// waking is set from a wake until the main thread takes it, so a
+	// burst of posts wakes it once.
+	waking atomic.Bool
 
 	jobs jobTracker
 	// instant has the next frame show what changed at once, as what a
@@ -167,7 +177,12 @@ func (a *App) Post(fn func()) {
 	a.queueMu.Lock()
 	a.queue = append(a.queue, fn)
 	a.queueMu.Unlock()
-	a.invalidate()
+	if w := a.wake.Load(); w != nil && a.waking.CompareAndSwap(false, true) {
+		w.Update(func() {
+			a.waking.Store(false)
+			a.invalidate()
+		})
+	}
 }
 
 // drain applies the work posted since the last frame.

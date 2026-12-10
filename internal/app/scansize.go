@@ -78,6 +78,9 @@ func estimateScan(ctx context.Context, g *cloudGrant, sec store.Secrets, urls []
 		err   error
 	}
 	done := make(chan answer, 1)
+	// Read before the sizing starts, which may outlive this call: a test
+	// puts back its stand-in once the run is over.
+	scan := sizeScan
 	go func() {
 		// This goroutine may outlive the caller's recover, so a panic in
 		// the sizing comes back as the sizing's error.
@@ -87,7 +90,7 @@ func estimateScan(ctx context.Context, g *cloudGrant, sec store.Secrets, urls []
 			}
 		}()
 		access, _ := g.access(sec)
-		sizes, err := sizeScan(ctx, access, sized)
+		sizes, err := scan(ctx, access, sized)
 		done <- answer{sizes, err}
 	}()
 	var ans answer

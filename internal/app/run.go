@@ -114,6 +114,7 @@ func Run(args []string) error {
 			StateKey:  "main",
 		})
 		a.system.windowFocused = func(w *window) bool { return w.native != nil && w.native.IsFocused() }
+		a.wake.Store(win)
 		showWhenDrawn(win)
 		a.system.makeWindow = a.openOtherWindow
 		a.system.deliverNotice = a.deliverNoticeNatively

@@ -96,4 +96,8 @@ func TestFilteredColumnIsMarked(t *testing.T) {
 	if _, ok := tt.Access("label is filtered"); !ok {
 		t.Error("a column filtered on the rows read carries no mark")
 	}
+	v.grid.addCond(rowCond{col: 1, op: "contains", vals: []any{db.Typed("ow")}})
+	if got, want := v.grid.filterOn(&v.src, 1), "label = 'row 2' AND label contains 'ow'"; got != want {
+		t.Errorf("the mark says %q, want %q", got, want)
+	}
 }

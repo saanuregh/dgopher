@@ -425,9 +425,16 @@ func (g *Grid) chosenValues(src *Source, rows []int, col int) []any {
 // conditions on the rows read, and the one the server ran; "" for none.
 func (g *Grid) filterOn(src *Source, col int) string {
 	var parts []string
+	name := src.Cols[col].Name
 	for _, c := range g.conds {
-		if c.col == col {
-			parts = append(parts, db.ConditionSQL(db.Engine(""), src.Cols[col].Name, c.op, c.vals))
+		switch {
+		case c.col != col:
+		case c.op == "contains":
+			// An engine's rules write LIKE, and the rows read need not
+			// come from an engine: written as the Filter menu says it.
+			parts = append(parts, name+" contains "+db.Literal("", c.vals[0]))
+		default:
+			parts = append(parts, db.ConditionSQL("", name, c.op, c.vals))
 		}
 	}
 	if g.sqlFilter != nil {
