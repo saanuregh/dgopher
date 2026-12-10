@@ -207,8 +207,8 @@ func TestClickHouseProtocol(t *testing.T) {
 		if got := c.cfg.DefaultPort(); got != c.fallback {
 			t.Errorf("%+v: DefaultPort %d, want %d", c.cfg, got, c.fallback)
 		}
-		if want := cmp.Or(c.cfg.Port, c.fallback); c.cfg.port() != want {
-			t.Errorf("%+v: port %d, want %d", c.cfg, c.cfg.port(), want)
+		if want := cmp.Or(c.cfg.Port, c.fallback); c.cfg.EffectivePort() != want {
+			t.Errorf("%+v: port %d, want %d", c.cfg, c.cfg.EffectivePort(), want)
 		}
 	}
 	base := Config{Name: "x", Engine: ClickHouse, Host: "h"}

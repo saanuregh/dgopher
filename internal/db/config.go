@@ -401,7 +401,7 @@ type RedisConfig struct {
 // RedisAddrs are the addresses a Redis connection starts from: Host and
 // Port, then Nodes.
 func (c *Config) RedisAddrs() ([]string, error) {
-	addrs := []string{net.JoinHostPort(c.Host, strconv.Itoa(c.port()))}
+	addrs := []string{net.JoinHostPort(c.Host, strconv.Itoa(c.EffectivePort()))}
 	for n := range strings.SplitSeq(c.Redis.Nodes, ",") {
 		n = strings.TrimSpace(n)
 		if n == "" {
@@ -466,7 +466,8 @@ func awsIdentityProblems(c *Config) []string {
 	return errs
 }
 
-func (c *Config) port() int {
+// EffectivePort is the port the connection uses: its own, else DefaultPort.
+func (c *Config) EffectivePort() int {
 	if c.Port > 0 {
 		return c.Port
 	}

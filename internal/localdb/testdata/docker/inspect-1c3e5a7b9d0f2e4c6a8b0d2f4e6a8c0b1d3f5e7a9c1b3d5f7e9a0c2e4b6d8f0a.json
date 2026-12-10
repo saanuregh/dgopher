@@ -1,0 +1,25 @@
+{
+  "Id": "1c3e5a7b9d0f2e4c6a8b0d2f4e6a8c0b1d3f5e7a9c1b3d5f7e9a0c2e4b6d8f0a",
+  "Created": "2026-12-10T07:00:00.000000000Z",
+  "Path": "docker-entrypoint.sh",
+  "Args": ["redis-server"],
+  "State": {"Status": "running", "Running": true, "Pid": 4141},
+  "Image": "sha256:7d9f1b3c5e7a9d0f2b4c6e8a0d1f3b5c7e9a2d4f6b8c0e1a3d5f7b9c2e4a6d8f",
+  "Name": "/cache",
+  "Config": {
+    "Hostname": "1c3e5a7b9d0f",
+    "ExposedPorts": {"6379/tcp": {}},
+    "Env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "REDIS_VERSION=8.2.1"
+    ],
+    "Cmd": ["redis-server"],
+    "Image": "docker.io/library/redis:8",
+    "Labels": {}
+  },
+  "NetworkSettings": {
+    "Ports": {
+      "6379/tcp": [{"HostIp": "127.0.0.1", "HostPort": "6380"}]
+    }
+  }
+}

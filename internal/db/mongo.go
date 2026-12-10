@@ -395,6 +395,23 @@ func (mongodbEngine) TransactionalDDL() bool          { return false }
 func (mongodbEngine) DatabaseField() (string, string) { return "Database", "admin" }
 func (mongodbEngine) urlSchemes() []string            { return []string{"mongodb", "mongodb+srv"} }
 
+// containerImage: the root user, defined in admin; MongoDB's own image
+// reads the keys under MONGODB_ too (https://hub.docker.com/_/mongo,
+// https://jira.mongodb.org/browse/SERVER-73459). The connection is direct:
+// a replica set's member names itself by its address inside the
+// container, which this computer cannot reach.
+func (mongodbEngine) containerImage() containerImage {
+	return containerImage{
+		repos: []string{"mongo", "mongodb/mongodb-community-server", "bitnami/mongodb"},
+		logins: []containerLogin{
+			{user: "MONGO_INITDB_ROOT_USERNAME", password: "MONGO_INITDB_ROOT_PASSWORD", query: "authSource=admin"},
+			{user: "MONGODB_INITDB_ROOT_USERNAME", password: "MONGODB_INITDB_ROOT_PASSWORD", query: "authSource=admin"},
+		},
+		database: []string{"MONGO_INITDB_DATABASE"},
+		query:    "directConnection=true",
+	}
+}
+
 func (mongodbEngine) urlTLSParameters() map[string]map[string]TLSMode {
 	return map[string]map[string]TLSMode{
 		"tls": {"true": TLSVerifyFull, "false": TLSDisable},

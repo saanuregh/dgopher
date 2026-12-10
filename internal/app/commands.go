@@ -34,6 +34,7 @@ type command struct {
 // theirs.
 const (
 	importDBeaverCommand     = "import-dbeaver"
+	findLocalCommand         = "find-local-databases"
 	whatsNewCommand          = "whats-new"
 	newProjectCommand        = "new-project"
 	storageCredentialCommand = "new-storage-credential"
@@ -73,6 +74,8 @@ func indexByID[T any](cmds []T, id func(T) string) map[string]int {
 func buildAppCommands() []command {
 	return []command{
 		{id: keymap.NewConnection, title: "New Connection…", key: keymap.NewConnection, icon: widgets.IconPlus, run: func(a *App) { a.openConnForm(nil) }},
+		{id: findLocalCommand, title: "Find Local Databases…", detail: "in the project's compose and .env files, and running containers", icon: widgets.IconSearch,
+			run: func(a *App) { a.openLocalDatabases(a.localProject()) }},
 		{id: importDBeaverCommand, title: "Import from DBeaver…", detail: "its saved connections", icon: widgets.IconPlug, run: func(a *App) { a.openDBeaverImport(nil) }},
 		{id: keymap.History, title: "Query History", key: keymap.History, icon: widgets.IconHistory, run: (*App).openHistory},
 		{id: keymap.AuditLog, title: "Audit Log", key: keymap.AuditLog, detail: "who did what, verifiable", icon: widgets.IconShield, run: (*App).openAudit},

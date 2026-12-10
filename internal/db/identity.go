@@ -55,7 +55,7 @@ func (i Identity) Label() string {
 func IdentityCommand(cfg *Config) []string {
 	switch cfg.Identity {
 	case IdentityAWS:
-		argv := []string{"aws", "rds", "generate-db-auth-token", "--hostname", cfg.Host, "--port", strconv.Itoa(cfg.port()), "--username", cfg.User}
+		argv := []string{"aws", "rds", "generate-db-auth-token", "--hostname", cfg.Host, "--port", strconv.Itoa(cfg.EffectivePort()), "--username", cfg.User}
 		if cfg.IdentityRegion != "" {
 			argv = append(argv, "--region", cfg.IdentityRegion)
 		}

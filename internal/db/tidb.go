@@ -57,6 +57,11 @@ func (tidbEngine) DefaultPort() int     { return 4000 }
 func (tidbEngine) DefaultUser() string  { return "root" }
 func (tidbEngine) urlSchemes() []string { return []string{"tidb"} }
 
+// containerImage: the image reads no login; root has no password.
+func (tidbEngine) containerImage() containerImage {
+	return containerImage{repos: []string{"pingcap/tidb"}}
+}
+
 func (tidbEngine) CreateFile(context.Context, string) error { return noFileError(TiDB) }
 
 // open: TiDB has no read-only session. Its transaction_read_only and

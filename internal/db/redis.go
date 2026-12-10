@@ -790,6 +790,16 @@ func (redisEngine) TransactionalDDL() bool          { return false }
 func (redisEngine) DatabaseField() (string, string) { return "Database index", "0" }
 func (redisEngine) urlSchemes() []string            { return []string{"redis", "rediss"} }
 
+// containerImage: only Bitnami's image reads a password from the
+// environment (https://github.com/bitnami/containers/tree/main/bitnami/redis);
+// the others' compose files often pass the same key to --requirepass.
+func (redisEngine) containerImage() containerImage {
+	return containerImage{
+		repos:  []string{"redis", "redis/redis-stack", "redis/redis-stack-server", "bitnami/redis"},
+		logins: []containerLogin{{password: "REDIS_PASSWORD"}},
+	}
+}
+
 func (redisEngine) urlTLSParameters() map[string]map[string]TLSMode {
 	return nil
 }

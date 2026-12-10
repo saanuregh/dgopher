@@ -1,0 +1,21 @@
+{
+  "Id": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b",
+  "Name": "/app-db-1",
+  "Image": "sha256:x",
+  "State": {
+    "Status": "running",
+    "Running": true
+  },
+  "Config": {
+    "Env": [
+      "POSTGRES_PASSWORD=hidden"
+    ],
+    "Image": "postgres:17",
+    "Labels": {}
+  },
+  "NetworkSettings": {
+    "Ports": {
+      "5432/tcp": null
+    }
+  }
+}

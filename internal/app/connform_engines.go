@@ -10,6 +10,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
+	"dgopher/internal/project"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
@@ -325,17 +326,23 @@ func (a *App) engineList(c *ui.Context, f *connForm) {
 			})
 		})
 		ui.Column(c).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Padding(6).Children(func() {
-			b := widgets.RowButton(c, "Import from DBeaver…", false)
-			b.Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, widgets.IconDownload).FontSize(widgets.IconMedium).TextColor(pal.Muted)
-					ui.Text(c, "Import from DBeaver…").TextColor(pal.Muted)
+			footerRow := func(label string, icon *ui.SVG, then func(*project.Project)) {
+				b := widgets.RowButton(c, label, false)
+				b.Children(func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, icon).FontSize(widgets.IconMedium).TextColor(pal.Muted)
+						ui.Text(c, label).TextColor(pal.Muted)
+					})
 				})
-			})
-			if b.Clicked() {
-				p := f.project
-				f.dismiss.Close(&f.open, f.inputs(), func() { a.openDBeaverImport(p) })
+				if b.Clicked() {
+					p := f.project
+					f.dismiss.Close(&f.open, f.inputs(), func() { then(p) })
+				}
 			}
+			if f.editing == nil {
+				footerRow("Find Local Databases…", widgets.IconSearch, a.openLocalDatabases)
+			}
+			footerRow("Import from DBeaver…", widgets.IconDownload, a.openDBeaverImport)
 		})
 	})
 }

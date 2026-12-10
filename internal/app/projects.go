@@ -61,6 +61,7 @@ func (a *App) addProject(dir string) (*project.Project, error) {
 	a.SaveSettings()
 	a.restoreWorkspace(p)
 	a.selectProject(p)
+	a.offerLocalDatabases(p)
 	return p, nil
 }
 

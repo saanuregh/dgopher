@@ -100,6 +100,10 @@ func (a *App) sheetHeader(c *ui.Context, f *connForm, cfg *db.Config, list, list
 			if after != "" {
 				ui.Text(c, after).FontSize(widgets.TextTitle).TextColor(pal.Muted).SingleLine().Shrink(0)
 			}
+			if f.foundIn != "" && f.editing == nil {
+				// Every source, wrapping: none is reachable only by hover.
+				ui.Text(c, "· found in "+f.foundIn).TextColor(pal.Muted).Shrink(1).MinWidth(0)
+			}
 		})
 		ui.Spacer(c)
 		if f.editing != nil && f.project != nil {

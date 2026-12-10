@@ -35,6 +35,16 @@ func (mysqlEngine) TransactionalDDL() bool          { return false }
 func (mysqlEngine) DatabaseField() (string, string) { return "Database", "" }
 func (mysqlEngine) urlSchemes() []string            { return []string{"mysql"} }
 
+// containerImage: the app's user before root
+// (https://hub.docker.com/_/mysql).
+func (mysqlEngine) containerImage() containerImage {
+	return containerImage{
+		repos:    []string{"mysql", "mysql/mysql-server"},
+		logins:   []containerLogin{{user: "MYSQL_USER", password: "MYSQL_PASSWORD"}, {password: "MYSQL_ROOT_PASSWORD"}},
+		database: []string{"MYSQL_DATABASE"},
+	}
+}
+
 func (mysqlEngine) urlTLSParameters() map[string]map[string]TLSMode {
 	return mysqlURLTLS
 }

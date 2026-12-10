@@ -217,7 +217,7 @@ func TestPgpassIgnored(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("PGPASSFILE", pass)
 	cfg := Config{Name: "p", Engine: Postgres, Host: "db.example.com", User: "alice", Database: "x"}
-	pc, err := postgresConfig(cfg, endpoint{host: cfg.Host, port: cfg.port(), serverName: cfg.Host}, nil)
+	pc, err := postgresConfig(cfg, endpoint{host: cfg.Host, port: cfg.EffectivePort(), serverName: cfg.Host}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func TestPGEnvIgnored(t *testing.T) {
 		t.Setenv(k, v)
 	}
 	cfg := Config{Name: "p", Engine: Postgres, Host: "db.example.com", Port: 5433, User: "alice", Database: "billing", TLS: TLSPrefer}
-	ep := endpoint{host: cfg.Host, port: cfg.port(), serverName: cfg.Host}
+	ep := endpoint{host: cfg.Host, port: cfg.EffectivePort(), serverName: cfg.Host}
 	tc, err := tlsConfig(&cfg, ep.serverName)
 	if err != nil {
 		t.Fatal(err)

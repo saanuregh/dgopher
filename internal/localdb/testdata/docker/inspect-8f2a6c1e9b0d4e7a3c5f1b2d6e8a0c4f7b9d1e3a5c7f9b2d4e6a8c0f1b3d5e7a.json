@@ -1,0 +1,32 @@
+{
+  "Id": "8f2a6c1e9b0d4e7a3c5f1b2d6e8a0c4f7b9d1e3a5c7f9b2d4e6a8c0f1b3d5e7a",
+  "Created": "2026-12-10T08:00:00.000000000Z",
+  "Path": "docker-entrypoint.sh",
+  "Args": ["postgres"],
+  "State": {"Status": "running", "Running": true, "Pid": 4242},
+  "Image": "sha256:3b1a9f0c4d2e6b8a7c5f3e1d9b0a2c4e6f8a1b3d5c7e9f0a2b4c6d8e0f1a3b5c",
+  "Name": "/shop-db-1",
+  "Config": {
+    "Hostname": "8f2a6c1e9b0d",
+    "ExposedPorts": {"5432/tcp": {}},
+    "Env": [
+      "POSTGRES_USER=shop",
+      "POSTGRES_PASSWORD=containerpw",
+      "POSTGRES_DB=shop",
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/17/bin",
+      "PGDATA=/var/lib/postgresql/data"
+    ],
+    "Cmd": ["postgres"],
+    "Image": "postgres:17",
+    "Labels": {"com.docker.compose.project": "shop", "com.docker.compose.service": "db"}
+  },
+  "NetworkSettings": {
+    "Ports": {
+      "5432/tcp": [
+        {"HostIp": "::", "HostPort": "15432"},
+        {"HostIp": "0.0.0.0", "HostPort": "15432"}
+      ],
+      "5432/udp": [{"HostIp": "0.0.0.0", "HostPort": "25432"}]
+    }
+  }
+}
