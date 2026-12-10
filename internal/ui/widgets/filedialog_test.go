@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/egoist/mygo"
@@ -97,7 +98,7 @@ func TestFileDialogSaveFile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if info.Mode().Perm() != mode {
+		if runtime.GOOS != "windows" && info.Mode().Perm() != mode { // Windows has no Unix modes
 			t.Errorf("mode %v, want %v", info.Mode().Perm(), mode)
 		}
 	}
