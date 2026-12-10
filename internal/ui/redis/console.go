@@ -231,13 +231,14 @@ func (r *Tab) runConsole(line string) {
 			}
 		})
 	}
+	shown := redact.Redis(args)
 	r.guardedRun(guardedCommand{
 		verdict: v,
-		logged:  redact.Redis(args),
+		logged:  shown,
 		refused: func(why string) { r.logConsole(consoleLine{text: "(refused) " + why, err: true}) },
 		title:   "Run " + strings.ToUpper(args[0]) + " on " + r.conn.Config.Name + "?",
 		action:  "Run",
-		preview: redact.Redis(args),
+		preview: shown,
 		run:     run,
 	})
 }

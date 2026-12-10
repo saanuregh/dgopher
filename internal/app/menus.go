@@ -27,15 +27,12 @@ var menuCommands = []string{keymap.Settings, keymap.NewConnection, keymap.NewEdi
 // menuAction is what a command of the menu bar, or its key, does: one on
 // the active connection runs on it, or says why it cannot.
 func (a *App) menuAction(id string) func() {
-	for _, c := range appCommands() {
-		if c.id == id {
-			return func() { c.run(a) }
-		}
+	if i, ok := appCommandIndex[id]; ok {
+		c := appCommandTable[i]
+		return func() { c.run(a) }
 	}
-	for _, c := range connectionCommands() {
-		if c.id == id && c.otherwise != nil {
-			return a.onActive(c)
-		}
+	if i, ok := connectionCommandIndex[id]; ok && connectionCommandTable[i].otherwise != nil {
+		return a.onActive(connectionCommandTable[i])
 	}
 	panic("no menu command " + id)
 }

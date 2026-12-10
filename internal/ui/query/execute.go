@@ -83,7 +83,8 @@ type runPlan struct {
 	transactional map[[2]string]bool
 }
 
-// show.
+// ranStatement is a statement that ran: its result, how its rows are
+// read, and what the main thread shows and logs of it.
 type ranStatement struct {
 	s    safety.Statement
 	res  *result

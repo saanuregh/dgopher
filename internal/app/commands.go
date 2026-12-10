@@ -43,7 +43,8 @@ const (
 
 // The command tables, built once in init: a package-level initializer
 // would be an initialization cycle, since the commands' closures reach,
-// through the App's methods, the lookups that read the tables.
+// through the App's methods, the lookups that read the tables. Nothing
+// changes them after.
 var (
 	appCommandTable        []command
 	appCommandIndex        map[string]int
@@ -61,13 +62,13 @@ func init() {
 func indexByID[T any](cmds []T, id func(T) string) map[string]int {
 	index := make(map[string]int, len(cmds))
 	for i, c := range cmds {
+		if _, dup := index[id(c)]; dup {
+			panic("two commands " + id(c))
+		}
 		index[id(c)] = i
 	}
 	return index
 }
-
-// appCommands are the app's commands; callers must not change the slice.
-func appCommands() []command { return appCommandTable }
 
 func buildAppCommands() []command {
 	return []command{
@@ -170,10 +171,6 @@ const (
 )
 
 func isSQL(cn *connection.Conn) bool { return cn.Config.Engine.IsSQL() }
-
-// connectionCommands are the commands on a connection; callers must not
-// change the slice.
-func connectionCommands() []connectionCommand { return connectionCommandTable }
 
 func buildConnectionCommands() []connectionCommand {
 	return []connectionCommand{
