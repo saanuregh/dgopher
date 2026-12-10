@@ -2,6 +2,75 @@
 
 The changes of each version of DGopher.
 
+## 0.11.0
+
+### Added
+
+- **Teleport and Warpgate:** reach databases behind either access
+  gateway.
+  - **Warpgate…** fills in the host, port, `user#target`, TLS Verify
+    and a keep-alive. Redis, Valkey and MongoDB go through Warpgate's
+    SSH listener as `user:target`.
+  - What the server shows while connecting appears under its hop:
+    PostgreSQL notices, such as Warpgate's approval link (with **Open
+    Page**), and SSH keyboard-interactive questions (with **Continue**).
+    While one waits on you, connecting may take up to 30 minutes.
+  - **tsh proxy db…** writes a `tsh proxy db --tunnel` command, kept
+    running, and points the connection at it. An expired Teleport login
+    offers **Sign In**, which runs `tsh login` in the browser; an account
+    that signs in with a password or one-time code is shown the command
+    to run in a terminal. A per-session MFA touch shows as a prompt.
+- **Cancel with,** under a PostgreSQL, TimescaleDB or YugabyteDB
+  connection's Options: the protocol's cancel request (the default) or
+  `pg_cancel_backend` from another connection, which gateways such as
+  Warpgate pass on.
+- **Session notices** (`RAISE NOTICE`) show in the editor's Output.
+- **Files on S3, GCS, Azure and HTTP** through DuckDB. Storage
+  credentials (S3 and S3-compatible stores such as R2 and MinIO, GCS,
+  Azure) live in the project, with their secrets in the keychain, and
+  their buckets can be browsed in the navigator. Bucket paths complete in
+  the editor, a run asks before a large scan, and **Open URL**
+  (Ctrl+Alt+O) opens or imports a remote file. Remote reads are blocked
+  for a Files connection until you allow them for that file, and a write
+  to a bucket is confirmed by typing its target.
+- **On connect,** a new section of the connection sheet: a command to run
+  before connecting (waiting for it to end, or keeping it running until a
+  port opens, as `kubectl port-forward`, which a popover fills in), a
+  command to run after every disconnect, and statements run on every new
+  session. Commands start without a shell, and a teammate's appear in the
+  trust prompt.
+- **SSH hosts from `~/.ssh/config`:** the SSH host field takes a `Host`
+  alias, and empty fields take its address, port, user, key and jump
+  hosts. `ProxyCommand` is never run.
+- **Pending Transactions** (⌘K ⌘P), a tab listing every open
+  transaction of every tab, with what each has run, to commit (`c`) or
+  roll back (`r`) several at once. The title bar's open-transactions
+  button says `· PROD` or `· N failed` and turns red.
+
+### Changed
+
+- Query history shows SQL in the editor's colours.
+- The clear-text password refusal points at TLS **Verify**.
+- A `ticket-` user name is refused in a project file, because Warpgate
+  reads it as a secret.
+
+### Fixed
+
+- Accepting a column completion in a grid's WHERE filter leaves the
+  caret after the name, quotes names that need it, and works anywhere in
+  the filter.
+- Passwords set with Redis `CONFIG SET` or `SENTINEL SET` are hidden in
+  history and the audit log, and lines copied to stderr are redacted.
+- A failed `RELEASE SAVEPOINT` during grid edits rolls the edits back,
+  instead of leaving them in your transaction.
+- Import, fill and copy review, show and audit their cleanup `DROP`, and
+  run it when `BEGIN` fails.
+- A failed write of the MySQL backup's password file is reported.
+- Disconnecting or ending a transaction covers every notebook cell's
+  results.
+- Two data races, on the window list and in cloud scan sizing, and an
+  empty part in a contains filter's column mark.
+
 ## 0.10.0
 
 ### Added
