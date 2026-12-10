@@ -208,11 +208,7 @@ func Run(args []string) error {
 		mygo.App.OnSecondInstance(func(args []string, wd string) {
 			win.Show()
 			win.Focus()
-			if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-				dir := args[0]
-				if !filepath.IsAbs(dir) {
-					dir = filepath.Join(wd, dir)
-				}
+			if dir, ok := secondInstanceFolder(args, wd); ok {
 				a.Post(func() {
 					if _, err := a.addProject(dir); err != nil {
 						a.ShowReport(widgets.ErrorReportOf("Could not add the project", err))
@@ -524,4 +520,13 @@ func projectFolderArg(args []string) (string, bool) {
 		return "", false
 	}
 	return args[0], true
+}
+
+// secondInstanceFolder is projectFolderArg for the arguments of a second
+// launch, whose relative paths are from its own working folder wd.
+func secondInstanceFolder(args []string, wd string) (string, bool) {
+	if len(args) > 0 && !filepath.IsAbs(args[0]) && !strings.HasPrefix(args[0], "-") && !strings.Contains(args[0], "://") {
+		args = append([]string{filepath.Join(wd, args[0])}, args[1:]...)
+	}
+	return projectFolderArg(args)
 }

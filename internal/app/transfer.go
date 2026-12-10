@@ -107,10 +107,19 @@ func copyStatements(to *connection.Conn, schema string, mode int, tables []strin
 		name := db.QualifiedName(d, schema, t)
 		out = append(out, "CREATE TABLE "+name+" (c int)", "INSERT INTO "+name+" VALUES (1)")
 		if mode == copyReplace {
-			out = append(out, "DELETE FROM "+name)
+			out = append(out, emptyTable(d, to.Config.Engine, schema, t))
 		}
 	}
 	return out
+}
+
+// emptyTable is the statement a copy that replaces a table's rows runs
+// first: TRUNCATE where the engine empties a table so, else DELETE.
+func emptyTable(d db.Dialect, e db.Engine, schema, table string) string {
+	if r, ok := db.SQL(e); ok && r.TruncateToEmpty() {
+		return "TRUNCATE TABLE " + db.QualifiedName(d, schema, table)
+	}
+	return "DELETE FROM " + db.QualifiedName(d, schema, table)
 }
 
 // startCopy copies the chosen tables, once the target's policy agrees.
@@ -140,7 +149,17 @@ func (a *App) startCopy(x *copyDialog) {
 		return
 	}
 	cfg := to.Config
+	var drops []string
+	if db.SchemaChangesCommit(cfg.Engine) {
+		d := db.DialectOf(cfg.Engine)
+		for _, t := range tables {
+			drops = append(drops, dropCreatedTable(d, x.target.schema, t))
+		}
+	}
 	v := safety.ReviewSQL(&cfg, safety.Analyze(&cfg, copyStatements(to, x.target.schema, x.mode, tables)))
+	if v.Blocked == "" {
+		v.Blocked = dropBlocked(&cfg, drops)
+	}
 	if v.Blocked != "" {
 		a.RecordBlocked(to, v.Blocked, "copy of "+strings.Join(tables, ", "))
 		x.err = v.Blocked
@@ -149,6 +168,9 @@ func (a *App) startCopy(x *copyDialog) {
 	run := func() { a.runCopy(x, to, tables) }
 	if v.Confirm {
 		preview := fmt.Sprintf("Copy %s from %s into %s.", strings.Join(tables, ", "), x.from.Config.Name, cfg.Name)
+		for _, drop := range drops {
+			preview += "\n\n" + dropNotice(drop)
+		}
 		a.AskConfirm(to, v, "Copy "+widgets.Count(len(tables), "table")+" into "+cfg.Name+"?", "Copy", preview, run)
 		return
 	}
@@ -268,10 +290,7 @@ func (a *App) copyTable(ctx context.Context, from *connection.Conn, fromPool fun
 		}
 		dstCols, srcCols = keep, keepSrc
 		if mode == copyReplace {
-			empty = "DELETE FROM " + db.QualifiedName(dst.Dialect, toSchema, table)
-			if r, ok := db.SQL(to.Config.Engine); ok && r.TruncateToEmpty() {
-				empty = "TRUNCATE TABLE " + db.QualifiedName(dst.Dialect, toSchema, table)
-			}
+			empty = emptyTable(dst.Dialect, to.Config.Engine, toSchema, table)
 		}
 	} else {
 		ch, err := db.NewTableChange(dst.Dialect, design)

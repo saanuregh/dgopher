@@ -384,11 +384,20 @@ func (a *App) confirmImport(x *importState) {
 	insert := "INSERT INTO " + db.QualifiedName(pool.Dialect, x.schema, x.targetName()) + " …"
 	stmts := []string{insert}
 	preview := insert
+	var drops []string
 	if create != "" {
 		stmts = []string{create, insert}
 		preview = create + ";\n\n" + insert
+		if db.SchemaChangesCommit(x.conn.Config.Engine) {
+			drop := dropCreatedTable(pool.Dialect, x.schema, x.targetName())
+			preview += "\n\n" + dropNotice(drop)
+			drops = []string{drop}
+		}
 	}
 	v := safety.ReviewSQL(&x.conn.Config, safety.Analyze(&x.conn.Config, stmts))
+	if v.Blocked == "" {
+		v.Blocked = dropBlocked(&x.conn.Config, drops)
+	}
 	if v.Blocked != "" {
 		a.RecordBlocked(x.conn, v.Blocked, preview)
 		x.err = v.Blocked
@@ -483,6 +492,28 @@ func (a *App) reloadTableTabs(cn *connection.Conn, schema, table string) {
 	}
 }
 
+// dropCreatedTable is the statement a failed writeRows runs, where
+// creating a table commits, to drop the table it created.
+func dropCreatedTable(d db.Dialect, schema, table string) string {
+	return "DROP TABLE " + db.QualifiedName(d, schema, table)
+}
+
+// dropBlocked is why the policy refuses the DROP TABLE statements a
+// failed write runs (dropCreatedTable), "" when it allows them.
+func dropBlocked(cfg *db.Config, drops []string) string {
+	if len(drops) == 0 {
+		return ""
+	}
+	// Its ask is not added: each DROP removes only a table this run creates, and the preview the user confirms shows it.
+	return safety.ReviewSQL(cfg, safety.Analyze(cfg, drops)).Blocked
+}
+
+// dropNotice is the line of a write's preview that names the DROP TABLE
+// a failure runs.
+func dropNotice(drop string) string {
+	return "If this fails, a table it created is dropped: " + drop
+}
+
 // rowSource hands a write its rows, as the INSERT takes them, at most n
 // at a time, until it returns.
 type rowSource func(ctx context.Context, n int, emit func(rows [][]any) error) error
@@ -547,21 +578,35 @@ func writeRows(ctx context.Context, a *App, pool *db.DB, cfg db.Config, database
 	}
 	var n int64
 	fail := func(err error) (int64, error) {
-		if ctx.Err() != nil {
-			err = errors.New("cancelled")
+		if cause := context.Cause(ctx); cause != nil {
+			if errors.Is(err, cause) {
+				err = fmt.Errorf("cancelled (%w)", cause)
+			} else {
+				err = fmt.Errorf("cancelled (%w): %w", cause, err)
+			}
 		}
 		rctx, c := context.WithTimeout(context.Background(), 30*time.Second)
 		defer c()
+		var rollbackErr, dropErr error
 		if transactional {
-			sess.Rollback(rctx)
+			if rerr := sess.Rollback(rctx); rerr != nil {
+				rollbackErr = fmt.Errorf("Rolling back the transaction failed: %w", rerr)
+			}
 			n = 0
 		}
 		if ddlCommits {
 			// Only the table this write created, and nothing was in it.
-			drop := "DROP TABLE " + db.QualifiedName(target.Dialect, target.Schema, target.Table)
+			drop := dropCreatedTable(target.Dialect, target.Schema, target.Table)
+			start := time.Now()
 			_, derr := sess.Exec(rctx, drop)
-			a.RecordRun(cfg, audit.KindStatement, database, drop, -1, 0, derr)
+			a.RecordRun(cfg, audit.KindStatement, database, drop, -1, time.Since(start), derr)
+			if derr != nil {
+				dropErr = fmt.Errorf("Dropping the new table %s failed: %w", target.Table, derr)
+			}
 			n = 0
+		}
+		if undoErr := errors.Join(rollbackErr, dropErr); undoErr != nil {
+			return 0, fmt.Errorf("%w\n\n%w", err, undoErr)
 		}
 		switch {
 		case n > 0:

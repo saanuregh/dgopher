@@ -43,6 +43,7 @@ type Tab struct {
 	scanDone   bool
 	scanErr    string
 	dbsize     int64
+	dbsizeErr  string // why dbsize is unknown
 
 	tree     ui.OutlineState[string]
 	treeRow  int
@@ -211,10 +212,13 @@ func (r *Tab) scan() {
 		// Counted apart: the scan may have used up its time.
 		sizeCtx, cancelSize := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancelSize()
-		size, _ := kv.DBSize(sizeCtx)
+		size, sizeErr := kv.DBSize(sizeCtx)
 		return func() {
 			r.scanning = false
-			r.dbsize = size
+			r.dbsize, r.dbsizeErr = size, ""
+			if sizeErr != nil {
+				r.dbsizeErr = sizeErr.Error()
+			}
 			r.scanErr = ""
 			if err != nil {
 				r.scanErr = err.Error()
@@ -623,7 +627,11 @@ func (r *Tab) keysView(c *ui.Context, a Host) {
 		ui.Row(c).Padding(widgets.PadBarY, widgets.PadBarX).Gap(6).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
 			count := func() {
 				ui.Spacer(c)
-				ui.Text(c, fmt.Sprintf("%d of %d keys", len(r.keys), r.dbsize)).FontSize(widgets.TextSmall).TextColor(pal.Muted)
+				text := fmt.Sprintf("%d of %d keys", len(r.keys), r.dbsize)
+				if r.dbsizeErr != "" {
+					text = fmt.Sprintf("%d keys; total unknown: %s", len(r.keys), widgets.OneLine(r.dbsizeErr, 80))
+				}
+				ui.Text(c, text).FontSize(widgets.TextSmall).TextColor(pal.Muted)
 			}
 			if r.scanDone && !r.scanning {
 				widgets.Appear(ui.Text(c.Key("scan-complete"), "Scan complete").FontSize(widgets.TextSmall).TextColor(pal.Muted))

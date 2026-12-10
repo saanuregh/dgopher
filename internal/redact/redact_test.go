@@ -79,6 +79,37 @@ func TestRedactRedisArgs(t *testing.T) {
 	}
 }
 
+// Secrets reads a Redis command written as text by the same rules Redis
+// reads its arguments by: every secret setting, at any pair.
+func TestSecretsRedisConfigSet(t *testing.T) {
+	for _, c := range []struct{ in, secret, keep string }{
+		{"CONFIG SET tls-key-file-pass hunter22", "hunter22", "CONFIG SET tls-key-file-pass •••"},
+		{"CONFIG SET tls-client-key-file-pass hunter22", "hunter22", "CONFIG SET tls-client-key-file-pass •••"},
+		{"CONFIG SET maxmemory 1 requirepass hunter22", "hunter22", "CONFIG SET maxmemory 1 requirepass •••"},
+		{`CONFIG SET requirepass "two words"`, "words", "CONFIG SET requirepass •••"},
+		{`config set masterauth 'it is me'`, "it is me", "config set masterauth •••"},
+		{"CONFIG SET maxmemory 1gb masteruser repl masterauth hunter22", "hunter22", "maxmemory 1gb masteruser ••• masterauth •••"},
+		{"ERR in CONFIG SET maxmemory 1gb requirepass hunter22", "hunter22", "ERR in CONFIG SET maxmemory 1gb requirepass •••"},
+		{`SENTINEL SET "my master" auth-pass hunter22`, "hunter22", `SENTINEL SET "my master" auth-pass •••`},
+		{"SENTINEL CONFIG SET resolve-hostnames yes sentinel-pass hunter22", "hunter22", "resolve-hostnames yes sentinel-pass •••"},
+		{"ACL SETUSER bob on #5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8", "5e8848", "ACL SETUSER bob on #•••"},
+	} {
+		if out := Secrets(c.in); strings.Contains(out, c.secret) || !strings.Contains(out, c.keep) {
+			t.Errorf("%q became %q", c.in, out)
+		}
+	}
+	for _, s := range []string{
+		"CONFIG SET maxmemory 1gb",
+		"CONFIG GET requirepass",
+		"SENTINEL SET mymaster quorum 2",
+		"SELECT config, requirepass FROM settings",
+	} {
+		if out := Secrets(s); out != s {
+			t.Errorf("%q became %q", s, out)
+		}
+	}
+}
+
 func TestRedactMoreSQL(t *testing.T) {
 	for in, secret := range map[string]string{
 		"CREATE SUBSCRIPTION s CONNECTION 'host=h dbname=d password=subpw' PUBLICATION p": "subpw",

@@ -7,6 +7,9 @@ import (
 	"os"
 
 	"github.com/egoist/mygo"
+
+	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/widgets"
 )
 
 // FileWatch is a watch of files, as mygo.WatchFiles starts.
@@ -34,8 +37,9 @@ var WatchFiles = func(ctx context.Context, path string, opts mygo.FileWatchOptio
 
 // Follow calls changed, through post, after each change WatchFiles
 // reports, until the watch ends; then ended, if set.
-func Follow(w FileWatch, post func(func()), changed, ended func()) {
+func Follow(w FileWatch, post func(func()), show func(widgets.ErrorReport), changed, ended func()) {
 	go func() {
+		defer dataview.RecoverBackground(post, show, nil)
 		for {
 			if _, err := w.Next(context.Background()); err != nil {
 				if ended != nil {
@@ -65,7 +69,7 @@ func (q *Tab) watchFile() {
 	}
 	q.watch = w
 	path := q.Path
-	Follow(w, q.a.Post, func() {
+	Follow(w, q.a.Post, q.a.ShowReport, func() {
 		if q.watch == w && q.Path == path {
 			q.fileChanged()
 		}

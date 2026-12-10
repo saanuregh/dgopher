@@ -34,6 +34,22 @@ func TestIntegrationSQLServerBatch(t *testing.T) {
 	}
 }
 
+// A later result of a batch that fails reading its rows shows its error,
+// not an empty grid.
+func TestLaterResultFetchErrorShows(t *testing.T) {
+	testutil.Integration(t)
+	optionalserver.SkipUnless(t, "sqlserver")
+	_, tt, _, q := openEditor(t, sqlserverEditorConfig, 1000, 700, "SELECT 1 AS a\nSELECT 1/0 AS b")
+	q.Run(RunStatement)
+	testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running && len(q.results) > 0 })
+	if len(q.results) != 2 {
+		t.Fatalf("results %d: %+v", len(q.results), q.results)
+	}
+	if later := q.results[1]; !strings.Contains(later.err, "Divide by zero") {
+		t.Fatalf("the later result shows no error: %q", later.err)
+	}
+}
+
 // Explain shows SQL Server's estimated plan, Explain Analyze the plan as
 // the statement ran, with the statement's rows; after either, and after
 // an Explain Analyze cancelled as it ran, the session runs statements

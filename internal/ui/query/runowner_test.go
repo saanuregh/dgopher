@@ -172,8 +172,8 @@ func TestMayMoveDatabase(t *testing.T) {
 		"SELECT * FROM users":   false,
 		"SELECT \"use\" FROM t": false,
 	} {
-		s := safety.Statement{SQL: sql}
-		if got := mayMoveDatabase([]safety.Statement{s}, sqltext.TSQL); got != want {
+		stmts := safety.Analyze(&db.Config{Engine: db.SQLServer}, []string{sql})
+		if got := mayMoveDatabase(stmts, sqltext.TSQL); got != want {
 			t.Errorf("%q: %v", sql, got)
 		}
 	}

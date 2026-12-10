@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -574,7 +575,7 @@ func RunTool(ctx context.Context, run ToolRun, line func(string)) error {
 	}
 	path, err := exec.LookPath(run.Argv[0])
 	if err != nil {
-		return fmt.Errorf("%s is not installed, or not on the PATH: install it to back up or restore this database", run.Argv[0])
+		return &toolMissingError{tool: run.Argv[0], err: err}
 	}
 	args := slices.Clone(run.Argv[1:])
 	if run.MySQLDefaults != "" {
@@ -609,6 +610,7 @@ func RunTool(ctx context.Context, run ToolRun, line func(string)) error {
 	}
 	var last []string
 	scan := bufio.NewScanner(stderr)
+	scan.Buffer(nil, 16<<20)
 	for scan.Scan() {
 		text := scan.Text()
 		line(text)
@@ -616,6 +618,13 @@ func RunTool(ctx context.Context, run ToolRun, line func(string)) error {
 		if len(last) > 5 {
 			last = last[1:]
 		}
+	}
+	if err := scan.Err(); err != nil {
+		// The tool's success does not depend on its messages, so this is
+		// shown rather than returned; the rest is drained so a full pipe
+		// cannot block the tool.
+		line(fmt.Sprintf("Could not read the rest of %s's messages: %v", run.Argv[0], err))
+		_, _ = io.Copy(io.Discard, stderr)
 	}
 	err = cmd.Wait()
 	switch {
@@ -629,6 +638,19 @@ func RunTool(ctx context.Context, run ToolRun, line func(string)) error {
 	return nil
 }
 
+// toolMissingError reports a backup tool that is not installed; it
+// unwraps to the lookup's error, such as exec.ErrNotFound.
+type toolMissingError struct {
+	tool string
+	err  error
+}
+
+func (e *toolMissingError) Error() string {
+	return e.tool + " is not installed, or not on the PATH: install it to back up or restore this database"
+}
+
+func (e *toolMissingError) Unwrap() error { return e.err }
+
 // writePrivateFile writes text into a new temporary file only its owner
 // reads, named after pattern, and returns its name.
 func writePrivateFile(pattern, text string) (string, error) {
@@ -636,7 +658,8 @@ func writePrivateFile(pattern, text string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := f.Chmod(0o600); err == nil {
+	err = f.Chmod(0o600)
+	if err == nil {
 		_, err = f.WriteString(text)
 	}
 	if cerr := f.Close(); err == nil {

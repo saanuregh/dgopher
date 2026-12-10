@@ -216,9 +216,13 @@ func (a *App) auditTab(c *ui.Context, h *historyState) {
 					// The last entry's number and hash: kept elsewhere, as
 					// in a ticket, they show later that the log was not
 					// rewritten or cut short.
-					seq, hash := l.Head()
-					a.WriteClipboard(fmt.Sprintf("dgopher audit head: entry %d, sha256 %s", seq, hash))
-					c.Toast("Copied the audit head")
+					seq, hash, err := l.Head()
+					if err != nil {
+						a.ShowReport(widgets.ErrorReportOf("Could not copy the audit head", err))
+					} else {
+						a.WriteClipboard(fmt.Sprintf("dgopher audit head: entry %d, sha256 %s", seq, hash))
+						c.Toast("Copied the audit head")
+					}
 				}
 				if m.Item("Export…").Chosen() {
 					a.exportAudit(l)

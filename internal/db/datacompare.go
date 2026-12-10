@@ -370,7 +370,7 @@ func (s *Session) ApplyEdits(ctx context.Context, stmts []Statement, each func(i
 			rollback, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			if rerr := s.Rollback(rollback); rerr != nil && !errors.Is(rerr, ErrTxLost) && !errors.Is(rerr, ErrSessionReset) {
-				err = fmt.Errorf("%w\nThe rollback failed too: %v", err, rerr)
+				err = withRollbackFailure(err, rerr)
 			}
 		}
 	}()
@@ -388,4 +388,10 @@ func (s *Session) ApplyEdits(ctx context.Context, stmts []Statement, each func(i
 		}
 	}
 	return s.Commit(ctx)
+}
+
+// withRollbackFailure reports err with the failed rollback that followed
+// it, keeping both as sources.
+func withRollbackFailure(err, rollbackErr error) error {
+	return fmt.Errorf("%w\nThe rollback failed too: %w", err, rollbackErr)
 }

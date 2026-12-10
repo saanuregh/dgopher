@@ -99,6 +99,7 @@ func (a *App) choosePath(b *backupDialog) {
 		name += ".bacpac"
 	}
 	go func() {
+		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
 		var path string
 		var err error
 		switch {

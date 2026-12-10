@@ -33,7 +33,7 @@ func (a *App) openDropped(paths []string) {
 		case ".sql":
 			data, err := os.ReadFile(p)
 			if err != nil {
-				a.ShowError("Could not open "+filepath.Base(p), err.Error())
+				a.ShowReport(widgets.ErrorReportOf("Could not open "+filepath.Base(p), err))
 				continue
 			}
 			cn := a.activeConn()

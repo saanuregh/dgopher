@@ -58,12 +58,25 @@ func TestDBChainAcrossWindows(t *testing.T) {
 	if err != nil || v.Broken != 0 || v.Entries != 20 {
 		t.Fatalf("%+v %v", v, err)
 	}
-	if seq, hash := b.Head(); seq != 20 || hash == "" {
-		t.Fatalf("head %d %q", seq, hash)
+	if seq, hash, err := b.Head(); err != nil || seq != 20 || hash == "" {
+		t.Fatalf("head %d %q %v", seq, hash, err)
 	}
 	events, _ := a.Read(3, false)
 	if len(events) != 3 || events[0].Seq != 20 || events[2].Seq != 18 {
 		t.Fatalf("read %+v", events)
+	}
+}
+
+// A head that cannot be read is an error, not entry 0.
+func TestHeadReportsDatabaseError(t *testing.T) {
+	d := openState(t, t.TempDir())
+	l := openLog(t, d)
+	if _, err := l.Record(audit.Event{Kind: audit.KindStatement, Statement: "SELECT 1"}); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	if seq, hash, err := l.Head(); err == nil {
+		t.Fatalf("head %d %q without an error", seq, hash)
 	}
 }
 

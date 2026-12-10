@@ -2117,8 +2117,10 @@ func (v *Viewer) queryOnPool(q string, args []any, limit int, then func(cols []s
 		if err == nil {
 			var rows *sql.Rows
 			if rows, err = d.SQL.QueryContext(ctx, q, args...); err == nil {
-				cols, _ = rows.Columns()
-				for rows.Next() && len(out) < limit {
+				if cols, err = rows.Columns(); err != nil {
+					err = fmt.Errorf("reading the result's columns: %w", err)
+				}
+				for err == nil && rows.Next() && len(out) < limit {
 					vals := make([]any, len(cols))
 					ptrs := make([]any, len(cols))
 					for i := range vals {
@@ -2303,7 +2305,7 @@ func (v *Viewer) loadRefSelects(then func()) {
 		for i, r := range refs {
 			var cols []db.Column
 			if err == nil {
-				cols, _ = d.Dialect.Columns(ctx, d.Catalog(), r.Schema, r.Table)
+				cols, _ = d.Dialect.Columns(ctx, d.Catalog(), r.Schema, r.Table) // without them, the select reads every column
 			}
 			selects[i] = db.TableSelectSQL(dialect, r.Schema, r.Table, cols)
 		}

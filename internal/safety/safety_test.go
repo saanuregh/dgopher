@@ -884,3 +884,20 @@ func TestMakesSeveralChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewSQLBlocksUnanalyzedStatement(t *testing.T) {
+	cfg := &db.Config{Name: "dev", Engine: db.Postgres, Env: db.Development}
+	for _, s := range []Statement{{}, {SQL: "DELETE FROM t"}, {SQL: "SELECT 1"}} {
+		v := ReviewSQL(cfg, []Statement{s})
+		if v.Blocked != "statement was not analyzed" {
+			t.Errorf("%q: Blocked = %q, want the unanalyzed refusal", s.SQL, v.Blocked)
+		}
+	}
+	analyzed := Analyze(cfg, []string{"SELECT 1"})
+	if v := ReviewSQL(cfg, append(analyzed, Statement{SQL: "SELECT 2"})); v.Blocked != "statement was not analyzed" {
+		t.Errorf("a batch with one unanalyzed statement: Blocked = %q", v.Blocked)
+	}
+	if v := ReviewSQL(cfg, analyzed); v.Blocked != "" {
+		t.Errorf("analyzed SELECT 1: Blocked = %q", v.Blocked)
+	}
+}

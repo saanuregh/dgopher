@@ -482,6 +482,7 @@ func (q *Tab) settlePending(results []*result, then func()) {
 // for a run into a new tab.
 func (q *Tab) replaced(mode RunMode) []*result {
 	var out []*result
+	// Only the bound cell's: a run replaces the results of its own cell.
 	for _, r := range q.results {
 		if mode != RunNewTab && !r.pinned {
 			out = append(out, r)
@@ -1064,6 +1065,8 @@ type followingResult struct {
 	cursor *db.Cursor
 	first  [][]any
 	done   bool
+	// err is the error reading its first page, which the result shows.
+	err    error
 	plan   *db.Plan
 	advice []db.Advice
 }
@@ -1356,7 +1359,7 @@ func (q *Tab) execute(stmts []safety.Statement, writes bool, explain *db.Explain
 						more, batchErr = cursor.ReadAll(db.MaxRows)
 						for _, c := range more {
 							f := followingResult{cursor: c}
-							f.first, _ = c.Fetch(pageSize)
+							f.first, f.err = c.Fetch(pageSize)
 							f.done = c.Done()
 							following = append(following, f)
 						}
@@ -1481,6 +1484,9 @@ func (q *Tab) execute(stmts []safety.Statement, writes bool, explain *db.Explain
 				for _, f := range following {
 					more := &result{sql: res.sql, verb: res.verb, stmt: s, start: s.Start, skip: s.Skip, rowsMode: true,
 						tableWhy: batchResultReason, elapsed: res.elapsed, plan: f.plan, advice: f.advice}
+					if f.err != nil {
+						more.err, more.errInfo = f.err.Error(), db.DescribeError(f.err)
+					}
 					more.view = q.newView(more, f.cursor, f.first, f.done, nil)
 					q.addRunResults(run, more)
 				}
@@ -1636,6 +1642,19 @@ func (q *Tab) movedReason() string {
 // recordExplainStep audits a step Explain sent around its statement.
 func (q *Tab) recordExplainStep(cfg *db.Config, database, sql string, took time.Duration, err error) {
 	q.a.Record(cfg, audit.Event{Kind: audit.KindStatement, Database: database, Statement: sql, Purpose: purposeExplain,
+		Rows: -1, DurationMS: took.Milliseconds(), Err: err})
+}
+
+// The purposes of the change guard's own reads on the editor's session.
+const (
+	purposeGuardEngine      = "to tell whether the changed table keeps transactions, before the change's rows are counted"
+	purposeGuardKeptChanges = "to tell whether the rollback of a change past the limit left rows changed"
+)
+
+// recordGuardRead audits a read the change guard sent on the editor's
+// session, as its BEGIN, COMMIT and ROLLBACK are.
+func (q *Tab) recordGuardRead(cfg *db.Config, database, purpose, sql, params string, took time.Duration, err error) {
+	q.a.Record(cfg, audit.Event{Kind: audit.KindStatement, Database: database, Statement: sql, Params: params, Purpose: purpose,
 		Rows: -1, DurationMS: took.Milliseconds(), Err: err})
 }
 
@@ -1796,11 +1815,13 @@ func (q *Tab) endTx(commit, tell bool) {
 			q.Running = false
 			q.setTx(own, inside)
 			q.TellFinishTx(err)
-			for _, r := range q.results {
+			var closers []func()
+			for _, r := range q.allResults() {
 				if r.view != nil {
-					r.view.CutShort()
+					closers = append(closers, r.view.CutShort())
 				}
 			}
+			q.closeLater(closers)
 			if tell {
 				switch {
 				case err == nil:
@@ -3063,7 +3084,10 @@ func changesRows(s safety.Statement, dialect sqltext.Dialect) bool {
 func (q *Tab) beginGuard(ctx context.Context, sess *db.Session, s safety.Statement, table sqltext.TableRef, limit int, database string, known map[[2]string]bool) (*changeGuard, error) {
 	cfg := q.Conn.Config
 	if r, ok := db.SQL(cfg.Engine); ok && r.RollbackMayKeepChanges() && table.Name != "" {
-		switch keeps, err := mysqlTransactional(ctx, sess, table, known); {
+		record := func(sql, params string, took time.Duration, err error) {
+			q.recordGuardRead(&cfg, database, purposeGuardEngine, sql, params, took, err)
+		}
+		switch keeps, err := mysqlTransactional(ctx, sess, table, known, record); {
 		case err != nil:
 			return nil, err
 		case !keeps:
@@ -3079,27 +3103,39 @@ func (q *Tab) beginGuard(ctx context.Context, sess *db.Session, s safety.Stateme
 	return &changeGuard{q: q, sess: sess, s: s, limit: limit, database: database}, nil
 }
 
+// mysqlTransactionalSQL reads whether the engine of the table named by
+// its two parameters, schema (empty for the session's) and name, keeps
+// transactions.
+const mysqlTransactionalSQL = `SELECT e.TRANSACTIONS FROM information_schema.TABLES t
+JOIN information_schema.ENGINES e ON e.ENGINE = t.ENGINE
+WHERE t.TABLE_SCHEMA = COALESCE(NULLIF(?, ''), DATABASE()) AND t.TABLE_NAME = ?`
+
 // mysqlTransactional reports whether a MySQL table's engine keeps
 // transactions; true when it cannot be told. Its error is the session's
 // refusal after its connection was made again (db.ErrSessionReset), which
 // the statement it was asked for must not run past. known keeps the
-// answers the server gave, by schema and name, and answers from them.
-func mysqlTransactional(ctx context.Context, sess *db.Session, table sqltext.TableRef, known map[[2]string]bool) (bool, error) {
+// answers the server gave, by schema and name, and answers from them;
+// record audits the read sent, with its error.
+func mysqlTransactional(ctx context.Context, sess *db.Session, table sqltext.TableRef, known map[[2]string]bool,
+	record func(sql, params string, took time.Duration, err error)) (bool, error) {
 	key := [2]string{table.Schema, table.Name}
 	if keeps, ok := known[key]; ok {
 		return keeps, nil
 	}
-	cursor, err := sess.Query(ctx, `SELECT e.TRANSACTIONS FROM information_schema.TABLES t
-JOIN information_schema.ENGINES e ON e.ENGINE = t.ENGINE
-WHERE t.TABLE_SCHEMA = COALESCE(NULLIF(?, ''), DATABASE()) AND t.TABLE_NAME = ?`, table.Schema, table.Name)
+	start := time.Now()
+	params := fmt.Sprintf("schema %q, table %q", table.Schema, table.Name)
+	cursor, err := sess.Query(ctx, mysqlTransactionalSQL, table.Schema, table.Name)
 	if errors.Is(err, db.ErrSessionReset) {
+		// Refused before it was sent: nothing to audit.
 		return false, err
 	}
 	if err != nil {
+		record(mysqlTransactionalSQL, params, time.Since(start), err)
 		return true, nil
 	}
 	defer cursor.Close()
 	rows, err := cursor.Fetch(1)
+	record(mysqlTransactionalSQL, params, time.Since(start), err)
 	if err != nil || len(rows) == 0 {
 		return true, nil
 	}
@@ -3147,21 +3183,29 @@ func (g *changeGuard) end(ctx context.Context, commit bool, n int64) error {
 	if err != nil {
 		return fmt.Errorf("could not roll back: %w", err)
 	}
-	if r, ok := db.SQL(cfg.Engine); ok && r.RollbackMayKeepChanges() && mysqlKeptChanges(ectx, g.sess) {
+	record := func(sql string, took time.Duration, err error) {
+		g.q.recordGuardRead(&cfg, g.database, purposeGuardKeptChanges, sql, "", took, err)
+	}
+	if r, ok := db.SQL(cfg.Engine); ok && r.RollbackMayKeepChanges() && mysqlKeptChanges(ectx, g.sess, record) {
 		return fmt.Errorf("could not roll back all of it: a table it changed keeps no transactions, as MyISAM, and keeps its changes of the %d rows", n)
 	}
 	return nil
 }
 
 // mysqlKeptChanges reports whether MySQL warned that a rollback left
-// changes to a table without transactions (warning 1196).
-func mysqlKeptChanges(ctx context.Context, sess *db.Session) bool {
-	cursor, err := sess.Query(ctx, "SHOW WARNINGS")
+// changes to a table without transactions (warning 1196); record audits
+// the read sent, with its error.
+func mysqlKeptChanges(ctx context.Context, sess *db.Session, record func(sql string, took time.Duration, err error)) bool {
+	const sql = "SHOW WARNINGS"
+	start := time.Now()
+	cursor, err := sess.Query(ctx, sql)
 	if err != nil {
+		record(sql, time.Since(start), err)
 		return false
 	}
 	defer cursor.Close()
-	rows, _ := cursor.Fetch(100)
+	rows, err := cursor.Fetch(100)
+	record(sql, time.Since(start), err)
 	return slices.ContainsFunc(rows, func(r []any) bool { return len(r) > 1 && db.Display(r[1]) == "1196" })
 }
 

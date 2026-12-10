@@ -101,6 +101,7 @@ func (q *Tab) planCommands(r *result) []widgets.Command {
 // statements (planCommands).
 func (q *Tab) resultCommands() []widgets.Command {
 	var shown []int // the results with a pill
+	// Only the bound cell's: q.resultIdx picks among them.
 	for i, r := range q.results {
 		if r.rowsMode || r.err != "" {
 			shown = append(shown, i)

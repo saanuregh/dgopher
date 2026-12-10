@@ -326,7 +326,7 @@ func (a *App) watchQueries(p *project.Project) {
 		a.queryWatches = map[*project.Project]query.FileWatch{}
 	}
 	a.queryWatches[p] = w
-	query.Follow(w, a.Post, func() {
+	query.Follow(w, a.Post, a.ShowReport, func() {
 		if a.queryWatches[p] == w {
 			a.ScanQueries(p, true)
 		}

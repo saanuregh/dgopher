@@ -50,13 +50,17 @@ type Statement struct {
 	// changed it: wrote ${var} values into it, or turned :name into the
 	// engine's placeholder.
 	Typed string
+	// analyzed is set only by Analyze and batchParts. The zero Analysis
+	// reads as a read, so ReviewSQL refuses a statement built any other
+	// way rather than trust it.
+	analyzed bool
 }
 
 func Analyze(cfg *db.Config, stmts []string) []Statement {
 	d := Dialect(cfg.Engine)
 	out := make([]Statement, len(stmts))
 	for i, s := range stmts {
-		out[i] = Statement{SQL: s, Analysis: sqltext.ClassifyExecutable(s, d), Start: -1}
+		out[i] = Statement{SQL: s, Analysis: sqltext.ClassifyExecutable(s, d), Start: -1, analyzed: true}
 	}
 	return out
 }
@@ -77,11 +81,16 @@ func PolicyText(e db.Engine, sql string) string {
 //     is confirmed everywhere, by typing the connection's name on
 //     production;
 //   - on production every write and schema change is confirmed;
-//   - on staging, schema changes are.
+//   - on staging, schema changes are;
+//   - a statement that did not come from Analyze is refused.
 func ReviewSQL(cfg *db.Config, stmts []Statement) Verdict {
 	var v Verdict
 	env := cfg.Env
 	for _, s := range stmts {
+		if !s.analyzed {
+			v.Blocked = "statement was not analyzed"
+			return v
+		}
 		cls := s.Analysis.Class
 		mutates := cls == sqltext.Write || cls == sqltext.DDL
 		if !v.Writes && WritesInTransaction(cfg.Engine, s) {
@@ -241,7 +250,7 @@ func batchParts(e db.Engine, s Statement) []Statement {
 	}
 	out := make([]Statement, len(texts))
 	for i, text := range texts {
-		out[i] = Statement{SQL: text, Analysis: sqltext.ClassifyExecutable(text, d), Start: -1}
+		out[i] = Statement{SQL: text, Analysis: sqltext.ClassifyExecutable(text, d), Start: -1, analyzed: true}
 	}
 	return out
 }

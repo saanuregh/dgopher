@@ -42,7 +42,7 @@ func (t *CollectionTab) Save() {
 	}
 	plan, err := t.edits.plan(t.read, t.Collection)
 	if err != nil {
-		t.a.ShowError("Not saved", err.Error())
+		t.a.ShowReport(widgets.ErrorReportOf("Not saved", err))
 		return
 	}
 	// One verdict for all: refused when any is, asking for every reason,

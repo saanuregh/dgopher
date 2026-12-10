@@ -159,10 +159,13 @@ func (l *Log) append(events []Event) (int64, error) {
 // Head returns the last entry's number and hash: written down elsewhere,
 // as in a ticket or a chat, they anchor the log, so that a later rewrite
 // of it, whole or of its end, shows.
-func (l *Log) Head() (int64, string) {
+func (l *Log) Head() (int64, string, error) {
 	l.Flush()
-	seq, hash, _ := lastRow(l.db)
-	return seq, hash
+	seq, hash, err := lastRow(l.db)
+	if err != nil {
+		return 0, "", fmt.Errorf("reading the audit head: %w", err)
+	}
+	return seq, hash, nil
 }
 
 func currentUser() string {

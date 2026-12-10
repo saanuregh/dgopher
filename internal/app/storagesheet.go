@@ -20,6 +20,7 @@ import (
 	"dgopher/internal/redact"
 	"dgopher/internal/storage"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/widgets"
 )
 
 // storageKinds are the kinds a credential is of, as the sheet's Kind
@@ -313,14 +314,14 @@ func (a *App) deleteStorageCredential(p *project.Project, id string) {
 	reason := "Its secret is removed from the keychain. Queries that read " + c.Scope + " " + then
 	a.closing = &closeRequest{open: true, title: "Delete storage credential " + c.Name + "?", reason: reason, action: "Delete", onClose: func() {
 		if err := p.Writable(); err != nil {
-			a.ShowError("Could not delete "+c.Name, err.Error())
+			a.ShowReport(widgets.ErrorReportOf("Could not delete "+c.Name, err))
 			return
 		}
 		was := p.StorageCredentials
 		p.StorageCredentials = slices.DeleteFunc(slices.Clone(was), func(x storage.Credential) bool { return x.ID == id })
 		if err := p.Save(a.ProjectConfigs(p)); err != nil {
 			p.StorageCredentials = was
-			a.ShowError("Could not delete "+c.Name, err.Error())
+			a.ShowReport(widgets.ErrorReportOf("Could not delete "+c.Name, err))
 			return
 		}
 		if err := a.deleteStorageSecret(p, id); err != nil {

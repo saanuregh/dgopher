@@ -1,6 +1,7 @@
 package query
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -168,5 +169,53 @@ func TestNotebookRunAllNotifiesOnce(t *testing.T) {
 	}
 	if !q.nb.allStartedAt.IsZero() {
 		t.Fatal("Run All still marked as running")
+	}
+}
+
+// Disconnecting a notebook drops every cell's changes not applied and
+// closes every cell's cursor, not only those of the cell last run: the
+// transaction they were on rolled back with the session.
+func TestNotebookDisconnectClosesEveryCellsResults(t *testing.T) {
+	var setup []string
+	setup = append(setup, "CREATE TABLE m (id INTEGER PRIMARY KEY, label TEXT)")
+	for i := 1; i <= 300; i++ {
+		setup = append(setup, fmt.Sprintf("INSERT INTO m VALUES (%d, 'm %d')", i, i))
+	}
+	a, tt, q, _ := numbersEditor(t, 300, "-- %%\nSELECT * FROM n;\n\n-- %%\nSELECT * FROM m;\n", setup...)
+	a.Settings().PageSize = 50
+	q.ToggleNotebook()
+	tt.Frame()
+	first, second := q.nb.cells[0], q.nb.cells[1]
+	q.runCells([]*cell{first})
+	testutil.WaitFor(t, tt, "the first cell's run", func() bool { return !q.Running && first.count > 0 })
+	waitEditable(t, tt, q)
+	editCell(t, tt, "row 2", "edited")
+	q.runCells([]*cell{second})
+	testutil.WaitFor(t, tt, "the second cell's run", func() bool { return !q.Running && second.count > 0 })
+	waitEditable(t, tt, q)
+	editCell(t, tt, "m 2", "edited")
+	firstResults, _, _ := q.cellResults(first)
+	secondResults, _, _ := q.cellResults(second)
+	if len(firstResults) != 1 || len(secondResults) != 1 {
+		t.Fatalf("results %d and %d", len(firstResults), len(secondResults))
+	}
+	results := append(firstResults, secondResults...)
+	for i, r := range results {
+		if r.view.PendingCount() != 1 {
+			t.Fatalf("cell %d: %d pending changes before the disconnect", i+1, r.view.PendingCount())
+		}
+	}
+	if secondResults[0].view.Done() {
+		t.Fatal("the second cell's rows were all read at once")
+	}
+
+	q.Disconnected()
+	testutil.WaitFor(t, tt, "every cursor closed", func() bool {
+		return !slices.ContainsFunc(results, func(r *result) bool { return r.view.HoldsCursor() })
+	})
+	for i, r := range results {
+		if n := r.view.PendingCount(); n != 0 || !r.view.Done() {
+			t.Errorf("cell %d after the disconnect: %d pending changes, done %v", i+1, n, r.view.Done())
+		}
 	}
 }

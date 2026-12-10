@@ -54,22 +54,32 @@ func (a *App) unread() int {
 	return n
 }
 
-// noteWriter turns the standard logger's lines into error notifications,
-// redacted; Write runs on any goroutine and only posts to the main thread.
+// noteWriter turns the standard logger's lines into error notifications;
+// Write runs on any goroutine and only posts to the main thread.
 type noteWriter struct{ a *App }
 
 func (w noteWriter) Write(p []byte) (int, error) {
-	line := redact.Secrets(strings.TrimRight(string(p), "\n"))
+	line := strings.TrimRight(string(p), "\n")
 	at := time.Now()
 	w.a.Post(func() { w.a.note(notification{at: at, isError: true, title: "Logged", detail: line}) })
 	return len(p), nil
 }
 
-// captureLog sends the standard logger's lines to stderr and the
-// notifications; restore puts the logger's output back.
+// redactedWriter hides the secrets of what it writes.
+type redactedWriter struct{ w io.Writer }
+
+func (r redactedWriter) Write(p []byte) (int, error) {
+	if _, err := io.WriteString(r.w, redact.Secrets(string(p))); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// captureLog sends the standard logger's lines, redacted, to stderr and
+// the notifications; restore puts the logger's output back.
 func (a *App) captureLog() (restore func()) {
 	prev := log.Writer()
-	log.SetOutput(io.MultiWriter(os.Stderr, noteWriter{a}))
+	log.SetOutput(redactedWriter{io.MultiWriter(os.Stderr, noteWriter{a})})
 	return func() { log.SetOutput(prev) }
 }
 

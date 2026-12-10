@@ -179,11 +179,12 @@ func (q *Tab) switchDatabase(name string) {
 }
 
 // releaseConnection closes the editor's session and keeps the editor: the
-// next run opens another. The results' rows end where they were read;
-// their cursors close before the session they are on.
+// next run opens another. The rows of every result, each notebook cell's
+// too, end where they were read; their cursors close before the session
+// they are on.
 func (q *Tab) releaseConnection() {
 	var closers []func()
-	for _, r := range q.results {
+	for _, r := range q.allResults() {
 		if r.view != nil {
 			closers = append(closers, r.view.CutShort())
 		}
@@ -217,7 +218,7 @@ func (q *Tab) Disconnected() {
 	if q.Tx != db.TxNone {
 		q.a.Record(&q.Conn.Config, audit.Event{Kind: audit.KindStatement, Database: q.Database, Statement: "ROLLBACK", Detail: "disconnected with its transaction open"})
 	}
-	for _, r := range q.results {
+	for _, r := range q.allResults() {
 		if r.view != nil {
 			r.view.Discard()
 		}

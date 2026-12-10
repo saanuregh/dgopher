@@ -79,6 +79,13 @@ func estimateScan(ctx context.Context, g *cloudGrant, sec store.Secrets, urls []
 	}
 	done := make(chan answer, 1)
 	go func() {
+		// This goroutine may outlive the caller's recover, so a panic in
+		// the sizing comes back as the sizing's error.
+		defer func() {
+			if p := recover(); p != nil {
+				done <- answer{err: fmt.Errorf("sizing stopped on an internal error: %v", p)}
+			}
+		}()
 		access, _ := g.access(sec)
 		sizes, err := sizeScan(ctx, access, sized)
 		done <- answer{sizes, err}

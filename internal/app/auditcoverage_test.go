@@ -18,29 +18,27 @@ var sendMethods = []string{"Exec", "ExecContext", "ExecTransactionControl", "Que
 
 // recordCalls are the calls that audit what was sent. RecordBlocked is not
 // one: it says a statement was refused, which is no record of one sent.
-var recordCalls = []string{"Record", "RecordRun", "RecordTyped", "audited"}
+var recordCalls = []string{"Record", "record", "RecordRun", "RecordTyped", "audited"}
 
 // notAudited are the functions that send without recording, by
 // "path:function" ("Type.method" for a method; the path from internal/), each
 // with why that is not a hole in the audit log. An entry whose function no
 // longer sends is an error too, so the list stays true.
 var notAudited = map[string]string{
-	"app/activity.go:activityTab.refresh":  "lists the server's running statements: server activity, no user rows",
-	"app/activity.go:redisActivity":        "reads INFO and CLIENT LIST: server activity, no user rows",
-	"app/app.go:App.startJobWaiting":       "sync.Once.Do, not a server call",
-	"app/run.go:showWhenDrawn":             "sync.Once.Do showing a window, not a server call",
-	"app/wake.go:App.pingAfterWake":        "pings each server after a wake (PING on Redis): liveness, no user rows",
-	"connection/readsession.go:readOn":     "its callers, the AI chat's read and the dashboard's audited, record the read",
-	"app/sample.go:makeSample":             "fills a new local SQLite file of sample data, which no server holds",
-	"app/cloudaccess.go:appSecrets":        "lists the names of a DuckDB connection's own secrets, which its connect or reload entry then records",
-	"app/bucketlist.go:readSizes":          "the navigator's bucket listing reads its files' sizes through a throwaway in-memory DuckDB of its own, no connection's: nothing of a server's is changed",
-	"app/bucketlist.go:extensionsIn":       "reads which extensions are installed, from a throwaway in-memory DuckDB its callers open: no server call",
-	"app/bucketlist.go:globFiles":          "the navigator's bucket listing and the storage credential sheet's Test list a bucket through a throwaway in-memory DuckDB of their own, no connection's: nothing of a server's is changed, and its secret statement must not be logged",
-	"app/extensions.go:reloadOn":           "loads a DuckDB connection's storage credentials again after an extension download or a credential's change, as its connect does: the statements hold secrets (CREATE SECRET), so their entry records only the names loaded; the traffic keeps them redacted",
-	"ui/chat/chat.go:Chat.apply":           "agent.Transcript.Apply folds a chat's event into its transcript: no server call",
-	"ui/dataview/exportui.go:exportRows":   "reads an export's rows; exportOne, which calls it, records src.SQL as the export's entry",
-	"ui/query/query.go:mysqlTransactional": "probes whether a MySQL table's engine keeps changes, from information_schema",
-	"ui/query/query.go:mysqlKeptChanges":   "SHOW WARNINGS after a statement the editor already audited",
+	"app/activity.go:activityTab.refresh": "lists the server's running statements: server activity, no user rows",
+	"app/activity.go:redisActivity":       "reads INFO and CLIENT LIST: server activity, no user rows",
+	"app/app.go:App.startJobWaiting":      "sync.Once.Do, not a server call",
+	"app/run.go:showWhenDrawn":            "sync.Once.Do showing a window, not a server call",
+	"app/wake.go:App.pingAfterWake":       "pings each server after a wake (PING on Redis): liveness, no user rows",
+	"connection/readsession.go:readOn":    "its callers, the AI chat's read and the dashboard's audited, record the read",
+	"app/sample.go:makeSample":            "fills a new local SQLite file of sample data, which no server holds",
+	"app/cloudaccess.go:appSecrets":       "lists the names of a DuckDB connection's own secrets, which its connect or reload entry then records",
+	"app/bucketlist.go:readSizes":         "the navigator's bucket listing reads its files' sizes through a throwaway in-memory DuckDB of its own, no connection's: nothing of a server's is changed",
+	"app/bucketlist.go:extensionsIn":      "reads which extensions are installed, from a throwaway in-memory DuckDB its callers open: no server call",
+	"app/bucketlist.go:globFiles":         "the navigator's bucket listing and the storage credential sheet's Test list a bucket through a throwaway in-memory DuckDB of their own, no connection's: nothing of a server's is changed, and its secret statement must not be logged",
+	"app/extensions.go:reloadOn":          "loads a DuckDB connection's storage credentials again after an extension download or a credential's change, as its connect does: the statements hold secrets (CREATE SECRET), so their entry records only the names loaded; the traffic keeps them redacted",
+	"ui/chat/chat.go:Chat.apply":          "agent.Transcript.Apply folds a chat's event into its transcript: no server call",
+	"ui/dataview/exportui.go:exportRows":  "reads an export's rows; exportOne, which calls it, records src.SQL as the export's entry",
 }
 
 // TestEverySendIsAudited fails when a function of the app or its views sends a

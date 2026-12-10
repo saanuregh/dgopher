@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -28,17 +29,18 @@ const (
 // compareForm asks what a model is compared with: a schema of one of the
 // project's connections of its engine, or another of its models.
 type compareForm struct {
-	open     bool
-	with     int
-	conns    []*connection.Conn
-	conn     string // the name of the connection chosen
-	database string
-	schema   string
-	models   []*datamodel.Model // the project's other models of the engine
-	model    string             // the name of the model chosen
-	running  bool
-	err      string
-	dismiss  widgets.DismissGuard
+	open      bool
+	with      int
+	conns     []*connection.Conn
+	conn      string // the name of the connection chosen
+	database  string
+	schema    string
+	models    []*datamodel.Model // the project's other models of the engine
+	model     string             // the name of the model chosen
+	modelsErr string             // why some of the project's models could not be read
+	running   bool
+	err       string
+	dismiss   widgets.DismissGuard
 }
 
 // inputs are what the user chose in the form (widgets.DismissGuard).
@@ -56,12 +58,25 @@ func newCompareForm(t *Tab) *compareForm {
 	} else if len(f.conns) > 0 {
 		f.conn = f.conns[0].Config.Name
 	}
-	files, _ := datamodel.List(t.Project)
+	files, err := datamodel.List(t.Project)
+	var problems []string
+	if err != nil {
+		problems = append(problems, "Could not list models: "+err.Error())
+	}
 	for _, path := range files {
-		if m, err := datamodel.Load(path); err == nil && path != t.Path && m.Engine.Base() == t.m.Engine.Base() {
+		if path == t.Path {
+			continue
+		}
+		m, err := datamodel.Load(path)
+		if err != nil {
+			problems = append(problems, "Could not read "+filepath.Base(path)+": "+err.Error())
+			continue
+		}
+		if m.Engine.Base() == t.m.Engine.Base() {
 			f.models = append(f.models, m)
 		}
 	}
+	f.modelsErr = strings.Join(problems, "\n")
 	if len(f.models) > 0 {
 		f.model = f.models[0].Name
 	}
@@ -141,6 +156,9 @@ func (t *Tab) compareView(c *ui.Context) {
 				ui.Column(c).Gap(8).Children(func() {
 					if f.with != withModel {
 						return
+					}
+					if f.modelsErr != "" {
+						ui.Text(c, f.modelsErr).TextColor(th.Danger).Selectable()
 					}
 					if len(f.models) == 0 {
 						ui.Text(c, "The project has no other "+t.m.Engine.Label()+" model.").TextColor(pal.Muted)

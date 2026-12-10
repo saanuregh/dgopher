@@ -2,7 +2,9 @@ package app
 
 import (
 	"fmt"
+	"io"
 	"log"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -80,6 +82,29 @@ func TestLogLineBecomesRedactedNotification(t *testing.T) {
 	n := a.notes[0]
 	if !n.isError || !strings.Contains(n.detail, "ALTER USER app") || strings.Contains(n.detail, "hunter2") || a.unread() != 1 {
 		t.Fatalf("note %+v, unread %d", n, a.unread())
+	}
+}
+
+// The copy of a logged line on stderr hides its secrets too.
+func TestCaptureLogRedactsStderr(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := os.Stderr
+	os.Stderr = w
+	t.Cleanup(func() { os.Stderr = saved })
+	a := newBareApp(t)
+	restore := a.captureLog()
+	log.Print("ALTER USER app WITH PASSWORD 'hunter2'")
+	restore()
+	w.Close()
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "ALTER USER app") || strings.Contains(string(out), "hunter2") {
+		t.Fatalf("stderr %q", out)
 	}
 }
 

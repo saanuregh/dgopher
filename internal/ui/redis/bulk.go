@@ -158,6 +158,7 @@ func (r *Tab) deleteKeys(b *bulkDialog) {
 func (r *Tab) chooseExport(b *bulkDialog) {
 	name := strings.NewReplacer("/", "_", " ", "_").Replace(r.conn.Config.Name) + "-keys.jsonl"
 	go func() {
+		defer dataview.RecoverBackground(r.a.Post, r.a.ShowReport, nil)
 		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: "Export Keys", DefaultPath: name})
 		if err != nil || path == "" {
 			return
