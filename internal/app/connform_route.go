@@ -72,15 +72,21 @@ func formRoute(cfg db.Config) []routeHop {
 	case cfg.Redis.Mode == db.RedisSentinel:
 		title = "Sentinel and sign in"
 	}
-	detail := serverHosts(&cfg)
+	detail, tls, field := serverHosts(&cfg), cfg.TLS, fieldHost
+	if connectionFields(cfg.Engine).NoHost {
+		// A service reached by its name, over the TLS it always speaks.
+		detail, tls, field = cfg.Engine.Label(), cfg.TLSInEffect(), fieldDatabase
+		if cfg.Database != "" {
+			detail += " · " + cfg.Database
+		}
+	}
 	if cfg.User != "" {
 		detail = cfg.User + " · " + detail
 	}
-	tls := cfg.TLS
 	if tls == db.TLSDisable {
 		tls = ""
 	}
-	route = append(route, routeHop{title: title, detail: detail, stage: db.StageServer, tls: tls, pinned: tls != "" && cfg.TLSFingerprint != "", field: fieldHost})
+	route = append(route, routeHop{title: title, detail: detail, stage: db.StageServer, tls: tls, pinned: tls != "" && cfg.TLSFingerprint != "", field: field})
 	return appendStatementsHop(route, cfg)
 }
 

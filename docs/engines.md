@@ -363,6 +363,33 @@ the server should run the DuckDB version DGopher bundles.
   Server Activity, the keep-alive option (Quack's heartbeat keeps the
   connection), and opening a file.
 
+### MotherDuck
+
+MotherDuck, reached through DuckDB's `motherduck` extension, as the
+DuckDB CLI reaches it. MotherDuck accepts only some DuckDB versions
+([its list](https://motherduck.com/docs/duckdb-versions.json)): the
+DuckDB DGopher bundles must be among them, so a DuckDB upgrade waits for
+MotherDuck to accept it.
+
+- **How it connects:** a private in-memory DuckDB sets the token as
+  `motherduck_token`, which DuckDB shows redacted, and attaches `md:`, all
+  the account's databases, working in `my_db`, or `md:name`, working in
+  that one. Other databases are reached by their names in SQL.
+- **Token:** required, kept as a password is. A read-scaling token is
+  read-only on MotherDuck's side; the token never goes in the database's
+  name, so an `md:…?motherduck_token=` URL is refused.
+- **Extension:** `motherduck`, not built in. The first connect asks
+  before downloading it with the `motherduck_impl` its `LOAD` fetches.
+  A later MotherDuck release may fetch a new `motherduck_impl` as it
+  loads, as DuckDB's CLI would.
+- **Read-only** is the app's check alone, but for a read-scaling token.
+  MotherDuck's `md_` functions, but those known to read, count as
+  writes.
+- **Cancel** interrupts the statement in DuckDB.
+- Not offered: SSH tunnels and proxies (the extension makes its own
+  connections), backup and restore, Server Activity, the keep-alive
+  option, sharing and administration.
+
 ## SQL Server
 
 SQL Server 2019 and later, and Azure SQL Database; tested on SQL Server

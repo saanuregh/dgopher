@@ -75,6 +75,10 @@ func serverText(cfg *db.Config) string {
 	if cfg.Engine.IsFile() {
 		return cfg.Engine.Label() + " file " + cfg.Database
 	}
+	if r, ok := db.SQL(cfg.Engine); ok && r.ConnectionFields().NoHost {
+		// A hosted service, reached by its name.
+		return strings.TrimSpace(cfg.Engine.Label() + " " + cfg.Database)
+	}
 	where := cfg.Engine.Label() + " at " + cfg.User + "@" + cfg.Host
 	if cfg.Port > 0 {
 		where += fmt.Sprintf(":%d", cfg.Port)

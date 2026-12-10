@@ -69,7 +69,7 @@ var problemHints = map[ProblemKind]string{
 	ProblemKeychain:         "A saved password could not be read from the keychain. Unlock the keychain, or edit the connection.",
 	ProblemReadOnlyRefused:  "This server refuses the read-only setting, as TiDB does: set the connection's engine to TiDB, whose read-only is the app's check.",
 	ProblemProxy:            "The proxy could not be reached, or it refused the connection or its user and password. Check the proxy's host, port and login.",
-	ProblemVersion:          "The server may run another DuckDB version than DGopher's: Quack is a beta protocol, and both ends need the same version.",
+	ProblemVersion:          "The other end may not take DGopher's DuckDB version. A Quack server, a beta protocol, needs the same version; MotherDuck lists the versions it takes at https://motherduck.com/docs/duckdb-versions.json.",
 	ProblemClearTextRefused: "The server asked for the password in clear text. DGopher sends it only with TLS set to Verify, where the server's certificate is checked, as Warpgate needs.",
 }
 

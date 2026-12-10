@@ -150,8 +150,11 @@ func attachError(err error, stmt string) error {
 }
 
 // remoteProblem is what a DuckDB error attaching a server most likely
-// means, by DuckDB's words for it (2.0.1's quack extension).
+// means, by DuckDB's words for it (2.0.1's quack extension), or by
+// MotherDuck's for a version it does not take, which are not checked
+// against the service.
 func remoteProblem(msg string) ProblemKind {
+	lower := strings.ToLower(msg)
 	switch {
 	case strings.Contains(msg, "Authentication failed"):
 		return ProblemAuth
@@ -168,6 +171,9 @@ func remoteProblem(msg string) ProblemKind {
 		return ProblemTimeout
 	case strings.Contains(msg, "Request returned HTTP 500"):
 		// What a DuckDB 1.5.3 server answers a 2.0.1 client.
+		return ProblemVersion
+	case strings.Contains(lower, "version") && (strings.Contains(lower, "not supported") ||
+		strings.Contains(lower, "unsupported") || strings.Contains(lower, "upgrade")):
 		return ProblemVersion
 	}
 	return ProblemUnknown

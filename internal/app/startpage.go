@@ -228,9 +228,18 @@ func (a *App) shortcutTips(c *ui.Context) {
 	})
 }
 
+// hostedSummary is a hosted service's connection, which names no host:
+// the service and the database it opens.
+func hostedSummary(cfg *db.Config) string {
+	return cfg.Engine.Label() + " · " + cmp.Or(cfg.Database, "all databases")
+}
+
 func connSummary(cfg *db.Config) string {
 	if cfg.Engine.IsFile() {
 		return cfg.Engine.Label() + " · " + cfg.Database
+	}
+	if connectionFields(cfg.Engine).NoHost {
+		return hostedSummary(cfg)
 	}
 	s := cfg.Engine.Label() + " · "
 	if cfg.User != "" {

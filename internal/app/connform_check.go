@@ -88,7 +88,7 @@ func portProblem(text, what string) string {
 // portsProblem is why a port of the form is refused, of the fields the
 // engine and the choices made show, nil for none.
 func (f *connForm) portsProblem(e db.Engine) error {
-	if e.IsFile() {
+	if e.IsFile() || connectionFields(e).NoHost {
 		return nil
 	}
 	if why := portProblem(f.port, "port"); why != "" {
@@ -125,7 +125,7 @@ func validationField(cfg *db.Config, err error) formField {
 	switch {
 	case cfg.Engine.IsFile() && strings.TrimSpace(cfg.Database) == "":
 		return fieldDatabase
-	case !cfg.Engine.IsFile() && strings.TrimSpace(cfg.Host) == "":
+	case !cfg.Engine.IsFile() && !connectionFields(cfg.Engine).NoHost && strings.TrimSpace(cfg.Host) == "":
 		return fieldHost
 	case strings.TrimSpace(cfg.Name) == "":
 		return fieldName

@@ -315,6 +315,10 @@ func TestClassifyQuackFunctions(t *testing.T) {
 		{"SELECT * FROM quack_serve('quack:0.0.0.0:9494')", Write},
 		{"SELECT quack_not_yet_known()", Write},
 		{"SELECT quack_connection_id('remote'), * FROM quack_server_list(), quack_active_connections()", Read},
+		// MotherDuck's md_ functions, which DuckDB lexes the same way.
+		{"SELECT * FROM md_interrupt_server_connection('x')", Write},
+		{"SELECT md_not_yet_known()", Write},
+		{"SELECT md_current_client_connection_id(), * FROM md_active_server_connections()", Read},
 	} {
 		if a := Classify(c.src, Postgres); a.Class != c.class {
 			t.Errorf("%q: %+v, want class %v", c.src, a, c.class)

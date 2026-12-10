@@ -58,6 +58,11 @@ var ybReads = setOf("yb_active_session_history yb_backend_heap_snapshot yb_backe
 // and quack_cancel stops a statement.
 var quackReads = setOf("quack_connection_id quack_server_list quack_active_connections quack_uri_parser")
 
+// motherduckReads are MotherDuck's md_ functions known only to read: any
+// other counts as a write, as md_interrupt_server_connection stops
+// another client's statement.
+var motherduckReads = setOf("md_active_server_connections md_current_client_connection_id")
+
 // timescaleWrites are TimescaleDB's functions, of its extension's schema
 // and timescaledb_experimental, of 2.x up to 2.31, that change hypertables,
 // chunks, jobs, data nodes or the restore state. Its procedures run by
@@ -102,6 +107,8 @@ var functionRules = []functionRule{
 	// DuckDB's quack_ functions (DuckDB lexes as Postgres), or a user's of
 	// that name.
 	{dialect: Postgres, namePrefix: "quack_", reads: quackReads},
+	// MotherDuck's md_ functions, or a user's of that name.
+	{dialect: Postgres, namePrefix: "md_", reads: motherduckReads},
 	// CockroachDB's crdb_internal, which only its qualified name reaches.
 	{dialect: Postgres, schema: "crdb_internal", reads: crdbInternalReads},
 	// TimescaleDB's internal schemas, _timescaledb_functions and the like.

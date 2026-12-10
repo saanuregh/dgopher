@@ -179,9 +179,10 @@ func InstallExtensions(ctx context.Context, d *sql.DB, names []string) error {
 }
 
 // extensionSizes are the download sizes of the extensions cloud files
-// and DuckDB servers need, measured on linux_amd64 for DuckDB v2.0.1:
-// other platforms and versions differ a little.
-var extensionSizes = map[string]string{"httpfs": "25 MB", "aws": "72 MB", "azure": "26 MB", "quack": "58 MB"}
+// and DuckDB servers need, measured on linux_amd64 for DuckDB v2.0.1
+// (motherduck's with the motherduck_impl its LOAD downloads): other
+// platforms and versions differ a little.
+var extensionSizes = map[string]string{"httpfs": "25 MB", "aws": "72 MB", "azure": "26 MB", "quack": "58 MB", "motherduck": "100 MB"}
 
 // ExtensionSize is about how much installing a DuckDB extension
 // downloads, "" when unknown.

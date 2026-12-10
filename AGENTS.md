@@ -2,8 +2,8 @@
 
 DGopher is a native database client for PostgreSQL (and CockroachDB,
 YugabyteDB, TimescaleDB), MySQL (and MariaDB, TiDB), SQL Server, Oracle,
-ClickHouse, SQLite, DuckDB (and DuckDB servers over Quack), Redis (and
-Valkey) and MongoDB (and FerretDB):
+ClickHouse, SQLite, DuckDB (and DuckDB servers over Quack, and
+MotherDuck), Redis (and Valkey) and MongoDB (and FerretDB):
 one Go binary whose UI is drawn by
 [MyGo](https://mygo.egoist.dev), without a webview.
 

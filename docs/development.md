@@ -240,7 +240,9 @@ The DuckDB server tests (`go run ./tools/dev test --it -- ./internal/db
 installed as the container starts, must be the version duckdb-go bundles:
 change `duckdb==` in `compose.yaml` with each duckdb-go upgrade. They
 download DuckDB's `httpfs` and `quack` extensions once, into the tests'
-cache (`internal/testutil/duckhome`), never `~/.duckdb`.
+cache (`internal/testutil/duckhome`), never `~/.duckdb`. With `--it`, the
+MotherDuck tests download its `motherduck` extension the same way; none
+connects to MotherDuck.
 
 The MongoDB tests use the replica set for transactions, the standalone
 server (profile `compat`) for saves without them, and FerretDB (profile

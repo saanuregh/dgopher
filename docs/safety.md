@@ -129,6 +129,7 @@ A read-only connection refuses writes in two places:
   | SQLite | `mode=ro` with `query_only` |
   | DuckDB | `access_mode=READ_ONLY` |
   | DuckDB server (Quack) | none: Quack attaches no database read-only, so the app's check is the only one |
+  | MotherDuck | none, but for a read-scaling token, which MotherDuck holds read-only |
   | MongoDB, FerretDB | none: MongoDB has no read-only session, so the app's check is the only one |
 
 The app also refuses any statement that could switch read-only off: one
@@ -251,8 +252,10 @@ DuckDB reads files on S3, Google Cloud Storage, Azure and HTTPS
 connection:
 
 - **No silent downloads.** DuckDB's automatic extension install is off;
-  the app asks before downloading `httpfs`, `aws`, `azure` or `quack`,
-  and audits the download.
+  the app asks before downloading `httpfs`, `aws`, `azure`, `quack` or
+  `motherduck`, and audits the download. One exception: once the user
+  allows `motherduck`, its `LOAD` may fetch a newer `motherduck_impl`
+  when MotherDuck releases one, as DuckDB's CLI does.
 - **No secrets on disk.** Saved DuckDB secrets are off, so
   `CREATE PERSISTENT SECRET` is refused and `~/.duckdb/stored_secrets` is
   neither read nor written. The app's storage credentials are loaded as
@@ -289,7 +292,8 @@ connection:
   every remote file system off, as a DuckDB file without cloud access, and
   loads no storage credential. Its token is a temporary secret, which
   `duckdb_secrets()` shows redacted, never an `ATTACH` option, which
-  `duckdb_databases()` would show.
+  `duckdb_databases()` would show. A MotherDuck connection's token is the
+  `motherduck_token` setting, which DuckDB shows redacted too.
 
 ## Scripts and SQL files
 

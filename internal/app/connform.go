@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -285,7 +286,7 @@ func (a *App) openConnForm(cn *connection.Conn) {
 
 // firstField is the first field of an engine's form.
 func firstField(e db.Engine) formField {
-	if e.IsFile() {
+	if e.IsFile() || connectionFields(e).NoHost {
 		return fieldDatabase
 	}
 	return fieldHost
@@ -389,10 +390,14 @@ func (f *connForm) config() db.Config {
 	if !f.sshJump {
 		cfg.SSH.Jump = ""
 	}
+	noHost := connectionFields(cfg.Engine).NoHost
 	if cfg.Name == "" {
-		if cfg.Engine.IsFile() {
+		switch {
+		case cfg.Engine.IsFile():
 			cfg.Name = baseName(cfg.Database)
-		} else if cfg.Host != "" && !hostHoldsURL(cfg.Host) {
+		case noHost:
+			cfg.Name = cmp.Or(strings.TrimSpace(cfg.Database), cfg.Engine.Label())
+		case cfg.Host != "" && !hostHoldsURL(cfg.Host):
 			cfg.Name = cfg.Host
 		}
 	}
@@ -400,11 +405,17 @@ func (f *connForm) config() db.Config {
 		cfg.Host, cfg.Port, cfg.User, cfg.SSH.Enabled, cfg.TLS = "", 0, "", false, db.TLSDisable
 		cfg.Password, cfg.PasswordEnv, cfg.PasswordCommand, cfg.AskPassword = "", "", "", false
 	}
+	if noHost {
+		// The service is reached by its name, over its own TLS.
+		cfg.Host, cfg.Port, cfg.User, cfg.SSH, cfg.TLS = "", 0, "", db.SSHConfig{}, ""
+		cfg.CAFile, cfg.CertFile, cfg.KeyFile, cfg.TLSFingerprint = "", "", "", ""
+		cfg.Database = strings.TrimSpace(cfg.Database)
+	}
 	// Only what the chosen topology uses is kept.
 	cfg.Proxy.Kind = proxyKinds[f.proxy]
 	cfg.Proxy.Host = strings.TrimSpace(cfg.Proxy.Host)
 	cfg.Proxy.Port, _ = strconv.Atoi(strings.TrimSpace(f.proxyPort))
-	if cfg.Proxy.Kind == "" || cfg.Engine.IsFile() {
+	if cfg.Proxy.Kind == "" || cfg.Engine.IsFile() || noHost {
 		cfg.Proxy = db.ProxyConfig{}
 	}
 	f.pinConfig(&cfg)
