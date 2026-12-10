@@ -31,6 +31,14 @@ type engineRules interface {
 	// none for an engine that takes no token.
 	CloudIdentities() []Identity
 	ClearTextPassword() bool
+	// OffersCancelChoice: a connection may cancel a statement with one sent
+	// from a separate connection (CancelByStatement), as gateways that drop
+	// the protocol's own cancel need, instead of the driver's cancel.
+	OffersCancelChoice() bool
+	// WarpgatePort is Warpgate's default listener for the engine's
+	// protocol, 0 where Warpgate reaches the engine only through its SSH
+	// listener.
+	WarpgatePort() int
 	// ServerEnforcesReadOnly: the server refuses the writes of a
 	// read-only connection too, not the app's check alone.
 	ServerEnforcesReadOnly() bool
@@ -397,6 +405,18 @@ func (e Engine) CloudIdentities() []Identity { return rulesOf(e).CloudIdentities
 // ClearTextPassword reports whether a connection may send its password as
 // clear text.
 func (e Engine) ClearTextPassword() bool { return rulesOf(e).ClearTextPassword() }
+
+// OffersCancelChoice says whether a connection may set CancelWith to
+// CancelByStatement.
+func (e Engine) OffersCancelChoice() bool { return rulesOf(e).OffersCancelChoice() }
+
+// WarpgatePort is Warpgate's default port for the engine, 0 for none but
+// its SSH listener.
+func (e Engine) WarpgatePort() int { return rulesOf(e).WarpgatePort() }
+
+// WarpgatePostgresPort is Warpgate's default PostgreSQL listener, where it
+// asks for approvals in the browser.
+const WarpgatePostgresPort = 55432
 
 // ServerEnforcesReadOnly reports whether the server refuses the writes of
 // a read-only connection too, not the app's check alone.

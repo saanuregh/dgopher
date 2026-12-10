@@ -47,10 +47,11 @@ const (
 	ProblemKeychain
 	ProblemReadOnlyRefused
 	ProblemProxy
+	ProblemClearTextRefused
 
 	// lastProblemKind is the last kind above, for the tests that cover
 	// every kind.
-	lastProblemKind = ProblemProxy
+	lastProblemKind = ProblemClearTextRefused
 )
 
 var problemHints = map[ProblemKind]string{
@@ -67,6 +68,7 @@ var problemHints = map[ProblemKind]string{
 	ProblemKeychain:         "A saved password could not be read from the keychain. Unlock the keychain, or edit the connection.",
 	ProblemReadOnlyRefused:  "This server refuses the read-only setting, as TiDB does: set the connection's engine to TiDB, whose read-only is the app's check.",
 	ProblemProxy:            "The proxy could not be reached, or it refused the connection or its user and password. Check the proxy's host, port and login.",
+	ProblemClearTextRefused: "The server asked for the password in clear text. DGopher sends it only with TLS set to Verify, where the server's certificate is checked, as Warpgate needs.",
 }
 
 // Hint is a short plain-language cause and next step, "" for ProblemUnknown.
@@ -178,6 +180,11 @@ func ClassifyConnectError(err error) ProblemKind {
 		return ProblemSSHAuth
 	}
 
+	// pgx's refusal of the require_auth "!password" that prefer and require
+	// set (postgresConfig); not a typed error.
+	if strings.Contains(err.Error(), `authentication method requirement "!password" failed`) {
+		return ProblemClearTextRefused
+	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {

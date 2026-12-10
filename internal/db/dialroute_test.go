@@ -2,14 +2,18 @@ package db
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"dgopher/internal/netproxy/proxytest"
 	"dgopher/internal/sshtunnel"
 	"dgopher/internal/sshtunnel/sshtest"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // echoServer answers each connection with what it reads.
@@ -80,6 +84,44 @@ func TestDialerUsesSSHTunnel(t *testing.T) {
 	}
 	defer tunnel.Close()
 	checkEcho(t, dial, addr)
+}
+
+// An SSH server's keyboard-interactive questions, as Warpgate's approval,
+// show with the connect's prompts, at the SSH stage, and their answers
+// log in; without prompts the login is not offered.
+func TestDialerAsksKeyboardInteractive(t *testing.T) {
+	addr := echoServer(t)
+	s := sshtest.StartKeyboardInteractive(t, func(challenge ssh.KeyboardInteractiveChallenge) error {
+		answers, err := challenge("Warpgate authentication", "Approve: https://warpgate.example.com/x", []string{"One-time password: ", "Press Enter when done: "}, []bool{true, true})
+		if err != nil || len(answers) != 2 || answers[0] != "123456" {
+			return fmt.Errorf("answers %q: %v", answers, err)
+		}
+		return nil
+	})
+	known := filepath.Join(t.TempDir(), "known_hosts")
+	if err := sshtunnel.Trust(known, s.Addr, s.HostKey.PublicKey()); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &Config{SSH: SSHConfig{Enabled: true, Host: s.Host, Port: s.Port, User: "alice:cache"}}
+	var seen []ConnectPrompt
+	ask := func(_ context.Context, p ConnectPrompt) ([]string, error) {
+		seen = append(seen, p)
+		return []string{"123456", ""}, nil
+	}
+	dial, tunnel, err := dialRoute(WithConnectPrompts(context.Background(), ask), cfg, []string{known})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tunnel.Close()
+	checkEcho(t, dial, addr)
+	want := ConnectPrompt{Stage: StageSSH, Name: "Warpgate authentication", Instruction: "Approve: https://warpgate.example.com/x",
+		Questions: []PromptQuestion{{Text: "One-time password: ", Echo: true}, {Text: "Press Enter when done: ", Echo: true}}}
+	if len(seen) != 1 || !reflect.DeepEqual(seen[0], want) {
+		t.Fatalf("prompts %+v", seen)
+	}
+	if _, _, err := dialRoute(context.Background(), cfg, []string{known}); err == nil {
+		t.Fatal("logged in without prompts")
+	}
 }
 
 func TestDialerUsesProxy(t *testing.T) {

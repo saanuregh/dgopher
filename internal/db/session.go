@@ -89,11 +89,11 @@ func (s *Session) connect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if r, ok := s.db.rules(); ok && r.connectionIDSQL() != "" {
-		// Remembered to cancel queries with KILL QUERY from another
-		// connection (watchCancel): the driver only drops its own. 0, which
-		// sends no KILL, when unread: the id of a lost connection could be
-		// another's by now.
+	if r, ok := s.db.rules(); ok && r.connectionIDSQL() != "" && s.db.cancelConnector != nil {
+		// Remembered to cancel queries from another connection
+		// (watchCancel), as MySQL's KILL QUERY: the driver only drops its
+		// own. 0, which sends nothing, when unread: the id of a lost
+		// connection could be another's by now.
 		var id int64
 		if err := conn.QueryRowContext(ctx, r.connectionIDSQL()).Scan(&id); err != nil {
 			id = 0
@@ -107,6 +107,10 @@ func (s *Session) connect(ctx context.Context) error {
 				return err
 			}
 		}
+	}
+	if s.db.bindMessages != nil {
+		// Never returned to the pool (discard), so bound for good.
+		s.db.bindMessages(conn, &s.messages)
 	}
 	s.conn, s.q, s.verbs, s.ran, s.driverHolds = conn, conn, txByVerbs{}, false, false
 	return nil

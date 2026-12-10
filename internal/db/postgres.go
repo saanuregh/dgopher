@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"dgopher/internal/connectwait"
+	"dgopher/internal/secretcmd"
 	"dgopher/internal/sqltext"
 
 	"github.com/jackc/pgx/v5"
@@ -111,6 +113,8 @@ func (postgresEngine) urlTLSParameters() map[string]map[string]TLSMode {
 
 func (postgresEngine) CloudIdentities() []Identity      { return tokenIdentities }
 func (postgresEngine) ClearTextPassword() bool          { return false }
+func (postgresEngine) OffersCancelChoice() bool         { return true }
+func (postgresEngine) WarpgatePort() int                { return WarpgatePostgresPort }
 func (postgresEngine) ServerEnforcesReadOnly() bool     { return true }
 func (postgresEngine) ServerReadOnlySince() string      { return "" }
 func (postgresEngine) DatabasesNeedOwnConnection() bool { return true }
@@ -119,9 +123,15 @@ func (postgresEngine) FileExtensions() []string         { return nil }
 
 func (postgresEngine) dialect() Dialect { return postgresDialect{} }
 
-func (postgresEngine) open(_ context.Context, cfg Config, ep endpoint, tc *tls.Config, w wire) (openedPool, error) {
-	sqldb, err := openPostgres(cfg, ep, tc, w)
-	return openedPool{sql: sqldb, tls: tc}, err
+func (postgresEngine) open(ctx context.Context, cfg Config, ep endpoint, tc *tls.Config, w wire) (openedPool, error) {
+	sqldb, connector, err := openPostgres(cfg, ep, tc, w, ConnectPrompts(ctx))
+	p := openedPool{sql: sqldb, tls: tc, bindMessages: bindPostgresMessages}
+	if cfg.CancelWith == CancelByStatement {
+		// The pool's sessions then cancel with pg_cancel_backend, sent from
+		// a connection of its own (watchCancel).
+		p.connector = connector
+	}
+	return p, err
 }
 
 func (postgresEngine) tlsState(ctx context.Context, sqldb *sql.DB, _ Config, _ *tls.Config) string {
@@ -148,12 +158,18 @@ func (postgresEngine) beginStatements(opts driver.TxOptions) []string {
 	return []string{text}
 }
 
-func (postgresEngine) endStatement(commit bool) string          { return lowerEndStatement(commit) }
-func (postgresEngine) pingsOnReset() bool                       { return true }
-func (postgresEngine) execUnprepared() bool                     { return true }
-func (postgresEngine) bytesAreBinary() bool                     { return false }
-func (postgresEngine) cancelQuerySQL(int64) string              { return "" }
-func (postgresEngine) connectionIDSQL() string                  { return "" }
+func (postgresEngine) endStatement(commit bool) string { return lowerEndStatement(commit) }
+func (postgresEngine) pingsOnReset() bool              { return true }
+func (postgresEngine) execUnprepared() bool            { return true }
+func (postgresEngine) bytesAreBinary() bool            { return false }
+
+// cancelQuerySQL and connectionIDSQL are used when the connection
+// cancels by statement (CancelByStatement); otherwise the pool has no
+// cancel connector, and pgx sends a CancelRequest.
+func (postgresEngine) cancelQuerySQL(pid int64) string {
+	return fmt.Sprintf("SELECT pg_cancel_backend(%d)", pid)
+}
+func (postgresEngine) connectionIDSQL() string                  { return "SELECT pg_backend_pid()" }
 func (postgresEngine) pingAfterError() bool                     { return false }
 func (postgresEngine) takesServerParameters() bool              { return false }
 func (postgresEngine) copyFromStdin() bool                      { return true }
@@ -352,20 +368,34 @@ func init() {
 	})
 }
 
-func openPostgres(cfg Config, ep endpoint, tc *tls.Config, w wire) (*sql.DB, error) {
+// openPostgres opens a pool; kept shows what the server says as a new
+// connection of the pool opens, as a gateway's approval link, once the
+// connect that gave it is over.
+func openPostgres(cfg Config, ep endpoint, tc *tls.Config, w wire, kept AskFunc) (*sql.DB, driver.Connector, error) {
 	pc, err := postgresConfig(cfg, ep, tc)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	opts := []stdlib.OptionOpenDB{stdlib.OptionShouldPing(postgresShouldPing)}
+	opts := []stdlib.OptionOpenDB{stdlib.OptionShouldPing(postgresShouldPing), stdlib.OptionAfterConnect(func(_ context.Context, c *pgx.Conn) error {
+		c.PgConn().CustomData()[connectedData] = true
+		return nil
+	}), stdlib.OptionBeforeConnect(func(ctx context.Context, cc *pgx.ConnConfig) error {
+		cc.OnNotice = func(c *pgconn.PgConn, n *pgconn.Notice) { postgresNotice(ctx, kept, c, n) }
+		if cfg.Identity == "" {
+			return nil
+		}
+		token, err := identityToken(ctx, cfg)
+		cc.Password = token
+		return err
+	})}
+	// A cloud identity's token comes first, from its command, in the same
+	// limit.
+	limit := 15 * time.Second
 	if cfg.Identity != "" {
-		opts = append(opts, stdlib.OptionBeforeConnect(func(ctx context.Context, cc *pgx.ConnConfig) error {
-			token, err := identityToken(ctx, cfg)
-			cc.Password = token
-			return err
-		}))
+		limit += secretcmd.Timeout
 	}
-	return sql.OpenDB(w.connector(stdlib.GetConnector(*pc, opts...))), nil
+	connector := w.connector(limitedConnect{stdlib.GetConnector(*pc, opts...), limit})
+	return sql.OpenDB(connector), connector, nil
 }
 
 // postgresConfig is the pgx configuration of a connection, made of the
@@ -381,7 +411,9 @@ func postgresConfig(cfg Config, ep endpoint, tc *tls.Config) (*pgx.ConnConfig, e
 		Path:   "/" + cfg.Database,
 	}
 	q := url.Values{}
-	q.Set("connect_timeout", "15")
+	// None here, not PGCONNECT_TIMEOUT's either: limitedConnect gives the
+	// connect its 15 s, which a gateway's approval can lift.
+	q.Set("connect_timeout", "0")
 	switch cfg.TLS {
 	case "", TLSDisable:
 		q.Set("sslmode", "disable")
@@ -425,9 +457,14 @@ func postgresConfig(cfg Config, ep endpoint, tc *tls.Config) (*pgx.ConnConfig, e
 	}
 	// A cancelled query asks the server to stop it, and keeps the
 	// connection, its session settings and its transaction; pgx would
-	// otherwise close the connection.
-	pc.BuildContextWatcherHandler = func(c *pgconn.PgConn) ctxwatch.Handler {
-		return &pgconn.CancelRequestContextWatcherHandler{Conn: c, DeadlineDelay: 10 * time.Second}
+	// otherwise close the connection. Cancelling by statement, the
+	// driver's context ends only once pg_cancel_backend failed or did not
+	// stop the statement in time: pgx then closes the connection at once,
+	// as the CancelRequest would be lost too.
+	if cfg.CancelWith != CancelByStatement {
+		pc.BuildContextWatcherHandler = func(c *pgconn.PgConn) ctxwatch.Handler {
+			return &pgconn.CancelRequestContextWatcherHandler{Conn: c, DeadlineDelay: 10 * time.Second}
+		}
 	}
 	if tc != nil {
 		// Our own TLS settings: verification against the real host name
@@ -444,6 +481,79 @@ func postgresConfig(cfg Config, ep endpoint, tc *tls.Config) (*pgx.ConnConfig, e
 		pc.RuntimeParams["default_transaction_read_only"] = "on"
 	}
 	return pc, nil
+}
+
+// messagesData is where a session's messageLog sits in its connection's
+// CustomData, and connectedData marks a connection that opened.
+const (
+	messagesData  = "dgopher.messages"
+	connectedData = "dgopher.connected"
+)
+
+// bindPostgresMessages has the notices of a session's connection kept for
+// the session (Session.TakeMessages), as RAISE NOTICE's.
+func bindPostgresMessages(conn *sql.Conn, log *messageLog) {
+	conn.Raw(func(dc any) error {
+		if c, ok := driverConn(dc).(*stdlib.Conn); ok {
+			c.Conn().PgConn().CustomData()[messagesData] = log
+		}
+		return nil
+	})
+}
+
+// postgresNotice gives a notice to the session its connection is bound to
+// (bindPostgresMessages); else, as while the connection opens, to what
+// shows the connect, ctx's prompts or kept: a gateway such as Warpgate
+// sends its approval link so, and waits.
+func postgresNotice(ctx context.Context, kept AskFunc, c *pgconn.PgConn, n *pgconn.Notice) {
+	text := noticeText(n)
+	if log, ok := c.CustomData()[messagesData].(*messageLog); ok {
+		log.add(text)
+		return
+	}
+	if c.CustomData()[connectedData] == true {
+		// Of a query the app ran for itself, as a view's rows: no editor
+		// shows its messages.
+		return
+	}
+	ask := ConnectPrompts(ctx)
+	if ask == nil {
+		ask = kept
+	}
+	if ask == nil {
+		return
+	}
+	if ctx.Err() != nil {
+		ctx = context.Background()
+	}
+	connectPrompt(ctx, ask, ConnectPrompt{Stage: StageServer, Instruction: text})
+}
+
+// noticeText writes a notice as psql does: its severity and message, then
+// its detail and hint.
+func noticeText(n *pgconn.Notice) string {
+	text := n.Severity + ": " + n.Message
+	if n.Detail != "" {
+		text += "\nDETAIL: " + n.Detail
+	}
+	if n.Hint != "" {
+		text += "\nHINT: " + n.Hint
+	}
+	return text
+}
+
+// limitedConnect gives each new connection d to open, as libpq's
+// connect_timeout, lifted while the server asks the user something
+// (connectwait).
+type limitedConnect struct {
+	driver.Connector
+	d time.Duration
+}
+
+func (c limitedConnect) Connect(ctx context.Context) (driver.Conn, error) {
+	ctx, cancel := connectwait.Context(ctx, c.d)
+	defer cancel()
+	return c.Connector.Connect(ctx)
 }
 
 // osUserName is the user PostgreSQL's clients log in as when none is

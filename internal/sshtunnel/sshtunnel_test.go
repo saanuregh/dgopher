@@ -435,3 +435,98 @@ func TestJumpHostGetsNoPassword(t *testing.T) {
 		t.Fatalf("the jump host was offered %q", got)
 	}
 }
+
+// warpgateRounds asks as Warpgate does for its browser approval
+// (warpgate-protocol-ssh/src/server/session.rs:2298-2367 at v0.32.0): an
+// echoed "Press Enter when done: ", asked again while not approved, the
+// approval coming with the given round.
+func warpgateRounds(approvedAt int) func(ssh.KeyboardInteractiveChallenge) error {
+	return func(challenge ssh.KeyboardInteractiveChallenge) error {
+		for round := 1; round <= 3; round++ {
+			instruction := "Please verify the SSH authentication request in your browser.\nhttps://warpgate.example.com/@warpgate#/login/9c2e"
+			if round > 1 {
+				instruction = "[!] Browser authentication was not confirmed, please try again.\n" + instruction
+			}
+			if _, err := challenge("Warpgate authentication", instruction, []string{"Press Enter when done: "}, []bool{true}); err != nil {
+				return err
+			}
+			if round == approvedAt {
+				return nil
+			}
+		}
+		return errors.New("not approved")
+	}
+}
+
+// askLog answers a server's questions as the user would, and keeps what
+// it was asked.
+type askLog struct {
+	mu     sync.Mutex
+	asked  []string
+	answer func(round int) ([]string, error)
+}
+
+func (l *askLog) ask(ctx context.Context, name, instruction string, questions []string, echo []bool) ([]string, error) {
+	l.mu.Lock()
+	l.asked = append(l.asked, name+"|"+strings.Join(questions, ",")+"|"+fmt.Sprint(echo))
+	round := len(l.asked)
+	l.mu.Unlock()
+	if _, ok := ctx.Deadline(); !ok {
+		return nil, errors.New("no deadline while asking")
+	}
+	return l.answer(round)
+}
+
+// Keyboard-interactive login, Warpgate's browser approval: each round is
+// asked, answered, and asked again until approved; a long wait to answer
+// outlives the connect's own limit.
+func TestKeyboardInteractiveLogin(t *testing.T) {
+	s := sshtest.StartKeyboardInteractive(t, warpgateRounds(2))
+	l := &askLog{answer: func(round int) ([]string, error) {
+		if round == 2 {
+			time.Sleep(300 * time.Millisecond)
+		}
+		return []string{""}, nil
+	}}
+	cfg := Config{Host: s.Host, Port: s.Port, User: "alice:sessions", Ask: l.ask}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tun, err := Connect(ctx, cfg, []string{trustedFile(t, s)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tun.Close()
+	if want := "Warpgate authentication|Press Enter when done: |[true]"; len(l.asked) != 2 || l.asked[0] != want || l.asked[1] != want {
+		t.Fatalf("asked %q", l.asked)
+	}
+}
+
+// Cancelling at the question fails the login; without Ask the method is
+// not offered, and the server refuses; a jump host is never asked.
+func TestKeyboardInteractiveRefusals(t *testing.T) {
+	s := sshtest.StartKeyboardInteractive(t, warpgateRounds(1))
+	known := []string{trustedFile(t, s)}
+	cancelled := &askLog{answer: func(int) ([]string, error) { return nil, errors.New("cancelled at the question") }}
+	if _, err := Connect(context.Background(), Config{Host: s.Host, Port: s.Port, User: "u", Ask: cancelled.ask}, known); err == nil {
+		t.Fatal("logged in after a cancel")
+	}
+	if _, err := Connect(context.Background(), Config{Host: s.Host, Port: s.Port, User: "u", Password: "x"}, known); err == nil ||
+		!strings.Contains(err.Error(), "unable to authenticate") {
+		t.Fatalf("without Ask: %v", err)
+	}
+
+	// The jump host asks too; only the final one may be answered.
+	jump := sshtest.StartKeyboardInteractive(t, warpgateRounds(1))
+	final := startServer(t, nil)
+	asked := &askLog{answer: func(int) ([]string, error) { return []string{""}, nil }}
+	_, priv := newSigner(t)
+	keyPath := filepath.Join(t.TempDir(), "id")
+	block, _ := ssh.MarshalPrivateKey(priv, "")
+	os.WriteFile(keyPath, pem.EncodeToMemory(block), 0o600)
+	known = []string{trustedFile(t, jump), trustedFile(t, final)}
+	_, err := Connect(context.Background(), Config{Host: final.Host, Port: final.Port, User: "u", Password: testPassword, KeyPath: keyPath,
+		Jumps: []Hop{{Host: jump.Host, Port: jump.Port, User: "j"}}, Ask: asked.ask}, known)
+	if err == nil || len(asked.asked) != 0 {
+		t.Fatalf("through a keyboard-interactive jump host: %v, asked %q", err, asked.asked)
+	}
+}

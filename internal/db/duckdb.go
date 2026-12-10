@@ -36,6 +36,8 @@ func (duckdbEngine) urlTLSParameters() map[string]map[string]TLSMode {
 
 func (duckdbEngine) CloudIdentities() []Identity      { return nil }
 func (duckdbEngine) ClearTextPassword() bool          { return false }
+func (duckdbEngine) OffersCancelChoice() bool         { return false }
+func (duckdbEngine) WarpgatePort() int                { return 0 }
 func (duckdbEngine) ServerEnforcesReadOnly() bool     { return true }
 func (duckdbEngine) ServerReadOnlySince() string      { return "" }
 func (duckdbEngine) DatabasesNeedOwnConnection() bool { return false }

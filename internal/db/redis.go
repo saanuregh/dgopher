@@ -796,6 +796,8 @@ func (redisEngine) urlTLSParameters() map[string]map[string]TLSMode {
 
 func (redisEngine) CloudIdentities() []Identity      { return nil }
 func (redisEngine) ClearTextPassword() bool          { return false }
+func (redisEngine) OffersCancelChoice() bool         { return false }
+func (redisEngine) WarpgatePort() int                { return 0 }
 func (redisEngine) ServerEnforcesReadOnly() bool     { return false }
 func (redisEngine) ServerReadOnlySince() string      { return "" }
 func (redisEngine) DatabasesNeedOwnConnection() bool { return false }

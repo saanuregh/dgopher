@@ -1,0 +1,3 @@
+# lib/client/mfa/cli.go:424 "Tap any %ssecurity key", prefix "" or e.g. "*registered* "
+Tap any security key
+Tap any *registered* security key

@@ -10,20 +10,23 @@ import (
 	"time"
 )
 
-// killGrace is how long a cancelled MySQL statement has, from the end of
-// its context, to end after the KILL QUERY sent for it, before the driver
-// drops its connection; a var that tests shorten.
+// killGrace is how long a cancelled statement has, from the end of its
+// context, to end after the cancel statement sent for it (MySQL's KILL
+// QUERY, PostgreSQL's pg_cancel_backend), before the driver drops its
+// connection; a var that tests shorten.
 var killGrace = 5 * time.Second
 
-// cancelWatch follows the context of a MySQL statement, which the driver
-// runs on a context of its own: MySQL's driver closes the connection when
-// its context ends, and the session's transaction, variables, USE and
-// temporary tables go with it. When the caller's context ends, the watch
-// sends KILL QUERY, which stops the statement and keeps the connection,
+// cancelWatch follows the context of a statement the driver runs on a
+// context of its own, where the pool cancels from another connection: the
+// driver closes the connection when its context ends (MySQL's always;
+// PostgreSQL's when the CancelRequest would be lost, as through Warpgate),
+// and the session's transaction and settings go with it. When the
+// caller's context ends, the watch sends the engine's cancel statement
+// (cancelQuerySQL), which stops the statement and keeps the connection,
 // and ends the driver's context, as the caller's would have, only when the
-// KILL could not be sent or the statement has not ended killGrace after
-// the cancel. On other engines, and when no KILL can be sent, the driver
-// runs on the caller's context, and the watch does nothing.
+// cancel could not be sent or the statement has not ended killGrace after
+// it. Elsewhere the driver runs on the caller's context, and the watch
+// does nothing.
 type cancelWatch struct {
 	caller context.Context
 	// cancelDriver ends the driver's context; nil when the driver runs on
@@ -80,7 +83,7 @@ func (s *Session) watchCancel(ctx context.Context) (context.Context, *cancelWatc
 func (w *cancelWatch) detached() bool { return w.cancelDriver != nil }
 
 // stop ends the watch once the statement and its rows ended. It waits for
-// a KILL on its way, so that none reaches the session's next statement.
+// a cancel on its way, so that none reaches the session's next statement.
 func (w *cancelWatch) stop() {
 	if !w.detached() {
 		return
@@ -103,8 +106,8 @@ func (w *cancelWatch) cancelled(err error) error {
 }
 
 // ranPastCancel is the error of a statement, or of its rows, that ended
-// without one after the caller's context did, as a SELECT SLEEP the KILL
-// interrupted: reported cancelled, its rows unread. Before the watch
+// without one after the caller's context did, as a MySQL SELECT SLEEP the
+// KILL interrupted: reported cancelled, its rows unread. Before the watch
 // stops, that is once the caller's context ended; after, once the watch
 // saw it end. Nil otherwise.
 func (w *cancelWatch) ranPastCancel() error {
@@ -117,10 +120,10 @@ func (w *cancelWatch) ranPastCancel() error {
 	return &cancelledError{cause: w.caller.Err()}
 }
 
-// cancelledError is the error of a MySQL statement stopped once its
-// context ended: the context's error, and the server's, as 1317 "Query
-// execution was interrupted", or none, when the statement ended without
-// one and its rows were not read.
+// cancelledError is the error of a statement stopped once its context
+// ended: the context's error, and the server's, as MySQL's 1317 "Query
+// execution was interrupted" or PostgreSQL's 57014, or none, when the
+// statement ended without one and its rows were not read.
 type cancelledError struct {
 	cause error // context.Canceled or context.DeadlineExceeded
 	err   error
@@ -144,11 +147,12 @@ func (e *cancelledError) Unwrap() []error {
 	return []error{e.cause, e.err}
 }
 
-// killQuery sends KILL QUERY for the MySQL connection id, from a connection
-// of its own outside the pool, whose connections the sessions may all
-// hold. stopped, the end of the statement, abandons it while it connects;
-// once connected, the KILL waits for its answer, until deadline: left on
-// its way, it could stop the session's next statement.
+// killQuery sends the engine's cancel statement for the connection id,
+// from a connection of its own outside the pool, whose connections the
+// sessions may all hold. stopped, the end of the statement, abandons it
+// while it connects; once connected, the cancel waits for its answer,
+// until deadline: left on its way, it could stop the session's next
+// statement.
 func (d *DB) killQuery(stopped context.Context, deadline time.Time, id int64) error {
 	r, ok := d.rules()
 	if !ok || r.cancelQuerySQL(id) == "" {
@@ -163,12 +167,13 @@ func (d *DB) killQuery(stopped context.Context, deadline time.Time, id int64) er
 	defer conn.Close()
 	exec, ok := conn.(driver.ExecerContext)
 	if !ok {
-		return errors.New("the MySQL driver cannot run a statement")
+		return fmt.Errorf("the %s driver cannot run a statement", d.Config.Engine.Label())
 	}
 	kctx, kcancel := context.WithDeadline(context.Background(), deadline)
 	defer kcancel()
-	// id is CONNECTION_ID() of the session's own connection: behind a proxy
-	// that shares server connections, it may not name the server's.
+	// id is the session's own connection's (CONNECTION_ID(),
+	// pg_backend_pid()): behind a proxy that shares server connections, it
+	// may not name the server's.
 	_, err = exec.ExecContext(kctx, r.cancelQuerySQL(id), nil)
 	return err
 }

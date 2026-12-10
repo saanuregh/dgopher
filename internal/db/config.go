@@ -187,6 +187,9 @@ type Config struct {
 	// and of a chart it draws hears the columns and the count alone.
 	NoRowsToChat bool       `json:"noRowsToChat,omitempty"`
 	Commit       CommitMode `json:"commit,omitempty"`
+	// CancelWith is how Esc, Stop and the statement timeout stop a
+	// statement, where the engine offers a choice (OffersCancelChoice).
+	CancelWith CancelMethod `json:"cancelWith,omitempty"`
 	// StatementTimeout stops a statement after so many seconds; 0 never.
 	StatementTimeout int `json:"statementTimeout,omitempty"`
 	// IdleTxTimeout rolls back a transaction left idle for so many
@@ -328,6 +331,19 @@ func (p *ProxyConfig) dialer() func(ctx context.Context, network, addr string) (
 	}
 	return netproxy.Config{Kind: p.Kind, Host: p.Host, Port: p.Port, User: p.User, Password: p.Password}.Dial
 }
+
+// CancelMethod is how a connection stops a running statement.
+type CancelMethod string
+
+const (
+	// CancelByRequest is the driver's own cancel: PostgreSQL's
+	// CancelRequest, sent on a new connection.
+	CancelByRequest CancelMethod = ""
+	// CancelByStatement sends the engine's cancel statement, as
+	// pg_cancel_backend, from a separate connection, as gateways that drop
+	// CancelRequest, such as Warpgate, need.
+	CancelByStatement CancelMethod = "statement"
+)
 
 // ClickHouseProtocol is how a ClickHouse connection talks to its server.
 type ClickHouseProtocol string

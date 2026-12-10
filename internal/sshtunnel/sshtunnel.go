@@ -18,8 +18,9 @@ import (
 	"sync"
 	"time"
 
+	"dgopher/internal/connectwait"
+
 	"golang.org/x/crypto/ssh"
-	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
@@ -42,6 +43,11 @@ type Config struct {
 	Jumps []Hop
 	// Dial reaches the first server, nil for a direct connection.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// Ask answers Host's keyboard-interactive questions, as Warpgate's
+	// browser approval asks them; nil leaves that login out. The
+	// connect's limits are lifted while it asks (connectwait): the user
+	// may take minutes.
+	Ask func(ctx context.Context, name, instruction string, questions []string, echo []bool) ([]string, error)
 }
 
 // Hop is an SSH server a tunnel goes through.
@@ -156,7 +162,8 @@ func connect(ctx context.Context, cfg Config, knownHostsFiles []string, listener
 
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, defaultDialTimeout)
+		// Lifted while the server asks a question (Config.Ask).
+		ctx, cancel = connectwait.Context(ctx, defaultDialTimeout)
 		defer cancel()
 	}
 	dial := cfg.Dial
@@ -187,6 +194,8 @@ func connect(ctx context.Context, cfg Config, knownHostsFiles []string, listener
 		methods := auth
 		if i < len(hops)-1 {
 			methods = keys
+		} else if cfg.Ask != nil {
+			methods = append(slices.Clone(auth), keyboardInteractive(ctx, conn, cfg.Ask))
 		}
 		client, err := handshake(ctx, conn, addr, h.User, methods, hostKeyCallback, knownHostsFiles)
 		if err != nil {
@@ -215,6 +224,21 @@ func connect(ctx context.Context, cfg Config, knownHostsFiles []string, listener
 		t.stop(fmt.Errorf("sshtunnel: ssh connection closed: %w", err))
 	}()
 	return t, nil
+}
+
+// keyboardInteractive answers the server's questions with ask, with the
+// connect's limits lifted and conn's deadline off while it asks, and put
+// back, from the lifted limit, once answered.
+func keyboardInteractive(ctx context.Context, conn net.Conn, ask func(context.Context, string, string, []string, []bool) ([]string, error)) ssh.AuthMethod {
+	return ssh.KeyboardInteractive(func(name, instruction string, questions []string, echo []bool) ([]string, error) {
+		connectwait.Lift(ctx)
+		conn.SetDeadline(time.Time{})
+		answers, err := ask(ctx, name, instruction, questions, echo)
+		if deadline, ok := ctx.Deadline(); ok {
+			conn.SetDeadline(deadline)
+		}
+		return answers, err
+	})
 }
 
 // handshake logs in to the SSH server at the other end of conn, which it
@@ -440,62 +464,6 @@ func hostKeyCallback(files []string) (ssh.HostKeyCallback, error) {
 		}
 		return err
 	}, nil
-}
-
-// authMethods are how the tunnel logs in: keys, the agent's and the key
-// file's, for the jump hosts, and those then the password for Host. The
-// password is Host's alone: a jump host that asked for it could log in to
-// Host as the user.
-func authMethods(cfg Config) (keys, host []ssh.AuthMethod, agentConn net.Conn, err error) {
-	if cfg.UseAgent {
-		if sock := os.Getenv("SSH_AUTH_SOCK"); sock != "" {
-			if c, err := net.Dial("unix", sock); err == nil {
-				agentConn = c
-				keys = append(keys, ssh.PublicKeysCallback(agent.NewClient(c).Signers))
-			}
-		}
-	}
-	fail := func(err error) ([]ssh.AuthMethod, []ssh.AuthMethod, net.Conn, error) {
-		if agentConn != nil {
-			agentConn.Close()
-		}
-		return nil, nil, nil, err
-	}
-	if cfg.KeyPath != "" {
-		signer, err := loadKey(expandHome(cfg.KeyPath), cfg.KeyPassphrase)
-		if err != nil {
-			return fail(err)
-		}
-		keys = append(keys, ssh.PublicKeys(signer))
-	}
-	host = slices.Clone(keys)
-	if cfg.Password != "" {
-		host = append(host, ssh.Password(cfg.Password))
-	}
-	if len(host) == 0 {
-		return fail(errors.New("sshtunnel: no authentication method: set a password, a key file, or use an ssh agent"))
-	}
-	if len(cfg.Jumps) > 0 && len(keys) == 0 {
-		return fail(errors.New("sshtunnel: a jump host logs in with a key file or the ssh agent, never the password: set one"))
-	}
-	return keys, host, agentConn, nil
-}
-
-func loadKey(path, passphrase string) (ssh.Signer, error) {
-	pem, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("sshtunnel: read key: %w", err)
-	}
-	var signer ssh.Signer
-	if passphrase != "" {
-		signer, err = ssh.ParsePrivateKeyWithPassphrase(pem, []byte(passphrase))
-	} else {
-		signer, err = ssh.ParsePrivateKey(pem)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("sshtunnel: parse key %s: %w", path, err)
-	}
-	return signer, nil
 }
 
 func expandHome(path string) string {

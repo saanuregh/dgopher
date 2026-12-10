@@ -51,6 +51,16 @@ func (a *App) checkConnForm(f *connForm, cfg *db.Config) error {
 	if why := trust.EnvAllowed(cfg); why != "" {
 		return formError{fieldPassword, errors.New(why)}
 	}
+	// Warpgate takes a ticket, a secret, as the user name: kept in the
+	// project file, which teammates share, anyone could use it.
+	for _, u := range []struct {
+		name  string
+		field formField
+	}{{cfg.User, fieldUser}, {cfg.SSH.User, fieldSSHUser}} {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(u.name)), "ticket-") {
+			return formError{u.field, errors.New("this looks like a Warpgate ticket, which is a secret and would be saved in the project file: use your Warpgate user, as alice#target")}
+		}
+	}
 	// Only the form refuses a malformed color: one from a shared file is
 	// drawn as the environment's, and does not stop a connect.
 	if cfg.Color != "" && !db.ValidColor(cfg.Color) {

@@ -1,0 +1,11 @@
+{
+  "profiles": [
+    {
+      "profile_url": "https://other.example.com:443",
+      "username": "bob",
+      "cluster": "other",
+      "kubernetes_enabled": false,
+      "valid_until": "2026-12-10T20:00:00Z"
+    }
+  ]
+}

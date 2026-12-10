@@ -161,6 +161,10 @@ func (cockroachdbEngine) urlSchemes() []string { return []string{"cockroachdb", 
 
 func (cockroachdbEngine) CreateFile(context.Context, string) error { return noFileError(CockroachDB) }
 
+// OffersCancelChoice: CockroachDB cancels with CANCEL QUERY and a query
+// ID, not pg_cancel_backend and a backend's number.
+func (cockroachdbEngine) OffersCancelChoice() bool { return false }
+
 // TransactionalDDL: CockroachDB commits the open transaction before a
 // schema change (autocommit_before_ddl, on by default since 25.1), and
 // runs the change after its own commit.

@@ -195,6 +195,11 @@ go run ./tools/dev test --it         # run every test against them
 go run ./tools/dev servers down      # stop and remove them
 ```
 
+Run `test --it` inside `nix develop`, or with a `pg_dump` as new as
+`compose.yaml`'s PostgreSQL first on your `PATH`. `pg_dump` refuses a
+newer server, so `TestIntegrationPostgresBackup` fails with an older one,
+such as a system `pg_dump` 18.7 against PostgreSQL 19.
+
 Servers of the engines built on another's (MariaDB, TiDB, CockroachDB,
 YugabyteDB and TimescaleDB), and of SQL Server and Oracle, start only with
 their profile, and their tests skip, naming the command, when they are not
@@ -475,6 +480,8 @@ see [Architecture](architecture.md#engines).
 | `internal/settings` | the user's settings and how values are shown |
 | `internal/secretcmd` | runs a password command without a shell |
 | `internal/connectcmd` | runs a connection's Run before and Run after commands, without a shell |
+| `internal/connectwait` | connect time limits that a prompt can lift while it waits on you |
+| `internal/tsh` | reads Teleport `tsh` commands and output: the tunnel's command, login status and sign-in text |
 | `internal/sshconfig` | reads `~/.ssh/config` so a connection can name a Host alias; never runs what it names |
 | `internal/sshtunnel` | SSH port forwarding and dialing through SSH, with host key checks; `sshtest` is an SSH server for tests |
 | `internal/netproxy` | SOCKS5 and HTTP CONNECT proxies, and a local port forwarded through one; `proxytest` runs both for tests |

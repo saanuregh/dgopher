@@ -144,7 +144,7 @@ func TestIntegrationCloudIdentity(t *testing.T) {
 	// connections are opened as Open would.
 	pg := Config{Name: "pg", Engine: Postgres, Host: servers.Host, Port: servers.Postgres.Port, User: servers.Postgres.User, Database: servers.Postgres.Database, Identity: IdentityAWS, IdentityRegion: "eu-west-1"}
 	fakeCLI(t, "aws", "dgopher")
-	sqldb, err := openPostgres(pg, endpoint{host: pg.Host, port: pg.Port, serverName: pg.Host}, nil, wire{who: newSendsAs(pg), engine: pg.Engine})
+	sqldb, _, err := openPostgres(pg, endpoint{host: pg.Host, port: pg.Port, serverName: pg.Host}, nil, wire{who: newSendsAs(pg), engine: pg.Engine}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

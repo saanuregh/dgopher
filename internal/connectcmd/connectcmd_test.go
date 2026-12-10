@@ -92,6 +92,11 @@ func helper(args []string) int {
 		writePid([]string{args[1], strconv.Itoa(child.Process.Pid)})
 		time.Sleep(1500 * time.Millisecond)
 		return 0
+	case "print-lines": // three lines on stdout and stderr, a token among them, then sleeps
+		fmt.Println("  listening on 127.0.0.1:16432  ")
+		fmt.Fprintln(os.Stderr, "token ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+		fmt.Print("\nTap any security key")
+		time.Sleep(time.Hour)
 	case "print-forever":
 		for i := 0; ; i++ {
 			fmt.Printf("line %d\n", i)
@@ -355,6 +360,41 @@ func TestKeptCommandEndsByItself(t *testing.T) {
 	}
 	if p.Err() == nil {
 		t.Error("Stop after the end cleared Err")
+	}
+}
+
+// OnLine gets each line a kept command prints, from stdout and stderr,
+// trimmed and with tokens masked; the unfinished last line comes once the
+// command ends.
+func TestOnLineGetsMaskedLines(t *testing.T) {
+	got := make(chan string, 10)
+	p, err := connectcmd.Start(context.Background(), connectcmd.Spec{
+		Line: line(t, "print-lines"), KeepRunning: true,
+		OnLine: func(l string) { got <- l },
+	})
+	stopOnCleanup(t, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := func() string {
+		select {
+		case l := <-got:
+			return l
+		case <-time.After(10 * time.Second):
+			t.Fatal("no line")
+			return ""
+		}
+	}
+	for _, want := range []string{"listening on 127.0.0.1:16432", "token [hidden]"} {
+		if l := next(); l != want {
+			t.Errorf("got %q, want %q", l, want)
+		}
+	}
+	if err := p.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if l := next(); l != "Tap any security key" {
+		t.Errorf("last line %q", l)
 	}
 }
 

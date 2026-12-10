@@ -91,6 +91,9 @@ func (a *App) serverSection(c *ui.Context, f *connForm, engine db.Engine) {
 		title = "Servers"
 	}
 	sectionHeading(c, title, func() {
+		if engine.WarpgatePort() != 0 || engine.IsKeyValue() || engine.IsDocument() {
+			a.warpgateLink(c, f)
+		}
 		switch {
 		case protocol:
 			was := f.chProtocol

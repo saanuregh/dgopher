@@ -147,6 +147,8 @@ func TestFormErrorField(t *testing.T) {
 		{"client certificate without TLS", nil, func(_ *App, f *connForm) {
 			f.tls, f.cfg.CertFile, f.cfg.KeyFile = tlsLabels[db.TLSDisable], "/c.pem", "/c.key"
 		}, fieldTLS, false},
+		{"Warpgate ticket as the user", nil, func(_ *App, f *connForm) { f.cfg.User = "ticket-Zm9vYmFy" }, fieldUser, false},
+		{"Warpgate ticket as the SSH user", nil, func(_ *App, f *connForm) { ssh(f); f.cfg.SSH.User = "Ticket-Zm9vYmFy" }, fieldSSHUser, false},
 		{"SSH host", nil, func(_ *App, f *connForm) { ssh(f); f.cfg.SSH.Host = "" }, fieldSSHHost, false},
 		{"SSH user", nil, func(_ *App, f *connForm) { ssh(f); f.cfg.SSH.User = "" }, fieldSSHUser, false},
 		{"jump hosts", nil, func(_ *App, f *connForm) { ssh(f); f.cfg.SSH.Jump = "jump:port" }, fieldSSHJump, false},

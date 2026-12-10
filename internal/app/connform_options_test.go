@@ -340,3 +340,31 @@ func TestConnectionEnvironmentChosen(t *testing.T) {
 		t.Fatalf("a local connection asked: %q", f.err)
 	}
 }
+
+// Cancel with shows for the PostgreSQL family only; choosing
+// pg_cancel_backend counts as a change and is what the connection keeps.
+func TestOptionsCancelWith(t *testing.T) {
+	_, tt, f := openOptions(t, db.Development, false)
+	if !tt.HasText("Cancel with") {
+		t.Fatalf("no Cancel with row for PostgreSQL: %q", tt.Texts())
+	}
+	if err := tt.Click("pg_cancel_backend"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if f.cfg.CancelWith != db.CancelByStatement || f.optionsChanged() != 1 {
+		t.Fatalf("CancelWith %q, %d changed", f.cfg.CancelWith, f.optionsChanged())
+	}
+	testutil.Snapshot(t, tt, "options-cancel-with")
+	if cfg := f.config(); cfg.CancelWith != db.CancelByStatement {
+		t.Fatalf("the connection keeps %q", cfg.CancelWith)
+	}
+	f.engine = db.MySQL.Label()
+	tt.Frame()
+	if tt.HasText("Cancel with") {
+		t.Fatal("Cancel with shown for MySQL")
+	}
+	if cfg := f.config(); cfg.CancelWith != db.CancelByRequest {
+		t.Fatalf("MySQL keeps %q", cfg.CancelWith)
+	}
+}

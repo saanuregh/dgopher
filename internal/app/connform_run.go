@@ -233,6 +233,8 @@ func failureField(kind db.ProblemKind, untrusted bool, hop routeHop, cfg *db.Con
 		return fieldHost, why
 	case db.ProblemTLS:
 		return fieldTLS, "TLS failed with these settings"
+	case db.ProblemClearTextRefused:
+		return fieldTLS, "Set TLS to Verify to send this password"
 	case db.ProblemSSHAuth:
 		if cfg.SSH.PasswordCommand != "" {
 			return fieldSSHSecret, "The SSH server refused what the command printed"
@@ -326,7 +328,7 @@ func (f *connForm) followConnect() {
 	}
 	if cn.Status == connection.StatusConnecting && f.testErr != nil {
 		// Connecting again, as after a new SSH host key was trusted.
-		f.testErr, f.testEnded = nil, time.Time{}
+		f.testErr, f.testReason, f.testEnded = nil, "", time.Time{}
 	}
 	if cn.Status != connection.StatusFailed || f.testErr != nil {
 		return
@@ -335,14 +337,15 @@ func (f *connForm) followConnect() {
 }
 
 // editFailed opens the sheet on cn, which failed to connect with
-// failure: its route shows the hop failed, and the caret is in the field
-// the failure points at, as Show Field puts it.
-func (a *App) editFailed(cn *connection.Conn, failure error) {
+// failure, as reason, what the server said of it, explains: its route
+// shows the hop failed, and the caret is in the field the failure points
+// at, as Show Field puts it.
+func (a *App) editFailed(cn *connection.Conn, failure error, reason string) {
 	a.openConnForm(cn)
 	f := a.dialogSlots.connForm
 	if f == nil || f.editing != cn {
 		return
 	}
-	f.testErr, f.testEnded = failure, time.Now()
+	f.testErr, f.testReason, f.testEnded = failure, reason, time.Now()
 	f.showFailedField()
 }

@@ -87,6 +87,8 @@ func (sqlserverEngine) urlTLSParameters() map[string]map[string]TLSMode { return
 
 func (sqlserverEngine) CloudIdentities() []Identity { return []Identity{IdentityAzureSQL} }
 func (sqlserverEngine) ClearTextPassword() bool     { return false }
+func (sqlserverEngine) OffersCancelChoice() bool    { return false }
+func (sqlserverEngine) WarpgatePort() int           { return 0 }
 
 // ServerEnforcesReadOnly is false: SQL Server has no read-only session,
 // and ApplicationIntent=ReadOnly only routes to a readable secondary of an

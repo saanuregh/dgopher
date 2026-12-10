@@ -50,6 +50,8 @@ type systemHooks struct {
 	// by the first frame.
 	clipboard func(string)
 	readClip  func() string
+	// openURL opens a link in the browser, set by the first frame.
+	openURL func(string)
 }
 
 // showWhenDrawn shows a window made Hidden once its first frame is drawn,

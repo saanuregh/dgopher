@@ -165,7 +165,7 @@ func (a *App) routePanel(c *ui.Context, f *connForm, cfg *db.Config) {
 						switch {
 						case below != nil:
 						case states[i].state == hopFailed:
-							below = func() { failureBlock(c, f, f.runError()) }
+							below = func() { failureBlock(c, f, f.runError(), withReason(f.testReason, failureHint(f.runError()))) }
 						case i == len(route)-1 && f.passed() && f.testServer.mismatches(cfg.Engine):
 							below = func() { mismatchBlock(c, f) }
 						}
@@ -196,14 +196,14 @@ func shownRoute(f *connForm, cfg *db.Config) []routeHop {
 	return formRoute(withAlias(shown))
 }
 
-// failureBlock holds, under the hop that failed, why: in plain words when
-// the cause is known, as the error said it, and the buttons to go to the
-// field and to copy it.
-func failureBlock(c *ui.Context, f *connForm, err error) {
+// failureBlock holds, under the hop that failed, why: in plain words
+// (hint) when the cause is known, as the error said it, and the buttons to
+// go to the field and to copy it.
+func failureBlock(c *ui.Context, f *connForm, err error, hint string) {
 	t := c.Theme()
 	text := redact.Secrets(err.Error())
 	ui.Column(c).Margin(6, 0, 0, 0).Padding(8, 10).Gap(4).Radius(widgets.RadiusMedium).Background(widgets.TintNotice(t.Danger)).Children(func() {
-		if hint := failureHint(err); hint != "" {
+		if hint != "" {
 			ui.Text(c, hint).FontSize(widgets.TextSmall).FontWeight(600)
 		}
 		ui.Text(c, text).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(widgets.PaletteOf(c).Muted).Selectable()
@@ -459,6 +459,11 @@ func (a *App) panelAsk(c *ui.Context, f *connForm, q *connectFlow, route []route
 				a.answerSheet(f, q)
 			}
 		}
+	case stepConnecting, stepChallenge:
+		if q.prompt == nil || i != askedHop(states, q) {
+			return nil
+		}
+		return func() { a.panelPrompt(c, q) }
 	case stepHostKey:
 		if i != askedHop(states, q) {
 			return nil
@@ -503,6 +508,8 @@ func (a *App) questionLine(c *ui.Context, f *connForm, q *connectFlow) {
 				}) {
 					a.answerSheet(f, q)
 				}
+			case stepConnecting, stepChallenge:
+				a.panelPrompt(c, q)
 			case stepHostKey:
 				ui.Text(c, "First time connecting to "+q.host+". Compare its key:").FontWeight(600)
 				ui.Text(c, q.fingerprint).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Selectable()
@@ -537,6 +544,28 @@ func (a *App) questionLine(c *ui.Context, f *connForm, q *connectFlow) {
 				}
 			}
 		})
+	})
+}
+
+// panelPrompt shows what the server asks a connect of the sheet, with
+// its buttons, as the surface shows it with its footer's.
+func (a *App) panelPrompt(c *ui.Context, q *connectFlow) {
+	if q.prompt == nil {
+		return
+	}
+	link := widgets.FirstLink(q.prompt.Instruction)
+	if a.promptAsk(c, q) && q.step == stepChallenge {
+		q.answerPrompt()
+		return
+	}
+	ui.Row(c).Gap(6).Children(func() {
+		bg := c.Theme().Background
+		if q.step == stepChallenge && widgets.StatusButton(c.Key("continue"), "Continue").Background(bg).Clicked() {
+			q.answerPrompt()
+		}
+		if link != "" && widgets.StatusButton(c.Key("open-page"), "Open Page").Background(bg).Clicked() {
+			a.openLink(link)
+		}
 	})
 }
 

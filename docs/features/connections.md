@@ -64,8 +64,14 @@ list, the form, and a panel with the connection's route.
     disconnecting, and statements run on every session
     ([On connect](#on-connect)).
   - **Options**: auto-connect, the commit mode, the idle-transaction and
-    idle-connection limits, the [keep-alive](#keep-alive) interval, and the
-    statement timeout. The heading opens and closes them.
+    idle-connection limits, the [keep-alive](#keep-alive) interval,
+    **Cancel with** on PostgreSQL, TimescaleDB and YugabyteDB, and the statement
+    timeout. The heading opens and closes them. **Cancel with** chooses how
+    Esc, Stop and the timeout stop a query: **Cancel request** (the
+    default) or `pg_cancel_backend` from a separate connection, which
+    gateways that drop cancel requests, as Warpgate, need. Behind
+    pgbouncer or pgcat in transaction mode, keep the default
+    ([why](../safety.md#cancelling-and-stopping)).
 - **The route panel** shows the connection's row as the navigator will
   show it, and the route to the server as hops: the Run before command, a
   proxy, an SSH tunnel, the server and sign in, then the statements on
@@ -125,6 +131,18 @@ connection's route:
   notifications.
 - A changed SSH host key is refused: the surface says so and offers only
   **Copy** and **Close**.
+- **What the server shows while connecting** sits on its hop too: a
+  gateway's approval link, as Warpgate's, with **Open Page** and the
+  security key to compare; "waiting for an administrator"; an SSH
+  server's questions, with **Continue**; a security key to touch. The
+  link opens only when you click it or press Enter. While the server
+  waits on you, the connect waits too, up to 30 minutes, or until
+  **Stop**; other connects keep their usual limits. Once connected, the
+  same message for a new tab's connection is a notification. A plain
+  warning the server sends as a connection opens shows only on a connect
+  already on screen: it opens no surface and no notification. When a
+  message says why the connect fails, as Teleport refusing a one-time
+  code, the failure keeps it, on the surface and on the sheet's route.
 
 Quiet reconnects ([after sleep](#after-sleep-or-a-network-change)) and
 a failure an open view reports itself show no surface.
@@ -295,6 +313,11 @@ asked every time. [Secrets](../safety.md#secrets) explains each.
 - Jump hosts work as `ssh -J` does. A jump host logs in with the key file
   or the agent; the password goes only to the final SSH host. So a tunnel
   through jump hosts needs a key or the agent.
+- **Keyboard-interactive** login, after the ways above: the final SSH
+  host's questions show on the connecting surface, as Warpgate's
+  "Press Enter when done" with its approval link, or a one-time code.
+  DGopher never answers them with the saved password, and a jump host's
+  are never asked.
 - Host keys are checked against `known_hosts`, including each jump host's.
   A new host must be trusted explicitly after you compare its fingerprint:
   when connecting, the question shows on the SSH tunnel's hop of the
@@ -379,6 +402,21 @@ disconnects. Each row is off until switched on.
     forward. **Ready when open** names a `host:port` the connect waits for
     (within 15 seconds unless **Within** says otherwise); without one, the
     command is ready once it has run for a second.
+- **tsh proxy db…**, beside it, fills in a Teleport tunnel, `tsh proxy
+  db --tunnel`, from the database, its user and name, and optionally the
+  proxy and the cluster. It points the server at `127.0.0.1` and a free
+  local port, turns TLS off for that local hop (the tunnel's own to
+  Teleport is verified), clears the password (the tunnel signs in with
+  your Teleport certificate), and keeps the command running; **Undo**
+  puts it back. Under the command, when it runs `tsh` from your `PATH`, a
+  line says who `tsh` is signed in as and until when. Connecting first asks `tsh status`: with the login
+  missing or expired, the surface offers **Sign In**, which runs `tsh
+  login` and opens the browser for SSO, and **Copy Command**. An account
+  that signs in with a password or a one-time code needs a terminal:
+  the surface says to run the command there, then **Retry**. With
+  per-session MFA, a touch of a security key shows on the surface;
+  Teleport takes no one-time code for it, and the surface says so when
+  your account has only one.
 - **kubectl port-forward…**, at the end of the Command's label, fills in
   the command from a namespace, a service or pod and its port. It also
   points the server at `127.0.0.1` and a free local port, keeps the
@@ -414,6 +452,33 @@ Where DGopher differs from DBeaver:
   so a session never runs without the settings it was given.
 - DGopher adds readiness on a port and the kubectl preset, and shows both
   commands and the statements as hops of the route.
+
+## Gateways: Warpgate and Teleport
+
+**Warpgate…**, at the end of the Server heading, fills in the settings to
+reach a target through [Warpgate](https://github.com/warp-tech/warpgate):
+its host, your Warpgate user and the target.
+
+- PostgreSQL and its family: port 55432, user `you#target`, TLS
+  **Verify** (Warpgate asks for the password in clear text, which DGopher
+  sends only then), **Cancel with** `pg_cancel_backend` for PostgreSQL,
+  TimescaleDB and YugabyteDB (Warpgate drops the protocol's cancel), and a 60-second keep-alive (Warpgate closes idle
+  sessions after 10 minutes). If you sign in to Warpgate with Google,
+  leave Password empty: you approve each connection in your browser, from
+  the link the surface shows.
+- MySQL and its family: port 33306, user `you#target`, TLS **Verify**.
+  MySQL cannot show Warpgate's link, so it needs a Warpgate password.
+- Redis, Valkey and MongoDB, which Warpgate does not proxy: the SSH
+  tunnel to Warpgate's SSH listener, port 2222, user `you:target`. The
+  server stays the database as the target sees it.
+
+Without Warpgate's `web_approval_grace_period_seconds`, every new tab and
+every cancel asks for your approval again; a cancel not approved within
+5 seconds drops the connection. A user name starting `ticket-`, a
+Warpgate ticket, is refused, since it would be saved in the project file.
+
+Teleport goes through its own tunnel: see **tsh proxy db…** under
+[On connect](#on-connect).
 
 ## Proxies
 

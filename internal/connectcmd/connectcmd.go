@@ -4,9 +4,11 @@
 package connectcmd
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os/exec"
 	"strings"
@@ -29,6 +31,9 @@ const (
 	stopGrace   = 2 * time.Second
 	outputKept  = 4 << 10
 	tailShown   = 300
+	// linesQueued bounds the lines waiting for a slow OnLine; later ones
+	// are dropped, so the command's output never waits.
+	linesQueued = 1000
 )
 
 // Spec is how to run a Run before command.
@@ -41,6 +46,10 @@ type Spec struct {
 	// ReadyWithin is how long ReadyAt may take to open; 0 is
 	// DefaultReadyWithin.
 	ReadyWithin time.Duration
+	// OnLine, when set, gets each line a kept command prints on stdout or
+	// stderr, trimmed and masked as Error.Tail is, in order, from another
+	// goroutine. A line longer than 4 KiB is cut.
+	OnLine func(line string)
 }
 
 // Error is a command that failed: it could not start (Cause), its ready
@@ -154,7 +163,7 @@ func Start(ctx context.Context, s Spec) (*Process, error) {
 	if !s.KeepRunning {
 		return nil, wait(ctx, argv)
 	}
-	p, err := start(argv)
+	p, err := start(argv, s.OnLine)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +194,7 @@ func wait(ctx context.Context, argv []string) error {
 	defer cancel()
 	deadline, _ := ctx.Deadline()
 	limit := time.Until(deadline)
-	p, err := start(argv)
+	p, err := start(argv, nil)
 	if err != nil {
 		return err
 	}
@@ -207,23 +216,36 @@ func wait(ctx context.Context, argv []string) error {
 	}
 }
 
-func start(argv []string) (*Process, error) {
+func start(argv []string, onLine func(string)) (*Process, error) {
 	p := &Process{output: &tailBuffer{}, done: make(chan struct{})}
 	p.cmd = exec.Command(argv[0], argv[1:]...)
-	p.cmd.Stdout = p.output
-	p.cmd.Stderr = p.output
+	var out io.Writer = p.output
+	var feed *lineFeed
+	if onLine != nil {
+		feed = newLineFeed(onLine)
+		out = io.MultiWriter(p.output, feed)
+	}
+	// One writer for both keeps a single pipe, so lines interleave as printed.
+	p.cmd.Stdout = out
+	p.cmd.Stderr = out
 	// A child that hands its pipes to a grandchild would otherwise keep Wait
 	// blocked after the command ended.
 	p.cmd.WaitDelay = 2 * time.Second
 	ownGroup(p.cmd)
 	p.started = time.Now()
 	if err := p.cmd.Start(); err != nil {
+		if feed != nil {
+			feed.close()
+		}
 		return nil, &Error{Status: -1, Cause: err}
 	}
 	go func() {
 		// The status comes from ProcessState, which Wait sets even when it
 		// reports pipes left open by a grandchild.
 		_ = p.cmd.Wait()
+		if feed != nil {
+			feed.close()
+		}
 		p.ended = time.Now()
 		close(p.done)
 	}()
@@ -394,4 +416,85 @@ func (b *tailBuffer) tail() string {
 		return line
 	}
 	return ""
+}
+
+// lineFeed splits what a command prints into lines and hands them to
+// onLine from its own goroutine, so a slow onLine never blocks the
+// command's pipe.
+type lineFeed struct {
+	onLine func(string)
+	wake   chan struct{}
+
+	mu      sync.Mutex
+	partial []byte
+	queue   []string
+	closed  bool
+}
+
+func newLineFeed(onLine func(string)) *lineFeed {
+	f := &lineFeed{onLine: onLine, wake: make(chan struct{}, 1)}
+	go f.deliver()
+	return f
+}
+
+func (f *lineFeed) Write(p []byte) (int, error) {
+	f.mu.Lock()
+	f.partial = append(f.partial, p...)
+	for {
+		i := bytes.IndexByte(f.partial, '\n')
+		if i < 0 {
+			break
+		}
+		f.push(string(f.partial[:i]))
+		f.partial = f.partial[i+1:]
+	}
+	if len(f.partial) > outputKept {
+		f.push(string(f.partial[:outputKept]))
+		f.partial = f.partial[:0]
+	}
+	f.mu.Unlock()
+	f.signal()
+	return len(p), nil
+}
+
+// push queues a line; f.mu is held.
+func (f *lineFeed) push(line string) {
+	line = strings.TrimSpace(strings.ToValidUTF8(line, ""))
+	if line == "" || len(f.queue) >= linesQueued {
+		return
+	}
+	f.queue = append(f.queue, line)
+}
+
+func (f *lineFeed) signal() {
+	select {
+	case f.wake <- struct{}{}:
+	default:
+	}
+}
+
+// close queues the unfinished last line and ends deliver once the queue
+// is empty; it is called after the command's output is fully written.
+func (f *lineFeed) close() {
+	f.mu.Lock()
+	f.push(string(f.partial))
+	f.partial = nil
+	f.closed = true
+	f.mu.Unlock()
+	f.signal()
+}
+
+func (f *lineFeed) deliver() {
+	for range f.wake {
+		f.mu.Lock()
+		lines, closed := f.queue, f.closed
+		f.queue = nil
+		f.mu.Unlock()
+		for _, l := range lines {
+			f.onLine(secretcmd.MaskTokens(l))
+		}
+		if closed {
+			return
+		}
+	}
 }

@@ -24,6 +24,8 @@ func (unknownEngine) urlTLSParameters() map[string]map[string]TLSMode {
 }
 func (unknownEngine) CloudIdentities() []Identity      { return nil }
 func (unknownEngine) ClearTextPassword() bool          { return false }
+func (unknownEngine) OffersCancelChoice() bool         { return false }
+func (unknownEngine) WarpgatePort() int                { return 0 }
 func (unknownEngine) ServerEnforcesReadOnly() bool     { return false }
 func (unknownEngine) ServerReadOnlySince() string      { return "" }
 func (unknownEngine) DatabasesNeedOwnConnection() bool { return false }

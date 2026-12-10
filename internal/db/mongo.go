@@ -404,6 +404,8 @@ func (mongodbEngine) urlTLSParameters() map[string]map[string]TLSMode {
 
 func (mongodbEngine) CloudIdentities() []Identity      { return nil }
 func (mongodbEngine) ClearTextPassword() bool          { return false }
+func (mongodbEngine) OffersCancelChoice() bool         { return false }
+func (mongodbEngine) WarpgatePort() int                { return 0 }
 func (mongodbEngine) ServerEnforcesReadOnly() bool     { return false }
 func (mongodbEngine) ServerReadOnlySince() string      { return "" }
 func (mongodbEngine) DatabasesNeedOwnConnection() bool { return false }
