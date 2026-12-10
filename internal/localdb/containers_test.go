@@ -1,6 +1,8 @@
 package localdb
 
 import (
+	"dgopher/internal/testutil"
+
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -182,7 +184,7 @@ func startEngine(t *testing.T, listing string) *fakeEngine {
 
 func listen(t *testing.T) net.Listener {
 	t.Helper()
-	l, err := net.Listen("unix", filepath.Join(t.TempDir(), "engine.sock"))
+	l, err := net.Listen("unix", filepath.Join(testutil.SocketDir(t), "engine.sock"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +247,7 @@ func TestContainers(t *testing.T) {
 		}
 		closed := l.Addr().String()
 		_ = l.Close()
-		r := All(context.Background(), "", []Endpoint{{"unix", filepath.Join(t.TempDir(), "none.sock")}, {"tcp", closed}})
+		r := All(context.Background(), "", []Endpoint{{"unix", filepath.Join(testutil.SocketDir(t), "none.sock")}, {"tcp", closed}})
 		if len(r.Found) > 0 || len(r.Notes) > 0 {
 			t.Errorf("got %q, notes %q", describeAll(r), r.Notes)
 		}

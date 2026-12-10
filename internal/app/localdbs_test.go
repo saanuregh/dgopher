@@ -22,7 +22,7 @@ import (
 // so no test reads the computer's own containers.
 func localFixture(t *testing.T, files map[string]string) string {
 	t.Helper()
-	t.Setenv("DOCKER_HOST", "unix://"+filepath.Join(t.TempDir(), "none.sock"))
+	t.Setenv("DOCKER_HOST", "unix://"+filepath.Join(testutil.SocketDir(t), "none.sock"))
 	t.Setenv("CONTAINER_HOST", "")
 	dir := filepath.Join(t.TempDir(), "shop")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
