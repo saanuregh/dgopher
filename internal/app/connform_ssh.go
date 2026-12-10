@@ -92,7 +92,7 @@ func (a *App) sshSignIn(c *ui.Context, f *connForm) {
 		if f.sshKey {
 			what = "passphrase"
 		}
-		cmd := func() { a.sshCommandField(c, f, "Command that prints the "+what) }
+		cmd := func() { f.sshCommandField(c, "Command that prints the "+what) }
 		if f.sshKey {
 			fieldRow(c, span(6, func() { a.keyField(c, f) }), span(6, cmd))
 		} else {
@@ -116,7 +116,7 @@ func (a *App) sshSignIn(c *ui.Context, f *connForm) {
 
 // sshCommandField is the command that prints the key's passphrase, or
 // the SSH password without a key, as resolveCommandSecrets runs it.
-func (a *App) sshCommandField(c *ui.Context, f *connForm, label string) {
+func (f *connForm) sshCommandField(c *ui.Context, label string) {
 	sheetField(c, label, "", nil, func() {
 		f.focusIf(fieldSSHSecret, ui.TextInput(c, &f.cfg.SSH.PasswordCommand).Placeholder(`op read "op://Vault/Bastion/password"`).
 			Font(widgets.MonoFont).FontSize(widgets.TextBody).Label("SSH command"))

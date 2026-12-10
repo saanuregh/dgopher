@@ -116,7 +116,7 @@ func (a *App) filesChanged(p *project.Project, s fileSection) {
 		a.ScanQueries(p, true)
 		return
 	}
-	delete(a.fileLists, s.root(p))
+	delete(a.projectFiles.fileLists, s.root(p))
 }
 
 // askDeleteFileFolder asks before deleting a folder of a section and all

@@ -27,7 +27,7 @@ type tabBarFrame struct {
 }
 
 func (a *App) tabBar(c *ui.Context, g *panes.Group) {
-	w := a.window
+	w := a.current
 	l := &g.Tabs
 	f := &tabBarFrame{g: g, w: w, height: barHeight(c), focusedGroup: w.panes.Focused() == g}
 	// A tab names its connection under its title only where another
@@ -288,10 +288,10 @@ func (a *App) tabMenu(m *ui.Menu, w *window, g *panes.Group, tb widgets.Tab, i i
 	if m.Item(pin).Chosen() {
 		a.Post(func() { g.Tabs.SetPinned(tb, !pinned) }) // after the tabs are drawn
 	}
-	if m.Item("Move to New Window").Disabled(a.window != a.main && w.tabCount() == 1).Chosen() {
+	if m.Item("Move to New Window").Disabled(a.current != a.main && w.tabCount() == 1).Chosen() {
 		a.Post(func() { a.moveToWindow(tb, nil) })
 	}
-	if a.window != a.main && m.Item("Move to Main Window").Chosen() {
+	if a.current != a.main && m.Item("Move to Main Window").Chosen() {
 		a.Post(func() { a.moveToWindow(tb, a.main) })
 	}
 	m.Separator()
@@ -320,7 +320,7 @@ func (a *App) tabMenu(m *ui.Menu, w *window, g *panes.Group, tb widgets.Tab, i i
 			}
 		})
 		if keymap.Item(m.Item("Close Group"), keymap.ClosePane).Chosen() {
-			a.Post(func() { a.closeGroup(w, g) })
+			a.Post(func() { w.closeGroup(g) })
 		}
 	}
 	m.Separator()

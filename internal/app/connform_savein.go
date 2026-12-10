@@ -110,7 +110,7 @@ func (a *App) saveInField(c *ui.Context, f *connForm) {
 				name := filepath.Base(strings.TrimSpace(f.saveIn))
 				opts := mygo.OpenDialogOptions{Title: "Create the Project In", Directory: true, CreateDirectories: true}
 				widgets.ChoosePath(host.FileDialog(a), opts, func(path string) {
-					if a.connForm == f {
+					if a.dialogSlots.connForm == f {
 						f.saveIn = homeRelative(filepath.Join(path, name))
 					}
 				})

@@ -69,7 +69,7 @@ func (a *App) openBackup(cn *connection.Conn, database string, restore bool) {
 		a.ShowError("Not restored", cn.Config.Name+" is read-only.")
 		return
 	}
-	a.backup = &backupDialog{open: true, conn: cn, database: database, restore: restore}
+	a.dialogSlots.backup = &backupDialog{open: true, conn: cn, database: database, restore: restore}
 }
 
 // what names the database the dialog works on.
@@ -275,7 +275,7 @@ func (a *App) planFolderRestore(b *backupDialog, setup backupJob, v safety.Verdi
 		}
 		return func() {
 			b.running, b.cancel = false, nil
-			if a.backup != b || !b.open {
+			if a.dialogSlots.backup != b || !b.open {
 				return // closed meanwhile
 			}
 			if err != nil {
@@ -301,8 +301,7 @@ func (b *backupDialog) addLine(line string) {
 	}
 }
 
-func (a *App) backupView(c *ui.Context) {
-	b := a.backup
+func (b *backupDialog) draw(a *App, c *ui.Context) bool {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	e := b.conn.Config.Engine
@@ -379,11 +378,12 @@ func (a *App) backupView(c *ui.Context) {
 		})
 	})
 	b.dismiss.Keep(c, dlg, &b.open, b.inputs(), b.running)
-	if !b.open {
-		if b.cancel != nil {
-			b.cancel()
-		}
-		a.backup = nil
+	return b.open
+}
+
+func (b *backupDialog) onClose(*App) {
+	if b.cancel != nil {
+		b.cancel()
 	}
 }
 

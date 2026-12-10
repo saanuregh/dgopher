@@ -19,7 +19,7 @@ import (
 // ScanQueries lists the .sql files of the project: when its folder
 // changes, or, when it cannot be watched, every few seconds.
 func (a *App) ScanQueries(p *project.Project, now bool) {
-	if p.Err != "" || !now && (a.queryWatches[p] != nil || time.Since(p.Scanned) < 3*time.Second) {
+	if p.Err != "" || !now && (a.projectFiles.queryWatches[p] != nil || time.Since(p.Scanned) < 3*time.Second) {
 		return
 	}
 	a.watchQueries(p)
@@ -32,7 +32,7 @@ func (a *App) ScanQueries(p *project.Project, now bool) {
 			connections[rel] = fileConnection(filepath.Join(root, filepath.FromSlash(rel)), known[rel])
 		}
 		return func() {
-			if pl := a.palette; pl != nil && !slices.Equal(p.Files, listed.Files) {
+			if pl := a.dialogSlots.palette; pl != nil && !slices.Equal(p.Files, listed.Files) {
 				// Files added since the palette opened are offered too.
 				defer func() { pl.items, pl.shownQ = a.paletteItems(pl.tables), "\x00" }()
 			}
@@ -56,7 +56,7 @@ func (a *App) watchProjects() {
 // watchQueries starts following the project's query folder, unless it is
 // followed already or gone from the sidebar.
 func (a *App) watchQueries(p *project.Project) {
-	if a.queryWatches[p] != nil || !slices.Contains(a.projects, p) || time.Now().Before(a.queryWatchAt[p]) {
+	if a.projectFiles.queryWatches[p] != nil || !slices.Contains(a.projects, p) || time.Now().Before(a.projectFiles.queryWatchAt[p]) {
 		return
 	}
 	w, err := query.WatchFiles(context.Background(), p.Queries, mygo.FileWatchOptions{
@@ -69,23 +69,23 @@ func (a *App) watchQueries(p *project.Project) {
 		return // watchProjects starts it
 	}
 	if err != nil {
-		if a.queryWatchAt == nil {
-			a.queryWatchAt = map[*project.Project]time.Time{}
+		if a.projectFiles.queryWatchAt == nil {
+			a.projectFiles.queryWatchAt = map[*project.Project]time.Time{}
 		}
-		a.queryWatchAt[p] = time.Now().Add(time.Minute)
+		a.projectFiles.queryWatchAt[p] = time.Now().Add(time.Minute)
 		return
 	}
-	if a.queryWatches == nil {
-		a.queryWatches = map[*project.Project]query.FileWatch{}
+	if a.projectFiles.queryWatches == nil {
+		a.projectFiles.queryWatches = map[*project.Project]query.FileWatch{}
 	}
-	a.queryWatches[p] = w
+	a.projectFiles.queryWatches[p] = w
 	query.Follow(w, a.Post, a.ShowReport, func() {
-		if a.queryWatches[p] == w {
+		if a.projectFiles.queryWatches[p] == w {
 			a.ScanQueries(p, true)
 		}
 	}, func() {
-		if a.queryWatches[p] == w {
-			delete(a.queryWatches, p)
+		if a.projectFiles.queryWatches[p] == w {
+			delete(a.projectFiles.queryWatches, p)
 		}
 	})
 }

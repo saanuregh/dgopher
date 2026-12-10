@@ -123,7 +123,7 @@ func TestFirstSaveKeychainRefusalStaysShown(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 840)
 	a.openConnForm(nil)
 	tt.Frame()
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "local", "localhost", "pw"
 	tt.Frame()
 	a.saveConnForm(f, false)
@@ -166,7 +166,7 @@ func TestLateTestResultDroppedAfterChange(t *testing.T) {
 	tt.Frame()
 	a.saveConnForm(f, true)
 	tt.Frame()
-	g := a.connForm
+	g := a.dialogSlots.connForm
 	cn := a.conns[0]
 	g.cfg.Name = "changed"
 	tt.Frame()

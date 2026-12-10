@@ -26,27 +26,27 @@ func (a *App) statusBar(c *ui.Context) {
 	busy := a.busy()
 	switch {
 	case !busy:
-		a.busySince = time.Time{}
-	case a.busySince.IsZero():
-		a.busySince = time.Now()
+		a.jobs.busySince = time.Time{}
+	case a.jobs.busySince.IsZero():
+		a.jobs.busySince = time.Now()
 	}
 	// Once up, it stays a moment: work ending just after it showed would
 	// otherwise flash it.
-	show := busy && widgets.Lasted(c, a.busySince)
+	show := busy && widgets.Lasted(c, a.jobs.busySince)
 	switch {
 	case show:
-		if a.busyShown.IsZero() {
-			a.busyShown = time.Now()
+		if a.jobs.busyShown.IsZero() {
+			a.jobs.busyShown = time.Now()
 		}
-	case !a.busyShown.IsZero():
-		switch left := widgets.MinShown - time.Since(a.busyShown); {
+	case !a.jobs.busyShown.IsZero():
+		switch left := widgets.MinShown - time.Since(a.jobs.busyShown); {
 		case busy:
 			show = true // work began again while it was up: it stays
 		case left > 0:
 			show = true
 			c.After(left)
 		default:
-			a.busyShown = time.Time{}
+			a.jobs.busyShown = time.Time{}
 		}
 	}
 	if show {
@@ -106,7 +106,7 @@ func (a *App) connectionStatus(c *ui.Context, tab widgets.Tab, groups []connPlac
 		if cn.Version != "" {
 			status += " " + widgets.FirstLine(cn.Version)
 		}
-		if s := tlsStateOf(cn.Store); s != "" {
+		if s := cn.TLSState(); s != "" {
 			status += ", " + s
 		}
 	case connection.StatusConnecting:
@@ -242,13 +242,4 @@ func envBadge(c *ui.Context, cn *connection.Conn) {
 // connName is a connection's name as the status bar shows it.
 func connName(c *ui.Context, cn *connection.Conn) {
 	ui.Text(c, cn.Config.Name).FontSize(widgets.TextSmall).Bold()
-}
-
-// tlsStateOf is whether an open connection uses TLS, as the server
-// negotiated it: "TLS", "no TLS", or "" for a file.
-func tlsStateOf(s db.Store) string {
-	if s == nil {
-		return ""
-	}
-	return s.TLSState()
 }

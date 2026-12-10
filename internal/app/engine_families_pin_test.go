@@ -51,16 +51,16 @@ func connectingConn(a *App, e db.Engine) *connection.Conn {
 // its navigator node opened.
 func openedOn(a *App, cn *connection.Conn, tabs int) string {
 	kind := "none"
-	if n := a.tabs().Len(); n > tabs {
-		switch a.tabs().At(n - 1).(type) {
+	if n := a.current.tabs().Len(); n > tabs {
+		switch a.current.tabs().At(n - 1).(type) {
 		case *query.Tab:
 			kind = "editor"
 		default:
-			kind = fmt.Sprintf("%T", a.tabs().At(n-1))
+			kind = fmt.Sprintf("%T", a.current.tabs().At(n-1))
 		}
 	}
 	node := navNode{kind: nodeConn, conn: cn.Config.ID}
-	return fmt.Sprintf("tabs+%d (%s) waiting=%d node open=%v", a.tabs().Len()-tabs, kind, len(cn.Waiters), a.nav.tree.Open.Has(node))
+	return fmt.Sprintf("tabs+%d (%s) waiting=%d node open=%v", a.current.tabs().Len()-tabs, kind, len(cn.Waiters), a.nav.tree.Open.Has(node))
 }
 
 // The key browser opens instead of an editor for a key-value engine, and
@@ -79,7 +79,7 @@ func TestPinNewQueryTabByEngine(t *testing.T) {
 		a := newTestApp(t)
 		for _, e := range pinEngines {
 			cn := connectingConn(a, e)
-			tabs := a.tabs().Len()
+			tabs := a.current.tabs().Len()
 			a.NewQueryTab(cn, "", "")
 			add(string(e), openedOn(a, cn, tabs))
 		}
@@ -103,7 +103,7 @@ func TestPinActivateConnectionByEngine(t *testing.T) {
 		a := newTestApp(t)
 		for _, e := range pinEngines {
 			cn := connectingConn(a, e)
-			tabs := a.tabs().Len()
+			tabs := a.current.tabs().Len()
 			a.activate(navNode{kind: nodeConn, conn: cn.Config.ID})
 			add(string(e), openedOn(a, cn, tabs))
 		}
@@ -168,7 +168,7 @@ func TestPinConnectionMenuByEngine(t *testing.T) {
 				t.Fatalf("%s: %v: %q", e, err, tt.Texts())
 			}
 			add(string(e)+" menu", strings.Join(tt.Menu(), " | "))
-			tabs := a.tabs().Len()
+			tabs := a.current.tabs().Len()
 			if err := tt.ChooseMenuItem("Connect"); err != nil {
 				t.Fatalf("%s: %v", e, err)
 			}
@@ -199,7 +199,7 @@ func TestPinPaletteOpenByEngine(t *testing.T) {
 			if i < 0 {
 				t.Fatalf("%s: no palette item", e)
 			}
-			tabs := a.tabs().Len()
+			tabs := a.current.tabs().Len()
 			a.paletteItems(false)[i].run()
 			add(string(e), openedOn(a, cn, tabs))
 		}
@@ -353,7 +353,7 @@ func TestPinConnectionFormKeepsRedisFields(t *testing.T) {
 			for mode := range redisModes {
 				for _, sep := range []string{"/", db.DefaultKeySeparator} {
 					a.openConnForm(nil)
-					f := a.connForm
+					f := a.dialogSlots.connForm
 					f.engine = e.Label()
 					f.cfg.Name, f.cfg.Host, f.cfg.Database = "c", "h", "3"
 					f.cfg.KeySeparator = sep
@@ -362,7 +362,7 @@ func TestPinConnectionFormKeepsRedisFields(t *testing.T) {
 					cfg := f.config()
 					add(fmt.Sprintf("%s %s sep %q", e, redisModeLabels[mode], sep),
 						fmt.Sprintf("engine=%s separator=%q database=%q redis=%+v", cfg.Engine, cfg.KeySeparator, cfg.Database, cfg.Redis))
-					a.connForm = nil
+					a.dialogSlots.connForm = nil
 				}
 			}
 		}
@@ -390,15 +390,15 @@ func TestPinConnectionFormRedisFieldsShown(t *testing.T) {
 		for _, e := range pinEngines {
 			var shown []string
 			a.openConnForm(nil)
-			a.connForm.engine = e.Label()
-			a.connForm.optionsOpen = true
+			a.dialogSlots.connForm.engine = e.Label()
+			a.dialogSlots.connForm.optionsOpen = true
 			tt.Frame()
 			for _, l := range labels {
 				if tt.HasText(l) {
 					shown = append(shown, l)
 				}
 			}
-			a.connForm = nil
+			a.dialogSlots.connForm = nil
 			tt.Frame()
 			add(string(e), strings.Join(shown, ", "))
 		}
@@ -424,7 +424,7 @@ func TestPinConnectionTestOpensByEngine(t *testing.T) {
 		tt := ui.NewTester(a.view, 1200, 800)
 		for _, e := range pinEngines {
 			a.openConnForm(nil)
-			f := a.connForm
+			f := a.dialogSlots.connForm
 			cfg := db.Config{Name: "c", Engine: e}
 			if e.IsFile() {
 				cfg.Database = ":memory:"
@@ -437,7 +437,7 @@ func TestPinConnectionTestOpensByEngine(t *testing.T) {
 				result = strings.Fields(result)[0] + " " + strings.Fields(result)[1] + " " + strings.Fields(result)[2]
 			}
 			add(string(e), fmt.Sprintf("ok=%v %s", f.testOK, result))
-			a.connForm = nil
+			a.dialogSlots.connForm = nil
 		}
 	})
 }
@@ -557,8 +557,8 @@ func TestPinSQLConnectState(t *testing.T) {
 	if cn.Version == "" || ev == nil || ev.Detail != "file "+file+", server "+widgets.FirstLine(cn.Version) || ev.Error != "" {
 		t.Fatalf("version %q, connect event %+v", cn.Version, ev)
 	}
-	if cn.DB() == nil || cn.KV() != nil || cn.HeldAt.IsZero() || tlsStateOf(cn.Store) != "" {
-		t.Fatalf("db %v kv %v held at %v tls %q", cn.DB() != nil, cn.KV() != nil, cn.HeldAt, tlsStateOf(cn.Store))
+	if cn.DB() == nil || cn.KV() != nil || cn.HeldAt.IsZero() || cn.TLSState() != "" {
+		t.Fatalf("db %v kv %v held at %v tls %q", cn.DB() != nil, cn.KV() != nil, cn.HeldAt, cn.TLSState())
 	}
 	testutil.WaitFor(t, tt, "the schemas", func() bool { return len(cn.Schemas[""]) > 0 })
 }
@@ -630,7 +630,7 @@ func waitPosted(t *testing.T, a *App) {
 // settle draws the app until its background work is done and applied.
 func settle(t *testing.T, a *App, tt *ui.Tester) {
 	t.Helper()
-	testutil.WaitFor(t, tt, "the background work", func() bool { return a.working.Load() == 0 })
+	testutil.WaitFor(t, tt, "the background work", func() bool { return a.jobs.working.Load() == 0 })
 }
 
 // A SQL connect whose result comes after a disconnect is not applied,
@@ -687,8 +687,8 @@ func TestPinIntegrationRedisConnectState(t *testing.T) {
 	if cn.Version == "" || ev == nil || ev.Detail != want || ev.Error != "" {
 		t.Fatalf("version %q, connect event %+v, want detail %q", cn.Version, ev, want)
 	}
-	if cn.KV() == nil || cn.DB() != nil || cn.HeldAt.IsZero() || tlsStateOf(cn.Store) != "no TLS" || cn.KV().RouteDone() != nil {
-		t.Fatalf("kv %v db %v held at %v tls %q", cn.KV() != nil, cn.DB() != nil, cn.HeldAt, tlsStateOf(cn.Store))
+	if cn.KV() == nil || cn.DB() != nil || cn.HeldAt.IsZero() || cn.TLSState() != "no TLS" || cn.KV().RouteDone() != nil {
+		t.Fatalf("kv %v db %v held at %v tls %q", cn.KV() != nil, cn.DB() != nil, cn.HeldAt, cn.TLSState())
 	}
 	settle(t, a, tt)
 	if len(cn.Schemas) != 0 || len(cn.Loading) != 0 {
@@ -761,7 +761,7 @@ func TestPinIntegrationRedisTunnelLoss(t *testing.T) {
 	if kv == nil || kv.RouteDone() == nil {
 		t.Fatal("connected without the tunnel")
 	}
-	notesBefore := len(a.notes)
+	notesBefore := len(a.notes.list)
 	s.Stop()
 	testutil.WaitFor(t, tt, "the connection to fail", func() bool { return cn.Status == connection.StatusFailed })
 	if cn.ErrKind != db.ProblemTunnelClosed || !strings.Contains(cn.Err, "SSH tunnel closed") || cn.KV() != nil || cn.DB() != nil {
@@ -771,7 +771,7 @@ func TestPinIntegrationRedisTunnelLoss(t *testing.T) {
 	if ev == nil || ev.Detail != "SSH tunnel closed" {
 		t.Fatalf("disconnect event %+v", ev)
 	}
-	added := a.notes[notesBefore:]
+	added := a.notes.list[notesBefore:]
 	if len(added) != 1 || added[0].title != "Lost rd" {
 		t.Fatalf("notes added: %+v", added)
 	}
@@ -870,7 +870,7 @@ func TestPinIntegrationRedisConnectionTest(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1200, 800)
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	cfg := redisConfig(t)
 	a.runTest(f, cfg)
 	testutil.WaitFor(t, tt, "the test", func() bool { return !f.testing })

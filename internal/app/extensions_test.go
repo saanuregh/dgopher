@@ -478,7 +478,7 @@ func TestDownloadShowsEachStep(t *testing.T) {
 	testutil.WaitFor(t, tt, "the second step", func() bool { return tt.HasText("Downloading aws (72 MB) · httpfs done") })
 	testutil.Snapshot(t, tt, "extensions-downloading-steps")
 	release <- struct{}{}
-	testutil.WaitFor(t, tt, "the end", func() bool { return ran == 1 && a.extensions == nil })
+	testutil.WaitFor(t, tt, "the end", func() bool { return ran == 1 && a.dialogSlots.extensions == nil })
 	mu.Lock()
 	defer mu.Unlock()
 	if !slices.EqualFunc(calls, [][]string{{"httpfs"}, {"aws"}}, slices.Equal) {

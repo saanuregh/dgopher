@@ -110,11 +110,10 @@ func (a *App) openSchemaPicker(cn *connection.Conn, database string) {
 	for _, s := range a.shownSchemas(cn, database) {
 		p.ticked[s] = true
 	}
-	a.schemaPicker = p
+	a.dialogSlots.schemaPicker = p
 }
 
-func (a *App) schemaPickerView(c *ui.Context) {
-	p := a.schemaPicker
+func (p *schemaPicker) draw(a *App, c *ui.Context) bool {
 	pal := widgets.PaletteOf(c)
 	all := p.cn.Schemas[p.database]
 	var ticked []string
@@ -174,10 +173,10 @@ func (a *App) schemaPickerView(c *ui.Context) {
 		})
 	})
 	p.dismiss.Keep(c, dlg, &p.open, strings.Join(ticked, "\x00"), false)
-	if !p.open {
-		a.schemaPicker = nil
-	}
+	return p.open
 }
+
+func (*schemaPicker) onClose(*App) {}
 
 // schemaCountButton says on a connection's or a database's row how many
 // of its schemas show, once some are hidden, and opens the dialog that

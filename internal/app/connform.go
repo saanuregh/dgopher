@@ -111,7 +111,7 @@ type connForm struct {
 	testStarted map[db.ConnectStage]time.Time
 	// testEnded is when the last test or connect ended; testErr why it
 	// failed, nil when it passed; testTLS whether the store it opened used
-	// TLS (tlsStateOf).
+	// TLS (db.Store.TLSState).
 	testEnded   time.Time
 	testErr     error
 	testTLS     string
@@ -259,7 +259,7 @@ func (a *App) openConnForm(cn *connection.Conn) {
 	} else {
 		f.focusSearch = true
 	}
-	a.connForm = f
+	a.dialogSlots.connForm = f
 }
 
 // firstField is the first field of an engine's form.

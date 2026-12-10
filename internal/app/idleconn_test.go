@@ -93,7 +93,7 @@ func TestIdleConnectionDisconnects(t *testing.T) {
 	if cn.Status != connection.StatusIdle {
 		t.Fatal("connected again with its editor behind")
 	}
-	a.tabs().Select(q)
+	a.current.tabs().Select(q)
 	testutil.WaitFor(t, tt, "the editor brought back connecting", func() bool { return cn.Status == connection.StatusConnected })
 	// The next run is refused once: the new session has none of what the
 	// old one had set.
@@ -141,9 +141,9 @@ func TestIdleConnectionKeptByOtherTab(t *testing.T) {
 	node := navNode{kind: nodeConn, conn: cn.Config.ID}
 	a.nav.expand(node)
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "t", Kind: db.KindTable}, 0)
-	testutil.WaitFor(t, tt, "the table", func() bool { return a.tabs().Len() == 1 })
+	testutil.WaitFor(t, tt, "the table", func() bool { return a.current.tabs().Len() == 1 })
 	stillConnected(t, tt, cn, 2500*time.Millisecond, "under an open table")
-	a.closeTab(a.tabs().ActiveIndex())
+	a.closeTab(a.current.tabs().ActiveIndex())
 	testutil.WaitFor(t, tt, "the idle disconnect", func() bool { return cn.Status == connection.StatusIdle })
 	sidebarStaysDisconnected(t, a, tt, cn)
 }
@@ -182,9 +182,9 @@ func TestIdleConnectionKeptByDialog(t *testing.T) {
 	a, tt, cn := idleApp(t, false)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "the connection", func() bool { return cn.Status == connection.StatusConnected })
-	a.copying = &copyDialog{open: true, from: cn}
+	a.dialogSlots.copying = &copyDialog{open: true, from: cn}
 	stillConnected(t, tt, cn, 2500*time.Millisecond, "under an open copy dialog")
-	a.copying = nil
+	a.dialogSlots.copying = nil
 	testutil.WaitFor(t, tt, "the idle disconnect", func() bool { return cn.Status == connection.StatusIdle })
 }
 
@@ -205,7 +205,7 @@ func TestConnFormIdleConnection(t *testing.T) {
 	a := newTestApp(t)
 	cn := &connection.Conn{Config: db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "h", Env: db.Production, IdleConnectionTimeout: 5400}, Project: a.projects[0]}
 	a.openConnForm(cn)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	tt := ui.NewTester(a.view, 1000, 1400)
 	tt.Frame()
 	if !tt.HasText("1 changed") {
@@ -228,7 +228,7 @@ func TestConnFormIdleConnection(t *testing.T) {
 			t.Errorf("%d asks to reconnect", cfg.IdleConnectionTimeout)
 		}
 	}
-	a.syncEngineChoice(f, db.SQLite)
+	f.syncEngineChoice(db.SQLite)
 	tt.Frame()
 	if testutil.HasTextContaining(tt, "Disconnect when idle for") {
 		t.Fatalf("a file offers to disconnect: %q", tt.Texts())

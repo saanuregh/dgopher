@@ -63,7 +63,7 @@ func (x *rowCompareDialog) inputs(a *App) any {
 }
 
 func (a *App) openRowCompare(cn *connection.Conn, database string, obj db.Object) {
-	a.rowCompare = &rowCompareDialog{open: true, from: cn, fromDB: database, fromSchema: obj.Schema, fromTable: obj.Name, add: true, update: true}
+	a.dialogSlots.rowCompare = &rowCompareDialog{open: true, from: cn, fromDB: database, fromSchema: obj.Schema, fromTable: obj.Name, add: true, update: true}
 }
 
 // startCompare compares the source's rows with the table chosen.
@@ -321,7 +321,7 @@ func (a *App) runSync(x *rowCompareDialog, stmts, shown []db.Statement) {
 			done := fmt.Sprintf("Applied %s change%s to %s.", widgets.HumanCount(int64(len(stmts))), widgets.Plural(len(stmts)), x.toTable)
 			a.Notify(host.Notice{Started: started, Title: "Rows synced", Body: done})
 			a.reloadTableTabs(to, toSchema, toTable)
-			if a.rowCompare != x {
+			if a.dialogSlots.rowCompare != x {
 				return // closed meanwhile
 			}
 			// The tables as they are now.
@@ -331,8 +331,7 @@ func (a *App) runSync(x *rowCompareDialog, stmts, shown []db.Statement) {
 	})
 }
 
-func (a *App) rowCompareView(c *ui.Context) {
-	x := a.rowCompare
+func (x *rowCompareDialog) draw(a *App, c *ui.Context) bool {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	_, winH := c.Size()
@@ -367,7 +366,7 @@ func (a *App) rowCompareView(c *ui.Context) {
 				}
 			})
 			if x.result != nil {
-				a.rowCompareResult(c, x)
+				x.rowCompareResult(c)
 			}
 			if x.err != "" {
 				ui.Text(c, x.err).TextColor(th.Danger).Selectable()
@@ -401,17 +400,18 @@ func (a *App) rowCompareView(c *ui.Context) {
 		})
 	})
 	x.dismiss.Keep(c, dlg, &x.open, x.inputs(a), x.running)
-	if !x.open {
-		if x.cancel != nil {
-			x.cancel()
-		}
-		a.rowCompare = nil
+	return x.open
+}
+
+func (x *rowCompareDialog) onClose(*App) {
+	if x.cancel != nil {
+		x.cancel()
 	}
 }
 
 // rowCompareResult shows what the comparison found: how many rows of
 // each kind, the differences, and what a sync changes.
-func (a *App) rowCompareResult(c *ui.Context, x *rowCompareDialog) {
+func (x *rowCompareDialog) rowCompareResult(c *ui.Context) {
 	r := x.result
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)

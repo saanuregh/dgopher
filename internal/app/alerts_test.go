@@ -90,9 +90,9 @@ func TestConnectFailureOffersRetryAndEdit(t *testing.T) {
 	if err := tt.Click("Edit Connection"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the connection's form", func() bool { return failureShown(a) == nil && a.connForm != nil })
-	if a.connForm.editing != cn {
-		t.Fatalf("the form edits %+v", a.connForm.editing)
+	testutil.WaitFor(t, tt, "the connection's form", func() bool { return failureShown(a) == nil && a.dialogSlots.connForm != nil })
+	if a.dialogSlots.connForm.editing != cn {
+		t.Fatalf("the form edits %+v", a.dialogSlots.connForm.editing)
 	}
 }
 
@@ -165,7 +165,7 @@ func TestFailedTabSaysWhyOnce(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
 	cn.Status, cn.Err, cn.ErrKind = connection.StatusFailed, "dial tcp 127.0.0.1:1: connect: connection refused", db.ProblemRefused
-	a.tabs().Add(query.New(a, cn, "", "q.sql", ""))
+	a.current.tabs().Add(query.New(a, cn, "", "q.sql", ""))
 	tt := ui.NewTester(a.windowView(a.main), 1400, 760)
 	tt.Frame()
 	hint := 0
@@ -186,11 +186,11 @@ func TestInlineConnectFailureIsNoted(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
 	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
-	before := len(a.notes)
+	before := len(a.notes.list)
 	a.ConnectInline(cn, nil)
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
 	tt.Frame()
-	added := a.notes[before:]
+	added := a.notes.list[before:]
 	if a.frontAlert() != nil || a.frontFlow() != nil || len(added) != 1 {
 		t.Fatalf("alert %v, surface %v, notes %+v", a.frontAlert(), a.frontFlow(), added)
 	}
@@ -208,7 +208,7 @@ func TestNotedRetryIgnoresDeletedConnection(t *testing.T) {
 	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
 	a.ConnectInline(cn, nil)
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
-	n := a.notes[len(a.notes)-1]
+	n := a.notes.list[len(a.notes.list)-1]
 	a.conns = slices.DeleteFunc(a.conns, func(x *connection.Conn) bool { return x == cn })
 	for _, act := range n.actions {
 		if act.Label == "Retry" {
@@ -225,7 +225,7 @@ func TestNotedRetryIgnoresDeletedConnection(t *testing.T) {
 func TestToastActionNotKeptInNotifications(t *testing.T) {
 	a := newBareApp(t)
 	a.Toast("Removed the panel", "Undo", func() {})
-	if n := a.notes[len(a.notes)-1]; len(n.actions) != 0 {
+	if n := a.notes.list[len(a.notes.list)-1]; len(n.actions) != 0 {
 		t.Fatalf("note %+v", n)
 	}
 }

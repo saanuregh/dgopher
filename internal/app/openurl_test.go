@@ -34,16 +34,16 @@ func typeURL(t *testing.T, a *App, tt *ui.Tester, text string) {
 	}
 	tt.Key(k.Mods, k.Key)
 	tt.Frame()
-	if a.palette == nil || !a.palette.urls {
-		t.Fatalf("the key did not open Open URL: %+v", a.palette)
+	if a.dialogSlots.palette == nil || !a.dialogSlots.palette.urls {
+		t.Fatalf("the key did not open Open URL: %+v", a.dialogSlots.palette)
 	}
-	a.palette.query = text
+	a.dialogSlots.palette.query = text
 	tt.Frame()
 }
 
 func shownTitles(a *App) []string {
 	var titles []string
-	for _, it := range a.palette.shown {
+	for _, it := range a.dialogSlots.palette.shown {
 		titles = append(titles, it.title+" | "+it.detail)
 	}
 	return titles
@@ -84,7 +84,7 @@ func TestOpenURLNamesSigner(t *testing.T) {
 				testutil.Snapshot(t, tt, "openurl-public")
 			}
 		}
-		a.palette = nil
+		a.dialogSlots.palette = nil
 	}
 }
 
@@ -92,13 +92,13 @@ func TestOpenURLRefusesUnknownScheme(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1000, 700)
 	typeURL(t, a, tt, "ftp://files.example.org/a.csv")
-	if len(a.palette.shown) != 0 || !tt.HasText("Not a URL DGopher can open. Use s3://, gs://, r2://, az:// or https://.") {
+	if len(a.dialogSlots.palette.shown) != 0 || !tt.HasText("Not a URL DGopher can open. Use s3://, gs://, r2://, az:// or https://.") {
 		t.Fatalf("rows %q, texts %q", shownTitles(a), tt.Texts())
 	}
 	testutil.Snapshot(t, tt, "openurl-unknown-scheme")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.tabs().Len() != 0 {
+	if a.current.tabs().Len() != 0 {
 		t.Fatal("Enter opened a tab")
 	}
 }
@@ -107,13 +107,13 @@ func TestOpenURLRefusesExcel(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1000, 700)
 	typeURL(t, a, tt, "s3://acme-prod-lake/finance/q3.xlsx")
-	if len(a.palette.shown) != 0 || !tt.HasText("Excel files can't be read from a URL yet. Download it, then drop the file.") {
+	if len(a.dialogSlots.palette.shown) != 0 || !tt.HasText("Excel files can't be read from a URL yet. Download it, then drop the file.") {
 		t.Fatalf("rows %q, texts %q", shownTitles(a), tt.Texts())
 	}
 	testutil.Snapshot(t, tt, "openurl-excel")
-	a.palette = nil
+	a.dialogSlots.palette = nil
 	typeURL(t, a, tt, "https://example.org/feed.xml")
-	if len(a.palette.shown) != 0 || !tt.HasText("XML files can't be read from a URL yet. Download it, then drop the file.") {
+	if len(a.dialogSlots.palette.shown) != 0 || !tt.HasText("XML files can't be read from a URL yet. Download it, then drop the file.") {
 		t.Fatalf("rows %q, texts %q", shownTitles(a), tt.Texts())
 	}
 }
@@ -133,7 +133,7 @@ func TestRecentDropsQuery(t *testing.T) {
 	// it can be dismissed before Open URL's key is pressed again.
 	testutil.WaitFor(t, tt, "the editor's run to ask for httpfs", func() bool {
 		q, ok := a.ActiveTab().(*query.Tab)
-		return ok && q.Title() == "trips.csv" && !q.Running && a.extensions != nil
+		return ok && q.Title() == "trips.csv" && !q.Running && a.dialogSlots.extensions != nil
 	})
 	q := a.ActiveTab().(*query.Tab)
 	comment := ""
@@ -164,9 +164,9 @@ func TestRecentDropsQuery(t *testing.T) {
 	if got := loadRecentURLs(a.projects[0]); !slices.Equal(got, []string{"https://data.example.org/opendata/trips.csv"}) {
 		t.Fatalf("recent %q", got)
 	}
-	a.confirm, a.extensions = nil, nil
+	a.confirm, a.dialogSlots.extensions = nil, nil
 	typeURL(t, a, tt, "")
-	if !tt.HasText("RECENT") || len(a.palette.shown) != 1 || a.palette.shown[0].title != "https://data.example.org/opendata/trips.csv" || a.palette.shown[0].detail != "public" {
+	if !tt.HasText("RECENT") || len(a.dialogSlots.palette.shown) != 1 || a.dialogSlots.palette.shown[0].title != "https://data.example.org/opendata/trips.csv" || a.dialogSlots.palette.shown[0].detail != "public" {
 		t.Fatalf("recent rows %q, texts %q", shownTitles(a), tt.Texts())
 	}
 	testutil.Snapshot(t, tt, "openurl-recent")
@@ -183,9 +183,9 @@ func TestSignedURLEditorAsksBeforeClosingEdits(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	testutil.WaitFor(t, tt, "the editor's run to ask for httpfs", func() bool {
 		q, ok := a.ActiveTab().(*query.Tab)
-		return ok && q.Title() == "trips.csv" && !q.Running && a.extensions != nil
+		return ok && q.Title() == "trips.csv" && !q.Running && a.dialogSlots.extensions != nil
 	})
-	a.confirm, a.extensions = nil, nil
+	a.confirm, a.dialogSlots.extensions = nil, nil
 	q := a.ActiveTab().(*query.Tab)
 	if q.Mark() != "" {
 		t.Fatalf("unedited, it marks %q", q.Mark())
@@ -276,15 +276,15 @@ func TestImportFromURL(t *testing.T) {
 	addCredential(t, a, localCredential(s))
 	typeURL(t, a, tt, "s3://lake/orders.parquet")
 	tt.Key(ui.Alt, ui.KeyEnter)
-	testutil.WaitFor(t, tt, "the import dialog", func() bool { return a.importing != nil && !a.importing.loading })
-	x := a.importing
+	testutil.WaitFor(t, tt, "the import dialog", func() bool { return a.dialogSlots.importing != nil && !a.dialogSlots.importing.loading })
+	x := a.dialogSlots.importing
 	if x.err != "" || x.table != "orders" || len(x.newCols) != 2 {
 		t.Fatalf("import of %q: err %q, table %q, columns %d", x.path, x.err, x.table, len(x.newCols))
 	}
 	testutil.Snapshot(t, tt, "openurl-import")
 	a.confirmImport(x)
 	confirmIfAsked(a)
-	testutil.WaitFor(t, tt, "the import", func() bool { return !x.running && a.importing == nil })
+	testutil.WaitFor(t, tt, "the import", func() bool { return !x.running && a.dialogSlots.importing == nil })
 	var n int
 	if err := cn.DB().SQL.QueryRow(`SELECT count(*) FROM orders`).Scan(&n); err != nil || n != 7 {
 		t.Fatalf("imported %d rows: %v", n, err)
@@ -300,7 +300,7 @@ func TestImportFromURLAsksForExtension(t *testing.T) {
 	typeURL(t, a, tt, "s3://lake/orders.parquet")
 	tt.Key(ui.Alt, ui.KeyEnter)
 	testutil.WaitFor(t, tt, "the question", func() bool { return tt.HasText("Download and Import") })
-	x := a.importing
+	x := a.dialogSlots.importing
 	reads := x.reads
 	if err := tt.Click("Download and Import"); err != nil {
 		t.Fatal(err)
@@ -332,8 +332,8 @@ func TestFileMenuOpensURL(t *testing.T) {
 		t.Fatalf("%v; texts %q", err, tt.Texts())
 	}
 	tt.Frame()
-	if a.palette == nil || !a.palette.urls {
-		t.Fatalf("choosing Open URL… did not open it: %+v", a.palette)
+	if a.dialogSlots.palette == nil || !a.dialogSlots.palette.urls {
+		t.Fatalf("choosing Open URL… did not open it: %+v", a.dialogSlots.palette)
 	}
 }
 
@@ -352,9 +352,9 @@ func TestSignedURLTabMark(t *testing.T) {
 		tt.Key(0, ui.KeyEnter)
 		testutil.WaitFor(t, tt, "the editor's run to ask for httpfs", func() bool {
 			q, ok := a.ActiveTab().(*query.Tab)
-			return ok && !q.Running && a.extensions != nil
+			return ok && !q.Running && a.dialogSlots.extensions != nil
 		})
-		a.confirm, a.extensions = nil, nil
+		a.confirm, a.dialogSlots.extensions = nil, nil
 		tt.Frame()
 	}
 	open("https://data.example.org/plain.csv")

@@ -185,7 +185,7 @@ func TestConnectSurfaceEditOpensSheetAtField(t *testing.T) {
 		t.Fatal(err)
 	}
 	settleSurface(tt)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	if f == nil || f.editing != cn || a.frontFlow() != nil || !hopShows(tt, "Server and sign in", "failed") || !tt.Focused("Host") ||
 		!tt.HasText("Nothing listens at this host and port") {
 		t.Fatalf("the sheet: %v, %q", f, tt.Texts())
@@ -383,9 +383,9 @@ func TestSaveAndConnectTicksThroughPassword(t *testing.T) {
 	if err := tt.Click("Save and Connect"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the password", func() bool { return a.connForm != nil && a.sheetQuestion(a.connForm) != nil })
+	testutil.WaitFor(t, tt, "the password", func() bool { return a.dialogSlots.connForm != nil && a.sheetQuestion(a.dialogSlots.connForm) != nil })
 	settleSurface(tt)
-	f = a.connForm
+	f = a.dialogSlots.connForm
 	if a.frontFlow() != nil || !tt.HasText("The keychain no longer has this password.") || !tt.HasText("Keep it in the system keychain") {
 		t.Fatalf("asked: surface %v, %q", a.frontFlow(), tt.Texts())
 	}
@@ -408,7 +408,7 @@ func TestSaveAndConnectAsksHostKeyInPanel(t *testing.T) {
 	if err := tt.Click("Save and Connect"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the host key", func() bool { return a.connForm != nil && a.sheetQuestion(a.connForm) != nil })
+	testutil.WaitFor(t, tt, "the host key", func() bool { return a.dialogSlots.connForm != nil && a.sheetQuestion(a.dialogSlots.connForm) != nil })
 	settleSurface(tt)
 	if a.frontFlow() != nil || !tt.HasText("First time here.") || !hopShows(tt, "SSH tunnel", "running") {
 		t.Fatalf("asked: surface %v, %q", a.frontFlow(), tt.Texts())
@@ -488,9 +488,9 @@ func TestNarrowWindowShowsKeepChoice(t *testing.T) {
 	if err := tt.Click("Save and Connect"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the password", func() bool { return a.connForm != nil && a.sheetQuestion(a.connForm) != nil })
+	testutil.WaitFor(t, tt, "the password", func() bool { return a.dialogSlots.connForm != nil && a.sheetQuestion(a.dialogSlots.connForm) != nil })
 	settleSurface(tt)
-	q := a.sheetQuestion(a.connForm)
+	q := a.sheetQuestion(a.dialogSlots.connForm)
 	if !tt.HasText("The keychain no longer has this password.") || !tt.HasText("Keep it in the system keychain") || !q.keep {
 		t.Fatalf("the line: %q", tt.Texts())
 	}

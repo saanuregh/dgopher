@@ -18,13 +18,9 @@ import (
 // stack in one column.
 const storageSheetNarrow = 600
 
-// storageSheetView draws the credential sheet: a band of its
+// draw builds the credential sheet: a band of its
 // environment's color, its fields, the result strip and the footer.
-func (a *App) storageSheetView(c *ui.Context) {
-	s := a.storageSheet
-	if s == nil {
-		return
-	}
+func (s *storageSheet) draw(a *App, c *ui.Context) bool {
 	winW, _ := c.Size()
 	narrow := winW < storageSheetNarrow
 	title := "New Storage Credential"
@@ -44,7 +40,7 @@ func (a *App) storageSheetView(c *ui.Context) {
 		ui.Scroll(c).Grow(1).Shrink(1).Children(func() {
 			widgets.DialogBody(c, func() {
 				widgets.DialogTitle(c, title)
-				a.storageFields(c, s, cred, narrow)
+				s.storageFields(c, cred, narrow)
 				a.storageService(c, s, cred, narrow)
 				a.storageSignIn(c, s, cred, narrow)
 			})
@@ -52,13 +48,12 @@ func (a *App) storageSheetView(c *ui.Context) {
 		a.storageStrip(c, s)
 		a.storageFooter(c, s)
 	})
-	if !s.open {
-		if s.test != nil && s.test.state == testRunning {
-			s.test.stop()
-		}
-		if a.storageSheet == s {
-			a.storageSheet = nil
-		}
+	return s.open
+}
+
+func (s *storageSheet) onClose(*App) {
+	if s.test != nil && s.test.state == testRunning {
+		s.test.stop()
 	}
 }
 
@@ -94,7 +89,7 @@ func optional(c *ui.Context) func() {
 
 // storageFields are the fields every kind has: Name, Kind, Scope and
 // Environment.
-func (a *App) storageFields(c *ui.Context, s *storageSheet, cred cloudstorage.Credential, narrow bool) {
+func (s *storageSheet) storageFields(c *ui.Context, cred cloudstorage.Credential, narrow bool) {
 	scopeHolder := storageKinds[0].scope
 	for _, k := range storageKinds {
 		if k.label == s.kind {
@@ -146,7 +141,7 @@ func (a *App) storageService(c *ui.Context, s *storageSheet, cred cloudstorage.C
 				ui.Field(c, "URL style", func() { ui.Segmented(c, &s.hostStyle, "Path", "Host").Label("URL style") })
 			}))
 		cells(c, narrow,
-			span(7, func() { a.regionField(c, s, true) }),
+			span(7, func() { s.regionField(c, true) }),
 			span(5, func() {
 				ui.Field(c, "HTTPS", func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(30).Children(func() {
@@ -198,10 +193,10 @@ func (a *App) storageSignIn(c *ui.Context, s *storageSheet, cred cloudstorage.Cr
 				span(6, func() {
 					sheetField(c, "Profile", "", optional(c), func() { ui.Select(c, &s.profile, s.profiles).Label("Profile") })
 				}),
-				span(6, func() { a.regionField(c, s, false) }))
+				span(6, func() { s.regionField(c, false) }))
 			return
 		}
-		cells(c, narrow, span(6, func() { a.regionField(c, s, false) }))
+		cells(c, narrow, span(6, func() { s.regionField(c, false) }))
 		a.keyFields(c, s, cred, narrow, "Access key ID", "Secret access key")
 	case cloudstorage.S3Compatible:
 		a.keyFields(c, s, cred, narrow, "Access key ID", "Secret key")
@@ -224,7 +219,7 @@ func (a *App) storageSignIn(c *ui.Context, s *storageSheet, cred cloudstorage.Cr
 }
 
 // regionField is the Region field; optional on S3-compatible servers.
-func (a *App) regionField(c *ui.Context, s *storageSheet, opt bool) {
+func (s *storageSheet) regionField(c *ui.Context, opt bool) {
 	var trailing func()
 	if opt {
 		trailing = optional(c)
@@ -374,7 +369,7 @@ func (a *App) storageFooter(c *ui.Context, s *storageSheet) {
 		}
 		save := ui.PrimaryButton(c, "Save").Tooltip("Save (" + keymap.First(keymap.ConfirmDialog) + ")")
 		// The extension question over the sheet takes its own Ctrl+Enter.
-		if save.Clicked() || a.extensions == nil && widgets.Activated(c, save) {
+		if save.Clicked() || a.dialogSlots.extensions == nil && widgets.Activated(c, save) {
 			a.saveStorageSheet(s)
 		}
 	})

@@ -112,7 +112,7 @@ func TestSSHSignInSavesWhatIsShown(t *testing.T) {
 		a.saveSecrets(&cn.Config, true, nil)
 		cn.Config.SSH.Password, cn.Config.SSH.KeyPassphrase = "", ""
 		a.openConnForm(cn)
-		if got := a.connForm.config().SSH; got != ssh {
+		if got := a.dialogSlots.connForm.config().SSH; got != ssh {
 			t.Errorf("%s: config gives %+v, want %+v", c.name, got, ssh)
 		}
 	}
@@ -165,7 +165,7 @@ func TestSSHUnreadSecretKeepsChipOn(t *testing.T) {
 	cn := addConn(a, cfg)
 	tt := ui.NewTester(a.view, 1200, 840)
 	a.openConnForm(cn)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.unread = map[string]error{"ssh-password": errors.New("the keychain is locked"), "ssh-passphrase": errors.New("the keychain is locked")}
 	f.initSSHChips()
 	f.focus = fieldSSHHost
@@ -310,7 +310,7 @@ func TestEditShowsProjectInHeader(t *testing.T) {
 		cn := addConn(a, db.Config{ID: "billing", Name: "Billing", Engine: db.Postgres, Host: "db", Env: db.Staging, Color: "#7c3aed"})
 		tt := themedTester(a, w, 840, true)
 		a.openConnForm(cn)
-		f := a.connForm
+		f := a.dialogSlots.connForm
 		f.focus = fieldName
 		tt.Frame()
 		tt.Advance(time.Second)

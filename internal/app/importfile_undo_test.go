@@ -30,7 +30,7 @@ func importIntoNew(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn, tab
 	path := filepath.Join(t.TempDir(), table+".csv")
 	os.WriteFile(path, []byte(text), 0o600)
 	a.startImport(cn, "", "main", nil, path)
-	x := a.importing
+	x := a.dialogSlots.importing
 	testutil.WaitFor(t, tt, "the file", func() bool { return !x.loading })
 	if x.err != "" {
 		t.Fatal(x.err)
@@ -100,7 +100,7 @@ func TestFailedImportKeepsRollbackError(t *testing.T) {
 	os.WriteFile(path, []byte("a\n1\n1\n"), 0o600)
 	obj := db.Object{Schema: "main", Name: "t", Kind: db.KindTable}
 	a.startImport(cn, "", "main", &obj, path)
-	x := a.importing
+	x := a.dialogSlots.importing
 	testutil.WaitFor(t, tt, "the mapping", func() bool { return x.file != nil && len(x.mapping) == 1 && x.columns != nil })
 	a.confirmImport(x)
 	confirmIfAsked(a)
@@ -124,7 +124,7 @@ func TestCopyPreviewListsCompensatingDrop(t *testing.T) {
 	to.Config.Engine = db.MySQL
 	mustExec(t, from.DB(), `CREATE TABLE items (id INTEGER)`)
 	a.openCopy(from, "", "main", []string{"items"})
-	x := a.copying
+	x := a.dialogSlots.copying
 	x.target.label = targetLabel(to)
 	tt.Frame()
 	x.target.schema, x.mode = "shop", copyCreate

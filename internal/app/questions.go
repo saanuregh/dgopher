@@ -51,22 +51,10 @@ func (a *App) RecordBlocked(cn *connection.Conn, why, what string) {
 
 // dialogs builds the window's dialogs.
 func (a *App) dialogs(c *ui.Context) {
-	if a.connForm != nil {
-		a.connFormView(c)
-		if f := a.connForm; !f.open {
-			// What its route asked of the connect it began is not asked
-			// elsewhere once the sheet is closed: it is cancelled.
-			if fl := a.flowOf(f.connecting); f.connecting != nil && fl != nil && fl.asking() {
-				a.cancelFlow(fl)
-			}
-			a.connForm = nil
-		}
-	}
-	a.storageSheetView(c)
-	if a.palette != nil {
-		a.paletteView(c)
-	}
-	if a.settingsOpen {
+	drawOverlay(a, c, &a.dialogSlots.connForm)
+	drawOverlay(a, c, &a.dialogSlots.storageSheet)
+	drawOverlay(a, c, &a.dialogSlots.palette)
+	if a.settingsDialog.open {
 		a.settingsView(c)
 	}
 }
@@ -86,8 +74,8 @@ func (a *App) questions(c *ui.Context) {
 		}
 	}
 	a.connectSurface(c)
-	a.extensionsView(c)
-	a.cloudOptInView(c)
+	drawOverlay(a, c, &a.dialogSlots.extensions)
+	drawOverlay(a, c, &a.dialogSlots.cloudOptIn)
 	if p := a.pending; p != nil {
 		title := "Apply " + widgets.Count(p.n, "pending change") + " first?"
 		switch widgets.Prompt(c, &p.open, title, "Reading the rows again shows them as the database has them: the changes not applied yet are written first, or dropped.", "Cancel", "Discard", "Apply…") {

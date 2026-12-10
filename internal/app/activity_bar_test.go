@@ -30,7 +30,7 @@ func TestActivityBar(t *testing.T) {
 	if tt.HasText("Working") {
 		t.Fatal("shown at once")
 	}
-	a.busySince = time.Now().Add(-time.Second)
+	a.jobs.busySince = time.Now().Add(-time.Second)
 	tt.Frame()
 	if !tt.HasText("Working") {
 		t.Fatalf("no bar while work goes on: %q", tt.Texts())

@@ -78,7 +78,7 @@ func slowConnect(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn) {
 	testutil.WaitFor(t, tt, "connecting", func() bool { return a.connecting[cn] != nil })
 	tt.Frame()
 	a.connecting[cn].started = time.Now().Add(-3 * time.Second)
-	a.busySince = time.Now().Add(-3 * time.Second)
+	a.jobs.busySince = time.Now().Add(-3 * time.Second)
 	tt.Frame()
 	tt.Advance(time.Second) // Cancel come in
 }
@@ -184,7 +184,7 @@ func TestEditorConnectTurnsToDisconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if cn.Status != connection.StatusIdle || a.tabs().Len() != 1 || a.tabs().At(0) != q || !hasExact(tt, "Connect") {
-		t.Fatalf("after Disconnect: %v, %d tabs, %q", cn.Status, a.tabs().Len(), tt.Texts())
+	if cn.Status != connection.StatusIdle || a.current.tabs().Len() != 1 || a.current.tabs().At(0) != q || !hasExact(tt, "Connect") {
+		t.Fatalf("after Disconnect: %v, %d tabs, %q", cn.Status, a.current.tabs().Len(), tt.Texts())
 	}
 }

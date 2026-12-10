@@ -185,7 +185,7 @@ func (a *App) reconnectAfterWake(cn *connection.Conn, why absence) {
 	a.releaseTabsAs(cn, (*query.Tab).ConnectionClosed)
 	a.dropConnection(cn, "the server did not answer "+why.after+"; connecting again")
 	name := cn.Config.Name
-	a.connect(cn, func() { a.note(notification{title: "Reconnected " + name + " " + why.after}) }, false, true)
+	a.connect(cn, func() { a.note(notification{title: "Reconnected " + name + " " + why.after}) }, connectQuiet)
 }
 
 // reconnectNeeds leaves failed a connection a quiet reconnect would have

@@ -89,9 +89,9 @@ func TestNotify(t *testing.T) {
 	a.moveToWindow(second, nil)
 	other := a.windows[1]
 	focused := map[*window]bool{a.main: true}
-	a.windowFocused = func(w *window) bool { return focused[w] }
+	a.system.windowFocused = func(w *window) bool { return focused[w] }
 	var got []alerting
-	a.deliverNotice = func(x alerting) { got = append(got, x) }
+	a.system.deliverNotice = func(x alerting) { got = append(got, x) }
 	long := time.Now().Add(-time.Minute)
 
 	a.Notify(host.Notice{Started: long, Title: "Query finished", Body: "second", Tab: second})
@@ -132,11 +132,11 @@ func TestNotify(t *testing.T) {
 	a.settings.NotifyLongWork = settings.AlertBoth
 	shown := false
 	a.Notify(host.Notice{Started: long, Title: "Query finished", Tab: second, Show: func() { shown = true }})
-	a.lastFocused, a.window = a.main, a.main
+	a.lastFocused, a.current = a.main, a.main
 	got[2].onClick()
 	tt.Frame()
-	if !shown || a.window != other || other.ActiveTab() != second {
-		t.Fatalf("the click: shown %v, window is the other %v", shown, a.window == other)
+	if !shown || a.current != other || other.ActiveTab() != second {
+		t.Fatalf("the click: shown %v, window is the other %v", shown, a.current == other)
 	}
 }
 
@@ -145,8 +145,8 @@ func TestNotify(t *testing.T) {
 func recordAlerts(a *App) *[]alerting {
 	got := &[]alerting{}
 	a.settings.NotifyAfter = 0
-	a.windowFocused = func(*window) bool { return false }
-	a.deliverNotice = func(x alerting) { *got = append(*got, x) }
+	a.system.windowFocused = func(*window) bool { return false }
+	a.system.deliverNotice = func(x alerting) { *got = append(*got, x) }
 	return got
 }
 
@@ -227,7 +227,7 @@ func TestRowCompareReadNotifies(t *testing.T) {
 	mustExec(t, lite.DB(), `CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)`, `INSERT INTO items VALUES (1, 'pen')`)
 	mustExec(t, duck.DB(), `CREATE TABLE items (id INTEGER PRIMARY KEY, name VARCHAR)`, `INSERT INTO items VALUES (1, 'ink')`)
 	a.openRowCompare(lite, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable})
-	x := a.rowCompare
+	x := a.dialogSlots.rowCompare
 	x.target.label = targetLabel(duck)
 	testutil.WaitFor(t, tt, "the table chosen", func() bool { return x.table == "items" })
 	a.startCompare(x)
@@ -249,7 +249,7 @@ func TestGenerateNotifies(t *testing.T) {
 	got := recordAlerts(a)
 	mustExec(t, cn.DB(), `CREATE TABLE orders (id INTEGER PRIMARY KEY)`)
 	a.openGenerate(cn, "", "main", generateScript)
-	g := a.generating
+	g := a.dialogSlots.generating
 	testutil.WaitFor(t, tt, "the objects", func() bool { return !g.loading })
 	a.generate(g)
 	testutil.WaitFor(t, tt, "the script", func() bool { return !g.running })
@@ -267,7 +267,7 @@ func TestRestoreFailureTitle(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, cn)
 	a.openBackup(cn, "", true)
-	b := a.backup
+	b := a.dialogSlots.backup
 	b.path = t.TempDir() // an empty folder: no export to restore
 	a.startBackup(b)
 	testutil.WaitFor(t, tt, "the end", func() bool {

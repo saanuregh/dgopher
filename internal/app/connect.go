@@ -17,6 +17,21 @@ import (
 	"dgopher/internal/ui/widgets"
 )
 
+// connectMode is who shows a connect's failure, and whether the connect
+// may ask the user anything.
+type connectMode int
+
+const (
+	// connectInline leaves a failure to the view that asked, as a
+	// dashboard's panel (ConnectInline).
+	connectInline connectMode = iota
+	// connectAlert shows a failure on the connecting surface (Connect).
+	connectAlert
+	// connectQuiet asks nothing, as a reconnect after a wake
+	// (connectAttempt.quiet).
+	connectQuiet
+)
+
 // connectAttempt is a connect under way since started: its context,
 // which cancel ends.
 type connectAttempt struct {
@@ -35,13 +50,12 @@ type connectAttempt struct {
 	progress func(db.ConnectStage)
 }
 
-// startAttempt begins a connect attempt of cn, in place of any before;
-// alert is whether its failure raises its error, quiet whether it asks
-// nothing.
-func (a *App) startAttempt(cn *connection.Conn, alert, quiet bool) *connectAttempt {
+// startAttempt begins a connect attempt of cn, in place of any before,
+// in mode.
+func (a *App) startAttempt(cn *connection.Conn, mode connectMode) *connectAttempt {
 	a.endAttempt(cn, nil)
 	ctx, cancel := context.WithCancel(context.Background())
-	at := &connectAttempt{ctx: ctx, cancel: cancel, started: time.Now(), alert: alert, quiet: quiet}
+	at := &connectAttempt{ctx: ctx, cancel: cancel, started: time.Now(), alert: mode == connectAlert, quiet: mode == connectQuiet}
 	switch fl := a.flowOf(cn); {
 	case fl == nil:
 	case fl.step == stepFailed || fl.step == stepHostKeyChanged:
@@ -96,17 +110,16 @@ func (a *App) CancelConnect(cn *connection.Conn) {
 
 // Connect opens a connection, then runs then on the main thread; a
 // failure shows on the connecting surface.
-func (a *App) Connect(cn *connection.Conn, then func()) { a.connect(cn, then, true, false) }
+func (a *App) Connect(cn *connection.Conn, then func()) { a.connect(cn, then, connectAlert) }
 
 // ConnectInline is Connect for a view that shows a failure itself, as a
 // dashboard's panel or a tab waiting for its connection: the connecting
 // surface does not say it again, unless something else asks for the same
 // attempt with Connect, or the user answered a question of it there.
-func (a *App) ConnectInline(cn *connection.Conn, then func()) { a.connect(cn, then, false, false) }
+func (a *App) ConnectInline(cn *connection.Conn, then func()) { a.connect(cn, then, connectInline) }
 
-// connect connects cn, then runs then; alert is whether a failure raises
-// its error, quiet whether the connect asks nothing (connectAttempt.quiet).
-func (a *App) connect(cn *connection.Conn, then func(), alert, quiet bool) {
+// connect connects cn in mode, then runs then.
+func (a *App) connect(cn *connection.Conn, then func(), mode connectMode) {
 	switch cn.Status {
 	case connection.StatusConnected:
 		if then != nil {
@@ -117,7 +130,7 @@ func (a *App) connect(cn *connection.Conn, then func(), alert, quiet bool) {
 		if then != nil {
 			cn.Waiters = append(cn.Waiters, then)
 		}
-		if at := a.connecting[cn]; at != nil && alert {
+		if at := a.connecting[cn]; at != nil && mode == connectAlert {
 			at.alert, at.quiet = true, false
 		}
 		return
@@ -130,13 +143,13 @@ func (a *App) connect(cn *connection.Conn, then func(), alert, quiet bool) {
 		// A file from a repository chose this destination: the user says
 		// whether a password may go there, once per destination.
 		cn.Waiters = nil
-		if quiet {
+		if mode == connectQuiet {
 			a.reconnectNeeds(cn, "its destination needs your agreement")
 			return
 		}
 		a.askTrust(cn, &cfg, details, func() {
 			a.trust(cn)
-			a.connect(cn, then, alert, false)
+			a.connect(cn, then, mode)
 		}, func() {
 			// Not idle: what connects as it comes into view, as an
 			// editor, would ask again each time.
@@ -151,12 +164,12 @@ func (a *App) connect(cn *connection.Conn, then func(), alert, quiet bool) {
 		err := errors.New(why)
 		cn.Fail(err)
 		cn.Waiters = nil
-		a.connectFailed(cn, alert, time.Now())
+		a.connectFailed(cn, mode == connectAlert, time.Now())
 		return
 	}
 	cn.Status, cn.Err, cn.ErrKind, cn.Cause = connection.StatusConnecting, "", db.ProblemUnknown, nil
 	gen := cn.Generation
-	at := a.startAttempt(cn, alert, quiet)
+	at := a.startAttempt(cn, mode)
 	host.BackgroundResetOnPanic(a, func() {
 		a.endAttempt(cn, at)
 		if gen == cn.Generation {
@@ -235,7 +248,11 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 	// Connect's, from the keychain on, unless a question came between.
 	at := a.connecting[cn]
 	if at == nil {
-		at = a.startAttempt(cn, alert, false)
+		mode := connectInline
+		if alert {
+			mode = connectAlert
+		}
+		at = a.startAttempt(cn, mode)
 	}
 	progress := at.progress
 	if fl := a.flowOf(cn); fl != nil && fl.step == stepConnecting {
@@ -299,7 +316,7 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 				if version != "" {
 					ev.Detail += ", server " + widgets.FirstLine(version)
 				}
-				if s := tlsStateOf(opened); s != "" {
+				if s := opened.TLSState(); s != "" {
 					ev.Detail += ", " + s
 				}
 				ev.Detail += cloudNote

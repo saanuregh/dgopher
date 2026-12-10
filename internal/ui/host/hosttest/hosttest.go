@@ -33,7 +33,7 @@ type FakeHost struct {
 	Conns    []*connection.Conn
 	Tabs     []widgets.Tab
 	active   int
-	focus    string
+	focus    host.FocusTarget
 	// Zoomed is the steps the window would have zoomed by (ZoomInput).
 	Zoomed    int
 	zoomSteps widgets.ZoomSteps
@@ -251,7 +251,7 @@ func (h *FakeHost) ReadClipboard() string {
 
 func (h *FakeHost) Now() time.Time { return time.Now() }
 
-func (h *FakeHost) FocusWant() *string { return &h.focus }
+func (h *FakeHost) FocusWant() *host.FocusTarget { return &h.focus }
 
 // Connect opens the connection as the app does, without its prompts.
 func (h *FakeHost) Connect(cn *connection.Conn, then func()) { h.connect(cn, then, true) }

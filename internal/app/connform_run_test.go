@@ -369,7 +369,7 @@ func TestSaveAndConnectStaysOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	f = a.connForm
+	f = a.dialogSlots.connForm
 	if len(a.conns) != 1 || f == nil || !f.open || f.editing != a.conns[0] || f.id != "billing" {
 		t.Fatalf("not saved in place: %d conns, form %+v", len(a.conns), f)
 	}
@@ -383,8 +383,8 @@ func TestSaveAndConnectStaysOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.connForm != nil || a.conns[0].Status != connection.StatusConnecting {
-		t.Fatalf("closing: form %v, status %v", a.connForm != nil, a.conns[0].Status)
+	if a.dialogSlots.connForm != nil || a.conns[0].Status != connection.StatusConnecting {
+		t.Fatalf("closing: form %v, status %v", a.dialogSlots.connForm != nil, a.conns[0].Status)
 	}
 	a.CancelConnect(a.conns[0])
 }
@@ -404,7 +404,7 @@ func TestSaveAndConnectClosesWhenConnected(t *testing.T) {
 	if err := tt.Click("Save and Connect"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the connect", func() bool { return a.connForm == nil })
+	testutil.WaitFor(t, tt, "the connect", func() bool { return a.dialogSlots.connForm == nil })
 	if cn := a.conns[0]; cn.Status != connection.StatusConnected || !a.nav.isOpen(navNode{kind: nodeConn, conn: cn.Config.ID}) {
 		t.Fatalf("status %v", cn.Status)
 	}
@@ -432,7 +432,7 @@ func TestSaveAndConnectFailureStays(t *testing.T) {
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-route-saved-failed")
-	f = a.connForm
+	f = a.dialogSlots.connForm
 	if f == nil || !f.open || !tt.HasText("Saved, but not connected") || !hopShows(tt, "Server and sign in", "failed") ||
 		!tt.HasText(db.ProblemRefused.Hint()) || !tt.HasText("Save and Connect") || !tt.HasText("Close") {
 		t.Fatalf("after the failure: %q", tt.Texts())
@@ -441,11 +441,11 @@ func TestSaveAndConnectFailureStays(t *testing.T) {
 		t.Fatal("an alert rose over the sheet")
 	}
 	noted := false
-	for _, n := range a.notes {
+	for _, n := range a.notes.list {
 		noted = noted || strings.Contains(n.title, "Billing")
 	}
 	if !noted || countEvents(t, a, cn, audit.KindConnect) != 1 {
-		t.Fatalf("notes %+v, connect events %d", a.notes, countEvents(t, a, cn, audit.KindConnect))
+		t.Fatalf("notes %+v, connect events %d", a.notes.list, countEvents(t, a, cn, audit.KindConnect))
 	}
 }
 

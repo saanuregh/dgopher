@@ -5,12 +5,29 @@ import (
 	"log"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/project"
+	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
 )
+
+// projectFiles are what the app keeps of the projects' files.
+type projectFiles struct {
+	// queryWatches follow the projects' query folders; a project without
+	// one has its folder walked every few seconds instead.
+	queryWatches map[*project.Project]query.FileWatch
+	// queryWatchAt is when to try watching a project's folder again after
+	// it could not be: a folder too big to watch is not walked at each poll.
+	queryWatchAt map[*project.Project]time.Time
+	// fileLists are the projects' dashboards and models, by folder: a
+	// menu asks for them each frame it shows.
+	fileLists map[string]readFiles
+	// bookmarkLists are the projects' bookmarks, by project folder.
+	bookmarkLists map[string]bookmarkList
+}
 
 // loadProjects lists the projects of the last run, those that fail too.
 func (a *App) loadProjects() {
@@ -85,9 +102,9 @@ func (a *App) adoptProject(p *project.Project, pc project.Config, i int) {
 	if p.Err != "" {
 		return
 	}
-	a.auditMu.Lock()
-	a.recordProjects[p.Prefix] = p
-	a.auditMu.Unlock()
+	a.audit.mu.Lock()
+	a.audit.projects[p.Prefix] = p
+	a.audit.mu.Unlock()
 	for _, cfg := range pc.Connections {
 		if cfg.ID == "" {
 			cfg.ID = project.Slug(cfg.Name)
@@ -129,15 +146,15 @@ func (a *App) dropProject(p *project.Project) int {
 		a.removeTab(t)
 		t.Close()
 	}
-	a.auditMu.Lock()
-	delete(a.recordProjects, p.Prefix)
-	a.auditMu.Unlock()
+	a.audit.mu.Lock()
+	delete(a.audit.projects, p.Prefix)
+	a.audit.mu.Unlock()
 	p.Close()
-	if w := a.queryWatches[p]; w != nil {
+	if w := a.projectFiles.queryWatches[p]; w != nil {
 		w.Close()
-		delete(a.queryWatches, p)
+		delete(a.projectFiles.queryWatches, p)
 	}
-	delete(a.queryWatchAt, p)
+	delete(a.projectFiles.queryWatchAt, p)
 	i := slices.Index(a.projects, p)
 	if i >= 0 {
 		a.projects = slices.Delete(a.projects, i, i+1)

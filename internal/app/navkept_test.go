@@ -159,11 +159,11 @@ func TestPickerListsTheDatabasesKnownOfAClosedServer(t *testing.T) {
 	tt.Frame()
 	a.menuAction(keymap.NewEditor)()
 	tt.Frame()
-	if a.palette == nil {
+	if a.dialogSlots.palette == nil {
 		t.Fatal("no picker")
 	}
 	var details []string
-	for _, it := range a.palette.shown {
+	for _, it := range a.dialogSlots.palette.shown {
 		if it.conn == cn {
 			details = append(details, it.detail)
 		}
@@ -186,7 +186,7 @@ func TestPickerConnectsAServerToListItsDatabases(t *testing.T) {
 	tt.Frame()
 	rows := func() []string {
 		var out []string
-		for _, it := range a.palette.shown {
+		for _, it := range a.dialogSlots.palette.shown {
 			if it.conn == cn {
 				out = append(out, it.detail)
 			}
@@ -197,15 +197,15 @@ func TestPickerConnectsAServerToListItsDatabases(t *testing.T) {
 		t.Fatalf("the picker's rows of pg are %q", got)
 	}
 	// The row that connects leaves the picker open.
-	for i, it := range a.palette.shown {
+	for i, it := range a.dialogSlots.palette.shown {
 		if it.stay {
-			a.palette.index = i
+			a.dialogSlots.palette.index = i
 		}
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.palette == nil || cn.Status == connection.StatusIdle {
-		t.Fatalf("↵ on the row that connects left the picker open: %v, and pg %v", a.palette != nil, cn.Status)
+	if a.dialogSlots.palette == nil || cn.Status == connection.StatusIdle {
+		t.Fatalf("↵ on the row that connects left the picker open: %v, and pg %v", a.dialogSlots.palette != nil, cn.Status)
 	}
 	// As its databases are read, the picker, still open, lists them, and
 	// the row that connects is gone.

@@ -61,10 +61,10 @@ func TestFileBookmarks(t *testing.T) {
 	}
 
 	a.renameBookmark(p, node)
-	if err := a.renaming.rename("Daily orders"); err != nil {
+	if err := a.dialogSlots.renaming.rename("Daily orders"); err != nil {
 		t.Fatal(err)
 	}
-	a.renaming = nil
+	a.dialogSlots.renaming = nil
 	if got := bookmarkNames(a, p); !slices.Equal(got, []string{"Daily orders"}) {
 		t.Fatalf("renamed: %q", got)
 	}
@@ -106,8 +106,8 @@ func TestTableBookmark(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1280, 800)
 	a.openSample()
-	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.tabs().Len() == 1 })
-	cn := a.tabs().At(0).(*query.Tab).Conn
+	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
+	cn := a.current.tabs().At(0).(*query.Tab).Conn
 	p := cn.Project
 	key := connection.SchemaKey{Schema: "main"}
 	testutil.WaitFor(t, tt, "objects", func() bool { return cn.Objects[key] != nil })
@@ -157,7 +157,7 @@ func TestDashboardBookmarkFollowsRename(t *testing.T) {
 	tt.Frame()
 	a.toggleBookmark(dashboardsSection.fileNode(p, "Sales/ops.json"))
 	a.askRenameDashboard(p, path)
-	if err := a.renaming.rename("Health"); err != nil {
+	if err := a.dialogSlots.renaming.rename("Health"); err != nil {
 		t.Fatal(err)
 	}
 	if b := a.bookmarks(p).list; len(b) != 1 || b[0].File != "dashboards/Sales/health.json" {

@@ -17,10 +17,10 @@ func keyIs(id string, mods ui.Modifiers, key ui.Key) bool {
 }
 
 func (a *App) closeTab(i int) {
-	if i < 0 || i >= a.tabs().Len() {
+	if i < 0 || i >= a.current.tabs().Len() {
 		return
 	}
-	a.closeTabOf(a.tabs().At(i))
+	a.closeTabOf(a.current.tabs().At(i))
 }
 
 // navRoots are the projects; one alone shows its sections, a level less

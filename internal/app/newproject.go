@@ -44,7 +44,7 @@ func defaultProjectsFolder() string {
 }
 
 func (a *App) openNewProject(then func(*project.Project)) {
-	a.newProject = &newProjectForm{open: true, parent: defaultProjectsFolder(), then: then}
+	a.dialogSlots.newProject = &newProjectForm{open: true, parent: defaultProjectsFolder(), then: then}
 }
 
 // createProject makes the folder of a new project and lists it.
@@ -86,8 +86,7 @@ func newProjectFolder(parent, name string) (string, error) {
 	return dir, nil
 }
 
-func (a *App) newProjectView(c *ui.Context) {
-	f := a.newProject
+func (f *newProjectForm) draw(a *App, c *ui.Context) bool {
 	pal := widgets.PaletteOf(c)
 	dlg := widgets.Modal(c, &f.open, widgets.DialogMedium, func() {
 		ui.Column(c).Gap(12).Children(func() {
@@ -117,7 +116,7 @@ func (a *App) newProjectView(c *ui.Context) {
 		})
 	})
 	f.dismiss.Keep(c, dlg, &f.open, [2]string{f.name, f.parent}, false)
-	if !f.open {
-		a.newProject = nil
-	}
+	return f.open
 }
+
+func (*newProjectForm) onClose(*App) {}

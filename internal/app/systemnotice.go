@@ -24,7 +24,7 @@ func (a *App) Notify(n host.Notice) {
 	if n.AtRisk {
 		alert = a.settings.NotifyAtRisk
 	}
-	if a.deliverNotice == nil || !alert.On() {
+	if a.system.deliverNotice == nil || !alert.On() {
 		return
 	}
 	if !n.AtRisk && time.Since(n.Started) < time.Duration(a.settings.NotifyAfter)*time.Second {
@@ -37,7 +37,7 @@ func (a *App) Notify(n host.Notice) {
 	if owner == nil {
 		owner = a.focusedWindow()
 	}
-	a.deliverNotice(alerting{
+	a.system.deliverNotice(alerting{
 		Notice: n, window: owner, desktop: alert.Desktop(), sound: alert.Sound(),
 		onClick: func() { a.showNoticed(n, owner) },
 	})
@@ -46,14 +46,14 @@ func (a *App) Notify(n host.Notice) {
 // inSight reports whether what a notice is of shows already: the window
 // of its tab, or, for app-wide work (owner nil), any window, has the focus.
 func (a *App) inSight(owner *window) bool {
-	if a.windowFocused == nil {
+	if a.system.windowFocused == nil {
 		return false
 	}
 	if owner != nil {
-		return a.windowFocused(owner)
+		return a.system.windowFocused(owner)
 	}
 	for _, w := range a.windows {
-		if a.windowFocused(w) {
+		if a.system.windowFocused(w) {
 			return true
 		}
 	}
@@ -68,7 +68,7 @@ func (a *App) showNoticed(n host.Notice, owner *window) {
 	if n.Tab != nil && a.ActivateTab(func(t widgets.Tab) bool { return t == n.Tab }) {
 		owner = a.windowOfTab(n.Tab)
 	}
-	a.raiseWindow(owner)
+	owner.raise()
 	if n.Show != nil {
 		n.Show()
 	}

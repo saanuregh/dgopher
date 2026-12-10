@@ -63,7 +63,7 @@ func (a *App) openDBeaverImport(p *project.Project) {
 		return
 	}
 	d := &dbeaverImport{open: true, project: p, projectSel: a.projectLabel(p), dirs: dbeaver.DataDirs()}
-	a.dbeaverImport = d
+	a.dialogSlots.dbeaverImport = d
 	if len(d.dirs) > 0 {
 		a.readDBeaver(d, d.dirs[0])
 	} else {
@@ -95,7 +95,7 @@ func (a *App) readDBeaver(d *dbeaverImport, dir string) {
 			}
 		}
 		return func() {
-			if d.reads != n || a.dbeaverImport != d {
+			if d.reads != n || a.dialogSlots.dbeaverImport != d {
 				return
 			}
 			d.loading = false
@@ -190,12 +190,12 @@ func sameTarget(x, y *db.Config) bool {
 func (a *App) chooseDBeaverFolder(d *dbeaverImport) {
 	dialog := host.FileDialog(a)
 	dialog.Failed = func(err error) {
-		if a.dbeaverImport == d {
+		if a.dialogSlots.dbeaverImport == d {
 			d.err = err.Error()
 		}
 	}
 	widgets.ChoosePath(dialog, mygo.OpenDialogOptions{Title: "Choose DBeaver's Folder", Directory: true}, func(path string) {
-		if a.dbeaverImport == d {
+		if a.dialogSlots.dbeaverImport == d {
 			a.readDBeaver(d, path)
 		}
 	})
@@ -221,8 +221,7 @@ func (d *dbeaverImport) withSecrets() bool {
 	return false
 }
 
-func (a *App) dbeaverImportView(c *ui.Context) {
-	d := a.dbeaverImport
+func (d *dbeaverImport) draw(a *App, c *ui.Context) bool {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	_, winH := c.Size()
@@ -290,10 +289,10 @@ func (a *App) dbeaverImportView(c *ui.Context) {
 	})
 	// Only the consent counts as typed: the ticks start as the read left them.
 	d.dismiss.Keep(c, dlg, &d.open, d.passwords, false)
-	if !d.open {
-		a.dbeaverImport = nil
-	}
+	return d.open
 }
+
+func (*dbeaverImport) onClose(*App) {}
 
 // dbeaverHeader names dbeaverRow's columns, in the same widths.
 func dbeaverHeader(c *ui.Context) {

@@ -72,12 +72,14 @@ func TestRestoreRefusedWithOpenTransaction(t *testing.T) {
 	}
 	asked := func(what string) {
 		t.Helper()
-		testutil.WaitFor(t, tt, what, func() bool { return !a.backup.running && (a.backup.err != "" || a.confirm != nil) })
+		testutil.WaitFor(t, tt, what, func() bool {
+			return !a.dialogSlots.backup.running && (a.dialogSlots.backup.err != "" || a.confirm != nil)
+		})
 	}
 
 	begin()
 	a.openBackup(cn, "", true)
-	b := a.backup
+	b := a.dialogSlots.backup
 	b.path = folder
 	a.startBackup(b)
 	asked("the refusal")
@@ -151,12 +153,12 @@ func TestSQLRestoreConfirms(t *testing.T) {
 		file := writeSQL(t, "x.sqlite", "")
 		cn := addConn(a, db.Config{ID: "lite-" + string(env), Name: "lite " + string(env), Engine: db.SQLite, Database: file, Env: env})
 		a.openBackup(cn, "", true)
-		a.backup.path = sql
-		a.startBackup(a.backup)
+		a.dialogSlots.backup.path = sql
+		a.startBackup(a.dialogSlots.backup)
 		// It asks once, after reading the file through, as a restore: on
 		// development too, where the file's INSERT alone would not ask.
-		x := a.sqlFile
-		if a.confirm != nil || x == nil || x.path != sql || a.backup.open {
+		x := a.dialogSlots.sqlFile
+		if a.confirm != nil || x == nil || x.path != sql || a.dialogSlots.backup.open {
 			t.Fatalf("%s: asked before the file was read: %+v", env, a.confirm)
 		}
 		testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading })
@@ -165,11 +167,11 @@ func TestSQLRestoreConfirms(t *testing.T) {
 			!strings.Contains(strings.Join(a.confirm.Reasons, " "), "Restoring writes") || a.confirm.TypeName != (env == db.Production) {
 			t.Fatalf("%s: %+v", env, a.confirm)
 		}
-		a.confirm, a.sqlFile, a.backup = nil, nil, nil
+		a.confirm, a.dialogSlots.sqlFile, a.dialogSlots.backup = nil, nil, nil
 	}
 	ro := addConn(a, db.Config{ID: "ro", Name: "ro", Engine: db.SQLite, Database: filepath.Join(t.TempDir(), "ro.sqlite"), ReadOnly: true})
 	a.openBackup(ro, "", true)
-	if a.backup != nil {
+	if a.dialogSlots.backup != nil {
 		t.Fatal("a read-only connection restores")
 	}
 }
@@ -197,7 +199,7 @@ func TestRestoreNotInOneTransactionSaysWhatStays(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, cn)
 	a.openBackup(cn, "shop", true)
-	b := a.backup
+	b := a.dialogSlots.backup
 	b.path = archive
 	a.startBackup(b)
 	testutil.WaitFor(t, tt, "the question", func() bool { return a.confirm != nil || b.err != "" })
@@ -238,7 +240,7 @@ func TestBackupAsksBeforePgDumpArchiveOfYugabyteDB(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, cn)
 	a.openBackup(cn, "shop", false)
-	b := a.backup
+	b := a.dialogSlots.backup
 	formats, _ := backupRules(db.YugabyteDB)
 	b.format = slices.Index(formats, db.BackupArchive)
 	b.path = filepath.Join(t.TempDir(), "x.dump")
@@ -327,7 +329,7 @@ func TestRestoreOfTimescaleDBWrapsPgRestore(t *testing.T) {
 		}
 	}
 	a.openBackup(cn, "shop", true)
-	b := a.backup
+	b := a.dialogSlots.backup
 	b.path = archive
 	a.startBackup(b)
 	testutil.WaitFor(t, tt, "the question", func() bool { return a.confirm != nil || b.err != "" })

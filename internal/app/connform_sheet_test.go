@@ -23,7 +23,7 @@ func openSheet(t *testing.T, a *App, w, h int, cn *connection.Conn) (*ui.Tester,
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
-	return tt, a.connForm
+	return tt, a.dialogSlots.connForm
 }
 
 // clickOptions opens the Options section from its heading, once the form
@@ -81,8 +81,8 @@ func TestEngineListFilters(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if f.query != "" || a.connForm == nil || len(engineRows(tt)) != 18 {
-		t.Fatalf("Escape: query %q, open %v, %d rows", f.query, a.connForm != nil, len(engineRows(tt)))
+	if f.query != "" || a.dialogSlots.connForm == nil || len(engineRows(tt)) != 18 {
+		t.Fatalf("Escape: query %q, open %v, %d rows", f.query, a.dialogSlots.connForm != nil, len(engineRows(tt)))
 	}
 	a.chooseEngine(f, "PostgreSQL")
 	tt.Frame()
@@ -146,7 +146,7 @@ func TestEngineListTakesURL(t *testing.T) {
 	if f.engine != "SQLite" || f.cfg.Database != "/data/shop.sqlite" || f.query != "" {
 		t.Fatalf("from a path: engine %q, file %q, box %q", f.engine, f.cfg.Database, f.query)
 	}
-	a.syncEngineChoice(f, db.Postgres)
+	f.syncEngineChoice(db.Postgres)
 	f.cfg.Host = ""
 	f.focus = fieldHost
 	tt.Frame()
@@ -171,7 +171,7 @@ func TestEngineListKeepsBadURL(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if f.query != "" || a.connForm == nil {
+	if f.query != "" || a.dialogSlots.connForm == nil {
 		t.Fatal("Escape did not clear the box first")
 	}
 }
@@ -280,7 +280,7 @@ func TestPasswordSourceMenu(t *testing.T) {
 			t.Errorf("%s: %q", passwordSources[src], tt.Texts())
 		}
 	}
-	a.syncEngineChoice(f, db.MySQL)
+	f.syncEngineChoice(db.MySQL)
 	f.source, f.tls = passwordSources[trust.SourceIdentity], tlsLabels[db.TLSVerifyFull]
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-sheet-cloud-identity")
@@ -334,14 +334,14 @@ func TestImportFromSheetAsksFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("Discard your changes?") || a.dbeaverImport != nil {
+	if !tt.HasText("Discard your changes?") || a.dialogSlots.dbeaverImport != nil {
 		t.Fatalf("no question first: %q", tt.Texts())
 	}
 	if err := tt.Click("Keep Editing"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.connForm == nil || a.dbeaverImport != nil {
+	if a.dialogSlots.connForm == nil || a.dialogSlots.dbeaverImport != nil {
 		t.Fatal("Keep Editing left the sheet")
 	}
 	if err := tt.Click("Import from DBeaver…"); err != nil {
@@ -352,8 +352,8 @@ func TestImportFromSheetAsksFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.connForm != nil || a.dbeaverImport == nil || a.dbeaverImport.project != a.projects[0] {
-		t.Fatalf("after Discard: sheet %v, import %v", a.connForm != nil, a.dbeaverImport != nil)
+	if a.dialogSlots.connForm != nil || a.dialogSlots.dbeaverImport == nil || a.dialogSlots.dbeaverImport.project != a.projects[0] {
+		t.Fatalf("after Discard: sheet %v, import %v", a.dialogSlots.connForm != nil, a.dialogSlots.dbeaverImport != nil)
 	}
 }
 

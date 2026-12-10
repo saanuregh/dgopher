@@ -197,10 +197,10 @@ func TestFailedTableDropsFocusWant(t *testing.T) {
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "missing", Kind: db.KindTable, Rows: -1}, PageData)
 	tb := a.Tabs[0].(*TableTab)
 	testutil.WaitFor(t, tt, "the error", func() bool { return tb.view.err != "" })
-	*a.FocusWant() = "editor"
+	*a.FocusWant() = host.FocusEditor
 	tt.Frame()
 	tt.Frame()
-	if want := *a.FocusWant(); want != "" {
+	if want := *a.FocusWant(); want != host.FocusNone {
 		t.Fatalf("focus still wanted: %q", want)
 	}
 }

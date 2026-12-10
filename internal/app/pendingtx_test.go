@@ -142,13 +142,13 @@ func TestPendingTxEmpty(t *testing.T) {
 // focus it after.
 func TestPendingTxOpensOnce(t *testing.T) {
 	a, tt, _, _ := txApp(t, 0)
-	n := a.tabs().Len()
+	n := a.current.tabs().Len()
 	a.openPendingTx()
 	tt.Frame()
 	a.openPendingTx()
 	tt.Frame()
-	if a.tabs().Len() != n+1 {
-		t.Fatalf("tabs %d, want %d", a.tabs().Len(), n+1)
+	if a.current.tabs().Len() != n+1 {
+		t.Fatalf("tabs %d, want %d", a.current.tabs().Len(), n+1)
 	}
 	if a.menuAction(keymap.PendingTransactions) == nil {
 		t.Fatal("no menu action for the command")
@@ -263,7 +263,7 @@ func TestIndicatorOpensPendingTx(t *testing.T) {
 func TestPendingTxCopiesStatements(t *testing.T) {
 	a, tt, _, _ := txApp(t, 0)
 	var copied string
-	a.clipboard = func(s string) { copied = s }
+	a.system.clipboard = func(s string) { copied = s }
 	pendingTab(t, a, tt)
 	tt.Key(ui.Cmd, ui.KeyC)
 	tt.Frame()
@@ -434,7 +434,7 @@ func TestPendingTxCopyLeavesOutHidden(t *testing.T) {
 	a, tt, q, _ := txApp(t, 0)
 	q.Log().Add(connection.TxStatement{SQL: "UPDATE t SET a = 2 WHERE note = 'password=hunter2'", Rows: 1, Writes: true}, db.TxOpen)
 	var copied string
-	a.clipboard = func(s string) { copied = s }
+	a.system.clipboard = func(s string) { copied = s }
 	pendingTab(t, a, tt)
 	tt.Key(ui.Cmd, ui.KeyC)
 	tt.Frame()

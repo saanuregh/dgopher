@@ -234,7 +234,7 @@ func TestConnFormChangesID(t *testing.T) {
 	a.openConnForm(cn)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-form-id")
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	if f.id != "lite" {
 		t.Fatalf("the form's ID %q", f.id)
 	}
@@ -292,7 +292,7 @@ func TestConnFormIDAndHostLeaveNoSecret(t *testing.T) {
 	tt := ui.NewTester(a.view, 1000, 760)
 	a.openConnForm(cn)
 	tt.Frame()
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.id, f.cfg.Host = "pg2", "127.0.0.1"
 	a.saveConnForm(f, false)
 	tt.Frame()
@@ -323,16 +323,16 @@ func TestConnFormIDFromName(t *testing.T) {
 		t.Fatalf("%v: %q", err, tt.Texts())
 	}
 	tt.Frame()
-	if a.connForm.id != "billing-prod-2" {
-		t.Fatalf("id %q", a.connForm.id)
+	if a.dialogSlots.connForm.id != "billing-prod-2" {
+		t.Fatalf("id %q", a.dialogSlots.connForm.id)
 	}
-	a.connForm.cfg.Name = "pg"
+	a.dialogSlots.connForm.cfg.Name = "pg"
 	tt.Frame()
 	if err := tt.Click("ID from the name"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.connForm.id != "pg" {
-		t.Fatalf("its own ID taken as another's: %q", a.connForm.id)
+	if a.dialogSlots.connForm.id != "pg" {
+		t.Fatalf("its own ID taken as another's: %q", a.dialogSlots.connForm.id)
 	}
 }

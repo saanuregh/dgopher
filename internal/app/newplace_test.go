@@ -26,21 +26,21 @@ func TestNewEditorAsksWhereWithThePlaceAtHandFirst(t *testing.T) {
 	testutil.WaitFor(t, tt, "the surface that says so", func() bool { return failureShown(a) != nil })
 	tt.Key(0, ui.KeyEscape) // closes it
 	tt.Frame()
-	before := a.tabs().Len()
+	before := a.current.tabs().Len()
 	a.menuAction(keymap.NewEditor)()
 	tt.Frame()
 	tt.Frame()
-	if a.palette == nil || !a.palette.places || a.tabs().Len() != before {
-		t.Fatalf("with two connections, New SQL Editor opened %d tab(s) and no picker", a.tabs().Len()-before)
+	if a.dialogSlots.palette == nil || !a.dialogSlots.palette.places || a.current.tabs().Len() != before {
+		t.Fatalf("with two connections, New SQL Editor opened %d tab(s) and no picker", a.current.tabs().Len()-before)
 	}
-	if first := a.palette.shown[0]; first.conn != cn || first.detail != "reports · not connected" || first.group != "where you are" {
+	if first := a.dialogSlots.palette.shown[0]; first.conn != cn || first.detail != "reports · not connected" || first.group != "where you are" {
 		t.Errorf("the picker's first row is %q (%s, %s), not the place at hand", first.title, first.detail, first.group)
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	q, ok := a.ActiveTab().(*query.Tab)
-	if !ok || a.tabs().Len() != before+1 || a.palette != nil {
-		t.Fatalf("↵ in the picker opened %d tab(s), in front %T, the picker still open: %v", a.tabs().Len()-before, a.ActiveTab(), a.palette != nil)
+	if !ok || a.current.tabs().Len() != before+1 || a.dialogSlots.palette != nil {
+		t.Fatalf("↵ in the picker opened %d tab(s), in front %T, the picker still open: %v", a.current.tabs().Len()-before, a.ActiveTab(), a.dialogSlots.palette != nil)
 	}
 	if got := q.Places()[0]; got.Conn != cn || got.Database != "reports" {
 		t.Errorf("↵ opened the editor on %q of %s, want reports of pg", got.Database, got.Conn.Config.Name)
@@ -69,7 +69,7 @@ func TestNewEditorPicksAnotherPlaceByName(t *testing.T) {
 	ot := ui.NewTester(one.view, 1200, 760)
 	one.menuAction(keymap.NewEditor)()
 	ot.Frame()
-	if q, ok := one.ActiveTab().(*query.Tab); one.palette != nil || !ok || q.Places()[0].Conn != only {
-		t.Errorf("with one connection, New SQL Editor left the picker open (%v) and %T in front", one.palette != nil, one.ActiveTab())
+	if q, ok := one.ActiveTab().(*query.Tab); one.dialogSlots.palette != nil || !ok || q.Places()[0].Conn != only {
+		t.Errorf("with one connection, New SQL Editor left the picker open (%v) and %T in front", one.dialogSlots.palette != nil, one.ActiveTab())
 	}
 }

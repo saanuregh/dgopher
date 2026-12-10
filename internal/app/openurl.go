@@ -23,7 +23,7 @@ const (
 // openURLPalette opens the palette as Open URL: a URL typed or pasted
 // opens in an editor on Files (DuckDB), or is imported.
 func (a *App) openURLPalette() {
-	a.palette = &paletteState{open: true, urls: true, shownQ: "\x00"}
+	a.dialogSlots.palette = &paletteState{open: true, urls: true, shownQ: "\x00"}
 }
 
 // urlRows are Open URL's rows for what is typed in p, the current
@@ -171,7 +171,7 @@ func (a *App) importURL(p *project.Project, url string) {
 		picker.items = append(picker.items, paletteItem{title: cn.Config.Name, detail: detail, group: group, conn: cn,
 			run: func() { into(cn) }})
 	}
-	a.palette = picker
+	a.dialogSlots.palette = picker
 }
 
 // importTargets are p's connections an import can go into, the SQL ones,

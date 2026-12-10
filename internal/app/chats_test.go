@@ -33,8 +33,8 @@ func TestToggleChatOpensEditor(t *testing.T) {
 	a.toggleChat() // the chat has the keys: it hides
 	a.toggleChat()
 	tt.Frame()
-	if a.tabs().Len() != 1 {
-		t.Fatalf("%d tabs", a.tabs().Len())
+	if a.current.tabs().Len() != 1 {
+		t.Fatalf("%d tabs", a.current.tabs().Len())
 	}
 }
 

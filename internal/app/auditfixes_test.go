@@ -12,6 +12,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
 	"dgopher/internal/testutil"
+	"dgopher/internal/ui/host"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -31,7 +32,7 @@ func writeCSV(t *testing.T) string {
 func TestImportAfterDisconnect(t *testing.T) {
 	a, tt, cn, _ := liteApp(t, "")
 	a.startImport(cn, "", "main", nil, writeCSV(t))
-	x := a.importing
+	x := a.dialogSlots.importing
 	testutil.WaitFor(t, tt, "the file", func() bool { return !x.loading && x.file != nil })
 	a.dropConnection(cn, "test")
 	tt.Frame()
@@ -54,7 +55,7 @@ func TestImportHoldsConnection(t *testing.T) {
 	if !a.connectionHeld(cn) {
 		t.Fatal("an open import dialog does not hold its connection")
 	}
-	a.importing.open = false
+	a.dialogSlots.importing.open = false
 	tt.Frame()
 	if a.connectionHeld(cn) {
 		t.Fatal("a closed import dialog holds its connection")
@@ -65,7 +66,7 @@ func TestImportHoldsConnection(t *testing.T) {
 func TestImportFailedRereadClearsFile(t *testing.T) {
 	a, tt, cn, _ := liteApp(t, "")
 	a.startImport(cn, "", "main", nil, writeCSV(t))
-	x := a.importing
+	x := a.dialogSlots.importing
 	testutil.WaitFor(t, tt, "the file", func() bool { return !x.loading && x.file != nil })
 	x.path = filepath.Join(t.TempDir(), "gone.csv")
 	a.readImportFile(x)
@@ -80,7 +81,7 @@ func TestImportStaleReadIgnored(t *testing.T) {
 	a, tt, cn, _ := liteApp(t, "")
 	good := writeCSV(t)
 	a.startImport(cn, "", "main", nil, good)
-	x := a.importing
+	x := a.dialogSlots.importing
 	testutil.WaitFor(t, tt, "the file", func() bool { return !x.loading && x.file != nil })
 	x.path = filepath.Join(t.TempDir(), "gone.csv")
 	a.readImportFile(x)
@@ -99,7 +100,7 @@ func TestImportColumnLoadError(t *testing.T) {
 	a, tt, cn, _ := liteApp(t, "")
 	obj := db.Object{Schema: "nosuch", Name: "t", Kind: db.KindTable}
 	a.startImport(cn, "", "", &obj, writeCSV(t))
-	x := a.importing
+	x := a.dialogSlots.importing
 	key := connection.ObjectKey{Database: "", Schema: "nosuch", Name: "t"}
 	testutil.WaitFor(t, tt, "the load error", func() bool { return !x.loading && cn.LoadErr[key] != "" })
 	tt.Frame()
@@ -116,7 +117,7 @@ func TestImportColumnLoadError(t *testing.T) {
 func formWith(t *testing.T, a *App) *connForm {
 	t.Helper()
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	setFormEngine(f, db.Postgres)
 	f.cfg.Name, f.cfg.Host, f.cfg.User = "pg", "localhost", "u"
 	return f
@@ -242,18 +243,18 @@ func TestPaletteConnectionCommands(t *testing.T) {
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	a.openPalette(false)
-	titles := lists.Map(a.palette.items, func(it paletteItem) string { return it.title })
+	titles := lists.Map(a.dialogSlots.palette.items, func(it paletteItem) string { return it.title })
 	for _, want := range []string{"Connect", "Edit Connection…", "Duplicate Connection", "Delete Connection…", "Back Up…", "Restore…", "Import File as New Table…"} {
 		if !slices.Contains(titles, want) {
 			t.Errorf("no %q in %q", want, titles)
 		}
 	}
-	for _, it := range a.palette.items {
+	for _, it := range a.dialogSlots.palette.items {
 		if it.title == "Edit Connection…" {
 			it.run()
 		}
 	}
-	if a.connForm == nil || !a.connForm.open || a.connForm.editing == nil {
+	if a.dialogSlots.connForm == nil || !a.dialogSlots.connForm.open || a.dialogSlots.connForm.editing == nil {
 		t.Fatal("Edit Connection opened no form")
 	}
 }
@@ -274,14 +275,16 @@ func TestNavigatorConnectionKeys(t *testing.T) {
 		}
 		return false
 	})
-	a.focusWant = "nav"
+	a.current.focusWant = host.FocusNav
 	tt.Frame()
 	tt.Frame()
 	tt.Key(0, ui.KeyF4)
-	testutil.WaitFor(t, tt, "the form", func() bool { return a.connForm != nil && a.connForm.open && a.connForm.editing == cn })
-	a.connForm.open = false
+	testutil.WaitFor(t, tt, "the form", func() bool {
+		return a.dialogSlots.connForm != nil && a.dialogSlots.connForm.open && a.dialogSlots.connForm.editing == cn
+	})
+	a.dialogSlots.connForm.open = false
 	tt.Frame()
-	a.focusWant = "nav"
+	a.current.focusWant = host.FocusNav
 	tt.Frame()
 	tt.Frame()
 	tt.Key(0, ui.KeyDelete)

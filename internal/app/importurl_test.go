@@ -34,10 +34,10 @@ func twoLiteApp(t *testing.T, a *App, tt *ui.Tester) (first, second string) {
 
 func pickerConns(a *App) []string {
 	var ids []string
-	if a.palette == nil {
+	if a.dialogSlots.palette == nil {
 		return nil
 	}
-	for _, it := range a.palette.shown {
+	for _, it := range a.dialogSlots.palette.shown {
 		if it.conn != nil {
 			ids = append(ids, it.conn.Config.ID)
 		}
@@ -59,15 +59,15 @@ func TestImportURLPicksConnection(t *testing.T) {
 	if got := pickerConns(a); len(got) != 2 || got[0] != two || got[1] != one {
 		t.Fatalf("picker rows %q, want [%s %s]", got, two, one)
 	}
-	if a.palette.index != 0 {
-		t.Fatalf("chosen row %d", a.palette.index)
+	if a.dialogSlots.palette.index != 0 {
+		t.Fatalf("chosen row %d", a.dialogSlots.palette.index)
 	}
 	testutil.Snapshot(t, tt, "importurl-picker")
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	testutil.WaitFor(t, tt, "the import dialog", func() bool { return a.importing != nil })
-	if got := a.importing.conn.Config.ID; got != one || a.importing.path != "s3://lake/orders.parquet" {
-		t.Fatalf("import into %q of %q", got, a.importing.path)
+	testutil.WaitFor(t, tt, "the import dialog", func() bool { return a.dialogSlots.importing != nil })
+	if got := a.dialogSlots.importing.conn.Config.ID; got != one || a.dialogSlots.importing.path != "s3://lake/orders.parquet" {
+		t.Fatalf("import into %q of %q", got, a.dialogSlots.importing.path)
 	}
 }
 
@@ -95,7 +95,7 @@ func TestImportURLPickerFromNavigator(t *testing.T) {
 	if got := pickerConns(a); len(got) != 2 || got[0] != two {
 		t.Fatalf("picker rows %q", got)
 	}
-	if a.importing != nil {
+	if a.dialogSlots.importing != nil {
 		t.Fatal("imported before a connection was picked")
 	}
 }
@@ -110,12 +110,12 @@ func TestImportURLPickerEscCancels(t *testing.T) {
 	tt.Key(ui.Alt, ui.KeyEnter)
 	tt.Frame()
 	if len(pickerConns(a)) != 2 {
-		t.Fatalf("no picker: %+v", a.palette)
+		t.Fatalf("no picker: %+v", a.dialogSlots.palette)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	tt.Frame()
-	if a.palette != nil || a.importing != nil {
-		t.Fatalf("palette %+v, importing %+v", a.palette, a.importing)
+	if a.dialogSlots.palette != nil || a.dialogSlots.importing != nil {
+		t.Fatalf("palette %+v, importing %+v", a.dialogSlots.palette, a.dialogSlots.importing)
 	}
 }

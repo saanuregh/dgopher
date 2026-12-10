@@ -30,6 +30,28 @@ const keychainService = "DGopher"
 // before it shows anyway.
 const showWithin = 2 * time.Second
 
+// systemHooks are what the app asks of the system, set by Run: nil
+// without the system's windows, as in tests.
+type systemHooks struct {
+	// makeWindow makes the system's window of a window.
+	makeWindow func(*window)
+	// windowFocused reports whether a window has the keyboard focus, and
+	// deliverNotice tells of a notice by the system (Notify).
+	windowFocused func(*window) bool
+	deliverNotice func(alerting)
+	// keepRunning keeps the system from slowing the app down while its
+	// windows are out of sight, as macOS's App Nap does, until release is
+	// called.
+	keepRunning func(reason string) (release func())
+	// setMenu sets the system's menu bar; nil also where the menu's
+	// plugins, such as the updater's, are not set up.
+	setMenu func(*mygo.Menu)
+	// clipboard and readClip write and read the system's clipboard, set
+	// by the first frame.
+	clipboard func(string)
+	readClip  func() string
+}
+
 // showWhenDrawn shows a window made Hidden once its first frame is drawn,
 // so it opens drawn rather than blank, or after showWithin if that never
 // comes, so a first frame that fails does not leave the app looking as if
@@ -56,8 +78,8 @@ func Run(args []string) error {
 		return err
 	}
 	a := newApp(st, uiState)
-	a.keepRunning = mygo.Power.KeepRunning
-	a.setMenu = mygo.App.SetMenu
+	a.system.keepRunning = mygo.Power.KeepRunning
+	a.system.setMenu = mygo.App.SetMenu
 	defer a.captureLog()()
 	// The windows' places are kept with the layout, and without it last
 	// the run too: never in a file of MyGo's own.
@@ -91,10 +113,10 @@ func Run(args []string) error {
 			MinHeight: 480,
 			StateKey:  "main",
 		})
-		a.windowFocused = func(w *window) bool { return w.native != nil && w.native.IsFocused() }
+		a.system.windowFocused = func(w *window) bool { return w.native != nil && w.native.IsFocused() }
 		showWhenDrawn(win)
-		a.makeWindow = a.openOtherWindow
-		a.deliverNotice = a.deliverNoticeNatively
+		a.system.makeWindow = a.openOtherWindow
+		a.system.deliverNotice = a.deliverNoticeNatively
 		wireSystemEvents(a, win)
 	})
 	mygo.App.OnQuit(a.shutdown)
@@ -256,7 +278,7 @@ func (a *App) shutdown() {
 	for cn := range a.connecting {
 		a.endAttempt(cn, nil)
 	}
-	if f := a.connForm; f != nil && f.testCancel != nil {
+	if f := a.dialogSlots.connForm; f != nil && f.testCancel != nil {
 		f.testCancel()
 	}
 	type ending struct {

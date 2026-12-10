@@ -19,6 +19,24 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// FocusTarget is where a key asked the keyboard focus to go. The view that
+// holds that place takes it, and sets it back to FocusNone once it has it.
+type FocusTarget string
+
+const (
+	FocusNone FocusTarget = ""
+	// FocusNav is the navigator's tree of connections, FocusNavFiles its
+	// tree of files, and FocusNavFilter its filter box.
+	FocusNav       FocusTarget = "nav"
+	FocusNavFiles  FocusTarget = "nav-files"
+	FocusNavFilter FocusTarget = "nav-filter"
+	// FocusFilter is the front tab's filter, FocusEditor its main view, and
+	// FocusResults its results.
+	FocusFilter  FocusTarget = "filter"
+	FocusEditor  FocusTarget = "editor"
+	FocusResults FocusTarget = "results"
+)
+
 // Base is what every tab needs of the app.
 type Base interface {
 	connection.Runner
@@ -44,7 +62,7 @@ type Base interface {
 	Now() time.Time
 	// FocusWant is where a key asked the keyboard focus to go; the view
 	// holding that place takes it and clears it.
-	FocusWant() *string
+	FocusWant() *FocusTarget
 	Connect(cn *connection.Conn, then func())
 	AddTab(t widgets.Tab)
 	// ReplaceTab puts next in the place of old, which closes.

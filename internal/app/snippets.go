@@ -36,11 +36,10 @@ func (a *App) AskSnippet(q *query.Tab) {
 		a.ShowError("Nothing to keep", "Select some SQL, or put the caret in a statement.")
 		return
 	}
-	a.snippetForm = &snippetForm{open: true, project: q.Conn.Project, sql: text, name: widgets.OneLine(text, 40)}
+	a.dialogSlots.snippetForm = &snippetForm{open: true, project: q.Conn.Project, sql: text, name: widgets.OneLine(text, 40)}
 }
 
-func (a *App) snippetFormView(c *ui.Context) {
-	f := a.snippetForm
+func (f *snippetForm) draw(a *App, c *ui.Context) bool {
 	pal := widgets.PaletteOf(c)
 	dlg := widgets.Modal(c, &f.open, widgets.DialogMedium, func() {
 		ui.Column(c).Gap(10).Children(func() {
@@ -82,10 +81,10 @@ func (a *App) snippetFormView(c *ui.Context) {
 		})
 	})
 	f.dismiss.Keep(c, dlg, &f.open, [3]string{f.name, f.keyword, f.sql}, false)
-	if !f.open {
-		a.snippetForm = nil
-	}
+	return f.open
 }
+
+func (*snippetForm) onClose(*App) {}
 
 // insertSnippet puts a snippet's SQL at the caret of the editor in front,
 // or opens an editor with it.

@@ -223,7 +223,7 @@ func (a *App) shortcutTips(c *ui.Context) {
 		tip(keymap.First(keymap.OpenTable), "open a table")
 		tip(keymap.First(keymap.Run), "run")
 		if ui.Link(c, keymap.Hint("All shortcuts", keymap.ShortcutsList), "").FontSize(widgets.TextBody).Clicked() {
-			a.shortcutsOpen = true
+			a.shortcutsDialog.open = true
 		}
 	})
 }

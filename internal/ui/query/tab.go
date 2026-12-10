@@ -102,8 +102,47 @@ type Tab struct {
 	Database string
 	Name     string
 	closed   bool
-	Path     string // the file the SQL was opened from or saved to
-	Saved    string // the text as last read from or written to path
+	fileFields
+	statementFields
+	runFields
+	sessionFields
+	dockFields
+	chatFields
+	// scan is what the tab knows of its statements' cloud files
+	// (checkScanSize).
+	scan           scanCheck
+	paramsBarState paramsBarState
+
+	// Editor is the editor the keys go to: the script's, or in the
+	// notebook view the focused cell's. script holds the file's text, in
+	// either view (FileText).
+	Editor        *editor.Editor
+	script        *editor.Editor
+	editorPercent float32
+	// nb is the notebook view, nil for the script.
+	nb *notebook
+	ac completion
+	// snippet is the fields of a snippet being filled in, nil for none.
+	snippet *snippetSession
+	// checkedText and checkedCatalog are what the editor's problems were
+	// found for: its text, and how much of the catalog was read.
+	checkedText, checkedCatalog string
+	// lexedText is the editor's text read for hovers and links;
+	// hoverAsked is set while the card key asks for one.
+	lexedText lexedText
+	lastLink  linkAsked
+
+	host.SessionTxState
+	// resultSet is what the dock shows and a run adds to: the script's,
+	// or in the notebook the bound cell's.
+	*resultSet
+}
+
+// fileFields are the tab's file: where it is, its text as read and as
+// typed, and the connection its header names.
+type fileFields struct {
+	Path  string // the file the SQL was opened from or saved to
+	Saved string // the text as last read from or written to path
 	// Created is what the app first wrote in a new query file: closed
 	// with only that, the file goes, as a look that kept nothing. For an
 	// editor of no file, it is the text it opened with: closing it with
@@ -121,6 +160,14 @@ type Tab struct {
 	DiskConflict string
 	watch        FileWatch
 	watchedPath  string
+	// named is the connection the file's header names, as namedConnection last
+	// read it from namedText.
+	named, namedText string
+}
+
+// statementFields are the editor's statements and parameters, as last
+// read from its text.
+type statementFields struct {
 	// The statements' starts, their first lines and their texts, in
 	// linesText.
 	linesText  string
@@ -132,6 +179,31 @@ type Tab struct {
 	stmtKey   [2]int
 	stmtRange [2]int
 	stmtOK    bool
+	// paramKeys are the parameters of paramKeysText, the text as last
+	// read for them.
+	paramKeysText string
+	paramKeys     []string
+}
+
+// runFields are the tab's run: the one going on, and what the next asks
+// or keeps.
+type runFields struct {
+	Running   bool
+	cancel    context.CancelFunc
+	StartedAt time.Time
+	// ongoing is the statements' run going on, nil for none; stopping is
+	// set once Stop or Cancel Query asked it to end.
+	ongoing  *runState
+	stopping bool
+	// lastRunFailed is whether the run that ended last had an error of its
+	// own, which stops Run All.
+	lastRunFailed bool
+	// runReads is whether the run reads rows, which a skeleton stands for
+	// while it lasts.
+	runReads bool
+	// readingPlan is set while a run reads a statement's plan before it
+	// runs, which Stop's tooltip says.
+	readingPlan bool
 	// newTab keeps the results of earlier runs for the next one.
 	newTab bool
 	// previousPlan is the plan of the explain a run last replaced, to
@@ -145,43 +217,32 @@ type Tab struct {
 	// download of DuckDB extensions, which asks for none (extensionRerun).
 	// A run the user starts clears it.
 	extensionsAsked bool
-	// scan is what the tab knows of its statements' cloud files
-	// (checkScanSize).
-	scan scanCheck
 	// toRun is the statement a preview's Run runs next (runPreviewed).
 	toRun *writePreview
-	// readingPlan is set while a run reads a statement's plan before it
-	// runs, which Stop's tooltip says.
-	readingPlan bool
-	// paramKeys are the parameters of paramKeysText, the text as last
-	// read for them.
-	paramKeysText  string
-	paramKeys      []string
-	paramsBarState paramsBarState
+}
 
-	// Editor is the editor the keys go to: the script's, or in the
-	// notebook view the focused cell's. script holds the file's text, in
-	// either view (FileText).
-	Editor        *editor.Editor
-	script        *editor.Editor
-	editorPercent float32
-	// nb is the notebook view, nil for the script.
-	nb *notebook
-	ac completion
-	// snippet is the fields of a snippet being filled in, nil for none.
-	snippet *snippetSession
+// sessionFields are the tab's database session and what was last read
+// of it.
+type sessionFields struct {
+	sess *db.Session
 	// schema is the schema the session finds names in, as last read,
 	// "" before it is.
 	schema string
 	// movedTo is the database a USE moved the session to, away from the
 	// editor's, as last read (db.Session.SessionDatabase); "" for none.
 	movedTo string
-	// checkedText and checkedCatalog are what the editor's problems were
-	// found for: its text, and how much of the catalog was read.
-	checkedText, checkedCatalog string
+	// uncommitted counts the rows a change made that wait for the user to
+	// say whether they commit, 0 for none.
+	uncommitted int64
+	// exports counts the exports reading on the session.
+	exports int
+	// sessionLost is set when the session closed with its connection, left
+	// unused (ConnectionClosed): the next run is refused once.
+	sessionLost bool
+}
 
-	sess    *db.Session
-	Running bool
+// dockFields are how the results dock showed.
+type dockFields struct {
 	// stale are the results a run replaced, shown dimmed and inert, at
 	// staleIdx, until one of its own comes (past staleFrom) or it ends.
 	stale     []*result
@@ -189,46 +250,17 @@ type Tab struct {
 	staleFrom int
 	// dockW is how wide the results showed in the last frame, 0 before
 	// the first.
-	dockW     float32
-	cancel    context.CancelFunc
-	StartedAt time.Time
-	// ongoing is the statements' run going on, nil for none; stopping is
-	// set once Stop or Cancel Query asked it to end.
-	ongoing  *runState
-	stopping bool
-	// lastRunFailed is whether the run that ended last had an error of its
-	// own, which stops Run All.
-	lastRunFailed bool
-	// runReads is whether the run reads rows, which a skeleton stands for
-	// while it lasts.
-	runReads bool
-	host.SessionTxState
-
-	// resultSet is what the dock shows and a run adds to: the script's,
-	// or in the notebook the bound cell's.
-	*resultSet
+	dockW float32
 	// runsShown counts the runs whose results showed, which bring them up;
 	// runsFaded, those brought up so far.
 	runsShown, runsFaded uint64
 	// wasRunning is whether a run went on in the last frame, by which its
 	// end is announced.
 	wasRunning bool
-	// uncommitted counts the rows a change made that wait for the user to
-	// say whether they commit, 0 for none.
-	uncommitted int64
+}
 
-	// named is the connection the file's header names, as namedConnection last
-	// read it from namedText.
-	named, namedText string
-	// exports counts the exports reading on the session.
-	exports int
-	// sessionLost is set when the session closed with its connection, left
-	// unused (ConnectionClosed): the next run is refused once.
-	sessionLost bool
-	// lexedText is the editor's text read for hovers and links;
-	// hoverAsked is set while the card key asks for one.
-	lexedText lexedText
-	lastLink  linkAsked
+// chatFields are the editor's AI chat and what it left in the editor.
+type chatFields struct {
 	// chat is the editor's AI chat; chartAsk the chart it asked for on
 	// the next run's rows.
 	chat     editorChat

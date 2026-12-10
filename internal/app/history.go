@@ -60,7 +60,7 @@ func (a *App) openAuditOf(p *project.Project) { a.openHistoryTab(p, historyAudit
 func (a *App) openHistoryTab(p *project.Project, tab int) {
 	h := &historyState{open: true, project: p, row: -1}
 	h.list.Selected = &h.row
-	a.history = h
+	a.dialogSlots.history = h
 	if tab == historyAudit {
 		h.showAudit(a)
 	} else {
@@ -99,8 +99,7 @@ func (h *historyState) showAudit(a *App) {
 	}
 }
 
-func (a *App) historyView(c *ui.Context) {
-	h := a.history
+func (h *historyState) draw(a *App, c *ui.Context) bool {
 	t := c.Theme()
 	widgets.Dialog(c, &h.open, widgets.DialogWide, func(panel ui.Element) {
 		_, wh := c.Size()
@@ -123,10 +122,10 @@ func (a *App) historyView(c *ui.Context) {
 			a.queriesTab(c, h)
 		}
 	})
-	if !h.open {
-		a.history = nil
-	}
+	return h.open
 }
+
+func (*historyState) onClose(*App) {}
 
 func (a *App) queriesTab(c *ui.Context, h *historyState) {
 	t := c.Theme()

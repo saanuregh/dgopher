@@ -55,11 +55,10 @@ type newModelForm struct {
 // askNewModel asks the name and engine of a data model to make in a
 // folder of the project's models, "" for their top.
 func (a *App) askNewModel(p *project.Project, folder string) {
-	a.newModel = &newModelForm{open: true, project: p, folder: folder, engine: db.Postgres.Label()}
+	a.dialogSlots.newModel = &newModelForm{open: true, project: p, folder: folder, engine: db.Postgres.Label()}
 }
 
-func (a *App) newModelView(c *ui.Context) {
-	f := a.newModel
+func (f *newModelForm) draw(a *App, c *ui.Context) bool {
 	var labels []string
 	var engines []db.Engine
 	for _, e := range db.Engines() {
@@ -109,10 +108,10 @@ func (a *App) newModelView(c *ui.Context) {
 		})
 	})
 	f.dismiss.Keep(c, dlg, &f.open, [2]string{f.name, f.engine}, false)
-	if !f.open {
-		a.newModel = nil
-	}
+	return f.open
 }
+
+func (*newModelForm) onClose(*App) {}
 
 // modelPaths are the files of a project's open data models, as the
 // workspace keeps them.
@@ -142,7 +141,7 @@ type saveModelForm struct {
 }
 
 func (a *App) openSaveModel(cn *connection.Conn, database, schema string) {
-	a.savingModel = &saveModelForm{open: true, conn: cn, database: database, schema: schema, name: schema}
+	a.dialogSlots.savingModel = &saveModelForm{open: true, conn: cn, database: database, schema: schema, name: schema}
 }
 
 // buildModel reads the schema's tables, and saves them as a new model of
@@ -176,7 +175,7 @@ func (a *App) buildModel(f *saveModelForm) {
 		}
 		return func() {
 			f.building, f.cancel = false, nil
-			if a.savingModel != f || !f.open {
+			if a.dialogSlots.savingModel != f || !f.open {
 				return // cancelled
 			}
 			if err != nil {
@@ -198,8 +197,7 @@ func (a *App) buildModel(f *saveModelForm) {
 	})
 }
 
-func (a *App) saveModelView(c *ui.Context) {
-	f := a.savingModel
+func (f *saveModelForm) draw(a *App, c *ui.Context) bool {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	dlg := widgets.Modal(c, &f.open, widgets.DialogSmall, func() {
@@ -231,10 +229,11 @@ func (a *App) saveModelView(c *ui.Context) {
 		})
 	})
 	f.dismiss.Keep(c, dlg, &f.open, f.name, f.building)
-	if !f.open {
-		if f.cancel != nil {
-			f.cancel()
-		}
-		a.savingModel = nil
+	return f.open
+}
+
+func (f *saveModelForm) onClose(*App) {
+	if f.cancel != nil {
+		f.cancel()
 	}
 }

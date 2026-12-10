@@ -271,7 +271,7 @@ func (a *App) fillFromURL(f *connForm) {
 // pasted or entered in the search box or in Host. It says why it could
 // not, in words that hold none of text, which may hold a password.
 func (a *App) fillPasted(f *connForm, text string) string {
-	err := a.fillFromText(f, text)
+	err := f.fillFromText(text)
 	if err == nil {
 		return ""
 	}
@@ -329,7 +329,7 @@ func hostHoldsURL(host string) bool {
 var errHostHoldsURL = errors.New("Host holds a URL: paste it into the search box, or type the host's name.")
 
 // fillFromText fills the form from a URL or a database file's path.
-func (a *App) fillFromText(f *connForm, text string) error {
+func (f *connForm) fillFromText(text string) error {
 	cfg, err := db.ParseURL(text)
 	if err != nil {
 		return err

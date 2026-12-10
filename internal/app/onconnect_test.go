@@ -160,7 +160,7 @@ func TestQuietReconnectWaitsForUser(t *testing.T) {
 	before := filepath.Join(dir, "before")
 	cn.Config.OnConnect = db.OnConnect{Before: helperLine(t, "touch", before, "0")}
 	a.trust(cn)
-	a.connect(cn, nil, false, true)
+	a.connect(cn, nil, connectQuiet)
 	eventually(t, tt, "the wait", func() bool { return cn.Status == connection.StatusFailed })
 	if !strings.Contains(cn.Err, "its Run before command may ask you") || exists(before) {
 		t.Errorf("error %q, ran %v", cn.Err, exists(before))

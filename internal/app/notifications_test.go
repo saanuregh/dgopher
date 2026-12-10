@@ -63,8 +63,8 @@ func TestNotificationsKeepNewest200(t *testing.T) {
 	for i := range 201 {
 		a.note(notification{title: fmt.Sprint("note ", i)})
 	}
-	if len(a.notes) != 200 || a.notes[0].title != "note 1" || a.notes[199].title != "note 200" {
-		t.Fatalf("%d notes, first %q", len(a.notes), a.notes[0].title)
+	if len(a.notes.list) != 200 || a.notes.list[0].title != "note 1" || a.notes.list[199].title != "note 200" {
+		t.Fatalf("%d notes, first %q", len(a.notes.list), a.notes.list[0].title)
 	}
 }
 
@@ -76,10 +76,10 @@ func TestLogLineBecomesRedactedNotification(t *testing.T) {
 	t.Cleanup(restore)
 	log.Print("ALTER USER app WITH PASSWORD 'hunter2'")
 	a.drain()
-	if len(a.notes) != 1 {
-		t.Fatalf("%d notes", len(a.notes))
+	if len(a.notes.list) != 1 {
+		t.Fatalf("%d notes", len(a.notes.list))
 	}
-	n := a.notes[0]
+	n := a.notes.list[0]
 	if !n.isError || !strings.Contains(n.detail, "ALTER USER app") || strings.Contains(n.detail, "hunter2") || a.unread() != 1 {
 		t.Fatalf("note %+v, unread %d", n, a.unread())
 	}
@@ -114,8 +114,8 @@ func TestNotificationKeepsHint(t *testing.T) {
 	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
 	a.ShowReport(widgets.ErrorReport{Title: "Some problem", Hint: "What it means.", Detail: "the raw text"})
 	a.alerts = nil // the dialog would cover the title bar
-	if len(a.notes) != 1 || a.notes[0].hint != "What it means." {
-		t.Fatalf("notes %+v", a.notes)
+	if len(a.notes.list) != 1 || a.notes.list[0].hint != "What it means." {
+		t.Fatalf("notes %+v", a.notes.list)
 	}
 	tt.Frame()
 	if err := tt.Click("Notifications"); err != nil {
@@ -142,13 +142,13 @@ func TestBackgroundPanicNotedOnce(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	errs := 0
-	for _, n := range a.notes {
+	for _, n := range a.notes.list {
 		if n.isError {
 			errs++
 		}
 	}
 	if errs != 1 {
-		t.Fatalf("%d error notifications: %+v", errs, a.notes)
+		t.Fatalf("%d error notifications: %+v", errs, a.notes.list)
 	}
 }
 
@@ -161,14 +161,14 @@ func TestShowLatestErrorOpensDialog(t *testing.T) {
 	a.ShowError("Second problem", "second detail")
 	a.Toast("Saved the thing", "", nil)
 	a.alerts = nil
-	notes := len(a.notes)
+	notes := len(a.notes.list)
 	a.menuAction(keymap.ShowLatestError)()
 	tt.Frame()
 	if len(a.alerts) != 1 || a.alerts[0].report.Title != "Second problem" {
 		t.Fatalf("alerts %v", a.alerts)
 	}
-	if len(a.notes) != notes {
-		t.Fatalf("notes %d, were %d", len(a.notes), notes)
+	if len(a.notes.list) != notes {
+		t.Fatalf("notes %d, were %d", len(a.notes.list), notes)
 	}
 	if !testutil.HasTextContaining(tt, "second detail") {
 		t.Fatalf("texts %q", tt.Texts())
@@ -201,14 +201,14 @@ func TestNotificationsByKeyboard(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if newest := a.notes[len(a.notes)-1].seq; a.noteOpen != newest {
-		t.Fatalf("open %d, want the newest %d", a.noteOpen, newest)
+	if newest := a.notes.list[len(a.notes.list)-1].seq; a.notes.open != newest {
+		t.Fatalf("open %d, want the newest %d", a.notes.open, newest)
 	}
 	testutil.Snapshot(t, tt, "notifications-keyboard")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	tt.Frame()
-	if a.notesShown || tt.HasText("Clear All") {
+	if a.notes.shown || tt.HasText("Clear All") {
 		t.Fatalf("still open: texts %q", tt.Texts())
 	}
 }

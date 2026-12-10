@@ -170,7 +170,7 @@ func TestWorkspaceRestoresGroups(t *testing.T) {
 	a.moveTabToward(a.main, panes.Down)
 	tt.Frame()
 	a.main.panes.Root().Percent = 70
-	a.focusGroup(a.main, a.main.panes.Groups()[0])
+	a.main.focusGroup(a.main.panes.Groups()[0])
 	a.saveWorkspace(true)
 
 	st2, _ := store.Open(cfgDir, storetest.MemorySecrets())

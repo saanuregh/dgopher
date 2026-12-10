@@ -144,7 +144,7 @@ func TestFormKeepsSecretItCouldNotRead(t *testing.T) {
 	if !testutil.HasTextContaining(tt, "Couldn't read the saved password from the keychain: the user denied access") {
 		t.Fatalf("no note: %q", tt.Texts())
 	}
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	a.saveConnForm(f, false)
 	testutil.WaitFor(t, tt, "the form saved", func() bool { return !f.open })
 	if sec.wasDeleted(key) {
@@ -162,7 +162,7 @@ func TestFormReplacesUnreadSecretWhenTyped(t *testing.T) {
 	tt := ui.NewTester(a.view, 1000, 900)
 	a.openConnForm(cn)
 	tt.Frame()
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.cfg.Password = "typed-new-pw"
 	a.saveConnForm(f, false)
 	testutil.WaitFor(t, tt, "the form saved", func() bool { return !f.open })
@@ -227,7 +227,7 @@ func TestFormKeepsUnreadSecretWhenDestinationChanges(t *testing.T) {
 	tt := ui.NewTester(a.view, 1000, 900)
 	a.openConnForm(cn)
 	tt.Frame()
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.cfg.Host = "127.0.0.2"
 	a.saveConnForm(f, false)
 	testutil.WaitFor(t, tt, "the form saved", func() bool { return !f.open })

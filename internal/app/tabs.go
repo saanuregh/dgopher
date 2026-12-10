@@ -28,7 +28,7 @@ func (a *App) AddTab(t widgets.Tab) {
 			}
 		}
 	}
-	a.tabs().Add(t)
+	a.current.tabs().Add(t)
 }
 
 // ReplaceTab puts a tab in the place of another, which closes. In view
@@ -50,7 +50,7 @@ func (a *App) ReplaceTab(old, next widgets.Tab) {
 // front of the focused group.
 func (a *App) KeysTo(t widgets.Tab) bool { return t != nil && t == a.ActiveTab() }
 
-func (a *App) ActiveTab() widgets.Tab { return a.window.ActiveTab() }
+func (a *App) ActiveTab() widgets.Tab { return a.current.ActiveTab() }
 
 // closeTabOf closes a tab of any window, once the user agrees to what
 // closing it loses; Reopen Closed Tab opens it again.
@@ -62,7 +62,7 @@ func (a *App) closeActive() {
 	t := a.ActiveTab()
 	switch {
 	case t == nil:
-	case a.tabs().Pinned(t):
+	case a.current.tabs().Pinned(t):
 		a.sayPinned(t)
 	default:
 		a.closeTabOf(t)

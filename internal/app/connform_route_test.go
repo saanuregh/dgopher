@@ -133,14 +133,14 @@ func TestFormErrorField(t *testing.T) {
 		{"SSH port", nil, func(_ *App, f *connForm) { ssh(f); f.sshPort = "22x" }, fieldSSHPort, false},
 		{"proxy port", nil, func(_ *App, f *connForm) { f.proxy, f.cfg.Proxy.Host, f.proxyPort = 1, "proxy", "99999" }, fieldProxyPort, false},
 		{"host", nil, func(_ *App, f *connForm) { f.cfg.Host = "" }, fieldHost, false},
-		{"file", nil, func(a *App, f *connForm) { a.syncEngineChoice(f, db.SQLite); f.cfg.Database = "" }, fieldDatabase, false},
-		{"Redis database", nil, func(a *App, f *connForm) { a.syncEngineChoice(f, db.Redis); f.cfg.Database = "x" }, fieldDatabase, false},
+		{"file", nil, func(a *App, f *connForm) { f.syncEngineChoice(db.SQLite); f.cfg.Database = "" }, fieldDatabase, false},
+		{"Redis database", nil, func(a *App, f *connForm) { f.syncEngineChoice(db.Redis); f.cfg.Database = "x" }, fieldDatabase, false},
 		{"sentinel master", nil, func(a *App, f *connForm) {
-			a.syncEngineChoice(f, db.Redis)
+			f.syncEngineChoice(db.Redis)
 			f.redisMode = slices.Index(redisModes, db.RedisSentinel)
 		}, fieldMaster, false},
 		{"cluster nodes", nil, func(a *App, f *connForm) {
-			a.syncEngineChoice(f, db.Redis)
+			f.syncEngineChoice(db.Redis)
 			f.redisMode, f.cfg.Redis.Nodes = slices.Index(redisModes, db.RedisCluster), "h:port"
 		}, fieldNodes, false},
 		{"client key", nil, func(_ *App, f *connForm) { f.cfg.CertFile = "/c.pem" }, fieldClientKey, false},
@@ -153,7 +153,7 @@ func TestFormErrorField(t *testing.T) {
 		{"proxy host", nil, func(_ *App, f *connForm) { f.proxy, f.proxyPort = 1, "1080" }, fieldProxyHost, false},
 		{"proxy without port", nil, func(_ *App, f *connForm) { f.proxy, f.cfg.Proxy.Host = 1, "proxy" }, fieldProxyPort, false},
 		{"identity without verified TLS", nil, func(a *App, f *connForm) {
-			a.syncEngineChoice(f, db.MySQL)
+			f.syncEngineChoice(db.MySQL)
 			f.source = passwordSources[trust.SourceIdentity]
 		}, fieldTLS, false},
 		{"project", nil, func(_ *App, f *connForm) { f.project = nil }, fieldProject, true},
@@ -167,7 +167,7 @@ func TestFormErrorField(t *testing.T) {
 			f.sshSource, f.cfg.SSH.PasswordCommand = sshSources[1], `op read "x`
 		}, fieldSSHSecret, false},
 		{"sentinel password without keychain", noKeychain{storetest.MemorySecrets()}, func(a *App, f *connForm) {
-			a.syncEngineChoice(f, db.Redis)
+			f.syncEngineChoice(db.Redis)
 			f.redisMode, f.cfg.Redis.Master = slices.Index(redisModes, db.RedisSentinel), "m"
 			f.cfg.Redis.SentinelPassword = "s"
 		}, fieldSentinelPassword, false},
@@ -177,8 +177,8 @@ func TestFormErrorField(t *testing.T) {
 		{"ID", nil, func(a *App, f *connForm) {
 			cn := addConn(a, db.Config{ID: "c", Name: "c", Engine: db.Postgres, Host: "localhost", Env: db.Development})
 			a.openConnForm(cn)
-			*f = *a.connForm
-			a.connForm = f
+			*f = *a.dialogSlots.connForm
+			a.dialogSlots.connForm = f
 			f.id = "Bad ID"
 		}, fieldID, false},
 		{"environment", nil, func(_ *App, f *connForm) { f.cfg.Host, f.envChosen = "db.example.com", false }, fieldEnvironment, false},
@@ -197,7 +197,7 @@ func TestFormErrorField(t *testing.T) {
 		}
 		tt := ui.NewTester(a.view, 1200, 840)
 		a.openConnForm(nil)
-		f := a.connForm
+		f := a.dialogSlots.connForm
 		f.cfg.Name, f.cfg.Host, f.envChosen = "c", "localhost", true
 		c.set(a, f)
 		f.initSSHChips()

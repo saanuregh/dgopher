@@ -129,8 +129,8 @@ func (r *Tab) keysView(c *ui.Context, a Host) {
 					r.pattern = r.patternIn
 					r.rescan()
 				}
-				if want := a.FocusWant(); *want == "filter" && a.KeysTo(r) && search.Focus().Focused() {
-					*want = ""
+				if want := a.FocusWant(); *want == host.FocusFilter && a.KeysTo(r) && search.Focus().Focused() {
+					*want = host.FocusNone
 				}
 				r.typeButton(c)
 				if widgets.IconButton(c, widgets.IconRefresh, keymap.Hint("Refresh the keys", keymap.Refresh)).Clicked() || keymap.ListPressed(c, &r.tree.List, keymap.Refresh) {
@@ -192,8 +192,8 @@ func (r *Tab) keysView(c *ui.Context, a Host) {
 				})
 			}).Grow(1).Label("Keys")
 		})
-		if want := a.FocusWant(); *want == "editor" && a.KeysTo(r) && r.tree.List.Focus(c) {
-			*want = "" // the tab chosen by its key takes the keys
+		if want := a.FocusWant(); *want == host.FocusEditor && a.KeysTo(r) && r.tree.List.Focus(c) {
+			*want = host.FocusNone // the tab chosen by its key takes the keys
 		}
 		if keymap.ListPressed(c, &r.tree.List, keymap.DeleteRows) && !r.conn.Config.ReadOnly && r.selected != "" && r.treeRow >= 0 && r.treeRow < r.tree.Rows() && r.tree.Item(r.treeRow) == r.selected {
 			r.askDelete(r.selected)

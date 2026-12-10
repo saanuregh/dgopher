@@ -50,7 +50,7 @@ func (a *App) workspaceBar(c *ui.Context) {
 	t := c.Theme()
 	pal := widgets.PaletteOf(c)
 	bar := c.TitleBar()
-	hidden := a.window != a.main || a.layout.SidebarHidden
+	hidden := a.current != a.main || a.layout.SidebarHidden
 	left := float32(0)
 	if hidden {
 		left = bar.Left + 8 // the sidebar holds the controls on the left
@@ -61,13 +61,13 @@ func (a *App) workspaceBar(c *ui.Context) {
 	}
 	ui.Row(c).Height(barHeight(c)).Padding(0, right, 0, left).Gap(2).
 		Background(pal.Sidebar).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).DragWindow().Children(func() {
-		if hidden && a.window == a.main {
+		if hidden && a.current == a.main {
 			if widgets.IconButton(c, widgets.IconSidebar, "Show Sidebar").Clicked() {
 				a.layout.SidebarHidden = false
 			}
 		}
 		if !a.several() {
-			a.tabBar(c, a.window.panes.Focused()) // else each group has its own
+			a.tabBar(c, a.current.panes.Focused()) // else each group has its own
 			ui.Spacer(c)
 		} else {
 			// What the keys go to, as each group's bar has the tabs.
@@ -111,7 +111,7 @@ var drawsWindowButtons = runtime.GOOS == "windows"
 // as Windows 11's: as tall as the bar, the close button red under the
 // pointer, and the maximize button the one that shows the snap layouts.
 func (a *App) windowButtons(c *ui.Context) {
-	w := a.window
+	w := a.current
 	maximize, maximizeLabel := windowGlyphMaximize, "Maximize"
 	if w.maximized {
 		maximize, maximizeLabel = windowGlyphRestore, "Restore"

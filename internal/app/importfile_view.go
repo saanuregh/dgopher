@@ -11,8 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func (a *App) importView(c *ui.Context) {
-	x := a.importing
+func (x *importState) draw(a *App, c *ui.Context) bool {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	dlg := widgets.Dialog(c, &x.open, widgets.DialogLarge, func(panel ui.Element) {
@@ -50,7 +49,7 @@ func (a *App) importView(c *ui.Context) {
 					ui.Text(c, "Reading the file…").TextColor(pal.Muted)
 				})
 			case x.file != nil:
-				a.importColumns(c, x)
+				x.importColumns(c)
 			}
 			if why := x.columnsError(); why != "" && x.err == "" {
 				ui.Text(c, "The table's columns could not be read: "+why).TextColor(th.Danger).Selectable()
@@ -74,11 +73,12 @@ func (a *App) importView(c *ui.Context) {
 		})
 	})
 	x.dismiss.Keep(c, dlg, &x.open, x.inputs(), x.running)
-	if !x.open && !x.running {
-		if x.file != nil {
-			x.file.Close()
-		}
-		a.importing = nil
+	return x.open || x.running
+}
+
+func (x *importState) onClose(*App) {
+	if x.file != nil {
+		x.file.Close()
 	}
 }
 
@@ -137,7 +137,7 @@ func (a *App) importOptions(c *ui.Context, x *importState, format fileimport.For
 // importColumns shows each of the file's columns with its first values,
 // and what it becomes: the table's column it fills, or a column of the
 // new table, with the statement creating it.
-func (a *App) importColumns(c *ui.Context, x *importState) {
+func (x *importState) importColumns(c *ui.Context) {
 	pal := widgets.PaletteOf(c)
 	options := []string{skipColumn}
 	for _, col := range x.columns {

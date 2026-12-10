@@ -39,8 +39,8 @@ func TestSavedTabOfEachKind(t *testing.T) {
 			t.Fatalf("%s kept as %+v, %v", s.Kind, got, ok)
 		}
 	}
-	if a.tabs().Len() != 3 {
-		t.Fatalf("tabs %d", a.tabs().Len())
+	if a.current.tabs().Len() != 3 {
+		t.Fatalf("tabs %d", a.current.tabs().Len())
 	}
 	for _, kind := range []string{savedKeys, savedActivity, savedUsers} {
 		if a.openSaved(cn, savedTab{Kind: kind, Connection: cn.Config.ID}) {
@@ -196,7 +196,7 @@ func TestWaitingTabOneButton(t *testing.T) {
 		t.Fatal("Cancel shown before connecting lasted")
 	}
 	a.connecting[cn].started = time.Now().Add(-3 * time.Second)
-	a.busySince = time.Now().Add(-3 * time.Second)
+	a.jobs.busySince = time.Now().Add(-3 * time.Second)
 	testutil.WaitFor(t, tt, "Cancel", func() bool { _, ok := tt.Find("Cancel"); return ok })
 	testutil.WaitFor(t, tt, "the label to have changed", func() bool { _, ok := tt.Find("Connect"); return !ok })
 	if r := testutil.Settled(t, tt, "Cancel"); r.X < connect.X || r.X+r.W > connect.X+connect.W || r.Y < connect.Y || r.Y+r.H > connect.Y+connect.H {
@@ -241,12 +241,12 @@ func TestDisconnectKeepsTabs(t *testing.T) {
 	for range 3 {
 		tt.Frame()
 	}
-	if a.tabs().Len() != 2 || a.tabs().At(0) != q {
-		t.Fatalf("after disconnecting: %d tabs, the editor kept %v", a.tabs().Len(), a.tabs().At(0) == q)
+	if a.current.tabs().Len() != 2 || a.current.tabs().At(0) != q {
+		t.Fatalf("after disconnecting: %d tabs, the editor kept %v", a.current.tabs().Len(), a.current.tabs().At(0) == q)
 	}
-	wait, ok := a.tabs().At(1).(*waitingTab)
+	wait, ok := a.current.tabs().At(1).(*waitingTab)
 	if !ok || a.ActiveTab() != wait || !wait.saved.same(orders) {
-		t.Fatalf("the table's place holds %T, in front %v", a.tabs().At(1), a.ActiveTab() == a.tabs().At(1))
+		t.Fatalf("the table's place holds %T, in front %v", a.current.tabs().At(1), a.ActiveTab() == a.current.tabs().At(1))
 	}
 	if cn.Status != connection.StatusIdle {
 		t.Fatalf("connected again on its own: %v", cn.Status)
@@ -254,8 +254,8 @@ func TestDisconnectKeepsTabs(t *testing.T) {
 
 	connectNow(t, a, tt, cn)
 	testutil.WaitFor(t, tt, "the table", func() bool {
-		s, ok := savedTabOf(a.tabs().At(1))
-		_, waiting := a.tabs().At(1).(*waitingTab)
+		s, ok := savedTabOf(a.current.tabs().At(1))
+		_, waiting := a.current.tabs().At(1).(*waitingTab)
 		return ok && !waiting && s.same(orders)
 	})
 }
@@ -296,7 +296,7 @@ func TestWaitingTabAutoConnectDoesNotAlert(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x", AutoConnect: true})
 	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
-	notesBefore := len(a.notes)
+	notesBefore := len(a.notes.list)
 	w := &waitingTab{a: a, conn: cn, saved: savedTab{Kind: savedTable, Connection: cn.Config.ID, Schema: "public", Name: "orders", ObjectKind: string(db.KindTable)}}
 	a.main.tabs().Add(w)
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
@@ -304,7 +304,7 @@ func TestWaitingTabAutoConnectDoesNotAlert(t *testing.T) {
 		tt.Frame()
 	}
 	added := 0
-	for _, n := range a.notes[notesBefore:] {
+	for _, n := range a.notes.list[notesBefore:] {
 		if n.isError {
 			added++
 		}

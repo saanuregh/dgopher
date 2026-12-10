@@ -284,7 +284,7 @@ func (f *connForm) showFailedField() {
 // typed is a password asked for each time, typed in the form, used once.
 func (a *App) connectSaved(f *connForm, cn *connection.Conn, typed string) {
 	a.openConnForm(cn)
-	g := a.connForm
+	g := a.dialogSlots.connForm
 	g.open, g.saved, g.focus = true, true, fieldNone
 	g.optionsOpen, g.showList, g.showClientCert = f.optionsOpen, f.showList, f.showClientCert
 	g.connecting, g.testStage = cn, db.StageSecrets
@@ -299,7 +299,7 @@ func (a *App) connectSaved(f *connForm, cn *connection.Conn, typed string) {
 		})
 	}
 	connected := func() {
-		if a.connForm == g && g.connecting == cn {
+		if a.dialogSlots.connForm == g && g.connecting == cn {
 			g.open = false
 		}
 		a.activate(navNode{kind: nodeConn, conn: cn.Config.ID})
@@ -309,7 +309,7 @@ func (a *App) connectSaved(f *connForm, cn *connection.Conn, typed string) {
 		cfg := cn.Config
 		cfg.Password = typed
 		cn.Waiters = append(cn.Waiters, connected)
-		a.startAttempt(cn, false, false).progress = reached
+		a.startAttempt(cn, connectInline).progress = reached
 		a.open(cn, cfg, false)
 		return
 	}
@@ -339,7 +339,7 @@ func (f *connForm) followConnect() {
 // the failure points at, as Show Field puts it.
 func (a *App) editFailed(cn *connection.Conn, failure error) {
 	a.openConnForm(cn)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	if f == nil || f.editing != cn {
 		return
 	}

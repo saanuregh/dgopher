@@ -26,8 +26,8 @@ func TestTour(t *testing.T) {
 	}
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("Projects and connections") || a.tourParts[tourSidebar].W == 0 {
-		t.Fatalf("the sidebar's stop: %q, parts %+v", tt.Texts(), a.tourParts)
+	if !tt.HasText("Projects and connections") || a.tour.parts[tourSidebar].W == 0 {
+		t.Fatalf("the sidebar's stop: %q, parts %+v", tt.Texts(), a.tour.parts)
 	}
 	testutil.Snapshot(t, tt, "tour-sidebar")
 	// Keys show as they are set on this system, never as macOS's alone.
@@ -36,8 +36,8 @@ func TestTour(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.touring || !a.settings.TourDone || tt.HasText("Take the Tour") {
-		t.Fatalf("Esc left the tour %v, done %v", a.touring, a.settings.TourDone)
+	if a.tour.active || !a.settings.TourDone || tt.HasText("Take the Tour") {
+		t.Fatalf("Esc left the tour %v, done %v", a.tour.active, a.settings.TourDone)
 	}
 
 	a.startTour()
@@ -52,7 +52,7 @@ func TestTour(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.touring {
+	if a.tour.active {
 		t.Fatal("Done left the tour on")
 	}
 }
@@ -64,7 +64,7 @@ func TestTourButtonsStayInTheCard(t *testing.T) {
 	tt := ui.NewTester(a.view, 1280, 800)
 	a.startTour()
 	for i, stop := range tourStops() {
-		a.tourStop = i
+		a.tour.stop = i
 		tt.Frame()
 		tt.Advance(time.Second) // what comes in, come
 		tt.Frame()

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -19,6 +20,14 @@ import (
 	"dgopher/internal/state"
 	"dgopher/internal/trust"
 )
+
+// auditRouting finds the project whose audit log an event goes to, for
+// Record and RecordTyped, which may run on any goroutine.
+type auditRouting struct {
+	mu sync.Mutex
+	// projects are the projects by the prefix of their connections' IDs.
+	projects map[string]*project.Project
+}
 
 // Record appends an event about a connection to the audit log. It takes
 // the connection's settings by value, so goroutines may call it.
@@ -213,9 +222,9 @@ func (a *App) projectOf(cfg *db.Config) *project.Project {
 	if cfg == nil {
 		return nil
 	}
-	a.auditMu.Lock()
-	defer a.auditMu.Unlock()
-	for prefix, p := range a.recordProjects {
+	a.audit.mu.Lock()
+	defer a.audit.mu.Unlock()
+	for prefix, p := range a.audit.projects {
 		if strings.HasPrefix(cfg.ID, prefix) {
 			return p
 		}

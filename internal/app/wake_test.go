@@ -64,14 +64,14 @@ func TestWakeKeepsLiveConnection(t *testing.T) {
 	cn := addConn(a, unreachable)
 	connectedTo(cn, sqliteStore(t))
 	tt := ui.NewTester(a.view, 1000, 700)
-	gen, store, notes := cn.Generation, cn.Store, len(a.notes)
+	gen, store, notes := cn.Generation, cn.Store, len(a.notes.list)
 	a.checkConnectionsAfterWake()
 	settle(t, a, tt)
 	if cn.Status != connection.StatusConnected || cn.Generation != gen || cn.Store != store {
 		t.Fatalf("status %v, generation %d (was %d), store replaced %v", cn.Status, cn.Generation, gen, cn.Store != store)
 	}
-	if len(a.notes) != notes || a.frontAlert() != nil {
-		t.Fatalf("notes %+v, alert %v", a.notes[notes:], a.frontAlert())
+	if len(a.notes.list) != notes || a.frontAlert() != nil {
+		t.Fatalf("notes %+v, alert %v", a.notes.list[notes:], a.frontAlert())
 	}
 }
 
@@ -100,7 +100,7 @@ func TestWakeReconnectFailureOnlyNotifies(t *testing.T) {
 	if !dropped {
 		t.Fatalf("no disconnect audited: %+v", auditEvents(t, a))
 	}
-	if n := a.notes[len(a.notes)-1]; !n.isError || n.title != "Could not connect to pg" {
+	if n := a.notes.list[len(a.notes.list)-1]; !n.isError || n.title != "Could not connect to pg" {
 		t.Fatalf("last note %+v", n)
 	}
 	if !a.holds(q) {
@@ -133,7 +133,7 @@ func TestWakeReconnectsDeadIdleConnection(t *testing.T) {
 	if !a.holds(q) || q.Conn != cn {
 		t.Fatal("the editor closed")
 	}
-	if n := a.notes[len(a.notes)-1]; n.isError || !strings.Contains(n.title, "Reconnected "+cn.Config.Name) {
+	if n := a.notes.list[len(a.notes.list)-1]; n.isError || !strings.Contains(n.title, "Reconnected "+cn.Config.Name) {
 		t.Fatalf("last note %+v", n)
 	}
 	// The next run is refused once: the new session has none of what the
@@ -175,7 +175,7 @@ func lostTxApp(t *testing.T) (*App, *ui.Tester, *query.Tab) {
 func TestWakeAsksForLostTransaction(t *testing.T) {
 	a, tt, q := lostTxApp(t)
 	cn := q.Conn
-	notes, connects := len(a.notes), countEvents(t, a, cn, audit.KindConnect)
+	notes, connects := len(a.notes.list), countEvents(t, a, cn, audit.KindConnect)
 	a.checkConnectionsAfterWake()
 	testutil.WaitFor(t, tt, "the connection to fail", func() bool { return cn.Status == connection.StatusFailed })
 	if q.OpenTx() {
@@ -198,7 +198,7 @@ func TestWakeAsksForLostTransaction(t *testing.T) {
 	testutil.WaitFor(t, tt, "the report", func() bool {
 		return a.frontAlert() != nil && a.frontAlert().report.Title == "Transaction lost while asleep" && tt.HasText("Reconnect")
 	})
-	added := a.notes[notes:]
+	added := a.notes.list[notes:]
 	if len(added) != 1 || !added[0].isError {
 		t.Fatalf("notes added: %+v", added)
 	}
@@ -225,14 +225,14 @@ func TestWakeFullPoolIsInconclusive(t *testing.T) {
 	cn := q.Conn
 	cn.Config.Engine = db.Postgres // checked as a server's
 	cn.DB().SQL.SetMaxOpenConns(1) // the editor's session holds the one connection
-	gen, notes := cn.Generation, len(a.notes)
+	gen, notes := cn.Generation, len(a.notes.list)
 	a.checkConnectionsAfterWake()
 	settle(t, a, tt)
 	if cn.Status != connection.StatusConnected || cn.Generation != gen || !q.OpenTx() {
 		t.Fatalf("status %v, generation %d (was %d), tx %v", cn.Status, cn.Generation, gen, q.OpenTx())
 	}
-	if len(a.notes) != notes || a.frontAlert() != nil {
-		t.Fatalf("notes %+v, alert %v", a.notes[notes:], a.frontAlert())
+	if len(a.notes.list) != notes || a.frontAlert() != nil {
+		t.Fatalf("notes %+v, alert %v", a.notes.list[notes:], a.frontAlert())
 	}
 }
 
@@ -304,7 +304,7 @@ func TestWakePasswordCommandNotifies(t *testing.T) {
 	if _, err := os.Stat(ran); err == nil {
 		t.Fatal("the password command ran")
 	}
-	n := a.notes[len(a.notes)-1]
+	n := a.notes.list[len(a.notes.list)-1]
 	if n.title != "Reconnect pg: its password command may ask you" || !slices.Contains(actionLabels(n), "Reconnect") {
 		t.Fatalf("last note %q, actions %q", n.title, actionLabels(n))
 	}
@@ -339,7 +339,7 @@ func TestWakeNeedsPasswordNotifies(t *testing.T) {
 	if len(a.flows) > 0 || a.frontAlert() != nil {
 		t.Fatalf("surface %d, alert %v", len(a.flows), a.frontAlert())
 	}
-	n := a.notes[len(a.notes)-1]
+	n := a.notes.list[len(a.notes.list)-1]
 	if n.title != "Reconnect pg: a password is needed" || !slices.Contains(actionLabels(n), "Reconnect") {
 		t.Fatalf("last note %q, actions %q", n.title, actionLabels(n))
 	}
@@ -361,7 +361,7 @@ func TestWakeNeedsTrustNotifies(t *testing.T) {
 	if a.confirm != nil || len(a.flows) > 0 || a.frontAlert() != nil {
 		t.Fatalf("confirm %v, surface %d, alert %v", a.confirm != nil, len(a.flows), a.frontAlert())
 	}
-	n := a.notes[len(a.notes)-1]
+	n := a.notes.list[len(a.notes.list)-1]
 	if !strings.HasPrefix(n.title, "Reconnect pg: ") || !slices.Contains(actionLabels(n), "Reconnect") {
 		t.Fatalf("last note %q, actions %q", n.title, actionLabels(n))
 	}
@@ -407,14 +407,14 @@ func TestWakeSkipsFileEngines(t *testing.T) {
 	live := cn.Store
 	t.Cleanup(func() { closeStore(live) })
 	cn.Store = deadStore(t)
-	gen, notes := cn.Generation, len(a.notes)
+	gen, notes := cn.Generation, len(a.notes.list)
 	a.checkConnectionsAfterWake()
 	settle(t, a, tt)
 	if cn.Status != connection.StatusConnected || cn.Generation != gen {
 		t.Fatalf("status %v, generation %d (was %d)", cn.Status, cn.Generation, gen)
 	}
-	if len(a.notes) != notes || a.frontAlert() != nil {
-		t.Fatalf("notes %+v", a.notes[notes:])
+	if len(a.notes.list) != notes || a.frontAlert() != nil {
+		t.Fatalf("notes %+v", a.notes.list[notes:])
 	}
 }
 
@@ -459,10 +459,10 @@ func TestIntegrationWakeKeepsLiveRedis(t *testing.T) {
 	cn := addConn(a, db.Config{ID: "rd", Name: "rd", Engine: db.Engine(rs.Engine), Host: redisserver.Host, Port: rs.Port})
 	tt := ui.NewTester(a.view, 1000, 700)
 	connectNow(t, a, tt, cn)
-	gen, notes := cn.Generation, len(a.notes)
+	gen, notes := cn.Generation, len(a.notes.list)
 	a.checkConnectionsAfterWake()
 	settle(t, a, tt)
-	if cn.Status != connection.StatusConnected || cn.Generation != gen || len(a.notes) != notes {
-		t.Fatalf("status %v, generation %d (was %d), notes %+v", cn.Status, cn.Generation, gen, a.notes[notes:])
+	if cn.Status != connection.StatusConnected || cn.Generation != gen || len(a.notes.list) != notes {
+		t.Fatalf("status %v, generation %d (was %d), notes %+v", cn.Status, cn.Generation, gen, a.notes.list[notes:])
 	}
 }

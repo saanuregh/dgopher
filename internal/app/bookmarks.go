@@ -40,16 +40,16 @@ func (a *App) bookmarks(p *project.Project) bookmarkList {
 	if info, err := os.Stat(filepath.Join(p.Dir, project.BookmarksFile)); err == nil {
 		mod = info.ModTime()
 	}
-	if l, ok := a.bookmarkLists[p.Dir]; ok && l.mod.Equal(mod) {
+	if l, ok := a.projectFiles.bookmarkLists[p.Dir]; ok && l.mod.Equal(mod) {
 		return l
 	}
 	var l bookmarkList
 	l.list, l.disk, l.err = project.LoadBookmarks(p)
 	l.mod = mod
-	if a.bookmarkLists == nil {
-		a.bookmarkLists = map[string]bookmarkList{}
+	if a.projectFiles.bookmarkLists == nil {
+		a.projectFiles.bookmarkLists = map[string]bookmarkList{}
 	}
-	a.bookmarkLists[p.Dir] = l
+	a.projectFiles.bookmarkLists[p.Dir] = l
 	return l
 }
 
@@ -64,7 +64,7 @@ func (a *App) changeBookmarks(p *project.Project, change func([]project.Bookmark
 	if _, err := project.SaveBookmarks(p, list, l.disk); err != nil {
 		return err
 	}
-	delete(a.bookmarkLists, p.Dir) // read again, with its new time
+	delete(a.projectFiles.bookmarkLists, p.Dir) // read again, with its new time
 	return nil
 }
 
@@ -77,7 +77,7 @@ func (a *App) bookmarkOf(n navNode) (*project.Project, project.Bookmark, bool) {
 		if p == nil {
 			return nil, project.Bookmark{}, false
 		}
-		return p, project.Bookmark{Name: a.fileName(p, s, n.name), File: p.StoredPath(a.filePath(p, n))}, true
+		return p, project.Bookmark{Name: a.fileName(p, s, n.name), File: p.StoredPath(filePath(p, n))}, true
 	}
 	cn := a.connByID(n.conn)
 	if cn == nil || cn.Project == nil {
@@ -281,7 +281,7 @@ func (a *App) renameBookmark(p *project.Project, n navNode) {
 	if !ok {
 		return
 	}
-	a.renaming = &renameForm{open: true, title: "Rename " + b.Name, name: b.Name, rename: func(name string) error {
+	a.dialogSlots.renaming = &renameForm{open: true, title: "Rename " + b.Name, name: b.Name, rename: func(name string) error {
 		name = strings.TrimSpace(name)
 		if name == "" {
 			return errors.New("Name the bookmark.")

@@ -56,7 +56,7 @@ func dbeaverFixture(t *testing.T, sqlite string) string {
 func openDBeaverFixture(t *testing.T, a *App, tt *ui.Tester, dir string) *dbeaverImport {
 	t.Helper()
 	a.openDBeaverImport(nil)
-	d := a.dbeaverImport
+	d := a.dialogSlots.dbeaverImport
 	if d == nil {
 		t.Fatal("the dialog did not open")
 	}
@@ -98,7 +98,7 @@ func TestImportFromDBeaver(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.dbeaverImport != nil {
+	if a.dialogSlots.dbeaverImport != nil {
 		t.Fatal("the dialog stayed open")
 	}
 	cn := a.connByName("Shop prod")

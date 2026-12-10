@@ -108,7 +108,7 @@ func TestSQLServerBackupDialog(t *testing.T) {
 	defer drop()
 	mustExec(t, cn.DB(), "CREATE DATABASE ["+name+"]", "CREATE TABLE ["+name+"].dbo.t (id int PRIMARY KEY)", "INSERT INTO ["+name+"].dbo.t VALUES (1)")
 	a.openBackup(cn, name, false)
-	b := a.backup
+	b := a.dialogSlots.backup
 	formats, _ := backupRules(db.SQLServer)
 	b.format = slices.Index(formats, db.BackupServerFile)
 	tt.Frame()
@@ -137,7 +137,7 @@ func TestSQLServerBackupDialog(t *testing.T) {
 	q.Run(query.RunScript)
 	testutil.WaitFor(t, tt, "the editor's transaction", func() bool { return q.OpenTx() })
 	a.openBackup(cn, name, true)
-	b = a.backup
+	b = a.dialogSlots.backup
 	b.path = name + ".bak"
 	a.startBackup(b)
 	if a.confirm != nil || !strings.Contains(b.err, "transaction") || !q.OpenTx() {

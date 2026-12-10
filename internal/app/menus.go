@@ -4,7 +4,6 @@ import (
 	"runtime"
 
 	"dgopher/internal/keymap"
-	"dgopher/internal/ui/widgets"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
 )
@@ -25,74 +24,17 @@ var menuCommands = []string{keymap.Settings, keymap.NewConnection, keymap.NewEdi
 	keymap.CloseTab, keymap.CloseAllTabs, keymap.ReopenTab, keymap.Palette, keymap.OpenTable, keymap.History, keymap.AuditLog, keymap.ToggleSidebar, keymap.FullScreen, keymap.Quit, keymap.OpenKeymap, keymap.NewNotebook, keymap.ToggleChat, keymap.ShowLatestError, keymap.PendingTransactions, keymap.ToggleNotifications,
 	keymap.ZoomIn, keymap.ZoomOut, keymap.ZoomReset}
 
-// menuAction is what a command of the menu bar does.
+// menuAction is what a command of the menu bar, or its key, does: one on
+// the active connection runs on it, or says why it cannot.
 func (a *App) menuAction(id string) func() {
-	if zoom := a.zoomAction(id); zoom != nil {
-		return zoom
+	for _, c := range appCommands() {
+		if c.id == id {
+			return func() { c.run(a) }
+		}
 	}
-	switch id {
-	case keymap.Settings:
-		return a.openSettings
-	case keymap.FullScreen:
-		return func() {
-			if w := a.window.native; w != nil {
-				w.SetFullScreen(!w.IsFullScreen())
-			}
-		}
-	case keymap.Quit:
-		return mygo.App.Quit // which asks first, in OnBeforeQuit
-	case keymap.NewConnection:
-		return func() { a.openConnForm(nil) }
-	case keymap.NewEditor:
-		return a.newEditor
-	case keymap.OpenScript:
-		return func() {
-			if cn := a.activeConn(); cn != nil && cn.Config.Engine.IsSQL() {
-				a.openSQLFile(cn)
-			} else {
-				a.ShowError("Choose a connection first", "A script opens in an editor of the connection chosen in the navigator.")
-			}
-		}
-	case keymap.OpenURL:
-		return a.openURLPalette
-	case keymap.AddFolder:
-		return a.addExistingProject
-	case keymap.CloseTab:
-		return a.closeActive
-	case keymap.CloseAllTabs:
-		return func() {
-			all := func(int, widgets.Tab) bool { return true }
-			a.closeTabs(a.focusedWindow().panes.Focused(), all)
-		}
-	case keymap.ReopenTab:
-		return a.reopenTab
-	case keymap.Palette:
-		return func() { a.openPalette(false) }
-	case keymap.OpenTable:
-		return func() { a.openPalette(true) }
-	case keymap.History:
-		return a.openHistory
-	case keymap.AuditLog:
-		return a.openAudit
-	case keymap.ShowLatestError:
-		return a.showLatestError
-	case keymap.PendingTransactions:
-		return a.openPendingTx
-	case keymap.ToggleNotifications:
-		return a.toggleNotificationsByKey
-	case keymap.ToggleSidebar:
-		return func() { a.layout.SidebarHidden = !a.layout.SidebarHidden }
-	case keymap.OpenKeymap:
-		return a.openKeymap
-	case keymap.ToggleChat:
-		return a.toggleChat
-	case keymap.NewNotebook:
-		return func() {
-			if cn := a.activeConn(); cn != nil && cn.Config.Engine.IsSQL() {
-				a.newNotebook(cn)
-			} else {
-				a.openPalette(false)
-			}
+	for _, c := range connectionCommands() {
+		if c.id == id && c.otherwise != nil {
+			return a.onActive(c)
 		}
 	}
 	panic("no menu command " + id)
@@ -105,13 +47,13 @@ const nativeMenuBar = runtime.GOOS == "darwin"
 
 // hasMenuBar is whether the app shows the system's menu bar: only where
 // the system has one, and with its windows, not in headless tests.
-func (a *App) hasMenuBar() bool { return nativeMenuBar && a.setMenu != nil }
+func (a *App) hasMenuBar() bool { return nativeMenuBar && a.system.setMenu != nil }
 
 // setMenuBar gives the app the system's menu bar where it has one, with the
 // commands' keys as they are set.
 func setMenuBar(a *App) {
 	if a.hasMenuBar() {
-		a.setMenu(buildMenu(a))
+		a.system.setMenu(buildMenu(a))
 	}
 }
 
@@ -135,53 +77,59 @@ type menuEntry struct {
 
 // appMenus are the app's menus: what File, View and Help hold.
 func (a *App) appMenus() []menuGroup {
-	cmd := func(label, id string) menuEntry { return menuEntry{label: label, id: id, run: a.menuAction(id)} }
+	cmd := func(id string) menuEntry {
+		c := appCommand(id)
+		return menuEntry{label: c.title, id: c.key, run: func() { c.run(a) }}
+	}
+	onActive := func(id string) menuEntry {
+		c := connectionCommandOf(id)
+		return menuEntry{label: c.title, id: c.key, run: a.onActive(c)}
+	}
+	// The list of keys shows no key: its key toggles it, which the window
+	// handles, Escape closing it as well.
+	keyless := func(id string) menuEntry {
+		e := cmd(id)
+		e.id = ""
+		return e
+	}
 	return []menuGroup{
 		{"File", []menuEntry{
-			cmd("New Connection…", keymap.NewConnection),
-			cmd("New SQL Editor", keymap.NewEditor),
-			cmd("New SQL Notebook", keymap.NewNotebook),
-			cmd("Open SQL Script…", keymap.OpenScript),
+			cmd(keymap.NewConnection),
+			cmd(keymap.NewEditor),
+			onActive(keymap.NewNotebook),
+			onActive(keymap.OpenScript),
 			{label: "Open Recent", openRecent: true},
-			cmd("Open URL…", keymap.OpenURL),
-			{label: "Run SQL File…", run: func() {
-				if cn := a.activeConn(); cn != nil && cn.Config.Engine.IsSQL() {
-					a.openSQLFileRun(cn, "")
-				} else {
-					a.ShowError("Choose a connection first", "A file runs on the connection chosen in the navigator.")
-				}
-			}},
+			cmd(keymap.OpenURL),
+			onActive(runSQLFileCommand),
 			{},
-			{label: "New Project…", run: func() { a.openNewProject(nil) }},
-			cmd("Add Existing Folder…", keymap.AddFolder),
+			cmd(newProjectCommand),
+			cmd(keymap.AddFolder),
 			{},
-			cmd("Close Tab", keymap.CloseTab),
-			cmd("Close All Tabs", keymap.CloseAllTabs),
-			cmd("Reopen Closed Tab", keymap.ReopenTab),
+			cmd(keymap.CloseTab),
+			cmd(keymap.CloseAllTabs),
+			cmd(keymap.ReopenTab),
 		}},
 		{"View", []menuEntry{
-			cmd("Command Palette", keymap.Palette),
-			cmd("Open Table…", keymap.OpenTable),
-			cmd("Query History", keymap.History),
-			cmd("Audit Log", keymap.AuditLog),
-			cmd("Pending Transactions", keymap.PendingTransactions),
-			cmd("Toggle Sidebar", keymap.ToggleSidebar),
-			cmd("AI Chat", keymap.ToggleChat),
+			cmd(keymap.Palette),
+			cmd(keymap.OpenTable),
+			cmd(keymap.History),
+			cmd(keymap.AuditLog),
+			cmd(keymap.PendingTransactions),
+			cmd(keymap.ToggleSidebar),
+			cmd(keymap.ToggleChat),
 			{},
-			cmd("Zoom In", keymap.ZoomIn),
-			cmd("Zoom Out", keymap.ZoomOut),
-			cmd("Actual Size", keymap.ZoomReset),
-			cmd("Toggle Full Screen", keymap.FullScreen),
+			cmd(keymap.ZoomIn),
+			cmd(keymap.ZoomOut),
+			cmd(keymap.ZoomReset),
+			cmd(keymap.FullScreen),
 		}},
-		// The list of keys shows no key: its key toggles it, which the
-		// window handles, Escape closing it as well.
 		{"Help", []menuEntry{
-			{label: "Keyboard Shortcuts", run: func() { a.shortcutsOpen = true }},
-			{label: "Customize Keyboard Shortcuts…", run: func() { a.keys = &keysEditor{open: true} }},
-			cmd("Open keymap.json", keymap.OpenKeymap),
+			keyless(keymap.ShortcutsList),
+			cmd(customizeKeysCommand),
+			cmd(keymap.OpenKeymap),
 			{},
-			{label: "Take the Tour", run: a.startTour},
-			{label: "What's New in DGopher", run: a.openWhatsNew},
+			cmd(tourCommand),
+			cmd(whatsNewCommand),
 		}},
 	}
 }
@@ -209,8 +157,9 @@ func buildMenu(a *App) *mygo.Menu {
 	}
 	menus := a.appMenus()
 	file, view, help := menus[0], menus[1], menus[2]
-	settings := &mygo.MenuItem{Label: "Settings…", Accelerator: accelerator(keymap.Settings),
-		Click: func(*mygo.MenuItem, *mygo.Window) { a.Post(a.openSettings) }}
+	open := appCommand(keymap.Settings)
+	settings := &mygo.MenuItem{Label: open.title, Accelerator: accelerator(open.key),
+		Click: func(*mygo.MenuItem, *mygo.Window) { a.Post(func() { open.run(a) }) }}
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{
 			{Role: mygo.RoleAbout},

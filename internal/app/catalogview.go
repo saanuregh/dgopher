@@ -45,7 +45,7 @@ func (v *catalogView) redactedSQL(sql string) string {
 func (a *App) openCatalogQueries(cn *connection.Conn) {
 	v := &catalogView{open: true, conn: cn}
 	v.list.Selected = &v.sel
-	a.catalogQueries = v
+	a.dialogSlots.catalogQueries = v
 }
 
 // shown are the entries the filter keeps.
@@ -63,8 +63,7 @@ func (v *catalogView) shown() []db.CatalogQuery {
 	return out
 }
 
-func (a *App) catalogQueriesView(c *ui.Context) {
-	v := a.catalogQueries
+func (v *catalogView) draw(a *App, c *ui.Context) bool {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	// The log grows as the app reads: taken again every second.
@@ -134,7 +133,7 @@ func (a *App) catalogQueriesView(c *ui.Context) {
 			})
 		}
 	})
-	if !v.open {
-		a.catalogQueries = nil
-	}
+	return v.open
 }
+
+func (*catalogView) onClose(*App) {}

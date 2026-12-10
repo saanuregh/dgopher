@@ -5,9 +5,11 @@ import (
 	"fmt"
 
 	"dgopher/internal/keymap"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/panes"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
+
 	"github.com/egoist/mygo/ui"
 )
 
@@ -27,7 +29,7 @@ func (a *App) paneNode(c *ui.Context, n *panes.Node) {
 
 // several reports whether the window shows more than one group, each
 // then with a tab bar of its own, as of the frame's start.
-func (a *App) several() bool { return a.window.several }
+func (a *App) several() bool { return a.current.several }
 
 // groupView draws a group: its tab bar when the window has several, the
 // tab in front, and where a dragged tab may go. The focus going into it,
@@ -35,7 +37,7 @@ func (a *App) several() bool { return a.window.several }
 func (a *App) groupView(c *ui.Context, g *panes.Group) {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
-	w := a.window
+	w := a.current
 	col := ui.Column(c.Key(fmt.Sprintf("group-%d", g.ID))).Grow(1).Shrink(1).MinWidth(0).MinHeight(0)
 	col.Children(func() {
 		if a.several() {
@@ -47,7 +49,7 @@ func (a *App) groupView(c *ui.Context, g *panes.Group) {
 					a.Post(func() { a.splitTab(w, g, panes.Right) })
 				}
 				if widgets.IconButton(c, widgets.IconX, "Close Group").Tooltip(keymap.Hint("Close the group: its tabs move beside", keymap.ClosePane)).Clicked() {
-					a.Post(func() { a.closeGroup(w, g) })
+					a.Post(func() { w.closeGroup(g) })
 				}
 			})
 			// Dropped on the bar past the tabs: last in the group.
@@ -143,7 +145,7 @@ func (a *App) pane(c *ui.Context, t widgets.Tab) {
 // chooseTab brings the tab at i of a group in front, as a click on it
 // does, and gives the group the window's keys.
 func (a *App) chooseTab(g *panes.Group, i int) {
-	a.window.panes.Focus(g)
+	a.current.panes.Focus(g)
 	g.Tabs.SelectAt(i)
 }
 
@@ -167,7 +169,7 @@ func (a *App) moveTabToGroup(w *window, t widgets.Tab, to *panes.Group, i int) {
 	if from.Tabs.Len() == 0 {
 		a.dropEmptyGroup(w, from)
 	}
-	w.focusWant = "editor"
+	w.focusWant = host.FocusEditor
 }
 
 // splitTab moves the tab in front of a group to a new group beside it in
@@ -186,7 +188,7 @@ func (a *App) splitTab(w *window, g *panes.Group, d panes.Direction) {
 		}
 		ng := w.panes.Split(g, d)
 		w.panes.Focus(ng)
-		a.window = w
+		a.current = w
 		a.duplicateQuery(q) // in front of the new group
 		return
 	}
@@ -213,17 +215,17 @@ func (a *App) moveTabToward(w *window, d panes.Direction) {
 }
 
 // focusGroup gives the keys to a group, and the focus to its tab.
-func (a *App) focusGroup(w *window, g *panes.Group) {
+func (w *window) focusGroup(g *panes.Group) {
 	if g == nil {
 		return
 	}
 	w.panes.Focus(g)
-	w.focusWant = "editor"
+	w.focusWant = host.FocusEditor
 }
 
 // closeGroup takes a group away, its tabs going to the group beside it,
 // unclosed: nothing in them is lost.
-func (a *App) closeGroup(w *window, g *panes.Group) {
+func (w *window) closeGroup(g *panes.Group) {
 	if w.panes.Len() < 2 || w.panes.Index(g) < 0 {
 		return
 	}
@@ -246,7 +248,7 @@ func (a *App) joinGroups(w *window) {
 	for w.panes.Len() > 1 {
 		for _, g := range w.panes.Groups() {
 			if g != w.panes.Focused() {
-				a.closeGroup(w, g)
+				w.closeGroup(g)
 				break
 			}
 		}

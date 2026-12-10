@@ -125,7 +125,7 @@ func (a *App) SwitchConnection(q *query.Tab, id string) {
 		nq.Path, nq.Saved = q.Path, text
 		g.Tabs.Insert(nq, at, pinned)
 		w.panes.Focus(g)
-		a.window = w
+		a.current = w
 	})
 }
 

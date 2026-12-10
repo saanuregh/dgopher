@@ -81,33 +81,33 @@ func TestConnectionFolders(t *testing.T) {
 
 	// From the project's name: its connections have no heading of their own.
 	chooseOn(t, tt, a.projectLabel(p), "New Folder…")
-	if a.renaming == nil || a.renaming.action != "Create" {
-		t.Fatalf("no new folder form: %+v", a.renaming)
+	if a.dialogSlots.renaming == nil || a.dialogSlots.renaming.action != "Create" {
+		t.Fatalf("no new folder form: %+v", a.dialogSlots.renaming)
 	}
 	for _, bad := range []string{" ", "a/b"} {
-		if err := a.renaming.rename(bad); err == nil {
+		if err := a.dialogSlots.renaming.rename(bad); err == nil {
 			t.Errorf("folder %q was made", bad)
 		}
 	}
-	if err := a.renaming.rename("Prod"); err != nil {
+	if err := a.dialogSlots.renaming.rename("Prod"); err != nil {
 		t.Fatal(err)
 	}
-	a.renaming = nil
+	a.dialogSlots.renaming = nil
 	a.askNewFolder(p, "", nil)
-	if err := a.renaming.rename("prod"); err == nil {
+	if err := a.dialogSlots.renaming.rename("prod"); err == nil {
 		t.Error("a second Prod, by case, was made")
 	}
-	a.renaming = nil
+	a.dialogSlots.renaming = nil
 	tt.Frame()
 	if got := navLabels(a); !slices.Equal(got, []string{"folder Prod", "conn Alpha", "conn mid", "conn zeta"}) {
 		t.Fatalf("folders first: %q", got)
 	}
 
 	chooseOn(t, tt, "Prod", "New Folder…")
-	if err := a.renaming.rename("EU"); err != nil {
+	if err := a.dialogSlots.renaming.rename("EU"); err != nil {
 		t.Fatal(err)
 	}
-	a.renaming = nil
+	a.dialogSlots.renaming = nil
 	tt.Frame()
 	chooseOn(t, tt, "zeta", "Move to Folder", "Prod/EU")
 	if zeta.Config.Folder != "Prod/EU" {
@@ -115,10 +115,10 @@ func TestConnectionFolders(t *testing.T) {
 	}
 	// New Folder… on a connection makes it beside it, and moves it in.
 	chooseOn(t, tt, "Alpha", "New Folder…")
-	if err := a.renaming.rename("Mine"); err != nil {
+	if err := a.dialogSlots.renaming.rename("Mine"); err != nil {
 		t.Fatal(err)
 	}
-	a.renaming = nil
+	a.dialogSlots.renaming = nil
 	if alpha.Config.Folder != "Mine" {
 		t.Fatalf("Alpha in %q", alpha.Config.Folder)
 	}
@@ -135,10 +135,10 @@ func TestConnectionFolders(t *testing.T) {
 	}
 
 	chooseOn(t, tt, "Prod", "Rename…")
-	if err := a.renaming.rename("Live"); err != nil {
+	if err := a.dialogSlots.renaming.rename("Live"); err != nil {
 		t.Fatal(err)
 	}
-	a.renaming = nil
+	a.dialogSlots.renaming = nil
 	if zeta.Config.Folder != "Live/EU" || !slices.Equal(p.Folders, []string{"Live", "Live/EU", "Mine"}) {
 		t.Fatalf("renamed: zeta in %q, folders %q", zeta.Config.Folder, p.Folders)
 	}
@@ -165,7 +165,7 @@ func TestConnectionFolders(t *testing.T) {
 		t.Errorf("moved though not saved: %q", zeta.Config.Folder)
 	}
 	a.askNewFolder(p, "", nil)
-	if err := a.renaming.rename("Other"); err == nil || slices.Contains(p.Folders, "Other") {
+	if err := a.dialogSlots.renaming.rename("Other"); err == nil || slices.Contains(p.Folders, "Other") {
 		t.Errorf("made though not saved: %v, %q", err, p.Folders)
 	}
 }
@@ -259,25 +259,25 @@ func TestConnectionFormFolder(t *testing.T) {
 	tall.Frame()
 	tall.Advance(time.Second) // the dialog comes in
 	testutil.Snapshot(t, tall, "connection-form-folder")
-	a.connForm.cfg.Folder = "Prod"
-	a.saveConnForm(a.connForm, false)
+	a.dialogSlots.connForm.cfg.Folder = "Prod"
+	a.saveConnForm(a.dialogSlots.connForm, false)
 	if cn.Config.Folder != "Prod" || !strings.Contains(projectFile(t, p), `"folder": "Prod"`) {
 		t.Fatalf("saved in %q:\n%s", cn.Config.Folder, projectFile(t, p))
 	}
-	a.connForm = nil
+	a.dialogSlots.connForm = nil
 
 	a.newConnIn(p, "Prod")
-	if a.connForm == nil || a.connForm.cfg.Folder != "Prod" {
-		t.Fatalf("new connection form: %+v", a.connForm)
+	if a.dialogSlots.connForm == nil || a.dialogSlots.connForm.cfg.Folder != "Prod" {
+		t.Fatalf("new connection form: %+v", a.dialogSlots.connForm)
 	}
 	other, err := a.addProject(newProjectDir(t, "else"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.connForm.project = other
+	a.dialogSlots.connForm.project = other
 	tt.Frame()
-	if a.connForm.cfg.Folder != "" {
-		t.Errorf("kept Prod in another project: %q", a.connForm.cfg.Folder)
+	if a.dialogSlots.connForm.cfg.Folder != "" {
+		t.Errorf("kept Prod in another project: %q", a.dialogSlots.connForm.cfg.Folder)
 	}
 }
 
@@ -297,7 +297,7 @@ func TestNavigatorButtonClicksThoughRowsDrag(t *testing.T) {
 	tt.Move(x+6, y+5)
 	tt.Release(x+6, y+5)
 	tt.Frame()
-	if a.connForm == nil {
+	if a.dialogSlots.connForm == nil {
 		t.Fatal("the button did not click")
 	}
 }

@@ -54,7 +54,7 @@ func openOptions(t *testing.T, env db.Environment, dark bool) (*App, *ui.Tester,
 	a := newTestApp(t)
 	tt := themedTester(a, 1200, 840, dark)
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.env, f.envChosen = map[db.Environment]int{db.Development: 0, db.Staging: 1, db.Production: 2}[env], true
 	tt.Frame()
 	tt.Advance(time.Second)

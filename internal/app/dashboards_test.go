@@ -37,7 +37,7 @@ func TestAddToDashboard(t *testing.T) {
 		a.NewQueryTab(lite, "", sql)
 		testutil.WaitFor(t, tt, "the editor", func() bool { _, ok := a.ActiveTab().(*query.Tab); return ok })
 		a.openAddToDashboard(a.ActiveTab().(*query.Tab))
-		x := a.addingPanel
+		x := a.dialogSlots.addingPanel
 		x.title = title
 		return x
 	}
@@ -72,7 +72,7 @@ func TestAddToDashboard(t *testing.T) {
 
 	a.saveWorkspace(true) // as on quit
 	b := startApp(t, st)
-	for _, tab := range b.tabs().All() {
+	for _, tab := range b.current.tabs().All() {
 		if d, ok := tab.(*dashboard.Tab); ok && d.Path == path {
 			return
 		}
@@ -94,10 +94,10 @@ func TestRenameAndDeleteProjectFiles(t *testing.T) {
 	tt.Frame()
 
 	a.askRenameDashboard(p, path)
-	if err := a.renaming.rename("Revenue"); err != nil {
+	if err := a.dialogSlots.renaming.rename("Revenue"); err != nil {
 		t.Fatal(err)
 	}
-	a.renaming = nil
+	a.dialogSlots.renaming = nil
 	renamed := dashboard.File(p, "", "Revenue")
 	d, ok := a.ActiveTab().(*dashboard.Tab)
 	if saved, err := dashboard.Load(renamed); !ok || d.Path != renamed || err != nil || saved.Name != "Revenue" {
@@ -120,8 +120,8 @@ func TestRenameAndDeleteProjectFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if _, err := os.Stat(renamed); !os.IsNotExist(err) || a.tabs().Len() != 0 {
-		t.Fatalf("the file stayed (%v), or its tab: %d", err, a.tabs().Len())
+	if _, err := os.Stat(renamed); !os.IsNotExist(err) || a.current.tabs().Len() != 0 {
+		t.Fatalf("the file stayed (%v), or its tab: %d", err, a.current.tabs().Len())
 	}
 
 	model := datamodel.File(p, "", "Shop")
@@ -129,7 +129,7 @@ func TestRenameAndDeleteProjectFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.askRenameModel(p, model)
-	if err := a.renaming.rename("Store"); err != nil {
+	if err := a.dialogSlots.renaming.rename("Store"); err != nil {
 		t.Fatal(err)
 	}
 	if m, err := datamodel.Load(datamodel.File(p, "", "Store")); err != nil || m.Name != "Store" {

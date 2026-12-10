@@ -269,8 +269,8 @@ func (t *TableTab) txBar(c *ui.Context) { t.Notice(c, t.Conn.Config.Name) }
 func (t *TableTab) View(c *ui.Context) {
 	a := t.a
 	pal := widgets.PaletteOf(c)
-	if want := a.FocusWant(); *want == "editor" && t.Page == PageData && a.KeysTo(t) {
-		*want = "results" // the tab chosen by its key: its rows take the keys
+	if want := a.FocusWant(); *want == host.FocusEditor && t.Page == PageData && a.KeysTo(t) {
+		*want = host.FocusResults // the tab chosen by its key: its rows take the keys
 	}
 	if a.KeysTo(t) && keymap.Pressed(c, keymap.Commit) {
 		t.endOpenTx(true)

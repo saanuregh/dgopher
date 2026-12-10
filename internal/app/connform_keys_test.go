@@ -29,11 +29,11 @@ func TestSheetKeys(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 840)
 	q := newAppEditor(t, a, tt, lite, "SELECT 1")
 	q.Path = writeSQL(t, "behind.sql", "-- as on disk")
-	tabs := a.tabs().Len()
+	tabs := a.current.tabs().Len()
 	a.openConnForm(nil)
 	tt.Frame()
 	tt.Advance(time.Second)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	a.chooseEngine(f, "SQLite")
 	f.cfg.Name, f.cfg.Database, f.focus = "shop", file, fieldDatabase
 	tt.Frame()
@@ -45,8 +45,8 @@ func TestSheetKeys(t *testing.T) {
 	tt.Key(testKey.Mods, testKey.Key)
 	tt.Frame()
 	testutil.WaitFor(t, tt, "the test", func() bool { return !f.testing })
-	if !f.passed() || a.tabs().Len() != tabs {
-		t.Fatalf("the test key: passed %v, tabs %d, want %d", f.passed(), a.tabs().Len(), tabs)
+	if !f.passed() || a.current.tabs().Len() != tabs {
+		t.Fatalf("the test key: passed %v, tabs %d, want %d", f.passed(), a.current.tabs().Len(), tabs)
 	}
 
 	a.chooseEngine(f, "PostgreSQL")
@@ -83,11 +83,11 @@ func TestSheetKeys(t *testing.T) {
 	tt.Frame()
 	tt.Key(saveKey.Mods, saveKey.Key)
 	tt.Frame()
-	if len(a.conns) != 2 || a.connForm != nil {
-		t.Fatalf("the save key: %d connections, sheet open %v", len(a.conns), a.connForm != nil)
+	if len(a.conns) != 2 || a.dialogSlots.connForm != nil {
+		t.Fatalf("the save key: %d connections, sheet open %v", len(a.conns), a.dialogSlots.connForm != nil)
 	}
-	if data, _ := os.ReadFile(q.Path); string(data) != "-- as on disk" || a.tabs().Len() != tabs {
-		t.Fatalf("the editor behind took a key: %q, %d tabs", data, a.tabs().Len())
+	if data, _ := os.ReadFile(q.Path); string(data) != "-- as on disk" || a.current.tabs().Len() != tabs {
+		t.Fatalf("the editor behind took a key: %q, %d tabs", data, a.current.tabs().Len())
 	}
 }
 

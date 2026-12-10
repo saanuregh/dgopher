@@ -71,7 +71,7 @@ func (a *App) openCopy(cn *connection.Conn, database, schema string, tables []st
 	for _, t := range tables {
 		x.tables = append(x.tables, copyTable{name: t, chosen: true})
 	}
-	a.copying = x
+	a.dialogSlots.copying = x
 	if len(tables) > 0 {
 		return
 	}
@@ -257,8 +257,7 @@ func (a *App) copyTable(ctx context.Context, from *connection.Conn, fromPool fun
 		})
 }
 
-func (a *App) copyView(c *ui.Context) {
-	x := a.copying
+func (x *copyDialog) draw(a *App, c *ui.Context) bool {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	var band *db.Config
@@ -300,11 +299,12 @@ func (a *App) copyView(c *ui.Context) {
 		})
 	})
 	x.dismiss.Keep(c, dlg, &x.open, x.inputs(a), x.running)
-	if !x.open {
-		if x.cancel != nil {
-			x.cancel()
-		}
-		a.copying = nil
+	return x.open
+}
+
+func (x *copyDialog) onClose(*App) {
+	if x.cancel != nil {
+		x.cancel()
 	}
 }
 

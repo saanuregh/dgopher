@@ -165,7 +165,7 @@ func (a *App) runTest(f *connForm, cfg db.Config) {
 				opened = true
 				server = identifyStore(ctx, store)
 				version = cfg.Engine.Label() + " " + server.shownVersion(cfg.Engine, store.ServerVersion(ctx))
-				tlsState = tlsStateOf(store)
+				tlsState = store.TLSState()
 				store.Close()
 			}
 		}

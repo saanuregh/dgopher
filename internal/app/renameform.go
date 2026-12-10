@@ -28,7 +28,7 @@ type renameForm struct {
 }
 
 func (a *App) askRename(p *project.Project, path string) {
-	a.renaming = &renameForm{open: true, title: "Rename " + filepath.Base(path), name: filepath.Base(path),
+	a.dialogSlots.renaming = &renameForm{open: true, title: "Rename " + filepath.Base(path), name: filepath.Base(path),
 		rename: func(name string) error { return a.renameQueryFile(p, path, name) }}
 }
 
@@ -55,8 +55,7 @@ func (a *App) renameQueryFile(p *project.Project, path, name string) error {
 	return nil
 }
 
-func (a *App) renameView(c *ui.Context) {
-	f := a.renaming
+func (f *renameForm) draw(a *App, c *ui.Context) bool {
 	widgets.Modal(c, &f.open, widgets.DialogSmall, func() {
 		ui.Column(c).Gap(10).Children(func() {
 			widgets.DialogTitle(c, f.title)
@@ -73,7 +72,7 @@ func (a *App) renameView(c *ui.Context) {
 			}
 		})
 	})
-	if !f.open {
-		a.renaming = nil
-	}
+	return f.open
 }
+
+func (*renameForm) onClose(*App) {}

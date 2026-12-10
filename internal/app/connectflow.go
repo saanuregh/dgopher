@@ -109,7 +109,7 @@ func (a *App) flowOf(cn *connection.Conn) *connectFlow {
 // connecting it in place: its questions and its failure show on the
 // sheet's route.
 func (a *App) sheetConnects(cn *connection.Conn) bool {
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	return f != nil && f.open && f.connecting == cn
 }
 

@@ -80,13 +80,13 @@ func (w connectionWork) loses() bool { return len(w.txs)+len(w.changes)+len(w.ru
 // writes runs as jobs.
 func (a *App) connectionWork(cn *connection.Conn) connectionWork {
 	var w connectionWork
-	if d := a.copying; d != nil && d.open && (d.from == cn || d.target.conn(a) == cn) {
+	if d := a.dialogSlots.copying; d != nil && d.open && (d.from == cn || d.target.conn(a) == cn) {
 		w.held = true
 	}
-	if d := a.rowCompare; d != nil && d.open && (d.from == cn || d.target.conn(a) == cn) {
+	if d := a.dialogSlots.rowCompare; d != nil && d.open && (d.from == cn || d.target.conn(a) == cn) {
 		w.held = true
 	}
-	if d := a.importing; d != nil && (d.open || d.running) && d.conn == cn {
+	if d := a.dialogSlots.importing; d != nil && (d.open || d.running) && d.conn == cn {
 		w.held = true
 	}
 	for _, t := range a.everyTab() {

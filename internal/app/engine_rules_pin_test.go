@@ -212,7 +212,7 @@ func TestPinBackupDialog(t *testing.T) {
 				}
 				add(fmt.Sprintf("%s restore=%v", e, restore), strings.Join(shown, " ")+
 					fmt.Sprintf(" note shown=%v", testutil.HasTextContaining(tt, r.BackupNote(restore)[:20])))
-				a.backup = nil
+				a.dialogSlots.backup = nil
 				tt.Frame()
 			}
 		}
@@ -313,7 +313,7 @@ func TestPinClearTextPassword(t *testing.T) {
 		a := newTestApp(t)
 		for _, e := range pinEngines {
 			a.openConnForm(nil)
-			f := a.connForm
+			f := a.dialogSlots.connForm
 			f.engine = e.Label()
 			f.cfg.Name, f.cfg.Host, f.cfg.ClearTextPassword = "c", "h", true
 			cfg := f.config()
@@ -327,7 +327,7 @@ func TestPinClearTextPassword(t *testing.T) {
 				}
 			}
 			add(string(e), fmt.Sprintf("form engine=%s keeps=%v details=%q", cfg.Engine, cfg.ClearTextPassword, rows))
-			a.connForm = nil
+			a.dialogSlots.connForm = nil
 		}
 	})
 }
@@ -498,14 +498,14 @@ func TestPinConnectionFormDatabaseField(t *testing.T) {
 		tt := ui.NewTester(a.view, 1200, 900)
 		for _, e := range db.Engines() {
 			a.openConnForm(nil)
-			a.syncEngineChoice(a.connForm, e)
+			a.dialogSlots.connForm.syncEngineChoice(e)
 			tt.Frame()
 			var shown []string
 			for _, l := range labels {
 				shown = append(shown, fmt.Sprintf("%s=%v", l, tt.HasText(l)))
 			}
 			add(string(e), strings.Join(shown, " "))
-			a.connForm = nil
+			a.dialogSlots.connForm = nil
 			tt.Frame()
 		}
 	})

@@ -121,7 +121,7 @@ func TestConnectionSheetLooks(t *testing.T) {
 			tt := ui.NewTester(a.view, w, h)
 			tt.SetDark(c.dark)
 			a.openConnForm(cn)
-			f := a.connForm
+			f := a.dialogSlots.connForm
 			if c.set != nil {
 				c.set(a, f)
 			}

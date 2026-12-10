@@ -36,15 +36,15 @@ func firstSheet(t *testing.T) (*App, *ui.Tester, *connForm) {
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
-	return a, tt, a.connForm
+	return a, tt, a.dialogSlots.connForm
 }
 
 // The first connection opens the sheet at once: where it is kept is a
 // row of the form, not a dialog before it.
 func TestFirstConnectionOpensSheet(t *testing.T) {
 	a, tt, f := firstSheet(t)
-	if f == nil || a.newProject != nil {
-		t.Fatalf("form %v, new project dialog %v", f != nil, a.newProject != nil)
+	if f == nil || a.dialogSlots.newProject != nil {
+		t.Fatalf("form %v, new project dialog %v", f != nil, a.dialogSlots.newProject != nil)
 	}
 	want := filepath.Join("~", "dgopher-projects", "main")
 	if f.saveIn != want || !tt.HasText("Save in") || !tt.HasText("A new project folder, to keep in Git: connections without passwords, and your .sql files.") ||
@@ -74,8 +74,8 @@ func TestFirstConnectionMakesProject(t *testing.T) {
 	}
 	tt.Frame()
 	dir := filepath.Join(os.Getenv("HOME"), "dgopher-projects", "main")
-	if len(a.projects) != 1 || a.projects[0].Dir != dir || len(a.conns) != 1 || a.connForm != nil {
-		t.Fatalf("projects %d, connections %d, sheet open %v, err %q", len(a.projects), len(a.conns), a.connForm != nil, f.err)
+	if len(a.projects) != 1 || a.projects[0].Dir != dir || len(a.conns) != 1 || a.dialogSlots.connForm != nil {
+		t.Fatalf("projects %d, connections %d, sheet open %v, err %q", len(a.projects), len(a.conns), a.dialogSlots.connForm != nil, f.err)
 	}
 	if fi, err := os.Stat(filepath.Join(dir, "queries")); err != nil || !fi.IsDir() {
 		t.Fatalf("no queries folder: %v", err)
@@ -157,7 +157,7 @@ func TestSaveInPicksFreeName(t *testing.T) {
 	}
 	a := newBareApp(t)
 	a.openConnForm(nil)
-	if want := filepath.Join("~", "dgopher-projects", "main-3"); a.connForm.saveIn != want {
-		t.Fatalf("save in %q, want %q", a.connForm.saveIn, want)
+	if want := filepath.Join("~", "dgopher-projects", "main-3"); a.dialogSlots.connForm.saveIn != want {
+		t.Fatalf("save in %q, want %q", a.dialogSlots.connForm.saveIn, want)
 	}
 }

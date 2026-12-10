@@ -97,7 +97,7 @@ func (a *App) serverSection(c *ui.Context, f *connForm, engine db.Engine) {
 			if ui.Segmented(c, &f.chProtocol, chProtocolLabels...).Label("Protocol").Changed() {
 				next := f.chProtocol
 				f.chProtocol = was
-				a.switchClickHouseProtocol(f, next)
+				f.switchClickHouseProtocol(next)
 			}
 		case topology:
 			ui.Segmented(c, &f.redisMode, redisModeLabels...).Label("Topology")
@@ -131,7 +131,7 @@ func (a *App) serverSection(c *ui.Context, f *connForm, engine db.Engine) {
 	case engine.IsDocument():
 		mongoServerFields(c, f, host("Host"), portCell, database(dbLabel, ""), port)
 	case topology:
-		a.redisServerFields(c, f, engine, mode, host, portCell, database, port)
+		f.redisServerFields(c, engine, mode, host, portCell, database, port)
 	default:
 		fieldRow(c, span(6, host("Host")), span(2, portCell), span(4, database(dbLabel, "")))
 		if connectionFields(engine).SID {
@@ -143,7 +143,7 @@ func (a *App) serverSection(c *ui.Context, f *connForm, engine db.Engine) {
 
 // redisServerFields are the servers of a key-value engine's topology:
 // one server, a cluster's nodes, or the sentinels watching a master.
-func (a *App) redisServerFields(c *ui.Context, f *connForm, engine db.Engine, mode db.RedisMode, host func(string) func(), port func(), database func(label, tip string) func(), defaultPort int) {
+func (f *connForm) redisServerFields(c *ui.Context, engine db.Engine, mode db.RedisMode, host func(string) func(), port func(), database func(label, tip string) func(), defaultPort int) {
 	keyValue, _ := db.KeyValue(engine)
 	separator := func() {
 		ui.Field(c, "Separator", func() {

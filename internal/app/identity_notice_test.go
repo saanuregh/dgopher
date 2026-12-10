@@ -38,7 +38,7 @@ func mismatchedConn(t *testing.T, a *App) *connection.Conn {
 // hasMismatchNote reports whether the notifications say that cn's server
 // is PostgreSQL, though it is set to CockroachDB.
 func hasMismatchNote(a *App, cn *connection.Conn) bool {
-	return slices.ContainsFunc(a.notes, func(n notification) bool {
+	return slices.ContainsFunc(a.notes.list, func(n notification) bool {
 		return strings.HasPrefix(n.title, cn.Config.Name+": this server is PostgreSQL ") && strings.HasSuffix(n.title, ", but the connection is set to CockroachDB.")
 	})
 }
@@ -54,7 +54,7 @@ func TestConnectMismatchOffersSwitch(t *testing.T) {
 	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
 	// Test Connection says it too, and switches the form alone.
 	a.openConnForm(cn)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	a.testConnection(f)
 	testutil.WaitFor(t, tt, "the test", func() bool { return !f.testing })
 	if !strings.HasPrefix(f.testResult, "Connected to PostgreSQL ") || !strings.HasSuffix(f.testResult, ", but the connection is set to CockroachDB.") {
@@ -71,7 +71,7 @@ func TestConnectMismatchOffersSwitch(t *testing.T) {
 	connectNow(t, a, tt, cn)
 	testutil.WaitFor(t, tt, "the notice", func() bool { return tt.HasText("Use PostgreSQL") })
 	if !hasMismatchNote(a, cn) {
-		t.Fatalf("no notification of the mismatch: %+v", a.notes)
+		t.Fatalf("no notification of the mismatch: %+v", a.notes.list)
 	}
 	if cn.Config.Engine != db.CockroachDB {
 		t.Fatalf("the engine changed unasked: %q", cn.Config.Engine)
@@ -82,8 +82,8 @@ func TestConnectMismatchOffersSwitch(t *testing.T) {
 	testutil.WaitFor(t, tt, "the switch", func() bool {
 		return cn.Config.Engine == db.Postgres && cn.Status == connection.StatusConnected
 	})
-	if a.connForm != nil && a.connForm.open {
-		t.Fatalf("the form stays open: %q", a.connForm.err)
+	if a.dialogSlots.connForm != nil && a.dialogSlots.connForm.open {
+		t.Fatalf("the form stays open: %q", a.dialogSlots.connForm.err)
 	}
 	saved, err := os.ReadFile(filepath.Join(cn.Project.Dir, project.File))
 	if err != nil || !strings.Contains(string(saved), `"engine": "postgres"`) {
@@ -112,10 +112,10 @@ func TestConnectRedisFamilyMismatch(t *testing.T) {
 	connectNow(t, a, tt, cn)
 	use := "Use " + server.Label()
 	testutil.WaitFor(t, tt, "the notice", func() bool { return tt.HasText(use) })
-	if !slices.ContainsFunc(a.notes, func(n notification) bool {
+	if !slices.ContainsFunc(a.notes.list, func(n notification) bool {
 		return strings.HasPrefix(n.title, "Cache: this server is "+server.Label()+" ") && strings.HasSuffix(n.title, ", but the connection is set to "+other.Label()+".")
 	}) {
-		t.Fatalf("no notification of the mismatch: %+v", a.notes)
+		t.Fatalf("no notification of the mismatch: %+v", a.notes.list)
 	}
 	if err := tt.Click(use); err != nil {
 		t.Fatal(err)
@@ -147,25 +147,25 @@ func TestConnectMismatchDismissRemembered(t *testing.T) {
 	connectNow(t, a, tt, cn)
 	testutil.WaitFor(t, tt, "the notice again", func() bool { return tt.HasText("Use PostgreSQL") })
 	// Don't Ask Again, from the notification, is kept.
-	i := slices.IndexFunc(a.notes, func(n notification) bool { return strings.Contains(n.title, ": this server is") })
+	i := slices.IndexFunc(a.notes.list, func(n notification) bool { return strings.Contains(n.title, ": this server is") })
 	if i < 0 {
 		t.Fatal("no notification")
 	}
-	j := slices.IndexFunc(a.notes[i].actions, func(x widgets.ErrorAction) bool { return x.Label == "Don't Ask Again" })
+	j := slices.IndexFunc(a.notes.list[i].actions, func(x widgets.ErrorAction) bool { return x.Label == "Don't Ask Again" })
 	if j < 0 {
-		t.Fatalf("actions %v", a.notes[i].actions)
+		t.Fatalf("actions %v", a.notes.list[i].actions)
 	}
-	a.notes[i].actions[j].Run()
+	a.notes.list[i].actions[j].Run()
 	// The notice from this connect closes, to see that none follows.
 	tt.Advance(time.Minute)
 	tt.Frame()
 	a.disconnect(cn)
-	notes := len(a.notes)
+	notes := len(a.notes.list)
 	connectNow(t, a, tt, cn)
 	for range 5 {
 		tt.Frame()
 	}
-	if tt.HasText("Use PostgreSQL") || slices.ContainsFunc(a.notes[notes:], func(n notification) bool { return strings.Contains(n.title, ": this server is") }) {
+	if tt.HasText("Use PostgreSQL") || slices.ContainsFunc(a.notes.list[notes:], func(n notification) bool { return strings.Contains(n.title, ": this server is") }) {
 		t.Fatal("the dismissed notice shows again")
 	}
 	if cn.Config.Engine != db.CockroachDB {
@@ -230,11 +230,11 @@ func TestNewConnectionListsPresets(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	cfg := a.connForm.config()
+	cfg := a.dialogSlots.connForm.config()
 	if cfg.Engine != db.Postgres || cfg.TLS != db.TLSVerifyFull || cfg.User != "postgres" || cfg.Database != "postgres" {
 		t.Fatalf("Supabase filled %+v", cfg)
 	}
-	if got := a.connForm.hostPlaceholder(); got != "*.supabase.co" {
+	if got := a.dialogSlots.connForm.hostPlaceholder(); got != "*.supabase.co" {
 		t.Errorf("host placeholder %q", got)
 	}
 	if err := tt.Click("Supabase (PostgreSQL)"); err != nil {
@@ -245,10 +245,10 @@ func TestNewConnectionListsPresets(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if cfg := a.connForm.config(); cfg.Engine != db.Postgres || cfg.TLS != db.TLSVerifyFull || cfg.Database != "neondb" {
+	if cfg := a.dialogSlots.connForm.config(); cfg.Engine != db.Postgres || cfg.TLS != db.TLSVerifyFull || cfg.Database != "neondb" {
 		t.Fatalf("Neon filled %+v", cfg)
 	}
-	if got := a.connForm.hostPlaceholder(); got != "*.neon.tech" {
+	if got := a.dialogSlots.connForm.hostPlaceholder(); got != "*.neon.tech" {
 		t.Errorf("host placeholder %q", got)
 	}
 }
@@ -267,7 +267,7 @@ func cockroachConn(a *App, id string) *connection.Conn {
 // the connection named name.
 func noticeAction(t *testing.T, a *App, name, label string) func() {
 	t.Helper()
-	for _, n := range a.notes {
+	for _, n := range a.notes.list {
 		if !strings.HasPrefix(n.title, name+": ") {
 			continue
 		}
@@ -275,7 +275,7 @@ func noticeAction(t *testing.T, a *App, name, label string) func() {
 			return n.actions[j].Run
 		}
 	}
-	t.Fatalf("no %q for %s in %+v", label, name, a.notes)
+	t.Fatalf("no %q for %s in %+v", label, name, a.notes.list)
 	return nil
 }
 
@@ -311,7 +311,7 @@ func TestIdentitySwitchAsksUnreadPassword(t *testing.T) {
 	a, _, cn := newLockedKeychainApp(t, cfg)
 	a.offerIdentifiedEngine(cn, postgresServer)
 	noticeAction(t, a, "pg", "Use PostgreSQL")()
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	if f == nil || !f.open || !strings.Contains(f.err, "password") || f.engine != db.Postgres.Label() {
 		t.Fatalf("form %+v", f)
 	}
@@ -326,10 +326,10 @@ func TestIdentitySwitchKeepsOpenForm(t *testing.T) {
 	cn := cockroachConn(a, "crdb")
 	a.offerIdentifiedEngine(cn, postgresServer)
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.cfg.Name = "being typed"
 	noticeAction(t, a, "crdb", "Use PostgreSQL")()
-	if a.connForm != f || !f.open || f.cfg.Name != "being typed" || cn.Config.Engine != db.CockroachDB {
+	if a.dialogSlots.connForm != f || !f.open || f.cfg.Name != "being typed" || cn.Config.Engine != db.CockroachDB {
 		t.Fatalf("the form was replaced, or the connection is %q", cn.Config.Engine)
 	}
 	if !slices.ContainsFunc(a.toasts, func(p pendingToast) bool { return strings.Contains(p.text, "connection form") }) {
@@ -348,7 +348,7 @@ func TestIdentitySwitchStale(t *testing.T) {
 	changed.Config.Engine = db.YugabyteDB
 	noticeAction(t, a, "moved", "Use PostgreSQL")()
 	noticeAction(t, a, "changed", "Use PostgreSQL")()
-	if moved.Config.Engine != db.CockroachDB || changed.Config.Engine != db.YugabyteDB || (a.connForm != nil && a.connForm.open) {
+	if moved.Config.Engine != db.CockroachDB || changed.Config.Engine != db.YugabyteDB || (a.dialogSlots.connForm != nil && a.dialogSlots.connForm.open) {
 		t.Fatalf("switched: %q, %q", moved.Config.Engine, changed.Config.Engine)
 	}
 }
@@ -361,7 +361,7 @@ func TestIdentityDismissalRenamed(t *testing.T) {
 	if err := a.renameConn(cn, "renamed"); err != nil {
 		t.Fatal(err)
 	}
-	if !a.identityDismissed(cn, postgresServer) {
+	if !identityDismissed(cn, postgresServer) {
 		t.Fatal("the dismissal was lost")
 	}
 }

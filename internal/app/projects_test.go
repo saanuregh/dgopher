@@ -183,7 +183,7 @@ func TestMissingProjectStaysListed(t *testing.T) {
 	}
 	homeIn(t)
 	b.openConnForm(nil)
-	if f := b.connForm; f == nil || f.project != nil || f.saveIn == "" {
+	if f := b.dialogSlots.connForm; f == nil || f.project != nil || f.saveIn == "" {
 		t.Fatal("a connection form would keep its connection in a project that cannot be read")
 	}
 }
@@ -250,7 +250,7 @@ func TestHistoryPerProject(t *testing.T) {
 		t.Fatalf("another project's history: %+v", h)
 	}
 	a.openHistory()
-	if a.history == nil || a.history.project != p1 {
+	if a.dialogSlots.history == nil || a.dialogSlots.history.project != p1 {
 		t.Fatal("the history did not open for the editor's project")
 	}
 }
@@ -263,7 +263,7 @@ func TestClearHistoryButton(t *testing.T) {
 	}
 	tt := ui.NewTester(a.view, 1200, 800)
 	a.openHistoryOf(p)
-	testutil.WaitFor(t, tt, "entries", func() bool { return len(a.history.entries) == 1 })
+	testutil.WaitFor(t, tt, "entries", func() bool { return len(a.dialogSlots.history.entries) == 1 })
 	if err := tt.Click("Clear History…"); err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +307,7 @@ func TestSidebarListsProjects(t *testing.T) {
 func TestStorageNotes(t *testing.T) {
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "Billing", "db", "pw"
 	f.envChosen = true
 	cfg := f.config()
@@ -344,7 +344,7 @@ func TestStorageNotes(t *testing.T) {
 func TestOnlyTheChosenSourceIsKept(t *testing.T) {
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "x", "db", "typed"
 	f.envChosen = true
 	f.source = passwordSources[trust.SourceCommand]
@@ -427,7 +427,7 @@ func TestOwnConnectionIsTrusted(t *testing.T) {
 	a := newTestApp(t)
 	file := writeSQL(t, "own.sqlite", "")
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.engine = db.SQLite.Label()
 	f.cfg.Name, f.cfg.Database = "own", file
 	a.saveConnForm(f, false)
@@ -492,8 +492,8 @@ func TestUntouchedEditorFileIsDeleted(t *testing.T) {
 	look := newAppEditor(t, a, tt, cn, "SELECT * FROM t;")
 	kept := newAppEditor(t, a, tt, cn, "")
 	kept.Editor.Replace(len(kept.Editor.Text()), len(kept.Editor.Text()), "SELECT 'kept';")
-	a.closeTab(a.tabs().Index(widgets.Tab(look)))
-	a.closeTab(a.tabs().Index(widgets.Tab(kept)))
+	a.closeTab(a.current.tabs().Index(widgets.Tab(look)))
+	a.closeTab(a.current.tabs().Index(widgets.Tab(kept)))
 	if _, err := os.Stat(look.Path); err == nil {
 		t.Fatal("an untouched editor left its file")
 	}
@@ -510,7 +510,7 @@ func TestRenameQueryFile(t *testing.T) {
 	q := newAppEditor(t, a, tt, cn, "SELECT 1;")
 	old := q.Path
 	a.askRename(p, old)
-	if err := a.renaming.rename("monthly report"); err != nil {
+	if err := a.dialogSlots.renaming.rename("monthly report"); err != nil {
 		t.Fatal(err)
 	}
 	want := filepath.Join(p.Queries, "monthly report.sql")
@@ -528,7 +528,7 @@ func TestRenameQueryFile(t *testing.T) {
 	// A name in use is refused.
 	os.WriteFile(filepath.Join(p.Queries, "taken.sql"), nil, 0o644)
 	a.askRename(p, want)
-	if err := a.renaming.rename("taken"); err == nil {
+	if err := a.dialogSlots.renaming.rename("taken"); err == nil {
 		t.Fatal("renamed over another file")
 	}
 }
@@ -553,7 +553,7 @@ func TestDeclinedTrustPromptSticks(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "r", Name: "r", Engine: db.SQLite, Database: filepath.Join(t.TempDir(), "x.sqlite"), AutoConnect: true})
 	a.settings.TrustedShared = nil
-	a.tabs().Add(query.New(a, cn, "", "q.sql", "SELECT 1;"))
+	a.current.tabs().Add(query.New(a, cn, "", "q.sql", "SELECT 1;"))
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	first := asked(a, stepAgree)
@@ -578,25 +578,25 @@ func TestTestButtonAsksForAPulledCommand(t *testing.T) {
 	cn := addConn(a, db.Config{ID: "r", Name: "r", Engine: db.Redis, Host: "127.0.0.1", Port: 1, PasswordCommand: "touch " + marker})
 	a.settings.TrustedShared = nil
 	a.openConnForm(cn)
-	a.testConnection(a.connForm)
+	a.testConnection(a.dialogSlots.connForm)
 	time.Sleep(200 * time.Millisecond)
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("Test ran a pulled command without asking")
 	}
-	if q := a.connForm.question; q == nil || q.step != stepAgree {
+	if q := a.dialogSlots.connForm.question; q == nil || q.step != stepAgree {
 		t.Fatal("Test did not ask")
 	}
 	// Renamed only, it stays as untrusted as it came.
-	a.connForm.cfg.Name = "renamed"
-	a.saveConnForm(a.connForm, false)
+	a.dialogSlots.connForm.cfg.Name = "renamed"
+	a.saveConnForm(a.dialogSlots.connForm, false)
 	if a.trusted(cn) {
 		t.Fatal("a rename trusted a pulled command")
 	}
 	// So does one moved to another folder.
 	cn.Project.Folders = []string{"Prod"}
 	a.openConnForm(cn)
-	a.connForm.cfg.Folder = "Prod"
-	a.saveConnForm(a.connForm, false)
+	a.dialogSlots.connForm.cfg.Folder = "Prod"
+	a.saveConnForm(a.dialogSlots.connForm, false)
 	if cn.Config.Folder != "Prod" || a.trusted(cn) {
 		t.Fatalf("moved to %q: trusted %v", cn.Config.Folder, a.trusted(cn))
 	}
@@ -623,7 +623,7 @@ func TestFingerprintCoversTransportSecurity(t *testing.T) {
 func TestEditAndDuplicateKeepSecrets(t *testing.T) {
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Host, f.cfg.PasswordEnv = "env", "db", "DGOPHER_X"
 	f.envChosen = true
 	f.source = passwordSources[trust.SourceEnv]
@@ -632,12 +632,12 @@ func TestEditAndDuplicateKeepSecrets(t *testing.T) {
 	a.saveConnForm(f, false)
 	cn := a.conns[0]
 	a.openConnForm(cn)
-	a.saveConnForm(a.connForm, false)
+	a.saveConnForm(a.dialogSlots.connForm, false)
 	if pw, _ := a.st.Secrets().Get(trust.KeychainKey(&cn.Config, "ssh-password")); pw != "sshpw" {
 		t.Fatalf("SSH password after an edit that changed nothing: %q", pw)
 	}
 	a.openConnForm(nil)
-	f = a.connForm
+	f = a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "kc", "db2", "s3cret"
 	f.envChosen = true
 	a.saveConnForm(f, false)
@@ -666,7 +666,7 @@ func TestConflictedTextSurvivesRestart(t *testing.T) {
 	testutil.WaitFor(t, tt, "the conflict", func() bool { return q.DiskConflict != "" })
 	a.saveWorkspace(true) // as on quit
 	b := startApp(t, st)
-	r := b.tabs().At(0).(*query.Tab)
+	r := b.current.tabs().At(0).(*query.Tab)
 	if r.Editor.Text() != "SELECT 'mine';" || r.Saved != "SELECT 'pulled';" || r.DiskConflict == "" {
 		t.Fatalf("restored %q over %q, conflict %q", r.Editor.Text(), r.Saved, r.DiskConflict)
 	}
@@ -699,7 +699,7 @@ func TestNewConnectionFromProjectMenu(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	other, _ := a.addProject(newProjectDir(t, "other"))
-	a.tabs().Add(query.New(a, cn, "", "q.sql", ""))
+	a.current.tabs().Add(query.New(a, cn, "", "q.sql", ""))
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	if err := tt.RightClick("other"); err != nil {
@@ -709,8 +709,8 @@ func TestNewConnectionFromProjectMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.connForm == nil || a.connForm.project != other {
-		t.Fatalf("the form is for %+v", a.connForm)
+	if a.dialogSlots.connForm == nil || a.dialogSlots.connForm.project != other {
+		t.Fatalf("the form is for %+v", a.dialogSlots.connForm)
 	}
 }
 
@@ -720,7 +720,7 @@ func TestRefusedSaveChangesNothing(t *testing.T) {
 	p := a.projects[0]
 	os.WriteFile(filepath.Join(p.Dir, project.File), []byte("{\"connections\": []}\n"), 0o644)
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "x", "db", "s3cret"
 	f.envChosen = true
 	trusted := len(a.settings.TrustedShared)
@@ -740,7 +740,7 @@ func TestTestConnectionAsksForThePassword(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1200, 800)
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	pg := testutil.PGConfig()
 	f.cfg.Name, f.cfg.Host, f.cfg.User, f.cfg.Database = "ask", pg.Host, pg.User, pg.Database
 	f.port = "15432"
@@ -829,7 +829,7 @@ func TestRestoredEditorWaitsToConnect(t *testing.T) {
 	for range 5 {
 		tt.Frame()
 	}
-	q := b.tabs().At(0).(*query.Tab)
+	q := b.current.tabs().At(0).(*query.Tab)
 	if q.Conn.Status != connection.StatusIdle || !hasExact(tt, "Connect") {
 		t.Fatalf("restored editor: status %v, %q", q.Conn.Status, tt.Texts())
 	}
@@ -879,14 +879,14 @@ func TestDuplicateEditor(t *testing.T) {
 	if err := tt.ChooseMenuItem("Duplicate"); err != nil {
 		t.Fatalf("%v: menu %q", err, tt.Menu())
 	}
-	testutil.WaitFor(t, tt, "the third copy", func() bool { return a.tabs().Len() == 3 })
+	testutil.WaitFor(t, tt, "the third copy", func() bool { return a.current.tabs().Len() == 3 })
 	// From the palette.
 	for _, it := range a.paletteItems(false) {
 		if it.title == "Duplicate Editor" {
 			it.run()
 		}
 	}
-	testutil.WaitFor(t, tt, "the fourth copy", func() bool { return a.tabs().Len() == 4 })
+	testutil.WaitFor(t, tt, "the fourth copy", func() bool { return a.current.tabs().Len() == 4 })
 }
 
 // The sidebar's menu of a query file duplicates it too: a file no editor
@@ -910,7 +910,7 @@ func TestDuplicateQueryFileFromSidebar(t *testing.T) {
 	if err := tt.ChooseMenuItem("Duplicate"); err != nil {
 		t.Fatalf("%v: menu %q", err, tt.Menu())
 	}
-	testutil.WaitFor(t, tt, "the copy", func() bool { return a.tabs().Len() == 1 })
+	testutil.WaitFor(t, tt, "the copy", func() bool { return a.current.tabs().Len() == 1 })
 	d := a.ActiveTab().(*query.Tab)
 	if d.Conn != cn || d.Editor.Text() != text || filepath.Base(d.Path) == "report.sql" {
 		t.Fatalf("the copy: %s on %s, %q", d.Path, d.Conn.Config.ID, d.Editor.Text())
@@ -970,8 +970,8 @@ func TestRestoredEditorFollowsItsHeader(t *testing.T) {
 	os.WriteFile(q.Path, []byte("-- connection: beta\n\nSELECT 1;"), 0o644)
 
 	b := startApp(t, st)
-	if b.tabs().Len() != 1 || b.tabs().At(0).Connection().Config.ID != b.projects[0].Prefix+"beta" {
-		t.Fatalf("restored %v", b.tabs().Tabs())
+	if b.current.tabs().Len() != 1 || b.current.tabs().At(0).Connection().Config.ID != b.projects[0].Prefix+"beta" {
+		t.Fatalf("restored %v", b.current.tabs().Tabs())
 	}
 }
 
@@ -1017,8 +1017,8 @@ func TestAutoConnectAtStartFailsQuietly(t *testing.T) {
 	if b.frontAlert() != nil {
 		t.Fatalf("a dialog at start: %+v", b.frontAlert().report)
 	}
-	if n := len(b.notes); n == 0 || !b.notes[n-1].isError {
-		t.Fatalf("notes %+v", b.notes)
+	if n := len(b.notes.list); n == 0 || !b.notes.list[n-1].isError {
+		t.Fatalf("notes %+v", b.notes.list)
 	}
 }
 
@@ -1030,7 +1030,7 @@ func TestConnFormAutoConnect(t *testing.T) {
 	a.openConnForm(nil)
 	tt := ui.NewTester(a.view, 1000, 1400)
 	tt.Frame()
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	if f.cfg.AutoConnect {
 		t.Fatal("a new connection auto-connects")
 	}
@@ -1057,7 +1057,7 @@ func TestConnFormSections(t *testing.T) {
 	tt := ui.NewTester(a.view, 1000, 900)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-form-general")
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	for _, l := range []string{"Server", "Sign in", "Safety", "Shown as", "Network", "Options", "Host"} {
 		if !tt.HasText(l) {
 			t.Fatalf("server form has no %q: %q", l, tt.Texts())
@@ -1071,7 +1071,7 @@ func TestConnFormSections(t *testing.T) {
 	if _, ok := tt.Find("SSH host"); !ok || !tt.HasText("Choose a Private Key") {
 		t.Fatalf("the SSH tunnel opened no fields: %q", tt.Texts())
 	}
-	a.syncEngineChoice(f, db.DuckDB)
+	f.syncEngineChoice(db.DuckDB)
 	tt.Frame()
 	if tt.HasText("Network") || tt.HasText("Sign in") || !tt.HasText("File") || !tt.HasText("Database file") {
 		t.Fatalf("file form: %q", tt.Texts())
@@ -1090,7 +1090,7 @@ func TestCommitModeRoundTrip(t *testing.T) {
 	} {
 		cn := &connection.Conn{Config: db.Config{ID: "c", Name: "c", Engine: db.SQLite, Database: ":memory:", Env: db.Development, Commit: c.in}, Project: a.projects[0]}
 		a.openConnForm(cn)
-		if got := a.connForm.config().Commit; got != c.out {
+		if got := a.dialogSlots.connForm.config().Commit; got != c.out {
 			t.Errorf("commit %q saved as %q, want %q", c.in, got, c.out)
 		}
 	}
@@ -1107,14 +1107,14 @@ func TestConnFormColor(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if got := a.connForm.config().Color; got != "#7c3aed" {
+	if got := a.dialogSlots.connForm.config().Color; got != "#7c3aed" {
 		t.Fatalf("color %q", got)
 	}
 	if err := tt.Click("The environment's (Development)"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if got := a.connForm.config().Color; got != "" {
+	if got := a.dialogSlots.connForm.config().Color; got != "" {
 		t.Fatalf("color %q after choosing the environment's", got)
 	}
 }
@@ -1128,7 +1128,7 @@ func TestMalformedColor(t *testing.T) {
 	}
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Color = "pg", "red"
 	a.saveConnForm(f, false)
 	if !strings.Contains(f.err, "#rrggbb") || len(a.conns) != 0 {
@@ -1245,8 +1245,8 @@ func TestConnFormSentinel(t *testing.T) {
 	a := newTestApp(t)
 	a.openConnForm(nil)
 	tt := ui.NewTester(a.view, 1000, 1000)
-	f := a.connForm
-	a.syncEngineChoice(f, db.Redis)
+	f := a.dialogSlots.connForm
+	f.syncEngineChoice(db.Redis)
 	f.redisMode = slices.Index(redisModes, db.RedisSentinel)
 	tt.Frame()
 	if !tt.HasText("A sentinel") || !tt.HasText("Master name") || !tt.HasText("Sentinel password") {
@@ -1274,8 +1274,8 @@ func TestConnFormSentinel(t *testing.T) {
 
 	// Back to one server: what only a topology used goes.
 	a.openConnForm(a.conns[0])
-	a.connForm.redisMode = 0
-	if got := a.connForm.config(); got.Redis != (db.RedisConfig{}) {
+	a.dialogSlots.connForm.redisMode = 0
+	if got := a.dialogSlots.connForm.config(); got.Redis != (db.RedisConfig{}) {
 		t.Fatalf("one server keeps %+v", got.Redis)
 	}
 }
@@ -1287,24 +1287,24 @@ func TestConnFormClickHouseProtocol(t *testing.T) {
 	a := newTestApp(t)
 	a.openConnForm(nil)
 	tt := ui.NewTester(a.view, 1000, 1000)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	tt.Frame()
 	if tt.HasText("Protocol") {
 		t.Fatal("PostgreSQL offers a protocol")
 	}
-	a.syncEngineChoice(f, db.ClickHouse)
+	f.syncEngineChoice(db.ClickHouse)
 	tt.Frame()
 	if !tt.HasText("Protocol") || f.chProtocol != 0 {
 		t.Fatalf("ClickHouse form: protocol %d, %q", f.chProtocol, tt.Texts())
 	}
 	f.port = "9000"
-	a.switchClickHouseProtocol(f, 1)
+	f.switchClickHouseProtocol(1)
 	if f.port != "" || f.chProtocol != 1 {
 		t.Fatalf("to HTTP: port %q, protocol %d", f.port, f.chProtocol)
 	}
 	f.port = "9100"
-	a.switchClickHouseProtocol(f, 0)
-	a.switchClickHouseProtocol(f, 1)
+	f.switchClickHouseProtocol(0)
+	f.switchClickHouseProtocol(1)
 	if f.port != "9100" {
 		t.Fatalf("a port of the user's own went: %q", f.port)
 	}
@@ -1323,19 +1323,19 @@ func TestConnFormClickHouseProtocol(t *testing.T) {
 	cn := a.conns[0]
 	cn.Config.ClickHouseProtocol, cn.Config.Port = db.ClickHouseByPort, 8443
 	a.openConnForm(cn)
-	if a.connForm.chProtocol != 1 {
+	if a.dialogSlots.connForm.chProtocol != 1 {
 		t.Fatal("a legacy 8443 connection does not show HTTP")
 	}
-	a.syncEngineChoice(a.connForm, db.Postgres)
-	if got := a.connForm.config(); got.ClickHouseProtocol != db.ClickHouseByPort || got.Port != 0 {
+	a.dialogSlots.connForm.syncEngineChoice(db.Postgres)
+	if got := a.dialogSlots.connForm.config(); got.ClickHouseProtocol != db.ClickHouseByPort || got.Port != 0 {
 		t.Fatalf("PostgreSQL keeps protocol %q, port %d", got.ClickHouseProtocol, got.Port)
 	}
 
 	// A JDBC URL picks the protocol.
 	a.openConnForm(nil)
-	a.connForm.query = "jdbc:clickhouse:https://ch.example.com/logs"
-	a.fillFromURL(a.connForm)
-	if got := a.connForm.config(); got.ClickHouseProtocol != db.ClickHouseHTTP || got.TLS != db.TLSVerifyFull {
+	a.dialogSlots.connForm.query = "jdbc:clickhouse:https://ch.example.com/logs"
+	a.fillFromURL(a.dialogSlots.connForm)
+	if got := a.dialogSlots.connForm.config(); got.ClickHouseProtocol != db.ClickHouseHTTP || got.TLS != db.TLSVerifyFull {
 		t.Fatalf("from URL: %+v", got)
 	}
 }
@@ -1346,7 +1346,7 @@ func TestConnFormClickHouseProtocol(t *testing.T) {
 func TestCloudIdentityForm(t *testing.T) {
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.engine = db.MySQL.Label()
 	f.cfg.Name, f.cfg.Host, f.cfg.User, f.cfg.Password = "Orders", "orders.rds.amazonaws.com", "app", "typed"
 	f.envChosen = true
@@ -1387,7 +1387,7 @@ func TestCloudIdentityForm(t *testing.T) {
 func TestConnectionEnvironmentChosen(t *testing.T) {
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Host = "orders", "orders.example.com"
 	a.saveConnForm(f, false)
 	if len(a.conns) != 0 || !f.envAsked || !strings.Contains(f.err, "orders.example.com") {
@@ -1406,14 +1406,14 @@ func TestConnectionEnvironmentChosen(t *testing.T) {
 
 	// Editing what does not move it asks nothing; moving it asks again.
 	a.openConnForm(a.conns[0])
-	f = a.connForm
+	f = a.dialogSlots.connForm
 	f.cfg.Name = "orders 2"
 	a.saveConnForm(f, false)
 	if f.err != "" || a.conns[0].Config.Name != "orders 2" {
 		t.Fatalf("a rename asked: %q", f.err)
 	}
 	a.openConnForm(a.conns[0])
-	f = a.connForm
+	f = a.dialogSlots.connForm
 	f.cfg.Host = "orders-prod.example.com"
 	a.saveConnForm(f, false)
 	if a.conns[0].Config.Host != "orders.example.com" || !f.envAsked {
@@ -1421,7 +1421,7 @@ func TestConnectionEnvironmentChosen(t *testing.T) {
 	}
 
 	a.openConnForm(nil)
-	f = a.connForm
+	f = a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Host = "local", "127.0.0.1"
 	a.saveConnForm(f, false)
 	if f.err != "" || len(a.conns) != 2 {
@@ -1454,7 +1454,7 @@ func TestFieldDescriptionBelowInput(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1200, 900)
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.cfg.SSH.Enabled, f.sshSource, f.sshPassword = true, sshSources[1], true
 	f.focus = fieldSSHSecret
 	tt.Frame()
@@ -1491,15 +1491,15 @@ func TestSectionNewButtons(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.renaming == nil || a.renaming.title != "New Dashboard" || a.nav.tree.Open.Has(dashboards) {
-		t.Fatalf("asked %+v, section open %v", a.renaming, a.nav.tree.Open.Has(dashboards))
+	if a.dialogSlots.renaming == nil || a.dialogSlots.renaming.title != "New Dashboard" || a.nav.tree.Open.Has(dashboards) {
+		t.Fatalf("asked %+v, section open %v", a.dialogSlots.renaming, a.nav.tree.Open.Has(dashboards))
 	}
 	tt.Key(0, ui.KeyEscape)
 	if err := tt.Click("New Data Model…"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.newModel == nil || a.newModel.project != a.projects[0] {
+	if a.dialogSlots.newModel == nil || a.dialogSlots.newModel.project != a.projects[0] {
 		t.Fatal("no data model asked for")
 	}
 	if !tt.HasText("New SQL Editor") || !tt.HasText("New Connection…") {
@@ -1514,8 +1514,8 @@ func TestNavigatorShallow(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1000, 700)
 	a.openSample()
-	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.tabs().Len() == 1 })
-	cn := a.tabs().At(0).(*query.Tab).Conn
+	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
+	cn := a.current.tabs().At(0).(*query.Tab).Conn
 	conn := navNode{kind: nodeConn, conn: cn.Config.ID}
 	a.nav.expand(conn)
 	testutil.WaitFor(t, tt, "the schema's folders", func() bool {
@@ -1608,7 +1608,7 @@ func legacyPasswordKey(cfg *db.Config) string {
 func TestPulledProxyAsksWithDetails(t *testing.T) {
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Host, f.cfg.User, f.cfg.Password = "Billing", "127.0.0.1", "app", "s3cret"
 	f.port, f.tls, f.envChosen = "1", tlsLabels[db.TLSVerifyFull], true
 	a.saveConnForm(f, false)
@@ -1936,17 +1936,17 @@ func TestHistoryShowsAuditEntry(t *testing.T) {
 	a.RecordRun(cfg, audit.KindStatement, "", "SELECT 3", 1, 0, nil)
 	tt := ui.NewTester(a.view, 1200, 800)
 	a.openHistoryOf(p)
-	testutil.WaitFor(t, tt, "entries", func() bool { return len(a.history.entries) == 1 })
-	a.history.row = 0
+	testutil.WaitFor(t, tt, "entries", func() bool { return len(a.dialogSlots.history.entries) == 1 })
+	a.dialogSlots.history.row = 0
 	tt.Frame()
 	testutil.Snapshot(t, tt, "history-queries")
 	if err := tt.Click("Show in Audit Log"); err != nil {
 		t.Fatal(err)
 	}
-	v := a.history.audit
+	v := a.dialogSlots.history.audit
 	testutil.WaitFor(t, tt, "the audit entry", func() bool { return v.read && v.row >= 0 })
-	if e := v.shown()[v.row]; a.history.tab != historyAudit || e.Seq != 2 || e.Typed != "SELECT ${c} AS v" {
-		t.Fatalf("tab %d, chosen %+v", a.history.tab, e)
+	if e := v.shown()[v.row]; a.dialogSlots.history.tab != historyAudit || e.Seq != 2 || e.Typed != "SELECT ${c} AS v" {
+		t.Fatalf("tab %d, chosen %+v", a.dialogSlots.history.tab, e)
 	}
 	tt.Frame()
 	if !tt.HasText("SELECT ${c} AS v") || !tt.HasText("SELECT 2 AS v") {
@@ -1957,10 +1957,10 @@ func TestHistoryShowsAuditEntry(t *testing.T) {
 	if got := v.shown(); len(got) != 2 || got[0].Origin != audit.OriginApp {
 		t.Fatalf("the app's entries: %+v", got)
 	}
-	a.history.open = false
+	a.dialogSlots.history.open = false
 	tt.Frame()
 	a.openAudit()
-	if a.history == nil || a.history.tab != historyAudit || a.history.audit == nil {
+	if a.dialogSlots.history == nil || a.dialogSlots.history.tab != historyAudit || a.dialogSlots.history.audit == nil {
 		t.Fatal("⌘⇧A did not open the audit log's tab")
 	}
 }
@@ -1976,7 +1976,7 @@ func TestHistoryOfUnreadProject(t *testing.T) {
 	if !tt.HasText("The project could not be read: dgopher.json: not valid JSON") {
 		t.Fatal("the audit tab does not say why")
 	}
-	a.history.showQueries(a)
+	a.dialogSlots.history.showQueries(a)
 	tt.Frame()
 	if err := tt.Click("Clear History…"); err != nil {
 		t.Fatal(err)
@@ -2044,7 +2044,7 @@ func TestAuditTrafficToggle(t *testing.T) {
 	a.RecordTyped(cfg, audit.TypedRun{Kind: audit.KindStatement, Sent: "SELECT 1"})
 	tt := ui.NewTester(a.view, 1200, 800)
 	a.openAudit()
-	v := a.history.audit
+	v := a.dialogSlots.history.audit
 	testutil.WaitFor(t, tt, "the log", func() bool { return v.read })
 	if len(v.events) != 1 {
 		t.Fatalf("traffic shown before it was asked for: %+v", v.events)

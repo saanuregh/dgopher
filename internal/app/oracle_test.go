@@ -105,7 +105,7 @@ func TestOracleBackupDialog(t *testing.T) {
 		if !tt.HasText("File on the server") || tt.HasText("Choose…") || !testutil.HasTextContaining(tt, "DATA_PUMP_DIR") {
 			t.Fatalf("restore %v: the server's file is not typed: %q", restore, tt.Texts())
 		}
-		a.backup.open = false
+		a.dialogSlots.backup.open = false
 		tt.Frame()
 	}
 }

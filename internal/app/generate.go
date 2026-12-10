@@ -87,7 +87,7 @@ func (ch generateChoice) kind() string {
 // openGenerate opens the dialog on a schema's objects, every one chosen.
 func (a *App) openGenerate(cn *connection.Conn, database, schema string, output int) {
 	g := &generateState{open: true, conn: cn, database: database, schema: schema, output: output, loading: true}
-	a.generating = g
+	a.dialogSlots.generating = g
 	poolOf := cn.PoolFor(database)
 	host.BackgroundResetOnPanic(a, func() { g.loading = false }, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -193,7 +193,7 @@ func (a *App) generate(g *generateState) {
 		return func() {
 			g.running = false
 			switch {
-			case a.generating != g || canceled:
+			case a.dialogSlots.generating != g || canceled:
 				return // closed or canceled
 			case err != nil:
 				g.err = err.Error()
@@ -227,8 +227,7 @@ func (a *App) saveDocs(schema string, format int, text string) {
 	})
 }
 
-func (a *App) generateView(c *ui.Context) {
-	g := a.generating
+func (g *generateState) draw(a *App, c *ui.Context) bool {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	dlg := widgets.Modal(c, &g.open, widgets.DialogMedium, func() {
@@ -303,10 +302,11 @@ func (a *App) generateView(c *ui.Context) {
 		})
 	})
 	g.dismiss.Keep(c, dlg, &g.open, g.inputs(), g.running)
-	if !g.open {
-		if g.cancel != nil {
-			g.cancel()
-		}
-		a.generating = nil
+	return g.open
+}
+
+func (g *generateState) onClose(*App) {
+	if g.cancel != nil {
+		g.cancel()
 	}
 }

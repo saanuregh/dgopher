@@ -5,6 +5,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -96,15 +97,15 @@ func (a *App) sidebar(c *ui.Context) {
 			}
 			a.nodeKeys(c, pn)
 		}
-		for i, want := range [2]string{"nav", "nav-files"} {
-			if a.focusWant != want {
+		for i, want := range [2]host.FocusTarget{host.FocusNav, host.FocusNavFiles} {
+			if a.current.focusWant != want {
 				continue
 			}
 			if *panes[i].row < 0 && panes[i].tree.Rows() > 0 {
 				*panes[i].row = 0
 			}
 			if panes[i].tree.List.Focus(c) {
-				a.focusWant = ""
+				a.current.focusWant = host.FocusNone
 			}
 		}
 		if n, ok := panes[0].chosen(); ok && keymap.ListPressed(c, &a.nav.tree.List, keymap.NavigatorRefresh) {
@@ -288,9 +289,9 @@ func (a *App) activate(n navNode) {
 		case n.kind == nodeQueryFile:
 			a.openQueryFile(p, n.name, nil)
 		case n.kind == nodeDashboard:
-			a.openDashboard(p, a.filePath(p, n))
+			a.openDashboard(p, filePath(p, n))
 		default:
-			a.openModel(p, a.filePath(p, n))
+			a.openModel(p, filePath(p, n))
 		}
 		return
 	}

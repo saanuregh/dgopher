@@ -97,6 +97,16 @@ func (cn *Conn) Doc() *db.Doc {
 	return d
 }
 
+// TLSState is whether the open connection uses TLS, as the server
+// negotiated it: "TLS", "no TLS", or "" for a file or when it is not
+// connected.
+func (cn *Conn) TLSState() string {
+	if cn.Store == nil {
+		return ""
+	}
+	return cn.Store.TLSState()
+}
+
 // Place is where work runs: a connection, and a database of it, "" for
 // the connection's own.
 type Place struct {

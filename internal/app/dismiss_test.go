@@ -25,33 +25,33 @@ func TestConnFormKeepsEdits(t *testing.T) {
 	tt := ui.NewTester(a.view, 1000, 900)
 	a.openConnForm(nil)
 	tt.Frame()
-	if escapeAsks(tt) || a.connForm != nil {
-		t.Fatalf("an untouched form: %v", a.connForm != nil)
+	if escapeAsks(tt) || a.dialogSlots.connForm != nil {
+		t.Fatalf("an untouched form: %v", a.dialogSlots.connForm != nil)
 	}
 	a.openConnForm(nil)
 	tt.Frame()
 	tt.Frame()
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.cfg.Host = "db.example.com"
 	tt.Frame()
-	if !escapeAsks(tt) || a.connForm != f {
+	if !escapeAsks(tt) || a.dialogSlots.connForm != f {
 		t.Fatalf("an edited form closed: %q", tt.Texts())
 	}
 	if err := tt.Click("Discard"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.connForm != nil {
+	if a.dialogSlots.connForm != nil {
 		t.Fatal("discarded, still open")
 	}
 	a.openConnForm(nil)
 	tt.Frame()
-	a.connForm.testing = true
-	if escapeAsks(tt) || a.connForm == nil || !a.connForm.open {
+	a.dialogSlots.connForm.testing = true
+	if escapeAsks(tt) || a.dialogSlots.connForm == nil || !a.dialogSlots.connForm.open {
 		t.Fatal("closed while testing")
 	}
-	a.connForm.testing = false
-	a.connForm.open = false
+	a.dialogSlots.connForm.testing = false
+	a.dialogSlots.connForm.open = false
 	tt.Frame()
 	// Editing a saved connection, as loaded, is no edit.
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "h", User: "u", Password: "secret", Env: db.Production})
@@ -59,7 +59,7 @@ func TestConnFormKeepsEdits(t *testing.T) {
 	a.openConnForm(cn)
 	tt.Frame()
 	tt.Frame()
-	if escapeAsks(tt) || a.connForm != nil {
+	if escapeAsks(tt) || a.dialogSlots.connForm != nil {
 		t.Fatalf("an untouched edit asks: %q", tt.Texts())
 	}
 }
@@ -76,15 +76,21 @@ func TestJobDialogsStayWhileRunning(t *testing.T) {
 		set  func(running bool)
 		gone func() bool
 	}{
-		{"copy", func() *bool { a.copying = &copyDialog{open: true, from: cn, running: true}; return &a.copying.open },
-			func(r bool) { a.copying.running = r }, func() bool { return a.copying == nil }},
-		{"import", func() *bool {
-			a.importing = &importState{open: true, conn: cn, running: true}
-			return &a.importing.open
+		{"copy", func() *bool {
+			a.dialogSlots.copying = &copyDialog{open: true, from: cn, running: true}
+			return &a.dialogSlots.copying.open
 		},
-			func(r bool) { a.importing.running = r }, func() bool { return a.importing == nil }},
-		{"backup", func() *bool { a.backup = &backupDialog{open: true, conn: cn, running: true}; return &a.backup.open },
-			func(r bool) { a.backup.running = r }, func() bool { return a.backup == nil }},
+			func(r bool) { a.dialogSlots.copying.running = r }, func() bool { return a.dialogSlots.copying == nil }},
+		{"import", func() *bool {
+			a.dialogSlots.importing = &importState{open: true, conn: cn, running: true}
+			return &a.dialogSlots.importing.open
+		},
+			func(r bool) { a.dialogSlots.importing.running = r }, func() bool { return a.dialogSlots.importing == nil }},
+		{"backup", func() *bool {
+			a.dialogSlots.backup = &backupDialog{open: true, conn: cn, running: true}
+			return &a.dialogSlots.backup.open
+		},
+			func(r bool) { a.dialogSlots.backup.running = r }, func() bool { return a.dialogSlots.backup == nil }},
 	} {
 		open := c.open()
 		tt.Frame()
@@ -111,7 +117,7 @@ func TestLoadedDialogClosesUntouched(t *testing.T) {
 	tt := ui.NewTester(a.view, 1000, 900)
 	open := func() *sqlFileRun {
 		a.startSQLFileRun(cn, "", script, "")
-		x := a.sqlFile
+		x := a.dialogSlots.sqlFile
 		tt.Frame()
 		if !x.reading {
 			t.Fatal("read before the first frame")
@@ -120,13 +126,13 @@ func TestLoadedDialogClosesUntouched(t *testing.T) {
 		return x
 	}
 	open()
-	if escapeAsks(tt) || a.sqlFile != nil {
+	if escapeAsks(tt) || a.dialogSlots.sqlFile != nil {
 		t.Fatalf("read, untouched, asks: %q", tt.Texts())
 	}
 	x := open()
 	x.oneTx = !x.oneTx
 	tt.Frame()
-	if !escapeAsks(tt) || a.sqlFile != x {
+	if !escapeAsks(tt) || a.dialogSlots.sqlFile != x {
 		t.Fatalf("a choice changed closed: %q", tt.Texts())
 	}
 }

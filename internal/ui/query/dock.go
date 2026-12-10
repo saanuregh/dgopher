@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"dgopher/internal/keymap"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -83,7 +84,7 @@ func (q *Tab) toggleResults() {
 	}
 	l.Results = widgets.ResultsHidden
 	if !q.Editor.HasFocus() {
-		*q.a.FocusWant() = "editor"
+		*q.a.FocusWant() = host.FocusEditor
 	}
 }
 
@@ -122,7 +123,7 @@ func (q *Tab) maximizeResults() {
 	}
 	l.Results = widgets.ResultsMaximized
 	if q.Editor.HasFocus() && q.current() != nil {
-		*q.a.FocusWant() = "results"
+		*q.a.FocusWant() = host.FocusResults
 	}
 }
 

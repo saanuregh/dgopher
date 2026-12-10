@@ -29,16 +29,16 @@ func newSheet(t *testing.T, a *App, tt *ui.Tester) *storageSheet {
 	tt.Frame()
 	a.openPalette(false)
 	tt.Frame()
-	a.palette.query = "New Storage Credential"
+	a.dialogSlots.palette.query = "New Storage Credential"
 	tt.Frame()
 	if err := tt.Click("New Storage Credential…"); err != nil {
 		t.Fatalf("no palette command: %v", err)
 	}
 	settleSheet(tt)
-	if a.storageSheet == nil || !tt.HasText("New Storage Credential") {
+	if a.dialogSlots.storageSheet == nil || !tt.HasText("New Storage Credential") {
 		t.Fatalf("the sheet did not open: %q", tt.Texts())
 	}
-	return a.storageSheet
+	return a.dialogSlots.storageSheet
 }
 
 // settleSheet draws a frame, then one after what it set moving has ended, as
@@ -73,7 +73,7 @@ func TestNewS3CredentialSavesWithoutSecretInProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.storageSheet != nil {
+	if a.dialogSlots.storageSheet != nil {
 		t.Fatalf("the sheet stayed open: %q", s.err)
 	}
 	p := a.projects[0]
@@ -301,9 +301,9 @@ func TestTestAsksForAwsExtension(t *testing.T) {
 	}
 	tt.Key(k.Mods, k.Key)
 	testutil.WaitFor(t, tt, "the download and the test again", func() bool {
-		return installs.count() > 0 && a.extensions == nil && s.test != nil && s.test.state != testRunning
+		return installs.count() > 0 && a.dialogSlots.extensions == nil && s.test != nil && s.test.state != testRunning
 	})
-	if a.storageSheet != s || len(a.projects[0].StorageCredentials) != 0 {
+	if a.dialogSlots.storageSheet != s || len(a.projects[0].StorageCredentials) != 0 {
 		t.Fatal("Ctrl+Enter saved the sheet")
 	}
 	if got := installs.installed(); !slices.Contains(got, "aws") {
@@ -332,10 +332,10 @@ func TestTeammateCredentialAsksForSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.storageSheet == nil || !tt.HasText("A secret is required") {
+	if a.dialogSlots.storageSheet == nil || !tt.HasText("A secret is required") {
 		t.Fatalf("saved without a secret: %q", tt.Texts())
 	}
-	a.storageSheet.secret = "minio-secret"
+	a.dialogSlots.storageSheet.secret = "minio-secret"
 	tt.Frame()
 	if tt.HasText(note) {
 		t.Fatal("the note stays once typed")
@@ -344,7 +344,7 @@ func TestTeammateCredentialAsksForSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if got, _ := a.st.Secrets().Get(storageSecretKey(p, "minio")); got != "minio-secret" || a.storageSheet != nil {
+	if got, _ := a.st.Secrets().Get(storageSecretKey(p, "minio")); got != "minio-secret" || a.dialogSlots.storageSheet != nil {
 		t.Fatalf("keychain %q", got)
 	}
 	// Edited again, an empty field keeps the saved secret.
@@ -354,7 +354,7 @@ func TestTeammateCredentialAsksForSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if got, _ := a.st.Secrets().Get(storageSecretKey(p, "minio")); got != "minio-secret" || a.storageSheet != nil {
+	if got, _ := a.st.Secrets().Get(storageSecretKey(p, "minio")); got != "minio-secret" || a.dialogSlots.storageSheet != nil {
 		t.Fatalf("keychain after an edit %q", got)
 	}
 }
@@ -378,7 +378,7 @@ func TestOpenURLOffersNewCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	s := a.storageSheet
+	s := a.dialogSlots.storageSheet
 	if s == nil || s.kind != "Google Cloud Storage" || s.cred.Scope != "gs://partner-share/" {
 		t.Fatalf("sheet %+v", s)
 	}
@@ -466,7 +466,7 @@ func TestSavedCredentialReloadTrafficHidesSecret(t *testing.T) {
 	connectNow(t, a, tt, filesConn(a))
 	a.openStorageSheet(p, lakeKeys.ID)
 	settleSheet(tt)
-	a.saveStorageSheet(a.storageSheet)
+	a.saveStorageSheet(a.dialogSlots.storageSheet)
 	testutil.WaitFor(t, tt, "the reload", func() bool {
 		return slices.ContainsFunc(auditEvents(t, a), func(e audit.Event) bool {
 			return e.Kind == audit.KindConfig && e.Detail == "storage credential Lake saved, storage credentials loaded: Lake"

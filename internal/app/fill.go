@@ -90,7 +90,7 @@ func (a *App) openFill(cn *connection.Conn, database string, obj db.Object) {
 	}
 	x := &fillDialog{open: true, conn: cn, database: database, obj: obj, count: "100", loading: true,
 		run: fillRunMark(), seed: rand.Uint64()}
-	a.filling = x
+	a.dialogSlots.filling = x
 	poolOf := cn.PoolFor(database)
 	cfg := cn.Config
 	engine := cfg.Engine
@@ -352,7 +352,7 @@ func (a *App) runFill(x *fillDialog) {
 		return
 	}
 	cn, obj := x.conn, x.obj
-	if a.filling != x {
+	if a.dialogSlots.filling != x {
 		return // closed while the fill was being confirmed
 	}
 	if cn.DB() == nil {
@@ -405,8 +405,7 @@ func (a *App) runFill(x *fillDialog) {
 // fillKindLabels are the labels of datagen.Kinds, in order.
 var fillKindLabels = lists.Map(datagen.Kinds, datagen.Kind.Label)
 
-func (a *App) fillView(c *ui.Context) {
-	x := a.filling
+func (x *fillDialog) draw(a *App, c *ui.Context) bool {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	_, winH := c.Size()
@@ -428,11 +427,11 @@ func (a *App) fillView(c *ui.Context) {
 				ui.Scroll(c).MaxHeight(340).Border(1, th.Border).Radius(widgets.RadiusMedium).Children(func() {
 					ui.Column(c).Padding(4, 0).Children(func() {
 						for i := range x.cols {
-							a.fillColumnRow(c, x, &x.cols[i], fillKindLabels)
+							x.fillColumnRow(c, &x.cols[i], fillKindLabels)
 						}
 					})
 				})
-				a.fillSample(c, x)
+				x.fillSample(c)
 			}
 			if x.err != "" {
 				ui.Text(c, x.err).TextColor(th.Danger).Selectable()
@@ -453,17 +452,18 @@ func (a *App) fillView(c *ui.Context) {
 		})
 	})
 	x.dismiss.Keep(c, dlg, &x.open, x.inputs(), x.running)
-	if !x.open {
-		if x.cancel != nil {
-			x.cancel()
-		}
-		a.filling = nil
+	return x.open
+}
+
+func (x *fillDialog) onClose(*App) {
+	if x.cancel != nil {
+		x.cancel()
 	}
 }
 
 // fillColumnRow shows a column with its generator and the generator's
 // settings.
-func (a *App) fillColumnRow(c *ui.Context, x *fillDialog, fc *fillColumn, labels []string) {
+func (x *fillDialog) fillColumnRow(c *ui.Context, fc *fillColumn, labels []string) {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	g, err := fc.generator()
@@ -515,7 +515,7 @@ func (a *App) fillColumnRow(c *ui.Context, x *fillDialog, fc *fillColumn, labels
 }
 
 // fillSample shows a few rows as the fill would make them.
-func (a *App) fillSample(c *ui.Context, x *fillDialog) {
+func (x *fillDialog) fillSample(c *ui.Context) {
 	pal := widgets.PaletteOf(c)
 	th := c.Theme()
 	p, err := x.plan()

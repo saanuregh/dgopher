@@ -160,14 +160,14 @@ func (a *App) openStorageSheet(p *project.Project, id string) {
 	s.kind = kindLabel(s.cred.Kind)
 	s.shared.env = max(0, slices.Index(db.Environments(), cmp.Or(s.cred.Env, db.Development)))
 	s.shared.envChosen = true
-	a.storageSheet = s
+	a.dialogSlots.storageSheet = s
 }
 
 // openNewStorageSheet opens the sheet on a new credential of kind for
 // scope, as Open URL offers for a URL none signs.
 func (a *App) openNewStorageSheet(p *project.Project, kind cloudstorage.Kind, scope string) {
 	a.openStorageSheet(p, "")
-	s := a.storageSheet
+	s := a.dialogSlots.storageSheet
 	s.kind, s.cred.Kind, s.cred.Scope = kindLabel(kind), kind, scope
 }
 
@@ -468,7 +468,7 @@ func (a *App) downloadAndTest(s *storageSheet) {
 		return
 	}
 	a.askExtensions(files, s.test.missing, "Test", func() {
-		if a.storageSheet == s && s.open {
+		if a.dialogSlots.storageSheet == s && s.open {
 			s.test = nil
 			a.testStorageSheet(s)
 		}

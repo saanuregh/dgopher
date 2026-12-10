@@ -8,6 +8,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
 	"dgopher/internal/sqltext"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -98,8 +99,8 @@ func (v *Viewer) toolbar(c *ui.Context, keys bool) {
 			whereFocused := v.whereBox(c, keys)
 			quick := widgets.SearchBox(c, &v.grid.Filter, "Filter rows", 150)
 			quick.Tooltip("Filter the rows already read, without asking the server")
-			if want := a.FocusWant(); *want == "filter" && keys && (!v.source.Reads || whereFocused) && quick.Focus().Focused() {
-				*want = ""
+			if want := a.FocusWant(); *want == host.FocusFilter && keys && (!v.source.Reads || whereFocused) && quick.Focus().Focused() {
+				*want = host.FocusNone
 			}
 			divider()
 			v.presentationButtons(c)
@@ -192,8 +193,8 @@ func (v *Viewer) whereBox(c *ui.Context, keys bool) bool {
 		if whereFocused {
 			box.Border(1, th.Accent)
 		}
-		if want := a.FocusWant(); *want == "filter" && keys && !whereFocused && in.Focus().Focused() {
-			*want = ""
+		if want := a.FocusWant(); *want == host.FocusFilter && keys && !whereFocused && in.Focus().Focused() {
+			*want = host.FocusNone
 		}
 		if v.where != "" && widgets.Appear(widgets.IconButton(c.Key("clear-filter"), widgets.IconX, "Clear the filter")).Clicked() {
 			v.clearFilters(-1)
@@ -214,8 +215,8 @@ func (v *Viewer) whereBox(c *ui.Context, keys bool) bool {
 // dropGridFocus lets a wish to focus the grid go while no grid is drawn:
 // left, another tab's grid would take it later.
 func (v *Viewer) dropGridFocus(keys bool) {
-	if *v.a.FocusWant() == "results" && keys {
-		*v.a.FocusWant() = ""
+	if *v.a.FocusWant() == host.FocusResults && keys {
+		*v.a.FocusWant() = host.FocusNone
 	}
 }
 
@@ -229,7 +230,7 @@ func (v *Viewer) emptyState(c *ui.Context, keys bool) bool {
 		r := widgets.ErrorReport{Title: "Could not read the rows", Hint: v.errHint, Detail: v.err}
 		if v.where != "" {
 			r.Actions = []widgets.ErrorAction{
-				{Label: "Edit Filter", Run: func() { *a.FocusWant() = "filter" }},
+				{Label: "Edit Filter", Run: func() { *a.FocusWant() = host.FocusFilter }},
 				{Label: "Clear Filter", Run: func() { v.clearFilters(-1) }},
 			}
 		}
@@ -278,12 +279,12 @@ func (v *Viewer) body(c *ui.Context, keys bool) bool {
 	} else {
 		v.grid.reading = v.loading
 		v.grid.View(c, a, &v.src)
-		if *a.FocusWant() == "results" && keys {
+		if *a.FocusWant() == host.FocusResults && keys {
 			if v.grid.SelRow < 0 && len(v.src.Rows) > 0 {
 				v.grid.SelRow = 0
 			}
 			if v.grid.List.Focus(c) {
-				*a.FocusWant() = ""
+				*a.FocusWant() = host.FocusNone
 			}
 		}
 	}

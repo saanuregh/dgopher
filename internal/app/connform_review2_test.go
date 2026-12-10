@@ -51,7 +51,7 @@ func TestUntickedSSHWayDeletesUnreadSecret(t *testing.T) {
 	sec.lock(errors.New("the keychain is locked"))
 	a.openConnForm(cn)
 	sec.lock(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	if !f.sshPassword || f.unread["ssh-password"] == nil {
 		t.Fatalf("password chip %v, unread %v", f.sshPassword, f.unread)
 	}
@@ -64,7 +64,7 @@ func TestUntickedSSHWayDeletesUnreadSecret(t *testing.T) {
 		t.Fatalf("the unticked password is still kept: %q", pw)
 	}
 	a.openConnForm(cn)
-	if a.connForm.sshPassword {
+	if a.dialogSlots.connForm.sshPassword {
 		t.Fatal("opened again, the password is ticked")
 	}
 }
@@ -76,7 +76,7 @@ func TestUntickedKeyFileDeletesOldSecrets(t *testing.T) {
 	a, sec, saved := sshKeychainApp(t)
 	cn := a.conns[0]
 	a.openConnForm(cn)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.sshKey = false
 	a.saveConnForm(f, false)
 	if f.err != "" {
@@ -196,7 +196,7 @@ func TestMongoChoicesRoundTrip(t *testing.T) {
 		cn := addConn(a, db.Config{ID: "m", Name: "m", Engine: db.MongoDB, Host: "h", Env: db.Development,
 			Mongo: db.MongoConfig{AuthMechanism: c.auth, ReadPreference: c.read}})
 		a.openConnForm(cn)
-		got := a.connForm.config().Mongo
+		got := a.dialogSlots.connForm.config().Mongo
 		if got.AuthMechanism != c.auth || got.ReadPreference != c.read {
 			t.Errorf("%+v saved as %q, %q", c, got.AuthMechanism, got.ReadPreference)
 		}
@@ -315,7 +315,7 @@ func TestFeedbackLooks(t *testing.T) {
 			a := newTestApp(t)
 			tt := themedTester(a, cmp.Or(c.w, 1200), cmp.Or(c.h, 840), c.dark)
 			a.openConnForm(nil)
-			c.set(a.connForm)
+			c.set(a.dialogSlots.connForm)
 			tt.Frame()
 			tt.Advance(time.Second)
 			tt.Move(4, 4) // no tooltip in the picture

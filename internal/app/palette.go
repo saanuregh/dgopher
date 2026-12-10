@@ -12,7 +12,6 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
 	"dgopher/internal/lists"
-	"dgopher/internal/project"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/panes"
 	"dgopher/internal/ui/query"
@@ -71,7 +70,7 @@ type paletteState struct {
 func (a *App) openPalette(tables bool) {
 	p := &paletteState{open: true, tables: tables, shownQ: "\x00"}
 	p.items = a.paletteItems(tables)
-	a.palette = p
+	a.dialogSlots.palette = p
 	for _, pr := range a.projects {
 		a.ScanQueries(pr, false)
 	}
@@ -80,46 +79,42 @@ func (a *App) openPalette(tables bool) {
 // paletteItems lists the commands, the tables of the connections and the
 // query files of the projects.
 func (a *App) paletteItems(tablesFirst bool) []paletteItem {
-	var cmds, conns, tables, files []paletteItem
-	active := a.activeConn()
-	recent := a.recentTableRanks()
-	// ranked is a table, function or procedure, with what orders it.
-	type ranked struct {
-		item  paletteItem
-		rank  int    // place among the recent tables, len for one not recent
-		title string // lower case
+	cmds := a.commandItems()
+	conns, tables := a.connectionItems()
+	snippets := a.snippetItems()
+	if q, ok := a.ActiveTab().(*query.Tab); ok {
+		cmds = append(cmds, paletteItem{title: "Save As…", detail: "a copy of the editor under another name", key: keymap.SaveAs, group: "Command", icon: widgets.IconSave, run: func() { a.SaveSQLFile(q, true) }},
+			paletteItem{title: "Save as Snippet…", group: "Command", icon: widgets.IconSave, run: func() { a.AskSnippet(q) }},
+			paletteItem{title: "Add to Dashboard…", detail: "the statement at the caret, as a panel", group: "Command", icon: widgets.IconLayers, run: func() { a.openAddToDashboard(q) }})
 	}
-	var places []ranked
-	// The tab's own commands first: they are the ones at hand.
+	cmds = append(cmds, a.commandRows(tourCommand, customizeKeysCommand, keymap.OpenKeymap)...)
+	projectCmds, files := a.projectItems()
+	cmds = append(cmds, projectCmds...)
+	if tablesFirst {
+		return slices.Concat(tables, files, conns, snippets, cmds)
+	}
+	return slices.Concat(cmds, snippets, conns, tables, files)
+}
+
+// commandItems are the palette's commands up to the active tab's: the
+// tab's own first, as they are the ones at hand, then the app's, those of
+// the active connection, and those of the tabs.
+func (a *App) commandItems() []paletteItem {
+	var cmds []paletteItem
 	if t, ok := a.ActiveTab().(widgets.Commander); ok {
 		for _, cmd := range t.Commands() {
 			cmds = append(cmds, paletteItem{title: cmd.Title, detail: cmd.Detail, key: cmd.Key, group: "Command", icon: cmd.Icon, run: cmd.Run})
 		}
 	}
+	cmds = append(cmds, a.commandRows(keymap.NewConnection, importDBeaverCommand, keymap.History, keymap.AuditLog, keymap.PendingTransactions,
+		keymap.ShowLatestError, keymap.ToggleNotifications, keymap.Settings, keymap.ToggleSidebar)...)
 	zoomNow := fmt.Sprintf("the window, now at %.0f%%", a.zoom()*100)
-	cmds = append(cmds,
-		paletteItem{title: "New Connection…", key: keymap.NewConnection, group: "Command", icon: widgets.IconPlus, run: func() { a.openConnForm(nil) }},
-		paletteItem{title: "Import from DBeaver…", detail: "its saved connections", group: "Command", icon: widgets.IconPlug, run: func() { a.openDBeaverImport(nil) }},
-		paletteItem{title: "Query History", key: keymap.History, group: "Command", icon: widgets.IconHistory, run: func() { a.openHistory() }},
-		paletteItem{title: "Audit Log", detail: "who did what, verifiable", key: keymap.AuditLog, group: "Command", icon: widgets.IconShield, run: a.openAudit},
-		paletteItem{title: "Pending Transactions", detail: "every open transaction, to commit or roll back", key: keymap.PendingTransactions, group: "Command", icon: widgets.IconLayers, run: a.openPendingTx},
-		paletteItem{title: "Show Latest Error", key: keymap.ShowLatestError, group: "Command", icon: widgets.IconAlert, run: a.showLatestError},
-		paletteItem{title: "Notifications", detail: "every error and message of this session", key: keymap.ToggleNotifications, group: "Command", icon: widgets.IconBell, run: a.toggleNotificationsByKey},
-		paletteItem{title: "Settings…", key: keymap.Settings, group: "Command", icon: widgets.IconSettings, run: a.openSettings},
-		paletteItem{title: "Toggle Sidebar", key: keymap.ToggleSidebar, group: "Command", icon: widgets.IconColumns, run: func() { a.layout.SidebarHidden = !a.layout.SidebarHidden }},
-		paletteItem{title: "Zoom In", detail: zoomNow, key: keymap.ZoomIn, group: "Command", icon: widgets.IconMaximize, run: func() { a.stepZoom(1) }},
-		paletteItem{title: "Zoom Out", detail: zoomNow, key: keymap.ZoomOut, group: "Command", icon: widgets.IconMinimize, run: func() { a.stepZoom(-1) }},
-		paletteItem{title: "Actual Size", detail: zoomNow, key: keymap.ZoomReset, group: "Command", icon: widgets.IconMaximize, run: func() { a.stepZoom(0) }},
-		paletteItem{title: "Keyboard Shortcuts", key: keymap.ShortcutsList, group: "Command", icon: widgets.IconCode, run: func() { a.shortcutsOpen = true }},
-		paletteItem{title: "What's New in DGopher", detail: "this version's release notes", group: "Command", icon: widgets.IconWand, run: a.openWhatsNew},
-		paletteItem{title: "New Project…", group: "Command", icon: widgets.IconFolder, run: func() { a.openNewProject(nil) }},
-		paletteItem{title: "AI Chat", detail: "Claude Code, Codex or pi, beside the editor", key: keymap.ToggleChat, group: "Command", icon: widgets.IconSparkles, run: a.toggleChat},
-		paletteItem{title: "Add Existing Folder…", detail: "list a project folder", key: keymap.AddFolder, group: "Command", icon: widgets.IconFolder, run: a.addExistingProject},
-		paletteItem{title: "Open URL…", detail: "a file of s3://, gs://, r2://, az:// or https://", key: keymap.OpenURL, group: "Command", icon: widgets.IconTable, run: a.openURLPalette},
-		paletteItem{title: "New Storage Credential…", detail: "signs reads of s3://, gs://, r2:// or az://", group: "Command", icon: widgets.IconKey, run: func() {
-			a.withProject(func(p *project.Project) { a.openStorageSheet(p, "") })
-		}},
-	)
+	for _, row := range a.commandRows(keymap.ZoomIn, keymap.ZoomOut, keymap.ZoomReset) {
+		row.detail = zoomNow
+		cmds = append(cmds, row)
+	}
+	cmds = append(cmds, a.commandRows(keymap.ShortcutsList, whatsNewCommand, newProjectCommand, keymap.ToggleChat, keymap.AddFolder,
+		keymap.OpenURL, storageCredentialCommand)...)
 	// A dashboard's and a data model's headings show once there is one:
 	// the first is made from here, or from the sidebar's +.
 	if p := a.currentProject(); p != nil && p.Err == "" {
@@ -129,49 +124,34 @@ func (a *App) paletteItems(tablesFirst bool) []paletteItem {
 			}
 		}
 	}
-	if len(a.conns) > 0 {
-		cmds = append(cmds, paletteItem{title: "New SQL Editor", detail: "on a connection and database you choose", key: keymap.NewEditor, group: "Command", icon: widgets.IconCode, run: a.newEditor})
-	}
-	if active != nil {
-		if active.Config.Engine.IsSQL() {
-			cmds = append(cmds, paletteItem{title: "New SQL Notebook", detail: active.Config.Name + ", cells with their own results", key: keymap.NewNotebook, group: "Command", icon: widgets.IconNotebook,
-				run: func() { a.newNotebook(active) }})
-			cmds = append(cmds, paletteItem{title: "Open SQL Script…", detail: active.Config.Name, key: keymap.OpenScript, group: "Command", icon: widgets.IconFile,
-				run: func() { a.openSQLFile(active) }})
-			cmds = append(cmds, paletteItem{title: "Run SQL File…", detail: active.Config.Name + ", without opening it", group: "Command", icon: widgets.IconFile,
-				run: func() { a.openSQLFileRun(active, "") }})
-			cmds = append(cmds, paletteItem{title: "Search Objects…", detail: active.Config.Name + ", by name or definition", group: "Command", icon: widgets.IconSearch,
-				run: func() { a.openSearch(active, "") }})
-		}
+	cmds = append(cmds, a.commandRows(keymap.NewEditor)...)
+	if active := a.activeConn(); active != nil {
+		cmds = append(cmds, a.connectionRows(active, keymap.NewNotebook, keymap.OpenScript, runSQLFileCommand, searchCommand)...)
 		if active.Status == connection.StatusConnected {
-			if activitySupported(active.Config.Engine) {
-				cmds = append(cmds, paletteItem{title: "Server Activity", detail: active.Config.Name, group: "Command", icon: widgets.IconClock, run: func() { a.openActivity(active) }})
-			}
-			if usersSupported(active.Config.Engine) {
-				cmds = append(cmds, paletteItem{title: "Users and Privileges", detail: active.Config.Name, group: "Command", icon: widgets.IconUsers, run: func() { a.openUsers(active) }})
-			}
-			if active.Config.Engine.IsSQL() {
-				cmds = append(cmds, paletteItem{title: "Catalog Queries", detail: active.Config.Name + ", what the app reads on its own", group: "Command", icon: widgets.IconHistory,
-					run: func() { a.openCatalogQueries(active) }})
-			}
-			cmds = append(cmds, paletteItem{title: "Refresh Schema", detail: active.Config.Name, group: "Command", icon: widgets.IconRefresh, run: func() { a.refresh(active) }},
-				paletteItem{title: "Disconnect", detail: active.Config.Name, group: "Command", icon: widgets.IconUnplug, run: func() {
-					a.askDisconnect(active)
-				}})
+			cmds = append(cmds, a.connectionRows(active, activityCommand, usersCommand, catalogQueriesCommand, refreshCommand, disconnectCommand)...)
 		}
+		// The palette offers Connect only while no connecting has started.
+		if _, connecting := a.connectStarted(active); active.Status != connection.StatusConnected && !connecting {
+			cmds = append(cmds, a.connectionRows(active, connectCommand)...)
+		}
+		cmds = append(cmds, a.connectionRows(active, editConnCommand, duplicateConnCommand, deleteConnCommand, backUpCommand, restoreCommand, importFileCommand)...)
 	}
-	if active != nil {
-		cmds = append(cmds, a.connectionCommands(active)...)
-	}
-	if tab := a.ActiveTab(); tab != nil {
-		g := a.window.panes.Focused()
-		for _, bulk := range bulkCloses(tab, a.tabs().ActiveIndex()) {
+	return append(cmds, a.tabItems()...)
+}
+
+// tabItems are the palette's commands on the tabs and their groups.
+func (a *App) tabItems() []paletteItem {
+	var cmds []paletteItem
+	tab := a.ActiveTab()
+	if tab != nil {
+		g := a.current.panes.Focused()
+		for _, bulk := range bulkCloses(tab, a.current.tabs().ActiveIndex()) {
 			if anyUnpinned(g, bulk.which) {
 				cmds = append(cmds, paletteItem{title: bulk.command, group: "Command", icon: widgets.IconX,
 					run: func() { a.closeTabs(g, bulk.which) }})
 			}
 		}
-		w := a.window
+		w := a.current
 		for _, s := range []struct {
 			title, id string
 			d         panes.Direction
@@ -181,26 +161,22 @@ func (a *App) paletteItems(tablesFirst bool) []paletteItem {
 		}
 		if w.panes.Len() > 1 {
 			cmds = append(cmds,
-				paletteItem{title: "Close Group", detail: "its tabs move to the group beside", key: keymap.ClosePane, group: "Command", icon: widgets.IconX, run: func() { a.closeGroup(w, g) }},
+				paletteItem{title: "Close Group", detail: "its tabs move to the group beside", key: keymap.ClosePane, group: "Command", icon: widgets.IconX, run: func() { w.closeGroup(g) }},
 				paletteItem{title: "Join All Groups", detail: "every tab in this group", key: keymap.JoinPanes, group: "Command", icon: widgets.IconColumns, run: func() { a.joinGroups(w) }},
-				paletteItem{title: "Focus Next Group", key: keymap.NextPane, group: "Command", icon: widgets.IconColumns, run: func() { a.focusGroup(w, w.panes.Next(g)) }})
+				paletteItem{title: "Focus Next Group", key: keymap.NextPane, group: "Command", icon: widgets.IconColumns, run: func() { w.focusGroup(w.panes.Next(g)) }})
 		}
-	}
-	if tab := a.ActiveTab(); tab != nil {
-		w, pinned := a.window, a.tabs().Pinned(tab)
+		pinned := a.current.tabs().Pinned(tab)
 		title := "Pin Tab"
 		if pinned {
 			title = "Unpin Tab"
 		}
 		cmds = append(cmds, paletteItem{title: title, group: "Command", icon: widgets.IconPin, run: func() { w.tabs().SetPinned(tab, !pinned) }})
 	}
-	if len(a.closedTabs) > 0 {
-		cmds = append(cmds, paletteItem{title: "Reopen Closed Tab", key: keymap.ReopenTab, group: "Command", icon: widgets.IconUndo, run: a.reopenTab})
-	}
-	if tab := a.ActiveTab(); tab != nil && (a.window == a.main || a.window.tabCount() > 1) {
+	cmds = append(cmds, a.commandRows(keymap.ReopenTab)...)
+	if tab != nil && (a.current == a.main || a.current.tabCount() > 1) {
 		cmds = append(cmds, paletteItem{title: "Move Tab to New Window", group: "Command", icon: widgets.IconLayers, run: func() { a.Post(func() { a.moveToWindow(tab, nil) }) }})
 	}
-	if q, ok := a.ActiveTab().(*query.Tab); ok {
+	if q, ok := tab.(*query.Tab); ok {
 		cmds = append(cmds, paletteItem{title: "Duplicate Editor", group: "Command", icon: widgets.IconFile, run: func() { a.Post(func() { a.duplicateQuery(q) }) }})
 		title, detail := "Show as Notebook", "cells, each with its own results"
 		if q.Notebook() {
@@ -208,9 +184,21 @@ func (a *App) paletteItems(tablesFirst bool) []paletteItem {
 		}
 		cmds = append(cmds, paletteItem{title: title, detail: detail, key: keymap.ToggleNotebook, group: "Command", icon: widgets.IconNotebook, run: q.ToggleNotebook})
 	}
-	if a.tabs().Len() > 0 {
-		cmds = append(cmds, paletteItem{title: "Close Tab", key: keymap.CloseTab, group: "Command", icon: widgets.IconX, run: a.closeActive})
+	return append(cmds, a.commandRows(keymap.CloseTab)...)
+}
+
+// connectionItems are the palette's rows opening each connection, and its
+// tables, views, functions and procedures: the recent tables first, the
+// latest at the top, the rest by name.
+func (a *App) connectionItems() (conns, tables []paletteItem) {
+	recent := a.recentTableRanks()
+	// ranked is a table, function or procedure, with what orders it.
+	type ranked struct {
+		item  paletteItem
+		rank  int    // place among the recent tables, len for one not recent
+		title string // lower case
 	}
+	var places []ranked
 	for _, cn := range a.conns {
 		detail := cn.Config.Engine.Label() + " · " + cn.Config.Env.Label()
 		title := "Open " + cn.Config.Name
@@ -255,22 +243,15 @@ func (a *App) paletteItems(tablesFirst bool) []paletteItem {
 			}
 		}
 	}
-	// Recent tables first, the latest at the top; the rest, functions and
-	// procedures among them, by name.
 	slices.SortStableFunc(places, func(x, y ranked) int {
 		return cmp.Or(cmp.Compare(x.rank, y.rank), strings.Compare(x.title, y.title))
 	})
-	tables = lists.Map(places, func(r ranked) paletteItem { return r.item })
-	snippets := a.snippetItems()
-	if q, ok := a.ActiveTab().(*query.Tab); ok {
-		cmds = append(cmds, paletteItem{title: "Save As…", detail: "a copy of the editor under another name", key: keymap.SaveAs, group: "Command", icon: widgets.IconSave, run: func() { a.SaveSQLFile(q, true) }},
-			paletteItem{title: "Save as Snippet…", group: "Command", icon: widgets.IconSave, run: func() { a.AskSnippet(q) }},
-			paletteItem{title: "Add to Dashboard…", detail: "the statement at the caret, as a panel", group: "Command", icon: widgets.IconLayers, run: func() { a.openAddToDashboard(q) }})
-	}
-	cmds = append(cmds, paletteItem{title: "Take the Tour", detail: "a minute on how DGopher works", group: "Command", icon: widgets.IconWand, run: a.startTour})
-	cmds = append(cmds, paletteItem{title: "Customize Keyboard Shortcuts…", detail: "change the keys of the commands", group: "Command", icon: widgets.IconSettings,
-		run: func() { a.keys = &keysEditor{open: true} }},
-		paletteItem{title: "Open keymap.json", detail: "the keys you set, as Zed keeps them", key: keymap.OpenKeymap, group: "Command", icon: widgets.IconFile, run: a.openKeymap})
+	return conns, lists.Map(places, func(r ranked) paletteItem { return r.item })
+}
+
+// projectItems are the palette's rows of the projects' dashboards and
+// data models, and of their query files.
+func (a *App) projectItems() (cmds, files []paletteItem) {
 	for _, p := range a.projects {
 		// Each item keeps its own path: the closures outlive the loop.
 		names, paths := a.dashboardNames(p)
@@ -287,10 +268,7 @@ func (a *App) paletteItems(tablesFirst bool) []paletteItem {
 			files = append(files, paletteItem{title: rel, detail: p.Name, group: "Query", icon: widgets.IconFile, run: func() { a.openQueryFile(p, rel, nil) }})
 		}
 	}
-	if tablesFirst {
-		return slices.Concat(tables, files, conns, snippets, cmds)
-	}
-	return slices.Concat(cmds, snippets, conns, tables, files)
+	return cmds, files
 }
 
 // fuzzyScore scores how well a query matches a text, -1 for not at all:
@@ -326,8 +304,7 @@ func fuzzyScore(query, text string) int {
 	return score - len(t)/8
 }
 
-func (a *App) paletteView(c *ui.Context) {
-	p := a.palette
+func (p *paletteState) draw(a *App, c *ui.Context) bool {
 	t := c.Theme()
 	pal := widgets.PaletteOf(c)
 	if p.places {
@@ -402,16 +379,15 @@ func (a *App) paletteView(c *ui.Context) {
 		})
 		p.row = p.index
 		p.list.Selected = &p.row
-		widgets.ChosenRows(c, func() { a.paletteList(c, p, run) })
+		widgets.ChosenRows(c, func() { p.paletteList(c, run) })
 	})
-	// Unless the row chosen opened another, as New SQL Editor's picker.
-	if !p.open && a.palette == p {
-		a.palette = nil
-	}
+	return p.open
 }
 
+func (*paletteState) onClose(*App) {}
+
 // paletteList is the palette's commands, the chosen one tinted.
-func (a *App) paletteList(c *ui.Context, p *paletteState, run func(int)) {
+func (p *paletteState) paletteList(c *ui.Context, run func(int)) {
 	pal := widgets.PaletteOf(c)
 	if p.heading != "" {
 		ui.Text(c, p.heading).FontSize(widgets.TextMeta).Bold().TextColor(pal.Muted).Padding(10, 20, 0, 20)
@@ -452,32 +428,4 @@ func (a *App) paletteList(c *ui.Context, p *paletteState, run func(int)) {
 			ui.Text(c, "Nothing matches.").TextColor(pal.Muted).Padding(8)
 		}
 	})
-}
-
-// connectionCommands are the palette's commands on a connection, as its
-// menu in the navigator has them.
-func (a *App) connectionCommands(cn *connection.Conn) []paletteItem {
-	name := cn.Config.Name
-	var cmds []paletteItem
-	if _, connecting := a.connectStarted(cn); cn.Status != connection.StatusConnected && !connecting {
-		cmds = append(cmds, paletteItem{title: "Connect", detail: name, group: "Command", icon: widgets.IconPlug, run: func() { a.Connect(cn, nil) }})
-	}
-	cmds = append(cmds,
-		paletteItem{title: "Edit Connection…", detail: name, group: "Command", icon: widgets.IconPencil, run: func() { a.openConnForm(cn) }},
-		paletteItem{title: "Duplicate Connection", detail: name, group: "Command", icon: widgets.IconCopy, run: func() { a.duplicateConn(cn) }},
-		paletteItem{title: "Delete Connection…", detail: name + ", once you agree", group: "Command", icon: widgets.IconTrash, run: func() { a.askDeleteConn(cn) }})
-	if backupSupported(cn.Config.Engine) {
-		cmds = append(cmds, paletteItem{title: "Back Up…", detail: name, group: "Command", icon: widgets.IconDownload,
-			run: func() { a.Connect(cn, func() { a.openBackup(cn, "", false) }) }})
-		if !cn.Config.ReadOnly {
-			cmds = append(cmds, paletteItem{title: "Restore…", detail: name, group: "Command", icon: widgets.IconUndo,
-				run: func() { a.Connect(cn, func() { a.openBackup(cn, "", true) }) }})
-		}
-	}
-	if cn.Config.Engine.IsSQL() && !cn.Config.ReadOnly {
-		schema := cn.Config.Engine.DefaultSchemaName()
-		cmds = append(cmds, paletteItem{title: "Import File as New Table…", detail: name, group: "Command", icon: widgets.IconTable,
-			run: func() { a.Connect(cn, func() { a.openImport(cn, "", schema, nil) }) }})
-	}
-	return cmds
 }

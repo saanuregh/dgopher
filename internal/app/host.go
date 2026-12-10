@@ -7,6 +7,7 @@ import (
 	"dgopher/internal/settings"
 	"dgopher/internal/ui/dashboard"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/modelview"
 	"dgopher/internal/ui/mongo"
 	"dgopher/internal/ui/query"
@@ -44,10 +45,10 @@ func (a *App) setOnline(online bool) {
 	a.checkConnectionsBackOnline()
 }
 
-func (a *App) Layout() *widgets.Layout    { return &a.layout }
-func (a *App) Now() time.Time             { return a.now }
-func (a *App) FocusWant() *string         { return &a.focusWant }
-func (a *App) Dialogs() *dataview.Dialogs { return &a.data }
+func (a *App) Layout() *widgets.Layout      { return &a.layout }
+func (a *App) Now() time.Time               { return a.now }
+func (a *App) FocusWant() *host.FocusTarget { return &a.current.focusWant }
+func (a *App) Dialogs() *dataview.Dialogs   { return &a.data }
 
 func (a *App) Toast(text, action string, run func()) {
 	a.toast(text, action, run)

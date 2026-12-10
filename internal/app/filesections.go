@@ -97,7 +97,7 @@ func (s fileSection) folderNode(p *project.Project, rel string) navNode {
 }
 
 // filePath is the absolute path of the file a node of a section names.
-func (a *App) filePath(p *project.Project, n navNode) string {
+func filePath(p *project.Project, n navNode) string {
 	s, _ := sectionOf(n)
 	return s.path(p, n.name)
 }
@@ -160,7 +160,7 @@ func (a *App) fileModified(p *project.Project, s fileSection, rel string) time.T
 // that does not read is left out.
 func (a *App) readFiles(p *project.Project, s fileSection) readFiles {
 	root := s.root(p)
-	if l, ok := a.fileLists[root]; ok && l.current(root) {
+	if l, ok := a.projectFiles.fileLists[root]; ok && l.current(root) {
 		return l
 	}
 	listed, _ := project.List(root, s.ext)
@@ -177,10 +177,10 @@ func (a *App) readFiles(p *project.Project, s fileSection) readFiles {
 			l.folders[rel] = info.ModTime()
 		}
 	}
-	if a.fileLists == nil {
-		a.fileLists = map[string]readFiles{}
+	if a.projectFiles.fileLists == nil {
+		a.projectFiles.fileLists = map[string]readFiles{}
 	}
-	a.fileLists[root] = l
+	a.projectFiles.fileLists[root] = l
 	return l
 }
 

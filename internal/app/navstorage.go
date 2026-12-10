@@ -352,7 +352,7 @@ func (a *App) storageMenu(m *ui.Menu, p *project.Project, n navNode) {
 		}
 		if m.Item("Test").Chosen() {
 			a.openStorageSheet(p, cred.ID)
-			a.testStorageSheet(a.storageSheet)
+			a.testStorageSheet(a.dialogSlots.storageSheet)
 		}
 		if keymap.Item(m.Item("Refresh"), keymap.NavigatorRefresh).Chosen() {
 			a.refreshStorage(n)
@@ -400,7 +400,7 @@ func (a *App) storageMenu(m *ui.Menu, p *project.Project, n navNode) {
 // typed.
 func (a *App) openURLIn(cred cloudstorage.Credential) {
 	a.openURLPalette()
-	a.palette.query = cred.Scope
+	a.dialogSlots.palette.query = cred.Scope
 }
 
 // refreshStorage reads a credential's or a folder's objects again, and

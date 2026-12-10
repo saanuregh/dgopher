@@ -67,7 +67,7 @@ func (a *App) openSQLFileRun(cn *connection.Conn, database string) {
 // and the run is asked for as that restore is.
 func (a *App) startSQLFileRun(cn *connection.Conn, database, path, restore string) {
 	x := &sqlFileRun{open: true, conn: cn, database: database, path: path, restore: restore, stopOnError: true, reading: true, fileSurvey: fileSurvey{FileSurvey: safety.FileSurvey{Verbs: map[string]int{}}}}
-	a.sqlFile = x
+	a.dialogSlots.sqlFile = x
 	ctx, cancel := context.WithCancel(context.Background())
 	x.cancel = cancel
 	cfg := cn.Config
@@ -128,8 +128,7 @@ func (s *fileSurvey) dangerousLines() []string {
 	})
 }
 
-func (a *App) sqlFileView(c *ui.Context) {
-	x := a.sqlFile
+func (x *sqlFileRun) draw(a *App, c *ui.Context) bool {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	dlg := widgets.EnvModal(c, &x.open, &x.conn.Config, widgets.DialogMedium, func() {
@@ -143,7 +142,7 @@ func (a *App) sqlFileView(c *ui.Context) {
 				})
 				c.After(200 * time.Millisecond)
 			case x.Statements > 0:
-				a.sqlFileSummary(c, x)
+				x.sqlFileSummary(c)
 			}
 			if x.running || x.finished {
 				ui.Row(c).Gap(8).Children(func() {
@@ -185,16 +184,17 @@ func (a *App) sqlFileView(c *ui.Context) {
 		})
 	})
 	x.dismiss.Keep(c, dlg, &x.open, [2]bool{x.stopOnError, x.oneTx}, x.running)
-	if !x.open && !x.running {
-		if x.cancel != nil {
-			x.cancel()
-		}
-		a.sqlFile = nil
+	return x.open || x.running
+}
+
+func (x *sqlFileRun) onClose(*App) {
+	if x.cancel != nil {
+		x.cancel()
 	}
 }
 
 // sqlFileSummary says what the file holds, and how it will run.
-func (a *App) sqlFileSummary(c *ui.Context, x *sqlFileRun) {
+func (x *sqlFileRun) sqlFileSummary(c *ui.Context) {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	verbs := make([]string, 0, len(x.Verbs))
@@ -269,7 +269,7 @@ func (a *App) confirmSQLFile(x *sqlFileRun) {
 // session of its own. Each is reviewed again: what the survey did not
 // find, as the file changed since, stops it.
 func (a *App) runSQLFile(x *sqlFileRun) {
-	if x.running || x.finished || a.sqlFile != x {
+	if x.running || x.finished || a.dialogSlots.sqlFile != x {
 		return // asked again, or closed while the run was being confirmed
 	}
 	if info, err := os.Stat(x.path); err != nil || info.Size() != x.size || !info.ModTime().Equal(x.modTime) {

@@ -130,7 +130,7 @@ func (a *App) startImport(cn *connection.Conn, database, schema string, obj *db.
 	} else {
 		x.table = tableNameOf(path)
 	}
-	a.importing = x
+	a.dialogSlots.importing = x
 	a.readImportFile(x)
 }
 
@@ -172,7 +172,7 @@ func (a *App) readImportFile(x *importState) {
 			total, err = f.Count(ctx)
 		}
 		return func() {
-			if a.importing != x || !x.open || read != x.reads {
+			if a.dialogSlots.importing != x || !x.open || read != x.reads {
 				if f != nil {
 					f.Close()
 				}
@@ -216,7 +216,7 @@ func (a *App) askImportExtension(x *importState, err error) {
 	}
 	if files := a.filesConnection(x.cloud.project); files != nil {
 		a.askExtensions(files, []string{name}, "Import", func() {
-			if a.importing == x && x.open {
+			if a.dialogSlots.importing == x && x.open {
 				a.readImportFile(x)
 			}
 		})

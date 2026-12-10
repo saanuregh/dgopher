@@ -235,12 +235,12 @@ func (a *App) walletField(c *ui.Context, dir *string) {
 	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 		ui.TextInput(c, dir).Placeholder("~/wallet_mydb").Grow(1).Label("Wallet folder")
 		if widgets.IconButton(c, widgets.IconFolder, "Choose the Wallet's cwallet.sso").Clicked() {
-			form, start := a.connForm, db.ExpandPath(*dir)
+			form, start := a.dialogSlots.connForm, db.ExpandPath(*dir)
 			if *dir == "" {
 				start, _ = os.UserHomeDir()
 			}
 			widgets.ChoosePath(host.FileDialog(a), mygo.OpenDialogOptions{Title: "Choose the Wallet's cwallet.sso", DefaultPath: start, ShowHiddenFiles: true}, func(chosen string) {
-				if a.connForm == form {
+				if a.dialogSlots.connForm == form {
 					*dir = filepath.Dir(chosen) // the form's field, while the form is open
 				}
 			})
@@ -256,13 +256,13 @@ func (a *App) fileField(c *ui.Context, path *string, placeholder, title string) 
 	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 		in = ui.TextInput(c, path).Placeholder(placeholder).Grow(1).Label(title)
 		if widgets.IconButton(c, widgets.IconFolder, title).Clicked() {
-			form, start := a.connForm, filepath.Dir(db.ExpandPath(*path))
+			form, start := a.dialogSlots.connForm, filepath.Dir(db.ExpandPath(*path))
 			if *path == "" {
 				home, _ := os.UserHomeDir()
 				start = filepath.Join(home, ".ssh")
 			}
 			widgets.ChoosePath(host.FileDialog(a), mygo.OpenDialogOptions{Title: title, DefaultPath: start, ShowHiddenFiles: true}, func(chosen string) {
-				if a.connForm == form {
+				if a.dialogSlots.connForm == form {
 					*path = chosen // the form's field, while the form is open
 				}
 			})

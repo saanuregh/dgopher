@@ -60,7 +60,7 @@ type extensionAsk struct {
 	then   func()
 	stage  extensionStage
 	// connecting is set while the download waits for its connection to
-	// open: a failure to open ends it (extensionsView).
+	// open: a failure to open ends it (extensionAsk.draw).
 	connecting bool
 	// step is the index in names of the extension downloading.
 	step int
@@ -87,10 +87,10 @@ func (a *App) askExtensions(cn *connection.Conn, names []string, verb string, th
 // askExtensionsAs is askExtensions with the question's sentence, reason,
 // and its buttons' labels: the download's, and cancel's.
 func (a *App) askExtensionsAs(cn *connection.Conn, names []string, reason, button, cancel string, then func()) {
-	if len(names) == 0 || a.extensions != nil || a.cloudAccessFor(cn) == nil {
+	if len(names) == 0 || a.dialogSlots.extensions != nil || a.cloudAccessFor(cn) == nil {
 		return
 	}
-	a.extensions = &extensionAsk{open: true, cn: cn, names: names, reason: reason, button: button, cancel: cancel, then: then}
+	a.dialogSlots.extensions = &extensionAsk{open: true, cn: cn, names: names, reason: reason, button: button, cancel: cancel, then: then}
 }
 
 // downloadExtensions downloads x's extensions off the main thread, on a
@@ -104,7 +104,7 @@ func (a *App) downloadExtensions(x *extensionAsk) {
 	cn := x.cn
 	if cn.Status != connection.StatusConnected {
 		a.Connect(cn, func() {
-			if a.extensions == x {
+			if a.dialogSlots.extensions == x {
 				x.connecting = false
 				a.downloadExtensions(x)
 			}
@@ -128,7 +128,7 @@ func (a *App) downloadExtensions(x *extensionAsk) {
 		defer host.RecoverBackground(a.Post, a.ShowReport, nil)
 		err := installApart(ctx, d, names, func(i int) {
 			a.Post(func() {
-				if a.extensions == x {
+				if a.dialogSlots.extensions == x {
 					x.step = i
 				}
 			})
@@ -152,14 +152,14 @@ func (a *App) downloadExtensions(x *extensionAsk) {
 			for c, note := range loaded {
 				a.Record(&c.Config, audit.Event{Kind: audit.KindConfig, Detail: "DuckDB extensions downloaded" + note})
 			}
-			if a.extensions != x {
+			if a.dialogSlots.extensions != x {
 				return // stopped
 			}
 			if err != nil {
 				x.stage, x.err = extensionsFailed, err
 				return
 			}
-			a.extensions = nil
+			a.dialogSlots.extensions = nil
 			a.showReloadProblems(problems)
 			x.then()
 		})
@@ -276,13 +276,9 @@ func (a *App) showReloadProblems(problems []string) {
 	}
 }
 
-// extensionsView draws the extension question, the download, or its
+// draw builds the extension question, the download, or its
 // failure.
-func (a *App) extensionsView(c *ui.Context) {
-	x := a.extensions
-	if x == nil {
-		return
-	}
+func (x *extensionAsk) draw(a *App, c *ui.Context) bool {
 	if x.connecting && x.cn.Status != connection.StatusConnecting {
 		// Opened, the download follows; else it ends on the connect's error.
 		x.connecting = false
@@ -324,13 +320,12 @@ func (a *App) extensionsView(c *ui.Context) {
 			})
 		}
 	})
-	if !x.open {
-		if x.stop != nil {
-			x.stop()
-		}
-		if a.extensions == x {
-			a.extensions = nil
-		}
+	return x.open
+}
+
+func (x *extensionAsk) onClose(*App) {
+	if x.stop != nil {
+		x.stop()
 	}
 }
 

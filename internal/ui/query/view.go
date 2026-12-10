@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"dgopher/internal/keymap"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -59,17 +60,17 @@ func (q *Tab) View(c *ui.Context) {
 		l := a.Layout()
 		if (q.Editor.HasFocus() || l.Results == widgets.ResultsHidden) && q.current() != nil {
 			q.showResults()
-			*a.FocusWant() = "results"
+			*a.FocusWant() = host.FocusResults
 		} else {
 			if l.Results == widgets.ResultsMaximized {
 				l.Results = widgets.ResultsShown
 			}
-			*a.FocusWant() = "editor"
+			*a.FocusWant() = host.FocusEditor
 		}
 	}
-	if *a.FocusWant() == "editor" && a.KeysTo(q) {
+	if *a.FocusWant() == host.FocusEditor && a.KeysTo(q) {
 		q.Editor.WantFocus = true
-		*a.FocusWant() = ""
+		*a.FocusWant() = host.FocusNone
 	}
 	if q.pressed(c, keymap.Format) {
 		q.format()

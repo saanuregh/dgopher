@@ -56,19 +56,19 @@ func (f *connForm) hostPlaceholder() string {
 func (a *App) chooseEngine(f *connForm, choice string) {
 	if i := slices.IndexFunc(connectionPresets, func(p connectionPreset) bool { return p.choiceLabel() == choice }); i >= 0 {
 		p := &connectionPresets[i]
-		a.syncEngineChoice(f, p.engine)
+		f.syncEngineChoice(p.engine)
 		f.preset, f.cfg.User, f.cfg.Database, f.tls = p, p.user, p.database, tlsLabels[db.TLSVerifyFull]
 		return
 	}
 	if i := slices.Index(engineOptions, choice); i >= 0 {
 		f.preset = nil
-		a.syncEngineChoice(f, db.Engines()[i])
+		f.syncEngineChoice(db.Engines()[i])
 	}
 }
 
 // syncEngineChoice follows a new engine with the defaults of host, port
 // and user that the user has not changed.
-func (a *App) syncEngineChoice(f *connForm, e db.Engine) {
+func (f *connForm) syncEngineChoice(e db.Engine) {
 	if e.Label() == f.engine {
 		return
 	}
@@ -87,7 +87,7 @@ func (a *App) syncEngineChoice(f *connForm, e db.Engine) {
 
 // switchClickHouseProtocol chooses the protocol at idx of chProtocols,
 // dropping a port left at the old protocol's default.
-func (a *App) switchClickHouseProtocol(f *connForm, idx int) {
+func (f *connForm) switchClickHouseProtocol(idx int) {
 	if isClickHouseDefaultPort(f.port, chProtocols[f.chProtocol]) {
 		f.port = ""
 	}
@@ -120,8 +120,8 @@ func (a *App) chooseFile(e db.Engine) {
 		Title:   "Open " + e.Label() + " Database",
 		Filters: []mygo.FileFilter{{Name: e.Label() + " databases", Extensions: exts}, {Name: "All files", Extensions: []string{"*"}}},
 	}, func(path string) {
-		if a.connForm != nil {
-			a.connForm.cfg.Database = path
+		if a.dialogSlots.connForm != nil {
+			a.dialogSlots.connForm.cfg.Database = path
 		}
 	})
 }
@@ -142,8 +142,8 @@ func (a *App) newDatabaseFile(e db.Engine) {
 			return
 		}
 		a.Post(func() {
-			if a.connForm != nil {
-				a.connForm.cfg.Database = path
+			if a.dialogSlots.connForm != nil {
+				a.dialogSlots.connForm.cfg.Database = path
 			}
 		})
 	})

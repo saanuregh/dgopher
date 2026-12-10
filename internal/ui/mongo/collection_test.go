@@ -6,6 +6,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/ui/dataview/dataviewtest"
+	"dgopher/internal/ui/host"
 
 	"github.com/egoist/mygo/ui"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -50,7 +51,7 @@ func TestCollectionRefusesDiscardAndFindWhileSaving(t *testing.T) {
 	refused("the Discard key", func() { tt.Key(ui.Cmd, ui.KeyR) })
 	refused("the Refresh key", func() { tt.Key(0, ui.KeyF5) })
 	refused("Enter in the filter", func() {
-		*h.FocusWant() = "filter"
+		*h.FocusWant() = host.FocusFilter
 		tt.Frame()
 		if !tt.Focused("FILTER") {
 			t.Fatal("the filter is not focused")

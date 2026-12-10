@@ -25,6 +25,7 @@ import (
 	"dgopher/internal/testutil/redisserver"
 	"dgopher/internal/trust"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/panes"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/redis"
@@ -91,15 +92,15 @@ func TestWelcome(t *testing.T) {
 	if err := tt.Click("New connection"); err != nil {
 		t.Fatal(err)
 	}
-	if a.connForm == nil || a.newProject != nil || a.connForm.saveIn == "" {
+	if a.dialogSlots.connForm == nil || a.dialogSlots.newProject != nil || a.dialogSlots.connForm.saveIn == "" {
 		t.Fatal("a project was asked for before the connection")
 	}
-	a.connForm.open = false
+	a.dialogSlots.connForm.open = false
 	tt.Frame()
 	// New Project, from the sidebar's menu, makes one as before.
 	a.openNewProject(nil)
-	a.newProject.name = "billing"
-	a.newProject.parent = t.TempDir()
+	a.dialogSlots.newProject.name = "billing"
+	a.dialogSlots.newProject.parent = t.TempDir()
 	tt.Frame()
 	testutil.Snapshot(t, tt, "new-project")
 	if err := tt.Click("Create Project"); err != nil {
@@ -107,8 +108,8 @@ func TestWelcome(t *testing.T) {
 	}
 	tt.Frame()
 	a.openConnForm(nil)
-	if len(a.projects) != 1 || a.connForm == nil || a.connForm.project != a.projects[0] || a.connForm.saveIn != "" {
-		t.Fatalf("after creating the project: %d projects, form %+v", len(a.projects), a.connForm)
+	if len(a.projects) != 1 || a.dialogSlots.connForm == nil || a.dialogSlots.connForm.project != a.projects[0] || a.dialogSlots.connForm.saveIn != "" {
+		t.Fatalf("after creating the project: %d projects, form %+v", len(a.projects), a.dialogSlots.connForm)
 	}
 	dir := a.projects[0].Dir
 	for _, f := range []string{project.File, "queries", project.LocalDir + "/.gitignore"} {
@@ -124,7 +125,7 @@ func TestConnectionFormSavesWithoutPassword(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1200, 800)
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "local", "127.0.0.1", "s3cret"
 	a.saveConnForm(f, false)
 	tt.Frame()
@@ -147,14 +148,14 @@ func TestConnectionFormSavesOnTheDialogKey(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1200, 800)
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.engine = db.SQLite.Label()
 	f.cfg.Name, f.cfg.Database = "local", ":memory:"
 	f.envChosen = true
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	tt.Frame()
-	if len(a.conns) != 1 || a.connForm != nil && a.connForm.open {
+	if len(a.conns) != 1 || a.dialogSlots.connForm != nil && a.dialogSlots.connForm.open {
 		t.Fatalf("%d connections; the form's error %q", len(a.conns), f.err)
 	}
 	testutil.WaitFor(t, tt, "the connection", func() bool { return a.conns[0].Status == connection.StatusConnected })
@@ -166,7 +167,7 @@ func TestDialogKeyStaysWithThePromptOverTheConnectionForm(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1200, 800)
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.engine = db.SQLite.Label()
 	tt.Frame()
 	f.cfg.Name, f.cfg.Database = "local", ":memory:"
@@ -213,8 +214,8 @@ func TestQueryFlow(t *testing.T) {
 	testutil.WaitFor(t, tt, "tables", func() bool { return cn.Objects[connection.SchemaKey{Database: "", Schema: "shop"}] != nil })
 
 	a.NewQueryTab(cn, "", "SELECT c.id, c.name, c.email, c.country, count(o.id) AS orders, sum(o.total) AS spent\nFROM shop.customers c\nLEFT JOIN shop.orders o ON o.customer_id = c.id\nGROUP BY c.id\nORDER BY spent DESC NULLS LAST;\n")
-	testutil.WaitFor(t, tt, "query tab", func() bool { return a.tabs().Len() == 1 })
-	q := a.tabs().At(0).(*query.Tab)
+	testutil.WaitFor(t, tt, "query tab", func() bool { return a.current.tabs().Len() == 1 })
+	q := a.current.tabs().At(0).(*query.Tab)
 	testutil.SetCaret(tt, q.Editor, 10)
 	q.Run(query.RunStatement)
 	page := a.Settings().PageSize
@@ -244,8 +245,8 @@ func TestQueryFlow(t *testing.T) {
 
 	// On production, it needs the connection's name typed.
 	a.NewQueryTab(a.conns[1], "", "DELETE FROM shop.orders;")
-	testutil.WaitFor(t, tt, "prod tab", func() bool { return a.tabs().Len() == 2 })
-	pq := a.tabs().At(1).(*query.Tab)
+	testutil.WaitFor(t, tt, "prod tab", func() bool { return a.current.tabs().Len() == 2 })
+	pq := a.current.tabs().At(1).(*query.Tab)
 	testutil.SetCaret(tt, pq.Editor, 3)
 	pq.Run(query.RunStatement)
 	tt.Frame()
@@ -352,8 +353,8 @@ func TestEnginesSmoke(t *testing.T) {
 			}
 			testutil.Snapshot(t, tt, "engine-"+string(ec.cfg.Engine))
 			a.NewQueryTab(cn, "", "SELECT title, body FROM notes WHERE body IS NOT NULL ORDER BY title;")
-			testutil.WaitFor(t, tt, "query tab", func() bool { return a.tabs().Len() == 2 })
-			q := a.tabs().At(1).(*query.Tab)
+			testutil.WaitFor(t, tt, "query tab", func() bool { return a.current.tabs().Len() == 2 })
+			q := a.current.tabs().At(1).(*query.Tab)
 			testutil.SetCaret(tt, q.Editor, 3)
 			q.Run(query.RunStatement)
 			testutil.WaitFor(t, tt, "the query's 2 rows", func() bool { return resultRows(tt, q, 2) })
@@ -394,10 +395,10 @@ func TestWorkspaceRestore(t *testing.T) {
 
 	st2, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	b := startApp(t, st2)
-	if len(b.projects) != 1 || b.tabs().Len() != 1 {
-		t.Fatalf("restored %d projects, %d tabs", len(b.projects), b.tabs().Len())
+	if len(b.projects) != 1 || b.current.tabs().Len() != 1 {
+		t.Fatalf("restored %d projects, %d tabs", len(b.projects), b.current.tabs().Len())
 	}
-	r := b.tabs().At(0).(*query.Tab)
+	r := b.current.tabs().At(0).(*query.Tab)
 	if r.Editor.Text() != want+" -- edited" || r.Path != q.Path || r.Conn.Config.Name != "lite" {
 		t.Fatalf("restored %q at %s", r.Editor.Text(), r.Path)
 	}
@@ -413,7 +414,7 @@ func TestWorkspaceRestore(t *testing.T) {
 	r.Conn.Config.AutoConnect = true
 	b.AddTab(&plainTab{"other"})
 	tt2.Frame()
-	b.tabs().SelectAt(0)
+	b.current.tabs().SelectAt(0)
 	testutil.WaitFor(t, tt2, "connect", func() bool { return r.Conn.Status == connection.StatusConnected })
 }
 
@@ -428,14 +429,14 @@ func TestImportCSV(t *testing.T) {
 	os.WriteFile(path, []byte("\uFEFFName,EMAIL,ignored,country\nAda,ada@csv.test,x,GB\n\"Lovelace, A.\",,y,\nGrace,grace@csv.test,z,US\n"), 0o600)
 	obj := db.Object{Schema: "shop", Name: "customers", Kind: db.KindTable}
 	a.startImport(cn, "", "", &obj, path)
-	x := a.importing
+	x := a.dialogSlots.importing
 	testutil.WaitFor(t, tt, "preview", func() bool { return x.file != nil && len(x.mapping) == 4 })
 	if x.mapping[0] != "name" || x.mapping[1] != "email" || x.mapping[2] != skipColumn || x.mapping[3] != "country" {
 		t.Fatalf("mapping %q", x.mapping)
 	}
 	testutil.Snapshot(t, tt, "import-csv")
 	a.confirmImport(x)
-	testutil.WaitFor(t, tt, "import", func() bool { return !x.running && a.importing == nil })
+	testutil.WaitFor(t, tt, "import", func() bool { return !x.running && a.dialogSlots.importing == nil })
 	var n int
 	var email *string
 	cn.DB().SQL.QueryRow(`SELECT count(*) FROM shop.customers WHERE name IN ('Ada', 'Lovelace, A.', 'Grace')`).Scan(&n)
@@ -446,7 +447,7 @@ func TestImportCSV(t *testing.T) {
 	// A failing row rolls the whole file back.
 	os.WriteFile(path, []byte("name,email\nOk,ok@csv.test\nDup,ada@csv.test\n"), 0o600)
 	a.startImport(cn, "", "", &obj, path)
-	x = a.importing
+	x = a.dialogSlots.importing
 	testutil.WaitFor(t, tt, "preview", func() bool { return x.file != nil && len(x.mapping) == 2 })
 	a.confirmImport(x)
 	testutil.WaitFor(t, tt, "failed import", func() bool { return !x.running && x.err != "" })
@@ -460,7 +461,7 @@ func TestImportCSV(t *testing.T) {
 func importNew(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn, schema, path string, edit func(*importState)) *importState {
 	t.Helper()
 	a.startImport(cn, "", schema, nil, path)
-	x := a.importing
+	x := a.dialogSlots.importing
 	testutil.WaitFor(t, tt, "the file", func() bool { return !x.loading })
 	if x.err != "" {
 		t.Fatal(x.err)
@@ -579,10 +580,10 @@ func TestSnippets(t *testing.T) {
 	a.AddTab(q)
 	testutil.SetCaret(tt, q.Editor, 15)
 	a.AskSnippet(q)
-	if a.snippetForm == nil || a.snippetForm.sql != "SELECT count(*) FROM t" {
-		t.Fatalf("snippet form %+v", a.snippetForm)
+	if a.dialogSlots.snippetForm == nil || a.dialogSlots.snippetForm.sql != "SELECT count(*) FROM t" {
+		t.Fatalf("snippet form %+v", a.dialogSlots.snippetForm)
 	}
-	a.snippetForm.name = "count t"
+	a.dialogSlots.snippetForm.name = "count t"
 	tt.Frame()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
@@ -596,10 +597,10 @@ func TestSnippets(t *testing.T) {
 	}
 	// It is in the palette, and inserts at the caret.
 	a.openPalette(false)
-	a.palette.query = "count t"
+	a.dialogSlots.palette.query = "count t"
 	tt.Frame()
-	if len(a.palette.shown) == 0 || a.palette.shown[0].group != "Snippet" {
-		t.Fatalf("palette %+v", a.palette.shown)
+	if len(a.dialogSlots.palette.shown) == 0 || a.dialogSlots.palette.shown[0].group != "Snippet" {
+		t.Fatalf("palette %+v", a.dialogSlots.palette.shown)
 	}
 	testutil.SetCaret(tt, q.Editor, 0)
 	a.insertSnippet(p.Snippets[0])
@@ -694,14 +695,14 @@ func TestProjectFolder(t *testing.T) {
 	p := a.projects[0]
 	dir := p.Dir
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Host, f.cfg.PasswordEnv = "Billing (prod)", "db.internal", "DGOPHER_BILLING_PW"
 	f.envChosen = true
 	f.source = passwordSources[trust.SourceEnv]
 	f.env = 2
 	a.saveConnForm(f, false)
 	a.openConnForm(nil)
-	f = a.connForm
+	f = a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "Alpha", "h", "s3cret"
 	f.envChosen = true
 	f.engine = db.MySQL.Label()
@@ -772,25 +773,25 @@ func TestKeyboard(t *testing.T) {
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.Key1)
 	tt.Frame()
-	if a.tabs().ActiveIndex() != 0 {
-		t.Fatalf("⌘1: tab %d", a.tabs().ActiveIndex())
+	if a.current.tabs().ActiveIndex() != 0 {
+		t.Fatalf("⌘1: tab %d", a.current.tabs().ActiveIndex())
 	}
 	tt.Key(ui.Cmd, ui.Key9)
 	tt.Frame()
-	if a.tabs().ActiveIndex() != 1 {
-		t.Fatalf("⌘9: tab %d", a.tabs().ActiveIndex())
+	if a.current.tabs().ActiveIndex() != 1 {
+		t.Fatalf("⌘9: tab %d", a.current.tabs().ActiveIndex())
 	}
 	// ⌘0: the navigator has the keyboard; ↵ connects and opens.
 	tt.Key(ui.Cmd, ui.Key0)
 	tt.Frame()
 	tt.Frame()
-	if a.focusWant != "" || !tt.Focused("Navigator") && !tt.Focused("lite") {
-		t.Fatalf("⌘0: focus still wanted %q", a.focusWant)
+	if a.current.focusWant != host.FocusNone || !tt.Focused("Navigator") && !tt.Focused("lite") {
+		t.Fatalf("⌘0: focus still wanted %q", a.current.focusWant)
 	}
 	// ⌘J goes from the editor to the results and back.
 	tt.Key(ui.Cmd, ui.Key1)
 	tt.Frame()
-	q := a.tabs().At(0).(*query.Tab)
+	q := a.current.tabs().At(0).(*query.Tab)
 	testutil.SetCaret(tt, q.Editor, 3)
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	testutil.WaitFor(t, tt, "results", func() bool { return resultRows(tt, q, -1) })
@@ -801,19 +802,19 @@ func TestKeyboard(t *testing.T) {
 	tt.Key(ui.Cmd, ui.KeyJ)
 	tt.Frame()
 	tt.Frame()
-	if a.focusWant != "" || q.Editor.HasFocus() {
-		t.Fatalf("⌘J: focus wanted %q, editor focused %v", a.focusWant, q.Editor.HasFocus())
+	if a.current.focusWant != host.FocusNone || q.Editor.HasFocus() {
+		t.Fatalf("⌘J: focus wanted %q, editor focused %v", a.current.focusWant, q.Editor.HasFocus())
 	}
 	// F1 lists the keys.
 	tt.Key(0, ui.KeyF1)
 	tt.Frame()
-	if !a.shortcutsOpen || !tt.HasText("Keyboard Shortcuts") {
+	if !a.shortcutsDialog.open || !tt.HasText("Keyboard Shortcuts") {
 		t.Fatal("F1 showed no shortcuts")
 	}
 	testutil.Snapshot(t, tt, "shortcuts")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.shortcutsOpen || tt.HasText("Keyboard Shortcuts") {
+	if a.shortcutsDialog.open || tt.HasText("Keyboard Shortcuts") {
 		t.Fatal("Escape left the shortcuts open")
 	}
 }
@@ -823,7 +824,7 @@ func TestConnectionFromURL(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 800)
 	a.openConnForm(nil)
 	tt.Frame()
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	f.query = "mysql://app:pw@db.internal:3307/shop?tls=true"
 	a.fillFromURL(f)
 	if f.engine != "MySQL" || f.cfg.Host != "db.internal" || f.port != "3307" || f.cfg.Password != "pw" || f.query != "" || f.tls != tlsLabels[db.TLSVerifyFull] {
@@ -840,8 +841,8 @@ func TestSampleDatabase(t *testing.T) {
 	if err := tt.Click("Try the sample"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.tabs().Len() == 1 })
-	q := a.tabs().At(0).(*query.Tab)
+	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
+	q := a.current.tabs().At(0).(*query.Tab)
 	testutil.SetCaret(tt, q.Editor, 80)
 	q.Run(query.RunStatement)
 	testutil.WaitFor(t, tt, "the sample query's 8 rows", func() bool { return resultRows(tt, q, 8) })
@@ -855,8 +856,8 @@ func TestDarkMode(t *testing.T) {
 	tt := ui.NewTester(a.view, 1280, 800)
 	tt.SetDark(true)
 	a.openSample()
-	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.tabs().Len() == 1 })
-	q := a.tabs().At(0).(*query.Tab)
+	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
+	q := a.current.tabs().At(0).(*query.Tab)
 	testutil.SetCaret(tt, q.Editor, 80)
 	q.Run(query.RunStatement)
 	testutil.WaitFor(t, tt, "sample query", func() bool { return resultRows(tt, q, -1) })
@@ -913,8 +914,8 @@ func TestDropFiles(t *testing.T) {
 	os.WriteFile(sqlFile, []byte("SELECT 42 AS answer;"), 0o600)
 	a.nav.row = -1
 	a.openDropped([]string{sqlFile})
-	testutil.WaitFor(t, tt, "editor", func() bool { return a.tabs().Len() == 1 })
-	if q := a.tabs().At(0).(*query.Tab); q.Path != sqlFile || q.Editor.Text() != "SELECT 42 AS answer;" {
+	testutil.WaitFor(t, tt, "editor", func() bool { return a.current.tabs().Len() == 1 })
+	if q := a.current.tabs().At(0).(*query.Tab); q.Path != sqlFile || q.Editor.Text() != "SELECT 42 AS answer;" {
 		t.Fatalf("editor %q %q", q.Path, q.Editor.Text())
 	}
 	csv := dir + "/people's data\nDROP TABLE x;.csv" // a quote and a newline in the name
@@ -970,8 +971,8 @@ func TestAuditTrail(t *testing.T) {
 	tt := ui.NewTester(a.view, 1280, 820)
 	connectNow(t, a, tt, cn)
 	a.NewQueryTab(cn, "", "CREATE TABLE accounts (id INTEGER PRIMARY KEY, owner TEXT, balance INT);")
-	testutil.WaitFor(t, tt, "tab", func() bool { return a.tabs().Len() == 1 })
-	q := a.tabs().At(0).(*query.Tab)
+	testutil.WaitFor(t, tt, "tab", func() bool { return a.current.tabs().Len() == 1 })
+	q := a.current.tabs().At(0).(*query.Tab)
 	testutil.SetCaret(tt, q.Editor, 3)
 	q.Run(query.RunStatement)
 	// Production asks inside the run, a frame or more later.
@@ -1023,8 +1024,8 @@ func TestAuditTrail(t *testing.T) {
 		t.Fatalf("verify: %+v %v", whole, err)
 	}
 	a.openAudit()
-	testutil.WaitFor(t, tt, "audit viewer", func() bool { return len(a.history.audit.events) == len(events) })
-	a.history.audit.row = 1
+	testutil.WaitFor(t, tt, "audit viewer", func() bool { return len(a.dialogSlots.history.audit.events) == len(events) })
+	a.dialogSlots.history.audit.row = 1
 	tt.Frame()
 	testutil.Snapshot(t, tt, "audit")
 	if err := tt.Click("Verify Integrity"); err != nil {
@@ -1087,32 +1088,32 @@ func TestEditingAConnectionKeepsWork(t *testing.T) {
 	q.DiskConflict = "changed on disk" // edits that cannot be saved
 	a.AddTab(q)
 	a.openConnForm(cn)
-	a.connForm.cfg.Name = "renamed"
-	a.connForm.env = 2
-	a.saveConnForm(a.connForm, false)
-	if cn.Status != connection.StatusConnected || a.tabs().Len() != 1 || cn.Config.Env != db.Production {
-		t.Fatalf("a rename disconnected: status %v, tabs %d", cn.Status, a.tabs().Len())
+	a.dialogSlots.connForm.cfg.Name = "renamed"
+	a.dialogSlots.connForm.env = 2
+	a.saveConnForm(a.dialogSlots.connForm, false)
+	if cn.Status != connection.StatusConnected || a.current.tabs().Len() != 1 || cn.Config.Env != db.Production {
+		t.Fatalf("a rename disconnected: status %v, tabs %d", cn.Status, a.current.tabs().Len())
 	}
 	// Changing the file reconnects: the editor stays, its text with it,
 	// so there is nothing to ask; with a transaction open, it asks first.
 	other := writeSQL(t, "other.sqlite", "")
 	a.openConnForm(cn)
-	a.connForm.cfg.Database = other
-	a.saveConnForm(a.connForm, false)
-	if a.closing != nil || a.tabs().Len() != 1 || a.tabs().At(0) != q || cn.Config.Database != other {
-		t.Fatalf("changing the file: closing %v, tabs %d, database %q", a.closing, a.tabs().Len(), cn.Config.Database)
+	a.dialogSlots.connForm.cfg.Database = other
+	a.saveConnForm(a.dialogSlots.connForm, false)
+	if a.closing != nil || a.current.tabs().Len() != 1 || a.current.tabs().At(0) != q || cn.Config.Database != other {
+		t.Fatalf("changing the file: closing %v, tabs %d, database %q", a.closing, a.current.tabs().Len(), cn.Config.Database)
 	}
 	connectNow(t, a, tt, cn)
 	q.Tx = db.TxOpen
 	a.openConnForm(cn)
-	a.connForm.cfg.Database = file
-	a.saveConnForm(a.connForm, false)
+	a.dialogSlots.connForm.cfg.Database = file
+	a.saveConnForm(a.dialogSlots.connForm, false)
 	if a.closing == nil || cn.Config.Database != other {
 		t.Fatalf("with a transaction open: closing %v, database %q", a.closing, cn.Config.Database)
 	}
 	a.closing.onClose()
-	if a.tabs().Len() != 1 || cn.Config.Database != file || q.Tx != db.TxNone {
-		t.Fatalf("after agreeing: tabs %d, database %q, transaction %v", a.tabs().Len(), cn.Config.Database, q.Tx)
+	if a.current.tabs().Len() != 1 || cn.Config.Database != file || q.Tx != db.TxNone {
+		t.Fatalf("after agreeing: tabs %d, database %q, transaction %v", a.current.tabs().Len(), cn.Config.Database, q.Tx)
 	}
 }
 
@@ -1176,18 +1177,18 @@ func TestSwitchConnection(t *testing.T) {
 	a.NewQueryTab(alpha, "", "SELECT 1;")
 	testutil.WaitFor(t, tt, "the editor", func() bool { _, ok := a.ActiveTab().(*query.Tab); return ok })
 	a.NewQueryTab(alpha, "", "SELECT 2;")
-	testutil.WaitFor(t, tt, "the second editor", func() bool { return a.tabs().Len() == 2 })
-	q := a.tabs().At(0).(*query.Tab)
-	a.tabs().SelectAt(0)
+	testutil.WaitFor(t, tt, "the second editor", func() bool { return a.current.tabs().Len() == 2 })
+	q := a.current.tabs().At(0).(*query.Tab)
+	a.current.tabs().SelectAt(0)
 	q.Editor.SetText(strings.Replace(q.Editor.Text(), "connection: alpha", "connection: beta", 1))
 	tt.Frame()
 	if err := tt.Click("Switch to beta"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	nq, ok := a.tabs().At(0).(*query.Tab)
-	if !ok || nq == q || nq.Conn != beta || nq.Path != q.Path || a.tabs().ActiveIndex() != 0 || a.tabs().Len() != 2 {
-		t.Fatalf("after switching: %v %v", ok, a.tabs().Tabs())
+	nq, ok := a.current.tabs().At(0).(*query.Tab)
+	if !ok || nq == q || nq.Conn != beta || nq.Path != q.Path || a.current.tabs().ActiveIndex() != 0 || a.current.tabs().Len() != 2 {
+		t.Fatalf("after switching: %v %v", ok, a.current.tabs().Tabs())
 	}
 	if data, _ := os.ReadFile(q.Path); string(data) != nq.Editor.Text() || !strings.HasPrefix(nq.Editor.Text(), "-- connection: beta") {
 		t.Fatalf("the file holds %q, the editor %q", data, nq.Editor.Text())
@@ -1248,14 +1249,14 @@ func TestLateConnectIsDropped(t *testing.T) {
 func TestSettingsCloseWithEscape(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1200, 800)
-	a.settingsOpen = true
+	a.settingsDialog.open = true
 	tt.Frame()
 	if !tt.HasText("Settings") {
 		t.Fatal("settings not shown")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.settingsOpen {
+	if a.settingsDialog.open {
 		t.Fatal("Escape left the settings open")
 	}
 }
@@ -1264,9 +1265,9 @@ func TestSettingsCloseWithEscape(t *testing.T) {
 // the active tab.
 func newAppEditor(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn, text string) *query.Tab {
 	t.Helper()
-	n := a.tabs().Len()
+	n := a.current.tabs().Len()
 	a.NewQueryTab(cn, "", text)
-	testutil.WaitFor(t, tt, "the editor", func() bool { return a.tabs().Len() == n+1 })
+	testutil.WaitFor(t, tt, "the editor", func() bool { return a.current.tabs().Len() == n+1 })
 	return a.ActiveTab().(*query.Tab)
 }
 
@@ -1301,14 +1302,14 @@ func TestRedisTab(t *testing.T) {
 	cn := addConn(a, db.Config{ID: "r", Name: "Cache", Engine: db.Engine(rs.Engine), Host: redisserver.Host, Port: rs.Port, Database: "2", Env: db.Staging})
 	tt := ui.NewTester(a.view, 1100, 760)
 	a.NewQueryTab(cn, "", "")
-	testutil.WaitFor(t, tt, "the redis tab", func() bool { return a.tabs().Len() == 1 })
-	if _, ok := a.tabs().At(0).(*redis.Tab); !ok {
-		t.Fatalf("tab %T", a.tabs().At(0))
+	testutil.WaitFor(t, tt, "the redis tab", func() bool { return a.current.tabs().Len() == 1 })
+	if _, ok := a.current.tabs().At(0).(*redis.Tab); !ok {
+		t.Fatalf("tab %T", a.current.tabs().At(0))
 	}
 	a.NewQueryTab(cn, "", "")
 	tt.Frame()
-	if a.tabs().Len() != 1 || a.tabs().ActiveIndex() != 0 {
-		t.Fatalf("%d tabs, active %d", a.tabs().Len(), a.tabs().ActiveIndex())
+	if a.current.tabs().Len() != 1 || a.current.tabs().ActiveIndex() != 0 {
+		t.Fatalf("%d tabs, active %d", a.current.tabs().Len(), a.current.tabs().ActiveIndex())
 	}
 }
 
@@ -1318,8 +1319,8 @@ func TestPendingChangesDialog(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1280, 800)
 	a.openSample()
-	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.tabs().Len() == 1 })
-	cn := a.tabs().At(0).(*query.Tab).Conn
+	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
+	cn := a.current.tabs().At(0).(*query.Tab).Conn
 	testutil.WaitFor(t, tt, "objects", func() bool { return cn.Objects[connection.SchemaKey{Database: "", Schema: "main"}] != nil })
 	for _, o := range cn.Objects[connection.SchemaKey{Database: "", Schema: "main"}] {
 		if o.Name == "orders" {
@@ -1442,7 +1443,7 @@ func TestPendingChangesOfTwoResults(t *testing.T) {
 func runFile(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn, path string, edit func(*sqlFileRun)) *sqlFileRun {
 	t.Helper()
 	a.startSQLFileRun(cn, "", path, "")
-	x := a.sqlFile
+	x := a.dialogSlots.sqlFile
 	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading })
 	if edit != nil {
 		edit(x)
@@ -1466,7 +1467,7 @@ func TestRunSQLFile(t *testing.T) {
 	os.WriteFile(path, []byte(b.String()), 0o600)
 
 	a.startSQLFileRun(cn, "", path, "")
-	x := a.sqlFile
+	x := a.dialogSlots.sqlFile
 	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading })
 	if x.Statements != 3003 || x.Verbs["INSERT"] != 3000 || len(x.Dangerous) != 1 || !strings.HasPrefix(x.dangerousLines()[0], "line 2: DROP TABLE gone") || !x.Verdict.Confirm {
 		t.Fatalf("survey: %d statements %v, dangerous %q, verdict %+v", x.Statements, x.Verbs, x.dangerousLines(), x.Verdict)
@@ -1507,7 +1508,7 @@ func TestRunSQLFile(t *testing.T) {
 
 	// A file changed since it was read is not run.
 	a.startSQLFileRun(cn, "", path, "")
-	x = a.sqlFile
+	x = a.dialogSlots.sqlFile
 	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading })
 	os.WriteFile(path, []byte("DROP TABLE t;\n"), 0o600)
 	a.runSQLFile(x)
@@ -1649,10 +1650,10 @@ func TestRenameInDatabase(t *testing.T) {
 	a.askRenameInDatabase(cn, "", "orders", func(name string) (string, error) {
 		return db.RenameObjectSQL(cn.DB().Dialect, obj, name)
 	})
-	if err := a.renaming.rename(" "); err == nil {
+	if err := a.dialogSlots.renaming.rename(" "); err == nil {
 		t.Fatal("an empty name was taken")
 	}
-	if err := a.renaming.rename("sales"); err != nil {
+	if err := a.dialogSlots.renaming.rename("sales"); err != nil {
 		t.Fatal(err)
 	}
 	var n int
@@ -1664,7 +1665,7 @@ func TestRenameInDatabase(t *testing.T) {
 	a.askRenameInDatabase(cn, "", "total", func(name string) (string, error) {
 		return db.RenameColumnSQL(cn.DB().Dialect, "main", "sales", "total", name), nil
 	})
-	if err := a.renaming.rename("amount"); err != nil {
+	if err := a.dialogSlots.renaming.rename("amount"); err != nil {
 		t.Fatal(err)
 	}
 	testutil.WaitFor(t, tt, "the confirmation", func() bool { return a.confirm != nil })
@@ -1722,7 +1723,7 @@ func TestGenerateScript(t *testing.T) {
 		}
 	}
 	a.openGenerate(cn, "", "main", generateScript)
-	g := a.generating
+	g := a.dialogSlots.generating
 	testutil.WaitFor(t, tt, "the objects", func() bool { return !g.loading && tt.HasText("scratch") })
 	testutil.Snapshot(t, tt, "generate-script")
 	g.filter = "scr"
@@ -1739,7 +1740,7 @@ func TestGenerateScript(t *testing.T) {
 	if strings.Contains(text, "scratch") || strings.Index(text, "CREATE TABLE orders") > strings.Index(text, "CREATE TABLE lines") {
 		t.Fatalf("script:\n%s", text)
 	}
-	if a.generating != nil {
+	if a.dialogSlots.generating != nil {
 		t.Fatal("the dialog stays open")
 	}
 }
@@ -1777,7 +1778,7 @@ func TestEditorGroups(t *testing.T) {
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
 	tt.Frame()
-	groups := a.window.panes.Groups()
+	groups := a.current.panes.Groups()
 	if len(groups) != 2 || groups[0].Tabs.Active() != left || groups[1].Tabs.Active() != right || a.ActiveTab() != right {
 		t.Fatalf("groups %d, active %v", len(groups), a.ActiveTab())
 	}
@@ -1811,22 +1812,22 @@ func TestEditorGroups(t *testing.T) {
 	a.closeActive()
 	tt.Frame()
 	tt.Frame()
-	if a.window.panes.Len() != 1 || a.ActiveTab() != right {
-		t.Fatalf("after closing: %d groups, active %v", a.window.panes.Len(), a.ActiveTab())
+	if a.current.panes.Len() != 1 || a.ActiveTab() != right {
+		t.Fatalf("after closing: %d groups, active %v", a.current.panes.Len(), a.ActiveTab())
 	}
 	// Moving a tab to a side makes a group there; Close Group moves its
 	// tabs back, unclosed.
 	other := query.New(a, cn, "", "other", "SELECT 2;")
 	a.AddTab(other)
-	a.moveTabToward(a.window, panes.Down)
+	a.moveTabToward(a.current, panes.Down)
 	tt.Frame()
-	if a.window.panes.Len() != 2 || a.window.panes.Root().Axis != panes.Column || a.ActiveTab() != other {
-		t.Fatalf("after moving down: %d groups", a.window.panes.Len())
+	if a.current.panes.Len() != 2 || a.current.panes.Root().Axis != panes.Column || a.ActiveTab() != other {
+		t.Fatalf("after moving down: %d groups", a.current.panes.Len())
 	}
-	a.closeGroup(a.window, a.window.panes.Focused())
+	a.current.closeGroup(a.current.panes.Focused())
 	tt.Frame()
-	if a.window.panes.Len() != 1 || a.tabs().Len() != 2 || other.Editor.Text() != "SELECT 2;" {
-		t.Fatalf("after closing the group: %d groups, %d tabs", a.window.panes.Len(), a.tabs().Len())
+	if a.current.panes.Len() != 1 || a.current.tabs().Len() != 2 || other.Editor.Text() != "SELECT 2;" {
+		t.Fatalf("after closing the group: %d groups, %d tabs", a.current.panes.Len(), a.current.tabs().Len())
 	}
 }
 
@@ -1836,7 +1837,7 @@ func TestBackup(t *testing.T) {
 	a, tt, cn, _ := liteApp(t, "")
 	cn.DB().SQL.Exec(`CREATE TABLE t (a INT)`)
 	a.openBackup(cn, "", false)
-	b := a.backup
+	b := a.dialogSlots.backup
 	b.path = filepath.Join(t.TempDir(), "copy.sqlite")
 	tt.Frame()
 	testutil.Snapshot(t, tt, "backup")
@@ -1856,11 +1857,11 @@ func TestBackup(t *testing.T) {
 	}
 	sql := filepath.Join(t.TempDir(), "rows.sql")
 	os.WriteFile(sql, []byte("INSERT INTO t VALUES (1);\n"), 0o600)
-	a.backup = nil
+	a.dialogSlots.backup = nil
 	a.openBackup(cn, "", true)
-	a.backup.path = sql
-	a.startBackup(a.backup)
-	x := a.sqlFile
+	a.dialogSlots.backup.path = sql
+	a.startBackup(a.dialogSlots.backup)
+	x := a.dialogSlots.sqlFile
 	if x == nil || x.path != sql {
 		t.Fatalf("the SQL file is not read: %+v", x)
 	}
@@ -1882,7 +1883,7 @@ func TestBackup(t *testing.T) {
 func copyTables(t *testing.T, a *App, tt *ui.Tester, from *connection.Conn, schema string, tables []string, to *connection.Conn, toSchema string, mode int) *copyDialog {
 	t.Helper()
 	a.openCopy(from, "", schema, tables)
-	x := a.copying
+	x := a.dialogSlots.copying
 	x.target.label = targetLabel(to)
 	tt.Frame()
 	x.target.schema, x.mode = toSchema, mode
@@ -1905,7 +1906,7 @@ func TestCopyTargetConnectsAsChosen(t *testing.T) {
 	if duck.Status != connection.StatusIdle {
 		t.Fatalf("connected before chosen: %v", duck.Status)
 	}
-	a.copying.target.label = targetLabel(duck)
+	a.dialogSlots.copying.target.label = targetLabel(duck)
 	testutil.WaitFor(t, tt, "the target connecting", func() bool { return duck.Status == connection.StatusConnected })
 }
 
@@ -2123,7 +2124,7 @@ func TestCompareRows(t *testing.T) {
 	mustExec(t, duck.DB(), `CREATE TABLE items (id INTEGER PRIMARY KEY, name VARCHAR, secret_token VARCHAR)`,
 		`INSERT INTO items VALUES (1, 'pen', 'a'), (2, 'quill', 'z'), (4, 'nib', 'd')`)
 	a.openRowCompare(lite, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable})
-	x := a.rowCompare
+	x := a.dialogSlots.rowCompare
 	x.target.label = targetLabel(duck)
 	testutil.WaitFor(t, tt, "the table chosen", func() bool { return x.table == "items" })
 	a.startCompare(x)
@@ -2183,7 +2184,7 @@ func TestCompareRows(t *testing.T) {
 func fillTable(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn, schema, table, rows string, set func(x *fillDialog)) *fillDialog {
 	t.Helper()
 	a.openFill(cn, "", db.Object{Schema: schema, Name: table, Kind: db.KindTable})
-	x := a.filling
+	x := a.dialogSlots.filling
 	testutil.WaitFor(t, tt, "the columns", func() bool { return !x.loading })
 	if x.err != "" {
 		t.Fatalf("%s: %s", table, x.err)
@@ -2225,7 +2226,7 @@ func TestFillTables(t *testing.T) {
 	if !strings.Contains(x.err, "no rows to refer to") {
 		t.Fatalf("orders without customers: %q", x.err)
 	}
-	a.filling = nil
+	a.dialogSlots.filling = nil
 	x = fillTable(t, a, tt, lite, "main", "customers", "300", func(x *fillDialog) {
 		testutil.Snapshot(t, tt, "fill-table")
 		for i := range x.cols {
@@ -2322,8 +2323,8 @@ func TestWheelReadsNextPage(t *testing.T) {
 	tt := ui.NewTester(a.view, 1280, 820)
 	connectNow(t, a, tt, cn)
 	a.NewQueryTab(cn, "", "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) SELECT i AS number FROM n;")
-	testutil.WaitFor(t, tt, "tab", func() bool { return a.tabs().Len() == 1 })
-	q := a.tabs().At(0).(*query.Tab)
+	testutil.WaitFor(t, tt, "tab", func() bool { return a.current.tabs().Len() == 1 })
+	q := a.current.tabs().At(0).(*query.Tab)
 	q.Run(query.RunStatement)
 	page := a.Settings().PageSize
 	testutil.WaitFor(t, tt, "the first page", func() bool {

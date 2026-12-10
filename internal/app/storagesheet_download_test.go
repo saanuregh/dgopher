@@ -25,7 +25,7 @@ func saveLakeSheet(t *testing.T, a *App, tt *ui.Tester) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.storageSheet != nil {
+	if a.dialogSlots.storageSheet != nil {
 		t.Fatalf("the sheet stayed open: %q", s.err)
 	}
 }
@@ -40,7 +40,7 @@ func TestSaveAsksForMissingExtensions(t *testing.T) {
 	tt := ui.NewTester(a.view, 1000, 700)
 	saveLakeSheet(t, a, tt)
 	testutil.WaitFor(t, tt, "the question", func() bool { return tt.HasText(saveQuestion) })
-	if a.extensions == nil || !tt.HasText("Later") || !tt.HasText("Download Now") || !tt.HasText("httpfs") || !tt.HasText("aws") {
+	if a.dialogSlots.extensions == nil || !tt.HasText("Later") || !tt.HasText("Download Now") || !tt.HasText("httpfs") || !tt.HasText("aws") {
 		t.Fatalf("want the question listing httpfs and aws: %q", tt.Texts())
 	}
 	testutil.Snapshot(t, tt, "storage-save-needs-extensions")
@@ -49,7 +49,7 @@ func TestSaveAsksForMissingExtensions(t *testing.T) {
 		t.Fatal(err)
 	}
 	testutil.WaitFor(t, tt, "the download", func() bool {
-		return a.extensions == nil && tt.HasText("local-lake") && !testutil.HasTextContaining(tt, "needs ")
+		return a.dialogSlots.extensions == nil && tt.HasText("local-lake") && !testutil.HasTextContaining(tt, "needs ")
 	})
 	if len(installs.installed()) != 2 {
 		t.Fatalf("installs %q", installs.calls)
@@ -96,7 +96,7 @@ func TestSaveWithExtensionsInstalledAsksNothing(t *testing.T) {
 	for range 5 {
 		tt.Frame()
 	}
-	if a.extensions != nil || tt.HasText(extensionTitle) {
+	if a.dialogSlots.extensions != nil || tt.HasText(extensionTitle) {
 		t.Fatalf("asked with everything installed: %q", tt.Texts())
 	}
 }

@@ -178,7 +178,7 @@ func TestSQLFileProductionNeedsTypedName(t *testing.T) {
 	a, tt, cn, _ := liteApp(t, db.Production)
 	path := writeSQL(t, "writes.sql", "CREATE TABLE p (a int);\nINSERT INTO p VALUES (1);\n")
 	a.startSQLFileRun(cn, "", path, "")
-	x := a.sqlFile
+	x := a.dialogSlots.sqlFile
 	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading })
 	a.confirmSQLFile(x)
 	if a.confirm == nil || !a.confirm.TypeName {
@@ -196,7 +196,7 @@ func TestSQLFileProductionNeedsTypedName(t *testing.T) {
 
 	path = writeSQL(t, "reads.sql", "SELECT count(*) FROM p;\n")
 	a.startSQLFileRun(cn, "", path, "")
-	x = a.sqlFile
+	x = a.dialogSlots.sqlFile
 	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading })
 	a.confirmSQLFile(x)
 	if a.confirm != nil {
@@ -214,7 +214,7 @@ func TestQuestionAboveSQLFileDialog(t *testing.T) {
 	a, tt, cn, _ := liteApp(t, db.Production)
 	path := writeSQL(t, "writes.sql", "CREATE TABLE p (a int);\nINSERT INTO p VALUES (1);\n")
 	a.startSQLFileRun(cn, "", path, "")
-	x := a.sqlFile
+	x := a.dialogSlots.sqlFile
 	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading })
 	tt.Frame()
 	cancel, ok := tt.Find("Cancel")
@@ -225,7 +225,7 @@ func TestQuestionAboveSQLFileDialog(t *testing.T) {
 	tt.Frame()
 	tt.ClickAt(cancel.X+cancel.W/2, cancel.Y+cancel.H/2)
 	tt.Frame()
-	if !x.open || a.sqlFile != x {
+	if !x.open || a.dialogSlots.sqlFile != x {
 		t.Fatal("the click reached the Run SQL File dialog under the confirmation")
 	}
 }
@@ -236,7 +236,7 @@ func TestSQLFileRunsOnce(t *testing.T) {
 	a, tt, cn, _ := liteApp(t, db.Production)
 	path := writeSQL(t, "writes.sql", "CREATE TABLE IF NOT EXISTS p (a int);\nINSERT INTO p VALUES (1);\n")
 	a.startSQLFileRun(cn, "", path, "")
-	x := a.sqlFile
+	x := a.dialogSlots.sqlFile
 	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading })
 	a.confirmSQLFile(x)
 	a.confirmSQLFile(x)
@@ -276,7 +276,7 @@ func TestSQLFileOneTransactionDefault(t *testing.T) {
 			cn = addConn(a, db.Config{ID: string(c.engine), Name: string(c.engine), Engine: c.engine})
 		}
 		a.startSQLFileRun(cn, "", c.path, "")
-		x := a.sqlFile
+		x := a.dialogSlots.sqlFile
 		testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading })
 		if x.err != "" || x.oneTx != c.oneTx {
 			t.Errorf("%s %s: one transaction %v, want %v (%q)", c.engine, filepath.Base(c.path), x.oneTx, c.oneTx, x.err)
@@ -304,7 +304,7 @@ func startLongFile(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn) *sq
 	t.Helper()
 	path := writeSQL(t, "long.sql", "CREATE TABLE t (a int);\nBEGIN;\nINSERT INTO t VALUES (1);\n"+longSelect)
 	a.startSQLFileRun(cn, "", path, "")
-	x := a.sqlFile
+	x := a.dialogSlots.sqlFile
 	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading })
 	a.confirmSQLFile(x)
 	if a.confirm != nil {
@@ -530,7 +530,7 @@ func TestBackgroundResetOnPanic(t *testing.T) {
 func TestJobsKeepTheAppRunning(t *testing.T) {
 	a, tt, cn, _ := liteApp(t, db.Development)
 	var holds, held atomic.Int32
-	a.keepRunning = func(string) func() {
+	a.system.keepRunning = func(string) func() {
 		holds.Add(1)
 		held.Add(1)
 		return func() { held.Add(-1) }

@@ -18,6 +18,7 @@ import (
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/duckhome"
 	"dgopher/internal/testutil/s3server"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/query"
 
 	"github.com/egoist/mygo/ui"
@@ -90,7 +91,7 @@ func chooseFilesRow(t *testing.T, a *App, tt *ui.Tester, n navNode) {
 		t.Fatalf("no row of %+v: %q", n, tt.Texts())
 	}
 	a.nav.files.row, a.nav.files.chose = at, at
-	a.focusWant = "nav-files"
+	a.current.focusWant = host.FocusNavFiles
 	tt.Frame()
 	tt.Frame()
 }
@@ -119,10 +120,10 @@ func TestStorageGroupHiddenWithoutCredentials(t *testing.T) {
 		t.Fatalf("the + menu has no New Storage Credential…: %v; %q", err, tt.Texts())
 	}
 	settleSheet(tt)
-	if a.storageSheet == nil || !a.storageSheet.open {
+	if a.dialogSlots.storageSheet == nil || !a.dialogSlots.storageSheet.open {
 		t.Fatal("the sheet did not open")
 	}
-	a.storageSheet = nil
+	a.dialogSlots.storageSheet = nil
 	addCredential(t, a, lakeCredential())
 	tt.Frame()
 	tt.Frame()
@@ -265,9 +266,9 @@ func TestSavedCredentialListsAgain(t *testing.T) {
 	a.alerts = nil
 	a.openStorageSheet(p, "lake")
 	settleSheet(tt)
-	a.saveStorageSheet(a.storageSheet)
-	if a.storageSheet.open {
-		t.Fatalf("not saved: %q", a.storageSheet.err)
+	a.saveStorageSheet(a.dialogSlots.storageSheet)
+	if a.dialogSlots.storageSheet.open {
+		t.Fatalf("not saved: %q", a.dialogSlots.storageSheet.err)
 	}
 	testutil.WaitFor(t, tt, "the listing again", func() bool { return tt.HasText("orders.parquet") })
 	if tt.HasText("Access denied (403)") || lists.Load() != 2 {

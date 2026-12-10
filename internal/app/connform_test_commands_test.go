@@ -18,7 +18,7 @@ func openTestSheet(t *testing.T, a *App, cfg db.Config, w, h int) (*ui.Tester, *
 	t.Helper()
 	tt := ui.NewTester(a.view, w, h)
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	setFormEngine(f, cfg.Engine)
 	f.cfg.Name, f.cfg.Host, f.port, f.cfg.User, f.cfg.Password, f.cfg.Database, f.envChosen = cfg.Name, cfg.Host, portText(cfg.Port), cfg.User, cfg.Password, cfg.Database, true
 	f.cfg.OnConnect = cfg.OnConnect
@@ -66,7 +66,7 @@ func TestTestReusesOpenConnectionsCommand(t *testing.T) {
 	testutil.WaitFor(t, tt, "connected", func() bool { return cn.Status == connection.StatusConnected })
 	proc := cn.Command
 	a.openConnForm(cn)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	tt.Frame()
 	a.testConnection(f)
 	testutil.WaitFor(t, tt, "the test", func() bool { return !f.testing })
