@@ -82,7 +82,8 @@ func endpoints(getenv func(string) string, home, goos string) []Endpoint {
 		add(Endpoint{"npipe", `\\.\pipe\docker_engine`})
 		add(Endpoint{"npipe", `\\.\pipe\podman-machine-default`})
 	case "darwin":
-		add(Endpoint{"unix", filepath.Join(home, ".docker", "run", "docker.sock")})
+		// A macOS path, written with its own separator whatever this OS's.
+		add(Endpoint{"unix", home + "/.docker/run/docker.sock"})
 		add(Endpoint{"unix", "/var/run/docker.sock"})
 	default:
 		add(Endpoint{"unix", "/var/run/docker.sock"})
@@ -97,13 +98,16 @@ func endpoints(getenv func(string) string, home, goos string) []Endpoint {
 // parseHost reads a DOCKER_HOST value; source names it for a note.
 func parseHost(source, host string, tls bool) Endpoint {
 	remote := Endpoint{remoteNetwork, source}
+	// A socket's path is taken as written: on Windows it holds a drive and
+	// backslashes, which are no URL.
+	if p, ok := strings.CutPrefix(host, "unix://"); ok {
+		return Endpoint{"unix", p}
+	}
 	u, err := url.Parse(host)
 	if err != nil {
 		return remote
 	}
 	switch u.Scheme {
-	case "unix":
-		return Endpoint{"unix", u.Path}
 	case "npipe":
 		return Endpoint{"npipe", strings.ReplaceAll(u.Path, "/", `\`)}
 	case "tcp", "http":

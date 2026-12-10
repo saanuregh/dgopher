@@ -40,6 +40,12 @@ func TestEndpoints(t *testing.T) {
 			want: []Endpoint{{"unix", "/tmp/engine.sock"}},
 		},
 		{
+			name: "a Windows socket path is taken as written",
+			env:  map[string]string{"DOCKER_HOST": `unix://C:\Users\me\docker.sock`},
+			goos: "windows",
+			want: []Endpoint{{"unix", `C:\Users\me\docker.sock`}},
+		},
+		{
 			name: "CONTAINER_HOST and DOCKER_HOST, deduplicated",
 			env:  map[string]string{"DOCKER_HOST": "unix:///tmp/a.sock", "CONTAINER_HOST": "unix:///tmp/a.sock"},
 			goos: "linux",
