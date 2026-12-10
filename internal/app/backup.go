@@ -146,80 +146,14 @@ func (a *App) startBackup(b *backupDialog) {
 		a.startSQLFileRun(cn, b.database, b.path, b.what())
 		return
 	}
-	poolOf := cn.PoolFor(b.database)
-	base := cn.DB()
-	opts := db.BackupOptions{Format: formats[b.format], Content: db.BackupContent(b.content), Database: b.database, Path: b.path}
-	// planned is a restore planned before it was asked, as DuckDB's is.
-	run := func(planned *db.ToolRun) {
-		ctx, cancel := context.WithCancel(context.Background())
-		b.running, b.cancel, b.err, b.lines, b.done = true, cancel, "", nil, false
-		b.dismiss.Used()
-		started := time.Now()
-		restore, path, clean, database, what := b.restore, b.path, b.clean, b.database, b.what()
-		job := "Backing up " + b.what() + ": stopping it leaves the backup unfinished."
-		switch {
-		case restore && choices.RestoreKeepsPart:
-			job = "Restoring " + filepath.Base(path) + " into " + b.what() + ": stopping it, or an error, keeps what was restored so far."
-		case restore:
-			job = "Restoring " + filepath.Base(path) + " into " + b.what() + ": stopping it rolls it back, and nothing of the backup stays."
-		}
-		stopped := func() { b.running, b.cancel, b.err = false, nil, "It stopped on an internal error." }
-		// Stopped, the run's After steps still run, which a disconnect or a
-		// quit waits for.
-		finish := a.startJobWaiting(cn, job, cancel, db.AfterStepsWait)
-		dataview.BackgroundResetOnPanic(a, stopped, func() func() {
-			defer finish()
-			defer cancel()
-			var tool db.ToolRun
-			var err error
-			switch {
-			case planned != nil:
-				tool = *planned
-			case restore:
-				tool, err = db.PlanRestore(ctx, base, database, path, clean)
-			default:
-				tool, err = db.PlanBackup(ctx, base, opts)
-			}
-			if err == nil && tool.Warning != "" && !a.agreedDuringJob(ctx, cn, tool, "Back up "+what+"?", "Back Up") {
-				return func() { b.running, b.cancel = false, nil }
-			}
-			if err == nil {
-				err = db.RunPlanned(ctx, tool, poolOf, func(line string) { a.Post(func() { b.addLine(line) }) })
-			}
-			kind, detail := audit.KindBackup, opts.Format.Label()+" to "+path
-			if restore {
-				kind, detail = audit.KindRestore, "from "+path
-			}
-			ev := audit.Event{Kind: kind, Database: database, Statement: tool.Shown(), Detail: detail, DurationMS: time.Since(started).Milliseconds(), Err: err}
-			a.Record(&cfg, ev)
-			return func() {
-				b.running, b.cancel = false, nil
-				if err != nil {
-					b.err = err.Error()
-					if restore && choices.RestoreKeepsPart {
-						b.err += "\n\nWhat was restored before the error stays in " + b.what() + "."
-					}
-					title := "Backup failed"
-					if restore {
-						title = "Restore failed"
-					}
-					a.Notify(dataview.Notice{Started: started, Title: title, Body: b.what()})
-					return
-				}
-				b.done = true
-				if restore {
-					cn.ForgetCatalog()
-					a.Notify(dataview.Notice{Started: started, Title: "Restored", Body: b.what()})
-					a.Toast("Restored "+b.what(), "", nil)
-					return
-				}
-				a.Notify(dataview.Notice{Started: started, Title: "Backed up", Body: b.what()})
-				a.Toast("Backed up "+b.what()+" to "+filepath.Base(path), "", nil)
-			}
-		})
+	job := backupJob{
+		cn: cn, cfg: cfg, choices: choices,
+		poolOf: cn.PoolFor(b.database),
+		base:   cn.DB(),
+		opts:   db.BackupOptions{Format: formats[b.format], Content: db.BackupContent(b.content), Database: b.database, Path: b.path},
 	}
 	if !b.restore {
-		run(nil)
+		a.runBackup(b, job, nil)
 		return
 	}
 	// A transaction the restore would end is never rolled back unasked.
@@ -235,11 +169,99 @@ func (a *App) startBackup(b *backupDialog) {
 	}
 	title := "Restore into " + b.what() + "?"
 	if !choices.Folder {
-		a.AskConfirm(cn, v, title, "Restore", b.path, func() { run(nil) })
+		a.AskConfirm(cn, v, title, "Restore", b.path, func() { a.runBackup(b, job, nil) })
 		return
 	}
-	// DuckDB's restore is planned first, for the statements it runs on the
-	// connection to be reviewed as they will run.
+	a.planFolderRestore(b, job, v, title)
+}
+
+// backupJob is what a backup or a restore runs with, read on the main
+// thread.
+type backupJob struct {
+	cn      *connection.Conn
+	cfg     db.Config
+	choices db.BackupChoices
+	poolOf  func(ctx context.Context) (*db.DB, error)
+	base    *db.DB
+	opts    db.BackupOptions
+}
+
+// runBackup runs the backup or the restore b asks for. planned is a
+// restore planned before it was asked, as DuckDB's is.
+func (a *App) runBackup(b *backupDialog, setup backupJob, planned *db.ToolRun) {
+	cn, cfg, choices, poolOf, base, opts := setup.cn, setup.cfg, setup.choices, setup.poolOf, setup.base, setup.opts
+	ctx, cancel := context.WithCancel(context.Background())
+	b.running, b.cancel, b.err, b.lines, b.done = true, cancel, "", nil, false
+	b.dismiss.Used()
+	started := time.Now()
+	restore, path, clean, database, what := b.restore, b.path, b.clean, b.database, b.what()
+	job := "Backing up " + b.what() + ": stopping it leaves the backup unfinished."
+	switch {
+	case restore && choices.RestoreKeepsPart:
+		job = "Restoring " + filepath.Base(path) + " into " + b.what() + ": stopping it, or an error, keeps what was restored so far."
+	case restore:
+		job = "Restoring " + filepath.Base(path) + " into " + b.what() + ": stopping it rolls it back, and nothing of the backup stays."
+	}
+	stopped := func() { b.running, b.cancel, b.err = false, nil, "It stopped on an internal error." }
+	// Stopped, the run's After steps still run, which a disconnect or a
+	// quit waits for.
+	finish := a.startJobWaiting(cn, job, cancel, db.AfterStepsWait)
+	dataview.BackgroundResetOnPanic(a, stopped, func() func() {
+		defer finish()
+		defer cancel()
+		var tool db.ToolRun
+		var err error
+		switch {
+		case planned != nil:
+			tool = *planned
+		case restore:
+			tool, err = db.PlanRestore(ctx, base, database, path, clean)
+		default:
+			tool, err = db.PlanBackup(ctx, base, opts)
+		}
+		if err == nil && tool.Warning != "" && !a.agreedDuringJob(ctx, cn, tool, "Back up "+what+"?", "Back Up") {
+			return func() { b.running, b.cancel = false, nil }
+		}
+		if err == nil {
+			err = db.RunPlanned(ctx, tool, poolOf, func(line string) { a.Post(func() { b.addLine(line) }) })
+		}
+		kind, detail := audit.KindBackup, opts.Format.Label()+" to "+path
+		if restore {
+			kind, detail = audit.KindRestore, "from "+path
+		}
+		ev := audit.Event{Kind: kind, Database: database, Statement: tool.Shown(), Detail: detail, DurationMS: time.Since(started).Milliseconds(), Err: err}
+		a.Record(&cfg, ev)
+		return func() {
+			b.running, b.cancel = false, nil
+			if err != nil {
+				b.err = err.Error()
+				if restore && choices.RestoreKeepsPart {
+					b.err += "\n\nWhat was restored before the error stays in " + b.what() + "."
+				}
+				title := "Backup failed"
+				if restore {
+					title = "Restore failed"
+				}
+				a.Notify(dataview.Notice{Started: started, Title: title, Body: b.what()})
+				return
+			}
+			b.done = true
+			if restore {
+				cn.ForgetCatalog()
+				a.Notify(dataview.Notice{Started: started, Title: "Restored", Body: b.what()})
+				a.Toast("Restored "+b.what(), "", nil)
+				return
+			}
+			a.Notify(dataview.Notice{Started: started, Title: "Backed up", Body: b.what()})
+			a.Toast("Backed up "+b.what()+" to "+filepath.Base(path), "", nil)
+		}
+	})
+}
+
+// planFolderRestore plans DuckDB's restore first, for the statements it
+// runs on the connection to be reviewed as they will run, then asks.
+func (a *App) planFolderRestore(b *backupDialog, setup backupJob, v safety.Verdict, title string) {
+	cn, cfg, poolOf := setup.cn, setup.cfg, setup.poolOf
 	ctx, cancel := context.WithCancel(context.Background())
 	b.running, b.cancel, b.err, b.lines, b.done = true, cancel, "", nil, false
 	b.dismiss.Used()
@@ -267,7 +289,7 @@ func (a *App) startBackup(b *backupDialog) {
 				return
 			}
 			v.Reasons = append(v2.Reasons, v.Reasons...)
-			a.AskConfirm(cn, v, title, "Restore", path, func() { run(&tool) })
+			a.AskConfirm(cn, v, title, "Restore", path, func() { a.runBackup(b, setup, &tool) })
 		}
 	})
 }

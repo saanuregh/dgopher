@@ -71,20 +71,16 @@ func splitTokens(s string, toks []Token, d Dialect, q quoting, o SplitOptions, b
 	if d == MySQL && o.Delimiter != "" {
 		delimiter = o.Delimiter
 	}
-	var st blockState
+	st := newBlockState()
 	codeTokens := 0
-	header := 0 // 0 unknown, 1 routine header, -1 not
-	skipBlockWord := -1
-	bodyEnd := -1
-	var prev Token
 	tsql, oracle := d == TSQL, d == Oracle
 	reset := func() {
 		cur = nil
 		st.reset()
-		codeTokens, header, skipBlockWord, bodyEnd = 0, 0, -1, -1
+		codeTokens = 0
 	}
 	closeSegment := func(terminated bool) {
-		out = append(out, segment{toks: cur, terminated: terminated, bodyEnd: bodyEnd, delim: delimiter})
+		out = append(out, segment{toks: cur, terminated: terminated, bodyEnd: st.bodyEnd, delim: delimiter})
 		reset()
 	}
 	// flush ends the statement at the end of the text or at a separator
@@ -114,31 +110,19 @@ func splitTokens(s string, toks []Token, d Dialect, q quoting, o SplitOptions, b
 				continue
 			}
 		}
-		if d == MySQL && codeTokens == 0 && isWord(t, "DELIMITER") && atLineStart(s, t.Start) {
-			if delim, lineEnd, ok := delimiterDirective(s, t); ok && lineEndsToken(toks[i:], lineEnd) {
-				line := cur
-				for _, lt := range toks[i:] {
-					if lt.End > lineEnd {
-						break
-					}
-					line = append(line, lt)
-				}
-				out = append(out, segment{toks: line, directive: true, bodyEnd: -1, delim: delim})
+		if d == MySQL && codeTokens == 0 {
+			if line, lineEnd, ok := delimiterLine(s, toks, i, cur); ok {
+				out = append(out, line)
 				reset()
-				delimiter = delim
+				delimiter = line.delim
 				toks, i = resumeAt(s, toks[i:], lineEnd, d, q), -1
 				continue
 			}
 		}
 		if delimiter != ";" {
 			if at := findDelimiter(s, toks, i, delimiter); at >= 0 {
-				if at > t.Start {
-					// Not lexed again: Format must write "END$$" back unchanged.
-					cur = append(cur, Token{Kind: t.Kind, Start: t.Start, End: at, Text: s[t.Start:at]})
-				}
-				end := at + len(delimiter)
-				cur = append(cur, Token{Kind: Punct, Start: at, End: end, Text: s[at:end]})
-				out = append(out, segment{toks: cur, delimited: true, bodyEnd: -1, delim: delimiter})
+				seg, end := delimitedSegment(s, cur, t, at, delimiter)
+				out = append(out, seg)
 				reset()
 				toks, i = resumeAt(s, toks[i:], end, d, q), -1
 				continue
@@ -175,67 +159,10 @@ func splitTokens(s string, toks []Token, d Dialect, q quoting, o SplitOptions, b
 		switch {
 		case tsql:
 			st.tsqlStep(toks, i, cur, bodies)
-			continue
 		case oracle:
 			st.oracleStep(toks, i, codeTokens == 1, bodies)
-			continue
-		}
-		before := prev
-		prev = t
-		switch {
-		case isPunct(t, "("):
-			st.parens++
-		case isPunct(t, ")"):
-			st.parens--
-		case i == skipBlockWord:
-		case t.Kind == Keyword || t.Kind == Identifier:
-			switch strings.ToUpper(t.Text) {
-			case "BEGIN":
-				// A statement-initial BEGIN starts a transaction, not a body.
-				if !bodies || codeTokens <= 1 || st.parens > 0 {
-					break
-				}
-				if header == 0 {
-					header = -1
-					if routineHeader(cur) {
-						header = 1
-					}
-				}
-				// A MySQL label is valid only in a stored program, where
-				// the header already holds; a statement starting "name: BEGIN"
-				// is the only other place it may open a body.
-				label := d == MySQL && before.Kind == Operator && before.Text == ":" && codeTokens == 3
-				if (header == 1 || st.openBodies > 0 || label) && opensBody(before, toks, i) {
-					st.blocks = append(st.blocks, 'B')
-					st.openBodies++
-				}
-			case "CASE":
-				st.blocks = append(st.blocks, 'C')
-			case "END":
-				next, word := nextSignificant(toks, i)
-				switch word {
-				case "IF", "LOOP", "WHILE", "REPEAT", "FOR":
-					skipBlockWord = next
-				case "CASE":
-					skipBlockWord = next
-					if n := len(st.blocks); n > 0 && st.blocks[n-1] == 'C' {
-						st.blocks = st.blocks[:n-1]
-					}
-				default:
-					n := len(st.blocks)
-					switch {
-					case n == 0:
-					case st.blocks[n-1] == 'C':
-						st.blocks = st.blocks[:n-1]
-					case closesBody(before, toks, next):
-						st.blocks = st.blocks[:n-1]
-						st.openBodies--
-						if st.openBodies == 0 && bodyEnd < 0 {
-							bodyEnd = len(cur) - 1
-						}
-					}
-				}
-			}
+		default:
+			st.genericStep(toks, i, cur, codeTokens, d, bodies)
 		}
 	}
 	if len(cur) > 0 {

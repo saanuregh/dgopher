@@ -32,28 +32,11 @@ func runExport(a Host, x *exportState) {
 		x.err = why
 		return
 	}
-	paths := make([]string, len(srcs))
-	for i, src := range srcs {
-		if toClip {
-			continue
-		}
-		paths[i] = x.pathOf(src.Name)
-		// Parquet and DuckDB files open only once every row is read.
-		if dir := filepath.Dir(paths[i]); !folderExists(dir) {
-			x.err = dir + " does not exist: choose a folder that does"
-			return
-		}
-		if _, err := os.Stat(paths[i]); err == nil {
-			x.err = paths[i] + " exists already: change the file name"
-			return
-		}
+	paths, ok := x.exportPaths(srcs, toClip)
+	if !ok {
+		return
 	}
-	prefs := settings.ExportPrefs{Format: x.format, Folder: x.folder, Pattern: x.pattern, OpenFolder: x.openFolder, Unlimited: !x.limited, FormulaGuard: x.guard}
-	if x.limited {
-		prefs.RowLimit = int(x.limit)
-	}
-	a.Settings().Export = prefs
-	a.SaveSettings()
+	x.savePrefs(a)
 	cfg, all := x.src.Conn.Config, x.all
 	var sess *db.Session
 	release := func() {}
@@ -107,16 +90,7 @@ func runExport(a Host, x *exportState) {
 			var n int64
 			var limited bool
 			n, limited, err = exportOne(ctx, pool, sess, src, all, read, f, o, paths[i], &clip, limit, &x.written)
-			ev := audit.Event{Kind: audit.KindExport, Statement: src.SQL, Rows: n, Detail: f.Label() + " to " + paths[i]}
-			if toClip {
-				ev.Detail = f.Label() + " to the clipboard"
-			}
-			switch {
-			case !all:
-				ev.Detail += ", the rows read"
-			case sess != nil:
-				ev.Detail += ", run again on the editor's session"
-			}
+			ev := exportEvent(src, f, paths[i], toClip, all, sess != nil, n)
 			if limited {
 				stopped = append(stopped, src.Name)
 				ev.Detail += ", stopped at its limit of " + strconv.Itoa(limit) + " rows"
@@ -140,31 +114,99 @@ func runExport(a Host, x *exportState) {
 				a.Notify(Notice{Started: started, Title: "Export failed", Body: name + " · " + NoticeError(err.Error())})
 				return
 			}
-			note := ""
-			switch {
-			case len(stopped) == 1 && len(srcs) == 1:
-				note = fmt.Sprintf(": the limit of %d rows stopped it, with rows left", limit)
-			case len(stopped) > 0:
-				note = fmt.Sprintf(": the limit of %d rows stopped %s, with rows left", limit, strings.Join(stopped, ", "))
-			}
-			a.Notify(Notice{Started: started, Title: "Export finished", Body: fmt.Sprintf("%s of %s%s", widgets.Count(n, "row"), name, note)})
-			x.open = false
-			if toClip {
-				a.WriteClipboard(clip.String())
-				a.Toast(fmt.Sprintf("Copied %s as %s%s", widgets.Count(n, "row"), f.Label(), note), "", nil)
-				return
-			}
-			what := "Exported " + widgets.Count(n, "row") + note
-			if len(srcs) > 1 {
-				what = fmt.Sprintf("Exported %s of %d tables%s", widgets.Count(n, "row"), len(srcs), note)
-			}
-			last := paths[len(paths)-1]
-			a.Toast(what, "Show in Folder", func() { mygo.Shell.ShowItemInFolder(last) })
-			if x.openFolder {
-				mygo.Shell.ShowItemInFolder(last)
-			}
+			x.finished(a, exportResult{started: started, name: name, rows: n, tables: len(srcs), stopped: stopped, limit: limit,
+				format: f, clip: clip.String(), toClip: toClip, last: paths[len(paths)-1]})
 		}
 	})
+}
+
+// exportPaths are the files the sources are written to, none for the
+// clipboard. It is not ok, with x.err saying why, when a folder is missing
+// or a file exists.
+func (x *exportState) exportPaths(srcs []ExportSource, toClip bool) ([]string, bool) {
+	paths := make([]string, len(srcs))
+	for i, src := range srcs {
+		if toClip {
+			continue
+		}
+		paths[i] = x.pathOf(src.Name)
+		// Parquet and DuckDB files open only once every row is read.
+		if dir := filepath.Dir(paths[i]); !folderExists(dir) {
+			x.err = dir + " does not exist: choose a folder that does"
+			return nil, false
+		}
+		if _, err := os.Stat(paths[i]); err == nil {
+			x.err = paths[i] + " exists already: change the file name"
+			return nil, false
+		}
+	}
+	return paths, true
+}
+
+// savePrefs keeps the dialog's choices for the next export.
+func (x *exportState) savePrefs(a Host) {
+	prefs := settings.ExportPrefs{Format: x.format, Folder: x.folder, Pattern: x.pattern, OpenFolder: x.openFolder, Unlimited: !x.limited, FormulaGuard: x.guard}
+	if x.limited {
+		prefs.RowLimit = int(x.limit)
+	}
+	a.Settings().Export = prefs
+	a.SaveSettings()
+}
+
+// exportEvent is the audit event of the export of a source of n rows.
+func exportEvent(src ExportSource, f export.Format, path string, toClip, all, onSession bool, n int64) audit.Event {
+	ev := audit.Event{Kind: audit.KindExport, Statement: src.SQL, Rows: n, Detail: f.Label() + " to " + path}
+	if toClip {
+		ev.Detail = f.Label() + " to the clipboard"
+	}
+	switch {
+	case !all:
+		ev.Detail += ", the rows read"
+	case onSession:
+		ev.Detail += ", run again on the editor's session"
+	}
+	return ev
+}
+
+// exportResult is what an export that did not fail wrote.
+type exportResult struct {
+	started time.Time
+	name    string
+	rows    int64
+	tables  int
+	stopped []string // the sources the limit stopped, with rows left
+	limit   int
+	format  export.Format
+	clip    string
+	toClip  bool
+	last    string // the last file written
+}
+
+// finished closes the dialog and says what the export wrote.
+func (x *exportState) finished(a Host, r exportResult) {
+	n, limit, stopped, name, f, srcs := r.rows, r.limit, r.stopped, r.name, r.format, r.tables
+	note := ""
+	switch {
+	case len(stopped) == 1 && srcs == 1:
+		note = fmt.Sprintf(": the limit of %d rows stopped it, with rows left", limit)
+	case len(stopped) > 0:
+		note = fmt.Sprintf(": the limit of %d rows stopped %s, with rows left", limit, strings.Join(stopped, ", "))
+	}
+	a.Notify(Notice{Started: r.started, Title: "Export finished", Body: fmt.Sprintf("%s of %s%s", widgets.Count(n, "row"), name, note)})
+	x.open = false
+	if r.toClip {
+		a.WriteClipboard(r.clip)
+		a.Toast(fmt.Sprintf("Copied %s as %s%s", widgets.Count(n, "row"), f.Label(), note), "", nil)
+		return
+	}
+	what := "Exported " + widgets.Count(n, "row") + note
+	if srcs > 1 {
+		what = fmt.Sprintf("Exported %s of %d tables%s", widgets.Count(n, "row"), srcs, note)
+	}
+	a.Toast(what, "Show in Folder", func() { mygo.Shell.ShowItemInFolder(r.last) })
+	if x.openFolder {
+		mygo.Shell.ShowItemInFolder(r.last)
+	}
 }
 
 // exportOne writes the rows of a source to a file at path, or to clip

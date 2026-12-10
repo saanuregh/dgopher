@@ -11,7 +11,6 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/decode"
 	"dgopher/internal/keymap"
-	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
 	"github.com/egoist/mygo/ui"
@@ -125,53 +124,7 @@ func (r *Tab) valueView(c *ui.Context, a Host) {
 	key := r.selected
 	switch r.info.Type {
 	case "string":
-		ui.Column(c).Grow(1).Padding(10, 14).Gap(8).Children(func() {
-			// Decoded, a value is read only; shown in part, it is not
-			// decoded, as its start alone does not decode.
-			if r.whole && r.strView.view(c, r.value, "Value", r.a.Background) {
-				return
-			}
-			loadAll := func(c *ui.Context) {
-				if !r.whole && widgets.Clicked(ui.Button(c, "Load All"), widgets.When(r.loadingKey, "The key is being read")) {
-					r.askLoadWhole()
-				}
-			}
-			if r.binaryHex != "" {
-				r.binaryView(c, loadAll)
-				return
-			}
-			// A string shown in part is not saved: its rest would go.
-			area := &r.valueArea
-			area.Label, area.Language, area.ReadOnly = "Value", editor.LanguageDetected, ro || !r.whole
-			el, changed := area.View(c, &r.editValue)
-			el.Grow(1)
-			if changed {
-				r.editDirty = r.editValue != r.value
-			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if !r.whole {
-					note := fmt.Sprintf("Showing the first %s of %s.", widgets.HumanBytes(int64(len(r.value))), widgets.HumanBytes(r.info.Length))
-					if f := decode.Detect([]byte(r.value)); f != "" {
-						note += " It looks like " + string(f) + ": loaded whole, it shows decoded."
-					}
-					ui.Text(c, note).FontSize(widgets.TextSmall).TextColor(pal.Muted).Shrink(1)
-				}
-				loadAll(c)
-				if pretty := dataview.PrettyValue(r.editValue); pretty != r.editValue && ui.Button(c, "Format JSON").Clicked() {
-					r.editValue = pretty
-					r.editDirty = r.editValue != r.value
-				}
-				ui.Spacer(c)
-				if r.editDirty && !ro && r.whole {
-					if widgets.Appear(ui.Button(c.Key("value-revert"), "Revert")).Clicked() {
-						r.editValue, r.editDirty = r.value, false
-					}
-					if widgets.Appear(ui.PrimaryButton(c.Key("value-save"), "Save")).Clicked() || a.KeysTo(r) && keymap.Pressed(c, keymap.Save) {
-						r.saveString(key, r.editValue)
-					}
-				}
-			})
-		})
+		r.stringView(c, a)
 		return
 	case "ReJSON-RL":
 		r.jsonView(c, ro)
@@ -198,8 +151,24 @@ func (r *Tab) valueView(c *ui.Context, a Host) {
 			return
 		}
 	}
+	r.itemsTable(c)
+	r.itemDetail(c)
+	if ro {
+		return
+	}
+	// Add, change and remove items.
+	ui.Row(c).Padding(widgets.PadSectionY, widgets.PadSectionX).Gap(6).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
+		r.addItemFields(c, key)
+		if r.fieldRow >= 0 && r.fieldRow < len(r.fields) && ui.Button(c, "Remove Chosen").Clicked() {
+			r.writeAsking(removeItemArgs(r.info.Type, key, r.fields[r.fieldRow]), "The chosen item is removed from "+key+".", r.loadKey)
+		}
+	})
+}
+
+// itemColumns are the columns of the items table of a key of type kind.
+func (r *Tab) itemColumns(kind string) []ui.TableColumn {
 	var cols []ui.TableColumn
-	switch r.info.Type {
+	switch kind {
 	case "hash":
 		cols = []ui.TableColumn{{Title: "Field", Width: 220}, {Title: "Value"}}
 		if r.conn.KV().FieldExpiry() {
@@ -218,6 +187,13 @@ func (r *Tab) valueView(c *ui.Context, a Host) {
 	case "vectorset":
 		cols = []ui.TableColumn{{Title: "Element", Width: 260}, {Title: "Attributes"}}
 	}
+	return cols
+}
+
+// itemsTable lists the key's items read so far, and reads more.
+func (r *Tab) itemsTable(c *ui.Context) {
+	pal := widgets.PaletteOf(c)
+	cols := r.itemColumns(r.info.Type)
 	r.fieldList.Selected = &r.fieldRow
 	ui.Table(c, &r.fieldList, cols, len(r.fields), func(row, col int) {
 		f := r.fields[row]
@@ -246,105 +222,104 @@ func (r *Tab) valueView(c *ui.Context, a Host) {
 			}
 		})
 	}
-	r.itemDetail(c)
-	if ro {
-		return
-	}
-	// Add, change and remove items.
-	ui.Row(c).Padding(widgets.PadSectionY, widgets.PadSectionX).Gap(6).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
-		switch r.info.Type {
-		case "hash":
-			ui.TextInput(c, &r.newName).Placeholder("Field").Width(160).Label("Field")
-			ui.TextInput(c, &r.newValue).Placeholder("Value").Grow(1).Label("Value")
-			if ui.Button(c, "Set").Clicked() && r.newName != "" {
-				args, then := []string{"HSET", key, r.newName, r.newValue}, func() { r.newName, r.newValue = "", ""; r.loadKey() }
-				if slices.ContainsFunc(r.fields, func(f db.Field) bool { return f.Name == r.newName }) {
-					r.writeAsking(args, "The field "+r.newName+" exists: its value is replaced.", then)
-				} else {
-					r.write(args, then)
-				}
-			}
-			if r.fieldRow >= 0 && r.fieldRow < len(r.fields) && r.conn.KV().FieldExpiry() {
-				field := r.fields[r.fieldRow].Name
-				ui.TextInput(c, &r.fieldTTL).Placeholder("TTL seconds").Width(100).Label("Field TTL in seconds")
-				if ui.Button(c, "Expire Field").Clicked() {
-					if secs, err := strconv.Atoi(strings.TrimSpace(r.fieldTTL)); err == nil && secs > 0 {
-						r.write([]string{"HEXPIRE", key, strconv.Itoa(secs), "FIELDS", "1", field}, func() { r.fieldTTL = ""; r.loadKey() })
-					}
-				}
-				if r.fields[r.fieldRow].TTL > 0 && ui.Button(c, "Persist Field").Clicked() {
-					r.write([]string{"HPERSIST", key, "FIELDS", "1", field}, r.loadKey)
-				}
-			}
-		case "list":
-			ui.TextInput(c, &r.newValue).Placeholder("Value").Grow(1).Label("Value")
-			if ui.Button(c, "Append").Clicked() {
-				r.write([]string{"RPUSH", key, r.newValue}, func() { r.newValue = ""; r.loadKey() })
-			}
-			if r.fieldRow >= 0 && r.fieldRow < len(r.fields) && ui.Button(c, "Replace Chosen").Clicked() {
-				f := r.fields[r.fieldRow]
-				r.write([]string{"EVAL", replaceListItem, "1", key, f.Name, f.Value, r.newValue}, func() { r.newValue = ""; r.loadKey() })
-			}
-		case "set":
-			ui.TextInput(c, &r.newValue).Placeholder("Member").Grow(1).Label("Member")
-			if ui.Button(c, "Add").Clicked() {
-				r.write([]string{"SADD", key, r.newValue}, func() { r.newValue = ""; r.loadKey() })
-			}
-		case "zset":
-			ui.TextInput(c, &r.newValue).Placeholder("Member").Grow(1).Label("Member")
-			ui.TextInput(c, &r.newScore).Placeholder("Score").Width(90).Label("Score")
-			if ui.Button(c, "Add").Clicked() {
-				if _, err := strconv.ParseFloat(r.newScore, 64); err == nil {
-					r.write([]string{"ZADD", key, r.newScore, r.newValue}, func() { r.newValue, r.newScore = "", ""; r.loadKey() })
-				}
-			}
-		case "array":
-			ui.TextInput(c, &r.newName).Placeholder("Index").Width(100).Font(widgets.MonoFont).Label("Index")
-			ui.TextInput(c, &r.newValue).Placeholder("Value").Grow(1).Label("Value")
-			if widgets.Clicked(ui.Button(c, "Set"), widgets.When(strings.TrimSpace(r.newName) == "", "Type an index first")) {
-				r.write([]string{"ARSET", key, strings.TrimSpace(r.newName), r.newValue}, func() { r.newName, r.newValue = "", ""; r.loadKey() })
-			}
-			if ui.Button(c, "Insert").Tooltip("At the array's next index").Clicked() {
-				r.write([]string{"ARINSERT", key, r.newValue}, func() { r.newValue = ""; r.loadKey() })
-			}
-		case "vectorset":
-			ui.TextInput(c, &r.newName).Placeholder("Element").Width(140).Font(widgets.MonoFont).Label("Element")
-			ui.TextInput(c, &r.newValue).Placeholder("Vector, e.g. 0.1 0.5 0.2").Grow(1).Font(widgets.MonoFont).Label("Vector")
-			ui.TextInput(c, &r.newScore).Placeholder("Attributes as JSON").Width(180).Font(widgets.MonoFont).Label("Attributes")
-			if ui.Button(c, "Add").Clicked() {
-				r.addVector()
-			}
-		case "stream":
-			ui.TextInput(c, &r.newName).Placeholder("ID, * for the next").Width(140).Font(widgets.MonoFont).Label("Entry ID")
-			ui.TextInput(c, &r.newValue).Placeholder("field value field value").Font(widgets.MonoFont).Grow(1).Label("Entry fields")
-			if ui.Button(c, "Add Entry").Clicked() {
-				r.addEntry()
+}
+
+// addItemFields are the inputs and buttons that add an item to the key,
+// or change the chosen one, as its type does.
+func (r *Tab) addItemFields(c *ui.Context, key string) {
+	switch r.info.Type {
+	case "hash":
+		ui.TextInput(c, &r.newName).Placeholder("Field").Width(160).Label("Field")
+		ui.TextInput(c, &r.newValue).Placeholder("Value").Grow(1).Label("Value")
+		if ui.Button(c, "Set").Clicked() && r.newName != "" {
+			args, then := []string{"HSET", key, r.newName, r.newValue}, func() { r.newName, r.newValue = "", ""; r.loadKey() }
+			if slices.ContainsFunc(r.fields, func(f db.Field) bool { return f.Name == r.newName }) {
+				r.writeAsking(args, "The field "+r.newName+" exists: its value is replaced.", then)
+			} else {
+				r.write(args, then)
 			}
 		}
-		if r.fieldRow >= 0 && r.fieldRow < len(r.fields) && ui.Button(c, "Remove Chosen").Clicked() {
+		if r.fieldRow >= 0 && r.fieldRow < len(r.fields) && r.conn.KV().FieldExpiry() {
+			field := r.fields[r.fieldRow].Name
+			ui.TextInput(c, &r.fieldTTL).Placeholder("TTL seconds").Width(100).Label("Field TTL in seconds")
+			if ui.Button(c, "Expire Field").Clicked() {
+				if secs, err := strconv.Atoi(strings.TrimSpace(r.fieldTTL)); err == nil && secs > 0 {
+					r.write([]string{"HEXPIRE", key, strconv.Itoa(secs), "FIELDS", "1", field}, func() { r.fieldTTL = ""; r.loadKey() })
+				}
+			}
+			if r.fields[r.fieldRow].TTL > 0 && ui.Button(c, "Persist Field").Clicked() {
+				r.write([]string{"HPERSIST", key, "FIELDS", "1", field}, r.loadKey)
+			}
+		}
+	case "list":
+		ui.TextInput(c, &r.newValue).Placeholder("Value").Grow(1).Label("Value")
+		if ui.Button(c, "Append").Clicked() {
+			r.write([]string{"RPUSH", key, r.newValue}, func() { r.newValue = ""; r.loadKey() })
+		}
+		if r.fieldRow >= 0 && r.fieldRow < len(r.fields) && ui.Button(c, "Replace Chosen").Clicked() {
 			f := r.fields[r.fieldRow]
-			var args []string
-			switch r.info.Type {
-			case "hash":
-				args = []string{"HDEL", key, f.Name}
-			case "list":
-				// The item at its index, not the first of the same value;
-				// none when the list changed meanwhile.
-				args = []string{"EVAL", removeListItem, "1", key, f.Name, f.Value}
-			case "stream":
-				args = []string{"XDEL", key, f.Name}
-			case "array":
-				args = []string{"ARDEL", key, f.Name}
-			case "vectorset":
-				args = []string{"VREM", key, f.Name}
-			case "set":
-				args = []string{"SREM", key, f.Value}
-			case "zset":
-				args = []string{"ZREM", key, f.Value}
-			}
-			r.writeAsking(args, "The chosen item is removed from "+key+".", r.loadKey)
+			r.write([]string{"EVAL", replaceListItem, "1", key, f.Name, f.Value, r.newValue}, func() { r.newValue = ""; r.loadKey() })
 		}
-	})
+	case "set":
+		ui.TextInput(c, &r.newValue).Placeholder("Member").Grow(1).Label("Member")
+		if ui.Button(c, "Add").Clicked() {
+			r.write([]string{"SADD", key, r.newValue}, func() { r.newValue = ""; r.loadKey() })
+		}
+	case "zset":
+		ui.TextInput(c, &r.newValue).Placeholder("Member").Grow(1).Label("Member")
+		ui.TextInput(c, &r.newScore).Placeholder("Score").Width(90).Label("Score")
+		if ui.Button(c, "Add").Clicked() {
+			if _, err := strconv.ParseFloat(r.newScore, 64); err == nil {
+				r.write([]string{"ZADD", key, r.newScore, r.newValue}, func() { r.newValue, r.newScore = "", ""; r.loadKey() })
+			}
+		}
+	case "array":
+		ui.TextInput(c, &r.newName).Placeholder("Index").Width(100).Font(widgets.MonoFont).Label("Index")
+		ui.TextInput(c, &r.newValue).Placeholder("Value").Grow(1).Label("Value")
+		if widgets.Clicked(ui.Button(c, "Set"), widgets.When(strings.TrimSpace(r.newName) == "", "Type an index first")) {
+			r.write([]string{"ARSET", key, strings.TrimSpace(r.newName), r.newValue}, func() { r.newName, r.newValue = "", ""; r.loadKey() })
+		}
+		if ui.Button(c, "Insert").Tooltip("At the array's next index").Clicked() {
+			r.write([]string{"ARINSERT", key, r.newValue}, func() { r.newValue = ""; r.loadKey() })
+		}
+	case "vectorset":
+		ui.TextInput(c, &r.newName).Placeholder("Element").Width(140).Font(widgets.MonoFont).Label("Element")
+		ui.TextInput(c, &r.newValue).Placeholder("Vector, e.g. 0.1 0.5 0.2").Grow(1).Font(widgets.MonoFont).Label("Vector")
+		ui.TextInput(c, &r.newScore).Placeholder("Attributes as JSON").Width(180).Font(widgets.MonoFont).Label("Attributes")
+		if ui.Button(c, "Add").Clicked() {
+			r.addVector()
+		}
+	case "stream":
+		ui.TextInput(c, &r.newName).Placeholder("ID, * for the next").Width(140).Font(widgets.MonoFont).Label("Entry ID")
+		ui.TextInput(c, &r.newValue).Placeholder("field value field value").Font(widgets.MonoFont).Grow(1).Label("Entry fields")
+		if ui.Button(c, "Add Entry").Clicked() {
+			r.addEntry()
+		}
+	}
+}
+
+// removeItemArgs is the command that removes item f of a key of type kind.
+func removeItemArgs(kind, key string, f db.Field) []string {
+	var args []string
+	switch kind {
+	case "hash":
+		args = []string{"HDEL", key, f.Name}
+	case "list":
+		// The item at its index, not the first of the same value;
+		// none when the list changed meanwhile.
+		args = []string{"EVAL", removeListItem, "1", key, f.Name, f.Value}
+	case "stream":
+		args = []string{"XDEL", key, f.Name}
+	case "array":
+		args = []string{"ARDEL", key, f.Name}
+	case "vectorset":
+		args = []string{"VREM", key, f.Name}
+	case "set":
+		args = []string{"SREM", key, f.Value}
+	case "zset":
+		args = []string{"ZREM", key, f.Value}
+	}
+	return args
 }
 
 // itemDetail shows the chosen item's value whole, decoded where its

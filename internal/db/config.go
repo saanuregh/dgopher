@@ -6,12 +6,10 @@ package db
 import (
 	"context"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"maps"
 	"net"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -415,157 +413,6 @@ func (c *Config) ManualCommit() bool {
 		return true
 	}
 	return c.Env == Production
-}
-
-// Validate reports the first problem that keeps the connection from being
-// used.
-func (c *Config) Validate() error {
-	var errs []string
-	if strings.TrimSpace(c.Name) == "" {
-		errs = append(errs, "a name is required")
-	}
-	if _, unknown := rulesOf(c.Engine).(unknownEngine); unknown {
-		errs = append(errs, fmt.Sprintf("unknown engine %q", c.Engine))
-	}
-	for schema, d := range c.Catalog {
-		if !slices.Contains(CatalogDepths, d) {
-			errs = append(errs, fmt.Sprintf("%q is no depth to read the catalog of %s at", d, schema))
-		}
-	}
-	if c.Engine.IsFile() {
-		if strings.TrimSpace(c.Database) == "" {
-			errs = append(errs, "a database file is required")
-		}
-	} else if strings.TrimSpace(c.Host) == "" {
-		errs = append(errs, "a host is required")
-	}
-	var fields ConnectionFields
-	if r, ok := SQL(c.Engine); ok {
-		fields = r.ConnectionFields()
-	}
-	if c.Oracle.SID && !fields.SID {
-		errs = append(errs, "a SID names an Oracle instance: "+c.Engine.Label()+" has none")
-	}
-	if c.Oracle.Wallet != "" && !fields.Wallet {
-		errs = append(errs, "a wallet is Oracle's: "+c.Engine.Label()+" takes none")
-	}
-	if r, ok := rulesOf(c.Engine).(configChecker); ok {
-		errs = append(errs, r.checkConfig(c)...)
-	}
-	if c.Port < 0 || c.Port > 65535 {
-		errs = append(errs, "the port must be between 1 and 65535")
-	}
-	if (c.CertFile == "") != (c.KeyFile == "") {
-		errs = append(errs, "a client certificate needs both its file and its key's")
-	}
-	if c.CertFile != "" && (c.TLS == "" || c.TLS == TLSDisable) {
-		errs = append(errs, "a client certificate needs TLS")
-	}
-	if c.Engine.Base() == Redis && c.Database != "" {
-		var n int
-		if _, err := fmt.Sscanf(c.Database, "%d", &n); err != nil || n < 0 {
-			errs = append(errs, "the "+c.Engine.Label()+" database must be a number such as 0")
-		} else if kv, _ := KeyValue(c.Engine); n != 0 && c.Redis.Mode == RedisCluster && !kv.ClusterDatabases() {
-			errs = append(errs, "a "+c.Engine.Label()+" cluster has only database 0")
-		}
-	}
-	switch {
-	case c.ClickHouseProtocol == ClickHouseByPort:
-	case c.Engine != ClickHouse:
-		errs = append(errs, "a protocol is chosen for ClickHouse only")
-	case c.ClickHouseProtocol != ClickHouseNative && c.ClickHouseProtocol != ClickHouseHTTP:
-		errs = append(errs, fmt.Sprintf("unknown ClickHouse protocol %q", c.ClickHouseProtocol))
-	}
-	if c.Engine.Base() == Redis {
-		switch c.Redis.Mode {
-		case RedisStandalone, RedisCluster:
-		case RedisSentinel:
-			if strings.TrimSpace(c.Redis.Master) == "" {
-				errs = append(errs, "the name of the master the sentinels watch is required")
-			}
-		default:
-			errs = append(errs, fmt.Sprintf("unknown Redis mode %q", c.Redis.Mode))
-		}
-		if _, err := c.RedisAddrs(); err != nil {
-			errs = append(errs, err.Error())
-		}
-	}
-	if c.SSH.Enabled && !c.Engine.IsFile() {
-		if strings.TrimSpace(c.SSH.Host) == "" {
-			errs = append(errs, "the SSH host is required")
-		}
-		if strings.TrimSpace(c.SSH.User) == "" {
-			errs = append(errs, "the SSH user is required")
-		}
-		if c.SSH.Port < 0 || c.SSH.Port > 65535 {
-			errs = append(errs, "the SSH port must be between 1 and 65535")
-		}
-		if _, err := c.SSH.Jumps(); err != nil {
-			errs = append(errs, err.Error())
-		}
-	}
-	errs = append(errs, c.onConnectProblems()...)
-	switch c.Proxy.Kind {
-	case "":
-	case netproxy.SOCKS5, netproxy.HTTP:
-		if strings.TrimSpace(c.Proxy.Host) == "" || c.Proxy.Port < 1 || c.Proxy.Port > 65535 {
-			errs = append(errs, "the proxy needs a host and a port")
-		}
-	default:
-		errs = append(errs, fmt.Sprintf("unknown proxy kind %q", c.Proxy.Kind))
-	}
-	sources := 0
-	for _, set := range []bool{c.AskPassword, c.PasswordEnv != "", c.PasswordCommand != "", c.Identity != ""} {
-		if set {
-			sources++
-		}
-	}
-	if c.StatementTimeout < 0 {
-		errs = append(errs, "the statement timeout cannot be negative")
-	}
-	if c.IdleTxTimeout < -1 {
-		errs = append(errs, "the idle transaction timeout must be -1 (never), 0 (default) or more")
-	}
-	if c.IdleConnectionTimeout < -1 {
-		errs = append(errs, "the idle connection timeout must be -1 (never), 0 (default) or more")
-	}
-	if c.KeepAlive < 0 {
-		errs = append(errs, "the keep-alive interval cannot be negative")
-	}
-	if sources > 1 {
-		errs = append(errs, "choose one way to get the password: ask, an environment variable, a command or a cloud identity")
-	}
-	// Prefer may fall back to plain text, and require trusts any
-	// certificate, so whoever sits in the middle would read the token or
-	// the clear password: they go only to a verified server.
-	verified := c.TLS == TLSVerifyFull
-	switch {
-	case c.Identity == "":
-	case !slices.Contains(Identities(), c.Identity):
-		errs = append(errs, fmt.Sprintf("unknown identity %q", c.Identity))
-	case !c.Engine.CloudIdentity():
-		errs = append(errs, "a cloud identity logs in to an engine of PostgreSQL's or MySQL's family, or to SQL Server")
-	case !slices.Contains(c.Engine.CloudIdentities(), c.Identity):
-		errs = append(errs, fmt.Sprintf("%s does not log in to %s", c.Identity.Label(), c.Engine.Label()))
-	case !verified:
-		errs = append(errs, "a cloud identity's token goes only over verified TLS: choose TLS verify-full "+
-			"(Verify certificate and host) and, unless the system trusts it, the server's CA file: AWS's RDS CA bundle, Cloud SQL's server CA")
-	}
-	if c.Identity == IdentityAWS {
-		errs = append(errs, awsIdentityProblems(c)...)
-	}
-	switch {
-	case !c.ClearTextPassword:
-	case !rulesOf(c.Engine).ClearTextPassword():
-		errs = append(errs, "a password sent as clear text goes only to MySQL")
-	case !verified:
-		errs = append(errs, "a password sent as clear text goes only over verified TLS: choose TLS verify-full "+
-			"(Verify certificate and host) and, unless the system trusts it, the server's CA file")
-	}
-	if len(errs) > 0 {
-		return errors.New(strings.Join(errs, "; "))
-	}
-	return nil
 }
 
 // configChecker is the rules of an engine whose connections need more

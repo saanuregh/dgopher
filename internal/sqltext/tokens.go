@@ -146,7 +146,11 @@ func isWord(t Token, w string) bool {
 // topLevelIndex returns the index of the first w outside parentheses in
 // toks, or -1.
 func topLevelIndex(toks []Token, w string) int {
-	dep := depths(toks)
+	return topLevelIndexAt(toks, depths(toks), w)
+}
+
+// topLevelIndexAt is topLevelIndex with dep, the depths of toks.
+func topLevelIndexAt(toks []Token, dep []int, w string) int {
 	for i, t := range toks {
 		if dep[i] <= 0 && word(t) == w {
 			return i

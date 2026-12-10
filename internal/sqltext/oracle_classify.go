@@ -158,7 +158,7 @@ func classifyOracleVerb(toks []Token, r reading) Analysis {
 	}
 	switch verb {
 	case "SELECT", "INSERT", "MERGE", "UPDATE", "DELETE", "DROP", "TRUNCATE", "CREATE":
-		return classifyVerb(toks, Generic, r)
+		return classifyCommonVerb(toks, r)
 	case "WITH":
 		return classifyWith(toks, Oracle, r)
 	case "ALTER":
@@ -240,7 +240,7 @@ func classifyOracleAlter(toks []Token, r reading) Analysis {
 	case "SYSTEM":
 		return write
 	}
-	a := classifyVerb(toks, Generic, r)
+	a := classifyCommonVerb(toks, r)
 	if a.Dangerous {
 		return a
 	}

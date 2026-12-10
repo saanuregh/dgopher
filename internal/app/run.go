@@ -51,21 +51,9 @@ func Run(args []string) error {
 	mygo.Use(native.Plugin)
 	availableUpdate = updater.AvailableVersion
 	appVersion = mygo.App.Version
-	dir, err := store.DefaultDir()
+	st, uiState, err := openStores()
 	if err != nil {
 		return err
-	}
-	st, err := store.Open(dir, store.MygoSecrets(keychainService))
-	if err != nil {
-		return err
-	}
-	// The layout without a file of its own lasts the run: never a reason
-	// not to start.
-	var uiState *state.DB
-	if dir, err := store.DefaultDataDir(); err != nil {
-		log.Println("ui state:", err)
-	} else if uiState, err = state.OpenUI(dir); err != nil {
-		log.Println("ui state:", err)
 	}
 	a := newApp(st, uiState)
 	a.keepRunning = mygo.Power.KeepRunning
@@ -96,127 +84,158 @@ func Run(args []string) error {
 		mygo.Power.OnResume(func() { a.Post(a.checkConnectionsAfterWake) })
 		// The title bar's menu names an update a check found.
 		updater.OnChange(func() { a.Post(a.invalidate) })
-		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:             "DGopher",
-			TitleBarStyle:     mygo.TitleBarHidden,
-			TitleBarHeight:    titleBarHeight,
-			HideWindowButtons: drawsWindowButtons,
-			Width:             1280,
-			Height:            820,
-			MinWidth:          760,
-			MinHeight:         480,
-			StateKey:          "main",
-			Content:           ui.View(a.windowView(a.main)),
-			Hidden:            true,
+		win := a.newNativeWindow(a.main, mygo.WindowOptions{
+			Width:     1280,
+			Height:    820,
+			MinWidth:  760,
+			MinHeight: 480,
+			StateKey:  "main",
 		})
-		a.main.native = win
-		a.followMaximized(a.main)
 		a.windowFocused = func(w *window) bool { return w.native != nil && w.native.IsFocused() }
-		// The dialogs move to the window gaining the focus, which a notice
-		// no longer needs to flash.
-		win.OnFocus(func() { a.lastFocused = a.main; win.FlashFrame(false); a.invalidate() })
 		showWhenDrawn(win)
-		a.makeWindow = func(w *window) {
-			w.native = mygo.NewWindow(mygo.WindowOptions{
-				Title:             "DGopher",
-				TitleBarStyle:     mygo.TitleBarHidden,
-				TitleBarHeight:    titleBarHeight,
-				HideWindowButtons: drawsWindowButtons,
-				Width:             1000,
-				Height:            720,
-				MinWidth:          560,
-				MinHeight:         360,
-				Content:           ui.View(a.windowView(w)),
-				Hidden:            true,
-			})
-			native := w.native
-			native.OnFocus(func() { a.lastFocused = w; native.FlashFrame(false); a.invalidate() })
-			a.followMaximized(w)
-			// Closed, its tabs go back to the main window.
-			w.native.OnClose(func(*mygo.CloseEvent) {
-				if !a.quitting {
-					w.native = nil // closing already
-					a.closeWindow(w)
-				}
-			})
-			showWhenDrawn(w.native)
-		}
-		a.deliverNotice = func(x alerting) {
-			if x.window != nil && x.window.native != nil {
-				x.window.native.FlashFrame(true)
-			}
-			if x.sound {
-				mygo.Shell.Beep()
-			}
-			if !x.desktop || !mygo.NotificationsSupported() {
-				return
-			}
-			// Silent: the sound is the setting's, played above.
-			n := mygo.NewNotification(mygo.NotificationOptions{ID: x.ID, Title: x.Title, Body: x.Body, Silent: true})
-			n.OnClick(func() { a.Post(x.onClick) })
-			// On macOS the first one waits for the user to allow them.
-			go func() {
-				if err := n.Show(); err != nil && !errors.Is(err, mygo.ErrNotificationsDenied) {
-					log.Println("notification:", err)
-				}
-			}()
-		}
-		// Grids in regional formats write numbers and dates as the user's
-		// regional settings do, in the app's language.
-		setRegion := func(r mygo.Region) { settings.RegionLocale = r.FormatLocale(mygo.App.Locale()) }
-		setRegion(mygo.App.Region())
-		mygo.App.OnRegionChanged(setRegion)
-		mygo.App.OnLocaleChanged(func(string) { setRegion(mygo.App.Region()) })
-		// What the window shows needs no notification left behind.
-		mygo.App.OnDidBecomeActive(mygo.ClearNotifications)
-		// Quitting asks first about what it would lose, as an open
-		// transaction: the quit waits for the answer, shown in the window.
-		// Listeners run on the main thread, as the app's frames do.
-		mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
-			if !a.quitAllowed(e.SessionEnding) {
-				e.PreventDefault()
-				win.Show()
-				win.Focus()
-				win.Invalidate()
-			}
-		})
-		win.OnClose(func(e *mygo.CloseEvent) {
-			switch {
-			case a.quitting:
-			case runtime.GOOS == "darwin":
-				// A Mac app outlives its window: hiding it keeps the tabs,
-				// connections and transactions, and the Dock icon shows it
-				// again.
-				e.PreventDefault()
-				win.Hide()
-			default:
-				// Closing the main window quits, the other windows with it:
-				// quitting asks first about what it would lose, in every
-				// window.
-				e.PreventDefault()
-				mygo.App.Quit()
-			}
-		})
-		mygo.App.OnActivate(func(hasVisibleWindows bool) {
-			if !hasVisibleWindows {
-				win.Show()
-				win.Focus()
-			}
-		})
-		mygo.App.OnSecondInstance(func(args []string, wd string) {
-			win.Show()
-			win.Focus()
-			if dir, ok := secondInstanceFolder(args, wd); ok {
-				a.Post(func() {
-					if _, err := a.addProject(dir); err != nil {
-						a.ShowReport(widgets.ErrorReportOf("Could not add the project", err))
-					}
-				})
-			}
-		})
+		a.makeWindow = a.openOtherWindow
+		a.deliverNotice = a.deliverNoticeNatively
+		wireSystemEvents(a, win)
 	})
 	mygo.App.OnQuit(a.shutdown)
 	return mygo.App.Run()
+}
+
+// openStores opens the app's store, and the layout's state, which without
+// a file of its own lasts the run: never a reason not to start.
+func openStores() (*store.Store, *state.DB, error) {
+	dir, err := store.DefaultDir()
+	if err != nil {
+		return nil, nil, err
+	}
+	st, err := store.Open(dir, store.MygoSecrets(keychainService))
+	if err != nil {
+		return nil, nil, err
+	}
+	var uiState *state.DB
+	if dir, err := store.DefaultDataDir(); err != nil {
+		log.Println("ui state:", err)
+	} else if uiState, err = state.OpenUI(dir); err != nil {
+		log.Println("ui state:", err)
+	}
+	return st, uiState, nil
+}
+
+// newNativeWindow opens w's native window, hidden until drawn, with the
+// size opts gives. The dialogs move to the window gaining the focus, which
+// a notice no longer needs to flash.
+func (a *App) newNativeWindow(w *window, opts mygo.WindowOptions) *mygo.Window {
+	opts.Title = "DGopher"
+	opts.TitleBarStyle = mygo.TitleBarHidden
+	opts.TitleBarHeight = titleBarHeight
+	opts.HideWindowButtons = drawsWindowButtons
+	opts.Content = ui.View(a.windowView(w))
+	opts.Hidden = true
+	native := mygo.NewWindow(opts)
+	w.native = native
+	native.OnFocus(func() { a.lastFocused = w; native.FlashFrame(false); a.invalidate() })
+	a.followMaximized(w)
+	return native
+}
+
+// openOtherWindow opens the native window of a window other than the main
+// one.
+func (a *App) openOtherWindow(w *window) {
+	a.newNativeWindow(w, mygo.WindowOptions{
+		Width:     1000,
+		Height:    720,
+		MinWidth:  560,
+		MinHeight: 360,
+	})
+	// Closed, its tabs go back to the main window.
+	w.native.OnClose(func(*mygo.CloseEvent) {
+		if !a.quitting {
+			w.native = nil // closing already
+			a.closeWindow(w)
+		}
+	})
+	showWhenDrawn(w.native)
+}
+
+// deliverNoticeNatively flashes the window, beeps and shows a desktop
+// notification, as the notice asks.
+func (a *App) deliverNoticeNatively(x alerting) {
+	if x.window != nil && x.window.native != nil {
+		x.window.native.FlashFrame(true)
+	}
+	if x.sound {
+		mygo.Shell.Beep()
+	}
+	if !x.desktop || !mygo.NotificationsSupported() {
+		return
+	}
+	// Silent: the sound is the setting's, played above.
+	n := mygo.NewNotification(mygo.NotificationOptions{ID: x.ID, Title: x.Title, Body: x.Body, Silent: true})
+	n.OnClick(func() { a.Post(x.onClick) })
+	// On macOS the first one waits for the user to allow them.
+	go func() {
+		if err := n.Show(); err != nil && !errors.Is(err, mygo.ErrNotificationsDenied) {
+			log.Println("notification:", err)
+		}
+	}()
+}
+
+// wireSystemEvents follows the system's region, activation, quit and
+// second launches, and the main window win's close.
+func wireSystemEvents(a *App, win *mygo.Window) {
+	// Grids in regional formats write numbers and dates as the user's
+	// regional settings do, in the app's language.
+	setRegion := func(r mygo.Region) { settings.RegionLocale = r.FormatLocale(mygo.App.Locale()) }
+	setRegion(mygo.App.Region())
+	mygo.App.OnRegionChanged(setRegion)
+	mygo.App.OnLocaleChanged(func(string) { setRegion(mygo.App.Region()) })
+	// What the window shows needs no notification left behind.
+	mygo.App.OnDidBecomeActive(mygo.ClearNotifications)
+	// Quitting asks first about what it would lose, as an open
+	// transaction: the quit waits for the answer, shown in the window.
+	// Listeners run on the main thread, as the app's frames do.
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		if !a.quitAllowed(e.SessionEnding) {
+			e.PreventDefault()
+			win.Show()
+			win.Focus()
+			win.Invalidate()
+		}
+	})
+	win.OnClose(func(e *mygo.CloseEvent) {
+		switch {
+		case a.quitting:
+		case runtime.GOOS == "darwin":
+			// A Mac app outlives its window: hiding it keeps the tabs,
+			// connections and transactions, and the Dock icon shows it
+			// again.
+			e.PreventDefault()
+			win.Hide()
+		default:
+			// Closing the main window quits, the other windows with it:
+			// quitting asks first about what it would lose, in every
+			// window.
+			e.PreventDefault()
+			mygo.App.Quit()
+		}
+	})
+	mygo.App.OnActivate(func(hasVisibleWindows bool) {
+		if !hasVisibleWindows {
+			win.Show()
+			win.Focus()
+		}
+	})
+	mygo.App.OnSecondInstance(func(args []string, wd string) {
+		win.Show()
+		win.Focus()
+		if dir, ok := secondInstanceFolder(args, wd); ok {
+			a.Post(func() {
+				if _, err := a.addProject(dir); err != nil {
+					a.ShowReport(widgets.ErrorReportOf("Could not add the project", err))
+				}
+			})
+		}
+	})
 }
 
 // shutdown ends what the app holds as it quits, once the user agreed to

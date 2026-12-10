@@ -10,6 +10,7 @@ var readOnlyPragmas = setOf("table_info table_xinfo index_list index_info index_
 // analyzedVerbs are the statements MariaDB's ANALYZE runs and reports on.
 var analyzedVerbs = setOf("SELECT WITH INSERT REPLACE UPDATE DELETE")
 
+// classifyVerb classifies one statement by its first word, as d reads it.
 func classifyVerb(toks []Token, d Dialect, r reading) Analysis {
 	switch d {
 	case TSQL:
@@ -25,30 +26,15 @@ func classifyVerb(toks []Token, d Dialect, r reading) Analysis {
 	if len(toks) > 1 {
 		next = word(toks[1])
 	}
-	dep := depths(toks)
-	topLevel := func(w string) int {
-		for i, t := range toks {
-			if dep[i] <= 0 && word(t) == w {
-				return i
-			}
-		}
-		return -1
-	}
+	write := Analysis{Class: Write, Verb: verb}
 	switch verb {
 	case "WITH":
 		return classifyWith(toks, d, r)
 	case "EXPLAIN", "DESC", "DESCRIBE":
 		return classifyExplain(toks, d, r)
 	case "ANALYZE":
-		// MariaDB's ANALYZE [FORMAT=JSON] <statement> runs the statement.
-		if d == MySQL {
-			i := 1
-			if i+2 < len(toks) && word(toks[i]) == "FORMAT" && toks[i+1].Text == "=" {
-				i += 3
-			}
-			if i < len(toks) && (analyzedVerbs[word(toks[i])] || isPunct(toks[i], "(")) {
-				return classifyTokens(toks[i:], d, r)
-			}
+		if a, ok := classifyMariaDBAnalyze(toks, d, r); ok {
+			return a
 		}
 	case "EXISTS", "CHECK", "CHECKSUM":
 		if d == ClickHouse || next == "TABLE" {
@@ -58,39 +44,19 @@ func classifyVerb(toks []Token, d Dialect, r reading) Analysis {
 		// PostgreSQL's MOVE moves a cursor; ClickHouse's moves access
 		// entities between storages.
 		if d != Postgres {
-			return Analysis{Class: Write, Verb: verb}
+			return write
 		}
-	case "SELECT", "TABLE", "VALUES":
-		if locks(toks) {
-			// Its rows stay locked while the result is open, as for a write.
-			return Analysis{Class: Write, Verb: verb}
-		}
-		if i := topLevel("INTO"); i >= 0 {
-			// MySQL "INTO @var" only sets a user variable.
-			if i+1 < len(toks) && toks[i+1].Kind == Param {
-				return Analysis{Class: Read, Verb: verb}
-			}
-			return Analysis{Class: Write, Verb: verb}
-		}
-		return Analysis{Class: Read, Verb: verb}
-	case "FROM":
-		// DuckDB's FROM-first SELECT; anything that stores rows is a write.
-		for _, w := range []string{"INTO", "INSERT", "UPDATE", "DELETE"} {
-			if topLevel(w) >= 0 {
-				return Analysis{Class: Write, Verb: verb}
-			}
-		}
-		return Analysis{Class: Read, Verb: verb}
+	case "SELECT", "TABLE", "VALUES", "FROM":
+		return classifyQuery(toks, verb)
 	case "RESET":
 		// RESET MASTER, REPLICA, PERSIST and the like change server state,
 		// as CockroachDB's RESET CLUSTER SETTING does.
 		if d == MySQL || next == "CLUSTER" || d == Postgres && changesUnsafeSetting(toks) {
-			return Analysis{Class: Write, Verb: verb}
+			return write
 		}
 	case "SET":
-		// SET @x = (SELECT … FOR UPDATE) locks the rows its subquery reads.
-		if setsServerState(toks, dep) || locks(toks) || d == Postgres && (setsFile(toks) || searchesInternalSchema(toks, r.q) || changesUnsafeSetting(toks)) {
-			return Analysis{Class: Write, Verb: verb}
+		if setChangesServer(toks, d, r) {
+			return write
 		}
 	case "DO":
 		// MySQL's DO only evaluates expressions.
@@ -103,14 +69,14 @@ func classifyVerb(toks []Token, d Dialect, r reading) Analysis {
 		if next == "TRANSACTION" {
 			return Analysis{Class: Transaction, Verb: verb}
 		}
-		return Analysis{Class: Write, Verb: verb}
+		return write
 	case "COMMIT", "ROLLBACK":
 		if next == "PREPARED" {
-			return Analysis{Class: Write, Verb: verb}
+			return write
 		}
 	case "DECLARE":
 		if d == Postgres {
-			if a, ok := classifyCursor(toks, dep, d, r); ok {
+			if a, ok := classifyCursor(toks, depths(toks), d, r); ok {
 				return a
 			}
 		}
@@ -118,49 +84,14 @@ func classifyVerb(toks []Token, d Dialect, r reading) Analysis {
 		if readOnlyPragma(toks) {
 			return Analysis{Class: Read, Verb: verb}
 		}
-		return Analysis{Class: Write, Verb: verb}
+		return write
 	case "PREPARE":
-		if len(toks) > 1 && word(toks[1]) == "TRANSACTION" {
-			return Analysis{Class: Transaction, Verb: verb}
-		}
-		a := Analysis{Class: Session, Verb: verb}
-		if inner, ok := preparedDanger(toks, d, r); ok {
-			a.Dangerous, a.Reason = true, heldReason(r, "the statement it prepares is dangerous: ", inner)
-		}
-		return a
+		return classifyPrepare(toks, d, r)
 	case "UPDATE", "DELETE":
-		a := Analysis{Class: Write, Verb: verb}
-		where := topLevel("WHERE")
-		if where < 0 {
-			a.Dangerous = true
-			a.Reason = verb + " without WHERE affects every row"
-			return a
-		}
-		end := len(toks)
-		for _, w := range whereEnds {
-			if i := topLevel(w); i > where {
-				end = min(end, i)
-			}
-		}
-		if alwaysTrue(toks[where+1 : end]) {
-			a.Dangerous = true
-			a.Reason = verb + " whose WHERE is always true affects every row"
-		}
-		return a
+		return classifyRowChange(toks, verb)
 	case "CREATE":
-		if next == "OR" && len(toks) > 3 && word(toks[2]) == "REPLACE" && replacesTable(toks[3:]) {
-			return Analysis{Class: DDL, Verb: verb, Dangerous: true, Reason: "CREATE OR REPLACE TABLE replaces the table and its rows"}
-		}
-		if d == Postgres {
-			if action, ok := ruleAction(toks); ok {
-				if inner := classifyTokens(action, d, r); inner.Dangerous {
-					return Analysis{Class: DDL, Verb: verb, Dangerous: true, Reason: heldReason(r, "the rule's action is dangerous: ", inner)}
-				}
-			} else if routineHeader(toks) {
-				if inner, ok := routineDanger(toks, d, r); ok {
-					return Analysis{Class: DDL, Verb: verb, Dangerous: true, Reason: heldReason(r, routineHolds, inner)}
-				}
-			}
+		if a, ok := classifyCreate(toks, d, r); ok {
+			return a
 		}
 	case "REPLACE":
 		if next == "TABLE" { // ClickHouse
@@ -168,40 +99,167 @@ func classifyVerb(toks []Token, d Dialect, r reading) Analysis {
 		}
 	case "DROP":
 		obj := "object"
-		if len(toks) > 1 && word(toks[1]) != "" {
-			obj = strings.ToLower(word(toks[1]))
+		if next != "" {
+			obj = strings.ToLower(next)
 		}
 		return Analysis{Class: DDL, Verb: verb, Dangerous: true, Reason: "DROP permanently removes the " + obj + " and its data"}
 	case "TRUNCATE":
 		return Analysis{Class: DDL, Verb: verb, Dangerous: true, Reason: "TRUNCATE deletes every row"}
 	case "ALTER":
-		a := Analysis{Class: DDL, Verb: verb}
-		if topLevel("DROP") >= 0 {
-			a.Dangerous = true
-			a.Reason = "ALTER ... DROP removes a column, constraint or other part of the object and may lose data"
-		}
-		if i := topLevel("TRUNCATE"); i >= 0 && i+1 < len(toks) && word(toks[i+1]) == "PARTITION" {
-			a.Dangerous = true
-			a.Reason = "ALTER ... TRUNCATE PARTITION deletes the partition's rows"
-		}
-		if d == ClickHouse {
-			for _, m := range []string{"DELETE", "UPDATE"} {
-				if topLevel(m) >= 0 {
-					a.Dangerous = true
-					a.Reason = "ALTER TABLE ... " + m + " is a ClickHouse mutation that rewrites table data and cannot be rolled back"
-				}
-			}
-			if why := clickHouseLoses(toks, dep); why != "" {
-				a.Dangerous = true
-				a.Reason = why
-			}
-		}
-		return a
+		return classifyAlter(toks, d)
 	}
 	if c, ok := verbClasses[verb]; ok {
 		return Analysis{Class: c, Verb: verb}
 	}
-	return Analysis{Class: Write, Verb: verb}
+	return write
+}
+
+// classifyCommonVerb is classifyVerb under the rules every dialect but
+// T-SQL and Oracle shares. classifyTSQLVerb and classifyOracleVerb use it
+// for the statements they read as the others do, so a rule written for
+// Generic alone changes theirs too.
+func classifyCommonVerb(toks []Token, r reading) Analysis {
+	return classifyVerb(toks, Generic, r)
+}
+
+// classifyMariaDBAnalyze classifies MariaDB's ANALYZE [FORMAT=JSON]
+// <statement>, which runs the statement, by that statement; ok is false
+// for any other ANALYZE.
+func classifyMariaDBAnalyze(toks []Token, d Dialect, r reading) (Analysis, bool) {
+	if d != MySQL {
+		return Analysis{}, false
+	}
+	i := 1
+	if i+2 < len(toks) && word(toks[i]) == "FORMAT" && toks[i+1].Text == "=" {
+		i += 3
+	}
+	if i < len(toks) && (analyzedVerbs[word(toks[i])] || isPunct(toks[i], "(")) {
+		return classifyTokens(toks[i:], d, r), true
+	}
+	return Analysis{}, false
+}
+
+// classifyQuery classifies SELECT, TABLE, VALUES and DuckDB's FROM-first
+// SELECT: a read, unless it locks the rows it reads or stores rows.
+func classifyQuery(toks []Token, verb string) Analysis {
+	read, write := Analysis{Class: Read, Verb: verb}, Analysis{Class: Write, Verb: verb}
+	dep := depths(toks)
+	if verb == "FROM" {
+		// Anything that stores rows is a write.
+		for _, w := range []string{"INTO", "INSERT", "UPDATE", "DELETE"} {
+			if topLevelIndexAt(toks, dep, w) >= 0 {
+				return write
+			}
+		}
+		return read
+	}
+	if locks(toks) {
+		// Its rows stay locked while the result is open, as for a write.
+		return write
+	}
+	if i := topLevelIndexAt(toks, dep, "INTO"); i >= 0 {
+		// MySQL "INTO @var" only sets a user variable.
+		if i+1 < len(toks) && toks[i+1].Kind == Param {
+			return read
+		}
+		return write
+	}
+	return read
+}
+
+// setChangesServer reports whether a SET changes more than the session's
+// settings, as a write does.
+func setChangesServer(toks []Token, d Dialect, r reading) bool {
+	// SET @x = (SELECT … FOR UPDATE) locks the rows its subquery reads.
+	return setsServerState(toks, depths(toks)) || locks(toks) || d == Postgres && (setsFile(toks) || searchesInternalSchema(toks, r.q) || changesUnsafeSetting(toks))
+}
+
+// classifyPrepare classifies PREPARE TRANSACTION, or PREPARE of a
+// statement, which keeps that statement's danger.
+func classifyPrepare(toks []Token, d Dialect, r reading) Analysis {
+	if len(toks) > 1 && word(toks[1]) == "TRANSACTION" {
+		return Analysis{Class: Transaction, Verb: "PREPARE"}
+	}
+	a := Analysis{Class: Session, Verb: "PREPARE"}
+	if inner, ok := preparedDanger(toks, d, r); ok {
+		a.Dangerous, a.Reason = true, heldReason(r, "the statement it prepares is dangerous: ", inner)
+	}
+	return a
+}
+
+// classifyRowChange classifies UPDATE and DELETE: dangerous without a
+// WHERE, or with one that is always true.
+func classifyRowChange(toks []Token, verb string) Analysis {
+	a := Analysis{Class: Write, Verb: verb}
+	dep := depths(toks)
+	where := topLevelIndexAt(toks, dep, "WHERE")
+	if where < 0 {
+		a.Dangerous = true
+		a.Reason = verb + " without WHERE affects every row"
+		return a
+	}
+	end := len(toks)
+	for _, w := range whereEnds {
+		if i := topLevelIndexAt(toks, dep, w); i > where {
+			end = min(end, i)
+		}
+	}
+	if alwaysTrue(toks[where+1 : end]) {
+		a.Dangerous = true
+		a.Reason = verb + " whose WHERE is always true affects every row"
+	}
+	return a
+}
+
+// classifyCreate classifies the CREATE statements that are dangerous: one
+// that replaces a table, and on PostgreSQL a rule or routine holding
+// dangerous code. ok is false for any other CREATE.
+func classifyCreate(toks []Token, d Dialect, r reading) (Analysis, bool) {
+	if len(toks) > 3 && word(toks[1]) == "OR" && word(toks[2]) == "REPLACE" && replacesTable(toks[3:]) {
+		return Analysis{Class: DDL, Verb: "CREATE", Dangerous: true, Reason: "CREATE OR REPLACE TABLE replaces the table and its rows"}, true
+	}
+	if d != Postgres {
+		return Analysis{}, false
+	}
+	if action, ok := ruleAction(toks); ok {
+		if inner := classifyTokens(action, d, r); inner.Dangerous {
+			return Analysis{Class: DDL, Verb: "CREATE", Dangerous: true, Reason: heldReason(r, "the rule's action is dangerous: ", inner)}, true
+		}
+	} else if routineHeader(toks) {
+		if inner, ok := routineDanger(toks, d, r); ok {
+			return Analysis{Class: DDL, Verb: "CREATE", Dangerous: true, Reason: heldReason(r, routineHolds, inner)}, true
+		}
+	}
+	return Analysis{}, false
+}
+
+// classifyAlter classifies ALTER: DDL, dangerous when it drops a part of
+// the object, truncates a partition, or on ClickHouse rewrites or loses
+// rows. The last reason found is kept.
+func classifyAlter(toks []Token, d Dialect) Analysis {
+	a := Analysis{Class: DDL, Verb: "ALTER"}
+	dep := depths(toks)
+	if topLevelIndexAt(toks, dep, "DROP") >= 0 {
+		a.Dangerous = true
+		a.Reason = "ALTER ... DROP removes a column, constraint or other part of the object and may lose data"
+	}
+	if i := topLevelIndexAt(toks, dep, "TRUNCATE"); i >= 0 && i+1 < len(toks) && word(toks[i+1]) == "PARTITION" {
+		a.Dangerous = true
+		a.Reason = "ALTER ... TRUNCATE PARTITION deletes the partition's rows"
+	}
+	if d == ClickHouse {
+		for _, m := range []string{"DELETE", "UPDATE"} {
+			if topLevelIndexAt(toks, dep, m) >= 0 {
+				a.Dangerous = true
+				a.Reason = "ALTER TABLE ... " + m + " is a ClickHouse mutation that rewrites table data and cannot be rolled back"
+			}
+		}
+		if why := clickHouseLoses(toks, dep); why != "" {
+			a.Dangerous = true
+			a.Reason = why
+		}
+	}
+	return a
 }
 
 // locks reports whether a SELECT locks the rows it reads, in a subquery

@@ -171,71 +171,11 @@ func (r *javaReader) content(depth int) (any, error) {
 		r.handle("<class " + name + ">")
 		return "<class " + name + ">", nil
 	case tcEnum:
-		c, err := r.classDesc(depth)
-		if err != nil {
-			return nil, err
-		}
-		if c == nil {
-			return nil, errors.New("an enum without a class")
-		}
-		h := r.handle(nil)
-		name, err := r.content(depth + 1)
-		if err != nil {
-			return nil, err
-		}
-		v := r.names.name(c.name, ".", name)
-		r.handles[h] = v
-		return v, nil
+		return r.enum(depth)
 	case tcArray:
-		c, err := r.classDesc(depth)
-		if err != nil {
-			return nil, err
-		}
-		if c == nil || len(c.name) < 2 || c.name[0] != '[' {
-			return nil, errors.New("an array without an array's class")
-		}
-		h := r.handle(nil)
-		n, err := r.count(4)
-		if err != nil {
-			return nil, err
-		}
-		items := make([]any, 0, min(n, preallocate))
-		for range n {
-			v, err := r.fieldValue(c.name[1], depth)
-			if err != nil {
-				return nil, err
-			}
-			items = append(items, v)
-		}
-		r.handles[h] = items
-		return items, nil
+		return r.array(depth)
 	case tcObject:
-		c, err := r.classDesc(depth)
-		if err != nil {
-			return nil, err
-		}
-		if c == nil {
-			return nil, errors.New("an object without a class")
-		}
-		m := &orderedMap{}
-		m.set("__class", c.name)
-		r.handle(m)
-		// The superclasses' data first; a class among its own
-		// superclasses is refused.
-		var chain []*javaClass
-		for k := c; k != nil; k = k.super {
-			if len(chain) > maxDepth || slices.Contains(chain, k) {
-				return nil, fmt.Errorf("%s is among its own superclasses, or under too many", c.name)
-			}
-			chain = append(chain, k)
-		}
-		slices.Reverse(chain)
-		for _, k := range chain {
-			if err := r.classData(k, m, depth); err != nil {
-				return nil, fmt.Errorf("%s: %w", k.name, err)
-			}
-		}
-		return m, nil
+		return r.object(depth)
 	case tcBlockData, tcBlockDataLong:
 		n := 1
 		if t == tcBlockDataLong {
@@ -258,6 +198,81 @@ func (r *javaReader) content(depth int) (any, error) {
 		return nil, errors.New("the stream holds an exception thrown as it was written")
 	}
 	return nil, fmt.Errorf("0x%02x is not a mark of Java's serialization, at byte %d", t, r.pos-1)
+}
+
+// enum reads an enum constant as its class and name.
+func (r *javaReader) enum(depth int) (any, error) {
+	c, err := r.classDesc(depth)
+	if err != nil {
+		return nil, err
+	}
+	if c == nil {
+		return nil, errors.New("an enum without a class")
+	}
+	h := r.handle(nil)
+	name, err := r.content(depth + 1)
+	if err != nil {
+		return nil, err
+	}
+	v := r.names.name(c.name, ".", name)
+	r.handles[h] = v
+	return v, nil
+}
+
+// array reads an array's items.
+func (r *javaReader) array(depth int) (any, error) {
+	c, err := r.classDesc(depth)
+	if err != nil {
+		return nil, err
+	}
+	if c == nil || len(c.name) < 2 || c.name[0] != '[' {
+		return nil, errors.New("an array without an array's class")
+	}
+	h := r.handle(nil)
+	n, err := r.count(4)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]any, 0, min(n, preallocate))
+	for range n {
+		v, err := r.fieldValue(c.name[1], depth)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, v)
+	}
+	r.handles[h] = items
+	return items, nil
+}
+
+// object reads an object as its class and its fields.
+func (r *javaReader) object(depth int) (any, error) {
+	c, err := r.classDesc(depth)
+	if err != nil {
+		return nil, err
+	}
+	if c == nil {
+		return nil, errors.New("an object without a class")
+	}
+	m := &orderedMap{}
+	m.set("__class", c.name)
+	r.handle(m)
+	// The superclasses' data first; a class among its own
+	// superclasses is refused.
+	var chain []*javaClass
+	for k := c; k != nil; k = k.super {
+		if len(chain) > maxDepth || slices.Contains(chain, k) {
+			return nil, fmt.Errorf("%s is among its own superclasses, or under too many", c.name)
+		}
+		chain = append(chain, k)
+	}
+	slices.Reverse(chain)
+	for _, k := range chain {
+		if err := r.classData(k, m, depth); err != nil {
+			return nil, fmt.Errorf("%s: %w", k.name, err)
+		}
+	}
+	return m, nil
 }
 
 // classDesc reads a class's description, nil for TC_NULL.

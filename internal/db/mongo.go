@@ -3,6 +3,7 @@ package db
 import (
 	"cmp"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -102,54 +103,9 @@ func OpenMongo(ctx context.Context, cfg Config, knownHosts []string) (*Doc, erro
 		tc = nil
 	}
 	who := newSendsAs(cfg)
-	opts := options.Client()
-	if cfg.Mongo.SRV {
-		uri := "mongodb+srv://" + cfg.Host + "/"
-		if tc == nil {
-			uri += "?tls=false"
-		}
-		opts.ApplyURI(uri)
-	} else {
-		opts.SetHosts(cfg.mongoAddrs())
-	}
-	opts.SetAppName("dgopher").
-		SetDialer(contextDialer(func(ctx context.Context, _, addr string) (net.Conn, error) { return dialTCP(ctx, addr) })).
-		SetConnectTimeout(15 * time.Second).
-		SetMonitor(newMongoWire(who).monitor())
-	if tc != nil {
-		opts.SetTLSConfig(tc)
-	}
-	if cred, ok := mongoCredential(&cfg); ok {
-		if cfg.Mongo.SRV && cfg.Mongo.AuthSource == "" && !slices.Contains(externalMechanisms, cfg.Mongo.AuthMechanism) {
-			// SetAuth replaces the credential whole, so the authSource an
-			// SRV record's TXT names, which outranks the database, is read
-			// here, as mongosh reads it.
-			cs, err := connstring.ParseAndValidate(opts.GetURI())
-			if err != nil {
-				return fail(err)
-			}
-			if cs.AuthSourceSet {
-				cred.AuthSource = cs.AuthSource
-			}
-		}
-		opts.SetAuth(cred)
-	}
-	if cfg.Mongo.ReplicaSet != "" {
-		opts.SetReplicaSet(cfg.Mongo.ReplicaSet)
-	}
-	if cfg.Mongo.DirectConnection {
-		opts.SetDirect(true)
-	}
-	if cfg.Mongo.ReadPreference != "" {
-		mode, err := readpref.ModeFromString(cfg.Mongo.ReadPreference)
-		if err != nil {
-			return fail(err)
-		}
-		rp, err := readpref.New(mode)
-		if err != nil {
-			return fail(err)
-		}
-		opts.SetReadPreference(rp)
+	opts, err := mongoClientOptions(&cfg, dialTCP, tc, who)
+	if err != nil {
+		return fail(err)
 	}
 	if client, err = mongo.Connect(opts); err != nil {
 		return fail(err)
@@ -168,6 +124,61 @@ func OpenMongo(ctx context.Context, cfg Config, knownHosts []string) (*Doc, erro
 	}
 	reportStage(ctx, StageDone)
 	return &Doc{Config: cfg, Client: client, who: who, tunnel: tunnel, tlsState: tlsWord(tc != nil), topo: topo}, nil
+}
+
+// mongoClientOptions are the driver's options: every server dialed by
+// dialTCP, with TLS when tc is set, its sends recorded as who.
+func mongoClientOptions(cfg *Config, dialTCP func(context.Context, string) (net.Conn, error), tc *tls.Config, who *sendsAs) (*options.ClientOptions, error) {
+	opts := options.Client()
+	if cfg.Mongo.SRV {
+		uri := "mongodb+srv://" + cfg.Host + "/"
+		if tc == nil {
+			uri += "?tls=false"
+		}
+		opts.ApplyURI(uri)
+	} else {
+		opts.SetHosts(cfg.mongoAddrs())
+	}
+	opts.SetAppName("dgopher").
+		SetDialer(contextDialer(func(ctx context.Context, _, addr string) (net.Conn, error) { return dialTCP(ctx, addr) })).
+		SetConnectTimeout(15 * time.Second).
+		SetMonitor(newMongoWire(who).monitor())
+	if tc != nil {
+		opts.SetTLSConfig(tc)
+	}
+	if cred, ok := mongoCredential(cfg); ok {
+		if cfg.Mongo.SRV && cfg.Mongo.AuthSource == "" && !slices.Contains(externalMechanisms, cfg.Mongo.AuthMechanism) {
+			// SetAuth replaces the credential whole, so the authSource an
+			// SRV record's TXT names, which outranks the database, is read
+			// here, as mongosh reads it.
+			cs, err := connstring.ParseAndValidate(opts.GetURI())
+			if err != nil {
+				return nil, err
+			}
+			if cs.AuthSourceSet {
+				cred.AuthSource = cs.AuthSource
+			}
+		}
+		opts.SetAuth(cred)
+	}
+	if cfg.Mongo.ReplicaSet != "" {
+		opts.SetReplicaSet(cfg.Mongo.ReplicaSet)
+	}
+	if cfg.Mongo.DirectConnection {
+		opts.SetDirect(true)
+	}
+	if cfg.Mongo.ReadPreference != "" {
+		mode, err := readpref.ModeFromString(cfg.Mongo.ReadPreference)
+		if err != nil {
+			return nil, err
+		}
+		rp, err := readpref.New(mode)
+		if err != nil {
+			return nil, err
+		}
+		opts.SetReadPreference(rp)
+	}
+	return opts, nil
 }
 
 // contextDialer is the driver's dialer of a function.

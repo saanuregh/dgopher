@@ -5,8 +5,8 @@ import (
 )
 
 // blockState is what splitTokens knows of the blocks open in the statement
-// it reads. T-SQL's and Oracle's steps (tsqlStep, oracleStep) keep it for
-// theirs; other dialects keep its parens, blocks and bodies themselves.
+// it reads, kept by one step per dialect: tsqlStep, oracleStep, or
+// genericStep for the others.
 type blockState struct {
 	parens int
 	// blocks holds the open blocks: 'B' for a body BEGIN, 'C' for CASE.
@@ -21,10 +21,98 @@ type blockState struct {
 	// unit marks an Oracle PL/SQL unit (oracleUnitStart), which runs to
 	// its separator line or the end of the text.
 	unit bool
+	// header is genericStep's: 1 when the statement is a routine header
+	// (routineHeader), -1 when not, 0 before a BEGIN asks.
+	header int
+	// skipBlockWord is the index in toks of the IF, LOOP, CASE or the like
+	// after an END, which closes nothing, or -1.
+	skipBlockWord int
+	// bodyEnd is the index in the statement's tokens of the END that closed
+	// its first routine body, or -1.
+	bodyEnd int
+	// prev is the last code token genericStep read, in this statement or
+	// an earlier one: a new statement does not reset it.
+	prev Token
+}
+
+func newBlockState() blockState {
+	return blockState{skipBlockWord: -1, bodyEnd: -1}
 }
 
 func (st *blockState) reset() {
-	*st = blockState{blocks: st.blocks[:0]}
+	*st = blockState{blocks: st.blocks[:0], skipBlockWord: -1, bodyEnd: -1, prev: st.prev}
+}
+
+// genericStep follows the blocks of every dialect but T-SQL and Oracle
+// through the code token toks[i], the last of cur and the codeTokens-th of
+// its statement: parentheses, CASE … END, and, with bodies, a routine's
+// BEGIN … END body.
+func (st *blockState) genericStep(toks []Token, i int, cur []Token, codeTokens int, d Dialect, bodies bool) {
+	t := toks[i]
+	before := st.prev
+	st.prev = t
+	switch {
+	case isPunct(t, "("):
+		st.parens++
+	case isPunct(t, ")"):
+		st.parens--
+	case i == st.skipBlockWord:
+	case t.Kind == Keyword || t.Kind == Identifier:
+		switch strings.ToUpper(t.Text) {
+		case "BEGIN":
+			// A statement-initial BEGIN starts a transaction, not a body.
+			if !bodies || codeTokens <= 1 || st.parens > 0 {
+				return
+			}
+			if st.header == 0 {
+				st.header = -1
+				if routineHeader(cur) {
+					st.header = 1
+				}
+			}
+			// A MySQL label is valid only in a stored program, where
+			// the header already holds; a statement starting "name: BEGIN"
+			// is the only other place it may open a body.
+			label := d == MySQL && before.Kind == Operator && before.Text == ":" && codeTokens == 3
+			if (st.header == 1 || st.openBodies > 0 || label) && opensBody(before, toks, i) {
+				st.blocks = append(st.blocks, 'B')
+				st.openBodies++
+			}
+		case "CASE":
+			st.blocks = append(st.blocks, 'C')
+		case "END":
+			st.genericEnd(toks, i, before, len(cur)-1)
+		}
+	}
+}
+
+// genericEnd is genericStep at an END, the at-th token of its statement:
+// it closes the open CASE, or the open body unless it is a name, but an
+// END IF, END LOOP and the like closes neither.
+func (st *blockState) genericEnd(toks []Token, i int, before Token, at int) {
+	next, word := nextSignificant(toks, i)
+	switch word {
+	case "IF", "LOOP", "WHILE", "REPEAT", "FOR":
+		st.skipBlockWord = next
+	case "CASE":
+		st.skipBlockWord = next
+		if n := len(st.blocks); n > 0 && st.blocks[n-1] == 'C' {
+			st.blocks = st.blocks[:n-1]
+		}
+	default:
+		n := len(st.blocks)
+		switch {
+		case n == 0:
+		case st.blocks[n-1] == 'C':
+			st.blocks = st.blocks[:n-1]
+		case closesBody(before, toks, next):
+			st.blocks = st.blocks[:n-1]
+			st.openBodies--
+			if st.openBodies == 0 && st.bodyEnd < 0 {
+				st.bodyEnd = at
+			}
+		}
+	}
 }
 
 // keepsTogether reports whether the blank line at toks[i] is inside a

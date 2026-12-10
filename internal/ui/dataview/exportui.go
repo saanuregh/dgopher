@@ -244,16 +244,6 @@ func (x *exportState) fileNameProblem(srcs []ExportSource) string {
 func ExportView(a Host, c *ui.Context) {
 	x := a.Dialogs().export
 	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	formats := export.Formats()
-	labels := make([]string, len(formats))
-	label := ""
-	for i, f := range formats {
-		labels[i] = f.Label()
-		if string(f) == x.format {
-			label = labels[i]
-		}
-	}
 	f := export.Format(x.format)
 	many := x.tables != nil
 	if export.NeedsFile(f) || many {
@@ -272,64 +262,13 @@ func ExportView(a Host, c *ui.Context) {
 				exportTablesView(c, x, len(chosen))
 			}
 			ui.Form(c, func() {
-				ui.Field(c, "Format", func() {
-					if ui.Select(c, &label, labels).Label("Format").AutoFocus().Changed() {
-						x.format = string(formats[slices.Index(labels, label)])
-					}
-				})
-				switch f {
-				case export.CSV:
-					ui.Field(c, "Delimiter", func() { ui.Segmented(c, &x.delim, delimiterLabels...).Label("Delimiter") })
-					ui.Field(c, "Quote", func() {
-						ui.Row(c).Gap(10).Children(func() {
-							ui.Segmented(c, &x.quote, `"`, "'").Label("Quote character")
-							ui.Checkbox(c, &x.quoteAll, "Quote every value")
-						})
-					})
-					fallthrough
-				case export.TSV, export.Markdown:
-					ui.Field(c, "", func() { ui.Checkbox(c, &x.header, "Column names first") })
-					ui.Field(c, "NULL as", func() { ui.TextInput(c, &x.nullText).Placeholder("empty").Font(widgets.MonoFont) })
-					ui.Field(c, "", func() { ui.Checkbox(c, &x.bom, "Byte order mark, for Excel") })
-					if f != export.Markdown {
-						ui.Field(c, "", func() { ui.Checkbox(c, &x.guard, "Guard against spreadsheet formulas") }).
-							Description("Text starting with =, +, -, @, a tab or a line break, or their full-width forms, gets a ' first, so that a spreadsheet shows it rather than runs it.")
-					}
-				case export.SQL:
-					if !many {
-						ui.Field(c, "Schema", func() { ui.TextInput(c, &x.schema).Placeholder("none").Font(widgets.MonoFont) })
-						ui.Field(c, "Table", func() { ui.TextInput(c, &x.table).Font(widgets.MonoFont) })
-					}
-					ui.Field(c, "Rows per INSERT", func() { ui.NumberInput(c, &x.perInsert, 1, 1000, 10) })
-				case export.XLSX:
-					if !many {
-						ui.Field(c, "Sheet", func() { ui.TextInput(c, &x.table) })
-					}
-					ui.Field(c, "", func() { ui.Checkbox(c, &x.header, "Column names first") })
-					ui.Field(c, "NULL as", func() { ui.TextInput(c, &x.nullText).Placeholder("an empty cell").Font(widgets.MonoFont) })
-				case export.Parquet, export.DuckDBFile:
-					if !many {
-						ui.Field(c, "Table", func() { ui.TextInput(c, &x.table).Font(widgets.MonoFont) }).Description("Written through DuckDB, with the columns' types.")
-					}
-				}
+				exportFormatField(c, x)
+				exportFormatOptions(c, x, f, many)
 				if !many {
 					exportRowsField(c, x)
 				}
 				if x.all {
-					note := "Reading stops there, and the export says so."
-					if many {
-						note = "Reading each table stops there, and the export says so."
-					}
-					if f == export.XLSX {
-						note += fmt.Sprintf(" An Excel sheet holds at most %d rows below its header.", export.ExcelMaxRows)
-					}
-					ui.Field(c, "Limit", func() {
-						ui.Row(c).Gap(8).Children(func() {
-							ui.Checkbox(c, &x.limited, "At most")
-							ui.NumberInput(c, &x.limit, 1, 1e9, 10000).Label("Most rows").Disabled(!x.limited)
-							ui.Text(c, "rows").TextColor(pal.Muted)
-						})
-					}).Description(note)
+					exportLimitField(c, x, f, many)
 				}
 				if !many {
 					ui.Field(c, "Output", func() {
@@ -337,47 +276,13 @@ func ExportView(a Host, c *ui.Context) {
 					})
 				}
 				if !x.clipboard {
-					ui.Field(c, "Folder", func() {
-						ui.Row(c).Gap(6).Children(func() {
-							ui.TextInput(c, &x.folder).Grow(1).Font(widgets.MonoFont).FontSize(widgets.TextBody)
-							if ui.Button(c, "Choose…").Clicked() {
-								opts := mygo.OpenDialogOptions{Title: "Export to", Directory: true, CreateDirectories: true}
-								widgets.ChoosePath(FileDialog(a), opts, func(path string) { x.folder = path })
-							}
-						})
-					})
-					ui.Field(c, "File name", func() {
-						ui.TextInput(c, &x.pattern).Font(widgets.MonoFont).FontSize(widgets.TextBody)
-					}).Description(x.pathOf(example.Name) + "   (${table}, ${connection}, ${timestamp}, ${date})").Error(nameProblem)
-					ui.Field(c, "", func() { ui.Checkbox(c, &x.openFolder, "Show the file when done") })
+					exportFileFields(a, c, x, example, nameProblem)
 				}
 			})
 			if x.err != "" {
 				ui.Text(c, x.err).TextColor(th.Danger).Selectable()
 			}
-			ui.Row(c).Gap(8).Children(func() {
-				if x.running {
-					progress := widgets.Count(x.written.Load(), "row") + " written…"
-					if many {
-						progress = fmt.Sprintf("Table %d of %d · ", x.current.Load()+1, len(chosen)) + progress
-					}
-					ui.Text(c, progress).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-					c.After(200 * time.Millisecond)
-				}
-				ui.Spacer(c)
-				if ui.Button(c, "Cancel").Clicked() {
-					if x.running && x.cancel != nil {
-						x.cancel()
-					} else {
-						x.open = false
-					}
-				}
-				why := cmp.Or(widgets.When(x.running, "The export is running"), widgets.When(len(chosen) == 0, "Choose what to export first"), nameProblem,
-					widgets.When(!x.all && x.src.RowsRead == nil, "The rows read are no longer kept: export every row"))
-				if widgets.ActivatedUnless(c, ui.PrimaryButton(c, "Export"), why) {
-					runExport(a, x)
-				}
-			})
+			exportButtons(a, c, x, len(chosen), nameProblem)
 		})
 	})
 	x.dismiss.Keep(c, dlg, &x.open, x.inputs(), x.running)
@@ -387,6 +292,128 @@ func ExportView(a Host, c *ui.Context) {
 		}
 		a.Dialogs().export = nil
 	}
+}
+
+// exportFormatField chooses the format the export writes.
+func exportFormatField(c *ui.Context, x *exportState) {
+	formats := export.Formats()
+	labels := make([]string, len(formats))
+	label := ""
+	for i, f := range formats {
+		labels[i] = f.Label()
+		if string(f) == x.format {
+			label = labels[i]
+		}
+	}
+	ui.Field(c, "Format", func() {
+		if ui.Select(c, &label, labels).Label("Format").AutoFocus().Changed() {
+			x.format = string(formats[slices.Index(labels, label)])
+		}
+	})
+}
+
+// exportFormatOptions are the fields of the options of format f.
+func exportFormatOptions(c *ui.Context, x *exportState, f export.Format, many bool) {
+	switch f {
+	case export.CSV:
+		ui.Field(c, "Delimiter", func() { ui.Segmented(c, &x.delim, delimiterLabels...).Label("Delimiter") })
+		ui.Field(c, "Quote", func() {
+			ui.Row(c).Gap(10).Children(func() {
+				ui.Segmented(c, &x.quote, `"`, "'").Label("Quote character")
+				ui.Checkbox(c, &x.quoteAll, "Quote every value")
+			})
+		})
+		fallthrough
+	case export.TSV, export.Markdown:
+		ui.Field(c, "", func() { ui.Checkbox(c, &x.header, "Column names first") })
+		ui.Field(c, "NULL as", func() { ui.TextInput(c, &x.nullText).Placeholder("empty").Font(widgets.MonoFont) })
+		ui.Field(c, "", func() { ui.Checkbox(c, &x.bom, "Byte order mark, for Excel") })
+		if f != export.Markdown {
+			ui.Field(c, "", func() { ui.Checkbox(c, &x.guard, "Guard against spreadsheet formulas") }).
+				Description("Text starting with =, +, -, @, a tab or a line break, or their full-width forms, gets a ' first, so that a spreadsheet shows it rather than runs it.")
+		}
+	case export.SQL:
+		if !many {
+			ui.Field(c, "Schema", func() { ui.TextInput(c, &x.schema).Placeholder("none").Font(widgets.MonoFont) })
+			ui.Field(c, "Table", func() { ui.TextInput(c, &x.table).Font(widgets.MonoFont) })
+		}
+		ui.Field(c, "Rows per INSERT", func() { ui.NumberInput(c, &x.perInsert, 1, 1000, 10) })
+	case export.XLSX:
+		if !many {
+			ui.Field(c, "Sheet", func() { ui.TextInput(c, &x.table) })
+		}
+		ui.Field(c, "", func() { ui.Checkbox(c, &x.header, "Column names first") })
+		ui.Field(c, "NULL as", func() { ui.TextInput(c, &x.nullText).Placeholder("an empty cell").Font(widgets.MonoFont) })
+	case export.Parquet, export.DuckDBFile:
+		if !many {
+			ui.Field(c, "Table", func() { ui.TextInput(c, &x.table).Font(widgets.MonoFont) }).Description("Written through DuckDB, with the columns' types.")
+		}
+	}
+}
+
+// exportLimitField caps the rows a statement run again is read for.
+func exportLimitField(c *ui.Context, x *exportState, f export.Format, many bool) {
+	pal := widgets.PaletteOf(c)
+	note := "Reading stops there, and the export says so."
+	if many {
+		note = "Reading each table stops there, and the export says so."
+	}
+	if f == export.XLSX {
+		note += fmt.Sprintf(" An Excel sheet holds at most %d rows below its header.", export.ExcelMaxRows)
+	}
+	ui.Field(c, "Limit", func() {
+		ui.Row(c).Gap(8).Children(func() {
+			ui.Checkbox(c, &x.limited, "At most")
+			ui.NumberInput(c, &x.limit, 1, 1e9, 10000).Label("Most rows").Disabled(!x.limited)
+			ui.Text(c, "rows").TextColor(pal.Muted)
+		})
+	}).Description(note)
+}
+
+// exportFileFields choose the folder and the name of the files written.
+func exportFileFields(a Host, c *ui.Context, x *exportState, example ExportSource, nameProblem string) {
+	ui.Field(c, "Folder", func() {
+		ui.Row(c).Gap(6).Children(func() {
+			ui.TextInput(c, &x.folder).Grow(1).Font(widgets.MonoFont).FontSize(widgets.TextBody)
+			if ui.Button(c, "Choose…").Clicked() {
+				opts := mygo.OpenDialogOptions{Title: "Export to", Directory: true, CreateDirectories: true}
+				widgets.ChoosePath(FileDialog(a), opts, func(path string) { x.folder = path })
+			}
+		})
+	})
+	ui.Field(c, "File name", func() {
+		ui.TextInput(c, &x.pattern).Font(widgets.MonoFont).FontSize(widgets.TextBody)
+	}).Description(x.pathOf(example.Name) + "   (${table}, ${connection}, ${timestamp}, ${date})").Error(nameProblem)
+	ui.Field(c, "", func() { ui.Checkbox(c, &x.openFolder, "Show the file when done") })
+}
+
+// exportButtons are the dialog's progress, Cancel and Export.
+func exportButtons(a Host, c *ui.Context, x *exportState, chosen int, nameProblem string) {
+	pal := widgets.PaletteOf(c)
+	many := x.tables != nil
+	ui.Row(c).Gap(8).Children(func() {
+		if x.running {
+			progress := widgets.Count(x.written.Load(), "row") + " written…"
+			if many {
+				progress = fmt.Sprintf("Table %d of %d · ", x.current.Load()+1, chosen) + progress
+			}
+			ui.Text(c, progress).FontSize(widgets.TextSmall).TextColor(pal.Muted)
+			c.After(200 * time.Millisecond)
+		}
+		ui.Spacer(c)
+		if ui.Button(c, "Cancel").Clicked() {
+			if x.running && x.cancel != nil {
+				x.cancel()
+			} else {
+				x.open = false
+			}
+		}
+		why := cmp.Or(widgets.When(x.running, "The export is running"), widgets.When(chosen == 0, "Choose what to export first"), nameProblem,
+			widgets.When(!x.all && x.src.RowsRead == nil, "The rows read are no longer kept: export every row"))
+		if widgets.ActivatedUnless(c, ui.PrimaryButton(c, "Export"), why) {
+			runExport(a, x)
+		}
+	})
 }
 
 // exportTablesView chooses the tables to export.

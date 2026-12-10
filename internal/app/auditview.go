@@ -172,6 +172,28 @@ func (a *App) auditTab(c *ui.Context, h *historyState) {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	shown := v.shown()
+	a.auditFilterBar(c, v)
+	if msg := cmp.Or(v.err, v.missing); msg != "" {
+		ui.Text(c, msg).TextColor(th.Danger).Padding(10, 16).Selectable()
+	}
+	a.auditList(c, h, shown)
+	if v.row >= 0 && v.row < len(shown) {
+		auditDetail(c, shown[v.row])
+	}
+	// The count, the check of the chain and the rest, at the foot, so the
+	// entries start under the filters.
+	ui.Row(c).Padding(widgets.PadSectionY, widgets.PadSectionX).Gap(8).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
+		ui.Text(c, auditCount(len(shown), len(v.events))+" · Secrets are redacted. ↵ opens a statement in a new editor.").FontSize(widgets.TextSmall).TextColor(pal.Muted).Grow(1).Shrink(1)
+		a.auditActions(c, v)
+		if ui.Button(c, "Close").Clicked() {
+			h.open = false
+		}
+	})
+}
+
+// auditFilterBar draws the filters over the entries.
+func (a *App) auditFilterBar(c *ui.Context, v *auditState) {
+	th := c.Theme()
 	ui.Row(c).Padding(widgets.PadSectionY, widgets.PadSectionX).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
 		ui.Icon(c, widgets.IconShield).FontSize(widgets.IconLarge).TextColor(th.Accent).Tooltip(auditAbout)
 		widgets.SearchBox(c, &v.filter, "Filter by statement, connection, user or error", 0).AutoFocus()
@@ -183,59 +205,64 @@ func (a *App) auditTab(c *ui.Context, h *historyState) {
 		ui.Segmented(c, &v.origin, auditOrigins...).Label("Written by").
 			Tooltip("Typed: what a person wrote, in an editor, the console, a file or a dashboard. App: what the app sent for what was asked of it.")
 	})
-	// The count, the check of the chain and the rest, at the foot, so the
-	// entries start under the filters.
-	actions := func() {
-		switch {
-		case v.checking:
-		case v.verified != nil && v.verified.Intact():
-			ui.Text(c, fmt.Sprintf("✓ Chain intact: %d entries", v.verified.Entries)).FontSize(widgets.TextSmall).TextColor(th.Success).Bold().
-				Tooltip("No entry was changed, removed, inserted or moved, and the log starts at its first entry. A cut-off end, or a log rewritten whole, shows only against a copy of the head kept elsewhere.")
-		case v.verified != nil:
-			widgets.FormError(c, fmt.Sprintf("✗ Entry %d: %s", v.verified.Broken, v.verified.Reason)).Bold()
-		}
-		if v.log != nil && widgets.Clicked(ui.Button(c, "Verify Integrity"), widgets.When(v.checking, "The log is being checked")) {
-			v.checking = true
-			l := v.log
-			dataview.BackgroundResetOnPanic(a, func() { v.checking = false }, func() func() {
-				res, err := l.Verify()
-				return func() {
-					v.checking = false
-					if err != nil {
-						v.err = err.Error()
-						return
-					}
-					v.verified = &res
-				}
-			})
-		}
-		// The rest, less often wanted, in a menu.
-		if l := v.log; l != nil {
-			widgets.IconButton(c, widgets.IconMore, "More").Menu(func(m *ui.Menu) {
-				if m.Item("Copy Head").Chosen() {
-					// The last entry's number and hash: kept elsewhere, as
-					// in a ticket, they show later that the log was not
-					// rewritten or cut short.
-					seq, hash, err := l.Head()
-					if err != nil {
-						a.ShowReport(widgets.ErrorReportOf("Could not copy the audit head", err))
-					} else {
-						a.WriteClipboard(fmt.Sprintf("dgopher audit head: entry %d, sha256 %s", seq, hash))
-						c.Toast("Copied the audit head")
-					}
-				}
-				if m.Item("Export…").Chosen() {
-					a.exportAudit(l)
-				}
-				if m.Item("Show File").Chosen() {
-					mygo.Shell.ShowItemInFolder(v.file)
-				}
-			})
-		}
+}
+
+// auditActions checks the log's chain and offers the rest in a menu.
+func (a *App) auditActions(c *ui.Context, v *auditState) {
+	th := c.Theme()
+	switch {
+	case v.checking:
+	case v.verified != nil && v.verified.Intact():
+		ui.Text(c, fmt.Sprintf("✓ Chain intact: %d entries", v.verified.Entries)).FontSize(widgets.TextSmall).TextColor(th.Success).Bold().
+			Tooltip("No entry was changed, removed, inserted or moved, and the log starts at its first entry. A cut-off end, or a log rewritten whole, shows only against a copy of the head kept elsewhere.")
+	case v.verified != nil:
+		widgets.FormError(c, fmt.Sprintf("✗ Entry %d: %s", v.verified.Broken, v.verified.Reason)).Bold()
 	}
-	if msg := cmp.Or(v.err, v.missing); msg != "" {
-		ui.Text(c, msg).TextColor(th.Danger).Padding(10, 16).Selectable()
+	if v.log != nil && widgets.Clicked(ui.Button(c, "Verify Integrity"), widgets.When(v.checking, "The log is being checked")) {
+		v.checking = true
+		l := v.log
+		dataview.BackgroundResetOnPanic(a, func() { v.checking = false }, func() func() {
+			res, err := l.Verify()
+			return func() {
+				v.checking = false
+				if err != nil {
+					v.err = err.Error()
+					return
+				}
+				v.verified = &res
+			}
+		})
 	}
+	// The rest, less often wanted, in a menu.
+	if l := v.log; l != nil {
+		widgets.IconButton(c, widgets.IconMore, "More").Menu(func(m *ui.Menu) {
+			if m.Item("Copy Head").Chosen() {
+				// The last entry's number and hash: kept elsewhere, as
+				// in a ticket, they show later that the log was not
+				// rewritten or cut short.
+				seq, hash, err := l.Head()
+				if err != nil {
+					a.ShowReport(widgets.ErrorReportOf("Could not copy the audit head", err))
+				} else {
+					a.WriteClipboard(fmt.Sprintf("dgopher audit head: entry %d, sha256 %s", seq, hash))
+					c.Toast("Copied the audit head")
+				}
+			}
+			if m.Item("Export…").Chosen() {
+				a.exportAudit(l)
+			}
+			if m.Item("Show File").Chosen() {
+				mygo.Shell.ShowItemInFolder(v.file)
+			}
+		})
+	}
+}
+
+// auditList draws the entries shown; one submitted opens its statement.
+func (a *App) auditList(c *ui.Context, h *historyState, shown []audit.Event) {
+	v := h.audit
+	th := c.Theme()
+	pal := widgets.PaletteOf(c)
 	cols := []ui.TableColumn{
 		{Title: "Time", Width: 170}, {Title: "Kind", Width: 90}, {Title: "By", Width: 50}, {Title: "Connection", Width: 170},
 		{Title: "What", MinWidth: 200}, {Title: "Rows", Width: 70, Align: ui.End}, {Title: "Took", Width: 70, Align: ui.End},
@@ -295,43 +322,39 @@ func (a *App) auditTab(c *ui.Context, h *historyState) {
 			a.openStatement(h, e.ConnectionID, e.Database, cmp.Or(e.Typed, e.Statement))
 		}
 	}
-	if v.row >= 0 && v.row < len(shown) {
-		e := shown[v.row]
-		ui.Column(c).Padding(widgets.PadSectionY, widgets.PadSectionX).Gap(4).MaxHeight(220).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
-			ui.Scroll(c).Children(func() {
-				ui.Column(c).Gap(4).Children(func() {
-					ui.Text(c, fmt.Sprintf("#%d · %s · %s · %s", e.Seq, e.Time.Local().Format(time.RFC3339), e.User, e.Kind)).FontSize(widgets.TextSmall).TextColor(pal.Muted).Selectable()
-					if e.Purpose != "" {
-						ui.Text(c, "Sent by the app "+e.Purpose).FontSize(widgets.TextBody).Selectable()
-					}
-					if e.Typed != "" {
-						ui.Text(c, "Typed").FontSize(widgets.TextMeta).Bold().TextColor(pal.Muted)
-						ui.Text(c, e.Typed).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Selectable()
-						ui.Text(c, "Sent").FontSize(widgets.TextMeta).Bold().TextColor(pal.Muted)
-					}
-					if e.Statement != "" {
-						ui.Text(c, e.Statement).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Selectable()
-					}
-					if e.Params != "" {
-						ui.Text(c, "Parameters: "+e.Params).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Selectable()
-					}
-					if e.Detail != "" {
-						ui.Text(c, e.Detail).FontSize(widgets.TextBody).Selectable()
-					}
-					if e.Error != "" {
-						ui.Text(c, e.Error).FontSize(widgets.TextBody).TextColor(th.Danger).Selectable()
-					}
-					ui.Text(c, "hash "+e.Hash+"  ←  "+e.Prev).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(pal.Muted).Selectable()
-				})
+}
+
+// auditDetail draws the whole of the entry chosen.
+func auditDetail(c *ui.Context, e audit.Event) {
+	th := c.Theme()
+	pal := widgets.PaletteOf(c)
+	ui.Column(c).Padding(widgets.PadSectionY, widgets.PadSectionX).Gap(4).MaxHeight(220).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
+		ui.Scroll(c).Children(func() {
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Text(c, fmt.Sprintf("#%d · %s · %s · %s", e.Seq, e.Time.Local().Format(time.RFC3339), e.User, e.Kind)).FontSize(widgets.TextSmall).TextColor(pal.Muted).Selectable()
+				if e.Purpose != "" {
+					ui.Text(c, "Sent by the app "+e.Purpose).FontSize(widgets.TextBody).Selectable()
+				}
+				if e.Typed != "" {
+					ui.Text(c, "Typed").FontSize(widgets.TextMeta).Bold().TextColor(pal.Muted)
+					ui.Text(c, e.Typed).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Selectable()
+					ui.Text(c, "Sent").FontSize(widgets.TextMeta).Bold().TextColor(pal.Muted)
+				}
+				if e.Statement != "" {
+					ui.Text(c, e.Statement).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Selectable()
+				}
+				if e.Params != "" {
+					ui.Text(c, "Parameters: "+e.Params).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Selectable()
+				}
+				if e.Detail != "" {
+					ui.Text(c, e.Detail).FontSize(widgets.TextBody).Selectable()
+				}
+				if e.Error != "" {
+					ui.Text(c, e.Error).FontSize(widgets.TextBody).TextColor(th.Danger).Selectable()
+				}
+				ui.Text(c, "hash "+e.Hash+"  ←  "+e.Prev).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(pal.Muted).Selectable()
 			})
 		})
-	}
-	ui.Row(c).Padding(widgets.PadSectionY, widgets.PadSectionX).Gap(8).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
-		ui.Text(c, auditCount(len(shown), len(v.events))+" · Secrets are redacted. ↵ opens a statement in a new editor.").FontSize(widgets.TextSmall).TextColor(pal.Muted).Grow(1).Shrink(1)
-		actions()
-		if ui.Button(c, "Close").Clicked() {
-			h.open = false
-		}
 	})
 }
 

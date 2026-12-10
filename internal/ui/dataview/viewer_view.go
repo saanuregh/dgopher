@@ -20,9 +20,6 @@ const BarsHeight = 96
 
 // View draws the rows with their toolbar, bars and edit bar.
 func (v *Viewer) View(c *ui.Context) {
-	a := v.a
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
 	readOnly := v.readOnlyReason()
 	if v.loading && readOnly == "" {
 		// A page landing would number a row added meanwhile as a read
@@ -38,6 +35,23 @@ func (v *Viewer) View(c *ui.Context) {
 	// it takes no key.
 	keys := !v.released && (v.source.Keys == nil || v.source.Keys())
 	v.grid.keys = keys
+	v.handleKeys(c, keys)
+	v.toolbar(c, keys)
+	if v.builder != nil && v.source.Reads && len(v.src.Cols) > 0 {
+		v.builderView(c)
+	}
+	if v.source.Bars != nil {
+		v.source.Bars(c)
+	}
+	if v.emptyState(c, keys) {
+		return
+	}
+	heldBack := v.body(c, keys)
+	v.statusBar(c, readOnly, heldBack)
+}
+
+// handleKeys runs the Viewer's shortcuts pressed this frame.
+func (v *Viewer) handleKeys(c *ui.Context, keys bool) {
 	pressed := func(id string) bool { return keys && keymap.Pressed(c, id) }
 	listed := func(id string) bool { return keymap.ListPressed(c, &v.grid.List, id) }
 	if pressed(keymap.Apply) {
@@ -64,98 +78,24 @@ func (v *Viewer) View(c *ui.Context) {
 	case listed(keymap.PickReference):
 		v.pickRef()
 	case listed(keymap.Export):
-		OpenExport(a, v.exportSource())
+		OpenExport(v.a, v.exportSource())
 	case pressed(keymap.ToggleChart):
 		v.showChart = !v.showChart
 	}
+}
+
+// toolbar is the row above the rows: the WHERE box, the quick filter and
+// the buttons on the rows.
+func (v *Viewer) toolbar(c *ui.Context, keys bool) {
+	a := v.a
+	th := c.Theme()
 	ui.Row(c).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
 		if v.source.Lead != nil {
 			v.source.Lead(c)
 		}
 		widgets.Bar(c, "Data", func() {
 			divider := func() { ui.Divider(c).Margin(0, 4) }
-			refreshTip := keymap.Hint("Read the rows again", keymap.Discard)
-			if !v.source.Reads {
-				refreshTip = keymap.Hint("Run the statement again, once confirmed", keymap.Discard)
-			}
-			// Refresh reads the rows again under the WHERE: it ends its box.
-			refresh := func() {
-				if widgets.IconButton(c, widgets.IconRefresh, "Refresh").Tooltip(widgets.KeyLabel(refreshTip)).Clicked() {
-					v.RequestReload()
-				}
-			}
-			// ⌘L focuses the WHERE, then, pressed there, the quick filter.
-			whereFocused := false
-			box := ui.Row(c).Gap(6).Grow(1).Padding(0, 6).Radius(th.Radius).Background(th.Surface).Border(1, th.Border)
-			box.Children(func() {
-				ui.Icon(c, widgets.IconFilter).TextColor(pal.Muted).FontSize(widgets.IconMedium)
-				placeholder := writesNotReread
-				if v.source.Reads {
-					// The keyword the filter goes after, as the statement would
-					// read, and an example in the place of the condition.
-					// Faint while there is no filter, so that an empty box does
-					// not read as one applied.
-					kw := pal.Syntax[sqltext.Keyword].Alpha(0.4)
-					if v.whereIn != "" || v.where != "" {
-						kw = kw.Alpha(0.8)
-					}
-					ui.Text(c, "WHERE").Font(widgets.MonoFont).FontSize(widgets.TextBody).TextColor(kw)
-					placeholder = "e.g. status = 'active'"
-				}
-				cb := ui.ComboboxBase(c, &v.whereIn)
-				in := cb.Input.Font(widgets.MonoFont).FontSize(widgets.TextBody).Placeholder(placeholder).Grow(1).Padding(4, 2).Label("Filter")
-				if !v.source.Reads {
-					in.Disabled(true).Tooltip(writesNotReread)
-					refresh()
-					return
-				}
-				_, caret := in.TextAnchorCaret()
-				suggestions := filterSuggestions(v.dialect(), v.whereIn, caret, v.src.Cols, filterHistory(v.source.Conn.Project, v.historyKey()))
-				cb.Popup(func(panel ui.Element) {
-					panel.Padding(4).Background(th.Background).Border(1, th.Border).Radius(widgets.RadiusMedium).MaxHeight(260)
-					for _, s := range suggestions {
-						item := cb.Item(s).Padding(4, 8).Radius(widgets.RadiusSmall)
-						if item.Highlighted() {
-							item.Background(widgets.ChosenRow(c))
-						}
-						item.Children(func() { ui.Text(c, s).Font(widgets.MonoFont).FontSize(widgets.TextBody).SingleLine() })
-					}
-				})
-				if s, ok := cb.Chosen(); ok {
-					// As an edit, which puts the caret after the name.
-					in.ReplaceText(completeFilter(v.dialect(), v.whereIn, caret, s, v.src.Cols))
-				}
-				if in.Submitted() {
-					if v.historyKey() != "" {
-						rememberFilter(v.source.Conn.Project, v.historyKey(), v.whereIn)
-					}
-					// Typed, the filter is the user's: the menu's are in it.
-					typed := v.whereIn
-					v.setFilter(func() {
-						v.where, v.typedWhere, v.menuFilters = typed, typed, nil
-						v.whereIn, v.count = typed, -1
-					})
-				}
-				whereFocused = in.Focused()
-				if whereFocused {
-					box.Border(1, th.Accent)
-				}
-				if want := a.FocusWant(); *want == "filter" && keys && !whereFocused && in.Focus().Focused() {
-					*want = ""
-				}
-				if v.where != "" && widgets.Appear(widgets.IconButton(c.Key("clear-filter"), widgets.IconX, "Clear the filter")).Clicked() {
-					v.clearFilters(-1)
-				}
-				build := widgets.ToggleIconButton(c, widgets.IconListFilter, "Build a filter from conditions", v.builder != nil)
-				if widgets.Clicked(build, widgets.When(len(v.src.Cols) == 0, "The columns are not read yet")) {
-					if v.builder == nil {
-						v.builder = v.newFilterBuilder()
-					} else {
-						v.builder = nil
-					}
-				}
-				refresh()
-			})
+			whereFocused := v.whereBox(c, keys)
 			quick := widgets.SearchBox(c, &v.grid.Filter, "Filter rows", 150)
 			quick.Tooltip("Filter the rows already read, without asking the server")
 			if want := a.FocusWant(); *want == "filter" && keys && (!v.source.Reads || whereFocused) && quick.Focus().Focused() {
@@ -178,19 +118,113 @@ func (v *Viewer) View(c *ui.Context) {
 			v.source.Trail(c)
 		}
 	})
-	if v.builder != nil && v.source.Reads && len(v.src.Cols) > 0 {
-		v.builderView(c)
+}
+
+// whereBox draws the WHERE filter's box, which Refresh ends, and reports
+// whether its input has the focus.
+func (v *Viewer) whereBox(c *ui.Context, keys bool) bool {
+	a := v.a
+	th := c.Theme()
+	pal := widgets.PaletteOf(c)
+	refreshTip := keymap.Hint("Read the rows again", keymap.Discard)
+	if !v.source.Reads {
+		refreshTip = keymap.Hint("Run the statement again, once confirmed", keymap.Discard)
 	}
-	if v.source.Bars != nil {
-		v.source.Bars(c)
-	}
-	// Without a grid drawn, a wish to focus it goes: left, another tab's
-	// grid would take it later.
-	noGrid := func() {
-		if *a.FocusWant() == "results" && keys {
-			*a.FocusWant() = ""
+	// Refresh reads the rows again under the WHERE: it ends its box.
+	refresh := func() {
+		if widgets.IconButton(c, widgets.IconRefresh, "Refresh").Tooltip(widgets.KeyLabel(refreshTip)).Clicked() {
+			v.RequestReload()
 		}
 	}
+	// ⌘L focuses the WHERE, then, pressed there, the quick filter.
+	whereFocused := false
+	box := ui.Row(c).Gap(6).Grow(1).Padding(0, 6).Radius(th.Radius).Background(th.Surface).Border(1, th.Border)
+	box.Children(func() {
+		ui.Icon(c, widgets.IconFilter).TextColor(pal.Muted).FontSize(widgets.IconMedium)
+		placeholder := writesNotReread
+		if v.source.Reads {
+			// The keyword the filter goes after, as the statement would
+			// read, and an example in the place of the condition.
+			// Faint while there is no filter, so that an empty box does
+			// not read as one applied.
+			kw := pal.Syntax[sqltext.Keyword].Alpha(0.4)
+			if v.whereIn != "" || v.where != "" {
+				kw = kw.Alpha(0.8)
+			}
+			ui.Text(c, "WHERE").Font(widgets.MonoFont).FontSize(widgets.TextBody).TextColor(kw)
+			placeholder = "e.g. status = 'active'"
+		}
+		cb := ui.ComboboxBase(c, &v.whereIn)
+		in := cb.Input.Font(widgets.MonoFont).FontSize(widgets.TextBody).Placeholder(placeholder).Grow(1).Padding(4, 2).Label("Filter")
+		if !v.source.Reads {
+			in.Disabled(true).Tooltip(writesNotReread)
+			refresh()
+			return
+		}
+		_, caret := in.TextAnchorCaret()
+		suggestions := filterSuggestions(v.dialect(), v.whereIn, caret, v.src.Cols, filterHistory(v.source.Conn.Project, v.historyKey()))
+		cb.Popup(func(panel ui.Element) {
+			panel.Padding(4).Background(th.Background).Border(1, th.Border).Radius(widgets.RadiusMedium).MaxHeight(260)
+			for _, s := range suggestions {
+				item := cb.Item(s).Padding(4, 8).Radius(widgets.RadiusSmall)
+				if item.Highlighted() {
+					item.Background(widgets.ChosenRow(c))
+				}
+				item.Children(func() { ui.Text(c, s).Font(widgets.MonoFont).FontSize(widgets.TextBody).SingleLine() })
+			}
+		})
+		if s, ok := cb.Chosen(); ok {
+			// As an edit, which puts the caret after the name.
+			in.ReplaceText(completeFilter(v.dialect(), v.whereIn, caret, s, v.src.Cols))
+		}
+		if in.Submitted() {
+			if v.historyKey() != "" {
+				rememberFilter(v.source.Conn.Project, v.historyKey(), v.whereIn)
+			}
+			// Typed, the filter is the user's: the menu's are in it.
+			typed := v.whereIn
+			v.setFilter(func() {
+				v.where, v.typedWhere, v.menuFilters = typed, typed, nil
+				v.whereIn, v.count = typed, -1
+			})
+		}
+		whereFocused = in.Focused()
+		if whereFocused {
+			box.Border(1, th.Accent)
+		}
+		if want := a.FocusWant(); *want == "filter" && keys && !whereFocused && in.Focus().Focused() {
+			*want = ""
+		}
+		if v.where != "" && widgets.Appear(widgets.IconButton(c.Key("clear-filter"), widgets.IconX, "Clear the filter")).Clicked() {
+			v.clearFilters(-1)
+		}
+		build := widgets.ToggleIconButton(c, widgets.IconListFilter, "Build a filter from conditions", v.builder != nil)
+		if widgets.Clicked(build, widgets.When(len(v.src.Cols) == 0, "The columns are not read yet")) {
+			if v.builder == nil {
+				v.builder = v.newFilterBuilder()
+			} else {
+				v.builder = nil
+			}
+		}
+		refresh()
+	})
+	return whereFocused
+}
+
+// dropGridFocus lets a wish to focus the grid go while no grid is drawn:
+// left, another tab's grid would take it later.
+func (v *Viewer) dropGridFocus(keys bool) {
+	if *v.a.FocusWant() == "results" && keys {
+		*v.a.FocusWant() = ""
+	}
+}
+
+// emptyState draws the error that replaces the rows, or the notice above
+// those of before, and what stands in for rows not read yet. It reports
+// whether it drew instead of the rows.
+func (v *Viewer) emptyState(c *ui.Context, keys bool) bool {
+	a := v.a
+	th := c.Theme()
 	if v.err != "" && v.src.Cols == nil {
 		r := widgets.ErrorReport{Title: "Could not read the rows", Hint: v.errHint, Detail: v.err}
 		if v.where != "" {
@@ -201,8 +235,8 @@ func (v *Viewer) View(c *ui.Context) {
 		}
 		widgets.ErrorBanner(c, r, v.a.ShowReport)
 		ui.Spacer(c)
-		noGrid()
-		return
+		v.dropGridFocus(keys)
+		return true
 	}
 	if v.err != "" {
 		// The rows below are those of before: the read that failed, as
@@ -220,9 +254,16 @@ func (v *Viewer) View(c *ui.Context) {
 		} else {
 			ui.Spacer(c)
 		}
-		noGrid()
-		return
+		v.dropGridFocus(keys)
+		return true
 	}
+	return false
+}
+
+// body draws the rows, as a grid or a chart, and reads more as they are
+// scrolled to. It reports whether pending changes hold the next page back.
+func (v *Viewer) body(c *ui.Context, keys bool) bool {
+	a := v.a
 	// DBeaver's smart order: the server sorts while rows remain to be
 	// read, or were left unread, the grid once all are. The rows of a
 	// statement that writes are not read again.
@@ -233,7 +274,7 @@ func (v *Viewer) View(c *ui.Context) {
 			v.chartAsked = nil
 		}
 		ChartView(c, &v.chart, &v.src)
-		noGrid()
+		v.dropGridFocus(keys)
 	} else {
 		v.grid.reading = v.loading
 		v.grid.View(c, a, &v.src)
@@ -270,6 +311,15 @@ func (v *Viewer) View(c *ui.Context) {
 			v.fetchMore()
 		}
 	}
+	return heldBack
+}
+
+// statusBar is the bar below the rows: the edit buttons, the pending
+// changes or why the rows are read-only, and the count of rows.
+func (v *Viewer) statusBar(c *ui.Context, readOnly string, heldBack bool) {
+	a := v.a
+	th := c.Theme()
+	pal := widgets.PaletteOf(c)
 	pending := v.grid.edits.count()
 	bar := ui.Row(c).Padding(widgets.PadStatusY, widgets.PadStatusX).Gap(8).BorderWidth(1, 0, 0, 0).BorderColor(th.Border)
 	if pending > 0 {
@@ -300,34 +350,16 @@ func (v *Viewer) View(c *ui.Context) {
 		if stats := v.grid.SelectionStats(&v.src); stats != "" {
 			ui.Text(c, stats).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Shrink(1).Selectable()
 		}
-		// One phrase: "500 of ≈2.5k rows loaded", the count or the
-		// estimate of the table's rows its total.
-		n := len(v.src.Rows)
-		total := ""
-		switch {
-		case !v.source.Reads:
-		case v.count >= 0:
-			total = strconv.FormatInt(v.count, 10)
-		case v.count < 0 && !v.counting && !v.source.Wrap && v.source.Table.Rows >= 0 && v.where == "":
-			total = "≈" + widgets.HumanCount(v.source.Table.Rows)
+		tableRows := int64(-1)
+		if v.source.Table != nil {
+			tableRows = v.source.Table.Rows
 		}
-		status := widgets.Count(n, "row")
-		if total != "" {
-			status = fmt.Sprintf("%d of %s rows", n, total)
-		}
-		switch {
-		case v.truncated && n < db.MaxRows:
-			status += ": the next statement closed this result; run it alone to read every row"
-		case v.truncated:
-			status += " (limit reached: add a LIMIT or export)"
-		case heldBack:
-			status += " loaded · " + pendingHoldsRows
-		case !v.done:
-			status += " loaded"
-		}
-		if v.grid.Filter != "" {
-			status = fmt.Sprintf("%d matching · %s", len(v.grid.Order), status)
-		}
+		status := rowCountPhrase(rowCountFacts{
+			Rows: len(v.src.Rows), Reads: v.source.Reads, Count: v.count, Counting: v.counting,
+			Wrap: v.source.Wrap, TableRows: tableRows, Where: v.where,
+			Truncated: v.truncated, HeldBack: heldBack, Done: v.done,
+			Filter: v.grid.Filter, Matching: len(v.grid.Order),
+		})
 		// The phrase, then what more there is to do with the rows.
 		ui.Row(c).Gap(6).Children(func() {
 			muted := func(s string) ui.Element { return ui.Text(c, s).FontSize(widgets.TextSmall).TextColor(pal.Muted) }
@@ -372,6 +404,53 @@ func (v *Viewer) View(c *ui.Context) {
 			}
 		})
 	})
+}
+
+// rowCountFacts are what the status bar's phrase on the rows says.
+type rowCountFacts struct {
+	Rows      int    // rows read
+	Reads     bool   // the rows can be read again, as a statement that writes' cannot
+	Count     int64  // the rows counted, -1 before a count
+	Counting  bool   // a count is running
+	Wrap      bool   // the statement is wrapped, so the table's estimate is not its total
+	TableRows int64  // the server's estimate of the table's rows, -1 when unknown
+	Where     string // the WHERE filter applied
+	Truncated bool
+	HeldBack  bool // pending changes hold the next page back
+	Done      bool // every row is read
+	Filter    string
+	Matching  int // rows the quick filter keeps
+}
+
+// rowCountPhrase is one phrase: "500 of ≈2.5k rows loaded", the count or
+// the estimate of the table's rows its total.
+func rowCountPhrase(f rowCountFacts) string {
+	total := ""
+	switch {
+	case !f.Reads:
+	case f.Count >= 0:
+		total = strconv.FormatInt(f.Count, 10)
+	case f.Count < 0 && !f.Counting && !f.Wrap && f.TableRows >= 0 && f.Where == "":
+		total = "≈" + widgets.HumanCount(f.TableRows)
+	}
+	status := widgets.Count(f.Rows, "row")
+	if total != "" {
+		status = fmt.Sprintf("%d of %s rows", f.Rows, total)
+	}
+	switch {
+	case f.Truncated && f.Rows < db.MaxRows:
+		status += ": the next statement closed this result; run it alone to read every row"
+	case f.Truncated:
+		status += " (limit reached: add a LIMIT or export)"
+	case f.HeldBack:
+		status += " loaded · " + pendingHoldsRows
+	case !f.Done:
+		status += " loaded"
+	}
+	if f.Filter != "" {
+		status = fmt.Sprintf("%d matching · %s", f.Matching, status)
+	}
+	return status
 }
 
 // editButtons are the bar's buttons that add, duplicate and delete rows.

@@ -40,6 +40,25 @@ var tsqlCodeProcedures = setOf("sp_executesql sp_msforeachtable sp_msforeachdb")
 var dbccReads = setOf("CHECKDB CHECKTABLE CHECKALLOC CHECKCATALOG CHECKFILEGROUP CHECKCONSTRAINTS SHOW_STATISTICS " +
 	"SHOWCONTIG INPUTBUFFER OUTPUTBUFFER OPENTRAN SQLPERF USEROPTIONS TRACESTATUS HELP MEMORYSTATUS LOGINFO")
 
+// tsqlVerbClasses are the T-SQL verbs whose class is the same whatever
+// follows them.
+var tsqlVerbClasses = map[string]Class{}
+
+func init() {
+	groups := map[Class]string{
+		Read:        "PRINT THROW IF WHILE ELSE RETURN BREAK CONTINUE GOTO WAITFOR READTEXT DEALLOCATE",
+		Write:       "BACKUP RECONFIGURE CHECKPOINT BULK WRITETEXT UPDATETEXT DUMP LOAD RECEIVE SEND MOVE GET",
+		DDL:         "DENY ENABLE DISABLE ADD",
+		Transaction: "SAVE",
+		Session:     "SETUSER REVERT",
+	}
+	for c, verbs := range groups {
+		for _, v := range strings.Fields(verbs) {
+			tsqlVerbClasses[v] = c
+		}
+	}
+}
+
 // classifyTSQLVerb classifies one T-SQL statement by its first word. A
 // word that begins no statement is a procedure called by its name alone,
 // as a batch's first statement may be.
@@ -47,6 +66,9 @@ func classifyTSQLVerb(toks []Token, r reading) Analysis {
 	verb, next := word(toks[0]), ""
 	if len(toks) > 1 {
 		next = word(toks[1])
+	}
+	if c, ok := tsqlVerbClasses[verb]; ok {
+		return Analysis{Class: c, Verb: verb}
 	}
 	read := Analysis{Class: Read, Verb: verb}
 	write := Analysis{Class: Write, Verb: verb}
@@ -72,17 +94,15 @@ func classifyTSQLVerb(toks []Token, r reading) Analysis {
 		if next == "STATISTICS" {
 			return write
 		}
-		return classifyVerb(toks, Generic, r)
+		return classifyCommonVerb(toks, r)
 	case "ALTER":
-		a := classifyVerb(toks, Generic, r)
+		a := classifyCommonVerb(toks, r)
 		if !a.Dangerous && topLevelIndex(toks, "SWITCH") >= 0 {
 			a.Dangerous, a.Reason = true, "ALTER TABLE ... SWITCH moves the partition's rows out of the table"
 		}
 		return a
 	case "INSERT", "DELETE", "MERGE", "TRUNCATE", "DROP", "CREATE", "GRANT", "REVOKE", "COMMIT", "ROLLBACK", "USE", "FETCH":
-		return classifyVerb(toks, Generic, r)
-	case "DENY", "ENABLE", "DISABLE", "ADD":
-		return Analysis{Class: DDL, Verb: verb}
+		return classifyCommonVerb(toks, r)
 	case "KILL":
 		if hasWord(toks, "STATUSONLY") { // reports a rollback's progress
 			return read
@@ -93,14 +113,10 @@ func classifyTSQLVerb(toks []Token, r reading) Analysis {
 			return write
 		}
 		return read
-	case "PRINT", "THROW", "IF", "WHILE", "ELSE", "RETURN", "BREAK", "CONTINUE", "GOTO", "WAITFOR", "READTEXT", "DEALLOCATE":
-		return read
 	case "SET":
 		if len(toks) > 1 && toks[1].Kind == Param { // a variable, read for the calls in its value
 			return read
 		}
-		return Analysis{Class: Session, Verb: verb}
-	case "SETUSER", "REVERT":
 		return Analysis{Class: Session, Verb: verb}
 	case "BEGIN":
 		switch next {
@@ -115,8 +131,6 @@ func classifyTSQLVerb(toks []Token, r reading) Analysis {
 			return write
 		}
 		return read
-	case "SAVE":
-		return Analysis{Class: Transaction, Verb: verb}
 	case "OPEN", "CLOSE":
 		if next == "SYMMETRIC" || next == "MASTER" || next == "ALL" { // keys the session opens
 			return Analysis{Class: Session, Verb: verb}
@@ -138,8 +152,6 @@ func classifyTSQLVerb(toks []Token, r reading) Analysis {
 		return write
 	case "SHUTDOWN":
 		write.Dangerous, write.Reason = true, "SHUTDOWN stops the SQL Server instance"
-		return write
-	case "BACKUP", "RECONFIGURE", "CHECKPOINT", "BULK", "WRITETEXT", "UPDATETEXT", "DUMP", "LOAD", "RECEIVE", "SEND", "MOVE", "GET":
 		return write
 	case "GO":
 		// Only "GO n" reaches here: SplitWith keeps it a statement.

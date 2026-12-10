@@ -43,6 +43,25 @@ func (g *Grid) valuePanel(c *ui.Context, a Host, src *Source, row int) {
 	case string:
 		raw = []byte(x)
 	}
+	g.chooseViewer(row, v, raw)
+	text := g.valueText(a, v, raw)
+	ui.Column(c).Grow(1).Children(func() {
+		ui.Row(c).Padding(widgets.PadBarY, widgets.PadBarX).Gap(6).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
+			ui.Text(c, src.Cols[g.selCol].Name).Bold().SingleLine().Grow(1).Shrink(1)
+			viewers := []string{"Text", "JSON", "XML", "Hex"}
+			if g.bitmap != nil {
+				viewers = append(viewers, "Image")
+			}
+			ui.Select(c, &g.viewer, viewers).Label("Viewer")
+		})
+		g.valueBody(c, &text)
+		g.valueActions(c, a, src, row, v, raw, &text)
+	})
+}
+
+// chooseViewer picks the viewer a value's content asks for once for each
+// value the panel shows.
+func (g *Grid) chooseViewer(row int, v any, raw []byte) {
 	if g.valueKey != fmt.Sprint(row, "/", g.selCol, "/", len(raw)) {
 		g.valueKey = fmt.Sprint(row, "/", g.selCol, "/", len(raw))
 		g.bitmap, g.viewer = nil, viewerFor(v, raw)
@@ -50,6 +69,10 @@ func (g *Grid) valuePanel(c *ui.Context, a Host, src *Source, row int) {
 			g.bitmap, g.viewer = b, "Image"
 		}
 	}
+}
+
+// valueText is the value as the viewer chosen shows it.
+func (g *Grid) valueText(a Host, v any, raw []byte) string {
 	text := "NULL"
 	if v != nil && v != unset && v != db.Default {
 		switch g.viewer {
@@ -72,71 +95,71 @@ func (g *Grid) valuePanel(c *ui.Context, a Host, src *Source, row int) {
 			text = a.Settings().ViewFormat.Format(v)
 		}
 	}
-	ui.Column(c).Grow(1).Children(func() {
-		ui.Row(c).Padding(widgets.PadBarY, widgets.PadBarX).Gap(6).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
-			ui.Text(c, src.Cols[g.selCol].Name).Bold().SingleLine().Grow(1).Shrink(1)
-			viewers := []string{"Text", "JSON", "XML", "Hex"}
-			if g.bitmap != nil {
-				viewers = append(viewers, "Image")
-			}
-			ui.Select(c, &g.viewer, viewers).Label("Viewer")
-		})
-		if g.viewer == "Image" && g.bitmap != nil {
-			ui.Scroll(c).Grow(1).Children(func() { ui.Image(c, g.bitmap).Padding(10) })
-		} else {
-			area := &g.valueArea
-			area.Label, area.FontSize, area.ReadOnly, area.NoBorder, area.NoLineNumbers = "Value", 12, true, true, true
-			// A hex dump's lines are columns, which wrapping would break.
-			area.SoftWrap = g.viewer != "Hex"
-			switch g.viewer {
-			case "JSON":
-				area.Language = editor.LanguageJSON
-			case "XML":
-				area.Language = editor.LanguageXML
-			default:
-				area.Language = editor.LanguagePlain
-			}
-			el, _ := area.View(c, &text)
-			el.Grow(1)
+	return text
+}
+
+// valueBody shows text, or the image, in the viewer chosen.
+func (g *Grid) valueBody(c *ui.Context, text *string) {
+	if g.viewer == "Image" && g.bitmap != nil {
+		ui.Scroll(c).Grow(1).Children(func() { ui.Image(c, g.bitmap).Padding(10) })
+	} else {
+		area := &g.valueArea
+		area.Label, area.FontSize, area.ReadOnly, area.NoBorder, area.NoLineNumbers = "Value", 12, true, true, true
+		// A hex dump's lines are columns, which wrapping would break.
+		area.SoftWrap = g.viewer != "Hex"
+		switch g.viewer {
+		case "JSON":
+			area.Language = editor.LanguageJSON
+		case "XML":
+			area.Language = editor.LanguageXML
+		default:
+			area.Language = editor.LanguagePlain
 		}
-		ui.Row(c).Padding(widgets.PadBarY, widgets.PadBarX).Gap(6).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
-			if widgets.IconButton(c, widgets.IconCopy, "Copy the value").Clicked() {
-				a.WriteClipboard(text)
+		el, _ := area.View(c, text)
+		el.Grow(1)
+	}
+}
+
+// valueActions are the panel's buttons that copy, save and load the value.
+func (g *Grid) valueActions(c *ui.Context, a Host, src *Source, row int, v any, raw []byte, text *string) {
+	th := c.Theme()
+	ui.Row(c).Padding(widgets.PadBarY, widgets.PadBarX).Gap(6).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
+		if widgets.IconButton(c, widgets.IconCopy, "Copy the value").Clicked() {
+			a.WriteClipboard(*text)
+		}
+		if widgets.Clicked(widgets.IconButton(c, widgets.IconDownload, "Save the value to a file…"), widgets.When(v == nil, "The value is NULL")) {
+			data := raw
+			if data == nil {
+				data = []byte(db.Display(v))
 			}
-			if widgets.Clicked(widgets.IconButton(c, widgets.IconDownload, "Save the value to a file…"), widgets.When(v == nil, "The value is NULL")) {
-				data := raw
-				if data == nil {
-					data = []byte(db.Display(v))
+			name := src.Cols[g.selCol].Name
+			FileDialog(a).SaveFile(mygo.SaveDialogOptions{Title: "Save the Value", DefaultPath: name}, 0o600, data, func(_ string, err error) {
+				if err != nil {
+					a.ShowReport(widgets.ErrorReportOf("Could not save the value", err))
 				}
-				name := src.Cols[g.selCol].Name
-				FileDialog(a).SaveFile(mygo.SaveDialogOptions{Title: "Save the Value", DefaultPath: name}, 0o600, data, func(_ string, err error) {
+			})
+		}
+		if g.edits != nil && g.columnReadOnly(g.selCol) == "" && ui.Button(c, "Load from File…").Clicked() {
+			col, gen := g.selCol, g.gen
+			FileDialog(a).Open(mygo.OpenDialogOptions{Title: "Load the Value"}, func(path string) {
+				data, err := readCapped(path, 64<<20)
+				a.Post(func() {
+					if err == nil && g.gen != gen {
+						err = errors.New("the rows were read again meanwhile: choose the cell again")
+					}
 					if err != nil {
-						a.ShowReport(widgets.ErrorReportOf("Could not save the value", err))
+						a.ShowReport(widgets.ErrorReportOf("Could not load the value", err))
+						return
+					}
+					g.checkpoint()
+					if isTextData(data) {
+						g.setValue(src, row, col, db.Typed(string(data)))
+					} else {
+						g.setValue(src, row, col, data)
 					}
 				})
-			}
-			if g.edits != nil && g.columnReadOnly(g.selCol) == "" && ui.Button(c, "Load from File…").Clicked() {
-				col, gen := g.selCol, g.gen
-				FileDialog(a).Open(mygo.OpenDialogOptions{Title: "Load the Value"}, func(path string) {
-					data, err := readCapped(path, 64<<20)
-					a.Post(func() {
-						if err == nil && g.gen != gen {
-							err = errors.New("the rows were read again meanwhile: choose the cell again")
-						}
-						if err != nil {
-							a.ShowReport(widgets.ErrorReportOf("Could not load the value", err))
-							return
-						}
-						g.checkpoint()
-						if isTextData(data) {
-							g.setValue(src, row, col, db.Typed(string(data)))
-						} else {
-							g.setValue(src, row, col, data)
-						}
-					})
-				})
-			}
-		})
+			})
+		}
 	})
 }
 

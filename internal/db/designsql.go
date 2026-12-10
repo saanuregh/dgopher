@@ -86,40 +86,77 @@ func AlterTableChange(d Dialect, was, now TableDesign) (SchemaChange, error) {
 	if r.RebuildsToAlter() {
 		return sqliteAlterChange(d, was, now)
 	}
-	table := QualifiedName(d, was.Schema, was.Name)
-	alter := func(what string) Step { return Step{SQL: "ALTER TABLE " + table + " " + what} }
-	drop := func(kind ConstraintKind, name string) Step {
-		return Step{SQL: r.DropConstraintSQL(d, kind, was.Schema, was.Name, name)}
-	}
 	diff := diffDesigns(was, now)
 	if err := diff.supported(r); err != nil {
 		return SchemaChange{}, err
 	}
-	var steps []Step
-	for _, fk := range diff.droppedKeys {
-		steps = append(steps, drop(ConstraintForeignKey, fk.Name))
-	}
-	for _, ch := range diff.droppedChecks {
-		steps = append(steps, drop(ConstraintCheck, ch.Name))
-	}
-	for _, ix := range diff.droppedIndexes {
-		if ix.Constraint {
-			steps = append(steps, alter("DROP CONSTRAINT "+d.Quote(ix.Name)))
-		} else {
-			steps = append(steps, drop(ConstraintIndex, ix.Name))
-		}
-	}
+	a := &alterSteps{d: d, r: r, was: was, table: QualifiedName(d, was.Schema, was.Name)}
+	a.dropSteps(diff)
 	pk, hadPK := primaryKey(now), len(primaryKey(was)) > 0
 	// An engine that replaces the key at once keeps one at all times: the
 	// new key's columns are made and changed first, the old key's dropped
 	// after it.
 	atOnce := diff.primaryKeyChanged && hadPK && r.ReplacesPrimaryKeyAtOnce()
 	if diff.primaryKeyChanged && hadPK && !atOnce {
-		steps = append(steps, drop(ConstraintPrimaryKey, was.PrimaryKeyName))
+		a.drop(ConstraintPrimaryKey, was.PrimaryKeyName)
 	}
+	if err := a.columnSteps(diff, now, pk, atOnce); err != nil {
+		return SchemaChange{}, err
+	}
+	a.addSteps(diff, now, pk, atOnce)
+	if now.Name != was.Name {
+		rename, err := r.RenameObjectSQL(Object{Schema: was.Schema, Name: was.Name, Kind: KindTable}, now.Name)
+		if err != nil {
+			return SchemaChange{}, err
+		}
+		a.add(Step{SQL: rename})
+	}
+	return SchemaChange{Steps: a.steps, Atomic: e.TransactionalDDL()}, nil
+}
+
+// alterSteps gathers the steps that alter the table was into another.
+type alterSteps struct {
+	d     Dialect
+	r     SQLRules
+	was   TableDesign
+	table string
+	steps []Step
+}
+
+func (a *alterSteps) add(s Step) { a.steps = append(a.steps, s) }
+
+func (a *alterSteps) alter(what string) {
+	a.add(Step{SQL: "ALTER TABLE " + a.table + " " + what})
+}
+
+func (a *alterSteps) drop(kind ConstraintKind, name string) {
+	a.add(Step{SQL: a.r.DropConstraintSQL(a.d, kind, a.was.Schema, a.was.Name, name)})
+}
+
+// dropSteps drops the foreign keys, checks and indexes no longer wanted.
+func (a *alterSteps) dropSteps(diff designDiff) {
+	for _, fk := range diff.droppedKeys {
+		a.drop(ConstraintForeignKey, fk.Name)
+	}
+	for _, ch := range diff.droppedChecks {
+		a.drop(ConstraintCheck, ch.Name)
+	}
+	for _, ix := range diff.droppedIndexes {
+		if ix.Constraint {
+			a.alter("DROP CONSTRAINT " + a.d.Quote(ix.Name))
+		} else {
+			a.drop(ConstraintIndex, ix.Name)
+		}
+	}
+}
+
+// columnSteps renames, changes, drops and adds the columns, replacing the
+// primary key on the way when the engine does it at once.
+func (a *alterSteps) columnSteps(diff designDiff, now TableDesign, pk []string, atOnce bool) error {
+	d, r, was := a.d, a.r, a.was
 	for _, c := range now.Columns {
 		if c.Was != "" && c.Was != c.Name {
-			steps = append(steps, Step{SQL: r.RenameColumnSQL(d, was.Schema, was.Name, c.Was, c.Name)})
+			a.add(Step{SQL: r.RenameColumnSQL(d, was.Schema, was.Name, c.Was, c.Name)})
 		}
 	}
 	// The table keeps its name until the last step renames it.
@@ -133,24 +170,24 @@ func AlterTableChange(d Dialect, was, now TableDesign) (SchemaChange, error) {
 			}
 			for _, s := range changes {
 				if ownStatement(s) {
-					steps = append(steps, Step{SQL: s})
+					a.add(Step{SQL: s})
 				} else {
-					steps = append(steps, alter(s))
+					a.alter(s)
 				}
 			}
 		}
 		return nil
 	}
 	addColumn := func(c ColumnDesign) {
-		steps = append(steps, Step{SQL: r.AddColumnSQL(d, was.Schema, was.Name, columnSQL(d, c, false))})
+		a.add(Step{SQL: r.AddColumnSQL(d, was.Schema, was.Name, columnSQL(d, c, false))})
 		if commentsApart(r) && c.Comment != "" {
-			steps = append(steps, Step{SQL: r.ColumnCommentSQL(d, was.Schema, was.Name, c.Name, "", c.Comment)})
+			a.add(Step{SQL: r.ColumnCommentSQL(d, was.Schema, was.Name, c.Name, "", c.Comment)})
 		}
 	}
 	added := diff.addedColumns
 	if atOnce {
 		if err := changeColumns(); err != nil {
-			return SchemaChange{}, err
+			return err
 		}
 		added = nil
 		for _, c := range diff.addedColumns {
@@ -160,48 +197,47 @@ func AlterTableChange(d Dialect, was, now TableDesign) (SchemaChange, error) {
 				added = append(added, c)
 			}
 		}
-		steps = append(steps, alter("DROP CONSTRAINT "+d.Quote(was.PrimaryKeyName)+", ADD PRIMARY KEY ("+QuoteNames(d, pk)+")"))
+		a.alter("DROP CONSTRAINT " + d.Quote(was.PrimaryKeyName) + ", ADD PRIMARY KEY (" + QuoteNames(d, pk) + ")")
 	}
 	for _, c := range diff.droppedColumns {
 		for _, s := range r.DropColumnSQL(d, was.Schema, was.Name, c) {
-			steps = append(steps, Step{SQL: s})
+			a.add(Step{SQL: s})
 		}
 	}
 	if !atOnce {
 		if err := changeColumns(); err != nil {
-			return SchemaChange{}, err
+			return err
 		}
 	}
 	for _, c := range added {
 		addColumn(c)
 	}
+	return nil
+}
+
+// addSteps adds the primary key, indexes, foreign keys and checks newly
+// wanted, and sets the table's comment.
+func (a *alterSteps) addSteps(diff designDiff, now TableDesign, pk []string, atOnce bool) {
+	d, r, was := a.d, a.r, a.was
 	if diff.primaryKeyChanged && !atOnce && len(pk) > 0 {
-		steps = append(steps, alter("ADD PRIMARY KEY ("+QuoteNames(d, pk)+")"))
+		a.alter("ADD PRIMARY KEY (" + QuoteNames(d, pk) + ")")
 	}
 	for _, ix := range diff.addedIndexes {
 		if ix.Constraint && r.UniqueAsConstraint() {
-			steps = append(steps, alter("ADD CONSTRAINT "+d.Quote(ix.Name)+" UNIQUE ("+QuoteNames(d, ix.Columns)+")"))
+			a.alter("ADD CONSTRAINT " + d.Quote(ix.Name) + " UNIQUE (" + QuoteNames(d, ix.Columns) + ")")
 		} else {
-			steps = append(steps, Step{SQL: createIndexSQL(d, was, ix)})
+			a.add(Step{SQL: createIndexSQL(d, was, ix)})
 		}
 	}
 	for _, fk := range diff.addedKeys {
-		steps = append(steps, alter("ADD "+foreignKeySQL(d, fk)))
+		a.alter("ADD " + foreignKeySQL(d, fk))
 	}
 	for _, ch := range diff.addedChecks {
-		steps = append(steps, alter("ADD "+checkSQL(d, ch)))
+		a.alter("ADD " + checkSQL(d, ch))
 	}
 	if now.Comment != was.Comment {
-		steps = append(steps, Step{SQL: r.TableCommentSQL(d, was.Schema, was.Name, now.Comment)})
+		a.add(Step{SQL: r.TableCommentSQL(d, was.Schema, was.Name, now.Comment)})
 	}
-	if now.Name != was.Name {
-		rename, err := r.RenameObjectSQL(Object{Schema: was.Schema, Name: was.Name, Kind: KindTable}, now.Name)
-		if err != nil {
-			return SchemaChange{}, err
-		}
-		steps = append(steps, Step{SQL: rename})
-	}
-	return SchemaChange{Steps: steps, Atomic: e.TransactionalDDL()}, nil
 }
 
 // ownStatement reports a change of ModifyColumnSQL that is a statement of

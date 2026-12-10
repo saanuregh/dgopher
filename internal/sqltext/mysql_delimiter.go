@@ -34,6 +34,42 @@ func delimiterDirective(s string, t Token) (delim string, lineEnd int, ok bool) 
 	return s[from:to], lineEnd, true
 }
 
+// delimiterLine reads a MySQL "DELIMITER x" line starting at toks[i],
+// whole on its own line, as a directive segment holding cur, the comments
+// and whitespace before it, and the line's tokens. lineEnd is where the
+// line ends, where the tokens after it resume.
+func delimiterLine(s string, toks []Token, i int, cur []Token) (line segment, lineEnd int, ok bool) {
+	t := toks[i]
+	if !isWord(t, "DELIMITER") || !atLineStart(s, t.Start) {
+		return segment{}, 0, false
+	}
+	delim, lineEnd, ok := delimiterDirective(s, t)
+	if !ok || !lineEndsToken(toks[i:], lineEnd) {
+		return segment{}, 0, false
+	}
+	lineToks := cur
+	for _, lt := range toks[i:] {
+		if lt.End > lineEnd {
+			break
+		}
+		lineToks = append(lineToks, lt)
+	}
+	return segment{toks: lineToks, directive: true, bodyEnd: -1, delim: delim}, lineEnd, true
+}
+
+// delimitedSegment ends the statement cur at the custom delimiter found at
+// offset at inside the token t: cur, the part of t before at, and the
+// delimiter as its last token. end is where the delimiter ends.
+func delimitedSegment(s string, cur []Token, t Token, at int, delimiter string) (seg segment, end int) {
+	if at > t.Start {
+		// Not lexed again: Format must write "END$$" back unchanged.
+		cur = append(cur, Token{Kind: t.Kind, Start: t.Start, End: at, Text: s[t.Start:at]})
+	}
+	end = at + len(delimiter)
+	cur = append(cur, Token{Kind: Punct, Start: at, End: end, Text: s[at:end]})
+	return segment{toks: cur, delimited: true, bodyEnd: -1, delim: delimiter}, end
+}
+
 // lineEndsToken reports whether no string, comment or quoted name in toks
 // runs past the line end p, so the DELIMITER line is whole on its own.
 func lineEndsToken(toks []Token, p int) bool {

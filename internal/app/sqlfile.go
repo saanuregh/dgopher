@@ -343,14 +343,19 @@ func (a *App) runSQLFile(x *sqlFileRun) {
 	x.dismiss.Used()
 	x.done.Store(0)
 	x.progress.Store(0)
-	cn, cfg, database := x.conn, x.conn.Config, x.database
-	approved, stopOnError, oneTx := x.verdict, x.stopOnError, x.oneTx
-	signer := a.StorageSigner(cn)
-	path, hash := x.path, x.hash
+	cn := x.conn
+	run := &sqlFileJob{
+		x: x, cfg: cn.Config, database: x.database,
+		approved: x.verdict, stopOnError: x.stopOnError, oneTx: x.oneTx,
+		signer: a.StorageSigner(cn),
+		path:   x.path, hash: x.hash,
+		pool:   cn.DB(),
+		loaded: map[string]int64{},
+	}
+	cfg, path := run.cfg, run.path
 	started := time.Now()
-	pool := cn.DB()
 	job := fmt.Sprintf("Running %s on %s: stopping it keeps what ran so far, and rolls back a transaction the file left open.", filepath.Base(path), cfg.Name)
-	if oneTx {
+	if run.oneTx {
 		job = fmt.Sprintf("Running %s on %s in one transaction: stopping it rolls it back, and nothing of the file stays.", filepath.Base(path), cfg.Name)
 	}
 	stopped := func() {
@@ -358,107 +363,13 @@ func (a *App) runSQLFile(x *sqlFileRun) {
 	}
 	dataview.RunJob(a, cn, job, cancel, stopped, func() func() {
 		defer cancel()
-		var failures []string
-		loaded := map[string]int64{}
-		err := func() (err error) {
-			f, err := os.Open(path)
-			if err != nil {
-				return err
-			}
-			defer f.Close()
-			sess, err := connection.OpenSession(ctx, pool, database)
-			if err != nil {
-				return err
-			}
-			defer sess.Close()
-			if sess.Tx() != db.TxNone {
-				return errors.New("a transaction is open on this database: commit or roll it back first")
-			}
-			// The statement that began the transaction the file holds open,
-			// by its line, 0 for none.
-			var begun int
-			var opener string
-			// However the file ends, a transaction it leaves open is rolled
-			// back here, said and audited, not by closing the session.
-			defer func() {
-				if sess.OwnsTx() {
-					err = a.rollBackFile(sess, cfg, database, path, begun, opener, err)
-				}
-			}()
-			if oneTx {
-				if err := sess.Begin(ctx); err != nil {
-					return err
-				}
-			}
-			r := sqlfile.NewReader(f, db.LexDialect(cfg.Engine))
-			for {
-				st, err := r.Next()
-				x.progress.Store(r.Read())
-				if errors.Is(err, io.EOF) {
-					break
-				}
-				if err != nil {
-					return err
-				}
-				an := safety.Analyze(&cfg, []string{st.SQL})
-				w := safety.ReviewSQL(&cfg, an)
-				w.Add(safety.ReviewStorageWrites(&cfg, an, signer))
-				if !approved.Covers(w) {
-					return fmt.Errorf("line %d asks for what was not agreed to: the file changed since it was read", st.Line)
-				}
-				start := time.Now()
-				var n int64
-				if st.Copy {
-					n, err = sess.CopyFrom(ctx, st.SQL, r.Data())
-				} else {
-					n, err = sess.Exec(ctx, st.SQL)
-				}
-				verb := an[0].Analysis.Verb
-				if !oneTx {
-					switch open := sess.OwnsTx(); {
-					case !open:
-						begun = 0
-					case begun == 0:
-						begun, opener = st.Line, verb
-					}
-				}
-				// The rows a dump loads are counted below; what else ran is
-				// recorded as from an editor.
-				loads := verb == "INSERT" || verb == "COPY"
-				if loads && err == nil {
-					loaded[verb] += max(n, 0)
-				}
-				if !loads || err != nil {
-					a.RecordTyped(cfg, audit.TypedRun{Kind: audit.KindStatement, Database: database, Sent: st.SQL, Rows: n, Took: time.Since(start), Err: err})
-				}
-				if err != nil {
-					failures = append(failures, fmt.Sprintf("Line %d: %s\n%s", st.Line, err.Error(), widgets.OneLine(redact.Secrets(st.SQL), 160)))
-					if ctx.Err() != nil {
-						return errors.New("cancelled")
-					}
-					if stopOnError {
-						return errors.New("stopped at the first error")
-					}
-					if errors.Is(err, db.ErrSessionReset) || errors.Is(err, db.ErrTxLost) {
-						return errors.New("stopped where the connection was lost: the rest of the file would run on a new connection, without what the file had set on the lost one or the transaction it had open")
-					}
-					continue
-				}
-				x.done.Add(1)
-				if err := ctx.Err(); err != nil {
-					return errors.New("cancelled")
-				}
-			}
-			if oneTx {
-				return sess.Commit(ctx)
-			}
-			return nil
-		}()
-		if err != nil && oneTx {
+		err := a.executeSQLFile(ctx, run)
+		if err != nil && run.oneTx {
 			err = fmt.Errorf("%w: the transaction was rolled back, and nothing of the file stays", err)
 		}
-		ev := audit.Event{Kind: audit.KindScript, Database: database, Statement: path, Rows: loaded["INSERT"] + loaded["COPY"],
-			Detail: fmt.Sprintf("ran the file %s (sha256 %s): %d statements, %d failed", path, hash, x.done.Load(), len(failures)), Err: err}
+		failures := run.failures
+		ev := audit.Event{Kind: audit.KindScript, Database: run.database, Statement: path, Rows: run.loaded["INSERT"] + run.loaded["COPY"],
+			Detail: fmt.Sprintf("ran the file %s (sha256 %s): %d statements, %d failed", path, run.hash, x.done.Load(), len(failures)), Err: err}
 		a.Record(&cfg, ev)
 		return func() {
 			x.running, x.finished, x.cancel = false, true, nil
@@ -474,6 +385,121 @@ func (a *App) runSQLFile(x *sqlFileRun) {
 			a.Notify(dataview.Notice{Started: started, Title: title, Body: filepath.Base(path) + " on " + cfg.Name})
 		}
 	})
+}
+
+// sqlFileJob is a run of a SQL file, off the main thread: what it was
+// agreed to, and what it found as it went.
+type sqlFileJob struct {
+	x                  *sqlFileRun
+	cfg                db.Config
+	database           string
+	approved           safety.Verdict
+	stopOnError, oneTx bool
+	signer             func(url string) (string, db.Environment, bool)
+	path, hash         string
+	pool               *db.DB
+
+	failures []string
+	// loaded counts the rows each loading verb wrote.
+	loaded map[string]int64
+}
+
+// executeSQLFile runs the file's statements in turn on a session of its
+// own.
+func (a *App) executeSQLFile(ctx context.Context, run *sqlFileJob) (err error) {
+	x, cfg, database, path := run.x, run.cfg, run.database, run.path
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	sess, err := connection.OpenSession(ctx, run.pool, database)
+	if err != nil {
+		return err
+	}
+	defer sess.Close()
+	if sess.Tx() != db.TxNone {
+		return errors.New("a transaction is open on this database: commit or roll it back first")
+	}
+	// The statement that began the transaction the file holds open,
+	// by its line, 0 for none.
+	var begun int
+	var opener string
+	// However the file ends, a transaction it leaves open is rolled
+	// back here, said and audited, not by closing the session.
+	defer func() {
+		if sess.OwnsTx() {
+			err = a.rollBackFile(sess, cfg, database, path, begun, opener, err)
+		}
+	}()
+	if run.oneTx {
+		if err := sess.Begin(ctx); err != nil {
+			return err
+		}
+	}
+	r := sqlfile.NewReader(f, db.LexDialect(cfg.Engine))
+	for {
+		st, err := r.Next()
+		x.progress.Store(r.Read())
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		an := safety.Analyze(&cfg, []string{st.SQL})
+		w := safety.ReviewSQL(&cfg, an)
+		w.Add(safety.ReviewStorageWrites(&cfg, an, run.signer))
+		if !run.approved.Covers(w) {
+			return fmt.Errorf("line %d asks for what was not agreed to: the file changed since it was read", st.Line)
+		}
+		start := time.Now()
+		var n int64
+		if st.Copy {
+			n, err = sess.CopyFrom(ctx, st.SQL, r.Data())
+		} else {
+			n, err = sess.Exec(ctx, st.SQL)
+		}
+		verb := an[0].Analysis.Verb
+		if !run.oneTx {
+			switch open := sess.OwnsTx(); {
+			case !open:
+				begun = 0
+			case begun == 0:
+				begun, opener = st.Line, verb
+			}
+		}
+		// The rows a dump loads are counted below; what else ran is
+		// recorded as from an editor.
+		loads := verb == "INSERT" || verb == "COPY"
+		if loads && err == nil {
+			run.loaded[verb] += max(n, 0)
+		}
+		if !loads || err != nil {
+			a.RecordTyped(cfg, audit.TypedRun{Kind: audit.KindStatement, Database: database, Sent: st.SQL, Rows: n, Took: time.Since(start), Err: err})
+		}
+		if err != nil {
+			run.failures = append(run.failures, fmt.Sprintf("Line %d: %s\n%s", st.Line, err.Error(), widgets.OneLine(redact.Secrets(st.SQL), 160)))
+			if ctx.Err() != nil {
+				return errors.New("cancelled")
+			}
+			if run.stopOnError {
+				return errors.New("stopped at the first error")
+			}
+			if errors.Is(err, db.ErrSessionReset) || errors.Is(err, db.ErrTxLost) {
+				return errors.New("stopped where the connection was lost: the rest of the file would run on a new connection, without what the file had set on the lost one or the transaction it had open")
+			}
+			continue
+		}
+		x.done.Add(1)
+		if err := ctx.Err(); err != nil {
+			return errors.New("cancelled")
+		}
+	}
+	if run.oneTx {
+		return sess.Commit(ctx)
+	}
+	return nil
 }
 
 // rollBackFile rolls back, and audits, the transaction a file of SQL left

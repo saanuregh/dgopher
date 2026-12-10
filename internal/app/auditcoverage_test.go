@@ -38,6 +38,8 @@ var notAudited = map[string]string{
 	"app/bucketlist.go:globFiles":         "the navigator's bucket listing and the storage credential sheet's Test list a bucket through a throwaway in-memory DuckDB of their own, no connection's: nothing of a server's is changed, and its secret statement must not be logged",
 	"app/extensions.go:reloadOn":          "loads a DuckDB connection's storage credentials again after an extension download or a credential's change, as its connect does: the statements hold secrets (CREATE SECRET), so their entry records only the names loaded; the traffic keeps them redacted",
 	"ui/chat/chat.go:Chat.apply":          "agent.Transcript.Apply folds a chat's event into its transcript: no server call",
+	"ui/query/execute.go:Tab.execChange":  "runStatement, its only caller, records each statement it sends (recordStatement)",
+	"ui/query/readrows.go:Tab.queryRows":  "runStatement, its only caller, records each statement it sends (recordStatement)",
 	"ui/dataview/exportrun.go:exportRows": "reads an export's rows; exportOne, which calls it, records src.SQL as the export's entry",
 }
 

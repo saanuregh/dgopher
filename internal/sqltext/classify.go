@@ -2,6 +2,7 @@ package sqltext
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -228,7 +229,19 @@ func unclearSpace(stmt string, d Dialect, q quoting) string {
 // classifyStatements is classifyQuoted before unclearSpace.
 func classifyStatements(stmt string, d Dialect, q quoting) Analysis {
 	o := SplitOptions{Mode: SemicolonOnly}
-	segs := splitSegments(stmt, d, q, o)
+	toks := tokenizeQuoted(stmt, d, q)
+	// resumeAt may overwrite a token of the slice a split is given, so the
+	// split without bodies reads a copy taken before the first split.
+	unsplit := slices.Clone(toks)
+	segs := splitTokens(stmt, toks, d, q, o, true)
+	var withoutBodies [][]Token
+	split := false
+	statementsWithoutBodies := func() [][]Token {
+		if !split {
+			withoutBodies, split = statementsCode(splitTokens(stmt, unsplit, d, q, o, false)), true
+		}
+		return withoutBodies
+	}
 	first, count := statementCode(segs)
 	if count == 0 {
 		if strings.TrimSpace(stmt) == "" {
@@ -246,7 +259,7 @@ func classifyStatements(stmt string, d Dialect, q quoting) Analysis {
 	if count == 1 && d != TSQL {
 		for _, seg := range segs {
 			if bodyHidesStatement(seg, d) {
-				if _, n := statementCode(splitSegmentsWithoutBodies(stmt, d, q, o)); n > count {
+				if n := len(statementsWithoutBodies()); n > count {
 					count = n
 				}
 			}
@@ -267,7 +280,7 @@ func classifyStatements(stmt string, d Dialect, q quoting) Analysis {
 	// holds: the body may be a name the splitter took for one. So does an
 	// Oracle PL/SQL block's.
 	if !a.Dangerous {
-		if stmts := statementsCode(splitSegmentsWithoutBodies(stmt, d, q, o)); len(stmts) > 1 {
+		if stmts := statementsWithoutBodies(); len(stmts) > 1 {
 			if inner, ok := dangerInside(stmts, d, r); ok {
 				holder := routineHolds
 				if d == Oracle && (a.Verb == "BEGIN" || a.Verb == "DECLARE") {
@@ -292,7 +305,7 @@ func statementsCode(segs []segment) [][]Token {
 		if seg.delimited {
 			toks = toks[:len(toks)-1]
 		}
-		var code []Token
+		code := make([]Token, 0, len(toks))
 		for _, t := range toks {
 			if t.Significant() {
 				code = append(code, t)
