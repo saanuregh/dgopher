@@ -223,39 +223,3 @@ func (s *migratingSecrets) Delete(key string) error {
 }
 
 func (s *migratingSecrets) Available() bool { return s.current.Available() || s.old.Available() }
-
-type memorySecrets struct {
-	mu     sync.Mutex
-	values map[string]string
-}
-
-// MemorySecrets returns an in-process Secrets for tests and keychain-less sessions.
-func MemorySecrets() Secrets {
-	return &memorySecrets{values: map[string]string{}}
-}
-
-func (m *memorySecrets) Get(key string) (string, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	v, ok := m.values[key]
-	if !ok {
-		return "", ErrNotFound
-	}
-	return v, nil
-}
-
-func (m *memorySecrets) Set(key, value string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.values[key] = value
-	return nil
-}
-
-func (m *memorySecrets) Delete(key string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	delete(m.values, key)
-	return nil
-}
-
-func (m *memorySecrets) Available() bool { return true }

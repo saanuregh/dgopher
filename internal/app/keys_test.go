@@ -31,7 +31,7 @@ func TestKeysEditor(t *testing.T) {
 	tt.Key(0, ui.KeyEnter) // one key, not two
 	tt.Frame()
 	file, _ := a.st.ReadFile(keymap.FileName)
-	if !strings.Contains(string(file), `"alt-shift-f": "editor::Format"`) || !keymap.Is(keymap.Format, ui.Alt|ui.Shift, ui.KeyF) || !keymap.Is(keymap.Format, ui.Cmd|ui.Shift, ui.KeyF) {
+	if !strings.Contains(string(file), `"alt-shift-f": "editor::Format"`) || !keyIs(keymap.Format, ui.Alt|ui.Shift, ui.KeyF) || !keyIs(keymap.Format, ui.Cmd|ui.Shift, ui.KeyF) {
 		t.Fatalf("format's keys %v, recording %q, file:\n%s", keymap.Bindings(keymap.Format), a.keys.recording, file)
 	}
 
@@ -54,7 +54,7 @@ func TestKeysEditor(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.keys.err == "" || keymap.Is(keymap.Explain, ui.Cmd, ui.KeyP) {
+	if a.keys.err == "" || keyIs(keymap.Explain, ui.Cmd, ui.KeyP) {
 		t.Fatalf("explain took the file finder's key: %q", a.keys.err)
 	}
 	testutil.Snapshot(t, tt, "keys-editor")

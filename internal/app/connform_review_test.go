@@ -15,6 +15,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/project"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 
 	"github.com/egoist/mygo/ui"
@@ -113,7 +114,7 @@ func TestTypingURLInHostDoesNotGarble(t *testing.T) {
 // the project in the form's usual state.
 func TestFirstSaveKeychainRefusalStaysShown(t *testing.T) {
 	homeIn(t)
-	st, err := store.Open(t.TempDir(), failingSecrets{store.MemorySecrets(), errors.New("the keychain is locked")})
+	st, err := store.Open(t.TempDir(), failingSecrets{storetest.MemorySecrets(), errors.New("the keychain is locked")})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/chat"
+	"dgopher/internal/ui/chat/chattest"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/widgets"
 
@@ -23,7 +24,7 @@ import (
 // caret, and what it inserts replaces the selection. The key again hides
 // it, the keys going back to the editor.
 func TestEditorChat(t *testing.T) {
-	chat.FakeAgent(t)
+	chattest.FakeAgent(t)
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1400, 800, "SELECT 1;\n\nSELECT 41 + 1;\n")
 	q.Editor.Select(14, 14)
 	q.ToggleChat()

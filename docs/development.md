@@ -383,7 +383,7 @@ go get $mod@vX.Y.Z && go mod tidy
 ```
 
 The chat's tests talk to the library's built-in `fake` provider
-(`chat.FakeAgent`), which replies with the message it was sent. To try
+(`chattest.FakeAgent`), which replies with the message it was sent. To try
 the real command lines, which must be installed and signed in, and which
 spend tokens:
 

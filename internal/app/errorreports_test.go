@@ -5,6 +5,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 
 	"github.com/go-sql-driver/mysql"
 )
@@ -20,7 +21,7 @@ func (s failingSecrets) Set(key, value string) error { return s.err }
 // A failure's dialog carries the hint the error has, under the same title.
 func TestErrorReportsCarryHint(t *testing.T) {
 	clash := &mysql.MySQLError{Number: 9007, Message: "Write conflict"}
-	st, err := store.Open(t.TempDir(), failingSecrets{store.MemorySecrets(), clash})
+	st, err := store.Open(t.TempDir(), failingSecrets{storetest.MemorySecrets(), clash})
 	if err != nil {
 		t.Fatal(err)
 	}

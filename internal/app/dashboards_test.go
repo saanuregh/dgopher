@@ -8,6 +8,7 @@ import (
 	"dgopher/internal/datamodel"
 	"dgopher/internal/db"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dashboard"
 	"dgopher/internal/ui/query"
@@ -19,7 +20,7 @@ import (
 // project's file, then of the same dashboard; the dashboard opens again
 // with the workspace.
 func TestAddToDashboard(t *testing.T) {
-	st, _ := store.Open(t.TempDir(), store.MemorySecrets())
+	st, _ := store.Open(t.TempDir(), storetest.MemorySecrets())
 	a := startApp(t, st)
 	if _, err := a.addProject(newProjectDir(t, "p")); err != nil {
 		t.Fatal(err)

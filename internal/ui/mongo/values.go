@@ -428,12 +428,3 @@ func fieldOf(d bson.D, key string) (any, bool) {
 func sameValue(a, b bson.RawValue) bool {
 	return a.Type == b.Type && bytes.Equal(a.Value, b.Value)
 }
-
-// shortID is an _id as the grid and the titles show it.
-func shortID(v bson.RawValue) string {
-	if v.Type == bson.TypeObjectID {
-		h := v.ObjectID().Hex()
-		return h[:6] + "…" + h[len(h)-4:]
-	}
-	return shellLine(v)
-}

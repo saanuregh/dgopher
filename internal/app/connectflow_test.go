@@ -19,6 +19,7 @@ import (
 	"dgopher/internal/sshtunnel"
 	"dgopher/internal/sshtunnel/sshtest"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 )
 
@@ -76,7 +77,7 @@ func sshBehind(t *testing.T, a *App) (*connection.Conn, *sshtest.Server) {
 // surface shows.
 func TestConnectFlowTrustThenPassword(t *testing.T) {
 	var reads atomic.Int32
-	st, _ := store.Open(t.TempDir(), countedSecrets{store.MemorySecrets(), &reads})
+	st, _ := store.Open(t.TempDir(), countedSecrets{storetest.MemorySecrets(), &reads})
 	a := startApp(t, st)
 	if _, err := a.addProject(newProjectDir(t, "p")); err != nil {
 		t.Fatal(err)

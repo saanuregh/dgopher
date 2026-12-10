@@ -304,26 +304,8 @@ func (c *chainCheck) next(data []byte) bool {
 	return true
 }
 
-// VerifyFile checks a log exported to a file, from the first entry of all.
-func VerifyFile(path string) (Verification, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return Verification{}, err
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 16<<20)
-	var c chainCheck
-	for sc.Scan() {
-		if !c.next(sc.Bytes()) {
-			return c.v, nil
-		}
-	}
-	return c.v, sc.Err()
-}
-
 // Export writes the whole log, oldest entry first, one JSON entry per
-// line, as VerifyFile reads it.
+// line.
 func (l *Log) Export(w io.Writer) error {
 	l.Flush()
 	rows, err := l.db.Query("SELECT event FROM audit ORDER BY id")

@@ -13,7 +13,7 @@ import (
 	"dgopher/internal/keymap"
 	"dgopher/internal/project"
 	"dgopher/internal/storage"
-	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/duckhome"
 	"dgopher/internal/testutil/s3server"
@@ -54,7 +54,7 @@ func setEnv(s *storageSheet, e db.Environment) { s.shared.env = slices.Index(db.
 // The project file keeps a new credential without its secret; the
 // keychain keeps the secret.
 func TestNewS3CredentialSavesWithoutSecretInProject(t *testing.T) {
-	sec := store.MemorySecrets()
+	sec := storetest.MemorySecrets()
 	a := newTestAppOn(t, sec)
 	tt := ui.NewTester(a.view, 1000, 800)
 	s := newSheet(t, a, tt)
@@ -94,7 +94,7 @@ func TestNewS3CredentialSavesWithoutSecretInProject(t *testing.T) {
 
 // Each kind shows its own sign-in fields.
 func TestKindChangesFields(t *testing.T) {
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1000, 800)
 	s := newSheet(t, a, tt)
 	s.cred.Name = "lake"
@@ -140,7 +140,7 @@ func TestKindChangesFields(t *testing.T) {
 
 // HTTPS off warns for a host that is not this computer.
 func TestS3CompatibleWarnsWithoutHTTPS(t *testing.T) {
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1000, 800)
 	s := newSheet(t, a, tt)
 	s.kind, s.cred.Name, s.cred.Endpoint = "S3-compatible", "local-minio", "minio.lab.internal:9000"
@@ -169,7 +169,7 @@ func TestS3CompatibleWarnsWithoutHTTPS(t *testing.T) {
 
 // A scope inside another credential's names it.
 func TestOverlapWarning(t *testing.T) {
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, storage.Credential{ID: "lake", Name: "prod-lake", Kind: storage.S3, Scope: "s3://acme/", SignIn: storage.AWSChain})
 	tt := ui.NewTester(a.view, 1000, 800)
 	s := newSheet(t, a, tt)
@@ -238,7 +238,7 @@ func testScope(t *testing.T, srv *s3server.Server, objects ...string) (*App, *ui
 			t.Fatal(err)
 		}
 	}
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1000, 800)
 	s := newSheet(t, a, tt)
 	s.kind, s.cred.Name, s.cred.Scope, s.cred.Endpoint, s.cred.Region = "S3-compatible", "local", "s3://lake/", srv.Endpoint, s3server.Region
@@ -278,7 +278,7 @@ func TestTestEmptyScope(t *testing.T) {
 func TestTestAsksForAwsExtension(t *testing.T) {
 	duckhome.Isolate(t)
 	installs := fakeInstall(t)
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1000, 800)
 	s := newSheet(t, a, tt)
 	s.cred.Name, s.cred.Scope = "prod-lake", "s3://acme-prod-lake/"
@@ -315,7 +315,7 @@ func TestTestAsksForAwsExtension(t *testing.T) {
 // is not saved without one.
 func TestTeammateCredentialAsksForSecret(t *testing.T) {
 	installedAre(t, "httpfs", "aws")
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	p := a.projects[0]
 	p.StorageCredentials = append(p.StorageCredentials, storage.Credential{ID: "minio", Name: "local-minio", Kind: storage.S3Compatible,
 		Scope: "s3://lake/", SignIn: storage.Keys, KeyID: "minioadmin", Endpoint: "localhost:9000"})
@@ -362,7 +362,7 @@ func TestTeammateCredentialAsksForSecret(t *testing.T) {
 // Open URL offers a new credential for a bucket none signs, opening the
 // sheet with its kind and scope.
 func TestOpenURLOffersNewCredential(t *testing.T) {
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, storage.Credential{ID: "lake", Name: "prod-lake", Kind: storage.S3, Scope: "s3://acme-prod-lake/", SignIn: storage.AWSChain})
 	tt := ui.NewTester(a.view, 1000, 700)
 	typeURL(t, a, tt, "s3://acme-prod-lake/a.csv")
@@ -387,7 +387,7 @@ func TestOpenURLOffersNewCredential(t *testing.T) {
 // Delete asks, then removes the credential from the project and its
 // secret from the keychain.
 func TestDeleteCredentialRemovesKeychainSecret(t *testing.T) {
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	p := a.projects[0]
 	addCredential(t, a, storage.Credential{ID: "minio", Name: "local-minio", Kind: storage.S3Compatible, Scope: "s3://lake/", SignIn: storage.Keys,
 		KeyID: "k", Secret: "s", Endpoint: "localhost:9000"})
@@ -421,7 +421,7 @@ func TestDeleteCredentialRemovesKeychainSecret(t *testing.T) {
 // dropped outside it: the editor's ROLLBACK does not bring it back.
 func TestDeleteCredentialOutsideUserTransaction(t *testing.T) {
 	duckhome.Isolate(t, "httpfs")
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	p := a.projects[0]
 	addCredential(t, a, lakeKeys)
 	if err := p.Save(a.ProjectConfigs(p)); err != nil {
@@ -456,7 +456,7 @@ func TestDeleteCredentialOutsideUserTransaction(t *testing.T) {
 // never the history.
 func TestSavedCredentialReloadTrafficHidesSecret(t *testing.T) {
 	duckhome.Isolate(t, "httpfs")
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	p := a.projects[0]
 	addCredential(t, a, lakeKeys)
 	if err := p.Save(a.ProjectConfigs(p)); err != nil {
@@ -493,7 +493,7 @@ func TestSavedCredentialReloadTrafficHidesSecret(t *testing.T) {
 
 // At a narrow window the fields stack and the dialog fits.
 func TestStorageSheetNarrow(t *testing.T) {
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 460, 800)
 	s := newSheet(t, a, tt)
 	s.cred.Name, s.cred.Scope = "prod-lake", "s3://acme-prod-lake/"

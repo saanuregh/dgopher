@@ -8,6 +8,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/settings"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 
 	"github.com/egoist/mygo/ui"
@@ -27,7 +28,7 @@ func useRelease(t *testing.T, v, text string) {
 // run left it.
 func storeWithSettings(t *testing.T, s settings.Settings) *store.Store {
 	t.Helper()
-	st, err := store.Open(t.TempDir(), store.MemorySecrets())
+	st, err := store.Open(t.TempDir(), storetest.MemorySecrets())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +79,7 @@ func TestWhatsNewShownOnceAfterUpgrade(t *testing.T) {
 // A first install records its version without showing notes.
 func TestWhatsNewSilentOnFirstInstall(t *testing.T) {
 	useRelease(t, "0.8.0", testChangelog)
-	st, err := store.Open(t.TempDir(), store.MemorySecrets())
+	st, err := store.Open(t.TempDir(), storetest.MemorySecrets())
 	if err != nil {
 		t.Fatal(err)
 	}

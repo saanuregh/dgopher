@@ -1227,13 +1227,6 @@ func (a *App) KeysTo(t widgets.Tab) bool { return t != nil && t == a.ActiveTab()
 
 func (a *App) ActiveTab() widgets.Tab { return a.window.ActiveTab() }
 
-func (a *App) closeTab(i int) {
-	if i < 0 || i >= a.tabs().Len() {
-		return
-	}
-	a.closeTabOf(a.tabs().At(i))
-}
-
 // closeTabOf closes a tab of any window, once the user agrees to what
 // closing it loses; Reopen Closed Tab opens it again.
 func (a *App) closeTabOf(t widgets.Tab) { a.closeTogether([]widgets.Tab{t}) }

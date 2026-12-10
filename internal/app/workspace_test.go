@@ -9,6 +9,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/panes"
 	"dgopher/internal/ui/query"
@@ -19,7 +20,7 @@ import (
 // A cloned .dgopher names files outside the project, or the project's own
 // .git and .dgopher: none comes back as an editor.
 func TestRestoreSkipsOutsidePaths(t *testing.T) {
-	st, _ := store.Open(t.TempDir(), store.MemorySecrets())
+	st, _ := store.Open(t.TempDir(), storetest.MemorySecrets())
 	a := startApp(t, st)
 	root := t.TempDir()
 	projDir := filepath.Join(root, "proj")
@@ -68,7 +69,7 @@ func TestRestoreSkipsOutsidePaths(t *testing.T) {
 // waiting to connect; one of a connection gone since stays closed.
 func TestWorkspaceRestoresConnectionTabs(t *testing.T) {
 	cfgDir := t.TempDir()
-	st, _ := store.Open(cfgDir, store.MemorySecrets())
+	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
 	projDir := filepath.Join(t.TempDir(), "proj")
 	os.MkdirAll(projDir, 0o755)
@@ -96,7 +97,7 @@ func TestWorkspaceRestoresConnectionTabs(t *testing.T) {
 	w.Order = append(w.Order, tabRef("tabs", len(w.Tabs)-1))
 	p.Local.SaveJSON(workspaceFile, w)
 
-	st2, _ := store.Open(cfgDir, store.MemorySecrets())
+	st2, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	b := startApp(t, st2)
 	if b.main.tabs().Len() != 3 {
 		t.Fatalf("restored %d tabs", b.main.tabs().Len())
@@ -119,7 +120,7 @@ func TestWorkspaceRestoresConnectionTabs(t *testing.T) {
 // A workspace of an older DGopher, without an order, reopens its editors
 // first, the one it names in front.
 func TestWorkspaceOldFormat(t *testing.T) {
-	st, _ := store.Open(t.TempDir(), store.MemorySecrets())
+	st, _ := store.Open(t.TempDir(), storetest.MemorySecrets())
 	a := startApp(t, st)
 	projDir := filepath.Join(t.TempDir(), "proj")
 	os.MkdirAll(filepath.Join(projDir, "queries"), 0o755)
@@ -148,7 +149,7 @@ func TestWorkspaceOldFormat(t *testing.T) {
 // and the one in front, the group the keys went to focused.
 func TestWorkspaceRestoresGroups(t *testing.T) {
 	cfgDir := t.TempDir()
-	st, _ := store.Open(cfgDir, store.MemorySecrets())
+	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
 	projDir := filepath.Join(t.TempDir(), "proj")
 	os.MkdirAll(projDir, 0o755)
@@ -172,7 +173,7 @@ func TestWorkspaceRestoresGroups(t *testing.T) {
 	a.focusGroup(a.main, a.main.panes.Groups()[0])
 	a.saveWorkspace(true)
 
-	st2, _ := store.Open(cfgDir, store.MemorySecrets())
+	st2, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	b := startApp(t, st2)
 	groups := b.main.panes.Groups()
 	if len(groups) != 2 || b.main.panes.Root().Axis != panes.Column || b.main.panes.Root().Percent != 70 {

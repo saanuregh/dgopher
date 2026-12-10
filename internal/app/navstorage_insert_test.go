@@ -10,7 +10,7 @@ import (
 
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
-	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/duckhome"
 	"dgopher/internal/ui/query"
@@ -28,7 +28,7 @@ func listedLakeApp(t *testing.T) (*App, *ui.Tester) {
 	fakeLister(t, func(_ context.Context, prefix string, _ *atomic.Int64) (bucketPage, error) {
 		return groupObjects(prefix, []string{"s3://lake/2026/orders-11.parquet", "s3://lake/2026/notes.csv"}), nil
 	})
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()

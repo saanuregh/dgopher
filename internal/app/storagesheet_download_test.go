@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"dgopher/internal/db"
-	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/duckhome"
 
@@ -36,7 +36,7 @@ func TestSaveAsksForMissingExtensions(t *testing.T) {
 	duckhome.Isolate(t)
 	installed := installedAre(t)
 	installs := fakeInstall(t)
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1000, 700)
 	saveLakeSheet(t, a, tt)
 	testutil.WaitFor(t, tt, "the question", func() bool { return tt.HasText(saveQuestion) })
@@ -61,7 +61,7 @@ func TestSaveLaterKeepsRowState(t *testing.T) {
 	duckhome.Isolate(t)
 	installedAre(t)
 	installs := fakeInstall(t)
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1000, 700)
 	saveLakeSheet(t, a, tt)
 	testutil.WaitFor(t, tt, "the question", func() bool { return tt.HasText(saveQuestion) })
@@ -79,7 +79,7 @@ func TestSaveLaterKeepsRowState(t *testing.T) {
 func TestSaveWithExtensionsInstalledAsksNothing(t *testing.T) {
 	duckhome.Isolate(t)
 	installedAre(t, "httpfs", "aws")
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1000, 700)
 	saveLakeSheet(t, a, tt)
 	testutil.WaitFor(t, tt, "the row", func() bool {

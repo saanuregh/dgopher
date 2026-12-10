@@ -24,6 +24,7 @@ import (
 	"dgopher/internal/secretcmd"
 	"dgopher/internal/state"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
@@ -43,7 +44,7 @@ func newProjectDir(t *testing.T, name string) string {
 
 func TestProjectsLoadAndPersist(t *testing.T) {
 	cfgDir := t.TempDir()
-	st, _ := store.Open(cfgDir, store.MemorySecrets())
+	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
 	one, two := newProjectDir(t, "one"), newProjectDir(t, "two")
 	p1, err := a.addProject(one)
@@ -162,7 +163,7 @@ func TestRelativeFilePaths(t *testing.T) {
 // A folder that cannot be read stays listed, with why, and holds nothing.
 func TestMissingProjectStaysListed(t *testing.T) {
 	cfgDir := t.TempDir()
-	st, _ := store.Open(cfgDir, store.MemorySecrets())
+	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
 	dir := newProjectDir(t, "gone")
 	if _, err := a.addProject(dir); err != nil {
@@ -650,7 +651,7 @@ func TestEditAndDuplicateKeepSecrets(t *testing.T) {
 // still there after a restart.
 func TestConflictedTextSurvivesRestart(t *testing.T) {
 	cfgDir := t.TempDir()
-	st, _ := store.Open(cfgDir, store.MemorySecrets())
+	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
 	if _, err := a.addProject(newProjectDir(t, "p")); err != nil {
 		t.Fatal(err)
@@ -809,7 +810,7 @@ func stepperClearOf(t *testing.T, tt *ui.Tester, after string) {
 // Off, as by default, a connection waits to be asked: an editor restored
 // at start stays unconnected, says so, and Run connects it first.
 func TestRestoredEditorWaitsToConnect(t *testing.T) {
-	st, _ := store.Open(t.TempDir(), store.MemorySecrets())
+	st, _ := store.Open(t.TempDir(), storetest.MemorySecrets())
 	a := startApp(t, st)
 	if _, err := a.addProject(newProjectDir(t, "p")); err != nil {
 		t.Fatal(err)
@@ -919,7 +920,7 @@ func TestDuplicateQueryFileFromSidebar(t *testing.T) {
 // names, without connecting, as a restored editor does: one that asks for
 // its password asks when the editor runs, not to open the file.
 func TestOpenQueryFileWaitsToConnect(t *testing.T) {
-	st, _ := store.Open(t.TempDir(), store.MemorySecrets())
+	st, _ := store.Open(t.TempDir(), storetest.MemorySecrets())
 	a := startApp(t, st)
 	if _, err := a.addProject(newProjectDir(t, "p")); err != nil {
 		t.Fatal(err)
@@ -954,7 +955,7 @@ func TestOpenQueryFileWaitsToConnect(t *testing.T) {
 // A restored editor opens on the connection its file names, as after a
 // pull that changed the header, not on the one it last had.
 func TestRestoredEditorFollowsItsHeader(t *testing.T) {
-	st, _ := store.Open(t.TempDir(), store.MemorySecrets())
+	st, _ := store.Open(t.TempDir(), storetest.MemorySecrets())
 	a := startApp(t, st)
 	if _, err := a.addProject(newProjectDir(t, "p")); err != nil {
 		t.Fatal(err)
@@ -975,7 +976,7 @@ func TestRestoredEditorFollowsItsHeader(t *testing.T) {
 
 // On, a connection opens as DGopher starts, with nothing shown.
 func TestAutoConnectAtStart(t *testing.T) {
-	st, _ := store.Open(t.TempDir(), store.MemorySecrets())
+	st, _ := store.Open(t.TempDir(), storetest.MemorySecrets())
 	a := startApp(t, st)
 	if _, err := a.addProject(newProjectDir(t, "p")); err != nil {
 		t.Fatal(err)
@@ -999,7 +1000,7 @@ func TestAutoConnectAtStart(t *testing.T) {
 // An auto-connect that fails as DGopher starts raises no dialog: the
 // connection is marked failed and the failure is in the notifications.
 func TestAutoConnectAtStartFailsQuietly(t *testing.T) {
-	st, _ := store.Open(t.TempDir(), store.MemorySecrets())
+	st, _ := store.Open(t.TempDir(), storetest.MemorySecrets())
 	a := startApp(t, st)
 	if _, err := a.addProject(newProjectDir(t, "p")); err != nil {
 		t.Fatal(err)
@@ -1146,7 +1147,7 @@ func (s slowSecrets) Get(key string) (string, error) {
 // Connect reads the keychain off the main thread: the window keeps
 // drawing while it answers.
 func TestConnectLoadsSecretsInBackground(t *testing.T) {
-	st, _ := store.Open(t.TempDir(), slowSecrets{store.MemorySecrets()})
+	st, _ := store.Open(t.TempDir(), slowSecrets{storetest.MemorySecrets()})
 	a := startApp(t, st)
 	if _, err := a.addProject(newProjectDir(t, "p")); err != nil {
 		t.Fatal(err)

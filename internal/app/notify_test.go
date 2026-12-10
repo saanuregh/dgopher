@@ -11,6 +11,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/settings"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dataview"
 
@@ -21,7 +22,7 @@ import (
 // off and the time back at 10 seconds. The alerts chosen survive a
 // restart, and one this version does not know reads as both.
 func TestNotifySettingsMigrate(t *testing.T) {
-	st, err := store.Open(t.TempDir(), store.MemorySecrets())
+	st, err := store.Open(t.TempDir(), storetest.MemorySecrets())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +67,7 @@ func TestNotifySettingsMigrate(t *testing.T) {
 
 func mustStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(t.TempDir(), store.MemorySecrets())
+	st, err := store.Open(t.TempDir(), storetest.MemorySecrets())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,6 +14,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 )
 
@@ -72,7 +73,7 @@ const keptPassword = "s3cret-kept-pw"
 // keeps cn's password and then fails every read.
 func newLockedKeychainApp(t *testing.T, cfg db.Config) (*App, *lockedSecrets, *connection.Conn) {
 	t.Helper()
-	sec := &lockedSecrets{Secrets: store.MemorySecrets()}
+	sec := &lockedSecrets{Secrets: storetest.MemorySecrets()}
 	st, err := store.Open(t.TempDir(), sec)
 	if err != nil {
 		t.Fatal(err)

@@ -16,6 +16,7 @@ import (
 	"dgopher/internal/netproxy"
 	"dgopher/internal/project"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 
 	"github.com/egoist/mygo/ui"
@@ -164,12 +165,12 @@ func TestFormErrorField(t *testing.T) {
 			ssh(f)
 			f.sshSource, f.cfg.SSH.PasswordCommand = sshSources[1], `op read "x`
 		}, fieldSSHSecret, false},
-		{"sentinel password without keychain", noKeychain{store.MemorySecrets()}, func(a *App, f *connForm) {
+		{"sentinel password without keychain", noKeychain{storetest.MemorySecrets()}, func(a *App, f *connForm) {
 			a.syncEngineChoice(f, db.Redis)
 			f.redisMode, f.cfg.Redis.Master = slices.Index(redisModes, db.RedisSentinel), "m"
 			f.cfg.Redis.SentinelPassword = "s"
 		}, fieldSentinelPassword, false},
-		{"proxy password without keychain", noKeychain{store.MemorySecrets()}, func(_ *App, f *connForm) {
+		{"proxy password without keychain", noKeychain{storetest.MemorySecrets()}, func(_ *App, f *connForm) {
 			f.proxy, f.cfg.Proxy.Host, f.proxyPort, f.cfg.Proxy.Password = 1, "proxy", "1080", "p"
 		}, fieldProxyPassword, false},
 		{"ID", nil, func(a *App, f *connForm) {
@@ -183,7 +184,7 @@ func TestFormErrorField(t *testing.T) {
 		{"project file changed", nil, func(a *App, f *connForm) {
 			os.WriteFile(filepath.Join(f.project.Dir, project.File), []byte(`{"connections": []}`), 0o644)
 		}, fieldNone, false},
-		{"keychain refuses", failingSecrets{store.MemorySecrets(), errors.New("the keychain is locked")}, func(_ *App, f *connForm) {
+		{"keychain refuses", failingSecrets{storetest.MemorySecrets(), errors.New("the keychain is locked")}, func(_ *App, f *connForm) {
 			f.cfg.Password = "pw"
 		}, fieldNone, false},
 	} {

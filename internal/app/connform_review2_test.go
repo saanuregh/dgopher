@@ -11,6 +11,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 
 	"github.com/egoist/mygo/ui"
@@ -20,7 +21,7 @@ import (
 // key file, its passphrase and a password, all in the keychain.
 func sshKeychainApp(t *testing.T) (*App, *lockedSecrets, db.Config) {
 	t.Helper()
-	sec := &lockedSecrets{Secrets: store.MemorySecrets()}
+	sec := &lockedSecrets{Secrets: storetest.MemorySecrets()}
 	st, err := store.Open(t.TempDir(), sec)
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +169,7 @@ func TestSheetAgreementHopHasNoDuplicateLine(t *testing.T) {
 // Without a keychain, each kept secret's field says so: the SSH
 // passphrase and password, the proxy's and the sentinels'.
 func TestNoKeychainLineUnderEachSecret(t *testing.T) {
-	a := newTestAppOn(t, noKeychain{store.MemorySecrets()})
+	a := newTestAppOn(t, noKeychain{storetest.MemorySecrets()})
 	tt, f := openSheet(t, a, 1200, 1400, nil)
 	f.cfg.SSH = db.SSHConfig{Enabled: true, Host: "bastion", User: "deploy"}
 	f.sshKey, f.sshPassword = true, true

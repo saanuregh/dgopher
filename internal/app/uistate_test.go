@@ -10,6 +10,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/state"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
@@ -22,7 +23,7 @@ import (
 // the next run; a sidebar width the settings kept comes over once.
 func TestLayoutPersists(t *testing.T) {
 	cfg, data := t.TempDir(), t.TempDir()
-	st, err := store.Open(cfg, store.MemorySecrets())
+	st, err := store.Open(cfg, storetest.MemorySecrets())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +78,7 @@ func TestRestoredEditorTakesSavedPercent(t *testing.T) {
 	os.MkdirAll(projDir, 0o755)
 	hint := "Output" // the button in the results' bar
 	run := func() (*App, *ui.Tester) {
-		st, err := store.Open(cfg, store.MemorySecrets())
+		st, err := store.Open(cfg, storetest.MemorySecrets())
 		if err != nil {
 			t.Fatal(err)
 		}

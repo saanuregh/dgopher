@@ -171,7 +171,9 @@ though the server received the values separately, as parameters.
 
 **More › Export…** saves the whole log to a file you choose
 (`dgopher-audit-<date>.jsonl` by default): one JSON entry per line, oldest
-first. The file carries the same chain, so it can be verified on its own.
+first. The file carries the same chain, so a script of your own can check
+it outside the app. **Verify Integrity** checks only the live log, not an
+exported file.
 
 Entries from before the Written by field still verify. A DGopher from
 before that field reports newer entries as changed.

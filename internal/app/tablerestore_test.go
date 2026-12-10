@@ -9,6 +9,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dataview"
 
@@ -69,7 +70,7 @@ func above(t *testing.T, tt *ui.Tester, a, b string) bool {
 // box, its sort, read on the server, and its chosen cell.
 func TestTableTabRestoresFilterSortCursor(t *testing.T) {
 	cfgDir := t.TempDir()
-	st, _ := store.Open(cfgDir, store.MemorySecrets())
+	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
 	tt := ui.NewTester(a.view, 1200, 760)
 	cn := fruitTable(t, a, tt, writeSQL(t, "x.sqlite", ""))
@@ -103,7 +104,7 @@ func TestTableTabRestoresFilterSortCursor(t *testing.T) {
 	a.saveWorkspace(true)
 	waitIdle(t, a, tt)
 
-	st2, _ := store.Open(cfgDir, store.MemorySecrets())
+	st2, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	b := startApp(t, st2)
 	tt2 := ui.NewTester(b.view, 1200, 760)
 	tt2.Frame()
@@ -154,7 +155,7 @@ func sameState(a, b dataview.TableState) bool {
 // restores its table as it did: unfiltered, in the key's order.
 func TestOldWorkspaceTableTabLoads(t *testing.T) {
 	cfgDir := t.TempDir()
-	st, _ := store.Open(cfgDir, store.MemorySecrets())
+	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
 	tt := ui.NewTester(a.view, 1200, 760)
 	fruitTable(t, a, tt, writeSQL(t, "x.sqlite", ""))
@@ -163,7 +164,7 @@ func TestOldWorkspaceTableTabLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	st2, _ := store.Open(cfgDir, store.MemorySecrets())
+	st2, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	b := startApp(t, st2)
 	tt2 := ui.NewTester(b.view, 1200, 760)
 	tt2.Frame()

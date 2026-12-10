@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"dgopher/internal/db"
-	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/duckhome"
 
@@ -77,7 +77,7 @@ func TestImportURLPickerFromNavigator(t *testing.T) {
 	fakeLister(t, func(_ context.Context, prefix string, _ *atomic.Int64) (bucketPage, error) {
 		return groupObjects(prefix, []string{prefix + "orders.parquet"}), nil
 	})
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
 	tt := ui.NewTester(a.view, 1000, 700)
 	_, two := twoLiteApp(t, a, tt)

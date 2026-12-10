@@ -441,4 +441,4 @@ describe the files.
   read; the old item goes only once the new one reads back the same, and
   never on macOS, where both are one Keychain item. Where MyGo's store
   cannot work (Linux without libsecret), go-keyring keeps the passwords as
-  before. Tests use `store.MemorySecrets`.
+  before. Tests use `storetest.MemorySecrets`.

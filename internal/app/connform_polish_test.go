@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"dgopher/internal/db"
-	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 
 	"github.com/egoist/mygo/ui"
@@ -254,7 +254,7 @@ func TestKeychainLockInField(t *testing.T) {
 // With no keychain on the computer, the line under the password says so,
 // in the warning color.
 func TestNoKeychainStillSaysSo(t *testing.T) {
-	a := newTestAppOn(t, noKeychain{store.MemorySecrets()})
+	a := newTestAppOn(t, noKeychain{storetest.MemorySecrets()})
 	tt, _ := openSheet(t, a, 1200, 840, nil)
 	testutil.Snapshot(t, tt, "polish-no-keychain")
 	if !tt.HasText("No system keychain here: asked at each connect.") {

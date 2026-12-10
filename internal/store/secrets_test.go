@@ -56,7 +56,7 @@ func wantNoSecret(t *testing.T, sec Secrets, key string) {
 }
 
 func TestSecretsMigrateOnRead(t *testing.T) {
-	current, old := MemorySecrets(), MemorySecrets()
+	current, old := newMemorySecrets(), newMemorySecrets()
 	sec := newMigratingSecrets(current, old, false)
 	testSecrets(t, sec)
 
@@ -73,14 +73,14 @@ func TestSecretsMigrateOnRead(t *testing.T) {
 }
 
 func TestSecretsKeepOldWhenWriteFails(t *testing.T) {
-	old := MemorySecrets()
+	old := newMemorySecrets()
 	old.Set("k", "pw")
-	sec := newMigratingSecrets(&fakeStore{Secrets: MemorySecrets(), setErr: errors.New("write failed")}, old, false)
+	sec := newMigratingSecrets(&fakeStore{Secrets: newMemorySecrets(), setErr: errors.New("write failed")}, old, false)
 	wantSecret(t, sec, "k", "pw")
 	wantSecret(t, old, "k", "pw")
 
 	// A write that reads back different keeps the old item too.
-	sec = newMigratingSecrets(&fakeStore{Secrets: MemorySecrets(), readBack: "other"}, old, false)
+	sec = newMigratingSecrets(&fakeStore{Secrets: newMemorySecrets(), readBack: "other"}, old, false)
 	wantSecret(t, sec, "k", "pw")
 	wantSecret(t, old, "k", "pw")
 
@@ -99,7 +99,7 @@ func (brokenStore) Get(string) (string, error) { return "", errors.New("store lo
 func (brokenStore) Available() bool            { return true }
 
 func TestSecretsDeleteRemovesBoth(t *testing.T) {
-	current, old := MemorySecrets(), MemorySecrets()
+	current, old := newMemorySecrets(), newMemorySecrets()
 	sec := newMigratingSecrets(current, old, false)
 	current.Set("k", "pw")
 	old.Set("k", "stale")
@@ -118,8 +118,8 @@ func TestSecretsDeleteRemovesBoth(t *testing.T) {
 // go-keyring stores encoded: it is decoded and written back in place, and
 // the old store is never touched, since deleting there deletes the item.
 func TestSecretsSharedItemDecodesInPlace(t *testing.T) {
-	current := MemorySecrets()
-	old := &fakeStore{Secrets: MemorySecrets()}
+	current := newMemorySecrets()
+	old := &fakeStore{Secrets: newMemorySecrets()}
 	sec := newMigratingSecrets(current, old, true)
 	current.Set("b", "go-keyring-base64:"+base64.StdEncoding.EncodeToString([]byte("pw\nü")))
 	current.Set("h", "go-keyring-encoded:"+hex.EncodeToString([]byte("pw2")))
@@ -147,8 +147,8 @@ func TestSecretsSharedItemDecodesInPlace(t *testing.T) {
 }
 
 func TestSecretsUnavailableWithoutEitherStore(t *testing.T) {
-	sec := newMigratingSecrets(&fakeStore{Secrets: MemorySecrets(), unavailable: true},
-		&fakeStore{Secrets: MemorySecrets(), unavailable: true}, false)
+	sec := newMigratingSecrets(&fakeStore{Secrets: newMemorySecrets(), unavailable: true},
+		&fakeStore{Secrets: newMemorySecrets(), unavailable: true}, false)
 	if sec.Available() {
 		t.Fatal("want unavailable")
 	}
@@ -166,7 +166,7 @@ func (unsupportedStore) Available() bool            { return false }
 // Without the new store, the old one keeps working as before: saved
 // passwords are read, new ones saved, and the keychain is available.
 func TestSecretsFallBackWhenUnsupported(t *testing.T) {
-	old := MemorySecrets()
+	old := newMemorySecrets()
 	old.Set("k", "pw")
 	sec := newMigratingSecrets(unsupportedStore{}, old, false)
 	if !sec.Available() {

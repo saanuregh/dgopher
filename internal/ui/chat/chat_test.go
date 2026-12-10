@@ -62,7 +62,12 @@ func chatWith(t *testing.T, models ...agent.Model) (*dataview.FakeHost, *ui.Test
 	if models != nil {
 		modelLists["claude"] = &modelList{models: models}
 	}
-	FakeAgent(t)
+	saved := OpenClient
+	t.Cleanup(func() { OpenClient = saved })
+	OpenClient = func(ctx context.Context, _ string) (*agent.Client, string, error) {
+		client, err := agent.Open(ctx, agent.WithProviders(map[string]any{"fake": nil}))
+		return client, "fake", err
+	}
 	h := dataview.NewFakeHost(t)
 	cn := h.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	ed := &fakeEditor{cn: cn}

@@ -68,7 +68,7 @@ missing.
   was got.
 - **Files** go in `t.TempDir()`. Close every file a test opens: see
   [the open-file check](#the-open-file-check).
-- **Secrets** use `store.MemorySecrets()`, never the real keychain.
+- **Secrets** use `storetest.MemorySecrets()`, never the real keychain.
 - **Config:** pass `t.TempDir()` to `store.Open` rather than setting
   `DGOPHER_CONFIG_DIR`.
 
@@ -150,9 +150,9 @@ func TestAutocomplete(t *testing.T) {
   `internal/db/integration_test.go`. Its tests loop over the fixtures with
   `t.Run(f.cfg.Name, …)`.
 - MongoDB tests take their servers from `internal/testutil/mongoserver`:
-  `Primary` (the replica set, with transactions), `Standalone` and
-  `FerretDB`, the last two skipping, with the command to start them, when
-  they are not running. `internal/db` reads the same URIs through its own
+  `Primary` (the replica set, with transactions) and `Standalone`, the
+  latter skipping, with the command to start it, when it is not running.
+  `internal/db` reads the same URIs, and FerretDB's, through its own
   helper.
 - The lock is a file lock on Unix (`internal/testutil/serverlock`). On other
   systems it does nothing, so run integration tests with `go test -p 1`,

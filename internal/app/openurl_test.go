@@ -14,7 +14,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
 	"dgopher/internal/storage"
-	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/duckhome"
 	"dgopher/internal/testutil/s3server"
@@ -53,7 +53,7 @@ func shownTitles(a *App) []string {
 // its name and environment, the AWS chain for an uncovered s3:// URL,
 // or nothing for a public https:// one.
 func TestOpenURLNamesSigner(t *testing.T) {
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, storage.Credential{ID: "lake", Name: "prod-lake", Kind: storage.S3, Scope: "s3://acme-prod-lake/", SignIn: storage.AWSChain, Env: db.Production})
 	addCredential(t, a, storage.Credential{ID: "dev", Name: "dev-lake", Kind: storage.S3, Scope: "s3://acme-dev-lake/", SignIn: storage.AWSChain})
 	tt := ui.NewTester(a.view, 1000, 700)
@@ -123,7 +123,7 @@ func TestOpenURLRefusesExcel(t *testing.T) {
 func TestRecentDropsQuery(t *testing.T) {
 	duckhome.Isolate(t)
 	fakeInstall(t)
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1000, 700)
 	const signed = "https://data.example.org/opendata/trips.csv?X-Amz-Signature=secret"
 	typeURL(t, a, tt, signed)
@@ -177,7 +177,7 @@ func TestRecentDropsQuery(t *testing.T) {
 func TestSignedURLEditorAsksBeforeClosingEdits(t *testing.T) {
 	duckhome.Isolate(t)
 	fakeInstall(t)
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1000, 700)
 	typeURL(t, a, tt, "https://data.example.org/trips.csv?X-Goog-Signature=abc")
 	tt.Key(0, ui.KeyEnter)
@@ -246,7 +246,7 @@ func TestOpenURLOpensEditorOnFiles(t *testing.T) {
 	s.Bucket(t, "lake")
 	duckhome.Isolate(t, "httpfs")
 	writeParquet(t, s, "lake", "2026/orders.parquet", 42)
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, localCredential(s))
 	tt := ui.NewTester(a.view, 1200, 800)
 	typeURL(t, a, tt, "s3://lake/2026/orders.parquet")
@@ -344,7 +344,7 @@ const signedTabTip = "Not saved to a file: the URL carries a signature"
 func TestSignedURLTabMark(t *testing.T) {
 	duckhome.Isolate(t)
 	fakeInstall(t)
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1000, 700)
 	open := func(url string) {
 		t.Helper()

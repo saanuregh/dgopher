@@ -80,8 +80,9 @@ integration tests too when it touches `internal/db`.
   `internal/testutil/testutil.go`,
   `internal/db/integration_test.go`, for the profiled servers
   `internal/testutil/optionalserver/optionalserver.go`, and, for Redis and
-  Valkey, `internal/testutil/redisserver`, and, for MongoDB and FerretDB,
-  `internal/testutil/mongoserver`; keep `compose.yaml` matching them.
+  Valkey, `internal/testutil/redisserver`, for MongoDB,
+  `internal/testutil/mongoserver`, and, for FerretDB,
+  `internal/db/mongo_catalog_test.go`; keep `compose.yaml` matching them.
   `go run ./tools/dev test --it --redis valkey` runs the Redis tests against
   Valkey's servers.
   Tests call `testutil.Integration(t)`, which serializes them on Unix;

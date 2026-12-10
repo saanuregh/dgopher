@@ -116,17 +116,6 @@ var OpenClient = func(ctx context.Context, provider string) (*agent.Client, stri
 	return client, provider, err
 }
 
-// FakeAgent has the chats talk to the agent library's fake, which replies
-// with the message it was sent, until the test ends.
-func FakeAgent(t dataview.TB) {
-	saved := OpenClient
-	t.Cleanup(func() { OpenClient = saved })
-	OpenClient = func(ctx context.Context, _ string) (*agent.Client, string, error) {
-		client, err := agent.Open(ctx, agent.WithProviders(map[string]any{"fake": nil}))
-		return client, "fake", err
-	}
-}
-
 // Chat is an editor's chat.
 type Chat struct {
 	a Host

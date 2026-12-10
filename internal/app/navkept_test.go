@@ -10,6 +10,7 @@ import (
 	"dgopher/internal/keymap"
 	"dgopher/internal/state"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dashboard"
 
@@ -55,7 +56,7 @@ func TestEmptySectionsHaveNoHeading(t *testing.T) {
 // A heading left closed is closed in the next run, and one left open
 // opens as it first shows.
 func TestClosedHeadingsAreRemembered(t *testing.T) {
-	st, err := store.Open(t.TempDir(), store.MemorySecrets())
+	st, err := store.Open(t.TempDir(), storetest.MemorySecrets())
 	if err != nil {
 		t.Fatal(err)
 	}

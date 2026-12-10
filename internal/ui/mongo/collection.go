@@ -86,11 +86,6 @@ type findArgs struct {
 	filter, sort, fields             bson.D
 }
 
-// NewCollection opens a collection's documents, found at once.
-func NewCollection(h Host, cn *connection.Conn, database, coll string) *CollectionTab {
-	return NewCollectionFiltered(h, cn, database, coll, "")
-}
-
 // NewCollectionFiltered opens a collection's documents found with a
 // filter, as a saved tab keeps it; one that does not read shows why.
 func NewCollectionFiltered(h Host, cn *connection.Conn, database, coll, filter string) *CollectionTab {

@@ -20,6 +20,7 @@ import (
 	"dgopher/internal/export"
 	"dgopher/internal/project"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/redisserver"
 	"dgopher/internal/ui/dataview"
@@ -46,7 +47,7 @@ func newTestApp(t *testing.T) *App {
 // newBareApp returns an app without a project, as at first start.
 func newBareApp(t *testing.T) *App {
 	t.Helper()
-	st, err := store.Open(t.TempDir(), store.MemorySecrets())
+	st, err := store.Open(t.TempDir(), storetest.MemorySecrets())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +366,7 @@ func TestEnginesSmoke(t *testing.T) {
 
 func TestWorkspaceRestore(t *testing.T) {
 	cfgDir := t.TempDir()
-	st, _ := store.Open(cfgDir, store.MemorySecrets())
+	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
 	projDir := filepath.Join(t.TempDir(), "proj")
 	os.MkdirAll(projDir, 0o755)
@@ -390,7 +391,7 @@ func TestWorkspaceRestore(t *testing.T) {
 		t.Fatalf("the workspace holds SQL, or an absolute path: %s", ws)
 	}
 
-	st2, _ := store.Open(cfgDir, store.MemorySecrets())
+	st2, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	b := startApp(t, st2)
 	if len(b.projects) != 1 || b.tabs().Len() != 1 {
 		t.Fatalf("restored %d projects, %d tabs", len(b.projects), b.tabs().Len())

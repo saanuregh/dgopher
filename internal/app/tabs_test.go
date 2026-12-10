@@ -12,6 +12,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dashboard"
 	"dgopher/internal/ui/dataview"
@@ -266,7 +267,7 @@ func TestTabOverflowList(t *testing.T) {
 
 // A pinned editor is pinned again, first, after a restart.
 func TestPinnedEditorRestored(t *testing.T) {
-	st, _ := store.Open(t.TempDir(), store.MemorySecrets())
+	st, _ := store.Open(t.TempDir(), storetest.MemorySecrets())
 	a := startApp(t, st)
 	if _, err := a.addProject(newProjectDir(t, "p")); err != nil {
 		t.Fatal(err)

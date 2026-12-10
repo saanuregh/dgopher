@@ -305,30 +305,6 @@ func ActivatedUnless(c *ui.Context, b ui.Element, why string) bool {
 	return Activated(c, Unavailable(b, why)) && why == ""
 }
 
-// BusyButton is a button that shows its work going on in place: a
-// spinner and busy, as "Testing…", while working, over the room its
-// label takes, so that what is beside it keeps its place. Its name stays
-// its label.
-func BusyButton(c *ui.Context, label, busy string, working bool) ui.Element {
-	b := ui.Button(c, "").Label(label)
-	b.Children(func() {
-		ui.Row(c).Gap(6).Invisible().Children(func() {
-			ui.Box(c).Size(IconMedium, IconMedium)
-			ui.Text(c, label)
-		})
-		ui.Row(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).Gap(6).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			if !working {
-				ui.Text(c, label)
-				return
-			}
-			// A spinner takes more than its font size: in an icon's room.
-			ui.Box(c).Size(IconMedium, IconMedium).Center().Children(func() { ui.Spinner(c).FontSize(TextMeta) })
-			ui.Text(c, busy)
-		})
-	})
-	return b
-}
-
 // Activated reports whether a dialog's main button was clicked, or the
 // key that does what a dialog is for was pressed in it, the button
 // enabled.

@@ -83,9 +83,6 @@ const (
 	TLSVerifyFull TLSMode = "verify-full" // TLS, certificate and host name verified
 )
 
-// TLSModes lists the modes in the order the UI offers them.
-func TLSModes() []TLSMode { return []TLSMode{TLSDisable, TLSPrefer, TLSRequire, TLSVerifyFull} }
-
 // CommitMode is whether statements commit on their own.
 type CommitMode string
 
