@@ -19,6 +19,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/project"
 	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/servers"
 	"dgopher/internal/ui/dashboard"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/panes"
@@ -382,7 +383,7 @@ ORDER BY revenue DESC;
 	// A Redis database: its keys, and a hash opened.
 	t.Run("redis", func(t *testing.T) {
 		a, tt := start(t)
-		cfg := db.Config{ID: "cache", Name: "cache", Engine: db.Redis, Host: "127.0.0.1", Port: 16379, Database: "3", Env: db.Development}
+		cfg := db.Config{ID: "cache", Name: "cache", Engine: db.Redis, Host: servers.Host, Port: servers.Redis.Port, Database: "3", Env: db.Development}
 		ctx := context.Background()
 		kv, err := db.OpenRedis(ctx, cfg, nil)
 		if err != nil {

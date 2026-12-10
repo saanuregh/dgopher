@@ -9,13 +9,14 @@ import (
 	"testing"
 
 	"dgopher/internal/testutil/redisserver"
+	"dgopher/internal/testutil/servers"
 )
 
 // TestIntegrationRedisBulk exports keys of every type, binary values
 // among them, imports them into another database as they were, and
 // deletes those matching a pattern.
 func TestIntegrationRedisBulk(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	rs := redisserver.Get(t)
 	ctx := context.Background()
 	open := func(index string) *KV {

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"dgopher/internal/testutil/redisserver"
+	"dgopher/internal/testutil/servers"
 )
 
 // mysqlPacket writes one MySQL protocol packet.
@@ -332,18 +333,18 @@ func TestClickHouseHTTPNoRedirectNoEnvProxy(t *testing.T) {
 // it. ClickHouse over HTTP reaches its configured address through the
 // transport that refuses others.
 func TestIntegrationTLSState(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	rs := redisserver.Get(t)
 	ctx := context.Background()
 	for _, c := range []struct {
 		cfg  Config
 		want string
 	}{
-		{Config{Name: "pg", Engine: Postgres, Host: "127.0.0.1", Port: 15432, User: "postgres", Password: "dgopher", Database: "postgres", TLS: TLSPrefer}, "no TLS"},
-		{Config{Name: "pg", Engine: Postgres, Host: "127.0.0.1", Port: 15432, User: "postgres", Password: "dgopher", Database: "postgres"}, "no TLS"},
-		{Config{Name: "my", Engine: MySQL, Host: "127.0.0.1", Port: 13306, User: "root", Password: "dgopher", Database: "shop", TLS: TLSPrefer}, "TLS"},
-		{Config{Name: "my", Engine: MySQL, Host: "127.0.0.1", Port: 13306, User: "root", Password: "dgopher", Database: "shop", TLS: TLSDisable}, "no TLS"},
-		{Config{Name: "ch", Engine: ClickHouse, Host: "127.0.0.1", Port: 19000, User: "default", Password: "dgopher", TLS: TLSPrefer}, "no TLS"},
+		{Config{Name: "pg", Engine: Postgres, Host: servers.Host, Port: servers.Postgres.Port, User: servers.Postgres.User, Password: servers.Postgres.Password, Database: servers.Postgres.Database, TLS: TLSPrefer}, "no TLS"},
+		{Config{Name: "pg", Engine: Postgres, Host: servers.Host, Port: servers.Postgres.Port, User: servers.Postgres.User, Password: servers.Postgres.Password, Database: servers.Postgres.Database}, "no TLS"},
+		{Config{Name: "my", Engine: MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password, Database: servers.MySQL.Database, TLS: TLSPrefer}, "TLS"},
+		{Config{Name: "my", Engine: MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password, Database: servers.MySQL.Database, TLS: TLSDisable}, "no TLS"},
+		{Config{Name: "ch", Engine: ClickHouse, Host: servers.Host, Port: servers.ClickHouse.Port, User: servers.ClickHouse.User, Password: servers.ClickHouse.Password, TLS: TLSPrefer}, "no TLS"},
 	} {
 		d, err := Open(ctx, c.cfg, nil)
 		if err != nil {
@@ -374,7 +375,7 @@ func TestIntegrationTLSState(t *testing.T) {
 
 	// ClickHouse's HTTP interface on a port the old rule would read as
 	// native: the protocol named is what decides.
-	ch := Config{Name: "ch", Engine: ClickHouse, Host: "127.0.0.1", Port: 18123, User: "default", Password: "dgopher", ClickHouseProtocol: ClickHouseHTTP}
+	ch := Config{Name: "ch", Engine: ClickHouse, Host: servers.Host, Port: servers.ClickHouseHTTP.Port, User: servers.ClickHouseHTTP.User, Password: servers.ClickHouseHTTP.Password, ClickHouseProtocol: ClickHouseHTTP}
 	d, err := Open(ctx, ch, nil)
 	if err != nil {
 		t.Fatalf("ClickHouse over HTTP: %v", err)

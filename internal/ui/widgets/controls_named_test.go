@@ -1,14 +1,13 @@
-package main
+package widgets
 
 import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
-	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
+
+	"dgopher/internal/testutil/sourcetree"
 )
 
 // namedControls are MyGo's controls that need a name for assistive
@@ -27,17 +26,13 @@ var namedControls = []string{"TextInput", "TextAreaBase", "TextArea", "Select", 
 func TestControlsAreNamed(t *testing.T) {
 	fset := token.NewFileSet()
 	files := map[string]*ast.File{}
-	err := filepath.WalkDir("internal", func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return err
+	sourcetree.Files(t, func(rel string, src []byte) {
+		f, err := parser.ParseFile(fset, "internal/"+rel, src, 0)
+		if err != nil {
+			t.Fatal(err)
 		}
-		f, err := parser.ParseFile(fset, path, nil, 0)
-		files[path] = f
-		return err
+		files[rel] = f
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	wrappers := map[string]int{}
 	for _, f := range files {
 		labelWrappers(f, wrappers)

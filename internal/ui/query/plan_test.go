@@ -13,6 +13,7 @@ import (
 	"dgopher/internal/safety"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/optionalserver"
+	"dgopher/internal/testutil/servers"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -54,7 +55,7 @@ func TestPlanView(t *testing.T) {
 func TestIntegrationMariaDBExplainAnalyzePlan(t *testing.T) {
 	testutil.Integration(t)
 	optionalserver.SkipUnless(t, "mariadb")
-	cfg := db.Config{ID: "maria", Name: "maria", Engine: db.MariaDB, Host: "127.0.0.1", Port: 13307, User: "root", Password: "dgopher", Database: "shop"}
+	cfg := db.Config{ID: "maria", Name: "maria", Engine: db.MariaDB, Host: servers.Host, Port: servers.MariaDB.Port, User: servers.MariaDB.User, Password: servers.MariaDB.Password, Database: servers.MariaDB.Database}
 	_, tt, _, q := openEditor(t, cfg, 1000, 700, "SELECT COUNT(*) FROM information_schema.TABLES")
 	for _, mode := range []RunMode{RunExplain, RunExplainAnalyze} {
 		q.Run(mode)
@@ -70,7 +71,7 @@ func TestIntegrationMariaDBExplainAnalyzePlan(t *testing.T) {
 func TestIntegrationTiDBExplainPlan(t *testing.T) {
 	testutil.Integration(t)
 	optionalserver.SkipUnless(t, "tidb")
-	cfg := db.Config{ID: "tidb", Name: "tidb", Engine: db.TiDB, Host: "127.0.0.1", Port: 14000, User: "root", Password: "dgopher", Database: "shop"}
+	cfg := db.Config{ID: "tidb", Name: "tidb", Engine: db.TiDB, Host: servers.Host, Port: servers.TiDB.Port, User: servers.TiDB.User, Password: servers.TiDB.Password, Database: servers.TiDB.Database}
 	_, tt, _, q := openEditor(t, cfg, 1000, 700, "SELECT COUNT(*) FROM information_schema.TABLES")
 	for _, mode := range []RunMode{RunExplain, RunExplainAnalyze} {
 		q.Run(mode)
@@ -86,7 +87,7 @@ func TestIntegrationTiDBExplainPlan(t *testing.T) {
 func TestIntegrationCockroachDBExplainPlan(t *testing.T) {
 	testutil.Integration(t)
 	optionalserver.SkipUnless(t, "cockroachdb")
-	cfg := db.Config{ID: "crdb", Name: "crdb", Engine: db.CockroachDB, Host: "127.0.0.1", Port: 26257, User: "dgopher", Password: "dgopher", Database: "shop"}
+	cfg := db.Config{ID: "crdb", Name: "crdb", Engine: db.CockroachDB, Host: servers.Host, Port: servers.CockroachDB.Port, User: servers.CockroachDB.User, Password: servers.CockroachDB.Password, Database: servers.CockroachDB.Database}
 	_, tt, _, q := openEditor(t, cfg, 1000, 700, "SELECT count(*) FROM information_schema.tables")
 	for _, mode := range []RunMode{RunExplain, RunExplainAnalyze} {
 		q.Run(mode)

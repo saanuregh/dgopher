@@ -10,6 +10,7 @@ import (
 	"dgopher/internal/audit"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/pins"
 	"dgopher/internal/trust"
 
 	"github.com/egoist/mygo/ui"
@@ -21,7 +22,7 @@ import (
 func TestSecretKeyByFamily(t *testing.T) {
 	pg := db.Config{ID: "p", Engine: db.Postgres, Host: "h", Port: 5432, User: "u", Database: "d"}
 	rd := db.Config{ID: "r", Engine: db.Redis, Host: "h", Port: 6379, Redis: db.RedisConfig{Mode: db.RedisCluster, Nodes: "h2:7000"}}
-	pinValues(t, "secret key", map[string]string{
+	pins.Values(t, "secret key", map[string]string{
 		"postgres":        "conn/p/8c10df4e897f/password",
 		"postgres legacy": "conn/p/8c10df4e897f/password",
 		"redis":           "conn/r/e180149bfffb/password",

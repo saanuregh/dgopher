@@ -15,15 +15,16 @@ import (
 	"dgopher/internal/sshtunnel"
 	"dgopher/internal/sshtunnel/sshtest"
 	"dgopher/internal/testutil/optionalserver"
+	"dgopher/internal/testutil/servers"
 )
 
 // oracleTLSConfig reaches the test server's TCPS listener (compose.yaml),
 // whose certificate names localhost alone; oracleMTLSPort's asks for a
 // client certificate of the test CA too.
-var oracleTLSConfig = Config{Name: "oracle-tls", Engine: Oracle, Host: "localhost", Port: 12484, User: "dgopher", Password: "dgopher",
-	Database: "FREEPDB1"}
+var oracleTLSConfig = Config{Name: "oracle-tls", Engine: Oracle, Host: "localhost", Port: servers.OracleTCPS.Port, User: servers.OracleTCPS.User,
+	Password: servers.OracleTCPS.Password, Database: servers.OracleTCPS.Database}
 
-const oracleMTLSPort = 12485
+var oracleMTLSPort = servers.OracleMTLS.Port
 
 // writeWallet writes an auto-login wallet into a folder of its own and
 // returns the folder.
@@ -76,7 +77,7 @@ func TestOracleWalletRead(t *testing.T) {
 // server's TCPS listeners: verify-full refuses a certificate that names
 // another host, or of a CA the connection does not trust.
 func TestOracleTLS(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	optionalserver.SkipUnless(t, "oracle-tcps")
 	optionalserver.SkipUnless(t, "oracle-tcps-mtls")
 	ctx := context.Background()
@@ -144,7 +145,7 @@ func TestOracleTLS(t *testing.T) {
 // verify-full checks the host the connection names through an SSH tunnel
 // or a proxy too, not the local address the driver dials.
 func TestOracleTLSThroughRoutes(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	optionalserver.SkipUnless(t, "oracle-tcps")
 	ctx := context.Background()
 	socks := proxytest.SOCKS5(t, "proxy-user", "proxy-pass")

@@ -13,6 +13,7 @@ import (
 
 	"dgopher/internal/lists"
 	"dgopher/internal/sqltext"
+	"dgopher/internal/testutil/servers"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -440,7 +441,7 @@ func TestYugabyteDBOwnReadsClassifyAsReads(t *testing.T) {
 // A table of a colocated database has no size of its own, and a table
 // with a secondary index counts it; both list.
 func TestIntegrationYugabyteDBCatalog(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	d := open(t, fixtureOf(t, YugabyteDB))
 	ctx := context.Background()
 	d.SQL.ExecContext(ctx, "DROP DATABASE IF EXISTS it_colocated")
@@ -474,7 +475,7 @@ func TestIntegrationYugabyteDBCatalog(t *testing.T) {
 // waits for; End Session ends the holder's session, and Cancel Query a
 // running statement. Every other page reads.
 func TestIntegrationYugabyteDBActivity(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	d := open(t, fixtureOf(t, YugabyteDB))
 	ctx := context.Background()
 	r, _ := SQL(YugabyteDB)
@@ -592,7 +593,7 @@ func TestIntegrationYugabyteDBActivity(t *testing.T) {
 // and run again. (From 2025.2 the default is Read Committed, which reads
 // the row again instead.)
 func TestIntegrationYugabyteDBConflictHint(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d := open(t, fixtureOf(t, YugabyteDB))
 	a, _ := d.Session(ctx)
@@ -626,7 +627,7 @@ func TestIntegrationYugabyteDBConflictHint(t *testing.T) {
 // pg_dump, where ysql_dump is not installed, backs up a YugabyteDB
 // database as an archive.
 func TestIntegrationYugabyteDBBackup(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d := open(t, fixtureOf(t, YugabyteDB))
 	r, _ := SQL(YugabyteDB)

@@ -13,6 +13,7 @@ import (
 	"dgopher/internal/sshtunnel"
 	"dgopher/internal/sshtunnel/sshtest"
 	"dgopher/internal/testutil/redisserver"
+	"dgopher/internal/testutil/servers"
 )
 
 // deadPort is a port on 127.0.0.1 nothing listens on.
@@ -120,9 +121,9 @@ func TestConnectProgress(t *testing.T) {
 // Through a real server, PostgreSQL and Redis reach done, through an SSH
 // tunnel behind a proxy as directly.
 func TestIntegrationConnectProgress(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	rs := redisserver.Get(t)
-	checkProgressToDone(t, Config{Name: "pg", Engine: Postgres, Host: "127.0.0.1", Port: 15432, User: "postgres", Password: "dgopher", Database: "postgres"})
+	checkProgressToDone(t, Config{Name: "pg", Engine: Postgres, Host: servers.Host, Port: servers.Postgres.Port, User: servers.Postgres.User, Password: servers.Postgres.Password, Database: servers.Postgres.Database})
 	checkProgressToDone(t, Config{Name: "r", Engine: Engine(rs.Engine), Host: redisserver.Host, Port: rs.Port})
 }
 

@@ -2,13 +2,12 @@ package widgets_test
 
 import (
 	"cmp"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"dgopher/internal/testutil/sourcetree"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -58,26 +57,11 @@ func TestUnavailableShowsWhyToTheKeyboard(t *testing.T) {
 // tells the user nothing.
 func TestUnavailableButtonsSayWhy(t *testing.T) {
 	disabled := regexp.MustCompile(`Button\w*\(.*\.Disabled\(`)
-	root := filepath.Join("..", "..")
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return err
+	sourcetree.Lines(t, func(rel string, n int, line string) {
+		if disabled.MatchString(line) {
+			t.Errorf("%s:%d: a disabled button gives no reason: %s", rel, n, strings.TrimSpace(line))
 		}
-		src, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(root, path)
-		for i, line := range strings.Split(string(src), "\n") {
-			if disabled.MatchString(line) {
-				t.Errorf("%s:%d: a disabled button gives no reason: %s", filepath.ToSlash(rel), i+1, strings.TrimSpace(line))
-			}
-		}
-		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 }
 
 // Clicked and When make a button unavailable in one line: the click is

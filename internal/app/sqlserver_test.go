@@ -13,6 +13,7 @@ import (
 	"dgopher/internal/export"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/optionalserver"
+	"dgopher/internal/testutil/servers"
 	"dgopher/internal/ui/query"
 
 	"github.com/egoist/mygo/ui"
@@ -25,8 +26,8 @@ func sqlserverApp(t *testing.T) (*App, *ui.Tester, *connection.Conn) {
 	testutil.Integration(t)
 	optionalserver.SkipUnless(t, "sqlserver")
 	a := newTestApp(t)
-	cn := addConn(a, db.Config{ID: "ss", Name: "ss", Engine: db.SQLServer, Host: "127.0.0.1", Port: 11433, User: "sa", Password: "Dgopher-1",
-		Database: "shop", Env: db.Development})
+	cn := addConn(a, db.Config{ID: "ss", Name: "ss", Engine: db.SQLServer, Host: servers.Host, Port: servers.SQLServer.Port, User: servers.SQLServer.User, Password: servers.SQLServer.Password,
+		Database: servers.SQLServer.Database, Env: db.Development})
 	tt := ui.NewTester(a.view, 1300, 800)
 	connectNow(t, a, tt, cn)
 	return a, tt, cn

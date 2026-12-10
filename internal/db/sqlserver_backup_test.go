@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"dgopher/internal/testutil/servers"
 )
 
 // A backup on the server's disk is a copy-only full backup, which leaves
@@ -136,7 +138,7 @@ func TestSQLServerBackupRules(t *testing.T) {
 // it changed, even with a session of its own open; it is open to all
 // again after.
 func TestIntegrationSQLServerBackupRestore(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	master, _ := sqlserverSession(t)
 	const name = "dgopher_it_backup"
@@ -195,7 +197,7 @@ func TestIntegrationSQLServerBackupRestore(t *testing.T) {
 // to all after. A restore that fails before replacing the database leaves
 // it online as it was; one left restoring says so.
 func TestIntegrationSQLServerRestoreConcurrent(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	master, _ := sqlserverSession(t)
 	const name = "dgopher_it_restore_race"
@@ -297,7 +299,7 @@ func TestIntegrationSQLServerRestoreConcurrent(t *testing.T) {
 // With sqlpackage installed, a database exports to a BACPAC file and
 // imports into an empty database.
 func TestIntegrationSQLServerBacpac(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	if _, err := exec.LookPath("sqlpackage"); err != nil {
 		t.Skip("sqlpackage is not installed")
 	}

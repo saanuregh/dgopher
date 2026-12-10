@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"dgopher/internal/testutil/servers"
 )
 
 // editsTable opens a SQLite file holding t (id, v) with row 1, and a
@@ -291,9 +293,9 @@ func TestApplyBatchCommitsOwnTx(t *testing.T) {
 // open; a batch not from the user's session still commits its own. The
 // flag is the server's, read on a live connection: it needs the server.
 func TestIntegrationApplyBatchMySQLAutocommitOff(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
-	d := open(t, fixture{cfg: Config{Name: "mysql", Engine: MySQL, Host: "127.0.0.1", Port: 13306, User: "root", Password: "dgopher", Database: "shop"},
+	d := open(t, fixture{cfg: Config{Name: "mysql", Engine: MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password, Database: servers.MySQL.Database},
 		setup: []string{`DROP TABLE IF EXISTS zz_apply_batch`, `CREATE TABLE zz_apply_batch (id int PRIMARY KEY) ENGINE=InnoDB`}})
 	t.Cleanup(func() { d.SQL.Exec(`DROP TABLE IF EXISTS zz_apply_batch`) })
 	count := func() int {

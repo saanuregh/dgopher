@@ -11,35 +11,10 @@ import (
 	"testing"
 
 	"dgopher/internal/db"
+	"dgopher/internal/testutil/pins"
 )
 
-var pinEngines = []db.Engine{db.Postgres, db.MySQL, db.ClickHouse, db.SQLite, db.DuckDB, db.Redis, "unknown"}
-
-// pinValues checks the values produce gives against want, by key: each
-// key given must be pinned with the same value, and each pinned key given.
-func pinValues(t *testing.T, name string, want map[string]string, produce func(add func(key, got string))) {
-	t.Helper()
-	seen := map[string]bool{}
-	produce(func(key, got string) {
-		t.Helper()
-		if seen[key] {
-			t.Fatalf("%s: key %q given twice", name, key)
-		}
-		seen[key] = true
-		w, ok := want[key]
-		switch {
-		case !ok:
-			t.Errorf("unpinned %s: %q: %q,", name, key, got)
-		case got != w:
-			t.Errorf("%s %s changed:\n got  %q\n want %q", name, key, got, w)
-		}
-	})
-	for key := range want {
-		if !seen[key] {
-			t.Errorf("%s: %q is pinned but no longer given", name, key)
-		}
-	}
-}
+var pinEngines = pins.Engines[db.Engine]()
 
 // The tint of each engine's icon; grey for one without its own.
 func TestPinEngineColor(t *testing.T) {
@@ -47,7 +22,7 @@ func TestPinEngineColor(t *testing.T) {
 		c := EngineColor(e)
 		return fmt.Sprintf("#%02x%02x%02x%02x", c.R, c.G, c.B, c.A)
 	}
-	pinValues(t, "engine color", map[string]string{
+	pins.Values(t, "engine color", map[string]string{
 		"postgres":   "#336791ff",
 		"mysql":      "#00758fff",
 		"clickhouse": "#d4a10aff",

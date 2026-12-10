@@ -11,6 +11,8 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"dgopher/internal/testutil/servers"
 )
 
 // Each engine's error gives the details it has: a code, and where in the
@@ -26,13 +28,13 @@ func TestDescribeError(t *testing.T) {
 		sql  string
 		want want
 	}{
-		{Config{Engine: Postgres, Host: "127.0.0.1", Port: 15432, User: "postgres", Password: "dgopher", Database: "postgres"}, true,
+		{Config{Engine: Postgres, Host: servers.Host, Port: servers.Postgres.Port, User: servers.Postgres.User, Password: servers.Postgres.Password, Database: servers.Postgres.Database}, true,
 			"SELECT *\nFROM missing_table_x", want{code: true, position: true}},
-		{Config{Engine: Postgres, Host: "127.0.0.1", Port: 15432, User: "postgres", Password: "dgopher", Database: "postgres"}, true,
+		{Config{Engine: Postgres, Host: servers.Host, Port: servers.Postgres.Port, User: servers.Postgres.User, Password: servers.Postgres.Password, Database: servers.Postgres.Database}, true,
 			"SELECT 1/0", want{code: true}},
-		{Config{Engine: MySQL, Host: "127.0.0.1", Port: 13306, User: "root", Password: "dgopher", Database: "shop"}, true,
+		{Config{Engine: MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password, Database: servers.MySQL.Database}, true,
 			"SELECT *\nFRM x", want{code: true, position: true}},
-		{Config{Engine: ClickHouse, Host: "127.0.0.1", Port: 19000, User: "default", Password: "dgopher", Database: "default"}, true,
+		{Config{Engine: ClickHouse, Host: servers.Host, Port: servers.ClickHouse.Port, User: servers.ClickHouse.User, Password: servers.ClickHouse.Password, Database: servers.ClickHouse.Database}, true,
 			"SELECT *\nFRM x", want{code: true, position: true}},
 		{cockroachdbConfig, true, "SELECT *\nFRM x", want{code: true, position: true}},
 		{yugabytedbConfig, true, "SELECT *\nFROM missing_table_x", want{code: true, position: true}},

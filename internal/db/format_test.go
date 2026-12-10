@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"dgopher/internal/sqltext"
+	"dgopher/internal/testutil/servers"
 )
 
 func TestLiteral(t *testing.T) {
@@ -120,7 +121,7 @@ func TestLiteralRoundTrip(t *testing.T) {
 	if testing.Short() {
 		return
 	}
-	integration(t)
+	servers.Integration(t)
 	hostile := []string{`it's`, `back\slash`, `\'; DROP TABLE x; --`, "new\nline", `trailing\`, `''`}
 	for _, f := range fixtures(t) {
 		t.Run(f.cfg.Name, func(t *testing.T) {
@@ -286,15 +287,15 @@ func TestCursorSQLiteStorageClass(t *testing.T) {
 func TestCursorTextIsString(t *testing.T) {
 	binary := map[Engine]string{Postgres: "bytea", CockroachDB: "bytea", YugabyteDB: "bytea", TimescaleDB: "bytea", MySQL: "BLOB", MariaDB: "BLOB", TiDB: "BLOB", SQLite: "BLOB", DuckDB: "BLOB",
 		SQLServer: "VARBINARY(10)", Oracle: "RAW(10)"}
-	servers := os.Getenv("DGOPHER_IT") != ""
-	if servers {
-		integration(t)
+	withServers := os.Getenv("DGOPHER_IT") != ""
+	if withServers {
+		servers.Integration(t)
 	}
 	for _, f := range fixtures(t) {
 		if f.cfg.Engine == ClickHouse {
 			continue
 		}
-		if !f.cfg.Engine.IsFile() && !servers {
+		if !f.cfg.Engine.IsFile() && !withServers {
 			continue
 		}
 		t.Run(f.cfg.Name, func(t *testing.T) { cursorTextIsString(t, f, binary[f.cfg.Engine]) })

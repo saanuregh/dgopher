@@ -1,43 +1,19 @@
 package widgets
 
 import (
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
-)
 
-// eachSourceLine calls fn with every line of the app's source that is not
-// a test's, and its path from internal/.
-func eachSourceLine(t *testing.T, fn func(rel string, n int, line string)) {
-	t.Helper()
-	root := filepath.Join("..", "..")
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return err
-		}
-		src, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(root, path)
-		for i, line := range strings.Split(string(src), "\n") {
-			fn(filepath.ToSlash(rel), i+1, line)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
+	"dgopher/internal/testutil/sourcetree"
+)
 
 // A tinted fill takes its strength by name (tints.go): a notice reads as
 // strongly in one view as in another. Stronger fills, as a chart's or a
 // plan's bars, are drawings, not tints.
 func TestTintsAreNamed(t *testing.T) {
 	raw := regexp.MustCompile(`Background\([^()]*(Danger|Warning|Success|Accent|col)\.Alpha\(0\.[0-2][0-9]*\)\)`)
-	eachSourceLine(t, func(rel string, n int, line string) {
+	sourcetree.Lines(t, func(rel string, n int, line string) {
 		if rel != "ui/widgets/tints.go" && raw.MatchString(line) {
 			t.Errorf("%s:%d: a tint's strength as a number: %s", rel, n, strings.TrimSpace(line))
 		}
@@ -55,7 +31,7 @@ func TestBarsUseNamedPaddings(t *testing.T) {
 		"ui/chat/view.go":      true, // the chat's composer: more room under its buttons
 	}
 	found := map[string]int{}
-	eachSourceLine(t, func(rel string, n int, line string) {
+	sourcetree.Lines(t, func(rel string, n int, line string) {
 		if !raw.MatchString(line) {
 			return
 		}
@@ -87,7 +63,7 @@ func TestHandBuiltButtonsAreCounted(t *testing.T) {
 		"ui/query/plan.go":          3, // a plan's advice, step and flame bar
 	}
 	got := map[string]int{}
-	eachSourceLine(t, func(rel string, _ int, line string) {
+	sourcetree.Lines(t, func(rel string, _ int, line string) {
 		if !strings.HasPrefix(rel, "ui/widgets/") {
 			got[rel] += strings.Count(line, "ui.ButtonBase(")
 		}

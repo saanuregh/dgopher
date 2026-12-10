@@ -27,6 +27,7 @@ import (
 	"dgopher/internal/sshtunnel"
 	"dgopher/internal/sshtunnel/sshtest"
 	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/pins"
 	"dgopher/internal/testutil/redisserver"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
@@ -66,7 +67,7 @@ func openedOn(a *App, cn *connection.Conn, tabs int) string {
 // The key browser opens instead of an editor for a key-value engine, and
 // the console for a document engine (app.go NewQueryTab).
 func TestPinNewQueryTabByEngine(t *testing.T) {
-	pinValues(t, "new query tab", map[string]string{
+	pins.Values(t, "new query tab", map[string]string{
 		"postgres":   "tabs+1 (editor) waiting=1 node open=false",
 		"mysql":      "tabs+1 (editor) waiting=1 node open=false",
 		"clickhouse": "tabs+1 (editor) waiting=1 node open=false",
@@ -90,7 +91,7 @@ func TestPinNewQueryTabByEngine(t *testing.T) {
 // console for MongoDB, and opens the node to connect it for the others
 // (nav.go activate).
 func TestPinActivateConnectionByEngine(t *testing.T) {
-	pinValues(t, "activate connection", map[string]string{
+	pins.Values(t, "activate connection", map[string]string{
 		"postgres":   "tabs+0 (none) waiting=1 node open=true",
 		"mysql":      "tabs+0 (none) waiting=1 node open=true",
 		"clickhouse": "tabs+0 (none) waiting=1 node open=true",
@@ -113,7 +114,7 @@ func TestPinActivateConnectionByEngine(t *testing.T) {
 // A Redis or MongoDB connection's node has no children; the others' show
 // their state (nav.go navChildren).
 func TestPinConnectionNodeChildrenByEngine(t *testing.T) {
-	pinValues(t, "connection node children", map[string]string{
+	pins.Values(t, "connection node children", map[string]string{
 		"postgres":   "[\"Connecting…\"]",
 		"mysql":      "[\"Connecting…\"]",
 		"clickhouse": "[\"Connecting…\"]",
@@ -141,7 +142,7 @@ func TestPinConnectionNodeChildrenByEngine(t *testing.T) {
 // console for MongoDB and the SQL tools for the others; its Connect opens
 // the key browser for Redis and the console for MongoDB (nav.go navMenu).
 func TestPinConnectionMenuByEngine(t *testing.T) {
-	pinValues(t, "connection menu", map[string]string{
+	pins.Values(t, "connection menu", map[string]string{
 		"postgres menu":      "Connect | New SQL Editor | Run SQL File… | Search Objects… | Server Activity | Users and Privileges | Catalog Queries | - | Back Up… | Restore… | - | Edit Connection… | Duplicate | New Folder… | - | Delete Connection…",
 		"postgres connect":   "tabs+0 (none) waiting=1 node open=true",
 		"mysql menu":         "Connect | New SQL Editor | Run SQL File… | Search Objects… | Server Activity | Users and Privileges | Catalog Queries | - | Back Up… | Restore… | - | Edit Connection… | Duplicate | New Folder… | - | Delete Connection…",
@@ -180,7 +181,7 @@ func TestPinConnectionMenuByEngine(t *testing.T) {
 // The palette's Open of a connection opens the key browser for Redis, the
 // console for MongoDB and an editor for the others (palette.go).
 func TestPinPaletteOpenByEngine(t *testing.T) {
-	pinValues(t, "palette open", map[string]string{
+	pins.Values(t, "palette open", map[string]string{
 		"postgres":   "tabs+1 (editor) waiting=1 node open=false",
 		"mysql":      "tabs+1 (editor) waiting=1 node open=false",
 		"clickhouse": "tabs+1 (editor) waiting=1 node open=false",
@@ -209,7 +210,7 @@ func TestPinPaletteOpenByEngine(t *testing.T) {
 // The welcome page's row of a connection opens the key browser for Redis,
 // the console for MongoDB and an editor for the others (layout.go welcome).
 func TestPinWelcomeOpenByEngine(t *testing.T) {
-	pinValues(t, "welcome open", map[string]string{
+	pins.Values(t, "welcome open", map[string]string{
 		"postgres":   "tabs+1 (editor) waiting=1 node open=false",
 		"mysql":      "tabs+1 (editor) waiting=1 node open=false",
 		"clickhouse": "tabs+1 (editor) waiting=1 node open=false",
@@ -240,7 +241,7 @@ func TestPinSavedTabKindsByEngine(t *testing.T) {
 		kinds = append(kinds, k)
 	}
 	slices.Sort(kinds)
-	pinValues(t, "saved tab kinds", map[string]string{
+	pins.Values(t, "saved tab kinds", map[string]string{
 		"postgres":   "activity diagram search table users",
 		"mysql":      "activity diagram search table users",
 		"clickhouse": "activity diagram search table users",
@@ -266,7 +267,7 @@ func TestPinSavedTabKindsByEngine(t *testing.T) {
 // cancels a query on the others (activity.go act). An engine without
 // activity pages is given PostgreSQL's, to reach the choice.
 func TestPinActivityStopByEngine(t *testing.T) {
-	pinValues(t, "activity stop", map[string]string{
+	pins.Values(t, "activity stop", map[string]string{
 		"postgres":   "title=\"Cancel this query?\" preview=\"SELECT pg_cancel_backend(42)\"",
 		"mysql":      "title=\"Cancel this query?\" preview=\"KILL QUERY 42\"",
 		"clickhouse": "title=\"Cancel this query?\" preview=\"KILL QUERY WHERE query_id = 42 ASYNC\"",
@@ -298,7 +299,7 @@ func TestPinActivityStopByEngine(t *testing.T) {
 // topology, by engine and topology (connform.go config). The form knows
 // no unknown engine: its label reads as PostgreSQL's.
 func TestPinConnectionFormKeepsRedisFields(t *testing.T) {
-	pinValues(t, "connection form redis fields", map[string]string{
+	pins.Values(t, "connection form redis fields", map[string]string{
 		"postgres Single server sep \"/\"":   "engine=postgres separator=\"\" database=\"3\" redis={Mode: Nodes: Master: SentinelUser: SentinelPassword:}",
 		"postgres Single server sep \":\"":   "engine=postgres separator=\"\" database=\"3\" redis={Mode: Nodes: Master: SentinelUser: SentinelPassword:}",
 		"postgres Cluster sep \"/\"":         "engine=postgres separator=\"\" database=\"3\" redis={Mode: Nodes: Master: SentinelUser: SentinelPassword:}",
@@ -375,7 +376,7 @@ func TestPinConnectionFormKeepsRedisFields(t *testing.T) {
 // optionsSection, opened).
 func TestPinConnectionFormRedisFieldsShown(t *testing.T) {
 	labels := []string{"Topology", "Key separator", "Statement timeout"}
-	pinValues(t, "connection form redis fields shown", map[string]string{
+	pins.Values(t, "connection form redis fields shown", map[string]string{
 		"postgres":   "Statement timeout",
 		"mysql":      "Statement timeout",
 		"clickhouse": "Statement timeout",
@@ -410,7 +411,7 @@ func TestPinConnectionFormRedisFieldsShown(t *testing.T) {
 // stops at Validate in its own opener, which another opener's engine check
 // would stop first.
 func TestPinConnectionTestOpensByEngine(t *testing.T) {
-	pinValues(t, "connection test", map[string]string{
+	pins.Values(t, "connection test", map[string]string{
 		"postgres":   "ok=false a host is required",
 		"mysql":      "ok=false a host is required",
 		"clickhouse": "ok=false a host is required",
@@ -446,7 +447,7 @@ func TestPinConnectionTestOpensByEngine(t *testing.T) {
 // connection's other nodes and a MongoDB connection's other hosts count,
 // others' do not (connform.go destination and remote).
 func TestPinDestinationByEngine(t *testing.T) {
-	pinValues(t, "destination", map[string]string{
+	pins.Values(t, "destination", map[string]string{
 		"postgres":   "destination=\"127.0.0.1:7000\" remote=false",
 		"mysql":      "destination=\"127.0.0.1:7000\" remote=false",
 		"clickhouse": "destination=\"127.0.0.1:7000\" remote=false",
@@ -468,7 +469,7 @@ func TestPinDestinationByEngine(t *testing.T) {
 // own opener, which another opener's engine check would stop first. The
 // connect is audited either way.
 func TestPinConnectOpensByEngine(t *testing.T) {
-	pinValues(t, "connect", map[string]string{
+	pins.Values(t, "connect", map[string]string{
 		"postgres":   "status=failed err=\"a host is required\" sql=false redis=false doc=false audited=true",
 		"mysql":      "status=failed err=\"a host is required\" sql=false redis=false doc=false audited=true",
 		"clickhouse": "status=failed err=\"a host is required\" sql=false redis=false doc=false audited=true",

@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"dgopher/internal/testutil/servers"
 )
 
 // A pool knows when it was last used: as it opened, then by a statement,
@@ -62,9 +64,9 @@ func TestLastUsed(t *testing.T) {
 // A statement on another database of a PostgreSQL server uses the pool
 // it came from.
 func TestLastUsedOtherDatabase(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
-	d, err := Open(ctx, Config{Name: "pg", Engine: Postgres, Host: "127.0.0.1", Port: 15432, User: "postgres", Password: "dgopher", Database: "postgres"}, nil)
+	d, err := Open(ctx, Config{Name: "pg", Engine: Postgres, Host: servers.Host, Port: servers.Postgres.Port, User: servers.Postgres.User, Password: servers.Postgres.Password, Database: servers.Postgres.Database}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

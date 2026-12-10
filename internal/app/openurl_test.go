@@ -2,15 +2,6 @@ package app
 
 import (
 	"database/sql"
-	"io/fs"
-	"os"
-	"path/filepath"
-	"slices"
-	"strconv"
-	"strings"
-	"testing"
-	"time"
-
 	"dgopher/internal/cloudstorage"
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
@@ -20,6 +11,14 @@ import (
 	"dgopher/internal/testutil/s3server"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -373,4 +372,19 @@ func TestSignedURLTabMark(t *testing.T) {
 		t.Fatalf("no tooltip: %q", tt.Texts())
 	}
 	testutil.Snapshot(t, tt, "signed-url-tab-mark")
+}
+
+func TestConnectionFromURL(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.view, 1200, 800)
+	a.openConnForm(nil)
+	tt.Frame()
+	f := a.dialogSlots.connForm
+	f.query = "mysql://app:pw@db.internal:3307/shop?tls=true"
+	a.fillFromURL(f)
+	if f.engine != "MySQL" || f.cfg.Host != "db.internal" || f.port != "3307" || f.cfg.Password != "pw" || f.query != "" || f.tls != tlsLabels[db.TLSVerifyFull] {
+		t.Fatalf("form %+v", f)
+	}
+	tt.Frame()
+	testutil.Snapshot(t, tt, "connection-from-url")
 }

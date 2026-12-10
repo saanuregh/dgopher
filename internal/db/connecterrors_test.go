@@ -17,6 +17,7 @@ import (
 	"dgopher/internal/netproxy"
 	"dgopher/internal/netproxy/proxytest"
 	"dgopher/internal/sshtunnel"
+	"dgopher/internal/testutil/servers"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/proto"
 	"github.com/go-sql-driver/mysql"
@@ -96,7 +97,7 @@ func TestHintsForEveryKind(t *testing.T) {
 // A read-only connection saved as MySQL that reaches TiDB fails to
 // connect, as TiDB refuses the read-only setting: the hint names the fix.
 func TestIntegrationTiDBRefusesReadOnlyAsMySQL(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	cfg := fixtureOf(t, TiDB).cfg
 	cfg.Engine, cfg.ReadOnly = MySQL, true
 	d, err := Open(context.Background(), cfg, nil)

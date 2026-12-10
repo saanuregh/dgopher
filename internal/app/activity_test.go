@@ -1,13 +1,15 @@
 package app
 
 import (
+	"context"
+	"dgopher/internal/db"
+	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/redisserver"
+	"dgopher/internal/testutil/servers"
+	"dgopher/internal/ui/dataview"
 	"slices"
 	"strings"
 	"testing"
-
-	"dgopher/internal/db"
-	"dgopher/internal/testutil"
-	"dgopher/internal/ui/dataview"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -84,5 +86,186 @@ func TestActivityRowWithoutSession(t *testing.T) {
 			t.Fatalf("terminate %v: alert %+v", terminate, al)
 		}
 		a.alerts = nil
+	}
+}
+
+func TestServerActivity(t *testing.T) {
+	testutil.Integration(t)
+	rs := redisserver.Get(t)
+	a := newTestApp(t)
+	cases := []db.Config{
+		testutil.PGConfig(),
+		{ID: "my", Name: "my", Engine: db.MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password, Database: servers.MySQL.Database},
+		{ID: "ch", Name: "ch", Engine: db.ClickHouse, Host: servers.Host, Port: servers.ClickHouse.Port, User: servers.ClickHouse.User, Password: servers.ClickHouse.Password},
+		{ID: "rd", Name: "rd", Engine: db.Engine(rs.Engine), Host: redisserver.Host, Port: rs.Port},
+	}
+	tt := ui.NewTester(a.view, 1360, 760)
+	for _, cfg := range cases {
+		cn := addConn(a, cfg)
+		a.openActivity(cn)
+		testutil.WaitFor(t, tt, cfg.Name+" activity", func() bool {
+			at, ok := a.ActiveTab().(*activityTab)
+			return ok && at.conn == cn
+		})
+		at := a.ActiveTab().(*activityTab)
+		// Every page reads; one may fail only to say what the server lacks.
+		for i, page := range at.pages {
+			if i > 0 {
+				at.showPage(i)
+			}
+			testutil.WaitFor(t, tt, cfg.Name+" "+page.Name, func() bool {
+				return !at.loading && (at.src.Cols != nil || at.metrics != nil || at.err != "")
+			})
+			if at.err != "" && (page.Hint == "" || !strings.Contains(at.err, page.Hint)) {
+				t.Fatalf("%s %s: %s", cfg.Name, page.Name, at.err)
+			}
+			testutil.Snapshot(t, tt, "activity-"+string(cfg.Engine)+"-"+strings.ToLower(page.Name))
+		}
+	}
+}
+
+// The Version tile of a server of Redis's family is its own: Valkey's,
+// not the Redis 7.2.4 it reports for compatibility.
+func TestRedisActivityVersion(t *testing.T) {
+	testutil.Integration(t)
+	rs := redisserver.Get(t)
+	cfg := db.Config{ID: "rd", Name: "rd", Engine: db.Engine(rs.Engine), Host: redisserver.Host, Port: rs.Port}
+	kv, err := db.OpenRedis(context.Background(), cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, version, err := kv.Identify(context.Background())
+	kv.Close()
+	if err != nil || version == "" {
+		t.Fatalf("identified version %q, %v", version, err)
+	}
+	a := newTestApp(t)
+	cn := addConn(a, cfg)
+	tt := ui.NewTester(a.view, 1360, 760)
+	a.openActivity(cn)
+	testutil.WaitFor(t, tt, "the figures", func() bool {
+		at, ok := a.ActiveTab().(*activityTab)
+		return ok && !at.loading && at.info != nil
+	})
+	tt.Frame()
+	if !tt.HasText(version) || rs.Valkey() && tt.HasText("7.2.4") {
+		t.Fatalf("the activity shows %q, not version %q", tt.Texts(), version)
+	}
+}
+
+// A Metrics page reads twice for its rates.
+func TestClickHouseMetrics(t *testing.T) {
+	testutil.Integration(t)
+	a := newTestApp(t)
+	cn := addConn(a, db.Config{ID: "ch", Name: "ch", Engine: db.ClickHouse, Host: servers.Host, Port: servers.ClickHouse.Port, User: servers.ClickHouse.User, Password: servers.ClickHouse.Password})
+	tt := ui.NewTester(a.view, 1360, 760)
+	a.openActivity(cn)
+	testutil.WaitFor(t, tt, "the activity", func() bool { _, ok := a.ActiveTab().(*activityTab); return ok })
+	at := a.ActiveTab().(*activityTab)
+	at.showPage(slices.IndexFunc(at.pages, func(p db.ActivityPage) bool { return p.Metrics }))
+	testutil.WaitFor(t, tt, "two reads", func() bool { return at.before != nil })
+	if at.err != "" || at.metrics["uptime"] <= 0 || !tt.HasText("Queries per second") || !at.metricsAt.After(at.beforeAt) {
+		t.Fatalf("metrics %v: %q", at.metrics, at.err)
+	}
+}
+
+// The session chosen in the activity stays chosen as refreshes reorder
+// the sessions: Stop never reaches another one.
+func TestActivityKeepsTheChosenSession(t *testing.T) {
+	a := newTestApp(t)
+	at := &activityTab{a: a, grid: dataview.NewGrid()}
+	cols := []db.ColumnInfo{{Name: "pid"}, {Name: "user"}}
+	at.adopt(dataview.Source{Cols: cols, Rows: [][]any{{int64(11), "ada"}, {int64(22), "grace"}}}, nil)
+	at.grid.ViewOrder(&at.src)
+	at.grid.SelRow = 1
+	if row := at.selected(); db.Display(row[0]) != "22" {
+		t.Fatalf("chose %v", row)
+	}
+	// Grace's session now comes first, a new one second.
+	at.adopt(dataview.Source{Cols: cols, Rows: [][]any{{int64(22), "grace"}, {int64(33), "eve"}, {int64(11), "ada"}}}, nil)
+	at.grid.ViewOrder(&at.src)
+	if row := at.selected(); row == nil || db.Display(row[0]) != "22" {
+		t.Fatalf("after the refresh, the choice is %v", row)
+	}
+	// Gone: nothing is chosen.
+	at.adopt(dataview.Source{Cols: cols, Rows: [][]any{{int64(11), "ada"}}}, nil)
+	at.grid.ViewOrder(&at.src)
+	if row := at.selected(); row != nil {
+		t.Fatalf("an ended session is still chosen: %v", row)
+	}
+}
+
+// The Locks page shows a session waiting for a lock, and the session it
+// waits for.
+func TestLocksShowWhoWaits(t *testing.T) {
+	testutil.Integration(t)
+	testutil.SeedPostgres(t)
+	for _, c := range []struct {
+		cfg               db.Config
+		setup, hold, wait []string
+	}{
+		{cfg: testutil.PGConfig(),
+			hold: []string{"BEGIN", "LOCK TABLE shop.customers IN ACCESS EXCLUSIVE MODE"},
+			wait: []string{"SELECT count(*) FROM shop.customers"}},
+		{cfg: db.Config{ID: "my", Name: "my", Engine: db.MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password, Database: servers.MySQL.Database},
+			setup: []string{"DROP TABLE IF EXISTS it_locks", "CREATE TABLE it_locks (id int primary key, n int)", "INSERT INTO it_locks VALUES (1, 0)"},
+			hold:  []string{"START TRANSACTION", "SELECT * FROM it_locks WHERE id = 1 FOR UPDATE"},
+			wait:  []string{"UPDATE it_locks SET n = 1 WHERE id = 1"}},
+	} {
+		t.Run(string(c.cfg.Engine), func(t *testing.T) {
+			ctx := context.Background()
+			d, err := db.Open(ctx, c.cfg, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			for _, q := range c.setup {
+				if _, err := d.SQL.ExecContext(ctx, q); err != nil {
+					t.Fatal(q, err)
+				}
+			}
+			holder, _ := d.SQL.Conn(ctx)
+			waiter, _ := d.SQL.Conn(ctx)
+			for _, q := range c.hold {
+				if _, err := holder.ExecContext(ctx, q); err != nil {
+					t.Fatal(q, err)
+				}
+			}
+			waited := make(chan error, 1)
+			go func() {
+				_, err := waiter.ExecContext(ctx, c.wait[0])
+				waited <- err
+			}()
+			defer func() {
+				holder.ExecContext(ctx, "ROLLBACK")
+				<-waited
+				holder.Close()
+				waiter.Close()
+			}()
+			a := newTestApp(t)
+			cn := addConn(a, c.cfg)
+			tt := ui.NewTester(a.view, 1360, 760)
+			a.openActivity(cn)
+			testutil.WaitFor(t, tt, "the activity", func() bool { _, ok := a.ActiveTab().(*activityTab); return ok })
+			at := a.ActiveTab().(*activityTab)
+			at.showPage(slices.IndexFunc(at.pages, func(p db.ActivityPage) bool { return p.Name == "Locks" }))
+			waitsFor := -1
+			testutil.WaitFor(t, tt, "a lock waited for", func() bool {
+				if at.loading || at.src.Cols == nil {
+					return false
+				}
+				waitsFor = slices.IndexFunc(at.src.Cols, func(col db.ColumnInfo) bool { return col.Name == "waits_for" })
+				for _, r := range at.src.Rows {
+					if r[waitsFor] != nil && db.Display(r[waitsFor]) != "" {
+						return true
+					}
+				}
+				at.refresh()
+				return false
+			})
+			if at.err != "" {
+				t.Fatal(at.err)
+			}
+		})
 	}
 }

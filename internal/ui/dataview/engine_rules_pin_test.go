@@ -17,6 +17,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/pins"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -26,32 +27,6 @@ var pinEngines = []db.Engine{db.Postgres, db.MySQL, db.ClickHouse, db.SQLite, db
 // sqlDialectEngines are the engines with a Dialect: what quotes names
 // cannot be reached for Redis or an unknown engine.
 var sqlDialectEngines = []db.Engine{db.Postgres, db.MySQL, db.ClickHouse, db.SQLite, db.DuckDB}
-
-// pinValues checks the values produce gives against want, by key: each
-// key given must be pinned with the same value, and each pinned key given.
-func pinValues(t *testing.T, name string, want map[string]string, produce func(add func(key, got string))) {
-	t.Helper()
-	seen := map[string]bool{}
-	produce(func(key, got string) {
-		t.Helper()
-		if seen[key] {
-			t.Fatalf("%s: key %q given twice", name, key)
-		}
-		seen[key] = true
-		w, ok := want[key]
-		switch {
-		case !ok:
-			t.Errorf("unpinned %s: %q: %q,", name, key, got)
-		case got != w:
-			t.Errorf("%s %s changed:\n got  %q\n want %q", name, key, got, w)
-		}
-	})
-	for key := range want {
-		if !seen[key] {
-			t.Errorf("%s: %q is pinned but no longer given", name, key)
-		}
-	}
-}
 
 // The grid's filters as SQL: a LIKE of each engine's, and its literals.
 func TestPinFilterSQL(t *testing.T) {
@@ -68,7 +43,7 @@ func TestPinFilterSQL(t *testing.T) {
 		{"in", rowCond{op: "in", vals: []any{"x", []byte{1}, nil}}},
 		{"between", rowCond{op: "between", vals: []any{int64(1), int64(9)}}},
 	}
-	pinValues(t, "filter sql", map[string]string{
+	pins.Values(t, "filter sql", map[string]string{
 		"postgres contains":       "CAST(col AS TEXT) ILIKE E'%50\\\\%\\\\_off\\\\\\\\%'",
 		"postgres not contains":   "CAST(col AS TEXT) NOT ILIKE '%it''s%'",
 		"postgres prefix":         "CAST(col AS TEXT) ILIKE 'a%'",
@@ -133,7 +108,7 @@ func TestPinFilterSQL(t *testing.T) {
 func TestPinGeneratedSQL(t *testing.T) {
 	cols := []db.ColumnInfo{{Name: "id", Type: "integer"}, {Name: "name", Type: "text"}, {Name: "blob", Type: "bytea"}}
 	src := &Source{Cols: cols, Rows: [][]any{{int64(1), "it's", []byte{0xca, 0xfe}}}}
-	pinValues(t, "generated sql", map[string]string{
+	pins.Values(t, "generated sql", map[string]string{
 		"postgres upsert":                "INSERT INTO \"s\".\"t\" (\"id\", \"name\", \"blob\")\nVALUES (:id, :name, :blob)\nON CONFLICT (\"id\") DO UPDATE SET \"name\" = EXCLUDED.\"name\", \"blob\" = EXCLUDED.\"blob\";",
 		"postgres upsert of keys only":   "INSERT INTO \"s\".\"t\" (\"id\", \"name\", \"blob\")\nVALUES (:id, :name, :blob)\nON CONFLICT (\"id\", \"name\", \"blob\") DO NOTHING;",
 		"postgres upsert without key":    "-- No unique key: the database cannot tell an existing row from a new one.\nINSERT INTO \"s\".\"t\" (\"id\", \"name\", \"blob\")\nVALUES (:id, :name, :blob);",
@@ -190,7 +165,7 @@ func TestPinGeneratedSQL(t *testing.T) {
 func TestPinJSONPath(t *testing.T) {
 	jsonPath := func(e db.Engine, col string, path []any, leaf bool) string { return JSONPath(e, col, path, leaf) }
 	paths := [][]any{{"a"}, {"a", 0, "b"}, {"it's", `back\slash`, "has space"}}
-	pinValues(t, "json path", map[string]string{
+	pins.Values(t, "json path", map[string]string{
 		"postgres [a] leaf=false":                            "doc->'a'",
 		"postgres [a] leaf=true":                             "doc->>'a'",
 		"postgres [a 0 b] leaf=false":                        "doc->'a'->0->'b'",
@@ -255,7 +230,7 @@ func TestPinProfile(t *testing.T) {
 	isComparable := func(r db.SQLRules, typ string) bool { return r.Comparable(typ) }
 	types := []string{"json", "jsonb", "point", "Map(String, UInt8)", "JSON", "Nested(a Int8)", "Variant(String)", "text", "integer"}
 	cols := []db.ColumnInfo{{Name: "n", Type: "integer"}, {Name: "doc", Type: "json"}}
-	pinValues(t, "profile", map[string]string{
+	pins.Values(t, "profile", map[string]string{
 		"postgres comparable":        "json=false jsonb=true point=false Map(String, UInt8)=true JSON=false Nested(a Int8)=true Variant(String)=true text=true integer=true",
 		"postgres server profiles":   "[{name:n typ:integer col:0 count:10 nulls:1 distinct:3 min:1 max:5 avg:2.5 median: bins:[] top:[]} {name:doc typ:json col:0 count:10 nulls:2 distinct:-1 min: max: avg: median: bins:[] top:[]}] <nil>",
 		"mysql comparable":           "json=true jsonb=true point=true Map(String, UInt8)=true JSON=true Nested(a Int8)=true Variant(String)=true text=true integer=true",
@@ -303,7 +278,7 @@ func TestPinProfile(t *testing.T) {
 // The key column a new table starts with.
 func TestPinFirstColumn(t *testing.T) {
 	first := func(e db.Engine) db.ColumnDesign { return FirstColumn(e) }
-	pinValues(t, "first column", map[string]string{
+	pins.Values(t, "first column", map[string]string{
 		"postgres":   "{Was: Name:id Type:bigint Nullable:false Default: PrimaryKey:true AutoIncrement:true Comment: Extra: Generated:false}",
 		"mysql":      "{Was: Name:id Type:bigint Nullable:false Default: PrimaryKey:true AutoIncrement:true Comment: Extra: Generated:false}",
 		"clickhouse": "{Was: Name:id Type:UInt64 Nullable:false Default: PrimaryKey:true AutoIncrement:false Comment: Extra: Generated:false}",
@@ -322,7 +297,7 @@ func TestPinFirstColumn(t *testing.T) {
 // What the table form shows, and what it cannot change, by engine.
 func TestPinTableForm(t *testing.T) {
 	labels := []string{"Columns", "Indexes", "Foreign Keys", "Checks", "Auto", "Comment", "Name", "Type"}
-	pinValues(t, "table form", map[string]string{
+	pins.Values(t, "table form", map[string]string{
 		"postgres fixed":   "",
 		"mysql fixed":      "",
 		"clickhouse fixed": "A ClickHouse table's sorting key is fixed when it is made.",
@@ -361,7 +336,7 @@ func TestPinTableForm(t *testing.T) {
 // The grid's and the diagram's engine rules: an UPDATE to DEFAULT, the
 // order of a table's rows, true and false typed in, foreign keys drawn.
 func TestPinViewerRules(t *testing.T) {
-	pinValues(t, "viewer rules", map[string]string{
+	pins.Values(t, "viewer rules", map[string]string{
 		"postgres":          "noDefaultUpdate=false countStop=\"\" diagram=\"\" true=true false=false tinyint=1",
 		"mysql":             "noDefaultUpdate=false countStop=\"\" diagram=\"\" true=1 false=0 tinyint=1",
 		"clickhouse":        "noDefaultUpdate=false countStop=\"\" diagram=\"ClickHouse has no foreign keys.\" true=true false=false tinyint=1",
@@ -399,7 +374,7 @@ func TestPinViewerRules(t *testing.T) {
 // transaction open there.
 func TestPinCountStopOnSharedConnection(t *testing.T) {
 	ctx := context.Background()
-	pinValues(t, "count stop", map[string]string{
+	pins.Values(t, "count stop", map[string]string{
 		"duckdb": "idle=\"\" in a transaction=\"Stopping the count would abort the transaction open on duckdb.\"",
 		"sqlite": "idle=\"\" in a transaction=\"\"",
 	}, func(add func(key, got string)) {

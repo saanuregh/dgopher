@@ -6,12 +6,13 @@ import (
 	"time"
 
 	"dgopher/internal/testutil/redisserver"
+	"dgopher/internal/testutil/servers"
 )
 
 // TestIntegrationRedisPubSubAndGroups listens to a channel and a pattern,
 // and reads a stream's consumer groups.
 func TestIntegrationRedisPubSubAndGroups(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	rs := redisserver.Get(t)
 	ctx := context.Background()
 	k, err := OpenRedis(ctx, Config{Name: "r", Engine: Engine(rs.Engine), Host: redisserver.Host, Port: rs.Port, Database: "6"}, nil)

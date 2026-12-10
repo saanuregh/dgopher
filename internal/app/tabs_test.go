@@ -1,25 +1,23 @@
 package app
 
 import (
-	"os"
-	"path/filepath"
-	"slices"
-	"strings"
-	"testing"
-
 	"dgopher/internal/connection"
 	"dgopher/internal/datamodel"
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
-	"dgopher/internal/store"
-	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/redisserver"
 	"dgopher/internal/ui/dashboard"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/modelview"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/redis"
 	"dgopher/internal/ui/widgets"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -267,11 +265,7 @@ func TestTabOverflowList(t *testing.T) {
 
 // A pinned editor is pinned again, first, after a restart.
 func TestPinnedEditorRestored(t *testing.T) {
-	st, _ := store.Open(t.TempDir(), storetest.MemorySecrets())
-	a := startApp(t, st)
-	if _, err := a.addProject(newProjectDir(t, "p")); err != nil {
-		t.Fatal(err)
-	}
+	a, st := newAppWithProject(t, "p")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	a.saveProject(a.projects[0])
 	tt := ui.NewTester(a.view, 1000, 700)
@@ -602,5 +596,24 @@ func TestCloseAllTabsKey(t *testing.T) {
 	tt.Frame()
 	if got := order(a.current); got != "a*" {
 		t.Fatalf("after Close All Tabs: %s", got)
+	}
+}
+
+// A new editor on a Redis connection is its Redis tab, opened once.
+func TestRedisTab(t *testing.T) {
+	testutil.Integration(t)
+	rs := redisserver.Get(t)
+	a := newTestApp(t)
+	cn := addConn(a, db.Config{ID: "r", Name: "Cache", Engine: db.Engine(rs.Engine), Host: redisserver.Host, Port: rs.Port, Database: "2", Env: db.Staging})
+	tt := ui.NewTester(a.view, 1100, 760)
+	a.NewQueryTab(cn, "", "")
+	testutil.WaitFor(t, tt, "the redis tab", func() bool { return a.current.tabs().Len() == 1 })
+	if _, ok := a.current.tabs().At(0).(*redis.Tab); !ok {
+		t.Fatalf("tab %T", a.current.tabs().At(0))
+	}
+	a.NewQueryTab(cn, "", "")
+	tt.Frame()
+	if a.current.tabs().Len() != 1 || a.current.tabs().ActiveIndex() != 0 {
+		t.Fatalf("%d tabs, active %d", a.current.tabs().Len(), a.current.tabs().ActiveIndex())
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/servers"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -19,7 +20,7 @@ func TestTLSStateShown(t *testing.T) {
 	testutil.Integration(t)
 	pg := testutil.PGConfig()
 	pg.TLS = db.TLSPrefer
-	my := db.Config{ID: "my", Name: "Shop (MySQL)", Engine: db.MySQL, Host: "127.0.0.1", Port: 13306, User: "root", Password: "dgopher", Database: "shop", TLS: db.TLSPrefer}
+	my := db.Config{ID: "my", Name: "Shop (MySQL)", Engine: db.MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password, Database: servers.MySQL.Database, TLS: db.TLSPrefer}
 	for _, c := range []struct {
 		cfg  db.Config
 		want string

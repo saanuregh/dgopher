@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"dgopher/internal/testutil/servers"
 )
 
 // Keep-alive pings a session that has sent nothing for the interval, and
@@ -103,7 +105,7 @@ func TestKeepAliveForgetsClosedSessions(t *testing.T) {
 // Against PostgreSQL, the ping goes on the session's own connection, and
 // a statement after it runs as before.
 func TestIntegrationKeepAlivePostgres(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	cfg := fixtureOf(t, Postgres).cfg
 	cfg.Name = "keep-alive-pg"
@@ -146,7 +148,7 @@ func TestIntegrationKeepAlivePostgres(t *testing.T) {
 // open lets the next statement fail with ErrTxLost, never run it on a new
 // connection as though nothing was lost; the one after runs.
 func TestIntegrationKeepAliveLostTransaction(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d, err := Open(ctx, fixtureOf(t, Postgres).cfg, nil)
 	if err != nil {

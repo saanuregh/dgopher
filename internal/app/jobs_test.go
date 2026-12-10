@@ -15,6 +15,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/project"
 	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/servers"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/host/hosttest"
 
@@ -147,7 +148,7 @@ func TestIntegrationSQLFileOpenTransaction(t *testing.T) {
 		begin string
 	}{
 		{testutil.PGConfig(), "BEGIN"},
-		{db.Config{ID: "my", Name: "my", Engine: db.MySQL, Host: "127.0.0.1", Port: 13306, User: "root", Password: "dgopher", Database: "shop"}, "START TRANSACTION"},
+		{db.Config{ID: "my", Name: "my", Engine: db.MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password, Database: servers.MySQL.Database}, "START TRANSACTION"},
 	} {
 		t.Run(string(c.cfg.Engine), func(t *testing.T) {
 			a := newTestApp(t)

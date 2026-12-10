@@ -9,6 +9,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/optionalserver"
+	"dgopher/internal/testutil/servers"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -20,7 +21,7 @@ import (
 func TestIntegrationSQLServerTableTab(t *testing.T) {
 	testutil.Integration(t)
 	optionalserver.SkipUnless(t, "sqlserver")
-	cfg := db.Config{ID: "ss", Name: "ss", Engine: db.SQLServer, Host: "127.0.0.1", Port: 11433, User: "sa", Password: "Dgopher-1", Database: "shop"}
+	cfg := db.Config{ID: "ss", Name: "ss", Engine: db.SQLServer, Host: servers.Host, Port: servers.SQLServer.Port, User: servers.SQLServer.User, Password: servers.SQLServer.Password, Database: servers.SQLServer.Database}
 	setup, err := db.Open(context.Background(), cfg, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -105,7 +106,7 @@ func TestIntegrationSQLServerTableTab(t *testing.T) {
 func TestIntegrationSQLServerEditCountsOwnRows(t *testing.T) {
 	testutil.Integration(t)
 	optionalserver.SkipUnless(t, "sqlserver")
-	cfg := db.Config{ID: "ss", Name: "ss", Engine: db.SQLServer, Host: "127.0.0.1", Port: 11433, User: "sa", Password: "Dgopher-1", Database: "shop"}
+	cfg := db.Config{ID: "ss", Name: "ss", Engine: db.SQLServer, Host: servers.Host, Port: servers.SQLServer.Port, User: servers.SQLServer.User, Password: servers.SQLServer.Password, Database: servers.SQLServer.Database}
 	setup, err := db.Open(context.Background(), cfg, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +166,7 @@ func TestIntegrationSQLServerEditCountsOwnRows(t *testing.T) {
 func TestIntegrationSQLServerLikeBrackets(t *testing.T) {
 	testutil.Integration(t)
 	optionalserver.SkipUnless(t, "sqlserver")
-	cfg := db.Config{ID: "ss", Name: "ss", Engine: db.SQLServer, Host: "127.0.0.1", Port: 11433, User: "sa", Password: "Dgopher-1", Database: "shop"}
+	cfg := db.Config{ID: "ss", Name: "ss", Engine: db.SQLServer, Host: servers.Host, Port: servers.SQLServer.Port, User: servers.SQLServer.User, Password: servers.SQLServer.Password, Database: servers.SQLServer.Database}
 	d, err := db.Open(context.Background(), cfg, nil)
 	if err != nil {
 		t.Fatal(err)

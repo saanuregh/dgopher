@@ -9,6 +9,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/optionalserver"
+	"dgopher/internal/testutil/servers"
 )
 
 func TestReviewSQL(t *testing.T) {
@@ -463,7 +464,7 @@ func TestBeginsTransaction(t *testing.T) {
 func TestIntegrationMariaDBExplainAnalyzeReadOnly(t *testing.T) {
 	testutil.Integration(t)
 	optionalserver.SkipUnless(t, "mariadb")
-	cfg := db.Config{Name: "mariadb", Engine: db.MariaDB, Host: "127.0.0.1", Port: 13307, User: "root", Password: "dgopher", Database: "shop", ReadOnly: true}
+	cfg := db.Config{Name: "mariadb", Engine: db.MariaDB, Host: servers.Host, Port: servers.MariaDB.Port, User: servers.MariaDB.User, Password: servers.MariaDB.Password, Database: servers.MariaDB.Database, ReadOnly: true}
 	run, ok := db.Explain(cfg.Engine, "SELECT 1", true)
 	if !ok {
 		t.Fatal("no Explain Analyze")
@@ -494,7 +495,7 @@ func TestIntegrationMariaDBExplainAnalyzeReadOnly(t *testing.T) {
 func TestIntegrationTiDBReadOnlyIsTheAppsCheck(t *testing.T) {
 	testutil.Integration(t)
 	optionalserver.SkipUnless(t, "tidb")
-	cfg := db.Config{Name: "tidb", Engine: db.TiDB, Host: "127.0.0.1", Port: 14000, User: "root", Password: "dgopher", Database: "shop", ReadOnly: true}
+	cfg := db.Config{Name: "tidb", Engine: db.TiDB, Host: servers.Host, Port: servers.TiDB.Port, User: servers.TiDB.User, Password: servers.TiDB.Password, Database: servers.TiDB.Database, ReadOnly: true}
 	if v := ReviewSQL(&cfg, Analyze(&cfg, []string{"INSERT INTO t VALUES (1)"})); v.Blocked == "" {
 		t.Fatal("a write was not refused on a read-only connection")
 	}
@@ -529,7 +530,7 @@ func TestIntegrationTiDBReadOnlyIsTheAppsCheck(t *testing.T) {
 func TestIntegrationCockroachDBReadOnly(t *testing.T) {
 	testutil.Integration(t)
 	optionalserver.SkipUnless(t, "cockroachdb")
-	cfg := db.Config{Name: "crdb", Engine: db.CockroachDB, Host: "127.0.0.1", Port: 26257, User: "dgopher", Password: "dgopher", Database: "shop", ReadOnly: true}
+	cfg := db.Config{Name: "crdb", Engine: db.CockroachDB, Host: servers.Host, Port: servers.CockroachDB.Port, User: servers.CockroachDB.User, Password: servers.CockroachDB.Password, Database: servers.CockroachDB.Database, ReadOnly: true}
 	for _, sql := range []string{
 		"INSERT INTO t VALUES (1)", "EXPLAIN ANALYZE (DEBUG) SELECT 1", "SELECT crdb_internal.reset_sql_stats()",
 		"CREATE STATISTICS s FROM t", "SET CLUSTER SETTING sql.defaults.distsql = off", "CANCEL JOB 1", "PAUSE JOB 1",
@@ -577,7 +578,7 @@ func TestIntegrationCockroachDBReadOnly(t *testing.T) {
 func TestIntegrationYugabyteDBReadOnly(t *testing.T) {
 	testutil.Integration(t)
 	optionalserver.SkipUnless(t, "yugabytedb")
-	cfg := db.Config{Name: "yb", Engine: db.YugabyteDB, Host: "127.0.0.1", Port: 15433, User: "yugabyte", Password: "dgopher", Database: "shop", ReadOnly: true}
+	cfg := db.Config{Name: "yb", Engine: db.YugabyteDB, Host: servers.Host, Port: servers.YugabyteDB.Port, User: servers.YugabyteDB.User, Password: servers.YugabyteDB.Password, Database: servers.YugabyteDB.Database, ReadOnly: true}
 	for _, sql := range []string{
 		"INSERT INTO t VALUES (1)", "SELECT yb_reset_analyze_statistics(NULL)", "SELECT yb_cancel_transaction('6a074fc7-5ede-46c9-8017-caad24f14ddf')",
 		"SELECT yb_query_diagnostics(query_id => 1)", "CREATE TABLEGROUP g", "EXPLAIN (ANALYZE, DIST) DELETE FROM t",
@@ -620,7 +621,7 @@ func TestIntegrationYugabyteDBReadOnly(t *testing.T) {
 func TestIntegrationTimescaleDBReadOnly(t *testing.T) {
 	testutil.Integration(t)
 	optionalserver.SkipUnless(t, "timescaledb")
-	cfg := db.Config{Name: "ts", Engine: db.TimescaleDB, Host: "127.0.0.1", Port: 15434, User: "postgres", Password: "dgopher", Database: "shop", ReadOnly: true}
+	cfg := db.Config{Name: "ts", Engine: db.TimescaleDB, Host: servers.Host, Port: servers.TimescaleDB.Port, User: servers.TimescaleDB.User, Password: servers.TimescaleDB.Password, Database: servers.TimescaleDB.Database, ReadOnly: true}
 	for _, sql := range []string{
 		"SELECT add_retention_policy('m', INTERVAL '1 day')", "SELECT timescaledb_experimental.remove_all_policies('m')",
 		"SELECT reorder_chunk('c', 'i')", "SELECT _timescaledb_functions.stop_background_workers()", "SELECT drop_chunks('m', older_than => now())",

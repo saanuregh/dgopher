@@ -1,18 +1,169 @@
 package app
 
 import (
+	"dgopher/internal/db"
+	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
+	"dgopher/internal/testutil"
+	"dgopher/internal/trust"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"dgopher/internal/db"
-	"dgopher/internal/store/storetest"
-	"dgopher/internal/testutil"
-	"dgopher/internal/trust"
-
 	"github.com/egoist/mygo/ui"
 )
+
+// sshKeychainApp keeps a connection signing in to its SSH server with a
+// key file, its passphrase and a password, all in the keychain.
+func sshKeychainApp(t *testing.T) (*App, *lockedSecrets, db.Config) {
+	t.Helper()
+	sec := &lockedSecrets{Secrets: storetest.MemorySecrets()}
+	st, err := store.Open(t.TempDir(), sec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := startApp(t, st)
+	dir := filepath.Join(t.TempDir(), "proj")
+	os.MkdirAll(dir, 0o755)
+	if _, err := a.addProject(dir); err != nil {
+		t.Fatal(err)
+	}
+	cfg := db.Config{ID: "c", Name: "c", Engine: db.Postgres, Host: "db", Port: 5432, Env: db.Development, TLS: db.TLSPrefer,
+		SSH: db.SSHConfig{Enabled: true, Host: "bastion", Port: 22, User: "deploy", KeyPath: "~/.ssh/id", KeyPassphrase: "pp", Password: "sp"}}
+	cn := addConn(a, cfg)
+	a.saveSecrets(&cn.Config, true, nil)
+	cn.Config = withoutSecrets(cn.Config)
+	a.saveProject(cn.Project)
+	return a, sec, cn.Config
+}
+
+// A way to sign in turned off on Save ends with its secret gone from the
+// keychain, even one the keychain could not read as the sheet opened;
+// the sheet opened again has it off.
+func TestUntickedSSHWayDeletesUnreadSecret(t *testing.T) {
+	a, sec, saved := sshKeychainApp(t)
+	cn := a.conns[0]
+	sec.lock(errors.New("the keychain is locked"))
+	a.openConnForm(cn)
+	sec.lock(nil)
+	f := a.dialogSlots.connForm
+	if !f.sshPassword || f.unread["ssh-password"] == nil {
+		t.Fatalf("password chip %v, unread %v", f.sshPassword, f.unread)
+	}
+	f.sshPassword = false
+	a.saveConnForm(f, false)
+	if f.err != "" {
+		t.Fatal(f.err)
+	}
+	if pw, _ := sec.stored(trust.KeychainKey(&saved, "ssh-password")); pw != "" {
+		t.Fatalf("the unticked password is still kept: %q", pw)
+	}
+	a.openConnForm(cn)
+	if a.dialogSlots.connForm.sshPassword {
+		t.Fatal("opened again, the password is ticked")
+	}
+}
+
+// Turning off Key file, which changes the SSH secrets' keychain keys,
+// leaves nothing under the old keys: the passphrase goes, and the
+// password moves to its new key.
+func TestUntickedKeyFileDeletesOldSecrets(t *testing.T) {
+	a, sec, saved := sshKeychainApp(t)
+	cn := a.conns[0]
+	a.openConnForm(cn)
+	f := a.dialogSlots.connForm
+	f.sshKey = false
+	a.saveConnForm(f, false)
+	if f.err != "" {
+		t.Fatal(f.err)
+	}
+	for _, what := range []string{"ssh-passphrase", "ssh-password"} {
+		if v, _ := sec.stored(trust.KeychainKey(&saved, what)); v != "" {
+			t.Errorf("%s still under the old key: %q", what, v)
+		}
+	}
+	if v, _ := sec.stored(trust.KeychainKey(&cn.Config, "ssh-password")); v != "sp" {
+		t.Errorf("the password under its new key: %q", v)
+	}
+	if v, _ := sec.stored(trust.KeychainKey(&cn.Config, "ssh-passphrase")); v != "" {
+		t.Errorf("a passphrase under the new key: %q", v)
+	}
+}
+
+// With its secret from a command, a refused SSH sign-in points at the
+// command, the field there is.
+func TestSSHCommandRefusalPointsAtCommand(t *testing.T) {
+	a := newTestApp(t)
+	tt, f := openSheet(t, a, 1200, 840, nil)
+	f.cfg.Name, f.envChosen = "c", true
+	f.cfg.SSH = db.SSHConfig{Enabled: true, Host: "bastion", User: "deploy", PasswordCommand: "op read x"}
+	f.sshSource = sshSources[1]
+	f.initSSHChips()
+	tt.Frame()
+	failTest(f, errors.New("ssh: unable to authenticate"))
+	tt.Frame()
+	if err := tt.Click("Show Field"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if f.errField != fieldSSHSecret || !tt.Focused("SSH command") {
+		t.Fatalf("pointed at %d: %q", f.errField, tt.Texts())
+	}
+}
+
+// The SSH secrets' note names only the accounts Save will keep: not one
+// under a way turned off.
+func TestSSHNoteListsOnlySavedSecrets(t *testing.T) {
+	a := newTestApp(t)
+	_, f := openSheet(t, a, 1200, 840, nil)
+	f.cfg.Name = "c"
+	f.cfg.SSH = db.SSHConfig{Enabled: true, Host: "bastion", User: "deploy", KeyPath: "~/.ssh/id", KeyPassphrase: "pp", Password: "sp"}
+	f.initSSHChips()
+	f.sshPassword = false
+	note := a.sshSecretNote(f)
+	if strings.Contains(note, "ssh-password") || !strings.Contains(note, "ssh-passphrase") {
+		t.Fatalf("note %q", note)
+	}
+}
+
+// In the sheet's test agreement too, a hop listing its facts does not
+// say its own line beside them.
+func TestSheetAgreementHopHasNoDuplicateLine(t *testing.T) {
+	a := newTestApp(t)
+	cfg := billing
+	cfg.SSH.Host, cfg.SSH.Port = "127.0.0.1", 1
+	cn := addConn(a, cfg)
+	cn.Config.SSH.Host = "bastion-2.example.com"
+	tt, f := openSheet(t, a, 1200, 840, cn)
+	if err := tt.Click("Test Connection"); err != nil {
+		t.Fatal(err)
+	}
+	settleSurface(tt)
+	q := f.question
+	if q == nil || q.step != stepAgree {
+		t.Fatalf("not asked: %q", tt.Texts())
+	}
+	route := shownRoute(f, ptr(f.config()))
+	rows, _ := agreementRows(route, q)
+	checked := 0
+	for i, h := range route {
+		if len(rows[i]) == 0 {
+			continue
+		}
+		checked++
+		for _, s := range tt.Texts() {
+			if s == h.detail {
+				t.Errorf("%s says %q beside its facts", h.title, h.detail)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no hop lists facts")
+	}
+}
 
 // sshSheet opens the sheet of a new connection with its SSH tunnel on.
 func sshSheet(t *testing.T) (*App, *ui.Tester, *connForm) {
@@ -35,12 +186,6 @@ func clickChip(t *testing.T, tt *ui.Tester, name string) {
 		t.Fatalf("no chip %q: %q", name, tt.Texts())
 	}
 	tt.ClickAt(box.Bounds.X+box.Bounds.W/2, box.Bounds.Y+box.Bounds.H/2)
-}
-
-// shown reports whether a field labelled label is on screen.
-func shown(tt *ui.Tester, label string) bool {
-	_, ok := tt.Find(label)
-	return ok
 }
 
 // Sign in with is three chips and Jump hosts: each shows only its own
@@ -194,134 +339,6 @@ func TestSSHCommandWithKeyDisablesPassword(t *testing.T) {
 	tt.Frame()
 	if box, _ := tt.AccessByRole(ui.RoleCheckBox, "Password"); box.Disabled || !tt.HasText("Command that prints the password") {
 		t.Fatalf("without a key: %+v: %q", box, tt.Texts())
-	}
-}
-
-// TLS says its state in every mode: Prefer and Require check no one.
-func TestTLSStateAlwaysShown(t *testing.T) {
-	a := newTestApp(t)
-	tt, f := openSheet(t, a, 1200, 840, nil)
-	for mode, want := range map[db.TLSMode]string{
-		db.TLSDisable: "not encrypted", db.TLSPrefer: "if offered, not verified",
-		db.TLSRequire: "not verified", db.TLSVerifyFull: "server checked",
-	} {
-		f.tls = tlsLabels[mode]
-		tt.Frame()
-		if !tt.HasText(want) {
-			t.Errorf("%s: no %q: %q", mode, want, tt.Texts())
-		}
-	}
-}
-
-// The network rows say only what changes: SSH's user@host once on, the
-// proxy's host:port once chosen.
-func TestNetworkRowsSayWhatChanges(t *testing.T) {
-	a := newTestApp(t)
-	tt, f := openSheet(t, a, 1200, 840, nil)
-	f.focus = fieldTLS
-	tt.Frame()
-	tt.Advance(time.Second)
-	testutil.Snapshot(t, tt, "polish-network-default")
-	for _, gone := range []string{"Reach the server through an SSH server", "To the server, or to the SSH host"} {
-		if tt.HasText(gone) {
-			t.Errorf("still says %q", gone)
-		}
-	}
-	f.cfg.SSH = db.SSHConfig{Enabled: true, Host: "bastion.example.com", User: "deploy"}
-	f.proxy, f.cfg.Proxy.Host, f.proxyPort = 1, "proxy.example.com", "1080"
-	f.focus = fieldProxyHost
-	tt.Frame()
-	tt.Advance(time.Second)
-	testutil.Snapshot(t, tt, "polish-network-set")
-	if !tt.HasText("deploy@bastion.example.com") || !tt.HasText("proxy.example.com:1080") {
-		t.Fatalf("set: %q", tt.Texts())
-	}
-}
-
-// A password kept in the keychain says so by a lock in its field, whose
-// tooltip says where; no line under it.
-func TestKeychainLockInField(t *testing.T) {
-	a := newTestApp(t)
-	tt, f := openSheet(t, a, 1200, 840, nil)
-	f.cfg.Name, f.cfg.Password = "Billing", "pw"
-	tt.Frame()
-	testutil.Snapshot(t, tt, "polish-keychain-lock")
-	box, _ := tt.AccessByRole(ui.RoleTextField, "Password")
-	if tt.HasText("Kept in the system keychain") || !strings.Contains(box.Description, keychainName()) {
-		t.Fatalf("password %+v: %q", box, tt.Texts())
-	}
-}
-
-// With no keychain on the computer, the line under the password says so,
-// in the warning color.
-func TestNoKeychainStillSaysSo(t *testing.T) {
-	a := newTestAppOn(t, noKeychain{storetest.MemorySecrets()})
-	tt, _ := openSheet(t, a, 1200, 840, nil)
-	testutil.Snapshot(t, tt, "polish-no-keychain")
-	if !tt.HasText("No system keychain here: asked at each connect.") {
-		t.Fatalf("%q", tt.Texts())
-	}
-}
-
-// MongoDB's menus read Default when unset, not cut; what it means is in
-// their tooltips.
-func TestMongoDefaultLabelsFit(t *testing.T) {
-	a := newTestApp(t)
-	tt, f := openSheet(t, a, 1200, 840, nil)
-	a.chooseEngine(f, "MongoDB")
-	tt.Frame()
-	tt.Advance(time.Second)
-	testutil.Snapshot(t, tt, "polish-mongo")
-	for _, name := range []string{"Auth mechanism", "Read preference"} {
-		value := ""
-		for _, n := range tt.AccessAll() {
-			if n.Name == name && n.Value != "" {
-				value = n.Value
-			}
-		}
-		if value != "Default" {
-			t.Errorf("%s reads %q", name, value)
-		}
-	}
-	if f.config().Mongo.AuthMechanism != "" || f.config().Mongo.ReadPreference != "" {
-		t.Fatalf("saved %+v", f.config().Mongo)
-	}
-	for _, r := range []string{"Default: the server's", "Default: primary"} {
-		if !strings.Contains(strings.Join(tooltips(tt), "\n"), r) {
-			t.Errorf("no tooltip %q", r)
-		}
-	}
-}
-
-// tooltips are the descriptions assistive technology reads in the frame.
-func tooltips(tt *ui.Tester) []string {
-	var out []string
-	for _, n := range tt.AccessAll() {
-		out = append(out, n.Description)
-	}
-	return out
-}
-
-// Editing, the project shows in the header, not as a row of the form, at
-// every window width.
-func TestEditShowsProjectInHeader(t *testing.T) {
-	for _, w := range []int{1200, 700} {
-		a := newTestApp(t)
-		cn := addConn(a, db.Config{ID: "billing", Name: "Billing", Engine: db.Postgres, Host: "db", Env: db.Staging, Color: "#7c3aed"})
-		tt := themedTester(a, w, 840, true)
-		a.openConnForm(cn)
-		f := a.dialogSlots.connForm
-		f.focus = fieldName
-		tt.Frame()
-		tt.Advance(time.Second)
-		if w == 1200 {
-			testutil.Snapshot(t, tt, "polish-edit-header-dark")
-		}
-		where, ok := tt.Find("in " + a.projectLabel(a.projects[0]))
-		title, _ := tt.Find("· edit")
-		if !ok || abs(where.Y-title.Y) > 6 || shown(tt, "Project") {
-			t.Errorf("%d: in-project at %v, title %v: %q", w, where, title, tt.Texts())
-		}
 	}
 }
 

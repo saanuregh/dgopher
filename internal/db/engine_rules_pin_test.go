@@ -20,13 +20,15 @@ import (
 	"testing"
 	"time"
 
+	"dgopher/internal/testutil/pins"
+
 	"github.com/duckdb/duckdb-go/v2"
 	"github.com/go-sql-driver/mysql"
 )
 
 // pinEngines are the engine IDs every pin covers: the six engines and one
 // no build knows.
-var pinEngines = []Engine{Postgres, MySQL, ClickHouse, SQLite, DuckDB, Redis, "unknown"}
+var pinEngines = pins.Engines[Engine]()
 
 // documentEngines are pinned by the tests that cover the document family
 // too.
@@ -35,32 +37,6 @@ var documentEngines = []Engine{MongoDB, FerretDB}
 // sqlDialectEngines are the engines with a Dialect: the hooks that take one
 // cannot be reached for Redis or an unknown engine.
 var sqlDialectEngines = []Engine{Postgres, MySQL, ClickHouse, SQLite, DuckDB}
-
-// pinValues checks the values produce gives against want, by key: each
-// key given must be pinned with the same value, and each pinned key given.
-func pinValues(t *testing.T, name string, want map[string]string, produce func(add func(key, got string))) {
-	t.Helper()
-	seen := map[string]bool{}
-	produce(func(key, got string) {
-		t.Helper()
-		if seen[key] {
-			t.Fatalf("%s: key %q given twice", name, key)
-		}
-		seen[key] = true
-		w, ok := want[key]
-		switch {
-		case !ok:
-			t.Errorf("unpinned %s: %q: %q,", name, key, got)
-		case got != w:
-			t.Errorf("%s %s changed:\n got  %q\n want %q", name, key, got, w)
-		}
-	})
-	for key := range want {
-		if !seen[key] {
-			t.Errorf("%s: %q is pinned but no longer given", name, key)
-		}
-	}
-}
 
 // dialectEngine names a dialect by its engine, "nil" for none: the type
 // that holds it may change.
@@ -91,22 +67,23 @@ func errText(err error) string {
 	return "error: " + err.Error()
 }
 
-// Engine facts that stay Engine methods.
+// Engine facts that stay Engine methods. The label, port, user, dialect
+// and lexer are TestEngineFactsPinned's.
 func TestPinEngineCapabilities(t *testing.T) {
-	pinValues(t, "capabilities", map[string]string{
-		"postgres":   "label=PostgreSQL port=5432 user=\"postgres\" sql=true file=false transactions=true savepoints=true transactionalDDL=true dialect=postgres lex=1",
-		"mysql":      "label=MySQL port=3306 user=\"root\" sql=true file=false transactions=true savepoints=true transactionalDDL=false dialect=mysql lex=2",
-		"clickhouse": "label=ClickHouse port=9000 user=\"default\" sql=true file=false transactions=false savepoints=false transactionalDDL=false dialect=clickhouse lex=3",
-		"sqlite":     "label=SQLite port=0 user=\"\" sql=true file=true transactions=true savepoints=true transactionalDDL=true dialect=sqlite lex=4",
-		"duckdb":     "label=DuckDB port=0 user=\"\" sql=true file=true transactions=true savepoints=false transactionalDDL=true dialect=duckdb lex=1",
-		"redis":      "label=Redis port=6379 user=\"\" sql=false file=false transactions=false savepoints=false transactionalDDL=false dialect=nil lex=0",
-		"unknown":    "label=unknown port=0 user=\"\" sql=true file=false transactions=true savepoints=false transactionalDDL=false dialect=nil lex=0",
-		"mongodb":    "label=MongoDB port=27017 user=\"\" sql=false file=false transactions=false savepoints=false transactionalDDL=false dialect=nil lex=0",
-		"ferretdb":   "label=FerretDB port=27017 user=\"\" sql=false file=false transactions=false savepoints=false transactionalDDL=false dialect=nil lex=0",
+	pins.Values(t, "capabilities", map[string]string{
+		"postgres":   "sql=true file=false transactions=true savepoints=true transactionalDDL=true",
+		"mysql":      "sql=true file=false transactions=true savepoints=true transactionalDDL=false",
+		"clickhouse": "sql=true file=false transactions=false savepoints=false transactionalDDL=false",
+		"sqlite":     "sql=true file=true transactions=true savepoints=true transactionalDDL=true",
+		"duckdb":     "sql=true file=true transactions=true savepoints=false transactionalDDL=true",
+		"redis":      "sql=false file=false transactions=false savepoints=false transactionalDDL=false",
+		"unknown":    "sql=true file=false transactions=true savepoints=false transactionalDDL=false",
+		"mongodb":    "sql=false file=false transactions=false savepoints=false transactionalDDL=false",
+		"ferretdb":   "sql=false file=false transactions=false savepoints=false transactionalDDL=false",
 	}, func(add func(key, got string)) {
 		for _, e := range slices.Concat(pinEngines, documentEngines) {
-			add(string(e), fmt.Sprintf("label=%s port=%d user=%q sql=%v file=%v transactions=%v savepoints=%v transactionalDDL=%v dialect=%s lex=%v",
-				e.Label(), e.DefaultPort(), e.DefaultUser(), e.IsSQL(), e.IsFile(), e.Transactions(), e.Savepoints(), e.TransactionalDDL(), dialectEngine(DialectOf(e)), LexDialect(e)))
+			add(string(e), fmt.Sprintf("sql=%v file=%v transactions=%v savepoints=%v transactionalDDL=%v",
+				e.IsSQL(), e.IsFile(), e.Transactions(), e.Savepoints(), e.TransactionalDDL()))
 		}
 	})
 }
@@ -118,7 +95,7 @@ func TestPinExplainPrefix(t *testing.T) {
 		run, _ := Explain(e, "", analyze)
 		return run.Statement[:run.Offset]
 	}
-	pinValues(t, "explain prefix", map[string]string{
+	pins.Values(t, "explain prefix", map[string]string{
 		"postgres analyze=false":   "EXPLAIN (VERBOSE, FORMAT JSON) ",
 		"postgres analyze=true":    "EXPLAIN (ANALYZE, BUFFERS, VERBOSE, FORMAT JSON) ",
 		"mysql analyze=false":      "EXPLAIN FORMAT=TREE ",
@@ -146,7 +123,7 @@ func TestPinExplainPrefix(t *testing.T) {
 func TestPinUsersSupported(t *testing.T) {
 	managesAccounts := func(r SQLRules) bool { return r.ManagesAccounts() }
 	privileges := func(r SQLRules) []string { return r.Privileges() }
-	pinValues(t, "users supported", map[string]string{
+	pins.Values(t, "users supported", map[string]string{
 		"postgres":   "manages=true privileges=[\"SELECT\" \"INSERT\" \"UPDATE\" \"DELETE\" \"ALL PRIVILEGES\"]",
 		"mysql":      "manages=true privileges=[\"SELECT\" \"INSERT\" \"UPDATE\" \"DELETE\" \"ALL PRIVILEGES\"]",
 		"clickhouse": "manages=true privileges=[\"SELECT\" \"INSERT\" \"ALTER\" \"ALL\"]",
@@ -165,7 +142,7 @@ func TestPinUsersSupported(t *testing.T) {
 // TestPinCommonTypes pins each engine's common types.
 func TestPinCommonTypes(t *testing.T) {
 	commonTypes := func(r SQLRules) []string { return r.CommonTypes() }
-	pinValues(t, "common types", map[string]string{
+	pins.Values(t, "common types", map[string]string{
 		"postgres":   "[\"integer\" \"bigint\" \"smallint\" \"numeric(12,2)\" \"real\" \"double precision\" \"boolean\" \"text\" \"varchar(255)\" \"date\" \"timestamp\" \"timestamptz\" \"time\" \"interval\" \"uuid\" \"jsonb\" \"bytea\"]",
 		"mysql":      "[\"int\" \"bigint\" \"smallint\" \"tinyint(1)\" \"decimal(12,2)\" \"float\" \"double\" \"varchar(255)\" \"text\" \"date\" \"datetime\" \"timestamp\" \"time\" \"json\" \"blob\"]",
 		"clickhouse": "[\"Int32\" \"Int64\" \"UInt32\" \"UInt64\" \"Float64\" \"Decimal(12,2)\" \"Bool\" \"String\" \"LowCardinality(String)\" \"Date\" \"Date32\" \"DateTime\" \"DateTime64(3)\" \"UUID\"]",
@@ -199,7 +176,7 @@ func TestPinWireStatements(t *testing.T) {
 		{"snapshot", driver.TxOptions{Isolation: driver.IsolationLevel(sql.LevelSnapshot)}},
 		{"serializable", driver.TxOptions{Isolation: driver.IsolationLevel(sql.LevelSerializable)}},
 	}
-	pinValues(t, "wire statements", map[string]string{
+	pins.Values(t, "wire statements", map[string]string{
 		"postgres ping":                             "-- ping",
 		"postgres begin default":                    "[\"begin\"] nil=false",
 		"postgres begin read only":                  "[\"begin read only\"] nil=false",
@@ -285,7 +262,7 @@ func TestPinWireStatements(t *testing.T) {
 
 // What Session.Begin and the grid's changes send to begin.
 func TestPinBeginStatement(t *testing.T) {
-	pinValues(t, "begin statement", map[string]string{
+	pins.Values(t, "begin statement", map[string]string{
 		"postgres":   "BEGIN",
 		"mysql":      "START TRANSACTION",
 		"clickhouse": "BEGIN",
@@ -314,7 +291,7 @@ func TestPinImplicitCommitAndAutocommit(t *testing.T) {
 		"SET GLOBAL autocommit = 0",
 		"/*!50001 CREATE ALGORITHM=UNDEFINED */ /*!50001 VIEW v AS SELECT 1 */",
 	}
-	pinValues(t, "implicit commit", map[string]string{
+	pins.Values(t, "implicit commit", map[string]string{
 		"postgres CREATE TABLE t (a INT)":           "commits=false setsAutocommit=false,false",
 		"postgres CREATE TEMPORARY TABLE t (a INT)": "commits=false setsAutocommit=false,false",
 		"postgres TRUNCATE t":                       "commits=false setsAutocommit=false,false",
@@ -398,7 +375,7 @@ func TestPinImplicitCommitAndAutocommit(t *testing.T) {
 // Validate knows the six engines, a cloud identity only for PostgreSQL
 // and MySQL, and a clear-text password only for MySQL.
 func TestPinValidateByEngine(t *testing.T) {
-	pinValues(t, "validate", map[string]string{
+	pins.Values(t, "validate", map[string]string{
 		"postgres plain":        "ok",
 		"postgres identity":     "ok",
 		"postgres clear text":   "error: a password sent as clear text goes only to MySQL",
@@ -453,7 +430,7 @@ func TestPinURLSchemes(t *testing.T) {
 		"mongodb://h/d", "mongodb+srv://h/d", "mongodb://h/d?tls=true", "mongodb://h/d?ssl=false", "mongodb+srv://h/d?tls=false",
 		"mongodb://h/d?sslmode=require", "mongodb://h/d?tls=true&tlsInsecure=true", "mongodb://h/d?tlsInsecure=true",
 	}
-	pinValues(t, "url schemes", map[string]string{
+	pins.Values(t, "url schemes", map[string]string{
 		"postgres://h/d":                        "engine=postgres tls=\"\" database=\"d\"",
 		"postgresql://h/d":                      "engine=postgres tls=\"\" database=\"d\"",
 		"mysql://h/d":                           "engine=mysql tls=\"\" database=\"d\"",
@@ -516,7 +493,7 @@ func TestPinLiterals(t *testing.T) {
 		{"number", 42},
 		{"nil", nil},
 	}
-	pinValues(t, "literals", map[string]string{
+	pins.Values(t, "literals", map[string]string{
 		"\"postgres\" quote":       "'it''s'",
 		"\"postgres\" backslash":   "E'a\\\\b'",
 		"\"postgres\" nul":         "('a' || chr(0) || 'b')",
@@ -594,7 +571,7 @@ func TestPinLiterals(t *testing.T) {
 // and SQLite, a time with an offset as UTC on ClickHouse.
 func TestPinInsertValue(t *testing.T) {
 	at := time.Date(2026, 10, 26, 12, 30, 0, 0, time.FixedZone("x", 2*3600))
-	pinValues(t, "insert value", map[string]string{
+	pins.Values(t, "insert value", map[string]string{
 		"postgres boolean":        "\"true\"",
 		"postgres boolean text":   "\"false\"",
 		"postgres timestamptz":    "\"2026-10-26 12:30:00+02:00\"",
@@ -630,7 +607,7 @@ func TestPinCanonicalType(t *testing.T) {
 	types := []string{"tinyint(1)", "int unsigned", "bigint unsigned", "numeric(10,2)", "timestamp(3) with time zone", "datetime",
 		"timetz", "double precision", "INTEGER", "uuid", "Nullable(String)", "LowCardinality(String)", "UInt64", "DateTime64(3)",
 		"Decimal(18, 4)", "text[]", "BLOB", "jsonb", "VARCHAR(20)"}
-	pinValues(t, "canonical type", map[string]string{
+	pins.Values(t, "canonical type", map[string]string{
 		"postgres tinyint(1)":                    "BIGINT",
 		"postgres int unsigned":                  "BIGINT",
 		"postgres bigint unsigned":               "UBIGINT",
@@ -778,7 +755,7 @@ func TestPinCanonicalType(t *testing.T) {
 func TestPinColumnType(t *testing.T) {
 	types := []string{"DECIMAL(10,2)", "DECIMAL(20,4)", "BOOLEAN", "INTEGER", "UBIGINT", "HUGEINT", "FLOAT", "DOUBLE", "DATE",
 		"TIMESTAMP", "TIMESTAMPTZ", "TIME", "UUID", "JSON", "BLOB", "VARCHAR", "INTERVAL"}
-	pinValues(t, "column type", map[string]string{
+	pins.Values(t, "column type", map[string]string{
 		"postgres DECIMAL(10,2)":          "numeric(10,2)",
 		"postgres DECIMAL(20,4)":          "numeric(20,4)",
 		"postgres BOOLEAN":                "boolean",
@@ -926,7 +903,7 @@ func TestPinColumnType(t *testing.T) {
 // The table a file or a copy makes, and renames.
 func TestPinCreateAndRenameTable(t *testing.T) {
 	cols := []NewColumn{{Name: "id", Type: "BIGINT"}, {Name: "note", Type: "Nullable(String)"}}
-	pinValues(t, "create and rename", map[string]string{
+	pins.Values(t, "create and rename", map[string]string{
 		"postgres create":                     "CREATE TABLE \"s\".\"t\" (\n  \"id\" BIGINT,\n  \"note\" Nullable(String)\n)",
 		"postgres rename table":               "ALTER TABLE \"s\".\"t\" RENAME TO \"u\" ok",
 		"postgres rename view":                "ALTER VIEW \"s\".\"t\" RENAME TO \"u\" ok",
@@ -968,7 +945,7 @@ func TestPinCopyDesign(t *testing.T) {
 		SQLite:     {{Name: "id", Type: "INTEGER", PrimaryKey: true}, {Name: "price", Type: "NUMERIC", Nullable: true}},
 		DuckDB:     {{Name: "id", Type: "HUGEINT", PrimaryKey: true}, {Name: "v", Type: "VARCHAR", Nullable: true}},
 	}
-	pinValues(t, "copy design", map[string]string{
+	pins.Values(t, "copy design", map[string]string{
 		"postgres to postgres":     "id bigint null=false pk=true; at timestamp with time zone null=true pk=false; ok boolean null=true pk=false",
 		"postgres to mysql":        "id BIGINT null=false pk=true; at DATETIME(6) null=true pk=false; ok BOOLEAN null=true pk=false",
 		"postgres to clickhouse":   "id Int64 null=false pk=true; at DateTime64(6, 'UTC') null=true pk=false; ok Bool null=true pk=false",
@@ -1042,7 +1019,7 @@ func TestPinNewTableChange(t *testing.T) {
 	plain := TableDesign{Schema: "s", Name: "t", Columns: []ColumnDesign{{Name: "id", Type: "INTEGER", PrimaryKey: true, AutoIncrement: true},
 		{Name: "v", Type: "text", Nullable: true}}}
 	designs := map[string]TableDesign{"rich": designOf(), "auto key": plain}
-	pinValues(t, "new table", map[string]string{
+	pins.Values(t, "new table", map[string]string{
 		"postgres rich":                 "atomic=true ok\nCREATE TABLE \"s\".\"orders\" (\n  \"id\" bigint NOT NULL,\n  \"customer\" bigint,\n  \"total\" numeric(12,2) NOT NULL DEFAULT 0,\n  \"status\" text NOT NULL,\n  PRIMARY KEY (\"id\"),\n  CONSTRAINT \"orders_customer\" FOREIGN KEY (\"customer\") REFERENCES \"s\".\"customers\" (\"id\") ON DELETE CASCADE,\n  CONSTRAINT \"orders_total\" CHECK (total >= 0),\n  CONSTRAINT \"orders_customer_status\" UNIQUE (\"customer\", \"status\")\n);\nCREATE INDEX \"orders_status\" ON \"s\".\"orders\" (\"status\");\nCOMMENT ON TABLE \"s\".\"orders\" IS 'the orders';\nCOMMENT ON COLUMN \"s\".\"orders\".\"customer\" IS 'who';",
 		"postgres auto key":             "atomic=true ok\nCREATE TABLE \"s\".\"t\" (\n  \"id\" INTEGER NOT NULL GENERATED BY DEFAULT AS IDENTITY,\n  \"v\" text,\n  PRIMARY KEY (\"id\")\n);",
 		"postgres rich with comments":   "ok steps=4",
@@ -1143,7 +1120,7 @@ func TestPinAlterTableChange(t *testing.T) {
 		names = append(names, n)
 	}
 	slices.Sort(names)
-	pinValues(t, "alter table", map[string]string{
+	pins.Values(t, "alter table", map[string]string{
 		"postgres add check":        "atomic=true ok\nALTER TABLE \"s\".\"orders\" ADD CONSTRAINT \"c2\" CHECK (id > 0);",
 		"postgres add column":       "atomic=true ok\nALTER TABLE \"s\".\"orders\" ADD COLUMN \"note\" text;",
 		"postgres add index":        "atomic=true ok\nCREATE INDEX \"orders_total\" ON \"s\".\"orders\" (\"total\");",
@@ -1287,7 +1264,7 @@ func TestPinValidateDesign(t *testing.T) {
 		"table comment":  {Name: "t", Comment: "x", Columns: []ColumnDesign{{Name: "a", Type: "int"}}},
 		"auto increment": {Name: "t", Columns: []ColumnDesign{{Name: "a", Type: "int", PrimaryKey: true, AutoIncrement: true}}},
 	}
-	pinValues(t, "validate design", map[string]string{
+	pins.Values(t, "validate design", map[string]string{
 		"postgres column comment":   "ok",
 		"postgres table comment":    "ok",
 		"postgres auto increment":   "ok",
@@ -1316,7 +1293,7 @@ func TestPinValidateDesign(t *testing.T) {
 // Grid edits: a typed value cast to its column, an empty row inserted.
 func TestPinEditStatements(t *testing.T) {
 	cols := []Column{{Name: "id", Type: "integer", PrimaryKey: true}, {Name: "at", Type: "timestamp"}, {Name: "note", Type: "text"}}
-	pinValues(t, "edit statements", map[string]string{
+	pins.Values(t, "edit statements", map[string]string{
 		"postgres":               "ok\nUPDATE \"s\".\"t\" SET \"at\" = $1::text::timestamp, \"note\" = $2 WHERE \"id\" = $3 [\"2026-01-02\" \"x\" '\\x01'] want=1\nINSERT INTO \"s\".\"t\" DEFAULT VALUES [] want=1\nUPDATE \"s\".\"t\" SET \"note\" = DEFAULT WHERE \"id\" = $1 ['\\x02'] want=1",
 		"postgres insert rows":   "INSERT INTO \"s\".\"t\" (\"id\", \"at\") VALUES ($1::text::integer, $2::text::timestamp) [\"1\" \"2026-01-02\"]",
 		"mysql":                  "ok\nUPDATE `s`.`t` SET `at` = ?, `note` = ? WHERE `id` = ? [\"2026-01-02\" \"x\" '\\x01'] want=1\nINSERT INTO `s`.`t` () VALUES () [] want=1\nUPDATE `s`.`t` SET `note` = DEFAULT WHERE `id` = ? ['\\x02'] want=1",
@@ -1350,7 +1327,7 @@ func TestPinEditStatements(t *testing.T) {
 // catalog, covered by the integration tests.
 func TestPinEnumValues(t *testing.T) {
 	types := []string{"enum('a','b''c')", "Enum8('x' = 1, 'y' = 2)", "Nullable(Enum16('p' = 1))", "ENUM('a\\'b', 'c')", "text"}
-	pinValues(t, "enum values", map[string]string{
+	pins.Values(t, "enum values", map[string]string{
 		"mysql enum('a','b''c')":               "[\"a\" \"b'c\"] nil=false ok",
 		"mysql Enum8('x' = 1, 'y' = 2)":        "[] nil=true ok",
 		"mysql Nullable(Enum16('p' = 1))":      "[] nil=true ok",
@@ -1387,7 +1364,7 @@ func TestPinEnumValues(t *testing.T) {
 func TestPinAccountSQL(t *testing.T) {
 	user := Account{Name: "ada", Host: "%"}
 	role := Account{Name: "readers", Host: "%", Role: true}
-	pinValues(t, "account sql", map[string]string{
+	pins.Values(t, "account sql", map[string]string{
 		"postgres create user":                 "CREATE ROLE \"ada\" WITH LOGIN CREATEDB CREATEROLE ok",
 		"postgres create role":                 "CREATE ROLE \"readers\" ok",
 		"postgres drop user":                   "[\"REASSIGN OWNED BY \\\"ada\\\" TO CURRENT_USER\" \"DROP OWNED BY \\\"ada\\\"\" \"DROP ROLE \\\"ada\\\"\"]",
@@ -1478,7 +1455,7 @@ func (fixedPort) Err() error            { return nil }
 // TestPinDuckDBRestore.
 func TestPinPlanBackup(t *testing.T) {
 	ctx := context.Background()
-	pinValues(t, "plan backup", map[string]string{
+	pins.Values(t, "plan backup", map[string]string{
 		"postgres backup archive":        "pg_dump --host db.example.com --port 7000 --username app --dbname dbname='shop' --no-password --format custom --file /backups/b --verbose --schema-only statement=\"\" ok",
 		"postgres backup sql":            "pg_dump --host db.example.com --port 7000 --username app --dbname dbname='shop' --no-password --format plain --file /backups/b --verbose --schema-only statement=\"\" ok",
 		"postgres restore":               "pg_restore --host db.example.com --port 7000 --username app --dbname dbname='shop' --no-password --verbose --single-transaction --exit-on-error --clean --if-exists -- /backups/b.dump ok",
@@ -1541,7 +1518,7 @@ func TestPinDuckDBRestore(t *testing.T) {
 	for _, s := range run.Statements {
 		verbs = append(verbs, strings.Fields(s)[0])
 	}
-	pinValues(t, "duckdb restore", map[string]string{
+	pins.Values(t, "duckdb restore", map[string]string{
 		"shape": "import=true stage=stage.duckdb argv=[] statements=[\"ATTACH\" \"COPY\" \"DETACH\"]",
 	}, func(add func(key, got string)) {
 		add("shape", fmt.Sprintf("import=%v stage=%v argv=%q statements=%q", run.Import != "", filepath.Base(run.Stage), run.Argv, verbs))
@@ -1570,7 +1547,7 @@ func TestPinAdvise(t *testing.T) {
 		node("ReadFromMergeTree", "db.t", [2]string{"Indexes", `[{"Type":"PrimaryKey","Initial Granules":8,"Selected Granules":8}]`}),
 		estimate,
 	}
-	pinValues(t, "advise", map[string]string{
+	pins.Values(t, "advise", map[string]string{
 		"postgres":   "Sort: The sort spills to disk (2048 kB): more work_mem, or an index in the sort's order, avoids it.\nHash: The hash is built in 4 batches on disk: more work_mem would keep it in memory.\nScan: The planner expected 10 rows of big and found 5000: fresher statistics (ANALYZE) may give it a better plan.",
 		"mysql":      "Table scan on t: A table scan reads every row of t: an index on the columns of the WHERE may let it read only those it keeps.\nScan: The planner expected 10 rows of big and found 5000: fresher statistics (ANALYZE) may give it a better plan.",
 		"clickhouse": "ReadFromMergeTree: The primary key narrows nothing: all 8 granules of db.t are read. A WHERE on the sorting key's first columns would skip most.\nScan: The planner expected 10 rows of big and found 5000: fresher statistics (ANALYZE) may give it a better plan.",
@@ -1602,7 +1579,7 @@ func TestPinParsePlan(t *testing.T) {
 		{"duckdb json", []string{"explain_key", "explain_value"}, [][]any{{"physical_plan", `[{"name": "SEQ_SCAN", "children": []}]`}}},
 		{"clickhouse json", []string{"explain"}, [][]any{{`[{"Plan": {"Node Type": "ReadFromMergeTree", "Description": "db.t"}}]`}}},
 	}
-	pinValues(t, "parse plan", map[string]string{
+	pins.Values(t, "parse plan", map[string]string{
 		"postgres postgres json":       "Seq Scan / t",
 		"postgres mysql tree":          "none",
 		"postgres sqlite query plan":   "none",
@@ -1656,7 +1633,7 @@ func TestPinServerParameters(t *testing.T) {
 		_, rest, err := withServerParams(context.Background(), e, args)
 		return rest, err
 	}
-	pinValues(t, "server parameters", map[string]string{
+	pins.Values(t, "server parameters", map[string]string{
 		"postgres":   "[] error: postgres does not take server parameters",
 		"mysql":      "[] error: mysql does not take server parameters",
 		"clickhouse": "[2] ok",
@@ -1675,7 +1652,7 @@ func TestPinServerParameters(t *testing.T) {
 // A new database file of each engine.
 func TestPinCreateFile(t *testing.T) {
 	dir := t.TempDir()
-	pinValues(t, "create file", map[string]string{
+	pins.Values(t, "create file", map[string]string{
 		"postgres":   "error: PostgreSQL keeps no database in a file made=false",
 		"mysql":      "error: MySQL keeps no database in a file made=false",
 		"clickhouse": "error: ClickHouse keeps no database in a file made=false",
@@ -1706,7 +1683,7 @@ func TestPinOpen(t *testing.T) {
 		{Name: "lite file", Engine: SQLite, Database: file},
 		{Name: "duck", Engine: DuckDB, Database: ":memory:"},
 	}
-	pinValues(t, "open", map[string]string{
+	pins.Values(t, "open", map[string]string{
 		"unknown":   "error: unknown engine \"unknown\"",
 		"redis":     "error: Redis is not a SQL database",
 		"lite":      "dialect=sqlite single=true tls=\"\" version=true other database is the same pool=true",
@@ -1731,7 +1708,7 @@ func TestPinOpen(t *testing.T) {
 // others is a schema of the one connection.
 func TestPinDatabaseNeedsOwnConnection(t *testing.T) {
 	ctx := context.Background()
-	pinValues(t, "database own connection", map[string]string{
+	pins.Values(t, "database own connection", map[string]string{
 		"postgres its own":   "same=true ok",
 		"mysql its own":      "same=true ok",
 		"mysql another":      "same=true ok",
@@ -1763,7 +1740,7 @@ func TestPinDatabaseNeedsOwnConnection(t *testing.T) {
 // COPY FROM STDIN is PostgreSQL's, autocommit off is MySQL's.
 func TestPinSessionHooks(t *testing.T) {
 	ctx := context.Background()
-	pinValues(t, "session hooks", map[string]string{
+	pins.Values(t, "session hooks", map[string]string{
 		"sqlite values":           "[]byte{0x61, 0x62, 0x63} \"abc\"",
 		"sqlite copy from stdin":  "error: COPY FROM STDIN is PostgreSQL's",
 		"sqlite autocommit off":   "false",
@@ -1812,7 +1789,7 @@ func TestPinSessionTransactions(t *testing.T) {
 		{"SAVEPOINT a", "RELEASE a"},
 		{"BEGIN", "CREATE TABLE u (a INT)", "ROLLBACK"},
 	}
-	pinValues(t, "session transactions", map[string]string{
+	pins.Values(t, "session transactions", map[string]string{
 		"sqlite BEGIN; INSERT INTO t VALUES (1); INSERT INTO t VALUES (1); SELECT 1; ROLLBACK": "BEGIN -> open\nINSERT INTO t VALUES (1) -> open\nINSERT INTO t VALUES (1) -> open (failed)\nSELECT 1 -> open\nROLLBACK -> none",
 		"sqlite BEGIN; SELEC 1; COMMIT":                                                        "BEGIN -> open\nSELEC 1 -> open (failed)\nCOMMIT -> none",
 		"sqlite SAVEPOINT a; RELEASE a":                                                        "SAVEPOINT a -> open\nRELEASE a -> none",
@@ -1894,7 +1871,7 @@ func TestPinTxByVerbsSequences(t *testing.T) {
 		{"executable comment", []step{{sql: "BEGIN"}, {sql: "/*!50001 CREATE ALGORITHM=UNDEFINED */ /*!50001 VIEW v AS SELECT 1 */"}}},
 		{"abort", []step{{sql: "BEGIN"}, {sql: "ABORT"}}},
 	}
-	pinValues(t, "tx by verbs", map[string]string{
+	pins.Values(t, "tx by verbs", map[string]string{
 		"postgres autocommit off then a read":            "none/off=false none/off=false none/off=false none/off=false",
 		"postgres autocommit off then on":                "none/off=false none/off=false none/off=false none/off=false",
 		"postgres autocommit off then DDL":               "none/off=false none/off=false none/off=false none/off=false",
@@ -2047,7 +2024,7 @@ func TestPinTxByVerbsSequences(t *testing.T) {
 // tests'.
 func TestPinSearch(t *testing.T) {
 	ctx := context.Background()
-	pinValues(t, "search", map[string]string{
+	pins.Values(t, "search", map[string]string{
 		"sqlite definitions=false": "more=false ok\nmain column cheap.gizmo_id table=\"view\" excerpt=false\nmain column widgets.gizmo_id table=\"table\" excerpt=false",
 		"sqlite definitions=true":  "more=false ok\nmain view .cheap table=\"\" excerpt=true\nmain column cheap.gizmo_id table=\"view\" excerpt=false\nmain column widgets.gizmo_id table=\"table\" excerpt=false",
 		"duckdb definitions=false": "more=false ok\nmain column cheap.gizmo_id table=\"view\" excerpt=false\nmain column widgets.gizmo_id table=\"table\" excerpt=false",
@@ -2080,7 +2057,7 @@ func TestPinSearch(t *testing.T) {
 // table text, DuckDB's checks.
 func TestPinReadTableDesign(t *testing.T) {
 	ctx := context.Background()
-	pinValues(t, "read table design", map[string]string{
+	pins.Values(t, "read table design", map[string]string{
 		"sqlite": "ok pk=\"\" unkept=\"\"\ncolumns: id INTEGER null=false pk=true default=\"\"; parent INTEGER null=true pk=false default=\"\"; n INTEGER null=true pk=false default=\"1\"; label VARCHAR null=true pk=false default=\"\"\nindexes: kids_n [\"n\"] unique=false constraint=false; sqlite_autoindex_kids_1 [\"label\"] unique=true constraint=true\nkeys: 1\nchecks: [{Read:true Name: Expression:n > 0}]",
 		"duckdb": "ok pk=\"PRIMARY KEY\" unkept=\"\"\ncolumns: id INTEGER null=false pk=true default=\"\"; parent INTEGER null=true pk=false default=\"\"; n INTEGER null=true pk=false default=\"1\"; label VARCHAR null=true pk=false default=\"\"\nindexes: kids_n [\"n\"] unique=false constraint=false\nkeys: 1\nchecks: [{Read:true Name:kids_n_check Expression:(n > 0)}]",
 	}, func(add func(key, got string)) {
@@ -2117,7 +2094,7 @@ func TestPinReadTableDesign(t *testing.T) {
 // TestPinLimitSQL pins how each engine limits the rows of a SELECT the
 // app writes: LIMIT at its end, as before LimitSQL.
 func TestPinLimitSQL(t *testing.T) {
-	pinValues(t, "limit", map[string]string{
+	pins.Values(t, "limit", map[string]string{
 		"postgres plain":      "SELECT a FROM t ORDER BY a LIMIT 50",
 		"postgres distinct":   "SELECT DISTINCT a FROM t\nLIMIT 3",
 		"mysql plain":         "SELECT a FROM t ORDER BY a LIMIT 50",
@@ -2144,7 +2121,7 @@ func TestPinLimitSQL(t *testing.T) {
 // before TableSelectSQL, whatever the columns.
 func TestPinTableSelectSQL(t *testing.T) {
 	cols := []Column{{Name: "id", Type: "int"}, {Name: "g", Type: "geography"}, {Name: "h", Type: "hierarchyid"}, {Name: "x", Type: "geometry"}}
-	pinValues(t, "table select", map[string]string{
+	pins.Values(t, "table select", map[string]string{
 		"postgres":   "SELECT * FROM \"s\".\"t\"",
 		"mysql":      "SELECT * FROM `s`.`t`",
 		"clickhouse": "SELECT * FROM `s`.`t`",

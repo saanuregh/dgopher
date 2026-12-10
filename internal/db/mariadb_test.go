@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"dgopher/internal/testutil/servers"
 )
 
 // Plans as MariaDB 11.4 printed them, for queries on pl_c (2,000 rows)
@@ -368,7 +370,7 @@ func TestMariaDBCreateFileNamesMariaDB(t *testing.T) {
 // table as a table that says so; a JSON column, which MariaDB keeps as
 // LONGTEXT checked by JSON_VALID, as json.
 func TestIntegrationMariaDBItems(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	skipUnlessRunning(t, mariadbConfig)
 	ctx := context.Background()
 	d, err := Open(ctx, mariadbConfig, nil)
@@ -430,7 +432,7 @@ func TestIntegrationMariaDBItems(t *testing.T) {
 // Roles have no host on MariaDB: they are listed as roles, their members
 // with them, and granted, read and dropped by name.
 func TestIntegrationMariaDBRoles(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	skipUnlessRunning(t, mariadbConfig)
 	ctx := context.Background()
 	d, err := Open(ctx, mariadbConfig, nil)
@@ -489,7 +491,7 @@ func TestIntegrationMariaDBRoles(t *testing.T) {
 // Every activity page reads, and the locks page shows a session waiting
 // for a row another holds.
 func TestIntegrationMariaDBActivity(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	d := open(t, fixtureOf(t, MariaDB))
 	ctx := context.Background()
 	r, _ := SQL(MariaDB)
@@ -588,7 +590,7 @@ func TestReadOnlySessionVariable(t *testing.T) {
 // MariaDB names a JSON column's check after the column, in every table
 // that has one: a table's design reads only its own.
 func TestIntegrationMariaDBChecksOfOwnTable(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	skipUnlessRunning(t, mariadbConfig)
 	ctx := context.Background()
 	d, err := Open(ctx, mariadbConfig, nil)

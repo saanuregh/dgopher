@@ -12,6 +12,8 @@ import (
 
 	mssql "github.com/microsoft/go-mssqldb"
 	"github.com/microsoft/go-mssqldb/msdsn"
+
+	"dgopher/internal/testutil/servers"
 )
 
 // A uniqueidentifier's bytes, as SQL Server keeps them and the driver
@@ -266,7 +268,7 @@ func sqlserverSession(t *testing.T) (*DB, *Session) {
 // nested BEGIN TRAN counts as one, IMPLICIT_TRANSACTIONS begins one at
 // a read, XACT_ABORT rolls it back on an error; schema changes roll back.
 func TestIntegrationSQLServerTransactions(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d, s := sqlserverSession(t)
 	steps := []struct {
@@ -318,7 +320,7 @@ func TestIntegrationSQLServerTransactions(t *testing.T) {
 // implicit one: its Commit commits both, so applied edits are kept. A
 // transaction the user nested is left open, with an error.
 func TestIntegrationSQLServerCommitUnderImplicitTransactions(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d, s := sqlserverSession(t)
 	for _, q := range []string{"DROP TABLE IF EXISTS dbo.it_implicit", "CREATE TABLE dbo.it_implicit (id INT PRIMARY KEY)"} {
@@ -374,7 +376,7 @@ func TestIntegrationSQLServerCommitUnderImplicitTransactions(t *testing.T) {
 // A cancelled statement keeps the connection and its transaction; a
 // killed session loses it, which the commit says.
 func TestIntegrationSQLServerCancelAndKill(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	bg := context.Background()
 	d, s := sqlserverSession(t)
 	if err := s.Begin(bg); err != nil {
@@ -426,7 +428,7 @@ func TestIntegrationSQLServerCancelAndKill(t *testing.T) {
 // UUID and money and decimal exactly; spatial and hierarchyid values are
 // bytes, not text.
 func TestIntegrationSQLServerValues(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	_, s := sqlserverSession(t)
 	c, err := s.Query(ctx, `SELECT CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier) AS u,
@@ -470,7 +472,7 @@ func TestIntegrationSQLServerValues(t *testing.T) {
 
 // Literals read back as the values they write.
 func TestIntegrationSQLServerLiterals(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	_, s := sqlserverSession(t)
 	text := "it's \\ \"q\" ünï 🙂 \n new line"
@@ -491,7 +493,7 @@ func TestIntegrationSQLServerLiterals(t *testing.T) {
 // the results of a batch are all read, and an error after the first is
 // the statement's.
 func TestIntegrationSQLServerMessagesAndResults(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	_, s := sqlserverSession(t)
 	if _, err := s.Exec(ctx, "PRINT 'hello'; RAISERROR('careful', 10, 1)"); err != nil {
@@ -544,7 +546,7 @@ func TestIntegrationSQLServerMessagesAndResults(t *testing.T) {
 // A deadlock's victim is rolled back, and its error says it may be run
 // again.
 func TestIntegrationSQLServerDeadlock(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d, a := sqlserverSession(t)
 	b, err := d.Session(ctx)
@@ -584,7 +586,7 @@ func TestIntegrationSQLServerDeadlock(t *testing.T) {
 // The server is SQL Server, of its version; the connection names its
 // databases, and opens another's pool; TLS is the server's answer.
 func TestIntegrationSQLServerConnection(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d, _ := sqlserverSession(t)
 	e, v, err := d.Identify(ctx)
@@ -653,7 +655,7 @@ func TestSQLServerTxStateFields(t *testing.T) {
 // after the plan, after a statement cancelled as it ran too, and a write
 // that follows is made.
 func TestIntegrationSQLServerExplainLeavesSessionRunning(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	bg := context.Background()
 	d, s := sqlserverSession(t)
 	mustExec(t, d, "DROP TABLE IF EXISTS it.explained", "CREATE TABLE it.explained (n INT)")
@@ -721,7 +723,7 @@ func TestIntegrationSQLServerExplainLeavesSessionRunning(t *testing.T) {
 // A change is counted by its own rows: not the rows of the triggers it
 // fires, which the driver adds to them, nor none under SET NOCOUNT ON.
 func TestIntegrationSQLServerEditCounts(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d, s := sqlserverSession(t)
 	for _, q := range []string{"DROP TABLE IF EXISTS dbo.it_counted_log", "DROP TABLE IF EXISTS dbo.it_counted",

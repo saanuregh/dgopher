@@ -1,16 +1,18 @@
 package app
 
 import (
-	"net"
-	"sync"
-	"testing"
-	"time"
-
 	"dgopher/internal/audit"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/query"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -186,5 +188,121 @@ func TestEditorConnectTurnsToDisconnect(t *testing.T) {
 	tt.Frame()
 	if cn.Status != connection.StatusIdle || a.current.tabs().Len() != 1 || a.current.tabs().At(0) != q || !hasExact(tt, "Connect") {
 		t.Fatalf("after Disconnect: %v, %d tabs, %q", cn.Status, a.current.tabs().Len(), tt.Texts())
+	}
+}
+
+// Switching reopens the file on the connection it names, in the editor's
+// place.
+func TestSwitchConnection(t *testing.T) {
+	a := newTestApp(t)
+	alpha := addConn(a, db.Config{ID: "alpha", Name: "alpha", Engine: db.SQLite, Database: ":memory:"})
+	beta := addConn(a, db.Config{ID: "beta", Name: "beta", Engine: db.SQLite, Database: ":memory:"})
+	tt := ui.NewTester(a.view, 1000, 700)
+	a.NewQueryTab(alpha, "", "SELECT 1;")
+	testutil.WaitFor(t, tt, "the editor", func() bool { _, ok := a.ActiveTab().(*query.Tab); return ok })
+	a.NewQueryTab(alpha, "", "SELECT 2;")
+	testutil.WaitFor(t, tt, "the second editor", func() bool { return a.current.tabs().Len() == 2 })
+	q := a.current.tabs().At(0).(*query.Tab)
+	a.current.tabs().SelectAt(0)
+	q.Editor.SetText(strings.Replace(q.Editor.Text(), "connection: alpha", "connection: beta", 1))
+	tt.Frame()
+	if err := tt.Click("Switch to beta"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	nq, ok := a.current.tabs().At(0).(*query.Tab)
+	if !ok || nq == q || nq.Conn != beta || nq.Path != q.Path || a.current.tabs().ActiveIndex() != 0 || a.current.tabs().Len() != 2 {
+		t.Fatalf("after switching: %v %v", ok, a.current.tabs().Tabs())
+	}
+	if data, _ := os.ReadFile(q.Path); string(data) != nq.Editor.Text() || !strings.HasPrefix(nq.Editor.Text(), "-- connection: beta") {
+		t.Fatalf("the file holds %q, the editor %q", data, nq.Editor.Text())
+	}
+	if tt.HasText("This file names") {
+		t.Fatal("the bar stays after switching")
+	}
+}
+
+// A shared connection asks before its first connect, and again when the
+// project file sends it elsewhere.
+func TestSharedConnectionAsksBeforeConnecting(t *testing.T) {
+	a := newTestApp(t)
+	file := writeSQL(t, "shared.sqlite", "")
+	cn := addConn(a, db.Config{ID: "s", Name: "shared", Engine: db.SQLite, Database: file})
+	a.settings.TrustedShared = nil // as if it arrived in a pull
+	tt := ui.NewTester(a.view, 1000, 700)
+	a.Connect(cn, nil)
+	if asked(a, stepAgree) == nil || cn.Status != connection.StatusIdle {
+		t.Fatalf("connected without asking: status %v", cn.Status)
+	}
+	tt.Frame()
+	testutil.Snapshot(t, tt, "shared-trust")
+	a.answerFlow(asked(a, stepAgree))
+	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
+	a.disconnect(cn)
+	a.Connect(cn, nil)
+	if a.frontFlow() != nil {
+		t.Fatal("asked again for the same destination")
+	}
+	testutil.WaitFor(t, tt, "reconnect", func() bool { return cn.Status == connection.StatusConnected })
+	a.disconnect(cn)
+	cn.Config.Database = file + "-elsewhere"
+	a.Connect(cn, nil)
+	if asked(a, stepAgree) == nil {
+		t.Fatal("a changed destination did not ask")
+	}
+}
+
+// A connect that finishes after a disconnect is dropped.
+func TestLateConnectIsDropped(t *testing.T) {
+	a := newTestApp(t)
+	file := writeSQL(t, "late.sqlite", "")
+	cn := addConn(a, db.Config{ID: "late", Name: "late", Engine: db.SQLite, Database: file})
+	tt := ui.NewTester(a.view, 1000, 700)
+	a.Connect(cn, nil)
+	a.disconnect(cn) // before the connect's result is applied
+	time.Sleep(300 * time.Millisecond)
+	tt.Frame()
+	tt.Frame()
+	if cn.Status != connection.StatusIdle || cn.DB() != nil {
+		t.Fatalf("a late connect was applied: status %v", cn.Status)
+	}
+}
+
+// On, a connection opens as DGopher starts, with nothing shown.
+func TestAutoConnectAtStart(t *testing.T) {
+	a, st := newAppWithProject(t, "p")
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "x.sqlite"), nil, 0o600)
+	os.WriteFile(filepath.Join(dir, "y.sqlite"), nil, 0o600)
+	addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: filepath.Join(dir, "x.sqlite"), AutoConnect: true})
+	addConn(a, db.Config{ID: "lazy", Name: "lazy", Engine: db.SQLite, Database: filepath.Join(dir, "y.sqlite")})
+	a.saveProject(a.projects[0])
+
+	b := startApp(t, st)
+	tt := ui.NewTester(b.view, 1000, 700)
+	auto, lazy := b.connByID(b.projects[0].Prefix+"lite"), b.connByID(b.projects[0].Prefix+"lazy")
+	testutil.WaitFor(t, tt, "the auto-connect", func() bool { return auto.Status == connection.StatusConnected })
+	if lazy.Status != connection.StatusIdle {
+		t.Fatalf("a connection without auto-connect is %v", lazy.Status)
+	}
+}
+
+// An auto-connect that fails as DGopher starts raises no dialog: the
+// connection is marked failed and the failure is in the notifications.
+func TestAutoConnectAtStartFailsQuietly(t *testing.T) {
+	a, st := newAppWithProject(t, "p")
+	addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x", AutoConnect: true})
+	a.saveProject(a.projects[0])
+
+	b := startApp(t, st)
+	tt := ui.NewTester(b.view, 1000, 700)
+	cn := b.connByID(b.projects[0].Prefix + "pg")
+	testutil.WaitFor(t, tt, "the failed auto-connect", func() bool { return cn.Status == connection.StatusFailed })
+	tt.Frame()
+	if b.frontAlert() != nil {
+		t.Fatalf("a dialog at start: %+v", b.frontAlert().report)
+	}
+	if n := len(b.notes.list); n == 0 || !b.notes.list[n-1].isError {
+		t.Fatalf("notes %+v", b.notes.list)
 	}
 }

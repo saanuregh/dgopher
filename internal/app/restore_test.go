@@ -14,6 +14,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/optionalserver"
+	"dgopher/internal/testutil/servers"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -195,7 +196,7 @@ func TestRestoreNotInOneTransactionSaysWhatStays(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := newTestApp(t)
-	cn := addConn(a, db.Config{ID: "yb", Name: "yb", Engine: db.YugabyteDB, Host: "127.0.0.1", Port: 15433, User: "yugabyte", Password: "dgopher", Database: "shop"})
+	cn := addConn(a, db.Config{ID: "yb", Name: "yb", Engine: db.YugabyteDB, Host: servers.Host, Port: servers.YugabyteDB.Port, User: servers.YugabyteDB.User, Password: servers.YugabyteDB.Password, Database: servers.YugabyteDB.Database})
 	tt := ui.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, cn)
 	a.openBackup(cn, "shop", true)
@@ -236,7 +237,7 @@ func TestBackupAsksBeforePgDumpArchiveOfYugabyteDB(t *testing.T) {
 	}
 	t.Setenv("PATH", bin)
 	a := newTestApp(t)
-	cn := addConn(a, db.Config{ID: "yb", Name: "yb", Engine: db.YugabyteDB, Host: "127.0.0.1", Port: 15433, User: "yugabyte", Password: "dgopher", Database: "shop"})
+	cn := addConn(a, db.Config{ID: "yb", Name: "yb", Engine: db.YugabyteDB, Host: servers.Host, Port: servers.YugabyteDB.Port, User: servers.YugabyteDB.User, Password: servers.YugabyteDB.Password, Database: servers.YugabyteDB.Database})
 	tt := ui.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, cn)
 	a.openBackup(cn, "shop", false)
@@ -288,7 +289,7 @@ func TestRestoreOfTimescaleDBWrapsPgRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := newTestApp(t)
-	cn := addConn(a, db.Config{ID: "ts", Name: "ts", Engine: db.TimescaleDB, Host: "127.0.0.1", Port: 15434, User: "postgres", Password: "dgopher", Database: "shop"})
+	cn := addConn(a, db.Config{ID: "ts", Name: "ts", Engine: db.TimescaleDB, Host: servers.Host, Port: servers.TimescaleDB.Port, User: servers.TimescaleDB.User, Password: servers.TimescaleDB.Password, Database: servers.TimescaleDB.Database})
 	tt := ui.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, cn)
 	pool := cn.DB().SQL

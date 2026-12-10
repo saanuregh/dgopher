@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+
+	"dgopher/internal/testutil/pins"
 )
 
 // The SQL the change guard and a session's connection send for an
@@ -18,7 +20,7 @@ func TestPinChangeGuardAndConnectionSQL(t *testing.T) {
 	mysqlFamily := fmt.Sprintf("%q keeps NO=false no=false YES=true | %q kept 1196=true 1265=false | %q",
 		tableTransactions, "SHOW WARNINGS", "SELECT CONNECTION_ID()")
 	none := `"" keeps NO=true no=true YES=true | "" kept 1196=false 1265=false | ""`
-	pinValues(t, "change guard and connection sql", map[string]string{
+	pins.Values(t, "change guard and connection sql", map[string]string{
 		"postgres":    none,
 		"cockroachdb": none,
 		"yugabytedb":  none,

@@ -6,12 +6,13 @@ import (
 	"testing"
 
 	"dgopher/internal/testutil/redisserver"
+	"dgopher/internal/testutil/servers"
 )
 
 // TestIntegrationRedisCommandDocs reads the commands' help as redis-cli
 // shows it.
 func TestIntegrationRedisCommandDocs(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	rs := redisserver.Get(t)
 	ctx := context.Background()
 	k, err := OpenRedis(ctx, Config{Name: "r", Engine: Engine(rs.Engine), Host: redisserver.Host, Port: rs.Port}, nil)

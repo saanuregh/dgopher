@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"dgopher/internal/db"
-	"dgopher/internal/testutil/serverlock"
+	"dgopher/internal/testutil/servers"
 	"dgopher/internal/ui/editor"
 
 	"github.com/egoist/mygo/ui"
@@ -57,18 +57,16 @@ const (
 	settle = 300 * time.Millisecond
 )
 
+// Integration is servers.Integration, for the packages that import
+// testutil already.
 func Integration(t *testing.T) {
 	t.Helper()
-	if os.Getenv("DGOPHER_IT") == "" {
-		t.Skip("set DGOPHER_IT=1 to run against the test servers")
-	}
-	// The packages' tests run in parallel processes, and seed and change
-	// the same schemas: one test at a time uses the servers.
-	serverlock.Lock(t)
+	servers.Integration(t)
 }
 
 func PGConfig() db.Config {
-	return db.Config{ID: "pg", Name: "Shop (local)", Engine: db.Postgres, Host: "127.0.0.1", Port: 15432, User: "postgres", Password: "dgopher", Database: "postgres", Env: db.Development}
+	pg := servers.Postgres
+	return db.Config{ID: "pg", Name: "Shop (local)", Engine: db.Postgres, Host: servers.Host, Port: pg.Port, User: pg.User, Password: pg.Password, Database: pg.Database, Env: db.Development}
 }
 
 func SeedPostgres(t *testing.T) {

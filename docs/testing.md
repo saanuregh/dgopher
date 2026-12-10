@@ -146,24 +146,25 @@ func TestAutocomplete(t *testing.T) {
 }
 ```
 
-- `testutil.PGConfig()` returns the PostgreSQL test server's config, and
+- Every test server's port, user and password is in
+  `internal/testutil/servers`, which imports nothing of `internal/db`.
+  `testutil.PGConfig()` returns the PostgreSQL test server's config, and
   `testutil.SeedPostgres(t)` recreates its `shop` schema. Other engines'
-  configs are defined in the tests that use them.
-- `internal/db` cannot import `testutil`, which imports it, so it has its own
-  `integration(t)` helper and a table of fixtures, one per engine, in
+  configs are built in the tests that use them, from `servers`.
+- `internal/db` cannot import `testutil`, which imports it, so it calls
+  `servers.Integration(t)` and has a table of fixtures, one per engine, in
   `internal/db/integration_test.go`. Its tests loop over the fixtures with
   `t.Run(f.cfg.Name, …)`.
 - MongoDB tests take their servers from `internal/testutil/mongoserver`:
   `Primary` (the replica set, with transactions) and `Standalone`, the
   latter skipping, with the command to start it, when it is not running.
-  `internal/db` reads the same URIs, and FerretDB's, through its own
-  helper.
+  `internal/db` reads the same URIs, and FerretDB's, from `servers`
+  through its own helper.
 - The lock is a file lock on Unix (`internal/testutil/serverlock`). On other
   systems it does nothing, so run integration tests with `go test -p 1`,
   which `go run ./tools/dev test --it` adds there.
 - **A new server**, or a new engine version, goes in `compose.yaml`, with
-  its port and password in `internal/testutil/testutil.go` or the test that
-  uses it. Name its image in full (`docker.io/library/…`) so Podman pulls
+  its port and password in `internal/testutil/servers`. Name its image in full (`docker.io/library/…`) so Podman pulls
   it without asking, bind its ports to `127.0.0.1`, and add a health check
   so `go run ./tools/dev servers up` waits for it.
 
@@ -199,7 +200,7 @@ it. Add this `TestMain` to a new package whose tests open files.
 
 ### Accessibility check
 
-`TestControlsAreNamed` (`a11y_test.go` at the repository root) parses every
+`TestControlsAreNamed` (`internal/ui/widgets/controls_named_test.go`) parses every
 file under `internal/` and fails if a MyGo input control (`TextInput`,
 `Select`, `NumberInput`, `Switch`, and others) has no `Label` and is not
 the first control in a `ui.Field`. Give a new control a label to pass it.

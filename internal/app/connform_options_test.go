@@ -1,14 +1,18 @@
 package app
 
 import (
+	"dgopher/internal/connection"
+	"dgopher/internal/db"
+	"dgopher/internal/project"
+	"dgopher/internal/testutil"
+	"dgopher/internal/ui/widgets"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
-
-	"dgopher/internal/connection"
-	"dgopher/internal/db"
-	"dgopher/internal/testutil"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -162,4 +166,177 @@ func TestOptionsLooks(t *testing.T) {
 	testutil.Snapshot(t, tt, "options-a1-set")
 	_, tt, _ = openOptions(t, db.Development, false)
 	testutil.Snapshot(t, tt, "options-a1-light-development")
+}
+
+// Auto-connect is off for a new connection, and the form keeps it once
+// ticked.
+func TestConnFormAutoConnect(t *testing.T) {
+	a := newTestApp(t)
+	file := writeSQL(t, "x.sqlite", "")
+	a.openConnForm(nil)
+	tt := ui.NewTester(a.view, 1000, 1400)
+	tt.Frame()
+	f := a.dialogSlots.connForm
+	if f.cfg.AutoConnect {
+		t.Fatal("a new connection auto-connects")
+	}
+	f.cfg.Name, f.cfg.Engine, f.cfg.Database = "lite", db.SQLite, file
+	tt.Frame()
+	clickOptions(t, tt)
+	if err := tt.Click("Connect as DGopher starts"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	a.saveConnForm(f, false)
+	tt.Frame()
+	if len(a.conns) != 1 || !a.conns[0].Config.AutoConnect {
+		t.Fatalf("saved %+v", a.conns)
+	}
+}
+
+// Each commit mode loads into the form and saves back as itself; an
+// unknown one loads as the default.
+func TestCommitModeRoundTrip(t *testing.T) {
+	a := newTestApp(t)
+	for _, c := range []struct{ in, out db.CommitMode }{
+		{db.CommitDefault, db.CommitDefault},
+		{db.CommitAuto, db.CommitAuto},
+		{db.CommitManual, db.CommitManual},
+		{"sometimes", db.CommitDefault},
+	} {
+		cn := &connection.Conn{Config: db.Config{ID: "c", Name: "c", Engine: db.SQLite, Database: ":memory:", Env: db.Development, Commit: c.in}, Project: a.projects[0]}
+		a.openConnForm(cn)
+		if got := a.dialogSlots.connForm.config().Commit; got != c.out {
+			t.Errorf("commit %q saved as %q, want %q", c.in, got, c.out)
+		}
+	}
+}
+
+// A color is chosen from the swatches, and the environment's swatch
+// takes it back.
+func TestConnFormColor(t *testing.T) {
+	a := newTestApp(t)
+	a.openConnForm(nil)
+	tt := ui.NewTester(a.view, 1000, 900)
+	tt.Frame()
+	if err := tt.Click("Violet"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := a.dialogSlots.connForm.config().Color; got != "#7c3aed" {
+		t.Fatalf("color %q", got)
+	}
+	if err := tt.Click("The environment's (Development)"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := a.dialogSlots.connForm.config().Color; got != "" {
+		t.Fatalf("color %q after choosing the environment's", got)
+	}
+}
+
+// A color mistyped in a shared project file is drawn as the environment's
+// rather than stopping the app.
+func TestMalformedColor(t *testing.T) {
+	cfg := db.Config{Env: db.Production, Color: "red"}
+	if got, want := widgets.EnvColor(&cfg), widgets.EnvironmentColor(db.Production); got != want {
+		t.Fatalf("color %v, want the environment's %v", got, want)
+	}
+	a := newTestApp(t)
+	a.openConnForm(nil)
+	f := a.dialogSlots.connForm
+	f.cfg.Name, f.cfg.Color = "pg", "red"
+	a.saveConnForm(f, false)
+	if !strings.Contains(f.err, "#rrggbb") || len(a.conns) != 0 {
+		t.Fatalf("saved a malformed color: %q, %d connections", f.err, len(a.conns))
+	}
+}
+
+// The form keeps what the chosen topology uses, and the sentinels'
+// password goes to the keychain, never to dgopher.json.
+func TestConnFormSentinel(t *testing.T) {
+	a := newTestApp(t)
+	a.openConnForm(nil)
+	tt := ui.NewTester(a.view, 1000, 1000)
+	f := a.dialogSlots.connForm
+	f.syncEngineChoice(db.Redis)
+	f.redisMode = slices.Index(redisModes, db.RedisSentinel)
+	tt.Frame()
+	if !tt.HasText("A sentinel") || !tt.HasText("Master name") || !tt.HasText("Sentinel password") {
+		t.Fatalf("sentinel form: %q", tt.Texts())
+	}
+	f.cfg.Name, f.cfg.Host, f.cfg.Redis.Nodes, f.cfg.Redis.Master = "cache", "10.0.0.1", " 10.0.0.2:26379 ", "mymaster"
+	f.envChosen = true
+	f.cfg.Redis.SentinelPassword = "sentinel-secret"
+	if got := f.config(); got.Port != 0 || got.Redis.Nodes != "10.0.0.2:26379" {
+		t.Fatalf("config %+v", got)
+	}
+	a.saveConnForm(f, false)
+	if len(a.conns) != 1 || a.conns[0].Config.Redis.SentinelPassword != "" {
+		t.Fatalf("saved %+v", a.conns)
+	}
+	data, _ := os.ReadFile(filepath.Join(a.projects[0].Dir, project.File))
+	if strings.Contains(string(data), "sentinel-secret") || !strings.Contains(string(data), `"master": "mymaster"`) {
+		t.Fatalf("dgopher.json: %s", data)
+	}
+	cfg := a.conns[0].Config
+	a.loadSecrets(&cfg)
+	if cfg.Redis.SentinelPassword != "sentinel-secret" {
+		t.Fatal("the sentinels' password is not in the keychain")
+	}
+
+	// Back to one server: what only a topology used goes.
+	a.openConnForm(a.conns[0])
+	a.dialogSlots.connForm.redisMode = 0
+	if got := a.dialogSlots.connForm.config(); got.Redis != (db.RedisConfig{}) {
+		t.Fatalf("one server keeps %+v", got.Redis)
+	}
+}
+
+// A connection to another machine is not saved as development unless the
+// user chose it: the default asks nothing before a write. An edit that
+// points it elsewhere asks again; a local one never asks.
+func TestConnectionEnvironmentChosen(t *testing.T) {
+	a := newTestApp(t)
+	a.openConnForm(nil)
+	f := a.dialogSlots.connForm
+	f.cfg.Name, f.cfg.Host = "orders", "orders.example.com"
+	a.saveConnForm(f, false)
+	if len(a.conns) != 0 || !f.envAsked || !strings.Contains(f.err, "orders.example.com") {
+		t.Fatalf("saved without an environment: conns %d, err %q", len(a.conns), f.err)
+	}
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	if err := tt.Click("Development"); err != nil { // the one shown, picked
+		t.Fatal(err)
+	}
+	tt.Frame()
+	a.saveConnForm(f, false)
+	if len(a.conns) != 1 {
+		t.Fatalf("not saved once chosen: %q", f.err)
+	}
+
+	// Editing what does not move it asks nothing; moving it asks again.
+	a.openConnForm(a.conns[0])
+	f = a.dialogSlots.connForm
+	f.cfg.Name = "orders 2"
+	a.saveConnForm(f, false)
+	if f.err != "" || a.conns[0].Config.Name != "orders 2" {
+		t.Fatalf("a rename asked: %q", f.err)
+	}
+	a.openConnForm(a.conns[0])
+	f = a.dialogSlots.connForm
+	f.cfg.Host = "orders-prod.example.com"
+	a.saveConnForm(f, false)
+	if a.conns[0].Config.Host != "orders.example.com" || !f.envAsked {
+		t.Fatalf("moved without asking: %q", a.conns[0].Config.Host)
+	}
+
+	a.openConnForm(nil)
+	f = a.dialogSlots.connForm
+	f.cfg.Name, f.cfg.Host = "local", "127.0.0.1"
+	a.saveConnForm(f, false)
+	if f.err != "" || len(a.conns) != 2 {
+		t.Fatalf("a local connection asked: %q", f.err)
+	}
 }

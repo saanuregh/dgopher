@@ -1,14 +1,15 @@
 package widgets
 
 import (
-	"os"
-	"path/filepath"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+
+	"dgopher/internal/testutil/sourcetree"
 )
 
 // Text with no size of its own is the body's on every system, in the light
@@ -41,29 +42,17 @@ func TestUnsizedTextIsThirteen(t *testing.T) {
 func TestSizesAreNamed(t *testing.T) {
 	fontSize := regexp.MustCompile(`FontSize\(\s*[0-9]`)
 	radius := regexp.MustCompile(`\bRadius\(\s*([0-9.]+)\s*\)`)
-	root := filepath.Join("..", "..")
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || filepath.Base(path) == "sizes.go" {
-			return err
+	sourcetree.Lines(t, func(rel string, n int, line string) {
+		if path.Base(rel) == "sizes.go" {
+			return
 		}
-		src, err := os.ReadFile(path)
-		if err != nil {
-			return err
+		if fontSize.MatchString(line) {
+			t.Errorf("%s:%d: a font size as a number: %s", rel, n, strings.TrimSpace(line))
 		}
-		rel, _ := filepath.Rel(root, path)
-		for i, line := range strings.Split(string(src), "\n") {
-			if fontSize.MatchString(line) {
-				t.Errorf("%s:%d: a font size as a number: %s", filepath.ToSlash(rel), i+1, strings.TrimSpace(line))
-			}
-			for _, m := range radius.FindAllStringSubmatch(line, -1) {
-				if r, _ := strconv.ParseFloat(m[1], 64); r > 3 {
-					t.Errorf("%s:%d: a corner as a number: %s", filepath.ToSlash(rel), i+1, strings.TrimSpace(line))
-				}
+		for _, m := range radius.FindAllStringSubmatch(line, -1) {
+			if r, _ := strconv.ParseFloat(m[1], 64); r > 3 {
+				t.Errorf("%s:%d: a corner as a number: %s", rel, n, strings.TrimSpace(line))
 			}
 		}
-		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 }

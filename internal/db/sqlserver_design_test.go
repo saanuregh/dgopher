@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"dgopher/internal/sqltext"
+	"dgopher/internal/testutil/servers"
 )
 
 // SQL Server limits rows with TOP after SELECT, and DISTINCT, wherever
@@ -192,7 +193,7 @@ func TestSQLServerTableSelect(t *testing.T) {
 // edit writes back; a rowversion and a computed column count as written
 // by the server, a computed column as generated in the table's design.
 func TestIntegrationSQLServerTableValues(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d, s := sqlserverSession(t)
 	for _, q := range []string{"DROP TABLE IF EXISTS dbo.it_values",
@@ -268,7 +269,7 @@ func TestSQLServerTypeSynonyms(t *testing.T) {
 // A SQL Server table compares with a SQLite one, alike in values each
 // writes its own way, and syncs.
 func TestIntegrationSQLServerCompareRows(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	ss, _ := sqlserverSession(t)
 	mustExec(t, ss, "DROP TABLE IF EXISTS dbo.it_cmp",
@@ -313,7 +314,7 @@ func TestIntegrationSQLServerCompareRows(t *testing.T) {
 // A full batch of an import or a copy runs on SQL Server: within the
 // parameters a request takes, sp_executesql's own two among them.
 func TestIntegrationSQLServerFullInsertBatch(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d, s := sqlserverSession(t)
 	var cols []Column
@@ -338,7 +339,7 @@ func TestIntegrationSQLServerFullInsertBatch(t *testing.T) {
 // .997 kept, match only compared as datetime, which the driver's
 // datetimeoffset parameter is not.
 func TestIntegrationSQLServerEditByTimeKey(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d, s := sqlserverSession(t)
 	for _, c := range []struct{ typ, value string }{

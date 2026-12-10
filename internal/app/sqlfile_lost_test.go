@@ -8,6 +8,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/servers"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -68,7 +69,7 @@ func TestSQLFileStopsAfterReset(t *testing.T) {
 // InnoDB table zz_fix_autocommit, dropped at the end.
 func mysqlFileApp(t *testing.T) (*App, *ui.Tester, *connection.Conn) {
 	t.Helper()
-	cfg := db.Config{ID: "my", Name: "my", Engine: db.MySQL, Host: "127.0.0.1", Port: 13306, User: "root", Password: "dgopher", Database: "shop"}
+	cfg := db.Config{ID: "my", Name: "my", Engine: db.MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password, Database: servers.MySQL.Database}
 	drop := []string{"DROP TABLE IF EXISTS shop.zz_fix_autocommit"}
 	return serverApp(t, cfg, append(drop, "CREATE TABLE shop.zz_fix_autocommit (id int) ENGINE=InnoDB"), drop)
 }

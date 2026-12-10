@@ -1,18 +1,19 @@
 package app
 
 import (
-	"os"
-	"path/filepath"
-	"strings"
-	"testing"
-
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/store"
 	"dgopher/internal/store/storetest"
+	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/panes"
 	"dgopher/internal/ui/query"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -188,4 +189,56 @@ func TestWorkspaceRestoresGroups(t *testing.T) {
 	if q, ok := groups[1].Tabs.Active().(*query.Tab); !ok || !strings.HasSuffix(q.Editor.Text(), "SELECT 2;") {
 		t.Fatalf("in the second %T %q", groups[1].Tabs.Active(), q.Editor.Text())
 	}
+}
+
+func TestWorkspaceRestore(t *testing.T) {
+	cfgDir := t.TempDir()
+	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
+	a := startApp(t, st)
+	projDir := filepath.Join(t.TempDir(), "proj")
+	os.MkdirAll(projDir, 0o755)
+	p, err := a.addProject(projDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
+	a.saveProject(p)
+	tt := ui.NewTester(a.view, 900, 600)
+	q := newAppEditor(t, a, tt, cn, "SELECT 42;")
+	want := "-- connection: lite\n\nSELECT 42;"
+	if disk, _ := os.ReadFile(q.Path); string(disk) != want || filepath.Dir(q.Path) != filepath.Join(projDir, "queries") {
+		t.Fatalf("new editor's file %s: %q", q.Path, disk)
+	}
+	q.Editor.Replace(len(q.Editor.Text()), len(q.Editor.Text()), " -- edited")
+	q.Flush(false)
+	a.saveWorkspace(true)
+	var ws json.RawMessage
+	a.projects[0].Local.LoadJSON(workspaceFile, &ws)
+	if strings.Contains(string(ws), "SELECT") || !strings.Contains(string(ws), `"queries/query-1.sql"`) {
+		t.Fatalf("the workspace holds SQL, or an absolute path: %s", ws)
+	}
+
+	st2, _ := store.Open(cfgDir, storetest.MemorySecrets())
+	b := startApp(t, st2)
+	if len(b.projects) != 1 || b.current.tabs().Len() != 1 {
+		t.Fatalf("restored %d projects, %d tabs", len(b.projects), b.current.tabs().Len())
+	}
+	r := b.current.tabs().At(0).(*query.Tab)
+	if r.Editor.Text() != want+" -- edited" || r.Path != q.Path || r.Conn.Config.Name != "lite" {
+		t.Fatalf("restored %q at %s", r.Editor.Text(), r.Path)
+	}
+	// Shown, it waits to be asked; set to auto-connect, it connects as it
+	// comes into view again.
+	tt2 := ui.NewTester(b.view, 900, 600)
+	for range 5 {
+		tt2.Frame()
+	}
+	if r.Conn.Status != connection.StatusIdle || !hasExact(tt2, "Connect") {
+		t.Fatalf("restored editor connected on its own: %v", r.Conn.Status)
+	}
+	r.Conn.Config.AutoConnect = true
+	b.AddTab(&plainTab{"other"})
+	tt2.Frame()
+	b.current.tabs().SelectAt(0)
+	testutil.WaitFor(t, tt2, "connect", func() bool { return r.Conn.Status == connection.StatusConnected })
 }

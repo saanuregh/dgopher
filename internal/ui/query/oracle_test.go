@@ -8,9 +8,10 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/optionalserver"
+	"dgopher/internal/testutil/servers"
 )
 
-var oracleEditorConfig = db.Config{ID: "ora", Name: "ora", Engine: db.Oracle, Host: "127.0.0.1", Port: 11521, User: "dgopher", Password: "dgopher", Database: "FREEPDB1"}
+var oracleEditorConfig = db.Config{ID: "ora", Name: "ora", Engine: db.Oracle, Host: servers.Host, Port: servers.Oracle.Port, User: servers.Oracle.User, Password: servers.Oracle.Password, Database: servers.Oracle.Database}
 
 // Oracle finds an unquoted name in upper case, a quoted one as written.
 func TestOracleMatchName(t *testing.T) {

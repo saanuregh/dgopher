@@ -76,16 +76,13 @@ integration tests too when it touches `internal/db`.
   `dgopher-timescaledb`, `dgopher-valkey`, `dgopher-valkey-cluster`,
   `dgopher-valkey-sentinel`, `dgopher-mongo-standalone` and
   `dgopher-ferretdb`, and, with `--profile enterprise`,
-  `dgopher-sqlserver` and `dgopher-oracle`; their tests skip when they are not running. Their ports and passwords are in
-  `internal/testutil/testutil.go`,
-  `internal/db/integration_test.go`, for the profiled servers
-  `internal/testutil/optionalserver/optionalserver.go`, and, for Redis and
-  Valkey, `internal/testutil/redisserver`, for MongoDB,
-  `internal/testutil/mongoserver`, and, for FerretDB,
-  `internal/db/mongo_catalog_test.go`; keep `compose.yaml` matching them.
+  `dgopher-sqlserver` and `dgopher-oracle`; their tests skip when they are not running. Their ports, users and
+  passwords have one home, `internal/testutil/servers`, which tests (db's
+  own too) build their configs from; keep `compose.yaml` matching it.
   `go run ./tools/dev test --it --redis valkey` runs the Redis tests against
   Valkey's servers.
-  Tests call `testutil.Integration(t)`, which serializes them on Unix;
+  Tests call `testutil.Integration(t)` (in `internal/db`, `servers.Integration(t)`),
+  which serializes them on Unix;
   elsewhere use `go test -p 1`, which `go run ./tools/dev test --it` adds.
   `internal/containercli` chooses Podman, else Docker
   (`DGOPHER_CONTAINER` overrides); name images in full in `compose.yaml`.

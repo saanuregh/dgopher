@@ -14,10 +14,11 @@ import (
 	"dgopher/internal/sqltext"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/optionalserver"
+	"dgopher/internal/testutil/servers"
 	"dgopher/internal/ui/dataview"
 )
 
-var sqlserverEditorConfig = db.Config{ID: "mssql", Name: "mssql", Engine: db.SQLServer, Host: "127.0.0.1", Port: 11433, User: "sa", Password: "Dgopher-1", Database: "shop"}
+var sqlserverEditorConfig = db.Config{ID: "mssql", Name: "mssql", Engine: db.SQLServer, Host: servers.Host, Port: servers.SQLServer.Port, User: servers.SQLServer.User, Password: servers.SQLServer.Password, Database: servers.SQLServer.Database}
 
 // A T-SQL batch shows each of its results, and the messages PRINT sends.
 func TestIntegrationSQLServerBatch(t *testing.T) {

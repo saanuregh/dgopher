@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"dgopher/internal/testutil/redisserver"
+	"dgopher/internal/testutil/servers"
 )
 
 func TestParseMonitorLine(t *testing.T) {
@@ -36,7 +37,7 @@ func TestReadLine(t *testing.T) {
 // TestIntegrationRedisStats watches commands with MONITOR, reads the slow
 // log, and analyses the keys' memory.
 func TestIntegrationRedisStats(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	rs := redisserver.Get(t)
 	ctx := context.Background()
 	k, err := OpenRedis(ctx, Config{Name: "r", Engine: Engine(rs.Engine), Host: redisserver.Host, Port: rs.Port, Database: "5"}, nil)

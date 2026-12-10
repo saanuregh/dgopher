@@ -5,11 +5,10 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
-	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
+
+	"dgopher/internal/testutil/sourcetree"
 )
 
 // sendMethods are the methods that send a statement or command to a server.
@@ -50,56 +49,47 @@ func TestEverySendIsAudited(t *testing.T) {
 	fset := token.NewFileSet()
 	var unrecorded []string
 	found := map[string]bool{}
-	for _, root := range []string{".", "../ui", "../connection"} {
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return err
-			}
-			file, err := parser.ParseFile(fset, path, nil, 0)
-			if err != nil {
-				return err
-			}
-			for _, decl := range file.Decls {
-				fn, ok := decl.(*ast.FuncDecl)
-				if !ok || fn.Body == nil {
-					continue
-				}
-				name := pathFromInternal(path) + ":" + funcName(fn)
-				var sends, records bool
-				ast.Inspect(fn.Body, func(n ast.Node) bool {
-					call, ok := n.(*ast.CallExpr)
-					if !ok {
-						return true
-					}
-					var callee string
-					switch f := call.Fun.(type) {
-					case *ast.SelectorExpr:
-						callee = f.Sel.Name
-						if slices.Contains(sendMethods, callee) && !isOwnState(f.X) {
-							sends = true
-						}
-					case *ast.Ident:
-						callee = f.Name
-					}
-					if slices.Contains(recordCalls, callee) {
-						records = true
-					}
-					return true
-				})
-				if !sends {
-					continue
-				}
-				found[name] = true
-				if _, ok := notAudited[name]; !records && !ok {
-					unrecorded = append(unrecorded, name)
-				}
-			}
-			return nil
-		})
+	sourcetree.Files(t, func(rel string, src []byte) {
+		file, err := parser.ParseFile(fset, rel, src, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-	}
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			name := rel + ":" + funcName(fn)
+			var sends, records bool
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				var callee string
+				switch f := call.Fun.(type) {
+				case *ast.SelectorExpr:
+					callee = f.Sel.Name
+					if slices.Contains(sendMethods, callee) && !isOwnState(f.X) {
+						sends = true
+					}
+				case *ast.Ident:
+					callee = f.Name
+				}
+				if slices.Contains(recordCalls, callee) {
+					records = true
+				}
+				return true
+			})
+			if !sends {
+				continue
+			}
+			found[name] = true
+			if _, ok := notAudited[name]; !records && !ok {
+				unrecorded = append(unrecorded, name)
+			}
+		}
+	}, "app", "ui", "connection")
 	for _, name := range unrecorded {
 		t.Errorf("%s sends a statement or command and records none: audit it, or list it in notAudited with why not", name)
 	}
@@ -111,16 +101,6 @@ func TestEverySendIsAudited(t *testing.T) {
 			t.Errorf("notAudited %s no longer sends: remove it", name)
 		}
 	}
-}
-
-// pathFromInternal is a file's path from internal/, as notAudited writes it:
-// the walk starts in internal/app and goes to ../ui and ../connection.
-func pathFromInternal(path string) string {
-	path = filepath.ToSlash(path)
-	if rest, ok := strings.CutPrefix(path, "../"); ok {
-		return rest
-	}
-	return "app/" + path
 }
 
 // funcName is a function's name, with its receiver's type for a method.

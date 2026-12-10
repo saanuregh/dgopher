@@ -1,19 +1,19 @@
 package app
 
 import (
+	"dgopher/internal/connection"
+	"dgopher/internal/db"
+	"dgopher/internal/keymap"
+	"dgopher/internal/testutil"
+	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
+	"dgopher/internal/ui/query"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"dgopher/internal/connection"
-	"dgopher/internal/keymap"
-	"dgopher/internal/testutil"
-	"dgopher/internal/ui/dataview"
-	"dgopher/internal/ui/host"
-	"dgopher/internal/ui/query"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -242,5 +242,64 @@ func TestFilterKeyTwice(t *testing.T) {
 	tt.Frame()
 	if !tt.Focused("Filter rows") || a.current.focusWant != host.FocusNone {
 		t.Fatalf("⌘L again did not focus the quick filter: focus wanted %q", a.current.focusWant)
+	}
+}
+
+func TestKeyboard(t *testing.T) {
+	a := newTestApp(t)
+	file := writeSQL(t, "k.sqlite", "")
+	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
+	tt := ui.NewTester(a.view, 1200, 760)
+	connectNow(t, a, tt, cn)
+	cn.DB().SQL.Exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT)")
+	cn.DB().SQL.Exec("INSERT INTO notes (title) VALUES ('a'), ('b')")
+	a.NewQueryTab(cn, "", "SELECT * FROM notes;")
+	a.NewQueryTab(cn, "", "SELECT 2;")
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.Key1)
+	tt.Frame()
+	if a.current.tabs().ActiveIndex() != 0 {
+		t.Fatalf("⌘1: tab %d", a.current.tabs().ActiveIndex())
+	}
+	tt.Key(ui.Cmd, ui.Key9)
+	tt.Frame()
+	if a.current.tabs().ActiveIndex() != 1 {
+		t.Fatalf("⌘9: tab %d", a.current.tabs().ActiveIndex())
+	}
+	// ⌘0: the navigator has the keyboard; ↵ connects and opens.
+	tt.Key(ui.Cmd, ui.Key0)
+	tt.Frame()
+	tt.Frame()
+	if a.current.focusWant != host.FocusNone || !tt.Focused("Navigator") && !tt.Focused("lite") {
+		t.Fatalf("⌘0: focus still wanted %q", a.current.focusWant)
+	}
+	// ⌘J goes from the editor to the results and back.
+	tt.Key(ui.Cmd, ui.Key1)
+	tt.Frame()
+	q := a.current.tabs().At(0).(*query.Tab)
+	testutil.SetCaret(tt, q.Editor, 3)
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	testutil.WaitFor(t, tt, "results", func() bool { return resultRows(tt, q, -1) })
+
+	q.Editor.WantFocus = true
+	tt.Frame()
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyJ)
+	tt.Frame()
+	tt.Frame()
+	if a.current.focusWant != host.FocusNone || q.Editor.HasFocus() {
+		t.Fatalf("⌘J: focus wanted %q, editor focused %v", a.current.focusWant, q.Editor.HasFocus())
+	}
+	// F1 lists the keys.
+	tt.Key(0, ui.KeyF1)
+	tt.Frame()
+	if !a.shortcutsDialog.open || !tt.HasText("Keyboard Shortcuts") {
+		t.Fatal("F1 showed no shortcuts")
+	}
+	testutil.Snapshot(t, tt, "shortcuts")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.shortcutsDialog.open || tt.HasText("Keyboard Shortcuts") {
+		t.Fatal("Escape left the shortcuts open")
 	}
 }

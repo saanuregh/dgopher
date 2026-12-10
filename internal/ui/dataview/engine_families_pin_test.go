@@ -12,6 +12,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/mongoserver"
+	"dgopher/internal/testutil/pins"
 	"dgopher/internal/testutil/redisserver"
 
 	"github.com/egoist/mygo/ui"
@@ -36,7 +37,7 @@ func fakeHostConnect(t *testing.T, cfg db.Config) string {
 // server engine without a host stops at Validate in its own opener, which
 // another opener's engine check would stop first.
 func TestPinFakeHostOpensByEngine(t *testing.T) {
-	pinValues(t, "fake host open", map[string]string{
+	pins.Values(t, "fake host open", map[string]string{
 		"postgres":   "error: a host is required",
 		"mysql":      "error: a host is required",
 		"clickhouse": "error: a host is required",

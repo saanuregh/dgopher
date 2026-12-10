@@ -1,12 +1,6 @@
 package app
 
 import (
-	"os"
-	"path/filepath"
-	"slices"
-	"testing"
-	"time"
-
 	"dgopher/internal/datamodel"
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
@@ -14,6 +8,11 @@ import (
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dashboard"
 	"dgopher/internal/ui/query"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -110,5 +109,30 @@ func TestPaletteOpensItsDashboard(t *testing.T) {
 	tt.Frame()
 	if d, ok := a.ActiveTab().(*dashboard.Tab); !ok || d.Path != path {
 		t.Fatalf("opened %v", a.ActiveTab())
+	}
+}
+
+// The palette acts on the current connection: connect, edit, duplicate,
+// delete, back up, restore, import.
+func TestPaletteConnectionCommands(t *testing.T) {
+	a := newTestApp(t)
+	file := writeSQL(t, "p.sqlite", "")
+	addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
+	tt := ui.NewTester(a.view, 1000, 700)
+	tt.Frame()
+	a.openPalette(false)
+	titles := lists.Map(a.dialogSlots.palette.items, func(it paletteItem) string { return it.title })
+	for _, want := range []string{"Connect", "Edit Connection…", "Duplicate Connection", "Delete Connection…", "Back Up…", "Restore…", "Import File as New Table…"} {
+		if !slices.Contains(titles, want) {
+			t.Errorf("no %q in %q", want, titles)
+		}
+	}
+	for _, it := range a.dialogSlots.palette.items {
+		if it.title == "Edit Connection…" {
+			it.run()
+		}
+	}
+	if a.dialogSlots.connForm == nil || !a.dialogSlots.connForm.open || a.dialogSlots.connForm.editing == nil {
+		t.Fatal("Edit Connection opened no form")
 	}
 }

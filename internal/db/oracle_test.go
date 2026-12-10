@@ -18,17 +18,18 @@ import (
 	"dgopher/internal/sqltext"
 	"dgopher/internal/sshtunnel"
 	"dgopher/internal/sshtunnel/sshtest"
+	"dgopher/internal/testutil/servers"
 
 	"github.com/sijms/go-ora/v3/network"
 	oratypes "github.com/sijms/go-ora/v3/types"
 )
 
-var oracleConfig = Config{Name: "oracle", Engine: Oracle, Host: "127.0.0.1", Port: 11521, User: "dgopher", Password: "dgopher", Database: "FREEPDB1"}
+var oracleConfig = Config{Name: "oracle", Engine: Oracle, Host: servers.Host, Port: servers.Oracle.Port, User: servers.Oracle.User, Password: servers.Oracle.Password, Database: servers.Oracle.Database}
 
 // oracleSystemConfig logs in as SYSTEM, the test server's administrator,
 // for what needs a DBA's privileges.
-var oracleSystemConfig = Config{Name: "oracle-system", Engine: Oracle, Host: "127.0.0.1", Port: 11521, User: "system", Password: "dgopher",
-	Database: "FREEPDB1"}
+var oracleSystemConfig = Config{Name: "oracle-system", Engine: Oracle, Host: servers.Host, Port: servers.OracleSystem.Port, User: servers.OracleSystem.User, Password: servers.OracleSystem.Password,
+	Database: servers.OracleSystem.Database}
 
 func TestOracleURL(t *testing.T) {
 	for _, c := range []struct {
@@ -409,7 +410,7 @@ func TestOracleTLSVerifiesTheHost(t *testing.T) {
 
 func openOracle(t *testing.T, cfg Config) *DB {
 	t.Helper()
-	integration(t)
+	servers.Integration(t)
 	skipUnlessRunning(t, cfg)
 	return openOracleAgain(t, cfg)
 }
@@ -830,7 +831,7 @@ func TestOracleEditsByTimeKey(t *testing.T) {
 // A connection goes through a SOCKS5 or an HTTP proxy, or an SSH tunnel,
 // to Oracle's listener, which sends it on to no other address.
 func TestOracleThroughRoutes(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	skipUnlessRunning(t, oracleConfig)
 	ctx := context.Background()
 	socks := proxytest.SOCKS5(t, "proxy-user", "proxy-pass")

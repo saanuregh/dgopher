@@ -17,6 +17,7 @@ import (
 	"dgopher/internal/lists"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/optionalserver"
+	"dgopher/internal/testutil/servers"
 	"dgopher/internal/ui/host"
 
 	"github.com/egoist/mygo/ui"
@@ -24,7 +25,7 @@ import (
 
 // mysqlConfig is the MySQL test server's, on its shop database.
 func mysqlConfig() db.Config {
-	return db.Config{ID: "my", Name: "my", Engine: db.MySQL, Host: "127.0.0.1", Port: 13306, User: "root", Password: "dgopher", Database: "shop"}
+	return db.Config{ID: "my", Name: "my", Engine: db.MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password, Database: servers.MySQL.Database}
 }
 
 // ranTimes counts the runs of a statement the host recorded.
@@ -857,7 +858,7 @@ func TestAutocommitOffHoldsWrites(t *testing.T) {
 
 // yugabytedbConfig is the YugabyteDB test server's, on its shop database.
 func yugabytedbConfig() db.Config {
-	return db.Config{ID: "yb", Name: "yb", Engine: db.YugabyteDB, Host: "127.0.0.1", Port: 15433, User: "yugabyte", Password: "dgopher", Database: "shop"}
+	return db.Config{ID: "yb", Name: "yb", Engine: db.YugabyteDB, Host: servers.Host, Port: servers.YugabyteDB.Port, User: servers.YugabyteDB.User, Password: servers.YugabyteDB.Password, Database: servers.YugabyteDB.Database}
 }
 
 // yugabytedbRows counts a table's rows as another connection sees them.

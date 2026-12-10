@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"dgopher/internal/testutil/servers"
 )
 
 // Plans as TiDB 8.5 printed them, for queries on it_plan (3,000 rows) and
@@ -330,7 +332,7 @@ func TestTiDBChecksOf(t *testing.T) {
 // The catalog lists a sequence as an item, not a table, and finds it as a
 // sequence.
 func TestIntegrationTiDBItems(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	skipUnlessRunning(t, tidbConfig)
 	ctx := context.Background()
 	d, err := Open(ctx, tidbConfig, nil)
@@ -369,7 +371,7 @@ func TestIntegrationTiDBItems(t *testing.T) {
 // Each activity page reads on the server; Locks shows a session waiting
 // for a row another holds, and whom it waits for.
 func TestIntegrationTiDBActivity(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	d := open(t, fixtureOf(t, TiDB))
 	ctx := context.Background()
 	r, _ := SQL(TiDB)
@@ -437,7 +439,7 @@ func TestIntegrationTiDBActivity(t *testing.T) {
 // An optimistic transaction that clashes with another fails at COMMIT
 // with 9007, shown with the hint that it can be run again.
 func TestIntegrationTiDBWriteConflictHint(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	d := open(t, fixtureOf(t, TiDB))
 	ctx := context.Background()
 	first, _ := d.Session(ctx)

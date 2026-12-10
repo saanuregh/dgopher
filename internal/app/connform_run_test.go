@@ -3,6 +3,14 @@ package app
 import (
 	"context"
 	"crypto/x509"
+	"dgopher/internal/audit"
+	"dgopher/internal/connection"
+	"dgopher/internal/db"
+	"dgopher/internal/netproxy"
+	"dgopher/internal/netproxy/proxytest"
+	"dgopher/internal/sshtunnel"
+	"dgopher/internal/sshtunnel/sshtest"
+	"dgopher/internal/testutil"
 	"errors"
 	"fmt"
 	"net"
@@ -12,15 +20,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"dgopher/internal/audit"
-	"dgopher/internal/connection"
-	"dgopher/internal/db"
-	"dgopher/internal/netproxy"
-	"dgopher/internal/netproxy/proxytest"
-	"dgopher/internal/sshtunnel"
-	"dgopher/internal/sshtunnel/sshtest"
-	"dgopher/internal/testutil"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -462,4 +461,100 @@ func TestShortDuration(t *testing.T) {
 			t.Errorf("hopDuration(%v) = %q, want %q", d, got, want)
 		}
 	}
+}
+
+// A change to the form while a test runs ends the test: what it says
+// later is not drawn on the changed form. A Save and Connect's result is
+// not drawn on a form changed since either; its connect goes on.
+func TestLateTestResultDroppedAfterChange(t *testing.T) {
+	a := newTestApp(t)
+	tt, f := openSheet(t, a, 1200, 840, nil)
+	f.cfg.Name, f.cfg.Host, f.port, f.envChosen = "c", "127.0.0.1", strconv.Itoa(listenAndHold(t)), true
+	f.tls = tlsLabels[db.TLSDisable]
+	tt.Frame()
+	a.testConnection(f)
+	tt.Frame()
+	if !f.testing {
+		t.Fatal("no test")
+	}
+	a.chooseEngine(f, "MySQL")
+	tt.Frame()
+	if f.testing {
+		t.Fatal("the test runs on after a change")
+	}
+	for range 10 {
+		tt.Advance(50 * time.Millisecond)
+	}
+	if f.runError() != nil || f.testResult != "" || testutil.HasTextContaining(tt, "Stopped at") {
+		t.Fatalf("a late result: %v %q", f.runError(), f.testResult)
+	}
+
+	a.chooseEngine(f, "PostgreSQL")
+	f.port = strconv.Itoa(listenAndHold(t))
+	tt.Frame()
+	a.saveConnForm(f, true)
+	tt.Frame()
+	g := a.dialogSlots.connForm
+	cn := a.conns[0]
+	g.cfg.Name = "changed"
+	tt.Frame()
+	a.CancelConnect(cn)
+	tt.Frame()
+	tt.Frame()
+	if g.runError() != nil || tt.HasText("Saved, but not connected") || cn.Status != connection.StatusFailed {
+		t.Fatalf("the connect's failure drawn on the changed form: %v", g.runError())
+	}
+}
+
+// A failed test shows its whole error, which can be selected.
+func TestConnFormTestErrorInFull(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.view, 1000, 900)
+	f := formWith(t, a)
+	f.testResult, f.testOK = "dial tcp: refused\n\nthe second line says why", false
+	tt.Frame()
+	if !tt.HasText("the second line says why") && !strings.Contains(strings.Join(tt.Texts(), "\n"), "the second line says why") {
+		t.Fatalf("the full error is not shown: %q", tt.Texts())
+	}
+}
+
+// Test Connection turns to Stop while it runs, in its place; where the
+// route panel is not shown, a failure shows over the buttons, inside the
+// dialog, which do not move as it comes.
+func TestConnectionTestShowsProgressAndFailure(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.view, 1000, 900)
+	f := formWith(t, a)
+	tt.Frame()
+	tt.Advance(time.Second) // the dialog has come in
+	tt.Frame()
+	before, _ := tt.Access("Test Connection")
+	f.testing = true
+	tt.Frame()
+	tt.Advance(time.Second) // the label done changing
+	during, ok := tt.Access("Stop")
+	if !ok || !tt.HasText("Reading the saved passwords…") {
+		t.Fatalf("a running test shows %q", tt.Texts())
+	}
+	if during.Bounds != before.Bounds {
+		t.Errorf("the button moved from %v to %v as the test began", before.Bounds, during.Bounds)
+	}
+	if during.Disabled || !during.Focusable {
+		t.Errorf("while testing Stop is disabled %v, focusable %v", during.Disabled, during.Focusable)
+	}
+	f.testing = false
+	tt.SetSize(900, 700)
+	tt.Frame()
+	cancel, _ := tt.Find("Cancel")
+	f.testResult, f.testOK = "dial tcp: refused", false
+	tt.Frame()
+	why, ok := tt.Find("dial tcp: refused")
+	after, _ := tt.Find("Cancel")
+	if !ok || why.Y > after.Y {
+		t.Errorf("the failure at %v (found %v) is not over the buttons at %v", why, ok, after)
+	}
+	if after.Y != cancel.Y {
+		t.Errorf("the buttons moved from %v to %v as the failure came", cancel.Y, after.Y)
+	}
+	testutil.Snapshot(t, tt, "connection-test-failed")
 }
