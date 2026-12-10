@@ -1,0 +1,23 @@
+services:
+  db:
+    image: postgres:17
+    container_name: shop-db
+    ports: ["5432:5432"]
+    environment:
+      POSTGRES_PASSWORD: basepw
+      POSTGRES_DB: base
+  cache:
+    image: redis:7
+    ports: ["6379:6379"]
+  mysql:
+    image: mysql:9
+    ports: ["3306"]
+    environment:
+      - MYSQL_ROOT_PASSWORD=mysqlbase
+      - MYSQL_DATABASE=shop
+  mongo:
+    image: mongo:8
+    ports: ["27017:27017"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: mongobase

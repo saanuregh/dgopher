@@ -30,6 +30,8 @@ func (duckdbEngine) TransactionalDDL() bool          { return true }
 func (duckdbEngine) DatabaseField() (string, string) { return "Database", "" }
 func (duckdbEngine) urlSchemes() []string            { return []string{"duckdb"} }
 
+func (duckdbEngine) containerImage() containerImage { return containerImage{} }
+
 func (duckdbEngine) urlTLSParameters() map[string]map[string]TLSMode {
 	return nil
 }

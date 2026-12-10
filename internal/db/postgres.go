@@ -107,6 +107,18 @@ func (postgresEngine) TransactionalDDL() bool          { return true }
 func (postgresEngine) DatabaseField() (string, string) { return "Database", "postgres" }
 func (postgresEngine) urlSchemes() []string            { return []string{"postgres", "postgresql"} }
 
+// containerImage: the official image, the images built on it, and
+// Bitnami's, which reads its own keys besides
+// (https://hub.docker.com/_/postgres,
+// https://github.com/bitnami/containers/tree/main/bitnami/postgresql).
+func (postgresEngine) containerImage() containerImage {
+	return containerImage{
+		repos:    []string{"postgres", "postgis/postgis", "pgvector/pgvector", "bitnami/postgresql"},
+		logins:   []containerLogin{{user: "POSTGRES_USER", password: "POSTGRES_PASSWORD"}, {user: "POSTGRESQL_USERNAME", password: "POSTGRESQL_PASSWORD"}},
+		database: []string{"POSTGRES_DB", "POSTGRESQL_DATABASE"},
+	}
+}
+
 func (postgresEngine) urlTLSParameters() map[string]map[string]TLSMode {
 	return postgresURLTLS
 }

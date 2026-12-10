@@ -221,6 +221,43 @@ list after **Change engine**.
   shown as an error rather than quietly taken as prefer. (The app checks
   the certificate against the URL's host.)
 
+## Find local databases
+
+**Find Local Databases…**, in the command palette or the connection
+sheet's engine list, offers the databases a project folder describes and
+those running in containers on this computer. Choosing one opens the
+connection sheet filled in; nothing is saved until **Save**.
+
+- **What is read**, in the project folder's top level only:
+  - the compose file (`compose.yaml`, `compose.yml`, `docker-compose.yml`
+    or `docker-compose.yaml`, with its `compose.override.*`): services whose
+    image is a supported engine's, at the port they publish, with the login
+    their environment sets (`POSTGRES_PASSWORD`, `MYSQL_*`, `MSSQL_SA_PASSWORD`,
+    `MONGO_INITDB_ROOT_*` and the like). `${VAR}` values come from the
+    folder's `.env`. A service that publishes no fixed port is noted, not
+    offered.
+  - `.env` and `.env.*` files: any value that is a database URL, such as
+    `DATABASE_URL`, `REDIS_URL` or `MONGODB_URI`. A URL naming a compose
+    service (`@db:5432`) is read as that service's published port.
+  - running Docker or Podman containers, through the engine's API socket,
+    read-only: `DOCKER_HOST` or `CONTAINER_HOST` when set, else the Docker
+    CLI's current context, else the usual sockets.
+- One server found in several places is one row, which says where it was
+  found (`.env: DATABASE_URL +1`); the sheet's title lists every place.
+  Servers the project has a connection to already are not offered.
+- When a folder is added as a project and its files name a server on this
+  computer it has no connection to, a notification offers **Add…** (one)
+  or **Show…** (several). Nothing is read for the folders already listed
+  when the app starts.
+- Passwords found go to the keychain on **Save**, never to `dgopher.json`.
+  A found connection starts as Development; one to another computer is
+  marked **remote**, and Save asks for its environment first.
+- Not found: rootless Podman without `podman.socket`, and Podman machine
+  on macOS without `podman-mac-helper`. An Oracle container's service
+  name (`FREEPDB1`) is not in its environment, so it is typed in.
+
+DBeaver Community Edition finds no local databases; DGopher differs here.
+
 ## Import from DBeaver
 
 **Import from DBeaver…**, in the sidebar's **+** menu, a project's menu

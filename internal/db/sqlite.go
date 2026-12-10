@@ -243,6 +243,8 @@ func (sqliteEngine) TransactionalDDL() bool          { return true }
 func (sqliteEngine) DatabaseField() (string, string) { return "Database", "" }
 func (sqliteEngine) urlSchemes() []string            { return []string{"sqlite", "sqlite3", "file"} }
 
+func (sqliteEngine) containerImage() containerImage { return containerImage{} }
+
 func (sqliteEngine) urlTLSParameters() map[string]map[string]TLSMode {
 	return nil
 }

@@ -89,6 +89,19 @@ func (mariadbEngine) ColorHex() string     { return "#c0765a" }
 func (mariadbEngine) Mark() string         { return "MA" }
 func (mariadbEngine) urlSchemes() []string { return []string{"mariadb"} }
 
+// containerImage: the image reads MySQL's keys too, its own first
+// (https://mariadb.com/kb/en/mariadb-server-docker-official-image-environment-variables/).
+func (mariadbEngine) containerImage() containerImage {
+	return containerImage{
+		repos: []string{"mariadb"},
+		logins: []containerLogin{
+			{user: "MARIADB_USER", password: "MARIADB_PASSWORD"}, {user: "MYSQL_USER", password: "MYSQL_PASSWORD"},
+			{password: "MARIADB_ROOT_PASSWORD"}, {password: "MYSQL_ROOT_PASSWORD"},
+		},
+		database: []string{"MARIADB_DATABASE", "MYSQL_DATABASE"},
+	}
+}
+
 func (mariadbEngine) CreateFile(context.Context, string) error { return noFileError(MariaDB) }
 
 // open: MariaDB before 11.1 has no transaction_read_only; tx_read_only,

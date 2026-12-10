@@ -1,0 +1,15 @@
+services:
+  db:
+    image: postgres:17
+    ports: ["5432:5432"]
+    env_file:
+      - db.env
+      - path: missing.env
+        required: false
+      - ../outside.env
+    environment:
+      POSTGRES_DB: fromenvironment
+  mysql:
+    image: mysql:9
+    ports: ["3306:3306"]
+    env_file: mysql.env

@@ -7,7 +7,7 @@ lists the default keys.
 | Page | What it covers |
 | --- | --- |
 | [Getting started](features/getting-started.md) | the sample, the tour, dropping files, projects and query files |
-| [Connections](features/connections.md) | engines, the connection form, environments, passwords, TLS, SSH, proxies, cloud logins, and browsing schemas |
+| [Connections](features/connections.md) | engines, the connection form, local databases found automatically, environments, passwords, TLS, SSH, proxies, cloud logins, and browsing schemas |
 | [SQL editor](features/sql-editor.md) | editing, completion, running statements, parameters, query plans, notebooks, Vim keys, hover cards, history and snippets |
 | [Results grid](features/results.md) | viewing, choosing, filtering, copying and editing rows, sensitive values, comparing results, table tabs and export |
 | [AI chat](features/ai-chat.md) | the AI chat beside each editor, what it can see and do |

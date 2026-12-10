@@ -27,8 +27,11 @@ type connForm struct {
 	// id is the edited connection's ID, without the project's prefix.
 	id string
 
-	engine     string
-	preset     *connectionPreset // the one the form was filled in from, nil for none
+	engine string
+	preset *connectionPreset // the one the form was filled in from, nil for none
+	// foundIn names every place a found local database was read from
+	// (openFoundConnection), "" for a connection not found.
+	foundIn    string
 	port       string
 	sshPort    string
 	env        int

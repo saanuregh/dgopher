@@ -221,6 +221,7 @@ func TestNavigatorConnectionMenuUnchanged(t *testing.T) {
 // past the tab's own commands: title · detail · group · key · icon.
 var paletteCommandPins = map[string]string{
 	"no project": `New Connection… ·  · Command · workspace::NewConnection · plus
+Find Local Databases… · in the project's compose and .env files, and running containers · Command ·  · search
 Import from DBeaver… · its saved connections · Command ·  · plug
 Query History ·  · Command · workspace::QueryHistory · history
 Audit Log · who did what, verifiable · Command · workspace::AuditLog · shield
@@ -244,6 +245,7 @@ Customize Keyboard Shortcuts… · change the keys of the commands · Command ·
 Open keymap.json · the keys you set, as Zed keeps them · Command · app::OpenKeymap · file
 `,
 	"read-only": `New Connection… ·  · Command · workspace::NewConnection · plus
+Find Local Databases… · in the project's compose and .env files, and running containers · Command ·  · search
 Import from DBeaver… · its saved connections · Command ·  · plug
 Query History ·  · Command · workspace::QueryHistory · history
 Audit Log · who did what, verifiable · Command · workspace::AuditLog · shield
@@ -282,6 +284,7 @@ Open keymap.json · the keys you set, as Zed keeps them · Command · app::OpenK
 Open ro · SQLite · Development · Connection ·  · database
 `,
 	"redis": `New Connection… ·  · Command · workspace::NewConnection · plus
+Find Local Databases… · in the project's compose and .env files, and running containers · Command ·  · search
 Import from DBeaver… · its saved connections · Command ·  · plug
 Query History ·  · Command · workspace::QueryHistory · history
 Audit Log · who did what, verifiable · Command · workspace::AuditLog · shield
@@ -315,6 +318,7 @@ Open keymap.json · the keys you set, as Zed keeps them · Command · app::OpenK
 Open cache · Redis · Development · Connection ·  · database
 `,
 	"sql": `New Connection… ·  · Command · workspace::NewConnection · plus
+Find Local Databases… · in the project's compose and .env files, and running containers · Command ·  · search
 Import from DBeaver… · its saved connections · Command ·  · plug
 Query History ·  · Command · workspace::QueryHistory · history
 Audit Log · who did what, verifiable · Command · workspace::AuditLog · shield
@@ -355,6 +359,7 @@ Open keymap.json · the keys you set, as Zed keeps them · Command · app::OpenK
 Open lite · SQLite · Development · Connection ·  · database
 `,
 	"sql editor": `New Connection… ·  · Command · workspace::NewConnection · plus
+Find Local Databases… · in the project's compose and .env files, and running containers · Command ·  · search
 Import from DBeaver… · its saved connections · Command ·  · plug
 Query History ·  · Command · workspace::QueryHistory · history
 Audit Log · who did what, verifiable · Command · workspace::AuditLog · shield

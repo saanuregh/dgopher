@@ -65,6 +65,17 @@ func (clickhouseEngine) TransactionalDDL() bool          { return false }
 func (clickhouseEngine) DatabaseField() (string, string) { return "Database", "" }
 func (clickhouseEngine) urlSchemes() []string            { return []string{"clickhouse", "ch"} }
 
+// containerImage: the native port before HTTP's
+// (https://hub.docker.com/_/clickhouse).
+func (clickhouseEngine) containerImage() containerImage {
+	return containerImage{
+		repos:    []string{"clickhouse/clickhouse-server", "yandex/clickhouse-server"},
+		logins:   []containerLogin{{user: "CLICKHOUSE_USER", password: "CLICKHOUSE_PASSWORD"}},
+		database: []string{"CLICKHOUSE_DB"},
+		ports:    []containerPort{{port: 9000}, {port: 8123, scheme: "clickhouse:http"}},
+	}
+}
+
 func (clickhouseEngine) urlTLSParameters() map[string]map[string]TLSMode {
 	return clickhouseURLTLS
 }

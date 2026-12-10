@@ -127,7 +127,7 @@ func TestPinSentinelDefaultPort(t *testing.T) {
 		for _, e := range pinEngines {
 			for _, mode := range []RedisMode{RedisStandalone, RedisCluster, RedisSentinel} {
 				cfg := Config{Engine: e, Redis: RedisConfig{Mode: mode}}
-				add(fmt.Sprintf("%s %s", e, cmp.Or(string(mode), "standalone")), fmt.Sprintf("default=%d port=%d", cfg.DefaultPort(), cfg.port()))
+				add(fmt.Sprintf("%s %s", e, cmp.Or(string(mode), "standalone")), fmt.Sprintf("default=%d port=%d", cfg.DefaultPort(), cfg.EffectivePort()))
 			}
 		}
 	})

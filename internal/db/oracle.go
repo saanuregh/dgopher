@@ -52,6 +52,17 @@ func (oracleEngine) Kind() EngineKind     { return KindSQL }
 func (oracleEngine) Transactions() bool   { return true }
 func (oracleEngine) urlSchemes() []string { return []string{"oracle"} }
 
+// containerImage: system's password, without TLS, which the images do
+// not serve on 1521; the service is not in the environment
+// (https://github.com/gvenzl/oci-oracle-free).
+func (oracleEngine) containerImage() containerImage {
+	return containerImage{
+		repos:  []string{"gvenzl/oracle-free", "gvenzl/oracle-xe"},
+		logins: []containerLogin{{password: "ORACLE_PASSWORD"}},
+		query:  "ssl=false",
+	}
+}
+
 // DatabaseField is the service the listener knows the database by, as a
 // pluggable database's own (decision 11 of the more-engines plan: each
 // PDB is a connection of its own).
@@ -157,7 +168,7 @@ func newOracleConnector(cfg Config, ep endpoint, tc *tls.Config, w wire) (*oracl
 		// Its error may quote the connect string, the password with it.
 		return nil, errors.New("the connection's settings make no Oracle connect string: check its host, port, user and service name")
 	}
-	if addr := net.JoinHostPort(ep.host, strconv.Itoa(ep.port)); ep.host != cfg.Host || ep.port != cfg.port() {
+	if addr := net.JoinHostPort(ep.host, strconv.Itoa(ep.port)); ep.host != cfg.Host || ep.port != cfg.EffectivePort() {
 		c.dialer = onlyAddress{addr: addr, hint: "connect to the instance's own listener, or to a service its listener does not redirect"}
 	}
 	return c, nil

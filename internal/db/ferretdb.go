@@ -16,6 +16,12 @@ func (ferretdbEngine) ColorHex() string     { return "#3d7bd9" }
 func (ferretdbEngine) Mark() string         { return "FD" }
 func (ferretdbEngine) urlSchemes() []string { return nil }
 
+// containerImage: FerretDB logs in with its PostgreSQL's users, which
+// its own environment does not name (https://docs.ferretdb.io/installation/ferretdb/docker/).
+func (f ferretdbEngine) containerImage() containerImage {
+	return containerImage{repos: []string{"ferretdb/ferretdb"}, query: f.mongodbEngine.containerImage().query}
+}
+
 // Lacks follows the commands FerretDB 2 registers
 // (https://github.com/FerretDB/FerretDB/blob/main/internal/handler/commands.go):
 // any other is answered "no such command".

@@ -1,0 +1,38 @@
+services:
+  pg-tcp:
+    image: postgres:17
+    ports: ["127.0.0.1:5432:5432/tcp"]
+  mysql-plain:
+    image: mysql:9
+    ports:
+      - 3307:3306
+  redis-ipv6:
+    image: redis:7
+    ports: ["[::1]:6380:6379"]
+  mongo-long:
+    image: mongo:8
+    ports:
+      - target: 27017
+        published: "27018"
+        host_ip: 0.0.0.0
+        protocol: tcp
+  cockroach-long:
+    image: cockroachdb/cockroach:latest
+    ports:
+      - target: 26257
+        published: 26258
+  ch-remote:
+    image: clickhouse/clickhouse-server:26
+    ports: ["192.168.1.5:19000:9000"]
+  mariadb-udp:
+    image: mariadb:12
+    ports: ["3308:3306/udp"]
+  valkey-range:
+    image: valkey/valkey:9
+    ports: ["6390-6391:6379"]
+  pg-random:
+    image: postgres:17
+    ports: ["5432"]
+  pg-host:
+    image: postgres:17
+    network_mode: host

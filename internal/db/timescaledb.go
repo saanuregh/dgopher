@@ -48,6 +48,14 @@ func (timescaledbEngine) DefaultPort() int     { return 5432 }
 func (timescaledbEngine) DefaultUser() string  { return "postgres" }
 func (timescaledbEngine) urlSchemes() []string { return []string{"timescaledb"} }
 
+// containerImage: Timescale's images take the PostgreSQL image's keys
+// (https://github.com/timescale/timescaledb-docker-ha).
+func (t timescaledbEngine) containerImage() containerImage {
+	img := t.postgresEngine.containerImage()
+	img.repos = []string{"timescale/timescaledb", "timescale/timescaledb-ha"}
+	return img
+}
+
 func (timescaledbEngine) CreateFile(context.Context, string) error { return noFileError(TimescaleDB) }
 
 // identify keeps a TimescaleDB connection TimescaleDB on a database that
