@@ -214,11 +214,7 @@ func (a *App) askReadServerCertificate(f *connForm, cfg db.Config) {
 
 // serverAddress is a connection's server, host:port.
 func serverAddress(cfg *db.Config) string {
-	port := cfg.Port
-	if port == 0 {
-		port = cfg.Engine.DefaultPort()
-	}
-	return net.JoinHostPort(strings.TrimSpace(cfg.Host), strconv.Itoa(port))
+	return net.JoinHostPort(strings.TrimSpace(cfg.Host), strconv.Itoa(cfg.EffectivePort()))
 }
 
 // readServerCertificate reads the certificate cfg's server presents, by

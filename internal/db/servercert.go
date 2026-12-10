@@ -36,7 +36,7 @@ func ReadServerCertificate(ctx context.Context, cfg Config, knownHosts []string)
 	if tunnel != nil {
 		defer tunnel.Close()
 	}
-	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.port()))
+	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.EffectivePort()))
 	conn, err := dial(ctx, addr)
 	if err != nil {
 		return ServerCertificate{}, redact(err, cfg)
