@@ -136,7 +136,7 @@ func (q *Tab) body(c *ui.Context) {
 		// column always there, the editor keeps its place, and the focus.
 		ui.Column(c).Children(func() {
 			q.Notice(c, q.Conn.Config.Name)
-			if !q.InTx() && q.autocommitOff && q.sess != nil {
+			if !q.InTx() && q.AutocommitOff && q.sess != nil {
 				q.autocommitBar(c)
 			}
 			if q.DiskConflict != "" {

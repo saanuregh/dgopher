@@ -18,6 +18,10 @@ func UnwrapExecutable(sql string) string {
 	return unwrapExecutable(sql, defaultQuoting(MySQL), runsEverything)
 }
 
+// HasExecutableComments reports whether servers lexed as d run what an
+// executable comment holds, so UnwrapExecutable reads their code.
+func HasExecutableComments(d Dialect) bool { return d == MySQL }
+
 // executableServer is a server reading executable comments: MariaDB, which
 // runs /*M! … */ too, TiDB, which runs /*T! … */ too, except those whose
 // feature list it lacks, in lacking, or MySQL, for which both are ordinary
@@ -197,19 +201,10 @@ func unwrapExecutable(sql string, q quoting, s executableServer) string {
 		c := sql[i]
 		switch {
 		case c == '\'' || c == '"' || c == '`':
-			// A string, or a quoted name, to its end.
-			b.WriteByte(c)
-			for i++; i < len(sql); i++ {
-				b.WriteByte(sql[i])
-				if sql[i] == '\\' && escapes(c) && i+1 < len(sql) {
-					i++
-					b.WriteByte(sql[i])
-					continue
-				}
-				if sql[i] == c {
-					break
-				}
-			}
+			// A string, or a quoted name, to its end, as the lexer reads it.
+			end := scanQuoted(sql, i+1, c, escapes(c))
+			b.WriteString(sql[i:end])
+			i = end - 1
 			continue
 		case at(i, "/*M!") && !s.everything && !s.mariadb, at(i, "/*T!") && !s.everything && !s.tidb:
 			// Another server's ordinary comment, to its first */.

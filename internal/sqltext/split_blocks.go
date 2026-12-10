@@ -137,7 +137,7 @@ func closesBody(before Token, toks []Token, next int) bool {
 // body ends with ';', so any other END that closed a body was a name.
 func bodyCloseFollowsStatement(toks []Token, end int) bool {
 	for j := end - 1; j >= 0; j-- {
-		if significant(toks[j]) {
+		if toks[j].Significant() {
 			return isPunct(toks[j], ";") || isWord(toks[j], "BEGIN") || isWord(toks[j], "ATOMIC")
 		}
 	}
@@ -150,25 +150,25 @@ func bodyCloseFollowsStatement(toks []Token, end int) bool {
 func routineHeader(toks []Token) bool {
 	var sig []Token
 	for _, t := range toks {
-		if significant(t) {
+		if t.Significant() {
 			sig = append(sig, t)
 		}
 	}
 	i := 0
-	word := func(w string) bool {
+	take := func(w string) bool {
 		if i < len(sig) && isWord(sig[i], w) {
 			i++
 			return true
 		}
 		return false
 	}
-	if !word("CREATE") {
+	if !take("CREATE") {
 		return false
 	}
-	if word("OR") && !word("REPLACE") {
+	if take("OR") && !take("REPLACE") {
 		return false
 	}
-	if word("DEFINER") {
+	if take("DEFINER") {
 		if i+1 >= len(sig) || sig[i].Text != "=" {
 			return false
 		}
@@ -178,6 +178,6 @@ func routineHeader(toks []Token) bool {
 			i++
 		}
 	}
-	_ = word("AGGREGATE") || word("TEMP") || word("TEMPORARY")
-	return word("PROCEDURE") || word("FUNCTION") || word("TRIGGER") || word("EVENT")
+	_ = take("AGGREGATE") || take("TEMP") || take("TEMPORARY")
+	return take("PROCEDURE") || take("FUNCTION") || take("TRIGGER") || take("EVENT")
 }

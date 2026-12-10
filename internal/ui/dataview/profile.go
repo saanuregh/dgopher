@@ -64,7 +64,7 @@ func profileRows(src *Source, format func(any) string) []columnProfile {
 				other = true
 				continue
 			}
-			if f, ok := toFloat(v); ok && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			if f, ok := db.Float(v); ok && !math.IsNaN(f) && !math.IsInf(f, 0) {
 				nums = append(nums, f)
 			} else {
 				other = true

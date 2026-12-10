@@ -243,7 +243,7 @@ func (q *Tab) cellResultsView(c *ui.Context, cl *cell) {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	nb := q.nb
-	results, idx, messages := q.cellResults(cl)
+	results, idx, messages := cl.set.results, cl.set.resultIdx, cl.set.messages
 	running := q.Running && nb.running == cl
 	if len(results) == 0 && len(messages) == 0 && !running {
 		return
@@ -267,11 +267,7 @@ func (q *Tab) cellResultsView(c *ui.Context, cl *cell) {
 						label += " ⚠"
 					}
 					if widgets.IconPill(c, nil, label, i == idx).Tooltip(resultTip(r)).Clicked() {
-						if nb.bound == cl {
-							q.resultIdx = i
-						} else {
-							cl.resultIdx = i
-						}
+						cl.set.resultIdx = i
 					}
 				}
 			})
@@ -284,11 +280,7 @@ func (q *Tab) cellResultsView(c *ui.Context, cl *cell) {
 			ui.Text(c, verbLabel(r.verb)+" · "+affectedLabel(r.affected)+" · "+widgets.FormatDuration(r.elapsed)).
 				FontSize(widgets.TextSmall).TextColor(pal.Muted).Padding(4, 10)
 		}
-		r := resultAt(results, idx)
-		switch {
-		case r == nil && running && q.runReads:
-			ui.Column(c).Height(120).Children(func() { widgets.Skeleton(c, q.StartedAt) })
-		case r == nil:
+		q.showResult(c, resultAt(results, idx), running && q.runReads, true, func() {
 			if n := len(messages); n > 0 && (messages[n-1].err || len(results) == 0) {
 				m := messages[n-1]
 				col := pal.Muted
@@ -297,13 +289,7 @@ func (q *Tab) cellResultsView(c *ui.Context, cl *cell) {
 				}
 				ui.Text(c, m.text).FontSize(widgets.TextSmall).TextColor(col).Padding(4, 10)
 			}
-		case r.view == nil:
-			q.errorPanel(c, r)
-		case r.plan != nil:
-			ui.Column(c).Height(360).Children(func() { q.planView(c, r) })
-		default:
-			ui.Column(c).Height(q.resultHeight(r)).Children(func() { r.view.View(c) })
-		}
+		})
 	})
 }
 

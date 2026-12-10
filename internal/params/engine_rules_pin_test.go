@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"dgopher/internal/db"
-	"dgopher/internal/safety"
 )
 
 var pinEngines = []db.Engine{db.Postgres, db.MySQL, db.ClickHouse, db.SQLite, db.DuckDB, db.Redis, "unknown"}
@@ -109,7 +108,7 @@ func TestPinParameterValue(t *testing.T) {
 				add(fmt.Sprintf("%s %s %s", e, in.Kind, in.Value), fmt.Sprintf("%#v %v", v, err))
 			}
 			if db.DialectOf(e) != nil {
-				sql, args, shown, err := Bind("SELECT :a, :b", e, safety.Dialect(e), map[string]Input{":a": {Value: "7", Kind: "auto"}, ":b": {Value: "x", Kind: "auto"}})
+				sql, args, shown, err := Bind("SELECT :a, :b", e, db.LexDialect(e), map[string]Input{":a": {Value: "7", Kind: "auto"}, ":b": {Value: "x", Kind: "auto"}})
 				add(string(e)+" bind", fmt.Sprintf("%s %#v %q %v", sql, args, shown, err))
 			}
 		}

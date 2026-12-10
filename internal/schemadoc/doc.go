@@ -7,9 +7,11 @@ import (
 	"html/template"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"dgopher/internal/db"
+	"dgopher/internal/settings"
 )
 
 // section is a part of the documentation: the objects of a kind.
@@ -97,7 +99,7 @@ func tableEntry(t Table) entry {
 		e.Facts = append(e.Facts, string(t.Kind))
 	}
 	if t.Rows >= 0 && t.Kind == db.KindTable {
-		e.Facts = append(e.Facts, fmt.Sprintf("about %s rows", thousands(t.Rows)))
+		e.Facts = append(e.Facts, fmt.Sprintf("about %s rows", settings.GroupDigits(strconv.FormatInt(t.Rows, 10))))
 	}
 	if t.Engine != "" {
 		e.Facts = append(e.Facts, t.Engine)
@@ -156,14 +158,6 @@ func qualified(documented, schema, table string) string {
 		return table
 	}
 	return schema + "." + table
-}
-
-func thousands(n int64) string {
-	s := fmt.Sprint(n)
-	for i := len(s) - 3; i > 0; i -= 3 {
-		s = s[:i] + "," + s[i:]
-	}
-	return s
 }
 
 var notSlug = regexp.MustCompile(`[^\p{L}\p{N}_-]+`)

@@ -9,6 +9,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/netproxy"
+	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -23,7 +24,7 @@ func (a *App) networkSection(c *ui.Context, f *connForm, cfg *db.Config) {
 	sectionHeading(c, "Network", nil)
 	ui.Column(c).Children(func() {
 		mode := f.tlsMode()
-		tlsShown := []db.TLSMode{db.TLSDisable, db.TLSPrefer, db.TLSRequire, db.TLSVerifyFull}
+		tlsShown := db.TLSModes()
 		chosen := slices.Index(tlsShown, mode)
 		sheetRow(c, rowOf{name: "TLS", note: tlsState(mode), noteTip: tlsExplained(mode), extra: f.clientCertIcon(c), control: func() {
 			if f.focusIf(fieldTLS, ui.Segmented(c, &chosen, "Off", "Prefer", "Require", "Verify").Label("TLS")).Changed() {
@@ -103,7 +104,7 @@ func sheetRow(c *ui.Context, r rowOf) {
 			ui.Row(c).Shrink(0).Children(r.control)
 		})
 		if r.problem != "" {
-			ui.Text(c, r.problem).FontSize(widgets.TextSmall).TextColor(t.Danger)
+			widgets.FormError(c, r.problem)
 		}
 	})
 }
@@ -238,7 +239,7 @@ func (a *App) walletField(c *ui.Context, dir *string) {
 			if *dir == "" {
 				start, _ = os.UserHomeDir()
 			}
-			widgets.ChoosePath(a.Post, mygo.OpenDialogOptions{Title: "Choose the Wallet's cwallet.sso", DefaultPath: start, ShowHiddenFiles: true}, func(chosen string) {
+			widgets.ChoosePath(dataview.FileDialog(a), mygo.OpenDialogOptions{Title: "Choose the Wallet's cwallet.sso", DefaultPath: start, ShowHiddenFiles: true}, func(chosen string) {
 				if a.connForm == form {
 					*dir = filepath.Dir(chosen) // the form's field, while the form is open
 				}
@@ -260,7 +261,7 @@ func (a *App) fileField(c *ui.Context, path *string, placeholder, title string) 
 				home, _ := os.UserHomeDir()
 				start = filepath.Join(home, ".ssh")
 			}
-			widgets.ChoosePath(a.Post, mygo.OpenDialogOptions{Title: title, DefaultPath: start, ShowHiddenFiles: true}, func(chosen string) {
+			widgets.ChoosePath(dataview.FileDialog(a), mygo.OpenDialogOptions{Title: title, DefaultPath: start, ShowHiddenFiles: true}, func(chosen string) {
 				if a.connForm == form {
 					*path = chosen // the form's field, while the form is open
 				}

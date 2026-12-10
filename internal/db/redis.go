@@ -74,21 +74,10 @@ func OpenRedis(ctx context.Context, cfg Config, knownHosts []string) (*KV, error
 	// Every connection, to the first server as to a node a cluster
 	// redirects to, goes the same way: through the SSH server when there is
 	// one, which reaches the addresses the nodes announce.
-	var tunnel *sshtunnel.Tunnel
-	dialTCP := func(ctx context.Context, addr string) (net.Conn, error) {
-		d := net.Dialer{Timeout: 15 * time.Second}
-		return d.DialContext(ctx, "tcp", addr)
-	}
 	reportRoute(ctx, &cfg)
-	switch {
-	case cfg.SSH.Enabled:
-		if tunnel, err = sshtunnel.Connect(ctx, sshConfig(&cfg), knownHosts); err != nil {
-			return nil, redact(err, cfg)
-		}
-		dialTCP = tunnel.Dial
-	case cfg.Proxy.Kind != "":
-		proxy := cfg.Proxy.dialer()
-		dialTCP = func(ctx context.Context, addr string) (net.Conn, error) { return proxy(ctx, "tcp", addr) }
+	dialTCP, tunnel, err := dialRoute(ctx, &cfg, knownHosts)
+	if err != nil {
+		return nil, redact(err, cfg)
 	}
 	// The server is first reached as TLS is probed, or as the client dials;
 	// a proxy alone is dialed there too.

@@ -40,7 +40,7 @@ type prepared struct {
 // without asking.
 func prepare(cn *connection.Conn, sql string, values map[string]params.Input) (prepared, error) {
 	cfg := cn.Config
-	d := safety.Dialect(cfg.Engine)
+	d := db.LexDialect(cfg.Engine)
 	stmts := sqltext.SplitWith(sql, d, sqltext.SplitOptions{Mode: sqltext.SemicolonOnly})
 	if len(stmts) != 1 {
 		return prepared{}, fmt.Errorf("a panel runs one statement, and its query holds %d", len(stmts))
@@ -52,16 +52,8 @@ func prepare(cn *connection.Conn, sql string, values map[string]params.Input) (p
 	if len(sqltext.SplitWith(bound, d, sqltext.SplitOptions{Mode: sqltext.SemicolonOnly})) != 1 {
 		return prepared{}, errors.New("a ${…} value adds a statement to the panel's query: it is not run")
 	}
-	an := safety.Analyze(&cfg, []string{bound})
-	an[0].Args, an[0].Shown = args, shown
-	if err := notRead(an[0].Analysis); err != nil {
-		return prepared{}, err
-	}
-	switch v := safety.ReviewSQL(&cfg, an); {
-	case v.Blocked != "":
-		return prepared{}, errors.New(v.Blocked)
-	case v.Confirm:
-		return prepared{}, errors.New("this query needs your confirmation first, which a dashboard cannot ask: run it in an editor")
+	if _, err := safety.CheckRead(&cfg, bound); err != nil {
+		return prepared{}, panelRefusal(err, "its query")
 	}
 	p := prepared{sql: bound, args: args, shown: shown}
 	if bound != stmts[0].Text {
@@ -71,22 +63,39 @@ func prepare(cn *connection.Conn, sql string, values map[string]params.Input) (p
 }
 
 // CheckRead says why a statement cannot be a panel's: a panel runs one
-// statement that reads.
+// statement that reads. What the connection's policy says of it is
+// checked when the panel runs, with its values bound.
 func CheckRead(cn *connection.Conn, sql string) error {
-	d := safety.Dialect(cn.Config.Engine)
+	d := db.LexDialect(cn.Config.Engine)
 	stmts := sqltext.SplitWith(sql, d, sqltext.SplitOptions{Mode: sqltext.SemicolonOnly})
 	if len(stmts) != 1 {
 		return fmt.Errorf("a panel runs one statement, and this holds %d", len(stmts))
 	}
-	return notRead(safety.Analyze(&cn.Config, []string{stmts[0].Text})[0].Analysis)
+	_, err := safety.CheckRead(&cn.Config, stmts[0].Text)
+	var r *safety.ReadRefusal
+	if errors.As(err, &r) && (r.Kind == safety.PolicyBlocks || r.Kind == safety.NeedsConfirmation) {
+		return nil
+	}
+	return panelRefusal(err, "this")
 }
 
-// notRead refuses a statement that is not a read.
-func notRead(a sqltext.Analysis) error {
-	if a.Class != sqltext.Read || a.Dangerous {
-		return fmt.Errorf("a dashboard runs reads only, and %s is not one", verbOf(a))
+// panelRefusal words safety.CheckRead's refusal for a panel; holder names
+// the text counted when it holds more than one statement.
+func panelRefusal(err error, holder string) error {
+	var r *safety.ReadRefusal
+	if !errors.As(err, &r) {
+		return err
 	}
-	return nil
+	switch r.Kind {
+	case safety.NotOneStatement:
+		return fmt.Errorf("a panel runs one statement, and %s holds %d", holder, r.Statements)
+	case safety.NotARead, safety.DangerousRead:
+		return fmt.Errorf("a dashboard runs reads only, and %s is not one", verbOf(r.Analysis))
+	case safety.PolicyBlocks:
+		return errors.New(r.Verdict.Blocked)
+	default:
+		return errors.New("this query needs your confirmation first, which a dashboard cannot ask: run it in an editor")
+	}
 }
 
 func verbOf(a sqltext.Analysis) string {
@@ -147,7 +156,7 @@ func audited(h Host, cfg db.Config, database string, p prepared, src *dataview.S
 func stoppedText(ctx context.Context, err error, timeout time.Duration) string {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return "Timed out after " + shortDuration(timeout)
+		return "Timed out after " + widgets.ShortDuration(timeout)
 	case errors.Is(err, context.Canceled) || ctx.Err() != nil:
 		if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
 			return "Stopped: " + cause.Error()
@@ -155,18 +164,6 @@ func stoppedText(ctx context.Context, err error, timeout time.Duration) string {
 		return "Stopped"
 	}
 	return ""
-}
-
-// shortDuration writes d as "1m" or "30s", not "1m0s".
-func shortDuration(d time.Duration) string {
-	s := d.String()
-	if strings.HasSuffix(s, "m0s") {
-		s = strings.TrimSuffix(s, "0s")
-	}
-	if strings.HasSuffix(s, "h0m") {
-		s = strings.TrimSuffix(s, "0m")
-	}
-	return s
 }
 
 // whyNotSaveAndRun says why an edited panel cannot run yet, "" when it

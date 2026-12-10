@@ -143,6 +143,27 @@ func openRoute(ctx context.Context, cfg *Config, knownHosts []string) (endpoint,
 	return ep, r, nil
 }
 
+// dialRoute returns how to reach an address under a configuration:
+// through its SSH server, which it connects to first and returns for the
+// caller to close, through its proxy, or directly.
+func dialRoute(ctx context.Context, cfg *Config, knownHosts []string) (func(context.Context, string) (net.Conn, error), *sshtunnel.Tunnel, error) {
+	switch {
+	case cfg.SSH.Enabled:
+		tunnel, err := sshtunnel.Connect(ctx, sshConfig(cfg), knownHosts)
+		if err != nil {
+			return nil, nil, err
+		}
+		return tunnel.Dial, tunnel, nil
+	case cfg.Proxy.Kind != "":
+		proxy := cfg.Proxy.dialer()
+		return func(ctx context.Context, addr string) (net.Conn, error) { return proxy(ctx, "tcp", addr) }, nil, nil
+	}
+	return func(ctx context.Context, addr string) (net.Conn, error) {
+		d := net.Dialer{Timeout: 15 * time.Second}
+		return d.DialContext(ctx, "tcp", addr)
+	}, nil, nil
+}
+
 // sshConfig is the SSH server a configuration reaches its database
 // through.
 func sshConfig(cfg *Config) sshtunnel.Config {

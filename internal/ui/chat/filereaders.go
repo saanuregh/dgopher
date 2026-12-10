@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"dgopher/internal/db"
-	"dgopher/internal/safety"
 	"dgopher/internal/sqltext"
 )
 
@@ -23,7 +22,7 @@ func fileReader(engine db.Engine, sql string) string {
 		readers, namesFiles = r.FileReadingFunctions(), r.FileNamesInStrings()
 	}
 	var toks []sqltext.Token
-	for _, t := range sqltext.Tokenize(sql, safety.Dialect(engine)) {
+	for _, t := range sqltext.Tokenize(sql, db.LexDialect(engine)) {
 		if t.Kind != sqltext.Whitespace && t.Kind != sqltext.Comment {
 			toks = append(toks, t)
 		}

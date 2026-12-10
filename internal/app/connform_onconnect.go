@@ -176,7 +176,7 @@ func (a *App) onConnectSection(c *ui.Context, f *connForm, engine db.Engine) {
 							}
 						}
 						if why := f.fieldError(fieldStatements); why != "" {
-							ui.Text(c, why).FontSize(widgets.TextSmall).TextColor(c.Theme().Danger)
+							widgets.FormError(c, why)
 						} else {
 							fieldNote(c, "Run on every new session, reconnects too. A failing one stops the connect.",
 								"Run in order on each new session of the connection, the editors', the navigator's and the reads', so a reconnect gets them too. Checked by the safety policy when you save.",

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"dgopher/internal/db"
-	"dgopher/internal/safety"
 	"dgopher/internal/sqltext"
 )
 
@@ -56,7 +55,7 @@ func (v *Viewer) bindColumns() {
 	var items []sqltext.SelectItem
 	star := false
 	if v.source.Wrap {
-		items, _ = sqltext.SelectItems(v.source.Statement, safety.Dialect(v.source.Conn.Config.Engine))
+		items, _ = sqltext.SelectItems(v.source.Statement, db.LexDialect(v.source.Conn.Config.Engine))
 		star = slices.ContainsFunc(items, func(it sqltext.SelectItem) bool { return it.Star })
 	}
 	for i, c := range v.src.Cols {
@@ -88,7 +87,7 @@ func (v *Viewer) bindColumns() {
 		return
 	}
 	for i, name := range v.bound {
-		if inStrings(key, name) {
+		if slices.Contains(key, name) {
 			v.grid.keyCols[i] = true
 		}
 	}

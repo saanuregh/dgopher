@@ -376,9 +376,7 @@ func classifyWith(toks []Token, d Dialect, r reading) Analysis {
 		if body.Class == Write {
 			cteWrites = true // as a body that locks its rows
 		}
-		if body.Dangerous && !danger.Dangerous {
-			danger = body
-		}
+		danger = keepDanger(danger, body, "")
 		i = skipSearchCycle(toks, end)
 		if i < len(toks) && isPunct(toks[i], ",") {
 			i++
@@ -412,10 +410,7 @@ func classifyWith(toks []Token, d Dialect, r reading) Analysis {
 	if cteWrites && a.Class == Read {
 		a.Class = Write
 	}
-	if danger.Dangerous && !a.Dangerous {
-		a.Dangerous, a.Reason = true, "in a WITH query, "+danger.Reason
-	}
-	return a
+	return keepDanger(a, danger, "in a WITH query, ")
 }
 
 // skipSearchCycle returns the index past the Postgres SEARCH and CYCLE
@@ -525,7 +520,7 @@ func classifyExplain(toks []Token, d Dialect, r reading) Analysis {
 		return read
 	}
 	inner := classifyTokens(toks[i:], d, r)
-	if inner.Class == Read {
+	if inner.Class == Read && !inner.Dangerous {
 		return read
 	}
 	return inner

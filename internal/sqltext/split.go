@@ -146,7 +146,7 @@ func splitTokens(s string, toks []Token, d Dialect, q quoting, o SplitOptions, b
 			if t.Kind != Whitespace || len(cur) > 0 {
 				cur = append(cur, t)
 			}
-			if significant(t) {
+			if t.Significant() {
 				codeTokens++
 			}
 			continue

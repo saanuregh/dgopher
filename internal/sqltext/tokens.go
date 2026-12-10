@@ -46,23 +46,35 @@ func depths(toks []Token) []int {
 
 func isPunct(t Token, s string) bool { return t.Kind == Punct && t.Text == s }
 
-// skipParens returns the index just past the parenthesis group opening at i.
+// skipParens returns the index just past the parenthesis group opening at
+// i, or len(toks) if none closes it.
 func skipParens(toks []Token, i int) int {
-	depth := 0
-	for ; i < len(toks); i++ {
-		if isPunct(toks[i], "(") {
-			depth++
-		} else if isPunct(toks[i], ")") {
-			depth--
-			if depth == 0 {
-				return i + 1
-			}
-		}
+	if end := MatchingParen(toks, i); end >= 0 {
+		return end + 1
 	}
 	return len(toks)
 }
 
-func significant(t Token) bool { return t.Kind != Whitespace && t.Kind != Comment }
+// Significant reports whether t is code: neither whitespace nor a comment.
+func (t Token) Significant() bool { return t.Kind != Whitespace && t.Kind != Comment }
+
+// Words returns src's code tokens up to the limit-th, all of them when
+// limit is 0, as TokenizeFirst reads them: keywords and names upper-cased,
+// any other token as its text.
+func Words(src string, d Dialect, limit int) []string {
+	var words []string
+	for _, t := range TokenizeFirst(src, d, limit) {
+		if !t.Significant() {
+			continue
+		}
+		if w := word(t); w != "" {
+			words = append(words, w)
+		} else {
+			words = append(words, t.Text)
+		}
+	}
+	return words
+}
 
 // word returns the upper-case text of a keyword or identifier token, else "".
 func word(t Token) string {
@@ -86,18 +98,32 @@ func closes(toks []Token) bool {
 	return true
 }
 
-// splitAt splits tokens at their top-level commas, returning each part's
-// [start, end) as indexes offset by base.
+// splitTopLevel splits toks, whose depths are dep, at the tokens outside
+// parentheses isSep reports as separators, dropping those. isSep is called
+// in order, once for each index at depth 0. An empty part, as between two
+// separators, is kept, so n separators always make n+1 parts.
+func splitTopLevel(toks []Token, dep []int, isSep func(i int) bool) [][]Token {
+	var out [][]Token
+	start := 0
+	for i := range toks {
+		if dep[i] == 0 && isSep(i) {
+			out = append(out, toks[start:i])
+			start = i + 1
+		}
+	}
+	return append(out, toks[start:])
+}
+
+// splitAt splits tokens at their top-level commas, returning each
+// non-empty part's [start, end) as indexes offset by base.
 func splitAt(toks []Token, depth []int, base int) [][2]int {
 	var out [][2]int
-	start := 0
-	for k := 0; k <= len(toks); k++ {
-		if k == len(toks) || depth[k] == 0 && isPunct(toks[k], ",") {
-			if k > start {
-				out = append(out, [2]int{base + start, base + k})
-			}
-			start = k + 1
+	start := base
+	for _, part := range splitTopLevel(toks, depth, func(i int) bool { return isPunct(toks[i], ",") }) {
+		if len(part) > 0 {
+			out = append(out, [2]int{start, start + len(part)})
 		}
+		start += len(part) + 1
 	}
 	return out
 }
@@ -106,7 +132,7 @@ func splitAt(toks []Token, depth []int, base int) [][2]int {
 // significant token after toks[idx], or -1 and "".
 func nextSignificant(toks []Token, idx int) (int, string) {
 	for j := idx + 1; j < len(toks); j++ {
-		if significant(toks[j]) {
+		if toks[j].Significant() {
 			return j, strings.ToUpper(toks[j].Text)
 		}
 	}
@@ -142,10 +168,9 @@ func unwrapParens(toks []Token) []Token {
 func MatchingParen(toks []Token, open int) int {
 	depth := 0
 	for i := open; i < len(toks); i++ {
-		switch toks[i].Text {
-		case "(":
+		if isPunct(toks[i], "(") {
 			depth++
-		case ")":
+		} else if isPunct(toks[i], ")") {
 			if depth--; depth == 0 {
 				return i
 			}

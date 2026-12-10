@@ -85,7 +85,7 @@ func TestOracleQuoting(t *testing.T) {
 		}
 	}
 
-	needsQuote := []struct {
+	oracleQuoting := []struct {
 		name string
 		want bool
 	}{
@@ -95,13 +95,13 @@ func TestOracleQuoting(t *testing.T) {
 		// Reserved words, of 19c and of 23ai.
 		{"DATE", true}, {"SELECT", true}, {"LEVEL", true}, {"ROWNUM", true}, {"USER", true}, {"EXCEPT", true},
 	}
-	for _, n := range needsQuote {
+	for _, n := range oracleQuoting {
 		if got := NeedsQuoteIn(n.name, Oracle); got != n.want {
 			t.Errorf("NeedsQuoteIn(%q, Oracle) = %v, want %v", n.name, got, n.want)
 		}
 	}
 	for _, name := range []string{"emp", "EMP", "date", "a b"} {
-		if got, want := NeedsQuoteIn(name, Postgres), NeedsQuote(name); got != want {
+		if got, want := NeedsQuoteIn(name, Postgres), needsQuote(name); got != want {
 			t.Errorf("NeedsQuoteIn(%q, Postgres) = %v, NeedsQuote %v", name, got, want)
 		}
 	}

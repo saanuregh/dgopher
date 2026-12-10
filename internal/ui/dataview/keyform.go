@@ -88,7 +88,7 @@ func keyFormView(a Host, c *ui.Context) {
 				})
 			})
 			if f.err != "" {
-				ui.Text(c, f.err).FontSize(widgets.TextSmall).TextColor(c.Theme().Danger)
+				widgets.FormError(c, f.err)
 			}
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
 				if ui.Button(c, "Remove the Key").Clicked() {

@@ -10,7 +10,6 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
-	"dgopher/internal/safety"
 	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
@@ -133,15 +132,7 @@ func (t *TableTab) Close() {
 
 // adoptSession keeps a session a goroutine started for the tab.
 func (t *TableTab) adoptSession(s *db.Session) {
-	t.a.Post(func() {
-		if t.closed || t.sess != nil {
-			if t.sess != s {
-				go s.Close()
-			}
-			return
-		}
-		t.sess = s
-	})
+	t.Adopt(t.a, s, &t.sess, func() bool { return t.closed }, false)
 }
 
 func (t *TableTab) loadMeta(then func()) {
@@ -478,7 +469,7 @@ func (t *TableTab) ddlView(c *ui.Context, a Host) {
 		return
 	}
 	area := &t.ddlArea
-	area.Label, area.Language, area.Dialect = "Definition", editor.LanguageSQL, safety.Dialect(t.Conn.Config.Engine)
+	area.Label, area.Language, area.Dialect = "Definition", editor.LanguageSQL, db.LexDialect(t.Conn.Config.Engine)
 	area.ReadOnly, area.FontSize, area.NoBorder = true, a.Settings().EditorFont, true
 	el, _ := area.View(c, &t.ddl)
 	el.Grow(1)

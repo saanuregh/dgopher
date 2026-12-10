@@ -63,19 +63,6 @@ func Display(v any) string {
 	return fmt.Sprint(v)
 }
 
-// Cell returns how a value shows in a grid cell: one line, cut short.
-func Cell(v any, max int) string {
-	s := Display(v)
-	if i := strings.IndexAny(s, "\r\n"); i >= 0 {
-		s = s[:i] + " ⏎…"
-	}
-	if utf8.RuneCountInString(s) > max {
-		r := []rune(s)
-		s = string(r[:max]) + "…"
-	}
-	return s
-}
-
 func formatTime(t time.Time) string {
 	if t.Hour() == 0 && t.Minute() == 0 && t.Second() == 0 && t.Nanosecond() == 0 && t.Location() == time.UTC {
 		return t.Format("2006-01-02")
@@ -123,6 +110,34 @@ func IsNumeric(v any) bool {
 		return true
 	}
 	return false
+}
+
+// Float returns a value as a float64: any integer or float, a *big.Int,
+// or text that parses as a number as it is, untrimmed. A bool is not a
+// number.
+func Float(v any) (float64, bool) {
+	switch x := v.(type) {
+	case bool:
+		return 0, false
+	case float32:
+		return float64(x), true
+	case float64:
+		return x, true
+	case *big.Int:
+		f, _ := new(big.Float).SetInt(x).Float64()
+		return f, true
+	case string:
+		f, err := strconv.ParseFloat(x, 64)
+		return f, err == nil
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return float64(rv.Int()), true
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return float64(rv.Uint()), true
+	}
+	return 0, false
 }
 
 // IsNumericType reports whether a database type name is numeric: whether

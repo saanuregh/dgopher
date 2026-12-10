@@ -3,6 +3,7 @@ package dataview
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -13,9 +14,9 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/export"
+	"dgopher/internal/project"
 	"dgopher/internal/safety"
 	"dgopher/internal/settings"
-	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -160,27 +161,36 @@ func OpenExportTables(a Host, title string, srcs []ExportSource, chosen []bool) 
 }
 
 // rerunReason says why an export cannot run its statement again for
-// every row: only a read may run again unasked.
+// every row: only a read safety.CheckRead lets run unasked.
 func rerunReason(src ExportSource) string {
 	if strings.TrimSpace(src.SQL) == "" {
 		return "There is no statement to run again."
 	}
-	d := safety.Dialect(src.Conn.Config.Engine)
-	if len(sqltext.SplitWith(safety.PolicyText(src.Conn.Config.Engine, src.SQL), d, sqltext.SplitOptions{Mode: sqltext.SemicolonOnly})) != 1 {
+	_, err := safety.CheckRead(&src.Conn.Config, src.SQL)
+	if err == nil {
+		return ""
+	}
+	var r *safety.ReadRefusal
+	if !errors.As(err, &r) {
+		return err.Error()
+	}
+	switch r.Kind {
+	case safety.NotOneStatement:
 		return "It holds more than one statement: it is not run again for an export."
+	case safety.NotARead:
+		return r.Analysis.Verb + " changes the database: it is not run again for an export."
+	case safety.PolicyBlocks:
+		return r.Verdict.Blocked
+	default:
+		return "It needs your confirmation first: it is not run again for an export."
 	}
-	an := safety.Analyze(&src.Conn.Config, []string{src.SQL})
-	if an[0].Analysis.Class != sqltext.Read {
-		return an[0].Analysis.Verb + " changes the database: it is not run again for an export."
-	}
-	return ""
 }
 
 // expandPattern names an export's file from its pattern.
 func expandPattern(pattern, table, connection string, now time.Time) string {
 	clean := func(s string) string {
 		return strings.Map(func(r rune) rune {
-			if strings.ContainsRune(`/\:*?"<>|`, r) || r < ' ' {
+			if strings.ContainsRune(project.ForbiddenInFileNames, r) || r < ' ' {
 				return '_'
 			}
 			return r
@@ -332,7 +342,7 @@ func ExportView(a Host, c *ui.Context) {
 							ui.TextInput(c, &x.folder).Grow(1).Font(widgets.MonoFont).FontSize(widgets.TextBody)
 							if ui.Button(c, "Choose…").Clicked() {
 								opts := mygo.OpenDialogOptions{Title: "Export to", Directory: true, CreateDirectories: true}
-								widgets.ChoosePath(a.Post, opts, func(path string) { x.folder = path })
+								widgets.ChoosePath(FileDialog(a), opts, func(path string) { x.folder = path })
 							}
 						})
 					})

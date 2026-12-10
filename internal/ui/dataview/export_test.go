@@ -3,6 +3,7 @@ package dataview
 import (
 	"archive/zip"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -39,6 +40,23 @@ func TestExportRefusesWrites(t *testing.T) {
 		if rerunReason(ExportSource{Conn: cn, SQL: sql}) == "" {
 			t.Errorf("%q would run again", sql)
 		}
+	}
+}
+
+func TestExportRefusesDangerousRead(t *testing.T) {
+	// Too many executable-comment versions to read: the SELECT is dangerous.
+	var many strings.Builder
+	many.WriteString("SELECT 1")
+	for v := range 9 {
+		fmt.Fprintf(&many, " /*!%d , %d */", 50000+v, v)
+	}
+	cn := &connection.Conn{Config: db.Config{Name: "my", Engine: db.MySQL}}
+	if why := rerunReason(ExportSource{Conn: cn, SQL: many.String()}); why != "It needs your confirmation first: it is not run again for an export." {
+		t.Fatalf("got %q", why)
+	}
+	ro := &connection.Conn{Config: db.Config{Name: "pg-replica", Engine: db.Postgres, ReadOnly: true}}
+	if why := rerunReason(ExportSource{Conn: ro, SQL: "SELECT current_setting('transaction_read_only')"}); why != "pg-replica is read-only: the session's read-only setting cannot be changed." {
+		t.Fatalf("read-only: got %q", why)
 	}
 }
 

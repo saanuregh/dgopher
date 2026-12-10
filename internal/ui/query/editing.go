@@ -169,19 +169,11 @@ func (q *Tab) lendSession() (sess *db.Session, done func(), why string) {
 	if why = q.cursorOpen(); why == "" {
 		why = q.sessionBusy(nil)
 	}
-	if sess = q.sess; why != "" || sess == nil {
-		return nil, nil, why
-	}
-	q.exports++
-	return sess, func() {
-		own, inside := dataview.SessionTx(sess)
-		q.a.Post(func() {
-			q.exports--
-			if !q.closed {
-				q.setTx(own, inside)
-			}
-		})
-	}, ""
+	return dataview.LendSession(q.a, q.sess, why, &q.exports, func(own, inside db.TxState) {
+		if !q.closed {
+			q.setTx(own, inside)
+		}
+	})
 }
 
 // exportFromQuery exports the rows of the statement at the caret, or the

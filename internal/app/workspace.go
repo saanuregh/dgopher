@@ -313,28 +313,23 @@ func (a *App) restoreWorkspace(p *project.Project) {
 
 // openSQLFile opens a file of SQL in an editor of a connection.
 func (a *App) openSQLFile(cn *connection.Conn) {
-	go func() {
-		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: "Open SQL Script",
-			Filters: []mygo.FileFilter{{Name: "SQL scripts", Extensions: []string{"sql"}}, {Name: "All files", Extensions: []string{"*"}}}})
-		if err != nil || len(paths) == 0 {
-			return
-		}
-		data, err := os.ReadFile(paths[0])
+	dataview.FileDialog(a).Open(mygo.OpenDialogOptions{Title: "Open SQL Script",
+		Filters: []mygo.FileFilter{{Name: "SQL scripts", Extensions: []string{"sql"}}, {Name: "All files", Extensions: []string{"*"}}}}, func(path string) {
+		data, err := os.ReadFile(path)
 		a.Post(func() {
 			if err != nil {
 				a.ShowReport(widgets.ErrorReportOf("Could not open the script", err))
 				return
 			}
 			a.Connect(cn, func() {
-				q := query.New(a, cn, "", filepath.Base(paths[0]), string(data))
-				q.Path = paths[0]
+				q := query.New(a, cn, "", filepath.Base(path), string(data))
+				q.Path = path
 				q.Saved = string(data)
 				a.AddTab(q)
-				addRecent(paths[0])
+				addRecent(path)
 			})
 		})
-	}()
+	})
 }
 
 // SaveSQLFile writes an editor's SQL to its file, asking for one first
@@ -360,16 +355,11 @@ func (a *App) SaveSQLFile(q *query.Tab, saveAs bool) {
 		}
 		return
 	}
-	go func() {
-		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: "Save SQL Script", DefaultPath: "query.sql",
-			Filters: []mygo.FileFilter{{Name: "SQL scripts", Extensions: []string{"sql"}}}})
-		if err != nil || path == "" {
-			return
-		}
+	dataview.FileDialog(a).Save(mygo.SaveDialogOptions{Title: "Save SQL Script", DefaultPath: "query.sql",
+		Filters: []mygo.FileFilter{{Name: "SQL scripts", Extensions: []string{"sql"}}}}, func(path string) {
 		if filepath.Ext(path) == "" {
 			path += ".sql"
 		}
 		write(path)
-	}()
+	})
 }

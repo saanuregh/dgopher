@@ -109,29 +109,16 @@ func (g *Grid) valuePanel(c *ui.Context, a Host, src *Source, row int) {
 					data = []byte(db.Display(v))
 				}
 				name := src.Cols[g.selCol].Name
-				go func() {
-					defer RecoverBackground(a.Post, a.ShowReport, nil)
-					path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: "Save the Value", DefaultPath: name})
-					if err != nil || path == "" {
-						return
+				FileDialog(a).SaveFile(mygo.SaveDialogOptions{Title: "Save the Value", DefaultPath: name}, 0o600, data, func(_ string, err error) {
+					if err != nil {
+						a.ShowReport(widgets.ErrorReportOf("Could not save the value", err))
 					}
-					err = os.WriteFile(path, data, 0o600)
-					a.Post(func() {
-						if err != nil {
-							a.ShowReport(widgets.ErrorReportOf("Could not save the value", err))
-						}
-					})
-				}()
+				})
 			}
 			if g.edits != nil && g.columnReadOnly(g.selCol) == "" && ui.Button(c, "Load from File…").Clicked() {
 				col, gen := g.selCol, g.gen
-				go func() {
-					defer RecoverBackground(a.Post, a.ShowReport, nil)
-					paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: "Load the Value"})
-					if err != nil || len(paths) == 0 {
-						return
-					}
-					data, err := readCapped(paths[0], 64<<20)
+				FileDialog(a).Open(mygo.OpenDialogOptions{Title: "Load the Value"}, func(path string) {
+					data, err := readCapped(path, 64<<20)
 					a.Post(func() {
 						if err == nil && g.gen != gen {
 							err = errors.New("the rows were read again meanwhile: choose the cell again")
@@ -147,7 +134,7 @@ func (g *Grid) valuePanel(c *ui.Context, a Host, src *Source, row int) {
 							g.setValue(src, row, col, data)
 						}
 					})
-				}()
+				})
 			}
 		})
 	})

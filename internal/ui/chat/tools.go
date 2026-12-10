@@ -348,7 +348,7 @@ func (t *Chat) describeTable(ctx context.Context, p place) (agent.ToolResult, er
 // formatSQL is a statement as the editor's Format writes it, for a card
 // to read easily.
 func formatSQL(cfg *db.Config, sql string) string {
-	return strings.TrimSpace(sqltext.FormatWith(sql, safety.Dialect(cfg.Engine), sqltext.SplitOptions{}))
+	return strings.TrimSpace(sqltext.FormatWith(sql, db.LexDialect(cfg.Engine), sqltext.SplitOptions{}))
 }
 
 // readRefusal says why a statement is not run for the agent, "" when it
@@ -360,7 +360,7 @@ func readRefusal(cfg *db.Config, sql string) (checked, why string) {
 	if cfg.Env == db.Production {
 		return "", cfg.Name + " is production: the chat runs nothing there. Write the statement in a sql block for the user to insert in the editor and run."
 	}
-	d := safety.Dialect(cfg.Engine)
+	d := db.LexDialect(cfg.Engine)
 	stmts := sqltext.SplitWith(sql, d, sqltext.SplitOptions{Mode: sqltext.SemicolonOnly})
 	if len(stmts) != 1 {
 		return "", fmt.Sprintf("give one statement, not %d", len(stmts))
@@ -369,18 +369,24 @@ func readRefusal(cfg *db.Config, sql string) (checked, why string) {
 	if how := fileReader(cfg.Engine, checked); how != "" {
 		return "", "the statement reads the server's files or URLs (" + how + "): the chat reads the connection's data alone; write it in a sql block for the user to run"
 	}
-	an := safety.Analyze(cfg, []string{checked})
-	if an[0].Analysis.Class != sqltext.Read {
-		return "", "the statement is not a read: write it in a sql block for the user to insert in the editor, review and run"
+	_, err := safety.CheckRead(cfg, checked)
+	if err == nil {
+		return checked, ""
 	}
-	v := safety.ReviewSQL(cfg, an)
-	switch {
-	case v.Blocked != "":
-		return "", v.Blocked
-	case v.Confirm || v.Writes:
+	var r *safety.ReadRefusal
+	if !errors.As(err, &r) {
+		return "", err.Error()
+	}
+	switch r.Kind {
+	case safety.NotOneStatement:
+		return "", fmt.Sprintf("give one statement, not %d", r.Statements)
+	case safety.NotARead:
+		return "", "the statement is not a read: write it in a sql block for the user to insert in the editor, review and run"
+	case safety.PolicyBlocks:
+		return "", r.Verdict.Blocked
+	default:
 		return "", "the statement needs the user's confirmation: write it in a sql block for the user to run in the editor"
 	}
-	return checked, ""
 }
 
 func (t *Chat) runReadQuery(ctx context.Context, p place) (agent.ToolResult, error) {

@@ -26,11 +26,9 @@ type cell struct {
 	// cell the focus comes to takes the keys, not one keeping it as
 	// another asks for it.
 	hadFocus bool
-	// results, resultIdx and messages are what the cell's last run
-	// brought, kept here while another cell's are the tab's (bindCell).
-	results   []*result
-	resultIdx int
-	messages  []message
+	// set is what the cell's last run brought, the tab's while the cell
+	// is bound (bindCell).
+	set *resultSet
 	// count is its last run's number among the notebook's runs, 0
 	// before it ran; took how long that run took.
 	count int
@@ -101,6 +99,7 @@ func (q *Tab) ToggleNotebook() {
 	if nb.bound == nil {
 		nb.bound = q.addCell(len(nb.cells), false, "")
 	}
+	nb.bound.set = q.resultSet
 	q.focusCell(nb.bound)
 }
 
@@ -112,7 +111,7 @@ func (q *Tab) closeNotebook() {
 	var closers []func()
 	for _, cl := range nb.cells {
 		if cl != nb.bound {
-			closers = append(closers, releaseResults(cl.results)...)
+			closers = append(closers, releaseResults(cl.set.results)...)
 		}
 	}
 	q.nb = nil
@@ -226,18 +225,18 @@ func (q *Tab) dropCell(cl *cell) []func() {
 	if nb.bound == cl {
 		q.dropRun()
 		closers := releaseResults(q.results)
-		q.results, q.resultIdx, q.messages, q.stale = nil, 0, nil, nil
+		q.resultSet, q.stale = &resultSet{}, nil
 		nb.bound = nil
 		return closers
 	}
-	return releaseResults(cl.results)
+	return releaseResults(cl.set.results)
 }
 
 // newCell makes a cell of a source.
 func (q *Tab) newCell(src cellSource) *cell {
 	nb := q.nb
 	nb.nextID++
-	cl := &cell{id: nb.nextID, markdown: src.Markdown, tag: src.Tag}
+	cl := &cell{id: nb.nextID, markdown: src.Markdown, tag: src.Tag, set: &resultSet{}}
 	if src.Markdown {
 		cl.md = src.Text
 	} else {
@@ -334,27 +333,20 @@ func (q *Tab) resumeCell(cl *cell) bool {
 }
 
 // bindCell makes a cell's results the tab's, which a run replaces and
-// adds to, keeping the cell's that were. Never during a run, whose
+// adds to, the other cells keeping theirs. Never during a run, whose
 // results come to the tab's as it goes.
 func (q *Tab) bindCell(cl *cell) {
 	nb := q.nb
 	if nb == nil || nb.bound == cl || q.Running {
 		return
 	}
-	if b := nb.bound; b != nil {
-		b.results, b.resultIdx, b.messages = q.results, q.resultIdx, q.messages
-	}
-	q.results, q.resultIdx, q.messages, q.stale = cl.results, cl.resultIdx, cl.messages, nil
-	cl.results, cl.messages = nil, nil
+	q.resultSet, q.stale = cl.set, nil
 	nb.bound = cl
 }
 
-// cellResults are a cell's results and the one shown.
+// cellResults are a cell's results, the one shown, and its messages.
 func (q *Tab) cellResults(cl *cell) ([]*result, int, []message) {
-	if q.nb.bound == cl {
-		return q.results, q.resultIdx, q.messages
-	}
-	return cl.results, cl.resultIdx, cl.messages
+	return cl.set.results, cl.set.resultIdx, cl.set.messages
 }
 
 // otherResults are the results of the cells but the one whose results
@@ -366,7 +358,7 @@ func (q *Tab) otherResults() []*result {
 	var out []*result
 	for _, cl := range q.nb.cells {
 		if cl != q.nb.bound {
-			out = append(out, cl.results...)
+			out = append(out, cl.set.results...)
 		}
 	}
 	return out
@@ -566,11 +558,15 @@ func (q *Tab) clearOutputs() {
 	q.settlePending(q.allResults(), func() {
 		var closers []func()
 		for _, cl := range q.nb.cells {
-			closers = append(closers, releaseResults(cl.results)...)
-			cl.results, cl.messages, cl.resultIdx, cl.count = nil, nil, 0, 0
+			closers = append(closers, releaseResults(cl.set.results)...)
+			*cl.set, cl.count = resultSet{}, 0
 		}
-		closers = append(closers, releaseResults(q.results)...)
-		q.results, q.messages, q.resultIdx, q.stale = nil, nil, 0, nil
+		// The tab's are a cell's but once that cell went (dropCell).
+		if q.nb.bound == nil {
+			closers = append(closers, releaseResults(q.results)...)
+			*q.resultSet = resultSet{}
+		}
+		q.stale = nil
 		q.nb.runs = 0
 		q.closeLater(closers)
 	})

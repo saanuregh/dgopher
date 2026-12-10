@@ -292,7 +292,7 @@ func (g *Grid) columnWidths(src *Source) []float32 {
 	for i, col := range src.Cols {
 		n := len([]rune(col.Name)) + 2
 		for r := 0; r < len(src.Rows) && r < 100; r++ {
-			n = max(n, len([]rune(db.Cell(src.Rows[r][i], 60))))
+			n = max(n, len([]rune(cellText(db.Display(src.Rows[r][i]), 60))))
 		}
 		g.widths[i] = float32(min(max(n*7+28, 72), 380))
 	}

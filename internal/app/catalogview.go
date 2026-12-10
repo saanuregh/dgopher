@@ -96,7 +96,7 @@ func (a *App) catalogQueriesView(c *ui.Context) {
 			ui.List(c, &v.list, len(shown), func(i int) {
 				e := shown[i]
 				ui.Row(c).Padding(5, widgets.DialogPad).Gap(10).Children(func() {
-					ui.Text(c, e.At.Format("15:04:05.000")).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(pal.Muted)
+					widgets.EventTime(c, e.At)
 					ui.Text(c, widgets.FormatDuration(e.Took)).FontSize(widgets.TextMeta).TextColor(pal.Muted).Width(56).TextAlign(ui.End)
 					if e.Err != "" {
 						ui.Text(c, "failed").FontSize(widgets.TextMeta).TextColor(th.Danger).Tooltip(e.Err)

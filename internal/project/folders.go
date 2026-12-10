@@ -27,6 +27,29 @@ func CleanFolderName(name string) (string, error) {
 	return name, nil
 }
 
+// ForbiddenInFileNames are the characters one system or another does not
+// allow in a file's name.
+const ForbiddenInFileNames = `/\:*?"<>|`
+
+var (
+	ErrNoFileName        = errors.New("A name is required.")
+	ErrFileNameCharacter = errors.New(`A name may not hold / \ : * ? " < > or |.`)
+)
+
+// CleanFileName trims a file's or a project folder's name, or says why it
+// cannot be one: it is empty, "." or "..", or holds one of
+// ForbiddenInFileNames.
+func CleanFileName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	switch {
+	case name == "" || name == "." || name == "..":
+		return "", ErrNoFileName
+	case strings.ContainsAny(name, ForbiddenInFileNames):
+		return "", ErrFileNameCharacter
+	}
+	return name, nil
+}
+
 // cleanFolderPath reads a path written by hand as the folders it means:
 // each name trimmed, and empty ones, as of a doubled or trailing /, gone.
 func cleanFolderPath(path string) string {

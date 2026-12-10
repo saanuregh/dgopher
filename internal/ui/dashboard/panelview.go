@@ -13,7 +13,6 @@ import (
 	"dgopher/internal/lists"
 	"dgopher/internal/params"
 	"dgopher/internal/project"
-	"dgopher/internal/safety"
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
 	"github.com/egoist/mygo/ui"
@@ -230,9 +229,9 @@ func (t *Tab) panelView(c *ui.Context, i int, height float32) {
 				cn := t.whereView(c, s)
 				area := &s.sqlArea
 				area.Label, area.Language, area.FontSize = "Panel query", editor.LanguageSQL, 12
-				area.Dialect = safety.Dialect(db.Postgres)
+				area.Dialect = db.LexDialect(db.Postgres)
 				if cn != nil {
-					area.Dialect = safety.Dialect(cn.Config.Engine)
+					area.Dialect = db.LexDialect(cn.Config.Engine)
 				}
 				area.NoLineNumbers, area.NoFolding = true, true
 				el, _ := area.View(c, &s.sql)

@@ -138,7 +138,7 @@ func (q *Tab) beginGuard(ctx context.Context, sess *db.Session, s safety.Stateme
 		}
 	}
 	err := sess.Begin(ctx)
-	q.a.Record(&cfg, audit.Event{Kind: audit.KindStatement, Database: database, Statement: beginStatement(cfg.Engine),
+	q.a.Record(&cfg, audit.Event{Kind: audit.KindStatement, Database: database, Statement: db.BeginStatement(cfg.Engine),
 		Purpose: "to count the rows the change makes before it commits", Rows: -1, Err: err})
 	if err != nil {
 		return nil, err
@@ -259,14 +259,6 @@ func changedWord(e db.Engine) string {
 		return r.RowCountWord()
 	}
 	return "changed"
-}
-
-// beginStatement is what a session's Begin sends.
-func beginStatement(e db.Engine) string {
-	if r, ok := db.SQL(e); ok {
-		return r.BeginStatement()
-	}
-	return "BEGIN"
 }
 
 // askCommit asks whether a change of more rows than the limit commits.

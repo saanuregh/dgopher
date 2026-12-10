@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -219,21 +218,13 @@ func (a *App) saveDocs(schema string, format int, text string) {
 	if format == docsMarkdown {
 		ext = ".md"
 	}
-	go func() {
-		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: "Save the Documentation", DefaultPath: schema + ext})
-		if err != nil || path == "" {
+	dataview.FileDialog(a).SaveFile(mygo.SaveDialogOptions{Title: "Save the Documentation", DefaultPath: schema + ext}, 0o644, []byte(text), func(path string, err error) {
+		if err != nil {
+			a.ShowReport(widgets.ErrorReportOf("Could not save the documentation", err))
 			return
 		}
-		err = os.WriteFile(path, []byte(text), 0o644)
-		a.Post(func() {
-			if err != nil {
-				a.ShowReport(widgets.ErrorReportOf("Could not save the documentation", err))
-				return
-			}
-			a.Toast("Saved the documentation to "+filepath.Base(path), "", nil)
-		})
-	}()
+		a.Toast("Saved the documentation to "+filepath.Base(path), "", nil)
+	})
 }
 
 func (a *App) generateView(c *ui.Context) {

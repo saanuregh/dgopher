@@ -13,7 +13,6 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/params"
 	"dgopher/internal/project"
-	"dgopher/internal/safety"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
@@ -218,9 +217,9 @@ func (t *Tab) syncPanels() {
 func (t *Tab) keys() []string {
 	var out []string
 	for _, p := range t.d.Panels {
-		d := safety.Dialect(db.Postgres)
+		d := db.LexDialect(db.Postgres)
 		if cn := t.conn(p); cn != nil {
-			d = safety.Dialect(cn.Config.Engine)
+			d = db.LexDialect(cn.Config.Engine)
 		}
 		for _, k := range params.Keys([]string{p.SQL}, d) {
 			if !slices.Contains(out, k) {

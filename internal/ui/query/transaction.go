@@ -2,7 +2,6 @@ package query
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -35,15 +34,7 @@ func (q *Tab) busyWhy() string {
 }
 
 func (q *Tab) FinishTx(commit bool, then func(error)) {
-	switch {
-	case q.sess == nil || q.Tx == db.TxNone:
-		then(nil)
-	case q.Busy():
-		then(errors.New(q.Name + " is still running a statement"))
-	default:
-		q.Times().Then = then
-		q.endTx(commit, false)
-	}
+	q.Finish(q.sess, q.Busy, q.Name+" is still running a statement", func() { q.endTx(commit, false) }, then)
 }
 
 // endOpenTx commits or rolls back the open transaction, when one is open
@@ -97,7 +88,7 @@ func (q *Tab) readTxAgain() {
 	}
 	q.ReadTxAgain(q.a, sess, func() bool { return q.sess == sess && !q.Busy() }, func(sess *db.Session) func() {
 		autocommitOff := sess.AutocommitOff()
-		return func() { q.autocommitOff = autocommitOff }
+		return func() { q.AutocommitOff = autocommitOff }
 	})
 }
 
@@ -178,7 +169,7 @@ func (q *Tab) warnImplicitCommits(v *safety.Verdict, stmts []safety.Statement) {
 	case q.InTx():
 		v.EndsTransaction(cfg, stmts, true)
 	default:
-		v.EndsRunTransaction(cfg, stmts, cfg.ManualCommit(), q.autocommitOff)
+		v.EndsRunTransaction(cfg, stmts, cfg.ManualCommit(), q.AutocommitOff)
 	}
 }
 

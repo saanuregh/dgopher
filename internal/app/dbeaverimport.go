@@ -188,22 +188,17 @@ func sameTarget(x, y *db.Config) bool {
 
 // chooseDBeaverFolder asks for a DBeaver folder, off the UI thread.
 func (a *App) chooseDBeaverFolder(d *dbeaverImport) {
-	go func() {
-		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: "Choose DBeaver's Folder", Directory: true})
-		a.Post(func() {
-			if a.dbeaverImport != d {
-				return
-			}
-			if err != nil {
-				d.err = err.Error()
-				return
-			}
-			if len(paths) > 0 {
-				a.readDBeaver(d, paths[0])
-			}
-		})
-	}()
+	dialog := dataview.FileDialog(a)
+	dialog.Failed = func(err error) {
+		if a.dbeaverImport == d {
+			d.err = err.Error()
+		}
+	}
+	widgets.ChoosePath(dialog, mygo.OpenDialogOptions{Title: "Choose DBeaver's Folder", Directory: true}, func(path string) {
+		if a.dbeaverImport == d {
+			a.readDBeaver(d, path)
+		}
+	})
 }
 
 func (d *dbeaverImport) count() int {

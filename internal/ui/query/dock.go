@@ -182,22 +182,37 @@ func (q *Tab) resultsView(c *ui.Context, a Host) {
 		}
 		body.Opacity(body.AnimateTo("run", 1, runShown))
 		body.Children(func() {
-			r := resultAt(results, idx)
-			switch {
-			case r == nil && len(results) == 0 && q.Running && q.runReads:
-				// Nothing to show yet: where the rows will be.
-				widgets.Skeleton(c, q.StartedAt)
-			case r == nil:
-				q.messagesView(c)
-			case r.view == nil:
-				q.errorPanel(c, r)
-			case r.plan != nil:
-				q.planView(c, r)
-			default:
-				r.view.View(c)
-			}
+			// Nothing to show yet while waiting: where the rows will be.
+			waiting := len(results) == 0 && q.Running && q.runReads
+			q.showResult(c, resultAt(results, idx), waiting, false, func() { q.messagesView(c) })
 		})
 	})
+}
+
+// showResult shows r, the result in front: its error, its plan or its
+// rows; with none, a skeleton while waiting for a run's rows, or else
+// what none shows. In a cell (inCell) each is as tall as it needs, where
+// the dock's fill the dock.
+func (q *Tab) showResult(c *ui.Context, r *result, waiting, inCell bool, none func()) {
+	sized := func(height float32, show func()) {
+		if inCell {
+			ui.Column(c).Height(height).Children(show)
+			return
+		}
+		show()
+	}
+	switch {
+	case r == nil && waiting:
+		sized(120, func() { widgets.Skeleton(c, q.StartedAt) })
+	case r == nil:
+		none()
+	case r.view == nil:
+		q.errorPanel(c, r)
+	case r.plan != nil:
+		sized(360, func() { q.planView(c, r) })
+	default:
+		sized(q.resultHeight(r), func() { r.view.View(c) })
+	}
 }
 
 // shownResults are the results the dock shows and the one in front: those

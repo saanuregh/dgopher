@@ -39,14 +39,9 @@ func (e *ERTab) save(form string) {
 		name = e.focus.Name + "-diagram." + form
 	}
 	snapshot := e.snapshot()
-	go func() {
-		defer RecoverBackground(e.a.Post, e.a.ShowReport, nil)
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: "Save the Diagram", DefaultPath: name})
-		if err != nil || path == "" {
-			return
-		}
+	FileDialog(e.a).Save(mygo.SaveDialogOptions{Title: "Save the Diagram", DefaultPath: name}, func(path string) {
 		e.writeTo(snapshot, form, path)
-	}()
+	})
 }
 
 // writeTo writes snapshot to path in form, off the UI thread, and tells
@@ -172,7 +167,7 @@ func (e *ERTab) svgTable(b *strings.Builder, t *erTable) {
 	fmt.Fprintf(b, `<g><rect x="%g" y="%g" width="%d" height="%g" rx="8" fill="#ffffff" stroke="%s"/>`+"\n", x, y, erBoxW, h, svgBorder)
 	fmt.Fprintf(b, `<path d="M%g,%g h%d a8,8 0 0 1 8,8 v%d h%d v%d a8,8 0 0 1 8,-8 z" fill="%s"/>`+"\n", x+8, y, erBoxW-16, erHeaderH-8, -erBoxW, -(erHeaderH - 8), header)
 	fmt.Fprintf(b, `<line x1="%g" y1="%g" x2="%g" y2="%g" stroke="%s"/>`+"\n", x, y+erHeaderH, x+erBoxW, y+erHeaderH, svgBorder)
-	fmt.Fprintf(b, `<text x="%g" y="%g" font-size="12.5" font-weight="700" fill="%s">%s</text>`+"\n", x+10, y+erHeaderH/2+4.5, svgInk, esc(fitText(name, 30)))
+	fmt.Fprintf(b, `<text x="%g" y="%g" font-size="12.5" font-weight="700" fill="%s">%s</text>`+"\n", x+10, y+erHeaderH/2+4.5, svgInk, esc(widgets.Cut(name, 30)))
 	if t.unreadable != "" {
 		fmt.Fprintf(b, `<text x="%g" y="%g" font-size="11" fill="%s">Its columns could not be read</text>`+"\n", x+10, y+erHeaderH+4+erRowH/2+4, svgMuted)
 	}
@@ -195,16 +190,8 @@ func (e *ERTab) svgTable(b *strings.Builder, t *erTable) {
 		if !col.Nullable {
 			weight = "600"
 		}
-		fmt.Fprintf(b, `<text x="%g" y="%g" font-size="12" font-weight="%s" fill="%s">%s</text>`+"\n", x+28, ry, weight, svgInk, esc(fitText(col.Name, 20)))
-		fmt.Fprintf(b, `<text x="%g" y="%g" font-size="10.5" text-anchor="end" fill="%s">%s</text>`+"\n", x+erBoxW-10, ry, svgMuted, esc(fitText(db.ShortType(col.Type), 18)))
+		fmt.Fprintf(b, `<text x="%g" y="%g" font-size="12" font-weight="%s" fill="%s">%s</text>`+"\n", x+28, ry, weight, svgInk, esc(widgets.Cut(col.Name, 20)))
+		fmt.Fprintf(b, `<text x="%g" y="%g" font-size="10.5" text-anchor="end" fill="%s">%s</text>`+"\n", x+erBoxW-10, ry, svgMuted, esc(widgets.Cut(db.ShortType(col.Type), 18)))
 	}
 	b.WriteString("</g>\n")
-}
-
-// fitText cuts a text to n characters, an ellipsis ending it.
-func fitText(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n-1]) + "…"
-	}
-	return s
 }

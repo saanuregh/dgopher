@@ -92,7 +92,7 @@ func (a *App) openImport(cn *connection.Conn, database, schema string, obj *db.O
 		title = "Import into " + obj.Name
 	}
 	opts := mygo.OpenDialogOptions{Title: title, Filters: []mygo.FileFilter{{Name: "Data files", Extensions: fileimport.Extensions}}}
-	widgets.ChoosePath(a.Post, opts, func(path string) { a.startImport(cn, database, schema, obj, path) })
+	widgets.ChoosePath(dataview.FileDialog(a), opts, func(path string) { a.startImport(cn, database, schema, obj, path) })
 }
 
 // openImportOf imports a file already chosen, as one dropped on the

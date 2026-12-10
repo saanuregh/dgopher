@@ -201,7 +201,7 @@ func nameNotClause(toks []Token, idx int, d Dialect) bool {
 		return false
 	}
 	for i := idx - 1; i >= 0; i-- {
-		if !significant(toks[i]) {
+		if !toks[i].Significant() {
 			continue
 		}
 		if isPunct(toks[i], ",") || isPunct(toks[i], ".") {
@@ -214,7 +214,7 @@ func nameNotClause(toks []Token, idx int, d Dialect) bool {
 		break
 	}
 	for _, t := range toks[idx+1:] {
-		if significant(t) {
+		if t.Significant() {
 			return t.Kind != Identifier && t.Kind != QuotedIdent
 		}
 	}
@@ -236,7 +236,7 @@ func upperCased(w string, d Dialect) bool {
 
 func nextKeywordIs(toks []Token, idx int, words ...string) bool {
 	for _, t := range toks[idx+1:] {
-		if !significant(t) {
+		if !t.Significant() {
 			continue
 		}
 		u := strings.ToUpper(t.Text)

@@ -12,6 +12,10 @@ type TableRef struct {
 	SchemaQuoted, Quoted bool
 }
 
+// unquote returns the name a quoted-name token stands for, undoing only
+// doubled quotes. Unlike DecodeQuoted it needs no dialect and decodes no
+// U& or backslash escape, so a column name spelled with escapes is shown
+// as written.
 func unquote(t Token) string {
 	if t.Kind != QuotedIdent || len(t.Text) < 2 {
 		return t.Text

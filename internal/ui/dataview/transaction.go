@@ -16,15 +16,7 @@ import (
 func (t *TableTab) Busy() bool { return t.view.applying || t.view.loading || t.ending }
 
 func (t *TableTab) FinishTx(commit bool, then func(error)) {
-	switch {
-	case t.sess == nil || t.Tx == db.TxNone:
-		then(nil)
-	case t.Busy():
-		then(errors.New(t.Title() + " is still busy"))
-	default:
-		t.Times().Then = then
-		t.endTx(commit)
-	}
+	t.Finish(t.sess, t.Busy, t.Title()+" is still busy", func() { t.endTx(commit) }, then)
 }
 
 // setTx keeps the session's transaction as last read (SessionTx).
@@ -60,6 +52,11 @@ type SessionTxState struct {
 	times connection.TxTimes
 	// log is what the session ran in its transaction.
 	log connection.TxLog
+	// AutocommitOff is MySQL's autocommit off on the session as its last
+	// run left it (db.Session.AutocommitOff), for a tab that reads it:
+	// with no transaction open, the bar says so, and nothing asks before
+	// closing.
+	AutocommitOff bool
 }
 
 func (s *SessionTxState) OpenTx() bool { return s.Tx != db.TxNone }
@@ -92,6 +89,59 @@ func (s *SessionTxState) KeepTx(own, inside db.TxState, now time.Time) {
 	if own == db.TxNone && inside == db.TxNone {
 		s.log.End()
 	}
+}
+
+// Finish ends the transaction sess began, for a tab's FinishTx: then is
+// told nil at once when there is none, busyText while busy reports the
+// tab busy, and otherwise how end, which commits or rolls it back, ended
+// it.
+func (s *SessionTxState) Finish(sess *db.Session, busy func() bool, busyText string, end func(), then func(error)) {
+	switch {
+	case sess == nil || s.Tx == db.TxNone:
+		then(nil)
+	case busy():
+		then(errors.New(busyText))
+	default:
+		s.times.Then = then
+		end()
+	}
+}
+
+// Adopt keeps sess, a session a goroutine started for a tab, in *slot on
+// the main thread; a tab closed meanwhile, or that has a session by then,
+// closes it instead. resetAutocommit, for a tab that reads
+// AutocommitOff, forgets what the session before left.
+func (s *SessionTxState) Adopt(a Host, sess *db.Session, slot **db.Session, closed func() bool, resetAutocommit bool) {
+	a.Post(func() {
+		if closed() || *slot != nil {
+			if *slot != sess {
+				go sess.Close()
+			}
+			return
+		}
+		*slot = sess
+		if resetAutocommit {
+			s.AutocommitOff = false
+		}
+	})
+}
+
+// LendSession lends sess to work of the tab's, as an export, unless why
+// says why it cannot be lent, "" when it can: *lent counts it lent until
+// done, which reads the session's transaction off the main thread and,
+// back on it, gives it to returned once *lent no longer counts it.
+func LendSession(a Host, sess *db.Session, why string, lent *int, returned func(own, inside db.TxState)) (*db.Session, func(), string) {
+	if why != "" || sess == nil {
+		return nil, nil, why
+	}
+	*lent++
+	return sess, func() {
+		own, inside := SessionTx(sess)
+		a.Post(func() {
+			*lent--
+			returned(own, inside)
+		})
+	}, ""
 }
 
 // TellFinishTx tells what waited for the transaction's end (FinishTx)

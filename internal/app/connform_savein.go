@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"dgopher/internal/db"
+	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -108,7 +109,7 @@ func (a *App) saveInField(c *ui.Context, f *connForm) {
 			if ui.Button(c, "Choose…").Tooltip("Choose the folder to make the project in").Clicked() {
 				name := filepath.Base(strings.TrimSpace(f.saveIn))
 				opts := mygo.OpenDialogOptions{Title: "Create the Project In", Directory: true, CreateDirectories: true}
-				widgets.ChoosePath(a.Post, opts, func(path string) {
+				widgets.ChoosePath(dataview.FileDialog(a), opts, func(path string) {
 					if a.connForm == f {
 						f.saveIn = homeRelative(filepath.Join(path, name))
 					}

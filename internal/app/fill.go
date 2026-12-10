@@ -502,7 +502,7 @@ func (a *App) fillColumnRow(c *ui.Context, x *fillDialog, fc *fillColumn, labels
 				ui.Text(c, fc.note).FontSize(widgets.TextSmall).TextColor(th.Warning).Shrink(1)
 			}
 			if err != nil {
-				ui.Text(c, err.Error()).FontSize(widgets.TextSmall).TextColor(th.Danger).Shrink(1)
+				widgets.FormError(c, err.Error()).Shrink(1)
 			}
 		})
 		if fc.col.Nullable && g.Kind != datagen.Default && g.Kind != datagen.Null {

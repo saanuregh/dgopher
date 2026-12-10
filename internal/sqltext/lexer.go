@@ -69,7 +69,7 @@ func isIdentStart(c byte) bool {
 // isIdentPart reports whether c continues a name; T-SQL names may also
 // hold '@' and '#' after their first character, and Oracle's '#'.
 func isIdentPart(c byte, d Dialect) bool {
-	return isIdentStart(c) || isDigit(c) || (c == '$' && (d == Postgres || d == MySQL || d == ClickHouse || d == SQLite || d == TSQL || d == Oracle)) ||
+	return isIdentStart(c) || isDigit(c) || (c == '$' && d != Generic) ||
 		(d == TSQL && (c == '@' || c == '#')) || (d == Oracle && c == '#')
 }
 

@@ -199,7 +199,7 @@ func (q *Tab) releaseConnection() {
 			dataview.CloseSession(q.a, name, sess)
 		}
 	}()
-	q.sess, q.schema, q.autocommitOff, q.movedTo = nil, "", false, ""
+	q.sess, q.schema, q.AutocommitOff, q.movedTo = nil, "", false, ""
 }
 
 // ConnectionClosed lets the session go with its connection, closed as

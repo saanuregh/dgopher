@@ -22,6 +22,7 @@ import (
 
 	"dgopher/internal/audit"
 	"dgopher/internal/db"
+	"dgopher/internal/fileutil"
 	"dgopher/internal/state"
 	"dgopher/internal/storage"
 )
@@ -322,25 +323,7 @@ func SaveShared(path string, was, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".shared-*.json")
-	if err != nil {
-		return err
-	}
-	if err = tmp.Chmod(0o644); err == nil {
-		if _, err = tmp.Write(data); err == nil {
-			err = tmp.Sync()
-		}
-	}
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), path)
-	}
-	if err != nil {
-		os.Remove(tmp.Name())
-	}
-	return err
+	return fileutil.WriteFileAtomic(path, data, 0o644)
 }
 
 // LoadJSON reads a shared file into a T that check accepts, with the
@@ -398,26 +381,11 @@ func MoveJSON(path, to string, was []byte, v any) ([]byte, error) {
 	return data, os.Remove(path)
 }
 
-// writeProjectFile replaces the file at once.
+// writeProjectFile replaces the file at once. Shared with the team: it is
+// readable by the group, as other files of a repository are, but holds no
+// secrets.
 func writeProjectFile(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".dgopher-*.json")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	// Shared with the team: readable by the group, as other files of a
-	// repository are, but it holds no secrets.
-	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return fileutil.WriteFileAtomic(path, data, 0o644)
 }
 
 // Snippet is a piece of SQL saved under a name in a project's

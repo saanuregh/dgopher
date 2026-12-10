@@ -458,8 +458,8 @@ func TestShortDuration(t *testing.T) {
 		1240 * time.Millisecond: "1.2 s",
 		15 * time.Second:        "15.0 s",
 	} {
-		if got := shortDuration(d); got != want {
-			t.Errorf("shortDuration(%v) = %q, want %q", d, got, want)
+		if got := hopDuration(d); got != want {
+			t.Errorf("hopDuration(%v) = %q, want %q", d, got, want)
 		}
 	}
 }

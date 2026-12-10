@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"dgopher/internal/fileutil"
 )
 
 // DefaultDir returns the config directory; DGOPHER_CONFIG_DIR overrides it.
@@ -138,7 +140,7 @@ func (s *Store) WriteFile(name string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(p, data)
+	return fileutil.WriteFileAtomic(p, data, 0o600)
 }
 
 // SaveJSON atomically replaces the named file with v encoded as indented JSON.
@@ -151,37 +153,5 @@ func (s *Store) SaveJSON(name string, v any) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(p, append(data, '\n'))
-}
-
-func writeFileAtomic(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	ok := false
-	defer func() {
-		if !ok {
-			tmp.Close()
-			os.Remove(tmpName)
-		}
-	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return err
-	}
-	ok = true
-	return nil
+	return fileutil.WriteFileAtomic(p, append(data, '\n'), 0o600)
 }

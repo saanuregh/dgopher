@@ -8,6 +8,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/project"
+	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/widgets"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -15,7 +16,7 @@ import (
 
 // addExistingProject asks for a folder to list as a project.
 func (a *App) addExistingProject() {
-	widgets.ChoosePath(a.Post, mygo.OpenDialogOptions{Title: "Add Existing Folder", Directory: true,
+	widgets.ChoosePath(dataview.FileDialog(a), mygo.OpenDialogOptions{Title: "Add Existing Folder", Directory: true,
 		Message: "A folder, such as a Git repository. Its " + project.File + " is created if it has none."}, func(path string) {
 		if _, err := a.addProject(path); err != nil {
 			a.ShowReport(widgets.ErrorReportOf("Could not add the project", err))
@@ -68,13 +69,11 @@ func (a *App) createProject(f *newProjectForm) {
 // newProjectFolder makes the folder of a project named name in parent,
 // with its queries folder, and returns it; or says why it does not.
 func newProjectFolder(parent, name string) (string, error) {
-	name = strings.TrimSpace(name)
-	switch {
-	case name == "" || name == "." || name == "..":
-		return "", errors.New("A name is required.")
-	case strings.ContainsAny(name, `/\:*?"<>|`):
-		return "", errors.New(`A name may not hold / \ : * ? " < > or |.`)
-	case strings.TrimSpace(parent) == "":
+	name, err := project.CleanFileName(name)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(parent) == "" {
 		return "", errors.New("Choose where to create it.")
 	}
 	dir := filepath.Join(db.ExpandPath(strings.TrimSpace(parent)), name)
@@ -104,13 +103,13 @@ func (a *App) newProjectView(c *ui.Context) {
 						ui.TextInput(c, &f.parent).Grow(1).Font(widgets.MonoFont).FontSize(widgets.TextBody)
 						if ui.Button(c, "Choose…").Clicked() {
 							opts := mygo.OpenDialogOptions{Title: "Create the Project In", Directory: true, CreateDirectories: true}
-							widgets.ChoosePath(a.Post, opts, func(path string) { f.parent = path })
+							widgets.ChoosePath(dataview.FileDialog(a), opts, func(path string) { f.parent = path })
 						}
 					})
 				}).Description(filepath.Join(db.ExpandPath(strings.TrimSpace(f.parent)), strings.TrimSpace(f.name)))
 			})
 			if f.err != "" {
-				ui.Text(c, f.err).FontSize(widgets.TextSmall).TextColor(c.Theme().Danger)
+				widgets.FormError(c, f.err)
 			}
 			if widgets.DialogFooter(c, &f.open, "Create Project", submit) {
 				a.createProject(f)

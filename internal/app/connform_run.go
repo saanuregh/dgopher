@@ -173,9 +173,9 @@ func askedStates(states []hopShown, q *connectFlow) []hopShown {
 	return states
 }
 
-// shortDuration writes a hop's time: whole milliseconds under a second,
+// hopDuration writes a hop's time: whole milliseconds under a second,
 // else seconds to a tenth.
-func shortDuration(d time.Duration) string {
+func hopDuration(d time.Duration) string {
 	if d < time.Millisecond {
 		return "<1 ms"
 	}

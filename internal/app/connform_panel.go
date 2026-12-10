@@ -31,7 +31,7 @@ func hopView(c *ui.Context, h routeHop, shown hopShown, mark string, markColor u
 	pal := widgets.PaletteOf(c)
 	took := ""
 	if shown.took > 0 {
-		took = shortDuration(shown.took)
+		took = hopDuration(shown.took)
 	}
 	if took != "" {
 		// The time, and the gaps on both sides of the spacer before it.
@@ -302,7 +302,7 @@ func (f *connForm) passedText(cfg *db.Config) string {
 		verb = "Opened"
 	}
 	if start, ok := f.testStarted[db.StageSecrets]; ok && !f.testEnded.IsZero() {
-		verb += " in " + shortDuration(f.testEnded.Sub(start))
+		verb += " in " + hopDuration(f.testEnded.Sub(start))
 	}
 	if f.testVersion != "" {
 		verb += " · " + f.testVersion

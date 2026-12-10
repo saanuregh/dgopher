@@ -325,12 +325,7 @@ func oracleCallDanger(toks []Token, a Analysis, r reading) Analysis {
 	if code == "value" && !oracleSetsAction(args, dep, r) {
 		return a
 	}
-	start := 0
-	for i := 0; i <= len(args); i++ {
-		if i < len(args) && !(dep[i] == 0 && isPunct(args[i], ",")) {
-			continue
-		}
-		arg := args[start:i]
+	for _, arg := range splitTopLevel(args, dep, func(i int) bool { return isPunct(args[i], ",") }) {
 		if len(arg) >= 3 && isOperator(arg[1], "=") && isOperator(arg[2], ">") {
 			if oracleNameOf(arg[0]) != code {
 				arg = nil
@@ -344,7 +339,6 @@ func oracleCallDanger(toks []Token, a Analysis, r reading) Analysis {
 				return a
 			}
 		}
-		start = i + 1
 	}
 	return a
 }
@@ -353,20 +347,13 @@ func oracleCallDanger(toks []Token, a Analysis, r reading) Analysis {
 // arguments set a job's or a program's action, the attribute named
 // second or by attribute =>; any other attribute's value is not code.
 func oracleSetsAction(args []Token, dep []int, r reading) bool {
-	start, position := 0, 0
-	for i := 0; i <= len(args); i++ {
-		if i < len(args) && !(dep[i] == 0 && isPunct(args[i], ",")) {
-			continue
-		}
-		arg := args[start:i]
-		start = i + 1
-		position++
+	for position, arg := range splitTopLevel(args, dep, func(i int) bool { return isPunct(args[i], ",") }) {
 		if len(arg) >= 3 && isOperator(arg[1], "=") && isOperator(arg[2], ">") {
 			if oracleNameOf(arg[0]) != "attribute" {
 				continue
 			}
 			arg = arg[3:]
-		} else if position != 2 {
+		} else if position != 1 {
 			continue
 		}
 		if arg = unwrapParens(arg); len(arg) == 0 || arg[0].Kind != String {

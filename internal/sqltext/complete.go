@@ -54,7 +54,7 @@ func CompletionAt(src string, caret int, d Dialect) CompletionContext {
 	}
 	var toks []Token
 	for _, t := range all {
-		if t.Start >= stmtStart && t.End <= stmtEnd && significant(t) {
+		if t.Start >= stmtStart && t.End <= stmtEnd && t.Significant() {
 			toks = append(toks, t)
 		}
 	}
@@ -207,10 +207,10 @@ func TableAlias(name string, taken []string, d Dialect) string {
 	return alias
 }
 
-// NeedsQuote reports whether an identifier must be quoted to keep its
+// needsQuote reports whether an identifier must be quoted to keep its
 // case and characters: anything but lower-case letters, digits after the
 // first, and underscores.
-func NeedsQuote(s string) bool {
+func needsQuote(s string) bool {
 	if s == "" {
 		return true
 	}
@@ -238,13 +238,13 @@ func NameStart(src string, caret int, d Dialect) int {
 	return start
 }
 
-// NeedsQuoteIn is NeedsQuote for dialect d, where a reserved word needs
+// NeedsQuoteIn is needsQuote for dialect d, where a reserved word needs
 // quotes too. Oracle folds an unquoted name to upper case, so there a
 // name needs quotes unless it is upper-case ASCII letters, then digits,
 // '_', '$' and '#', and no reserved word.
 func NeedsQuoteIn(s string, d Dialect) bool {
 	if d != Oracle {
-		return NeedsQuote(s) || IsReserved(s, d)
+		return needsQuote(s) || IsReserved(s, d)
 	}
 	if s == "" || oracleReserved[s] {
 		return true

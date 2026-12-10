@@ -314,7 +314,7 @@ func TestIntegrationQueryAndTransactions(t *testing.T) {
 			if Display(rows[0][1]) != "Ada" || rows[0][2] != nil {
 				t.Errorf("row values %#v", rows[0])
 			}
-			if !strings.Contains(Display(rows[1][2]), "\n") || strings.Contains(Cell(rows[1][2], 100), "\n") {
+			if !strings.Contains(Display(rows[1][2]), "\n") {
 				t.Errorf("multi-line value %q", Display(rows[1][2]))
 			}
 			rest, err := c.Fetch(10)

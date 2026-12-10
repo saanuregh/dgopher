@@ -137,7 +137,7 @@ var (
 func oracleUnitStart(toks []Token, i int) bool {
 	var words []Token
 	for k := i; k < len(toks) && len(words) < 10; k++ {
-		if significant(toks[k]) {
+		if toks[k].Significant() {
 			words = append(words, toks[k])
 		}
 	}
@@ -170,7 +170,7 @@ func declaresPLSQL(toks []Token, i int) bool {
 	}
 	var next []Token
 	for k := i + 1; k < len(toks) && len(next) < 2; k++ {
-		if significant(toks[k]) {
+		if toks[k].Significant() {
 			next = append(next, toks[k])
 		}
 	}

@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"dgopher/internal/safety"
-	"dgopher/internal/sqltext"
 )
 
 // checkFilter refuses a filter that is not one condition that reads: it
@@ -15,20 +14,23 @@ func (v *Viewer) checkFilter(w string) error {
 	if strings.TrimSpace(w) == "" {
 		return nil
 	}
-	d := safety.Dialect(v.source.Conn.Config.Engine)
-	q := safety.PolicyText(v.source.Conn.Config.Engine, "SELECT * FROM t WHERE "+w)
-	if len(sqltext.SplitWith(q, d, sqltext.SplitOptions{Mode: sqltext.SemicolonOnly})) != 1 {
-		return errors.New("the filter is one condition, without ';'")
+	_, err := safety.CheckRead(&v.source.Conn.Config, "SELECT * FROM t WHERE "+w)
+	if err == nil {
+		return nil
 	}
-	if a := sqltext.ClassifyExecutable("SELECT * FROM t WHERE "+w, d); a.Class != sqltext.Read {
+	var r *safety.ReadRefusal
+	if !errors.As(err, &r) {
+		return err
+	}
+	switch r.Kind {
+	case safety.NotOneStatement:
+		return errors.New("the filter is one condition, without ';'")
+	case safety.PolicyBlocks:
+		// What the connection's policy refuses, as leaving read-only mode.
+		return errors.New(r.Verdict.Blocked)
+	default:
 		return errors.New("the filter must only read")
 	}
-	// What the connection's policy refuses, as leaving read-only mode.
-	cfg := &v.source.Conn.Config
-	if verdict := safety.ReviewSQL(cfg, safety.Analyze(cfg, []string{"SELECT * FROM t WHERE " + w})); verdict.Blocked != "" {
-		return errors.New(verdict.Blocked)
-	}
-	return nil
 }
 
 // tableFilter is a condition the Filter menu put on a column.

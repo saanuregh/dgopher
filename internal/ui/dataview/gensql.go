@@ -3,6 +3,7 @@ package dataview
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 
 	"dgopher/internal/connection"
@@ -35,7 +36,7 @@ func (s sqlGen) lit(v any) string { return db.Literal(s.engine, v) }
 func (s sqlGen) match(src *Source, row int) string {
 	var parts []string
 	for i, c := range src.Cols {
-		if s.key != nil && !inStrings(s.key, c.Name) {
+		if s.key != nil && !slices.Contains(s.key, c.Name) {
 			continue
 		}
 		v := src.Rows[row][i]
@@ -46,15 +47,6 @@ func (s sqlGen) match(src *Source, row int) string {
 		parts = append(parts, s.dialect.Quote(c.Name)+" = "+s.lit(v))
 	}
 	return strings.Join(parts, " AND ")
-}
-
-func inStrings(xs []string, x string) bool {
-	for _, s := range xs {
-		if s == x {
-			return true
-		}
-	}
-	return false
 }
 
 // generate writes a SELECT, INSERT, UPDATE or DELETE of rows.
@@ -91,7 +83,7 @@ func (s sqlGen) generate(kind string, src *Source, rows []int) string {
 		for _, r := range rows {
 			var sets []string
 			for i, c := range src.Cols {
-				if s.key != nil && inStrings(s.key, c.Name) {
+				if s.key != nil && slices.Contains(s.key, c.Name) {
 					continue
 				}
 				sets = append(sets, cols[i]+" = "+s.lit(src.Rows[r][i]))
@@ -161,7 +153,7 @@ func (s sqlGen) template(kind string, cols []db.ColumnInfo, fks []db.ForeignKey)
 	}
 	var sets, updated []string
 	for i, c := range cols {
-		if inStrings(s.key, c.Name) {
+		if slices.Contains(s.key, c.Name) {
 			continue
 		}
 		sets = append(sets, quoted[i]+" = "+params[i])

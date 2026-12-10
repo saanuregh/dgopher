@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
-	"math/big"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -36,8 +34,8 @@ func compareValues(a, b any) int {
 		}
 		return 1
 	}
-	if fa, ok := toFloat(a); ok {
-		if fb, ok := toFloat(b); ok {
+	if fa, ok := db.Float(a); ok {
+		if fb, ok := db.Float(b); ok {
 			return cmp.Compare(fa, fb)
 		}
 	}
@@ -47,33 +45,6 @@ func compareValues(a, b any) int {
 		}
 	}
 	return strings.Compare(db.Display(a), db.Display(b))
-}
-
-func toFloat(v any) (float64, bool) {
-	switch x := v.(type) {
-	case int64:
-		return float64(x), true
-	case int32:
-		return float64(x), true
-	case int:
-		return float64(x), true
-	case uint64:
-		return float64(x), true
-	case uint32:
-		return float64(x), true
-	case float64:
-		return x, true
-	case float32:
-		return float64(x), true
-	case *big.Int:
-		f, _ := new(big.Float).SetInt(x).Float64()
-		return f, true
-	case string:
-		if f, err := strconv.ParseFloat(x, 64); err == nil {
-			return f, true
-		}
-	}
-	return 0, false
 }
 
 // value returns a cell's value as shown: pending changes included.
@@ -107,14 +78,20 @@ func (g *Grid) plainValue(src *Source, row, col int) any {
 
 // PrettyValue indents JSON, and leaves other text as it is.
 func PrettyValue(s string) string {
-	trimmed := strings.TrimSpace(s)
-	if len(trimmed) > 1 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid([]byte(trimmed)) {
+	if isJSONDocument(s) {
 		var b bytes.Buffer
-		if json.Indent(&b, []byte(trimmed), "", "  ") == nil {
+		if json.Indent(&b, []byte(strings.TrimSpace(s)), "", "  ") == nil {
 			return b.String()
 		}
 	}
 	return s
+}
+
+// isJSONDocument reports whether text, spaces around it aside, is a JSON
+// object or array.
+func isJSONDocument(s string) bool {
+	trimmed := strings.TrimSpace(s)
+	return len(trimmed) > 1 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid([]byte(trimmed))
 }
 
 // SQLOptionsFor returns how rows of a connection are written as SQL.
@@ -136,21 +113,47 @@ func (g *Grid) numericColumn(src *Source, col int) bool {
 	}
 	if g.numericFrom != &src.Cols[0] || g.numericRows != len(src.Rows) || len(g.numeric) != len(src.Cols) {
 		g.numeric = make([]bool, len(src.Cols))
-		for i, c := range src.Cols {
-			if c.Type != "" {
-				g.numeric[i] = db.IsNumericType(c.Type)
-				continue
-			}
-			for _, row := range src.Rows[:min(len(src.Rows), 1000)] {
-				if i < len(row) && row[i] != nil {
-					g.numeric[i] = db.IsNumeric(row[i])
-					break
-				}
-			}
+		for i := range src.Cols {
+			g.numeric[i] = columnIsNumeric(src, i, false)
 		}
 		g.numericFrom, g.numericRows = &src.Cols[0], len(src.Rows)
 	}
 	return col < len(g.numeric) && g.numeric[col]
+}
+
+// columnIsNumeric reports whether a column holds numbers: its type names
+// a number. Otherwise, with numericText (the chart), its first values that
+// are not NULL all convert with db.Float, numeric text included, whatever
+// its type; without (the grid), an untyped column's first value that is
+// not NULL is a number, so a text column of digits stays text, left
+// aligned.
+func columnIsNumeric(src *Source, col int, numericText bool) bool {
+	typ := src.Cols[col].Type
+	if db.IsNumericType(typ) {
+		return true
+	}
+	if !numericText {
+		if typ != "" {
+			return false
+		}
+		for _, row := range src.Rows[:min(len(src.Rows), 1000)] {
+			if col < len(row) && row[col] != nil {
+				return db.IsNumeric(row[col])
+			}
+		}
+		return false
+	}
+	seen := 0
+	for _, row := range src.Rows[:min(len(src.Rows), 20)] {
+		if row[col] == nil {
+			continue
+		}
+		if _, ok := db.Float(row[col]); !ok {
+			return false
+		}
+		seen++
+	}
+	return seen > 0
 }
 
 // isMasked reports whether a column's values are hidden on screen.

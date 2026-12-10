@@ -79,25 +79,6 @@ func isTimeType(t string) bool {
 	return strings.Contains(t, "DATE") || strings.Contains(t, "TIME")
 }
 
-// numericColumn reports whether a column's values are numbers, by its type
-// or its first values.
-func numericColumn(src *Source, col int) bool {
-	if db.IsNumericType(src.Cols[col].Type) {
-		return true
-	}
-	seen := 0
-	for _, row := range src.Rows[:min(len(src.Rows), 20)] {
-		if row[col] == nil {
-			continue
-		}
-		if _, ok := toFloat(row[col]); !ok {
-			return false
-		}
-		seen++
-	}
-	return seen > 0
-}
-
 // detect picks the axes: a time column, else the first column of text,
 // along x; the numbers as series.
 func (s *Chart) detect(src *Source) {
@@ -109,7 +90,7 @@ func (s *Chart) detect(src *Source) {
 	}
 	if s.x == "" {
 		for i, c := range src.Cols {
-			if !numericColumn(src, i) {
+			if !columnIsNumeric(src, i, true) {
 				s.x = c.Name
 				break
 			}
@@ -120,7 +101,7 @@ func (s *Chart) detect(src *Source) {
 	}
 	n := 0
 	for i, c := range src.Cols {
-		if c.Name != s.x && numericColumn(src, i) && n < 4 {
+		if c.Name != s.x && columnIsNumeric(src, i, true) && n < 4 {
 			s.ys[i] = true
 			n++
 		}
@@ -169,12 +150,12 @@ func (s *Chart) points(src *Source, series []int) (pts []chartPoint, continuous,
 		return nil, false, false
 	}
 	timeAxis = isTimeType(src.Cols[xi].Type)
-	continuous = !banded(s.kind) && (timeAxis || numericColumn(src, xi))
+	continuous = !banded(s.kind) && (timeAxis || columnIsNumeric(src, xi, true))
 	for _, row := range src.Rows {
 		if len(pts) == maxChartPoints {
 			break
 		}
-		p := chartPoint{label: db.Cell(row[xi], 40), ys: make([]float64, len(series)), ok: make([]bool, len(series))}
+		p := chartPoint{label: cellText(db.Display(row[xi]), 40), ys: make([]float64, len(series)), ok: make([]bool, len(series))}
 		if continuous {
 			switch v := row[xi].(type) {
 			case time.Time:
@@ -208,7 +189,7 @@ func (s *Chart) points(src *Source, series []int) (pts []chartPoint, continuous,
 // chartFloat is a value's place on an axis: none for NaN and ±Inf, which
 // have none.
 func chartFloat(v any) (float64, bool) {
-	f, ok := toFloat(v)
+	f, ok := db.Float(v)
 	return f, ok && !math.IsNaN(f) && !math.IsInf(f, 0)
 }
 
@@ -313,7 +294,7 @@ func ChartControls(c *ui.Context, s *Chart, src *Source) {
 		ui.Select(c, &s.x, names).Label("X axis")
 		ui.Text(c, "Series").FontSize(widgets.TextSmall).TextColor(pal.Muted)
 		for i, col := range src.Cols {
-			if col.Name == s.x || !numericColumn(src, i) {
+			if col.Name == s.x || !columnIsNumeric(src, i, true) {
 				continue
 			}
 			ui.Checkbox(c, &s.ys[i], col.Name)
@@ -459,7 +440,7 @@ func drawXY(c *ui.Context, p *ui.Painter, r ui.Rect, kind int, names []string, p
 		if timeAxis && continuous {
 			return fmtAxisTime(pts[i].x, xhi-xlo)
 		}
-		return shortLabel(pts[i].label)
+		return widgets.Cut(pts[i].label, 12)
 	}
 	// The widest of at most some 64 labels, spread along the axis: a long
 	// series is not measured whole on every paint.
@@ -839,12 +820,4 @@ func (s *Chart) Use(settings ChartSettings, src *Source) {
 			s.ys[i] = slices.Contains(settings.Series, c.Name) && c.Name != s.x
 		}
 	}
-}
-
-// shortLabel is a category's label on the x axis, cut past 12 characters.
-func shortLabel(label string) string {
-	if r := []rune(label); len(r) > 12 {
-		return string(r[:11]) + "…"
-	}
-	return label
 }

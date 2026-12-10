@@ -219,3 +219,40 @@ func TestNotebookDisconnectClosesEveryCellsResults(t *testing.T) {
 		}
 	}
 }
+
+// Each cell keeps its own results, the one in front and its messages as
+// another cell's become the tab's, and has them back as its own do.
+func TestNotebookBindingKeepsEachCellsResults(t *testing.T) {
+	text := "-- %%\nSELECT 1 AS one;\nSELECT 2 AS two;\n\n-- %%\nCREATE TEMP TABLE kept (x INTEGER);\n"
+	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1100, 900, text)
+	q.ToggleNotebook()
+	tt.Frame()
+	first, second := q.nb.cells[0], q.nb.cells[1]
+	q.runCells([]*cell{first})
+	testutil.WaitFor(t, tt, "the first cell's run", func() bool { return !q.Running && first.count > 0 })
+	q.resultIdx = 0
+	firstResults, _, firstMessages := q.cellResults(first)
+	if len(firstResults) != 2 || len(firstMessages) == 0 {
+		t.Fatalf("first cell: %d results, %d messages", len(firstResults), len(firstMessages))
+	}
+	q.runCells([]*cell{second})
+	testutil.WaitFor(t, tt, "the second cell's run", func() bool { return !q.Running && second.count > 0 })
+	tt.Frame()
+	secondResults, _, secondMessages := q.cellResults(second)
+	if q.nb.bound != second || len(secondMessages) == 0 || slices.Equal(secondMessages, firstMessages) {
+		t.Fatalf("second cell: bound %v, %d messages", q.nb.bound == second, len(secondMessages))
+	}
+	if results, idx, messages := q.cellResults(first); !slices.Equal(results, firstResults) || idx != 0 || !slices.Equal(messages, firstMessages) {
+		t.Fatalf("the first cell's results changed with the second's run: %d results at %d, %d messages", len(results), idx, len(messages))
+	}
+	q.bindCell(first)
+	if !slices.Equal(q.results, firstResults) || q.resultIdx != 0 || !slices.Equal(q.messages, firstMessages) {
+		t.Fatalf("bound again, the tab has %d results at %d, %d messages", len(q.results), q.resultIdx, len(q.messages))
+	}
+	if results, _, messages := q.cellResults(second); !slices.Equal(results, secondResults) || !slices.Equal(messages, secondMessages) {
+		t.Fatalf("the second cell lost its results: %d results, %d messages", len(results), len(messages))
+	}
+	if all := q.allResults(); len(all) != len(firstResults)+len(secondResults) {
+		t.Fatalf("all results %d", len(all))
+	}
+}

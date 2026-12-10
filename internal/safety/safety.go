@@ -54,7 +54,7 @@ type Statement struct {
 }
 
 func Analyze(cfg *db.Config, stmts []string) []Statement {
-	d := Dialect(cfg.Engine)
+	d := db.LexDialect(cfg.Engine)
 	out := make([]Statement, len(stmts))
 	for i, s := range stmts {
 		out[i] = Statement{SQL: s, Analysis: sqltext.ClassifyExecutable(s, d), Start: -1, analyzed: true}
@@ -69,6 +69,80 @@ func PolicyText(e db.Engine, sql string) string {
 		return sqltext.UnwrapExecutable(sql)
 	}
 	return sql
+}
+
+// ReadRefusalKind is the rule a statement broke for CheckRead.
+type ReadRefusalKind int
+
+const (
+	// NotOneStatement: the text holds no statement, or more than one.
+	NotOneStatement ReadRefusalKind = iota + 1
+	// NotARead: the statement changes data or schema, or cannot be
+	// classified.
+	NotARead
+	// DangerousRead: the statement reads, but the classifier found
+	// something in it that asks first.
+	DangerousRead
+	// PolicyBlocks: the connection's policy refuses it, as a read-only
+	// connection refuses changing the session's read-only setting.
+	PolicyBlocks
+	// NeedsConfirmation: the policy would ask the user first.
+	NeedsConfirmation
+)
+
+// ReadRefusal is why CheckRead refuses a statement. Each caller words it
+// for its own place; Error is a plain default.
+type ReadRefusal struct {
+	Kind ReadRefusalKind
+	// Statements counts the statements found, for NotOneStatement.
+	Statements int
+	// Analysis is the statement's, for every kind but NotOneStatement.
+	Analysis sqltext.Analysis
+	// Verdict is the policy's, for PolicyBlocks and NeedsConfirmation.
+	Verdict Verdict
+}
+
+func (r *ReadRefusal) Error() string {
+	switch r.Kind {
+	case NotOneStatement:
+		return fmt.Sprintf("the text holds %d statements, not one", r.Statements)
+	case NotARead:
+		return verbOf(r.Analysis) + " is not a read"
+	case DangerousRead:
+		return r.Analysis.Reason
+	case PolicyBlocks:
+		return r.Verdict.Blocked
+	default:
+		return "the statement needs confirmation first"
+	}
+}
+
+// CheckRead is the one gate for a statement the app runs without asking:
+// the text is exactly one statement, also as the server reads it (MySQL's
+// executable comments included), it only reads, nothing in it is
+// dangerous, and the connection's policy, read-only mode included, lets
+// it run without asking. The error is a *ReadRefusal.
+func CheckRead(cfg *db.Config, text string) (Statement, error) {
+	stmts := sqltext.SplitWith(PolicyText(cfg.Engine, text), db.LexDialect(cfg.Engine), sqltext.SplitOptions{Mode: sqltext.SemicolonOnly})
+	if len(stmts) != 1 {
+		return Statement{}, &ReadRefusal{Kind: NotOneStatement, Statements: len(stmts)}
+	}
+	an := Analyze(cfg, []string{text})
+	a := an[0].Analysis
+	switch {
+	case a.Class != sqltext.Read:
+		return Statement{}, &ReadRefusal{Kind: NotARead, Analysis: a}
+	case a.Dangerous:
+		return Statement{}, &ReadRefusal{Kind: DangerousRead, Analysis: a}
+	}
+	v := ReviewSQL(cfg, an)
+	switch {
+	case v.Blocked != "":
+		return Statement{}, &ReadRefusal{Kind: PolicyBlocks, Analysis: a, Verdict: v}
+	case v.Confirm || v.Writes:
+		return Statement{}, &ReadRefusal{Kind: NeedsConfirmation, Analysis: a, Verdict: v}
+	}
+	return an[0], nil
 }
 
 // ReviewSQL applies the safety policy of a connection to statements:
@@ -98,7 +172,7 @@ func ReviewSQL(cfg *db.Config, stmts []Statement) Verdict {
 				v.Blocked = fmt.Sprintf("%s is read-only: %s statements are not allowed. Edit the connection to allow writes.", cfg.Name, verbOf(s.Analysis))
 				return v
 			}
-			if disablesReadOnly(s.SQL, Dialect(cfg.Engine)) {
+			if disablesReadOnly(s.SQL, db.LexDialect(cfg.Engine)) {
 				v.Blocked = cfg.Name + " is read-only: the session's read-only setting cannot be changed."
 				return v
 			}
@@ -182,6 +256,3 @@ func dedupe(xs []string) []string {
 	}
 	return out
 }
-
-// Dialect maps an engine to the lexer's dialect.
-func Dialect(e db.Engine) sqltext.Dialect { return db.LexDialect(e) }

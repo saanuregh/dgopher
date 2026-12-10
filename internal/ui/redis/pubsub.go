@@ -170,7 +170,7 @@ func (r *Tab) pubSubView(c *ui.Context) {
 			ui.List(c, &p.list, len(p.messages), func(i int) {
 				m := p.messages[i]
 				ui.Row(c).Padding(1, 12).Gap(10).Children(func() {
-					ui.Text(c, m.At.Format("15:04:05.000")).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(pal.Muted)
+					widgets.EventTime(c, m.At)
 					channel := m.Channel
 					if m.Pattern != "" {
 						channel += " (" + m.Pattern + ")"

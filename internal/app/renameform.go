@@ -38,7 +38,7 @@ func (a *App) renameQueryFile(p *project.Project, path, name string) error {
 	if !strings.EqualFold(filepath.Ext(name), ".sql") {
 		name += ".sql"
 	}
-	if name == ".sql" || strings.ContainsAny(name, `/\:*?"<>|`) {
+	if _, err := project.CleanFileName(name); name == ".sql" || err != nil {
 		return errors.New(`A name may not be empty, nor hold / \ : * ? " < > or |.`)
 	}
 	to := filepath.Join(filepath.Dir(path), name)
@@ -62,7 +62,7 @@ func (a *App) renameView(c *ui.Context) {
 			widgets.DialogTitle(c, f.title)
 			submit := ui.TextInput(c, &f.name).AutoFocus().Label("Name").Font(widgets.MonoFont).Submitted()
 			if f.err != "" {
-				ui.Text(c, f.err).FontSize(widgets.TextSmall).TextColor(c.Theme().Danger)
+				widgets.FormError(c, f.err)
 			}
 			if widgets.DialogFooter(c, &f.open, cmp.Or(f.action, "Rename"), submit) {
 				if err := f.rename(f.name); err != nil {

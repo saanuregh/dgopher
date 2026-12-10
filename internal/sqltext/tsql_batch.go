@@ -57,10 +57,10 @@ func classifyTSQL(code []Token, r reading) Analysis {
 		if routine && s.Dangerous {
 			s.Reason = heldReason(r, routineHolds, s)
 		}
-		a = stricter(a, s)
+		a = raise(a, s, raising{verb: true, reason: true})
 	}
 	for _, run := range nested {
-		a = stricter(a, classifyTokens(run, TSQL, r))
+		a = raise(a, classifyTokens(run, TSQL, r), raising{verb: true, reason: true})
 	}
 	if classRank(raised) > classRank(a.Class) {
 		a.Class = raised
@@ -77,7 +77,7 @@ func BatchStatements(sql string, d Dialect) []string {
 	}
 	var code []Token
 	for _, t := range Tokenize(sql, d) {
-		if significant(t) {
+		if t.Significant() {
 			code = append(code, t)
 		}
 	}
@@ -401,7 +401,7 @@ func (st *blockState) tsqlStep(toks []Token, i int, cur []Token, bodies bool) {
 func dropsBefore(toks []Token) bool {
 	seen := 0
 	for j := len(toks) - 1; j >= 0 && seen < 3; j-- {
-		if !significant(toks[j]) {
+		if !toks[j].Significant() {
 			continue
 		}
 		if word(toks[j]) == "DROP" {
@@ -418,7 +418,7 @@ func dropsBefore(toks []Token) bool {
 func tsqlRoutineHeader(toks []Token) bool {
 	var words []string
 	for _, t := range toks {
-		if significant(t) {
+		if t.Significant() {
 			if words = append(words, word(t)); len(words) == 4 {
 				break
 			}

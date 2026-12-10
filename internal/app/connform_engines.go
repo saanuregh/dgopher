@@ -116,7 +116,7 @@ func clickHouseDefaultPort(p db.ClickHouseProtocol, tls db.TLSMode) int {
 
 func (a *App) chooseFile(e db.Engine) {
 	exts := e.FileExtensions()
-	widgets.ChoosePath(a.Post, mygo.OpenDialogOptions{
+	widgets.ChoosePath(dataview.FileDialog(a), mygo.OpenDialogOptions{
 		Title:   "Open " + e.Label() + " Database",
 		Filters: []mygo.FileFilter{{Name: e.Label() + " databases", Extensions: exts}, {Name: "All files", Extensions: []string{"*"}}},
 	}, func(path string) {
@@ -134,12 +134,7 @@ func (a *App) newDatabaseFile(e db.Engine) {
 	if e == db.DuckDB {
 		name = "database.duckdb"
 	}
-	go func() {
-		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: "New " + e.Label() + " Database", DefaultPath: name})
-		if err != nil || path == "" {
-			return
-		}
+	dataview.FileDialog(a).Save(mygo.SaveDialogOptions{Title: "New " + e.Label() + " Database", DefaultPath: name}, func(path string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if err := db.CreateFile(ctx, e, path); err != nil {
@@ -151,7 +146,7 @@ func (a *App) newDatabaseFile(e db.Engine) {
 				a.connForm.cfg.Database = path
 			}
 		})
-	}()
+	})
 }
 
 // connectionFields are what the connection form asks of an engine beyond
@@ -303,7 +298,7 @@ func (a *App) engineList(c *ui.Context, f *connForm) {
 				a.stepEngine(f, shown, -1)
 			}
 			if f.urlErr != "" {
-				ui.Text(c, f.urlErr).FontSize(widgets.TextSmall).TextColor(t.Danger)
+				widgets.FormError(c, f.urlErr)
 				ui.Text(c, "The list stays as it was; fix the URL, or Esc to clear it.").FontSize(widgets.TextSmall).TextColor(pal.Muted)
 			}
 		})

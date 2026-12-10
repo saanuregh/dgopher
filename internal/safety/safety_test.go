@@ -156,7 +156,7 @@ func TestVersionedExecutableCommentHidesNothing(t *testing.T) {
 
 func TestDisablesReadOnlyQuoting(t *testing.T) {
 	sql := `SELECT 'a\' ; SET SESSION TRANSACTION READ WRITE -- '`
-	if !disablesReadOnly(sql, Dialect(db.MySQL)) {
+	if !disablesReadOnly(sql, db.LexDialect(db.MySQL)) {
 		t.Errorf("not seen: %s", sql)
 	}
 }

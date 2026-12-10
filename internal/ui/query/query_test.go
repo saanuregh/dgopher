@@ -522,7 +522,7 @@ func TestWantsRowsForWritingSelects(t *testing.T) {
 	for _, c := range cases {
 		cfg := &db.Config{Engine: c.engine}
 		s := safety.Analyze(cfg, []string{c.sql})[0]
-		if got := wantsRows(s, safety.Dialect(c.engine)); got != c.want {
+		if got := wantsRows(s, db.LexDialect(c.engine)); got != c.want {
 			t.Errorf("%s: wantsRows %v, want %v (%+v)", c.sql, got, c.want, s.Analysis)
 		}
 	}

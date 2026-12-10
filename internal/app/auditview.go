@@ -192,7 +192,7 @@ func (a *App) auditTab(c *ui.Context, h *historyState) {
 			ui.Text(c, fmt.Sprintf("✓ Chain intact: %d entries", v.verified.Entries)).FontSize(widgets.TextSmall).TextColor(th.Success).Bold().
 				Tooltip("No entry was changed, removed, inserted or moved, and the log starts at its first entry. A cut-off end, or a log rewritten whole, shows only against a copy of the head kept elsewhere.")
 		case v.verified != nil:
-			ui.Text(c, fmt.Sprintf("✗ Entry %d: %s", v.verified.Broken, v.verified.Reason)).FontSize(widgets.TextSmall).TextColor(th.Danger).Bold()
+			widgets.FormError(c, fmt.Sprintf("✗ Entry %d: %s", v.verified.Broken, v.verified.Reason)).Bold()
 		}
 		if v.log != nil && widgets.Clicked(ui.Button(c, "Verify Integrity"), widgets.When(v.checking, "The log is being checked")) {
 			v.checking = true
@@ -338,13 +338,8 @@ func (a *App) auditTab(c *ui.Context, h *historyState) {
 // exportAudit writes the audit log, one JSON entry per line, to a file
 // the user chooses.
 func (a *App) exportAudit(l *audit.Log) {
-	go func() {
-		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: "Export the Audit Log",
-			DefaultPath: "dgopher-audit-" + time.Now().Format("20060102") + ".jsonl"})
-		if err != nil || path == "" {
-			return
-		}
+	dataview.FileDialog(a).Save(mygo.SaveDialogOptions{Title: "Export the Audit Log",
+		DefaultPath: "dgopher-audit-" + time.Now().Format("20060102") + ".jsonl"}, func(path string) {
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err == nil {
 			err = l.Export(f)
@@ -359,7 +354,7 @@ func (a *App) exportAudit(l *audit.Log) {
 			}
 			a.Toast("Exported the audit log to "+filepath.Base(path), "", nil)
 		})
-	}()
+	})
 }
 
 func dbEnv(s string) db.Environment { return db.Environment(s) }

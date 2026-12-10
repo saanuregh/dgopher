@@ -32,12 +32,7 @@ func withBracketStatements(a Analysis, toks []Token, d Dialect, r reading) Analy
 			return Analysis{Class: Write, Verb: a.Verb, Dangerous: true, Reason: "it holds too much code to check"}
 		}
 		inner := classifyTokens(toks[i+1:end], d, r)
-		if classRank(inner.Class) > classRank(a.Class) {
-			a.Class = inner.Class
-		}
-		if inner.Dangerous && !a.Dangerous {
-			a.Dangerous, a.Reason = true, "in a [ ] data source, "+inner.Reason
-		}
+		a = raise(a, inner, raising{prefix: "in a [ ] data source, "})
 		i = end
 	}
 	return a

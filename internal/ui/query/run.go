@@ -1,6 +1,7 @@
 package query
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -70,15 +71,7 @@ func (q *Tab) resultsBusy() bool {
 // adoptSession keeps a session a goroutine started for the tab, on the
 // main thread; a tab closed meanwhile closes it instead.
 func (q *Tab) adoptSession(s *db.Session) {
-	q.a.Post(func() {
-		if q.closed || q.sess != nil {
-			if q.sess != s {
-				go s.Close()
-			}
-			return
-		}
-		q.sess, q.autocommitOff = s, false
-	})
+	q.Adopt(q.a, s, &q.sess, func() bool { return q.closed }, true)
 }
 
 // RunMode is what a run takes from the editor.
@@ -155,7 +148,7 @@ func (q *Tab) explainRefusal(mode RunMode) string {
 
 // analyzeRefusal says why a statement's plan cannot be measured by
 // running it, "" when it can: the engine explains without running, or
-// the statement changes the database.
+// the statement is not a read that safety.CheckRead lets run unasked.
 func (q *Tab) analyzeRefusal() string {
 	e := q.Conn.Config.Engine
 	if _, ok := db.Explain(e, "", true); !ok {
@@ -165,10 +158,15 @@ func (q *Tab) analyzeRefusal() string {
 	if len(stmts) != 1 {
 		return "Put the caret in one statement, or select it, to explain it."
 	}
-	if sqltext.Classify(stmts[0], q.Editor.Dialect).Class != sqltext.Read {
-		return "Explain Analyze runs the statement: only one that reads is explained so."
+	_, err := safety.CheckRead(&q.Conn.Config, stmts[0])
+	if err == nil {
+		return ""
 	}
-	return ""
+	var r *safety.ReadRefusal
+	if errors.As(err, &r) && r.Kind == safety.PolicyBlocks {
+		return r.Verdict.Blocked
+	}
+	return "Explain Analyze runs the statement: only one that reads is explained so."
 }
 
 // namedConnection is the connection the file's header names, "" for

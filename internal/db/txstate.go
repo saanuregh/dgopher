@@ -562,17 +562,7 @@ func statementWords(e Engine, query string, limit int) []string {
 	if r, ok := SQL(e); ok && r.ExecutableComments() {
 		query = sqltext.UnwrapExecutable(query)
 	}
-	var words []string
-	for _, t := range sqltext.TokenizeFirst(query, LexDialect(e), limit) {
-		switch t.Kind {
-		case sqltext.Whitespace, sqltext.Comment:
-		case sqltext.Keyword, sqltext.Identifier:
-			words = append(words, strings.ToUpper(t.Text))
-		default:
-			words = append(words, t.Text)
-		}
-	}
-	return words
+	return sqltext.Words(query, LexDialect(e), limit)
 }
 
 // nameWords are the keywords and names of a statement, in upper case.

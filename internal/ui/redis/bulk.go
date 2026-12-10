@@ -120,11 +120,6 @@ func (r *Tab) deleteKeys(b *bulkDialog) {
 	cfg := r.conn.Config
 	pattern, n := b.counted, b.count
 	v := safety.ReviewRedis(&cfg, r.conn.KV(), []string{"UNLINK", pattern})
-	if v.Blocked != "" {
-		r.a.RecordBlocked(r.conn, v.Blocked, "UNLINK keys matching "+pattern)
-		b.err = v.Blocked
-		return
-	}
 	// Always asked: the keys are many, and counted a moment ago.
 	v.Confirm, v.TypeName = true, v.TypeName || cfg.Env == db.Production
 	v.Reasons = append([]string{fmt.Sprintf("Deletes the %s keys matching %s, and any matching by then.", widgets.HumanCount(n), pattern)}, v.Reasons...)
@@ -132,7 +127,7 @@ func (r *Tab) deleteKeys(b *bulkDialog) {
 		v.Reasons = append(v.Reasons, "The pattern matches every key of the database.")
 	}
 	preview := "UNLINK each key matching " + pattern + "\n\n" + strings.Join(b.sample, "\n")
-	r.a.AskConfirm(r.conn, v, fmt.Sprintf("Delete %s keys from %s?", widgets.HumanCount(n), cfg.Name), "Delete", preview, func() {
+	run := func() {
 		kv := r.conn.KV()
 		job := fmt.Sprintf("Deleting the keys matching %s on %s: stopping it keeps the deletions made so far.", pattern, cfg.Name)
 		r.background(b, job, func(ctx context.Context) func() {
@@ -151,23 +146,25 @@ func (r *Tab) deleteKeys(b *bulkDialog) {
 				b.result = "Deleted " + widgets.HumanCount(gone) + " keys."
 			}
 		})
+	}
+	r.guardedRun(guardedCommand{
+		verdict: v,
+		logged:  "UNLINK keys matching " + pattern,
+		refused: func(why string) { b.err = why },
+		title:   fmt.Sprintf("Delete %s keys from %s?", widgets.HumanCount(n), cfg.Name),
+		action:  "Delete",
+		preview: preview,
+		run:     run,
 	})
 }
 
 // chooseExport asks where the export goes, then writes it.
 func (r *Tab) chooseExport(b *bulkDialog) {
 	name := strings.NewReplacer("/", "_", " ", "_").Replace(r.conn.Config.Name) + "-keys.jsonl"
-	go func() {
-		defer dataview.RecoverBackground(r.a.Post, r.a.ShowReport, nil)
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: "Export Keys", DefaultPath: name})
-		if err != nil || path == "" {
-			return
-		}
-		r.a.Post(func() {
-			b.path = path
-			r.exportKeys(b)
-		})
-	}()
+	widgets.ChooseSavePath(dataview.FileDialog(r.a), mygo.SaveDialogOptions{Title: "Export Keys", DefaultPath: name}, func(path string) {
+		b.path = path
+		r.exportKeys(b)
+	})
 }
 
 func (r *Tab) exportKeys(b *bulkDialog) {
@@ -217,7 +214,7 @@ func exportTo(ctx context.Context, kv *db.KV, pattern, path string, progress fun
 
 // chooseImport asks for the file of keys, then reads it.
 func (r *Tab) chooseImport(b *bulkDialog) {
-	widgets.ChoosePath(r.a.Post, mygo.OpenDialogOptions{Title: "Import Keys"}, func(path string) { r.readImport(b, path) })
+	widgets.ChoosePath(dataview.FileDialog(r.a), mygo.OpenDialogOptions{Title: "Import Keys"}, func(path string) { r.readImport(b, path) })
 }
 
 func (r *Tab) readImport(b *bulkDialog, path string) {
@@ -246,6 +243,8 @@ func (r *Tab) importKeys(b *bulkDialog) {
 	// Every kind of command the import runs, as the policy weighs them.
 	var v safety.Verdict
 	var kinds []string
+	var logged string
+review:
 	for _, d := range b.dumps {
 		for _, args := range db.ImportCommands(d, b.replace) {
 			if slices.Contains(kinds, args[0]) {
@@ -254,9 +253,8 @@ func (r *Tab) importKeys(b *bulkDialog) {
 			kinds = append(kinds, args[0])
 			kv := safety.ReviewRedis(&cfg, r.conn.KV(), args)
 			if kv.Blocked != "" {
-				r.a.RecordBlocked(r.conn, kv.Blocked, redact.Redis(args))
-				b.err = kv.Blocked
-				return
+				v, logged = kv, redact.Redis(args)
+				break review
 			}
 			v.Add(kv)
 		}
@@ -287,12 +285,15 @@ func (r *Tab) importKeys(b *bulkDialog) {
 			}
 		})
 	}
-	if v.Confirm {
-		title := fmt.Sprintf("Import %s keys into %s?", widgets.HumanCount(int64(len(dumps))), cfg.Name)
-		r.a.AskConfirm(r.conn, v, title, "Import", strings.Join(kinds, ", ")+" from "+path, run)
-		return
-	}
-	run()
+	r.guardedRun(guardedCommand{
+		verdict: v,
+		logged:  logged,
+		refused: func(why string) { b.err = why },
+		title:   fmt.Sprintf("Import %s keys into %s?", widgets.HumanCount(int64(len(dumps))), cfg.Name),
+		action:  "Import",
+		preview: strings.Join(kinds, ", ") + " from " + path,
+		run:     run,
+	})
 }
 
 func (r *Tab) bulkView(c *ui.Context) {

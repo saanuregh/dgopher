@@ -225,7 +225,7 @@ func (q *Tab) execute(stmts []safety.Statement, writes bool, explain *db.Explain
 				!safety.OutsideTransaction(cfg.Engine, s.SQL) &&
 				(safety.WritesInTransaction(cfg.Engine, s) || !safety.TakesEffectAtOnce(cfg.Engine, s)) {
 				err := sess.Begin(ctx)
-				q.a.Record(&cfg, audit.Event{Kind: audit.KindStatement, Database: database, Statement: beginStatement(cfg.Engine),
+				q.a.Record(&cfg, audit.Event{Kind: audit.KindStatement, Database: database, Statement: db.BeginStatement(cfg.Engine),
 					Purpose: purposeManualCommit, Rows: -1, Err: err})
 				if err != nil {
 					if errors.Is(err, db.ErrSessionReset) {
@@ -547,7 +547,7 @@ func (q *Tab) execute(stmts []safety.Statement, writes bool, explain *db.Explain
 				q.schema = schema
 			}
 			q.setTx(own, inside)
-			q.autocommitOff = autocommitOff
+			q.AutocommitOff = autocommitOff
 			if tracked {
 				q.noteMoved(sessionDB, run.results)
 			}

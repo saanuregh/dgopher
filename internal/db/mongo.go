@@ -57,35 +57,23 @@ func OpenMongo(ctx context.Context, cfg Config, knownHosts []string) (*Doc, erro
 	}
 	// Every server, the first as those a replica set announces, is dialed
 	// the same way: through the SSH server when there is one.
-	var tunnel *sshtunnel.Tunnel
-	var err error
-	dialTCP := func(ctx context.Context, addr string) (net.Conn, error) {
-		d := net.Dialer{Timeout: 15 * time.Second}
-		return d.DialContext(ctx, "tcp", addr)
+	reportRoute(ctx, &cfg)
+	route, tunnel, err := dialRoute(ctx, &cfg, knownHosts)
+	if err != nil {
+		return nil, redact(err, cfg)
 	}
 	// The driver keeps its dials' errors to itself: the proxy's failure is
 	// kept here, for the error to carry.
 	var proxyDial lastDialErr
-	reportRoute(ctx, &cfg)
-	switch {
-	case cfg.SSH.Enabled:
-		if tunnel, err = sshtunnel.Connect(ctx, sshConfig(&cfg), knownHosts); err != nil {
-			return nil, redact(err, cfg)
-		}
-		dialTCP = func(ctx context.Context, addr string) (net.Conn, error) {
-			c, err := tunnel.Dial(ctx, addr)
-			if err != nil {
-				return nil, err
-			}
+	dialTCP := func(ctx context.Context, addr string) (net.Conn, error) {
+		c, err := route(ctx, addr)
+		switch {
+		case tunnel != nil && err == nil:
 			return withDeadlines(c), nil
-		}
-	case cfg.Proxy.Kind != "":
-		proxy := cfg.Proxy.dialer()
-		dialTCP = func(ctx context.Context, addr string) (net.Conn, error) {
-			c, err := proxy(ctx, "tcp", addr)
+		case tunnel == nil && cfg.Proxy.Kind != "":
 			proxyDial.set(err)
-			return c, err
 		}
+		return c, err
 	}
 	// The server is first reached as TLS is probed, or as the client
 	// pings; a proxy alone is dialed there too.

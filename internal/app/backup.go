@@ -98,28 +98,17 @@ func (a *App) choosePath(b *backupDialog) {
 	case db.BackupBacpac:
 		name += ".bacpac"
 	}
-	go func() {
-		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
-		var path string
-		var err error
-		switch {
-		case b.restore || folder:
-			var paths []string
-			paths, err = mygo.Dialog.Open(mygo.OpenDialogOptions{Title: "Choose the Backup", Directory: folder, CreateDirectories: folder && !b.restore})
-			if len(paths) > 0 {
-				path = paths[0]
-				if folder && !b.restore {
-					path = filepath.Join(path, name) // EXPORT DATABASE makes the folder
-				}
+	chosen := func(path string) { b.path, b.err = path, "" }
+	if b.restore || folder {
+		widgets.ChoosePath(dataview.FileDialog(a), mygo.OpenDialogOptions{Title: "Choose the Backup", Directory: folder, CreateDirectories: folder && !b.restore}, func(path string) {
+			if folder && !b.restore {
+				path = filepath.Join(path, name) // EXPORT DATABASE makes the folder
 			}
-		default:
-			path, err = mygo.Dialog.Save(mygo.SaveDialogOptions{Title: "Back Up " + b.what(), DefaultPath: name})
-		}
-		if err != nil || path == "" {
-			return
-		}
-		a.Post(func() { b.path, b.err = path, "" })
-	}()
+			chosen(path)
+		})
+		return
+	}
+	widgets.ChooseSavePath(dataview.FileDialog(a), mygo.SaveDialogOptions{Title: "Back Up " + b.what(), DefaultPath: name}, chosen)
 }
 
 // restoreVerdict is what every restore into what asks, as it writes:

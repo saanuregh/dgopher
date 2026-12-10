@@ -282,21 +282,12 @@ func tsqlString(t Token) bool {
 // tokens in its parentheses: the strings joined with +, any other operand
 // standing as a name.
 func tsqlExecutedText(toks []Token) string {
-	dep := depths(toks)
-	var b strings.Builder
-	start := 0
-	for i := 0; i <= len(toks); i++ {
-		if i < len(toks) && !(dep[i] == 0 && isOperator(toks[i], "+")) {
-			continue
+	return joinedStringOperands(toks, "+", func(t Token) (string, bool) {
+		if !tsqlString(t) {
+			return "", false
 		}
-		if operand := toks[start:i]; len(operand) == 1 && tsqlString(operand[0]) {
-			b.WriteString(DecodeQuoted(operand[0].Text, TSQL))
-		} else {
-			b.WriteString(" x ")
-		}
-		start = i + 1
-	}
-	return b.String()
+		return DecodeQuoted(t.Text, TSQL), true
+	})
 }
 
 // tsqlCodeDanger finds a dangerous statement in T-SQL code quoted as a

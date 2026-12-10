@@ -520,8 +520,8 @@ func TestPinStatementDialect(t *testing.T) {
 			cfg := &db.Config{Name: "c", Engine: e}
 			for _, s := range stmts {
 				st := Analyze(cfg, []string{s})
-				add(fmt.Sprintf("%s %q", e, s), fmt.Sprintf("dialect=%v class=%v verb=%q dangerous=%v", Dialect(e), st[0].Analysis.Class,
-					st[0].Analysis.Verb, st[0].Analysis.Dangerous)+fmt.Sprintf(" statements=%d", len(sqltext.SplitWith(s, Dialect(e), sqltext.SplitOptions{}))))
+				add(fmt.Sprintf("%s %q", e, s), fmt.Sprintf("dialect=%v class=%v verb=%q dangerous=%v", db.LexDialect(e), st[0].Analysis.Class,
+					st[0].Analysis.Verb, st[0].Analysis.Dangerous)+fmt.Sprintf(" statements=%d", len(sqltext.SplitWith(s, db.LexDialect(e), sqltext.SplitOptions{}))))
 			}
 		}
 	})

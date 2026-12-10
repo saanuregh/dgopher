@@ -5,7 +5,6 @@ import (
 
 	"dgopher/internal/keymap"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -324,18 +323,6 @@ func DialogFooter(c *ui.Context, open *bool, action string, submit bool) bool {
 		activated = Activated(c, ui.PrimaryButton(c, action)) || submit
 	})
 	return activated
-}
-
-// ChoosePath asks for one path with the system's open dialog, off the UI
-// goroutine, and posts then with it when one is chosen.
-func ChoosePath(post func(func()), opts mygo.OpenDialogOptions, then func(path string)) {
-	go func() {
-		paths, err := mygo.Dialog.Open(opts)
-		if err != nil || len(paths) == 0 {
-			return
-		}
-		post(func() { then(paths[0]) })
-	}()
 }
 
 // Keycap shows a shortcut as the keys it is pressed with, as a key's cap.

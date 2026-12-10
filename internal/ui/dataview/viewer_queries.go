@@ -21,22 +21,14 @@ import (
 // export holds it, as a count does, until it calls done.
 func (v *Viewer) lendSession() (sess *db.Session, done func(), why string) {
 	why = cmp.Or(v.source.CursorOpen(), v.sessionBusy())
-	if sess = v.source.Session(); why != "" || sess == nil {
-		return nil, nil, why
-	}
-	v.sessionReads++
-	return sess, func() {
-		own, inside := SessionTx(sess)
-		v.a.Post(func() {
-			v.sessionReads--
-			if v.sessionReads == 0 {
-				v.readCancel = nil
-			}
-			if !v.released {
-				v.source.TxChanged(own, inside)
-			}
-		})
-	}, ""
+	return LendSession(v.a, v.source.Session(), why, &v.sessionReads, func(own, inside db.TxState) {
+		if v.sessionReads == 0 {
+			v.readCancel = nil
+		}
+		if !v.released {
+			v.source.TxChanged(own, inside)
+		}
+	})
 }
 
 // distinctValues reads a column's most frequent values, under the

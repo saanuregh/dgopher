@@ -78,7 +78,7 @@ func (v *Verdict) outsideAmongWrites(e db.Engine, s Statement) {
 // batchParts are the statements of a T-SQL batch, each analyzed
 // (sqltext.BatchStatements); of another statement, the statement alone.
 func batchParts(e db.Engine, s Statement) []Statement {
-	d := Dialect(e)
+	d := db.LexDialect(e)
 	texts := sqltext.BatchStatements(PolicyText(e, s.SQL), d)
 	if len(texts) == 1 {
 		return []Statement{s}
@@ -94,7 +94,7 @@ func batchParts(e db.Engine, s Statement) []Statement {
 // where its verb alone would read as another statement's.
 func statementName(e db.Engine, s Statement) string {
 	var words []string
-	for _, t := range sqltext.TokenizeFirst(s.SQL, Dialect(e), 2) {
+	for _, t := range sqltext.TokenizeFirst(s.SQL, db.LexDialect(e), 2) {
 		switch t.Kind {
 		case sqltext.Keyword:
 			words = append(words, strings.ToUpper(t.Text))

@@ -8,7 +8,6 @@ import (
 
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
-	"dgopher/internal/safety"
 	"dgopher/internal/testutil"
 
 	"github.com/egoist/mygo/ui"
@@ -358,7 +357,7 @@ func TestDDLView(t *testing.T) {
 	testutil.WaitFor(t, tt, "the definition", func() bool { return tb.ddl != "" })
 	tt.Frame()
 	testutil.Snapshot(t, tt, "table-ddl-sqlite")
-	if area := &tb.ddlArea; area.Label != "Definition" || !area.ReadOnly || area.Dialect != safety.Dialect(db.SQLite) {
+	if area := &tb.ddlArea; area.Label != "Definition" || !area.ReadOnly || area.Dialect != db.LexDialect(db.SQLite) {
 		t.Fatalf("definition area: label %q, read only %v, dialect %v", area.Label, area.ReadOnly, area.Dialect)
 	}
 	if err := tt.Click("Open in Editor"); err != nil {

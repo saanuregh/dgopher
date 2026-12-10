@@ -550,7 +550,6 @@ func queryBuilderView(a Host, c *ui.Context) {
 }
 
 func (b *queryBuilder) tablesView(a Host, c *ui.Context) {
-	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	var drop *qbTable
 	for i, t := range b.tables {
@@ -559,7 +558,7 @@ func (b *queryBuilder) tablesView(a Host, c *ui.Context) {
 				ui.Text(c, t.alias).Font(widgets.MonoFont).Bold()
 				ui.Text(c, t.schema+"."+t.name).FontSize(widgets.TextSmall).TextColor(pal.Muted)
 				if t.err != "" {
-					ui.Text(c, t.err).FontSize(widgets.TextSmall).TextColor(th.Danger).Shrink(1)
+					widgets.FormError(c, t.err).Shrink(1)
 				}
 				if t.fkErr != "" {
 					ui.Text(c, "Couldn't read foreign keys").FontSize(widgets.TextSmall).TextColor(pal.Muted).Tooltip(t.fkErr)

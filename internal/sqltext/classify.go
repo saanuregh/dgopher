@@ -76,7 +76,7 @@ func Classify(stmt string, d Dialect) Analysis {
 // those a server may skip, by its version or as MySQL skips MariaDB's,
 // read skipped too. Other dialects have none.
 func ClassifyExecutable(stmt string, d Dialect) Analysis {
-	return classifyEachQuoting(stmt, d, d == MySQL)
+	return classifyEachQuoting(stmt, d, HasExecutableComments(d))
 }
 
 // TokenizeExecutable is Tokenize of each reading ClassifyExecutable
@@ -86,7 +86,7 @@ func TokenizeExecutable(stmt string, d Dialect) [][]Token {
 	var out [][]Token
 	for _, q := range quotingVariants(d, stmt) {
 		texts := []string{stmt}
-		if d == MySQL {
+		if HasExecutableComments(d) {
 			texts, _ = executableReadings(stmt, q)
 		}
 		for _, text := range texts {
@@ -117,12 +117,7 @@ func classifyEachQuoting(stmt string, d Dialect, unwrap bool) Analysis {
 				strictest, first = a, false
 				continue
 			}
-			if classRank(a.Class) > classRank(strictest.Class) {
-				strictest.Class, strictest.Verb = a.Class, a.Verb
-			}
-			if a.Dangerous && !strictest.Dangerous {
-				strictest.Dangerous, strictest.Reason = true, a.Reason
-			}
+			strictest = raise(strictest, a, raising{verb: true})
 		}
 	}
 	if tooMany && !strictest.Dangerous {
@@ -239,7 +234,7 @@ func classifyStatements(stmt string, d Dialect, q quoting) Analysis {
 		if strings.TrimSpace(stmt) == "" {
 			return Analysis{Class: Read}
 		}
-		return Analysis{Class: Write, Dangerous: false}
+		return Analysis{Class: Write}
 	}
 	r := newReading(len(stmt), q)
 	var a Analysis
@@ -299,7 +294,7 @@ func statementsCode(segs []segment) [][]Token {
 		}
 		var code []Token
 		for _, t := range toks {
-			if significant(t) {
+			if t.Significant() {
 				code = append(code, t)
 			}
 		}
@@ -332,7 +327,7 @@ func bodyHidesStatement(seg segment, d Dialect) bool {
 	}
 	var after []Token
 	for _, t := range seg.toks[seg.bodyEnd+1:] {
-		if significant(t) {
+		if t.Significant() {
 			after = append(after, t)
 		}
 	}
@@ -348,7 +343,7 @@ func classifyTokens(toks []Token, d Dialect, r reading) Analysis {
 		toks = toks[1:]
 	}
 	if len(toks) == 0 {
-		return Analysis{Class: Write, Reason: ""}
+		return Analysis{Class: Write}
 	}
 	a := classifyVerb(toks, d, r)
 	switch word(toks[0]) {
@@ -370,17 +365,33 @@ func classifyTokens(toks []Token, d Dialect, r reading) Analysis {
 	return a
 }
 
-// stricter returns a raised to b's class, with its verb, when that is
-// higher, and to b's danger when a has none.
-func stricter(a, b Analysis) Analysis {
+// raising says what raise copies from the analysis it raises a to.
+type raising struct {
+	verb   bool   // b's verb, with b's higher class
+	reason bool   // b's reason, with b's higher class, when a has no danger
+	prefix string // put before b's danger reason
+}
+
+// raise returns a raised to b's class when that is higher, and to b's
+// danger when a has none, copying what o asks for.
+func raise(a, b Analysis, o raising) Analysis {
 	if classRank(b.Class) > classRank(a.Class) {
-		a.Class, a.Verb = b.Class, b.Verb
-		if !a.Dangerous {
+		a.Class = b.Class
+		if o.verb {
+			a.Verb = b.Verb
+		}
+		if o.reason && !a.Dangerous {
 			a.Reason = b.Reason
 		}
 	}
+	return keepDanger(a, b, o.prefix)
+}
+
+// keepDanger returns a with b's danger, prefix before its reason, when a
+// has none.
+func keepDanger(a, b Analysis, prefix string) Analysis {
 	if b.Dangerous && !a.Dangerous {
-		a.Dangerous, a.Reason = true, b.Reason
+		a.Dangerous, a.Reason = true, prefix+b.Reason
 	}
 	return a
 }

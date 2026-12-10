@@ -295,7 +295,7 @@ func TestPinBeginStatement(t *testing.T) {
 		"unknown":    "BEGIN",
 	}, func(add func(key, got string)) {
 		for _, e := range pinEngines {
-			add(string(e), beginStatement(e))
+			add(string(e), BeginStatement(e))
 		}
 	})
 }

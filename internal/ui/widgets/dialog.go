@@ -129,6 +129,11 @@ func DialogTitle(c *ui.Context, title string) ui.Element {
 	return ui.Text(c, title).FontSize(TextTitle).Bold()
 }
 
+// FormError is a form's or dialog's error, under what it is about.
+func FormError(c *ui.Context, text string) ui.Element {
+	return ui.Text(c, text).FontSize(TextSmall).TextColor(c.Theme().Danger)
+}
+
 // DialogHeader is a sectioned dialog's first bar, over a line: its
 // DialogTitle, and what stands beside it.
 func DialogHeader(c *ui.Context, fn func()) ui.Element {

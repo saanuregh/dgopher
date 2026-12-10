@@ -73,6 +73,14 @@ type result struct {
 	cloudOff string
 }
 
+// resultSet is what runs brought: their results, the one in front, and
+// the messages.
+type resultSet struct {
+	results   []*result
+	resultIdx int // len(results) for the messages
+	messages  []message
+}
+
 type message struct {
 	at   time.Time
 	text string
@@ -194,17 +202,13 @@ type Tab struct {
 	// while it lasts.
 	runReads bool
 	dataview.SessionTxState
-	// autocommitOff is MySQL's autocommit off on the session as its last
-	// run left it (db.Session.AutocommitOff): with no transaction open,
-	// the bar says so, and nothing asks before closing.
-	autocommitOff bool
 
-	results   []*result
-	resultIdx int // len(results) for the messages
+	// resultSet is what the dock shows and a run adds to: the script's,
+	// or in the notebook the bound cell's.
+	*resultSet
 	// runsShown counts the runs whose results showed, which bring them up;
 	// runsFaded, those brought up so far.
 	runsShown, runsFaded uint64
-	messages             []message
 	// wasRunning is whether a run went on in the last frame, by which its
 	// end is announced.
 	wasRunning bool
@@ -244,7 +248,7 @@ func (q *Tab) pressed(c *ui.Context, id string) bool {
 }
 
 func New(a Host, cn *connection.Conn, database, name, text string) *Tab {
-	q := &Tab{a: a, Conn: cn, Database: database, Name: name, editorPercent: a.Layout().EditorPercent}
+	q := &Tab{a: a, Conn: cn, Database: database, Name: name, editorPercent: a.Layout().EditorPercent, resultSet: &resultSet{}}
 	q.script = q.newEditor(text)
 	q.Editor = q.script
 	q.Editor.WantFocus = true
@@ -262,7 +266,7 @@ func New(a Host, cn *connection.Conn, database, name, text string) *Tab {
 // and menu, which act on the editor the keys go to: the script's, or a
 // notebook's focused cell's.
 func (q *Tab) newEditor(text string) *editor.Editor {
-	e := editor.New(text, safety.Dialect(q.Conn.Config.Engine))
+	e := editor.New(text, db.LexDialect(q.Conn.Config.Engine))
 	e.SplitOptions = SplitOptions(q.a.Settings())
 	e.KeyHook = q.editorInput
 	e.State.OnCompletion = q.complete
@@ -327,7 +331,7 @@ func (q *Tab) RowsHeld() int {
 	count(q.results)
 	if q.nb != nil {
 		for _, cl := range q.nb.cells {
-			count(cl.results)
+			count(cl.set.results)
 		}
 	}
 	return rows

@@ -34,7 +34,7 @@ func Params(stmt string, d Dialect) []Parameter {
 	ddl := false
 	if d == Oracle {
 		for _, t := range toks {
-			if significant(t) {
+			if t.Significant() {
 				ddl = isWord(t, "CREATE")
 				break
 			}
@@ -46,7 +46,7 @@ func Params(stmt string, d Dialect) []Parameter {
 	var prev, last Token
 	skipUntil := 0
 	for i, t := range toks {
-		if significant(t) {
+		if t.Significant() {
 			prev, last = last, t
 		}
 		if t.Start < skipUntil {

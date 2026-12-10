@@ -231,7 +231,7 @@ func (r *Tab) monitorView(c *ui.Context) {
 		ui.List(c, &m.list, len(shown), func(i int) {
 			l := m.lines[shown[i]]
 			ui.Row(c).Padding(1, 12).Gap(10).Children(func() {
-				ui.Text(c, l.At.Format("15:04:05.000")).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(pal.Muted)
+				widgets.EventTime(c, l.At)
 				where := l.Client
 				if m.allDBs {
 					where = "db" + l.DB + " " + where
@@ -276,20 +276,12 @@ func (r *Tab) resetSlowLog() {
 	log := commandLogs[r.slow.shown].log
 	args := log.ResetArgs()
 	command := strings.Join(args, " ")
-	v := safety.ReviewRedis(&cfg, r.conn.KV(), args)
-	if v.Blocked != "" {
-		r.a.RecordBlocked(r.conn, v.Blocked, command)
-		r.slow.err = v.Blocked
-		return
-	}
 	run := func() {
 		kv := r.conn.KV()
-		r.a.Background(func() func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
+		r.runAudited(30*time.Second, false, func(ctx context.Context, record func(string, time.Time, error)) func() {
 			start := time.Now()
 			err := kv.ResetCommandLog(ctx, log)
-			r.a.RecordRun(cfg, audit.KindCommand, cfg.Database, command, -1, time.Since(start), err)
+			record(command, start, err)
 			return func() {
 				if err != nil {
 					r.slow.err = err.Error()
@@ -299,11 +291,15 @@ func (r *Tab) resetSlowLog() {
 			}
 		})
 	}
-	if v.Confirm {
-		r.a.AskConfirm(r.conn, v, "Reset the "+strings.ToLower(commandLogs[r.slow.shown].label)+" log of "+cfg.Name+"?", "Reset", command, run)
-		return
-	}
-	run()
+	r.guardedRun(guardedCommand{
+		verdict: safety.ReviewRedis(&cfg, r.conn.KV(), args),
+		logged:  command,
+		refused: func(why string) { r.slow.err = why },
+		title:   "Reset the " + strings.ToLower(commandLogs[r.slow.shown].label) + " log of " + cfg.Name + "?",
+		action:  "Reset",
+		preview: command,
+		run:     run,
+	})
 }
 
 func (r *Tab) slowLogView(c *ui.Context) {

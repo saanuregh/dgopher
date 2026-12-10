@@ -88,7 +88,7 @@ func SingleTable(stmt string, d Dialect) (ref TableRef, why string) {
 func statementTokens(stmt string, d Dialect) []Token {
 	var toks []Token
 	for _, t := range Tokenize(stmt, d) {
-		if significant(t) {
+		if t.Significant() {
 			toks = append(toks, t)
 		}
 	}

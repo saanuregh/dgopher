@@ -155,7 +155,7 @@ func (a *App) schemaPickerView(c *ui.Context) {
 			})
 			ui.Text(c, fmt.Sprintf("%d of %d ticked", len(ticked), len(all))).FontSize(widgets.TextSmall).TextColor(pal.Muted)
 			if p.err != "" {
-				ui.Text(c, p.err).FontSize(widgets.TextSmall).TextColor(c.Theme().Danger).Selectable()
+				widgets.FormError(c, p.err).Selectable()
 			}
 			ui.Row(c).Gap(8).Children(func() {
 				ui.Spacer(c)

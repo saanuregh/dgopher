@@ -63,7 +63,7 @@ const maxDangerous = 20
 
 // openSQLFileRun asks for a file of SQL to run on a connection's database.
 func (a *App) openSQLFileRun(cn *connection.Conn, database string) {
-	widgets.ChoosePath(a.Post, mygo.OpenDialogOptions{Title: "Run SQL File on " + cn.Config.Name,
+	widgets.ChoosePath(dataview.FileDialog(a), mygo.OpenDialogOptions{Title: "Run SQL File on " + cn.Config.Name,
 		Filters: []mygo.FileFilter{{Name: "SQL files", Extensions: []string{"sql"}}, {Name: "All files", Extensions: []string{"*"}}}},
 		func(path string) { a.Connect(cn, func() { a.startSQLFileRun(cn, database, path, "") }) })
 }
@@ -130,7 +130,7 @@ func surveySQLFile(ctx context.Context, cfg *db.Config, signer func(string) (str
 	}
 	sum.size, sum.modTime = info.Size(), info.ModTime()
 	h := sha256.New()
-	r := sqlfile.NewReader(io.TeeReader(f, h), safety.Dialect(cfg.Engine))
+	r := sqlfile.NewReader(io.TeeReader(f, h), db.LexDialect(cfg.Engine))
 	// begun is the line of the BEGIN of the transaction the file holds
 	// open, 0 for none; commits counts the statements that commit it
 	// implicitly, as MySQL's DDL does, which the prompt names up to
@@ -220,7 +220,7 @@ func (a *App) sqlFileView(c *ui.Context) {
 				})
 			}
 			for _, f := range x.failures {
-				ui.Text(c, f).FontSize(widgets.TextSmall).TextColor(th.Danger).Selectable()
+				widgets.FormError(c, f).Selectable()
 			}
 			if x.err != "" {
 				ui.Text(c, x.err).TextColor(th.Danger).Selectable()
@@ -390,7 +390,7 @@ func (a *App) runSQLFile(x *sqlFileRun) {
 					return err
 				}
 			}
-			r := sqlfile.NewReader(f, safety.Dialect(cfg.Engine))
+			r := sqlfile.NewReader(f, db.LexDialect(cfg.Engine))
 			for {
 				st, err := r.Next()
 				x.progress.Store(r.Read())

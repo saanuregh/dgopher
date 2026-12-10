@@ -80,16 +80,7 @@ func (r *Reader) more(n int) error {
 // file: its words, not those of its strings and comments, start with COPY
 // and hold FROM STDIN.
 func copiesStdin(stmt string) bool {
-	var words []string
-	for _, t := range sqltext.Tokenize(stmt, sqltext.Postgres) {
-		switch t.Kind {
-		case sqltext.Whitespace, sqltext.Comment:
-		case sqltext.Keyword, sqltext.Identifier:
-			words = append(words, strings.ToUpper(t.Text))
-		default:
-			words = append(words, "")
-		}
-	}
+	words := sqltext.Words(stmt, sqltext.Postgres, 0)
 	if len(words) == 0 || words[0] != "COPY" {
 		return false
 	}

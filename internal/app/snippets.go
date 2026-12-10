@@ -52,7 +52,7 @@ func (a *App) snippetFormView(c *ui.Context) {
 			})
 			ui.Text(c, "Saved in "+project.File+" of "+f.project.Name+", to share with the project; inserted from the command palette into any of its editors, or by typing its keyword. Fields to fill in are written ${1:default}, $2, and $0 where the caret ends; Tab goes from one to the next.").FontSize(widgets.TextSmall).TextColor(pal.Muted)
 			if f.err != "" {
-				ui.Text(c, f.err).FontSize(widgets.TextSmall).TextColor(c.Theme().Danger)
+				widgets.FormError(c, f.err)
 			}
 			if widgets.DialogFooter(c, &f.open, "Save", submit) && strings.TrimSpace(f.name) != "" {
 				keyword := strings.TrimSpace(f.keyword)

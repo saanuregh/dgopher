@@ -119,28 +119,34 @@ const uescapeReason = "it is written with a UESCAPE, whose escapes are not decod
 // with ||, any other operand standing as a name.
 func executedText(toks []Token, d Dialect, q quoting) string {
 	dep := depths(toks)
-	var b strings.Builder
-	start := 0
-	for i := 0; i <= len(toks); i++ {
-		end := i == len(toks)
-		if !end && dep[i] == 0 {
-			switch word(toks[i]) {
-			case "INTO", "USING", "LOOP":
-				end = true
-			}
-		}
-		if !end && !(dep[i] == 0 && isOperator(toks[i], "||")) {
-			continue
-		}
-		if operand := toks[start:i]; len(operand) == 1 && operand[0].Kind == String {
-			b.WriteString(codeText(operand[0], d, q))
-		} else {
-			b.WriteString(" x ")
-		}
-		if end {
+	for i, t := range toks {
+		if w := word(t); dep[i] == 0 && (w == "INTO" || w == "USING" || w == "LOOP") {
+			toks = toks[:i]
 			break
 		}
-		start = i + 1
+	}
+	return joinedStringOperands(toks, "||", func(t Token) (string, bool) {
+		if t.Kind != String {
+			return "", false
+		}
+		return codeText(t, d, q), true
+	})
+}
+
+// joinedStringOperands joins the operands of op outside parentheses in
+// toks: an operand that is one token decode reads as a string stands as
+// the text it returns, any other as " x ", a name.
+func joinedStringOperands(toks []Token, op string, decode func(Token) (string, bool)) string {
+	var b strings.Builder
+	for _, operand := range splitTopLevel(toks, depths(toks), func(i int) bool { return isOperator(toks[i], op) }) {
+		text, ok := "", false
+		if len(operand) == 1 {
+			text, ok = decode(operand[0])
+		}
+		if !ok {
+			text = " x "
+		}
+		b.WriteString(text)
 	}
 	return b.String()
 }

@@ -82,11 +82,7 @@ func readJSON(ctx context.Context, kv *db.KV, key string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var b bytes.Buffer
-	if json.Indent(&b, []byte(doc), "", "  ") != nil {
-		return doc, nil
-	}
-	return b.String(), nil
+	return dataview.PrettyValue(doc), nil
 }
 
 // jsonView edits a RedisJSON document: whole, saved with JSON.SET once it
