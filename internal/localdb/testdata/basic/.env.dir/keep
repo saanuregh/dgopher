@@ -1,0 +1,1 @@
+DATABASE_URL=mysql://root:dir@localhost:3306/dir

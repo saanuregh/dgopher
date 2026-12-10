@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -479,7 +480,11 @@ func TestPinConnectionFormDatabaseField(t *testing.T) {
 			tt.Frame()
 			var shown []string
 			for _, l := range labels {
-				shown = append(shown, fmt.Sprintf("%s=%v", l, tt.HasText(l)))
+				// The engine list's footer names Find Local Databases, no field.
+				has := slices.ContainsFunc(tt.Texts(), func(text string) bool {
+					return strings.Contains(text, l) && text != "Find Local Databases…"
+				})
+				shown = append(shown, fmt.Sprintf("%s=%v", l, has))
 			}
 			add(string(e), strings.Join(shown, " "))
 			a.dialogSlots.connForm = nil

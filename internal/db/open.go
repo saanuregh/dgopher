@@ -131,14 +131,14 @@ type endpoint struct {
 // through its proxy, if it has either, and returns where the driver
 // should connect.
 func openRoute(ctx context.Context, cfg *Config, knownHosts []string) (endpoint, route, error) {
-	ep := endpoint{host: cfg.Host, port: cfg.port(), serverName: cfg.Host}
+	ep := endpoint{host: cfg.Host, port: cfg.EffectivePort(), serverName: cfg.Host}
 	var r route
 	var err error
 	switch {
 	case cfg.SSH.Enabled:
-		r, err = sshtunnel.Open(ctx, sshConfig(ctx, cfg), cfg.Host, cfg.port(), knownHosts)
+		r, err = sshtunnel.Open(ctx, sshConfig(ctx, cfg), cfg.Host, cfg.EffectivePort(), knownHosts)
 	case cfg.Proxy.Kind != "":
-		r, err = netproxy.Forward(net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.port())), cfg.Proxy.dialer())
+		r, err = netproxy.Forward(net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.EffectivePort())), cfg.Proxy.dialer())
 	default:
 		return ep, nil, nil
 	}

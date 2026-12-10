@@ -166,17 +166,6 @@ func destination(cfg db.Config) string {
 // remote reports whether a connection goes to another machine than this
 // one: not a file, a socket or the loopback, nor another node elsewhere.
 func remote(cfg *db.Config) bool {
-	local := func(host string) bool {
-		host = strings.TrimSpace(host)
-		if h, _, err := net.SplitHostPort(host); err == nil {
-			host = h
-		}
-		if host == "" || host == "localhost" || strings.HasPrefix(host, "/") {
-			return true
-		}
-		ip := net.ParseIP(host)
-		return ip != nil && ip.IsLoopback()
-	}
 	if cfg.Engine.IsFile() {
 		return false
 	}
@@ -188,7 +177,7 @@ func remote(cfg *db.Config) bool {
 		hosts = append(hosts, strings.Split(cfg.Redis.Nodes, ",")...)
 	}
 	hosts = append(hosts, mongoMoreHosts(cfg)...)
-	return slices.ContainsFunc(hosts, func(h string) bool { return !local(h) })
+	return slices.ContainsFunc(hosts, func(h string) bool { return !db.IsLocalHost(h) })
 }
 
 // reconnectNeeded reports whether an edit changes how the app reaches the
@@ -348,6 +337,13 @@ func (f *connForm) fillFromText(text string) error {
 	if err != nil {
 		return err
 	}
+	f.fill(&cfg)
+	return nil
+}
+
+// fill fills the form with where cfg goes and its login, as a URL gives
+// them, keeping a name the form has.
+func (f *connForm) fill(cfg *db.Config) {
 	keepName := f.cfg.Name != ""
 	name := f.cfg.Name
 	f.cfg.Engine, f.cfg.Host, f.cfg.User, f.cfg.Database = cfg.Engine, cfg.Host, cfg.User, cfg.Database
@@ -364,9 +360,8 @@ func (f *connForm) fillFromText(text string) error {
 	if cfg.TLS != "" {
 		f.tls = tlsLabels[cfg.TLS]
 	}
-	f.chProtocol = chProtocolOf(&cfg)
-	f.fillMongo(&cfg)
-	return nil
+	f.chProtocol = chProtocolOf(cfg)
+	f.fillMongo(cfg)
 }
 
 // usableProjects are the projects a connection may be added to.

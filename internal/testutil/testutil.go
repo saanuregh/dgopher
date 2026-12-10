@@ -148,3 +148,16 @@ func SetCaret(tt *ui.Tester, e *editor.Editor, at int) {
 	tt.Frame()
 	tt.Frame()
 }
+
+// SocketDir is a temporary folder for Unix sockets, removed after the
+// test. t.TempDir's path, named by the test, can pass the 104 bytes macOS
+// allows a socket's path, where binding fails with "invalid argument".
+func SocketDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}

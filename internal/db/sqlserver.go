@@ -71,6 +71,16 @@ func (sqlserverEngine) Transactions() bool              { return true }
 func (sqlserverEngine) DatabaseField() (string, string) { return "Database", "the login's default" }
 func (sqlserverEngine) urlSchemes() []string            { return []string{"sqlserver", "mssql"} }
 
+// containerImage: sa's password, under its name and the old one; no
+// database, which a URL's path would name as an instance
+// (https://learn.microsoft.com/en-us/sql/linux/sql-server-linux-configure-environment-variables).
+func (sqlserverEngine) containerImage() containerImage {
+	return containerImage{
+		repos:  []string{"mssql/server", "azure-sql-edge"},
+		logins: []containerLogin{{password: "MSSQL_SA_PASSWORD"}, {password: "SA_PASSWORD"}},
+	}
+}
+
 // Savepoints is false: SAVE TRANSACTION nests one, but a failed statement
 // can doom the whole transaction, as every error does under XACT_ABORT
 // ON, so that rolling back to it does not keep the rest.
@@ -127,7 +137,7 @@ func sqlserverConnector(cfg Config, ep endpoint, tc *tls.Config) (*mssql.Connect
 	} else {
 		c = mssql.NewConnectorConfig(p)
 	}
-	if addr := net.JoinHostPort(ep.host, strconv.Itoa(ep.port)); ep.host != cfg.Host || ep.port != cfg.port() {
+	if addr := net.JoinHostPort(ep.host, strconv.Itoa(ep.port)); ep.host != cfg.Host || ep.port != cfg.EffectivePort() {
 		c.Dialer = onlyAddress{addr: addr, hint: "set the server's connection policy to Proxy"}
 	}
 	return c, nil
@@ -173,7 +183,7 @@ func sqlserverParams(cfg Config, ep endpoint, tc *tls.Config) (msdsn.Config, err
 	p.TrustServerCertificate = tc.InsecureSkipVerify
 	// Kerberos asks for a ticket to the server the connection names, not
 	// to a tunnel's local port.
-	p.ServerSPN = "MSSQLSvc/" + net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.port()))
+	p.ServerSPN = "MSSQLSvc/" + net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.EffectivePort()))
 	p.LogFlags = msdsn.LogMessages
 	return p, nil
 }

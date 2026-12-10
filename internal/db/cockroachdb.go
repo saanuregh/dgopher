@@ -159,6 +159,16 @@ func (cockroachdbEngine) DefaultPort() int     { return 26257 }
 func (cockroachdbEngine) DefaultUser() string  { return "root" }
 func (cockroachdbEngine) urlSchemes() []string { return []string{"cockroachdb", "cockroach"} }
 
+// containerImage: the keys start-single-node reads
+// (https://www.cockroachlabs.com/docs/stable/start-a-local-cluster-in-docker-linux).
+func (cockroachdbEngine) containerImage() containerImage {
+	return containerImage{
+		repos:    []string{"cockroachdb/cockroach"},
+		logins:   []containerLogin{{user: "COCKROACH_USER", password: "COCKROACH_PASSWORD"}},
+		database: []string{"COCKROACH_DATABASE"},
+	}
+}
+
 func (cockroachdbEngine) CreateFile(context.Context, string) error { return noFileError(CockroachDB) }
 
 // OffersCancelChoice: CockroachDB cancels with CANCEL QUERY and a query

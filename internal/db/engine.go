@@ -24,6 +24,9 @@ type engineRules interface {
 	// what it shows when empty.
 	DatabaseField() (label, placeholder string)
 	urlSchemes() []string
+	// containerImage is how a container of the engine's images is
+	// reached, the zero value for an engine that has none.
+	containerImage() containerImage
 	// urlTLSParameters are a URL's TLS parameters, with the mode each of
 	// their values means.
 	urlTLSParameters() map[string]map[string]TLSMode

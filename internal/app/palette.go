@@ -33,6 +33,8 @@ type paletteItem struct {
 	// conn is the connection a row is of, which then shows its badge in
 	// place of the icon, as the navigator has it.
 	conn *connection.Conn
+	// engine shows its badge, for a row of a connection not made yet.
+	engine db.Engine
 	// stay leaves the palette open once the row is chosen: what it starts
 	// shows there, as a server's databases once it has connected.
 	stay  bool
@@ -106,7 +108,7 @@ func (a *App) commandItems() []paletteItem {
 			cmds = append(cmds, paletteItem{title: cmd.Title, detail: cmd.Detail, key: cmd.Key, group: "Command", icon: cmd.Icon, run: cmd.Run})
 		}
 	}
-	cmds = append(cmds, a.commandRows(keymap.NewConnection, importDBeaverCommand, keymap.History, keymap.AuditLog, keymap.PendingTransactions,
+	cmds = append(cmds, a.commandRows(keymap.NewConnection, findLocalCommand, importDBeaverCommand, keymap.History, keymap.AuditLog, keymap.PendingTransactions,
 		keymap.ShowLatestError, keymap.ToggleNotifications, keymap.Settings, keymap.ToggleSidebar)...)
 	zoomNow := fmt.Sprintf("the window, now at %.0f%%", a.zoom()*100)
 	for _, row := range a.commandRows(keymap.ZoomIn, keymap.ZoomOut, keymap.ZoomReset) {
@@ -400,6 +402,8 @@ func (p *paletteState) paletteList(c *ui.Context, run func(int)) {
 			switch {
 			case it.conn != nil:
 				widgets.ConnBadge(c, it.conn, c.Theme().Background)
+			case it.engine != "":
+				widgets.EngineBadge(c, it.engine, true)
 			case it.icon != nil:
 				ui.Icon(c, it.icon).FontSize(widgets.IconMedium).TextColor(col)
 			}

@@ -1,0 +1,14 @@
+services:
+  db:
+    container_name: shop-db-dev
+    ports: !override ["15432:5432"]
+    environment:
+      POSTGRES_PASSWORD: overpw
+  cache:
+    ports: !reset []
+  mysql:
+    ports: ["13306:3306"]
+    environment:
+      MYSQL_DATABASE: dev
+  mongo:
+    environment: !reset null

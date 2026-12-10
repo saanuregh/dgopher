@@ -51,10 +51,10 @@ var externalMechanisms = []string{"MONGODB-X509", "MONGODB-AWS", "PLAIN"}
 // mongoAddrs are the host:port addresses a MongoDB connection starts
 // from: Host and Port, then Hosts.
 func (c *Config) mongoAddrs() []string {
-	addrs := []string{net.JoinHostPort(c.Host, strconv.Itoa(c.port()))}
+	addrs := []string{net.JoinHostPort(c.Host, strconv.Itoa(c.EffectivePort()))}
 	for _, h := range c.Mongo.Hosts {
 		if _, _, err := net.SplitHostPort(h); err != nil {
-			h = net.JoinHostPort(h, strconv.Itoa(c.port()))
+			h = net.JoinHostPort(h, strconv.Itoa(c.EffectivePort()))
 		}
 		addrs = append(addrs, h)
 	}

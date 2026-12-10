@@ -1,0 +1,13 @@
+services:
+  db:
+    image: "postgres:${PG_TAG}"
+    ports: ["${PG_PORT:-5432}:5432"]
+    environment:
+      POSTGRES_USER: "$${literal}"
+      POSTGRES_PASSWORD: ${PG_PASSWORD}
+      POSTGRES_DB: ${PG_DB:-appdb}
+  mysql:
+    image: mysql:9
+    ports: ["${MYSQL_PORT-3306}:3306"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD:?interp-hint-value}

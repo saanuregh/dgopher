@@ -19,6 +19,7 @@ func (unknownEngine) Savepoints() bool                { return false }
 func (unknownEngine) TransactionalDDL() bool          { return false }
 func (unknownEngine) DatabaseField() (string, string) { return "Database", "" }
 func (unknownEngine) urlSchemes() []string            { return nil }
+func (unknownEngine) containerImage() containerImage  { return containerImage{} }
 func (unknownEngine) urlTLSParameters() map[string]map[string]TLSMode {
 	return nil
 }

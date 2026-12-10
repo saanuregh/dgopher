@@ -41,6 +41,16 @@ func (yugabytedbEngine) DefaultPort() int     { return 5433 }
 func (yugabytedbEngine) DefaultUser() string  { return "yugabyte" }
 func (yugabytedbEngine) urlSchemes() []string { return []string{"yugabytedb"} }
 
+// containerImage: the keys yugabyted reads; YSQL_PASSWORD alone is the
+// yugabyte user's (https://docs.yugabyte.com/stable/reference/configuration/yugabyted/).
+func (yugabytedbEngine) containerImage() containerImage {
+	return containerImage{
+		repos:    []string{"yugabytedb/yugabyte"},
+		logins:   []containerLogin{{user: "YSQL_USER", password: "YSQL_PASSWORD"}},
+		database: []string{"YSQL_DB"},
+	}
+}
+
 func (yugabytedbEngine) CreateFile(context.Context, string) error { return noFileError(YugabyteDB) }
 
 // TransactionalDDL: YugabyteDB runs a schema change in a transaction of

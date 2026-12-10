@@ -160,7 +160,7 @@ func (d *DB) Address() (string, int) {
 	if d.route != nil {
 		return "127.0.0.1", d.route.LocalPort()
 	}
-	return d.Config.Host, d.Config.port()
+	return d.Config.Host, d.Config.EffectivePort()
 }
 
 // password is what a tool logs in with: the connection's password, or its

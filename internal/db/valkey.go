@@ -14,6 +14,15 @@ func (valkeyEngine) ColorHex() string     { return "#6983ff" }
 func (valkeyEngine) Mark() string         { return "VK" }
 func (valkeyEngine) urlSchemes() []string { return []string{"valkey", "valkeys"} }
 
+// containerImage: as Redis's, with Bitnami's key
+// (https://github.com/bitnami/containers/tree/main/bitnami/valkey).
+func (valkeyEngine) containerImage() containerImage {
+	return containerImage{
+		repos:  []string{"valkey/valkey", "valkey/valkey-bundle", "bitnami/valkey"},
+		logins: []containerLogin{{password: "VALKEY_PASSWORD"}},
+	}
+}
+
 // ClusterDatabases: from Valkey 9.0, with the servers' cluster-databases.
 func (valkeyEngine) ClusterDatabases() bool { return true }
 
