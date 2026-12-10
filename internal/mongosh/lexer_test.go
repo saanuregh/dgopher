@@ -66,21 +66,20 @@ func TestRegexEndAfterOpenFindsTheSame(t *testing.T) {
 }
 
 // A line of many / that open no regular expression is lexed in linear
-// time: four times the text takes about four times as long, not sixteen.
+// time: in milliseconds, where scanning to the line's end for each /
+// takes seconds. The test bounds the time rather than comparing two
+// sizes, because on a loaded machine a short run fits in one time slice
+// and a longer one does not, which made the ratio fail on CI.
 func TestLexManySlashesIsLinear(t *testing.T) {
-	took := func(n int) time.Duration {
-		src := strings.Repeat("(/[", n)
-		best := time.Hour
-		for range 3 {
-			start := time.Now()
-			lex(src)
-			best = min(best, time.Since(start))
-		}
-		return best
+	src := strings.Repeat("(/[", 80000)
+	best := time.Hour
+	for range 3 {
+		start := time.Now()
+		lex(src)
+		best = min(best, time.Since(start))
 	}
-	small, large := took(20000), took(80000)
-	if large > 8*small+10*time.Millisecond {
-		t.Errorf("lexing 4× the text took %v, against %v", large, small)
+	if best > time.Second {
+		t.Errorf("lexing %d KB of slashes took %v, as if each / scanned to the line's end", len(src)/1000, best)
 	}
 }
 
