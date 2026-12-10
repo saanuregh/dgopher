@@ -36,11 +36,11 @@ func NewTableChange(d Dialect, t TableDesign) (SchemaChange, error) {
 	}
 	if commentsApart(r) {
 		if t.Comment != "" {
-			ch.Steps = append(ch.Steps, Step{SQL: r.TableCommentSQL(d, t.Schema, t.Name, t.Comment)})
+			ch.Steps = append(ch.Steps, Step{SQL: r.tableCommentSQL(d, t.Schema, t.Name, t.Comment)})
 		}
 		for _, c := range t.Columns {
 			if c.Comment != "" {
-				ch.Steps = append(ch.Steps, Step{SQL: r.ColumnCommentSQL(d, t.Schema, t.Name, c.Name, "", c.Comment)})
+				ch.Steps = append(ch.Steps, Step{SQL: r.columnCommentSQL(d, t.Schema, t.Name, c.Name, "", c.Comment)})
 			}
 		}
 	}
@@ -54,12 +54,12 @@ func createTableSQL(d Dialect, t TableDesign, more []string) string {
 	pk := primaryKey(t)
 	// SQLite numbers an INTEGER PRIMARY KEY AUTOINCREMENT only when the
 	// key is written in its column.
-	inlinePK := r.InlineIntegerKey() && len(pk) == 1 && slices.ContainsFunc(t.Columns, func(c ColumnDesign) bool { return c.PrimaryKey && c.AutoIncrement })
+	inlinePK := r.inlineIntegerKey() && len(pk) == 1 && slices.ContainsFunc(t.Columns, func(c ColumnDesign) bool { return c.PrimaryKey && c.AutoIncrement })
 	var lines []string
 	for _, c := range t.Columns {
 		lines = append(lines, "  "+columnSQL(d, c, inlinePK && c.PrimaryKey))
 	}
-	if len(pk) > 0 && !inlinePK && r.PrimaryKeyClause() {
+	if len(pk) > 0 && !inlinePK && r.primaryKeyClause() {
 		lines = append(lines, "  PRIMARY KEY ("+QuoteNames(d, pk)+")")
 	}
 	for _, fk := range t.ForeignKeys {
@@ -71,7 +71,7 @@ func createTableSQL(d Dialect, t TableDesign, more []string) string {
 	for _, l := range more {
 		lines = append(lines, "  "+l)
 	}
-	return "CREATE TABLE " + QualifiedName(d, t.Schema, t.Name) + " (\n" + strings.Join(lines, ",\n") + "\n)" + r.CreateTableSuffix(d, t, pk)
+	return "CREATE TABLE " + QualifiedName(d, t.Schema, t.Name) + " (\n" + strings.Join(lines, ",\n") + "\n)" + r.createTableSuffix(d, t, pk)
 }
 
 // AlterTableChange writes the statements changing a table from what was
@@ -96,7 +96,7 @@ func AlterTableChange(d Dialect, was, now TableDesign) (SchemaChange, error) {
 	// An engine that replaces the key at once keeps one at all times: the
 	// new key's columns are made and changed first, the old key's dropped
 	// after it.
-	atOnce := diff.primaryKeyChanged && hadPK && r.ReplacesPrimaryKeyAtOnce()
+	atOnce := diff.primaryKeyChanged && hadPK && r.replacesPrimaryKeyAtOnce()
 	if diff.primaryKeyChanged && hadPK && !atOnce {
 		a.drop(ConstraintPrimaryKey, was.PrimaryKeyName)
 	}
@@ -130,7 +130,7 @@ func (a *alterSteps) alter(what string) {
 }
 
 func (a *alterSteps) drop(kind ConstraintKind, name string) {
-	a.add(Step{SQL: a.r.DropConstraintSQL(a.d, kind, a.was.Schema, a.was.Name, name)})
+	a.add(Step{SQL: a.r.dropConstraintSQL(a.d, kind, a.was.Schema, a.was.Name, name)})
 }
 
 // dropSteps drops the foreign keys, checks and indexes no longer wanted.
@@ -164,7 +164,7 @@ func (a *alterSteps) columnSteps(diff designDiff, now TableDesign, pk []string, 
 	named.Schema, named.Name = was.Schema, was.Name
 	changeColumns := func() error {
 		for _, m := range diff.changedColumns {
-			changes, err := r.ModifyColumnSQL(d, named, m.was, m.now)
+			changes, err := r.modifyColumnSQL(d, named, m.was, m.now)
 			if err != nil {
 				return err
 			}
@@ -179,9 +179,9 @@ func (a *alterSteps) columnSteps(diff designDiff, now TableDesign, pk []string, 
 		return nil
 	}
 	addColumn := func(c ColumnDesign) {
-		a.add(Step{SQL: r.AddColumnSQL(d, was.Schema, was.Name, columnSQL(d, c, false))})
+		a.add(Step{SQL: r.addColumnSQL(d, was.Schema, was.Name, columnSQL(d, c, false))})
 		if commentsApart(r) && c.Comment != "" {
-			a.add(Step{SQL: r.ColumnCommentSQL(d, was.Schema, was.Name, c.Name, "", c.Comment)})
+			a.add(Step{SQL: r.columnCommentSQL(d, was.Schema, was.Name, c.Name, "", c.Comment)})
 		}
 	}
 	added := diff.addedColumns
@@ -200,7 +200,7 @@ func (a *alterSteps) columnSteps(diff designDiff, now TableDesign, pk []string, 
 		a.alter("DROP CONSTRAINT " + d.Quote(was.PrimaryKeyName) + ", ADD PRIMARY KEY (" + QuoteNames(d, pk) + ")")
 	}
 	for _, c := range diff.droppedColumns {
-		for _, s := range r.DropColumnSQL(d, was.Schema, was.Name, c) {
+		for _, s := range r.dropColumnSQL(d, was.Schema, was.Name, c) {
 			a.add(Step{SQL: s})
 		}
 	}
@@ -223,7 +223,7 @@ func (a *alterSteps) addSteps(diff designDiff, now TableDesign, pk []string, atO
 		a.alter("ADD PRIMARY KEY (" + QuoteNames(d, pk) + ")")
 	}
 	for _, ix := range diff.addedIndexes {
-		if ix.Constraint && r.UniqueAsConstraint() {
+		if ix.Constraint && r.uniqueAsConstraint() {
 			a.alter("ADD CONSTRAINT " + d.Quote(ix.Name) + " UNIQUE (" + QuoteNames(d, ix.Columns) + ")")
 		} else {
 			a.add(Step{SQL: createIndexSQL(d, was, ix)})
@@ -236,11 +236,11 @@ func (a *alterSteps) addSteps(diff designDiff, now TableDesign, pk []string, atO
 		a.alter("ADD " + checkSQL(d, ch))
 	}
 	if now.Comment != was.Comment {
-		a.add(Step{SQL: r.TableCommentSQL(d, was.Schema, was.Name, now.Comment)})
+		a.add(Step{SQL: r.tableCommentSQL(d, was.Schema, was.Name, now.Comment)})
 	}
 }
 
-// ownStatement reports a change of ModifyColumnSQL that is a statement of
+// ownStatement reports a change of modifyColumnSQL that is a statement of
 // its own, not a clause of ALTER TABLE: a COMMENT ON, or T-SQL's EXEC,
 // IF and DECLARE.
 func ownStatement(s string) bool {
@@ -370,7 +370,7 @@ func (diff designDiff) supported(r SQLRules) error {
 	if why := r.KeysOfMadeTable(); why != "" && (keys || indexes && !r.HasSecondaryIndexes()) {
 		return errors.New(why)
 	}
-	if diff.primaryKeyRemoved && r.ReplacesPrimaryKeyAtOnce() {
+	if diff.primaryKeyRemoved && r.replacesPrimaryKeyAtOnce() {
 		return fmt.Errorf("%s keeps a primary key on every table: mark the columns of a new key instead of removing it", r.Label())
 	}
 	for _, ch := range diff.droppedChecks {
@@ -457,15 +457,15 @@ func alterColumnSQL(d Dialect, t TableDesign, was, now ColumnDesign, cast bool) 
 func columnSQL(d Dialect, c ColumnDesign, inlinePK bool) string {
 	e, r := d.Engine(), rulesOfDialect(d)
 	typ := c.Type
-	if r.NullableWrapper() && c.Nullable {
+	if r.nullableWrapper() && c.Nullable {
 		typ = "Nullable(" + typ + ")"
 	}
 	parts := []string{d.Quote(c.Name), typ}
-	if r.KeepsColumnExtra() && c.Extra != "" {
+	if r.keepsColumnExtra() && c.Extra != "" {
 		parts = append(parts, c.Extra)
 	}
-	notNull := !c.Nullable && !r.NullableWrapper()
-	if notNull && !r.NotNullLast() {
+	notNull := !c.Nullable && !r.nullableWrapper()
+	if notNull && !r.notNullLast() {
 		parts = append(parts, "NOT NULL")
 	}
 	if c.Default != "" {
@@ -477,13 +477,13 @@ func columnSQL(d Dialect, c ColumnDesign, inlinePK bool) string {
 		if c.AutoIncrement {
 			parts = append(parts, "AUTOINCREMENT")
 		}
-	case c.AutoIncrement && r.AutoIncrementSQL() != "":
-		parts = append(parts, r.AutoIncrementSQL())
+	case c.AutoIncrement && r.autoIncrementSQL() != "":
+		parts = append(parts, r.autoIncrementSQL())
 	}
-	if notNull && r.NotNullLast() {
+	if notNull && r.notNullLast() {
 		parts = append(parts, "NOT NULL")
 	}
-	if c.Comment != "" && r.ColumnCommentInline() {
+	if c.Comment != "" && r.columnCommentInline() {
 		parts = append(parts, "COMMENT "+Literal(e, c.Comment))
 	}
 	return strings.Join(parts, " ")
@@ -495,7 +495,7 @@ func foreignKeySQL(d Dialect, fk ForeignKeyDesign) string {
 		s = "CONSTRAINT " + d.Quote(fk.Name) + " "
 	}
 	ref := QualifiedName(d, fk.RefSchema, fk.RefTable)
-	if rulesOfDialect(d).NamesTablesWithinSchema() {
+	if rulesOfDialect(d).namesTablesWithinSchema() {
 		ref = d.Quote(fk.RefTable) // SQLite's keys point within their schema
 	}
 	return s + "FOREIGN KEY (" + QuoteNames(d, fk.Columns) + ") REFERENCES " + ref + " (" + QuoteNames(d, fk.RefColumns) + ")" +
@@ -528,7 +528,7 @@ func createIndexSQL(d Dialect, t TableDesign, ix IndexDesign) string {
 		s = "CREATE UNIQUE INDEX "
 	}
 	name, table := d.Quote(ix.Name), QualifiedName(d, t.Schema, t.Name)
-	if rulesOfDialect(d).NamesTablesWithinSchema() {
+	if rulesOfDialect(d).namesTablesWithinSchema() {
 		name = QualifiedName(d, t.Schema, ix.Name) // SQLite names the schema on the index
 		table = d.Quote(t.Name)
 	}
@@ -537,7 +537,7 @@ func createIndexSQL(d Dialect, t TableDesign, ix IndexDesign) string {
 
 // commentsApart reports whether an engine comments on tables and columns
 // with statements of their own.
-func commentsApart(r SQLRules) bool { return r.HasComments() && !r.ColumnCommentInline() }
+func commentsApart(r SQLRules) bool { return r.HasComments() && !r.columnCommentInline() }
 
 // columnCommentSQL comments on a column with COMMENT ON, which NULL
 // removes.

@@ -167,8 +167,8 @@ What happens when you press ⌘↵ in an editor
    needed, then for each statement:
    - in manual commit, begins a transaction before the first write;
    - for a read, calls `Session.Query` and fetches the first page from the
-     `db.Cursor`; a plan goes through the engine's `ParsePlan` and
-     `db.Advise`;
+     `db.Cursor`; a plan goes through `db.PlanResults`, which reads it
+     by the engine's `parsePlan`, and `db.Advise`;
    - for a write, calls `Session.Exec`, wrapped in a transaction of its own
      when the [large-change check](safety.md#large-changes) applies.
 5. **Recording.** `App.RecordTyped` redacts the entry and appends it to the
@@ -365,9 +365,11 @@ database. All sessions on it share one transaction:
   and ends transactions, explains, writes literals and DDL, manages
   accounts, backs up, and which pages and commands it offers. Every engine
   implements `engineRules`; SQL engines also implement `SQLRules`, which
-  embeds `Dialect` and groups its hooks by area (`driverRules`,
-  `transactionRules`, `queryRules`, `designRules`, `accountRules`,
-  `backupRules`). The interfaces are declared in `internal/db/engine.go`;
+  embeds `Dialect` and groups its hooks by area (`connectionRules`,
+  `sessionRules`, `transactionRules`, `queryRules`, `planRules`,
+  `literalRules`, `rowRules`, `profileRules`, `typeRules`, `ddlRules`,
+  `designRules`, `accountRules`, `backupRules`). The interfaces are
+  declared in `internal/db/engine.go`;
   each engine's type and all its methods are in the engine's own file
   (`postgres.go`, `mysql.go`, …), and code several engines share stays in
   its area's file (`txstate.go`, `designsql.go`, …). The compiler makes a

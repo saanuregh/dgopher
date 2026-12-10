@@ -420,6 +420,10 @@ func (d *DB) LastUsed() time.Time {
 // as DuckDB's and an in-memory SQLite database's.
 func (d *DB) Single() bool { return d.single }
 
+// rules are the SQL rules of the pool's engine; false only for a DB built
+// without one, as a test's DB{} is: opening refuses an engine without SQL.
+func (d *DB) rules() (SQLRules, bool) { return SQL(d.Config.Engine) }
+
 // Ping checks that the server still answers.
 func (d *DB) Ping(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -439,7 +443,7 @@ func (d *DB) ServerVersion(ctx context.Context) string {
 // serverVersionQuery is the statement that reads an engine's server version.
 func serverVersionQuery(e Engine) string {
 	if r, ok := SQL(e); ok {
-		return r.VersionQuery()
+		return r.versionQuery()
 	}
 	return ""
 }

@@ -181,7 +181,7 @@ func sqlserverState(state string) string {
 	return "GRANT"
 }
 
-func (sqlserverEngine) AccountName(a Account) string { return sqlserverDialect{}.Quote(a.Name) }
+func (sqlserverEngine) accountName(a Account) string { return sqlserverDialect{}.Quote(a.Name) }
 
 // CreateAccountSQL makes a role of the database, or a login with a user
 // of the same name in it. The login's password policy is the server's,

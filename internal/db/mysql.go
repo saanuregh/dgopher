@@ -33,9 +33,9 @@ func (mysqlEngine) Transactions() bool              { return true }
 func (mysqlEngine) Savepoints() bool                { return true }
 func (mysqlEngine) TransactionalDDL() bool          { return false }
 func (mysqlEngine) DatabaseField() (string, string) { return "Database", "" }
-func (mysqlEngine) URLSchemes() []string            { return []string{"mysql"} }
+func (mysqlEngine) urlSchemes() []string            { return []string{"mysql"} }
 
-func (mysqlEngine) URLTLSParameters() map[string]map[string]TLSMode {
+func (mysqlEngine) urlTLSParameters() map[string]map[string]TLSMode {
 	return mysqlURLTLS
 }
 
@@ -144,9 +144,9 @@ func (mysqlEngine) connectionIDSQL() string { return "SELECT CONNECTION_ID()" }
 
 func (mysqlEngine) pingAfterError() bool                     { return true }
 func (mysqlEngine) takesServerParameters() bool              { return false }
-func (mysqlEngine) CopyFromStdin() bool                      { return false }
+func (mysqlEngine) copyFromStdin() bool                      { return false }
 func (mysqlEngine) CreateFile(context.Context, string) error { return noFileError(MySQL) }
-func (mysqlEngine) VersionQuery() string                     { return "SELECT VERSION()" }
+func (mysqlEngine) versionQuery() string                     { return "SELECT VERSION()" }
 func (mysqlEngine) LexDialect() sqltext.Dialect              { return sqltext.MySQL }
 func (mysqlEngine) BeginStatement() string                   { return "START TRANSACTION" }
 func (mysqlEngine) ReadOnlyBeginSQL() string                 { return "START TRANSACTION READ ONLY" }
@@ -183,7 +183,7 @@ func (mysqlEngine) setsAutocommitWords(_ []string, all func() []string) (on, ok 
 // statement, not a transaction.
 func (mysqlEngine) beginIsCompound(words []string) bool { return wordAt(words, 1) == "NOT" }
 
-func (mysqlEngine) SavepointBeginsTransaction() bool { return false }
+func (mysqlEngine) savepointBeginsTransaction() bool { return false }
 func (mysqlEngine) OutsideTransaction(string) bool   { return false }
 func (mysqlEngine) TableTransactionsSQL() string {
 	return `SELECT e.TRANSACTIONS FROM information_schema.TABLES t
@@ -237,19 +237,19 @@ func (mysqlEngine) EnumValues(_ context.Context, _ *DB, typ string) ([]string, e
 }
 
 func (mysqlEngine) ParameterAsText() bool                     { return false }
-func (mysqlEngine) TextLiteral(s string) string               { return "'" + mysqlEscaper.Replace(s) + "'" }
-func (mysqlEngine) BytesLiteral(b []byte) string              { return hexLiteral(b) }
+func (mysqlEngine) textLiteral(s string) string               { return "'" + mysqlEscaper.Replace(s) + "'" }
+func (mysqlEngine) bytesLiteral(b []byte) string              { return hexLiteral(b) }
 func (mysqlEngine) BooleansAreNumbers() bool                  { return true }
-func (mysqlEngine) OffsetTimesAsUTC() bool                    { return false }
-func (mysqlEngine) KeyParameter(placeholder, _ string) string { return placeholder }
+func (mysqlEngine) offsetTimesAsUTC() bool                    { return false }
+func (mysqlEngine) keyParameter(placeholder, _ string) string { return placeholder }
 
-func (mysqlEngine) CastParameter(placeholder, _ string) string { return placeholder }
+func (mysqlEngine) castParameter(placeholder, _ string) string { return placeholder }
 
-func (mysqlEngine) InsertDefaultRowSQL(table string) string {
+func (mysqlEngine) insertDefaultRowSQL(table string) string {
 	return "INSERT INTO " + table + " () VALUES ()"
 }
 
-func (mysqlEngine) MaxParameters() int               { return 65535 }
+func (mysqlEngine) maxParameters() int               { return 65535 }
 func (mysqlEngine) ProfilesInOneQuery() bool         { return false }
 func (mysqlEngine) CountSQL(column, _ string) string { return "count(" + column + ")" }
 func (mysqlEngine) NullSQL() string                  { return "NULL" }
@@ -278,7 +278,7 @@ func (mysqlEngine) UpsertSQL(u Upsert) string {
 	return insert + "\nON DUPLICATE KEY UPDATE " + strings.Join(sets, ", ")
 }
 
-func (mysqlEngine) RowLimit(n int) (string, string)      { return limitAtEnd(n) }
+func (mysqlEngine) rowLimit(n int) (string, string)      { return limitAtEnd(n) }
 func (mysqlEngine) ShownColumnSQL(string, string) string { return "" }
 
 func (mysqlEngine) ManagesAccounts() bool { return true }
@@ -323,7 +323,7 @@ func (mysqlEngine) AccountPrivileges(ctx context.Context, q Querier, a Account) 
 	return showGrants(ctx, q, mysqlAccountName(a))
 }
 
-func (mysqlEngine) AccountName(a Account) string { return mysqlAccountName(a) }
+func (mysqlEngine) accountName(a Account) string { return mysqlAccountName(a) }
 
 func (mysqlEngine) CreateAccountSQL(n NewAccount) (string, error) {
 	return mysqlCreateAccountSQL(MySQL, mysqlAccountName, n), nil
@@ -369,10 +369,10 @@ func (mysqlEngine) sessionStartSQL() []string              { return nil }
 func (mysqlEngine) messagesSQL() string                    { return "" }
 func (mysqlEngine) transactionStateAndMessagesSQL() string { return "" }
 func (mysqlEngine) TakesEffectAtOnce(string) bool          { return false }
-func (mysqlEngine) BooleanLiteral(b bool) string           { return booleanWord(b) }
+func (mysqlEngine) booleanLiteral(b bool) string           { return booleanWord(b) }
 
-// NonFiniteLiteral: MySQL's numbers hold no NaN or infinity.
-func (mysqlEngine) NonFiniteLiteral(float64) string { return "NULL" }
+// nonFiniteLiteral: MySQL's numbers hold no NaN or infinity.
+func (mysqlEngine) nonFiniteLiteral(float64) string { return "NULL" }
 
 // negotiatedMySQLTLS reads whether a connection of a MySQL pool uses TLS,
 // from the session's cipher.

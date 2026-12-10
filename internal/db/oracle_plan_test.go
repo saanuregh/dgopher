@@ -34,7 +34,7 @@ var oraclePlanRows = [][]any{
 // the planner's estimates; advice names the cartesian join, the full scan
 // that keeps few rows, and the column converted to be compared.
 func TestOracleParsePlan(t *testing.T) {
-	p, ok := oracleEngine{}.ParsePlan(oraclePlanCols, oraclePlanRows)
+	p, ok := oracleEngine{}.parsePlan(oraclePlanCols, oraclePlanRows)
 	if !ok || p.Analyzed {
 		t.Fatalf("plan %+v %v", p, ok)
 	}
@@ -61,10 +61,10 @@ func TestOracleParsePlan(t *testing.T) {
 			t.Errorf("no advice %q in %q", want, texts)
 		}
 	}
-	if _, ok := (oracleEngine{}).ParsePlan([]string{"ID", "NAME"}, [][]any{{"1", "x"}}); ok {
+	if _, ok := (oracleEngine{}).parsePlan([]string{"ID", "NAME"}, [][]any{{"1", "x"}}); ok {
 		t.Error("other rows read as a plan")
 	}
-	if _, ok := (oracleEngine{}).ParsePlan(oraclePlanCols, [][]any{oraclePlanRows[0], oraclePlanRows[0]}); ok {
+	if _, ok := (oracleEngine{}).parsePlan(oraclePlanCols, [][]any{oraclePlanRows[0], oraclePlanRows[0]}); ok {
 		t.Error("two roots read as a plan")
 	}
 }
@@ -78,7 +78,7 @@ func TestOracleParseAnalyzedPlan(t *testing.T) {
 		{"1", "0", "1", "TABLE ACCESS", "FULL", "DGOPHER", "it_plan", "TABLE", "18", "20", "160", "1", nil, nil, nil, `"g"=5`, "20000",
 			"1", "20", "1.2", "40", "0"},
 	}
-	p, ok := oracleEngine{}.ParsePlan(cols, rows)
+	p, ok := oracleEngine{}.parsePlan(cols, rows)
 	if !ok || !p.Analyzed {
 		t.Fatalf("plan %+v %v", p, ok)
 	}

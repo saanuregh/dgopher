@@ -127,16 +127,16 @@ func TestOracleSQL(t *testing.T) {
 		{QuoteIfNeeded(d, "CUSTOMERS"), "CUSTOMERS"},
 		{QuoteIfNeeded(d, "TABLE"), `"TABLE"`},
 		{QuoteIfNeeded(DialectOf(Postgres), "customers"), "customers"},
-		{r.TextLiteral("it's"), "'it''s'"},
-		{r.BytesLiteral([]byte{0xde, 0xad}), "HEXTORAW('DEAD')"},
-		{r.BooleanLiteral(true) + r.BooleanLiteral(false), "10"},
+		{r.textLiteral("it's"), "'it''s'"},
+		{r.bytesLiteral([]byte{0xde, 0xad}), "HEXTORAW('DEAD')"},
+		{r.booleanLiteral(true) + r.booleanLiteral(false), "10"},
 		{LimitSQL(Oracle, "SELECT DISTINCT a FROM t", " ", 5), "SELECT DISTINCT a FROM t FETCH FIRST 5 ROWS ONLY"},
-		{r.KeyParameter(":1", "DATE"), "CAST(:1 AS DATE)"},
-		{r.KeyParameter(":1", "TIMESTAMP(6)"), "CAST(:1 AS TIMESTAMP(6))"},
-		{r.KeyParameter(":1", "NUMBER(10)"), ":1"},
-		{r.CastParameter(":2", "NUMBER(10,2)"), "CAST(:2 AS NUMBER(10,2))"},
-		{r.CastParameter(":2", "CLOB"), "TO_CLOB(:2)"},
-		{r.CastParameter(":2", "BLOB"), "TO_BLOB(HEXTORAW(:2))"},
+		{r.keyParameter(":1", "DATE"), "CAST(:1 AS DATE)"},
+		{r.keyParameter(":1", "TIMESTAMP(6)"), "CAST(:1 AS TIMESTAMP(6))"},
+		{r.keyParameter(":1", "NUMBER(10)"), ":1"},
+		{r.castParameter(":2", "NUMBER(10,2)"), "CAST(:2 AS NUMBER(10,2))"},
+		{r.castParameter(":2", "CLOB"), "TO_CLOB(:2)"},
+		{r.castParameter(":2", "BLOB"), "TO_BLOB(HEXTORAW(:2))"},
 		{r.LikeFilterSQL(`"note"`, `'%a\_b%'`, false), `UPPER(TO_CHAR("note")) LIKE UPPER('%a\_b%') ESCAPE '\'`},
 		{r.JSONPathSQL(`"doc"`, []any{"a b", 0}, true), `JSON_VALUE("doc", '$."a b"[0]')`},
 		{r.UseSchemaSQL("HR"), "ALTER SESSION SET CURRENT_SCHEMA = HR"},
@@ -152,7 +152,7 @@ WHEN NOT MATCHED THEN INSERT ("id", "v") VALUES (source."id", source."v")`},
 USING (SELECT 1 AS "id" FROM dual) source
 ON (target."id" = source."id")
 WHEN NOT MATCHED THEN INSERT ("id") VALUES (source."id")`},
-		{r.InsertDefaultRowSQL(`"t"`), ""},
+		{r.insertDefaultRowSQL(`"t"`), ""},
 	} {
 		if c.got != c.want {
 			t.Errorf("got %q\nwant %q", c.got, c.want)
@@ -211,7 +211,7 @@ func TestOracleTransactionRules(t *testing.T) {
 	if !errors.Is(fmt.Errorf("x: %w", ErrTxMayBeCommitted), ErrTxLost) || errors.Is(ErrTxLost, ErrTxMayBeCommitted) {
 		t.Error("a transaction that may have committed is lost to the session too")
 	}
-	if r.TransactionalDDL() || r.Savepoints() || !r.SavepointBeginsTransaction() || r.transactionStateSQL() == "" || !r.driverCommitsStatements() {
+	if r.TransactionalDDL() || r.Savepoints() || !r.savepointBeginsTransaction() || r.transactionStateSQL() == "" || !r.driverCommitsStatements() {
 		t.Error("transaction facts")
 	}
 	if r.BeginStatement() != "SET TRANSACTION READ WRITE" || r.ReadOnlyBeginSQL() != "SET TRANSACTION READ ONLY" || beginStatements(Oracle, driver.TxOptions{}) != nil {

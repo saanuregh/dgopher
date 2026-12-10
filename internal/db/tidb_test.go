@@ -152,7 +152,7 @@ func TestTiDBParsePlan(t *testing.T) {
 	r, _ := SQL(TiDB)
 	parse := func(text string) *Plan {
 		t.Helper()
-		p, ok := r.ParsePlan([]string{"TiDB_JSON"}, [][]any{{text}})
+		p, ok := r.parsePlan([]string{"TiDB_JSON"}, [][]any{{text}})
 		if !ok || p.Root == nil {
 			t.Fatalf("not read as a plan: %.60s", text)
 		}
@@ -207,7 +207,7 @@ func TestTiDBParsePlan(t *testing.T) {
 	}
 
 	for _, text := range []string{"-> Table scan on t  (cost=1 rows=1)", "", "[]", `{"query_block": {}}`, `[{"estRows": "1"}]`} {
-		if _, ok := r.ParsePlan([]string{"TiDB_JSON"}, [][]any{{text}}); ok {
+		if _, ok := r.parsePlan([]string{"TiDB_JSON"}, [][]any{{text}}); ok {
 			t.Errorf("%q read as a plan", text)
 		}
 	}
@@ -219,7 +219,7 @@ func TestTiDBPlanTimeUnits(t *testing.T) {
 	for info, want := range map[string]float64{
 		"time:1m5.2s, loops:2": 65200, "time:1h2m3s, loops:1": 3723000, "time:3.27ms, loops:2": 3.27, "time:850µs, loops:1": 0.85,
 	} {
-		p, ok := r.ParsePlan(nil, [][]any{{`[{"id": "Projection_1", "estRows": "1", "actRows": "1", "taskType": "root", "executeInfo": "` + info + `"}]`}})
+		p, ok := r.parsePlan(nil, [][]any{{`[{"id": "Projection_1", "estRows": "1", "actRows": "1", "taskType": "root", "executeInfo": "` + info + `"}]`}})
 		if !ok || !near(p.Root.Time, want) {
 			t.Errorf("%s: %+v %v", info, p.Root, ok)
 		}
@@ -238,7 +238,7 @@ func TestTiDBExplain(t *testing.T) {
 func TestTiDBAdvice(t *testing.T) {
 	r, _ := SQL(TiDB)
 	texts := func(text string) string {
-		p, _ := r.ParsePlan(nil, [][]any{{text}})
+		p, _ := r.parsePlan(nil, [][]any{{text}})
 		var out []string
 		for _, a := range Advise(TiDB, p) {
 			out = append(out, a.Text)
@@ -256,7 +256,7 @@ func TestTiDBAdvice(t *testing.T) {
 		n := newNode()
 		n.Op, n.Rows, n.Target = op, adviseRows, "t"
 		advised := false
-		r.AdvisePlanStep(n, func(*PlanNode, string, ...any) *Advice { advised = true; return &Advice{} })
+		r.advisePlanStep(n, func(*PlanNode, string, ...any) *Advice { advised = true; return &Advice{} })
 		if !advised {
 			t.Errorf("%s: no advice", op)
 		}

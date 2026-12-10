@@ -58,7 +58,7 @@ func ParseURL(s string) (Config, error) {
 		return cfg, err
 	}
 	scheme := strings.ToLower(u.Scheme)
-	i := slices.IndexFunc(Engines(), func(e Engine) bool { return slices.Contains(rulesOf(e).URLSchemes(), scheme) })
+	i := slices.IndexFunc(Engines(), func(e Engine) bool { return slices.Contains(rulesOf(e).urlSchemes(), scheme) })
 	if i < 0 {
 		return cfg, fmt.Errorf("unknown kind of URL %q: use postgres://, mysql://, clickhouse://, redis://, valkey:// or a file path", u.Scheme)
 	}
@@ -96,7 +96,7 @@ func ParseURL(s string) (Config, error) {
 	if _, ok := q["tls_server_name"]; ok {
 		return cfg, fmt.Errorf("tls_server_name in the URL cannot be used: the server is verified against the URL's host")
 	}
-	if _, ok := q["skip_verify"]; ok && (cfg.Engine == ClickHouse || cfg.Engine.Base() == Redis) {
+	if _, ok := q["skip_verify"]; ok && (cfg.Engine == ClickHouse || cfg.Engine.IsKeyValue()) {
 		skip, err := urlBool("skip_verify", q.Get("skip_verify"))
 		if err != nil {
 			return cfg, err
@@ -161,7 +161,7 @@ var (
 // know, or parameters that disagree are an error: ignored, they would
 // leave the connection less safe than the URL said.
 func urlTLS(e Engine, q url.Values) (TLSMode, error) {
-	params := rulesOf(e).URLTLSParameters()
+	params := rulesOf(e).urlTLSParameters()
 	var mode TLSMode
 	var from string
 	for _, key := range []string{"sslmode", "ssl-mode", "tls", "ssl", "secure"} {

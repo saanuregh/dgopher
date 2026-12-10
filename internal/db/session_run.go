@@ -20,7 +20,7 @@ func (s *Session) Exec(ctx context.Context, query string, args ...any) (int64, e
 // triggers it fired. The count is the batch's last result: a trigger
 // that selects rows sends its results before it.
 func (s *Session) ExecChange(ctx context.Context, query string, args ...any) (int64, error) {
-	r, ok := SQL(s.db.Config.Engine)
+	r, ok := s.db.rules()
 	if !ok || r.ownRowCountSQL() == "" {
 		return s.exec(ctx, query, nil, false, args...)
 	}
@@ -83,7 +83,7 @@ func (s *Session) exec(ctx context.Context, query string, check func() error, us
 	run := func() (int64, *cancelWatch, error) {
 		ctx, watch := s.watchCancel(ctx)
 		defer watch.stop()
-		if r, ok := SQL(s.db.Config.Engine); ok && r.execUnprepared() && len(args) == 0 && s.conn != nil {
+		if r, ok := s.db.rules(); ok && r.execUnprepared() && len(args) == 0 && s.conn != nil {
 			n, err := execExtended(ctx, s.conn, query)
 			return n, watch, err
 		}
@@ -175,7 +175,7 @@ func (s *Session) Query(ctx context.Context, query string, args ...any) (*Cursor
 		s.afterStatement(query, err, shared, true)
 		return nil, err
 	}
-	r, ok := SQL(s.db.Config.Engine)
+	r, ok := s.db.rules()
 	c, err := newCursor(rows, watch, ok && r.bytesAreBinary())
 	if err == nil {
 		c.batch = ok && r.readsAllResults()
@@ -403,7 +403,7 @@ func (s *Session) CurrentSchema(ctx context.Context) (string, error) {
 // server where a statement can move it to another (sessionDatabaseSQL);
 // ok is false where none can.
 func (s *Session) SessionDatabase(ctx context.Context) (name string, ok bool, err error) {
-	r, isSQL := SQL(s.db.Config.Engine)
+	r, isSQL := s.db.rules()
 	if !isSQL || r.sessionDatabaseSQL() == "" {
 		return "", false, nil
 	}

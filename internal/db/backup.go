@@ -174,7 +174,7 @@ func password(ctx context.Context, cfg Config) (string, error) {
 
 // PlanBackup is how the backup of a database of a connection runs.
 func PlanBackup(ctx context.Context, d *DB, o BackupOptions) (ToolRun, error) {
-	if r, ok := SQL(d.Config.Engine); ok {
+	if r, ok := d.rules(); ok {
 		return r.PlanBackup(ctx, d, o)
 	}
 	return ToolRun{}, backupOptionsError(d.Config.Engine, o)
@@ -211,7 +211,7 @@ func contentFlag(c BackupContent, schemaOnly, dataOnly string) []string {
 // clean drops what the archive makes before making it. A SQL file
 // restores with Run SQL File instead.
 func PlanRestore(ctx context.Context, d *DB, database, path string, clean bool) (ToolRun, error) {
-	if r, ok := SQL(d.Config.Engine); ok {
+	if r, ok := d.rules(); ok {
 		return r.PlanRestore(ctx, d, database, path, clean)
 	}
 	return ToolRun{}, restoreWithRunSQLFileError(d.Config.Engine)
@@ -423,7 +423,7 @@ func runPlannedWork(ctx context.Context, run ToolRun, database func(context.Cont
 	case run.Import != "":
 		return RestoreDuckDB(ctx, d, run)
 	}
-	if r, ok := SQL(d.Config.Engine); ok && r.BackupChoices().Folder {
+	if r, ok := d.rules(); ok && r.BackupChoices().Folder {
 		return BackupDuckDB(ctx, d, run.Statement)
 	}
 	_, err = d.SQL.ExecContext(ctx, run.Statement)

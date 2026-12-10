@@ -18,8 +18,8 @@ func (unknownEngine) Transactions() bool              { return true }
 func (unknownEngine) Savepoints() bool                { return false }
 func (unknownEngine) TransactionalDDL() bool          { return false }
 func (unknownEngine) DatabaseField() (string, string) { return "Database", "" }
-func (unknownEngine) URLSchemes() []string            { return nil }
-func (unknownEngine) URLTLSParameters() map[string]map[string]TLSMode {
+func (unknownEngine) urlSchemes() []string            { return nil }
+func (unknownEngine) urlTLSParameters() map[string]map[string]TLSMode {
 	return nil
 }
 func (unknownEngine) CloudIdentities() []Identity      { return nil }

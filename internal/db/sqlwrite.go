@@ -96,7 +96,7 @@ func upsertOnConflictSQL(u Upsert) string {
 func LimitSQL(e Engine, query, sep string, n int) string {
 	top, tail := limitAtEnd(n)
 	if r, ok := SQL(e); ok {
-		top, tail = r.RowLimit(n)
+		top, tail = r.rowLimit(n)
 	}
 	if top != "" {
 		at := len("SELECT ")

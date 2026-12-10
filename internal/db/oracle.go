@@ -50,7 +50,7 @@ func (oracleEngine) DefaultPort() int { return 1521 }
 func (oracleEngine) DefaultUser() string  { return "system" }
 func (oracleEngine) Kind() EngineKind     { return KindSQL }
 func (oracleEngine) Transactions() bool   { return true }
-func (oracleEngine) URLSchemes() []string { return []string{"oracle"} }
+func (oracleEngine) urlSchemes() []string { return []string{"oracle"} }
 
 // DatabaseField is the service the listener knows the database by, as a
 // pluggable database's own (decision 11 of the more-engines plan: each
@@ -68,9 +68,9 @@ func (oracleEngine) Savepoints() bool { return false }
 // transaction before it runs and after (OracleCommitsImplicitly).
 func (oracleEngine) TransactionalDDL() bool { return false }
 
-// URLTLSParameters are go-ora's ssl in lower case, as the other schemes'
+// urlTLSParameters are go-ora's ssl in lower case, as the other schemes'
 // TLS parameters are read; readURL reads it in any case, with SSL VERIFY.
-func (oracleEngine) URLTLSParameters() map[string]map[string]TLSMode {
+func (oracleEngine) urlTLSParameters() map[string]map[string]TLSMode {
 	return map[string]map[string]TLSMode{"ssl": {"true": TLSVerifyFull, "enable": TLSVerifyFull, "enabled": TLSVerifyFull,
 		"false": TLSDisable, "disable": TLSDisable, "disabled": TLSDisable}}
 }
@@ -310,7 +310,7 @@ func oracleErrorIs(err error, code int) bool {
 func (oracleEngine) readURL(cfg *Config, u *url.URL) error {
 	cfg.Database = strings.Trim(u.Path, "/")
 	on := func(v string) bool {
-		return oracleEngine{}.URLTLSParameters()["ssl"][strings.ToLower(v)] == TLSVerifyFull
+		return oracleEngine{}.urlTLSParameters()["ssl"][strings.ToLower(v)] == TLSVerifyFull
 	}
 	ssl, verify := cfg.TLS == TLSVerifyFull, ""
 	for key, values := range u.Query() {
@@ -407,10 +407,10 @@ func (oracleEngine) connectionIDSQL() string     { return "" }
 // (transactionStateSQL).
 func (oracleEngine) pingAfterError() bool                     { return false }
 func (oracleEngine) takesServerParameters() bool              { return false }
-func (oracleEngine) CopyFromStdin() bool                      { return false }
+func (oracleEngine) copyFromStdin() bool                      { return false }
 func (oracleEngine) CreateFile(context.Context, string) error { return noFileError(Oracle) }
 
-func (oracleEngine) VersionQuery() string {
+func (oracleEngine) versionQuery() string {
 	return "SELECT version_full FROM product_component_version WHERE ROWNUM = 1"
 }
 
@@ -504,9 +504,9 @@ func (oracleEngine) setsAutocommitWords([]string, func() []string) (on, ok bool)
 // beginIsCompound: BEGIN starts a PL/SQL block, never a transaction.
 func (oracleEngine) beginIsCompound([]string) bool { return true }
 
-// SavepointBeginsTransaction: a SAVEPOINT outside a transaction begins
+// savepointBeginsTransaction: a SAVEPOINT outside a transaction begins
 // one (verified on 23ai).
-func (oracleEngine) SavepointBeginsTransaction() bool { return true }
+func (oracleEngine) savepointBeginsTransaction() bool { return true }
 
 // OutsideTransaction reports a statement Oracle runs only as the first of
 // a transaction, or outside one: SET TRANSACTION, ALTER SESSION SET
@@ -606,25 +606,25 @@ func (oracleEngine) Search(ctx context.Context, d *DB, text string, definitions 
 func (oracleEngine) EnumValues(context.Context, *DB, string) ([]string, error) { return nil, nil }
 func (oracleEngine) ParameterAsText() bool                                     { return true }
 
-// TextLiteral is a '…' string: Oracle has no escapes but the doubled
+// textLiteral is a '…' string: Oracle has no escapes but the doubled
 // quote. An empty string is NULL.
-func (oracleEngine) TextLiteral(s string) string { return standardLiteral(s) }
+func (oracleEngine) textLiteral(s string) string { return standardLiteral(s) }
 
-func (oracleEngine) BytesLiteral(b []byte) string {
+func (oracleEngine) bytesLiteral(b []byte) string {
 	return "HEXTORAW('" + strings.ToUpper(hex.EncodeToString(b)) + "')"
 }
 
-// BooleanLiteral is 1 or 0, which a BOOLEAN column of 23ai takes too, and
+// booleanLiteral is 1 or 0, which a BOOLEAN column of 23ai takes too, and
 // a NUMBER(1) of earlier versions.
-func (oracleEngine) BooleanLiteral(b bool) string {
+func (oracleEngine) booleanLiteral(b bool) string {
 	if b {
 		return "1"
 	}
 	return "0"
 }
 
-// NonFiniteLiteral: Oracle's BINARY_DOUBLE constants.
-func (oracleEngine) NonFiniteLiteral(f float64) string {
+// nonFiniteLiteral: Oracle's BINARY_DOUBLE constants.
+func (oracleEngine) nonFiniteLiteral(f float64) string {
 	switch {
 	case math.IsNaN(f):
 		return "BINARY_DOUBLE_NAN"
@@ -635,11 +635,11 @@ func (oracleEngine) NonFiniteLiteral(f float64) string {
 }
 
 func (oracleEngine) BooleansAreNumbers() bool { return true }
-func (oracleEngine) OffsetTimesAsUTC() bool   { return false }
+func (oracleEngine) offsetTimesAsUTC() bool   { return false }
 
-// CastParameter converts typed text to a column's type: a LOB by its
+// castParameter converts typed text to a column's type: a LOB by its
 // function, as CAST takes none, and bytes from their hex digits.
-func (oracleEngine) CastParameter(placeholder, columnType string) string {
+func (oracleEngine) castParameter(placeholder, columnType string) string {
 	switch typeName(columnType) {
 	case "clob":
 		return "TO_CLOB(" + placeholder + ")"
@@ -653,10 +653,10 @@ func (oracleEngine) CastParameter(placeholder, columnType string) string {
 	return "CAST(" + placeholder + " AS " + columnType + ")"
 }
 
-// KeyParameter converts a DATE or TIMESTAMP key: go-ora sends a time as a
+// keyParameter converts a DATE or TIMESTAMP key: go-ora sends a time as a
 // timestamp of its own, which a DATE, or a TIMESTAMP of another
 // precision, would be compared with in its type rather than theirs.
-func (oracleEngine) KeyParameter(placeholder, columnType string) string {
+func (oracleEngine) keyParameter(placeholder, columnType string) string {
 	switch typeName(columnType) {
 	case "date", "timestamp":
 		return "CAST(" + placeholder + " AS " + columnType + ")"
@@ -664,13 +664,13 @@ func (oracleEngine) KeyParameter(placeholder, columnType string) string {
 	return placeholder
 }
 
-// InsertDefaultRowSQL is "": Oracle has no DEFAULT VALUES, so the row is
+// insertDefaultRowSQL is "": Oracle has no DEFAULT VALUES, so the row is
 // inserted with its first column's default (EditTarget.Statements).
-func (oracleEngine) InsertDefaultRowSQL(string) string { return "" }
+func (oracleEngine) insertDefaultRowSQL(string) string { return "" }
 
-// MaxParameters: a statement takes 65535 binds; one more fails with
+// maxParameters: a statement takes 65535 binds; one more fails with
 // ORA-03120 (verified on 23ai).
-func (oracleEngine) MaxParameters() int       { return 65535 }
+func (oracleEngine) maxParameters() int       { return 65535 }
 func (oracleEngine) ProfilesInOneQuery() bool { return false }
 
 // CountSQL counts the values of a type Oracle cannot compare, as a LOB, a
@@ -750,8 +750,8 @@ func (oracleEngine) UpsertSQL(u Upsert) string {
 	return merge + "WHEN NOT MATCHED THEN INSERT (" + strings.Join(u.Columns, ", ") + ") VALUES (" + strings.Join(sources, ", ") + ")"
 }
 
-// RowLimit: FETCH FIRST, from 12c.
-func (oracleEngine) RowLimit(n int) (string, string) {
+// rowLimit: FETCH FIRST, from 12c.
+func (oracleEngine) rowLimit(n int) (string, string) {
 	return "", "FETCH FIRST " + strconv.Itoa(n) + " ROWS ONLY"
 }
 

@@ -161,7 +161,7 @@ func TestCockroachDBParsePlan(t *testing.T) {
 	r, _ := SQL(CockroachDB)
 	parse := func(lines []string) *Plan {
 		t.Helper()
-		p, ok := r.ParsePlan([]string{"info"}, planRows(lines))
+		p, ok := r.parsePlan([]string{"info"}, planRows(lines))
 		if !ok || p.Root == nil {
 			t.Fatalf("not read as a plan: %q", lines[:3])
 		}
@@ -210,7 +210,7 @@ func TestCockroachDBParsePlan(t *testing.T) {
 	}
 
 	for _, lines := range [][]string{cockroachOptimizerPlan, {""}, {"distribution: local"}, {`[{"Plan": {}}]`}} {
-		if _, ok := r.ParsePlan([]string{"info"}, planRows(lines)); ok {
+		if _, ok := r.parsePlan([]string{"info"}, planRows(lines)); ok {
 			t.Errorf("%q read as a plan", lines)
 		}
 	}
@@ -232,7 +232,7 @@ func TestCockroachDBExplain(t *testing.T) {
 func TestCockroachDBAdvice(t *testing.T) {
 	r, _ := SQL(CockroachDB)
 	texts := func(lines []string) string {
-		p, _ := r.ParsePlan(nil, planRows(lines))
+		p, _ := r.parsePlan(nil, planRows(lines))
 		return strings.Join(lists.Map(Advise(CockroachDB, p), func(a Advice) string { return a.Text }), "\n")
 	}
 	got := texts(cockroachExplainedScan)

@@ -83,7 +83,7 @@ func TestFlavorOverridesEngine(t *testing.T) {
 		if flavor.ColorHex() == parent.ColorHex() {
 			t.Errorf("%q is colored as %q", flavor, parent)
 		}
-		for _, scheme := range rulesOf(flavor).URLSchemes() {
+		for _, scheme := range rulesOf(flavor).urlSchemes() {
 			cfg, err := ParseURL(scheme + "://u@h/d")
 			if err != nil || cfg.Engine != flavor {
 				t.Errorf("%s:// opens %q, %v; want %q", scheme, cfg.Engine, err, flavor)

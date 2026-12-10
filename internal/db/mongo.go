@@ -393,9 +393,9 @@ func (mongodbEngine) Transactions() bool              { return false }
 func (mongodbEngine) Savepoints() bool                { return false }
 func (mongodbEngine) TransactionalDDL() bool          { return false }
 func (mongodbEngine) DatabaseField() (string, string) { return "Database", "admin" }
-func (mongodbEngine) URLSchemes() []string            { return []string{"mongodb", "mongodb+srv"} }
+func (mongodbEngine) urlSchemes() []string            { return []string{"mongodb", "mongodb+srv"} }
 
-func (mongodbEngine) URLTLSParameters() map[string]map[string]TLSMode {
+func (mongodbEngine) urlTLSParameters() map[string]map[string]TLSMode {
 	return map[string]map[string]TLSMode{
 		"tls": {"true": TLSVerifyFull, "false": TLSDisable},
 		"ssl": {"true": TLSVerifyFull, "false": TLSDisable},

@@ -81,7 +81,7 @@ func (s *Session) OwnsTx() bool {
 // while rows still to read hold the connection; true when SQL Server's
 // cannot be read.
 func (s *Session) AutocommitOff() bool {
-	if r, ok := SQL(s.db.Config.Engine); !ok || !r.autocommitMayBeOff() {
+	if r, ok := s.db.rules(); !ok || !r.autocommitMayBeOff() {
 		return false
 	}
 	s.mu.Lock()
@@ -139,7 +139,7 @@ func (s *Session) Begin(ctx context.Context) error {
 // a statement outside the sessions, as an interrupted catalog read, can
 // abort DuckDB's.
 func (s *Session) Commit(ctx context.Context) error {
-	if r, ok := SQL(s.db.Config.Engine); ok && r.driverCommitsStatements() {
+	if r, ok := s.db.rules(); ok && r.driverCommitsStatements() {
 		return s.endThroughDriver(ctx, true)
 	}
 	if s.Tx() != TxFailed {
@@ -161,7 +161,7 @@ func (s *Session) Commit(ctx context.Context) error {
 // implicitly and the app's Begin nested in (implicitTransactionsSQL);
 // another left open is ErrStillOpen.
 func (s *Session) commitImplicit(ctx context.Context) error {
-	r, ok := SQL(s.db.Config.Engine)
+	r, ok := s.db.rules()
 	if !ok || r.implicitTransactionsSQL() == "" || s.Tx() == TxNone {
 		return nil
 	}
@@ -196,7 +196,7 @@ func (s *Session) mayCommitSharedTx() error {
 // Rollback rolls the open transaction back; on a pool of one connection,
 // only the session that began it does (ErrNotOwner, ErrNoTransaction).
 func (s *Session) Rollback(ctx context.Context) error {
-	if r, ok := SQL(s.db.Config.Engine); ok && r.driverCommitsStatements() {
+	if r, ok := s.db.rules(); ok && r.driverCommitsStatements() {
 		return s.endThroughDriver(ctx, false)
 	}
 	_, err := s.exec(ctx, "ROLLBACK", s.mayEndSharedTx, false)
@@ -252,7 +252,7 @@ func (s *Session) endInDriver(ctx context.Context, commit bool) error {
 // again. Its BeginTx sends nothing; its commit, sent once the server holds
 // no transaction, ends none.
 func (s *Session) holdDriverTransaction() error {
-	r, ok := SQL(s.db.Config.Engine)
+	r, ok := s.db.rules()
 	if !ok || !r.driverCommitsStatements() || s.conn == nil {
 		return nil
 	}
@@ -430,7 +430,7 @@ func (s *Session) ExecTransactionControl(ctx context.Context, query string) (int
 	words := leadingWords(s.db.Config.Engine, query)
 	ends, chains := endsTransaction(words)
 	commits := ends && (wordAt(words, 0) == "COMMIT" || wordAt(words, 0) == "END")
-	if r, ok := SQL(s.db.Config.Engine); ok && r.driverCommitsStatements() && ends && !chains &&
+	if r, ok := s.db.rules(); ok && r.driverCommitsStatements() && ends && !chains &&
 		(len(words) == 1 || len(words) == 2 && words[1] == "WORK" || len(words) == 2 && words[1] == ";") {
 		// A plain COMMIT or ROLLBACK is the driver's call, which ends the
 		// transaction on a read-only session too, and tells the driver.

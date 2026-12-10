@@ -334,4 +334,4 @@ func (sqlserverEngine) BackupChoices() BackupChoices {
 }
 
 func (sqlserverEngine) BackupScope() BackupScope        { return BackupScopeDatabase }
-func (sqlserverEngine) BackupToolChecksCAOnly(*DB) bool { return false }
+func (sqlserverEngine) backupToolChecksCAOnly(*DB) bool { return false }

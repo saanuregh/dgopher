@@ -21,43 +21,7 @@ func (oracleEngine) FirstColumn() ColumnDesign {
 	return ColumnDesign{Name: "id", PrimaryKey: true, Type: "NUMBER(19)", AutoIncrement: true}
 }
 
-// ColumnTypeFor is the Oracle type holding a DuckDB type's values: DATE
-// keeps a time too, and Oracle before 23ai has no BOOLEAN.
-func (oracleEngine) ColumnTypeFor(duckType string) string {
-	t := strings.ToUpper(strings.TrimSpace(duckType))
-	if m := duckDecimal.FindStringSubmatch(t); m != nil {
-		return "NUMBER(" + m[1] + "," + m[2] + ")"
-	}
-	switch t {
-	case "BOOLEAN":
-		return "NUMBER(1)"
-	case "TINYINT", "SMALLINT", "UTINYINT":
-		return "NUMBER(5)"
-	case "INTEGER", "USMALLINT":
-		return "NUMBER(10)"
-	case "BIGINT", "UINTEGER":
-		return "NUMBER(19)"
-	case "UBIGINT", "HUGEINT", "UHUGEINT":
-		return "NUMBER(38)"
-	case "FLOAT":
-		return "BINARY_FLOAT"
-	case "DOUBLE":
-		return "BINARY_DOUBLE"
-	case "DATE":
-		return "DATE"
-	case "TIMESTAMP", "TIMESTAMP_S", "TIMESTAMP_MS":
-		return "TIMESTAMP(6)"
-	case "TIMESTAMP_NS":
-		return "TIMESTAMP(9)"
-	case "TIMESTAMP WITH TIME ZONE", "TIMESTAMPTZ":
-		return "TIMESTAMP(6) WITH TIME ZONE"
-	case "UUID":
-		return "VARCHAR2(36)"
-	case "BLOB":
-		return "BLOB"
-	}
-	return "CLOB"
-}
+func (oracleEngine) columnTypeFor(duckType string) string { return oracleColumnType(duckType) }
 
 // CanonicalType is the DuckDB type holding an Oracle type's values: a
 // DATE has a time; a NUMBER of no scale an integer while it fits, one of
@@ -144,61 +108,15 @@ func oracleKind(typ string) (TypeKind, string, string) {
 func (oracleEngine) TypeKindOf(typ string) (TypeKind, string, string) { return oracleKind(typ) }
 
 func (oracleEngine) TypeOfKind(kind TypeKind, size, scale string) string {
-	switch kind {
-	case TypeKindSmallint:
-		return "NUMBER(5)"
-	case TypeKindInteger:
-		return "NUMBER(10)"
-	case TypeKindBigint:
-		return "NUMBER(19)"
-	case TypeKindDecimal:
-		if size == "" {
-			return "NUMBER"
-		}
-		if scale == "" {
-			scale = "0"
-		}
-		return "NUMBER(" + size + "," + scale + ")"
-	case TypeKindReal:
-		return "BINARY_FLOAT"
-	case TypeKindDouble:
-		return "BINARY_DOUBLE"
-	case TypeKindBoolean:
-		return "NUMBER(1)"
-	case TypeKindVarchar:
-		if size == "" {
-			return "VARCHAR2(4000)"
-		}
-		return "VARCHAR2(" + size + ")"
-	case TypeKindChar:
-		if size == "" {
-			return "CHAR(1)"
-		}
-		return "CHAR(" + size + ")"
-	case TypeKindText, TypeKindJSON:
-		return "CLOB"
-	case TypeKindDate:
-		return "DATE"
-	case TypeKindTime:
-		return "VARCHAR2(18)"
-	case TypeKindTimestamp:
-		return "TIMESTAMP(6)"
-	case TypeKindTimestampTZ:
-		return "TIMESTAMP(6) WITH TIME ZONE"
-	case TypeKindUUID:
-		return "VARCHAR2(36)"
-	case TypeKindBlob:
-		return "BLOB"
-	}
-	return ""
+	return oracleTypeOfKind(kind, size, scale)
 }
 
-// ModifyColumnSQL changes a column with MODIFY, which states its new
+// modifyColumnSQL changes a column with MODIFY, which states its new
 // type, default and nullability together, each only when it changed:
 // Oracle refuses to make a column NULL, or NOT NULL, that is so already.
 // A default is removed as DEFAULT NULL, which Oracle keeps as its text
 // (oracleScanColumns reads it as none).
-func (oracleEngine) ModifyColumnSQL(d Dialect, t TableDesign, was, now ColumnDesign) ([]string, error) {
+func (oracleEngine) modifyColumnSQL(d Dialect, t TableDesign, was, now ColumnDesign) ([]string, error) {
 	if err := columnChangeError(was, now); err != nil {
 		return nil, err
 	}
@@ -217,7 +135,7 @@ func (oracleEngine) ModifyColumnSQL(d Dialect, t TableDesign, was, now ColumnDes
 		out = append(out, "MODIFY ("+d.Quote(now.Name)+" "+strings.Join(parts, " ")+")")
 	}
 	if now.Comment != was.Comment {
-		out = append(out, oracleEngine{}.ColumnCommentSQL(d, t.Schema, t.Name, now.Name, was.Comment, now.Comment))
+		out = append(out, oracleEngine{}.columnCommentSQL(d, t.Schema, t.Name, now.Name, was.Comment, now.Comment))
 	}
 	return out, nil
 }
@@ -245,45 +163,45 @@ func (oracleEngine) RenameColumnSQL(d Dialect, schema, table, column, name strin
 	return "ALTER TABLE " + QualifiedName(d, schema, table) + " RENAME COLUMN " + d.Quote(column) + " TO " + d.Quote(name)
 }
 
-func (oracleEngine) AddColumnSQL(d Dialect, schema, table, definition string) string {
+func (oracleEngine) addColumnSQL(d Dialect, schema, table, definition string) string {
 	return "ALTER TABLE " + QualifiedName(d, schema, table) + " ADD (" + definition + ")"
 }
 
-func (oracleEngine) DropColumnSQL(d Dialect, schema, table string, c ColumnDesign) []string {
+func (oracleEngine) dropColumnSQL(d Dialect, schema, table string, c ColumnDesign) []string {
 	return dropColumnSQL(d, schema, table, c)
 }
 
-// ColumnCommentSQL sets a column's comment; an empty string is NULL,
+// columnCommentSQL sets a column's comment; an empty string is NULL,
 // which removes it.
-func (oracleEngine) ColumnCommentSQL(d Dialect, schema, table, column, _, comment string) string {
+func (oracleEngine) columnCommentSQL(d Dialect, schema, table, column, _, comment string) string {
 	return "COMMENT ON COLUMN " + QualifiedName(d, schema, table) + "." + d.Quote(column) + " IS " + standardLiteral(comment)
 }
 
 func (oracleEngine) ScriptPreamble(bool) string                              { return "" }
-func (oracleEngine) NullableWrapper() bool                                   { return false }
-func (oracleEngine) CreateTableSuffix(Dialect, TableDesign, []string) string { return "" }
-func (oracleEngine) InlineIntegerKey() bool                                  { return false }
-func (oracleEngine) PrimaryKeyClause() bool                                  { return true }
+func (oracleEngine) nullableWrapper() bool                                   { return false }
+func (oracleEngine) createTableSuffix(Dialect, TableDesign, []string) string { return "" }
+func (oracleEngine) inlineIntegerKey() bool                                  { return false }
+func (oracleEngine) primaryKeyClause() bool                                  { return true }
 func (oracleEngine) RebuildsToAlter() bool                                   { return false }
 
-// DropConstraintSQL drops a constraint of the table, or an index, which
+// dropConstraintSQL drops a constraint of the table, or an index, which
 // is the schema's.
-func (oracleEngine) DropConstraintSQL(d Dialect, kind ConstraintKind, schema, table, name string) string {
+func (oracleEngine) dropConstraintSQL(d Dialect, kind ConstraintKind, schema, table, name string) string {
 	return dropConstraintSQL(d, kind, schema, table, name)
 }
 
-func (oracleEngine) UniqueAsConstraint() bool       { return true }
-func (oracleEngine) ReplacesPrimaryKeyAtOnce() bool { return false }
+func (oracleEngine) uniqueAsConstraint() bool       { return true }
+func (oracleEngine) replacesPrimaryKeyAtOnce() bool { return false }
 
-func (oracleEngine) TableCommentSQL(d Dialect, schema, table, comment string) string {
+func (oracleEngine) tableCommentSQL(d Dialect, schema, table, comment string) string {
 	return "COMMENT ON TABLE " + QualifiedName(d, schema, table) + " IS " + standardLiteral(comment)
 }
 
-func (oracleEngine) ColumnCommentInline() bool           { return false }
+func (oracleEngine) columnCommentInline() bool           { return false }
 func (oracleEngine) HasComments() bool                   { return true }
-func (oracleEngine) KeepsColumnExtra() bool              { return false }
-func (oracleEngine) NotNullLast() bool                   { return true }
-func (oracleEngine) AutoIncrementSQL() string            { return "GENERATED BY DEFAULT AS IDENTITY" }
+func (oracleEngine) keepsColumnExtra() bool              { return false }
+func (oracleEngine) notNullLast() bool                   { return true }
+func (oracleEngine) autoIncrementSQL() string            { return "GENERATED BY DEFAULT AS IDENTITY" }
 func (oracleEngine) HasAutoNumbering() bool              { return true }
 func (oracleEngine) HasForeignKeys() bool                { return true }
 func (oracleEngine) HasForeignKeyActions() bool          { return true }
@@ -291,14 +209,14 @@ func (oracleEngine) ForeignKeyNamesUniqueInSchema() bool { return true }
 func (oracleEngine) HasSecondaryIndexes() bool           { return true }
 func (oracleEngine) KeepsKeyNames() bool                 { return true }
 func (oracleEngine) NamesConstraintsItself() bool        { return false }
-func (oracleEngine) NamesTablesWithinSchema() bool       { return false }
+func (oracleEngine) namesTablesWithinSchema() bool       { return false }
 func (oracleEngine) IgnoresVarcharLength() bool          { return false }
 func (oracleEngine) KeysOfMadeTable() string             { return "" }
 func (oracleEngine) FixedKeysNote() string               { return "" }
 
-// ReadDesignExtras reads the check constraints, but those Oracle keeps
+// readDesignExtras reads the check constraints, but those Oracle keeps
 // for the NOT NULL of a column, and which unique indexes are constraints.
-func (oracleEngine) ReadDesignExtras(ctx context.Context, d *DB, t *TableDesign) error {
+func (oracleEngine) readDesignExtras(ctx context.Context, d *DB, t *TableDesign) error {
 	err := scanRows(ctx, d.Catalog(), `SELECT k.constraint_name, k.search_condition_vc FROM all_constraints k
 WHERE k.owner = :1 AND k.table_name = :2 AND k.constraint_type = 'C'
   AND NOT (k.generated = 'GENERATED NAME' AND EXISTS (SELECT 1 FROM all_cons_columns kc

@@ -79,7 +79,7 @@ const (
 // the engine reads them apart, or the query failed, they are read apart,
 // the messages it took being lost.
 func (s *Session) readTxStateAndMessages(shared *sql.Conn) combinedReadResult {
-	r, ok := SQL(s.db.Config.Engine)
+	r, ok := s.db.rules()
 	if !ok || r.transactionStateAndMessagesSQL() == "" || shared != nil || s.conn == nil {
 		return combinedReadUnsupported
 	}
@@ -107,7 +107,7 @@ func (s *Session) readTxStateAndMessages(shared *sql.Conn) combinedReadResult {
 // statement's, and of a query those its first rows' functions printed.
 // They are kept until TakeMessages; a failure to read them loses them.
 func (s *Session) readMessages() {
-	r, ok := SQL(s.db.Config.Engine)
+	r, ok := s.db.rules()
 	if !ok || r.messagesSQL() == "" || s.conn == nil {
 		return
 	}

@@ -54,7 +54,7 @@ func (mysqlEngine) BackupNote(restore bool) string {
 func (mysqlEngine) BackupChoices() BackupChoices { return BackupChoices{Content: true} }
 func (mysqlEngine) BackupScope() BackupScope     { return BackupScopeSchema }
 
-func (mysqlEngine) BackupToolChecksCAOnly(d *DB) bool {
+func (mysqlEngine) backupToolChecksCAOnly(d *DB) bool {
 	host, _ := d.Address()
 	return d.Config.TLS == TLSVerifyFull && host != d.Config.Host
 }
@@ -72,8 +72,8 @@ func (mysqlEngine) MaintenanceCommands(quotedTable string) []MaintenanceCommand 
 // SSH tunnel or a proxy the address it dials is not the server's name,
 // and it has no option to name the server.
 func MysqldumpChecksCAOnly(d *DB) bool {
-	r, ok := SQL(d.Config.Engine)
-	return ok && r.BackupToolChecksCAOnly(d)
+	r, ok := d.rules()
+	return ok && r.backupToolChecksCAOnly(d)
 }
 
 // mysqlTool is a MySQL or MariaDB tool's command reaching the

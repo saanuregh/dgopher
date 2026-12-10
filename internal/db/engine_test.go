@@ -141,7 +141,7 @@ func TestEngineRulesCover(t *testing.T) {
 func TestURLSchemesAreUnique(t *testing.T) {
 	owner := map[string]Engine{}
 	for _, e := range Engines() {
-		for _, scheme := range rulesOf(e).URLSchemes() {
+		for _, scheme := range rulesOf(e).urlSchemes() {
 			if was, ok := owner[scheme]; ok {
 				t.Errorf("%s:// belongs to both %q and %q", scheme, was, e)
 			}

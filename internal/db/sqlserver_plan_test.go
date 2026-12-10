@@ -29,7 +29,7 @@ func showplan(t *testing.T, files ...string) *Plan {
 		rows = append(rows, []any{string(b)})
 	}
 	r, _ := SQL(SQLServer)
-	p, ok := r.ParsePlan([]string{showplanColumn}, rows)
+	p, ok := r.parsePlan([]string{showplanColumn}, rows)
 	if !ok || p.Root == nil {
 		t.Fatalf("%v not read as a plan", files)
 	}
@@ -155,7 +155,7 @@ func TestSQLServerParseShowplan(t *testing.T) {
 		{[]string{showplanColumn}, [][]any{{"not xml"}}},
 		{[]string{showplanColumn}, [][]any{{`<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><BatchSequence/></ShowPlanXML>`}}},
 	} {
-		if p, ok := r.ParsePlan(c.cols, c.rows); ok {
+		if p, ok := r.parsePlan(c.cols, c.rows); ok {
 			t.Errorf("%v %v read as a plan: %+v", c.cols, c.rows, p)
 		}
 	}

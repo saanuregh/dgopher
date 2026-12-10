@@ -16,7 +16,7 @@ func (mysqlEngine) FirstColumn() ColumnDesign {
 	return ColumnDesign{Name: "id", PrimaryKey: true, Type: "bigint", AutoIncrement: true}
 }
 
-func (mysqlEngine) ColumnTypeFor(duckType string) string { return columnTypesFor(duckType).mysql }
+func (mysqlEngine) columnTypeFor(duckType string) string { return columnTypesFor(duckType).mysql }
 
 func (mysqlEngine) CanonicalType(typ string) string {
 	t := strings.TrimSpace(typ)
@@ -26,7 +26,7 @@ func (mysqlEngine) CanonicalType(typ string) string {
 	return commonCanonical(t)
 }
 
-func (mysqlEngine) ModifyColumnSQL(d Dialect, _ TableDesign, was, now ColumnDesign) ([]string, error) {
+func (mysqlEngine) modifyColumnSQL(d Dialect, _ TableDesign, was, now ColumnDesign) ([]string, error) {
 	if err := columnChangeError(was, now); err != nil {
 		return nil, err
 	}
@@ -50,15 +50,15 @@ func (mysqlEngine) RenameColumnSQL(d Dialect, schema, table, column, name string
 	return renameColumnSQL(d, schema, table, column, name)
 }
 
-func (mysqlEngine) AddColumnSQL(d Dialect, schema, table, definition string) string {
+func (mysqlEngine) addColumnSQL(d Dialect, schema, table, definition string) string {
 	return addColumnSQL(d, schema, table, definition)
 }
 
-func (mysqlEngine) DropColumnSQL(d Dialect, schema, table string, c ColumnDesign) []string {
+func (mysqlEngine) dropColumnSQL(d Dialect, schema, table string, c ColumnDesign) []string {
 	return dropColumnSQL(d, schema, table, c)
 }
 
-func (mysqlEngine) ColumnCommentSQL(d Dialect, schema, table, column, _, comment string) string {
+func (mysqlEngine) columnCommentSQL(d Dialect, schema, table, column, _, comment string) string {
 	return columnCommentSQL(d, schema, table, column, comment)
 }
 
@@ -72,20 +72,20 @@ func (mysqlEngine) TypeOfKind(kind TypeKind, size, scale string) string {
 	return typesOfKind(kind, size, scale).mysql
 }
 
-func (mysqlEngine) NullableWrapper() bool { return false }
+func (mysqlEngine) nullableWrapper() bool { return false }
 
-func (mysqlEngine) CreateTableSuffix(d Dialect, t TableDesign, _ []string) string {
+func (mysqlEngine) createTableSuffix(d Dialect, t TableDesign, _ []string) string {
 	if t.Comment != "" {
 		return " COMMENT = " + Literal(d.Engine(), t.Comment)
 	}
 	return ""
 }
 
-func (mysqlEngine) InlineIntegerKey() bool { return false }
-func (mysqlEngine) PrimaryKeyClause() bool { return true }
+func (mysqlEngine) inlineIntegerKey() bool { return false }
+func (mysqlEngine) primaryKeyClause() bool { return true }
 func (mysqlEngine) RebuildsToAlter() bool  { return false }
 
-func (mysqlEngine) DropConstraintSQL(d Dialect, kind ConstraintKind, schema, table, name string) string {
+func (mysqlEngine) dropConstraintSQL(d Dialect, kind ConstraintKind, schema, table, name string) string {
 	alter := "ALTER TABLE " + QualifiedName(d, schema, table)
 	switch kind {
 	case ConstraintForeignKey:
@@ -98,18 +98,18 @@ func (mysqlEngine) DropConstraintSQL(d Dialect, kind ConstraintKind, schema, tab
 	return alter + " DROP PRIMARY KEY"
 }
 
-func (mysqlEngine) UniqueAsConstraint() bool       { return true }
-func (mysqlEngine) ReplacesPrimaryKeyAtOnce() bool { return false }
+func (mysqlEngine) uniqueAsConstraint() bool       { return true }
+func (mysqlEngine) replacesPrimaryKeyAtOnce() bool { return false }
 
-func (mysqlEngine) TableCommentSQL(d Dialect, schema, table, comment string) string {
+func (mysqlEngine) tableCommentSQL(d Dialect, schema, table, comment string) string {
 	return "ALTER TABLE " + QualifiedName(d, schema, table) + " COMMENT = " + Literal(d.Engine(), comment)
 }
 
-func (mysqlEngine) ColumnCommentInline() bool           { return true }
+func (mysqlEngine) columnCommentInline() bool           { return true }
 func (mysqlEngine) HasComments() bool                   { return true }
-func (mysqlEngine) KeepsColumnExtra() bool              { return true }
-func (mysqlEngine) NotNullLast() bool                   { return false }
-func (mysqlEngine) AutoIncrementSQL() string            { return "AUTO_INCREMENT" }
+func (mysqlEngine) keepsColumnExtra() bool              { return true }
+func (mysqlEngine) notNullLast() bool                   { return false }
+func (mysqlEngine) autoIncrementSQL() string            { return "AUTO_INCREMENT" }
 func (mysqlEngine) HasAutoNumbering() bool              { return true }
 func (mysqlEngine) HasForeignKeys() bool                { return true }
 func (mysqlEngine) HasForeignKeyActions() bool          { return true }
@@ -117,12 +117,12 @@ func (mysqlEngine) ForeignKeyNamesUniqueInSchema() bool { return true }
 func (mysqlEngine) HasSecondaryIndexes() bool           { return true }
 func (mysqlEngine) KeepsKeyNames() bool                 { return true }
 func (mysqlEngine) NamesConstraintsItself() bool        { return false }
-func (mysqlEngine) NamesTablesWithinSchema() bool       { return false }
+func (mysqlEngine) namesTablesWithinSchema() bool       { return false }
 func (mysqlEngine) IgnoresVarcharLength() bool          { return false }
 func (mysqlEngine) KeysOfMadeTable() string             { return "" }
 func (mysqlEngine) FixedKeysNote() string               { return "" }
 
-func (mysqlEngine) ReadDesignExtras(ctx context.Context, d *DB, t *TableDesign) error {
+func (mysqlEngine) readDesignExtras(ctx context.Context, d *DB, t *TableDesign) error {
 	return readMySQLDesign(ctx, d, t, mysqlDefault, mysqlCatalog)
 }
 

@@ -139,7 +139,7 @@ func Advise(e Engine, p *Plan) []Advice {
 	r, ok := SQL(e)
 	p.Root.Walk(func(n *PlanNode, _ int) {
 		if ok {
-			r.AdvisePlanStep(n, add)
+			r.advisePlanStep(n, add)
 		}
 		// An estimate far from what ran misleads the planner's choices.
 		if n.ActualRows >= adviseRows && n.Rows >= 0 && (n.ActualRows > 10*max(n.Rows, 1) || n.Rows > 10*n.ActualRows) && n.Target != "" {
@@ -171,7 +171,7 @@ func offerOnce(advice []Advice) {
 // a hypertable of its chunk, which the catalog tells: an index there
 // covers every part. It reads aside on sess; ran reports what it sent.
 func IndexesOnParents(ctx context.Context, sess *Session, advice []Advice, ran func(sql string, took time.Duration, err error)) error {
-	r, ok := SQL(sess.db.Config.Engine)
+	r, ok := sess.db.rules()
 	if !ok {
 		return nil
 	}
@@ -181,7 +181,7 @@ func IndexesOnParents(ctx context.Context, sess *Session, advice []Advice, ran f
 			tables = append(tables, [2]string{a.index.schema, a.index.table})
 		}
 	}
-	sql, args := r.IndexParentsSQL(tables)
+	sql, args := r.indexParentsSQL(tables)
 	if sql == "" {
 		return nil
 	}

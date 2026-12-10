@@ -21,21 +21,21 @@ var _ SQLRules = timescaledbEngine{}
 // compressed rows.
 var timescaleChunk = regexp.MustCompile(`^(?:compress)?_hyper_\d+_\d+_chunk$`)
 
-// AdvisePlanStep advises as PostgreSQL, but offers an index on a chunk
-// only on its hypertable, which the plan does not name: IndexParentsSQL
+// advisePlanStep advises as PostgreSQL, but offers an index on a chunk
+// only on its hypertable, which the plan does not name: indexParentsSQL
 // finds it.
-func (t timescaledbEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
-	t.postgresEngine.AdvisePlanStep(n, func(at *PlanNode, format string, args ...any) *Advice {
+func (timescaledbEngine) advisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
+	postgresAdvisePlanStep(timescaledbDialect{}, n, func(at *PlanNode, format string, args ...any) *Advice {
 		a := add(at, format, args...)
 		a.parentOnly = timescaleChunk.MatchString(at.Prop("Relation Name"))
 		return a
 	})
 }
 
-// IndexParentsSQL finds a partition's table as PostgreSQL does, and a
+// indexParentsSQL finds a partition's table as PostgreSQL does, and a
 // chunk's hypertable, which the chunk inherits from.
-func (t timescaledbEngine) IndexParentsSQL(tables [][2]string) (string, []any) {
-	return t.indexParentsSQL(tables, `c.relname ~ '^_hyper_[0-9]+_[0-9]+_chunk$'`)
+func (timescaledbEngine) indexParentsSQL(tables [][2]string) (string, []any) {
+	return postgresIndexParentsSQL(tables, `c.relname ~ '^_hyper_[0-9]+_[0-9]+_chunk$'`)
 }
 
 func (timescaledbEngine) Engine() Engine       { return TimescaleDB }
@@ -46,7 +46,7 @@ func (timescaledbEngine) ColorHex() string     { return "#3fa34d" }
 func (timescaledbEngine) Mark() string         { return "TS" }
 func (timescaledbEngine) DefaultPort() int     { return 5432 }
 func (timescaledbEngine) DefaultUser() string  { return "postgres" }
-func (timescaledbEngine) URLSchemes() []string { return []string{"timescaledb"} }
+func (timescaledbEngine) urlSchemes() []string { return []string{"timescaledb"} }
 
 func (timescaledbEngine) CreateFile(context.Context, string) error { return noFileError(TimescaleDB) }
 
@@ -134,9 +134,9 @@ func falseWord(v string) bool {
 	return v == "0" || v == "of" || v == "off" || v != "" && (strings.HasPrefix("false", v) || strings.HasPrefix("no", v))
 }
 
-// ParsePlan reads PostgreSQL's JSON, and a filter run as chunks
+// parsePlan reads PostgreSQL's JSON, and a filter run as chunks
 // decompress the detail of a step that has no other.
-func (timescaledbEngine) ParsePlan(_ []string, rows [][]any) (*Plan, bool) {
+func (timescaledbEngine) parsePlan(_ []string, rows [][]any) (*Plan, bool) {
 	p, ok := parsePostgresPlan(planText(rows))
 	if !ok {
 		return p, ok
@@ -149,9 +149,9 @@ func (timescaledbEngine) ParsePlan(_ []string, rows [][]any) (*Plan, bool) {
 	return p, true
 }
 
-// ScansOf reads TimescaleDB's plan, whose chunks a hypertable's scan
+// scansOf reads TimescaleDB's plan, whose chunks a hypertable's scan
 // reads each are scans of their own, as PostgreSQL's.
-func (timescaledbEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
+func (timescaledbEngine) scansOf(names [][]string, rows [][][]any) []Scan {
 	return planScans(TimescaleDB, names, rows, postgresScan)
 }
 

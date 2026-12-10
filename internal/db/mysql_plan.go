@@ -6,23 +6,27 @@ import (
 )
 
 func (mysqlEngine) Explain(statement string, analyze bool) (ExplainRun, bool) {
+	return mysqlExplain(statement, analyze)
+}
+
+func mysqlExplain(statement string, analyze bool) (ExplainRun, bool) {
 	if analyze {
 		return explainWithPrefix("EXPLAIN ANALYZE ", statement), true
 	}
 	return explainWithPrefix("EXPLAIN FORMAT=TREE ", statement), true
 }
 
-func (mysqlEngine) ParsePlan(_ []string, rows [][]any) (*Plan, bool) {
+func (mysqlEngine) parsePlan(_ []string, rows [][]any) (*Plan, bool) {
 	return parseMySQLTree(planText(rows))
 }
 
-func (m mysqlEngine) ScanCheck(statement string) (ExplainRun, bool) {
-	return m.Explain(statement, false)
+func (mysqlEngine) scanCheck(statement string) (ExplainRun, bool) {
+	return mysqlExplain(statement, false)
 }
 
-// ScansOf takes a Table scan, whose rows are those it reads, of a table
+// scansOf takes a Table scan, whose rows are those it reads, of a table
 // of the server's: not one the query made, as <temporary>.
-func (mysqlEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
+func (mysqlEngine) scansOf(names [][]string, rows [][][]any) []Scan {
 	return planScans(MySQL, names, rows, func(n *PlanNode) (Scan, bool) {
 		if !strings.HasPrefix(n.Op, "Table scan on ") || strings.HasPrefix(n.Target, "<") {
 			return Scan{}, false
@@ -31,14 +35,14 @@ func (mysqlEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
 	})
 }
 
-func (mysqlEngine) TableRowsSQL([]Scan) (string, []any) { return "", nil }
+func (mysqlEngine) tableRowsSQL([]Scan) (string, []any) { return "", nil }
 
-// IndexParentsSQL is "": the plans advise no index on a part of a table.
-func (mysqlEngine) IndexParentsSQL([][2]string) (string, []any) { return "", nil }
+// indexParentsSQL is "": the plans advise no index on a part of a table.
+func (mysqlEngine) indexParentsSQL([][2]string) (string, []any) { return "", nil }
 
-func (m mysqlEngine) PreviewNewName(col string) string { return m.Quote(col + " → new") }
+func (mysqlEngine) PreviewNewName(col string) string { return quoteBacktick(col + " → new") }
 
-func (mysqlEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
+func (mysqlEngine) advisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
 	adviseMySQLFamilyStep("MySQL", n, add)
 }
 

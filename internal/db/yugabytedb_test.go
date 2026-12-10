@@ -156,7 +156,7 @@ func TestYugabyteDBParsePlan(t *testing.T) {
 		yugabyteExplainedScan: {"Seq Scan", "it_plan", "Storage Filter: (it_plan.g = 5)", false},
 		yugabyteAnalyzedIndex: {"Index Scan", "it_plan using it_plan_g", "Index Cond: (it_plan.g = 5)", true},
 	} {
-		p, ok := r.ParsePlan([]string{"QUERY PLAN"}, [][]any{{text}})
+		p, ok := r.parsePlan([]string{"QUERY PLAN"}, [][]any{{text}})
 		if !ok || p.Root == nil || p.Analyzed != want.analyzed {
 			t.Fatalf("plan %+v %v", p, ok)
 		}
@@ -172,7 +172,7 @@ func TestYugabyteDBParsePlan(t *testing.T) {
 func TestYugabyteDBAdvice(t *testing.T) {
 	r, _ := SQL(YugabyteDB)
 	texts := func(text string) []string {
-		p, _ := r.ParsePlan(nil, [][]any{{text}})
+		p, _ := r.parsePlan(nil, [][]any{{text}})
 		return lists.Map(Advise(YugabyteDB, p), func(a Advice) string { return a.Text })
 	}
 	if got := texts(yugabyteAnalyzedScan); len(got) != 1 || !strings.Contains(got[0], "Seq Scan reads every row of it_plan") || !strings.Contains(got[0], "an index on (g)") {

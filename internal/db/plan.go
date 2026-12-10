@@ -99,7 +99,7 @@ func PlanResults(e Engine, names [][]string, rows [][][]any) (*Plan, []int) {
 				at, all = append(at, j), append(all, rows[j]...)
 			}
 		}
-		if plan, ok := r.ParsePlan(names[i], all); ok {
+		if plan, ok := r.parsePlan(names[i], all); ok {
 			return plan, at
 		}
 		if len(at) > 1 {
@@ -119,14 +119,14 @@ func planResultsEach(r SQLRules, names [][]string, rows [][][]any) (*Plan, []int
 		if len(at) > 0 && !slices.Equal(names[i], names[at[0]]) {
 			continue
 		}
-		p, ok := r.ParsePlan(names[i], rows[i])
+		p, ok := r.parsePlan(names[i], rows[i])
 		if !ok {
 			continue
 		}
 		plan, at, all = p, append(at, i), append(all, rows[i]...)
 	}
 	if len(at) > 1 {
-		plan, _ = r.ParsePlan(names[at[0]], all)
+		plan, _ = r.parsePlan(names[at[0]], all)
 	}
 	return plan, at
 }

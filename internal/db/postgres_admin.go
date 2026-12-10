@@ -114,7 +114,7 @@ func roleMemberships(d Dialect, a Account) []Privilege {
 	return out
 }
 
-func (postgresEngine) AccountName(a Account) string { return postgresDialect{}.Quote(a.Name) }
+func (postgresEngine) accountName(a Account) string { return postgresDialect{}.Quote(a.Name) }
 
 func (postgresEngine) CreateAccountSQL(n NewAccount) (string, error) {
 	name := postgresDialect{}.Quote(n.Name)

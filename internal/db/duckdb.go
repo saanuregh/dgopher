@@ -28,9 +28,9 @@ func (duckdbEngine) Transactions() bool              { return true }
 func (duckdbEngine) Savepoints() bool                { return false }
 func (duckdbEngine) TransactionalDDL() bool          { return true }
 func (duckdbEngine) DatabaseField() (string, string) { return "Database", "" }
-func (duckdbEngine) URLSchemes() []string            { return []string{"duckdb"} }
+func (duckdbEngine) urlSchemes() []string            { return []string{"duckdb"} }
 
-func (duckdbEngine) URLTLSParameters() map[string]map[string]TLSMode {
+func (duckdbEngine) urlTLSParameters() map[string]map[string]TLSMode {
 	return nil
 }
 
@@ -70,7 +70,7 @@ func (duckdbEngine) cancelQuerySQL(int64) string { return "" }
 func (duckdbEngine) connectionIDSQL() string     { return "" }
 func (duckdbEngine) pingAfterError() bool        { return false }
 func (duckdbEngine) takesServerParameters() bool { return false }
-func (duckdbEngine) CopyFromStdin() bool         { return false }
+func (duckdbEngine) copyFromStdin() bool         { return false }
 
 func (duckdbEngine) CreateFile(ctx context.Context, path string) error {
 	// An empty file is not a DuckDB database: DuckDB writes its header as
@@ -86,7 +86,7 @@ func (duckdbEngine) CreateFile(ctx context.Context, path string) error {
 	return errors.Join(sqldb.PingContext(ctx), sqldb.Close())
 }
 
-func (duckdbEngine) VersionQuery() string            { return "SELECT version()" }
+func (duckdbEngine) versionQuery() string            { return "SELECT version()" }
 func (duckdbEngine) LexDialect() sqltext.Dialect     { return sqltext.Postgres }
 func (duckdbEngine) BeginStatement() string          { return "BEGIN" }
 func (duckdbEngine) ReadOnlyBeginSQL() string        { return "" }
@@ -109,7 +109,7 @@ func (duckdbEngine) ExecutableComments() bool                                   
 func (duckdbEngine) commitsImplicitlyWords([]string, func() []string) bool       { return false }
 func (duckdbEngine) setsAutocommitWords([]string, func() []string) (on, ok bool) { return false, false }
 func (duckdbEngine) beginIsCompound([]string) bool                               { return false }
-func (duckdbEngine) SavepointBeginsTransaction() bool                            { return false }
+func (duckdbEngine) savepointBeginsTransaction() bool                            { return false }
 
 func (duckdbEngine) OutsideTransaction(sql string) bool {
 	words := nameWords(sql, sqltext.Postgres)
@@ -140,19 +140,19 @@ func (duckdbEngine) Explain(statement string, analyze bool) (ExplainRun, bool) {
 	return explainWithPrefix("EXPLAIN (FORMAT JSON) ", statement), true
 }
 
-func (duckdbEngine) ParsePlan(_ []string, rows [][]any) (*Plan, bool) {
+func (duckdbEngine) parsePlan(_ []string, rows [][]any) (*Plan, bool) {
 	return parseDuckDBPlan(planText(rows))
 }
 
-func (d duckdbEngine) ScanCheck(statement string) (ExplainRun, bool) {
+func (d duckdbEngine) scanCheck(statement string) (ExplainRun, bool) {
 	return d.Explain(statement, false)
 }
 
-// ScansOf takes a table's scan. Its estimated cardinality is what the
+// scansOf takes a table's scan. Its estimated cardinality is what the
 // filters pushed into it keep, fewer than it reads: the rows of a table
 // named with its schema are read from the catalog instead (-1 until
 // then).
-func (duckdbEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
+func (duckdbEngine) scansOf(names [][]string, rows [][][]any) []Scan {
 	return planScans(DuckDB, names, rows, func(n *PlanNode) (Scan, bool) {
 		op := strings.TrimSpace(n.Op)
 		if op != "SEQ_SCAN" && op != "TABLE_SCAN" || n.Target == "" {
@@ -168,9 +168,9 @@ func (duckdbEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
 	})
 }
 
-// TableRowsSQL reads duckdb_tables()'s estimated_size, the rows a table
+// tableRowsSQL reads duckdb_tables()'s estimated_size, the rows a table
 // holds.
-func (d duckdbEngine) TableRowsSQL(scans []Scan) (string, []any) {
+func (d duckdbEngine) tableRowsSQL(scans []Scan) (string, []any) {
 	tables := unknownRowScans(scans)
 	if len(tables) == 0 {
 		return "", nil
@@ -184,12 +184,12 @@ func (d duckdbEngine) TableRowsSQL(scans []Scan) (string, []any) {
 	return "SELECT schema_name, table_name, estimated_size FROM duckdb_tables() WHERE " + strings.Join(match, " OR "), args
 }
 
-// IndexParentsSQL is "": DuckDB's tables have no parts.
-func (duckdbEngine) IndexParentsSQL([][2]string) (string, []any) { return "", nil }
+// indexParentsSQL is "": DuckDB's tables have no parts.
+func (duckdbEngine) indexParentsSQL([][2]string) (string, []any) { return "", nil }
 
 func (d duckdbEngine) PreviewNewName(col string) string { return d.Quote(col + " → new") }
 
-func (duckdbEngine) AdvisePlanStep(*PlanNode, func(n *PlanNode, format string, args ...any) *Advice) {
+func (duckdbEngine) advisePlanStep(*PlanNode, func(n *PlanNode, format string, args ...any) *Advice) {
 }
 
 func (duckdbEngine) UseSchemaSQL(schema string) string {
@@ -213,11 +213,11 @@ func (duckdbEngine) ParameterAsText() bool { return false }
 // DuckDB reads a backslash in a string as itself, having no
 // standard_conforming_strings to turn off, and takes no escape string,
 // E'…', after FROM.
-func (duckdbEngine) TextLiteral(s string) string {
+func (duckdbEngine) textLiteral(s string) string {
 	return textLiteral(s, "chr(0)", standardLiteral)
 }
 
-func (duckdbEngine) BytesLiteral(b []byte) string {
+func (duckdbEngine) bytesLiteral(b []byte) string {
 	const digits = "0123456789ABCDEF"
 	var s strings.Builder
 	s.Grow(len("'") + 4*len(b) + len("'::BLOB"))
@@ -232,19 +232,19 @@ func (duckdbEngine) BytesLiteral(b []byte) string {
 }
 
 func (duckdbEngine) BooleansAreNumbers() bool { return false }
-func (duckdbEngine) OffsetTimesAsUTC() bool   { return false }
+func (duckdbEngine) offsetTimesAsUTC() bool   { return false }
 
-func (duckdbEngine) KeyParameter(placeholder, _ string) string { return placeholder }
+func (duckdbEngine) keyParameter(placeholder, _ string) string { return placeholder }
 
-func (duckdbEngine) CastParameter(placeholder, columnType string) string {
+func (duckdbEngine) castParameter(placeholder, columnType string) string {
 	return "CAST(" + placeholder + " AS " + columnType + ")"
 }
 
-func (duckdbEngine) InsertDefaultRowSQL(table string) string {
+func (duckdbEngine) insertDefaultRowSQL(table string) string {
 	return "INSERT INTO " + table + " DEFAULT VALUES"
 }
 
-func (duckdbEngine) MaxParameters() int               { return 65535 }
+func (duckdbEngine) maxParameters() int               { return 65535 }
 func (duckdbEngine) ProfilesInOneQuery() bool         { return true }
 func (duckdbEngine) CountSQL(column, _ string) string { return "count(" + column + ")" }
 func (duckdbEngine) NullSQL() string                  { return "NULL" }
@@ -265,7 +265,7 @@ func (duckdbEngine) JSONPathSQL(column string, path []any, leaf bool) string {
 
 func (duckdbEngine) UpsertSQL(u Upsert) string { return upsertOnConflictSQL(u) }
 
-func (duckdbEngine) RowLimit(n int) (string, string)      { return limitAtEnd(n) }
+func (duckdbEngine) rowLimit(n int) (string, string)      { return limitAtEnd(n) }
 func (duckdbEngine) ShownColumnSQL(string, string) string { return "" }
 
 func (duckdbEngine) CommonTypes() []string {
@@ -277,10 +277,10 @@ func (duckdbEngine) FirstColumn() ColumnDesign {
 	return ColumnDesign{Name: "id", PrimaryKey: true, Type: "BIGINT"}
 }
 
-func (duckdbEngine) ColumnTypeFor(duckType string) string { return columnTypesFor(duckType).duckdb }
+func (duckdbEngine) columnTypeFor(duckType string) string { return columnTypesFor(duckType).duckdb }
 func (duckdbEngine) CanonicalType(typ string) string      { return commonCanonical(strings.TrimSpace(typ)) }
 
-func (duckdbEngine) ModifyColumnSQL(d Dialect, t TableDesign, was, now ColumnDesign) ([]string, error) {
+func (duckdbEngine) modifyColumnSQL(d Dialect, t TableDesign, was, now ColumnDesign) ([]string, error) {
 	return alterColumnSQL(d, t, was, now, true)
 }
 
@@ -292,15 +292,15 @@ func (duckdbEngine) RenameColumnSQL(d Dialect, schema, table, column, name strin
 	return renameColumnSQL(d, schema, table, column, name)
 }
 
-func (duckdbEngine) AddColumnSQL(d Dialect, schema, table, definition string) string {
+func (duckdbEngine) addColumnSQL(d Dialect, schema, table, definition string) string {
 	return addColumnSQL(d, schema, table, definition)
 }
 
-func (duckdbEngine) DropColumnSQL(d Dialect, schema, table string, c ColumnDesign) []string {
+func (duckdbEngine) dropColumnSQL(d Dialect, schema, table string, c ColumnDesign) []string {
 	return dropColumnSQL(d, schema, table, c)
 }
 
-func (duckdbEngine) ColumnCommentSQL(d Dialect, schema, table, column, _, comment string) string {
+func (duckdbEngine) columnCommentSQL(d Dialect, schema, table, column, _, comment string) string {
 	return columnCommentSQL(d, schema, table, column, comment)
 }
 
@@ -314,28 +314,28 @@ func (duckdbEngine) TypeOfKind(kind TypeKind, size, scale string) string {
 	return typesOfKind(kind, size, scale).duckdb
 }
 
-func (duckdbEngine) NullableWrapper() bool                                   { return false }
-func (duckdbEngine) CreateTableSuffix(Dialect, TableDesign, []string) string { return "" }
-func (duckdbEngine) InlineIntegerKey() bool                                  { return false }
-func (duckdbEngine) PrimaryKeyClause() bool                                  { return true }
+func (duckdbEngine) nullableWrapper() bool                                   { return false }
+func (duckdbEngine) createTableSuffix(Dialect, TableDesign, []string) string { return "" }
+func (duckdbEngine) inlineIntegerKey() bool                                  { return false }
+func (duckdbEngine) primaryKeyClause() bool                                  { return true }
 func (duckdbEngine) RebuildsToAlter() bool                                   { return false }
 
-func (duckdbEngine) DropConstraintSQL(d Dialect, kind ConstraintKind, schema, table, name string) string {
+func (duckdbEngine) dropConstraintSQL(d Dialect, kind ConstraintKind, schema, table, name string) string {
 	return dropConstraintSQL(d, kind, schema, table, name)
 }
 
-func (duckdbEngine) UniqueAsConstraint() bool       { return false }
-func (duckdbEngine) ReplacesPrimaryKeyAtOnce() bool { return false }
+func (duckdbEngine) uniqueAsConstraint() bool       { return false }
+func (duckdbEngine) replacesPrimaryKeyAtOnce() bool { return false }
 
-func (duckdbEngine) TableCommentSQL(d Dialect, schema, table, comment string) string {
+func (duckdbEngine) tableCommentSQL(d Dialect, schema, table, comment string) string {
 	return commentOnTableSQL(d, schema, table, comment)
 }
 
-func (duckdbEngine) ColumnCommentInline() bool           { return false }
+func (duckdbEngine) columnCommentInline() bool           { return false }
 func (duckdbEngine) HasComments() bool                   { return true }
-func (duckdbEngine) KeepsColumnExtra() bool              { return false }
-func (duckdbEngine) NotNullLast() bool                   { return false }
-func (duckdbEngine) AutoIncrementSQL() string            { return "" }
+func (duckdbEngine) keepsColumnExtra() bool              { return false }
+func (duckdbEngine) notNullLast() bool                   { return false }
+func (duckdbEngine) autoIncrementSQL() string            { return "" }
 func (duckdbEngine) HasAutoNumbering() bool              { return false }
 func (duckdbEngine) HasForeignKeys() bool                { return true }
 func (duckdbEngine) HasForeignKeyActions() bool          { return false }
@@ -343,7 +343,7 @@ func (duckdbEngine) ForeignKeyNamesUniqueInSchema() bool { return false }
 func (duckdbEngine) HasSecondaryIndexes() bool           { return true }
 func (duckdbEngine) KeepsKeyNames() bool                 { return false }
 func (duckdbEngine) NamesConstraintsItself() bool        { return false }
-func (duckdbEngine) NamesTablesWithinSchema() bool       { return false }
+func (duckdbEngine) namesTablesWithinSchema() bool       { return false }
 func (duckdbEngine) IgnoresVarcharLength() bool          { return true }
 
 func (duckdbEngine) KeysOfMadeTable() string {
@@ -354,7 +354,7 @@ func (duckdbEngine) FixedKeysNote() string {
 	return "DuckDB cannot change the keys or checks of a table it made."
 }
 
-func (duckdbEngine) ReadDesignExtras(ctx context.Context, d *DB, t *TableDesign) error {
+func (duckdbEngine) readDesignExtras(ctx context.Context, d *DB, t *TableDesign) error {
 	return readDuckDBChecks(ctx, d, t)
 }
 
@@ -370,7 +370,7 @@ func (duckdbEngine) AccountPrivileges(context.Context, Querier, Account) ([]Priv
 	return nil, noAccountsError(DuckDB)
 }
 
-func (duckdbEngine) AccountName(a Account) string { return duckdbDialect{}.Quote(a.Name) }
+func (duckdbEngine) accountName(a Account) string { return duckdbDialect{}.Quote(a.Name) }
 
 func (duckdbEngine) CreateAccountSQL(n NewAccount) (string, error) {
 	if n.Role {
@@ -421,7 +421,7 @@ func (duckdbEngine) BackupNote(restore bool) string {
 
 func (duckdbEngine) BackupChoices() BackupChoices    { return BackupChoices{Folder: true} }
 func (duckdbEngine) BackupScope() BackupScope        { return BackupScopeNone }
-func (duckdbEngine) BackupToolChecksCAOnly(*DB) bool { return false }
+func (duckdbEngine) backupToolChecksCAOnly(*DB) bool { return false }
 
 func (duckdbEngine) MaintenanceCommands(quotedTable string) []MaintenanceCommand {
 	return nil
@@ -434,8 +434,8 @@ func (duckdbEngine) sessionStartSQL() []string              { return nil }
 func (duckdbEngine) messagesSQL() string                    { return "" }
 func (duckdbEngine) transactionStateAndMessagesSQL() string { return "" }
 func (duckdbEngine) TakesEffectAtOnce(string) bool          { return false }
-func (duckdbEngine) BooleanLiteral(b bool) string           { return booleanWord(b) }
-func (duckdbEngine) NonFiniteLiteral(f float64) string {
+func (duckdbEngine) booleanLiteral(b bool) string           { return booleanWord(b) }
+func (duckdbEngine) nonFiniteLiteral(f float64) string {
 	return standardLiteral(nonFiniteWord(f)) + "::DOUBLE"
 }
 

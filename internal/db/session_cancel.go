@@ -43,7 +43,7 @@ type cancelWatch struct {
 func (s *Session) watchCancel(ctx context.Context) (context.Context, *cancelWatch) {
 	w := &cancelWatch{caller: ctx}
 	// An ended context is left to the driver, which then sends nothing.
-	if r, ok := SQL(s.db.Config.Engine); !ok || r.cancelQuerySQL(s.connectionID) == "" || s.db.cancelConnector == nil || s.conn == nil || s.connectionID == 0 ||
+	if r, ok := s.db.rules(); !ok || r.cancelQuerySQL(s.connectionID) == "" || s.db.cancelConnector == nil || s.conn == nil || s.connectionID == 0 ||
 		ctx.Done() == nil || ctx.Err() != nil {
 		return ctx, w
 	}
@@ -150,7 +150,7 @@ func (e *cancelledError) Unwrap() []error {
 // once connected, the KILL waits for its answer, until deadline: left on
 // its way, it could stop the session's next statement.
 func (d *DB) killQuery(stopped context.Context, deadline time.Time, id int64) error {
-	r, ok := SQL(d.Config.Engine)
+	r, ok := d.rules()
 	if !ok || r.cancelQuerySQL(id) == "" {
 		return fmt.Errorf("%s cancels no query from another connection", d.Config.Engine.Label())
 	}

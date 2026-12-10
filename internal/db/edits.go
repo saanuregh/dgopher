@@ -101,7 +101,7 @@ func (t *EditTarget) value(col Column, v any, args *[]any) string {
 	if isTextType(col.Type) {
 		return ph
 	}
-	return rulesOfDialect(t.Dialect).CastParameter(ph, col.Type)
+	return rulesOfDialect(t.Dialect).castParameter(ph, col.Type)
 }
 
 func (t *EditTarget) where(key []any, args *[]any) (string, error) {
@@ -116,7 +116,7 @@ func (t *EditTarget) where(key []any, args *[]any) (string, error) {
 		*args = append(*args, key[i])
 		ph := t.Dialect.Placeholder(len(*args))
 		if col, ok := t.column(name); ok {
-			ph = rulesOfDialect(t.Dialect).KeyParameter(ph, col.Type)
+			ph = rulesOfDialect(t.Dialect).keyParameter(ph, col.Type)
 		}
 		parts = append(parts, t.Dialect.Quote(name)+" = "+ph)
 	}
@@ -158,7 +158,7 @@ func (t *EditTarget) Statements(changes []Change) ([]Statement, error) {
 			out = append(out, Statement{SQL: "UPDATE " + table + " SET " + strings.Join(sets, ", ") + " WHERE " + where, Args: args, Want: 1})
 		case ChangeInsert:
 			if len(cols) == 0 {
-				insert := rulesOfDialect(t.Dialect).InsertDefaultRowSQL(table)
+				insert := rulesOfDialect(t.Dialect).insertDefaultRowSQL(table)
 				if insert == "" && len(t.Columns) > 0 {
 					// An engine without DEFAULT VALUES, as Oracle: the first
 					// column's default, which leaves the others theirs.

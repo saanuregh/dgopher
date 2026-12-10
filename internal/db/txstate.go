@@ -323,7 +323,7 @@ func (v txByVerbs) after(e Engine, query string, err error, rollsBackOnTimeout f
 		}
 	case "SAVEPOINT":
 		// SQLite's begins a transaction outside one; MySQL's does not.
-		if isSQL && rules.SavepointBeginsTransaction() && v.tx == TxNone {
+		if isSQL && rules.savepointBeginsTransaction() && v.tx == TxNone {
 			v.tx = TxOpen
 		}
 	case "XA":

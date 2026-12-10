@@ -350,13 +350,13 @@ func BenchmarkBytesLiteralDuckDB64K(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		duckdbEngine{}.BytesLiteral(blob)
+		duckdbEngine{}.bytesLiteral(blob)
 	}
 }
 
 func BenchmarkTextLiteralPostgresBackslash(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		postgresEngine{}.TextLiteral(`C:\path\it's`)
+		postgresEngine{}.textLiteral(`C:\path\it's`)
 	}
 }

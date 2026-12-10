@@ -462,7 +462,7 @@ func (c *Config) port() int {
 // prefer falls back to plain text, which the plain port answers.
 func (c *Config) DefaultPort() int {
 	switch {
-	case c.Engine.Base() == Redis && c.Redis.Mode == RedisSentinel:
+	case c.Engine.IsKeyValue() && c.Redis.Mode == RedisSentinel:
 		return SentinelPort
 	case c.Engine == ClickHouse:
 		secure := c.TLS == TLSRequire || c.TLS == TLSVerifyFull

@@ -83,7 +83,7 @@ func TestScansOf(t *testing.T) {
 		{SQLite, [][]string{{"id", "parent", "notused", "detail"}}, [][][]any{{{int64(2), int64(0), int64(0), "SCAN orders"}}}, ""},
 	} {
 		r, _ := SQL(c.e)
-		if got := scansText(r.ScansOf(c.names, c.rows)); got != c.want {
+		if got := scansText(r.scansOf(c.names, c.rows)); got != c.want {
 			t.Errorf("%s: %q, want %q", c.e, got, c.want)
 		}
 	}
@@ -101,11 +101,11 @@ func TestPinScanCheck(t *testing.T) {
 		if !ok {
 			return "none"
 		}
-		run, ok := r.ScanCheck("SELECT * FROM t")
+		run, ok := r.scanCheck("SELECT * FROM t")
 		if !ok {
 			return "none"
 		}
-		rows, args := r.TableRowsSQL([]Scan{{Schema: "shop", Table: "orders", Step: "Seq Scan", Rows: -1},
+		rows, args := r.tableRowsSQL([]Scan{{Schema: "shop", Table: "orders", Step: "Seq Scan", Rows: -1},
 			{Schema: "shop", Table: "orders", Step: "Seq Scan", Rows: -1}, {Schema: "shop", Table: "lines", Step: "Seq Scan", Rows: 5}})
 		return fmt.Sprintf("before=%q statement=%q offset=%d read=%v discard=%d after=%q rows=%q args=%q",
 			run.Before, run.Statement, run.Offset, run.Read != "", len(run.Discard), run.After, rows, args)

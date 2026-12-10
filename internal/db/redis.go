@@ -61,7 +61,7 @@ func (k *KV) TLSState() string { return k.tlsState }
 // OpenRedis connects to a Redis server, a cluster, or the master Sentinel
 // names, and checks the connection.
 func OpenRedis(ctx context.Context, cfg Config, knownHosts []string) (*KV, error) {
-	if cfg.Engine.Base() != Redis {
+	if !cfg.Engine.IsKeyValue() {
 		return nil, fmt.Errorf("%s is not Redis", cfg.Engine.Label())
 	}
 	if err := cfg.Validate(); err != nil {
@@ -788,9 +788,9 @@ func (redisEngine) Transactions() bool              { return false }
 func (redisEngine) Savepoints() bool                { return false }
 func (redisEngine) TransactionalDDL() bool          { return false }
 func (redisEngine) DatabaseField() (string, string) { return "Database index", "0" }
-func (redisEngine) URLSchemes() []string            { return []string{"redis", "rediss"} }
+func (redisEngine) urlSchemes() []string            { return []string{"redis", "rediss"} }
 
-func (redisEngine) URLTLSParameters() map[string]map[string]TLSMode {
+func (redisEngine) urlTLSParameters() map[string]map[string]TLSMode {
 	return nil
 }
 

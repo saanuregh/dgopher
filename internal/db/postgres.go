@@ -66,7 +66,7 @@ func (s *Session) CopyFrom(ctx context.Context, query string, data io.Reader) (i
 	if err := s.ready(ctx); err != nil {
 		return 0, err
 	}
-	if r, ok := SQL(s.db.Config.Engine); !ok || !r.CopyFromStdin() || s.conn == nil {
+	if r, ok := s.db.rules(); !ok || !r.copyFromStdin() || s.conn == nil {
 		return 0, errors.New("COPY FROM STDIN is PostgreSQL's")
 	}
 	wasTx := s.txState()
@@ -103,9 +103,9 @@ func (postgresEngine) Transactions() bool              { return true }
 func (postgresEngine) Savepoints() bool                { return true }
 func (postgresEngine) TransactionalDDL() bool          { return true }
 func (postgresEngine) DatabaseField() (string, string) { return "Database", "postgres" }
-func (postgresEngine) URLSchemes() []string            { return []string{"postgres", "postgresql"} }
+func (postgresEngine) urlSchemes() []string            { return []string{"postgres", "postgresql"} }
 
-func (postgresEngine) URLTLSParameters() map[string]map[string]TLSMode {
+func (postgresEngine) urlTLSParameters() map[string]map[string]TLSMode {
 	return postgresURLTLS
 }
 
@@ -156,9 +156,9 @@ func (postgresEngine) cancelQuerySQL(int64) string              { return "" }
 func (postgresEngine) connectionIDSQL() string                  { return "" }
 func (postgresEngine) pingAfterError() bool                     { return false }
 func (postgresEngine) takesServerParameters() bool              { return false }
-func (postgresEngine) CopyFromStdin() bool                      { return true }
+func (postgresEngine) copyFromStdin() bool                      { return true }
 func (postgresEngine) CreateFile(context.Context, string) error { return noFileError(Postgres) }
-func (postgresEngine) VersionQuery() string                     { return "SHOW server_version" }
+func (postgresEngine) versionQuery() string                     { return "SHOW server_version" }
 func (postgresEngine) LexDialect() sqltext.Dialect              { return sqltext.Postgres }
 func (postgresEngine) BeginStatement() string                   { return "BEGIN" }
 func (postgresEngine) ReadOnlyBeginSQL() string                 { return "START TRANSACTION READ ONLY" }
@@ -181,7 +181,7 @@ func (postgresEngine) setsAutocommitWords([]string, func() []string) (on, ok boo
 }
 
 func (postgresEngine) beginIsCompound([]string) bool    { return false }
-func (postgresEngine) SavepointBeginsTransaction() bool { return false }
+func (postgresEngine) savepointBeginsTransaction() bool { return false }
 
 // PostgreSQL's VACUUM, CREATE and DROP of a DATABASE or a TABLESPACE,
 // ALTER SYSTEM and the CONCURRENTLY forms of index commands.
@@ -244,28 +244,28 @@ func (postgresEngine) EnumValues(ctx context.Context, d *DB, typ string) ([]stri
 
 func (postgresEngine) ParameterAsText() bool { return true }
 
-func (postgresEngine) TextLiteral(s string) string {
+func (postgresEngine) textLiteral(s string) string {
 	return textLiteral(s, "chr(0)", escapeStringLiteral)
 }
 
-func (postgresEngine) BytesLiteral(b []byte) string {
+func (postgresEngine) bytesLiteral(b []byte) string {
 	return `E'\\x` + hex.EncodeToString(b) + `'::bytea`
 }
 
 func (postgresEngine) BooleansAreNumbers() bool { return false }
-func (postgresEngine) OffsetTimesAsUTC() bool   { return false }
+func (postgresEngine) offsetTimesAsUTC() bool   { return false }
 
-func (postgresEngine) KeyParameter(placeholder, _ string) string { return placeholder }
+func (postgresEngine) keyParameter(placeholder, _ string) string { return placeholder }
 
-func (postgresEngine) CastParameter(placeholder, columnType string) string {
+func (postgresEngine) castParameter(placeholder, columnType string) string {
 	return placeholder + "::text::" + columnType
 }
 
-func (postgresEngine) InsertDefaultRowSQL(table string) string {
+func (postgresEngine) insertDefaultRowSQL(table string) string {
 	return "INSERT INTO " + table + " DEFAULT VALUES"
 }
 
-func (postgresEngine) MaxParameters() int               { return 65535 }
+func (postgresEngine) maxParameters() int               { return 65535 }
 func (postgresEngine) ProfilesInOneQuery() bool         { return false }
 func (postgresEngine) CountSQL(column, _ string) string { return "count(" + column + ")" }
 func (postgresEngine) NullSQL() string                  { return "NULL" }
@@ -305,7 +305,7 @@ func (postgresEngine) JSONPathSQL(column string, path []any, leaf bool) string {
 
 func (postgresEngine) UpsertSQL(u Upsert) string { return upsertOnConflictSQL(u) }
 
-func (postgresEngine) RowLimit(n int) (string, string)      { return limitAtEnd(n) }
+func (postgresEngine) rowLimit(n int) (string, string)      { return limitAtEnd(n) }
 func (postgresEngine) ShownColumnSQL(string, string) string { return "" }
 
 func (postgresEngine) readsAllResults() bool                  { return false }
@@ -315,8 +315,8 @@ func (postgresEngine) sessionStartSQL() []string              { return nil }
 func (postgresEngine) messagesSQL() string                    { return "" }
 func (postgresEngine) transactionStateAndMessagesSQL() string { return "" }
 func (postgresEngine) TakesEffectAtOnce(string) bool          { return false }
-func (postgresEngine) BooleanLiteral(b bool) string           { return booleanWord(b) }
-func (postgresEngine) NonFiniteLiteral(f float64) string {
+func (postgresEngine) booleanLiteral(b bool) string           { return booleanWord(b) }
+func (postgresEngine) nonFiniteLiteral(f float64) string {
 	return standardLiteral(nonFiniteWord(f)) + "::float8"
 }
 

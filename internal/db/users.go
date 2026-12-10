@@ -45,7 +45,7 @@ type Privilege struct {
 func noAccountsError(e Engine) error { return fmt.Errorf("%s has no users the app manages", e.Label()) }
 
 // accountName writes an account as the engine's statements name it.
-func accountName(d Dialect, a Account) string { return rulesOfDialect(d).AccountName(a) }
+func accountName(d Dialect, a Account) string { return rulesOfDialect(d).accountName(a) }
 
 // mysqlAccountName writes an account as MySQL names it, with the host.
 func mysqlAccountName(a Account) string { return Literal(MySQL, a.Name) + "@" + Literal(MySQL, a.Host) }

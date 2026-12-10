@@ -63,9 +63,9 @@ func (clickhouseEngine) Transactions() bool              { return false }
 func (clickhouseEngine) Savepoints() bool                { return false }
 func (clickhouseEngine) TransactionalDDL() bool          { return false }
 func (clickhouseEngine) DatabaseField() (string, string) { return "Database", "" }
-func (clickhouseEngine) URLSchemes() []string            { return []string{"clickhouse", "ch"} }
+func (clickhouseEngine) urlSchemes() []string            { return []string{"clickhouse", "ch"} }
 
-func (clickhouseEngine) URLTLSParameters() map[string]map[string]TLSMode {
+func (clickhouseEngine) urlTLSParameters() map[string]map[string]TLSMode {
 	return clickhouseURLTLS
 }
 
@@ -155,9 +155,9 @@ func (clickhouseEngine) cancelQuerySQL(int64) string               { return "" }
 func (clickhouseEngine) connectionIDSQL() string                   { return "" }
 func (clickhouseEngine) pingAfterError() bool                      { return false }
 func (clickhouseEngine) takesServerParameters() bool               { return true }
-func (clickhouseEngine) CopyFromStdin() bool                       { return false }
+func (clickhouseEngine) copyFromStdin() bool                       { return false }
 func (clickhouseEngine) CreateFile(context.Context, string) error  { return noFileError(ClickHouse) }
-func (clickhouseEngine) VersionQuery() string                      { return "SELECT version()" }
+func (clickhouseEngine) versionQuery() string                      { return "SELECT version()" }
 func (clickhouseEngine) LexDialect() sqltext.Dialect               { return sqltext.ClickHouse }
 func (clickhouseEngine) BeginStatement() string                    { return "BEGIN" }
 func (clickhouseEngine) ReadOnlyBeginSQL() string                  { return "" }
@@ -180,7 +180,7 @@ func (clickhouseEngine) setsAutocommitWords([]string, func() []string) (on, ok b
 }
 
 func (clickhouseEngine) beginIsCompound([]string) bool     { return false }
-func (clickhouseEngine) SavepointBeginsTransaction() bool  { return false }
+func (clickhouseEngine) savepointBeginsTransaction() bool  { return false }
 func (clickhouseEngine) OutsideTransaction(string) bool    { return false }
 func (clickhouseEngine) TableTransactionsSQL() string      { return "" }
 func (clickhouseEngine) TableKeepsTransactions([]any) bool { return true }
@@ -203,19 +203,19 @@ func (clickhouseEngine) Explain(statement string, analyze bool) (ExplainRun, boo
 	return explainWithPrefix("EXPLAIN json = 1, description = 1, indexes = 1 ", statement), true
 }
 
-func (clickhouseEngine) ParsePlan(_ []string, rows [][]any) (*Plan, bool) {
+func (clickhouseEngine) parsePlan(_ []string, rows [][]any) (*Plan, bool) {
 	return parseClickHousePlan(planText(rows))
 }
 
-// ScanCheck is EXPLAIN ESTIMATE: its plan tells no rows, but the estimate
+// scanCheck is EXPLAIN ESTIMATE: its plan tells no rows, but the estimate
 // tells those each MergeTree table's read reads, after its parts and
 // marks are chosen.
-func (clickhouseEngine) ScanCheck(statement string) (ExplainRun, bool) {
+func (clickhouseEngine) scanCheck(statement string) (ExplainRun, bool) {
 	return explainWithPrefix("EXPLAIN ESTIMATE ", statement), true
 }
 
-// ScansOf reads EXPLAIN ESTIMATE's rows, a table each.
-func (clickhouseEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
+// scansOf reads EXPLAIN ESTIMATE's rows, a table each.
+func (clickhouseEngine) scansOf(names [][]string, rows [][][]any) []Scan {
 	var out []Scan
 	for i, cols := range names {
 		database, table, read := slices.Index(cols, "database"), slices.Index(cols, "table"), slices.Index(cols, "rows")
@@ -231,14 +231,14 @@ func (clickhouseEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
 	return out
 }
 
-func (clickhouseEngine) TableRowsSQL([]Scan) (string, []any) { return "", nil }
+func (clickhouseEngine) tableRowsSQL([]Scan) (string, []any) { return "", nil }
 
-// IndexParentsSQL is "": the plans advise no index on a part of a table.
-func (clickhouseEngine) IndexParentsSQL([][2]string) (string, []any) { return "", nil }
+// indexParentsSQL is "": the plans advise no index on a part of a table.
+func (clickhouseEngine) indexParentsSQL([][2]string) (string, []any) { return "", nil }
 
 func (c clickhouseEngine) PreviewNewName(col string) string { return c.Quote(col + " → new") }
 
-func (clickhouseEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
+func (clickhouseEngine) advisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
 	if !strings.HasPrefix(n.Op, "ReadFromMergeTree") {
 		return
 	}
@@ -278,25 +278,25 @@ func (clickhouseEngine) EnumValues(_ context.Context, _ *DB, typ string) ([]stri
 
 func (clickhouseEngine) ParameterAsText() bool { return false }
 
-func (clickhouseEngine) TextLiteral(s string) string {
+func (clickhouseEngine) textLiteral(s string) string {
 	return "'" + clickHouseEscaper.Replace(s) + "'"
 }
 
-func (clickhouseEngine) BytesLiteral(b []byte) string {
+func (clickhouseEngine) bytesLiteral(b []byte) string {
 	return "unhex('" + hex.EncodeToString(b) + "')"
 }
 
 func (clickhouseEngine) BooleansAreNumbers() bool                  { return false }
-func (clickhouseEngine) OffsetTimesAsUTC() bool                    { return true }
-func (clickhouseEngine) KeyParameter(placeholder, _ string) string { return placeholder }
+func (clickhouseEngine) offsetTimesAsUTC() bool                    { return true }
+func (clickhouseEngine) keyParameter(placeholder, _ string) string { return placeholder }
 
-func (clickhouseEngine) CastParameter(placeholder, _ string) string { return placeholder }
+func (clickhouseEngine) castParameter(placeholder, _ string) string { return placeholder }
 
-func (clickhouseEngine) InsertDefaultRowSQL(table string) string {
+func (clickhouseEngine) insertDefaultRowSQL(table string) string {
 	return "INSERT INTO " + table + " DEFAULT VALUES"
 }
 
-func (clickhouseEngine) MaxParameters() int               { return 65535 }
+func (clickhouseEngine) maxParameters() int               { return 65535 }
 func (clickhouseEngine) ProfilesInOneQuery() bool         { return false }
 func (clickhouseEngine) CountSQL(column, _ string) string { return "count(" + column + ")" }
 func (clickhouseEngine) NullSQL() string                  { return "NULL" }
@@ -337,7 +337,7 @@ func (clickhouseEngine) UpsertSQL(u Upsert) string {
 	return "-- ClickHouse has no upsert: a ReplacingMergeTree keeps the last row of a key.\n" + u.InsertSQL()
 }
 
-func (clickhouseEngine) RowLimit(n int) (string, string)      { return limitAtEnd(n) }
+func (clickhouseEngine) rowLimit(n int) (string, string)      { return limitAtEnd(n) }
 func (clickhouseEngine) ShownColumnSQL(string, string) string { return "" }
 
 func (clickhouseEngine) CommonTypes() []string {
@@ -349,7 +349,7 @@ func (clickhouseEngine) FirstColumn() ColumnDesign {
 	return ColumnDesign{Name: "id", PrimaryKey: true, Type: "UInt64"}
 }
 
-func (clickhouseEngine) ColumnTypeFor(duckType string) string {
+func (clickhouseEngine) columnTypeFor(duckType string) string {
 	return columnTypesFor(duckType).clickhouse
 }
 
@@ -357,7 +357,7 @@ func (clickhouseEngine) CanonicalType(typ string) string {
 	return clickhouseCanonical(strings.TrimSpace(typ))
 }
 
-func (clickhouseEngine) ModifyColumnSQL(d Dialect, _ TableDesign, was, now ColumnDesign) ([]string, error) {
+func (clickhouseEngine) modifyColumnSQL(d Dialect, _ TableDesign, was, now ColumnDesign) ([]string, error) {
 	if err := columnChangeError(was, now); err != nil {
 		return nil, err
 	}
@@ -398,15 +398,15 @@ func (clickhouseEngine) RenameColumnSQL(d Dialect, schema, table, column, name s
 	return renameColumnSQL(d, schema, table, column, name)
 }
 
-func (clickhouseEngine) AddColumnSQL(d Dialect, schema, table, definition string) string {
+func (clickhouseEngine) addColumnSQL(d Dialect, schema, table, definition string) string {
 	return addColumnSQL(d, schema, table, definition)
 }
 
-func (clickhouseEngine) DropColumnSQL(d Dialect, schema, table string, c ColumnDesign) []string {
+func (clickhouseEngine) dropColumnSQL(d Dialect, schema, table string, c ColumnDesign) []string {
 	return dropColumnSQL(d, schema, table, c)
 }
 
-func (clickhouseEngine) ColumnCommentSQL(d Dialect, schema, table, column, _, comment string) string {
+func (clickhouseEngine) columnCommentSQL(d Dialect, schema, table, column, _, comment string) string {
 	return columnCommentSQL(d, schema, table, column, comment)
 }
 
@@ -420,9 +420,9 @@ func (clickhouseEngine) TypeOfKind(kind TypeKind, size, scale string) string {
 	return typesOfKind(kind, size, scale).clickhouse
 }
 
-func (clickhouseEngine) NullableWrapper() bool { return true }
+func (clickhouseEngine) nullableWrapper() bool { return true }
 
-func (clickhouseEngine) CreateTableSuffix(d Dialect, t TableDesign, primaryKey []string) string {
+func (clickhouseEngine) createTableSuffix(d Dialect, t TableDesign, primaryKey []string) string {
 	order := "tuple()"
 	if len(primaryKey) > 0 {
 		order = "(" + QuoteNames(d, primaryKey) + ")"
@@ -434,26 +434,26 @@ func (clickhouseEngine) CreateTableSuffix(d Dialect, t TableDesign, primaryKey [
 	return suffix
 }
 
-func (clickhouseEngine) InlineIntegerKey() bool { return false }
-func (clickhouseEngine) PrimaryKeyClause() bool { return false }
+func (clickhouseEngine) inlineIntegerKey() bool { return false }
+func (clickhouseEngine) primaryKeyClause() bool { return false }
 func (clickhouseEngine) RebuildsToAlter() bool  { return false }
 
-func (clickhouseEngine) DropConstraintSQL(d Dialect, kind ConstraintKind, schema, table, name string) string {
+func (clickhouseEngine) dropConstraintSQL(d Dialect, kind ConstraintKind, schema, table, name string) string {
 	return dropConstraintSQL(d, kind, schema, table, name)
 }
 
-func (clickhouseEngine) UniqueAsConstraint() bool       { return false }
-func (clickhouseEngine) ReplacesPrimaryKeyAtOnce() bool { return false }
+func (clickhouseEngine) uniqueAsConstraint() bool       { return false }
+func (clickhouseEngine) replacesPrimaryKeyAtOnce() bool { return false }
 
-func (clickhouseEngine) TableCommentSQL(d Dialect, schema, table, comment string) string {
+func (clickhouseEngine) tableCommentSQL(d Dialect, schema, table, comment string) string {
 	return "ALTER TABLE " + QualifiedName(d, schema, table) + " MODIFY COMMENT " + Literal(d.Engine(), comment)
 }
 
-func (clickhouseEngine) ColumnCommentInline() bool           { return true }
+func (clickhouseEngine) columnCommentInline() bool           { return true }
 func (clickhouseEngine) HasComments() bool                   { return true }
-func (clickhouseEngine) KeepsColumnExtra() bool              { return false }
-func (clickhouseEngine) NotNullLast() bool                   { return false }
-func (clickhouseEngine) AutoIncrementSQL() string            { return "" }
+func (clickhouseEngine) keepsColumnExtra() bool              { return false }
+func (clickhouseEngine) notNullLast() bool                   { return false }
+func (clickhouseEngine) autoIncrementSQL() string            { return "" }
 func (clickhouseEngine) HasAutoNumbering() bool              { return false }
 func (clickhouseEngine) HasForeignKeys() bool                { return false }
 func (clickhouseEngine) HasForeignKeyActions() bool          { return true }
@@ -461,7 +461,7 @@ func (clickhouseEngine) ForeignKeyNamesUniqueInSchema() bool { return false }
 func (clickhouseEngine) HasSecondaryIndexes() bool           { return false }
 func (clickhouseEngine) KeepsKeyNames() bool                 { return true }
 func (clickhouseEngine) NamesConstraintsItself() bool        { return false }
-func (clickhouseEngine) NamesTablesWithinSchema() bool       { return false }
+func (clickhouseEngine) namesTablesWithinSchema() bool       { return false }
 func (clickhouseEngine) IgnoresVarcharLength() bool          { return false }
 
 func (clickhouseEngine) KeysOfMadeTable() string {
@@ -472,7 +472,7 @@ func (clickhouseEngine) FixedKeysNote() string {
 	return "A ClickHouse table's sorting key is fixed when it is made."
 }
 
-func (clickhouseEngine) ReadDesignExtras(context.Context, *DB, *TableDesign) error { return nil }
+func (clickhouseEngine) readDesignExtras(context.Context, *DB, *TableDesign) error { return nil }
 
 func (clickhouseEngine) NormalizeModelTable(t *TableDesign) {
 	// Its sorting key is the primary key's columns, written from them.
@@ -517,7 +517,7 @@ func (clickhouseEngine) AccountPrivileges(ctx context.Context, q Querier, a Acco
 	return showGrants(ctx, q, clickhouseDialect{}.Quote(a.Name))
 }
 
-func (clickhouseEngine) AccountName(a Account) string { return clickhouseDialect{}.Quote(a.Name) }
+func (clickhouseEngine) accountName(a Account) string { return clickhouseDialect{}.Quote(a.Name) }
 
 func (clickhouseEngine) CreateAccountSQL(n NewAccount) (string, error) {
 	name := clickhouseDialect{}.Quote(n.Name)
@@ -571,7 +571,7 @@ func (clickhouseEngine) BackupNote(restore bool) string {
 
 func (clickhouseEngine) BackupChoices() BackupChoices    { return BackupChoices{} }
 func (clickhouseEngine) BackupScope() BackupScope        { return BackupScopeNone }
-func (clickhouseEngine) BackupToolChecksCAOnly(*DB) bool { return false }
+func (clickhouseEngine) backupToolChecksCAOnly(*DB) bool { return false }
 
 func (clickhouseEngine) MaintenanceCommands(quotedTable string) []MaintenanceCommand {
 	return []MaintenanceCommand{
@@ -587,10 +587,10 @@ func (clickhouseEngine) sessionStartSQL() []string              { return nil }
 func (clickhouseEngine) messagesSQL() string                    { return "" }
 func (clickhouseEngine) transactionStateAndMessagesSQL() string { return "" }
 func (clickhouseEngine) TakesEffectAtOnce(string) bool          { return false }
-func (clickhouseEngine) BooleanLiteral(b bool) string           { return booleanWord(b) }
+func (clickhouseEngine) booleanLiteral(b bool) string           { return booleanWord(b) }
 
-// NonFiniteLiteral: ClickHouse reads nan, inf and -inf as numbers.
-func (clickhouseEngine) NonFiniteLiteral(f float64) string {
+// nonFiniteLiteral: ClickHouse reads nan, inf and -inf as numbers.
+func (clickhouseEngine) nonFiniteLiteral(f float64) string {
 	switch {
 	case math.IsNaN(f):
 		return "nan"

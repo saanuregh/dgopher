@@ -26,7 +26,7 @@ const oracleExplainPrefix = "EXPLAIN PLAN SET STATEMENT_ID = '" + oracleStatemen
 const oracleAnalyzeMarker = "/* DGopher Explain Analyze */ "
 
 // oraclePlanColumns are the columns of a plan's step in PLAN_TABLE and
-// V$SQL_PLAN alike, p, as ParsePlan reads them, with the rows of the
+// V$SQL_PLAN alike, p, as parsePlan reads them, with the rows of the
 // table it reads by its statistics.
 const oraclePlanColumns = `p.id, p.parent_id, p.depth, p.operation, p.options, p.object_owner, p.object_name, p.object_type,
   p.cost, p.cardinality, p.bytes, p.time, p.partition_start, p.partition_stop, p.access_predicates, p.filter_predicates,
@@ -83,10 +83,10 @@ func (oracleEngine) Explain(statement string, analyze bool) (ExplainRun, bool) {
 		Discard: []string{oracleDiscardPlanSQL}, ReviewsTyped: true}, true
 }
 
-// ParsePlan reads the rows of oraclePlanSQL, or of
+// parsePlan reads the rows of oraclePlanSQL, or of
 // oracleAnalyzedPlanSQL, a step each, in the order of their IDs, each
 // under the step of its PARENT_ID.
-func (oracleEngine) ParsePlan(cols []string, rows [][]any) (*Plan, bool) {
+func (oracleEngine) parsePlan(cols []string, rows [][]any) (*Plan, bool) {
 	at := map[string]int{}
 	for i, c := range cols {
 		at[strings.ToUpper(c)] = i
@@ -171,7 +171,7 @@ var oracleConverted = regexp.MustCompile(`\b(?:TO_NUMBER|TO_BINARY_DOUBLE|TO_BIN
 // oracleCompared finds the columns a predicate compares, written quoted.
 var oracleCompared = regexp.MustCompile(`"([^"]+)"\s*(?:=|<>|!=|<=|>=|<|>|(?i:like|in|is|between)\b)`)
 
-func (o oracleEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
+func (o oracleEngine) advisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
 	filter := n.Prop("Filter predicates")
 	for _, pred := range []string{n.Prop("Access predicates"), filter} {
 		for _, m := range oracleConverted.FindAllStringSubmatch(pred, -1) {
@@ -203,13 +203,13 @@ func (o oracleEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format s
 	}
 }
 
-func (o oracleEngine) ScanCheck(statement string) (ExplainRun, bool) {
+func (o oracleEngine) scanCheck(statement string) (ExplainRun, bool) {
 	return o.Explain(statement, false)
 }
 
-// ScansOf takes a full scan of a table, with the rows its statistics
+// scansOf takes a full scan of a table, with the rows its statistics
 // hold (table_rows), -1 for a table never analyzed.
-func (oracleEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
+func (oracleEngine) scansOf(names [][]string, rows [][][]any) []Scan {
 	return planScans(Oracle, names, rows, func(n *PlanNode) (Scan, bool) {
 		if !strings.HasPrefix(n.Op, "TABLE ACCESS") || !strings.HasSuffix(n.Op, " FULL") {
 			return Scan{}, false
@@ -218,10 +218,10 @@ func (oracleEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
 	})
 }
 
-func (oracleEngine) TableRowsSQL([]Scan) (string, []any) { return "", nil }
+func (oracleEngine) tableRowsSQL([]Scan) (string, []any) { return "", nil }
 
-// IndexParentsSQL is "": the plans advise no index on a part of a table.
-func (oracleEngine) IndexParentsSQL([][2]string) (string, []any) { return "", nil }
+// indexParentsSQL is "": the plans advise no index on a part of a table.
+func (oracleEngine) indexParentsSQL([][2]string) (string, []any) { return "", nil }
 
 // PreviewNewName ends the name with _new, not " → new": a name holds 128
 // bytes, and a database whose character set is not AL32UTF8 may hold no

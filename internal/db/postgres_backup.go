@@ -70,7 +70,7 @@ func (postgresEngine) BackupChoices() BackupChoices {
 }
 
 func (postgresEngine) BackupScope() BackupScope        { return BackupScopeDatabase }
-func (postgresEngine) BackupToolChecksCAOnly(*DB) bool { return false }
+func (postgresEngine) backupToolChecksCAOnly(*DB) bool { return false }
 
 func (postgresEngine) MaintenanceCommands(quotedTable string) []MaintenanceCommand {
 	return []MaintenanceCommand{

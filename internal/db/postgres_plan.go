@@ -10,24 +10,34 @@ import (
 )
 
 func (postgresEngine) Explain(statement string, analyze bool) (ExplainRun, bool) {
+	return postgresExplain(statement, analyze)
+}
+
+func postgresExplain(statement string, analyze bool) (ExplainRun, bool) {
 	if analyze {
 		return explainWithPrefix("EXPLAIN (ANALYZE, BUFFERS, VERBOSE, FORMAT JSON) ", statement), true
 	}
 	return explainWithPrefix("EXPLAIN (VERBOSE, FORMAT JSON) ", statement), true
 }
 
-func (postgresEngine) ParsePlan(_ []string, rows [][]any) (*Plan, bool) {
+func (postgresEngine) parsePlan(_ []string, rows [][]any) (*Plan, bool) {
 	return parsePostgresPlan(planText(rows))
 }
 
-func (p postgresEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
+func (postgresEngine) advisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
+	postgresAdvisePlanStep(postgresDialect{}, n, add)
+}
+
+// postgresAdvisePlanStep is advisePlanStep for PostgreSQL and its
+// flavors, whose own dialect d writes the index it suggests.
+func postgresAdvisePlanStep(d Dialect, n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
 	switch {
 	case strings.HasPrefix(n.Op, "Seq Scan"):
 		// Only a plan that ran tells how few rows the filter keeps.
 		removed, _ := strconv.ParseFloat(n.Prop("Rows Removed by Filter"), 64)
 		if filter := n.Prop("Filter"); filter != "" && removed >= adviseRows && removed > 10*rowsOf(n) {
 			add(n, "Seq Scan reads every row of %s to keep the few of %s: an index on (%s) may let it read only those.", n.Target, filter, columnsIn(filter, n.Prop("Alias"))).
-				suggestIndex(p.dialect(), n.Prop("Schema"), n.Prop("Relation Name"), indexColumns(filter, n.Prop("Alias")), nil)
+				suggestIndex(d, n.Prop("Schema"), n.Prop("Relation Name"), indexColumns(filter, n.Prop("Alias")), nil)
 		}
 	case n.Op == "Sort" && n.Prop("Sort Space Type") == "Disk":
 		add(n, "The sort spills to disk (%s kB): more work_mem, or an index in the sort's order, avoids it.", n.Prop("Sort Space Used"))
@@ -43,11 +53,11 @@ func (p postgresEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format
 	}
 }
 
-func (p postgresEngine) ScanCheck(statement string) (ExplainRun, bool) {
-	return p.Explain(statement, false)
+func (postgresEngine) scanCheck(statement string) (ExplainRun, bool) {
+	return postgresExplain(statement, false)
 }
 
-func (postgresEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
+func (postgresEngine) scansOf(names [][]string, rows [][][]any) []Scan {
 	return planScans(Postgres, names, rows, postgresScan)
 }
 
@@ -60,29 +70,29 @@ func postgresScan(n *PlanNode) (Scan, bool) {
 	return Scan{Schema: n.Prop("Schema"), Table: n.Prop("Relation Name"), Step: n.Op, Rows: -1}, true
 }
 
-// TableRowsSQL reads pg_class's reltuples, the rows the last VACUUM or
+// tableRowsSQL reads pg_class's reltuples, the rows the last VACUUM or
 // ANALYZE counted; -1 for a table never counted.
-func (p postgresEngine) TableRowsSQL(scans []Scan) (string, []any) {
+func (postgresEngine) tableRowsSQL(scans []Scan) (string, []any) {
 	tables := unknownRowScans(scans)
 	if len(tables) == 0 {
 		return "", nil
 	}
 	return "SELECT n.nspname, c.relname, c.reltuples FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE (n.nspname, c.relname) IN (" +
-		p.tablePairs(len(tables)) + ")", flatPairs(tables)
+		postgresTablePairs(len(tables)) + ")", flatPairs(tables)
 }
 
-// IndexParentsSQL finds the partitioned table at the top of each
+// indexParentsSQL finds the partitioned table at the top of each
 // partition's, as rows of (schema, table, its schema, its table); a table
 // that is no partition is left out. A table without its schema, as a plan
 // without VERBOSE names it, is found on the search path.
-func (p postgresEngine) IndexParentsSQL(tables [][2]string) (string, []any) {
-	return p.indexParentsSQL(tables, "")
+func (postgresEngine) indexParentsSQL(tables [][2]string) (string, []any) {
+	return postgresIndexParentsSQL(tables, "")
 }
 
-// indexParentsSQL is IndexParentsSQL, the tables matching also taken as
-// parts, as TimescaleDB's chunks of their hypertable, which are no
-// partitions.
-func (p postgresEngine) indexParentsSQL(tables [][2]string, also string) (string, []any) {
+// postgresIndexParentsSQL is indexParentsSQL, the tables matching also
+// taken as parts, as TimescaleDB's chunks of their hypertable, which are
+// no partitions.
+func postgresIndexParentsSQL(tables [][2]string, also string) (string, []any) {
 	if len(tables) == 0 {
 		return "", nil
 	}
@@ -90,7 +100,7 @@ func (p postgresEngine) indexParentsSQL(tables [][2]string, also string) (string
 	if also != "" {
 		part = "(" + part + " OR " + also + ")"
 	}
-	return `WITH RECURSIVE asked(schema, tab) AS (VALUES ` + p.tablePairs(len(tables)) + `),
+	return `WITH RECURSIVE asked(schema, tab) AS (VALUES ` + postgresTablePairs(len(tables)) + `),
 up(schema, tab, parent) AS (
   SELECT a.schema, a.tab, i.inhparent
   FROM asked a
@@ -107,12 +117,13 @@ FROM up JOIN pg_class c ON c.oid = up.parent JOIN pg_namespace n ON n.oid = c.re
 WHERE NOT c.relispartition`, flatPairs(tables)
 }
 
-// tablePairs are the placeholders of n (schema, table) pairs, as
+// postgresTablePairs are the placeholders of n (schema, table) pairs, as
 // flatPairs gives their values.
-func (p postgresEngine) tablePairs(n int) string {
+func postgresTablePairs(n int) string {
+	d := postgresDialect{}
 	pairs := make([]string, n)
 	for i := range pairs {
-		pairs[i] = "(" + p.Placeholder(2*i+1) + ", " + p.Placeholder(2*i+2) + ")"
+		pairs[i] = "(" + d.Placeholder(2*i+1) + ", " + d.Placeholder(2*i+2) + ")"
 	}
 	return strings.Join(pairs, ", ")
 }
@@ -126,7 +137,7 @@ func flatPairs(tables [][2]string) []any {
 	return args
 }
 
-func (p postgresEngine) PreviewNewName(col string) string { return p.Quote(col + " → new") }
+func (postgresEngine) PreviewNewName(col string) string { return quoteDouble(col + " → new") }
 
 func parsePostgresPlan(text string) (*Plan, bool) {
 	var doc []map[string]any

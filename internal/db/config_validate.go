@@ -88,7 +88,7 @@ func (c *Config) validateTLS() []string {
 }
 
 func (c *Config) validateRedisDatabase() []string {
-	if c.Engine.Base() == Redis && c.Database != "" {
+	if c.Engine.IsKeyValue() && c.Database != "" {
 		var n int
 		if _, err := fmt.Sscanf(c.Database, "%d", &n); err != nil || n < 0 {
 			return []string{"the " + c.Engine.Label() + " database must be a number such as 0"}
@@ -102,7 +102,7 @@ func (c *Config) validateRedisDatabase() []string {
 // validateRedis checks Redis's mode and its nodes.
 func (c *Config) validateRedis() []string {
 	var errs []string
-	if c.Engine.Base() == Redis {
+	if c.Engine.IsKeyValue() {
 		switch c.Redis.Mode {
 		case RedisStandalone, RedisCluster:
 		case RedisSentinel:

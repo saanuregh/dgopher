@@ -166,7 +166,7 @@ const (
 // filter run as chunks decompress is the step's detail.
 func TestTimescaleDBParsePlan(t *testing.T) {
 	r, _ := SQL(TimescaleDB)
-	p, ok := r.ParsePlan(nil, [][]any{{timescaleChunkAppend}})
+	p, ok := r.parsePlan(nil, [][]any{{timescaleChunkAppend}})
 	if !ok {
 		t.Fatal("not parsed")
 	}
@@ -176,7 +176,7 @@ func TestTimescaleDBParsePlan(t *testing.T) {
 	if !slices.Equal(ops, want) {
 		t.Errorf("steps %q, want %q", ops, want)
 	}
-	p, ok = r.ParsePlan(nil, [][]any{{timescaleVectorizedFilter}})
+	p, ok = r.parsePlan(nil, [][]any{{timescaleVectorizedFilter}})
 	if !ok || p.Root.Op != "Custom Scan (ColumnarScan)" || p.Root.Detail != "Vectorized Filter: (_hyper_5_16_chunk.v > '0.5'::double precision)" ||
 		p.Root.Target != "_hyper_5_16_chunk" {
 		t.Errorf("%+v", p.Root)
@@ -184,10 +184,10 @@ func TestTimescaleDBParsePlan(t *testing.T) {
 	// PostgreSQL names any extension's custom scan by its provider, as
 	// Citus's; the vectorized filter is TimescaleDB's alone.
 	pg, _ := SQL(Postgres)
-	if p, _ := pg.ParsePlan(nil, [][]any{{timescaleChunkAppend}}); p.Root.Children[0].Op != "Custom Scan (ChunkAppend)" {
+	if p, _ := pg.parsePlan(nil, [][]any{{timescaleChunkAppend}}); p.Root.Children[0].Op != "Custom Scan (ChunkAppend)" {
 		t.Errorf("PostgreSQL's step %q", p.Root.Children[0].Op)
 	}
-	if p, _ := pg.ParsePlan(nil, [][]any{{timescaleVectorizedFilter}}); p.Root.Detail != "" {
+	if p, _ := pg.parsePlan(nil, [][]any{{timescaleVectorizedFilter}}); p.Root.Detail != "" {
 		t.Errorf("PostgreSQL's detail %q", p.Root.Detail)
 	}
 }

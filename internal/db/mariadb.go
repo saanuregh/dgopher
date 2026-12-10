@@ -87,7 +87,7 @@ func (mariadbEngine) Label() string        { return "MariaDB" }
 func (mariadbEngine) Base() Engine         { return MySQL }
 func (mariadbEngine) ColorHex() string     { return "#c0765a" }
 func (mariadbEngine) Mark() string         { return "MA" }
-func (mariadbEngine) URLSchemes() []string { return []string{"mariadb"} }
+func (mariadbEngine) urlSchemes() []string { return []string{"mariadb"} }
 
 func (mariadbEngine) CreateFile(context.Context, string) error { return noFileError(MariaDB) }
 
@@ -114,7 +114,7 @@ func (mariadbEngine) commitsImplicitlyWords(words []string, all func() []string)
 	return commitsImplicitly(words, all)
 }
 
-func (mariadbEngine) ReadDesignExtras(ctx context.Context, d *DB, t *TableDesign) error {
+func (mariadbEngine) readDesignExtras(ctx context.Context, d *DB, t *TableDesign) error {
 	return readMySQLDesign(ctx, d, t, mariadbDefault, mariadbCatalog)
 }
 
@@ -127,13 +127,13 @@ func mariadbDefault(def *string, _, _ string) string {
 	return *def
 }
 
-// DropConstraintSQL: MariaDB drops a check by DROP CONSTRAINT; it has no
+// dropConstraintSQL: MariaDB drops a check by DROP CONSTRAINT; it has no
 // DROP CHECK.
-func (m mariadbEngine) DropConstraintSQL(d Dialect, kind ConstraintKind, schema, table, name string) string {
+func (m mariadbEngine) dropConstraintSQL(d Dialect, kind ConstraintKind, schema, table, name string) string {
 	if kind == ConstraintCheck {
 		return "ALTER TABLE " + QualifiedName(d, schema, table) + " DROP CONSTRAINT " + d.Quote(name)
 	}
-	return m.mysqlEngine.DropConstraintSQL(d, kind, schema, table, name)
+	return m.mysqlEngine.dropConstraintSQL(d, kind, schema, table, name)
 }
 
 // ActivityPages: MariaDB has no performance_schema.data_locks, and starts
@@ -170,17 +170,17 @@ func (mariadbEngine) Explain(statement string, analyze bool) (ExplainRun, bool) 
 	return explainWithPrefix("EXPLAIN FORMAT=JSON ", statement), true
 }
 
-func (mariadbEngine) ParsePlan(_ []string, rows [][]any) (*Plan, bool) {
+func (mariadbEngine) parsePlan(_ []string, rows [][]any) (*Plan, bool) {
 	return parseMariaDBPlan(planText(rows))
 }
 
-func (m mariadbEngine) ScanCheck(statement string) (ExplainRun, bool) {
+func (m mariadbEngine) scanCheck(statement string) (ExplainRun, bool) {
 	return m.Explain(statement, false)
 }
 
-// ScansOf takes a table's access_type ALL, read as a Table scan, of a
+// scansOf takes a table's access_type ALL, read as a Table scan, of a
 // table of the server's: not one the query made, as <derived2>.
-func (mariadbEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
+func (mariadbEngine) scansOf(names [][]string, rows [][][]any) []Scan {
 	return planScans(MariaDB, names, rows, func(n *PlanNode) (Scan, bool) {
 		if n.Op != mariadbAccess["ALL"] || n.Target == "" || strings.HasPrefix(n.Target, "<") {
 			return Scan{}, false
@@ -189,7 +189,7 @@ func (mariadbEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
 	})
 }
 
-func (mariadbEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
+func (mariadbEngine) advisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
 	adviseMySQLFamilyStep("MariaDB", n, add)
 	if n.Op == mariadbBlockJoin && len(n.Children) == 1 && rowsOf(n.Children[0]) >= adviseRows {
 		add(n, "A block nested-loop join compares the rows of %s with each batch of the rows before it: an index on its join columns may let MariaDB look them up instead.",
@@ -295,7 +295,7 @@ func (mariadbEngine) AccountForm() AccountFormFields {
 	return AccountFormFields{Host: true, RoleWithoutHost: true, GrantTargetLabel: "Database"}
 }
 
-func (mariadbEngine) AccountName(a Account) string { return mariadbAccountName(a) }
+func (mariadbEngine) accountName(a Account) string { return mariadbAccountName(a) }
 
 // mariadbAccountName writes an account as MariaDB names it: a user with
 // its host, a role, which has none, alone.
@@ -374,6 +374,6 @@ func (mariadbEngine) BackupNote(restore bool) string {
 		"mariadb-dump, or mysqldump where it is missing, writes it, in one transaction, with routines, triggers and events; one must be installed.")
 }
 
-// BackupToolChecksCAOnly: mariadb-dump has no check of the CA alone; under
+// backupToolChecksCAOnly: mariadb-dump has no check of the CA alone; under
 // verify-full it checks the server's name too.
-func (mariadbEngine) BackupToolChecksCAOnly(*DB) bool { return false }
+func (mariadbEngine) backupToolChecksCAOnly(*DB) bool { return false }

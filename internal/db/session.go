@@ -89,7 +89,7 @@ func (s *Session) connect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if r, ok := SQL(s.db.Config.Engine); ok && r.connectionIDSQL() != "" {
+	if r, ok := s.db.rules(); ok && r.connectionIDSQL() != "" {
 		// Remembered to cancel queries with KILL QUERY from another
 		// connection (watchCancel): the driver only drops its own. 0, which
 		// sends no KILL, when unread: the id of a lost connection could be
@@ -100,7 +100,7 @@ func (s *Session) connect(ctx context.Context) error {
 		}
 		s.connectionID = id
 	}
-	if r, ok := SQL(s.db.Config.Engine); ok {
+	if r, ok := s.db.rules(); ok {
 		for _, text := range r.sessionStartSQL() {
 			if _, err := conn.ExecContext(ctx, text); err != nil {
 				discard(conn)
@@ -130,7 +130,7 @@ func (s *Session) Close() error {
 	// only a transaction this session began, not another editor's.
 	if s.db.single {
 		s.rollBackOwnSharedTx()
-	} else if r, ok := SQL(s.db.Config.Engine); ok && r.driverCommitsStatements() && s.conn != nil {
+	} else if r, ok := s.db.rules(); ok && r.driverCommitsStatements() && s.conn != nil {
 		txErr = s.rollBackBeforeLogoff()
 	} else if s.txState() != TxNone {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -262,7 +262,7 @@ func (s *Session) retry(ctx context.Context, err error, wasTx TxState) bool {
 // connection not gone, the error is ErrTxMayBeCommitted.
 func (s *Session) drop() error {
 	var err error
-	if r, ok := SQL(s.db.Config.Engine); ok && r.driverCommitsStatements() && s.conn != nil {
+	if r, ok := s.db.rules(); ok && r.driverCommitsStatements() && s.conn != nil {
 		err = s.rollBackBeforeLogoff()
 	}
 	discard(s.conn)
@@ -325,7 +325,7 @@ func (s *Session) afterError(err error, wasTx TxState) error {
 		return err
 	}
 	lost := connectionLost(err)
-	r, ok := SQL(s.db.Config.Engine)
+	r, ok := s.db.rules()
 	if !lost && ok && r.execUnprepared() {
 		// pgx's connection, which PostgreSQL's family runs on, may have
 		// closed with an ordinary error.

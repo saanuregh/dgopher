@@ -1636,7 +1636,7 @@ func TestPinParsePlan(t *testing.T) {
 				continue
 			}
 			for _, s := range samples {
-				p, ok := r.ParsePlan(s.cols, s.rows)
+				p, ok := r.parsePlan(s.cols, s.rows)
 				got := "none"
 				if ok {
 					got = p.Root.Op + " / " + p.Root.Target

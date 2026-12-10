@@ -126,7 +126,7 @@ func ReadTableDesign(ctx context.Context, d *DB, obj Object) (TableDesign, error
 		if c.HasDefault {
 			cd.Default = c.Default
 		}
-		if r.NullableWrapper() {
+		if r.nullableWrapper() {
 			if inner, ok := strings.CutPrefix(c.Type, "Nullable("); ok {
 				cd.Type, cd.Nullable = strings.TrimSuffix(inner, ")"), true
 			}
@@ -153,7 +153,7 @@ func ReadTableDesign(ctx context.Context, d *DB, obj Object) (TableDesign, error
 			RefSchema: fk.RefSchema, RefTable: fk.RefTable, RefColumns: fk.RefColumns, OnDelete: fk.OnDelete, OnUpdate: fk.OnUpdate,
 			Definition: fk.Definition})
 	}
-	err = r.ReadDesignExtras(ctx, d, &t)
+	err = r.readDesignExtras(ctx, d, &t)
 	return t, err
 }
 

@@ -2,6 +2,7 @@ package db
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -114,30 +115,6 @@ func clickhouseCanonical(t string) string {
 		return "UUID"
 	}
 	return "VARCHAR"
-}
-
-// CopyDesign is the design of a table to copy another's rows into, on
-// the same engine or another: the same columns, as nullable, the same
-// primary key, typed as the target holds their values exactly; on the
-// same engine, as they were.
-func CopyDesign(from Engine, cols []Column, to Engine, schema, table string) TableDesign {
-	t := TableDesign{Schema: schema, Name: table}
-	r, ok := SQL(to)
-	wrapsNullable := ok && r.NullableWrapper()
-	for _, c := range cols {
-		typ := c.Type
-		switch {
-		case from != to:
-			typ = ColumnType(to, CanonicalType(from, c.Type))
-		case wrapsNullable:
-			// The design writes Nullable itself, from Nullable.
-			if inner, ok := strings.CutPrefix(typ, "Nullable("); ok {
-				typ = strings.TrimSuffix(inner, ")")
-			}
-		}
-		t.Columns = append(t.Columns, ColumnDesign{Name: c.Name, Type: typ, Nullable: c.Nullable && !c.PrimaryKey, PrimaryKey: c.PrimaryKey})
-	}
-	return t
 }
 
 var (
@@ -337,4 +314,264 @@ func typesOfKind(kind TypeKind, size, scale string) engineTypes {
 		return engineTypes{"jsonb", "JSON", "TEXT", "String", "JSON"}
 	}
 	return engineTypes{"bytea", "LONGBLOB", "BLOB", "String", "BLOB"}
+}
+
+var duckDecimal = regexp.MustCompile(`^DECIMAL\((\d+),\s*(\d+)\)$`)
+
+// ColumnType is the type of an engine's column that holds a DuckDB type's
+// values exactly, as a file read by DuckDB gives them: SQLite keeps as
+// text what its numbers and dates would round or lose. An engine without
+// SQL rules gets DuckDB's.
+func ColumnType(e Engine, duckType string) string {
+	if r, ok := SQL(e); ok {
+		return r.columnTypeFor(duckType)
+	}
+	return columnTypesFor(duckType).duckdb
+}
+
+// engineTypes are a type of each engine.
+type engineTypes struct{ postgres, mysql, sqlite, clickhouse, duckdb string }
+
+// columnTypesFor are the types of each engine's column that hold a DuckDB
+// type's values exactly.
+func columnTypesFor(duckType string) engineTypes {
+	t := strings.ToUpper(strings.TrimSpace(duckType))
+	if m := duckDecimal.FindStringSubmatch(t); m != nil {
+		p, _ := strconv.Atoi(m[1])
+		dec := "(" + m[1] + "," + m[2] + ")"
+		sqlite := "NUMERIC"
+		if p > 15 {
+			sqlite = "TEXT" // past a float's digits, which NUMERIC rounds to
+		}
+		return engineTypes{"numeric" + dec, "DECIMAL" + dec, sqlite, "Decimal" + dec, "DECIMAL" + dec}
+	}
+	switch t {
+	case "BOOLEAN":
+		return engineTypes{"boolean", "BOOLEAN", "INTEGER", "Bool", "BOOLEAN"}
+	case "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "UTINYINT", "USMALLINT", "UINTEGER":
+		return engineTypes{"bigint", "BIGINT", "INTEGER", "Int64", "BIGINT"}
+	case "UBIGINT", "HUGEINT", "UHUGEINT":
+		return engineTypes{"numeric(39,0)", "DECIMAL(39,0)", "TEXT", "Int128", "HUGEINT"}
+	case "FLOAT":
+		return engineTypes{"real", "FLOAT", "REAL", "Float32", "FLOAT"}
+	case "DOUBLE":
+		return engineTypes{"double precision", "DOUBLE", "REAL", "Float64", "DOUBLE"}
+	case "DATE":
+		return engineTypes{"date", "DATE", "TEXT", "Date32", "DATE"}
+	case "TIMESTAMP", "TIMESTAMP_S", "TIMESTAMP_MS", "TIMESTAMP_NS":
+		return engineTypes{"timestamp", "DATETIME(6)", "TEXT", "DateTime64(6)", "TIMESTAMP"}
+	case "TIMESTAMP WITH TIME ZONE", "TIMESTAMPTZ":
+		return engineTypes{"timestamptz", "DATETIME(6)", "TEXT", "DateTime64(6, 'UTC')", "TIMESTAMPTZ"}
+	case "TIME":
+		return engineTypes{"time", "TIME(6)", "TEXT", "String", "TIME"}
+	case "UUID":
+		return engineTypes{"uuid", "CHAR(36)", "TEXT", "UUID", "UUID"}
+	case "JSON":
+		return engineTypes{"jsonb", "JSON", "TEXT", "String", "JSON"}
+	case "BLOB":
+		return engineTypes{"bytea", "LONGBLOB", "BLOB", "String", "BLOB"}
+	}
+	return engineTypes{"text", "LONGTEXT", "TEXT", "String", "VARCHAR"}
+}
+
+// ShortType is a column's type as a narrow place shows it, as a diagram's
+// box or the navigator's row: the SQL standard's long names by the short
+// ones PostgreSQL also takes, as varchar for character varying.
+func ShortType(typ string) string {
+	for _, a := range shortTypeAliases {
+		if rest, ok := strings.CutPrefix(typ, a.long); ok && (rest == "" || rest[0] == '(' || rest[0] == '[') {
+			typ = a.short + rest
+			break
+		}
+	}
+	// A precision before the zone, as timestamp(3) with time zone.
+	for _, z := range []struct{ suffix, base, short string }{
+		{" with time zone", "timestamp", "timestamptz"}, {" with time zone", "time", "timetz"},
+		{" without time zone", "timestamp", "timestamp"}, {" without time zone", "time", "time"},
+	} {
+		if head, ok := strings.CutSuffix(typ, z.suffix); ok {
+			if rest, ok := strings.CutPrefix(head, z.base); ok && (rest == "" || rest[0] == '(') {
+				return z.short + rest
+			}
+		}
+	}
+	return typ
+}
+
+var shortTypeAliases = []struct{ long, short string }{
+	{"character varying", "varchar"}, {"character", "char"}, {"bit varying", "varbit"},
+}
+
+// sqlserverColumnType is the type of a SQL Server column that holds a
+// DuckDB type's values exactly (ColumnType).
+func sqlserverColumnType(duckType string) string {
+	t := strings.ToUpper(strings.TrimSpace(duckType))
+	if m := duckDecimal.FindStringSubmatch(t); m != nil {
+		return "decimal(" + m[1] + "," + m[2] + ")"
+	}
+	switch t {
+	case "BOOLEAN":
+		return "bit"
+	case "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "UTINYINT", "USMALLINT", "UINTEGER":
+		return "bigint"
+	case "UBIGINT", "HUGEINT", "UHUGEINT":
+		return "decimal(38,0)"
+	case "FLOAT":
+		return "real"
+	case "DOUBLE":
+		return "float"
+	case "DATE":
+		return "date"
+	case "TIMESTAMP", "TIMESTAMP_S", "TIMESTAMP_MS", "TIMESTAMP_NS":
+		return "datetime2(7)"
+	case "TIMESTAMP WITH TIME ZONE", "TIMESTAMPTZ":
+		return "datetimeoffset(7)"
+	case "TIME":
+		return "time(7)"
+	case "UUID":
+		return "uniqueidentifier"
+	case "BLOB":
+		return "varbinary(max)"
+	}
+	return "nvarchar(max)"
+}
+
+// sqlserverTypeOfKind is SQL Server's type of a kind (TypeOfKind).
+func sqlserverTypeOfKind(kind TypeKind, size, scale string) string {
+	switch kind {
+	case TypeKindSmallint:
+		return "smallint"
+	case TypeKindInteger:
+		return "int"
+	case TypeKindBigint:
+		return "bigint"
+	case TypeKindDecimal:
+		if size == "" {
+			return "decimal(38,10)"
+		}
+		if scale == "" {
+			scale = "0"
+		}
+		return "decimal(" + size + "," + scale + ")"
+	case TypeKindReal:
+		return "real"
+	case TypeKindDouble:
+		return "float"
+	case TypeKindBoolean:
+		return "bit"
+	case TypeKindVarchar:
+		if size == "" {
+			return "nvarchar(max)"
+		}
+		return "nvarchar(" + size + ")"
+	case TypeKindChar:
+		if size == "" {
+			return "nchar(1)"
+		}
+		return "nchar(" + size + ")"
+	case TypeKindText, TypeKindJSON:
+		return "nvarchar(max)"
+	case TypeKindDate:
+		return "date"
+	case TypeKindTime:
+		return "time(7)"
+	case TypeKindTimestamp:
+		return "datetime2(7)"
+	case TypeKindTimestampTZ:
+		return "datetimeoffset(7)"
+	case TypeKindUUID:
+		return "uniqueidentifier"
+	case TypeKindBlob:
+		return "varbinary(max)"
+	}
+	return "nvarchar(max)"
+}
+
+// oracleColumnType is the Oracle type holding a DuckDB type's values: DATE
+// keeps a time too, and Oracle before 23ai has no BOOLEAN.
+func oracleColumnType(duckType string) string {
+	t := strings.ToUpper(strings.TrimSpace(duckType))
+	if m := duckDecimal.FindStringSubmatch(t); m != nil {
+		return "NUMBER(" + m[1] + "," + m[2] + ")"
+	}
+	switch t {
+	case "BOOLEAN":
+		return "NUMBER(1)"
+	case "TINYINT", "SMALLINT", "UTINYINT":
+		return "NUMBER(5)"
+	case "INTEGER", "USMALLINT":
+		return "NUMBER(10)"
+	case "BIGINT", "UINTEGER":
+		return "NUMBER(19)"
+	case "UBIGINT", "HUGEINT", "UHUGEINT":
+		return "NUMBER(38)"
+	case "FLOAT":
+		return "BINARY_FLOAT"
+	case "DOUBLE":
+		return "BINARY_DOUBLE"
+	case "DATE":
+		return "DATE"
+	case "TIMESTAMP", "TIMESTAMP_S", "TIMESTAMP_MS":
+		return "TIMESTAMP(6)"
+	case "TIMESTAMP_NS":
+		return "TIMESTAMP(9)"
+	case "TIMESTAMP WITH TIME ZONE", "TIMESTAMPTZ":
+		return "TIMESTAMP(6) WITH TIME ZONE"
+	case "UUID":
+		return "VARCHAR2(36)"
+	case "BLOB":
+		return "BLOB"
+	}
+	return "CLOB"
+}
+
+// oracleTypeOfKind is Oracle's type of a kind (TypeOfKind).
+func oracleTypeOfKind(kind TypeKind, size, scale string) string {
+	switch kind {
+	case TypeKindSmallint:
+		return "NUMBER(5)"
+	case TypeKindInteger:
+		return "NUMBER(10)"
+	case TypeKindBigint:
+		return "NUMBER(19)"
+	case TypeKindDecimal:
+		if size == "" {
+			return "NUMBER"
+		}
+		if scale == "" {
+			scale = "0"
+		}
+		return "NUMBER(" + size + "," + scale + ")"
+	case TypeKindReal:
+		return "BINARY_FLOAT"
+	case TypeKindDouble:
+		return "BINARY_DOUBLE"
+	case TypeKindBoolean:
+		return "NUMBER(1)"
+	case TypeKindVarchar:
+		if size == "" {
+			return "VARCHAR2(4000)"
+		}
+		return "VARCHAR2(" + size + ")"
+	case TypeKindChar:
+		if size == "" {
+			return "CHAR(1)"
+		}
+		return "CHAR(" + size + ")"
+	case TypeKindText, TypeKindJSON:
+		return "CLOB"
+	case TypeKindDate:
+		return "DATE"
+	case TypeKindTime:
+		return "VARCHAR2(18)"
+	case TypeKindTimestamp:
+		return "TIMESTAMP(6)"
+	case TypeKindTimestampTZ:
+		return "TIMESTAMP(6) WITH TIME ZONE"
+	case TypeKindUUID:
+		return "VARCHAR2(36)"
+	case TypeKindBlob:
+		return "BLOB"
+	}
+	return ""
 }

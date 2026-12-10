@@ -173,25 +173,25 @@ func Literal(e Engine, v any) string {
 		return "NULL"
 	case bool:
 		if r, ok := SQL(e); ok {
-			return r.BooleanLiteral(x)
+			return r.booleanLiteral(x)
 		}
 		return booleanWord(x)
 	case []byte:
 		if r, ok := SQL(e); ok {
-			return r.BytesLiteral(x)
+			return r.bytesLiteral(x)
 		}
 		return hexLiteral(x)
 	}
 	if f, ok := nonFinite(v); ok {
 		if r, ok := SQL(e); ok {
-			return r.NonFiniteLiteral(f)
+			return r.nonFiniteLiteral(f)
 		}
 	}
 	if IsNumeric(v) {
 		return Display(v)
 	}
 	if r, ok := SQL(e); ok {
-		return r.TextLiteral(Display(v))
+		return r.textLiteral(Display(v))
 	}
 	return textLiteral(Display(v), "chr(0)", standardLiteral)
 }

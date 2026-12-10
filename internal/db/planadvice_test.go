@@ -20,7 +20,7 @@ func TestIndexSuggestions(t *testing.T) {
 	}
 	parse := func(e Engine, cols []string, rows [][]any) *Plan {
 		r, _ := SQL(e)
-		p, ok := r.ParsePlan(cols, rows)
+		p, ok := r.parsePlan(cols, rows)
 		if !ok {
 			t.Fatalf("%s: no plan", e)
 		}

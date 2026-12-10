@@ -12,7 +12,7 @@ func (valkeyEngine) Base() Engine  { return Redis }
 // ColorHex is the blue of Valkey's logo: the project publishes no colour.
 func (valkeyEngine) ColorHex() string     { return "#6983ff" }
 func (valkeyEngine) Mark() string         { return "VK" }
-func (valkeyEngine) URLSchemes() []string { return []string{"valkey", "valkeys"} }
+func (valkeyEngine) urlSchemes() []string { return []string{"valkey", "valkeys"} }
 
 // ClusterDatabases: from Valkey 9.0, with the servers' cluster-databases.
 func (valkeyEngine) ClusterDatabases() bool { return true }
