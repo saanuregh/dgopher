@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -44,9 +45,18 @@ func ReadServerCertificate(ctx context.Context, cfg Config, knownHosts []string)
 	if deadline, ok := ctx.Deadline(); ok {
 		conn.SetDeadline(deadline)
 	}
-	// Nothing is verified: the user is to compare what it presents.
-	tc := tls.Client(conn, &tls.Config{ServerName: cfg.Host, InsecureSkipVerify: true}) //nolint:gosec // read to be compared, not trusted
-	if err := tc.HandshakeContext(ctx); err != nil {
+	// Verified as any TLS is; a certificate that fails, as a server's own
+	// self-signed one does, is still read from the failure, for the user
+	// to compare, and the handshake goes no further.
+	tc := tls.Client(conn, &tls.Config{ServerName: cfg.Host})
+	var leaf *x509.Certificate
+	var unverified *tls.CertificateVerificationError
+	switch err := tc.HandshakeContext(ctx); {
+	case err == nil:
+		leaf = tc.ConnectionState().PeerCertificates[0]
+	case errors.As(err, &unverified) && len(unverified.UnverifiedCertificates) > 0:
+		leaf = unverified.UnverifiedCertificates[0]
+	default:
 		// A plain server answers what is not TLS, or hangs up.
 		var header tls.RecordHeaderError
 		if errors.As(err, &header) || errors.Is(err, io.EOF) {
@@ -54,7 +64,6 @@ func ReadServerCertificate(ctx context.Context, cfg Config, knownHosts []string)
 		}
 		return ServerCertificate{}, err
 	}
-	leaf := tc.ConnectionState().PeerCertificates[0]
 	sum := sha256.Sum256(leaf.Raw)
 	return ServerCertificate{Fingerprint: hex.EncodeToString(sum[:]), Subject: leaf.Subject.String(),
 		SelfSigned: leaf.CheckSignatureFrom(leaf) == nil, NotAfter: leaf.NotAfter}, nil
