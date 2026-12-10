@@ -79,6 +79,7 @@ func (a *App) view(c *ui.Context) {
 	widgets.HoverCards = hoverSettings(a.settings.HoverCards)
 	if a.system.clipboard == nil {
 		a.system.clipboard, a.system.readClip = c.WriteClipboard, c.ReadClipboard
+		a.system.openURL = c.Services().OpenURL
 	}
 	a.shortcuts(c)
 	if a.instant || a.current.tabs().Len() != tabs || a.ActiveTab() != front {

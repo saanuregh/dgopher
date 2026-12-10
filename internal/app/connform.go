@@ -112,8 +112,11 @@ type connForm struct {
 	// testEnded is when the last test or connect ended; testErr why it
 	// failed, nil when it passed; testTLS whether the store it opened used
 	// TLS (db.Store.TLSState).
-	testEnded   time.Time
-	testErr     error
+	testEnded time.Time
+	testErr   error
+	// testReason is what the server said of testErr as it failed, as
+	// Teleport refusing a one-time code (failureReason); "" for nothing.
+	testReason  string
 	testTLS     string
 	testVersion string
 	// testAfter is how the test's Run after command went, and
@@ -128,9 +131,16 @@ type connForm struct {
 
 	onConnectForm
 	kubectl kubectlForm
+	// warpgate is the Warpgate popover of the Server heading.
+	warpgate warpgateForm
+	// teleport is the tsh proxy db popover of the Command's label.
+	teleport teleportForm
 	// question is what the test asks before it runs, or before it runs
 	// again, on the route: the agreement, a password, a new host key.
 	question *connectFlow
+	// testPrompt shows what the server asks the test while it connects
+	// (flowPrompt), nil when it asks nothing.
+	testPrompt *connectFlow
 	// connecting is the connection Save and Connect saved and connects,
 	// on the route; saved is set once the form saved its connection in
 	// place, which Close then leaves.
@@ -321,6 +331,9 @@ func (f *connForm) config() db.Config {
 	if !cfg.Engine.ClearTextPassword() {
 		cfg.ClearTextPassword = false
 	}
+	if !cfg.Engine.OffersCancelChoice() {
+		cfg.CancelWith = db.CancelByRequest
+	}
 	switch source {
 	case trust.SourceKeychain:
 		cfg.PasswordEnv, cfg.PasswordCommand = "", ""
@@ -443,12 +456,13 @@ func (f *connForm) followInputs() {
 			}
 			f.testRun++
 			f.testing, f.testCancel = false, nil
+			f.dropTestPrompt()
 		}
 		if f.testResult != "" || f.testStopped || f.testErr != nil || f.connecting != nil {
 			f.testStale = true
 		}
 		f.testResult, f.testOK, f.testStopped, f.testServer = "", false, false, identifiedServer{}
-		f.testErr, f.testTLS, f.testEnded, f.connecting, f.question = nil, "", time.Time{}, nil, nil
+		f.testErr, f.testReason, f.testTLS, f.testEnded, f.connecting, f.question = nil, "", "", time.Time{}, nil, nil
 		f.testAfter, f.testAfterErr, f.testReused, f.testAfterSkipped = hopShown{}, nil, false, false
 		if !f.testing {
 			f.testStarted = nil // a test running goes on, its stages with it

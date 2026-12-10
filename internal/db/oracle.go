@@ -78,6 +78,8 @@ func (oracleEngine) urlTLSParameters() map[string]map[string]TLSMode {
 // CloudIdentities are none: OCI IAM tokens are deferred (decision 15).
 func (oracleEngine) CloudIdentities() []Identity { return nil }
 func (oracleEngine) ClearTextPassword() bool     { return false }
+func (oracleEngine) OffersCancelChoice() bool    { return false }
+func (oracleEngine) WarpgatePort() int           { return 0 }
 
 // ServerEnforcesReadOnly: from 23ai a session with READ_ONLY set refuses
 // DML, DDL, LOCK, SELECT … FOR UPDATE and what autonomous transactions

@@ -66,7 +66,7 @@ func runAfterHop(c *ui.Context, f *connForm, cfg *db.Config) {
 		ui.Text(c, "After disconnecting").FontSize(widgets.TextMeta).FontWeight(700).TextColor(pal.Muted)
 		var below func()
 		if shown.state == hopFailed && f.testAfterErr != nil {
-			below = func() { failureBlock(c, f, f.testAfterErr) }
+			below = func() { failureBlock(c, f, f.testAfterErr, failureHint(f.testAfterErr)) }
 		}
 		hopView(c, h, shown, "", ui.Color{}, true, hopTitleRoom, below)
 	})

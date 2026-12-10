@@ -44,7 +44,8 @@ folder ([Where things are kept](storage.md)).
   what it printed.
 - Run before and Run after commands, of kind **shell**: a command kept
   running, and how each Run after ended, with its exit status but not
-  what it printed. Statements on connect are recorded as sent.
+  what it printed. Statements on connect are recorded as sent. A Teleport
+  Sign In is of kind **shell** too, with the `tsh login` command it ran.
 
 ### Traffic
 

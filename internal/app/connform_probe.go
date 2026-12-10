@@ -10,6 +10,7 @@ import (
 	"dgopher/internal/audit"
 	"dgopher/internal/connectcmd"
 	"dgopher/internal/connection"
+	"dgopher/internal/connectwait"
 	"dgopher/internal/db"
 	"dgopher/internal/secretcmd"
 	"dgopher/internal/sshtunnel"
@@ -107,7 +108,7 @@ func (a *App) runTest(f *connForm, cfg db.Config) {
 	f.testRun++
 	run := f.testRun
 	f.testing, f.testResult, f.testOK, f.testServer, f.testStale, f.testStopped = true, "", false, identifiedServer{}, false, false
-	f.testErr, f.testTLS, f.testEnded, f.testVersion, f.testStage, f.connecting = nil, "", time.Time{}, "", db.StageSecrets, nil
+	f.testErr, f.testReason, f.testTLS, f.testEnded, f.testVersion, f.testStage, f.connecting = nil, "", "", time.Time{}, "", db.StageSecrets, nil
 	f.testStarted, f.question = map[db.ConnectStage]time.Time{}, nil
 	f.testAfter, f.testAfterErr = hopShown{}, nil
 	orig := cfg
@@ -126,7 +127,7 @@ func (a *App) runTest(f *connForm, cfg db.Config) {
 	if f.editing != nil {
 		prior, ending = a.nextEnding(f.editing)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second+secretcmd.Timeout+readyWait(&cfg))
+	ctx, cancel := connectwait.Context(context.Background(), 30*time.Second+secretcmd.Timeout+readyWait(&cfg))
 	f.testCancel = cancel
 	reached := func(s db.ConnectStage) {
 		at := time.Now()
@@ -137,6 +138,16 @@ func (a *App) runTest(f *connForm, cfg db.Config) {
 		})
 	}
 	ctx = db.WithConnectProgress(ctx, reached)
+	f.testPrompt = nil
+	ctx = db.WithConnectPrompts(ctx, a.prompter(cfg.Name, func(p *flowPrompt) bool {
+		if f.testRun != run || !f.testing {
+			return false
+		}
+		if f.testPrompt == nil {
+			f.testPrompt = &connectFlow{step: stepConnecting, cfg: withoutSecrets(cfg)}
+		}
+		return f.testPrompt.showPrompt(p)
+	}))
 	known := a.knownHosts()
 	// The command the test started, which the reset stops when the test
 	// stops on a panic.
@@ -187,7 +198,10 @@ func (a *App) runTest(f *connForm, cfg db.Config) {
 			if f.testRun != run {
 				return
 			}
-			f.testing, f.testCancel = false, nil
+			if err != nil {
+				f.testReason = failureReason(f.testPrompt)
+			}
+			f.testing, f.testCancel, f.testPrompt = false, nil, nil
 			f.testErr, f.testTLS, f.testEnded, f.testVersion = err, tlsState, ended, version
 			// What it ran on this computer is audited, as a connect's is; the
 			// route shows how it went.
@@ -229,7 +243,17 @@ func (f *connForm) stopTest() {
 	}
 	f.testRun++
 	f.question = nil
+	f.dropTestPrompt()
 	f.testing, f.testCancel, f.testStopped, f.testResult, f.testOK = false, nil, true, "", false
+}
+
+// dropTestPrompt drops what the server asked the test, its question
+// cancelled.
+func (f *connForm) dropTestPrompt() {
+	if f.testPrompt != nil {
+		f.testPrompt.cancelPrompt()
+		f.testPrompt = nil
+	}
 }
 
 // sheetQuestion is what the sheet's route asks: its test's question, or
@@ -238,8 +262,11 @@ func (a *App) sheetQuestion(f *connForm) *connectFlow {
 	if f.question != nil {
 		return f.question
 	}
+	if f.testPrompt != nil && f.testPrompt.prompt != nil {
+		return f.testPrompt
+	}
 	if cn := f.connecting; cn != nil && a.sheetConnects(cn) {
-		if fl := a.flowOf(cn); fl != nil && fl.asking() {
+		if fl := a.flowOf(cn); fl != nil && (fl.asking() || fl.prompt != nil) {
 			return fl
 		}
 	}
@@ -262,6 +289,10 @@ func (a *App) answerSheet(f *connForm, q *connectFlow) {
 func (a *App) cancelSheet(f *connForm, q *connectFlow) {
 	if q == f.question {
 		f.question = nil
+		return
+	}
+	if q == f.testPrompt {
+		f.stopTest()
 		return
 	}
 	a.cancelFlow(q)

@@ -194,9 +194,17 @@ func (a *App) onConnectSection(c *ui.Context, f *connForm, engine db.Engine) {
 func (a *App) beforeFields(c *ui.Context, f *connForm) {
 	o := &f.cfg.OnConnect
 	fieldsUnder(c, func() {
-		sheetField(c, "Command", "", func() { a.kubectlLink(c, f) }, func() {
+		sheetField(c, "Command", "", func() {
+			ui.Row(c).Gap(4).Children(func() {
+				a.kubectlLink(c, f)
+				a.teleportLink(c, f)
+			})
+		}, func() {
 			f.focusIf(fieldBefore, monoInput(c, &o.Before, "a command, as wg-quick up corp", "Run before command"))
 		}).Description("Started without a shell; for pipes, write sh -c '…'.").Error(f.fieldError(fieldBefore))
+		if note := a.teleportLoginNote(f); note != "" {
+			fieldNote(c, note, "", widgets.PaletteOf(c).Muted)
+		}
 		off := widgets.When(!o.KeepRunning, "Only when the command keeps running.")
 		fieldRow(c, span(6, func() {
 			ui.Field(c, "After it starts", func() {

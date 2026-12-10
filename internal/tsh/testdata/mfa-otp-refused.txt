@@ -1,0 +1,3 @@
+# lib/client/mfa/cli.go:350 and :279 at v18.11.10, printed with tsh's "ERROR: " prefix (lib/utils/cli.go)
+ERROR: only WebAuthn, SSO MFA, and Browser MFA methods are supported with per-session MFA
+ERROR: only WebAuthn, SSO MFA, and Browser MFA methods are supported with per-session MFA, cannot specify --mfa-mode=otp

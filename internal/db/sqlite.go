@@ -249,6 +249,8 @@ func (sqliteEngine) urlTLSParameters() map[string]map[string]TLSMode {
 
 func (sqliteEngine) CloudIdentities() []Identity      { return nil }
 func (sqliteEngine) ClearTextPassword() bool          { return false }
+func (sqliteEngine) OffersCancelChoice() bool         { return false }
+func (sqliteEngine) WarpgatePort() int                { return 0 }
 func (sqliteEngine) ServerEnforcesReadOnly() bool     { return true }
 func (sqliteEngine) ServerReadOnlySince() string      { return "" }
 func (sqliteEngine) DatabasesNeedOwnConnection() bool { return false }

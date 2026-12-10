@@ -183,10 +183,13 @@ func startBefore(ctx context.Context, cfg *db.Config, progress func(db.ConnectSt
 	if progress != nil {
 		progress(db.StageCommand)
 	}
+	if err := checkTeleport(ctx, cfg); err != nil {
+		return nil, err
+	}
 	proc, err := connectcmd.Start(ctx, connectcmd.Spec{Line: o.Before, KeepRunning: o.KeepRunning, ReadyAt: o.ReadyAt,
-		ReadyWithin: time.Duration(o.ReadyWithin) * time.Second})
+		ReadyWithin: time.Duration(o.ReadyWithin) * time.Second, OnLine: teleportMFA(ctx, cfg, db.ConnectPrompts(ctx))})
 	if err != nil {
-		return nil, &db.CommandError{Err: err}
+		return nil, teleportTunnelFailed(cfg, &db.CommandError{Err: err})
 	}
 	if proc != nil {
 		liveCommands.Lock()

@@ -28,6 +28,7 @@ func (f *connForm) optionsChanged() int {
 		idle(f.idleConnText),
 		secs(f.timeoutText),
 		secs(f.keepAliveText),
+		f.cfg.CancelWith != db.CancelByRequest && engineByLabel(f.engine).OffersCancelChoice(),
 	} {
 		if changed {
 			n++
@@ -103,6 +104,18 @@ func optionsSection(c *ui.Context, f *connForm, engine db.Engine) {
 			why := f.showError(fieldKeepAlive, secondsProblem(f.keepAliveText, "keep-alive"))
 			optionRow(c, "Keep-alive", "Pings each idle tab's connection this often, so that firewalls and proxies do not drop it. Pings do not count as use for the idle limits. Empty is off.", why, func(ui.Element) {
 				f.optionBox(c, "Keep-alive", &f.keepAliveText, "sec", "off", fieldKeepAlive, why, nil)
+			})
+		}
+		if engine.OffersCancelChoice() {
+			optionRow(c, "Cancel with", "How Esc, Stop and the statement timeout stop a query. Cancel request asks the server on a new connection. "+
+				"pg_cancel_backend runs from a separate connection, as gateways such as Warpgate need. Behind pgbouncer or pgcat in transaction mode, keep Cancel request.", "", func(ui.Element) {
+				method := 0
+				if f.cfg.CancelWith == db.CancelByStatement {
+					method = 1
+				}
+				if ui.Segmented(c, &method, "Cancel request", "pg_cancel_backend").Label("Cancel with").Changed() {
+					f.cfg.CancelWith = []db.CancelMethod{db.CancelByRequest, db.CancelByStatement}[method]
+				}
 			})
 		}
 		if engine.IsSQL() {

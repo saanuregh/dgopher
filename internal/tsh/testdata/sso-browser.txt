@@ -1,0 +1,3 @@
+# lib/client/sso/redirector.go:280-281 (Browser set)
+If browser window does not open automatically, open it by clicking on the link:
+ http://127.0.0.1:51234/f1b2c3d4-0000-4000-8000-000000000000

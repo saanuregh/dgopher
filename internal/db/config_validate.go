@@ -166,6 +166,13 @@ func (c *Config) validateTimeouts() []string {
 	if c.KeepAlive < 0 {
 		errs = append(errs, "the keep-alive interval cannot be negative")
 	}
+	switch {
+	case c.CancelWith == CancelByRequest:
+	case c.CancelWith != CancelByStatement:
+		errs = append(errs, fmt.Sprintf("unknown cancel method %q", c.CancelWith))
+	case !c.Engine.OffersCancelChoice():
+		errs = append(errs, c.Engine.Label()+" has no choice of how to cancel a statement")
+	}
 	return errs
 }
 

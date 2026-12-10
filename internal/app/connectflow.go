@@ -26,6 +26,9 @@ const (
 	stepHostKey
 	stepHostKeyChanged
 	stepConnecting
+	// stepChallenge: connecting, the server's questions wait on an answer
+	// (flowPrompt).
+	stepChallenge
 	stepFailed
 )
 
@@ -59,9 +62,24 @@ type connectFlow struct {
 
 	host, fingerprint string
 
+	// prompt is what the server shows while connecting: a message, or
+	// questions (stepChallenge).
+	prompt *flowPrompt
+	// answered names the questions last answered, so that the same asked
+	// again reads as not yet confirmed.
+	answered string
+
+	// teleport is a failure for want of a Teleport login, which Sign In
+	// (teleportRun) answers.
+	teleport    *teleportLoginError
+	teleportRun *teleportSignIn
+
 	// report is the failure as the notifications keep it, its text
 	// redacted; kind and hop say what it means and where it happened.
 	report widgets.ErrorReport
+	// reason is what the server said of the failure as the connect
+	// failed (a FailureReason message), shown in place of kind's hint.
+	reason string
 	kind   db.ProblemKind
 	hop    db.ConnectStage
 
@@ -118,7 +136,7 @@ func (a *App) surfaceFlows() []*connectFlow {
 	a.dropStale()
 	var out []*connectFlow
 	for _, fl := range a.flows {
-		if !a.sheetConnects(fl.conn) && !(fl.inSheet && fl.step == stepConnecting) {
+		if !a.sheetConnects(fl.conn) && !(fl.inSheet && fl.step == stepConnecting && fl.prompt == nil) {
 			out = append(out, fl)
 		}
 	}
@@ -175,7 +193,7 @@ func (a *App) dropStale() {
 func (a *App) followFlows() {
 	a.dropStale()
 	a.flows = slices.DeleteFunc(a.flows, func(fl *connectFlow) bool {
-		return fl.step == stepConnecting && fl.conn.Status != connection.StatusConnecting
+		return (fl.step == stepConnecting || fl.step == stepChallenge) && fl.conn.Status != connection.StatusConnecting
 	})
 }
 
@@ -308,21 +326,26 @@ func (a *App) cancelFlow(fl *connectFlow) {
 	switch {
 	case fl.asking() && fl.current() && fl.cancel != nil:
 		fl.cancel()
-	case fl.step == stepConnecting && fl.current():
+	case (fl.step == stepConnecting || fl.step == stepChallenge) && fl.current():
+		fl.cancelPrompt()
 		a.CancelConnect(fl.conn)
+	case fl.teleportRun != nil && fl.teleportRun.running:
+		fl.teleportRun.stop()
 	}
 }
 
-// flowProgress is the progress a connect of fl's reports: to the one
-// fl carries, and to fl while it connects.
-func (a *App) flowProgress(fl *connectFlow, other func(db.ConnectStage)) func(db.ConnectStage) {
+// flowProgress is the progress a connect of cn reports: to other, and to
+// cn's flow while it connects, one shown when the connect began or for a
+// prompt since.
+func (a *App) flowProgress(cn *connection.Conn, other func(db.ConnectStage)) func(db.ConnectStage) {
+	gen := cn.Generation
 	return func(s db.ConnectStage) {
 		if other != nil {
 			other(s)
 		}
 		at := time.Now()
 		a.Post(func() {
-			if fl.step == stepConnecting && fl.started != nil {
+			if fl := a.flowOf(cn); fl != nil && fl.gen == gen && fl.step == stepConnecting && fl.started != nil {
 				fl.stage, fl.started[s] = s, at
 			}
 		})
@@ -345,19 +368,45 @@ func (a *App) hearConnect(cn *connection.Conn, progress func(db.ConnectStage)) {
 func (a *App) showFailure(cn *connection.Conn, r widgets.ErrorReport) {
 	r.Detail = redact.Secrets(r.Detail)
 	fl := a.flowOf(cn)
+	reason := failureReason(fl)
+	r.Hint = withReason(reason, r.Hint)
 	if fl != nil && fl.step == stepFailed && fl != a.frontFlow() && fl.report.Title == r.Title && fl.report.Detail == r.Detail {
 		return
 	}
-	if fl == nil || fl.step != stepConnecting {
+	if fl == nil || fl.step != stepConnecting && fl.step != stepChallenge {
 		fl = a.flowFor(cn, stepFailed)
 		fl.started = nil
 	}
 	cause := cn.Cause
 	fl.step, fl.report, fl.kind, fl.hop, fl.ended = stepFailed, r, cn.ErrKind, cause.Hop, time.Now()
+	fl.prompt, fl.reason = nil, reason
 	fl.cfg, fl.inSheet = withoutSecrets(cn.Config), false
+	fl.teleport = nil
+	errors.As(cause, &fl.teleport)
 	fl.retry = a.kept(cn, a.connectAgain)
-	fl.edit = a.kept(cn, func(cn *connection.Conn) { a.editFailed(cn, cause) })
+	fl.edit = a.kept(cn, func(cn *connection.Conn) { a.editFailed(cn, cause, reason) })
 	a.noteReport(r)
+}
+
+// failureReason is what fl's connect shows of why it is failing, as
+// Teleport refusing a one-time code; "" when it shows nothing of it.
+func failureReason(fl *connectFlow) string {
+	if fl == nil || fl.step != stepConnecting || fl.prompt == nil || !fl.prompt.FailureReason {
+		return ""
+	}
+	return fl.prompt.Name + ": " + fl.prompt.Instruction
+}
+
+// withReason is hint, a failure's, after reason, what the server said of
+// it, when it said anything.
+func withReason(reason, hint string) string {
+	switch {
+	case reason == "":
+		return hint
+	case hint == "":
+		return reason
+	}
+	return reason + "\n" + hint
 }
 
 // retryFirst reports whether a failure of kind is first retried, as one

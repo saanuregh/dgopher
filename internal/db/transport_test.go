@@ -190,7 +190,7 @@ func TestPreferRefusesCleartextPassword(t *testing.T) {
 	cfg := Config{Name: "p", Engine: Postgres, Host: "127.0.0.1", Port: port, User: "alice", Password: "s3cret", Database: "x", TLS: TLSPrefer}
 	ep := endpoint{host: "127.0.0.1", port: port, serverName: "127.0.0.1"}
 	tc, _ := tlsConfig(&cfg, ep.serverName)
-	sqldb, err := openPostgres(cfg, ep, tc, wire{who: newSendsAs(cfg), engine: cfg.Engine})
+	sqldb, _, err := openPostgres(cfg, ep, tc, wire{who: newSendsAs(cfg), engine: cfg.Engine}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +264,8 @@ func TestPGEnvIgnored(t *testing.T) {
 	check("user "+pc.User, pc.User == "alice")
 	check("database "+pc.Database, pc.Database == "billing")
 	check("password "+pc.Password, pc.Password == "")
-	check("connect timeout "+pc.ConnectTimeout.String(), pc.ConnectTimeout == 15*time.Second)
+	// limitedConnect gives the 15 s, liftable; PGCONNECT_TIMEOUT none.
+	check("connect timeout "+pc.ConnectTimeout.String(), pc.ConnectTimeout == 0)
 	check("TLS", pc.TLSConfig == tc && len(pc.Fallbacks) == 1 && pc.Fallbacks[0].TLSConfig == nil)
 	check("TLS negotiation "+pc.SSLNegotiation, pc.SSLNegotiation == "" || pc.SSLNegotiation == "postgres")
 	check("target session attributes", pc.ValidateConnect == nil)

@@ -80,6 +80,31 @@ func Start(t testing.TB, password string, clientKey ssh.PublicKey, extraHostKeys
 	for _, k := range extraHostKeys {
 		config.AddHostKey(k)
 	}
+	s.listen(t, config)
+	return s
+}
+
+// StartKeyboardInteractive starts a server that logs in by
+// keyboard-interactive alone, as Warpgate asks for its browser approval:
+// rounds asks its questions with challenge, and logs in when it returns
+// nil. It stops when the test ends.
+func StartKeyboardInteractive(t testing.TB, rounds func(challenge ssh.KeyboardInteractiveChallenge) error) *Server {
+	t.Helper()
+	hostKey, _ := NewSigner(t)
+	s := &Server{HostKey: hostKey}
+	config := &ssh.ServerConfig{
+		KeyboardInteractiveCallback: func(_ ssh.ConnMetadata, challenge ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+			return nil, rounds(challenge)
+		},
+	}
+	config.AddHostKey(hostKey)
+	s.listen(t, config)
+	return s
+}
+
+// listen serves config on a local port until the test ends.
+func (s *Server) listen(t testing.TB, config *ssh.ServerConfig) {
+	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +126,6 @@ func Start(t testing.TB, password string, clientKey ssh.PublicKey, extraHostKeys
 		}
 	}()
 	t.Cleanup(s.Stop)
-	return s
 }
 
 // Stop closes the server and every connection to it.

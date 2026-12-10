@@ -1,0 +1,11 @@
+{
+  "active": {
+    "profile_url": "https://teleport.example.com:443",
+    "username": "alice",
+    "cluster": "example",
+    "roles": ["access"],
+    "kubernetes_enabled": false,
+    "valid_until": "2026-12-10T20:00:00Z"
+  },
+  "profiles": []
+}

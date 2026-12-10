@@ -41,6 +41,8 @@ func (mysqlEngine) urlTLSParameters() map[string]map[string]TLSMode {
 
 func (mysqlEngine) CloudIdentities() []Identity      { return tokenIdentities }
 func (mysqlEngine) ClearTextPassword() bool          { return true }
+func (mysqlEngine) OffersCancelChoice() bool         { return false }
+func (mysqlEngine) WarpgatePort() int                { return 33306 }
 func (mysqlEngine) ServerEnforcesReadOnly() bool     { return true }
 func (mysqlEngine) ServerReadOnlySince() string      { return "" }
 func (mysqlEngine) DatabasesNeedOwnConnection() bool { return false }

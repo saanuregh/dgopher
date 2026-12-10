@@ -9,6 +9,7 @@ import (
 	"dgopher/internal/audit"
 	"dgopher/internal/connectcmd"
 	"dgopher/internal/connection"
+	"dgopher/internal/connectwait"
 	"dgopher/internal/db"
 	"dgopher/internal/secretcmd"
 	"dgopher/internal/sshtunnel"
@@ -254,10 +255,7 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 		}
 		at = a.startAttempt(cn, mode)
 	}
-	progress := at.progress
-	if fl := a.flowOf(cn); fl != nil && fl.step == stepConnecting {
-		progress = a.flowProgress(fl, progress)
-	}
+	progress := a.flowProgress(cn, at.progress)
 	// What the work opened, which the reset closes, tunnel and all, when
 	// the work stops on a panic before the main thread takes it, with the
 	// Run before command kept running.
@@ -267,6 +265,7 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 	// This session's ending, which a connect after it waits for, follows
 	// the last session's: it closes once the commands it started ended.
 	prior, ending := a.nextEnding(cn)
+	ask := a.connectPrompter(cn)
 	host.BackgroundResetOnPanic(a, func() {
 		go closeStore(opened)
 		a.endInBackground(ending, cfg, proc, beforeRan || opened != nil)
@@ -276,9 +275,10 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 			cn.Waiters = nil
 		}
 	}, func() func() {
-		ctx, cancel := context.WithTimeout(at.ctx, 45*time.Second+secretcmd.Timeout+readyWait(&cfg))
+		ctx, cancel := connectwait.Context(at.ctx, 45*time.Second+secretcmd.Timeout+readyWait(&cfg))
 		defer cancel()
 		ctx = db.WithConnectProgress(ctx, progress)
+		ctx = db.WithConnectPrompts(ctx, ask)
 		var version, cloudNote string
 		var server identifiedServer
 		var cloudNames map[string]string
@@ -380,6 +380,11 @@ func (a *App) connectFailed(cn *connection.Conn, alert bool, started time.Time) 
 	a.Notify(host.Notice{Started: started, Title: "Could not connect " + cn.Config.Name, Body: host.NoticeError(cn.Err)})
 	fl := a.flowOf(cn)
 	if a.sheetConnects(cn) || !alert && (fl == nil || fl.inSheet) {
+		reason := failureReason(fl)
+		r.Hint = withReason(reason, r.Hint)
+		if f := a.dialogSlots.connForm; f != nil && f.connecting == cn {
+			f.testReason = reason
+		}
 		a.dropFlow(fl)
 		a.noteReport(r)
 		return

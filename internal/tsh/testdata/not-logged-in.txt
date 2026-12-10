@@ -1,0 +1,2 @@
+# tool/tsh/common/tsh.go:5899,5903 trace.NotFound("Not logged in."), printed by utils.FatalError (lib/utils/cli.go:144)
+ERROR: Not logged in.

@@ -454,14 +454,32 @@ commit runs `CREATE INDEX` outside one, unless it says `NONCONCURRENTLY`.
 
 ### Cancelling and stopping
 
-- **MySQL cancel.** Esc, Stop and the statement timeout send `KILL QUERY`
-  from a separate connection outside the pool. This stops the statement
-  and keeps the session: its transaction, variables, `USE` and temporary
-  tables. If the `KILL` cannot be sent, or the statement has not ended 5
-  seconds after it, the app drops the connection instead. The `KILL` names
-  the session's connection ID as MySQL numbers it; a proxy that shares
-  server connections, such as ProxySQL or RDS Proxy, may number it
-  differently.
+- **Cancel from another connection.** On MySQL, and on PostgreSQL,
+  TimescaleDB and YugabyteDB with **Cancel with** set to
+  `pg_cancel_backend`, Esc, Stop
+  and the statement timeout send `KILL QUERY` or `pg_cancel_backend` from
+  a separate connection outside the pool. This stops the statement and
+  keeps the session: its variables, settings and temporary tables, and its
+  transaction (on PostgreSQL left failed, to roll back). If the cancel
+  cannot be sent, or the statement has not ended 5 seconds after it, the
+  app drops the connection instead. The audit log records the cancel as it
+  records any statement sent. The cancel names the session's connection
+  ID as the server numbers it; a proxy that shares server connections,
+  such as ProxySQL, RDS Proxy, or pgbouncer and pgcat in transaction mode,
+  may number it differently, so keep PostgreSQL's default there. On a
+  YugabyteDB cluster behind a load balancer, the cancel's connection may
+  reach another node, which does not know the session. With
+  `pg_cancel_backend`, Stop on what the app reads for itself, as a
+  table's rows or a count, closes that read's connection instead of
+  cancelling it, and the server may finish the read.
+- **PostgreSQL cancel request.** By default PostgreSQL cancels with the
+  protocol's CancelRequest on a new connection, and keeps the session. A
+  gateway that drops it, such as Warpgate, needs `pg_cancel_backend`:
+  otherwise the app drops the connection 10 seconds later and the query
+  goes on. Behind Warpgate with web approval, the cancel's own connection
+  waits for an approval too, unless Warpgate's
+  `web_approval_grace_period_seconds` covers it, and a cancel not approved
+  within 5 seconds drops the connection.
 - **Count.** Stop ends the `COUNT` statement on PostgreSQL, SQLite and
   DuckDB. On MySQL and ClickHouse the app stops waiting and closes the
   connection, and the server may finish the count. On DuckDB, stopping
@@ -676,6 +694,17 @@ Each connection takes its password from one source:
 - What a command prints is never logged or audited. A failure shows its
   exit status and its last line of output, long tokens masked; the audit
   log keeps only the status.
+- A Teleport tunnel (`tsh proxy db`) as Run before is first checked with
+  `tsh status`, which reads the local login and contacts no server.
+  **Sign In** runs `tsh login` for the proxy and user the command names,
+  directly, and audits that it ran; `tsh` opens the browser itself.
+- What a server shows while connecting (a gateway's approval link, an SSH
+  server's questions) is the server's text, shown as data. A link opens
+  in the browser only when you click it, and only an `http` or `https`
+  one. Answers to questions are never logged or audited.
+- A user name starting `ticket-` is refused when saving or testing:
+  Warpgate reads it as a ticket, a secret, which the project file would
+  share.
 - Statements on connect go through the policy: when you save or test
   them, one that writes, changes the schema, or turns the session's
   read-only off is refused on a read-only connection, and what the policy
@@ -740,8 +769,9 @@ it.
   makes the connection fail rather than go elsewhere.
 - **PostgreSQL clear-text passwords** are never sent under `prefer` or
   `require`. Neither mode checks the server's certificate, so the server
-  asking could be anyone in the path. Such a server fails to connect; use
-  verify-full.
+  asking could be anyone in the path. Such a server fails to connect, with
+  an error that says so and points at the TLS setting; use verify-full.
+  Warpgate's PostgreSQL listener asks this way.
 - **Cloud identity tokens and MySQL clear-text passwords** are sent only
   over verified TLS.
 - **MySQL `caching_sha2_password`** under `disable` and `prefer` fetches

@@ -1,0 +1,8 @@
+Texts Teleport v18.11.10 prints, for the tests. A line starting with "#" in
+a .txt file is a comment the tests drop.
+
+status-*.json: the JSON of `tsh status --format=json --client`, shaped by
+profileInfo and serializeProfiles in tool/tsh/common/tsh.go (~5949-5970,
+6084-6088). onStatus prints it before checking for an active profile and
+its expiry (tsh.go:5908-5917), so the expired and no-active cases end with
+status 1 after printing it.

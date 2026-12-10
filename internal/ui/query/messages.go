@@ -1,6 +1,7 @@
 package query
 
 import (
+	"fmt"
 	"time"
 
 	"dgopher/internal/keymap"
@@ -118,13 +119,20 @@ func (q *Tab) messagesView(c *ui.Context) {
 				ui.Column(c).Gap(2).Children(func() {
 					ui.Row(c).Gap(8).Children(func() {
 						ui.Text(c, m.at.Format("15:04:05")).FontSize(widgets.TextMeta).TextColor(pal.Muted).Font(widgets.MonoFont)
-						txt := ui.Text(c, m.text).Selectable().Grow(1).Shrink(1)
-						if m.err {
-							txt.TextColor(t.Danger)
-						}
-						if m.detail != "" {
-							txt.Tooltip(m.detail)
-						}
+						ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
+							txt := ui.Text(c, m.text).Selectable()
+							if m.err {
+								txt.TextColor(t.Danger)
+							}
+							if m.detail != "" {
+								txt.Tooltip(m.detail)
+							}
+							// A server's message may carry a link, as a
+							// notice's: opened only when clicked.
+							if link := widgets.FirstLink(m.text); link != "" && !m.err {
+								widgets.ServerLink(c.Key(fmt.Sprintf("link-%d", i)), link)
+							}
+						})
 					})
 					if m.sql != "" {
 						ui.Text(c, widgets.OneLine(m.sql, 160)).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(pal.Muted).SingleLine()

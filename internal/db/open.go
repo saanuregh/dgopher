@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"dgopher/internal/connectwait"
 	"dgopher/internal/netproxy"
 	"dgopher/internal/sshtunnel"
 )
@@ -59,6 +60,11 @@ type DB struct {
 	// says it.
 	tlsState string
 
+	// bindMessages is openedPool's.
+	bindMessages func(*sql.Conn, *messageLog)
+	// prompts shows what the server says as the pool's connections open
+	// (WithConnectPrompts), for the pools of other databases.
+	prompts AskFunc
 	// cancelConnector makes the pool's connections, and those outside it
 	// that cancel a statement (killQuery), the same way: through the
 	// tunnel or proxy, with the TLS and identity token of the pool's.
@@ -130,7 +136,7 @@ func openRoute(ctx context.Context, cfg *Config, knownHosts []string) (endpoint,
 	var err error
 	switch {
 	case cfg.SSH.Enabled:
-		r, err = sshtunnel.Open(ctx, sshConfig(cfg), cfg.Host, cfg.port(), knownHosts)
+		r, err = sshtunnel.Open(ctx, sshConfig(ctx, cfg), cfg.Host, cfg.port(), knownHosts)
 	case cfg.Proxy.Kind != "":
 		r, err = netproxy.Forward(net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.port())), cfg.Proxy.dialer())
 	default:
@@ -149,7 +155,7 @@ func openRoute(ctx context.Context, cfg *Config, knownHosts []string) (endpoint,
 func dialRoute(ctx context.Context, cfg *Config, knownHosts []string) (func(context.Context, string) (net.Conn, error), *sshtunnel.Tunnel, error) {
 	switch {
 	case cfg.SSH.Enabled:
-		tunnel, err := sshtunnel.Connect(ctx, sshConfig(cfg), knownHosts)
+		tunnel, err := sshtunnel.Connect(ctx, sshConfig(ctx, cfg), knownHosts)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -165,10 +171,22 @@ func dialRoute(ctx context.Context, cfg *Config, knownHosts []string) (func(cont
 }
 
 // sshConfig is the SSH server a configuration reaches its database
-// through.
-func sshConfig(cfg *Config) sshtunnel.Config {
+// through; its keyboard-interactive questions show with ctx's prompts,
+// and are not offered without them.
+func sshConfig(ctx context.Context, cfg *Config) sshtunnel.Config {
 	jumps, _ := cfg.SSH.Jumps() // Validate refused them, when they do not read
+	var ask func(context.Context, string, string, []string, []bool) ([]string, error)
+	if prompts := ConnectPrompts(ctx); prompts != nil {
+		ask = func(ctx context.Context, name, instruction string, questions []string, echo []bool) ([]string, error) {
+			p := ConnectPrompt{Stage: StageSSH, Name: name, Instruction: instruction}
+			for i, q := range questions {
+				p.Questions = append(p.Questions, PromptQuestion{Text: q, Echo: i < len(echo) && echo[i]})
+			}
+			return connectPrompt(ctx, prompts, p)
+		}
+	}
 	return sshtunnel.Config{
+		Ask:           ask,
 		Jumps:         jumps,
 		Dial:          cfg.Proxy.dialer(),
 		Host:          cfg.SSH.Host,
@@ -285,13 +303,15 @@ func openWire(ctx context.Context, cfg Config, ep endpoint, r route, w wire) (*D
 		sqldb.SetMaxIdleConns(pooledIdleConns)
 		sqldb.SetConnMaxIdleTime(5 * time.Minute)
 	}
-	pingCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	// Lifted while the server asks the user something, as a gateway's
+	// approval (ConnectPrompt).
+	pingCtx, cancel := connectwait.Context(ctx, 20*time.Second)
 	defer cancel()
 	if err := sqldb.PingContext(pingCtx); err != nil {
 		sqldb.Close()
 		return nil, redact(err, cfg)
 	}
-	d := &DB{Config: cfg, Dialect: DialectOf(cfg.Engine), SQL: sqldb, who: w.who, route: r, single: single, cancelConnector: p.connector, apart: p.apart, used: new(atomic.Int64),
+	d := &DB{Config: cfg, Dialect: DialectOf(cfg.Engine), SQL: sqldb, who: w.who, route: r, single: single, cancelConnector: p.connector, apart: p.apart, bindMessages: p.bindMessages, prompts: ConnectPrompts(ctx), used: new(atomic.Int64),
 		retired: w.retired}
 	d.touch()
 	d.tlsState = rules.tlsState(pingCtx, sqldb, cfg, p.tls)
@@ -325,6 +345,10 @@ type openedPool struct {
 	// apart makes connections to the pool's database outside the pool,
 	// for DB.Apart; nil for an engine without them.
 	apart driver.Connector
+	// bindMessages has what the server prints on a session's connection
+	// kept for the session, where the driver hands notices to the
+	// connection, not the statement; nil elsewhere.
+	bindMessages func(*sql.Conn, *messageLog)
 	// single: the pool is one connection every session shares.
 	single bool
 	// tls is the TLS configuration the pool connects with, nil for none.
@@ -361,7 +385,9 @@ func (d *DB) Database(ctx context.Context, name string) (*DB, error) {
 	cfg.Database = name
 	ep := endpoint{serverName: cfg.Host}
 	ep.host, ep.port = d.Address()
-	other, err := openWire(ctx, cfg, ep, d.route, wire{who: d.who, engine: cfg.Engine, database: name})
+	// Its connections show what the server says as the first pool's do,
+	// as a gateway's approval link.
+	other, err := openWire(WithConnectPrompts(ctx, d.prompts), cfg, ep, d.route, wire{who: d.who, engine: cfg.Engine, database: name})
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,2 @@
+# tool/tsh/common/tsh.go:5916 trace.NotFound("Active profile expired.")
+ERROR: Active profile expired.

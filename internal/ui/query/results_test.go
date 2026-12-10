@@ -763,3 +763,19 @@ func TestStopShowsElapsedTime(t *testing.T) {
 		t.Error("the time stayed once the run ended")
 	}
 }
+
+// PostgreSQL's notices, RAISE NOTICE's, show in Output with their
+// severity; a link in one shows as a link.
+func TestIntegrationPostgresNoticesInOutput(t *testing.T) {
+	testutil.Integration(t)
+	_, tt, _, q := openEditor(t, testutil.PGConfig(), 1200, 760, "DO $$BEGIN RAISE WARNING 'see https://wiki.example.com/orders'; END$$")
+	t.Cleanup(func() { q.sess.Close() })
+	runWith(t, tt, q, "DO", RunStatement)
+	q.resultIdx = len(q.results)
+	q.showResults()
+	tt.Frame()
+	if !slices.ContainsFunc(q.messages, func(m message) bool { return m.text == "WARNING: see https://wiki.example.com/orders" }) {
+		t.Fatalf("messages %+v", q.messages)
+	}
+	testutil.WaitFor(t, tt, "the link", func() bool { return tt.HasText("https://wiki.example.com/orders") })
+}

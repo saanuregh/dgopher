@@ -74,9 +74,14 @@ func TestTLSUnverifiedRefusesCleartextPassword(t *testing.T) {
 			cfg := Config{Name: "x", Engine: Postgres, Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, User: "u", Password: password, TLS: mode}
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			if d, err := Open(ctx, cfg, nil); err == nil {
+			d, err := Open(ctx, cfg, nil)
+			if err == nil {
 				d.Close()
 				t.Fatal("connected")
+			}
+			// Said plainly, as Warpgate's listener asks this way.
+			if k := ClassifyConnectError(err); k != ProblemClearTextRefused {
+				t.Errorf("%v classified %d, want ProblemClearTextRefused", err, k)
 			}
 			if read := <-got; strings.Contains(read, password) {
 				t.Fatalf("the server read the password: %q", read)

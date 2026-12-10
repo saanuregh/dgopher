@@ -95,7 +95,24 @@ SQL's server CA.
 ### A PostgreSQL server that asks for a clear-text password fails under prefer or require
 
 Neither mode checks who the server is, so the app refuses to send the
-password. Use **verify-full**.
+password, and says so. Use **verify-full**. Warpgate's PostgreSQL listener
+asks this way: its certificate must be one your system trusts, or give its
+CA file.
+
+### Warpgate asks to approve every new tab, and a cancel drops the connection
+
+Each new connection through Warpgate needs your approval in the browser,
+and so does the separate connection that **Cancel with** `pg_cancel_backend`
+opens; a cancel not approved within 5 seconds drops the connection. Ask
+Warpgate's administrator to set `web_approval_grace_period_seconds`, which
+lets a recent approval stand.
+
+### "Your Teleport login expired" or "You're not signed in to Teleport"
+
+A `tsh proxy db` tunnel needs `tsh`'s login. **Sign In** runs `tsh login`,
+which opens the browser for SSO. An account that signs in with a password
+or a one-time code needs a terminal: copy the command, run it, then
+**Retry**.
 
 ### "A client certificate needs TLS" or "needs both its file and its key's"
 

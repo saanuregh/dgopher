@@ -20,11 +20,13 @@ func TestPinChangeGuardAndConnectionSQL(t *testing.T) {
 	mysqlFamily := fmt.Sprintf("%q keeps NO=false no=false YES=true | %q kept 1196=true 1265=false | %q",
 		tableTransactions, "SHOW WARNINGS", "SELECT CONNECTION_ID()")
 	none := `"" keeps NO=true no=true YES=true | "" kept 1196=false 1265=false | ""`
+	// Read only where the connection cancels by statement (CancelWith).
+	postgresFamily := `"" keeps NO=true no=true YES=true | "" kept 1196=false 1265=false | "SELECT pg_backend_pid()"`
 	pins.Values(t, "change guard and connection sql", map[string]string{
-		"postgres":    none,
-		"cockroachdb": none,
-		"yugabytedb":  none,
-		"timescaledb": none,
+		"postgres":    postgresFamily,
+		"cockroachdb": postgresFamily,
+		"yugabytedb":  postgresFamily,
+		"timescaledb": postgresFamily,
 		"mysql":       mysqlFamily,
 		"mariadb":     mysqlFamily,
 		"tidb":        mysqlFamily,

@@ -34,7 +34,7 @@ func flowTitle(fl *connectFlow) string {
 // run is how fl's connect went along the route.
 func (fl *connectFlow) run() routeRun {
 	switch fl.step {
-	case stepConnecting:
+	case stepConnecting, stepChallenge:
 		return routeRun{running: true, reached: fl.stage, started: fl.started}
 	case stepHostKey, stepHostKeyChanged:
 		return routeRun{failed: true, failedAt: db.StageSSH, started: fl.started, ended: fl.ended}
@@ -117,6 +117,10 @@ func (a *App) connectSurface(c *ui.Context) {
 	if !open && a.flowOf(fl.conn) == fl {
 		if fl.step == stepConnecting {
 			a.dropFlow(fl) // hidden: the connect goes on
+			if fl.prompt != nil {
+				// What the server asks still needs you: a notification keeps it.
+				a.promptNotice(fl.cfg.Name, fl.prompt)
+			}
 		} else {
 			a.cancelFlow(fl)
 		}
@@ -173,6 +177,12 @@ func (a *App) surfaceRoute(c *ui.Context, fl *connectFlow, route []routeHop, sta
 				below = func() { factRows(c, rows[i], fl.changed()) }
 				h.detail, h.more = "", "" // its address is among its facts
 			case i != at:
+			case fl.prompt != nil:
+				below = func() {
+					if a.promptAsk(c, fl) && fl.step == stepChallenge {
+						fl.answerPrompt()
+					}
+				}
 			case fl.step == stepPassword:
 				below = func() {
 					if passwordAsk(c, fl, "") {
@@ -183,8 +193,14 @@ func (a *App) surfaceRoute(c *ui.Context, fl *connectFlow, route []routeHop, sta
 				below = func() { hostKeyAsk(c, fl, false, nil) }
 			case fl.step == stepHostKeyChanged:
 				below = func() { refusalBlock(c, "The SSH host key changed.", fl.report.Detail, fl.fingerprint) }
+			case fl.step == stepFailed && fl.teleport != nil:
+				below = func() { a.teleportAsk(c, fl) }
 			case fl.step == stepFailed:
-				below = func() { refusalBlock(c, fl.kind.Hint(), fl.report.Detail, "") }
+				hint := fl.kind.Hint()
+				if fl.reason != "" {
+					hint = fl.reason
+				}
+				below = func() { refusalBlock(c, hint, fl.report.Detail, "") }
 			}
 			hopView(c, h, states[i], tlsNote(h.tls), pal.Muted, i == len(route)-1, connectSurfaceWidth-30, below)
 		}
@@ -218,7 +234,13 @@ func (a *App) surfaceFooter(c *ui.Context, fl *connectFlow) {
 				hint("Esc", "cancel")
 			case stepHostKey:
 				note("Saved to DGopher’s known_hosts")
+			case stepChallenge:
+				hint("↵", "continue")
+				hint("Esc", "cancel")
 			case stepConnecting:
+				if fl.prompt != nil && widgets.FirstLink(fl.prompt.Instruction) != "" {
+					hint("↵", "open page")
+				}
 				note("Closes when connected")
 			case stepFailed:
 				note("Also in the notifications")
@@ -247,11 +269,32 @@ func (a *App) surfaceFooter(c *ui.Context, fl *connectFlow) {
 			if widgets.Activated(c, ui.PrimaryButton(c, "Close")) {
 				a.dropFlow(fl)
 			}
+		case stepChallenge:
+			if ui.Button(c, "Cancel").Clicked() {
+				a.cancelFlow(fl)
+			}
+			if widgets.Activated(c, ui.PrimaryButton(c, "Continue")) {
+				fl.answerPrompt()
+			}
 		case stepConnecting:
+			if fl.prompt != nil {
+				ui.Text(c, "Waiting "+waitedText(a.now.Sub(fl.prompt.since))).FontSize(widgets.TextSmall).TextColor(pal.Muted).Shrink(0)
+			}
+			link := ""
+			if fl.prompt != nil {
+				link = widgets.FirstLink(fl.prompt.Instruction)
+			}
 			if ui.Button(c, "Stop").Tooltip("Stop connecting").Clicked() {
 				a.cancelFlow(fl)
 			}
+			if link != "" && widgets.Activated(c, ui.PrimaryButton(c, "Open Page").Tooltip(link)) {
+				a.openLink(link)
+			}
 		case stepFailed:
+			if fl.teleport != nil {
+				a.teleportButtons(c, fl)
+				break
+			}
 			if ui.Button(c, "Copy").Tooltip("Copy the error").Clicked() {
 				a.WriteClipboard(fl.report.Detail)
 			}

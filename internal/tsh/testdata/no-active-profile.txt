@@ -1,0 +1,2 @@
+# tool/tsh/common/tsh.go:5911 trace.NotFound("No active profile.")
+ERROR: No active profile.

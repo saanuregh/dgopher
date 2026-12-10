@@ -71,6 +71,8 @@ func (clickhouseEngine) urlTLSParameters() map[string]map[string]TLSMode {
 
 func (clickhouseEngine) CloudIdentities() []Identity      { return nil }
 func (clickhouseEngine) ClearTextPassword() bool          { return false }
+func (clickhouseEngine) OffersCancelChoice() bool         { return false }
+func (clickhouseEngine) WarpgatePort() int                { return 0 }
 func (clickhouseEngine) ServerEnforcesReadOnly() bool     { return true }
 func (clickhouseEngine) ServerReadOnlySince() string      { return "" }
 func (clickhouseEngine) DatabasesNeedOwnConnection() bool { return false }
