@@ -187,7 +187,6 @@ type Tab struct {
 	checkedText, checkedCatalog string
 
 	sess    *db.Session
-	sessErr string
 	Running bool
 	// stale are the results a run replaced, shown dimmed and inert, at
 	// staleIdx, until one of its own comes (past staleFrom) or it ends.
@@ -251,12 +250,6 @@ type Tab struct {
 	landedLines [2]int
 	// chartRun is set while ChartSQL starts the chart's run.
 	chartRun bool
-}
-
-// key reports whether mods+key was pressed for this editor: while its
-// tab takes the shortcuts.
-func (q *Tab) key(c *ui.Context, mods ui.Modifiers, key ui.Key) bool {
-	return q.a.KeysTo(q) && !q.chat.focused && c.Shortcut(mods, key)
 }
 
 // pressed reports whether a key of a command was pressed, the keys going

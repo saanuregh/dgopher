@@ -27,6 +27,9 @@ func setup(s system) error {
 	return nil
 }
 
+// staticcheck is pinned so every checkout and CI report the same findings.
+const staticcheck = "honnef.co/go/tools/cmd/staticcheck@v0.8.2"
+
 func check(s system) error {
 	// The gofmt of go.mod's Go: another version may lay files out
 	// differently.
@@ -46,6 +49,9 @@ func check(s system) error {
 		return fmt.Errorf("not gofmt-formatted (run %s -w on them):\n%s", gofmt, out)
 	}
 	if err := s.run(nil, "go", "vet", "./..."); err != nil {
+		return err
+	}
+	if err := s.run(nil, "go", "run", staticcheck, "./..."); err != nil {
 		return err
 	}
 	// The app package alone passes go test's ten minutes on a slow runner.

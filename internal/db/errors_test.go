@@ -19,7 +19,6 @@ func TestDescribeError(t *testing.T) {
 	type want struct {
 		code     bool // a code or SQLSTATE
 		position bool // a Position, or a Line
-		detail   string
 	}
 	cases := []struct {
 		cfg  Config

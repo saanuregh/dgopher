@@ -163,7 +163,7 @@ Build on Windows instead.
 ## Test
 
 ```sh
-go run ./tools/dev check                     # gofmt, go vet and go test ./..., as CI runs them
+go run ./tools/dev check                     # gofmt, go vet, staticcheck and go test ./..., as CI runs them
 go run ./tools/dev test                      # unit tests and headless UI tests
 go run ./tools/dev test -- ./internal/sqltext -run TestSplit    # one test
 go run ./tools/dev servers up                # start the integration servers (below)
@@ -462,7 +462,7 @@ see [Architecture](architecture.md#engines).
 | `internal/fileimport` | reads files to import: CSV, JSON and Parquet through DuckDB; Excel and XML loaded into it |
 | `internal/datamodel` | data models: a schema's tables kept in a project file, written as DDL for any engine, compared, and the migration between two |
 | `internal/schemadoc` | the script that creates a schema's objects in an order that runs, and its documentation as HTML or Markdown |
-| `internal/testdata` | makes up the values of generated rows, and suggests each column's generator from its type and name |
+| `internal/datagen` | makes up the values of generated rows, and suggests each column's generator from its type and name |
 | `internal/decode` | turns values stored compressed or serialized into text: gzip, zlib, zstd, LZ4, Snappy, Brotli, MessagePack, pickle, PHP, Java and Protobuf |
 
 ### Storage, projects and security

@@ -639,27 +639,6 @@ func permissionTitle(r *agent.PermissionRequest) string {
 	return "Allow an action"
 }
 
-// permissionDetail is what a request of the agent would do.
-func permissionDetail(r *agent.PermissionRequest) string {
-	var parts []string
-	if r.Description != "" {
-		parts = append(parts, r.Description)
-	}
-	if r.Command != "" {
-		parts = append(parts, r.Command)
-	}
-	for _, ch := range r.Changes {
-		parts = append(parts, string(ch.Kind)+" "+ch.Path)
-	}
-	if r.Plan != "" {
-		parts = append(parts, r.Plan)
-	}
-	if len(parts) == 0 && len(r.Input) > 0 {
-		parts = append(parts, widgets.OneLine(string(r.Input), 600))
-	}
-	return strings.Join(parts, "\n")
-}
-
 // Send sends a message, starting the agent first when it has not.
 func (t *Chat) Send(text string) {
 	text = strings.TrimSpace(text)

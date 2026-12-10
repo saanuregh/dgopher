@@ -1,4 +1,4 @@
-package testdata
+package datagen
 
 import (
 	"math/rand/v2"

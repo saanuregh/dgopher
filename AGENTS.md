@@ -55,7 +55,7 @@ has each OS's setup. `nix develop` provides Go, the GUI libraries,
 go run ./tools/dev doctor                     # what the build and tests need, and what is missing
 go run ./tools/dev run                        # run the app (--scratch: throwaway settings)
 CGO_ENABLED=1 go tool mygo build              # bundle and installers into build/ (mygo.json)
-go run ./tools/dev check                      # gofmt, go vet and go test ./...; all clean today
+go run ./tools/dev check                      # gofmt, go vet, staticcheck and go test ./...; all clean today
 go run ./tools/dev test -- ./internal/sqltext -run TestSplit   # one test
 go run ./tools/dev servers up                 # start the integration servers (Podman, else Docker)
 go run ./tools/dev test --it                  # also against the integration servers

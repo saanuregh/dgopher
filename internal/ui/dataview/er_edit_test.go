@@ -36,7 +36,7 @@ func TestEREditsSchema(t *testing.T) {
 	OpenER(a, cn, "", "main")
 	testutil.WaitFor(t, tt, "the diagram", func() bool { return len(a.Tabs) == 1 && !a.Tabs[0].(*ERTab).loading })
 	e := a.Tabs[0].(*ERTab)
-	orders, customers := e.byName[erKey("main", "orders")], e.byName[erKey("main", "customers")]
+	customers := e.byName[erKey("main", "customers")]
 	customers.x, customers.y = 500, 300 // moved by hand: a reload keeps it there
 
 	// customer_id dragged onto customers' box.
@@ -71,7 +71,7 @@ func TestEREditsSchema(t *testing.T) {
 		t.Fatalf("the rows of orders: %d", n)
 	}
 
-	orders = e.byName[erKey("main", "orders")]
+	orders := e.byName[erKey("main", "orders")]
 	e.dropForeignKey(orders, orders.fks[0])
 	testutil.WaitFor(t, tt, "the confirmation", func() bool { return a.Confirm != nil })
 	a.Confirm.OnConfirm()

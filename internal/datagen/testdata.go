@@ -1,7 +1,7 @@
-// Package testdata makes up the values of a table's columns, to fill it
+// Package datagen makes up the values of a table's columns, to fill it
 // with rows that look real: names, e-mails, numbers and dates in ranges,
 // existing values of the tables a column refers to.
-package testdata
+package datagen
 
 import (
 	"errors"

@@ -13,10 +13,10 @@ import (
 
 	"dgopher/internal/audit"
 	"dgopher/internal/connection"
+	"dgopher/internal/datagen"
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
 	"dgopher/internal/safety"
-	"dgopher/internal/testdata"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/widgets"
 
@@ -71,7 +71,7 @@ func (x *fillDialog) inputs() any {
 type fillColumn struct {
 	col       db.Column
 	canonical string
-	gen       testdata.Generator
+	gen       datagen.Generator
 	kind      string // the generator's kind, as its select shows it
 	values    string // OneOf's choices, as typed, one per comma
 	nulls     string // the share of NULLs, in percent, as typed
@@ -181,17 +181,17 @@ func readFillColumns(ctx context.Context, poolOf func(context.Context) (*db.DB, 
 		fk := slices.IndexFunc(fks, func(fk db.ForeignKey) bool { return len(fk.Columns) == 1 && fk.Columns[0] == c.Name })
 		partOfFK := slices.ContainsFunc(fks, func(fk db.ForeignKey) bool { return len(fk.Columns) > 1 && slices.Contains(fk.Columns, c.Name) })
 		fc.unique = unique(c.Name)
-		fc.gen = testdata.Suggest(testdata.Column{Name: c.Name, Type: c.Type, Canonical: fc.canonical, Nullable: c.Nullable,
+		fc.gen = datagen.Suggest(datagen.Column{Name: c.Name, Type: c.Type, Canonical: fc.canonical, Nullable: c.Nullable,
 			AutoIncrement: c.AutoIncrement, Generated: c.Generated, PartOfForeignKey: partOfFK, Unique: fc.unique, Enum: enum, References: fk >= 0}, now)
 		k := fc.gen.Kind
 		switch {
 		case partOfFK:
 			fc.note = "Part of a foreign key of several columns, whose values together must be another table's."
-		case inSeveral(c.Name) && k != testdata.Sequence && k != testdata.UUID && !(fc.gen.Unique && k.Textual()):
+		case inSeveral(c.Name) && k != datagen.Sequence && k != datagen.UUID && !(fc.gen.Unique && k.Textual()):
 			fc.note = "Part of a key of several columns: a combination made twice stops the fill."
 		}
 		switch fc.gen.Kind {
-		case testdata.Reference:
+		case datagen.Reference:
 			ref := fks[fk]
 			schema := cmp.Or(ref.RefSchema, obj.Schema)
 			fc.refTo = ref.RefTable + "." + ref.RefColumns[0]
@@ -202,9 +202,9 @@ func readFillColumns(ctx context.Context, poolOf func(context.Context) (*db.DB, 
 				return nil, err
 			}
 			if len(fc.gen.Values) == 0 && c.Nullable {
-				fc.gen.Kind = testdata.Null
+				fc.gen.Kind = datagen.Null
 			}
-		case testdata.Sequence:
+		case datagen.Sequence:
 			start := time.Now()
 			next, err := db.NextNumber(ctx, d, obj.Schema, obj.Name, c.Name)
 			record("read the highest "+obj.Name+"."+c.Name+" to continue its keys", -1, time.Since(start), err)
@@ -223,14 +223,14 @@ func readFillColumns(ctx context.Context, poolOf func(context.Context) (*db.DB, 
 }
 
 // generator is the column's generator as the dialog now says.
-func (fc *fillColumn) generator() (testdata.Generator, error) {
+func (fc *fillColumn) generator() (datagen.Generator, error) {
 	g := fc.gen
-	for _, k := range testdata.Kinds {
+	for _, k := range datagen.Kinds {
 		if k.Label() == fc.kind {
 			g.Kind = k
 		}
 	}
-	if g.Kind == testdata.OneOf && fc.values != fc.suggested {
+	if g.Kind == datagen.OneOf && fc.values != fc.suggested {
 		g.Values = nil
 		for _, v := range strings.Split(fc.values, ",") {
 			if v = strings.TrimSpace(v); v != "" {
@@ -238,7 +238,7 @@ func (fc *fillColumn) generator() (testdata.Generator, error) {
 			}
 		}
 	}
-	if fc.col.Nullable && g.Kind != testdata.Default && g.Kind != testdata.Null {
+	if fc.col.Nullable && g.Kind != datagen.Default && g.Kind != datagen.Null {
 		n, err := strconv.Atoi(strings.TrimSpace(fc.nulls))
 		if err != nil {
 			return g, errors.New("the share of NULLs is a whole percentage")
@@ -253,7 +253,7 @@ func (fc *fillColumn) generator() (testdata.Generator, error) {
 type fillPlan struct {
 	cols      []db.Column
 	canonical []string
-	values    []testdata.Values
+	values    []datagen.Values
 }
 
 func (x *fillDialog) plan() (fillPlan, error) {
@@ -264,7 +264,7 @@ func (x *fillDialog) plan() (fillPlan, error) {
 		if err != nil {
 			return p, fmt.Errorf("%s: %w", fc.col.Name, err)
 		}
-		if g.Kind == testdata.Default {
+		if g.Kind == datagen.Default {
 			if c := fc.col; !c.Nullable && !c.HasDefault && !c.AutoIncrement {
 				return p, fmt.Errorf("%s: it has no default and takes no NULL: choose how its values are made", c.Name)
 			}
@@ -402,8 +402,8 @@ func (a *App) runFill(x *fillDialog) {
 	})
 }
 
-// fillKindLabels are the labels of testdata.Kinds, in order.
-var fillKindLabels = lists.Map(testdata.Kinds, testdata.Kind.Label)
+// fillKindLabels are the labels of datagen.Kinds, in order.
+var fillKindLabels = lists.Map(datagen.Kinds, datagen.Kind.Label)
 
 func (a *App) fillView(c *ui.Context) {
 	x := a.filling
@@ -467,7 +467,7 @@ func (a *App) fillColumnRow(c *ui.Context, x *fillDialog, fc *fillColumn, labels
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	g, err := fc.generator()
-	if err == nil && g.Kind != testdata.Default {
+	if err == nil && g.Kind != datagen.Default {
 		_, err = g.Prepare(x.run)
 	}
 	ui.Row(c.Key("fill-"+fc.col.Name)).Padding(4, 10).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -481,19 +481,19 @@ func (a *App) fillColumnRow(c *ui.Context, x *fillDialog, fc *fillColumn, labels
 				ui.TextInput(c, value).Placeholder(label).Label(fc.col.Name + " " + label).Width(width).Disabled(x.running)
 			}
 			switch {
-			case g.Kind == testdata.Sequence:
+			case g.Kind == datagen.Sequence:
 				input(&fc.gen.From, "from", 120)
 			case g.Kind.Ranged():
 				input(&fc.gen.From, "from", 150)
 				ui.Text(c, "to").TextColor(pal.Muted)
 				input(&fc.gen.To, "to", 150)
-			case g.Kind == testdata.OneOf:
+			case g.Kind == datagen.OneOf:
 				ui.TextInput(c, &fc.values).Placeholder("values, by commas").Label(fc.col.Name + " values").Grow(1).Disabled(x.running)
-			case g.Kind == testdata.Reference:
+			case g.Kind == datagen.Reference:
 				ui.Text(c, fmt.Sprintf("%s values of %s", widgets.HumanCount(int64(len(g.Values))), fc.refTo)).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			case g.Kind == testdata.Default:
+			case g.Kind == datagen.Default:
 				ui.Text(c, "Left out: the database fills it.").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			case fc.unique && (g.Kind.Textual() || g.Kind == testdata.UUID):
+			case fc.unique && (g.Kind.Textual() || g.Kind == datagen.UUID):
 				ui.Text(c, "Each unique.").FontSize(widgets.TextSmall).TextColor(pal.Muted)
 			case fc.unique:
 				ui.Text(c, "Values may repeat, which the column refuses.").FontSize(widgets.TextSmall).TextColor(th.Warning)
@@ -505,7 +505,7 @@ func (a *App) fillColumnRow(c *ui.Context, x *fillDialog, fc *fillColumn, labels
 				ui.Text(c, err.Error()).FontSize(widgets.TextSmall).TextColor(th.Danger).Shrink(1)
 			}
 		})
-		if fc.col.Nullable && g.Kind != testdata.Default && g.Kind != testdata.Null {
+		if fc.col.Nullable && g.Kind != datagen.Default && g.Kind != datagen.Null {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.TextInput(c, &fc.nulls).Width(56).Label(fc.col.Name + " NULL percent").Disabled(x.running)
 				ui.Text(c, "% NULL").FontSize(widgets.TextSmall).TextColor(pal.Muted)

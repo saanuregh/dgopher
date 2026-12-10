@@ -224,6 +224,7 @@ func TestNotesAreToldApartByWhatTheyAreUnder(t *testing.T) {
 	if info(a, "Loading…")[0] == info(b, "Loading…")[0] {
 		t.Error("Loading… under two databases is one node")
 	}
+	//lint:ignore SA4000 two calls must make equal nodes; the same expression twice is the point
 	if info(a, "Loading…")[0] != info(a, "Loading…")[0] {
 		t.Error("a note is another node each time it is made: its row would lose its place")
 	}

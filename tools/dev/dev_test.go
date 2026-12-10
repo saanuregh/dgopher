@@ -18,6 +18,7 @@ type fake struct {
 	files     map[string]string
 	engine    string
 	ran       []string
+	failing   string // the run command that fails
 }
 
 func (f *fake) system() system {
@@ -55,7 +56,11 @@ func (f *fake) system() system {
 			return f.engine, nil
 		},
 		run: func(env []string, name string, args ...string) error {
-			f.ran = append(f.ran, strings.Join(append(append([]string{}, env...), append([]string{name}, args...)...), " "))
+			cmd := strings.Join(append(append([]string{}, env...), append([]string{name}, args...)...), " ")
+			f.ran = append(f.ran, cmd)
+			if cmd == f.failing {
+				return errors.New("exit status 1")
+			}
 			return nil
 		},
 	}
@@ -312,7 +317,7 @@ func TestComposeArgs(t *testing.T) {
 	}
 }
 
-// check runs gofmt, then vet, then the tests, and stops at unformatted files.
+// check runs gofmt, then vet, then staticcheck, then the tests, and stops at unformatted files.
 func TestCheckStopsAtUnformattedFiles(t *testing.T) {
 	f := complete()
 	f.outputs["go env GOROOT"] = "/go\n"
@@ -321,7 +326,7 @@ func TestCheckStopsAtUnformattedFiles(t *testing.T) {
 	if err := check(f.system()); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"go vet ./...", "go test -timeout 30m ./..."}; !slices.Equal(f.ran, want) {
+	if want := []string{"go vet ./...", "go run " + staticcheck + " ./...", "go test -timeout 30m ./..."}; !slices.Equal(f.ran, want) {
 		t.Errorf("ran %q, want %q", f.ran, want)
 	}
 
@@ -332,5 +337,19 @@ func TestCheckStopsAtUnformattedFiles(t *testing.T) {
 	}
 	if len(f.ran) != 0 {
 		t.Errorf("ran %q after gofmt failed", f.ran)
+	}
+}
+
+// A staticcheck finding stops check before the tests.
+func TestCheckStopsAtStaticcheck(t *testing.T) {
+	f := complete()
+	f.outputs["go env GOROOT"] = "/go\n"
+	f.outputs[filepath.Join("/go", "bin", "gofmt")+" -l ."] = ""
+	f.failing = "go run " + staticcheck + " ./..."
+	if err := check(f.system()); err == nil {
+		t.Fatal("check passed with a staticcheck finding")
+	}
+	if want := []string{"go vet ./...", f.failing}; !slices.Equal(f.ran, want) {
+		t.Errorf("ran %q, want %q", f.ran, want)
 	}
 }
