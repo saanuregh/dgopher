@@ -206,7 +206,7 @@ their profile, and their tests skip, naming the command, when they are not
 running. Their addresses are in `internal/testutil/servers`:
 
 ```sh
-go run ./tools/dev servers up --profile compat       # also MariaDB, TiDB, CockroachDB, YugabyteDB, TimescaleDB, Valkey, a standalone MongoDB and FerretDB
+go run ./tools/dev servers up --profile compat       # also MariaDB, TiDB, CockroachDB, YugabyteDB, TimescaleDB, Valkey, a standalone MongoDB, FerretDB and a DuckDB server
 go run ./tools/dev servers up --profile enterprise   # also SQL Server (x86-64 only, about 2 GB) and Oracle Free
 go run ./tools/dev servers up --profile enterprise oracle   # only Oracle
 ```
@@ -234,6 +234,13 @@ them again, make the container again with `podman compose --profile
 enterprise up -d --force-recreate --wait oracle` (or `docker compose`). A
 container made before it had TCPS gets it from `go run ./tools/dev servers
 up --profile enterprise oracle`, which makes it again.
+
+The DuckDB server tests (`go run ./tools/dev test --it -- ./internal/db
+-run Quack`) use the `quack` service (profile `compat`), whose DuckDB,
+installed as the container starts, must be the version duckdb-go bundles:
+change `duckdb==` in `compose.yaml` with each duckdb-go upgrade. They
+download DuckDB's `httpfs` and `quack` extensions once, into the tests'
+cache (`internal/testutil/duckhome`), never `~/.duckdb`.
 
 The MongoDB tests use the replica set for transactions, the standalone
 server (profile `compat`) for saves without them, and FerretDB (profile

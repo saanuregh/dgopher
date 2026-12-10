@@ -23,15 +23,19 @@ import (
 func (a *App) networkSection(c *ui.Context, f *connForm, cfg *db.Config) {
 	sectionHeading(c, "Network", nil)
 	ui.Column(c).Children(func() {
-		mode := f.tlsMode()
-		tlsShown := db.TLSModes()
-		chosen := slices.Index(tlsShown, mode)
-		sheetRow(c, rowOf{name: "TLS", note: tlsState(mode), noteTip: tlsExplained(mode), extra: f.clientCertIcon(c), control: func() {
-			if f.focusIf(fieldTLS, ui.Segmented(c, &chosen, "Off", "Prefer", "Require", "Verify").Label("TLS")).Changed() {
-				f.tls = tlsLabels[tlsShown[chosen]]
-			}
-		}, problem: f.fieldError(fieldTLS)})
-		a.tlsFields(c, f)
+		if connectionFields(cfg.Engine).CertPin {
+			a.pinTLSRow(c, f, cfg)
+		} else {
+			mode := f.tlsMode()
+			tlsShown := db.TLSModes()
+			chosen := slices.Index(tlsShown, mode)
+			sheetRow(c, rowOf{name: "TLS", note: tlsState(mode), noteTip: tlsExplained(mode), extra: f.clientCertIcon(c), control: func() {
+				if f.focusIf(fieldTLS, ui.Segmented(c, &chosen, "Off", "Prefer", "Require", "Verify").Label("TLS")).Changed() {
+					f.tls = tlsLabels[tlsShown[chosen]]
+				}
+			}, problem: f.fieldError(fieldTLS)})
+			a.tlsFields(c, f)
+		}
 		sshNote := ""
 		if s := withAlias(*cfg).SSH; s.Enabled && strings.TrimSpace(s.Host) != "" {
 			sshNote = strings.TrimPrefix(strings.TrimSpace(s.User)+"@"+strings.TrimSpace(s.Host), "@")

@@ -202,7 +202,7 @@ func (a *App) surfaceRoute(c *ui.Context, fl *connectFlow, route []routeHop, sta
 				}
 				below = func() { refusalBlock(c, hint, fl.report.Detail, "") }
 			}
-			hopView(c, h, states[i], tlsNote(h.tls), pal.Muted, i == len(route)-1, connectSurfaceWidth-30, below)
+			hopView(c, h, states[i], tlsNote(h), pal.Muted, i == len(route)-1, connectSurfaceWidth-30, below)
 		}
 	})
 	if len(care) > 0 {

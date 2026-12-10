@@ -32,7 +32,8 @@ const (
 	MongoDB    Engine = "mongodb"
 	// The flavors: each runs on its parent's rules but for what it
 	// overrides: PostgreSQL's for the first three, MySQL's for MariaDB
-	// and TiDB, Redis's for Valkey, MongoDB's for FerretDB.
+	// and TiDB, Redis's for Valkey, MongoDB's for FerretDB, DuckDB's for
+	// Quack, a DuckDB server reached over DuckDB's own protocol.
 	CockroachDB Engine = "cockroachdb"
 	YugabyteDB  Engine = "yugabytedb"
 	TimescaleDB Engine = "timescaledb"
@@ -40,12 +41,13 @@ const (
 	TiDB        Engine = "tidb"
 	Valkey      Engine = "valkey"
 	FerretDB    Engine = "ferretdb"
+	Quack       Engine = "quack"
 )
 
 // Engines lists the supported engines in the order the UI offers them,
 // each flavor after its parent.
 func Engines() []Engine {
-	return []Engine{Postgres, CockroachDB, YugabyteDB, TimescaleDB, MySQL, MariaDB, TiDB, ClickHouse, SQLServer, Oracle, Redis, Valkey, MongoDB, FerretDB, SQLite, DuckDB}
+	return []Engine{Postgres, CockroachDB, YugabyteDB, TimescaleDB, MySQL, MariaDB, TiDB, ClickHouse, SQLServer, Oracle, Redis, Valkey, MongoDB, FerretDB, SQLite, DuckDB, Quack}
 }
 
 // Environment says how careful the app must be with a connection.
@@ -176,6 +178,10 @@ type Config struct {
 	Database          string  `json:"database,omitempty"`
 	TLS               TLSMode `json:"tls,omitempty"`
 	CAFile            string  `json:"caFile,omitempty"`
+	// TLSFingerprint pins the server's certificate by the SHA-256 of its
+	// DER form, as 64 lower-case hex digits: the certificate is trusted
+	// for that alone, whatever names it or signed it.
+	TLSFingerprint string `json:"tlsFingerprint,omitempty"`
 	// CertFile and KeyFile are the PEM files of a TLS client certificate
 	// and its key, which the server may ask the connection to log in with.
 	CertFile string      `json:"certFile,omitempty"`
@@ -429,6 +435,21 @@ func (c *Config) ManualCommit() bool {
 		return true
 	}
 	return c.Env == Production
+}
+
+// tlsDefaulter is the rules of an engine that decides an unset TLS by
+// the connection, as a DuckDB server's does by its host.
+type tlsDefaulter interface {
+	defaultTLS(cfg Config) TLSMode
+}
+
+// TLSInEffect is the TLS mode the connection connects with: its own, or,
+// unset, the one its engine decides (tlsDefaulter).
+func (c Config) TLSInEffect() TLSMode {
+	if d, ok := rulesOf(c.Engine).(tlsDefaulter); ok && c.TLS == "" {
+		return d.defaultTLS(c)
+	}
+	return c.TLS
 }
 
 // configChecker is the rules of an engine whose connections need more

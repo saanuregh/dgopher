@@ -16,6 +16,7 @@ Keys are written as on macOS; on Linux and Windows, ⌘ is Ctrl and ⌥ is Alt.
 | ClickHouse | native protocol or HTTP, chosen under **Protocol**; the port defaults to 9000 or 8123, 9440 or 8443 with TLS required or verified |
 | SQLite | a file, or in memory; **New…** creates an empty file |
 | DuckDB | a file, or in memory; **New…** creates an empty file |
+| DuckDB server (beta) | a DuckDB server over Quack, DuckDB's own protocol, which DuckDB still calls beta: host, port (9494) and a token; TLS off, verified or pinned ([engines](../engines.md#duckdb-server-quack)) |
 | Redis | one server, a cluster, or the master Sentinel names |
 | Valkey | Redis's family: connects and works as Redis does, except where [Engine support](../engines.md#valkey) says otherwise |
 | MongoDB | one server, a replica set or a sharded cluster, by host list or DNS SRV (`mongodb+srv://`); an empty database field logs in to `admin` and opens tabs on `test` ([engines](../engines.md#mongodb), [MongoDB](mongodb.md)) |
@@ -287,6 +288,15 @@ asked every time. [Secrets](../safety.md#secrets) explains each.
   TLS"), and in the connect's audit entry.
 - ClickHouse over HTTP ignores `HTTP_PROXY` and refuses redirects to
   another host, so its password stays with the server.
+- A DuckDB server's TLS is off, verify (the system's certificates and
+  the host name) or **Pin**: the certificate whose SHA-256 you give,
+  whatever names or signed it, as a server's own self-signed one. **Read
+  from server** reads the certificate through the connection's SSH tunnel
+  or proxy and shows its fingerprint to compare with the one from the
+  server's administrator; **Use This Fingerprint** pins it. Through a
+  tunnel or a proxy the server is reached at 127.0.0.1, which no
+  certificate names, so there TLS is pinned or off. A new connection's TLS
+  starts off for `localhost` and verified elsewhere, as DuckDB's does.
 
 ## SSH tunnels
 
@@ -377,8 +387,9 @@ DBeaver.
 - Each ping is in the [audit log](../audit-log.md) as traffic.
 - Nothing is pinged while the system is offline, and after a wake the
   interval starts again, once the check after sleep has run.
-- SQL servers only. SQLite and DuckDB are local files. Redis and Valkey
-  connections ping by themselves, through their client. MongoDB keeps no
+- SQL servers only. SQLite and DuckDB are local files, and a DuckDB
+  server's connection keeps itself alive with Quack's heartbeat. Redis and
+  Valkey connections ping by themselves, through their client. MongoDB keeps no
   connection for a tab, and its driver retries on a fresh one.
 
 Where DGopher differs from DBeaver:

@@ -52,6 +52,12 @@ var ybReads = setOf("yb_active_session_history yb_backend_heap_snapshot yb_backe
 	"yb_server_cloud yb_server_region yb_server_zone yb_servers yb_servers_metrics yb_stat_auto_analyze " +
 	"yb_table_properties yb_wait_event_desc")
 
+// quackReads are DuckDB's quack extension functions known only to read,
+// as of DuckDB 2.0.1: any other function named quack_ counts as a write,
+// as quack_query runs any statement on a server, quack_serve starts one,
+// and quack_cancel stops a statement.
+var quackReads = setOf("quack_connection_id quack_server_list quack_active_connections quack_uri_parser")
+
 // timescaleWrites are TimescaleDB's functions, of its extension's schema
 // and timescaledb_experimental, of 2.x up to 2.31, that change hypertables,
 // chunks, jobs, data nodes or the restore state. Its procedures run by
@@ -93,6 +99,9 @@ var functionRules = []functionRule{
 	// YugabyteDB's yb_ functions, or a user's of that name.
 	{dialect: Postgres, namePrefix: "yb_", reads: ybReads},
 	{dialect: Postgres, writes: timescaleWrites},
+	// DuckDB's quack_ functions (DuckDB lexes as Postgres), or a user's of
+	// that name.
+	{dialect: Postgres, namePrefix: "quack_", reads: quackReads},
 	// CockroachDB's crdb_internal, which only its qualified name reaches.
 	{dialect: Postgres, schema: "crdb_internal", reads: crdbInternalReads},
 	// TimescaleDB's internal schemas, _timescaledb_functions and the like.

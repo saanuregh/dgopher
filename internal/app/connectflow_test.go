@@ -445,10 +445,10 @@ func TestConnectFlowAuditUnchanged(t *testing.T) {
 // setting is at fault, Retry when the next try may pass.
 func TestConnectFlowFailurePrimaryButton(t *testing.T) {
 	retry := []db.ProblemKind{db.ProblemTimeout, db.ProblemRefused, db.ProblemTunnelClosed, db.ProblemUnknown}
-	if (db.ProblemClearTextRefused + 1).Hint() != "" {
-		t.Fatal("a kind after ProblemClearTextRefused: add it to this table")
+	if (db.ProblemVersion + 1).Hint() != "" {
+		t.Fatal("a kind after ProblemVersion: add it to this table")
 	}
-	for k := db.ProblemUnknown; k <= db.ProblemClearTextRefused; k++ {
+	for k := db.ProblemUnknown; k <= db.ProblemVersion; k++ {
 		a := newTestApp(t)
 		cn := addConn(a, refused)
 		err := errors.New("it failed")

@@ -36,6 +36,10 @@ func (a *App) checkConnForm(f *connForm, cfg *db.Config) error {
 	if err := f.onConnectProblem(cfg); err != nil {
 		return err
 	}
+	if connectionFields(cfg.Engine).CertPin && f.pinChoice() == pinPinned && cfg.TLSFingerprint == "" {
+		// Else saved as Verify, which a self-signed certificate fails.
+		return formError{fieldFingerprint, errors.New("enter the certificate's fingerprint, or read it from the server")}
+	}
 	// Validated as it connects: an SSH host of ~/.ssh/config gives the
 	// fields it fills, as the user.
 	resolved := *cfg

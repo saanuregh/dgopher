@@ -135,6 +135,8 @@ func (a *App) serverSection(c *ui.Context, f *connForm, engine db.Engine) {
 		mongoServerFields(c, f, host("Host"), portCell, database(dbLabel, ""), port)
 	case topology:
 		f.redisServerFields(c, engine, mode, host, portCell, database, port)
+	case dbLabel == "":
+		fieldRow(c, span(10, host("Host")), span(2, portCell))
 	default:
 		fieldRow(c, span(6, host("Host")), span(2, portCell), span(4, database(dbLabel, "")))
 		if connectionFields(engine).SID {
@@ -188,11 +190,16 @@ func (f *connForm) redisServerFields(c *ui.Context, engine db.Engine, mode db.Re
 // signInSection is who connects, and how the password comes.
 func (a *App) signInSection(c *ui.Context, f *connForm, engine db.Engine, cfg *db.Config) {
 	sectionHeading(c, "Sign in", nil)
-	fieldRow(c, span(6, func() {
-		ui.Field(c, "User", func() {
-			f.focusIf(fieldUser, ui.TextInput(c, &f.cfg.User).Placeholder(engine.DefaultUser()))
-		}).Error(f.fieldError(fieldUser))
-	}), span(6, func() { a.passwordField(c, f, cfg) }))
+	if connectionFields(engine).Token {
+		// A token alone: no user.
+		fieldRow(c, span(12, func() { a.passwordField(c, f, cfg) }))
+	} else {
+		fieldRow(c, span(6, func() {
+			ui.Field(c, "User", func() {
+				f.focusIf(fieldUser, ui.TextInput(c, &f.cfg.User).Placeholder(engine.DefaultUser()))
+			}).Error(f.fieldError(fieldUser))
+		}), span(6, func() { a.passwordField(c, f, cfg) }))
+	}
 	if cfg.Identity == db.IdentityAWS && f.passwordSource() == trust.SourceIdentity {
 		fieldRow(c, span(6, func() {
 			ui.Field(c, "AWS region", func() {

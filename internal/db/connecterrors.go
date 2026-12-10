@@ -48,10 +48,11 @@ const (
 	ProblemReadOnlyRefused
 	ProblemProxy
 	ProblemClearTextRefused
+	ProblemVersion
 
 	// lastProblemKind is the last kind above, for the tests that cover
 	// every kind.
-	lastProblemKind = ProblemClearTextRefused
+	lastProblemKind = ProblemVersion
 )
 
 var problemHints = map[ProblemKind]string{
@@ -68,6 +69,7 @@ var problemHints = map[ProblemKind]string{
 	ProblemKeychain:         "A saved password could not be read from the keychain. Unlock the keychain, or edit the connection.",
 	ProblemReadOnlyRefused:  "This server refuses the read-only setting, as TiDB does: set the connection's engine to TiDB, whose read-only is the app's check.",
 	ProblemProxy:            "The proxy could not be reached, or it refused the connection or its user and password. Check the proxy's host, port and login.",
+	ProblemVersion:          "The server may run another DuckDB version than DGopher's: Quack is a beta protocol, and both ends need the same version.",
 	ProblemClearTextRefused: "The server asked for the password in clear text. DGopher sends it only with TLS set to Verify, where the server's certificate is checked, as Warpgate needs.",
 }
 
@@ -162,6 +164,10 @@ func ClassifyConnectError(err error) ProblemKind {
 	var redacted *redactedError
 	if errors.As(err, &redacted) {
 		return redacted.kind
+	}
+	var remote *remoteError
+	if errors.As(err, &remote) {
+		return remote.kind
 	}
 	// The wrappers of this package come first: a tunnel that closed on a
 	// timeout is a closed tunnel.

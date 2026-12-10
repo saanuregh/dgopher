@@ -34,6 +34,7 @@ const (
 	fieldKeepAlive
 	fieldTimeout
 	fieldTLS
+	fieldFingerprint
 	fieldClientCert
 	fieldClientKey
 	fieldSSHHost
@@ -156,7 +157,22 @@ var validationRepairs = []func(c *db.Config) formField{
 	func(c *db.Config) formField { c.Redis.Nodes = ""; return fieldNodes },
 	func(c *db.Config) formField { c.Redis.Master = "master"; return fieldMaster },
 	func(c *db.Config) formField { c.Port = 0; return fieldPort },
+	func(c *db.Config) formField {
+		if c.TLSFingerprint == "" {
+			return fieldNone
+		}
+		c.TLSFingerprint = ""
+		return fieldFingerprint
+	},
 	func(c *db.Config) formField { c.TLS = db.TLSVerifyFull; return fieldTLS },
+	// A DuckDB server's TLS through a tunnel or proxy is pinned or off.
+	func(c *db.Config) formField {
+		if !connectionFields(c.Engine).CertPin {
+			return fieldNone
+		}
+		c.TLS = db.TLSDisable
+		return fieldTLS
+	},
 	func(c *db.Config) formField {
 		c.Identity, c.IdentityRegion, c.IdentityProfile, c.ClearTextPassword = "", "", "", false
 		return fieldPassword

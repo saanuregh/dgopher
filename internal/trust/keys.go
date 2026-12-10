@@ -104,6 +104,16 @@ func clientCertWhere(cfg *db.Config) string {
 	return fmt.Sprintf("|cert|%q|%q", cfg.CertFile, cfg.KeyFile)
 }
 
+// certPinWhere is the certificate a connection pins, "" for none, which
+// keeps the fingerprints of connections without: another pin trusts
+// another server.
+func certPinWhere(cfg *db.Config) string {
+	if cfg.TLSFingerprint == "" {
+		return ""
+	}
+	return "|pin|" + cfg.TLSFingerprint
+}
+
 // jumpWhere is the SSH servers a connection goes through before its SSH
 // host, "" for none, which keeps the fingerprints of connections without.
 func jumpWhere(cfg *db.Config) string {

@@ -468,6 +468,8 @@ func TestPinConnectionFormDatabaseField(t *testing.T) {
 		"mariadb":     "Database=true Database index=false Database file=false",
 		"tidb":        "Database=true Database index=false Database file=false",
 		"valkey":      "Database=true Database index=true Database file=false",
+		// A DuckDB server's database is the one it serves.
+		"quack": "Database=false Database index=false Database file=false",
 	}, func(add func(key, got string)) {
 		a := newTestApp(t)
 		tt := ui.NewTester(a.view, 1200, 900)

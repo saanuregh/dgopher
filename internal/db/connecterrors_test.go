@@ -296,6 +296,7 @@ func TestProblemHop(t *testing.T) {
 		ProblemReadOnlyRefused:  StageServer,
 		ProblemProxy:            StageProxy,
 		ProblemClearTextRefused: StageServer,
+		ProblemVersion:          StageServer,
 	}
 	for k := ProblemUnknown; k <= lastProblemKind; k++ {
 		w, ok := want[k]

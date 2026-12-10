@@ -337,6 +337,32 @@ Tested against the FerretDB server in `compose.yaml`.
   change streams, granting roles to users, and `killOp`. It also explains
   no writes, and takes `capped: true` without keeping a cap.
 
+### DuckDB server (Quack)
+
+A DuckDB server reached over Quack, DuckDB's own client-server protocol,
+which DuckDB serves with `quack_serve`. DuckDB still calls the protocol
+beta, so the engine is labelled "(beta)". DGopher connects to servers; it
+does not serve. Tested against the DuckDB 2.0.1 server in `compose.yaml`;
+the server should run the DuckDB version DGopher bundles.
+
+- **How it connects:** a private in-memory DuckDB signs in with the token
+  as a temporary secret, attaches the server's database as `remote`, and
+  works in it, so the navigator, completion and editing are DuckDB's.
+  Statements on the server's tables run on the server: EXPLAIN shows one
+  "Quack Query By Name" step, not the server's plan.
+- **Extensions:** it needs DuckDB's `httpfs` and `quack` extensions, which
+  are not built in. The first connect asks before downloading them, saying
+  their size, before any Run before command or tunnel starts.
+- **TLS:** off, verified, or pinned by the certificate's SHA-256
+  ([TLS](features/connections.md#tls)).
+- **Read-only** is the app's check alone: Quack attaches no database
+  read-only, so the server is read-only only where its admin made it so.
+- **Cancel** stops the statement on the server (`quack_cancel`); a local
+  interrupt would not reach it. Inside a transaction, the cancel aborts it.
+- Not offered: backup and restore (an export would write on the server),
+  Server Activity, the keep-alive option (Quack's heartbeat keeps the
+  connection), and opening a file.
+
 ## SQL Server
 
 SQL Server 2019 and later, and Azure SQL Database; tested on SQL Server

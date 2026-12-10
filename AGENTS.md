@@ -2,7 +2,8 @@
 
 DGopher is a native database client for PostgreSQL (and CockroachDB,
 YugabyteDB, TimescaleDB), MySQL (and MariaDB, TiDB), SQL Server, Oracle,
-ClickHouse, SQLite, DuckDB, Redis (and Valkey) and MongoDB (and FerretDB):
+ClickHouse, SQLite, DuckDB (and DuckDB servers over Quack), Redis (and
+Valkey) and MongoDB (and FerretDB):
 one Go binary whose UI is drawn by
 [MyGo](https://mygo.egoist.dev), without a webview.
 
@@ -74,8 +75,8 @@ integration tests too when it touches `internal/db`.
   `go run ./tools/dev servers up --profile compat`, `dgopher-mariadb`,
   `dgopher-tidb`, `dgopher-cockroachdb`, `dgopher-yugabytedb`,
   `dgopher-timescaledb`, `dgopher-valkey`, `dgopher-valkey-cluster`,
-  `dgopher-valkey-sentinel`, `dgopher-mongo-standalone` and
-  `dgopher-ferretdb`, and, with `--profile enterprise`,
+  `dgopher-valkey-sentinel`, `dgopher-mongo-standalone`,
+  `dgopher-ferretdb` and `dgopher-quack`, and, with `--profile enterprise`,
   `dgopher-sqlserver` and `dgopher-oracle`; their tests skip when they are not running. Their ports, users and
   passwords have one home, `internal/testutil/servers`, which tests (db's
   own too) build their configs from; keep `compose.yaml` matching it.

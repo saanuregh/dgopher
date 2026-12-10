@@ -75,6 +75,11 @@ var (
 	MongoStandalone = Server{Service: "mongo-standalone", Profile: Compat, Port: 27019}
 	// FerretDB takes the user of the PostgreSQL server behind it.
 	FerretDB = Server{Service: "ferretdb", Profile: Compat, Port: 27020, User: "dgopher", Password: "dgopher"}
+	// Quack is a DuckDB server over Quack on plain HTTP, QuackTLS the same
+	// server over HTTPS with a certificate it made itself; the token is
+	// the password.
+	Quack    = Server{Service: "quack", Profile: Compat, Port: 19494, Password: "dgopher"}
+	QuackTLS = Server{Service: "quack", Profile: Compat, Port: 19495, Password: "dgopher"}
 )
 
 // RedisFamily is the test servers of one engine of Redis's family.

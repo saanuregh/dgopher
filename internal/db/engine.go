@@ -213,6 +213,14 @@ type ConnectionFields struct {
 	// Wallet: TLS may take the certificates of an Oracle wallet
 	// (OracleConfig.Wallet).
 	Wallet bool
+	// Token: the secret is a token, which needs no user.
+	Token bool
+	// CertPin: TLS may pin the server's certificate
+	// (Config.TLSFingerprint), and is either that, verified, or off.
+	CertPin bool
+	// KeepsAlive: the protocol keeps the connection alive itself, as
+	// Quack's heartbeat, so the keep-alive option does not apply.
+	KeepsAlive bool
 }
 
 // ConstraintKind is what a dropped constraint is.
@@ -286,6 +294,7 @@ var registeredRules = map[Engine]engineRules{
 	FerretDB:    ferretdbEngine{},
 	SQLite:      sqliteEngine{},
 	DuckDB:      duckdbEngine{},
+	Quack:       quackEngine{},
 	SQLServer:   sqlserverEngine{},
 	Oracle:      oracleEngine{},
 }

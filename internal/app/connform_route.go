@@ -18,7 +18,9 @@ type routeHop struct {
 	title, detail string
 	stage         db.ConnectStage
 	tls           db.TLSMode
-	field         formField
+	// pinned: the TLS checks a pinned certificate (Config.TLSFingerprint).
+	pinned bool
+	field  formField
 	// mono draws the detail as code, as a command or a statement; more is
 	// a second line under it, which the run may replace (hopMore).
 	mono bool
@@ -78,7 +80,7 @@ func formRoute(cfg db.Config) []routeHop {
 	if tls == db.TLSDisable {
 		tls = ""
 	}
-	route = append(route, routeHop{title: title, detail: detail, stage: db.StageServer, tls: tls, field: fieldHost})
+	route = append(route, routeHop{title: title, detail: detail, stage: db.StageServer, tls: tls, pinned: tls != "" && cfg.TLSFingerprint != "", field: fieldHost})
 	return appendStatementsHop(route, cfg)
 }
 
@@ -172,8 +174,11 @@ const (
 )
 
 // tlsNote says what TLS a hop will use, before a test has passed it.
-func tlsNote(mode db.TLSMode) string {
-	switch mode {
+func tlsNote(h routeHop) string {
+	if h.pinned {
+		return "TLS will check the pin"
+	}
+	switch h.tls {
 	case db.TLSVerifyFull:
 		return "TLS will verify"
 	case db.TLSRequire:

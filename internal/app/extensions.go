@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -26,9 +27,10 @@ var installExtensions = db.InstallExtensions
 
 // extensionUses say what each extension cloud files need is for.
 var extensionUses = map[string]string{
-	"httpfs": "reads s3://, gs:// and https://",
+	"httpfs": "reads s3://, gs:// and https://; carries Quack",
 	"aws":    "signs in through the AWS chain",
 	"azure":  "reads az:// and Azure Blob",
+	"quack":  "talks to DuckDB servers",
 }
 
 // extensionsTimeout bounds a download of extensions and the credentials'
@@ -68,6 +70,11 @@ type extensionAsk struct {
 	err  error
 	// details is whether the failure's full text shows.
 	details bool
+	// beforeConnect: the extensions are a connection's to connect, so they
+	// download on a DuckDB of their own, cn's database not open yet, and
+	// declined runs when the dialog closes without them.
+	beforeConnect bool
+	declined      func()
 }
 
 // AskExtensions is askExtensions, for the query tab.
@@ -93,16 +100,33 @@ func (a *App) askExtensionsAs(cn *connection.Conn, names []string, reason, butto
 	a.dialogSlots.extensions = &extensionAsk{open: true, cn: cn, names: names, reason: reason, button: button, cancel: cancel, then: then}
 }
 
-// downloadExtensions downloads x's extensions off the main thread, on a
-// connection of its connection's DuckDB database apart from the pool
-// (db.DB.Apart): neither a transaction nor a long query of the user's
+// askConnectExtensions asks to download the DuckDB extensions names, which
+// cn needs to connect, as a DuckDB server's connection does; then runs
+// once they are downloaded, declined when the dialog closes without them.
+// It reports false, asking nothing, while another such question is open.
+func (a *App) askConnectExtensions(cn *connection.Conn, names []string, then, declined func()) bool {
+	if len(names) == 0 || a.dialogSlots.extensions != nil {
+		return false
+	}
+	reason := fmt.Sprintf("Connecting to %s needs %d DuckDB extensions that aren't built into DGopher.", cn.Config.Name, len(names))
+	if len(names) == 1 {
+		reason = "Connecting to " + cn.Config.Name + " needs a DuckDB extension that isn't built into DGopher."
+	}
+	a.dialogSlots.extensions = &extensionAsk{open: true, cn: cn, names: names, reason: reason, button: "Download and Connect", cancel: "Cancel",
+		then: then, beforeConnect: true, declined: declined}
+	return true
+}
+
+// downloadExtensions downloads x's extensions off the main thread: before
+// a connect, on a DuckDB of its own; else on a connection of its
+// connection's DuckDB database apart from the pool (db.DB.Apart): neither a transaction nor a long query of the user's
 // holds it up. INSTALL works there even with cloud access off, as DuckDB's
 // disabled file systems are not what it downloads with, and LOAD loads
 // for the whole database. It stops after extensionsTimeout.
 func (a *App) downloadExtensions(x *extensionAsk) {
 	x.stage, x.err, x.details, x.step = extensionsDownloading, nil, false, 0
 	cn := x.cn
-	if cn.Status != connection.StatusConnected {
+	if !x.beforeConnect && cn.Status != connection.StatusConnected {
 		a.Connect(cn, func() {
 			if a.dialogSlots.extensions == x {
 				x.connecting = false
@@ -119,14 +143,18 @@ func (a *App) downloadExtensions(x *extensionAsk) {
 		}
 		return
 	}
-	d, cfg, names := cn.DB(), cn.Config, x.names
+	cfg, names := cn.Config, x.names
+	install := func(ctx context.Context, step func(int)) error { return installApart(ctx, cn.DB(), names, step) }
+	if x.beforeConnect {
+		install = func(ctx context.Context, step func(int)) error { return installScratch(ctx, names, step) }
+	}
 	reload := a.secretReloads(nil)
 	ctx, cancel := context.WithTimeout(context.Background(), extensionsTimeout)
 	x.stop = cancel
 	started := time.Now()
 	go func() {
 		defer host.RecoverBackground(a.Post, a.ShowReport, nil)
-		err := installApart(ctx, d, names, func(i int) {
+		err := install(ctx, func(i int) {
 			a.Post(func() {
 				if a.dialogSlots.extensions == x {
 					x.step = i
@@ -167,17 +195,33 @@ func (a *App) downloadExtensions(x *extensionAsk) {
 }
 
 // installApart installs extensions on a connection of d's database apart
-// from its pool, one at a time, calling step with the index of each
-// before it starts.
+// from its pool (installOn).
 func installApart(ctx context.Context, d *db.DB, names []string, step func(int)) error {
 	apart, err := d.Apart()
 	if err != nil {
 		return err
 	}
 	defer apart.Close()
+	return installOn(ctx, apart, names, step)
+}
+
+// installScratch installs extensions on a DuckDB of its own, which shares
+// the extensions' folder with every DuckDB of the app's (installOn).
+func installScratch(ctx context.Context, names []string, step func(int)) error {
+	d, err := db.OpenScratchDuckDB(nil)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return installOn(ctx, d, names, step)
+}
+
+// installOn installs extensions on DuckDB d one at a time, calling step
+// with the index of each before it starts.
+func installOn(ctx context.Context, d *sql.DB, names []string, step func(int)) error {
 	for i, n := range names {
 		step(i)
-		if err := installExtensions(ctx, apart, []string{n}); err != nil {
+		if err := installExtensions(ctx, d, []string{n}); err != nil {
 			return err
 		}
 	}
@@ -326,6 +370,9 @@ func (x *extensionAsk) draw(a *App, c *ui.Context) bool {
 func (x *extensionAsk) onClose(*App) {
 	if x.stop != nil {
 		x.stop()
+	}
+	if x.declined != nil {
+		x.declined()
 	}
 }
 
