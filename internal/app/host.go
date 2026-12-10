@@ -5,7 +5,9 @@ import (
 
 	"dgopher/internal/connection"
 	"dgopher/internal/settings"
+	"dgopher/internal/ui/dashboard"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/modelview"
 	"dgopher/internal/ui/mongo"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/redis"
@@ -75,10 +77,12 @@ func (a *App) ActivateTab(match func(widgets.Tab) bool) bool {
 func (a *App) QueryDialogs() *query.Dialogs { return &a.queries }
 
 var (
-	_ dataview.Host = (*App)(nil)
-	_ query.Host    = (*App)(nil)
-	_ redis.Host    = (*App)(nil)
-	_ mongo.Host    = (*App)(nil)
+	_ dataview.Host  = (*App)(nil)
+	_ query.Host     = (*App)(nil)
+	_ redis.Host     = (*App)(nil)
+	_ mongo.Host     = (*App)(nil)
+	_ dashboard.Host = (*App)(nil)
+	_ modelview.Host = (*App)(nil)
 )
 
 // pendingToast is a toast asked for outside a frame, shown in the next.

@@ -8,7 +8,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -86,7 +86,7 @@ func (r *Tab) runSearch() {
 	s.loading, s.err = true, ""
 	s.reads++
 	kv, query, read := r.conn.KV(), strings.TrimSpace(s.query), s.reads
-	dataview.BackgroundResetOnPanic(r.a, func() {
+	host.BackgroundResetOnPanic(r.a, func() {
 		if read == s.reads {
 			s.loading = false
 		}

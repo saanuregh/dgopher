@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"dgopher/internal/keymap"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -49,8 +49,8 @@ func (q *Tab) notifyRunEnd(stmts int, errText string, failed bool) {
 // notify tells of the tab's work begun at started: the tab and where it
 // ran, how long it took, and the first line of errText, never the SQL.
 func (q *Tab) notify(started time.Time, title, errText string) {
-	body := dataview.NoticeBody(q.Name, q.Conn.Config.Name, started, "", errText)
-	q.a.Notify(dataview.Notice{Started: started, Title: title, Body: body, Tab: q})
+	body := host.NoticeBody(q.Name, q.Conn.Config.Name, started, "", errText)
+	q.a.Notify(host.Notice{Started: started, Title: title, Body: body, Tab: q})
 }
 
 func verbLabel(v string) string {

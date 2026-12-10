@@ -55,7 +55,7 @@ func pinValues(t *testing.T, name string, want map[string]string, produce func(a
 
 // The grid's filters as SQL: a LIKE of each engine's, and its literals.
 func TestPinFilterSQL(t *testing.T) {
-	filter := func(e db.Engine, col string, c rowCond) string { return condExprSQL(e, col, c) }
+	filter := func(e db.Engine, col string, c rowCond) string { return db.ConditionSQL(e, col, c.op, c.vals) }
 	conds := []struct {
 		name string
 		cond rowCond
@@ -171,16 +171,16 @@ func TestPinGeneratedSQL(t *testing.T) {
 		"duckdb rows delete":             "DELETE FROM \"s\".\"t\" WHERE \"id\" = 1;",
 	}, func(add func(key, got string)) {
 		for _, e := range sqlDialectEngines {
-			keyed := sqlGen{dialect: db.DialectOf(e), engine: e, schema: "s", table: "t", key: []string{"id"}}
+			keyed := db.TableStatements{Dialect: db.DialectOf(e), Engine: e, Schema: "s", Table: "t", Key: []string{"id"}}
 			allKey := keyed
-			allKey.key = []string{"id", "name", "blob"}
+			allKey.Key = []string{"id", "name", "blob"}
 			unkeyed := keyed
-			unkeyed.key = nil
-			add(string(e)+" upsert", keyed.template("upsert", cols, nil))
-			add(string(e)+" upsert of keys only", allKey.template("upsert", cols, nil))
-			add(string(e)+" upsert without key", unkeyed.template("upsert", cols, nil))
+			unkeyed.Key = nil
+			add(string(e)+" upsert", keyed.Template("upsert", cols, nil))
+			add(string(e)+" upsert of keys only", allKey.Template("upsert", cols, nil))
+			add(string(e)+" upsert without key", unkeyed.Template("upsert", cols, nil))
 			for _, kind := range []string{"select", "insert", "update", "delete"} {
-				add(string(e)+" rows "+kind, keyed.generate(kind, src, []int{0}))
+				add(string(e)+" rows "+kind, keyed.Rows(kind, src.Cols, src.Rows[:1]))
 			}
 		}
 	})
@@ -277,7 +277,7 @@ func TestPinProfile(t *testing.T) {
 	}, func(add func(key, got string)) {
 		for _, e := range pinEngines {
 			// Redis and an unknown engine have no Dialect, which
-			// profileQuery reads its engine from.
+			// db.ProfileSQL reads its engine from.
 			if r, ok := db.SQL(e); ok {
 				var lines []string
 				for _, typ := range types {
@@ -295,7 +295,7 @@ func TestPinProfile(t *testing.T) {
 			add(string(e)+" server profiles", fmt.Sprintf("%+v %v", ps, err))
 		}
 		for _, e := range sqlDialectEngines {
-			add(string(e)+" query", profileQuery(db.DialectOf(e), cols, `"t"`, " n > 1 "))
+			add(string(e)+" query", db.ProfileSQL(db.DialectOf(e), cols, `"t"`, " n > 1 "))
 		}
 	})
 }

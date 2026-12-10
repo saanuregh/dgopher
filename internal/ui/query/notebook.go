@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"dgopher/internal/project"
-	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/editor"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 )
 
@@ -165,7 +165,7 @@ func (q *Tab) closeLater(closers []func()) {
 		return
 	}
 	go func() {
-		defer dataview.RecoverBackground(q.a.Post, q.a.ShowReport, nil)
+		defer host.RecoverBackground(q.a.Post, q.a.ShowReport, nil)
 		for _, close := range closers {
 			close()
 		}
@@ -494,8 +494,8 @@ func (q *Tab) runAllEnded() {
 	case nb.allFailed:
 		title = "Notebook failed"
 	}
-	body := dataview.NoticeBody(q.Name, q.Conn.Config.Name, started, widgets.Count(nb.allCells, "cell"), "")
-	q.a.Notify(dataview.Notice{Started: started, Title: title, Body: body, Tab: q})
+	body := host.NoticeBody(q.Name, q.Conn.Config.Name, started, widgets.Count(nb.allCells, "cell"), "")
+	q.a.Notify(host.Notice{Started: started, Title: title, Body: body, Tab: q})
 }
 
 // moveCell moves the focused cell by d places.

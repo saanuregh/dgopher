@@ -23,9 +23,11 @@ type Session struct {
 	cursor *Cursor
 	// verbs follows the transaction from the statements, for when the
 	// driver cannot tell (readTxState).
-	verbs   txByVerbs
-	mysqlID int64
-	closed  bool
+	verbs txByVerbs
+	// connectionID names the connection to cancelQuerySQL
+	// (connectionIDSQL), 0 when unread.
+	connectionID int64
+	closed       bool
 	// ran is set once a statement ran on the connection, which may then
 	// hold what it set; resetPending, once such a connection was lost:
 	// the next statement is refused (ErrSessionReset).
@@ -87,16 +89,16 @@ func (s *Session) connect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if r, ok := SQL(s.db.Config.Engine); ok && r.cancelQuerySQL(0) != "" {
+	if r, ok := SQL(s.db.Config.Engine); ok && r.connectionIDSQL() != "" {
 		// Remembered to cancel queries with KILL QUERY from another
 		// connection (watchCancel): the driver only drops its own. 0, which
 		// sends no KILL, when unread: the id of a lost connection could be
 		// another's by now.
 		var id int64
-		if err := conn.QueryRowContext(ctx, "SELECT CONNECTION_ID()").Scan(&id); err != nil {
+		if err := conn.QueryRowContext(ctx, r.connectionIDSQL()).Scan(&id); err != nil {
 			id = 0
 		}
-		s.mysqlID = id
+		s.connectionID = id
 	}
 	if r, ok := SQL(s.db.Config.Engine); ok {
 		for _, text := range r.sessionStartSQL() {

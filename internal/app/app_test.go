@@ -23,6 +23,7 @@ import (
 	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/redisserver"
+	"dgopher/internal/trust"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/panes"
 	"dgopher/internal/ui/query"
@@ -135,7 +136,7 @@ func TestConnectionFormSavesWithoutPassword(t *testing.T) {
 	if !strings.Contains(string(raw), `"name": "local"`) || strings.Contains(string(raw), "s3cret") {
 		t.Fatalf("%s:\n%s", project.File, raw)
 	}
-	if pw, _ := a.st.Secrets().Get(secretKey(&a.conns[0].Config, "password")); pw != "s3cret" {
+	if pw, _ := a.st.Secrets().Get(trust.KeychainKey(&a.conns[0].Config, "password")); pw != "s3cret" {
 		t.Fatalf("keychain has %q", pw)
 	}
 }
@@ -696,7 +697,7 @@ func TestProjectFolder(t *testing.T) {
 	f := a.connForm
 	f.cfg.Name, f.cfg.Host, f.cfg.PasswordEnv = "Billing (prod)", "db.internal", "DGOPHER_BILLING_PW"
 	f.envChosen = true
-	f.source = passwordSources[sourceEnv]
+	f.source = passwordSources[trust.SourceEnv]
 	f.env = 2
 	a.saveConnForm(f, false)
 	a.openConnForm(nil)
@@ -1467,8 +1468,8 @@ func TestRunSQLFile(t *testing.T) {
 	a.startSQLFileRun(cn, "", path, "")
 	x := a.sqlFile
 	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading })
-	if x.statements != 3003 || x.verbs["INSERT"] != 3000 || len(x.dangerous) != 1 || !strings.HasPrefix(x.dangerous[0], "line 2: DROP TABLE gone") || !x.verdict.Confirm {
-		t.Fatalf("survey: %d statements %v, dangerous %q, verdict %+v", x.statements, x.verbs, x.dangerous, x.verdict)
+	if x.Statements != 3003 || x.Verbs["INSERT"] != 3000 || len(x.Dangerous) != 1 || !strings.HasPrefix(x.dangerousLines()[0], "line 2: DROP TABLE gone") || !x.Verdict.Confirm {
+		t.Fatalf("survey: %d statements %v, dangerous %q, verdict %+v", x.Statements, x.Verbs, x.dangerousLines(), x.Verdict)
 	}
 	testutil.Snapshot(t, tt, "run-sql-file")
 	x.open = false
@@ -1483,7 +1484,7 @@ func TestRunSQLFile(t *testing.T) {
 	var script, drops int
 	events := auditEvents(t, a)
 	for _, e := range events {
-		if e.Kind == audit.KindScript && strings.Contains(e.Detail, "sha256 "+x.hash) && e.Rows == 3000 {
+		if e.Kind == audit.KindScript && strings.Contains(e.Detail, "sha256 "+x.Hash) && e.Rows == 3000 {
 			script++
 		}
 		if e.Kind == audit.KindStatement && e.Statement == "DROP TABLE gone" {
@@ -2304,16 +2305,6 @@ func TestFillTablesOnServers(t *testing.T) {
 	pg.DB().SQL.Exec(`DROP TABLE IF EXISTS public.it_fill`)
 	pg.DB().SQL.Exec(`DROP TYPE IF EXISTS it_mood`)
 	my.DB().SQL.Exec(`DROP TABLE IF EXISTS shop.it_fill`)
-}
-
-// A command's words read back as a shell would split them: plain words
-// stay bare, anything else is single-quoted.
-func TestCommandText(t *testing.T) {
-	got := commandText([]string{"pg_dump", "--host=db.example.com", "-U", "user@x", "a b", "it's", "", "naïve", "50%", "$HOME", "a,b+c:d", "x;y"})
-	want := `pg_dump --host=db.example.com -U user@x 'a b' 'it'\''s' '' 'naïve' 50% '$HOME' a,b+c:d 'x;y'`
-	if got != want {
-		t.Fatalf("commandText:\n got %s\nwant %s", got, want)
-	}
 }
 
 // hasExact reports whether a text or label of the last frame is s.

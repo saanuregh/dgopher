@@ -11,6 +11,8 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
+	"dgopher/internal/lists"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -79,7 +81,7 @@ func (v *Viewer) cellMenu(m *ui.Menu, row, col int) {
 		rows := v.selectedReadRows()
 		for _, kind := range []struct{ id, label string }{{"select", "SELECT by Key"}, {"insert", "INSERT"}, {"update", "UPDATE"}, {"delete", "DELETE"}} {
 			if m.Item(kind.label).Disabled(len(rows) == 0).Chosen() {
-				showSQL(v.a, kind.label+" of "+v.source.Table.Name, v.sqlGen().generate(kind.id, &v.src, rows), v.source.Conn, v.source.Database)
+				showSQL(v.a, kind.label+" of "+v.source.Table.Name, v.tableStatements().Rows(kind.id, v.src.Cols, lists.Map(rows, func(r int) []any { return v.src.Rows[r] })), v.source.Conn, v.source.Database)
 			}
 		}
 		m.Separator()
@@ -89,7 +91,7 @@ func (v *Viewer) cellMenu(m *ui.Menu, row, col int) {
 				continue
 			}
 			if m.Item(kind.label).Chosen() {
-				showSQL(v.a, kind.label+" of "+v.source.Table.Name, v.sqlGen().template(kind.id, v.src.Cols, v.fks), v.source.Conn, v.source.Database)
+				showSQL(v.a, kind.label+" of "+v.source.Table.Name, v.tableStatements().Template(kind.id, v.src.Cols, v.fks), v.source.Conn, v.source.Database)
 			}
 		}
 		if v.source.ShowDDL != nil {
@@ -118,7 +120,7 @@ func (v *Viewer) loadRefs(then func()) {
 	}
 	v.refsLoading = true
 	poolOf, schema, name := v.source.Conn.PoolFor(v.source.Database), v.source.Table.Schema, v.source.Table.Name
-	BackgroundResetOnPanic(v.a, func() { v.refsLoading, v.refsWaiting = false, nil }, func() func() {
+	host.BackgroundResetOnPanic(v.a, func() { v.refsLoading, v.refsWaiting = false, nil }, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		refs := []db.Reference{}
@@ -261,7 +263,7 @@ func (v *Viewer) referencingRows(row int, then func([]refRows, error)) {
 // runs then.
 func (v *Viewer) loadRefSelects(then func()) {
 	poolOf, refs, dialect := v.source.Conn.PoolFor(v.source.Database), v.refs, v.dialect()
-	BackgroundResetOnPanic(v.a, func() {}, func() func() {
+	host.BackgroundResetOnPanic(v.a, func() {}, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		selects := make([]string, len(refs))

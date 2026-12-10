@@ -5,10 +5,10 @@ import (
 	"slices"
 	"strings"
 
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/settings"
-	"dgopher/internal/storage"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -36,7 +36,7 @@ func (a *App) StorageSigner(cn *connection.Conn) func(url string) (string, db.En
 	}
 	creds := g.creds
 	return func(url string) (string, db.Environment, bool) {
-		c, ok := storage.Signer(creds, url)
+		c, ok := cloudstorage.Signer(creds, url)
 		if !ok {
 			return "", "", false
 		}

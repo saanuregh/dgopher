@@ -14,6 +14,7 @@ import (
 	"dgopher/internal/audit"
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
+	"dgopher/internal/ui/host"
 )
 
 // lendSession lends the session to an export, on the terms Count takes
@@ -21,7 +22,7 @@ import (
 // export holds it, as a count does, until it calls done.
 func (v *Viewer) lendSession() (sess *db.Session, done func(), why string) {
 	why = cmp.Or(v.source.CursorOpen(), v.sessionBusy())
-	return LendSession(v.a, v.source.Session(), why, &v.sessionReads, func(own, inside db.TxState) {
+	return host.LendSession(v.a, v.source.Session(), why, &v.sessionReads, func(own, inside db.TxState) {
 		if v.sessionReads == 0 {
 			v.readCancel = nil
 		}
@@ -39,7 +40,7 @@ func (v *Viewer) distinctValues(col int, then func([]distinctValue, error)) {
 		return
 	}
 	name := v.dialect().Quote(v.src.Cols[col].Name)
-	q := "SELECT " + name + ", count(*) AS n FROM " + v.from() + whereClause(v.where)
+	q := "SELECT " + name + ", count(*) AS n FROM " + v.from() + db.WhereClause(v.where)
 	q = db.LimitSQL(v.dialect().Engine(), q+" GROUP BY "+name+" ORDER BY n DESC", " ", maxDistinct)
 	v.queryRows(q, v.source.Args, maxDistinct, func(_ []string, rows [][]any, err error) {
 		vals := make([]distinctValue, 0, len(rows))
@@ -70,7 +71,7 @@ func (v *Viewer) queryOnPool(q string, args []any, limit int, then func(cols []s
 	poolOf := v.source.Conn.PoolFor(v.source.Database)
 	cfg, database := v.source.Conn.Config, v.source.Database
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	BackgroundResetOnPanic(v.a, func() { then(nil, nil, errors.New("stopped on an internal error")) }, func() func() {
+	host.BackgroundResetOnPanic(v.a, func() { then(nil, nil, errors.New("stopped on an internal error")) }, func() func() {
 		defer cancel()
 		start := time.Now()
 		var cols []string
@@ -127,7 +128,7 @@ func (v *Viewer) queryOnSession(q string, args []any, limit int, then func(cols 
 	v.readCancel = cancel
 	cfg, database := v.source.Conn.Config, v.source.Database
 	go func() {
-		defer RecoverBackground(v.a.Post, v.a.ShowReport, func() {
+		defer host.RecoverBackground(v.a.Post, v.a.ShowReport, func() {
 			v.sessionReads--
 			if v.sessionReads == 0 {
 				v.readCancel = nil
@@ -149,7 +150,7 @@ func (v *Viewer) queryOnSession(q string, args []any, limit int, then func(cols 
 		}
 		cancel()
 		v.a.RecordRun(cfg, audit.KindStatement, database, q, int64(len(out)), time.Since(start), err)
-		own, inside := SessionTx(sess)
+		own, inside := host.SessionTx(sess)
 		v.a.Post(func() {
 			v.sessionReads--
 			if v.sessionReads == 0 {
@@ -183,7 +184,7 @@ func (v *Viewer) profileOnServer(then func([]columnProfile, error)) {
 			}
 		}
 	}
-	q := profileQuery(v.dialect(), cols, v.from(), strings.TrimSpace(v.where))
+	q := db.ProfileSQL(v.dialect(), cols, v.from(), strings.TrimSpace(v.where))
 	format := func(x any) string { return cellText(v.a.Settings().ViewFormat.Format(x), 40) }
 	v.queryRows(q, v.source.Args, 10_000, func(names []string, rows [][]any, err error) {
 		if err != nil {
@@ -203,7 +204,7 @@ func (v *Viewer) groupOnServer(cols []int, then func([]groupRow, error)) {
 	}
 	names := lists.Map(cols, func(c int) string { return v.dialect().Quote(v.src.Cols[c].Name) })
 	list := strings.Join(names, ", ")
-	q := "SELECT " + list + ", count(*) AS n FROM " + v.from() + whereClause(v.where)
+	q := "SELECT " + list + ", count(*) AS n FROM " + v.from() + db.WhereClause(v.where)
 	q = db.LimitSQL(v.dialect().Engine(), q+" GROUP BY "+list+" ORDER BY n DESC", " ", 1000)
 	v.queryRows(q, v.source.Args, 1000, func(_ []string, rows [][]any, err error) {
 		var out []groupRow

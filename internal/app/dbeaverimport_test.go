@@ -14,6 +14,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/project"
 	"dgopher/internal/testutil"
+	"dgopher/internal/trust"
 )
 
 // dbeaverFixture writes a DBeaver project holding a production
@@ -111,7 +112,7 @@ func TestImportFromDBeaver(t *testing.T) {
 	if cn.Config.Password != "" || !cn.Config.AskPassword {
 		t.Fatalf("without consent the password is asked for, not kept: %+v", cn.Config)
 	}
-	if pw, _ := a.st.Secrets().Get(secretKey(&cn.Config, "password")); pw != "" {
+	if pw, _ := a.st.Secrets().Get(trust.KeychainKey(&cn.Config, "password")); pw != "" {
 		t.Fatal("the password reached the keychain without consent")
 	}
 	if a.connByName("Local") != nil || a.connByName("DB2 legacy") != nil || a.connByName("Analytics") != nil {
@@ -169,7 +170,7 @@ func TestImportFromDBeaverWithPasswords(t *testing.T) {
 	if cn == nil || cn.Config.AskPassword || cn.Config.Password != "" {
 		t.Fatalf("imported %+v", cn)
 	}
-	if pw, _ := a.st.Secrets().Get(secretKey(&cn.Config, "password")); pw != "pw" {
+	if pw, _ := a.st.Secrets().Get(trust.KeychainKey(&cn.Config, "password")); pw != "pw" {
 		t.Fatalf("keychain has %q", pw)
 	}
 	if a.connByName("Local") == nil {

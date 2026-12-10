@@ -12,6 +12,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/ui/editor"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -133,7 +134,7 @@ func (g *Grid) valueActions(c *ui.Context, a Host, src *Source, row int, v any, 
 				data = []byte(db.Display(v))
 			}
 			name := src.Cols[g.selCol].Name
-			FileDialog(a).SaveFile(mygo.SaveDialogOptions{Title: "Save the Value", DefaultPath: name}, 0o600, data, func(_ string, err error) {
+			host.FileDialog(a).SaveFile(mygo.SaveDialogOptions{Title: "Save the Value", DefaultPath: name}, 0o600, data, func(_ string, err error) {
 				if err != nil {
 					a.ShowReport(widgets.ErrorReportOf("Could not save the value", err))
 				}
@@ -141,7 +142,7 @@ func (g *Grid) valueActions(c *ui.Context, a Host, src *Source, row int, v any, 
 		}
 		if g.edits != nil && g.columnReadOnly(g.selCol) == "" && ui.Button(c, "Load from File…").Clicked() {
 			col, gen := g.selCol, g.gen
-			FileDialog(a).Open(mygo.OpenDialogOptions{Title: "Load the Value"}, func(path string) {
+			host.FileDialog(a).Open(mygo.OpenDialogOptions{Title: "Load the Value"}, func(path string) {
 				data, err := readCapped(path, 64<<20)
 				a.Post(func() {
 					if err == nil && g.gen != gen {

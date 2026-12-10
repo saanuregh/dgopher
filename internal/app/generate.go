@@ -12,7 +12,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/schemadoc"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -89,7 +89,7 @@ func (a *App) openGenerate(cn *connection.Conn, database, schema string, output 
 	g := &generateState{open: true, conn: cn, database: database, schema: schema, output: output, loading: true}
 	a.generating = g
 	poolOf := cn.PoolFor(database)
-	dataview.BackgroundResetOnPanic(a, func() { g.loading = false }, func() func() {
+	host.BackgroundResetOnPanic(a, func() { g.loading = false }, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		d, err := poolOf(ctx)
@@ -171,7 +171,7 @@ func (a *App) generate(g *generateState) {
 	}
 	stopped := func() { g.running, g.err = false, "It stopped on an internal error." }
 	begun := time.Now()
-	dataview.RunJob(a, g.conn, job, cancel, stopped, func() func() {
+	host.RunJob(a, g.conn, job, cancel, stopped, func() func() {
 		defer cancel()
 		d, err := poolOf(ctx)
 		var s *schemadoc.Schema
@@ -197,15 +197,15 @@ func (a *App) generate(g *generateState) {
 				return // closed or canceled
 			case err != nil:
 				g.err = err.Error()
-				a.Notify(dataview.Notice{Started: begun, Title: "Generating failed", Body: title + "\n" + dataview.NoticeError(err.Error())})
+				a.Notify(host.Notice{Started: begun, Title: "Generating failed", Body: title + "\n" + host.NoticeError(err.Error())})
 			case output == generateScript:
 				g.open = false
 				a.NewQueryTab(g.conn, g.database, text)
-				a.Notify(dataview.Notice{Started: begun, Title: "Script generated", Body: title})
+				a.Notify(host.Notice{Started: begun, Title: "Script generated", Body: title})
 			default:
 				g.open = false
 				// The save dialog waits for the user.
-				a.Notify(dataview.Notice{Started: begun, Title: "Documentation ready to save", Body: title})
+				a.Notify(host.Notice{Started: begun, Title: "Documentation ready to save", Body: title})
 				a.saveDocs(g.schema, format, text)
 			}
 		}
@@ -218,7 +218,7 @@ func (a *App) saveDocs(schema string, format int, text string) {
 	if format == docsMarkdown {
 		ext = ".md"
 	}
-	dataview.FileDialog(a).SaveFile(mygo.SaveDialogOptions{Title: "Save the Documentation", DefaultPath: schema + ext}, 0o644, []byte(text), func(path string, err error) {
+	host.FileDialog(a).SaveFile(mygo.SaveDialogOptions{Title: "Save the Documentation", DefaultPath: schema + ext}, 0o644, []byte(text), func(path string, err error) {
 		if err != nil {
 			a.ShowReport(widgets.ErrorReportOf("Could not save the documentation", err))
 			return

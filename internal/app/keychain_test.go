@@ -16,6 +16,7 @@ import (
 	"dgopher/internal/store"
 	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
+	"dgopher/internal/trust"
 )
 
 // lockedSecrets is a keychain whose reads fail, as when it is locked or
@@ -86,7 +87,7 @@ func newLockedKeychainApp(t *testing.T, cfg db.Config) (*App, *lockedSecrets, *c
 	}
 	cn := addConn(a, cfg)
 	a.saveProject(cn.Project)
-	if err := sec.Secrets.Set(secretKey(&cn.Config, "password"), keptPassword); err != nil {
+	if err := sec.Secrets.Set(trust.KeychainKey(&cn.Config, "password"), keptPassword); err != nil {
 		t.Fatal(err)
 	}
 	sec.lock(errors.New("the user denied access"))
@@ -136,7 +137,7 @@ func TestKeychainReadFailureStopsConnect(t *testing.T) {
 // read keeps that password, and the form says why the field is empty.
 func TestFormKeepsSecretItCouldNotRead(t *testing.T) {
 	a, sec, cn := newLockedKeychainApp(t, lockedPostgres)
-	key := secretKey(&cn.Config, "password")
+	key := trust.KeychainKey(&cn.Config, "password")
 	tt := ui.NewTester(a.view, 1000, 900)
 	a.openConnForm(cn)
 	tt.Frame()
@@ -157,7 +158,7 @@ func TestFormKeepsSecretItCouldNotRead(t *testing.T) {
 // A new password typed over one the keychain could not read replaces it.
 func TestFormReplacesUnreadSecretWhenTyped(t *testing.T) {
 	a, sec, cn := newLockedKeychainApp(t, lockedPostgres)
-	key := secretKey(&cn.Config, "password")
+	key := trust.KeychainKey(&cn.Config, "password")
 	tt := ui.NewTester(a.view, 1000, 900)
 	a.openConnForm(cn)
 	tt.Frame()
@@ -174,7 +175,7 @@ func TestFormReplacesUnreadSecretWhenTyped(t *testing.T) {
 // leaves the original's password, and says the copy has none.
 func TestDuplicateKeepsOriginalSecret(t *testing.T) {
 	a, sec, cn := newLockedKeychainApp(t, lockedPostgres)
-	key := secretKey(&cn.Config, "password")
+	key := trust.KeychainKey(&cn.Config, "password")
 	a.duplicateConn(cn)
 	if len(a.conns) != 2 {
 		t.Fatalf("%d connections", len(a.conns))
@@ -222,7 +223,7 @@ func TestKeychainReadFailureIgnoredWhenPasswordIsNotKept(t *testing.T) {
 // could not read: it was never moved to the new key, so the old one stays.
 func TestFormKeepsUnreadSecretWhenDestinationChanges(t *testing.T) {
 	a, sec, cn := newLockedKeychainApp(t, lockedPostgres)
-	key := secretKey(&cn.Config, "password")
+	key := trust.KeychainKey(&cn.Config, "password")
 	tt := ui.NewTester(a.view, 1000, 900)
 	a.openConnForm(cn)
 	tt.Frame()

@@ -1,4 +1,5 @@
-// Package store persists the app's settings and secrets locally.
+// Package store keeps the config directory's JSON files and the secrets
+// in the OS keychain.
 package store
 
 import (

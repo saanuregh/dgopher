@@ -11,7 +11,7 @@ import (
 	"dgopher/internal/audit"
 	"dgopher/internal/db"
 	"dgopher/internal/project"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -221,7 +221,7 @@ func (a *App) auditActions(c *ui.Context, v *auditState) {
 	if v.log != nil && widgets.Clicked(ui.Button(c, "Verify Integrity"), widgets.When(v.checking, "The log is being checked")) {
 		v.checking = true
 		l := v.log
-		dataview.BackgroundResetOnPanic(a, func() { v.checking = false }, func() func() {
+		host.BackgroundResetOnPanic(a, func() { v.checking = false }, func() func() {
 			res, err := l.Verify()
 			return func() {
 				v.checking = false
@@ -361,7 +361,7 @@ func auditDetail(c *ui.Context, e audit.Event) {
 // exportAudit writes the audit log, one JSON entry per line, to a file
 // the user chooses.
 func (a *App) exportAudit(l *audit.Log) {
-	dataview.FileDialog(a).Save(mygo.SaveDialogOptions{Title: "Export the Audit Log",
+	host.FileDialog(a).Save(mygo.SaveDialogOptions{Title: "Export the Audit Log",
 		DefaultPath: "dgopher-audit-" + time.Now().Format("20060102") + ".jsonl"}, func(path string) {
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err == nil {

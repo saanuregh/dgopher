@@ -17,6 +17,7 @@ import (
 	"dgopher/internal/store"
 	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
+	"dgopher/internal/trust"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -231,7 +232,7 @@ func TestSecretTooltipNamesSavedAccount(t *testing.T) {
 		t.Fatalf("not saved: %q", f.err)
 	}
 	saved := &a.conns[0].Config
-	for note, account := range map[string]string{proxyNote: secretKey(saved, "proxy-password"), sshNote: secretKey(saved, "ssh-password")} {
+	for note, account := range map[string]string{proxyNote: trust.KeychainKey(saved, "proxy-password"), sshNote: trust.KeychainKey(saved, "ssh-password")} {
 		if !strings.Contains(note, strconv.Quote(account)) {
 			t.Errorf("the tooltip %q does not name %q", note, account)
 		}

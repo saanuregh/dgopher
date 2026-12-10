@@ -213,7 +213,7 @@ func Redis(args []string) string {
 }
 
 // quoteArgs writes a Redis command's words for a log, in double quotes
-// with backslash escapes, the form redis-cli shows; app's commandText
+// with backslash escapes, the form redis-cli shows; trust's commandText
 // writes a shell's single quotes instead, for a command run in a terminal.
 func quoteArgs(args []string) string {
 	out := make([]string, len(args))

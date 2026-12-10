@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -123,14 +122,14 @@ func changesRows(s safety.Statement, dialect sqltext.Dialect) bool {
 
 // beginGuard opens the guard's transaction, nil when the statement's table
 // keeps none, as a MySQL MyISAM table: its changes cannot wait. known is
-// what the run has learned of MySQL tables (mysqlTransactional).
+// what the run has learned of the tables (tableKeepsTransactions).
 func (q *Tab) beginGuard(ctx context.Context, sess *db.Session, s safety.Statement, table sqltext.TableRef, limit int, database string, known map[[2]string]bool) (*changeGuard, error) {
 	cfg := q.Conn.Config
-	if r, ok := db.SQL(cfg.Engine); ok && r.RollbackMayKeepChanges() && table.Name != "" {
+	if r, ok := db.SQL(cfg.Engine); ok && r.TableTransactionsSQL() != "" && table.Name != "" {
 		record := func(sql, params string, took time.Duration, err error) {
 			q.recordGuardRead(&cfg, database, purposeGuardEngine, sql, params, took, err)
 		}
-		switch keeps, err := mysqlTransactional(ctx, sess, table, known, record); {
+		switch keeps, err := tableKeepsTransactions(ctx, r, sess, table, known, record); {
 		case err != nil:
 			return nil, err
 		case !keeps:
@@ -146,20 +145,13 @@ func (q *Tab) beginGuard(ctx context.Context, sess *db.Session, s safety.Stateme
 	return &changeGuard{q: q, sess: sess, s: s, limit: limit, database: database}, nil
 }
 
-// mysqlTransactionalSQL reads whether the engine of the table named by
-// its two parameters, schema (empty for the session's) and name, keeps
-// transactions.
-const mysqlTransactionalSQL = `SELECT e.TRANSACTIONS FROM information_schema.TABLES t
-JOIN information_schema.ENGINES e ON e.ENGINE = t.ENGINE
-WHERE t.TABLE_SCHEMA = COALESCE(NULLIF(?, ''), DATABASE()) AND t.TABLE_NAME = ?`
-
-// mysqlTransactional reports whether a MySQL table's engine keeps
-// transactions; true when it cannot be told. Its error is the session's
+// tableKeepsTransactions reports whether a table keeps transactions
+// (TableTransactionsSQL); true when it cannot be told. Its error is the session's
 // refusal after its connection was made again (db.ErrSessionReset), which
 // the statement it was asked for must not run past. known keeps the
 // answers the server gave, by schema and name, and answers from them;
 // record audits the read sent, with its error.
-func mysqlTransactional(ctx context.Context, sess *db.Session, table sqltext.TableRef, known map[[2]string]bool,
+func tableKeepsTransactions(ctx context.Context, r db.SQLRules, sess *db.Session, table sqltext.TableRef, known map[[2]string]bool,
 	record func(sql, params string, took time.Duration, err error)) (bool, error) {
 	key := [2]string{table.Schema, table.Name}
 	if keeps, ok := known[key]; ok {
@@ -167,22 +159,23 @@ func mysqlTransactional(ctx context.Context, sess *db.Session, table sqltext.Tab
 	}
 	start := time.Now()
 	params := fmt.Sprintf("schema %q, table %q", table.Schema, table.Name)
-	cursor, err := sess.Query(ctx, mysqlTransactionalSQL, table.Schema, table.Name)
+	query := r.TableTransactionsSQL()
+	cursor, err := sess.Query(ctx, query, table.Schema, table.Name)
 	if errors.Is(err, db.ErrSessionReset) {
 		// Refused before it was sent: nothing to audit.
 		return false, err
 	}
 	if err != nil {
-		record(mysqlTransactionalSQL, params, time.Since(start), err)
+		record(query, params, time.Since(start), err)
 		return true, nil
 	}
 	defer cursor.Close()
 	rows, err := cursor.Fetch(1)
-	record(mysqlTransactionalSQL, params, time.Since(start), err)
+	record(query, params, time.Since(start), err)
 	if err != nil || len(rows) == 0 {
 		return true, nil
 	}
-	keeps := !strings.EqualFold(db.Display(rows[0][0]), "NO")
+	keeps := r.TableKeepsTransactions(rows[0])
 	known[key] = keeps
 	return keeps, nil
 }
@@ -210,8 +203,8 @@ func (g *changeGuard) finish(ctx context.Context, n int64, err error) error {
 
 // end commits or rolls back the guard's transaction, even when the run
 // was stopped: the session must not stay in a transaction it did not ask
-// for. A MySQL table that keeps no transactions, as a trigger's, keeps
-// its rows changed, which a rollback says.
+// for. A table that keeps no transactions, as a trigger's MyISAM table
+// on MySQL, keeps its rows changed, which a rollback says.
 func (g *changeGuard) end(ctx context.Context, commit bool, n int64) error {
 	cfg := g.q.Conn.Config
 	ectx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -229,17 +222,17 @@ func (g *changeGuard) end(ctx context.Context, commit bool, n int64) error {
 	record := func(sql string, took time.Duration, err error) {
 		g.q.recordGuardRead(&cfg, g.database, purposeGuardKeptChanges, sql, "", took, err)
 	}
-	if r, ok := db.SQL(cfg.Engine); ok && r.RollbackMayKeepChanges() && mysqlKeptChanges(ectx, g.sess, record) {
+	if r, ok := db.SQL(cfg.Engine); ok && r.RollbackWarningsSQL() != "" && rollbackKeptChanges(ectx, r, g.sess, record) {
 		return fmt.Errorf("could not roll back all of it: a table it changed keeps no transactions, as MyISAM, and keeps its changes of the %d rows", n)
 	}
 	return nil
 }
 
-// mysqlKeptChanges reports whether MySQL warned that a rollback left
-// changes to a table without transactions (warning 1196); record audits
-// the read sent, with its error.
-func mysqlKeptChanges(ctx context.Context, sess *db.Session, record func(sql string, took time.Duration, err error)) bool {
-	const sql = "SHOW WARNINGS"
+// rollbackKeptChanges reports whether the server warned that a rollback
+// left changes to a table without transactions (RollbackKeptChanges);
+// record audits the read sent, with its error.
+func rollbackKeptChanges(ctx context.Context, r db.SQLRules, sess *db.Session, record func(sql string, took time.Duration, err error)) bool {
+	sql := r.RollbackWarningsSQL()
 	start := time.Now()
 	cursor, err := sess.Query(ctx, sql)
 	if err != nil {
@@ -249,7 +242,7 @@ func mysqlKeptChanges(ctx context.Context, sess *db.Session, record func(sql str
 	defer cursor.Close()
 	rows, err := cursor.Fetch(100)
 	record(sql, time.Since(start), err)
-	return slices.ContainsFunc(rows, func(r []any) bool { return len(r) > 1 && db.Display(r[1]) == "1196" })
+	return r.RollbackKeptChanges(rows)
 }
 
 // changedWord is how an engine counts the rows a change makes: MySQL's

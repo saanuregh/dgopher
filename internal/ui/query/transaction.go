@@ -11,7 +11,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
 	"dgopher/internal/safety"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 )
 
@@ -50,7 +50,7 @@ func (q *Tab) endOpenTx(commit bool) {
 	q.endTx(commit, true)
 }
 
-// setTx keeps the session's transaction as last read (dataview.SessionTx).
+// setTx keeps the session's transaction as last read (host.SessionTx).
 func (q *Tab) setTx(own, inside db.TxState) { q.KeepTx(own, inside, q.a.Now()) }
 
 // runStopped ends a run that stopped on an internal error before its end
@@ -74,7 +74,7 @@ func (q *Tab) runStopped() {
 // transaction, which may still be open, is read again.
 func (q *Tab) endTxStopped() {
 	q.Running = false
-	q.TellFinishTx(dataview.ErrTxEndStopped)
+	q.TellFinishTx(host.ErrTxEndStopped)
 	q.readTxAgain()
 }
 
@@ -93,7 +93,7 @@ func (q *Tab) readTxAgain() {
 }
 
 // RefreshTx reads the session's transaction again on a connection every
-// session shares (dataview.SessionTxState.RefreshShared).
+// session shares (host.SessionTxState.RefreshShared).
 func (q *Tab) RefreshTx() bool { return q.RefreshShared(q.a, q.sess, q.Busy) }
 
 // insideOthersTx reports whether the tab's statements run inside a
@@ -102,7 +102,7 @@ func (q *Tab) RefreshTx() bool { return q.RefreshShared(q.a, q.sess, q.Busy) }
 // since, or has no session yet, runs inside it too.
 func (q *Tab) insideOthersTx() bool {
 	if q.sess != nil {
-		_, inside, ok := dataview.SharedSessionTx(q.sess)
+		_, inside, ok := host.SharedSessionTx(q.sess)
 		return ok && inside != db.TxNone
 	}
 	if q.Conn.DB() == nil {
@@ -152,9 +152,9 @@ func (q *Tab) insideTxText(s safety.Statement) string {
 		owner = "" // a name kept from an earlier transaction
 	}
 	if safety.BeginsTransaction(s) {
-		return dataview.InsideTxBeginText(owner, s.Analysis.Verb)
+		return host.InsideTxBeginText(owner, s.Analysis.Verb)
 	}
-	return dataview.InsideTxEndText(owner, s.Analysis.Verb)
+	return host.InsideTxEndText(owner, s.Analysis.Verb)
 }
 
 // warnImplicitCommits makes statements that commit a transaction without
@@ -183,7 +183,7 @@ func (q *Tab) endTx(commit, tell bool) {
 	sess, cfg, database := q.sess, q.Conn.Config, q.Database
 	began := time.Now()
 	go func() {
-		defer dataview.RecoverBackground(q.a.Post, q.a.ShowReport, q.endTxStopped)
+		defer host.RecoverBackground(q.a.Post, q.a.ShowReport, q.endTxStopped)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		var err error
@@ -197,11 +197,11 @@ func (q *Tab) endTx(commit, tell bool) {
 		}
 		// A stale tab's COMMIT or ROLLBACK the connection refused was never
 		// sent: it is said, not audited.
-		title, notEnded, refused := dataview.NotEnded(err, commit)
+		title, notEnded, refused := host.NotEnded(err, commit)
 		if !refused {
 			q.a.RecordRun(cfg, audit.KindStatement, database, stmt, -1, time.Since(start), err)
 		}
-		own, inside := dataview.SessionTx(sess)
+		own, inside := host.SessionTx(sess)
 		q.a.Post(func() {
 			q.Running = false
 			q.setTx(own, inside)

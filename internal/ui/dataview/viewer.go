@@ -72,17 +72,6 @@ type ViewerSource struct {
 	ShowDDL func()
 }
 
-// SessionTx reads a session's transaction, off the main thread: own is the
-// one the session began; inside, one another session began on a pool of
-// one connection (DuckDB, an in-memory SQLite), which its statements run
-// in, but which only that session commits or rolls back.
-func SessionTx(sess *db.Session) (own, inside db.TxState) {
-	if own, inside, ok := SharedSessionTx(sess); ok {
-		return own, inside
-	}
-	return sess.Tx(), db.TxNone
-}
-
 // Viewer shows the rows of one source: its grid, toolbar, bars and status
 // line, and writes their edits.
 type Viewer struct {
@@ -369,10 +358,10 @@ func (v *Viewer) exportSource() ExportSource {
 	return src
 }
 
-// sqlGen writes SQL for rows of the table.
-func (v *Viewer) sqlGen() sqlGen {
+// tableStatements writes SQL for rows of the table.
+func (v *Viewer) tableStatements() db.TableStatements {
 	key, _, _ := v.keyColumns()
-	return sqlGen{dialect: v.dialect(), engine: v.source.Conn.Config.Engine, schema: v.source.Table.Schema, table: v.source.Table.Name, key: key}
+	return db.TableStatements{Dialect: v.dialect(), Engine: v.source.Conn.Config.Engine, Schema: v.source.Table.Schema, Table: v.source.Table.Name, Key: key}
 }
 
 // tableName is the name in the table of column i of the rows.

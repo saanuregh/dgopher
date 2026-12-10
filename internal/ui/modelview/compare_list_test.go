@@ -9,7 +9,7 @@ import (
 	"dgopher/internal/datamodel"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/dataview/dataviewtest"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -17,7 +17,7 @@ import (
 // When the project's models cannot be listed, the compare picker says so
 // instead of showing that there are none.
 func TestComparePickerShowsListError(t *testing.T) {
-	h := dataview.NewFakeHost(t)
+	h := dataviewtest.NewFakeHost(t)
 	tt := ui.NewTester(h.View, 1280, 800)
 	m := &datamodel.Model{Name: "Shop", Engine: db.SQLite}
 	path := datamodel.File(h.Project, "", m.Name)

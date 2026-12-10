@@ -24,6 +24,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/redact"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 	"github.com/egoist/mygo/ui"
 	agent "github.com/saanuregh/agent-cli-connector/bindings/go"
@@ -31,7 +32,7 @@ import (
 
 // Host is what a chat needs of the app.
 type Host interface {
-	dataview.Host
+	host.Base
 	// Connections are the app's connections, as the navigator lists them.
 	Connections() []*connection.Conn
 }
@@ -212,7 +213,7 @@ func (t *Chat) Resume(session string) {
 	t.resume = session
 	gen, name := t.gen, t.provider
 	go func() {
-		defer dataview.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
+		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		client, providerName, err := t.agentClient(ctx, name)
@@ -260,7 +261,7 @@ func (t *Chat) Close() {
 	sess := t.sess
 	t.sess = nil
 	go func() {
-		defer dataview.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
+		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
 		if sess != nil {
 			sess.Close()
 		}
@@ -297,7 +298,7 @@ func (t *Chat) start() {
 	lockDown(t.provider, &cfg)
 	name, tools := t.provider, t.tools()
 	go func() {
-		defer dataview.RecoverBackground(t.a.Post, t.a.ShowReport, func() { t.starting = false })
+		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, func() { t.starting = false })
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		client, providerName, err := t.agentClient(ctx, name)
@@ -357,7 +358,7 @@ func (t *Chat) contextPrompt() string {
 // watch hands the session's events to the UI thread, in order, until it
 // ends.
 func (t *Chat) watch(sess *agent.Session, events <-chan agent.Event, gen int) {
-	defer dataview.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
+	defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
 	for ev := range events {
 		t.a.Post(func() {
 			if gen == t.gen {
@@ -448,7 +449,7 @@ func (t *Chat) sendNow(text string) {
 	in := agent.Text(text)
 	in.ClientID = id
 	go func() {
-		defer dataview.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
+		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		if _, err := sess.Send(ctx, in); err != nil {
@@ -494,7 +495,7 @@ func (t *Chat) Restart(provider string) {
 // goWithin runs f off the UI thread, its context ending after timeout.
 func (t *Chat) goWithin(timeout time.Duration, f func(ctx context.Context)) {
 	go func() {
-		defer dataview.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
+		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		f(ctx)

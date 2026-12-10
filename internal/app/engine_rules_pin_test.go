@@ -375,7 +375,7 @@ func sqliteFile(t *testing.T, name string) string {
 	return path
 }
 
-// The truth table of writeRows' "creating a table commits"
+// The truth table of db.WriteRows' "creating a table commits"
 // (importfile.go: engine == MySQL || engine == ClickHouse) and of its
 // transaction (Transactions()), by the connection's engine, on a SQLite
 // pool: whether the table made is seen outside the write before its rows
@@ -408,15 +408,14 @@ func TestPinWriteRowsCreateCommits(t *testing.T) {
 			cols := []db.Column{{Name: "a", Type: "INTEGER"}}
 			target := &db.EditTarget{Dialect: pool.Dialect, Schema: "main", Table: "t", Columns: cols}
 			seen := false
-			w := rowWrite{target: target, cols: cols, create: `CREATE TABLE "main"."t" ("a" INTEGER)`, verb: "imported", progress: func(int64) {},
-				read: func(ctx context.Context, n int, emit func([][]any) error) error {
-					seen = exists()
-					if err := emit([][]any{{db.Typed("1")}}); err != nil {
-						return err
-					}
-					return errors.New("the file ends badly")
-				}}
-			n, err := writeRows(ctx, a, pool, db.Config{Name: "w", Engine: e}, "", w)
+			plan := db.WritePlan{Engine: e, Target: target, Columns: cols, Create: `CREATE TABLE "main"."t" ("a" INTEGER)`, Verb: "imported", Progress: func(int64) {}}
+			n, err := writeRows(ctx, a, pool, db.Config{Name: "w", Engine: e}, "", plan, func(ctx context.Context, n int, emit func([][]any) error) error {
+				seen = exists()
+				if err := emit([][]any{{db.Typed("1")}}); err != nil {
+					return err
+				}
+				return errors.New("the file ends badly")
+			})
 			add(string(e), fmt.Sprintf("table seen before the rows=%v rows=%d stays=%v error=%q", seen, n, exists(), err))
 			pool.Close()
 		}

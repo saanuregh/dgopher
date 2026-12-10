@@ -17,7 +17,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
 	"dgopher/internal/safety"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -100,7 +100,7 @@ func (a *App) openFill(cn *connection.Conn, database string, obj db.Object) {
 		a.Record(&cfg, audit.Event{Kind: audit.KindStatement, Database: database, Detail: detail, Rows: rows,
 			DurationMS: took.Milliseconds(), Err: err})
 	}
-	dataview.BackgroundResetOnPanic(a, func() { x.loading = false }, func() func() {
+	host.BackgroundResetOnPanic(a, func() { x.loading = false }, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		cols, err := readFillColumns(ctx, poolOf, engine, obj, record)
@@ -367,22 +367,22 @@ func (a *App) runFill(x *fillDialog) {
 	started := time.Now()
 	job := fmt.Sprintf("Adding %s generated rows to %s on %s: %s", widgets.HumanCount(int64(n)), obj.Name, cfg.Name, writeStopLoss(cfg.Engine, false))
 	stopped := func() { x.running, x.cancel, x.err = false, nil, "Generating rows stopped on an internal error." }
-	dataview.RunJob(a, cn, job, cancel, stopped, func() func() {
+	host.RunJob(a, cn, job, cancel, stopped, func() func() {
 		defer cancel()
 		r := rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))
-		written, err := writeRows(ctx, a, pool, cfg, database, rowWrite{target: target, cols: p.cols, verb: "added",
-			read: func(ctx context.Context, batch int, emit func([][]any) error) error {
-				for from := 0; from < n; from += batch {
-					if err := ctx.Err(); err != nil {
-						return err
-					}
-					if err := emit(p.rows(r, cfg.Engine, from, min(from+batch, n))); err != nil {
-						return err
-					}
+		plan := db.WritePlan{Engine: cfg.Engine, Target: target, Columns: p.cols, Verb: "added",
+			Progress: func(done int64) { a.Post(func() { x.done = done }) }}
+		written, err := writeRows(ctx, a, pool, cfg, database, plan, func(ctx context.Context, batch int, emit func([][]any) error) error {
+			for from := 0; from < n; from += batch {
+				if err := ctx.Err(); err != nil {
+					return err
 				}
-				return nil
-			},
-			progress: func(done int64) { a.Post(func() { x.done = done }) }})
+				if err := emit(p.rows(r, cfg.Engine, from, min(from+batch, n))); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
 		ev := audit.Event{Kind: audit.KindImport, Database: database, Rows: written,
 			Statement: "INSERT INTO " + obj.Name, Detail: fmt.Sprintf("%d generated rows", n), Err: err}
 		a.Record(&cfg, ev)
@@ -390,13 +390,13 @@ func (a *App) runFill(x *fillDialog) {
 			x.running, x.cancel = false, nil
 			if err != nil {
 				x.err = err.Error()
-				a.Notify(dataview.Notice{Started: started, Title: "Generating rows failed", Body: obj.Name + " · " + dataview.NoticeError(err.Error())})
+				a.Notify(host.Notice{Started: started, Title: "Generating rows failed", Body: obj.Name + " · " + host.NoticeError(err.Error())})
 				return
 			}
 			x.open = false
 			text := fmt.Sprintf("Added %s generated rows to %s", widgets.HumanCount(written), obj.Name)
 			a.Toast(text, "", nil)
-			a.Notify(dataview.Notice{Started: started, Title: "Rows generated", Body: text})
+			a.Notify(host.Notice{Started: started, Title: "Rows generated", Body: text})
 			a.reloadTableTabs(cn, obj.Schema, obj.Name)
 		}
 	})

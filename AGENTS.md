@@ -89,8 +89,8 @@ integration tests too when it touches `internal/db`.
   elsewhere use `go test -p 1`, which `go run ./tools/dev test --it` adds.
   `internal/containercli` chooses Podman, else Docker
   (`DGOPHER_CONTAINER` overrides); name images in full in `compose.yaml`.
-- UI tests run headless through MyGo's `ui.Tester`, with `dataview.FakeHost`
-  as the window and `testutil.WaitFor` to wait for frames.
+- UI tests run headless through MyGo's `ui.Tester`, with `hosttest.FakeHost`
+  (or `dataviewtest.FakeHost` for views that need the data view) as the window and `testutil.WaitFor` to wait for frames.
 - MyGo is replaced in `go.mod` by a commit of a `dbgopher-v<version>` branch of
   `saanuregh/mygo`; an API missing upstream may exist there. Updating it is
   described in `docs/development.md`.

@@ -10,6 +10,7 @@ import (
 	"dgopher/internal/audit"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 )
 
@@ -56,7 +57,7 @@ func (v *Viewer) apply(stmts, shown []db.Statement) {
 	job := fmt.Sprintf("Applying %s to %s on %s: stopping it rolls them back, and nothing of it stays.", widgets.Count(len(stmts), "change"), v.TableName(), cfg.Name)
 	finishJob := v.a.StartJob(v.source.Conn, job, v.stopApply)
 	go func() {
-		defer RecoverBackground(v.a.Post, v.a.ShowReport, func() { v.applying = false })
+		defer host.RecoverBackground(v.a.Post, v.a.ShowReport, func() { v.applying = false })
 		defer finishJob()
 		defer cancel()
 		var err error
@@ -95,7 +96,7 @@ func (v *Viewer) apply(stmts, shown []db.Statement) {
 			},
 		})
 		if errors.Is(err, db.ErrNoSavepoints) {
-			_, inside := SessionTx(sess)
+			_, inside := host.SessionTx(sess)
 			err = reworded{noSavepointsText(engine, owner, inside != db.TxNone), err}
 		}
 		outcome := audit.Event{Kind: audit.KindEdit, Database: database, Detail: fmt.Sprintf("%d grid changes ", len(stmts))}
@@ -114,7 +115,7 @@ func (v *Viewer) apply(stmts, shown []db.Statement) {
 			outcome.Detail += "applied in an open transaction, not committed yet"
 		}
 		v.a.Record(&cfg, outcome)
-		own, inside := SessionTx(sess)
+		own, inside := host.SessionTx(sess)
 		if err != nil && !res.RollbackFailed {
 			logged = nil // rolled back, to the savepoint or with the batch's own transaction
 		}

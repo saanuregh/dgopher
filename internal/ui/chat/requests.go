@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 	agent "github.com/saanuregh/agent-cli-connector/bindings/go"
 )
@@ -56,7 +56,7 @@ func (t *Chat) notify(title, detail string) {
 	if t.turnAt.IsZero() {
 		return
 	}
-	n := dataview.Notice{Started: t.turnAt, Title: title, Body: providerLabel(t.provider)}
+	n := host.Notice{Started: t.turnAt, Title: title, Body: providerLabel(t.provider)}
 	if tab, ok := t.ed.(widgets.Tab); ok {
 		n.Tab, n.Body = tab, n.Body+" · "+tab.Title()
 	}

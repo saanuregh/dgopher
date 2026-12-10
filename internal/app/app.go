@@ -17,6 +17,7 @@ import (
 	"dgopher/internal/state"
 	"dgopher/internal/store"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
 	"github.com/egoist/mygo"
@@ -298,7 +299,7 @@ func (a *App) Background(work func() func()) {
 				apply()
 			}
 		})
-		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
+		defer host.RecoverBackground(a.Post, a.ShowReport, nil)
 		apply = work()
 	}()
 }

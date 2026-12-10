@@ -12,7 +12,7 @@ import (
 	"dgopher/internal/datamodel"
 	"dgopher/internal/db"
 	"dgopher/internal/project"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/modelview"
 	"dgopher/internal/ui/widgets"
 
@@ -166,7 +166,7 @@ func (a *App) buildModel(f *saveModelForm) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	f.building, f.read, f.cancel = true, 0, cancel
 	f.dismiss.Used()
-	dataview.BackgroundResetOnPanic(a, func() { f.building, f.cancel = false, nil }, func() func() {
+	host.BackgroundResetOnPanic(a, func() { f.building, f.cancel = false, nil }, func() func() {
 		defer cancel()
 		var tables []db.TableDesign
 		var notes []string

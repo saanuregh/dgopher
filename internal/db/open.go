@@ -59,10 +59,10 @@ type DB struct {
 	// says it.
 	tlsState string
 
-	// mysqlConnector makes the MySQL pool's connections, and those outside
-	// it that cancel a statement (killQuery), the same way: through the
+	// cancelConnector makes the pool's connections, and those outside it
+	// that cancel a statement (killQuery), the same way: through the
 	// tunnel or proxy, with the TLS and identity token of the pool's.
-	mysqlConnector driver.Connector
+	cancelConnector driver.Connector
 	// apart makes connections to the pool's database outside the pool
 	// (Apart); nil for an engine without them.
 	apart driver.Connector
@@ -291,7 +291,7 @@ func openWire(ctx context.Context, cfg Config, ep endpoint, r route, w wire) (*D
 		sqldb.Close()
 		return nil, redact(err, cfg)
 	}
-	d := &DB{Config: cfg, Dialect: DialectOf(cfg.Engine), SQL: sqldb, who: w.who, route: r, single: single, mysqlConnector: p.connector, apart: p.apart, used: new(atomic.Int64),
+	d := &DB{Config: cfg, Dialect: DialectOf(cfg.Engine), SQL: sqldb, who: w.who, route: r, single: single, cancelConnector: p.connector, apart: p.apart, used: new(atomic.Int64),
 		retired: w.retired}
 	d.touch()
 	d.tlsState = rules.tlsState(pingCtx, sqldb, cfg, p.tls)
@@ -318,8 +318,9 @@ func (d *DB) RetireConnections() {
 // openedPool is what an engine's open makes.
 type openedPool struct {
 	sql *sql.DB
-	// connector makes the pool's connections, for the MySQL pool's
-	// mysqlConnector; nil for the other engines.
+	// connector makes the pool's connections, for DB.cancelConnector, where
+	// the engine cancels a query from another connection (cancelQuerySQL);
+	// nil for the other engines.
 	connector driver.Connector
 	// apart makes connections to the pool's database outside the pool,
 	// for DB.Apart; nil for an engine without them.

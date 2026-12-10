@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"dgopher/internal/audit"
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
 	"dgopher/internal/project"
-	"dgopher/internal/storage"
 	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/duckhome"
@@ -133,7 +133,7 @@ func TestKindChangesFields(t *testing.T) {
 	}
 	s.azure = 2
 	tt.Frame()
-	if got := s.credential(); got.SignIn != storage.ConnectionString || !tt.HasText("Connection string") {
+	if got := s.credential(); got.SignIn != cloudstorage.ConnectionString || !tt.HasText("Connection string") {
 		t.Fatalf("Azure connection string: %+v", got)
 	}
 }
@@ -170,7 +170,7 @@ func TestS3CompatibleWarnsWithoutHTTPS(t *testing.T) {
 // A scope inside another credential's names it.
 func TestOverlapWarning(t *testing.T) {
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	addCredential(t, a, storage.Credential{ID: "lake", Name: "prod-lake", Kind: storage.S3, Scope: "s3://acme/", SignIn: storage.AWSChain})
+	addCredential(t, a, cloudstorage.Credential{ID: "lake", Name: "prod-lake", Kind: cloudstorage.S3, Scope: "s3://acme/", SignIn: cloudstorage.AWSChain})
 	tt := ui.NewTester(a.view, 1000, 800)
 	s := newSheet(t, a, tt)
 	s.cred.Name, s.cred.Scope = "raw", "s3://acme/raw/"
@@ -317,8 +317,8 @@ func TestTeammateCredentialAsksForSecret(t *testing.T) {
 	installedAre(t, "httpfs", "aws")
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	p := a.projects[0]
-	p.StorageCredentials = append(p.StorageCredentials, storage.Credential{ID: "minio", Name: "local-minio", Kind: storage.S3Compatible,
-		Scope: "s3://lake/", SignIn: storage.Keys, KeyID: "minioadmin", Endpoint: "localhost:9000"})
+	p.StorageCredentials = append(p.StorageCredentials, cloudstorage.Credential{ID: "minio", Name: "local-minio", Kind: cloudstorage.S3Compatible,
+		Scope: "s3://lake/", SignIn: cloudstorage.Keys, KeyID: "minioadmin", Endpoint: "localhost:9000"})
 	tt := ui.NewTester(a.view, 1000, 800)
 	tt.Frame()
 	a.openStorageSheet(p, "minio")
@@ -363,7 +363,7 @@ func TestTeammateCredentialAsksForSecret(t *testing.T) {
 // sheet with its kind and scope.
 func TestOpenURLOffersNewCredential(t *testing.T) {
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	addCredential(t, a, storage.Credential{ID: "lake", Name: "prod-lake", Kind: storage.S3, Scope: "s3://acme-prod-lake/", SignIn: storage.AWSChain})
+	addCredential(t, a, cloudstorage.Credential{ID: "lake", Name: "prod-lake", Kind: cloudstorage.S3, Scope: "s3://acme-prod-lake/", SignIn: cloudstorage.AWSChain})
 	tt := ui.NewTester(a.view, 1000, 700)
 	typeURL(t, a, tt, "s3://acme-prod-lake/a.csv")
 	if testutil.HasTextContaining(tt, "New Storage Credential for") {
@@ -389,7 +389,7 @@ func TestOpenURLOffersNewCredential(t *testing.T) {
 func TestDeleteCredentialRemovesKeychainSecret(t *testing.T) {
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	p := a.projects[0]
-	addCredential(t, a, storage.Credential{ID: "minio", Name: "local-minio", Kind: storage.S3Compatible, Scope: "s3://lake/", SignIn: storage.Keys,
+	addCredential(t, a, cloudstorage.Credential{ID: "minio", Name: "local-minio", Kind: cloudstorage.S3Compatible, Scope: "s3://lake/", SignIn: cloudstorage.Keys,
 		KeyID: "k", Secret: "s", Endpoint: "localhost:9000"})
 	if err := p.Save(a.ProjectConfigs(p)); err != nil {
 		t.Fatal(err)

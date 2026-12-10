@@ -14,6 +14,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/safety"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -89,7 +90,7 @@ func (a *App) startCompare(x *rowCompareDialog) {
 	target := db.CompareTable{Schema: toSchema, Table: toTable}
 	show := a.Settings().ShowSensitive
 	begun := time.Now()
-	dataview.BackgroundResetOnPanic(a, func() { x.running, x.cancel = false, nil }, func() func() {
+	host.BackgroundResetOnPanic(a, func() { x.running, x.cancel = false, nil }, func() func() {
 		defer cancel()
 		var r *db.RowComparison
 		var err error
@@ -124,11 +125,11 @@ func (a *App) startCompare(x *rowCompareDialog) {
 			if err != nil {
 				x.err = err.Error()
 				if !canceled {
-					a.Notify(dataview.Notice{Started: begun, Title: "Compare failed", Body: what + "\n" + dataview.NoticeError(err.Error())})
+					a.Notify(host.Notice{Started: begun, Title: "Compare failed", Body: what + "\n" + host.NoticeError(err.Error())})
 				}
 				return
 			}
-			a.Notify(dataview.Notice{Started: begun, Title: "Compare finished", Body: what})
+			a.Notify(host.Notice{Started: begun, Title: "Compare finished", Body: what})
 			x.result, x.to, x.toDB, x.toSchema, x.toTable = r, to, toDB, toSchema, toTable
 			from := dataview.MaskedColumns(x.from, x.fromSchema, x.fromTable, r.Columns, show)
 			into := dataview.MaskedColumns(to, toSchema, toTable, r.Columns, show)
@@ -287,7 +288,7 @@ func (a *App) runSync(x *rowCompareDialog, stmts, shown []db.Statement) {
 	started := time.Now()
 	job := fmt.Sprintf("Applying %s to %s on %s: stopping it rolls them back, and nothing of it stays.", widgets.Count(len(stmts), "change"), toTable, cfg.Name)
 	stopped := func() { x.running, x.cancel, x.err = false, nil, "The sync stopped on an internal error." }
-	dataview.RunJob(a, to, job, cancel, stopped, func() func() {
+	host.RunJob(a, to, job, cancel, stopped, func() func() {
 		defer cancel()
 		d, err := pool(ctx)
 		var sess *db.Session
@@ -314,11 +315,11 @@ func (a *App) runSync(x *rowCompareDialog, stmts, shown []db.Statement) {
 			x.running, x.cancel = false, nil
 			if err != nil {
 				x.err = err.Error()
-				a.Notify(dataview.Notice{Started: started, Title: "Sync failed", Body: x.toTable})
+				a.Notify(host.Notice{Started: started, Title: "Sync failed", Body: x.toTable})
 				return
 			}
 			done := fmt.Sprintf("Applied %s change%s to %s.", widgets.HumanCount(int64(len(stmts))), widgets.Plural(len(stmts)), x.toTable)
-			a.Notify(dataview.Notice{Started: started, Title: "Rows synced", Body: done})
+			a.Notify(host.Notice{Started: started, Title: "Rows synced", Body: done})
 			a.reloadTableTabs(to, toSchema, toTable)
 			if a.rowCompare != x {
 				return // closed meanwhile

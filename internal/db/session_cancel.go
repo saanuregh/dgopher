@@ -43,7 +43,7 @@ type cancelWatch struct {
 func (s *Session) watchCancel(ctx context.Context) (context.Context, *cancelWatch) {
 	w := &cancelWatch{caller: ctx}
 	// An ended context is left to the driver, which then sends nothing.
-	if r, ok := SQL(s.db.Config.Engine); !ok || r.cancelQuerySQL(s.mysqlID) == "" || s.db.mysqlConnector == nil || s.conn == nil || s.mysqlID == 0 ||
+	if r, ok := SQL(s.db.Config.Engine); !ok || r.cancelQuerySQL(s.connectionID) == "" || s.db.cancelConnector == nil || s.conn == nil || s.connectionID == 0 ||
 		ctx.Done() == nil || ctx.Err() != nil {
 		return ctx, w
 	}
@@ -51,7 +51,7 @@ func (s *Session) watchCancel(ctx context.Context) (context.Context, *cancelWatc
 	w.cancelDriver = cancelDriver
 	w.stopped, w.stopWatching = context.WithCancel(context.Background())
 	w.exited = make(chan struct{})
-	id, grace := s.mysqlID, killGrace
+	id, grace := s.connectionID, killGrace
 	go func() {
 		defer close(w.exited)
 		select {
@@ -156,7 +156,7 @@ func (d *DB) killQuery(stopped context.Context, deadline time.Time, id int64) er
 	}
 	ctx, cancel := context.WithDeadline(stopped, deadline)
 	defer cancel()
-	conn, err := d.mysqlConnector.Connect(ctx)
+	conn, err := d.cancelConnector.Connect(ctx)
 	if err != nil {
 		return err
 	}

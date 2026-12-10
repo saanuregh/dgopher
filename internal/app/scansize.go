@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
+	"dgopher/internal/lists"
 	"dgopher/internal/redact"
-	"dgopher/internal/storage"
 	"dgopher/internal/store"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
@@ -43,12 +43,12 @@ func (a *App) CloudScan(cn *connection.Conn) *query.CloudScan {
 // scanSigner names what signs a read of url among creds, as Open URL
 // does: short for the footer, and as "Signed by …" says it, "" for a
 // read nothing signs.
-func scanSigner(creds []storage.Credential, url string) (short, signedBy string) {
-	if c, ok := storage.Signer(creds, url); ok {
+func scanSigner(creds []cloudstorage.Credential, url string) (short, signedBy string) {
+	if c, ok := cloudstorage.Signer(creds, url); ok {
 		return c.Name, c.Name
 	}
 	short, _ = urlSigner(creds, url)
-	if storage.Service(url) == "s3" {
+	if cloudstorage.Service(url) == "s3" {
 		return short, "your AWS chain"
 	}
 	return short, ""
@@ -63,7 +63,7 @@ func estimateScan(ctx context.Context, g *cloudGrant, sec store.Secrets, urls []
 	var at []int
 	for i, u := range urls {
 		if !sizedScheme(u) {
-			out[i].Why = "DuckDB would download " + storage.Scheme(u) + " files to size them, so they are not sized before a run"
+			out[i].Why = "DuckDB would download " + cloudstorage.Scheme(u) + " files to size them, so they are not sized before a run"
 			continue
 		}
 		sized, at = append(sized, u), append(at, i)
@@ -121,35 +121,12 @@ func scanSizeError(err error) string {
 	return "could not size the files: " + widgets.FirstLine(redact.Secrets(err.Error()))
 }
 
-// sizeScan counts the files each URL matches and their bytes in one
-// query, on a DuckDB of its own with access, so no query of the
-// connection waits on it. read_blob reads S3's sizes from the listing,
-// without the files. Tests replace it.
+// sizeScan counts the files each URL matches and their bytes
+// (db.SizeFiles). Tests replace it.
 var sizeScan = func(ctx context.Context, access *db.CloudAccess, urls []string) ([]query.ScanSize, error) {
-	d, err := db.OpenScratchDuckDB(access)
+	sizes, err := db.SizeFiles(ctx, access, urls)
 	if err != nil {
 		return nil, err
 	}
-	defer d.Close()
-	parts := make([]string, len(urls))
-	for i, u := range urls {
-		parts[i] = fmt.Sprintf("SELECT %d AS i, count(*)::BIGINT, coalesce(sum(size), 0)::BIGINT FROM read_blob(%s)", i, db.Literal(db.DuckDB, u))
-	}
-	rows, err := d.QueryContext(ctx, strings.Join(parts, " UNION ALL "))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]query.ScanSize, len(urls))
-	for rows.Next() {
-		var i int
-		var s query.ScanSize
-		if err := rows.Scan(&i, &s.Files, &s.Bytes); err != nil {
-			return nil, err
-		}
-		if i >= 0 && i < len(out) {
-			out[i] = s
-		}
-	}
-	return out, rows.Err()
+	return lists.Map(sizes, func(s db.FilesSize) query.ScanSize { return query.ScanSize{Files: s.Files, Bytes: s.Bytes} }), nil
 }

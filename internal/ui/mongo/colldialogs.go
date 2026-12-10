@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"dgopher/internal/mongosh"
 	"dgopher/internal/redact"
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
@@ -64,7 +65,7 @@ func (t *CollectionTab) detailView(c *ui.Context, readOnly string) {
 			return
 		}
 		if t.detailOf != t.edits.gen {
-			t.detailText, t.detailOf, t.detailErr = shellDocument(doc), t.edits.gen, ""
+			t.detailText, t.detailOf, t.detailErr = mongosh.FormatDocument(doc), t.edits.gen, ""
 		}
 		why := readOnly
 		if why == "" && state == "deleted" {
@@ -141,7 +142,7 @@ type fieldEdit struct {
 func (t *CollectionTab) openFieldEdit(place int, key string) {
 	f := &fieldEdit{open: true, place: place, key: key}
 	if v, err := t.shownDocs()[place].LookupErr(key); err == nil {
-		f.text, f.had = shellLine(v), true
+		f.text, f.had = mongosh.FormatValue(v), true
 	}
 	t.field = f
 }
@@ -202,7 +203,7 @@ func (t *CollectionTab) openInsert(doc bson.D) {
 	text := "{\n  \n}"
 	if doc != nil {
 		if raw, err := rawOf(doc); err == nil {
-			text = shellDocument(raw)
+			text = mongosh.FormatDocument(raw)
 		}
 	}
 	t.insert = &insertDialog{open: true, text: text, area: editor.CodeArea{Label: "New document", Language: editor.LanguageJSON, AutoFocus: true}}

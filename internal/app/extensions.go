@@ -14,7 +14,7 @@ import (
 	"dgopher/internal/project"
 	"dgopher/internal/redact"
 	"dgopher/internal/store"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -125,7 +125,7 @@ func (a *App) downloadExtensions(x *extensionAsk) {
 	x.stop = cancel
 	started := time.Now()
 	go func() {
-		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
+		defer host.RecoverBackground(a.Post, a.ShowReport, nil)
 		err := installApart(ctx, d, names, func(i int) {
 			a.Post(func() {
 				if a.extensions == x {
@@ -243,7 +243,7 @@ func reloadOn(ctx context.Context, r secretReload, sec store.Secrets) (string, e
 	}
 	defer apart.Close()
 	access, names := r.grant.access(sec)
-	held, err := appSecrets(ctx, apart)
+	held, err := db.StorageSecrets(ctx, apart)
 	if err != nil {
 		return "", err
 	}

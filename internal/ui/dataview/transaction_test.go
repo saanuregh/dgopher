@@ -8,6 +8,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/ui/host"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -34,7 +35,7 @@ func TestSessionTxStateAdoptResetsAutocommit(t *testing.T) {
 		return errors.Is(err, db.ErrSessionClosed)
 	}
 
-	tracks := SessionTxState{AutocommitOff: true}
+	tracks := host.SessionTxState{AutocommitOff: true}
 	var slot *db.Session
 	first := open()
 	tracks.Adopt(a, first, &slot, func() bool { return false }, true)
@@ -55,7 +56,7 @@ func TestSessionTxStateAdoptResetsAutocommit(t *testing.T) {
 	}
 	testutil.WaitFor(t, tt, "the second session closed", func() bool { return closedSession(second) })
 
-	other := SessionTxState{AutocommitOff: true}
+	other := host.SessionTxState{AutocommitOff: true}
 	var otherSlot *db.Session
 	third := open()
 	other.Adopt(a, third, &otherSlot, func() bool { return false }, false)
@@ -95,7 +96,7 @@ func TestFinishTxBusyMessagePerCaller(t *testing.T) {
 	defer sess.Close()
 
 	for _, busyText := range []string{"orders is still busy", "Query 1 is still running a statement"} {
-		s := SessionTxState{Tx: db.TxOpen}
+		s := host.SessionTxState{Tx: db.TxOpen}
 		var told error
 		ended := false
 		s.Finish(sess, func() bool { return true }, busyText, func() { ended = true }, func(err error) { told = err })
@@ -104,7 +105,7 @@ func TestFinishTxBusyMessagePerCaller(t *testing.T) {
 		}
 	}
 
-	s := SessionTxState{Tx: db.TxOpen}
+	s := host.SessionTxState{Tx: db.TxOpen}
 	ended, toldNil := false, false
 	s.Finish(sess, func() bool { return false }, "busy", func() { ended = true }, func(err error) { toldNil = err == nil })
 	if !ended || toldNil || s.Times().Then == nil {
@@ -118,7 +119,7 @@ func TestFinishTxBusyMessagePerCaller(t *testing.T) {
 		sess *db.Session
 		tx   db.TxState
 	}{{nil, db.TxOpen}, {sess, db.TxNone}} {
-		s := SessionTxState{Tx: tc.tx}
+		s := host.SessionTxState{Tx: tc.tx}
 		told, ended := false, false
 		s.Finish(tc.sess, func() bool { return true }, "busy", func() { ended = true }, func(err error) { told = err == nil })
 		if !told || ended {

@@ -10,7 +10,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -116,7 +116,7 @@ func clickHouseDefaultPort(p db.ClickHouseProtocol, tls db.TLSMode) int {
 
 func (a *App) chooseFile(e db.Engine) {
 	exts := e.FileExtensions()
-	widgets.ChoosePath(dataview.FileDialog(a), mygo.OpenDialogOptions{
+	widgets.ChoosePath(host.FileDialog(a), mygo.OpenDialogOptions{
 		Title:   "Open " + e.Label() + " Database",
 		Filters: []mygo.FileFilter{{Name: e.Label() + " databases", Extensions: exts}, {Name: "All files", Extensions: []string{"*"}}},
 	}, func(path string) {
@@ -134,7 +134,7 @@ func (a *App) newDatabaseFile(e db.Engine) {
 	if e == db.DuckDB {
 		name = "database.duckdb"
 	}
-	dataview.FileDialog(a).Save(mygo.SaveDialogOptions{Title: "New " + e.Label() + " Database", DefaultPath: name}, func(path string) {
+	host.FileDialog(a).Save(mygo.SaveDialogOptions{Title: "New " + e.Label() + " Database", DefaultPath: name}, func(path string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if err := db.CreateFile(ctx, e, path); err != nil {

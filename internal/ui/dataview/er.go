@@ -3,6 +3,7 @@ package dataview
 import (
 	"cmp"
 	"context"
+	_ "embed"
 	"fmt"
 	"math"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -108,7 +110,7 @@ func (e *ERTab) Close() {}
 func (e *ERTab) load() {
 	cn, database, schema, focus := e.conn, e.database, e.schema, e.focus
 	poolOf := cn.PoolFor(database) // read on the main thread
-	BackgroundResetOnPanic(e.a, func() { e.loading = false }, func() func() {
+	host.BackgroundResetOnPanic(e.a, func() { e.loading = false }, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		d, err := poolOf(ctx)
@@ -344,17 +346,12 @@ func (e *ERTab) View(c *ui.Context) {
 
 // dotGrid draws a dot every 20 DIPs, a DIP across, of Color, the grid
 // moved by Offset, the scroll's.
-var dotGrid = shader.MustCompile(`package main
+var (
+	//go:embed shaders/dotgrid.kage
+	dotGridSource string
 
-var Color vec4
-var Offset vec2
-
-func Fragment(dst vec4, pos vec2) vec4 {
-	q := mod(pos+Offset, 20) - 10
-	a := Color.a * (1 - smoothstep(0.5, 1.1, length(q)))
-	return vec4(Color.rgb*a, a)
-}
-`)
+	dotGrid = shader.MustCompile(dotGridSource)
+)
 
 // tools are the diagram's buttons: save it, a new table, read it again,
 // arrange it.

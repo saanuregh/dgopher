@@ -75,11 +75,15 @@ missing.
 ## UI tests
 
 UI tests draw frames headlessly with MyGo's `ui.Tester`.
-`dataview.FakeHost` (`internal/ui/dataview/fakehost.go`) stands in for the
-app window: it makes a project in a temporary folder, runs posted and
-background work, and records confirmations, errors and jobs for you to
+`hosttest.FakeHost` (`internal/ui/host/hosttest/hosttest.go`) stands in
+for the app window: it makes a project in a temporary folder, runs posted
+and background work, and records confirmations, errors and jobs for you to
 check. On cleanup it closes tabs, pools and state in the order quitting
-does.
+does. `dataviewtest.FakeHost`
+(`internal/ui/dataview/dataviewtest/dataviewtest.go`) adds the data view's
+dialogs and table tabs, for packages whose `Host` embeds `dataview.Host`;
+`dataview`'s own tests use a copy of it in
+`internal/ui/dataview/fakehost_test.go`, since they cannot import it.
 
 The SQL editor's tests wrap it in `fakeQueryHost`
 (`internal/ui/query/host_test.go`), with helpers that open a connected

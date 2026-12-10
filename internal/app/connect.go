@@ -12,7 +12,8 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/secretcmd"
 	"dgopher/internal/sshtunnel"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/trust"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 )
 
@@ -146,7 +147,7 @@ func (a *App) connect(cn *connection.Conn, then func(), alert, quiet bool) {
 	// What a later pull is compared with: the connection as it was when
 	// trusted before the details were kept, or with its care raised since.
 	a.trust(cn)
-	if why := envAllowed(&cfg); why != "" {
+	if why := trust.EnvAllowed(&cfg); why != "" {
 		err := errors.New(why)
 		cn.Fail(err)
 		cn.Waiters = nil
@@ -156,7 +157,7 @@ func (a *App) connect(cn *connection.Conn, then func(), alert, quiet bool) {
 	cn.Status, cn.Err, cn.ErrKind, cn.Cause = connection.StatusConnecting, "", db.ProblemUnknown, nil
 	gen := cn.Generation
 	at := a.startAttempt(cn, alert, quiet)
-	dataview.BackgroundResetOnPanic(a, func() {
+	host.BackgroundResetOnPanic(a, func() {
 		a.endAttempt(cn, at)
 		if gen == cn.Generation {
 			cn.Fail(errors.New("stopped on an internal error"))
@@ -249,7 +250,7 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 	// This session's ending, which a connect after it waits for, follows
 	// the last session's: it closes once the commands it started ended.
 	prior, ending := a.nextEnding(cn)
-	dataview.BackgroundResetOnPanic(a, func() {
+	host.BackgroundResetOnPanic(a, func() {
 		go closeStore(opened)
 		a.endInBackground(ending, cfg, proc, beforeRan || opened != nil)
 		a.endAttempt(cn, at)
@@ -359,7 +360,7 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 // shows it on its route.
 func (a *App) connectFailed(cn *connection.Conn, alert bool, started time.Time) {
 	r := a.connectionReport(cn, nil)
-	a.Notify(dataview.Notice{Started: started, Title: "Could not connect " + cn.Config.Name, Body: dataview.NoticeError(cn.Err)})
+	a.Notify(host.Notice{Started: started, Title: "Could not connect " + cn.Config.Name, Body: host.NoticeError(cn.Err)})
 	fl := a.flowOf(cn)
 	if a.sheetConnects(cn) || !alert && (fl == nil || fl.inSheet) {
 		a.dropFlow(fl)

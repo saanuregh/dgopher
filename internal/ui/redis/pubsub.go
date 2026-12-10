@@ -8,7 +8,7 @@ import (
 
 	"dgopher/internal/audit"
 	"dgopher/internal/db"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -64,7 +64,7 @@ func (r *Tab) listenTo(names string) {
 	kv, cfg := r.conn.KV(), r.conn.Config
 	messages := feed[db.PubSubMessage]{keep: pubSubKeep}
 	go func() {
-		defer dataview.RecoverBackground(r.a.Post, r.a.ShowReport, func() { p.cancel = nil })
+		defer host.RecoverBackground(r.a.Post, r.a.ShowReport, func() { p.cancel = nil })
 		defer cancel()
 		done := make(chan struct{})
 		go messages.run(done, func(batch []db.PubSubMessage) {

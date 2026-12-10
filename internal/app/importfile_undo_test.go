@@ -1,8 +1,6 @@
 package app
 
 import (
-	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -110,33 +108,6 @@ func TestFailedImportKeepsRollbackError(t *testing.T) {
 	if strings.Contains(x.err, "rolled back") || !strings.Contains(x.err, "Rolling back the transaction failed") ||
 		!strings.Contains(x.err, "no transaction is active") {
 		t.Fatalf("the error of a failed rollback: %q", x.err)
-	}
-}
-
-// Stopping an import keeps why it stopped in the error.
-func TestCancelledImportKeepsCause(t *testing.T) {
-	a, _, cn, _ := liteApp(t, db.Development)
-	mustExec(t, cn.DB(), `CREATE TABLE t (a INTEGER)`)
-	cols := []db.Column{{Name: "a", Type: "INTEGER"}}
-	target := &db.EditTarget{Dialect: cn.DB().Dialect, Schema: "main", Table: "t", Columns: cols}
-	stop := errors.New("stopped by the test")
-	ctx, cancel := context.WithCancelCause(context.Background())
-	defer cancel(nil)
-	_, err := writeRows(ctx, a, cn.DB(), cn.Config, "", rowWrite{target: target, cols: cols, verb: "imported", progress: func(int64) {},
-		read: func(ctx context.Context, n int, emit func([][]any) error) error {
-			if err := emit([][]any{{db.Typed("1")}}); err != nil {
-				return err
-			}
-			cancel(stop)
-			return ctx.Err()
-		}})
-	if !errors.Is(err, stop) || !strings.HasPrefix(err.Error(), "cancelled") || !strings.Contains(err.Error(), "the transaction was rolled back") {
-		t.Fatalf("a cancelled import: %v", err)
-	}
-	var n int
-	cn.DB().SQL.QueryRow(`SELECT count(*) FROM t`).Scan(&n)
-	if n != 0 {
-		t.Fatalf("a cancelled import left %d rows", n)
 	}
 }
 

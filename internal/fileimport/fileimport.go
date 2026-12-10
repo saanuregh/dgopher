@@ -14,9 +14,9 @@ import (
 	"slices"
 	"strings"
 
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/db"
 	"dgopher/internal/export"
-	"dgopher/internal/storage"
 )
 
 // Format is a kind of file an import reads.
@@ -92,8 +92,8 @@ func EscapeGlob(path string) string {
 // Name is a file's name: a URL's last path segment, without its query
 // string, where pre-signed URLs carry their signature.
 func Name(path string) string {
-	if storage.IsURL(path) {
-		return storage.DisplayName(path)
+	if cloudstorage.IsURL(path) {
+		return cloudstorage.DisplayName(path)
 	}
 	return filepath.Base(path)
 }
@@ -181,7 +181,7 @@ func Open(ctx context.Context, path string, opt Options) (file *File, err error)
 	if !ok {
 		return nil, fmt.Errorf("%s: DGopher imports CSV, JSON, Parquet, Excel and XML files", Name(path))
 	}
-	url := storage.IsURL(path)
+	url := cloudstorage.IsURL(path)
 	switch {
 	case url && format.Reader() == "":
 		// Excel and XML are read in Go, from local files.
@@ -274,7 +274,7 @@ func (f *File) load(ctx context.Context, opt Options) error {
 // and [ for patterns of many files, so a name holding one is read through
 // a link without them. A URL is read as it is, its pattern DuckDB's.
 func (f *File) readablePath() (string, error) {
-	if storage.IsURL(f.Path) || !strings.ContainsAny(f.Path, "*?[") {
+	if cloudstorage.IsURL(f.Path) || !strings.ContainsAny(f.Path, "*?[") {
 		return f.Path, nil
 	}
 	abs, err := filepath.Abs(f.Path)

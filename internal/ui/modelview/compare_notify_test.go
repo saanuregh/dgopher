@@ -11,7 +11,7 @@ import (
 	"dgopher/internal/datamodel"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/dataview/dataviewtest"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -19,7 +19,7 @@ import (
 // Comparing with a database and applying the migration each end in a
 // notice of the tab; a comparison that fails says so.
 func TestModelCompareNotifies(t *testing.T) {
-	h := dataview.NewFakeHost(t)
+	h := dataviewtest.NewFakeHost(t)
 	file := filepath.Join(t.TempDir(), "shop.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	cn := h.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})

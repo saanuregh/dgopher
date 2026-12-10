@@ -14,7 +14,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/redact"
 	"dgopher/internal/safety"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -154,7 +154,7 @@ func (r *Tab) runMonitor() {
 	kv, cfg := r.conn.KV(), r.conn.Config
 	lines := feed[db.MonitorLine]{keep: monitorKeep}
 	go func() {
-		defer dataview.RecoverBackground(r.a.Post, r.a.ShowReport, func() { m.cancel = nil })
+		defer host.RecoverBackground(r.a.Post, r.a.ShowReport, func() { m.cancel = nil })
 		defer cancel()
 		done := make(chan struct{})
 		go lines.run(done, func(batch []db.MonitorLine) {
@@ -365,7 +365,7 @@ func (r *Tab) analyseMemory() {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel, m.read, m.err, m.row = cancel, 0, "", -1
 	kv, sep, limit := r.conn.KV(), r.conn.Config.Separator(), memoryLimits[m.limit]
-	dataview.BackgroundResetOnPanic(r.a, func() { m.cancel = nil }, func() func() {
+	host.BackgroundResetOnPanic(r.a, func() { m.cancel = nil }, func() func() {
 		defer cancel()
 		report, err := kv.AnalyseMemory(ctx, sep, limit, largestKeys, func(n int64) { r.a.Post(func() { m.read = n }) })
 		if ctx.Err() != nil {

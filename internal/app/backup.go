@@ -12,7 +12,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
 	"dgopher/internal/safety"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -100,7 +100,7 @@ func (a *App) choosePath(b *backupDialog) {
 	}
 	chosen := func(path string) { b.path, b.err = path, "" }
 	if b.restore || folder {
-		widgets.ChoosePath(dataview.FileDialog(a), mygo.OpenDialogOptions{Title: "Choose the Backup", Directory: folder, CreateDirectories: folder && !b.restore}, func(path string) {
+		widgets.ChoosePath(host.FileDialog(a), mygo.OpenDialogOptions{Title: "Choose the Backup", Directory: folder, CreateDirectories: folder && !b.restore}, func(path string) {
 			if folder && !b.restore {
 				path = filepath.Join(path, name) // EXPORT DATABASE makes the folder
 			}
@@ -108,7 +108,7 @@ func (a *App) choosePath(b *backupDialog) {
 		})
 		return
 	}
-	widgets.ChooseSavePath(dataview.FileDialog(a), mygo.SaveDialogOptions{Title: "Back Up " + b.what(), DefaultPath: name}, chosen)
+	widgets.ChooseSavePath(host.FileDialog(a), mygo.SaveDialogOptions{Title: "Back Up " + b.what(), DefaultPath: name}, chosen)
 }
 
 // restoreVerdict is what every restore into what asks, as it writes:
@@ -206,7 +206,7 @@ func (a *App) runBackup(b *backupDialog, setup backupJob, planned *db.ToolRun) {
 	// Stopped, the run's After steps still run, which a disconnect or a
 	// quit waits for.
 	finish := a.startJobWaiting(cn, job, cancel, db.AfterStepsWait)
-	dataview.BackgroundResetOnPanic(a, stopped, func() func() {
+	host.BackgroundResetOnPanic(a, stopped, func() func() {
 		defer finish()
 		defer cancel()
 		var tool db.ToolRun
@@ -242,17 +242,17 @@ func (a *App) runBackup(b *backupDialog, setup backupJob, planned *db.ToolRun) {
 				if restore {
 					title = "Restore failed"
 				}
-				a.Notify(dataview.Notice{Started: started, Title: title, Body: b.what()})
+				a.Notify(host.Notice{Started: started, Title: title, Body: b.what()})
 				return
 			}
 			b.done = true
 			if restore {
 				cn.ForgetCatalog()
-				a.Notify(dataview.Notice{Started: started, Title: "Restored", Body: b.what()})
+				a.Notify(host.Notice{Started: started, Title: "Restored", Body: b.what()})
 				a.Toast("Restored "+b.what(), "", nil)
 				return
 			}
-			a.Notify(dataview.Notice{Started: started, Title: "Backed up", Body: b.what()})
+			a.Notify(host.Notice{Started: started, Title: "Backed up", Body: b.what()})
 			a.Toast("Backed up "+b.what()+" to "+filepath.Base(path), "", nil)
 		}
 	})
@@ -266,7 +266,7 @@ func (a *App) planFolderRestore(b *backupDialog, setup backupJob, v safety.Verdi
 	b.running, b.cancel, b.err, b.lines, b.done = true, cancel, "", nil, false
 	b.dismiss.Used()
 	path := b.path
-	dataview.BackgroundResetOnPanic(a, func() { b.running, b.cancel = false, nil }, func() func() {
+	host.BackgroundResetOnPanic(a, func() { b.running, b.cancel = false, nil }, func() func() {
 		defer cancel()
 		d, err := poolOf(ctx)
 		var tool db.ToolRun

@@ -425,7 +425,8 @@ go run ./tools/licenses -duckdb <DuckDB source directory>
 | `internal/ui/tablist` | a group's tabs: their order, pins and the one in front, changed only through its methods |
 | `internal/ui/editor` | the SQL editor, including Vim keys |
 | `internal/ui/query` | SQL editor tabs: running statements and scripts, plans, parameters, and the notebook view |
-| `internal/ui/dataview` | the results grid and its panels, table tabs, export, charts, the query builder and the ER diagram |
+| `internal/ui/host` | what every tab needs of the window (`host.Base`), background work and its panics, notices, and a session's transaction state; `hosttest` is a fake window for tests |
+| `internal/ui/dataview` | the results grid and its panels, table tabs, export, charts, the query builder and the ER diagram; `dataviewtest` is the fake window with its dialogs |
 | `internal/ui/dashboard` | dashboard tabs: panels of reads shown as charts, rows or values, with parameters and refresh, kept in a project's file |
 | `internal/ui/modelview` | data model tabs: a model's tables, its DDL, and its comparison with a database or another model |
 | `internal/ui/redis` | Redis tabs: the key tree, values and their editing, the console, and the monitor, slow log, memory and Pub/Sub panels |

@@ -70,10 +70,10 @@ runs in a goroutine and hands its result back:
 - **`Background(work)`** runs `work` in a goroutine. `work` returns a
   function, which is then posted to the main thread. The busy indicator
   counts these.
-- **`dataview.RecoverBackground`** is deferred in every goroutine. It turns
-  a panic into a redacted log line and a "Something went wrong" message
-  instead of a crash.
-- **`dataview.RunJob`** runs long work that quitting or disconnecting must
+- **`host.RecoverBackground`** (`internal/ui/host`) is deferred in every
+  goroutine. It turns a panic into a redacted log line and a "Something
+  went wrong" message instead of a crash.
+- **`host.RunJob`** runs long work that quitting or disconnecting must
   ask about (an import, a copy, a backup); see
   [Closing, disconnecting and quitting](safety.md#closing-disconnecting-and-quitting).
 
@@ -129,15 +129,17 @@ the window, so it does not import `internal/app`:
 
 | Package | Host |
 | --- | --- |
-| `internal/ui/dataview` | `dataview.Host`: settings, toasts, the clipboard, connecting, opening tabs, confirmations, audit recording and jobs, plus `Post` and `Background` |
+| `internal/ui/host` | `host.Base`, what every tab needs: settings, toasts, the clipboard, connecting, opening tabs, confirmations, audit recording and jobs, plus `Post` and `Background` |
+| `internal/ui/dataview` | `dataview.Host`: `host.Base`, plus opening tables and the data view's dialogs |
 | `internal/ui/query` | `query.Host`: `dataview.Host`, plus dialogs, snippets, saving files and switching connections |
 | `internal/ui/redis` | `redis.Host`: its own subset, with confirmations and audit recording |
 | `internal/ui/mongo` | `mongo.Host`: the same methods as `redis.Host` |
 | `internal/ui/dashboard` | `dashboard.Host`: finding a project's connections |
 | `internal/ui/modelview` | `modelview.Host`: `dataview.Host`, plus finding connections |
-| `internal/ui/chat` | `chat.Host`: `dataview.Host`, plus the connections; `chat.Editor`: the editor a chat is about |
+| `internal/ui/chat` | `chat.Host`: `host.Base`, plus the connections; `chat.Editor`: the editor a chat is about |
 
-`*app.App` implements all of them. Tests use `dataview.FakeHost` instead;
+`*app.App` implements all of them. Tests use `hosttest.FakeHost`, or
+`dataviewtest.FakeHost` where a package needs `dataview.Host`, instead;
 see [Testing](testing.md).
 
 ## Running a statement

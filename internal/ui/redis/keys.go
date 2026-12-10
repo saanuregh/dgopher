@@ -10,7 +10,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 	"github.com/egoist/mygo/ui"
 )
@@ -34,7 +34,7 @@ func (r *Tab) scan() {
 	kv := r.conn.KV()
 	cursor, pattern := r.cursor, r.pattern
 	typ := typeOf(r.typeFilter, r.conn.Config.Engine)
-	dataview.BackgroundResetOnPanic(r.a, func() { r.scanning = false }, func() func() {
+	host.BackgroundResetOnPanic(r.a, func() { r.scanning = false }, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), scanTimeout)
 		defer cancel()
 		var found []string

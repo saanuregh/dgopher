@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/db"
-	"dgopher/internal/storage"
 	"dgopher/internal/store"
 	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
@@ -61,14 +61,14 @@ func (f *fakeInstalled) set(names ...string) {
 func fakeLister(t *testing.T, list func(ctx context.Context, prefix string, seen *atomic.Int64) (bucketPage, error)) {
 	t.Helper()
 	old := listBucket
-	listBucket = func(ctx context.Context, _ storage.Credential, prefix, match string, seen *atomic.Int64) (bucketPage, error) {
+	listBucket = func(ctx context.Context, _ cloudstorage.Credential, prefix, match string, seen *atomic.Int64) (bucketPage, error) {
 		return list(ctx, prefix+match, seen)
 	}
 	t.Cleanup(func() { listBucket = old })
 }
 
-func lakeCredential() storage.Credential {
-	return storage.Credential{ID: "lake", Name: "lake", Kind: storage.S3, Scope: "s3://lake/", SignIn: storage.AWSChain, Env: db.Production}
+func lakeCredential() cloudstorage.Credential {
+	return cloudstorage.Credential{ID: "lake", Name: "lake", Kind: cloudstorage.S3, Scope: "s3://lake/", SignIn: cloudstorage.AWSChain, Env: db.Production}
 }
 
 // filesRowOf is the row of n in the pane of the projects' files, -1 if
@@ -281,7 +281,7 @@ func TestDeleteRemovesKeychainSecret(t *testing.T) {
 	installedAre(t, "httpfs")
 	sec := storetest.MemorySecrets()
 	a := newTestAppOn(t, sec)
-	c := storage.Credential{ID: "minio", Name: "local-minio", Kind: storage.S3Compatible, Scope: "s3://lake/", SignIn: storage.Keys,
+	c := cloudstorage.Credential{ID: "minio", Name: "local-minio", Kind: cloudstorage.S3Compatible, Scope: "s3://lake/", SignIn: cloudstorage.Keys,
 		Endpoint: "127.0.0.1:9000", KeyID: "k", Secret: "s3cret"}
 	addCredential(t, a, c)
 	tt := ui.NewTester(a.view, 1000, 700)
@@ -413,7 +413,7 @@ func TestNeedsExtensionRow(t *testing.T) {
 func TestSecretMissingRow(t *testing.T) {
 	installedAre(t, "httpfs", "aws")
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	addCredential(t, a, storage.Credential{ID: "minio", Name: "local-minio", Kind: storage.S3Compatible, Scope: "s3://lake/", SignIn: storage.Keys,
+	addCredential(t, a, cloudstorage.Credential{ID: "minio", Name: "local-minio", Kind: cloudstorage.S3Compatible, Scope: "s3://lake/", SignIn: cloudstorage.Keys,
 		Endpoint: "127.0.0.1:9000", KeyID: "k"})
 	addCredential(t, a, lakeCredential())
 	tt := ui.NewTester(a.view, 1000, 700)

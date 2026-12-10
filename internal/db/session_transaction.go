@@ -89,7 +89,7 @@ func (s *Session) AutocommitOff() bool {
 	if s.conn == nil {
 		return false
 	}
-	off, _ := readAutocommitOff(s.conn, s.cursor == nil || !s.cursor.HoldsConnection())
+	off, _ := readAutocommitOff(s.db.Config.Engine, s.conn, s.cursor == nil || !s.cursor.HoldsConnection())
 	return off
 }
 
@@ -118,7 +118,7 @@ func (s *Session) txState() TxState {
 	if s.conn == nil {
 		return TxNone
 	}
-	if state, ok := readTxState(context.Background(), s.conn); ok {
+	if state, ok := readTxState(context.Background(), s.db.Config.Engine, s.conn); ok {
 		return state
 	}
 	return s.verbs.tx
@@ -326,7 +326,7 @@ func (s *Session) noteStatement(query string, err error, shared *sql.Conn) {
 		s.db.txMu.Lock()
 		lastTxID := s.db.lastTxID
 		s.db.txMu.Unlock()
-		state, ok := readTxStateWithLastID(ctx, shared, &lastTxID)
+		state, ok := readTxStateWithLastID(ctx, s.db.Config.Engine, shared, &lastTxID)
 		s.db.txMu.Lock()
 		defer s.db.txMu.Unlock()
 		s.db.lastTxID = lastTxID
@@ -350,7 +350,7 @@ func (s *Session) noteStatement(query string, err error, shared *sql.Conn) {
 		return
 	}
 	// Only DuckDB's reading takes a statement, and its pool is of one.
-	if _, ok := readTxState(context.Background(), s.conn); !ok {
+	if _, ok := readTxState(context.Background(), s.db.Config.Engine, s.conn); !ok {
 		s.verbs = s.verbs.after(e, query, err, s.rollsBackOnTimeout)
 	}
 }
@@ -385,7 +385,7 @@ func (s *Session) refreshSharedTx(shared *sql.Conn) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	state, ok := readTxStateWithLastID(ctx, shared, &lastTxID)
+	state, ok := readTxStateWithLastID(ctx, s.db.Config.Engine, shared, &lastTxID)
 	if !ok {
 		return
 	}

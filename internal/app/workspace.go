@@ -16,7 +16,7 @@ import (
 	"dgopher/internal/project"
 	"dgopher/internal/store"
 	"dgopher/internal/ui/dashboard"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/modelview"
 	"dgopher/internal/ui/panes"
 	"dgopher/internal/ui/query"
@@ -313,7 +313,7 @@ func (a *App) restoreWorkspace(p *project.Project) {
 
 // openSQLFile opens a file of SQL in an editor of a connection.
 func (a *App) openSQLFile(cn *connection.Conn) {
-	dataview.FileDialog(a).Open(mygo.OpenDialogOptions{Title: "Open SQL Script",
+	host.FileDialog(a).Open(mygo.OpenDialogOptions{Title: "Open SQL Script",
 		Filters: []mygo.FileFilter{{Name: "SQL scripts", Extensions: []string{"sql"}}, {Name: "All files", Extensions: []string{"*"}}}}, func(path string) {
 		data, err := os.ReadFile(path)
 		a.Post(func() {
@@ -355,7 +355,7 @@ func (a *App) SaveSQLFile(q *query.Tab, saveAs bool) {
 		}
 		return
 	}
-	dataview.FileDialog(a).Save(mygo.SaveDialogOptions{Title: "Save SQL Script", DefaultPath: "query.sql",
+	host.FileDialog(a).Save(mygo.SaveDialogOptions{Title: "Save SQL Script", DefaultPath: "query.sql",
 		Filters: []mygo.FileFilter{{Name: "SQL scripts", Extensions: []string{"sql"}}}}, func(path string) {
 		if filepath.Ext(path) == "" {
 			path += ".sql"

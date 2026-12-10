@@ -13,7 +13,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/project"
 	"dgopher/internal/safety"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -86,13 +86,13 @@ func (q *Tab) Close() {
 	closers := releaseResults(q.allResults())
 	cancel, sess, name := q.cancel, q.sess, q.Name
 	go func() {
-		defer dataview.RecoverBackground(q.a.Post, q.a.ShowReport, nil)
+		defer host.RecoverBackground(q.a.Post, q.a.ShowReport, nil)
 		for _, close := range closers {
 			close()
 		}
 		connection.CloseThenCancel(nil, cancel)
 		if sess != nil {
-			dataview.CloseSession(q.a, name, sess)
+			host.CloseSession(q.a, name, sess)
 		}
 	}()
 }

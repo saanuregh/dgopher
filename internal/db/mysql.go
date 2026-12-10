@@ -7,6 +7,7 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -139,6 +140,8 @@ func (mysqlEngine) cancelQuerySQL(connectionID int64) string {
 	return fmt.Sprintf("KILL QUERY %d", connectionID)
 }
 
+func (mysqlEngine) connectionIDSQL() string { return "SELECT CONNECTION_ID()" }
+
 func (mysqlEngine) pingAfterError() bool                     { return true }
 func (mysqlEngine) takesServerParameters() bool              { return false }
 func (mysqlEngine) CopyFromStdin() bool                      { return false }
@@ -182,12 +185,40 @@ func (mysqlEngine) beginIsCompound(words []string) bool { return wordAt(words, 1
 
 func (mysqlEngine) SavepointBeginsTransaction() bool { return false }
 func (mysqlEngine) OutsideTransaction(string) bool   { return false }
-func (mysqlEngine) RollbackMayKeepChanges() bool     { return true }
-func (mysqlEngine) RowCountWord() string             { return "matched" }
-func (mysqlEngine) implicitTransactionsSQL() string  { return "" }
-func (mysqlEngine) transactionStateSQL() string      { return "" }
-func (mysqlEngine) driverCommitsStatements() bool    { return false }
-func (mysqlEngine) ownRowCountSQL() string           { return "" }
+func (mysqlEngine) TableTransactionsSQL() string {
+	return `SELECT e.TRANSACTIONS FROM information_schema.TABLES t
+JOIN information_schema.ENGINES e ON e.ENGINE = t.ENGINE
+WHERE t.TABLE_SCHEMA = COALESCE(NULLIF(?, ''), DATABASE()) AND t.TABLE_NAME = ?`
+}
+
+// TableKeepsTransactions: an engine says NO when it keeps none, as MyISAM.
+func (mysqlEngine) TableKeepsTransactions(row []any) bool {
+	return len(row) == 0 || !strings.EqualFold(Display(row[0]), "NO")
+}
+
+func (mysqlEngine) RollbackWarningsSQL() string { return "SHOW WARNINGS" }
+
+// RollbackKeptChanges looks for warning 1196: some changes to a table
+// that keeps no transactions could not be rolled back.
+func (mysqlEngine) RollbackKeptChanges(warnings [][]any) bool {
+	return slices.ContainsFunc(warnings, func(r []any) bool { return len(r) > 1 && Display(r[1]) == "1196" })
+}
+
+func (mysqlEngine) RowCountWord() string            { return "matched" }
+func (mysqlEngine) implicitTransactionsSQL() string { return "" }
+func (mysqlEngine) transactionStateSQL() string     { return "" }
+func (mysqlEngine) driverCommitsStatements() bool   { return false }
+func (mysqlEngine) ownRowCountSQL() string          { return "" }
+
+func (mysqlEngine) driverTxState(_ context.Context, conn *sql.Conn, _ *int64) (TxState, bool) {
+	return rawTxState(conn, func(dc any) (TxState, bool) {
+		c, ok := mysqlConnValue(dc)
+		if !ok {
+			return TxNone, false
+		}
+		return mysqlTxState(c)
+	})
+}
 
 func (mysqlEngine) UseSchemaSQL(schema string) string {
 	return "USE " + mysqlDialect{}.Quote(schema)

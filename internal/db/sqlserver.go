@@ -300,6 +300,7 @@ func (sqlserverEngine) bytesAreBinary() bool { return false }
 // cancelQuerySQL is "": the driver stops a statement whose context ends
 // with an attention, which keeps the connection and its transaction.
 func (sqlserverEngine) cancelQuerySQL(int64) string { return "" }
+func (sqlserverEngine) connectionIDSQL() string     { return "" }
 
 // pingAfterError is false: the driver follows the transaction from what
 // the server sends, errors' answers too.
@@ -516,7 +517,10 @@ func routineDefinition(words []string) bool {
 // outside its strings, comments and quoted names.
 func tsqlKeywords(sql string) []string { return nameWords(sql, sqltext.TSQL) }
 
-func (sqlserverEngine) RollbackMayKeepChanges() bool { return false }
+func (sqlserverEngine) TableTransactionsSQL() string      { return "" }
+func (sqlserverEngine) TableKeepsTransactions([]any) bool { return true }
+func (sqlserverEngine) RollbackWarningsSQL() string       { return "" }
+func (sqlserverEngine) RollbackKeptChanges([][]any) bool  { return false }
 
 // RowCountWord: an UPDATE counts the rows it matched, set to their own
 // values too.
@@ -529,6 +533,16 @@ func (sqlserverEngine) ownRowCountSQL() string { return "SELECT @@ROWCOUNT" }
 func (sqlserverEngine) implicitTransactionsSQL() string { return "SELECT (@@OPTIONS & 2) / 2" }
 func (sqlserverEngine) transactionStateSQL() string     { return "" }
 func (sqlserverEngine) driverCommitsStatements() bool   { return false }
+
+func (sqlserverEngine) driverTxState(_ context.Context, conn *sql.Conn, _ *int64) (TxState, bool) {
+	return rawTxState(conn, func(dc any) (TxState, bool) {
+		c, ok := driverStructOf(dc, mssqlPackage, "Conn")
+		if !ok {
+			return TxNone, false
+		}
+		return mssqlTxState(c)
+	})
+}
 
 // Explain: under SET SHOWPLAN_XML the session returns each statement's
 // estimated plan instead of running it; under SET STATISTICS XML it runs

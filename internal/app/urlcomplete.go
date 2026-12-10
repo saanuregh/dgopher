@@ -3,8 +3,8 @@ package app
 import (
 	"strings"
 
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/connection"
-	"dgopher/internal/storage"
 	"dgopher/internal/ui/query"
 )
 
@@ -79,14 +79,14 @@ func (a *App) StopBucketListing(cn *connection.Conn, folder string) {
 // folderListing is the cloud access of cn, the credential that signs
 // folder in it, and the key of folder's listing; false when cn reads no
 // cloud files or no credential's scope holds folder.
-func (a *App) folderListing(cn *connection.Conn, folder string) (*cloudGrant, storage.Credential, bucketKey, bool) {
+func (a *App) folderListing(cn *connection.Conn, folder string) (*cloudGrant, cloudstorage.Credential, bucketKey, bool) {
 	g := a.cloudAccessFor(cn)
 	if g == nil || !g.allowed || g.project == nil {
-		return nil, storage.Credential{}, bucketKey{}, false
+		return nil, cloudstorage.Credential{}, bucketKey{}, false
 	}
-	c, ok := storage.Signer(g.creds, folder)
+	c, ok := cloudstorage.Signer(g.creds, folder)
 	if !ok {
-		return nil, storage.Credential{}, bucketKey{}, false
+		return nil, cloudstorage.Credential{}, bucketKey{}, false
 	}
 	return g, *c, bucketKey{g.project.Dir, c.ID, folder, ""}, true
 }

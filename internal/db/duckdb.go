@@ -67,6 +67,7 @@ func (duckdbEngine) pingsOnReset() bool          { return false }
 func (duckdbEngine) execUnprepared() bool        { return false }
 func (duckdbEngine) bytesAreBinary() bool        { return false }
 func (duckdbEngine) cancelQuerySQL(int64) string { return "" }
+func (duckdbEngine) connectionIDSQL() string     { return "" }
 func (duckdbEngine) pingAfterError() bool        { return false }
 func (duckdbEngine) takesServerParameters() bool { return false }
 func (duckdbEngine) CopyFromStdin() bool         { return false }
@@ -115,12 +116,22 @@ func (duckdbEngine) OutsideTransaction(sql string) bool {
 	return len(words) > 0 && words[0] == "VACUUM"
 }
 
-func (duckdbEngine) RollbackMayKeepChanges() bool    { return false }
-func (duckdbEngine) RowCountWord() string            { return "changed" }
-func (duckdbEngine) implicitTransactionsSQL() string { return "" }
-func (duckdbEngine) transactionStateSQL() string     { return "" }
-func (duckdbEngine) driverCommitsStatements() bool   { return false }
-func (duckdbEngine) ownRowCountSQL() string          { return "" }
+func (duckdbEngine) TableTransactionsSQL() string      { return "" }
+func (duckdbEngine) TableKeepsTransactions([]any) bool { return true }
+func (duckdbEngine) RollbackWarningsSQL() string       { return "" }
+func (duckdbEngine) RollbackKeptChanges([][]any) bool  { return false }
+func (duckdbEngine) RowCountWord() string              { return "changed" }
+func (duckdbEngine) implicitTransactionsSQL() string   { return "" }
+func (duckdbEngine) transactionStateSQL() string       { return "" }
+func (duckdbEngine) driverCommitsStatements() bool     { return false }
+func (duckdbEngine) ownRowCountSQL() string            { return "" }
+
+func (duckdbEngine) driverTxState(ctx context.Context, conn *sql.Conn, lastTxID *int64) (TxState, bool) {
+	if !isDuckDBConn(conn) {
+		return TxNone, false
+	}
+	return duckTxState(ctx, conn, lastTxID)
+}
 
 func (duckdbEngine) Explain(statement string, analyze bool) (ExplainRun, bool) {
 	if analyze {

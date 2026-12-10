@@ -153,6 +153,7 @@ func (postgresEngine) pingsOnReset() bool                       { return true }
 func (postgresEngine) execUnprepared() bool                     { return true }
 func (postgresEngine) bytesAreBinary() bool                     { return false }
 func (postgresEngine) cancelQuerySQL(int64) string              { return "" }
+func (postgresEngine) connectionIDSQL() string                  { return "" }
 func (postgresEngine) pingAfterError() bool                     { return false }
 func (postgresEngine) takesServerParameters() bool              { return false }
 func (postgresEngine) CopyFromStdin() bool                      { return true }
@@ -208,12 +209,19 @@ func (postgresEngine) OutsideTransaction(sql string) bool {
 	return false
 }
 
-func (postgresEngine) RollbackMayKeepChanges() bool    { return false }
-func (postgresEngine) RowCountWord() string            { return "changed" }
-func (postgresEngine) implicitTransactionsSQL() string { return "" }
-func (postgresEngine) transactionStateSQL() string     { return "" }
-func (postgresEngine) driverCommitsStatements() bool   { return false }
-func (postgresEngine) ownRowCountSQL() string          { return "" }
+func (postgresEngine) TableTransactionsSQL() string      { return "" }
+func (postgresEngine) TableKeepsTransactions([]any) bool { return true }
+func (postgresEngine) RollbackWarningsSQL() string       { return "" }
+func (postgresEngine) RollbackKeptChanges([][]any) bool  { return false }
+func (postgresEngine) RowCountWord() string              { return "changed" }
+func (postgresEngine) implicitTransactionsSQL() string   { return "" }
+func (postgresEngine) transactionStateSQL() string       { return "" }
+func (postgresEngine) driverCommitsStatements() bool     { return false }
+func (postgresEngine) ownRowCountSQL() string            { return "" }
+
+func (postgresEngine) driverTxState(_ context.Context, conn *sql.Conn, _ *int64) (TxState, bool) {
+	return rawTxState(conn, postgresTxState)
+}
 
 func (postgresEngine) UseSchemaSQL(schema string) string {
 	return "SET search_path TO " + postgresDialect{}.Quote(schema)

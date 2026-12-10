@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/keymap"
 	"dgopher/internal/safety"
-	"dgopher/internal/storage"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -111,7 +111,7 @@ func (q *Tab) checkScanSize(stmts []safety.Statement, then func()) bool {
 	}
 	var urls []string
 	for _, s := range stmts {
-		for _, u := range storage.URLsIn(q.Conn.Config.Engine, s.SQL) {
+		for _, u := range cloudstorage.URLsIn(q.Conn.Config.Engine, s.SQL) {
 			if !slices.Contains(urls, u) {
 				urls = append(urls, u)
 			}
@@ -133,7 +133,7 @@ func (q *Tab) checkScanSize(stmts []safety.Statement, then func()) bool {
 		cl = q.nb.running
 	}
 	go func() {
-		defer dataview.RecoverBackground(q.a.Post, q.a.ShowReport, func() { q.endSizing(id) })
+		defer host.RecoverBackground(q.a.Post, q.a.ShowReport, func() { q.endSizing(id) })
 		sizes := cs.Estimate(ctx, urls)
 		q.a.Post(func() {
 			if !q.endSizing(id) {
@@ -249,11 +249,11 @@ func (q *Tab) cloudNote(sql string) func(c *ui.Context) {
 	if cs == nil {
 		return nil
 	}
-	urls := storage.URLsIn(q.Conn.Config.Engine, sql)
+	urls := cloudstorage.URLsIn(q.Conn.Config.Engine, sql)
 	if len(urls) == 0 {
 		return nil
 	}
-	parts := []string{storage.Scheme(urls[0])}
+	parts := []string{cloudstorage.Scheme(urls[0])}
 	var files int64
 	var why []string
 	counted := true

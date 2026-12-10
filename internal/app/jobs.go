@@ -27,7 +27,7 @@ type job struct {
 // connections close. A variable so tests can shorten it.
 var jobStopWait = 10 * time.Second
 
-// StartJob registers a job, as dataview.Host says.
+// StartJob registers a job, as host.Base says.
 func (a *App) StartJob(cn *connection.Conn, title string, cancel context.CancelFunc) (finish func()) {
 	return a.startJobWaiting(cn, title, cancel, 0)
 }

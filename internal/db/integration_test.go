@@ -667,7 +667,7 @@ func TestIntegrationLostTransactionIsReported(t *testing.T) {
 			table := QualifiedName(d.Dialect, f.schema, "customers")
 			if f.cfg.Engine.Base() == MySQL {
 				s.Exec(bg, "SET SESSION cte_max_recursion_depth = 3000000")
-				s.mysqlID = 1 << 40 // no such connection
+				s.connectionID = 1 << 40 // no such connection
 			}
 			if err := s.Begin(bg); err != nil {
 				t.Fatal(err)
@@ -2514,7 +2514,7 @@ func TestIntegrationReconnectRefusesOnce(t *testing.T) {
 		time.Sleep(300 * time.Millisecond)
 	}
 	mysqlLose := func(t *testing.T, d *DB, s *Session) {
-		if _, err := d.SQL.Exec(fmt.Sprintf("KILL %d", s.mysqlID)); err != nil {
+		if _, err := d.SQL.Exec(fmt.Sprintf("KILL %d", s.connectionID)); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(300 * time.Millisecond)

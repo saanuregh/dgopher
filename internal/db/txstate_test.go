@@ -85,7 +85,7 @@ func TestTxStateFromDriver(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			state, ok := readTxState(ctx, conn)
+			state, ok := readTxState(ctx, MySQL, conn)
 			off, offOK := readMySQLAutocommitOff(conn)
 			conn.Close()
 			pool.Close()
@@ -110,7 +110,7 @@ func TestTxStateFromDriver(t *testing.T) {
 		defer conn.Close()
 		read := func(want TxState) {
 			t.Helper()
-			state, ok := readTxState(ctx, conn)
+			state, ok := readTxState(ctx, SQLite, conn)
 			if !ok {
 				t.Fatal("sqlite3_get_autocommit was not reached: modernc.org/sqlite changed conn.db or conn.tls")
 			}
@@ -173,7 +173,7 @@ func TestTxStateFromDriver(t *testing.T) {
 				t.Fatalf("%s: %v", step.sql, err)
 			}
 			for _, remembered := range []*int64{nil, &last} {
-				state, ok := readTxStateWithLastID(ctx, conn, remembered)
+				state, ok := readTxStateWithLastID(ctx, DuckDB, conn, remembered)
 				if !ok || state != step.want {
 					t.Fatalf("after %s (id remembered: %v): %v (read %v), want %v", step.sql, remembered != nil, state, ok, step.want)
 				}

@@ -4,7 +4,7 @@ import (
 	"dgopher/internal/audit"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/query"
 )
 
@@ -76,7 +76,7 @@ func (a *App) dropConnection(cn *connection.Conn, detail string) {
 	ended := a.endingOf(cn, cfg, proc, opened != nil)
 	go func() {
 		defer ended()
-		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
+		defer host.RecoverBackground(a.Post, a.ShowReport, nil)
 		stopJobs(jobs)
 		closeStore(opened)
 	}()

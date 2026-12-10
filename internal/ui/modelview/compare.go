@@ -15,6 +15,7 @@ import (
 	"dgopher/internal/lists"
 	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -284,7 +285,7 @@ func (t *Tab) readSchema(cn *connection.Conn, database, schema string, done func
 		}
 		pool := cn.PoolFor(database)
 		m, rev := t.m, t.rev
-		dataview.BackgroundResetOnPanic(t.h, func() { done(nil, errors.New("stopped on an internal error")) }, func() func() {
+		host.BackgroundResetOnPanic(t.h, func() { done(nil, errors.New("stopped on an internal error")) }, func() func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
 			var tables []db.TableDesign
@@ -498,8 +499,8 @@ func (t *Tab) applyMigration() {
 // notify tells of the end of work on the database of conn begun at
 // started, with the first line of errText, never SQL.
 func (t *Tab) notify(started time.Time, title, conn, errText string) {
-	body := dataview.NoticeBody(t.Title(), conn, started, "", errText)
-	t.h.Notify(dataview.Notice{Started: started, Title: title, Body: body, Tab: t})
+	body := host.NoticeBody(t.Title(), conn, started, "", errText)
+	t.h.Notify(host.Notice{Started: started, Title: title, Body: body, Tab: t})
 }
 
 // recompare reads the database compared with again, and compares anew.

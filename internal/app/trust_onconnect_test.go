@@ -7,6 +7,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/trust"
 )
 
 // kubectlBilling is billing reached through a kept kubectl port-forward,
@@ -74,13 +75,10 @@ func TestTrustUnchangedWithoutOnConnect(t *testing.T) {
 			t.Errorf("row %q on a connection without them", d.Label)
 		}
 	}
-	if onConnectWhere(&cfg) != "" {
-		t.Errorf("onConnectWhere = %q", onConnectWhere(&cfg))
-	}
 	with := kubectlBilling()
 	without := with
 	without.OnConnect = db.OnConnect{}
-	if sharedFingerprint(&with, "/p") == sharedFingerprint(&without, "/p") {
+	if trust.Fingerprint(&with, "/p") == trust.Fingerprint(&without, "/p") {
 		t.Error("commands are not in the fingerprint")
 	}
 }

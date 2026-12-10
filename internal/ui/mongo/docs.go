@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"dgopher/internal/db"
+	"dgopher/internal/mongosh"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
@@ -135,7 +136,7 @@ func documentsText(docs []bson.Raw) string {
 	var b strings.Builder
 	b.WriteString("[\n")
 	for i, d := range docs {
-		for j, line := range strings.Split(shellDocument(d), "\n") {
+		for j, line := range strings.Split(mongosh.FormatDocument(d), "\n") {
 			if j > 0 {
 				b.WriteString("\n")
 			}

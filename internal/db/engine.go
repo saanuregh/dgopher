@@ -121,6 +121,9 @@ type driverRules interface {
 	// cancelQuerySQL stops the query of a connection from another, ""
 	// where the driver cancels.
 	cancelQuerySQL(connectionID int64) string
+	// connectionIDSQL reads the id cancelQuerySQL names a session's
+	// connection by, "" where cancelQuerySQL is.
+	connectionIDSQL() string
 	pingAfterError() bool
 	takesServerParameters() bool
 	CopyFromStdin() bool
@@ -193,9 +196,18 @@ type transactionRules interface {
 	// even inside a transaction, which Roll Back then does not undo,
 	// beyond the schema changes TransactionalDDL leaves out.
 	TakesEffectAtOnce(sql string) bool
-	// RollbackMayKeepChanges: a table may keep no transactions, as MySQL's
-	// MyISAM tables, whose changes a rollback keeps.
-	RollbackMayKeepChanges() bool
+	// TableTransactionsSQL reads whether a table keeps transactions, given
+	// its schema ("" for the session's) and name as two parameters: one
+	// row, which TableKeepsTransactions reads. "" where every table keeps
+	// them; otherwise a table may keep none, as MySQL's MyISAM tables,
+	// whose changes a rollback keeps.
+	TableTransactionsSQL() string
+	TableKeepsTransactions(row []any) bool
+	// RollbackWarningsSQL reads, after a rollback, the server's warnings,
+	// whose rows RollbackKeptChanges reads for changes the rollback could
+	// not undo; "" where TableTransactionsSQL is.
+	RollbackWarningsSQL() string
+	RollbackKeptChanges(warnings [][]any) bool
 	// RowCountWord is how the engine counts the rows a change makes.
 	RowCountWord() string
 	// ownRowCountSQL, run in the batch right after a change, reads the
@@ -211,6 +223,11 @@ type transactionRules interface {
 	// holds a transaction open for the session: a value, or NULL for none;
 	// "" where the driver tells (readTxState) or the verbs do.
 	transactionStateSQL() string
+	// driverTxState reads whether conn is inside a transaction from what
+	// its driver keeps (readTxState); ok is false when it cannot tell, as
+	// on a connection of another driver. lastTxID is DuckDB's
+	// (duckTxState).
+	driverTxState(ctx context.Context, conn *sql.Conn, lastTxID *int64) (state TxState, ok bool)
 	// driverCommitsStatements: the driver commits each change it runs
 	// unless a transaction of its own is open, as go-ora does: the session
 	// opens one in the driver while the server holds a transaction, and

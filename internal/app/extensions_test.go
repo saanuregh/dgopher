@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"dgopher/internal/audit"
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
-	"dgopher/internal/storage"
 	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/duckhome"
@@ -422,7 +422,7 @@ func TestTypedS3QueryAsksForHttpfsThenRuns(t *testing.T) {
 	}
 	scratch.Close()
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	addCredential(t, a, storage.Credential{ID: "local", Name: "Local S3", Kind: storage.S3Compatible, Scope: "s3://lake/", SignIn: storage.Keys,
+	addCredential(t, a, cloudstorage.Credential{ID: "local", Name: "Local S3", Kind: cloudstorage.S3Compatible, Scope: "s3://lake/", SignIn: cloudstorage.Keys,
 		KeyID: s3server.KeyID, Secret: s3server.Secret, Region: s3server.Region, Endpoint: s.Endpoint, PathStyle: true, NoTLS: true})
 	tt := ui.NewTester(a.view, 1200, 800)
 	const typed = "SELECT * FROM 's3://lake/a.parquet'"

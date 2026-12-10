@@ -309,7 +309,7 @@ func (g *Grid) copyInList(src *Source) (string, bool) {
 			vals = append(vals, v)
 		}
 	}
-	return condExprSQL(e, quote(src.Cols[cols[0]].Name), rowCond{op: "in", vals: vals}), true
+	return db.ConditionSQL(e, quote(src.Cols[cols[0]].Name), "in", vals), true
 }
 
 // copyValuesList writes the block's values as SQL literals, row by row.

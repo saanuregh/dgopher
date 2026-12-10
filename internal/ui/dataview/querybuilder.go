@@ -13,6 +13,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -144,7 +145,7 @@ func (b *queryBuilder) addTable(a Host, schema, name string, on []qbOn) {
 	t := &qbTable{schema: schema, name: name, alias: b.aliasFor(name), loading: true, on: on}
 	b.tables = append(b.tables, t)
 	poolOf := b.conn.PoolFor(b.database)
-	BackgroundResetOnPanic(a, func() { t.loading = false }, func() func() {
+	host.BackgroundResetOnPanic(a, func() { t.loading = false }, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		d, err := poolOf(ctx)

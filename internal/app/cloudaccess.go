@@ -8,10 +8,10 @@ import (
 	"slices"
 	"strings"
 
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/project"
-	"dgopher/internal/storage"
 	"dgopher/internal/store"
 )
 
@@ -23,13 +23,13 @@ func storageSecretKey(p *project.Project, id string) string {
 
 // needsSecret says whether a credential's sign-in reads a secret from the
 // keychain; the chains read the computer's own sign-in.
-func needsSecret(c storage.Credential) bool {
-	return c.SignIn == storage.Keys || c.SignIn == storage.ConnectionString
+func needsSecret(c cloudstorage.Credential) bool {
+	return c.SignIn == cloudstorage.Keys || c.SignIn == cloudstorage.ConnectionString
 }
 
 // loadStorageSecret reads a credential's secret from sec: "" with no
 // error when there is none to read.
-func loadStorageSecret(sec store.Secrets, p *project.Project, c storage.Credential) (string, error) {
+func loadStorageSecret(sec store.Secrets, p *project.Project, c cloudstorage.Credential) (string, error) {
 	if !needsSecret(c) || !sec.Available() {
 		return "", nil
 	}
@@ -42,7 +42,7 @@ func loadStorageSecret(sec store.Secrets, p *project.Project, c storage.Credenti
 
 // saveStorageSecret keeps c's secret in the keychain, or removes it when
 // c has none.
-func (a *App) saveStorageSecret(p *project.Project, c storage.Credential) error {
+func (a *App) saveStorageSecret(p *project.Project, c cloudstorage.Credential) error {
 	sec := a.st.Secrets()
 	if !sec.Available() {
 		return nil
@@ -69,7 +69,7 @@ func (a *App) deleteStorageSecret(p *project.Project, id string) error {
 type cloudGrant struct {
 	allowed bool
 	project *project.Project
-	creds   []storage.Credential
+	creds   []cloudstorage.Credential
 }
 
 // cloudAccessFor is the cloud access cn opens with, nil for any engine
@@ -128,25 +128,6 @@ func (g *cloudGrant) access(sec store.Secrets) (*db.CloudAccess, map[string]stri
 	return ca, names
 }
 
-// appSecrets are the names of the secrets DuckDB d holds that are the
-// app's, by their prefix (storage.Credential.SecretName).
-func appSecrets(ctx context.Context, d *sql.DB) ([]string, error) {
-	rows, err := d.QueryContext(ctx, `SELECT name FROM duckdb_secrets() WHERE name LIKE 'dg\_%' ESCAPE '\' ORDER BY name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		out = append(out, name)
-	}
-	return out, rows.Err()
-}
-
 // credentialsLoaded is the audit's note of the credentials DuckDB d
 // holds, of names (access's), by credential name: those DuckDB took, as
 // one whose extension is missing is skipped.
@@ -154,7 +135,7 @@ func credentialsLoaded(ctx context.Context, d *sql.DB, names map[string]string) 
 	if len(names) == 0 {
 		return ""
 	}
-	held, err := appSecrets(ctx, d)
+	held, err := db.StorageSecrets(ctx, d)
 	if err != nil {
 		log.Println("storage credentials:", err)
 		return ""

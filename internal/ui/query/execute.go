@@ -15,7 +15,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/safety"
 	"dgopher/internal/sqltext"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 )
 
@@ -78,7 +78,7 @@ type runPlan struct {
 	resetSchema string
 	tx          manualCommit
 	// transactional keeps, by schema and name, whether a MySQL table
-	// keeps transactions (mysqlTransactional), until a statement that
+	// keeps transactions (tableKeepsTransactions), until a statement that
 	// is no change of rows could alter its engine or the database.
 	transactional map[[2]string]bool
 }
@@ -162,7 +162,7 @@ func (q *Tab) startRun(stmts []safety.Statement, writes bool, explain *db.Explai
 // one, asking before each when the run asks inside itself, then shows
 // how the run ended.
 func (q *Tab) runStatements(p *runPlan) {
-	defer dataview.RecoverBackground(q.a.Post, q.a.ShowReport, q.runStopped)
+	defer host.RecoverBackground(q.a.Post, q.a.ShowReport, q.runStopped)
 	for _, close := range p.closers {
 		close()
 	}
@@ -318,7 +318,7 @@ func (q *Tab) runStatement(p *runPlan, i int, s safety.Statement) (stop bool) {
 	}
 	res.elapsed = time.Since(start)
 	logged, err := q.recordStatement(p, s, res, read, guard, rows, start, err)
-	txOwn, txInside := dataview.SessionTx(p.sess)
+	txOwn, txInside := host.SessionTx(p.sess)
 	if err != nil {
 		q.describeRunError(p, res, err, i, &timedOut)
 	}
@@ -465,7 +465,7 @@ func (q *Tab) finishRun(p *runPlan) {
 		})
 		return
 	}
-	own, inside := dataview.SessionTx(p.sess)
+	own, inside := host.SessionTx(p.sess)
 	autocommitOff := p.sess.AutocommitOff()
 	sessionDB, tracked := "", false
 	if p.readsDatabase {

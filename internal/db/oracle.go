@@ -401,6 +401,7 @@ func (oracleEngine) bytesAreBinary() bool { return false }
 // cancelQuerySQL is "": go-ora breaks the statement its context ends,
 // which keeps the connection and its transaction.
 func (oracleEngine) cancelQuerySQL(int64) string { return "" }
+func (oracleEngine) connectionIDSQL() string     { return "" }
 
 // pingAfterError is false: the transaction is read after every statement
 // (transactionStateSQL).
@@ -552,7 +553,10 @@ func (oracleEngine) TakesEffectAtOnce(sql string) bool {
 	return false
 }
 
-func (oracleEngine) RollbackMayKeepChanges() bool { return false }
+func (oracleEngine) TableTransactionsSQL() string      { return "" }
+func (oracleEngine) TableKeepsTransactions([]any) bool { return true }
+func (oracleEngine) RollbackWarningsSQL() string       { return "" }
+func (oracleEngine) RollbackKeptChanges([][]any) bool  { return false }
 
 // RowCountWord: an UPDATE counts the rows it matched, set to their own
 // values too.
@@ -562,6 +566,12 @@ func (oracleEngine) RowCountWord() string { return "matched" }
 // of the rows its triggers changed (verified on 23ai).
 func (oracleEngine) ownRowCountSQL() string          { return "" }
 func (oracleEngine) implicitTransactionsSQL() string { return "" }
+
+// driverTxState tells nothing: go-ora keeps no transaction state of the
+// server's (transactionStateSQL reads it).
+func (oracleEngine) driverTxState(context.Context, *sql.Conn, *int64) (TxState, bool) {
+	return TxNone, false
+}
 
 // transactionStateSQL reads the id of the session's transaction, NULL
 // when none is open: the driver keeps none, and a failed DDL statement,

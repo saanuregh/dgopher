@@ -21,6 +21,7 @@ import (
 	"dgopher/internal/store"
 	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
+	"dgopher/internal/trust"
 )
 
 // asked is the question of step the connecting surface shows, nil when
@@ -424,7 +425,7 @@ func TestConnectFlowAuditUnchanged(t *testing.T) {
 	sent := cn.Config
 	sent.Password = "typed-secret"
 	want := []struct{ kind, detail string }{
-		{audit.KindConfirm, "Connect to pg? — " + sharedDestination(&cn.Config, cn.Project.Name)},
+		{audit.KindConfirm, "Connect to pg? — " + trust.SharedDestination(&cn.Config, cn.Project.Name)},
 		{audit.KindConnect, connectionSummary(&sent)},
 	}
 	if len(got) != len(want) {

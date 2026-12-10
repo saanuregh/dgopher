@@ -15,27 +15,27 @@ import (
 	"time"
 
 	"dgopher/internal/audit"
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/db"
 	"dgopher/internal/project"
 	"dgopher/internal/redact"
-	"dgopher/internal/storage"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 )
 
 // storageKinds are the kinds a credential is of, as the sheet's Kind
 // list names them, in its order.
 var storageKinds = []struct {
-	kind  storage.Kind
+	kind  cloudstorage.Kind
 	label string
 	// scope is the Scope field's placeholder.
 	scope string
 }{
-	{storage.S3, "Amazon S3", "s3://bucket/prefix/"},
-	{storage.S3Compatible, "S3-compatible", "s3://bucket/"},
-	{storage.R2, "Cloudflare R2", "r2://bucket/"},
-	{storage.GCS, "Google Cloud Storage", "gs://bucket/"},
-	{storage.Azure, "Azure Blob", "az://container/"},
+	{cloudstorage.S3, "Amazon S3", "s3://bucket/prefix/"},
+	{cloudstorage.S3Compatible, "S3-compatible", "s3://bucket/"},
+	{cloudstorage.R2, "Cloudflare R2", "r2://bucket/"},
+	{cloudstorage.GCS, "Google Cloud Storage", "gs://bucket/"},
+	{cloudstorage.Azure, "Azure Blob", "az://container/"},
 }
 
 func kindLabels() []string {
@@ -46,16 +46,16 @@ func kindLabels() []string {
 	return out
 }
 
-func kindByLabel(label string) storage.Kind {
+func kindByLabel(label string) cloudstorage.Kind {
 	for _, k := range storageKinds {
 		if k.label == label {
 			return k.kind
 		}
 	}
-	return storage.S3
+	return cloudstorage.S3
 }
 
-func kindLabel(kind storage.Kind) string {
+func kindLabel(kind cloudstorage.Kind) string {
 	for _, k := range storageKinds {
 		if k.kind == kind {
 			return k.label
@@ -66,8 +66,8 @@ func kindLabel(kind storage.Kind) string {
 
 // The sign-ins the sheet's segments choose between, by kind.
 var (
-	s3SignIns    = []storage.SignIn{storage.AWSChain, storage.Keys}
-	azureSignIns = []storage.SignIn{storage.AzureCLI, storage.ManagedIdentity, storage.ConnectionString}
+	s3SignIns    = []cloudstorage.SignIn{cloudstorage.AWSChain, cloudstorage.Keys}
+	azureSignIns = []cloudstorage.SignIn{cloudstorage.AzureCLI, cloudstorage.ManagedIdentity, cloudstorage.ConnectionString}
 )
 
 // defaultProfile is how the Profile list names the AWS chain's own
@@ -86,7 +86,7 @@ type storageSheet struct {
 	id string
 	// cred holds the typed fields; its Kind, SignIn, Env, PathStyle,
 	// NoTLS and Secret are made from the controls by credential.
-	cred  storage.Credential
+	cred  cloudstorage.Credential
 	kind  string
 	s3    int // of s3SignIns
 	azure int // of azureSignIns
@@ -107,7 +107,7 @@ type storageSheet struct {
 	// err is why Save or Test refused, shown on the result strip.
 	err string
 	// shown is the credential as last drawn, to clear err once it changes.
-	shown storage.Credential
+	shown cloudstorage.Credential
 	test  *storageTest
 }
 
@@ -137,8 +137,8 @@ type storageTest struct {
 // a new one for id "".
 func (a *App) openStorageSheet(p *project.Project, id string) {
 	s := &storageSheet{open: true, project: p, https: true, shared: &connForm{}, profiles: awsProfiles(),
-		cred: storage.Credential{Kind: storage.S3, SignIn: storage.AWSChain}}
-	if i := slices.IndexFunc(p.StorageCredentials, func(c storage.Credential) bool { return c.ID == id }); id != "" && i >= 0 {
+		cred: cloudstorage.Credential{Kind: cloudstorage.S3, SignIn: cloudstorage.AWSChain}}
+	if i := slices.IndexFunc(p.StorageCredentials, func(c cloudstorage.Credential) bool { return c.ID == id }); id != "" && i >= 0 {
 		c := p.StorageCredentials[i]
 		s.id, s.cred = id, c
 		s.s3 = max(0, slices.Index(s3SignIns, c.SignIn))
@@ -165,7 +165,7 @@ func (a *App) openStorageSheet(p *project.Project, id string) {
 
 // openNewStorageSheet opens the sheet on a new credential of kind for
 // scope, as Open URL offers for a URL none signs.
-func (a *App) openNewStorageSheet(p *project.Project, kind storage.Kind, scope string) {
+func (a *App) openNewStorageSheet(p *project.Project, kind cloudstorage.Kind, scope string) {
 	a.openStorageSheet(p, "")
 	s := a.storageSheet
 	s.kind, s.cred.Kind, s.cred.Scope = kindLabel(kind), kind, scope
@@ -173,31 +173,31 @@ func (a *App) openNewStorageSheet(p *project.Project, kind storage.Kind, scope s
 
 // credential is the credential as the sheet has it: only the fields its
 // kind and sign-in use, and the saved secret when none is typed.
-func (s *storageSheet) credential() storage.Credential {
+func (s *storageSheet) credential() cloudstorage.Credential {
 	in := s.cred
-	c := storage.Credential{ID: s.id, Name: strings.TrimSpace(in.Name), Kind: kindByLabel(s.kind), Scope: strings.TrimSpace(in.Scope),
+	c := cloudstorage.Credential{ID: s.id, Name: strings.TrimSpace(in.Name), Kind: kindByLabel(s.kind), Scope: strings.TrimSpace(in.Scope),
 		Env: db.Environments()[s.shared.env], Region: strings.TrimSpace(in.Region)}
 	switch c.Kind {
-	case storage.S3:
+	case cloudstorage.S3:
 		c.SignIn = s3SignIns[s.s3]
-		if c.SignIn == storage.AWSChain && s.profile != defaultProfile && s.profile != "" {
+		if c.SignIn == cloudstorage.AWSChain && s.profile != defaultProfile && s.profile != "" {
 			c.Profile = s.profile
 		}
-	case storage.Azure:
+	case cloudstorage.Azure:
 		c.SignIn, c.Region = azureSignIns[s.azure], ""
 		c.Account = strings.TrimSpace(in.Account)
 	default:
-		c.SignIn = storage.Keys
+		c.SignIn = cloudstorage.Keys
 	}
 	switch c.Kind {
-	case storage.S3Compatible:
+	case cloudstorage.S3Compatible:
 		c.Endpoint, c.PathStyle, c.NoTLS = strings.TrimSpace(in.Endpoint), s.hostStyle == 0, !s.https
-	case storage.R2:
+	case cloudstorage.R2:
 		c.Account, c.Region = strings.TrimSpace(in.Account), ""
-	case storage.GCS:
+	case cloudstorage.GCS:
 		c.Region = ""
 	}
-	if c.SignIn == storage.Keys {
+	if c.SignIn == cloudstorage.Keys {
 		c.KeyID = strings.TrimSpace(in.KeyID)
 	}
 	if needsSecret(c) {
@@ -207,8 +207,8 @@ func (s *storageSheet) credential() storage.Credential {
 }
 
 // others are the project's credentials but the edited one.
-func (s *storageSheet) others() []storage.Credential {
-	return slices.DeleteFunc(slices.Clone(s.project.StorageCredentials), func(c storage.Credential) bool { return c.ID == s.id })
+func (s *storageSheet) others() []cloudstorage.Credential {
+	return slices.DeleteFunc(slices.Clone(s.project.StorageCredentials), func(c cloudstorage.Credential) bool { return c.ID == s.id })
 }
 
 // uniqueStorageID is the ID a new credential named name gets: its slug,
@@ -216,7 +216,7 @@ func (s *storageSheet) others() []storage.Credential {
 func uniqueStorageID(p *project.Project, name string) string {
 	base := cmp.Or(project.Slug(name), "credential")
 	id := base
-	for n := 2; slices.ContainsFunc(p.StorageCredentials, func(c storage.Credential) bool { return c.ID == id }); n++ {
+	for n := 2; slices.ContainsFunc(p.StorageCredentials, func(c cloudstorage.Credential) bool { return c.ID == id }); n++ {
 		id = fmt.Sprintf("%s-%d", base, n)
 	}
 	return id
@@ -243,7 +243,7 @@ func (a *App) saveStorageSheet(s *storageSheet) {
 	kept := c
 	kept.Secret = ""
 	creds := slices.Clone(was)
-	if i := slices.IndexFunc(creds, func(x storage.Credential) bool { return x.ID == c.ID }); i >= 0 {
+	if i := slices.IndexFunc(creds, func(x cloudstorage.Credential) bool { return x.ID == c.ID }); i >= 0 {
 		creds[i] = kept
 	} else {
 		creds = append(creds, kept)
@@ -267,9 +267,9 @@ func (a *App) saveStorageSheet(s *storageSheet) {
 // askSavedExtensions asks, once the save is done, to download the
 // extensions saved credential c needs that are not installed. Later
 // leaves its row's state, whose expansion asks again.
-func (a *App) askSavedExtensions(p *project.Project, c storage.Credential) {
+func (a *App) askSavedExtensions(p *project.Project, c cloudstorage.Credential) {
 	go func() {
-		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
+		defer host.RecoverBackground(a.Post, a.ShowReport, nil)
 		installed, err := installedExtensions(context.Background())
 		if err != nil {
 			log.Println("installed DuckDB extensions:", err)
@@ -302,13 +302,13 @@ func andList(names []string) string {
 // project's file, its secret from the keychain, and its secret from the
 // project's connected DuckDB connections.
 func (a *App) deleteStorageCredential(p *project.Project, id string) {
-	i := slices.IndexFunc(p.StorageCredentials, func(c storage.Credential) bool { return c.ID == id })
+	i := slices.IndexFunc(p.StorageCredentials, func(c cloudstorage.Credential) bool { return c.ID == id })
 	if i < 0 {
 		return
 	}
 	c := p.StorageCredentials[i]
 	then := "will then fail."
-	if c.Kind == storage.S3 {
+	if c.Kind == cloudstorage.S3 {
 		then = "will then use your AWS chain, or fail."
 	}
 	reason := "Its secret is removed from the keychain. Queries that read " + c.Scope + " " + then
@@ -318,7 +318,7 @@ func (a *App) deleteStorageCredential(p *project.Project, id string) {
 			return
 		}
 		was := p.StorageCredentials
-		p.StorageCredentials = slices.DeleteFunc(slices.Clone(was), func(x storage.Credential) bool { return x.ID == id })
+		p.StorageCredentials = slices.DeleteFunc(slices.Clone(was), func(x cloudstorage.Credential) bool { return x.ID == id })
 		if err := p.Save(a.ProjectConfigs(p)); err != nil {
 			p.StorageCredentials = was
 			a.ShowReport(widgets.ErrorReportOf("Could not delete "+c.Name, err))
@@ -344,7 +344,7 @@ func (a *App) refreshCloudAccess(p *project.Project, id, what string) {
 		return
 	}
 	go func() {
-		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
+		defer host.RecoverBackground(a.Post, a.ShowReport, nil)
 		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 		defer cancel()
 		loaded, problems := a.reloadSecrets(ctx, reloads)
@@ -376,7 +376,7 @@ func (a *App) testStorageSheet(s *storageSheet) {
 	t := &storageTest{state: testRunning, scope: c.Scope, stop: cancel}
 	s.test = t
 	go func() {
-		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
+		defer host.RecoverBackground(a.Post, a.ShowReport, nil)
 		started := time.Now()
 		listed, missing, err := listScope(ctx, c)
 		took := time.Since(started)
@@ -422,13 +422,13 @@ type scopeSummary struct {
 
 // listScope lists the first level under c's scope through a scratch
 // DuckDB that holds c's secret only, or names the extensions it needs.
-func listScope(ctx context.Context, c storage.Credential) (sum scopeSummary, missing []string, err error) {
+func listScope(ctx context.Context, c cloudstorage.Credential) (sum scopeSummary, missing []string, err error) {
 	d, err := db.OpenScratchDuckDB(&db.CloudAccess{Allowed: true, Secrets: []string{c.SecretSQL()}})
 	if err != nil {
 		return scopeSummary{}, nil, err
 	}
 	defer d.Close()
-	installed, err := extensionsIn(ctx, d)
+	installed, err := db.InstalledExtensions(ctx, d)
 	if err != nil {
 		return scopeSummary{}, nil, err
 	}
@@ -440,7 +440,7 @@ func listScope(ctx context.Context, c storage.Credential) (sum scopeSummary, mis
 	if len(missing) > 0 {
 		return scopeSummary{}, missing, nil
 	}
-	files, err := globObjects(ctx, d, c.Scope, "", nil)
+	files, err := db.GlobObjects(ctx, d, c.Scope, "", listCap, nil)
 	if err != nil {
 		if name, ok := db.MissingExtension(err); ok {
 			return scopeSummary{}, []string{name}, nil

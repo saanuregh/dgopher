@@ -14,7 +14,7 @@ import (
 	"dgopher/internal/dbeaver"
 	"dgopher/internal/lists"
 	"dgopher/internal/project"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -188,7 +188,7 @@ func sameTarget(x, y *db.Config) bool {
 
 // chooseDBeaverFolder asks for a DBeaver folder, off the UI thread.
 func (a *App) chooseDBeaverFolder(d *dbeaverImport) {
-	dialog := dataview.FileDialog(a)
+	dialog := host.FileDialog(a)
 	dialog.Failed = func(err error) {
 		if a.dbeaverImport == d {
 			d.err = err.Error()

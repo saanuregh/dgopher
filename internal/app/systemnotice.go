@@ -3,13 +3,13 @@ package app
 import (
 	"time"
 
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 )
 
 // alerting is a notice as the system tells it: the seam tests replace.
 type alerting struct {
-	dataview.Notice
+	host.Notice
 	// window is the window the notice is of, whose taskbar button flashes.
 	window         *window
 	desktop, sound bool
@@ -19,7 +19,7 @@ type alerting struct {
 
 // Notify tells of n while it is not in sight, as the settings choose: long
 // work once it took the seconds set, work at risk at once.
-func (a *App) Notify(n dataview.Notice) {
+func (a *App) Notify(n host.Notice) {
 	alert := a.settings.NotifyLongWork
 	if n.AtRisk {
 		alert = a.settings.NotifyAtRisk
@@ -64,7 +64,7 @@ func (a *App) inSight(owner *window) bool {
 // window holding it now, or the window it was told in, then runs its Show.
 // The window is raised even when it was the last focused, as the system
 // does not bring the app forward on a click (Linux, Windows).
-func (a *App) showNoticed(n dataview.Notice, owner *window) {
+func (a *App) showNoticed(n host.Notice, owner *window) {
 	if n.Tab != nil && a.ActivateTab(func(t widgets.Tab) bool { return t == n.Tab }) {
 		owner = a.windowOfTab(n.Tab)
 	}

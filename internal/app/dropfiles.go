@@ -5,12 +5,12 @@ import (
 	"path/filepath"
 	"strings"
 
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/fileimport"
 	"dgopher/internal/project"
 	"dgopher/internal/sqltext"
-	"dgopher/internal/storage"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
 
@@ -21,7 +21,7 @@ import (
 // files as connections, SQL as editors, data files queried by DuckDB.
 func (a *App) openDropped(paths []string) {
 	for _, p := range paths {
-		if storage.IsURL(p) {
+		if cloudstorage.IsURL(p) {
 			a.openURL(a.currentProject(), p)
 			continue
 		}
@@ -103,22 +103,22 @@ func (a *App) queryDataFileIn(p *project.Project, path string, format fileimport
 		return
 	}
 	name, lit := filepath.Base(path), db.Literal(db.DuckDB, fileimport.EscapeGlob(path))
-	url := storage.IsURL(path)
+	url := cloudstorage.IsURL(path)
 	if url {
 		// A URL's glob is DuckDB's pattern, as typed. Its query string,
 		// where a pre-signed URL keeps its signature, is left out of the
 		// comment and the editor's name.
-		name, lit = storage.WithoutQuery(path), db.Literal(db.DuckDB, path)
+		name, lit = cloudstorage.WithoutQuery(path), db.Literal(db.DuckDB, path)
 	}
 	// The name goes in a comment: a newline in it would end the comment
 	// and run what follows, as this editor runs at once.
 	text := sqltext.LineComment(name+", read in place by DuckDB") + "\nSELECT *\nFROM " + format.Reader() + "(" + lit + ")\nLIMIT 1000;\n"
-	if url && storage.WithoutQuery(path) != path {
+	if url && cloudstorage.WithoutQuery(path) != path {
 		// A pre-signed URL's signature would stay in a query file of the
 		// project, which may be committed: its editor keeps no file, and
 		// asks before closing what was typed in it (query.Tab.Mark).
 		text = connection.HeaderLine(cn) + text
-		q := query.New(a, cn, "", storage.DisplayName(path), text)
+		q := query.New(a, cn, "", cloudstorage.DisplayName(path), text)
 		q.Created = text
 		q.NoFileWhy = "Not saved to a file: the URL carries a signature"
 		a.AddTab(q)
@@ -127,7 +127,7 @@ func (a *App) queryDataFileIn(p *project.Project, path string, format fileimport
 	}
 	a.newQueryFile(cn, "", text, func(q *query.Tab) {
 		if url {
-			q.Name = storage.DisplayName(path)
+			q.Name = cloudstorage.DisplayName(path)
 		}
 		q.Run(query.RunScript)
 	})

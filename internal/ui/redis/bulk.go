@@ -16,7 +16,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/redact"
 	"dgopher/internal/safety"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -93,9 +93,9 @@ func (r *Tab) background(b *bulkDialog, job string, work func(ctx context.Contex
 		}
 	}
 	if job == "" {
-		dataview.BackgroundResetOnPanic(r.a, stopped, run)
+		host.BackgroundResetOnPanic(r.a, stopped, run)
 	} else {
-		dataview.RunJob(r.a, r.conn, job, cancel, stopped, run)
+		host.RunJob(r.a, r.conn, job, cancel, stopped, run)
 	}
 }
 
@@ -161,7 +161,7 @@ func (r *Tab) deleteKeys(b *bulkDialog) {
 // chooseExport asks where the export goes, then writes it.
 func (r *Tab) chooseExport(b *bulkDialog) {
 	name := strings.NewReplacer("/", "_", " ", "_").Replace(r.conn.Config.Name) + "-keys.jsonl"
-	widgets.ChooseSavePath(dataview.FileDialog(r.a), mygo.SaveDialogOptions{Title: "Export Keys", DefaultPath: name}, func(path string) {
+	widgets.ChooseSavePath(host.FileDialog(r.a), mygo.SaveDialogOptions{Title: "Export Keys", DefaultPath: name}, func(path string) {
 		b.path = path
 		r.exportKeys(b)
 	})
@@ -214,7 +214,7 @@ func exportTo(ctx context.Context, kv *db.KV, pattern, path string, progress fun
 
 // chooseImport asks for the file of keys, then reads it.
 func (r *Tab) chooseImport(b *bulkDialog) {
-	widgets.ChoosePath(dataview.FileDialog(r.a), mygo.OpenDialogOptions{Title: "Import Keys"}, func(path string) { r.readImport(b, path) })
+	widgets.ChoosePath(host.FileDialog(r.a), mygo.OpenDialogOptions{Title: "Import Keys"}, func(path string) { r.readImport(b, path) })
 }
 
 func (r *Tab) readImport(b *bulkDialog, path string) {
@@ -399,8 +399,8 @@ func (r *Tab) notifyBulk(start time.Time, done, failed string, n int64, err erro
 	if err != nil {
 		title, errText = failed, err.Error()
 	}
-	body := dataview.NoticeBody(r.Title(), r.conn.Config.Name, start, detail, errText)
-	r.a.Notify(dataview.Notice{Started: start, Title: title, Body: body, Tab: r})
+	body := host.NoticeBody(r.Title(), r.conn.Config.Name, start, detail, errText)
+	r.a.Notify(host.Notice{Started: start, Title: title, Body: body, Tab: r})
 }
 
 // bulkFailure says why bulk work ended early, after n keys were done.

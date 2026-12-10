@@ -26,6 +26,7 @@ import (
 	"dgopher/internal/store"
 	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
+	"dgopher/internal/trust"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
 
@@ -317,7 +318,7 @@ func TestStorageNotes(t *testing.T) {
 			t.Errorf("keychain note lacks %q: %s", want, note)
 		}
 	}
-	for src, want := range map[passwordSource]string{sourceEnv: "Not stored. Read from $DGOPHER_X", sourceCommand: "Not stored. The command runs", sourceAsk: "Not stored. Asked for"} {
+	for src, want := range map[trust.PasswordSource]string{trust.SourceEnv: "Not stored. Read from $DGOPHER_X", trust.SourceCommand: "Not stored. The command runs", trust.SourceAsk: "Not stored. Asked for"} {
 		f.source = passwordSources[src]
 		f.cfg.PasswordEnv = "DGOPHER_X"
 		cfg := f.config()
@@ -326,10 +327,10 @@ func TestStorageNotes(t *testing.T) {
 		}
 	}
 	// What the note promises is where the password goes.
-	f.source = passwordSources[sourceKeychain]
+	f.source = passwordSources[trust.SourceKeychain]
 	f.cfg.PasswordEnv = ""
 	a.saveConnForm(f, false)
-	if pw, _ := a.st.Secrets().Get(secretKey(&a.conns[0].Config, "password")); pw != "pw" || !strings.Contains(note, secretKey(&a.conns[0].Config, "password")) {
+	if pw, _ := a.st.Secrets().Get(trust.KeychainKey(&a.conns[0].Config, "password")); pw != "pw" || !strings.Contains(note, trust.KeychainKey(&a.conns[0].Config, "password")) {
 		t.Fatalf("saved under another account than the note said: %q", pw)
 	}
 	tt := ui.NewTester(a.view, 1200, 800)
@@ -346,11 +347,11 @@ func TestOnlyTheChosenSourceIsKept(t *testing.T) {
 	f := a.connForm
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "x", "db", "typed"
 	f.envChosen = true
-	f.source = passwordSources[sourceCommand]
+	f.source = passwordSources[trust.SourceCommand]
 	f.cfg.PasswordCommand = "printf pw"
 	a.saveConnForm(f, false)
 	cn := a.conns[0]
-	if pw, _ := a.st.Secrets().Get(secretKey(&cn.Config, "password")); pw != "" {
+	if pw, _ := a.st.Secrets().Get(trust.KeychainKey(&cn.Config, "password")); pw != "" {
 		t.Fatalf("the typed password was kept: %q", pw)
 	}
 	if cn.Config.PasswordCommand != "printf pw" || cn.Config.AskPassword || cn.Config.PasswordEnv != "" {
@@ -611,7 +612,7 @@ func TestFingerprintCoversTransportSecurity(t *testing.T) {
 	} {
 		c := base
 		edit(&c)
-		if sharedFingerprint(&c, "/p") == sharedFingerprint(&base, "/p") {
+		if trust.Fingerprint(&c, "/p") == trust.Fingerprint(&base, "/p") {
 			t.Errorf("a change of %s keeps the trust", name)
 		}
 	}
@@ -625,14 +626,14 @@ func TestEditAndDuplicateKeepSecrets(t *testing.T) {
 	f := a.connForm
 	f.cfg.Name, f.cfg.Host, f.cfg.PasswordEnv = "env", "db", "DGOPHER_X"
 	f.envChosen = true
-	f.source = passwordSources[sourceEnv]
+	f.source = passwordSources[trust.SourceEnv]
 	f.cfg.SSH = db.SSHConfig{Enabled: true, Host: "bastion", User: "u", Password: "sshpw"}
 	f.initSSHChips()
 	a.saveConnForm(f, false)
 	cn := a.conns[0]
 	a.openConnForm(cn)
 	a.saveConnForm(a.connForm, false)
-	if pw, _ := a.st.Secrets().Get(secretKey(&cn.Config, "ssh-password")); pw != "sshpw" {
+	if pw, _ := a.st.Secrets().Get(trust.KeychainKey(&cn.Config, "ssh-password")); pw != "sshpw" {
 		t.Fatalf("SSH password after an edit that changed nothing: %q", pw)
 	}
 	a.openConnForm(nil)
@@ -642,7 +643,7 @@ func TestEditAndDuplicateKeepSecrets(t *testing.T) {
 	a.saveConnForm(f, false)
 	a.duplicateConn(a.conns[1])
 	dup := a.conns[2]
-	if pw, _ := a.st.Secrets().Get(secretKey(&dup.Config, "password")); pw != "s3cret" {
+	if pw, _ := a.st.Secrets().Get(trust.KeychainKey(&dup.Config, "password")); pw != "s3cret" {
 		t.Fatalf("duplicate's password %q", pw)
 	}
 }
@@ -729,7 +730,7 @@ func TestRefusedSaveChangesNothing(t *testing.T) {
 	}
 	cfg := f.config()
 	cfg.ID = a.uniqueConnID(p, cfg.Name)
-	if pw, _ := a.st.Secrets().Get(secretKey(&cfg, "password")); pw != "" {
+	if pw, _ := a.st.Secrets().Get(trust.KeychainKey(&cfg, "password")); pw != "" {
 		t.Fatal("the keychain kept a password for a connection that was not saved")
 	}
 }
@@ -743,7 +744,7 @@ func TestTestConnectionAsksForThePassword(t *testing.T) {
 	pg := testutil.PGConfig()
 	f.cfg.Name, f.cfg.Host, f.cfg.User, f.cfg.Database = "ask", pg.Host, pg.User, pg.Database
 	f.port = "15432"
-	f.source = passwordSources[sourceAsk]
+	f.source = passwordSources[trust.SourceAsk]
 	a.testConnection(f)
 	tt.Frame()
 	if f.question == nil || f.question.step != stepPassword || f.testing || !tt.HasText("Password for "+pg.User) {
@@ -1226,14 +1227,14 @@ func TestSecretKeyUnchangedForOneServer(t *testing.T) {
 	cfg := db.Config{ID: "p.r", Engine: db.Redis, Host: "cache", Port: 6379, User: "u", Database: "2"}
 	where := fmt.Sprintf("%s|%s|%d|%s|%s|%v|%s|%d|%s", cfg.Engine, cfg.Host, cfg.Port, cfg.User, cfg.Database, false, "", 0, "")
 	sum := sha256.Sum256([]byte(where))
-	if got, want := secretKey(&cfg, "password"), "conn/p.r/"+hex.EncodeToString(sum[:6])+"/password"; got != want {
+	if got, want := trust.KeychainKey(&cfg, "password"), "conn/p.r/"+hex.EncodeToString(sum[:6])+"/password"; got != want {
 		t.Fatalf("key %s, want %s", got, want)
 	}
 	// A node added, as by a pull, is a new destination: a new key, and
 	// the trust asked again.
 	cluster := cfg
 	cluster.Redis = db.RedisConfig{Mode: db.RedisCluster, Nodes: "evil:6379"}
-	if secretKey(&cluster, "password") == secretKey(&cfg, "password") || sharedFingerprint(&cluster, "/p") == sharedFingerprint(&cfg, "/p") {
+	if trust.KeychainKey(&cluster, "password") == trust.KeychainKey(&cfg, "password") || trust.Fingerprint(&cluster, "/p") == trust.Fingerprint(&cfg, "/p") {
 		t.Fatal("a cluster's nodes do not change where the password is kept, or the trust")
 	}
 }
@@ -1349,10 +1350,10 @@ func TestCloudIdentityForm(t *testing.T) {
 	f.engine = db.MySQL.Label()
 	f.cfg.Name, f.cfg.Host, f.cfg.User, f.cfg.Password = "Orders", "orders.rds.amazonaws.com", "app", "typed"
 	f.envChosen = true
-	f.source, f.identity = passwordSources[sourceIdentity], db.IdentityAWS.Label()
+	f.source, f.identity = passwordSources[trust.SourceIdentity], db.IdentityAWS.Label()
 	f.cfg.IdentityRegion = " eu-west-1 "
 	cfg := f.config()
-	if cfg.Identity != db.IdentityAWS || cfg.IdentityRegion != "eu-west-1" || cfg.Password != "" || sourceOf(&cfg) != sourceIdentity {
+	if cfg.Identity != db.IdentityAWS || cfg.IdentityRegion != "eu-west-1" || cfg.Password != "" || trust.PasswordSourceOf(&cfg) != trust.SourceIdentity {
 		t.Fatalf("config %+v", cfg)
 	}
 	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "TLS") {
@@ -1366,16 +1367,16 @@ func TestCloudIdentityForm(t *testing.T) {
 	if cfg = f.config(); cfg.Validate() != nil {
 		t.Fatal(cfg.Validate())
 	}
-	before := sharedFingerprint(&cfg, "/p")
+	before := trust.Fingerprint(&cfg, "/p")
 	cfg.IdentityProfile = "prod"
-	if sharedFingerprint(&cfg, "/p") == before {
+	if trust.Fingerprint(&cfg, "/p") == before {
 		t.Fatal("the identity is not part of the fingerprint")
 	}
-	if plain := (db.Config{ID: "x"}); sharedFingerprint(&plain, "/p") == "" {
+	if plain := (db.Config{ID: "x"}); trust.Fingerprint(&plain, "/p") == "" {
 		t.Fatal("no fingerprint")
 	}
 	f.engine = db.Redis.Label()
-	if slices.Contains(passwordSourcesOf(db.Redis), passwordSources[sourceIdentity]) || f.config().Identity != "" {
+	if slices.Contains(passwordSourcesOf(db.Redis), passwordSources[trust.SourceIdentity]) || f.config().Identity != "" {
 		t.Fatal("Redis offered a cloud identity")
 	}
 }
@@ -1671,7 +1672,7 @@ func TestProxyPasswordKeyedByHost(t *testing.T) {
 		c := base
 		edit(&c)
 		for _, what := range []string{"proxy-password", "password"} {
-			if secretKey(&c, what) == secretKey(&base, what) {
+			if trust.KeychainKey(&c, what) == trust.KeychainKey(&base, what) {
 				t.Errorf("a change of the %s keeps the key of the %s", name, what)
 			}
 		}
@@ -1685,13 +1686,13 @@ func TestProxyPasswordKeyedByHost(t *testing.T) {
 	} {
 		c := base
 		edit(&c)
-		if secretKey(&c, "password") == secretKey(&base, "password") {
+		if trust.KeychainKey(&c, "password") == trust.KeychainKey(&base, "password") {
 			t.Errorf("a change of the %s keeps the password's key", name)
 		}
 	}
 	noProxy := base
 	noProxy.Proxy = db.ProxyConfig{}
-	if secretKey(&noProxy, "password") != legacyPasswordKey(&noProxy) {
+	if trust.KeychainKey(&noProxy, "password") != legacyPasswordKey(&noProxy) {
 		t.Fatal("a connection without a proxy lost the key of its password")
 	}
 }
@@ -1796,7 +1797,7 @@ func TestMissingKeychainPasswordAsks(t *testing.T) {
 	testutil.Snapshot(t, tt, "keychain-password-lost")
 	asked(a, stepPassword).keep = true
 	submitPassword(a, "typed")
-	if pw, _ := a.st.Secrets().Get(secretKey(&cn.Config, "password")); pw != "typed" {
+	if pw, _ := a.st.Secrets().Get(trust.KeychainKey(&cn.Config, "password")); pw != "typed" {
 		t.Fatalf("kept %q", pw)
 	}
 	if _, err := a.st.Secrets().Get(legacy); err == nil {

@@ -11,6 +11,7 @@ import (
 	"dgopher/internal/fileimport"
 	"dgopher/internal/safety"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 )
 
@@ -34,7 +35,7 @@ func (a *App) confirmImport(x *importState) {
 		stmts = []string{create, insert}
 		preview = create + ";\n\n" + insert
 		if db.SchemaChangesCommit(x.conn.Config.Engine) {
-			drop := dropCreatedTable(pool.Dialect, x.schema, x.targetName())
+			drop := db.DropCreatedTable(pool.Dialect, x.schema, x.targetName())
 			preview += "\n\n" + dropNotice(drop)
 			drops = []string{drop}
 		}
@@ -76,25 +77,25 @@ func (a *App) runImport(x *importState) {
 	started := time.Now()
 	job := fmt.Sprintf("Importing %s into %s on %s: %s", fileimport.Name(path), target.Table, cfg.Name, writeStopLoss(cfg.Engine, create != ""))
 	stopped := func() { x.running, x.err = false, "The import stopped on an internal error." }
-	dataview.RunJob(a, cn, job, cancel, stopped, func() func() {
+	host.RunJob(a, cn, job, cancel, stopped, func() func() {
 		defer cancel()
 		fileCols := f.Columns
-		n, err := writeRows(ctx, a, pool, cfg, database, rowWrite{target: target, cols: cols, create: create, verb: "imported",
-			read: func(ctx context.Context, batch int, emit func([][]any) error) error {
-				_, err := f.Read(ctx, batch, func(rows [][]any) error {
-					values := make([][]any, len(rows))
-					for r, row := range rows {
-						vals := make([]any, len(cols))
-						for i, j := range idx {
-							vals[i] = db.InsertValue(cfg.Engine, row[j], fileCols[j].Type)
-						}
-						values[r] = vals
+		plan := db.WritePlan{Engine: cfg.Engine, Target: target, Columns: cols, Create: create, Verb: "imported",
+			Progress: func(done int64) { a.Post(func() { x.done = done }) }}
+		n, err := writeRows(ctx, a, pool, cfg, database, plan, func(ctx context.Context, batch int, emit func([][]any) error) error {
+			_, err := f.Read(ctx, batch, func(rows [][]any) error {
+				values := make([][]any, len(rows))
+				for r, row := range rows {
+					vals := make([]any, len(cols))
+					for i, j := range idx {
+						vals[i] = db.InsertValue(cfg.Engine, row[j], fileCols[j].Type)
 					}
-					return emit(values)
-				})
-				return err
-			},
-			progress: func(done int64) { a.Post(func() { x.done = done }) }})
+					values[r] = vals
+				}
+				return emit(values)
+			})
+			return err
+		})
 		ev := audit.Event{Kind: audit.KindImport, Database: database, Rows: n,
 			Statement: "INSERT INTO " + target.Table, Detail: "imported from " + importSource(path), Err: err}
 		a.Record(&cfg, ev)
@@ -102,7 +103,7 @@ func (a *App) runImport(x *importState) {
 			x.running = false
 			if err != nil {
 				x.err = widgets.ErrorText(err)
-				a.Notify(dataview.Notice{Started: started, Title: "Import failed", Body: target.Table + " · " + dataview.NoticeError(err.Error())})
+				a.Notify(host.Notice{Started: started, Title: "Import failed", Body: target.Table + " · " + host.NoticeError(err.Error())})
 				return
 			}
 			x.open = false
@@ -111,7 +112,7 @@ func (a *App) runImport(x *importState) {
 				cn.ForgetCatalog()
 			}
 			a.Toast(fmt.Sprintf("Imported %d rows into %s", n, target.Table), "", nil)
-			a.Notify(dataview.Notice{Started: started, Title: "Import finished", Body: fmt.Sprintf("%s into %s", widgets.Count(n, "row"), target.Table)})
+			a.Notify(host.Notice{Started: started, Title: "Import finished", Body: fmt.Sprintf("%s into %s", widgets.Count(n, "row"), target.Table)})
 			a.reloadTableTabs(cn, x.schema, target.Table)
 		}
 	})

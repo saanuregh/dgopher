@@ -14,7 +14,7 @@ import (
 	"dgopher/internal/lists"
 	"dgopher/internal/redact"
 	"dgopher/internal/safety"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -244,7 +244,7 @@ func (r *Tab) runConsole(line string) {
 
 // chooseCommandFile asks for a file of commands, then runs it.
 func (r *Tab) chooseCommandFile() {
-	widgets.ChoosePath(dataview.FileDialog(r.a), mygo.OpenDialogOptions{Title: "Run Commands File"}, r.runCommandFile)
+	widgets.ChoosePath(host.FileDialog(r.a), mygo.OpenDialogOptions{Title: "Run Commands File"}, r.runCommandFile)
 }
 
 // runCommandFile runs a file of commands in the console, one after the
@@ -314,7 +314,7 @@ func (r *Tab) startCommandFile(path string, cmds []db.CommandLine) {
 	kv := r.conn.KV()
 	began := time.Now()
 	go func() {
-		defer dataview.RecoverBackground(r.a.Post, r.a.ShowReport, func() { r.file = nil })
+		defer host.RecoverBackground(r.a.Post, r.a.ShowReport, func() { r.file = nil })
 		defer cancel()
 		var failed error
 		stopped := false
@@ -369,8 +369,8 @@ func (r *Tab) startCommandFile(path string, cmds []db.CommandLine) {
 // its reply, error replies too, which may quote the command's arguments
 // that another app's screen should not show.
 func (r *Tab) notify(start time.Time, title, detail string) {
-	body := dataview.NoticeBody(r.Title(), r.conn.Config.Name, start, detail, "")
-	r.a.Notify(dataview.Notice{Started: start, Title: title, Body: body, Tab: r})
+	body := host.NoticeBody(r.Title(), r.conn.Config.Name, start, detail, "")
+	r.a.Notify(host.Notice{Started: start, Title: title, Body: body, Tab: r})
 }
 
 // consoleLogLimit is the most lines the console keeps: the oldest go, so

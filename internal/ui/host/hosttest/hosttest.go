@@ -1,4 +1,5 @@
-package dataview
+// Package hosttest holds FakeHost, a host.Base for the tab packages' tests.
+package hosttest
 
 import (
 	"context"
@@ -15,32 +16,34 @@ import (
 	"dgopher/internal/safety"
 	"dgopher/internal/secretcmd"
 	"dgopher/internal/settings"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
 )
 
-// FakeHost is a Host for tests, of this package and of those built on it:
-// a window of tabs whose errors, toasts, confirmations and audit records
-// are kept to check. Connections open as the app opens them, without its
-// prompts.
+// FakeHost is a host.Base for tests: a window of tabs whose errors,
+// toasts, confirmations and audit records are kept to check. Connections
+// open as the app opens them, without its prompts.
 type FakeHost struct {
-	tb       TB
+	tb       host.TB
 	settings settings.Settings
 	layout   widgets.Layout
 	Project  *project.Project
 	Conns    []*connection.Conn
 	Tabs     []widgets.Tab
 	active   int
-	dialogs  Dialogs
 	focus    string
 	// Zoomed is the steps the window would have zoomed by (ZoomInput).
 	Zoomed    int
 	zoomSteps widgets.ZoomSteps
+	// Overlay, when set, draws over the active tab, under a confirmation,
+	// as the dialogs of a package built on this host.
+	Overlay func(c *ui.Context)
 
 	// What the app would have shown or kept.
 	Confirm *widgets.ConfirmRequest
-	Pending *PendingRequest
+	Pending *host.PendingRequest
 	Discard func()
 	Errors  []string
 	// Reports are the errors shown, as Errors, with their hints and actions.
@@ -51,7 +54,7 @@ type FakeHost struct {
 	// ToastRun is what the button of the last toast does, nil without one.
 	ToastRun func()
 	// Notified are the notices asked for, however long the work took.
-	Notified  []Notice
+	Notified  []host.Notice
 	Clipboard string
 	// ClipboardReads counts ReadClipboard calls.
 	ClipboardReads int
@@ -67,27 +70,14 @@ type FakeHost struct {
 	working int
 }
 
+var _ host.Base = (*FakeHost)(nil)
+
 // Connections are the connections added.
 func (h *FakeHost) Connections() []*connection.Conn { return h.Conns }
 
-// PendingRequest is a question about changes not applied yet, with what
-// each answer does.
-type PendingRequest struct {
-	N                      int
-	Apply, Discard, Cancel func()
-}
-
-// TB is what FakeHost needs of a test: testing.TB's methods.
-type TB interface {
-	Helper()
-	TempDir() string
-	Fatal(args ...any)
-	Cleanup(func())
-}
-
 // NewFakeHost returns a host with one empty project, in a folder of the
 // test's.
-func NewFakeHost(t TB) *FakeHost {
+func NewFakeHost(t host.TB) *FakeHost {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "proj")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -138,8 +128,8 @@ func (h *FakeHost) AddConn(cfg db.Config) *connection.Conn {
 	return cn
 }
 
-// View draws the active tab and the data view's dialogs, after the work
-// posted since the last frame, as the app does.
+// View draws the active tab and the Overlay, after the work posted since
+// the last frame, as the app does.
 func (h *FakeHost) View(c *ui.Context) {
 	h.mu.Lock()
 	queue := h.queue
@@ -151,10 +141,9 @@ func (h *FakeHost) View(c *ui.Context) {
 	if h.active < len(h.Tabs) {
 		h.Tabs[h.active].View(c)
 	}
-	if ExportOpen(h) {
-		ExportView(h, c)
+	if h.Overlay != nil {
+		h.Overlay(c)
 	}
-	DialogsView(h, c)
 	if r := h.Confirm; r != nil {
 		widgets.ConfirmView(c, r)
 		if !r.Open {
@@ -208,7 +197,7 @@ func (h *FakeHost) Background(work func() func()) {
 			h.working--
 			h.mu.Unlock()
 		}()
-		defer RecoverBackground(h.Post, h.ShowReport, nil)
+		defer host.RecoverBackground(h.Post, h.ShowReport, nil)
 		if done := work(); done != nil {
 			h.Post(done)
 		}
@@ -251,7 +240,7 @@ func (h *FakeHost) Toast(text, action string, run func()) {
 	}
 }
 
-func (h *FakeHost) Notify(n Notice) { h.Notified = append(h.Notified, n) }
+func (h *FakeHost) Notify(n host.Notice) { h.Notified = append(h.Notified, n) }
 
 func (h *FakeHost) WriteClipboard(text string) { h.Clipboard = text }
 
@@ -263,8 +252,6 @@ func (h *FakeHost) ReadClipboard() string {
 func (h *FakeHost) Now() time.Time { return time.Now() }
 
 func (h *FakeHost) FocusWant() *string { return &h.focus }
-
-func (h *FakeHost) Dialogs() *Dialogs { return &h.dialogs }
 
 // Connect opens the connection as the app does, without its prompts.
 func (h *FakeHost) Connect(cn *connection.Conn, then func()) { h.connect(cn, then, true) }
@@ -348,20 +335,6 @@ func (h *FakeHost) ActivateTab(match func(widgets.Tab) bool) bool {
 	return false
 }
 
-func (h *FakeHost) OpenTable(cn *connection.Conn, database string, obj db.Object, page int) {
-	if h.ActivateTab(func(t widgets.Tab) bool {
-		tt, ok := t.(*TableTab)
-		if ok && tt.Conn == cn && tt.Database == database && tt.Object.Schema == obj.Schema && tt.Object.Name == obj.Name {
-			tt.Page = page
-			return true
-		}
-		return false
-	}) {
-		return
-	}
-	h.Connect(cn, func() { h.AddTab(NewTableTab(h, cn, database, obj, page)) })
-}
-
 func (h *FakeHost) NewQueryTab(cn *connection.Conn, database, text string) {
 	h.Queries = append(h.Queries, text)
 }
@@ -376,7 +349,7 @@ func (h *FakeHost) AskConfirm(cn *connection.Conn, v safety.Verdict, title, acti
 func (h *FakeHost) AskDiscard(title, reason, action string, onDiscard func()) { h.Discard = onDiscard }
 
 func (h *FakeHost) AskPending(n int, apply, discard, cancel func()) {
-	h.Pending = &PendingRequest{N: n, Apply: apply, Discard: discard, Cancel: cancel}
+	h.Pending = &host.PendingRequest{N: n, Apply: apply, Discard: discard, Cancel: cancel}
 }
 
 func (h *FakeHost) RecordBlocked(cn *connection.Conn, why, what string) {

@@ -270,6 +270,7 @@ func (sqliteEngine) pingsOnReset() bool                                         
 func (sqliteEngine) execUnprepared() bool                                          { return false }
 func (sqliteEngine) bytesAreBinary() bool                                          { return true }
 func (sqliteEngine) cancelQuerySQL(int64) string                                   { return "" }
+func (sqliteEngine) connectionIDSQL() string                                       { return "" }
 func (sqliteEngine) pingAfterError() bool                                          { return false }
 func (sqliteEngine) takesServerParameters() bool                                   { return false }
 func (sqliteEngine) CopyFromStdin() bool                                           { return false }
@@ -309,12 +310,25 @@ func (sqliteEngine) OutsideTransaction(sql string) bool {
 	return len(words) > 0 && words[0] == "VACUUM"
 }
 
-func (sqliteEngine) RollbackMayKeepChanges() bool    { return false }
-func (sqliteEngine) RowCountWord() string            { return "changed" }
-func (sqliteEngine) implicitTransactionsSQL() string { return "" }
-func (sqliteEngine) transactionStateSQL() string     { return "" }
-func (sqliteEngine) driverCommitsStatements() bool   { return false }
-func (sqliteEngine) ownRowCountSQL() string          { return "" }
+func (sqliteEngine) TableTransactionsSQL() string      { return "" }
+func (sqliteEngine) TableKeepsTransactions([]any) bool { return true }
+func (sqliteEngine) RollbackWarningsSQL() string       { return "" }
+func (sqliteEngine) RollbackKeptChanges([][]any) bool  { return false }
+func (sqliteEngine) RowCountWord() string              { return "changed" }
+func (sqliteEngine) implicitTransactionsSQL() string   { return "" }
+func (sqliteEngine) transactionStateSQL() string       { return "" }
+func (sqliteEngine) driverCommitsStatements() bool     { return false }
+func (sqliteEngine) ownRowCountSQL() string            { return "" }
+
+func (sqliteEngine) driverTxState(_ context.Context, conn *sql.Conn, _ *int64) (TxState, bool) {
+	return rawTxState(conn, func(dc any) (TxState, bool) {
+		c, ok := driverStructOf(dc, sqlitePackage, "conn")
+		if !ok {
+			return TxNone, false
+		}
+		return sqliteTxState(c)
+	})
+}
 
 // SQLite and ClickHouse explain without running: analyze cannot.
 func (sqliteEngine) Explain(statement string, analyze bool) (ExplainRun, bool) {

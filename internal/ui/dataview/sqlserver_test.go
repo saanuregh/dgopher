@@ -180,7 +180,7 @@ func TestIntegrationSQLServerLikeBrackets(t *testing.T) {
 	}
 	for search, want := range map[string]int{"[b]": 1, "[^b]": 1, "]": 2, "_": 1, "%": 1, `\[`: 1, "b": 4} {
 		var n int
-		if err := d.SQL.QueryRow("SELECT count(*) FROM dbo.it_like WHERE " + likeSQL(db.SQLServer, "[s]", "%", search, "%", false)).Scan(&n); err != nil || n != want {
+		if err := d.SQL.QueryRow("SELECT count(*) FROM dbo.it_like WHERE " + db.LikeSQL(db.SQLServer, "[s]", "%", search, "%", false)).Scan(&n); err != nil || n != want {
 			t.Errorf("contains %q: %d rows (%v), want %d", search, n, err, want)
 		}
 	}

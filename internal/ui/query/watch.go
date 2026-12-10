@@ -8,7 +8,7 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 )
 
@@ -39,7 +39,7 @@ var WatchFiles = func(ctx context.Context, path string, opts mygo.FileWatchOptio
 // reports, until the watch ends; then ended, if set.
 func Follow(w FileWatch, post func(func()), show func(widgets.ErrorReport), changed, ended func()) {
 	go func() {
-		defer dataview.RecoverBackground(post, show, nil)
+		defer host.RecoverBackground(post, show, nil)
 		for {
 			if _, err := w.Next(context.Background()); err != nil {
 				if ended != nil {

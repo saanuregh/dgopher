@@ -9,6 +9,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
 	"dgopher/internal/testutil"
+	"dgopher/internal/trust"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -253,7 +254,7 @@ func TestPasswordSourceMenu(t *testing.T) {
 	if item, ok := tt.AccessByRole(ui.RoleMenuItemCheckBox, "System keychain"); !ok || !item.Checked {
 		t.Fatalf("the menu: %v %+v: %q", ok, item, tt.Texts())
 	}
-	for _, l := range passwordSources[:sourceIdentity] {
+	for _, l := range passwordSources[:trust.SourceIdentity] {
 		if !tt.HasText(l) {
 			t.Errorf("the menu has no %q", l)
 		}
@@ -269,9 +270,9 @@ func TestPasswordSourceMenu(t *testing.T) {
 	if !strings.Contains(note.Description, "Read from the variable above each time you connect") {
 		t.Errorf("the line's tooltip: %q", note.Description)
 	}
-	for src, line := range map[passwordSource]string{
-		sourceCommand: "Not stored. Runs without a shell; approved once per computer.",
-		sourceAsk:     "Kept in memory until you disconnect.",
+	for src, line := range map[trust.PasswordSource]string{
+		trust.SourceCommand: "Not stored. Runs without a shell; approved once per computer.",
+		trust.SourceAsk:     "Kept in memory until you disconnect.",
 	} {
 		f.source = passwordSources[src]
 		tt.Frame()
@@ -280,7 +281,7 @@ func TestPasswordSourceMenu(t *testing.T) {
 		}
 	}
 	a.syncEngineChoice(f, db.MySQL)
-	f.source, f.tls = passwordSources[sourceIdentity], tlsLabels[db.TLSVerifyFull]
+	f.source, f.tls = passwordSources[trust.SourceIdentity], tlsLabels[db.TLSVerifyFull]
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-sheet-cloud-identity")
 	if !tt.HasText("A cloud login's token; verified TLS only.") || !tt.HasText("AWS region") || !tt.HasText("AWS profile") || !tt.HasText("Identity") {

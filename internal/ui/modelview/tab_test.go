@@ -12,6 +12,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/dataview/dataviewtest"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -21,7 +22,7 @@ import (
 // makes the schema like the model again, and an update makes the model
 // like the schema.
 func TestModelTab(t *testing.T) {
-	h := dataview.NewFakeHost(t)
+	h := dataviewtest.NewFakeHost(t)
 	file := filepath.Join(t.TempDir(), "shop.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	cn := h.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
@@ -146,7 +147,7 @@ func TestModelTab(t *testing.T) {
 // A MySQL model takes a connection since set to MariaDB as its own: it
 // compares with it and updates from it.
 func TestModelKeepsFlavorsConnection(t *testing.T) {
-	h := dataview.NewFakeHost(t)
+	h := dataviewtest.NewFakeHost(t)
 	// Nothing listens on port 1: the update goes as far as connecting.
 	cn := h.AddConn(db.Config{ID: "maria", Name: "maria", Engine: db.MariaDB, Host: "127.0.0.1", Port: 1})
 	tt := ui.NewTester(h.View, 1280, 800)

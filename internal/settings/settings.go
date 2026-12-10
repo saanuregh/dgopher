@@ -81,7 +81,7 @@ type Settings struct {
 	ChatEfforts map[string]string `json:"chatEfforts,omitempty"`
 	// TrustedShared holds the connections the user agreed to connect
 	// to, by where they go and how they get the password
-	// (sharedFingerprint). It is kept here, not in a project, for a
+	// (trust.Fingerprint). It is kept here, not in a project, for a
 	// repository not to trust its own servers.
 	TrustedShared []string `json:"trustedShared,omitempty"`
 	// TrustedDetails are the shared connections as the user last agreed

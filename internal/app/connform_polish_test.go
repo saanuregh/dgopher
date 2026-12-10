@@ -9,6 +9,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
+	"dgopher/internal/trust"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -133,7 +134,7 @@ func TestSSHChipOffClearsOnSave(t *testing.T) {
 	if len(a.conns) != 1 || a.conns[0].Config.SSH.KeyPath != "" || a.conns[0].Config.SSH.Jump != "" {
 		t.Fatalf("saved %+v", a.conns)
 	}
-	if pw, _ := a.st.Secrets().Get(secretKey(&a.conns[0].Config, "ssh-password")); pw != "" {
+	if pw, _ := a.st.Secrets().Get(trust.KeychainKey(&a.conns[0].Config, "ssh-password")); pw != "" {
 		t.Fatalf("a hidden SSH password was kept: %q", pw)
 	}
 }

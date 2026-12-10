@@ -21,10 +21,10 @@ import (
 	"time"
 
 	"dgopher/internal/audit"
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/db"
 	"dgopher/internal/fileutil"
 	"dgopher/internal/state"
-	"dgopher/internal/storage"
 )
 
 // A project is a folder, as a Git repository, that holds connections,
@@ -56,7 +56,7 @@ type Config struct {
 	// StorageCredentials sign the project's reads of cloud storage; their
 	// secrets are in the keychain. Their IDs carry no prefix: unlike
 	// connections, they are never listed beside another project's.
-	StorageCredentials []storage.Credential `json:"storageCredentials,omitempty"`
+	StorageCredentials []cloudstorage.Credential `json:"storageCredentials,omitempty"`
 }
 
 type Project struct {
@@ -93,7 +93,7 @@ type Project struct {
 	Workspace []byte
 
 	// StorageCredentials are as in Config, without their secrets.
-	StorageCredentials []storage.Credential
+	StorageCredentials []cloudstorage.Credential
 }
 
 // Prefix scopes a project's connection IDs, and their secrets in
@@ -282,7 +282,7 @@ func (p *Project) Save(cfgs []db.Config) error {
 	for i := range pc.StorageCredentials {
 		pc.StorageCredentials[i].Secret = ""
 	}
-	slices.SortStableFunc(pc.StorageCredentials, func(a, b storage.Credential) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortStableFunc(pc.StorageCredentials, func(a, b cloudstorage.Credential) int { return strings.Compare(a.ID, b.ID) })
 	data, err := encodeProject(pc)
 	if err != nil {
 		return err

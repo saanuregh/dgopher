@@ -11,7 +11,7 @@ import (
 	"dgopher/internal/audit"
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 )
 
 // open shows a key.
@@ -152,7 +152,7 @@ func (r *Tab) loadWhole() {
 // loadLatest runs read in the background within timeout; while current, its
 // result clears loading, then sets errText or applies.
 func (r *Tab) loadLatest(current func() bool, loading *bool, errText *string, timeout time.Duration, read func(context.Context) (apply func(), err error)) {
-	dataview.BackgroundResetOnPanic(r.a, func() {
+	host.BackgroundResetOnPanic(r.a, func() {
 		if current() {
 			*loading = false
 		}

@@ -10,11 +10,11 @@ import (
 	"time"
 	"unicode"
 
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/fileimport"
-	"dgopher/internal/storage"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 	"github.com/egoist/mygo"
 )
@@ -92,7 +92,7 @@ func (a *App) openImport(cn *connection.Conn, database, schema string, obj *db.O
 		title = "Import into " + obj.Name
 	}
 	opts := mygo.OpenDialogOptions{Title: title, Filters: []mygo.FileFilter{{Name: "Data files", Extensions: fileimport.Extensions}}}
-	widgets.ChoosePath(dataview.FileDialog(a), opts, func(path string) { a.startImport(cn, database, schema, obj, path) })
+	widgets.ChoosePath(host.FileDialog(a), opts, func(path string) { a.startImport(cn, database, schema, obj, path) })
 }
 
 // openImportOf imports a file already chosen, as one dropped on the
@@ -106,15 +106,15 @@ func (a *App) openImportOf(cn *connection.Conn, database, schema string, obj *db
 // importSource is an import's source as shown and logged: a URL without
 // its query string, where a pre-signed URL keeps its signature.
 func importSource(path string) string {
-	if storage.IsURL(path) {
-		return storage.WithoutQuery(path)
+	if cloudstorage.IsURL(path) {
+		return cloudstorage.WithoutQuery(path)
 	}
 	return path
 }
 
 func (a *App) startImport(cn *connection.Conn, database, schema string, obj *db.Object, path string) {
 	x := &importState{open: true, conn: cn, database: database, schema: schema, obj: obj, path: path, header: true}
-	if storage.IsURL(path) {
+	if cloudstorage.IsURL(path) {
 		x.cloud = a.urlGrant(cmp.Or(cn.Project, a.currentProject()))
 	}
 	if obj != nil {
@@ -158,7 +158,7 @@ func (a *App) readImportFile(x *importState) {
 	x.reads++
 	x.loading, x.err = true, ""
 	path, opt, read, grant, sec := x.path, x.opt, x.reads, x.cloud, a.st.Secrets()
-	dataview.BackgroundResetOnPanic(a, func() { x.loading = false }, func() func() {
+	host.BackgroundResetOnPanic(a, func() { x.loading = false }, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		opt.Cloud, _ = grant.access(sec)

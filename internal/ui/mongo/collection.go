@@ -13,8 +13,8 @@ import (
 	"dgopher/internal/mongosh"
 	"dgopher/internal/redact"
 	"dgopher/internal/safety"
-	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/editor"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -266,7 +266,7 @@ func (t *CollectionTab) findOp(f findArgs) mongosh.Op {
 	}
 	op.Text = statementText(t.Collection, op)
 	if len(f.sort) > 0 {
-		op.Text += ".sort(" + shellOf(f.sort) + ")"
+		op.Text += ".sort(" + mongosh.Format(f.sort) + ")"
 	}
 	return op
 }
@@ -318,7 +318,7 @@ func (t *CollectionTab) runFind(f findArgs, op mongosh.Op) {
 	t.closeCursor()
 	t.found, t.loading, t.fetchingAll, t.loadErr, t.total = f, true, false, "", -1
 	cfg, database, coll := t.conn.Config, t.Database, t.Collection
-	dataview.BackgroundResetOnPanic(t.a, func() {
+	host.BackgroundResetOnPanic(t.a, func() {
 		if gen == t.readGen {
 			t.loading = false
 		}
@@ -399,7 +399,7 @@ func (t *CollectionTab) fetch(all bool) {
 	}
 	t.loading, t.fetchingAll = true, all
 	gen, cur := t.readGen, t.cursor
-	dataview.BackgroundResetOnPanic(t.a, func() {
+	host.BackgroundResetOnPanic(t.a, func() {
 		if gen == t.readGen {
 			t.loading, t.fetchingAll = false, false
 		}

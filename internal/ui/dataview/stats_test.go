@@ -5,11 +5,12 @@ import (
 	"testing"
 
 	"dgopher/internal/db"
+	"dgopher/internal/ui/host"
 
 	"github.com/egoist/mygo/ui"
 )
 
-func statsGrid(t TB, src *Source) (*ui.Tester, *Grid) {
+func statsGrid(t host.TB, src *Source) (*ui.Tester, *Grid) {
 	a := NewFakeHost(t)
 	g := NewGrid()
 	g.edits = newPendingEdits()

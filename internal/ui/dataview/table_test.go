@@ -9,6 +9,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/ui/host"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -310,7 +311,7 @@ func TestStoppedEndTxReadsTxAgain(t *testing.T) {
 	tb.Times().Then = func(err error) { told = err }
 	tb.setTx(db.TxNone, db.TxNone)
 	tb.endTxStopped()
-	if !errors.Is(told, ErrTxEndStopped) || tb.Times().Then != nil || tb.ending {
+	if !errors.Is(told, host.ErrTxEndStopped) || tb.Times().Then != nil || tb.ending {
 		t.Fatalf("told %v, then kept %v, ending %v", told, tb.Times().Then != nil, tb.ending)
 	}
 	testutil.WaitFor(t, tt, "the transaction read again", func() bool { return tb.Tx == db.TxOpen })

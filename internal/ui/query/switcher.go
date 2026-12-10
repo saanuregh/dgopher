@@ -11,7 +11,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/safety"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -96,7 +96,7 @@ func (q *Tab) switchSchema(schema string) {
 		began := q.StartedAt
 		sess, pool, database := q.sess, cn.DB(), q.Database
 		go func() {
-			defer dataview.RecoverBackground(q.a.Post, q.a.ShowReport, func() { q.Running = false })
+			defer host.RecoverBackground(q.a.Post, q.a.ShowReport, func() { q.Running = false })
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			var err error
@@ -191,12 +191,12 @@ func (q *Tab) releaseConnection() {
 	}
 	sess, name := q.sess, q.Name
 	go func() {
-		defer dataview.RecoverBackground(q.a.Post, q.a.ShowReport, nil)
+		defer host.RecoverBackground(q.a.Post, q.a.ShowReport, nil)
 		for _, close := range closers {
 			close()
 		}
 		if sess != nil {
-			dataview.CloseSession(q.a, name, sess)
+			host.CloseSession(q.a, name, sess)
 		}
 	}()
 	q.sess, q.schema, q.AutocommitOff, q.movedTo = nil, "", false, ""

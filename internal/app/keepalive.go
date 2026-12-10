@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"dgopher/internal/connection"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -55,7 +55,7 @@ func (a *App) keepConnectionsAlive(c *ui.Context) {
 				}
 				a.invalidate()
 			})
-			defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
+			defer host.RecoverBackground(a.Post, a.ShowReport, nil)
 			wait, _ = d.KeepAlive(context.Background(), interval)
 		}()
 	}

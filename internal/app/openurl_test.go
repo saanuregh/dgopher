@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
-	"dgopher/internal/storage"
 	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/duckhome"
@@ -54,8 +54,8 @@ func shownTitles(a *App) []string {
 // or nothing for a public https:// one.
 func TestOpenURLNamesSigner(t *testing.T) {
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	addCredential(t, a, storage.Credential{ID: "lake", Name: "prod-lake", Kind: storage.S3, Scope: "s3://acme-prod-lake/", SignIn: storage.AWSChain, Env: db.Production})
-	addCredential(t, a, storage.Credential{ID: "dev", Name: "dev-lake", Kind: storage.S3, Scope: "s3://acme-dev-lake/", SignIn: storage.AWSChain})
+	addCredential(t, a, cloudstorage.Credential{ID: "lake", Name: "prod-lake", Kind: cloudstorage.S3, Scope: "s3://acme-prod-lake/", SignIn: cloudstorage.AWSChain, Env: db.Production})
+	addCredential(t, a, cloudstorage.Credential{ID: "dev", Name: "dev-lake", Kind: cloudstorage.S3, Scope: "s3://acme-dev-lake/", SignIn: cloudstorage.AWSChain})
 	tt := ui.NewTester(a.view, 1000, 700)
 	for _, c := range []struct{ url, open string }{
 		{"s3://acme-prod-lake/2026/*.parquet", "Open | Parquet · prod-lake signs · Production"},
@@ -234,8 +234,8 @@ func writeParquet(t *testing.T, s *s3server.Server, bucket, key string, n int) {
 	}
 }
 
-func localCredential(s *s3server.Server) storage.Credential {
-	return storage.Credential{ID: "local", Name: "Local S3", Kind: storage.S3Compatible, Scope: "s3://lake/", SignIn: storage.Keys,
+func localCredential(s *s3server.Server) cloudstorage.Credential {
+	return cloudstorage.Credential{ID: "local", Name: "Local S3", Kind: cloudstorage.S3Compatible, Scope: "s3://lake/", SignIn: cloudstorage.Keys,
 		KeyID: s3server.KeyID, Secret: s3server.Secret, Region: s3server.Region, Endpoint: s.Endpoint, PathStyle: true, NoTLS: true}
 }
 

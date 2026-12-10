@@ -6,6 +6,7 @@ import (
 
 	"dgopher/internal/audit"
 	"dgopher/internal/connection"
+	"dgopher/internal/trust"
 	"dgopher/internal/ui/widgets"
 )
 
@@ -51,7 +52,7 @@ func (a *App) duplicateConn(cn *connection.Conn) {
 	}
 	cfg := cn.Config
 	var unread map[string]error
-	if passwordInKeychain(&cfg) {
+	if trust.PasswordInKeychain(&cfg) {
 		unread = a.loadSecrets(&cfg)
 	} else {
 		loaded := cfg

@@ -11,6 +11,7 @@ import (
 	"dgopher/internal/audit"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 )
 
@@ -116,7 +117,7 @@ func (v *Viewer) selectSQL() string {
 	if v.source.Wrap {
 		q = "SELECT * FROM " + v.from()
 	}
-	q += whereClause(w)
+	q += db.WhereClause(w)
 	r, isSQL := db.SQL(v.source.Conn.Config.Engine)
 	if len(order) > 0 {
 		q += " ORDER BY " + strings.Join(order, ", ")
@@ -156,7 +157,7 @@ func (v *Viewer) reload() {
 	v.cancel = cancel
 	sess, pool, database, cfg := v.source.Session(), v.source.Conn.DB(), v.source.Database, v.source.Conn.Config
 	go func() {
-		defer RecoverBackground(v.a.Post, v.a.ShowReport, func() { v.loading = false })
+		defer host.RecoverBackground(v.a.Post, v.a.ShowReport, func() { v.loading = false })
 		closeOld()
 		start := time.Now()
 		var err error
@@ -177,7 +178,7 @@ func (v *Viewer) reload() {
 		v.a.RecordRun(cfg, audit.KindStatement, database, query, int64(len(rows)), elapsed, err)
 		var own, inside db.TxState
 		if sess != nil {
-			own, inside = SessionTx(sess)
+			own, inside = host.SessionTx(sess)
 		}
 		v.a.Post(func() {
 			v.loading, v.elapsed = false, elapsed
@@ -287,7 +288,7 @@ func (v *Viewer) fetchMore() {
 	c := v.cursor
 	n := min(v.a.Settings().PageSize, db.MaxRows-len(v.src.Rows))
 	go func() {
-		defer RecoverBackground(v.a.Post, v.a.ShowReport, func() { v.loading = false })
+		defer host.RecoverBackground(v.a.Post, v.a.ShowReport, func() { v.loading = false })
 		rows, err := c.Fetch(n)
 		done := c.Done()
 		v.a.Post(func() {
@@ -317,7 +318,7 @@ func (v *Viewer) countRows() {
 		v.err, v.errHint = "Filter: "+err.Error(), ""
 		return
 	}
-	query := "SELECT COUNT(*) FROM " + v.from() + whereClause(v.where)
+	query := "SELECT COUNT(*) FROM " + v.from() + db.WhereClause(v.where)
 	v.counting, v.countStarted = true, time.Now()
 	v.countStop = v.queryRows(query, v.source.Args, 1, func(_ []string, rows [][]any, err error) {
 		v.counting, v.countStop = false, nil

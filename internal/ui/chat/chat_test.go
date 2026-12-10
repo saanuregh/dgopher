@@ -17,6 +17,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host/hosttest"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -54,7 +55,7 @@ func (t chatTab) View(c *ui.Context)           { t.Chat.View(c, true) }
 // chatWith opens a chat about an editor on a connected SQLite in memory.
 // Its agent is the agent library's fake, which replies with the message
 // it was sent; models are those the chat's agent lists.
-func chatWith(t *testing.T, models ...agent.Model) (*dataview.FakeHost, *ui.Tester, *fakeEditor, *Chat) {
+func chatWith(t *testing.T, models ...agent.Model) (*hosttest.FakeHost, *ui.Tester, *fakeEditor, *Chat) {
 	t.Helper()
 	savedLists := modelLists
 	t.Cleanup(func() { modelLists = savedLists })
@@ -68,7 +69,7 @@ func chatWith(t *testing.T, models ...agent.Model) (*dataview.FakeHost, *ui.Test
 		client, err := agent.Open(ctx, agent.WithProviders(map[string]any{"fake": nil}))
 		return client, "fake", err
 	}
-	h := dataview.NewFakeHost(t)
+	h := hosttest.NewFakeHost(t)
 	cn := h.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	ed := &fakeEditor{cn: cn}
 	tab := New(h, ed, "claude", t.TempDir())

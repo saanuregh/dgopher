@@ -17,6 +17,7 @@ import (
 	"dgopher/internal/project"
 	"dgopher/internal/safety"
 	"dgopher/internal/settings"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -377,7 +378,7 @@ func exportFileFields(a Host, c *ui.Context, x *exportState, example ExportSourc
 			ui.TextInput(c, &x.folder).Grow(1).Font(widgets.MonoFont).FontSize(widgets.TextBody)
 			if ui.Button(c, "Choose…").Clicked() {
 				opts := mygo.OpenDialogOptions{Title: "Export to", Directory: true, CreateDirectories: true}
-				widgets.ChoosePath(FileDialog(a), opts, func(path string) { x.folder = path })
+				widgets.ChoosePath(host.FileDialog(a), opts, func(path string) { x.folder = path })
 			}
 		})
 	})

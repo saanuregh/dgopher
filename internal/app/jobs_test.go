@@ -15,7 +15,8 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/project"
 	"dgopher/internal/testutil"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
+	"dgopher/internal/ui/host/hosttest"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -256,56 +257,6 @@ func TestSQLFileRunsOnce(t *testing.T) {
 	}
 }
 
-// The survey follows the transactions a MySQL file begins and ends itself:
-// a statement inside one that commits it implicitly, as CREATE INDEX does,
-// makes the run ask first, by its line and the BEGIN's. It reads only the
-// file: no server is needed.
-func TestSQLFileSurveyWarnsImplicitCommit(t *testing.T) {
-	my := &db.Config{ID: "my", Name: "my", Engine: db.MySQL, Env: db.Development}
-	pg := &db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Env: db.Development}
-	for _, c := range []struct {
-		cfg  *db.Config
-		text string
-		want string // the reason, "" for none
-	}{
-		{my, "BEGIN;\nINSERT INTO t VALUES (1);\nCREATE INDEX i ON t (a);\nINSERT INTO t VALUES (2);\nCOMMIT;\n",
-			"line 3: CREATE commits the transaction begun at line 1"},
-		{my, "START TRANSACTION;\nSAVEPOINT s;\nINSERT INTO t VALUES (1);\nROLLBACK TO SAVEPOINT s;\n/*!50000 ALTER TABLE t ADD COLUMN c INT */;\nCOMMIT;\n",
-			"line 5: ALTER commits the transaction begun at line 1"},
-		{my, "BEGIN;\nINSERT INTO t VALUES (1);\nBEGIN;\nINSERT INTO t VALUES (2);\nCOMMIT;\n",
-			"line 3: BEGIN commits the transaction begun at line 1"},
-		{my, "INSERT INTO t VALUES (1);\nCREATE INDEX i ON t (a);\n", ""},
-		{my, "BEGIN;\nINSERT INTO t VALUES (1);\nCOMMIT;\nCREATE INDEX i ON t (a);\n", ""},
-		{my, "BEGIN;\nINSERT INTO t VALUES (1);\nROLLBACK;\nALTER TABLE t ADD COLUMN c INT;\n", ""},
-		{my, "BEGIN;\nCREATE TEMPORARY TABLE x (a INT);\nCOMMIT;\n", ""},
-		{pg, "BEGIN;\nINSERT INTO t VALUES (1);\nCREATE INDEX i ON t (a);\nCOMMIT;\n", ""},
-	} {
-		path := writeSQL(t, "file.sql", c.text)
-		var progress atomic.Int64
-		sum, err := surveySQLFile(context.Background(), c.cfg, nil, path, &progress)
-		if err != nil {
-			t.Fatalf("%q: %v", c.text, err)
-		}
-		i := slices.IndexFunc(sum.verdict.Reasons, func(r string) bool { return strings.Contains(r, "commits the transaction begun at") })
-		switch {
-		case c.want == "" && (i >= 0 || sum.verdict.Confirm):
-			t.Errorf("%s %q warned: %+v", c.cfg.Engine, c.text, sum.verdict)
-		case c.want != "" && (i < 0 || !strings.HasPrefix(sum.verdict.Reasons[i], c.want) || !sum.verdict.Confirm):
-			t.Errorf("%s %q: %+v, want %q", c.cfg.Engine, c.text, sum.verdict, c.want)
-		}
-	}
-	// Many are named up to a few, and counted past them.
-	path := writeSQL(t, "many.sql", strings.Repeat("BEGIN;\nINSERT INTO t VALUES (1);\nALTER TABLE t ADD COLUMN c INT;\nCOMMIT;\n", 7))
-	var progress atomic.Int64
-	sum, err := surveySQLFile(context.Background(), my, nil, path, &progress)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r := sum.verdict.Reasons; len(r) != 6 || !strings.HasPrefix(r[4], "line 19: ") || r[5] != "2 more statements commit a transaction the file began" {
-		t.Fatalf("reasons %q", r)
-	}
-}
-
 // One transaction is the default wherever the engine holds schema changes
 // in one and the file has no transaction control of its own.
 func TestSQLFileOneTransactionDefault(t *testing.T) {
@@ -524,7 +475,7 @@ func TestBackgroundPanicRecovered(t *testing.T) {
 	a, tt, cn, _ := liteApp(t, db.Development)
 	stopped := false
 	_, cancel := context.WithCancel(context.Background())
-	dataview.RunJob(a, cn, "Panicking: stopping it loses nothing.", cancel, func() { stopped = true }, func() func() {
+	host.RunJob(a, cn, "Panicking: stopping it loses nothing.", cancel, func() { stopped = true }, func() func() {
 		panic("dial postgres://u:hunter2@h/db failed\nsecond line")
 	})
 	testutil.WaitFor(t, tt, "the error", func() bool { return a.frontAlert() != nil && stopped })
@@ -542,7 +493,7 @@ func TestBackgroundPanicRecovered(t *testing.T) {
 	a.alerts = nil
 
 	// So does the fake host of the feature packages' tests.
-	h := dataview.NewFakeHost(t)
+	h := hosttest.NewFakeHost(t)
 	ht := ui.NewTester(h.View, 800, 600)
 	h.Background(func() func() { panic("boom") })
 	testutil.WaitFor(t, ht, "the fake host's error", func() bool { return len(h.Errors) > 0 })
@@ -558,7 +509,7 @@ func TestBackgroundResetOnPanic(t *testing.T) {
 	a := newBareApp(t)
 	tt := ui.NewTester(a.view, 800, 600)
 	reset := false
-	dataview.BackgroundResetOnPanic(a, func() { reset = true }, func() func() { panic("boom") })
+	host.BackgroundResetOnPanic(a, func() { reset = true }, func() func() { panic("boom") })
 	testutil.WaitFor(t, tt, "the error and the reset", func() bool { return a.frontAlert() != nil && reset })
 	if !strings.Contains(a.frontAlert().report.Detail, "boom") {
 		t.Fatalf("the error: %q", a.frontAlert().report.Detail)
@@ -566,7 +517,7 @@ func TestBackgroundResetOnPanic(t *testing.T) {
 	a.alerts = nil
 
 	reset, applied := false, false
-	dataview.BackgroundResetOnPanic(a, func() { reset = true }, func() func() { return func() { applied = true } })
+	host.BackgroundResetOnPanic(a, func() { reset = true }, func() func() { return func() { applied = true } })
 	testutil.WaitFor(t, tt, "the apply", func() bool { return applied })
 	if reset || a.frontAlert() != nil {
 		t.Fatalf("reset %v, alert %v", reset, a.frontAlert())

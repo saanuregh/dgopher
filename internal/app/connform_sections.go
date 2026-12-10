@@ -8,6 +8,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/project"
+	"dgopher/internal/trust"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -189,7 +190,7 @@ func (a *App) signInSection(c *ui.Context, f *connForm, engine db.Engine, cfg *d
 			f.focusIf(fieldUser, ui.TextInput(c, &f.cfg.User).Placeholder(engine.DefaultUser()))
 		}).Error(f.fieldError(fieldUser))
 	}), span(6, func() { a.passwordField(c, f, cfg) }))
-	if cfg.Identity == db.IdentityAWS && f.passwordSource() == sourceIdentity {
+	if cfg.Identity == db.IdentityAWS && f.passwordSource() == trust.SourceIdentity {
 		fieldRow(c, span(6, func() {
 			ui.Field(c, "AWS region", func() {
 				ui.TextInput(c, &f.cfg.IdentityRegion).Placeholder("the profile's").Label("AWS region")
@@ -200,7 +201,7 @@ func (a *App) signInSection(c *ui.Context, f *connForm, engine db.Engine, cfg *d
 			})
 		}))
 	}
-	if engine.ClearTextPassword() && f.passwordSource() != sourceIdentity {
+	if engine.ClearTextPassword() && f.passwordSource() != trust.SourceIdentity {
 		ui.Checkbox(c, &f.cfg.ClearTextPassword, "Send the password as clear text").
 			Tooltip("As logging in through LDAP or PAM needs: only over verified TLS, Verify certificate and host.")
 	}

@@ -17,6 +17,7 @@ import (
 	"dgopher/internal/redact"
 	"dgopher/internal/secretcmd"
 	"dgopher/internal/state"
+	"dgopher/internal/trust"
 )
 
 // Record appends an event about a connection to the audit log. It takes
@@ -182,14 +183,14 @@ func connectionSummary(cfg *db.Config) string {
 	if cfg.SSH.Enabled {
 		parts = append(parts, "ssh "+cfg.SSH.User+"@"+cfg.SSH.Host)
 	}
-	switch sourceOf(cfg) {
-	case sourceEnv:
+	switch trust.PasswordSourceOf(cfg) {
+	case trust.SourceEnv:
 		parts = append(parts, "password from $"+cfg.PasswordEnv)
-	case sourceCommand:
+	case trust.SourceCommand:
 		parts = append(parts, "password from command")
-	case sourceAsk:
+	case trust.SourceAsk:
 		parts = append(parts, "password asked")
-	case sourceIdentity:
+	case trust.SourceIdentity:
 		parts = append(parts, "logged in as "+cfg.Identity.Label())
 	}
 	if cfg.ClearTextPassword {

@@ -10,22 +10,14 @@ import (
 	"dgopher/internal/lists"
 	"dgopher/internal/project"
 	"dgopher/internal/secretcmd"
+	"dgopher/internal/trust"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
 )
 
-// passwordSource is where a connection's password comes from.
-type passwordSource int
-
-const (
-	sourceKeychain passwordSource = iota
-	sourceEnv
-	sourceCommand
-	sourceAsk
-	sourceIdentity // last: offered for an engine that takes a cloud identity's token
-)
-
+// passwordSources are the form's labels of the password sources, indexed
+// by trust.PasswordSource.
 var passwordSources = []string{"System keychain", "Environment variable", "Command", "Ask every time", "Cloud identity"}
 
 // passwordSourcesOf are the sources an engine's connections may take
@@ -34,41 +26,27 @@ func passwordSourcesOf(e db.Engine) []string {
 	if e.CloudIdentity() {
 		return passwordSources
 	}
-	return passwordSources[:sourceIdentity]
+	return passwordSources[:trust.SourceIdentity]
 }
 
 var sshSources = []string{"System keychain", "Command"}
 
-func sourceOf(cfg *db.Config) passwordSource {
-	switch {
-	case cfg.Identity != "":
-		return sourceIdentity
-	case cfg.AskPassword:
-		return sourceAsk
-	case cfg.PasswordCommand != "":
-		return sourceCommand
-	case cfg.PasswordEnv != "":
-		return sourceEnv
-	}
-	return sourceKeychain
-}
-
 // passwordSource is the source the form chose, the keychain when it is
 // one the engine chosen now does not offer.
-func (f *connForm) passwordSource() passwordSource {
+func (f *connForm) passwordSource() trust.PasswordSource {
 	if !slices.Contains(passwordSourcesOf(engineByLabel(f.engine)), f.source) {
-		return sourceKeychain
+		return trust.SourceKeychain
 	}
 	return sourceByLabel(f.source)
 }
 
-func sourceByLabel(label string) passwordSource {
+func sourceByLabel(label string) trust.PasswordSource {
 	for i, l := range passwordSources {
 		if l == label {
-			return passwordSource(i)
+			return trust.PasswordSource(i)
 		}
 	}
-	return sourceKeychain
+	return trust.SourceKeychain
 }
 
 // keychainName names the system keychain MyGo's Secrets uses on this
@@ -98,17 +76,17 @@ func keychainNote(accounts ...string) string {
 // storageNote says where, and how, the form's password would be kept.
 func (a *App) storageNote(f *connForm, cfg *db.Config) string {
 	switch f.passwordSource() {
-	case sourceEnv:
+	case trust.SourceEnv:
 		name := "the variable above"
 		if cfg.PasswordEnv != "" {
 			name = "$" + cfg.PasswordEnv
 		}
 		return "Not stored. Read from " + name + " each time you connect."
-	case sourceCommand:
+	case trust.SourceCommand:
 		return "Not stored. The command runs each time you connect, without a shell; on each computer you approve it once, and again whenever it changes. What it prints is never logged or saved."
-	case sourceAsk:
+	case trust.SourceAsk:
 		return "Not stored. Asked for on each connect, and kept in memory only until you disconnect."
-	case sourceIdentity:
+	case trust.SourceIdentity:
 		return "No password: a token of your cloud login, which its command-line tool prints, logs in, made again for new connections as it ages. It goes only over verified TLS: Verify certificate and host."
 	}
 	if !a.st.Secrets().Available() {
@@ -117,7 +95,7 @@ func (a *App) storageNote(f *connForm, cfg *db.Config) string {
 	if cfg.Password == "" {
 		return "Nothing to save: no password is typed."
 	}
-	return keychainNote(secretKey(a.formID(f, cfg), "password"))
+	return keychainNote(trust.KeychainKey(a.formID(f, cfg), "password"))
 }
 
 // formID is the connection with the ID it has, or will have once saved.
@@ -162,13 +140,13 @@ func sourceMenu(c *ui.Context, label, shown string, open *bool, sources []string
 // kept, said in full by storageNote.
 func (a *App) passwordNote(f *connForm) string {
 	switch f.passwordSource() {
-	case sourceEnv:
+	case trust.SourceEnv:
 		return "Not stored. Read each time you connect."
-	case sourceCommand:
+	case trust.SourceCommand:
 		return "Not stored. Runs without a shell; approved once per computer."
-	case sourceAsk:
+	case trust.SourceAsk:
 		return "Kept in memory until you disconnect."
-	case sourceIdentity:
+	case trust.SourceIdentity:
 		return "A cloud login's token; verified TLS only."
 	}
 	if !a.st.Secrets().Available() {
@@ -193,26 +171,26 @@ func (a *App) passwordField(c *ui.Context, f *connForm, cfg *db.Config) {
 	sheetField(c, "Password", "", menu, func() {
 		var in ui.Element
 		switch source {
-		case sourceKeychain:
+		case trust.SourceKeychain:
 			placeholder := ""
 			if f.unread["password"] != nil && f.cfg.Password == "" {
 				placeholder = "Leave empty to keep the saved one"
 			}
 			in = a.keychainInput(c, &f.cfg.Password, "Password", placeholder, note)
-		case sourceEnv:
+		case trust.SourceEnv:
 			in = ui.TextInput(c, &f.cfg.PasswordEnv).Placeholder("DGOPHER_BILLING_PASSWORD").Font(widgets.MonoFont).FontSize(widgets.TextBody).Label("Variable")
-			live = envAllowed(cfg)
-		case sourceCommand:
+			live = trust.EnvAllowed(cfg)
+		case trust.SourceCommand:
 			in = ui.TextInput(c, &f.cfg.PasswordCommand).Placeholder(`op read "op://Vault/Billing DB/password"`).Font(widgets.MonoFont).FontSize(widgets.TextBody).Label("Command")
 			if cfg.PasswordCommand != "" {
 				if _, err := secretcmd.Split(cfg.PasswordCommand); err != nil {
 					live = err.Error()
 				}
 			}
-		case sourceAsk:
+		case trust.SourceAsk:
 			asked := ""
 			in = ui.TextInput(c, &asked).Placeholder("Asked when you connect").Label("Password").Disabled(true)
-		case sourceIdentity:
+		case trust.SourceIdentity:
 			labels := lists.Map(engine.CloudIdentities(), db.Identity.Label)
 			if !slices.Contains(labels, f.identity) {
 				f.identity = labels[0] // the engine chosen now takes another
@@ -223,7 +201,7 @@ func (a *App) passwordField(c *ui.Context, f *connForm, cfg *db.Config) {
 	}).Error(f.showError(fieldPassword, live))
 	switch line := a.passwordNote(f); {
 	case line == "":
-	case source == sourceKeychain:
+	case source == trust.SourceKeychain:
 		fieldNote(c, line, note, c.Theme().Warning) // no keychain: unusual, said plainly
 	default:
 		fieldNote(c, line, note, widgets.PaletteOf(c).Muted).SingleLine()
@@ -241,7 +219,7 @@ func (a *App) optionalSecretNote(f *connForm, password, account, unneeded string
 		return "No system keychain is available on this computer to keep it."
 	}
 	cfg := f.config()
-	return keychainNote(secretKey(a.formID(f, &cfg), account))
+	return keychainNote(trust.KeychainKey(a.formID(f, &cfg), account))
 }
 
 // sentinelFields show how the connection logs in to the sentinels, which
@@ -265,10 +243,10 @@ func (a *App) sshSecretNote(f *connForm) string {
 	cfg := a.formID(f, &saved)
 	var accounts []string
 	if saved.SSH.KeyPassphrase != "" {
-		accounts = append(accounts, secretKey(cfg, "ssh-passphrase"))
+		accounts = append(accounts, trust.KeychainKey(cfg, "ssh-passphrase"))
 	}
 	if saved.SSH.Password != "" {
-		accounts = append(accounts, secretKey(cfg, "ssh-password"))
+		accounts = append(accounts, trust.KeychainKey(cfg, "ssh-password"))
 	}
 	switch {
 	case !a.st.Secrets().Available():

@@ -328,9 +328,9 @@ func TestIntegrationCancelFallback(t *testing.T) {
 			}
 			// The server goes on with the statement the dropped connection
 			// ran, holding its row, until the statement ends: killed here.
-			lost := s.mysqlID
+			lost := s.connectionID
 			defer d.SQL.Exec(fmt.Sprintf("KILL %d", lost))
-			s.mysqlID = c.target
+			s.connectionID = c.target
 			start := time.Now()
 			_, err = s.Exec(cancelAt(t, 200*time.Millisecond), "DO SLEEP(5)")
 			if !errors.Is(err, ErrTxLost) {

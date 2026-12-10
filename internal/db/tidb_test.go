@@ -418,13 +418,13 @@ func TestIntegrationTiDBActivity(t *testing.T) {
 	for _, page := range r.ActivityPages() {
 		got := read(page)
 		// TiDB lists a wait a moment after it begins.
-		want := "WAITING shop.customers " + Display(holder.mysqlID)
+		want := "WAITING shop.customers " + Display(holder.connectionID)
 		for deadline := time.Now().Add(4 * time.Second); page.Name == "Locks" && !slices.Contains(got, want) && time.Now().Before(deadline); {
 			time.Sleep(100 * time.Millisecond)
 			got = read(page)
 		}
 		if page.Name == "Locks" && !slices.Contains(got, want) {
-			t.Errorf("locks %q, holder %d", got, holder.mysqlID)
+			t.Errorf("locks %q, holder %d", got, holder.connectionID)
 		}
 	}
 	holder.Rollback(ctx)

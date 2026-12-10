@@ -15,8 +15,8 @@ import (
 	"dgopher/internal/redact"
 	"dgopher/internal/safety"
 	"dgopher/internal/sqltext"
-	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/editor"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -322,7 +322,7 @@ func (t *ConsoleTab) countThenAsk(op mongosh.Op, filter any, ask func(notes []st
 		defer cancel()
 		start := time.Now()
 		n, err := d.Count(ctx, database, op.Collection, filter)
-		t.a.Record(&cfg, audit.Event{Kind: audit.KindMongo, Database: database, Statement: collectionRef(op.Collection) + ".countDocuments(" + shellOf(filter) + ")",
+		t.a.Record(&cfg, audit.Event{Kind: audit.KindMongo, Database: database, Statement: collectionRef(op.Collection) + ".countDocuments(" + mongosh.Format(filter) + ")",
 			Purpose: purposeCount, Rows: -1, DurationMS: time.Since(start).Milliseconds(), Err: err})
 		note := fmt.Sprintf("It matches %s of %s, counted just now.", widgets.Count(n, "document"), op.Collection)
 		switch {
@@ -348,7 +348,7 @@ func (t *ConsoleTab) exec(gen int, op mongosh.Op, next func()) {
 	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
 	t.cancel = cancel
 	finish := t.a.StartJob(t.conn, "A statement of "+t.Title()+" is running: stopping ends it", cancel)
-	dataview.BackgroundResetOnPanic(t.a, func() {
+	host.BackgroundResetOnPanic(t.a, func() {
 		if gen == t.runGen {
 			t.running = false
 		}
@@ -460,7 +460,7 @@ func (t *ConsoleTab) loadMore(r *consoleResult, all bool) {
 	}
 	r.loading = true
 	cur := r.cursor
-	dataview.BackgroundResetOnPanic(t.a, func() { r.loading = false }, func() func() {
+	host.BackgroundResetOnPanic(t.a, func() { r.loading = false }, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
 		defer cancel()
 		start := time.Now()

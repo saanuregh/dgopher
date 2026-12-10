@@ -7,7 +7,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host/hosttest"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -15,7 +15,7 @@ import (
 // A subscription or MONITOR the network ended starts again once the
 // computer is online; one the user stopped stays stopped.
 func TestPubSubRestartsWhenOnline(t *testing.T) {
-	a := dataview.NewFakeHost(t)
+	a := hosttest.NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "r", Name: "Cache", Engine: db.Redis, Env: db.Production})
 	r := &Tab{a: a, conn: cn}
 	tt := ui.NewTester(a.View, 400, 200)

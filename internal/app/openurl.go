@@ -5,11 +5,11 @@ import (
 	"slices"
 	"strings"
 
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/fileimport"
 	"dgopher/internal/project"
-	"dgopher/internal/storage"
 	"dgopher/internal/ui/widgets"
 )
 
@@ -30,7 +30,7 @@ func (a *App) openURLPalette() {
 // project's: the recent URLs when nothing is, else Open and Import, or a
 // message saying why the URL cannot be opened.
 func (a *App) urlRows(p *project.Project, typed string) (rows []paletteItem, heading, message string) {
-	var creds []storage.Credential
+	var creds []cloudstorage.Credential
 	if p != nil {
 		creds = p.StorageCredentials
 	}
@@ -62,13 +62,13 @@ func (a *App) urlRows(p *project.Project, typed string) (rows []paletteItem, hea
 
 // uncoveredBucket is the kind and bucket of a cloud URL no credential
 // signs, for a new credential's Kind and Scope.
-func uncoveredBucket(creds []storage.Credential, url string) (storage.Kind, string, bool) {
-	if _, ok := storage.Signer(creds, url); ok {
+func uncoveredBucket(creds []cloudstorage.Credential, url string) (cloudstorage.Kind, string, bool) {
+	if _, ok := cloudstorage.Signer(creds, url); ok {
 		return "", "", false
 	}
-	scheme := storage.Scheme(url)
-	kind, ok := map[string]storage.Kind{"s3": storage.S3, "gs": storage.GCS, "r2": storage.R2,
-		"az": storage.Azure, "azure": storage.Azure, "abfss": storage.Azure}[storage.Service(url)]
+	scheme := cloudstorage.Scheme(url)
+	kind, ok := map[string]cloudstorage.Kind{"s3": cloudstorage.S3, "gs": cloudstorage.GCS, "r2": cloudstorage.R2,
+		"az": cloudstorage.Azure, "azure": cloudstorage.Azure, "abfss": cloudstorage.Azure}[cloudstorage.Service(url)]
 	if !ok {
 		return "", "", false
 	}
@@ -83,7 +83,7 @@ func uncoveredBucket(creds []storage.Credential, url string) (storage.Kind, stri
 // read from there: DuckDB reads CSV, JSON and Parquet remotely; Excel
 // and XML are read in Go, from local files only.
 func urlFormat(url string) (fileimport.Format, string) {
-	if !storage.IsURL(url) {
+	if !cloudstorage.IsURL(url) {
 		return "", urlNotSupported
 	}
 	format, ok := fileimport.FormatOf(url)
@@ -101,15 +101,15 @@ func urlFormat(url string) (fileimport.Format, string) {
 // urlSigner names what signs a read of url among creds: short, as a
 // recent URL's detail, and as the Open row says it. A credential's
 // environment is named when it is not Development.
-func urlSigner(creds []storage.Credential, url string) (short, signs string) {
-	if c, ok := storage.Signer(creds, url); ok {
+func urlSigner(creds []cloudstorage.Credential, url string) (short, signs string) {
+	if c, ok := cloudstorage.Signer(creds, url); ok {
 		env := ""
 		if c.Env != "" && c.Env != db.Development {
 			env = " · " + c.Env.Label()
 		}
 		return c.Name + env, c.Name + " signs" + env
 	}
-	switch storage.Service(url) {
+	switch cloudstorage.Service(url) {
 	case "s3":
 		return "AWS chain", "signed by your AWS chain (no storage credential)"
 	case "http", "https":

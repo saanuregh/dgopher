@@ -15,6 +15,7 @@ import (
 	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/editor"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -201,7 +202,7 @@ type Tab struct {
 	// runReads is whether the run reads rows, which a skeleton stands for
 	// while it lasts.
 	runReads bool
-	dataview.SessionTxState
+	host.SessionTxState
 
 	// resultSet is what the dock shows and a run adds to: the script's,
 	// or in the notebook the bound cell's.

@@ -152,6 +152,7 @@ func (clickhouseEngine) pingsOnReset() bool                        { return fals
 func (clickhouseEngine) execUnprepared() bool                      { return false }
 func (clickhouseEngine) bytesAreBinary() bool                      { return false }
 func (clickhouseEngine) cancelQuerySQL(int64) string               { return "" }
+func (clickhouseEngine) connectionIDSQL() string                   { return "" }
 func (clickhouseEngine) pingAfterError() bool                      { return false }
 func (clickhouseEngine) takesServerParameters() bool               { return true }
 func (clickhouseEngine) CopyFromStdin() bool                       { return false }
@@ -178,15 +179,22 @@ func (clickhouseEngine) setsAutocommitWords([]string, func() []string) (on, ok b
 	return false, false
 }
 
-func (clickhouseEngine) beginIsCompound([]string) bool    { return false }
-func (clickhouseEngine) SavepointBeginsTransaction() bool { return false }
-func (clickhouseEngine) OutsideTransaction(string) bool   { return false }
-func (clickhouseEngine) RollbackMayKeepChanges() bool     { return false }
-func (clickhouseEngine) RowCountWord() string             { return "changed" }
-func (clickhouseEngine) implicitTransactionsSQL() string  { return "" }
-func (clickhouseEngine) transactionStateSQL() string      { return "" }
-func (clickhouseEngine) driverCommitsStatements() bool    { return false }
-func (clickhouseEngine) ownRowCountSQL() string           { return "" }
+func (clickhouseEngine) beginIsCompound([]string) bool     { return false }
+func (clickhouseEngine) SavepointBeginsTransaction() bool  { return false }
+func (clickhouseEngine) OutsideTransaction(string) bool    { return false }
+func (clickhouseEngine) TableTransactionsSQL() string      { return "" }
+func (clickhouseEngine) TableKeepsTransactions([]any) bool { return true }
+func (clickhouseEngine) RollbackWarningsSQL() string       { return "" }
+func (clickhouseEngine) RollbackKeptChanges([][]any) bool  { return false }
+func (clickhouseEngine) RowCountWord() string              { return "changed" }
+func (clickhouseEngine) implicitTransactionsSQL() string   { return "" }
+func (clickhouseEngine) transactionStateSQL() string       { return "" }
+func (clickhouseEngine) driverCommitsStatements() bool     { return false }
+func (clickhouseEngine) ownRowCountSQL() string            { return "" }
+
+func (clickhouseEngine) driverTxState(context.Context, *sql.Conn, *int64) (TxState, bool) {
+	return TxNone, false
+}
 
 func (clickhouseEngine) Explain(statement string, analyze bool) (ExplainRun, bool) {
 	if analyze {

@@ -17,7 +17,7 @@ import (
 	"dgopher/internal/lists"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/optionalserver"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -549,7 +549,7 @@ func TestStoppedWorkReadsTxAgain(t *testing.T) {
 	q.Times().Then = func(err error) { told = err }
 	q.setTx(db.TxNone, db.TxNone)
 	q.endTxStopped()
-	if !errors.Is(told, dataview.ErrTxEndStopped) || q.Times().Then != nil || q.Running {
+	if !errors.Is(told, host.ErrTxEndStopped) || q.Times().Then != nil || q.Running {
 		t.Fatalf("after the stopped Commit: told %v, then kept %v, running %v", told, q.Times().Then != nil, q.Running)
 	}
 	testutil.WaitFor(t, tt, "the transaction read again", func() bool { return q.Tx == db.TxOpen })
@@ -1030,7 +1030,8 @@ func TestChangeGuardStatementsAreAudited(t *testing.T) {
 			return e.Statement == sql && e.Purpose == purpose && e.Kind == audit.KindStatement
 		})
 	}
-	if !audited(mysqlTransactionalSQL, purposeGuardEngine) || !audited("SHOW WARNINGS", purposeGuardKeptChanges) {
+	rules, _ := db.SQL(db.MySQL)
+	if !audited(rules.TableTransactionsSQL(), purposeGuardEngine) || !audited("SHOW WARNINGS", purposeGuardKeptChanges) {
 		t.Fatalf("the guard's reads are not audited: %+v", a.Events)
 	}
 	if ranTimes(a, "ROLLBACK") != 1 {

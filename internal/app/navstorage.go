@@ -6,11 +6,11 @@ import (
 	"slices"
 	"strings"
 
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/db"
 	"dgopher/internal/fileimport"
 	"dgopher/internal/keymap"
 	"dgopher/internal/project"
-	"dgopher/internal/storage"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
 
@@ -31,23 +31,23 @@ const (
 const cappedTip = "Listing stops at 10,000 objects; folders past that are missing. Open the folder or narrow the scope."
 
 // storageMark is the two letters of a credential's badge.
-func storageMark(k storage.Kind) string {
+func storageMark(k cloudstorage.Kind) string {
 	switch k {
-	case storage.R2:
+	case cloudstorage.R2:
 		return "R2"
-	case storage.GCS:
+	case cloudstorage.GCS:
 		return "GS"
-	case storage.Azure:
+	case cloudstorage.Azure:
 		return "AZ"
 	}
 	return "S3"
 }
 
 // credentialOf is the credential of p a storage node is of.
-func credentialOf(p *project.Project, n navNode) (storage.Credential, bool) {
-	i := slices.IndexFunc(p.StorageCredentials, func(c storage.Credential) bool { return c.ID == n.folder })
+func credentialOf(p *project.Project, n navNode) (cloudstorage.Credential, bool) {
+	i := slices.IndexFunc(p.StorageCredentials, func(c cloudstorage.Credential) bool { return c.ID == n.folder })
 	if i < 0 {
-		return storage.Credential{}, false
+		return cloudstorage.Credential{}, false
 	}
 	return p.StorageCredentials[i], true
 }
@@ -398,7 +398,7 @@ func (a *App) storageMenu(m *ui.Menu, p *project.Project, n navNode) {
 
 // openURLIn opens Open URL on a credential's scope, for the rest to be
 // typed.
-func (a *App) openURLIn(cred storage.Credential) {
+func (a *App) openURLIn(cred cloudstorage.Credential) {
 	a.openURLPalette()
 	a.palette.query = cred.Scope
 }

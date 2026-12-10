@@ -15,6 +15,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/export"
 	"dgopher/internal/settings"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -75,7 +76,7 @@ func runExport(a Host, x *exportState) {
 	}
 	job := "Exporting " + name + " of " + cfg.Name + stop
 	stopped := func() { x.running, x.err = false, "The export stopped on an internal error." }
-	RunJob(a, x.src.Conn, job, cancel, stopped, func() func() {
+	host.RunJob(a, x.src.Conn, job, cancel, stopped, func() func() {
 		defer cancel()
 		defer release()
 		var clip strings.Builder
@@ -111,7 +112,7 @@ func runExport(a Host, x *exportState) {
 			x.running = false
 			if err != nil {
 				x.err = "The export stopped: " + err.Error()
-				a.Notify(Notice{Started: started, Title: "Export failed", Body: name + " · " + NoticeError(err.Error())})
+				a.Notify(host.Notice{Started: started, Title: "Export failed", Body: name + " · " + host.NoticeError(err.Error())})
 				return
 			}
 			x.finished(a, exportResult{started: started, name: name, rows: n, tables: len(srcs), stopped: stopped, limit: limit,
@@ -192,7 +193,7 @@ func (x *exportState) finished(a Host, r exportResult) {
 	case len(stopped) > 0:
 		note = fmt.Sprintf(": the limit of %d rows stopped %s, with rows left", limit, strings.Join(stopped, ", "))
 	}
-	a.Notify(Notice{Started: r.started, Title: "Export finished", Body: fmt.Sprintf("%s of %s%s", widgets.Count(n, "row"), name, note)})
+	a.Notify(host.Notice{Started: r.started, Title: "Export finished", Body: fmt.Sprintf("%s of %s%s", widgets.Count(n, "row"), name, note)})
 	x.open = false
 	if r.toClip {
 		a.WriteClipboard(r.clip)

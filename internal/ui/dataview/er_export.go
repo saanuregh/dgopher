@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"dgopher/internal/db"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -39,7 +40,7 @@ func (e *ERTab) save(form string) {
 		name = e.focus.Name + "-diagram." + form
 	}
 	snapshot := e.snapshot()
-	FileDialog(e.a).Save(mygo.SaveDialogOptions{Title: "Save the Diagram", DefaultPath: name}, func(path string) {
+	host.FileDialog(e.a).Save(mygo.SaveDialogOptions{Title: "Save the Diagram", DefaultPath: name}, func(path string) {
 		e.writeTo(snapshot, form, path)
 	})
 }
@@ -61,10 +62,10 @@ func (e *ERTab) writeTo(snapshot *ERTab, form, path string) {
 	e.a.Post(func() {
 		if err != nil {
 			e.a.ShowReport(widgets.ErrorReportOf("The diagram was not saved", err))
-			e.a.Notify(Notice{Started: started, Title: "Diagram not saved", Body: filepath.Base(path) + "\n" + NoticeError(err.Error()), Tab: e})
+			e.a.Notify(host.Notice{Started: started, Title: "Diagram not saved", Body: filepath.Base(path) + "\n" + host.NoticeError(err.Error()), Tab: e})
 			return
 		}
-		e.a.Notify(Notice{Started: started, Title: "Diagram saved", Body: filepath.Base(path), Tab: e})
+		e.a.Notify(host.Notice{Started: started, Title: "Diagram saved", Body: filepath.Base(path), Tab: e})
 		e.a.Toast("Saved the diagram to "+filepath.Base(path), "", nil)
 	})
 }

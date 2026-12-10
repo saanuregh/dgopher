@@ -78,7 +78,7 @@ func BackupDuckDB(ctx context.Context, d *DB, statement string) error {
 		return err
 	}
 	defer conn.Close()
-	if state, ok := readTxState(ctx, conn); d.sharedTxOpen() || ok && state != TxNone {
+	if state, ok := readTxState(ctx, d.Config.Engine, conn); d.sharedTxOpen() || ok && state != TxNone {
 		return ErrBackupInTransaction
 	}
 	_, err = conn.ExecContext(ctx, statement)
@@ -113,7 +113,7 @@ func RestoreDuckDB(ctx context.Context, d *DB, run ToolRun) error {
 		return err
 	}
 	defer conn.Close()
-	if state, ok := readTxState(ctx, conn); d.sharedTxOpen() || ok && state != TxNone {
+	if state, ok := readTxState(ctx, d.Config.Engine, conn); d.sharedTxOpen() || ok && state != TxNone {
 		return ErrRestoreInTransaction
 	}
 	attach, copyAll, detach := run.Statements[0], run.Statements[1], run.Statements[2]

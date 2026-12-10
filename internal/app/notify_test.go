@@ -13,7 +13,7 @@ import (
 	"dgopher/internal/store"
 	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -94,16 +94,16 @@ func TestNotify(t *testing.T) {
 	a.deliverNotice = func(x alerting) { got = append(got, x) }
 	long := time.Now().Add(-time.Minute)
 
-	a.Notify(dataview.Notice{Started: long, Title: "Query finished", Body: "second", Tab: second})
-	a.Notify(dataview.Notice{Started: long, Title: "Query finished", Body: "first", Tab: first})
-	a.Notify(dataview.Notice{Started: long, Title: "Backed up", Body: "app-wide"})
+	a.Notify(host.Notice{Started: long, Title: "Query finished", Body: "second", Tab: second})
+	a.Notify(host.Notice{Started: long, Title: "Query finished", Body: "first", Tab: first})
+	a.Notify(host.Notice{Started: long, Title: "Backed up", Body: "app-wide"})
 	if len(got) != 1 || got[0].Body != "second" || got[0].window != other || !got[0].desktop || !got[0].sound {
 		t.Fatalf("with the main window focused: %+v", got)
 	}
 
 	focused[a.main] = false
-	a.Notify(dataview.Notice{Started: time.Now(), Title: "Query finished", Body: "quick", Tab: first})
-	a.Notify(dataview.Notice{AtRisk: true, Title: "Lost lite", ID: "route:lite"})
+	a.Notify(host.Notice{Started: time.Now(), Title: "Query finished", Body: "quick", Tab: first})
+	a.Notify(host.Notice{AtRisk: true, Title: "Lost lite", ID: "route:lite"})
 	if len(got) != 2 || got[1].Title != "Lost lite" || got[1].ID != "route:lite" || got[1].window != a.main {
 		t.Fatalf("quick work and work at risk: %+v", got[1:])
 	}
@@ -116,22 +116,22 @@ func TestNotify(t *testing.T) {
 		{settings.AlertSound, false, true},
 	} {
 		a.settings.NotifyLongWork = c.alert
-		a.Notify(dataview.Notice{Started: long, Title: "Query finished", Tab: first})
+		a.Notify(host.Notice{Started: long, Title: "Query finished", Tab: first})
 		if x := got[len(got)-1]; len(got) != 3 || x.desktop != c.desktop || x.sound != c.sound {
 			t.Fatalf("%q: %+v", c.alert, got[2:])
 		}
 		got = got[:2]
 	}
 	a.settings.NotifyLongWork, a.settings.NotifyAtRisk = settings.AlertOff, settings.AlertOff
-	a.Notify(dataview.Notice{Started: long, Title: "Query finished", Tab: first})
-	a.Notify(dataview.Notice{AtRisk: true, Title: "Lost lite"})
+	a.Notify(host.Notice{Started: long, Title: "Query finished", Tab: first})
+	a.Notify(host.Notice{AtRisk: true, Title: "Lost lite"})
 	if len(got) != 2 {
 		t.Fatalf("off: %+v", got[2:])
 	}
 
 	a.settings.NotifyLongWork = settings.AlertBoth
 	shown := false
-	a.Notify(dataview.Notice{Started: long, Title: "Query finished", Tab: second, Show: func() { shown = true }})
+	a.Notify(host.Notice{Started: long, Title: "Query finished", Tab: second, Show: func() { shown = true }})
 	a.lastFocused, a.window = a.main, a.main
 	got[2].onClick()
 	tt.Frame()

@@ -4,8 +4,8 @@ import (
 	"strings"
 	"time"
 
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/sqltext"
-	"dgopher/internal/storage"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -85,7 +85,7 @@ func bucketPathAt(text string, caret int, d sqltext.Dialect) (folder string, at 
 	if strings.ContainsAny(typed, "'\\\n") {
 		return "", 0, false
 	}
-	switch storage.Scheme(typed) {
+	switch cloudstorage.Scheme(typed) {
 	case "", "http", "https":
 		return "", 0, false
 	}

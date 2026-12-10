@@ -9,7 +9,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/netproxy"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -239,7 +239,7 @@ func (a *App) walletField(c *ui.Context, dir *string) {
 			if *dir == "" {
 				start, _ = os.UserHomeDir()
 			}
-			widgets.ChoosePath(dataview.FileDialog(a), mygo.OpenDialogOptions{Title: "Choose the Wallet's cwallet.sso", DefaultPath: start, ShowHiddenFiles: true}, func(chosen string) {
+			widgets.ChoosePath(host.FileDialog(a), mygo.OpenDialogOptions{Title: "Choose the Wallet's cwallet.sso", DefaultPath: start, ShowHiddenFiles: true}, func(chosen string) {
 				if a.connForm == form {
 					*dir = filepath.Dir(chosen) // the form's field, while the form is open
 				}
@@ -261,7 +261,7 @@ func (a *App) fileField(c *ui.Context, path *string, placeholder, title string) 
 				home, _ := os.UserHomeDir()
 				start = filepath.Join(home, ".ssh")
 			}
-			widgets.ChoosePath(dataview.FileDialog(a), mygo.OpenDialogOptions{Title: title, DefaultPath: start, ShowHiddenFiles: true}, func(chosen string) {
+			widgets.ChoosePath(host.FileDialog(a), mygo.OpenDialogOptions{Title: title, DefaultPath: start, ShowHiddenFiles: true}, func(chosen string) {
 				if a.connForm == form {
 					*path = chosen // the form's field, while the form is open
 				}

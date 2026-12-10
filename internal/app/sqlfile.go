@@ -3,8 +3,6 @@ package app
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -22,8 +20,7 @@ import (
 	"dgopher/internal/redact"
 	"dgopher/internal/safety"
 	"dgopher/internal/sqlfile"
-	"dgopher/internal/sqltext"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -58,12 +55,9 @@ type sqlFileRun struct {
 	dismiss  widgets.DismissGuard
 }
 
-// maxDangerous is how many destructive statements the summary names.
-const maxDangerous = 20
-
 // openSQLFileRun asks for a file of SQL to run on a connection's database.
 func (a *App) openSQLFileRun(cn *connection.Conn, database string) {
-	widgets.ChoosePath(dataview.FileDialog(a), mygo.OpenDialogOptions{Title: "Run SQL File on " + cn.Config.Name,
+	widgets.ChoosePath(host.FileDialog(a), mygo.OpenDialogOptions{Title: "Run SQL File on " + cn.Config.Name,
 		Filters: []mygo.FileFilter{{Name: "SQL files", Extensions: []string{"sql"}}, {Name: "All files", Extensions: []string{"*"}}}},
 		func(path string) { a.Connect(cn, func() { a.startSQLFileRun(cn, database, path, "") }) })
 }
@@ -72,13 +66,13 @@ func (a *App) openSQLFileRun(cn *connection.Conn, database string) {
 // and asks to run it; restore, when set, is what a restore writes into,
 // and the run is asked for as that restore is.
 func (a *App) startSQLFileRun(cn *connection.Conn, database, path, restore string) {
-	x := &sqlFileRun{open: true, conn: cn, database: database, path: path, restore: restore, stopOnError: true, reading: true, fileSurvey: fileSurvey{verbs: map[string]int{}}}
+	x := &sqlFileRun{open: true, conn: cn, database: database, path: path, restore: restore, stopOnError: true, reading: true, fileSurvey: fileSurvey{FileSurvey: safety.FileSurvey{Verbs: map[string]int{}}}}
 	a.sqlFile = x
 	ctx, cancel := context.WithCancel(context.Background())
 	x.cancel = cancel
 	cfg := cn.Config
 	signer := a.StorageSigner(cn)
-	dataview.BackgroundResetOnPanic(a, func() { x.reading, x.cancel = false, nil }, func() func() {
+	host.BackgroundResetOnPanic(a, func() { x.reading, x.cancel = false, nil }, func() func() {
 		defer cancel()
 		sum, err := surveySQLFile(ctx, &cfg, signer, path, &x.progress)
 		return func() {
@@ -96,29 +90,22 @@ func (a *App) startSQLFileRun(cn *connection.Conn, database, path, restore strin
 			x.fileSurvey = sum
 			// All or nothing where it can be: safer, and on SQLite, which
 			// syncs each statement it commits, far faster.
-			x.oneTx = cfg.Engine.TransactionalDDL() && !x.txControl
+			x.oneTx = cfg.Engine.TransactionalDDL() && !x.TxControl
 		}
 	})
 }
 
-// fileSurvey is what a file of SQL holds, as the safety policy reads it.
+// fileSurvey is what a file of SQL holds, as the safety policy reads it,
+// with the size and time of the file read, which a run checks.
 type fileSurvey struct {
-	size       int64
-	modTime    time.Time
-	hash       string
-	statements int
-	verbs      map[string]int
-	dangerous  []string // the first destructive statements, by line
-	more       int      // destructive statements past those
-	txControl  bool     // the file holds BEGIN, COMMIT and the like
-	verdict    safety.Verdict
+	size    int64
+	modTime time.Time
+	safety.FileSurvey
 }
 
-// surveySQLFile reads a file of SQL through, reviewing each statement as
-// the safety policy reviews an editor's, its writes to cloud files by
-// the credentials signer names, and counting what it holds.
+// surveySQLFile reads the file at path through (safety.SurveyFile).
 func surveySQLFile(ctx context.Context, cfg *db.Config, signer func(string) (string, db.Environment, bool), path string, progress *atomic.Int64) (fileSurvey, error) {
-	sum := fileSurvey{verbs: map[string]int{}}
+	sum := fileSurvey{FileSurvey: safety.FileSurvey{Verbs: map[string]int{}}}
 	f, err := os.Open(path)
 	if err != nil {
 		return sum, err
@@ -129,65 +116,16 @@ func surveySQLFile(ctx context.Context, cfg *db.Config, signer func(string) (str
 		return sum, err
 	}
 	sum.size, sum.modTime = info.Size(), info.ModTime()
-	h := sha256.New()
-	r := sqlfile.NewReader(io.TeeReader(f, h), db.LexDialect(cfg.Engine))
-	// begun is the line of the BEGIN of the transaction the file holds
-	// open, 0 for none; commits counts the statements that commit it
-	// implicitly, as MySQL's DDL does, which the prompt names up to
-	// maxImplicitCommits of.
-	begun, commits := 0, 0
-	const maxImplicitCommits = 5
-	for {
-		st, err := r.Next()
-		progress.Store(r.Read())
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return sum, err
-		}
-		if err := ctx.Err(); err != nil {
-			return sum, err
-		}
-		an := safety.Analyze(cfg, []string{st.SQL})
-		sum.statements++
-		verb := cmp.Or(an[0].Analysis.Verb, "other")
-		sum.verbs[verb]++
-		sum.txControl = sum.txControl || an[0].Analysis.Class == sqltext.Transaction
-		if an[0].Analysis.Dangerous {
-			if len(sum.dangerous) < maxDangerous {
-				sum.dangerous = append(sum.dangerous, fmt.Sprintf("line %d: %s", st.Line, widgets.OneLine(redact.Secrets(st.SQL), 100)))
-			} else {
-				sum.more++
-			}
-		}
-		sum.verdict.Add(safety.ReviewSQL(cfg, an))
-		sum.verdict.Add(safety.ReviewStorageWrites(cfg, an, signer))
-		if sum.verdict.Blocked != "" {
-			return sum, fmt.Errorf("line %d: %s", st.Line, sum.verdict.Blocked)
-		}
-		if begun > 0 && safety.CommitsImplicitly(cfg.Engine, an[0]) {
-			sum.verdict.Confirm = true
-			if commits++; commits <= maxImplicitCommits {
-				sum.verdict.Reasons = append(sum.verdict.Reasons, fmt.Sprintf("line %d: %s commits the transaction begun at line %d: if the file fails later, what ran up to it stays", st.Line, verb, begun))
-			}
-			begun = 0
-		}
-		switch {
-		case safety.BeginsTransaction(an[0]):
-			begun = st.Line
-		case safety.CommitsOrRollsBack(cfg.Engine, an[0]):
-			begun = 0
-		}
-	}
-	if commits > maxImplicitCommits {
-		sum.verdict.Reasons = append(sum.verdict.Reasons, fmt.Sprintf("%d more statements commit a transaction the file began", commits-maxImplicitCommits))
-	}
-	sum.hash = hex.EncodeToString(h.Sum(nil))
-	if sum.statements == 0 {
-		return sum, errors.New("the file holds no statements")
-	}
-	return sum, nil
+	sum.FileSurvey, err = safety.SurveyFile(ctx, cfg, signer, f, progress)
+	return sum, err
+}
+
+// dangerousLines are the survey's destructive statements as the dialog
+// names them, each on a line.
+func (s *fileSurvey) dangerousLines() []string {
+	return lists.Map(s.Dangerous, func(d safety.FileStatement) string {
+		return fmt.Sprintf("line %d: %s", d.Line, widgets.OneLine(d.SQL, 100))
+	})
 }
 
 func (a *App) sqlFileView(c *ui.Context) {
@@ -204,7 +142,7 @@ func (a *App) sqlFileView(c *ui.Context) {
 					ui.Text(c, "Reading the file: "+widgets.HumanBytes(x.progress.Load())).TextColor(pal.Muted)
 				})
 				c.After(200 * time.Millisecond)
-			case x.statements > 0:
+			case x.Statements > 0:
 				a.sqlFileSummary(c, x)
 			}
 			if x.running || x.finished {
@@ -216,7 +154,7 @@ func (a *App) sqlFileView(c *ui.Context) {
 					if x.size > 0 {
 						pct = float64(x.progress.Load()) / float64(x.size) * 100
 					}
-					ui.Text(c, fmt.Sprintf("%d of %d statements run (%.0f%% of the file)", x.done.Load(), x.statements, pct)).TextColor(pal.Muted)
+					ui.Text(c, fmt.Sprintf("%d of %d statements run (%.0f%% of the file)", x.done.Load(), x.Statements, pct)).TextColor(pal.Muted)
 				})
 			}
 			for _, f := range x.failures {
@@ -231,9 +169,9 @@ func (a *App) sqlFileView(c *ui.Context) {
 				widgets.DismissButton(c, busy, x.finished, x.cancel, func() { x.open = false })
 				if !x.finished {
 					why := cmp.Or(widgets.When(x.reading, "The file is being read"), widgets.When(x.running, "The file is running"),
-						widgets.When(x.err != "", "The file could not be read"), widgets.When(x.statements == 0, "The file has no statement"))
+						widgets.When(x.err != "", "The file could not be read"), widgets.When(x.Statements == 0, "The file has no statement"))
 					var run ui.Element
-					if len(x.dangerous) > 0 {
+					if len(x.Dangerous) > 0 {
 						run = widgets.DangerButton(c.Key("run"), "Run", why)
 					} else {
 						run = widgets.Unavailable(ui.PrimaryButton(c.Key("run"), "Run"), why)
@@ -259,23 +197,23 @@ func (a *App) sqlFileView(c *ui.Context) {
 func (a *App) sqlFileSummary(c *ui.Context, x *sqlFileRun) {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
-	verbs := make([]string, 0, len(x.verbs))
-	for v := range x.verbs {
+	verbs := make([]string, 0, len(x.Verbs))
+	for v := range x.Verbs {
 		verbs = append(verbs, v)
 	}
 	sort.Slice(verbs, func(i, j int) bool {
-		return x.verbs[verbs[i]] > x.verbs[verbs[j]] || x.verbs[verbs[i]] == x.verbs[verbs[j]] && verbs[i] < verbs[j]
+		return x.Verbs[verbs[i]] > x.Verbs[verbs[j]] || x.Verbs[verbs[i]] == x.Verbs[verbs[j]] && verbs[i] < verbs[j]
 	})
-	parts := lists.Map(verbs, func(v string) string { return fmt.Sprintf("%d %s", x.verbs[v], v) })
-	ui.Text(c, fmt.Sprintf("%s in %s: %s.", widgets.Count(x.statements, "statement"), widgets.HumanBytes(x.size), strings.Join(parts, ", "))).FontSize(widgets.TextBody)
-	if len(x.dangerous) > 0 {
+	parts := lists.Map(verbs, func(v string) string { return fmt.Sprintf("%d %s", x.Verbs[v], v) })
+	ui.Text(c, fmt.Sprintf("%s in %s: %s.", widgets.Count(x.Statements, "statement"), widgets.HumanBytes(x.size), strings.Join(parts, ", "))).FontSize(widgets.TextBody)
+	if len(x.Dangerous) > 0 {
 		ui.Column(c).Gap(2).Padding(8, 10).Radius(widgets.RadiusMedium).Background(widgets.TintNotice(th.Danger)).Children(func() {
 			ui.Text(c, "It destroys data:").Bold().FontSize(widgets.TextSmall).TextColor(th.Danger)
-			for _, d := range x.dangerous {
+			for _, d := range x.dangerousLines() {
 				ui.Text(c, d).Font(widgets.MonoFont).FontSize(widgets.TextMeta).SingleLine()
 			}
-			if x.more > 0 {
-				ui.Text(c, fmt.Sprintf("and %d more", x.more)).FontSize(widgets.TextSmall).TextColor(pal.Muted)
+			if x.More > 0 {
+				ui.Text(c, fmt.Sprintf("and %d more", x.More)).FontSize(widgets.TextSmall).TextColor(pal.Muted)
 			}
 		})
 	}
@@ -285,7 +223,7 @@ func (a *App) sqlFileSummary(c *ui.Context, x *sqlFileRun) {
 		switch {
 		case !x.conn.Config.Engine.TransactionalDDL():
 			why = x.conn.Config.Engine.Label() + " cannot hold schema changes in a transaction."
-		case x.txControl:
+		case x.TxControl:
 			why = "The file begins and ends transactions of its own."
 		}
 		ui.Checkbox(c, &x.oneTx, "In one transaction: all or nothing").Disabled(why != "" || x.running || x.finished)
@@ -305,7 +243,7 @@ func (a *App) sqlFileSummary(c *ui.Context, x *sqlFileRun) {
 // writes it holds. The verdict each statement is checked against as it
 // runs stays the survey's.
 func (a *App) confirmSQLFile(x *sqlFileRun) {
-	v := x.verdict
+	v := x.Verdict
 	title, action := "Run "+filepath.Base(x.path)+"?", "Run"
 	if x.restore != "" {
 		rv := restoreVerdict(x.conn, x.restore)
@@ -320,9 +258,9 @@ func (a *App) confirmSQLFile(x *sqlFileRun) {
 		// The connection's name, which a production bucket's lists with it.
 		v.TypeName, v.TypeWhat = true, ""
 	}
-	preview := fmt.Sprintf("%s of %s", widgets.Count(x.statements, "statement"), filepath.Base(x.path))
-	if len(x.dangerous) > 0 {
-		preview += ", among them:\n" + strings.Join(x.dangerous, "\n")
+	preview := fmt.Sprintf("%s of %s", widgets.Count(x.Statements, "statement"), filepath.Base(x.path))
+	if len(x.Dangerous) > 0 {
+		preview += ", among them:\n" + strings.Join(x.dangerousLines(), "\n")
 	}
 	a.AskConfirm(x.conn, v, title, action, preview, func() { a.runSQLFile(x) })
 }
@@ -346,9 +284,9 @@ func (a *App) runSQLFile(x *sqlFileRun) {
 	cn := x.conn
 	run := &sqlFileJob{
 		x: x, cfg: cn.Config, database: x.database,
-		approved: x.verdict, stopOnError: x.stopOnError, oneTx: x.oneTx,
+		approved: x.Verdict, stopOnError: x.stopOnError, oneTx: x.oneTx,
 		signer: a.StorageSigner(cn),
-		path:   x.path, hash: x.hash,
+		path:   x.path, hash: x.Hash,
 		pool:   cn.DB(),
 		loaded: map[string]int64{},
 	}
@@ -361,7 +299,7 @@ func (a *App) runSQLFile(x *sqlFileRun) {
 	stopped := func() {
 		x.running, x.finished, x.cancel, x.err = false, true, nil, "The file stopped on an internal error."
 	}
-	dataview.RunJob(a, cn, job, cancel, stopped, func() func() {
+	host.RunJob(a, cn, job, cancel, stopped, func() func() {
 		defer cancel()
 		err := a.executeSQLFile(ctx, run)
 		if err != nil && run.oneTx {
@@ -382,7 +320,7 @@ func (a *App) runSQLFile(x *sqlFileRun) {
 				title = fmt.Sprintf("SQL file finished with %d errors", len(failures))
 			}
 			cn.ForgetCatalog()
-			a.Notify(dataview.Notice{Started: started, Title: title, Body: filepath.Base(path) + " on " + cfg.Name})
+			a.Notify(host.Notice{Started: started, Title: title, Body: filepath.Base(path) + " on " + cfg.Name})
 		}
 	})
 }

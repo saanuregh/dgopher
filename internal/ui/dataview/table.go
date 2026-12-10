@@ -12,6 +12,7 @@ import (
 	"dgopher/internal/keymap"
 	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/editor"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -39,7 +40,7 @@ type TableTab struct {
 	ending bool
 	// diagram is the Diagram page, read when first shown.
 	diagram *ERTab
-	SessionTxState
+	host.SessionTxState
 	closed bool
 
 	columns []db.Column
@@ -122,10 +123,10 @@ func (t *TableTab) Close() {
 		t.a.Record(&t.Conn.Config, audit.Event{Kind: audit.KindStatement, Database: t.Database, Statement: "ROLLBACK", Detail: "the tab closed with its transaction open"})
 	}
 	go func() {
-		defer RecoverBackground(t.a.Post, t.a.ShowReport, nil)
+		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
 		closeCursor()
 		if sess != nil {
-			CloseSession(t.a, name, sess)
+			host.CloseSession(t.a, name, sess)
 		}
 	}()
 }
@@ -202,7 +203,7 @@ func (t *TableTab) endTx(commit bool) {
 	}
 	t.ending = true
 	go func() {
-		defer RecoverBackground(t.a.Post, t.a.ShowReport, t.endTxStopped)
+		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, t.endTxStopped)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		var err error
@@ -216,11 +217,11 @@ func (t *TableTab) endTx(commit bool) {
 		}
 		// A stale tab's COMMIT or ROLLBACK the connection refused was never
 		// sent: it is said, not audited.
-		title, notEnded, refused := NotEnded(err, commit)
+		title, notEnded, refused := host.NotEnded(err, commit)
 		if !refused {
 			t.a.RecordRun(cfg, audit.KindStatement, database, stmt, -1, time.Since(start), err)
 		}
-		own, inside := SessionTx(sess)
+		own, inside := host.SessionTx(sess)
 		t.a.Post(func() {
 			t.ending = false
 			t.setTx(own, inside)
@@ -239,53 +240,15 @@ func (t *TableTab) endTx(commit bool) {
 	}()
 }
 
-// InsideTxLabel says, on a tab's bar, that its statements run inside a
-// transaction another session began on the connection every tab of conn
-// shares; owner names the tab that began it, "" when unknown.
-func InsideTxLabel(owner, conn string, tx db.TxState) string {
-	who := txOwnerName(owner)
-	if tx == db.TxFailed {
-		return fmt.Sprintf("Inside %s's transaction, which failed: %s must roll it back.", who, who)
-	}
-	return fmt.Sprintf("Inside %s's transaction: every tab of %s shares one connection, so this tab's changes commit or roll back with it.", who, conn)
-}
-
-// InsideTxEndText says why a tab does not run a statement, typed as verb,
-// that would end the transaction its statements run inside: another
-// session began it, as SessionTxState.RefuseEndInside says of the tab's
-// buttons.
-func InsideTxEndText(owner, verb string) string {
-	return insideTxText(owner, "commit or roll it back there, not with "+verb+" here")
-}
-
-// InsideTxBeginText is why a tab inside owner's transaction is refused a
-// statement beginning one, verb: it cannot begin one inside it.
-func InsideTxBeginText(owner, verb string) string {
-	return insideTxText(owner, verb+" here cannot begin another inside it; commit or roll it back there first")
-}
-
-// insideTxText says that the transaction a tab's statements run inside is
-// owner's, then what the tab is to do, then that its changes are in it.
-func insideTxText(owner, todo string) string {
-	return fmt.Sprintf("The transaction is %s's, which began it: %s. This tab's changes are in it too.", txOwnerName(owner), todo)
-}
-
 // noSavepointsText says why changes are not applied in an open
 // transaction on an engine without savepoints: a failed one would abort
 // the whole transaction, the tab's own or, when inside is set, owner's.
 func noSavepointsText(engine, owner string, inside bool) string {
 	why := engine + " has no savepoints, so a failed change could not be undone on its own and would abort the whole transaction"
 	if inside {
-		return fmt.Sprintf("%s, which is %s's: commit or roll it back there first.", why, txOwnerName(owner))
+		return fmt.Sprintf("%s, which is %s's: commit or roll it back there first.", why, host.TxOwnerName(owner))
 	}
 	return why + ": commit or roll back this tab's transaction first."
-}
-
-func txOwnerName(owner string) string {
-	if owner == "" {
-		return "another session"
-	}
-	return owner
 }
 
 // RequestReload reads the Data page's rows again, once the user agrees to
@@ -497,7 +460,7 @@ func (t *TableTab) editStructure() {
 	}
 	t.readingDesign = true
 	poolOf, obj := t.Conn.PoolFor(t.Database), t.Object
-	BackgroundResetOnPanic(t.a, func() { t.readingDesign = false }, func() func() {
+	host.BackgroundResetOnPanic(t.a, func() { t.readingDesign = false }, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		d, err := poolOf(ctx)

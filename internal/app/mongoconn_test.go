@@ -10,6 +10,7 @@ import (
 	"dgopher/internal/audit"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/trust"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -26,10 +27,10 @@ func TestSecretKeyByFamily(t *testing.T) {
 		"redis":           "conn/r/e180149bfffb/password",
 		"redis legacy":    "conn/r/e180149bfffb/password",
 	}, func(add func(key, got string)) {
-		add("postgres", secretKey(&pg, "password"))
-		add("postgres legacy", legacySecretKey(&pg, "password"))
-		add("redis", secretKey(&rd, "password"))
-		add("redis legacy", legacySecretKey(&rd, "password"))
+		add("postgres", trust.KeychainKey(&pg, "password"))
+		add("postgres legacy", trust.LegacyKeychainKey(&pg, "password"))
+		add("redis", trust.KeychainKey(&rd, "password"))
+		add("redis legacy", trust.LegacyKeychainKey(&rd, "password"))
 	})
 
 	base := db.Config{ID: "m", Engine: db.MongoDB, Host: "h", Port: 27017, User: "u", Database: "admin"}
@@ -54,16 +55,16 @@ func TestSecretKeyByFamily(t *testing.T) {
 	keys["other replica set"] = otherSet
 	seen := map[string]string{}
 	for name, cfg := range keys {
-		k := secretKey(&cfg, "password")
+		k := trust.KeychainKey(&cfg, "password")
 		if other, ok := seen[k]; ok {
 			t.Errorf("%s and %s share the key %s", name, other, k)
 		}
 		seen[k] = name
-		if legacySecretKey(&cfg, "password") != k {
+		if trust.LegacyKeychainKey(&cfg, "password") != k {
 			t.Errorf("%s: the legacy key differs from the key", name)
 		}
 	}
-	if sharedFingerprint(&hosts, "d") == sharedFingerprint(&otherHosts, "d") {
+	if trust.Fingerprint(&hosts, "d") == trust.Fingerprint(&otherHosts, "d") {
 		t.Error("the shared fingerprint ignores the MongoDB hosts")
 	}
 }

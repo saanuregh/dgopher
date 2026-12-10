@@ -16,7 +16,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/redisserver"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host/hosttest"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -24,7 +24,7 @@ import (
 func TestRedisBrowser(t *testing.T) {
 	testutil.Integration(t)
 	rs := redisserver.Get(t)
-	a := dataview.NewFakeHost(t)
+	a := hosttest.NewFakeHost(t)
 	cfg := db.Config{ID: "r", Name: "Cache", Engine: db.Engine(rs.Engine), Host: redisserver.Host, Port: rs.Port, Database: "2", Env: db.Staging}
 	cn := a.AddConn(cfg)
 	ctx := context.Background()
@@ -306,7 +306,7 @@ func TestRedisBrowser(t *testing.T) {
 func TestRedisModules(t *testing.T) {
 	testutil.Integration(t)
 	rs := redisserver.Get(t)
-	a := dataview.NewFakeHost(t)
+	a := hosttest.NewFakeHost(t)
 	cfg := db.Config{ID: "r8", Name: "Redis 8", Engine: db.Engine(rs.Engine), Host: redisserver.Host, Port: rs.ModulesPort, Env: db.Development}
 	cn := a.AddConn(cfg)
 	ctx := context.Background()
@@ -475,7 +475,7 @@ func TestConsoleLogCap(t *testing.T) {
 func TestMonitorMorphs(t *testing.T) {
 	testutil.Integration(t)
 	rs := redisserver.Get(t)
-	a := dataview.NewFakeHost(t)
+	a := hosttest.NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "r", Name: "Cache", Engine: db.Engine(rs.Engine), Host: redisserver.Host, Port: rs.Port, Database: "2", Env: db.Staging})
 	tt := ui.NewTester(a.View, 1360, 860)
 	a.Connect(cn, func() { a.AddTab(New(a, cn)) })

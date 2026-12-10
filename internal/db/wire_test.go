@@ -159,7 +159,7 @@ func wireCycle(t *testing.T, cfg Config, ping, begin, commit, rollback []string)
 	if _, err := conn.ExecContext(ctx, "BEGIN"); err != nil {
 		t.Fatal(err)
 	}
-	state, ok := readTxState(ctx, conn)
+	state, ok := readTxState(ctx, d.Config.Engine, conn)
 	if !ok || state != TxOpen {
 		t.Fatalf("transaction read through the wrapper: %v %v", state, ok)
 	}

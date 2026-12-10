@@ -4,6 +4,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"dgopher/internal/connection"
+	"dgopher/internal/mongosh"
 )
 
 // NewCollection opens a collection's documents, found at once.
@@ -17,5 +18,5 @@ func shortID(v bson.RawValue) string {
 		h := v.ObjectID().Hex()
 		return h[:6] + "…" + h[len(h)-4:]
 	}
-	return shellLine(v)
+	return mongosh.FormatValue(v)
 }

@@ -175,7 +175,7 @@ func TestDistinctValuesFilter(t *testing.T) {
 	a.dialogs.distinct.values[0].checked = true
 	a.dialogs.distinct.apply(rowCond{col: col, op: "in", vals: []any{first.v}})
 	testutil.WaitFor(t, tt, "filtered rows", func() bool { return !tb.view.loading && strings.Contains(tb.view.where, "IN (") })
-	if int64(len(tb.view.src.Rows)) != min(first.count, int64(a.settings.PageSize)) {
+	if int64(len(tb.view.src.Rows)) != min(first.count, int64(a.Settings().PageSize)) {
 		t.Fatalf("%d rows, want %d", len(tb.view.src.Rows), first.count)
 	}
 }

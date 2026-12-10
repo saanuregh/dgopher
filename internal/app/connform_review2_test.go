@@ -13,6 +13,7 @@ import (
 	"dgopher/internal/store"
 	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
+	"dgopher/internal/trust"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -59,7 +60,7 @@ func TestUntickedSSHWayDeletesUnreadSecret(t *testing.T) {
 	if f.err != "" {
 		t.Fatal(f.err)
 	}
-	if pw, _ := sec.stored(secretKey(&saved, "ssh-password")); pw != "" {
+	if pw, _ := sec.stored(trust.KeychainKey(&saved, "ssh-password")); pw != "" {
 		t.Fatalf("the unticked password is still kept: %q", pw)
 	}
 	a.openConnForm(cn)
@@ -82,14 +83,14 @@ func TestUntickedKeyFileDeletesOldSecrets(t *testing.T) {
 		t.Fatal(f.err)
 	}
 	for _, what := range []string{"ssh-passphrase", "ssh-password"} {
-		if v, _ := sec.stored(secretKey(&saved, what)); v != "" {
+		if v, _ := sec.stored(trust.KeychainKey(&saved, what)); v != "" {
 			t.Errorf("%s still under the old key: %q", what, v)
 		}
 	}
-	if v, _ := sec.stored(secretKey(&cn.Config, "ssh-password")); v != "sp" {
+	if v, _ := sec.stored(trust.KeychainKey(&cn.Config, "ssh-password")); v != "sp" {
 		t.Errorf("the password under its new key: %q", v)
 	}
-	if v, _ := sec.stored(secretKey(&cn.Config, "ssh-passphrase")); v != "" {
+	if v, _ := sec.stored(trust.KeychainKey(&cn.Config, "ssh-passphrase")); v != "" {
 		t.Errorf("a passphrase under the new key: %q", v)
 	}
 }

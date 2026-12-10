@@ -1,7 +1,7 @@
-// Package storage models a project's cloud storage credentials and reads
+// Package cloudstorage models a project's cloud storage credentials and reads
 // storage URLs out of SQL. It is pure: it neither opens a database nor
 // draws anything, so the DuckDB open path and the UI share one set of rules.
-package storage
+package cloudstorage
 
 import (
 	"errors"

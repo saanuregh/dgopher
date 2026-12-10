@@ -18,6 +18,7 @@ import (
 	"dgopher/internal/store"
 	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
+	"dgopher/internal/trust"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -153,13 +154,13 @@ func TestFormErrorField(t *testing.T) {
 		{"proxy without port", nil, func(_ *App, f *connForm) { f.proxy, f.cfg.Proxy.Host = 1, "proxy" }, fieldProxyPort, false},
 		{"identity without verified TLS", nil, func(a *App, f *connForm) {
 			a.syncEngineChoice(f, db.MySQL)
-			f.source = passwordSources[sourceIdentity]
+			f.source = passwordSources[trust.SourceIdentity]
 		}, fieldTLS, false},
 		{"project", nil, func(_ *App, f *connForm) { f.project = nil }, fieldProject, true},
-		{"variable not allowed", nil, func(_ *App, f *connForm) { f.source, f.cfg.PasswordEnv = passwordSources[sourceEnv], "HOME" }, fieldPassword, false},
+		{"variable not allowed", nil, func(_ *App, f *connForm) { f.source, f.cfg.PasswordEnv = passwordSources[trust.SourceEnv], "HOME" }, fieldPassword, false},
 		{"color", nil, func(_ *App, f *connForm) { f.cfg.Color = "red" }, fieldColor, false},
 		{"command unreadable", nil, func(_ *App, f *connForm) {
-			f.source, f.cfg.PasswordCommand = passwordSources[sourceCommand], `op read "x`
+			f.source, f.cfg.PasswordCommand = passwordSources[trust.SourceCommand], `op read "x`
 		}, fieldPassword, false},
 		{"SSH command unreadable", nil, func(_ *App, f *connForm) {
 			ssh(f)

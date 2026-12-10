@@ -7,12 +7,12 @@ import (
 	agent "github.com/saanuregh/agent-cli-connector/bindings/go"
 
 	"dgopher/internal/ui/chat"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 )
 
 // FakeAgent has the chats talk to the agent library's fake, which replies
 // with the message it was sent, until the test ends.
-func FakeAgent(t dataview.TB) {
+func FakeAgent(t host.TB) {
 	saved := chat.OpenClient
 	t.Cleanup(func() { chat.OpenClient = saved })
 	chat.OpenClient = func(ctx context.Context, _ string) (*agent.Client, string, error) {

@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"dgopher/internal/db"
 )
 
 // A filter's listing keeps the files at the folder's level though a
@@ -35,7 +37,7 @@ func TestFilterListingKeepsLevelFiles(t *testing.T) {
 	// Buckets name objects with '/'; DuckDB lists local files on Windows
 	// with '\'.
 	prefix := filepath.ToSlash(dir) + "/"
-	files, err := globObjects(context.Background(), d, prefix, "a", nil)
+	files, err := db.GlobObjects(context.Background(), d, prefix, "a", listCap, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

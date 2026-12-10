@@ -13,6 +13,7 @@ import (
 	"dgopher/internal/project"
 	"dgopher/internal/store"
 	"dgopher/internal/testutil"
+	"dgopher/internal/trust"
 	"dgopher/internal/ui/dashboard"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
@@ -56,7 +57,7 @@ func TestRenameConn(t *testing.T) {
 	if err := a.saveSecrets(&withPassword, true, nil); err != nil {
 		t.Fatal(err)
 	}
-	oldKey, oldTrust := secretKey(&cn.Config, "password"), trustKey(cn)
+	oldKey, oldTrust := trust.KeychainKey(&cn.Config, "password"), trustKey(cn)
 	a.trust(cn)
 	tt := ui.NewTester(a.view, 1000, 700)
 	a.openQueryFile(p, "a.sql", nil)
@@ -123,7 +124,7 @@ func TestRenameConn(t *testing.T) {
 			t.Errorf("%s keys %v", name, all)
 		}
 	}
-	if pw, err := a.st.Secrets().Get(secretKey(&cn.Config, "password")); pw != "pw" || err != nil {
+	if pw, err := a.st.Secrets().Get(trust.KeychainKey(&cn.Config, "password")); pw != "pw" || err != nil {
 		t.Errorf("the password under the new ID: %q, %v", pw, err)
 	}
 	if _, err := a.st.Secrets().Get(oldKey); !errors.Is(err, store.ErrNotFound) {
@@ -137,7 +138,7 @@ func TestRenameConn(t *testing.T) {
 	}
 }
 
-// A password kept only under the key of before (legacySecretKey) moves
+// A password kept only under the key of before (trust.LegacyKeychainKey) moves
 // there under the new ID: it still asks to be typed once, never sent where
 // the rule has not seen it go.
 func TestRenameConnKeepsOldPasswordAsking(t *testing.T) {
@@ -145,10 +146,10 @@ func TestRenameConnKeepsOldPasswordAsking(t *testing.T) {
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "localhost", Port: 5432, User: "u",
 		Proxy: db.ProxyConfig{Kind: "socks5", Host: "proxy", Port: 1080}})
 	a.saveProject(a.projects[0])
-	if secretKey(&cn.Config, "password") == legacySecretKey(&cn.Config, "password") {
+	if trust.KeychainKey(&cn.Config, "password") == trust.LegacyKeychainKey(&cn.Config, "password") {
 		t.Fatal("the proxy does not set the keys apart")
 	}
-	if err := a.st.Secrets().Set(legacySecretKey(&cn.Config, "password"), "pw"); err != nil {
+	if err := a.st.Secrets().Set(trust.LegacyKeychainKey(&cn.Config, "password"), "pw"); err != nil {
 		t.Fatal(err)
 	}
 	if !a.passwordLost(&cn.Config) {
@@ -160,7 +161,7 @@ func TestRenameConnKeepsOldPasswordAsking(t *testing.T) {
 	if !a.passwordLost(&cn.Config) {
 		t.Error("after the new ID, the old key's password is used without asking")
 	}
-	if pw, err := a.st.Secrets().Get(legacySecretKey(&cn.Config, "password")); pw != "pw" || err != nil {
+	if pw, err := a.st.Secrets().Get(trust.LegacyKeychainKey(&cn.Config, "password")); pw != "pw" || err != nil {
 		t.Errorf("the old key's password under the new ID: %q, %v", pw, err)
 	}
 }
@@ -196,10 +197,10 @@ func TestRenameConnUndone(t *testing.T) {
 	if filters["lite/main.t"] == nil || filters["lite2/main.t"] != nil {
 		t.Errorf("after the failed rename: filters %v", filters)
 	}
-	if pw, err := a.st.Secrets().Get(secretKey(&cn.Config, "password")); pw != "pw" || err != nil {
+	if pw, err := a.st.Secrets().Get(trust.KeychainKey(&cn.Config, "password")); pw != "pw" || err != nil {
 		t.Errorf("the password under the old ID: %q, %v", pw, err)
 	}
-	if _, err := a.st.Secrets().Get(secretKey(&renamed, "password")); !errors.Is(err, store.ErrNotFound) {
+	if _, err := a.st.Secrets().Get(trust.KeychainKey(&renamed, "password")); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("a password is left under the new ID: %v", err)
 	}
 }
@@ -301,10 +302,10 @@ func TestConnFormIDAndHostLeaveNoSecret(t *testing.T) {
 	testutil.WaitFor(t, tt, "the form saved", func() bool { return !f.open })
 	stale := cn.Config
 	stale.Host = "localhost"
-	if _, err := a.st.Secrets().Get(secretKey(&stale, "password")); !errors.Is(err, store.ErrNotFound) {
+	if _, err := a.st.Secrets().Get(trust.KeychainKey(&stale, "password")); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("a password is left under the new ID for the old server: %v", err)
 	}
-	if pw, err := a.st.Secrets().Get(secretKey(&cn.Config, "password")); pw != "pw" || err != nil {
+	if pw, err := a.st.Secrets().Get(trust.KeychainKey(&cn.Config, "password")); pw != "pw" || err != nil {
 		t.Errorf("the password for the new server: %q, %v", pw, err)
 	}
 }
