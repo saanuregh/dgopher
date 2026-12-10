@@ -89,14 +89,15 @@ func TestQueryFlow(t *testing.T) {
 	testutil.Snapshot(t, tt, "confirm-dev")
 	a.confirm = nil
 
-	// On production, it needs the connection's name typed.
+	// On production, it needs the connection's name typed. It asks once
+	// the plan's scans are checked and the rows counted on the server.
 	a.NewQueryTab(a.conns[1], "", "DELETE FROM shop.orders;")
 	testutil.WaitFor(t, tt, "prod tab", func() bool { return a.current.tabs().Len() == 2 })
 	pq := a.current.tabs().At(1).(*query.Tab)
 	testutil.SetCaret(tt, pq.Editor, 3)
 	pq.Run(query.RunStatement)
-	tt.Frame()
-	if a.confirm == nil || !a.confirm.TypeName {
+	testutil.WaitFor(t, tt, "the production question", func() bool { return a.confirm != nil })
+	if !a.confirm.TypeName {
 		t.Fatalf("DELETE without WHERE on production: confirm %+v", a.confirm)
 	}
 	testutil.Snapshot(t, tt, "confirm-prod")
@@ -107,10 +108,7 @@ func TestQueryFlow(t *testing.T) {
 	pq.Editor.SetText("UPDATE shop.orders SET status = 'paid' WHERE id = 1;")
 	testutil.SetCaret(tt, pq.Editor, 3)
 	pq.Run(query.RunStatement)
-	tt.Frame()
-	if a.confirm == nil {
-		t.Fatal("an UPDATE on production ran without asking")
-	}
+	testutil.WaitFor(t, tt, "the UPDATE's production question", func() bool { return a.confirm != nil })
 	a.confirm.Open = false
 	a.confirm.OnConfirm()
 	a.confirm = nil

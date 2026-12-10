@@ -129,6 +129,7 @@ type PendingRequest struct {
 type TB interface {
 	Helper()
 	TempDir() string
+	Error(args ...any)
 	Fatal(args ...any)
 	Cleanup(func())
 }

@@ -71,3 +71,42 @@ func openTestFiles() []string {
 	}
 	return open
 }
+
+// StillOpen says, on Windows, that a file is still open 2 s after the
+// test closed what opened it, with the goroutines then in database/sql
+// or the SQLite driver, which say whether this process holds it: Windows
+// cannot remove an open file, so the test's folder would not be removed
+// either. It is "" elsewhere, and for a file released or missing.
+func StillOpen(path string) string {
+	if runtime.GOOS != "windows" {
+		return ""
+	}
+	if _, err := os.Stat(path); err != nil {
+		return ""
+	}
+	var err error
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if err = os.Rename(path, path+".moved"); err == nil {
+			os.Rename(path+".moved", path)
+			return ""
+		}
+	}
+	return fmt.Sprintf("%s still open 2 s after the test closed it: %v\n%s", path, err, sqlGoroutines())
+}
+
+// sqlGoroutines are the stacks of the goroutines in database/sql or the
+// SQLite driver.
+func sqlGoroutines() string {
+	buf := make([]byte, 1<<22)
+	buf = buf[:runtime.Stack(buf, true)]
+	var out []string
+	for g := range strings.SplitSeq(string(buf), "\n\n") {
+		if strings.Contains(g, "database/sql") || strings.Contains(g, "modernc.org/sqlite") {
+			out = append(out, g)
+		}
+	}
+	if len(out) == 0 {
+		return "no goroutine in database/sql: another process holds it"
+	}
+	return strings.Join(out, "\n\n")
+}

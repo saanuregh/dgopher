@@ -16,6 +16,8 @@ import (
 	"dgopher/internal/safety"
 	"dgopher/internal/secretcmd"
 	"dgopher/internal/settings"
+	"dgopher/internal/state"
+	"dgopher/internal/testutil"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
@@ -91,19 +93,29 @@ func NewFakeHost(t host.TB) *FakeHost {
 	// As the app quits: the work going on and what it posts first, as it
 	// may hand a tab its session, then the tabs, as their sessions hold a
 	// connection of the pools, with the work their closing starts, then
-	// the pools, then the project's state.
+	// the pools, then the project's state. On Windows, a database file
+	// still open after that is reported (testutil.StillOpen).
 	t.Cleanup(func() {
 		h.settle()
 		for _, tab := range h.Tabs {
 			tab.Close()
 		}
 		h.settle()
+		files := []string{filepath.Join(dir, project.LocalDir, state.FileName)}
 		for _, cn := range h.Conns {
 			if cn.Store != nil {
 				cn.Store.Close()
 			}
+			if filepath.IsAbs(cn.Config.Database) {
+				files = append(files, cn.Config.Database)
+			}
 		}
 		p.Close()
+		for _, f := range files {
+			if held := testutil.StillOpen(f); held != "" {
+				t.Error(held)
+			}
+		}
 	})
 	return h
 }
