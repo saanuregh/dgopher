@@ -20,8 +20,10 @@ type RowSource func(ctx context.Context, n int, emit func(rows [][]any) error) e
 
 // WritePlan is what WriteRows writes: rows into a table, which Create
 // makes first when it is new, and Empty empties first when its rows are
-// to go. Engine is the connection's, whose rules the write follows; Verb
-// says what was done, in the errors, as "imported".
+// to go. Engine is the connection's, whose rules the write follows: it is
+// passed apart from sess so tests can run another engine's rules on an
+// in-memory SQLite session. Verb says what was done, in the errors, as
+// "imported".
 type WritePlan struct {
 	Engine   Engine
 	Target   *EditTarget
@@ -62,12 +64,8 @@ func WriteRows(ctx context.Context, sess *Session, plan WritePlan, src RowSource
 			return 0, err
 		}
 	}
-	if transactional {
-		if err := sess.Begin(ctx); err != nil {
-			return 0, err
-		}
-	}
 	var n int64
+	began := false
 	fail := func(err error) (int64, error) {
 		if cause := context.Cause(ctx); cause != nil {
 			if errors.Is(err, cause) {
@@ -79,7 +77,7 @@ func WriteRows(ctx context.Context, sess *Session, plan WritePlan, src RowSource
 		rctx, c := context.WithTimeout(context.Background(), 30*time.Second)
 		defer c()
 		var rollbackErr, dropErr error
-		if transactional {
+		if began {
 			if rerr := sess.Rollback(rctx); rerr != nil {
 				rollbackErr = fmt.Errorf("Rolling back the transaction failed: %w", rerr)
 			}
@@ -106,6 +104,15 @@ func WriteRows(ctx context.Context, sess *Session, plan WritePlan, src RowSource
 			return 0, fmt.Errorf("%w\n\nNothing was %s, and the table was not created", err, plan.Verb)
 		}
 		return 0, fmt.Errorf("%w\n\nNothing was %s: the transaction was rolled back", err, plan.Verb)
+	}
+	if transactional {
+		if err := sess.Begin(ctx); err != nil {
+			if ddlCommits {
+				return fail(err)
+			}
+			return 0, err
+		}
+		began = true
 	}
 	if plan.Create != "" && !ddlCommits {
 		if err := exec(plan.Create); err != nil {

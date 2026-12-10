@@ -56,8 +56,8 @@ func TestNotebookRuns(t *testing.T) {
 		return !q.Running && len(q.nb.queue) == 0 && q.nb.cells[2].count == 2
 	})
 	testutil.WaitFor(t, tt, "the second's rows", func() bool { return tt.HasText("42") })
-	first, _, _ := q.cellResults(q.nb.cells[0])
-	last, _, _ := q.cellResults(q.nb.cells[2])
+	first := q.nb.cells[0].set.results
+	last := q.nb.cells[2].set.results
 	if len(first) != 1 || first[0].rowsMode || len(last) != 1 || !last[0].rowsMode {
 		t.Fatalf("first %d results, last %d", len(first), len(last))
 	}
@@ -80,7 +80,7 @@ func TestNotebookRuns(t *testing.T) {
 	if len(q.nb.cells) != 4 || q.nb.focused != q.nb.cells[3] {
 		t.Fatalf("no cell added after the last: %d cells", len(q.nb.cells))
 	}
-	if first, _, _ := q.cellResults(q.nb.cells[0]); len(first) != 1 {
+	if first := q.nb.cells[0].set.results; len(first) != 1 {
 		t.Fatal("the first cell lost its results")
 	}
 
@@ -194,8 +194,8 @@ func TestNotebookDisconnectClosesEveryCellsResults(t *testing.T) {
 	testutil.WaitFor(t, tt, "the second cell's run", func() bool { return !q.Running && second.count > 0 })
 	waitEditable(t, tt, q)
 	editCell(t, tt, "m 2", "edited")
-	firstResults, _, _ := q.cellResults(first)
-	secondResults, _, _ := q.cellResults(second)
+	firstResults := first.set.results
+	secondResults := second.set.results
 	if len(firstResults) != 1 || len(secondResults) != 1 {
 		t.Fatalf("results %d and %d", len(firstResults), len(secondResults))
 	}
@@ -231,25 +231,25 @@ func TestNotebookBindingKeepsEachCellsResults(t *testing.T) {
 	q.runCells([]*cell{first})
 	testutil.WaitFor(t, tt, "the first cell's run", func() bool { return !q.Running && first.count > 0 })
 	q.resultIdx = 0
-	firstResults, _, firstMessages := q.cellResults(first)
+	firstResults, firstMessages := first.set.results, first.set.messages
 	if len(firstResults) != 2 || len(firstMessages) == 0 {
 		t.Fatalf("first cell: %d results, %d messages", len(firstResults), len(firstMessages))
 	}
 	q.runCells([]*cell{second})
 	testutil.WaitFor(t, tt, "the second cell's run", func() bool { return !q.Running && second.count > 0 })
 	tt.Frame()
-	secondResults, _, secondMessages := q.cellResults(second)
+	secondResults, secondMessages := second.set.results, second.set.messages
 	if q.nb.bound != second || len(secondMessages) == 0 || slices.Equal(secondMessages, firstMessages) {
 		t.Fatalf("second cell: bound %v, %d messages", q.nb.bound == second, len(secondMessages))
 	}
-	if results, idx, messages := q.cellResults(first); !slices.Equal(results, firstResults) || idx != 0 || !slices.Equal(messages, firstMessages) {
+	if results, idx, messages := first.set.results, first.set.resultIdx, first.set.messages; !slices.Equal(results, firstResults) || idx != 0 || !slices.Equal(messages, firstMessages) {
 		t.Fatalf("the first cell's results changed with the second's run: %d results at %d, %d messages", len(results), idx, len(messages))
 	}
 	q.bindCell(first)
 	if !slices.Equal(q.results, firstResults) || q.resultIdx != 0 || !slices.Equal(q.messages, firstMessages) {
 		t.Fatalf("bound again, the tab has %d results at %d, %d messages", len(q.results), q.resultIdx, len(q.messages))
 	}
-	if results, _, messages := q.cellResults(second); !slices.Equal(results, secondResults) || !slices.Equal(messages, secondMessages) {
+	if results, messages := second.set.results, second.set.messages; !slices.Equal(results, secondResults) || !slices.Equal(messages, secondMessages) {
 		t.Fatalf("the second cell lost its results: %d results, %d messages", len(results), len(messages))
 	}
 	if all := q.allResults(); len(all) != len(firstResults)+len(secondResults) {

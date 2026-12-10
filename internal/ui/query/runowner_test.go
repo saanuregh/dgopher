@@ -47,7 +47,7 @@ func TestNotebookReadAgainDuringRun(t *testing.T) {
 		t.Fatal("the dropped cell still runs")
 	}
 	for _, cl := range q.nb.cells {
-		if results, _, _ := q.cellResults(cl); slices.ContainsFunc(results, func(r *result) bool { return r.sql == "SELECT 1 AS one" }) {
+		if results := cl.set.results; slices.ContainsFunc(results, func(r *result) bool { return r.sql == "SELECT 1 AS one" }) {
 			t.Fatalf("cell %d took the dropped cell's run", q.nb.index(cl))
 		}
 	}
@@ -199,7 +199,7 @@ func TestDroppedCellRunBindsNowhere(t *testing.T) {
 	tt.Frame()
 	q.ToggleNotebook()
 	tt.Frame()
-	if results, _, _ := q.cellResults(q.nb.cells[0]); len(results) != 0 {
+	if results := q.nb.cells[0].set.results; len(results) != 0 {
 		t.Fatalf("the first cell took %q", results[0].sql)
 	}
 }

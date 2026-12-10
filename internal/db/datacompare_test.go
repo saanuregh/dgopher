@@ -98,7 +98,7 @@ func TestCompareRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	ran := 0
-	if err := sess.ApplyEdits(ctx, stmts, func(int, int64, time.Duration, error) { ran++ }); err != nil {
+	if _, err := ApplyBatch(ctx, sess, stmts, ApplyOptions{Ran: func(int, int64, time.Time, time.Duration, error) { ran++ }}); err != nil {
 		t.Fatal(err)
 	}
 	sess.Close()
@@ -123,39 +123,6 @@ func TestCompareRows(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("source rows %s: %v, want %q", c.rows, err, c.want)
 		}
-	}
-}
-
-// TestApplyEditsRollsBack checks a statement changing other than the rows
-// it wants undoes those before it.
-func TestApplyEditsRollsBack(t *testing.T) {
-	ctx := context.Background()
-	d, err := Open(ctx, sqliteFile(t), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer d.Close()
-	if _, err := d.SQL.ExecContext(ctx, `CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT); INSERT INTO t VALUES (1, 'a')`); err != nil {
-		t.Fatal(err)
-	}
-	sess, err := d.Session(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sess.Close()
-	err = sess.ApplyEdits(ctx, []Statement{
-		{SQL: `INSERT INTO t VALUES (2, 'b')`, Want: 1},
-		{SQL: `UPDATE t SET v = 'c' WHERE id = 9`, Want: 1},
-	}, func(int, int64, time.Duration, error) {})
-	if err == nil {
-		t.Fatal("an update changing no row was applied")
-	}
-	var n int
-	if err := d.SQL.QueryRowContext(ctx, `SELECT count(*) FROM t`).Scan(&n); err != nil || n != 1 {
-		t.Fatalf("%d rows, %v; want the insert rolled back", n, err)
-	}
-	if sess.Tx() != TxNone {
-		t.Fatal("the transaction stayed open")
 	}
 }
 
@@ -202,7 +169,7 @@ func TestIntegrationCompareRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer sess.Close()
-	if err := sess.ApplyEdits(ctx, stmts, func(int, int64, time.Duration, error) {}); err != nil {
+	if _, err := ApplyBatch(ctx, sess, stmts, ApplyOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if r := compare(); r.Same != 3 || r.Changed+r.OnlyInSource+r.OnlyInTarget != 0 {

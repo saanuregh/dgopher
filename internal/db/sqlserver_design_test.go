@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"testing"
-	"time"
 
 	"dgopher/internal/sqltext"
 	"dgopher/internal/testutil/servers"
@@ -229,7 +228,7 @@ func TestIntegrationSQLServerTableValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ApplyEdits(ctx, stmts, func(int, int64, time.Duration, error) {}); err != nil {
+	if _, err := ApplyBatch(ctx, s, stmts, ApplyOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if row := read(); row[1] != "POINT (3 4)" || row[2] != "POINT (5 6)" || row[3] != "/1/3/" {
@@ -303,7 +302,7 @@ func TestIntegrationSQLServerCompareRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer sess.Close()
-	if err := sess.ApplyEdits(ctx, stmts, func(int, int64, time.Duration, error) {}); err != nil {
+	if _, err := ApplyBatch(ctx, sess, stmts, ApplyOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if r := compare(); r.Same != 3 || r.Changed+r.OnlyInSource+r.OnlyInTarget != 0 {
@@ -380,7 +379,7 @@ func TestIntegrationSQLServerEditByTimeKey(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := s.ApplyEdits(ctx, stmts, func(int, int64, time.Duration, error) {}); err != nil {
+			if _, err := ApplyBatch(ctx, s, stmts, ApplyOptions{}); err != nil {
 				t.Fatalf("key %#v: %v", rows[0][0], err)
 			}
 		})

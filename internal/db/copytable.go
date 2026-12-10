@@ -29,7 +29,9 @@ func EmptyTable(d Dialect, e Engine, schema, table string) string {
 
 // TableCopy is a table copied, with its rows, from a schema of one
 // database into a schema of another, of the same engine or another. The
-// engines are the connections', whose rules the copy follows.
+// engines are the connections', whose rules the copy follows: they are
+// passed apart from the pools so tests can run other engines' rules on
+// SQLite.
 type TableCopy struct {
 	From       *DB
 	FromEngine Engine

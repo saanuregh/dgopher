@@ -13,7 +13,7 @@ import (
 
 // sendMethods are the methods that send a statement or command to a server.
 var sendMethods = []string{"Exec", "ExecContext", "ExecTransactionControl", "Query", "QueryContext", "QueryRowContext",
-	"Do", "DoMulti", "Apply", "ApplyEdits", "CopyFrom"}
+	"Do", "DoMulti", "Apply", "ApplyEdits", "ApplyBatch", "CopyFrom"}
 
 // recordCalls are the calls that audit what was sent. RecordBlocked is not
 // one: it says a statement was refused, which is no record of one sent.

@@ -344,11 +344,6 @@ func (q *Tab) bindCell(cl *cell) {
 	nb.bound = cl
 }
 
-// cellResults are a cell's results, the one shown, and its messages.
-func (q *Tab) cellResults(cl *cell) ([]*result, int, []message) {
-	return cl.set.results, cl.set.resultIdx, cl.set.messages
-}
-
 // otherResults are the results of the cells but the one whose results
 // are the tab's: none in the script view.
 func (q *Tab) otherResults() []*result {
@@ -378,7 +373,7 @@ func (q *Tab) cellOf(r *result) *cell {
 		return nil
 	}
 	for _, cl := range q.nb.cells {
-		if results, _, _ := q.cellResults(cl); slices.Contains(results, r) {
+		if results := cl.set.results; slices.Contains(results, r) {
 			return cl
 		}
 	}
@@ -517,7 +512,7 @@ func (q *Tab) deleteCell(cl *cell) {
 	if cl == nil || q.Running && nb.running == cl {
 		return
 	}
-	results, _, _ := q.cellResults(cl)
+	results := cl.set.results
 	q.settlePending(results, func() {
 		i := nb.index(cl)
 		if i < 0 {

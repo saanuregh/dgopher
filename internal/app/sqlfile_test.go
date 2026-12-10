@@ -27,8 +27,8 @@ func TestRunSQLFile(t *testing.T) {
 	a.startSQLFileRun(cn, "", path, "")
 	x := a.dialogSlots.sqlFile
 	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading })
-	if x.Statements != 3003 || x.Verbs["INSERT"] != 3000 || len(x.Dangerous) != 1 || !strings.HasPrefix(x.dangerousLines()[0], "line 2: DROP TABLE gone") || !x.Verdict.Confirm {
-		t.Fatalf("survey: %d statements %v, dangerous %q, verdict %+v", x.Statements, x.Verbs, x.dangerousLines(), x.Verdict)
+	if x.Statements != 3003 || x.Verbs["INSERT"] != 3000 || len(x.Dangerous) != 1 || !strings.HasPrefix(x.dangerousLines[0], "line 2: DROP TABLE gone") || !x.Verdict.Confirm {
+		t.Fatalf("survey: %d statements %v, dangerous %q, verdict %+v", x.Statements, x.Verbs, x.dangerousLines, x.Verdict)
 	}
 	testutil.Snapshot(t, tt, "run-sql-file")
 	x.open = false

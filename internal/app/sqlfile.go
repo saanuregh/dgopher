@@ -41,6 +41,8 @@ type sqlFileRun struct {
 	// What the first reading found.
 	reading bool
 	fileSurvey
+	// dangerousLines are fileSurvey's, cut once rather than every frame.
+	dangerousLines []string
 
 	stopOnError bool
 	oneTx       bool
@@ -88,6 +90,7 @@ func (a *App) startSQLFileRun(cn *connection.Conn, database, path, restore strin
 				return
 			}
 			x.fileSurvey = sum
+			x.dangerousLines = sum.cutDangerousLines()
 			// All or nothing where it can be: safer, and on SQLite, which
 			// syncs each statement it commits, far faster.
 			x.oneTx = cfg.Engine.TransactionalDDL() && !x.TxControl
@@ -120,9 +123,9 @@ func surveySQLFile(ctx context.Context, cfg *db.Config, signer func(string) (str
 	return sum, err
 }
 
-// dangerousLines are the survey's destructive statements as the dialog
+// cutDangerousLines are the survey's destructive statements as the dialog
 // names them, each on a line.
-func (s *fileSurvey) dangerousLines() []string {
+func (s *fileSurvey) cutDangerousLines() []string {
 	return lists.Map(s.Dangerous, func(d safety.FileStatement) string {
 		return fmt.Sprintf("line %d: %s", d.Line, widgets.OneLine(d.SQL, 100))
 	})
@@ -209,7 +212,7 @@ func (x *sqlFileRun) sqlFileSummary(c *ui.Context) {
 	if len(x.Dangerous) > 0 {
 		ui.Column(c).Gap(2).Padding(8, 10).Radius(widgets.RadiusMedium).Background(widgets.TintNotice(th.Danger)).Children(func() {
 			ui.Text(c, "It destroys data:").Bold().FontSize(widgets.TextSmall).TextColor(th.Danger)
-			for _, d := range x.dangerousLines() {
+			for _, d := range x.dangerousLines {
 				ui.Text(c, d).Font(widgets.MonoFont).FontSize(widgets.TextMeta).SingleLine()
 			}
 			if x.More > 0 {
@@ -260,7 +263,7 @@ func (a *App) confirmSQLFile(x *sqlFileRun) {
 	}
 	preview := fmt.Sprintf("%s of %s", widgets.Count(x.Statements, "statement"), filepath.Base(x.path))
 	if len(x.Dangerous) > 0 {
-		preview += ", among them:\n" + strings.Join(x.dangerousLines(), "\n")
+		preview += ", among them:\n" + strings.Join(x.dangerousLines, "\n")
 	}
 	a.AskConfirm(x.conn, v, title, action, preview, func() { a.runSQLFile(x) })
 }

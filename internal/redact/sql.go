@@ -41,6 +41,15 @@ func redactSQL(s string) string {
 		r, _ := sqlSecrets(s, d)
 		ranges = append(ranges, r...)
 	}
+	return hideRanges(s, ranges, "'•••'")
+}
+
+// secretRange is a secret's bytes [start, end) in a text.
+type secretRange struct{ start, end int }
+
+// hideRanges replaces each union of overlapping ranges of s with mask, so
+// a range inside another never leaves part of the outer one shown.
+func hideRanges(s string, ranges []secretRange, mask string) string {
 	if len(ranges) == 0 {
 		return s
 	}
@@ -53,15 +62,12 @@ func redactSQL(s string) string {
 			end = max(end, ranges[i].end)
 		}
 		b.WriteString(s[last:start])
-		b.WriteString("'•••'")
+		b.WriteString(mask)
 		last = end
 	}
 	b.WriteString(s[last:])
 	return b.String()
 }
-
-// secretRange is a secret's bytes [start, end) in a text.
-type secretRange struct{ start, end int }
 
 // sqlSecrets finds, as one lexer reads them, the strings that carry
 // passwords: after PASSWORD (PASSWORD FOR 'u' = 'x' included) or

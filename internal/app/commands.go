@@ -2,7 +2,6 @@ package app
 
 import (
 	"cmp"
-	"slices"
 
 	"dgopher/internal/connection"
 	"dgopher/internal/keymap"
@@ -42,8 +41,35 @@ const (
 	customizeKeysCommand     = "customize-keys"
 )
 
-// appCommands are the app's commands.
-func appCommands() []command {
+// The command tables, built once in init: a package-level initializer
+// would be an initialization cycle, since the commands' closures reach,
+// through the App's methods, the lookups that read the tables.
+var (
+	appCommandTable        []command
+	appCommandIndex        map[string]int
+	connectionCommandTable []connectionCommand
+	connectionCommandIndex map[string]int
+)
+
+func init() {
+	appCommandTable = buildAppCommands()
+	appCommandIndex = indexByID(appCommandTable, func(c command) string { return c.id })
+	connectionCommandTable = buildConnectionCommands()
+	connectionCommandIndex = indexByID(connectionCommandTable, func(c connectionCommand) string { return c.id })
+}
+
+func indexByID[T any](cmds []T, id func(T) string) map[string]int {
+	index := make(map[string]int, len(cmds))
+	for i, c := range cmds {
+		index[id(c)] = i
+	}
+	return index
+}
+
+// appCommands are the app's commands; callers must not change the slice.
+func appCommands() []command { return appCommandTable }
+
+func buildAppCommands() []command {
 	return []command{
 		{id: keymap.NewConnection, title: "New Connection…", key: keymap.NewConnection, icon: widgets.IconPlus, run: func(a *App) { a.openConnForm(nil) }},
 		{id: importDBeaverCommand, title: "Import from DBeaver…", detail: "its saved connections", icon: widgets.IconPlug, run: func(a *App) { a.openDBeaverImport(nil) }},
@@ -93,9 +119,8 @@ func appCommands() []command {
 
 // appCommand is the app's command id.
 func appCommand(id string) command {
-	cmds := appCommands()
-	if i := slices.IndexFunc(cmds, func(c command) bool { return c.id == id }); i >= 0 {
-		return cmds[i]
+	if i, ok := appCommandIndex[id]; ok {
+		return appCommandTable[i]
 	}
 	panic("no command " + id)
 }
@@ -146,8 +171,11 @@ const (
 
 func isSQL(cn *connection.Conn) bool { return cn.Config.Engine.IsSQL() }
 
-// connectionCommands are the commands on a connection.
-func connectionCommands() []connectionCommand {
+// connectionCommands are the commands on a connection; callers must not
+// change the slice.
+func connectionCommands() []connectionCommand { return connectionCommandTable }
+
+func buildConnectionCommands() []connectionCommand {
 	return []connectionCommand{
 		{id: keymap.NewNotebook, title: "New SQL Notebook", key: keymap.NewNotebook, about: ", cells with their own results", icon: widgets.IconNotebook,
 			applies: isSQL, run: (*App).newNotebook, otherwise: func(a *App) { a.openPalette(false) }},
@@ -190,9 +218,8 @@ func connectionCommands() []connectionCommand {
 
 // connectionCommandOf is the command on a connection id.
 func connectionCommandOf(id string) connectionCommand {
-	cmds := connectionCommands()
-	if i := slices.IndexFunc(cmds, func(c connectionCommand) bool { return c.id == id }); i >= 0 {
-		return cmds[i]
+	if i, ok := connectionCommandIndex[id]; ok {
+		return connectionCommandTable[i]
 	}
 	panic("no connection command " + id)
 }

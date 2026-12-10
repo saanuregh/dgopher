@@ -236,7 +236,7 @@ func explainable(s safety.Statement) bool {
 // or the statement's values cannot be given to it.
 func (q *Tab) countNote(ctx context.Context, ask *inRunAsk, s safety.Statement, p sqltext.WritePreview) string {
 	cfg := q.Conn.Config
-	if _, err := safety.CheckRead(&cfg, p.Count); err != nil {
+	if err := safety.CheckRead(&cfg, p.Count); err != nil {
 		return ""
 	}
 	var args []any

@@ -369,7 +369,7 @@ func readRefusal(cfg *db.Config, sql string) (checked, why string) {
 	if how := fileReader(cfg.Engine, checked); how != "" {
 		return "", "the statement reads the server's files or URLs (" + how + "): the chat reads the connection's data alone; write it in a sql block for the user to run"
 	}
-	_, err := safety.CheckRead(cfg, checked)
+	err := safety.CheckRead(cfg, checked)
 	if err == nil {
 		return checked, ""
 	}

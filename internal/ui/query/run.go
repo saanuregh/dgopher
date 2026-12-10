@@ -158,7 +158,7 @@ func (q *Tab) analyzeRefusal() string {
 	if len(stmts) != 1 {
 		return "Put the caret in one statement, or select it, to explain it."
 	}
-	_, err := safety.CheckRead(&q.Conn.Config, stmts[0])
+	err := safety.CheckRead(&q.Conn.Config, stmts[0])
 	if err == nil {
 		return ""
 	}

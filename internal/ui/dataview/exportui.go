@@ -167,7 +167,7 @@ func rerunReason(src ExportSource) string {
 	if strings.TrimSpace(src.SQL) == "" {
 		return "There is no statement to run again."
 	}
-	_, err := safety.CheckRead(&src.Conn.Config, src.SQL)
+	err := safety.CheckRead(&src.Conn.Config, src.SQL)
 	if err == nil {
 		return ""
 	}

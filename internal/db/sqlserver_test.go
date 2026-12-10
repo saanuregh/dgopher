@@ -352,9 +352,9 @@ func TestIntegrationSQLServerCommitUnderImplicitTransactions(t *testing.T) {
 	if err := s.Commit(ctx); err != nil || s.Tx() != TxNone || count() != 1 {
 		t.Fatalf("commit: %v, tx %v, rows %d", err, s.Tx(), count())
 	}
-	err := s.ApplyEdits(ctx, []Statement{{SQL: "INSERT INTO dbo.it_implicit VALUES (2)", Want: 1}}, func(int, int64, time.Duration, error) {})
+	_, err := ApplyBatch(ctx, s, []Statement{{SQL: "INSERT INTO dbo.it_implicit VALUES (2)", Want: 1}}, ApplyOptions{})
 	if err != nil || s.Tx() != TxNone || count() != 2 {
-		t.Fatalf("ApplyEdits: %v, tx %v, rows %d", err, s.Tx(), count())
+		t.Fatalf("ApplyBatch: %v, tx %v, rows %d", err, s.Tx(), count())
 	}
 	if _, err := s.Exec(ctx, "SET IMPLICIT_TRANSACTIONS OFF; BEGIN TRAN"); err != nil {
 		t.Fatal(err)
@@ -740,18 +740,18 @@ func TestIntegrationSQLServerEditCounts(t *testing.T) {
 	})
 	edit := []Statement{{SQL: "UPDATE dbo.it_counted SET v = 3 WHERE id = @p1", Args: []any{1}, Want: 1}}
 	var counted []int64
-	each := func(_ int, n int64, _ time.Duration, _ error) { counted = append(counted, n) }
-	if err := s.ApplyEdits(ctx, edit, each); err != nil {
+	each := func(_ int, n int64, _ time.Time, _ time.Duration, _ error) { counted = append(counted, n) }
+	if _, err := ApplyBatch(ctx, s, edit, ApplyOptions{Ran: each}); err != nil {
 		t.Fatalf("with a trigger: %v (counted %v)", err, counted)
 	}
 	if _, err := s.Exec(ctx, "SET NOCOUNT ON"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ApplyEdits(ctx, edit, each); err != nil {
+	if _, err := ApplyBatch(ctx, s, edit, ApplyOptions{Ran: each}); err != nil {
 		t.Fatalf("under NOCOUNT: %v (counted %v)", err, counted)
 	}
 	edit[0].Args = []any{9}
-	if err := s.ApplyEdits(ctx, edit, each); err == nil {
+	if _, err := ApplyBatch(ctx, s, edit, ApplyOptions{Ran: each}); err == nil {
 		t.Fatalf("no row's change applied (counted %v)", counted)
 	}
 	if !slices.Equal(counted, []int64{1, 1, 0}) {

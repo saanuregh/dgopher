@@ -77,6 +77,37 @@ func TestWriteRowsDropsCreatedTableWhereCreateCommits(t *testing.T) {
 	}
 }
 
+// A write stopped right after a CREATE that committed, so that its
+// BEGIN fails, drops the table as any other failure does.
+func TestWriteRowsDropsCreatedTableWhenBeginFails(t *testing.T) {
+	d := memoryLite(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sess, err := d.Session(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	target := &EditTarget{Dialect: d.Dialect, Schema: "main", Table: "t", Columns: oneColumn}
+	plan := WritePlan{Engine: MySQL, Target: target, Columns: oneColumn, Create: `CREATE TABLE "main"."t" ("a" INTEGER)`, Verb: "imported", Progress: func(int64) {}}
+	var recorded []string
+	n, err := WriteRows(ctx, sess, plan, failsAfterOneRow, func(sql string, _ time.Duration, err error) {
+		recorded = append(recorded, sql)
+		if sql == plan.Create {
+			cancel()
+		}
+	})
+	if n != 0 || err == nil || err.Error() != "cancelled (context canceled)\n\nNothing was imported, and the table was not created" {
+		t.Fatalf("a write stopped before its BEGIN: n=%d err=%q", n, err)
+	}
+	if want := []string{plan.Create, `DROP TABLE "main"."t"`}; !slices.Equal(recorded, want) {
+		t.Fatalf("recorded %q, want %q", recorded, want)
+	}
+	if tableExists(t, d, "t") {
+		t.Fatal("the table the stopped write created stays")
+	}
+}
+
 // Where the CREATE rolls back with the rows, a failed write drops
 // nothing: its transaction undoes the table.
 func TestWriteRowsRollsBackCreateInItsTransaction(t *testing.T) {

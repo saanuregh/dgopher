@@ -296,9 +296,9 @@ func (a *App) runSync(x *rowCompareDialog, stmts, shown []db.Statement) {
 			sess, err = d.Session(ctx)
 		}
 		if err == nil {
-			err = sess.ApplyEdits(ctx, stmts, func(i int, n int64, took time.Duration, err error) {
+			_, err = db.ApplyBatch(ctx, sess, stmts, db.ApplyOptions{Ran: func(i int, n int64, _ time.Time, took time.Duration, err error) {
 				a.RecordRun(cfg, audit.KindEdit, database, shown[i].Preview(), n, took, err)
-			})
+			}})
 			sess.Close()
 		}
 		if err != nil && ctx.Err() != nil {

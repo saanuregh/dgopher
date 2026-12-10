@@ -279,17 +279,6 @@ func isTextType(t string) bool {
 	return t == "character"
 }
 
-// ApplyEdits runs statements changing rows in a transaction of the
-// session's own, which it commits. Each must change the rows its Want
-// says, or none of them stays. each is told of every statement, by its
-// index, as it ran. An open transaction refuses them.
-func (s *Session) ApplyEdits(ctx context.Context, stmts []Statement, each func(i int, rows int64, took time.Duration, err error)) error {
-	_, err := ApplyBatch(ctx, s, stmts, ApplyOptions{Ran: func(i int, rows int64, _ time.Time, took time.Duration, err error) {
-		each(i, rows, took, err)
-	}})
-	return err
-}
-
 // ErrApplyStopped is a batch of edits stopped before its end
 // (ApplyOptions.Stop), and rolled back.
 var ErrApplyStopped = errors.New("stopped")
@@ -416,6 +405,11 @@ func ApplyBatch(ctx context.Context, sess *Session, stmts []Statement, opts Appl
 		}
 	case saved:
 		_, err = sess.Exec(finish, "RELEASE SAVEPOINT "+editsSavepoint)
+		if err != nil && !errors.Is(err, ErrTxLost) && !errors.Is(err, ErrSessionReset) {
+			// The batch's changes would otherwise stay in the user's
+			// transaction, reported as rolled back.
+			_, undoErr = sess.Exec(undo, "ROLLBACK TO SAVEPOINT "+editsSavepoint)
+		}
 	case began && !keepOpen:
 		if err = sess.Commit(finish); err == nil {
 			res.Committed = true
@@ -425,7 +419,8 @@ func ApplyBatch(ctx context.Context, sess *Session, stmts []Statement, opts Appl
 			undoErr = sess.Rollback(undo)
 		}
 	}
-	res.SessionReset = lost || errors.Is(err, ErrSessionReset) || errors.Is(undoErr, ErrSessionReset)
+	// err may now be the COMMIT's or RELEASE's, lost too.
+	res.SessionReset = errors.Is(err, ErrTxLost) || errors.Is(err, ErrSessionReset) || errors.Is(undoErr, ErrSessionReset)
 	if errors.Is(undoErr, ErrTxLost) || errors.Is(undoErr, ErrSessionReset) {
 		// The server rolled back as the connection went: the undo,
 		// refused on the connection made again, had nothing left.

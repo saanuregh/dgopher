@@ -122,27 +122,27 @@ func (r *ReadRefusal) Error() string {
 // executable comments included), it only reads, nothing in it is
 // dangerous, and the connection's policy, read-only mode included, lets
 // it run without asking. The error is a *ReadRefusal.
-func CheckRead(cfg *db.Config, text string) (Statement, error) {
+func CheckRead(cfg *db.Config, text string) error {
 	stmts := sqltext.SplitWith(PolicyText(cfg.Engine, text), db.LexDialect(cfg.Engine), sqltext.SplitOptions{Mode: sqltext.SemicolonOnly})
 	if len(stmts) != 1 {
-		return Statement{}, &ReadRefusal{Kind: NotOneStatement, Statements: len(stmts)}
+		return &ReadRefusal{Kind: NotOneStatement, Statements: len(stmts)}
 	}
 	an := Analyze(cfg, []string{text})
 	a := an[0].Analysis
 	switch {
 	case a.Class != sqltext.Read:
-		return Statement{}, &ReadRefusal{Kind: NotARead, Analysis: a}
+		return &ReadRefusal{Kind: NotARead, Analysis: a}
 	case a.Dangerous:
-		return Statement{}, &ReadRefusal{Kind: DangerousRead, Analysis: a}
+		return &ReadRefusal{Kind: DangerousRead, Analysis: a}
 	}
 	v := ReviewSQL(cfg, an)
 	switch {
 	case v.Blocked != "":
-		return Statement{}, &ReadRefusal{Kind: PolicyBlocks, Analysis: a, Verdict: v}
+		return &ReadRefusal{Kind: PolicyBlocks, Analysis: a, Verdict: v}
 	case v.Confirm || v.Writes:
-		return Statement{}, &ReadRefusal{Kind: NeedsConfirmation, Analysis: a, Verdict: v}
+		return &ReadRefusal{Kind: NeedsConfirmation, Analysis: a, Verdict: v}
 	}
-	return an[0], nil
+	return nil
 }
 
 // ReviewSQL applies the safety policy of a connection to statements:

@@ -97,21 +97,30 @@ func secretSettingValues(args []string, step int) []int {
 	return values
 }
 
-var redisSettingCommand = regexp.MustCompile(`(?i)\b(?:config|sentinel)\b`)
+// redisSettingCommand finds where a CONFIG SET, SENTINEL SET or SENTINEL
+// CONFIG SET may start.
+var redisSettingCommand = regexp.MustCompile(`(?i)\b(?:config|sentinel)\s+(?:\S+\s+)?set\b`)
 
 // redactRedisSettings hides the values of secret settings in each CONFIG
 // SET, SENTINEL SET and SENTINEL CONFIG SET of a text, wherever it starts,
-// as an error may quote one. Its pairs follow SET.
+// as an error may quote one. Its pairs follow SET. A setting's name counts
+// only unquoted, as `UPDATE config SET name = 'requirepass'` is SQL.
+// Scripts, as EVAL's, are not read: a CONFIG SET inside one stays.
 func redactRedisSettings(s string) string {
 	if !mayContainFold(s, "config", "sentinel") {
 		return s
 	}
-	var hidden []textField
+	var starts []int
 	for _, loc := range redisSettingCommand.FindAllStringIndex(s, -1) {
-		fields := redisFields(s, loc[0])
+		starts = append(starts, loc[0])
+	}
+	var hidden []secretRange
+	for len(starts) > 0 {
+		var fields []secretRange
+		fields, starts = redisCommandFields(s, starts)
 		args := make([]string, len(fields))
 		for i, f := range fields {
-			args[i] = f.text
+			args[i] = s[f.start:f.end]
 		}
 		command, ok := redisSettingCommands[strings.ToUpper(args[0])]
 		if !ok || !slices.ContainsFunc(args[1:min(command.firstPair, len(args))], func(a string) bool { return strings.EqualFold(a, "SET") }) {
@@ -121,53 +130,62 @@ func redactRedisSettings(s string) string {
 			hidden = append(hidden, fields[i])
 		}
 	}
-	slices.SortFunc(hidden, func(a, b textField) int { return b.start - a.start })
-	for i, f := range hidden {
-		if i > 0 && f.end > hidden[i-1].start {
-			continue
+	return hideRanges(s, hidden, "•••")
+}
+
+// redisCommandFields splits the command of s that starts at starts[0]
+// into fields as redis-cli's sdssplitargs splits a line: by spaces, a
+// newline among them; a quote, even mid-word, keeps spaces up to its
+// closing quote; \ escapes a character inside double quotes, and \' a
+// quote inside single quotes. A quote left open runs to the end of the
+// line, and one closed mid-word, which redis-cli refuses, goes on with
+// the field. The command ends where a later start falls outside a quote;
+// rest are the starts from there on, so the text is read once.
+func redisCommandFields(s string, starts []int) (fields []secretRange, rest []int) {
+	next := 1
+	atNextCommand := func(i int) bool {
+		for next < len(starts) && starts[next] < i {
+			next++
 		}
-		s = s[:f.start] + "•••" + s[f.end:]
+		return next < len(starts) && starts[next] == i
 	}
-	return s
-}
-
-// textField is a field of a text, with its bytes [start, end).
-type textField struct {
-	text       string
-	start, end int
-}
-
-// redisFields splits the line of s that starts at from into fields as
-// redis-cli splits a command: by spaces, a 'quoted' or "quoted" field
-// keeping its spaces. The text of a quoted field is what its quotes hold,
-// escapes left as written. A quote left open runs to the end of the line.
-func redisFields(s string, from int) []textField {
-	var fields []textField
-	for i := from; i < len(s) && s[i] != '\n'; {
-		if s[i] == ' ' || s[i] == '\t' || s[i] == '\r' {
+	for i := starts[0]; i < len(s); {
+		if atNextCommand(i) {
+			return fields, starts[next:]
+		}
+		if isRedisSpace(s[i]) {
 			i++
 			continue
 		}
 		start := i
-		if q := s[i]; q == '"' || q == '\'' {
+		for i < len(s) && !isRedisSpace(s[i]) && (i == start || !atNextCommand(i)) {
+			q := s[i]
+			if q != '"' && q != '\'' {
+				i++
+				continue
+			}
 			for i++; i < len(s) && s[i] != q && s[i] != '\n'; i++ {
-				if s[i] == '\\' && q == '"' && i+1 < len(s) && s[i+1] != '\n' {
+				if s[i] == '\\' && i+1 < len(s) && (q == '"' && s[i+1] != '\n' || s[i+1] == '\'') {
 					i++
 				}
 			}
-			text := s[start+1 : i]
 			if i < len(s) && s[i] == q {
 				i++
 			}
-			fields = append(fields, textField{text, start, i})
-			continue
 		}
-		for i < len(s) && !strings.ContainsRune(" \t\r\n", rune(s[i])) {
-			i++
-		}
-		fields = append(fields, textField{s[start:i], start, i})
+		fields = append(fields, secretRange{start, i})
 	}
-	return fields
+	return fields, nil
+}
+
+// isRedisSpace reports whether c separates fields, as C's isspace does
+// for sdssplitargs.
+func isRedisSpace(c byte) bool {
+	switch c {
+	case ' ', '\t', '\n', '\v', '\f', '\r':
+		return true
+	}
+	return false
 }
 
 // Redis hides the secrets among a Redis command's arguments, read

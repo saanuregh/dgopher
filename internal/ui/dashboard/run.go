@@ -53,7 +53,7 @@ func prepare(cn *connection.Conn, sql string, values map[string]params.Input) (p
 	if len(sqltext.SplitWith(bound, d, sqltext.SplitOptions{Mode: sqltext.SemicolonOnly})) != 1 {
 		return prepared{}, errors.New("a ${…} value adds a statement to the panel's query: it is not run")
 	}
-	if _, err := safety.CheckRead(&cfg, bound); err != nil {
+	if err := safety.CheckRead(&cfg, bound); err != nil {
 		return prepared{}, panelRefusal(err, "its query")
 	}
 	p := prepared{sql: bound, args: args, shown: shown}
@@ -72,7 +72,7 @@ func CheckRead(cn *connection.Conn, sql string) error {
 	if len(stmts) != 1 {
 		return fmt.Errorf("a panel runs one statement, and this holds %d", len(stmts))
 	}
-	_, err := safety.CheckRead(&cn.Config, stmts[0].Text)
+	err := safety.CheckRead(&cn.Config, stmts[0].Text)
 	var r *safety.ReadRefusal
 	if errors.As(err, &r) && (r.Kind == safety.PolicyBlocks || r.Kind == safety.NeedsConfirmation) {
 		return nil

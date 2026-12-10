@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -323,10 +324,121 @@ func TestIntegrationApplyBatchMySQLAutocommitOff(t *testing.T) {
 	if err := sess.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := sess.ApplyEdits(ctx, []Statement{{SQL: `INSERT INTO zz_apply_batch VALUES (2)`, Want: 1}}, func(int, int64, time.Duration, error) {}); err != nil {
+	if _, err := ApplyBatch(ctx, sess, []Statement{{SQL: `INSERT INTO zz_apply_batch VALUES (2)`, Want: 1}}, ApplyOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if sess.Tx() != TxNone || count() != 2 {
-		t.Fatalf("ApplyEdits: tx %v, %d rows committed", sess.Tx(), count())
+		t.Fatalf("a batch not from the user's session: tx %v, %d rows committed", sess.Tx(), count())
 	}
+}
+
+// failingRelease is a connection whose RELEASE of the edits' savepoint
+// fails while the savepoint stays, as on a network error that does not
+// lose the connection: SQLite cannot fail a nested RELEASE by itself.
+type failingRelease struct {
+	runner
+	err error
+}
+
+func (f failingRelease) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if query == "RELEASE SAVEPOINT "+editsSavepoint {
+		return nil, f.err
+	}
+	return f.runner.ExecContext(ctx, query, args...)
+}
+
+// A RELEASE of the savepoint that failed rolls the batch back to it, so
+// that none of it stays in the user's transaction; when the savepoint is
+// gone, and the rollback to it fails too, the result says so with both
+// errors.
+func TestApplyBatchReleaseFailureRollsBackToSavepoint(t *testing.T) {
+	ctx := context.Background()
+	userTx := func(t *testing.T) *Session {
+		_, sess := editsTable(t)
+		if err := sess.Begin(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sess.Exec(ctx, `INSERT INTO t VALUES (5, 'mine')`); err != nil {
+			t.Fatal(err)
+		}
+		return sess
+	}
+	t.Run("savepoint kept", func(t *testing.T) {
+		sess := userTx(t)
+		releaseErr := errors.New("release refused")
+		sess.mu.Lock()
+		sess.q = failingRelease{sess.q, releaseErr}
+		sess.mu.Unlock()
+		res, err := ApplyBatch(ctx, sess, []Statement{{SQL: `UPDATE t SET v = 'b' WHERE id = 1`, Want: 1}}, ApplyOptions{UserSession: true})
+		if !errors.Is(err, releaseErr) {
+			t.Fatalf("got %v", err)
+		}
+		if res != (ApplyResult{}) {
+			t.Fatalf("result %+v", res)
+		}
+		if got := sessionLabels(t, sess); got != "a mine" {
+			t.Fatalf("in the user's transaction: %q", got)
+		}
+		if sess.Tx() != TxOpen {
+			t.Fatalf("the user's transaction: %v", sess.Tx())
+		}
+	})
+	t.Run("savepoint gone", func(t *testing.T) {
+		sess := userTx(t)
+		res, err := ApplyBatch(ctx, sess, []Statement{
+			{SQL: `UPDATE t SET v = 'b' WHERE id = 1`, Want: 1},
+			{SQL: `RELEASE SAVEPOINT dgopher_edits`, Want: -1},
+		}, ApplyOptions{UserSession: true})
+		if err == nil || !res.RollbackFailed || strings.Count(err.Error(), "no such savepoint") != 2 {
+			t.Fatalf("result %+v, error %v", res, err)
+		}
+		if got := sessionLabels(t, sess); got != "b mine" {
+			t.Fatalf("in the user's transaction: %q", got)
+		}
+	})
+}
+
+// A connection lost between the batch's last statement and its COMMIT or
+// RELEASE, as a keep-alive ping finds it (keepAlive), reports the session
+// reset, as one lost during the batch does.
+func TestApplyBatchLostOnCommitMarksSessionReset(t *testing.T) {
+	ctx := context.Background()
+	loseAtEnd := func(sess *Session, n int) func(int) bool {
+		return func(i int) bool {
+			if i == n {
+				sess.mu.Lock()
+				defer sess.mu.Unlock()
+				sess.drop()
+				sess.txLost = fmt.Errorf("%w (keep-alive ping: connection reset)", ErrTxLost)
+			}
+			return false
+		}
+	}
+	batch := []Statement{{SQL: `UPDATE t SET v = 'b' WHERE id = 1`, Want: 1}}
+	t.Run("commit", func(t *testing.T) {
+		d, sess := editsTable(t)
+		res, err := ApplyBatch(ctx, sess, batch, ApplyOptions{Stop: loseAtEnd(sess, len(batch))})
+		if !errors.Is(err, ErrTxLost) {
+			t.Fatalf("got %v", err)
+		}
+		if !res.SessionReset || res.Committed || res.RollbackFailed {
+			t.Fatalf("result %+v", res)
+		}
+		if got := committedLabels(t, d); got != "a" {
+			t.Fatalf("rows %q", got)
+		}
+	})
+	t.Run("release", func(t *testing.T) {
+		_, sess := editsTable(t)
+		if err := sess.Begin(ctx); err != nil {
+			t.Fatal(err)
+		}
+		res, err := ApplyBatch(ctx, sess, batch, ApplyOptions{UserSession: true, Stop: loseAtEnd(sess, len(batch))})
+		if !errors.Is(err, ErrTxLost) || strings.Contains(err.Error(), "rollback failed") {
+			t.Fatalf("got %v", err)
+		}
+		if !res.SessionReset || res.RollbackFailed {
+			t.Fatalf("result %+v", res)
+		}
+	})
 }

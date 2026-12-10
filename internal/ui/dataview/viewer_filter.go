@@ -14,7 +14,7 @@ func (v *Viewer) checkFilter(w string) error {
 	if strings.TrimSpace(w) == "" {
 		return nil
 	}
-	_, err := safety.CheckRead(&v.source.Conn.Config, "SELECT * FROM t WHERE "+w)
+	err := safety.CheckRead(&v.source.Conn.Config, "SELECT * FROM t WHERE "+w)
 	if err == nil {
 		return nil
 	}
