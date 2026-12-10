@@ -131,6 +131,7 @@ func TestPinScanCheck(t *testing.T) {
 		"sqlite":      "none",
 		"duckdb":      "before=[] statement=\"EXPLAIN (FORMAT JSON) SELECT * FROM t\" offset=22 read=false discard=0 after=[] rows=\"SELECT schema_name, table_name, estimated_size FROM duckdb_tables() WHERE (schema_name = ? AND table_name = ?)\" args=[\"shop\" \"orders\"]",
 		"quack":       "before=[] statement=\"EXPLAIN (FORMAT JSON) SELECT * FROM t\" offset=22 read=false discard=0 after=[] rows=\"SELECT schema_name, table_name, estimated_size FROM duckdb_tables() WHERE (schema_name = ? AND table_name = ?)\" args=[\"shop\" \"orders\"]",
+		"motherduck":  "before=[] statement=\"EXPLAIN (FORMAT JSON) SELECT * FROM t\" offset=22 read=false discard=0 after=[] rows=\"SELECT schema_name, table_name, estimated_size FROM duckdb_tables() WHERE (schema_name = ? AND table_name = ?)\" args=[\"shop\" \"orders\"]",
 		"unknown":     "none",
 	}, func(add func(key, got string)) {
 		for _, e := range scanCheckEngines {
@@ -156,6 +157,7 @@ func TestPinPreviewNewName(t *testing.T) {
 		"sqlite":      "\"total → new\" \"a\"\"b → new\"",
 		"duckdb":      "\"total → new\" \"a\"\"b → new\"",
 		"quack":       "\"total → new\" \"a\"\"b → new\"",
+		"motherduck":  "\"total → new\" \"a\"\"b → new\"",
 	}, func(add func(key, got string)) {
 		for _, e := range scanCheckEngines {
 			if r, ok := SQL(e); ok {

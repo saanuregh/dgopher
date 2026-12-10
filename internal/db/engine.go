@@ -224,6 +224,14 @@ type ConnectionFields struct {
 	// KeepsAlive: the protocol keeps the connection alive itself, as
 	// Quack's heartbeat, so the keep-alive option does not apply.
 	KeepsAlive bool
+	// NoHost: a service reached by its name, as MotherDuck, without a
+	// host, a port or a network route of the user's.
+	NoHost bool
+	// TokenRequired: it does not connect without a token, which the open
+	// refuses before anything else.
+	TokenRequired bool
+	// TokenNote says more of the token under its field, "" for nothing.
+	TokenNote string
 }
 
 // ConstraintKind is what a dropped constraint is.
@@ -298,6 +306,7 @@ var registeredRules = map[Engine]engineRules{
 	SQLite:      sqliteEngine{},
 	DuckDB:      duckdbEngine{},
 	Quack:       quackEngine{},
+	MotherDuck:  motherduckEngine{},
 	SQLServer:   sqlserverEngine{},
 	Oracle:      oracleEngine{},
 }

@@ -168,9 +168,13 @@ func cutText(text string) string {
 // an auditor: where, how, and how carefully. It holds no secret.
 func connectionSummary(cfg *db.Config) string {
 	var parts []string
-	if cfg.Engine.IsFile() {
+	switch {
+	case cfg.Engine.IsFile():
 		parts = append(parts, "file "+cfg.Database)
-	} else {
+	case connectionFields(cfg.Engine).NoHost:
+		parts = append(parts, strings.ToLower(cfg.Engine.Label())+" "+cmp.Or(cfg.Database, "all databases"))
+		parts = append(parts, "tls "+string(cfg.TLSInEffect()))
+	default:
 		where := fmt.Sprintf("%s@%s:%d", cfg.User, cfg.Host, cfg.Port)
 		if cfg.Engine.IsDocument() && cfg.Mongo.SRV {
 			where = cfg.User + "@" + cfg.Host // its DNS SRV record names the ports

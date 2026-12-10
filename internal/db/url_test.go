@@ -26,6 +26,10 @@ func TestParseURL(t *testing.T) {
 		// A Quack server as DuckDB writes it, and as a URL.
 		{"quack:analytics.internal:9494", Config{Engine: Quack, Host: "analytics.internal", Port: 9494, Name: "analytics.internal"}},
 		{"quack://:tok@localhost:19494", Config{Engine: Quack, Host: "localhost", Port: 19494, Password: "tok", Name: "localhost"}},
+		// MotherDuck's databases, as DuckDB names them.
+		{"md:", Config{Engine: MotherDuck, Name: "MotherDuck"}},
+		{"md:analytics", Config{Engine: MotherDuck, Database: "analytics", Name: "analytics"}},
+		{"md:shop.db", Config{Engine: MotherDuck, Database: "shop.db", Name: "shop.db"}},
 	}
 	for _, c := range cases {
 		got, err := ParseURL(c.in)

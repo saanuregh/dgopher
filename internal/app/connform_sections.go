@@ -20,15 +20,20 @@ import (
 func (a *App) formSections(c *ui.Context, f *connForm, engine db.Engine, cfg *db.Config) {
 	section := func(build func()) { ui.Column(c).Gap(6).Children(build) }
 	ui.Column(c).Padding(sheetPadY, sheetPadX).Gap(12).Children(func() {
-		if engine.IsFile() {
+		noHost := connectionFields(engine).NoHost
+		switch {
+		case engine.IsFile():
 			section(func() { a.fileSection(c, f, engine) })
-		} else {
+		case noHost:
+			section(func() { serviceSection(c, f, engine) })
+			section(func() { a.signInSection(c, f, engine, cfg) })
+		default:
 			section(func() { a.serverSection(c, f, engine) })
 			section(func() { a.signInSection(c, f, engine, cfg) })
 		}
 		section(func() { safetySection(c, f, engine, cfg) })
 		section(func() { a.shownAsSection(c, f, cfg) })
-		if !engine.IsFile() {
+		if !engine.IsFile() && !noHost {
 			section(func() { a.networkSection(c, f, cfg) })
 		}
 		section(func() { a.onConnectSection(c, f, engine) })
@@ -187,12 +192,25 @@ func (f *connForm) redisServerFields(c *ui.Context, engine db.Engine, mode db.Re
 	}
 }
 
+// serviceSection is which of a hosted service's databases the connection
+// opens, as MotherDuck's, reached by the service's name, not a host.
+func serviceSection(c *ui.Context, f *connForm, engine db.Engine) {
+	sectionHeading(c, "Server", nil)
+	label, placeholder := engine.DatabaseField()
+	sheetField(c, label, "One of the account's databases, or, empty, all of them: the connection opens its default one, and the others are reached by their names.", nil, func() {
+		f.focusIf(fieldDatabase, ui.TextInput(c, &f.cfg.Database).Placeholder(placeholder).Label(label))
+	}).Error(f.fieldError(fieldDatabase))
+}
+
 // signInSection is who connects, and how the password comes.
 func (a *App) signInSection(c *ui.Context, f *connForm, engine db.Engine, cfg *db.Config) {
 	sectionHeading(c, "Sign in", nil)
-	if connectionFields(engine).Token {
+	if fields := connectionFields(engine); fields.Token {
 		// A token alone: no user.
 		fieldRow(c, span(12, func() { a.passwordField(c, f, cfg) }))
+		if fields.TokenNote != "" {
+			fieldNote(c, fields.TokenNote, "", widgets.PaletteOf(c).Muted)
+		}
 	} else {
 		fieldRow(c, span(6, func() {
 			ui.Field(c, "User", func() {

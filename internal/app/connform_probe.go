@@ -159,7 +159,7 @@ func (a *App) runTest(f *connForm, cfg db.Config) {
 		defer cancel()
 		// As a connect, it asks for the extensions it needs first; the
 		// test runs again once they are there.
-		if missing, _ := db.MissingConnectExtensions(ctx, cfg.Engine); len(missing) > 0 {
+		if missing, _ := db.MissingConnectExtensions(ctx, cfg.Engine); len(missing) > 0 && !tokenMissing(&cfg) {
 			close(ending)
 			return func() {
 				if f.testRun != run {

@@ -178,18 +178,6 @@ func (a *App) connect(cn *connection.Conn, then func(), mode connectMode) {
 			cn.Waiters = nil
 		}
 	}, func() func() {
-		// Extensions it cannot connect without are asked for first, before
-		// a password, a command or a tunnel: those would only be undone.
-		// One that cannot be checked is left to the open, which says so.
-		if missing, _ := db.MissingConnectExtensions(context.Background(), cfg.Engine); len(missing) > 0 {
-			return func() {
-				if gen == cn.Generation {
-					a.needExtensions(cn, at, missing, mode)
-				} else {
-					a.endAttempt(cn, at)
-				}
-			}
-		}
 		// The keychain can take a while to answer.
 		// Only the password has a source that says the keychain keeps it;
 		// the others may not exist, and the server says if one was needed.
@@ -207,6 +195,20 @@ func (a *App) connect(cn *connection.Conn, then func(), mode connectMode) {
 				a.connectFailed(cn, at.alert, at.started)
 			}
 		}
+		// Extensions it cannot connect without are asked for before a
+		// password is asked, a command run or a tunnel opened: those would
+		// only be undone. Not for a connection with no token to sign in
+		// with, which the open refuses first. One that cannot be checked
+		// is left to the open, which says so.
+		if missing, _ := db.MissingConnectExtensions(context.Background(), cfg.Engine); len(missing) > 0 && !tokenMissing(&cfg) {
+			return func() {
+				if gen == cn.Generation {
+					a.needExtensions(cn, at, missing, mode)
+				} else {
+					a.endAttempt(cn, at)
+				}
+			}
+		}
 		lost := a.passwordLost(&cfg)
 		return func() {
 			if gen != cn.Generation {
@@ -215,6 +217,13 @@ func (a *App) connect(cn *connection.Conn, then func(), mode connectMode) {
 			a.askPasswordOrOpen(cn, cfg, lost, at.alert)
 		}
 	})
+}
+
+// tokenMissing reports a connection whose engine refuses to connect
+// without a token (db.ConnectionFields.TokenRequired) and that has none
+// from any source, its keychain entry and variable read already.
+func tokenMissing(cfg *db.Config) bool {
+	return connectionFields(cfg.Engine).TokenRequired && cfg.Password == "" && cfg.PasswordCommand == "" && !cfg.AskPassword
 }
 
 // needExtensions asks to download the DuckDB extensions cn needs to

@@ -33,7 +33,8 @@ const (
 	// The flavors: each runs on its parent's rules but for what it
 	// overrides: PostgreSQL's for the first three, MySQL's for MariaDB
 	// and TiDB, Redis's for Valkey, MongoDB's for FerretDB, DuckDB's for
-	// Quack, a DuckDB server reached over DuckDB's own protocol.
+	// Quack, a DuckDB server reached over DuckDB's own protocol, and
+	// MotherDuck, reached through its DuckDB extension.
 	CockroachDB Engine = "cockroachdb"
 	YugabyteDB  Engine = "yugabytedb"
 	TimescaleDB Engine = "timescaledb"
@@ -42,12 +43,13 @@ const (
 	Valkey      Engine = "valkey"
 	FerretDB    Engine = "ferretdb"
 	Quack       Engine = "quack"
+	MotherDuck  Engine = "motherduck"
 )
 
 // Engines lists the supported engines in the order the UI offers them,
 // each flavor after its parent.
 func Engines() []Engine {
-	return []Engine{Postgres, CockroachDB, YugabyteDB, TimescaleDB, MySQL, MariaDB, TiDB, ClickHouse, SQLServer, Oracle, Redis, Valkey, MongoDB, FerretDB, SQLite, DuckDB, Quack}
+	return []Engine{Postgres, CockroachDB, YugabyteDB, TimescaleDB, MySQL, MariaDB, TiDB, ClickHouse, SQLServer, Oracle, Redis, Valkey, MongoDB, FerretDB, SQLite, DuckDB, Quack, MotherDuck}
 }
 
 // Environment says how careful the app must be with a connection.

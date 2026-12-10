@@ -54,12 +54,13 @@ func (c *Config) validateTarget() []string {
 		if strings.TrimSpace(c.Database) == "" {
 			errs = append(errs, "a database file is required")
 		}
-	} else if strings.TrimSpace(c.Host) == "" {
-		errs = append(errs, "a host is required")
 	}
 	var fields ConnectionFields
 	if r, ok := SQL(c.Engine); ok {
 		fields = r.ConnectionFields()
+	}
+	if !c.Engine.IsFile() && !fields.NoHost && strings.TrimSpace(c.Host) == "" {
+		errs = append(errs, "a host is required")
 	}
 	if c.Oracle.SID && !fields.SID {
 		errs = append(errs, "a SID names an Oracle instance: "+c.Engine.Label()+" has none")

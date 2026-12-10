@@ -13,6 +13,18 @@ import (
 	"strings"
 )
 
+// IsRemoteDuckDBName reports whether s is a remote database as DuckDB
+// names it, its engine's scheme and a colon without a //: md:analytics,
+// quack:host:9494.
+func IsRemoteDuckDBName(s string) bool {
+	scheme, _, ok := strings.Cut(strings.TrimSpace(s), ":")
+	scheme = strings.ToLower(scheme)
+	return ok && slices.ContainsFunc(Engines(), func(e Engine) bool {
+		_, remote := rulesOf(e).(remoteDuckDB)
+		return remote && slices.Contains(rulesOf(e).urlSchemes(), scheme)
+	})
+}
+
 // ParseURL reads a connection from a URL, as tools and hosting services
 // print them: postgres://user:pass@host:5432/db?sslmode=require,
 // mysql://…, clickhouse://…, redis://…/0, rediss:// for TLS,
@@ -41,9 +53,9 @@ func ParseURL(s string) (Config, error) {
 	}
 	lower := strings.ToLower(s)
 	switch {
-	case strings.HasSuffix(lower, ".duckdb") && !strings.Contains(s, "://"):
+	case strings.HasSuffix(lower, ".duckdb") && !strings.Contains(s, "://") && !IsRemoteDuckDBName(s):
 		return Config{Engine: DuckDB, Database: s, Name: filepath.Base(s)}, nil
-	case !strings.Contains(s, "://") && (strings.HasSuffix(lower, ".sqlite") || strings.HasSuffix(lower, ".sqlite3") || strings.HasSuffix(lower, ".db")):
+	case !strings.Contains(s, "://") && !IsRemoteDuckDBName(s) && (strings.HasSuffix(lower, ".sqlite") || strings.HasSuffix(lower, ".sqlite3") || strings.HasSuffix(lower, ".db")):
 		return Config{Engine: SQLite, Database: s, Name: filepath.Base(s)}, nil
 	}
 	var mongoHosts []string
@@ -120,6 +132,9 @@ func ParseURL(s string) (Config, error) {
 	cfg.Name = cfg.Host
 	if cfg.Database != "" {
 		cfg.Name += "/" + cfg.Database
+	}
+	if r, ok := SQL(cfg.Engine); ok && r.ConnectionFields().NoHost {
+		cfg.Name = cmp.Or(cfg.Database, cfg.Engine.Label())
 	}
 	return cfg, nil
 }

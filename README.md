@@ -4,8 +4,8 @@
 database client for Linux, macOS and Windows. One app for **PostgreSQL,
 MySQL, SQL Server, Oracle, ClickHouse, SQLite, DuckDB, Redis and
 MongoDB**, and for CockroachDB, YugabyteDB, TimescaleDB, MariaDB, TiDB,
-Valkey and FerretDB as engines of their own, and DuckDB servers over
-Quack (beta).
+Valkey and FerretDB as engines of their own, DuckDB servers over Quack
+(beta), and MotherDuck.
 
 [Download](https://github.com/saanuregh/dgopher/releases/latest) ·
 [Features](docs/features.md) · [Engine support](docs/engines.md) ·

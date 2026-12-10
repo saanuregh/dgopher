@@ -150,8 +150,12 @@ func (a *App) saveConnForm(f *connForm, connect bool) {
 }
 
 // destination is where a connection goes: its host and port, and a Redis
-// connection's other nodes, through its SSH server if it tunnels.
+// connection's other nodes, through its SSH server if it tunnels; or the
+// hosted service and database it names.
 func destination(cfg db.Config) string {
+	if connectionFields(cfg.Engine).NoHost {
+		return hostedSummary(&cfg)
+	}
 	at := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	if cfg.Engine.Base() == db.Redis && strings.TrimSpace(cfg.Redis.Nodes) != "" {
 		at += ", " + strings.TrimSpace(cfg.Redis.Nodes)
@@ -168,6 +172,9 @@ func destination(cfg db.Config) string {
 func remote(cfg *db.Config) bool {
 	if cfg.Engine.IsFile() {
 		return false
+	}
+	if connectionFields(cfg.Engine).NoHost {
+		return true // a hosted service
 	}
 	hosts := []string{cfg.Host}
 	if cfg.SSH.Enabled {

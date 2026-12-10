@@ -104,6 +104,7 @@ func TestRemoteProblem(t *testing.T) {
 		"IO Error: Failed to send message: IO Error: Could not resolve hostname error for HTTP POST to 'http://nohost:9494/quack'":                 ProblemHostNotFound,
 		"IO Error: Failed to send message: IO Error: Could not connect to server error for HTTP POST to 'http://h:1/quack'":                        ProblemRefused,
 		"IO Error: Failed to send message: HTTP Error: Request returned HTTP 500 for HTTP POST to 'http://h:1/quack'":                              ProblemVersion,
+		"Invalid Input Error: DuckDB version v2.0.1 is not supported by MotherDuck":                                                                ProblemVersion,
 		"Catalog Error: something else": ProblemUnknown,
 	} {
 		if got := remoteProblem(msg); got != want {

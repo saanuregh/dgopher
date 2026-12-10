@@ -16,6 +16,7 @@ Keys are written as on macOS; on Linux and Windows, ⌘ is Ctrl and ⌥ is Alt.
 | ClickHouse | native protocol or HTTP, chosen under **Protocol**; the port defaults to 9000 or 8123, 9440 or 8443 with TLS required or verified |
 | SQLite | a file, or in memory; **New…** creates an empty file |
 | DuckDB | a file, or in memory; **New…** creates an empty file |
+| MotherDuck | a MotherDuck database, or all of an account's, through DuckDB's motherduck extension; a token ([engines](../engines.md#motherduck)) |
 | DuckDB server (beta) | a DuckDB server over Quack, DuckDB's own protocol, which DuckDB still calls beta: host, port (9494) and a token; TLS off, verified or pinned ([engines](../engines.md#duckdb-server-quack)) |
 | Redis | one server, a cluster, or the master Sentinel names |
 | Valkey | Redis's family: connects and works as Redis does, except where [Engine support](../engines.md#valkey) says otherwise |
@@ -25,7 +26,8 @@ Keys are written as on macOS; on Linux and Windows, ⌘ is Ctrl and ⌥ is Alt.
 **New…** never replaces a file that is already there; it opens it as it
 is.
 
-The list also offers **Neon** and **Supabase**, which fill in a
+MotherDuck is listed with the hosted services. The list also offers
+**Neon** and **Supabase**, which fill in a
 PostgreSQL connection with TLS verify-full, the service's database and,
 for Supabase, its user, and show the form of its host names.
 

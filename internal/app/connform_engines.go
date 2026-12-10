@@ -81,7 +81,7 @@ func (f *connForm) syncEngineChoice(e db.Engine) {
 	if f.port == strconv.Itoa(old.DefaultPort()) || old == db.ClickHouse && isClickHouseDefaultPort(f.port, chProtocols...) {
 		f.port = ""
 	}
-	if e.IsFile() && !old.IsFile() {
+	if e.IsFile() && !old.IsFile() || connectionFields(e).NoHost != connectionFields(old).NoHost {
 		f.cfg.Database = ""
 	}
 }
@@ -184,6 +184,8 @@ func engineGroup(e db.Engine) string {
 	switch {
 	case e.IsFile():
 		return "Files"
+	case connectionFields(e).NoHost:
+		return "Hosted" // a service, as the presets of the same heading
 	case e.IsSQL():
 		return "SQL"
 	case e.IsKeyValue():
@@ -243,7 +245,7 @@ func filterEngines(choices []engineChoice, query string) []engineChoice {
 // a file's path, to fill the form from, rather than a search.
 func looksLikeURL(text string) bool {
 	t := strings.TrimSpace(text)
-	if strings.Contains(t, "://") || strings.HasPrefix(t, "/") || strings.HasPrefix(t, "~") || strings.HasPrefix(t, "(") {
+	if strings.Contains(t, "://") || strings.HasPrefix(t, "/") || strings.HasPrefix(t, "~") || strings.HasPrefix(t, "(") || db.IsRemoteDuckDBName(t) {
 		return true
 	}
 	return len(t) >= 3 && unicode.IsLetter(rune(t[0])) && t[1] == ':' && t[2] == '\\'
