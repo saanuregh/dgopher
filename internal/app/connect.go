@@ -178,6 +178,18 @@ func (a *App) connect(cn *connection.Conn, then func(), mode connectMode) {
 			cn.Waiters = nil
 		}
 	}, func() func() {
+		// Extensions it cannot connect without are asked for first, before
+		// a password, a command or a tunnel: those would only be undone.
+		// One that cannot be checked is left to the open, which says so.
+		if missing, _ := db.MissingConnectExtensions(context.Background(), cfg.Engine); len(missing) > 0 {
+			return func() {
+				if gen == cn.Generation {
+					a.needExtensions(cn, at, missing, mode)
+				} else {
+					a.endAttempt(cn, at)
+				}
+			}
+		}
 		// The keychain can take a while to answer.
 		// Only the password has a source that says the keychain keeps it;
 		// the others may not exist, and the server says if one was needed.
@@ -203,6 +215,44 @@ func (a *App) connect(cn *connection.Conn, then func(), mode connectMode) {
 			a.askPasswordOrOpen(cn, cfg, lost, at.alert)
 		}
 	})
+}
+
+// needExtensions asks to download the DuckDB extensions cn needs to
+// connect, missing, and connects once they are there. Meanwhile it is not
+// connected, rather than failed: the question is not an error. Declined,
+// or with another such question open, it fails saying what it needs; a
+// quiet reconnect asks nothing.
+func (a *App) needExtensions(cn *connection.Conn, at *connectAttempt, missing []string, mode connectMode) {
+	err := &db.ExtensionsNeededError{Engine: cn.Config.Engine, Names: missing}
+	if at.quiet {
+		a.reconnectNeeds(cn, "DuckDB extensions it needs aren't downloaded")
+		return
+	}
+	// A Connect that joined the attempt asked for an alert.
+	alert := at.alert
+	if alert {
+		mode = connectAlert
+	}
+	a.endAttempt(cn, at)
+	fail := func() {
+		cn.Fail(err)
+		cn.Waiters = nil
+		a.connectFailed(cn, alert, at.started)
+	}
+	cn.Status = connection.StatusIdle
+	gen := cn.Generation
+	asked := a.askConnectExtensions(cn, missing, func() {
+		if gen == cn.Generation {
+			a.connect(cn, nil, mode)
+		}
+	}, func() {
+		if gen == cn.Generation && cn.Status == connection.StatusIdle {
+			fail()
+		}
+	})
+	if !asked {
+		fail()
+	}
 }
 
 // askPasswordOrOpen opens a connection, once asked for its password when
@@ -349,11 +399,9 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 			}
 			a.watchCommand(cn, cn.Generation, cfg, proc)
 			cn.HeldAt = time.Now()
-			// A pool every session shares is a local file's: no tunnel
-			// to watch, and none to lose its transaction under.
-			if d := cn.DB(); d == nil || !d.Single() {
-				a.watchRoute(cn, cn.Generation, opened.RouteDone(), opened.RouteErr)
-			}
+			// A file's pool has no route, whose RouteDone is nil; a DuckDB
+			// server's may, though all its sessions share one connection.
+			a.watchRoute(cn, cn.Generation, opened.RouteDone(), opened.RouteErr)
 			waiters := cn.Waiters
 			cn.Waiters = nil
 			if cn.DB() != nil {

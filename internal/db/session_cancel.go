@@ -38,17 +38,35 @@ type cancelWatch struct {
 	once         sync.Once
 	// fired is set when the caller's context ended before stop.
 	fired atomic.Bool
+	// afterCancel runs once a fired watch's statement ended; nil for none.
+	afterCancel func()
+}
+
+// cancelCleaner is the rules of an engine whose server, once a statement
+// was cancelled, fails the next with the transaction it aborted, though
+// none was open: Quack's, which afterCancelSQL takes that failure from.
+type cancelCleaner interface {
+	afterCancelSQL() string
 }
 
 // watchCancel returns the context the driver runs a statement on, and the
 // watch that stops it when ctx ends (cancelWatch); the watch's stop must
 // be called once the statement, and its rows, ended.
-func (s *Session) watchCancel(ctx context.Context) (context.Context, *cancelWatch) {
+// wasTx is the session's transaction before the statement: only outside
+// one does the engine's afterCancelSQL run, as it would end it.
+func (s *Session) watchCancel(ctx context.Context, wasTx TxState) (context.Context, *cancelWatch) {
 	w := &cancelWatch{caller: ctx}
 	// An ended context is left to the driver, which then sends nothing.
-	if r, ok := s.db.rules(); !ok || r.cancelQuerySQL(s.connectionID) == "" || s.db.cancelConnector == nil || s.conn == nil || s.connectionID == 0 ||
-		ctx.Done() == nil || ctx.Err() != nil {
+	// A cancel that names the session's connection needs its id, which a
+	// session sharing its pool's one connection never reads: Quack's
+	// names none.
+	r, ok := s.db.rules()
+	if !ok || r.cancelQuerySQL(s.connectionID) == "" || s.db.cancelConnector == nil ||
+		r.connectionIDSQL() != "" && (s.conn == nil || s.connectionID == 0) || ctx.Done() == nil || ctx.Err() != nil {
 		return ctx, w
+	}
+	if c, ok := r.(cancelCleaner); ok && wasTx == TxNone {
+		w.afterCancel = func() { s.db.runApart(c.afterCancelSQL()) }
 	}
 	driverCtx, cancelDriver := context.WithCancel(context.WithoutCancel(ctx))
 	w.cancelDriver = cancelDriver
@@ -92,6 +110,9 @@ func (w *cancelWatch) stop() {
 		w.stopWatching()
 		<-w.exited
 		w.cancelDriver()
+		if w.fired.Load() && w.afterCancel != nil {
+			w.afterCancel()
+		}
 	})
 }
 
@@ -176,4 +197,20 @@ func (d *DB) killQuery(stopped context.Context, deadline time.Time, id int64) er
 	// may not name the server's.
 	_, err = exec.ExecContext(kctx, r.cancelQuerySQL(id), nil)
 	return err
+}
+
+// runApart runs an app's statement on a connection of the pool's
+// database outside the pool, from the cancel connector, as killQuery
+// sends its cancel; its failure is the point, so it is not returned.
+func (d *DB) runApart(statement string) {
+	ctx, cancel := context.WithTimeout(context.Background(), killGrace)
+	defer cancel()
+	conn, err := d.cancelConnector.Connect(ctx)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	if exec, ok := conn.(driver.ExecerContext); ok {
+		exec.ExecContext(ctx, statement, nil)
+	}
 }

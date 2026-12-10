@@ -41,7 +41,7 @@ type connectionRules interface {
 	// where the driver cancels.
 	cancelQuerySQL(connectionID int64) string
 	// connectionIDSQL reads the id cancelQuerySQL names a session's
-	// connection by, "" where cancelQuerySQL is.
+	// connection by; "" where cancelQuerySQL is, or names no connection.
 	connectionIDSQL() string
 }
 

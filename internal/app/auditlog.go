@@ -176,7 +176,7 @@ func connectionSummary(cfg *db.Config) string {
 			where = cfg.User + "@" + cfg.Host // its DNS SRV record names the ports
 		}
 		parts = append(parts, where)
-		tls := cmp.Or(string(cfg.TLS), "disable")
+		tls := cmp.Or(string(cfg.TLSInEffect()), "disable")
 		parts = append(parts, "tls "+tls)
 	}
 	switch cfg.Redis.Mode {

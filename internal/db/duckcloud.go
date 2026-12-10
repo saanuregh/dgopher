@@ -41,6 +41,11 @@ const remoteFileSystems = "HTTPFileSystem,S3FileSystem,AzureBlobStorageFileSyste
 // duckDBConnector opens the DuckDB database at path (":memory:" for
 // none) locked down, with cloud access as access allows.
 func duckDBConnector(path string, readOnly bool, access *CloudAccess) (*duckdb.Connector, error) {
+	return duckdb.NewConnector(duckDBDSN(path, readOnly), duckDBInit(access))
+}
+
+// duckDBDSN is the DSN of the DuckDB database at path, locked down.
+func duckDBDSN(path string, readOnly bool) string {
 	dsn := path + "?" + duckDBLockDown
 	// DuckDB finds its home through the C runtime, which on Windows keeps
 	// the environment as it was at start: name the one Go sees.
@@ -50,7 +55,7 @@ func duckDBConnector(path string, readOnly bool, access *CloudAccess) (*duckdb.C
 	if readOnly {
 		dsn += "&access_mode=READ_ONLY"
 	}
-	return duckdb.NewConnector(dsn, duckDBInit(access))
+	return dsn
 }
 
 // duckDBInit is the driver's hook, run on each new connection before any
@@ -174,9 +179,9 @@ func InstallExtensions(ctx context.Context, d *sql.DB, names []string) error {
 }
 
 // extensionSizes are the download sizes of the extensions cloud files
-// need, measured on linux_amd64 for DuckDB v2.0.1: other platforms and
-// versions differ a little.
-var extensionSizes = map[string]string{"httpfs": "25 MB", "aws": "72 MB", "azure": "26 MB"}
+// and DuckDB servers need, measured on linux_amd64 for DuckDB v2.0.1:
+// other platforms and versions differ a little.
+var extensionSizes = map[string]string{"httpfs": "25 MB", "aws": "72 MB", "azure": "26 MB", "quack": "58 MB"}
 
 // ExtensionSize is about how much installing a DuckDB extension
 // downloads, "" when unknown.

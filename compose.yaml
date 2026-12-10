@@ -116,6 +116,24 @@ services:
       interval: 2s
       retries: 30
 
+  # A DuckDB server over Quack, in the compat profile: go run ./tools/dev
+  # servers up --profile compat quack. DuckDB here must be the version
+  # duckdb-go bundles (go.mod), as Quack wants the same on both ends. It
+  # serves plain HTTP on 19494 and HTTPS, with a certificate it makes at
+  # each start, on 19495; the token is dgopher.
+  quack:
+    image: docker.io/library/python:3.12-slim
+    container_name: dgopher-quack
+    profiles: ["compat"]
+    ports: ["127.0.0.1:19494:9494", "127.0.0.1:19495:9495"]
+    volumes:
+      - ./internal/db/testdata/quack/serve.py:/serve.py:ro,z
+    command: ["sh", "-c", "pip install --quiet --root-user-action=ignore duckdb==2.0.1 && python -u /serve.py"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 9495), 1)"]
+      interval: 3s
+      retries: 60
+
   # SQL Server 2025 Developer edition, for x86-64 only; it needs about 2 GB
   # of memory. sa's password must meet SQL Server's complexity rules.
   sqlserver:

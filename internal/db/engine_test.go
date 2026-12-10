@@ -39,6 +39,8 @@ func TestEngineFactsPinned(t *testing.T) {
 		Valkey:      {"Valkey", 6379, "", sqltext.Generic, "", nil, nil},
 		MongoDB:     {"MongoDB", 27017, "", sqltext.Generic, "", nil, nil},
 		FerretDB:    {"FerretDB", 27017, "", sqltext.Generic, "", nil, nil},
+		Quack: {"DuckDB server (beta)", 9494, "", sqltext.Postgres, "SELECT * FROM quack_query_by_name('remote', 'SELECT version()')",
+			quackDialect{}, nil},
 
 		SQLServer: {"SQL Server", 1433, "sa", sqltext.TSQL, "SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128))", sqlserverDialect{}, []BackupFormat{BackupBacpac, BackupServerFile}},
 		Oracle:    {"Oracle", 1521, "system", sqltext.Oracle, "SELECT version_full FROM product_component_version WHERE ROWNUM = 1", oracleDialect{}, []BackupFormat{BackupDataPump}},
@@ -72,7 +74,7 @@ func TestEngineFactsPinned(t *testing.T) {
 // Every engine has rules of its own, the SQL ones and only they answer
 // SQL's hooks, and each lexes as a dialect sqltext knows.
 func TestEngineRulesCover(t *testing.T) {
-	sqlEngines := []Engine{Postgres, CockroachDB, YugabyteDB, TimescaleDB, MySQL, MariaDB, TiDB, ClickHouse, SQLServer, Oracle, SQLite, DuckDB}
+	sqlEngines := []Engine{Postgres, CockroachDB, YugabyteDB, TimescaleDB, MySQL, MariaDB, TiDB, ClickHouse, SQLServer, Oracle, SQLite, DuckDB, Quack}
 	lexers := []sqltext.Dialect{sqltext.Generic, sqltext.Postgres, sqltext.MySQL, sqltext.ClickHouse, sqltext.SQLite, sqltext.TSQL, sqltext.Oracle}
 	if len(registeredRules) != len(Engines()) {
 		t.Errorf("%d engines have rules, want one each of %v", len(registeredRules), Engines())
@@ -173,6 +175,8 @@ func TestServerEnforcesReadOnly(t *testing.T) {
 		ClickHouse: true, SQLite: true, DuckDB: true, Redis: false, Valkey: false, "unknown": false, SQLServer: false,
 		// The app checks a read-only MongoDB connection alone.
 		MongoDB: false, FerretDB: false,
+		// Quack attaches no database read-only.
+		Quack: false,
 		// From 23ai (ServerReadOnlySince).
 		Oracle: true,
 	}

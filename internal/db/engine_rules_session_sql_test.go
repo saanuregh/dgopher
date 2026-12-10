@@ -35,6 +35,7 @@ func TestPinChangeGuardAndConnectionSQL(t *testing.T) {
 		"oracle":      none,
 		"sqlite":      none,
 		"duckdb":      none,
+		"quack":       none,
 	}, func(add func(key, got string)) {
 		for _, e := range Engines() {
 			r, ok := SQL(e)

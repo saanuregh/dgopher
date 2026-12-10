@@ -128,6 +128,7 @@ A read-only connection refuses writes in two places:
   | ClickHouse | `readonly=2` |
   | SQLite | `mode=ro` with `query_only` |
   | DuckDB | `access_mode=READ_ONLY` |
+  | DuckDB server (Quack) | none: Quack attaches no database read-only, so the app's check is the only one |
   | MongoDB, FerretDB | none: MongoDB has no read-only session, so the app's check is the only one |
 
 The app also refuses any statement that could switch read-only off: one
@@ -250,8 +251,8 @@ DuckDB reads files on S3, Google Cloud Storage, Azure and HTTPS
 connection:
 
 - **No silent downloads.** DuckDB's automatic extension install is off;
-  the app asks before downloading `httpfs`, `aws` or `azure`, and audits
-  the download.
+  the app asks before downloading `httpfs`, `aws`, `azure` or `quack`,
+  and audits the download.
 - **No secrets on disk.** Saved DuckDB secrets are off, so
   `CREATE PERSISTENT SECRET` is refused and `~/.duckdb/stored_secrets` is
   neither read nor written. The app's storage credentials are loaded as
@@ -284,6 +285,11 @@ connection:
   [Large scans and the result footer](features/cloud-files.md#large-scans-and-the-result-footer).
 - A DuckDB file whose path holds `?` or `#` is refused: the driver would
   drop the options after them, read-only and these rules among them.
+- **A DuckDB server's connection reads no URL.** Its local DuckDB has
+  every remote file system off, as a DuckDB file without cloud access, and
+  loads no storage credential. Its token is a temporary secret, which
+  `duckdb_secrets()` shows redacted, never an `ATTACH` option, which
+  `duckdb_databases()` would show.
 
 ## Scripts and SQL files
 

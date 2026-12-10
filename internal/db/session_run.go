@@ -81,7 +81,7 @@ func (s *Session) exec(ctx context.Context, query string, check func() error, us
 	wasTx := s.txState()
 	// Read s.conn and s.q on each call: a retry replaces them.
 	run := func() (int64, *cancelWatch, error) {
-		ctx, watch := s.watchCancel(ctx)
+		ctx, watch := s.watchCancel(ctx, wasTx)
 		defer watch.stop()
 		if r, ok := s.db.rules(); ok && r.execUnprepared() && len(args) == 0 && s.conn != nil {
 			n, err := execExtended(ctx, s.conn, query)
@@ -151,7 +151,7 @@ func (s *Session) Query(ctx context.Context, query string, args ...any) (*Cursor
 	// Read s.q on each call: a retry replaces it. The watch goes on with
 	// the rows, until the cursor lets them go.
 	run := func() (*sql.Rows, *cancelWatch, error) {
-		ctx, watch := s.watchCancel(ctx)
+		ctx, watch := s.watchCancel(ctx, wasTx)
 		q := s.q
 		if shared != nil {
 			q = shared

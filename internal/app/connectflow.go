@@ -41,6 +41,9 @@ type connectFlow struct {
 	// after a disconnect or a cancel does nothing.
 	gen  int
 	step connectStep
+	// reads is set on the form's agreement to read the server's
+	// certificate, rather than to test (askReadServerCertificate).
+	reads bool
 	// cfg is the connection asked about, without its secrets.
 	cfg db.Config
 

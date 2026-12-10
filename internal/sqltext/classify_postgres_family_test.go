@@ -299,3 +299,25 @@ func TestClassifyTimescaleDB(t *testing.T) {
 		}
 	}
 }
+
+// DuckDB's quack_ functions, read in the Postgres dialect DuckDB lexes
+// with: quack_query runs any statement on a server, so any but the known
+// reads is a write, which a read-only or production DuckDB server's
+// connection then refuses or asks about.
+func TestClassifyQuackFunctions(t *testing.T) {
+	for _, c := range []struct {
+		src   string
+		class Class
+	}{
+		{"SELECT * FROM quack_query_by_name('remote', 'DROP TABLE orders')", Write},
+		{"SELECT * FROM quack_query('quack:h:9494', 'DELETE FROM t')", Write},
+		{"SELECT * FROM quack_cancel('remote', quack_connection_id('remote'))", Write},
+		{"SELECT * FROM quack_serve('quack:0.0.0.0:9494')", Write},
+		{"SELECT quack_not_yet_known()", Write},
+		{"SELECT quack_connection_id('remote'), * FROM quack_server_list(), quack_active_connections()", Read},
+	} {
+		if a := Classify(c.src, Postgres); a.Class != c.class {
+			t.Errorf("%q: %+v, want class %v", c.src, a, c.class)
+		}
+	}
+}

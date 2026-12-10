@@ -125,9 +125,11 @@ func (f *connForm) tlsMark(c *ui.Context, h routeHop, state hopState) (string, u
 	case h.tls == "":
 		return "", ui.Color{}
 	case state != hopPassed || f.testTLS == "":
-		return tlsNote(h.tls), widgets.PaletteOf(c).Muted
+		return tlsNote(h), widgets.PaletteOf(c).Muted
 	case f.testTLS != "TLS":
 		return "no TLS", t.Warning
+	case h.pinned:
+		return "TLS pinned", t.Success
 	case h.tls == db.TLSVerifyFull:
 		return "TLS verified", t.Success
 	}
@@ -254,6 +256,8 @@ func routeResult(c *ui.Context, f *connForm, q *connectFlow, cfg *db.Config) {
 	var icon *ui.SVG
 	text, col := "Not tested yet", pal.Muted
 	switch {
+	case q != nil && q.step == stepAgree && q.reads:
+		text = "Agree to this route to read its certificate"
 	case q != nil && q.step == stepAgree:
 		text = "Agree to this route to " + map[bool]string{true: "test", false: "connect"}[q == f.question] + " it"
 	case q != nil && q.step == stepPassword:
@@ -315,6 +319,8 @@ func (a *App) testButton(c *ui.Context, f *connForm) ui.Element {
 	label := "Test Connection"
 	q := a.sheetQuestion(f)
 	switch {
+	case q != nil && q.step == stepAgree && q.reads:
+		label = "Agree and Read"
 	case q != nil && q.step == stepAgree && q == f.question:
 		label = "Agree and Test"
 	case q != nil && q.step == stepAgree:

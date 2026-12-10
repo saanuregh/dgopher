@@ -161,14 +161,18 @@ func (a *App) passwordNote(f *connForm) string {
 func (a *App) passwordField(c *ui.Context, f *connForm, cfg *db.Config) {
 	engine := cfg.Engine
 	source := f.passwordSource()
+	label := "Password"
+	if connectionFields(engine).Token {
+		label = "Token"
+	}
 	menu := func() {
-		sourceMenu(c, "Password from", passwordSourceNames[source], &f.passwordMenu, passwordSourcesOf(engine), passwordSources[source], func(s string) {
+		sourceMenu(c, label+" from", passwordSourceNames[source], &f.passwordMenu, passwordSourcesOf(engine), passwordSources[source], func(s string) {
 			f.source = s
 		})
 	}
 	var live string
 	note := a.storageNote(f, cfg)
-	sheetField(c, "Password", "", menu, func() {
+	sheetField(c, label, "", menu, func() {
 		var in ui.Element
 		switch source {
 		case trust.SourceKeychain:
@@ -176,7 +180,7 @@ func (a *App) passwordField(c *ui.Context, f *connForm, cfg *db.Config) {
 			if f.unread["password"] != nil && f.cfg.Password == "" {
 				placeholder = "Leave empty to keep the saved one"
 			}
-			in = a.keychainInput(c, &f.cfg.Password, "Password", placeholder, note)
+			in = a.keychainInput(c, &f.cfg.Password, label, placeholder, note)
 		case trust.SourceEnv:
 			in = ui.TextInput(c, &f.cfg.PasswordEnv).Placeholder("DGOPHER_BILLING_PASSWORD").Font(widgets.MonoFont).FontSize(widgets.TextBody).Label("Variable")
 			live = trust.EnvAllowed(cfg)
@@ -189,7 +193,7 @@ func (a *App) passwordField(c *ui.Context, f *connForm, cfg *db.Config) {
 			}
 		case trust.SourceAsk:
 			asked := ""
-			in = ui.TextInput(c, &asked).Placeholder("Asked when you connect").Label("Password").Disabled(true)
+			in = ui.TextInput(c, &asked).Placeholder("Asked when you connect").Label(label).Disabled(true)
 		case trust.SourceIdentity:
 			labels := lists.Map(engine.CloudIdentities(), db.Identity.Label)
 			if !slices.Contains(labels, f.identity) {

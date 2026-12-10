@@ -33,7 +33,12 @@ func SecretDetails(typed, resolved *db.Config) []Row {
 		add("File", serverText(cfg))
 	} else {
 		add("Server", serverText(cfg))
-		add("TLS", tlsText(cfg.TLS))
+		if cfg.TLSFingerprint != "" {
+			add("TLS", "pinned: TLS, the server's certificate checked against the pin, not its host name")
+			add("Pinned certificate", "SHA-256 "+cfg.TLSFingerprint)
+		} else {
+			add("TLS", tlsText(cfg.TLSInEffect()))
+		}
 		add("CA file", cmp.Or(cfg.CAFile, "none: the system's"))
 		cert := "none"
 		if cfg.CertFile != "" {

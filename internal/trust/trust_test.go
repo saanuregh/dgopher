@@ -148,6 +148,10 @@ func trustCases() []trustCase {
 	resolvedJump := typedJump
 	resolvedJump.SSH = db.SSHConfig{Enabled: true, Host: "10.0.4.7", Port: 2222, User: "deploy", KeyPath: "/k", Jump: "mine.example.com", Alias: "bastion"}
 	cases = append(cases, trustCase{name: "ssh alias with typed jump", cfg: typedJump, resolved: &resolvedJump})
+
+	pinned := db.Config{ID: "dq", Engine: db.Quack, Host: "analytics.internal", Port: 9494, TLS: db.TLSVerifyFull,
+		TLSFingerprint: strings.Repeat("ab", 32), SSH: db.SSHConfig{Enabled: true, Host: "bastion.example.com", User: "ops"}}
+	cases = append(cases, trustCase{name: "quack pinned through ssh", cfg: pinned})
 	return cases
 }
 
@@ -190,6 +194,7 @@ func trustGolden(t *testing.T) string {
 		line("redisWhere", redisWhere(&cfg))
 		line("mongoWhere", mongoWhere(&cfg))
 		line("clientCertWhere", clientCertWhere(&cfg))
+		line("certPinWhere", certPinWhere(&cfg))
 		line("jumpWhere", jumpWhere(&cfg))
 		line("proxyWhere", proxyWhere(&cfg))
 		line("identityWhere", identityWhere(&cfg))

@@ -100,7 +100,7 @@ func optionsSection(c *ui.Context, f *connForm, engine db.Engine) {
 				f.optionBox(c, "Disconnect when idle for", &f.idleConnText, "min", strconv.Itoa(int(conn.Minutes())), fieldIdleConn, why, &f.idleConnMenu)
 			})
 		}
-		if engine.IsSQL() && !engine.IsFile() {
+		if engine.IsSQL() && !engine.IsFile() && !connectionFields(engine).KeepsAlive {
 			why := f.showError(fieldKeepAlive, secondsProblem(f.keepAliveText, "keep-alive"))
 			optionRow(c, "Keep-alive", "Pings each idle tab's connection this often, so that firewalls and proxies do not drop it. Pings do not count as use for the idle limits. Empty is off.", why, func(ui.Element) {
 				f.optionBox(c, "Keep-alive", &f.keepAliveText, "sec", "off", fieldKeepAlive, why, nil)
@@ -230,7 +230,7 @@ func (f *connForm) optionsProblem(e db.Engine) error {
 	}{
 		{e.Transactions(), fieldIdleTx, idleLimitProblem(f.idleText, "idle transaction")},
 		{!e.IsFile(), fieldIdleConn, idleLimitProblem(f.idleConnText, "idle connection")},
-		{e.IsSQL() && !e.IsFile(), fieldKeepAlive, secondsProblem(f.keepAliveText, "keep-alive")},
+		{e.IsSQL() && !e.IsFile() && !connectionFields(e).KeepsAlive, fieldKeepAlive, secondsProblem(f.keepAliveText, "keep-alive")},
 		{e.IsSQL(), fieldTimeout, secondsProblem(f.timeoutText, "statement timeout")},
 	} {
 		if o.shown && o.why != "" {

@@ -157,6 +157,24 @@ func (a *App) runTest(f *connForm, cfg db.Config) {
 		a.endInBackground(ending, cfg, proc, false)
 	}, func() func() {
 		defer cancel()
+		// As a connect, it asks for the extensions it needs first; the
+		// test runs again once they are there.
+		if missing, _ := db.MissingConnectExtensions(ctx, cfg.Engine); len(missing) > 0 {
+			close(ending)
+			return func() {
+				if f.testRun != run {
+					return
+				}
+				err := &db.ExtensionsNeededError{Engine: cfg.Engine, Names: missing}
+				f.testing, f.testCancel, f.testPrompt = false, nil, nil
+				f.testErr, f.testResult, f.testOK, f.testEnded = err, err.Error(), false, time.Now()
+				a.askConnectExtensions(&connection.Conn{Config: withoutSecrets(orig)}, missing, func() {
+					if a.dialogSlots.connForm == f {
+						a.runTest(f, orig)
+					}
+				}, nil)
+			}
+		}
 		start := time.Now()
 		var version, tlsState string
 		var server identifiedServer

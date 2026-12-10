@@ -64,7 +64,7 @@ func TestEngineListFilters(t *testing.T) {
 	tt.Type("mo")
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-sheet-search")
-	if rows := engineRows(tt); strings.Join(rows, ",") != "MongoDB" || f.engine != "MongoDB" || !tt.HasText("1 of 18 · Esc clears") {
+	if rows := engineRows(tt); strings.Join(rows, ",") != "MongoDB" || f.engine != "MongoDB" || !tt.HasText("1 of 19 · Esc clears") {
 		t.Fatalf("mo: rows %q, engine %q: %q", rows, f.engine, tt.Texts())
 	}
 	if !tt.HasText("New MongoDB Connection") || !tt.HasText("Replica set") {
@@ -81,7 +81,7 @@ func TestEngineListFilters(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if f.query != "" || a.dialogSlots.connForm == nil || len(engineRows(tt)) != 18 {
+	if f.query != "" || a.dialogSlots.connForm == nil || len(engineRows(tt)) != 19 {
 		t.Fatalf("Escape: query %q, open %v, %d rows", f.query, a.dialogSlots.connForm != nil, len(engineRows(tt)))
 	}
 	a.chooseEngine(f, "PostgreSQL")
@@ -119,7 +119,7 @@ func TestEngineListNoMatch(t *testing.T) {
 	tt.Type("sybase")
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-sheet-no-match")
-	if !tt.HasText("No engine matches “sybase”.") || !tt.HasText("A URL or a file path works here too.") || !tt.HasText("0 of 18 · Esc clears") {
+	if !tt.HasText("No engine matches “sybase”.") || !tt.HasText("A URL or a file path works here too.") || !tt.HasText("0 of 19 · Esc clears") {
 		t.Fatalf("no match: %q", tt.Texts())
 	}
 	if f.engine != "PostgreSQL" || len(engineRows(tt)) != 0 {

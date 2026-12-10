@@ -152,6 +152,11 @@ type connForm struct {
 	// showClientCert shows the client certificate's field under a TLS
 	// that does not verify, where it is offered by a button.
 	showClientCert bool
+	// tlsPin: TLS pins the server's certificate, of an engine whose TLS
+	// may (pinTLSRow); tlsAuto: a new connection's TLS follows its host
+	// until the user chooses, as DuckDB's does.
+	tlsPin, tlsAuto bool
+	pinRead         pinRead
 
 	// err is why the form was refused, about the field errField, or about
 	// none: errShown is set in a frame whose field showed it, which the
@@ -261,6 +266,9 @@ func (a *App) openConnForm(cn *connection.Conn) {
 	f.proxy = max(0, slices.Index(proxyKinds, f.cfg.Proxy.Kind))
 	f.proxyPort = portText(f.cfg.Proxy.Port)
 	f.env = max(0, slices.Index(db.Environments(), f.cfg.Env))
+	// A new connection's TLS, or one saved unset, follows its host where
+	// the engine decides it so (pinChoice).
+	f.tlsPin, f.tlsAuto = f.cfg.TLSFingerprint != "", cn == nil || f.cfg.TLS == ""
 	if f.cfg.TLS == "" {
 		f.cfg.TLS = db.TLSDisable
 	}
@@ -322,6 +330,9 @@ func (f *connForm) config() db.Config {
 	// A box that holds no value saves its default; Save refuses it first.
 	cfg.StatementTimeout, _ = secondsValue(f.timeoutText)
 	cfg.KeepAlive, _ = secondsValue(f.keepAliveText)
+	if connectionFields(cfg.Engine).KeepsAlive {
+		cfg.KeepAlive = 0 // the protocol's own heartbeat keeps it
+	}
 	cfg.IdleTxTimeout, _ = idleLimitValue(f.idleText)
 	cfg.IdleConnectionTimeout, _ = idleLimitValue(f.idleConnText)
 	// Only the chosen source is kept: a password typed, then a switch to
@@ -395,6 +406,10 @@ func (f *connForm) config() db.Config {
 	cfg.Proxy.Port, _ = strconv.Atoi(strings.TrimSpace(f.proxyPort))
 	if cfg.Proxy.Kind == "" || cfg.Engine.IsFile() {
 		cfg.Proxy = db.ProxyConfig{}
+	}
+	f.pinConfig(&cfg)
+	if label, _ := cfg.Engine.DatabaseField(); label == "" && !cfg.Engine.IsFile() {
+		cfg.Database = "" // the server's own, as a DuckDB server's
 	}
 	fields := connectionFields(cfg.Engine)
 	cfg.Oracle.Wallet = strings.TrimSpace(cfg.Oracle.Wallet)

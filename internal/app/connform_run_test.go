@@ -302,7 +302,7 @@ func TestTlsMarkAfterPass(t *testing.T) {
 		f.testStarted = map[db.ConnectStage]time.Time{db.StageServer: time.Now()}
 		f.seenInputs = fmt.Sprint(f.inputs())
 		tt.Frame()
-		if !tt.HasText(c.want) || tt.HasText(tlsNote(c.mode)) {
+		if !tt.HasText(c.want) || tt.HasText(tlsNote(routeHop{tls: c.mode})) {
 			t.Errorf("%s with %s: %q", c.mode, c.state, tt.Texts())
 		}
 	}

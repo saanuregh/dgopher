@@ -130,6 +130,7 @@ func TestPinScanCheck(t *testing.T) {
 		"ferretdb":    "none",
 		"sqlite":      "none",
 		"duckdb":      "before=[] statement=\"EXPLAIN (FORMAT JSON) SELECT * FROM t\" offset=22 read=false discard=0 after=[] rows=\"SELECT schema_name, table_name, estimated_size FROM duckdb_tables() WHERE (schema_name = ? AND table_name = ?)\" args=[\"shop\" \"orders\"]",
+		"quack":       "before=[] statement=\"EXPLAIN (FORMAT JSON) SELECT * FROM t\" offset=22 read=false discard=0 after=[] rows=\"SELECT schema_name, table_name, estimated_size FROM duckdb_tables() WHERE (schema_name = ? AND table_name = ?)\" args=[\"shop\" \"orders\"]",
 		"unknown":     "none",
 	}, func(add func(key, got string)) {
 		for _, e := range scanCheckEngines {
@@ -154,6 +155,7 @@ func TestPinPreviewNewName(t *testing.T) {
 		"oracle":      "\"total_new\" \"a\"\"b_new\"",
 		"sqlite":      "\"total → new\" \"a\"\"b → new\"",
 		"duckdb":      "\"total → new\" \"a\"\"b → new\"",
+		"quack":       "\"total → new\" \"a\"\"b → new\"",
 	}, func(add func(key, got string)) {
 		for _, e := range scanCheckEngines {
 			if r, ok := SQL(e); ok {
