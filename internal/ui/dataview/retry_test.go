@@ -6,6 +6,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 )
 
@@ -92,7 +93,7 @@ func TestFailedFilterOffersEdit(t *testing.T) {
 	if err := tt.Click("Edit Filter"); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
 	}
-	testutil.WaitFor(t, tt, "the WHERE box focused", func() bool { return *a.FocusWant() == "" })
+	testutil.WaitFor(t, tt, "the WHERE box focused", func() bool { return *a.FocusWant() == host.FocusNone })
 	if err := tt.Click("Clear Filter"); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
 	}

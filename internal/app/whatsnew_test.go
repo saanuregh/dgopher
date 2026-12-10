@@ -8,6 +8,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/settings"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 
 	"github.com/egoist/mygo/ui"
@@ -27,7 +28,7 @@ func useRelease(t *testing.T, v, text string) {
 // run left it.
 func storeWithSettings(t *testing.T, s settings.Settings) *store.Store {
 	t.Helper()
-	st, err := store.Open(t.TempDir(), store.MemorySecrets())
+	st, err := store.Open(t.TempDir(), storetest.MemorySecrets())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,12 +66,12 @@ func TestWhatsNewShownOnceAfterUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.whatsNewOpen || tt.HasText("What's New in DGopher 0.8.0") {
+	if a.whatsNewDialog.open || tt.HasText("What's New in DGopher 0.8.0") {
 		t.Fatal("Close left the release notes open")
 	}
 
 	again := startApp(t, st)
-	if again.whatsNewOpen {
+	if again.whatsNewDialog.open {
 		t.Fatal("a second start showed the release notes again")
 	}
 }
@@ -78,12 +79,12 @@ func TestWhatsNewShownOnceAfterUpgrade(t *testing.T) {
 // A first install records its version without showing notes.
 func TestWhatsNewSilentOnFirstInstall(t *testing.T) {
 	useRelease(t, "0.8.0", testChangelog)
-	st, err := store.Open(t.TempDir(), store.MemorySecrets())
+	st, err := store.Open(t.TempDir(), storetest.MemorySecrets())
 	if err != nil {
 		t.Fatal(err)
 	}
 	a := startApp(t, st)
-	if a.whatsNewOpen {
+	if a.whatsNewDialog.open {
 		t.Fatal("a first install showed release notes")
 	}
 	if got := lastSeen(t, st); got != "0.8.0" {
@@ -98,7 +99,7 @@ func TestWhatsNewSilentOnDowngrade(t *testing.T) {
 	prev.TourDone, prev.LastSeenVersion = true, "0.8.0"
 	st := storeWithSettings(t, prev)
 	a := startApp(t, st)
-	if a.whatsNewOpen {
+	if a.whatsNewDialog.open {
 		t.Fatal("a downgrade showed release notes")
 	}
 	if got := lastSeen(t, st); got != "0.7.3" {
@@ -126,7 +127,7 @@ func TestWhatsNewFromHelpMenu(t *testing.T) {
 	testutil.Snapshot(t, tt, "whats-new")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.whatsNewOpen {
+	if a.whatsNewDialog.open {
 		t.Fatal("Esc left the release notes open")
 	}
 }
@@ -154,13 +155,13 @@ func TestWhatsNewShownWithoutTourWhenTabsRestored(t *testing.T) {
 
 	useRelease(t, "0.8.0", testChangelog)
 	b := startApp(t, st)
-	if b.tabs().Len() != 1 {
-		t.Fatalf("restored %d tabs", b.tabs().Len())
+	if b.current.tabs().Len() != 1 {
+		t.Fatalf("restored %d tabs", b.current.tabs().Len())
 	}
-	if !b.whatsNewOpen {
+	if !b.whatsNewDialog.open {
 		t.Fatal("the release notes did not show behind a restored tab")
 	}
-	if again := startApp(t, st); again.whatsNewOpen {
+	if again := startApp(t, st); again.whatsNewDialog.open {
 		t.Fatal("a second start showed the release notes again")
 	}
 }
@@ -172,7 +173,7 @@ func TestWhatsNewSilentBehindTourBanner(t *testing.T) {
 	prev := settings.Default()
 	prev.TourDone, prev.LastSeenVersion = false, "0.7.3"
 	st := storeWithSettings(t, prev)
-	if a := startApp(t, st); a.whatsNewOpen {
+	if a := startApp(t, st); a.whatsNewDialog.open {
 		t.Fatal("the notes showed over the tour banner")
 	}
 	if got := lastSeen(t, st); got != "0.8.0" {

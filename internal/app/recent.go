@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"slices"
 
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/project"
-	"dgopher/internal/storage"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -48,7 +48,7 @@ func (a *App) recordRecentURL(p *project.Project, url string) {
 	if p == nil || p.Local == nil {
 		return
 	}
-	url = storage.WithoutQuery(url)
+	url = cloudstorage.WithoutQuery(url)
 	kept := slices.DeleteFunc(loadRecentURLs(p), func(u string) bool { return u == url })
 	kept = slices.Insert(kept, 0, url)
 	if len(kept) > recentURLsKept {

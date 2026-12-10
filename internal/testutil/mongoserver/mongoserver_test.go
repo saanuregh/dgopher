@@ -1,8 +1,13 @@
 package mongoserver
 
-import "testing"
+import (
+	"testing"
+
+	"dgopher/internal/testutil/servers"
+)
 
 func TestURIOverride(t *testing.T) {
+	primaryURI := servers.MongoPrimary.MongoURI()
 	t.Setenv("DGOPHER_MONGO_URL", "")
 	if got := uri("DGOPHER_MONGO_URL", primaryURI); got != primaryURI {
 		t.Errorf("unset: %q", got)

@@ -11,8 +11,9 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/settings"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -21,7 +22,7 @@ import (
 // off and the time back at 10 seconds. The alerts chosen survive a
 // restart, and one this version does not know reads as both.
 func TestNotifySettingsMigrate(t *testing.T) {
-	st, err := store.Open(t.TempDir(), store.MemorySecrets())
+	st, err := store.Open(t.TempDir(), storetest.MemorySecrets())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +67,7 @@ func TestNotifySettingsMigrate(t *testing.T) {
 
 func mustStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(t.TempDir(), store.MemorySecrets())
+	st, err := store.Open(t.TempDir(), storetest.MemorySecrets())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,21 +89,21 @@ func TestNotify(t *testing.T) {
 	a.moveToWindow(second, nil)
 	other := a.windows[1]
 	focused := map[*window]bool{a.main: true}
-	a.windowFocused = func(w *window) bool { return focused[w] }
+	a.system.windowFocused = func(w *window) bool { return focused[w] }
 	var got []alerting
-	a.deliverNotice = func(x alerting) { got = append(got, x) }
+	a.system.deliverNotice = func(x alerting) { got = append(got, x) }
 	long := time.Now().Add(-time.Minute)
 
-	a.Notify(dataview.Notice{Started: long, Title: "Query finished", Body: "second", Tab: second})
-	a.Notify(dataview.Notice{Started: long, Title: "Query finished", Body: "first", Tab: first})
-	a.Notify(dataview.Notice{Started: long, Title: "Backed up", Body: "app-wide"})
+	a.Notify(host.Notice{Started: long, Title: "Query finished", Body: "second", Tab: second})
+	a.Notify(host.Notice{Started: long, Title: "Query finished", Body: "first", Tab: first})
+	a.Notify(host.Notice{Started: long, Title: "Backed up", Body: "app-wide"})
 	if len(got) != 1 || got[0].Body != "second" || got[0].window != other || !got[0].desktop || !got[0].sound {
 		t.Fatalf("with the main window focused: %+v", got)
 	}
 
 	focused[a.main] = false
-	a.Notify(dataview.Notice{Started: time.Now(), Title: "Query finished", Body: "quick", Tab: first})
-	a.Notify(dataview.Notice{AtRisk: true, Title: "Lost lite", ID: "route:lite"})
+	a.Notify(host.Notice{Started: time.Now(), Title: "Query finished", Body: "quick", Tab: first})
+	a.Notify(host.Notice{AtRisk: true, Title: "Lost lite", ID: "route:lite"})
 	if len(got) != 2 || got[1].Title != "Lost lite" || got[1].ID != "route:lite" || got[1].window != a.main {
 		t.Fatalf("quick work and work at risk: %+v", got[1:])
 	}
@@ -115,27 +116,27 @@ func TestNotify(t *testing.T) {
 		{settings.AlertSound, false, true},
 	} {
 		a.settings.NotifyLongWork = c.alert
-		a.Notify(dataview.Notice{Started: long, Title: "Query finished", Tab: first})
+		a.Notify(host.Notice{Started: long, Title: "Query finished", Tab: first})
 		if x := got[len(got)-1]; len(got) != 3 || x.desktop != c.desktop || x.sound != c.sound {
 			t.Fatalf("%q: %+v", c.alert, got[2:])
 		}
 		got = got[:2]
 	}
 	a.settings.NotifyLongWork, a.settings.NotifyAtRisk = settings.AlertOff, settings.AlertOff
-	a.Notify(dataview.Notice{Started: long, Title: "Query finished", Tab: first})
-	a.Notify(dataview.Notice{AtRisk: true, Title: "Lost lite"})
+	a.Notify(host.Notice{Started: long, Title: "Query finished", Tab: first})
+	a.Notify(host.Notice{AtRisk: true, Title: "Lost lite"})
 	if len(got) != 2 {
 		t.Fatalf("off: %+v", got[2:])
 	}
 
 	a.settings.NotifyLongWork = settings.AlertBoth
 	shown := false
-	a.Notify(dataview.Notice{Started: long, Title: "Query finished", Tab: second, Show: func() { shown = true }})
-	a.lastFocused, a.window = a.main, a.main
+	a.Notify(host.Notice{Started: long, Title: "Query finished", Tab: second, Show: func() { shown = true }})
+	a.lastFocused, a.current = a.main, a.main
 	got[2].onClick()
 	tt.Frame()
-	if !shown || a.window != other || other.ActiveTab() != second {
-		t.Fatalf("the click: shown %v, window is the other %v", shown, a.window == other)
+	if !shown || a.current != other || other.ActiveTab() != second {
+		t.Fatalf("the click: shown %v, window is the other %v", shown, a.current == other)
 	}
 }
 
@@ -144,8 +145,8 @@ func TestNotify(t *testing.T) {
 func recordAlerts(a *App) *[]alerting {
 	got := &[]alerting{}
 	a.settings.NotifyAfter = 0
-	a.windowFocused = func(*window) bool { return false }
-	a.deliverNotice = func(x alerting) { *got = append(*got, x) }
+	a.system.windowFocused = func(*window) bool { return false }
+	a.system.deliverNotice = func(x alerting) { *got = append(*got, x) }
 	return got
 }
 
@@ -226,7 +227,7 @@ func TestRowCompareReadNotifies(t *testing.T) {
 	mustExec(t, lite.DB(), `CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)`, `INSERT INTO items VALUES (1, 'pen')`)
 	mustExec(t, duck.DB(), `CREATE TABLE items (id INTEGER PRIMARY KEY, name VARCHAR)`, `INSERT INTO items VALUES (1, 'ink')`)
 	a.openRowCompare(lite, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable})
-	x := a.rowCompare
+	x := a.dialogSlots.rowCompare
 	x.target.label = targetLabel(duck)
 	testutil.WaitFor(t, tt, "the table chosen", func() bool { return x.table == "items" })
 	a.startCompare(x)
@@ -248,7 +249,7 @@ func TestGenerateNotifies(t *testing.T) {
 	got := recordAlerts(a)
 	mustExec(t, cn.DB(), `CREATE TABLE orders (id INTEGER PRIMARY KEY)`)
 	a.openGenerate(cn, "", "main", generateScript)
-	g := a.generating
+	g := a.dialogSlots.generating
 	testutil.WaitFor(t, tt, "the objects", func() bool { return !g.loading })
 	a.generate(g)
 	testutil.WaitFor(t, tt, "the script", func() bool { return !g.running })
@@ -266,7 +267,7 @@ func TestRestoreFailureTitle(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, cn)
 	a.openBackup(cn, "", true)
-	b := a.backup
+	b := a.dialogSlots.backup
 	b.path = t.TempDir() // an empty folder: no export to restore
 	a.startBackup(b)
 	testutil.WaitFor(t, tt, "the end", func() bool {

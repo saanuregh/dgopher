@@ -17,6 +17,7 @@ import (
 	"dgopher/internal/project"
 	"dgopher/internal/redact"
 	"dgopher/internal/secretcmd"
+	"dgopher/internal/trust"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -47,7 +48,7 @@ func (a *App) checkConnForm(f *connForm, cfg *db.Config) error {
 	if (f.project == nil || f.project.Err != "") && (f.project != nil || f.saveIn == "") {
 		return formError{fieldProject, errors.New("choose the project to keep the connection in")}
 	}
-	if why := envAllowed(cfg); why != "" {
+	if why := trust.EnvAllowed(cfg); why != "" {
 		return formError{fieldPassword, errors.New(why)}
 	}
 	// Only the form refuses a malformed color: one from a shared file is
@@ -55,7 +56,7 @@ func (a *App) checkConnForm(f *connForm, cfg *db.Config) error {
 	if cfg.Color != "" && !db.ValidColor(cfg.Color) {
 		return formError{fieldColor, fmt.Errorf("the color %q is not #rrggbb: choose one", cfg.Color)}
 	}
-	if sourceOf(cfg) == sourceEnv && cfg.PasswordEnv == "" {
+	if trust.PasswordSourceOf(cfg) == trust.SourceEnv && cfg.PasswordEnv == "" {
 		return formError{fieldPassword, errors.New("name the environment variable holding the password")}
 	}
 	for _, cmd := range []struct {
@@ -69,7 +70,7 @@ func (a *App) checkConnForm(f *connForm, cfg *db.Config) error {
 			return formError{cmd.field, err}
 		}
 	}
-	if sourceOf(cfg) == sourceCommand && cfg.PasswordCommand == "" {
+	if trust.PasswordSourceOf(cfg) == trust.SourceCommand && cfg.PasswordCommand == "" {
 		return formError{fieldPassword, errors.New("type the command that prints the password")}
 	}
 	if cfg.Redis.SentinelPassword != "" && !a.st.Secrets().Available() {
@@ -213,13 +214,13 @@ func (a *App) finishConnForm(f *connForm, cfg db.Config, connect bool) {
 	// Secrets are kept for the host they were given for: those of the
 	// old destination go, once the new ones are safe.
 	if f.editing != nil {
-		for _, what := range secretNames {
+		for _, what := range trust.SecretNames {
 			// One the keychain could not read was never moved to the new key.
 			if keep[what] != nil && secretValue(&cfg, what) == "" {
 				continue
 			}
-			if secretKey(&f.loaded, what) != secretKey(&cfg, what) {
-				a.st.Secrets().Delete(secretKey(&f.loaded, what))
+			if trust.KeychainKey(&f.loaded, what) != trust.KeychainKey(&cfg, what) {
+				a.st.Secrets().Delete(trust.KeychainKey(&f.loaded, what))
 			}
 		}
 	}
@@ -270,7 +271,7 @@ func (a *App) fillFromURL(f *connForm) {
 // pasted or entered in the search box or in Host. It says why it could
 // not, in words that hold none of text, which may hold a password.
 func (a *App) fillPasted(f *connForm, text string) string {
-	err := a.fillFromText(f, text)
+	err := f.fillFromText(text)
 	if err == nil {
 		return ""
 	}
@@ -328,7 +329,7 @@ func hostHoldsURL(host string) bool {
 var errHostHoldsURL = errors.New("Host holds a URL: paste it into the search box, or type the host's name.")
 
 // fillFromText fills the form from a URL or a database file's path.
-func (a *App) fillFromText(f *connForm, text string) error {
+func (f *connForm) fillFromText(text string) error {
 	cfg, err := db.ParseURL(text)
 	if err != nil {
 		return err

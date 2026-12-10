@@ -144,9 +144,9 @@ func (oracleEngine) AccountPrivileges(ctx context.Context, q Querier, a Account)
 	return append(privs, schema...), err
 }
 
-// AccountName writes an account as the server keeps it, its name
+// accountName writes an account as the server keeps it, its name
 // quoted.
-func (oracleEngine) AccountName(a Account) string { return oracleDialect{}.Quote(a.Name) }
+func (oracleEngine) accountName(a Account) string { return oracleDialect{}.Quote(a.Name) }
 
 // oracleUnquotedName is a name Oracle keeps in upper case when written
 // unquoted.

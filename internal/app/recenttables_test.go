@@ -37,20 +37,20 @@ func TestPaletteRanksRecentTablesFirst(t *testing.T) {
 
 	a.OpenTable(cn, "", obj("zeta"), dataview.PageData)
 	a.OpenTable(cn, "", obj("beta"), dataview.PageData)
-	testutil.WaitFor(t, tt, "both tabs", func() bool { return a.tabs().Len() == 2 })
+	testutil.WaitFor(t, tt, "both tabs", func() bool { return a.current.tabs().Len() == 2 })
 	// What the catalog read is replaced by the names the test needs.
 	cn.Objects = map[connection.SchemaKey][]db.Object{{Schema: "main"}: {obj("alpha"), obj("beta"), obj("Gamma"), obj("zeta")}}
 
 	a.openPalette(true)
-	if got, want := tableTitles(a.palette.items), []string{"beta", "zeta", "alpha", "delta", "Gamma"}; !slices.Equal(got, want) {
+	if got, want := tableTitles(a.dialogSlots.palette.items), []string{"beta", "zeta", "alpha", "delta", "Gamma"}; !slices.Equal(got, want) {
 		t.Fatalf("the tables %q, want %q", got, want)
 	}
-	a.palette.query = "eta"
+	a.dialogSlots.palette.query = "eta"
 	tt.Frame()
-	if got := tableTitles(a.palette.shown); len(got) < 2 || got[0] != "beta" || got[1] != "zeta" {
+	if got := tableTitles(a.dialogSlots.palette.shown); len(got) < 2 || got[0] != "beta" || got[1] != "zeta" {
 		t.Fatalf("typed, the tables %q, want beta and zeta first", got)
 	}
-	a.palette = nil
+	a.dialogSlots.palette = nil
 }
 
 // A connection's new ID keeps the recency of its tables.

@@ -36,13 +36,13 @@ func TestDragTabSplits(t *testing.T) {
 	tt.Release(toX, toY)
 	tt.Frame()
 	tt.Frame()
-	if n := a.window.panes.Len(); n != 2 {
+	if n := a.current.panes.Len(); n != 2 {
 		t.Fatalf("%d groups after the drop", n)
 	}
 	if tt.HasText("Split Left") {
 		t.Fatal("the drop zones stayed after the drop")
 	}
-	right := a.window.panes.Groups()[1]
+	right := a.current.panes.Groups()[1]
 	if right.Tabs.Len() != 1 || right.Tabs.Active().Title() != "b" {
 		t.Fatalf("right group holds %d tabs", right.Tabs.Len())
 	}
@@ -77,15 +77,15 @@ func TestCloseLastTabOfGroup(t *testing.T) {
 	for _, side := range []float32{1150, 300} {
 		a, tt := tabsApp(t)
 		drag(tt, testutil.Settled(t, tt, "b"), side, 400)
-		if a.window.panes.Len() != 2 {
-			t.Fatalf("%d groups", a.window.panes.Len())
+		if a.current.panes.Len() != 2 {
+			t.Fatalf("%d groups", a.current.panes.Len())
 		}
 		if err := tt.Click("Close b"); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
 		tt.Frame()
-		if n := a.window.panes.Len(); n != 1 {
+		if n := a.current.panes.Len(); n != 1 {
 			t.Fatalf("%d groups after closing", n)
 		}
 	}
@@ -160,7 +160,7 @@ func TestFocusGroupByKey(t *testing.T) {
 		to *panes.Group
 		q  *query.Tab
 	}{{left, ql}, {right, qr}, {left, ql}} {
-		a.focusGroup(a.main, step.to)
+		a.main.focusGroup(step.to)
 		for range 5 {
 			tt.Frame()
 		}

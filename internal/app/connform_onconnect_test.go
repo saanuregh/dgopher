@@ -17,7 +17,7 @@ func openOnConnectSheet(t *testing.T, engine db.Engine) (*App, *ui.Tester, *conn
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1200, 840)
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	setFormEngine(f, engine)
 	f.cfg.Host = "db.example.com"
 	if engine.IsFile() {

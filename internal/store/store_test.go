@@ -14,7 +14,7 @@ import (
 
 func openTest(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(filepath.Join(t.TempDir(), "cfg"), MemorySecrets())
+	s, err := Open(filepath.Join(t.TempDir(), "cfg"), newMemorySecrets())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestDirPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Chmod(dir, 0o755)
-	if _, err := Open(dir, MemorySecrets()); err != nil {
+	if _, err := Open(dir, newMemorySecrets()); err != nil {
 		t.Fatal(err)
 	}
 	fi, _ := os.Stat(dir)
@@ -125,15 +125,24 @@ func testSecrets(t *testing.T, sec Secrets) {
 }
 
 func TestMemorySecrets(t *testing.T) {
-	sec := MemorySecrets()
-	testSecrets(t, sec)
-	var wg sync.WaitGroup
-	for i := 0; i < 20; i++ {
-		wg.Add(1)
-		go func(i int) { defer wg.Done(); sec.Set(fmt.Sprint(i), "x"); sec.Get(fmt.Sprint(i)) }(i)
-	}
-	wg.Wait()
+	testSecrets(t, newMemorySecrets())
 }
+
+// memorySecrets is the store's own copy of storetest.MemorySecrets,
+// which imports the store.
+type memorySecrets struct{ sync.Map }
+
+func newMemorySecrets() Secrets { return &memorySecrets{} }
+
+func (m *memorySecrets) Get(key string) (string, error) {
+	if v, ok := m.Load(key); ok {
+		return v.(string), nil
+	}
+	return "", ErrNotFound
+}
+func (m *memorySecrets) Set(key, value string) error { m.Store(key, value); return nil }
+func (m *memorySecrets) Delete(key string) error     { m.Map.Delete(key); return nil }
+func (m *memorySecrets) Available() bool             { return true }
 
 func TestKeyringSecretsMock(t *testing.T) {
 	keyring.MockInit()

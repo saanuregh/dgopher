@@ -3,6 +3,7 @@ package db
 import (
 	"cmp"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -57,35 +58,23 @@ func OpenMongo(ctx context.Context, cfg Config, knownHosts []string) (*Doc, erro
 	}
 	// Every server, the first as those a replica set announces, is dialed
 	// the same way: through the SSH server when there is one.
-	var tunnel *sshtunnel.Tunnel
-	var err error
-	dialTCP := func(ctx context.Context, addr string) (net.Conn, error) {
-		d := net.Dialer{Timeout: 15 * time.Second}
-		return d.DialContext(ctx, "tcp", addr)
+	reportRoute(ctx, &cfg)
+	route, tunnel, err := dialRoute(ctx, &cfg, knownHosts)
+	if err != nil {
+		return nil, redact(err, cfg)
 	}
 	// The driver keeps its dials' errors to itself: the proxy's failure is
 	// kept here, for the error to carry.
 	var proxyDial lastDialErr
-	reportRoute(ctx, &cfg)
-	switch {
-	case cfg.SSH.Enabled:
-		if tunnel, err = sshtunnel.Connect(ctx, sshConfig(&cfg), knownHosts); err != nil {
-			return nil, redact(err, cfg)
-		}
-		dialTCP = func(ctx context.Context, addr string) (net.Conn, error) {
-			c, err := tunnel.Dial(ctx, addr)
-			if err != nil {
-				return nil, err
-			}
+	dialTCP := func(ctx context.Context, addr string) (net.Conn, error) {
+		c, err := route(ctx, addr)
+		switch {
+		case tunnel != nil && err == nil:
 			return withDeadlines(c), nil
-		}
-	case cfg.Proxy.Kind != "":
-		proxy := cfg.Proxy.dialer()
-		dialTCP = func(ctx context.Context, addr string) (net.Conn, error) {
-			c, err := proxy(ctx, "tcp", addr)
+		case tunnel == nil && cfg.Proxy.Kind != "":
 			proxyDial.set(err)
-			return c, err
 		}
+		return c, err
 	}
 	// The server is first reached as TLS is probed, or as the client
 	// pings; a proxy alone is dialed there too.
@@ -114,54 +103,9 @@ func OpenMongo(ctx context.Context, cfg Config, knownHosts []string) (*Doc, erro
 		tc = nil
 	}
 	who := newSendsAs(cfg)
-	opts := options.Client()
-	if cfg.Mongo.SRV {
-		uri := "mongodb+srv://" + cfg.Host + "/"
-		if tc == nil {
-			uri += "?tls=false"
-		}
-		opts.ApplyURI(uri)
-	} else {
-		opts.SetHosts(cfg.mongoAddrs())
-	}
-	opts.SetAppName("dgopher").
-		SetDialer(contextDialer(func(ctx context.Context, _, addr string) (net.Conn, error) { return dialTCP(ctx, addr) })).
-		SetConnectTimeout(15 * time.Second).
-		SetMonitor(newMongoWire(who).monitor())
-	if tc != nil {
-		opts.SetTLSConfig(tc)
-	}
-	if cred, ok := mongoCredential(&cfg); ok {
-		if cfg.Mongo.SRV && cfg.Mongo.AuthSource == "" && !slices.Contains(externalMechanisms, cfg.Mongo.AuthMechanism) {
-			// SetAuth replaces the credential whole, so the authSource an
-			// SRV record's TXT names, which outranks the database, is read
-			// here, as mongosh reads it.
-			cs, err := connstring.ParseAndValidate(opts.GetURI())
-			if err != nil {
-				return fail(err)
-			}
-			if cs.AuthSourceSet {
-				cred.AuthSource = cs.AuthSource
-			}
-		}
-		opts.SetAuth(cred)
-	}
-	if cfg.Mongo.ReplicaSet != "" {
-		opts.SetReplicaSet(cfg.Mongo.ReplicaSet)
-	}
-	if cfg.Mongo.DirectConnection {
-		opts.SetDirect(true)
-	}
-	if cfg.Mongo.ReadPreference != "" {
-		mode, err := readpref.ModeFromString(cfg.Mongo.ReadPreference)
-		if err != nil {
-			return fail(err)
-		}
-		rp, err := readpref.New(mode)
-		if err != nil {
-			return fail(err)
-		}
-		opts.SetReadPreference(rp)
+	opts, err := mongoClientOptions(&cfg, dialTCP, tc, who)
+	if err != nil {
+		return fail(err)
 	}
 	if client, err = mongo.Connect(opts); err != nil {
 		return fail(err)
@@ -180,6 +124,61 @@ func OpenMongo(ctx context.Context, cfg Config, knownHosts []string) (*Doc, erro
 	}
 	reportStage(ctx, StageDone)
 	return &Doc{Config: cfg, Client: client, who: who, tunnel: tunnel, tlsState: tlsWord(tc != nil), topo: topo}, nil
+}
+
+// mongoClientOptions are the driver's options: every server dialed by
+// dialTCP, with TLS when tc is set, its sends recorded as who.
+func mongoClientOptions(cfg *Config, dialTCP func(context.Context, string) (net.Conn, error), tc *tls.Config, who *sendsAs) (*options.ClientOptions, error) {
+	opts := options.Client()
+	if cfg.Mongo.SRV {
+		uri := "mongodb+srv://" + cfg.Host + "/"
+		if tc == nil {
+			uri += "?tls=false"
+		}
+		opts.ApplyURI(uri)
+	} else {
+		opts.SetHosts(cfg.mongoAddrs())
+	}
+	opts.SetAppName("dgopher").
+		SetDialer(contextDialer(func(ctx context.Context, _, addr string) (net.Conn, error) { return dialTCP(ctx, addr) })).
+		SetConnectTimeout(15 * time.Second).
+		SetMonitor(newMongoWire(who).monitor())
+	if tc != nil {
+		opts.SetTLSConfig(tc)
+	}
+	if cred, ok := mongoCredential(cfg); ok {
+		if cfg.Mongo.SRV && cfg.Mongo.AuthSource == "" && !slices.Contains(externalMechanisms, cfg.Mongo.AuthMechanism) {
+			// SetAuth replaces the credential whole, so the authSource an
+			// SRV record's TXT names, which outranks the database, is read
+			// here, as mongosh reads it.
+			cs, err := connstring.ParseAndValidate(opts.GetURI())
+			if err != nil {
+				return nil, err
+			}
+			if cs.AuthSourceSet {
+				cred.AuthSource = cs.AuthSource
+			}
+		}
+		opts.SetAuth(cred)
+	}
+	if cfg.Mongo.ReplicaSet != "" {
+		opts.SetReplicaSet(cfg.Mongo.ReplicaSet)
+	}
+	if cfg.Mongo.DirectConnection {
+		opts.SetDirect(true)
+	}
+	if cfg.Mongo.ReadPreference != "" {
+		mode, err := readpref.ModeFromString(cfg.Mongo.ReadPreference)
+		if err != nil {
+			return nil, err
+		}
+		rp, err := readpref.New(mode)
+		if err != nil {
+			return nil, err
+		}
+		opts.SetReadPreference(rp)
+	}
+	return opts, nil
 }
 
 // contextDialer is the driver's dialer of a function.
@@ -394,9 +393,9 @@ func (mongodbEngine) Transactions() bool              { return false }
 func (mongodbEngine) Savepoints() bool                { return false }
 func (mongodbEngine) TransactionalDDL() bool          { return false }
 func (mongodbEngine) DatabaseField() (string, string) { return "Database", "admin" }
-func (mongodbEngine) URLSchemes() []string            { return []string{"mongodb", "mongodb+srv"} }
+func (mongodbEngine) urlSchemes() []string            { return []string{"mongodb", "mongodb+srv"} }
 
-func (mongodbEngine) URLTLSParameters() map[string]map[string]TLSMode {
+func (mongodbEngine) urlTLSParameters() map[string]map[string]TLSMode {
 	return map[string]map[string]TLSMode{
 		"tls": {"true": TLSVerifyFull, "false": TLSDisable},
 		"ssl": {"true": TLSVerifyFull, "false": TLSDisable},

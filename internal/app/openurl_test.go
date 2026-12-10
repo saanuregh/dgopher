@@ -2,6 +2,15 @@ package app
 
 import (
 	"database/sql"
+	"dgopher/internal/cloudstorage"
+	"dgopher/internal/db"
+	"dgopher/internal/keymap"
+	"dgopher/internal/store/storetest"
+	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/duckhome"
+	"dgopher/internal/testutil/s3server"
+	"dgopher/internal/ui/query"
+	"dgopher/internal/ui/widgets"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -10,16 +19,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"dgopher/internal/db"
-	"dgopher/internal/keymap"
-	"dgopher/internal/storage"
-	"dgopher/internal/store"
-	"dgopher/internal/testutil"
-	"dgopher/internal/testutil/duckhome"
-	"dgopher/internal/testutil/s3server"
-	"dgopher/internal/ui/query"
-	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -34,16 +33,16 @@ func typeURL(t *testing.T, a *App, tt *ui.Tester, text string) {
 	}
 	tt.Key(k.Mods, k.Key)
 	tt.Frame()
-	if a.palette == nil || !a.palette.urls {
-		t.Fatalf("the key did not open Open URL: %+v", a.palette)
+	if a.dialogSlots.palette == nil || !a.dialogSlots.palette.urls {
+		t.Fatalf("the key did not open Open URL: %+v", a.dialogSlots.palette)
 	}
-	a.palette.query = text
+	a.dialogSlots.palette.query = text
 	tt.Frame()
 }
 
 func shownTitles(a *App) []string {
 	var titles []string
-	for _, it := range a.palette.shown {
+	for _, it := range a.dialogSlots.palette.shown {
 		titles = append(titles, it.title+" | "+it.detail)
 	}
 	return titles
@@ -53,9 +52,9 @@ func shownTitles(a *App) []string {
 // its name and environment, the AWS chain for an uncovered s3:// URL,
 // or nothing for a public https:// one.
 func TestOpenURLNamesSigner(t *testing.T) {
-	a := newTestAppOn(t, store.MemorySecrets())
-	addCredential(t, a, storage.Credential{ID: "lake", Name: "prod-lake", Kind: storage.S3, Scope: "s3://acme-prod-lake/", SignIn: storage.AWSChain, Env: db.Production})
-	addCredential(t, a, storage.Credential{ID: "dev", Name: "dev-lake", Kind: storage.S3, Scope: "s3://acme-dev-lake/", SignIn: storage.AWSChain})
+	a := newTestAppOn(t, storetest.MemorySecrets())
+	addCredential(t, a, cloudstorage.Credential{ID: "lake", Name: "prod-lake", Kind: cloudstorage.S3, Scope: "s3://acme-prod-lake/", SignIn: cloudstorage.AWSChain, Env: db.Production})
+	addCredential(t, a, cloudstorage.Credential{ID: "dev", Name: "dev-lake", Kind: cloudstorage.S3, Scope: "s3://acme-dev-lake/", SignIn: cloudstorage.AWSChain})
 	tt := ui.NewTester(a.view, 1000, 700)
 	for _, c := range []struct{ url, open string }{
 		{"s3://acme-prod-lake/2026/*.parquet", "Open | Parquet · prod-lake signs · Production"},
@@ -84,7 +83,7 @@ func TestOpenURLNamesSigner(t *testing.T) {
 				testutil.Snapshot(t, tt, "openurl-public")
 			}
 		}
-		a.palette = nil
+		a.dialogSlots.palette = nil
 	}
 }
 
@@ -92,13 +91,13 @@ func TestOpenURLRefusesUnknownScheme(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1000, 700)
 	typeURL(t, a, tt, "ftp://files.example.org/a.csv")
-	if len(a.palette.shown) != 0 || !tt.HasText("Not a URL DGopher can open. Use s3://, gs://, r2://, az:// or https://.") {
+	if len(a.dialogSlots.palette.shown) != 0 || !tt.HasText("Not a URL DGopher can open. Use s3://, gs://, r2://, az:// or https://.") {
 		t.Fatalf("rows %q, texts %q", shownTitles(a), tt.Texts())
 	}
 	testutil.Snapshot(t, tt, "openurl-unknown-scheme")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.tabs().Len() != 0 {
+	if a.current.tabs().Len() != 0 {
 		t.Fatal("Enter opened a tab")
 	}
 }
@@ -107,13 +106,13 @@ func TestOpenURLRefusesExcel(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1000, 700)
 	typeURL(t, a, tt, "s3://acme-prod-lake/finance/q3.xlsx")
-	if len(a.palette.shown) != 0 || !tt.HasText("Excel files can't be read from a URL yet. Download it, then drop the file.") {
+	if len(a.dialogSlots.palette.shown) != 0 || !tt.HasText("Excel files can't be read from a URL yet. Download it, then drop the file.") {
 		t.Fatalf("rows %q, texts %q", shownTitles(a), tt.Texts())
 	}
 	testutil.Snapshot(t, tt, "openurl-excel")
-	a.palette = nil
+	a.dialogSlots.palette = nil
 	typeURL(t, a, tt, "https://example.org/feed.xml")
-	if len(a.palette.shown) != 0 || !tt.HasText("XML files can't be read from a URL yet. Download it, then drop the file.") {
+	if len(a.dialogSlots.palette.shown) != 0 || !tt.HasText("XML files can't be read from a URL yet. Download it, then drop the file.") {
 		t.Fatalf("rows %q, texts %q", shownTitles(a), tt.Texts())
 	}
 }
@@ -123,7 +122,7 @@ func TestOpenURLRefusesExcel(t *testing.T) {
 func TestRecentDropsQuery(t *testing.T) {
 	duckhome.Isolate(t)
 	fakeInstall(t)
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1000, 700)
 	const signed = "https://data.example.org/opendata/trips.csv?X-Amz-Signature=secret"
 	typeURL(t, a, tt, signed)
@@ -133,7 +132,7 @@ func TestRecentDropsQuery(t *testing.T) {
 	// it can be dismissed before Open URL's key is pressed again.
 	testutil.WaitFor(t, tt, "the editor's run to ask for httpfs", func() bool {
 		q, ok := a.ActiveTab().(*query.Tab)
-		return ok && q.Title() == "trips.csv" && !q.Running && a.extensions != nil
+		return ok && q.Title() == "trips.csv" && !q.Running && a.dialogSlots.extensions != nil
 	})
 	q := a.ActiveTab().(*query.Tab)
 	comment := ""
@@ -164,9 +163,9 @@ func TestRecentDropsQuery(t *testing.T) {
 	if got := loadRecentURLs(a.projects[0]); !slices.Equal(got, []string{"https://data.example.org/opendata/trips.csv"}) {
 		t.Fatalf("recent %q", got)
 	}
-	a.confirm, a.extensions = nil, nil
+	a.confirm, a.dialogSlots.extensions = nil, nil
 	typeURL(t, a, tt, "")
-	if !tt.HasText("RECENT") || len(a.palette.shown) != 1 || a.palette.shown[0].title != "https://data.example.org/opendata/trips.csv" || a.palette.shown[0].detail != "public" {
+	if !tt.HasText("RECENT") || len(a.dialogSlots.palette.shown) != 1 || a.dialogSlots.palette.shown[0].title != "https://data.example.org/opendata/trips.csv" || a.dialogSlots.palette.shown[0].detail != "public" {
 		t.Fatalf("recent rows %q, texts %q", shownTitles(a), tt.Texts())
 	}
 	testutil.Snapshot(t, tt, "openurl-recent")
@@ -177,15 +176,15 @@ func TestRecentDropsQuery(t *testing.T) {
 func TestSignedURLEditorAsksBeforeClosingEdits(t *testing.T) {
 	duckhome.Isolate(t)
 	fakeInstall(t)
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1000, 700)
 	typeURL(t, a, tt, "https://data.example.org/trips.csv?X-Goog-Signature=abc")
 	tt.Key(0, ui.KeyEnter)
 	testutil.WaitFor(t, tt, "the editor's run to ask for httpfs", func() bool {
 		q, ok := a.ActiveTab().(*query.Tab)
-		return ok && q.Title() == "trips.csv" && !q.Running && a.extensions != nil
+		return ok && q.Title() == "trips.csv" && !q.Running && a.dialogSlots.extensions != nil
 	})
-	a.confirm, a.extensions = nil, nil
+	a.confirm, a.dialogSlots.extensions = nil, nil
 	q := a.ActiveTab().(*query.Tab)
 	if q.Mark() != "" {
 		t.Fatalf("unedited, it marks %q", q.Mark())
@@ -234,8 +233,8 @@ func writeParquet(t *testing.T, s *s3server.Server, bucket, key string, n int) {
 	}
 }
 
-func localCredential(s *s3server.Server) storage.Credential {
-	return storage.Credential{ID: "local", Name: "Local S3", Kind: storage.S3Compatible, Scope: "s3://lake/", SignIn: storage.Keys,
+func localCredential(s *s3server.Server) cloudstorage.Credential {
+	return cloudstorage.Credential{ID: "local", Name: "Local S3", Kind: cloudstorage.S3Compatible, Scope: "s3://lake/", SignIn: cloudstorage.Keys,
 		KeyID: s3server.KeyID, Secret: s3server.Secret, Region: s3server.Region, Endpoint: s.Endpoint, PathStyle: true, NoTLS: true}
 }
 
@@ -246,7 +245,7 @@ func TestOpenURLOpensEditorOnFiles(t *testing.T) {
 	s.Bucket(t, "lake")
 	duckhome.Isolate(t, "httpfs")
 	writeParquet(t, s, "lake", "2026/orders.parquet", 42)
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, localCredential(s))
 	tt := ui.NewTester(a.view, 1200, 800)
 	typeURL(t, a, tt, "s3://lake/2026/orders.parquet")
@@ -276,15 +275,15 @@ func TestImportFromURL(t *testing.T) {
 	addCredential(t, a, localCredential(s))
 	typeURL(t, a, tt, "s3://lake/orders.parquet")
 	tt.Key(ui.Alt, ui.KeyEnter)
-	testutil.WaitFor(t, tt, "the import dialog", func() bool { return a.importing != nil && !a.importing.loading })
-	x := a.importing
+	testutil.WaitFor(t, tt, "the import dialog", func() bool { return a.dialogSlots.importing != nil && !a.dialogSlots.importing.loading })
+	x := a.dialogSlots.importing
 	if x.err != "" || x.table != "orders" || len(x.newCols) != 2 {
 		t.Fatalf("import of %q: err %q, table %q, columns %d", x.path, x.err, x.table, len(x.newCols))
 	}
 	testutil.Snapshot(t, tt, "openurl-import")
 	a.confirmImport(x)
 	confirmIfAsked(a)
-	testutil.WaitFor(t, tt, "the import", func() bool { return !x.running && a.importing == nil })
+	testutil.WaitFor(t, tt, "the import", func() bool { return !x.running && a.dialogSlots.importing == nil })
 	var n int
 	if err := cn.DB().SQL.QueryRow(`SELECT count(*) FROM orders`).Scan(&n); err != nil || n != 7 {
 		t.Fatalf("imported %d rows: %v", n, err)
@@ -300,7 +299,7 @@ func TestImportFromURLAsksForExtension(t *testing.T) {
 	typeURL(t, a, tt, "s3://lake/orders.parquet")
 	tt.Key(ui.Alt, ui.KeyEnter)
 	testutil.WaitFor(t, tt, "the question", func() bool { return tt.HasText("Download and Import") })
-	x := a.importing
+	x := a.dialogSlots.importing
 	reads := x.reads
 	if err := tt.Click("Download and Import"); err != nil {
 		t.Fatal(err)
@@ -332,8 +331,8 @@ func TestFileMenuOpensURL(t *testing.T) {
 		t.Fatalf("%v; texts %q", err, tt.Texts())
 	}
 	tt.Frame()
-	if a.palette == nil || !a.palette.urls {
-		t.Fatalf("choosing Open URL… did not open it: %+v", a.palette)
+	if a.dialogSlots.palette == nil || !a.dialogSlots.palette.urls {
+		t.Fatalf("choosing Open URL… did not open it: %+v", a.dialogSlots.palette)
 	}
 }
 
@@ -344,7 +343,7 @@ const signedTabTip = "Not saved to a file: the URL carries a signature"
 func TestSignedURLTabMark(t *testing.T) {
 	duckhome.Isolate(t)
 	fakeInstall(t)
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1000, 700)
 	open := func(url string) {
 		t.Helper()
@@ -352,9 +351,9 @@ func TestSignedURLTabMark(t *testing.T) {
 		tt.Key(0, ui.KeyEnter)
 		testutil.WaitFor(t, tt, "the editor's run to ask for httpfs", func() bool {
 			q, ok := a.ActiveTab().(*query.Tab)
-			return ok && !q.Running && a.extensions != nil
+			return ok && !q.Running && a.dialogSlots.extensions != nil
 		})
-		a.confirm, a.extensions = nil, nil
+		a.confirm, a.dialogSlots.extensions = nil, nil
 		tt.Frame()
 	}
 	open("https://data.example.org/plain.csv")
@@ -373,4 +372,19 @@ func TestSignedURLTabMark(t *testing.T) {
 		t.Fatalf("no tooltip: %q", tt.Texts())
 	}
 	testutil.Snapshot(t, tt, "signed-url-tab-mark")
+}
+
+func TestConnectionFromURL(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.view, 1200, 800)
+	a.openConnForm(nil)
+	tt.Frame()
+	f := a.dialogSlots.connForm
+	f.query = "mysql://app:pw@db.internal:3307/shop?tls=true"
+	a.fillFromURL(f)
+	if f.engine != "MySQL" || f.cfg.Host != "db.internal" || f.port != "3307" || f.cfg.Password != "pw" || f.query != "" || f.tls != tlsLabels[db.TLSVerifyFull] {
+		t.Fatalf("form %+v", f)
+	}
+	tt.Frame()
+	testutil.Snapshot(t, tt, "connection-from-url")
 }

@@ -69,7 +69,7 @@ func (sqlserverEngine) DefaultUser() string             { return "sa" }
 func (sqlserverEngine) Kind() EngineKind                { return KindSQL }
 func (sqlserverEngine) Transactions() bool              { return true }
 func (sqlserverEngine) DatabaseField() (string, string) { return "Database", "the login's default" }
-func (sqlserverEngine) URLSchemes() []string            { return []string{"sqlserver", "mssql"} }
+func (sqlserverEngine) urlSchemes() []string            { return []string{"sqlserver", "mssql"} }
 
 // Savepoints is false: SAVE TRANSACTION nests one, but a failed statement
 // can doom the whole transaction, as every error does under XACT_ABORT
@@ -81,9 +81,9 @@ func (sqlserverEngine) Savepoints() bool { return false }
 // one (OutsideTransaction).
 func (sqlserverEngine) TransactionalDDL() bool { return true }
 
-// URLTLSParameters are none of the other schemes': encrypt and
+// urlTLSParameters are none of the other schemes': encrypt and
 // TrustServerCertificate are read by readURL.
-func (sqlserverEngine) URLTLSParameters() map[string]map[string]TLSMode { return nil }
+func (sqlserverEngine) urlTLSParameters() map[string]map[string]TLSMode { return nil }
 
 func (sqlserverEngine) CloudIdentities() []Identity { return []Identity{IdentityAzureSQL} }
 func (sqlserverEngine) ClearTextPassword() bool     { return false }
@@ -300,15 +300,16 @@ func (sqlserverEngine) bytesAreBinary() bool { return false }
 // cancelQuerySQL is "": the driver stops a statement whose context ends
 // with an attention, which keeps the connection and its transaction.
 func (sqlserverEngine) cancelQuerySQL(int64) string { return "" }
+func (sqlserverEngine) connectionIDSQL() string     { return "" }
 
 // pingAfterError is false: the driver follows the transaction from what
 // the server sends, errors' answers too.
 func (sqlserverEngine) pingAfterError() bool                     { return false }
 func (sqlserverEngine) takesServerParameters() bool              { return false }
-func (sqlserverEngine) CopyFromStdin() bool                      { return false }
+func (sqlserverEngine) copyFromStdin() bool                      { return false }
 func (sqlserverEngine) CreateFile(context.Context, string) error { return noFileError(SQLServer) }
 
-func (sqlserverEngine) VersionQuery() string {
+func (sqlserverEngine) versionQuery() string {
 	return "SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128))"
 }
 
@@ -418,7 +419,7 @@ func (sqlserverEngine) beginIsCompound(words []string) bool {
 	return true
 }
 
-func (sqlserverEngine) SavepointBeginsTransaction() bool { return false }
+func (sqlserverEngine) savepointBeginsTransaction() bool { return false }
 
 // sqlserverOutside are the statements SQL Server refuses inside a
 // transaction, by their first two words, or the first alone: CREATE, ALTER
@@ -516,7 +517,10 @@ func routineDefinition(words []string) bool {
 // outside its strings, comments and quoted names.
 func tsqlKeywords(sql string) []string { return nameWords(sql, sqltext.TSQL) }
 
-func (sqlserverEngine) RollbackMayKeepChanges() bool { return false }
+func (sqlserverEngine) TableTransactionsSQL() string      { return "" }
+func (sqlserverEngine) TableKeepsTransactions([]any) bool { return true }
+func (sqlserverEngine) RollbackWarningsSQL() string       { return "" }
+func (sqlserverEngine) RollbackKeptChanges([][]any) bool  { return false }
 
 // RowCountWord: an UPDATE counts the rows it matched, set to their own
 // values too.
@@ -529,6 +533,16 @@ func (sqlserverEngine) ownRowCountSQL() string { return "SELECT @@ROWCOUNT" }
 func (sqlserverEngine) implicitTransactionsSQL() string { return "SELECT (@@OPTIONS & 2) / 2" }
 func (sqlserverEngine) transactionStateSQL() string     { return "" }
 func (sqlserverEngine) driverCommitsStatements() bool   { return false }
+
+func (sqlserverEngine) driverTxState(_ context.Context, conn *sql.Conn, _ *int64) (TxState, bool) {
+	return rawTxState(conn, func(dc any) (TxState, bool) {
+		c, ok := driverStructOf(dc, mssqlPackage, "Conn")
+		if !ok {
+			return TxNone, false
+		}
+		return mssqlTxState(c)
+	})
+}
 
 // Explain: under SET SHOWPLAN_XML the session returns each statement's
 // estimated plan instead of running it; under SET STATISTICS XML it runs
@@ -559,36 +573,36 @@ func (sqlserverEngine) EnumValues(context.Context, *DB, string) ([]string, error
 
 func (sqlserverEngine) ParameterAsText() bool { return true }
 
-// TextLiteral is an N'…' string, which keeps every character whatever the
+// textLiteral is an N'…' string, which keeps every character whatever the
 // database's code page.
-func (sqlserverEngine) TextLiteral(s string) string {
+func (sqlserverEngine) textLiteral(s string) string {
 	return "N'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
-func (sqlserverEngine) BytesLiteral(b []byte) string { return "0x" + hex.EncodeToString(b) }
+func (sqlserverEngine) bytesLiteral(b []byte) string { return "0x" + hex.EncodeToString(b) }
 
-// BooleanLiteral: T-SQL has no TRUE; a bit is 1 or 0.
-func (sqlserverEngine) BooleanLiteral(b bool) string {
+// booleanLiteral: T-SQL has no TRUE; a bit is 1 or 0.
+func (sqlserverEngine) booleanLiteral(b bool) string {
 	if b {
 		return "1"
 	}
 	return "0"
 }
 
-// NonFiniteLiteral: SQL Server's float holds no NaN or infinity.
-func (sqlserverEngine) NonFiniteLiteral(float64) string { return "NULL" }
+// nonFiniteLiteral: SQL Server's float holds no NaN or infinity.
+func (sqlserverEngine) nonFiniteLiteral(float64) string { return "NULL" }
 
 func (sqlserverEngine) BooleansAreNumbers() bool { return true }
-func (sqlserverEngine) OffsetTimesAsUTC() bool   { return false }
+func (sqlserverEngine) offsetTimesAsUTC() bool   { return false }
 
-func (sqlserverEngine) CastParameter(placeholder, columnType string) string {
+func (sqlserverEngine) castParameter(placeholder, columnType string) string {
 	return "CAST(" + placeholder + " AS " + columnType + ")"
 }
 
-// KeyParameter converts a datetime or smalldatetime key: the driver sends
+// keyParameter converts a datetime or smalldatetime key: the driver sends
 // a time as datetimeoffset, which a datetime's thirds of a millisecond,
 // .123 kept as .1233333, do not equal.
-func (sqlserverEngine) KeyParameter(placeholder, columnType string) string {
+func (sqlserverEngine) keyParameter(placeholder, columnType string) string {
 	switch typeName(columnType) {
 	case "datetime", "smalldatetime":
 		return "CAST(" + placeholder + " AS " + columnType + ")"
@@ -596,13 +610,13 @@ func (sqlserverEngine) KeyParameter(placeholder, columnType string) string {
 	return placeholder
 }
 
-func (sqlserverEngine) InsertDefaultRowSQL(table string) string {
+func (sqlserverEngine) insertDefaultRowSQL(table string) string {
 	return "INSERT INTO " + table + " DEFAULT VALUES"
 }
 
-// MaxParameters is the most parameters a statement may have: a request
+// maxParameters is the most parameters a statement may have: a request
 // takes 2100, two of them sp_executesql's own, which the driver sends.
-func (sqlserverEngine) MaxParameters() int               { return 2098 }
+func (sqlserverEngine) maxParameters() int               { return 2098 }
 func (sqlserverEngine) ProfilesInOneQuery() bool         { return false }
 func (sqlserverEngine) CountSQL(column, _ string) string { return "count(" + column + ")" }
 func (sqlserverEngine) NullSQL() string                  { return "NULL" }
@@ -667,9 +681,9 @@ func (sqlserverEngine) UpsertSQL(u Upsert) string {
 	return merge + "WHEN NOT MATCHED THEN INSERT (" + list + ") VALUES (" + strings.Join(sources, ", ") + ")"
 }
 
-// RowLimit: T-SQL limits rows with TOP, which needs no ORDER BY, where
+// rowLimit: T-SQL limits rows with TOP, which needs no ORDER BY, where
 // OFFSET … FETCH would.
-func (sqlserverEngine) RowLimit(n int) (string, string) {
+func (sqlserverEngine) rowLimit(n int) (string, string) {
 	return "TOP (" + strconv.Itoa(n) + ") ", ""
 }
 

@@ -163,7 +163,7 @@ Build on Windows instead.
 ## Test
 
 ```sh
-go run ./tools/dev check                     # gofmt, go vet and go test ./..., as CI runs them
+go run ./tools/dev check                     # gofmt, go vet, staticcheck and go test ./..., as CI runs them
 go run ./tools/dev test                      # unit tests and headless UI tests
 go run ./tools/dev test -- ./internal/sqltext -run TestSplit    # one test
 go run ./tools/dev servers up                # start the integration servers (below)
@@ -187,10 +187,7 @@ need no server.
 [`compose.yaml`](../compose.yaml) runs every server the tests use:
 PostgreSQL, MySQL, ClickHouse, Redis 7 and 8, a Redis cluster, a Redis
 master with a sentinel, and a one-member MongoDB replica set. Their ports
-and passwords match `internal/testutil/testutil.go`,
-`internal/db/integration_test.go`, for Redis
-`internal/testutil/redisserver`, and for MongoDB and FerretDB
-`internal/testutil/mongoserver`.
+and passwords match `internal/testutil/servers`.
 
 ```sh
 go run ./tools/dev servers up        # start them with Podman or Docker, and wait until they are ready
@@ -201,8 +198,7 @@ go run ./tools/dev servers down      # stop and remove them
 Servers of the engines built on another's (MariaDB, TiDB, CockroachDB,
 YugabyteDB and TimescaleDB), and of SQL Server and Oracle, start only with
 their profile, and their tests skip, naming the command, when they are not
-running. Their addresses are in
-`internal/testutil/optionalserver/optionalserver.go`:
+running. Their addresses are in `internal/testutil/servers`:
 
 ```sh
 go run ./tools/dev servers up --profile compat       # also MariaDB, TiDB, CockroachDB, YugabyteDB, TimescaleDB, Valkey, a standalone MongoDB and FerretDB
@@ -224,8 +220,8 @@ image is pulled it is ready in about ten seconds. Tests connect to its
 `FREEPDB1` service as `dgopher`, or as `SYSTEM` for what needs a DBA;
 backup tests run stand-ins for `expdp` and `impdp`. Two listeners also
 speak TCPS: one on a port of its own, and one on another port that asks
-for a client certificate (`compose.yaml`; both `oracle-tcps` entries in
-`optionalserver.go`), set up as it starts by
+for a client certificate (`compose.yaml`; `OracleTCPS` and `OracleMTLS` in
+`internal/testutil/servers`), set up as it starts by
 `internal/db/testdata/oracle-tls/tcps.sh` with the wallet beside it. That
 wallet and the CA signing the tests' client certificates are written by
 `TestWriteOracleTLS` in `internal/db/oraclewallet_test.go`; after writing
@@ -383,7 +379,7 @@ go get $mod@vX.Y.Z && go mod tidy
 ```
 
 The chat's tests talk to the library's built-in `fake` provider
-(`chat.FakeAgent`), which replies with the message it was sent. To try
+(`chattest.FakeAgent`), which replies with the message it was sent. To try
 the real command lines, which must be installed and signed in, and which
 spend tokens:
 
@@ -425,7 +421,8 @@ go run ./tools/licenses -duckdb <DuckDB source directory>
 | `internal/ui/tablist` | a group's tabs: their order, pins and the one in front, changed only through its methods |
 | `internal/ui/editor` | the SQL editor, including Vim keys |
 | `internal/ui/query` | SQL editor tabs: running statements and scripts, plans, parameters, and the notebook view |
-| `internal/ui/dataview` | the results grid and its panels, table tabs, export, charts, the query builder and the ER diagram |
+| `internal/ui/host` | what every tab needs of the window (`host.Base`), background work and its panics, notices, and a session's transaction state; `hosttest` is a fake window for tests |
+| `internal/ui/dataview` | the results grid and its panels, table tabs, export, charts, the query builder and the ER diagram; `dataviewtest` is the fake window with its dialogs |
 | `internal/ui/dashboard` | dashboard tabs: panels of reads shown as charts, rows or values, with parameters and refresh, kept in a project's file |
 | `internal/ui/modelview` | data model tabs: a model's tables, its DDL, and its comparison with a database or another model |
 | `internal/ui/redis` | Redis tabs: the key tree, values and their editing, the console, and the monitor, slow log, memory and Pub/Sub panels |
@@ -441,16 +438,17 @@ each declare a small `Host` interface for what they need from the window.
 
 | Path | What |
 | --- | --- |
-| `internal/db` | connections, sessions, cursors, each engine's dialect, generated edits, the Redis client, and the MongoDB client with its catalog, statements and document edits |
+| `internal/db` | connections, sessions, cursors, each engine's dialect and rules, generated edits and the one transaction they apply in, row writes and table copies, the Redis client, and the MongoDB client with its catalog, statements and document edits |
 | `internal/connection` | a connection's live state: its pool, sessions, status, idle limits, and the schema read so far |
 | `internal/safety` | the safety policy: which statements are refused or need a confirmation |
-| `internal/mongosh` | the MongoDB shell subset the console runs: splitting a script, parsing a statement and its values, and classifying it for the safety policy |
+| `internal/mongosh` | the MongoDB shell subset the console runs: splitting a script, parsing a statement and its values, writing values back as shell text, and classifying it for the safety policy |
 | `internal/sqltext` | the SQL lexer: highlighting, splitting, classification for the safety policy, completion context, and the formatter ([How SQL is read](sql.md)) |
 | `internal/params` | query parameters: finding, typing and binding them |
 | `internal/sqlfile` | reads the statements of a SQL file as it streams, such as a dump, `COPY` rows included |
 | `internal/redact` | hides secrets in text that is shown or logged |
+| `internal/trust` | where a connection's secrets may go and when a shared connection must ask again: keychain keys, trust fingerprints, and the details the user agrees to |
 
-Engine behavior lives in each engine's rules in `internal/db/engine.go`;
+Engine behavior lives in each engine's rules, declared in `internal/db/rules.go`;
 see [Architecture](architecture.md#engines).
 
 ### Data in and out
@@ -462,7 +460,8 @@ see [Architecture](architecture.md#engines).
 | `internal/fileimport` | reads files to import: CSV, JSON and Parquet through DuckDB; Excel and XML loaded into it |
 | `internal/datamodel` | data models: a schema's tables kept in a project file, written as DDL for any engine, compared, and the migration between two |
 | `internal/schemadoc` | the script that creates a schema's objects in an order that runs, and its documentation as HTML or Markdown |
-| `internal/testdata` | makes up the values of generated rows, and suggests each column's generator from its type and name |
+| `internal/datagen` | makes up the values of generated rows, and suggests each column's generator from its type and name |
+| `internal/cloudstorage` | a project's cloud storage credentials and the storage URLs in SQL; pure, with no database or UI |
 | `internal/decode` | turns values stored compressed or serialized into text: gzip, zlib, zstd, LZ4, Snappy, Brotli, MessagePack, pickle, PHP, Java and Protobuf |
 
 ### Storage, projects and security
@@ -475,6 +474,8 @@ see [Architecture](architecture.md#engines).
 | `internal/store` | the config directory's JSON files and keychain secrets |
 | `internal/settings` | the user's settings and how values are shown |
 | `internal/secretcmd` | runs a password command without a shell |
+| `internal/connectcmd` | runs a connection's Run before and Run after commands, without a shell |
+| `internal/sshconfig` | reads `~/.ssh/config` so a connection can name a Host alias; never runs what it names |
 | `internal/sshtunnel` | SSH port forwarding and dialing through SSH, with host key checks; `sshtest` is an SSH server for tests |
 | `internal/netproxy` | SOCKS5 and HTTP CONNECT proxies, and a local port forwarded through one; `proxytest` runs both for tests |
 
@@ -483,8 +484,11 @@ see [Architecture](architecture.md#engines).
 | Path | What |
 | --- | --- |
 | `internal/lists` | generic slice helpers |
+| `internal/fileutil` | file helpers shared by packages that cannot import each other, such as the atomic write |
+| `internal/changelog` | reads `CHANGELOG.md`: one version's notes, and which of two versions is newer |
+| `internal/procmem` | how much memory the process uses, as the system counts it |
 | `internal/containercli` | chooses Podman or Docker for the integration servers, for `tools/dev` and the tests |
-| `internal/testutil` | shared test helpers: snapshots, waiting for frames, the integration servers, and the open-file check; `serverlock` serializes integration tests |
+| `internal/testutil` | shared test helpers: snapshots, waiting for frames, the integration gate, and the open-file check. Beside it: `servers` (every integration server's address and passwords), `serverlock` (serializes integration tests), `optionalserver`, `redisserver` and `mongoserver` (skip when a server is not running), `s3server` (a local S3 server), `duckhome` (a test's own DuckDB home), `pins` (the engine pin tests' helper) and `sourcetree` (walks the source in tests). Other packages keep their fakes beside them: `storetest`, `chattest`, `hosttest`, `dataviewtest`, `sshtest`, `proxytest` |
 | `tools/icon` | draws `resources/icon.png` |
 | `tools/licenses` | writes `resources/THIRD_PARTY_NOTICES.txt` |
 | `tools/githooks` | the optional pre-commit check (see [The pre-commit check](#the-pre-commit-check)) |

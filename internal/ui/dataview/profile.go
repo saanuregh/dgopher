@@ -64,7 +64,7 @@ func profileRows(src *Source, format func(any) string) []columnProfile {
 				other = true
 				continue
 			}
-			if f, ok := toFloat(v); ok && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			if f, ok := db.Float(v); ok && !math.IsNaN(f) && !math.IsInf(f, 0) {
 				nums = append(nums, f)
 			} else {
 				other = true
@@ -134,90 +134,16 @@ func topValues(counts map[string]int64, n int) []topValue {
 	return out[:min(n, len(out))]
 }
 
-// profileQuery is the statement profiling every column of the rows of
-// from on the server, with how to read its one row: DuckDB summarizes
-// them itself; the others count, and find the bounds of what they can
-// compare.
-func profileQuery(d db.Dialect, cols []db.ColumnInfo, from, where string) string {
-	r, ok := db.SQL(d.Engine())
-	if ok && r.ProfilesInOneQuery() {
-		return "SUMMARIZE SELECT * FROM " + from + whereClause(where)
-	}
-	parts := []string{"count(*)"}
-	for _, c := range cols {
-		col := d.Quote(c.Name)
-		count, null := "count("+col+")", "NULL"
-		if ok {
-			count, null = r.CountSQL(col, c.Type), r.NullSQL()
-		}
-		if !ok || r.Comparable(c.Type) {
-			parts = append(parts, count, "count(DISTINCT "+col+")", "min("+col+")", "max("+col+")")
-		} else {
-			parts = append(parts, count, null, null, null)
-		}
-		if db.IsNumericType(c.Type) {
-			parts = append(parts, "avg("+col+")")
-		} else {
-			parts = append(parts, null)
-		}
-	}
-	return "SELECT " + strings.Join(parts, ", ") + " FROM " + from + whereClause(where)
-}
-
-// whereClause is "" for no filter, or " WHERE " and the trimmed filter.
-func whereClause(w string) string {
-	if w = strings.TrimSpace(w); w == "" {
-		return ""
-	}
-	return " WHERE " + w
-}
-
-// serverProfiles reads the rows of profileQuery.
+// serverProfiles reads the rows of db.ProfileSQL.
 func serverProfiles(e db.Engine, cols []db.ColumnInfo, names []string, rows [][]any, format func(any) string) ([]columnProfile, error) {
-	text := func(v any) string {
-		if v == nil {
-			return ""
-		}
-		return format(v)
+	ps, err := db.ReadProfiles(e, cols, names, rows, format)
+	if err != nil {
+		return nil, err
 	}
-	num := func(v any) int64 {
-		n, _ := strconv.ParseInt(db.Display(v), 10, 64)
-		return n
-	}
-	if r, ok := db.SQL(e); ok && r.ProfilesInOneQuery() {
-		// One row a column: column_name, column_type, min, max,
-		// approx_unique, avg, std, q25, q50, q75, count, null_percentage.
-		at := map[string]int{}
-		for i, n := range names {
-			at[n] = i
-		}
-		out := make([]columnProfile, 0, len(rows))
-		for _, r := range rows {
-			p := columnProfile{name: db.Display(r[at["column_name"]]), typ: db.Display(r[at["column_type"]]),
-				min: text(r[at["min"]]), max: text(r[at["max"]]), avg: text(r[at["avg"]]), median: text(r[at["q50"]]),
-				count: num(r[at["count"]]), distinct: num(r[at["approx_unique"]])}
-			pct, _ := strconv.ParseFloat(db.Display(r[at["null_percentage"]]), 64)
-			p.nulls = int64(math.Round(pct / 100 * float64(p.count)))
-			out = append(out, p)
-		}
-		return out, nil
-	}
-	if len(rows) != 1 || len(rows[0]) != 1+5*len(cols) {
-		return nil, fmt.Errorf("the profile came back as %d rows", len(rows))
-	}
-	r := rows[0]
-	total := num(r[0])
-	out := make([]columnProfile, len(cols))
-	for i, c := range cols {
-		v := r[1+5*i:]
-		p := columnProfile{name: c.Name, typ: c.Type, count: total, nulls: total - num(v[0]), distinct: -1,
-			min: text(v[2]), max: text(v[3]), avg: text(v[4])}
-		if v[1] != nil {
-			p.distinct = num(v[1])
-		}
-		out[i] = p
-	}
-	return out, nil
+	return lists.Map(ps, func(p db.ColumnProfile) columnProfile {
+		return columnProfile{name: p.Name, typ: p.Type, count: p.Count, nulls: p.Nulls, distinct: p.Distinct,
+			min: p.Min, max: p.Max, avg: p.Avg, median: p.Median}
+	}), nil
 }
 
 // profilePanel shows every column's profile at once: of the rows read, or

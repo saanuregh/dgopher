@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -13,7 +12,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/schemadoc"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -88,9 +87,9 @@ func (ch generateChoice) kind() string {
 // openGenerate opens the dialog on a schema's objects, every one chosen.
 func (a *App) openGenerate(cn *connection.Conn, database, schema string, output int) {
 	g := &generateState{open: true, conn: cn, database: database, schema: schema, output: output, loading: true}
-	a.generating = g
+	a.dialogSlots.generating = g
 	poolOf := cn.PoolFor(database)
-	dataview.BackgroundResetOnPanic(a, func() { g.loading = false }, func() func() {
+	host.BackgroundResetOnPanic(a, func() { g.loading = false }, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		d, err := poolOf(ctx)
@@ -172,7 +171,7 @@ func (a *App) generate(g *generateState) {
 	}
 	stopped := func() { g.running, g.err = false, "It stopped on an internal error." }
 	begun := time.Now()
-	dataview.RunJob(a, g.conn, job, cancel, stopped, func() func() {
+	host.RunJob(a, g.conn, job, cancel, stopped, func() func() {
 		defer cancel()
 		d, err := poolOf(ctx)
 		var s *schemadoc.Schema
@@ -194,19 +193,19 @@ func (a *App) generate(g *generateState) {
 		return func() {
 			g.running = false
 			switch {
-			case a.generating != g || canceled:
+			case a.dialogSlots.generating != g || canceled:
 				return // closed or canceled
 			case err != nil:
 				g.err = err.Error()
-				a.Notify(dataview.Notice{Started: begun, Title: "Generating failed", Body: title + "\n" + dataview.NoticeError(err.Error())})
+				a.Notify(host.Notice{Started: begun, Title: "Generating failed", Body: title + "\n" + host.NoticeError(err.Error())})
 			case output == generateScript:
 				g.open = false
 				a.NewQueryTab(g.conn, g.database, text)
-				a.Notify(dataview.Notice{Started: begun, Title: "Script generated", Body: title})
+				a.Notify(host.Notice{Started: begun, Title: "Script generated", Body: title})
 			default:
 				g.open = false
 				// The save dialog waits for the user.
-				a.Notify(dataview.Notice{Started: begun, Title: "Documentation ready to save", Body: title})
+				a.Notify(host.Notice{Started: begun, Title: "Documentation ready to save", Body: title})
 				a.saveDocs(g.schema, format, text)
 			}
 		}
@@ -219,25 +218,16 @@ func (a *App) saveDocs(schema string, format int, text string) {
 	if format == docsMarkdown {
 		ext = ".md"
 	}
-	go func() {
-		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: "Save the Documentation", DefaultPath: schema + ext})
-		if err != nil || path == "" {
+	host.FileDialog(a).SaveFile(mygo.SaveDialogOptions{Title: "Save the Documentation", DefaultPath: schema + ext}, 0o644, []byte(text), func(path string, err error) {
+		if err != nil {
+			a.ShowReport(widgets.ErrorReportOf("Could not save the documentation", err))
 			return
 		}
-		err = os.WriteFile(path, []byte(text), 0o644)
-		a.Post(func() {
-			if err != nil {
-				a.ShowReport(widgets.ErrorReportOf("Could not save the documentation", err))
-				return
-			}
-			a.Toast("Saved the documentation to "+filepath.Base(path), "", nil)
-		})
-	}()
+		a.Toast("Saved the documentation to "+filepath.Base(path), "", nil)
+	})
 }
 
-func (a *App) generateView(c *ui.Context) {
-	g := a.generating
+func (g *generateState) draw(a *App, c *ui.Context) bool {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	dlg := widgets.Modal(c, &g.open, widgets.DialogMedium, func() {
@@ -312,10 +302,11 @@ func (a *App) generateView(c *ui.Context) {
 		})
 	})
 	g.dismiss.Keep(c, dlg, &g.open, g.inputs(), g.running)
-	if !g.open {
-		if g.cancel != nil {
-			g.cancel()
-		}
-		a.generating = nil
+	return g.open
+}
+
+func (g *generateState) onClose(*App) {
+	if g.cancel != nil {
+		g.cancel()
 	}
 }

@@ -19,8 +19,8 @@ func TestNavigatorRowsAreCompact(t *testing.T) {
 	if err := tt.Click("Try the sample"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.tabs().Len() == 1 })
-	q := a.tabs().At(0).(*query.Tab)
+	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
+	q := a.current.tabs().At(0).(*query.Tab)
 	testutil.WaitFor(t, tt, "the tables", func() bool { return tt.HasText("order_items") && tt.HasText("query-1.sql") })
 	top := func(text string) float32 {
 		t.Helper()

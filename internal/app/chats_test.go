@@ -7,8 +7,9 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
-	"dgopher/internal/ui/chat"
+	"dgopher/internal/ui/chat/chattest"
 	"dgopher/internal/ui/query"
 
 	"github.com/egoist/mygo/ui"
@@ -18,7 +19,7 @@ import (
 // front, with its chat; with an editor in front, it is that editor's.
 func TestToggleChatOpensEditor(t *testing.T) {
 	a := newTestApp(t)
-	chat.FakeAgent(t)
+	chattest.FakeAgent(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	tt := ui.NewTester(a.view, 1300, 800)
 	tt.Frame()
@@ -32,17 +33,17 @@ func TestToggleChatOpensEditor(t *testing.T) {
 	a.toggleChat() // the chat has the keys: it hides
 	a.toggleChat()
 	tt.Frame()
-	if a.tabs().Len() != 1 {
-		t.Fatalf("%d tabs", a.tabs().Len())
+	if a.current.tabs().Len() != 1 {
+		t.Fatalf("%d tabs", a.current.tabs().Len())
 	}
 }
 
 // An editor's chat comes back after a restart, open as it was, to
 // continue its session.
 func TestChatKeptAcrossRestart(t *testing.T) {
-	chat.FakeAgent(t)
+	chattest.FakeAgent(t)
 	cfgDir := t.TempDir()
-	st, _ := store.Open(cfgDir, store.MemorySecrets())
+	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
 	projDir := filepath.Join(t.TempDir(), "proj")
 	os.MkdirAll(projDir, 0o755)
@@ -64,7 +65,7 @@ func TestChatKeptAcrossRestart(t *testing.T) {
 	}
 	a.saveWorkspace(true)
 
-	st2, _ := store.Open(cfgDir, store.MemorySecrets())
+	st2, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	b := startApp(t, st2)
 	r, ok := b.main.tabs().Active().(*query.Tab)
 	if !ok {

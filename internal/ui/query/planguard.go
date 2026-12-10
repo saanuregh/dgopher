@@ -57,15 +57,28 @@ type inRunAsk struct {
 	runAll bool
 }
 
+// askAnswer is the answer to askStep's question.
+type askAnswer int
+
+const (
+	answerRun askAnswer = iota
+	answerSkip
+	answerCancel
+	// answerShowPlan and answerPreview stop the run to look first:
+	// askStep returns them as answerCancel, with what to do after.
+	answerShowPlan
+	answerPreview
+)
+
 // askStep asks, on the main thread, whether to run a statement of a
-// production run, and waits for the answer: "run", "skip" or "cancel";
+// production run, and waits for the answer: run, skip or cancel;
 // after, when set, is what to do on the main thread once the run ends,
 // as Show Plan's explain. Run All answers for the plain writes and large
 // scans left; a destructive statement asks still, as one that commits
 // the open transaction, or takes effect at once inside it, does.
 // open is whether a transaction is open on the session that holds what
 // the statement may commit.
-func (q *Tab) askStep(ctx context.Context, ask *inRunAsk, s safety.Statement, i, n int, open bool) (answer string, after func()) {
+func (q *Tab) askStep(ctx context.Context, ask *inRunAsk, s safety.Statement, i, n int, open bool) (answer askAnswer, after func()) {
 	cfg := q.Conn.Config
 	var v safety.Verdict
 	commits := false
@@ -87,7 +100,7 @@ func (q *Tab) askStep(ctx context.Context, ask *inRunAsk, s safety.Statement, i,
 		}
 	}
 	if !asks {
-		return "run", nil
+		return answerRun, nil
 	}
 	preview, previewable := sqltext.WritePreview{}, false
 	if r, ok := db.SQL(cfg.Engine); ok {
@@ -102,9 +115,9 @@ func (q *Tab) askStep(ctx context.Context, ask *inRunAsk, s safety.Statement, i,
 		}
 	}
 	if ctx.Err() != nil {
-		return "cancel", nil
+		return answerCancel, nil
 	}
-	answers := make(chan string, 1)
+	answers := make(chan askAnswer, 1)
 	q.a.Post(func() {
 		title := fmt.Sprintf("Run statement %d of %d on %s?", i+1, n, cfg.Name)
 		shown := s.SQL
@@ -115,24 +128,24 @@ func (q *Tab) askStep(ctx context.Context, ask *inRunAsk, s safety.Statement, i,
 				shown += "\n-- " + s.Shown
 			}
 		}
-		r := q.a.AskConfirm(q.Conn, v, title, "Run", shown, func() { answers <- "run" })
-		r.OnCancel = func() { answers <- "cancel" }
+		r := q.a.AskConfirm(q.Conn, v, title, "Run", shown, func() { answers <- answerRun })
+		r.OnCancel = func() { answers <- answerCancel }
 		r.Notes = notes
 		if n > 1 {
 			r.OnSkip = func() {
 				q.a.Record(&cfg, audit.Event{Kind: audit.KindConfirm, Statement: s.SQL, Detail: title + " — skipped"})
-				answers <- "skip"
+				answers <- answerSkip
 			}
 			if !v.TypeName {
 				r.OnRunAll = func() {
 					q.a.Record(&cfg, audit.Event{Kind: audit.KindConfirm, Statement: s.SQL, Detail: title + " — run all the script's writes"})
 					ask.runAll = true
-					answers <- "run"
+					answers <- answerRun
 				}
 			}
 		}
 		// Either stops the run, and the cells after it, to look first.
-		lookFirst := func(what string) func() {
+		lookFirst := func(what askAnswer) func() {
 			return func() {
 				if q.nb != nil {
 					q.nb.queue = nil
@@ -142,23 +155,23 @@ func (q *Tab) askStep(ctx context.Context, ask *inRunAsk, s safety.Statement, i,
 		}
 		switch {
 		case scanned && i < len(ask.starts) && q.editorHolds(ask.starts[i], cmp.Or(s.Typed, s.SQL)):
-			r.Extra, r.OnExtra = "Show Plan", lookFirst("plan")
+			r.Extra, r.OnExtra = "Show Plan", lookFirst(answerShowPlan)
 		case previewable:
-			r.Extra, r.OnExtra = "Preview Changes", lookFirst("preview")
+			r.Extra, r.OnExtra = "Preview Changes", lookFirst(answerPreview)
 		}
 	})
 	select {
 	case answer = <-answers:
 	case <-ctx.Done():
-		return "cancel", nil
+		return answerCancel, nil
 	}
 	switch answer {
-	case "plan":
+	case answerShowPlan:
 		start := ask.starts[i]
-		return "cancel", func() { q.explainStatement(start, s) }
-	case "preview":
+		return answerCancel, func() { q.explainStatement(start, s) }
+	case answerPreview:
 		start := ask.starts[i]
-		return "cancel", func() { q.previewStatement(start, s) }
+		return answerCancel, func() { q.previewStatement(start, s) }
 	}
 	return answer, nil
 }
@@ -223,11 +236,7 @@ func explainable(s safety.Statement) bool {
 // or the statement's values cannot be given to it.
 func (q *Tab) countNote(ctx context.Context, ask *inRunAsk, s safety.Statement, p sqltext.WritePreview) string {
 	cfg := q.Conn.Config
-	an := safety.Analyze(&cfg, []string{p.Count})
-	if an[0].Analysis.Class != sqltext.Read || an[0].Analysis.Dangerous {
-		return ""
-	}
-	if v := safety.ReviewSQL(&cfg, an); v.Blocked != "" || v.Confirm || v.Writes {
+	if err := safety.CheckRead(&cfg, p.Count); err != nil {
 		return ""
 	}
 	var args []any

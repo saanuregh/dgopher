@@ -24,7 +24,7 @@ import (
 func TestTunnelLossFailsConnectionAndOffersReconnect(t *testing.T) {
 	a, tt, q, _ := txApp(t, 0)
 	cn := q.Conn
-	notesBefore := len(a.notes)
+	notesBefore := len(a.notes.list)
 	done := make(chan struct{})
 	a.watchRoute(cn, cn.Generation, done, func() error { return errors.New("keepalive timed out") })
 	close(done)
@@ -49,7 +49,7 @@ func TestTunnelLossFailsConnectionAndOffersReconnect(t *testing.T) {
 	testutil.WaitFor(t, tt, "the alert", func() bool {
 		return a.frontAlert() != nil && a.frontAlert().report.Title == "Lost lite" && tt.HasText("Reconnect")
 	})
-	added := a.notes[notesBefore:]
+	added := a.notes.list[notesBefore:]
 	if len(added) != 1 || !added[0].isError || added[0].title != "Lost lite" {
 		t.Fatalf("notes added: %+v", added)
 	}
@@ -74,7 +74,7 @@ func TestTunnelLossFailsConnectionAndOffersReconnect(t *testing.T) {
 func TestStaleTunnelLossIgnored(t *testing.T) {
 	a, tt, q, _ := txApp(t, 0)
 	cn := q.Conn
-	notesBefore, eventsBefore := len(a.notes), len(auditEvents(t, a))
+	notesBefore, eventsBefore := len(a.notes.list), len(auditEvents(t, a))
 	done := make(chan struct{})
 	a.watchRoute(cn, cn.Generation, done, func() error { return errors.New("keepalive timed out") })
 	cn.Generation++ // as a disconnect and connect again do
@@ -86,8 +86,8 @@ func TestStaleTunnelLossIgnored(t *testing.T) {
 	if cn.Status != connection.StatusConnected || cn.Err != "" || !q.OpenTx() {
 		t.Fatalf("status %v, err %q, tx %v", cn.Status, cn.Err, q.OpenTx())
 	}
-	if len(a.notes) != notesBefore || len(auditEvents(t, a)) != eventsBefore {
-		t.Fatalf("notes %+v", a.notes[notesBefore:])
+	if len(a.notes.list) != notesBefore || len(auditEvents(t, a)) != eventsBefore {
+		t.Fatalf("notes %+v", a.notes.list[notesBefore:])
 	}
 }
 

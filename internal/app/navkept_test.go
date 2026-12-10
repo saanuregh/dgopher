@@ -10,6 +10,7 @@ import (
 	"dgopher/internal/keymap"
 	"dgopher/internal/state"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dashboard"
 
@@ -55,7 +56,7 @@ func TestEmptySectionsHaveNoHeading(t *testing.T) {
 // A heading left closed is closed in the next run, and one left open
 // opens as it first shows.
 func TestClosedHeadingsAreRemembered(t *testing.T) {
-	st, err := store.Open(t.TempDir(), store.MemorySecrets())
+	st, err := store.Open(t.TempDir(), storetest.MemorySecrets())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,11 +159,11 @@ func TestPickerListsTheDatabasesKnownOfAClosedServer(t *testing.T) {
 	tt.Frame()
 	a.menuAction(keymap.NewEditor)()
 	tt.Frame()
-	if a.palette == nil {
+	if a.dialogSlots.palette == nil {
 		t.Fatal("no picker")
 	}
 	var details []string
-	for _, it := range a.palette.shown {
+	for _, it := range a.dialogSlots.palette.shown {
 		if it.conn == cn {
 			details = append(details, it.detail)
 		}
@@ -185,7 +186,7 @@ func TestPickerConnectsAServerToListItsDatabases(t *testing.T) {
 	tt.Frame()
 	rows := func() []string {
 		var out []string
-		for _, it := range a.palette.shown {
+		for _, it := range a.dialogSlots.palette.shown {
 			if it.conn == cn {
 				out = append(out, it.detail)
 			}
@@ -196,15 +197,15 @@ func TestPickerConnectsAServerToListItsDatabases(t *testing.T) {
 		t.Fatalf("the picker's rows of pg are %q", got)
 	}
 	// The row that connects leaves the picker open.
-	for i, it := range a.palette.shown {
+	for i, it := range a.dialogSlots.palette.shown {
 		if it.stay {
-			a.palette.index = i
+			a.dialogSlots.palette.index = i
 		}
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.palette == nil || cn.Status == connection.StatusIdle {
-		t.Fatalf("↵ on the row that connects left the picker open: %v, and pg %v", a.palette != nil, cn.Status)
+	if a.dialogSlots.palette == nil || cn.Status == connection.StatusIdle {
+		t.Fatalf("↵ on the row that connects left the picker open: %v, and pg %v", a.dialogSlots.palette != nil, cn.Status)
 	}
 	// As its databases are read, the picker, still open, lists them, and
 	// the row that connects is gone.
@@ -224,6 +225,7 @@ func TestNotesAreToldApartByWhatTheyAreUnder(t *testing.T) {
 	if info(a, "Loading…")[0] == info(b, "Loading…")[0] {
 		t.Error("Loading… under two databases is one node")
 	}
+	//lint:ignore SA4000 two calls must make equal nodes; the same expression twice is the point
 	if info(a, "Loading…")[0] != info(a, "Loading…")[0] {
 		t.Error("a note is another node each time it is made: its row would lose its place")
 	}

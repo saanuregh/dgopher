@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -16,8 +17,17 @@ import (
 	"dgopher/internal/project"
 	"dgopher/internal/redact"
 	"dgopher/internal/secretcmd"
-	"dgopher/internal/store"
+	"dgopher/internal/state"
+	"dgopher/internal/trust"
 )
+
+// auditRouting finds the project whose audit log an event goes to, for
+// Record and RecordTyped, which may run on any goroutine.
+type auditRouting struct {
+	mu sync.Mutex
+	// projects are the projects by the prefix of their connections' IDs.
+	projects map[string]*project.Project
+}
 
 // Record appends an event about a connection to the audit log. It takes
 // the connection's settings by value, so goroutines may call it.
@@ -61,7 +71,7 @@ func (a *App) RecordTyped(cfg db.Config, t audit.TypedRun) {
 	if e.Params != "" {
 		sql += "\n-- parameters: " + e.Params
 	}
-	h := store.HistoryEntry{Time: time.Now().Add(-t.Took), ConnectionID: cfg.ID, Connection: cfg.Name, Database: e.Database,
+	h := state.HistoryEntry{Time: time.Now().Add(-t.Took), ConnectionID: cfg.ID, Connection: cfg.Name, Database: e.Database,
 		SQL: sql, Duration: t.Took, Rows: t.Rows, Error: e.Error, AuditSeq: e.Seq}
 	if err := p.Local.AppendHistory(h); err != nil {
 		log.Println("history:", err)
@@ -182,14 +192,14 @@ func connectionSummary(cfg *db.Config) string {
 	if cfg.SSH.Enabled {
 		parts = append(parts, "ssh "+cfg.SSH.User+"@"+cfg.SSH.Host)
 	}
-	switch sourceOf(cfg) {
-	case sourceEnv:
+	switch trust.PasswordSourceOf(cfg) {
+	case trust.SourceEnv:
 		parts = append(parts, "password from $"+cfg.PasswordEnv)
-	case sourceCommand:
+	case trust.SourceCommand:
 		parts = append(parts, "password from command")
-	case sourceAsk:
+	case trust.SourceAsk:
 		parts = append(parts, "password asked")
-	case sourceIdentity:
+	case trust.SourceIdentity:
 		parts = append(parts, "logged in as "+cfg.Identity.Label())
 	}
 	if cfg.ClearTextPassword {
@@ -212,9 +222,9 @@ func (a *App) projectOf(cfg *db.Config) *project.Project {
 	if cfg == nil {
 		return nil
 	}
-	a.auditMu.Lock()
-	defer a.auditMu.Unlock()
-	for prefix, p := range a.recordProjects {
+	a.audit.mu.Lock()
+	defer a.audit.mu.Unlock()
+	for prefix, p := range a.audit.projects {
 		if strings.HasPrefix(cfg.ID, prefix) {
 			return p
 		}

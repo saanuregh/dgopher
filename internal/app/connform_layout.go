@@ -104,7 +104,7 @@ func cellError(c *ui.Context, in ui.Element, msg string) {
 	// the width it needs.
 	ui.Box(c).Height(16).Children(func() {
 		w, _ := c.MeasureText(0, ui.Span{Text: msg, Size: widgets.TextSmall})
-		text = ui.Text(c, msg).FontSize(widgets.TextSmall).TextColor(c.Theme().Danger).SingleLine().Absolute().Left(0).Top(0).Width(w + 1)
+		text = widgets.FormError(c, msg).SingleLine().Absolute().Left(0).Top(0).Width(w + 1)
 	})
 	in.ErrorMessage(text)
 }

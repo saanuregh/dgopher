@@ -10,6 +10,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/optionalserver"
+	"dgopher/internal/testutil/servers"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -21,7 +22,7 @@ import (
 func TestIntegrationOracleTableTab(t *testing.T) {
 	testutil.Integration(t)
 	optionalserver.SkipUnless(t, "oracle")
-	cfg := db.Config{ID: "ora", Name: "ora", Engine: db.Oracle, Host: "127.0.0.1", Port: 11521, User: "dgopher", Password: "dgopher", Database: "FREEPDB1"}
+	cfg := db.Config{ID: "ora", Name: "ora", Engine: db.Oracle, Host: servers.Host, Port: servers.Oracle.Port, User: servers.Oracle.User, Password: servers.Oracle.Password, Database: servers.Oracle.Database}
 	setup, err := db.Open(context.Background(), cfg, nil)
 	if err != nil {
 		t.Fatal(err)

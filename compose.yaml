@@ -1,7 +1,5 @@
 # The servers the integration tests run against (DGOPHER_IT=1). Ports and
-# passwords match internal/testutil/testutil.go, internal/db/integration_test.go
-# and, for Redis and Valkey, internal/testutil/redisserver, and for MongoDB
-# and FerretDB, internal/testutil/mongoserver.
+# passwords match internal/testutil/servers.
 name: dgopher-test
 
 services:

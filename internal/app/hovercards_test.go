@@ -18,7 +18,7 @@ func TestSidebarTableCard(t *testing.T) {
 	p, _ := a.addProject(newProjectDir(t, "acme"))
 	tt := ui.NewTester(a.view, 1200, 760)
 	a.openSampleIn(p)
-	testutil.WaitFor(t, tt, "the sample", func() bool { return a.tabs().Len() == 1 })
+	testutil.WaitFor(t, tt, "the sample", func() bool { return a.current.tabs().Len() == 1 })
 	// The tables list once the sample's connection reads them, in real time.
 	testutil.WaitFor(t, tt, "the tables", func() bool { return tt.HasText("customers") })
 	r, _ := tt.Find("customers")
@@ -51,7 +51,7 @@ func TestSidebarShowCard(t *testing.T) {
 	p, _ := a.addProject(newProjectDir(t, "acme"))
 	tt := ui.NewTester(a.view, 1200, 760)
 	a.openSampleIn(p)
-	testutil.WaitFor(t, tt, "the sample", func() bool { return a.tabs().Len() == 1 })
+	testutil.WaitFor(t, tt, "the sample", func() bool { return a.current.tabs().Len() == 1 })
 	testutil.WaitFor(t, tt, "the tables", func() bool { return tt.HasText("customers") })
 	if err := tt.RightClick("customers"); err != nil {
 		t.Fatal(err)
@@ -79,8 +79,8 @@ func TestSidebarShowCard(t *testing.T) {
 	if !tt.HasText("Open Data") {
 		t.Fatalf("no card from Alt+click: %q", tt.Texts())
 	}
-	if n := a.nav.tree.Item(a.nav.row); n.name != "orders" || a.tabs().Len() != 1 {
-		t.Fatalf("Alt+click chose %q, %d tabs", n.name, a.tabs().Len())
+	if n := a.nav.tree.Item(a.nav.row); n.name != "orders" || a.current.tabs().Len() != 1 {
+		t.Fatalf("Alt+click chose %q, %d tabs", n.name, a.current.tabs().Len())
 	}
 }
 
@@ -91,7 +91,7 @@ func TestSidebarClickWithCards(t *testing.T) {
 	p, _ := a.addProject(newProjectDir(t, "acme"))
 	tt := ui.NewTester(a.view, 1200, 760)
 	a.openSampleIn(p)
-	testutil.WaitFor(t, tt, "the sample", func() bool { return a.tabs().Len() == 1 })
+	testutil.WaitFor(t, tt, "the sample", func() bool { return a.current.tabs().Len() == 1 })
 	testutil.WaitFor(t, tt, "the tables", func() bool { return tt.HasText("customers") })
 	r, _ := tt.Find("orders")
 	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
@@ -108,7 +108,7 @@ func TestGridCellCardAltClick(t *testing.T) {
 	p, _ := a.addProject(newProjectDir(t, "acme"))
 	tt := ui.NewTester(a.view, 1300, 800)
 	a.openSampleIn(p)
-	testutil.WaitFor(t, tt, "the sample", func() bool { return a.tabs().Len() == 1 })
+	testutil.WaitFor(t, tt, "the sample", func() bool { return a.current.tabs().Len() == 1 })
 	testutil.WaitFor(t, tt, "the tables", func() bool { return tt.HasText("customers") })
 	if err := tt.RightClick("orders"); err != nil {
 		t.Fatal(err)

@@ -14,7 +14,7 @@ func (ferretdbEngine) Base() Engine  { return MongoDB }
 // colour.
 func (ferretdbEngine) ColorHex() string     { return "#3d7bd9" }
 func (ferretdbEngine) Mark() string         { return "FD" }
-func (ferretdbEngine) URLSchemes() []string { return nil }
+func (ferretdbEngine) urlSchemes() []string { return nil }
 
 // Lacks follows the commands FerretDB 2 registers
 // (https://github.com/FerretDB/FerretDB/blob/main/internal/handler/commands.go):

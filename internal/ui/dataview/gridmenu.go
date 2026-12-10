@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"dgopher/internal/db"
+	"dgopher/internal/export"
 	"dgopher/internal/keymap"
 
 	"github.com/egoist/mygo/ui"
@@ -296,5 +297,80 @@ func (g *Grid) fitToScreen(src *Source) {
 	}
 	for _, i := range cols {
 		g.setWidth(i, max(40, widths[i]*room/want))
+	}
+}
+
+func (g *Grid) cellMenu(m *ui.Menu, a Host, src *Source, row, col int) {
+	if col != wholeRow && g.hasCard(src, row, col) {
+		if m.Item("Show Card").Chosen() {
+			g.cardCell, g.cardAsked = gridCell{row, col}, true
+		}
+		m.Separator()
+	}
+	if keymap.Item(m.Item("Copy"), keymap.Copy).Chosen() {
+		a.WriteClipboard(g.copySelection(src, export.TSV, false))
+	}
+	if m.Item("Copy with Header").Chosen() {
+		a.WriteClipboard(g.copySelection(src, export.TSV, true))
+	}
+	if keymap.Item(m.Item("Advanced Copy…"), keymap.AdvancedCopy).Chosen() {
+		openAdvancedCopy(a, g, src)
+	}
+	editable := g.edits != nil && g.readOnly == ""
+	if col != wholeRow && keymap.Item(m.Item("Edit Value…"), keymap.EditValue).Chosen() {
+		openValueEditor(a, g, src, row, col)
+	}
+	if keymap.Item(m.Item("Paste"), keymap.Paste).Disabled(!editable).Chosen() {
+		pasteInto(a, g, src, a.ReadClipboard(), pasteOptions{NullText: "NULL"})
+	}
+	if keymap.Item(m.Item("Advanced Paste…"), keymap.AdvancedPaste).Disabled(!editable).Chosen() {
+		openAdvancedPaste(a, g, src)
+	}
+	m.Submenu("Copy as", func(m *ui.Menu) {
+		for _, f := range []export.Format{export.CSV, export.TSV, export.JSON, export.SQL, export.Markdown} {
+			if m.Item(f.Label()).Chosen() {
+				a.WriteClipboard(g.copyText(a, src, string(f)))
+			}
+		}
+		if m.Item("Plain Text Table").Chosen() {
+			a.WriteClipboard(g.copyText(a, src, "text"))
+		}
+		if m.Item("SQL IN List").Disabled(len(g.selectedCols(src)) != 1).Chosen() {
+			inList, _ := g.copyInList(src)
+			a.WriteClipboard(inList)
+		}
+		if m.Item("Values List").Chosen() {
+			a.WriteClipboard(g.copyValuesList(src))
+		}
+	})
+	g.selectMenu(m, src, row, col)
+	m.Submenu("Panels", func(m *ui.Menu) {
+		for i, name := range panelNames {
+			if m.Item(name).Checked(g.ShowValue && g.panel == i).Chosen() {
+				g.ShowValue, g.panel = true, i
+			}
+		}
+		m.Separator()
+		if keymap.Item(m.Item("Show Panels").Checked(g.ShowValue), keymap.ValuePanel).Chosen() {
+			g.ShowValue = !g.ShowValue
+		}
+	})
+	formatMenu(a, m)
+	g.colorMenu(m, src, row, col)
+	if m.Item("Open in Spreadsheet App").Chosen() {
+		g.openWith(a, src)
+	}
+	if col != wholeRow {
+		apply, clearF := g.filterFuncs()
+		m.Separator()
+		g.filterMenu(m, a, src, row, col, apply, clearF)
+		g.orderMenu(m, col)
+		if g.menu != nil {
+			g.menu(m, row, col)
+		}
+	}
+	if g.edits != nil && g.readOnly == "" {
+		m.Separator()
+		g.editMenu(m, src, row, col)
 	}
 }

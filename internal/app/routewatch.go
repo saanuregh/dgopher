@@ -6,7 +6,7 @@ import (
 
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 )
 
 // watchRoute waits for the SSH tunnel of a connection's pool, opened in
@@ -18,7 +18,7 @@ func (a *App) watchRoute(cn *connection.Conn, gen int, done <-chan struct{}, why
 		return
 	}
 	go func() {
-		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
+		defer host.RecoverBackground(a.Post, a.ShowReport, nil)
 		<-done
 		err := why()
 		a.Post(func() { a.routeLost(cn, gen, err) })
@@ -64,5 +64,5 @@ func (a *App) connectionLost(cn *connection.Conn, gen int, err error, detail, bo
 		body += " Rolled back the transaction of " + strings.Join(rolledBack, ", ") + "."
 	}
 	a.ShowReport(r)
-	a.Notify(dataview.Notice{AtRisk: true, Title: r.Title, Body: body})
+	a.Notify(host.Notice{AtRisk: true, Title: r.Title, Body: body})
 }

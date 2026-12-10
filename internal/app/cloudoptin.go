@@ -5,10 +5,10 @@ import (
 	"slices"
 	"strings"
 
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/settings"
-	"dgopher/internal/storage"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -36,7 +36,7 @@ func (a *App) StorageSigner(cn *connection.Conn) func(url string) (string, db.En
 	}
 	creds := g.creds
 	return func(url string) (string, db.Environment, bool) {
-		c, ok := storage.Signer(creds, url)
+		c, ok := cloudstorage.Signer(creds, url)
 		if !ok {
 			return "", "", false
 		}
@@ -59,7 +59,7 @@ func (a *App) CloudAccessFile(cn *connection.Conn) (string, bool) {
 // for another connection, or one already allowed.
 func (a *App) AskCloudAccess(cn *connection.Conn) {
 	if file, on := a.CloudAccessFile(cn); file != "" && !on {
-		a.cloudOptIn = &cloudOptIn{open: true, cn: cn}
+		a.dialogSlots.cloudOptIn = &cloudOptIn{open: true, cn: cn}
 	}
 }
 
@@ -117,14 +117,10 @@ func (a *App) openOnFile(path string) []*connection.Conn {
 	return out
 }
 
-// cloudOptInView draws the question of AskCloudAccess: the file, what it
+// draw builds the question of AskCloudAccess: the file, what it
 // will read and who signs it, and where the choice is kept. Cancel has
 // the focus, so Enter does not grant it.
-func (a *App) cloudOptInView(c *ui.Context) {
-	x := a.cloudOptIn
-	if x == nil {
-		return
-	}
+func (x *cloudOptIn) draw(a *App, c *ui.Context) bool {
 	t := c.Theme()
 	pal := widgets.PaletteOf(c)
 	file, _ := duckDBFile(x.cn)
@@ -160,10 +156,10 @@ func (a *App) cloudOptInView(c *ui.Context) {
 			}
 		})
 	})
-	if !x.open && a.cloudOptIn == x {
-		a.cloudOptIn = nil
-	}
+	return x.open
 }
+
+func (*cloudOptIn) onClose(*App) {}
 
 // credentialNames are the names of the storage credentials of cn's
 // project, which sign its reads once it has cloud access.

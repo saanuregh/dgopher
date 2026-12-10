@@ -12,7 +12,7 @@ import (
 // connection may be set to one engine and reach another of its family.
 // An engine with no others in its family is itself, with no version.
 func (d *DB) Identify(ctx context.Context) (Engine, string, error) {
-	r, ok := SQL(d.Config.Engine)
+	r, ok := d.rules()
 	if !ok {
 		return "", "", fmt.Errorf("%s has no SQL rules", d.Config.Engine.Label())
 	}

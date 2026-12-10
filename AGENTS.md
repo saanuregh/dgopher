@@ -25,8 +25,8 @@ tests.
   session and will not wait, as at logout on Windows, does it roll back
   without asking, in the audit log.
 - **Engine behavior lives in each engine's rules**: a type per engine
-  implements `engineRules`, and SQL engines `SQLRules` (both declared in
-  `internal/db/engine.go`; each engine's methods are in its own file, such
+  implements `engineRules`, and SQL engines `SQLRules` (declared in
+  `internal/db/engine.go` and `internal/db/rules.go`; each engine's methods are in its own file, such
   as `internal/db/postgres.go`), so an engine missing a hook does not
   compile. Engines come in families (`Engine.Kind()`): outside
   `internal/db`, reach the rules through `Engine` methods and the family's
@@ -55,7 +55,7 @@ has each OS's setup. `nix develop` provides Go, the GUI libraries,
 go run ./tools/dev doctor                     # what the build and tests need, and what is missing
 go run ./tools/dev run                        # run the app (--scratch: throwaway settings)
 CGO_ENABLED=1 go tool mygo build              # bundle and installers into build/ (mygo.json)
-go run ./tools/dev check                      # gofmt, go vet and go test ./...; all clean today
+go run ./tools/dev check                      # gofmt, go vet, staticcheck and go test ./...; all clean today
 go run ./tools/dev test -- ./internal/sqltext -run TestSplit   # one test
 go run ./tools/dev servers up                 # start the integration servers (Podman, else Docker)
 go run ./tools/dev test --it                  # also against the integration servers
@@ -76,20 +76,18 @@ integration tests too when it touches `internal/db`.
   `dgopher-timescaledb`, `dgopher-valkey`, `dgopher-valkey-cluster`,
   `dgopher-valkey-sentinel`, `dgopher-mongo-standalone` and
   `dgopher-ferretdb`, and, with `--profile enterprise`,
-  `dgopher-sqlserver` and `dgopher-oracle`; their tests skip when they are not running. Their ports and passwords are in
-  `internal/testutil/testutil.go`,
-  `internal/db/integration_test.go`, for the profiled servers
-  `internal/testutil/optionalserver/optionalserver.go`, and, for Redis and
-  Valkey, `internal/testutil/redisserver`, and, for MongoDB and FerretDB,
-  `internal/testutil/mongoserver`; keep `compose.yaml` matching them.
+  `dgopher-sqlserver` and `dgopher-oracle`; their tests skip when they are not running. Their ports, users and
+  passwords have one home, `internal/testutil/servers`, which tests (db's
+  own too) build their configs from; keep `compose.yaml` matching it.
   `go run ./tools/dev test --it --redis valkey` runs the Redis tests against
   Valkey's servers.
-  Tests call `testutil.Integration(t)`, which serializes them on Unix;
+  Tests call `testutil.Integration(t)` (in `internal/db`, `servers.Integration(t)`),
+  which serializes them on Unix;
   elsewhere use `go test -p 1`, which `go run ./tools/dev test --it` adds.
   `internal/containercli` chooses Podman, else Docker
   (`DGOPHER_CONTAINER` overrides); name images in full in `compose.yaml`.
-- UI tests run headless through MyGo's `ui.Tester`, with `dataview.FakeHost`
-  as the window and `testutil.WaitFor` to wait for frames.
+- UI tests run headless through MyGo's `ui.Tester`, with `hosttest.FakeHost`
+  (or `dataviewtest.FakeHost` for views that need the data view) as the window and `testutil.WaitFor` to wait for frames.
 - MyGo is replaced in `go.mod` by a commit of a `dbgopher-v<version>` branch of
   `saanuregh/mygo`; an API missing upstream may exist there. Updating it is
   described in `docs/development.md`.

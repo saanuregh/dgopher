@@ -13,6 +13,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/project"
+	"dgopher/internal/trust"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -110,7 +111,7 @@ type connForm struct {
 	testStarted map[db.ConnectStage]time.Time
 	// testEnded is when the last test or connect ended; testErr why it
 	// failed, nil when it passed; testTLS whether the store it opened used
-	// TLS (tlsStateOf).
+	// TLS (db.Store.TLSState).
 	testEnded   time.Time
 	testErr     error
 	testTLS     string
@@ -151,7 +152,7 @@ type connForm struct {
 	// change, which drops a test's result and a refusal.
 	seenInputs string
 
-	// unread are why the keychain failed to give secrets, by secretNames
+	// unread are why the keychain failed to give secrets, by trust.SecretNames
 	// name: left empty, those are kept as they are.
 	unread map[string]error
 }
@@ -208,7 +209,7 @@ func (a *App) openConnForm(cn *connection.Conn) {
 		f.cfg.SSH.Password, f.cfg.SSH.KeyPassphrase = loaded.SSH.Password, loaded.SSH.KeyPassphrase
 		f.cfg.Redis.SentinelPassword = loaded.Redis.SentinelPassword
 		f.cfg.Proxy.Password = loaded.Proxy.Password
-		if passwordInKeychain(&f.cfg) {
+		if trust.PasswordInKeychain(&f.cfg) {
 			f.cfg.Password = loaded.Password
 		}
 	} else {
@@ -228,7 +229,7 @@ func (a *App) openConnForm(cn *connection.Conn) {
 	}
 	f.timeoutText, f.keepAliveText = secondsText(f.cfg.StatementTimeout), secondsText(f.cfg.KeepAlive)
 	f.idleText, f.idleConnText = idleLimitText(f.cfg.IdleTxTimeout), idleLimitText(f.cfg.IdleConnectionTimeout)
-	f.source = passwordSources[sourceOf(&f.cfg)]
+	f.source = passwordSources[trust.PasswordSourceOf(&f.cfg)]
 	f.identity = db.IdentityAWS.Label()
 	if f.cfg.Identity != "" {
 		f.identity = f.cfg.Identity.Label()
@@ -258,7 +259,7 @@ func (a *App) openConnForm(cn *connection.Conn) {
 	} else {
 		f.focusSearch = true
 	}
-	a.connForm = f
+	a.dialogSlots.connForm = f
 }
 
 // firstField is the first field of an engine's form.
@@ -314,25 +315,25 @@ func (f *connForm) config() db.Config {
 	// a command, is not saved.
 	cfg.AskPassword = false
 	source := f.passwordSource()
-	if source != sourceIdentity {
+	if source != trust.SourceIdentity {
 		cfg.Identity, cfg.IdentityRegion, cfg.IdentityProfile = "", "", ""
 	}
 	if !cfg.Engine.ClearTextPassword() {
 		cfg.ClearTextPassword = false
 	}
 	switch source {
-	case sourceKeychain:
+	case trust.SourceKeychain:
 		cfg.PasswordEnv, cfg.PasswordCommand = "", ""
-	case sourceEnv:
+	case trust.SourceEnv:
 		cfg.Password, cfg.PasswordCommand = "", ""
 		cfg.PasswordEnv = strings.TrimSpace(cfg.PasswordEnv)
-	case sourceCommand:
+	case trust.SourceCommand:
 		cfg.Password, cfg.PasswordEnv = "", ""
 		cfg.PasswordCommand = strings.TrimSpace(cfg.PasswordCommand)
-	case sourceAsk:
+	case trust.SourceAsk:
 		cfg.Password, cfg.PasswordEnv, cfg.PasswordCommand = "", "", ""
 		cfg.AskPassword = true
-	case sourceIdentity:
+	case trust.SourceIdentity:
 		cfg.Password, cfg.PasswordEnv, cfg.PasswordCommand, cfg.ClearTextPassword = "", "", "", false
 		ids := cfg.Engine.CloudIdentities()
 		cfg.Identity = ids[max(0, slices.IndexFunc(ids, func(i db.Identity) bool { return i.Label() == f.identity }))]

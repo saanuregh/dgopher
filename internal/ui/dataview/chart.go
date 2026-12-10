@@ -79,25 +79,6 @@ func isTimeType(t string) bool {
 	return strings.Contains(t, "DATE") || strings.Contains(t, "TIME")
 }
 
-// numericColumn reports whether a column's values are numbers, by its type
-// or its first values.
-func numericColumn(src *Source, col int) bool {
-	if db.IsNumericType(src.Cols[col].Type) {
-		return true
-	}
-	seen := 0
-	for _, row := range src.Rows[:min(len(src.Rows), 20)] {
-		if row[col] == nil {
-			continue
-		}
-		if _, ok := toFloat(row[col]); !ok {
-			return false
-		}
-		seen++
-	}
-	return seen > 0
-}
-
 // detect picks the axes: a time column, else the first column of text,
 // along x; the numbers as series.
 func (s *Chart) detect(src *Source) {
@@ -109,7 +90,7 @@ func (s *Chart) detect(src *Source) {
 	}
 	if s.x == "" {
 		for i, c := range src.Cols {
-			if !numericColumn(src, i) {
+			if !columnIsNumeric(src, i, true) {
 				s.x = c.Name
 				break
 			}
@@ -120,7 +101,7 @@ func (s *Chart) detect(src *Source) {
 	}
 	n := 0
 	for i, c := range src.Cols {
-		if c.Name != s.x && numericColumn(src, i) && n < 4 {
+		if c.Name != s.x && columnIsNumeric(src, i, true) && n < 4 {
 			s.ys[i] = true
 			n++
 		}
@@ -169,12 +150,12 @@ func (s *Chart) points(src *Source, series []int) (pts []chartPoint, continuous,
 		return nil, false, false
 	}
 	timeAxis = isTimeType(src.Cols[xi].Type)
-	continuous = !banded(s.kind) && (timeAxis || numericColumn(src, xi))
+	continuous = !banded(s.kind) && (timeAxis || columnIsNumeric(src, xi, true))
 	for _, row := range src.Rows {
 		if len(pts) == maxChartPoints {
 			break
 		}
-		p := chartPoint{label: db.Cell(row[xi], 40), ys: make([]float64, len(series)), ok: make([]bool, len(series))}
+		p := chartPoint{label: cellText(db.Display(row[xi]), 40), ys: make([]float64, len(series)), ok: make([]bool, len(series))}
 		if continuous {
 			switch v := row[xi].(type) {
 			case time.Time:
@@ -208,7 +189,7 @@ func (s *Chart) points(src *Source, series []int) (pts []chartPoint, continuous,
 // chartFloat is a value's place on an axis: none for NaN and ±Inf, which
 // have none.
 func chartFloat(v any) (float64, bool) {
-	f, ok := toFloat(v)
+	f, ok := db.Float(v)
 	return f, ok && !math.IsNaN(f) && !math.IsInf(f, 0)
 }
 
@@ -313,7 +294,7 @@ func ChartControls(c *ui.Context, s *Chart, src *Source) {
 		ui.Select(c, &s.x, names).Label("X axis")
 		ui.Text(c, "Series").FontSize(widgets.TextSmall).TextColor(pal.Muted)
 		for i, col := range src.Cols {
-			if col.Name == s.x || !numericColumn(src, i) {
+			if col.Name == s.x || !columnIsNumeric(src, i, true) {
 				continue
 			}
 			ui.Checkbox(c, &s.ys[i], col.Name)
@@ -371,324 +352,6 @@ func ChartPlot(c *ui.Context, s *Chart, src *Source) {
 			drawXY(c, p, r, kind, names, pts, continuous, timeAxis, px, py, over)
 		})
 	})
-}
-
-func drawXY(c *ui.Context, p *ui.Painter, r ui.Rect, kind int, names []string, pts []chartPoint, continuous, timeAxis bool, px, py float32, over bool) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	ink, muted := th.Text, pal.Muted
-	grid := pal.GridLine
-	// The y range, from zero for bars and areas, whose size is their
-	// value; of the sums for stacks, positive values above zero, negative
-	// below.
-	// A stacked area keeps each series on one side of zero, as its values
-	// mostly are, so that it stays one area; a stacked bar stacks each
-	// value on its own side.
-	below := make([]bool, len(names))
-	if kind == chartStackedArea {
-		for j := range names {
-			sum := 0.0
-			for _, pt := range pts {
-				if pt.ok[j] {
-					sum += pt.ys[j]
-				}
-			}
-			below[j] = sum < 0
-		}
-	}
-	side := func(i, j int) bool {
-		if kind == chartStackedArea {
-			return below[j]
-		}
-		return pts[i].ys[j] < 0
-	}
-	lo, hi := math.Inf(1), math.Inf(-1)
-	for i, pt := range pts {
-		up, down := 0.0, 0.0
-		for j := range names {
-			switch {
-			case !pt.ok[j]:
-			case stacked(kind) && !side(i, j):
-				up += pt.ys[j]
-				lo, hi = min(lo, up), max(hi, up)
-			case stacked(kind):
-				down += pt.ys[j]
-				lo, hi = min(lo, down), max(hi, down)
-			default:
-				lo, hi = min(lo, pt.ys[j]), max(hi, pt.ys[j])
-			}
-		}
-	}
-	if math.IsInf(lo, 1) {
-		return
-	}
-	if kind != chartLine && kind != chartScatter {
-		lo, hi = min(lo, 0), max(hi, 0)
-	}
-	ticks := niceTicks(lo, hi, 5)
-	lo, hi = min(lo, ticks[0]), max(hi, ticks[len(ticks)-1])
-	left, bottom := float32(56), float32(28)
-	plot := ui.Rect{X: r.X + left, Y: r.Y + 8, W: r.W - left - 8, H: r.H - bottom - 8}
-	if plot.W < 40 || plot.H < 40 {
-		return
-	}
-	yOf := func(v float64) float32 { return plot.Y + plot.H - float32((v-lo)/(hi-lo))*plot.H }
-	for _, tv := range ticks {
-		y := yOf(tv)
-		p.Line(plot.X, y, plot.X+plot.W, y, 1, grid)
-		p.Text(r.X+4, y-7, fmtNumber(tv), 11, muted)
-	}
-	// The x positions: a band per row for bars and categories, else a
-	// continuous scale.
-	xlo, xhi := 0.0, float64(len(pts)-1)
-	if continuous {
-		xlo, xhi = pts[0].x, pts[len(pts)-1].x
-		if xhi == xlo {
-			xhi = xlo + 1
-		}
-	}
-	band := plot.W / float32(len(pts))
-	xOf := func(i int) float32 {
-		if continuous {
-			return plot.X + float32((pts[i].x-xlo)/(xhi-xlo))*plot.W
-		}
-		return plot.X + band*(float32(i)+0.5)
-	}
-	// X labels, as many as fit.
-	axisLabel := func(i int) string {
-		if timeAxis && continuous {
-			return fmtAxisTime(pts[i].x, xhi-xlo)
-		}
-		return shortLabel(pts[i].label)
-	}
-	// The widest of at most some 64 labels, spread along the axis: a long
-	// series is not measured whole on every paint.
-	widest := float32(0)
-	for i := 0; i < len(pts); i += max(1, len(pts)/64) {
-		lw, _ := p.MeasureText(0, ui.Span{Text: axisLabel(i), Size: 11})
-		widest = max(widest, lw)
-	}
-	labelEvery := max(1, int(math.Ceil(float64(len(pts))*float64(widest+16)/float64(plot.W))))
-	if continuous && !timeAxis {
-		for _, tv := range niceTicks(xlo, xhi, 6) {
-			if tv < xlo || tv > xhi {
-				continue
-			}
-			x := plot.X + float32((tv-xlo)/(xhi-xlo))*plot.W
-			p.Text(x-12, plot.Y+plot.H+8, fmtNumber(tv), 11, muted)
-		}
-	} else {
-		for i := 0; i < len(pts); i += labelEvery {
-			label := axisLabel(i)
-			lw, _ := p.MeasureText(0, ui.Span{Text: label, Size: 11})
-			p.Text(xOf(i)-lw/2, plot.Y+plot.H+8, label, 11, muted)
-		}
-	}
-	p.Line(plot.X, yOf(0), plot.X+plot.W, yOf(0), 1, muted.Alpha(0.6))
-	// The point nearest the pointer, for the tooltip.
-	hover := -1
-	if over && px >= left && px <= r.W-8 {
-		best := float32(math.MaxFloat32)
-		for i := range pts {
-			if d := float32(math.Abs(float64(xOf(i) - (r.X + px)))); d < best {
-				best, hover = d, i
-			}
-		}
-	}
-	// Where each series starts in a stack, for each point: the sum of
-	// those before it on its side.
-	base := func(i, j int) float64 {
-		if !stacked(kind) {
-			return 0
-		}
-		sum := 0.0
-		for k := range j {
-			if pts[i].ok[k] && side(i, k) == side(i, j) {
-				sum += pts[i].ys[k]
-			}
-		}
-		return sum
-	}
-	switch kind {
-	case chartStackedBar:
-		w := max(1, min(band*0.7, 64))
-		for i := range pts {
-			for j := range names {
-				if !pts[i].ok[j] || pts[i].ys[j] == 0 {
-					continue
-				}
-				b := base(i, j)
-				y0, y1 := yOf(b), yOf(b+pts[i].ys[j])
-				top, h := min(y0, y1), float32(math.Abs(float64(y1-y0)))
-				col := seriesColor(c, j)
-				if hover >= 0 && hover != i {
-					col = col.Alpha(0.55)
-				}
-				// A line of the surface between the parts of a stack.
-				p.Fill(ui.Rect{X: xOf(i) - w/2, Y: top, W: w, H: max(1, h-1)}, col, 0)
-			}
-		}
-	case chartArea, chartStackedArea:
-		// Each series' area from its base to its values; a NULL is zero
-		// in a stack, a gap otherwise.
-		for j := range names {
-			col := seriesColor(c, j)
-			value := func(i int) (float64, bool) {
-				if !pts[i].ok[j] {
-					return 0, stacked(kind)
-				}
-				return pts[i].ys[j], true
-			}
-			var run []int
-			flush := func() {
-				if len(run) == 0 {
-					return
-				}
-				top, area := new(ui.Path), new(ui.Path)
-				for k, i := range run {
-					v, _ := value(i)
-					x, y := xOf(i), yOf(base(i, j)+v)
-					if k == 0 {
-						top.MoveTo(x, y)
-						area.MoveTo(x, y)
-					} else {
-						top.LineTo(x, y)
-						area.LineTo(x, y)
-					}
-				}
-				for k := len(run) - 1; k >= 0; k-- {
-					area.LineTo(xOf(run[k]), yOf(base(run[k], j)))
-				}
-				if stacked(kind) {
-					p.FillPath(area.Close(), col.Alpha(0.7))
-				} else {
-					// Fading toward the axis: the line is the value, the fill
-					// only its weight.
-					p.FillPathGradient(area.Close(), ui.LinearGradient{From: col.Alpha(0.32), To: col.Alpha(0.02), Angle: 180})
-				}
-				p.StrokePath(top, 2, col)
-				run = run[:0]
-			}
-			for i := range pts {
-				if _, ok := value(i); !ok {
-					flush()
-					continue
-				}
-				run = append(run, i)
-			}
-			flush()
-		}
-	case chartBar:
-		n := float32(len(names))
-		w := max(1, min(band*0.7/n, 40)) // bars, not slabs, on a wide panel
-		gap := float32(2)
-		if w < 6 {
-			gap = 0
-		}
-		for i := range pts {
-			for j := range names {
-				if !pts[i].ok[j] {
-					continue
-				}
-				x := xOf(i) - w*n/2 + float32(j)*w
-				y0, y1 := yOf(0), yOf(pts[i].ys[j])
-				top, h := min(y0, y1), float32(math.Abs(float64(y1-y0)))
-				col := seriesColor(c, j)
-				if hover >= 0 && hover != i {
-					col = col.Alpha(0.55)
-				}
-				bar := ui.Rect{X: x + gap/2, Y: top, W: max(1, w-gap), H: max(1, h)}
-				// Rounded where it ends, square on the axis it stands on.
-				rr := min(4, bar.W/2, bar.H)
-				ext := bar
-				ext.H += rr
-				if pts[i].ys[j] < 0 {
-					ext.Y -= rr
-				}
-				p.Clip(bar, 0, func() { p.Fill(ext, col, rr) })
-			}
-		}
-	case chartLine, chartScatter:
-		for j := range names {
-			col := seriesColor(c, j)
-			if kind == chartLine {
-				// One path per run of values; a NULL breaks the line.
-				var path *ui.Path
-				for i := range pts {
-					if !pts[i].ok[j] {
-						if path != nil {
-							p.StrokePath(path, 2, col)
-						}
-						path = nil
-						continue
-					}
-					x, y := xOf(i), yOf(pts[i].ys[j])
-					if path == nil {
-						path = new(ui.Path).MoveTo(x, y)
-					} else {
-						path.LineTo(x, y)
-					}
-				}
-				if path != nil {
-					p.StrokePath(path, 2, col)
-				}
-			}
-			for i := range pts {
-				if !pts[i].ok[j] {
-					continue
-				}
-				x, y := xOf(i), yOf(pts[i].ys[j])
-				if kind == chartScatter || len(pts) <= 60 {
-					d := float32(8)
-					if kind == chartLine {
-						d = 6
-					}
-					p.Fill(ui.Rect{X: x - d/2 - 1, Y: y - d/2 - 1, W: d + 2, H: d + 2}, th.Background, (d+2)/2)
-					p.Fill(ui.Rect{X: x - d/2, Y: y - d/2, W: d, H: d}, col, d/2)
-				}
-			}
-		}
-	}
-	if hover < 0 {
-		return
-	}
-	// The crosshair and the tooltip.
-	hx := xOf(hover)
-	p.Line(hx, plot.Y, hx, plot.Y+plot.H, 1, muted.Alpha(0.7))
-	lines := []string{pts[hover].label}
-	for j, name := range names {
-		v := "NULL"
-		if pts[hover].ok[j] {
-			v = strconv.FormatFloat(pts[hover].ys[j], 'f', -1, 64)
-		} else if stacked(kind) {
-			v = "NULL, stacked as 0"
-		}
-		lines = append(lines, name+": "+v)
-	}
-	tw := float32(0)
-	for _, l := range lines {
-		tw = max(tw, float32(len([]rune(l)))*6.6)
-	}
-	tw += 28
-	th2 := float32(len(lines))*17 + 12
-	tx := hx + 12
-	if tx+tw > r.X+r.W {
-		tx = hx - 12 - tw
-	}
-	ty := r.Y + py - th2/2
-	ty = max(r.Y, min(ty, r.Y+r.H-th2))
-	p.Shadow(ui.Rect{X: tx, Y: ty, W: tw, H: th2}, 6, 0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.18))
-	p.Fill(ui.Rect{X: tx, Y: ty, W: tw, H: th2}, th.Background, 6)
-	p.Stroke(ui.Rect{X: tx, Y: ty, W: tw, H: th2}, th.Border, 6, 1)
-	for i, l := range lines {
-		y := ty + 6 + float32(i)*17
-		x := tx + 10
-		if i > 0 {
-			p.Fill(ui.Rect{X: x, Y: y + 4, W: 8, H: 8}, seriesColor(c, i-1), 2)
-			x += 14
-		}
-		p.Text(x, y, l, 12, ink)
-	}
 }
 
 // histogramBins counts the values of a series in about the square root of
@@ -839,12 +502,4 @@ func (s *Chart) Use(settings ChartSettings, src *Source) {
 			s.ys[i] = slices.Contains(settings.Series, c.Name) && c.Name != s.x
 		}
 	}
-}
-
-// shortLabel is a category's label on the x axis, cut past 12 characters.
-func shortLabel(label string) string {
-	if r := []rune(label); len(r) > 12 {
-		return string(r[:11]) + "…"
-	}
-	return label
 }

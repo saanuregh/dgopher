@@ -89,6 +89,24 @@ func FormatDuration(d time.Duration) string {
 	return d.Round(time.Second).String()
 }
 
+// ShortDuration writes d as "1m" or "30s", not "1m0s".
+func ShortDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
+
+// EventTime is when an event of a live list happened, to the
+// millisecond, as a log's lines show it.
+func EventTime(c *ui.Context, t time.Time) ui.Element {
+	return ui.Text(c, t.Format("15:04:05.000")).Font(MonoFont).FontSize(TextMeta).TextColor(PaletteOf(c).Muted)
+}
+
 // Clock writes how long something has run as a clock does, in minutes and
 // seconds, with hours once there are any: as wide from one second to the
 // next, so that what is beside it keeps its place.
@@ -131,6 +149,15 @@ func OneLine(s string, n int) string {
 	s = strings.Join(strings.Fields(s), " ")
 	if r := []rune(s); len(r) > n {
 		return string(r[:n]) + "…"
+	}
+	return s
+}
+
+// Cut cuts text to at most n characters, the last an ellipsis when it is
+// cut.
+func Cut(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
 	}
 	return s
 }

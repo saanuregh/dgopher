@@ -21,10 +21,18 @@ import (
 // light or dark, then the themes by their names.
 var appearances = []string{"System", "Light", "Dark"}
 
+// settingsDialog is the settings dialog: whether it shows, its page (an
+// index of settingsPages), and whether a change waits to be saved.
+type settingsDialog struct {
+	open  bool
+	page  int
+	dirty bool
+}
+
 // openSettings opens the settings, the themes read again.
 func (a *App) openSettings() {
 	a.loadThemes()
-	a.settingsOpen = true
+	a.settingsDialog.open = true
 }
 
 // appearanceOf is the label of the setting's appearance.
@@ -112,17 +120,17 @@ var settingsPages = []string{"Appearance", "Editor", "Results", "Notifications",
 
 func (a *App) settingsView(c *ui.Context) {
 	th := c.Theme()
-	open := a.settingsOpen
+	open := a.settingsDialog.open
 	widgets.Dialog(c, &open, widgets.DialogMedium, func(panel ui.Element) {
 		_, winH := c.Size()
 		panel.Height(min(620, winH-40)).Role(ui.RoleDialog).Label("Settings")
 		widgets.DialogHeader(c, func() { widgets.DialogTitle(c, "Settings") })
 		ui.Row(c).Padding(0, widgets.DialogPad).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
-			ui.Tabs(c, &a.settingsPage, settingsPages...).Label("Settings pages")
+			ui.Tabs(c, &a.settingsDialog.page, settingsPages...).Label("Settings pages")
 		})
 		ui.Scroll(c).Grow(1).Shrink(1).Children(func() {
 			ui.Form(c, func() {
-				switch settingsPages[a.settingsPage] {
+				switch settingsPages[a.settingsDialog.page] {
 				case "Appearance":
 					a.appearancePage(c)
 				case "Editor":
@@ -145,7 +153,7 @@ func (a *App) settingsView(c *ui.Context) {
 			}
 		})
 	})
-	a.settingsOpen = open
+	a.settingsDialog.open = open
 }
 
 // appearancePage chooses the theme and the fonts.
@@ -180,7 +188,7 @@ func (a *App) appearancePage(c *ui.Context) {
 	ui.Field(c, "Editor font", func() {
 		if ui.Autocomplete(c, &a.settings.EditorFontFamily, monoFamilies).Placeholder("Monospace, the system's").Label("Editor font").Width(240).Changed() {
 			a.applyTheme()
-			a.settingsDirty = true
+			a.settingsDialog.dirty = true
 		}
 	})
 	font := float64(a.settings.EditorFont)
@@ -201,7 +209,7 @@ func (a *App) appearancePage(c *ui.Context) {
 	})
 	ui.Field(c, "Interface font", func() {
 		if ui.Autocomplete(c, &a.settings.UIFontFamily, uiFamilies).Placeholder("The system's").Label("Interface font").Width(240).Changed() {
-			a.settingsDirty = true
+			a.settingsDialog.dirty = true
 		}
 	}).Description("A family the system lacks shows in its own font.")
 	a.hoverCardsSetting(c)
@@ -304,7 +312,7 @@ func (a *App) editorPage(c *ui.Context, open *bool) {
 	ui.Field(c, "Shortcuts", func() {
 		if ui.Button(c, "Customize Keyboard Shortcuts…").Clicked() {
 			*open = false
-			a.keys = &keysEditor{open: true}
+			a.dialogSlots.keys = &keysEditor{open: true}
 		}
 	}).Description("Change the keys of the app's commands.")
 }

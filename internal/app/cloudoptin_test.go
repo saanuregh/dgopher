@@ -11,7 +11,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/project"
 	"dgopher/internal/settings"
-	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/duckhome"
 	"dgopher/internal/testutil/s3server"
@@ -29,7 +29,7 @@ func bucketEditor(t *testing.T, env db.Environment, text string) (*App, *ui.Test
 	s := s3server.Start(t)
 	s.Bucket(t, "lake")
 	duckhome.Isolate(t, "httpfs")
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	cred := localCredential(s)
 	cred.Env = env
 	addCredential(t, a, cred)
@@ -112,7 +112,7 @@ const blockedQuery = "SELECT * FROM read_csv('http://127.0.0.1:1/x.csv')"
 func blockedFileEditor(t *testing.T) (*App, *ui.Tester, *connection.Conn, *query.Tab) {
 	t.Helper()
 	duckhome.Isolate(t, "httpfs")
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeKeys)
 	cn := duckFileConn(t, a)
 	tt := ui.NewTester(a.view, 1200, 800)
@@ -149,7 +149,7 @@ func TestBlockedFileShowsAllowButton(t *testing.T) {
 // even refused by a SET of its own.
 func TestBlockedInMemoryOffersNothing(t *testing.T) {
 	duckhome.Isolate(t, "httpfs")
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1200, 800)
 	_, q := filesEditor(t, a, tt, "SET disabled_filesystems='HTTPFileSystem';\n"+blockedQuery)
 	runAt(t, tt, q, "SET", query.RunScript)
@@ -232,7 +232,7 @@ func TestAllowReconnectsWithAccess(t *testing.T) {
 // takes the access back and reconnects, so reads are refused again.
 func TestTurnOffFromMenu(t *testing.T) {
 	duckhome.Isolate(t, "httpfs")
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	cn := duckFileConn(t, a)
 	a.settings.AllowCloudAccess(cn.Config.Database)
 	tt := ui.NewTester(a.view, 1200, 800)
@@ -280,7 +280,7 @@ func TestTurnOffFromMenu(t *testing.T) {
 // connections show none, and their menus no Cloud Access.
 func TestCloudMarkOnRow(t *testing.T) {
 	duckhome.Isolate(t)
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	cn := duckFileConn(t, a)
 	filesConn(a)
 	addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: filepath.Join(t.TempDir(), "x.sqlite")})
@@ -315,7 +315,7 @@ func TestCloudMarkOnRow(t *testing.T) {
 // however its path is written, not only the one whose menu was used.
 func TestTurnOffAppliesToSameFile(t *testing.T) {
 	duckhome.Isolate(t, "httpfs")
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	first := duckFileConn(t, a)
 	// Both read only, as DuckDB opens a file for writing once.
 	first.Config.ReadOnly = true

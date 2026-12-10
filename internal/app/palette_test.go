@@ -1,12 +1,6 @@
 package app
 
 import (
-	"os"
-	"path/filepath"
-	"slices"
-	"testing"
-	"time"
-
 	"dgopher/internal/datamodel"
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
@@ -14,6 +8,11 @@ import (
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dashboard"
 	"dgopher/internal/ui/query"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -30,14 +29,14 @@ func TestPaletteTabCommands(t *testing.T) {
 
 	a.openPalette(false)
 	tt.Frame()
-	if first := a.palette.shown[0]; first.title != "Run Statement" || first.key != keymap.Run {
+	if first := a.dialogSlots.palette.shown[0]; first.title != "Run Statement" || first.key != keymap.Run {
 		t.Fatalf("the first command is %+v", first)
 	}
 	if !tt.HasText(keymap.First(keymap.Run)) {
 		t.Fatalf("the palette shows no key of Run: %q", tt.Texts())
 	}
 	titles := func() []string {
-		return lists.Map(a.palette.items, func(it paletteItem) string { return it.title })
+		return lists.Map(a.dialogSlots.palette.items, func(it paletteItem) string { return it.title })
 	}
 	if slices.Contains(titles(), "Commit") || slices.Contains(titles(), "Refresh Rows") {
 		t.Fatalf("commands of a transaction or rows not there: %q", titles())
@@ -51,7 +50,7 @@ func TestPaletteTabCommands(t *testing.T) {
 	if !slices.Contains(titles(), "Refresh Rows") || !slices.Contains(titles(), "Show Chart") {
 		t.Fatalf("no commands of the result: %q", titles())
 	}
-	a.palette.query = "show chart"
+	a.dialogSlots.palette.query = "show chart"
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -60,7 +59,7 @@ func TestPaletteTabCommands(t *testing.T) {
 	if !slices.Contains(titles(), "Hide Chart") {
 		t.Fatalf("Show Chart did not show it: %q", titles())
 	}
-	a.palette = nil
+	a.dialogSlots.palette = nil
 }
 
 // ⌘P offers the projects' query files, those added since the palette
@@ -79,9 +78,9 @@ func TestPaletteQueryFiles(t *testing.T) {
 	p.Scanned = time.Time{} // as long after the last scan as a rescan needs
 
 	a.openPalette(true)
-	a.palette.query = "daily"
+	a.dialogSlots.palette.query = "daily"
 	testutil.WaitFor(t, tt, "the file offered", func() bool {
-		return len(a.palette.shown) > 0 && a.palette.shown[0].title == "daily.sql"
+		return len(a.dialogSlots.palette.shown) > 0 && a.dialogSlots.palette.shown[0].title == "daily.sql"
 	})
 	tt.Key(0, ui.KeyEnter)
 	testutil.WaitFor(t, tt, "its editor", func() bool {
@@ -104,11 +103,36 @@ func TestPaletteOpensItsDashboard(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.openPalette(false)
-	a.palette.query = "terst"
+	a.dialogSlots.palette.query = "terst"
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	if d, ok := a.ActiveTab().(*dashboard.Tab); !ok || d.Path != path {
 		t.Fatalf("opened %v", a.ActiveTab())
+	}
+}
+
+// The palette acts on the current connection: connect, edit, duplicate,
+// delete, back up, restore, import.
+func TestPaletteConnectionCommands(t *testing.T) {
+	a := newTestApp(t)
+	file := writeSQL(t, "p.sqlite", "")
+	addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
+	tt := ui.NewTester(a.view, 1000, 700)
+	tt.Frame()
+	a.openPalette(false)
+	titles := lists.Map(a.dialogSlots.palette.items, func(it paletteItem) string { return it.title })
+	for _, want := range []string{"Connect", "Edit Connection…", "Duplicate Connection", "Delete Connection…", "Back Up…", "Restore…", "Import File as New Table…"} {
+		if !slices.Contains(titles, want) {
+			t.Errorf("no %q in %q", want, titles)
+		}
+	}
+	for _, it := range a.dialogSlots.palette.items {
+		if it.title == "Edit Connection…" {
+			it.run()
+		}
+	}
+	if a.dialogSlots.connForm == nil || !a.dialogSlots.connForm.open || a.dialogSlots.connForm.editing == nil {
+		t.Fatal("Edit Connection opened no form")
 	}
 }

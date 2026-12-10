@@ -264,14 +264,6 @@ func (a *App) skipNotes(c *ui.Context, pane navPane) {
 func (n *navState) expand(node navNode)   { n.paneOf(node).tree.Open.Add(node) }
 func (n *navState) collapse(node navNode) { n.paneOf(node).tree.Open.Remove(node) }
 
-// navRoots are the projects; one alone shows its sections, a level less
-// deep, its name above the tree (sidebarBar).
-func (a *App) navRoots() []navNode { return a.paneRoots(false) }
-
-// navFileRoots are the roots of the pane of the projects' files: one
-// project's sections, or several projects, each holding its own.
-func (a *App) navFileRoots() []navNode { return a.paneRoots(true) }
-
 // paneRoots are a pane's roots: what the one project holds there, the
 // heading of its connections or its sections of files, or the projects
 // when there are several.

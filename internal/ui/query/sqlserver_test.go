@@ -14,10 +14,11 @@ import (
 	"dgopher/internal/sqltext"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/optionalserver"
+	"dgopher/internal/testutil/servers"
 	"dgopher/internal/ui/dataview"
 )
 
-var sqlserverEditorConfig = db.Config{ID: "mssql", Name: "mssql", Engine: db.SQLServer, Host: "127.0.0.1", Port: 11433, User: "sa", Password: "Dgopher-1", Database: "shop"}
+var sqlserverEditorConfig = db.Config{ID: "mssql", Name: "mssql", Engine: db.SQLServer, Host: servers.Host, Port: servers.SQLServer.Port, User: servers.SQLServer.User, Password: servers.SQLServer.Password, Database: servers.SQLServer.Database}
 
 // A T-SQL batch shows each of its results, and the messages PRINT sends.
 func TestIntegrationSQLServerBatch(t *testing.T) {
@@ -31,6 +32,22 @@ func TestIntegrationSQLServerBatch(t *testing.T) {
 	}
 	if !slices.ContainsFunc(q.messages, func(m message) bool { return m.text == "hello from the batch" }) {
 		t.Fatalf("messages %+v", q.messages)
+	}
+}
+
+// A later result of a batch that fails reading its rows shows its error,
+// not an empty grid.
+func TestLaterResultFetchErrorShows(t *testing.T) {
+	testutil.Integration(t)
+	optionalserver.SkipUnless(t, "sqlserver")
+	_, tt, _, q := openEditor(t, sqlserverEditorConfig, 1000, 700, "SELECT 1 AS a\nSELECT 1/0 AS b")
+	q.Run(RunStatement)
+	testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running && len(q.results) > 0 })
+	if len(q.results) != 2 {
+		t.Fatalf("results %d: %+v", len(q.results), q.results)
+	}
+	if later := q.results[1]; !strings.Contains(later.err, "Divide by zero") {
+		t.Fatalf("the later result shows no error: %q", later.err)
 	}
 }
 

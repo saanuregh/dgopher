@@ -13,7 +13,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/secretcmd"
 	"dgopher/internal/sshtunnel"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 )
 
@@ -141,7 +141,7 @@ func (a *App) runTest(f *connForm, cfg db.Config) {
 	// The command the test started, which the reset stops when the test
 	// stops on a panic.
 	var proc *connectcmd.Process
-	dataview.BackgroundResetOnPanic(a, func() {
+	host.BackgroundResetOnPanic(a, func() {
 		f.testing = false
 		a.endInBackground(ending, cfg, proc, false)
 	}, func() func() {
@@ -165,7 +165,7 @@ func (a *App) runTest(f *connForm, cfg db.Config) {
 				opened = true
 				server = identifyStore(ctx, store)
 				version = cfg.Engine.Label() + " " + server.shownVersion(cfg.Engine, store.ServerVersion(ctx))
-				tlsState = tlsStateOf(store)
+				tlsState = store.TLSState()
 				store.Close()
 			}
 		}

@@ -634,20 +634,14 @@ func namesColumns(row []any) bool {
 // uniqueNames names the columns without one column1, column2, …, and
 // tells apart names given twice with a number.
 func uniqueNames(names []string) []string {
-	out := make([]string, len(names))
-	seen := map[string]bool{}
+	named := make([]string, len(names))
 	for i, n := range names {
 		if n == "" {
 			n = fmt.Sprintf("column%d", i+1)
 		}
-		base := n
-		for k := 2; seen[strings.ToLower(n)]; k++ {
-			n = fmt.Sprintf("%s_%d", base, k)
-		}
-		seen[strings.ToLower(n)] = true
-		out[i] = n
+		named[i] = n
 	}
-	return out
+	return lists.UniqueNames(named, true)
 }
 
 // createAndAppend creates the table src of the file's columns, and

@@ -1,17 +1,19 @@
 package app
 
 import (
+	"dgopher/internal/connection"
+	"dgopher/internal/db"
+	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
+	"dgopher/internal/testutil"
+	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/panes"
+	"dgopher/internal/ui/query"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"dgopher/internal/connection"
-	"dgopher/internal/db"
-	"dgopher/internal/store"
-	"dgopher/internal/ui/dataview"
-	"dgopher/internal/ui/panes"
-	"dgopher/internal/ui/query"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -19,7 +21,7 @@ import (
 // A cloned .dgopher names files outside the project, or the project's own
 // .git and .dgopher: none comes back as an editor.
 func TestRestoreSkipsOutsidePaths(t *testing.T) {
-	st, _ := store.Open(t.TempDir(), store.MemorySecrets())
+	st, _ := store.Open(t.TempDir(), storetest.MemorySecrets())
 	a := startApp(t, st)
 	root := t.TempDir()
 	projDir := filepath.Join(root, "proj")
@@ -68,7 +70,7 @@ func TestRestoreSkipsOutsidePaths(t *testing.T) {
 // waiting to connect; one of a connection gone since stays closed.
 func TestWorkspaceRestoresConnectionTabs(t *testing.T) {
 	cfgDir := t.TempDir()
-	st, _ := store.Open(cfgDir, store.MemorySecrets())
+	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
 	projDir := filepath.Join(t.TempDir(), "proj")
 	os.MkdirAll(projDir, 0o755)
@@ -96,7 +98,7 @@ func TestWorkspaceRestoresConnectionTabs(t *testing.T) {
 	w.Order = append(w.Order, tabRef("tabs", len(w.Tabs)-1))
 	p.Local.SaveJSON(workspaceFile, w)
 
-	st2, _ := store.Open(cfgDir, store.MemorySecrets())
+	st2, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	b := startApp(t, st2)
 	if b.main.tabs().Len() != 3 {
 		t.Fatalf("restored %d tabs", b.main.tabs().Len())
@@ -119,7 +121,7 @@ func TestWorkspaceRestoresConnectionTabs(t *testing.T) {
 // A workspace of an older DGopher, without an order, reopens its editors
 // first, the one it names in front.
 func TestWorkspaceOldFormat(t *testing.T) {
-	st, _ := store.Open(t.TempDir(), store.MemorySecrets())
+	st, _ := store.Open(t.TempDir(), storetest.MemorySecrets())
 	a := startApp(t, st)
 	projDir := filepath.Join(t.TempDir(), "proj")
 	os.MkdirAll(filepath.Join(projDir, "queries"), 0o755)
@@ -148,7 +150,7 @@ func TestWorkspaceOldFormat(t *testing.T) {
 // and the one in front, the group the keys went to focused.
 func TestWorkspaceRestoresGroups(t *testing.T) {
 	cfgDir := t.TempDir()
-	st, _ := store.Open(cfgDir, store.MemorySecrets())
+	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
 	projDir := filepath.Join(t.TempDir(), "proj")
 	os.MkdirAll(projDir, 0o755)
@@ -169,10 +171,10 @@ func TestWorkspaceRestoresGroups(t *testing.T) {
 	a.moveTabToward(a.main, panes.Down)
 	tt.Frame()
 	a.main.panes.Root().Percent = 70
-	a.focusGroup(a.main, a.main.panes.Groups()[0])
+	a.main.focusGroup(a.main.panes.Groups()[0])
 	a.saveWorkspace(true)
 
-	st2, _ := store.Open(cfgDir, store.MemorySecrets())
+	st2, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	b := startApp(t, st2)
 	groups := b.main.panes.Groups()
 	if len(groups) != 2 || b.main.panes.Root().Axis != panes.Column || b.main.panes.Root().Percent != 70 {
@@ -187,4 +189,56 @@ func TestWorkspaceRestoresGroups(t *testing.T) {
 	if q, ok := groups[1].Tabs.Active().(*query.Tab); !ok || !strings.HasSuffix(q.Editor.Text(), "SELECT 2;") {
 		t.Fatalf("in the second %T %q", groups[1].Tabs.Active(), q.Editor.Text())
 	}
+}
+
+func TestWorkspaceRestore(t *testing.T) {
+	cfgDir := t.TempDir()
+	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
+	a := startApp(t, st)
+	projDir := filepath.Join(t.TempDir(), "proj")
+	os.MkdirAll(projDir, 0o755)
+	p, err := a.addProject(projDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
+	a.saveProject(p)
+	tt := ui.NewTester(a.view, 900, 600)
+	q := newAppEditor(t, a, tt, cn, "SELECT 42;")
+	want := "-- connection: lite\n\nSELECT 42;"
+	if disk, _ := os.ReadFile(q.Path); string(disk) != want || filepath.Dir(q.Path) != filepath.Join(projDir, "queries") {
+		t.Fatalf("new editor's file %s: %q", q.Path, disk)
+	}
+	q.Editor.Replace(len(q.Editor.Text()), len(q.Editor.Text()), " -- edited")
+	q.Flush(false)
+	a.saveWorkspace(true)
+	var ws json.RawMessage
+	a.projects[0].Local.LoadJSON(workspaceFile, &ws)
+	if strings.Contains(string(ws), "SELECT") || !strings.Contains(string(ws), `"queries/query-1.sql"`) {
+		t.Fatalf("the workspace holds SQL, or an absolute path: %s", ws)
+	}
+
+	st2, _ := store.Open(cfgDir, storetest.MemorySecrets())
+	b := startApp(t, st2)
+	if len(b.projects) != 1 || b.current.tabs().Len() != 1 {
+		t.Fatalf("restored %d projects, %d tabs", len(b.projects), b.current.tabs().Len())
+	}
+	r := b.current.tabs().At(0).(*query.Tab)
+	if r.Editor.Text() != want+" -- edited" || r.Path != q.Path || r.Conn.Config.Name != "lite" {
+		t.Fatalf("restored %q at %s", r.Editor.Text(), r.Path)
+	}
+	// Shown, it waits to be asked; set to auto-connect, it connects as it
+	// comes into view again.
+	tt2 := ui.NewTester(b.view, 900, 600)
+	for range 5 {
+		tt2.Frame()
+	}
+	if r.Conn.Status != connection.StatusIdle || !hasExact(tt2, "Connect") {
+		t.Fatalf("restored editor connected on its own: %v", r.Conn.Status)
+	}
+	r.Conn.Config.AutoConnect = true
+	b.AddTab(&plainTab{"other"})
+	tt2.Frame()
+	b.current.tabs().SelectAt(0)
+	testutil.WaitFor(t, tt2, "connect", func() bool { return r.Conn.Status == connection.StatusConnected })
 }

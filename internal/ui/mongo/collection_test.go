@@ -5,7 +5,8 @@ import (
 	"testing"
 
 	"dgopher/internal/db"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/dataview/dataviewtest"
+	"dgopher/internal/ui/host"
 
 	"github.com/egoist/mygo/ui"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -17,7 +18,7 @@ import (
 // started from, so they must stay as they were. No server is needed: the
 // tab is never connected.
 func TestCollectionRefusesDiscardAndFindWhileSaving(t *testing.T) {
-	h := testHost{dataview.NewFakeHost(t)}
+	h := testHost{dataviewtest.NewFakeHost(t)}
 	cfg := offlineConfig(t)
 	cn := h.AddConn(cfg)
 	ct := NewCollection(h, cn, "shop", "orders")
@@ -50,7 +51,7 @@ func TestCollectionRefusesDiscardAndFindWhileSaving(t *testing.T) {
 	refused("the Discard key", func() { tt.Key(ui.Cmd, ui.KeyR) })
 	refused("the Refresh key", func() { tt.Key(0, ui.KeyF5) })
 	refused("Enter in the filter", func() {
-		*h.FocusWant() = "filter"
+		*h.FocusWant() = host.FocusFilter
 		tt.Frame()
 		if !tt.Focused("FILTER") {
 			t.Fatal("the filter is not focused")
@@ -81,7 +82,7 @@ func TestCollectionRefusesDiscardAndFindWhileSaving(t *testing.T) {
 // documents are read: a save that fails part way applies what it saved
 // to the documents it started from.
 func TestCollectionRefusesEditsWhileReadingAndReadsWhileSaving(t *testing.T) {
-	h := testHost{dataview.NewFakeHost(t)}
+	h := testHost{dataviewtest.NewFakeHost(t)}
 	cn := h.AddConn(offlineConfig(t))
 	ct := NewCollection(h, cn, "shop", "orders")
 	h.AddTab(ct)

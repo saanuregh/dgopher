@@ -96,11 +96,11 @@ func (n *showplanNode) statements() []*showplanNode {
 	return out
 }
 
-// ParsePlan reads the results of SET SHOWPLAN_XML, an XML document for
+// parsePlan reads the results of SET SHOWPLAN_XML, an XML document for
 // the batch, or SET STATISTICS XML, one for each statement, in a column
 // of that name: a root for each statement with a plan, under one for the
 // batch when there are several.
-func (sqlserverEngine) ParsePlan(cols []string, rows [][]any) (*Plan, bool) {
+func (sqlserverEngine) parsePlan(cols []string, rows [][]any) (*Plan, bool) {
 	if len(cols) != 1 || cols[0] != sqlserverPlanColumn || len(rows) == 0 {
 		return nil, false
 	}
@@ -453,7 +453,7 @@ func sqlserverName(schema, table string) string {
 // sqlserverFilterColumns are the columns a predicate compares.
 var sqlserverFilterColumns = regexp.MustCompile(`\[([^\]@]+)\]\s*(?:=|<>|!=|<=|>=|<|>|(?i:like|in|is|between)\b)`)
 
-func (s sqlserverEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
+func (s sqlserverEngine) advisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
 	missing := 0
 	for i, p := range n.Props {
 		switch p[0] {
@@ -509,16 +509,16 @@ func (s sqlserverEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, forma
 	}
 }
 
-func (s sqlserverEngine) ScanCheck(statement string) (ExplainRun, bool) {
+func (s sqlserverEngine) scanCheck(statement string) (ExplainRun, bool) {
 	return s.Explain(statement, false)
 }
 
 // sqlserverScans are the steps that read a whole table, or index.
 var sqlserverScans = []string{"Table Scan", "Clustered Index Scan", "Index Scan"}
 
-// ScansOf takes a scan with the rows it reads, else, from a plan that
+// scansOf takes a scan with the rows it reads, else, from a plan that
 // does not tell them, the rows of its table.
-func (sqlserverEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
+func (sqlserverEngine) scansOf(names [][]string, rows [][][]any) []Scan {
 	return planScans(SQLServer, names, rows, func(n *PlanNode) (Scan, bool) {
 		op, _, _ := strings.Cut(n.Op, " (")
 		if !slices.Contains(sqlserverScans, op) {
@@ -533,9 +533,9 @@ func (sqlserverEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
 	})
 }
 
-func (sqlserverEngine) TableRowsSQL([]Scan) (string, []any) { return "", nil }
+func (sqlserverEngine) tableRowsSQL([]Scan) (string, []any) { return "", nil }
 
-// IndexParentsSQL is "": the plans advise no index on a part of a table.
-func (sqlserverEngine) IndexParentsSQL([][2]string) (string, []any) { return "", nil }
+// indexParentsSQL is "": the plans advise no index on a part of a table.
+func (sqlserverEngine) indexParentsSQL([][2]string) (string, []any) { return "", nil }
 
 func (s sqlserverEngine) PreviewNewName(col string) string { return s.Quote(col + " → new") }

@@ -12,6 +12,7 @@ import (
 	"dgopher/internal/export"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/optionalserver"
+	"dgopher/internal/testutil/servers"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -24,8 +25,8 @@ func oracleApp(t *testing.T) (*App, *ui.Tester, *connection.Conn) {
 	testutil.Integration(t)
 	optionalserver.SkipUnless(t, "oracle")
 	a := newTestApp(t)
-	cn := addConn(a, db.Config{ID: "ora", Name: "ora", Engine: db.Oracle, Host: "127.0.0.1", Port: 11521, User: "system", Password: "dgopher",
-		Database: "FREEPDB1", Env: db.Development})
+	cn := addConn(a, db.Config{ID: "ora", Name: "ora", Engine: db.Oracle, Host: servers.Host, Port: servers.OracleSystem.Port, User: servers.OracleSystem.User, Password: servers.OracleSystem.Password,
+		Database: servers.OracleSystem.Database, Env: db.Development})
 	tt := ui.NewTester(a.view, 1300, 800)
 	connectNow(t, a, tt, cn)
 	return a, tt, cn
@@ -105,7 +106,7 @@ func TestOracleBackupDialog(t *testing.T) {
 		if !tt.HasText("File on the server") || tt.HasText("Choose…") || !testutil.HasTextContaining(tt, "DATA_PUMP_DIR") {
 			t.Fatalf("restore %v: the server's file is not typed: %q", restore, tt.Texts())
 		}
-		a.backup.open = false
+		a.dialogSlots.backup.open = false
 		tt.Frame()
 	}
 }

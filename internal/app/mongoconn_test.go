@@ -10,6 +10,8 @@ import (
 	"dgopher/internal/audit"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/pins"
+	"dgopher/internal/trust"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -20,16 +22,16 @@ import (
 func TestSecretKeyByFamily(t *testing.T) {
 	pg := db.Config{ID: "p", Engine: db.Postgres, Host: "h", Port: 5432, User: "u", Database: "d"}
 	rd := db.Config{ID: "r", Engine: db.Redis, Host: "h", Port: 6379, Redis: db.RedisConfig{Mode: db.RedisCluster, Nodes: "h2:7000"}}
-	pinValues(t, "secret key", map[string]string{
+	pins.Values(t, "secret key", map[string]string{
 		"postgres":        "conn/p/8c10df4e897f/password",
 		"postgres legacy": "conn/p/8c10df4e897f/password",
 		"redis":           "conn/r/e180149bfffb/password",
 		"redis legacy":    "conn/r/e180149bfffb/password",
 	}, func(add func(key, got string)) {
-		add("postgres", secretKey(&pg, "password"))
-		add("postgres legacy", legacySecretKey(&pg, "password"))
-		add("redis", secretKey(&rd, "password"))
-		add("redis legacy", legacySecretKey(&rd, "password"))
+		add("postgres", trust.KeychainKey(&pg, "password"))
+		add("postgres legacy", trust.LegacyKeychainKey(&pg, "password"))
+		add("redis", trust.KeychainKey(&rd, "password"))
+		add("redis legacy", trust.LegacyKeychainKey(&rd, "password"))
 	})
 
 	base := db.Config{ID: "m", Engine: db.MongoDB, Host: "h", Port: 27017, User: "u", Database: "admin"}
@@ -54,16 +56,16 @@ func TestSecretKeyByFamily(t *testing.T) {
 	keys["other replica set"] = otherSet
 	seen := map[string]string{}
 	for name, cfg := range keys {
-		k := secretKey(&cfg, "password")
+		k := trust.KeychainKey(&cfg, "password")
 		if other, ok := seen[k]; ok {
 			t.Errorf("%s and %s share the key %s", name, other, k)
 		}
 		seen[k] = name
-		if legacySecretKey(&cfg, "password") != k {
+		if trust.LegacyKeychainKey(&cfg, "password") != k {
 			t.Errorf("%s: the legacy key differs from the key", name)
 		}
 	}
-	if sharedFingerprint(&hosts, "d") == sharedFingerprint(&otherHosts, "d") {
+	if trust.Fingerprint(&hosts, "d") == trust.Fingerprint(&otherHosts, "d") {
 		t.Error("the shared fingerprint ignores the MongoDB hosts")
 	}
 }
@@ -145,8 +147,8 @@ func TestConnectionFormMongoFields(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1200, 1400)
 	a.openConnForm(nil)
-	f := a.connForm
-	a.syncEngineChoice(f, db.MongoDB)
+	f := a.dialogSlots.connForm
+	f.syncEngineChoice(db.MongoDB)
 	f.cfg.Name, f.cfg.Host, f.port = "mg", "h1", "27018"
 	testutil.Settled(t, tt, "DNS SRV")
 	testutil.Snapshot(t, tt, "connform-mongodb")
@@ -189,17 +191,17 @@ func TestConnectionFormMongoFields(t *testing.T) {
 	}
 
 	// Another engine keeps none of it.
-	a.syncEngineChoice(f, db.Postgres)
+	f.syncEngineChoice(db.Postgres)
 	if cfg := f.config(); !mongoEqual(cfg.Mongo, db.MongoConfig{}) {
 		t.Fatalf("postgres keeps %+v", cfg.Mongo)
 	}
-	a.connForm = nil
+	a.dialogSlots.connForm = nil
 	tt.Frame()
 
 	// An edited connection shows what it has.
 	cn := addConn(a, db.Config{ID: "mg", Name: "mg", Engine: db.FerretDB, Host: "h", Mongo: db.MongoConfig{Hosts: []string{"h2"}, AuthMechanism: "PLAIN", ReadPreference: "nearest"}})
 	a.openConnForm(cn)
-	if f := a.connForm; f.mongo.hosts != "h2" || f.mongo.auth != "PLAIN" || f.mongo.read != "nearest" || !mongoEqual(f.config().Mongo, cn.Config.Mongo) {
+	if f := a.dialogSlots.connForm; f.mongo.hosts != "h2" || f.mongo.auth != "PLAIN" || f.mongo.read != "nearest" || !mongoEqual(f.config().Mongo, cn.Config.Mongo) {
 		t.Fatalf("edit form: hosts %q auth %q read %q", f.mongo.hosts, f.mongo.auth, f.mongo.read)
 	}
 }
@@ -215,7 +217,7 @@ func TestConnectionFromMongoURL(t *testing.T) {
 		"mongodb://localhost/?directConnection=true":                                                               `engine=mongodb host="localhost" port=0 user="" pw=false db="" tls=prefer ca="" mongo={SRV:false Hosts:[] ReplicaSet: AuthSource: AuthMechanism: ReadPreference: DirectConnection:true}`,
 	} {
 		a.openConnForm(nil)
-		f := a.connForm
+		f := a.dialogSlots.connForm
 		f.query = url
 		a.fillFromURL(f)
 		if f.urlErr != "" {
@@ -230,7 +232,7 @@ func TestConnectionFromMongoURL(t *testing.T) {
 			t.Errorf("%s:\n got  %s\n want %s", url, got, want)
 		}
 		tt.Frame()
-		a.connForm = nil
+		a.dialogSlots.connForm = nil
 	}
 
 	// An auth mechanism or read preference the form does not offer is
@@ -240,22 +242,22 @@ func TestConnectionFromMongoURL(t *testing.T) {
 		"mongodb://h/?readPreference=closest":     `the URL's readPreference "closest" is not one of`,
 	} {
 		a.openConnForm(nil)
-		f := a.connForm
+		f := a.dialogSlots.connForm
 		f.query = url
 		a.fillFromURL(f)
 		if !strings.Contains(f.urlErr, want) || f.cfg.Host == "h" {
 			t.Errorf("%s: error %q, host %q", url, f.urlErr, f.cfg.Host)
 		}
-		a.connForm = nil
+		a.dialogSlots.connForm = nil
 	}
 	// One kept before is shown as it is, and Save refuses it.
 	cn := addConn(a, db.Config{ID: "old", Name: "old", Engine: db.MongoDB, Host: "h", Mongo: db.MongoConfig{AuthMechanism: "MONGODB-OIDC"}})
 	a.openConnForm(cn)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	if cfg := f.config(); f.mongo.auth != "MONGODB-OIDC" || cfg.Validate() == nil {
 		t.Errorf("a kept mechanism shows as %q", f.mongo.auth)
 	}
-	a.connForm = nil
+	a.dialogSlots.connForm = nil
 }
 
 func mongoEqual(a, b db.MongoConfig) bool {

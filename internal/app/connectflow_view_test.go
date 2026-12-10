@@ -17,6 +17,7 @@ import (
 	"dgopher/internal/sshtunnel"
 	"dgopher/internal/sshtunnel/sshtest"
 	"dgopher/internal/testutil"
+	"dgopher/internal/trust"
 )
 
 // billing is a production connection through an SSH tunnel, as the
@@ -59,7 +60,7 @@ func TestConnectSurfaceShowsEveryTrustDetail(t *testing.T) {
 			cfg.SSH.Jump = "jump.example.com"
 			cfg.PasswordCommand, cfg.PasswordEnv, cfg.CertFile, cfg.KeyFile = "op read op://Vault/billing", "DGOPHER_BILLING", "/certs/app.pem", "/certs/app.key"
 			cn := addConn(a, cfg)
-			a.st.Secrets().Set(secretKey(&cn.Config, "ssh-passphrase"), "passphrase-secret")
+			a.st.Secrets().Set(trust.KeychainKey(&cn.Config, "ssh-passphrase"), "passphrase-secret")
 			pulled(a)
 			if c.changed {
 				cn.Config.SSH.Host = "bastion-2.example.com"
@@ -70,7 +71,7 @@ func TestConnectSurfaceShowsEveryTrustDetail(t *testing.T) {
 			if fl == nil {
 				t.Fatal("not asked")
 			}
-			want := append(secretDetails(&cn.Config), protectionDetails(&cn.Config, nil)...)
+			want := append(secretDetails(&cn.Config), trust.ProtectionDetails(&cn.Config, nil)...)
 			if len(fl.details) != len(want) {
 				t.Fatalf("%d rows, want %d", len(fl.details), len(want))
 			}
@@ -184,7 +185,7 @@ func TestConnectSurfaceEditOpensSheetAtField(t *testing.T) {
 		t.Fatal(err)
 	}
 	settleSurface(tt)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	if f == nil || f.editing != cn || a.frontFlow() != nil || !hopShows(tt, "Server and sign in", "failed") || !tt.Focused("Host") ||
 		!tt.HasText("Nothing listens at this host and port") {
 		t.Fatalf("the sheet: %v, %q", f, tt.Texts())
@@ -254,7 +255,7 @@ func TestTestAsksPasswordInPanel(t *testing.T) {
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Name, f.cfg.Host, f.cfg.User, f.port, f.envChosen = "Billing", "127.0.0.1", "app", "1", true
-	f.source = passwordSources[sourceAsk]
+	f.source = passwordSources[trust.SourceAsk]
 	tt.Frame()
 	if err := tt.Click("Test Connection"); err != nil {
 		t.Fatal(err)
@@ -325,7 +326,7 @@ func TestTestAsksAgreementInPanel(t *testing.T) {
 		!tt.HasText("changed") || !testutil.HasTextContaining(tt, "bastion-2.example.com") || !tt.HasText("Agree to this route to test it") {
 		t.Fatalf("the panel: %q", tt.Texts())
 	}
-	for _, d := range append(secretDetails(&cn.Config), protectionDetails(&cn.Config, nil)...) {
+	for _, d := range append(secretDetails(&cn.Config), trust.ProtectionDetails(&cn.Config, nil)...) {
 		if !tt.HasText(d.Label) || !tt.HasText(d.Value) {
 			t.Errorf("row %s: %q not in the panel", d.Label, d.Value)
 		}
@@ -351,7 +352,7 @@ func TestNarrowWindowAsksInLine(t *testing.T) {
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 900, 700, nil)
 	f.cfg.Name, f.cfg.Host, f.cfg.User, f.port, f.envChosen = "Billing", "127.0.0.1", "app", "1", true
-	f.source = passwordSources[sourceAsk]
+	f.source = passwordSources[trust.SourceAsk]
 	tt.Frame()
 	if err := tt.Click("Test Connection"); err != nil {
 		t.Fatal(err)
@@ -382,9 +383,9 @@ func TestSaveAndConnectTicksThroughPassword(t *testing.T) {
 	if err := tt.Click("Save and Connect"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the password", func() bool { return a.connForm != nil && a.sheetQuestion(a.connForm) != nil })
+	testutil.WaitFor(t, tt, "the password", func() bool { return a.dialogSlots.connForm != nil && a.sheetQuestion(a.dialogSlots.connForm) != nil })
 	settleSurface(tt)
-	f = a.connForm
+	f = a.dialogSlots.connForm
 	if a.frontFlow() != nil || !tt.HasText("The keychain no longer has this password.") || !tt.HasText("Keep it in the system keychain") {
 		t.Fatalf("asked: surface %v, %q", a.frontFlow(), tt.Texts())
 	}
@@ -407,7 +408,7 @@ func TestSaveAndConnectAsksHostKeyInPanel(t *testing.T) {
 	if err := tt.Click("Save and Connect"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the host key", func() bool { return a.connForm != nil && a.sheetQuestion(a.connForm) != nil })
+	testutil.WaitFor(t, tt, "the host key", func() bool { return a.dialogSlots.connForm != nil && a.sheetQuestion(a.dialogSlots.connForm) != nil })
 	settleSurface(tt)
 	if a.frontFlow() != nil || !tt.HasText("First time here.") || !hopShows(tt, "SSH tunnel", "running") {
 		t.Fatalf("asked: surface %v, %q", a.frontFlow(), tt.Texts())
@@ -487,9 +488,9 @@ func TestNarrowWindowShowsKeepChoice(t *testing.T) {
 	if err := tt.Click("Save and Connect"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the password", func() bool { return a.connForm != nil && a.sheetQuestion(a.connForm) != nil })
+	testutil.WaitFor(t, tt, "the password", func() bool { return a.dialogSlots.connForm != nil && a.sheetQuestion(a.dialogSlots.connForm) != nil })
 	settleSurface(tt)
-	q := a.sheetQuestion(a.connForm)
+	q := a.sheetQuestion(a.dialogSlots.connForm)
 	if !tt.HasText("The keychain no longer has this password.") || !tt.HasText("Keep it in the system keychain") || !q.keep {
 		t.Fatalf("the line: %q", tt.Texts())
 	}
@@ -505,7 +506,7 @@ func TestNarrowWindowShowsKeepChoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	testutil.WaitFor(t, tt, "the connect", func() bool { return cn.Status != connection.StatusConnecting })
-	if pw, err := a.st.Secrets().Get(secretKey(&cn.Config, "password")); err == nil {
+	if pw, err := a.st.Secrets().Get(trust.KeychainKey(&cn.Config, "password")); err == nil {
 		t.Fatalf("kept %q", pw)
 	}
 	if pw, _ := a.st.Secrets().Get(legacy); pw != "old" {

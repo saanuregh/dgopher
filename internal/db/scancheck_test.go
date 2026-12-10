@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"dgopher/internal/testutil/pins"
+	"dgopher/internal/testutil/servers"
 )
 
 // scansText writes scans as "schema.table (step) rows" each, for a test
@@ -83,7 +86,7 @@ func TestScansOf(t *testing.T) {
 		{SQLite, [][]string{{"id", "parent", "notused", "detail"}}, [][][]any{{{int64(2), int64(0), int64(0), "SCAN orders"}}}, ""},
 	} {
 		r, _ := SQL(c.e)
-		if got := scansText(r.ScansOf(c.names, c.rows)); got != c.want {
+		if got := scansText(r.scansOf(c.names, c.rows)); got != c.want {
 			t.Errorf("%s: %q, want %q", c.e, got, c.want)
 		}
 	}
@@ -101,16 +104,16 @@ func TestPinScanCheck(t *testing.T) {
 		if !ok {
 			return "none"
 		}
-		run, ok := r.ScanCheck("SELECT * FROM t")
+		run, ok := r.scanCheck("SELECT * FROM t")
 		if !ok {
 			return "none"
 		}
-		rows, args := r.TableRowsSQL([]Scan{{Schema: "shop", Table: "orders", Step: "Seq Scan", Rows: -1},
+		rows, args := r.tableRowsSQL([]Scan{{Schema: "shop", Table: "orders", Step: "Seq Scan", Rows: -1},
 			{Schema: "shop", Table: "orders", Step: "Seq Scan", Rows: -1}, {Schema: "shop", Table: "lines", Step: "Seq Scan", Rows: 5}})
 		return fmt.Sprintf("before=%q statement=%q offset=%d read=%v discard=%d after=%q rows=%q args=%q",
 			run.Before, run.Statement, run.Offset, run.Read != "", len(run.Discard), run.After, rows, args)
 	}
-	pinValues(t, "scan check", map[string]string{
+	pins.Values(t, "scan check", map[string]string{
 		"postgres":    "before=[] statement=\"EXPLAIN (VERBOSE, FORMAT JSON) SELECT * FROM t\" offset=31 read=false discard=0 after=[] rows=\"SELECT n.nspname, c.relname, c.reltuples FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE (n.nspname, c.relname) IN (($1, $2))\" args=[\"shop\" \"orders\"]",
 		"cockroachdb": "before=[] statement=\"EXPLAIN (VERBOSE) SELECT * FROM t\" offset=18 read=false discard=0 after=[] rows=\"\" args=[]",
 		"yugabytedb":  "before=[] statement=\"EXPLAIN (VERBOSE, FORMAT JSON) SELECT * FROM t\" offset=31 read=false discard=0 after=[] rows=\"SELECT n.nspname, c.relname, c.reltuples FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE (n.nspname, c.relname) IN (($1, $2))\" args=[\"shop\" \"orders\"]",
@@ -138,7 +141,7 @@ func TestPinScanCheck(t *testing.T) {
 // TestPinPreviewNewName pins the alias of a SET column's new value in
 // Preview Changes.
 func TestPinPreviewNewName(t *testing.T) {
-	pinValues(t, "preview new name", map[string]string{
+	pins.Values(t, "preview new name", map[string]string{
 		"postgres":    "\"total → new\" \"a\"\"b → new\"",
 		"cockroachdb": "\"total → new\" \"a\"\"b → new\"",
 		"yugabytedb":  "\"total → new\" \"a\"\"b → new\"",
@@ -295,7 +298,7 @@ func TestReadAsideRollsBackToSavepoint(t *testing.T) {
 // Inside a PostgreSQL transaction, which an error aborts, a read that
 // fails behind ReadAside leaves the transaction usable, with its changes.
 func TestIntegrationReadAsideKeepsTransaction(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d, err := Open(ctx, fixtureOf(t, Postgres).cfg, nil)
 	if err != nil {
@@ -345,7 +348,7 @@ func TestIntegrationReadAsideKeepsTransaction(t *testing.T) {
 // PostgreSQL's scans read the rows the catalog holds of their table, its
 // statistics, not the plan's rows after the filter.
 func TestIntegrationLargeScansPostgres(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d, err := Open(ctx, fixtureOf(t, Postgres).cfg, nil)
 	if err != nil {

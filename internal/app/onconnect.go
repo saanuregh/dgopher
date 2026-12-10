@@ -18,40 +18,9 @@ import (
 	"dgopher/internal/safety"
 	"dgopher/internal/secretcmd"
 	"dgopher/internal/sshconfig"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/trust"
+	"dgopher/internal/ui/host"
 )
-
-// onConnectWhere is what a connection runs on this computer and on each
-// session, "" for nothing, which keeps the fingerprints of connections
-// without it.
-func onConnectWhere(cfg *db.Config) string {
-	o := cfg.OnConnect
-	if o == (db.OnConnect{}) {
-		return ""
-	}
-	return fmt.Sprintf("|onconnect|%q|%v|%q|%d|%q|%q", o.Before, o.KeepRunning, o.ReadyAt, o.ReadyWithin, o.After, o.Statements)
-}
-
-// commandRuns says that line runs on this computer, "" for no command.
-func commandRuns(line string) string {
-	if line = strings.TrimSpace(line); line == "" {
-		return ""
-	}
-	return "runs " + line + " on this computer"
-}
-
-// beforeText says what the Run before command of o does, as the
-// agreement lists it.
-func beforeText(o db.OnConnect) string {
-	text := commandRuns(o.Before)
-	switch {
-	case !o.KeepRunning:
-		return text + ", waited for until it ends"
-	case o.ReadyAt != "":
-		return text + ", kept running; ready when " + o.ReadyAt + " opens"
-	}
-	return text + ", kept running"
-}
 
 // runsCommand reports whether connecting or disconnecting cfg runs a
 // command on this computer.
@@ -62,7 +31,7 @@ func runsCommand(cfg *db.Config) bool {
 // distrust forgets that the user agreed to cn, so that its next connect
 // asks first.
 func (a *App) distrust(cn *connection.Conn) {
-	fp := sharedFingerprint(&cn.Config, cn.Project.Dir)
+	fp := trust.Fingerprint(&cn.Config, cn.Project.Dir)
 	a.settings.TrustedShared = slices.DeleteFunc(a.settings.TrustedShared, func(s string) bool { return s == fp })
 	delete(a.settings.TrustedDetails, trustKey(cn))
 	a.SaveSettings()
@@ -292,7 +261,7 @@ func (a *App) ender(ended chan struct{}, cfg db.Config, proc *connectcmd.Process
 func (a *App) endInBackground(ended chan struct{}, cfg db.Config, proc *connectcmd.Process, ran bool) {
 	end := a.ender(ended, cfg, proc, ran)
 	go func() {
-		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
+		defer host.RecoverBackground(a.Post, a.ShowReport, nil)
 		end()
 	}()
 }
@@ -345,7 +314,7 @@ func (a *App) watchCommand(cn *connection.Conn, gen int, cfg db.Config, proc *co
 		return
 	}
 	go func() {
-		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
+		defer host.RecoverBackground(a.Post, a.ShowReport, nil)
 		<-proc.Done()
 		err := proc.Err()
 		if err == nil {

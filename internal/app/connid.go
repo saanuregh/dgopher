@@ -15,6 +15,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/project"
 	"dgopher/internal/store"
+	"dgopher/internal/trust"
 	"dgopher/internal/ui/dashboard"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/modelview"
@@ -197,15 +198,15 @@ func (a *App) hasSecrets(cfg *db.Config) bool {
 	if !sec.Available() {
 		return false
 	}
-	return slices.ContainsFunc(secretNames, func(what string) bool {
-		_, err := sec.Get(secretKey(cfg, what))
-		_, errOld := sec.Get(legacySecretKey(cfg, what))
+	return slices.ContainsFunc(trust.SecretNames, func(what string) bool {
+		_, err := sec.Get(trust.KeychainKey(cfg, what))
+		_, errOld := sec.Get(trust.LegacyKeychainKey(cfg, what))
 		return err == nil || errOld == nil
 	})
 }
 
 // copySecrets copies the keychain's secrets of from to the keys of to,
-// each to its like: one kept under the key of before (legacySecretKey)
+// each to its like: one kept under the key of before (trust.LegacyKeychainKey)
 // goes under to's key of before, and so still asks to be typed once. It
 // returns the keys it wrote; those are removed again when one cannot be
 // copied.
@@ -215,10 +216,10 @@ func (a *App) copySecrets(from, to *db.Config) ([]string, error) {
 		return nil, nil
 	}
 	var wrote []string
-	for _, what := range secretNames {
-		keys := [][2]string{{secretKey(from, what), secretKey(to, what)}}
-		if old := legacySecretKey(from, what); old != keys[0][0] {
-			keys = append(keys, [2]string{old, legacySecretKey(to, what)})
+	for _, what := range trust.SecretNames {
+		keys := [][2]string{{trust.KeychainKey(from, what), trust.KeychainKey(to, what)}}
+		if old := trust.LegacyKeychainKey(from, what); old != keys[0][0] {
+			keys = append(keys, [2]string{old, trust.LegacyKeychainKey(to, what)})
 		}
 		for _, k := range keys {
 			v, err := sec.Get(k[0])
@@ -254,7 +255,7 @@ func (a *App) forgetConn(cn *connection.Conn) {
 	}
 	delete(a.nav.databasesKept, cn.Config.ID)
 	changed := false
-	if i := slices.Index(a.settings.TrustedShared, sharedFingerprint(&cn.Config, p.Dir)); i >= 0 {
+	if i := slices.Index(a.settings.TrustedShared, trust.Fingerprint(&cn.Config, p.Dir)); i >= 0 {
 		a.settings.TrustedShared = slices.Delete(a.settings.TrustedShared, i, i+1)
 		changed = true
 	}
@@ -271,13 +272,13 @@ func (a *App) forgetConn(cn *connection.Conn) {
 // ID: trusted, it stays trusted; asking first, it still asks.
 func (a *App) moveTrust(was, renamed *db.Config, projectDir string) {
 	changed := false
-	if i := slices.Index(a.settings.TrustedShared, sharedFingerprint(was, projectDir)); i >= 0 {
-		a.settings.TrustedShared[i] = sharedFingerprint(renamed, projectDir)
+	if i := slices.Index(a.settings.TrustedShared, trust.Fingerprint(was, projectDir)); i >= 0 {
+		a.settings.TrustedShared[i] = trust.Fingerprint(renamed, projectDir)
 		changed = true
 	}
-	if d, ok := a.settings.TrustedDetails[trustKeyOf(projectDir, was.ID)]; ok {
-		delete(a.settings.TrustedDetails, trustKeyOf(projectDir, was.ID))
-		a.settings.TrustedDetails[trustKeyOf(projectDir, renamed.ID)] = d
+	if d, ok := a.settings.TrustedDetails[trust.DetailsKey(projectDir, was.ID)]; ok {
+		delete(a.settings.TrustedDetails, trust.DetailsKey(projectDir, was.ID))
+		a.settings.TrustedDetails[trust.DetailsKey(projectDir, renamed.ID)] = d
 		changed = true
 	}
 	if changed {

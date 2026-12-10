@@ -189,7 +189,8 @@ func execOn(ctx context.Context, c *wireConn, text string) error {
 		_, err = s.ExecContext(ctx, nil)
 		return err
 	}
-	_, err = stmt.Exec(nil) //nolint:staticcheck // a driver without the context variant
+	//lint:ignore SA1019 a driver without the context variant has only Exec
+	_, err = stmt.Exec(nil)
 	return err
 }
 
@@ -273,6 +274,7 @@ func (c *wireConn) PrepareContext(ctx context.Context, query string) (driver.Stm
 		return nil, err
 	}
 	s := &wireStmt{inner: si, conn: c, query: query}
+	//lint:ignore SA1019 the wrapper passes on a legacy driver's converter so database/sql still uses it
 	if _, ok := si.(driver.ColumnConverter); ok {
 		return convertingStmt{s}, nil
 	}
@@ -398,6 +400,7 @@ func (s *wireStmt) NumInput() int { return s.inner.NumInput() }
 
 func (s *wireStmt) Exec(args []driver.Value) (driver.Result, error) {
 	start := time.Now()
+	//lint:ignore SA1019 a driver without the context variants has only these
 	res, err := s.inner.Exec(args)
 	s.conn.recordSent(s.query, len(args), start, err)
 	return res, err
@@ -405,6 +408,7 @@ func (s *wireStmt) Exec(args []driver.Value) (driver.Result, error) {
 
 func (s *wireStmt) Query(args []driver.Value) (driver.Rows, error) {
 	start := time.Now()
+	//lint:ignore SA1019 a driver without the context variants has only these
 	rows, err := s.inner.Query(args)
 	s.conn.recordSent(s.query, len(args), start, err)
 	return rows, err
@@ -421,6 +425,7 @@ func (s *wireStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (d
 		if verr != nil {
 			return nil, verr
 		}
+		//lint:ignore SA1019 a driver without the context variants has only these
 		res, err = s.inner.Exec(dargs)
 	}
 	s.conn.recordSent(s.query, len(args), start, err)
@@ -438,6 +443,7 @@ func (s *wireStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (
 		if verr != nil {
 			return nil, verr
 		}
+		//lint:ignore SA1019 a driver without the context variants has only these
 		rows, err = s.inner.Query(dargs)
 	}
 	s.conn.recordSent(s.query, len(args), start, err)
@@ -456,6 +462,7 @@ func (s *wireStmt) CheckNamedValue(nv *driver.NamedValue) error {
 type convertingStmt struct{ *wireStmt }
 
 func (s convertingStmt) ColumnConverter(idx int) driver.ValueConverter {
+	//lint:ignore SA1019 the wrapper passes on a legacy driver's converter so database/sql still uses it
 	return s.inner.(driver.ColumnConverter).ColumnConverter(idx)
 }
 

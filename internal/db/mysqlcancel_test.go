@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"dgopher/internal/testutil/servers"
 )
 
 // mysqlCancelTable makes a table of the MySQL fixture for the cancel tests,
@@ -71,7 +73,7 @@ func isCancelled(err error) bool {
 // session's connection: its transaction, variables and rows stay, and no
 // statement is refused after it. TiDB's too.
 func TestIntegrationCancelKeepsSession(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	for _, e := range []Engine{MySQL, TiDB} {
 		t.Run(string(e), func(t *testing.T) { cancelKeepsSession(t, e) })
 	}
@@ -158,7 +160,7 @@ func cancelKeepsSession(t *testing.T, e Engine) {
 
 // A context that ended before the statement keeps it from running.
 func TestIntegrationCancelledBeforeStart(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d := open(t, fixtureOf(t, MySQL))
 	mysqlCancelTable(t, d)
@@ -185,7 +187,7 @@ func TestIntegrationCancelledBeforeStart(t *testing.T) {
 // A SELECT the KILL interrupts ends without an error, its SLEEP returning
 // 1: the query reports it cancelled, and the session stays.
 func TestIntegrationCancelSleepSelect(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d := open(t, fixtureOf(t, MySQL))
 	s, err := d.Session(ctx)
@@ -211,7 +213,7 @@ func TestIntegrationCancelSleepSelect(t *testing.T) {
 // The KILL comes from a connection outside the pool, which the sessions
 // may hold whole.
 func TestIntegrationCancelWithFullPool(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d := open(t, fixtureOf(t, MySQL))
 	var sessions []*Session
@@ -242,7 +244,7 @@ func TestIntegrationCancelWithFullPool(t *testing.T) {
 // Rows cancelled while they stream stop with the server's 1317, and the
 // session keeps its transaction.
 func TestIntegrationCancelWhileStreaming(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d := open(t, fixtureOf(t, MySQL))
 	mysqlCancelTable(t, d)
@@ -290,7 +292,7 @@ func TestIntegrationCancelWhileStreaming(t *testing.T) {
 // the driver drops the connection, as without the KILL: the transaction
 // is lost, and the next statement refused once.
 func TestIntegrationCancelFallback(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d := open(t, fixtureOf(t, MySQL))
 	mysqlCancelTable(t, d)
@@ -328,9 +330,9 @@ func TestIntegrationCancelFallback(t *testing.T) {
 			}
 			// The server goes on with the statement the dropped connection
 			// ran, holding its row, until the statement ends: killed here.
-			lost := s.mysqlID
+			lost := s.connectionID
 			defer d.SQL.Exec(fmt.Sprintf("KILL %d", lost))
-			s.mysqlID = c.target
+			s.connectionID = c.target
 			start := time.Now()
 			_, err = s.Exec(cancelAt(t, 200*time.Millisecond), "DO SLEEP(5)")
 			if !errors.Is(err, ErrTxLost) {

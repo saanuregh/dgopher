@@ -1,0 +1,275 @@
+package trust
+
+import (
+	"fmt"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+
+	"dgopher/internal/db"
+	"dgopher/internal/settings"
+)
+
+// trustCase is a connection whose keychain keys, fingerprint and
+// agreement texts the golden file pins. resolved is the connection as
+// ~/.ssh/config resolves it (Host bastion: HostName 10.0.4.7, User
+// deploy, Port 2222, ProxyJump hop.example.com), the case's own config
+// when unset.
+type trustCase struct {
+	name     string
+	cfg      db.Config
+	resolved *db.Config
+}
+
+func trustCases() []trustCase {
+	var cases []trustCase
+	for _, e := range db.Engines() {
+		cfg := db.Config{ID: "c-" + string(e), Engine: e, Host: "db.example.com", Port: 5000, User: "app", Database: "shop"}
+		if e.IsFile() {
+			cfg.Host, cfg.Port, cfg.User, cfg.Database = "", 0, "", "/data/shop."+string(e)
+		}
+		cases = append(cases, trustCase{name: "engine " + string(e), cfg: cfg})
+	}
+	pg := db.Config{ID: "pg", Engine: db.Postgres, Host: "db.example.com", Port: 5432, User: "app", Database: "shop"}
+	with := func(name string, change func(c *db.Config)) {
+		c := pg
+		change(&c)
+		cases = append(cases, trustCase{name: name, cfg: c})
+	}
+	with("ssh key agent jumps", func(c *db.Config) {
+		c.SSH = db.SSHConfig{Enabled: true, Host: "bastion.example.com", Port: 22, User: "deploy", KeyPath: "/home/u/.ssh/id_ed25519", UseAgent: true,
+			Jump: "ops@j1.example.com, j2.example.com:2200"}
+	})
+	with("ssh password default port", func(c *db.Config) {
+		c.SSH = db.SSHConfig{Enabled: true, Host: "bastion.example.com", User: "deploy"}
+	})
+	with("ssh disabled with leftovers", func(c *db.Config) {
+		c.SSH = db.SSHConfig{Host: "old.example.com", Port: 22, User: "x", Jump: "j.example.com", PasswordCommand: "pass ssh"}
+	})
+	with("ssh command with key", func(c *db.Config) {
+		c.SSH = db.SSHConfig{Enabled: true, Host: "bastion.example.com", Port: 2222, User: "deploy", KeyPath: "/k", PasswordCommand: "op read op://ssh/key"}
+	})
+	with("socks5 proxy with user", func(c *db.Config) {
+		c.Proxy = db.ProxyConfig{Kind: "socks5", Host: "proxy.example.com", Port: 1080, User: "pu"}
+	})
+	with("http proxy ipv6", func(c *db.Config) {
+		c.Proxy = db.ProxyConfig{Kind: "http", Host: "::1", Port: 3128}
+	})
+	for _, m := range db.TLSModes() {
+		with("tls "+string(m), func(c *db.Config) { c.TLS = m })
+	}
+	with("tls verify-full ca and cert", func(c *db.Config) {
+		c.TLS, c.CAFile, c.CertFile, c.KeyFile = db.TLSVerifyFull, "/certs/ca 1.pem", "/certs/client.pem", "/certs/client.key"
+	})
+	with("env allowed", func(c *db.Config) { c.PasswordEnv = "DGOPHER_PG_PASSWORD" })
+	with("env refused", func(c *db.Config) { c.PasswordEnv = "GITHUB_TOKEN" })
+	with("env with command", func(c *db.Config) { c.PasswordEnv, c.PasswordCommand = "DGOPHER_X", "pass show pg" })
+	with("command", func(c *db.Config) { c.PasswordCommand = `op read "op://db/pg/password"` })
+	with("ask with env", func(c *db.Config) { c.AskPassword, c.PasswordEnv = true, "DGOPHER_Y" })
+	with("aws identity", func(c *db.Config) {
+		c.Identity, c.IdentityRegion, c.IdentityProfile = db.IdentityAWS, "eu-west-1", "my profile"
+	})
+	with("gcp identity", func(c *db.Config) { c.Identity = db.IdentityGCP })
+	with("on connect kept with ready", func(c *db.Config) {
+		c.OnConnect = db.OnConnect{Before: "kubectl port-forward svc/pg 5432", KeepRunning: true, ReadyAt: "localhost:5432", ReadyWithin: 20,
+			After: "echo done", Statements: "SET search_path = shop;\nSET ROLE app;"}
+	})
+	with("on connect kept", func(c *db.Config) { c.OnConnect = db.OnConnect{Before: "vpn up", KeepRunning: true} })
+	with("on connect waited", func(c *db.Config) { c.OnConnect = db.OnConnect{Before: "vpn up", After: "  vpn down  "} })
+	with("on connect after only", func(c *db.Config) { c.OnConnect = db.OnConnect{After: "vpn down"} })
+	with("on connect statements only", func(c *db.Config) { c.OnConnect = db.OnConnect{Statements: "  SET TIME ZONE 'UTC'  "} })
+	with("production read-only manual no rows", func(c *db.Config) {
+		c.Env, c.ReadOnly, c.Commit, c.NoRowsToChat = db.Production, true, db.CommitManual, true
+	})
+	with("staging auto commit", func(c *db.Config) { c.Env, c.Commit = db.Staging, db.CommitAuto })
+	with("production default commit", func(c *db.Config) { c.Env = db.Production })
+	with("no port", func(c *db.Config) { c.Port = 0 })
+	with("no database", func(c *db.Config) { c.Database = "" })
+
+	my := db.Config{ID: "my", Engine: db.MySQL, Host: "mysql.example.com", Port: 3306, User: "app", Database: "shop"}
+	clear := my
+	clear.ClearTextPassword, clear.TLS = true, db.TLSVerifyFull
+	cases = append(cases, trustCase{name: "mysql clear text", cfg: clear})
+	azure := my
+	azure.Identity = db.IdentityAzure
+	cases = append(cases, trustCase{name: "mysql azure identity", cfg: azure})
+	ms := db.Config{ID: "ms", Engine: db.SQLServer, Host: "sql.example.com", Port: 1433, User: "sa", Database: "shop", Identity: db.IdentityAzureSQL}
+	cases = append(cases, trustCase{name: "sqlserver azure sql identity", cfg: ms})
+
+	rd := db.Config{ID: "rd", Engine: db.Redis, Host: "redis.example.com", Port: 6379, User: "default"}
+	cluster := rd
+	cluster.Redis = db.RedisConfig{Mode: db.RedisCluster, Nodes: "r2:7000,r3:7000"}
+	cases = append(cases, trustCase{name: "redis cluster", cfg: cluster})
+	bare := rd
+	bare.Redis = db.RedisConfig{Mode: db.RedisCluster}
+	cases = append(cases, trustCase{name: "redis cluster no nodes", cfg: bare})
+	sentinel := rd
+	sentinel.Port = 26379
+	sentinel.Redis = db.RedisConfig{Mode: db.RedisSentinel, Nodes: "s2:26379", Master: "mymaster", SentinelUser: "watch"}
+	cases = append(cases, trustCase{name: "redis sentinel", cfg: sentinel})
+	valkey := sentinel
+	valkey.ID, valkey.Engine = "vk", db.Valkey
+	valkey.Redis.Nodes, valkey.Redis.SentinelUser = "", ""
+	cases = append(cases, trustCase{name: "valkey sentinel", cfg: valkey})
+
+	mg := db.Config{ID: "mg", Engine: db.MongoDB, Host: "cluster0.example.net", User: "app", Database: "admin"}
+	srv := mg
+	srv.Mongo = db.MongoConfig{SRV: true, AuthSource: "admin"}
+	cases = append(cases, trustCase{name: "mongo srv uri", cfg: srv})
+	hosts := mg
+	hosts.Port = 27017
+	hosts.Mongo = db.MongoConfig{Hosts: []string{"m2:27017", "m3:27017"}, ReplicaSet: "rs0"}
+	cases = append(cases, trustCase{name: "mongo hosts replica set uri", cfg: hosts})
+	direct := mg
+	direct.Port = 27017
+	direct.Mongo = db.MongoConfig{DirectConnection: true}
+	cases = append(cases, trustCase{name: "mongo direct", cfg: direct})
+	ferret := hosts
+	ferret.ID, ferret.Engine = "fe", db.FerretDB
+	cases = append(cases, trustCase{name: "ferretdb hosts", cfg: ferret})
+	pgMongo := pg
+	pgMongo.Mongo = db.MongoConfig{SRV: true}
+	cases = append(cases, trustCase{name: "postgres with mongo leftovers", cfg: pgMongo})
+
+	file := db.Config{ID: "lite", Engine: db.SQLite, Database: "/data/shop.db", PasswordCommand: "pass lite", Env: db.Production, ReadOnly: true,
+		SSH: db.SSHConfig{Enabled: true, Host: "bastion.example.com", User: "d"}}
+	cases = append(cases, trustCase{name: "sqlite with leftovers", cfg: file})
+
+	alias := pg
+	alias.ID = "alias"
+	alias.SSH = db.SSHConfig{Enabled: true, Host: "bastion", KeyPath: "/k"}
+	resolved := alias
+	resolved.SSH = db.SSHConfig{Enabled: true, Host: "10.0.4.7", Port: 2222, User: "deploy", KeyPath: "/k", Jump: "hop.example.com", Alias: "bastion"}
+	cases = append(cases, trustCase{name: "ssh alias with file jump", cfg: alias, resolved: &resolved})
+	typedJump := alias
+	typedJump.ID = "alias-jump"
+	typedJump.SSH.Jump = "mine.example.com"
+	resolvedJump := typedJump
+	resolvedJump.SSH = db.SSHConfig{Enabled: true, Host: "10.0.4.7", Port: 2222, User: "deploy", KeyPath: "/k", Jump: "mine.example.com", Alias: "bastion"}
+	cases = append(cases, trustCase{name: "ssh alias with typed jump", cfg: typedJump, resolved: &resolvedJump})
+	return cases
+}
+
+// trustGolden is what every trust function gives for the cases, one value
+// a line, labelled with the names the functions had in internal/app,
+// where the golden file was recorded before they moved here.
+func trustGolden(t *testing.T) string {
+	var b strings.Builder
+	line := func(label string, v any) { fmt.Fprintf(&b, "%s: %q\n", label, fmt.Sprint(v)) }
+	rows := func(label string, details []Row) {
+		for _, d := range details {
+			mark := ""
+			if d.Changed {
+				mark = " (changed)"
+			}
+			fmt.Fprintf(&b, "%s: %q%s\n", label, d.Label+": "+d.Value, mark)
+		}
+	}
+	line("secretNames", SecretNames)
+	line("projectEnvPrefix", projectEnvPrefix)
+	line("trustKeyOf", DetailsKey("/work/shop", "pg"))
+	for _, m := range append([]db.TLSMode{""}, db.TLSModes()...) {
+		line("tlsText "+string(m), tlsText(m))
+	}
+	for _, argv := range [][]string{nil, {"aws"}, {"pg_dump", "a b", "it's", "", "naïve", "$HOME", "a,b+c:d=e@f%g", "x;y"}} {
+		line(fmt.Sprintf("commandText %q", argv), commandText(argv))
+	}
+	for _, c := range trustCases() {
+		cfg := c.cfg
+		resolved := cfg
+		if c.resolved != nil {
+			resolved = *c.resolved
+		}
+		fmt.Fprintf(&b, "\n== %s\n", c.name)
+		for _, what := range SecretNames {
+			line("secretKey "+what, KeychainKey(&cfg, what))
+			line("legacySecretKey "+what, LegacyKeychainKey(&cfg, what))
+		}
+		line("serverWhere", serverWhere(&cfg))
+		line("redisWhere", redisWhere(&cfg))
+		line("mongoWhere", mongoWhere(&cfg))
+		line("clientCertWhere", clientCertWhere(&cfg))
+		line("jumpWhere", jumpWhere(&cfg))
+		line("proxyWhere", proxyWhere(&cfg))
+		line("identityWhere", identityWhere(&cfg))
+		line("onConnectWhere", onConnectWhere(&cfg))
+		line("envAllowed", EnvAllowed(&cfg))
+		line("passwordInKeychain", PasswordInKeychain(&cfg))
+		line("sharedFingerprint local", Fingerprint(&cfg, ""))
+		line("sharedFingerprint project", Fingerprint(&cfg, "/work/shop"))
+		line("serverText", serverText(&cfg))
+		line("sharedDestination", SharedDestination(&cfg, "shop"))
+		details := SecretDetails(&cfg, &resolved)
+		for i, row := range DetailRows(details) {
+			if details[i].Changed {
+				t.Fatalf("%s: %s marked changed", c.name, row)
+			}
+			line("secretDetails", row)
+		}
+		snap := Snapshot(&cfg, details)
+		if !reflect.DeepEqual(snap.Rows, DetailRows(details)) {
+			t.Fatalf("%s: the snapshot's rows %q are not the details' %q", c.name, snap.Rows, DetailRows(details))
+		}
+		line("trustSnapshot", fmt.Sprintf("env=%s readOnly=%v manualCommit=%v noRowsToChat=%v", snap.Env, snap.ReadOnly, snap.ManualCommit, snap.NoRowsToChat))
+		rows("protectionDetails none", ProtectionDetails(&cfg, nil))
+		for name, was := range trustWere(snap) {
+			rows("protectionDetails "+name, ProtectionDetails(&cfg, &was))
+			line("protectionDropped "+name, ProtectionDropped(was, &cfg))
+		}
+	}
+	return b.String()
+}
+
+// trustWere are what a user may have agreed to before, by name, in the
+// order they are listed.
+func trustWere(now settings.TrustedDetail) func(yield func(string, settings.TrustedDetail) bool) {
+	return func(yield func(string, settings.TrustedDetail) bool) {
+		_ = yield("same", now) &&
+			yield("careless", settings.TrustedDetail{Env: db.Development}) &&
+			yield("careful", settings.TrustedDetail{Env: db.Production, ReadOnly: true, ManualCommit: true, NoRowsToChat: true}) &&
+			yield("staging", settings.TrustedDetail{Env: db.Staging}) &&
+			yield("unset env", settings.TrustedDetail{Env: ""})
+	}
+}
+
+// The keychain keys, the fingerprints and the agreement's texts stay
+// byte for byte what they were: a changed key loses saved passwords, a
+// changed fingerprint asks every shared connection again. Set
+// DGOPHER_UPDATE_GOLDEN=1 to rewrite the golden file, only for a change
+// meant to do either.
+func TestTrustOutputsUnchanged(t *testing.T) {
+	got := trustGolden(t)
+	const path = "testdata/trust_golden.txt"
+	if os.Getenv("DGOPHER_UPDATE_GOLDEN") != "" {
+		if err := os.MkdirAll("testdata", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		gl, wl := strings.Split(got, "\n"), strings.Split(string(want), "\n")
+		for i := range min(len(gl), len(wl)) {
+			if gl[i] != wl[i] {
+				t.Fatalf("line %d differs:\n got %s\nwant %s", i+1, gl[i], wl[i])
+			}
+		}
+		t.Fatalf("got %d lines, want %d", len(gl), len(wl))
+	}
+}
+
+// A command's words read back as a shell would split them: plain words
+// stay bare, anything else is single-quoted.
+func TestCommandText(t *testing.T) {
+	got := commandText([]string{"pg_dump", "--host=db.example.com", "-U", "user@x", "a b", "it's", "", "naïve", "50%", "$HOME", "a,b+c:d", "x;y"})
+	want := `pg_dump --host=db.example.com -U user@x 'a b' 'it'\''s' '' 'naïve' 50% '$HOME' a,b+c:d 'x;y'`
+	if got != want {
+		t.Fatalf("commandText:\n got %s\nwant %s", got, want)
+	}
+}

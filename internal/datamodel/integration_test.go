@@ -10,6 +10,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/servers"
 )
 
 // server is an engine of the integration servers, with how a test makes
@@ -20,7 +21,7 @@ type server struct {
 	dropSchema   func(string) string
 }
 
-func servers() []server {
+func integrationServers() []server {
 	out := []server{
 		{
 			cfg:          testutil.PGConfig(),
@@ -28,7 +29,7 @@ func servers() []server {
 			dropSchema:   func(s string) string { return `DROP SCHEMA IF EXISTS "` + s + `" CASCADE` },
 		},
 		{
-			cfg:          db.Config{Name: "my", Engine: db.MySQL, Host: "127.0.0.1", Port: 13306, User: "root", Password: "dgopher", Database: "shop"},
+			cfg:          db.Config{Name: "my", Engine: db.MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password, Database: servers.MySQL.Database},
 			createSchema: func(s string) string { return "CREATE DATABASE `" + s + "`" },
 			dropSchema:   func(s string) string { return "DROP DATABASE IF EXISTS `" + s + "`" },
 		},
@@ -39,10 +40,10 @@ func servers() []server {
 		},
 	}
 	// SQL Server runs only in the enterprise profile.
-	if c, err := net.DialTimeout("tcp", "127.0.0.1:11433", time.Second); err == nil {
+	if c, err := net.DialTimeout("tcp", servers.SQLServer.Address(), time.Second); err == nil {
 		c.Close()
 		out = append(out, server{
-			cfg:          db.Config{Name: "ss", Engine: db.SQLServer, Host: "127.0.0.1", Port: 11433, User: "sa", Password: "Dgopher-1", Database: "shop"},
+			cfg:          db.Config{Name: "ss", Engine: db.SQLServer, Host: servers.Host, Port: servers.SQLServer.Port, User: servers.SQLServer.User, Password: servers.SQLServer.Password, Database: servers.SQLServer.Database},
 			createSchema: func(s string) string { return "CREATE SCHEMA [" + s + "]" },
 			// SQL Server drops no schema holding tables: its keys, tables
 			// and sequences go first.
@@ -94,7 +95,7 @@ func shopTables(e db.Engine, s string) []string {
 func TestIntegrationModels(t *testing.T) {
 	testutil.Integration(t)
 	ctx := context.Background()
-	for _, srv := range servers() {
+	for _, srv := range integrationServers() {
 		t.Run(string(srv.cfg.Engine), func(t *testing.T) {
 			d, err := db.Open(ctx, srv.cfg, nil)
 			if err != nil {
@@ -152,7 +153,7 @@ func TestIntegrationModels(t *testing.T) {
 			apply(t, d, ch)
 			unchanged(t, m, read("it_model_b"))
 
-			for _, other := range append(servers(), oracleServers()...) {
+			for _, other := range append(integrationServers(), oracleServers()...) {
 				if other.cfg.Engine == srv.cfg.Engine {
 					continue
 				}

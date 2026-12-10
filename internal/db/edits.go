@@ -1,10 +1,12 @@
 package db
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ChangeKind is what a pending change of a grid does.
@@ -99,7 +101,7 @@ func (t *EditTarget) value(col Column, v any, args *[]any) string {
 	if isTextType(col.Type) {
 		return ph
 	}
-	return rulesOfDialect(t.Dialect).CastParameter(ph, col.Type)
+	return rulesOfDialect(t.Dialect).castParameter(ph, col.Type)
 }
 
 func (t *EditTarget) where(key []any, args *[]any) (string, error) {
@@ -114,7 +116,7 @@ func (t *EditTarget) where(key []any, args *[]any) (string, error) {
 		*args = append(*args, key[i])
 		ph := t.Dialect.Placeholder(len(*args))
 		if col, ok := t.column(name); ok {
-			ph = rulesOfDialect(t.Dialect).KeyParameter(ph, col.Type)
+			ph = rulesOfDialect(t.Dialect).keyParameter(ph, col.Type)
 		}
 		parts = append(parts, t.Dialect.Quote(name)+" = "+ph)
 	}
@@ -156,7 +158,7 @@ func (t *EditTarget) Statements(changes []Change) ([]Statement, error) {
 			out = append(out, Statement{SQL: "UPDATE " + table + " SET " + strings.Join(sets, ", ") + " WHERE " + where, Args: args, Want: 1})
 		case ChangeInsert:
 			if len(cols) == 0 {
-				insert := rulesOfDialect(t.Dialect).InsertDefaultRowSQL(table)
+				insert := rulesOfDialect(t.Dialect).insertDefaultRowSQL(table)
 				if insert == "" && len(t.Columns) > 0 {
 					// An engine without DEFAULT VALUES, as Oracle: the first
 					// column's default, which leaves the others theirs.
@@ -275,4 +277,164 @@ func isTextType(t string) bool {
 		}
 	}
 	return t == "character"
+}
+
+// ErrApplyStopped is a batch of edits stopped before its end
+// (ApplyOptions.Stop), and rolled back.
+var ErrApplyStopped = errors.New("stopped")
+
+// ErrNoSavepoints refuses a batch of edits inside an open transaction on
+// an engine without savepoints. Nothing is sent: SAVEPOINT would fail, and
+// a failed change would abort the transaction it ran in.
+var ErrNoSavepoints = errors.New("the engine has no savepoints")
+
+// editsSavepoint is the savepoint a batch of edits runs behind inside the
+// user's transaction.
+const editsSavepoint = "dgopher_edits"
+
+// ApplyOptions is how ApplyBatch runs a batch.
+type ApplyOptions struct {
+	// UserSession runs the batch among the user's statements on the
+	// session: inside a transaction already open, behind a savepoint,
+	// and, with the session's autocommit off (MySQL's), leaving the
+	// batch's own transaction open as ManualCommit does. Without it, an
+	// open transaction refuses the batch.
+	UserSession bool
+	// ManualCommit leaves the batch's own transaction open for the user
+	// to commit.
+	ManualCommit bool
+	// Stop is asked before statement i, and, with i the batch's length,
+	// before it ends: true stops the batch, rolled back (ErrApplyStopped).
+	// A statement sent runs to its end.
+	Stop func(i int) bool
+	// Ran is told of each statement as it ran, err including a wrong row
+	// count.
+	Ran func(i int, rows int64, start time.Time, took time.Duration, err error)
+	// WrongRows makes the error of statement i, which changed rows other
+	// than its Want; by default it names the statement by its index.
+	WrongRows func(i int, rows int64) error
+}
+
+// ApplyResult is how a batch ended.
+type ApplyResult struct {
+	// Committed is true when the batch's own transaction was committed;
+	// a batch applied otherwise sits in a transaction still open.
+	Committed bool
+	// RollbackFailed is true when the batch failed and so did its
+	// rollback, which the error reports: its changes may stay.
+	RollbackFailed bool
+	// SessionReset is true when the connection was lost or made again,
+	// and what the session had set with it.
+	SessionReset bool
+}
+
+// ApplyBatch runs statements changing rows in one transaction: its own,
+// or, with UserSession, behind a savepoint in the one open. Each must
+// change the rows its Want says, or the batch rolls back and none of it
+// stays.
+func ApplyBatch(ctx context.Context, sess *Session, stmts []Statement, opts ApplyOptions) (res ApplyResult, err error) {
+	keepOpen := opts.ManualCommit || opts.UserSession && sess.AutocommitOff()
+	engine := sess.db.Config.Engine
+	began, saved := false, false
+	switch {
+	case sess.Tx() == TxNone:
+		if err = sess.Begin(ctx); err == nil {
+			began = true
+		}
+	case !opts.UserSession:
+		err = errors.New("a transaction is open on this database: commit or roll it back first")
+	case !engine.Savepoints():
+		err = ErrNoSavepoints
+	default:
+		if _, err = sess.Exec(ctx, "SAVEPOINT "+editsSavepoint); err == nil {
+			saved = true
+		} else {
+			err = fmt.Errorf("a transaction is open and %s cannot nest the changes in it (%w): commit or roll it back first", engine.Label(), err)
+		}
+	}
+	for i := 0; err == nil && i < len(stmts); i++ {
+		if opts.Stop != nil && opts.Stop(i) {
+			err = ErrApplyStopped
+			break
+		}
+		st := stmts[i]
+		start := time.Now()
+		var n int64
+		n, err = sess.ExecChange(ctx, st.SQL, st.Args...)
+		if err == nil && st.Want >= 0 && n >= 0 && n != st.Want {
+			if opts.WrongRows != nil {
+				err = opts.WrongRows(i, n)
+			} else {
+				// Not the statement itself: its values may be hidden ones.
+				err = fmt.Errorf("statement %d of %d changed %d rows instead of %d", i+1, len(stmts), n, st.Want)
+			}
+		}
+		if opts.Ran != nil {
+			opts.Ran(i, n, start, time.Since(start), err)
+		}
+	}
+	// Stopped, or ctx ended, after the last change: they roll back, as
+	// before it. Past this, the end is not cut short.
+	stopped := opts.Stop != nil && opts.Stop(len(stmts))
+	if err == nil && stopped {
+		err = ErrApplyStopped
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	// A connection lost with the batch's transaction: the server rolled
+	// it back. An undo would go to the connection made again and take
+	// its one refusal (ErrSessionReset), which the user's next statement
+	// must get instead.
+	lost := errors.Is(err, ErrTxLost)
+	// The rollback goes out on a context of its own: ctx ending stops
+	// the batch.
+	undo, cancelUndo := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancelUndo()
+	// A COMMIT or RELEASE once sent is not cut short: cut, its outcome
+	// would be unknown, and no rollback would follow.
+	finish := context.WithoutCancel(ctx)
+	var undoErr error
+	switch {
+	case lost:
+	case err != nil && began:
+		undoErr = sess.Rollback(undo)
+	case err != nil && saved:
+		if _, undoErr = sess.Exec(undo, "ROLLBACK TO SAVEPOINT "+editsSavepoint); undoErr == nil {
+			_, undoErr = sess.Exec(undo, "RELEASE SAVEPOINT "+editsSavepoint)
+		}
+	case saved:
+		_, err = sess.Exec(finish, "RELEASE SAVEPOINT "+editsSavepoint)
+		if err != nil && !errors.Is(err, ErrTxLost) && !errors.Is(err, ErrSessionReset) {
+			// The batch's changes would otherwise stay in the user's
+			// transaction, reported as rolled back.
+			_, undoErr = sess.Exec(undo, "ROLLBACK TO SAVEPOINT "+editsSavepoint)
+		}
+	case began && !keepOpen:
+		if err = sess.Commit(finish); err == nil {
+			res.Committed = true
+		} else if sess.Tx() != TxNone {
+			// A COMMIT that failed and left the transaction open, as
+			// SQL Server's implicit one (ErrStillOpen).
+			undoErr = sess.Rollback(undo)
+		}
+	}
+	// err may now be the COMMIT's or RELEASE's, lost too.
+	res.SessionReset = errors.Is(err, ErrTxLost) || errors.Is(err, ErrSessionReset) || errors.Is(undoErr, ErrSessionReset)
+	if errors.Is(undoErr, ErrTxLost) || errors.Is(undoErr, ErrSessionReset) {
+		// The server rolled back as the connection went: the undo,
+		// refused on the connection made again, had nothing left.
+		undoErr = nil
+	}
+	if undoErr != nil {
+		err = withRollbackFailure(err, undoErr)
+		res.RollbackFailed = true
+	}
+	return res, err
+}
+
+// withRollbackFailure reports err with the failed rollback that followed
+// it, keeping both as sources.
+func withRollbackFailure(err, rollbackErr error) error {
+	return fmt.Errorf("%w\nThe rollback failed too: %w", err, rollbackErr)
 }

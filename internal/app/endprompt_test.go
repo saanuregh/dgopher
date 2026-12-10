@@ -226,13 +226,13 @@ func TestDeleteConnectionChecksProjectFirst(t *testing.T) {
 // does.
 func TestMiddleClickOnPinnedTabSaysWhy(t *testing.T) {
 	a, tt := tabsApp(t)
-	a.window.tabs().SetPinned(a.tabs().At(0), true)
+	a.current.tabs().SetPinned(a.current.tabs().At(0), true)
 	tt.Frame()
 	click(t, tt, middleButton, "a")
 	if !testutil.HasTextContaining(tt, "a is pinned") {
 		t.Fatalf("no toast: %q", tt.Texts())
 	}
-	if a.tabs().Len() != 4 {
-		t.Fatalf("%d tabs", a.tabs().Len())
+	if a.current.tabs().Len() != 4 {
+		t.Fatalf("%d tabs", a.current.tabs().Len())
 	}
 }

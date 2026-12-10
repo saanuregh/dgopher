@@ -3,12 +3,16 @@ package redis
 import (
 	"context"
 	"encoding/hex"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"dgopher/internal/decode"
+	"dgopher/internal/keymap"
 	"dgopher/internal/safety"
+	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
 
@@ -110,3 +114,58 @@ func setKeepingTTL(key, value, version string) []string {
 
 // ttlInvalid says how a key's TTL is typed.
 const ttlInvalid = "TTL is whole seconds: empty removes it."
+
+// stringView shows a string key's value, editable where it is UTF-8,
+// read whole and the connection is not read-only.
+func (r *Tab) stringView(c *ui.Context, a Host) {
+	pal := widgets.PaletteOf(c)
+	ro := r.conn.Config.ReadOnly
+	key := r.selected
+	ui.Column(c).Grow(1).Padding(10, 14).Gap(8).Children(func() {
+		// Decoded, a value is read only; shown in part, it is not
+		// decoded, as its start alone does not decode.
+		if r.whole && r.strView.view(c, r.value, "Value", r.a.Background) {
+			return
+		}
+		loadAll := func(c *ui.Context) {
+			if !r.whole && widgets.Clicked(ui.Button(c, "Load All"), widgets.When(r.loadingKey, "The key is being read")) {
+				r.askLoadWhole()
+			}
+		}
+		if r.binaryHex != "" {
+			r.binaryView(c, loadAll)
+			return
+		}
+		// A string shown in part is not saved: its rest would go.
+		area := &r.valueArea
+		area.Label, area.Language, area.ReadOnly = "Value", editor.LanguageDetected, ro || !r.whole
+		el, changed := area.View(c, &r.editValue)
+		el.Grow(1)
+		if changed {
+			r.editDirty = r.editValue != r.value
+		}
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			if !r.whole {
+				note := fmt.Sprintf("Showing the first %s of %s.", widgets.HumanBytes(int64(len(r.value))), widgets.HumanBytes(r.info.Length))
+				if f := decode.Detect([]byte(r.value)); f != "" {
+					note += " It looks like " + string(f) + ": loaded whole, it shows decoded."
+				}
+				ui.Text(c, note).FontSize(widgets.TextSmall).TextColor(pal.Muted).Shrink(1)
+			}
+			loadAll(c)
+			if pretty := dataview.PrettyValue(r.editValue); pretty != r.editValue && ui.Button(c, "Format JSON").Clicked() {
+				r.editValue = pretty
+				r.editDirty = r.editValue != r.value
+			}
+			ui.Spacer(c)
+			if r.editDirty && !ro && r.whole {
+				if widgets.Appear(ui.Button(c.Key("value-revert"), "Revert")).Clicked() {
+					r.editValue, r.editDirty = r.value, false
+				}
+				if widgets.Appear(ui.PrimaryButton(c.Key("value-save"), "Save")).Clicked() || a.KeysTo(r) && keymap.Pressed(c, keymap.Save) {
+					r.saveString(key, r.editValue)
+				}
+			}
+		})
+	})
+}

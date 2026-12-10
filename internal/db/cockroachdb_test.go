@@ -11,6 +11,7 @@ import (
 
 	"dgopher/internal/lists"
 	"dgopher/internal/sqltext"
+	"dgopher/internal/testutil/servers"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -161,7 +162,7 @@ func TestCockroachDBParsePlan(t *testing.T) {
 	r, _ := SQL(CockroachDB)
 	parse := func(lines []string) *Plan {
 		t.Helper()
-		p, ok := r.ParsePlan([]string{"info"}, planRows(lines))
+		p, ok := r.parsePlan([]string{"info"}, planRows(lines))
 		if !ok || p.Root == nil {
 			t.Fatalf("not read as a plan: %q", lines[:3])
 		}
@@ -210,7 +211,7 @@ func TestCockroachDBParsePlan(t *testing.T) {
 	}
 
 	for _, lines := range [][]string{cockroachOptimizerPlan, {""}, {"distribution: local"}, {`[{"Plan": {}}]`}} {
-		if _, ok := r.ParsePlan([]string{"info"}, planRows(lines)); ok {
+		if _, ok := r.parsePlan([]string{"info"}, planRows(lines)); ok {
 			t.Errorf("%q read as a plan", lines)
 		}
 	}
@@ -232,7 +233,7 @@ func TestCockroachDBExplain(t *testing.T) {
 func TestCockroachDBAdvice(t *testing.T) {
 	r, _ := SQL(CockroachDB)
 	texts := func(lines []string) string {
-		p, _ := r.ParsePlan(nil, planRows(lines))
+		p, _ := r.parsePlan(nil, planRows(lines))
 		return strings.Join(lists.Map(Advise(CockroachDB, p), func(a Advice) string { return a.Text }), "\n")
 	}
 	got := texts(cockroachExplainedScan)
@@ -352,7 +353,7 @@ func TestCockroachDBMaintenance(t *testing.T) {
 // commit under SERIALIZABLE: CockroachDB fails one with SQLSTATE 40001,
 // which is described as one to roll back and run again.
 func TestIntegrationCockroachDBConflictHint(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d := open(t, fixtureOf(t, CockroachDB))
 	a, _ := d.Session(ctx)
@@ -461,7 +462,7 @@ func TestCockroachDBPrimaryKeyMoves(t *testing.T) {
 // old key's column is dropped: the server refuses to drop a column of the
 // key, so the key is replaced first.
 func TestIntegrationCockroachDBPrimaryKeyMoves(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	d := open(t, fixtureOf(t, CockroachDB))
 	mustExec(t, d, "DROP TABLE IF EXISTS it.pk_moves", "CREATE TABLE it.pk_moves (id INT8 PRIMARY KEY, b INT8 NOT NULL)", "INSERT INTO it.pk_moves VALUES (1, 10)")
 	defer mustExec(t, d, "DROP TABLE IF EXISTS it.pk_moves")
@@ -489,7 +490,7 @@ func TestIntegrationCockroachDBPrimaryKeyMoves(t *testing.T) {
 // for a row another holds, and whom it waits for; Cancel Query stops the
 // waiting statement, End Session ends the holder's session.
 func TestIntegrationCockroachDBActivity(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	d := open(t, fixtureOf(t, CockroachDB))
 	ctx := context.Background()
 	r, _ := SQL(CockroachDB)
@@ -585,7 +586,7 @@ func TestIntegrationCockroachDBActivity(t *testing.T) {
 // The catalog reads CockroachDB's own: estimated rows, sizes where the
 // user may read them, tables' and views' CREATE, and no hidden column.
 func TestIntegrationCockroachDBCatalog(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	d := open(t, fixtureOf(t, CockroachDB))
 	ctx := context.Background()
 	mustExec(t, d, "ANALYZE it.customers", "CREATE TABLE it.no_key (a INT)")

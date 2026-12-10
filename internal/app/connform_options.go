@@ -288,7 +288,7 @@ func optionRow(c *ui.Context, name, tip, problem string, control func(name ui.El
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() { control(label) })
 		})
 		if problem != "" {
-			ui.Text(c, problem).FontSize(widgets.TextSmall).TextColor(c.Theme().Danger).AlignSelf(ui.End)
+			widgets.FormError(c, problem).AlignSelf(ui.End)
 		}
 	})
 }

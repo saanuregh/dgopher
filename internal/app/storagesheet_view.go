@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"strings"
 
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
-	"dgopher/internal/storage"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -18,13 +18,9 @@ import (
 // stack in one column.
 const storageSheetNarrow = 600
 
-// storageSheetView draws the credential sheet: a band of its
+// draw builds the credential sheet: a band of its
 // environment's color, its fields, the result strip and the footer.
-func (a *App) storageSheetView(c *ui.Context) {
-	s := a.storageSheet
-	if s == nil {
-		return
-	}
+func (s *storageSheet) draw(a *App, c *ui.Context) bool {
 	winW, _ := c.Size()
 	narrow := winW < storageSheetNarrow
 	title := "New Storage Credential"
@@ -44,7 +40,7 @@ func (a *App) storageSheetView(c *ui.Context) {
 		ui.Scroll(c).Grow(1).Shrink(1).Children(func() {
 			widgets.DialogBody(c, func() {
 				widgets.DialogTitle(c, title)
-				a.storageFields(c, s, cred, narrow)
+				s.storageFields(c, cred, narrow)
 				a.storageService(c, s, cred, narrow)
 				a.storageSignIn(c, s, cred, narrow)
 			})
@@ -52,13 +48,12 @@ func (a *App) storageSheetView(c *ui.Context) {
 		a.storageStrip(c, s)
 		a.storageFooter(c, s)
 	})
-	if !s.open {
-		if s.test != nil && s.test.state == testRunning {
-			s.test.stop()
-		}
-		if a.storageSheet == s {
-			a.storageSheet = nil
-		}
+	return s.open
+}
+
+func (s *storageSheet) onClose(*App) {
+	if s.test != nil && s.test.state == testRunning {
+		s.test.stop()
 	}
 }
 
@@ -94,7 +89,7 @@ func optional(c *ui.Context) func() {
 
 // storageFields are the fields every kind has: Name, Kind, Scope and
 // Environment.
-func (a *App) storageFields(c *ui.Context, s *storageSheet, cred storage.Credential, narrow bool) {
+func (s *storageSheet) storageFields(c *ui.Context, cred cloudstorage.Credential, narrow bool) {
 	scopeHolder := storageKinds[0].scope
 	for _, k := range storageKinds {
 		if k.label == s.kind {
@@ -119,7 +114,7 @@ func (a *App) storageFields(c *ui.Context, s *storageSheet, cred storage.Credent
 			ui.TextInput(c, &s.cred.Scope).Placeholder(scopeHolder).Font(widgets.MonoFont).Label("Scope")
 		})
 		hintNote(c, "Signs URLs under this bucket or prefix. Where two scopes match, the longer one signs.")
-		if names := storage.Overlaps(s.others(), cred); len(names) > 0 {
+		if names := cloudstorage.Overlaps(s.others(), cred); len(names) > 0 {
 			warnNote(c, "Overlaps "+strings.Join(names, ", ")+": the longer scope signs.")
 		}
 	})
@@ -133,9 +128,9 @@ func (a *App) storageFields(c *ui.Context, s *storageSheet, cred storage.Credent
 
 // storageService are the fields of where the kind's service is, before
 // the sign-in: an S3-compatible server's endpoint, an account.
-func (a *App) storageService(c *ui.Context, s *storageSheet, cred storage.Credential, narrow bool) {
+func (a *App) storageService(c *ui.Context, s *storageSheet, cred cloudstorage.Credential, narrow bool) {
 	switch cred.Kind {
-	case storage.S3Compatible:
+	case cloudstorage.S3Compatible:
 		cells(c, narrow,
 			span(7, func() {
 				ui.Field(c, "Endpoint", func() {
@@ -146,7 +141,7 @@ func (a *App) storageService(c *ui.Context, s *storageSheet, cred storage.Creden
 				ui.Field(c, "URL style", func() { ui.Segmented(c, &s.hostStyle, "Path", "Host").Label("URL style") })
 			}))
 		cells(c, narrow,
-			span(7, func() { a.regionField(c, s, true) }),
+			span(7, func() { s.regionField(c, true) }),
 			span(5, func() {
 				ui.Field(c, "HTTPS", func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).MinHeight(30).Children(func() {
@@ -160,7 +155,7 @@ func (a *App) storageService(c *ui.Context, s *storageSheet, cred storage.Creden
 				warnNote(c, w)
 			}
 		}
-	case storage.R2:
+	case cloudstorage.R2:
 		ui.Column(c).Gap(4).Children(func() {
 			ui.Field(c, "Account ID", func() {
 				ui.TextInput(c, &s.cred.Account).Placeholder("Cloudflare account ID").Font(widgets.MonoFont).Label("Account ID")
@@ -169,7 +164,7 @@ func (a *App) storageService(c *ui.Context, s *storageSheet, cred storage.Creden
 				hintNote(c, "Endpoint: "+acc+".r2.cloudflarestorage.com")
 			}
 		})
-	case storage.Azure:
+	case cloudstorage.Azure:
 		ui.Field(c, "Storage account", func() {
 			ui.TextInput(c, &s.cred.Account).Placeholder("acmefinance").Font(widgets.MonoFont).Label("Storage account")
 		})
@@ -177,8 +172,8 @@ func (a *App) storageService(c *ui.Context, s *storageSheet, cred storage.Creden
 }
 
 // storageSignIn is the Sign in section, as the kind asks.
-func (a *App) storageSignIn(c *ui.Context, s *storageSheet, cred storage.Credential, narrow bool) {
-	if cred.Kind == storage.GCS {
+func (a *App) storageSignIn(c *ui.Context, s *storageSheet, cred cloudstorage.Credential, narrow bool) {
+	if cred.Kind == cloudstorage.GCS {
 		sectionHeading(c, "Sign in · HMAC keys", nil)
 		a.keyFields(c, s, cred, narrow, "Access ID", "Secret")
 		hintNote(c, "Make them in Cloud Storage → Settings → Interoperability.")
@@ -186,45 +181,45 @@ func (a *App) storageSignIn(c *ui.Context, s *storageSheet, cred storage.Credent
 	}
 	sectionHeading(c, "Sign in", nil)
 	switch cred.Kind {
-	case storage.S3:
+	case cloudstorage.S3:
 		ui.Column(c).Gap(4).Children(func() {
 			ui.Segmented(c, &s.s3, "AWS chain", "Access keys").Label("Sign in")
-			if cred.SignIn == storage.AWSChain {
+			if cred.SignIn == cloudstorage.AWSChain {
 				hintNote(c, "Profile, environment, SSO or instance role, in the AWS CLI's order. No key is kept.")
 			}
 		})
-		if cred.SignIn == storage.AWSChain {
+		if cred.SignIn == cloudstorage.AWSChain {
 			cells(c, narrow,
 				span(6, func() {
 					sheetField(c, "Profile", "", optional(c), func() { ui.Select(c, &s.profile, s.profiles).Label("Profile") })
 				}),
-				span(6, func() { a.regionField(c, s, false) }))
+				span(6, func() { s.regionField(c, false) }))
 			return
 		}
-		cells(c, narrow, span(6, func() { a.regionField(c, s, false) }))
+		cells(c, narrow, span(6, func() { s.regionField(c, false) }))
 		a.keyFields(c, s, cred, narrow, "Access key ID", "Secret access key")
-	case storage.S3Compatible:
+	case cloudstorage.S3Compatible:
 		a.keyFields(c, s, cred, narrow, "Access key ID", "Secret key")
-	case storage.R2:
+	case cloudstorage.R2:
 		a.keyFields(c, s, cred, narrow, "Access key ID", "Secret access key")
-	case storage.Azure:
+	case cloudstorage.Azure:
 		ui.Column(c).Gap(4).Children(func() {
 			ui.Segmented(c, &s.azure, "Azure CLI", "Managed identity", "Connection string").Label("Sign in")
 			switch cred.SignIn {
-			case storage.AzureCLI:
+			case cloudstorage.AzureCLI:
 				hintNote(c, "Uses the account you signed in to with az login. No key is kept.")
-			case storage.ManagedIdentity:
+			case cloudstorage.ManagedIdentity:
 				hintNote(c, "Uses this computer's managed identity in Azure. No key is kept.")
 			}
 		})
-		if cred.SignIn == storage.ConnectionString {
+		if cred.SignIn == cloudstorage.ConnectionString {
 			a.secretField(c, s, cred, "Connection string", "connection string")
 		}
 	}
 }
 
 // regionField is the Region field; optional on S3-compatible servers.
-func (a *App) regionField(c *ui.Context, s *storageSheet, opt bool) {
+func (s *storageSheet) regionField(c *ui.Context, opt bool) {
 	var trailing func()
 	if opt {
 		trailing = optional(c)
@@ -235,7 +230,7 @@ func (a *App) regionField(c *ui.Context, s *storageSheet, opt bool) {
 }
 
 // keyFields are a key ID and its secret, side by side.
-func (a *App) keyFields(c *ui.Context, s *storageSheet, cred storage.Credential, narrow bool, idLabel, secretLabel string) {
+func (a *App) keyFields(c *ui.Context, s *storageSheet, cred cloudstorage.Credential, narrow bool, idLabel, secretLabel string) {
 	cells(c, narrow,
 		span(6, func() {
 			ui.Field(c, idLabel, func() {
@@ -248,7 +243,7 @@ func (a *App) keyFields(c *ui.Context, s *storageSheet, cred storage.Credential,
 // secretField is the credential's secret, kept in the keychain: empty on
 // an edit, it keeps the saved one; its notes say when the keychain has
 // none or could not be read.
-func (a *App) secretField(c *ui.Context, s *storageSheet, cred storage.Credential, label, what string) {
+func (a *App) secretField(c *ui.Context, s *storageSheet, cred cloudstorage.Credential, label, what string) {
 	ui.Column(c).Gap(4).Children(func() {
 		ui.Field(c, label, func() {
 			placeholder := ""
@@ -374,7 +369,7 @@ func (a *App) storageFooter(c *ui.Context, s *storageSheet) {
 		}
 		save := ui.PrimaryButton(c, "Save").Tooltip("Save (" + keymap.First(keymap.ConfirmDialog) + ")")
 		// The extension question over the sheet takes its own Ctrl+Enter.
-		if save.Clicked() || a.extensions == nil && widgets.Activated(c, save) {
+		if save.Clicked() || a.dialogSlots.extensions == nil && widgets.Activated(c, save) {
 			a.saveStorageSheet(s)
 		}
 	})

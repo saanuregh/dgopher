@@ -94,8 +94,8 @@ func TestNotebookSizingRunsAskingCell(t *testing.T) {
 	}
 	release()
 	testutil.WaitFor(t, tt, "the first cell's run", func() bool { return ranTimes(h, cloudRead) == 1 && !q.Running && q.nb.cells[0].count == 1 })
-	first, _, _ := q.cellResults(q.nb.cells[0])
-	second, _, _ := q.cellResults(q.nb.cells[1])
+	first := q.nb.cells[0].set.results
+	second := q.nb.cells[1].set.results
 	if len(first) != 1 || len(second) != 0 || q.nb.cells[1].count != 0 {
 		t.Fatalf("results: first %d, second %d (run %d)", len(first), len(second), q.nb.cells[1].count)
 	}

@@ -13,37 +13,12 @@ import (
 	"testing"
 
 	"dgopher/internal/db"
+	"dgopher/internal/testutil/pins"
 )
 
-var pinEngines = []db.Engine{db.Postgres, db.MySQL, db.ClickHouse, db.SQLite, db.DuckDB, db.Redis, "unknown"}
+var pinEngines = pins.Engines[db.Engine]()
 
 var modelEngines = []db.Engine{db.Postgres, db.MySQL, db.ClickHouse, db.SQLite, db.DuckDB}
-
-// pinValues checks the values produce gives against want, by key: each
-// key given must be pinned with the same value, and each pinned key given.
-func pinValues(t *testing.T, name string, want map[string]string, produce func(add func(key, got string))) {
-	t.Helper()
-	seen := map[string]bool{}
-	produce(func(key, got string) {
-		t.Helper()
-		if seen[key] {
-			t.Fatalf("%s: key %q given twice", name, key)
-		}
-		seen[key] = true
-		w, ok := want[key]
-		switch {
-		case !ok:
-			t.Errorf("unpinned %s: %q: %q,", name, key, got)
-		case got != w:
-			t.Errorf("%s %s changed:\n got  %q\n want %q", name, key, got, w)
-		}
-	})
-	for key := range want {
-		if !seen[key] {
-			t.Errorf("%s: %q is pinned but no longer given", name, key)
-		}
-	}
-}
 
 // pinTypes are column types of every engine's spelling.
 var pinTypes = []string{
@@ -61,7 +36,7 @@ func TestPinTypeKind(t *testing.T) {
 		k, size, scale := db.TypeKindOf(e, typ)
 		return string(k), size, scale
 	}
-	pinValues(t, "type kind", map[string]string{
+	pins.Values(t, "type kind", map[string]string{
 		"postgres":   "smallint => smallint  \nsmallint unsigned => integer  \nint => integer  \nint unsigned => bigint  \ninteger => integer  \nmediumint => integer  \nbigint => bigint  \nbigint unsigned => decimal 20 0\nserial => integer  \ntinyint(1) => smallint  \ntinyint => smallint  \nnumeric(12,2) => decimal 12 2\ndecimal => decimal  \nreal => real  \ndouble precision => double  \nfloat8 => double  \nboolean => boolean  \nvarchar(40) => varchar 40 \ncharacter varying => varchar  \nchar(3) => char 3 \nnvarchar(10) => varchar 10 \ntext => text  \nlongtext => text  \ndate => date  \ntime => time  \ntimetz => time  \ntimestamp => timestamp  \ntimestamp with time zone => timestamptz  \ndatetime => timestamp  \nuuid => uuid  \njsonb => json  \nbytea => blob  \nlongblob => blob  \ntext[] =>   \ninterval =>   \nInt8 => bigint  \nUInt16 =>   \nUInt32 =>   \nUInt64 =>   \nDecimal(18, 4) => decimal 18 4\nFloat32 =>   \nBool => boolean  \nString => text  \nFixedString(4) =>   \nDate32 =>   \nDateTime => timestamp  \nDateTime64(3, 'UTC') =>   \nNullable(Int32) =>   \nLowCardinality(String) =>   \nArray(Int32) =>   ",
 		"mysql":      "smallint => smallint  \nsmallint unsigned => integer  \nint => integer  \nint unsigned => bigint  \ninteger => integer  \nmediumint => integer  \nbigint => bigint  \nbigint unsigned => decimal 20 0\nserial => integer  \ntinyint(1) => boolean  \ntinyint => smallint  \nnumeric(12,2) => decimal 12 2\ndecimal => decimal  \nreal => real  \ndouble precision => double  \nfloat8 => double  \nboolean => boolean  \nvarchar(40) => varchar 40 \ncharacter varying => varchar  \nchar(3) => char 3 \nnvarchar(10) => varchar 10 \ntext => text  \nlongtext => text  \ndate => date  \ntime => time  \ntimetz => time  \ntimestamp => timestamp  \ntimestamp with time zone => timestamptz  \ndatetime => timestamp  \nuuid => uuid  \njsonb => json  \nbytea => blob  \nlongblob => blob  \ntext[] =>   \ninterval =>   \nInt8 => bigint  \nUInt16 =>   \nUInt32 =>   \nUInt64 =>   \nDecimal(18, 4) => decimal 18 4\nFloat32 =>   \nBool => boolean  \nString => text  \nFixedString(4) =>   \nDate32 =>   \nDateTime => timestamp  \nDateTime64(3, 'UTC') =>   \nNullable(Int32) =>   \nLowCardinality(String) =>   \nArray(Int32) =>   ",
 		"clickhouse": "smallint =>   \nsmallint unsigned =>   \nint =>   \nint unsigned =>   \ninteger =>   \nmediumint =>   \nbigint =>   \nbigint unsigned =>   \nserial =>   \ntinyint(1) =>   \ntinyint =>   \nnumeric(12,2) =>   \ndecimal =>   \nreal =>   \ndouble precision =>   \nfloat8 =>   \nboolean =>   \nvarchar(40) =>   \ncharacter varying =>   \nchar(3) =>   \nnvarchar(10) =>   \ntext =>   \nlongtext =>   \ndate =>   \ntime =>   \ntimetz =>   \ntimestamp =>   \ntimestamp with time zone =>   \ndatetime =>   \nuuid =>   \njsonb =>   \nbytea =>   \nlongblob =>   \ntext[] =>   \ninterval =>   \nInt8 => smallint  \nUInt16 => integer  \nUInt32 => bigint  \nUInt64 => decimal 20 0\nDecimal(18, 4) => decimal 18 4\nFloat32 => real  \nBool => boolean  \nString => text  \nFixedString(4) => char 4 \nDate32 => date  \nDateTime => timestamp  \nDateTime64(3, 'UTC') => timestamptz  \nNullable(Int32) => integer  \nLowCardinality(String) => text  \nArray(Int32) =>   ",
@@ -85,7 +60,7 @@ func TestPinTypeKind(t *testing.T) {
 // copy. An engine with no types of its own falls to DuckDB's names.
 func TestPinConvertType(t *testing.T) {
 	convert := func(from, to db.Engine, typ string) string { return convertType(from, to, typ) }
-	pinValues(t, "convert type", map[string]string{
+	pins.Values(t, "convert type", map[string]string{
 		"postgres to postgres":     "smallint => smallint\nsmallint unsigned => integer\nint => integer\nint unsigned => bigint\ninteger => integer\nmediumint => integer\nbigint => bigint\nbigint unsigned => numeric(20,0)\nserial => integer\ntinyint(1) => smallint\ntinyint => smallint\nnumeric(12,2) => numeric(12,2)\ndecimal => numeric\nreal => real\ndouble precision => double precision\nfloat8 => double precision\nboolean => boolean\nvarchar(40) => varchar(40)\ncharacter varying => varchar\nchar(3) => char(3)\nnvarchar(10) => varchar(10)\ntext => text\nlongtext => text\ndate => date\ntime => time\ntimetz => time\ntimestamp => timestamp\ntimestamp with time zone => timestamptz\ndatetime => timestamp\nuuid => uuid\njsonb => jsonb\nbytea => bytea\nlongblob => bytea\ntext[] => text\ninterval => text\nInt8 => bigint\nUInt16 => text\nUInt32 => text\nUInt64 => text\nDecimal(18, 4) => numeric(18,4)\nFloat32 => text\nBool => boolean\nString => text\nFixedString(4) => text\nDate32 => text\nDateTime => timestamp\nDateTime64(3, 'UTC') => text\nNullable(Int32) => text\nLowCardinality(String) => text\nArray(Int32) => text",
 		"postgres to mysql":        "smallint => SMALLINT\nsmallint unsigned => INT\nint => INT\nint unsigned => BIGINT\ninteger => INT\nmediumint => INT\nbigint => BIGINT\nbigint unsigned => DECIMAL(20,0)\nserial => INT\ntinyint(1) => SMALLINT\ntinyint => SMALLINT\nnumeric(12,2) => DECIMAL(12,2)\ndecimal => DECIMAL(65,30)\nreal => FLOAT\ndouble precision => DOUBLE\nfloat8 => DOUBLE\nboolean => BOOLEAN\nvarchar(40) => VARCHAR(40)\ncharacter varying => VARCHAR(255)\nchar(3) => CHAR(3)\nnvarchar(10) => VARCHAR(10)\ntext => LONGTEXT\nlongtext => LONGTEXT\ndate => DATE\ntime => TIME(6)\ntimetz => TIME(6)\ntimestamp => DATETIME(6)\ntimestamp with time zone => DATETIME(6)\ndatetime => DATETIME(6)\nuuid => CHAR(36)\njsonb => JSON\nbytea => LONGBLOB\nlongblob => LONGBLOB\ntext[] => LONGTEXT\ninterval => LONGTEXT\nInt8 => BIGINT\nUInt16 => LONGTEXT\nUInt32 => LONGTEXT\nUInt64 => LONGTEXT\nDecimal(18, 4) => DECIMAL(18,4)\nFloat32 => LONGTEXT\nBool => BOOLEAN\nString => LONGTEXT\nFixedString(4) => LONGTEXT\nDate32 => LONGTEXT\nDateTime => DATETIME(6)\nDateTime64(3, 'UTC') => LONGTEXT\nNullable(Int32) => LONGTEXT\nLowCardinality(String) => LONGTEXT\nArray(Int32) => LONGTEXT",
 		"postgres to clickhouse":   "smallint => Int16\nsmallint unsigned => Int32\nint => Int32\nint unsigned => Int64\ninteger => Int32\nmediumint => Int32\nbigint => Int64\nbigint unsigned => Decimal(20,0)\nserial => Int32\ntinyint(1) => Int16\ntinyint => Int16\nnumeric(12,2) => Decimal(12,2)\ndecimal => Decimal(38,10)\nreal => Float32\ndouble precision => Float64\nfloat8 => Float64\nboolean => Bool\nvarchar(40) => String\ncharacter varying => String\nchar(3) => String\nnvarchar(10) => String\ntext => String\nlongtext => String\ndate => Date32\ntime => String\ntimetz => String\ntimestamp => DateTime64(6)\ntimestamp with time zone => DateTime64(6, 'UTC')\ndatetime => DateTime64(6)\nuuid => UUID\njsonb => String\nbytea => String\nlongblob => String\ntext[] => String\ninterval => String\nInt8 => Int64\nUInt16 => String\nUInt32 => String\nUInt64 => String\nDecimal(18, 4) => Decimal(18,4)\nFloat32 => String\nBool => Bool\nString => String\nFixedString(4) => String\nDate32 => String\nDateTime => DateTime64(6)\nDateTime64(3, 'UTC') => String\nNullable(Int32) => String\nLowCardinality(String) => String\nArray(Int32) => String",
@@ -154,7 +129,7 @@ func TestPinSameType(t *testing.T) {
 		{"varchar(20)", "character varying(20)"}, {"varchar(20)", "varchar(30)"}, {"varchar", "text"}, {"tinyint(1)", "boolean"},
 		{"int", "integer"}, {"int unsigned", "int"}, {"VARCHAR", "VARCHAR(10)"}, {"Nullable(Int32)", "Int32"}, {"numeric(10,2)", "decimal(10,2)"},
 	}
-	pinValues(t, "same type", map[string]string{
+	pins.Values(t, "same type", map[string]string{
 		"postgres":   "varchar(20) = character varying(20): true\nvarchar(20) = varchar(30): false\nvarchar = text: false\ntinyint(1) = boolean: false\nint = integer: true\nint unsigned = int: false\nVARCHAR = VARCHAR(10): false\nNullable(Int32) = Int32: false\nnumeric(10,2) = decimal(10,2): true",
 		"mysql":      "varchar(20) = character varying(20): true\nvarchar(20) = varchar(30): false\nvarchar = text: false\ntinyint(1) = boolean: true\nint = integer: true\nint unsigned = int: false\nVARCHAR = VARCHAR(10): false\nNullable(Int32) = Int32: false\nnumeric(10,2) = decimal(10,2): true",
 		"clickhouse": "varchar(20) = character varying(20): false\nvarchar(20) = varchar(30): false\nvarchar = text: false\ntinyint(1) = boolean: false\nint = integer: false\nint unsigned = int: false\nVARCHAR = VARCHAR(10): false\nNullable(Int32) = Int32: true\nnumeric(10,2) = decimal(10,2): false",
@@ -175,7 +150,7 @@ func TestPinSameType(t *testing.T) {
 
 // Which engines a data model may be of.
 func TestPinModelEngines(t *testing.T) {
-	pinValues(t, "model engines", map[string]string{
+	pins.Values(t, "model engines", map[string]string{
 		"postgres":   "true",
 		"mysql":      "true",
 		"clickhouse": "true",
@@ -201,7 +176,7 @@ func TestPinModelled(t *testing.T) {
 			ForeignKeys: []db.ForeignKeyDesign{{Read: true, Name: "t_p", Columns: []string{"p"}, RefTable: "u", RefColumns: []string{"id"}, Definition: "x"}},
 		}
 	}
-	pinValues(t, "modelled", map[string]string{
+	pins.Values(t, "modelled", map[string]string{
 		"postgres":   "{Schema:s Name:t Comment: Columns:[{Was: Name:id Type:bigint Nullable:false Default: PrimaryKey:true AutoIncrement:false Comment: Extra: Generated:false} {Was: Name:p Type:bigint Nullable:true Default: PrimaryKey:false AutoIncrement:false Comment: Extra: Generated:false}] PrimaryKeyName:t_pkey Indexes:[{Read:false Name:t_p Columns:[p] Unique:false Constraint:false Definition:} {Read:false Name:ORDER BY Columns:[id] Unique:false Constraint:false Definition:} {Read:false Name:t_other Columns:[p id] Unique:false Constraint:false Definition:}] ForeignKeys:[{Read:false Name:t_p Columns:[p] RefSchema: RefTable:u RefColumns:[id] OnDelete: OnUpdate: Definition:}] Checks:[] sqliteUnkept:}",
 		"mysql":      "{Schema:s Name:t Comment: Columns:[{Was: Name:id Type:bigint Nullable:false Default: PrimaryKey:true AutoIncrement:false Comment: Extra: Generated:false} {Was: Name:p Type:bigint Nullable:true Default: PrimaryKey:false AutoIncrement:false Comment: Extra: Generated:false}] PrimaryKeyName:t_pkey Indexes:[{Read:false Name:ORDER BY Columns:[id] Unique:false Constraint:false Definition:} {Read:false Name:t_other Columns:[p id] Unique:false Constraint:false Definition:}] ForeignKeys:[{Read:false Name:t_p Columns:[p] RefSchema: RefTable:u RefColumns:[id] OnDelete: OnUpdate: Definition:}] Checks:[] sqliteUnkept:}",
 		"clickhouse": "{Schema:s Name:t Comment: Columns:[{Was: Name:id Type:bigint Nullable:false Default: PrimaryKey:true AutoIncrement:false Comment: Extra: Generated:false} {Was: Name:p Type:bigint Nullable:true Default: PrimaryKey:false AutoIncrement:false Comment: Extra: Generated:false}] PrimaryKeyName: Indexes:[{Read:false Name:t_p Columns:[p] Unique:false Constraint:false Definition:} {Read:false Name:t_other Columns:[p id] Unique:false Constraint:false Definition:}] ForeignKeys:[{Read:false Name:t_p Columns:[p] RefSchema: RefTable:u RefColumns:[id] OnDelete: OnUpdate: Definition:}] Checks:[] sqliteUnkept:}",
@@ -256,7 +231,7 @@ func pinModel(e db.Engine) *Model {
 
 // The script making a model on an engine, the model's or another's.
 func TestPinScript(t *testing.T) {
-	pinValues(t, "script", map[string]string{
+	pins.Values(t, "script", map[string]string{
 		"postgres to postgres":     "-- The data model \"shop\", for PostgreSQL.\n-- A model keeps tables: its types, sequences, views and routines are not in it.\n\nCREATE TABLE \"s\".\"customers\" (\n  \"id\" bigint NOT NULL GENERATED BY DEFAULT AS IDENTITY,\n  \"best_order\" bigint,\n  \"vip\" boolean NOT NULL DEFAULT false,\n  \"name\" varchar(40) NOT NULL,\n  PRIMARY KEY (\"id\")\n);\nCREATE INDEX \"by_name\" ON \"s\".\"customers\" (\"name\");\nCOMMENT ON TABLE \"s\".\"customers\" IS 'who buys';\nCOMMENT ON COLUMN \"s\".\"customers\".\"vip\" IS 'pays more';\nCREATE TABLE \"s\".\"orders\" (\n  \"id\" bigint NOT NULL,\n  \"customer\" bigint NOT NULL,\n  \"placed\" timestamp with time zone,\n  \"total\" numeric(12,2) NOT NULL DEFAULT 0,\n  PRIMARY KEY (\"id\"),\n  CONSTRAINT \"buyer\" FOREIGN KEY (\"customer\") REFERENCES \"s\".\"customers\" (\"id\") ON DELETE CASCADE,\n  CONSTRAINT \"positive\" CHECK (total >= 0),\n  CONSTRAINT \"uq\" UNIQUE (\"customer\", \"placed\")\n);\nCREATE INDEX \"by_name\" ON \"s\".\"orders\" (\"customer\");\nALTER TABLE \"s\".\"customers\" ADD CONSTRAINT \"best\" FOREIGN KEY (\"best_order\") REFERENCES \"s\".\"orders\" (\"id\");\n",
 		"postgres to mysql":        "-- The data model \"shop\", for MySQL.\n-- A model keeps tables: its types, sequences, views and routines are not in it.\n-- MySQL keeps no time zone with a time: orders.placed is DATETIME(6).\n-- orders's checks are written in PostgreSQL's SQL, and are left out: positive.\n-- Names two tables share, of indexes or keys, are made apart with their tables' names.\n\nCREATE TABLE `s`.`customers` (\n  `id` BIGINT NOT NULL AUTO_INCREMENT,\n  `best_order` BIGINT,\n  `vip` BOOLEAN NOT NULL DEFAULT false COMMENT 'pays more',\n  `name` VARCHAR(40) NOT NULL,\n  PRIMARY KEY (`id`)\n) COMMENT = 'who buys';\nCREATE INDEX `by_name` ON `s`.`customers` (`name`);\nCREATE TABLE `s`.`orders` (\n  `id` BIGINT NOT NULL,\n  `customer` BIGINT NOT NULL,\n  `placed` DATETIME(6),\n  `total` DECIMAL(12,2) NOT NULL DEFAULT 0,\n  PRIMARY KEY (`id`),\n  CONSTRAINT `buyer` FOREIGN KEY (`customer`) REFERENCES `s`.`customers` (`id`) ON DELETE CASCADE,\n  CONSTRAINT `uq` UNIQUE (`customer`, `placed`)\n);\nCREATE INDEX `orders_by_name` ON `s`.`orders` (`customer`);\nALTER TABLE `s`.`customers` ADD CONSTRAINT `best` FOREIGN KEY (`best_order`) REFERENCES `s`.`orders` (`id`);\n",
 		"postgres to clickhouse":   "-- The data model \"shop\", for ClickHouse.\n-- A model keeps tables: its types, sequences, views and routines are not in it.\n-- ClickHouse numbers no rows itself: customers.id is written as a plain column.\n-- ClickHouse's indexes need a type: customers's are left out.\n-- ClickHouse has no foreign keys: they are left out.\n-- orders's checks are written in PostgreSQL's SQL, and are left out: positive.\n-- ClickHouse's indexes need a type: orders's are left out.\n\nCREATE TABLE `s`.`customers` (\n  `id` Int64,\n  `best_order` Nullable(Int64),\n  `vip` Bool DEFAULT false COMMENT 'pays more',\n  `name` String\n) ENGINE = MergeTree ORDER BY (`id`) COMMENT 'who buys';\nCREATE TABLE `s`.`orders` (\n  `id` Int64,\n  `customer` Int64,\n  `placed` Nullable(DateTime64(6, 'UTC')),\n  `total` Decimal(12,2) DEFAULT 0\n) ENGINE = MergeTree ORDER BY (`id`);\n",
@@ -296,7 +271,7 @@ func TestPinScript(t *testing.T) {
 // A migration of a model's tables as one engine makes it: changed,
 // added, dropped.
 func TestPinMigration(t *testing.T) {
-	pinValues(t, "migration", map[string]string{
+	pins.Values(t, "migration", map[string]string{
 		"postgres drop=false":   "ok atomic=true notes=[]\nALTER TABLE \"s\".\"customers\" ALTER COLUMN \"name\" TYPE varchar(80);\nALTER TABLE \"s\".\"customers\" ADD COLUMN \"email\" text;\nCREATE INDEX \"by_email\" ON \"s\".\"customers\" (\"email\");\nCREATE TABLE \"s\".\"lines\" (\n  \"order_id\" bigint NOT NULL,\n  PRIMARY KEY (\"order_id\")\n);\nALTER TABLE \"s\".\"lines\" ADD CONSTRAINT \"line_order\" FOREIGN KEY (\"order_id\") REFERENCES \"s\".\"orders\" (\"id\");",
 		"postgres drop=true":    "ok atomic=true notes=[]\nALTER TABLE \"s\".\"orders\" DROP CONSTRAINT \"buyer\";\nDROP TABLE \"s\".\"old\";\nDROP INDEX \"s\".\"by_name\";\nALTER TABLE \"s\".\"customers\" ALTER COLUMN \"name\" TYPE varchar(80);\nALTER TABLE \"s\".\"customers\" ADD COLUMN \"email\" text;\nCREATE INDEX \"by_email\" ON \"s\".\"customers\" (\"email\");\nALTER TABLE \"s\".\"orders\" DROP CONSTRAINT \"positive\";\nCREATE TABLE \"s\".\"lines\" (\n  \"order_id\" bigint NOT NULL,\n  PRIMARY KEY (\"order_id\")\n);\nALTER TABLE \"s\".\"lines\" ADD CONSTRAINT \"line_order\" FOREIGN KEY (\"order_id\") REFERENCES \"s\".\"orders\" (\"id\");",
 		"mysql drop=false":      "ok atomic=false notes=[]\nALTER TABLE `s`.`customers` MODIFY COLUMN `name` varchar(80) NOT NULL;\nALTER TABLE `s`.`customers` ADD COLUMN `email` text;\nCREATE INDEX `by_email` ON `s`.`customers` (`email`);\nCREATE TABLE `s`.`lines` (\n  `order_id` bigint NOT NULL,\n  PRIMARY KEY (`order_id`)\n);\nALTER TABLE `s`.`lines` ADD CONSTRAINT `line_order` FOREIGN KEY (`order_id`) REFERENCES `s`.`orders` (`id`);",

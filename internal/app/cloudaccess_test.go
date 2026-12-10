@@ -11,11 +11,11 @@ import (
 	"testing"
 
 	"dgopher/internal/audit"
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/project"
-	"dgopher/internal/storage"
-	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil/duckhome"
 	"dgopher/internal/testutil/s3server"
 
@@ -24,7 +24,7 @@ import (
 
 // addCredential gives the app's project a storage credential, its secret
 // in the keychain only.
-func addCredential(t *testing.T, a *App, c storage.Credential) {
+func addCredential(t *testing.T, a *App, c cloudstorage.Credential) {
 	t.Helper()
 	p := a.projects[0]
 	if err := a.saveStorageSecret(p, c); err != nil {
@@ -72,14 +72,14 @@ func queryStrings(t *testing.T, cn *connection.Conn, q string) []string {
 	return got
 }
 
-var lakeKeys = storage.Credential{ID: "lake", Name: "Lake", Kind: storage.S3, Scope: "s3://lake/", SignIn: storage.Keys,
+var lakeKeys = cloudstorage.Credential{ID: "lake", Name: "Lake", Kind: cloudstorage.S3, Scope: "s3://lake/", SignIn: cloudstorage.Keys,
 	Region: "eu-west-1", KeyID: "AKIA-LAKE", Secret: "lake-secret-value"}
 
 // The Files connection loads the project's credentials, their secrets
 // read from the keychain; one whose secret the keychain lacks is left out.
 func TestFilesConnectionLoadsProjectSecrets(t *testing.T) {
 	duckhome.Isolate(t, "httpfs")
-	secrets := store.MemorySecrets()
+	secrets := storetest.MemorySecrets()
 	a := newTestAppOn(t, secrets)
 	addCredential(t, a, lakeKeys)
 	noSecret := lakeKeys
@@ -110,7 +110,7 @@ func TestFilesConnectionLoadsProjectSecrets(t *testing.T) {
 func TestDuckDBFileWithoutOptInBlocksURLs(t *testing.T) {
 	// With httpfs at hand, as DuckDB would otherwise load it and fetch.
 	duckhome.Isolate(t, "httpfs")
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeKeys)
 	cn := duckFileConn(t, a)
 	tt := ui.NewTester(a.view, 1200, 800)
@@ -131,7 +131,7 @@ func TestDuckDBFileWithoutOptInBlocksURLs(t *testing.T) {
 // the project file does not change, and a reconnect takes it up.
 func TestOptInKeptInUserSettingsNotProject(t *testing.T) {
 	duckhome.Isolate(t, "httpfs")
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	cn := duckFileConn(t, a)
 	projectFile := filepath.Join(a.projects[0].Dir, project.File)
 	before, err := os.ReadFile(projectFile)
@@ -172,9 +172,9 @@ func TestOptInKeptInUserSettingsNotProject(t *testing.T) {
 // secrets nor the statements that loaded them.
 func TestAuditNamesCredentialsNotSecrets(t *testing.T) {
 	duckhome.Isolate(t, "httpfs")
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeKeys)
-	gcs := storage.Credential{ID: "gcs", Name: "Warehouse", Kind: storage.GCS, Scope: "gs://warehouse/", SignIn: storage.Keys, KeyID: "GOOG1", Secret: "gcs-hmac-secret"}
+	gcs := cloudstorage.Credential{ID: "gcs", Name: "Warehouse", Kind: cloudstorage.GCS, Scope: "gs://warehouse/", SignIn: cloudstorage.Keys, KeyID: "GOOG1", Secret: "gcs-hmac-secret"}
 	addCredential(t, a, gcs)
 	cn := filesConn(a)
 	tt := ui.NewTester(a.view, 1200, 800)
@@ -218,8 +218,8 @@ func TestFilesConnectionReadsBucketWithCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	scratch.Close()
-	a := newTestAppOn(t, store.MemorySecrets())
-	addCredential(t, a, storage.Credential{ID: "local", Name: "Local S3", Kind: storage.S3Compatible, Scope: "s3://lake/", SignIn: storage.Keys,
+	a := newTestAppOn(t, storetest.MemorySecrets())
+	addCredential(t, a, cloudstorage.Credential{ID: "local", Name: "Local S3", Kind: cloudstorage.S3Compatible, Scope: "s3://lake/", SignIn: cloudstorage.Keys,
 		KeyID: s3server.KeyID, Secret: s3server.Secret, Region: s3server.Region, Endpoint: s.Endpoint, PathStyle: true, NoTLS: true})
 	cn := filesConn(a)
 	tt := ui.NewTester(a.view, 1200, 800)
@@ -237,7 +237,7 @@ func TestFilesConnectionReadsBucketWithCredential(t *testing.T) {
 // reads its file again on each change of its options: reading the
 // secrets changes nothing of it (go test -race).
 func TestCloudGrantReadConcurrently(t *testing.T) {
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeKeys)
 	g := a.cloudAccessFor(filesConn(a))
 	sec := a.st.Secrets()

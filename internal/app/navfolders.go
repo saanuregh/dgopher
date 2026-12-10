@@ -173,7 +173,7 @@ func (a *App) moveConnsToFolder(p *project.Project, ids []string, path string) {
 // moves the connections of move, by ID, into it, as DBeaver's New Folder
 // does those chosen.
 func (a *App) askNewFolder(p *project.Project, parent string, move []string) {
-	a.renaming = &renameForm{open: true, title: "New Folder", action: "Create", rename: func(name string) error {
+	a.dialogSlots.renaming = &renameForm{open: true, title: "New Folder", action: "Create", rename: func(name string) error {
 		path, err := freeFolderPath(p, parent, name, "")
 		if err != nil {
 			return err
@@ -194,7 +194,7 @@ func (a *App) askNewFolder(p *project.Project, parent string, move []string) {
 // connections in it take too.
 func (a *App) askRenameFolder(p *project.Project, path string) {
 	base := project.FolderBase(path)
-	a.renaming = &renameForm{open: true, title: "Rename " + base, name: base, rename: func(name string) error {
+	a.dialogSlots.renaming = &renameForm{open: true, title: "Rename " + base, name: base, rename: func(name string) error {
 		to, err := freeFolderPath(p, project.FolderParent(path), name, path)
 		if err != nil || to == path {
 			return err
@@ -261,7 +261,7 @@ func (a *App) newConnIn(p *project.Project, path string) {
 	if _, run := a.sectionNew(p, nodeConnections); run != nil {
 		run()
 	}
-	if f := a.connForm; f != nil {
+	if f := a.dialogSlots.connForm; f != nil {
 		f.cfg.Folder = path
 	}
 }
@@ -360,13 +360,13 @@ func (a *App) folderDropTarget(c *ui.Context, row ui.Element, p *project.Project
 	if n.kind == nodeConnFolder {
 		path = n.name
 	}
-	if d, ok := ui.DragOver[connDrag](row); ok && a.canDrop(p, d, path) == nil {
+	if d, ok := ui.DragOver[connDrag](row); ok && canDrop(p, d, path) == nil {
 		row.Background(widgets.ChosenRow(c))
 	}
 	// A row that cannot take it does not light up, and takes nothing, as
 	// in DBeaver.
 	d, ok := ui.Drop[connDrag](row)
-	if !ok || a.canDrop(p, d, path) != nil {
+	if !ok || canDrop(p, d, path) != nil {
 		return
 	}
 	before := slices.Clone(p.Folders)
@@ -389,7 +389,7 @@ func (a *App) folderDropTarget(c *ui.Context, row ui.Element, p *project.Project
 // canDrop says why what is dragged cannot go into the folder path of p,
 // nil when it can: a folder goes neither into itself nor into a folder
 // in it, as in DBeaver, nor beside one of its name.
-func (a *App) canDrop(p *project.Project, d connDrag, path string) error {
+func canDrop(p *project.Project, d connDrag, path string) error {
 	if d.project != p.Dir {
 		return errors.New("A connection stays in its project.")
 	}

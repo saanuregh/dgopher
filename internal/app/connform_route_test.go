@@ -16,7 +16,9 @@ import (
 	"dgopher/internal/netproxy"
 	"dgopher/internal/project"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
+	"dgopher/internal/trust"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -131,14 +133,14 @@ func TestFormErrorField(t *testing.T) {
 		{"SSH port", nil, func(_ *App, f *connForm) { ssh(f); f.sshPort = "22x" }, fieldSSHPort, false},
 		{"proxy port", nil, func(_ *App, f *connForm) { f.proxy, f.cfg.Proxy.Host, f.proxyPort = 1, "proxy", "99999" }, fieldProxyPort, false},
 		{"host", nil, func(_ *App, f *connForm) { f.cfg.Host = "" }, fieldHost, false},
-		{"file", nil, func(a *App, f *connForm) { a.syncEngineChoice(f, db.SQLite); f.cfg.Database = "" }, fieldDatabase, false},
-		{"Redis database", nil, func(a *App, f *connForm) { a.syncEngineChoice(f, db.Redis); f.cfg.Database = "x" }, fieldDatabase, false},
+		{"file", nil, func(a *App, f *connForm) { f.syncEngineChoice(db.SQLite); f.cfg.Database = "" }, fieldDatabase, false},
+		{"Redis database", nil, func(a *App, f *connForm) { f.syncEngineChoice(db.Redis); f.cfg.Database = "x" }, fieldDatabase, false},
 		{"sentinel master", nil, func(a *App, f *connForm) {
-			a.syncEngineChoice(f, db.Redis)
+			f.syncEngineChoice(db.Redis)
 			f.redisMode = slices.Index(redisModes, db.RedisSentinel)
 		}, fieldMaster, false},
 		{"cluster nodes", nil, func(a *App, f *connForm) {
-			a.syncEngineChoice(f, db.Redis)
+			f.syncEngineChoice(db.Redis)
 			f.redisMode, f.cfg.Redis.Nodes = slices.Index(redisModes, db.RedisCluster), "h:port"
 		}, fieldNodes, false},
 		{"client key", nil, func(_ *App, f *connForm) { f.cfg.CertFile = "/c.pem" }, fieldClientKey, false},
@@ -151,39 +153,39 @@ func TestFormErrorField(t *testing.T) {
 		{"proxy host", nil, func(_ *App, f *connForm) { f.proxy, f.proxyPort = 1, "1080" }, fieldProxyHost, false},
 		{"proxy without port", nil, func(_ *App, f *connForm) { f.proxy, f.cfg.Proxy.Host = 1, "proxy" }, fieldProxyPort, false},
 		{"identity without verified TLS", nil, func(a *App, f *connForm) {
-			a.syncEngineChoice(f, db.MySQL)
-			f.source = passwordSources[sourceIdentity]
+			f.syncEngineChoice(db.MySQL)
+			f.source = passwordSources[trust.SourceIdentity]
 		}, fieldTLS, false},
 		{"project", nil, func(_ *App, f *connForm) { f.project = nil }, fieldProject, true},
-		{"variable not allowed", nil, func(_ *App, f *connForm) { f.source, f.cfg.PasswordEnv = passwordSources[sourceEnv], "HOME" }, fieldPassword, false},
+		{"variable not allowed", nil, func(_ *App, f *connForm) { f.source, f.cfg.PasswordEnv = passwordSources[trust.SourceEnv], "HOME" }, fieldPassword, false},
 		{"color", nil, func(_ *App, f *connForm) { f.cfg.Color = "red" }, fieldColor, false},
 		{"command unreadable", nil, func(_ *App, f *connForm) {
-			f.source, f.cfg.PasswordCommand = passwordSources[sourceCommand], `op read "x`
+			f.source, f.cfg.PasswordCommand = passwordSources[trust.SourceCommand], `op read "x`
 		}, fieldPassword, false},
 		{"SSH command unreadable", nil, func(_ *App, f *connForm) {
 			ssh(f)
 			f.sshSource, f.cfg.SSH.PasswordCommand = sshSources[1], `op read "x`
 		}, fieldSSHSecret, false},
-		{"sentinel password without keychain", noKeychain{store.MemorySecrets()}, func(a *App, f *connForm) {
-			a.syncEngineChoice(f, db.Redis)
+		{"sentinel password without keychain", noKeychain{storetest.MemorySecrets()}, func(a *App, f *connForm) {
+			f.syncEngineChoice(db.Redis)
 			f.redisMode, f.cfg.Redis.Master = slices.Index(redisModes, db.RedisSentinel), "m"
 			f.cfg.Redis.SentinelPassword = "s"
 		}, fieldSentinelPassword, false},
-		{"proxy password without keychain", noKeychain{store.MemorySecrets()}, func(_ *App, f *connForm) {
+		{"proxy password without keychain", noKeychain{storetest.MemorySecrets()}, func(_ *App, f *connForm) {
 			f.proxy, f.cfg.Proxy.Host, f.proxyPort, f.cfg.Proxy.Password = 1, "proxy", "1080", "p"
 		}, fieldProxyPassword, false},
 		{"ID", nil, func(a *App, f *connForm) {
 			cn := addConn(a, db.Config{ID: "c", Name: "c", Engine: db.Postgres, Host: "localhost", Env: db.Development})
 			a.openConnForm(cn)
-			*f = *a.connForm
-			a.connForm = f
+			*f = *a.dialogSlots.connForm
+			a.dialogSlots.connForm = f
 			f.id = "Bad ID"
 		}, fieldID, false},
 		{"environment", nil, func(_ *App, f *connForm) { f.cfg.Host, f.envChosen = "db.example.com", false }, fieldEnvironment, false},
 		{"project file changed", nil, func(a *App, f *connForm) {
 			os.WriteFile(filepath.Join(f.project.Dir, project.File), []byte(`{"connections": []}`), 0o644)
 		}, fieldNone, false},
-		{"keychain refuses", failingSecrets{store.MemorySecrets(), errors.New("the keychain is locked")}, func(_ *App, f *connForm) {
+		{"keychain refuses", failingSecrets{storetest.MemorySecrets(), errors.New("the keychain is locked")}, func(_ *App, f *connForm) {
 			f.cfg.Password = "pw"
 		}, fieldNone, false},
 	} {
@@ -195,7 +197,7 @@ func TestFormErrorField(t *testing.T) {
 		}
 		tt := ui.NewTester(a.view, 1200, 840)
 		a.openConnForm(nil)
-		f := a.connForm
+		f := a.dialogSlots.connForm
 		f.cfg.Name, f.cfg.Host, f.envChosen = "c", "localhost", true
 		c.set(a, f)
 		f.initSSHChips()

@@ -85,7 +85,7 @@ type identifiedConn struct {
 // the switch is clicked, and not then if cn has since been set to another
 // engine or server.
 func (a *App) offerIdentifiedEngine(cn *connection.Conn, s identifiedServer) {
-	if !s.mismatches(cn.Config.Engine) || a.identityDismissed(cn, s) {
+	if !s.mismatches(cn.Config.Engine) || identityDismissed(cn, s) {
 		return
 	}
 	text := cn.Config.Name + ": this server is " + s.label() + ", but the connection is set to " + cn.Config.Engine.Label() + "."
@@ -110,7 +110,7 @@ func (a *App) offerIdentifiedEngine(cn *connection.Conn, s identifiedServer) {
 
 // identityDismissed reports whether the notice for cn's server s was let
 // go before.
-func (a *App) identityDismissed(cn *connection.Conn, s identifiedServer) bool {
+func identityDismissed(cn *connection.Conn, s identifiedServer) bool {
 	var kept map[string]string
 	if cn.Project == nil || cn.Project.Local == nil || cn.Project.Local.LoadJSON(identityDismissedFile, &kept) != nil {
 		return false
@@ -171,13 +171,13 @@ func (a *App) useIdentifiedEngine(cn *connection.Conn, e db.Engine) {
 	if cn.Config.Engine == e {
 		return
 	}
-	if a.connForm != nil && a.connForm.open {
+	if a.dialogSlots.connForm != nil && a.dialogSlots.connForm.open {
 		a.toast("Close the connection form first, then use "+e.Label()+" again.", "", nil)
 		return
 	}
 	connected := cn.Status == connection.StatusConnected
 	a.openConnForm(cn)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	if f == nil || f.editing != cn {
 		return
 	}

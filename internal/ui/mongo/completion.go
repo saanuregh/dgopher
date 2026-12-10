@@ -107,7 +107,7 @@ func completionsAt(text string, caret int, collections []string, explicit bool) 
 		switch {
 		case qualifier == "db" && !strings.HasSuffix(before, "."):
 			for _, c := range collections {
-				if identifier.MatchString(c) {
+				if mongosh.IsIdentifier(c) {
 					add(c, "collection", code.CompletionField, "")
 				}
 			}

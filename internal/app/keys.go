@@ -227,8 +227,7 @@ func (k *keysEditor) record(a *App, ev ui.InputEvent) bool {
 	return true
 }
 
-func (a *App) keysView(c *ui.Context) {
-	k := a.keys
+func (k *keysEditor) draw(a *App, c *ui.Context) bool {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	widgets.Modal(c, &k.open, widgets.DialogLarge, func() {
@@ -265,10 +264,10 @@ func (a *App) keysView(c *ui.Context) {
 				FontSize(widgets.TextSmall).TextColor(pal.Muted)
 		})
 	})
-	if !k.open {
-		a.keys = nil
-	}
+	return k.open
 }
+
+func (*keysEditor) onClose(*App) {}
 
 func (k *keysEditor) commandRow(a *App, c *ui.Context, cmd keymap.Command) {
 	pal := widgets.PaletteOf(c)

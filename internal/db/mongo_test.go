@@ -15,6 +15,7 @@ import (
 	"dgopher/internal/netproxy"
 	"dgopher/internal/sshtunnel"
 	"dgopher/internal/sshtunnel/sshtest"
+	"dgopher/internal/testutil/servers"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/event"
@@ -153,7 +154,7 @@ func TestOpenMongoRefusesOtherEngines(t *testing.T) {
 // fallback; the test skips when it is not running.
 func mongoServer(t *testing.T, env, fallback string) Config {
 	t.Helper()
-	integration(t)
+	servers.Integration(t)
 	cfg, err := ParseURL(cmp.Or(os.Getenv(env), fallback))
 	if err != nil {
 		t.Fatalf("%s: %v", env, err)
@@ -170,15 +171,15 @@ func mongoServer(t *testing.T, env, fallback string) Config {
 }
 
 func mongoReplicaSet(t *testing.T) Config {
-	return mongoServer(t, "DGOPHER_MONGO_URL", "mongodb://127.0.0.1:27018/?directConnection=true")
+	return mongoServer(t, "DGOPHER_MONGO_URL", servers.MongoPrimary.MongoURI())
 }
 
 func mongoStandalone(t *testing.T) Config {
-	return mongoServer(t, "DGOPHER_MONGO_STANDALONE_URL", "mongodb://127.0.0.1:27019/?directConnection=true")
+	return mongoServer(t, "DGOPHER_MONGO_STANDALONE_URL", servers.MongoStandalone.MongoURI())
 }
 
 func ferretDB(t *testing.T) Config {
-	cfg := mongoServer(t, "DGOPHER_FERRETDB_URL", "mongodb://dgopher:dgopher@127.0.0.1:27020/?directConnection=true")
+	cfg := mongoServer(t, "DGOPHER_FERRETDB_URL", servers.FerretDB.MongoURI())
 	cfg.Engine = FerretDB
 	return cfg
 }

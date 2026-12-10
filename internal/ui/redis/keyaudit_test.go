@@ -8,7 +8,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/redisserver"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host/hosttest"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -17,7 +17,7 @@ import (
 func TestOpeningKeyAuditsItsRead(t *testing.T) {
 	testutil.Integration(t)
 	rs := redisserver.Get(t)
-	a := dataview.NewFakeHost(t)
+	a := hosttest.NewFakeHost(t)
 	cfg := db.Config{ID: "r", Name: "Cache", Engine: db.Engine(rs.Engine), Host: redisserver.Host, Port: rs.Port, Database: "2", Env: db.Staging}
 	cn := a.AddConn(cfg)
 	ctx := context.Background()

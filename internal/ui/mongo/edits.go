@@ -208,7 +208,7 @@ func (p *pendingEdits) applySaved(read []bson.Raw, s savePlan, n int) []bson.Raw
 func statementText(coll string, op mongosh.Op) string {
 	args := make([]string, len(op.Args))
 	for i, a := range op.Args {
-		args[i] = shellOf(a)
+		args[i] = mongosh.Format(a)
 	}
 	return collectionRef(coll) + "." + op.Method + "(" + strings.Join(args, ", ") + ")"
 }
@@ -217,10 +217,10 @@ func statementText(coll string, op mongosh.Op) string {
 // db.getCollection("name") for a name that is not one of the shell's, or
 // is a database method's.
 func collectionRef(coll string) string {
-	if identifier.MatchString(coll) && !strings.Contains(coll, "$") && !databaseMethod[coll] {
+	if mongosh.IsIdentifier(coll) && !strings.Contains(coll, "$") && !databaseMethod[coll] {
 		return "db." + coll
 	}
-	return "db.getCollection(" + quote(coll) + ")"
+	return "db.getCollection(" + mongosh.Quote(coll) + ")"
 }
 
 // databaseMethod are names that db.name would read as a method of the

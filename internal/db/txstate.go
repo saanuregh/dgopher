@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"reflect"
 	"strings"
 	"time"
@@ -12,56 +11,69 @@ import (
 	"dgopher/internal/sqltext"
 
 	"github.com/duckdb/duckdb-go/v2"
-	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/stdlib"
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
-// readTxState reads whether a connection is inside a transaction from what
-// its driver or engine keeps, however the statements that began or ended
-// it looked. ok is false when it cannot tell, as for ClickHouse, or after
-// a driver upgrade renamed what it reads, which TestTxStateFromDriver
-// catches; the session then follows the statements' verbs (txByVerbs).
-func readTxState(ctx context.Context, conn *sql.Conn) (state TxState, ok bool) {
-	return readTxStateWithLastID(ctx, conn, nil)
+// readTxState reads whether a connection of an engine is inside a
+// transaction from what its driver or engine keeps, however the
+// statements that began or ended it looked (driverTxState). ok is false
+// when it cannot tell, as for ClickHouse, or after a driver upgrade
+// renamed what it reads, which TestTxStateFromDriver catches; the session
+// then follows the statements' verbs (txByVerbs).
+func readTxState(ctx context.Context, e Engine, conn *sql.Conn) (state TxState, ok bool) {
+	return readTxStateWithLastID(ctx, e, conn, nil)
 }
 
 // readTxStateWithLastID is readTxState given, in lastTxID, the DuckDB
 // transaction id read on the connection after its previous statement,
 // which it updates: DuckDB then takes one read, not two, while a
 // transaction stays open (duckTxState).
-func readTxStateWithLastID(ctx context.Context, conn *sql.Conn, lastTxID *int64) (state TxState, ok bool) {
-	duck := false
+func readTxStateWithLastID(ctx context.Context, e Engine, conn *sql.Conn, lastTxID *int64) (state TxState, ok bool) {
+	r, isSQL := SQL(e)
+	if !isSQL {
+		return TxNone, false
+	}
+	return r.driverTxState(ctx, conn, lastTxID)
+}
+
+// rawTxState reads the transaction of conn with read, given its driver's
+// connection; ok is false when the connection cannot be reached.
+func rawTxState(conn *sql.Conn, read func(dc any) (TxState, bool)) (state TxState, ok bool) {
 	err := conn.Raw(func(dc any) error {
-		dc = driverConn(dc)
-		switch c := dc.(type) {
-		case *stdlib.Conn:
-			state, ok = postgresTxState(c), true
-		case *duckdb.Conn:
-			duck = true
-		default:
-			state, ok = reflectedTxState(dc)
-		}
+		state, ok = read(driverConn(dc))
 		return nil
 	})
 	if err != nil {
 		return TxNone, false
 	}
-	if duck {
-		return duckTxState(ctx, conn, lastTxID)
-	}
 	return state, ok
 }
 
-// postgresTxState is what the server reported after the last statement.
-func postgresTxState(c *stdlib.Conn) TxState {
+// isDuckDBConn reports whether conn is a DuckDB driver's.
+func isDuckDBConn(conn *sql.Conn) bool {
+	is := false
+	conn.Raw(func(dc any) error {
+		_, is = driverConn(dc).(*duckdb.Conn)
+		return nil
+	})
+	return is
+}
+
+// postgresTxState is what the server reported after the last statement,
+// on a PostgreSQL driver's connection.
+func postgresTxState(dc any) (TxState, bool) {
+	c, ok := dc.(*stdlib.Conn)
+	if !ok {
+		return TxNone, false
+	}
 	switch c.Conn().PgConn().TxStatus() {
 	case 'T':
-		return TxOpen
+		return TxOpen, true
 	case 'E':
-		return TxFailed
+		return TxFailed, true
 	}
-	return TxNone
+	return TxNone, true
 }
 
 // pgConnClosed reports whether a PostgreSQL driver's connection closed
@@ -78,33 +90,16 @@ func pgConnClosed(conn *sql.Conn) bool {
 	return closed
 }
 
-// The packages whose unexported fields reflectedTxState reads, as of
-// go-sql-driver/mysql v1.10.1 (mysqlConn.status), modernc.org/sqlite
-// v1.60.1 (conn.db and conn.tls) and microsoft/go-mssqldb v1.11.2
-// (Conn.sess.tranid).
+// The packages whose unexported fields the driverTxState of MySQL, SQLite
+// and SQL Server read, as of go-sql-driver/mysql v1.10.1
+// (mysqlConn.status), modernc.org/sqlite v1.60.1 (conn.db and conn.tls)
+// and microsoft/go-mssqldb v1.11.2 (Conn.sess.tranid), which neither
+// driver exports.
 const (
 	mysqlPackage  = "github.com/go-sql-driver/mysql"
 	sqlitePackage = "modernc.org/sqlite"
 	mssqlPackage  = "github.com/microsoft/go-mssqldb"
 )
-
-// reflectedTxState reads the transaction of a MySQL or SQLite driver
-// connection, which neither driver exports.
-func reflectedTxState(dc any) (TxState, bool) {
-	c, ok := driverStruct(dc)
-	if !ok {
-		return TxNone, false
-	}
-	switch t := c.Type(); {
-	case t.PkgPath() == mysqlPackage && t.Name() == "mysqlConn":
-		return mysqlTxState(c)
-	case t.PkgPath() == sqlitePackage && t.Name() == "conn":
-		return sqliteTxState(c)
-	case t.PkgPath() == mssqlPackage && t.Name() == "Conn":
-		return mssqlTxState(c)
-	}
-	return TxNone, false
-}
 
 // mssqlTxState reads the transaction a SQL Server connection is in, which
 // the server tells the driver of as it begins and ends, however: BEGIN
@@ -135,14 +130,20 @@ func driverStruct(dc any) (reflect.Value, bool) {
 	return v.Elem(), true
 }
 
-// mysqlConnValue is the struct of a MySQL driver connection; ok is false
-// for any other driver's.
-func mysqlConnValue(dc any) (reflect.Value, bool) {
+// driverStructOf is the struct of a driver connection of the type name
+// of the package pkg; ok is false for any other driver's.
+func driverStructOf(dc any, pkg, name string) (reflect.Value, bool) {
 	c, ok := driverStruct(dc)
-	if !ok || c.Type().PkgPath() != mysqlPackage || c.Type().Name() != "mysqlConn" {
+	if !ok || c.Type().PkgPath() != pkg || c.Type().Name() != name {
 		return reflect.Value{}, false
 	}
 	return c, true
+}
+
+// mysqlConnValue is the struct of a MySQL driver connection; ok is false
+// for any other driver's.
+func mysqlConnValue(dc any) (reflect.Value, bool) {
+	return driverStructOf(dc, mysqlPackage, "mysqlConn")
 }
 
 // mysqlTxState reads SERVER_STATUS_IN_TRANS from the server status flags
@@ -178,33 +179,28 @@ func mysqlStatus(c reflect.Value) (uint64, bool) {
 	return status.Uint(), true
 }
 
-// readAutocommitOff reads whether autocommit is off on a connection:
-// MySQL's flag, SQL Server's IMPLICIT_TRANSACTIONS, which a statement
-// reads, so only when mayQuery, no rows holding the connection. ok is
-// false when it cannot tell.
-func readAutocommitOff(conn *sql.Conn, mayQuery bool) (off, ok bool) {
+// readAutocommitOff reads whether autocommit is off on a connection of
+// an engine: MySQL's flag, SQL Server's IMPLICIT_TRANSACTIONS
+// (implicitTransactionsSQL), which a statement reads, so only when
+// mayQuery, no rows holding the connection. ok is false when it cannot
+// tell.
+func readAutocommitOff(e Engine, conn *sql.Conn, mayQuery bool) (off, ok bool) {
 	if off, ok = readMySQLAutocommitOff(conn); ok {
 		return off, ok
 	}
-	isMSSQL := false
-	conn.Raw(func(dc any) error {
-		c, isStruct := driverStruct(driverConn(dc))
-		isMSSQL = isStruct && c.Type().PkgPath() == mssqlPackage && c.Type().Name() == "Conn"
-		return nil
-	})
-	if !isMSSQL || !mayQuery {
+	r, isSQL := SQL(e)
+	if !isSQL || r.implicitTransactionsSQL() == "" || !mayQuery {
 		return false, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	// IMPLICIT_TRANSACTIONS is bit 2 of @@OPTIONS. Under SHOWPLAN, NOEXEC
-	// or PARSEONLY the SELECT runs not, and returns no row: then off,
-	// which keeps transactions shown, in doubt.
-	var options int64
-	if err := conn.QueryRowContext(ctx, "SELECT @@OPTIONS").Scan(&options); err != nil {
+	// Under SHOWPLAN, NOEXEC or PARSEONLY the SELECT runs not, and returns
+	// no row: then off, which keeps transactions shown, in doubt.
+	var on int64
+	if err := conn.QueryRowContext(ctx, r.implicitTransactionsSQL()).Scan(&on); err != nil {
 		return true, false
 	}
-	return options&2 != 0, true
+	return on != 0, true
 }
 
 // readMySQLAutocommitOff reads whether SERVER_STATUS_AUTOCOMMIT is clear
@@ -327,7 +323,7 @@ func (v txByVerbs) after(e Engine, query string, err error, rollsBackOnTimeout f
 		}
 	case "SAVEPOINT":
 		// SQLite's begins a transaction outside one; MySQL's does not.
-		if isSQL && rules.SavepointBeginsTransaction() && v.tx == TxNone {
+		if isSQL && rules.savepointBeginsTransaction() && v.tx == TxNone {
 			v.tx = TxOpen
 		}
 	case "XA":
@@ -564,17 +560,7 @@ func statementWords(e Engine, query string, limit int) []string {
 	if r, ok := SQL(e); ok && r.ExecutableComments() {
 		query = sqltext.UnwrapExecutable(query)
 	}
-	var words []string
-	for _, t := range sqltext.TokenizeFirst(query, LexDialect(e), limit) {
-		switch t.Kind {
-		case sqltext.Whitespace, sqltext.Comment:
-		case sqltext.Keyword, sqltext.Identifier:
-			words = append(words, strings.ToUpper(t.Text))
-		default:
-			words = append(words, t.Text)
-		}
-	}
-	return words
+	return sqltext.Words(query, LexDialect(e), limit)
 }
 
 // nameWords are the keywords and names of a statement, in upper case.
@@ -594,14 +580,4 @@ func LexDialect(e Engine) sqltext.Dialect {
 		return r.LexDialect()
 	}
 	return sqltext.Generic
-}
-
-// mysqlErrorNumber is the number of a MySQL server error, 0 for any other
-// error.
-func mysqlErrorNumber(err error) uint16 {
-	var me *mysql.MySQLError
-	if errors.As(err, &me) {
-		return me.Number
-	}
-	return 0
 }

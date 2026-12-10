@@ -36,11 +36,10 @@ func (a *App) AskSnippet(q *query.Tab) {
 		a.ShowError("Nothing to keep", "Select some SQL, or put the caret in a statement.")
 		return
 	}
-	a.snippetForm = &snippetForm{open: true, project: q.Conn.Project, sql: text, name: widgets.OneLine(text, 40)}
+	a.dialogSlots.snippetForm = &snippetForm{open: true, project: q.Conn.Project, sql: text, name: widgets.OneLine(text, 40)}
 }
 
-func (a *App) snippetFormView(c *ui.Context) {
-	f := a.snippetForm
+func (f *snippetForm) draw(a *App, c *ui.Context) bool {
 	pal := widgets.PaletteOf(c)
 	dlg := widgets.Modal(c, &f.open, widgets.DialogMedium, func() {
 		ui.Column(c).Gap(10).Children(func() {
@@ -52,7 +51,7 @@ func (a *App) snippetFormView(c *ui.Context) {
 			})
 			ui.Text(c, "Saved in "+project.File+" of "+f.project.Name+", to share with the project; inserted from the command palette into any of its editors, or by typing its keyword. Fields to fill in are written ${1:default}, $2, and $0 where the caret ends; Tab goes from one to the next.").FontSize(widgets.TextSmall).TextColor(pal.Muted)
 			if f.err != "" {
-				ui.Text(c, f.err).FontSize(widgets.TextSmall).TextColor(c.Theme().Danger)
+				widgets.FormError(c, f.err)
 			}
 			if widgets.DialogFooter(c, &f.open, "Save", submit) && strings.TrimSpace(f.name) != "" {
 				keyword := strings.TrimSpace(f.keyword)
@@ -82,10 +81,10 @@ func (a *App) snippetFormView(c *ui.Context) {
 		})
 	})
 	f.dismiss.Keep(c, dlg, &f.open, [3]string{f.name, f.keyword, f.sql}, false)
-	if !f.open {
-		a.snippetForm = nil
-	}
+	return f.open
 }
+
+func (*snippetForm) onClose(*App) {}
 
 // insertSnippet puts a snippet's SQL at the caret of the editor in front,
 // or opens an editor with it.

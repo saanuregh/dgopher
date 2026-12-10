@@ -6,11 +6,15 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"math"
+	"net/url"
 	"os"
 	"strings"
 
 	"dgopher/internal/sqltext"
+
+	"modernc.org/sqlite"
 )
 
 type sqliteDialect struct{}
@@ -237,9 +241,9 @@ func (sqliteEngine) Transactions() bool              { return true }
 func (sqliteEngine) Savepoints() bool                { return true }
 func (sqliteEngine) TransactionalDDL() bool          { return true }
 func (sqliteEngine) DatabaseField() (string, string) { return "Database", "" }
-func (sqliteEngine) URLSchemes() []string            { return []string{"sqlite", "sqlite3", "file"} }
+func (sqliteEngine) urlSchemes() []string            { return []string{"sqlite", "sqlite3", "file"} }
 
-func (sqliteEngine) URLTLSParameters() map[string]map[string]TLSMode {
+func (sqliteEngine) urlTLSParameters() map[string]map[string]TLSMode {
 	return nil
 }
 
@@ -266,9 +270,10 @@ func (sqliteEngine) pingsOnReset() bool                                         
 func (sqliteEngine) execUnprepared() bool                                          { return false }
 func (sqliteEngine) bytesAreBinary() bool                                          { return true }
 func (sqliteEngine) cancelQuerySQL(int64) string                                   { return "" }
+func (sqliteEngine) connectionIDSQL() string                                       { return "" }
 func (sqliteEngine) pingAfterError() bool                                          { return false }
 func (sqliteEngine) takesServerParameters() bool                                   { return false }
-func (sqliteEngine) CopyFromStdin() bool                                           { return false }
+func (sqliteEngine) copyFromStdin() bool                                           { return false }
 
 func (sqliteEngine) CreateFile(_ context.Context, path string) error {
 	// An empty file is an empty SQLite database.
@@ -279,7 +284,7 @@ func (sqliteEngine) CreateFile(_ context.Context, path string) error {
 	return f.Close()
 }
 
-func (sqliteEngine) VersionQuery() string            { return "SELECT sqlite_version()" }
+func (sqliteEngine) versionQuery() string            { return "SELECT sqlite_version()" }
 func (sqliteEngine) LexDialect() sqltext.Dialect     { return sqltext.SQLite }
 func (sqliteEngine) BeginStatement() string          { return "BEGIN" }
 func (sqliteEngine) ReadOnlyBeginSQL() string        { return "" }
@@ -298,19 +303,32 @@ func (sqliteEngine) ExecutableComments() bool                                   
 func (sqliteEngine) commitsImplicitlyWords([]string, func() []string) bool       { return false }
 func (sqliteEngine) setsAutocommitWords([]string, func() []string) (on, ok bool) { return false, false }
 func (sqliteEngine) beginIsCompound([]string) bool                               { return false }
-func (sqliteEngine) SavepointBeginsTransaction() bool                            { return true }
+func (sqliteEngine) savepointBeginsTransaction() bool                            { return true }
 
 func (sqliteEngine) OutsideTransaction(sql string) bool {
 	words := nameWords(sql, sqltext.SQLite)
 	return len(words) > 0 && words[0] == "VACUUM"
 }
 
-func (sqliteEngine) RollbackMayKeepChanges() bool    { return false }
-func (sqliteEngine) RowCountWord() string            { return "changed" }
-func (sqliteEngine) implicitTransactionsSQL() string { return "" }
-func (sqliteEngine) transactionStateSQL() string     { return "" }
-func (sqliteEngine) driverCommitsStatements() bool   { return false }
-func (sqliteEngine) ownRowCountSQL() string          { return "" }
+func (sqliteEngine) TableTransactionsSQL() string      { return "" }
+func (sqliteEngine) TableKeepsTransactions([]any) bool { return true }
+func (sqliteEngine) RollbackWarningsSQL() string       { return "" }
+func (sqliteEngine) RollbackKeptChanges([][]any) bool  { return false }
+func (sqliteEngine) RowCountWord() string              { return "changed" }
+func (sqliteEngine) implicitTransactionsSQL() string   { return "" }
+func (sqliteEngine) transactionStateSQL() string       { return "" }
+func (sqliteEngine) driverCommitsStatements() bool     { return false }
+func (sqliteEngine) ownRowCountSQL() string            { return "" }
+
+func (sqliteEngine) driverTxState(_ context.Context, conn *sql.Conn, _ *int64) (TxState, bool) {
+	return rawTxState(conn, func(dc any) (TxState, bool) {
+		c, ok := driverStructOf(dc, sqlitePackage, "conn")
+		if !ok {
+			return TxNone, false
+		}
+		return sqliteTxState(c)
+	})
+}
 
 // SQLite and ClickHouse explain without running: analyze cannot.
 func (sqliteEngine) Explain(statement string, analyze bool) (ExplainRun, bool) {
@@ -320,20 +338,20 @@ func (sqliteEngine) Explain(statement string, analyze bool) (ExplainRun, bool) {
 	return explainWithPrefix("EXPLAIN QUERY PLAN ", statement), true
 }
 
-func (sqliteEngine) ParsePlan(cols []string, rows [][]any) (*Plan, bool) {
+func (sqliteEngine) parsePlan(cols []string, rows [][]any) (*Plan, bool) {
 	return parseSQLitePlan(cols, rows)
 }
 
-// ScanCheck is false: SQLite's plan estimates no rows.
-func (sqliteEngine) ScanCheck(string) (ExplainRun, bool)  { return ExplainRun{}, false }
-func (sqliteEngine) ScansOf([][]string, [][][]any) []Scan { return nil }
-func (sqliteEngine) TableRowsSQL([]Scan) (string, []any)  { return "", nil }
+// scanCheck is false: SQLite's plan estimates no rows.
+func (sqliteEngine) scanCheck(string) (ExplainRun, bool)  { return ExplainRun{}, false }
+func (sqliteEngine) scansOf([][]string, [][][]any) []Scan { return nil }
+func (sqliteEngine) tableRowsSQL([]Scan) (string, []any)  { return "", nil }
 
-// IndexParentsSQL is "": the plans advise no index on a part of a table.
-func (sqliteEngine) IndexParentsSQL([][2]string) (string, []any) { return "", nil }
+// indexParentsSQL is "": the plans advise no index on a part of a table.
+func (sqliteEngine) indexParentsSQL([][2]string) (string, []any) { return "", nil }
 func (s sqliteEngine) PreviewNewName(col string) string          { return s.Quote(col + " → new") }
 
-func (sqliteEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
+func (sqliteEngine) advisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
 	switch {
 	case strings.HasPrefix(n.Op, "SCAN ") && !strings.Contains(n.Op, "USING"):
 		add(n, "SCAN reads every row of %s: an index on the columns of the WHERE may let SQLite SEARCH it instead.", n.Target)
@@ -369,19 +387,19 @@ WHERE instr(lower(name), ?) > 0 OR (? AND instr(lower(def), ?) > 0)`
 
 func (sqliteEngine) EnumValues(context.Context, *DB, string) ([]string, error) { return nil, nil }
 func (sqliteEngine) ParameterAsText() bool                                     { return false }
-func (sqliteEngine) TextLiteral(s string) string                               { return textLiteral(s, "char(0)", standardLiteral) }
-func (sqliteEngine) BytesLiteral(b []byte) string                              { return hexLiteral(b) }
+func (sqliteEngine) textLiteral(s string) string                               { return textLiteral(s, "char(0)", standardLiteral) }
+func (sqliteEngine) bytesLiteral(b []byte) string                              { return hexLiteral(b) }
 func (sqliteEngine) BooleansAreNumbers() bool                                  { return true }
-func (sqliteEngine) OffsetTimesAsUTC() bool                                    { return false }
-func (sqliteEngine) KeyParameter(placeholder, _ string) string                 { return placeholder }
+func (sqliteEngine) offsetTimesAsUTC() bool                                    { return false }
+func (sqliteEngine) keyParameter(placeholder, _ string) string                 { return placeholder }
 
-func (sqliteEngine) CastParameter(placeholder, _ string) string { return placeholder }
+func (sqliteEngine) castParameter(placeholder, _ string) string { return placeholder }
 
-func (sqliteEngine) InsertDefaultRowSQL(table string) string {
+func (sqliteEngine) insertDefaultRowSQL(table string) string {
 	return "INSERT INTO " + table + " DEFAULT VALUES"
 }
 
-func (sqliteEngine) MaxParameters() int               { return 32766 }
+func (sqliteEngine) maxParameters() int               { return 32766 }
 func (sqliteEngine) ProfilesInOneQuery() bool         { return false }
 func (sqliteEngine) CountSQL(column, _ string) string { return "count(" + column + ")" }
 func (sqliteEngine) NullSQL() string                  { return "NULL" }
@@ -403,7 +421,7 @@ func (sqliteEngine) JSONPathSQL(column string, path []any, leaf bool) string {
 
 func (sqliteEngine) UpsertSQL(u Upsert) string { return upsertOnConflictSQL(u) }
 
-func (sqliteEngine) RowLimit(n int) (string, string)      { return limitAtEnd(n) }
+func (sqliteEngine) rowLimit(n int) (string, string)      { return limitAtEnd(n) }
 func (sqliteEngine) ShownColumnSQL(string, string) string { return "" }
 
 func (sqliteEngine) CommonTypes() []string {
@@ -414,7 +432,7 @@ func (sqliteEngine) FirstColumn() ColumnDesign {
 	return ColumnDesign{Name: "id", PrimaryKey: true, Type: "INTEGER"} // the rowid, numbered on its own
 }
 
-func (sqliteEngine) ColumnTypeFor(duckType string) string { return columnTypesFor(duckType).sqlite }
+func (sqliteEngine) columnTypeFor(duckType string) string { return columnTypesFor(duckType).sqlite }
 
 func (sqliteEngine) CanonicalType(typ string) string {
 	t := strings.TrimSpace(typ)
@@ -424,7 +442,7 @@ func (sqliteEngine) CanonicalType(typ string) string {
 	return sqliteCanonical(typeName(t))
 }
 
-func (sqliteEngine) ModifyColumnSQL(d Dialect, t TableDesign, was, now ColumnDesign) ([]string, error) {
+func (sqliteEngine) modifyColumnSQL(d Dialect, t TableDesign, was, now ColumnDesign) ([]string, error) {
 	return alterColumnSQL(d, t, was, now, true)
 }
 
@@ -439,15 +457,15 @@ func (sqliteEngine) RenameColumnSQL(d Dialect, schema, table, column, name strin
 	return renameColumnSQL(d, schema, table, column, name)
 }
 
-func (sqliteEngine) AddColumnSQL(d Dialect, schema, table, definition string) string {
+func (sqliteEngine) addColumnSQL(d Dialect, schema, table, definition string) string {
 	return addColumnSQL(d, schema, table, definition)
 }
 
-func (sqliteEngine) DropColumnSQL(d Dialect, schema, table string, c ColumnDesign) []string {
+func (sqliteEngine) dropColumnSQL(d Dialect, schema, table string, c ColumnDesign) []string {
 	return dropColumnSQL(d, schema, table, c)
 }
 
-func (sqliteEngine) ColumnCommentSQL(d Dialect, schema, table, column, _, comment string) string {
+func (sqliteEngine) columnCommentSQL(d Dialect, schema, table, column, _, comment string) string {
 	return columnCommentSQL(d, schema, table, column, comment)
 }
 
@@ -461,28 +479,28 @@ func (sqliteEngine) TypeOfKind(kind TypeKind, size, scale string) string {
 	return typesOfKind(kind, size, scale).sqlite
 }
 
-func (sqliteEngine) NullableWrapper() bool                                   { return false }
-func (sqliteEngine) CreateTableSuffix(Dialect, TableDesign, []string) string { return "" }
-func (sqliteEngine) InlineIntegerKey() bool                                  { return true }
-func (sqliteEngine) PrimaryKeyClause() bool                                  { return true }
+func (sqliteEngine) nullableWrapper() bool                                   { return false }
+func (sqliteEngine) createTableSuffix(Dialect, TableDesign, []string) string { return "" }
+func (sqliteEngine) inlineIntegerKey() bool                                  { return true }
+func (sqliteEngine) primaryKeyClause() bool                                  { return true }
 func (sqliteEngine) RebuildsToAlter() bool                                   { return true }
 
-func (sqliteEngine) DropConstraintSQL(d Dialect, kind ConstraintKind, schema, table, name string) string {
+func (sqliteEngine) dropConstraintSQL(d Dialect, kind ConstraintKind, schema, table, name string) string {
 	return dropConstraintSQL(d, kind, schema, table, name)
 }
 
-func (sqliteEngine) UniqueAsConstraint() bool       { return false }
-func (sqliteEngine) ReplacesPrimaryKeyAtOnce() bool { return false }
+func (sqliteEngine) uniqueAsConstraint() bool       { return false }
+func (sqliteEngine) replacesPrimaryKeyAtOnce() bool { return false }
 
-func (sqliteEngine) TableCommentSQL(d Dialect, schema, table, comment string) string {
+func (sqliteEngine) tableCommentSQL(d Dialect, schema, table, comment string) string {
 	return commentOnTableSQL(d, schema, table, comment)
 }
 
-func (sqliteEngine) ColumnCommentInline() bool           { return false }
+func (sqliteEngine) columnCommentInline() bool           { return false }
 func (sqliteEngine) HasComments() bool                   { return false }
-func (sqliteEngine) KeepsColumnExtra() bool              { return false }
-func (sqliteEngine) NotNullLast() bool                   { return false }
-func (sqliteEngine) AutoIncrementSQL() string            { return "" }
+func (sqliteEngine) keepsColumnExtra() bool              { return false }
+func (sqliteEngine) notNullLast() bool                   { return false }
+func (sqliteEngine) autoIncrementSQL() string            { return "" }
 func (sqliteEngine) HasAutoNumbering() bool              { return true }
 func (sqliteEngine) HasForeignKeys() bool                { return true }
 func (sqliteEngine) HasForeignKeyActions() bool          { return true }
@@ -490,7 +508,7 @@ func (sqliteEngine) ForeignKeyNamesUniqueInSchema() bool { return false }
 func (sqliteEngine) HasSecondaryIndexes() bool           { return true }
 func (sqliteEngine) KeepsKeyNames() bool                 { return false }
 func (sqliteEngine) NamesConstraintsItself() bool        { return true }
-func (sqliteEngine) NamesTablesWithinSchema() bool       { return true }
+func (sqliteEngine) namesTablesWithinSchema() bool       { return true }
 func (sqliteEngine) IgnoresVarcharLength() bool          { return false }
 
 // KeysOfMadeTable: SQLite makes the table again to change them.
@@ -498,7 +516,7 @@ func (sqliteEngine) KeysOfMadeTable() string { return "" }
 
 func (sqliteEngine) FixedKeysNote() string { return "" }
 
-func (sqliteEngine) ReadDesignExtras(ctx context.Context, d *DB, t *TableDesign) error {
+func (sqliteEngine) readDesignExtras(ctx context.Context, d *DB, t *TableDesign) error {
 	return readSQLiteDesign(ctx, d, t)
 }
 
@@ -514,7 +532,7 @@ func (sqliteEngine) AccountPrivileges(context.Context, Querier, Account) ([]Priv
 	return nil, noAccountsError(SQLite)
 }
 
-func (sqliteEngine) AccountName(a Account) string { return sqliteDialect{}.Quote(a.Name) }
+func (sqliteEngine) accountName(a Account) string { return sqliteDialect{}.Quote(a.Name) }
 
 func (sqliteEngine) CreateAccountSQL(n NewAccount) (string, error) {
 	if n.Role {
@@ -565,7 +583,7 @@ func (sqliteEngine) BackupNote(restore bool) string {
 
 func (sqliteEngine) BackupChoices() BackupChoices    { return BackupChoices{} }
 func (sqliteEngine) BackupScope() BackupScope        { return BackupScopeNone }
-func (sqliteEngine) BackupToolChecksCAOnly(*DB) bool { return false }
+func (sqliteEngine) backupToolChecksCAOnly(*DB) bool { return false }
 
 func (sqliteEngine) MaintenanceCommands(quotedTable string) []MaintenanceCommand {
 	return []MaintenanceCommand{
@@ -581,11 +599,11 @@ func (sqliteEngine) sessionStartSQL() []string              { return nil }
 func (sqliteEngine) messagesSQL() string                    { return "" }
 func (sqliteEngine) transactionStateAndMessagesSQL() string { return "" }
 func (sqliteEngine) TakesEffectAtOnce(string) bool          { return false }
-func (sqliteEngine) BooleanLiteral(b bool) string           { return booleanWord(b) }
+func (sqliteEngine) booleanLiteral(b bool) string           { return booleanWord(b) }
 
-// NonFiniteLiteral: SQLite reads a number too large for a double as an
+// nonFiniteLiteral: SQLite reads a number too large for a double as an
 // infinity, and stores NaN as NULL.
-func (sqliteEngine) NonFiniteLiteral(f float64) string {
+func (sqliteEngine) nonFiniteLiteral(f float64) string {
 	switch {
 	case math.IsNaN(f):
 		return "NULL"
@@ -593,4 +611,35 @@ func (sqliteEngine) NonFiniteLiteral(f float64) string {
 		return "9e999"
 	}
 	return "-9e999"
+}
+
+func openSQLite(cfg Config, w wire) (*sql.DB, error) {
+	path := ExpandPath(cfg.Database)
+	q := url.Values{}
+	q.Add("_pragma", "busy_timeout(5000)")
+	q.Add("_pragma", "foreign_keys(1)")
+	if cfg.ReadOnly {
+		q.Set("mode", "ro")
+		q.Add("_pragma", "query_only(1)")
+	} else if !isMemory(path) {
+		if _, err := os.Stat(path); err != nil {
+			// Opening a missing file would create an empty database
+			// where the user expected theirs.
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	dsn := path
+	if !isMemory(path) {
+		dsn = "file:" + (&url.URL{Path: path}).EscapedPath()
+	}
+	if strings.Contains(dsn, "?") {
+		dsn += "&" + q.Encode()
+	} else {
+		dsn += "?" + q.Encode()
+	}
+	connector, err := sqlite.NewConnector(dsn)
+	if err != nil {
+		return nil, err
+	}
+	return sql.OpenDB(w.connector(connector)), nil
 }

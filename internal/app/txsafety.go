@@ -11,6 +11,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
 
@@ -376,5 +377,5 @@ func (a *App) txIndicator(c *ui.Context) {
 // place of the warning before it.
 func (a *App) notifyIdleTx(h txHolder, title, why string) {
 	body := h.Title() + " on " + h.Connection().Config.Name + ": " + why
-	a.Notify(dataview.Notice{AtRisk: true, Title: title, Body: body, Tab: h, ID: fmt.Sprintf("idle-tx:%p", h)})
+	a.Notify(host.Notice{AtRisk: true, Title: title, Body: body, Tab: h, ID: fmt.Sprintf("idle-tx:%p", h)})
 }

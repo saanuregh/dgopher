@@ -10,6 +10,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -71,7 +72,7 @@ func (t *searchTab) search() {
 	}
 	t.searching = true
 	poolOf, definitions := t.conn.PoolFor(t.database), t.definitions
-	dataview.BackgroundResetOnPanic(t.a, func() { t.searching = false }, func() func() {
+	host.BackgroundResetOnPanic(t.a, func() { t.searching = false }, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		d, err := poolOf(ctx)

@@ -31,7 +31,7 @@ func hopView(c *ui.Context, h routeHop, shown hopShown, mark string, markColor u
 	pal := widgets.PaletteOf(c)
 	took := ""
 	if shown.took > 0 {
-		took = shortDuration(shown.took)
+		took = hopDuration(shown.took)
 	}
 	if took != "" {
 		// The time, and the gaps on both sides of the spacer before it.
@@ -143,7 +143,7 @@ func (a *App) routePanel(c *ui.Context, f *connForm, cfg *db.Config) {
 		ui.Scroll(c).Grow(1).Shrink(1).Children(func() {
 			ui.Column(c).Padding(sheetPadY, sheetPadX).Gap(10).Children(func() {
 				sectionHeading(c, "In the navigator", nil)
-				a.navigatorCard(c, f, cfg)
+				f.navigatorCard(c, cfg)
 				ui.Box(c).Height(4)
 				sectionHeading(c, "Route", nil)
 				route := shownRoute(f, cfg)
@@ -302,7 +302,7 @@ func (f *connForm) passedText(cfg *db.Config) string {
 		verb = "Opened"
 	}
 	if start, ok := f.testStarted[db.StageSecrets]; ok && !f.testEnded.IsZero() {
-		verb += " in " + shortDuration(f.testEnded.Sub(start))
+		verb += " in " + hopDuration(f.testEnded.Sub(start))
 	}
 	if f.testVersion != "" {
 		verb += " · " + f.testVersion
@@ -351,7 +351,7 @@ func (a *App) testOrStop(f *connForm) {
 
 // navigatorCard is the connection as its row in the navigator will show
 // it: its color, its engine's badge, its name, and how carefully it runs.
-func (a *App) navigatorCard(c *ui.Context, f *connForm, cfg *db.Config) {
+func (f *connForm) navigatorCard(c *ui.Context, cfg *db.Config) {
 	t := c.Theme()
 	pal := widgets.PaletteOf(c)
 	unchosen := f.environmentUnchosen(cfg)

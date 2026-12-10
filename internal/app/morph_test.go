@@ -18,7 +18,7 @@ func TestJobDialogFooterMorphs(t *testing.T) {
 	a, tt, cn, _ := liteApp(t, db.Development)
 	path := writeSQL(t, "long.sql", "CREATE TABLE t (a int);\nBEGIN;\nINSERT INTO t VALUES (1);\n"+longSelect)
 	a.startSQLFileRun(cn, "", path, "")
-	x := a.sqlFile
+	x := a.dialogSlots.sqlFile
 	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading })
 	before, ok := tt.Find("Cancel")
 	if !ok {
@@ -45,7 +45,7 @@ func TestJobDialogFooterMorphs(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.sqlFile != nil {
+	if a.dialogSlots.sqlFile != nil {
 		t.Fatal("Close left the dialog open")
 	}
 }

@@ -14,7 +14,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/mongoserver"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/dataview/dataviewtest"
 
 	"github.com/egoist/mygo/ui"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -22,7 +22,7 @@ import (
 
 // testHost is the data view's fake, with the connection status the
 // console's bar asks of the app.
-type testHost struct{ *dataview.FakeHost }
+type testHost struct{ *dataviewtest.FakeHost }
 
 func (testHost) Online() bool                { return true }
 func (testHost) Disconnect(*connection.Conn) {}
@@ -87,7 +87,7 @@ func orders(n int) []any {
 // openCollection opens a collection tab of cfg's server.
 func openCollection(t *testing.T, cfg db.Config, database, coll string) (testHost, *ui.Tester, *CollectionTab) {
 	t.Helper()
-	h := testHost{dataview.NewFakeHost(t)}
+	h := testHost{dataviewtest.NewFakeHost(t)}
 	cn := h.AddConn(cfg)
 	tt := ui.NewTester(h.View, 1360, 820)
 	h.Connect(cn, func() { h.AddTab(NewCollection(h, cn, database, coll)) })
@@ -375,7 +375,7 @@ func TestCollectionReadOnly(t *testing.T) {
 // openConsole opens a console on database of cfg's server.
 func openConsole(t *testing.T, cfg db.Config, database string) (testHost, *ui.Tester, *ConsoleTab) {
 	t.Helper()
-	h := testHost{dataview.NewFakeHost(t)}
+	h := testHost{dataviewtest.NewFakeHost(t)}
 	cn := h.AddConn(cfg)
 	tt := ui.NewTester(h.View, 1360, 820)
 	h.Connect(cn, func() { h.AddTab(NewConsole(h, cn, database)) })
@@ -510,7 +510,7 @@ func (h *typedHost) RecordTyped(cfg db.Config, r audit.TypedRun) {
 func TestConsoleRecordsTyped(t *testing.T) {
 	cfg := serverConfig(t, mongoserver.Primary(t))
 	database := seed(t, cfg, "orders", orders(3))
-	h := &typedHost{testHost: testHost{dataview.NewFakeHost(t)}}
+	h := &typedHost{testHost: testHost{dataviewtest.NewFakeHost(t)}}
 	cn := h.AddConn(cfg)
 	tt := ui.NewTester(h.View, 1360, 820)
 	h.Connect(cn, func() { h.AddTab(NewConsole(h, cn, database)) })

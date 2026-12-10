@@ -12,11 +12,10 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// connFormView is the connection sheet: the engine list at its left, the
+// draw builds the connection sheet: the engine list at its left, the
 // form, and the route panel at its right, under a band of the
 // connection's color; a narrower window drops the panel, then the list.
-func (a *App) connFormView(c *ui.Context) {
-	f := a.connForm
+func (f *connForm) draw(a *App, c *ui.Context) bool {
 	a.adoptAddedProject(f)
 	f.followInputs()
 	f.followConnect()
@@ -68,6 +67,15 @@ func (a *App) connFormView(c *ui.Context) {
 		f.focus = fieldNone // asked for a field not shown
 	}
 	f.dismiss.Keep(c, dlg, &f.open, f.inputs(), f.testing)
+	return f.open
+}
+
+// onClose cancels what its route asked of the connect the sheet began,
+// which is not asked elsewhere once the sheet is closed.
+func (f *connForm) onClose(a *App) {
+	if fl := a.flowOf(f.connecting); f.connecting != nil && fl != nil && fl.asking() {
+		a.cancelFlow(fl)
+	}
 }
 
 // sheetHeader names the connection over the form: its engine's badge, its

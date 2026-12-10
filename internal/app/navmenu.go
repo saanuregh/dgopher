@@ -48,16 +48,14 @@ func (a *App) navMenu(m *ui.Menu, n navNode) {
 // navConnMenu is the menu of a connection's row.
 func (a *App) navConnMenu(m *ui.Menu, cn *connection.Conn, n navNode) {
 	if cn.Status == connection.StatusConnected {
-		if m.Item("Disconnect").Chosen() {
-			a.askDisconnect(cn)
-		}
-		if keymap.Item(m.Item("Refresh"), keymap.NavigatorRefresh).Chosen() {
-			a.refresh(cn)
-		}
+		a.navCommandItem(m, cn, disconnectCommand, false)
+		a.navCommandItem(m, cn, refreshCommand, false)
 		if len(cn.Schemas[""]) > 1 && m.Item("Schemas…").Chosen() {
 			a.openSchemaPicker(cn, "")
 		}
 	} else if m.Item("Connect").Chosen() {
+		// Not the palette's Connect: this one opens the connection's node,
+		// or its key browser or console.
 		a.activateConnection(cn, n)
 	}
 	if _, ok := a.connectStarted(cn); ok && m.Item("Cancel Connecting").Chosen() {
@@ -76,48 +74,28 @@ func (a *App) navConnMenu(m *ui.Menu, cn *connection.Conn, n navNode) {
 		if keymap.Item(m.Item("New SQL Editor"), keymap.NewEditor).Chosen() {
 			a.NewQueryTab(cn, "", "")
 		}
-		if m.Item("Run SQL File…").Chosen() {
-			a.openSQLFileRun(cn, "")
-		}
-		if m.Item("Search Objects…").Chosen() {
-			a.openSearch(cn, "")
-		}
+		a.navCommandItem(m, cn, runSQLFileCommand, false)
+		a.navCommandItem(m, cn, searchCommand, false)
 	}
-	if activitySupported(cn.Config.Engine) && m.Item("Server Activity").Chosen() {
-		a.openActivity(cn)
-	}
-	if usersSupported(cn.Config.Engine) && m.Item("Users and Privileges").Chosen() {
-		a.openUsers(cn)
-	}
-	if cn.Config.Engine.IsSQL() && m.Item("Catalog Queries").Disabled(cn.DB() == nil).Chosen() {
-		a.openCatalogQueries(cn)
-	}
+	a.navCommandItem(m, cn, activityCommand, false)
+	a.navCommandItem(m, cn, usersCommand, false)
+	a.navCommandItem(m, cn, catalogQueriesCommand, cn.DB() == nil)
 	if backupSupported(cn.Config.Engine) {
 		m.Separator()
-		if m.Item("Back Up…").Chosen() {
-			a.Connect(cn, func() { a.openBackup(cn, "", false) })
-		}
-		if m.Item("Restore…").Disabled(cn.Config.ReadOnly).Chosen() {
-			a.Connect(cn, func() { a.openBackup(cn, "", true) })
-		}
+		a.navCommandItem(m, cn, backUpCommand, false)
+		a.navCommandItem(m, cn, restoreCommand, false)
 	}
 	if sn, ok := schemaOf(cn, n); ok {
 		m.Separator()
 		m.Submenu("Schema "+sn.schema, func(m *ui.Menu) { a.navMenu(m, sn) })
 	}
 	m.Separator()
-	if m.Item("Edit Connection…").Chosen() {
-		a.openConnForm(cn)
-	}
-	if m.Item("Duplicate").Chosen() {
-		a.duplicateConn(cn)
-	}
+	a.navCommandItem(m, cn, editConnCommand, false)
+	a.navCommandItem(m, cn, duplicateConnCommand, false)
 	a.connFolderItems(m, cn)
 	a.cloudAccessItem(m, cn)
 	m.Separator()
-	if m.Item("Delete Connection…").Chosen() {
-		a.askDeleteConn(cn)
-	}
+	a.navCommandItem(m, cn, deleteConnCommand, false)
 }
 
 // navObjectMenu is the menu of a table's or a view's row.
@@ -349,7 +327,7 @@ func (a *App) openExportTables(cn *connection.Conn, database, schema string) {
 // runs as the safety policy says. The navigator then reads the catalog
 // again.
 func (a *App) askRenameInDatabase(cn *connection.Conn, database, current string, rename func(name string) (string, error)) {
-	a.renaming = &renameForm{open: true, title: "Rename " + current, name: current, rename: func(name string) error {
+	a.dialogSlots.renaming = &renameForm{open: true, title: "Rename " + current, name: current, rename: func(name string) error {
 		name = strings.TrimSpace(name)
 		if name == "" {
 			return errors.New("A name may not be empty.")

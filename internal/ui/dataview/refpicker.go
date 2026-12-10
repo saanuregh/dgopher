@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"dgopher/internal/db"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -70,7 +71,7 @@ func (v *Viewer) openRefPicker(row, col int, fk db.ForeignKey) {
 	v.a.Dialogs().refPicker = p
 	schema := cmp.Or(fk.RefSchema, v.source.Table.Schema)
 	poolOf := v.source.Conn.PoolFor(v.source.Database)
-	BackgroundResetOnPanic(v.a, func() { p.loading = false }, func() func() {
+	host.BackgroundResetOnPanic(v.a, func() { p.loading = false }, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		d, err := poolOf(ctx)
@@ -110,9 +111,9 @@ func (p *refPicker) query() {
 	q := "SELECT " + db.QuoteNames(d, p.cols) + " FROM " + db.QualifiedName(d, schema, p.fk.RefTable)
 	search := strings.TrimSpace(p.search)
 	if search != "" {
-		conds := []string{likeSQL(e, d.Quote(key), "", search, "%", false)}
+		conds := []string{db.LikeSQL(e, d.Quote(key), "", search, "%", false)}
 		for _, t := range texts {
-			conds = append(conds, likeSQL(e, d.Quote(t), "%", search, "%", false))
+			conds = append(conds, db.LikeSQL(e, d.Quote(t), "%", search, "%", false))
 		}
 		q += " WHERE " + strings.Join(conds, " OR ")
 	}

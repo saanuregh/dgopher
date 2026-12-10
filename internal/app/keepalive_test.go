@@ -105,7 +105,7 @@ func TestConnFormKeepAlive(t *testing.T) {
 	if !tt.HasText("Keep-alive") || !tt.HasText("sec") {
 		t.Fatalf("no keep-alive field: %q", tt.Texts())
 	}
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	if got := f.config().KeepAlive; got != 120 {
 		t.Fatalf("saved keep-alive %d, want 120", got)
 	}
@@ -114,7 +114,7 @@ func TestConnFormKeepAlive(t *testing.T) {
 		t.Fatalf("turned off: keep-alive %d, reconnect %v", got.KeepAlive, reconnectNeeded(f.loaded, got))
 	}
 	for _, e := range []db.Engine{db.SQLite, db.Redis} {
-		a.syncEngineChoice(f, e)
+		f.syncEngineChoice(e)
 		tt.Frame()
 		if tt.HasText("Keep-alive") {
 			t.Errorf("%s shows a keep-alive field", e)

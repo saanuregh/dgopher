@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"dgopher/internal/testutil/servers"
 )
 
 // A tool's password goes in its environment, or MySQL's option file,
@@ -385,9 +387,9 @@ func TestDuckDBRestoreSandboxed(t *testing.T) {
 // another; the tool's progress is told line by line. A database named as
 // a connection string is only a name to both tools.
 func TestIntegrationPostgresBackup(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
-	cfg := Config{Name: "pg", Engine: Postgres, Host: "127.0.0.1", Port: 15432, User: "postgres", Password: "dgopher", Database: "postgres"}
+	cfg := Config{Name: "pg", Engine: Postgres, Host: servers.Host, Port: servers.Postgres.Port, User: servers.Postgres.User, Password: servers.Postgres.Password, Database: servers.Postgres.Database}
 	d, err := Open(ctx, cfg, nil)
 	if err != nil {
 		t.Fatal(err)

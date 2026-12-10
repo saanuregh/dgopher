@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"dgopher/internal/mongosh"
 	"dgopher/internal/redact"
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
@@ -64,7 +65,7 @@ func (t *CollectionTab) detailView(c *ui.Context, readOnly string) {
 			return
 		}
 		if t.detailOf != t.edits.gen {
-			t.detailText, t.detailOf, t.detailErr = shellDocument(doc), t.edits.gen, ""
+			t.detailText, t.detailOf, t.detailErr = mongosh.FormatDocument(doc), t.edits.gen, ""
 		}
 		why := readOnly
 		if why == "" && state == "deleted" {
@@ -76,7 +77,7 @@ func (t *CollectionTab) detailView(c *ui.Context, readOnly string) {
 			el.Grow(1).FillWidth()
 		})
 		if t.detailErr != "" {
-			ui.Text(c, t.detailErr).FontSize(widgets.TextSmall).TextColor(th.Danger).Padding(0, 10).Selectable()
+			widgets.FormError(c, t.detailErr).Padding(0, 10).Selectable()
 		}
 		ui.Row(c).Padding(widgets.PadStatusY, widgets.PadStatusX).Gap(8).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
 			if why != "" {
@@ -141,7 +142,7 @@ type fieldEdit struct {
 func (t *CollectionTab) openFieldEdit(place int, key string) {
 	f := &fieldEdit{open: true, place: place, key: key}
 	if v, err := t.shownDocs()[place].LookupErr(key); err == nil {
-		f.text, f.had = shellLine(v), true
+		f.text, f.had = mongosh.FormatValue(v), true
 	}
 	t.field = f
 }
@@ -202,7 +203,7 @@ func (t *CollectionTab) openInsert(doc bson.D) {
 	text := "{\n  \n}"
 	if doc != nil {
 		if raw, err := rawOf(doc); err == nil {
-			text = shellDocument(raw)
+			text = mongosh.FormatDocument(raw)
 		}
 	}
 	t.insert = &insertDialog{open: true, text: text, area: editor.CodeArea{Label: "New document", Language: editor.LanguageJSON, AutoFocus: true}}
@@ -268,7 +269,7 @@ func (t *CollectionTab) dialogs(c *ui.Context) {
 			ui.Text(c, `As the console writes values: "paid", 259.0, NumberLong(7), ISODate("2026-01-31T12:00:00Z"), null.`).FontSize(widgets.TextSmall).TextColor(pal.Muted)
 			in := ui.TextInput(c, &f.text).Font(widgets.MonoFont).FillWidth().AutoFocus().Label("Value")
 			if f.err != "" {
-				ui.Text(c, f.err).FontSize(widgets.TextSmall).TextColor(c.Theme().Danger).Selectable()
+				widgets.FormError(c, f.err).Selectable()
 			}
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				if f.had && ui.Button(c, "Remove Field").Tooltip("Remove "+f.key+" from the document").Clicked() {
@@ -291,7 +292,7 @@ func (t *CollectionTab) dialogs(c *ui.Context) {
 			el, _ := in.area.View(c, &in.text)
 			el.Height(260).FillWidth()
 			if in.err != "" {
-				ui.Text(c, in.err).FontSize(widgets.TextSmall).TextColor(c.Theme().Danger).Selectable()
+				widgets.FormError(c, in.err).Selectable()
 			}
 			if widgets.DialogFooter(c, &in.open, "Add", false) {
 				t.keepInsert()

@@ -4,11 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync/atomic"
 
 	secrets "dgopher/internal/redact"
 
@@ -216,4 +219,155 @@ func duckCloudHint(duck *duckdb.Error) string {
 		}
 	}
 	return ""
+}
+
+// InstalledExtensions reads the extensions installed for DuckDB d, by
+// name.
+func InstalledExtensions(ctx context.Context, d *sql.DB) (map[string]bool, error) {
+	rows, err := d.QueryContext(ctx, "SELECT extension_name FROM duckdb_extensions() WHERE installed")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out[n] = true
+	}
+	return out, rows.Err()
+}
+
+// StorageSecrets are the names of the secrets DuckDB d holds that are the
+// app's storage credentials', by their prefix
+// (cloudstorage.Credential.SecretName).
+func StorageSecrets(ctx context.Context, d *sql.DB) ([]string, error) {
+	rows, err := d.QueryContext(ctx, `SELECT name FROM duckdb_secrets() WHERE name LIKE 'dg\_%' ESCAPE '\' ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		out = append(out, name)
+	}
+	return out, rows.Err()
+}
+
+// GlobObjects lists the objects under prefix on DuckDB d, up to limit and
+// one more, so that the caller can tell the listing is capped. With match,
+// a glob, it lists only the files at prefix's level and the objects in its
+// folders whose names start with it: DuckDB's "x**" matches no folder, so
+// two globs, which ask S3 for the same prefix. Each has its own limit and
+// the level's comes first, so a large folder never crowds out the level's
+// files when the caller cuts from the end. seen, when set, counts the
+// objects as they are read.
+func GlobObjects(ctx context.Context, d *sql.DB, prefix, match string, limit int, seen *atomic.Int64) ([]string, error) {
+	globs := []string{prefix + "**"}
+	if match != "" {
+		globs = []string{prefix + match + "*", prefix + match + "*/**"}
+	}
+	var files []string
+	for _, g := range globs {
+		more, err := globFiles(ctx, d, g, limit, seen)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, more...)
+	}
+	return files, nil
+}
+
+// globFiles lists the objects glob matches on d, up to limit and one
+// more.
+func globFiles(ctx context.Context, d *sql.DB, glob string, limit int, seen *atomic.Int64) ([]string, error) {
+	rows, err := d.QueryContext(ctx, "SELECT file FROM glob("+Literal(DuckDB, glob)+") LIMIT "+strconv.Itoa(limit+1))
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for rows.Next() {
+		var f string
+		if err := rows.Scan(&f); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		files = append(files, f)
+		if seen != nil {
+			seen.Add(1)
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	return files, nil
+}
+
+// FileSizes reads the sizes of files on DuckDB d in one query, by URL. A
+// file whose row cannot be read is left out, as are those after a
+// failure to read the rows.
+func FileSizes(ctx context.Context, d *sql.DB, urls []string) (map[string]int64, error) {
+	if len(urls) == 0 {
+		return nil, nil
+	}
+	lits := make([]string, len(urls))
+	for i, u := range urls {
+		lits[i] = Literal(DuckDB, u)
+	}
+	rows, err := d.QueryContext(ctx, "SELECT filename, size FROM read_blob(["+strings.Join(lits, ", ")+"])")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	sizes := map[string]int64{}
+	for rows.Next() {
+		var name string
+		var size int64
+		if rows.Scan(&name, &size) == nil {
+			sizes[name] = size
+		}
+	}
+	return sizes, nil
+}
+
+// FilesSize is how many files a URL matches, and their bytes.
+type FilesSize struct{ Files, Bytes int64 }
+
+// SizeFiles counts the files each URL matches and their bytes in one
+// query, on a DuckDB of its own with access, so no query of a connection
+// waits on it. read_blob reads S3's sizes from the listing, without the
+// files.
+func SizeFiles(ctx context.Context, access *CloudAccess, urls []string) ([]FilesSize, error) {
+	d, err := OpenScratchDuckDB(access)
+	if err != nil {
+		return nil, err
+	}
+	defer d.Close()
+	parts := make([]string, len(urls))
+	for i, u := range urls {
+		parts[i] = fmt.Sprintf("SELECT %d AS i, count(*)::BIGINT, coalesce(sum(size), 0)::BIGINT FROM read_blob(%s)", i, Literal(DuckDB, u))
+	}
+	rows, err := d.QueryContext(ctx, strings.Join(parts, " UNION ALL "))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]FilesSize, len(urls))
+	for rows.Next() {
+		var i int
+		var s FilesSize
+		if err := rows.Scan(&i, &s.Files, &s.Bytes); err != nil {
+			return nil, err
+		}
+		if i >= 0 && i < len(out) {
+			out[i] = s
+		}
+	}
+	return out, rows.Err()
 }

@@ -6,11 +6,15 @@ import (
 	"crypto/x509"
 	"errors"
 	"net"
+	"net/url"
 	"strings"
 	"sync"
 	"syscall"
+	"unicode"
+	"unicode/utf8"
 
 	"dgopher/internal/netproxy"
+	"dgopher/internal/secretcmd"
 	"dgopher/internal/sshtunnel"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/proto"
@@ -254,3 +258,84 @@ func ClassifyConnectError(err error) ProblemKind {
 	}
 	return ProblemUnknown
 }
+
+// redact takes the connection's secrets out of an error's message, as
+// drivers may quote what they were given.
+func redact(err error, cfg Config) error {
+	if err == nil {
+		return nil
+	}
+	msg := redactText(err.Error(), cfg)
+	if msg == err.Error() {
+		return err
+	}
+	re := &redactedError{msg: msg, kind: ClassifyConnectError(err), hop: HopOf(err)}
+	var ce *secretcmd.CommandError
+	var hk *sshtunnel.HostKeyError
+	switch {
+	case errors.As(err, &ce):
+		kept := *ce
+		kept.Command, kept.Stderr = redactText(kept.Command, cfg), redactText(kept.Stderr, cfg)
+		re.kept = &kept
+	case errors.As(err, &hk):
+		re.kept = hk
+	}
+	return re
+}
+
+// redactText hides the connection's secrets, its cloud identity's token
+// among them. A secret shorter than three bytes is hidden only where it
+// stands as a word of its own: inside other words it would hide them.
+func redactText(s string, cfg Config) string {
+	for _, secret := range []string{cfg.Password, cfg.SSH.Password, cfg.SSH.KeyPassphrase, cfg.Redis.SentinelPassword, cfg.Proxy.Password,
+		url.QueryEscape(cfg.Password), url.PathEscape(cfg.Password), cachedIdentityToken(cfg)} {
+		switch {
+		case len(secret) >= 3:
+			s = strings.ReplaceAll(s, secret, "•••")
+		case secret != "":
+			s = replaceWord(s, secret, "•••")
+		}
+	}
+	return s
+}
+
+// replaceWord replaces each occurrence of word in s that no letter or
+// digit touches on either side.
+func replaceWord(s, word, with string) string {
+	var b strings.Builder
+	for {
+		i := strings.Index(s, word)
+		if i < 0 {
+			b.WriteString(s)
+			return b.String()
+		}
+		before, _ := utf8.DecodeLastRuneInString(s[:i])
+		after, _ := utf8.DecodeRuneInString(s[i+len(word):])
+		b.WriteString(s[:i])
+		if i > 0 && isWordRune(before) || i+len(word) < len(s) && isWordRune(after) {
+			b.WriteString(word)
+		} else {
+			b.WriteString(with)
+		}
+		s = s[i+len(word):]
+	}
+}
+
+func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+
+// redactedError is an error with the connection's secrets taken out of its
+// message. It still unwraps to what callers look for in it: a command's
+// failure, its own text redacted too, for the audit log to leave out what
+// the command printed; an unknown SSH host key, for the app to ask about.
+// Nothing else of the original is reachable, as it may quote a secret, so
+// it keeps the original's class for ClassifyConnectError, and where it
+// happened for HopOf.
+type redactedError struct {
+	msg  string
+	kept error
+	kind ProblemKind
+	hop  ConnectStage
+}
+
+func (e *redactedError) Error() string { return e.msg }
+func (e *redactedError) Unwrap() error { return e.kept }

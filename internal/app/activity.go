@@ -15,6 +15,7 @@ import (
 	"dgopher/internal/lists"
 	"dgopher/internal/safety"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -69,7 +70,7 @@ func (t *activityTab) refresh() {
 	t.loading = true
 	kv, pool := t.conn.KV(), t.conn.DB() // read on the main thread
 	page, gen := t.pages[t.page], t.gen
-	dataview.BackgroundResetOnPanic(t.a, func() {
+	host.BackgroundResetOnPanic(t.a, func() {
 		if gen == t.gen {
 			t.loading = false
 		}

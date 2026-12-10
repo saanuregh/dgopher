@@ -10,7 +10,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -56,19 +56,19 @@ func (f *connForm) hostPlaceholder() string {
 func (a *App) chooseEngine(f *connForm, choice string) {
 	if i := slices.IndexFunc(connectionPresets, func(p connectionPreset) bool { return p.choiceLabel() == choice }); i >= 0 {
 		p := &connectionPresets[i]
-		a.syncEngineChoice(f, p.engine)
+		f.syncEngineChoice(p.engine)
 		f.preset, f.cfg.User, f.cfg.Database, f.tls = p, p.user, p.database, tlsLabels[db.TLSVerifyFull]
 		return
 	}
 	if i := slices.Index(engineOptions, choice); i >= 0 {
 		f.preset = nil
-		a.syncEngineChoice(f, db.Engines()[i])
+		f.syncEngineChoice(db.Engines()[i])
 	}
 }
 
 // syncEngineChoice follows a new engine with the defaults of host, port
 // and user that the user has not changed.
-func (a *App) syncEngineChoice(f *connForm, e db.Engine) {
+func (f *connForm) syncEngineChoice(e db.Engine) {
 	if e.Label() == f.engine {
 		return
 	}
@@ -87,7 +87,7 @@ func (a *App) syncEngineChoice(f *connForm, e db.Engine) {
 
 // switchClickHouseProtocol chooses the protocol at idx of chProtocols,
 // dropping a port left at the old protocol's default.
-func (a *App) switchClickHouseProtocol(f *connForm, idx int) {
+func (f *connForm) switchClickHouseProtocol(idx int) {
 	if isClickHouseDefaultPort(f.port, chProtocols[f.chProtocol]) {
 		f.port = ""
 	}
@@ -116,12 +116,12 @@ func clickHouseDefaultPort(p db.ClickHouseProtocol, tls db.TLSMode) int {
 
 func (a *App) chooseFile(e db.Engine) {
 	exts := e.FileExtensions()
-	widgets.ChoosePath(a.Post, mygo.OpenDialogOptions{
+	widgets.ChoosePath(host.FileDialog(a), mygo.OpenDialogOptions{
 		Title:   "Open " + e.Label() + " Database",
 		Filters: []mygo.FileFilter{{Name: e.Label() + " databases", Extensions: exts}, {Name: "All files", Extensions: []string{"*"}}},
 	}, func(path string) {
-		if a.connForm != nil {
-			a.connForm.cfg.Database = path
+		if a.dialogSlots.connForm != nil {
+			a.dialogSlots.connForm.cfg.Database = path
 		}
 	})
 }
@@ -134,12 +134,7 @@ func (a *App) newDatabaseFile(e db.Engine) {
 	if e == db.DuckDB {
 		name = "database.duckdb"
 	}
-	go func() {
-		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: "New " + e.Label() + " Database", DefaultPath: name})
-		if err != nil || path == "" {
-			return
-		}
+	host.FileDialog(a).Save(mygo.SaveDialogOptions{Title: "New " + e.Label() + " Database", DefaultPath: name}, func(path string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if err := db.CreateFile(ctx, e, path); err != nil {
@@ -147,11 +142,11 @@ func (a *App) newDatabaseFile(e db.Engine) {
 			return
 		}
 		a.Post(func() {
-			if a.connForm != nil {
-				a.connForm.cfg.Database = path
+			if a.dialogSlots.connForm != nil {
+				a.dialogSlots.connForm.cfg.Database = path
 			}
 		})
-	}()
+	})
 }
 
 // connectionFields are what the connection form asks of an engine beyond
@@ -303,7 +298,7 @@ func (a *App) engineList(c *ui.Context, f *connForm) {
 				a.stepEngine(f, shown, -1)
 			}
 			if f.urlErr != "" {
-				ui.Text(c, f.urlErr).FontSize(widgets.TextSmall).TextColor(t.Danger)
+				widgets.FormError(c, f.urlErr)
 				ui.Text(c, "The list stays as it was; fix the URL, or Esc to clear it.").FontSize(widgets.TextSmall).TextColor(pal.Muted)
 			}
 		})

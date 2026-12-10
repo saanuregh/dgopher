@@ -116,7 +116,7 @@ func TestSchemaPickerNeedsOneSchema(t *testing.T) {
 	if err := tt.Click("Show"); err == nil {
 		tt.Frame()
 	}
-	if a.schemaPicker == nil || len(schemaRows(a)) != 4 {
+	if a.dialogSlots.schemaPicker == nil || len(schemaRows(a)) != 4 {
 		t.Errorf("Show with none ticked closed the dialog or hid the schemas: %q", schemaRows(a))
 	}
 }

@@ -13,6 +13,7 @@ import (
 
 	"dgopher/internal/lists"
 	"dgopher/internal/sqltext"
+	"dgopher/internal/testutil/servers"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -156,7 +157,7 @@ func TestYugabyteDBParsePlan(t *testing.T) {
 		yugabyteExplainedScan: {"Seq Scan", "it_plan", "Storage Filter: (it_plan.g = 5)", false},
 		yugabyteAnalyzedIndex: {"Index Scan", "it_plan using it_plan_g", "Index Cond: (it_plan.g = 5)", true},
 	} {
-		p, ok := r.ParsePlan([]string{"QUERY PLAN"}, [][]any{{text}})
+		p, ok := r.parsePlan([]string{"QUERY PLAN"}, [][]any{{text}})
 		if !ok || p.Root == nil || p.Analyzed != want.analyzed {
 			t.Fatalf("plan %+v %v", p, ok)
 		}
@@ -172,7 +173,7 @@ func TestYugabyteDBParsePlan(t *testing.T) {
 func TestYugabyteDBAdvice(t *testing.T) {
 	r, _ := SQL(YugabyteDB)
 	texts := func(text string) []string {
-		p, _ := r.ParsePlan(nil, [][]any{{text}})
+		p, _ := r.parsePlan(nil, [][]any{{text}})
 		return lists.Map(Advise(YugabyteDB, p), func(a Advice) string { return a.Text })
 	}
 	if got := texts(yugabyteAnalyzedScan); len(got) != 1 || !strings.Contains(got[0], "Seq Scan reads every row of it_plan") || !strings.Contains(got[0], "an index on (g)") {
@@ -440,7 +441,7 @@ func TestYugabyteDBOwnReadsClassifyAsReads(t *testing.T) {
 // A table of a colocated database has no size of its own, and a table
 // with a secondary index counts it; both list.
 func TestIntegrationYugabyteDBCatalog(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	d := open(t, fixtureOf(t, YugabyteDB))
 	ctx := context.Background()
 	d.SQL.ExecContext(ctx, "DROP DATABASE IF EXISTS it_colocated")
@@ -474,7 +475,7 @@ func TestIntegrationYugabyteDBCatalog(t *testing.T) {
 // waits for; End Session ends the holder's session, and Cancel Query a
 // running statement. Every other page reads.
 func TestIntegrationYugabyteDBActivity(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	d := open(t, fixtureOf(t, YugabyteDB))
 	ctx := context.Background()
 	r, _ := SQL(YugabyteDB)
@@ -592,7 +593,7 @@ func TestIntegrationYugabyteDBActivity(t *testing.T) {
 // and run again. (From 2025.2 the default is Read Committed, which reads
 // the row again instead.)
 func TestIntegrationYugabyteDBConflictHint(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d := open(t, fixtureOf(t, YugabyteDB))
 	a, _ := d.Session(ctx)
@@ -626,7 +627,7 @@ func TestIntegrationYugabyteDBConflictHint(t *testing.T) {
 // pg_dump, where ysql_dump is not installed, backs up a YugabyteDB
 // database as an archive.
 func TestIntegrationYugabyteDBBackup(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d := open(t, fixtureOf(t, YugabyteDB))
 	r, _ := SQL(YugabyteDB)

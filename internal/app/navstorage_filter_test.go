@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 
 	"github.com/egoist/mygo/ui"
@@ -64,7 +64,7 @@ func (l *listedPrefixes) all() []string {
 // openCappedLake shows the capped scope of the lake credential.
 func openCappedLake(t *testing.T) (*App, *ui.Tester) {
 	t.Helper()
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()

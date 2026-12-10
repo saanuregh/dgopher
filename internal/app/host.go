@@ -5,7 +5,10 @@ import (
 
 	"dgopher/internal/connection"
 	"dgopher/internal/settings"
+	"dgopher/internal/ui/dashboard"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
+	"dgopher/internal/ui/modelview"
 	"dgopher/internal/ui/mongo"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/redis"
@@ -42,10 +45,10 @@ func (a *App) setOnline(online bool) {
 	a.checkConnectionsBackOnline()
 }
 
-func (a *App) Layout() *widgets.Layout    { return &a.layout }
-func (a *App) Now() time.Time             { return a.now }
-func (a *App) FocusWant() *string         { return &a.focusWant }
-func (a *App) Dialogs() *dataview.Dialogs { return &a.data }
+func (a *App) Layout() *widgets.Layout      { return &a.layout }
+func (a *App) Now() time.Time               { return a.now }
+func (a *App) FocusWant() *host.FocusTarget { return &a.current.focusWant }
+func (a *App) Dialogs() *dataview.Dialogs   { return &a.data }
 
 func (a *App) Toast(text, action string, run func()) {
 	a.toast(text, action, run)
@@ -75,8 +78,21 @@ func (a *App) ActivateTab(match func(widgets.Tab) bool) bool {
 func (a *App) QueryDialogs() *query.Dialogs { return &a.queries }
 
 var (
-	_ dataview.Host = (*App)(nil)
-	_ query.Host    = (*App)(nil)
-	_ redis.Host    = (*App)(nil)
-	_ mongo.Host    = (*App)(nil)
+	_ dataview.Host  = (*App)(nil)
+	_ query.Host     = (*App)(nil)
+	_ redis.Host     = (*App)(nil)
+	_ mongo.Host     = (*App)(nil)
+	_ dashboard.Host = (*App)(nil)
+	_ modelview.Host = (*App)(nil)
 )
+
+// pendingToast is a toast asked for outside a frame, shown in the next.
+type pendingToast struct {
+	text   string
+	action string
+	run    func()
+	// life is how long the toast shows, the default when zero.
+	life time.Duration
+	// id names a toast with a life, one per id showing.
+	id string
+}

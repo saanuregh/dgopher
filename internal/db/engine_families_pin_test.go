@@ -1,6 +1,6 @@
 package db
 
-// Characterization pins for the engine families (K1): what each Redis
+// Characterization pins for the engine families: what each Redis
 // comparison of this package decides today, for every engine and for an
 // ID no build knows. When a comparison moves behind Kind() or
 // KeyValue(e), re-point the closure and leave the pinned values alone.
@@ -10,12 +10,14 @@ import (
 	"context"
 	"fmt"
 	"testing"
+
+	"dgopher/internal/testutil/pins"
 )
 
 // A database index is checked only for Redis, and database 0 alone for
 // a Redis cluster (config.go: c.Engine == Redis && c.Database != "").
 func TestPinRedisDatabaseIndexChecked(t *testing.T) {
-	pinValues(t, "redis database index", map[string]string{
+	pins.Values(t, "redis database index", map[string]string{
 		"postgres word":              "ok",
 		"postgres negative":          "ok",
 		"postgres index 1 cluster":   "ok",
@@ -57,7 +59,7 @@ func TestPinRedisDatabaseIndexChecked(t *testing.T) {
 // A Redis topology, its sentinel master and its other nodes are checked
 // only for Redis (config.go: if c.Engine == Redis).
 func TestPinRedisTopologyChecked(t *testing.T) {
-	pinValues(t, "redis topology", map[string]string{
+	pins.Values(t, "redis topology", map[string]string{
 		"postgres unknown mode":              "ok",
 		"postgres sentinel without master":   "ok",
 		"postgres bad node":                  "ok",
@@ -99,7 +101,7 @@ func TestPinRedisTopologyChecked(t *testing.T) {
 // The default port follows Sentinel only for Redis (config.go:
 // c.Engine == Redis && c.Redis.Mode == RedisSentinel).
 func TestPinSentinelDefaultPort(t *testing.T) {
-	pinValues(t, "sentinel default port", map[string]string{
+	pins.Values(t, "sentinel default port", map[string]string{
 		"postgres standalone":   "default=5432 port=5432",
 		"postgres cluster":      "default=5432 port=5432",
 		"postgres sentinel":     "default=5432 port=5432",
@@ -134,7 +136,7 @@ func TestPinSentinelDefaultPort(t *testing.T) {
 // OpenRedis takes Redis connections only (redis.go: cfg.Engine != Redis);
 // past that check, a Redis connection without a host stops at Validate.
 func TestPinOpenRedisEngineCheck(t *testing.T) {
-	pinValues(t, "open redis", map[string]string{
+	pins.Values(t, "open redis", map[string]string{
 		"postgres":   "error: PostgreSQL is not Redis",
 		"mysql":      "error: MySQL is not Redis",
 		"clickhouse": "error: ClickHouse is not Redis",
@@ -171,7 +173,7 @@ func TestPinURLSkipVerify(t *testing.T) {
 		"rediss://h/0?skip_verify=false",
 		"rediss://h/0?skip_verify=maybe",
 	}
-	pinValues(t, "url skip_verify", map[string]string{
+	pins.Values(t, "url skip_verify", map[string]string{
 		"postgres://h/d?sslmode=verify-full&skip_verify=true":    "engine=postgres tls=\"verify-full\"",
 		"postgres://h/d?sslmode=verify-full&skip_verify=maybe":   "engine=postgres tls=\"verify-full\"",
 		"postgres://h/d?skip_verify=true":                        "engine=postgres tls=\"\"",

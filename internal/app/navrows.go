@@ -47,7 +47,7 @@ func (a *App) navRow(c *ui.Context, n navNode) {
 		case nodeObject:
 			a.navObjectRow(c, n)
 		case nodeColumn:
-			a.navColumnRow(c, cn, n)
+			navColumnRow(c, cn, n)
 		case nodeItem:
 			a.navItemRow(c, n)
 		case nodeInfo:
@@ -74,7 +74,7 @@ func (a *App) navConnRow(c *ui.Context, row ui.Element, cn *connection.Conn, n n
 	tip := cn.Config.Engine.Label() + ", not connected"
 	if connected {
 		tip = cn.Config.Engine.Label() + " " + cn.Version
-		if s := tlsStateOf(cn.Store); s != "" {
+		if s := cn.TLSState(); s != "" {
 			tip += ", " + s
 		}
 	}
@@ -178,7 +178,7 @@ func (a *App) navObjectRow(c *ui.Context, n navNode) {
 }
 
 // navColumnRow is a column's row: its name, its key's mark and its type.
-func (a *App) navColumnRow(c *ui.Context, cn *connection.Conn, n navNode) {
+func navColumnRow(c *ui.Context, cn *connection.Conn, n navNode) {
 	t := c.Theme()
 	muted := widgets.PaletteOf(c).Muted
 	table, col, _ := strings.Cut(n.name, "\x00")
@@ -316,7 +316,7 @@ func (a *App) projectRow(c *ui.Context, n navNode) {
 			// in, and no icon, which every row would share: the room goes
 			// to the name and the connection.
 			// Named whole to a screen reader, and to what looks it up.
-			a.navNameText(c, a.fileName(p, queriesSection, n.name)).Label(n.name).SingleLine().Shrink(1).Tooltip(a.filePath(p, n))
+			a.navNameText(c, a.fileName(p, queriesSection, n.name)).Label(n.name).SingleLine().Shrink(1).Tooltip(filePath(p, n))
 			ui.Spacer(c)
 			switch {
 			case id == "":
@@ -328,7 +328,7 @@ func (a *App) projectRow(c *ui.Context, n navNode) {
 		case nodeDashboard, nodeModel:
 			s, _ := sectionOf(n)
 			a.fileMark(c, n, nil)
-			a.navNameText(c, a.fileName(p, s, n.name)).SingleLine().Shrink(1).Tooltip(a.filePath(p, n))
+			a.navNameText(c, a.fileName(p, s, n.name)).SingleLine().Shrink(1).Tooltip(filePath(p, n))
 		case nodeFileFolder:
 			a.fileFolderRow(c, p, n)
 		case nodeBookmark:
@@ -399,7 +399,7 @@ func (a *App) sectionNew(p *project.Project, kind nodeKind) (string, func()) {
 		return "New Connection…", func() {
 			a.selectProject(p)
 			a.openConnForm(nil)
-			if f := a.connForm; f != nil {
+			if f := a.dialogSlots.connForm; f != nil {
 				f.project, f.projectSel = p, a.projectLabel(p)
 			}
 		}

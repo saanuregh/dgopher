@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"testing"
+
+	"dgopher/internal/testutil/servers"
 )
 
 func TestDuckDBSignatures(t *testing.T) {
@@ -69,17 +71,17 @@ func TestClickHouseArgsFromSyntax(t *testing.T) {
 }
 
 func TestIntegrationSignatures(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	for _, c := range []struct {
 		cfg  Config
 		name string
 	}{
-		{Config{Name: "pg", Engine: Postgres, Host: "127.0.0.1", Port: 15432, User: "postgres", Password: "dgopher", Database: "postgres"}, "round"},
+		{Config{Name: "pg", Engine: Postgres, Host: servers.Host, Port: servers.Postgres.Port, User: servers.Postgres.User, Password: servers.Postgres.Password, Database: servers.Postgres.Database}, "round"},
 		{cockroachdbConfig, "round"},
 		{yugabytedbConfig, "round"},
 		{timescaledbConfig, "round"},
-		{Config{Name: "ch", Engine: ClickHouse, Host: "127.0.0.1", Port: 19000, User: "default", Password: "dgopher", Database: "default"}, "round"},
+		{Config{Name: "ch", Engine: ClickHouse, Host: servers.Host, Port: servers.ClickHouse.Port, User: servers.ClickHouse.User, Password: servers.ClickHouse.Password, Database: servers.ClickHouse.Database}, "round"},
 	} {
 		t.Run(c.cfg.Name, func(t *testing.T) {
 			skipUnlessRunning(t, c.cfg)

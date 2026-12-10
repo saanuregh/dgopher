@@ -12,35 +12,10 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/sqltext"
+	"dgopher/internal/testutil/pins"
 )
 
-var pinEngines = []db.Engine{db.Postgres, db.MySQL, db.ClickHouse, db.SQLite, db.DuckDB, db.Redis, "unknown"}
-
-// pinValues checks the values produce gives against want, by key: each
-// key given must be pinned with the same value, and each pinned key given.
-func pinValues(t *testing.T, name string, want map[string]string, produce func(add func(key, got string))) {
-	t.Helper()
-	seen := map[string]bool{}
-	produce(func(key, got string) {
-		t.Helper()
-		if seen[key] {
-			t.Fatalf("%s: key %q given twice", name, key)
-		}
-		seen[key] = true
-		w, ok := want[key]
-		switch {
-		case !ok:
-			t.Errorf("unpinned %s: %q: %q,", name, key, got)
-		case got != w:
-			t.Errorf("%s %s changed:\n got  %q\n want %q", name, key, got, w)
-		}
-	})
-	for key := range want {
-		if !seen[key] {
-			t.Errorf("%s: %q is pinned but no longer given", name, key)
-		}
-	}
-}
+var pinEngines = pins.Engines[db.Engine]()
 
 func verdictText(v Verdict) string {
 	return fmt.Sprintf("blocked=%q confirm=%v typeName=%v writes=%v reasons=%q", v.Blocked, v.Confirm, v.TypeName, v.Writes, v.Reasons)
@@ -55,7 +30,7 @@ func TestPinOutsideTransaction(t *testing.T) {
 		"CREATE UNIQUE INDEX CONCURRENTLY i ON t (a)", "DROP INDEX CONCURRENTLY i", "CREATE TABLE concurrently (a int)",
 		"OPTIMIZE TABLE t", "-- note\nVACUUM", "SELECT 1", "",
 	}
-	pinValues(t, "outside transaction", map[string]string{
+	pins.Values(t, "outside transaction", map[string]string{
 		"postgres \"VACUUM\"":                                        "true",
 		"postgres \"vacuum analyze t\"":                              "true",
 		"postgres \"VACUUM FULL t\"":                                 "true",
@@ -180,7 +155,7 @@ func TestPinOutsideTransaction(t *testing.T) {
 // MySQL runs what an executable comment holds: the policy reads it.
 func TestPinPolicyText(t *testing.T) {
 	stmts := []string{"/*!50001 DROP TABLE t */", "/*M! DELETE FROM t */", "/* DROP TABLE t */ SELECT 1"}
-	pinValues(t, "policy text", map[string]string{
+	pins.Values(t, "policy text", map[string]string{
 		"postgres \"/*!50001 DROP TABLE t */\"":      "/*!50001 DROP TABLE t */ | blocked=\"c is read-only: This statement statements are not allowed. Edit the connection to allow writes.\" confirm=false typeName=false writes=true reasons=[]",
 		"postgres \"/*M! DELETE FROM t */\"":         "/*M! DELETE FROM t */ | blocked=\"c is read-only: This statement statements are not allowed. Edit the connection to allow writes.\" confirm=false typeName=false writes=true reasons=[]",
 		"postgres \"/* DROP TABLE t */ SELECT 1\"":   "/* DROP TABLE t */ SELECT 1 | blocked=\"\" confirm=false typeName=false writes=false reasons=[]",
@@ -229,7 +204,7 @@ func TestPinAutocommitOffTruthTable(t *testing.T) {
 	}
 	names := []string{"write then DDL", "set off, write, then DDL", "set on, write, then DDL", "begin, write, then DDL",
 		"write, commit, then DDL", "vacuum then DDL", "executable comment commits", "temporary table keeps", "start transaction then drop"}
-	pinValues(t, "autocommit off", map[string]string{
+	pins.Values(t, "autocommit off", map[string]string{
 		"postgres write then DDL auto":                          "blocked=\"\" confirm=false typeName=false writes=false reasons=[]",
 		"postgres write then DDL autocommit off":                "blocked=\"\" confirm=false typeName=false writes=false reasons=[]",
 		"postgres write then DDL manual":                        "blocked=\"\" confirm=false typeName=false writes=false reasons=[]",
@@ -439,7 +414,7 @@ func TestPinAutocommitOffTruthTable(t *testing.T) {
 // A statement run in an open transaction that commits it.
 func TestPinEndsTransaction(t *testing.T) {
 	stmts := []string{"CREATE TABLE u (a INT)", "TRUNCATE t", "COMMIT", "SELECT 1", "SET autocommit = 1"}
-	pinValues(t, "ends transaction", map[string]string{
+	pins.Values(t, "ends transaction", map[string]string{
 		"postgres \"CREATE TABLE u (a INT)\"":   "blocked=\"\" confirm=false typeName=false writes=false reasons=[] commitsOrRollsBack=false controls=false writesInTransaction=true",
 		"postgres \"TRUNCATE t\"":               "blocked=\"\" confirm=false typeName=false writes=false reasons=[] commitsOrRollsBack=false controls=false writesInTransaction=true",
 		"postgres \"COMMIT\"":                   "blocked=\"\" confirm=false typeName=false writes=false reasons=[] commitsOrRollsBack=true controls=true writesInTransaction=false",
@@ -493,7 +468,7 @@ func TestPinEndsTransaction(t *testing.T) {
 // makes of text only some dialects read alike.
 func TestPinStatementDialect(t *testing.T) {
 	stmts := []string{"SELECT 1 # x\nDELETE FROM t", "SELECT [a] FROM t; DROP TABLE t", "SELECT $$; DROP TABLE t; $$"}
-	pinValues(t, "statement dialect", map[string]string{
+	pins.Values(t, "statement dialect", map[string]string{
 		"postgres \"SELECT 1 # x\\nDELETE FROM t\"":      "dialect=1 class=0 verb=\"SELECT\" dangerous=false statements=1",
 		"postgres \"SELECT [a] FROM t; DROP TABLE t\"":   "dialect=1 class=1 verb=\"SELECT\" dangerous=true statements=2",
 		"postgres \"SELECT $$; DROP TABLE t; $$\"":       "dialect=1 class=0 verb=\"SELECT\" dangerous=false statements=1",
@@ -520,8 +495,8 @@ func TestPinStatementDialect(t *testing.T) {
 			cfg := &db.Config{Name: "c", Engine: e}
 			for _, s := range stmts {
 				st := Analyze(cfg, []string{s})
-				add(fmt.Sprintf("%s %q", e, s), fmt.Sprintf("dialect=%v class=%v verb=%q dangerous=%v", Dialect(e), st[0].Analysis.Class,
-					st[0].Analysis.Verb, st[0].Analysis.Dangerous)+fmt.Sprintf(" statements=%d", len(sqltext.SplitWith(s, Dialect(e), sqltext.SplitOptions{}))))
+				add(fmt.Sprintf("%s %q", e, s), fmt.Sprintf("dialect=%v class=%v verb=%q dangerous=%v", db.LexDialect(e), st[0].Analysis.Class,
+					st[0].Analysis.Verb, st[0].Analysis.Dangerous)+fmt.Sprintf(" statements=%d", len(sqltext.SplitWith(s, db.LexDialect(e), sqltext.SplitOptions{}))))
 			}
 		}
 	})

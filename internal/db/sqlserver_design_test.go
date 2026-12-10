@@ -3,9 +3,9 @@ package db
 import (
 	"context"
 	"testing"
-	"time"
 
 	"dgopher/internal/sqltext"
+	"dgopher/internal/testutil/servers"
 )
 
 // SQL Server limits rows with TOP after SELECT, and DISTINCT, wherever
@@ -192,7 +192,7 @@ func TestSQLServerTableSelect(t *testing.T) {
 // edit writes back; a rowversion and a computed column count as written
 // by the server, a computed column as generated in the table's design.
 func TestIntegrationSQLServerTableValues(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d, s := sqlserverSession(t)
 	for _, q := range []string{"DROP TABLE IF EXISTS dbo.it_values",
@@ -228,7 +228,7 @@ func TestIntegrationSQLServerTableValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ApplyEdits(ctx, stmts, func(int, int64, time.Duration, error) {}); err != nil {
+	if _, err := ApplyBatch(ctx, s, stmts, ApplyOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if row := read(); row[1] != "POINT (3 4)" || row[2] != "POINT (5 6)" || row[3] != "/1/3/" {
@@ -268,7 +268,7 @@ func TestSQLServerTypeSynonyms(t *testing.T) {
 // A SQL Server table compares with a SQLite one, alike in values each
 // writes its own way, and syncs.
 func TestIntegrationSQLServerCompareRows(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	ss, _ := sqlserverSession(t)
 	mustExec(t, ss, "DROP TABLE IF EXISTS dbo.it_cmp",
@@ -302,7 +302,7 @@ func TestIntegrationSQLServerCompareRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer sess.Close()
-	if err := sess.ApplyEdits(ctx, stmts, func(int, int64, time.Duration, error) {}); err != nil {
+	if _, err := ApplyBatch(ctx, sess, stmts, ApplyOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if r := compare(); r.Same != 3 || r.Changed+r.OnlyInSource+r.OnlyInTarget != 0 {
@@ -313,7 +313,7 @@ func TestIntegrationSQLServerCompareRows(t *testing.T) {
 // A full batch of an import or a copy runs on SQL Server: within the
 // parameters a request takes, sp_executesql's own two among them.
 func TestIntegrationSQLServerFullInsertBatch(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d, s := sqlserverSession(t)
 	var cols []Column
@@ -338,7 +338,7 @@ func TestIntegrationSQLServerFullInsertBatch(t *testing.T) {
 // .997 kept, match only compared as datetime, which the driver's
 // datetimeoffset parameter is not.
 func TestIntegrationSQLServerEditByTimeKey(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d, s := sqlserverSession(t)
 	for _, c := range []struct{ typ, value string }{
@@ -379,7 +379,7 @@ func TestIntegrationSQLServerEditByTimeKey(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := s.ApplyEdits(ctx, stmts, func(int, int64, time.Duration, error) {}); err != nil {
+			if _, err := ApplyBatch(ctx, s, stmts, ApplyOptions{}); err != nil {
 				t.Fatalf("key %#v: %v", rows[0][0], err)
 			}
 		})

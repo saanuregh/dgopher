@@ -5,7 +5,6 @@ import (
 
 	"dgopher/internal/keymap"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -305,30 +304,6 @@ func ActivatedUnless(c *ui.Context, b ui.Element, why string) bool {
 	return Activated(c, Unavailable(b, why)) && why == ""
 }
 
-// BusyButton is a button that shows its work going on in place: a
-// spinner and busy, as "Testing…", while working, over the room its
-// label takes, so that what is beside it keeps its place. Its name stays
-// its label.
-func BusyButton(c *ui.Context, label, busy string, working bool) ui.Element {
-	b := ui.Button(c, "").Label(label)
-	b.Children(func() {
-		ui.Row(c).Gap(6).Invisible().Children(func() {
-			ui.Box(c).Size(IconMedium, IconMedium)
-			ui.Text(c, label)
-		})
-		ui.Row(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).Gap(6).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			if !working {
-				ui.Text(c, label)
-				return
-			}
-			// A spinner takes more than its font size: in an icon's room.
-			ui.Box(c).Size(IconMedium, IconMedium).Center().Children(func() { ui.Spinner(c).FontSize(TextMeta) })
-			ui.Text(c, busy)
-		})
-	})
-	return b
-}
-
 // Activated reports whether a dialog's main button was clicked, or the
 // key that does what a dialog is for was pressed in it, the button
 // enabled.
@@ -348,18 +323,6 @@ func DialogFooter(c *ui.Context, open *bool, action string, submit bool) bool {
 		activated = Activated(c, ui.PrimaryButton(c, action)) || submit
 	})
 	return activated
-}
-
-// ChoosePath asks for one path with the system's open dialog, off the UI
-// goroutine, and posts then with it when one is chosen.
-func ChoosePath(post func(func()), opts mygo.OpenDialogOptions, then func(path string)) {
-	go func() {
-		paths, err := mygo.Dialog.Open(opts)
-		if err != nil || len(paths) == 0 {
-			return
-		}
-		post(func() { then(paths[0]) })
-	}()
 }
 
 // Keycap shows a shortcut as the keys it is pressed with, as a key's cap.

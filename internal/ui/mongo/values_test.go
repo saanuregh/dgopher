@@ -1,6 +1,7 @@
 package mongo
 
 import (
+	"dgopher/internal/mongosh"
 	"math"
 	"strings"
 	"testing"
@@ -47,7 +48,7 @@ func TestShellValuesReadBack(t *testing.T) {
 		{Key: "empty", Value: bson.A{}},
 	}
 	raw := rawDoc(t, doc)
-	for _, text := range []string{shellDocument(raw), shellLine(bson.RawValue{Type: bson.TypeEmbeddedDocument, Value: raw})} {
+	for _, text := range []string{mongosh.FormatDocument(raw), mongosh.FormatValue(bson.RawValue{Type: bson.TypeEmbeddedDocument, Value: raw})} {
 		back, err := parseDocument(text, "it")
 		if err != nil {
 			t.Fatalf("%s\ndoes not read: %v", text, err)
@@ -63,24 +64,15 @@ func TestShellValuesReadBack(t *testing.T) {
 				bt = bson.TypeNull
 			}
 			if was := e.Value.(bson.RawValue); !sameValue(was, bson.RawValue{Type: bt, Value: bv}) {
-				t.Errorf("%s: %s read back as %s (%s)", e.Key, shellLine(was), shellLine(bson.RawValue{Type: bt, Value: bv}), bt)
+				t.Errorf("%s: %s read back as %s (%s)", e.Key, mongosh.FormatValue(was), mongosh.FormatValue(bson.RawValue{Type: bt, Value: bv}), bt)
 			}
 		}
 	}
-	if got := shellLine(raw.Lookup("whole")); got != "259.0" {
+	if got := mongosh.FormatValue(raw.Lookup("whole")); got != "259.0" {
 		t.Errorf("a whole double shows %q", got)
 	}
-	if got := shellLine(raw.Lookup("long")); got != "NumberLong(7)" {
+	if got := mongosh.FormatValue(raw.Lookup("long")); got != "NumberLong(7)" {
 		t.Errorf("a long shows %q", got)
-	}
-}
-
-func TestShellDocumentLines(t *testing.T) {
-	raw := rawDoc(t, bson.D{{Key: "a", Value: int32(1)}, {Key: "customer", Value: bson.D{{Key: "name", Value: "Ada"}}},
-		{Key: "long", Value: strings.Repeat("x", 80)}})
-	want := "{\n  a: 1,\n  customer: { name: \"Ada\" },\n  long: \"" + strings.Repeat("x", 80) + "\"\n}"
-	if got := shellDocument(raw); got != want {
-		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
 

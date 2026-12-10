@@ -82,14 +82,14 @@ func TestQueryFolders(t *testing.T) {
 
 	chooseOn(t, tt, "Queries", "New Folder…")
 	for _, bad := range []string{" ", "a/b", "Reports", ".hidden"} {
-		if err := a.renaming.rename(bad); err == nil {
+		if err := a.dialogSlots.renaming.rename(bad); err == nil {
 			t.Errorf("folder %q was made", bad)
 		}
 	}
-	if err := a.renaming.rename("Archive"); err != nil {
+	if err := a.dialogSlots.renaming.rename("Archive"); err != nil {
 		t.Fatal(err)
 	}
-	a.renaming = nil
+	a.dialogSlots.renaming = nil
 	scanned(t, a, tt, p, "folder Archive", "folder reports", "file orders")
 
 	// Moved from its menu, a file's editor follows it.
@@ -120,10 +120,10 @@ func TestQueryFolders(t *testing.T) {
 
 	// Renamed, it takes what it holds, and the editor, along.
 	a.askRenameFileFolder(p, queriesSection, "Archive")
-	if err := a.renaming.rename("Old"); err != nil {
+	if err := a.dialogSlots.renaming.rename("Old"); err != nil {
 		t.Fatal(err)
 	}
-	a.renaming = nil
+	a.dialogSlots.renaming = nil
 	if want := filepath.Join(p.Queries, "Old", "orders.sql"); a.tabOf(want) != q {
 		t.Fatalf("the editor did not follow the folder to %s", want)
 	}
@@ -179,26 +179,26 @@ func TestDashboardAndModelFolders(t *testing.T) {
 
 	path := dashboard.File(p, "Sales/EU", "Revenue")
 	a.askRenameDashboard(p, path)
-	if err := a.renaming.rename("Income"); err != nil {
+	if err := a.dialogSlots.renaming.rename("Income"); err != nil {
 		t.Fatal(err)
 	}
-	a.renaming = nil
+	a.dialogSlots.renaming = nil
 	if _, err := os.Stat(dashboard.File(p, "Sales/EU", "Income")); err != nil {
 		t.Fatalf("renamed out of its folder: %v", err)
 	}
 	a.newDashboard(p, "")
-	if err := a.renaming.rename("Income"); err == nil {
+	if err := a.dialogSlots.renaming.rename("Income"); err == nil {
 		t.Error("a second Income, in another folder, was made")
 	}
 	a.askRenameDashboard(p, dashboard.File(p, "", "Ops"))
-	if err := a.renaming.rename("Income"); err == nil {
+	if err := a.dialogSlots.renaming.rename("Income"); err == nil {
 		t.Error("a dashboard was renamed to the name of one in another folder")
 	}
 	a.newDashboard(p, "")
-	if err := a.renaming.rename("Costs"); err != nil {
+	if err := a.dialogSlots.renaming.rename("Costs"); err != nil {
 		t.Fatal(err)
 	}
-	a.renaming = nil
+	a.dialogSlots.renaming = nil
 	tt.Frame()
 	if names, _ := a.dashboardNames(p); !slices.Equal(slices.Sorted(slices.Values(names)), []string{"Costs", "Income", "Ops"}) {
 		t.Errorf("dashboards listed: %q", names)

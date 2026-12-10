@@ -41,23 +41,18 @@ func allTrue(toks []Token) bool {
 // MySQL's && as well, which no other engine reads as a condition's, but
 // not at the AND of a BETWEEN.
 func splitTop(toks []Token, dep []int, sep string) [][]Token {
-	var out [][]Token
-	start := 0
 	between := false
-	for i := 0; i <= len(toks); i++ {
-		if i < len(toks) && dep[i] == 0 && word(toks[i]) == "BETWEEN" {
+	return splitTopLevel(toks, dep, func(i int) bool {
+		w := word(toks[i])
+		if w == "BETWEEN" {
 			between = true
 		}
-		if i < len(toks) && between && dep[i] == 0 && sep == "AND" && word(toks[i]) == "AND" {
+		if between && sep == "AND" && w == "AND" {
 			between = false
-			continue
+			return false
 		}
-		if i == len(toks) || dep[i] == 0 && (word(toks[i]) == sep || sep == "AND" && isOperator(toks[i], "&&")) {
-			out = append(out, toks[start:i])
-			start = i + 1
-		}
-	}
-	return out
+		return w == sep || sep == "AND" && isOperator(toks[i], "&&")
+	})
 }
 
 // trueTerm reports whether a condition without a top-level OR or AND
@@ -118,12 +113,9 @@ func stripCasts(toks []Token) (value []Token, toBool bool) {
 		switch {
 		case cast > 0:
 			// Each part after a top-level "::" is a type.
-			start := cast + 1
-			for j := start; j <= len(toks); j++ {
-				if j == len(toks) || dep[j] == 0 && isOperator(toks[j], "::") {
-					toBool = toBool || boolType(toks[start:j])
-					start = j + 1
-				}
+			types := toks[cast+1:]
+			for _, part := range splitTopLevel(types, dep[cast+1:], func(j int) bool { return isOperator(types[j], "::") }) {
+				toBool = toBool || boolType(part)
 			}
 			toks = toks[:cast]
 		case len(toks) > 2 && isPunct(toks[0], "(") && isPunct(toks[len(toks)-1], ")") && closes(toks):
@@ -181,20 +173,6 @@ func boolValue(s string) (value, ok bool) {
 		}
 	}
 	return false, false
-}
-
-func isOperator(t Token, s string) bool { return t.Kind == Operator && t.Text == s }
-
-// closes reports whether the first token's parenthesis closes at the
-// last token.
-func closes(toks []Token) bool {
-	dep := depths(toks)
-	for i := 1; i < len(toks)-1; i++ {
-		if dep[i] == 0 {
-			return false
-		}
-	}
-	return true
 }
 
 // truthy reports whether t is a true constant: TRUE, a number but 0, or,
@@ -274,14 +252,8 @@ func trueIn(left, list []Token) bool {
 		return false // NULL IN (...) is NULL, never true
 	}
 	inner := list[1 : len(list)-1]
-	dep := depths(inner)
-	start := 0
-	for i := 0; i <= len(inner); i++ {
-		if i < len(inner) && (dep[i] != 0 || !isPunct(inner[i], ",")) {
-			continue
-		}
-		item, _ := stripCasts(inner[start:i])
-		start = i + 1
+	for _, item := range splitTopLevel(inner, depths(inner), func(i int) bool { return isPunct(inner[i], ",") }) {
+		item, _ := stripCasts(item)
 		same := sameTokens(left, item) || sameColumn(left, item) || constantsCompare(left, item, "=")
 		switch {
 		case !not && same:

@@ -172,4 +172,4 @@ func (oracleEngine) BackupChoices() BackupChoices {
 }
 
 func (oracleEngine) BackupScope() BackupScope        { return BackupScopeSchema }
-func (oracleEngine) BackupToolChecksCAOnly(*DB) bool { return false }
+func (oracleEngine) backupToolChecksCAOnly(*DB) bool { return false }

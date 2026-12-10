@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRedactSecrets(t *testing.T) {
@@ -76,6 +77,46 @@ func TestRedactRedisArgs(t *testing.T) {
 	}
 	if out := Redis([]string{"SENTINEL", "SET", "mymaster", "quorum", "2"}); out != "SENTINEL SET mymaster quorum 2" {
 		t.Errorf("a sentinel setting that is no secret was hidden: %s", out)
+	}
+}
+
+// Secrets reads a Redis command written as text by the same rules Redis
+// reads its arguments by: every secret setting, at any pair.
+func TestSecretsRedisConfigSet(t *testing.T) {
+	for _, c := range []struct{ in, secret, keep string }{
+		{"CONFIG SET tls-key-file-pass hunter22", "hunter22", "CONFIG SET tls-key-file-pass •••"},
+		{"CONFIG SET tls-client-key-file-pass hunter22", "hunter22", "CONFIG SET tls-client-key-file-pass •••"},
+		{"CONFIG SET maxmemory 1 requirepass hunter22", "hunter22", "CONFIG SET maxmemory 1 requirepass •••"},
+		{`CONFIG SET requirepass "two words"`, "words", "CONFIG SET requirepass •••"},
+		{`config set masterauth 'it is me'`, "it is me", "config set masterauth •••"},
+		{"CONFIG SET maxmemory 1gb masteruser repl masterauth hunter22", "hunter22", "maxmemory 1gb masteruser ••• masterauth •••"},
+		{"ERR in CONFIG SET maxmemory 1gb requirepass hunter22", "hunter22", "ERR in CONFIG SET maxmemory 1gb requirepass •••"},
+		{`SENTINEL SET "my master" auth-pass hunter22`, "hunter22", `SENTINEL SET "my master" auth-pass •••`},
+		{"SENTINEL CONFIG SET resolve-hostnames yes sentinel-pass hunter22", "hunter22", "resolve-hostnames yes sentinel-pass •••"},
+		{"ACL SETUSER bob on #5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8", "5e8848", "ACL SETUSER bob on #•••"},
+		// A newline inside a command is a space.
+		{"CONFIG SET\nrequirepass hunter22", "hunter22", "CONFIG SET\nrequirepass •••"},
+		// Fields split as redis-cli splits them: \' inside single quotes,
+		// and a quote that starts mid-word.
+		{`CONFIG SET requirepass 'it\'s secret'`, "secret", "CONFIG SET requirepass •••"},
+		{`CONFIG SET requirepass hunter"22 x"`, `x"`, "CONFIG SET requirepass •••"},
+		// A command quoted inside a hidden value is hidden with it.
+		{`SENTINEL SET m auth-pass "x config set requirepass y"`, "x config", "SENTINEL SET m auth-pass •••"},
+	} {
+		if out := Secrets(c.in); strings.Contains(out, c.secret) || !strings.Contains(out, c.keep) {
+			t.Errorf("%q became %q", c.in, out)
+		}
+	}
+	for _, s := range []string{
+		"CONFIG SET maxmemory 1gb",
+		"CONFIG GET requirepass",
+		"SENTINEL SET mymaster quorum 2",
+		"SELECT config, requirepass FROM settings",
+		"UPDATE config SET name = 'requirepass', value = 'x'",
+	} {
+		if out := Secrets(s); out != s {
+			t.Errorf("%q became %q", s, out)
+		}
 	}
 }
 
@@ -245,6 +286,43 @@ func BenchmarkSecretsLargeInsert(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		Secrets(s)
+	}
+}
+
+// repeatedConfigWord is a one-line INSERT of about size bytes whose rows
+// each hold the word config.
+func repeatedConfigWord(size int) string {
+	var b strings.Builder
+	b.WriteString("INSERT INTO settings (name, value) VALUES ")
+	for i := 0; b.Len() < size; i++ {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString("('config','v')")
+	}
+	return b.String()
+}
+
+func BenchmarkSecretsRepeatedConfigWord(b *testing.B) {
+	for _, size := range []int{68 << 10, 136 << 10} {
+		s := repeatedConfigWord(size)
+		b.Run(fmt.Sprintf("%dKB", size>>10), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				Secrets(s)
+			}
+		})
+	}
+}
+
+// The text is read once, not once per word config: a quadratic walk took
+// seconds here, far over the bound even on a slow runner.
+func TestSecretsRepeatedConfigWordIsFast(t *testing.T) {
+	s := repeatedConfigWord(136 << 10)
+	start := time.Now()
+	Secrets(s)
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("Secrets took %v on %d bytes", took, len(s))
 	}
 }
 

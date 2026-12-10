@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/db"
-	"dgopher/internal/storage"
 )
 
 // Save writes connections without secrets and without the app's ID
@@ -245,9 +245,9 @@ func TestStorageCredentialsRoundTripWithoutSecret(t *testing.T) {
 	}
 
 	const secret = "wJalrXUtnFEMI-secret"
-	p.StorageCredentials = []storage.Credential{
-		{ID: "lake", Name: "Lake", Kind: storage.S3, Scope: "s3://lake/", Env: db.Production, SignIn: storage.Keys, Region: "eu-west-1", KeyID: "AKIA1", Secret: secret},
-		{ID: "archive", Name: "Archive", Kind: storage.S3, Scope: "s3://archive/", SignIn: storage.AWSChain, Profile: "ops"},
+	p.StorageCredentials = []cloudstorage.Credential{
+		{ID: "lake", Name: "Lake", Kind: cloudstorage.S3, Scope: "s3://lake/", Env: db.Production, SignIn: cloudstorage.Keys, Region: "eu-west-1", KeyID: "AKIA1", Secret: secret},
+		{ID: "archive", Name: "Archive", Kind: cloudstorage.S3, Scope: "s3://archive/", SignIn: cloudstorage.AWSChain, Profile: "ops"},
 	}
 	if err := p.Save([]db.Config{cfg}); err != nil {
 		t.Fatal(err)
@@ -264,7 +264,7 @@ func TestStorageCredentialsRoundTripWithoutSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer loaded.Close()
-	want := []storage.Credential{p.StorageCredentials[1], p.StorageCredentials[0]}
+	want := []cloudstorage.Credential{p.StorageCredentials[1], p.StorageCredentials[0]}
 	want[1].Secret = ""
 	if !reflect.DeepEqual(loaded.StorageCredentials, want) || !reflect.DeepEqual(pc.StorageCredentials, want) {
 		t.Fatalf("read back %+v, want %+v", loaded.StorageCredentials, want)

@@ -19,6 +19,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/project"
 	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/servers"
 	"dgopher/internal/ui/dashboard"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/panes"
@@ -84,7 +85,7 @@ func TestScreenshots(t *testing.T) {
 	tt.SetDark(true)
 	tt.SetScale(2)
 	a.openSampleIn(p)
-	testutil.WaitFor(t, tt, "the sample", func() bool { return a.tabs().Len() == 1 })
+	testutil.WaitFor(t, tt, "the sample", func() bool { return a.current.tabs().Len() == 1 })
 	a.closeTab(0)
 	shop := a.projectConns(p)[0]
 	shop.Config.Name = "shop"
@@ -212,7 +213,7 @@ LIMIT 10;
 
 	// The question left unanswered covers the screens below.
 	a.confirm = nil
-	a.closeTab(a.tabs().Len() - 1)
+	a.closeTab(a.current.tabs().Len() - 1)
 
 	// The changes of a grid edit, as SQL to review before they are applied.
 	a.OpenTable(shop, "", orders, dataview.PageData)
@@ -240,9 +241,9 @@ LIMIT 10;
 
 	// The audit log of the project.
 	a.openAuditOf(p)
-	testutil.WaitFor(t, tt, "the log", func() bool { return a.history.audit != nil && a.history.audit.read })
+	testutil.WaitFor(t, tt, "the log", func() bool { return a.dialogSlots.history.audit != nil && a.dialogSlots.history.audit.read })
 	shot(tt, "audit-log")
-	a.history = nil
+	a.dialogSlots.history = nil
 
 	notebookShots(t, a, tt, p, shop, q, shot)
 }
@@ -286,7 +287,7 @@ ORDER BY units DESC;
 
 	// Two groups: the editor and its result, the dashboard beside.
 	a.closeTabOf(nb)
-	a.window.tabs().Select(q)
+	a.current.tabs().Select(q)
 	a.openDashboard(p, dashboard.File(p, "", "Sales overview"))
 	a.splitTab(a.main, a.main.panes.Focused(), panes.Right)
 	a.main.panes.Groups()[0].Tabs.Select(q)
@@ -300,7 +301,7 @@ ORDER BY units DESC;
 	// read, and SQL to insert. Shown as written, without an agent.
 	defer func() { widgets.ShadersWithoutGPU = false }()
 	widgets.ShadersWithoutGPU = true
-	a.window.tabs().Select(q)
+	a.current.tabs().Select(q)
 	q.ToggleChat()
 	tt.Frame()
 	q.Chat().Load([]agent.Item{
@@ -382,7 +383,7 @@ ORDER BY revenue DESC;
 	// A Redis database: its keys, and a hash opened.
 	t.Run("redis", func(t *testing.T) {
 		a, tt := start(t)
-		cfg := db.Config{ID: "cache", Name: "cache", Engine: db.Redis, Host: "127.0.0.1", Port: 16379, Database: "3", Env: db.Development}
+		cfg := db.Config{ID: "cache", Name: "cache", Engine: db.Redis, Host: servers.Host, Port: servers.Redis.Port, Database: "3", Env: db.Development}
 		ctx := context.Background()
 		kv, err := db.OpenRedis(ctx, cfg, nil)
 		if err != nil {

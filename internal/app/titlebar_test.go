@@ -29,7 +29,7 @@ func TestTitleBar(t *testing.T) {
 		t.Fatalf("%v; texts %q", err, tt.Texts())
 	}
 	tt.Frame()
-	if !a.shortcutsOpen {
+	if !a.shortcutsDialog.open {
 		t.Fatal("Keyboard Shortcuts did not open the list")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -38,11 +38,11 @@ func TestTitleBar(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.palette == nil || a.palette.tables {
-		t.Fatalf("the search opened %+v", a.palette)
+	if a.dialogSlots.palette == nil || a.dialogSlots.palette.tables {
+		t.Fatalf("the search opened %+v", a.dialogSlots.palette)
 	}
 	tt.Key(0, ui.KeyEscape)
-	if a.palette != nil {
+	if a.dialogSlots.palette != nil {
 		t.Fatal("Escape left the palette open")
 	}
 
@@ -77,8 +77,8 @@ func TestCmdSlashCommentsInEditor(t *testing.T) {
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeySlash)
 	tt.Frame()
-	if a.shortcutsOpen || q.Editor.Text() != "-- SELECT 1;" {
-		t.Fatalf("⌘/: list of keys open %v, text %q", a.shortcutsOpen, q.Editor.Text())
+	if a.shortcutsDialog.open || q.Editor.Text() != "-- SELECT 1;" {
+		t.Fatalf("⌘/: list of keys open %v, text %q", a.shortcutsDialog.open, q.Editor.Text())
 	}
 }
 

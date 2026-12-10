@@ -11,7 +11,7 @@ import (
 	"dgopher/internal/audit"
 	"dgopher/internal/redact"
 	"dgopher/internal/safety"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 )
 
@@ -42,7 +42,7 @@ func (t *CollectionTab) Save() {
 	}
 	plan, err := t.edits.plan(t.read, t.Collection)
 	if err != nil {
-		t.a.ShowError("Not saved", err.Error())
+		t.a.ShowReport(widgets.ErrorReportOf("Not saved", err))
 		return
 	}
 	// One verdict for all: refused when any is, asking for every reason,
@@ -91,7 +91,7 @@ func (t *CollectionTab) apply(plan savePlan) {
 	t.saving, t.saveStop, t.saveStart = true, stop, time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
 	title := fmt.Sprintf("Saving %s to %s: stopping rolls back what a transaction holds", widgets.Count(len(plan.edits), "change"), t.Title())
-	dataview.RunJob(t.a, t.conn, title, cancel, func() { t.saving = false }, func() func() {
+	host.RunJob(t.a, t.conn, title, cancel, func() { t.saving = false }, func() func() {
 		defer cancel()
 		start := time.Now()
 		res, err := d.ApplyEdits(ctx, database, coll, plan.edits, stop)

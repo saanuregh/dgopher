@@ -157,7 +157,7 @@ func (cockroachdbEngine) ColorHex() string     { return "#6933ff" }
 func (cockroachdbEngine) Mark() string         { return "CR" }
 func (cockroachdbEngine) DefaultPort() int     { return 26257 }
 func (cockroachdbEngine) DefaultUser() string  { return "root" }
-func (cockroachdbEngine) URLSchemes() []string { return []string{"cockroachdb", "cockroach"} }
+func (cockroachdbEngine) urlSchemes() []string { return []string{"cockroachdb", "cockroach"} }
 
 func (cockroachdbEngine) CreateFile(context.Context, string) error { return noFileError(CockroachDB) }
 
@@ -166,7 +166,7 @@ func (cockroachdbEngine) CreateFile(context.Context, string) error { return noFi
 // runs the change after its own commit.
 func (cockroachdbEngine) TransactionalDDL() bool { return false }
 
-func (cockroachdbEngine) ReplacesPrimaryKeyAtOnce() bool { return true }
+func (cockroachdbEngine) replacesPrimaryKeyAtOnce() bool { return true }
 
 // commitsImplicitlyWords: CockroachDB commits the open transaction before
 // the statements that change the schema, privileges or statistics.
@@ -200,17 +200,17 @@ func (cockroachdbEngine) Explain(statement string, analyze bool) (ExplainRun, bo
 	return explainWithPrefix("EXPLAIN (VERBOSE) ", statement), true
 }
 
-func (cockroachdbEngine) ParsePlan(_ []string, rows [][]any) (*Plan, bool) {
+func (cockroachdbEngine) parsePlan(_ []string, rows [][]any) (*Plan, bool) {
 	return parseCockroachPlan(planText(rows))
 }
 
-func (c cockroachdbEngine) ScanCheck(statement string) (ExplainRun, bool) {
+func (c cockroachdbEngine) scanCheck(statement string) (ExplainRun, bool) {
 	return c.Explain(statement, false)
 }
 
-// ScansOf takes a scan of every span of its table, whose estimated row
+// scansOf takes a scan of every span of its table, whose estimated row
 // count is the rows it reads.
-func (cockroachdbEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
+func (cockroachdbEngine) scansOf(names [][]string, rows [][][]any) []Scan {
 	return planScans(CockroachDB, names, rows, func(n *PlanNode) (Scan, bool) {
 		if n.Op != "scan" || n.Prop("spans") != "FULL SCAN" {
 			return Scan{}, false
@@ -219,11 +219,11 @@ func (cockroachdbEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
 	})
 }
 
-// TableRowsSQL is "": the plan tells the rows of its scans, or, without
+// tableRowsSQL is "": the plan tells the rows of its scans, or, without
 // the table's statistics, nothing does.
-func (cockroachdbEngine) TableRowsSQL([]Scan) (string, []any) { return "", nil }
+func (cockroachdbEngine) tableRowsSQL([]Scan) (string, []any) { return "", nil }
 
-func (cockroachdbEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
+func (cockroachdbEngine) advisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
 	for _, p := range n.Props {
 		if p[0] == "index recommendation" {
 			add(n, "CockroachDB recommends an index: %s", p[1]).SQL = p[1]

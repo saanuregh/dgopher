@@ -86,73 +86,7 @@ func (g *Grid) passes(row []any) bool {
 
 // condSQL writes a filter of a column as SQL of an engine.
 func condSQL(d db.Dialect, e db.Engine, column string, c rowCond) string {
-	return condExprSQL(e, d.Quote(column), c)
-}
-
-// condExprSQL writes a condition on a column already written as SQL, as
-// a joined table's, alias.column.
-func condExprSQL(e db.Engine, col string, c rowCond) string {
-	lit := func(v any) string { return db.Literal(e, v) }
-	switch c.op {
-	case "null":
-		return col + " IS NULL"
-	case "notnull":
-		return col + " IS NOT NULL"
-	case "in", "notin":
-		var vals []string
-		null := false
-		for _, v := range c.vals {
-			if v == nil {
-				null = true
-				continue
-			}
-			vals = append(vals, lit(v))
-		}
-		list := " (" + strings.Join(vals, ", ") + ")"
-		if c.op == "notin" {
-			// A row with NULL stays unless NULL is one of the values left out.
-			switch {
-			case null && len(vals) == 0:
-				return col + " IS NOT NULL"
-			case null:
-				return col + " NOT IN" + list
-			}
-			return "(" + col + " NOT IN" + list + " OR " + col + " IS NULL)"
-		}
-		switch {
-		case null && len(vals) == 0:
-			return col + " IS NULL"
-		case null:
-			return "(" + col + " IN" + list + " OR " + col + " IS NULL)"
-		}
-		return col + " IN" + list
-	case "contains":
-		return likeSQL(e, col, "%", c.vals[0], "%", false)
-	case "notcontains":
-		return likeSQL(e, col, "%", c.vals[0], "%", true)
-	case "prefix":
-		return likeSQL(e, col, "", c.vals[0], "%", false)
-	case "suffix":
-		return likeSQL(e, col, "%", c.vals[0], "", false)
-	case "between":
-		return col + " BETWEEN " + lit(c.vals[0]) + " AND " + lit(c.vals[1])
-	}
-	return col + " " + c.op + " " + lit(c.vals[0])
-}
-
-// likeSQL matches a column's text, ignoring case where the engine can,
-// against a value with wildcards before and after it: the value's own %
-// and _ are text, escaped with a backslash, the escape of PostgreSQL,
-// MySQL and ClickHouse, and named for SQLite and DuckDB, which have none.
-func likeSQL(e db.Engine, col, before string, value any, after string, not bool) string {
-	r, ok := db.SQL(e)
-	if !ok {
-		// Unreached: every caller quotes col with the engine's Dialect,
-		// which only an engine with SQL rules has.
-		return ""
-	}
-	escaped := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(db.Display(value))
-	return r.LikeFilterSQL(col, db.Literal(e, before+escaped+after), not)
+	return db.ConditionSQL(e, d.Quote(column), c.op, c.vals)
 }
 
 // filterMenu is the Filter submenu of a cell: its value, or the values
@@ -493,7 +427,7 @@ func (g *Grid) filterOn(src *Source, col int) string {
 	var parts []string
 	for _, c := range g.conds {
 		if c.col == col {
-			parts = append(parts, condExprSQL(db.Engine(""), src.Cols[col].Name, c))
+			parts = append(parts, db.ConditionSQL(db.Engine(""), src.Cols[col].Name, c.op, c.vals))
 		}
 	}
 	if g.sqlFilter != nil {

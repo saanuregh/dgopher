@@ -8,7 +8,7 @@ import (
 
 	"dgopher/internal/audit"
 	"dgopher/internal/db"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -64,7 +64,7 @@ func (r *Tab) listenTo(names string) {
 	kv, cfg := r.conn.KV(), r.conn.Config
 	messages := feed[db.PubSubMessage]{keep: pubSubKeep}
 	go func() {
-		defer dataview.RecoverBackground(r.a.Post, r.a.ShowReport, func() { p.cancel = nil })
+		defer host.RecoverBackground(r.a.Post, r.a.ShowReport, func() { p.cancel = nil })
 		defer cancel()
 		done := make(chan struct{})
 		go messages.run(done, func(batch []db.PubSubMessage) {
@@ -170,7 +170,7 @@ func (r *Tab) pubSubView(c *ui.Context) {
 			ui.List(c, &p.list, len(p.messages), func(i int) {
 				m := p.messages[i]
 				ui.Row(c).Padding(1, 12).Gap(10).Children(func() {
-					ui.Text(c, m.At.Format("15:04:05.000")).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(pal.Muted)
+					widgets.EventTime(c, m.At)
 					channel := m.Channel
 					if m.Pattern != "" {
 						channel += " (" + m.Pattern + ")"

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"dgopher/internal/sqltext"
+	"dgopher/internal/testutil/servers"
 )
 
 // Plans as TimescaleDB 2.31 printed them, by EXPLAIN (VERBOSE, FORMAT
@@ -166,7 +167,7 @@ const (
 // filter run as chunks decompress is the step's detail.
 func TestTimescaleDBParsePlan(t *testing.T) {
 	r, _ := SQL(TimescaleDB)
-	p, ok := r.ParsePlan(nil, [][]any{{timescaleChunkAppend}})
+	p, ok := r.parsePlan(nil, [][]any{{timescaleChunkAppend}})
 	if !ok {
 		t.Fatal("not parsed")
 	}
@@ -176,7 +177,7 @@ func TestTimescaleDBParsePlan(t *testing.T) {
 	if !slices.Equal(ops, want) {
 		t.Errorf("steps %q, want %q", ops, want)
 	}
-	p, ok = r.ParsePlan(nil, [][]any{{timescaleVectorizedFilter}})
+	p, ok = r.parsePlan(nil, [][]any{{timescaleVectorizedFilter}})
 	if !ok || p.Root.Op != "Custom Scan (ColumnarScan)" || p.Root.Detail != "Vectorized Filter: (_hyper_5_16_chunk.v > '0.5'::double precision)" ||
 		p.Root.Target != "_hyper_5_16_chunk" {
 		t.Errorf("%+v", p.Root)
@@ -184,10 +185,10 @@ func TestTimescaleDBParsePlan(t *testing.T) {
 	// PostgreSQL names any extension's custom scan by its provider, as
 	// Citus's; the vectorized filter is TimescaleDB's alone.
 	pg, _ := SQL(Postgres)
-	if p, _ := pg.ParsePlan(nil, [][]any{{timescaleChunkAppend}}); p.Root.Children[0].Op != "Custom Scan (ChunkAppend)" {
+	if p, _ := pg.parsePlan(nil, [][]any{{timescaleChunkAppend}}); p.Root.Children[0].Op != "Custom Scan (ChunkAppend)" {
 		t.Errorf("PostgreSQL's step %q", p.Root.Children[0].Op)
 	}
-	if p, _ := pg.ParsePlan(nil, [][]any{{timescaleVectorizedFilter}}); p.Root.Detail != "" {
+	if p, _ := pg.parsePlan(nil, [][]any{{timescaleVectorizedFilter}}); p.Root.Detail != "" {
 		t.Errorf("PostgreSQL's detail %q", p.Root.Detail)
 	}
 }
@@ -386,7 +387,7 @@ var timescaleSetup = []string{
 // a materialized view; its chunks and jobs are items. The definitions of
 // the hypertable, the aggregate and the jobs make them again, as they were.
 func TestIntegrationTimescaleDBCatalog(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d := open(t, fixtureOf(t, TimescaleDB))
 	mustExec(t, d, timescaleSetup...)
@@ -496,7 +497,7 @@ func TestIntegrationTimescaleDBCatalog(t *testing.T) {
 // A schema's chunks list the newest timescaleChunkItems, and an item
 // saying how many more there are, whose definition says where they are.
 func TestIntegrationTimescaleDBChunksCapped(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d := open(t, fixtureOf(t, TimescaleDB))
 	mustExec(t, d, timescaleSetup...)
@@ -538,7 +539,7 @@ func (f timescaleCatalogFailing) QueryContext(ctx context.Context, query string,
 // as PostgreSQL's: its objects unmarked, its items without chunks and
 // jobs, and a hypertable's definition PostgreSQL's, saying what it lacks.
 func TestIntegrationTimescaleDBCatalogFailing(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d := open(t, fixtureOf(t, TimescaleDB))
 	mustExec(t, d, timescaleSetup...)
@@ -566,7 +567,7 @@ func TestIntegrationTimescaleDBCatalogFailing(t *testing.T) {
 // Search finds a hypertable, not its chunks in TimescaleDB's own schemas,
 // nor TimescaleDB's views.
 func TestIntegrationTimescaleDBSearch(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d := open(t, fixtureOf(t, TimescaleDB))
 	mustExec(t, d, timescaleSetup...)
@@ -591,7 +592,7 @@ func TestIntegrationTimescaleDBSearch(t *testing.T) {
 // as PostgreSQL's; one that created it identifies by its version, set as
 // PostgreSQL or as TimescaleDB.
 func TestIntegrationTimescaleDBIdentify(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d := open(t, fixtureOf(t, TimescaleDB))
 	var installed string
@@ -640,7 +641,7 @@ func TestIntegrationTimescaleDBIdentify(t *testing.T) {
 
 // The Jobs page lists the database's jobs, with how their runs went.
 func TestIntegrationTimescaleDBActivity(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d := open(t, fixtureOf(t, TimescaleDB))
 	mustExec(t, d, timescaleSetup...)
@@ -676,7 +677,7 @@ func TestIntegrationTimescaleDBActivity(t *testing.T) {
 // extension, and into one that has; after it, TimescaleDB is no longer
 // told a restore runs.
 func TestIntegrationTimescaleDBBackup(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	for _, tool := range []string{"pg_dump", "pg_restore"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("%s is not installed", tool)
@@ -736,7 +737,7 @@ func TestIntegrationTimescaleDBBackup(t *testing.T) {
 // timescaledb_pre_restore(), saying it needs one, and runs neither the
 // tool nor timescaledb_post_restore(): the refused call changed nothing.
 func TestIntegrationTimescaleDBRestoreNeedsSuperuser(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d := open(t, fixtureOf(t, TimescaleDB))
 	d.SQL.ExecContext(ctx, "DROP ROLE IF EXISTS it_ts_plain")

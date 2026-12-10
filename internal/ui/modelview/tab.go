@@ -16,6 +16,7 @@ import (
 	"dgopher/internal/lists"
 	"dgopher/internal/project"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -179,7 +180,7 @@ func (t *Tab) update() {
 			return
 		}
 		pool := cn.PoolFor(src.Database)
-		dataview.BackgroundResetOnPanic(t.h, func() { t.updating = false }, func() func() {
+		host.BackgroundResetOnPanic(t.h, func() { t.updating = false }, func() func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
 			var tables []db.TableDesign

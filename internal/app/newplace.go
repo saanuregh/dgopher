@@ -33,7 +33,7 @@ func (a *App) newEditor() {
 	default:
 		p := &paletteState{open: true, places: true, shownQ: "\x00"}
 		a.listPlaces(p)
-		a.palette = p
+		a.dialogSlots.palette = p
 	}
 }
 

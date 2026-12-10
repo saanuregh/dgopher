@@ -16,6 +16,13 @@ var Changelog string
 // bundle's; tests set their own.
 var appVersion = func() string { return "" }
 
+// whatsNewDialog is the release notes dialog: whether it shows, and the
+// notes it shows.
+type whatsNewDialog struct {
+	open  bool
+	notes string
+}
+
 // checkWhatsNew records the running version as seen, first opening its
 // release notes when it is newer than the version that ran before. A first
 // install, which had no settings file, and a downgrade show nothing; so
@@ -31,7 +38,7 @@ func (a *App) checkWhatsNew(firstInstall bool) {
 	tourBanner := !a.settings.TourDone && a.main.tabCount() == 0
 	if !firstInstall && !tourBanner &&
 		(a.settings.LastSeenVersion == "" || changelog.Newer(v, a.settings.LastSeenVersion)) {
-		a.whatsNewOpen, a.whatsNewNotes = true, notes
+		a.whatsNewDialog.open, a.whatsNewDialog.notes = true, notes
 	}
 	a.settings.LastSeenVersion = v
 	a.SaveSettings()
@@ -39,14 +46,14 @@ func (a *App) checkWhatsNew(firstInstall bool) {
 
 // openWhatsNew shows the running version's release notes, when it has any.
 func (a *App) openWhatsNew() {
-	a.whatsNewNotes = changelog.Section(Changelog, appVersion())
-	a.whatsNewOpen = a.whatsNewNotes != ""
+	a.whatsNewDialog.notes = changelog.Section(Changelog, appVersion())
+	a.whatsNewDialog.open = a.whatsNewDialog.notes != ""
 }
 
 func (a *App) whatsNewView(c *ui.Context) {
 	pal := widgets.PaletteOf(c)
 	v := appVersion()
-	open := a.whatsNewOpen
+	open := a.whatsNewDialog.open
 	widgets.Dialog(c, &open, widgets.DialogMedium, func(panel ui.Element) {
 		_, h := c.Size()
 		panel.MaxHeight(min(680, h-60)).Label("What's New in DGopher")
@@ -56,7 +63,7 @@ func (a *App) whatsNewView(c *ui.Context) {
 		}).AlignItems(ui.Baseline)
 		ui.Scroll(c).Shrink(1).Children(func() {
 			widgets.DialogBody(c, func() {
-				markdown.View(c, a.whatsNewNotes, &markdown.Options{WrapCode: true}).FillWidth()
+				markdown.View(c, a.whatsNewDialog.notes, &markdown.Options{WrapCode: true}).FillWidth()
 			}).FillWidth()
 		})
 		widgets.DialogActions(c, func() {
@@ -66,5 +73,5 @@ func (a *App) whatsNewView(c *ui.Context) {
 			}
 		})
 	})
-	a.whatsNewOpen = open
+	a.whatsNewDialog.open = open
 }

@@ -27,6 +27,7 @@ import (
 	"dgopher/internal/sshtunnel"
 	"dgopher/internal/sshtunnel/sshtest"
 	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/pins"
 	"dgopher/internal/testutil/redisserver"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
@@ -51,22 +52,22 @@ func connectingConn(a *App, e db.Engine) *connection.Conn {
 // its navigator node opened.
 func openedOn(a *App, cn *connection.Conn, tabs int) string {
 	kind := "none"
-	if n := a.tabs().Len(); n > tabs {
-		switch a.tabs().At(n - 1).(type) {
+	if n := a.current.tabs().Len(); n > tabs {
+		switch a.current.tabs().At(n - 1).(type) {
 		case *query.Tab:
 			kind = "editor"
 		default:
-			kind = fmt.Sprintf("%T", a.tabs().At(n-1))
+			kind = fmt.Sprintf("%T", a.current.tabs().At(n-1))
 		}
 	}
 	node := navNode{kind: nodeConn, conn: cn.Config.ID}
-	return fmt.Sprintf("tabs+%d (%s) waiting=%d node open=%v", a.tabs().Len()-tabs, kind, len(cn.Waiters), a.nav.tree.Open.Has(node))
+	return fmt.Sprintf("tabs+%d (%s) waiting=%d node open=%v", a.current.tabs().Len()-tabs, kind, len(cn.Waiters), a.nav.tree.Open.Has(node))
 }
 
 // The key browser opens instead of an editor for a key-value engine, and
 // the console for a document engine (app.go NewQueryTab).
 func TestPinNewQueryTabByEngine(t *testing.T) {
-	pinValues(t, "new query tab", map[string]string{
+	pins.Values(t, "new query tab", map[string]string{
 		"postgres":   "tabs+1 (editor) waiting=1 node open=false",
 		"mysql":      "tabs+1 (editor) waiting=1 node open=false",
 		"clickhouse": "tabs+1 (editor) waiting=1 node open=false",
@@ -79,7 +80,7 @@ func TestPinNewQueryTabByEngine(t *testing.T) {
 		a := newTestApp(t)
 		for _, e := range pinEngines {
 			cn := connectingConn(a, e)
-			tabs := a.tabs().Len()
+			tabs := a.current.tabs().Len()
 			a.NewQueryTab(cn, "", "")
 			add(string(e), openedOn(a, cn, tabs))
 		}
@@ -90,7 +91,7 @@ func TestPinNewQueryTabByEngine(t *testing.T) {
 // console for MongoDB, and opens the node to connect it for the others
 // (nav.go activate).
 func TestPinActivateConnectionByEngine(t *testing.T) {
-	pinValues(t, "activate connection", map[string]string{
+	pins.Values(t, "activate connection", map[string]string{
 		"postgres":   "tabs+0 (none) waiting=1 node open=true",
 		"mysql":      "tabs+0 (none) waiting=1 node open=true",
 		"clickhouse": "tabs+0 (none) waiting=1 node open=true",
@@ -103,7 +104,7 @@ func TestPinActivateConnectionByEngine(t *testing.T) {
 		a := newTestApp(t)
 		for _, e := range pinEngines {
 			cn := connectingConn(a, e)
-			tabs := a.tabs().Len()
+			tabs := a.current.tabs().Len()
 			a.activate(navNode{kind: nodeConn, conn: cn.Config.ID})
 			add(string(e), openedOn(a, cn, tabs))
 		}
@@ -113,7 +114,7 @@ func TestPinActivateConnectionByEngine(t *testing.T) {
 // A Redis or MongoDB connection's node has no children; the others' show
 // their state (nav.go navChildren).
 func TestPinConnectionNodeChildrenByEngine(t *testing.T) {
-	pinValues(t, "connection node children", map[string]string{
+	pins.Values(t, "connection node children", map[string]string{
 		"postgres":   "[\"Connecting…\"]",
 		"mysql":      "[\"Connecting…\"]",
 		"clickhouse": "[\"Connecting…\"]",
@@ -141,7 +142,7 @@ func TestPinConnectionNodeChildrenByEngine(t *testing.T) {
 // console for MongoDB and the SQL tools for the others; its Connect opens
 // the key browser for Redis and the console for MongoDB (nav.go navMenu).
 func TestPinConnectionMenuByEngine(t *testing.T) {
-	pinValues(t, "connection menu", map[string]string{
+	pins.Values(t, "connection menu", map[string]string{
 		"postgres menu":      "Connect | New SQL Editor | Run SQL File… | Search Objects… | Server Activity | Users and Privileges | Catalog Queries | - | Back Up… | Restore… | - | Edit Connection… | Duplicate | New Folder… | - | Delete Connection…",
 		"postgres connect":   "tabs+0 (none) waiting=1 node open=true",
 		"mysql menu":         "Connect | New SQL Editor | Run SQL File… | Search Objects… | Server Activity | Users and Privileges | Catalog Queries | - | Back Up… | Restore… | - | Edit Connection… | Duplicate | New Folder… | - | Delete Connection…",
@@ -168,7 +169,7 @@ func TestPinConnectionMenuByEngine(t *testing.T) {
 				t.Fatalf("%s: %v: %q", e, err, tt.Texts())
 			}
 			add(string(e)+" menu", strings.Join(tt.Menu(), " | "))
-			tabs := a.tabs().Len()
+			tabs := a.current.tabs().Len()
 			if err := tt.ChooseMenuItem("Connect"); err != nil {
 				t.Fatalf("%s: %v", e, err)
 			}
@@ -180,7 +181,7 @@ func TestPinConnectionMenuByEngine(t *testing.T) {
 // The palette's Open of a connection opens the key browser for Redis, the
 // console for MongoDB and an editor for the others (palette.go).
 func TestPinPaletteOpenByEngine(t *testing.T) {
-	pinValues(t, "palette open", map[string]string{
+	pins.Values(t, "palette open", map[string]string{
 		"postgres":   "tabs+1 (editor) waiting=1 node open=false",
 		"mysql":      "tabs+1 (editor) waiting=1 node open=false",
 		"clickhouse": "tabs+1 (editor) waiting=1 node open=false",
@@ -199,7 +200,7 @@ func TestPinPaletteOpenByEngine(t *testing.T) {
 			if i < 0 {
 				t.Fatalf("%s: no palette item", e)
 			}
-			tabs := a.tabs().Len()
+			tabs := a.current.tabs().Len()
 			a.paletteItems(false)[i].run()
 			add(string(e), openedOn(a, cn, tabs))
 		}
@@ -209,7 +210,7 @@ func TestPinPaletteOpenByEngine(t *testing.T) {
 // The welcome page's row of a connection opens the key browser for Redis,
 // the console for MongoDB and an editor for the others (layout.go welcome).
 func TestPinWelcomeOpenByEngine(t *testing.T) {
-	pinValues(t, "welcome open", map[string]string{
+	pins.Values(t, "welcome open", map[string]string{
 		"postgres":   "tabs+1 (editor) waiting=1 node open=false",
 		"mysql":      "tabs+1 (editor) waiting=1 node open=false",
 		"clickhouse": "tabs+1 (editor) waiting=1 node open=false",
@@ -240,7 +241,7 @@ func TestPinSavedTabKindsByEngine(t *testing.T) {
 		kinds = append(kinds, k)
 	}
 	slices.Sort(kinds)
-	pinValues(t, "saved tab kinds", map[string]string{
+	pins.Values(t, "saved tab kinds", map[string]string{
 		"postgres":   "activity diagram search table users",
 		"mysql":      "activity diagram search table users",
 		"clickhouse": "activity diagram search table users",
@@ -266,7 +267,7 @@ func TestPinSavedTabKindsByEngine(t *testing.T) {
 // cancels a query on the others (activity.go act). An engine without
 // activity pages is given PostgreSQL's, to reach the choice.
 func TestPinActivityStopByEngine(t *testing.T) {
-	pinValues(t, "activity stop", map[string]string{
+	pins.Values(t, "activity stop", map[string]string{
 		"postgres":   "title=\"Cancel this query?\" preview=\"SELECT pg_cancel_backend(42)\"",
 		"mysql":      "title=\"Cancel this query?\" preview=\"KILL QUERY 42\"",
 		"clickhouse": "title=\"Cancel this query?\" preview=\"KILL QUERY WHERE query_id = 42 ASYNC\"",
@@ -298,7 +299,7 @@ func TestPinActivityStopByEngine(t *testing.T) {
 // topology, by engine and topology (connform.go config). The form knows
 // no unknown engine: its label reads as PostgreSQL's.
 func TestPinConnectionFormKeepsRedisFields(t *testing.T) {
-	pinValues(t, "connection form redis fields", map[string]string{
+	pins.Values(t, "connection form redis fields", map[string]string{
 		"postgres Single server sep \"/\"":   "engine=postgres separator=\"\" database=\"3\" redis={Mode: Nodes: Master: SentinelUser: SentinelPassword:}",
 		"postgres Single server sep \":\"":   "engine=postgres separator=\"\" database=\"3\" redis={Mode: Nodes: Master: SentinelUser: SentinelPassword:}",
 		"postgres Cluster sep \"/\"":         "engine=postgres separator=\"\" database=\"3\" redis={Mode: Nodes: Master: SentinelUser: SentinelPassword:}",
@@ -353,7 +354,7 @@ func TestPinConnectionFormKeepsRedisFields(t *testing.T) {
 			for mode := range redisModes {
 				for _, sep := range []string{"/", db.DefaultKeySeparator} {
 					a.openConnForm(nil)
-					f := a.connForm
+					f := a.dialogSlots.connForm
 					f.engine = e.Label()
 					f.cfg.Name, f.cfg.Host, f.cfg.Database = "c", "h", "3"
 					f.cfg.KeySeparator = sep
@@ -362,7 +363,7 @@ func TestPinConnectionFormKeepsRedisFields(t *testing.T) {
 					cfg := f.config()
 					add(fmt.Sprintf("%s %s sep %q", e, redisModeLabels[mode], sep),
 						fmt.Sprintf("engine=%s separator=%q database=%q redis=%+v", cfg.Engine, cfg.KeySeparator, cfg.Database, cfg.Redis))
-					a.connForm = nil
+					a.dialogSlots.connForm = nil
 				}
 			}
 		}
@@ -375,7 +376,7 @@ func TestPinConnectionFormKeepsRedisFields(t *testing.T) {
 // optionsSection, opened).
 func TestPinConnectionFormRedisFieldsShown(t *testing.T) {
 	labels := []string{"Topology", "Key separator", "Statement timeout"}
-	pinValues(t, "connection form redis fields shown", map[string]string{
+	pins.Values(t, "connection form redis fields shown", map[string]string{
 		"postgres":   "Statement timeout",
 		"mysql":      "Statement timeout",
 		"clickhouse": "Statement timeout",
@@ -390,15 +391,15 @@ func TestPinConnectionFormRedisFieldsShown(t *testing.T) {
 		for _, e := range pinEngines {
 			var shown []string
 			a.openConnForm(nil)
-			a.connForm.engine = e.Label()
-			a.connForm.optionsOpen = true
+			a.dialogSlots.connForm.engine = e.Label()
+			a.dialogSlots.connForm.optionsOpen = true
 			tt.Frame()
 			for _, l := range labels {
 				if tt.HasText(l) {
 					shown = append(shown, l)
 				}
 			}
-			a.connForm = nil
+			a.dialogSlots.connForm = nil
 			tt.Frame()
 			add(string(e), strings.Join(shown, ", "))
 		}
@@ -410,7 +411,7 @@ func TestPinConnectionFormRedisFieldsShown(t *testing.T) {
 // stops at Validate in its own opener, which another opener's engine check
 // would stop first.
 func TestPinConnectionTestOpensByEngine(t *testing.T) {
-	pinValues(t, "connection test", map[string]string{
+	pins.Values(t, "connection test", map[string]string{
 		"postgres":   "ok=false a host is required",
 		"mysql":      "ok=false a host is required",
 		"clickhouse": "ok=false a host is required",
@@ -424,7 +425,7 @@ func TestPinConnectionTestOpensByEngine(t *testing.T) {
 		tt := ui.NewTester(a.view, 1200, 800)
 		for _, e := range pinEngines {
 			a.openConnForm(nil)
-			f := a.connForm
+			f := a.dialogSlots.connForm
 			cfg := db.Config{Name: "c", Engine: e}
 			if e.IsFile() {
 				cfg.Database = ":memory:"
@@ -437,7 +438,7 @@ func TestPinConnectionTestOpensByEngine(t *testing.T) {
 				result = strings.Fields(result)[0] + " " + strings.Fields(result)[1] + " " + strings.Fields(result)[2]
 			}
 			add(string(e), fmt.Sprintf("ok=%v %s", f.testOK, result))
-			a.connForm = nil
+			a.dialogSlots.connForm = nil
 		}
 	})
 }
@@ -446,7 +447,7 @@ func TestPinConnectionTestOpensByEngine(t *testing.T) {
 // connection's other nodes and a MongoDB connection's other hosts count,
 // others' do not (connform.go destination and remote).
 func TestPinDestinationByEngine(t *testing.T) {
-	pinValues(t, "destination", map[string]string{
+	pins.Values(t, "destination", map[string]string{
 		"postgres":   "destination=\"127.0.0.1:7000\" remote=false",
 		"mysql":      "destination=\"127.0.0.1:7000\" remote=false",
 		"clickhouse": "destination=\"127.0.0.1:7000\" remote=false",
@@ -468,7 +469,7 @@ func TestPinDestinationByEngine(t *testing.T) {
 // own opener, which another opener's engine check would stop first. The
 // connect is audited either way.
 func TestPinConnectOpensByEngine(t *testing.T) {
-	pinValues(t, "connect", map[string]string{
+	pins.Values(t, "connect", map[string]string{
 		"postgres":   "status=failed err=\"a host is required\" sql=false redis=false doc=false audited=true",
 		"mysql":      "status=failed err=\"a host is required\" sql=false redis=false doc=false audited=true",
 		"clickhouse": "status=failed err=\"a host is required\" sql=false redis=false doc=false audited=true",
@@ -557,8 +558,8 @@ func TestPinSQLConnectState(t *testing.T) {
 	if cn.Version == "" || ev == nil || ev.Detail != "file "+file+", server "+widgets.FirstLine(cn.Version) || ev.Error != "" {
 		t.Fatalf("version %q, connect event %+v", cn.Version, ev)
 	}
-	if cn.DB() == nil || cn.KV() != nil || cn.HeldAt.IsZero() || tlsStateOf(cn.Store) != "" {
-		t.Fatalf("db %v kv %v held at %v tls %q", cn.DB() != nil, cn.KV() != nil, cn.HeldAt, tlsStateOf(cn.Store))
+	if cn.DB() == nil || cn.KV() != nil || cn.HeldAt.IsZero() || cn.TLSState() != "" {
+		t.Fatalf("db %v kv %v held at %v tls %q", cn.DB() != nil, cn.KV() != nil, cn.HeldAt, cn.TLSState())
 	}
 	testutil.WaitFor(t, tt, "the schemas", func() bool { return len(cn.Schemas[""]) > 0 })
 }
@@ -630,7 +631,7 @@ func waitPosted(t *testing.T, a *App) {
 // settle draws the app until its background work is done and applied.
 func settle(t *testing.T, a *App, tt *ui.Tester) {
 	t.Helper()
-	testutil.WaitFor(t, tt, "the background work", func() bool { return a.working.Load() == 0 })
+	testutil.WaitFor(t, tt, "the background work", func() bool { return a.jobs.working.Load() == 0 })
 }
 
 // A SQL connect whose result comes after a disconnect is not applied,
@@ -687,8 +688,8 @@ func TestPinIntegrationRedisConnectState(t *testing.T) {
 	if cn.Version == "" || ev == nil || ev.Detail != want || ev.Error != "" {
 		t.Fatalf("version %q, connect event %+v, want detail %q", cn.Version, ev, want)
 	}
-	if cn.KV() == nil || cn.DB() != nil || cn.HeldAt.IsZero() || tlsStateOf(cn.Store) != "no TLS" || cn.KV().RouteDone() != nil {
-		t.Fatalf("kv %v db %v held at %v tls %q", cn.KV() != nil, cn.DB() != nil, cn.HeldAt, tlsStateOf(cn.Store))
+	if cn.KV() == nil || cn.DB() != nil || cn.HeldAt.IsZero() || cn.TLSState() != "no TLS" || cn.KV().RouteDone() != nil {
+		t.Fatalf("kv %v db %v held at %v tls %q", cn.KV() != nil, cn.DB() != nil, cn.HeldAt, cn.TLSState())
 	}
 	settle(t, a, tt)
 	if len(cn.Schemas) != 0 || len(cn.Loading) != 0 {
@@ -761,7 +762,7 @@ func TestPinIntegrationRedisTunnelLoss(t *testing.T) {
 	if kv == nil || kv.RouteDone() == nil {
 		t.Fatal("connected without the tunnel")
 	}
-	notesBefore := len(a.notes)
+	notesBefore := len(a.notes.list)
 	s.Stop()
 	testutil.WaitFor(t, tt, "the connection to fail", func() bool { return cn.Status == connection.StatusFailed })
 	if cn.ErrKind != db.ProblemTunnelClosed || !strings.Contains(cn.Err, "SSH tunnel closed") || cn.KV() != nil || cn.DB() != nil {
@@ -771,7 +772,7 @@ func TestPinIntegrationRedisTunnelLoss(t *testing.T) {
 	if ev == nil || ev.Detail != "SSH tunnel closed" {
 		t.Fatalf("disconnect event %+v", ev)
 	}
-	added := a.notes[notesBefore:]
+	added := a.notes.list[notesBefore:]
 	if len(added) != 1 || added[0].title != "Lost rd" {
 		t.Fatalf("notes added: %+v", added)
 	}
@@ -870,7 +871,7 @@ func TestPinIntegrationRedisConnectionTest(t *testing.T) {
 	a := newTestApp(t)
 	tt := ui.NewTester(a.view, 1200, 800)
 	a.openConnForm(nil)
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	cfg := redisConfig(t)
 	a.runTest(f, cfg)
 	testutil.WaitFor(t, tt, "the test", func() bool { return !f.testing })

@@ -1,13 +1,14 @@
 package widgets
 
 import (
-	"os"
-	"path/filepath"
+	"path"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"dgopher/internal/testutil/sourcetree"
 )
 
 // A dialog's content is as wide as the width it is given, whichever of
@@ -44,28 +45,12 @@ func TestDialogWidths(t *testing.T) {
 // built elsewhere, or the toolkit's own alert, would have a border, a
 // corner and a fit to the window of its own.
 func TestDialogsShareOneShell(t *testing.T) {
-	root := filepath.Join("..", "..")
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return err
+	sourcetree.Lines(t, func(rel string, n int, line string) {
+		if path.Dir(rel) != "ui/widgets" && strings.Contains(line, "ui.DialogBase(") {
+			t.Errorf("%s:%d: a dialog's panel built outside widgets: %s", rel, n, strings.TrimSpace(line))
 		}
-		src, err := os.ReadFile(path)
-		if err != nil {
-			return err
+		if strings.Contains(line, "ui.AlertDialog(") {
+			t.Errorf("%s:%d: the toolkit's alert, in place of Prompt: %s", rel, n, strings.TrimSpace(line))
 		}
-		rel, _ := filepath.Rel(root, path)
-		here := filepath.Dir(path) == filepath.Join(root, "ui", "widgets")
-		for i, line := range strings.Split(string(src), "\n") {
-			if !here && strings.Contains(line, "ui.DialogBase(") {
-				t.Errorf("%s:%d: a dialog's panel built outside widgets: %s", filepath.ToSlash(rel), i+1, strings.TrimSpace(line))
-			}
-			if strings.Contains(line, "ui.AlertDialog(") {
-				t.Errorf("%s:%d: the toolkit's alert, in place of Prompt: %s", filepath.ToSlash(rel), i+1, strings.TrimSpace(line))
-			}
-		}
-		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 }

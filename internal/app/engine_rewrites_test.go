@@ -12,15 +12,15 @@ import (
 func TestRewrittenEngineConditions(t *testing.T) {
 	for _, e := range pinEngines {
 		r, isSQL := db.SQL(e)
-		// importfile.go: a table made before the rows' transaction.
+		// db.WriteRows: a table made before the rows' transaction.
 		if got, old := db.SchemaChangesCommit(e), e == db.MySQL || e == db.ClickHouse; got != old {
 			t.Errorf("%s: schema changes commit %v, was %v", e, got, old)
 		}
-		// layout.go: the status bar's commit mode.
+		// statusbar.go: the status bar's commit mode.
 		if got, old := e.Transactions(), e.IsSQL() && e != db.ClickHouse; got != old {
 			t.Errorf("%s: transactions %v, was %v", e, got, old)
 		}
-		// transfer.go: how a copy that replaces rows empties the table.
+		// db.EmptyTable: how a copy that replaces rows empties the table.
 		if got, old := isSQL && r.TruncateToEmpty(), e == db.ClickHouse; got != old {
 			t.Errorf("%s: truncate to empty %v, was %v", e, got, old)
 		}

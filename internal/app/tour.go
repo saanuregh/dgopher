@@ -16,6 +16,15 @@ const (
 	tourWorkspace = "workspace"
 )
 
+// tourState is the guided tour: whether it shows, its stop, and the
+// bounds of the parts of the window it shows, as the last frame laid
+// them out.
+type tourState struct {
+	active bool
+	stop   int
+	parts  map[string]ui.Rect
+}
+
 // tourStop is a stop of the guided tour: the part of the window it shows,
 // "" for none, what it says, and what it offers to do.
 type tourStop struct {
@@ -53,23 +62,23 @@ func tourStops() []tourStop {
 // tourPart keeps the bounds a part of the window had, for the tour to
 // show it.
 func (a *App) tourPart(name string, e ui.Element) {
-	if !a.touring {
+	if !a.tour.active {
 		return
 	}
-	if a.tourParts == nil {
-		a.tourParts = map[string]ui.Rect{}
+	if a.tour.parts == nil {
+		a.tour.parts = map[string]ui.Rect{}
 	}
-	a.tourParts[name] = e.Bounds()
+	a.tour.parts[name] = e.Bounds()
 }
 
 // startTour starts the tour at its first stop.
 func (a *App) startTour() {
-	a.tourStop, a.touring = 0, true
+	a.tour.stop, a.tour.active = 0, true
 }
 
 // endTour ends the tour, which the start page then stops offering.
 func (a *App) endTour() {
-	a.touring = false
+	a.tour.active = false
 	if !a.settings.TourDone {
 		a.settings.TourDone = true
 		a.SaveSettings()
@@ -80,9 +89,9 @@ func (a *App) endTour() {
 // shows, and a card saying what it is, beside it.
 func (a *App) tourView(c *ui.Context) {
 	stops := tourStops()
-	a.tourStop = min(a.tourStop, len(stops)-1)
-	stop := stops[a.tourStop]
-	part, shown := a.tourParts[stop.part]
+	a.tour.stop = min(a.tour.stop, len(stops)-1)
+	stop := stops[a.tour.stop]
+	part, shown := a.tour.parts[stop.part]
 	shown = shown && part.W > 0 && part.H > 0
 	if c.Shortcut(0, ui.KeyEscape) {
 		a.endTour()
@@ -122,7 +131,7 @@ func (a *App) tourView(c *ui.Context) {
 		}
 		ui.Column(c).Absolute().Left(x).Top(y).Width(cardW).Padding(18).Gap(10).Radius(widgets.RadiusLarge).
 			Background(th.Background).Border(1, th.Border).Role(ui.RoleDialog).Label(stop.title).Children(func() {
-			ui.Text(c, fmt.Sprintf("%d of %d", a.tourStop+1, len(stops))).FontSize(widgets.TextMeta).TextColor(pal.Muted)
+			ui.Text(c, fmt.Sprintf("%d of %d", a.tour.stop+1, len(stops))).FontSize(widgets.TextMeta).TextColor(pal.Muted)
 			ui.Text(c, stop.title).FontSize(widgets.TextTitle).Bold()
 			ui.Text(c, stop.text).FontSize(widgets.TextBody)
 			// A stop's own button has a line of its own: beside End Tour,
@@ -137,10 +146,10 @@ func (a *App) tourView(c *ui.Context) {
 					a.endTour()
 				}
 				ui.Spacer(c)
-				if a.tourStop > 0 && widgets.Appear(ui.Button(c.Key("back"), "Back")).Clicked() {
-					a.tourStop--
+				if a.tour.stop > 0 && widgets.Appear(ui.Button(c.Key("back"), "Back")).Clicked() {
+					a.tour.stop--
 				}
-				last := a.tourStop == len(stops)-1
+				last := a.tour.stop == len(stops)-1
 				label := "Next"
 				if last {
 					label = "Done"
@@ -151,7 +160,7 @@ func (a *App) tourView(c *ui.Context) {
 					if last {
 						a.endTour()
 					} else {
-						a.tourStop++
+						a.tour.stop++
 					}
 				}
 			})

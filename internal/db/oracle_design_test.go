@@ -33,11 +33,11 @@ func TestOracleDesignSQL(t *testing.T) {
 		{ColumnDesign{Name: "a", Type: "VARCHAR2(5)", Nullable: true}, ColumnDesign{Name: "a", Type: "VARCHAR2(9)", Default: "'x'", Comment: "it's"},
 			[]string{`MODIFY ("a" VARCHAR2(9) DEFAULT 'x' NOT NULL)`, `COMMENT ON COLUMN "S"."t"."a" IS 'it''s'`}},
 	} {
-		if got, err := r.ModifyColumnSQL(d, tbl, c.was, c.now); err != nil || !slices.Equal(got, c.want) {
+		if got, err := r.modifyColumnSQL(d, tbl, c.was, c.now); err != nil || !slices.Equal(got, c.want) {
 			t.Errorf("%+v to %+v: %q %v", c.was, c.now, got, err)
 		}
 	}
-	if _, err := r.ModifyColumnSQL(d, tbl, ColumnDesign{Name: "a", Type: "NUMBER"}, ColumnDesign{Name: "a", Type: "NUMBER", AutoIncrement: true}); err == nil {
+	if _, err := r.modifyColumnSQL(d, tbl, ColumnDesign{Name: "a", Type: "NUMBER"}, ColumnDesign{Name: "a", Type: "NUMBER", AutoIncrement: true}); err == nil {
 		t.Error("identity added by MODIFY")
 	}
 	if got, err := r.RenameObjectSQL(Object{Schema: "S", Name: "t", Kind: KindTable}, "u"); err != nil || got != `ALTER TABLE "S"."t" RENAME TO "u"` {
@@ -94,7 +94,7 @@ func TestOracleDesignTypes(t *testing.T) {
 		"TIMESTAMP", "TIMESTAMP_NS", "TIMESTAMP WITH TIME ZONE", "UUID", "BLOB", "VARCHAR", "INTERVAL"}
 	design = TableDesign{Schema: "DGOPHER", Name: "it_types"}
 	for i, typ := range duck {
-		design.Columns = append(design.Columns, ColumnDesign{Name: "c" + string(rune('a'+i)), Type: r.ColumnTypeFor(typ), Nullable: true})
+		design.Columns = append(design.Columns, ColumnDesign{Name: "c" + string(rune('a'+i)), Type: r.columnTypeFor(typ), Nullable: true})
 	}
 	drop()
 	if ch, err = NewTableChange(d.Dialect, design); err != nil {

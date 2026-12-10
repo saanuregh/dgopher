@@ -22,7 +22,7 @@ func (a *App) fileActions(p *project.Project, n navNode) (rename, del func()) {
 	if !ok || n.kind != s.file {
 		return nil, nil
 	}
-	path, name := a.filePath(p, n), a.fileName(p, s, n.name)
+	path, name := filePath(p, n), a.fileName(p, s, n.name)
 	deleted := func() {
 		a.filesChanged(p, s)
 		if err := a.dropBookmarks(p, path); err != nil {
@@ -103,7 +103,7 @@ func (a *App) askRenameModel(p *project.Project, path string) {
 // as Add to Dashboard picks one by its name, and the bookmarks of the
 // file follow it.
 func (a *App) askRenameNamed(p *project.Project, s fileSection, path, was string, rename func(name string) (string, error)) {
-	a.renaming = &renameForm{open: true, title: "Rename " + was, name: was, rename: func(name string) error {
+	a.dialogSlots.renaming = &renameForm{open: true, title: "Rename " + was, name: was, rename: func(name string) error {
 		name = strings.TrimSpace(name)
 		if name == "" {
 			return errors.New("Name the " + s.noun + ".")

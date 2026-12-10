@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"dgopher/internal/connection"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -298,10 +299,10 @@ func (a *App) navFilterBox(c *ui.Context) {
 		case in.Shortcut(0, ui.KeyDown):
 			// To the pane of the match chosen; with nothing typed, to
 			// the one under the box, the files'.
-			a.focusWant = [2]string{"nav", "nav-files"}[b2i(a.nav.inFiles || a.nav.needle == "")]
+			a.current.focusWant = [2]host.FocusTarget{host.FocusNav, host.FocusNavFiles}[b2i(a.nav.inFiles || a.nav.needle == "")]
 		}
-		if a.focusWant == "nav-filter" && in.Focus().Focused() {
-			a.focusWant = ""
+		if a.current.focusWant == host.FocusNavFilter && in.Focus().Focused() {
+			a.current.focusWant = host.FocusNone
 		}
 	})
 }

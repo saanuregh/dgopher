@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"dgopher/internal/testutil/servers"
 )
 
 // PostgreSQL's explicit cast cuts a value to a character type's length,
@@ -43,7 +45,7 @@ func TestModifyColumnUsing(t *testing.T) {
 		{DuckDB, "INTEGER", "VARCHAR", true},
 	} {
 		was, now := ColumnDesign{Name: "c", Type: c.was}, ColumnDesign{Name: "c", Type: c.now}
-		steps, err := rulesOfDialect(DialectOf(c.e)).ModifyColumnSQL(DialectOf(c.e), TableDesign{Name: "t"}, was, now)
+		steps, err := rulesOfDialect(DialectOf(c.e)).modifyColumnSQL(DialectOf(c.e), TableDesign{Name: "t"}, was, now)
 		if err != nil || len(steps) != 1 {
 			t.Fatalf("%s %s → %s: %q %v", c.e, c.was, c.now, steps, err)
 		}
@@ -57,9 +59,9 @@ func TestModifyColumnUsing(t *testing.T) {
 // value fails and keeps the value; a conversion that needs its cast still
 // converts.
 func TestIntegrationPostgresTypeChangeKeepsValues(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
-	d, err := Open(ctx, Config{Name: "pg", Engine: Postgres, Host: "127.0.0.1", Port: 15432, User: "postgres", Password: "dgopher", Database: "postgres"}, nil)
+	d, err := Open(ctx, Config{Name: "pg", Engine: Postgres, Host: servers.Host, Port: servers.Postgres.Port, User: servers.Postgres.User, Password: servers.Postgres.Password, Database: servers.Postgres.Database}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

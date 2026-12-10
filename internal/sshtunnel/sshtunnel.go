@@ -104,7 +104,6 @@ type Tunnel struct {
 
 	mu    sync.Mutex
 	conns map[net.Conn]struct{}
-	wg    sync.WaitGroup
 }
 
 // Open connects to the SSH server, verifying its host key against knownHostsFiles (missing files

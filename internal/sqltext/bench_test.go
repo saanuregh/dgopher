@@ -34,13 +34,29 @@ WHERE u.email LIKE 'a%' AND o.total >= 1.5e3 AND u.tag || 'x''y' <> 'z' /* c */
   AND o.n IS NOT NULL
 ORDER BY 2 DESC LIMIT 100;
 `,
+	TSQL: `-- report
+DECLARE @n int = 0x1F; SELECT TOP (100) u.id, [u name], o.total, N'caf\u00e9', @n
+FROM dbo.users u INNER JOIN #orders o ON o.user_id = u.id
+WHERE u.email LIKE 'a%' AND o.total >= 1.5e3 AND u.tag <> 'x''y' /* c /* n */ */
+  AND o.n IS NOT NULL AND "quoted name" = $1.50
+ORDER BY 2 DESC
+GO
+`,
+	Oracle: `-- report
+SELECT u.id, "u name", o.total, q'[it's]', nq'{x}', 1.5f, 2d
+FROM users u JOIN orders o ON o.user_id = u.id
+WHERE u.email LIKE 'a%' AND o.total >= 1.5e3 AND u.tag || 'x''y' <> :p /* c */
+  AND o.n IS NOT NULL AND u.created > DATE '2024-01-01'
+ORDER BY 2 DESC FETCH FIRST 100 ROWS ONLY;
+/
+`,
 }
 
 func BenchmarkTokenize(b *testing.B) {
-	for _, d := range []Dialect{Postgres, MySQL, ClickHouse, SQLite} {
+	for _, d := range []Dialect{Postgres, MySQL, ClickHouse, SQLite, TSQL, Oracle} {
 		chunk := benchChunks[d]
 		src := strings.Repeat(chunk, (1<<20)/len(chunk)+1)
-		name := map[Dialect]string{Postgres: "Postgres", MySQL: "MySQL", ClickHouse: "ClickHouse", SQLite: "SQLite"}[d]
+		name := map[Dialect]string{Postgres: "Postgres", MySQL: "MySQL", ClickHouse: "ClickHouse", SQLite: "SQLite", TSQL: "TSQL", Oracle: "Oracle"}[d]
 		b.Run(name, func(b *testing.B) {
 			b.SetBytes(int64(len(src)))
 			b.ReportAllocs()

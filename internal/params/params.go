@@ -43,17 +43,26 @@ func Keys(stmts []string, d sqltext.Dialect) []string {
 	return keys
 }
 
-// Input is a value given to a parameter, and how to send it:
-// "auto", "text", "number" or "null".
+// Input is a value given to a parameter, and how to send it: one of
+// Kinds.
 type Input struct {
 	Value, Kind string
 }
 
-var Kinds = []string{"auto", "text", "number", "null"}
+// The kinds of Input. Kind stays a plain string, as the editors bind it
+// to ui.Select, which takes a *string; it is also saved with the value.
+const (
+	KindAuto   = "auto"
+	KindText   = "text"
+	KindNumber = "number"
+	KindNull   = "null"
+)
+
+var Kinds = []string{KindAuto, KindText, KindNumber, KindNull}
 
 // IsSet reports whether a run takes the value without asking: one with
 // a value, or of kind NULL.
-func (in Input) IsSet() bool { return in.Value != "" || in.Kind == "null" }
+func (in Input) IsSet() bool { return in.Value != "" || in.Kind == KindNull }
 
 // NumberOf reads a number as a parameter or a filter sends it: an int64,
 // else a finite float; ok is false for text, and for codes such as
@@ -81,11 +90,11 @@ func NumberOf(s string) (any, bool) {
 // needs; elsewhere a number when the value reads as one, else text.
 func Value(in Input, e db.Engine) (any, error) {
 	switch in.Kind {
-	case "null":
+	case KindNull:
 		return nil, nil
-	case "text":
+	case KindText:
 		return in.Value, nil
-	case "number":
+	case KindNumber:
 		if n, ok := NumberOf(strings.TrimSpace(in.Value)); ok {
 			return n, nil
 		}
@@ -114,9 +123,9 @@ func Literal(v any) string {
 }
 
 // Bind writes ${var}s into the statement as text and turns
-// :names into the engine's placeholders with their values. shown lists
-// the values, for the history and the audit log.
-func Bind(sql string, e db.Engine, d sqltext.Dialect, values map[string]Input) (string, []any, string, error) {
+// :names into the engine's placeholders with their values, args. shown
+// lists the values, for the history and the audit log.
+func Bind(sql string, e db.Engine, d sqltext.Dialect, values map[string]Input) (bound string, args []any, shown string, err error) {
 	params := sqltext.Params(sql, d)
 	if len(params) == 0 {
 		return sql, nil, "", nil
@@ -127,8 +136,7 @@ func Bind(sql string, e db.Engine, d sqltext.Dialect, values map[string]Input) (
 	sort.Slice(params, func(i, j int) bool { return params[i].Start < params[j].Start })
 	dialect := db.DialectOf(e)
 	var b strings.Builder
-	var args []any
-	var shown []string
+	var shownValues []string
 	seen := map[string]bool{}
 	at := 0
 	for _, p := range params {
@@ -139,17 +147,17 @@ func Bind(sql string, e db.Engine, d sqltext.Dialect, values map[string]Input) (
 		case sqltext.ParamVar:
 			b.WriteString(in.Value)
 			if !seen[key] {
-				shown = append(shown, key+" = "+in.Value)
+				shownValues = append(shownValues, key+" = "+in.Value)
 			}
 		case sqltext.ParamTyped:
 			b.WriteString(sql[p.Start:p.End])
 			v := in.Value
-			if in.Kind == "null" || in.Kind == "auto" && strings.EqualFold(strings.TrimSpace(v), "null") {
+			if in.Kind == KindNull || in.Kind == KindAuto && strings.EqualFold(strings.TrimSpace(v), "null") {
 				v = `\N`
 			}
 			args = append(args, db.ServerParam{Name: p.Name, Value: v})
 			if !seen[key] {
-				shown = append(shown, key+" = "+v)
+				shownValues = append(shownValues, key+" = "+v)
 			}
 		default:
 			v, err := Value(in, e)
@@ -159,14 +167,14 @@ func Bind(sql string, e db.Engine, d sqltext.Dialect, values map[string]Input) (
 			args = append(args, v)
 			b.WriteString(dialect.Placeholder(len(args)))
 			if !seen[key] {
-				shown = append(shown, key+" = "+Literal(v))
+				shownValues = append(shownValues, key+" = "+Literal(v))
 			}
 		}
 		seen[key] = true
 		at = p.End
 	}
 	b.WriteString(sql[at:])
-	return b.String(), args, strings.Join(shown, ", "), nil
+	return b.String(), args, strings.Join(shownValues, ", "), nil
 }
 
 // Placeholders counts the placeholders bound into a statement for engine

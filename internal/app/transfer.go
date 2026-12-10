@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,17 +11,18 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/safety"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
 )
 
-// What a copy does with a table the target has.
+// What a copy does with a table the target has (db.CopyMode), as the
+// dialog's choice numbers it.
 const (
-	copyCreate  = iota // makes it; one there already stops the copy
-	copyAppend         // adds the rows to it, making it if it is not there
-	copyReplace        // deletes its rows first
+	copyCreate  = int(db.CopyCreate)
+	copyAppend  = int(db.CopyAppend)
+	copyReplace = int(db.CopyReplace)
 )
 
 // copyDialog copies tables of a schema, with their rows, into a schema
@@ -71,7 +71,7 @@ func (a *App) openCopy(cn *connection.Conn, database, schema string, tables []st
 	for _, t := range tables {
 		x.tables = append(x.tables, copyTable{name: t, chosen: true})
 	}
-	a.copying = x
+	a.dialogSlots.copying = x
 	if len(tables) > 0 {
 		return
 	}
@@ -107,7 +107,7 @@ func copyStatements(to *connection.Conn, schema string, mode int, tables []strin
 		name := db.QualifiedName(d, schema, t)
 		out = append(out, "CREATE TABLE "+name+" (c int)", "INSERT INTO "+name+" VALUES (1)")
 		if mode == copyReplace {
-			out = append(out, "DELETE FROM "+name)
+			out = append(out, db.EmptyTable(d, to.Config.Engine, schema, t))
 		}
 	}
 	return out
@@ -140,7 +140,17 @@ func (a *App) startCopy(x *copyDialog) {
 		return
 	}
 	cfg := to.Config
+	var drops []string
+	if db.SchemaChangesCommit(cfg.Engine) {
+		d := db.DialectOf(cfg.Engine)
+		for _, t := range tables {
+			drops = append(drops, db.DropCreatedTable(d, x.target.schema, t))
+		}
+	}
 	v := safety.ReviewSQL(&cfg, safety.Analyze(&cfg, copyStatements(to, x.target.schema, x.mode, tables)))
+	if v.Blocked == "" {
+		v.Blocked = dropBlocked(&cfg, drops)
+	}
 	if v.Blocked != "" {
 		a.RecordBlocked(to, v.Blocked, "copy of "+strings.Join(tables, ", "))
 		x.err = v.Blocked
@@ -149,6 +159,9 @@ func (a *App) startCopy(x *copyDialog) {
 	run := func() { a.runCopy(x, to, tables) }
 	if v.Confirm {
 		preview := fmt.Sprintf("Copy %s from %s into %s.", strings.Join(tables, ", "), x.from.Config.Name, cfg.Name)
+		for _, drop := range drops {
+			preview += "\n\n" + dropNotice(drop)
+		}
 		a.AskConfirm(to, v, "Copy "+widgets.Count(len(tables), "table")+" into "+cfg.Name+"?", "Copy", preview, run)
 		return
 	}
@@ -185,7 +198,7 @@ func (a *App) runCopy(x *copyDialog, to *connection.Conn, tables []string) {
 		finishFrom = a.StartJob(from, job, cancel)
 	}
 	stopped := func() { x.running, x.cancel, x.err = false, nil, "The copy stopped on an internal error." }
-	dataview.RunJob(a, to, job, cancel, stopped, func() func() {
+	host.RunJob(a, to, job, cancel, stopped, func() func() {
 		defer finishFrom()
 		defer cancel()
 		var err error
@@ -211,17 +224,18 @@ func (a *App) runCopy(x *copyDialog, to *connection.Conn, tables []string) {
 			to.ForgetCatalog()
 			if err != nil {
 				x.err = err.Error()
-				a.Notify(dataview.Notice{Started: started, Title: "Copy failed", Body: to.Config.Name})
+				a.Notify(host.Notice{Started: started, Title: "Copy failed", Body: to.Config.Name})
 				return
 			}
 			x.done = true
-			a.Notify(dataview.Notice{Started: started, Title: "Copy finished", Body: widgets.Count(len(tables), "table") + " into " + to.Config.Name})
+			a.Notify(host.Notice{Started: started, Title: "Copy finished", Body: widgets.Count(len(tables), "table") + " into " + to.Config.Name})
 		}
 	})
 }
 
-// copyTable copies a table's rows into the target's schema, making the
-// table there first when it is not.
+// copyTable copies a table's rows into the target's schema
+// (db.CopyTable). The read is audited on the source's connection; the
+// import, on the target's.
 func (a *App) copyTable(ctx context.Context, from *connection.Conn, fromPool func(context.Context) (*db.DB, error), fromDB, fromSchema string,
 	to *connection.Conn, toPool func(context.Context) (*db.DB, error), toDB, toSchema, table string, mode int, progress func(int64)) (int64, error) {
 	src, err := fromPool(ctx)
@@ -232,112 +246,18 @@ func (a *App) copyTable(ctx context.Context, from *connection.Conn, fromPool fun
 	if err != nil {
 		return 0, err
 	}
-	srcCols, err := src.Dialect.Columns(ctx, src.Catalog(), fromSchema, table)
-	if err != nil {
-		return 0, err
-	}
-	objs, err := dst.Dialect.Objects(ctx, dst.Catalog(), toSchema)
-	if err != nil {
-		return 0, err
-	}
-	exists := slices.ContainsFunc(objs, func(o db.Object) bool { return o.Name == table })
-	if exists && mode == copyCreate {
-		return 0, fmt.Errorf("%s is in %s already: append to it, or replace its rows", table, toSchema)
-	}
-	design := db.CopyDesign(from.Config.Engine, srcCols, to.Config.Engine, toSchema, table)
-	dstCols := make([]db.Column, len(design.Columns))
-	for i, c := range design.Columns {
-		dstCols[i] = db.Column{Name: c.Name, Type: c.Type, Nullable: c.Nullable, PrimaryKey: c.PrimaryKey}
-	}
-	var create, empty string
-	if exists {
-		// Into the columns the table has of the same names.
-		have, err := dst.Dialect.Columns(ctx, dst.Catalog(), toSchema, table)
-		if err != nil {
-			return 0, err
-		}
-		var keep []db.Column
-		var keepSrc []db.Column
-		for i, c := range srcCols {
-			if j := slices.IndexFunc(have, func(h db.Column) bool { return strings.EqualFold(h.Name, c.Name) }); j >= 0 {
-				keep, keepSrc = append(keep, have[j]), append(keepSrc, srcCols[i])
-			}
-		}
-		if len(keep) == 0 {
-			return 0, fmt.Errorf("%s in %s has none of the columns of the table copied", table, toSchema)
-		}
-		dstCols, srcCols = keep, keepSrc
-		if mode == copyReplace {
-			empty = "DELETE FROM " + db.QualifiedName(dst.Dialect, toSchema, table)
-			if r, ok := db.SQL(to.Config.Engine); ok && r.TruncateToEmpty() {
-				empty = "TRUNCATE TABLE " + db.QualifiedName(dst.Dialect, toSchema, table)
-			}
-		}
-	} else {
-		ch, err := db.NewTableChange(dst.Dialect, design)
-		if err != nil {
-			return 0, err
-		}
-		create = ch.Statements()[0]
-	}
-	// The rows are read on a session of the source's own.
-	sess, err := src.Session(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer sess.Close()
-	names := make([]string, len(srcCols))
-	canonical := make([]string, len(srcCols))
-	for i, c := range srcCols {
-		names[i] = src.Dialect.Quote(c.Name)
-		canonical[i] = db.CanonicalType(from.Config.Engine, c.Type)
-	}
-	// The read is audited on the source's connection; the import, on the target's.
-	selectRows := "SELECT " + strings.Join(names, ", ") + " FROM " + db.QualifiedName(src.Dialect, fromSchema, table)
-	started := time.Now()
-	rowsRead := int64(-1)
-	cursor, readErr := sess.Query(ctx, selectRows)
-	defer func() {
-		a.RecordRun(from.Config, audit.KindStatement, fromDB, selectRows, rowsRead, time.Since(started), readErr)
-	}()
-	if readErr != nil {
-		return 0, readErr
-	}
-	defer cursor.Close()
-	rowsRead = 0
-	target := &db.EditTarget{Dialect: dst.Dialect, Schema: toSchema, Table: table, Columns: dstCols}
-	toEngine := to.Config.Engine
-	return writeRows(ctx, a, to.DB(), to.Config, toDB, rowWrite{target: target, cols: dstCols, create: create, empty: empty, verb: "copied",
-		read: func(ctx context.Context, batch int, emit func([][]any) error) error {
-			for {
-				rows, err := cursor.Fetch(batch)
-				if err != nil {
-					readErr = err
-					return err
-				}
-				if len(rows) == 0 {
-					if cursor.Truncated() {
-						readErr = errors.New("the source keeps one connection, whose rows are read ahead up to a limit: copy in parts")
-						return readErr
-					}
-					return nil
-				}
-				rowsRead += int64(len(rows))
-				for _, row := range rows {
-					for i, v := range row {
-						row[i] = db.InsertValue(toEngine, v, canonical[i])
-					}
-				}
-				if err := emit(rows); err != nil {
-					return err
-				}
-			}
+	c := db.TableCopy{From: src, FromEngine: from.Config.Engine, FromSchema: fromSchema, To: dst, ToEngine: to.Config.Engine, ToSchema: toSchema,
+		Table: table, Mode: db.CopyMode(mode), Progress: progress}
+	return db.CopyTable(ctx, c,
+		func(sql string, rows int64, took time.Duration, err error) {
+			a.RecordRun(from.Config, audit.KindStatement, fromDB, sql, rows, took, err)
 		},
-		progress: progress})
+		func(ctx context.Context, plan db.WritePlan, rows db.RowSource) (int64, error) {
+			return writeRows(ctx, a, to.DB(), to.Config, toDB, plan, rows)
+		})
 }
 
-func (a *App) copyView(c *ui.Context) {
-	x := a.copying
+func (x *copyDialog) draw(a *App, c *ui.Context) bool {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	var band *db.Config
@@ -379,11 +299,12 @@ func (a *App) copyView(c *ui.Context) {
 		})
 	})
 	x.dismiss.Keep(c, dlg, &x.open, x.inputs(a), x.running)
-	if !x.open {
-		if x.cancel != nil {
-			x.cancel()
-		}
-		a.copying = nil
+	return x.open
+}
+
+func (x *copyDialog) onClose(*App) {
+	if x.cancel != nil {
+		x.cancel()
 	}
 }
 

@@ -184,6 +184,7 @@ func TestReloadOnModTime(t *testing.T) {
 	if h := mustResolve(t, Default(), "a"); h.HostName != "one.example.com" {
 		t.Fatalf("first = %+v", h)
 	}
+	//lint:ignore SA4000 two calls must return the same cached pointer
 	if Default() != Default() {
 		t.Fatal("an unchanged file must not be read again")
 	}

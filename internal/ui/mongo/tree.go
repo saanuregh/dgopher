@@ -3,6 +3,7 @@ package mongo
 import (
 	"strconv"
 
+	"dgopher/internal/mongosh"
 	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/widgets"
 
@@ -76,13 +77,13 @@ func (t *docTree) view(c *ui.Context, roots []treeRoot, maxLines int) bool {
 				}
 				mono(size, pal.Muted)
 			} else {
-				mono(scalarText(v), valueColor(pal, v.Type)).Shrink(1)
+				mono(mongosh.FormatValue(v), valueColor(pal, v.Type)).Shrink(1)
 			}
 			switch {
 			case was != nil && was.Type == 0:
 				ui.Text(c, "new").FontSize(widgets.TextMeta).TextColor(pal.Muted).SingleLine()
 			case was != nil:
-				ui.Text(c, "was "+widgets.OneLine(shellLine(*was), 40)).FontSize(widgets.TextMeta).TextColor(pal.Muted).Strikethrough().SingleLine().Shrink(1)
+				ui.Text(c, "was "+widgets.OneLine(mongosh.FormatValue(*was), 40)).FontSize(widgets.TextMeta).TextColor(pal.Muted).Strikethrough().SingleLine().Shrink(1)
 			}
 		})
 		if !open {
@@ -148,7 +149,7 @@ func (t *docTree) rootRow(c *ui.Context, id, label string, v bson.RawValue, open
 		}
 		ui.Text(c, label).FontSize(widgets.TextSmall).FontWeight(600).SingleLine()
 		if !open {
-			ui.Text(c, widgets.OneLine(shellLine(v), 120)).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(pal.Muted).SingleLine().Shrink(1)
+			ui.Text(c, widgets.OneLine(mongosh.FormatValue(v), 120)).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(pal.Muted).SingleLine().Shrink(1)
 		}
 	})
 }

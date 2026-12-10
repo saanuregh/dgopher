@@ -11,7 +11,7 @@ import (
 	"dgopher/internal/keymap"
 	"dgopher/internal/project"
 	"dgopher/internal/testutil"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/dataview/dataviewtest"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -19,7 +19,7 @@ import (
 // fakeQueryHost is the query tab's host in tests: the data view's fake,
 // with the query tab's dialogs; snippets do nothing, saves are counted.
 type fakeQueryHost struct {
-	*dataview.FakeHost
+	*dataviewtest.FakeHost
 	dialogs Dialogs
 	saves   int
 	// disconnects counts the editors' Disconnects.
@@ -57,7 +57,7 @@ func (h *fakeQueryHost) RecordTyped(cfg db.Config, t audit.TypedRun) {
 }
 
 func newFakeQueryHost(t *testing.T) *fakeQueryHost {
-	return &fakeQueryHost{FakeHost: dataview.NewFakeHost(t), chatDir: t.TempDir()}
+	return &fakeQueryHost{FakeHost: dataviewtest.NewFakeHost(t), chatDir: t.TempDir()}
 }
 
 func (h *fakeQueryHost) QueryDialogs() *Dialogs { return &h.dialogs }

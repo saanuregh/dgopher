@@ -14,6 +14,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/project"
 	"dgopher/internal/testutil"
+	"dgopher/internal/trust"
 )
 
 // dbeaverFixture writes a DBeaver project holding a production
@@ -55,7 +56,7 @@ func dbeaverFixture(t *testing.T, sqlite string) string {
 func openDBeaverFixture(t *testing.T, a *App, tt *ui.Tester, dir string) *dbeaverImport {
 	t.Helper()
 	a.openDBeaverImport(nil)
-	d := a.dbeaverImport
+	d := a.dialogSlots.dbeaverImport
 	if d == nil {
 		t.Fatal("the dialog did not open")
 	}
@@ -97,7 +98,7 @@ func TestImportFromDBeaver(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.dbeaverImport != nil {
+	if a.dialogSlots.dbeaverImport != nil {
 		t.Fatal("the dialog stayed open")
 	}
 	cn := a.connByName("Shop prod")
@@ -111,7 +112,7 @@ func TestImportFromDBeaver(t *testing.T) {
 	if cn.Config.Password != "" || !cn.Config.AskPassword {
 		t.Fatalf("without consent the password is asked for, not kept: %+v", cn.Config)
 	}
-	if pw, _ := a.st.Secrets().Get(secretKey(&cn.Config, "password")); pw != "" {
+	if pw, _ := a.st.Secrets().Get(trust.KeychainKey(&cn.Config, "password")); pw != "" {
 		t.Fatal("the password reached the keychain without consent")
 	}
 	if a.connByName("Local") != nil || a.connByName("DB2 legacy") != nil || a.connByName("Analytics") != nil {
@@ -169,7 +170,7 @@ func TestImportFromDBeaverWithPasswords(t *testing.T) {
 	if cn == nil || cn.Config.AskPassword || cn.Config.Password != "" {
 		t.Fatalf("imported %+v", cn)
 	}
-	if pw, _ := a.st.Secrets().Get(secretKey(&cn.Config, "password")); pw != "pw" {
+	if pw, _ := a.st.Secrets().Get(trust.KeychainKey(&cn.Config, "password")); pw != "pw" {
 		t.Fatalf("keychain has %q", pw)
 	}
 	if a.connByName("Local") == nil {

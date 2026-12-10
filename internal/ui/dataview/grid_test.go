@@ -104,31 +104,6 @@ func TestAdvancedCopyOptions(t *testing.T) {
 	}
 }
 
-func TestGenerateSQL(t *testing.T) {
-	src := &Source{
-		Cols: []db.ColumnInfo{{Name: "id"}, {Name: "name"}, {Name: "note"}},
-		Rows: [][]any{{int64(1), "O'Hara", nil}, {int64(2), "b", "x"}},
-	}
-	g := sqlGen{dialect: db.DialectOf(db.Postgres), engine: db.Postgres, schema: "s", table: "t", key: []string{"id"}}
-	cases := map[string]string{
-		"select": `SELECT * FROM "s"."t" WHERE "id" IN (1, 2);`,
-		"insert": "INSERT INTO \"s\".\"t\" (\"id\", \"name\", \"note\") VALUES (1, 'O''Hara', NULL);\nINSERT INTO \"s\".\"t\" (\"id\", \"name\", \"note\") VALUES (2, 'b', 'x');",
-		"update": "UPDATE \"s\".\"t\" SET \"name\" = 'O''Hara', \"note\" = NULL WHERE \"id\" = 1;\nUPDATE \"s\".\"t\" SET \"name\" = 'b', \"note\" = 'x' WHERE \"id\" = 2;",
-		"delete": "DELETE FROM \"s\".\"t\" WHERE \"id\" = 1;\nDELETE FROM \"s\".\"t\" WHERE \"id\" = 2;",
-	}
-	for kind, want := range cases {
-		if got := g.generate(kind, src, []int{0, 1}); got != want {
-			t.Errorf("%s:\n%s\nwant\n%s", kind, got, want)
-		}
-	}
-	// Without a key, every column matches, and a comment says so.
-	g.key = nil
-	got := g.generate("delete", src, []int{0})
-	if got != "-- No unique key: the row is matched on every column.\nDELETE FROM \"s\".\"t\" WHERE \"id\" = 1 AND \"name\" = 'O''Hara' AND \"note\" IS NULL;" {
-		t.Errorf("no key: %s", got)
-	}
-}
-
 func TestDuplicateAndRevert(t *testing.T) {
 	g, src := editableGrid()
 	g.keyCols = map[int]bool{0: true}
@@ -556,30 +531,6 @@ func TestValuePanelViewers(t *testing.T) {
 	testutil.Snapshot(t, tt, "value-panel")
 }
 
-func TestGenerateTableTemplates(t *testing.T) {
-	cols := []db.ColumnInfo{{Name: "id"}, {Name: "name"}}
-	fks := []db.ForeignKey{{Columns: []string{"owner_id"}, RefSchema: "s", RefTable: "owners", RefColumns: []string{"id"}}}
-	cases := []struct {
-		engine db.Engine
-		kind   string
-		want   string
-	}{
-		{db.Postgres, "select", "SELECT \"id\", \"name\"\nFROM \"s\".\"t\";"},
-		{db.Postgres, "insert", "INSERT INTO \"s\".\"t\" (\"id\", \"name\")\nVALUES (:id, :name);"},
-		{db.Postgres, "update", "UPDATE \"s\".\"t\"\nSET \"name\" = :name\nWHERE \"id\" = :id;"},
-		{db.Postgres, "delete", "DELETE FROM \"s\".\"t\"\nWHERE \"id\" = :id;"},
-		{db.Postgres, "upsert", "INSERT INTO \"s\".\"t\" (\"id\", \"name\")\nVALUES (:id, :name)\nON CONFLICT (\"id\") DO UPDATE SET \"name\" = EXCLUDED.\"name\";"},
-		{db.MySQL, "upsert", "INSERT INTO `s`.`t` (`id`, `name`)\nVALUES (:id, :name)\nON DUPLICATE KEY UPDATE `name` = VALUES(`name`);"},
-		{db.Postgres, "join", "SELECT *\nFROM \"s\".\"t\" t\nJOIN \"s\".\"owners\" \"owners\" ON \"owners\".\"id\" = t.\"owner_id\";"},
-	}
-	for _, tc := range cases {
-		g := sqlGen{dialect: db.DialectOf(tc.engine), engine: tc.engine, schema: "s", table: "t", key: []string{"id"}}
-		if got := g.template(tc.kind, cols, fks); got != tc.want {
-			t.Errorf("%s %s:\n%s\nwant\n%s", tc.engine, tc.kind, got, tc.want)
-		}
-	}
-}
-
 func TestColorByValue(t *testing.T) {
 	g, src := editableGrid()
 	g.colorRules = []colorRule{{Column: "name", Value: "b", Color: "#fde68a"}}
@@ -630,21 +581,6 @@ func TestDeleteAddedRows(t *testing.T) {
 	g.deleteSelected(src)
 	if len(g.edits.inserted) != 1 || g.edits.inserted[0][1] != db.Typed("new2") {
 		t.Fatalf("left %#v", g.edits.inserted)
-	}
-}
-
-func TestTemplatesWithOnlyKeyColumns(t *testing.T) {
-	cols := []db.ColumnInfo{{Name: "id"}}
-	g := sqlGen{dialect: db.DialectOf(db.Postgres), engine: db.Postgres, schema: "s", table: "t", key: []string{"id"}}
-	if got := g.template("upsert", cols, nil); !strings.HasSuffix(got, `ON CONFLICT ("id") DO NOTHING;`) {
-		t.Errorf("upsert %s", got)
-	}
-	if got := g.template("update", cols, nil); !strings.HasPrefix(got, "--") {
-		t.Errorf("update %s", got)
-	}
-	fks := []db.ForeignKey{{Columns: []string{"a"}, RefTable: "user", RefColumns: []string{"id"}}, {Columns: []string{"b"}, RefTable: "user", RefColumns: []string{"id"}}}
-	if got := g.template("join", cols, fks); !strings.Contains(got, `"user" ON "user"."id"`) || !strings.Contains(got, `"user_2" ON "user_2"."id" = t."b"`) {
-		t.Errorf("join %s", got)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/redact"
 	"dgopher/internal/safety"
+	"dgopher/internal/ui/host"
 )
 
 // ApplyChange runs a change the app wrote, as a table's or an account's,
@@ -57,7 +58,7 @@ func ApplyChange(a Host, cn *connection.Conn, database, title string, ch db.Sche
 			job = strings.TrimSuffix(title, "?") + " on " + cfg.Name + ": stopping it rolls it back, and nothing of it stays."
 		}
 		stopped := func() { done(errors.New("it stopped on an internal error")) }
-		RunJob(a, cn, job, cancel, stopped, func() func() {
+		host.RunJob(a, cn, job, cancel, stopped, func() func() {
 			defer cancel()
 			var failed string
 			sess, err := connection.OpenSession(ctx, pool, database)

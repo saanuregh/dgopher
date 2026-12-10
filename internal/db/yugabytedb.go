@@ -39,7 +39,7 @@ func (yugabytedbEngine) ColorHex() string     { return "#ff6e42" }
 func (yugabytedbEngine) Mark() string         { return "YB" }
 func (yugabytedbEngine) DefaultPort() int     { return 5433 }
 func (yugabytedbEngine) DefaultUser() string  { return "yugabyte" }
-func (yugabytedbEngine) URLSchemes() []string { return []string{"yugabytedb"} }
+func (yugabytedbEngine) urlSchemes() []string { return []string{"yugabytedb"} }
 
 func (yugabytedbEngine) CreateFile(context.Context, string) error { return noFileError(YugabyteDB) }
 
@@ -77,9 +77,9 @@ func (yugabytedbEngine) Explain(statement string, analyze bool) (ExplainRun, boo
 	return explainWithPrefix("EXPLAIN (VERBOSE, FORMAT JSON) ", statement), true
 }
 
-// ParsePlan reads PostgreSQL's JSON, a filter YugabyteDB runs in storage
+// parsePlan reads PostgreSQL's JSON, a filter YugabyteDB runs in storage
 // the detail of a step that has no other.
-func (yugabytedbEngine) ParsePlan(_ []string, rows [][]any) (*Plan, bool) {
+func (yugabytedbEngine) parsePlan(_ []string, rows [][]any) (*Plan, bool) {
 	p, ok := parsePostgresPlan(planText(rows))
 	if !ok {
 		return p, ok
@@ -94,29 +94,29 @@ func (yugabytedbEngine) ParsePlan(_ []string, rows [][]any) (*Plan, bool) {
 	return p, true
 }
 
-// AdvisePlanStep: a scan whose storage filter keeps few of the rows it
+// advisePlanStep: a scan whose storage filter keeps few of the rows it
 // read, as DIST counts them a loop, is advised an index; the rest as on
 // PostgreSQL.
-func (y yugabytedbEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
+func (yugabytedbEngine) advisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
 	filter := n.Prop("Storage Filter")
 	scanned, err := strconv.ParseFloat(n.Prop("Storage Table Rows Scanned"), 64)
 	if strings.HasPrefix(n.Op, "Seq Scan") && filter != "" && err == nil && n.Loops > 0 {
 		if removed := scanned*n.Loops - n.ActualRows; removed >= adviseRows && removed > 10*rowsOf(n) {
 			add(n, "Seq Scan reads every row of %s to keep the few of %s: an index on (%s) may let it read only those.", n.Target, filter, columnsIn(filter, n.Prop("Alias"))).
-				suggestIndex(y.dialect(), n.Prop("Schema"), n.Prop("Relation Name"), indexColumns(filter, n.Prop("Alias")), nil)
+				suggestIndex(yugabytedbDialect{}, n.Prop("Schema"), n.Prop("Relation Name"), indexColumns(filter, n.Prop("Alias")), nil)
 			return
 		}
 	}
-	y.postgresEngine.AdvisePlanStep(n, add)
+	postgresAdvisePlanStep(yugabytedbDialect{}, n, add)
 }
 
-// ScanCheck and ScansOf: YugabyteDB's own Explain and ParsePlan, its scans
+// scanCheck and scansOf: YugabyteDB's own Explain and parsePlan, its scans
 // read as PostgreSQL's.
-func (y yugabytedbEngine) ScanCheck(statement string) (ExplainRun, bool) {
+func (y yugabytedbEngine) scanCheck(statement string) (ExplainRun, bool) {
 	return y.Explain(statement, false)
 }
 
-func (yugabytedbEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
+func (yugabytedbEngine) scansOf(names [][]string, rows [][][]any) []Scan {
 	return planScans(YugabyteDB, names, rows, postgresScan)
 }
 

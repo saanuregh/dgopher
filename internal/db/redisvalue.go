@@ -60,114 +60,138 @@ func (k *KV) ReadItems(ctx context.Context, key, typ string, pos ItemsPos, n int
 		pos.offset += int64(len(items))
 		return out, pos, int64(len(items)) < n, nil
 	case "set", "hash":
-		var out []Field
-		for {
-			cmd := b.Sscan().Key(key).Cursor(pos.cursor).Count(n).Build()
-			if typ == "hash" {
-				cmd = b.Hscan().Key(key).Cursor(pos.cursor).Count(n).Build()
-			}
-			e, err := k.Client.Do(ctx, cmd).AsScanEntry()
-			if err != nil {
-				return out, pos, false, err
-			}
-			if typ == "hash" {
-				for i := 0; i+1 < len(e.Elements); i += 2 {
-					out = append(out, Field{Name: e.Elements[i], Value: e.Elements[i+1]})
-				}
-			} else {
-				for _, v := range e.Elements {
-					out = append(out, Field{Value: v})
-				}
-			}
-			pos.cursor = e.Cursor
-			if pos.cursor == 0 {
-				return out, pos, true, nil
-			}
-			if int64(len(out)) >= n {
-				return out, pos, false, nil
-			}
-		}
+		return k.readScanned(ctx, key, typ, pos, n)
 	case "stream":
-		// From the last entry read, which is passed over: "(" for an
-		// exclusive start needs Redis 6.2.
-		start, count := "-", n
-		if pos.lastID != "" {
-			start, count = pos.lastID, n+1
-		}
-		msgs, err := k.Client.Do(ctx, b.Xrange().Key(key).Start(start).End("+").Count(count).Build()).AsXRange()
-		if err != nil {
-			return nil, pos, false, err
-		}
-		got := int64(len(msgs))
-		if len(msgs) > 0 && msgs[0].ID == pos.lastID {
-			msgs = msgs[1:]
-		}
-		out := make([]Field, len(msgs))
-		for i, m := range msgs {
-			names := slices.Sorted(maps.Keys(m.FieldValues))
-			var sb strings.Builder
-			for j, n := range names {
-				if j > 0 {
-					sb.WriteString("  ")
-				}
-				fmt.Fprintf(&sb, "%s=%s", n, m.FieldValues[n])
-			}
-			out[i] = Field{Name: m.ID, Value: sb.String()}
-		}
-		if len(msgs) > 0 {
-			pos.lastID = msgs[len(msgs)-1].ID
-		}
-		return out, pos, got < count, nil
+		return k.readStream(ctx, key, pos, n)
 	case "array":
-		// From the index after the last read, to the array's end.
-		end, err := k.Client.Do(ctx, b.Arbitrary("ARLEN").Keys(key).Build()).AsInt64()
-		if err != nil || pos.offset >= end {
-			return nil, pos, true, err
-		}
-		raw, err := k.Client.Do(ctx, b.Arbitrary("ARSCAN").Keys(key).Args(strconv.FormatInt(pos.offset, 10), strconv.FormatInt(end-1, 10), "LIMIT", strconv.FormatInt(n, 10)).Build()).ToArray()
-		if err != nil {
-			return nil, pos, false, err
-		}
-		// Each an index with its value.
-		out := make([]Field, 0, len(raw))
-		for _, pair := range raw {
-			p, err := pair.ToArray()
-			if err != nil || len(p) != 2 {
-				return nil, pos, false, fmt.Errorf("ARSCAN gave %v, not an index with its value", pair)
-			}
-			index, _ := p[0].AsInt64()
-			value, _ := p[1].ToString()
-			out = append(out, Field{Name: strconv.FormatInt(index, 10), Value: value})
-		}
-		if len(out) == 0 {
-			return nil, pos, true, nil
-		}
-		last, _ := strconv.ParseInt(out[len(out)-1].Name, 10, 64)
-		pos.offset = last + 1
-		return out, pos, int64(len(out)) < n || pos.offset >= end, nil
+		return k.readArray(ctx, key, pos, n)
 	case "vectorset":
-		// In the elements' order, each with its attributes.
-		start := "-"
-		if pos.lastID != "" {
-			start = "(" + pos.lastID
-		}
-		elems, err := k.Client.Do(ctx, b.Arbitrary("VRANGE").Keys(key).Args(start, "+", strconv.FormatInt(n, 10)).Build()).AsStrSlice()
-		if err != nil || len(elems) == 0 {
-			return nil, pos, true, err
-		}
-		cmds := make(rueidis.Commands, len(elems))
-		for i, e := range elems {
-			cmds[i] = b.Arbitrary("VGETATTR").Keys(key).Args(e).Build()
-		}
-		out := make([]Field, len(elems))
-		for i, res := range k.Client.DoMulti(ctx, cmds...) {
-			attrs, _ := res.ToString() // none is nil
-			out[i] = Field{Name: elems[i], Value: attrs}
-		}
-		pos.lastID = elems[len(elems)-1]
-		return out, pos, int64(len(elems)) < n, nil
+		return k.readVectorSet(ctx, key, pos, n)
 	}
 	return nil, pos, true, fmt.Errorf("the type %q has no viewer", typ)
+}
+
+// readScanned reads a set's or a hash's items as SSCAN or HSCAN gives them.
+func (k *KV) readScanned(ctx context.Context, key, typ string, pos ItemsPos, n int64) ([]Field, ItemsPos, bool, error) {
+	b := k.Client.B()
+	var out []Field
+	for {
+		cmd := b.Sscan().Key(key).Cursor(pos.cursor).Count(n).Build()
+		if typ == "hash" {
+			cmd = b.Hscan().Key(key).Cursor(pos.cursor).Count(n).Build()
+		}
+		e, err := k.Client.Do(ctx, cmd).AsScanEntry()
+		if err != nil {
+			return out, pos, false, err
+		}
+		if typ == "hash" {
+			for i := 0; i+1 < len(e.Elements); i += 2 {
+				out = append(out, Field{Name: e.Elements[i], Value: e.Elements[i+1]})
+			}
+		} else {
+			for _, v := range e.Elements {
+				out = append(out, Field{Value: v})
+			}
+		}
+		pos.cursor = e.Cursor
+		if pos.cursor == 0 {
+			return out, pos, true, nil
+		}
+		if int64(len(out)) >= n {
+			return out, pos, false, nil
+		}
+	}
+}
+
+// readStream reads a stream's entries after pos.
+func (k *KV) readStream(ctx context.Context, key string, pos ItemsPos, n int64) ([]Field, ItemsPos, bool, error) {
+	b := k.Client.B()
+	// From the last entry read, which is passed over: "(" for an
+	// exclusive start needs Redis 6.2.
+	start, count := "-", n
+	if pos.lastID != "" {
+		start, count = pos.lastID, n+1
+	}
+	msgs, err := k.Client.Do(ctx, b.Xrange().Key(key).Start(start).End("+").Count(count).Build()).AsXRange()
+	if err != nil {
+		return nil, pos, false, err
+	}
+	got := int64(len(msgs))
+	if len(msgs) > 0 && msgs[0].ID == pos.lastID {
+		msgs = msgs[1:]
+	}
+	out := make([]Field, len(msgs))
+	for i, m := range msgs {
+		names := slices.Sorted(maps.Keys(m.FieldValues))
+		var sb strings.Builder
+		for j, n := range names {
+			if j > 0 {
+				sb.WriteString("  ")
+			}
+			fmt.Fprintf(&sb, "%s=%s", n, m.FieldValues[n])
+		}
+		out[i] = Field{Name: m.ID, Value: sb.String()}
+	}
+	if len(msgs) > 0 {
+		pos.lastID = msgs[len(msgs)-1].ID
+	}
+	return out, pos, got < count, nil
+}
+
+// readArray reads an array's items after pos.
+func (k *KV) readArray(ctx context.Context, key string, pos ItemsPos, n int64) ([]Field, ItemsPos, bool, error) {
+	b := k.Client.B()
+	// From the index after the last read, to the array's end.
+	end, err := k.Client.Do(ctx, b.Arbitrary("ARLEN").Keys(key).Build()).AsInt64()
+	if err != nil || pos.offset >= end {
+		return nil, pos, true, err
+	}
+	raw, err := k.Client.Do(ctx, b.Arbitrary("ARSCAN").Keys(key).Args(strconv.FormatInt(pos.offset, 10), strconv.FormatInt(end-1, 10), "LIMIT", strconv.FormatInt(n, 10)).Build()).ToArray()
+	if err != nil {
+		return nil, pos, false, err
+	}
+	// Each an index with its value.
+	out := make([]Field, 0, len(raw))
+	for _, pair := range raw {
+		p, err := pair.ToArray()
+		if err != nil || len(p) != 2 {
+			return nil, pos, false, fmt.Errorf("ARSCAN gave %v, not an index with its value", pair)
+		}
+		index, _ := p[0].AsInt64()
+		value, _ := p[1].ToString()
+		out = append(out, Field{Name: strconv.FormatInt(index, 10), Value: value})
+	}
+	if len(out) == 0 {
+		return nil, pos, true, nil
+	}
+	last, _ := strconv.ParseInt(out[len(out)-1].Name, 10, 64)
+	pos.offset = last + 1
+	return out, pos, int64(len(out)) < n || pos.offset >= end, nil
+}
+
+// readVectorSet reads a vector set's elements after pos.
+func (k *KV) readVectorSet(ctx context.Context, key string, pos ItemsPos, n int64) ([]Field, ItemsPos, bool, error) {
+	b := k.Client.B()
+	// In the elements' order, each with its attributes.
+	start := "-"
+	if pos.lastID != "" {
+		start = "(" + pos.lastID
+	}
+	elems, err := k.Client.Do(ctx, b.Arbitrary("VRANGE").Keys(key).Args(start, "+", strconv.FormatInt(n, 10)).Build()).AsStrSlice()
+	if err != nil || len(elems) == 0 {
+		return nil, pos, true, err
+	}
+	cmds := make(rueidis.Commands, len(elems))
+	for i, e := range elems {
+		cmds[i] = b.Arbitrary("VGETATTR").Keys(key).Args(e).Build()
+	}
+	out := make([]Field, len(elems))
+	for i, res := range k.Client.DoMulti(ctx, cmds...) {
+		attrs, _ := res.ToString() // none is nil
+		out[i] = Field{Name: elems[i], Value: attrs}
+	}
+	pos.lastID = elems[len(elems)-1]
+	return out, pos, int64(len(elems)) < n, nil
 }
 
 // ReadString reads a string's first limit bytes, all of it for 0.

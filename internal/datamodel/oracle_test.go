@@ -9,18 +9,19 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/servers"
 )
 
 // oracleServers is the Oracle test server, as SYSTEM, when it runs (the
 // enterprise profile): a schema is a user, which owns no password.
 func oracleServers() []server {
-	c, err := net.DialTimeout("tcp", "127.0.0.1:11521", time.Second)
+	c, err := net.DialTimeout("tcp", servers.Oracle.Address(), time.Second)
 	if err != nil {
 		return nil
 	}
 	c.Close()
 	return []server{{
-		cfg:          db.Config{Name: "oracle", Engine: db.Oracle, Host: "127.0.0.1", Port: 11521, User: "system", Password: "dgopher", Database: "FREEPDB1"},
+		cfg:          db.Config{Name: "oracle", Engine: db.Oracle, Host: servers.Host, Port: servers.OracleSystem.Port, User: servers.OracleSystem.User, Password: servers.OracleSystem.Password, Database: servers.OracleSystem.Database},
 		createSchema: func(s string) string { return `CREATE USER "` + s + `" NO AUTHENTICATION QUOTA UNLIMITED ON USERS` },
 		dropSchema:   func(s string) string { return `DROP USER IF EXISTS "` + s + `" CASCADE` },
 	}}
@@ -103,7 +104,7 @@ func TestIntegrationOracleModels(t *testing.T) {
 	apply(t, d, ch)
 	unchanged(t, read("it_model_a"), read("it_model_b"))
 
-	for _, other := range servers() {
+	for _, other := range integrationServers() {
 		od, err := db.Open(ctx, other.cfg, nil)
 		if err != nil {
 			t.Fatal(err)

@@ -6,12 +6,13 @@ import (
 	"time"
 
 	"dgopher/internal/testutil/redisserver"
+	"dgopher/internal/testutil/servers"
 
 	"github.com/redis/rueidis"
 )
 
 func TestIntegrationRedisWireRecords(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	rs := redisserver.Get(t)
 	ctx := context.Background()
 	cfg := Config{Name: "wire-redis", Engine: Engine(rs.Engine), Host: redisserver.Host, Port: rs.Port, Database: "1"}
@@ -93,7 +94,7 @@ func TestIntegrationRedisWireRecords(t *testing.T) {
 // MONITOR logs in as the client does, recorded as AUTH with its arguments,
 // which the hook redacts.
 func TestIntegrationRedisWireMonitorAuth(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	rs := redisserver.Get(t)
 	rs.RequireSentinel(t)
 	ctx := context.Background()

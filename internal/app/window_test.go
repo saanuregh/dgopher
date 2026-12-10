@@ -42,10 +42,10 @@ func TestWindows(t *testing.T) {
 	if !other.HasText("Settings") || main.HasText("Customize Keyboard Shortcuts…") {
 		t.Fatal("the settings show in a window not used")
 	}
-	a.settingsOpen = false
+	a.settingsDialog.open = false
 
 	a.lastFocused = a.main
-	if !a.ActivateTab(func(t widgets.Tab) bool { return t == second }) || a.window != w || w.ActiveTab() != second {
+	if !a.ActivateTab(func(t widgets.Tab) bool { return t == second }) || a.current != w || w.ActiveTab() != second {
 		t.Fatal("the other window's tab did not come forward there")
 	}
 
@@ -72,8 +72,8 @@ func TestWindows(t *testing.T) {
 
 	// Brought forward while another window draws, a tab stays in its
 	// window, and the window drawn stays the one drawn.
-	a.drawing, a.window = a.main, a.main
-	if !a.ActivateTab(func(t widgets.Tab) bool { return t == first }) || a.window != a.main {
+	a.drawing, a.current = a.main, a.main
+	if !a.ActivateTab(func(t widgets.Tab) bool { return t == first }) || a.current != a.main {
 		t.Fatal("bringing a tab forward moved the window drawn")
 	}
 	a.drawing = nil

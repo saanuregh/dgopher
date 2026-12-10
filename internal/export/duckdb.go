@@ -552,27 +552,11 @@ func toHugeint(v any) (any, bool) {
 }
 
 func toFloat64(v any) (any, bool) {
-	switch x := v.(type) {
-	case bool:
-		return nil, false
-	case float32:
-		return float64(x), true
-	case float64:
-		return x, true
-	case *big.Int:
-		f, _ := new(big.Float).SetInt(x).Float64()
-		return f, true
-	}
 	if s, ok := rawText(v); ok {
-		f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
-		return f, err == nil
+		v = strings.TrimSpace(s)
 	}
-	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return float64(rv.Int()), true
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return float64(rv.Uint()), true
+	if f, ok := db.Float(v); ok {
+		return f, true
 	}
 	return nil, false
 }

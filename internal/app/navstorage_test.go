@@ -11,12 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/db"
-	"dgopher/internal/storage"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/duckhome"
 	"dgopher/internal/testutil/s3server"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/query"
 
 	"github.com/egoist/mygo/ui"
@@ -60,14 +62,14 @@ func (f *fakeInstalled) set(names ...string) {
 func fakeLister(t *testing.T, list func(ctx context.Context, prefix string, seen *atomic.Int64) (bucketPage, error)) {
 	t.Helper()
 	old := listBucket
-	listBucket = func(ctx context.Context, _ storage.Credential, prefix, match string, seen *atomic.Int64) (bucketPage, error) {
+	listBucket = func(ctx context.Context, _ cloudstorage.Credential, prefix, match string, seen *atomic.Int64) (bucketPage, error) {
 		return list(ctx, prefix+match, seen)
 	}
 	t.Cleanup(func() { listBucket = old })
 }
 
-func lakeCredential() storage.Credential {
-	return storage.Credential{ID: "lake", Name: "lake", Kind: storage.S3, Scope: "s3://lake/", SignIn: storage.AWSChain, Env: db.Production}
+func lakeCredential() cloudstorage.Credential {
+	return cloudstorage.Credential{ID: "lake", Name: "lake", Kind: cloudstorage.S3, Scope: "s3://lake/", SignIn: cloudstorage.AWSChain, Env: db.Production}
 }
 
 // filesRowOf is the row of n in the pane of the projects' files, -1 if
@@ -89,7 +91,7 @@ func chooseFilesRow(t *testing.T, a *App, tt *ui.Tester, n navNode) {
 		t.Fatalf("no row of %+v: %q", n, tt.Texts())
 	}
 	a.nav.files.row, a.nav.files.chose = at, at
-	a.focusWant = "nav-files"
+	a.current.focusWant = host.FocusNavFiles
 	tt.Frame()
 	tt.Frame()
 }
@@ -102,7 +104,7 @@ func credNode(a *App, id string) navNode {
 // makes the first.
 func TestStorageGroupHiddenWithoutCredentials(t *testing.T) {
 	installedAre(t, "httpfs", "aws")
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	if tt.HasText("Storage") {
@@ -118,10 +120,10 @@ func TestStorageGroupHiddenWithoutCredentials(t *testing.T) {
 		t.Fatalf("the + menu has no New Storage Credential…: %v; %q", err, tt.Texts())
 	}
 	settleSheet(tt)
-	if a.storageSheet == nil || !a.storageSheet.open {
+	if a.dialogSlots.storageSheet == nil || !a.dialogSlots.storageSheet.open {
 		t.Fatal("the sheet did not open")
 	}
-	a.storageSheet = nil
+	a.dialogSlots.storageSheet = nil
 	addCredential(t, a, lakeCredential())
 	tt.Frame()
 	tt.Frame()
@@ -141,7 +143,7 @@ func TestExpandListsFoldersThenFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, localCredential(srv))
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
@@ -167,7 +169,7 @@ func TestListingCapsAt10000(t *testing.T) {
 		}
 		return groupObjects(prefix, files), nil
 	})
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
@@ -189,7 +191,7 @@ func TestEscStopsListing(t *testing.T) {
 		close(stopped)
 		return bucketPage{}, ctx.Err()
 	})
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
@@ -214,7 +216,7 @@ func TestListingFailureShowsError(t *testing.T) {
 	fakeLister(t, func(context.Context, string, *atomic.Int64) (bucketPage, error) {
 		return bucketPage{}, errors.New(`HTTP Error: Unable to connect to URL "s3://lake/" (HTTP 403 Forbidden)`)
 	})
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
@@ -251,7 +253,7 @@ func TestSavedCredentialListsAgain(t *testing.T) {
 		}
 		return bucketPage{entries: []bucketEntry{{url: "s3://lake/orders.parquet", size: -1}}}, nil
 	})
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	p := a.projects[0]
 	addCredential(t, a, lakeCredential())
 	if err := p.Save(a.ProjectConfigs(p)); err != nil {
@@ -264,9 +266,9 @@ func TestSavedCredentialListsAgain(t *testing.T) {
 	a.alerts = nil
 	a.openStorageSheet(p, "lake")
 	settleSheet(tt)
-	a.saveStorageSheet(a.storageSheet)
-	if a.storageSheet.open {
-		t.Fatalf("not saved: %q", a.storageSheet.err)
+	a.saveStorageSheet(a.dialogSlots.storageSheet)
+	if a.dialogSlots.storageSheet.open {
+		t.Fatalf("not saved: %q", a.dialogSlots.storageSheet.err)
 	}
 	testutil.WaitFor(t, tt, "the listing again", func() bool { return tt.HasText("orders.parquet") })
 	if tt.HasText("Access denied (403)") || lists.Load() != 2 {
@@ -278,9 +280,9 @@ func TestSavedCredentialListsAgain(t *testing.T) {
 // its secret.
 func TestDeleteRemovesKeychainSecret(t *testing.T) {
 	installedAre(t, "httpfs")
-	sec := store.MemorySecrets()
+	sec := storetest.MemorySecrets()
 	a := newTestAppOn(t, sec)
-	c := storage.Credential{ID: "minio", Name: "local-minio", Kind: storage.S3Compatible, Scope: "s3://lake/", SignIn: storage.Keys,
+	c := cloudstorage.Credential{ID: "minio", Name: "local-minio", Kind: cloudstorage.S3Compatible, Scope: "s3://lake/", SignIn: cloudstorage.Keys,
 		Endpoint: "127.0.0.1:9000", KeyID: "k", Secret: "s3cret"}
 	addCredential(t, a, c)
 	tt := ui.NewTester(a.view, 1000, 700)
@@ -325,7 +327,7 @@ func TestFileEnterOpensEditor(t *testing.T) {
 	if err := os.WriteFile(srv.Path(t, "lake", "top.csv"), []byte("id\n1\n2\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, localCredential(srv))
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
@@ -359,7 +361,7 @@ func TestFolderMenu(t *testing.T) {
 	fakeLister(t, func(_ context.Context, prefix string, _ *atomic.Int64) (bucketPage, error) {
 		return groupObjects(prefix, []string{prefix + "2026/orders.parquet"}), nil
 	})
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
 	tt := ui.NewTester(a.view, 1000, 700)
 	tt.Frame()
@@ -393,7 +395,7 @@ func TestNeedsExtensionRow(t *testing.T) {
 	fakeLister(t, func(_ context.Context, prefix string, _ *atomic.Int64) (bucketPage, error) {
 		return groupObjects(prefix, []string{prefix + "top.csv"}), nil
 	})
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
 	tt := ui.NewTester(a.view, 1000, 700)
 	testutil.WaitFor(t, tt, "the row's state", func() bool { return tt.HasText("needs aws") })
@@ -411,8 +413,8 @@ func TestNeedsExtensionRow(t *testing.T) {
 // A credential whose secret this computer's keychain lacks says so.
 func TestSecretMissingRow(t *testing.T) {
 	installedAre(t, "httpfs", "aws")
-	a := newTestAppOn(t, store.MemorySecrets())
-	addCredential(t, a, storage.Credential{ID: "minio", Name: "local-minio", Kind: storage.S3Compatible, Scope: "s3://lake/", SignIn: storage.Keys,
+	a := newTestAppOn(t, storetest.MemorySecrets())
+	addCredential(t, a, cloudstorage.Credential{ID: "minio", Name: "local-minio", Kind: cloudstorage.S3Compatible, Scope: "s3://lake/", SignIn: cloudstorage.Keys,
 		Endpoint: "127.0.0.1:9000", KeyID: "k"})
 	addCredential(t, a, lakeCredential())
 	tt := ui.NewTester(a.view, 1000, 700)

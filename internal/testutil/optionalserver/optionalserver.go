@@ -6,6 +6,8 @@ import (
 	"net"
 	"testing"
 	"time"
+
+	"dgopher/internal/testutil/servers"
 )
 
 // server is where an optional server listens, and compose.yaml's
@@ -14,36 +16,36 @@ type server struct {
 	address, profile, service string
 }
 
-// servers are the optional servers, by compose.yaml's service name, or
+func of(s servers.Server) server { return server{s.Address(), s.Profile, s.Service} }
+
+// optional are the optional servers, by compose.yaml's service name, or
 // the service and a listener of its own.
-var servers = map[string]server{
-	"mariadb":     {"127.0.0.1:13307", "compat", "mariadb"},
-	"tidb":        {"127.0.0.1:14000", "compat", "tidb"},
-	"cockroachdb": {"127.0.0.1:26257", "compat", "cockroachdb"},
-	"yugabytedb":  {"127.0.0.1:15433", "compat", "yugabytedb"},
-	"timescaledb": {"127.0.0.1:15434", "compat", "timescaledb"},
+var optional = map[string]server{
+	"mariadb":     of(servers.MariaDB),
+	"tidb":        of(servers.TiDB),
+	"cockroachdb": of(servers.CockroachDB),
+	"yugabytedb":  of(servers.YugabyteDB),
+	"timescaledb": of(servers.TimescaleDB),
 	// Valkey's, for the Redis tests under DGOPHER_REDIS=valkey
 	// (internal/testutil/redisserver).
-	"valkey":          {"127.0.0.1:16386", "compat", "valkey"},
-	"valkey-cluster":  {"127.0.0.1:17100", "compat", "valkey-cluster"},
-	"valkey-sentinel": {"127.0.0.1:26390", "compat", "valkey-sentinel"},
+	"valkey":          {servers.Address(servers.Valkey.Port), servers.Valkey.Profile, "valkey"},
+	"valkey-cluster":  {servers.Address(servers.Valkey.ClusterPorts[0]), servers.Valkey.Profile, "valkey-cluster"},
+	"valkey-sentinel": {servers.Address(servers.Valkey.SentinelPort), servers.Valkey.Profile, "valkey-sentinel"},
 	// MongoDB's standalone server and FerretDB
 	// (internal/testutil/mongoserver).
-	"mongo-standalone": {"127.0.0.1:27019", "compat", "mongo-standalone"},
-	"ferretdb":         {"127.0.0.1:27020", "compat", "ferretdb"},
-	"sqlserver":        {"127.0.0.1:11433", "enterprise", "sqlserver"},
-	"oracle":           {"127.0.0.1:11521", "enterprise", "oracle"},
-	// The oracle service's TCPS listeners, absent from a container made
-	// before compose.yaml had them, which the command makes again.
-	"oracle-tcps":      {"127.0.0.1:12484", "enterprise", "oracle"},
-	"oracle-tcps-mtls": {"127.0.0.1:12485", "enterprise", "oracle"},
+	"mongo-standalone": of(servers.MongoStandalone),
+	"ferretdb":         of(servers.FerretDB),
+	"sqlserver":        of(servers.SQLServer),
+	"oracle":           of(servers.Oracle),
+	"oracle-tcps":      of(servers.OracleTCPS),
+	"oracle-tcps-mtls": of(servers.OracleMTLS),
 }
 
 // SkipUnless skips the test unless the optional server service is
 // running, naming the command that starts it.
 func SkipUnless(t testing.TB, service string) {
 	t.Helper()
-	s, ok := servers[service]
+	s, ok := optional[service]
 	if !ok {
 		t.Fatalf("no optional server %q", service)
 	}
@@ -54,7 +56,7 @@ func SkipUnless(t testing.TB, service string) {
 // that is not running; any other address it leaves to the test.
 func SkipUnlessRunningAt(t testing.TB, address string) {
 	t.Helper()
-	for _, s := range servers {
+	for _, s := range optional {
 		if s.address == address {
 			skipUnlessListening(t, s)
 		}

@@ -1,15 +1,18 @@
 package query
 
 import (
-	"errors"
+	"context"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
+	"dgopher/internal/audit"
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
 	"dgopher/internal/safety"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
+	"dgopher/internal/ui/widgets"
 )
 
 // Busy reports a statement running, or a result or an export reading or
@@ -31,15 +34,7 @@ func (q *Tab) busyWhy() string {
 }
 
 func (q *Tab) FinishTx(commit bool, then func(error)) {
-	switch {
-	case q.sess == nil || q.Tx == db.TxNone:
-		then(nil)
-	case q.Busy():
-		then(errors.New(q.Name + " is still running a statement"))
-	default:
-		q.Times().Then = then
-		q.endTx(commit, false)
-	}
+	q.Finish(q.sess, q.Busy, q.Name+" is still running a statement", func() { q.endTx(commit, false) }, then)
 }
 
 // endOpenTx commits or rolls back the open transaction, when one is open
@@ -55,7 +50,7 @@ func (q *Tab) endOpenTx(commit bool) {
 	q.endTx(commit, true)
 }
 
-// setTx keeps the session's transaction as last read (dataview.SessionTx).
+// setTx keeps the session's transaction as last read (host.SessionTx).
 func (q *Tab) setTx(own, inside db.TxState) { q.KeepTx(own, inside, q.a.Now()) }
 
 // runStopped ends a run that stopped on an internal error before its end
@@ -79,7 +74,7 @@ func (q *Tab) runStopped() {
 // transaction, which may still be open, is read again.
 func (q *Tab) endTxStopped() {
 	q.Running = false
-	q.TellFinishTx(dataview.ErrTxEndStopped)
+	q.TellFinishTx(host.ErrTxEndStopped)
 	q.readTxAgain()
 }
 
@@ -93,12 +88,12 @@ func (q *Tab) readTxAgain() {
 	}
 	q.ReadTxAgain(q.a, sess, func() bool { return q.sess == sess && !q.Busy() }, func(sess *db.Session) func() {
 		autocommitOff := sess.AutocommitOff()
-		return func() { q.autocommitOff = autocommitOff }
+		return func() { q.AutocommitOff = autocommitOff }
 	})
 }
 
 // RefreshTx reads the session's transaction again on a connection every
-// session shares (dataview.SessionTxState.RefreshShared).
+// session shares (host.SessionTxState.RefreshShared).
 func (q *Tab) RefreshTx() bool { return q.RefreshShared(q.a, q.sess, q.Busy) }
 
 // insideOthersTx reports whether the tab's statements run inside a
@@ -107,7 +102,7 @@ func (q *Tab) RefreshTx() bool { return q.RefreshShared(q.a, q.sess, q.Busy) }
 // since, or has no session yet, runs inside it too.
 func (q *Tab) insideOthersTx() bool {
 	if q.sess != nil {
-		_, inside, ok := dataview.SharedSessionTx(q.sess)
+		_, inside, ok := host.SharedSessionTx(q.sess)
 		return ok && inside != db.TxNone
 	}
 	if q.Conn.DB() == nil {
@@ -157,9 +152,9 @@ func (q *Tab) insideTxText(s safety.Statement) string {
 		owner = "" // a name kept from an earlier transaction
 	}
 	if safety.BeginsTransaction(s) {
-		return dataview.InsideTxBeginText(owner, s.Analysis.Verb)
+		return host.InsideTxBeginText(owner, s.Analysis.Verb)
 	}
-	return dataview.InsideTxEndText(owner, s.Analysis.Verb)
+	return host.InsideTxEndText(owner, s.Analysis.Verb)
 }
 
 // warnImplicitCommits makes statements that commit a transaction without
@@ -174,6 +169,70 @@ func (q *Tab) warnImplicitCommits(v *safety.Verdict, stmts []safety.Statement) {
 	case q.InTx():
 		v.EndsTransaction(cfg, stmts, true)
 	default:
-		v.EndsRunTransaction(cfg, stmts, cfg.ManualCommit(), q.autocommitOff)
+		v.EndsRunTransaction(cfg, stmts, cfg.ManualCommit(), q.AutocommitOff)
 	}
+}
+
+// endTx commits or rolls back the session's transaction; tell has its end
+// told by a notice, which what the app ends itself (FinishTx) does not.
+func (q *Tab) endTx(commit, tell bool) {
+	if q.sess == nil || q.Busy() {
+		return
+	}
+	q.Running = true
+	sess, cfg, database := q.sess, q.Conn.Config, q.Database
+	began := time.Now()
+	go func() {
+		defer host.RecoverBackground(q.a.Post, q.a.ShowReport, q.endTxStopped)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		var err error
+		word, stmt := "Committed", "COMMIT"
+		start := time.Now()
+		if commit {
+			err = sess.Commit(ctx)
+		} else {
+			word, stmt = "Rolled back", "ROLLBACK"
+			err = sess.Rollback(ctx)
+		}
+		// A stale tab's COMMIT or ROLLBACK the connection refused was never
+		// sent: it is said, not audited.
+		title, notEnded, refused := host.NotEnded(err, commit)
+		if !refused {
+			q.a.RecordRun(cfg, audit.KindStatement, database, stmt, -1, time.Since(start), err)
+		}
+		own, inside := host.SessionTx(sess)
+		q.a.Post(func() {
+			q.Running = false
+			q.setTx(own, inside)
+			q.TellFinishTx(err)
+			var closers []func()
+			for _, r := range q.allResults() {
+				if r.view != nil {
+					closers = append(closers, r.view.CutShort())
+				}
+			}
+			q.closeLater(closers)
+			if tell {
+				switch {
+				case err == nil:
+					q.notify(began, word, "")
+				case commit:
+					q.notify(began, "Commit failed", err.Error())
+				default:
+					q.notify(began, "Rollback failed", err.Error())
+				}
+			}
+			switch {
+			case refused:
+				q.note(title+": "+notEnded, "", true)
+				return
+			case err != nil:
+				q.note(widgets.ErrorText(err), "", true)
+				return
+			}
+			q.note(word+".", "", false)
+			refreshAfterDDL(q.Conn, nil)
+		})
+	}()
 }

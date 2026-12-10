@@ -4,8 +4,8 @@ import (
 	"strings"
 	"time"
 
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/project"
-	"dgopher/internal/storage"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -91,7 +91,7 @@ func (a *App) matchesKey(key bucketKey) bucketKey {
 // note, then the folders and files starting with its text that loaded,
 // the capped list, lacks. The filter's listing has its own key, so it
 // stops no other; the open row waits for it.
-func (a *App) filterMatches(p *project.Project, c storage.Credential, key bucketKey, loaded []bucketEntry) []navNode {
+func (a *App) filterMatches(p *project.Project, c cloudstorage.Credential, key bucketKey, loaded []bucketEntry) []navNode {
 	f := a.nav.storage.filter
 	if !f.listable() {
 		return nil

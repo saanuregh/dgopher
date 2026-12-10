@@ -4,11 +4,11 @@ import (
 	"go/ast"
 	"go/parser"
 	gotoken "go/token"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"dgopher/internal/testutil/sourcetree"
 )
 
 // engineComparison matches a switch case on, or a comparison with, one
@@ -60,18 +60,14 @@ var keptEngineComparisons = []struct{ file, line string }{
 	{"app/cloudaccess.go", `if cn.Config.Engine != db.DuckDB {`},
 	{"app/sample.go", `if cn.Config.Engine == db.SQLite && cn.Config.Database == path {`},
 	{"db/config.go", `if c.Engine != ClickHouse {`},
-	{"db/config.go", `if c.Engine.Base() == Redis && c.Database != "" {`},
-	{"db/config.go", `case c.Engine != ClickHouse:`},
-	{"db/config.go", `if c.Engine.Base() == Redis {`},
-	{"db/config.go", `case c.Engine.Base() == Redis && c.Redis.Mode == RedisSentinel:`},
+	{"db/config_validate.go", `case c.Engine != ClickHouse:`},
 	{"db/config.go", `case c.Engine == ClickHouse:`},
-	{"db/redis.go", `if cfg.Engine.Base() != Redis {`},
-	{"db/url.go", `if _, ok := q["skip_verify"]; ok && (cfg.Engine == ClickHouse || cfg.Engine.Base() == Redis) {`},
+	{"db/url.go", `if _, ok := q["skip_verify"]; ok && (cfg.Engine == ClickHouse || cfg.Engine.IsKeyValue()) {`},
 	{"db/url.go", `if cfg.Engine == ClickHouse && q.Get("database") != "" {`},
 	{"db/url.go", `if e == ClickHouse {`},
 }
 
-// Engine behavior lives in each engine's rules (engine.go), so a new
+// Engine behavior lives in each engine's rules (rules.go), so a new
 // engine that misses a hook does not compile: a comparison with an engine
 // elsewhere would let it fall into another engine's answer unseen.
 // internal/sqltext is left out: its Postgres, MySQL… are its own dialects.
@@ -81,42 +77,17 @@ func TestNoEngineSwitches(t *testing.T) {
 	for _, k := range keptEngineComparisons {
 		kept[[2]string{k.file, k.line}]++
 	}
-	root := filepath.Join("..")
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
+	sourcetree.Lines(t, func(rel string, n int, line string) {
+		if strings.HasPrefix(rel, "sqltext/") || !comparison.MatchString(line) {
+			return
 		}
-		rel, _ := filepath.Rel(root, path)
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			if rel == "sqltext" {
-				return filepath.SkipDir
-			}
-			return nil
+		key := [2]string{rel, strings.TrimSpace(line)}
+		if kept[key] == 0 {
+			t.Errorf("%s:%d compares with an engine; give the engine's rules a hook instead: %s", rel, n, key[1])
+			return
 		}
-		if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
-			return nil
-		}
-		src, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		for i, line := range strings.Split(string(src), "\n") {
-			if !comparison.MatchString(line) {
-				continue
-			}
-			key := [2]string{rel, strings.TrimSpace(line)}
-			if kept[key] == 0 {
-				t.Errorf("%s:%d compares with an engine; give the engine's rules a hook instead: %s", rel, i+1, key[1])
-				continue
-			}
-			kept[key]--
-		}
-		return nil
+		kept[key]--
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	for k, n := range kept {
 		if n > 0 {
 			t.Errorf("%s no longer has %q: drop it from keptEngineComparisons", k[0], k[1])

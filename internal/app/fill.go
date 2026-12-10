@@ -13,11 +13,11 @@ import (
 
 	"dgopher/internal/audit"
 	"dgopher/internal/connection"
+	"dgopher/internal/datagen"
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
 	"dgopher/internal/safety"
-	"dgopher/internal/testdata"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -71,7 +71,7 @@ func (x *fillDialog) inputs() any {
 type fillColumn struct {
 	col       db.Column
 	canonical string
-	gen       testdata.Generator
+	gen       datagen.Generator
 	kind      string // the generator's kind, as its select shows it
 	values    string // OneOf's choices, as typed, one per comma
 	nulls     string // the share of NULLs, in percent, as typed
@@ -90,7 +90,7 @@ func (a *App) openFill(cn *connection.Conn, database string, obj db.Object) {
 	}
 	x := &fillDialog{open: true, conn: cn, database: database, obj: obj, count: "100", loading: true,
 		run: fillRunMark(), seed: rand.Uint64()}
-	a.filling = x
+	a.dialogSlots.filling = x
 	poolOf := cn.PoolFor(database)
 	cfg := cn.Config
 	engine := cfg.Engine
@@ -100,7 +100,7 @@ func (a *App) openFill(cn *connection.Conn, database string, obj db.Object) {
 		a.Record(&cfg, audit.Event{Kind: audit.KindStatement, Database: database, Detail: detail, Rows: rows,
 			DurationMS: took.Milliseconds(), Err: err})
 	}
-	dataview.BackgroundResetOnPanic(a, func() { x.loading = false }, func() func() {
+	host.BackgroundResetOnPanic(a, func() { x.loading = false }, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		cols, err := readFillColumns(ctx, poolOf, engine, obj, record)
@@ -181,17 +181,17 @@ func readFillColumns(ctx context.Context, poolOf func(context.Context) (*db.DB, 
 		fk := slices.IndexFunc(fks, func(fk db.ForeignKey) bool { return len(fk.Columns) == 1 && fk.Columns[0] == c.Name })
 		partOfFK := slices.ContainsFunc(fks, func(fk db.ForeignKey) bool { return len(fk.Columns) > 1 && slices.Contains(fk.Columns, c.Name) })
 		fc.unique = unique(c.Name)
-		fc.gen = testdata.Suggest(testdata.Column{Name: c.Name, Type: c.Type, Canonical: fc.canonical, Nullable: c.Nullable,
+		fc.gen = datagen.Suggest(datagen.Column{Name: c.Name, Type: c.Type, Canonical: fc.canonical, Nullable: c.Nullable,
 			AutoIncrement: c.AutoIncrement, Generated: c.Generated, PartOfForeignKey: partOfFK, Unique: fc.unique, Enum: enum, References: fk >= 0}, now)
 		k := fc.gen.Kind
 		switch {
 		case partOfFK:
 			fc.note = "Part of a foreign key of several columns, whose values together must be another table's."
-		case inSeveral(c.Name) && k != testdata.Sequence && k != testdata.UUID && !(fc.gen.Unique && k.Textual()):
+		case inSeveral(c.Name) && k != datagen.Sequence && k != datagen.UUID && !(fc.gen.Unique && k.Textual()):
 			fc.note = "Part of a key of several columns: a combination made twice stops the fill."
 		}
 		switch fc.gen.Kind {
-		case testdata.Reference:
+		case datagen.Reference:
 			ref := fks[fk]
 			schema := cmp.Or(ref.RefSchema, obj.Schema)
 			fc.refTo = ref.RefTable + "." + ref.RefColumns[0]
@@ -202,9 +202,9 @@ func readFillColumns(ctx context.Context, poolOf func(context.Context) (*db.DB, 
 				return nil, err
 			}
 			if len(fc.gen.Values) == 0 && c.Nullable {
-				fc.gen.Kind = testdata.Null
+				fc.gen.Kind = datagen.Null
 			}
-		case testdata.Sequence:
+		case datagen.Sequence:
 			start := time.Now()
 			next, err := db.NextNumber(ctx, d, obj.Schema, obj.Name, c.Name)
 			record("read the highest "+obj.Name+"."+c.Name+" to continue its keys", -1, time.Since(start), err)
@@ -223,14 +223,14 @@ func readFillColumns(ctx context.Context, poolOf func(context.Context) (*db.DB, 
 }
 
 // generator is the column's generator as the dialog now says.
-func (fc *fillColumn) generator() (testdata.Generator, error) {
+func (fc *fillColumn) generator() (datagen.Generator, error) {
 	g := fc.gen
-	for _, k := range testdata.Kinds {
+	for _, k := range datagen.Kinds {
 		if k.Label() == fc.kind {
 			g.Kind = k
 		}
 	}
-	if g.Kind == testdata.OneOf && fc.values != fc.suggested {
+	if g.Kind == datagen.OneOf && fc.values != fc.suggested {
 		g.Values = nil
 		for _, v := range strings.Split(fc.values, ",") {
 			if v = strings.TrimSpace(v); v != "" {
@@ -238,7 +238,7 @@ func (fc *fillColumn) generator() (testdata.Generator, error) {
 			}
 		}
 	}
-	if fc.col.Nullable && g.Kind != testdata.Default && g.Kind != testdata.Null {
+	if fc.col.Nullable && g.Kind != datagen.Default && g.Kind != datagen.Null {
 		n, err := strconv.Atoi(strings.TrimSpace(fc.nulls))
 		if err != nil {
 			return g, errors.New("the share of NULLs is a whole percentage")
@@ -253,7 +253,7 @@ func (fc *fillColumn) generator() (testdata.Generator, error) {
 type fillPlan struct {
 	cols      []db.Column
 	canonical []string
-	values    []testdata.Values
+	values    []datagen.Values
 }
 
 func (x *fillDialog) plan() (fillPlan, error) {
@@ -264,7 +264,7 @@ func (x *fillDialog) plan() (fillPlan, error) {
 		if err != nil {
 			return p, fmt.Errorf("%s: %w", fc.col.Name, err)
 		}
-		if g.Kind == testdata.Default {
+		if g.Kind == datagen.Default {
 			if c := fc.col; !c.Nullable && !c.HasDefault && !c.AutoIncrement {
 				return p, fmt.Errorf("%s: it has no default and takes no NULL: choose how its values are made", c.Name)
 			}
@@ -352,7 +352,7 @@ func (a *App) runFill(x *fillDialog) {
 		return
 	}
 	cn, obj := x.conn, x.obj
-	if a.filling != x {
+	if a.dialogSlots.filling != x {
 		return // closed while the fill was being confirmed
 	}
 	if cn.DB() == nil {
@@ -367,22 +367,22 @@ func (a *App) runFill(x *fillDialog) {
 	started := time.Now()
 	job := fmt.Sprintf("Adding %s generated rows to %s on %s: %s", widgets.HumanCount(int64(n)), obj.Name, cfg.Name, writeStopLoss(cfg.Engine, false))
 	stopped := func() { x.running, x.cancel, x.err = false, nil, "Generating rows stopped on an internal error." }
-	dataview.RunJob(a, cn, job, cancel, stopped, func() func() {
+	host.RunJob(a, cn, job, cancel, stopped, func() func() {
 		defer cancel()
 		r := rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))
-		written, err := writeRows(ctx, a, pool, cfg, database, rowWrite{target: target, cols: p.cols, verb: "added",
-			read: func(ctx context.Context, batch int, emit func([][]any) error) error {
-				for from := 0; from < n; from += batch {
-					if err := ctx.Err(); err != nil {
-						return err
-					}
-					if err := emit(p.rows(r, cfg.Engine, from, min(from+batch, n))); err != nil {
-						return err
-					}
+		plan := db.WritePlan{Engine: cfg.Engine, Target: target, Columns: p.cols, Verb: "added",
+			Progress: func(done int64) { a.Post(func() { x.done = done }) }}
+		written, err := writeRows(ctx, a, pool, cfg, database, plan, func(ctx context.Context, batch int, emit func([][]any) error) error {
+			for from := 0; from < n; from += batch {
+				if err := ctx.Err(); err != nil {
+					return err
 				}
-				return nil
-			},
-			progress: func(done int64) { a.Post(func() { x.done = done }) }})
+				if err := emit(p.rows(r, cfg.Engine, from, min(from+batch, n))); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
 		ev := audit.Event{Kind: audit.KindImport, Database: database, Rows: written,
 			Statement: "INSERT INTO " + obj.Name, Detail: fmt.Sprintf("%d generated rows", n), Err: err}
 		a.Record(&cfg, ev)
@@ -390,23 +390,22 @@ func (a *App) runFill(x *fillDialog) {
 			x.running, x.cancel = false, nil
 			if err != nil {
 				x.err = err.Error()
-				a.Notify(dataview.Notice{Started: started, Title: "Generating rows failed", Body: obj.Name + " · " + dataview.NoticeError(err.Error())})
+				a.Notify(host.Notice{Started: started, Title: "Generating rows failed", Body: obj.Name + " · " + host.NoticeError(err.Error())})
 				return
 			}
 			x.open = false
 			text := fmt.Sprintf("Added %s generated rows to %s", widgets.HumanCount(written), obj.Name)
 			a.Toast(text, "", nil)
-			a.Notify(dataview.Notice{Started: started, Title: "Rows generated", Body: text})
+			a.Notify(host.Notice{Started: started, Title: "Rows generated", Body: text})
 			a.reloadTableTabs(cn, obj.Schema, obj.Name)
 		}
 	})
 }
 
-// fillKindLabels are the labels of testdata.Kinds, in order.
-var fillKindLabels = lists.Map(testdata.Kinds, testdata.Kind.Label)
+// fillKindLabels are the labels of datagen.Kinds, in order.
+var fillKindLabels = lists.Map(datagen.Kinds, datagen.Kind.Label)
 
-func (a *App) fillView(c *ui.Context) {
-	x := a.filling
+func (x *fillDialog) draw(a *App, c *ui.Context) bool {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	_, winH := c.Size()
@@ -428,11 +427,11 @@ func (a *App) fillView(c *ui.Context) {
 				ui.Scroll(c).MaxHeight(340).Border(1, th.Border).Radius(widgets.RadiusMedium).Children(func() {
 					ui.Column(c).Padding(4, 0).Children(func() {
 						for i := range x.cols {
-							a.fillColumnRow(c, x, &x.cols[i], fillKindLabels)
+							x.fillColumnRow(c, &x.cols[i], fillKindLabels)
 						}
 					})
 				})
-				a.fillSample(c, x)
+				x.fillSample(c)
 			}
 			if x.err != "" {
 				ui.Text(c, x.err).TextColor(th.Danger).Selectable()
@@ -453,21 +452,22 @@ func (a *App) fillView(c *ui.Context) {
 		})
 	})
 	x.dismiss.Keep(c, dlg, &x.open, x.inputs(), x.running)
-	if !x.open {
-		if x.cancel != nil {
-			x.cancel()
-		}
-		a.filling = nil
+	return x.open
+}
+
+func (x *fillDialog) onClose(*App) {
+	if x.cancel != nil {
+		x.cancel()
 	}
 }
 
 // fillColumnRow shows a column with its generator and the generator's
 // settings.
-func (a *App) fillColumnRow(c *ui.Context, x *fillDialog, fc *fillColumn, labels []string) {
+func (x *fillDialog) fillColumnRow(c *ui.Context, fc *fillColumn, labels []string) {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	g, err := fc.generator()
-	if err == nil && g.Kind != testdata.Default {
+	if err == nil && g.Kind != datagen.Default {
 		_, err = g.Prepare(x.run)
 	}
 	ui.Row(c.Key("fill-"+fc.col.Name)).Padding(4, 10).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -481,19 +481,19 @@ func (a *App) fillColumnRow(c *ui.Context, x *fillDialog, fc *fillColumn, labels
 				ui.TextInput(c, value).Placeholder(label).Label(fc.col.Name + " " + label).Width(width).Disabled(x.running)
 			}
 			switch {
-			case g.Kind == testdata.Sequence:
+			case g.Kind == datagen.Sequence:
 				input(&fc.gen.From, "from", 120)
 			case g.Kind.Ranged():
 				input(&fc.gen.From, "from", 150)
 				ui.Text(c, "to").TextColor(pal.Muted)
 				input(&fc.gen.To, "to", 150)
-			case g.Kind == testdata.OneOf:
+			case g.Kind == datagen.OneOf:
 				ui.TextInput(c, &fc.values).Placeholder("values, by commas").Label(fc.col.Name + " values").Grow(1).Disabled(x.running)
-			case g.Kind == testdata.Reference:
+			case g.Kind == datagen.Reference:
 				ui.Text(c, fmt.Sprintf("%s values of %s", widgets.HumanCount(int64(len(g.Values))), fc.refTo)).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			case g.Kind == testdata.Default:
+			case g.Kind == datagen.Default:
 				ui.Text(c, "Left out: the database fills it.").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			case fc.unique && (g.Kind.Textual() || g.Kind == testdata.UUID):
+			case fc.unique && (g.Kind.Textual() || g.Kind == datagen.UUID):
 				ui.Text(c, "Each unique.").FontSize(widgets.TextSmall).TextColor(pal.Muted)
 			case fc.unique:
 				ui.Text(c, "Values may repeat, which the column refuses.").FontSize(widgets.TextSmall).TextColor(th.Warning)
@@ -502,10 +502,10 @@ func (a *App) fillColumnRow(c *ui.Context, x *fillDialog, fc *fillColumn, labels
 				ui.Text(c, fc.note).FontSize(widgets.TextSmall).TextColor(th.Warning).Shrink(1)
 			}
 			if err != nil {
-				ui.Text(c, err.Error()).FontSize(widgets.TextSmall).TextColor(th.Danger).Shrink(1)
+				widgets.FormError(c, err.Error()).Shrink(1)
 			}
 		})
-		if fc.col.Nullable && g.Kind != testdata.Default && g.Kind != testdata.Null {
+		if fc.col.Nullable && g.Kind != datagen.Default && g.Kind != datagen.Null {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.TextInput(c, &fc.nulls).Width(56).Label(fc.col.Name + " NULL percent").Disabled(x.running)
 				ui.Text(c, "% NULL").FontSize(widgets.TextSmall).TextColor(pal.Muted)
@@ -515,7 +515,7 @@ func (a *App) fillColumnRow(c *ui.Context, x *fillDialog, fc *fillColumn, labels
 }
 
 // fillSample shows a few rows as the fill would make them.
-func (a *App) fillSample(c *ui.Context, x *fillDialog) {
+func (x *fillDialog) fillSample(c *ui.Context) {
 	pal := widgets.PaletteOf(c)
 	th := c.Theme()
 	p, err := x.plan()

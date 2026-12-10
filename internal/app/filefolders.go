@@ -293,7 +293,7 @@ func (a *App) carryOpenFolders(p *project.Project, s fileSection, from, to strin
 // askNewFileFolder asks for the name of a folder to make in the folder
 // parent of a section, and moves the file move, when set, into it.
 func (a *App) askNewFileFolder(p *project.Project, s fileSection, parent, move string) {
-	a.renaming = &renameForm{open: true, title: "New Folder", action: "Create", rename: func(name string) error {
+	a.dialogSlots.renaming = &renameForm{open: true, title: "New Folder", action: "Create", rename: func(name string) error {
 		name, err := fileFolderName(name)
 		if err != nil {
 			return err
@@ -320,7 +320,7 @@ func (a *App) askNewFileFolder(p *project.Project, s fileSection, parent, move s
 // with it, open tabs and bookmarks too.
 func (a *App) askRenameFileFolder(p *project.Project, s fileSection, path string) {
 	base := project.FolderBase(path)
-	a.renaming = &renameForm{open: true, title: "Rename " + base, name: base, rename: func(name string) error {
+	a.dialogSlots.renaming = &renameForm{open: true, title: "Rename " + base, name: base, rename: func(name string) error {
 		name, err := fileFolderName(name)
 		if err != nil {
 			return err

@@ -6,6 +6,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/servers"
 )
 
 // With MySQL's autocommit off, however it was turned off, a transaction is
@@ -15,7 +16,7 @@ import (
 func TestIntegrationAutocommitOff(t *testing.T) {
 	testutil.Integration(t)
 	ctx := context.Background()
-	d := openFor(t, db.Config{Name: "mysql", Engine: db.MySQL, Host: "127.0.0.1", Port: 13306, User: "root", Password: "dgopher", Database: "shop"})
+	d := openFor(t, db.Config{Name: "mysql", Engine: db.MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password, Database: servers.MySQL.Database})
 	for _, s := range []string{"DROP TABLE IF EXISTS zz_autocommit_off", "DROP PROCEDURE IF EXISTS zz_autocommit_off",
 		"CREATE TABLE zz_autocommit_off (id int) ENGINE=InnoDB", "CREATE PROCEDURE zz_autocommit_off() SET autocommit = 0"} {
 		if _, err := d.SQL.Exec(s); err != nil {

@@ -55,7 +55,7 @@ func (tidbEngine) ColorHex() string     { return "#e6007a" }
 func (tidbEngine) Mark() string         { return "TI" }
 func (tidbEngine) DefaultPort() int     { return 4000 }
 func (tidbEngine) DefaultUser() string  { return "root" }
-func (tidbEngine) URLSchemes() []string { return []string{"tidb"} }
+func (tidbEngine) urlSchemes() []string { return []string{"tidb"} }
 
 func (tidbEngine) CreateFile(context.Context, string) error { return noFileError(TiDB) }
 
@@ -92,10 +92,10 @@ func (tidbEngine) commitsImplicitlyWords(words []string, all func() []string) bo
 	return commitsImplicitly(words, all)
 }
 
-// ReadDesignExtras reads a table's checks from SHOW CREATE TABLE: TiDB's
+// readDesignExtras reads a table's checks from SHOW CREATE TABLE: TiDB's
 // TABLE_CONSTRAINTS lists none, so MySQL's reading finds none, and TiDB
 // 7.5 has no table naming a check's table.
-func (tidbEngine) ReadDesignExtras(ctx context.Context, d *DB, t *TableDesign) error {
+func (tidbEngine) readDesignExtras(ctx context.Context, d *DB, t *TableDesign) error {
 	if err := readMySQLDesign(ctx, d, t, mysqlDefault, tidbCatalog); err != nil {
 		return err
 	}
@@ -129,16 +129,16 @@ func (tidbEngine) Explain(statement string, analyze bool) (ExplainRun, bool) {
 	return explainWithPrefix("EXPLAIN FORMAT='tidb_json' ", statement), true
 }
 
-func (tidbEngine) ParsePlan(_ []string, rows [][]any) (*Plan, bool) {
+func (tidbEngine) parsePlan(_ []string, rows [][]any) (*Plan, bool) {
 	return parseTiDBPlan(planText(rows))
 }
 
-func (t tidbEngine) ScanCheck(statement string) (ExplainRun, bool) {
+func (t tidbEngine) scanCheck(statement string) (ExplainRun, bool) {
 	return t.Explain(statement, false)
 }
 
-// ScansOf takes a TableFullScan, in either part of a join.
-func (tidbEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
+// scansOf takes a TableFullScan, in either part of a join.
+func (tidbEngine) scansOf(names [][]string, rows [][][]any) []Scan {
 	return planScans(TiDB, names, rows, func(n *PlanNode) (Scan, bool) {
 		if op, _, _ := strings.Cut(n.Op, " ("); op != "TableFullScan" {
 			return Scan{}, false
@@ -147,9 +147,9 @@ func (tidbEngine) ScansOf(names [][]string, rows [][][]any) []Scan {
 	})
 }
 
-// AdvisePlanStep reads a step's operator without its part in a join, as
+// advisePlanStep reads a step's operator without its part in a join, as
 // "TableFullScan (Build)".
-func (tidbEngine) AdvisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
+func (tidbEngine) advisePlanStep(n *PlanNode, add func(n *PlanNode, format string, args ...any) *Advice) {
 	op, _, _ := strings.Cut(n.Op, " (")
 	switch {
 	case op == "TableFullScan" && rowsOf(n) >= adviseRows:

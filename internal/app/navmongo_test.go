@@ -164,12 +164,12 @@ func TestNavigatorDocRefreshDropsReadsStartedBefore(t *testing.T) {
 			t.Fatalf("%s: no read started after the refresh", c.name)
 		}
 		close(before)
-		testutil.WaitFor(t, tt, c.name+": the read from before the refresh", func() bool { return a.working.Load() == 1 })
+		testutil.WaitFor(t, tt, c.name+": the read from before the refresh", func() bool { return a.jobs.working.Load() == 1 })
 		if got := c.kept(cat); got != "" || !cat.loading[c.key] {
 			t.Fatalf("%s: kept %q from before the refresh; loading %v", c.name, got, cat.loading[c.key])
 		}
 		close(after)
-		testutil.WaitFor(t, tt, c.name+": the read from after the refresh", func() bool { return a.working.Load() == 0 })
+		testutil.WaitFor(t, tt, c.name+": the read from after the refresh", func() bool { return a.jobs.working.Load() == 0 })
 		if got := c.kept(cat); got != "after" || cat.loading[c.key] {
 			t.Fatalf("%s: kept %q, loading %v; want the read from after the refresh", c.name, got, cat.loading[c.key])
 		}

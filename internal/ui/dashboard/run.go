@@ -1,9 +1,11 @@
 package dashboard
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +16,8 @@ import (
 	"dgopher/internal/safety"
 	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
+	"dgopher/internal/ui/widgets"
 )
 
 const (
@@ -37,7 +41,7 @@ type prepared struct {
 // without asking.
 func prepare(cn *connection.Conn, sql string, values map[string]params.Input) (prepared, error) {
 	cfg := cn.Config
-	d := safety.Dialect(cfg.Engine)
+	d := db.LexDialect(cfg.Engine)
 	stmts := sqltext.SplitWith(sql, d, sqltext.SplitOptions{Mode: sqltext.SemicolonOnly})
 	if len(stmts) != 1 {
 		return prepared{}, fmt.Errorf("a panel runs one statement, and its query holds %d", len(stmts))
@@ -49,16 +53,8 @@ func prepare(cn *connection.Conn, sql string, values map[string]params.Input) (p
 	if len(sqltext.SplitWith(bound, d, sqltext.SplitOptions{Mode: sqltext.SemicolonOnly})) != 1 {
 		return prepared{}, errors.New("a ${…} value adds a statement to the panel's query: it is not run")
 	}
-	an := safety.Analyze(&cfg, []string{bound})
-	an[0].Args, an[0].Shown = args, shown
-	if err := notRead(an[0].Analysis); err != nil {
-		return prepared{}, err
-	}
-	switch v := safety.ReviewSQL(&cfg, an); {
-	case v.Blocked != "":
-		return prepared{}, errors.New(v.Blocked)
-	case v.Confirm:
-		return prepared{}, errors.New("this query needs your confirmation first, which a dashboard cannot ask: run it in an editor")
+	if err := safety.CheckRead(&cfg, bound); err != nil {
+		return prepared{}, panelRefusal(err, "its query")
 	}
 	p := prepared{sql: bound, args: args, shown: shown}
 	if bound != stmts[0].Text {
@@ -68,22 +64,39 @@ func prepare(cn *connection.Conn, sql string, values map[string]params.Input) (p
 }
 
 // CheckRead says why a statement cannot be a panel's: a panel runs one
-// statement that reads.
+// statement that reads. What the connection's policy says of it is
+// checked when the panel runs, with its values bound.
 func CheckRead(cn *connection.Conn, sql string) error {
-	d := safety.Dialect(cn.Config.Engine)
+	d := db.LexDialect(cn.Config.Engine)
 	stmts := sqltext.SplitWith(sql, d, sqltext.SplitOptions{Mode: sqltext.SemicolonOnly})
 	if len(stmts) != 1 {
 		return fmt.Errorf("a panel runs one statement, and this holds %d", len(stmts))
 	}
-	return notRead(safety.Analyze(&cn.Config, []string{stmts[0].Text})[0].Analysis)
+	err := safety.CheckRead(&cn.Config, stmts[0].Text)
+	var r *safety.ReadRefusal
+	if errors.As(err, &r) && (r.Kind == safety.PolicyBlocks || r.Kind == safety.NeedsConfirmation) {
+		return nil
+	}
+	return panelRefusal(err, "this")
 }
 
-// notRead refuses a statement that is not a read.
-func notRead(a sqltext.Analysis) error {
-	if a.Class != sqltext.Read || a.Dangerous {
-		return fmt.Errorf("a dashboard runs reads only, and %s is not one", verbOf(a))
+// panelRefusal words safety.CheckRead's refusal for a panel; holder names
+// the text counted when it holds more than one statement.
+func panelRefusal(err error, holder string) error {
+	var r *safety.ReadRefusal
+	if !errors.As(err, &r) {
+		return err
 	}
-	return nil
+	switch r.Kind {
+	case safety.NotOneStatement:
+		return fmt.Errorf("a panel runs one statement, and %s holds %d", holder, r.Statements)
+	case safety.NotARead, safety.DangerousRead:
+		return fmt.Errorf("a dashboard runs reads only, and %s is not one", verbOf(r.Analysis))
+	case safety.PolicyBlocks:
+		return errors.New(r.Verdict.Blocked)
+	default:
+		return errors.New("this query needs your confirmation first, which a dashboard cannot ask: run it in an editor")
+	}
 }
 
 func verbOf(a sqltext.Analysis) string {
@@ -144,7 +157,7 @@ func audited(h Host, cfg db.Config, database string, p prepared, src *dataview.S
 func stoppedText(ctx context.Context, err error, timeout time.Duration) string {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return "Timed out after " + shortDuration(timeout)
+		return "Timed out after " + widgets.ShortDuration(timeout)
 	case errors.Is(err, context.Canceled) || ctx.Err() != nil:
 		if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
 			return "Stopped: " + cause.Error()
@@ -152,18 +165,6 @@ func stoppedText(ctx context.Context, err error, timeout time.Duration) string {
 		return "Stopped"
 	}
 	return ""
-}
-
-// shortDuration writes d as "1m" or "30s", not "1m0s".
-func shortDuration(d time.Duration) string {
-	s := d.String()
-	if strings.HasSuffix(s, "m0s") {
-		s = strings.TrimSuffix(s, "0s")
-	}
-	if strings.HasSuffix(s, "h0m") {
-		s = strings.TrimSuffix(s, "0m")
-	}
-	return s
 }
 
 // whyNotSaveAndRun says why an edited panel cannot run yet, "" when it
@@ -176,4 +177,125 @@ func whyNotSaveAndRun(sql string, cn *connection.Conn) string {
 		return "Choose the panel's connection first"
 	}
 	return ""
+}
+
+// applyParams keeps the parameters as typed, and runs the panels again.
+func (t *Tab) applyParams() {
+	t.values = map[string]params.Input{}
+	for _, f := range t.fields {
+		t.values[f.key] = params.Input{Value: f.value, Kind: f.kind}
+	}
+	t.saveValues()
+	t.refreshAll(true)
+}
+
+// refreshAll runs every panel again, but those running. Asked for, it
+// connects again the connections that failed, which an automatic refresh
+// leaves as they are: a prompt for a password each minute is no help.
+func (t *Tab) refreshAll(asked bool) {
+	t.lastRun = time.Now()
+	for i := range t.d.Panels {
+		if !t.panels[i].running {
+			t.runPanel(i, asked)
+		}
+	}
+}
+
+// runPanel runs a panel's query, connecting first when it must: when its
+// connection never tried, or when asked.
+func (t *Tab) runPanel(i int, asked bool) {
+	if t.closed || t.panels[i].isNew {
+		return // a panel added runs once its query is written
+	}
+	p, s := t.d.Panels[i], t.panels[i]
+	cn := t.conn(p)
+	if cn == nil {
+		s.err = fmt.Sprintf("The project has no connection %q.", p.Connection)
+		return
+	}
+	if cn.DB() == nil {
+		// Its state shows while it connects, or why it did not; it runs
+		// once connected, or at the next refresh.
+		if cn.Status == connection.StatusIdle || asked && cn.Status == connection.StatusFailed {
+			// The panel says why it did not connect; a refresh the user
+			// asked for also raises it.
+			connect := t.h.ConnectInline
+			if asked {
+				connect = t.h.Connect
+			}
+			connect(cn, func() {
+				if at := slices.Index(t.panels, s); at >= 0 {
+					t.runPanel(at, false)
+				}
+			})
+		}
+		return
+	}
+	prep, err := prepare(cn, p.SQL, t.values)
+	if err != nil {
+		s.err, s.src = err.Error(), nil
+		return
+	}
+	if s.cancel != nil {
+		s.cancel(errQueryChanged)
+	}
+	ctx, cancel := context.WithCancelCause(context.Background())
+	s.running, s.cancel, s.err = true, cancel, ""
+	s.runs++
+	run0, pool, cfg, database := s.runs, cn.DB(), cn.Config, p.Database
+	host.BackgroundResetOnPanic(t.h, func() {
+		if run0 == s.runs {
+			s.running, s.cancel = false, nil
+		}
+	}, func() func() {
+		defer cancel(nil)
+		start := time.Now()
+		src, err := run(ctx, pool, cfg, database, prep)
+		took := time.Since(start)
+		audited(t.h, cfg, database, prep, src, took, err)
+		// A stopped run says what stopped it, rather than the driver's
+		// cancellation, which the audit log keeps.
+		var shown string
+		if err != nil {
+			shown = cmp.Or(stoppedText(ctx, err, panelTimeout(cfg)), err.Error())
+		}
+		return func() {
+			if run0 != s.runs {
+				return
+			}
+			s.running, s.cancel, s.at, s.took = false, nil, time.Now(), took
+			if err != nil {
+				s.err, s.src = widgets.Sentence(shown), nil
+				return
+			}
+			s.src, s.applied = src, false
+		}
+	})
+}
+
+// connState says how a panel's connection stands while it is not open:
+// connecting, or why it failed; "" when it is open.
+func (t *Tab) connState(p Panel) (connecting bool, failed string) {
+	cn := t.conn(p)
+	if cn == nil || cn.DB() != nil {
+		return false, ""
+	}
+	switch cn.Status {
+	case connection.StatusConnecting:
+		return true, ""
+	case connection.StatusFailed:
+		return false, "Could not connect to " + cn.Config.Name + ": " + cn.Err
+	}
+	return false, ""
+}
+
+// refreshLabel is how the refresh's select shows an interval.
+func refreshLabel(secs int) string {
+	switch {
+	case secs == 0:
+		return "Auto-refresh: Off"
+	case secs < 3600:
+		return fmt.Sprintf("Auto-refresh: %d min", secs/60)
+	}
+	return "Auto-refresh: 1 hour"
 }

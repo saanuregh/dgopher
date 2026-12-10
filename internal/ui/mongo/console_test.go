@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/dataview/dataviewtest"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -13,7 +13,7 @@ import (
 // question of dropDatabase names it. No server is needed: the statement
 // is only asked about.
 func TestConsoleDropDatabaseNamesTheDatabase(t *testing.T) {
-	h := testHost{dataview.NewFakeHost(t)}
+	h := testHost{dataviewtest.NewFakeHost(t)}
 	cfg := offlineConfig(t)
 	con := NewConsole(h, h.AddConn(cfg), "shop")
 	con.Database = "other" // as use other leaves it
@@ -29,7 +29,7 @@ func TestConsoleDropDatabaseNamesTheDatabase(t *testing.T) {
 // The ▶ before each statement follows the text, which is split again only
 // when it changes, not on every frame.
 func TestConsoleRunLinesFollowTheText(t *testing.T) {
-	h := testHost{dataview.NewFakeHost(t)}
+	h := testHost{dataviewtest.NewFakeHost(t)}
 	con := NewConsole(h, h.AddConn(offlineConfig(t)), "shop")
 	h.AddTab(con)
 	tt := ui.NewTester(h.View, 1200, 760)
@@ -53,7 +53,7 @@ func TestConsoleRunLinesFollowTheText(t *testing.T) {
 // A MongoDB tab opens on the database asked for, else the connection's,
 // else test, as mongosh does; the console the same.
 func TestDatabaseFor(t *testing.T) {
-	h := testHost{dataview.NewFakeHost(t)}
+	h := testHost{dataviewtest.NewFakeHost(t)}
 	cn := h.AddConn(offlineConfig(t))
 	if got := DatabaseFor(cn, ""); got != "test" {
 		t.Errorf("no database: %s", got)

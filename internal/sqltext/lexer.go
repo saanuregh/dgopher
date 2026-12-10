@@ -69,7 +69,7 @@ func isIdentStart(c byte) bool {
 // isIdentPart reports whether c continues a name; T-SQL names may also
 // hold '@' and '#' after their first character, and Oracle's '#'.
 func isIdentPart(c byte, d Dialect) bool {
-	return isIdentStart(c) || isDigit(c) || (c == '$' && (d == Postgres || d == MySQL || d == ClickHouse || d == SQLite || d == TSQL || d == Oracle)) ||
+	return isIdentStart(c) || isDigit(c) || (c == '$' && d != Generic) ||
 		(d == TSQL && (c == '@' || c == '#')) || (d == Oracle && c == '#')
 }
 
@@ -205,188 +205,26 @@ func tokenizeUpTo(s string, d Dialect, q quoting, limit int) []Token {
 	toks := make([]Token, 0, capacity)
 	significantSeen := 0
 	var upper [64]byte
-	at := func(i int) byte {
-		if i < n {
-			return s[i]
-		}
-		return 0
-	}
 	i := 0
 	for i < n {
 		start := i
-		kind := Unknown
+		// The first-byte checks only skip a scanner that would find
+		// nothing: lexing is the hot path of every feature.
 		c := s[i]
-		switch {
-		case spaceWidth(s, i, d) > 0:
-			for i < n {
-				w := spaceWidth(s, i, d)
-				if w == 0 {
-					break
-				}
-				i += w
-			}
-			kind = Whitespace
-		case startsLineComment(s, i, d):
-			// Postgres also ends a line comment at a lone carriage return,
-			// and T-SQL is read so: more code, never less, than the server
-			// may run.
-			for i < n && s[i] != '\n' && (d != Postgres && d != TSQL || s[i] != '\r') {
-				i++
-			}
-			kind = Comment
-		case c == '/' && at(i+1) == '*':
-			i = scanBlockComment(s, i, d == Postgres || d == ClickHouse || d == TSQL)
-			kind = Comment
-		case d == Oracle && oracleQuoteEnd(s, i) > 0:
-			i = oracleQuoteEnd(s, i)
-			kind = String
-		case c == '\'':
-			i = scanQuoted(s, i+1, '\'', q.backslashes)
-			kind = String
-		case (c == 'E' || c == 'e') && d == Postgres && at(i+1) == '\'':
-			i = scanQuoted(s, i+2, '\'', true)
-			kind = String
-		case (c == 'U' || c == 'u') && d == Postgres && at(i+1) == '&' && (at(i+2) == '\'' || at(i+2) == '"'):
-			quote := s[i+2]
-			i = scanQuoted(s, i+3, quote, false)
-			kind = String
-			if quote == '"' {
-				kind = QuotedIdent
-			}
-		case c == '"' && d == Oracle:
-			// Oracle names have no escape: the first '"' ends one.
-			if end := strings.IndexByte(s[i+1:], '"'); end >= 0 {
-				i += end + 2
-			} else {
-				i = n
-			}
-			kind = QuotedIdent
-		case c == '"':
-			switch {
-			case d == MySQL && q.ansiQuotes:
-				i = scanQuoted(s, i+1, '"', false)
-				kind = QuotedIdent
-			case d == MySQL:
-				i = scanQuoted(s, i+1, '"', q.backslashes)
-				kind = String
-			default:
-				i = scanQuoted(s, i+1, '"', d == ClickHouse)
-				kind = QuotedIdent
-			}
-		case c == '`' && (d == MySQL || d == ClickHouse || d == SQLite):
-			i = scanQuoted(s, i+1, '`', d == ClickHouse)
-			kind = QuotedIdent
-		case c == '[' && d == TSQL:
-			i = scanQuoted(s, i+1, ']', false)
-			kind = QuotedIdent
-		case d == TSQL && c == '@' && i+1 < n && isIdentPart(s[i+1], d):
-			// A variable, @name, or a system function, @@name: no app parameter.
-			for i++; i < n && identPartAt(s, i, d); i++ {
-			}
-			kind = Param
-		case d == TSQL && c == '#' && i+1 < n && isIdentPart(s[i+1], d):
-			// A temporary table, #name or ##name.
-			for i++; i < n && identPartAt(s, i, d); i++ {
-			}
-			kind = Identifier
-		case d == TSQL && c == '$' && (isDigit(at(i+1)) || at(i+1) == '.' && isDigit(at(i+2))):
-			// A money literal, as $12.50.
-			i = scanNumber(s, i+1, d)
-			kind = Number
-		case d == TSQL && c == '$' && isIdentStart(at(i+1)):
-			// $action, $IDENTITY, $PARTITION and the like.
-			for i++; i < n && identPartAt(s, i, d); i++ {
-			}
-			kind = Identifier
-		case c == '[' && d == SQLite:
-			for i++; i < n && s[i] != ']'; i++ {
-			}
-			if i < n {
-				i++
-			}
-			kind = QuotedIdent
-		case c == '$' && d == ClickHouse:
-			if end, ok := scanDollarQuote(s, i); ok {
-				i = end
-				kind = String
-			} else {
-				i++
-			}
-		case c == '$' && d == Postgres:
-			if isDigit(at(i + 1)) {
-				i++
-				for i < n && isDigit(s[i]) {
-					i++
-				}
-				kind = Param
-			} else if end, ok := scanDollarQuote(s, i); ok {
-				i = end
-				kind = String
-			} else {
-				i++
-				kind = Unknown
-			}
-		case c == '?' && d != Postgres:
-			i++
-			kind = Param
-		case d == Oracle && c == ':' && isDigit(at(i+1)):
-			// A bind variable by position, :1.
-			for i++; i < n && isDigit(s[i]); i++ {
-			}
-			kind = Param
-		case c == ':' && at(i+1) != ':' && isIdentStart(at(i+1)):
-			i++
-			for i < n && identPartAt(s, i, d) {
-				i++
-			}
-			kind = Param
-		case c == '@' && d == MySQL && (at(i+1) == '@' || isIdentStart(at(i+1))):
-			i++
-			if at(i) == '@' {
-				i++
-			}
-			for i < n && (identPartAt(s, i, d) || s[i] == '.') {
-				i++
-			}
-			kind = Param
-		case isDigit(c) || (c == '.' && isDigit(at(i+1))):
-			i = scanNumber(s, i, d)
-			kind = Number
-			// Oracle's 1.5f and 2d are BINARY_FLOAT and BINARY_DOUBLE
-			// literals, whatever follows: "1from" is 1f and rom.
-			if d == Oracle && i < n && strings.IndexByte("fFdD", s[i]) >= 0 {
-				i++
-			}
-			// ClickHouse names may start with digits: "1abc" is one word.
-			if d == ClickHouse && i < n && identPartAt(s, i, d) {
-				for i < n && identPartAt(s, i, d) {
-					i++
-				}
-				kind = Identifier
-			}
-		case stringPrefix(c, d) && at(i+1) == '\'':
-			i = scanQuoted(s, i+2, '\'', q.backslashes)
-			kind = String
-		case d == Oracle && c >= 0x80 && oraclePunctuationWidth(s, i) > 0:
-			i += oraclePunctuationWidth(s, i)
-			kind = Operator
-		case isIdentStart(c):
-			for i < n && identPartAt(s, i, d) {
-				i++
-			}
-			kind = Identifier
-			if isKeyword(keywords, s[start:i], &upper) {
-				kind = Keyword
-			}
-		case strings.IndexByte("(),;.[]{}", c) >= 0:
-			i++
-			kind = Punct
-		case strings.IndexByte("+-*/<>=!~|&%^#@:", c) >= 0 || c == '?':
-			i = scanOperator(s, i, d)
-			kind = Operator
-		default:
-			i++
+		end, kind, ok := scanSpaceOrComment(s, i, d)
+		if !ok && mayStartQuoted(c, d) {
+			end, kind, ok = scanQuotedToken(s, i, d, q)
 		}
+		if !ok && (c == '@' || c == '#' || c == '$' || c == '?' || c == ':') {
+			end, kind, ok = scanSigil(s, i, d)
+		}
+		if !ok && (isDigit(c) || c == '.') {
+			end, kind, ok = scanNumberToken(s, i, d)
+		}
+		if !ok {
+			end, kind = scanWordOrSymbol(s, i, d, q, keywords, &upper)
+		}
+		i = end
 		toks = append(toks, Token{Kind: kind, Start: start, End: i, Text: s[start:i]})
 		if limit > 0 && kind != Whitespace && kind != Comment {
 			if significantSeen++; significantSeen == limit {
@@ -587,14 +425,4 @@ func scanDigits(s string, i int, isDigitOf func(byte) bool, underscore bool) int
 		}
 	}
 	return i
-}
-
-func significant(t Token) bool { return t.Kind != Whitespace && t.Kind != Comment }
-
-// word returns the upper-case text of a keyword or identifier token, else "".
-func word(t Token) string {
-	if t.Kind == Keyword || t.Kind == Identifier {
-		return strings.ToUpper(t.Text)
-	}
-	return ""
 }

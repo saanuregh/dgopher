@@ -61,7 +61,7 @@ func (k *KV) TLSState() string { return k.tlsState }
 // OpenRedis connects to a Redis server, a cluster, or the master Sentinel
 // names, and checks the connection.
 func OpenRedis(ctx context.Context, cfg Config, knownHosts []string) (*KV, error) {
-	if cfg.Engine.Base() != Redis {
+	if !cfg.Engine.IsKeyValue() {
 		return nil, fmt.Errorf("%s is not Redis", cfg.Engine.Label())
 	}
 	if err := cfg.Validate(); err != nil {
@@ -74,21 +74,10 @@ func OpenRedis(ctx context.Context, cfg Config, knownHosts []string) (*KV, error
 	// Every connection, to the first server as to a node a cluster
 	// redirects to, goes the same way: through the SSH server when there is
 	// one, which reaches the addresses the nodes announce.
-	var tunnel *sshtunnel.Tunnel
-	dialTCP := func(ctx context.Context, addr string) (net.Conn, error) {
-		d := net.Dialer{Timeout: 15 * time.Second}
-		return d.DialContext(ctx, "tcp", addr)
-	}
 	reportRoute(ctx, &cfg)
-	switch {
-	case cfg.SSH.Enabled:
-		if tunnel, err = sshtunnel.Connect(ctx, sshConfig(&cfg), knownHosts); err != nil {
-			return nil, redact(err, cfg)
-		}
-		dialTCP = tunnel.Dial
-	case cfg.Proxy.Kind != "":
-		proxy := cfg.Proxy.dialer()
-		dialTCP = func(ctx context.Context, addr string) (net.Conn, error) { return proxy(ctx, "tcp", addr) }
+	dialTCP, tunnel, err := dialRoute(ctx, &cfg, knownHosts)
+	if err != nil {
+		return nil, redact(err, cfg)
 	}
 	// The server is first reached as TLS is probed, or as the client dials;
 	// a proxy alone is dialed there too.
@@ -109,6 +98,33 @@ func OpenRedis(ctx context.Context, cfg Config, knownHosts []string) (*KV, error
 	if cfg.TLS == TLSPrefer && !speaksTLSVia(ctx, dialTCP, addrs[0], cfg.Host, tc) {
 		tc = nil
 	}
+	opt := redisClientOptions(cfg, addrs, dialTCP, tc)
+	pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	raw, err := newRedisClient(pctx, opt)
+	if err != nil {
+		return fail(err)
+	}
+	who := newSendsAs(cfg)
+	var client rueidis.Client = wiredClient{raw, who}
+	if cfg.Redis.Mode == RedisCluster && client.Mode() != rueidis.ClientModeCluster {
+		client.Close()
+		return fail(fmt.Errorf("%s is not a node of a cluster: choose a single server", addrs[0]))
+	}
+	if err = client.Do(pctx, client.B().Ping().Build()).Error(); err != nil {
+		client.Close()
+		return fail(err)
+	}
+	k := &KV{Config: cfg, Client: client, who: who, tunnel: tunnel, tlsState: tlsWord(tc != nil),
+		dial: func(ctx context.Context, addr string) (net.Conn, error) { return dialNode(ctx, dialTCP, addr, tc) }}
+	k.readOnly, k.commands = readCommandFlags(pctx, client)
+	reportStage(ctx, StageDone)
+	return k, nil
+}
+
+// redisClientOptions are the client's options: every connection dials
+// through dialTCP, with TLS when tc is set.
+func redisClientOptions(cfg Config, addrs []string, dialTCP func(context.Context, string) (net.Conn, error), tc *tls.Config) rueidis.ClientOption {
 	dbIndex := 0
 	if cfg.Database != "" {
 		dbIndex, _ = strconv.Atoi(cfg.Database)
@@ -140,8 +156,11 @@ func OpenRedis(ctx context.Context, cfg Config, knownHosts []string) (*KV, error
 			TopologyRefreshInterval: 5 * time.Second,
 		}
 	}
-	pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
+	return opt
+}
+
+// newRedisClient makes the client, giving up when ctx ends.
+func newRedisClient(ctx context.Context, opt rueidis.ClientOption) (rueidis.Client, error) {
 	type dialed struct {
 		client rueidis.Client
 		err    error
@@ -161,52 +180,43 @@ func OpenRedis(ctx context.Context, cfg Config, knownHosts []string) (*KV, error
 		}
 		ch <- dialed{client, err}
 	}()
-	who := newSendsAs(cfg)
-	var client rueidis.Client
 	select {
 	case d := <-ch:
-		if d.err != nil {
-			return fail(d.err)
-		}
-		client = wiredClient{d.client, who}
-	case <-pctx.Done():
+		return d.client, d.err
+	case <-ctx.Done():
 		go func() {
 			if d := <-ch; d.client != nil {
 				d.client.Close()
 			}
 		}()
-		return fail(pctx.Err())
+		return nil, ctx.Err()
 	}
-	if cfg.Redis.Mode == RedisCluster && client.Mode() != rueidis.ClientModeCluster {
-		client.Close()
-		return fail(fmt.Errorf("%s is not a node of a cluster: choose a single server", addrs[0]))
-	}
-	if err = client.Do(pctx, client.B().Ping().Build()).Error(); err != nil {
-		client.Close()
-		return fail(err)
-	}
-	k := &KV{Config: cfg, Client: client, who: who, tunnel: tunnel, tlsState: tlsWord(tc != nil),
-		dial: func(ctx context.Context, addr string) (net.Conn, error) { return dialNode(ctx, dialTCP, addr, tc) }}
+}
+
+// readCommandFlags reads which commands the server knows and which of
+// them only read, both nil when COMMAND fails.
+func readCommandFlags(ctx context.Context, client rueidis.Client) (readOnly, commands map[string]bool) {
 	// Each COMMAND entry is [name, arity, flags, ...].
-	if cmds, err := client.Do(pctx, client.B().Command().Build()).ToArray(); err == nil {
-		k.readOnly, k.commands = map[string]bool{}, map[string]bool{}
-		for _, c := range cmds {
-			entry, err := c.ToArray()
-			if err != nil || len(entry) < 3 {
-				continue
-			}
-			name, _ := entry[0].ToString()
-			k.commands[strings.ToUpper(name)] = true
-			flags, _ := entry[2].AsStrSlice()
-			for _, f := range flags {
-				if f == "readonly" {
-					k.readOnly[strings.ToUpper(name)] = true
-				}
+	cmds, err := client.Do(ctx, client.B().Command().Build()).ToArray()
+	if err != nil {
+		return nil, nil
+	}
+	readOnly, commands = map[string]bool{}, map[string]bool{}
+	for _, c := range cmds {
+		entry, err := c.ToArray()
+		if err != nil || len(entry) < 3 {
+			continue
+		}
+		name, _ := entry[0].ToString()
+		commands[strings.ToUpper(name)] = true
+		flags, _ := entry[2].AsStrSlice()
+		for _, f := range flags {
+			if f == "readonly" {
+				readOnly[strings.ToUpper(name)] = true
 			}
 		}
 	}
-	reportStage(ctx, StageDone)
-	return k, nil
+	return readOnly, commands
 }
 
 // dialNode reaches a node by dialTCP, then TLS when tc is set, checking
@@ -778,9 +788,9 @@ func (redisEngine) Transactions() bool              { return false }
 func (redisEngine) Savepoints() bool                { return false }
 func (redisEngine) TransactionalDDL() bool          { return false }
 func (redisEngine) DatabaseField() (string, string) { return "Database index", "0" }
-func (redisEngine) URLSchemes() []string            { return []string{"redis", "rediss"} }
+func (redisEngine) urlSchemes() []string            { return []string{"redis", "rediss"} }
 
-func (redisEngine) URLTLSParameters() map[string]map[string]TLSMode {
+func (redisEngine) urlTLSParameters() map[string]map[string]TLSMode {
 	return nil
 }
 

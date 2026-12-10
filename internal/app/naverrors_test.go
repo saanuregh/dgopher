@@ -10,6 +10,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/ui/host"
 )
 
 // failCatalog connects an in-memory SQLite and makes its tables fail to
@@ -93,7 +94,7 @@ func TestErrorRowTakesKeyboardSelection(t *testing.T) {
 	}
 	testutil.Snapshot(t, tt, "sidebar-catalog-error")
 	a.nav.row, a.nav.chose = at-1, at-1
-	a.focusWant = "nav"
+	a.current.focusWant = host.FocusNav
 	tt.Frame()
 	tt.Key(0, ui.KeyDown)
 	tt.Frame()
@@ -131,7 +132,7 @@ func TestFailedConnectionRowOpensErrorDialog(t *testing.T) {
 		t.Fatalf("no row of the connection")
 	}
 	a.nav.row, a.nav.chose = at, at
-	a.focusWant = "nav"
+	a.current.focusWant = host.FocusNav
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	testutil.WaitFor(t, tt, "the alert", func() bool { return a.frontAlert() != nil })
@@ -193,7 +194,7 @@ func TestWelcomeCardShowsFailure(t *testing.T) {
 		t.Fatalf("no Retry in %q: %v", tt.Texts(), err)
 	}
 	testutil.WaitFor(t, tt, "the alert", func() bool { return failureShown(a) != nil && len(a.flows) == 1 })
-	if n := a.tabs().Len(); n != 0 {
+	if n := a.current.tabs().Len(); n != 0 {
 		t.Fatalf("Retry opened %d tabs", n)
 	}
 	a.flows = nil

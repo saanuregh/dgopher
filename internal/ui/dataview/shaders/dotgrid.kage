@@ -1,0 +1,10 @@
+package main
+
+var Color vec4
+var Offset vec2
+
+func Fragment(dst vec4, pos vec2) vec4 {
+	q := mod(pos+Offset, 20) - 10
+	a := Color.a * (1 - smoothstep(0.5, 1.1, length(q)))
+	return vec4(Color.rgb*a, a)
+}

@@ -2,8 +2,6 @@ package db
 
 import (
 	"context"
-	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -128,7 +126,7 @@ func ReadTableDesign(ctx context.Context, d *DB, obj Object) (TableDesign, error
 		if c.HasDefault {
 			cd.Default = c.Default
 		}
-		if r.NullableWrapper() {
+		if r.nullableWrapper() {
 			if inner, ok := strings.CutPrefix(c.Type, "Nullable("); ok {
 				cd.Type, cd.Nullable = strings.TrimSuffix(inner, ")"), true
 			}
@@ -155,105 +153,8 @@ func ReadTableDesign(ctx context.Context, d *DB, obj Object) (TableDesign, error
 			RefSchema: fk.RefSchema, RefTable: fk.RefTable, RefColumns: fk.RefColumns, OnDelete: fk.OnDelete, OnUpdate: fk.OnUpdate,
 			Definition: fk.Definition})
 	}
-	err = r.ReadDesignExtras(ctx, d, &t)
+	err = r.readDesignExtras(ctx, d, &t)
 	return t, err
-}
-
-var checkClause = regexp.MustCompile(`(?is)^CHECK\s*\((.*)\)(\s+NOT VALID)?$`)
-
-// readPostgresDesign reads the check constraints, and which unique
-// indexes are constraints.
-func readPostgresDesign(ctx context.Context, d *DB, t *TableDesign) error {
-	name := QualifiedName(d.Dialect, t.Schema, t.Name)
-	err := scanRows(ctx, d.Catalog(), `SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint
-WHERE conrelid = $1::regclass AND contype = 'c' ORDER BY conname`, []any{name}, func(scan func(...any) error) error {
-		var c CheckDesign
-		var def string
-		if err := scan(&c.Name, &def); err != nil {
-			return err
-		}
-		c.Read, c.Expression = true, def
-		if m := checkClause.FindStringSubmatch(def); m != nil {
-			c.Expression = m[1]
-		}
-		t.Checks = append(t.Checks, c)
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	unique, err := queryStrings(ctx, d.Catalog(), `SELECT conname FROM pg_constraint WHERE conrelid = $1::regclass AND contype = 'u'`, name)
-	for i := range t.Indexes {
-		t.Indexes[i].Constraint = slices.Contains(unique, t.Indexes[i].Name)
-	}
-	return err
-}
-
-// readMySQLDesign reads the check constraints, and each column's default
-// as an expression, which defaultOf writes from information_schema's, and
-// what else MySQL keeps of it, c naming how the catalog is read.
-func readMySQLDesign(ctx context.Context, d *DB, t *TableDesign, defaultOf func(def *string, dataType, extra string) string, c catalogColumns) error {
-	err := scanRows(ctx, d.Catalog(), `SELECT COLUMN_NAME, DATA_TYPE, COLUMN_DEFAULT, EXTRA, COALESCE(CHARACTER_SET_NAME, ''), COALESCE(COLLATION_NAME, ''),
-  COALESCE(GENERATION_EXPRESSION, '')
-FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION`, []any{t.Schema, t.Name},
-		func(scan func(...any) error) error {
-			var name, dataType, extra, charset, collation, generation string
-			var def *string
-			if err := scan(&name, &dataType, &def, &extra, &charset, &collation, &generation); err != nil {
-				return err
-			}
-			for i := range t.Columns {
-				if t.Columns[i].Was != name {
-					continue
-				}
-				c := &t.Columns[i]
-				c.Default = defaultOf(def, dataType, extra)
-				c.Generated = generation != ""
-				var more []string
-				if charset != "" {
-					more = append(more, "CHARACTER SET "+charset+" COLLATE "+collation)
-				}
-				if m := mysqlOnUpdate.FindString(extra); m != "" {
-					more = append(more, m)
-				}
-				if strings.Contains(strings.ToUpper(extra), "INVISIBLE") {
-					more = append(more, "INVISIBLE")
-				}
-				c.Extra = strings.Join(more, " ")
-			}
-			return nil
-		})
-	if err != nil {
-		return err
-	}
-	return readChecks(ctx, d, t, `SELECT cc.CONSTRAINT_NAME, cc.CHECK_CLAUSE
-FROM information_schema.TABLE_CONSTRAINTS tc
-JOIN information_schema.CHECK_CONSTRAINTS cc ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME`+c.checkJoin+`
-WHERE tc.TABLE_SCHEMA = ? AND tc.TABLE_NAME = ? AND tc.CONSTRAINT_TYPE = 'CHECK' ORDER BY cc.CONSTRAINT_NAME`)
-}
-
-var (
-	mysqlOnUpdate  = regexp.MustCompile(`(?i)on update current_timestamp(\(\d\))?`)
-	mysqlTimestamp = regexp.MustCompile(`(?i)^current_timestamp(\(\d?\))?$`)
-	mysqlNumber    = regexp.MustCompile(`^-?\d+(\.\d+)?([eE][-+]?\d+)?$`)
-	mysqlNumeric   = map[string]bool{"tinyint": true, "smallint": true, "mediumint": true, "int": true, "bigint": true,
-		"decimal": true, "float": true, "double": true, "year": true}
-)
-
-// mysqlDefault writes a default as information_schema gives it as an
-// expression: a literal is quoted there only when MySQL computes it.
-func mysqlDefault(def *string, dataType, extra string) string {
-	switch {
-	case def == nil:
-		return ""
-	case strings.Contains(strings.ToUpper(extra), "DEFAULT_GENERATED") && !mysqlTimestamp.MatchString(*def):
-		return "(" + *def + ")"
-	case mysqlTimestamp.MatchString(*def), dataType == "bit" && strings.HasPrefix(*def, "b'"):
-		return *def
-	case mysqlNumeric[dataType] && mysqlNumber.MatchString(*def):
-		return *def
-	}
-	return Literal(MySQL, *def)
 }
 
 // readChecks appends to t's checks the name and expression of each row a statement reads for t.

@@ -13,6 +13,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -144,7 +145,7 @@ func (b *queryBuilder) addTable(a Host, schema, name string, on []qbOn) {
 	t := &qbTable{schema: schema, name: name, alias: b.aliasFor(name), loading: true, on: on}
 	b.tables = append(b.tables, t)
 	poolOf := b.conn.PoolFor(b.database)
-	BackgroundResetOnPanic(a, func() { t.loading = false }, func() func() {
+	host.BackgroundResetOnPanic(a, func() { t.loading = false }, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		d, err := poolOf(ctx)
@@ -550,7 +551,6 @@ func queryBuilderView(a Host, c *ui.Context) {
 }
 
 func (b *queryBuilder) tablesView(a Host, c *ui.Context) {
-	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	var drop *qbTable
 	for i, t := range b.tables {
@@ -559,7 +559,7 @@ func (b *queryBuilder) tablesView(a Host, c *ui.Context) {
 				ui.Text(c, t.alias).Font(widgets.MonoFont).Bold()
 				ui.Text(c, t.schema+"."+t.name).FontSize(widgets.TextSmall).TextColor(pal.Muted)
 				if t.err != "" {
-					ui.Text(c, t.err).FontSize(widgets.TextSmall).TextColor(th.Danger).Shrink(1)
+					widgets.FormError(c, t.err).Shrink(1)
 				}
 				if t.fkErr != "" {
 					ui.Text(c, "Couldn't read foreign keys").FontSize(widgets.TextSmall).TextColor(pal.Muted).Tooltip(t.fkErr)

@@ -13,40 +13,15 @@ import (
 	"testing"
 
 	"dgopher/internal/db"
+	"dgopher/internal/testutil/pins"
 )
 
-var pinEngines = []db.Engine{db.Postgres, db.MySQL, db.ClickHouse, db.SQLite, db.DuckDB, db.Redis, "unknown"}
-
-// pinValues checks the values produce gives against want, by key: each
-// key given must be pinned with the same value, and each pinned key given.
-func pinValues(t *testing.T, name string, want map[string]string, produce func(add func(key, got string))) {
-	t.Helper()
-	seen := map[string]bool{}
-	produce(func(key, got string) {
-		t.Helper()
-		if seen[key] {
-			t.Fatalf("%s: key %q given twice", name, key)
-		}
-		seen[key] = true
-		w, ok := want[key]
-		switch {
-		case !ok:
-			t.Errorf("unpinned %s: %q: %q,", name, key, got)
-		case got != w:
-			t.Errorf("%s %s changed:\n got  %q\n want %q", name, key, got, w)
-		}
-	})
-	for key := range want {
-		if !seen[key] {
-			t.Errorf("%s: %q is pinned but no longer given", name, key)
-		}
-	}
-}
+var pinEngines = pins.Engines[db.Engine]()
 
 // What Explain and Explain Analyze send, and why Explain Analyze is
 // refused, by engine.
 func TestPinExplainRun(t *testing.T) {
-	pinValues(t, "explain run", map[string]string{
+	pins.Values(t, "explain run", map[string]string{
 		"postgres SELECT 1":        "explain=[\"EXPLAIN (VERBOSE, FORMAT JSON) SELECT 1\"] analyze=[\"EXPLAIN (ANALYZE, BUFFERS, VERBOSE, FORMAT JSON) SELECT 1\"] refusal=\"\"",
 		"postgres DELETE FROM t":   "explain=[\"EXPLAIN (VERBOSE, FORMAT JSON) DELETE FROM t\"] analyze=[\"EXPLAIN (ANALYZE, BUFFERS, VERBOSE, FORMAT JSON) DELETE FROM t\"] refusal=\"Explain Analyze runs the statement: only one that reads is explained so.\"",
 		"mysql SELECT 1":           "explain=[\"EXPLAIN FORMAT=TREE SELECT 1\"] analyze=[\"EXPLAIN ANALYZE SELECT 1\"] refusal=\"\"",
@@ -87,7 +62,7 @@ func TestPinEditorRules(t *testing.T) {
 		name   string
 		quoted bool
 	}{{"orders", false}, {"ORDERS", false}, {"Orders", true}, {"ORDERS", true}, {"lines", false}, {"LINES", true}, {"none", false}}
-	pinValues(t, "editor rules", map[string]string{
+	pins.Values(t, "editor rules", map[string]string{
 		"postgres use schema":     "SET search_path TO \"Sales\"",
 		"postgres match name":     "orders quoted=false: 1; ORDERS quoted=false: 1; Orders quoted=true: 0; ORDERS quoted=true: -1; lines quoted=false: -1; LINES quoted=true: -1; none quoted=false: -1",
 		"postgres changed word":   "changed",

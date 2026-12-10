@@ -151,7 +151,7 @@ func condsSQL(e db.Engine, orJoined bool, conds []builderCond, expr func(column 
 		if op.values > 0 && (strings.TrimSpace(bc.value) == "" || op.values == 2 && strings.TrimSpace(bc.to) == "") {
 			return "", errors.New("enter a value for " + bc.column)
 		}
-		sql := condExprSQL(e, col, c)
+		sql := db.ConditionSQL(e, col, c.op, c.vals)
 		if orJoined && len(conds) > 1 {
 			sql = "(" + sql + ")"
 		}

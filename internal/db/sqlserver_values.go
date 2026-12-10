@@ -57,40 +57,6 @@ func sqlserverCanonical(typ string) string {
 	return "VARCHAR"
 }
 
-// sqlserverColumnType is the type of a SQL Server column that holds a
-// DuckDB type's values exactly (ColumnType).
-func sqlserverColumnType(duckType string) string {
-	t := strings.ToUpper(strings.TrimSpace(duckType))
-	if m := duckDecimal.FindStringSubmatch(t); m != nil {
-		return "decimal(" + m[1] + "," + m[2] + ")"
-	}
-	switch t {
-	case "BOOLEAN":
-		return "bit"
-	case "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "UTINYINT", "USMALLINT", "UINTEGER":
-		return "bigint"
-	case "UBIGINT", "HUGEINT", "UHUGEINT":
-		return "decimal(38,0)"
-	case "FLOAT":
-		return "real"
-	case "DOUBLE":
-		return "float"
-	case "DATE":
-		return "date"
-	case "TIMESTAMP", "TIMESTAMP_S", "TIMESTAMP_MS", "TIMESTAMP_NS":
-		return "datetime2(7)"
-	case "TIMESTAMP WITH TIME ZONE", "TIMESTAMPTZ":
-		return "datetimeoffset(7)"
-	case "TIME":
-		return "time(7)"
-	case "UUID":
-		return "uniqueidentifier"
-	case "BLOB":
-		return "varbinary(max)"
-	}
-	return "nvarchar(max)"
-}
-
 // sqlserverKind is the kind of a SQL Server type (TypeKindOf).
 func sqlserverKind(typ string) (TypeKind, string, string) {
 	t := strings.TrimSpace(typ)
@@ -157,55 +123,4 @@ func sqlserverTypeName(t string) string {
 		return s
 	}
 	return name
-}
-
-// sqlserverTypeOfKind is SQL Server's type of a kind (TypeOfKind).
-func sqlserverTypeOfKind(kind TypeKind, size, scale string) string {
-	switch kind {
-	case TypeKindSmallint:
-		return "smallint"
-	case TypeKindInteger:
-		return "int"
-	case TypeKindBigint:
-		return "bigint"
-	case TypeKindDecimal:
-		if size == "" {
-			return "decimal(38,10)"
-		}
-		if scale == "" {
-			scale = "0"
-		}
-		return "decimal(" + size + "," + scale + ")"
-	case TypeKindReal:
-		return "real"
-	case TypeKindDouble:
-		return "float"
-	case TypeKindBoolean:
-		return "bit"
-	case TypeKindVarchar:
-		if size == "" {
-			return "nvarchar(max)"
-		}
-		return "nvarchar(" + size + ")"
-	case TypeKindChar:
-		if size == "" {
-			return "nchar(1)"
-		}
-		return "nchar(" + size + ")"
-	case TypeKindText, TypeKindJSON:
-		return "nvarchar(max)"
-	case TypeKindDate:
-		return "date"
-	case TypeKindTime:
-		return "time(7)"
-	case TypeKindTimestamp:
-		return "datetime2(7)"
-	case TypeKindTimestampTZ:
-		return "datetimeoffset(7)"
-	case TypeKindUUID:
-		return "uniqueidentifier"
-	case TypeKindBlob:
-		return "varbinary(max)"
-	}
-	return "nvarchar(max)"
 }

@@ -62,7 +62,7 @@ func TestCompareRowsReadsAudited(t *testing.T) {
 	mustExec(t, lite.DB(), `CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)`, `INSERT INTO items VALUES (1, 'pen'), (2, 'ink'), (3, 'pad')`)
 	mustExec(t, duck.DB(), `CREATE TABLE items (id INTEGER PRIMARY KEY, name VARCHAR)`, `INSERT INTO items VALUES (1, 'pen'), (4, 'nib')`)
 	a.openRowCompare(lite, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable})
-	x := a.rowCompare
+	x := a.dialogSlots.rowCompare
 	x.target.label = targetLabel(duck)
 	testutil.WaitFor(t, tt, "the table chosen", func() bool { return x.table == "items" })
 	a.startCompare(x)

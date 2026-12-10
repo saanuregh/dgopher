@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"dgopher/internal/audit"
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
-	"dgopher/internal/storage"
-	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/duckhome"
 	"dgopher/internal/testutil/s3server"
@@ -111,7 +111,7 @@ func runs(t *testing.T, a *App, cn *connection.Conn, stmt string) int {
 func TestCancelLeavesErrorWithDownloadButton(t *testing.T) {
 	duckhome.Isolate(t)
 	installs := fakeInstall(t)
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1200, 800)
 	_, q := filesEditor(t, a, tt, s3Query)
 	runAt(t, tt, q, "SELECT", query.RunStatement)
@@ -144,7 +144,7 @@ func TestCancelLeavesErrorWithDownloadButton(t *testing.T) {
 func TestOneDialogForSeveralExtensions(t *testing.T) {
 	duckhome.Isolate(t)
 	installs := fakeInstall(t)
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1200, 800)
 	cn := filesConn(a)
 	connectNow(t, a, tt, cn)
@@ -180,7 +180,7 @@ func TestOneDialogForSeveralExtensions(t *testing.T) {
 func TestDownloadFailureOffersRetry(t *testing.T) {
 	duckhome.Isolate(t)
 	installs := fakeInstall(t, errors.New(`INSTALL httpfs: IO Error: Failed to download extension "httpfs" at URL "http://extensions.duckdb.org/v2.0.1/linux_amd64/httpfs.duckdb_extension.gz"`))
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1200, 800)
 	cn := filesConn(a)
 	connectNow(t, a, tt, cn)
@@ -221,7 +221,7 @@ func TestStopEndsDownload(t *testing.T) {
 		return ctx.Err()
 	}
 	t.Cleanup(func() { installExtensions = old })
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1200, 800)
 	cn := filesConn(a)
 	connectNow(t, a, tt, cn)
@@ -255,7 +255,7 @@ func TestStopEndsDownload(t *testing.T) {
 func TestDownloadConnectFailureShowsError(t *testing.T) {
 	duckhome.Isolate(t)
 	installs := fakeInstall(t)
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1200, 800)
 	cn := addConn(a, db.Config{ID: "gone", Name: "gone", Engine: db.DuckDB, Database: filepath.Join(t.TempDir(), "gone.duckdb"), Env: db.Development})
 	a.askExtensions(cn, []string{"httpfs"}, "Run", func() { t.Error("ran without a connection") })
@@ -283,7 +283,7 @@ func TestDownloadTimesOut(t *testing.T) {
 	}
 	extensionsTimeout = 50 * time.Millisecond
 	t.Cleanup(func() { installExtensions, extensionsTimeout = old, oldTimeout })
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1200, 800)
 	cn := filesConn(a)
 	connectNow(t, a, tt, cn)
@@ -306,7 +306,7 @@ func TestReloadFailureShown(t *testing.T) {
 	oldTimeout := extensionsTimeout
 	extensionsTimeout = time.Nanosecond
 	t.Cleanup(func() { extensionsTimeout = oldTimeout })
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeKeys)
 	tt := ui.NewTester(a.view, 1200, 800)
 	cn := filesConn(a)
@@ -331,7 +331,7 @@ func TestReloadFailureShown(t *testing.T) {
 func TestAskedOncePerRun(t *testing.T) {
 	duckhome.Isolate(t)
 	installs := fakeInstall(t) // succeeds, installing nothing
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1200, 800)
 	cn, q := filesEditor(t, a, tt, s3Query)
 	runAt(t, tt, q, "SELECT", query.RunStatement)
@@ -358,7 +358,7 @@ func TestAskedOncePerRun(t *testing.T) {
 func TestDownloadRerunsFromFailedStatement(t *testing.T) {
 	duckhome.Isolate(t)
 	installs := fakeInstall(t) // succeeds, installing nothing
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1200, 800)
 	const create = "CREATE TABLE t AS SELECT 1 AS one"
 	const read = "SELECT * FROM 's3://lake/a.parquet'"
@@ -388,7 +388,7 @@ func TestDownloadRerunsFromFailedStatement(t *testing.T) {
 func TestNoQuestionOffDuckDB(t *testing.T) {
 	duckhome.Isolate(t)
 	fakeInstall(t)
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1200, 800)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	connectNow(t, a, tt, cn)
@@ -421,8 +421,8 @@ func TestTypedS3QueryAsksForHttpfsThenRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	scratch.Close()
-	a := newTestAppOn(t, store.MemorySecrets())
-	addCredential(t, a, storage.Credential{ID: "local", Name: "Local S3", Kind: storage.S3Compatible, Scope: "s3://lake/", SignIn: storage.Keys,
+	a := newTestAppOn(t, storetest.MemorySecrets())
+	addCredential(t, a, cloudstorage.Credential{ID: "local", Name: "Local S3", Kind: cloudstorage.S3Compatible, Scope: "s3://lake/", SignIn: cloudstorage.Keys,
 		KeyID: s3server.KeyID, Secret: s3server.Secret, Region: s3server.Region, Endpoint: s.Endpoint, PathStyle: true, NoTLS: true})
 	tt := ui.NewTester(a.view, 1200, 800)
 	const typed = "SELECT * FROM 's3://lake/a.parquet'"
@@ -463,7 +463,7 @@ func TestDownloadShowsEachStep(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { installExtensions = old })
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	tt := ui.NewTester(a.view, 1200, 800)
 	cn := filesConn(a)
 	connectNow(t, a, tt, cn)
@@ -478,7 +478,7 @@ func TestDownloadShowsEachStep(t *testing.T) {
 	testutil.WaitFor(t, tt, "the second step", func() bool { return tt.HasText("Downloading aws (72 MB) · httpfs done") })
 	testutil.Snapshot(t, tt, "extensions-downloading-steps")
 	release <- struct{}{}
-	testutil.WaitFor(t, tt, "the end", func() bool { return ran == 1 && a.extensions == nil })
+	testutil.WaitFor(t, tt, "the end", func() bool { return ran == 1 && a.dialogSlots.extensions == nil })
 	mu.Lock()
 	defer mu.Unlock()
 	if !slices.EqualFunc(calls, [][]string{{"httpfs"}, {"aws"}}, slices.Equal) {

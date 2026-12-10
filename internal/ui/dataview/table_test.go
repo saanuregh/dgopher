@@ -8,8 +8,8 @@ import (
 
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
-	"dgopher/internal/safety"
 	"dgopher/internal/testutil"
+	"dgopher/internal/ui/host"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -197,10 +197,10 @@ func TestFailedTableDropsFocusWant(t *testing.T) {
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "missing", Kind: db.KindTable, Rows: -1}, PageData)
 	tb := a.Tabs[0].(*TableTab)
 	testutil.WaitFor(t, tt, "the error", func() bool { return tb.view.err != "" })
-	*a.FocusWant() = "editor"
+	*a.FocusWant() = host.FocusEditor
 	tt.Frame()
 	tt.Frame()
-	if want := *a.FocusWant(); want != "" {
+	if want := *a.FocusWant(); want != host.FocusNone {
 		t.Fatalf("focus still wanted: %q", want)
 	}
 }
@@ -311,7 +311,7 @@ func TestStoppedEndTxReadsTxAgain(t *testing.T) {
 	tb.Times().Then = func(err error) { told = err }
 	tb.setTx(db.TxNone, db.TxNone)
 	tb.endTxStopped()
-	if !errors.Is(told, ErrTxEndStopped) || tb.Times().Then != nil || tb.ending {
+	if !errors.Is(told, host.ErrTxEndStopped) || tb.Times().Then != nil || tb.ending {
 		t.Fatalf("told %v, then kept %v, ending %v", told, tb.Times().Then != nil, tb.ending)
 	}
 	testutil.WaitFor(t, tt, "the transaction read again", func() bool { return tb.Tx == db.TxOpen })
@@ -358,7 +358,7 @@ func TestDDLView(t *testing.T) {
 	testutil.WaitFor(t, tt, "the definition", func() bool { return tb.ddl != "" })
 	tt.Frame()
 	testutil.Snapshot(t, tt, "table-ddl-sqlite")
-	if area := &tb.ddlArea; area.Label != "Definition" || !area.ReadOnly || area.Dialect != safety.Dialect(db.SQLite) {
+	if area := &tb.ddlArea; area.Label != "Definition" || !area.ReadOnly || area.Dialect != db.LexDialect(db.SQLite) {
 		t.Fatalf("definition area: label %q, read only %v, dialect %v", area.Label, area.ReadOnly, area.Dialect)
 	}
 	if err := tt.Click("Open in Editor"); err != nil {

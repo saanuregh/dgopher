@@ -2,17 +2,16 @@ package app
 
 import (
 	"cmp"
+	"dgopher/internal/connection"
+	"dgopher/internal/db"
+	"dgopher/internal/project"
+	"dgopher/internal/testutil"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
-
-	"dgopher/internal/connection"
-	"dgopher/internal/db"
-	"dgopher/internal/project"
-	"dgopher/internal/testutil"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -121,7 +120,7 @@ func TestConnectionSheetLooks(t *testing.T) {
 			tt := ui.NewTester(a.view, w, h)
 			tt.SetDark(c.dark)
 			a.openConnForm(cn)
-			f := a.connForm
+			f := a.dialogSlots.connForm
 			if c.set != nil {
 				c.set(a, f)
 			}
@@ -135,5 +134,71 @@ func TestConnectionSheetLooks(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The Safety rows and the TLS row in each state the feedback mocks draw.
+func TestFeedbackLooks(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		w, h int
+		dark bool
+		set  func(f *connForm)
+	}{
+		{name: "fb-safety-dev", set: func(f *connForm) { f.envChosen, f.focus = true, fieldEnvironment }},
+		{name: "fb-safety-production", set: func(f *connForm) { f.env, f.envChosen, f.focus = 2, true, fieldEnvironment }},
+		{name: "fb-safety-unchosen", set: func(f *connForm) { f.cfg.Host, f.focus = "db.example.com", fieldEnvironment }},
+		{name: "fb-safety-middle", w: 900, h: 700, set: func(f *connForm) { f.cfg.Host, f.focus = "db.example.com", fieldEnvironment }},
+		{name: "fb-safety-narrow", w: 700, h: 700, set: func(f *connForm) { f.cfg.Host, f.focus = "db.example.com", fieldEnvironment }},
+		{name: "fb-safety-dark", dark: true, set: func(f *connForm) { f.env, f.envChosen, f.cfg.ReadOnly, f.focus = 2, true, true, fieldEnvironment }},
+		{name: "fb-tls-prefer", dark: true, set: func(f *connForm) { f.focus = fieldTLS }},
+		{name: "fb-tls-verify-cert", dark: true, set: func(f *connForm) {
+			f.tls, f.cfg.CertFile, f.cfg.KeyFile, f.focus = tlsLabels[db.TLSVerifyFull], "~/certs/app.pem", "~/certs/app.key", fieldTLS
+		}},
+		{name: "fb-tls-narrow", w: 700, h: 700, set: func(f *connForm) { f.focus = fieldTLS }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a := newTestApp(t)
+			tt := themedTester(a, cmp.Or(c.w, 1200), cmp.Or(c.h, 840), c.dark)
+			a.openConnForm(nil)
+			c.set(a.dialogSlots.connForm)
+			tt.Frame()
+			tt.Advance(time.Second)
+			tt.Move(4, 4) // no tooltip in the picture
+			tt.Frame()
+			testutil.Snapshot(t, tt, c.name)
+		})
+	}
+}
+
+// tooltips are the descriptions assistive technology reads in the frame.
+func tooltips(tt *ui.Tester) []string {
+	var out []string
+	for _, n := range tt.AccessAll() {
+		out = append(out, n.Description)
+	}
+	return out
+}
+
+// Editing, the project shows in the header, not as a row of the form, at
+// every window width.
+func TestEditShowsProjectInHeader(t *testing.T) {
+	for _, w := range []int{1200, 700} {
+		a := newTestApp(t)
+		cn := addConn(a, db.Config{ID: "billing", Name: "Billing", Engine: db.Postgres, Host: "db", Env: db.Staging, Color: "#7c3aed"})
+		tt := themedTester(a, w, 840, true)
+		a.openConnForm(cn)
+		f := a.dialogSlots.connForm
+		f.focus = fieldName
+		tt.Frame()
+		tt.Advance(time.Second)
+		if w == 1200 {
+			testutil.Snapshot(t, tt, "polish-edit-header-dark")
+		}
+		where, ok := tt.Find("in " + a.projectLabel(a.projects[0]))
+		title, _ := tt.Find("· edit")
+		if !ok || abs(where.Y-title.Y) > 6 || shown(tt, "Project") {
+			t.Errorf("%d: in-project at %v, title %v: %q", w, where, title, tt.Texts())
+		}
 	}
 }

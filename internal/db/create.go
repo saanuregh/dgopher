@@ -1,8 +1,6 @@
 package db
 
 import (
-	"regexp"
-	"strconv"
 	"strings"
 
 	"dgopher/internal/lists"
@@ -21,70 +19,12 @@ func CreateTableSQL(d Dialect, schema, table string, cols []NewColumn) string {
 	defs := make([]string, len(cols))
 	for i, c := range cols {
 		typ := c.Type
-		if r.NullableWrapper() && !strings.HasPrefix(typ, "Nullable(") {
+		if r.nullableWrapper() && !strings.HasPrefix(typ, "Nullable(") {
 			typ = "Nullable(" + typ + ")"
 		}
 		defs[i] = "  " + d.Quote(c.Name) + " " + typ
 	}
-	return "CREATE TABLE " + QualifiedName(d, schema, table) + " (\n" + strings.Join(defs, ",\n") + "\n)" + r.CreateTableSuffix(d, TableDesign{}, nil)
-}
-
-var duckDecimal = regexp.MustCompile(`^DECIMAL\((\d+),\s*(\d+)\)$`)
-
-// ColumnType is the type of an engine's column that holds a DuckDB type's
-// values exactly, as a file read by DuckDB gives them: SQLite keeps as
-// text what its numbers and dates would round or lose. An engine without
-// SQL rules gets DuckDB's.
-func ColumnType(e Engine, duckType string) string {
-	if r, ok := SQL(e); ok {
-		return r.ColumnTypeFor(duckType)
-	}
-	return columnTypesFor(duckType).duckdb
-}
-
-// engineTypes are a type of each engine.
-type engineTypes struct{ postgres, mysql, sqlite, clickhouse, duckdb string }
-
-// columnTypesFor are the types of each engine's column that hold a DuckDB
-// type's values exactly.
-func columnTypesFor(duckType string) engineTypes {
-	t := strings.ToUpper(strings.TrimSpace(duckType))
-	if m := duckDecimal.FindStringSubmatch(t); m != nil {
-		p, _ := strconv.Atoi(m[1])
-		dec := "(" + m[1] + "," + m[2] + ")"
-		sqlite := "NUMERIC"
-		if p > 15 {
-			sqlite = "TEXT" // past a float's digits, which NUMERIC rounds to
-		}
-		return engineTypes{"numeric" + dec, "DECIMAL" + dec, sqlite, "Decimal" + dec, "DECIMAL" + dec}
-	}
-	switch t {
-	case "BOOLEAN":
-		return engineTypes{"boolean", "BOOLEAN", "INTEGER", "Bool", "BOOLEAN"}
-	case "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "UTINYINT", "USMALLINT", "UINTEGER":
-		return engineTypes{"bigint", "BIGINT", "INTEGER", "Int64", "BIGINT"}
-	case "UBIGINT", "HUGEINT", "UHUGEINT":
-		return engineTypes{"numeric(39,0)", "DECIMAL(39,0)", "TEXT", "Int128", "HUGEINT"}
-	case "FLOAT":
-		return engineTypes{"real", "FLOAT", "REAL", "Float32", "FLOAT"}
-	case "DOUBLE":
-		return engineTypes{"double precision", "DOUBLE", "REAL", "Float64", "DOUBLE"}
-	case "DATE":
-		return engineTypes{"date", "DATE", "TEXT", "Date32", "DATE"}
-	case "TIMESTAMP", "TIMESTAMP_S", "TIMESTAMP_MS", "TIMESTAMP_NS":
-		return engineTypes{"timestamp", "DATETIME(6)", "TEXT", "DateTime64(6)", "TIMESTAMP"}
-	case "TIMESTAMP WITH TIME ZONE", "TIMESTAMPTZ":
-		return engineTypes{"timestamptz", "DATETIME(6)", "TEXT", "DateTime64(6, 'UTC')", "TIMESTAMPTZ"}
-	case "TIME":
-		return engineTypes{"time", "TIME(6)", "TEXT", "String", "TIME"}
-	case "UUID":
-		return engineTypes{"uuid", "CHAR(36)", "TEXT", "UUID", "UUID"}
-	case "JSON":
-		return engineTypes{"jsonb", "JSON", "TEXT", "String", "JSON"}
-	case "BLOB":
-		return engineTypes{"bytea", "LONGBLOB", "BLOB", "String", "BLOB"}
-	}
-	return engineTypes{"text", "LONGTEXT", "TEXT", "String", "VARCHAR"}
+	return "CREATE TABLE " + QualifiedName(d, schema, table) + " (\n" + strings.Join(defs, ",\n") + "\n)" + r.createTableSuffix(d, TableDesign{}, nil)
 }
 
 // InsertBatch is how many rows of cols columns a multi-row INSERT holds:
@@ -93,7 +33,7 @@ func columnTypesFor(duckType string) engineTypes {
 func InsertBatch(e Engine, cols int) int {
 	params := 65535
 	if r, ok := SQL(e); ok {
-		params = r.MaxParameters()
+		params = r.maxParameters()
 	}
 	return max(1, min(1000, params/max(1, cols)))
 }
@@ -143,4 +83,28 @@ func alterRenameSQL(d Dialect, obj Object, name string) string {
 // RenameColumnSQL writes the statement renaming a column of a table.
 func RenameColumnSQL(d Dialect, schema, table, column, name string) string {
 	return rulesOfDialect(d).RenameColumnSQL(d, schema, table, column, name)
+}
+
+// CopyDesign is the design of a table to copy another's rows into, on
+// the same engine or another: the same columns, as nullable, the same
+// primary key, typed as the target holds their values exactly; on the
+// same engine, as they were.
+func CopyDesign(from Engine, cols []Column, to Engine, schema, table string) TableDesign {
+	t := TableDesign{Schema: schema, Name: table}
+	r, ok := SQL(to)
+	wrapsNullable := ok && r.nullableWrapper()
+	for _, c := range cols {
+		typ := c.Type
+		switch {
+		case from != to:
+			typ = ColumnType(to, CanonicalType(from, c.Type))
+		case wrapsNullable:
+			// The design writes Nullable itself, from Nullable.
+			if inner, ok := strings.CutPrefix(typ, "Nullable("); ok {
+				typ = strings.TrimSuffix(inner, ")")
+			}
+		}
+		t.Columns = append(t.Columns, ColumnDesign{Name: c.Name, Type: typ, Nullable: c.Nullable && !c.PrimaryKey, PrimaryKey: c.PrimaryKey})
+	}
+	return t
 }

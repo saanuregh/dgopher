@@ -3,8 +3,6 @@ package app
 import (
 	"slices"
 
-	"dgopher/internal/keymap"
-
 	"github.com/egoist/mygo/ui"
 )
 
@@ -52,17 +50,4 @@ func (a *App) ZoomInput(ev ui.InputEvent) bool {
 		a.stepZoom(step)
 	}
 	return took
-}
-
-// zoomAction is what a zoom command does, nil for another command.
-func (a *App) zoomAction(id string) func() {
-	switch id {
-	case keymap.ZoomIn:
-		return func() { a.stepZoom(1) }
-	case keymap.ZoomOut:
-		return func() { a.stepZoom(-1) }
-	case keymap.ZoomReset:
-		return func() { a.stepZoom(0) }
-	}
-	return nil
 }

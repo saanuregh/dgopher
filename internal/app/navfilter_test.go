@@ -13,6 +13,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -249,7 +250,7 @@ func TestNavigatorFilterClearedRestoresTheTree(t *testing.T) {
 // the match chosen, ↓ goes on to the tree, Esc clears it.
 func TestNavigatorFilterKeys(t *testing.T) {
 	a, tt, _ := filterApp(t)
-	a.focusWant = "nav"
+	a.current.focusWant = host.FocusNav
 	tt.Frame()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyL)
@@ -362,7 +363,7 @@ func TestNavigatorRefreshesOnF5(t *testing.T) {
 			a.nav.row = i
 		}
 	}
-	a.focusWant = "nav"
+	a.current.focusWant = host.FocusNav
 	tt.Frame()
 	tt.Frame()
 	tt.Key(0, ui.KeyF5)

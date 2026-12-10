@@ -23,37 +23,12 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
 	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/pins"
 
 	"github.com/egoist/mygo/ui"
 )
 
 var pinEngines = []db.Engine{db.Postgres, db.MySQL, db.ClickHouse, db.SQLite, db.DuckDB, db.Redis, db.MongoDB, "unknown"}
-
-// pinValues checks the values produce gives against want, by key: each
-// key given must be pinned with the same value, and each pinned key given.
-func pinValues(t *testing.T, name string, want map[string]string, produce func(add func(key, got string))) {
-	t.Helper()
-	seen := map[string]bool{}
-	produce(func(key, got string) {
-		t.Helper()
-		if seen[key] {
-			t.Fatalf("%s: key %q given twice", name, key)
-		}
-		seen[key] = true
-		w, ok := want[key]
-		switch {
-		case !ok:
-			t.Errorf("unpinned %s: %q: %q,", name, key, got)
-		case got != w:
-			t.Errorf("%s %s changed:\n got  %q\n want %q", name, key, got, w)
-		}
-	})
-	for key := range want {
-		if !seen[key] {
-			t.Errorf("%s: %q is pinned but no longer given", name, key)
-		}
-	}
-}
 
 // pinPage is an activity page as its pins read it, whatever type holds it.
 type pinPage struct {
@@ -76,7 +51,7 @@ func TestPinActivityPages(t *testing.T) {
 			return pinPage{p.Name, p.Query, p.Hint, p.Live, p.Metrics, p.Stop, p.Kill}
 		})
 	}
-	pinValues(t, "activity pages", map[string]string{
+	pins.Values(t, "activity pages", map[string]string{
 		"postgres":   "pages=3\nSessions live=true metrics=false query=adeb2ab451b6 stop=\"SELECT pg_cancel_backend(42)\" kill=\"SELECT pg_terminate_backend(42)\" hint=\"\"\nLocks live=true metrics=false query=4c912117f600 stop=\"SELECT pg_cancel_backend(42)\" kill=\"SELECT pg_terminate_backend(42)\" hint=\"\"\nStatistics live=false metrics=false query=59cb20f4c08f stop=\"none\" kill=\"none\" hint=\"These come from the pg_stat_statements extension: add it to shared_preload_libraries, restart the server, and run CREATE EXTENSION pg_stat_statements.\"",
 		"mysql":      "pages=3\nSessions live=true metrics=false query=7774042c96b0 stop=\"KILL QUERY 42\" kill=\"KILL 42\" hint=\"\"\nLocks live=true metrics=false query=8771fdc26e50 stop=\"KILL QUERY 42\" kill=\"KILL 42\" hint=\"Locks come from performance_schema, which the server must have on, and the user may read.\"\nStatistics live=false metrics=false query=6cd557864ed2 stop=\"none\" kill=\"none\" hint=\"Statistics come from performance_schema, which the server must have on, and the user may read.\"",
 		"clickhouse": "pages=3\nSessions live=true metrics=false query=3023cb4387c5 stop=\"KILL QUERY WHERE query_id = 42 ASYNC\" kill=\"none\" hint=\"\"\nStatistics live=false metrics=false query=b00036412537 stop=\"none\" kill=\"none\" hint=\"Statistics come from system.query_log, which the server keeps when log_queries is on.\"\nMetrics live=true metrics=true query=1e3b29167be7 stop=\"none\" kill=\"none\" hint=\"\"",
@@ -109,7 +84,7 @@ func TestPinMaintenanceCommands(t *testing.T) {
 	commandsOf := func(r db.SQLRules, quoted string) []string {
 		return lists.Map(r.MaintenanceCommands(quoted), func(m db.MaintenanceCommand) string { return m.Label + ": " + m.SQL })
 	}
-	pinValues(t, "maintenance", map[string]string{
+	pins.Values(t, "maintenance", map[string]string{
 		"postgres":   "[\"Vacuum: VACUUM \\\"s\\\".\\\"t\\\"\" \"Vacuum and Analyze: VACUUM ANALYZE \\\"s\\\".\\\"t\\\"\" \"Analyze: ANALYZE \\\"s\\\".\\\"t\\\"\" \"Reindex (locks writes): REINDEX TABLE \\\"s\\\".\\\"t\\\"\" \"Vacuum Full (locks reads and writes): VACUUM FULL \\\"s\\\".\\\"t\\\"\"]",
 		"mysql":      "[\"Analyze: ANALYZE TABLE \\\"s\\\".\\\"t\\\"\" \"Optimize (rebuilds the table): OPTIMIZE TABLE \\\"s\\\".\\\"t\\\"\" \"Check: CHECK TABLE \\\"s\\\".\\\"t\\\"\"]",
 		"clickhouse": "[\"Optimize: OPTIMIZE TABLE \\\"s\\\".\\\"t\\\"\" \"Optimize Final (merges every part): OPTIMIZE TABLE \\\"s\\\".\\\"t\\\" FINAL\"]",
@@ -130,7 +105,7 @@ func TestPinMaintenanceCommands(t *testing.T) {
 // note of its own reads mysqldump's.
 func TestPinBackupNote(t *testing.T) {
 	noteOf := func(r db.SQLRules, restore bool) string { return r.BackupNote(restore) }
-	pinValues(t, "backup note", map[string]string{
+	pins.Values(t, "backup note", map[string]string{
 		"postgres restore=false":   "pg_dump writes it, reaching the server as the connection does; it must be installed, of the server's version or later.",
 		"postgres restore=true":    "A .dump of pg_dump, or a SQL file.",
 		"mysql restore=false":      "mysqldump writes it, in one transaction, with routines, triggers and events; it must be installed.",
@@ -158,7 +133,7 @@ func TestPinBackupNote(t *testing.T) {
 
 // Which connections back up, and what of a navigator node.
 func TestPinBackupScope(t *testing.T) {
-	pinValues(t, "backup scope", map[string]string{
+	pins.Values(t, "backup scope", map[string]string{
 		"postgres":   "supported=true database node=\"d\",true schema node=\"\",false",
 		"mysql":      "supported=true database node=\"\",false schema node=\"s\",true",
 		"clickhouse": "supported=false database node=\"\",false schema node=\"\",false",
@@ -180,7 +155,7 @@ func TestPinBackupScope(t *testing.T) {
 // What the backup and restore dialogs ask, by engine.
 func TestPinBackupDialog(t *testing.T) {
 	labels := []string{"Format", "Keep", "File", "Folder", "Drop what the backup makes before making it"}
-	pinValues(t, "backup dialog", map[string]string{
+	pins.Values(t, "backup dialog", map[string]string{
 		"postgres restore=false":   "Format=true Keep=true File=true Folder=false Drop what the backup makes before making it=false note shown=true",
 		"postgres restore=true":    "Format=false Keep=false File=true Folder=false Drop what the backup makes before making it=true note shown=true",
 		"mysql restore=false":      "Format=false Keep=true File=true Folder=false Drop what the backup makes before making it=false note shown=true",
@@ -212,7 +187,7 @@ func TestPinBackupDialog(t *testing.T) {
 				}
 				add(fmt.Sprintf("%s restore=%v", e, restore), strings.Join(shown, " ")+
 					fmt.Sprintf(" note shown=%v", testutil.HasTextContaining(tt, r.BackupNote(restore)[:20])))
-				a.backup = nil
+				a.dialogSlots.backup = nil
 				tt.Frame()
 			}
 		}
@@ -228,7 +203,7 @@ func TestPinAccountForm(t *testing.T) {
 		name string
 		kind accountFormKind
 	}{{"new user", formNewUser}, {"new role", formNewRole}, {"grant", formGrant}}
-	pinValues(t, "account form", map[string]string{
+	pins.Values(t, "account form", map[string]string{
 		"postgres new user":   "May create databases, May create roles, Password",
 		"postgres new role":   "",
 		"postgres grant":      "Schema, Table, SELECT, INSERT, UPDATE, DELETE, ALL, ALL PRIVILEGES",
@@ -281,7 +256,7 @@ func TestPinAccountForm(t *testing.T) {
 
 // The sources a connection's password may come from, by engine.
 func TestPinPasswordSources(t *testing.T) {
-	pinValues(t, "password sources", map[string]string{
+	pins.Values(t, "password sources", map[string]string{
 		"postgres":   "[\"System keychain\" \"Environment variable\" \"Command\" \"Ask every time\" \"Cloud identity\"]",
 		"mysql":      "[\"System keychain\" \"Environment variable\" \"Command\" \"Ask every time\" \"Cloud identity\"]",
 		"clickhouse": "[\"System keychain\" \"Environment variable\" \"Command\" \"Ask every time\"]",
@@ -300,7 +275,7 @@ func TestPinPasswordSources(t *testing.T) {
 // The connection form keeps a clear-text password only for MySQL, and
 // the trust question lists it for MySQL whether on or off.
 func TestPinClearTextPassword(t *testing.T) {
-	pinValues(t, "clear text password", map[string]string{
+	pins.Values(t, "clear text password", map[string]string{
 		"postgres":   "form engine=postgres keeps=false details=[\"on=true: yes: the password goes as it is, as LDAP and PAM logins need\"]",
 		"mysql":      "form engine=mysql keeps=true details=[\"on=false: no\" \"on=true: yes: the password goes as it is, as LDAP and PAM logins need\"]",
 		"clickhouse": "form engine=clickhouse keeps=false details=[\"on=true: yes: the password goes as it is, as LDAP and PAM logins need\"]",
@@ -313,7 +288,7 @@ func TestPinClearTextPassword(t *testing.T) {
 		a := newTestApp(t)
 		for _, e := range pinEngines {
 			a.openConnForm(nil)
-			f := a.connForm
+			f := a.dialogSlots.connForm
 			f.engine = e.Label()
 			f.cfg.Name, f.cfg.Host, f.cfg.ClearTextPassword = "c", "h", true
 			cfg := f.config()
@@ -327,7 +302,7 @@ func TestPinClearTextPassword(t *testing.T) {
 				}
 			}
 			add(string(e), fmt.Sprintf("form engine=%s keeps=%v details=%q", cfg.Engine, cfg.ClearTextPassword, rows))
-			a.connForm = nil
+			a.dialogSlots.connForm = nil
 		}
 	})
 }
@@ -335,7 +310,7 @@ func TestPinClearTextPassword(t *testing.T) {
 // The status bar says how statements commit only where a client holds
 // transactions (layout.go: IsSQL && != ClickHouse, the truth table pinned).
 func TestPinCommitModeShown(t *testing.T) {
-	pinValues(t, "commit mode shown", map[string]string{
+	pins.Values(t, "commit mode shown", map[string]string{
 		"postgres development":   "auto-commit=true manual commit=false",
 		"postgres production":    "auto-commit=false manual commit=true",
 		"mysql development":      "auto-commit=true manual commit=false",
@@ -375,14 +350,14 @@ func sqliteFile(t *testing.T, name string) string {
 	return path
 }
 
-// The truth table of writeRows' "creating a table commits"
-// (importfile.go: engine == MySQL || engine == ClickHouse) and of its
+// The truth table of db.WriteRows' "creating a table commits"
+// (it was engine == MySQL || engine == ClickHouse) and of its
 // transaction (Transactions()), by the connection's engine, on a SQLite
 // pool: whether the table made is seen outside the write before its rows
 // go in, and whether it stays after a write that fails.
 func TestPinWriteRowsCreateCommits(t *testing.T) {
 	ctx := context.Background()
-	pinValues(t, "write rows", map[string]string{
+	pins.Values(t, "write rows", map[string]string{
 		"postgres":   "table seen before the rows=false rows=0 stays=false error=\"the file ends badly\\n\\nNothing was imported, and the table was not created\"",
 		"mysql":      "table seen before the rows=true rows=0 stays=false error=\"the file ends badly\\n\\nNothing was imported, and the table was not created\"",
 		"clickhouse": "table seen before the rows=true rows=0 stays=false error=\"the file ends badly\\n\\nNothing was imported, and the table was not created\"",
@@ -408,15 +383,14 @@ func TestPinWriteRowsCreateCommits(t *testing.T) {
 			cols := []db.Column{{Name: "a", Type: "INTEGER"}}
 			target := &db.EditTarget{Dialect: pool.Dialect, Schema: "main", Table: "t", Columns: cols}
 			seen := false
-			w := rowWrite{target: target, cols: cols, create: `CREATE TABLE "main"."t" ("a" INTEGER)`, verb: "imported", progress: func(int64) {},
-				read: func(ctx context.Context, n int, emit func([][]any) error) error {
-					seen = exists()
-					if err := emit([][]any{{db.Typed("1")}}); err != nil {
-						return err
-					}
-					return errors.New("the file ends badly")
-				}}
-			n, err := writeRows(ctx, a, pool, db.Config{Name: "w", Engine: e}, "", w)
+			plan := db.WritePlan{Engine: e, Target: target, Columns: cols, Create: `CREATE TABLE "main"."t" ("a" INTEGER)`, Verb: "imported", Progress: func(int64) {}}
+			n, err := writeRows(ctx, a, pool, db.Config{Name: "w", Engine: e}, "", plan, func(ctx context.Context, n int, emit func([][]any) error) error {
+				seen = exists()
+				if err := emit([][]any{{db.Typed("1")}}); err != nil {
+					return err
+				}
+				return errors.New("the file ends badly")
+			})
 			add(string(e), fmt.Sprintf("table seen before the rows=%v rows=%d stays=%v error=%q", seen, n, exists(), err))
 			pool.Close()
 		}
@@ -428,7 +402,7 @@ func TestPinWriteRowsCreateCommits(t *testing.T) {
 // with DELETE.
 func TestPinCopyReplaceEmpties(t *testing.T) {
 	ctx := context.Background()
-	pinValues(t, "copy replace", map[string]string{
+	pins.Values(t, "copy replace", map[string]string{
 		"postgres":   "copied=2 rows after=2 error=<nil>",
 		"mysql":      "copied=2 rows after=2 error=<nil>",
 		"clickhouse": "copied=0 rows after=1 error=SQL logic error: near \"TRUNCATE\": syntax error (1)\n\nNothing was copied: the transaction was rolled back",
@@ -473,7 +447,7 @@ func TestPinCopyReplaceEmpties(t *testing.T) {
 // The connection form's database field, by engine: Redis's is an index.
 func TestPinConnectionFormDatabaseField(t *testing.T) {
 	labels := []string{"Database", "Database index", "Database file"}
-	pinValues(t, "connection form database", map[string]string{
+	pins.Values(t, "connection form database", map[string]string{
 		"postgres":  "Database=true Database index=false Database file=false",
 		"mysql":     "Database=true Database index=false Database file=false",
 		"sqlserver": "Database=true Database index=false Database file=false",
@@ -499,14 +473,14 @@ func TestPinConnectionFormDatabaseField(t *testing.T) {
 		tt := ui.NewTester(a.view, 1200, 900)
 		for _, e := range db.Engines() {
 			a.openConnForm(nil)
-			a.syncEngineChoice(a.connForm, e)
+			a.dialogSlots.connForm.syncEngineChoice(e)
 			tt.Frame()
 			var shown []string
 			for _, l := range labels {
 				shown = append(shown, fmt.Sprintf("%s=%v", l, tt.HasText(l)))
 			}
 			add(string(e), strings.Join(shown, " "))
-			a.connForm = nil
+			a.dialogSlots.connForm = nil
 			tt.Frame()
 		}
 	})

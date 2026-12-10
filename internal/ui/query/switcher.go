@@ -11,7 +11,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/safety"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -96,7 +96,7 @@ func (q *Tab) switchSchema(schema string) {
 		began := q.StartedAt
 		sess, pool, database := q.sess, cn.DB(), q.Database
 		go func() {
-			defer dataview.RecoverBackground(q.a.Post, q.a.ShowReport, func() { q.Running = false })
+			defer host.RecoverBackground(q.a.Post, q.a.ShowReport, func() { q.Running = false })
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			var err error
@@ -179,26 +179,27 @@ func (q *Tab) switchDatabase(name string) {
 }
 
 // releaseConnection closes the editor's session and keeps the editor: the
-// next run opens another. The results' rows end where they were read;
-// their cursors close before the session they are on.
+// next run opens another. The rows of every result, each notebook cell's
+// too, end where they were read; their cursors close before the session
+// they are on.
 func (q *Tab) releaseConnection() {
 	var closers []func()
-	for _, r := range q.results {
+	for _, r := range q.allResults() {
 		if r.view != nil {
 			closers = append(closers, r.view.CutShort())
 		}
 	}
 	sess, name := q.sess, q.Name
 	go func() {
-		defer dataview.RecoverBackground(q.a.Post, q.a.ShowReport, nil)
+		defer host.RecoverBackground(q.a.Post, q.a.ShowReport, nil)
 		for _, close := range closers {
 			close()
 		}
 		if sess != nil {
-			dataview.CloseSession(q.a, name, sess)
+			host.CloseSession(q.a, name, sess)
 		}
 	}()
-	q.sess, q.schema, q.autocommitOff, q.movedTo = nil, "", false, ""
+	q.sess, q.schema, q.AutocommitOff, q.movedTo = nil, "", false, ""
 }
 
 // ConnectionClosed lets the session go with its connection, closed as
@@ -217,7 +218,7 @@ func (q *Tab) Disconnected() {
 	if q.Tx != db.TxNone {
 		q.a.Record(&q.Conn.Config, audit.Event{Kind: audit.KindStatement, Database: q.Database, Statement: "ROLLBACK", Detail: "disconnected with its transaction open"})
 	}
-	for _, r := range q.results {
+	for _, r := range q.allResults() {
 		if r.view != nil {
 			r.view.Discard()
 		}

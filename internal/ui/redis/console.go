@@ -14,7 +14,7 @@ import (
 	"dgopher/internal/lists"
 	"dgopher/internal/redact"
 	"dgopher/internal/safety"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -208,21 +208,12 @@ func (r *Tab) runConsole(line string) {
 		return
 	}
 	v := safety.ReviewRedis(&r.conn.Config, r.conn.KV(), args)
-	if v.Blocked != "" {
-		r.a.RecordBlocked(r.conn, v.Blocked, redact.Redis(args))
-		r.logConsole(consoleLine{text: "(refused) " + v.Blocked, err: true})
-		return
-	}
 	run := func() {
 		kv := r.conn.KV()
-		cfg := r.conn.Config
-		r.a.Background(func() func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-			defer cancel()
+		r.runAudited(60*time.Second, true, func(ctx context.Context, record func(string, time.Time, error)) func() {
 			start := time.Now()
 			out, err := kv.Do(ctx, args)
-			logged := redact.Redis(args)
-			r.a.RecordTyped(cfg, audit.TypedRun{Kind: audit.KindCommand, Database: cfg.Database, Sent: logged, Rows: -1, Took: time.Since(start), Err: err, History: true})
+			record(redact.Redis(args), start, err)
 			return func() {
 				title := "Command finished"
 				if err != nil {
@@ -240,16 +231,21 @@ func (r *Tab) runConsole(line string) {
 			}
 		})
 	}
-	if v.Confirm {
-		r.a.AskConfirm(r.conn, v, "Run "+strings.ToUpper(args[0])+" on "+r.conn.Config.Name+"?", "Run", redact.Redis(args), run)
-		return
-	}
-	run()
+	shown := redact.Redis(args)
+	r.guardedRun(guardedCommand{
+		verdict: v,
+		logged:  shown,
+		refused: func(why string) { r.logConsole(consoleLine{text: "(refused) " + why, err: true}) },
+		title:   "Run " + strings.ToUpper(args[0]) + " on " + r.conn.Config.Name + "?",
+		action:  "Run",
+		preview: shown,
+		run:     run,
+	})
 }
 
 // chooseCommandFile asks for a file of commands, then runs it.
 func (r *Tab) chooseCommandFile() {
-	widgets.ChoosePath(r.a.Post, mygo.OpenDialogOptions{Title: "Run Commands File"}, r.runCommandFile)
+	widgets.ChoosePath(host.FileDialog(r.a), mygo.OpenDialogOptions{Title: "Run Commands File"}, r.runCommandFile)
 }
 
 // runCommandFile runs a file of commands in the console, one after the
@@ -319,7 +315,7 @@ func (r *Tab) startCommandFile(path string, cmds []db.CommandLine) {
 	kv := r.conn.KV()
 	began := time.Now()
 	go func() {
-		defer dataview.RecoverBackground(r.a.Post, r.a.ShowReport, func() { r.file = nil })
+		defer host.RecoverBackground(r.a.Post, r.a.ShowReport, func() { r.file = nil })
 		defer cancel()
 		var failed error
 		stopped := false
@@ -374,8 +370,8 @@ func (r *Tab) startCommandFile(path string, cmds []db.CommandLine) {
 // its reply, error replies too, which may quote the command's arguments
 // that another app's screen should not show.
 func (r *Tab) notify(start time.Time, title, detail string) {
-	body := dataview.NoticeBody(r.Title(), r.conn.Config.Name, start, detail, "")
-	r.a.Notify(dataview.Notice{Started: start, Title: title, Body: body, Tab: r})
+	body := host.NoticeBody(r.Title(), r.conn.Config.Name, start, detail, "")
+	r.a.Notify(host.Notice{Started: start, Title: title, Body: body, Tab: r})
 }
 
 // consoleLogLimit is the most lines the console keeps: the oldest go, so

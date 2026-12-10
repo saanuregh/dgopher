@@ -17,14 +17,15 @@ import (
 	"dgopher/internal/lists"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/optionalserver"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/testutil/servers"
+	"dgopher/internal/ui/host"
 
 	"github.com/egoist/mygo/ui"
 )
 
 // mysqlConfig is the MySQL test server's, on its shop database.
 func mysqlConfig() db.Config {
-	return db.Config{ID: "my", Name: "my", Engine: db.MySQL, Host: "127.0.0.1", Port: 13306, User: "root", Password: "dgopher", Database: "shop"}
+	return db.Config{ID: "my", Name: "my", Engine: db.MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password, Database: servers.MySQL.Database}
 }
 
 // ranTimes counts the runs of a statement the host recorded.
@@ -549,7 +550,7 @@ func TestStoppedWorkReadsTxAgain(t *testing.T) {
 	q.Times().Then = func(err error) { told = err }
 	q.setTx(db.TxNone, db.TxNone)
 	q.endTxStopped()
-	if !errors.Is(told, dataview.ErrTxEndStopped) || q.Times().Then != nil || q.Running {
+	if !errors.Is(told, host.ErrTxEndStopped) || q.Times().Then != nil || q.Running {
 		t.Fatalf("after the stopped Commit: told %v, then kept %v, running %v", told, q.Times().Then != nil, q.Running)
 	}
 	testutil.WaitFor(t, tt, "the transaction read again", func() bool { return q.Tx == db.TxOpen })
@@ -857,7 +858,7 @@ func TestAutocommitOffHoldsWrites(t *testing.T) {
 
 // yugabytedbConfig is the YugabyteDB test server's, on its shop database.
 func yugabytedbConfig() db.Config {
-	return db.Config{ID: "yb", Name: "yb", Engine: db.YugabyteDB, Host: "127.0.0.1", Port: 15433, User: "yugabyte", Password: "dgopher", Database: "shop"}
+	return db.Config{ID: "yb", Name: "yb", Engine: db.YugabyteDB, Host: servers.Host, Port: servers.YugabyteDB.Port, User: servers.YugabyteDB.User, Password: servers.YugabyteDB.Password, Database: servers.YugabyteDB.Database}
 }
 
 // yugabytedbRows counts a table's rows as another connection sees them.
@@ -974,4 +975,67 @@ func TestYugabyteDBProductionRunAllAsksSchemaChange(t *testing.T) {
 	testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running })
 	q.endTx(false, true)
 	testutil.WaitFor(t, tt, "the rollback", func() bool { return !q.Running })
+}
+
+// Ending the transaction ends where they are the rows still to read and
+// closes their cursors, so nothing reads on past the transaction.
+func TestEndTxCancelsCutShortCursors(t *testing.T) {
+	a, tt, q, _ := numbersEditor(t, 300, "BEGIN;\n\nSELECT * FROM n;")
+	a.Settings().PageSize = 50
+	runWith(t, tt, q, "BEGIN", RunScript)
+	if q.Tx != db.TxOpen || len(q.results) == 0 {
+		t.Fatalf("tx %v, %d results; messages %+v", q.Tx, len(q.results), q.messages)
+	}
+	r := q.results[len(q.results)-1]
+	if r.view == nil || r.view.Done() || !r.view.HoldsCursor() {
+		t.Fatalf("no cursor left open: %+v", r)
+	}
+	var ended error
+	done := false
+	q.FinishTx(false, func(err error) { ended, done = err, true })
+	testutil.WaitFor(t, tt, "the rollback", func() bool { return done && !q.Busy() })
+	if ended != nil || q.Tx != db.TxNone {
+		t.Fatalf("rollback: %v, tx %v", ended, q.Tx)
+	}
+	testutil.WaitFor(t, tt, "the cursor closed", func() bool { return !r.view.HoldsCursor() })
+	if !r.view.Done() {
+		t.Fatal("the rows were not cut short")
+	}
+}
+
+// The change guard's own reads on the editor's session, whether the table
+// keeps transactions and, after a rollback, whether it kept changes, are
+// in the audit log beside its BEGIN and ROLLBACK, with why they were sent.
+func TestChangeGuardStatementsAreAudited(t *testing.T) {
+	testutil.Integration(t)
+	cfg := mysqlConfig()
+	cfg.Env = db.Staging
+	d := mysqlTable(t, cfg, "rv_guard_audit")
+	if _, err := d.SQL.Exec("INSERT INTO shop.rv_guard_audit VALUES (1, 0), (2, 0), (3, 0)"); err != nil {
+		t.Fatal(err)
+	}
+	a, tt, _, q := openEditor(t, cfg, 1000, 700, "UPDATE rv_guard_audit SET v = 1 WHERE id > 0")
+	a.Settings().ChangeLimit = 2
+	t.Cleanup(func() {
+		if q.sess != nil {
+			q.sess.Close()
+		}
+	})
+	q.Run(RunStatement)
+	testutil.WaitFor(t, tt, "the question", func() bool { return a.Confirm != nil })
+	a.Confirm.OnCancel()
+	a.Confirm.Open = false
+	testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running })
+	audited := func(sql, purpose string) bool {
+		return slices.ContainsFunc(a.Events, func(e audit.Event) bool {
+			return e.Statement == sql && e.Purpose == purpose && e.Kind == audit.KindStatement
+		})
+	}
+	rules, _ := db.SQL(db.MySQL)
+	if !audited(rules.TableTransactionsSQL(), purposeGuardEngine) || !audited("SHOW WARNINGS", purposeGuardKeptChanges) {
+		t.Fatalf("the guard's reads are not audited: %+v", a.Events)
+	}
+	if ranTimes(a, "ROLLBACK") != 1 {
+		t.Fatalf("the guard's ROLLBACK is not audited: %+v", a.Events)
+	}
 }

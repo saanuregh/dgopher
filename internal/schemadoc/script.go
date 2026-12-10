@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"dgopher/internal/db"
-	"dgopher/internal/safety"
 	"dgopher/internal/sqltext"
 )
 
@@ -57,7 +56,7 @@ func Script(s *Schema) string {
 		functions = functions || it.Kind == db.ItemFunction || it.Kind == db.ItemProcedure
 	}
 	slices.SortStableFunc(stmts, func(a, b statement) int { return a.rank - b.rank })
-	stmts = orderByMentions(stmts, safety.Dialect(s.Engine))
+	stmts = orderByMentions(stmts, db.LexDialect(s.Engine))
 	var b strings.Builder
 	if r, ok := db.SQL(s.Engine); ok {
 		b.WriteString(r.ScriptPreamble(functions))

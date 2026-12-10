@@ -10,8 +10,8 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
-
 	"github.com/egoist/mygo/ui"
 )
 
@@ -110,7 +110,7 @@ func (t *usersTab) refresh() {
 		return
 	}
 	t.loading = true
-	dataview.BackgroundResetOnPanic(t.a, func() { t.loading = false }, func() func() {
+	host.BackgroundResetOnPanic(t.a, func() { t.loading = false }, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		accounts, err := db.ListAccounts(ctx, pool.Dialect, pool.SQL)
@@ -429,4 +429,10 @@ func (t *usersTab) submit(f *accountForm) {
 	}
 	f.open = false
 	t.apply(title, stmts)
+}
+
+// applyStatements runs statements the app wrote, as a rename or a grant,
+// one after the other, as dataview.ApplyChange runs a change.
+func (a *App) applyStatements(cn *connection.Conn, database, title string, stmts []string, always string, done func(error)) {
+	dataview.ApplyChange(a, cn, database, title, db.StatementsChange(stmts), always, nil, done)
 }

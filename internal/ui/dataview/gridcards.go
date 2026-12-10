@@ -60,8 +60,7 @@ func cellCardOf(v any, name, typ string, clipped bool) cellCardKind {
 			return cardNone
 		}
 	}
-	trimmed := strings.TrimSpace(s)
-	if len(trimmed) > 1 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid([]byte(trimmed)) {
+	if isJSONDocument(s) {
 		return cardJSON
 	}
 	// A date kept as text, as SQLite keeps them, in a column named as one.

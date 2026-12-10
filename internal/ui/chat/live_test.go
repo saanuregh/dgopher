@@ -11,7 +11,7 @@ import (
 
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host/hosttest"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -24,7 +24,7 @@ func TestLiveChat(t *testing.T) {
 			t.Skip("DGOPHER_LIVE_CHAT names the agents to try")
 		}
 		t.Run(provider, func(t *testing.T) {
-			h := dataview.NewFakeHost(t)
+			h := hosttest.NewFakeHost(t)
 			cn := h.AddConn(db.Config{ID: "lite", Name: "warehouse-lite", Engine: db.SQLite, Database: ":memory:"})
 			tab := New(h, &fakeEditor{cn: cn, ctx: EditorContext{File: "q.sql", Text: "SELECT 1;"}}, provider, t.TempDir())
 			h.AddTab(chatTab{tab})

@@ -8,21 +8,23 @@ import (
 	"testing"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+
+	"dgopher/internal/testutil/servers"
 )
 
-// The document tests' servers, at internal/testutil/mongoserver's
-// addresses: the replica set's member is reached directly, as it names
-// itself by its address inside the container.
+// The document tests' servers (internal/testutil/servers): the replica
+// set's member is reached directly, as it names itself by its address
+// inside the container.
 func docReplicaSet(t *testing.T) Config {
-	return mongoServer(t, "DGOPHER_MONGO_URL", "mongodb://127.0.0.1:27018/?directConnection=true")
+	return mongoServer(t, "DGOPHER_MONGO_URL", servers.MongoPrimary.MongoURI())
 }
 
 func docStandalone(t *testing.T) Config {
-	return mongoServer(t, "DGOPHER_MONGO_STANDALONE_URL", "mongodb://127.0.0.1:27019/?directConnection=true")
+	return mongoServer(t, "DGOPHER_MONGO_STANDALONE_URL", servers.MongoStandalone.MongoURI())
 }
 
 func docFerretDB(t *testing.T) Config {
-	cfg := mongoServer(t, "DGOPHER_FERRETDB_URL", "mongodb://dgopher:dgopher@127.0.0.1:27020/?directConnection=true")
+	cfg := mongoServer(t, "DGOPHER_FERRETDB_URL", servers.FerretDB.MongoURI())
 	cfg.Engine = FerretDB
 	return cfg
 }

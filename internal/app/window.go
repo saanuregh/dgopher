@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"dgopher/internal/keymap"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/panes"
 	"dgopher/internal/ui/tablist"
 	"dgopher/internal/ui/widgets"
@@ -21,10 +22,8 @@ type window struct {
 	title  string       // what the system's window was last titled
 	// panes are its groups of tabs, as a tree of splits.
 	panes *panes.Layout
-	// focusWant is where a key asked the keyboard focus to go: "nav",
-	// "filter", "editor" or "results". The view that holds that place
-	// takes it, and clears it once it has the focus.
-	focusWant string
+	// focusWant is where a key asked the keyboard focus to go.
+	focusWant host.FocusTarget
 	// several is whether the frame shows more than one group, decided as
 	// it begins: a menu's command splitting the window mid-frame shows in
 	// the next, so that the title bar and the groups agree on who draws
@@ -63,9 +62,9 @@ func (w *window) tabCount() int { return len(w.allTabs()) }
 // window current, so that a tab it opens shows where the user is.
 func (a *App) windowView(w *window) func(*ui.Context) {
 	return func(c *ui.Context) {
-		a.window = a.focusedWindow()
+		a.current = a.focusedWindow()
 		a.drain()
-		a.window, a.drawing = w, w
+		a.current, a.drawing = w, w
 		a.view(c)
 		a.drawing = nil
 	}
@@ -74,7 +73,7 @@ func (a *App) windowView(w *window) func(*ui.Context) {
 // noteShown tells the tabs that came into view since the window's last
 // frame that they did (widgets.ShownNotifier), and draws again after.
 func (a *App) noteShown(c *ui.Context) {
-	for _, g := range a.window.panes.Groups() {
+	for _, g := range a.current.panes.Groups() {
 		t := g.Tabs.Active()
 		if s, ok := t.(widgets.ShownNotifier); ok && g.InView != t {
 			s.Shown()
@@ -105,8 +104,8 @@ func (a *App) everyTab() iter.Seq2[*window, widgets.Tab] {
 	}
 }
 
-// raiseWindow brings w to the front, when it is still open.
-func (a *App) raiseWindow(w *window) {
+// raise brings w to the front, when it is still open.
+func (w *window) raise() {
 	if w == nil || w.native == nil {
 		return
 	}
@@ -124,10 +123,10 @@ func (a *App) findTab(match func(widgets.Tab) bool) (widgets.Tab, bool) {
 			g.Tabs.Select(t)
 			w.panes.Focus(g)
 			if a.drawing == nil {
-				a.window = w
+				a.current = w
 			}
 			if w != a.focusedWindow() {
-				a.raiseWindow(w)
+				w.raise()
 			}
 			return t, true
 		}
@@ -184,9 +183,9 @@ func (a *App) moveToWindow(t widgets.Tab, to *window) {
 		return
 	}
 	to.tabs().Add(t)
-	a.window = to
+	a.current = to
 	if to != from {
-		a.raiseWindow(to)
+		to.raise()
 	}
 }
 
@@ -212,7 +211,7 @@ func (a *App) tearOut(from *window, t widgets.Tab, at ui.Point) {
 		return
 	}
 	a.moveToWindow(t, nil)
-	to := a.window
+	to := a.current
 	if to == from || !to.holds(t) || from.native == nil || to.native == nil {
 		return // closed since, or no system windows, as in tests
 	}
@@ -237,8 +236,8 @@ func outsideWindow(c *ui.Context, at ui.Point) bool {
 func (a *App) openWindow() *window {
 	w := newWindow()
 	a.windows = append(a.windows, w)
-	if a.makeWindow != nil {
-		a.makeWindow(w)
+	if a.system.makeWindow != nil {
+		a.system.makeWindow(w)
 	}
 	return w
 }
@@ -256,8 +255,8 @@ func (a *App) closeWindow(w *window) {
 			a.main.tabs().Add(t)
 		}
 	}
-	if a.window == w {
-		a.window = a.main
+	if a.current == w {
+		a.current = a.main
 	}
 	if w.native != nil {
 		native := w.native

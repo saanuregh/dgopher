@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"dgopher/internal/db"
-	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/duckhome"
 	"dgopher/internal/testutil/s3server"
@@ -89,7 +89,7 @@ func lakeApp(t *testing.T) (*App, *ui.Tester) {
 	t.Helper()
 	duckhome.Isolate(t)
 	installedAre(t, "httpfs", "aws")
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
 	return a, ui.NewTester(a.view, 1200, 800)
 }
@@ -277,7 +277,7 @@ func TestURLCompletionFromBucket(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeParquet(t, s, "lake", "2026/archive/old.parquet", 1)
-	a := newTestAppOn(t, store.MemorySecrets())
+	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, localCredential(s))
 	tt := ui.NewTester(a.view, 1200, 800)
 	_, q := filesEditor(t, a, tt, "")

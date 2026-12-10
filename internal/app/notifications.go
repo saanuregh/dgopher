@@ -17,6 +17,22 @@ import (
 // notesKept is how many notifications the session keeps, the newest.
 const notesKept = 200
 
+// notificationList is the session's notifications, behind the title
+// bar's bell, and how their list shows.
+type notificationList struct {
+	list  []notification // oldest first
+	seq   int
+	shown bool
+	open  int // the seq of the notification shown whole, 0 for none
+	// details is whether that notification's full text is shown.
+	details bool
+	// byKey is whether the list was opened by its key, which moves the
+	// focus into it; cursor is the seq of the row its arrows highlight, 0
+	// for none.
+	byKey  bool
+	cursor int
+}
+
 // notification is an alert, toast or logged line the session saw, listed
 // behind the title bar's bell.
 type notification struct {
@@ -32,21 +48,21 @@ type notification struct {
 
 // note records n, on the main thread.
 func (a *App) note(n notification) {
-	a.noteSeq++
-	n.seq = a.noteSeq
+	a.notes.seq++
+	n.seq = a.notes.seq
 	if n.at.IsZero() {
 		n.at = time.Now()
 	}
-	a.notes = append(a.notes, n)
-	if over := len(a.notes) - notesKept; over > 0 {
-		a.notes = append(a.notes[:0], a.notes[over:]...)
+	a.notes.list = append(a.notes.list, n)
+	if over := len(a.notes.list) - notesKept; over > 0 {
+		a.notes.list = append(a.notes.list[:0], a.notes.list[over:]...)
 	}
 }
 
 // unread counts the errors not seen yet.
 func (a *App) unread() int {
 	n := 0
-	for _, note := range a.notes {
+	for _, note := range a.notes.list {
 		if note.isError && !note.seen {
 			n++
 		}
@@ -54,22 +70,32 @@ func (a *App) unread() int {
 	return n
 }
 
-// noteWriter turns the standard logger's lines into error notifications,
-// redacted; Write runs on any goroutine and only posts to the main thread.
+// noteWriter turns the standard logger's lines into error notifications;
+// Write runs on any goroutine and only posts to the main thread.
 type noteWriter struct{ a *App }
 
 func (w noteWriter) Write(p []byte) (int, error) {
-	line := redact.Secrets(strings.TrimRight(string(p), "\n"))
+	line := strings.TrimRight(string(p), "\n")
 	at := time.Now()
 	w.a.Post(func() { w.a.note(notification{at: at, isError: true, title: "Logged", detail: line}) })
 	return len(p), nil
 }
 
-// captureLog sends the standard logger's lines to stderr and the
-// notifications; restore puts the logger's output back.
+// redactedWriter hides the secrets of what it writes.
+type redactedWriter struct{ w io.Writer }
+
+func (r redactedWriter) Write(p []byte) (int, error) {
+	if _, err := io.WriteString(r.w, redact.Secrets(string(p))); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// captureLog sends the standard logger's lines, redacted, to stderr and
+// the notifications; restore puts the logger's output back.
 func (a *App) captureLog() (restore func()) {
 	prev := log.Writer()
-	log.SetOutput(io.MultiWriter(os.Stderr, noteWriter{a}))
+	log.SetOutput(redactedWriter{io.MultiWriter(os.Stderr, noteWriter{a})})
 	return func() { log.SetOutput(prev) }
 }
 
@@ -80,9 +106,9 @@ func (a *App) notificationsButton(c *ui.Context) {
 	if bell.Clicked() {
 		a.toggleNotifications(false)
 	}
-	if a.notesShown {
-		for i := range a.notes {
-			a.notes[i].seen = true
+	if a.notes.shown {
+		for i := range a.notes.list {
+			a.notes.list[i].seen = true
 		}
 	}
 	if unread := a.unread(); unread > 0 {
@@ -92,8 +118,8 @@ func (a *App) notificationsButton(c *ui.Context) {
 		}
 		ui.Badge(c, n)
 	}
-	panel := ui.Popover(c, bell, &a.notesShown, func() { a.notificationsList(c) })
-	if a.notesShown {
+	panel := ui.Popover(c, bell, &a.notes.shown, func() { a.notificationsList(c) })
+	if a.notes.shown {
 		a.notificationKeys(panel)
 	}
 }
@@ -107,19 +133,19 @@ func (a *App) notificationKeys(panel ui.Element) {
 	} else if panel.OverlayShortcut(0, ui.KeyUp) {
 		step = -1
 	}
-	if step != 0 && len(a.notes) > 0 {
+	if step != 0 && len(a.notes.list) > 0 {
 		// Rows show newest first: the last note is row 0.
 		row := -1
-		for i, n := range a.notes {
-			if n.seq == a.noteCursor {
-				row = len(a.notes) - 1 - i
+		for i, n := range a.notes.list {
+			if n.seq == a.notes.cursor {
+				row = len(a.notes.list) - 1 - i
 			}
 		}
-		row = min(max(row+step, 0), len(a.notes)-1)
-		a.noteCursor = a.notes[len(a.notes)-1-row].seq
+		row = min(max(row+step, 0), len(a.notes.list)-1)
+		a.notes.cursor = a.notes.list[len(a.notes.list)-1-row].seq
 	}
-	if a.noteCursor != 0 && panel.OverlayShortcut(0, ui.KeyEnter) {
-		a.noteOpen, a.noteDetails = a.noteCursor, false
+	if a.notes.cursor != 0 && panel.OverlayShortcut(0, ui.KeyEnter) {
+		a.notes.open, a.notes.details = a.notes.cursor, false
 	}
 }
 
@@ -128,7 +154,7 @@ func (a *App) notificationKeys(panel ui.Element) {
 func (a *App) notificationsList(c *ui.Context) {
 	pal := widgets.PaletteOf(c)
 	list := ui.Column(c).Width(420).Gap(4)
-	if a.notesByKey {
+	if a.notes.byKey {
 		// Opened by its key, the list takes the focus, so that the arrows
 		// left by the focused view reach it.
 		list.Focusable().FocusRing(false).AutoFocus()
@@ -137,18 +163,18 @@ func (a *App) notificationsList(c *ui.Context) {
 		ui.Row(c).AlignItems(ui.Center).Padding(0, 0, 4, 8).Children(func() {
 			ui.Text(c, "Notifications").Bold()
 			ui.Spacer(c)
-			if len(a.notes) > 0 && ui.Button(c, "Clear All").Clicked() {
-				a.notes, a.noteOpen, a.noteCursor = nil, 0, 0
+			if len(a.notes.list) > 0 && ui.Button(c, "Clear All").Clicked() {
+				a.notes.list, a.notes.open, a.notes.cursor = nil, 0, 0
 			}
 		})
-		if len(a.notes) == 0 {
+		if len(a.notes.list) == 0 {
 			ui.Text(c, "No notifications").TextColor(pal.Muted).Padding(8, 0)
 			return
 		}
 		ui.Scroll(c).MaxHeight(420).Children(func() {
 			ui.Column(c).Gap(2).Children(func() {
-				for i := len(a.notes) - 1; i >= 0; i-- {
-					a.notificationRow(c.Key(a.notes[i].seq), i)
+				for i := len(a.notes.list) - 1; i >= 0; i-- {
+					a.notificationRow(c.Key(a.notes.list[i].seq), i)
 				}
 			})
 		})
@@ -158,16 +184,16 @@ func (a *App) notificationsList(c *ui.Context) {
 func (a *App) notificationRow(c *ui.Context, i int) {
 	t := c.Theme()
 	pal := widgets.PaletteOf(c)
-	n := a.notes[i]
-	highlighted := a.noteCursor == n.seq
-	if a.noteOpen == n.seq {
+	n := a.notes.list[i]
+	highlighted := a.notes.cursor == n.seq
+	if a.notes.open == n.seq {
 		card := ui.Column(c).Padding(8).Radius(widgets.RadiusMedium).Background(pal.Hover)
 		if highlighted {
 			card.Border(1, t.Accent).ScrollIntoView()
 		}
 		card.Children(func() {
 			r := widgets.ErrorReport{Title: n.title, Hint: n.hint, Detail: n.detail, Actions: n.actions}
-			widgets.ErrorCard(c, r, &a.noteDetails, a.WriteClipboard)
+			widgets.ErrorCard(c, r, &a.notes.details, a.WriteClipboard)
 		})
 		return
 	}
@@ -195,15 +221,15 @@ func (a *App) notificationRow(c *ui.Context, i int) {
 		})
 	})
 	if row.Clicked() {
-		a.noteOpen, a.noteDetails, a.noteCursor = n.seq, false, n.seq
+		a.notes.open, a.notes.details, a.notes.cursor = n.seq, false, n.seq
 	}
 }
 
 // showLatestError shows the newest error in the error dialog, without
 // noting it again, and counts it seen.
 func (a *App) showLatestError() {
-	for i := len(a.notes) - 1; i >= 0; i-- {
-		if n := &a.notes[i]; n.isError {
+	for i := len(a.notes.list) - 1; i >= 0; i-- {
+		if n := &a.notes.list[i]; n.isError {
 			a.showAlert(widgets.ErrorReport{Title: n.title, Hint: n.hint, Detail: n.detail, Actions: n.actions})
 			n.seen = true
 			return
@@ -215,8 +241,8 @@ func (a *App) showLatestError() {
 // toggleNotifications opens the notifications, with the focus in the list
 // when byKey, or closes them.
 func (a *App) toggleNotifications(byKey bool) {
-	a.notesShown = !a.notesShown
-	a.noteOpen, a.noteCursor, a.notesByKey = 0, 0, byKey && a.notesShown
+	a.notes.shown = !a.notes.shown
+	a.notes.open, a.notes.cursor, a.notes.byKey = 0, 0, byKey && a.notes.shown
 }
 
 func (a *App) toggleNotificationsByKey() { a.toggleNotifications(true) }

@@ -9,7 +9,7 @@ import (
 	agent "github.com/saanuregh/agent-cli-connector/bindings/go"
 
 	"dgopher/internal/redact"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 )
 
 // modelList is the models an agent offers, as its command line lists
@@ -43,7 +43,7 @@ func (t *Chat) models() *modelList {
 	modelLists[t.provider] = l
 	name := t.provider
 	go func() {
-		defer dataview.RecoverBackground(t.a.Post, t.a.ShowReport, func() { l.loading = false })
+		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, func() { l.loading = false })
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		client, providerName, err := t.agentClient(ctx, name)
@@ -132,7 +132,7 @@ func (t *Chat) chooseModel(id string, effort agent.Effort) {
 		return // the session starts with them
 	}
 	go func() {
-		defer dataview.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
+		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		var err error

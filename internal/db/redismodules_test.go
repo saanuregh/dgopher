@@ -9,13 +9,14 @@ import (
 	"time"
 
 	"dgopher/internal/testutil/redisserver"
+	"dgopher/internal/testutil/servers"
 )
 
 // modulesServer opens the server with the modules: Redis 8's, with its
 // arrays, or Valkey's bundle.
 func modulesServer(t *testing.T) (*KV, redisserver.Servers) {
 	t.Helper()
-	integration(t)
+	servers.Integration(t)
 	rs := redisserver.Get(t)
 	k, err := OpenRedis(context.Background(), Config{Name: "r8", Engine: Engine(rs.Engine), Host: redisserver.Host, Port: rs.ModulesPort}, nil)
 	if err != nil {

@@ -19,7 +19,9 @@ import (
 	"dgopher/internal/sshtunnel"
 	"dgopher/internal/sshtunnel/sshtest"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
+	"dgopher/internal/trust"
 )
 
 // asked is the question of step the connecting surface shows, nil when
@@ -76,7 +78,7 @@ func sshBehind(t *testing.T, a *App) (*connection.Conn, *sshtest.Server) {
 // surface shows.
 func TestConnectFlowTrustThenPassword(t *testing.T) {
 	var reads atomic.Int32
-	st, _ := store.Open(t.TempDir(), countedSecrets{store.MemorySecrets(), &reads})
+	st, _ := store.Open(t.TempDir(), countedSecrets{storetest.MemorySecrets(), &reads})
 	a := startApp(t, st)
 	if _, err := a.addProject(newProjectDir(t, "p")); err != nil {
 		t.Fatal(err)
@@ -157,7 +159,7 @@ func TestConnectFlowChangedHostKeyRefused(t *testing.T) {
 	if tt.HasText("Trust and Connect") || tt.HasText("Trust") || !tt.HasText("Close") || !testutil.HasTextContaining(tt, "differs from the one in known_hosts") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
-	if n := a.notes[len(a.notes)-1]; n.title != "The SSH host key changed" {
+	if n := a.notes.list[len(a.notes.list)-1]; n.title != "The SSH host key changed" {
 		t.Fatalf("last note %+v", n)
 	}
 	if err := tt.Click("Close"); err != nil {
@@ -231,13 +233,13 @@ func TestConnectFlowQuietAsksNothing(t *testing.T) {
 			a := newTestApp(t)
 			cn := c.make(t, a)
 			tt := ui.NewTester(a.view, 1200, 840)
-			a.connect(cn, nil, false, true)
+			a.connect(cn, nil, connectQuiet)
 			testutil.WaitFor(t, tt, "the failure", func() bool { return len(a.flows) > 0 || cn.Status == connection.StatusFailed })
 			tt.Frame()
 			if len(a.flows) > 0 || a.frontAlert() != nil || cn.Err != c.why {
 				t.Fatalf("surface %d, alert %v, err %q", len(a.flows), a.frontAlert(), cn.Err)
 			}
-			if n := a.notes[len(a.notes)-1]; n.title != "Reconnect pg: "+c.why {
+			if n := a.notes.list[len(a.notes.list)-1]; n.title != "Reconnect pg: "+c.why {
 				t.Fatalf("last note %q", n.title)
 			}
 		})
@@ -386,15 +388,15 @@ func TestInlineFailureAfterShownFailureStaysInline(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 840)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "the failure", func() bool { return failureShown(a) != nil })
-	notes := len(a.notes)
+	notes := len(a.notes.list)
 	a.ConnectInline(cn, nil)
 	if fl := a.flowOf(cn); fl != nil && a.connecting[cn] != nil && a.connecting[cn].progress != nil {
 		t.Fatal("the new attempt took the shown failure's progress")
 	}
 	testutil.WaitFor(t, tt, "the failure again", func() bool { return cn.Status == connection.StatusFailed })
 	tt.Frame()
-	if len(a.flows) != 0 || len(a.notes) != notes+1 {
-		t.Fatalf("surface %d, notes %d", len(a.flows), len(a.notes)-notes)
+	if len(a.flows) != 0 || len(a.notes.list) != notes+1 {
+		t.Fatalf("surface %d, notes %d", len(a.flows), len(a.notes.list)-notes)
 	}
 }
 
@@ -423,7 +425,7 @@ func TestConnectFlowAuditUnchanged(t *testing.T) {
 	sent := cn.Config
 	sent.Password = "typed-secret"
 	want := []struct{ kind, detail string }{
-		{audit.KindConfirm, "Connect to pg? — " + sharedDestination(&cn.Config, cn.Project.Name)},
+		{audit.KindConfirm, "Connect to pg? — " + trust.SharedDestination(&cn.Config, cn.Project.Name)},
 		{audit.KindConnect, connectionSummary(&sent)},
 	}
 	if len(got) != len(want) {
@@ -478,7 +480,7 @@ func TestConnectFlowFailureRedacted(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 840)
 	tt.Frame()
 	fl := failureShown(a)
-	if fl == nil || fl.report.Detail != redact.Secrets(cn.Err) || a.notes[len(a.notes)-1].detail != fl.report.Detail {
+	if fl == nil || fl.report.Detail != redact.Secrets(cn.Err) || a.notes.list[len(a.notes.list)-1].detail != fl.report.Detail {
 		t.Fatalf("report %+v", fl)
 	}
 	for _, s := range tt.Texts() {

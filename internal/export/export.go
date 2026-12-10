@@ -455,17 +455,7 @@ type jsonWriter struct {
 }
 
 func uniqueKeys(columns []string) []string {
-	seen := make(map[string]bool, len(columns))
-	keys := make([]string, len(columns))
-	for i, c := range columns {
-		key := c
-		for n := 2; seen[key]; n++ {
-			key = c + "_" + strconv.Itoa(n)
-		}
-		seen[key] = true
-		keys[i] = jsonString(key)
-	}
-	return keys
+	return lists.Map(lists.UniqueNames(columns, false), jsonString)
 }
 
 func (j *jsonWriter) Write(row []any) error {

@@ -1,0 +1,140 @@
+package chat
+
+import (
+	"context"
+	"fmt"
+
+	"dgopher/internal/redact"
+	agent "github.com/saanuregh/agent-cli-connector/bindings/go"
+)
+
+// Providers are the agents a chat can talk to, by name, in the order
+// the picker shows them.
+var Providers = []ProviderInfo{
+	{Name: "claude", Label: "Claude Code", Command: "claude"},
+	{Name: "pi", Label: "pi", Command: "pi"},
+	{Name: "codex", Label: "Codex", Command: "codex"},
+}
+
+// ProviderInfo names an agent's command line.
+type ProviderInfo struct {
+	Name, Label, Command string
+}
+
+// providerInfo is the provider of a name; one unknown is named, and
+// run, as it is.
+func providerInfo(name string) ProviderInfo {
+	for _, p := range Providers {
+		if p.Name == name {
+			return p
+		}
+	}
+	return ProviderInfo{Name: name, Label: name, Command: name}
+}
+
+func providerLabel(name string) string { return providerInfo(name).Label }
+
+// OpenClient opens a client of the agent library for a provider, and
+// names the provider within it; tests open the library's fake in its
+// place.
+var OpenClient = func(ctx context.Context, provider string) (*agent.Client, string, error) {
+	var options any
+	switch provider {
+	case "claude":
+		options = agent.ClaudeOptions{ClientApp: "dgopher"}
+	case "codex":
+		options = agent.CodexOptions{Disable: codexOff(codexKnown()), Config: codexConfig}
+	}
+	client, err := agent.Open(ctx, agent.WithProviders(map[string]any{provider: options}))
+	return client, provider, err
+}
+
+// agentClient is the chat's client, opened for provider when it has none
+// or one of another provider, with provider's name in it. Off the UI
+// thread: opening it may run the agent's command line.
+func (t *Chat) agentClient(ctx context.Context, provider string) (*agent.Client, string, error) {
+	t.clientMu.Lock()
+	defer t.clientMu.Unlock()
+	if t.clientClosed.Load() {
+		return nil, "", agent.ErrClosed
+	}
+	if t.client != nil && t.clientOpenedFor == provider {
+		return t.client, t.clientProviderName, nil
+	}
+	if old := t.client; old != nil {
+		t.client = nil
+		go old.Close() // the chat started over with another agent
+	}
+	client, name, err := OpenClient(ctx, provider)
+	if err != nil {
+		return nil, "", err
+	}
+	t.client, t.clientOpenedFor, t.clientProviderName = client, provider, name
+	return client, name, nil
+}
+
+// closeClient closes the chat's client, for good.
+func (t *Chat) closeClient() {
+	t.clientMu.Lock()
+	client := t.client
+	t.client = nil
+	t.clientMu.Unlock()
+	if client != nil {
+		client.Close()
+	}
+}
+
+// lockDown leaves the agent the app's tools alone: none of its own, which
+// read and write files and run commands, nor what the user's or the
+// project's settings add, as hooks, plugins, skills, extensions and MCP
+// servers. Whatever is left that is not the app's, it refuses without
+// asking (dontAsk).
+func lockDown(provider string, cfg *agent.Config) {
+	cfg.PermissionMode = agent.PermissionModeDontAsk
+	switch provider {
+	case "codex":
+		// Codex has no switch for all of its tools: its shell, patches,
+		// web search and the rest go by feature (codexFeaturesOff) and
+		// config (codexConfig), and its sandbox, read-only, holds what
+		// would be left.
+		cfg.PermissionMode = agent.PermissionModeReadOnly
+	case "pi":
+		no := false
+		cfg.ProviderOptions = mustJSON(agent.PiSessionOptions{NoBuiltinTools: true, NoExtensions: true, NoSkills: true,
+			NoPromptTemplates: true, NoMcp: true, TrustProject: &no})
+	default:
+		// Empty lists, not nil: none of Claude's tools, and none of the
+		// user's or the project's settings.
+		cfg.ProviderOptions = mustJSON(agent.ClaudeSessionOptions{BuiltinTools: []string{}, SettingSources: []string{}, StrictMcpConfig: true})
+	}
+}
+
+// codexFeaturesOff are Codex's features that give it tools of its own,
+// or load what the user's config adds: off, the chat leaves it DGopher's.
+// Those the installed Codex lacks are left out (codexOff).
+var codexFeaturesOff = []string{
+	"shell_tool", "unified_exec", "shell_snapshot", "view_image", "image_generation",
+	"multi_agent", "multi_agent_v2", "plugins", "remote_plugin", "apps", "hooks",
+	"browser_use", "browser_use_external", "in_app_browser", "computer_use",
+	"skill_search", "skill_mcp_dependency_install", "tool_suggest",
+	"memories", "worktrees", "workspace_dependencies",
+}
+
+// codexConfig turns off what Codex's features do not: web search, and
+// the MCP servers of the user's config. Its patch tool goes with its
+// shell.
+var codexConfig = map[string]string{
+	"web_search":  `"disabled"`,
+	"mcp_servers": "{}",
+}
+
+// startError says why the agent did not start, with what to do; installed
+// is false where the agent's command line was not found.
+func startError(provider string, err error, installed bool) string {
+	msg := redact.Secrets(err.Error())
+	p := providerInfo(provider)
+	if !installed {
+		return fmt.Sprintf("%s is not installed, or not on the PATH: the chat runs its command line, %s. Install it, sign in, then try again.", p.Label, p.Command)
+	}
+	return p.Label + " did not start: " + msg
+}

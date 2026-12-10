@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"dgopher/internal/testutil/servers"
 )
 
 // sends collects what the hook is given for the connection named name;
@@ -159,7 +161,7 @@ func wireCycle(t *testing.T, cfg Config, ping, begin, commit, rollback []string)
 	if _, err := conn.ExecContext(ctx, "BEGIN"); err != nil {
 		t.Fatal(err)
 	}
-	state, ok := readTxState(ctx, conn)
+	state, ok := readTxState(ctx, d.Config.Engine, conn)
 	if !ok || state != TxOpen {
 		t.Fatalf("transaction read through the wrapper: %v %v", state, ok)
 	}
@@ -267,7 +269,7 @@ func find(t *testing.T, list []Sent, text string) Sent {
 }
 
 func TestIntegrationWirePostgres(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	cfg := fixtureOf(t, Postgres).cfg
 	cfg.Name = "wire-pg"
@@ -338,7 +340,7 @@ func TestIntegrationWirePostgres(t *testing.T) {
 }
 
 func TestIntegrationWireMySQL(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	cfg := fixtureOf(t, MySQL).cfg
 	cfg.Name, cfg.ReadOnly = "wire-mysql", true
@@ -369,7 +371,7 @@ func TestIntegrationWireMySQL(t *testing.T) {
 }
 
 func TestIntegrationWireClickHouse(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	cfg := fixtureOf(t, ClickHouse).cfg
 	cfg.Name = "wire-ch"

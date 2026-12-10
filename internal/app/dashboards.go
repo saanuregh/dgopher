@@ -80,7 +80,7 @@ func (a *App) openAddToDashboard(q *query.Tab) {
 	}
 	x.choices, x.paths = append(x.choices, newDashboardChoice), paths
 	x.target = x.choices[0]
-	a.addingPanel = x
+	a.dialogSlots.addingPanel = x
 }
 
 // addPanel adds the panel, making the dashboard when it is new, and opens
@@ -127,8 +127,7 @@ func (a *App) addPanel(x *addToDashboard) {
 	a.openDashboard(p, path)
 }
 
-func (a *App) addToDashboardView(c *ui.Context) {
-	x := a.addingPanel
+func (x *addToDashboard) draw(a *App, c *ui.Context) bool {
 	th := c.Theme()
 	dlg := widgets.Modal(c, &x.open, widgets.DialogMedium, func() {
 		ui.Column(c).Gap(12).Children(func() {
@@ -168,16 +167,16 @@ func (a *App) addToDashboardView(c *ui.Context) {
 		target, newName, title string
 		view                   int
 	}{x.target, x.newName, x.title, x.view}, false)
-	if !x.open {
-		a.addingPanel = nil
-	}
+	return x.open
 }
+
+func (*addToDashboard) onClose(*App) {}
 
 // newDashboard asks a dashboard's name, makes it empty in a folder of the
 // project's dashboards, "" for their top, and opens it. Names are unique
 // across the folders, as Add to Dashboard picks one by its name.
 func (a *App) newDashboard(p *project.Project, folder string) {
-	a.renaming = &renameForm{open: true, title: "New Dashboard", action: "Create", rename: func(name string) error {
+	a.dialogSlots.renaming = &renameForm{open: true, title: "New Dashboard", action: "Create", rename: func(name string) error {
 		name = strings.TrimSpace(name)
 		if name == "" {
 			return errors.New("Name the dashboard.")

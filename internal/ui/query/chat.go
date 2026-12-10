@@ -220,6 +220,7 @@ func (q *Tab) chartRunEnded() {
 	}
 	q.chartAsk = nil
 	var res chat.ChartResult
+	// Only the bound cell's: the run that ended is its.
 	for _, r := range q.results {
 		if r.err != "" {
 			res.Err = r.err

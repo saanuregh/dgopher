@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	secrets "dgopher/internal/redact"
+
+	"dgopher/internal/testutil/servers"
 )
 
 // A user is a login of the server with a user of the same name in the
@@ -143,7 +145,7 @@ func TestSQLServerMaintenanceCommands(t *testing.T) {
 // The activity pages read on the server; a session they list ends by
 // its KILL; every maintenance command runs.
 func TestIntegrationSQLServerActivityAndMaintenance(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	d, s := sqlserverSession(t)
 	other, err := d.Session(ctx)

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"dgopher/internal/testutil/servers"
 )
 
 // Plans as MariaDB 11.4 printed them, for queries on pl_c (2,000 rows)
@@ -70,7 +72,7 @@ func TestMariaDBParsePlan(t *testing.T) {
 	r, _ := SQL(MariaDB)
 	parse := func(text string) *Plan {
 		t.Helper()
-		p, ok := r.ParsePlan([]string{"ANALYZE"}, [][]any{{text}})
+		p, ok := r.parsePlan([]string{"ANALYZE"}, [][]any{{text}})
 		if !ok || p.Root == nil {
 			t.Fatalf("not read as a plan: %s", text[:60])
 		}
@@ -151,7 +153,7 @@ func TestMariaDBParsePlan(t *testing.T) {
 	}
 
 	for _, text := range []string{"-> Table scan on t  (cost=1 rows=1)", "", `{"query_block": 1}`} {
-		if _, ok := r.ParsePlan([]string{"EXPLAIN"}, [][]any{{text}}); ok {
+		if _, ok := r.parsePlan([]string{"EXPLAIN"}, [][]any{{text}}); ok {
 			t.Errorf("%q read as a plan", text)
 		}
 	}
@@ -169,7 +171,7 @@ func TestMariaDBExplain(t *testing.T) {
 func TestMariaDBAdvice(t *testing.T) {
 	r, _ := SQL(MariaDB)
 	texts := func(text string) string {
-		p, _ := r.ParsePlan(nil, [][]any{{text}})
+		p, _ := r.parsePlan(nil, [][]any{{text}})
 		var out []string
 		for _, a := range Advise(MariaDB, p) {
 			out = append(out, a.Text)
@@ -368,7 +370,7 @@ func TestMariaDBCreateFileNamesMariaDB(t *testing.T) {
 // table as a table that says so; a JSON column, which MariaDB keeps as
 // LONGTEXT checked by JSON_VALID, as json.
 func TestIntegrationMariaDBItems(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	skipUnlessRunning(t, mariadbConfig)
 	ctx := context.Background()
 	d, err := Open(ctx, mariadbConfig, nil)
@@ -430,7 +432,7 @@ func TestIntegrationMariaDBItems(t *testing.T) {
 // Roles have no host on MariaDB: they are listed as roles, their members
 // with them, and granted, read and dropped by name.
 func TestIntegrationMariaDBRoles(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	skipUnlessRunning(t, mariadbConfig)
 	ctx := context.Background()
 	d, err := Open(ctx, mariadbConfig, nil)
@@ -489,7 +491,7 @@ func TestIntegrationMariaDBRoles(t *testing.T) {
 // Every activity page reads, and the locks page shows a session waiting
 // for a row another holds.
 func TestIntegrationMariaDBActivity(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	d := open(t, fixtureOf(t, MariaDB))
 	ctx := context.Background()
 	r, _ := SQL(MariaDB)
@@ -547,10 +549,10 @@ func TestIntegrationMariaDBActivity(t *testing.T) {
 func TestMariaDBDropConstraintSQL(t *testing.T) {
 	r, _ := SQL(MariaDB)
 	d := DialectOf(MariaDB)
-	if got := r.DropConstraintSQL(d, ConstraintCheck, "shop", "t", "c"); got != "ALTER TABLE `shop`.`t` DROP CONSTRAINT `c`" {
+	if got := r.dropConstraintSQL(d, ConstraintCheck, "shop", "t", "c"); got != "ALTER TABLE `shop`.`t` DROP CONSTRAINT `c`" {
 		t.Errorf("check: %s", got)
 	}
-	if got := r.DropConstraintSQL(d, ConstraintForeignKey, "shop", "t", "k"); got != "ALTER TABLE `shop`.`t` DROP FOREIGN KEY `k`" {
+	if got := r.dropConstraintSQL(d, ConstraintForeignKey, "shop", "t", "k"); got != "ALTER TABLE `shop`.`t` DROP FOREIGN KEY `k`" {
 		t.Errorf("foreign key: %s", got)
 	}
 }
@@ -588,7 +590,7 @@ func TestReadOnlySessionVariable(t *testing.T) {
 // MariaDB names a JSON column's check after the column, in every table
 // that has one: a table's design reads only its own.
 func TestIntegrationMariaDBChecksOfOwnTable(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	skipUnlessRunning(t, mariadbConfig)
 	ctx := context.Background()
 	d, err := Open(ctx, mariadbConfig, nil)

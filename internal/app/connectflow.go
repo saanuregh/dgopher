@@ -12,6 +12,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/redact"
 	"dgopher/internal/sshtunnel"
+	"dgopher/internal/trust"
 	"dgopher/internal/ui/widgets"
 )
 
@@ -93,11 +94,7 @@ func (fl *connectFlow) changed() bool {
 }
 
 // agreementRow is a row of what the agreement asks the user to agree to.
-type agreementRow struct {
-	Label, Value string
-	// Changed marks a row that differs from what the user agreed to last.
-	Changed bool
-}
+type agreementRow = trust.Row
 
 // flowOf is cn's flow, nil when it has none.
 func (a *App) flowOf(cn *connection.Conn) *connectFlow {
@@ -112,7 +109,7 @@ func (a *App) flowOf(cn *connection.Conn) *connectFlow {
 // connecting it in place: its questions and its failure show on the
 // sheet's route.
 func (a *App) sheetConnects(cn *connection.Conn) bool {
-	f := a.connForm
+	f := a.dialogSlots.connForm
 	return f != nil && f.open && f.connecting == cn
 }
 
@@ -190,7 +187,7 @@ func (a *App) followFlows() {
 func askAgreement(fl *connectFlow, cn *connection.Conn, cfg *db.Config, details []agreementRow, title string) {
 	fl.step, fl.gen, fl.cfg, fl.project = stepAgree, cn.Generation, withoutSecrets(cn.Config), cn.Project.Name
 	fl.title, fl.details, fl.routeRows = title, details, len(secretDetails(&cn.Config))
-	fl.reasons = []string{sharedDestination(cfg, cn.Project.Name)}
+	fl.reasons = []string{trust.SharedDestination(cfg, cn.Project.Name)}
 	if fl.changed() {
 		fl.reasons = append(fl.reasons, "What changed since you last agreed to it is marked.")
 	}

@@ -1,6 +1,7 @@
 package query
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -55,8 +56,8 @@ func TestNotebookRuns(t *testing.T) {
 		return !q.Running && len(q.nb.queue) == 0 && q.nb.cells[2].count == 2
 	})
 	testutil.WaitFor(t, tt, "the second's rows", func() bool { return tt.HasText("42") })
-	first, _, _ := q.cellResults(q.nb.cells[0])
-	last, _, _ := q.cellResults(q.nb.cells[2])
+	first := q.nb.cells[0].set.results
+	last := q.nb.cells[2].set.results
 	if len(first) != 1 || first[0].rowsMode || len(last) != 1 || !last[0].rowsMode {
 		t.Fatalf("first %d results, last %d", len(first), len(last))
 	}
@@ -79,7 +80,7 @@ func TestNotebookRuns(t *testing.T) {
 	if len(q.nb.cells) != 4 || q.nb.focused != q.nb.cells[3] {
 		t.Fatalf("no cell added after the last: %d cells", len(q.nb.cells))
 	}
-	if first, _, _ := q.cellResults(q.nb.cells[0]); len(first) != 1 {
+	if first := q.nb.cells[0].set.results; len(first) != 1 {
 		t.Fatal("the first cell lost its results")
 	}
 
@@ -168,5 +169,90 @@ func TestNotebookRunAllNotifiesOnce(t *testing.T) {
 	}
 	if !q.nb.allStartedAt.IsZero() {
 		t.Fatal("Run All still marked as running")
+	}
+}
+
+// Disconnecting a notebook drops every cell's changes not applied and
+// closes every cell's cursor, not only those of the cell last run: the
+// transaction they were on rolled back with the session.
+func TestNotebookDisconnectClosesEveryCellsResults(t *testing.T) {
+	var setup []string
+	setup = append(setup, "CREATE TABLE m (id INTEGER PRIMARY KEY, label TEXT)")
+	for i := 1; i <= 300; i++ {
+		setup = append(setup, fmt.Sprintf("INSERT INTO m VALUES (%d, 'm %d')", i, i))
+	}
+	a, tt, q, _ := numbersEditor(t, 300, "-- %%\nSELECT * FROM n;\n\n-- %%\nSELECT * FROM m;\n", setup...)
+	a.Settings().PageSize = 50
+	q.ToggleNotebook()
+	tt.Frame()
+	first, second := q.nb.cells[0], q.nb.cells[1]
+	q.runCells([]*cell{first})
+	testutil.WaitFor(t, tt, "the first cell's run", func() bool { return !q.Running && first.count > 0 })
+	waitEditable(t, tt, q)
+	editCell(t, tt, "row 2", "edited")
+	q.runCells([]*cell{second})
+	testutil.WaitFor(t, tt, "the second cell's run", func() bool { return !q.Running && second.count > 0 })
+	waitEditable(t, tt, q)
+	editCell(t, tt, "m 2", "edited")
+	firstResults := first.set.results
+	secondResults := second.set.results
+	if len(firstResults) != 1 || len(secondResults) != 1 {
+		t.Fatalf("results %d and %d", len(firstResults), len(secondResults))
+	}
+	results := append(firstResults, secondResults...)
+	for i, r := range results {
+		if r.view.PendingCount() != 1 {
+			t.Fatalf("cell %d: %d pending changes before the disconnect", i+1, r.view.PendingCount())
+		}
+	}
+	if secondResults[0].view.Done() {
+		t.Fatal("the second cell's rows were all read at once")
+	}
+
+	q.Disconnected()
+	testutil.WaitFor(t, tt, "every cursor closed", func() bool {
+		return !slices.ContainsFunc(results, func(r *result) bool { return r.view.HoldsCursor() })
+	})
+	for i, r := range results {
+		if n := r.view.PendingCount(); n != 0 || !r.view.Done() {
+			t.Errorf("cell %d after the disconnect: %d pending changes, done %v", i+1, n, r.view.Done())
+		}
+	}
+}
+
+// Each cell keeps its own results, the one in front and its messages as
+// another cell's become the tab's, and has them back as its own do.
+func TestNotebookBindingKeepsEachCellsResults(t *testing.T) {
+	text := "-- %%\nSELECT 1 AS one;\nSELECT 2 AS two;\n\n-- %%\nCREATE TEMP TABLE kept (x INTEGER);\n"
+	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1100, 900, text)
+	q.ToggleNotebook()
+	tt.Frame()
+	first, second := q.nb.cells[0], q.nb.cells[1]
+	q.runCells([]*cell{first})
+	testutil.WaitFor(t, tt, "the first cell's run", func() bool { return !q.Running && first.count > 0 })
+	q.resultIdx = 0
+	firstResults, firstMessages := first.set.results, first.set.messages
+	if len(firstResults) != 2 || len(firstMessages) == 0 {
+		t.Fatalf("first cell: %d results, %d messages", len(firstResults), len(firstMessages))
+	}
+	q.runCells([]*cell{second})
+	testutil.WaitFor(t, tt, "the second cell's run", func() bool { return !q.Running && second.count > 0 })
+	tt.Frame()
+	secondResults, secondMessages := second.set.results, second.set.messages
+	if q.nb.bound != second || len(secondMessages) == 0 || slices.Equal(secondMessages, firstMessages) {
+		t.Fatalf("second cell: bound %v, %d messages", q.nb.bound == second, len(secondMessages))
+	}
+	if results, idx, messages := first.set.results, first.set.resultIdx, first.set.messages; !slices.Equal(results, firstResults) || idx != 0 || !slices.Equal(messages, firstMessages) {
+		t.Fatalf("the first cell's results changed with the second's run: %d results at %d, %d messages", len(results), idx, len(messages))
+	}
+	q.bindCell(first)
+	if !slices.Equal(q.results, firstResults) || q.resultIdx != 0 || !slices.Equal(q.messages, firstMessages) {
+		t.Fatalf("bound again, the tab has %d results at %d, %d messages", len(q.results), q.resultIdx, len(q.messages))
+	}
+	if results, messages := second.set.results, second.set.messages; !slices.Equal(results, secondResults) || !slices.Equal(messages, secondMessages) {
+		t.Fatalf("the second cell lost its results: %d results, %d messages", len(results), len(messages))
+	}
+	if all := q.allResults(); len(all) != len(firstResults)+len(secondResults) {
+		t.Fatalf("all results %d", len(all))
 	}
 }

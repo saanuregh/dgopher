@@ -4,12 +4,12 @@ import "testing"
 
 func TestCommentText(t *testing.T) {
 	for _, end := range []string{"\n", "\r", "\v", "\f", "\x00", "\x1b", "\x7f", "\u0085", " ", " "} {
-		if got := CommentText("a" + end + "DROP TABLE victims;"); got != "a DROP TABLE victims;" {
+		if got := commentText("a" + end + "DROP TABLE victims;"); got != "a DROP TABLE victims;" {
 			t.Errorf("%q: got %q", end, got)
 		}
 	}
 	for _, s := range []string{"", "plain text", "tab\there", "naïve “quotes” 表"} {
-		if got := CommentText(s); got != s {
+		if got := commentText(s); got != s {
 			t.Errorf("%q changed to %q", s, got)
 		}
 	}

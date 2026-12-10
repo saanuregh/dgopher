@@ -13,6 +13,7 @@ import (
 	"dgopher/internal/export"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/optionalserver"
+	"dgopher/internal/testutil/servers"
 	"dgopher/internal/ui/query"
 
 	"github.com/egoist/mygo/ui"
@@ -25,8 +26,8 @@ func sqlserverApp(t *testing.T) (*App, *ui.Tester, *connection.Conn) {
 	testutil.Integration(t)
 	optionalserver.SkipUnless(t, "sqlserver")
 	a := newTestApp(t)
-	cn := addConn(a, db.Config{ID: "ss", Name: "ss", Engine: db.SQLServer, Host: "127.0.0.1", Port: 11433, User: "sa", Password: "Dgopher-1",
-		Database: "shop", Env: db.Development})
+	cn := addConn(a, db.Config{ID: "ss", Name: "ss", Engine: db.SQLServer, Host: servers.Host, Port: servers.SQLServer.Port, User: servers.SQLServer.User, Password: servers.SQLServer.Password,
+		Database: servers.SQLServer.Database, Env: db.Development})
 	tt := ui.NewTester(a.view, 1300, 800)
 	connectNow(t, a, tt, cn)
 	return a, tt, cn
@@ -108,7 +109,7 @@ func TestSQLServerBackupDialog(t *testing.T) {
 	defer drop()
 	mustExec(t, cn.DB(), "CREATE DATABASE ["+name+"]", "CREATE TABLE ["+name+"].dbo.t (id int PRIMARY KEY)", "INSERT INTO ["+name+"].dbo.t VALUES (1)")
 	a.openBackup(cn, name, false)
-	b := a.backup
+	b := a.dialogSlots.backup
 	formats, _ := backupRules(db.SQLServer)
 	b.format = slices.Index(formats, db.BackupServerFile)
 	tt.Frame()
@@ -137,7 +138,7 @@ func TestSQLServerBackupDialog(t *testing.T) {
 	q.Run(query.RunScript)
 	testutil.WaitFor(t, tt, "the editor's transaction", func() bool { return q.OpenTx() })
 	a.openBackup(cn, name, true)
-	b = a.backup
+	b = a.dialogSlots.backup
 	b.path = name + ".bak"
 	a.startBackup(b)
 	if a.confirm != nil || !strings.Contains(b.err, "transaction") || !q.OpenTx() {

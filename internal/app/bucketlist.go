@@ -4,19 +4,17 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"errors"
 	"log"
 	"slices"
-	"strconv"
 	"strings"
 	"sync/atomic"
 
+	"dgopher/internal/cloudstorage"
 	"dgopher/internal/db"
 	"dgopher/internal/project"
 	"dgopher/internal/redact"
-	"dgopher/internal/storage"
 	"dgopher/internal/store"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 )
 
@@ -85,7 +83,7 @@ type storageStatus struct {
 // credsSeen tells a project's credentials as the status read them: their
 // slice is replaced as one is saved or deleted.
 type credsSeen struct {
-	first *storage.Credential
+	first *cloudstorage.Credential
 	n     int
 }
 
@@ -106,25 +104,7 @@ var installedExtensions = func(ctx context.Context) (map[string]bool, error) {
 		return nil, err
 	}
 	defer d.Close()
-	return extensionsIn(ctx, d)
-}
-
-// extensionsIn reads the extensions installed for DuckDB d, by name.
-func extensionsIn(ctx context.Context, d *sql.DB) (map[string]bool, error) {
-	rows, err := d.QueryContext(ctx, "SELECT extension_name FROM duckdb_extensions() WHERE installed")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]bool{}
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			return nil, err
-		}
-		out[n] = true
-	}
-	return out, rows.Err()
+	return db.InstalledExtensions(ctx, d)
 }
 
 // storageState is the credentials' status, reading it again when it is
@@ -146,7 +126,7 @@ func (a *App) storageState() *storageStatus {
 	s.reading = true
 	type creds struct {
 		p     *project.Project
-		creds []storage.Credential
+		creds []cloudstorage.Credential
 	}
 	var all []creds
 	seen := map[string]credsSeen{}
@@ -156,7 +136,7 @@ func (a *App) storageState() *storageStatus {
 	}
 	sec := a.st.Secrets()
 	go func() {
-		defer dataview.RecoverBackground(a.Post, a.ShowReport, func() { s.reading = false })
+		defer host.RecoverBackground(a.Post, a.ShowReport, func() { s.reading = false })
 		installed, err := installedExtensions(context.Background())
 		if err != nil {
 			log.Println("installed DuckDB extensions:", err)
@@ -178,7 +158,7 @@ func (a *App) storageState() *storageStatus {
 
 // secretMissing says whether c signs in with a secret this computer's
 // keychain does not have, as a teammate's credential before they add it.
-func secretMissing(sec store.Secrets, p *project.Project, c storage.Credential) bool {
+func secretMissing(sec store.Secrets, p *project.Project, c cloudstorage.Credential) bool {
 	if !needsSecret(c) || !sec.Available() {
 		return false
 	}
@@ -188,7 +168,7 @@ func secretMissing(sec store.Secrets, p *project.Project, c storage.Credential) 
 
 // missingExtensions are the extensions c needs that are not installed;
 // none while that is not known.
-func (s *storageStatus) missingExtensions(c storage.Credential) []string {
+func (s *storageStatus) missingExtensions(c cloudstorage.Credential) []string {
 	if s.installed == nil {
 		return nil
 	}
@@ -196,7 +176,7 @@ func (s *storageStatus) missingExtensions(c storage.Credential) []string {
 }
 
 // missingFrom are the extensions c needs that installed lacks.
-func missingFrom(installed map[string]bool, c storage.Credential) []string {
+func missingFrom(installed map[string]bool, c cloudstorage.Credential) []string {
 	var out []string
 	for _, e := range c.Extensions() {
 		if !installed[e] {
@@ -210,17 +190,17 @@ func missingFrom(installed map[string]bool, c storage.Credential) []string {
 func (a *App) forgetStatus() { a.nav.storage.status.read = false }
 
 // listBucket lists the objects under prefix, up to listCap and one more,
-// those whose names there match match when it is set (globObjects),
+// those whose names there match match when it is set (db.GlobObjects),
 // on a DuckDB of its own that holds c's secret alone, so no query of the
 // project's connections waits on it; tests replace it. seen counts the
 // objects as they are read.
-var listBucket = func(ctx context.Context, c storage.Credential, prefix, match string, seen *atomic.Int64) (bucketPage, error) {
+var listBucket = func(ctx context.Context, c cloudstorage.Credential, prefix, match string, seen *atomic.Int64) (bucketPage, error) {
 	d, err := db.OpenScratchDuckDB(&db.CloudAccess{Allowed: true, Secrets: []string{c.SecretSQL()}})
 	if err != nil {
 		return bucketPage{}, err
 	}
 	defer d.Close()
-	files, err := globObjects(ctx, d, prefix, match, seen)
+	files, err := db.GlobObjects(ctx, d, prefix, match, listCap, seen)
 	if err != nil {
 		return bucketPage{}, err
 	}
@@ -229,55 +209,6 @@ var listBucket = func(ctx context.Context, c storage.Credential, prefix, match s
 		readSizes(ctx, d, &page)
 	}
 	return page, nil
-}
-
-// globObjects lists the objects under prefix on d, up to listCap and one
-// more, so that groupObjects can tell the page is capped. With match, a
-// glob (globEscape), it lists only the files at prefix's level and the
-// objects in its folders whose names start with it: DuckDB's "x**"
-// matches no folder, so two globs, which ask S3 for the same prefix. Each
-// has its own limit and the level's comes first, so a large folder never
-// crowds out the level's files: groupObjects cuts from the end.
-// seen, when set, counts the objects as they are read.
-func globObjects(ctx context.Context, d *sql.DB, prefix, match string, seen *atomic.Int64) ([]string, error) {
-	globs := []string{prefix + "**"}
-	if match != "" {
-		globs = []string{prefix + match + "*", prefix + match + "*/**"}
-	}
-	var files []string
-	for _, g := range globs {
-		more, err := globFiles(ctx, d, g, seen)
-		if err != nil {
-			return nil, err
-		}
-		files = append(files, more...)
-	}
-	return files, nil
-}
-
-// globFiles lists the objects glob matches on d, up to listCap and one
-// more.
-func globFiles(ctx context.Context, d *sql.DB, glob string, seen *atomic.Int64) ([]string, error) {
-	rows, err := d.QueryContext(ctx, "SELECT file FROM glob("+db.Literal(db.DuckDB, glob)+") LIMIT "+strconv.Itoa(listCap+1))
-	if err != nil {
-		return nil, err
-	}
-	var files []string
-	for rows.Next() {
-		var f string
-		if err := rows.Scan(&f); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		files = append(files, f)
-		if seen != nil {
-			seen.Add(1)
-		}
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return nil, err
-	}
-	return files, nil
 }
 
 // globEscape is text as a DuckDB glob matching it alone: each of *, ?
@@ -300,7 +231,7 @@ func globEscape(text string) string {
 // from a listing alone: on S3 and what speaks its protocol. read_blob
 // downloads an HTTPS file to size it, and Azure's was not checked.
 func sizedScheme(url string) bool {
-	switch storage.Service(url) {
+	switch cloudstorage.Service(url) {
 	case "s3", "gs", "r2":
 		return true
 	}
@@ -310,30 +241,22 @@ func sizedScheme(url string) bool {
 // readSizes reads the sizes of the page's files in one query; a failure
 // leaves them unknown.
 func readSizes(ctx context.Context, d *sql.DB, page *bucketPage) {
-	var lits []string
+	var urls []string
 	at := map[string]int{}
 	for i, e := range page.entries {
 		if !e.folder {
-			lits = append(lits, db.Literal(db.DuckDB, e.url))
+			urls = append(urls, e.url)
 			at[e.url] = i
 		}
 	}
-	if len(lits) == 0 {
-		return
-	}
-	rows, err := d.QueryContext(ctx, "SELECT filename, size FROM read_blob(["+strings.Join(lits, ", ")+"])")
+	sizes, err := db.FileSizes(ctx, d, urls)
 	if err != nil {
 		log.Println("bucket file sizes:", err)
 		return
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var name string
-		var size int64
-		if rows.Scan(&name, &size) == nil {
-			if i, ok := at[name]; ok {
-				page.entries[i].size = size
-			}
+	for name, size := range sizes {
+		if i, ok := at[name]; ok {
+			page.entries[i].size = size
 		}
 	}
 }
@@ -371,7 +294,7 @@ func groupObjects(prefix string, files []string) bucketPage {
 }
 
 // listing is the listing of key, started when there is none.
-func (a *App) listing(p *project.Project, c storage.Credential, key bucketKey) *bucketListing {
+func (a *App) listing(p *project.Project, c cloudstorage.Credential, key bucketKey) *bucketListing {
 	st := &a.nav.storage
 	if l := st.lists[key]; l != nil {
 		return l
@@ -384,7 +307,7 @@ func (a *App) listing(p *project.Project, c storage.Credential, key bucketKey) *
 	st.lists[key] = l
 	sec := a.st.Secrets()
 	go func() {
-		defer dataview.RecoverBackground(a.Post, a.ShowReport, nil)
+		defer host.RecoverBackground(a.Post, a.ShowReport, nil)
 		page, err := func() (bucketPage, error) {
 			secret, err := loadStorageSecret(sec, p, c)
 			if err != nil {

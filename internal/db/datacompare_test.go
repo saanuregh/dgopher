@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"dgopher/internal/testutil/servers"
 )
 
 func TestComparableText(t *testing.T) {
@@ -96,7 +98,7 @@ func TestCompareRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	ran := 0
-	if err := sess.ApplyEdits(ctx, stmts, func(int, int64, time.Duration, error) { ran++ }); err != nil {
+	if _, err := ApplyBatch(ctx, sess, stmts, ApplyOptions{Ran: func(int, int64, time.Time, time.Duration, error) { ran++ }}); err != nil {
 		t.Fatal(err)
 	}
 	sess.Close()
@@ -124,52 +126,19 @@ func TestCompareRows(t *testing.T) {
 	}
 }
 
-// TestApplyEditsRollsBack checks a statement changing other than the rows
-// it wants undoes those before it.
-func TestApplyEditsRollsBack(t *testing.T) {
-	ctx := context.Background()
-	d, err := Open(ctx, sqliteFile(t), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer d.Close()
-	if _, err := d.SQL.ExecContext(ctx, `CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT); INSERT INTO t VALUES (1, 'a')`); err != nil {
-		t.Fatal(err)
-	}
-	sess, err := d.Session(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sess.Close()
-	err = sess.ApplyEdits(ctx, []Statement{
-		{SQL: `INSERT INTO t VALUES (2, 'b')`, Want: 1},
-		{SQL: `UPDATE t SET v = 'c' WHERE id = 9`, Want: 1},
-	}, func(int, int64, time.Duration, error) {})
-	if err == nil {
-		t.Fatal("an update changing no row was applied")
-	}
-	var n int
-	if err := d.SQL.QueryRowContext(ctx, `SELECT count(*) FROM t`).Scan(&n); err != nil || n != 1 {
-		t.Fatalf("%d rows, %v; want the insert rolled back", n, err)
-	}
-	if sess.Tx() != TxNone {
-		t.Fatal("the transaction stayed open")
-	}
-}
-
 // TestIntegrationCompareRows compares a PostgreSQL table with MySQL's,
 // alike in values each engine writes its own way, then syncs them.
 func TestIntegrationCompareRows(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
-	pg := open(t, fixture{cfg: Config{Name: "pg", Engine: Postgres, Host: "127.0.0.1", Port: 15432, User: "postgres", Password: "dgopher", Database: "postgres"},
+	pg := open(t, fixture{cfg: Config{Name: "pg", Engine: Postgres, Host: servers.Host, Port: servers.Postgres.Port, User: servers.Postgres.User, Password: servers.Postgres.Password, Database: servers.Postgres.Database},
 		setup: []string{`DROP SCHEMA IF EXISTS cmp CASCADE`, `CREATE SCHEMA cmp`,
 			`CREATE TABLE cmp.t (id int PRIMARY KEY, ok boolean, total numeric, at timestamptz, day date, doc jsonb, name text)`,
 			`INSERT INTO cmp.t VALUES
 				(1, true, 1.50, '2024-03-01 09:30:00+01', '2024-03-01', '{"b": 1, "a": [1, 2]}', 'pen'),
 				(2, false, 3, '2024-03-02 00:00:00+00', '2024-03-02', 'null', 'ink'),
 				(3, NULL, NULL, NULL, NULL, NULL, 'pad')`}})
-	my := open(t, fixture{cfg: Config{Name: "mysql", Engine: MySQL, Host: "127.0.0.1", Port: 13306, User: "root", Password: "dgopher", Database: "shop"},
+	my := open(t, fixture{cfg: Config{Name: "mysql", Engine: MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password, Database: servers.MySQL.Database},
 		setup: []string{`DROP TABLE IF EXISTS cmp_t`,
 			`CREATE TABLE cmp_t (id int PRIMARY KEY, ok tinyint(1), total decimal(10,2), at datetime(6), day date, doc json, name text)`,
 			`INSERT INTO cmp_t VALUES
@@ -200,7 +169,7 @@ func TestIntegrationCompareRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer sess.Close()
-	if err := sess.ApplyEdits(ctx, stmts, func(int, int64, time.Duration, error) {}); err != nil {
+	if _, err := ApplyBatch(ctx, sess, stmts, ApplyOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if r := compare(); r.Same != 3 || r.Changed+r.OnlyInSource+r.OnlyInTarget != 0 {

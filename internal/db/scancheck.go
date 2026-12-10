@@ -14,7 +14,7 @@ import (
 type Scan struct {
 	Schema, Table string
 	Step          string  // the plan's name for it, as Seq Scan
-	Rows          float64 // rows it reads; -1 until TableRowsSQL tells
+	Rows          float64 // rows it reads; -1 until tableRowsSQL tells
 }
 
 // LargeScans runs the engine's scan check of stmt on sess and returns the
@@ -26,11 +26,11 @@ type Scan struct {
 // the statement that makes the plan.
 func LargeScans(ctx context.Context, sess *Session, stmt string, limit float64,
 	ran func(sql string, took time.Duration, err error), args ...any) (scans []Scan, ok bool, err error) {
-	r, ok := SQL(sess.db.Config.Engine)
+	r, ok := sess.db.rules()
 	if !ok {
 		return nil, false, nil
 	}
-	run, ok := r.ScanCheck(stmt)
+	run, ok := r.scanCheck(stmt)
 	if !ok {
 		return nil, false, nil
 	}
@@ -46,7 +46,7 @@ func LargeScans(ctx context.Context, sess *Session, stmt string, limit float64,
 		if err != nil {
 			return err
 		}
-		all = r.ScansOf(names, rows)
+		all = r.scansOf(names, rows)
 		return readTableRows(ctx, sess, r, all, ran)
 	})
 	if err != nil {
@@ -134,11 +134,11 @@ func QueryValue(ctx context.Context, sess *Session, sql string, args ...any) (an
 }
 
 // readTableRows fills in the rows of the scans whose plan does not tell
-// them, from what the engine's TableRowsSQL reads; a negative count, as
+// them, from what the engine's tableRowsSQL reads; a negative count, as
 // of a table never analyzed, leaves its scans at -1.
 func readTableRows(ctx context.Context, sess *Session, r SQLRules, scans []Scan,
 	ran func(sql string, took time.Duration, err error)) error {
-	sql, args := r.TableRowsSQL(scans)
+	sql, args := r.tableRowsSQL(scans)
 	if sql == "" {
 		return nil
 	}
@@ -165,7 +165,7 @@ func readTableRows(ctx context.Context, sess *Session, r SQLRules, scans []Scan,
 }
 
 // unknownRowScans are the tables, by schema and table, of the scans whose
-// rows are not known, each once, for a TableRowsSQL.
+// rows are not known, each once, for a tableRowsSQL.
 func unknownRowScans(scans []Scan) [][2]string {
 	var out [][2]string
 	for _, s := range scans {

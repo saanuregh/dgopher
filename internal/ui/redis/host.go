@@ -8,7 +8,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/safety"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 )
 
@@ -31,13 +31,13 @@ type Host interface {
 	RecordTyped(cfg db.Config, t audit.TypedRun)
 	// KeysTo reports whether a tab takes the shortcuts pressed.
 	KeysTo(t widgets.Tab) bool
-	// FocusWant is where the keyboard focus is wanted: "editor" for the
-	// tab's main view, "filter" for its filter; whoever takes it clears it.
-	FocusWant() *string
+	// FocusWant is where the keyboard focus is wanted: FocusEditor for the
+	// tab's main view, FocusFilter for its filter; whoever takes it clears it.
+	FocusWant() *host.FocusTarget
 	// StartJob counts work on a connection as running until finish is
 	// called, on any goroutine: quitting, disconnecting and deleting the
 	// connection list title, which says what the work does and what
 	// stopping it loses, and stop it with cancel.
 	StartJob(cn *connection.Conn, title string, cancel context.CancelFunc) (finish func())
-	Notify(n dataview.Notice)
+	Notify(n host.Notice)
 }

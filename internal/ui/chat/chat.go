@@ -21,19 +21,18 @@ import (
 	"sync/atomic"
 	"time"
 
-	agent "github.com/saanuregh/agent-cli-connector/bindings/go"
-
 	"dgopher/internal/connection"
 	"dgopher/internal/redact"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
-
 	"github.com/egoist/mygo/ui"
+	agent "github.com/saanuregh/agent-cli-connector/bindings/go"
 )
 
 // Host is what a chat needs of the app.
 type Host interface {
-	dataview.Host
+	host.Base
 	// Connections are the app's connections, as the navigator lists them.
 	Connections() []*connection.Conn
 }
@@ -73,58 +72,6 @@ type EditorContext struct {
 	// From and To are the lines of the selection, or of the statement.
 	From, To  int
 	LastError string
-}
-
-// Providers are the agents a chat can talk to, by name, in the order
-// the picker shows them.
-var Providers = []ProviderInfo{
-	{Name: "claude", Label: "Claude Code", Command: "claude"},
-	{Name: "pi", Label: "pi", Command: "pi"},
-	{Name: "codex", Label: "Codex", Command: "codex"},
-}
-
-// ProviderInfo names an agent's command line.
-type ProviderInfo struct {
-	Name, Label, Command string
-}
-
-// providerInfo is the provider of a name; one unknown is named, and
-// run, as it is.
-func providerInfo(name string) ProviderInfo {
-	for _, p := range Providers {
-		if p.Name == name {
-			return p
-		}
-	}
-	return ProviderInfo{Name: name, Label: name, Command: name}
-}
-
-func providerLabel(name string) string { return providerInfo(name).Label }
-
-// OpenClient opens a client of the agent library for a provider, and
-// names the provider within it; tests open the library's fake in its
-// place.
-var OpenClient = func(ctx context.Context, provider string) (*agent.Client, string, error) {
-	var options any
-	switch provider {
-	case "claude":
-		options = agent.ClaudeOptions{ClientApp: "dgopher"}
-	case "codex":
-		options = agent.CodexOptions{Disable: codexOff(codexKnown()), Config: codexConfig}
-	}
-	client, err := agent.Open(ctx, agent.WithProviders(map[string]any{provider: options}))
-	return client, provider, err
-}
-
-// FakeAgent has the chats talk to the agent library's fake, which replies
-// with the message it was sent, until the test ends.
-func FakeAgent(t dataview.TB) {
-	saved := OpenClient
-	t.Cleanup(func() { OpenClient = saved })
-	OpenClient = func(ctx context.Context, _ string) (*agent.Client, string, error) {
-		client, err := agent.Open(ctx, agent.WithProviders(map[string]any{"fake": nil}))
-		return client, "fake", err
-	}
 }
 
 // Chat is an editor's chat.
@@ -218,36 +165,6 @@ type notice struct {
 	err  bool
 }
 
-// request is something the user answers in the chat: a tool the agent
-// asks to run, a question it asks, or a read the app's tool asks to run.
-type request struct {
-	id     string
-	title  string
-	detail string
-	sql    string
-	conn   string
-	// connName names conn for the card.
-	connName string
-	// perm is the agent's request; question its question, both of sess;
-	// answer the app's tool's, which waits for a decision.
-	perm     *agent.PermissionRequest
-	question *agent.UserInputRequest
-	sess     *agent.Session
-	answer   chan decision
-	// always offers to allow reads of the connection for the rest of the
-	// chat; connect asks to connect a connection, not to run something.
-	always  bool
-	connect bool
-}
-
-type decision int
-
-const (
-	deny decision = iota
-	allow
-	allowAlways
-)
-
 // New is a chat about an editor with the agent of a provider, working in
 // dir, with the model and effort last chosen for it.
 func New(a Host, ed Editor, provider, dir string) *Chat {
@@ -296,7 +213,7 @@ func (t *Chat) Resume(session string) {
 	t.resume = session
 	gen, name := t.gen, t.provider
 	go func() {
-		defer dataview.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
+		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		client, providerName, err := t.agentClient(ctx, name)
@@ -344,55 +261,12 @@ func (t *Chat) Close() {
 	sess := t.sess
 	t.sess = nil
 	go func() {
-		defer dataview.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
+		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
 		if sess != nil {
 			sess.Close()
 		}
 		t.closeClient()
 	}()
-}
-
-// agentClient is the chat's client, opened for provider when it has none
-// or one of another provider, with provider's name in it. Off the UI
-// thread: opening it may run the agent's command line.
-func (t *Chat) agentClient(ctx context.Context, provider string) (*agent.Client, string, error) {
-	t.clientMu.Lock()
-	defer t.clientMu.Unlock()
-	if t.clientClosed.Load() {
-		return nil, "", agent.ErrClosed
-	}
-	if t.client != nil && t.clientOpenedFor == provider {
-		return t.client, t.clientProviderName, nil
-	}
-	if old := t.client; old != nil {
-		t.client = nil
-		go old.Close() // the chat started over with another agent
-	}
-	client, name, err := OpenClient(ctx, provider)
-	if err != nil {
-		return nil, "", err
-	}
-	t.client, t.clientOpenedFor, t.clientProviderName = client, provider, name
-	return client, name, nil
-}
-
-// closeClient closes the chat's client, for good.
-func (t *Chat) closeClient() {
-	t.clientMu.Lock()
-	client := t.client
-	t.client = nil
-	t.clientMu.Unlock()
-	if client != nil {
-		client.Close()
-	}
-}
-
-// denyAll answers every request waiting with a refusal.
-func (t *Chat) denyAll(why string) {
-	for _, r := range slices.Clone(t.requests) { // answer takes each out
-		t.answer(r, deny, why)
-	}
-	t.requests = nil
 }
 
 // systemPrompt tells the agent where it is and what the app's tools do.
@@ -424,7 +298,7 @@ func (t *Chat) start() {
 	lockDown(t.provider, &cfg)
 	name, tools := t.provider, t.tools()
 	go func() {
-		defer dataview.RecoverBackground(t.a.Post, t.a.ShowReport, func() { t.starting = false })
+		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, func() { t.starting = false })
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		client, providerName, err := t.agentClient(ctx, name)
@@ -471,61 +345,6 @@ func (t *Chat) start() {
 	}()
 }
 
-// lockDown leaves the agent the app's tools alone: none of its own, which
-// read and write files and run commands, nor what the user's or the
-// project's settings add, as hooks, plugins, skills, extensions and MCP
-// servers. Whatever is left that is not the app's, it refuses without
-// asking (dontAsk).
-func lockDown(provider string, cfg *agent.Config) {
-	cfg.PermissionMode = agent.PermissionModeDontAsk
-	switch provider {
-	case "codex":
-		// Codex has no switch for all of its tools: its shell, patches,
-		// web search and the rest go by feature (codexFeaturesOff) and
-		// config (codexConfig), and its sandbox, read-only, holds what
-		// would be left.
-		cfg.PermissionMode = agent.PermissionModeReadOnly
-	case "pi":
-		no := false
-		cfg.ProviderOptions = mustJSON(agent.PiSessionOptions{NoBuiltinTools: true, NoExtensions: true, NoSkills: true,
-			NoPromptTemplates: true, NoMcp: true, TrustProject: &no})
-	default:
-		// Empty lists, not nil: none of Claude's tools, and none of the
-		// user's or the project's settings.
-		cfg.ProviderOptions = mustJSON(agent.ClaudeSessionOptions{BuiltinTools: []string{}, SettingSources: []string{}, StrictMcpConfig: true})
-	}
-}
-
-// codexFeaturesOff are Codex's features that give it tools of its own,
-// or load what the user's config adds: off, the chat leaves it DGopher's.
-// Those the installed Codex lacks are left out (codexOff).
-var codexFeaturesOff = []string{
-	"shell_tool", "unified_exec", "shell_snapshot", "view_image", "image_generation",
-	"multi_agent", "multi_agent_v2", "plugins", "remote_plugin", "apps", "hooks",
-	"browser_use", "browser_use_external", "in_app_browser", "computer_use",
-	"skill_search", "skill_mcp_dependency_install", "tool_suggest",
-	"memories", "worktrees", "workspace_dependencies",
-}
-
-// codexConfig turns off what Codex's features do not: web search, and
-// the MCP servers of the user's config. Its patch tool goes with its
-// shell.
-var codexConfig = map[string]string{
-	"web_search":  `"disabled"`,
-	"mcp_servers": "{}",
-}
-
-// startError says why the agent did not start, with what to do; installed
-// is false where the agent's command line was not found.
-func startError(provider string, err error, installed bool) string {
-	msg := redact.Secrets(err.Error())
-	p := providerInfo(provider)
-	if !installed {
-		return fmt.Sprintf("%s is not installed, or not on the PATH: the chat runs its command line, %s. Install it, sign in, then try again.", p.Label, p.Command)
-	}
-	return p.Label + " did not start: " + msg
-}
-
 // contextPrompt names the editor's connection.
 func (t *Chat) contextPrompt() string {
 	cn := t.conn()
@@ -539,7 +358,7 @@ func (t *Chat) contextPrompt() string {
 // watch hands the session's events to the UI thread, in order, until it
 // ends.
 func (t *Chat) watch(sess *agent.Session, events <-chan agent.Event, gen int) {
-	defer dataview.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
+	defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
 	for ev := range events {
 		t.a.Post(func() {
 			if gen == t.gen {
@@ -605,61 +424,6 @@ func (t *Chat) apply(sess *agent.Session, ev agent.Event) {
 	}
 }
 
-// notify tells of the turn begun at turnAt, naming the agent and the
-// editor's tab but nothing the agent or the user wrote. A turn never seen
-// to start tells nothing.
-func (t *Chat) notify(title, detail string) {
-	if t.turnAt.IsZero() {
-		return
-	}
-	n := dataview.Notice{Started: t.turnAt, Title: title, Body: providerLabel(t.provider)}
-	if tab, ok := t.ed.(widgets.Tab); ok {
-		n.Tab, n.Body = tab, n.Body+" · "+tab.Title()
-	}
-	if detail != "" {
-		n.Body += "\n" + detail
-	}
-	t.a.Notify(n)
-}
-
-// permissionTitle is what a request of the agent asks, on a line.
-func permissionTitle(r *agent.PermissionRequest) string {
-	switch {
-	case r.Title != "":
-		return r.Title
-	case r.Kind == agent.PermissionKindCommand && r.Command != "":
-		return "Run a command"
-	case r.Kind == agent.PermissionKindFileChange:
-		return "Change files"
-	case r.Kind == agent.PermissionKindPlanApproval:
-		return "Approve the plan"
-	case r.ToolName != "":
-		return "Use " + r.ToolName
-	}
-	return "Allow an action"
-}
-
-// permissionDetail is what a request of the agent would do.
-func permissionDetail(r *agent.PermissionRequest) string {
-	var parts []string
-	if r.Description != "" {
-		parts = append(parts, r.Description)
-	}
-	if r.Command != "" {
-		parts = append(parts, r.Command)
-	}
-	for _, ch := range r.Changes {
-		parts = append(parts, string(ch.Kind)+" "+ch.Path)
-	}
-	if r.Plan != "" {
-		parts = append(parts, r.Plan)
-	}
-	if len(parts) == 0 && len(r.Input) > 0 {
-		parts = append(parts, widgets.OneLine(string(r.Input), 600))
-	}
-	return strings.Join(parts, "\n")
-}
-
 // Send sends a message, starting the agent first when it has not.
 func (t *Chat) Send(text string) {
 	text = strings.TrimSpace(text)
@@ -685,7 +449,7 @@ func (t *Chat) sendNow(text string) {
 	in := agent.Text(text)
 	in.ClientID = id
 	go func() {
-		defer dataview.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
+		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		if _, err := sess.Send(ctx, in); err != nil {
@@ -728,44 +492,10 @@ func (t *Chat) Restart(provider string) {
 	t.allowReads = map[string]bool{}
 }
 
-// answer answers a request: the agent's, or the app's tool's.
-func (t *Chat) answer(r *request, d decision, why string) {
-	t.requests = slices.DeleteFunc(t.requests, func(o *request) bool { return o == r })
-	switch {
-	case r.answer != nil:
-		select {
-		case r.answer <- d:
-		default:
-		}
-	case r.perm != nil:
-		perm, sess := r.perm, r.sess
-		t.goWithin(30*time.Second, func(ctx context.Context) {
-			switch d {
-			case allow:
-				perm.Allow(ctx, sess)
-			case allowAlways:
-				perm.Respond(ctx, sess, agent.PermissionResponse{Decision: agent.PermissionDecisionAllowSession})
-			default:
-				perm.Deny(ctx, sess, cmp.Or(why, "The user refused."))
-			}
-		})
-	case r.question != nil:
-		q, sess := r.question, r.sess
-		t.goWithin(30*time.Second, func(ctx context.Context) { q.Respond(ctx, sess, agent.UserInputResponse{Cancelled: true}) })
-	}
-}
-
-// answerQuestion answers the agent's question with an option.
-func (t *Chat) answerQuestion(r *request, q agent.Question, label string) {
-	t.requests = slices.DeleteFunc(t.requests, func(o *request) bool { return o == r })
-	ui, sess := r.question, r.sess
-	t.goWithin(30*time.Second, func(ctx context.Context) { ui.Answer(ctx, sess, map[string][]string{q.ID: {label}}) })
-}
-
 // goWithin runs f off the UI thread, its context ending after timeout.
 func (t *Chat) goWithin(timeout time.Duration, f func(ctx context.Context)) {
 	go func() {
-		defer dataview.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
+		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		f(ctx)

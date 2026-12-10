@@ -10,9 +10,10 @@ import (
 	"dgopher/internal/sqltext"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/optionalserver"
+	"dgopher/internal/testutil/servers"
 )
 
-var oracleConfig = db.Config{Name: "oracle", Engine: db.Oracle, Host: "127.0.0.1", Port: 11521, User: "dgopher", Password: "dgopher", Database: "FREEPDB1"}
+var oracleConfig = db.Config{Name: "oracle", Engine: db.Oracle, Host: servers.Host, Port: servers.Oracle.Port, User: servers.Oracle.User, Password: servers.Oracle.Password, Database: servers.Oracle.Database}
 
 // serverAnswer is what a server did with one query: its column names and
 // first row, or the error it returned.
@@ -216,7 +217,7 @@ func TestIntegrationLexingConformance(t *testing.T) {
 
 	t.Run("CockroachDB", func(t *testing.T) {
 		optionalserver.SkipUnless(t, "cockroachdb")
-		d := openFor(t, db.Config{Name: "cockroachdb", Engine: db.CockroachDB, Host: "127.0.0.1", Port: 26257, User: "dgopher", Password: "dgopher", Database: "shop"})
+		d := openFor(t, db.Config{Name: "cockroachdb", Engine: db.CockroachDB, Host: servers.Host, Port: servers.CockroachDB.Port, User: servers.CockroachDB.User, Password: servers.CockroachDB.Password, Database: servers.CockroachDB.Database})
 		runLexCases(t, d, db.LexDialect(db.CockroachDB), append(pgCases[1:3:3],
 			// CockroachDB ends a line comment only at \n: the lexer ends it
 			// at \r, as PostgreSQL does, and reads more as code than the
@@ -243,7 +244,7 @@ func TestIntegrationLexingConformance(t *testing.T) {
 	// YugabyteDB parses as PostgreSQL does.
 	t.Run("YugabyteDB", func(t *testing.T) {
 		optionalserver.SkipUnless(t, "yugabytedb")
-		d := openFor(t, db.Config{Name: "yugabytedb", Engine: db.YugabyteDB, Host: "127.0.0.1", Port: 15433, User: "yugabyte", Password: "dgopher", Database: "shop"})
+		d := openFor(t, db.Config{Name: "yugabytedb", Engine: db.YugabyteDB, Host: servers.Host, Port: servers.YugabyteDB.Port, User: servers.YugabyteDB.User, Password: servers.YugabyteDB.Password, Database: servers.YugabyteDB.Database})
 		runLexCases(t, d, db.LexDialect(db.YugabyteDB), append(pgCases[:len(pgCases):len(pgCases)],
 			lexCase{"SELECT $$a;b$$", valueIsString("a;b", "$$a;b$$", sqltext.Postgres, "SELECT $$a;b$$")},
 			lexCase{`SELECT e'a\';b'`, valueIsString("a';b", `e'a\';b'`, sqltext.Postgres, `SELECT e'a\';b'`)},
@@ -253,7 +254,7 @@ func TestIntegrationLexingConformance(t *testing.T) {
 	// TimescaleDB is PostgreSQL's server.
 	t.Run("TimescaleDB", func(t *testing.T) {
 		optionalserver.SkipUnless(t, "timescaledb")
-		d := openFor(t, db.Config{Name: "timescaledb", Engine: db.TimescaleDB, Host: "127.0.0.1", Port: 15434, User: "postgres", Password: "dgopher", Database: "shop"})
+		d := openFor(t, db.Config{Name: "timescaledb", Engine: db.TimescaleDB, Host: servers.Host, Port: servers.TimescaleDB.Port, User: servers.TimescaleDB.User, Password: servers.TimescaleDB.Password, Database: servers.TimescaleDB.Database})
 		runLexCases(t, d, db.LexDialect(db.TimescaleDB), append(pgCases[:len(pgCases):len(pgCases)],
 			lexCase{"SELECT $$a;b$$", valueIsString("a;b", "$$a;b$$", sqltext.Postgres, "SELECT $$a;b$$")},
 			lexCase{`SELECT e'a\';b'`, valueIsString("a';b", `e'a\';b'`, sqltext.Postgres, `SELECT e'a\';b'`)},
@@ -290,24 +291,24 @@ func TestIntegrationLexingConformance(t *testing.T) {
 		}},
 	}
 	t.Run("MySQL", func(t *testing.T) {
-		d := openFor(t, db.Config{Name: "mysql", Engine: db.MySQL, Host: "127.0.0.1", Port: 13306, User: "root", Password: "dgopher", Database: "shop"})
+		d := openFor(t, db.Config{Name: "mysql", Engine: db.MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password, Database: servers.MySQL.Database})
 		runLexCases(t, d, sqltext.MySQL, mysqlCases)
 	})
 
 	t.Run("MariaDB", func(t *testing.T) {
 		optionalserver.SkipUnless(t, "mariadb")
-		d := openFor(t, db.Config{Name: "mariadb", Engine: db.MariaDB, Host: "127.0.0.1", Port: 13307, User: "root", Password: "dgopher", Database: "shop"})
+		d := openFor(t, db.Config{Name: "mariadb", Engine: db.MariaDB, Host: servers.Host, Port: servers.MariaDB.Port, User: servers.MariaDB.User, Password: servers.MariaDB.Password, Database: servers.MariaDB.Database})
 		runLexCases(t, d, db.LexDialect(db.MariaDB), mysqlCases)
 	})
 
 	t.Run("TiDB", func(t *testing.T) {
 		optionalserver.SkipUnless(t, "tidb")
-		d := openFor(t, db.Config{Name: "tidb", Engine: db.TiDB, Host: "127.0.0.1", Port: 14000, User: "root", Password: "dgopher", Database: "shop"})
+		d := openFor(t, db.Config{Name: "tidb", Engine: db.TiDB, Host: servers.Host, Port: servers.TiDB.Port, User: servers.TiDB.User, Password: servers.TiDB.Password, Database: servers.TiDB.Database})
 		runLexCases(t, d, db.LexDialect(db.TiDB), mysqlCases)
 	})
 
 	t.Run("ClickHouse", func(t *testing.T) {
-		d := openFor(t, db.Config{Name: "ch", Engine: db.ClickHouse, Host: "127.0.0.1", Port: 19000, User: "default", Password: "dgopher", Database: "default"})
+		d := openFor(t, db.Config{Name: "ch", Engine: db.ClickHouse, Host: servers.Host, Port: servers.ClickHouse.Port, User: servers.ClickHouse.User, Password: servers.ClickHouse.Password, Database: servers.ClickHouse.Database})
 		runLexCases(t, d, sqltext.ClickHouse, []lexCase{
 			{"SELECT 1 #x", func(t *testing.T, a serverAnswer, toks []sqltext.Token) {
 				if a.err == nil {
@@ -352,7 +353,7 @@ func TestIntegrationLexingConformance(t *testing.T) {
 
 	t.Run("SQLServer", func(t *testing.T) {
 		optionalserver.SkipUnless(t, "sqlserver")
-		d := openFor(t, db.Config{Name: "sqlserver", Engine: db.SQLServer, Host: "127.0.0.1", Port: 11433, User: "sa", Password: "Dgopher-1", Database: "shop"})
+		d := openFor(t, db.Config{Name: "sqlserver", Engine: db.SQLServer, Host: servers.Host, Port: servers.SQLServer.Port, User: servers.SQLServer.User, Password: servers.SQLServer.Password, Database: servers.SQLServer.Database})
 		runLexCases(t, d, db.LexDialect(db.SQLServer), []lexCase{
 			{"SELECT 1 AS [a]]b]", columnNamed("a]b", sqltext.QuotedIdent, "[a]]b]")},
 			{`SELECT 1 AS "a b"`, columnNamed("a b", sqltext.QuotedIdent, `"a b"`)},
@@ -489,14 +490,14 @@ func TestIntegrationLexingSpaces(t *testing.T) {
 		cfg      db.Config
 	}{
 		{"", testutil.PGConfig()},
-		{"timescaledb", db.Config{Name: "timescaledb", Engine: db.TimescaleDB, Host: "127.0.0.1", Port: 15434, User: "postgres", Password: "dgopher", Database: "shop"}},
-		{"cockroachdb", db.Config{Name: "cockroachdb", Engine: db.CockroachDB, Host: "127.0.0.1", Port: 26257, User: "dgopher", Password: "dgopher", Database: "shop"}},
-		{"yugabytedb", db.Config{Name: "yugabytedb", Engine: db.YugabyteDB, Host: "127.0.0.1", Port: 15433, User: "yugabyte", Password: "dgopher", Database: "shop"}},
-		{"", db.Config{Name: "mysql", Engine: db.MySQL, Host: "127.0.0.1", Port: 13306, User: "root", Password: "dgopher", Database: "shop"}},
-		{"mariadb", db.Config{Name: "mariadb", Engine: db.MariaDB, Host: "127.0.0.1", Port: 13307, User: "root", Password: "dgopher", Database: "shop"}},
-		{"tidb", db.Config{Name: "tidb", Engine: db.TiDB, Host: "127.0.0.1", Port: 14000, User: "root", Password: "dgopher", Database: "shop"}},
-		{"", db.Config{Name: "ch", Engine: db.ClickHouse, Host: "127.0.0.1", Port: 19000, User: "default", Password: "dgopher", Database: "default"}},
-		{"sqlserver", db.Config{Name: "sqlserver", Engine: db.SQLServer, Host: "127.0.0.1", Port: 11433, User: "sa", Password: "Dgopher-1", Database: "shop"}},
+		{"timescaledb", db.Config{Name: "timescaledb", Engine: db.TimescaleDB, Host: servers.Host, Port: servers.TimescaleDB.Port, User: servers.TimescaleDB.User, Password: servers.TimescaleDB.Password, Database: servers.TimescaleDB.Database}},
+		{"cockroachdb", db.Config{Name: "cockroachdb", Engine: db.CockroachDB, Host: servers.Host, Port: servers.CockroachDB.Port, User: servers.CockroachDB.User, Password: servers.CockroachDB.Password, Database: servers.CockroachDB.Database}},
+		{"yugabytedb", db.Config{Name: "yugabytedb", Engine: db.YugabyteDB, Host: servers.Host, Port: servers.YugabyteDB.Port, User: servers.YugabyteDB.User, Password: servers.YugabyteDB.Password, Database: servers.YugabyteDB.Database}},
+		{"", db.Config{Name: "mysql", Engine: db.MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password, Database: servers.MySQL.Database}},
+		{"mariadb", db.Config{Name: "mariadb", Engine: db.MariaDB, Host: servers.Host, Port: servers.MariaDB.Port, User: servers.MariaDB.User, Password: servers.MariaDB.Password, Database: servers.MariaDB.Database}},
+		{"tidb", db.Config{Name: "tidb", Engine: db.TiDB, Host: servers.Host, Port: servers.TiDB.Port, User: servers.TiDB.User, Password: servers.TiDB.Password, Database: servers.TiDB.Database}},
+		{"", db.Config{Name: "ch", Engine: db.ClickHouse, Host: servers.Host, Port: servers.ClickHouse.Port, User: servers.ClickHouse.User, Password: servers.ClickHouse.Password, Database: servers.ClickHouse.Database}},
+		{"sqlserver", db.Config{Name: "sqlserver", Engine: db.SQLServer, Host: servers.Host, Port: servers.SQLServer.Port, User: servers.SQLServer.User, Password: servers.SQLServer.Password, Database: servers.SQLServer.Database}},
 		{"oracle", oracleConfig},
 		{"", db.Config{Name: "lite", Engine: db.SQLite, Database: ":memory:"}},
 		{"", db.Config{Name: "duck", Engine: db.DuckDB, Database: ":memory:"}},
@@ -550,7 +551,7 @@ func TestIntegrationLexingSpaces(t *testing.T) {
 func TestIntegrationLexingClickHouseNames(t *testing.T) {
 	testutil.Integration(t)
 	ctx := context.Background()
-	d := openFor(t, db.Config{Name: "ch", Engine: db.ClickHouse, Host: "127.0.0.1", Port: 19000, User: "default", Password: "dgopher", Database: "default"})
+	d := openFor(t, db.Config{Name: "ch", Engine: db.ClickHouse, Host: servers.Host, Port: servers.ClickHouse.Port, User: servers.ClickHouse.User, Password: servers.ClickHouse.Password, Database: servers.ClickHouse.Database})
 	dialect := db.DialectOf(db.ClickHouse)
 	run := func(t *testing.T, query string) {
 		t.Helper()

@@ -8,6 +8,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/query"
 
@@ -18,7 +19,7 @@ import (
 // which comes back as a notebook after a restart.
 func TestNewNotebook(t *testing.T) {
 	cfgDir := t.TempDir()
-	st, _ := store.Open(cfgDir, store.MemorySecrets())
+	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
 	projDir := filepath.Join(t.TempDir(), "proj")
 	os.MkdirAll(projDir, 0o755)
@@ -45,7 +46,7 @@ func TestNewNotebook(t *testing.T) {
 	}
 	a.saveWorkspace(true)
 
-	st2, _ := store.Open(cfgDir, store.MemorySecrets())
+	st2, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	b := startApp(t, st2)
 	if r, ok := b.main.tabs().Active().(*query.Tab); !ok || !r.Notebook() {
 		t.Fatalf("restored %T", b.main.tabs().Active())

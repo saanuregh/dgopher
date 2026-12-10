@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"testing"
+
+	"dgopher/internal/testutil/servers"
 )
 
 // The strings are as each server's documentation and release notes
@@ -83,7 +85,7 @@ func TestFlavorOverridesEngine(t *testing.T) {
 		if flavor.ColorHex() == parent.ColorHex() {
 			t.Errorf("%q is colored as %q", flavor, parent)
 		}
-		for _, scheme := range rulesOf(flavor).URLSchemes() {
+		for _, scheme := range rulesOf(flavor).urlSchemes() {
 			cfg, err := ParseURL(scheme + "://u@h/d")
 			if err != nil || cfg.Engine != flavor {
 				t.Errorf("%s:// opens %q, %v; want %q", scheme, cfg.Engine, err, flavor)
@@ -95,7 +97,7 @@ func TestFlavorOverridesEngine(t *testing.T) {
 // Identify tells the test servers for what they are, and finds a
 // PostgreSQL server for one, whatever the connection says it is.
 func TestIntegrationIdentify(t *testing.T) {
-	integration(t)
+	servers.Integration(t)
 	ctx := context.Background()
 	for _, f := range fixtures(t) {
 		t.Run(f.cfg.Name, func(t *testing.T) {

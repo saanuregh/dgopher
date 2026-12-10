@@ -106,10 +106,8 @@ func (e *valueEditor) offerForms() {
 		if ok {
 			e.form, e.date, e.when = formCalendar, d, when
 		}
-	case strings.Contains(typ, "json") || looksLikeJSON(e.text):
-		if json.Valid([]byte(e.text)) && looksLikeJSON(e.text) {
-			e.form = formTree
-		}
+	case isJSONDocument(e.text):
+		e.form = formTree
 	}
 	e.forms = []string{formText}
 	if e.form != formText {
@@ -127,11 +125,6 @@ func dateType(typ string) string {
 		return "date"
 	}
 	return ""
-}
-
-func looksLikeJSON(s string) bool {
-	s = strings.TrimSpace(s)
-	return strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[")
 }
 
 // dateLayout is how a value spells its date and time: the separator

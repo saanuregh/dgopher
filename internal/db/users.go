@@ -2,14 +2,8 @@ package db
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/pbkdf2"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 )
 
@@ -51,7 +45,7 @@ type Privilege struct {
 func noAccountsError(e Engine) error { return fmt.Errorf("%s has no users the app manages", e.Label()) }
 
 // accountName writes an account as the engine's statements name it.
-func accountName(d Dialect, a Account) string { return rulesOfDialect(d).AccountName(a) }
+func accountName(d Dialect, a Account) string { return rulesOfDialect(d).accountName(a) }
 
 // mysqlAccountName writes an account as MySQL names it, with the host.
 func mysqlAccountName(a Account) string { return Literal(MySQL, a.Name) + "@" + Literal(MySQL, a.Host) }
@@ -177,50 +171,4 @@ func grantRoleSQL(d Dialect, role Account, a Account) string {
 
 func standardPrivileges() []string {
 	return []string{"SELECT", "INSERT", "UPDATE", "DELETE", "ALL PRIVILEGES"}
-}
-
-// postgresPassword writes a password for PostgreSQL's CREATE or ALTER
-// ROLE: hashed here as SCRAM-SHA-256, as psql's \password does, so that
-// the password itself never reaches the server or its log. PostgreSQL
-// normalizes a password of other than ASCII (SASLprep) before hashing it;
-// such a password goes as it is, for the server to.
-func postgresPassword(password string) (string, error) {
-	for i := 0; i < len(password); i++ {
-		if password[i] >= 0x80 {
-			return Literal(Postgres, password), nil
-		}
-	}
-	verifier, err := scramVerifier(password, nil)
-	if err != nil {
-		return "", err
-	}
-	return Literal(Postgres, verifier), nil
-}
-
-// scramIterations is how many times PostgreSQL's SCRAM-SHA-256 hashes a
-// password, as its default.
-const scramIterations = 4096
-
-// scramVerifier is the SCRAM-SHA-256 verifier PostgreSQL keeps for a
-// password: SCRAM-SHA-256$iterations:salt$StoredKey:ServerKey (RFC 5802),
-// with a new random salt when salt is nil.
-func scramVerifier(password string, salt []byte) (string, error) {
-	if salt == nil {
-		salt = make([]byte, 16)
-		if _, err := rand.Read(salt); err != nil {
-			return "", err
-		}
-	}
-	salted, err := pbkdf2.Key(sha256.New, password, salt, scramIterations, sha256.Size)
-	if err != nil {
-		return "", err
-	}
-	mac := func(key []byte, msg string) []byte {
-		h := hmac.New(sha256.New, key)
-		h.Write([]byte(msg))
-		return h.Sum(nil)
-	}
-	stored := sha256.Sum256(mac(salted, "Client Key"))
-	b64 := base64.StdEncoding.EncodeToString
-	return "SCRAM-SHA-256$" + strconv.Itoa(scramIterations) + ":" + b64(salt) + "$" + b64(stored[:]) + ":" + b64(mac(salted, "Server Key")), nil
 }
