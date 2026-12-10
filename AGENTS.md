@@ -25,8 +25,8 @@ tests.
   session and will not wait, as at logout on Windows, does it roll back
   without asking, in the audit log.
 - **Engine behavior lives in each engine's rules**: a type per engine
-  implements `engineRules`, and SQL engines `SQLRules` (both declared in
-  `internal/db/engine.go`; each engine's methods are in its own file, such
+  implements `engineRules`, and SQL engines `SQLRules` (declared in
+  `internal/db/engine.go` and `internal/db/rules.go`; each engine's methods are in its own file, such
   as `internal/db/postgres.go`), so an engine missing a hook does not
   compile. Engines come in families (`Engine.Kind()`): outside
   `internal/db`, reach the rules through `Engine` methods and the family's

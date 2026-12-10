@@ -67,7 +67,7 @@ var keptEngineComparisons = []struct{ file, line string }{
 	{"db/url.go", `if e == ClickHouse {`},
 }
 
-// Engine behavior lives in each engine's rules (engine.go), so a new
+// Engine behavior lives in each engine's rules (rules.go), so a new
 // engine that misses a hook does not compile: a comparison with an engine
 // elsewhere would let it fall into another engine's answer unseen.
 // internal/sqltext is left out: its Postgres, MySQL… are its own dialects.

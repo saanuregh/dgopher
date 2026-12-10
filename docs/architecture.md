@@ -71,7 +71,7 @@ runs in a goroutine and hands its result back:
   function, which is then posted to the main thread. The busy indicator
   counts these.
 - **`host.RecoverBackground`** (`internal/ui/host`) is deferred in every
-  goroutine. It turns a panic into a redacted log line and a "Something
+  goroutine; file dialogs reach it through `host.FileDialog`. It turns a panic into a redacted log line and a "Something
   went wrong" message instead of a crash.
 - **`host.RunJob`** runs long work that quitting or disconnecting must
   ask about (an import, a copy, a backup); see
@@ -133,7 +133,7 @@ the window, so it does not import `internal/app`:
 | `internal/ui/dataview` | `dataview.Host`: `host.Base`, plus opening tables and the data view's dialogs |
 | `internal/ui/query` | `query.Host`: `dataview.Host`, plus dialogs, snippets, saving files and switching connections |
 | `internal/ui/redis` | `redis.Host`: its own subset, with confirmations and audit recording |
-| `internal/ui/mongo` | `mongo.Host`: the same methods as `redis.Host` |
+| `internal/ui/mongo` | `mongo.Host`: `dataview.Host`, plus whether the computer is online |
 | `internal/ui/dashboard` | `dashboard.Host`: finding a project's connections |
 | `internal/ui/modelview` | `modelview.Host`: `dataview.Host`, plus finding connections |
 | `internal/ui/chat` | `chat.Host`: `host.Base`, plus the connections; `chat.Editor`: the editor a chat is about |
@@ -369,7 +369,7 @@ database. All sessions on it share one transaction:
   `sessionRules`, `transactionRules`, `queryRules`, `planRules`,
   `literalRules`, `rowRules`, `profileRules`, `typeRules`, `ddlRules`,
   `designRules`, `accountRules`, `backupRules`). The interfaces are
-  declared in `internal/db/engine.go`;
+  declared in `internal/db/rules.go`;
   each engine's type and all its methods are in the engine's own file
   (`postgres.go`, `mysql.go`, …), and code several engines share stays in
   its area's file (`txstate.go`, `designsql.go`, …). The compiler makes a

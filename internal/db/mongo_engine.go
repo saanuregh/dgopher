@@ -1,6 +1,7 @@
 package db
 
-// The document family's rules, beside engine.go's registry and kinds.
+// The document family's rules, beside engine.go's registry and kinds and
+// rules.go's SQL rules.
 
 // DocumentRules is what a document engine answers besides; packages
 // outside db reach it through Document.

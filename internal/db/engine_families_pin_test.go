@@ -1,6 +1,6 @@
 package db
 
-// Characterization pins for the engine families (K1): what each Redis
+// Characterization pins for the engine families: what each Redis
 // comparison of this package decides today, for every engine and for an
 // ID no build knows. When a comparison moves behind Kind() or
 // KeyValue(e), re-point the closure and leave the pinned values alone.

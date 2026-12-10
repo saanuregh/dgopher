@@ -351,7 +351,7 @@ func sqliteFile(t *testing.T, name string) string {
 }
 
 // The truth table of db.WriteRows' "creating a table commits"
-// (importfile.go: engine == MySQL || engine == ClickHouse) and of its
+// (it was engine == MySQL || engine == ClickHouse) and of its
 // transaction (Transactions()), by the connection's engine, on a SQLite
 // pool: whether the table made is seen outside the write before its rows
 // go in, and whether it stays after a write that fails.

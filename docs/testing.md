@@ -22,6 +22,11 @@ commands to run them and the servers the integration tests need.
 Prefer a UI test on in-memory SQLite or DuckDB over an integration test when
 the behavior does not depend on a server.
 
+The `*_pin_test.go` files pin what each engine's rules return, engine by
+engine, through `internal/testutil/pins`. They are tables of values, not
+behavior: keep a pin only where no behavior test covers that engine's
+value, and add a behavior test for a new rule instead.
+
 ### Which tests run on each OS
 
 | Tests | Linux | macOS | Windows |

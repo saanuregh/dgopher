@@ -34,7 +34,7 @@ each server exactly, and a test checks them against the real servers.
 | Oracle | `Oracle` (SQL and PL/SQL) |
 
 Each engine's dialect is its rules' `LexDialect()`
-([`internal/db/engine.go`](../internal/db/engine.go)); the engines built on
+([`internal/db/rules.go`](../internal/db/rules.go)); the engines built on
 PostgreSQL and MySQL use their dialects.
 
 ## Lexing rules
