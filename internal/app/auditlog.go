@@ -16,7 +16,7 @@ import (
 	"dgopher/internal/project"
 	"dgopher/internal/redact"
 	"dgopher/internal/secretcmd"
-	"dgopher/internal/store"
+	"dgopher/internal/state"
 )
 
 // Record appends an event about a connection to the audit log. It takes
@@ -61,7 +61,7 @@ func (a *App) RecordTyped(cfg db.Config, t audit.TypedRun) {
 	if e.Params != "" {
 		sql += "\n-- parameters: " + e.Params
 	}
-	h := store.HistoryEntry{Time: time.Now().Add(-t.Took), ConnectionID: cfg.ID, Connection: cfg.Name, Database: e.Database,
+	h := state.HistoryEntry{Time: time.Now().Add(-t.Took), ConnectionID: cfg.ID, Connection: cfg.Name, Database: e.Database,
 		SQL: sql, Duration: t.Took, Rows: t.Rows, Error: e.Error, AuditSeq: e.Seq}
 	if err := p.Local.AppendHistory(h); err != nil {
 		log.Println("history:", err)

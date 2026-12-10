@@ -94,7 +94,7 @@ func TestProjectLocalStateIsIgnored(t *testing.T) {
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	a.saveProject(p)
 	a.Record(&cn.Config, audit.Event{Kind: audit.KindConnect})
-	p.Local.AppendHistory(store.HistoryEntry{SQL: "SELECT 1", Connection: "lite"})
+	p.Local.AppendHistory(state.HistoryEntry{SQL: "SELECT 1", Connection: "lite"})
 	a.saveWorkspace(true)
 	cmd := exec.Command(git, "init", "-q")
 	cmd.Dir = p.Dir
@@ -257,7 +257,7 @@ func TestHistoryPerProject(t *testing.T) {
 func TestClearHistoryButton(t *testing.T) {
 	a := newTestApp(t)
 	p := a.projects[0]
-	if err := p.Local.AppendHistory(store.HistoryEntry{SQL: "SELECT 42", Connection: "x"}); err != nil {
+	if err := p.Local.AppendHistory(state.HistoryEntry{SQL: "SELECT 42", Connection: "x"}); err != nil {
 		t.Fatal(err)
 	}
 	tt := ui.NewTester(a.view, 1200, 800)

@@ -216,19 +216,3 @@ func PreviewWrite(stmt string, d Dialect, newName func(col string) string) (p Wr
 	}
 	return p, ""
 }
-
-// splitAt splits tokens at their top-level commas, returning each part's
-// [start, end) as indexes offset by base.
-func splitAt(toks []Token, depth []int, base int) [][2]int {
-	var out [][2]int
-	start := 0
-	for k := 0; k <= len(toks); k++ {
-		if k == len(toks) || depth[k] == 0 && isPunct(toks[k], ",") {
-			if k > start {
-				out = append(out, [2]int{base + start, base + k})
-			}
-			start = k + 1
-		}
-	}
-	return out
-}

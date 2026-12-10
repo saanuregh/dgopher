@@ -1,9 +1,11 @@
 package dashboard
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"dgopher/internal/safety"
 	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/widgets"
 )
 
 const (
@@ -176,4 +179,125 @@ func whyNotSaveAndRun(sql string, cn *connection.Conn) string {
 		return "Choose the panel's connection first"
 	}
 	return ""
+}
+
+// applyParams keeps the parameters as typed, and runs the panels again.
+func (t *Tab) applyParams() {
+	t.values = map[string]params.Input{}
+	for _, f := range t.fields {
+		t.values[f.key] = params.Input{Value: f.value, Kind: f.kind}
+	}
+	t.saveValues()
+	t.refreshAll(true)
+}
+
+// refreshAll runs every panel again, but those running. Asked for, it
+// connects again the connections that failed, which an automatic refresh
+// leaves as they are: a prompt for a password each minute is no help.
+func (t *Tab) refreshAll(asked bool) {
+	t.lastRun = time.Now()
+	for i := range t.d.Panels {
+		if !t.panels[i].running {
+			t.runPanel(i, asked)
+		}
+	}
+}
+
+// runPanel runs a panel's query, connecting first when it must: when its
+// connection never tried, or when asked.
+func (t *Tab) runPanel(i int, asked bool) {
+	if t.closed || t.panels[i].isNew {
+		return // a panel added runs once its query is written
+	}
+	p, s := t.d.Panels[i], t.panels[i]
+	cn := t.conn(p)
+	if cn == nil {
+		s.err = fmt.Sprintf("The project has no connection %q.", p.Connection)
+		return
+	}
+	if cn.DB() == nil {
+		// Its state shows while it connects, or why it did not; it runs
+		// once connected, or at the next refresh.
+		if cn.Status == connection.StatusIdle || asked && cn.Status == connection.StatusFailed {
+			// The panel says why it did not connect; a refresh the user
+			// asked for also raises it.
+			connect := t.h.ConnectInline
+			if asked {
+				connect = t.h.Connect
+			}
+			connect(cn, func() {
+				if at := slices.Index(t.panels, s); at >= 0 {
+					t.runPanel(at, false)
+				}
+			})
+		}
+		return
+	}
+	prep, err := prepare(cn, p.SQL, t.values)
+	if err != nil {
+		s.err, s.src = err.Error(), nil
+		return
+	}
+	if s.cancel != nil {
+		s.cancel(errQueryChanged)
+	}
+	ctx, cancel := context.WithCancelCause(context.Background())
+	s.running, s.cancel, s.err = true, cancel, ""
+	s.runs++
+	run0, pool, cfg, database := s.runs, cn.DB(), cn.Config, p.Database
+	dataview.BackgroundResetOnPanic(t.h, func() {
+		if run0 == s.runs {
+			s.running, s.cancel = false, nil
+		}
+	}, func() func() {
+		defer cancel(nil)
+		start := time.Now()
+		src, err := run(ctx, pool, cfg, database, prep)
+		took := time.Since(start)
+		audited(t.h, cfg, database, prep, src, took, err)
+		// A stopped run says what stopped it, rather than the driver's
+		// cancellation, which the audit log keeps.
+		var shown string
+		if err != nil {
+			shown = cmp.Or(stoppedText(ctx, err, panelTimeout(cfg)), err.Error())
+		}
+		return func() {
+			if run0 != s.runs {
+				return
+			}
+			s.running, s.cancel, s.at, s.took = false, nil, time.Now(), took
+			if err != nil {
+				s.err, s.src = widgets.Sentence(shown), nil
+				return
+			}
+			s.src, s.applied = src, false
+		}
+	})
+}
+
+// connState says how a panel's connection stands while it is not open:
+// connecting, or why it failed; "" when it is open.
+func (t *Tab) connState(p Panel) (connecting bool, failed string) {
+	cn := t.conn(p)
+	if cn == nil || cn.DB() != nil {
+		return false, ""
+	}
+	switch cn.Status {
+	case connection.StatusConnecting:
+		return true, ""
+	case connection.StatusFailed:
+		return false, "Could not connect to " + cn.Config.Name + ": " + cn.Err
+	}
+	return false, ""
+}
+
+// refreshLabel is how the refresh's select shows an interval.
+func refreshLabel(secs int) string {
+	switch {
+	case secs == 0:
+		return "Auto-refresh: Off"
+	case secs < 3600:
+		return fmt.Sprintf("Auto-refresh: %d min", secs/60)
+	}
+	return "Auto-refresh: 1 hour"
 }

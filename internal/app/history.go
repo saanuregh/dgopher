@@ -6,7 +6,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/project"
-	"dgopher/internal/store"
+	"dgopher/internal/state"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -23,7 +23,7 @@ type historyState struct {
 	open             bool
 	project          *project.Project
 	tab              int
-	entries          []store.HistoryEntry
+	entries          []state.HistoryEntry
 	filter           string
 	list             ui.ListState
 	row              int
@@ -131,7 +131,7 @@ func (a *App) historyView(c *ui.Context) {
 func (a *App) queriesTab(c *ui.Context, h *historyState) {
 	t := c.Theme()
 	pal := widgets.PaletteOf(c)
-	var shown []store.HistoryEntry
+	var shown []state.HistoryEntry
 	f := strings.ToLower(h.filter)
 	for _, e := range h.entries {
 		if f == "" || strings.Contains(strings.ToLower(e.SQL), f) || strings.Contains(strings.ToLower(e.Connection), f) {

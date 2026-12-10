@@ -158,31 +158,3 @@ func caretOf(detail string) (line, column int, bytes bool) {
 	}
 	return len(lines) - 1, len(caret), true
 }
-
-// conflictHint is the hint of an error that ends a transaction clashing
-// with another, which may succeed run again from its start: TiDB's write
-// conflict (9007), a serialization failure (SQLSTATE 40001) of
-// PostgreSQL's family, as CockroachDB's retry errors, SQL Server's
-// deadlock victim (1205) and snapshot update conflict (3960), and Oracle's
-// deadlock (ORA-00060) and serialization failure (ORA-08177). The app
-// never runs it again itself. "" for any other error.
-func conflictHint(err error) string {
-	var pg *pgconn.PgError
-	var ms mssql.Error
-	var ora *network.OracleError
-	switch {
-	case errors.As(err, &ora) && ora.ErrCode == 60:
-		return "The statement was chosen to break a deadlock and rolled back; the rest of the transaction stays. Roll back and run it again from its start, it may succeed; DGopher never runs it again on its own."
-	case errors.As(err, &ora) && ora.ErrCode == 8177:
-		return "The serializable transaction clashed with another that changed the same rows. Roll back and run it again from its start, it may succeed; DGopher never runs it again on its own."
-	case errors.As(err, &ms) && ms.Number == 1205:
-		return "The transaction was chosen as the victim of a deadlock and rolled back. Run it again from its start, it may succeed; DGopher never runs it again on its own."
-	case errors.As(err, &ms) && ms.Number == 3960:
-		return "The snapshot transaction clashed with another that changed the same rows, and was rolled back. Run it again from its start, it may succeed; DGopher never runs it again on its own."
-	case mysqlErrorNumber(err) == 9007:
-		return "The transaction clashed with another that changed the same rows. Run again from its start, it may succeed; DGopher never runs it again on its own."
-	case errors.As(err, &pg) && pg.Code == "40001":
-		return "The transaction could not be serialized with others and was aborted: roll back and run it again from its start."
-	}
-	return ""
-}

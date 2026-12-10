@@ -27,7 +27,7 @@ var recordCalls = []string{"Record", "record", "RecordRun", "RecordTyped", "audi
 var notAudited = map[string]string{
 	"app/activity.go:activityTab.refresh": "lists the server's running statements: server activity, no user rows",
 	"app/activity.go:redisActivity":       "reads INFO and CLIENT LIST: server activity, no user rows",
-	"app/app.go:App.startJobWaiting":      "sync.Once.Do, not a server call",
+	"app/jobs.go:App.startJobWaiting":     "sync.Once.Do, not a server call",
 	"app/run.go:showWhenDrawn":            "sync.Once.Do showing a window, not a server call",
 	"app/wake.go:App.pingAfterWake":       "pings each server after a wake (PING on Redis): liveness, no user rows",
 	"connection/readsession.go:readOn":    "its callers, the AI chat's read and the dashboard's audited, record the read",
@@ -38,7 +38,7 @@ var notAudited = map[string]string{
 	"app/bucketlist.go:globFiles":         "the navigator's bucket listing and the storage credential sheet's Test list a bucket through a throwaway in-memory DuckDB of their own, no connection's: nothing of a server's is changed, and its secret statement must not be logged",
 	"app/extensions.go:reloadOn":          "loads a DuckDB connection's storage credentials again after an extension download or a credential's change, as its connect does: the statements hold secrets (CREATE SECRET), so their entry records only the names loaded; the traffic keeps them redacted",
 	"ui/chat/chat.go:Chat.apply":          "agent.Transcript.Apply folds a chat's event into its transcript: no server call",
-	"ui/dataview/exportui.go:exportRows":  "reads an export's rows; exportOne, which calls it, records src.SQL as the export's entry",
+	"ui/dataview/exportrun.go:exportRows": "reads an export's rows; exportOne, which calls it, records src.SQL as the export's entry",
 }
 
 // TestEverySendIsAudited fails when a function of the app or its views sends a

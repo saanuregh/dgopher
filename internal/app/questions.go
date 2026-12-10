@@ -3,7 +3,6 @@ package app
 import (
 	"cmp"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
@@ -12,7 +11,6 @@ import (
 	"dgopher/internal/keymap"
 	"dgopher/internal/safety"
 	"dgopher/internal/ui/widgets"
-
 	"github.com/egoist/mygo/ui"
 )
 
@@ -140,67 +138,5 @@ func (a *App) questions(c *ui.Context) {
 		if !al.open {
 			a.alerts = slices.DeleteFunc(a.alerts, func(x *alertRequest) bool { return x == al })
 		}
-	}
-}
-
-// askDeleteConn asks before deleting a saved connection, once its
-// project may be written.
-func (a *App) askDeleteConn(cn *connection.Conn) {
-	if err := cn.Project.Writable(); err != nil {
-		a.ShowReport(widgets.ErrorReportOf("Could not delete "+cn.Config.Name, err))
-		return
-	}
-	a.requestEnd(endDelete, "Delete "+cn.Config.Name+"?", "Delete", a.tabsOf(cn), []*connection.Conn{cn}, func() {
-		// The file may have changed while the question was open.
-		if err := cn.Project.Writable(); err != nil {
-			a.ShowReport(widgets.ErrorReportOf("Could not delete "+cn.Config.Name, err))
-			return
-		}
-		a.closeConnection(cn)
-		for i, x := range a.conns {
-			if x == cn {
-				a.conns = append(a.conns[:i], a.conns[i+1:]...)
-				break
-			}
-		}
-		a.deleteSecrets(&cn.Config)
-		a.forgetConn(cn)
-		a.saveProject(cn.Project)
-		a.Record(&cn.Config, audit.Event{Kind: audit.KindConfig, Detail: "connection deleted"})
-	})
-}
-
-func (a *App) duplicateConn(cn *connection.Conn) {
-	if err := cn.Project.Writable(); err != nil {
-		a.ShowReport(widgets.ErrorReportOf("Could not duplicate "+cn.Config.Name, err))
-		return
-	}
-	cfg := cn.Config
-	var unread map[string]error
-	if passwordInKeychain(&cfg) {
-		unread = a.loadSecrets(&cfg)
-	} else {
-		loaded := cfg
-		unread = a.loadSecrets(&loaded)
-		cfg.SSH.Password, cfg.SSH.KeyPassphrase = loaded.SSH.Password, loaded.SSH.KeyPassphrase
-		// Only the SSH secrets are copied.
-		maps.DeleteFunc(unread, func(what string, _ error) bool { return !strings.HasPrefix(what, "ssh-") })
-	}
-	cfg.Name += " copy"
-	cfg.ID = a.uniqueConnID(cn.Project, cfg.Name)
-	if err := a.saveSecrets(&cfg, !cfg.AskPassword, unread); err != nil {
-		a.ShowReport(widgets.ErrorReportOf("Could not save the password in the keychain", err))
-		return
-	}
-	dup := &connection.Conn{Config: withoutSecrets(cfg), Project: cn.Project}
-	dup.Reset()
-	a.conns = append(a.conns, dup)
-	if a.trusted(cn) {
-		a.trust(dup)
-	}
-	a.saveProject(cn.Project)
-	if len(unread) > 0 {
-		a.Toast("Couldn't copy a saved password of "+cn.Config.Name+": the keychain could not be read. Type it in the copy's settings.",
-			"Edit Connection", func() { a.openConnForm(dup) })
 	}
 }

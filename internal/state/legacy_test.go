@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"dgopher/internal/audit"
-	"dgopher/internal/store"
 )
 
 // legacyDir writes the files an older DGopher kept in .dgopher.
@@ -24,7 +23,7 @@ func legacyDir(t *testing.T) string {
 	write("colors.json", `{"c/t": ["red"]}`)
 	var history strings.Builder
 	for _, sql := range []string{"SELECT 1", "SELECT 2"} {
-		line, _ := json.Marshal(store.HistoryEntry{SQL: sql})
+		line, _ := json.Marshal(HistoryEntry{SQL: sql})
 		history.Write(append(line, '\n'))
 	}
 	write("history.jsonl", history.String()+"not json\n")

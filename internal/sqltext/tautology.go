@@ -183,20 +183,6 @@ func boolValue(s string) (value, ok bool) {
 	return false, false
 }
 
-func isOperator(t Token, s string) bool { return t.Kind == Operator && t.Text == s }
-
-// closes reports whether the first token's parenthesis closes at the
-// last token.
-func closes(toks []Token) bool {
-	dep := depths(toks)
-	for i := 1; i < len(toks)-1; i++ {
-		if dep[i] == 0 {
-			return false
-		}
-	}
-	return true
-}
-
 // truthy reports whether t is a true constant: TRUE, a number but 0, or,
 // cast to boolean, a string that reads as true.
 func truthy(t Token, toBool bool) bool {

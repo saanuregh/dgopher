@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math/big"
 	"slices"
@@ -352,46 +351,4 @@ func comparableTime(t time.Time, canonical string) string {
 		t = t.UTC()
 	}
 	return t.Format("2006-01-02 15:04:05.999999999")
-}
-
-// ApplyEdits runs statements changing rows in one transaction of the
-// session's own, each changing as many rows as it wants, or none of them
-// stays; each is told of every statement, by its index, as it ran.
-func (s *Session) ApplyEdits(ctx context.Context, stmts []Statement, each func(i int, rows int64, took time.Duration, err error)) (err error) {
-	if s.Tx() != TxNone {
-		return errors.New("a transaction is open on this database: commit or roll it back first")
-	}
-	if err := s.Begin(ctx); err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			// Even when ctx has ended, which stopped the statements.
-			rollback, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			if rerr := s.Rollback(rollback); rerr != nil && !errors.Is(rerr, ErrTxLost) && !errors.Is(rerr, ErrSessionReset) {
-				err = withRollbackFailure(err, rerr)
-			}
-		}
-	}()
-	for i, st := range stmts {
-		start := time.Now()
-		var n int64
-		n, err = s.ExecChange(ctx, st.SQL, st.Args...)
-		if err == nil && st.Want >= 0 && n >= 0 && n != st.Want {
-			// Not the statement itself: its values may be hidden ones.
-			err = fmt.Errorf("statement %d of %d changed %d rows instead of %d", i+1, len(stmts), n, st.Want)
-		}
-		each(i, n, time.Since(start), err)
-		if err != nil {
-			return err
-		}
-	}
-	return s.Commit(ctx)
-}
-
-// withRollbackFailure reports err with the failed rollback that followed
-// it, keeping both as sources.
-func withRollbackFailure(err, rollbackErr error) error {
-	return fmt.Errorf("%w\nThe rollback failed too: %w", err, rollbackErr)
 }

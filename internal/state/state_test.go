@@ -59,11 +59,11 @@ func TestHistoryTrimAndOrder(t *testing.T) {
 	// All but the last two in one transaction: each append flushes to disk.
 	tx, _ := d.SQL().Begin()
 	for i := range historyMax - 1 {
-		insertHistory(tx, store.HistoryEntry{Time: now.Add(time.Duration(i) * time.Second), SQL: fmt.Sprint(i)})
+		insertHistory(tx, HistoryEntry{Time: now.Add(time.Duration(i) * time.Second), SQL: fmt.Sprint(i)})
 	}
 	tx.Commit()
 	for i := historyMax - 1; i <= historyMax; i++ {
-		if err := d.AppendHistory(store.HistoryEntry{Time: now.Add(time.Duration(i) * time.Second), SQL: fmt.Sprint(i), Duration: time.Millisecond, Rows: int64(i), Error: "e"}); err != nil {
+		if err := d.AppendHistory(HistoryEntry{Time: now.Add(time.Duration(i) * time.Second), SQL: fmt.Sprint(i), Duration: time.Millisecond, Rows: int64(i), Error: "e"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -92,7 +92,7 @@ func TestReopenKeepsData(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.SaveJSON("w", []string{"x"})
-	d.AppendHistory(store.HistoryEntry{SQL: "SELECT 1"})
+	d.AppendHistory(HistoryEntry{SQL: "SELECT 1"})
 	d.Close()
 	d = open(t, dir)
 	var v []string
@@ -110,7 +110,7 @@ func TestHistoryConcurrent(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := range 10 {
-				if err := d.AppendHistory(store.HistoryEntry{SQL: fmt.Sprint(g, i)}); err != nil {
+				if err := d.AppendHistory(HistoryEntry{SQL: fmt.Sprint(g, i)}); err != nil {
 					t.Error(err)
 				}
 			}
@@ -131,7 +131,7 @@ func TestHistoryConcurrent(t *testing.T) {
 func TestHistoryRedactsErrors(t *testing.T) {
 	d := open(t, t.TempDir())
 	err := `Error 1064: You have an error in your SQL syntax near 'IDENTIFIED BY 's3cret' WITH' at line 1`
-	if e := d.AppendHistory(store.HistoryEntry{SQL: "CREATE USER u IDENTIFIED BY 's3cret' WITH", Error: err}); e != nil {
+	if e := d.AppendHistory(HistoryEntry{SQL: "CREATE USER u IDENTIFIED BY 's3cret' WITH", Error: err}); e != nil {
 		t.Fatal(e)
 	}
 	got, e := d.History(1)
@@ -189,7 +189,7 @@ VALUES ('2026-10-01T10:00:00Z', '', '', '', 'SELECT 1', 0, 0, '')`); err != nil 
 	}
 	old.Close()
 	d := open(t, dir)
-	if err := d.AppendHistory(store.HistoryEntry{SQL: "SELECT 2", AuditSeq: 7}); err != nil {
+	if err := d.AppendHistory(HistoryEntry{SQL: "SELECT 2", AuditSeq: 7}); err != nil {
 		t.Fatal(err)
 	}
 	h, err := d.History(0)

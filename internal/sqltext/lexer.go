@@ -588,13 +588,3 @@ func scanDigits(s string, i int, isDigitOf func(byte) bool, underscore bool) int
 	}
 	return i
 }
-
-func significant(t Token) bool { return t.Kind != Whitespace && t.Kind != Comment }
-
-// word returns the upper-case text of a keyword or identifier token, else "".
-func word(t Token) string {
-	if t.Kind == Keyword || t.Kind == Identifier {
-		return strings.ToUpper(t.Text)
-	}
-	return ""
-}

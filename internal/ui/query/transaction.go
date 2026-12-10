@@ -1,15 +1,19 @@
 package query
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
+	"dgopher/internal/audit"
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
 	"dgopher/internal/safety"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/widgets"
 )
 
 // Busy reports a statement running, or a result or an export reading or
@@ -176,4 +180,68 @@ func (q *Tab) warnImplicitCommits(v *safety.Verdict, stmts []safety.Statement) {
 	default:
 		v.EndsRunTransaction(cfg, stmts, cfg.ManualCommit(), q.autocommitOff)
 	}
+}
+
+// endTx commits or rolls back the session's transaction; tell has its end
+// told by a notice, which what the app ends itself (FinishTx) does not.
+func (q *Tab) endTx(commit, tell bool) {
+	if q.sess == nil || q.Busy() {
+		return
+	}
+	q.Running = true
+	sess, cfg, database := q.sess, q.Conn.Config, q.Database
+	began := time.Now()
+	go func() {
+		defer dataview.RecoverBackground(q.a.Post, q.a.ShowReport, q.endTxStopped)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		var err error
+		word, stmt := "Committed", "COMMIT"
+		start := time.Now()
+		if commit {
+			err = sess.Commit(ctx)
+		} else {
+			word, stmt = "Rolled back", "ROLLBACK"
+			err = sess.Rollback(ctx)
+		}
+		// A stale tab's COMMIT or ROLLBACK the connection refused was never
+		// sent: it is said, not audited.
+		title, notEnded, refused := dataview.NotEnded(err, commit)
+		if !refused {
+			q.a.RecordRun(cfg, audit.KindStatement, database, stmt, -1, time.Since(start), err)
+		}
+		own, inside := dataview.SessionTx(sess)
+		q.a.Post(func() {
+			q.Running = false
+			q.setTx(own, inside)
+			q.TellFinishTx(err)
+			var closers []func()
+			for _, r := range q.allResults() {
+				if r.view != nil {
+					closers = append(closers, r.view.CutShort())
+				}
+			}
+			q.closeLater(closers)
+			if tell {
+				switch {
+				case err == nil:
+					q.notify(began, word, "")
+				case commit:
+					q.notify(began, "Commit failed", err.Error())
+				default:
+					q.notify(began, "Rollback failed", err.Error())
+				}
+			}
+			switch {
+			case refused:
+				q.note(title+": "+notEnded, "", true)
+				return
+			case err != nil:
+				q.note(widgets.ErrorText(err), "", true)
+				return
+			}
+			q.note(word+".", "", false)
+			refreshAfterDDL(q.Conn, nil)
+		})
+	}()
 }

@@ -4,17 +4,11 @@
 package dataview
 
 import (
-	"bytes"
-	"cmp"
-	"encoding/json"
 	"fmt"
-	"math/big"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
-	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/export"
 	"dgopher/internal/keymap"
@@ -23,39 +17,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 )
-
-// unset marks a cell of a new row that the user left to its default.
-type unsetValue struct{}
-
-var unset = unsetValue{}
-
-// pendingEdits are changes of a grid not yet applied to the database.
-type pendingEdits struct {
-	updates  map[int]map[int]any // data row → column → new value
-	deleted  map[int]bool
-	inserted [][]any // rows added, each cell a value or unset
-}
-
-func newPendingEdits() *pendingEdits {
-	return &pendingEdits{updates: map[int]map[int]any{}, deleted: map[int]bool{}}
-}
-
-func (p *pendingEdits) count() int {
-	if p == nil {
-		return 0
-	}
-	n := len(p.deleted) + len(p.inserted)
-	for _, cols := range p.updates {
-		n += len(cols)
-	}
-	return n
-}
-
-func (p *pendingEdits) clear() {
-	clear(p.updates)
-	clear(p.deleted)
-	p.inserted = nil
-}
 
 // Source is what a grid shows: the rows read so far.
 type Source struct {
@@ -220,13 +181,6 @@ type Grid struct {
 	readOnlyCols map[int]string
 }
 
-type cellEdit struct {
-	row, col int // data row, column
-	value    string
-	initial  string // the text the edit started with
-	focused  bool
-}
-
 func NewGrid() *Grid {
 	g := &Grid{SelRow: -1, refsRow: -1, cardCell: gridCell{-1, -1}, cardHeader: -1}
 	g.List.Selected = &g.SelRow
@@ -327,67 +281,6 @@ func (g *Grid) ViewOrder(src *Source) []int {
 	return g.Order
 }
 
-func rowMatches(row []any, filter string) bool {
-	for _, v := range row {
-		if strings.Contains(strings.ToLower(db.Display(v)), filter) {
-			return true
-		}
-	}
-	return false
-}
-
-// compareValues orders values for sorting: NULLs first, numbers by value,
-// the rest by their text.
-func compareValues(a, b any) int {
-	if a == nil || b == nil {
-		switch {
-		case a == nil && b == nil:
-			return 0
-		case a == nil:
-			return -1
-		}
-		return 1
-	}
-	if fa, ok := toFloat(a); ok {
-		if fb, ok := toFloat(b); ok {
-			return cmp.Compare(fa, fb)
-		}
-	}
-	if ta, ok := a.(time.Time); ok {
-		if tb, ok := b.(time.Time); ok {
-			return ta.Compare(tb)
-		}
-	}
-	return strings.Compare(db.Display(a), db.Display(b))
-}
-
-func toFloat(v any) (float64, bool) {
-	switch x := v.(type) {
-	case int64:
-		return float64(x), true
-	case int32:
-		return float64(x), true
-	case int:
-		return float64(x), true
-	case uint64:
-		return float64(x), true
-	case uint32:
-		return float64(x), true
-	case float64:
-		return x, true
-	case float32:
-		return float64(x), true
-	case *big.Int:
-		f, _ := new(big.Float).SetInt(x).Float64()
-		return f, true
-	case string:
-		if f, err := strconv.ParseFloat(x, 64); err == nil {
-			return f, true
-		}
-	}
-	return 0, false
-}
-
 // columnWidths sizes the columns to their names and first rows.
 func (g *Grid) columnWidths(src *Source) []float32 {
 	key := fmt.Sprint(len(src.Cols), src.Cols)
@@ -404,35 +297,6 @@ func (g *Grid) columnWidths(src *Source) []float32 {
 		g.widths[i] = float32(min(max(n*7+28, 72), 380))
 	}
 	return g.widths
-}
-
-// value returns a cell's value as shown: pending changes included.
-func (g *Grid) value(src *Source, row, col int) (any, bool) {
-	if row >= len(src.Rows) {
-		if g.edits == nil {
-			return nil, false
-		}
-		return g.edits.inserted[row-len(src.Rows)][col], true
-	}
-	if g.edits != nil {
-		if v, ok := g.edits.updates[row][col]; ok {
-			return v, true
-		}
-	}
-	return src.Rows[row][col], false
-}
-
-// plainValue is a cell's value as shown, for copying out: unset and
-// DEFAULT as nil, typed text as a string.
-func (g *Grid) plainValue(src *Source, row, col int) any {
-	v, _ := g.value(src, row, col)
-	if v == unset || v == db.Default {
-		return nil
-	}
-	if typed, ok := v.(db.Typed); ok {
-		return string(typed)
-	}
-	return v
 }
 
 // View builds the grid; it returns its table.
@@ -671,110 +535,6 @@ func (g *Grid) cell(c *ui.Context, a Host, src *Source, data, col int) {
 	}
 }
 
-func (g *Grid) startEdit(src *Source, row, col int) {
-	if g.edits != nil && g.edits.deleted[row] || g.readOnlyCols[col] != "" {
-		return
-	}
-	v, _ := g.value(src, row, col)
-	text := editText(v)
-	g.editing = &cellEdit{row: row, col: col, value: text, initial: text}
-	// The cell edited is the only one chosen, as in DBeaver.
-	order := g.ViewOrder(src)
-	if at := slices.Index(order, row); at >= 0 {
-		g.SelRow, g.selCol = at, col
-		g.collapse(order)
-	}
-}
-
-// editText is a value as an edit starts from: as the database gives it,
-// never in the grid's display format, which the edit would write back.
-func editText(v any) string {
-	switch x := v.(type) {
-	case nil, unsetValue:
-		return ""
-	case db.Typed:
-		return string(x)
-	}
-	return db.Display(v)
-}
-
-// commitEdit ends the cell edit, keeping its value. Untouched, a NULL
-// stays NULL, unless submitted on a text column: Enter there sets it to
-// the empty text.
-func (g *Grid) commitEdit(src *Source, submitted bool) {
-	e := g.editing
-	g.editing = nil
-	if e == nil || g.edits == nil {
-		return
-	}
-	if e.value == e.initial {
-		if v, _ := g.value(src, e.row, e.col); !submitted || v != nil || !holdsText(src.Cols[e.col].Type) {
-			return
-		}
-	}
-	g.checkpoint()
-	g.setValue(src, e.row, e.col, db.Typed(e.value))
-}
-
-// openEditChanged says whether the cell editor open holds a value typed
-// and not yet kept.
-func (g *Grid) openEditChanged() bool {
-	return g.editing != nil && g.edits != nil && g.editing.value != g.editing.initial
-}
-
-// commitOpenEdit keeps what the cell editor open holds as a pending
-// change, before something counts, applies or drops the changes.
-func (g *Grid) commitOpenEdit(src *Source) {
-	if g.openEditChanged() {
-		g.commitEdit(src, false)
-	}
-}
-
-// pendingCount is the number of pending changes, with a value typed in
-// the cell editor open.
-func (g *Grid) pendingCount() int {
-	n := g.edits.count()
-	if g.openEditChanged() {
-		n++
-	}
-	return n
-}
-
-// columnReadOnly says why a column's cells cannot be edited, "" when they
-// can.
-func (g *Grid) columnReadOnly(col int) string {
-	if g.readOnly != "" {
-		return g.readOnly
-	}
-	return g.readOnlyCols[col]
-}
-
-// setValue records a new value of a cell, nil for NULL.
-func (g *Grid) setValue(src *Source, row, col int, v any) {
-	g.selGen++
-	if g.readOnlyCols[col] != "" {
-		return
-	}
-	if row >= len(src.Rows) {
-		g.edits.inserted[row-len(src.Rows)][col] = v
-		return
-	}
-	if v == unset {
-		// An added row's default: a read row has none to take.
-		delete(g.edits.updates[row], col)
-		return
-	}
-	orig := src.Rows[row][col]
-	if typed, ok := v.(db.Typed); ok && orig != nil && string(typed) == db.Display(orig) || v == nil && orig == nil {
-		delete(g.edits.updates[row], col)
-		return
-	}
-	if g.edits.updates[row] == nil {
-		g.edits.updates[row] = map[int]any{}
-	}
-	g.edits.updates[row][col] = v
-}
-
 func (g *Grid) selectedRows(src *Source) []int {
 	var rows []int
 	for _, r := range g.ViewOrder(src) {
@@ -786,53 +546,6 @@ func (g *Grid) selectedRows(src *Source) []int {
 		rows = []int{g.Order[g.SelRow]}
 	}
 	return rows
-}
-
-func (g *Grid) deleteSelected(src *Source) {
-	g.checkpoint()
-	rows := g.selectedRows(src)
-	// From the last: an added row taken out moves those after it.
-	slices.SortFunc(rows, func(x, y int) int { return y - x })
-	// The read rows chosen are all marked, unless they all are already:
-	// then they are all restored.
-	restore := true
-	for _, r := range rows {
-		if r < len(src.Rows) && !g.edits.deleted[r] {
-			restore = false
-		}
-	}
-	for _, r := range rows {
-		if r >= len(src.Rows) {
-			i := r - len(src.Rows)
-			if i < len(g.edits.inserted) {
-				g.edits.inserted = slices.Delete(g.edits.inserted, i, i+1)
-			}
-			continue
-		}
-		if restore {
-			delete(g.edits.deleted, r)
-		} else {
-			g.edits.deleted[r] = true
-		}
-	}
-	g.orderKey = ""
-}
-
-// addRow adds a new row, left to its defaults, and starts editing it.
-func (g *Grid) addRow(src *Source) {
-	g.checkpoint()
-	row := make([]any, len(src.Cols))
-	for i := range row {
-		row[i] = unset
-	}
-	g.edits.inserted = append(g.edits.inserted, row)
-	g.orderKey = ""
-	order := g.ViewOrder(src)
-	g.SelRow = len(order) - 1
-	g.selection.Clear()
-	g.List.ScrollToEnd()
-	g.setCursorCol(0)
-	g.editing = &cellEdit{row: len(src.Rows) + len(g.edits.inserted) - 1, col: 0}
 }
 
 // copySelection writes the block chosen, or the cell chosen when the
@@ -859,141 +572,6 @@ func (g *Grid) copySelection(src *Source, f export.Format, header bool) string {
 // wholeRow is the column a row number's menu passes: none, for the items
 // that act on whole rows only.
 const wholeRow = -1
-
-func (g *Grid) cellMenu(m *ui.Menu, a Host, src *Source, row, col int) {
-	if col != wholeRow && g.hasCard(src, row, col) {
-		if m.Item("Show Card").Chosen() {
-			g.cardCell, g.cardAsked = gridCell{row, col}, true
-		}
-		m.Separator()
-	}
-	if keymap.Item(m.Item("Copy"), keymap.Copy).Chosen() {
-		a.WriteClipboard(g.copySelection(src, export.TSV, false))
-	}
-	if m.Item("Copy with Header").Chosen() {
-		a.WriteClipboard(g.copySelection(src, export.TSV, true))
-	}
-	if keymap.Item(m.Item("Advanced Copy…"), keymap.AdvancedCopy).Chosen() {
-		openAdvancedCopy(a, g, src)
-	}
-	editable := g.edits != nil && g.readOnly == ""
-	if col != wholeRow && keymap.Item(m.Item("Edit Value…"), keymap.EditValue).Chosen() {
-		openValueEditor(a, g, src, row, col)
-	}
-	if keymap.Item(m.Item("Paste"), keymap.Paste).Disabled(!editable).Chosen() {
-		pasteInto(a, g, src, a.ReadClipboard(), pasteOptions{NullText: "NULL"})
-	}
-	if keymap.Item(m.Item("Advanced Paste…"), keymap.AdvancedPaste).Disabled(!editable).Chosen() {
-		openAdvancedPaste(a, g, src)
-	}
-	m.Submenu("Copy as", func(m *ui.Menu) {
-		for _, f := range []export.Format{export.CSV, export.TSV, export.JSON, export.SQL, export.Markdown} {
-			if m.Item(f.Label()).Chosen() {
-				a.WriteClipboard(g.copyText(a, src, string(f)))
-			}
-		}
-		if m.Item("Plain Text Table").Chosen() {
-			a.WriteClipboard(g.copyText(a, src, "text"))
-		}
-		if m.Item("SQL IN List").Disabled(len(g.selectedCols(src)) != 1).Chosen() {
-			inList, _ := g.copyInList(src)
-			a.WriteClipboard(inList)
-		}
-		if m.Item("Values List").Chosen() {
-			a.WriteClipboard(g.copyValuesList(src))
-		}
-	})
-	g.selectMenu(m, src, row, col)
-	m.Submenu("Panels", func(m *ui.Menu) {
-		for i, name := range panelNames {
-			if m.Item(name).Checked(g.ShowValue && g.panel == i).Chosen() {
-				g.ShowValue, g.panel = true, i
-			}
-		}
-		m.Separator()
-		if keymap.Item(m.Item("Show Panels").Checked(g.ShowValue), keymap.ValuePanel).Chosen() {
-			g.ShowValue = !g.ShowValue
-		}
-	})
-	formatMenu(a, m)
-	g.colorMenu(m, src, row, col)
-	if m.Item("Open in Spreadsheet App").Chosen() {
-		g.openWith(a, src)
-	}
-	if col != wholeRow {
-		apply, clearF := g.filterFuncs()
-		m.Separator()
-		g.filterMenu(m, a, src, row, col, apply, clearF)
-		g.orderMenu(m, col)
-		if g.menu != nil {
-			g.menu(m, row, col)
-		}
-	}
-	if g.edits != nil && g.readOnly == "" {
-		m.Separator()
-		g.editMenu(m, src, row, col)
-	}
-}
-
-// PrettyValue indents JSON, and leaves other text as it is.
-func PrettyValue(s string) string {
-	trimmed := strings.TrimSpace(s)
-	if len(trimmed) > 1 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid([]byte(trimmed)) {
-		var b bytes.Buffer
-		if json.Indent(&b, []byte(trimmed), "", "  ") == nil {
-			return b.String()
-		}
-	}
-	return s
-}
-
-// SQLOptionsFor returns how rows of a connection are written as SQL.
-func SQLOptionsFor(cn *connection.Conn, schema, table string) export.Options {
-	opt := export.Options{Schema: schema, Table: table, Engine: cn.Config.Engine}
-	if cn.DB() != nil {
-		opt.Quote = cn.DB().Dialect.Quote
-	}
-	return opt
-}
-
-// numericColumn reports whether a column holds numbers, which the grid
-// and the text presentation line up on the right, NULLs included. Its type
-// says so; without one, as for an expression in SQLite, its first value
-// that is not NULL does.
-func (g *Grid) numericColumn(src *Source, col int) bool {
-	if len(src.Cols) == 0 {
-		return false
-	}
-	if g.numericFrom != &src.Cols[0] || g.numericRows != len(src.Rows) || len(g.numeric) != len(src.Cols) {
-		g.numeric = make([]bool, len(src.Cols))
-		for i, c := range src.Cols {
-			if c.Type != "" {
-				g.numeric[i] = db.IsNumericType(c.Type)
-				continue
-			}
-			for _, row := range src.Rows[:min(len(src.Rows), 1000)] {
-				if i < len(row) && row[i] != nil {
-					g.numeric[i] = db.IsNumeric(row[i])
-					break
-				}
-			}
-		}
-		g.numericFrom, g.numericRows = &src.Cols[0], len(src.Rows)
-	}
-	return col < len(g.numeric) && g.numeric[col]
-}
-
-// isMasked reports whether a column's values are hidden on screen.
-func (g *Grid) isMasked(col int) bool { return col >= 0 && col < len(g.masked) && g.masked[col] }
-
-// holdsText reports whether a column of the database's type typ holds
-// text, so the empty text is one of its values; an unknown type counts.
-func holdsText(typ string) bool {
-	typ = strings.ToLower(typ)
-	return typ == "" || slices.ContainsFunc([]string{"char", "text", "string", "clob"}, func(w string) bool {
-		return strings.Contains(typ, w)
-	})
-}
 
 // cellFill is the fill under a cell: a pending edit's, else the tint set
 // from outside the grid, else its row's colour rule; none is zero.

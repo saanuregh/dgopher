@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"reflect"
 	"strings"
 	"time"
@@ -12,7 +11,6 @@ import (
 	"dgopher/internal/sqltext"
 
 	"github.com/duckdb/duckdb-go/v2"
-	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/stdlib"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -594,14 +592,4 @@ func LexDialect(e Engine) sqltext.Dialect {
 		return r.LexDialect()
 	}
 	return sqltext.Generic
-}
-
-// mysqlErrorNumber is the number of a MySQL server error, 0 for any other
-// error.
-func mysqlErrorNumber(err error) uint16 {
-	var me *mysql.MySQLError
-	if errors.As(err, &me) {
-		return me.Number
-	}
-	return 0
 }

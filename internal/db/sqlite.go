@@ -6,11 +6,15 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"math"
+	"net/url"
 	"os"
 	"strings"
 
 	"dgopher/internal/sqltext"
+
+	"modernc.org/sqlite"
 )
 
 type sqliteDialect struct{}
@@ -593,4 +597,35 @@ func (sqliteEngine) NonFiniteLiteral(f float64) string {
 		return "9e999"
 	}
 	return "-9e999"
+}
+
+func openSQLite(cfg Config, w wire) (*sql.DB, error) {
+	path := ExpandPath(cfg.Database)
+	q := url.Values{}
+	q.Add("_pragma", "busy_timeout(5000)")
+	q.Add("_pragma", "foreign_keys(1)")
+	if cfg.ReadOnly {
+		q.Set("mode", "ro")
+		q.Add("_pragma", "query_only(1)")
+	} else if !isMemory(path) {
+		if _, err := os.Stat(path); err != nil {
+			// Opening a missing file would create an empty database
+			// where the user expected theirs.
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	dsn := path
+	if !isMemory(path) {
+		dsn = "file:" + (&url.URL{Path: path}).EscapedPath()
+	}
+	if strings.Contains(dsn, "?") {
+		dsn += "&" + q.Encode()
+	} else {
+		dsn += "?" + q.Encode()
+	}
+	connector, err := sqlite.NewConnector(dsn)
+	if err != nil {
+		return nil, err
+	}
+	return sql.OpenDB(w.connector(connector)), nil
 }

@@ -80,3 +80,14 @@ var (
 	_ redis.Host    = (*App)(nil)
 	_ mongo.Host    = (*App)(nil)
 )
+
+// pendingToast is a toast asked for outside a frame, shown in the next.
+type pendingToast struct {
+	text   string
+	action string
+	run    func()
+	// life is how long the toast shows, the default when zero.
+	life time.Duration
+	// id names a toast with a life, one per id showing.
+	id string
+}
