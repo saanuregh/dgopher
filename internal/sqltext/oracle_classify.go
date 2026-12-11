@@ -66,7 +66,7 @@ func oracleSideEffect(toks []Token) string {
 		if qualified && name == "nextval" {
 			return "NEXTVAL"
 		}
-		if !qualified && sideEffectFunctions[Oracle][name] {
+		if sideEffectFunctions[Oracle][name] {
 			return name
 		}
 		if i+1 < len(toks) && isPunct(toks[i+1], ".") {

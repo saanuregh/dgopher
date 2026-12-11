@@ -323,3 +323,44 @@ func TestOracleWalletTrustAndKeychain(t *testing.T) {
 		t.Fatalf("wallet connection Oracle wallet row: got (%q, %v), want (%q, true)", v, ok, "/wallets/prod")
 	}
 }
+
+// Jump hosts and proxies change SSH keychain keys while leaving
+// LegacyKeychainKey and non-jump/non-proxy SSH keys unchanged.
+func TestSSHKeychainIncludesJumpAndProxy(t *testing.T) {
+	base := db.Config{
+		ID: "pg", Engine: db.Postgres, Host: "db.example.com", Port: 5432, User: "app", Database: "shop",
+		SSH: db.SSHConfig{Enabled: true, Host: "bastion.example.com", Port: 22, User: "deploy", KeyPath: "/k"},
+	}
+	withJump := base
+	withJump.SSH.Jump = "j1.example.com"
+	otherJump := base
+	otherJump.SSH.Jump = "j2.example.com"
+	withProxy := base
+	withProxy.Proxy = db.ProxyConfig{Kind: "socks5", Host: "proxy1.example.com", Port: 1080, User: "pu"}
+	otherProxy := base
+	otherProxy.Proxy = db.ProxyConfig{Kind: "socks5", Host: "proxy2.example.com", Port: 1080, User: "pu"}
+
+	for _, what := range []string{"ssh-password", "ssh-passphrase"} {
+		if KeychainKey(&base, what) != LegacyKeychainKey(&base, what) {
+			t.Fatalf("%s: base KeychainKey %q != LegacyKeychainKey %q", what, KeychainKey(&base, what), LegacyKeychainKey(&base, what))
+		}
+		if KeychainKey(&withJump, what) == KeychainKey(&base, what) {
+			t.Fatalf("%s: setting SSH.Jump did not change KeychainKey", what)
+		}
+		if KeychainKey(&withJump, what) == KeychainKey(&otherJump, what) {
+			t.Fatalf("%s: changing SSH.Jump did not change KeychainKey", what)
+		}
+		if LegacyKeychainKey(&withJump, what) != LegacyKeychainKey(&base, what) {
+			t.Fatalf("%s: setting SSH.Jump changed LegacyKeychainKey", what)
+		}
+		if KeychainKey(&withProxy, what) == KeychainKey(&base, what) {
+			t.Fatalf("%s: setting Proxy did not change KeychainKey", what)
+		}
+		if KeychainKey(&withProxy, what) == KeychainKey(&otherProxy, what) {
+			t.Fatalf("%s: changing Proxy did not change KeychainKey", what)
+		}
+		if LegacyKeychainKey(&withProxy, what) != LegacyKeychainKey(&base, what) {
+			t.Fatalf("%s: setting Proxy changed LegacyKeychainKey", what)
+		}
+	}
+}

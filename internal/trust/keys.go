@@ -26,6 +26,9 @@ func KeychainKey(cfg *db.Config, what string) string {
 	// and the identity are where a password goes too.
 	// They join only when set, for the keys of the passwords kept before
 	// they existed to stay as they were.
+	if strings.HasPrefix(what, "ssh-") {
+		return keyOf(cfg, what, sshWhere(cfg)+jumpWhere(cfg)+proxyWhere(cfg))
+	}
 	return keyOf(cfg, what, serverWhere(cfg)+clientCertWhere(cfg)+jumpWhere(cfg)+proxyWhere(cfg)+identityWhere(cfg)+oracleWalletWhere(cfg))
 }
 
@@ -34,6 +37,9 @@ func KeychainKey(cfg *db.Config, what string) string {
 // identity joined it: the same as KeychainKey for a connection without
 // them.
 func LegacyKeychainKey(cfg *db.Config, what string) string {
+	if strings.HasPrefix(what, "ssh-") {
+		return keyOf(cfg, what, sshWhere(cfg))
+	}
 	return keyOf(cfg, what, serverWhere(cfg))
 }
 
@@ -47,12 +53,14 @@ func PasswordInKeychain(cfg *db.Config) bool {
 	return PasswordSourceOf(cfg) == SourceKeychain && !cfg.Engine.IsFile()
 }
 
+// sshWhere is the SSH host a connection's SSH secrets go to.
+func sshWhere(cfg *db.Config) string {
+	return fmt.Sprintf("ssh|%s|%d|%s|%s", cfg.SSH.Host, cfg.SSH.Port, cfg.SSH.User, cfg.SSH.KeyPath)
+}
+
 // keyOf is the keychain key of a secret of a connection that goes where
-// says; an SSH secret goes to the SSH host alone.
+// says.
 func keyOf(cfg *db.Config, what, where string) string {
-	if strings.HasPrefix(what, "ssh-") {
-		where = fmt.Sprintf("ssh|%s|%d|%s|%s", cfg.SSH.Host, cfg.SSH.Port, cfg.SSH.User, cfg.SSH.KeyPath)
-	}
 	sum := sha256.Sum256([]byte(where))
 	return "conn/" + cfg.ID + "/" + hex.EncodeToString(sum[:6]) + "/" + what
 }
