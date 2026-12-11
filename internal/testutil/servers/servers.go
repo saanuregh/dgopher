@@ -82,6 +82,17 @@ var (
 	QuackTLS = Server{Service: "quack", Profile: Compat, Port: 19495, Password: "dgopher"}
 )
 
+// All returns every Server listener declared in this package.
+func All() []Server {
+	return []Server{
+		Postgres, MySQL, MariaDB, TiDB, CockroachDB, YugabyteDB, TimescaleDB,
+		ClickHouse, ClickHouseHTTP, SQLServer,
+		Oracle, OracleSystem, OracleTCPS, OracleMTLS,
+		MongoPrimary, MongoStandalone, FerretDB,
+		Quack, QuackTLS,
+	}
+}
+
 // RedisFamily is the test servers of one engine of Redis's family.
 type RedisFamily struct {
 	// Engine is the db.Engine the tests' connections are set to.

@@ -39,6 +39,8 @@ var optional = map[string]server{
 	"oracle":           of(servers.Oracle),
 	"oracle-tcps":      of(servers.OracleTCPS),
 	"oracle-tcps-mtls": of(servers.OracleMTLS),
+	"quack":            of(servers.Quack),
+	"quack-tls":        of(servers.QuackTLS),
 }
 
 // SkipUnless skips the test unless the optional server service is
