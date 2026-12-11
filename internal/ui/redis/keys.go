@@ -17,7 +17,7 @@ import (
 
 func (r *Tab) rescan() {
 	r.keys, r.keySet, r.cursor, r.scanDone, r.scanErr = nil, map[string]bool{}, db.ScanPos{}, false, ""
-	r.children, r.treeKey = nil, -1
+	r.children, r.folderCounts, r.treeKey = nil, nil, -1
 	r.scan()
 }
 
@@ -84,21 +84,28 @@ func (r *Tab) buildTree() {
 	}
 	r.treeKey, r.treeSep = len(r.keys), sep
 	r.children = map[string][]string{}
+	r.folderCounts = map[string]int{"": len(r.keys)}
 	seen := map[string]bool{}
 	for _, k := range slices.Sorted(slices.Values(r.keys)) {
 		parent := ""
-		rest := k
-		for {
-			i := strings.Index(rest, sep)
-			if i < 0 || i == len(rest)-len(sep) {
-				break
+		if sep != "" {
+			rest := k
+			for {
+				i := strings.Index(rest, sep)
+				if i < 0 || i == len(rest)-len(sep) {
+					break
+				}
+				folder := parent + rest[:i+len(sep)]
+				r.folderCounts[folder]++
+				if !seen[folder] {
+					seen[folder] = true
+					r.children[parent] = append(r.children[parent], folder)
+				}
+				parent, rest = folder, rest[i+len(sep):]
 			}
-			folder := parent + rest[:i+len(sep)]
-			if !seen[folder] {
-				seen[folder] = true
-				r.children[parent] = append(r.children[parent], folder)
+			if strings.HasSuffix(k, sep) {
+				r.folderCounts[k]++
 			}
-			parent, rest = folder, rest[i+len(sep):]
 		}
 		r.children[parent] = append(r.children[parent], k)
 	}
@@ -109,13 +116,7 @@ func isFolder(node string, r *Tab) bool {
 }
 
 func (r *Tab) countUnder(prefix string) int {
-	n := 0
-	for _, k := range r.keys {
-		if strings.HasPrefix(k, prefix) {
-			n++
-		}
-	}
-	return n
+	return r.folderCounts[prefix]
 }
 
 func (r *Tab) keysView(c *ui.Context, a Host) {
