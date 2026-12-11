@@ -87,6 +87,7 @@ func (a *App) view(c *ui.Context) {
 		a.instant = false
 	}
 	a.current.several = a.current.panes.Len() > 1
+	want := a.current.focusWant
 	root := ui.Column(c).Fill().HandleInput(a.ZoomInput)
 	defer a.dropZone(c, root)
 	root.Children(func() {
@@ -98,6 +99,13 @@ func (a *App) view(c *ui.Context) {
 		}
 		a.statusBar(c)
 	})
+	// Drop any focus request that was pending before the frame drew and
+	// no view consumed, so it cannot hijack focus after a later tab
+	// switch. A request raised during the frame (such as clicking "Edit
+	// Filter" below a toolbar already drawn) stays for the next frame.
+	if want != host.FocusNone && a.current.focusWant == want {
+		a.current.focusWant = host.FocusNone
+	}
 	// A tab chosen after the sidebar was drawn, as by a click on it,
 	// shows there in the next frame, asked at once.
 	if a.current == a.main && !a.layout.SidebarHidden && a.ActiveTab() != a.nav.shown {
@@ -214,9 +222,6 @@ func (a *App) workspace(c *ui.Context) {
 		a.paneNode(c, a.current.panes.Root())
 		if a.several() != (a.current.panes.Len() > 1) {
 			c.Invalidate() // split or joined as the frame was drawn
-		}
-		if a.current.focusWant == host.FocusEditor {
-			a.current.focusWant = host.FocusNone // a tab without an editor keeps the focus where it is
 		}
 	})
 }
