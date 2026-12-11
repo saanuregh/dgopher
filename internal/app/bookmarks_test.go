@@ -81,10 +81,12 @@ func TestFileBookmarks(t *testing.T) {
 
 	// Moved outside the app, the file leaves its bookmark pointing nowhere.
 	os.Rename(filepath.Join(p.Queries, "reports", "orders.sql"), filepath.Join(p.Queries, "gone.sql"))
+	a.invalidateBookmarkMissing()
 	if why := a.bookmarkMissing(p, a.bookmarks(p).list[0]); why == "" {
 		t.Error("a bookmark of a file gone is not said to be")
 	}
 	os.Rename(filepath.Join(p.Queries, "gone.sql"), filepath.Join(p.Queries, "reports", "orders.sql"))
+	a.invalidateBookmarkMissing()
 
 	// Deleted with its folder, the bookmark goes; the file's own Delete
 	// does the same.

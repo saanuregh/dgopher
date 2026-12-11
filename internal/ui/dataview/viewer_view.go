@@ -292,7 +292,7 @@ func (v *Viewer) body(c *ui.Context, keys bool) bool {
 		v.grid.sortChanged = false
 		restore := func() {
 			v.grid.sort = v.sortRead
-			v.grid.orderKey = ""
+			v.grid.invalidateOrder()
 		}
 		switch {
 		case !v.grid.serverSort:

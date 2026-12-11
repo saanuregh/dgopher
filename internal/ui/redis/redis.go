@@ -32,11 +32,12 @@ type Tab struct {
 	dbsize     int64
 	dbsizeErr  string // why dbsize is unknown
 
-	tree     ui.OutlineState[string]
-	treeRow  int
-	children map[string][]string // prefix → its children, folders ending in the separator
-	treeKey  int                 // len(keys) the tree was built for
-	treeSep  string              // the separator it was built with
+	tree         ui.OutlineState[string]
+	treeRow      int
+	children     map[string][]string // prefix → its children, folders ending in the separator
+	folderCounts map[string]int      // folder prefix → keys with that prefix
+	treeKey      int                 // len(keys) the tree was built for
+	treeSep      string              // the separator it was built with
 
 	selected  string
 	info      db.KeyInfo

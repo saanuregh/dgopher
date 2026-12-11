@@ -167,3 +167,41 @@ func holdsText(typ string) bool {
 		return strings.Contains(typ, w)
 	})
 }
+
+// sliceBase returns a pointer to the first element of s, or nil if empty.
+func sliceBase[T any](s []T) *T {
+	if len(s) == 0 {
+		return nil
+	}
+	return &s[0]
+}
+
+// sourceKey identifies a Source's identity, row count, and column slice header
+// for per-frame view caches.
+type sourceKey struct {
+	src      *Source
+	rows     int
+	colsFrom *db.ColumnInfo
+	colsLen  int
+}
+
+func (s *Source) cacheKey() sourceKey {
+	return sourceKey{
+		src:      s,
+		rows:     len(s.Rows),
+		colsFrom: sliceBase(s.Cols),
+		colsLen:  len(s.Cols),
+	}
+}
+
+type orderCacheKey struct {
+	sourceKey
+	inserted   int
+	filter     string
+	serverSort bool
+}
+
+type textCacheKey struct {
+	orderGen uint64
+	rows     int
+}

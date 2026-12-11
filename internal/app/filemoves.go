@@ -86,6 +86,7 @@ func (a *App) movePath(p *project.Project, src, dst string) error {
 	if err := os.Rename(src, dst); err != nil {
 		return err
 	}
+	a.invalidateBookmarkMissing()
 	for _, t := range tabs {
 		t.Moved(dst + strings.TrimPrefix(tabPath(t), src))
 	}
@@ -112,6 +113,7 @@ func taken(path, except string) bool {
 // changed them: the query files are scanned at once, and the dashboards
 // and models read again when next asked for.
 func (a *App) filesChanged(p *project.Project, s fileSection) {
+	a.invalidateBookmarkMissing()
 	if s.heading == nodeQueries {
 		a.ScanQueries(p, true)
 		return

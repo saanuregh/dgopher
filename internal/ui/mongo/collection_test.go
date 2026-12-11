@@ -129,6 +129,32 @@ func TestCollectionRefusesEditsWhileReadingAndReadsWhileSaving(t *testing.T) {
 	ct.saving, ct.cursor = false, nil
 }
 
+// Pressing FocusFilter while the filter box already has focus still consumes
+// the focus request so it cannot linger across tab switches.
+func TestCollectionFocusFilterWhenAlreadyFocused(t *testing.T) {
+	h := testHost{dataviewtest.NewFakeHost(t)}
+	cn := h.AddConn(offlineConfig(t))
+	ct := NewCollection(h, cn, "shop", "orders")
+	h.AddTab(ct)
+	tt := ui.NewTester(h.View, 1360, 820)
+	tt.Frame()
+
+	*h.FocusWant() = host.FocusFilter
+	tt.Frame()
+	if !tt.Focused("FILTER") || *h.FocusWant() != host.FocusNone {
+		t.Fatalf("first FocusFilter: focused=%v want=%q", tt.Focused("FILTER"), *h.FocusWant())
+	}
+
+	*h.FocusWant() = host.FocusFilter
+	tt.Frame()
+	if *h.FocusWant() != host.FocusNone {
+		t.Fatalf("second FocusFilter while already focused left focusWant=%q", *h.FocusWant())
+	}
+	if !tt.Focused("FILTER") {
+		t.Fatal("filter lost focus")
+	}
+}
+
 // offlineConfig is a MongoDB connection the test never connects.
 func offlineConfig(t *testing.T) db.Config {
 	t.Helper()

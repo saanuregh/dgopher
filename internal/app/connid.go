@@ -372,6 +372,7 @@ func (a *App) renameInDashboards(p *project.Project, old, new string) []error {
 			errs = append(errs, fmt.Errorf("%s: %w", filepath.Base(path), err))
 		} else {
 			rewritten[path] = true
+			a.filesChanged(p, dashboardsSection)
 		}
 	}
 	paths, err = datamodel.List(p)
@@ -390,6 +391,7 @@ func (a *App) renameInDashboards(p *project.Project, old, new string) []error {
 			errs = append(errs, fmt.Errorf("%s: %w", filepath.Base(path), err))
 		} else {
 			rewritten[path] = true
+			a.filesChanged(p, modelsSection)
 		}
 	}
 	for _, t := range a.everyTab() {

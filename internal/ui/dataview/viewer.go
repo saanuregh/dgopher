@@ -114,7 +114,12 @@ type Viewer struct {
 	built   builtFilter
 	// maskChosen are the columns whose values the user hid or showed in
 	// this view, by name, over the project's choice and the settings'.
-	maskChosen map[string]bool
+	maskChosen      map[string]bool
+	maskValid       bool
+	maskShow        bool
+	maskCols        []db.ColumnInfo
+	maskListed      []string
+	maskChosenCache map[string]bool
 	// refs are the foreign keys of other tables pointing at this one, read
 	// before the first review that deletes rows.
 	refs []db.Reference

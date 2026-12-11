@@ -174,6 +174,20 @@ type connForm struct {
 	// unread are why the keychain failed to give secrets, by trust.SecretNames
 	// name: left empty, those are kept as they are.
 	unread map[string]error
+
+	// fileErr caches fileError()'s os.Stat result for fileStatTTL, keyed
+	// by (path, engine, readOnly).
+	fileErr fileErrCache
+	// now overrides time.Now for fileErr TTL tests; nil uses time.Now.
+	now func() time.Time
+}
+
+type fileErrCache struct {
+	path      string
+	engine    string
+	readOnly  bool
+	checkedAt time.Time
+	err       string
 }
 
 var commitLabels = []string{"Default (manual on production)", "Auto-commit", "Manual commit"}

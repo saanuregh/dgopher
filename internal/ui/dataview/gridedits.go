@@ -177,7 +177,7 @@ func (g *Grid) deleteSelected(src *Source) {
 			g.edits.deleted[r] = true
 		}
 	}
-	g.orderKey = ""
+	g.invalidateOrder()
 }
 
 // addRow adds a new row, left to its defaults, and starts editing it.
@@ -188,7 +188,7 @@ func (g *Grid) addRow(src *Source) {
 		row[i] = unset
 	}
 	g.edits.inserted = append(g.edits.inserted, row)
-	g.orderKey = ""
+	g.invalidateOrder()
 	order := g.ViewOrder(src)
 	g.SelRow = len(order) - 1
 	g.selection.Clear()

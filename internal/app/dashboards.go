@@ -32,6 +32,7 @@ func (a *App) openDashboard(p *project.Project, path string) {
 		a.ShowReport(widgets.ErrorReportOf("Could not open the dashboard", err))
 		return
 	}
+	a.filesChanged(p, dashboardsSection)
 	a.AddTab(d)
 }
 
@@ -123,6 +124,7 @@ func (a *App) addPanel(x *addToDashboard) {
 		x.err = "Could not save the dashboard: " + err.Error()
 		return
 	}
+	a.filesChanged(p, dashboardsSection)
 	x.open = false
 	a.openDashboard(p, path)
 }
@@ -189,6 +191,7 @@ func (a *App) newDashboard(p *project.Project, folder string) {
 		if _, err := (&dashboard.Dashboard{Name: name, Panels: []dashboard.Panel{}}).Save(path, nil); err != nil {
 			return err
 		}
+		a.filesChanged(p, dashboardsSection)
 		a.openDashboard(p, path)
 		return nil
 	}}

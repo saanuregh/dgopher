@@ -108,7 +108,7 @@ func (t *CollectionTab) findBar(c *ui.Context) {
 				box.Border(1, th.Accent)
 			}
 			if key == "filter" {
-				if want := t.a.FocusWant(); *want == host.FocusFilter && t.a.KeysTo(t) && !in.Focused() && in.Focus().Focused() {
+				if want := t.a.FocusWant(); *want == host.FocusFilter && t.a.KeysTo(t) && in.Focus().Focused() {
 					*want = host.FocusNone
 				}
 			}

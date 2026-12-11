@@ -166,6 +166,7 @@ func TestDashboardAndModelFolders(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(p.Dir, datamodel.Folder, "Drafts"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	a.invalidateFileLists()
 	a.nav.collapse(queriesSection.folderNode(p, ""))
 	a.expandFileFolder(p, dashboardsSection, "Sales/EU")
 	a.nav.expand(modelsSection.folderNode(p, ""))

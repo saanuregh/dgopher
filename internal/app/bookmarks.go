@@ -24,6 +24,31 @@ import (
 // Unlike DBeaver's, a bookmark is made at once, named after what it links
 // to, and renamed later; and files have them too.
 
+// bookmarkFileStat is a cached existence check for a bookmarked file.
+type bookmarkFileStat struct {
+	missing   bool
+	checkedAt time.Time
+}
+
+// invalidateBookmarkMissing drops cached bookmark file-existence checks.
+func (a *App) invalidateBookmarkMissing() {
+	clear(a.projectFiles.bookmarkMissing)
+}
+
+func (a *App) bookmarkFileMissing(path string) bool {
+	now := a.fileCacheNow()
+	if s, ok := a.projectFiles.bookmarkMissing[path]; ok && now.Sub(s.checkedAt) < fileStatTTL {
+		return s.missing
+	}
+	_, err := os.Stat(path)
+	missing := err != nil
+	if a.projectFiles.bookmarkMissing == nil {
+		a.projectFiles.bookmarkMissing = map[string]bookmarkFileStat{}
+	}
+	a.projectFiles.bookmarkMissing[path] = bookmarkFileStat{missing: missing, checkedAt: now}
+	return missing
+}
+
 // bookmarkList is a project's bookmarks as last read, with the bytes of
 // their file, which a save checks, and when it last changed.
 type bookmarkList struct {
@@ -65,6 +90,7 @@ func (a *App) changeBookmarks(p *project.Project, change func([]project.Bookmark
 		return err
 	}
 	delete(a.projectFiles.bookmarkLists, p.Dir) // read again, with its new time
+	a.invalidateBookmarkMissing()
 	return nil
 }
 
@@ -196,7 +222,7 @@ func (a *App) bookmarkMissing(p *project.Project, b project.Bookmark) string {
 	case !ok:
 		return "No connection of " + p.Name + " has the ID " + b.Connection
 	case b.File != "":
-		if _, err := os.Stat(p.ResolvePath(b.File)); err != nil {
+		if a.bookmarkFileMissing(p.ResolvePath(b.File)) {
 			return "The file is gone, moved or deleted outside DGopher"
 		}
 		return ""

@@ -155,7 +155,7 @@ func TestResultFilterClientSide(t *testing.T) {
 		Rows: [][]any{{int64(3), "Apple"}, {int64(1), nil}, {int64(2), "banana"}, {int64(2), "apricot"}},
 	}
 	g := NewGrid()
-	view := func() []int { g.orderKey = ""; return append([]int(nil), g.ViewOrder(src)...) }
+	view := func() []int { g.invalidateOrder(); return append([]int(nil), g.ViewOrder(src)...) }
 	g.addCond(rowCond{col: 0, op: ">", vals: []any{int64(1)}})
 	if got := view(); !slices.Equal(got, []int{0, 2, 3}) {
 		t.Fatalf("> 1: %v", got)
@@ -787,5 +787,218 @@ func TestChosenValues(t *testing.T) {
 	}
 	if d := time.Since(start); d > time.Second {
 		t.Fatalf("50,000 distinct values took %v", d)
+	}
+}
+
+// Grouping caches client-side results across frames, invalidates on row,
+// column, or source changes, and virtualizes its row list via ui.List.
+func TestGroupingCacheAndVirtualizedList(t *testing.T) {
+	a := NewFakeHost(t)
+	src := &Source{
+		Cols: []db.ColumnInfo{{Name: "grp", Type: "TEXT"}, {Name: "sub", Type: "TEXT"}},
+	}
+	for i := range 300 {
+		src.Rows = append(src.Rows, []any{fmt.Sprintf("grp-%03d", i), fmt.Sprintf("sub-%02d", i%5)})
+	}
+	g := NewGrid()
+	g.ShowValue = true
+	g.panel = 4 // Grouping
+	g.groupCols = []int{0}
+	cur := src
+	tt := ui.NewTester(func(c *ui.Context) { g.View(c, a, cur) }, 900, 420)
+	tt.Frame()
+	if len(g.groupRows) != 300 {
+		t.Fatalf("initial groups = %d, want 300", len(g.groupRows))
+	}
+	// Virtualized ui.List renders visible rows only, not all 300 rows.
+	if !tt.HasText("grp-000") {
+		t.Fatalf("expected first group row to be visible")
+	}
+	if tt.HasText("grp-299") {
+		t.Fatalf("expected last group row to be virtualized off-screen")
+	}
+
+	// Second frame with unchanged inputs must reuse the cached slice.
+	firstPtr := &g.groupRows[0]
+	tt.Frame()
+	if &g.groupRows[0] != firstPtr {
+		t.Fatalf("grouping cache missed on unchanged frame")
+	}
+
+	// Appending a row invalidates the cache.
+	src.Rows = append(src.Rows, []any{"grp-000", "sub-00"})
+	tt.Frame()
+	if &g.groupRows[0] == firstPtr || g.groupRows[0].count != 2 {
+		t.Fatalf("grouping cache did not invalidate on new row: top=%+v", g.groupRows[0])
+	}
+
+	// Changing groupCols invalidates the cache.
+	g.groupCols = []int{1}
+	tt.Frame()
+	if len(g.groupRows) != 5 {
+		t.Fatalf("groups by sub = %d, want 5", len(g.groupRows))
+	}
+
+	// Switching src pointer invalidates the cache.
+	cur = &Source{
+		Cols: []db.ColumnInfo{{Name: "grp", Type: "TEXT"}, {Name: "sub", Type: "TEXT"}},
+		Rows: [][]any{{"only", "one"}},
+	}
+	tt.Frame()
+	if len(g.groupRows) != 1 || g.groupRows[0].vals[0] != "one" {
+		t.Fatalf("groups after switching src = %+v", g.groupRows)
+	}
+}
+
+// Chart caches numeric column detection, chart points, pie slices, and
+// histogram bins across frames, invalidating when rows, axes, series, or
+// chart kind change.
+func TestChartCaches(t *testing.T) {
+	src := &Source{
+		Cols: []db.ColumnInfo{
+			{Name: "day", Type: "DATE"},
+			{Name: "a", Type: "INT8"},
+			{Name: "b", Type: "INT8"},
+			{Name: "tag", Type: "TEXT"},
+		},
+		Rows: [][]any{
+			{time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), int64(20), int64(5), "x"},
+			{time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), int64(10), int64(15), "y"},
+			{time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC), int64(30), int64(25), "z"},
+		},
+	}
+	var s Chart
+	tt := ui.NewTester(func(c *ui.Context) { ChartView(c, &s, src) }, 800, 420)
+	tt.Frame()
+
+	numPtr := &s.numericCols[0]
+	ptsPtr := &s.pts[0]
+	tt.Frame()
+	if &s.numericCols[0] != numPtr {
+		t.Fatalf("numericColumns cache missed on unchanged frame")
+	}
+	if &s.pts[0] != ptsPtr {
+		t.Fatalf("points cache missed on unchanged frame")
+	}
+
+	// Adding a row invalidates both numericColumns and points.
+	src.Rows = append(src.Rows, []any{time.Date(2026, 1, 4, 0, 0, 0, 0, time.UTC), int64(40), int64(35), "w"})
+	tt.Frame()
+	if &s.numericCols[0] == numPtr {
+		t.Fatalf("numericColumns cache did not invalidate on new row")
+	}
+	if &s.pts[0] == ptsPtr || len(s.pts) != 4 {
+		t.Fatalf("points cache did not invalidate on new row: len=%d", len(s.pts))
+	}
+
+	// Changing x invalidates points.
+	ptsPtr = &s.pts[0]
+	s.x = "tag"
+	tt.Frame()
+	if &s.pts[0] == ptsPtr || s.pts[0].label != "x" {
+		t.Fatalf("points cache did not invalidate on x change")
+	}
+
+	// Changing ys invalidates points.
+	ptsPtr = &s.pts[0]
+	s.ys[2] = false
+	tt.Frame()
+	if &s.pts[0] == ptsPtr || len(s.pts[0].ys) != 1 {
+		t.Fatalf("points cache did not invalidate on ys change")
+	}
+
+	// Changing kind to Pie invalidates points and caches sorted pie slices.
+	ptsPtr = &s.pts[0]
+	s.kind = chartPie
+	tt.Frame()
+	if &s.pts[0] == ptsPtr || !s.pieValid || len(s.pieSlices) != 4 {
+		t.Fatalf("pie cache not populated: valid=%v len=%d", s.pieValid, len(s.pieSlices))
+	}
+	if s.pieSlices[0].v != 40 || s.pieSlices[3].v != 10 {
+		t.Fatalf("pie slices not sorted descending: %+v", s.pieSlices)
+	}
+	piePtr := &s.pieSlices[0]
+	tt.Frame()
+	if &s.pieSlices[0] != piePtr {
+		t.Fatalf("pie slices cache missed on unchanged frame")
+	}
+
+	// Changing kind to Histogram caches histogram bins.
+	s.kind = chartHistogram
+	tt.Frame()
+	if !s.histValid || len(s.histBins) == 0 {
+		t.Fatalf("histogram cache not populated")
+	}
+	histPtr := &s.histBins[0]
+	tt.Frame()
+	if &s.histBins[0] != histPtr {
+		t.Fatalf("histogram cache missed on unchanged frame")
+	}
+}
+
+// ViewOrder and columnWidths hit their caches without recomputing and
+// invalidate on data, sort, filter, edit, or column changes.
+func TestViewOrderAndColumnWidthsCache(t *testing.T) {
+	src := &Source{
+		Cols: []db.ColumnInfo{{Name: "n", Type: "INT"}, {Name: "s", Type: "TEXT"}},
+		Rows: [][]any{{int64(2), "beta"}, {int64(1), "alpha"}},
+	}
+	g := NewGrid()
+	order1 := g.ViewOrder(src)
+	gen1 := g.orderGen
+	if !slices.Equal(order1, []int{0, 1}) {
+		t.Fatalf("initial order = %v", order1)
+	}
+	// Cache hit.
+	g.ViewOrder(src)
+	if g.orderGen != gen1 {
+		t.Fatalf("ViewOrder cache missed on unchanged call")
+	}
+	// Sort invalidates.
+	g.sort = []ui.SortOrder{{Column: "0"}}
+	order2 := g.ViewOrder(src)
+	if g.orderGen == gen1 || !slices.Equal(order2, []int{1, 0}) {
+		t.Fatalf("ViewOrder did not invalidate on sort: gen=%d order=%v", g.orderGen, order2)
+	}
+	gen2 := g.orderGen
+	g.ViewOrder(src)
+	if g.orderGen != gen2 {
+		t.Fatalf("ViewOrder cache missed with active sort")
+	}
+	// Filter invalidates.
+	g.Filter = "alpha"
+	order3 := g.ViewOrder(src)
+	if g.orderGen == gen2 || !slices.Equal(order3, []int{1}) {
+		t.Fatalf("ViewOrder did not invalidate on filter: order=%v", order3)
+	}
+	// Condition invalidates.
+	g.Filter = ""
+	g.addCond(rowCond{col: 0, op: "=", vals: []any{int64(2)}})
+	order4 := g.ViewOrder(src)
+	if !slices.Equal(order4, []int{0}) {
+		t.Fatalf("ViewOrder did not invalidate on cond: order=%v", order4)
+	}
+	// New row invalidates.
+	g.clearConds(-1)
+	src.Rows = append(src.Rows, []any{int64(0), "zero"})
+	order5 := g.ViewOrder(src)
+	if !slices.Equal(order5, []int{2, 1, 0}) {
+		t.Fatalf("ViewOrder did not invalidate on new row: order=%v", order5)
+	}
+
+	// columnWidths cache hit and invalidation.
+	w1 := g.columnWidths(src)
+	wPtr := &w1[0]
+	w2 := g.columnWidths(src)
+	if &w2[0] != wPtr {
+		t.Fatalf("columnWidths cache missed on unchanged cols")
+	}
+	src.Cols = append(src.Cols, db.ColumnInfo{Name: "very_long_column_name", Type: "TEXT"})
+	for i := range src.Rows {
+		src.Rows[i] = append(src.Rows[i], "val")
+	}
+	w3 := g.columnWidths(src)
+	if &w3[0] == wPtr || len(w3) != 3 {
+		t.Fatalf("columnWidths did not invalidate on new col: len=%d", len(w3))
 	}
 }

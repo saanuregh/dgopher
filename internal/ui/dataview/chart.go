@@ -57,6 +57,18 @@ func banded(kind int) bool {
 	return kind == chartBar || kind == chartStackedBar || kind == chartPie || kind == chartHistogram
 }
 
+type chartPointsKey struct {
+	sourceKey
+	colsOf string
+	x      string
+	kind   int
+}
+
+type pieSlice struct {
+	label string
+	v     float64
+}
+
 // Chart is how a result is charted.
 type Chart struct {
 	kind   int
@@ -64,6 +76,48 @@ type Chart struct {
 	ys     []bool // the columns drawn as series
 	colsOf string // the columns the choice was made for
 	hover  int    // the point under the pointer, -1 for none
+
+	numericKey    sourceKey
+	numericCols   []bool
+	ptsKey        chartPointsKey
+	ptsSeries     []int
+	pts           []chartPoint
+	ptsContinuous bool
+	ptsTimeAxis   bool
+	pieValid      bool
+	pieSlices     []pieSlice
+	pieTotal      float64
+	histValid     bool
+	histBins      []chartPoint
+}
+
+func (s *Chart) sameCols(cols []db.ColumnInfo) bool {
+	rest := s.colsOf
+	for _, c := range cols {
+		if !strings.HasPrefix(rest, c.Name) {
+			return false
+		}
+		rest = rest[len(c.Name):]
+		if len(rest) == 0 || rest[0] != '\x00' {
+			return false
+		}
+		rest = rest[1:]
+	}
+	return len(rest) == 0
+}
+
+func (s *Chart) numericColumns(src *Source) []bool {
+	key := src.cacheKey()
+	if s.numericKey == key {
+		return s.numericCols
+	}
+	out := make([]bool, len(src.Cols))
+	for i := range src.Cols {
+		out[i] = columnIsNumeric(src, i, true)
+	}
+	s.numericKey = key
+	s.numericCols = out
+	return out
 }
 
 func columnsKey(cols []db.ColumnInfo) string {
@@ -85,12 +139,15 @@ func (s *Chart) detect(src *Source) {
 	s.colsOf = columnsKey(src.Cols)
 	s.ys = make([]bool, len(src.Cols))
 	s.x, s.hover = "", -1
+	s.ptsKey = chartPointsKey{}
+	s.pieValid, s.histValid = false, false
+	numeric := s.numericColumns(src)
 	if i := slices.IndexFunc(src.Cols, func(c db.ColumnInfo) bool { return isTimeType(c.Type) }); i >= 0 {
 		s.x = src.Cols[i].Name
 	}
 	if s.x == "" {
 		for i, c := range src.Cols {
-			if !columnIsNumeric(src, i, true) {
+			if !numeric[i] {
 				s.x = c.Name
 				break
 			}
@@ -101,7 +158,7 @@ func (s *Chart) detect(src *Source) {
 	}
 	n := 0
 	for i, c := range src.Cols {
-		if c.Name != s.x && columnIsNumeric(src, i, true) && n < 4 {
+		if c.Name != s.x && numeric[i] && n < 4 {
 			s.ys[i] = true
 			n++
 		}
@@ -145,12 +202,27 @@ type chartPoint struct {
 const maxChartPoints = 5000
 
 func (s *Chart) points(src *Source, series []int) (pts []chartPoint, continuous, timeAxis bool) {
+	key := chartPointsKey{
+		sourceKey: src.cacheKey(),
+		colsOf:    s.colsOf,
+		x:         s.x,
+		kind:      s.kind,
+	}
+	if s.ptsKey == key && slices.Equal(s.ptsSeries, series) {
+		return s.pts, s.ptsContinuous, s.ptsTimeAxis
+	}
+	s.ptsKey = key
+	s.ptsSeries = slices.Clone(series)
+	s.pieValid, s.histValid = false, false
+
 	xi := s.xIndex(src)
 	if xi < 0 {
+		s.pts, s.ptsContinuous, s.ptsTimeAxis = nil, false, false
 		return nil, false, false
 	}
+	numeric := s.numericColumns(src)
 	timeAxis = isTimeType(src.Cols[xi].Type)
-	continuous = !banded(s.kind) && (timeAxis || columnIsNumeric(src, xi, true))
+	continuous = !banded(s.kind) && (timeAxis || (xi < len(numeric) && numeric[xi]))
 	for _, row := range src.Rows {
 		if len(pts) == maxChartPoints {
 			break
@@ -183,6 +255,7 @@ func (s *Chart) points(src *Source, series []int) (pts []chartPoint, continuous,
 	if continuous {
 		sort.SliceStable(pts, func(i, j int) bool { return pts[i].x < pts[j].x })
 	}
+	s.pts, s.ptsContinuous, s.ptsTimeAxis = pts, continuous, timeAxis
 	return pts, continuous, timeAxis
 }
 
@@ -282,9 +355,10 @@ func ChartView(c *ui.Context, s *Chart, src *Source) {
 func ChartControls(c *ui.Context, s *Chart, src *Source) {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
-	if s.colsOf != columnsKey(src.Cols) {
+	if !s.sameCols(src.Cols) {
 		s.detect(src)
 	}
+	numeric := s.numericColumns(src)
 	names := lists.Map(src.Cols, func(col db.ColumnInfo) string { return col.Name })
 	ui.Row(c).Padding(widgets.PadBarY, widgets.PadBarX).Gap(10).Wrap().BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
 		if ui.Segmented(c, &s.kind, chartKinds...).Label("Chart type").Changed() {
@@ -294,7 +368,7 @@ func ChartControls(c *ui.Context, s *Chart, src *Source) {
 		ui.Select(c, &s.x, names).Label("X axis")
 		ui.Text(c, "Series").FontSize(widgets.TextSmall).TextColor(pal.Muted)
 		for i, col := range src.Cols {
-			if col.Name == s.x || !columnIsNumeric(src, i, true) {
+			if col.Name == s.x || !numeric[i] {
 				continue
 			}
 			ui.Checkbox(c, &s.ys[i], col.Name)
@@ -306,7 +380,7 @@ func ChartControls(c *ui.Context, s *Chart, src *Source) {
 // its settings say.
 func ChartPlot(c *ui.Context, s *Chart, src *Source) {
 	pal := widgets.PaletteOf(c)
-	if s.colsOf != columnsKey(src.Cols) {
+	if !s.sameCols(src.Cols) {
 		s.detect(src)
 	}
 	series := s.series()
@@ -340,7 +414,7 @@ func ChartPlot(c *ui.Context, s *Chart, src *Source) {
 			pieView(c, s, src, series[0], pts)
 			return
 		case chartHistogram:
-			if pts = histogramBins(pts); len(pts) == 0 {
+			if pts = s.histData(pts); len(pts) == 0 {
 				ui.Text(c, "No values to count.").TextColor(pal.Muted).Padding(16)
 				return
 			}
@@ -352,6 +426,15 @@ func ChartPlot(c *ui.Context, s *Chart, src *Source) {
 			drawXY(c, p, r, kind, names, pts, continuous, timeAxis, px, py, over)
 		})
 	})
+}
+
+func (s *Chart) histData(pts []chartPoint) []chartPoint {
+	if s.histValid {
+		return s.histBins
+	}
+	s.histBins = histogramBins(pts)
+	s.histValid = true
+	return s.histBins
 }
 
 // histogramBins counts the values of a series in about the square root of
@@ -398,32 +481,39 @@ func chartDescription(kind string, names []string, x string, points int) string 
 	return fmt.Sprintf("%s, %d point%s", s, points, widgets.Plural(points))
 }
 
-func pieView(c *ui.Context, s *Chart, src *Source, col int, pts []chartPoint) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	type slice struct {
-		label string
-		v     float64
+func (s *Chart) pieData(pts []chartPoint) ([]pieSlice, float64) {
+	if s.pieValid {
+		return s.pieSlices, s.pieTotal
 	}
-	var slices []slice
+	var out []pieSlice
 	total := 0.0
 	for _, pt := range pts {
 		if pt.ok[0] && pt.ys[0] > 0 {
-			slices = append(slices, slice{pt.label, pt.ys[0]})
+			out = append(out, pieSlice{pt.label, pt.ys[0]})
 			total += pt.ys[0]
 		}
 	}
+	if total > 0 {
+		sort.SliceStable(out, func(i, j int) bool { return out[i].v > out[j].v })
+		if len(out) > 8 {
+			other := 0.0
+			for _, sl := range out[7:] {
+				other += sl.v
+			}
+			out = append(out[:7], pieSlice{"Other", other})
+		}
+	}
+	s.pieSlices, s.pieTotal, s.pieValid = out, total, true
+	return out, total
+}
+
+func pieView(c *ui.Context, s *Chart, src *Source, col int, pts []chartPoint) {
+	th := c.Theme()
+	pal := widgets.PaletteOf(c)
+	slices, total := s.pieData(pts)
 	if total == 0 {
 		ui.Text(c, "A pie needs positive values.").TextColor(pal.Muted).Padding(16)
 		return
-	}
-	sort.SliceStable(slices, func(i, j int) bool { return slices[i].v > slices[j].v })
-	if len(slices) > 8 {
-		other := 0.0
-		for _, sl := range slices[7:] {
-			other += sl.v
-		}
-		slices = append(slices[:7], slice{"Other", other})
 	}
 	ui.Row(c).Grow(1).Padding(16).Gap(24).Children(func() {
 		var parts []string

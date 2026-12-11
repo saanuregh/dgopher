@@ -31,6 +31,7 @@ func (a *App) openModel(p *project.Project, path string) {
 		a.ShowReport(widgets.ErrorReportOf("Could not open the data model", err))
 		return
 	}
+	a.filesChanged(p, modelsSection)
 	a.AddTab(m)
 }
 
@@ -99,6 +100,7 @@ func (f *newModelForm) draw(a *App, c *ui.Context) bool {
 						if _, err := m.Save(path, nil); err != nil {
 							f.err = err.Error()
 						} else {
+							a.filesChanged(f.project, modelsSection)
 							f.open = false
 							a.openModel(f.project, path)
 						}
@@ -188,6 +190,7 @@ func (a *App) buildModel(f *saveModelForm) {
 				f.err = "Could not save the model: " + err.Error()
 				return
 			}
+			a.filesChanged(p, modelsSection)
 			f.open = false
 			a.openModel(p, path)
 			if len(notes) > 0 {

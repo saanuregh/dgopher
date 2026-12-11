@@ -2,6 +2,7 @@ package dataview
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -61,10 +62,19 @@ func (t *TableTab) FilterNamesMasked(filter string) bool {
 // the settings show them; what the user chose in this view comes first.
 func (v *Viewer) maskColumns() {
 	var listed []string
-	if key := v.historyKey(); key != "" {
-		listed = v.source.Conn.Project.HiddenValues[key]
+	if v.source.Table != nil && len(v.source.Conn.Project.HiddenValues) > 0 {
+		listed = v.source.Conn.Project.HiddenValues[v.historyKey()]
 	}
-	auto := !v.a.Settings().ShowSensitive
+	show := v.a.Settings().ShowSensitive
+	if v.maskValid &&
+		v.maskShow == show &&
+		len(v.grid.masked) == len(v.src.Cols) &&
+		slices.Equal(v.maskCols, v.src.Cols) &&
+		slices.Equal(v.maskListed, listed) &&
+		maps.Equal(v.maskChosenCache, v.maskChosen) {
+		return
+	}
+	auto := !show
 	v.grid.masked = make([]bool, len(v.src.Cols))
 	for i, c := range v.src.Cols {
 		masked, chosen := v.maskChosen[c.Name]
@@ -73,6 +83,11 @@ func (v *Viewer) maskColumns() {
 		}
 		v.grid.masked[i] = masked
 	}
+	v.maskValid = true
+	v.maskShow = show
+	v.maskCols = slices.Clone(v.src.Cols)
+	v.maskListed = slices.Clone(listed)
+	v.maskChosenCache = maps.Clone(v.maskChosen)
 }
 
 // MaskedColumns says which columns of a table hide their values, as its
@@ -119,6 +134,7 @@ func (v *Viewer) chooseMask(name string, masked bool) {
 		v.maskChosen = map[string]bool{}
 	}
 	v.maskChosen[name] = masked
+	v.maskValid = false
 }
 
 // setHiddenValues adds a column to the table's hidden values in the
@@ -146,6 +162,7 @@ func (v *Viewer) setHiddenValues(name string, hide bool) {
 		return
 	}
 	delete(v.maskChosen, name)
+	v.maskValid = false
 	verb := "shown"
 	if hide {
 		verb = "hidden"

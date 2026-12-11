@@ -4,7 +4,6 @@
 package dataview
 
 import (
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,10 +47,13 @@ type Grid struct {
 	sortChanged bool
 	Filter      string
 
-	Order    []int // view row → data row
-	orderKey string
-	widths   []float32
-	colsKey  string
+	Order      []int // view row → data row
+	orderKey   orderCacheKey
+	orderSort  []ui.SortOrder
+	orderConds []rowCond
+	orderGen   uint64
+	widths     []float32
+	widthsCols []db.ColumnInfo
 
 	editing *cellEdit
 	// keysBack is set as what had the keys goes by a key, the cell editor
@@ -106,10 +108,14 @@ type Grid struct {
 	valueKey   string
 	valueArea  editor.CodeArea
 	valueShown valueShown
-	// The Grouping panel's columns, and its groups when counted on the
-	// server; groupOnServer counts them there, for a table.
+	// The Grouping panel's columns, its cached groups (client or server),
+	// and its virtual list state; groupOnServer counts them on the server,
+	// for a table.
 	groupCols     []int
 	groupRows     []groupRow
+	groupKey      groupCacheKey
+	groupKeyCols  []int
+	groupList     ui.ListState
 	groupServer   bool
 	groupErr      string
 	groupOnServer func(cols []int, then func([]groupRow, error))
@@ -166,7 +172,7 @@ type Grid struct {
 	recList ui.ListState
 	recRow  int
 	text    string
-	textKey string
+	textKey textCacheKey
 	// viewW is the table's width in the last frame, which fitting the
 	// columns to the screen shares out.
 	viewW float32
@@ -218,9 +224,11 @@ func (g *Grid) reset() {
 	g.SelRow = -1
 	g.setCursorCol(0)
 	g.selection.Clear()
-	g.Order, g.orderKey, g.widths, g.colsKey = nil, "", nil, ""
+	g.Order, g.widths, g.widthsCols = nil, nil, nil
+	g.invalidateOrder()
 	g.hidden, g.pinned, g.conds = nil, nil, nil
-	g.refsRow, g.refsShown, g.groupRows, g.valueKey = -1, nil, nil, ""
+	g.refsRow, g.refsShown, g.groupRows, g.groupServer, g.valueKey = -1, nil, nil, false, ""
+	g.groupKey, g.groupKeyCols, g.groupList = groupCacheKey{}, nil, ui.ListState{}
 	g.gen++
 	// Edits kept for undo name rows by their place: other rows now.
 	g.undoStack, g.redoStack = nil, nil
@@ -238,17 +246,30 @@ func colIndex(id string, n int) (int, bool) {
 	return i, err == nil && i >= 0 && i < n
 }
 
+// invalidateOrder forces ViewOrder to recompute on the next call.
+func (g *Grid) invalidateOrder() { g.orderKey = orderCacheKey{} }
+
 // ViewOrder returns the data rows in the order shown, filtered.
 func (g *Grid) ViewOrder(src *Source) []int {
 	inserted := 0
 	if g.edits != nil {
 		inserted = len(g.edits.inserted)
 	}
-	key := fmt.Sprintf("%d/%d/%v/%s/%v", len(src.Rows), inserted, sortKeys(g.sort, len(src.Cols)), g.Filter, g.conds)
-	if key == g.orderKey && g.Order != nil {
+	key := orderCacheKey{
+		sourceKey:  src.cacheKey(),
+		inserted:   inserted,
+		filter:     g.Filter,
+		serverSort: g.serverSort,
+	}
+	if g.Order != nil && g.orderKey == key &&
+		sortKeysEqual(g.sort, len(src.Cols), g.orderSort) &&
+		condsEqual(g.conds, g.orderConds) {
 		return g.Order
 	}
 	g.orderKey = key
+	g.orderSort = sortKeys(g.sort, len(src.Cols))
+	g.orderConds = cloneConds(g.conds)
+	g.orderGen++
 	g.Order = g.Order[:0]
 	filter := strings.ToLower(strings.TrimSpace(g.Filter))
 	for i, row := range src.Rows {
@@ -257,9 +278,9 @@ func (g *Grid) ViewOrder(src *Source) []int {
 		}
 		g.Order = append(g.Order, i)
 	}
-	if keys := sortKeys(g.sort, len(src.Cols)); len(keys) > 0 && !g.serverSort {
+	if len(g.orderSort) > 0 && !g.serverSort {
 		slices.SortStableFunc(g.Order, func(x, y int) int {
-			for _, k := range keys {
+			for _, k := range g.orderSort {
 				col, _ := strconv.Atoi(k.Column)
 				c := compareValues(src.Rows[x][col], src.Rows[y][col])
 				if k.Descending {
@@ -283,11 +304,10 @@ func (g *Grid) ViewOrder(src *Source) []int {
 
 // columnWidths sizes the columns to their names and first rows.
 func (g *Grid) columnWidths(src *Source) []float32 {
-	key := fmt.Sprint(len(src.Cols), src.Cols)
-	if key == g.colsKey && g.widths != nil {
+	if g.widths != nil && slices.Equal(g.widthsCols, src.Cols) {
 		return g.widths
 	}
-	g.colsKey = key
+	g.widthsCols = slices.Clone(src.Cols)
 	g.widths = make([]float32, len(src.Cols))
 	for i, col := range src.Cols {
 		n := len([]rune(col.Name)) + 2

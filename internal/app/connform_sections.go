@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"dgopher/internal/db"
 	"dgopher/internal/project"
@@ -458,12 +459,32 @@ func colorField(c *ui.Context, f *connForm) {
 func (f *connForm) fileError() string {
 	p := strings.TrimSpace(f.cfg.Database)
 	if p == "" || p == ":memory:" {
+		f.fileErr = fileErrCache{}
 		return ""
 	}
-	if _, err := os.Stat(db.ExpandPath(p)); err != nil {
-		return "No such file"
+	now := time.Now()
+	if f.now != nil {
+		now = f.now()
 	}
-	return ""
+	if !f.fileErr.checkedAt.IsZero() &&
+		f.fileErr.path == p &&
+		f.fileErr.engine == f.engine &&
+		f.fileErr.readOnly == f.cfg.ReadOnly &&
+		now.Sub(f.fileErr.checkedAt) < fileStatTTL {
+		return f.fileErr.err
+	}
+	msg := ""
+	if _, err := os.Stat(db.ExpandPath(p)); err != nil {
+		msg = "No such file"
+	}
+	f.fileErr = fileErrCache{
+		path:      p,
+		engine:    f.engine,
+		readOnly:  f.cfg.ReadOnly,
+		checkedAt: now,
+		err:       msg,
+	}
+	return msg
 }
 
 func envHelp(e db.Environment) string {

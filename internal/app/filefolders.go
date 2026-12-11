@@ -24,7 +24,15 @@ import (
 // folders by name, then its files, by name or, as the section is sorted,
 // the last changed first.
 func (a *App) fileFolderChildren(p *project.Project, s fileSection, folder string) []navNode {
-	l := a.sectionFiles(p, s)
+	var l project.Listing
+	var rf readFiles
+	isQueries := s.heading == nodeQueries
+	if isQueries {
+		l = queryListing(p)
+	} else {
+		rf = a.readFiles(p, s)
+		l = rf.Listing
+	}
 	byName := func(x, y string) int { return cmp.Compare(strings.ToLower(x), strings.ToLower(y)) }
 	inFolder := func(paths []string) []string {
 		var out []string
@@ -37,20 +45,18 @@ func (a *App) fileFolderChildren(p *project.Project, s fileSection, folder strin
 	}
 	folders, files := inFolder(l.Folders), inFolder(l.Files)
 	slices.SortStableFunc(folders, func(x, y string) int { return byName(project.FolderBase(x), project.FolderBase(y)) })
-	// Each file's key is read once: reading it checks its section's
-	// folders on disk.
 	if a.sortedByModified(s) {
-		modified := map[string]time.Time{}
-		for _, f := range files {
-			modified[f] = a.fileModified(p, s, f)
+		mod := func(f string) time.Time { return rf.Modified[f] }
+		if isQueries {
+			mod = func(f string) time.Time { return p.FileConnections[f].Mod }
 		}
-		slices.SortStableFunc(files, func(x, y string) int { return modified[y].Compare(modified[x]) })
+		slices.SortStableFunc(files, func(x, y string) int { return mod(y).Compare(mod(x)) })
 	} else {
-		names := map[string]string{}
-		for _, f := range files {
-			names[f] = a.fileName(p, s, f)
+		name := rf.name
+		if isQueries {
+			name = func(f string) string { return a.fileName(p, s, f) }
 		}
-		slices.SortStableFunc(files, func(x, y string) int { return byName(names[x], names[y]) })
+		slices.SortStableFunc(files, func(x, y string) int { return byName(name(x), name(y)) })
 	}
 	var out []navNode
 	for _, f := range folders {

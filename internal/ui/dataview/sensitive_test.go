@@ -50,3 +50,55 @@ func TestHiddenValues(t *testing.T) {
 		t.Fatal("the setting does not show sensitive values")
 	}
 }
+
+// maskColumns reuses its cached []bool across unchanged frames and
+// invalidates when ShowSensitive, maskChosen, project HiddenValues, or
+// src.Cols change.
+func TestMaskColumnsCache(t *testing.T) {
+	a, tt, cn := designHost(t)
+	cn.DB().SQL.Exec(`ALTER TABLE items ADD COLUMN api_token TEXT`)
+	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}, PageData)
+	v := a.Tabs[0].(*TableTab).view
+	testutil.WaitFor(t, tt, "the rows", func() bool { return len(v.src.Rows) == 2 })
+
+	tok := slices.IndexFunc(v.src.Cols, func(c db.ColumnInfo) bool { return c.Name == "api_token" })
+	if !v.grid.isMasked(tok) {
+		t.Fatalf("expected api_token to be masked")
+	}
+	ptr := &v.grid.masked[0]
+	tt.Frame()
+	if &v.grid.masked[0] != ptr {
+		t.Fatalf("maskColumns cache missed on unchanged frame")
+	}
+
+	// Toggling ShowSensitive invalidates the cache.
+	a.Settings().ShowSensitive = true
+	tt.Frame()
+	if &v.grid.masked[0] == ptr || v.grid.isMasked(tok) {
+		t.Fatalf("maskColumns did not invalidate on ShowSensitive toggle")
+	}
+	ptr = &v.grid.masked[0]
+	tt.Frame()
+	if &v.grid.masked[0] != ptr {
+		t.Fatalf("maskColumns cache missed after ShowSensitive toggle")
+	}
+
+	// Per-column choice invalidates the cache.
+	v.chooseMask("api_token", true)
+	tt.Frame()
+	if &v.grid.masked[0] == ptr || !v.grid.isMasked(tok) {
+		t.Fatalf("maskColumns did not invalidate on chooseMask")
+	}
+
+	// Changing src.Cols invalidates the cache.
+	ptr = &v.grid.masked[0]
+	v.src.Cols = append(slices.Clone(v.src.Cols), db.ColumnInfo{Name: "password", Type: "TEXT"})
+	for i := range v.src.Rows {
+		v.src.Rows[i] = append(v.src.Rows[i], "secret")
+	}
+	a.Settings().ShowSensitive = false
+	v.maskColumns()
+	if &v.grid.masked[0] == ptr || len(v.grid.masked) != len(v.src.Cols) || !v.grid.isMasked(len(v.src.Cols)-1) {
+		t.Fatalf("maskColumns did not invalidate on src.Cols change: %v", v.grid.masked)
+	}
+}

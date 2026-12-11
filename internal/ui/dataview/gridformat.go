@@ -28,7 +28,8 @@ type statsKey struct {
 	src                         *Source
 	selGen, gen, chosen, selRow int
 	cells                       ui.ColumnRange
-	cols, orderKey              string
+	cols                        string
+	orderGen                    uint64
 	edits                       *pendingEdits
 	editCount, undo, redo       int
 }
@@ -51,7 +52,7 @@ func (g *Grid) statsKey(src *Source, cols []int) statsKey {
 	}
 	return statsKey{
 		src: src, selGen: g.selGen, gen: g.gen, chosen: g.selection.Len(), selRow: g.SelRow,
-		cells: g.List.Cells, cols: string(b), orderKey: g.orderKey,
+		cells: g.List.Cells, cols: string(b), orderGen: g.orderGen,
 		edits: g.edits, editCount: g.edits.count(), undo: len(g.undoStack), redo: len(g.redoStack),
 	}
 }
