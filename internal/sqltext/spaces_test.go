@@ -15,6 +15,7 @@ var (
 )
 
 func TestServerSpaces(t *testing.T) {
+	t.Parallel()
 	spaced := []Kind{Keyword, Number}
 	for _, r := range sqlServerSpaces {
 		t.Run(fmt.Sprintf("TSQL U+%04X", r), func(t *testing.T) {

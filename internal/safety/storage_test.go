@@ -36,6 +36,7 @@ func reviewWithStorage(cfg *db.Config, sql ...string) Verdict {
 }
 
 func TestCopyToProductionBucketTypesCredential(t *testing.T) {
+	t.Parallel()
 	dev := &db.Config{Name: "files", Engine: db.DuckDB, Env: db.Development}
 	prod := &db.Config{Name: "warehouse", Engine: db.DuckDB, Env: db.Production}
 	const copyOut = "COPY (SELECT * FROM orders) TO 's3://prod-lake/exports/orders.parquet'"
@@ -79,6 +80,7 @@ func TestCopyToProductionBucketTypesCredential(t *testing.T) {
 }
 
 func TestCopyToStagingBucketAsks(t *testing.T) {
+	t.Parallel()
 	cfg := &db.Config{Name: "files", Engine: db.DuckDB, Env: db.Development}
 	v := reviewWithStorage(cfg, "COPY orders TO 's3://stg-lake/orders.csv'")
 	want := []string{"COPY writes to s3://stg-lake/orders.csv, signed by stg-lake (Staging)"}
@@ -88,6 +90,7 @@ func TestCopyToStagingBucketAsks(t *testing.T) {
 }
 
 func TestCopyToDevBucketNothing(t *testing.T) {
+	t.Parallel()
 	cfg := &db.Config{Name: "files", Engine: db.DuckDB, Env: db.Development}
 	for _, sql := range []string{
 		"COPY orders TO 's3://dev-lake/orders.csv'",
@@ -110,6 +113,7 @@ func TestCopyToDevBucketNothing(t *testing.T) {
 // Statements that name no cloud URL get the verdict they always had,
 // and the signer is not asked.
 func TestNoCloudURLUnchanged(t *testing.T) {
+	t.Parallel()
 	asked := func(string) (string, db.Environment, bool) {
 		t.Fatal("the signer was asked")
 		return "", "", false
@@ -153,6 +157,7 @@ func TestNoCloudURLUnchanged(t *testing.T) {
 // Agreeing to a typed name covers a later verdict that types one too,
 // as a file's survey and its run compare them.
 func TestTypedNameCovers(t *testing.T) {
+	t.Parallel()
 	bucket := Verdict{Confirm: true, TypeName: true, TypeWhat: "prod-lake"}
 	conn := Verdict{Confirm: true, TypeName: true}
 	if !conn.Covers(bucket) || !bucket.Covers(conn) || !bucket.Covers(Verdict{Confirm: true}) {

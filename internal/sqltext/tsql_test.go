@@ -8,6 +8,7 @@ import (
 )
 
 func TestTSQLQuoting(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		src  string
@@ -62,6 +63,7 @@ func TestTSQLQuoting(t *testing.T) {
 }
 
 func TestTSQLParams(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		src  string
 		want []string
@@ -83,6 +85,7 @@ func TestTSQLParams(t *testing.T) {
 }
 
 func TestTSQLSplit(t *testing.T) {
+	t.Parallel()
 	blank, semicolon := BlankLineAndSemicolon, SemicolonOnly
 	tests := []struct {
 		name string
@@ -151,6 +154,7 @@ func TestTSQLSplit(t *testing.T) {
 }
 
 func TestTSQLClassify(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		src       string
 		class     Class
@@ -375,6 +379,7 @@ func TestTSQLClassify(t *testing.T) {
 }
 
 func TestTSQLClassifyReasons(t *testing.T) {
+	t.Parallel()
 	tests := []struct{ src, reason string }{
 		{"create procedure p as delete from t", routineHolds},
 		{"exec ('drop table t')", "the SQL it runs is dangerous: "},
@@ -389,6 +394,7 @@ func TestTSQLClassifyReasons(t *testing.T) {
 }
 
 func TestTSQLFormat(t *testing.T) {
+	t.Parallel()
 	got := FormatWith("select date, [select] from t where money = 1\ngo\nexec p", TSQL, SplitOptions{})
 	want := "SELECT\n  date,\n  [select]\nFROM t\nWHERE money = 1\n\ngo\n\nEXEC p"
 	if got != want {
@@ -405,6 +411,7 @@ func TestTSQLFormat(t *testing.T) {
 }
 
 func TestTSQLKeywordsAndFunctions(t *testing.T) {
+	t.Parallel()
 	kw := Keywords(TSQL)
 	for _, k := range []string{"SELECT", "GO", "MERGE", "NVARCHAR", "RAISERROR", "WAITFOR"} {
 		if !slices.Contains(kw, k) {
@@ -441,6 +448,7 @@ func FuzzTSQL(f *testing.F) {
 // The editor runs StatementAtWith's statement at the caret, and each of
 // SplitWith's in a selection or script: in T-SQL, a batch.
 func TestTSQLStatementAtIsTheBatch(t *testing.T) {
+	t.Parallel()
 	src := "declare @x int = 1;\nset @x += 1;\nselect @x;\nGO\nselect 2"
 	for _, caret := range []int{0, strings.Index(src, "set"), strings.Index(src, "select @x") + 3} {
 		st, ok := StatementAtWith(src, caret, TSQL, SplitOptions{})
@@ -460,6 +468,7 @@ func TestTSQLStatementAtIsTheBatch(t *testing.T) {
 // Completion and the result grid's table read a bracketed name with its
 // ]] as one ].
 func TestTSQLBracketNamesDecoded(t *testing.T) {
+	t.Parallel()
 	src := "SELECT * FROM [s]]x].[a]]b] AS [c]]d] WHERE [c]]d]."
 	ctx := CompletionAt(src, len(src), TSQL)
 	if ctx.Qualifier != "c]d" || len(ctx.Tables) != 1 || ctx.Tables[0].Name != "a]b" || ctx.Tables[0].Schema != "s]x" || ctx.Tables[0].Alias != "c]d" {

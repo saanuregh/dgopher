@@ -6,6 +6,7 @@ import (
 )
 
 func TestTableAlias(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name  string
 		taken []string
@@ -30,6 +31,7 @@ func TestTableAlias(t *testing.T) {
 // A table typed in a query's FROM or JOIN may take an alias; one that
 // DELETE, INSERT, UPDATE or SHOW names does not.
 func TestCompletionInQueryFrom(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		sql  string
 		want bool

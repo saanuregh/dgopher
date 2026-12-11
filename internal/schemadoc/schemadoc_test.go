@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"dgopher/internal/db"
@@ -148,10 +149,10 @@ func TestScriptRecreatesSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var calls int
-	s, err := Read(ctx, from, objs, items, true, func(done, total int) { calls++ })
-	if err != nil || calls != len(objs)+len(items) {
-		t.Fatal(calls, err)
+	var calls atomic.Int32
+	s, err := Read(ctx, from, objs, items, true, func(done, total int) { calls.Add(1) })
+	if err != nil || int(calls.Load()) != len(objs)+len(items) {
+		t.Fatal(calls.Load(), err)
 	}
 	script := Script(s)
 	to := open("to.sqlite")

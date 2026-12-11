@@ -18,6 +18,7 @@ func codeTokens(src string) []Token {
 }
 
 func TestSplitTopLevel(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		src  string
 		want []string // each part's token texts joined by spaces
@@ -49,6 +50,7 @@ func TestSplitTopLevel(t *testing.T) {
 // isSep is asked about each top-level token once, in order, so a separator
 // rule can keep state, as splitTop's BETWEEN rule does.
 func TestSplitTopLevelAsksInOrder(t *testing.T) {
+	t.Parallel()
 	toks := codeTokens("a (b) c")
 	var asked []int
 	splitTopLevel(toks, depths(toks), func(i int) bool {
@@ -61,6 +63,7 @@ func TestSplitTopLevelAsksInOrder(t *testing.T) {
 }
 
 func TestSplitAtDropsEmptyParts(t *testing.T) {
+	t.Parallel()
 	toks := codeTokens("a, , b c")
 	got := splitAt(toks, depths(toks), 10)
 	if want := [][2]int{{10, 11}, {13, 15}}; !slices.Equal(got, want) {
@@ -69,6 +72,7 @@ func TestSplitAtDropsEmptyParts(t *testing.T) {
 }
 
 func TestMatchingParenAndSkipParens(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		src  string
 		open int

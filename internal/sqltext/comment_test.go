@@ -3,6 +3,7 @@ package sqltext
 import "testing"
 
 func TestCommentText(t *testing.T) {
+	t.Parallel()
 	for _, end := range []string{"\n", "\r", "\v", "\f", "\x00", "\x1b", "\x7f", "\u0085", " ", " "} {
 		if got := commentText("a" + end + "DROP TABLE victims;"); got != "a DROP TABLE victims;" {
 			t.Errorf("%q: got %q", end, got)
@@ -16,6 +17,7 @@ func TestCommentText(t *testing.T) {
 }
 
 func TestLineComment(t *testing.T) {
+	t.Parallel()
 	if got := LineComment("plain text"); got != "-- plain text" {
 		t.Errorf("got %q", got)
 	}

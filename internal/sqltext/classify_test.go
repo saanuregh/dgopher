@@ -10,6 +10,7 @@ import (
 )
 
 func TestClassify(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		d         Dialect
 		src       string
@@ -126,6 +127,7 @@ func TestClassify(t *testing.T) {
 }
 
 func TestClassifyReason(t *testing.T) {
+	t.Parallel()
 	if r := Classify("delete from t", Generic).Reason; r != "DELETE without WHERE affects every row" {
 		t.Fatalf("reason = %q", r)
 	}
@@ -135,6 +137,7 @@ func TestClassifyReason(t *testing.T) {
 }
 
 func TestClassifyAuditCases(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		d         Dialect
 		src       string
@@ -190,6 +193,7 @@ func TestClassifyAuditCases(t *testing.T) {
 }
 
 func TestClassifyMultiStatement(t *testing.T) {
+	t.Parallel()
 	a := Classify("SELECT 1; DELETE FROM t WHERE id = 1", Postgres)
 	if a.Class != Write || !a.Dangerous || a.Verb != "SELECT" || a.Reason != "the text holds more than one statement" {
 		t.Fatalf("got %+v", a)
@@ -209,6 +213,7 @@ func TestClassifyMultiStatement(t *testing.T) {
 }
 
 func TestClassifySideEffectReason(t *testing.T) {
+	t.Parallel()
 	a := Classify("SELECT pg_catalog.pg_terminate_backend(1)", Postgres)
 	if a.Class != Write || a.Dangerous || a.Verb != "SELECT" || a.Reason != "calls pg_terminate_backend, which has side effects" {
 		t.Fatalf("got %+v", a)
@@ -225,6 +230,7 @@ func TestClassifySideEffectReason(t *testing.T) {
 }
 
 func TestClassifyReadsNotBlocked(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		d     Dialect
 		src   string
@@ -293,6 +299,7 @@ func TestClassifyReadsNotBlocked(t *testing.T) {
 // A routine whose body closes before the end of its statement holds more
 // than the routine, whatever the splitter made of it.
 func TestClassifyRoutineBodyBackstop(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		d         Dialect
 		src       string
@@ -315,6 +322,7 @@ func TestClassifyRoutineBodyBackstop(t *testing.T) {
 }
 
 func TestClassifyUnicodeEscapedCalls(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		src   string
 		class Class
@@ -334,6 +342,7 @@ func TestClassifyUnicodeEscapedCalls(t *testing.T) {
 }
 
 func TestClassifySetDefaultRole(t *testing.T) {
+	t.Parallel()
 	for src, class := range map[string]Class{
 		"SET DEFAULT ROLE ALL TO 'u'@'%'": Write,
 		"set default role none to u":      Write,
@@ -351,6 +360,7 @@ func TestClassifySetDefaultRole(t *testing.T) {
 // what lies between: a destructive statement in a routine's text keeps
 // its danger, whether or not the body was real.
 func TestClassifyRoutineBodyKeepsInnerDanger(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		d   Dialect
 		sql string
@@ -371,6 +381,7 @@ func TestClassifyRoutineBodyKeepsInnerDanger(t *testing.T) {
 // Statements that lose rows or values without a DROP or a WHERE left out
 // are dangerous too; a SELECT that locks its rows is as a write.
 func TestClassifyLosesData(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		d         Dialect
 		sql       string
@@ -429,6 +440,7 @@ func TestClassifyLosesData(t *testing.T) {
 // Code quoted as a string, a DO block's or a routine's body, keeps the
 // danger of the statements it holds, and of the strings it EXECUTEs.
 func TestClassifyDollarBodies(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		d         Dialect
 		sql       string
@@ -494,6 +506,7 @@ func TestClassifyDollarBodies(t *testing.T) {
 
 // PREPARE keeps the danger of the statement it prepares.
 func TestClassifyPrepare(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		d         Dialect
 		sql       string
@@ -521,6 +534,7 @@ func TestClassifyPrepare(t *testing.T) {
 
 // A rule keeps the danger of its action.
 func TestClassifyCreateRule(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		sql       string
 		dangerous bool
@@ -542,6 +556,7 @@ func TestClassifyCreateRule(t *testing.T) {
 // A MERGE's WHEN … THEN DELETE or UPDATE is one of its actions, not a
 // statement of its own, in a routine's body as anywhere.
 func TestBeginAtomicMergeNotDangerous(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		sql       string
 		dangerous bool
@@ -559,6 +574,7 @@ func TestBeginAtomicMergeNotDangerous(t *testing.T) {
 
 // DuckDB settings that name a file write to it: they are writes.
 func TestClassifyDuckDBFileSettings(t *testing.T) {
+	t.Parallel()
 	for src, class := range map[string]Class{
 		"SET log_query_path = '/tmp/q.log'":        Write,
 		"SET profiling_output TO '/tmp/p.json'":    Write,
@@ -578,6 +594,7 @@ func TestClassifyDuckDBFileSettings(t *testing.T) {
 // could start a statement: hostile text of a few hundred bytes classifies
 // at once, and text read more than that counts as dangerous, unread.
 func TestClassifyNestedCodeTime(t *testing.T) {
+	t.Parallel()
 	thenElse := "DO TAG BEGIN IF a " + strings.Repeat("THEN DO ELSE DO ", 6) + "THEN INNER; END IF; END TAG"
 	routine := "CREATE FUNCTION f() RETURNS void AS TAG BEGIN " + strings.Repeat("IF a THEN CREATE FUNCTION f() ", 6) + "IF a THEN INNER; END IF; END TAG LANGUAGE plpgsql"
 	for _, c := range []struct {
@@ -640,6 +657,7 @@ func nest(levels int, template, inner string) string {
 // NO_BACKSLASH_ESCAPES makes it a character and its ANSI_QUOTES makes
 // "…" a name. Text is read under every rule its engine can switch to.
 func TestClassifyEscapeModes(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		d         Dialect
 		src       string
@@ -671,6 +689,7 @@ func TestClassifyEscapeModes(t *testing.T) {
 // MySQL's executable comments are code or text as each quoting rule reads
 // where the strings around them end.
 func TestClassifyExecutableEscapeModes(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		src  string
 		read bool
@@ -699,6 +718,7 @@ func TestClassifyExecutableEscapeModes(t *testing.T) {
 // connections. Not valid MySQL, but it must not read as less than its
 // default reading does.
 func TestClassifyStrictestKeepsClass(t *testing.T) {
+	t.Parallel()
 	src := `WITH x AS (PREPARE s FROM 'DELETE FROM t \''' WHERE id=1') SELECT 1 FOR UPDATE /* ' ) SELECT 1 */`
 	def := classifyQuoted(UnwrapExecutable(src), MySQL, defaultQuoting(MySQL))
 	got := ClassifyExecutable(src, MySQL)
@@ -711,6 +731,7 @@ func TestClassifyStrictestKeepsClass(t *testing.T) {
 // skips, and MariaDB's, which MySQL skips, are read both ways: what one
 // hides from the other counts.
 func TestClassifyExecutableVersions(t *testing.T) {
+	t.Parallel()
 	for src, want := range map[string]Class{
 		"/*M!999999 SELECT */ DELETE FROM t WHERE id = 1":           Write,
 		"/*!99999 SELECT */ DELETE FROM t WHERE id = 1":             Write,
@@ -763,6 +784,7 @@ func TestClassifyExecutableVersions(t *testing.T) {
 // MySQL ends an ordinary comment inside an executable one at its own */,
 // and runs what follows: it is code, not comment.
 func TestUnwrapExecutableNestedComment(t *testing.T) {
+	t.Parallel()
 	src := "SELECT 1 /*! , 2 /* x */ , 3 */ , 4"
 	commas := 0
 	for _, tok := range Tokenize(UnwrapExecutable(src), MySQL) {
@@ -779,6 +801,7 @@ func TestUnwrapExecutableNestedComment(t *testing.T) {
 // statement and a quoted DEBUG keeps a bundle, as the servers read them. A
 // U& name, or one with a UESCAPE, is not decoded, so it counts as both.
 func TestClassifyExplainQuotedOptions(t *testing.T) {
+	t.Parallel()
 	for src, want := range map[string]Class{
 		`EXPLAIN ("analyze") DELETE FROM t WHERE id = 1`:                   Write,
 		`EXPLAIN ("analyze", "verbose") DELETE FROM t WHERE id = 1`:        Write,
@@ -803,6 +826,7 @@ func TestClassifyExplainQuotedOptions(t *testing.T) {
 // strictest of it and its statement counts. An array's subscript is no
 // statement.
 func TestClassifyBracketStatements(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		src       string
 		class     Class

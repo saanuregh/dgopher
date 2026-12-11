@@ -2,6 +2,7 @@ package redis
 
 import (
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,15 +13,15 @@ import (
 // A scan that runs out of time keeps the keys it found and goes on from
 // where it stopped, and still counts the database's keys.
 func TestScanTimeoutKeepsKeysFound(t *testing.T) {
-	scans := 0
+	var scans atomic.Int32
 	f := newFakeRedis(t, func(args []string) any {
 		switch args[0] {
 		case "SCAN":
-			scans++
+			n := scans.Add(1)
 			if args[1] == "0" {
 				return []any{"5", []string{"a", "b", "c"}}
 			}
-			if scans == 2 {
+			if n == 2 {
 				time.Sleep(600 * time.Millisecond)
 			}
 			return []any{"0", []string{"d"}}

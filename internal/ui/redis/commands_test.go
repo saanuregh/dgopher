@@ -49,9 +49,9 @@ func TestGuardedRunAuditsRedacted(t *testing.T) {
 		a.Confirm = nil
 	}
 	testutil.WaitFor(t, tt, "the audit", func() bool {
-		return slices.ContainsFunc(a.Events, func(e audit.Event) bool { return strings.HasPrefix(e.Statement, "CONFIG SET") })
+		return slices.ContainsFunc(a.RecordedEvents(), func(e audit.Event) bool { return strings.HasPrefix(e.Statement, "CONFIG SET") })
 	})
-	for _, e := range a.Events {
+	for _, e := range a.RecordedEvents() {
 		if strings.Contains(e.Statement, "hunter2") {
 			t.Fatalf("the audit holds the secret: %q", e.Statement)
 		}

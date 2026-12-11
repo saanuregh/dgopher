@@ -10,6 +10,7 @@ import (
 const multiByte = `SELECT 'é日本🙂' AS café, "naïve" FROM t -- 日本`
 
 func TestTokenizeByteOffsets(t *testing.T) {
+	t.Parallel()
 	for _, d := range []Dialect{Generic, Postgres, MySQL, ClickHouse, SQLite} {
 		toks := Tokenize(multiByte, d)
 		checkCoverage(t, multiByte, toks)
@@ -36,6 +37,7 @@ func TestTokenizeByteOffsets(t *testing.T) {
 }
 
 func TestTokenizeExecutableByteOffsets(t *testing.T) {
+	t.Parallel()
 	src := "SELECT '日本' /*!40101 , café */, 🙂x"
 	toks := TokenizeExecutable(src, MySQL)[0]
 	text := UnwrapExecutable(src)
@@ -56,6 +58,7 @@ func hasToken(toks []Token, start, end int) bool {
 }
 
 func TestSplitByteOffsets(t *testing.T) {
+	t.Parallel()
 	src := "select 'é日本🙂';\nselect café from t;\n\nselect \"naïve\""
 	stmts := SplitWith(src, Postgres, SplitOptions{})
 	want := []string{"select 'é日本🙂'", "select café from t", "select \"naïve\""}
@@ -77,6 +80,7 @@ func TestSplitByteOffsets(t *testing.T) {
 }
 
 func TestCompletionAtByteOffsets(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		src, prefix, qualifier string
 	}{
@@ -94,6 +98,7 @@ func TestCompletionAtByteOffsets(t *testing.T) {
 }
 
 func TestParamsByteOffsets(t *testing.T) {
+	t.Parallel()
 	src := "select '日本🙂', café, :id, ${naïve}"
 	got := Params(src, Postgres)
 	want := []string{":id", "${naïve}"}
@@ -116,6 +121,7 @@ func TestParamsByteOffsets(t *testing.T) {
 }
 
 func TestChangeCaseByteOffsets(t *testing.T) {
+	t.Parallel()
 	src := "select 'é日本🙂', café, naïve from t"
 	from := strings.Index(src, "café")
 	to := strings.Index(src, " from")
@@ -129,6 +135,7 @@ func TestChangeCaseByteOffsets(t *testing.T) {
 }
 
 func TestToggleCommentByteOffsets(t *testing.T) {
+	t.Parallel()
 	src := "select '日本'\nselect 🙂, café\nfrom t"
 	at := strings.Index(src, "café")
 	got, s, e := ToggleComment(src, at, at)
@@ -141,6 +148,7 @@ func TestToggleCommentByteOffsets(t *testing.T) {
 }
 
 func TestFormatRangeByteOffsets(t *testing.T) {
+	t.Parallel()
 	src := "select 'é日本🙂';\nselect café from t;\n\nselect  3"
 	at := strings.Index(src, "café")
 	text, s, e := FormatRange(src, at, at+len("café"), Generic, SplitOptions{})
@@ -156,6 +164,7 @@ func TestFormatRangeByteOffsets(t *testing.T) {
 // Invalid UTF-8 is read byte by byte, each invalid byte a name character
 // as U+FFFD would be, and never panics.
 func TestInvalidUTF8(t *testing.T) {
+	t.Parallel()
 	for _, d := range []Dialect{Generic, Postgres, MySQL, ClickHouse, SQLite} {
 		for _, src := range []string{"select '\xff', a\xffb from t", "\xff", "select \"\xff\" from t\xe6", "a\xe6\x97"} {
 			toks := Tokenize(src, d)

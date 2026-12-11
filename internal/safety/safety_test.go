@@ -13,6 +13,7 @@ import (
 )
 
 func TestReviewSQL(t *testing.T) {
+	t.Parallel()
 	dev := &db.Config{Name: "dev", Engine: db.Postgres, Env: db.Development}
 	staging := &db.Config{Name: "stg", Engine: db.Postgres, Env: db.Staging}
 	prod := &db.Config{Name: "prod", Engine: db.Postgres, Env: db.Production}
@@ -94,6 +95,7 @@ func TestReviewSQL(t *testing.T) {
 }
 
 func TestDisablesReadOnlyEscapes(t *testing.T) {
+	t.Parallel()
 	ro := &db.Config{Name: "pg", Engine: db.Postgres, ReadOnly: true}
 	for _, sql := range []string{
 		`SET U&"default_transaction_read_onl\0079" = off`,
@@ -116,6 +118,7 @@ func TestDisablesReadOnlyEscapes(t *testing.T) {
 }
 
 func TestDisablesReadOnlyClickHouseEscapes(t *testing.T) {
+	t.Parallel()
 	ro := &db.Config{Name: "ch", Engine: db.ClickHouse, ReadOnly: true}
 	for _, sql := range []string{
 		"SET `read\\x6fnly` = 0",
@@ -134,6 +137,7 @@ func TestDisablesReadOnlyClickHouseEscapes(t *testing.T) {
 // server, the server may skip: a read-only connection refuses what either
 // reading writes.
 func TestVersionedExecutableCommentHidesNothing(t *testing.T) {
+	t.Parallel()
 	for _, e := range []db.Engine{db.MySQL, db.MariaDB, db.TiDB} {
 		ro := &db.Config{Name: "ro", Engine: e, ReadOnly: true}
 		for _, sql := range []string{
@@ -156,6 +160,7 @@ func TestVersionedExecutableCommentHidesNothing(t *testing.T) {
 }
 
 func TestDisablesReadOnlyQuoting(t *testing.T) {
+	t.Parallel()
 	sql := `SELECT 'a\' ; SET SESSION TRANSACTION READ WRITE -- '`
 	if !disablesReadOnly(sql, db.LexDialect(db.MySQL)) {
 		t.Errorf("not seen: %s", sql)
@@ -165,6 +170,7 @@ func TestDisablesReadOnlyQuoting(t *testing.T) {
 // DuckDB's access_mode and an ATTACH's READ_WRITE hold the read-only mode
 // too.
 func TestDisablesReadOnly(t *testing.T) {
+	t.Parallel()
 	ro := &db.Config{Name: "duck", Engine: db.DuckDB, ReadOnly: true}
 	for _, sql := range []string{
 		"SET access_mode = 'READ_WRITE'",
@@ -184,6 +190,7 @@ func TestDisablesReadOnly(t *testing.T) {
 // DuckDB settings that name a file to write are writes: read-only
 // connections refuse them and production asks first.
 func TestDuckDBFileSettings(t *testing.T) {
+	t.Parallel()
 	ro := &db.Config{Name: "duck", Engine: db.DuckDB, ReadOnly: true}
 	prod := &db.Config{Name: "duck", Engine: db.DuckDB, Env: db.Production}
 	dev := &db.Config{Name: "duck", Engine: db.DuckDB, Env: db.Development}
@@ -208,6 +215,7 @@ func TestDuckDBFileSettings(t *testing.T) {
 }
 
 func TestReviewRedis(t *testing.T) {
+	t.Parallel()
 	prod := &db.Config{Name: "cache", Engine: db.Redis, Env: db.Production}
 	ro := &db.Config{Name: "cache", Engine: db.Redis, Env: db.Development, ReadOnly: true}
 	dev := &db.Config{Name: "cache", Engine: db.Redis, Env: db.Development}
@@ -231,6 +239,7 @@ func TestReviewRedis(t *testing.T) {
 }
 
 func TestRedisStatefulCommandsRefused(t *testing.T) {
+	t.Parallel()
 	cfg := &db.Config{Name: "cache", Engine: db.Redis}
 	for _, cmd := range [][]string{{"SELECT", "3"}, {"auth", "x"}, {"MULTI"}, {"subscribe", "c"}, {"CLIENT", "SETNAME", "x"}} {
 		if v := ReviewRedis(cfg, &db.KV{}, cmd); v.Blocked == "" {
@@ -253,6 +262,7 @@ func TestRedisStatefulCommandsRefused(t *testing.T) {
 // Manual commit opens no transaction for a statement that cannot run in
 // one.
 func TestOutsideTransaction(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		e   db.Engine
 		sql string
@@ -285,6 +295,7 @@ func TestOutsideTransaction(t *testing.T) {
 // Many rows changed a row at a time ask on production for the name, as an
 // UPDATE without WHERE does; within the limit, or elsewhere, they do not.
 func TestManyRows(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		env         db.Environment
 		rows, limit int
@@ -309,6 +320,7 @@ func TestManyRows(t *testing.T) {
 // commit's BEGIN opens the run's transaction (opens), only such a
 // statement after a write asks: before one, it commits nothing.
 func TestEndsTransactionWarns(t *testing.T) {
+	t.Parallel()
 	my := &db.Config{Name: "my", Engine: db.MySQL, Env: db.Development}
 	pg := &db.Config{Name: "pg", Engine: db.Postgres, Env: db.Development}
 	maria := &db.Config{Name: "maria", Engine: db.MariaDB, Env: db.Development}
@@ -407,6 +419,7 @@ func TestEndsTransactionWarns(t *testing.T) {
 // it off, every write waits for COMMIT: a statement that commits them
 // implicitly asks first.
 func TestEndsRunTransactionAutocommitOff(t *testing.T) {
+	t.Parallel()
 	my := &db.Config{Name: "my", Engine: db.MySQL, Env: db.Development}
 	for _, c := range []struct {
 		sql  string
@@ -433,6 +446,7 @@ func TestEndsRunTransactionAutocommitOff(t *testing.T) {
 // A statement that ends the transaction, as the classifier reads it: not
 // ROLLBACK TO a savepoint, which keeps it.
 func TestCommitsOrRollsBack(t *testing.T) {
+	t.Parallel()
 	cfg := db.Config{Engine: db.SQLite}
 	for sql, want := range map[string]bool{
 		"COMMIT": true, "commit work": true, "END TRANSACTION": true, "ROLLBACK": true, "ROLLBACK TRANSACTION": true, "ABORT": true,
@@ -448,6 +462,7 @@ func TestCommitsOrRollsBack(t *testing.T) {
 
 // A statement that begins a transaction, as the classifier reads it.
 func TestBeginsTransaction(t *testing.T) {
+	t.Parallel()
 	cfg := db.Config{Engine: db.SQLite}
 	for sql, want := range map[string]bool{
 		"BEGIN": true, "begin immediate": true, "BEGIN TRANSACTION": true, "START TRANSACTION": true,
@@ -651,6 +666,7 @@ func TestIntegrationTimescaleDBReadOnly(t *testing.T) {
 // ANALYZE of a write asks on production, is refused on read-only and gets
 // manual commit's BEGIN, as does a quoted DEBUG on CockroachDB.
 func TestExplainQuotedOptions(t *testing.T) {
+	t.Parallel()
 	for _, e := range []db.Engine{db.Postgres, db.CockroachDB} {
 		prod := &db.Config{Name: "prod", Engine: e, Env: db.Production}
 		ro := &db.Config{Name: "replica", Engine: e, ReadOnly: true}
@@ -674,6 +690,7 @@ func TestExplainQuotedOptions(t *testing.T) {
 // transaction for it. A CREATE INDEX there should run outside one too.
 // PostgreSQL's are part of the transaction, and CockroachDB's commit it.
 func TestSchemaChangeTakesEffectAtOnce(t *testing.T) {
+	t.Parallel()
 	const atOnce = "takes effect at once: Roll Back will not undo it"
 	has := func(v Verdict, part string) bool {
 		return slices.ContainsFunc(v.Reasons, func(r string) bool { return strings.Contains(r, part) })
@@ -756,6 +773,7 @@ func TestSchemaChangeTakesEffectAtOnce(t *testing.T) {
 // Turning off YugabyteDB's transactional writes or turning on its upsert
 // mode is refused on read-only and asks on production.
 func TestYugabyteDBUnsafeSettings(t *testing.T) {
+	t.Parallel()
 	prod := &db.Config{Name: "prod", Engine: db.YugabyteDB, Env: db.Production}
 	ro := &db.Config{Name: "replica", Engine: db.YugabyteDB, ReadOnly: true}
 	for _, sql := range []string{"SET yb_disable_transactional_writes = true", "RESET yb_enable_upsert_mode", "SET LOCAL yb_enable_upsert_mode = on"} {
@@ -772,6 +790,7 @@ func TestYugabyteDBUnsafeSettings(t *testing.T) {
 // and chunks off for the session, is refused on read-only and asks on
 // production.
 func TestTimescaleDBRestoringSetting(t *testing.T) {
+	t.Parallel()
 	prod := &db.Config{Name: "prod", Engine: db.TimescaleDB, Env: db.Production}
 	ro := &db.Config{Name: "replica", Engine: db.TimescaleDB, ReadOnly: true}
 	for _, sql := range []string{"SET timescaledb.restoring = on", "RESET timescaledb.restoring", "SET LOCAL timescaledb.restoring TO off", `SET "timescaledb.restoring" = on`} {
@@ -787,6 +806,7 @@ func TestTimescaleDBRestoringSetting(t *testing.T) {
 // Opening crdb_internal to the session is refused on read-only and asks
 // on production.
 func TestAllowUnsafeInternals(t *testing.T) {
+	t.Parallel()
 	prod := &db.Config{Name: "prod", Engine: db.CockroachDB, Env: db.Production}
 	ro := &db.Config{Name: "replica", Engine: db.CockroachDB, ReadOnly: true}
 	for _, sql := range []string{"SET allow_unsafe_internals = on", "RESET allow_unsafe_internals", "SET LOCAL allow_unsafe_internals = true"} {
@@ -804,6 +824,7 @@ func TestAllowUnsafeInternals(t *testing.T) {
 // asks first, as it takes effect at once; a statement that refuses a
 // transaction among writes asks first, as manual commit then opens none.
 func TestSQLServerBatchTransaction(t *testing.T) {
+	t.Parallel()
 	cfg := &db.Config{Name: "ms", Engine: db.SQLServer, Env: db.Development, Commit: db.CommitManual}
 	for _, c := range []struct {
 		sql        string
@@ -841,6 +862,7 @@ func TestSQLServerBatchTransaction(t *testing.T) {
 // A T-SQL batch that writes and begins or ends a transaction of its own
 // controls it: the change guard's transaction would end inside it.
 func TestControlsOwnTransaction(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		engine db.Engine
 		sql    string
@@ -866,6 +888,7 @@ func TestControlsOwnTransaction(t *testing.T) {
 // several changes; one write among reads, or another engine's statement,
 // does not.
 func TestMakesSeveralChanges(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		engine db.Engine
 		sql    string
@@ -887,6 +910,7 @@ func TestMakesSeveralChanges(t *testing.T) {
 }
 
 func TestReviewSQLBlocksUnanalyzedStatement(t *testing.T) {
+	t.Parallel()
 	cfg := &db.Config{Name: "dev", Engine: db.Postgres, Env: db.Development}
 	for _, s := range []Statement{{}, {SQL: "DELETE FROM t"}, {SQL: "SELECT 1"}} {
 		v := ReviewSQL(cfg, []Statement{s})

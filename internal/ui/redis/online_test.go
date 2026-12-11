@@ -5,6 +5,7 @@ import (
 	"errors"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,19 +24,17 @@ func TestPubSubRestartsWhenOnline(t *testing.T) {
 	r := &Tab{a: a, conn: cn}
 	tt := ui.NewTester(a.View, 400, 200)
 
-	subscribes, monitors := 0, 0
+	var subscribes, monitors atomic.Int32
 	dropped := errors.New("connection reset by peer")
 	subscribe = func(_ *db.KV, ctx context.Context, channels, patterns []string, _ func(db.PubSubMessage)) error {
-		subscribes++
-		if subscribes == 1 {
+		if subscribes.Add(1) == 1 {
 			return dropped
 		}
 		<-ctx.Done()
 		return nil
 	}
 	monitor = func(_ *db.KV, ctx context.Context, _ func(db.MonitorLine)) error {
-		monitors++
-		if monitors == 1 {
+		if monitors.Add(1) == 1 {
 			return dropped
 		}
 		<-ctx.Done()
@@ -60,7 +59,7 @@ func TestPubSubRestartsWhenOnline(t *testing.T) {
 	if r.monitor.cancel == nil || a.Confirm != nil {
 		t.Fatalf("MONITOR did not start again without asking: confirm %+v", a.Confirm)
 	}
-	testutil.WaitFor(t, tt, "both to run", func() bool { return subscribes == 2 && monitors == 2 })
+	testutil.WaitFor(t, tt, "both to run", func() bool { return subscribes.Load() == 2 && monitors.Load() == 2 })
 
 	// Stopped by the user: not started again.
 	r.pubsub.cancel()

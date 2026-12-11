@@ -21,6 +21,7 @@ func (failingIndexes) Indexes(ctx context.Context, q db.Querier, schema, table s
 // a table without indexes.
 func TestStructureShowsIndexReadError(t *testing.T) {
 	a, tt, cn := designHost(t)
+	testutil.WaitFor(t, tt, "schemas", func() bool { return len(cn.Loading) == 0 })
 	cn.DB().Dialect = failingIndexes{cn.DB().Dialect}
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}, PageStructure)
 	tb := a.Tabs[0].(*TableTab)

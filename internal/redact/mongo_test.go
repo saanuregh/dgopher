@@ -6,6 +6,7 @@ import (
 )
 
 func TestRedactMongo(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		text, secret, keep string
 	}{
@@ -50,6 +51,7 @@ func TestRedactMongo(t *testing.T) {
 // An error that quotes the statement's secret, as a duplicate key error
 // quotes the key's value, keeps it hidden.
 func TestRedactMongoError(t *testing.T) {
+	t.Parallel()
 	stmt := `db.users.insertOne({_id: 1, password: "s3cretpw"})`
 	msg := `E11000 duplicate key error collection: shop.users index: password_1 dup key: { password: "s3cretpw" }`
 	got := MongoError(msg, stmt)

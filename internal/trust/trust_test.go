@@ -244,6 +244,7 @@ func trustWere(now settings.TrustedDetail) func(yield func(string, settings.Trus
 // DGOPHER_UPDATE_GOLDEN=1 to rewrite the golden file, only for a change
 // meant to do either.
 func TestTrustOutputsUnchanged(t *testing.T) {
+	t.Parallel()
 	got := trustGolden(t)
 	const path = "testdata/trust_golden.txt"
 	if os.Getenv("DGOPHER_UPDATE_GOLDEN") != "" {
@@ -272,6 +273,7 @@ func TestTrustOutputsUnchanged(t *testing.T) {
 // A command's words read back as a shell would split them: plain words
 // stay bare, anything else is single-quoted.
 func TestCommandText(t *testing.T) {
+	t.Parallel()
 	got := commandText([]string{"pg_dump", "--host=db.example.com", "-U", "user@x", "a b", "it's", "", "naïve", "50%", "$HOME", "a,b+c:d", "x;y"})
 	want := `pg_dump --host=db.example.com -U user@x 'a b' 'it'\''s' '' 'naïve' 50% '$HOME' a,b+c:d 'x;y'`
 	if got != want {
@@ -283,6 +285,7 @@ func TestCommandText(t *testing.T) {
 // and appears in its secret details, while connections without a wallet
 // keep their existing fingerprint and keychain key.
 func TestOracleWalletTrustAndKeychain(t *testing.T) {
+	t.Parallel()
 	base := db.Config{ID: "ora", Engine: db.Oracle, Host: "db.example.com", Port: 1522, User: "app", Database: "shop_high", TLS: db.TLSVerifyFull}
 	withWallet := base
 	withWallet.Oracle.Wallet = "/wallets/prod"
@@ -327,6 +330,7 @@ func TestOracleWalletTrustAndKeychain(t *testing.T) {
 // Jump hosts and proxies change SSH keychain keys while leaving
 // LegacyKeychainKey and non-jump/non-proxy SSH keys unchanged.
 func TestSSHKeychainIncludesJumpAndProxy(t *testing.T) {
+	t.Parallel()
 	base := db.Config{
 		ID: "pg", Engine: db.Postgres, Host: "db.example.com", Port: 5432, User: "app", Database: "shop",
 		SSH: db.SSHConfig{Enabled: true, Host: "bastion.example.com", Port: 22, User: "deploy", KeyPath: "/k"},

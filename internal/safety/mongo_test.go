@@ -18,6 +18,7 @@ func mongoOp(t *testing.T, src string) mongosh.Op {
 }
 
 func TestReviewMongo(t *testing.T) {
+	t.Parallel()
 	dev := &db.Config{Name: "docs", Env: db.Development}
 	staging := &db.Config{Name: "docs", Env: db.Staging}
 	prod := &db.Config{Name: "docs", Env: db.Production}

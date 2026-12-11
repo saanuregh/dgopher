@@ -3,6 +3,7 @@ package sqltext
 import "testing"
 
 func TestChangeCaseSkipsStrings(t *testing.T) {
+	t.Parallel()
 	src := `select name, 'mixed Text' from "Quoted" -- a comment` + "\nwhere x = $tag$keep me$tag$"
 	got := ChangeCase(src, 0, len(src), Postgres, true)
 	want := `SELECT NAME, 'mixed Text' FROM "Quoted" -- a comment` + "\nWHERE X = $tag$keep me$tag$"
@@ -15,6 +16,7 @@ func TestChangeCaseSkipsStrings(t *testing.T) {
 }
 
 func TestToggleComment(t *testing.T) {
+	t.Parallel()
 	src := "select 1\n  from t\n\nwhere x"
 	got, _, _ := ToggleComment(src, 0, 15)
 	if got != "-- select 1\n  -- from t\n\nwhere x" {

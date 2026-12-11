@@ -46,6 +46,7 @@ func significantTexts(src string, d Dialect) []string {
 }
 
 func TestTokenize(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		d    Dialect
@@ -111,6 +112,7 @@ func TestTokenize(t *testing.T) {
 }
 
 func TestTokenizeNonASCIIIdent(t *testing.T) {
+	t.Parallel()
 	for _, d := range []Dialect{Generic, Postgres, MySQL, ClickHouse, SQLite} {
 		src := "SELECT 🙂x, x\u00a0y, café\u2028z FROM t"
 		toks := Tokenize(src, d)
@@ -145,6 +147,7 @@ func TestTokenizeNonASCIIIdent(t *testing.T) {
 }
 
 func TestTokenizeUnicodeOffsets(t *testing.T) {
+	t.Parallel()
 	src := "'héllo — 日本' x"
 	toks := Tokenize(src, Generic)
 	last := toks[len(toks)-1]
@@ -154,6 +157,7 @@ func TestTokenizeUnicodeOffsets(t *testing.T) {
 }
 
 func TestKeywords(t *testing.T) {
+	t.Parallel()
 	kw := Keywords(ClickHouse)
 	has := map[string]bool{}
 	for _, k := range kw {
@@ -222,6 +226,7 @@ func checkTokens(t *testing.T, tests []tokenCase) {
 }
 
 func TestTokenizePostgresOperators(t *testing.T) {
+	t.Parallel()
 	checkTokens(t, []tokenCase{
 		{Postgres, "data ? 'k'", []textKind{{"data", Identifier}, {"?", Operator}, {"'k'", String}}},
 		{Postgres, "data ?| x", []textKind{{"data", Identifier}, {"?|", Operator}, {"x", Identifier}}},
@@ -241,6 +246,7 @@ func TestTokenizePostgresOperators(t *testing.T) {
 }
 
 func TestTokenizePrefixedStrings(t *testing.T) {
+	t.Parallel()
 	checkTokens(t, []tokenCase{
 		{Postgres, "x'ff'", []textKind{{"x'ff'", String}}},
 		{Postgres, "B'01'", []textKind{{"B'01'", String}}},
@@ -254,6 +260,7 @@ func TestTokenizePrefixedStrings(t *testing.T) {
 }
 
 func TestTokenizeNumbers(t *testing.T) {
+	t.Parallel()
 	checkTokens(t, []tokenCase{
 		{Postgres, "0b101", []textKind{{"0b101", Number}}},
 		{Postgres, "0o17", []textKind{{"0o17", Number}}},
@@ -270,6 +277,7 @@ func TestTokenizeNumbers(t *testing.T) {
 }
 
 func TestDecodeQuoted(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		d         Dialect
 		src, want string
@@ -298,6 +306,7 @@ func TestDecodeQuoted(t *testing.T) {
 // Only a backslash, or on MySQL a double quote, can read differently under
 // another quoting rule: other text is classified once, as it always was.
 func TestQuotingVariants(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		d    Dialect
 		src  string

@@ -19,6 +19,7 @@ func splitTexts(src string, d Dialect, mode DelimiterMode) []string {
 }
 
 func TestSplitBlankLines(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		d    Dialect
@@ -52,6 +53,7 @@ func TestSplitBlankLines(t *testing.T) {
 }
 
 func TestSplitSemicolonOnly(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		src  string
 		want []string
@@ -68,6 +70,7 @@ func TestSplitSemicolonOnly(t *testing.T) {
 }
 
 func TestStatementAtBlankLineCaret(t *testing.T) {
+	t.Parallel()
 	src := "select 1\n\nselect 2"
 	// "select 1" 0..8, '\n' 8, blank line at 9, "select 2" starts at 10.
 	src2 := "select 1;\n\n\nselect 2"
@@ -116,6 +119,7 @@ func TestStatementAtBlankLineCaret(t *testing.T) {
 // dialect's splitting: after a GO or a / line too, which stay the
 // statement's before them.
 func TestStatementAtCommentLines(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		d     Dialect
 		src   string
@@ -137,6 +141,7 @@ func TestStatementAtCommentLines(t *testing.T) {
 }
 
 func TestLeadingCommentsExcluded(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []DelimiterMode{BlankLineAndSemicolon, SemicolonOnly} {
 		src := "-- connection: x\n\nSELECT 1"
 		got := SplitWith(src, Generic, SplitOptions{Mode: mode})
@@ -154,6 +159,7 @@ func TestLeadingCommentsExcluded(t *testing.T) {
 }
 
 func TestParams(t *testing.T) {
+	t.Parallel()
 	type p struct {
 		Name string
 		Kind ParamKind
@@ -193,6 +199,7 @@ func TestParams(t *testing.T) {
 }
 
 func TestFormatKeepsBlankLines(t *testing.T) {
+	t.Parallel()
 	tests := []struct{ src, want string }{
 		{"select a from t\n\n\n\nselect b from u", "SELECT\n  a\nFROM t\n\nSELECT\n  b\nFROM u"},
 		{"select 1;\nselect 2", "SELECT\n  1;\n\nSELECT\n  2"},
@@ -209,6 +216,7 @@ func TestFormatKeepsBlankLines(t *testing.T) {
 }
 
 func TestFormatRange(t *testing.T) {
+	t.Parallel()
 	src := "select  1;\nselect a from t;\n\nselect  3"
 	// second statement spans bytes 11..26.
 	text, s, e := FormatRange(src, 13, 14, Generic, SplitOptions{})
@@ -229,6 +237,7 @@ func TestFormatRange(t *testing.T) {
 }
 
 func TestSplitHiddenBoundaries(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		d    Dialect
@@ -258,6 +267,7 @@ func TestSplitHiddenBoundaries(t *testing.T) {
 }
 
 func TestSplitProcedureBodies(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		d    Dialect
@@ -305,6 +315,7 @@ func TestSplitProcedureBodies(t *testing.T) {
 }
 
 func TestSplitDelimiter(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		src  string
@@ -339,6 +350,7 @@ func TestSplitDelimiter(t *testing.T) {
 }
 
 func TestSplitBeginColumn(t *testing.T) {
+	t.Parallel()
 	for _, d := range []Dialect{Generic, Postgres, MySQL, SQLite} {
 		got := splitTexts("SELECT begin FROM events\n\nDELETE FROM events", d, BlankLineAndSemicolon)
 		if want := []string{"SELECT begin FROM events", "DELETE FROM events"}; !reflect.DeepEqual(got, want) {
@@ -352,6 +364,7 @@ func TestSplitBeginColumn(t *testing.T) {
 }
 
 func TestSplitCRBlankLine(t *testing.T) {
+	t.Parallel()
 	for _, src := range []string{"SELECT 1\r\r\rSELECT 2", "SELECT 1\r\n\r\nSELECT 2", "SELECT 1\r\rSELECT 2", "SELECT 1\n\r\nSELECT 2"} {
 		if got := splitTexts(src, Generic, BlankLineAndSemicolon); !reflect.DeepEqual(got, []string{"SELECT 1", "SELECT 2"}) {
 			t.Fatalf("%q: got %q", src, got)
@@ -363,6 +376,7 @@ func TestSplitCRBlankLine(t *testing.T) {
 }
 
 func TestParamsClickHouseTyped(t *testing.T) {
+	t.Parallel()
 	src := "select {id:UInt32}, {name: String}, {a : Array(UInt32)}, {n:Nullable(String)}"
 	got := Params(src, ClickHouse)
 	want := []struct{ name, typ, text string }{
@@ -394,6 +408,7 @@ func TestParamsClickHouseTyped(t *testing.T) {
 }
 
 func TestParamsSQLiteAtDollar(t *testing.T) {
+	t.Parallel()
 	src := "select @a, $b, :c, $1, @ d"
 	got := Params(src, SQLite)
 	want := []struct {
@@ -417,6 +432,7 @@ func TestParamsSQLiteAtDollar(t *testing.T) {
 // BEGIN and END used as names inside a routine header or after it must not
 // open or close a body, or the statements between them merge.
 func TestSplitBeginEndNames(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		d    Dialect
@@ -456,6 +472,7 @@ func TestSplitBeginEndNames(t *testing.T) {
 // SQLite takes '$' inside a name, so x$y is a name, not x then $y; a sigil
 // glued to a name is never a parameter.
 func TestParamsSQLiteDollarInName(t *testing.T) {
+	t.Parallel()
 	toks := Tokenize("SELECT 1 AS x$y", SQLite)
 	if last := toks[len(toks)-1]; last.Kind != Identifier || last.Text != "x$y" {
 		t.Fatalf("got %+v", toks)
@@ -473,6 +490,7 @@ func TestParamsSQLiteDollarInName(t *testing.T) {
 }
 
 func TestParamsVarAfterName(t *testing.T) {
+	t.Parallel()
 	for _, d := range []Dialect{Generic, Postgres, MySQL, ClickHouse, SQLite} {
 		var names []string
 		for _, p := range Params("SELECT * FROM logs_${suffix} WHERE a = ${v}", d) {
@@ -489,6 +507,7 @@ func TestParamsVarAfterName(t *testing.T) {
 // A text read on from the middle of a MySQL file starts under the
 // DELIMITER in effect there, and each statement says which ends it.
 func TestSplitFromDelimiter(t *testing.T) {
+	t.Parallel()
 	src := "CREATE TRIGGER t BEFORE INSERT ON x FOR EACH ROW BEGIN SET NEW.a = 1; END;;\nDELIMITER ;\nSELECT 1;"
 	got := SplitWith(src, MySQL, SplitOptions{Mode: SemicolonOnly, Delimiter: ";;"})
 	if len(got) != 2 || !strings.HasSuffix(got[0].Text, "END") || got[0].Delimiter != ";;" || got[1].Text != "SELECT 1" || got[1].Delimiter != ";" {
@@ -499,6 +518,7 @@ func TestSplitFromDelimiter(t *testing.T) {
 // mysqldump writes SET statements and triggers in executable comments,
 // which MySQL runs: they are statements, not comments to drop.
 func TestSplitKeepsExecutableComments(t *testing.T) {
+	t.Parallel()
 	src := "/*!40101 SET NAMES utf8mb4 */;\n-- a comment\n;\n/*!50003 CREATE*/ /*!50003 TRIGGER t BEFORE INSERT ON x FOR EACH ROW SET NEW.a = 1 */;"
 	got := SplitWith(src, MySQL, SplitOptions{Mode: SemicolonOnly})
 	if len(got) != 2 || got[0].Text != "/*!40101 SET NAMES utf8mb4 */" || !strings.HasPrefix(got[1].Text, "/*!50003 CREATE*/") {
