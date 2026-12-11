@@ -442,3 +442,84 @@ func TestApplyBatchLostOnCommitMarksSessionReset(t *testing.T) {
 		}
 	})
 }
+
+type unknownRowsResult struct{}
+
+func (unknownRowsResult) LastInsertId() (int64, error) { return 0, errors.New("unsupported") }
+func (unknownRowsResult) RowsAffected() (int64, error) { return 0, errors.New("rows affected unknown") }
+
+type unknownRowsRunner struct {
+	runner
+	match string
+}
+
+func (u unknownRowsRunner) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	res, err := u.runner.ExecContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	if strings.Contains(query, u.match) {
+		return unknownRowsResult{}, nil
+	}
+	return res, nil
+}
+
+func TestApplyBatchUnknownRowsAffected(t *testing.T) {
+	ctx := context.Background()
+	t.Run("want >= 0 rolls back on unknown rows affected", func(t *testing.T) {
+		d, sess := editsTable(t)
+		sess.mu.Lock()
+		sess.q = unknownRowsRunner{runner: sess.q, match: "UPDATE"}
+		sess.mu.Unlock()
+
+		batch := []Statement{
+			{SQL: `INSERT INTO t VALUES (2, 'b')`, Want: 1},
+			{SQL: `UPDATE t SET v = 'c' WHERE id = 1`, Want: 1},
+		}
+		wrongRowsCalled := false
+		res, err := ApplyBatch(ctx, sess, batch, ApplyOptions{
+			WrongRows: func(i int, rows int64) error {
+				wrongRowsCalled = true
+				return fmt.Errorf("wrong rows %d: %d", i, rows)
+			},
+		})
+		if err == nil {
+			t.Fatal("ApplyBatch succeeded when RowsAffected returned -1, want error")
+		}
+		if !strings.Contains(err.Error(), "did not report how many rows it changed") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if wrongRowsCalled {
+			t.Fatal("WrongRows should not be called when row count is unknown (-1)")
+		}
+		if res != (ApplyResult{}) {
+			t.Fatalf("result %+v, want zero ApplyResult", res)
+		}
+		if got := committedLabels(t, d); got != "a" {
+			t.Fatalf("rows %q, want batch rolled back", got)
+		}
+		if sess.Tx() != TxNone {
+			t.Fatalf("tx %v, want TxNone", sess.Tx())
+		}
+	})
+	t.Run("want == -1 allows unknown rows affected", func(t *testing.T) {
+		d, sess := editsTable(t)
+		sess.mu.Lock()
+		sess.q = unknownRowsRunner{runner: sess.q, match: "UPDATE"}
+		sess.mu.Unlock()
+
+		batch := []Statement{
+			{SQL: `UPDATE t SET v = 'c' WHERE id = 1`, Want: -1},
+		}
+		res, err := ApplyBatch(ctx, sess, batch, ApplyOptions{})
+		if err != nil {
+			t.Fatalf("ApplyBatch with Want=-1 failed: %v", err)
+		}
+		if !res.Committed {
+			t.Fatalf("result %+v, want Committed", res)
+		}
+		if got := committedLabels(t, d); got != "c" {
+			t.Fatalf("rows %q, want %q", got, "c")
+		}
+	})
+}

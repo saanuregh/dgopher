@@ -17,6 +17,9 @@ import (
 type Session struct {
 	db *DB
 
+	closeOnce sync.Once
+	closeErr  error
+
 	mu     sync.Mutex
 	conn   *sql.Conn // nil for a pool of one connection, which q is then
 	q      runner
@@ -62,11 +65,17 @@ var ErrSessionReset = errors.New("the connection was lost and made again: USE, s
 // Session starts a session on a connection of its own.
 func (d *DB) Session(ctx context.Context) (*Session, error) {
 	d.touch()
+	if d.isClosed() {
+		return nil, ErrDBClosed
+	}
 	s := &Session{db: d, sentAt: time.Now()}
 	if err := s.connect(ctx); err != nil {
 		return nil, err
 	}
-	d.addSession(s)
+	if !d.addSession(s) {
+		s.Close()
+		return nil, ErrDBClosed
+	}
 	return s, nil
 }
 
@@ -119,13 +128,23 @@ func (s *Session) connect(ctx context.Context) error {
 // Close ends the session, rolling back what it left uncommitted, and
 // closes its connection rather than return it to the pool. On a driver
 // that commits as it closes the connection (driverCommitsStatements), a
-// rollback that failed is ErrTxMayBeCommitted, as in drop.
+// rollback that failed is ErrTxMayBeCommitted, as in drop. Close is
+// idempotent and returns the same error to every caller.
 func (s *Session) Close() error {
+	s.closeOnce.Do(func() {
+		s.closeErr = s.close()
+	})
+	return s.closeErr
+}
+
+func (s *Session) close() error {
+	// Keep s registered in s.db.sessions until rollback and discard finish
+	// so DB.Close waits for in-flight teardown before closing the route.
+	defer s.db.removeSession(s)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closeCursor()
 	s.closed = true
-	s.db.removeSession(s)
 	if s.q == nil {
 		return nil
 	}

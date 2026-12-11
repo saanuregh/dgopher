@@ -74,8 +74,9 @@ type DB struct {
 	apart driver.Connector
 
 	mu        sync.Mutex
+	closed    bool
 	databases map[string]*DB // other databases of a PostgreSQL server
-	// sessions are the pool's sessions not closed yet (KeepAlive).
+	// sessions are the pool's sessions not closed yet (KeepAlive, Close).
 	sessions map[*Session]struct{}
 
 	catalog catalogLog
@@ -367,15 +368,31 @@ func tlsWord(on bool) string {
 	return "no TLS"
 }
 
+// ErrDBClosed is the error of operations on a pool after Close.
+var ErrDBClosed = errors.New("the connection is closed")
+
+func (d *DB) isClosed() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.closed
+}
+
 // Database returns a pool for another database of the same PostgreSQL
 // server, which needs a connection of its own; for other engines, where
 // databases are schemas of one connection, it returns d.
 func (d *DB) Database(ctx context.Context, name string) (*DB, error) {
 	d.touch()
 	if !rulesOf(d.Config.Engine).DatabasesNeedOwnConnection() || name == "" || name == d.Config.Database {
+		if d.isClosed() {
+			return nil, ErrDBClosed
+		}
 		return d, nil
 	}
 	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		return nil, ErrDBClosed
+	}
 	if other, ok := d.databases[name]; ok {
 		d.mu.Unlock()
 		return other, nil
@@ -394,6 +411,10 @@ func (d *DB) Database(ctx context.Context, name string) (*DB, error) {
 	other.used = d.used
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.closed {
+		other.SQL.Close()
+		return nil, ErrDBClosed
+	}
 	if existing, ok := d.databases[name]; ok {
 		other.SQL.Close()
 		return existing, nil
@@ -405,20 +426,75 @@ func (d *DB) Database(ctx context.Context, name string) (*DB, error) {
 	return other, nil
 }
 
-// Close closes the pool, those of the other databases, and the tunnel.
+// Close closes the pool's open sessions, the pool, those of the other
+// databases, and the tunnel.
 func (d *DB) Close() error {
 	d.mu.Lock()
+	d.closed = true
 	others := d.databases
 	d.databases = nil
+	sessions := make([]*Session, 0, len(d.sessions))
+	for s := range d.sessions {
+		sessions = append(sessions, s)
+	}
 	d.mu.Unlock()
 	for _, o := range others {
-		o.SQL.Close()
+		o.mu.Lock()
+		o.closed = true
+		for s := range o.sessions {
+			sessions = append(sessions, s)
+		}
+		o.mu.Unlock()
 	}
-	err := d.SQL.Close()
-	if d.ownsRoute {
+	if !d.single {
+		// Let active sessions finish rolling back before tearing down pools and
+		// the SSH tunnel / proxy route underneath them. On a single-connection
+		// pool (DuckDB, in-memory SQLite), rollBackOwnSharedTx waits on
+		// d.SQL.Conn and relies on d.SQL.Close to end that wait and the
+		// shared transaction.
+		closeSessions(sessions, 5*time.Second)
+	}
+	for _, o := range others {
+		if o.SQL != nil {
+			o.SQL.Close()
+		}
+	}
+	var err error
+	if d.SQL != nil {
+		err = d.SQL.Close()
+	}
+	if d.single {
+		closeSessions(sessions, 5*time.Second)
+	}
+	if d.ownsRoute && d.route != nil {
 		d.route.Close()
 	}
 	return err
+}
+
+func closeSessions(sessions []*Session, timeout time.Duration) {
+	if len(sessions) == 0 {
+		return
+	}
+	var wg sync.WaitGroup
+	wg.Add(len(sessions))
+	for _, s := range sessions {
+		go func() {
+			defer wg.Done()
+			s.Close()
+		}()
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
 }
 
 // clockStart is what the pools' uses are kept from: a time read since it,
