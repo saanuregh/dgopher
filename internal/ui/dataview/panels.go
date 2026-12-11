@@ -22,6 +22,11 @@ type groupRow struct {
 	count int64
 }
 
+type groupCacheKey struct {
+	sourceKey
+	server bool
+}
+
 // refRows are rows of a table that refer to the chosen row.
 type refRows struct {
 	title string
@@ -153,6 +158,32 @@ func (g *Grid) groups(src *Source, cols []int) []groupRow {
 	return out[:min(len(out), 1000)]
 }
 
+// cachedGroups returns the cached group rows for src and g.groupCols,
+// recomputing client-side groups only when the source, row count, columns,
+// or server-grouping mode changes.
+func (g *Grid) cachedGroups(src *Source) []groupRow {
+	key := groupCacheKey{sourceKey: src.cacheKey(), server: g.groupServer}
+	if g.groupRows != nil && slices.Equal(g.groupKeyCols, g.groupCols) {
+		if g.groupServer {
+			if g.groupKey.src == src && g.groupKey.colsFrom == key.colsFrom && g.groupKey.colsLen == key.colsLen {
+				return g.groupRows
+			}
+		} else if g.groupKey == key {
+			return g.groupRows
+		}
+	}
+	rows := g.groups(src, g.groupCols)
+	if rows == nil {
+		rows = []groupRow{}
+	}
+	g.groupRows = rows
+	g.groupServer = false
+	key.server = false
+	g.groupKey = key
+	g.groupKeyCols = slices.Clone(g.groupCols)
+	return g.groupRows
+}
+
 func (g *Grid) groupingPanel(c *ui.Context, a Host, src *Source) {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
@@ -167,7 +198,7 @@ func (g *Grid) groupingPanel(c *ui.Context, a Host, src *Source) {
 					} else {
 						g.groupCols = append(g.groupCols, i)
 					}
-					g.groupRows, g.groupErr = nil, ""
+					g.groupRows, g.groupServer, g.groupErr = nil, false, ""
 				}
 			}
 		})
@@ -184,37 +215,39 @@ func (g *Grid) groupingPanel(c *ui.Context, a Host, src *Source) {
 			if g.groupOnServer != nil && ui.Button(c, "Group on the Server").Clicked() {
 				cols := slices.Clone(g.groupCols)
 				g.groupOnServer(cols, func(rows []groupRow, err error) {
-					g.groupRows, g.groupServer = rows, true
+					if !slices.Equal(g.groupCols, cols) {
+						return
+					}
+					if rows == nil && err == nil {
+						rows = []groupRow{}
+					}
+					g.groupRows, g.groupServer, g.groupErr = rows, err == nil, ""
+					g.groupKey = groupCacheKey{sourceKey: src.cacheKey(), server: g.groupServer}
+					g.groupKeyCols = cols
 					if err != nil {
 						g.groupErr = err.Error()
 					}
 				})
 			}
 		})
-		rows := g.groupRows
-		if rows == nil {
-			rows, g.groupServer = g.groups(src, g.groupCols), false
-		}
+		rows := g.cachedGroups(src)
 		if g.groupErr != "" {
 			ui.Text(c, g.groupErr).TextColor(th.Danger).Padding(8).Selectable()
 		}
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(4, 8).Children(func() {
-				for _, gr := range rows {
-					ui.Row(c).Gap(8).PaddingY(2).Children(func() {
-						parts := make([]string, len(gr.vals))
-						for i, v := range gr.vals {
-							parts[i] = cellText(a.Settings().ViewFormat.Format(v), 40)
-							if v != nil && g.isMasked(g.groupCols[i]) {
-								parts[i] = MaskedText
-							}
-						}
-						ui.Text(c, strings.Join(parts, " · ")).SingleLine().Grow(1).Shrink(1)
-						ui.Text(c, fmt.Sprint(gr.count)).Font(widgets.MonoFont).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-					})
+		ui.List(c, &g.groupList, len(rows), func(i int) {
+			gr := rows[i]
+			ui.Row(c).Gap(8).Padding(2, 8).Children(func() {
+				parts := make([]string, len(gr.vals))
+				for j, v := range gr.vals {
+					parts[j] = cellText(a.Settings().ViewFormat.Format(v), 40)
+					if v != nil && j < len(g.groupCols) && g.isMasked(g.groupCols[j]) {
+						parts[j] = MaskedText
+					}
 				}
+				ui.Text(c, strings.Join(parts, " · ")).SingleLine().Grow(1).Shrink(1)
+				ui.Text(c, fmt.Sprint(gr.count)).Font(widgets.MonoFont).FontSize(widgets.TextSmall).TextColor(pal.Muted)
 			})
-		})
+		}).Grow(1).Label("Groups")
 	})
 }
 

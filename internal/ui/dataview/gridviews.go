@@ -106,7 +106,7 @@ func (g *Grid) recordView(c *ui.Context, a Host, src *Source, order []int) {
 // textView shows the rows as aligned plain text, as psql prints them.
 func (g *Grid) textView(c *ui.Context, a Host, src *Source, order []int) {
 	pal := widgets.PaletteOf(c)
-	key := g.orderKey + "/" + strconv.Itoa(len(order))
+	key := textCacheKey{orderGen: g.orderGen, rows: len(order)}
 	if key != g.textKey {
 		g.textKey, g.text = key, g.plainText(a, src, order, 5000)
 	}

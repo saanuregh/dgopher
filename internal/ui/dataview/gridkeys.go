@@ -52,7 +52,8 @@ func (g *Grid) swapHistory(from, to *[]*pendingEdits) {
 	*to = append(*to, g.edits.clone())
 	*g.edits = *(*from)[len(*from)-1]
 	*from = (*from)[:len(*from)-1]
-	g.editing, g.orderKey = nil, ""
+	g.editing = nil
+	g.invalidateOrder()
 }
 
 // copyFromNeighbour sets the chosen cell to the value of the row above

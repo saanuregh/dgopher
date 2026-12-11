@@ -136,7 +136,7 @@ func (g *Grid) paste(src *Source, rows [][]string, opt pasteOptions) (int, error
 			n++
 		}
 	}
-	g.orderKey = ""
+	g.invalidateOrder()
 	return n, nil
 }
 

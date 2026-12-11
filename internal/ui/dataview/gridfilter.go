@@ -71,13 +71,41 @@ func (c rowCond) matches(row []any) bool {
 // addCond filters the grid's rows on a column, besides the filters it has.
 func (g *Grid) addCond(c rowCond) {
 	g.conds = append(g.conds, c)
-	g.orderKey = ""
+	g.invalidateOrder()
 }
 
 // clearConds drops the filters of a column, or all of them for -1.
 func (g *Grid) clearConds(col int) {
 	g.conds = slices.DeleteFunc(g.conds, func(c rowCond) bool { return col < 0 || c.col == col })
-	g.orderKey = ""
+	g.invalidateOrder()
+}
+
+func condsEqual(a, b []rowCond) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].col != b[i].col || a[i].op != b[i].op || len(a[i].vals) != len(b[i].vals) {
+			return false
+		}
+		for j := range a[i].vals {
+			if compareValues(a[i].vals[j], b[i].vals[j]) != 0 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func cloneConds(conds []rowCond) []rowCond {
+	if len(conds) == 0 {
+		return nil
+	}
+	out := make([]rowCond, len(conds))
+	for i, c := range conds {
+		out[i] = rowCond{col: c.col, op: c.op, vals: slices.Clone(c.vals)}
+	}
+	return out
 }
 
 func (g *Grid) passes(row []any) bool {
@@ -206,6 +234,19 @@ func sortKeys(order []ui.SortOrder, ncols int) []ui.SortOrder {
 		}
 	}
 	return out
+}
+
+func sortKeysEqual(order []ui.SortOrder, ncols int, cached []ui.SortOrder) bool {
+	j := 0
+	for _, k := range order {
+		if col, err := strconv.Atoi(k.Column); err == nil && col >= 0 && col < ncols {
+			if j >= len(cached) || cached[j] != k {
+				return false
+			}
+			j++
+		}
+	}
+	return j == len(cached)
 }
 
 // typedFilterValue is a value typed for a filter: a number when it reads

@@ -25,7 +25,7 @@ func (g *Grid) duplicateRow(src *Source, row int, keys map[int]bool) {
 		copyRow[col] = v
 	}
 	g.edits.inserted = append(g.edits.inserted, copyRow)
-	g.orderKey = ""
+	g.invalidateOrder()
 	order := g.ViewOrder(src)
 	g.SelRow = len(order) - 1
 	g.selection.Clear()
@@ -68,7 +68,7 @@ func (g *Grid) forgetRow(src *Source, row int) {
 		delete(g.edits.updates, row)
 		delete(g.edits.deleted, row)
 	}
-	g.orderKey = ""
+	g.invalidateOrder()
 }
 
 // editableSelection calls fn on every chosen cell that can be edited,
