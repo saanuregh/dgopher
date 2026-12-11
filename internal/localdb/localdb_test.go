@@ -272,3 +272,61 @@ func TestSame(t *testing.T) {
 		}
 	}
 }
+
+func TestFilesRefusesSymlinksOutsideRoot(t *testing.T) {
+	outside := t.TempDir()
+	write := func(dir, name, body string) string {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	outCompose := write(outside, "compose.yaml", "services:\n  db:\n    image: postgres:16\n    ports: ['5432:5432']\n")
+	outOverride := write(outside, "compose.override.yaml", "services:\n  cache:\n    image: redis:7\n    ports: ['6379:6379']\n")
+	outEnvFile := write(outside, "secret.env", "POSTGRES_PASSWORD=outside-secret\n")
+	outDotEnv := write(outside, "dot.env", "OUT_PORT=9999\nDATABASE_URL=postgres://dot:pw@localhost:5434/dotdb\n")
+	outDotEnvLocal := write(outside, "dot.env.local", "DATABASE_URL=postgres://local:pw@localhost:5435/localdb\n")
+
+	t.Run("symlinked compose and dotenv", func(t *testing.T) {
+		dir := t.TempDir()
+		for name, target := range map[string]string{
+			"compose.yaml": outCompose,
+			".env":         outDotEnv,
+			".env.local":   outDotEnvLocal,
+		} {
+			if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+				t.Skip(err)
+			}
+		}
+		r := Files(dir)
+		if len(r.Found) != 0 {
+			t.Errorf("read files through symlinks outside root: %q", describeAll(r))
+		}
+	})
+
+	t.Run("symlinked env_file override and interpolation dotenv", func(t *testing.T) {
+		dir := t.TempDir()
+		write(dir, "compose.yaml", "services:\n  db:\n    image: postgres:16\n    env_file: linked.env\n    ports: ['${OUT_PORT:-5432}:5432']\n")
+		for name, target := range map[string]string{
+			"compose.override.yaml": outOverride,
+			"linked.env":            outEnvFile,
+			".env":                  outDotEnv,
+		} {
+			if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+				t.Skip(err)
+			}
+		}
+		r := Files(dir)
+		got := describeAll(r)
+		want := []string{"db postgres localhost:5432 postgres:/ [compose: db]"}
+		if !slices.Equal(got, want) {
+			t.Errorf("rows:\n got %q\nwant %q", got, want)
+		}
+		wantNote := "compose: db names an env_file outside the project folder, which is not read"
+		if !slices.Contains(r.Notes, wantNote) {
+			t.Errorf("notes %q missing %q", r.Notes, wantNote)
+		}
+	})
+}

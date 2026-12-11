@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"dgopher/internal/db"
+	"dgopher/internal/state"
 )
 
 const (
@@ -75,6 +76,9 @@ func envFileNames(dir string) (names []string, total int) {
 	for _, e := range entries {
 		n := e.Name()
 		if n != ".env" && !strings.HasPrefix(n, ".env.") {
+			continue
+		}
+		if !state.Contains(dir, n) {
 			continue
 		}
 		if info, err := os.Stat(filepath.Join(dir, n)); err != nil || !info.Mode().IsRegular() {

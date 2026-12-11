@@ -153,7 +153,7 @@ func Load(dir string, create bool) (*Project, Config, error) {
 		pc.Queries = "queries"
 	}
 	p.Queries = filepath.Join(dir, filepath.Clean(filepath.FromSlash(pc.Queries)))
-	if rel, err := filepath.Rel(dir, p.Queries); err != nil || isOutside(rel) {
+	if rel, err := filepath.Rel(dir, p.Queries); err != nil || isOutside(rel) || (rel != "." && !state.Contains(dir, pc.Queries)) {
 		return p, pc, fmt.Errorf("the queries folder %q is outside the project", pc.Queries)
 	}
 	// A cloned .dgopher that is a symlink would put the state, and its

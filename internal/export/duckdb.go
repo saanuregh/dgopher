@@ -13,6 +13,7 @@ import (
 	"math"
 	"math/big"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -196,6 +197,8 @@ func duckType(databaseType string) duckColumn {
 type duckWriter struct {
 	format    Format
 	path      string
+	stageDir  string
+	stagePath string
 	table     string
 	names     []string
 	cols      []duckColumn
@@ -215,57 +218,53 @@ const maxPendingRows = 1000
 
 var quoteDuckIdent = db.DialectOf(db.DuckDB).Quote
 
+func ensureNotExists(path string) error {
+	if _, err := os.Lstat(path); err == nil {
+		return fmt.Errorf("export: %s already exists", path)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 func newDuckWriter(path string, f Format, cols []Column, opt Options) (*duckWriter, error) {
+	if err := ensureNotExists(path); err != nil {
+		return nil, err
+	}
+	stageDir, err := os.MkdirTemp(filepath.Dir(path), ".dgopher-export-*")
+	if err != nil {
+		return nil, err
+	}
+	stagePath := filepath.Join(stageDir, "export."+f.Extension())
 	dsn := ""
 	if f == DuckDBFile {
 		// duckdb-go reads '?' in a DSN as the start of options.
-		if strings.Contains(path, "?") {
+		if strings.Contains(stagePath, "?") {
+			os.RemoveAll(stageDir)
 			return nil, fmt.Errorf("export: DuckDB file path must not contain '?': %s", path)
 		}
-		if _, err := os.Stat(path); err == nil {
-			return nil, fmt.Errorf("export: %s already exists", path)
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
-		dsn = path
-	} else {
-		// COPY writes the Parquet file at the end; taking the name now
-		// refuses one that exists, before a row is read.
-		file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
-		if err != nil {
-			return nil, err
-		}
-		file.Close()
+		dsn = stagePath
 	}
 	connector, err := duckdb.NewConnector(dsn, nil)
 	if err != nil {
-		if f == Parquet {
-			os.Remove(path)
-		}
+		os.RemoveAll(stageDir)
 		return nil, err
 	}
 	conn, err := connector.Connect(context.Background())
 	if err != nil {
 		connector.Close()
-		if f == DuckDBFile {
-			removeDuckFile(path)
-		} else {
-			os.Remove(path)
-		}
+		os.RemoveAll(stageDir)
 		return nil, err
 	}
 	table := cmp.Or(opt.Table, "export")
-	w := &duckWriter{format: f, path: path, table: table, conn: conn, connector: connector}
-	for _, c := range cols {
-		w.names = append(w.names, c.Name)
+	w := &duckWriter{format: f, path: path, stageDir: stageDir, stagePath: stagePath, table: table, conn: conn, connector: connector}
+	rawNames := make([]string, len(cols))
+	for i, c := range cols {
+		rawNames[i] = c.Name
 		w.cols = append(w.cols, duckType(c.DatabaseType))
 	}
+	w.names = lists.UniqueNames(rawNames, true)
 	return w, nil
-}
-
-func removeDuckFile(path string) {
-	os.Remove(path)
-	os.Remove(path + ".wal")
 }
 
 func (w *duckWriter) exec(query string) error {
@@ -364,6 +363,7 @@ func (w *duckWriter) appendRow(row []any) error {
 }
 
 func (w *duckWriter) Close() error {
+	defer os.RemoveAll(w.stageDir)
 	err := w.err
 	if err == nil && !w.created {
 		err = w.create()
@@ -374,7 +374,7 @@ func (w *duckWriter) Close() error {
 		}
 	}
 	if err == nil && w.format == Parquet {
-		err = w.exec("COPY " + quoteDuckIdent(w.table) + " TO " + db.Literal(db.SQLite, w.path) + " (FORMAT PARQUET, COMPRESSION ZSTD)")
+		err = w.exec("COPY " + quoteDuckIdent(w.table) + " TO " + db.Literal(db.SQLite, w.stagePath) + " (FORMAT PARQUET, COMPRESSION ZSTD)")
 	}
 	if cerr := w.conn.Close(); err == nil {
 		err = cerr
@@ -383,14 +383,13 @@ func (w *duckWriter) Close() error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Chmod(w.path, 0o600) // DuckDB writes files others may read
+		err = os.Chmod(w.stagePath, 0o600) // DuckDB writes files others may read
 	}
-	if err != nil {
-		if w.format == DuckDBFile {
-			removeDuckFile(w.path)
-		} else {
-			os.Remove(w.path)
-		}
+	if err == nil {
+		err = ensureNotExists(w.path)
+	}
+	if err == nil {
+		err = os.Rename(w.stagePath, w.path)
 	}
 	return err
 }
