@@ -205,3 +205,19 @@ func TestSuggestOracleTypes(t *testing.T) {
 		t.Errorf("VARCHAR2(40 CHAR): max length %d", g.MaxLength)
 	}
 }
+
+func TestDatagenShortNonUniqueEmail(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	for _, limit := range []int{1, 5, 11, 12} {
+		next, err := (Generator{Kind: Email, MaxLength: limit}).Prepare("ab")
+		if err != nil {
+			t.Fatalf("MaxLength=%d: Prepare failed: %v", limit, err)
+		}
+		for i := range 20 {
+			s := next(r, i).(string)
+			if n := len([]rune(s)); n > limit {
+				t.Fatalf("MaxLength=%d: got %q (%d runes), exceeds limit", limit, s, n)
+			}
+		}
+	}
+}

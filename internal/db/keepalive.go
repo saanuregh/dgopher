@@ -54,14 +54,19 @@ func (d *DB) openSessions() []*Session {
 	return list
 }
 
-// addSession lists s among the pool's sessions, for KeepAlive.
-func (d *DB) addSession(s *Session) {
+// addSession lists s among the pool's sessions, for KeepAlive and Close.
+// It returns false when the pool is already closed.
+func (d *DB) addSession(s *Session) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.closed {
+		return false
+	}
 	if d.sessions == nil {
 		d.sessions = map[*Session]struct{}{}
 	}
 	d.sessions[s] = struct{}{}
+	return true
 }
 
 // removeSession takes s off the pool's sessions as it closes.

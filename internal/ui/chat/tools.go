@@ -170,9 +170,10 @@ type sqlPool struct {
 // not connected, the user is asked to connect first.
 func (t *Chat) connected(ctx context.Context, name, database string) (sqlPool, error) {
 	type found struct {
-		p    sqlPool
-		need *connection.Conn
-		err  error
+		p        sqlPool
+		need     *connection.Conn
+		needName string
+		err      error
 	}
 	find := func() (found, error) {
 		return onMain(ctx, t.a.Post, func() found {
@@ -183,7 +184,7 @@ func (t *Chat) connected(ctx context.Context, name, database string) (sqlPool, e
 			case !cn.Config.Engine.IsSQL():
 				return found{err: fmt.Errorf("%s is %s, which runs no SQL", cn.Config.Name, cn.Config.Engine.Label())}
 			case cn.Status != connection.StatusConnected:
-				return found{need: cn}
+				return found{need: cn, needName: cn.Config.Name}
 			}
 			return found{p: sqlPool{cn: cn, cfg: cn.Config, poolOf: cn.PoolFor(database), pool: cn.DB()}}
 		})
@@ -193,7 +194,7 @@ func (t *Chat) connected(ctx context.Context, name, database string) (sqlPool, e
 		if err = t.askToConnect(ctx, f.need); err == nil {
 			f, err = find()
 			if err == nil && f.need != nil {
-				err = fmt.Errorf("%s is not connected", f.need.Config.Name)
+				err = fmt.Errorf("%s is not connected", f.needName)
 			}
 		}
 	}
@@ -219,27 +220,31 @@ const connectWait = 2 * time.Minute
 // needs it meanwhile, and waits for it to connect.
 func (t *Chat) askToConnect(ctx context.Context, cn *connection.Conn) error {
 	r := &request{id: fmt.Sprintf("connect-%d", t.nextID.Add(1)), connect: true, answer: make(chan decision, 1)}
-	ask, err := onMain(ctx, t.a.Post, func() *connectAsk {
+	type askInfo struct {
+		ask  *connectAsk
+		name string
+	}
+	info, err := onMain(ctx, t.a.Post, func() askInfo {
 		if ask := t.connecting[cn.Config.ID]; ask != nil {
 			r = nil
-			return ask
+			return askInfo{ask: ask, name: cn.Config.Name}
 		}
 		ask := &connectAsk{done: make(chan struct{})}
 		t.connecting[cn.Config.ID] = ask
 		r.title = "Connect to " + cn.Config.Name + "?"
 		r.detail = providerLabel(t.provider) + " needs " + cn.Config.Name + " (" + cn.Config.Env.Label() + ") to answer: its tables, and the reads you allow. DGopher connects as it always does, asking for a password where it needs one."
 		t.requests = append(t.requests, r)
-		return ask
+		return askInfo{ask: ask, name: cn.Config.Name}
 	})
 	if err != nil {
 		return err
 	}
 	if r != nil {
-		go t.connectAnswered(ctx, cn, r, ask)
+		go t.connectAnswered(ctx, cn, info.name, r, info.ask)
 	}
 	select {
-	case <-ask.done:
-		return ask.err
+	case <-info.ask.done:
+		return info.ask.err
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -247,7 +252,7 @@ func (t *Chat) askToConnect(ctx context.Context, cn *connection.Conn) error {
 
 // connectAnswered takes the user's answer to connecting, connects, and
 // waits until the connection opens or fails.
-func (t *Chat) connectAnswered(ctx context.Context, cn *connection.Conn, r *request, ask *connectAsk) {
+func (t *Chat) connectAnswered(ctx context.Context, cn *connection.Conn, connName string, r *request, ask *connectAsk) {
 	defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
 	finish := func(err error) {
 		t.a.Post(func() {
@@ -259,7 +264,7 @@ func (t *Chat) connectAnswered(ctx context.Context, cn *connection.Conn, r *requ
 	select {
 	case d := <-r.answer:
 		if d == deny {
-			finish(fmt.Errorf("%s is not connected: the user chose not to connect it now", cn.Config.Name))
+			finish(fmt.Errorf("%s is not connected: the user chose not to connect it now", connName))
 			return
 		}
 	case <-ctx.Done():
@@ -271,12 +276,13 @@ func (t *Chat) connectAnswered(ctx context.Context, cn *connection.Conn, r *requ
 	type state struct {
 		status connection.Status
 		err    string
+		name   string
 	}
 	// Idle while a prompt asks for its password or its destination: it
 	// is waited for.
 	deadline := time.Now().Add(connectWait)
 	for time.Now().Before(deadline) {
-		st, err := onMain(ctx, t.a.Post, func() state { return state{cn.Status, cn.Err} })
+		st, err := onMain(ctx, t.a.Post, func() state { return state{cn.Status, cn.Err, cn.Config.Name} })
 		switch {
 		case err != nil:
 			finish(err)
@@ -285,12 +291,12 @@ func (t *Chat) connectAnswered(ctx context.Context, cn *connection.Conn, r *requ
 			finish(nil)
 			return
 		case st.status == connection.StatusFailed:
-			finish(fmt.Errorf("%s did not connect: %s", cn.Config.Name, st.err))
+			finish(fmt.Errorf("%s did not connect: %s", st.name, st.err))
 			return
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	finish(fmt.Errorf("%s had not connected after %s", cn.Config.Name, connectWait))
+	finish(fmt.Errorf("%s had not connected after %s", connName, connectWait))
 }
 
 // schemaOf is the pool of the database a tool names, and its schema:

@@ -1,7 +1,9 @@
 package localdb
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -65,5 +67,39 @@ func TestInterpolate(t *testing.T) {
 		if out != c.out || !slices.Equal(missing, c.missing) {
 			t.Errorf("%q: %q %q, want %q %q", c.in, out, missing, c.out, c.missing)
 		}
+	}
+}
+
+func TestDotenvBillionLaughsAndDepth(t *testing.T) {
+	// Exponential "Billion Laughs" expansion: 25 doublings of 10 bytes (320 MiB
+	// without caps) plus 40 copies of a capped 64 KiB value (2.5 MiB without
+	// total cap), bounded by maxEnvValueLen and maxEnvTotalLen.
+	var b strings.Builder
+	b.WriteString("V0=0123456789\n")
+	for i := 1; i <= 25; i++ {
+		fmt.Fprintf(&b, "V%d=$V%d$V%d\n", i, i-1, i-1)
+	}
+	for i := range 40 {
+		fmt.Fprintf(&b, "W%d=$V25\n", i)
+	}
+	entries := parseDotenv(b.String())
+	total := 0
+	for _, e := range entries {
+		if len(e.value) > maxEnvValueLen {
+			t.Fatalf("%s expanded to %d bytes, exceeds %d cap", e.key, len(e.value), maxEnvValueLen)
+		}
+		total += len(e.value)
+	}
+	if total > maxEnvTotalLen {
+		t.Fatalf("total expanded bytes %d exceeds %d cap", total, maxEnvTotalLen)
+	}
+
+	// Deeply nested ${A:-${A:-...}} must stop expanding at maxEnvDepth
+	// rather than recursing arbitrarily deep.
+	const depth = 100
+	nested := strings.Repeat("${A:-", depth) + "leaf" + strings.Repeat("}", depth)
+	out, _ := interpolate(nested, func(string) (string, bool) { return "", false })
+	if out == "leaf" {
+		t.Fatalf("deeply nested default (%d levels) expanded all the way to %q; expected depth cap", depth, out)
 	}
 }

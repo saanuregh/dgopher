@@ -361,10 +361,14 @@ func ApplyBatch(ctx context.Context, sess *Session, stmts []Statement, opts Appl
 		start := time.Now()
 		var n int64
 		n, err = sess.ExecChange(ctx, st.SQL, st.Args...)
-		if err == nil && st.Want >= 0 && n >= 0 && n != st.Want {
-			if opts.WrongRows != nil {
+		if err == nil && st.Want >= 0 && n != st.Want {
+			switch {
+			case n < 0:
+				// Not the statement itself: its values may be hidden ones.
+				err = fmt.Errorf("statement %d of %d did not report how many rows it changed", i+1, len(stmts))
+			case opts.WrongRows != nil:
 				err = opts.WrongRows(i, n)
-			} else {
+			default:
 				// Not the statement itself: its values may be hidden ones.
 				err = fmt.Errorf("statement %d of %d changed %d rows instead of %d", i+1, len(stmts), n, st.Want)
 			}

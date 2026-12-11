@@ -27,7 +27,7 @@ func (a *App) trust(cn *connection.Conn) {
 	now := trust.Snapshot(&cn.Config, secretDetails(&cn.Config))
 	key := trustKey(cn)
 	if was, ok := a.settings.TrustedDetails[key]; !ok || !slices.Equal(was.Rows, now.Rows) || was.Env != now.Env ||
-		was.ReadOnly != now.ReadOnly || was.ManualCommit != now.ManualCommit {
+		was.ReadOnly != now.ReadOnly || was.ManualCommit != now.ManualCommit || was.NoRowsToChat != now.NoRowsToChat {
 		if a.settings.TrustedDetails == nil {
 			a.settings.TrustedDetails = map[string]settings.TrustedDetail{}
 		}

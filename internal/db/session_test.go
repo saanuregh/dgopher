@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -480,4 +483,212 @@ func TestSessionMessagesCapped(t *testing.T) {
 	if got := s.TakeMessages(); len(got) != 1 || got[0] != "next" {
 		t.Fatalf("the next run's: %q", got)
 	}
+}
+
+type testRoute struct {
+	closed atomic.Bool
+	done   chan struct{}
+}
+
+func (r *testRoute) LocalPort() int        { return 0 }
+func (r *testRoute) Done() <-chan struct{} { return r.done }
+func (r *testRoute) Err() error            { return nil }
+func (r *testRoute) Close() error {
+	if r.closed.CompareAndSwap(false, true) && r.done != nil {
+		close(r.done)
+	}
+	return nil
+}
+
+type blockingRollbackRunner struct {
+	runner
+	started chan struct{}
+	release chan struct{}
+	route   *testRoute
+	sawDown atomic.Bool
+}
+
+func (b *blockingRollbackRunner) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if strings.EqualFold(strings.TrimSpace(query), "ROLLBACK") {
+		close(b.started)
+		<-b.release
+		b.sawDown.Store(b.route.closed.Load())
+	}
+	return b.runner.ExecContext(ctx, query, args...)
+}
+
+func TestDBCloseWaitsForSessionClose(t *testing.T) {
+	setup := func(t *testing.T) (*DB, *Session, *testRoute, *blockingRollbackRunner) {
+		t.Helper()
+		ctx := context.Background()
+		d, err := Open(ctx, sqliteFile(t), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.SQL.ExecContext(ctx, "CREATE TABLE t (a INT)"); err != nil {
+			t.Fatal(err)
+		}
+		fr := &testRoute{done: make(chan struct{})}
+		d.route = fr
+		d.ownsRoute = true
+
+		s, err := d.Session(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Begin(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Exec(ctx, "INSERT INTO t VALUES (1)"); err != nil {
+			t.Fatal(err)
+		}
+		br := &blockingRollbackRunner{
+			runner:  s.q,
+			started: make(chan struct{}),
+			release: make(chan struct{}),
+			route:   fr,
+		}
+		s.mu.Lock()
+		s.q = br
+		s.mu.Unlock()
+		return d, s, fr, br
+	}
+
+	t.Run("session close already in flight", func(t *testing.T) {
+		d, s, fr, br := setup(t)
+
+		sessDone := make(chan error, 1)
+		go func() { sessDone <- s.Close() }()
+		<-br.started
+
+		dbDone := make(chan error, 1)
+		go func() { dbDone <- d.Close() }()
+
+		time.Sleep(50 * time.Millisecond)
+		if fr.closed.Load() {
+			close(br.release)
+			<-sessDone
+			<-dbDone
+			t.Fatal("DB.Close closed route while Session.Close rollback was still running")
+		}
+
+		close(br.release)
+		if err := <-sessDone; err != nil {
+			t.Fatalf("Session.Close: %v", err)
+		}
+		if err := <-dbDone; err != nil {
+			t.Fatalf("DB.Close: %v", err)
+		}
+		if br.sawDown.Load() {
+			t.Fatal("route was already closed before ROLLBACK completed")
+		}
+		if !fr.closed.Load() {
+			t.Fatal("DB.Close did not close route")
+		}
+	})
+
+	t.Run("DB.Close closes active session before route", func(t *testing.T) {
+		d, s, fr, br := setup(t)
+
+		dbDone := make(chan error, 1)
+		go func() { dbDone <- d.Close() }()
+
+		select {
+		case <-br.started:
+		case <-time.After(2 * time.Second):
+			close(br.release)
+			t.Fatal("DB.Close did not start Session.Close rollback")
+		}
+		time.Sleep(50 * time.Millisecond)
+		if fr.closed.Load() {
+			close(br.release)
+			<-dbDone
+			t.Fatal("DB.Close closed route while Session.Close rollback was still running")
+		}
+
+		close(br.release)
+		if err := <-dbDone; err != nil {
+			t.Fatalf("DB.Close: %v", err)
+		}
+		if br.sawDown.Load() {
+			t.Fatal("route was already closed before ROLLBACK completed")
+		}
+		if !fr.closed.Load() {
+			t.Fatal("DB.Close did not close route")
+		}
+		if err := s.Close(); err != nil {
+			t.Fatalf("second Session.Close: %v", err)
+		}
+	})
+}
+
+func TestDBDatabaseAfterClose(t *testing.T) {
+	ctx := context.Background()
+	t.Run("same database", func(t *testing.T) {
+		d, err := Open(ctx, sqliteFile(t), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Database(ctx, ""); !errors.Is(err, ErrDBClosed) {
+			t.Fatalf("DB.Database after Close = %v, want ErrDBClosed", err)
+		}
+		if _, err := d.Session(ctx); !errors.Is(err, ErrDBClosed) {
+			t.Fatalf("DB.Session after Close = %v, want ErrDBClosed", err)
+		}
+	})
+	t.Run("other database on closed postgres pool", func(t *testing.T) {
+		d, err := Open(ctx, sqliteFile(t), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.Config.Engine = Postgres
+		d.Config.Database = "main"
+		if err := d.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Database(ctx, "other"); !errors.Is(err, ErrDBClosed) {
+			t.Fatalf("DB.Database(other) after Close = %v, want ErrDBClosed", err)
+		}
+		d.mu.Lock()
+		n := len(d.databases)
+		d.mu.Unlock()
+		if n != 0 {
+			t.Fatalf("d.databases has %d entries after Close, want 0", n)
+		}
+	})
+}
+
+func TestReadAsideResetPendingRace(t *testing.T) {
+	ctx := context.Background()
+	d, err := Open(ctx, sqliteFile(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	s, err := d.Session(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for range 100 {
+			_ = s.ReadAside(ctx, func(context.Context) error {
+				return ErrSessionReset
+			})
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 100 {
+			_, _ = s.Exec(ctx, "SELECT 1")
+		}
+	}()
+	wg.Wait()
 }

@@ -277,3 +277,24 @@ func TestIdentityPromptNamesCommand(t *testing.T) {
 		t.Fatalf("the reason: %s", reason)
 	}
 }
+
+// Enabling NoRowsToChat on an already-trusted connection updates its
+// trusted details so lowering it back to false triggers ProtectionDropped.
+func TestTrustPersistsNoRowsToChat(t *testing.T) {
+	a := newTestApp(t)
+	file := writeSQL(t, "x.sqlite", "")
+	cn := addConn(a, db.Config{ID: "s", Name: "s", Engine: db.SQLite, Database: file, Env: db.Development})
+	cn.Config.NoRowsToChat = true
+	a.trust(cn)
+	was, ok := a.settings.TrustedDetails[trustKey(cn)]
+	if !ok || !was.NoRowsToChat {
+		t.Fatalf("TrustedDetails[%q].NoRowsToChat = %v (ok=%v), want true", trustKey(cn), was.NoRowsToChat, ok)
+	}
+	cn.Config.NoRowsToChat = false
+	if !trust.ProtectionDropped(was, &cn.Config) {
+		t.Fatal("ProtectionDropped returned false after lowering NoRowsToChat")
+	}
+	if ask, _ := a.trustCheck(cn); !ask {
+		t.Fatal("trustCheck did not ask after lowering NoRowsToChat")
+	}
+}

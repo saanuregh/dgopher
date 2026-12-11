@@ -480,6 +480,29 @@ func TestAskToConnect(t *testing.T) {
 	}
 }
 
+// Renaming a connection on the main thread while a connect prompt ends
+// does not race with the tool goroutine reading the connection's name.
+func TestAskToConnectNameRace(t *testing.T) {
+	h, tt, _, tab := chatWith(t)
+	other := h.AddConn(db.Config{ID: "other", Name: "other", Engine: db.SQLite, Database: ":memory:"})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = tab.listTables(context.Background(), place{Connection: "other"})
+	}()
+	testutil.WaitFor(t, tt, "the card", func() bool { return tt.HasText("Connect to other?") })
+	tab.answer(tab.requests[0], deny, "")
+	other.Config.Name = "renamed"
+	testutil.WaitFor(t, tt, "tool done", func() bool {
+		select {
+		case <-done:
+			return true
+		default:
+			return false
+		}
+	})
+}
+
 // Hundreds of models fit the picker's height, its list scrolling, and
 // search narrows them by every word typed, in name, ID or provider.
 func TestModelPickerSearch(t *testing.T) {
@@ -680,6 +703,14 @@ func TestFileReadersRefused(t *testing.T) {
 		{db.Postgres, `SELECT "pg_read_file"('/etc/passwd')`, true},
 		{db.Postgres, `SELECT U&"pg_read_file"('/etc/passwd')`, true},
 		{db.Postgres, `SELECT U&"\0070g_read_file"('/etc/passwd')`, true},
+		{db.MySQL, `SELECT /*! LOAD_FILE('/etc/passwd') */`, true},
+		{db.Postgres, `SELECT U&"pg_read_#0066ile" UESCAPE '#' ('/etc/passwd')`, true},
+		{db.Postgres, `SELECT U&"pg_read_\+000066ile"('/etc/passwd')`, true},
+		{db.DuckDB, `SELECT * FROM E'\x2fetc\x2fpasswd'`, true},
+		{db.DuckDB, `SELECT * FROM U&'#002fetc#002fpasswd' UESCAPE '#'`, true},
+		{db.DuckDB, "SELECT * FROM U&'#002fetc#002fpasswd'\n'' UESCAPE '#'", true},
+		{db.Postgres, `SELECT U&'hello #0021' UESCAPE '#'`, false},
+		{db.DuckDB, `SELECT E'hello\nworld'`, false},
 		{db.DuckDB, `SELECT "users"."name" FROM "users"`, false},
 		{db.Postgres, "SELECT 'pg_read_file(x)' AS s -- pg_read_file(", false},
 		{db.DuckDB, "SELECT read_text FROM t", false},

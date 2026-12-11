@@ -16,6 +16,12 @@ const (
 	maxEnvFiles = 20
 	// maxEnvSize is the largest .env file read.
 	maxEnvSize = 1 << 20
+	// maxEnvValueLen is the largest expanded value kept for one key.
+	maxEnvValueLen = 64 << 10
+	// maxEnvTotalLen is the most expanded bytes kept across one .env file.
+	maxEnvTotalLen = 2 << 20
+	// maxEnvDepth is how deep ${...} interpolation may nest.
+	maxEnvDepth = 32
 )
 
 // envFinds are the server URLs of the folder's .env files: those of
@@ -129,8 +135,9 @@ func parseDotenv(text string) []envEntry {
 	var out []envEntry
 	vars := map[string]string{}
 	lookup := func(k string) (string, bool) { v, ok := vars[k]; return v, ok }
+	budget := maxEnvTotalLen
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
-	for i := 0; i < len(lines); i++ {
+	for i := 0; i < len(lines) && budget > 0; i++ {
 		line := strings.TrimSpace(lines[i])
 		if line == "" || line[0] == '#' {
 			continue
@@ -144,6 +151,7 @@ func parseDotenv(text string) []envEntry {
 			continue
 		}
 		val = strings.TrimLeft(val, " \t")
+		limit := min(maxEnvValueLen, budget)
 		var value string
 		switch {
 		case strings.HasPrefix(val, "'"):
@@ -153,13 +161,16 @@ func parseDotenv(text string) []envEntry {
 				continue
 			}
 			value = val[1 : 1+end]
+			if len(value) > limit {
+				value = value[:limit]
+			}
 		case strings.HasPrefix(val, `"`):
 			escaped, closed := unescapeDoubleQuoted(val[1:])
 			if !closed {
 				i = skipToQuote(lines, i, `"`)
 				continue
 			}
-			value, _ = interpolate(escaped, lookup)
+			value, _ = interpolateBounded(escaped, lookup, limit, 0)
 		default:
 			for j := 1; j < len(val); j++ {
 				if val[j] == '#' && (val[j-1] == ' ' || val[j-1] == '\t') {
@@ -167,8 +178,9 @@ func parseDotenv(text string) []envEntry {
 					break
 				}
 			}
-			value, _ = interpolate(strings.TrimSpace(val), lookup)
+			value, _ = interpolateBounded(strings.TrimSpace(val), lookup, limit, 0)
 		}
+		budget -= len(value)
 		vars[key] = value
 		out = append(out, envEntry{key, value})
 	}
@@ -220,9 +232,31 @@ func unescapeDoubleQuoted(s string) (string, bool) {
 // a $. ${VAR:?e} and ${VAR?e} expand to "" when VAR is unset (or, with
 // the colon, empty), and missing names it.
 func interpolate(s string, lookup func(string) (string, bool)) (string, []string) {
+	return interpolateBounded(s, lookup, maxEnvValueLen, 0)
+}
+
+func interpolateBounded(s string, lookup func(string) (string, bool), limit, depth int) (string, []string) {
+	if limit <= 0 {
+		return "", nil
+	}
+	if depth >= maxEnvDepth {
+		return s[:min(len(s), limit)], nil
+	}
 	var b strings.Builder
 	var missing []string
-	for i := 0; i < len(s); i++ {
+	write := func(chunk string) bool {
+		room := limit - b.Len()
+		if room <= 0 {
+			return false
+		}
+		if len(chunk) > room {
+			b.WriteString(chunk[:room])
+			return false
+		}
+		b.WriteString(chunk)
+		return true
+	}
+	for i := 0; i < len(s) && b.Len() < limit; i++ {
 		if s[i] != '$' || i+1 == len(s) {
 			b.WriteByte(s[i])
 			continue
@@ -234,12 +268,14 @@ func interpolate(s string, lookup func(string) (string, bool)) (string, []string
 		case next == '{':
 			end := closingBrace(s, i+2)
 			if end < 0 {
-				b.WriteString(s[i:])
+				write(s[i:])
 				return b.String(), missing
 			}
-			v, miss := expandBraced(s[i+2:end], lookup)
-			b.WriteString(v)
+			v, miss := expandBraced(s[i+2:end], lookup, limit-b.Len(), depth+1)
 			missing = append(missing, miss...)
+			if !write(v) {
+				return b.String(), missing
+			}
 			i = end
 		case isNameByte(next, true):
 			j := i + 1
@@ -247,7 +283,9 @@ func interpolate(s string, lookup func(string) (string, bool)) (string, []string
 				j++
 			}
 			v, _ := lookup(s[i+1 : j])
-			b.WriteString(v)
+			if !write(v) {
+				return b.String(), missing
+			}
 			i = j - 1
 		default:
 			b.WriteByte('$')
@@ -275,7 +313,13 @@ func closingBrace(s string, from int) int {
 }
 
 // expandBraced expands the inside of ${…}.
-func expandBraced(inner string, lookup func(string) (string, bool)) (string, []string) {
+func expandBraced(inner string, lookup func(string) (string, bool), limit, depth int) (string, []string) {
+	if limit <= 0 {
+		return "", nil
+	}
+	if depth >= maxEnvDepth {
+		return "${" + inner + "}", nil
+	}
 	n := 0
 	for n < len(inner) && isNameByte(inner[n], n == 0) {
 		n++
@@ -302,7 +346,7 @@ func expandBraced(inner string, lookup func(string) (string, bool)) (string, []s
 		case form.fail:
 			return v, nil
 		case form.use:
-			return interpolate(word, lookup)
+			return interpolateBounded(word, lookup, limit, depth)
 		case strings.HasSuffix(form.op, "+"):
 			return "", nil
 		}

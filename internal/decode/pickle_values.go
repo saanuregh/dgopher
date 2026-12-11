@@ -77,8 +77,13 @@ func className(v any, n *names) string {
 // plain turns the unpickled values into those JSON writes: a list, a set
 // or a tuple as an array, a dict as an object, an object as its class with
 // its arguments and state; a value inside itself as a mark of it. Values
-// shared count each time they show, up to maxValues.
+// shared count each time they show, up to maxValues and maxDepth.
 func plain(v any, w *walk) (any, error) {
+	if w.depth > maxDepth {
+		return nil, errTooDeep
+	}
+	w.depth++
+	defer func() { w.depth-- }()
 	// Only a pointer can be around itself, and a slice is not a map's key.
 	var self any
 	switch v.(type) {

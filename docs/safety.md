@@ -732,8 +732,8 @@ first connects. The question shows on the
 route panel when the form tests it. It lists every field that decides
 where the password goes and how safely:
 
-- the server, TLS and whether it is verified, the CA file, and a client
-  certificate;
+- the server, TLS and whether it is verified, the CA file, a client
+  certificate, and an Oracle wallet;
 - a proxy, SSH and jump hosts, with an SSH host of `~/.ssh/config` as
   this computer's file resolves it;
 - the commands run before connecting and after disconnecting, and the
@@ -756,8 +756,8 @@ approve its own servers ([Where things are kept](storage.md)).
 
 A password in the keychain is tied to its destination: the engine, host,
 port, user and database, the SSH tunnel and the Redis topology, and, when
-set, the client certificate, jump hosts, proxy, cloud identity and
-clear-text mode. A proxy's password is tied to the proxy too.
+set, the client certificate, Oracle wallet, jump hosts, proxy, cloud
+identity and clear-text mode. A proxy's password is tied to the proxy too.
 
 If any of these changes, for example when a pulled `dgopher.json` points
 the connection at another host, the app finds no password for the new

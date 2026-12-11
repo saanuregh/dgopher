@@ -356,7 +356,9 @@ const readAsideSavepoint = "dgopher_read"
 func (s *Session) ReadAside(ctx context.Context, read func(context.Context) error) (err error) {
 	defer func() {
 		if errors.Is(err, ErrSessionReset) {
+			s.mu.Lock()
 			s.resetPending = true
+			s.mu.Unlock()
 		}
 	}()
 	if s.db.single || !s.db.Config.Engine.Savepoints() || s.Tx() != TxOpen {

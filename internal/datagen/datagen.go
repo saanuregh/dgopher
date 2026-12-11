@@ -284,6 +284,10 @@ func fit(k Kind, s, mark string, limit int) string {
 	}
 	if limit > 0 {
 		room := limit - len([]rune(mark)) - len([]rune(tail))
+		if room < 0 {
+			rs := []rune(mark + tail)
+			return string(rs[:limit])
+		}
 		if rs := []rune(s); len(rs) > room {
 			s = strings.TrimSpace(string(rs[:room]))
 		}
