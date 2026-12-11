@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"dgopher/internal/db"
+	"dgopher/internal/state"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -61,9 +62,11 @@ func readCompose(dir string) (file string, services []service, notes []string) {
 		return "", nil, nil
 	}
 	vars := map[string]string{}
-	if entries, ok := readEnvFile(filepath.Join(dir, ".env")); ok {
-		for _, e := range entries {
-			vars[e.key] = e.value
+	if state.Contains(dir, ".env") {
+		if entries, ok := readEnvFile(filepath.Join(dir, ".env")); ok {
+			for _, e := range entries {
+				vars[e.key] = e.value
+			}
 		}
 	}
 	r := composeReader{dir: dir, vars: vars}
@@ -92,6 +95,9 @@ func readCompose(dir string) (file string, services []service, notes []string) {
 
 func firstExisting(dir string, names []string) string {
 	for _, n := range names {
+		if !state.Contains(dir, n) {
+			continue
+		}
 		if info, err := os.Stat(filepath.Join(dir, n)); err == nil && info.Mode().IsRegular() {
 			return n
 		}
@@ -352,7 +358,7 @@ func (r *composeReader) envFiles(name string, n *yaml.Node) []envFileRef {
 		if ref.path == "" {
 			continue
 		}
-		if !filepath.IsLocal(filepath.FromSlash(ref.path)) {
+		if !filepath.IsLocal(filepath.FromSlash(ref.path)) || !state.Contains(r.dir, ref.path) {
 			r.notes = append(r.notes, "compose: "+name+" names an env_file outside the project folder, which is not read")
 			continue
 		}

@@ -8,18 +8,28 @@ import (
 	"strings"
 )
 
-// connPassword finds the password of a connection string.
-var connPassword = regexp.MustCompile(`(?i)\b(?:password|pwd|passwd|accountkey|motherduck_token|` + urlSignatures + `)\s*=\s*'?([^\s'";]+)`)
+// connPassword finds the password of a connection string or URL query
+// signature. Azure SAS's bare sig= is matched only after ? or & so SQL
+// comparisons like "WHERE sig = 42" stay intact.
+var connPassword = regexp.MustCompile(`(?i)(\b(?:password|pwd|passwd|accountkey|motherduck_token|` + urlSignatures + `)\s*=\s*['"]?|[?&]sig=)([^\s'";&]+)`)
 
 // passwordKey finds the keys of a connection string, URL query or HTTP
 // header that hold a secret.
-var passwordKey = regexp.MustCompile(`(?i)(?:password|pwd|passwd|accountkey|motherduck_token|` + urlSignatures + `)\s*=|bearer\s`)
+var passwordKey = regexp.MustCompile(`(?i)(?:password|pwd|passwd|accountkey|motherduck_token|` + urlSignatures + `)\s*=|[?&]sig=|bearer\s`)
 
 // urlSignatures are the query parameters that sign a pre-signed URL:
-// S3's, Google Cloud Storage's and an Azure SAS's.
-const urlSignatures = `x-amz-signature|x-amz-security-token|x-goog-signature|\bsig`
+// S3's and Google Cloud Storage's (Azure SAS's sig= is matched with [?&]).
+const urlSignatures = `x-amz-signature|x-amz-security-token|x-goog-signature`
 
-var bearerToken = regexp.MustCompile(`(?i)\bbearer\s+([^\s'",}]+)`)
+// connPasswordHints are fast case-insensitive prefixes checked before running
+// connPassword or passwordKey.
+var connPasswordHints = []string{"password", "pwd", "passwd", "accountkey", "motherduck_token", "x-amz-", "x-goog-signature", "?sig=", "&sig="}
+
+var bearerToken = regexp.MustCompile(`(?i)(\bbearer\s+)([^\s'",}]+)`)
+
+// authBearerToken matches an unquoted HTTP Authorization: Bearer header so
+// unquoted prose such as "the bearer of news" is not redacted.
+var authBearerToken = regexp.MustCompile(`(?i)(\bauthorization\s*:\s*bearer\s+)([^\s'",}]+)`)
 
 // urlPassword finds the password of a URL's user information, as in
 // postgres://user:password@host. The password runs to the last @ before a
@@ -47,6 +57,12 @@ func Secrets(s string) string {
 		if loc := aclSetUser.FindStringIndex(s); loc != nil {
 			s = s[:loc[1]] + aclPassword.ReplaceAllString(s[loc[1]:], "${1}${2}•••")
 		}
+	}
+	if strings.Contains(s, "=") && mayContainFold(s, connPasswordHints...) {
+		s = connPassword.ReplaceAllString(s, "${1}•••")
+	}
+	if mayContainFold(s, "authorization") && mayContainFold(s, "bearer") {
+		s = authBearerToken.ReplaceAllString(s, "${1}•••")
 	}
 	if !strings.Contains(s, "://") {
 		return s
@@ -115,10 +131,10 @@ func secretValues(text string) []string {
 	for _, v := range values[1:] {
 		// an error may name a connection string's password or a token alone
 		for _, m := range connPassword.FindAllStringSubmatch(v, -1) {
-			values = append(values, m[1])
+			values = append(values, m[2])
 		}
 		for _, m := range bearerToken.FindAllStringSubmatch(v, -1) {
-			values = append(values, m[1])
+			values = append(values, m[2])
 		}
 	}
 	var out []string
@@ -150,6 +166,6 @@ func unescapeBackslashes(s string) string {
 // password or a token, as 'host=h password=x', 'md:db?motherduck_token=x'
 // and 'Bearer x' do.
 func carriesPassword(text string) bool {
-	return mayContainFold(text, "password", "pwd", "passwd", "accountkey", "motherduck_token", "bearer", "x-amz-", "x-goog-signature", "sig") &&
+	return (mayContainFold(text, "bearer") || mayContainFold(text, connPasswordHints...)) &&
 		passwordKey.MatchString(text)
 }

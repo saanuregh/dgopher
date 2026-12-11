@@ -54,6 +54,7 @@ func (t *Chat) chartInEditor(ctx context.Context, args chartArgs) (agent.ToolRes
 	}
 	r := &request{id: fmt.Sprintf("chart-%d", t.nextID.Add(1)), sql: sql, answer: make(chan decision, 1)}
 	noRows := false
+	connID := ""
 	refusal, err := onMain(ctx, t.a.Post, func() string {
 		cn := t.conn()
 		if cn == nil || !cn.Config.Engine.IsSQL() {
@@ -66,6 +67,7 @@ func (t *Chat) chartInEditor(ctx context.Context, args chartArgs) (agent.ToolRes
 		}
 		// Charted is the statement checked, not the text around it.
 		sql = checked
+		connID = cn.Config.ID
 		r.title = "Chart in the editor on " + cn.Config.Name
 		r.sql = formatSQL(&cn.Config, sql)
 		noRows = cn.Config.NoRowsToChat
@@ -90,6 +92,20 @@ func (t *Chat) chartInEditor(ctx context.Context, args chartArgs) (agent.ToolRes
 	}
 	got := make(chan ChartResult, 1)
 	why, err := onMain(ctx, t.a.Post, func() string {
+		cur := t.conn()
+		if cur == nil || !cur.Config.Engine.IsSQL() {
+			return "the editor has no SQL connection"
+		}
+		if cur.Config.ID != connID {
+			return "the editor's connection changed while waiting for approval"
+		}
+		checked, why := readRefusal(&cur.Config, sql)
+		if why != "" {
+			t.a.RecordBlocked(cur, "AI chat: "+why, sql)
+			return why
+		}
+		sql = checked
+		noRows = cur.Config.NoRowsToChat
 		return t.ed.ChartSQL(sql, dataview.ChartSettings{Kind: args.Kind, X: args.X, Series: args.Series}, func(res ChartResult) { got <- res })
 	})
 	if err != nil {

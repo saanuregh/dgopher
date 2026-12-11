@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -209,5 +210,90 @@ func TestApplyEditsFieldsNamedByPathFerretDB(t *testing.T) {
 	}
 	if got := contents(); got != before {
 		t.Errorf("changed:\n %s\nwas\n %s", got, before)
+	}
+}
+
+func TestMongoDocEditsAbortPreservesErrorChain(t *testing.T) {
+	editErr := errors.New("edit failed")
+	abortErr := errors.New("abort failed")
+	_, err := applyEditsInTx(
+		context.Background(),
+		[]DocEdit{{Kind: DocInsert}},
+		nil,
+		func(int, DocEdit) error { return editErr },
+		func(context.Context) error { t.Fatal("commit called after edit error"); return nil },
+		func(context.Context) error { return abortErr },
+	)
+	if !errors.Is(err, editErr) {
+		t.Fatalf("error %v does not wrap edit error", err)
+	}
+	if !errors.Is(err, abortErr) {
+		t.Fatalf("error %v does not wrap abort error", err)
+	}
+}
+
+func TestMongoDocEditsPreCommitCancelAborts(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var committed, aborted bool
+	var abortCtxErr error
+	_, err := applyEditsInTx(
+		ctx,
+		[]DocEdit{{Kind: DocInsert}},
+		nil,
+		func(int, DocEdit) error {
+			cancel()
+			return nil
+		},
+		func(context.Context) error {
+			committed = true
+			return nil
+		},
+		func(actx context.Context) error {
+			aborted = true
+			abortCtxErr = actx.Err()
+			return nil
+		},
+	)
+	if committed {
+		t.Fatal("commit was called after ctx was already cancelled")
+	}
+	if !aborted {
+		t.Fatal("abort was not called when ctx was cancelled before commit")
+	}
+	if abortCtxErr != nil {
+		t.Fatalf("abort received cancelled context: %v", abortCtxErr)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
+	}
+}
+
+func TestMongoDocEditsCommitIgnoresCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var commitCtxErr error
+	var hasDeadline bool
+	applied, err := applyEditsInTx(
+		ctx,
+		[]DocEdit{{Kind: DocInsert}},
+		nil,
+		func(int, DocEdit) error { return nil },
+		func(cctx context.Context) error {
+			cancel()
+			commitCtxErr = cctx.Err()
+			_, hasDeadline = cctx.Deadline()
+			return nil
+		},
+		func(context.Context) error { t.Fatal("abort called on successful commit"); return nil },
+	)
+	if err != nil || applied.Applied != 1 {
+		t.Fatalf("got %+v, %v; want Applied=1, nil", applied, err)
+	}
+	if commitCtxErr != nil {
+		t.Fatalf("commit context was cancelled: %v", commitCtxErr)
+	}
+	if !hasDeadline {
+		t.Fatal("commit context has no deadline")
 	}
 }

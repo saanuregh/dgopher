@@ -3,7 +3,10 @@ package redis
 import (
 	"context"
 	"errors"
+	"runtime"
+	"strings"
 	"testing"
+	"time"
 
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
@@ -66,5 +69,65 @@ func TestPubSubRestartsWhenOnline(t *testing.T) {
 	r.Online()
 	if r.pubsub.cancel != nil || r.monitor.cancel != nil {
 		t.Fatal("a stop of the user's was undone")
+	}
+}
+
+func hasFeedGoroutine() bool {
+	buf := make([]byte, 1<<16)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			return strings.Contains(string(buf[:n]), "(*feed[")
+		}
+		buf = make([]byte, len(buf)*2)
+	}
+}
+
+// A panic in subscribe or monitor closes done so the feed goroutine and its
+// ticker exit instead of leaking.
+func TestPubSubAndMonitorPanicClosesFeed(t *testing.T) {
+	a := hosttest.NewFakeHost(t)
+	cn := a.AddConn(db.Config{ID: "r", Name: "Cache", Engine: db.Redis, Env: db.Development})
+	r := &Tab{a: a, conn: cn}
+	tt := ui.NewTester(a.View, 400, 200)
+
+	subscribe = func(_ *db.KV, _ context.Context, _, _ []string, _ func(db.PubSubMessage)) error {
+		panic("subscribe boom")
+	}
+	monitor = func(_ *db.KV, _ context.Context, _ func(db.MonitorLine)) error {
+		panic("monitor boom")
+	}
+	t.Cleanup(func() { subscribe, monitor = (*db.KV).Subscribe, (*db.KV).Monitor })
+
+	r.pubsub.listenIn = "news"
+	r.listen()
+	r.runMonitor()
+	testutil.WaitFor(t, tt, "both panics to recover", func() bool {
+		return r.pubsub.cancel == nil && r.monitor.cancel == nil
+	})
+	deadline := time.Now().Add(time.Second)
+	for hasFeedGoroutine() {
+		if time.Now().After(deadline) {
+			t.Fatal("feed.run goroutine leaked after subscribe/monitor panic")
+		}
+		time.Sleep(10 * time.Millisecond)
+		tt.Frame()
+	}
+
+	// A panic inside feed.run's deliver callback is recovered instead of crashing.
+	var f feed[int]
+	f.keep = 10
+	f.add(1)
+	done := make(chan struct{})
+	close(done)
+	exited := make(chan struct{})
+	go func() {
+		defer close(exited)
+		f.run(done, a.Post, a.ShowReport, func([]int) { panic("deliver boom") })
+	}()
+	select {
+	case <-exited:
+	case <-time.After(time.Second):
+		t.Fatal("feed.run did not exit after deliver panic")
 	}
 }

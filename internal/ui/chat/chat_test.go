@@ -414,6 +414,76 @@ func TestChartTool(t *testing.T) {
 	}
 }
 
+// A chart re-checks the editor's connection after the user allows it:
+// switching connections or marking the connection production refuses it,
+// and turning on NoRowsToChat hides its rows from the agent.
+func TestChartRevalidatesAfterApproval(t *testing.T) {
+	h, tt, ed, tab := chatWith(t)
+	other := h.AddConn(db.Config{ID: "other", Name: "other", Engine: db.SQLite, Database: ":memory:"})
+	orig := ed.cn
+	type answer struct {
+		res agent.ToolResult
+		err error
+	}
+	call := func() chan answer {
+		out := make(chan answer, 1)
+		go func() {
+			res, err := tab.chartInEditor(context.Background(), chartArgs{SQL: "SELECT k, n FROM t", Kind: "Bar", X: "k", Series: []string{"n"}})
+			out <- answer{res, err}
+		}()
+		return out
+	}
+	wait := func(ch chan answer) (a answer) {
+		testutil.WaitFor(t, tt, "the answer", func() bool {
+			select {
+			case a = <-ch:
+				return true
+			default:
+				return false
+			}
+		})
+		return a
+	}
+
+	// Switching the editor's connection while approval is pending refuses the chart.
+	got := call()
+	testutil.WaitFor(t, tt, "the card", func() bool { return tt.HasText("Chart in the editor on lite") })
+	ed.cn = other
+	if err := tt.Click("Allow"); err != nil {
+		t.Fatal(err)
+	}
+	a := wait(got)
+	if a.err != nil || !a.res.IsError || len(ed.charted) != 0 {
+		t.Fatalf("switched connection: res=%q isErr=%v err=%v charted=%d", a.res.Text(), a.res.IsError, a.err, len(ed.charted))
+	}
+
+	// Marking the connection production while approval is pending refuses the chart.
+	ed.cn = orig
+	got = call()
+	testutil.WaitFor(t, tt, "the second card", func() bool { return tt.HasText("Chart in the editor on lite") })
+	orig.Config.Env = db.Production
+	if err := tt.Click("Allow"); err != nil {
+		t.Fatal(err)
+	}
+	a = wait(got)
+	if a.err != nil || !a.res.IsError || !strings.Contains(a.res.Text(), "production") || len(ed.charted) != 0 {
+		t.Fatalf("switched to production: res=%q isErr=%v err=%v charted=%d", a.res.Text(), a.res.IsError, a.err, len(ed.charted))
+	}
+
+	// Turning on NoRowsToChat while approval is pending keeps the rows from the agent.
+	orig.Config.Env = db.Development
+	got = call()
+	testutil.WaitFor(t, tt, "the third card", func() bool { return tt.HasText("Chart in the editor on lite") })
+	orig.Config.NoRowsToChat = true
+	if err := tt.Click("Allow"); err != nil {
+		t.Fatal(err)
+	}
+	a = wait(got)
+	if text := a.res.Text(); a.err != nil || a.res.IsError || !strings.Contains(text, "Its columns: k, n") || strings.Contains(text, "| a ") {
+		t.Fatalf("toggled NoRowsToChat: res=%q isErr=%v err=%v", text, a.res.IsError, a.err)
+	}
+}
+
 // A message the agent shows back while it is still kept as sent shows
 // once.
 func TestSentShownBack(t *testing.T) {

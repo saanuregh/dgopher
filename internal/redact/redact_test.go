@@ -384,3 +384,23 @@ func TestRedactOracle(t *testing.T) {
 		t.Errorf("the error kept the password: %s", got)
 	}
 }
+
+func TestRedactUnquotedSecrets(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"GET https://b.s3.amazonaws.com/x.csv?X-Amz-Signature=abc&foo=bar", "GET https://b.s3.amazonaws.com/x.csv?X-Amz-Signature=•••&foo=bar"},
+		{"open md:my_db?motherduck_token=tok&a=1", "open md:my_db?motherduck_token=•••&a=1"},
+		{"DefaultEndpointsProtocol=https;AccountKey=secret;EndpointSuffix=core.windows.net", "DefaultEndpointsProtocol=https;AccountKey=•••;EndpointSuffix=core.windows.net"},
+		{"Authorization: Bearer tok123", "Authorization: Bearer •••"},
+		{`host=h pwd="secret"`, `host=h pwd="•••"`},
+		{"https://acct.blob.core.windows.net/c/f?sv=2020&sig=sas99&se=2026", "https://acct.blob.core.windows.net/c/f?sv=2020&sig=•••&se=2026"},
+		{"SELECT * FROM events WHERE sig = 42", "SELECT * FROM events WHERE sig = 42"},
+		{"the bearer of news", "the bearer of news"},
+	} {
+		if got := Secrets(c.in); got != c.want {
+			t.Errorf("Secrets(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	if got := Error("bad signature sig9", "SELECT * FROM 'https://b.s3.amazonaws.com/x.csv?X-Amz-Signature=sig9&X-Amz-Date=2026'"); strings.Contains(got, "sig9") {
+		t.Errorf("Error kept short signature before &: %q", got)
+	}
+}

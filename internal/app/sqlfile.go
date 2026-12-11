@@ -420,7 +420,7 @@ func (a *App) executeSQLFile(ctx context.Context, run *sqlFileJob) (err error) {
 			a.RecordTyped(cfg, audit.TypedRun{Kind: audit.KindStatement, Database: database, Sent: st.SQL, Rows: n, Took: time.Since(start), Err: err})
 		}
 		if err != nil {
-			run.failures = append(run.failures, fmt.Sprintf("Line %d: %s\n%s", st.Line, err.Error(), widgets.OneLine(redact.Secrets(st.SQL), 160)))
+			run.failures = append(run.failures, fmt.Sprintf("Line %d: %s\n%s", st.Line, redact.Error(err.Error(), st.SQL), widgets.OneLine(redact.Secrets(st.SQL), 160)))
 			if ctx.Err() != nil {
 				return errors.New("cancelled")
 			}

@@ -157,7 +157,8 @@ func (r *Tab) runMonitor() {
 		defer host.RecoverBackground(r.a.Post, r.a.ShowReport, func() { m.cancel = nil })
 		defer cancel()
 		done := make(chan struct{})
-		go lines.run(done, func(batch []db.MonitorLine) {
+		defer close(done)
+		go lines.run(done, r.a.Post, r.a.ShowReport, func(batch []db.MonitorLine) {
 			// Shown through the redaction the console's commands go
 			// through: older servers tell CONFIG SET requirepass as sent.
 			for i := range batch {
@@ -168,7 +169,6 @@ func (r *Tab) runMonitor() {
 		start := time.Now()
 		err := monitor(kv, ctx, lines.add)
 		stopped := ctx.Err() != nil
-		close(done)
 		r.a.RecordRun(cfg, audit.KindCommand, cfg.Database, "MONITOR", -1, time.Since(start), err)
 		r.a.Post(func() {
 			m.cancel = nil

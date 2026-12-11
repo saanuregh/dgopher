@@ -3,6 +3,9 @@ package redis
 import (
 	"sync"
 	"time"
+
+	"dgopher/internal/ui/host"
+	"dgopher/internal/ui/widgets"
 )
 
 // feedFlush is how often a feed's items reach the view.
@@ -25,7 +28,8 @@ func (f *feed[T]) add(x T) {
 
 // run hands deliver what came, every feedFlush, until done closes; then
 // what came last.
-func (f *feed[T]) run(done <-chan struct{}, deliver func([]T)) {
+func (f *feed[T]) run(done <-chan struct{}, post func(func()), show func(widgets.ErrorReport), deliver func([]T)) {
+	defer host.RecoverBackground(post, show, nil)
 	flush := func() {
 		f.mu.Lock()
 		batch := f.pending

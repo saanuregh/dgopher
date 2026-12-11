@@ -273,3 +273,68 @@ func TestStorageCredentialsRoundTripWithoutSecret(t *testing.T) {
 		t.Error("saving cleared the secret the project holds in memory")
 	}
 }
+
+func TestLoadRefusesSymlinkedQueriesOutsideProject(t *testing.T) {
+	outside := t.TempDir()
+
+	t.Run("direct symlink outside", func(t *testing.T) {
+		dir := t.TempDir()
+		p, _, err := Load(dir, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Close()
+		if err := os.RemoveAll(filepath.Join(dir, "queries")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(dir, "queries")); err != nil {
+			t.Skip(err)
+		}
+		if p, _, err := Load(dir, false); err == nil {
+			p.Close()
+			t.Fatal("Load accepted a queries symlink pointing outside the project")
+		} else if !strings.Contains(err.Error(), "outside the project") {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("nested symlink outside", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, File), []byte(`{"queries":"sub/q","connections":[]}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(dir, "sub")); err != nil {
+			t.Skip(err)
+		}
+		if p, _, err := Load(dir, false); err == nil {
+			p.Close()
+			t.Fatal("Load accepted a nested symlink pointing outside the project")
+		} else if !strings.Contains(err.Error(), "outside the project") {
+			t.Errorf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("symlink inside project allowed", func(t *testing.T) {
+		dir := t.TempDir()
+		p, _, err := Load(dir, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Close()
+		realDir := filepath.Join(dir, "real-queries")
+		if err := os.MkdirAll(realDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(filepath.Join(dir, "queries")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(realDir, filepath.Join(dir, "queries")); err != nil {
+			t.Skip(err)
+		}
+		loaded, _, err := Load(dir, false)
+		if err != nil {
+			t.Fatalf("Load rejected symlink inside project: %v", err)
+		}
+		loaded.Close()
+	})
+}

@@ -376,6 +376,7 @@ func TestOracleClassify(t *testing.T) {
 		{"select httpuritype('http://x').getclob() from dual", Write, "SELECT", false},
 		{"select urifactory.geturi('http://x').getclob() from dual", Write, "SELECT", false},
 		{"select apex_web_service.make_rest_request(p_url => 'http://x', p_http_method => 'GET') from dual", Write, "SELECT", false},
+		{"select apex_230200.apex_web_service.make_rest_request('http://example/') from dual", Write, "SELECT", false},
 		{"select * from utl_http.request_pieces('http://x')", Write, "SELECT", false},
 		{"select * from dual join dbms_pipe.receive_message('p') on 1 = 1", Write, "SELECT", false},
 		{"select * from dbms_xplan.display()", Read, "SELECT", false},

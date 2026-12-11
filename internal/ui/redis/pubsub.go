@@ -67,13 +67,13 @@ func (r *Tab) listenTo(names string) {
 		defer host.RecoverBackground(r.a.Post, r.a.ShowReport, func() { p.cancel = nil })
 		defer cancel()
 		done := make(chan struct{})
-		go messages.run(done, func(batch []db.PubSubMessage) {
+		defer close(done)
+		go messages.run(done, r.a.Post, r.a.ShowReport, func(batch []db.PubSubMessage) {
 			r.a.Post(func() { p.messages = keepLatest(p.messages, batch, pubSubKeep) })
 		})
 		start := time.Now()
 		err := subscribe(kv, ctx, channels, patterns, messages.add)
 		stopped := ctx.Err() != nil
-		close(done)
 		r.a.RecordRun(cfg, audit.KindCommand, cfg.Database, "SUBSCRIBE "+strings.Join(append(channels, patterns...), " "), -1, time.Since(start), err)
 		r.a.Post(func() {
 			p.cancel = nil

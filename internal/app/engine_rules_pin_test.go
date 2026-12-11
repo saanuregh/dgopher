@@ -364,8 +364,8 @@ func TestPinWriteRowsCreateCommits(t *testing.T) {
 		"clickhouse": "table seen before the rows=true rows=0 stays=false error=\"the file ends badly\\n\\nNothing was imported, and the table was not created\"",
 		"sqlite":     "table seen before the rows=false rows=0 stays=false error=\"the file ends badly\\n\\nNothing was imported, and the table was not created\"",
 		"duckdb":     "table seen before the rows=false rows=0 stays=false error=\"the file ends badly\\n\\nNothing was imported, and the table was not created\"",
-		"redis":      "table seen before the rows=true rows=1 stays=true error=\"the file ends badly\\n\\nClickHouse has no transactions: the 1 rows before stay in t\"",
-		"mongodb":    "table seen before the rows=true rows=1 stays=true error=\"the file ends badly\\n\\nClickHouse has no transactions: the 1 rows before stay in t\"",
+		"redis":      "table seen before the rows=true rows=1 stays=true error=\"the file ends badly\\n\\nRedis has no transactions: the 1 rows before stay in t\"",
+		"mongodb":    "table seen before the rows=true rows=1 stays=true error=\"the file ends badly\\n\\nMongoDB has no transactions: the 1 rows before stay in t\"",
 		"unknown":    "table seen before the rows=false rows=0 stays=false error=\"the file ends badly\\n\\nNothing was imported, and the table was not created\"",
 	}, func(add func(key, got string)) {
 		a := newTestApp(t)
