@@ -145,6 +145,7 @@ func (a *App) newDatabaseFile(e db.Engine) {
 		a.Post(func() {
 			if a.dialogSlots.connForm != nil {
 				a.dialogSlots.connForm.cfg.Database = path
+				a.dialogSlots.connForm.fileErr = fileErrCache{}
 			}
 		})
 	})

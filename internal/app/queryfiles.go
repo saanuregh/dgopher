@@ -210,6 +210,7 @@ func (a *App) createQueryFile(cn *connection.Conn, folder, database, content str
 		i, _ := slices.BinarySearch(p.Files, rel)
 		p.Files = slices.Insert(slices.Clone(p.Files), i, rel)
 	}
+	a.invalidateBookmarkMissing()
 	a.ScanQueries(p, true)
 	q := a.openFileTab(cn, database, path, content)
 	q.Created = content

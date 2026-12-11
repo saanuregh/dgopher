@@ -53,6 +53,7 @@ func TestNavigatorFollowsTab(t *testing.T) {
 	if _, err := d.Save(path, nil); err != nil {
 		t.Fatal(err)
 	}
+	a.invalidateFileLists()
 	a.openDashboard(p, path)
 	testutil.WaitFor(t, tt, "the dashboard chosen", func() bool {
 		return chosen(dashboardsSection.fileNode(p, "sales.json"))

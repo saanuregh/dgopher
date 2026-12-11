@@ -28,6 +28,7 @@ func filesOfEveryKind(t *testing.T, a *App) {
 	if _, err := (&datamodel.Model{Name: "Shop", Engine: db.SQLite}).Save(datamodel.File(p, "", "Shop"), nil); err != nil {
 		t.Fatal(err)
 	}
+	a.invalidateFileLists()
 }
 
 // A new project has one heading over its connections, Queries: those of

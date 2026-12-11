@@ -27,6 +27,11 @@ type projectFiles struct {
 	fileLists map[string]readFiles
 	// bookmarkLists are the projects' bookmarks, by project folder.
 	bookmarkLists map[string]bookmarkList
+	// bookmarkMissing caches os.Stat existence checks for bookmarked
+	// files, keyed by resolved path, with a short TTL.
+	bookmarkMissing map[string]bookmarkFileStat
+	// now overrides time.Now for file-cache TTL tests; nil uses time.Now.
+	now func() time.Time
 }
 
 // loadProjects lists the projects of the last run, those that fail too.

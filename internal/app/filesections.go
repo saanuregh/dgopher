@@ -140,18 +140,25 @@ func (a *App) fileName(p *project.Project, s fileSection, rel string) string {
 	if s.heading == nodeQueries {
 		return strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel))
 	}
-	if name, ok := a.readFiles(p, s).names[rel]; ok {
-		return name
-	}
-	return filepath.Base(rel)
+	return a.readFiles(p, s).name(rel)
 }
 
-// fileModified is when a file of a section last changed.
-func (a *App) fileModified(p *project.Project, s fileSection, rel string) time.Time {
-	if s.heading == nodeQueries {
-		return p.FileConnections[rel].Mod
+// fileStatTTL is how long cached disk stat checks are reused on the UI
+// thread before re-checking the filesystem.
+const fileStatTTL = 2 * time.Second
+
+func (a *App) fileCacheNow() time.Time {
+	if a.projectFiles.now != nil {
+		return a.projectFiles.now()
 	}
-	return a.readFiles(p, s).Modified[rel]
+	return time.Now()
+}
+
+// invalidateFileLists drops cached dashboard and model listings and
+// bookmark file-existence checks so in-app edits show on the next frame.
+func (a *App) invalidateFileLists() {
+	clear(a.projectFiles.fileLists)
+	clear(a.projectFiles.bookmarkMissing)
 }
 
 // readFiles are the files of a section of dashboards or models, with the
@@ -160,11 +167,19 @@ func (a *App) fileModified(p *project.Project, s fileSection, rel string) time.T
 // that does not read is left out.
 func (a *App) readFiles(p *project.Project, s fileSection) readFiles {
 	root := s.root(p)
-	if l, ok := a.projectFiles.fileLists[root]; ok && l.current(root) {
-		return l
+	now := a.fileCacheNow()
+	if l, ok := a.projectFiles.fileLists[root]; ok {
+		if now.Sub(l.checkedAt) < fileStatTTL {
+			return l
+		}
+		if l.current(root) {
+			l.checkedAt = now
+			a.projectFiles.fileLists[root] = l
+			return l
+		}
 	}
 	listed, _ := project.List(root, s.ext)
-	l := readFiles{names: map[string]string{}, folders: map[string]time.Time{}}
+	l := readFiles{names: map[string]string{}, folders: map[string]time.Time{}, checkedAt: now}
 	for _, rel := range listed.Files {
 		if name, err := s.loadName(s.path(p, rel)); err == nil {
 			l.Files = append(l.Files, rel)
@@ -185,12 +200,20 @@ func (a *App) readFiles(p *project.Project, s fileSection) readFiles {
 }
 
 // readFiles are a section's files as last read: the listing, the names
-// the files hold, and when each folder, "" for the section's own, last
-// changed.
+// the files hold, when each folder ("" for the section's own) last
+// changed, and when disk was last checked.
 type readFiles struct {
 	project.Listing
-	names   map[string]string
-	folders map[string]time.Time
+	names     map[string]string
+	folders   map[string]time.Time
+	checkedAt time.Time
+}
+
+func (l readFiles) name(rel string) string {
+	if name, ok := l.names[rel]; ok {
+		return name
+	}
+	return filepath.Base(rel)
 }
 
 // current reports whether no folder of the files changed since they were

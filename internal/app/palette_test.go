@@ -102,6 +102,7 @@ func TestPaletteOpensItsDashboard(t *testing.T) {
 	if _, err := (&datamodel.Model{Name: "mkt", Engine: db.Postgres}).Save(datamodel.File(p, "", "mkt"), nil); err != nil {
 		t.Fatal(err)
 	}
+	a.invalidateFileLists()
 	a.openPalette(false)
 	a.dialogSlots.palette.query = "terst"
 	tt.Frame()
