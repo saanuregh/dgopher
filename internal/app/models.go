@@ -31,6 +31,7 @@ func (a *App) openModel(p *project.Project, path string) {
 		a.ShowReport(widgets.ErrorReportOf("Could not open the data model", err))
 		return
 	}
+	a.filesChanged(p, modelsSection)
 	a.AddTab(m)
 }
 

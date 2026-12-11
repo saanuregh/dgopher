@@ -32,6 +32,7 @@ func (a *App) openDashboard(p *project.Project, path string) {
 		a.ShowReport(widgets.ErrorReportOf("Could not open the dashboard", err))
 		return
 	}
+	a.filesChanged(p, dashboardsSection)
 	a.AddTab(d)
 }
 
