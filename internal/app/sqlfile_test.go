@@ -75,6 +75,23 @@ func TestRunSQLFile(t *testing.T) {
 	}
 }
 
+func TestRunSQLFileRedactsFailureError(t *testing.T) {
+	a, tt, cn, _ := liteApp(t, "")
+	path := filepath.Join(t.TempDir(), "fail.sql")
+	os.WriteFile(path, []byte("SELECT * FROM \"https://u:urlsecret99@h/db\";\nSELECT * FROM \"host=h password=connpw99\";\n"), 0o600)
+	x := runFile(t, a, tt, cn, path, func(x *sqlFileRun) { x.stopOnError = false })
+	if len(x.failures) != 2 {
+		t.Fatalf("expected 2 failures, got %d: %q", len(x.failures), x.failures)
+	}
+	for _, secret := range []string{"urlsecret99", "connpw99"} {
+		for _, f := range x.failures {
+			if strings.Contains(f, secret) {
+				t.Errorf("failure kept secret %q: %q", secret, f)
+			}
+		}
+	}
+}
+
 // A dump of pg_dump runs: \restrict skipped, COPY's rows loaded.
 func TestRunPostgresDump(t *testing.T) {
 	testutil.Integration(t)
