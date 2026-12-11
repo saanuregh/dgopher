@@ -2,7 +2,6 @@ package chat
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 
 	"dgopher/internal/db"
@@ -21,52 +20,70 @@ func fileReader(engine db.Engine, sql string) string {
 	if r, ok := db.SQL(engine); ok {
 		readers, namesFiles = r.FileReadingFunctions(), r.FileNamesInStrings()
 	}
-	var toks []sqltext.Token
-	for _, t := range sqltext.Tokenize(sql, db.LexDialect(engine)) {
-		if t.Kind != sqltext.Whitespace && t.Kind != sqltext.Comment {
-			toks = append(toks, t)
-		}
+	if len(readers) == 0 && !namesFiles {
+		return ""
 	}
-	for i, t := range toks {
-		next := ""
-		if i+1 < len(toks) {
-			next = toks[i+1].Text
-		}
-		switch t.Kind {
-		case sqltext.Identifier, sqltext.Keyword, sqltext.QuotedIdent:
-			if name := identName(t); next == "(" && slices.Contains(readers, name) {
-				return name
-			}
-		}
-		if namesFiles && (t.Kind == sqltext.String || t.Kind == sqltext.QuotedIdent) && looksLikeFile(identName(t)) {
-			return "a file or URL named as " + t.Text
+	d := db.LexDialect(engine)
+	for _, raw := range sqltext.TokenizeExecutable(sql, d) {
+		if how := fileReaderTokens(raw, d, readers, namesFiles); how != "" {
+			return how
 		}
 	}
 	return ""
 }
 
-// identName is a name as the server reads it, lower case: its quotes and
-// a U& prefix gone, its \XXXX escapes read.
-func identName(t sqltext.Token) string {
-	s := t.Text
-	if len(s) > 2 && (s[0] == 'U' || s[0] == 'u') && s[1] == '&' {
-		s = s[2:]
+func fileReaderTokens(raw []sqltext.Token, d sqltext.Dialect, readers []string, namesFiles bool) string {
+	var toks []sqltext.Token
+	uescape := false
+	for _, t := range raw {
+		if t.Kind == sqltext.Whitespace || t.Kind == sqltext.Comment {
+			continue
+		}
+		if isWord(t, "UESCAPE") {
+			uescape = true
+		}
+		toks = append(toks, t)
 	}
-	if len(s) >= 2 && strings.ContainsRune("\"'`", rune(s[0])) && s[len(s)-1] == s[0] {
-		s = s[1 : len(s)-1]
-	}
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\\' && i+4 < len(s) {
-			if r, err := strconv.ParseUint(s[i+1:i+5], 16, 32); err == nil {
-				b.WriteRune(rune(r))
-				i += 4
-				continue
+	for i, t := range toks {
+		open := i + 1
+		if open < len(toks) && isWord(toks[open], "UESCAPE") {
+			open += 2
+		}
+		hasOpen := open < len(toks) && toks[open].Kind == sqltext.Punct && toks[open].Text == "("
+		switch t.Kind {
+		case sqltext.Identifier, sqltext.Keyword:
+			if name := strings.ToLower(t.Text); hasOpen && slices.Contains(readers, name) {
+				return name
+			}
+		case sqltext.QuotedIdent:
+			if hasOpen {
+				if uescape && isUnicodeQuoted(t) {
+					return t.Text
+				}
+				if name := strings.ToLower(sqltext.DecodeQuoted(t.Text, d)); slices.Contains(readers, name) {
+					return name
+				}
 			}
 		}
-		b.WriteByte(s[i])
+		if namesFiles && (t.Kind == sqltext.String || t.Kind == sqltext.QuotedIdent) {
+			if uescape && isUnicodeQuoted(t) {
+				return "a file or URL named as " + t.Text
+			}
+			if looksLikeFile(strings.ToLower(sqltext.DecodeQuoted(t.Text, d))) {
+				return "a file or URL named as " + t.Text
+			}
+		}
 	}
-	return strings.ToLower(b.String())
+	return ""
+}
+
+func isWord(t sqltext.Token, want string) bool {
+	return (t.Kind == sqltext.Keyword || t.Kind == sqltext.Identifier) && strings.EqualFold(t.Text, want)
+}
+
+func isUnicodeQuoted(t sqltext.Token) bool {
+	return (t.Kind == sqltext.QuotedIdent || t.Kind == sqltext.String) &&
+		len(t.Text) > 1 && (t.Text[0] == 'U' || t.Text[0] == 'u') && t.Text[1] == '&'
 }
 
 // fileExtensions are those of the files DuckDB reads as tables.

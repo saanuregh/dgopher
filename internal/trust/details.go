@@ -45,6 +45,9 @@ func SecretDetails(typed, resolved *db.Config) []Row {
 			cert = cfg.CertFile + ", key " + cfg.KeyFile
 		}
 		add("Client certificate", cert)
+		if cfg.Oracle.Wallet != "" {
+			add("Oracle wallet", cfg.Oracle.Wallet)
+		}
 		proxy := "none"
 		if p := cfg.Proxy; p.Kind != "" {
 			proxy = strings.ToUpper(p.Kind) + " " + net.JoinHostPort(p.Host, strconv.Itoa(p.Port))

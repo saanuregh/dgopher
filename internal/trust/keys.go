@@ -18,20 +18,21 @@ import (
 // system keychain: the connection's ID and where the secret goes. A
 // password typed for one host is never sent to another, as when a shared
 // project file changes the host of a connection, nor through a proxy,
-// with a client certificate, through jump hosts or with a cloud identity
-// it was not typed for.
+// with a client certificate, with an Oracle wallet, through jump hosts
+// or with a cloud identity it was not typed for.
 func KeychainKey(cfg *db.Config, what string) string {
 	// A cluster's nodes, the sentinels, a MongoDB deployment's hosts, the
-	// client certificate, the jump hosts, the proxy and the identity are
-	// where a password goes too.
+	// client certificate, the Oracle wallet, the jump hosts, the proxy
+	// and the identity are where a password goes too.
 	// They join only when set, for the keys of the passwords kept before
 	// they existed to stay as they were.
-	return keyOf(cfg, what, serverWhere(cfg)+clientCertWhere(cfg)+jumpWhere(cfg)+proxyWhere(cfg)+identityWhere(cfg))
+	return keyOf(cfg, what, serverWhere(cfg)+clientCertWhere(cfg)+jumpWhere(cfg)+proxyWhere(cfg)+identityWhere(cfg)+oracleWalletWhere(cfg))
 }
 
 // LegacyKeychainKey is the key a secret was kept under before the client
-// certificate, the jump hosts, the proxy and the identity joined it: the
-// same as KeychainKey for a connection without them.
+// certificate, the Oracle wallet, the jump hosts, the proxy and the
+// identity joined it: the same as KeychainKey for a connection without
+// them.
 func LegacyKeychainKey(cfg *db.Config, what string) string {
 	return keyOf(cfg, what, serverWhere(cfg))
 }
@@ -102,6 +103,16 @@ func clientCertWhere(cfg *db.Config) string {
 		return ""
 	}
 	return fmt.Sprintf("|cert|%q|%q", cfg.CertFile, cfg.KeyFile)
+}
+
+// oracleWalletWhere is the Oracle wallet a connection loads its TLS
+// roots and client certificate from, "" for none, which keeps the
+// fingerprints and keychain keys of connections without one.
+func oracleWalletWhere(cfg *db.Config) string {
+	if cfg.Oracle.Wallet == "" {
+		return ""
+	}
+	return fmt.Sprintf("|oracle-wallet|%q", cfg.Oracle.Wallet)
 }
 
 // certPinWhere is the certificate a connection pins, "" for none, which

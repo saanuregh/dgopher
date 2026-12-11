@@ -278,3 +278,48 @@ func TestCommandText(t *testing.T) {
 		t.Fatalf("commandText:\n got %s\nwant %s", got, want)
 	}
 }
+
+// An Oracle wallet changes a connection's fingerprint and keychain key
+// and appears in its secret details, while connections without a wallet
+// keep their existing fingerprint and keychain key.
+func TestOracleWalletTrustAndKeychain(t *testing.T) {
+	base := db.Config{ID: "ora", Engine: db.Oracle, Host: "db.example.com", Port: 1522, User: "app", Database: "shop_high", TLS: db.TLSVerifyFull}
+	withWallet := base
+	withWallet.Oracle.Wallet = "/wallets/prod"
+	otherWallet := base
+	otherWallet.Oracle.Wallet = "/wallets/other"
+
+	if KeychainKey(&base, "password") != LegacyKeychainKey(&base, "password") {
+		t.Fatalf("non-wallet Oracle KeychainKey %q != LegacyKeychainKey %q", KeychainKey(&base, "password"), LegacyKeychainKey(&base, "password"))
+	}
+	if Fingerprint(&withWallet, "/work/shop") == Fingerprint(&base, "/work/shop") {
+		t.Fatal("setting Oracle.Wallet did not change Fingerprint")
+	}
+	if Fingerprint(&withWallet, "/work/shop") == Fingerprint(&otherWallet, "/work/shop") {
+		t.Fatal("changing Oracle.Wallet did not change Fingerprint")
+	}
+	if KeychainKey(&withWallet, "password") == KeychainKey(&base, "password") {
+		t.Fatal("setting Oracle.Wallet did not change KeychainKey")
+	}
+	if KeychainKey(&withWallet, "password") == KeychainKey(&otherWallet, "password") {
+		t.Fatal("changing Oracle.Wallet did not change KeychainKey")
+	}
+	if LegacyKeychainKey(&withWallet, "password") != LegacyKeychainKey(&base, "password") {
+		t.Fatal("setting Oracle.Wallet changed LegacyKeychainKey")
+	}
+
+	hasWalletRow := func(cfg *db.Config) (string, bool) {
+		for _, r := range SecretDetails(cfg, cfg) {
+			if r.Label == "Oracle wallet" {
+				return r.Value, true
+			}
+		}
+		return "", false
+	}
+	if v, ok := hasWalletRow(&base); ok {
+		t.Fatalf("non-wallet connection has Oracle wallet row: %q", v)
+	}
+	if v, ok := hasWalletRow(&withWallet); !ok || v != "/wallets/prod" {
+		t.Fatalf("wallet connection Oracle wallet row: got (%q, %v), want (%q, true)", v, ok, "/wallets/prod")
+	}
+}

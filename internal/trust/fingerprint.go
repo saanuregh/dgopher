@@ -17,7 +17,7 @@ import (
 func Fingerprint(cfg *db.Config, projectDir string) string {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%s|%s|%q|%s|%q|%s|%q|%q%s", projectDir, cfg.ID, addressWhere(cfg), cfg.TLS, cfg.CAFile,
 		tunnelWhere(cfg), cfg.SSH.KeyPath, cfg.PasswordEnv, cfg.PasswordCommand, cfg.SSH.PasswordCommand,
-		redisWhere(cfg)+mongoWhere(cfg)+clientCertWhere(cfg)+certPinWhere(cfg)+jumpWhere(cfg)+proxyWhere(cfg)+identityWhere(cfg)+onConnectWhere(cfg))))
+		redisWhere(cfg)+mongoWhere(cfg)+clientCertWhere(cfg)+certPinWhere(cfg)+jumpWhere(cfg)+proxyWhere(cfg)+identityWhere(cfg)+onConnectWhere(cfg)+oracleWalletWhere(cfg))))
 	return hex.EncodeToString(sum[:])
 }
 
