@@ -508,3 +508,30 @@ func TestNamesMatchSprint(t *testing.T) {
 		t.Errorf("a string key past maxNames: %q", got)
 	}
 }
+
+func TestDecodePickleMaxDepth(t *testing.T) {
+	const depth = maxDepth + 50
+	// Nested tuples: None wrapped in depth 1-tuples (TUPLE1 = 0x85).
+	tuples := append([]byte("\x80\x02N"), bytes.Repeat([]byte{0x85}, depth)...)
+	tuples = append(tuples, '.')
+	if _, err := As(Pickle, tuples); err == nil {
+		t.Errorf("pickle tuples nested %d deep succeeded; want maxDepth error", depth)
+	}
+
+	// Nested lists: depth empty lists (']') appended into each other ('a').
+	lists := append([]byte("\x80\x02"), bytes.Repeat([]byte{']'}, depth)...)
+	lists = append(lists, bytes.Repeat([]byte{'a'}, depth-1)...)
+	lists = append(lists, '.')
+	if _, err := As(Pickle, lists); err == nil {
+		t.Errorf("pickle lists nested %d deep succeeded; want maxDepth error", depth)
+	}
+
+	// Direct bounded() check on deeply nested slice.
+	var deep any = "leaf"
+	for range depth {
+		deep = []any{deep}
+	}
+	if _, err := bounded(deep, newWalk()); err == nil {
+		t.Errorf("bounded() on slice nested %d deep succeeded; want maxDepth error", depth)
+	}
+}

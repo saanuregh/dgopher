@@ -220,12 +220,16 @@ var errTruncated = errors.New("the value ends early")
 // sharing its values can show more than any memory holds.
 const maxValues = 1_000_000
 
-var errTooLarge = fmt.Errorf("it shows more than %d values", maxValues)
+var (
+	errTooLarge = fmt.Errorf("it shows more than %d values", maxValues)
+	errTooDeep  = errors.New("the value nests too deep")
+)
 
-// walk counts the values shown, and those around the one being shown,
-// which a value inside itself would show again forever.
+// walk counts the values shown, the nesting depth, and those around the
+// one being shown, which a value inside itself would show again forever.
 type walk struct {
 	left   int
+	depth  int
 	onPath map[any]bool
 	// names makes the keys of the maps shown, when they are made.
 	names *names
@@ -241,9 +245,14 @@ func (w *walk) enter(v any) (recursive bool, err error) {
 	return w.onPath[v], nil
 }
 
-// bounded checks a decoded value shows within maxValues, a value inside
-// itself shown once, then marked.
+// bounded checks a decoded value shows within maxValues and maxDepth, a
+// value inside itself shown once, then marked.
 func bounded(v any, w *walk) (any, error) {
+	if w.depth > maxDepth {
+		return nil, errTooDeep
+	}
+	w.depth++
+	defer func() { w.depth-- }()
 	switch x := v.(type) {
 	case *orderedMap:
 		if recursive, err := w.enter(x); err != nil || recursive {
