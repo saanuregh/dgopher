@@ -332,7 +332,8 @@ between them, and counts as the strictest of them:
 `SELECT 1 DELETE FROM t` is a `DELETE` without `WHERE`. A statement word
 that starts none, as the `DELETE` of `GRANT DELETE` or
 `ON DELETE CASCADE`, still counts toward the class. The rules are in
-[`tsql.go`](../internal/sqltext/tsql.go).
+[`tsql_classify.go`](../internal/sqltext/tsql_classify.go) and
+[`tsql_batch.go`](../internal/sqltext/tsql_batch.go).
 
 - **Reads:** `SELECT`, `DECLARE`, `PRINT`, `SET @variable`, control flow
   (`IF`, `WHILE`, `BEGIN … END`, `TRY`/`CATCH`, `RETURN`, `WAITFOR DELAY`),
@@ -373,7 +374,9 @@ that starts none, as the `DELETE` of `GRANT DELETE` or
 ### Oracle
 
 Oracle runs a single statement per call, so the text holds one, or one
-PL/SQL unit. The rules are in [`oracle.go`](../internal/sqltext/oracle.go).
+PL/SQL unit. The rules are in
+[`oracle_classify.go`](../internal/sqltext/oracle_classify.go) and
+[`oracle_lex.go`](../internal/sqltext/oracle_lex.go).
 
 - **Reads:** `SELECT` and `WITH` queries, but those below.
 - **Session:** `ALTER SESSION` and `SET ROLE`.

@@ -37,9 +37,9 @@ install it. Any Go from 1.21 on will do: it downloads the version in
 ### Linux with Nix
 
 `nix develop` gives a shell with Go, the GUI libraries the window loads,
-`pg_dump`, podman-compose, docker-compose and `CGO_ENABLED=1` (see
-`flake.nix`). Install Podman or Docker yourself; on NixOS,
-`virtualisation.podman.enable = true;`.
+`pg_dump`, `rclone` (for the cloud storage tests), podman-compose,
+docker-compose and `CGO_ENABLED=1` (see `flake.nix`). Install Podman or
+Docker yourself; on NixOS, `virtualisation.podman.enable = true;`.
 
 ### Debian and Ubuntu
 

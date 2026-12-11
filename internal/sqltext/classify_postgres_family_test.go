@@ -8,6 +8,7 @@ import (
 // any that changes data, a file, a job, the cluster or its settings is a
 // write, as is the plan bundle EXPLAIN ANALYZE (DEBUG) keeps.
 func TestClassifyCockroachDB(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		src   string
 		class Class
@@ -92,6 +93,7 @@ func TestClassifyCockroachDB(t *testing.T) {
 // With crdb_internal on CockroachDB's search path, its functions are
 // called by their names alone: a SET that puts it there is a write.
 func TestClassifySearchPathCrdbInternal(t *testing.T) {
+	t.Parallel()
 	for src, want := range map[string]Class{
 		"SET search_path = crdb_internal, public":             Write,
 		"SET search_path TO public, CRDB_INTERNAL":            Write,
@@ -120,6 +122,7 @@ func TestClassifySearchPathCrdbInternal(t *testing.T) {
 // make the session's writes skip transactions, or overwrite rows
 // unchecked: setting or resetting either counts as a write.
 func TestClassifyYugabyteDBUnsafeSettings(t *testing.T) {
+	t.Parallel()
 	for src, want := range map[string]Class{
 		"SET yb_disable_transactional_writes = true":      Write,
 		"SET LOCAL yb_disable_transactional_writes TO on": Write,
@@ -140,6 +143,7 @@ func TestClassifyYugabyteDBUnsafeSettings(t *testing.T) {
 // CockroachDB's allow_unsafe_internals opens crdb_internal and system to
 // the session: setting or resetting it counts as changing the server.
 func TestClassifyAllowUnsafeInternals(t *testing.T) {
+	t.Parallel()
 	for src, want := range map[string]Class{
 		"SET allow_unsafe_internals = on":                     Write,
 		"SET allow_unsafe_internals TO true":                  Write,
@@ -163,6 +167,7 @@ func TestClassifyAllowUnsafeInternals(t *testing.T) {
 // functions that change the catalog, statistics, other transactions or
 // the server's files are writes; those that read stay reads.
 func TestClassifyYugabyteDB(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		src   string
 		class Class
@@ -225,6 +230,7 @@ func TestClassifyYugabyteDB(t *testing.T) {
 // their schema or after a SET puts one on the search path; those that
 // read stay reads.
 func TestClassifyTimescaleDB(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		src   string
 		class Class
@@ -305,6 +311,7 @@ func TestClassifyTimescaleDB(t *testing.T) {
 // reads is a write, which a read-only or production DuckDB server's
 // connection then refuses or asks about.
 func TestClassifyQuackFunctions(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		src   string
 		class Class

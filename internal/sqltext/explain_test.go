@@ -5,6 +5,7 @@ import "testing"
 // EXPLAIN ANALYZE runs the statement it explains, so it keeps that
 // statement's class and danger; a danger is never dropped for a Read.
 func TestExplainAnalyzeKeepsDanger(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		sql   string
 		d     Dialect

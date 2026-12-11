@@ -10,6 +10,7 @@ import (
 // it would change and a COUNT of them, its own text kept; any other form
 // says why it cannot be.
 func TestPreviewWrite(t *testing.T) {
+	t.Parallel()
 	newName := func(col string) string { return `"` + col + ` → new"` }
 	for _, c := range []struct {
 		d           Dialect

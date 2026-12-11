@@ -717,7 +717,7 @@ func TestQuickRunKeepsLayout(t *testing.T) {
 // Run turns to Stop, in place, once a run lasts, and back as it ends.
 func TestRunTurnsToStop(t *testing.T) {
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1200, 760,
-		"WITH RECURSIVE g(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM g WHERE x < 3000000) SELECT count(*) FROM g")
+		"WITH RECURSIVE g(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM g WHERE x < "+slowQueryLimit+") SELECT count(*) FROM g")
 	tt.Frame()
 	run, ok := tt.Find("Run")
 	if !ok {
@@ -744,7 +744,7 @@ func TestRunTurnsToStop(t *testing.T) {
 // from one that hangs; its name stays Stop.
 func TestStopShowsElapsedTime(t *testing.T) {
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1200, 760,
-		"WITH RECURSIVE g(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM g WHERE x < 3000000) SELECT count(*) FROM g")
+		"WITH RECURSIVE g(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM g WHERE x < "+slowQueryLimit+") SELECT count(*) FROM g")
 	tt.Frame()
 	q.Run(RunStatement)
 	q.StartedAt = time.Now().Add(-67200 * time.Millisecond)

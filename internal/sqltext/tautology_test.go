@@ -4,6 +4,7 @@ import "testing"
 
 // A WHERE always true is as none: the statement changes every row.
 func TestAlwaysTrueWhere(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		sql       string
 		dangerous bool

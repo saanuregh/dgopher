@@ -9,6 +9,7 @@ import (
 )
 
 func TestSuggest(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
 		col  Column
@@ -64,6 +65,7 @@ func TestSuggest(t *testing.T) {
 }
 
 func TestValues(t *testing.T) {
+	t.Parallel()
 	r := rand.New(rand.NewPCG(1, 2))
 	values := func(g Generator, n int) []any {
 		t.Helper()
@@ -132,6 +134,7 @@ func TestValues(t *testing.T) {
 }
 
 func TestPrepareRefuses(t *testing.T) {
+	t.Parallel()
 	for _, g := range []Generator{
 		{Kind: Words, Unique: true, MaxLength: 9},
 		{Kind: Email, Unique: true, MaxLength: 21},
@@ -157,6 +160,7 @@ func TestPrepareRefuses(t *testing.T) {
 // column, which the server writes, and a spatial type are left to the
 // server.
 func TestSuggestSQLServerTypes(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
 		col  Column
@@ -192,6 +196,7 @@ func TestSuggestSQLServerTypes(t *testing.T) {
 // that fit; text of bytes, RAW(16), as SQL Server's varbinary(16), no
 // more bytes than it holds.
 func TestSuggestOracleTypes(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
 	if g := Suggest(Column{Name: "paid", Type: "NUMBER(1)", Canonical: "DECIMAL(1,0)"}, now); g.Kind != Decimal || g.To != "9" || g.Scale != 0 {
 		t.Errorf("NUMBER(1): %+v", g)
@@ -207,6 +212,7 @@ func TestSuggestOracleTypes(t *testing.T) {
 }
 
 func TestDatagenShortNonUniqueEmail(t *testing.T) {
+	t.Parallel()
 	r := rand.New(rand.NewPCG(1, 2))
 	for _, limit := range []int{1, 5, 11, 12} {
 		next, err := (Generator{Kind: Email, MaxLength: limit}).Prepare("ab")

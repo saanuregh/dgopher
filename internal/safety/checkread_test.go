@@ -19,6 +19,7 @@ func refusalKind(t *testing.T, err error) ReadRefusalKind {
 }
 
 func TestCheckReadAllowsPlainSelect(t *testing.T) {
+	t.Parallel()
 	for _, cfg := range []*db.Config{
 		{Name: "prod", Engine: db.Postgres, Env: db.Production},
 		{Name: "replica", Engine: db.MySQL, ReadOnly: true},
@@ -44,6 +45,7 @@ func TestCheckReadRefusesDangerousRead(t *testing.T) {
 }
 
 func TestCheckReadRefusesReadOnlyDisabler(t *testing.T) {
+	t.Parallel()
 	cfg := &db.Config{Name: "pg-replica", Engine: db.Postgres, ReadOnly: true}
 	err := CheckRead(cfg, "SELECT current_setting('transaction_read_only')")
 	if k := refusalKind(t, err); k != PolicyBlocks {
@@ -55,6 +57,7 @@ func TestCheckReadRefusesReadOnlyDisabler(t *testing.T) {
 }
 
 func TestCheckReadRefusesTwoStatements(t *testing.T) {
+	t.Parallel()
 	err := CheckRead(&db.Config{Name: "pg", Engine: db.Postgres}, "SELECT 1; SELECT 2")
 	var r *ReadRefusal
 	if !errors.As(err, &r) || r.Kind != NotOneStatement || r.Statements != 2 {
@@ -68,6 +71,7 @@ func TestCheckReadRefusesTwoStatements(t *testing.T) {
 }
 
 func TestCheckReadRefusesWrite(t *testing.T) {
+	t.Parallel()
 	err := CheckRead(&db.Config{Name: "pg", Engine: db.Postgres}, "DELETE FROM t WHERE id = 1")
 	var r *ReadRefusal
 	if !errors.As(err, &r) || r.Kind != NotARead || r.Analysis.Verb != "DELETE" {

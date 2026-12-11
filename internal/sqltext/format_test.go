@@ -26,6 +26,7 @@ var formatInputs = []struct {
 }
 
 func TestFormatPreservesTokens(t *testing.T) {
+	t.Parallel()
 	for _, in := range formatInputs {
 		out := FormatWith(in.src, in.d, SplitOptions{})
 		want := significantTexts(in.src, in.d)
@@ -37,6 +38,7 @@ func TestFormatPreservesTokens(t *testing.T) {
 }
 
 func TestFormatLayout(t *testing.T) {
+	t.Parallel()
 	got := FormatWith("select a, b from t join u on t.id = u.id where x = 1 and y = 2 order by a; delete from t", Generic, SplitOptions{})
 	want := "SELECT\n  a,\n  b\nFROM t\nJOIN u\n  ON t.id = u.id\nWHERE x = 1\n  AND y = 2\nORDER BY a;\n\nDELETE FROM t"
 	if got != want {
@@ -45,6 +47,7 @@ func TestFormatLayout(t *testing.T) {
 }
 
 func TestFormatKeepsCaseSensitiveNames(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		d         Dialect
 		src, want string
@@ -73,6 +76,7 @@ func TestFormatKeepsCaseSensitiveNames(t *testing.T) {
 }
 
 func TestFormatJoinModifiers(t *testing.T) {
+	t.Parallel()
 	for src, want := range map[string]string{
 		"select * from a left semi join b on a.x = b.x": "\nLEFT semi JOIN b\n",
 		"select * from a array join b":                  "\narray JOIN b",
@@ -88,6 +92,7 @@ func TestFormatJoinModifiers(t *testing.T) {
 }
 
 func TestFormatNeverCreatesComment(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		d   Dialect
 		src string
@@ -127,6 +132,7 @@ func TestFormatNeverCreatesComment(t *testing.T) {
 // ClickHouse's FORMAT and SETTINGS start a clause only where one can be:
 // as a column name they stay in the select list.
 func TestFormatClickHouseClauseWordsAsNames(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"select a, format, settings from t":                    "SELECT\n  a,\n  format,\n  settings\nFROM t",
 		"select format from t":                                 "SELECT\n  format\nFROM t",

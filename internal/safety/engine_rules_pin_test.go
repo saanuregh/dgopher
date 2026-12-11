@@ -23,6 +23,7 @@ func verdictText(v Verdict) string {
 
 // What cannot run in a transaction, which manual commit opens none for.
 func TestPinOutsideTransaction(t *testing.T) {
+	t.Parallel()
 	outside := func(e db.Engine, sql string) bool { return OutsideTransaction(e, sql) }
 	stmts := []string{
 		"VACUUM", "vacuum analyze t", "VACUUM FULL t", "ALTER SYSTEM SET work_mem = '1MB'", "ALTER TABLE t ADD c int",
@@ -154,6 +155,7 @@ func TestPinOutsideTransaction(t *testing.T) {
 
 // MySQL runs what an executable comment holds: the policy reads it.
 func TestPinPolicyText(t *testing.T) {
+	t.Parallel()
 	stmts := []string{"/*!50001 DROP TABLE t */", "/*M! DELETE FROM t */", "/* DROP TABLE t */ SELECT 1"}
 	pins.Values(t, "policy text", map[string]string{
 		"postgres \"/*!50001 DROP TABLE t */\"":      "/*!50001 DROP TABLE t */ | blocked=\"c is read-only: This statement statements are not allowed. Edit the connection to allow writes.\" confirm=false typeName=false writes=true reasons=[]",
@@ -191,6 +193,7 @@ func TestPinPolicyText(t *testing.T) {
 // (safety.go: off := autocommitOff && cfg.Engine == db.MySQL): a write the
 // server holds under autocommit off, then a statement committing it.
 func TestPinAutocommitOffTruthTable(t *testing.T) {
+	t.Parallel()
 	runs := map[string][]string{
 		"write then DDL":              {"INSERT INTO t VALUES (1)", "CREATE TABLE u (a INT)"},
 		"set off, write, then DDL":    {"SET autocommit = 0", "INSERT INTO t VALUES (1)", "CREATE TABLE u (a INT)"},
@@ -413,6 +416,7 @@ func TestPinAutocommitOffTruthTable(t *testing.T) {
 
 // A statement run in an open transaction that commits it.
 func TestPinEndsTransaction(t *testing.T) {
+	t.Parallel()
 	stmts := []string{"CREATE TABLE u (a INT)", "TRUNCATE t", "COMMIT", "SELECT 1", "SET autocommit = 1"}
 	pins.Values(t, "ends transaction", map[string]string{
 		"postgres \"CREATE TABLE u (a INT)\"":   "blocked=\"\" confirm=false typeName=false writes=false reasons=[] commitsOrRollsBack=false controls=false writesInTransaction=true",
@@ -467,6 +471,7 @@ func TestPinEndsTransaction(t *testing.T) {
 // The lexer dialect each engine's statements are read in, by what it
 // makes of text only some dialects read alike.
 func TestPinStatementDialect(t *testing.T) {
+	t.Parallel()
 	stmts := []string{"SELECT 1 # x\nDELETE FROM t", "SELECT [a] FROM t; DROP TABLE t", "SELECT $$; DROP TABLE t; $$"}
 	pins.Values(t, "statement dialect", map[string]string{
 		"postgres \"SELECT 1 # x\\nDELETE FROM t\"":      "dialect=1 class=0 verb=\"SELECT\" dangerous=false statements=1",

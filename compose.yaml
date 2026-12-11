@@ -221,6 +221,10 @@ services:
         redis-cli -a dgopher --no-auth-warning --cluster create
         127.0.0.1:17000 127.0.0.1:17001 127.0.0.1:17002 --cluster-yes;
         exec tail -f /dev/null
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -p 17000 -a dgopher --no-auth-warning cluster info | grep -q cluster_state:ok"]
+      interval: 2s
+      retries: 30
 
   # A master on 16380 watched by a sentinel on 26379, also on the host's
   # network.
@@ -235,6 +239,10 @@ services:
         redis-server --port 16380 --bind 127.0.0.1 --requirepass dgopher --daemonize yes;
         printf "port 26379\nbind 127.0.0.1\nrequirepass sentinelpw\nsentinel monitor mymaster 127.0.0.1 16380 1\nsentinel auth-pass mymaster dgopher\n" > /tmp/sentinel.conf;
         exec redis-sentinel /tmp/sentinel.conf
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "26379", "-a", "sentinelpw", "--no-auth-warning", "ping"]
+      interval: 2s
+      retries: 30
 
   # Valkey's servers, for the Redis tests run with DGOPHER_REDIS=valkey
   # (internal/testutil/redisserver): valkey-bundle, with its JSON, search
@@ -267,6 +275,10 @@ services:
         valkey-cli -a dgopher --no-auth-warning --cluster create
         127.0.0.1:17100 127.0.0.1:17101 127.0.0.1:17102 --cluster-yes;
         exec tail -f /dev/null
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli -p 17100 -a dgopher --no-auth-warning cluster info | grep -q cluster_state:ok"]
+      interval: 2s
+      retries: 30
 
   valkey-sentinel:
     image: docker.io/valkey/valkey:9.2.1
@@ -280,6 +292,10 @@ services:
         valkey-server --port 16390 --bind 127.0.0.1 --requirepass dgopher --daemonize yes;
         printf "port 26390\nbind 127.0.0.1\nrequirepass sentinelpw\nsentinel monitor mymaster 127.0.0.1 16390 1\nsentinel auth-pass mymaster dgopher\n" > /tmp/sentinel.conf;
         exec valkey-sentinel /tmp/sentinel.conf
+    healthcheck:
+      test: ["CMD", "valkey-cli", "-p", "26390", "-a", "sentinelpw", "--no-auth-warning", "ping"]
+      interval: 2s
+      retries: 30
 
   # MongoDB, a one-member replica set (rs0) so that transactions and change
   # streams work. The healthcheck initiates it, naming the member
@@ -320,6 +336,10 @@ services:
     depends_on:
       ferretdb-postgres:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/ferretdb", "ping"]
+      interval: 2s
+      retries: 30
 
   ferretdb-postgres:
     image: ghcr.io/ferretdb/postgres-documentdb:17-0.107.0-ferretdb-2.7.0

@@ -6,6 +6,7 @@ import (
 )
 
 func TestSplit(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		d    Dialect
@@ -41,6 +42,7 @@ func TestSplit(t *testing.T) {
 }
 
 func TestSplitUnicodeOffsets(t *testing.T) {
+	t.Parallel()
 	src := "select 'héllo — 日本'; select 2"
 	stmts := SplitWith(src, Generic, SplitOptions{})
 	if len(stmts) != 2 || stmts[1].Start != 28 || stmts[1].Text != "select 2" {
@@ -49,6 +51,7 @@ func TestSplitUnicodeOffsets(t *testing.T) {
 }
 
 func TestStatementAt(t *testing.T) {
+	t.Parallel()
 	src := "select 1;  select 2;\n\nselect 'héllo — 日本';\n"
 	// byte offsets: "select 1" 0..8, "select 2" 11..19, third 22..48.
 	tests := []struct {

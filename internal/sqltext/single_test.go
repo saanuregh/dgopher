@@ -8,6 +8,7 @@ import (
 // A statement's rows can be edited when it reads one table, column by
 // column; anything else says why not.
 func TestSingleTable(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		sql, schema, name string
 	}{
@@ -50,6 +51,7 @@ func TestSingleTable(t *testing.T) {
 
 // A table's name keeps its case when quoted: the database folds the rest.
 func TestSingleTableQuoted(t *testing.T) {
+	t.Parallel()
 	ref, _ := SingleTable(`SELECT * FROM "Shop".orders`, Postgres)
 	if !ref.SchemaQuoted || ref.Quoted {
 		t.Errorf("%+v", ref)
@@ -63,6 +65,7 @@ func TestSingleTableQuoted(t *testing.T) {
 // A SELECT's list tells which items read a column as it is, and which
 // compute, rename or expand.
 func TestSelectItems(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		sql  string
 		want []SelectItem
@@ -92,6 +95,7 @@ func TestSelectItems(t *testing.T) {
 }
 
 func TestChangedTable(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		sql, table string
 		ok         bool
@@ -117,6 +121,7 @@ func TestChangedTable(t *testing.T) {
 }
 
 func TestUpserts(t *testing.T) {
+	t.Parallel()
 	for sql, want := range map[string]bool{
 		"INSERT INTO t VALUES (1) ON CONFLICT (id) DO UPDATE SET a = 1":  true,
 		"insert into t values (1) on conflict do nothing":                false,
@@ -134,6 +139,7 @@ func TestUpserts(t *testing.T) {
 }
 
 func TestChangedTableInserts(t *testing.T) {
+	t.Parallel()
 	for sql, want := range map[string]string{
 		"INSERT INTO shop.t (a) VALUES (1) ON DUPLICATE KEY UPDATE a = 1": "t",
 		"REPLACE LOW_PRIORITY INTO t VALUES (1)":                          "t",

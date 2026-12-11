@@ -50,7 +50,8 @@ tests.
 cgo is required (DuckDB). `go run ./tools/dev` runs the contributor
 commands on any OS and sets `CGO_ENABLED=1` itself; `docs/development.md`
 has each OS's setup. `nix develop` provides Go, the GUI libraries,
-`pg_dump` for the backup tests, the compose providers and `CGO_ENABLED=1`.
+`pg_dump` for the backup tests, `rclone` for the cloud storage tests, the
+compose providers and `CGO_ENABLED=1`.
 
 ```sh
 go run ./tools/dev doctor                     # what the build and tests need, and what is missing

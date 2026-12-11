@@ -240,7 +240,11 @@ func TestHostileValues(t *testing.T) {
 			took := time.Since(start)
 			runtime.ReadMemStats(&after)
 			allocated := after.TotalAlloc - before.TotalAlloc
-			if took > 3*time.Second {
+			limit := 3 * time.Second
+			if raceDetector {
+				limit = 10 * time.Second
+			}
+			if took > limit {
 				t.Errorf("%s: took %v", name, took)
 			}
 			if len(d.Text) > MaxText+100 {

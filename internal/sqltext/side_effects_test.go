@@ -8,6 +8,7 @@ import (
 // MySQL reads "--" before any control character as a comment, so an
 // executable comment after "--\f" on the same line is code, not comment.
 func TestClassifyExecutableAfterControlCharDash(t *testing.T) {
+	t.Parallel()
 	for _, src := range []string{
 		"SELECT 1 --\f '\n/*!50000 INTO OUTFILE \"/tmp/x\" */ -- '",
 		"SELECT 1 --\v '\n/*!50000 INTO OUTFILE \"/tmp/x\" */ -- '",
@@ -33,6 +34,7 @@ func TestClassifyExecutableAfterControlCharDash(t *testing.T) {
 // in a SELECT, and in the value a SET gives a variable, as is a lock a
 // SET's subquery takes.
 func TestClassifySideEffects(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		d   Dialect
 		src string

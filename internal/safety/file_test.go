@@ -24,6 +24,7 @@ func surveyText(t *testing.T, cfg *db.Config, text string) (FileSurvey, error) {
 // a statement inside one that commits it implicitly, as CREATE INDEX does,
 // makes the run ask first, by its line and the BEGIN's.
 func TestSurveyFileWarnsImplicitCommit(t *testing.T) {
+	t.Parallel()
 	my := &db.Config{ID: "my", Name: "my", Engine: db.MySQL, Env: db.Development}
 	pg := &db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Env: db.Development}
 	for _, c := range []struct {
@@ -68,6 +69,7 @@ func TestSurveyFileWarnsImplicitCommit(t *testing.T) {
 // The survey counts the file's statements by verb, hashes it, and names
 // its destructive statements by line, up to maxDangerous.
 func TestSurveyFileCountsAndNamesDangerous(t *testing.T) {
+	t.Parallel()
 	pg := &db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Env: db.Development}
 	text := "INSERT INTO t VALUES (1);\nDROP TABLE gone;\n" + strings.Repeat("TRUNCATE t;\n", maxDangerous)
 	sum, err := surveyText(t, pg, text)

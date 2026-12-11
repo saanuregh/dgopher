@@ -5,6 +5,7 @@ import "testing"
 // A name spelled as a reserved word of its dialect needs quotes; one
 // reserved elsewhere, or only a keyword, does not.
 func TestNeedsQuoteReserved(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		d    Dialect

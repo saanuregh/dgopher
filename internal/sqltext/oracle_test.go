@@ -9,6 +9,7 @@ import (
 )
 
 func TestOracleQuoting(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		src  string
@@ -124,6 +125,7 @@ func TestOracleQuoting(t *testing.T) {
 var oracleSpaces = []rune{0x00, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x3000}
 
 func TestOracleSpaces(t *testing.T) {
+	t.Parallel()
 	spaced := []Kind{Keyword, Number}
 	for _, r := range oracleSpaces {
 		t.Run(fmt.Sprintf("U+%04X", r), func(t *testing.T) {
@@ -185,6 +187,7 @@ func TestOracleSpaces(t *testing.T) {
 }
 
 func TestOracleSplit(t *testing.T) {
+	t.Parallel()
 	blank, semicolon := BlankLineAndSemicolon, SemicolonOnly
 	tests := []struct {
 		name string
@@ -284,6 +287,7 @@ func TestOracleSplit(t *testing.T) {
 // The editor runs the statement at the caret: inside a PL/SQL unit, the
 // whole unit.
 func TestOracleStatementAtIsTheUnit(t *testing.T) {
+	t.Parallel()
 	src := "begin\n  update t set a = 1 where id = 1;\n\n  commit;\nend;\n/\nselect 2 from dual"
 	for _, caret := range []int{0, strings.Index(src, "update"), strings.Index(src, "commit")} {
 		st, ok := StatementAtWith(src, caret, Oracle, SplitOptions{})
@@ -297,6 +301,7 @@ func TestOracleStatementAtIsTheUnit(t *testing.T) {
 }
 
 func TestOracleClassify(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		src       string
 		class     Class
@@ -533,6 +538,7 @@ func TestOracleClassify(t *testing.T) {
 }
 
 func TestOracleClassifyReasons(t *testing.T) {
+	t.Parallel()
 	tests := []struct{ src, reason string }{
 		{"create or replace procedure p as begin delete from t; end;", routineHolds},
 		{"begin delete from t; end;", "the PL/SQL block holds a statement that is dangerous on its own: "},
@@ -551,6 +557,7 @@ func TestOracleClassifyReasons(t *testing.T) {
 }
 
 func TestOracleParams(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		src  string
 		want []string
@@ -577,6 +584,7 @@ func TestOracleParams(t *testing.T) {
 }
 
 func TestOracleCommitsImplicitly(t *testing.T) {
+	t.Parallel()
 	words := func(s string) []string {
 		var out []string
 		for _, t := range Tokenize(s, Oracle) {
@@ -615,6 +623,7 @@ func TestOracleCommitsImplicitly(t *testing.T) {
 }
 
 func TestOracleFormat(t *testing.T) {
+	t.Parallel()
 	got := FormatWith("select a from dual\n/\nselect b from dual", Oracle, SplitOptions{})
 	if want := "SELECT\n  a\nFROM dual\n\n/\n\nSELECT\n  b\nFROM dual"; got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
@@ -635,6 +644,7 @@ func TestOracleFormat(t *testing.T) {
 }
 
 func TestOracleKeywordsAndFunctions(t *testing.T) {
+	t.Parallel()
 	kw := Keywords(Oracle)
 	for _, k := range []string{"SELECT", "VARCHAR2", "CONNECT", "PRIOR", "MINUS", "ROWNUM", "SYSDATE", "MERGE", "BEGIN", "EXCEPTION"} {
 		if !slices.Contains(kw, k) {

@@ -8,6 +8,7 @@ import (
 )
 
 func TestRedactSecrets(t *testing.T) {
+	t.Parallel()
 	for in, secret := range map[string]string{
 		"ALTER USER app WITH PASSWORD 'hunter2'":                                       "hunter2",
 		"ALTER ROLE app PASSWORD = 'it''s secret'":                                     "secret",
@@ -39,6 +40,7 @@ func TestRedactSecrets(t *testing.T) {
 }
 
 func TestRedactRedisArgs(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		args   []string
 		secret string
@@ -83,6 +85,7 @@ func TestRedactRedisArgs(t *testing.T) {
 // Secrets reads a Redis command written as text by the same rules Redis
 // reads its arguments by: every secret setting, at any pair.
 func TestSecretsRedisConfigSet(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ in, secret, keep string }{
 		{"CONFIG SET tls-key-file-pass hunter22", "hunter22", "CONFIG SET tls-key-file-pass •••"},
 		{"CONFIG SET tls-client-key-file-pass hunter22", "hunter22", "CONFIG SET tls-client-key-file-pass •••"},
@@ -121,6 +124,7 @@ func TestSecretsRedisConfigSet(t *testing.T) {
 }
 
 func TestRedactMoreSQL(t *testing.T) {
+	t.Parallel()
 	for in, secret := range map[string]string{
 		"CREATE SUBSCRIPTION s CONNECTION 'host=h dbname=d password=subpw' PUBLICATION p": "subpw",
 		"CREATE SECRET (TYPE s3, KEY_ID 'AKIA', SECRET 'ducksecret')":                     "ducksecret",
@@ -189,6 +193,7 @@ func TestRedactMoreSQL(t *testing.T) {
 // A server's error may quote the statement's secret where a lexer would
 // not find it.
 func TestError(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ msg, stmt string }{
 		{`Error 1064: You have an error in your SQL syntax near 'IDENTIFIED BY 's3cret' WITH' at line 1`, `CREATE USER u IDENTIFIED BY 's3cret' WITH`},
 		{`syntax error at or near "PASSWORD 'it's me'"`, `ALTER USER u PASSWORD 'it''s me' x`},
@@ -250,6 +255,7 @@ func TestError(t *testing.T) {
 
 // A successful statement has no error to hide secrets in.
 func TestErrorEmpty(t *testing.T) {
+	t.Parallel()
 	if got := Error("", "ALTER USER app WITH PASSWORD 'hunter2'"); got != "" {
 		t.Errorf("an empty error became %q", got)
 	}
@@ -258,6 +264,7 @@ func TestErrorEmpty(t *testing.T) {
 // (?i) folds ſ to s and K (Kelvin) to k: the word checks before the
 // expressions must not skip them.
 func TestSecretsFoldedLetters(t *testing.T) {
+	t.Parallel()
 	for in, secret := range map[string]string{
 		"SELECT 'host=h paſsword=foldpw1'":             "foldpw1",
 		"SELECT 'md:db?motherducK_token=foldpw2'":      "foldpw2",
@@ -318,6 +325,7 @@ func BenchmarkSecretsRepeatedConfigWord(b *testing.B) {
 // The text is read once, not once per word config: a quadratic walk took
 // seconds here, far over the bound even on a slow runner.
 func TestSecretsRepeatedConfigWordIsFast(t *testing.T) {
+	t.Parallel()
 	s := repeatedConfigWord(136 << 10)
 	start := time.Now()
 	Secrets(s)
@@ -329,6 +337,7 @@ func TestSecretsRepeatedConfigWordIsFast(t *testing.T) {
 // SQL Server's procedures that take a password among their strings have
 // all their strings cut, to the end of the statement.
 func TestRedactSQLServerProcedures(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ in, secret, keep string }{
 		{"EXEC sp_addlinkedsrvlogin @rmtsrvname = N'srv', @useself = 'FALSE', @locallogin = NULL, @rmtuser = N'u', @rmtpassword = N'linkpw1'", "linkpw1", "EXEC sp_addlinkedsrvlogin @rmtsrvname = "},
 		{"EXEC sp_password 'oldpw22', 'newpw33', 'sa'", "newpw33", "EXEC sp_password"},
@@ -351,6 +360,7 @@ func TestRedactSQLServerProcedures(t *testing.T) {
 
 // Oracle's passwords may be bare words after IDENTIFIED BY and REPLACE.
 func TestRedactOracle(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ in, secret, keep string }{
 		{"CREATE USER scott IDENTIFIED BY tiger", "tiger", "CREATE USER scott IDENTIFIED BY"},
 		{"ALTER USER scott IDENTIFIED BY Tiger123 REPLACE oldpw", "oldpw", "ALTER USER scott IDENTIFIED BY"},
@@ -386,6 +396,7 @@ func TestRedactOracle(t *testing.T) {
 }
 
 func TestRedactUnquotedSecrets(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ in, want string }{
 		{"GET https://b.s3.amazonaws.com/x.csv?X-Amz-Signature=abc&foo=bar", "GET https://b.s3.amazonaws.com/x.csv?X-Amz-Signature=•••&foo=bar"},
 		{"open md:my_db?motherduck_token=tok&a=1", "open md:my_db?motherduck_token=•••&a=1"},

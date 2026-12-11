@@ -29,8 +29,9 @@ merged.
 - **Engine behavior lives in each engine's rules.** Each engine implements
   `engineRules`, and SQL engines `SQLRules` (`internal/db/engine.go`, with
   each engine's methods in its own file). Outside `internal/db`, reach them
-  through `Engine` methods and `db.SQL(e)` or `db.KeyValue(e)`; do not add
-  a `case db.<Engine>` comparison, which `TestNoEngineSwitches` rejects.
+  through `Engine` methods and `db.SQL(e)`, `db.KeyValue(e)` or
+  `db.Document(e)`; do not add a `case db.<Engine>` comparison, which
+  `TestNoEngineSwitches` rejects.
 - **DuckDB and in-memory SQLite share one connection** (`DB.single`), so
   all their sessions share one transaction.
 
@@ -48,7 +49,7 @@ merged.
 5. Run the checks, which must all pass:
 
    ```sh
-   go run ./tools/dev check                     # gofmt, go vet and go test ./...
+   go run ./tools/dev check                     # gofmt, go vet, staticcheck and go test ./...
    go run ./tools/dev servers up                # when the change touches internal/db:
    go run ./tools/dev test --it                 #   the integration tests too
    ```

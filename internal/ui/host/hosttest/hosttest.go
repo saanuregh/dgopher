@@ -365,7 +365,9 @@ func (h *FakeHost) AskPending(n int, apply, discard, cancel func()) {
 }
 
 func (h *FakeHost) RecordBlocked(cn *connection.Conn, why, what string) {
+	h.mu.Lock()
 	h.Events = append(h.Events, audit.Event{Kind: audit.KindBlocked, Statement: what, Detail: why})
+	h.mu.Unlock()
 }
 
 // Record writes the error, and who wrote the statement, as the app's does.
@@ -373,10 +375,20 @@ func (h *FakeHost) Record(cfg *db.Config, e audit.Event) {
 	if e.Err != nil && e.Error == "" {
 		e.Error = secretcmd.AuditText(e.Err)
 	}
+	h.mu.Lock()
 	h.Events = append(h.Events, e.WithOrigin())
-	if h.AfterRecord != nil {
-		h.AfterRecord(e)
+	after := h.AfterRecord
+	h.mu.Unlock()
+	if after != nil {
+		after(e)
 	}
+}
+
+// RecordedEvents returns a snapshot of the audit events recorded so far.
+func (h *FakeHost) RecordedEvents() []audit.Event {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.Events)
 }
 
 func (h *FakeHost) RecordRun(cfg db.Config, kind, database, stmt string, rows int64, d time.Duration, err error) {

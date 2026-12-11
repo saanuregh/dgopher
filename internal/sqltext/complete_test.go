@@ -7,6 +7,7 @@ import (
 )
 
 func TestCompletionAt(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		d    Dialect
@@ -53,6 +54,7 @@ func TestCompletionAt(t *testing.T) {
 }
 
 func TestCompletionJoinLateral(t *testing.T) {
+	t.Parallel()
 	for _, src := range []string{
 		"select * from a join lateral ",
 		"select * from a cross join lateral ",
@@ -74,6 +76,7 @@ func TestCompletionJoinLateral(t *testing.T) {
 // The word being completed keeps a '$' inside a name, and leaves out a
 // leading '$' sigil.
 func TestCompletionPrefixDollar(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		src    string
 		d      Dialect
@@ -91,6 +94,7 @@ func TestCompletionPrefixDollar(t *testing.T) {
 }
 
 func TestCompletionLineCommentEnd(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		d   Dialect
 		src string

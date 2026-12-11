@@ -9,13 +9,79 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    env:
+      CGO_ENABLED: "1" # DuckDB
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted files:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: Reject local replace directives
+        run: |
+          go mod edit -json | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          bad = [
+              r["Old"]["Path"] + " => " + r["New"]["Path"]
+              for r in (data.get("Replace") or [])
+              if not r.get("New", {}).get("Version")
+              or r.get("New", {}).get("Path", "").startswith(("./", "../", "/"))
+          ]
+          if bad:
+              print("Local replace directives in go.mod are not allowed:", file=sys.stderr)
+              for line in bad:
+                  print("  " + line, file=sys.stderr)
+              sys.exit(1)
+          '
+      - name: Vet
+        run: go vet ./...
+      - name: Staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      - name: Check licenses
+        run: go run ./tools/licenses -check
+      # Advisory-only so new Go patch-release CVEs report without blocking
+      # unrelated PRs before go.mod and flake.nix bump the Go toolchain.
+      - name: Vulnerability check
+        continue-on-error: true
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - name: Build
+        run: go build -o /dev/null .
+
+  race:
+    runs-on: ubuntu-24.04
+    env:
+      CGO_ENABLED: "1" # DuckDB
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Race tests
+        run: go test -race -timeout 15m $(go list ./... | grep -v '^dgopher/internal/app$')
+
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-26]
+        os: [ubuntu-24.04, windows-2025, macos-26]
     env:
       CGO_ENABLED: "1" # DuckDB
     defaults:
@@ -30,8 +96,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # gofmt, vet, and the unit and headless UI tests; the integration
-      # tests need the servers of docs/development.md, and skip without
-      # DGOPHER_IT.
+      # gofmt, vet, staticcheck, and the unit and headless UI tests; the
+      # integration tests need the servers of docs/development.md, and skip
+      # without DGOPHER_IT.
       - name: Check
         run: go run ./tools/dev check
