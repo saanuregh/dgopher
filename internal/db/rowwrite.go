@@ -74,12 +74,18 @@ func WriteRows(ctx context.Context, sess *Session, plan WritePlan, src RowSource
 				err = fmt.Errorf("cancelled (%w): %w", cause, err)
 			}
 		}
+		if errors.Is(err, ErrTxMayBeCommitted) {
+			return 0, err
+		}
 		rctx, c := context.WithTimeout(context.Background(), 30*time.Second)
 		defer c()
+		lost := errors.Is(err, ErrTxLost)
 		var rollbackErr, dropErr error
 		if began {
-			if rerr := sess.Rollback(rctx); rerr != nil {
-				rollbackErr = fmt.Errorf("Rolling back the transaction failed: %w", rerr)
+			if !lost {
+				if rerr := sess.Rollback(rctx); rerr != nil {
+					rollbackErr = fmt.Errorf("Rolling back the transaction failed: %w", rerr)
+				}
 			}
 			n = 0
 		}
@@ -88,6 +94,10 @@ func WriteRows(ctx context.Context, sess *Session, plan WritePlan, src RowSource
 			drop := DropCreatedTable(target.Dialect, target.Schema, target.Table)
 			start := time.Now()
 			_, derr := sess.Exec(rctx, drop)
+			if errors.Is(derr, ErrSessionReset) {
+				start = time.Now()
+				_, derr = sess.Exec(rctx, drop)
+			}
 			record(drop, time.Since(start), derr)
 			if derr != nil {
 				dropErr = fmt.Errorf("Dropping the new table %s failed: %w", target.Table, derr)
@@ -99,7 +109,7 @@ func WriteRows(ctx context.Context, sess *Session, plan WritePlan, src RowSource
 		}
 		switch {
 		case n > 0:
-			return n, fmt.Errorf("%w\n\nClickHouse has no transactions: the %d rows before stay in %s", err, n, target.Table)
+			return n, fmt.Errorf("%w\n\n%s has no transactions: the %d rows before stay in %s", err, engine.Label(), n, target.Table)
 		case plan.Create != "":
 			return 0, fmt.Errorf("%w\n\nNothing was %s, and the table was not created", err, plan.Verb)
 		}
@@ -138,7 +148,18 @@ func WriteRows(ctx context.Context, sess *Session, plan WritePlan, src RowSource
 		return fail(err)
 	}
 	if transactional {
-		if err := sess.Commit(ctx); err != nil {
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
+		// A COMMIT once sent is not cut short by ctx: cut, its outcome
+		// would be unknown, and fail would drop a table that may have
+		// committed.
+		commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), AfterStepsWait)
+		defer cancel()
+		if err := sess.Commit(commitCtx); err != nil {
+			if errors.Is(err, ErrTxLost) || errors.Is(err, ErrTxMayBeCommitted) || errors.Is(err, context.DeadlineExceeded) {
+				return 0, fmt.Errorf("committing failed (the changes may or may not have been saved): %w", err)
+			}
 			return fail(err)
 		}
 	}

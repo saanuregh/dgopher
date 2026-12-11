@@ -150,29 +150,51 @@ func (d *Doc) ApplyEdits(ctx context.Context, database, coll string, edits []Doc
 	if err := sess.StartTransaction(); err != nil {
 		return DocApplied{}, err
 	}
+	sctx := mongo.NewSessionContext(ctx, sess)
+	return applyEditsInTx(ctx, edits, stop,
+		func(i int, e DocEdit) error { return applyEdit(sctx, c, i, e) },
+		sess.CommitTransaction,
+		sess.AbortTransaction,
+	)
+}
+
+func applyEditsInTx(
+	ctx context.Context,
+	edits []DocEdit,
+	stop *atomic.Bool,
+	apply func(i int, e DocEdit) error,
+	commit func(ctx context.Context) error,
+	abortTx func(ctx context.Context) error,
+) (DocApplied, error) {
 	abort := func(cause error) (DocApplied, error) {
 		// Rolled back even when ctx is cancelled, so no transaction is
 		// left open on the server until it times out.
 		actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		if err := sess.AbortTransaction(actx); err != nil {
-			return DocApplied{}, fmt.Errorf("%w; rolling back failed too: %v", cause, err)
+		if err := abortTx(actx); err != nil {
+			return DocApplied{}, fmt.Errorf("%w; rolling back failed too: %w", cause, err)
 		}
 		return DocApplied{}, fmt.Errorf("%w; nothing was saved", cause)
 	}
-	sctx := mongo.NewSessionContext(ctx, sess)
 	for i, e := range edits {
 		if stop != nil && stop.Load() {
 			return abort(fmt.Errorf("stopped before edit %d", i+1))
 		}
-		if err := applyEdit(sctx, c, i, e); err != nil {
+		if err := apply(i, e); err != nil {
 			return abort(err)
 		}
 	}
 	if stop != nil && stop.Load() {
 		return abort(errors.New("stopped before saving"))
 	}
-	if err := sess.CommitTransaction(ctx); err != nil {
+	if err := ctx.Err(); err != nil {
+		return abort(err)
+	}
+	// A commit once sent is not cut short by ctx: cut, its outcome would
+	// be unknown, and it cannot be aborted after a commit.
+	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), AfterStepsWait)
+	defer cancel()
+	if err := commit(commitCtx); err != nil {
 		var labeled mongo.LabeledError
 		if errors.As(err, &labeled) && labeled.HasErrorLabel("UnknownTransactionCommitResult") {
 			return DocApplied{}, fmt.Errorf("saving the %d edits may or may not have happened; reload to see: %w", len(edits), err)

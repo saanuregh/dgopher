@@ -2,7 +2,9 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -245,5 +247,192 @@ func TestWriteRowsRefusesAnOpenTransaction(t *testing.T) {
 	_, recorded, err := writeOn(t, d, SQLite, plan, failsAfterOneRow)
 	if err == nil || err.Error() != "a transaction is open on this database: commit or roll it back first" || len(recorded) != 0 {
 		t.Fatalf("a write into an open transaction: %v, recorded %q", err, recorded)
+	}
+}
+
+type commitHookRunner struct {
+	runner
+	onCommit func(ctx context.Context)
+}
+
+func (r commitHookRunner) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if strings.EqualFold(strings.TrimSpace(query), "COMMIT") && r.onCommit != nil {
+		r.onCommit(ctx)
+	}
+	return r.runner.ExecContext(ctx, query, args...)
+}
+
+func fileLite(t *testing.T) *DB {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "w.sqlite")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := Open(context.Background(), Config{Name: "w", Engine: SQLite, Database: path}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	return d
+}
+
+func TestWriteRowsPreCommitCancelRollsBack(t *testing.T) {
+	d := fileLite(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sess, err := d.Session(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	// Ensure the underlying connection is established so we can hook COMMIT.
+	if _, err := sess.Exec(ctx, `SELECT 1`); err != nil {
+		t.Fatal(err)
+	}
+	commitCalled := false
+	sess.mu.Lock()
+	sess.q = commitHookRunner{
+		runner: sess.q,
+		onCommit: func(context.Context) {
+			commitCalled = true
+		},
+	}
+	sess.mu.Unlock()
+
+	target := &EditTarget{Dialect: d.Dialect, Schema: "main", Table: "t", Columns: oneColumn}
+	plan := WritePlan{Engine: MySQL, Target: target, Columns: oneColumn, Create: `CREATE TABLE "main"."t" ("a" INTEGER)`, Verb: "imported", Progress: func(int64) {}}
+	var recorded []string
+	n, err := WriteRows(ctx, sess, plan, func(ctx context.Context, batch int, emit func([][]any) error) error {
+		if err := emit([][]any{{Typed("1")}}); err != nil {
+			return err
+		}
+		cancel()
+		return nil
+	}, func(sql string, _ time.Duration, _ error) {
+		recorded = append(recorded, sql)
+	})
+	if commitCalled {
+		t.Fatal("COMMIT was sent after ctx was already cancelled")
+	}
+	if n != 0 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("n=%d err=%v, want 0 and context.Canceled", n, err)
+	}
+	if want := []string{plan.Create, `DROP TABLE "main"."t"`}; !slices.Equal(recorded, want) {
+		t.Fatalf("recorded %q, want %q", recorded, want)
+	}
+	if tableExists(t, d, "t") {
+		t.Fatal("the created table was not dropped after pre-commit cancellation")
+	}
+}
+
+func TestWriteRowsCommitIgnoresCancel(t *testing.T) {
+	d := fileLite(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sess, err := d.Session(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	if _, err := sess.Exec(ctx, `SELECT 1`); err != nil {
+		t.Fatal(err)
+	}
+	commitCalled := false
+	var commitCtxErr error
+	var hasDeadline bool
+	sess.mu.Lock()
+	sess.q = commitHookRunner{
+		runner: sess.q,
+		onCommit: func(cctx context.Context) {
+			commitCalled = true
+			cancel()
+			commitCtxErr = cctx.Err()
+			_, hasDeadline = cctx.Deadline()
+		},
+	}
+	sess.mu.Unlock()
+
+	target := &EditTarget{Dialect: d.Dialect, Schema: "main", Table: "t", Columns: oneColumn}
+	plan := WritePlan{Engine: MySQL, Target: target, Columns: oneColumn, Create: `CREATE TABLE "main"."t" ("a" INTEGER)`, Verb: "imported", Progress: func(int64) {}}
+	var recorded []string
+	n, err := WriteRows(ctx, sess, plan, func(ctx context.Context, batch int, emit func([][]any) error) error {
+		return emit([][]any{{Typed("1")}})
+	}, func(sql string, _ time.Duration, _ error) {
+		recorded = append(recorded, sql)
+	})
+	if !commitCalled {
+		t.Fatal("COMMIT hook was not called")
+	}
+	if err != nil || n != 1 {
+		t.Fatalf("n=%d err=%v, want 1 and nil", n, err)
+	}
+	if commitCtxErr != nil {
+		t.Fatalf("commit context was cancelled: %v", commitCtxErr)
+	}
+	if !hasDeadline {
+		t.Fatal("commit context has no deadline")
+	}
+	if !slices.Equal(recorded, []string{plan.Create}) {
+		t.Fatalf("recorded %q, want only CREATE", recorded)
+	}
+	if !tableExists(t, d, "t") {
+		t.Fatal("committed table was dropped")
+	}
+}
+
+func TestWriteRowsErrTxLostDropsCreatedTable(t *testing.T) {
+	d := fileLite(t)
+	ctx := context.Background()
+	sess, err := d.Session(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+
+	target := &EditTarget{Dialect: d.Dialect, Schema: "main", Table: "t", Columns: oneColumn}
+	plan := WritePlan{Engine: MySQL, Target: target, Columns: oneColumn, Create: `CREATE TABLE "main"."t" ("a" INTEGER)`, Verb: "imported", Progress: func(int64) {}}
+	var recorded []string
+	n, err := WriteRows(ctx, sess, plan, func(ctx context.Context, batch int, emit func([][]any) error) error {
+		if err := emit([][]any{{Typed("1")}}); err != nil {
+			return err
+		}
+		sess.mu.Lock()
+		sess.drop()
+		sess.txLost = fmt.Errorf("%w (connection reset)", ErrTxLost)
+		sess.mu.Unlock()
+		return emit([][]any{{Typed("2")}})
+	}, func(sql string, _ time.Duration, _ error) {
+		recorded = append(recorded, sql)
+	})
+	if n != 0 || !errors.Is(err, ErrTxLost) {
+		t.Fatalf("n=%d err=%v, want 0 and ErrTxLost", n, err)
+	}
+	if strings.Contains(err.Error(), "Rolling back the transaction failed") {
+		t.Fatalf("unexpected rollback failure after ErrTxLost: %v", err)
+	}
+	if strings.Contains(err.Error(), "Dropping the new table") {
+		t.Fatalf("dropping created table failed after ErrTxLost: %v", err)
+	}
+	if want := []string{plan.Create, `DROP TABLE "main"."t"`}; !slices.Equal(recorded, want) {
+		t.Fatalf("recorded %q, want %q", recorded, want)
+	}
+	if tableExists(t, d, "t") {
+		t.Fatal("created table stayed after ErrTxLost")
+	}
+}
+
+func TestWriteRowsNoTransactionsUsesEngineLabel(t *testing.T) {
+	d := memoryLite(t)
+	if _, err := d.SQL.Exec(`CREATE TABLE t (a INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	target := &EditTarget{Dialect: d.Dialect, Schema: "main", Table: "t", Columns: oneColumn}
+	plan := WritePlan{Target: target, Columns: oneColumn, Verb: "imported", Progress: func(int64) {}}
+	n, _, err := writeOn(t, d, Redis, plan, failsAfterOneRow)
+	if n != 1 || err == nil {
+		t.Fatalf("n=%d err=%v, want 1 and error", n, err)
+	}
+	if !strings.Contains(err.Error(), "Redis has no transactions: the 1 rows before stay in t") {
+		t.Fatalf("got %q, want Redis engine label", err.Error())
 	}
 }
