@@ -28,7 +28,7 @@
   },
   "linux": {
     "webview": false,
-    "comment": "Fast, native database client for SQL databases and Redis",
+    "comment": "Fast, native database client for SQL databases, Redis, and MongoDB",
     "categories": ["Development", "Database"],
     "command": ["dgopher"]
   },
