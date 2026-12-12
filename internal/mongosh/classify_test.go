@@ -162,6 +162,10 @@ func TestClassifyRisks(t *testing.T) {
 		{`db.runCommand({dropIndexes: "c", index: "*"})`, "dropIndexes removes the indexes of c"},
 		{`db.runCommand({delete: "c", deletes: [{q: {}, limit: 0}]})`, "delete with an empty filter deletes every document in c"},
 		{`db.runCommand({update: "c", updates: [{q: {}, u: {$set: {a: 1}}, multi: true}]})`, "update with an empty filter changes every document in c"},
+		{`db.adminCommand({bulkWrite: 1, ops: [{delete: 0, filter: {}, multi: true}], nsInfo: [{ns: "shop.orders"}]})`, "bulkWrite with an empty filter deletes every document in shop.orders"},
+		{`db.adminCommand({bulkWrite: 1, ops: [{delete: 0, multi: true}], nsInfo: [{ns: "shop.orders"}]})`, "bulkWrite with an empty filter deletes every document in shop.orders"},
+		{`db.adminCommand({bulkWrite: 1, ops: [{update: 0, filter: {}, updateMods: {$set: {a: 1}}, multi: true}], nsInfo: [{ns: "shop.orders"}]})`, "bulkWrite with an empty filter changes every document in shop.orders"},
+		{`db.adminCommand({bulkWrite: 1, ops: [{insert: 0, document: {a: 1}}, {delete: 0, filter: {}, multi: true}]})`, "bulkWrite with an empty filter deletes every document in a collection"},
 		{`db.adminCommand({killOp: 1, op: 5})`, "killOp stops an operation that is running on the server"},
 		{`db.adminCommand({shutdown: 1})`, "shutdown stops the server"},
 		{`db.adminCommand("shutdown")`, "shutdown stops the server"},
@@ -175,6 +179,12 @@ func TestClassifyRisks(t *testing.T) {
 		`db.c.deleteMany({a: 1})`, `db.c.updateMany({a: 1}, {$set: {b: 1}})`, `db.c.dropIndex("a_1")`,
 		`db.c.update({}, {$set: {a: 1}})`, `db.c.deleteOne({})`, `db.runCommand({delete: "c", deletes: [{q: {}, limit: 1}]})`,
 		`db.runCommand({update: "c", updates: [{q: {}, u: {$set: {a: 1}}}]})`,
+		`db.adminCommand({bulkWrite: 1, ops: [{delete: 0, filter: {}, multi: false}], nsInfo: [{ns: "shop.orders"}]})`,
+		`db.adminCommand({bulkWrite: 1, ops: [{delete: 0, filter: {}}], nsInfo: [{ns: "shop.orders"}]})`,
+		`db.adminCommand({bulkWrite: 1, ops: [{delete: 0, filter: {a: 1}, multi: true}], nsInfo: [{ns: "shop.orders"}]})`,
+		`db.adminCommand({bulkWrite: 1, ops: [{update: 0, filter: {}, updateMods: {$set: {a: 1}}}], nsInfo: [{ns: "shop.orders"}]})`,
+		`db.adminCommand({bulkWrite: 1, ops: [{update: 0, filter: {a: 1}, updateMods: {$set: {a: 2}}, multi: true}], nsInfo: [{ns: "shop.orders"}]})`,
+		`db.adminCommand({bulkWrite: 1, ops: [{insert: 0, document: {a: 1}}], nsInfo: [{ns: "shop.orders"}]})`,
 	} {
 		if got := classify(t, src); got.Risk != "" {
 			t.Errorf("%s has the risk %q", src, got.Risk)

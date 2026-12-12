@@ -263,6 +263,25 @@ func classifyCommand(op Op, cmd Value) Class {
 				c.Risk = emptyFilterRisk(name, q, false, target)
 			}
 		}
+	case "bulkwrite":
+		nsInfo, _ := field(doc, "nsInfo")
+		nsList := asArray(nsInfo)
+		ops, _ := field(doc, "ops")
+		for _, o := range asArray(ops) {
+			stmt, _ := o.(bson.D)
+			if !truthyField(stmt, "multi") {
+				continue
+			}
+			filter, _ := field(stmt, "filter")
+			if idx, ok := field(stmt, "delete"); ok {
+				c.Risk = emptyFilterRisk(name, filter, true, bulkWriteNamespace(nsList, idx))
+			} else if idx, ok := field(stmt, "update"); ok {
+				c.Risk = emptyFilterRisk(name, filter, false, bulkWriteNamespace(nsList, idx))
+			}
+			if c.Risk != "" {
+				break
+			}
+		}
 	case "killop":
 		c.Risk = name + " stops an operation that is running on the server"
 	case "shutdown":
@@ -402,4 +421,34 @@ func isZero(v Value) bool {
 func asArray(v Value) bson.A {
 	a, _ := v.(bson.A)
 	return a
+}
+
+// bulkWriteNamespace resolves an operation's index into the bulkWrite
+// command's nsInfo array, falling back to "a collection" when missing.
+func bulkWriteNamespace(nsInfo bson.A, idx Value) string {
+	n, ok := intIndex(idx)
+	if !ok || n < 0 || n >= len(nsInfo) {
+		return "a collection"
+	}
+	info, _ := nsInfo[n].(bson.D)
+	if ns, ok := field(info, "ns"); ok {
+		if s, ok := ns.(string); ok && s != "" {
+			return s
+		}
+	}
+	return "a collection"
+}
+
+func intIndex(v Value) (int, bool) {
+	switch n := v.(type) {
+	case int32:
+		return int(n), true
+	case int64:
+		return int(n), true
+	case float64:
+		if n == math.Trunc(n) && !math.IsInf(n, 0) && !math.IsNaN(n) {
+			return int(n), true
+		}
+	}
+	return 0, false
 }
