@@ -34,7 +34,7 @@ func TestLargeResultFrameTime(t *testing.T) {
 	}
 	per := time.Since(start) / frames
 	t.Logf("%v per frame while scrolling 200k rows (software renderer)", per)
-	if per > 250*time.Millisecond {
+	if per > maxLargeFrameTime {
 		t.Errorf("frames take %v", per)
 	}
 	// Sorting the rows on the client.

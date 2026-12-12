@@ -62,7 +62,7 @@ func stillConnectedWall(t *testing.T, tt *ui.Tester, cn *connection.Conn, d time
 	t.Helper()
 	const step = 20 * time.Millisecond
 	check := func() {
-		if delta := time.Now().Sub(tt.Now()); delta > 0 {
+		if delta := time.Since(tt.Now()); delta > 0 {
 			tt.Advance(delta)
 		}
 		tt.Frame()

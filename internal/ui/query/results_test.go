@@ -726,7 +726,6 @@ func TestQuickRunKeepsLayout(t *testing.T) {
 
 // Run turns to Stop, in place, once a run lasts, and back as it ends.
 func TestRunTurnsToStop(t *testing.T) {
-	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1200, 760,
 		"WITH RECURSIVE g(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM g WHERE x < "+slowQueryLimit+") SELECT count(*) FROM g")
 	tt.Frame()
@@ -754,7 +753,6 @@ func TestRunTurnsToStop(t *testing.T) {
 // Stop shows how long the run has gone on, which tells a slow statement
 // from one that hangs; its name stays Stop.
 func TestStopShowsElapsedTime(t *testing.T) {
-	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1200, 760,
 		"WITH RECURSIVE g(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM g WHERE x < "+slowQueryLimit+") SELECT count(*) FROM g")
 	tt.Frame()
