@@ -3,6 +3,7 @@ package db
 import (
 	"bufio"
 	"context"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -141,5 +142,47 @@ func TestIntegrationRedisStats(t *testing.T) {
 	}
 	if r, err := k.AnalyseMemory(ctx, ":", 10, 5, func(int64) {}); err != nil || r.Keys != 10 {
 		t.Fatalf("limited to 10: %+v %v", r, err)
+	}
+}
+
+// Malformed command log entries preserve underlying decode errors with %w
+// and report short entries without formatting "<nil>".
+func TestRedisCommandLogEntryErrors(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name     string
+		logRaw   string
+		wantWrap bool
+	}{
+		{
+			name:     "non-array entry preserves error chain",
+			logRaw:   "*1\r\n+not-an-array\r\n",
+			wantWrap: true,
+		},
+		{
+			name:     "short entry omits nil",
+			logRaw:   "*1\r\n*2\r\n:1\r\n:2\r\n",
+			wantWrap: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			kv := fakeRedisKV(t, func(args []string) string {
+				if strings.EqualFold(args[0], "SLOWLOG") {
+					return tc.logRaw
+				}
+				return "+OK\r\n"
+			})
+			_, err := kv.CommandLog(ctx, LogSlow, 10)
+			if err == nil {
+				t.Fatal("CommandLog succeeded, want error")
+			}
+			if strings.Contains(err.Error(), "<nil>") {
+				t.Fatalf("error formats <nil>: %v", err)
+			}
+			if tc.wantWrap && errors.Unwrap(err) == nil {
+				t.Fatalf("error %q lost wrapped cause", err)
+			}
+		})
 	}
 }

@@ -57,8 +57,7 @@ func (a *App) connectionLost(cn *connection.Conn, gen int, err error, detail, bo
 
 	r := a.connectionReport(cn, nil)
 	r.Title = "Lost " + cn.Config.Name
-	reconnect := &r.Actions[1] // after Edit Connection
-	reconnect.Label = "Reconnect"
+	retryAsReconnect(&r)
 	if len(rolledBack) > 0 {
 		r.Detail += "\n\nRolled back the open transaction of " + strings.Join(rolledBack, ", ") + "."
 		body += " Rolled back the transaction of " + strings.Join(rolledBack, ", ") + "."

@@ -596,3 +596,30 @@ func TestRunToolCancelledKeepsError(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// Remote DuckDB engines (Quack, MotherDuck) have no backup formats and
+// refuse PlanRestore rather than trying to attach a local stage to the
+// remote database.
+func TestPlanRestoreRefusesRemoteDuckDB(t *testing.T) {
+	ctx := context.Background()
+	folder := t.TempDir()
+	for _, e := range []Engine{Quack, MotherDuck} {
+		// With a nil SQL handle, PlanRestore must still refuse cleanly before
+		// touching the connection.
+		if _, err := PlanRestore(ctx, &DB{Config: Config{Engine: e}}, "", folder, false); err == nil {
+			t.Errorf("%s (nil SQL): PlanRestore succeeded, want refusal", e)
+		}
+		// Even with an open DuckDB handle, PlanRestore must refuse because the
+		// engine's BackupFormats is empty.
+		d, err := Open(ctx, Config{Name: "remote", Engine: DuckDB, Database: ":memory:"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.Config.Engine = e
+		_, err = PlanRestore(ctx, d, "", folder, false)
+		d.Close()
+		if err == nil {
+			t.Errorf("%s (open SQL): PlanRestore succeeded, want refusal", e)
+		}
+	}
+}

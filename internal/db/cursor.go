@@ -25,11 +25,12 @@ type ColumnInfo struct {
 type Cursor struct {
 	Columns []ColumnInfo
 
-	mu       sync.Mutex
-	rows     *sql.Rows
-	buffered [][]any // rows read ahead, served before rows
-	binary   []bool
-	done     bool
+	mu             sync.Mutex
+	rows           *sql.Rows
+	buffered       [][]any // rows read ahead, served before rows
+	binary         []bool
+	bytesAreBinary bool
+	done           bool
 	// truncated is set when reading ahead stopped at its limit with rows
 	// left.
 	truncated bool
@@ -49,8 +50,8 @@ type Cursor struct {
 // values are binary whatever their column declares, as SQLite's, which
 // keeps each value's own type.
 func newCursor(rows *sql.Rows, watch *cancelWatch, bytesAreBinary bool) (*Cursor, error) {
-	c := &Cursor{rows: rows, watch: watch}
-	if err := c.readColumns(bytesAreBinary); err != nil {
+	c := &Cursor{rows: rows, watch: watch, bytesAreBinary: bytesAreBinary}
+	if err := c.readColumns(); err != nil {
 		rows.Close()
 		watch.stop()
 		return nil, watch.cancelled(err)
@@ -62,7 +63,7 @@ func newCursor(rows *sql.Rows, watch *cancelWatch, bytesAreBinary bool) (*Cursor
 }
 
 // readColumns reads the columns of the rows' current result.
-func (c *Cursor) readColumns(bytesAreBinary bool) error {
+func (c *Cursor) readColumns() error {
 	types, err := c.rows.ColumnTypes()
 	if err != nil {
 		return err
@@ -71,7 +72,7 @@ func (c *Cursor) readColumns(bytesAreBinary bool) error {
 	for i, t := range types {
 		name := strings.ToUpper(t.DatabaseTypeName())
 		c.Columns = append(c.Columns, ColumnInfo{Name: t.Name(), Type: name})
-		c.binary[i] = bytesAreBinary || isBinaryType(name)
+		c.binary[i] = c.bytesAreBinary || isBinaryType(name)
 	}
 	return nil
 }
@@ -91,9 +92,9 @@ func (c *Cursor) ReadAll(n int) ([]*Cursor, error) {
 	rows, err := c.readResult(n)
 	c.buffered = rows
 	for err == nil && c.rows.NextResultSet() {
-		next := &Cursor{rows: c.rows, watch: c.watch, done: true, pool: c.pool}
+		next := &Cursor{rows: c.rows, watch: c.watch, bytesAreBinary: c.bytesAreBinary, done: true, pool: c.pool}
 		next.finished.Store(true)
-		if err = next.readColumns(false); err != nil {
+		if err = next.readColumns(); err != nil {
 			break
 		}
 		next.buffered, err = next.readResult(n)

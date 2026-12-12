@@ -186,8 +186,11 @@ func (k *KV) DumpKey(ctx context.Context, key string) (d KeyDump, ok bool, err e
 		raw, err = k.Client.Do(ctx, b.Xrange().Key(key).Start("-").End("+").Build()).ToArray()
 		for _, m := range raw {
 			entry, aerr := m.ToArray()
-			if aerr != nil || len(entry) != 2 {
-				return d, false, fmt.Errorf("an entry of %s: %v", key, aerr)
+			if aerr != nil {
+				return d, false, fmt.Errorf("an entry of %s: %w", key, aerr)
+			}
+			if len(entry) != 2 {
+				return d, false, fmt.Errorf("an entry of %s has %d elements, want 2", key, len(entry))
 			}
 			id, _ := entry[0].ToString()
 			kv, _ := entry[1].AsStrSlice()
