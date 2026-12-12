@@ -171,7 +171,7 @@ func (t *ConsoleTab) closeResults() {
 	for _, r := range t.results {
 		if cur := r.cursor; cur != nil {
 			r.cursor = nil
-			go cur.Close(context.Background())
+			closeCursorAsync(t.a, cur)
 		}
 	}
 }
@@ -372,17 +372,13 @@ func (t *ConsoleTab) exec(gen int, op mongosh.Op, next func()) {
 		t.a.RecordTyped(cfg, audit.TypedRun{Kind: audit.KindMongo, Database: database, Sent: op.Text, Rows: rows, Took: took, Err: err, History: true})
 		return func() {
 			if gen != t.runGen {
-				if res.Cursor != nil {
-					go res.Cursor.Close(context.Background())
-				}
+				closeCursorAsync(t.a, res.Cursor)
 				return
 			}
 			t.cancel = nil
 			r := &consoleResult{op: op, database: database, elapsed: took, affected: res.Affected, view: newDocView()}
 			if err != nil {
-				if res.Cursor != nil {
-					go res.Cursor.Close(context.Background())
-				}
+				closeCursorAsync(t.a, res.Cursor)
 				t.fail(widgets.OneLine(shown, 80) + ": " + err.Error())
 				return
 			}
@@ -487,7 +483,7 @@ func (t *ConsoleTab) loadMore(r *consoleResult, all bool) {
 			r.gen++
 			if done {
 				r.cursor = nil
-				go cur.Close(context.Background())
+				closeCursorAsync(t.a, cur)
 			}
 		}
 	})

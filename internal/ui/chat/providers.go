@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"dgopher/internal/redact"
+	"dgopher/internal/ui/host"
 	agent "github.com/saanuregh/agent-cli-connector/bindings/go"
 )
 
@@ -63,7 +64,7 @@ func (t *Chat) agentClient(ctx context.Context, provider string) (*agent.Client,
 	}
 	if old := t.client; old != nil {
 		t.client = nil
-		go old.Close() // the chat started over with another agent
+		host.Go(t.a.Post, t.a.ShowReport, func() { old.Close() }) // the chat started over with another agent
 	}
 	client, name, err := OpenClient(ctx, provider)
 	if err != nil {

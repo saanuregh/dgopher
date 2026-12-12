@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"dgopher/internal/connection"
+	"dgopher/internal/ui/host"
 )
 
 // job is work running on a connection, as Run SQL File or an import:
@@ -60,14 +61,14 @@ func (a *App) startJobWaiting(cn *connection.Conn, title string, cancel context.
 	a.jobs.mu.Lock()
 	a.jobs.list = append(a.jobs.list, j)
 	a.jobs.mu.Unlock()
-	go a.followJobs()
+	host.Go(a.Post, a.ShowReport, a.followJobs)
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			a.jobs.mu.Lock()
 			a.jobs.list = slices.DeleteFunc(a.jobs.list, func(x *job) bool { return x == j })
 			a.jobs.mu.Unlock()
-			go a.followJobs()
+			host.Go(a.Post, a.ShowReport, a.followJobs)
 			close(j.done)
 		})
 	}

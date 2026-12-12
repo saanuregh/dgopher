@@ -92,7 +92,7 @@ func (s *SessionTxState) Adopt(a Base, sess *db.Session, slot **db.Session, clos
 	a.Post(func() {
 		if closed() || *slot != nil {
 			if *slot != sess {
-				go sess.Close()
+				Go(a.Post, a.ShowReport, func() { _ = sess.Close() })
 			}
 			return
 		}

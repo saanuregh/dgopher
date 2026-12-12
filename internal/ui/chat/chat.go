@@ -315,7 +315,7 @@ func (t *Chat) start() {
 		t.a.Post(func() {
 			if gen != t.gen || t.closed {
 				if err == nil {
-					go sess.Close() // a start the chat no longer waits for
+					host.Go(t.a.Post, t.a.ShowReport, func() { sess.Close() }) // a start the chat no longer waits for
 				}
 				return
 			}
@@ -479,7 +479,7 @@ func (t *Chat) Restart(provider string) {
 		t.Stop()
 	}
 	if sess := t.sess; sess != nil {
-		go sess.Close()
+		host.Go(t.a.Post, t.a.ShowReport, func() { sess.Close() })
 	}
 	t.denyAll("the chat started over")
 	t.sess, t.starting, t.startErr = nil, false, ""
