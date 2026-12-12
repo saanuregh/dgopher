@@ -42,7 +42,8 @@ type auditState struct {
 
 var auditKinds = []string{"All kinds", audit.KindStatement, audit.KindEdit, audit.KindCommand, audit.KindMongo, audit.KindScript, audit.KindImport, audit.KindExport,
 	audit.KindBackup, audit.KindRestore,
-	audit.KindKill, audit.KindConfirm, audit.KindBlocked, audit.KindConnect, audit.KindDisconnect, audit.KindShell, audit.KindTrust, audit.KindConfig}
+	audit.KindKill, audit.KindConfirm, audit.KindBlocked, audit.KindConnect, audit.KindDisconnect, audit.KindShell, audit.KindTrust, audit.KindConfig,
+	audit.KindRotated, audit.KindPruned}
 
 // auditOrigins are the choices of who wrote a statement, and
 // auditOriginValues the Origin each stands for.
@@ -104,6 +105,10 @@ func (v *auditState) choose(seq int64) {
 			return
 		}
 	}
+	if len(v.events) > 0 && seq < v.events[len(v.events)-1].Seq {
+		v.missing = fmt.Sprintf("Entry %d is older than the newest %d shown (it may be archived in .dgopher/audit/ or pruned by retention).", seq, len(v.events))
+		return
+	}
 	v.missing = fmt.Sprintf("Entry %d is not among the newest %d.", seq, len(v.events))
 }
 
@@ -146,7 +151,7 @@ func kindColor(th *ui.Theme, kind string) (ui.Color, bool) {
 	switch kind {
 	case audit.KindBlocked:
 		return th.Danger, true
-	case audit.KindConfirm, audit.KindKill, audit.KindTrust:
+	case audit.KindConfirm, audit.KindKill, audit.KindTrust, audit.KindPruned:
 		return th.Warning, true
 	case audit.KindEdit, audit.KindImport:
 		return th.Accent, true
@@ -165,7 +170,7 @@ func auditTime(at, now time.Time) string {
 }
 
 // auditAbout is how the log keeps its entries from changing unseen.
-const auditAbout = "Each entry carries the hash of the one before it: an entry changed, removed or inserted breaks the chain. To catch a cut-off end or a rewrite, keep a copy of the head elsewhere (More › Copy Head)."
+const auditAbout = "Each entry carries the hash of the one before it: an entry changed, removed or inserted breaks the chain. Older entries rotate to compressed archives in .dgopher/audit/ and verify with the live log. To catch a cut-off end or a rewrite, keep a copy of the head elsewhere (More › Copy Head)."
 
 func (a *App) auditTab(c *ui.Context, h *historyState) {
 	v := h.audit
@@ -213,8 +218,8 @@ func (a *App) auditActions(c *ui.Context, v *auditState) {
 	switch {
 	case v.checking:
 	case v.verified != nil && v.verified.Intact():
-		ui.Text(c, fmt.Sprintf("✓ Chain intact: %d entries", v.verified.Entries)).FontSize(widgets.TextSmall).TextColor(th.Success).Bold().
-			Tooltip("No entry was changed, removed, inserted or moved, and the log starts at its first entry. A cut-off end, or a log rewritten whole, shows only against a copy of the head kept elsewhere.")
+		label, tip := auditVerifiedText(*v.verified)
+		ui.Text(c, label).FontSize(widgets.TextSmall).TextColor(th.Success).Bold().Tooltip(tip)
 	case v.verified != nil:
 		widgets.FormError(c, fmt.Sprintf("✗ Entry %d: %s", v.verified.Broken, v.verified.Reason)).Bold()
 	}
@@ -256,6 +261,30 @@ func (a *App) auditActions(c *ui.Context, v *auditState) {
 			}
 		})
 	}
+}
+
+// auditVerifiedText formats the terse integrity banner and its tooltip for
+// unrotated, archived, and pruned intact chains.
+func auditVerifiedText(v audit.Verification) (label, tooltip string) {
+	live := v.Entries - v.Archived
+	switch {
+	case !v.Full():
+		label = fmt.Sprintf("✓ Chain intact from #%d: %d entries (%d pruned)", v.FirstSeq, v.Entries, v.PrunedThrough)
+		counts := fmt.Sprintf("%d live", live)
+		if v.ArchiveFiles > 0 {
+			counts = fmt.Sprintf("%d live, %d archived in %d files", live, v.Archived, v.ArchiveFiles)
+		}
+		tooltip = fmt.Sprintf("Entries 1–%d were removed by the retention policy. Every remaining entry from #%d onward verifies (%s). Compare against a copy of the head kept elsewhere to catch a cut-off end or full rewrite.",
+			v.PrunedThrough, v.FirstSeq, counts)
+	case v.Archived > 0:
+		label = fmt.Sprintf("✓ Chain intact: %d entries (%d archived)", v.Entries, v.Archived)
+		tooltip = fmt.Sprintf("No entry was changed, removed, inserted or moved from entry #1 (%d live, %d archived in %d files). A cut-off end, or a log rewritten whole, shows only against a copy of the head kept elsewhere.",
+			live, v.Archived, v.ArchiveFiles)
+	default:
+		label = fmt.Sprintf("✓ Chain intact: %d entries", v.Entries)
+		tooltip = "No entry was changed, removed, inserted or moved, and the log starts at its first entry. A cut-off end, or a log rewritten whole, shows only against a copy of the head kept elsewhere."
+	}
+	return label, tooltip
 }
 
 // auditList draws the entries shown; one submitted opens its statement.

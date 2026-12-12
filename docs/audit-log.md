@@ -147,16 +147,17 @@ though the server received the values separately, as parameters.
 
 - Every entry carries a sequence number and the SHA-256 of the entry before
   it, forming a hash chain.
-- **Verify Integrity** walks the whole chain in the order written. It names
-  the first entry that was changed, removed, inserted or moved, and notices
-  a log whose first entries are missing.
+- **Verify Integrity** walks the whole chain across retained archives and the
+  live table, in the order written. It names the first entry that was changed,
+  removed, inserted or moved, and notices missing entries at the start unless
+  a retention **pruned** boundary accounts for them.
 - A hash chain alone cannot show entries cut off the end, or a log
   rewritten whole by someone who can write its files. For those, **More ›
   Copy Head** copies the last entry's number and hash. Keep that somewhere else,
   such as a ticket or a change record. Compared later, it shows whether the
   log was rewritten or cut short.
-- The app never trims or clears the log. Clearing the query history leaves
-  it as it is.
+- Clearing the query history leaves the audit log as it is. Older entries
+  are never deleted unless you set a retention window in **Settings › Safety**.
 - Each entry is written in one SQLite transaction that reads the last entry
   first. Two DGopher windows on one project keep one chain, and a crash
   cannot leave half an entry.
@@ -168,16 +169,38 @@ though the server received the values separately, as parameters.
   `•••`, and the same values are hidden in the entry's error, as a
   duplicate key error that quotes the key's value.
 
+## Rotation and retention
+
+- Once the live `audit` table grows past 50,000 entries, DGopher automatically
+  moves the oldest 25,000 entries into a compressed JSONL archive under
+  `.dgopher/audit/audit-<from>-<to>.jsonl.gz` (private `0600` files in a `0700`
+  folder, ignored by Git), appends a **rotated** entry to the live chain, and
+  reclaims freed SQLite pages in the background.
+- If the live chain is damaged or tampered with, rotation and pruning stop
+  instead of moving or removing damaged entries.
+- By default, compressed archives are kept forever. In **Settings › Safety ›
+  Audit retention** (`auditRetentionDays` in `settings.json`), you can choose
+  `Keep forever`, `1 year`, `90 days`, or `30 days` (or a custom positive
+  number of days in `settings.json`). Changes apply when Settings closes.
+- When retention removes old entries, DGopher commits a **pruned** entry into
+  the live chain recording the sequence range and hash boundary before deleting
+  the expired archive or live prefix. **Verify Integrity** checks every
+  remaining archive and live entry from that boundary onward.
+- The Audit Log tab reads live entries and backfills newest-first from recent
+  archives when needed so the list stays populated right after a rotation.
+
 ## Export
 
-**More › Export…** saves the whole log to a file you choose
-(`dgopher-audit-<date>.jsonl` by default): one JSON entry per line, oldest
-first. The file carries the same chain, so a script of your own can check
-it outside the app. **Verify Integrity** checks only the live log, not an
-exported file.
+**More › Export…** streams the retained archives oldest-first followed by the
+live log into one file (`dgopher-audit-<date>.jsonl` by default): one JSON
+entry per line, oldest first. The file carries the same chain, so a script of
+your own can check it outside the app. **Verify Integrity** checks the project's
+live log and archives in `.dgopher/audit/`, not an exported file.
 
-Entries from before the Written by field still verify. A DGopher from
-before that field reports newer entries as changed.
+Entries from before the Written by or rotation fields still verify. An older
+DGopher can still open `state.sqlite` and append entries, while verifying a
+rotated or pruned log requires a version that reads `.dgopher/audit/` and
+`rotated`/`pruned` entries.
 
 ## Logs from older versions
 

@@ -309,3 +309,55 @@ func TestTrafficFollowsRename(t *testing.T) {
 		t.Fatalf("%+v", events)
 	}
 }
+
+func TestAuditVerifiedBannerFormats(t *testing.T) {
+	t.Parallel()
+	if label, _ := auditVerifiedText(audit.Verification{Entries: 12, FirstSeq: 1}); label != "✓ Chain intact: 12 entries" {
+		t.Fatalf("unrotated = %q", label)
+	}
+	if label, tip := auditVerifiedText(audit.Verification{Entries: 120, Archived: 100, ArchiveFiles: 4, FirstSeq: 1}); label != "✓ Chain intact: 120 entries (100 archived)" || !strings.Contains(tip, "4 files") {
+		t.Fatalf("archived = %q / %q", label, tip)
+	}
+	if label, tip := auditVerifiedText(audit.Verification{Entries: 40, Archived: 20, ArchiveFiles: 1, FirstSeq: 51, PrunedThrough: 50}); label != "✓ Chain intact from #51: 40 entries (50 pruned)" || !strings.Contains(tip, "Entries 1–50") {
+		t.Fatalf("pruned = %q / %q", label, tip)
+	}
+}
+
+func TestAuditViewRendersPrunedBannerAndChip(t *testing.T) {
+	t.Parallel()
+	a := newTestApp(t)
+	p := a.projects[0]
+	oldTime := time.Now().UTC().Add(-60 * 24 * time.Hour)
+	for i := range 3 {
+		if _, err := p.Audit.Record(audit.Event{Kind: audit.KindStatement, Time: oldTime, Statement: fmt.Sprintf("SELECT %d", i+1)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := p.Audit.Record(audit.Event{Kind: audit.KindStatement, Statement: "SELECT 'live'"}); err != nil {
+		t.Fatal(err)
+	}
+	p.Audit.SetRetentionDays(30)
+	if err := p.Audit.Maintain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	tt := testutil.NewTester(a.view, 1280, 820)
+	a.openAudit()
+	v := a.dialogSlots.history.audit
+	testutil.WaitFor(t, tt, "pruned audit log", func() bool {
+		return v.read && slices.ContainsFunc(v.events, func(e audit.Event) bool { return e.Kind == audit.KindPruned })
+	})
+	if err := tt.Click("Verify Integrity"); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WaitFor(t, tt, "pruned verification banner", func() bool {
+		return tt.HasText("✓ Chain intact from #4: 2 entries (3 pruned)")
+	})
+	if !tt.HasText("pruned") {
+		t.Fatalf("pruned chip missing: %q", tt.Texts())
+	}
+	testutil.Snapshot(t, tt, "audit-pruned-light")
+	tt.SetDark(true)
+	tt.Frame()
+	testutil.Snapshot(t, tt, "audit-pruned-dark")
+}

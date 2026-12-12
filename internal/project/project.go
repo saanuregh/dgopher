@@ -177,7 +177,7 @@ func Load(dir string, create bool) (*Project, Config, error) {
 		}
 	}
 	p.Local = local
-	if l, err := audit.Open(local.SQL()); err != nil {
+	if l, err := audit.Open(local.SQL(), audit.WithArchiveDir(filepath.Join(local.Dir(), "audit"))); err != nil {
 		log.Println("audit:", err) // the project still works; the viewer says why
 		p.AuditErr = err.Error()
 	} else {
@@ -204,8 +204,8 @@ func (p *Project) Close() error {
 	if p.Local == nil {
 		return nil
 	}
-	flushErr := p.Audit.Flush() // the traffic waiting goes to the file before it closes
-	return errors.Join(flushErr, p.Local.Close())
+	closeErr := p.Audit.Close() // waits for background maintenance and flushes traffic before closing
+	return errors.Join(closeErr, p.Local.Close())
 }
 
 // ResolvePath turns a database file's path from dgopher.json, relative
