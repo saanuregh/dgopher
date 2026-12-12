@@ -229,6 +229,7 @@ func TestIntegrationSQLServerUseMovesSession(t *testing.T) {
 // are as before. A batch that moves the session and then reads shows its
 // rows.
 func TestSQLServerBatchGuardAndRows(t *testing.T) {
+	t.Parallel()
 	staging := db.Config{Name: "ms", Engine: db.SQLServer, Env: db.Staging}
 	for _, c := range []struct {
 		cfg   db.Config

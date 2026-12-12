@@ -9,18 +9,17 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // A table's rows compare with another engine's table, and the other's are
 // made as the first's, in one transaction, or open as SQL.
 func TestCompareRows(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	file := writeSQL(t, "x.sqlite", "")
 	lite := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
 	duck := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	for _, cn := range []*connection.Conn{lite, duck} {
 		connectNow(t, a, tt, cn)
 	}

@@ -178,9 +178,39 @@ func TestRead(t *testing.T) {
 			want: Entry{ID: "c1", Config: db.Config{Name: "D", Engine: db.DuckDB, Database: "/data/a.duckdb", Env: db.Development}},
 		},
 		{
-			name: "motherduck is skipped",
+			name: "motherduck default database",
 			conn: `{"provider":"duckdb","driver":"motherduck_jdbc","name":"MD","configuration":{"database":"md:"}}`,
-			want: Entry{ID: "c1", Config: db.Config{Name: "MD", Env: db.Development}, Skip: "MotherDuck is not supported"},
+			want: Entry{ID: "c1", Config: db.Config{Name: "MD", Engine: db.MotherDuck, Env: db.Development}},
+		},
+		{
+			name: "motherduck named database with md prefix",
+			conn: `{"provider":"duckdb","driver":"motherduck_jdbc","name":"MD","configuration":{"database":"md:analytics"}}`,
+			want: Entry{ID: "c1", Config: db.Config{Name: "MD", Engine: db.MotherDuck, Database: "analytics", Env: db.Development}},
+		},
+		{
+			name:  "motherduck named database with token",
+			conn:  `{"provider":"duckdb","driver":"motherduck_jdbc","name":"MD","configuration":{"database":"analytics"}}`,
+			creds: map[string]any{"c1": map[string]any{"#connection": map[string]string{"password": "tok"}}},
+			want:  Entry{ID: "c1", Config: db.Config{Name: "MD", Engine: db.MotherDuck, Database: "analytics", Password: "tok", Env: db.Development}},
+		},
+		{
+			name: "motherduck URL mode",
+			conn: `{"provider":"duckdb","driver":"motherduck_jdbc","name":"MD","configuration":{"configurationType":"URL","url":"jdbc:duckdb:md:analytics"}}`,
+			want: Entry{ID: "c1", Config: db.Config{Name: "MD", Engine: db.MotherDuck, Database: "analytics", Env: db.Development}},
+		},
+		{
+			name: "motherduck URL mode default database",
+			conn: `{"provider":"duckdb","driver":"motherduck_jdbc","name":"MD","configuration":{"configurationType":"URL","url":"jdbc:duckdb:md:"}}`,
+			want: Entry{ID: "c1", Config: db.Config{Name: "MD", Engine: db.MotherDuck, Env: db.Development}},
+		},
+		{
+			name: "motherduck database with query token is skipped without leaking token",
+			conn: `{"provider":"duckdb","driver":"motherduck_jdbc","name":"MD","configuration":{"database":"md:analytics?motherduck_token=SecretTok"}}`,
+			check: func(t *testing.T, e Entry) {
+				if e.Skip == "" || strings.Contains(e.Skip, "SecretTok") {
+					t.Fatalf("skip %q", e.Skip)
+				}
+			},
 		},
 		{
 			name: "unsupported driver is skipped",

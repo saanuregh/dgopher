@@ -23,6 +23,7 @@ func named(t *testing.T, tt *ui.Tester, name string) ui.Rect {
 // then what runs it, then what changes the view. Production is named
 // beside Run, not only at the far end of the window.
 func TestEditorToolbarStartsWithTheConnection(t *testing.T) {
+	t.Parallel()
 	_, tt, _, _ := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:", Env: db.Production}, 1000, 700, "SELECT 1")
 	tt.Frame()
 	order := []string{"Runs on lite, Production", "Disconnect", "Run", "Run Script", "Explain", "More ways to explain", "Format", "Commit", "Roll Back", "Notebook", "AI Chat"}
@@ -49,6 +50,7 @@ func TestEditorToolbarStartsWithTheConnection(t *testing.T) {
 // commit, unavailable until a transaction is open: nothing slides in over
 // the editor when one opens.
 func TestCommitAndRollBackKeepTheirSlots(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:", Commit: db.CommitManual}, 1000, 700,
 		"create table t (id integer);\ninsert into t values (1);")
 	tt.Frame()
@@ -78,6 +80,7 @@ func TestCommitAndRollBackKeepTheirSlots(t *testing.T) {
 // A connection that commits each statement shows no Commit: it would
 // never have anything to commit.
 func TestAutoCommitShowsNoCommit(t *testing.T) {
+	t.Parallel()
 	_, tt, _, _ := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 1")
 	tt.Frame()
 	if _, ok := tt.Access("Commit"); ok {
@@ -89,6 +92,7 @@ func TestAutoCommitShowsNoCommit(t *testing.T) {
 // Explain to its overflow menu before where the statement runs, Run, or
 // the switches of the view.
 func TestNarrowEditorKeepsTheConnectionInSight(t *testing.T) {
+	t.Parallel()
 	_, tt, _, _ := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:", Env: db.Production}, 520, 700, "SELECT 1")
 	tt.Frame()
 	tt.Frame()

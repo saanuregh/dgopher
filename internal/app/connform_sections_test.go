@@ -13,9 +13,10 @@ import (
 // ends where the others do, clear of its unit, which starts where the
 // others do.
 func TestConnFormOptionColumnsLineUp(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	tt := ui.NewTester(a.view, 1000, 1400)
+	tt := testutil.NewTester(a.view, 1000, 1400)
 	tt.Frame()
 	clickOptions(t, tt)
 	testutil.Snapshot(t, tt, "connection-form-numbers")
@@ -43,9 +44,10 @@ func TestConnFormOptionColumnsLineUp(t *testing.T) {
 // file has no Network section, and a network choice turned on opens its
 // fields in place, where they show.
 func TestConnFormSections(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	tt := ui.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(a.view, 1000, 900)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-form-general")
 	f := a.dialogSlots.connForm
@@ -72,8 +74,9 @@ func TestConnFormSections(t *testing.T) {
 // A field's description shows below its input, not over it, as a row
 // that grew in the field's column drew it.
 func TestFieldDescriptionBelowInput(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1200, 900)
+	tt := testutil.NewTester(a.view, 1200, 900)
 	a.openConnForm(nil)
 	f := a.dialogSlots.connForm
 	f.cfg.SSH.Enabled, f.sshSource, f.sshPassword = true, sshSources[1], true
@@ -97,10 +100,11 @@ func TestFieldDescriptionBelowInput(t *testing.T) {
 // A section's row makes another of its kind, without its menu and without
 // opening or closing the section.
 func TestSectionNewButtons(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	filesOfEveryKind(t, a)
 	addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	if r, ok := tt.Find("Queries"); ok {
 		tt.Move(r.X+r.W/2, r.Y+r.H/2)
@@ -132,6 +136,7 @@ func TestSectionNewButtons(t *testing.T) {
 // and No rows to the AI chat as switches. What each does is in its
 // tooltip, not on the page.
 func TestSafetyRows(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	for _, gone := range []string{"Destructive statements", "refuse every write", "Choose one. It sets"} {
@@ -168,6 +173,7 @@ func TestSafetyRows(t *testing.T) {
 // A first connection somewhere else asks for its environment in the row:
 // "choose one" beside the choice, none chosen; Save still refuses there.
 func TestSafetyUnchosenAsksInRow(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Host = "db.example.com"

@@ -28,7 +28,7 @@ func sqlserverApp(t *testing.T) (*App, *ui.Tester, *connection.Conn) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "ss", Name: "ss", Engine: db.SQLServer, Host: servers.Host, Port: servers.SQLServer.Port, User: servers.SQLServer.User, Password: servers.SQLServer.Password,
 		Database: servers.SQLServer.Database, Env: db.Development})
-	tt := ui.NewTester(a.view, 1300, 800)
+	tt := testutil.NewTester(a.view, 1300, 800)
 	connectNow(t, a, tt, cn)
 	return a, tt, cn
 }

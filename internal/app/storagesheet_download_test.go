@@ -37,7 +37,7 @@ func TestSaveAsksForMissingExtensions(t *testing.T) {
 	installed := installedAre(t)
 	installs := fakeInstall(t)
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	saveLakeSheet(t, a, tt)
 	testutil.WaitFor(t, tt, "the question", func() bool { return tt.HasText(saveQuestion) })
 	if a.dialogSlots.extensions == nil || !tt.HasText("Later") || !tt.HasText("Download Now") || !tt.HasText("httpfs") || !tt.HasText("aws") {
@@ -62,7 +62,7 @@ func TestSaveLaterKeepsRowState(t *testing.T) {
 	installedAre(t)
 	installs := fakeInstall(t)
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	saveLakeSheet(t, a, tt)
 	testutil.WaitFor(t, tt, "the question", func() bool { return tt.HasText(saveQuestion) })
 	if err := tt.Click("Later"); err != nil {
@@ -80,7 +80,7 @@ func TestSaveWithExtensionsInstalledAsksNothing(t *testing.T) {
 	duckhome.Isolate(t)
 	installedAre(t, "httpfs", "aws")
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	saveLakeSheet(t, a, tt)
 	testutil.WaitFor(t, tt, "the row", func() bool {
 		return tt.HasText("local-lake") && !a.nav.storage.status.reading && a.nav.storage.status.read

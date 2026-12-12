@@ -9,6 +9,7 @@ import (
 
 // Exporting the rows read follows the grid's sort and quick filter.
 func TestExportRowsReadAsShown(t *testing.T) {
+	t.Parallel()
 	_, _, tb, _ := openNumbers(t, 5, 100)
 	v := tb.view
 	v.grid.sort = []ui.SortOrder{{Column: colID(0), Descending: true}}

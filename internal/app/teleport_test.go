@@ -62,6 +62,7 @@ exit 1
 // before the tunnel starts; Sign In runs tsh login, shows the browser's
 // link while it waits, and connects again once signed in.
 func TestTeleportSignIn(t *testing.T) {
+	t.Parallel()
 	a, tt := surfaceApp(t, false, 1200, 840)
 	tshPath := fakeTsh(t, false)
 	port := strconv.Itoa(freePortFrom(16432))
@@ -92,6 +93,7 @@ func TestTeleportSignIn(t *testing.T) {
 // A password or one-time-code account cannot sign in without a terminal:
 // Sign In then shows the command to run in one.
 func TestTeleportSignInNeedsTerminal(t *testing.T) {
+	t.Parallel()
 	a, tt := surfaceApp(t, false, 1200, 840)
 	tshPath := fakeTsh(t, true)
 	port := strconv.Itoa(freePortFrom(16432))
@@ -168,6 +170,7 @@ func TestTeleportPopoverWritesCommand(t *testing.T) {
 }
 
 func TestTeleportLoginText(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
 		l    tsh.Login
@@ -188,6 +191,7 @@ func TestTeleportLoginText(t *testing.T) {
 // The tunnel's lines that ask for a touch, or refuse a one-time code for
 // per-session MFA, show with the connect's prompts; others do not.
 func TestTeleportTunnelLines(t *testing.T) {
+	t.Parallel()
 	cfg := &db.Config{OnConnect: db.OnConnect{Before: "tsh proxy db --tunnel --port 16432 orders", KeepRunning: true}}
 	var names []string
 	onLine := teleportMFA(t.Context(), cfg, func(_ context.Context, p db.ConnectPrompt) ([]string, error) {
@@ -206,6 +210,7 @@ func TestTeleportTunnelLines(t *testing.T) {
 // A Test through a Teleport tunnel that refuses a one-time code for
 // per-session MFA keeps Teleport's reason on the route's failure.
 func TestTeleportRefusalStaysOnTest(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake tsh is a shell script")
 	}

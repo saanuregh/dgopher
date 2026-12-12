@@ -21,6 +21,7 @@ var pinEngines = pins.Engines[db.Engine]()
 // What Explain and Explain Analyze send, and why Explain Analyze is
 // refused, by engine.
 func TestPinExplainRun(t *testing.T) {
+	t.Parallel()
 	pins.Values(t, "explain run", map[string]string{
 		"postgres SELECT 1":        "explain=[\"EXPLAIN (VERBOSE, FORMAT JSON) SELECT 1\"] analyze=[\"EXPLAIN (ANALYZE, BUFFERS, VERBOSE, FORMAT JSON) SELECT 1\"] refusal=\"\"",
 		"postgres DELETE FROM t":   "explain=[\"EXPLAIN (VERBOSE, FORMAT JSON) DELETE FROM t\"] analyze=[\"EXPLAIN (ANALYZE, BUFFERS, VERBOSE, FORMAT JSON) DELETE FROM t\"] refusal=\"Explain Analyze runs the statement: only one that reads is explained so.\"",
@@ -53,6 +54,7 @@ func TestPinExplainRun(t *testing.T) {
 // The statement switching a session's schema, the case names are found
 // in, and the word for the rows a change made.
 func TestPinEditorRules(t *testing.T) {
+	t.Parallel()
 	useSchema := func(r db.SQLRules, schema string) string { return r.UseSchemaSQL(schema) }
 	match := func(names []string, name string, quoted bool, e db.Engine) int {
 		return matchName(names, name, quoted, e)

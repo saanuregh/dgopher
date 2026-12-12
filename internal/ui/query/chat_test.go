@@ -24,6 +24,7 @@ import (
 // caret, and what it inserts replaces the selection. The key again hides
 // it, the keys going back to the editor.
 func TestEditorChat(t *testing.T) {
+	t.Parallel()
 	chattest.FakeAgent(t)
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1400, 800, "SELECT 1;\n\nSELECT 41 + 1;\n")
 	q.Editor.Select(14, 14)
@@ -68,6 +69,7 @@ func TestEditorChat(t *testing.T) {
 // there, its rows drawn as asked, the run the app's in the audit log; in
 // the notebook view, it is a new cell's.
 func TestEditorChart(t *testing.T) {
+	t.Parallel()
 	h, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1400, 900, "SELECT 1;")
 	sql := "SELECT 'a' AS k, 1 AS n UNION ALL SELECT 'b', 2"
 	got := make(chan chat.ChartResult, 1)
@@ -116,6 +118,7 @@ func TestEditorChart(t *testing.T) {
 
 // The chat opens at its width at once, never wider for a frame.
 func TestChatOpensAtItsWidth(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1600, 800, "SELECT 1;")
 	q.ToggleChat()
 	for i := range 3 {
@@ -132,6 +135,7 @@ func TestChatOpensAtItsWidth(t *testing.T) {
 // A chart the editor could not run is refused at once, the editor left as
 // it was: the chart's tool hears why rather than waiting.
 func TestEditorChartRefused(t *testing.T) {
+	t.Parallel()
 	h, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1200, 800, "-- connection: other\n\nSELECT 1;\n")
 	h.AddConn(db.Config{ID: "other", Name: "other", Engine: db.SQLite, Database: ":memory:"})
 	tt.Frame()
@@ -149,6 +153,7 @@ func TestEditorChartRefused(t *testing.T) {
 // that one is the user's, audited as typed, and the chart hears it did
 // not run.
 func TestChartNotTakenByNextRun(t *testing.T) {
+	t.Parallel()
 	h, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1200, 800, "SELECT 1 AS one;")
 	got := make(chan chat.ChartResult, 1)
 	// A parameter the user is asked for, and does not give.
@@ -179,6 +184,7 @@ func TestChartNotTakenByNextRun(t *testing.T) {
 
 // A key pressed while the chart's run goes on leaves the chart its run.
 func TestChartRunNotCancelledByRefusedRun(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1200, 800, "SELECT 1;")
 	got := make(chan chat.ChartResult, 1)
 	sql := "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300000) SELECT count(*) AS c FROM n"
@@ -206,6 +212,7 @@ func TestChartRunNotCancelledByRefusedRun(t *testing.T) {
 // The lines the chat's SQL lands on are tinted a moment, then the tint
 // goes, asking for no frames once done.
 func TestLandedTint(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1200, 800, "SELECT 1;\n")
 	q.InsertSQL("SELECT 2\nFROM t;")
 	tt.Advance(100 * time.Millisecond)

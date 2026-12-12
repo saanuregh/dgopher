@@ -336,7 +336,7 @@ func (ch Chord) Accelerator() string {
 
 // Bindings are an action's keys as they are now: those of its own the
 // user kept, then those the user gave it.
-func Bindings(id string) []Binding { return current.byCommand[id] }
+func Bindings(id string) []Binding { return cur().byCommand[id] }
 
 // Changed reports whether the user changed an action's keys.
 func Changed(id string) bool {
@@ -456,7 +456,7 @@ func Allowed(id string, k Keystroke) error {
 // keystroke k, other than id.
 func Conflict(id string, k Keystroke) (Command, bool) {
 	cmd, _ := Lookup(id)
-	for s, bound := range current.bound {
+	for s, bound := range cur().bound {
 		if !s.overlaps(cmd.Scope) {
 			continue
 		}
@@ -473,7 +473,7 @@ func Conflict(id string, k Keystroke) (Command, bool) {
 func prefixConflict(id string, k Keystroke) (Command, bool) {
 	// In any context: Dispatch claims the first key of a keystroke of two
 	// wherever the focus is (sequenceFrom).
-	for _, bound := range current.bound {
+	for _, bound := range cur().bound {
 		for other, e := range bound {
 			if e.id == id {
 				continue

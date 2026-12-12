@@ -364,7 +364,7 @@ func (s *Session) ReadAside(ctx context.Context, read func(context.Context) erro
 	if s.db.single || !s.db.Config.Engine.Savepoints() || s.Tx() != TxOpen {
 		return read(ctx)
 	}
-	if _, err := s.Exec(ctx, "SAVEPOINT "+readAsideSavepoint); err != nil {
+	if _, err := s.exec(ctx, "SAVEPOINT "+readAsideSavepoint, nil, false); err != nil {
 		return fmt.Errorf("the read could not be set behind a savepoint in the open transaction: %w", err)
 	}
 	err = read(ctx)
@@ -373,15 +373,15 @@ func (s *Session) ReadAside(ctx context.Context, read func(context.Context) erro
 	end, cancel := context.WithTimeout(context.WithoutCancel(ctx), AfterStepsWait)
 	defer cancel()
 	if err == nil {
-		_, err = s.Exec(end, "RELEASE SAVEPOINT "+readAsideSavepoint)
+		_, err = s.exec(end, "RELEASE SAVEPOINT "+readAsideSavepoint, nil, false)
 		return err
 	}
 	if errors.Is(err, ErrTxLost) {
 		return err
 	}
-	_, undoErr := s.Exec(end, "ROLLBACK TO SAVEPOINT "+readAsideSavepoint)
+	_, undoErr := s.exec(end, "ROLLBACK TO SAVEPOINT "+readAsideSavepoint, nil, false)
 	if undoErr == nil {
-		_, undoErr = s.Exec(end, "RELEASE SAVEPOINT "+readAsideSavepoint)
+		_, undoErr = s.exec(end, "RELEASE SAVEPOINT "+readAsideSavepoint, nil, false)
 	}
 	if undoErr != nil {
 		return fmt.Errorf("%w\nand rolling back to the savepoint before it failed too: %w", err, undoErr)

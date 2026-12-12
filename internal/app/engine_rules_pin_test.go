@@ -47,6 +47,7 @@ func digest(s string) string {
 // TestPinActivityPages pins each engine's ActivityPages; a page's query
 // is pinned by its digest.
 func TestPinActivityPages(t *testing.T) {
+	t.Parallel()
 	pagesOf := func(e db.Engine) []pinPage {
 		return lists.Map(e.ActivityPages(), func(p db.ActivityPage) pinPage {
 			return pinPage{p.Name, p.Query, p.Hint, p.Live, p.Metrics, p.Stop, p.Kill}
@@ -82,6 +83,7 @@ func TestPinActivityPages(t *testing.T) {
 
 // TestPinMaintenanceCommands pins each engine's MaintenanceCommands.
 func TestPinMaintenanceCommands(t *testing.T) {
+	t.Parallel()
 	commandsOf := func(r db.SQLRules, quoted string) []string {
 		return lists.Map(r.MaintenanceCommands(quoted), func(m db.MaintenanceCommand) string { return m.Label + ": " + m.SQL })
 	}
@@ -105,6 +107,7 @@ func TestPinMaintenanceCommands(t *testing.T) {
 // TestPinBackupNote pins each engine's BackupNote. An engine with no
 // note of its own reads mysqldump's.
 func TestPinBackupNote(t *testing.T) {
+	t.Parallel()
 	noteOf := func(r db.SQLRules, restore bool) string { return r.BackupNote(restore) }
 	pins.Values(t, "backup note", map[string]string{
 		"postgres restore=false":   "pg_dump writes it, reaching the server as the connection does; it must be installed, of the server's version or later.",
@@ -134,6 +137,7 @@ func TestPinBackupNote(t *testing.T) {
 
 // Which connections back up, and what of a navigator node.
 func TestPinBackupScope(t *testing.T) {
+	t.Parallel()
 	pins.Values(t, "backup scope", map[string]string{
 		"postgres":   "supported=true database node=\"d\",true schema node=\"\",false",
 		"mysql":      "supported=true database node=\"\",false schema node=\"s\",true",
@@ -155,6 +159,7 @@ func TestPinBackupScope(t *testing.T) {
 
 // What the backup and restore dialogs ask, by engine.
 func TestPinBackupDialog(t *testing.T) {
+	t.Parallel()
 	labels := []string{"Format", "Keep", "File", "Folder", "Drop what the backup makes before making it"}
 	pins.Values(t, "backup dialog", map[string]string{
 		"postgres restore=false":   "Format=true Keep=true File=true Folder=false Drop what the backup makes before making it=false note shown=true",
@@ -169,7 +174,7 @@ func TestPinBackupDialog(t *testing.T) {
 		"duckdb restore=true":      "Format=false Keep=false File=false Folder=true Drop what the backup makes before making it=false note shown=true",
 	}, func(add func(key, got string)) {
 		a := newTestApp(t)
-		tt := ui.NewTester(a.view, 1200, 800)
+		tt := testutil.NewTester(a.view, 1200, 800)
 		for _, e := range pinEngines {
 			// Redis and an unknown engine open no backup dialog
 			// (TestPinBackupScope).
@@ -198,6 +203,7 @@ func TestPinBackupDialog(t *testing.T) {
 // What the Users tab's forms ask, by engine, and the users of which
 // engines the app manages.
 func TestPinAccountForm(t *testing.T) {
+	t.Parallel()
 	labels := []string{"Host", "May create databases", "May create roles", "Password", "Schema", "Database", "Table",
 		"SELECT", "INSERT", "UPDATE", "DELETE", "ALTER", "ALL", "ALL PRIVILEGES"}
 	kinds := []struct {
@@ -233,7 +239,7 @@ func TestPinAccountForm(t *testing.T) {
 				continue
 			}
 			ut := &usersTab{a: a, conn: cn, sel: -1}
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := testutil.NewTester(func(c *ui.Context) {
 				if ut.form != nil {
 					ut.formView(c)
 				}
@@ -257,6 +263,7 @@ func TestPinAccountForm(t *testing.T) {
 
 // The sources a connection's password may come from, by engine.
 func TestPinPasswordSources(t *testing.T) {
+	t.Parallel()
 	pins.Values(t, "password sources", map[string]string{
 		"postgres":   "[\"System keychain\" \"Environment variable\" \"Command\" \"Ask every time\" \"Cloud identity\"]",
 		"mysql":      "[\"System keychain\" \"Environment variable\" \"Command\" \"Ask every time\" \"Cloud identity\"]",
@@ -276,6 +283,7 @@ func TestPinPasswordSources(t *testing.T) {
 // The connection form keeps a clear-text password only for MySQL, and
 // the trust question lists it for MySQL whether on or off.
 func TestPinClearTextPassword(t *testing.T) {
+	t.Parallel()
 	pins.Values(t, "clear text password", map[string]string{
 		"postgres":   "form engine=postgres keeps=false details=[\"on=true: yes: the password goes as it is, as LDAP and PAM logins need\"]",
 		"mysql":      "form engine=mysql keeps=true details=[\"on=false: no\" \"on=true: yes: the password goes as it is, as LDAP and PAM logins need\"]",
@@ -311,6 +319,7 @@ func TestPinClearTextPassword(t *testing.T) {
 // The status bar says how statements commit only where a client holds
 // transactions (layout.go: IsSQL && != ClickHouse, the truth table pinned).
 func TestPinCommitModeShown(t *testing.T) {
+	t.Parallel()
 	pins.Values(t, "commit mode shown", map[string]string{
 		"postgres development":   "auto-commit=true manual commit=false",
 		"postgres production":    "auto-commit=false manual commit=true",
@@ -333,7 +342,7 @@ func TestPinCommitModeShown(t *testing.T) {
 		for _, e := range pinEngines {
 			for _, env := range []db.Environment{db.Development, db.Production} {
 				cn := addConn(a, db.Config{ID: "s-" + string(e) + string(env), Name: "s", Engine: e, Host: "h", Env: env})
-				tt := ui.NewTester(func(c *ui.Context) { a.statusOf(c, nil, []connPlaces{{conn: cn}}) }, 1000, 40)
+				tt := testutil.NewTester(func(c *ui.Context) { a.statusOf(c, nil, []connPlaces{{conn: cn}}) }, 1000, 40)
 				tt.Frame()
 				add(fmt.Sprintf("%s %s", e, env), fmt.Sprintf("auto-commit=%v manual commit=%v", tt.HasText("auto-commit"), tt.HasText("manual commit")))
 			}
@@ -357,6 +366,7 @@ func sqliteFile(t *testing.T, name string) string {
 // pool: whether the table made is seen outside the write before its rows
 // go in, and whether it stays after a write that fails.
 func TestPinWriteRowsCreateCommits(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pins.Values(t, "write rows", map[string]string{
 		"postgres":   "table seen before the rows=false rows=0 stays=false error=\"the file ends badly\\n\\nNothing was imported, and the table was not created\"",
@@ -402,6 +412,7 @@ func TestPinWriteRowsCreateCommits(t *testing.T) {
 // ClickHouse with TRUNCATE (which this SQLite pool refuses), the others
 // with DELETE.
 func TestPinCopyReplaceEmpties(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pins.Values(t, "copy replace", map[string]string{
 		"postgres":   "copied=2 rows after=2 error=<nil>",
@@ -447,6 +458,7 @@ func TestPinCopyReplaceEmpties(t *testing.T) {
 
 // The connection form's database field, by engine: Redis's is an index.
 func TestPinConnectionFormDatabaseField(t *testing.T) {
+	t.Parallel()
 	labels := []string{"Database", "Database index", "Database file"}
 	pins.Values(t, "connection form database", map[string]string{
 		"postgres":  "Database=true Database index=false Database file=false",
@@ -475,7 +487,7 @@ func TestPinConnectionFormDatabaseField(t *testing.T) {
 		"motherduck": "Database=true Database index=false Database file=false",
 	}, func(add func(key, got string)) {
 		a := newTestApp(t)
-		tt := ui.NewTester(a.view, 1200, 900)
+		tt := testutil.NewTester(a.view, 1200, 900)
 		for _, e := range db.Engines() {
 			a.openConnForm(nil)
 			a.dialogSlots.connForm.syncEngineChoice(e)

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,6 +52,7 @@ func rows(t *testing.T, f *File) [][]any {
 }
 
 func TestCSV(t *testing.T) {
+	t.Parallel()
 	path := write(t, "people.csv", "id;name;born\n1;Ada;1815-12-10\n2;Grace;1906-12-09\n3;;1912-06-23\n")
 	f := open(t, path, Options{}, Column{"id", "BIGINT"}, Column{"name", "VARCHAR"}, Column{"born", "DATE"})
 	if f.Delimiter != ';' || !f.HasHeader {
@@ -74,6 +76,7 @@ func TestCSV(t *testing.T) {
 // DuckDB reads *, ? and [ in a path as a pattern: such a name is read
 // as it is.
 func TestGlobCharactersInName(t *testing.T) {
+	t.Parallel()
 	name := "data[1]*.csv"
 	if runtime.GOOS == "windows" { // a Windows name cannot hold * or ?
 		name = "data[1].csv"
@@ -91,6 +94,7 @@ func TestGlobCharactersInName(t *testing.T) {
 }
 
 func TestJSON(t *testing.T) {
+	t.Parallel()
 	path := write(t, "orders.json", `[{"id": 1, "total": 9.5, "tags": ["a", "b"], "customer": {"name": "Ada"}}, {"id": 2, "total": 3, "tags": [], "customer": null}]`)
 	f := open(t, path, Options{}, Column{"id", "BIGINT"}, Column{"total", "DOUBLE"}, Column{"tags", "JSON"}, Column{"customer", "JSON"})
 	got := rows(t, f)
@@ -104,6 +108,7 @@ func TestJSON(t *testing.T) {
 }
 
 func TestParquet(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "n.parquet")
 	d, err := sql.Open("duckdb", "")
 	if err != nil {
@@ -121,6 +126,7 @@ func TestParquet(t *testing.T) {
 }
 
 func TestExcel(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "sheet.xlsx")
 	w, err := export.NewFileWriter(path, export.XLSX, []export.Column{{Name: "id", DatabaseType: "int"}, {Name: "price", DatabaseType: "double"},
 		{Name: "paid", DatabaseType: "bool"}, {Name: "day", DatabaseType: "date"}, {Name: "at", DatabaseType: "timestamp"}, {Name: "note", DatabaseType: "text"}},
@@ -153,6 +159,7 @@ func TestExcel(t *testing.T) {
 }
 
 func TestExcelDates(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		id   int
 		code string
@@ -171,6 +178,7 @@ func TestExcelDates(t *testing.T) {
 }
 
 func TestXML(t *testing.T) {
+	t.Parallel()
 	path := write(t, "feed.xml", `<?xml version="1.0"?>
 <shop>
   <meta><title>Feed</title></meta>
@@ -197,6 +205,7 @@ func TestXML(t *testing.T) {
 // A decimal of more digits than a float keeps arrives as its digits, and
 // sniffing never rounds a number to an integer nor cuts a time to a date.
 func TestExactValues(t *testing.T) {
+	t.Parallel()
 	d, err := sql.Open("duckdb", "")
 	if err != nil {
 		t.Fatal(err)
@@ -217,6 +226,7 @@ func TestExactValues(t *testing.T) {
 // Reading an XML file twice, its columns first and its rows after, gives
 // the columns, their order and types, and the values reading it once did.
 func TestXMLTwoPassSameRows(t *testing.T) {
+	t.Parallel()
 	path := write(t, "two.xml", `<root>
   <row id="1"><b>x</b><c>1</c></row>
   <row id="2" extra="e"><c>2</c><c>3</c><d><i>deep</i> text</d></row>
@@ -260,6 +270,7 @@ func compressedCopy(t *testing.T, path, query, format string) {
 // JSON Lines go by more names, and CSV and JSON files may be gzip or zstd
 // copies, also of a name read through a link.
 func TestLineNamesAndCompressedCopies(t *testing.T) {
+	t.Parallel()
 	lines := "{\"kind\": \"login\"}\n{\"kind\": \"logout\"}\n"
 	jsons := []string{write(t, "events.ldjson", lines), write(t, "events.JSONLines", lines)}
 	for _, name := range []string{"events.jsonl.gz", "events.ldjson.zst", "data[1].json.gz"} {
@@ -288,5 +299,17 @@ func TestLineNamesAndCompressedCopies(t *testing.T) {
 		if f, ok := FormatOf(name); ok {
 			t.Errorf("%s reads as %s", name, f)
 		}
+	}
+}
+
+func TestOpenWorkbookInvalidReportsBaseName(t *testing.T) {
+	t.Parallel()
+	path := write(t, "bad.xlsx", "not a zip")
+	_, err := openWorkbook(context.Background(), path)
+	if err == nil {
+		t.Fatal("openWorkbook succeeded on non-zip file")
+	}
+	if !strings.HasPrefix(err.Error(), "bad.xlsx is not an Excel workbook:") {
+		t.Fatalf("err = %q, want basename prefix", err.Error())
 	}
 }

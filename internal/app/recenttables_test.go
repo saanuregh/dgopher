@@ -10,8 +10,6 @@ import (
 	"dgopher/internal/lists"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dataview"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func tableTitles(items []paletteItem) []string {
@@ -28,12 +26,13 @@ func tableTitles(items []paletteItem) []string {
 // rest by name whatever their case; typing keeps that order among equal
 // matches.
 func TestPaletteRanksRecentTablesFirst(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	other := addConn(a, db.Config{ID: "other", Name: "other", Engine: db.SQLite, Database: ":memory:"})
 	obj := func(name string) db.Object { return db.Object{Schema: "main", Name: name, Kind: db.KindTable} }
 	other.Objects[connection.SchemaKey{Database: "", Schema: "main"}] = []db.Object{obj("delta")}
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 
 	a.OpenTable(cn, "", obj("zeta"), dataview.PageData)
 	a.OpenTable(cn, "", obj("beta"), dataview.PageData)
@@ -55,6 +54,7 @@ func TestPaletteRanksRecentTablesFirst(t *testing.T) {
 
 // A connection's new ID keeps the recency of its tables.
 func TestRecentTablesFollowRename(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	obj := func(name string) db.Object { return db.Object{Schema: "main", Name: name, Kind: db.KindTable} }
@@ -76,6 +76,7 @@ func TestRecentTablesFollowRename(t *testing.T) {
 // The list keeps the latest 50 tables, and a table opened again moves to
 // the front rather than appearing twice.
 func TestRecentTablesCap(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	for i := range 51 {

@@ -54,7 +54,7 @@ func TestChart(t *testing.T) {
 	testutil.SeedPostgres(t)
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(testutil.PGConfig())
-	tt := ui.NewTester(a.view, 1360, 820)
+	tt := testutil.NewTester(a.view, 1360, 820)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	// The kinds a chart picks are TestChartDetect's; these are its looks.
@@ -146,9 +146,10 @@ func TestTransactionSurvivesNewRun(t *testing.T) {
 // Find, through the editor's bar, ignores case by default; Enter goes to
 // the next match.
 func TestFindInEditor(t *testing.T) {
+	t.Parallel()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := New(a, cn, "", "q", "SELECT éa FROM t;\nselect b FROM u;\n-- Select me")
 	q.Editor.Select(0, 0)
 	a.AddTab(q)
@@ -176,9 +177,10 @@ func TestFindInEditor(t *testing.T) {
 
 // A match far below comes into view as find goes to it.
 func TestFindRevealsFarMatch(t *testing.T) {
+	t.Parallel()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	text := strings.Repeat("SELECT 1;\n", 300) + "SELECT needle;"
 	q := New(a, cn, "", "q", text)
 	q.Editor.Select(0, 0)
@@ -201,9 +203,10 @@ func TestFindRevealsFarMatch(t *testing.T) {
 }
 
 func TestReplaceInEditor(t *testing.T) {
+	t.Parallel()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := New(a, cn, "", "q", "select a FROM t;\nselect b FROM u;\nselect c")
 	q.Editor.Select(0, 0)
 	var bar *code.FindBar
@@ -272,10 +275,11 @@ func TestExplain(t *testing.T) {
 // A file runs only on the connection its header names: on another, the
 // editor refuses to run, says why, and offers to switch.
 func TestFileRunsOnlyOnItsConnection(t *testing.T) {
+	t.Parallel()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "alpha", Name: "Alpha", Engine: db.SQLite, Database: ":memory:"})
 	a.AddConn(db.Config{ID: "beta", Name: "Beta", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := newEditor(t, a, tt, cn, "-- connection: beta\n\nSELECT 1 AS one;")
 	tt.Frame()
 	testutil.Snapshot(t, tt, "header-another-connection")
@@ -314,11 +318,12 @@ func TestFileRunsOnlyOnItsConnection(t *testing.T) {
 
 // Typing a header line completes the connections of the project.
 func TestCompleteHeaderConnection(t *testing.T) {
+	t.Parallel()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "alpha", Name: "Alpha", Engine: db.SQLite, Database: ":memory:"})
 	a.AddConn(db.Config{ID: "billing-prod", Name: "Billing", Engine: db.SQLite, Database: ":memory:", Env: db.Production})
 	a.AddConn(db.Config{ID: "cache", Name: "Cache", Engine: db.Redis, Host: "localhost"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := newEditor(t, a, tt, cn, "-- connection: \n\nSELECT 1;")
 	testutil.SetCaret(tt, q.Editor, 15)
 	tt.Type("b")
@@ -341,6 +346,7 @@ func TestCompleteHeaderConnection(t *testing.T) {
 // The end of a run asks for a notification: what ran and where, and the
 // first error of a failed script, never its SQL.
 func TestRunNotifies(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "Lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 'secret' AS s;\nSELECT * FROM missing;")
 	q.Run(RunScript)
 	testutil.WaitFor(t, tt, "the script", func() bool { return !q.Running && len(a.Notified) == 1 })
@@ -356,7 +362,7 @@ func TestChangedKey(t *testing.T) {
 	keymap.SetBindings(keymap.Find, []keymap.Binding{{Keys: keymap.Of(ui.Alt, ui.KeyF)}})
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := New(a, cn, "", "q", "SELECT 1")
 	a.AddTab(q)
 	testutil.WaitFor(t, tt, "the editor's focus", func() bool { return q.Editor.HasFocus() })
@@ -376,10 +382,11 @@ func TestChangedKey(t *testing.T) {
 // With Vim's keys, the editor moves and changes in normal mode, types in
 // insert mode, and undoes and redoes; the app's commands keep their keys.
 func TestVimInEditor(t *testing.T) {
+	t.Parallel()
 	a := newFakeQueryHost(t)
 	a.Settings().Vim = true
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := New(a, cn, "", "q", "select a, b from t")
 	q.Editor.Select(0, 0)
 	a.AddTab(q)
@@ -436,9 +443,10 @@ func TestVimInEditor(t *testing.T) {
 // every occurrence of a word selected is typed over at once; arrows move
 // them all, and Esc leaves the editor's own.
 func TestCursors(t *testing.T) {
+	t.Parallel()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := New(a, cn, "", "q", "select a;\nselect b;\nselect c;")
 	q.Editor.Select(0, 0)
 	a.AddTab(q)
@@ -495,9 +503,10 @@ func TestCursors(t *testing.T) {
 // typing before it moves it, a selection set inside it opens it, and a
 // text the app changes opens every fold.
 func TestFolding(t *testing.T) {
+	t.Parallel()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	text := "select a,\n  b\nfrom t;\n\nselect 2;"
 	q := New(a, cn, "", "q", text)
 	q.Editor.Select(0, 0)
@@ -549,6 +558,7 @@ func TestFolding(t *testing.T) {
 // On staging, an UPDATE changing more rows than the limit holds them in a
 // transaction and asks: Cancel rolls it back, Commit keeps it.
 func TestLargeChangeAsks(t *testing.T) {
+	t.Parallel()
 	a := newFakeQueryHost(t)
 	a.Settings().ChangeLimit = 2
 	file := filepath.Join(t.TempDir(), "big.sqlite")
@@ -556,7 +566,7 @@ func TestLargeChangeAsks(t *testing.T) {
 		t.Fatal(err)
 	}
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file, Env: db.Staging})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, s := range []string{`CREATE TABLE t (id INTEGER PRIMARY KEY, a INTEGER)`, `INSERT INTO t VALUES (1, 0), (2, 0), (3, 0)`} {
@@ -639,6 +649,7 @@ func TestLargeChangeAsks(t *testing.T) {
 // An explained change reports its plan, not a count: EXPLAIN ANALYZE and
 // MariaDB's ANALYZE of a statement are not guarded.
 func TestExplainedChangeNotGuarded(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	file := filepath.Join(t.TempDir(), "g.sqlite")
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
@@ -676,7 +687,7 @@ func TestIntegrationLargeChangeMySQL(t *testing.T) {
 	a.Settings().ChangeLimit = 2
 	cn := a.AddConn(db.Config{ID: "my", Name: "my", Engine: db.MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password,
 		Database: servers.MySQL.Database, Env: db.Staging})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, engine := range []string{"MyISAM", "InnoDB"} {
@@ -717,7 +728,7 @@ func TestIntegrationLargeChangeAutocommitOff(t *testing.T) {
 	a.Settings().ChangeLimit = 2
 	cn := a.AddConn(db.Config{ID: "my", Name: "my", Engine: db.MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password,
 		Database: servers.MySQL.Database, Env: db.Staging})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := newEditor(t, a, tt, cn, "SET autocommit = 0")
 	t.Cleanup(func() {
 		q.sess.Close()
@@ -754,6 +765,7 @@ func TestIntegrationLargeChangeAutocommitOff(t *testing.T) {
 // The commit key commits the open transaction, and the roll back key
 // rolls it back.
 func TestTransactionKeys(t *testing.T) {
+	t.Parallel()
 	a := newFakeQueryHost(t)
 	path := filepath.Join(t.TempDir(), "tx.db")
 	if err := os.WriteFile(path, nil, 0o600); err != nil { // an empty SQLite database
@@ -761,7 +773,7 @@ func TestTransactionKeys(t *testing.T) {
 	}
 	cfg := db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: path, Env: db.Production}
 	cn := a.AddConn(cfg)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := newEditor(t, a, tt, cn, "")
 	run := func(sql string) {
 		q.execute(safety.Analyze(&cn.Config, []string{sql}), true, nil, nil)
@@ -790,6 +802,7 @@ func TestTransactionKeys(t *testing.T) {
 
 // The palette moves between the result tabs, and closes the one shown.
 func TestResultCommands(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 1;\nSELECT 2;")
 	q.Run(RunScript)
 	testutil.WaitFor(t, tt, "two results", func() bool { return !q.Running && len(q.results) == 2 })
@@ -817,6 +830,7 @@ func TestResultCommands(t *testing.T) {
 
 // The palette moves the editor to another schema, as its switcher does.
 func TestSwitchSchemaCommand(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, q := openEditor(t, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"}, 1000, 700, "")
 	testutil.WaitFor(t, tt, "the first schemas", func() bool { _, ok := cn.Schemas[""]; return ok })
 	if _, err := cn.DB().SQL.Exec(`CREATE SCHEMA s2`); err != nil {
@@ -835,6 +849,7 @@ func TestSwitchSchemaCommand(t *testing.T) {
 // The current statement's ▶ in the gutter runs it, the editor keeping
 // the keys.
 func TestGutterRunButton(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 1;\n\nSELECT 2 AS two;")
 	tt.Frame()
 	// Every statement has one, the caret anywhere; the second runs its own.
@@ -858,6 +873,7 @@ func TestGutterRunButton(t *testing.T) {
 // A new editor takes the percentage the last one dragged to, which the host
 // keeps.
 func TestEditorTakesLayoutPercent(t *testing.T) {
+	t.Parallel()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	a.Layout().EditorPercent = 60
@@ -874,6 +890,7 @@ func offers(q *Tab, label string) bool {
 
 // A run the user stops is told as stopped, not as failed.
 func TestNotifyRunStopped(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "Lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700,
 		"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n;")
 	q.Run(RunStatement)
@@ -887,6 +904,7 @@ func TestNotifyRunStopped(t *testing.T) {
 
 // A session that cannot open ends the run with a notice of its failure.
 func TestNotifyRunSessionFailed(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "lite.db")
 	os.WriteFile(path, nil, 0o600)
 	a, tt, cn, q := openEditor(t, db.Config{ID: "lite", Name: "Lite", Engine: db.SQLite, Database: path}, 1000, 700, "SELECT 1;")
@@ -903,6 +921,7 @@ func TestNotifyRunSessionFailed(t *testing.T) {
 
 // Commit from the editor is told as it ends.
 func TestNotifyCommit(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "Lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "BEGIN;\nCREATE TABLE t (a);")
 	q.Run(RunScript)
 	testutil.WaitFor(t, tt, "the script", func() bool { return !q.Running && len(a.Notified) == 1 })

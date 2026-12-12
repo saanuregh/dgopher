@@ -11,6 +11,7 @@ import (
 // A tint set from outside colours the cells it names, and an edit's fill
 // still wins over it.
 func TestViewerTint(t *testing.T) {
+	t.Parallel()
 	_, _, tb, _ := openNumbers(t, 3, 100)
 	v := tb.view
 	pal := &widgets.Palette{Modified: ui.Hex("#111111"), Deleted: ui.Hex("#222222"), Inserted: ui.Hex("#333333")}

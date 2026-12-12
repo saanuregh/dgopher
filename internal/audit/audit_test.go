@@ -344,3 +344,37 @@ func TestTrafficLostToFailedWriteCounted(t *testing.T) {
 		t.Fatalf("%+v", all)
 	}
 }
+
+func TestReadOperationsReturnFlushError(t *testing.T) {
+	setup := func(t *testing.T) *audit.Log {
+		t.Helper()
+		d := openState(t, t.TempDir())
+		l := openLog(t, d)
+		if _, err := d.SQL().Exec("CREATE TRIGGER no_writes BEFORE INSERT ON audit BEGIN SELECT RAISE(FAIL, 'disk full'); END"); err != nil {
+			t.Fatal(err)
+		}
+		l.Traffic(func() audit.Event { return audit.Event{Statement: "SELECT 1"} })
+		return l
+	}
+	t.Run("Head", func(t *testing.T) {
+		if _, _, err := setup(t).Head(); err == nil {
+			t.Fatal("Head returned nil error when Flush failed")
+		}
+	})
+	t.Run("Read", func(t *testing.T) {
+		if _, err := setup(t).Read(0, true); err == nil {
+			t.Fatal("Read returned nil error when Flush failed")
+		}
+	})
+	t.Run("Verify", func(t *testing.T) {
+		if _, err := setup(t).Verify(); err == nil {
+			t.Fatal("Verify returned nil error when Flush failed")
+		}
+	})
+	t.Run("Export", func(t *testing.T) {
+		var buf bytes.Buffer
+		if err := setup(t).Export(&buf); err == nil {
+			t.Fatal("Export returned nil error when Flush failed")
+		}
+	})
+}

@@ -11,8 +11,9 @@ import (
 )
 
 func TestDarkMode(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(a.view, 1280, 800)
 	tt.SetDark(true)
 	a.openSample()
 	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
@@ -57,7 +58,7 @@ func TestDarkMode(t *testing.T) {
 // one must still reach the App.
 func TestSettingsCloseWithEscape(t *testing.T) {
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	a.settingsDialog.open = true
 	tt.Frame()
 	if !tt.HasText("Settings") {

@@ -326,7 +326,7 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 	prior, ending := a.nextEnding(cn)
 	ask := a.connectPrompter(cn)
 	host.BackgroundResetOnPanic(a, func() {
-		go closeStore(opened)
+		host.Go(a.Post, a.ShowReport, func() { closeStore(opened) })
 		a.endInBackground(ending, cfg, proc, beforeRan || opened != nil)
 		a.endAttempt(cn, at)
 		if gen == cn.Generation {
@@ -362,7 +362,7 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 			if gen != cn.Generation {
 				// Disconnected, or edited, meanwhile: this pool is not the
 				// connection's any more.
-				go closeStore(opened)
+				host.Go(a.Post, a.ShowReport, func() { closeStore(opened) })
 				a.endInBackground(ending, cfg, proc, beforeRan || opened != nil)
 				return
 			}
@@ -407,7 +407,11 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 				a.Record(&cfg, beforeAudit(&cfg))
 			}
 			a.watchCommand(cn, cn.Generation, cfg, proc)
-			cn.HeldAt = time.Now()
+			if a.now.IsZero() {
+				cn.HeldAt = time.Now()
+			} else {
+				cn.HeldAt = a.now
+			}
 			// A file's pool has no route, whose RouteDone is nil; a DuckDB
 			// server's may, though all its sessions share one connection.
 			a.watchRoute(cn, cn.Generation, opened.RouteDone(), opened.RouteErr)

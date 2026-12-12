@@ -27,6 +27,7 @@ import (
 // proxy, an SSH tunnel with its jump hosts, then the server and the
 // sign-in as one hop, named for what the connection reaches.
 func TestFormRoute(t *testing.T) {
+	t.Parallel()
 	type hop struct {
 		title, detail string
 		stage         db.ConnectStage
@@ -119,6 +120,7 @@ func newTestAppOn(t *testing.T, secrets store.Secrets) *App {
 // shows it under itself, or about none, shown over the buttons: never
 // both, and never neither.
 func TestFormErrorField(t *testing.T) {
+	t.Parallel()
 	ssh := func(f *connForm) { f.cfg.SSH = db.SSHConfig{Enabled: true, Host: "bastion", User: "u"} }
 	for _, c := range []struct {
 		name    string
@@ -197,7 +199,7 @@ func TestFormErrorField(t *testing.T) {
 		} else {
 			a = newTestApp(t)
 		}
-		tt := ui.NewTester(a.view, 1200, 840)
+		tt := testutil.NewTester(a.view, 1200, 840)
 		a.openConnForm(nil)
 		f := a.dialogSlots.connForm
 		f.cfg.Name, f.cfg.Host, f.envChosen = "c", "localhost", true
@@ -226,6 +228,7 @@ func TestFormErrorField(t *testing.T) {
 // Stop ends a running test at once: the test says it stopped, with no
 // error, and what the connect says later is dropped.
 func TestTestStops(t *testing.T) {
+	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -282,6 +285,7 @@ func TestTestStops(t *testing.T) {
 // A change to what the form holds drops a test's result: the panel says
 // it was not tested since.
 func TestTestResultResetsOnChange(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.testResult, f.testOK = "Connected to PostgreSQL 17.2 in 4ms", true
@@ -307,6 +311,7 @@ func TestTestResultResetsOnChange(t *testing.T) {
 // to choose one, and has no color band; config() still says development,
 // which a save refuses. Choosing one, even the one config() gave, ends it.
 func TestEnvironmentUnchosenShown(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	if f.environmentUnchosen(ptr(f.config())) {

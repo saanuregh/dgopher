@@ -27,6 +27,7 @@ func openCellEditor(t *testing.T, tt *ui.Tester, v *Viewer, row, col int, text s
 // ⌘S with a cell editor open applies what was typed in it, rather than
 // dropping it.
 func TestApplyKeyCommitsOpenCellEditor(t *testing.T) {
+	t.Parallel()
 	a, tt, tb, file := openNumbers(t, 3, 100)
 	v := tb.view
 	openCellEditor(t, tt, v, 0, 1, "typed")
@@ -43,6 +44,7 @@ func TestApplyKeyCommitsOpenCellEditor(t *testing.T) {
 // Reading the rows again, or closing, with a cell editor open counts what
 // was typed as a pending change, and asks.
 func TestOpenCellEditorCountsAsPending(t *testing.T) {
+	t.Parallel()
 	a, tt, tb, _ := openNumbers(t, 3, 100)
 	v := tb.view
 	openCellEditor(t, tt, v, 0, 1, "typed")
@@ -64,6 +66,7 @@ func TestOpenCellEditorCountsAsPending(t *testing.T) {
 // Copying from the row above or below never puts an added row's default,
 // or a pending DEFAULT, into a read row.
 func TestCopyFromNeighbourKeepsDefaultsOutOfReadRows(t *testing.T) {
+	t.Parallel()
 	g, src := editableGrid()
 	g.addRow(src)
 	g.editing = nil
@@ -90,6 +93,7 @@ func TestCopyFromNeighbourKeepsDefaultsOutOfReadRows(t *testing.T) {
 // Delete on a selection marks every row of it for deletion when some are
 // not marked, and restores them all when all are.
 func TestDeleteMarksMixedSelection(t *testing.T) {
+	t.Parallel()
 	g, src := editableGrid()
 	g.edits.deleted[0] = true
 	g.selection.Add(0)
@@ -107,6 +111,7 @@ func TestDeleteMarksMixedSelection(t *testing.T) {
 // A row deleted and added again with the same key applies: deletes go
 // first, then updates, then inserts.
 func TestApplyDeletesBeforeInserts(t *testing.T) {
+	t.Parallel()
 	a, tt, tb, file := openNumbers(t, 3, 100)
 	v := tb.view
 	v.grid.edits.deleted[0] = true
@@ -133,6 +138,7 @@ func TestApplyDeletesBeforeInserts(t *testing.T) {
 // Enter on a NULL cell's editor, untouched, sets it to the empty text;
 // leaving the editor untouched keeps NULL.
 func TestEnterOnNullCellSetsEmptyText(t *testing.T) {
+	t.Parallel()
 	g, src := editableGrid()
 	g.startEdit(src, 0, 2)
 	g.commitEdit(src, false)
@@ -154,6 +160,7 @@ func TestEnterOnNullCellSetsEmptyText(t *testing.T) {
 }
 
 func TestHoldsText(t *testing.T) {
+	t.Parallel()
 	for typ, want := range map[string]bool{
 		"TEXT": true, "VARCHAR": true, "varchar(20)": true, "NVARCHAR": true, "VARCHAR2": true, "bpchar": true,
 		"CHAR": true, "LONGTEXT": true, "CLOB": true, "String": true, "Nullable(String)": true, "citext": true, "": true,
@@ -168,6 +175,7 @@ func TestHoldsText(t *testing.T) {
 // Scrolled to the end of the rows read with changes pending, the status
 // says why no more rows come.
 func TestScrollWithPendingChangesSaysWhy(t *testing.T) {
+	t.Parallel()
 	_, tt, tb, _ := openNumbers(t, 120, 100)
 	v := tb.view
 	v.grid.setValue(&v.src, 0, 1, db.Typed("edited"))

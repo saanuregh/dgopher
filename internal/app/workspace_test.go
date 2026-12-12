@@ -14,13 +14,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // A cloned .dgopher names files outside the project, or the project's own
 // .git and .dgopher: none comes back as an editor.
 func TestRestoreSkipsOutsidePaths(t *testing.T) {
+	t.Parallel()
 	st, _ := store.Open(t.TempDir(), storetest.MemorySecrets())
 	a := startApp(t, st)
 	root := t.TempDir()
@@ -69,6 +68,7 @@ func TestRestoreSkipsOutsidePaths(t *testing.T) {
 // among the editors, the one in front in front and pinned as they were,
 // waiting to connect; one of a connection gone since stays closed.
 func TestWorkspaceRestoresConnectionTabs(t *testing.T) {
+	t.Parallel()
 	cfgDir := t.TempDir()
 	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
@@ -80,7 +80,7 @@ func TestWorkspaceRestoresConnectionTabs(t *testing.T) {
 	}
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	a.saveProject(p)
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	connectNow(t, a, tt, cn)
 	if _, err := cn.DB().SQL.Exec("CREATE TABLE orders (id INTEGER PRIMARY KEY)"); err != nil {
 		t.Fatal(err)
@@ -121,6 +121,7 @@ func TestWorkspaceRestoresConnectionTabs(t *testing.T) {
 // A workspace of an older DGopher, without an order, reopens its editors
 // first, the one it names in front.
 func TestWorkspaceOldFormat(t *testing.T) {
+	t.Parallel()
 	st, _ := store.Open(t.TempDir(), storetest.MemorySecrets())
 	a := startApp(t, st)
 	projDir := filepath.Join(t.TempDir(), "proj")
@@ -149,6 +150,7 @@ func TestWorkspaceOldFormat(t *testing.T) {
 // The main window's groups come back after a restart, each with its tabs
 // and the one in front, the group the keys went to focused.
 func TestWorkspaceRestoresGroups(t *testing.T) {
+	t.Parallel()
 	cfgDir := t.TempDir()
 	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
@@ -160,7 +162,7 @@ func TestWorkspaceRestoresGroups(t *testing.T) {
 	}
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	a.saveProject(p)
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	connectNow(t, a, tt, cn)
 	if _, err := cn.DB().SQL.Exec("CREATE TABLE orders (id INTEGER PRIMARY KEY)"); err != nil {
 		t.Fatal(err)
@@ -192,6 +194,7 @@ func TestWorkspaceRestoresGroups(t *testing.T) {
 }
 
 func TestWorkspaceRestore(t *testing.T) {
+	t.Parallel()
 	cfgDir := t.TempDir()
 	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
@@ -203,7 +206,7 @@ func TestWorkspaceRestore(t *testing.T) {
 	}
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	a.saveProject(p)
-	tt := ui.NewTester(a.view, 900, 600)
+	tt := testutil.NewTester(a.view, 900, 600)
 	q := newAppEditor(t, a, tt, cn, "SELECT 42;")
 	want := "-- connection: lite\n\nSELECT 42;"
 	if disk, _ := os.ReadFile(q.Path); string(disk) != want || filepath.Dir(q.Path) != filepath.Join(projDir, "queries") {
@@ -229,7 +232,7 @@ func TestWorkspaceRestore(t *testing.T) {
 	}
 	// Shown, it waits to be asked; set to auto-connect, it connects as it
 	// comes into view again.
-	tt2 := ui.NewTester(b.view, 900, 600)
+	tt2 := testutil.NewTester(b.view, 900, 600)
 	for range 5 {
 		tt2.Frame()
 	}

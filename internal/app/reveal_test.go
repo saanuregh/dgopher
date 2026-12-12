@@ -18,8 +18,9 @@ import (
 // The navigator chooses what the tab in front shows, opening the nodes
 // above it, and a dashboard's status bar names its panels' connections.
 func TestNavigatorFollowsTab(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(a.view, 1280, 800)
 	a.openSample()
 	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
 	cn := a.current.tabs().At(0).(*query.Tab).Conn
@@ -65,8 +66,9 @@ func TestNavigatorFollowsTab(t *testing.T) {
 
 // An editor's tab shows its file is not saved until the text typed is.
 func TestTabShowsUnsaved(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.openSample()
 	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
 	q := a.current.tabs().At(0).(*query.Tab)
@@ -90,10 +92,11 @@ func TestTabShowsUnsaved(t *testing.T) {
 // the scan of the queries folder finds it, which the navigator would
 // otherwise stop looking for.
 func TestNavigatorChoosesNewQueryFile(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	p := a.projects[0]
 	cn := addConn(a, db.Config{ID: "lite", Name: "Lite DB", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.nav.expand(navNode{kind: nodeQueries, projectDir: p.Dir})
 	newAppEditor(t, a, tt, cn, "SELECT 1")
 	a.NewQueryTab(cn, "", "SELECT 2")

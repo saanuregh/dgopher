@@ -105,7 +105,7 @@ func credNode(a *App, id string) navNode {
 func TestStorageGroupHiddenWithoutCredentials(t *testing.T) {
 	installedAre(t, "httpfs", "aws")
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	if tt.HasText("Storage") {
 		t.Fatalf("a project without credentials shows Storage: %q", tt.Texts())
@@ -145,7 +145,7 @@ func TestExpandListsFoldersThenFiles(t *testing.T) {
 	}
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, localCredential(srv))
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	a.nav.expand(credNode(a, "local"))
 	testutil.WaitFor(t, tt, "the listing", func() bool { return tt.HasText("top.csv") })
@@ -171,7 +171,7 @@ func TestListingCapsAt10000(t *testing.T) {
 	})
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	a.nav.expand(credNode(a, "lake"))
 	testutil.WaitFor(t, tt, "the listing", func() bool { return tt.HasText("10,000+ objects · list incomplete") })
@@ -193,7 +193,7 @@ func TestEscStopsListing(t *testing.T) {
 	})
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	cred := credNode(a, "lake")
 	a.nav.expand(cred)
@@ -218,7 +218,7 @@ func TestListingFailureShowsError(t *testing.T) {
 	})
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	a.nav.expand(credNode(a, "lake"))
 	testutil.WaitFor(t, tt, "the error row", func() bool { return tt.HasText("Access denied (403)") })
@@ -259,7 +259,7 @@ func TestSavedCredentialListsAgain(t *testing.T) {
 	if err := p.Save(a.ProjectConfigs(p)); err != nil {
 		t.Fatal(err)
 	}
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	a.nav.expand(credNode(a, "lake"))
 	testutil.WaitFor(t, tt, "the error row", func() bool { return tt.HasText("Access denied (403)") })
@@ -285,7 +285,7 @@ func TestDeleteRemovesKeychainSecret(t *testing.T) {
 	c := cloudstorage.Credential{ID: "minio", Name: "local-minio", Kind: cloudstorage.S3Compatible, Scope: "s3://lake/", SignIn: cloudstorage.Keys,
 		Endpoint: "127.0.0.1:9000", KeyID: "k", Secret: "s3cret"}
 	addCredential(t, a, c)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	tt.Frame()
 	if err := tt.RightClick("local-minio"); err != nil {
@@ -329,7 +329,7 @@ func TestFileEnterOpensEditor(t *testing.T) {
 	}
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, localCredential(srv))
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	a.nav.expand(credNode(a, "local"))
 	testutil.WaitFor(t, tt, "the listing", func() bool { return tt.HasText("top.csv") })
@@ -363,7 +363,7 @@ func TestFolderMenu(t *testing.T) {
 	})
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	a.nav.expand(credNode(a, "lake"))
 	testutil.WaitFor(t, tt, "the listing", func() bool { return tt.HasText("2026/") })
@@ -397,7 +397,7 @@ func TestNeedsExtensionRow(t *testing.T) {
 	})
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	testutil.WaitFor(t, tt, "the row's state", func() bool { return tt.HasText("needs aws") })
 	testutil.Snapshot(t, tt, "storage-needs-extension")
 	a.nav.expand(credNode(a, "lake"))
@@ -417,7 +417,7 @@ func TestSecretMissingRow(t *testing.T) {
 	addCredential(t, a, cloudstorage.Credential{ID: "minio", Name: "local-minio", Kind: cloudstorage.S3Compatible, Scope: "s3://lake/", SignIn: cloudstorage.Keys,
 		Endpoint: "127.0.0.1:9000", KeyID: "k"})
 	addCredential(t, a, lakeCredential())
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	testutil.WaitFor(t, tt, "the row's state", func() bool { return tt.HasText("no secret") })
 	if testutil.HasTextContaining(tt, "needs") {
 		t.Fatalf("the chain credential shows a state: %q", tt.Texts())

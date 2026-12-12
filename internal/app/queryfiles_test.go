@@ -12,13 +12,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // A file naming a connection the project lacks opens for its line to be
 // fixed, on another connection that it never connects nor runs on.
 func TestQueryFileHeaderMustNameAConnection(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	p := a.projects[0]
 	prod := addConn(a, db.Config{ID: "prod", Name: "prod", Engine: db.SQLite, Database: ":memory:", Env: db.Production})
@@ -26,7 +25,7 @@ func TestQueryFileHeaderMustNameAConnection(t *testing.T) {
 	os.MkdirAll(p.Queries, 0o755)
 	os.WriteFile(p.Queries+"/q.sql", []byte("-- connection: staging\nDELETE FROM t;"), 0o644)
 	a.openQueryFile(p, "q.sql", nil)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	q, ok := a.ActiveTab().(*query.Tab)
 	if !ok || prod.Status != connection.StatusIdle || !tt.HasText("which is not a SQL connection of") {
@@ -41,9 +40,10 @@ func TestQueryFileHeaderMustNameAConnection(t *testing.T) {
 }
 
 func TestAutosave(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.NewQueryTab(cn, "", "SELECT 1;")
 	testutil.WaitFor(t, tt, "the editor", func() bool { _, ok := a.ActiveTab().(*query.Tab); return ok })
 	q := a.ActiveTab().(*query.Tab)
@@ -59,9 +59,10 @@ func TestAutosave(t *testing.T) {
 }
 
 func TestAutosaveNeverOverwritesChangedFile(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.NewQueryTab(cn, "", "SELECT 1;")
 	testutil.WaitFor(t, tt, "the editor", func() bool { _, ok := a.ActiveTab().(*query.Tab); return ok })
 	q := a.ActiveTab().(*query.Tab)
@@ -86,9 +87,10 @@ func TestAutosaveNeverOverwritesChangedFile(t *testing.T) {
 }
 
 func TestUntouchedEditorFileIsDeleted(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	look := newAppEditor(t, a, tt, cn, "SELECT * FROM t;")
 	kept := newAppEditor(t, a, tt, cn, "")
 	kept.Editor.Replace(len(kept.Editor.Text()), len(kept.Editor.Text()), "SELECT 'kept';")
@@ -103,10 +105,11 @@ func TestUntouchedEditorFileIsDeleted(t *testing.T) {
 }
 
 func TestRenameQueryFile(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	p := a.projects[0]
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := newAppEditor(t, a, tt, cn, "SELECT 1;")
 	old := q.Path
 	a.askRename(p, old)
@@ -136,9 +139,10 @@ func TestRenameQueryFile(t *testing.T) {
 // A file someone else wrote into is not deleted when its untouched
 // editor closes.
 func TestUntouchedEditorKeepsOthersContent(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := newAppEditor(t, a, tt, cn, "")
 	os.WriteFile(q.Path, []byte("SELECT 'someone else';"), 0o644)
 	a.closeTab(0)
@@ -150,6 +154,7 @@ func TestUntouchedEditorKeepsOthersContent(t *testing.T) {
 // Text that could not be saved, as when the file changed on disk, is
 // still there after a restart.
 func TestConflictedTextSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	cfgDir := t.TempDir()
 	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
@@ -158,7 +163,7 @@ func TestConflictedTextSurvivesRestart(t *testing.T) {
 	}
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	a.saveProject(a.projects[0])
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := newAppEditor(t, a, tt, cn, "SELECT 1;")
 	os.WriteFile(q.Path, []byte("SELECT 'pulled';"), 0o644)
 	q.Editor.SetText("SELECT 'mine';")
@@ -174,17 +179,18 @@ func TestConflictedTextSurvivesRestart(t *testing.T) {
 // Off, as by default, a connection waits to be asked: an editor restored
 // at start stays unconnected, says so, and Run connects it first.
 func TestRestoredEditorWaitsToConnect(t *testing.T) {
+	t.Parallel()
 	a, st := newAppWithProject(t, "p")
 	file := writeSQL(t, "x.sqlite", "")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
 	a.saveProject(a.projects[0])
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.NewQueryTab(cn, "", "SELECT 1 AS one;")
 	testutil.WaitFor(t, tt, "the editor", func() bool { _, ok := a.ActiveTab().(*query.Tab); return ok })
 	a.saveWorkspace(true)
 
 	b := startApp(t, st)
-	tt = ui.NewTester(b.view, 1000, 700)
+	tt = testutil.NewTester(b.view, 1000, 700)
 	for range 5 {
 		tt.Frame()
 	}
@@ -201,10 +207,11 @@ func TestRestoredEditorWaitsToConnect(t *testing.T) {
 // its text as it is now, unsaved edits too, on its connection; the copy
 // keeps its file when closed untouched.
 func TestDuplicateEditor(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	a.saveProject(a.projects[0])
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := newAppEditor(t, a, tt, cn, "SELECT 1;")
 	saved := q.Editor.Text()
 	q.Editor.Replace(len(q.Editor.Text()), len(q.Editor.Text()), " -- edited")
@@ -252,6 +259,7 @@ func TestDuplicateEditor(t *testing.T) {
 // has open is copied as it is on disk, on the connection its line names,
 // without opening the original.
 func TestDuplicateQueryFileFromSidebar(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	p := a.projects[0]
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
@@ -261,7 +269,7 @@ func TestDuplicateQueryFileFromSidebar(t *testing.T) {
 	os.WriteFile(filepath.Join(p.Queries, "report.sql"), []byte(text), 0o644)
 	a.ScanQueries(p, true)
 	a.nav.expand(navNode{kind: nodeQueries, projectDir: p.Dir})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	if err := tt.RightClick("report.sql"); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
@@ -280,6 +288,7 @@ func TestDuplicateQueryFileFromSidebar(t *testing.T) {
 // names, without connecting, as a restored editor does: one that asks for
 // its password asks when the editor runs, not to open the file.
 func TestOpenQueryFileWaitsToConnect(t *testing.T) {
+	t.Parallel()
 	a, _ := newAppWithProject(t, "p")
 	p := a.projects[0]
 	addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
@@ -289,7 +298,7 @@ func TestOpenQueryFileWaitsToConnect(t *testing.T) {
 	for name, id := range map[string]string{"uat.sql": "uat", "lite.sql": "lite"} {
 		os.WriteFile(filepath.Join(p.Queries, name), []byte("-- connection: "+id+"\n\nSELECT 1 AS one;"), 0o644)
 	}
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	var q *query.Tab
 	for _, name := range []string{"uat.sql", "lite.sql"} {
 		a.openQueryFile(p, name, nil)
@@ -311,11 +320,12 @@ func TestOpenQueryFileWaitsToConnect(t *testing.T) {
 // A restored editor opens on the connection its file names, as after a
 // pull that changed the header, not on the one it last had.
 func TestRestoredEditorFollowsItsHeader(t *testing.T) {
+	t.Parallel()
 	a, st := newAppWithProject(t, "p")
 	alpha := addConn(a, db.Config{ID: "alpha", Name: "alpha", Engine: db.SQLite, Database: ":memory:"})
 	addConn(a, db.Config{ID: "beta", Name: "beta", Engine: db.SQLite, Database: ":memory:"})
 	a.saveProject(a.projects[0])
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := newAppEditor(t, a, tt, alpha, "SELECT 1;")
 	a.saveWorkspace(true)
 	os.WriteFile(q.Path, []byte("-- connection: beta\n\nSELECT 1;"), 0o644)

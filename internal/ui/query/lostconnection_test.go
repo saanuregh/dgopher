@@ -11,8 +11,6 @@ import (
 	"dgopher/internal/audit"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // lostSchema makes schema, holding table, and public.table beside it:
@@ -58,7 +56,7 @@ func TestResetStopsContinueOnError(t *testing.T) {
 	a := newFakeQueryHost(t)
 	a.Settings().ContinueOnError = true
 	cn := a.AddConn(testutil.PGConfig())
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	q := newEditor(t, a, tt, cn, "SET search_path TO zz_fix_reset")
 	t.Cleanup(func() { q.sess.Close() })
 	runWith(t, tt, q, "SET", RunStatement)

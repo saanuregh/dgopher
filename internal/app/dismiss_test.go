@@ -21,8 +21,9 @@ func escapeAsks(tt *ui.Tester) bool {
 // The connection form closes at Escape as it opened, asks once edited,
 // and stays while Test Connection runs.
 func TestConnFormKeepsEdits(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(a.view, 1000, 900)
 	a.openConnForm(nil)
 	tt.Frame()
 	if escapeAsks(tt) || a.dialogSlots.connForm != nil {
@@ -67,9 +68,10 @@ func TestConnFormKeepsEdits(t *testing.T) {
 // A dialog whose job runs stays at Escape: its Stop ends the job. Once
 // the job is done, it closes.
 func TestJobDialogsStayWhileRunning(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "j.sqlite", "")})
-	tt := ui.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(a.view, 1000, 900)
 	for _, c := range []struct {
 		name string
 		open func() *bool
@@ -110,11 +112,12 @@ func TestJobDialogsStayWhileRunning(t *testing.T) {
 // What a dialog reads itself, as Run SQL File its file, is no edit: once
 // read, it closes at Escape; a choice of the user's then asks.
 func TestLoadedDialogClosesUntouched(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "s.sqlite", "")})
 	// Long enough to be read after the dialog's first frame.
 	script := writeSQL(t, "run.sql", "CREATE TABLE x (a INT);\n"+strings.Repeat("INSERT INTO x VALUES (1);\n", 50000))
-	tt := ui.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(a.view, 1000, 900)
 	open := func() *sqlFileRun {
 		a.startSQLFileRun(cn, "", script, "")
 		x := a.dialogSlots.sqlFile

@@ -63,6 +63,7 @@ func (w *window) tabCount() int { return len(w.allTabs()) }
 func (a *App) windowView(w *window) func(*ui.Context) {
 	return func(c *ui.Context) {
 		a.current = a.focusedWindow()
+		a.now = c.Now()
 		a.drain()
 		a.current, a.drawing = w, w
 		a.view(c)

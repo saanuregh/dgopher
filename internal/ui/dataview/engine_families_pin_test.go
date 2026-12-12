@@ -14,8 +14,6 @@ import (
 	"dgopher/internal/testutil/mongoserver"
 	"dgopher/internal/testutil/pins"
 	"dgopher/internal/testutil/redisserver"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // fakeHostConnect connects cfg through a FakeHost and says how it ended:
@@ -24,7 +22,7 @@ func fakeHostConnect(t *testing.T, cfg db.Config) string {
 	t.Helper()
 	h := NewFakeHost(t)
 	cn := h.AddConn(cfg)
-	tt := ui.NewTester(h.View, 600, 400)
+	tt := testutil.NewTester(h.View, 600, 400)
 	h.ConnectInline(cn, nil)
 	testutil.WaitFor(t, tt, "the connect", func() bool { return cn.Status != connection.StatusConnecting })
 	if cn.Status != connection.StatusConnected {
@@ -37,6 +35,7 @@ func fakeHostConnect(t *testing.T, cfg db.Config) string {
 // server engine without a host stops at Validate in its own opener, which
 // another opener's engine check would stop first.
 func TestPinFakeHostOpensByEngine(t *testing.T) {
+	t.Parallel()
 	pins.Values(t, "fake host open", map[string]string{
 		"postgres":   "error: a host is required",
 		"mysql":      "error: a host is required",

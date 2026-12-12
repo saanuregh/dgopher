@@ -249,8 +249,9 @@ func (e *Editor) View(c *ui.Context, fontSize float32) ui.Element {
 	}
 	// Cards off for the editor leave the resting pointer none; the key
 	// still shows one.
-	st.HoverDelay = widgets.HoverCards.Delay
-	st.NoPointerHover = !widgets.HoverCards.Shows(widgets.CardEditor)
+	hc := widgets.HoverCardsOf(c)
+	st.HoverDelay = hc.Delay
+	st.NoPointerHover = !hc.Shows(widgets.CardEditor)
 	st.LineBackgrounds = e.band[:0]
 	if e.HasCurrent {
 		st.LineBackgrounds = append(st.LineBackgrounds, code.LineBackground{First: e.CurrentLines[0], Last: e.CurrentLines[1], Color: pal.CurrentStatement})
@@ -281,7 +282,7 @@ func (e *Editor) View(c *ui.Context, fontSize float32) ui.Element {
 		e.WantFocus = !el.Focused()
 	}
 	if el.Focused() {
-		e.runFired()
+		e.runFired(c)
 	}
 	if commands && el.Focused() {
 		// Vim's Control keys before the app's commands, which on Linux and

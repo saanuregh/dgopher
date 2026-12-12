@@ -15,7 +15,7 @@ import (
 func openOnConnectSheet(t *testing.T, engine db.Engine) (*App, *ui.Tester, *connForm) {
 	t.Helper()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(a.view, 1200, 840)
 	a.openConnForm(nil)
 	f := a.dialogSlots.connForm
 	setFormEngine(f, engine)
@@ -29,6 +29,7 @@ func openOnConnectSheet(t *testing.T, engine db.Engine) (*App, *ui.Tester, *conn
 }
 
 func TestOnConnectRowsByEngine(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		engine      db.Engine
 		commands    bool
@@ -58,6 +59,7 @@ func TestOnConnectRowsByEngine(t *testing.T) {
 // Only what the section shows is saved: a switch turned off drops its
 // command, and waiting for the command drops the ready address.
 func TestOnConnectSavesOnlyWhatShows(t *testing.T) {
+	t.Parallel()
 	_, tt, f := openOnConnectSheet(t, db.Postgres)
 	f.runBefore, f.runAfter, f.runStatements = true, true, true
 	f.cfg.OnConnect = db.OnConnect{Before: " wg-quick up corp ", ReadyAt: "127.0.0.1:1", After: "wg-quick down corp", Statements: "SET x = 1"}
@@ -79,6 +81,7 @@ func TestOnConnectSavesOnlyWhatShows(t *testing.T) {
 }
 
 func TestReadyWithinRefused(t *testing.T) {
+	t.Parallel()
 	a, _, f := openOnConnectSheet(t, db.Postgres)
 	f.runBefore = true
 	f.cfg.OnConnect = db.OnConnect{Before: "kubectl port-forward svc/pg 15432:5432", KeepRunning: true}
@@ -91,6 +94,7 @@ func TestReadyWithinRefused(t *testing.T) {
 }
 
 func TestStatementsWriteRefusedReadOnly(t *testing.T) {
+	t.Parallel()
 	a, _, f := openOnConnectSheet(t, db.Postgres)
 	f.cfg.ReadOnly, f.runStatements = true, true
 	f.cfg.OnConnect.Statements = "SET search_path = billing;\nUPDATE app_settings SET last_seen = now();"
@@ -104,6 +108,7 @@ func TestStatementsWriteRefusedReadOnly(t *testing.T) {
 // On production, saving statements that write asks once, listing them
 // all; agreed, the save goes on, and saving them again asks nothing.
 func TestProductionConfirmListsWrites(t *testing.T) {
+	t.Parallel()
 	a, tt, f := openOnConnectSheet(t, db.Postgres)
 	f.cfg.Name, f.env, f.envChosen, f.runStatements = "billing", 2, true, true
 	f.cfg.OnConnect.Statements = "SET search_path = billing;\nUPDATE app_settings SET last_seen = now() WHERE id = 1;\nINSERT INTO logins (at) VALUES (now());"
@@ -127,6 +132,7 @@ func TestProductionConfirmListsWrites(t *testing.T) {
 }
 
 func TestKubectlPopoverWritesCommandAndServer(t *testing.T) {
+	t.Parallel()
 	_, tt, f := openOnConnectSheet(t, db.Postgres)
 	f.runBefore = true
 	tt.Frame()
@@ -162,6 +168,7 @@ func TestKubectlPopoverWritesCommandAndServer(t *testing.T) {
 }
 
 func TestKubectlNotes(t *testing.T) {
+	t.Parallel()
 	_, _, f := openOnConnectSheet(t, db.Postgres)
 	f.kubectl.namespace, f.kubectl.target = "billing", "svc/postgres"
 	if w := f.kubectlWarning(); w != "" {
@@ -188,6 +195,7 @@ func TestKubectlNotes(t *testing.T) {
 }
 
 func TestStatementTurningReadOnlyOffRefused(t *testing.T) {
+	t.Parallel()
 	a, _, f := openOnConnectSheet(t, db.Postgres)
 	f.cfg.ReadOnly, f.runStatements = true, true
 	f.cfg.OnConnect.Statements = "SET default_transaction_read_only = off;"
@@ -201,6 +209,7 @@ func TestStatementTurningReadOnlyOffRefused(t *testing.T) {
 // A statement the policy confirms anywhere, as a DELETE without WHERE,
 // asks too; and switching to production asks for statements unchanged.
 func TestStatementsConfirmBeyondProduction(t *testing.T) {
+	t.Parallel()
 	a, _, f := openOnConnectSheet(t, db.Postgres)
 	f.cfg.Name, f.envChosen, f.runStatements = "dev", true, true
 	f.cfg.OnConnect.Statements = "DELETE FROM sessions;"

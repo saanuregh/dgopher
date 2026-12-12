@@ -19,7 +19,7 @@ func serverApp(t *testing.T, cfg db.Config, setup, cleanup []string) (*App, *ui.
 	t.Helper()
 	a := newTestApp(t)
 	cn := addConn(a, cfg)
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, cn)
 	t.Cleanup(func() {
 		for _, s := range cleanup {

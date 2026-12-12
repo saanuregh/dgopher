@@ -4,13 +4,12 @@ import (
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/query"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestSampleDatabase(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(a.view, 1280, 800)
 	testutil.Snapshot(t, tt, "welcome")
 	if err := tt.Click("Try the sample"); err != nil {
 		t.Fatal(err)

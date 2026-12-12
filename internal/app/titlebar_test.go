@@ -15,9 +15,10 @@ import (
 // show the sidebar, open the palette and hold the app's menus; without the
 // system's menu bar, the window takes the menus' first keys.
 func TestTitleBar(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.AddTab(query.New(a, cn, "", "q", "SELECT 1;"))
 	tt.Frame()
 	testutil.Snapshot(t, tt, "title-bar")
@@ -67,9 +68,10 @@ func TestTitleBar(t *testing.T) {
 // ⌘/ in the editor comments out the line, and leaves the list of keys,
 // which F1 opens, shut.
 func TestCmdSlashCommentsInEditor(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := query.New(a, cn, "", "q", "SELECT 1;")
 	a.AddTab(q)
 	q.Editor.WantFocus = true
@@ -84,9 +86,10 @@ func TestCmdSlashCommentsInEditor(t *testing.T) {
 
 // ⌘⌥/ in the editor puts the line in a block comment.
 func TestCmdAltSlashBlockCommentsInEditor(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := query.New(a, cn, "", "q", "SELECT 1;")
 	a.AddTab(q)
 	q.Editor.WantFocus = true
@@ -107,7 +110,7 @@ func TestTitleMenuNamesAnUpdate(t *testing.T) {
 	version := "9.9.9"
 	availableUpdate = func() string { return version }
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	if err := tt.Click("Menu"); err != nil {
 		t.Fatal(err)
@@ -135,7 +138,7 @@ func TestWindowButtons(t *testing.T) {
 	t.Cleanup(func() { drawsWindowButtons = own })
 	drawsWindowButtons = false
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	if tt.HasText("Minimize") {
 		t.Fatal("window buttons drawn where the system draws them")

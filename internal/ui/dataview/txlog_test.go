@@ -10,13 +10,12 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // Grid changes applied into an open transaction stay in the tab's log;
 // those an apply commits at once, under auto-commit, do not.
 func TestTxLogKeepsGridEdits(t *testing.T) {
+	t.Parallel()
 	for _, manual := range []bool{true, false} {
 		a := NewFakeHost(t)
 		file := filepath.Join(t.TempDir(), "n.sqlite")
@@ -30,7 +29,7 @@ func TestTxLogKeepsGridEdits(t *testing.T) {
 			cfg.Commit = db.CommitManual
 		}
 		cn := a.AddConn(cfg)
-		tt := ui.NewTester(a.View, 1200, 700)
+		tt := testutil.NewTester(a.View, 1200, 700)
 		a.Connect(cn, nil)
 		testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 		tb := NewTableTab(a, cn, "", db.Object{Schema: "main", Name: "n", Kind: db.KindTable, Rows: -1}, PageData)

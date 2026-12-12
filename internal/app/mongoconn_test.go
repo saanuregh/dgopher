@@ -12,14 +12,13 @@ import (
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/pins"
 	"dgopher/internal/trust"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // The keys a SQL and a Redis connection's passwords are kept under stay
 // as they were before the document family; a MongoDB connection's tell
 // its deployments apart.
 func TestSecretKeyByFamily(t *testing.T) {
+	t.Parallel()
 	pg := db.Config{ID: "p", Engine: db.Postgres, Host: "h", Port: 5432, User: "u", Database: "d"}
 	rd := db.Config{ID: "r", Engine: db.Redis, Host: "h", Port: 6379, Redis: db.RedisConfig{Mode: db.RedisCluster, Nodes: "h2:7000"}}
 	pins.Values(t, "secret key", map[string]string{
@@ -144,8 +143,9 @@ func TestMongoErrorHidesStatementSecrets(t *testing.T) {
 // direct connection shows for one server alone, and what is shown is
 // what Save keeps.
 func TestConnectionFormMongoFields(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1200, 1400)
+	tt := testutil.NewTester(a.view, 1200, 1400)
 	a.openConnForm(nil)
 	f := a.dialogSlots.connForm
 	f.syncEngineChoice(db.MongoDB)
@@ -209,8 +209,9 @@ func TestConnectionFormMongoFields(t *testing.T) {
 // Pasting a MongoDB URL fills in the form, its hosts, options and
 // certificates too.
 func TestConnectionFromMongoURL(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1200, 1400)
+	tt := testutil.NewTester(a.view, 1200, 1400)
 	for url, want := range map[string]string{
 		"mongodb+srv://app:pw@cluster0.example.net/shop?authSource=admin&readPreference=secondary":                 `engine=mongodb host="cluster0.example.net" port=0 user="app" pw=true db="shop" tls=verify-full ca="" mongo={SRV:true Hosts:[] ReplicaSet: AuthSource:admin AuthMechanism: ReadPreference:secondary DirectConnection:false}`,
 		"mongodb://app@h1:27018,h2:27019/shop?replicaSet=rs0&authMechanism=SCRAM-SHA-1&tls=true&tlsCAFile=/ca.pem": `engine=mongodb host="h1" port=27018 user="app" pw=false db="shop" tls=verify-full ca="/ca.pem" mongo={SRV:false Hosts:[h2:27019] ReplicaSet:rs0 AuthSource: AuthMechanism:SCRAM-SHA-1 ReadPreference: DirectConnection:false}`,

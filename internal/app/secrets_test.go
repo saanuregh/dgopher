@@ -57,6 +57,7 @@ func TestProjectSecretsStayWithTheirHost(t *testing.T) {
 // A source switched away from keeps nothing: a typed password does not
 // reach the keychain once a command gives it.
 func TestOnlyTheChosenSourceIsKept(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
 	f := a.dialogSlots.connForm
@@ -83,7 +84,7 @@ func TestPasswordCommandConnects(t *testing.T) {
 	cfg := testutil.PGConfig()
 	cfg.Password, cfg.PasswordCommand = "", "printf dgopher"
 	cn := addConn(a, cfg)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status != connection.StatusConnecting && cn.Status != connection.StatusIdle })
 	if cn.Status != connection.StatusConnected {
@@ -116,6 +117,7 @@ func TestPasswordCommandConnects(t *testing.T) {
 // Editing a connection whose password is not in the keychain keeps its
 // SSH secrets there; a duplicate gets the original's secrets.
 func TestEditAndDuplicateKeepSecrets(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
 	f := a.dialogSlots.connForm
@@ -146,7 +148,7 @@ func TestEditAndDuplicateKeepSecrets(t *testing.T) {
 // Test asks for a password that is asked every time, and keeps nothing.
 func TestTestConnectionAsksForThePassword(t *testing.T) {
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	a.openConnForm(nil)
 	f := a.dialogSlots.connForm
 	pg := testutil.PGConfig()
@@ -189,7 +191,7 @@ func TestConnectLoadsSecretsInBackground(t *testing.T) {
 	if _, err := a.addProject(newProjectDir(t, "p")); err != nil {
 		t.Fatal(err)
 	}
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	file := writeSQL(t, "x.sqlite", "")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
 	start := time.Now()
@@ -238,6 +240,7 @@ func TestConnectLoadsSecretsInBackground(t *testing.T) {
 // A connection to one server keeps the keychain key, and the trust, it
 // had before Redis topologies: its saved password is still found.
 func TestSecretKeyUnchangedForOneServer(t *testing.T) {
+	t.Parallel()
 	cfg := db.Config{ID: "p.r", Engine: db.Redis, Host: "cache", Port: 6379, User: "u", Database: "2"}
 	where := fmt.Sprintf("%s|%s|%d|%s|%s|%v|%s|%d|%s", cfg.Engine, cfg.Host, cfg.Port, cfg.User, cfg.Database, false, "", 0, "")
 	sum := sha256.Sum256([]byte(where))
@@ -257,6 +260,7 @@ func TestSecretKeyUnchangedForOneServer(t *testing.T) {
 // database's for the proxy, the client certificate, the jump hosts and
 // the identity it goes with.
 func TestProxyPasswordKeyedByHost(t *testing.T) {
+	t.Parallel()
 	base := db.Config{ID: "p.x", Engine: db.MySQL, Host: "db", Port: 3306, User: "u",
 		Proxy: db.ProxyConfig{Kind: "socks5", Host: "proxy", Port: 1080, User: "pu"}, SSH: db.SSHConfig{Enabled: true, Host: "bastion", User: "b"}}
 	for name, edit := range map[string]func(*db.Config){
@@ -296,8 +300,9 @@ func TestProxyPasswordKeyedByHost(t *testing.T) {
 // A connection whose keychain password is gone, as when its key changed,
 // asks for it and offers to keep it; one that never had one asks nothing.
 func TestMissingKeychainPasswordAsks(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	proxy := db.ProxyConfig{Kind: "socks5", Host: "127.0.0.1", Port: 1}
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "u", Proxy: proxy})
 	legacy := legacyPasswordKey(&cn.Config)

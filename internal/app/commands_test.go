@@ -85,6 +85,7 @@ func pinText(t *testing.T, name string, want map[string]string, got map[string]s
 // keys and icons, in the same order, in each state: the command table
 // changed none of them.
 func TestPaletteCommandsUnchanged(t *testing.T) {
+	t.Parallel()
 	got := map[string]string{}
 	for state, a := range commandStates(t) {
 		skip := 0
@@ -104,6 +105,7 @@ func TestPaletteCommandsUnchanged(t *testing.T) {
 // items, keys and order, and a command needing a SQL connection says so
 // when there is none.
 func TestMenuBarUnchanged(t *testing.T) {
+	t.Parallel()
 	got := map[string]string{}
 	for state, a := range commandStates(t) {
 		var b strings.Builder
@@ -135,7 +137,7 @@ func TestMenuBarUnchanged(t *testing.T) {
 		if state == "sql" || state == "sql editor" || state == "read-only" {
 			continue
 		}
-		tt := ui.NewTester(a.view, 1200, 800)
+		tt := testutil.NewTester(a.view, 1200, 800)
 		tt.Frame()
 		var b strings.Builder
 		for _, label := range []string{"Open SQL Script…", "Run SQL File…", "New SQL Notebook"} {
@@ -171,6 +173,7 @@ func TestMenuBarUnchanged(t *testing.T) {
 // keys and which are disabled, for a SQL connection connected or not,
 // a read-only one and a Redis one.
 func TestNavigatorConnectionMenuUnchanged(t *testing.T) {
+	t.Parallel()
 	got := map[string]string{}
 	open := func(state string, a *App, cn *connection.Conn, tt *ui.Tester, disabled ...string) {
 		t.Helper()
@@ -199,7 +202,7 @@ func TestNavigatorConnectionMenuUnchanged(t *testing.T) {
 
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	open("sql", a, cn, tt, "Catalog Queries")
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected && cn.DB() != nil })
@@ -207,12 +210,12 @@ func TestNavigatorConnectionMenuUnchanged(t *testing.T) {
 
 	a = newTestApp(t)
 	cn = addConn(a, db.Config{ID: "ro", Name: "ro", Engine: db.SQLite, Database: ":memory:", ReadOnly: true})
-	tt = ui.NewTester(a.view, 1200, 800)
+	tt = testutil.NewTester(a.view, 1200, 800)
 	open("read-only", a, cn, tt, "Catalog Queries", "Restore…")
 
 	a = newTestApp(t)
 	cn = addConn(a, db.Config{ID: "cache", Name: "cache", Engine: db.Redis, Host: "h"})
-	tt = ui.NewTester(a.view, 1200, 800)
+	tt = testutil.NewTester(a.view, 1200, 800)
 	open("redis", a, cn, tt)
 	pinText(t, "navigator menu", navigatorConnectionMenuPins, got)
 }

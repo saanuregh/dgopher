@@ -11,13 +11,12 @@ import (
 	"dgopher/internal/audit"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // Export From Query asks the statement's parameters, then exports its
 // rows with them bound, run again in full.
 func TestExportFromQueryBindsParameters(t *testing.T) {
+	t.Parallel()
 	a := newFakeQueryHost(t)
 	file := filepath.Join(t.TempDir(), "x.sqlite")
 	os.WriteFile(file, nil, 0o600)
@@ -28,7 +27,7 @@ func TestExportFromQueryBindsParameters(t *testing.T) {
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
 	folder := t.TempDir()
 	a.Settings().Export.Folder = folder
-	tt := ui.NewTester(a.view, 1100, 760)
+	tt := testutil.NewTester(a.view, 1100, 760)
 	q := newEditor(t, a, tt, cn, "-- connection: lite\n\nSELECT * FROM n WHERE i <= :last")
 	testutil.SetCaret(tt, q.Editor, len(q.Editor.Text()))
 	q.exportFromQuery()
@@ -70,13 +69,14 @@ func TestExportFromQueryBindsParameters(t *testing.T) {
 // rows shown saw, as a temporary table; meanwhile the editor runs
 // nothing there.
 func TestExportFromQueryOnTheEditorsSession(t *testing.T) {
+	t.Parallel()
 	a := newFakeQueryHost(t)
 	file := filepath.Join(t.TempDir(), "x.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
 	folder := t.TempDir()
 	a.Settings().Export.Folder = folder
-	tt := ui.NewTester(a.view, 1100, 760)
+	tt := testutil.NewTester(a.view, 1100, 760)
 	q := newEditor(t, a, tt, cn, "-- connection: lite\n\nCREATE TEMP TABLE mine AS SELECT 1 AS one UNION ALL SELECT 2;\n\nSELECT * FROM mine")
 	testutil.SetCaret(tt, q.Editor, 30)
 	q.Run(RunStatement)

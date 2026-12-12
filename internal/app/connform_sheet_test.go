@@ -18,7 +18,7 @@ import (
 // a window w by h, once it has come in.
 func openSheet(t *testing.T, a *App, w, h int, cn *connection.Conn) (*ui.Tester, *connForm) {
 	t.Helper()
-	tt := ui.NewTester(a.view, w, h)
+	tt := testutil.NewTester(a.view, w, h)
 	a.openConnForm(cn)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -106,7 +106,7 @@ func TestEngineListFilters(t *testing.T) {
 	if !tt.Focused("Search, or paste a URL") {
 		t.Fatal("the search key did not focus the box")
 	}
-	if k := keymap.Pending(); k != "" {
+	if k := keymap.Pending(a.current); k != "" {
 		t.Fatalf("the search key also waits for a second key: %q", k)
 	}
 }
@@ -114,6 +114,7 @@ func TestEngineListFilters(t *testing.T) {
 // A search that matches nothing says so, and that the box takes a URL or
 // a path too; the form keeps its engine.
 func TestEngineListNoMatch(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	tt.Type("sybase")
@@ -131,6 +132,7 @@ func TestEngineListNoMatch(t *testing.T) {
 // form, and goes from the box, with its password: the form forgets it.
 // One pasted in Host does the same.
 func TestEngineListTakesURL(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	tt.Type("mysql://app:s3cret@db.internal:3307/shop")
@@ -160,6 +162,7 @@ func TestEngineListTakesURL(t *testing.T) {
 // A URL that cannot be read stays in the box, with why under it, and the
 // form as it was.
 func TestEngineListKeepsBadURL(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	bad := "postgres://app@db/billing?sslmode=maybe"
@@ -180,6 +183,7 @@ func TestEngineListKeepsBadURL(t *testing.T) {
 // the keys' place in the footer; under 760 px the engine list goes too,
 // and Change engine brings it back.
 func TestSheetNarrowWindow(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 900, 700, nil)
 	f.cfg.Name = "Billing"
@@ -211,6 +215,7 @@ func TestSheetNarrowWindow(t *testing.T) {
 // Editing shows no engine list until Change engine, which brings it with
 // the connection's engine chosen and no hosted presets.
 func TestEditHidesEngineList(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "ledger", Name: "Ledger", Engine: db.MySQL, Host: "ledger.example.com", User: "app", Env: db.Staging})
 	tt, f := openSheet(t, a, 1200, 840, cn)
@@ -241,6 +246,7 @@ func TestEditHidesEngineList(t *testing.T) {
 // The password's source is a menu at the end of its label's line: the
 // one chosen ticked, the field and the line under it following it.
 func TestPasswordSourceMenu(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	if pw, _ := tt.AccessByRole(ui.RoleTextField, "Password"); tt.HasText("Kept in the system keychain") || !tt.HasText("Keychain") || pw.Description == "" {
@@ -292,6 +298,7 @@ func TestPasswordSourceMenu(t *testing.T) {
 // The Options heading opens and closes the section: closed, it says what
 // the section holds, or how many settings are changed.
 func TestOptionsHeadingOpens(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	if !tt.HasText("Auto-connect, commit, idle limits, keep-alive, timeout") || tt.HasText("Keep-alive") {
@@ -361,6 +368,7 @@ func TestImportFromSheetAsksFirst(t *testing.T) {
 // behind a button after TLS's note, and shows once asked for or set;
 // verifying, it shows beside the CA certificate.
 func TestClientCertificateOffer(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	icon := func() ui.AccessInfo {
@@ -405,6 +413,7 @@ func TestClientCertificateOffer(t *testing.T) {
 // A hop's title is never cut: a TLS mark that does not fit beside it
 // moves to the detail's line.
 func TestHopTitleNotCut(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	a.chooseEngine(f, "MongoDB")

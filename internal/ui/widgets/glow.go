@@ -65,6 +65,9 @@ func (f *Flash) Strength(c *ui.Context) float32 {
 		return 0
 	}
 	t := c.Now().Sub(f.at)
+	if t < 0 {
+		return 0
+	}
 	if t >= flashTime {
 		f.at = time.Time{}
 		return 0

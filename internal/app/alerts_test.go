@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
@@ -19,8 +17,9 @@ import (
 // An error raised while another is shown waits behind it: the first says
 // it is one of two, and OK brings the second.
 func TestSecondErrorWaitsForFirst(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	a.ShowError("First problem", "the first detail")
 	a.ShowError("Second problem", "the second detail")
 	tt.Frame()
@@ -40,6 +39,7 @@ func TestSecondErrorWaitsForFirst(t *testing.T) {
 // burst of one failure needs one OK. One raised again while it is shown,
 // as by its own Retry failing alike, is queued: the user sees the answer.
 func TestRepeatedErrorQueuedOnce(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
 	a.ShowError("Other problem", "other detail")
 	a.ShowError("Same problem", "same detail")
@@ -57,9 +57,10 @@ func TestRepeatedErrorQueuedOnce(t *testing.T) {
 // the failure, raises an alert that offers to edit the connection or to
 // try again; Retry connects again, and the failure's kind is kept.
 func TestConnectFailureOffersRetryAndEdit(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: filepath.Join(t.TempDir(), "no", "x.sqlite")})
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "the alert", func() bool { return failureShown(a) != nil })
 	tt.Frame()
@@ -99,9 +100,10 @@ func TestConnectFailureOffersRetryAndEdit(t *testing.T) {
 // A refused connection is kept as refused, and its alert says so in
 // plain words.
 func TestConnectFailureKeepsItsKind(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "the alert", func() bool { return failureShown(a) != nil })
 	if cn.ErrKind != db.ProblemRefused || failureShown(a).report.Hint != db.ProblemRefused.Hint() {
@@ -118,9 +120,10 @@ func TestConnectFailureKeepsItsKind(t *testing.T) {
 // Refresh as it shows, and again on a click; Refresh reads the catalog
 // again.
 func TestSidebarLoadErrorShowsFullTextAndCard(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	a.activate(navNode{kind: nodeConn, conn: cn.Config.ID})
 	testutil.WaitFor(t, tt, "the tables", func() bool { return len(cn.Objects) > 0 })
 	var key connection.SchemaKey
@@ -162,11 +165,12 @@ func TestSidebarLoadErrorShowsFullTextAndCard(t *testing.T) {
 // A failed connection's tab says why once, in words, in the editor's
 // toolbar; the status bar does not repeat it.
 func TestFailedTabSaysWhyOnce(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
 	cn.Status, cn.Err, cn.ErrKind = connection.StatusFailed, "dial tcp 127.0.0.1:1: connect: connection refused", db.ProblemRefused
 	a.current.tabs().Add(query.New(a, cn, "", "q.sql", ""))
-	tt := ui.NewTester(a.windowView(a.main), 1400, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1400, 760)
 	tt.Frame()
 	hint := 0
 	for _, s := range tt.Texts() {
@@ -183,9 +187,10 @@ func TestFailedTabSaysWhyOnce(t *testing.T) {
 // A connect asked for by a view that shows its failure itself raises no
 // alert, but the failure is noted once, with its hint.
 func TestInlineConnectFailureIsNoted(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	before := len(a.notes.list)
 	a.ConnectInline(cn, nil)
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
@@ -203,9 +208,10 @@ func TestInlineConnectFailureIsNoted(t *testing.T) {
 // A notification's actions act only on a connection that still exists:
 // Retry on a deleted one connects nothing.
 func TestNotedRetryIgnoresDeletedConnection(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	a.ConnectInline(cn, nil)
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
 	n := a.notes.list[len(a.notes.list)-1]
@@ -223,6 +229,7 @@ func TestNotedRetryIgnoresDeletedConnection(t *testing.T) {
 // A toast's action is not kept in the notifications, where it could run
 // again long after, as an Undo applied twice.
 func TestToastActionNotKeptInNotifications(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
 	a.Toast("Removed the panel", "Undo", func() {})
 	if n := a.notes.list[len(a.notes.list)-1]; len(n.actions) != 0 {
@@ -233,9 +240,10 @@ func TestToastActionNotKeptInNotifications(t *testing.T) {
 // A connect asked for that first asks for the password still raises its
 // failure once the password is given: the prompt does not make it quiet.
 func TestConnectAfterPasswordPromptAlerts(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x", AskPassword: true})
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "the password prompt", func() bool { return asked(a, stepPassword) != nil })
 	submitPassword(a, "wrong")

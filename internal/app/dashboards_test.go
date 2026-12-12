@@ -10,19 +10,18 @@ import (
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dashboard"
 	"dgopher/internal/ui/query"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // An editor's statement becomes a panel of a new dashboard, kept in the
 // project's file, then of the same dashboard; the dashboard opens again
 // with the workspace.
 func TestAddToDashboard(t *testing.T) {
+	t.Parallel()
 	a, st := newAppWithProject(t, "p")
 	file := writeSQL(t, "x.sqlite", "")
 	lite := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
 	a.saveProject(a.projects[0])
-	tt := ui.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(a.view, 1280, 800)
 	connectNow(t, a, tt, lite)
 	lite.DB().SQL.Exec(`CREATE TABLE sales (region TEXT, amount INTEGER)`)
 
@@ -77,8 +76,9 @@ func TestAddToDashboard(t *testing.T) {
 // Dashboards and data models are renamed, their files following their
 // names, and deleted from the navigator, an open one's tab closing.
 func TestRenameAndDeleteProjectFiles(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	p := a.projects[0]
 	path := dashboard.File(p, "", "Sales")
 	if _, err := (&dashboard.Dashboard{Name: "Sales", Panels: []dashboard.Panel{}}).Save(path, nil); err != nil {

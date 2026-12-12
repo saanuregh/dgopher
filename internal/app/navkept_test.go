@@ -35,8 +35,9 @@ func filesOfEveryKind(t *testing.T, a *App) {
 // its dashboards and data models come with the first of each, which the
 // sidebar's + makes.
 func TestEmptySectionsHaveNoHeading(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	shows := func(text string) bool { _, ok := tt.Find(text); return ok }
 	if !shows("Queries") || shows("Dashboards") || shows("Data Models") {
@@ -57,6 +58,7 @@ func TestEmptySectionsHaveNoHeading(t *testing.T) {
 // A heading left closed is closed in the next run, and one left open
 // opens as it first shows.
 func TestClosedHeadingsAreRemembered(t *testing.T) {
+	t.Parallel()
 	st, err := store.Open(t.TempDir(), storetest.MemorySecrets())
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +72,7 @@ func TestClosedHeadingsAreRemembered(t *testing.T) {
 		t.Cleanup(func() { db.Close() })
 		a := startApp(t, st)
 		a.useUIState(db)
-		return a, ui.NewTester(a.view, 1000, 700)
+		return a, testutil.NewTester(a.view, 1000, 700)
 	}
 	a, tt := run()
 	if _, err := a.addProject(newProjectDir(t, "proj")); err != nil {
@@ -113,12 +115,13 @@ func TestClosedHeadingsAreRemembered(t *testing.T) {
 // With several projects, each has the heading of its connections under
 // its row in the database tree, with their count, as with one project.
 func TestEachProjectHasItsConnectionsHeading(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	if _, err := a.addProject(newProjectDir(t, "other")); err != nil {
 		t.Fatal(err)
 	}
 	addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	for _, p := range a.projects {
 		a.nav.expand(navNode{kind: nodeProject, projectDir: p.Dir})
 	}
@@ -149,6 +152,7 @@ func TestEachProjectHasItsConnectionsHeading(t *testing.T) {
 // The new editor's picker lists the databases read of a server the last
 // time it was open, while it is not.
 func TestPickerListsTheDatabasesKnownOfAClosedServer(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "db.invalid", Port: 5432, Database: "postgres"})
 	addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
@@ -156,7 +160,7 @@ func TestPickerListsTheDatabasesKnownOfAClosedServer(t *testing.T) {
 	cn.Status, cn.Databases = connection.StatusConnected, []string{"audit", "postgres", "reports"}
 	a.keepKnownDatabases()
 	cn.Status, cn.Databases = connection.StatusIdle, nil
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	tt.Frame()
 	a.menuAction(keymap.NewEditor)()
 	tt.Frame()
@@ -178,10 +182,11 @@ func TestPickerListsTheDatabasesKnownOfAClosedServer(t *testing.T) {
 // connects it to read them, and leaves the picker open, which lists them
 // as they come.
 func TestPickerConnectsAServerToListItsDatabases(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "db.invalid", Port: 5432, Database: "postgres"})
 	addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	tt.Frame()
 	a.menuAction(keymap.NewEditor)()
 	tt.Frame()
@@ -221,6 +226,7 @@ func TestPickerConnectsAServerToListItsDatabases(t *testing.T) {
 
 // Two notes of one text under two nodes are two rows to the tree.
 func TestNotesAreToldApartByWhatTheyAreUnder(t *testing.T) {
+	t.Parallel()
 	a := navNode{kind: nodeDatabase, conn: "c", database: "one"}
 	b := navNode{kind: nodeDatabase, conn: "c", database: "two"}
 	if info(a, "Loading…")[0] == info(b, "Loading…")[0] {
@@ -236,6 +242,7 @@ func TestNotesAreToldApartByWhatTheyAreUnder(t *testing.T) {
 // given the ID does not take the old one's tables' settings, recent
 // tables, databases, nor the agreement to where it connects.
 func TestDeletedConnectionsStateIsForgotten(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	p := a.projects[0]
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "db.invalid", Port: 5432, Database: "postgres"})
@@ -251,7 +258,7 @@ func TestDeletedConnectionsStateIsForgotten(t *testing.T) {
 		t.Fatalf("not kept to begin with: databases %q, recent %d, trusted %v", loadKnownDatabases(p)["pg"], len(loadRecentTables(p)), a.settings.TrustedDetails[trustKey(cn)].Rows != nil)
 	}
 	key := trustKey(cn)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.askDeleteConn(cn)
 	tt.Frame()
 	if err := tt.Click("Delete"); err != nil {

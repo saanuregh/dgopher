@@ -7,8 +7,6 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/mongoserver"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // A connection holds the store its family opens, read through DB(), KV()
@@ -23,7 +21,7 @@ func TestConnHoldsOneStore(t *testing.T) {
 	}
 	t.Run("sql", func(t *testing.T) {
 		a := newTestApp(t)
-		tt := ui.NewTester(a.view, 1000, 700)
+		tt := testutil.NewTester(a.view, 1000, 700)
 		cn, _ := liteConn(t, a, tt)
 		if cn.Store == nil || cn.DB() == nil || cn.KV() != nil || cn.Doc() != nil {
 			t.Fatalf("store %v db %v kv %v doc %v", cn.Store != nil, cn.DB() != nil, cn.KV() != nil, cn.Doc() != nil)
@@ -32,7 +30,7 @@ func TestConnHoldsOneStore(t *testing.T) {
 	})
 	t.Run("failed", func(t *testing.T) {
 		a := newTestApp(t)
-		tt := ui.NewTester(a.view, 1000, 700)
+		tt := testutil.NewTester(a.view, 1000, 700)
 		cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
 		a.open(cn, cn.Config, false)
 		testutil.WaitFor(t, tt, "the open to fail", func() bool { return cn.Status == connection.StatusFailed })
@@ -43,7 +41,7 @@ func TestConnHoldsOneStore(t *testing.T) {
 	t.Run("redis", func(t *testing.T) {
 		testutil.Integration(t)
 		a := newTestApp(t)
-		tt := ui.NewTester(a.view, 1000, 700)
+		tt := testutil.NewTester(a.view, 1000, 700)
 		cn := redisConn(t, a, tt)
 		if cn.Store == nil || cn.KV() == nil || cn.DB() != nil || cn.Doc() != nil {
 			t.Fatalf("store %v kv %v db %v doc %v", cn.Store != nil, cn.KV() != nil, cn.DB() != nil, cn.Doc() != nil)
@@ -57,7 +55,7 @@ func TestConnHoldsOneStore(t *testing.T) {
 		}
 		cfg.ID, cfg.Name = "mg", "mg"
 		a := newTestApp(t)
-		tt := ui.NewTester(a.view, 1000, 700)
+		tt := testutil.NewTester(a.view, 1000, 700)
 		cn := addConn(a, cfg)
 		connectNow(t, a, tt, cn)
 		if cn.Store == nil || cn.Doc() == nil || cn.DB() != nil || cn.KV() != nil {

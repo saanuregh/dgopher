@@ -69,14 +69,14 @@ func (a *App) view(c *ui.Context) {
 	// Tabs a key opened, closed or brought in front show so at once: a
 	// key asks for no motion, which only a click's change has.
 	tabs, front := a.current.tabs().Len(), a.ActiveTab()
-	a.drain()
 	a.now = c.Now()
+	a.drain()
 	c.SetZoom(a.zoom())
 	widgets.ApplyTheme(c, strings.TrimSpace(a.settings.UIFontFamily))
 	// Every menu of the window, a right-click's, a table's or a text's,
 	// drawn in the app's theme rather than the desktop's.
 	c.SetMenuPresentation(ui.PopoverMenus)
-	widgets.HoverCards = hoverSettings(a.settings.HoverCards)
+	widgets.SetHoverCards(c, hoverSettings(a.settings.HoverCards))
 	if a.system.clipboard == nil {
 		a.system.clipboard, a.system.readClip = c.WriteClipboard, c.ReadClipboard
 		a.system.openURL = c.Services().OpenURL

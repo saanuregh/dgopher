@@ -434,7 +434,7 @@ func (q *Tab) closeResult(r *result) {
 	}
 	q.results = slices.Delete(q.results, i, i+1)
 	if r.view != nil {
-		go r.view.Release()()
+		host.Go(q.a.Post, q.a.ShowReport, r.view.Release())
 	}
 	if q.resultIdx > i || q.resultIdx >= len(q.results) {
 		q.resultIdx = max(0, q.resultIdx-1)

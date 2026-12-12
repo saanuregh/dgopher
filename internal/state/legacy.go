@@ -43,6 +43,9 @@ func (d *DB) importLegacy() error {
 	var read []string
 	for _, name := range legacyValues {
 		path := filepath.Join(d.dir, name)
+		if err := refuseSymlink(path); err != nil {
+			return err
+		}
 		data, err := os.ReadFile(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -99,6 +102,9 @@ func (d *DB) importLegacy() error {
 // importHistory copies history.jsonl, oldest first, skipping lines that
 // are not entries, as the old reader did; false when there is no file.
 func importHistory(tx *sql.Tx, path string) (bool, error) {
+	if err := refuseSymlink(path); err != nil {
+		return false, err
+	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil

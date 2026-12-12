@@ -15,7 +15,9 @@ import (
 // order, through its quick filter, without hidden columns or rows marked
 // for deletion, with pending changes, and formulas guarded.
 func TestSpreadsheetFileIsTheGridShown(t *testing.T) {
+	was := spreadsheetDir
 	spreadsheetDir = t.TempDir()
+	t.Cleanup(func() { spreadsheetDir = was })
 	g := NewGrid()
 	g.edits = newPendingEdits()
 	src := &Source{
@@ -49,7 +51,9 @@ func TestSpreadsheetFileIsTheGridShown(t *testing.T) {
 // A spreadsheet file left from before is removed once it is a day old,
 // the next time rows are opened in the spreadsheet app.
 func TestOldSpreadsheetFilesRemoved(t *testing.T) {
+	was := spreadsheetDir
 	spreadsheetDir = t.TempDir()
+	t.Cleanup(func() { spreadsheetDir = was })
 	old := filepath.Join(spreadsheetDir, spreadsheetPrefix+"old.csv")
 	recent := filepath.Join(spreadsheetDir, spreadsheetPrefix+"recent.csv")
 	other := filepath.Join(spreadsheetDir, "other.csv")

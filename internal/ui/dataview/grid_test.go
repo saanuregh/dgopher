@@ -21,6 +21,7 @@ import (
 // A column is numeric by its type, else by its values: its NULLs then
 // line up with its numbers.
 func TestNullTakesColumnAlignment(t *testing.T) {
+	t.Parallel()
 	src := Source{
 		Cols: []db.ColumnInfo{{Name: "id"}, {Name: "n"}, {Name: "s"}, {Name: "typed", Type: "INTEGER"}, {Name: "empty"}},
 		Rows: [][]any{
@@ -51,6 +52,7 @@ func editableGrid() (*Grid, *Source) {
 // Pasted cells become pending edits from the chosen cell, past the end as
 // new rows.
 func TestPasteMakesPendingEdits(t *testing.T) {
+	t.Parallel()
 	g, src := editableGrid()
 	g.SelRow, g.selCol = 1, 1
 	rows, err := parseClipboard("bee\tnote b\ncee\tNULL\n", pasteOptions{NullText: "NULL"})
@@ -76,6 +78,7 @@ func TestPasteMakesPendingEdits(t *testing.T) {
 
 // Advanced paste with a header matches columns by name, as new rows.
 func TestPasteAddsRows(t *testing.T) {
+	t.Parallel()
 	g, src := editableGrid()
 	text := "note;id\n\"semi;colon\";7\n"
 	rows, err := parseClipboard(text, pasteOptions{Delimiter: ';', Header: true})
@@ -93,6 +96,7 @@ func TestPasteAddsRows(t *testing.T) {
 }
 
 func TestAdvancedCopyOptions(t *testing.T) {
+	t.Parallel()
 	g, src := editableGrid()
 	g.selection.Add(0)
 	g.selection.Add(1)
@@ -105,6 +109,7 @@ func TestAdvancedCopyOptions(t *testing.T) {
 }
 
 func TestDuplicateAndRevert(t *testing.T) {
+	t.Parallel()
 	g, src := editableGrid()
 	g.keyCols = map[int]bool{0: true}
 	g.duplicateRow(src, 1, g.keyCols)
@@ -131,6 +136,7 @@ func TestDuplicateAndRevert(t *testing.T) {
 }
 
 func TestSelectionStats(t *testing.T) {
+	t.Parallel()
 	g, src := editableGrid()
 	g.selCol = 0
 	g.selection.Add(0)
@@ -150,6 +156,7 @@ func TestSelectionStats(t *testing.T) {
 
 // Filters on results act on the rows read; orders sort by several columns.
 func TestResultFilterClientSide(t *testing.T) {
+	t.Parallel()
 	src := &Source{
 		Cols: []db.ColumnInfo{{Name: "n"}, {Name: "s"}},
 		Rows: [][]any{{int64(3), "Apple"}, {int64(1), nil}, {int64(2), "banana"}, {int64(2), "apricot"}},
@@ -184,6 +191,7 @@ func TestResultFilterClientSide(t *testing.T) {
 
 // In a table, a filter from the menu is SQL in the filter bar.
 func TestFilterMenuBuildsWhere(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		engine db.Engine
 		cond   rowCond
@@ -209,13 +217,14 @@ func TestFilterMenuBuildsWhere(t *testing.T) {
 }
 
 func TestHeaderMenuHidesAndPins(t *testing.T) {
+	t.Parallel()
 	a := NewFakeHost(t)
 	src := &Source{
 		Cols: []db.ColumnInfo{{Name: "id"}, {Name: "empty"}, {Name: "name"}},
 		Rows: [][]any{{int64(1), nil, "a"}, {int64(2), nil, "b"}},
 	}
 	g := NewGrid()
-	tt := ui.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 800, 300)
+	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 800, 300)
 	tt.Frame()
 	if err := tt.RightClick("name"); err != nil {
 		t.Fatal(err)
@@ -255,6 +264,7 @@ func TestHeaderMenuHidesAndPins(t *testing.T) {
 // "Then by This" moves the column to the end of the order, once, and
 // leaves the order it replaced as it was.
 func TestOrderThenByThis(t *testing.T) {
+	t.Parallel()
 	a := NewFakeHost(t)
 	src := &Source{
 		Cols: []db.ColumnInfo{{Name: "id"}, {Name: "kind"}, {Name: "name"}},
@@ -263,7 +273,7 @@ func TestOrderThenByThis(t *testing.T) {
 	g := NewGrid()
 	before := []ui.SortOrder{{Column: colID(0)}, {Column: colID(2)}, {Column: colID(1), Descending: true}}
 	g.sort = before
-	tt := ui.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 800, 300)
+	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 800, 300)
 	tt.Frame()
 	choose := func(item string) {
 		t.Helper()
@@ -299,6 +309,7 @@ func TestOrderThenByThis(t *testing.T) {
 }
 
 func TestFitWidths(t *testing.T) {
+	t.Parallel()
 	a := NewFakeHost(t)
 	src := &Source{Cols: []db.ColumnInfo{{Name: "a"}}, Rows: [][]any{{strings.Repeat("x", 80)}}}
 	g := NewGrid()
@@ -313,6 +324,7 @@ func TestFitWidths(t *testing.T) {
 }
 
 func TestTextViewAligned(t *testing.T) {
+	t.Parallel()
 	a := NewFakeHost(t)
 	g, src := editableGrid()
 	order := g.ViewOrder(src)
@@ -327,11 +339,12 @@ func TestTextViewAligned(t *testing.T) {
 }
 
 func TestRecordViewEditsAndMoves(t *testing.T) {
+	t.Parallel()
 	a := NewFakeHost(t)
 	g, src := editableGrid()
 	g.SelRow = 0
 	g.mode = viewRecord
-	tt := ui.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 700, 400)
+	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 700, 400)
 	tt.Frame()
 	if !tt.HasText("Row 1 of 2") || !tt.HasText("name") || !tt.HasText("a") {
 		t.Fatalf("record: %q", tt.Texts())
@@ -356,6 +369,7 @@ func TestRecordViewEditsAndMoves(t *testing.T) {
 }
 
 func TestUndoRedoPendingEdits(t *testing.T) {
+	t.Parallel()
 	g, src := editableGrid()
 	g.checkpoint()
 	g.setValue(src, 0, 1, db.Typed("one"))
@@ -395,6 +409,7 @@ func TestUndoRedoPendingEdits(t *testing.T) {
 }
 
 func TestCopyFromRowAbove(t *testing.T) {
+	t.Parallel()
 	g, src := editableGrid()
 	g.SelRow, g.selCol = 1, 1
 	g.copyFromNeighbour(src, -1)
@@ -404,6 +419,7 @@ func TestCopyFromRowAbove(t *testing.T) {
 }
 
 func TestGridShortcuts(t *testing.T) {
+	t.Parallel()
 	a := NewFakeHost(t)
 	g, src := editableGrid()
 	view := func(c *ui.Context) {
@@ -415,7 +431,7 @@ func TestGridShortcuts(t *testing.T) {
 			goToView(a, c)
 		}
 	}
-	tt := ui.NewTester(view, 800, 300)
+	tt := testutil.NewTester(view, 800, 300)
 	tt.Frame()
 	if err := tt.Click("a"); err != nil {
 		t.Fatal(err)
@@ -474,6 +490,7 @@ func TestFilterVariants(t *testing.T) {
 }
 
 func TestFilterHistory(t *testing.T) {
+	t.Parallel()
 	a := NewFakeHost(t)
 	p := a.Project
 	for i := range 25 {
@@ -490,6 +507,7 @@ func TestFilterHistory(t *testing.T) {
 }
 
 func TestCalcPanel(t *testing.T) {
+	t.Parallel()
 	src := &Source{Cols: []db.ColumnInfo{{Name: "n"}}, Rows: [][]any{{int64(4)}, {int64(1)}, {nil}, {int64(4)}, {int64(6)}}}
 	g := NewGrid()
 	for i := range src.Rows {
@@ -502,6 +520,7 @@ func TestCalcPanel(t *testing.T) {
 }
 
 func TestGroupingPanel(t *testing.T) {
+	t.Parallel()
 	src := &Source{Cols: []db.ColumnInfo{{Name: "a"}, {Name: "b"}}, Rows: [][]any{{"x", int64(1)}, {"y", int64(1)}, {"x", int64(1)}, {"x", int64(2)}}}
 	g := NewGrid()
 	got := g.groups(src, []int{0, 1})
@@ -511,6 +530,7 @@ func TestGroupingPanel(t *testing.T) {
 }
 
 func TestValuePanelViewers(t *testing.T) {
+	t.Parallel()
 	if viewerFor(`{"a":1}`, []byte(`{"a":1}`)) != "JSON" || viewerFor("<a><b/></a>", []byte("<a><b/></a>")) != "XML" ||
 		viewerFor([]byte{0, 1, 2}, []byte{0, 1, 2}) != "Hex" || viewerFor("plain", []byte("plain")) != "Text" {
 		t.Fatal("viewers")
@@ -523,7 +543,7 @@ func TestValuePanelViewers(t *testing.T) {
 	src.Rows[0][2] = `{"k":[1,2]}`
 	g.SelRow, g.ShowValue = 0, true
 	g.setCursorCol(2)
-	tt := ui.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 900, 360)
+	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 900, 360)
 	tt.Frame()
 	if g.viewer != "JSON" || g.valueArea.Language != editor.LanguageJSON {
 		t.Fatalf("viewer %q, area language %v", g.viewer, g.valueArea.Language)
@@ -532,6 +552,7 @@ func TestValuePanelViewers(t *testing.T) {
 }
 
 func TestColorByValue(t *testing.T) {
+	t.Parallel()
 	g, src := editableGrid()
 	g.colorRules = []colorRule{{Column: "name", Value: "b", Color: "#fde68a"}}
 	if c, ok := g.rowColor(src, 1); !ok || c != "#fde68a" {
@@ -543,6 +564,7 @@ func TestColorByValue(t *testing.T) {
 }
 
 func TestCopyAsFormats(t *testing.T) {
+	t.Parallel()
 	g, src := editableGrid()
 	g.selection.Add(0)
 	chooseWholeRows(t, g, src)
@@ -556,6 +578,7 @@ func TestCopyAsFormats(t *testing.T) {
 }
 
 func TestPasteSkipsHiddenColumns(t *testing.T) {
+	t.Parallel()
 	g, src := editableGrid()
 	g.hidden = map[int]bool{1: true}
 	g.SelRow, g.selCol = 0, 0
@@ -569,6 +592,7 @@ func TestPasteSkipsHiddenColumns(t *testing.T) {
 }
 
 func TestDeleteAddedRows(t *testing.T) {
+	t.Parallel()
 	g, src := editableGrid()
 	for i := range 3 {
 		g.addRow(src)
@@ -587,6 +611,7 @@ func TestDeleteAddedRows(t *testing.T) {
 // A chart lays out text or time along x and the numbers as series: bars
 // for categories, lines over time.
 func TestChartDetect(t *testing.T) {
+	t.Parallel()
 	bars := &Source{
 		Cols: []db.ColumnInfo{{Name: "country", Type: "TEXT"}, {Name: "customers", Type: "INT8"}, {Name: "revenue", Type: "NUMERIC"}},
 		Rows: [][]any{{"BR", int64(2), "120.50"}, {"DE", int64(3), "99.10"}},
@@ -609,6 +634,7 @@ func TestChartDetect(t *testing.T) {
 
 // A histogram counts each value once, in bins of round bounds.
 func TestHistogramBins(t *testing.T) {
+	t.Parallel()
 	var pts []chartPoint
 	for i := range 100 {
 		pts = append(pts, chartPoint{ys: []float64{float64(i)}, ok: []bool{true}})
@@ -630,6 +656,7 @@ func TestHistogramBins(t *testing.T) {
 // Every kind of chart draws rows of positive and negative values, and
 // NULLs, without failing.
 func TestChartKinds(t *testing.T) {
+	t.Parallel()
 	src := &Source{
 		Cols: []db.ColumnInfo{{Name: "day", Type: "DATE"}, {Name: "gain", Type: "INT8"}, {Name: "loss", Type: "INT8"}},
 	}
@@ -642,7 +669,7 @@ func TestChartKinds(t *testing.T) {
 	}
 	for kind, name := range chartKinds {
 		s := Chart{}
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := testutil.NewTester(func(c *ui.Context) {
 			if s.colsOf == "" {
 				s.detect(src)
 				s.kind = kind
@@ -699,12 +726,13 @@ func TestChartDetectPostgres(t *testing.T) {
 // Enter starts editing the chosen cell, as F2 does, in the grid and in
 // the record view.
 func TestEnterEditsCell(t *testing.T) {
+	t.Parallel()
 	for _, key := range []ui.Key{ui.KeyF2, ui.KeyEnter} {
 		for _, mode := range []int{viewGrid, viewRecord} {
 			a := NewFakeHost(t)
 			g, src := editableGrid()
 			g.SelRow, g.mode = 0, mode
-			tt := ui.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 700, 400)
+			tt := testutil.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 700, 400)
 			tt.Frame()
 			at, ok := tt.Find("a")
 			if !ok {
@@ -722,6 +750,7 @@ func TestEnterEditsCell(t *testing.T) {
 
 // Copy as SQL quotes the raw schema and table once.
 func TestCopyAsSQLNotDoubleQuoted(t *testing.T) {
+	t.Parallel()
 	g, src := editableGrid()
 	g.selection.Add(0)
 	cn := &connection.Conn{Config: db.Config{Engine: db.MySQL}, Store: &db.DB{Dialect: db.DialectOf(db.MySQL)}}
@@ -735,6 +764,7 @@ func TestCopyAsSQLNotDoubleQuoted(t *testing.T) {
 // NOT IN excludes the values chosen, and NULL only when it is one of
 // them: excluding values keeps the rows that have none.
 func TestFilterNotIn(t *testing.T) {
+	t.Parallel()
 	sqlCases := []struct {
 		vals []any
 		want string
@@ -793,6 +823,7 @@ func TestChosenValues(t *testing.T) {
 // Grouping caches client-side results across frames, invalidates on row,
 // column, or source changes, and virtualizes its row list via ui.List.
 func TestGroupingCacheAndVirtualizedList(t *testing.T) {
+	t.Parallel()
 	a := NewFakeHost(t)
 	src := &Source{
 		Cols: []db.ColumnInfo{{Name: "grp", Type: "TEXT"}, {Name: "sub", Type: "TEXT"}},
@@ -805,7 +836,7 @@ func TestGroupingCacheAndVirtualizedList(t *testing.T) {
 	g.panel = 4 // Grouping
 	g.groupCols = []int{0}
 	cur := src
-	tt := ui.NewTester(func(c *ui.Context) { g.View(c, a, cur) }, 900, 420)
+	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, a, cur) }, 900, 420)
 	tt.Frame()
 	if len(g.groupRows) != 300 {
 		t.Fatalf("initial groups = %d, want 300", len(g.groupRows))
@@ -854,6 +885,7 @@ func TestGroupingCacheAndVirtualizedList(t *testing.T) {
 // histogram bins across frames, invalidating when rows, axes, series, or
 // chart kind change.
 func TestChartCaches(t *testing.T) {
+	t.Parallel()
 	src := &Source{
 		Cols: []db.ColumnInfo{
 			{Name: "day", Type: "DATE"},
@@ -868,7 +900,7 @@ func TestChartCaches(t *testing.T) {
 		},
 	}
 	var s Chart
-	tt := ui.NewTester(func(c *ui.Context) { ChartView(c, &s, src) }, 800, 420)
+	tt := testutil.NewTester(func(c *ui.Context) { ChartView(c, &s, src) }, 800, 420)
 	tt.Frame()
 
 	numPtr := &s.numericCols[0]
@@ -939,6 +971,7 @@ func TestChartCaches(t *testing.T) {
 // ViewOrder and columnWidths hit their caches without recomputing and
 // invalidate on data, sort, filter, edit, or column changes.
 func TestViewOrderAndColumnWidthsCache(t *testing.T) {
+	t.Parallel()
 	src := &Source{
 		Cols: []db.ColumnInfo{{Name: "n", Type: "INT"}, {Name: "s", Type: "TEXT"}},
 		Rows: [][]any{{int64(2), "beta"}, {int64(1), "alpha"}},

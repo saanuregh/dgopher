@@ -41,9 +41,10 @@ func countAlerts(a *App, title string) int {
 // A catalog error raises its dialog the first time its row shows, once
 // however many frames show it; after Refresh, a new failure raises again.
 func TestCatalogErrorRaisesDialogOnce(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	a.activate(navNode{kind: nodeConn, conn: cn.Config.ID})
 	key := failCatalog(t, a, tt, cn, "permission denied for schema main")
 	for range 4 {
@@ -75,9 +76,10 @@ func TestCatalogErrorRaisesDialogOnce(t *testing.T) {
 
 // An error note takes the keyboard's choice; Enter on it raises its dialog.
 func TestErrorRowTakesKeyboardSelection(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	a.activate(navNode{kind: nodeConn, conn: cn.Config.ID})
 	failCatalog(t, a, tt, cn, "permission denied for schema main")
 	tt.Frame()
@@ -111,9 +113,10 @@ func TestErrorRowTakesKeyboardSelection(t *testing.T) {
 // A connection that failed inline raises nothing; Enter or a click on its
 // row then raises its error instead of connecting again.
 func TestFailedConnectionRowOpensErrorDialog(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	a.ConnectInline(cn, nil)
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
 	tt.Frame()
@@ -162,9 +165,10 @@ func TestFailedConnectionRowOpensErrorDialog(t *testing.T) {
 
 // A failed connection shows no note under its row: the ⚠ on it says it.
 func TestFailedConnectionHasNoHintRow(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	a.nav.expand(navNode{kind: nodeConn, conn: cn.Config.ID})
 	a.ConnectInline(cn, nil)
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
@@ -183,9 +187,10 @@ func TestFailedConnectionHasNoHintRow(t *testing.T) {
 // A failed connection's card on the start page says so, with a Retry that
 // connects again; a click elsewhere on the card still opens an editor.
 func TestWelcomeCardShowsFailure(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	a.ConnectInline(cn, nil)
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
 	tt.Frame()

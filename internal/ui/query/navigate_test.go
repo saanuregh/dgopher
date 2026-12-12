@@ -18,6 +18,7 @@ import (
 )
 
 func TestOccurrencesAndRename(t *testing.T) {
+	t.Parallel()
 	d := sqltext.Postgres
 	text := `SELECT o.total, "Total" FROM orders o WHERE total > 1 ORDER BY o.total -- total`
 	id, ok := identifierAt(text, strings.Index(text, "total")+2, d)
@@ -43,11 +44,12 @@ func TestOccurrencesAndRename(t *testing.T) {
 // or one of its columns too; Shift+F12 lists its usages in the project's
 // files; F2 renames it in the file.
 func TestNavigateNames(t *testing.T) {
+	t.Parallel()
 	a := newFakeQueryHost(t)
 	file := filepath.Join(t.TempDir(), "x.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	other := filepath.Join(cn.Project.Queries, "report.sql")
 	os.MkdirAll(cn.Project.Queries, 0o755)
 	os.WriteFile(other, []byte("-- connection: lite\n\nSELECT customer\nFROM invoices;\n"), 0o644)

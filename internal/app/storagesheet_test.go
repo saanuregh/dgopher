@@ -54,9 +54,10 @@ func setEnv(s *storageSheet, e db.Environment) { s.shared.env = slices.Index(db.
 // The project file keeps a new credential without its secret; the
 // keychain keeps the secret.
 func TestNewS3CredentialSavesWithoutSecretInProject(t *testing.T) {
+	t.Parallel()
 	sec := storetest.MemorySecrets()
 	a := newTestAppOn(t, sec)
-	tt := ui.NewTester(a.view, 1000, 800)
+	tt := testutil.NewTester(a.view, 1000, 800)
 	s := newSheet(t, a, tt)
 	s.cred.Name, s.cred.Scope, s.cred.Region = "prod-lake", "s3://acme-prod-lake/", "eu-west-1"
 	setEnv(s, db.Production)
@@ -94,8 +95,9 @@ func TestNewS3CredentialSavesWithoutSecretInProject(t *testing.T) {
 
 // Each kind shows its own sign-in fields.
 func TestKindChangesFields(t *testing.T) {
+	t.Parallel()
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1000, 800)
+	tt := testutil.NewTester(a.view, 1000, 800)
 	s := newSheet(t, a, tt)
 	s.cred.Name = "lake"
 	for _, c := range []struct {
@@ -140,8 +142,9 @@ func TestKindChangesFields(t *testing.T) {
 
 // HTTPS off warns for a host that is not this computer.
 func TestS3CompatibleWarnsWithoutHTTPS(t *testing.T) {
+	t.Parallel()
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1000, 800)
+	tt := testutil.NewTester(a.view, 1000, 800)
 	s := newSheet(t, a, tt)
 	s.kind, s.cred.Name, s.cred.Endpoint = "S3-compatible", "local-minio", "minio.lab.internal:9000"
 	const warning = "Keys and data cross the network unencrypted to minio.lab.internal"
@@ -169,9 +172,10 @@ func TestS3CompatibleWarnsWithoutHTTPS(t *testing.T) {
 
 // A scope inside another credential's names it.
 func TestOverlapWarning(t *testing.T) {
+	t.Parallel()
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, cloudstorage.Credential{ID: "lake", Name: "prod-lake", Kind: cloudstorage.S3, Scope: "s3://acme/", SignIn: cloudstorage.AWSChain})
-	tt := ui.NewTester(a.view, 1000, 800)
+	tt := testutil.NewTester(a.view, 1000, 800)
 	s := newSheet(t, a, tt)
 	s.cred.Name, s.cred.Scope = "raw", "s3://acme/raw/"
 	tt.Frame()
@@ -239,7 +243,7 @@ func testScope(t *testing.T, srv *s3server.Server, objects ...string) (*App, *ui
 		}
 	}
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1000, 800)
+	tt := testutil.NewTester(a.view, 1000, 800)
 	s := newSheet(t, a, tt)
 	s.kind, s.cred.Name, s.cred.Scope, s.cred.Endpoint, s.cred.Region = "S3-compatible", "local", "s3://lake/", srv.Endpoint, s3server.Region
 	s.https, s.cred.KeyID, s.secret = false, s3server.KeyID, s3server.Secret
@@ -279,7 +283,7 @@ func TestTestAsksForAwsExtension(t *testing.T) {
 	duckhome.Isolate(t)
 	installs := fakeInstall(t)
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1000, 800)
+	tt := testutil.NewTester(a.view, 1000, 800)
 	s := newSheet(t, a, tt)
 	s.cred.Name, s.cred.Scope = "prod-lake", "s3://acme-prod-lake/"
 	tt.Frame()
@@ -319,7 +323,7 @@ func TestTeammateCredentialAsksForSecret(t *testing.T) {
 	p := a.projects[0]
 	p.StorageCredentials = append(p.StorageCredentials, cloudstorage.Credential{ID: "minio", Name: "local-minio", Kind: cloudstorage.S3Compatible,
 		Scope: "s3://lake/", SignIn: cloudstorage.Keys, KeyID: "minioadmin", Endpoint: "localhost:9000"})
-	tt := ui.NewTester(a.view, 1000, 800)
+	tt := testutil.NewTester(a.view, 1000, 800)
 	tt.Frame()
 	a.openStorageSheet(p, "minio")
 	settleSheet(tt)
@@ -362,9 +366,10 @@ func TestTeammateCredentialAsksForSecret(t *testing.T) {
 // Open URL offers a new credential for a bucket none signs, opening the
 // sheet with its kind and scope.
 func TestOpenURLOffersNewCredential(t *testing.T) {
+	t.Parallel()
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, cloudstorage.Credential{ID: "lake", Name: "prod-lake", Kind: cloudstorage.S3, Scope: "s3://acme-prod-lake/", SignIn: cloudstorage.AWSChain})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	typeURL(t, a, tt, "s3://acme-prod-lake/a.csv")
 	if testutil.HasTextContaining(tt, "New Storage Credential for") {
 		t.Fatal("offered for a signed bucket")
@@ -387,6 +392,7 @@ func TestOpenURLOffersNewCredential(t *testing.T) {
 // Delete asks, then removes the credential from the project and its
 // secret from the keychain.
 func TestDeleteCredentialRemovesKeychainSecret(t *testing.T) {
+	t.Parallel()
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	p := a.projects[0]
 	addCredential(t, a, cloudstorage.Credential{ID: "minio", Name: "local-minio", Kind: cloudstorage.S3Compatible, Scope: "s3://lake/", SignIn: cloudstorage.Keys,
@@ -394,7 +400,7 @@ func TestDeleteCredentialRemovesKeychainSecret(t *testing.T) {
 	if err := p.Save(a.ProjectConfigs(p)); err != nil {
 		t.Fatal(err)
 	}
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	a.deleteStorageCredential(p, "minio")
 	tt.Frame()
@@ -427,7 +433,7 @@ func TestDeleteCredentialOutsideUserTransaction(t *testing.T) {
 	if err := p.Save(a.ProjectConfigs(p)); err != nil {
 		t.Fatal(err)
 	}
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	cn, q := filesEditor(t, a, tt, "BEGIN TRANSACTION;\nROLLBACK;\n")
 	if got := queryStrings(t, cn, "SELECT name FROM duckdb_secrets()"); !slices.Equal(got, []string{"dg_lake"}) {
 		t.Fatalf("secrets at connect %q", got)
@@ -462,7 +468,7 @@ func TestSavedCredentialReloadTrafficHidesSecret(t *testing.T) {
 	if err := p.Save(a.ProjectConfigs(p)); err != nil {
 		t.Fatal(err)
 	}
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, filesConn(a))
 	a.openStorageSheet(p, lakeKeys.ID)
 	settleSheet(tt)
@@ -493,8 +499,9 @@ func TestSavedCredentialReloadTrafficHidesSecret(t *testing.T) {
 
 // At a narrow window the fields stack and the dialog fits.
 func TestStorageSheetNarrow(t *testing.T) {
+	t.Parallel()
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 460, 800)
+	tt := testutil.NewTester(a.view, 460, 800)
 	s := newSheet(t, a, tt)
 	s.cred.Name, s.cred.Scope = "prod-lake", "s3://acme-prod-lake/"
 	setEnv(s, db.Production)

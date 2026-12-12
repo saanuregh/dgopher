@@ -40,7 +40,7 @@ func exists(path string) bool { _, err := os.Stat(path); return err == nil }
 func onConnectApp(t *testing.T, cfg db.Config) (*App, *ui.Tester, *connection.Conn, string) {
 	t.Helper()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(a.view, 1200, 840)
 	return a, tt, addConn(a, cfg), t.TempDir()
 }
 
@@ -287,6 +287,7 @@ func TestConnectWaitsForLastSessionsAfter(t *testing.T) {
 // they reach the server: one turning a read-only connection's read-only
 // off stops the connect.
 func TestStatementsRefusedAtConnect(t *testing.T) {
+	t.Parallel()
 	cfg := refused
 	cfg.ReadOnly = true
 	cfg.OnConnect = db.OnConnect{Statements: "SET search_path = app;\nSET default_transaction_read_only = off;"}

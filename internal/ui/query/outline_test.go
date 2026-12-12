@@ -11,6 +11,7 @@ import (
 )
 
 func TestOutline(t *testing.T) {
+	t.Parallel()
 	text := "-- connection: lite\n\n-- monthly totals\nSELECT month,\n  sum(total)\nFROM orders;\n\nUPDATE x SET y = 1;"
 	got := outline(text, sqltext.SQLite, sqltext.SplitOptions{})
 	if len(got) != 2 || got[0].line != 4 || got[0].text != "SELECT month, sum(total) FROM orders" || got[0].comment != "monthly totals" ||
@@ -21,6 +22,7 @@ func TestOutline(t *testing.T) {
 
 // ⌘⇧O lists the statements; one chosen puts the caret at its start.
 func TestGoToStatement(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 1;\n\nSELECT 2;\n\n-- the third\nSELECT 3;")
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyO)
 	tt.Frame()

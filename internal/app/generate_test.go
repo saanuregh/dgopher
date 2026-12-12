@@ -10,6 +10,7 @@ import (
 // The generate dialog writes the script of the objects chosen into an
 // editor, in an order that runs.
 func TestGenerateScript(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, _ := liteApp(t, "")
 	for _, q := range []string{`CREATE TABLE lines (order_id INTEGER REFERENCES orders (id))`,
 		`CREATE TABLE orders (id INTEGER PRIMARY KEY)`, `CREATE TABLE scratch (x)`} {

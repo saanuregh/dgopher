@@ -48,12 +48,13 @@ func TestKeepAlivePingsIdleSessions(t *testing.T) {
 	defer running.mu.Unlock()
 
 	const interval = 50 * time.Millisecond
-	time.Sleep(2 * interval)
+	past := time.Now().Add(-2 * interval)
+	idle.sentAt = past
+	running.sentAt = past
+	reading.sentAt = past
+	closed.sentAt = past
 	recent := session()
-	// Windows' clock moves in steps: the ping must fall on a later one.
-	for !time.Now().After(recent.sentAt) {
-		time.Sleep(time.Millisecond)
-	}
+	recent.sentAt = time.Now().Add(-time.Millisecond)
 	l.take()
 	used := d.LastUsed()
 

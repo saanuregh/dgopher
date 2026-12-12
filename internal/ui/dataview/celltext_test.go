@@ -18,6 +18,7 @@ func cellTextWhole(s string, max int) string {
 }
 
 func TestCellTextSame(t *testing.T) {
+	t.Parallel()
 	parts := []string{"a", "é", "日本", "🙂", "\n", "\r\n", "\r", " ", "x\xffy", "⏎"}
 	rng := rand.New(rand.NewPCG(3, 4))
 	for range 20000 {

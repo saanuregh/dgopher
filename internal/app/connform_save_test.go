@@ -21,8 +21,9 @@ import (
 )
 
 func TestConnectionFormSavesWithoutPassword(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	a.openConnForm(nil)
 	f := a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "local", "127.0.0.1", "s3cret"
@@ -44,8 +45,9 @@ func TestConnectionFormSavesWithoutPassword(t *testing.T) {
 // The key that presses a dialog's main button saves the connection and
 // connects it, from any field of the form.
 func TestConnectionFormSavesOnTheDialogKey(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	a.openConnForm(nil)
 	f := a.dialogSlots.connForm
 	f.engine = db.SQLite.Label()
@@ -54,17 +56,21 @@ func TestConnectionFormSavesOnTheDialogKey(t *testing.T) {
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	tt.Frame()
-	if len(a.conns) != 1 || a.dialogSlots.connForm != nil && a.dialogSlots.connForm.open {
+	if len(a.conns) != 1 {
 		t.Fatalf("%d connections; the form's error %q", len(a.conns), f.err)
 	}
 	testutil.WaitFor(t, tt, "the connection", func() bool { return a.conns[0].Status == connection.StatusConnected })
+	if a.dialogSlots.connForm != nil && a.dialogSlots.connForm.open {
+		t.Fatalf("the form stayed open after connecting; error %q", f.err)
+	}
 }
 
 // With the question about discarding the form's changes over it, the
 // dialog key is the question's: it saves nothing behind it.
 func TestDialogKeyStaysWithThePromptOverTheConnectionForm(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	a.openConnForm(nil)
 	f := a.dialogSlots.connForm
 	f.engine = db.SQLite.Label()
@@ -87,10 +93,11 @@ func TestDialogKeyStaysWithThePromptOverTheConnectionForm(t *testing.T) {
 // Saving a connection's name or environment keeps it connected; changing
 // its host asks before closing tabs that would lose work.
 func TestEditingAConnectionKeepsWork(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	file := writeSQL(t, "k.sqlite", "")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file, Env: db.Development})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	connectNow(t, a, tt, cn)
 	q := query.New(a, cn, "", "q", "SELECT 1;")
 	q.Path, q.Saved = file+".sql", ""
@@ -128,6 +135,7 @@ func TestEditingAConnectionKeepsWork(t *testing.T) {
 
 // A refused save leaves nothing half done: no keychain entry, no trust.
 func TestRefusedSaveChangesNothing(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	p := a.projects[0]
 	os.WriteFile(filepath.Join(p.Dir, project.File), []byte("{\"connections\": []}\n"), 0o644)
@@ -148,6 +156,7 @@ func TestRefusedSaveChangesNothing(t *testing.T) {
 }
 
 func TestRemote(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		cfg  db.Config
 		want bool
@@ -175,7 +184,7 @@ func TestFirstSaveKeychainRefusalStaysShown(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := startApp(t, st)
-	tt := ui.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(a.view, 1200, 840)
 	a.openConnForm(nil)
 	tt.Frame()
 	f := a.dialogSlots.connForm
@@ -233,8 +242,9 @@ func formWith(t *testing.T, a *App) *connForm {
 // A port that is not a number is refused on its field, which takes the
 // focus, not saved as the default.
 func TestConnFormRefusesBadPorts(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(a.view, 1000, 900)
 	for _, c := range []struct {
 		name  string
 		set   func(f *connForm)
@@ -273,8 +283,9 @@ func TestConnFormRefusesBadPorts(t *testing.T) {
 // A save error about the SSH tunnel shows under its field, which takes
 // the focus, and not over the buttons.
 func TestConnFormSaveErrorShowsOnItsField(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(a.view, 1000, 900)
 	f := formWith(t, a)
 	f.cfg.SSH = db.SSHConfig{Enabled: true, User: "u"}
 	tt.Frame()

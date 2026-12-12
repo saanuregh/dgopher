@@ -9,8 +9,7 @@ import (
 	"testing"
 
 	"dgopher/internal/db"
-
-	"github.com/egoist/mygo/ui"
+	"dgopher/internal/testutil"
 )
 
 // A diagram saves as SVG, its tables, columns and links in it, and as
@@ -51,9 +50,10 @@ func TestERExport(t *testing.T) {
 // A diagram that cannot be written says so in a notice of its tab, as a
 // saved one does, beside the error shown.
 func TestERSaveFailureNotifies(t *testing.T) {
+	t.Parallel()
 	a := NewFakeHost(t)
 	e := &ERTab{a: a, conn: a.AddConn(db.Config{ID: "x", Name: "x", Engine: db.SQLite, Database: ":memory:"}), schema: "main", byName: map[string]*erTable{}}
-	tt := ui.NewTester(a.View, 400, 300)
+	tt := testutil.NewTester(a.View, 400, 300)
 	dir := t.TempDir()
 	e.writeTo(e.snapshot(), exportSVG, filepath.Join(dir, "missing", "main-diagram.svg"))
 	e.writeTo(e.snapshot(), exportSVG, filepath.Join(dir, "main-diagram.svg"))

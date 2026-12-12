@@ -11,6 +11,7 @@ import (
 // With DNS SRV chosen the replica set still shows, to be seen and
 // cleared.
 func TestMongoSRVShowsReplicaSet(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	a.chooseEngine(f, "MongoDB")
@@ -33,6 +34,7 @@ func TestMongoSRVShowsReplicaSet(t *testing.T) {
 // they are; a value the file holds that is none of the choices, even
 // "Default", stays as written, for Save to refuse.
 func TestMongoChoicesRoundTrip(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ auth, read string }{{"SCRAM-SHA-256", "secondaryPreferred"}, {"Default", "Default"}, {"", ""}} {
 		a := newTestApp(t)
 		cn := addConn(a, db.Config{ID: "m", Name: "m", Engine: db.MongoDB, Host: "h", Env: db.Development,
@@ -52,6 +54,7 @@ func TestMongoChoicesRoundTrip(t *testing.T) {
 // MongoDB's menus read Default when unset, not cut; what it means is in
 // their tooltips.
 func TestMongoDefaultLabelsFit(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	a.chooseEngine(f, "MongoDB")

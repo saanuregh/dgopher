@@ -18,6 +18,7 @@ func showsText(tt *ui.Tester, want string) bool {
 // Dialogs that write or restore name the connection and environment they
 // act on, in the band the confirm dialog has.
 func TestWritingDialogsShowEnvBand(t *testing.T) {
+	t.Parallel()
 	const band = "lite · Production"
 	a, tt, cn, _ := liteApp(t, db.Production)
 	if _, err := cn.DB().SQL.Exec(`CREATE TABLE items (id integer primary key, name text)`); err != nil {

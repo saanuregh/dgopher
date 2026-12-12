@@ -67,6 +67,7 @@ type FakeHost struct {
 	AfterRecord func(e audit.Event)
 
 	mu    sync.Mutex
+	now   time.Time
 	queue []func()
 	// working counts the background work going on, which settle waits for.
 	working int
@@ -144,6 +145,7 @@ func (h *FakeHost) AddConn(cfg db.Config) *connection.Conn {
 // the last frame, as the app does.
 func (h *FakeHost) View(c *ui.Context) {
 	h.mu.Lock()
+	h.now = c.Now()
 	queue := h.queue
 	h.queue = nil
 	h.mu.Unlock()
@@ -261,7 +263,15 @@ func (h *FakeHost) ReadClipboard() string {
 	return h.Clipboard
 }
 
-func (h *FakeHost) Now() time.Time { return time.Now() }
+func (h *FakeHost) Now() time.Time {
+	h.mu.Lock()
+	now := h.now
+	h.mu.Unlock()
+	if !now.IsZero() {
+		return now
+	}
+	return time.Now()
+}
 
 func (h *FakeHost) FocusWant() *host.FocusTarget { return &h.focus }
 

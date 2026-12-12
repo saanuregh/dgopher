@@ -23,6 +23,7 @@ func rowPitch(t *testing.T, tt *ui.Tester, a, b string) float32 {
 // A grid's rows are as dense as DBeaver's: 22 high at the default text
 // size, and as much taller as the text is zoomed.
 func TestGridRowsAreCompact(t *testing.T) {
+	t.Parallel()
 	a, tt, _, _ := openNumbers(t, 5, 100)
 	if got := rowPitch(t, tt, "row 1", "row 2"); got != 22 {
 		t.Errorf("rows are %v apart at the default size, want 22", got)

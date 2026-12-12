@@ -18,9 +18,10 @@ import (
 // A connection's tab is kept by what it shows, and opens again from it;
 // a kind its engine lacks is refused.
 func TestSavedTabOfEachKind(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	connectNow(t, a, tt, cn)
 	if _, err := cn.DB().SQL.Exec("CREATE TABLE orders (id INTEGER PRIMARY KEY)"); err != nil {
 		t.Fatal(err)
@@ -57,10 +58,11 @@ func TestSavedTabOfEachKind(t *testing.T) {
 // view; opening the same thing meanwhile takes the waiting tab's place
 // rather than adding another.
 func TestWaitingTabConnectsWhenShown(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	path := writeSQL(t, "x.sqlite", "")
 	seed := addConn(a, db.Config{ID: "seed", Name: "seed", Engine: db.SQLite, Database: path})
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	connectNow(t, a, tt, seed)
 	if _, err := seed.DB().SQL.Exec("CREATE TABLE orders (id INTEGER PRIMARY KEY)"); err != nil {
 		t.Fatal(err)
@@ -106,9 +108,10 @@ func TestWaitingTabConnectsWhenShown(t *testing.T) {
 // already gives way to it; one its connection no longer has says so;
 // closed, it reopens waiting.
 func TestWaitingTabEdges(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	orders := func() savedTab {
 		return savedTab{Kind: savedTable, Connection: cn.Config.ID, Schema: "main", Name: "orders", ObjectKind: string(db.KindTable)}
 	}
@@ -157,9 +160,10 @@ func TestWaitingTabEdges(t *testing.T) {
 // Brought in front by a click on its tab, a waiting tab connects on ↵:
 // the tab's own button, focused by the click, does not keep it.
 func TestWaitingTabEnterAfterClick(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	a.main.tabs().Append(&plainTab{"front"})
 	a.main.tabs().Append(&waitingTab{a: a, conn: cn, saved: savedTab{Kind: savedSearch, Connection: cn.Config.ID}})
 	tt.Frame()
@@ -178,7 +182,7 @@ func TestWaitingTabEnterAfterClick(t *testing.T) {
 func TestWaitingTabOneButton(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, silentPostgres(t))
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	a.main.tabs().Append(&waitingTab{a: a, conn: cn, saved: savedTab{Kind: savedSearch, Connection: cn.Config.ID}})
 	tt.Frame()
 	connect, ok := tt.Find("Connect")
@@ -222,9 +226,10 @@ func TestWaitingTabOneButton(t *testing.T) {
 // it is, a table waiting for the connection, which does not connect again
 // on its own though set to; connecting opens the table in its place.
 func TestDisconnectKeepsTabs(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", ""), AutoConnect: true})
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	connectNow(t, a, tt, cn)
 	if _, err := cn.DB().SQL.Exec("CREATE TABLE orders (id INTEGER PRIMARY KEY)"); err != nil {
 		t.Fatal(err)
@@ -263,9 +268,10 @@ func TestDisconnectKeepsTabs(t *testing.T) {
 // A waiting tab whose connection fails says why in its bar; the user
 // asked, so the failure is also raised.
 func TestWaitingTabFailureSaysWhyAndAlerts(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: filepath.Join(t.TempDir(), "no", "x.sqlite")})
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	a.main.tabs().Append(&waitingTab{a: a, conn: cn, saved: savedTab{Kind: savedSearch, Connection: cn.Config.ID}})
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
@@ -279,9 +285,10 @@ func TestWaitingTabFailureSaysWhyAndAlerts(t *testing.T) {
 
 // Connect clicked on a waiting tab raises the failure as an alert.
 func TestWaitingTabConnectClickAlerts(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	w := &waitingTab{a: a, conn: cn, saved: savedTab{Kind: savedTable, Connection: cn.Config.ID, Schema: "public", Name: "orders", ObjectKind: string(db.KindTable)}}
 	a.main.tabs().Add(w)
 	tt.Frame()
@@ -293,9 +300,10 @@ func TestWaitingTabConnectClickAlerts(t *testing.T) {
 
 // A waiting tab connecting by itself fails inline: no alert, one error note.
 func TestWaitingTabAutoConnectDoesNotAlert(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x", AutoConnect: true})
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	notesBefore := len(a.notes.list)
 	w := &waitingTab{a: a, conn: cn, saved: savedTab{Kind: savedTable, Connection: cn.Config.ID, Schema: "public", Name: "orders", ObjectKind: string(db.KindTable)}}
 	a.main.tabs().Add(w)

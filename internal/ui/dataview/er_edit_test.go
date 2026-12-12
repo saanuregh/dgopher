@@ -17,11 +17,12 @@ import (
 // confirmed; the diagram reads the schema again, its tables where they
 // stood. A table's menu drops the key, then the table.
 func TestEREditsSchema(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "shop.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(a.View, 1360, 760)
+	tt := testutil.NewTester(a.View, 1360, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, q := range []string{
@@ -90,9 +91,10 @@ func TestEREditsSchema(t *testing.T) {
 // A table's header takes the keys: the arrows move the table, ↵ opens its
 // data.
 func TestERKeyboard(t *testing.T) {
+	t.Parallel()
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.View, 1360, 760)
+	tt := testutil.NewTester(a.View, 1360, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	if _, err := cn.DB().SQL.Exec(`CREATE TABLE orders (id INTEGER PRIMARY KEY)`); err != nil {

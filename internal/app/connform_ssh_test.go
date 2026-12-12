@@ -44,6 +44,7 @@ func sshKeychainApp(t *testing.T) (*App, *lockedSecrets, db.Config) {
 // keychain, even one the keychain could not read as the sheet opened;
 // the sheet opened again has it off.
 func TestUntickedSSHWayDeletesUnreadSecret(t *testing.T) {
+	t.Parallel()
 	a, sec, saved := sshKeychainApp(t)
 	cn := a.conns[0]
 	sec.lock(errors.New("the keychain is locked"))
@@ -71,6 +72,7 @@ func TestUntickedSSHWayDeletesUnreadSecret(t *testing.T) {
 // leaves nothing under the old keys: the passphrase goes, and the
 // password moves to its new key.
 func TestUntickedKeyFileDeletesOldSecrets(t *testing.T) {
+	t.Parallel()
 	a, sec, saved := sshKeychainApp(t)
 	cn := a.conns[0]
 	a.openConnForm(cn)
@@ -96,6 +98,7 @@ func TestUntickedKeyFileDeletesOldSecrets(t *testing.T) {
 // With its secret from a command, a refused SSH sign-in points at the
 // command, the field there is.
 func TestSSHCommandRefusalPointsAtCommand(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Name, f.envChosen = "c", true
@@ -117,6 +120,7 @@ func TestSSHCommandRefusalPointsAtCommand(t *testing.T) {
 // The SSH secrets' note names only the accounts Save will keep: not one
 // under a way turned off.
 func TestSSHNoteListsOnlySavedSecrets(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	_, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Name = "c"
@@ -132,6 +136,7 @@ func TestSSHNoteListsOnlySavedSecrets(t *testing.T) {
 // In the sheet's test agreement too, a hop listing its facts does not
 // say its own line beside them.
 func TestSheetAgreementHopHasNoDuplicateLine(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cfg := billing
 	cfg.SSH.Host, cfg.SSH.Port = "127.0.0.1", 1
@@ -191,6 +196,7 @@ func clickChip(t *testing.T, tt *ui.Tester, name string) {
 // Sign in with is three chips and Jump hosts: each shows only its own
 // fields, and the chips are check boxes.
 func TestSSHSignInChips(t *testing.T) {
+	t.Parallel()
 	_, tt, f := sshSheet(t)
 	for _, name := range []string{"SSH agent", "Key file", "Password", "Jump hosts…"} {
 		if box, ok := tt.AccessByRole(ui.RoleCheckBox, name); !ok || box.Checked {
@@ -234,6 +240,7 @@ func TestSSHSignInChips(t *testing.T) {
 // A saved connection's SSH sign-in, opened and saved untouched, saves
 // what it saved before, whatever ways it signs in with.
 func TestSSHSignInSavesWhatIsShown(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		ssh  db.SSHConfig
@@ -266,6 +273,7 @@ func TestSSHSignInSavesWhatIsShown(t *testing.T) {
 // A chip off clears its ways' values on Save; while the sheet is open,
 // turning it on again brings back what was typed.
 func TestSSHChipOffClearsOnSave(t *testing.T) {
+	t.Parallel()
 	a, tt, f := sshSheet(t)
 	f.sshKey, f.sshPassword, f.sshJump = true, true, true
 	f.cfg.SSH.KeyPath, f.cfg.SSH.KeyPassphrase, f.cfg.SSH.Password, f.cfg.SSH.Jump = "~/.ssh/id", "pp", "sp", "jump"
@@ -287,6 +295,7 @@ func TestSSHChipOffClearsOnSave(t *testing.T) {
 // Turned off and on again while the sheet is open, a chip keeps what was
 // typed under it.
 func TestSSHChipKeepsTypedWhileOpen(t *testing.T) {
+	t.Parallel()
 	_, tt, f := sshSheet(t)
 	clickChip(t, tt, "Key file")
 	tt.Frame()
@@ -304,11 +313,12 @@ func TestSSHChipKeepsTypedWhileOpen(t *testing.T) {
 // A secret the keychain could not read keeps its chip on, with the
 // warning under its field.
 func TestSSHUnreadSecretKeepsChipOn(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cfg := db.Config{ID: "c", Name: "c", Engine: db.Postgres, Host: "db", Env: db.Development,
 		SSH: db.SSHConfig{Enabled: true, Host: "bastion", User: "deploy"}}
 	cn := addConn(a, cfg)
-	tt := ui.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(a.view, 1200, 840)
 	a.openConnForm(cn)
 	f := a.dialogSlots.connForm
 	f.unread = map[string]error{"ssh-password": errors.New("the keychain is locked"), "ssh-passphrase": errors.New("the keychain is locked")}
@@ -323,6 +333,7 @@ func TestSSHUnreadSecretKeepsChipOn(t *testing.T) {
 // A command printing a key's passphrase leaves no SSH password to give:
 // the Password chip is unavailable while Key file is on.
 func TestSSHCommandWithKeyDisablesPassword(t *testing.T) {
+	t.Parallel()
 	_, tt, f := sshSheet(t)
 	f.sshSource, f.sshKey = sshSources[1], true
 	f.cfg.SSH.KeyPath, f.cfg.SSH.PasswordCommand = "~/.ssh/id", `op read "op://Vault/Bastion/passphrase"`
@@ -345,6 +356,7 @@ func TestSSHCommandWithKeyDisablesPassword(t *testing.T) {
 // A hop of the agreement that lists its facts does not also say its own
 // line: each fact once. The facts themselves are as before.
 func TestAgreementHopHasNoDuplicateLine(t *testing.T) {
+	t.Parallel()
 	a, tt := surfaceApp(t, false, 1200, 840)
 	cfg := billing
 	cfg.Proxy = db.ProxyConfig{Kind: "socks5", Host: "proxy.example.com", Port: 1080, User: "me"}

@@ -34,7 +34,7 @@ func surfaceApp(t *testing.T, dark bool, w, h int) (*App, *ui.Tester) {
 	if dark {
 		a.settings.Theme = "dark"
 	}
-	tt := ui.NewTester(a.view, w, h)
+	tt := testutil.NewTester(a.view, w, h)
 	tt.SetDark(dark)
 	return a, tt
 }
@@ -49,6 +49,7 @@ func settleSurface(tt *ui.Tester) {
 // Every row the agreement lists, where a password goes and the care
 // taken, is on the surface, a changed one marked; none holds a secret.
 func TestConnectSurfaceShowsEveryTrustDetail(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name          string
 		dark, changed bool
@@ -98,6 +99,7 @@ func TestConnectSurfaceShowsEveryTrustDetail(t *testing.T) {
 // The keychain is offered only when it lost the password, and then
 // the question says so.
 func TestConnectSurfaceKeepOnlyWhenLost(t *testing.T) {
+	t.Parallel()
 	a, tt := surfaceApp(t, false, 1200, 840)
 	cfg := billing
 	cfg.AskPassword = true
@@ -129,6 +131,7 @@ func TestConnectSurfaceKeepOnlyWhenLost(t *testing.T) {
 // Connections asking at once take turns, the surface counting them;
 // once answered, the hops tick, and Stop stops the connect.
 func TestConnectSurfaceCounts(t *testing.T) {
+	t.Parallel()
 	a, tt := surfaceApp(t, false, 1200, 840)
 	s := sshtest.Start(t, "secret", nil)
 	a.appKnownHosts = filepath.Join(t.TempDir(), "known_hosts")
@@ -172,6 +175,7 @@ func TestConnectSurfaceCounts(t *testing.T) {
 // Edit Connection on a failure opens the sheet with its hop failed and
 // the caret in the field the cause points at.
 func TestConnectSurfaceEditOpensSheetAtField(t *testing.T) {
+	t.Parallel()
 	a, tt := surfaceApp(t, false, 1200, 840)
 	cn := addConn(a, refused)
 	a.Connect(cn, nil)
@@ -194,6 +198,7 @@ func TestConnectSurfaceEditOpensSheetAtField(t *testing.T) {
 
 // The failures the mocks draw: the main button follows the cause.
 func TestConnectSurfaceFailureLooks(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, err string
 		kind      db.ProblemKind
@@ -224,6 +229,7 @@ func TestConnectSurfaceFailureLooks(t *testing.T) {
 
 // The new and the changed host keys, as the surface shows them.
 func TestConnectSurfaceHostKeyLooks(t *testing.T) {
+	t.Parallel()
 	a, tt := surfaceApp(t, false, 1200, 840)
 	cn, s := sshBehind(t, a)
 	cn.Config.Env, cn.Config.Name = db.Staging, "Ledger"
@@ -252,6 +258,7 @@ func TestConnectSurfaceHostKeyLooks(t *testing.T) {
 // Test Connection asks a password asked every time in the route panel,
 // for that test only, not over the sheet.
 func TestTestAsksPasswordInPanel(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Name, f.cfg.Host, f.cfg.User, f.port, f.envChosen = "Billing", "127.0.0.1", "app", "1", true
@@ -277,6 +284,7 @@ func TestTestAsksPasswordInPanel(t *testing.T) {
 // A test that meets a new SSH host key offers it on the tunnel's hop:
 // trusted as a connect trusts it, the test runs again.
 func TestTestOffersHostKey(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn, s := sshBehind(t, a)
 	cn.Config.Env, cn.Config.Name = db.Staging, "Ledger"
@@ -309,6 +317,7 @@ func TestTestOffersHostKey(t *testing.T) {
 // Testing an edited shared connection asks the agreement in the panel,
 // what changed marked; Agree and Test records it as before, and tests.
 func TestTestAsksAgreementInPanel(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cfg := billing
 	cfg.SSH.Host, cfg.SSH.Port = "127.0.0.1", 1
@@ -349,6 +358,7 @@ func TestTestAsksAgreementInPanel(t *testing.T) {
 // In a window too narrow for the route panel, the test's question takes
 // the line over the buttons.
 func TestNarrowWindowAsksInLine(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 900, 700, nil)
 	f.cfg.Name, f.cfg.Host, f.cfg.User, f.port, f.envChosen = "Billing", "127.0.0.1", "app", "1", true
@@ -372,6 +382,7 @@ func TestNarrowWindowAsksInLine(t *testing.T) {
 // Save and Connect in place asks a password the keychain lost on the
 // route, and its hops go on ticking once it is given.
 func TestSaveAndConnectTicksThroughPassword(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	proxy := proxytest.SOCKS5(t, "me", "secret")
 	cfg := refused
@@ -402,6 +413,7 @@ func TestSaveAndConnectTicksThroughPassword(t *testing.T) {
 // Save and Connect asks a new SSH host key on the route, not over the
 // sheet; trusted, the connect goes on there.
 func TestSaveAndConnectAsksHostKeyInPanel(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn, s := sshBehind(t, a)
 	tt, _ := openSheet(t, a, 1200, 840, cn)
@@ -477,6 +489,7 @@ func TestTestHostKeyTrustIsAudited(t *testing.T) {
 // password the keychain lost still offers the keychain, and unticked,
 // keeps nothing.
 func TestNarrowWindowShowsKeepChoice(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cfg := refused
 	cfg.Name, cfg.Env = "Billing", db.Staging
@@ -517,6 +530,7 @@ func TestNarrowWindowShowsKeepChoice(t *testing.T) {
 // A new host key the test was not let trust is said to be not trusted
 // yet, not changed.
 func TestDeclinedHostKeySaysNotTrusted(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn, _ := sshBehind(t, a)
 	tt, f := openSheet(t, a, 1200, 840, cn)

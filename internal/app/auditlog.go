@@ -121,8 +121,7 @@ const trafficTextMax = 4096
 // redacted as it is written, not as it is sent; the values sent apart are
 // counted, not kept.
 func (a *App) recordSent(cfg *db.Config, s db.Sent) {
-	p := a.projectOf(cfg)
-	if p == nil || p.Audit == nil {
+	if cfg == nil {
 		return
 	}
 	connConfig := *cfg
@@ -132,6 +131,12 @@ func (a *App) recordSent(cfg *db.Config, s db.Sent) {
 		for i, arg := range s.Redis {
 			s.Redis[i] = cutText(arg)
 		}
+	}
+	a.audit.mu.Lock()
+	defer a.audit.mu.Unlock()
+	p := a.projectByIDLocked(connConfig.ID)
+	if p == nil || p.Audit == nil {
+		return
 	}
 	p.Audit.Traffic(func() audit.Event {
 		e := audit.Event{Database: s.Database, Statement: s.Text, DurationMS: s.Took.Milliseconds(), Err: s.Err}
@@ -228,8 +233,12 @@ func (a *App) projectOf(cfg *db.Config) *project.Project {
 	}
 	a.audit.mu.Lock()
 	defer a.audit.mu.Unlock()
+	return a.projectByIDLocked(cfg.ID)
+}
+
+func (a *App) projectByIDLocked(id string) *project.Project {
 	for prefix, p := range a.audit.projects {
-		if strings.HasPrefix(cfg.ID, prefix) {
+		if strings.HasPrefix(id, prefix) {
 			return p
 		}
 	}

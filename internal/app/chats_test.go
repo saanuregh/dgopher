@@ -11,17 +11,16 @@ import (
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/chat/chattest"
 	"dgopher/internal/ui/query"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // The AI chat key with no editor in front opens one on the connection in
 // front, with its chat; with an editor in front, it is that editor's.
 func TestToggleChatOpensEditor(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	chattest.FakeAgent(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1300, 800)
+	tt := testutil.NewTester(a.view, 1300, 800)
 	tt.Frame()
 	a.toggleChat()
 	tt.Frame()
@@ -41,6 +40,7 @@ func TestToggleChatOpensEditor(t *testing.T) {
 // An editor's chat comes back after a restart, open as it was, to
 // continue its session.
 func TestChatKeptAcrossRestart(t *testing.T) {
+	t.Parallel()
 	chattest.FakeAgent(t)
 	cfgDir := t.TempDir()
 	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
@@ -53,7 +53,7 @@ func TestChatKeptAcrossRestart(t *testing.T) {
 	}
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	a.saveProject(p)
-	tt := ui.NewTester(a.view, 1300, 800)
+	tt := testutil.NewTester(a.view, 1300, 800)
 	connectNow(t, a, tt, cn)
 	a.toggleChat()
 	q := a.ActiveTab().(*query.Tab)

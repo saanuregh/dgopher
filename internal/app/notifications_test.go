@@ -19,8 +19,9 @@ import (
 // Two toasts asked for in one frame both show: the second does not
 // replace the first.
 func TestTwoToastsInOneFrameBothShow(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	a.Toast("First toast", "", nil)
 	a.Toast("Second toast", "", nil)
 	tt.Frame()
@@ -32,8 +33,9 @@ func TestTwoToastsInOneFrameBothShow(t *testing.T) {
 // Errors count as unread, toasts do not; opening the list shows every
 // notification and clears the count.
 func TestErrorsCountUnreadAndOpeningClears(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	a.ShowError("First problem", "first detail")
 	a.ShowError("Second problem", "second detail")
 	a.Toast("Saved the thing", "", nil)
@@ -59,6 +61,7 @@ func TestErrorsCountUnreadAndOpeningClears(t *testing.T) {
 
 // Only the newest notifications are kept.
 func TestNotificationsKeepNewest200(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
 	for i := range 201 {
 		a.note(notification{title: fmt.Sprint("note ", i)})
@@ -71,6 +74,7 @@ func TestNotificationsKeepNewest200(t *testing.T) {
 // A line of the standard logger becomes an error notification, its
 // secrets hidden.
 func TestLogLineBecomesRedactedNotification(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
 	restore := a.captureLog()
 	t.Cleanup(restore)
@@ -110,8 +114,9 @@ func TestCaptureLogRedactsStderr(t *testing.T) {
 
 // A notification keeps its error's hint, which shows as it is opened.
 func TestNotificationKeepsHint(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	a.ShowReport(widgets.ErrorReport{Title: "Some problem", Hint: "What it means.", Detail: "the raw text"})
 	a.alerts = nil // the dialog would cover the title bar
 	if len(a.notes.list) != 1 || a.notes.list[0].hint != "What it means." {
@@ -136,7 +141,7 @@ func TestNotificationKeepsHint(t *testing.T) {
 func TestBackgroundPanicNotedOnce(t *testing.T) {
 	a := newBareApp(t)
 	t.Cleanup(a.captureLog())
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	a.Background(func() func() { panic("boom") })
 	testutil.WaitFor(t, tt, "the error", func() bool { return a.frontAlert() != nil })
 	tt.Frame()
@@ -155,8 +160,9 @@ func TestBackgroundPanicNotedOnce(t *testing.T) {
 // Show Latest Error shows the newest error in a dialog without noting it
 // again; with no error yet it says so in a toast.
 func TestShowLatestErrorOpensDialog(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	a.ShowError("First problem", "first detail")
 	a.ShowError("Second problem", "second detail")
 	a.Toast("Saved the thing", "", nil)
@@ -175,7 +181,7 @@ func TestShowLatestErrorOpensDialog(t *testing.T) {
 	}
 
 	b := newBareApp(t)
-	bt := ui.NewTester(b.windowView(b.main), 1200, 760)
+	bt := testutil.NewTester(b.windowView(b.main), 1200, 760)
 	b.menuAction(keymap.ShowLatestError)()
 	bt.Frame()
 	if len(b.alerts) != 0 || !bt.HasText("No errors in this session") {
@@ -186,8 +192,9 @@ func TestShowLatestErrorOpensDialog(t *testing.T) {
 // The notifications' key opens the list with the keys in it: Down
 // highlights the newest, Enter shows it whole, Escape closes the list.
 func TestNotificationsByKeyboard(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	a.ShowError("First problem", "first detail")
 	a.ShowError("Second problem", "second detail")
 	a.alerts = nil
@@ -215,6 +222,7 @@ func TestNotificationsByKeyboard(t *testing.T) {
 
 // Showing the latest error again does not count another error as read.
 func TestShowLatestErrorCountsItOnce(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
 	a.ShowError("First problem", "first detail")
 	a.ShowError("Second problem", "second detail")
@@ -230,6 +238,7 @@ func TestShowLatestErrorCountsItOnce(t *testing.T) {
 // A report's dialog shows its text redacted, as its notification does: a
 // raw error may carry the statement that failed, password and all.
 func TestShowReportRedactsDialog(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
 	a.ShowReport(widgets.ErrorReport{Title: "Could not run it", Detail: "ALTER USER app WITH PASSWORD 'hunter2'"})
 	al := a.frontAlert()

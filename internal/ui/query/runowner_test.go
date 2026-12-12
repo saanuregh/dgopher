@@ -18,6 +18,7 @@ import (
 // results, coming after, go nowhere, and pinned results before them do
 // not shift where the run's end looks for its own.
 func TestNotebookReadAgainDuringRun(t *testing.T) {
+	t.Parallel()
 	text := "-- %%\nSELECT 1 AS one;\n\n-- %%\nSELECT 2 AS two;\n"
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1100, 800, text)
 	q.ToggleNotebook()
@@ -62,6 +63,7 @@ func TestNotebookReadAgainDuringRun(t *testing.T) {
 // Run All stops at a cell that fails in this run, not at an error pinned
 // from an earlier one.
 func TestRunAllPastPinnedError(t *testing.T) {
+	t.Parallel()
 	text := "-- %%\nSELECT * FROM missing;\n\n-- %%\nSELECT 2 AS two;\n"
 	a, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1100, 800, text)
 	a.Settings().ContinueOnError = false
@@ -95,10 +97,11 @@ func TestRunAllPastPinnedError(t *testing.T) {
 // Esc the editor takes, as Vim's to leave insert mode, does not cancel the
 // run; Esc the editor leaves does.
 func TestCancelQueryWaitsForTheEditor(t *testing.T) {
+	t.Parallel()
 	a := newFakeQueryHost(t)
 	a.Settings().Vim = true
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := New(a, cn, "", "q", "select 1")
 	q.Editor.Select(0, 0)
 	a.AddTab(q)
@@ -130,6 +133,7 @@ func TestCancelQueryWaitsForTheEditor(t *testing.T) {
 
 // Stop shows that it stops until the run ends.
 func TestStopShowsStopping(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1200, 760, "select 1")
 	cancelled := 0
 	q.Running, q.cancel = true, func() { cancelled++ }
@@ -152,6 +156,7 @@ func TestStopShowsStopping(t *testing.T) {
 
 // Nothing to run says so where the user looks, not only in Output.
 func TestNothingToRunToasts(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "-- a note\n")
 	q.Run(RunStatement)
 	tt.Frame()
@@ -162,6 +167,7 @@ func TestNothingToRunToasts(t *testing.T) {
 
 // A USE is found by its word, not by its letters inside another.
 func TestMayMoveDatabase(t *testing.T) {
+	t.Parallel()
 	for sql, want := range map[string]bool{
 		"SELECT cause FROM t":   false,
 		"SELECT 'use' AS x":     false,
@@ -182,6 +188,7 @@ func TestMayMoveDatabase(t *testing.T) {
 // The results of a run whose cell was dropped go to no cell: neither the
 // tab's nor, back from the script view, the first cell's.
 func TestDroppedCellRunBindsNowhere(t *testing.T) {
+	t.Parallel()
 	text := "-- %%\nSELECT 1 AS one;\n\n-- %%\nSELECT 2 AS two;\n"
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1100, 800, text)
 	q.ToggleNotebook()
@@ -206,6 +213,7 @@ func TestDroppedCellRunBindsNowhere(t *testing.T) {
 
 // Esc with the find bar open closes it before it cancels the run.
 func TestCancelQueryAfterFindBar(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "select 1")
 	testutil.WaitFor(t, tt, "the editor's focus", func() bool { return q.Editor.HasFocus() })
 	q.Editor.State.Find("select")
@@ -235,6 +243,7 @@ func TestCancelQueryAfterFindBar(t *testing.T) {
 // Run All goes on to the next cells when the running one is read again
 // from the file and dropped.
 func TestRunAllPastDroppedCell(t *testing.T) {
+	t.Parallel()
 	text := "-- %%\nSELECT 1 AS one;\n\n-- %%\nSELECT 2 AS two;\n\n-- %%\nSELECT 3 AS three;\n"
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1100, 800, text)
 	q.ToggleNotebook()

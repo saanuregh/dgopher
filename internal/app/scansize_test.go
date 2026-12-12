@@ -51,7 +51,7 @@ func lakeEditor(t *testing.T, n int, text string) (*App, *ui.Tester, *query.Tab)
 	writeParquet(t, s, "lake", "2026/orders.parquet", n)
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, localCredential(s))
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	_, q := filesEditor(t, a, tt, text)
 	return a, tt, q
 }
@@ -96,7 +96,7 @@ func TestCancelScanDoesNotRun(t *testing.T) {
 		return []query.ScanSize{{Files: 4182, Bytes: 38 << 30}}, nil
 	})
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	const stmt = "SELECT count(*) FROM 's3://clickstream/raw/**/*.parquet'"
 	cn, q := filesEditor(t, a, tt, stmt)
 	startRun(t, tt, q)
@@ -122,7 +122,7 @@ func TestHTTPSNotEstimated(t *testing.T) {
 		return nil, nil
 	})
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	const stmt = "SELECT 1 AS one WHERE 'https://example.com/a.csv' <> ''"
 	_, q := filesEditor(t, a, tt, stmt)
 	runAt(t, tt, q, "SELECT", query.RunStatement)
@@ -151,7 +151,7 @@ func TestEstimateTimeoutRunsWithoutAsking(t *testing.T) {
 		return nil, nil
 	})
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	const stmt = "SELECT 1 AS one WHERE 's3://lake/big/*.parquet' <> ''"
 	cn, q := filesEditor(t, a, tt, stmt)
 	startRun(t, tt, q)
@@ -183,7 +183,7 @@ func TestFooterGroupsFileCount(t *testing.T) {
 		return []query.ScanSize{{Files: 4182, Bytes: 1 << 20}}, nil
 	})
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	const stmt = "SELECT 1 AS one WHERE 's3://lake/big/*.parquet' <> ''"
 	_, q := filesEditor(t, a, tt, stmt)
 	startRun(t, tt, q)
@@ -201,7 +201,7 @@ func TestLocalQueryNoEstimate(t *testing.T) {
 		return nil, nil
 	})
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	_, q := filesEditor(t, a, tt, "SELECT 'local/orders.parquet' AS path")
 	runAt(t, tt, q, "SELECT", query.RunStatement)
 	testutil.WaitFor(t, tt, "the result", func() bool { return resultRows(tt, q, 1) })

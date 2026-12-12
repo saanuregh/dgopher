@@ -54,7 +54,7 @@ func TestWhatsNewShownOnceAfterUpgrade(t *testing.T) {
 	prev.TourDone, prev.LastSeenVersion = true, "0.7.3"
 	st := storeWithSettings(t, prev)
 	a := startApp(t, st)
-	tt := ui.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(a.view, 1280, 800)
 	testutil.WaitFor(t, tt, "the release notes", func() bool { return tt.HasText("What's New in DGopher 0.8.0") })
 	if !tt.HasText("Connection folders arrived.") || tt.HasText("Older notes.") {
 		t.Fatalf("the dialog shows otherwise than 0.8.0's notes: %q", tt.Texts())
@@ -111,7 +111,7 @@ func TestWhatsNewSilentOnDowngrade(t *testing.T) {
 func TestWhatsNewFromHelpMenu(t *testing.T) {
 	useRelease(t, "0.8.0", testChangelog)
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(a.view, 1280, 800)
 	tt.Frame()
 	if tt.HasText("What's New in DGopher 0.8.0") {
 		t.Fatal("the notes showed before they were asked for")
@@ -149,7 +149,7 @@ func TestWhatsNewShownWithoutTourWhenTabsRestored(t *testing.T) {
 	}
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	a.saveProject(p)
-	tt := ui.NewTester(a.view, 900, 600)
+	tt := testutil.NewTester(a.view, 900, 600)
 	newAppEditor(t, a, tt, cn, "SELECT 1;")
 	a.saveWorkspace(true)
 

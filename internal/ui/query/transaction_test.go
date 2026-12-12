@@ -31,7 +31,7 @@ func mysqlConfig() db.Config {
 // ranTimes counts the runs of a statement the host recorded.
 func ranTimes(a *fakeQueryHost, sql string) int {
 	n := 0
-	for _, e := range a.Events {
+	for _, e := range a.RecordedEvents() {
 		if e.Kind == audit.KindStatement && e.Statement == sql {
 			n++
 		}
@@ -180,7 +180,7 @@ func TestFailedApplyKeepsUserTransaction(t *testing.T) {
 		}
 		d.Close()
 		cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-		tt := ui.NewTester(a.view, 1200, 760)
+		tt := testutil.NewTester(a.view, 1200, 760)
 		q := newEditor(t, a, tt, cn, text)
 		testutil.WaitFor(t, tt, "the schemas", func() bool { return cn.DefaultSchema != "" })
 		try(t, a, tt, q, func() string { return sqliteValue(t, file, "SELECT count(*) FROM u WHERE label = 'mine'") })
@@ -314,6 +314,7 @@ func TestEndsTransactionAsksInEditor(t *testing.T) {
 // Commit refuses, and it holds no transaction of its own, so closing or
 // quitting leaves the transaction to its owner. The owner's end clears it.
 func TestSharedTransactionInsideTab(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, owner := openEditor(t, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"}, 1200, 760, "CREATE TABLE t (a INT);\n\nBEGIN;\n\nINSERT INTO t VALUES (1);")
 	runWith(t, tt, owner, "CREATE", RunScript)
 	if owner.Tx != db.TxOpen {
@@ -439,6 +440,7 @@ func TestLargeChangeHoldKeepsRefusal(t *testing.T) {
 // run. A tab that has run nothing since the transaction began is refused
 // too.
 func TestInsideTabRefusesCommit(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, owner := openEditor(t, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"}, 1200, 760, "CREATE TABLE t (a INT);\n\nBEGIN;\n\nINSERT INTO t VALUES (1);")
 	runWith(t, tt, owner, "CREATE", RunScript)
 	if owner.Tx != db.TxOpen {
@@ -477,6 +479,7 @@ func TestInsideTabRefusesCommit(t *testing.T) {
 // connection every session shares: the refusal before the run is checked
 // again before each such statement.
 func TestInsideTxBegunMidRunStopsRun(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, q := openEditor(t, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"}, 1200, 760, "")
 	testutil.WaitFor(t, tt, "the schemas", func() bool { return len(cn.Loading) == 0 })
 	ctx := context.Background()
@@ -528,6 +531,7 @@ func TestInsideTxBegunMidRunStopsRun(t *testing.T) {
 // run opened still shows and closing still asks, and a stopped Commit
 // tells what waited for it that it failed.
 func TestStoppedWorkReadsTxAgain(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "t.sqlite")
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -562,6 +566,7 @@ func TestStoppedWorkReadsTxAgain(t *testing.T) {
 // begin the one open now, sends nothing on Commit or Roll Back: it says
 // so, takes the transaction as it is, and audits no COMMIT or ROLLBACK.
 func TestStaleOwnerCannotEnd(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, owner := openEditor(t, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"}, 1200, 760, "CREATE TABLE t (a INT);\n\nBEGIN;\n\nINSERT INTO t VALUES (1);")
 	runWith(t, tt, owner, "CREATE", RunScript)
 	if owner.Tx != db.TxOpen {
@@ -980,6 +985,7 @@ func TestYugabyteDBProductionRunAllAsksSchemaChange(t *testing.T) {
 // Ending the transaction ends where they are the rows still to read and
 // closes their cursors, so nothing reads on past the transaction.
 func TestEndTxCancelsCutShortCursors(t *testing.T) {
+	t.Parallel()
 	a, tt, q, _ := numbersEditor(t, 300, "BEGIN;\n\nSELECT * FROM n;")
 	a.Settings().PageSize = 50
 	runWith(t, tt, q, "BEGIN", RunScript)

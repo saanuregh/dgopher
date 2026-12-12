@@ -39,18 +39,52 @@ func idleApp(t *testing.T, autoConnect bool) (*App, *ui.Tester, *connection.Conn
 	setup.SQL.Exec("INSERT INTO t VALUES (1), (2)")
 	setup.Close()
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file, AutoConnect: autoConnect})
-	return a, ui.NewTester(a.view, 1000, 700), cn
+	return a, testutil.NewTester(a.view, 1000, 700), cn
 }
 
-// stillConnected runs frames for d, failing if cn disconnects.
+// stillConnected advances the tester's clock by d, failing if cn disconnects.
 func stillConnected(t *testing.T, tt *ui.Tester, cn *connection.Conn, d time.Duration, why string) {
 	t.Helper()
-	for deadline := time.Now().Add(d); time.Now().Before(deadline); {
+	const step = 250 * time.Millisecond
+	for elapsed := time.Duration(0); elapsed < d; elapsed += step {
+		tt.Advance(min(step, d-elapsed))
 		tt.Frame()
 		if cn.Status != connection.StatusConnected {
 			t.Fatalf("disconnected %s", why)
 		}
-		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// stillConnectedWall runs frames over real wall time d while keeping the
+// tester's clock caught up to wall time (needed when checking
+// db.DB.LastUsed, which reads wall time), failing if cn disconnects.
+func stillConnectedWall(t *testing.T, tt *ui.Tester, cn *connection.Conn, d time.Duration, why string) {
+	t.Helper()
+	const step = 20 * time.Millisecond
+	check := func() {
+		if delta := time.Since(tt.Now()); delta > 0 {
+			tt.Advance(delta)
+		}
+		tt.Frame()
+		if cn.Status != connection.StatusConnected {
+			t.Fatalf("disconnected %s", why)
+		}
+	}
+	for deadline := time.Now().Add(d); time.Now().Before(deadline); {
+		check()
+		time.Sleep(step)
+	}
+	check()
+}
+
+// advanceIdle moves the tester's clock past limit so checkIdleConnections
+// disconnects an unheld connection without sleeping.
+func advanceIdle(t *testing.T, tt *ui.Tester, cn *connection.Conn, limit time.Duration) {
+	t.Helper()
+	tt.Advance(limit + time.Second)
+	tt.Frame()
+	if cn.Status != connection.StatusIdle {
+		t.Fatalf("did not disconnect idle (status %v); texts: %q", cn.Status, tt.Texts())
 	}
 }
 
@@ -58,13 +92,13 @@ func stillConnected(t *testing.T, tt *ui.Tester, cn *connection.Conn, d time.Dur
 // its rows, and does not connect it again while it shows: brought to the
 // front again, or at the next run, it does.
 func TestIdleConnectionDisconnects(t *testing.T) {
-	idleAfter(t, time.Second)
+	idleAfter(t, 10*time.Second)
 	a, tt, cn := idleApp(t, true)
 	q := newAppEditor(t, a, tt, cn, "SELECT a FROM t")
 	text := q.Editor.Text()
 	runAt(t, tt, q, "SELECT", query.RunStatement)
 	testutil.WaitFor(t, tt, "the result", func() bool { return resultRows(tt, q, 2) })
-	testutil.WaitFor(t, tt, "the idle disconnect", func() bool { return cn.Status == connection.StatusIdle })
+	advanceIdle(t, tt, cn, 10*time.Second)
 	if a.ActiveTab() != q || q.Editor.Text() != text || !resultRows(tt, q, 2) {
 		t.Fatalf("the editor or its rows went: %q", tt.Texts())
 	}
@@ -79,8 +113,8 @@ func TestIdleConnectionDisconnects(t *testing.T) {
 		t.Fatalf("not audited: %+v", auditEvents(t, a))
 	}
 	for range 10 {
+		tt.Advance(20 * time.Millisecond)
 		tt.Frame()
-		time.Sleep(20 * time.Millisecond)
 	}
 	if cn.Status != connection.StatusIdle {
 		t.Fatal("connected again by its editor showing")
@@ -106,7 +140,7 @@ func TestIdleConnectionDisconnects(t *testing.T) {
 
 // A run confirmed after its connection closed connects it again.
 func TestIdleConnectionConfirmedRunConnects(t *testing.T) {
-	idleAfter(t, time.Second)
+	idleAfter(t, 10*time.Second)
 	a, tt, cn := idleApp(t, false)
 	// Staging asks before the run; production asks inside it, which
 	// holds the connection.
@@ -115,7 +149,7 @@ func TestIdleConnectionConfirmedRunConnects(t *testing.T) {
 	q := newAppEditor(t, a, tt, cn, "CREATE TABLE u (a INT)")
 	runAt(t, tt, q, "CREATE", query.RunStatement)
 	testutil.WaitFor(t, tt, "the confirmation", func() bool { return a.confirm != nil })
-	testutil.WaitFor(t, tt, "the idle disconnect", func() bool { return cn.Status == connection.StatusIdle })
+	advanceIdle(t, tt, cn, 10*time.Second)
 	a.confirm.OnConfirm()
 	a.confirm = nil
 	testutil.WaitFor(t, tt, "the create", func() bool {
@@ -130,7 +164,8 @@ func TestIdleConnectionWaitsForTransaction(t *testing.T) {
 	_, tt, q, _ := txApp(t, 0)
 	stillConnected(t, tt, q.Conn, 2500*time.Millisecond, "with a transaction open")
 	q.FinishTx(false, func(error) {})
-	testutil.WaitFor(t, tt, "the idle disconnect", func() bool { return q.Conn.Status == connection.StatusIdle })
+	testutil.WaitFor(t, tt, "the transaction closed", func() bool { return !q.OpenTx() })
+	advanceIdle(t, tt, q.Conn, time.Second)
 }
 
 // A tab other than an editor keeps its connection, which it cannot do
@@ -144,13 +179,14 @@ func TestIdleConnectionKeptByOtherTab(t *testing.T) {
 	testutil.WaitFor(t, tt, "the table", func() bool { return a.current.tabs().Len() == 1 })
 	stillConnected(t, tt, cn, 2500*time.Millisecond, "under an open table")
 	a.closeTab(a.current.tabs().ActiveIndex())
-	testutil.WaitFor(t, tt, "the idle disconnect", func() bool { return cn.Status == connection.StatusIdle })
+	advanceIdle(t, tt, cn, time.Second)
 	sidebarStaysDisconnected(t, a, tt, cn)
 }
 
 // An open connection disconnected in the sidebar stays open there, and
 // disconnected: closed and opened again, it connects.
 func TestSidebarDisconnectStays(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := idleApp(t, false)
 	a.nav.expand(navNode{kind: nodeConn, conn: cn.Config.ID})
 	testutil.WaitFor(t, tt, "the connection as it opens", func() bool { return cn.Status == connection.StatusConnected })
@@ -164,8 +200,8 @@ func sidebarStaysDisconnected(t *testing.T, a *App, tt *ui.Tester, cn *connectio
 	t.Helper()
 	node := navNode{kind: nodeConn, conn: cn.Config.ID}
 	for range 10 {
+		tt.Advance(20 * time.Millisecond)
 		tt.Frame()
-		time.Sleep(20 * time.Millisecond)
 	}
 	if cn.Status != connection.StatusIdle || !a.nav.tree.Open.Has(node) || !slices.Contains(tt.Texts(), "Not connected") {
 		t.Fatalf("connected again by the sidebar, or closed there: %v, open %v, %q", cn.Status, a.nav.tree.Open.Has(node), tt.Texts())
@@ -185,7 +221,7 @@ func TestIdleConnectionKeptByDialog(t *testing.T) {
 	a.dialogSlots.copying = &copyDialog{open: true, from: cn}
 	stillConnected(t, tt, cn, 2500*time.Millisecond, "under an open copy dialog")
 	a.dialogSlots.copying = nil
-	testutil.WaitFor(t, tt, "the idle disconnect", func() bool { return cn.Status == connection.StatusIdle })
+	advanceIdle(t, tt, cn, time.Second)
 }
 
 // The idle time counts from the last statement.
@@ -194,19 +230,21 @@ func TestIdleConnectionCountsRecentUse(t *testing.T) {
 	a, tt, cn := idleApp(t, false)
 	q := newAppEditor(t, a, tt, cn, "SELECT a FROM t")
 	runAt(t, tt, q, "SELECT", query.RunStatement)
-	stillConnected(t, tt, cn, 2*time.Second, "within the limit")
+	stillConnectedWall(t, tt, cn, 2*time.Second, "within the limit")
 	runAt(t, tt, q, "SELECT", query.RunStatement)
-	stillConnected(t, tt, cn, 1500*time.Millisecond, "soon after a statement")
+	stillConnectedWall(t, tt, cn, 2*time.Second, "soon after a statement")
+	advanceIdle(t, tt, cn, 3*time.Second)
 }
 
 // The form keeps a connection's idle limit in minutes, Never as -1, for
 // servers only; changing it does not reconnect.
 func TestConnFormIdleConnection(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := &connection.Conn{Config: db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "h", Env: db.Production, IdleConnectionTimeout: 5400}, Project: a.projects[0]}
 	a.openConnForm(cn)
 	f := a.dialogSlots.connForm
-	tt := ui.NewTester(a.view, 1000, 1400)
+	tt := testutil.NewTester(a.view, 1000, 1400)
 	tt.Frame()
 	if !tt.HasText("1 changed") {
 		t.Fatalf("the Options heading does not count the limit: %q", tt.Texts())

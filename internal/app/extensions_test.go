@@ -112,7 +112,7 @@ func TestCancelLeavesErrorWithDownloadButton(t *testing.T) {
 	duckhome.Isolate(t)
 	installs := fakeInstall(t)
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	_, q := filesEditor(t, a, tt, s3Query)
 	runAt(t, tt, q, "SELECT", query.RunStatement)
 	testutil.WaitFor(t, tt, "the question", func() bool { return tt.HasText(extensionTitle) })
@@ -145,7 +145,7 @@ func TestOneDialogForSeveralExtensions(t *testing.T) {
 	duckhome.Isolate(t)
 	installs := fakeInstall(t)
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	cn := filesConn(a)
 	connectNow(t, a, tt, cn)
 	ran := 0
@@ -181,7 +181,7 @@ func TestDownloadFailureOffersRetry(t *testing.T) {
 	duckhome.Isolate(t)
 	installs := fakeInstall(t, errors.New(`INSTALL httpfs: IO Error: Failed to download extension "httpfs" at URL "http://extensions.duckdb.org/v2.0.1/linux_amd64/httpfs.duckdb_extension.gz"`))
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	cn := filesConn(a)
 	connectNow(t, a, tt, cn)
 	ran := 0
@@ -222,7 +222,7 @@ func TestStopEndsDownload(t *testing.T) {
 	}
 	t.Cleanup(func() { installExtensions = old })
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	cn := filesConn(a)
 	connectNow(t, a, tt, cn)
 	ran := 0
@@ -256,7 +256,7 @@ func TestDownloadConnectFailureShowsError(t *testing.T) {
 	duckhome.Isolate(t)
 	installs := fakeInstall(t)
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	cn := addConn(a, db.Config{ID: "gone", Name: "gone", Engine: db.DuckDB, Database: filepath.Join(t.TempDir(), "gone.duckdb"), Env: db.Development})
 	a.askExtensions(cn, []string{"httpfs"}, "Run", func() { t.Error("ran without a connection") })
 	testutil.WaitFor(t, tt, "the question", func() bool { return tt.HasText("Download and Run") })
@@ -284,7 +284,7 @@ func TestDownloadTimesOut(t *testing.T) {
 	extensionsTimeout = 50 * time.Millisecond
 	t.Cleanup(func() { installExtensions, extensionsTimeout = old, oldTimeout })
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	cn := filesConn(a)
 	connectNow(t, a, tt, cn)
 	a.askExtensions(cn, []string{"httpfs"}, "Run", func() { t.Error("ran after the timeout") })
@@ -308,7 +308,7 @@ func TestReloadFailureShown(t *testing.T) {
 	t.Cleanup(func() { extensionsTimeout = oldTimeout })
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeKeys)
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	cn := filesConn(a)
 	connectNow(t, a, tt, cn)
 	ran := 0
@@ -332,7 +332,7 @@ func TestAskedOncePerRun(t *testing.T) {
 	duckhome.Isolate(t)
 	installs := fakeInstall(t) // succeeds, installing nothing
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	cn, q := filesEditor(t, a, tt, s3Query)
 	runAt(t, tt, q, "SELECT", query.RunStatement)
 	testutil.WaitFor(t, tt, "the question", func() bool { return tt.HasText("Download and Run") })
@@ -359,7 +359,7 @@ func TestDownloadRerunsFromFailedStatement(t *testing.T) {
 	duckhome.Isolate(t)
 	installs := fakeInstall(t) // succeeds, installing nothing
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	const create = "CREATE TABLE t AS SELECT 1 AS one"
 	const read = "SELECT * FROM 's3://lake/a.parquet'"
 	cn, q := filesEditor(t, a, tt, create+";\n"+read+";\n")
@@ -389,7 +389,7 @@ func TestNoQuestionOffDuckDB(t *testing.T) {
 	duckhome.Isolate(t)
 	fakeInstall(t)
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	connectNow(t, a, tt, cn)
 	// SQLite's error quotes the name, which reads as DuckDB's would.
@@ -424,7 +424,7 @@ func TestTypedS3QueryAsksForHttpfsThenRuns(t *testing.T) {
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, cloudstorage.Credential{ID: "local", Name: "Local S3", Kind: cloudstorage.S3Compatible, Scope: "s3://lake/", SignIn: cloudstorage.Keys,
 		KeyID: s3server.KeyID, Secret: s3server.Secret, Region: s3server.Region, Endpoint: s.Endpoint, PathStyle: true, NoTLS: true})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	const typed = "SELECT * FROM 's3://lake/a.parquet'"
 	_, q := filesEditor(t, a, tt, typed)
 	runAt(t, tt, q, "SELECT", query.RunStatement)
@@ -464,7 +464,7 @@ func TestDownloadShowsEachStep(t *testing.T) {
 	}
 	t.Cleanup(func() { installExtensions = old })
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	cn := filesConn(a)
 	connectNow(t, a, tt, cn)
 	ran := 0

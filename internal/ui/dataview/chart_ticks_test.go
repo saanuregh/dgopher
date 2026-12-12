@@ -6,12 +6,14 @@ import (
 	"time"
 
 	"dgopher/internal/db"
+	"dgopher/internal/testutil"
 	"github.com/egoist/mygo/ui"
 )
 
 // Ticks come back, a bounded number of them, for any finite range: equal
 // bounds, ranges too narrow for float64 to step through, and huge ones.
 func TestNiceTicksBoundedForAnyFiniteRange(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		lo, hi float64
 	}{
@@ -39,6 +41,7 @@ func TestNiceTicksBoundedForAnyFiniteRange(t *testing.T) {
 // A chart skips NaN and ±Inf values, which have no place on an axis, and
 // draws the rest.
 func TestChartIgnoresNonFiniteValues(t *testing.T) {
+	t.Parallel()
 	src := &Source{Cols: []db.ColumnInfo{{Name: "x", Type: "FLOAT8"}, {Name: "y", Type: "FLOAT8"}}}
 	for i, v := range []float64{math.NaN(), math.Inf(1), 3, math.Inf(-1), 5} {
 		src.Rows = append(src.Rows, []any{float64(i), v})
@@ -46,7 +49,7 @@ func TestChartIgnoresNonFiniteValues(t *testing.T) {
 	src.Rows = append(src.Rows, []any{math.NaN(), 7.0})
 	for kind := range chartKinds {
 		s := Chart{}
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := testutil.NewTester(func(c *ui.Context) {
 			if s.colsOf == "" {
 				s.detect(src)
 				s.kind = kind

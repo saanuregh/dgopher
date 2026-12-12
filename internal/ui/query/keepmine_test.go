@@ -12,6 +12,7 @@ import (
 // Keep Mine writes a file inside the project at once, and asks first, with
 // the full path, for one outside it.
 func TestKeepMineOutsideAsks(t *testing.T) {
+	t.Parallel()
 	a, _, cn, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 1;")
 	conflicted := func(path string) {
 		os.WriteFile(path, []byte("theirs"), 0o644)
@@ -45,6 +46,7 @@ func TestKeepMineOutsideAsks(t *testing.T) {
 // as a clone may hold, counts as outside: Keep Mine asks, naming where
 // the link goes, before writing through it.
 func TestKeepMineDanglingSymlinkAsks(t *testing.T) {
+	t.Parallel()
 	a, _, cn, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 1;")
 	planted := filepath.Join(t.TempDir(), "planted.txt")
 	link := filepath.Join(cn.Project.Dir, "notes.sql")

@@ -272,6 +272,7 @@ func TestReadAsideRollsBackToSavepoint(t *testing.T) {
 	if _, err := s.Exec(ctx, `INSERT INTO t VALUES (1)`); err != nil {
 		t.Fatal(err)
 	}
+	sent := captureSends(t, "aside.sqlite")
 	failed := errors.New("the read failed")
 	err := s.ReadAside(ctx, func(ctx context.Context) error {
 		if _, err := s.Exec(ctx, `INSERT INTO t VALUES (2)`); err != nil {
@@ -282,12 +283,23 @@ func TestReadAsideRollsBackToSavepoint(t *testing.T) {
 	if !errors.Is(err, failed) {
 		t.Fatalf("ReadAside: %v", err)
 	}
+	expectSent(t, sent, "failed read",
+		"SAVEPOINT "+readAsideSavepoint,
+		"INSERT INTO t VALUES (2)",
+		"ROLLBACK TO SAVEPOINT "+readAsideSavepoint,
+		"RELEASE SAVEPOINT "+readAsideSavepoint,
+	)
 	if err := s.ReadAside(ctx, func(ctx context.Context) error {
 		_, err := s.Exec(ctx, `INSERT INTO t VALUES (3)`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
+	expectSent(t, sent, "succeeded read",
+		"SAVEPOINT "+readAsideSavepoint,
+		"INSERT INTO t VALUES (3)",
+		"RELEASE SAVEPOINT "+readAsideSavepoint,
+	)
 	if s.Tx() != TxOpen {
 		t.Fatalf("transaction %v", s.Tx())
 	}

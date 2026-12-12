@@ -31,7 +31,7 @@ func txApp(t *testing.T, idle int) (*App, *ui.Tester, *query.Tab, string) {
 	setup.SQL.Exec("CREATE TABLE t (a INT)")
 	setup.Close()
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file, Commit: db.CommitManual, IdleTxTimeout: idle})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := newAppEditor(t, a, tt, cn, "INSERT INTO t VALUES (1)")
 	runAt(t, tt, q, "INSERT", query.RunStatement)
 	if !q.OpenTx() {
@@ -53,6 +53,7 @@ func rowsIn(t *testing.T, file string) string {
 }
 
 func TestCloseAsksCommitOrRollback(t *testing.T) {
+	t.Parallel()
 	for _, commit := range []bool{true, false} {
 		a, tt, q, file := txApp(t, 0)
 		a.closeTab(a.current.tabs().ActiveIndex())
@@ -86,6 +87,7 @@ func TestCloseAsksCommitOrRollback(t *testing.T) {
 // rolled back, as the prompt's Roll Back would. A quit it starts otherwise
 // still asks.
 func TestSessionEndRollsBackWithoutAsking(t *testing.T) {
+	t.Parallel()
 	a, tt, _, file := txApp(t, 0)
 	if a.quitAllowed(false) || a.closing == nil {
 		t.Fatal("a quit the system started did not ask")
@@ -99,6 +101,7 @@ func TestSessionEndRollsBackWithoutAsking(t *testing.T) {
 }
 
 func TestQuitAsksAboutOpenTransactions(t *testing.T) {
+	t.Parallel()
 	a, tt, _, file := txApp(t, 0)
 	quit := false
 	if a.requestQuit(func() { quit = true }) || a.closing == nil {
@@ -127,8 +130,9 @@ func TestQuitAsksAboutOpenTransactions(t *testing.T) {
 // A question that ends something names what ends on its button, never a
 // bare "Close".
 func TestAskDiscardNamesItsAction(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	deleted := false
 	a.AskDiscard("Delete session:1?", "The key and its value are removed.", "Delete", func() { deleted = true })
 	tt.Frame()
@@ -145,6 +149,7 @@ func TestAskDiscardNamesItsAction(t *testing.T) {
 }
 
 func TestIdleTransactionRollsBack(t *testing.T) {
+	t.Parallel()
 	a, tt, q, file := txApp(t, 13) // warned three seconds after its last use
 	testutil.WaitFor(t, tt, "the warning", func() bool { return a.idleWarn != nil })
 	testutil.Snapshot(t, tt, "idle-transaction")
@@ -188,6 +193,7 @@ func TestBusyTransactionIsNotIdle(t *testing.T) {
 }
 
 func TestOpenTransactionsIndicator(t *testing.T) {
+	t.Parallel()
 	a, tt, q, _ := txApp(t, 0)
 	tt.Frame()
 	if !testutil.HasTextContaining(tt, "1 open transaction") {
@@ -203,9 +209,10 @@ func TestOpenTransactionsIndicator(t *testing.T) {
 
 // A confirmation asked while another is shown waits its turn.
 func TestConfirmationsQueue(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	cancelled := false
 	first := a.AskConfirm(cn, safety.Verdict{Reasons: []string{"one"}}, "First?", "Run", "", func() {})
 	first.OnCancel = func() { cancelled = true }
@@ -229,9 +236,10 @@ func TestConfirmationsQueue(t *testing.T) {
 // quit prompt and the idle warning name the owner alone, and closing
 // another tab leaves the transaction alone.
 func TestSharedTransactionOwner(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:", IdleTxTimeout: 13})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	owner := newAppEditor(t, a, tt, cn, "CREATE TABLE t (a INT);\n\nBEGIN;\n\nINSERT INTO t VALUES (1);\n\nINSERT INTO t VALUES (2);")
 	runAt(t, tt, owner, "CREATE", query.RunStatement)
 	runAt(t, tt, owner, "BEGIN", query.RunStatement)
@@ -318,9 +326,10 @@ func runAt(t *testing.T, tt *ui.Tester, q *query.Tab, at string, mode query.RunM
 // status bar's count, the close and quit prompts and the idle warning; a
 // statement of a tab inside it that fails it shows the owner it failed.
 func TestOwnerSeesOtherTabCommit(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:", IdleTxTimeout: 13})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	owner := newAppEditor(t, a, tt, cn, "CREATE TABLE t (a INT PRIMARY KEY);\n\nBEGIN;\n\nINSERT INTO t VALUES (1);")
 	runAt(t, tt, owner, "CREATE", query.RunScript)
 	if !owner.OpenTx() || owner.CloseReason() == "" {
@@ -376,7 +385,7 @@ func TestOwnerSeesOtherTabCommit(t *testing.T) {
 func TestSharedIdleCountsInsideWork(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:", IdleTxTimeout: 11}) // warned a second after the last use
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	owner := newAppEditor(t, a, tt, cn, "CREATE TABLE t (a INT);\n\nBEGIN;\n\nINSERT INTO t VALUES (1);")
 	runAt(t, tt, owner, "CREATE", query.RunScript)
 	if !owner.OpenTx() {

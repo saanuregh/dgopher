@@ -47,6 +47,7 @@ func slowSizing(t *testing.T, h *fakeQueryHost) (started <-chan struct{}, releas
 // Run is refused, and shows what the tab is doing; once sized, the run
 // that asked goes on, alone.
 func TestRunRefusedWhileSizing(t *testing.T) {
+	t.Parallel()
 	h, tt, _, q := openEditor(t, db.Config{ID: sizingTestConn, Name: sizingTestConn, Engine: db.SQLite, Database: ":memory:"}, 1100, 800,
 		cloudRead+";\n"+localRead+";\n")
 	started, release := slowSizing(t, h)
@@ -76,6 +77,7 @@ func TestRunRefusedWhileSizing(t *testing.T) {
 // In a notebook, the cell whose run was sized gets its results, though
 // another cell was run meanwhile.
 func TestNotebookSizingRunsAskingCell(t *testing.T) {
+	t.Parallel()
 	h, tt, _, q := openEditor(t, db.Config{ID: sizingTestConn, Name: sizingTestConn, Engine: db.SQLite, Database: ":memory:"}, 1100, 900,
 		"-- %%\n"+cloudRead+";\n\n-- %%\n"+localRead+";\n")
 	q.ToggleNotebook()
@@ -104,6 +106,7 @@ func TestNotebookSizingRunsAskingCell(t *testing.T) {
 // While a run's cloud files are sized, the tab shows it as it shows a
 // run going on: a Stop, and what is being done.
 func TestSizingShowsState(t *testing.T) {
+	t.Parallel()
 	h, tt, _, q := openEditor(t, db.Config{ID: sizingTestConn, Name: sizingTestConn, Engine: db.SQLite, Database: ":memory:"}, 1100, 800, cloudRead+";\n")
 	started, _ := slowSizing(t, h)
 	q.Run(RunStatement)
@@ -115,6 +118,7 @@ func TestSizingShowsState(t *testing.T) {
 // Stop, or Cancel Query's key, during the sizing ends it: the run does
 // not start, and the tab is idle again.
 func TestStopSizingDoesNotRun(t *testing.T) {
+	t.Parallel()
 	for _, how := range []string{"button", "key"} {
 		t.Run(how, func(t *testing.T) {
 			h, tt, _, q := openEditor(t, db.Config{ID: sizingTestConn, Name: sizingTestConn, Engine: db.SQLite, Database: ":memory:"}, 1100, 800, cloudRead+";\n")

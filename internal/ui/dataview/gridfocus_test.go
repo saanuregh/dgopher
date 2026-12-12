@@ -9,6 +9,7 @@ import (
 // A cell edited in place and kept with Enter leaves the keys with the
 // grid: the next arrow moves the chosen cell.
 func TestKeysReturnToTheGridAfterAnEdit(t *testing.T) {
+	t.Parallel()
 	_, tt, tb, _ := openNumbers(t, 80, 100)
 	tt.Frame()
 	g := tb.view.grid
@@ -42,6 +43,7 @@ func TestKeysReturnToTheGridAfterAnEdit(t *testing.T) {
 
 // Esc leaves the edit and the keys with the grid too.
 func TestKeysReturnToTheGridAfterEscape(t *testing.T) {
+	t.Parallel()
 	_, tt, tb, _ := openNumbers(t, 80, 100)
 	tt.Frame()
 	g := tb.view.grid
@@ -62,6 +64,7 @@ func TestKeysReturnToTheGridAfterEscape(t *testing.T) {
 
 // The record view's fields get the keys back the same way.
 func TestKeysReturnToTheRecordAfterAnEdit(t *testing.T) {
+	t.Parallel()
 	_, tt, tb, _ := openNumbers(t, 80, 100)
 	g := tb.view.grid
 	g.SelRow, g.mode = 0, viewRecord
@@ -90,6 +93,7 @@ func TestKeysReturnToTheRecordAfterAnEdit(t *testing.T) {
 // Tab shows the chosen row as a record and Tab again the grid: the keys
 // follow, so the second Tab is the record's and the arrows the grid's.
 func TestTabGoesToTheRecordAndBack(t *testing.T) {
+	t.Parallel()
 	_, tt, tb, _ := openNumbers(t, 80, 100)
 	tt.Frame()
 	g := tb.view.grid
@@ -121,6 +125,7 @@ func TestTabGoesToTheRecordAndBack(t *testing.T) {
 // ⌘I asks for the chosen cell's card, as an Alt+click on it does: the
 // card is not only for the pointer.
 func TestCellCardByKey(t *testing.T) {
+	t.Parallel()
 	_, tt, tb, _ := openNumbers(t, 5, 100)
 	g := tb.view.grid
 	tt.Frame()
@@ -139,6 +144,7 @@ func TestCellCardByKey(t *testing.T) {
 // least width and what leaves the grid room; the next grid starts with
 // that width.
 func TestGridPanelIsResizedByItsEdge(t *testing.T) {
+	t.Parallel()
 	a, tt, tb, _ := openNumbers(t, 5, 100)
 	tb.view.grid.ShowValue = true
 	tt.Frame()

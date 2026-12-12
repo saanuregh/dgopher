@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // A command that arrives in the file asks before it runs, and again when
@@ -41,6 +39,7 @@ func TestChangedCommandAsksAgain(t *testing.T) {
 
 // A connection the user made is theirs: it connects without a prompt.
 func TestOwnConnectionIsTrusted(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	file := writeSQL(t, "own.sqlite", "")
 	a.openConnForm(nil)
@@ -48,7 +47,7 @@ func TestOwnConnectionIsTrusted(t *testing.T) {
 	f.engine = db.SQLite.Label()
 	f.cfg.Name, f.cfg.Database = "own", file
 	a.saveConnForm(f, false)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	cn := a.conns[0]
 	a.Connect(cn, nil)
 	if a.frontFlow() != nil {
@@ -60,11 +59,12 @@ func TestOwnConnectionIsTrusted(t *testing.T) {
 // Declining the prompt sticks, even with an editor that connects as it
 // shows, as one set to auto-connect does.
 func TestDeclinedTrustPromptSticks(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "r", Name: "r", Engine: db.SQLite, Database: filepath.Join(t.TempDir(), "x.sqlite"), AutoConnect: true})
 	a.settings.TrustedShared = nil
 	a.current.tabs().Add(query.New(a, cn, "", "q.sql", "SELECT 1;"))
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	first := asked(a, stepAgree)
 	tt.Frame()
@@ -114,6 +114,7 @@ func TestTestButtonAsksForAPulledCommand(t *testing.T) {
 
 // A pull that weakens TLS, or swaps the CA or the key, asks again.
 func TestFingerprintCoversTransportSecurity(t *testing.T) {
+	t.Parallel()
 	base := db.Config{ID: "x", Engine: db.Postgres, Host: "h", TLS: db.TLSVerifyFull, CAFile: "/etc/ca.pem", SSH: db.SSHConfig{Enabled: true, KeyPath: "~/.ssh/id"}}
 	for name, edit := range map[string]func(*db.Config){
 		"tls": func(c *db.Config) { c.TLS = db.TLSDisable },
@@ -145,6 +146,7 @@ func trustDetail(t *testing.T, r *connectFlow, label string) agreementRow {
 // marked; the password kept for the direct route is not sent through the
 // proxy, and is asked for instead.
 func TestPulledProxyAsksWithDetails(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
 	f := a.dialogSlots.connForm
@@ -163,7 +165,7 @@ func TestPulledProxyAsksWithDetails(t *testing.T) {
 	if cn.Config.Proxy.Host != "127.0.0.1" {
 		t.Fatalf("not reloaded: %+v", cn.Config)
 	}
-	tt := ui.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(a.view, 1000, 900)
 	a.Connect(cn, nil)
 	r := asked(a, stepAgree)
 	if r == nil {
@@ -198,6 +200,7 @@ func TestPulledProxyAsksWithDetails(t *testing.T) {
 
 // A pull that lowers the care taken with a connection asks again.
 func TestLoweredProtectionAsks(t *testing.T) {
+	t.Parallel()
 	for name, lower := range map[string]func(*db.Config){
 		"Environment":         func(c *db.Config) { c.Env = db.Staging },
 		"Read-only":           func(c *db.Config) { c.ReadOnly = false },
@@ -224,8 +227,9 @@ func TestLoweredProtectionAsks(t *testing.T) {
 // later pull is compared with; a connection trusted before the details
 // were kept takes the values it has as its baseline.
 func TestRaisedProtectionDoesNot(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	file := writeSQL(t, "x.sqlite", "")
 	cn := addConn(a, db.Config{ID: "s", Name: "s", Engine: db.SQLite, Database: file, Env: db.Development})
 	cn.Config.Env, cn.Config.ReadOnly = db.Production, true
@@ -260,6 +264,7 @@ func TestRaisedProtectionDoesNot(t *testing.T) {
 // A pulled cloud identity shows the command it runs, word for word, and
 // that it sends a token.
 func TestIdentityPromptNamesCommand(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "rds", Name: "rds", Engine: db.Postgres, Host: "orders.rds.amazonaws.com", Port: 5432, User: "app",
 		TLS: db.TLSVerifyFull, Identity: db.IdentityAWS, IdentityRegion: "eu-west-1", IdentityProfile: "prod"})
@@ -281,6 +286,7 @@ func TestIdentityPromptNamesCommand(t *testing.T) {
 // Enabling NoRowsToChat on an already-trusted connection updates its
 // trusted details so lowering it back to false triggers ProtectionDropped.
 func TestTrustPersistsNoRowsToChat(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	file := writeSQL(t, "x.sqlite", "")
 	cn := addConn(a, db.Config{ID: "s", Name: "s", Engine: db.SQLite, Database: file, Env: db.Development})

@@ -204,8 +204,8 @@ func (p *Project) Close() error {
 	if p.Local == nil {
 		return nil
 	}
-	p.Audit.Flush() // the traffic waiting goes to the file before it closes
-	return p.Local.Close()
+	flushErr := p.Audit.Flush() // the traffic waiting goes to the file before it closes
+	return errors.Join(flushErr, p.Local.Close())
 }
 
 // ResolvePath turns a database file's path from dgopher.json, relative

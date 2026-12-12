@@ -13,6 +13,7 @@ import (
 )
 
 func TestExpandSnippet(t *testing.T) {
+	t.Parallel()
 	text, fields := expandSnippet(`SELECT ${2:*} FROM ${1:table} WHERE ${1} > \$1 AND x = $3;$0`)
 	if text != `SELECT * FROM table WHERE table > $1 AND x = ;` {
 		t.Fatalf("text %q", text)
@@ -36,10 +37,11 @@ func TestExpandSnippet(t *testing.T) {
 // A snippet's keyword completes to it, and Tab walks its fields as they
 // are filled in; a function completes with its parentheses.
 func TestSnippetAndFunctionCompletion(t *testing.T) {
+	t.Parallel()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	cn.Project.Snippets = []project.Snippet{{Name: "Recent", Keyword: "recent", SQL: "SELECT * FROM ${1:t} ORDER BY ${2:id} DESC LIMIT ${3:10};"}}
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := newEditor(t, a, tt, cn, "")
 	tt.Type("recen")
 	testutil.WaitFor(t, tt, "the snippet", func() bool {
@@ -94,9 +96,10 @@ func TestSnippetAndFunctionCompletion(t *testing.T) {
 // A snippet's fields, past characters of several bytes, are selected
 // whole as Tab goes through them.
 func TestSnippetFieldsWithMultibyte(t *testing.T) {
+	t.Parallel()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := newEditor(t, a, tt, cn, "-- 日本\n")
 	q.InsertSnippet("SELECT '${1:é}' AS ${2:名前}, '🎉' FROM ${3:t};$0")
 	tt.Frame()

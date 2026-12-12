@@ -10,6 +10,7 @@ import (
 
 // The filter builder writes the conditions chosen as the rows' filter.
 func TestFilterBuilder(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := designHost(t)
 	cn.DB().SQL.Exec(`INSERT INTO items (label, price) VALUES ('100%_pure', '9'), (NULL, '2')`)
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}, PageData)
@@ -56,6 +57,7 @@ func TestFilterBuilder(t *testing.T) {
 // applied, a filter typed as its SQL, and the Filter menu's conditions,
 // sent again as they were while unchanged.
 func TestFilterBuilderShowsTheFilter(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := designHost(t)
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}, PageData)
 	v := a.Tabs[0].(*TableTab).view
@@ -119,6 +121,7 @@ func TestFilterBuilderShowsTheFilter(t *testing.T) {
 // The clear-filter button is there once a filter is set, and goes once it
 // is cleared.
 func TestFilterClearAppears(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := designHost(t)
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}, PageData)
 	v := a.Tabs[0].(*TableTab).view

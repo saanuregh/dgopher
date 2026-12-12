@@ -10,6 +10,7 @@ import (
 // input, zooms the window, and so does the wheel with ⌘ held; the text's
 // sizes stay as the settings have them.
 func TestGesturesOverEditorAndResultsZoomTheWindow(t *testing.T) {
+	t.Parallel()
 	a, tt, q, _ := numbersEditor(t, 3, "SELECT * FROM n")
 	runWith(t, tt, q, "SELECT", RunStatement)
 	s := a.Settings()

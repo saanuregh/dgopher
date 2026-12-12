@@ -57,6 +57,7 @@ func TestBadURLInHostIsNotSaved(t *testing.T) {
 // Host with words that do not repeat it; nor do the header, the card or
 // the name made from the host show it.
 func TestHostHoldingURLRefusesSave(t *testing.T) {
+	t.Parallel()
 	for _, host := range []string{"postgres://db.example.com", "alice:s3cretpw@db.example.com"} {
 		a := newTestApp(t)
 		tt, f := openSheet(t, a, 1200, 840, nil)
@@ -81,6 +82,7 @@ func TestHostHoldingURLRefusesSave(t *testing.T) {
 // Typing a URL into Host by hand leaves it as typed: only a paste or
 // Enter reads it.
 func TestTypingURLInHostDoesNotGarble(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Host, f.focus = "", fieldHost

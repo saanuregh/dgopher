@@ -10,6 +10,7 @@ import (
 // The read-only checkbox says the server enforces it too only where it
 // does: on TiDB and Redis the app's check is the only one.
 func TestReadOnlyLabelSaysWhoEnforces(t *testing.T) {
+	t.Parallel()
 	for _, e := range db.Engines() {
 		label := readOnlyLabel(e)
 		if server := strings.Contains(label, "the server enforces it too"); server != e.ServerEnforcesReadOnly() {

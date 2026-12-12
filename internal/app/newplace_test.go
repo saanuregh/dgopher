@@ -16,10 +16,11 @@ import (
 // opens another editor on the database the tab in front works in, not on
 // its connection's own.
 func TestNewEditorAsksWhereWithThePlaceAtHandFirst(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "db.invalid", Port: 5432, Database: "postgres"})
 	addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	a.NewQueryTab(cn, "reports", "")
 	// The editor tries its server, which is not there: done with first.
 	testutil.WaitFor(t, tt, "the connection to fail", func() bool { return cn.Status == connection.StatusFailed })
@@ -50,6 +51,7 @@ func TestNewEditorAsksWhereWithThePlaceAtHandFirst(t *testing.T) {
 // Typing in the picker finds another place by its name, and one
 // connection alone is not asked about.
 func TestNewEditorPicksAnotherPlaceByName(t *testing.T) {
+	t.Parallel()
 	a, tt, shop := filterApp(t)
 	archive := a.connByID(a.projects[0].Prefix + "archive")
 	a.NewQueryTab(shop, "", "")
@@ -66,7 +68,7 @@ func TestNewEditorPicksAnotherPlaceByName(t *testing.T) {
 
 	one := newTestApp(t)
 	only := addConn(one, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	ot := ui.NewTester(one.view, 1200, 760)
+	ot := testutil.NewTester(one.view, 1200, 760)
 	one.menuAction(keymap.NewEditor)()
 	ot.Frame()
 	if q, ok := one.ActiveTab().(*query.Tab); one.dialogSlots.palette != nil || !ok || q.Places()[0].Conn != only {

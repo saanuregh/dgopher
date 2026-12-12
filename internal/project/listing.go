@@ -3,6 +3,7 @@ package project
 import (
 	"errors"
 	"io/fs"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -67,4 +68,19 @@ func ListFiles(p *Project, folder string) ([]string, error) {
 		out[i] = filepath.Join(root, filepath.FromSlash(rel))
 	}
 	return out, err
+}
+
+// JSONFile returns the path of a named JSON file under p's root folder
+// and relative subfolder (a / path, "" for its top), ensuring the result
+// stays inside root.
+func JSONFile(p *Project, root, folder, name string) string {
+	base := filepath.Join(p.Dir, root)
+	clean := path.Clean("/" + strings.ReplaceAll(folder, `\`, "/"))
+	rel := filepath.FromSlash(strings.TrimPrefix(clean, "/"))
+	file := Slug(name) + ".json"
+	full := filepath.Join(base, rel, file)
+	if r, err := filepath.Rel(base, full); err != nil || isOutside(r) {
+		return filepath.Join(base, file)
+	}
+	return full
 }

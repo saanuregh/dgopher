@@ -12,6 +12,7 @@ import (
 )
 
 func TestFilterSuggestions(t *testing.T) {
+	t.Parallel()
 	pg := db.DialectOf(db.Postgres)
 	cols := []db.ColumnInfo{{Name: "customer_id"}, {Name: "created_at"}, {Name: "status"}, {Name: "café"}, {Name: "price$usd"}}
 	history := []string{"status = 'new'"}
@@ -40,6 +41,7 @@ func TestFilterSuggestions(t *testing.T) {
 // the engine needs it, in its own quotes; a recent filter replaces all of
 // the text as it was typed.
 func TestCompleteFilter(t *testing.T) {
+	t.Parallel()
 	pg, my := db.DialectOf(db.Postgres), db.DialectOf(db.MySQL)
 	cols := []db.ColumnInfo{{Name: "status"}, {Name: "Order Date"}, {Name: "order"}, {Name: "label"}}
 	cases := []struct {
@@ -93,7 +95,7 @@ func openFilterTable(t *testing.T, column string) (*ui.Tester, *Viewer) {
 	a, _, tb, _ := openSQLite(t, 0, db.Object{Schema: "main", Name: "n", Kind: db.KindTable, Rows: -1}, func(d *db.DB) {
 		d.SQL.Exec(`CREATE TABLE n (id INTEGER PRIMARY KEY, "` + column + `" TEXT)`)
 	})
-	tt := ui.NewTester(func(c *ui.Context) { a.View(c) }, 1200, 700)
+	tt := testutil.NewTester(func(c *ui.Context) { a.View(c) }, 1200, 700)
 	v := tb.view
 	testutil.WaitFor(t, tt, "the columns", func() bool { return !v.loading && len(v.src.Cols) == 2 })
 	return tt, v
@@ -117,6 +119,7 @@ func typeAndComplete(tt *ui.Tester, before []ui.Key, prefix, after string) {
 // A column completed with Enter leaves the caret after its name, so that
 // what is typed next goes after it (#70).
 func TestFilterCompletionPutsTheCaretAfterTheName(t *testing.T) {
+	t.Parallel()
 	tt, v := openFilterTable(t, "label")
 	focusFilter(t, tt)
 	typeAndComplete(tt, nil, "total > 0 AND la", " = 'x'")
@@ -128,6 +131,7 @@ func TestFilterCompletionPutsTheCaretAfterTheName(t *testing.T) {
 // A name typed in front of a condition completes there, and the condition
 // after it stays.
 func TestFilterCompletesTheNameAtTheCaret(t *testing.T) {
+	t.Parallel()
 	tt, v := openFilterTable(t, "label")
 	focusFilter(t, tt)
 	tt.Type(" = 'x' AND id > 0")
@@ -140,6 +144,7 @@ func TestFilterCompletesTheNameAtTheCaret(t *testing.T) {
 // A column whose name needs quotes completes quoted, the caret after the
 // closing quote.
 func TestFilterCompletionQuotesTheName(t *testing.T) {
+	t.Parallel()
 	tt, v := openFilterTable(t, "Order Date")
 	focusFilter(t, tt)
 	typeAndComplete(tt, nil, "Ord", " IS NULL")

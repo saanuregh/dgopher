@@ -43,7 +43,7 @@ func numbersEditor(t *testing.T, rows int, text string, setup ...string) (*fakeQ
 	}
 	d.Close()
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	q := newEditor(t, a, tt, cn, text)
 	testutil.WaitFor(t, tt, "the schemas", func() bool { return cn.DefaultSchema != "" })
 	return a, tt, q, file
@@ -181,6 +181,7 @@ func TestQueryResultEditApply(t *testing.T) {
 // a column the table does not have is read-only on its own; a table
 // without a key offers a virtual key, after which its rows edit.
 func TestQueryResultReadOnlyReasons(t *testing.T) {
+	t.Parallel()
 	a, tt, q, _ := numbersEditor(t, 3, "", "CREATE TABLE m (x INT, n_id INT)", "CREATE TABLE nk (a INT, b TEXT)", "INSERT INTO nk VALUES (1, 'one')")
 	for _, c := range []struct{ sql, want string }{
 		{"SELECT n.id, m.x FROM n JOIN m ON m.n_id = n.id", "The rows join more than one table."},
@@ -238,6 +239,7 @@ func TestQueryResultReadOnlyReasons(t *testing.T) {
 // A WHERE typed on a result wraps its statement, which keeps the values of
 // its parameters; Count counts the wrapped rows.
 func TestQueryResultWhereFilter(t *testing.T) {
+	t.Parallel()
 	a, tt, q, _ := numbersEditor(t, 5, "SELECT * FROM n WHERE id <= :last")
 	testutil.SetCaret(tt, q.Editor, 0)
 	q.Run(RunStatement)
@@ -272,6 +274,7 @@ func TestQueryResultWhereFilter(t *testing.T) {
 // Running again with changes pending asks first: Cancel keeps the result
 // and its changes, Discard runs; a script asks too.
 func TestRerunAsksPending(t *testing.T) {
+	t.Parallel()
 	a, tt, q, file := numbersEditor(t, 3, "SELECT * FROM n")
 	runWith(t, tt, q, "SELECT", RunStatement)
 	waitEditable(t, tt, q)
@@ -306,6 +309,7 @@ func TestRerunAsksPending(t *testing.T) {
 // The rows a write returned are not read again to filter, count or sort:
 // Refresh runs the statement again only once confirmed.
 func TestWriteResultNoFilter(t *testing.T) {
+	t.Parallel()
 	a, tt, q, file := numbersEditor(t, 3, "INSERT INTO n (label) VALUES ('new') RETURNING id, label")
 	runWith(t, tt, q, "INSERT", RunStatement)
 	r := q.results[0]
@@ -348,6 +352,7 @@ func TestWriteResultNoFilter(t *testing.T) {
 // is: a computed or renamed column that takes a column's name is not that
 // column, and a computed key leaves the result read-only.
 func TestQueryResultComputedColumns(t *testing.T) {
+	t.Parallel()
 	_, tt, q, file := numbersEditor(t, 3, "SELECT id + 1 AS id, label FROM n")
 	runWith(t, tt, q, "SELECT", RunStatement)
 	testutil.WaitFor(t, tt, "the reason", func() bool { return tt.HasText("The key column id is not among the result's columns.") })
@@ -529,6 +534,7 @@ func TestRunRefusedWhileReadingOnSession(t *testing.T) {
 // A database of one connection reads its rows ahead: they hold nothing,
 // and the distinct values are read while the grid still pages through them.
 func TestSessionReadWithRowsReadAhead(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "mem", Name: "mem", Engine: db.SQLite, Database: ":memory:"}, 1200, 760, "WITH RECURSIVE g(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM g WHERE x < 5000) SELECT 'v' || x AS x FROM g")
 	runWith(t, tt, q, "WITH", RunStatement)
 	if q.results[0].view.Done() || q.cursorOpen() != "" {
@@ -540,6 +546,7 @@ func TestSessionReadWithRowsReadAhead(t *testing.T) {
 
 // A table's name matches as the engine folds it.
 func TestFindObjectFolds(t *testing.T) {
+	t.Parallel()
 	objs := []db.Object{{Name: "orders"}, {Name: "Mixed"}}
 	for _, c := range []struct {
 		engine db.Engine
@@ -630,6 +637,7 @@ func TestQueryResultApplyCancelledRollsBack(t *testing.T) {
 // An apply stopped between two of its statements, before the second is
 // sent, rolls the first back: the stopped context cannot send ROLLBACK.
 func TestQueryResultApplyStoppedBetweenStatements(t *testing.T) {
+	t.Parallel()
 	a, tt, q, file := numbersEditor(t, 3, "SELECT * FROM n")
 	runWith(t, tt, q, "SELECT", RunStatement)
 	waitEditable(t, tt, q)
@@ -658,6 +666,7 @@ func TestQueryResultApplyStoppedBetweenStatements(t *testing.T) {
 
 // A run that drops two results with changes asks for each, then runs.
 func TestRunAsksEachResult(t *testing.T) {
+	t.Parallel()
 	a, tt, q, _ := numbersEditor(t, 3, "SELECT * FROM n")
 	runWith(t, tt, q, "SELECT", RunStatement)
 	waitEditable(t, tt, q)
@@ -686,6 +695,7 @@ func TestRunAsksEachResult(t *testing.T) {
 // A quick run moves nothing: the result it replaces stays until the new
 // one comes, the toolbars keep their places, and nothing passing flashes.
 func TestQuickRunKeepsLayout(t *testing.T) {
+	t.Parallel()
 	_, tt, q, _ := numbersEditor(t, 3, "SELECT * FROM n")
 	runWith(t, tt, q, "SELECT", RunStatement)
 	testutil.WaitFor(t, tt, "the result", func() bool { return !q.Busy() && q.ResultEditable() })

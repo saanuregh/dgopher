@@ -7,15 +7,14 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/query"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // Work going on shows as the status bar's thin bar once it lasts a
 // moment, without moving what the status bar shows, and goes once done.
 func TestActivityBar(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	before, ok := tt.Find("Take the Tour")
 	if !ok {
@@ -48,7 +47,7 @@ func TestActivityBar(t *testing.T) {
 func TestQuickRunKeepsTab(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "q.sqlite", "")})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, cn)
 	q := newAppEditor(t, a, tt, cn, "WITH RECURSIVE g(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM g WHERE x < 300000) SELECT count(*) FROM g")
 	tt.Frame()

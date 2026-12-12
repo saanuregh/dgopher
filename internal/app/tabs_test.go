@@ -79,7 +79,7 @@ func tabsApp(t *testing.T) (*App, *ui.Tester) {
 		a.AddTab(tb)
 	}
 	a.current.tabs().SelectAt(0)
-	tt := ui.NewTester(a.view, 1200, 700)
+	tt := testutil.NewTester(a.view, 1200, 700)
 	tt.Frame()
 	return a, tt
 }
@@ -110,6 +110,7 @@ func dragToPoint(t *testing.T, tt *ui.Tester, from string, x1, y1 float32) {
 
 // A tab dragged onto another takes its place, the tab in front staying.
 func TestDragReordersTabs(t *testing.T) {
+	t.Parallel()
 	a, tt := tabsApp(t)
 	front := a.ActiveTab()
 	dragTo(t, tt, "a", "c")
@@ -138,6 +139,7 @@ func menu(t *testing.T, tt *ui.Tester, tab, item string) {
 // Pins move a tab first, and keep it from Close to the Right, Close All
 // and its key; its menu's Close closes it. Reopen opens what closed last.
 func TestPinCloseAndReopen(t *testing.T) {
+	t.Parallel()
 	a, tt := tabsApp(t)
 	menu(t, tt, "c", "Pin")
 	if got := order(a.current); got != "c* a b d" {
@@ -170,6 +172,7 @@ func TestPinCloseAndReopen(t *testing.T) {
 // Reopen Closed Tab opens the tabs closed, the last first, at their
 // places; a file gone since says so.
 func TestReopenClosedTab(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := idleApp(t, false)
 	q := newAppEditor(t, a, tt, cn, "SELECT a FROM t")
 	q.Editor.Replace(len(q.Editor.Text()), len(q.Editor.Text()), "\n-- kept")
@@ -204,6 +207,7 @@ func TestReopenClosedTab(t *testing.T) {
 // The middle button closes a tab, but a pinned one, which stays and says
 // why (TestMiddleClickOnPinnedTabSaysWhy); the primary button does not.
 func TestMiddleClickClosesTab(t *testing.T) {
+	t.Parallel()
 	a, tt := tabsApp(t)
 	click(t, tt, 0, "b")
 	if got := order(a.current); got != "a b c d" {
@@ -239,6 +243,7 @@ func click(t *testing.T, tt *ui.Tester, button int, text string) {
 // Tabs that do not fit are listed by a button at the bar's end, which
 // brings the one chosen to the front.
 func TestTabOverflowList(t *testing.T) {
+	t.Parallel()
 	a, tt := tabsApp(t)
 	if _, ok := tt.Find("Open Tabs"); ok {
 		t.Fatal("a list of four tabs that fit")
@@ -265,17 +270,18 @@ func TestTabOverflowList(t *testing.T) {
 
 // A pinned editor is pinned again, first, after a restart.
 func TestPinnedEditorRestored(t *testing.T) {
+	t.Parallel()
 	a, st := newAppWithProject(t, "p")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	a.saveProject(a.projects[0])
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	newAppEditor(t, a, tt, cn, "SELECT 1;")
 	second := newAppEditor(t, a, tt, cn, "SELECT 2;")
 	a.current.tabs().SetPinned(second, true)
 	a.saveWorkspace(true)
 
 	b := startApp(t, st)
-	tt = ui.NewTester(b.view, 1000, 700)
+	tt = testutil.NewTester(b.view, 1000, 700)
 	tt.Frame()
 	if b.current.tabs().Len() != 2 || !b.main.tabs().Pinned(b.current.tabs().At(0)) || !strings.Contains(b.current.tabs().At(0).(*query.Tab).Editor.Text(), "SELECT 2") || b.main.tabs().Pinned(b.current.tabs().At(1)) {
 		t.Fatalf("restored: %s", order(b.main))
@@ -286,6 +292,7 @@ func TestPinnedEditorRestored(t *testing.T) {
 // ID no connection has as it is, and nothing without a header; an editor's
 // tab shows its connection, and its database when not the connection's.
 func TestQueryFileShowsConnection(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	p := a.projects[0]
 	cn := addConn(a, db.Config{ID: "lite", Name: "Lite DB", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
@@ -297,7 +304,7 @@ func TestQueryFileShowsConnection(t *testing.T) {
 	} {
 		os.WriteFile(filepath.Join(p.Queries, name), []byte(text), 0o600)
 	}
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.ScanQueries(p, true)
 	testutil.WaitFor(t, tt, "the files", func() bool { return len(p.Files) == 3 })
 	a.nav.expand(navNode{kind: nodeQueries, projectDir: p.Dir})
@@ -348,6 +355,7 @@ func (t *lossyTab) CloseReason() string { return "unsaved" }
 // Unpinning a tab from its pin, ahead of another pinned, moves it after
 // them once the bar is drawn.
 func TestUnpinFirstOfTwo(t *testing.T) {
+	t.Parallel()
 	a, tt := tabsApp(t)
 	a.current.tabs().SetPinned(a.current.tabs().At(0), true)
 	a.current.tabs().SetPinned(a.current.tabs().At(1), true)
@@ -365,11 +373,12 @@ func TestUnpinFirstOfTwo(t *testing.T) {
 // Close All asks once about what every tab closing loses, and closes
 // them all as agreed, none when declined; with nothing lost, at once.
 func TestCloseAllAsksOnce(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	for _, tb := range []widgets.Tab{&lossyTab{plainTab{"a"}}, &plainTab{"b"}, &lossyTab{plainTab{"c"}}, &plainTab{"d"}} {
 		a.AddTab(tb)
 	}
-	tt := ui.NewTester(a.view, 1200, 700)
+	tt := testutil.NewTester(a.view, 1200, 700)
 	all := func(int, widgets.Tab) bool { return true }
 	a.closeTabs(a.current.panes.Focused(), all)
 	tt.Frame()
@@ -403,6 +412,7 @@ func TestCloseAllAsksOnce(t *testing.T) {
 // An open transaction among the tabs closing is offered a commit, as
 // quitting does.
 func TestCloseAllOffersCommit(t *testing.T) {
+	t.Parallel()
 	a, tt, q, file := txApp(t, 0)
 	a.AddTab(&lossyTab{plainTab{"other"}})
 	a.closeTabs(a.current.panes.Focused(), func(int, widgets.Tab) bool { return true })
@@ -421,10 +431,11 @@ func TestCloseAllOffersCommit(t *testing.T) {
 
 // Switching a pinned editor's connection keeps it pinned, in its place.
 func TestSwitchConnectionKeepsPin(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	one := addConn(a, db.Config{ID: "one", Name: "one", Engine: db.SQLite, Database: writeSQL(t, "1.sqlite", "")})
 	addConn(a, db.Config{ID: "two", Name: "two", Engine: db.SQLite, Database: writeSQL(t, "2.sqlite", "")})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	first := newAppEditor(t, a, tt, one, "SELECT 1")
 	second := newAppEditor(t, a, tt, one, "SELECT 2")
 	a.current.tabs().SetPinned(first, true)
@@ -440,6 +451,7 @@ func TestSwitchConnectionKeepsPin(t *testing.T) {
 // A tab reopened that was open in another window, which comes forward,
 // leaves that window's tabs where they are.
 func TestReopenInAnotherWindow(t *testing.T) {
+	t.Parallel()
 	a, _ := tabsApp(t)
 	other := a.openWindow()
 	for _, tb := range plainTabs("p", "q", "r") {
@@ -456,6 +468,7 @@ func TestReopenInAnotherWindow(t *testing.T) {
 // first; its subtitle names one, its database, a count of databases, or
 // the first connection and how many more; its tooltip lists them all.
 func TestTabPlaces(t *testing.T) {
+	t.Parallel()
 	conn := func(name, database string, st connection.Status) *connection.Conn {
 		return &connection.Conn{Config: db.Config{Name: name, Database: database}, Status: st, Err: "password authentication failed"}
 	}
@@ -499,6 +512,7 @@ func TestTabPlaces(t *testing.T) {
 // a failed one first, and the others behind "+2 more"; an editor in
 // another database names it there.
 func TestStatusBarPlaces(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	p := a.projects[0]
 	var panels []dashboard.Panel
@@ -510,7 +524,7 @@ func TestStatusBarPlaces(t *testing.T) {
 	panels = append(panels, dashboard.Panel{Title: "broken", Connection: "broken", SQL: "SELECT 1", View: dashboard.ViewValue, Width: 1})
 	path := dashboard.File(p, "", "Five")
 	(&dashboard.Dashboard{Name: "Five", Panels: panels}).Save(path, nil)
-	tt := ui.NewTester(a.view, 1400, 800)
+	tt := testutil.NewTester(a.view, 1400, 800)
 	a.openDashboard(p, path)
 	four := a.connByID(p.Prefix + "four")
 	testutil.WaitFor(t, tt, "the connections", func() bool {
@@ -559,10 +573,11 @@ func TestStatusBarPlaces(t *testing.T) {
 // A tab names its connection under its title only while another tab
 // shares the title.
 func TestTabSubtitleOnlyForSharedTitles(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	alpha := addConn(a, db.Config{ID: "alpha", Name: "alpha", Engine: db.SQLite, Database: ":memory:"})
 	beta := addConn(a, db.Config{ID: "beta", Name: "beta", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1400, 800)
+	tt := testutil.NewTester(a.view, 1400, 800)
 	a.main.tabs().Append(query.New(a, alpha, "", "report", "SELECT 1;"))
 	a.main.tabs().Append(query.New(a, beta, "", "notes", "SELECT 1;"))
 	tt.Frame()
@@ -590,6 +605,7 @@ func TestTabSubtitleOnlyForSharedTitles(t *testing.T) {
 // Close All Tabs' key closes every tab of the focused group but the pinned
 // ones.
 func TestCloseAllTabsKey(t *testing.T) {
+	t.Parallel()
 	a, tt := tabsApp(t)
 	a.current.tabs().SetPinned(a.current.tabs().At(0), true)
 	a.menuAction(keymap.CloseAllTabs)()
@@ -605,7 +621,7 @@ func TestRedisTab(t *testing.T) {
 	rs := redisserver.Get(t)
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "r", Name: "Cache", Engine: db.Engine(rs.Engine), Host: redisserver.Host, Port: rs.Port, Database: "2", Env: db.Staging})
-	tt := ui.NewTester(a.view, 1100, 760)
+	tt := testutil.NewTester(a.view, 1100, 760)
 	a.NewQueryTab(cn, "", "")
 	testutil.WaitFor(t, tt, "the redis tab", func() bool { return a.current.tabs().Len() == 1 })
 	if _, ok := a.current.tabs().At(0).(*redis.Tab); !ok {

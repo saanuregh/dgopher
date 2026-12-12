@@ -10,6 +10,7 @@ import (
 // A table without rows says so under its header, where a blank grid would
 // read as rows not read yet; there is no filter to clear.
 func TestNoRowsSaysSo(t *testing.T) {
+	t.Parallel()
 	_, tt, _, _ := openNumbers(t, 0, 100)
 	tt.Frame()
 	said, ok := tt.Find("No rows")
@@ -26,6 +27,7 @@ func TestNoRowsSaysSo(t *testing.T) {
 // Rows that a filter hides say that it is the filter, with the button
 // that clears it: the quick filter first, then the one the server ran.
 func TestNoRowsMatchingOffersToClearTheFilter(t *testing.T) {
+	t.Parallel()
 	_, tt, tb, _ := openNumbers(t, 5, 100)
 	v := tb.view
 	v.grid.Filter = "no such row"
@@ -61,6 +63,7 @@ func TestNoRowsMatchingOffersToClearTheFilter(t *testing.T) {
 // A column the filter is on carries a mark in its header, which says how
 // to clear it; the others carry none.
 func TestFilteredColumnIsMarked(t *testing.T) {
+	t.Parallel()
 	_, tt, tb, _ := openNumbers(t, 5, 100)
 	v := tb.view
 	tt.Frame()

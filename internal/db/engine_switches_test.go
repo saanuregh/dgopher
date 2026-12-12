@@ -41,20 +41,15 @@ func engineComparison(t *testing.T) *regexp.Regexp {
 }
 
 // keptEngineComparisons are the comparisons with an engine that are not
-// engine behavior: a field only one engine has (Redis's nodes,
-// ClickHouse's protocol), Redis not being SQL, a file of an engine meant
-// by name, or which engine a server identified as. Each is a file under internal/ and its line, trimmed.
+// engine behavior: a field only one engine has (ClickHouse's protocol,
+// DuckDB's cloud access), a file of an engine meant by name, or which
+// engine a server identified as. Each is a file under internal/ and its line, trimmed.
 var keptEngineComparisons = []struct{ file, line string }{
 	{"db/timescaledb.go", "if err != nil || e != Postgres {"},
-	{"app/activity.go", `redis := t.conn.Config.Engine.Base() == db.Redis`},
 	{"app/connform.go", `if cfg.Engine == db.ClickHouse {`},
-	{"app/connform.go", `case cfg.Engine.Base() != db.Redis:`},
 	{"app/connform_sections.go", `if engine == db.ClickHouse {`},
-	{"app/connform_sections.go", `if engine.Base() == db.Redis {`},
 	{"app/connform_engines.go", `if f.port == strconv.Itoa(old.DefaultPort()) || old == db.ClickHouse && isClickHouseDefaultPort(f.port, chProtocols...) {`},
 	{"app/connform_engines.go", `if e == db.DuckDB {`},
-	{"app/connform_save.go", `if cfg.Engine.Base() == db.Redis && strings.TrimSpace(cfg.Redis.Nodes) != "" {`},
-	{"app/connform_save.go", `if cfg.Engine.Base() == db.Redis {`},
 	{"app/dropfiles.go", `if c.Config.Engine == db.DuckDB && c.Config.Database == ":memory:" {`},
 	// Cloud access is a field only DuckDB has (db.CloudAccess).
 	{"app/cloudaccess.go", `if cn.Config.Engine != db.DuckDB {`},

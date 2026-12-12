@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"dgopher/internal/db"
+	"dgopher/internal/testutil"
 	"dgopher/internal/ui/host"
 
 	"github.com/egoist/mygo/ui"
@@ -14,7 +15,7 @@ func statsGrid(t host.TB, src *Source) (*ui.Tester, *Grid) {
 	a := NewFakeHost(t)
 	g := NewGrid()
 	g.edits = newPendingEdits()
-	tt := ui.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 800, 300)
+	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 800, 300)
 	tt.Frame()
 	return tt, g
 }
@@ -29,6 +30,7 @@ func chooseStatsBlock(tt *ui.Tester, g *Grid, rows []int, from, to string) {
 }
 
 func TestStatsOverBlock(t *testing.T) {
+	t.Parallel()
 	src := &Source{
 		Cols: []db.ColumnInfo{{Name: "n", Type: "INTEGER"}, {Name: "m", Type: "INTEGER"}, {Name: "s", Type: "TEXT"}},
 		Rows: [][]any{{int64(1), int64(10), "a"}, {int64(2), nil, "b"}, {int64(3), int64(30), nil}},
@@ -70,6 +72,7 @@ func TestStatsOverBlock(t *testing.T) {
 }
 
 func TestCalcPerColumn(t *testing.T) {
+	t.Parallel()
 	src := &Source{
 		Cols: []db.ColumnInfo{{Name: "n", Type: "INTEGER"}, {Name: "s", Type: "TEXT"}},
 		Rows: [][]any{{int64(4), "x"}, {int64(1), "x"}, {nil, "y"}},
@@ -112,6 +115,7 @@ func BenchmarkStatusFrameAllSelected(b *testing.B) {
 // The status follows a selection the grid changes itself, with as many
 // rows as before, and a cell edited again.
 func TestStatsFollowGridChanges(t *testing.T) {
+	t.Parallel()
 	tt, g, src := selectionGrid(t)
 	if err := tt.Click("11"); err != nil {
 		t.Fatal(err)
@@ -136,6 +140,7 @@ func TestStatsFollowGridChanges(t *testing.T) {
 // Record view leaves the choice as it is from frame to frame, so the stats
 // it caches stay cached.
 func TestRecordViewKeepsChoice(t *testing.T) {
+	t.Parallel()
 	tt, g, _ := selectionGrid(t)
 	if err := tt.Click("aa"); err != nil {
 		t.Fatal(err)

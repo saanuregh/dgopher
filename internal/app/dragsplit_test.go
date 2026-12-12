@@ -16,6 +16,7 @@ import (
 // A tab dragged onto a side of the editor area splits it there, the tab
 // moving into the new group.
 func TestDragTabSplits(t *testing.T) {
+	t.Parallel()
 	a, tt := tabsApp(t)
 	f := testutil.Settled(t, tt, "b")
 	x, y := f.X+f.W/2, f.Y+f.H/2
@@ -74,6 +75,7 @@ func drag(tt *ui.Tester, f ui.Rect, toX, toY float32) {
 // Closing a group's last tab from its tab bar takes the group away in the
 // frame drawing it, whichever side the group is on.
 func TestCloseLastTabOfGroup(t *testing.T) {
+	t.Parallel()
 	for _, side := range []float32{1150, 300} {
 		a, tt := tabsApp(t)
 		drag(tt, testutil.Settled(t, tt, "b"), side, 400)
@@ -94,10 +96,11 @@ func TestCloseLastTabOfGroup(t *testing.T) {
 // In a split, each group's status bar tells of its own tab: two editors
 // on two connections, side by side, show both, each under its own.
 func TestEachGroupHasItsStatus(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	alpha := addConn(a, db.Config{ID: "alpha", Name: "alpha", Engine: db.SQLite, Database: ":memory:", ReadOnly: true})
 	beta := addConn(a, db.Config{ID: "beta", Name: "beta", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1400, 800)
+	tt := testutil.NewTester(a.view, 1400, 800)
 	tt.Frame()
 	qa := newAppEditor(t, a, tt, alpha, "SELECT 1;")
 	qb := newAppEditor(t, a, tt, beta, "SELECT 2;")
@@ -131,6 +134,7 @@ func countTexts(tt *ui.Tester, s string) int {
 
 // A press on a group focuses it, even where nothing takes the keys.
 func TestPressFocusesGroup(t *testing.T) {
+	t.Parallel()
 	a, tt := tabsApp(t)
 	drag(tt, testutil.Settled(t, tt, "b"), 1150, 400)
 	left, right := a.main.panes.Groups()[0], a.main.panes.Groups()[1]
@@ -148,9 +152,10 @@ func TestPressFocusesGroup(t *testing.T) {
 // Focusing a group by key moves the keys there, to the right as to the
 // left: the group the keys leave does not take them back.
 func TestFocusGroupByKey(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1400, 800)
+	tt := testutil.NewTester(a.view, 1400, 800)
 	tt.Frame()
 	ql := newAppEditor(t, a, tt, cn, "SELECT 1;")
 	qr := newAppEditor(t, a, tt, cn, "SELECT 2;")
@@ -173,6 +178,7 @@ func TestFocusGroupByKey(t *testing.T) {
 // A tab let go past the window's edge moves to a new window of its own,
 // as in a browser; let go inside, over nothing taking it, it stays.
 func TestDragTabOutOfWindow(t *testing.T) {
+	t.Parallel()
 	a, tt := tabsApp(t)
 	drag(tt, testutil.Settled(t, tt, "b"), 600, 690)
 	if len(a.windows) != 1 || a.main.tabCount() != 4 {

@@ -20,6 +20,7 @@ import (
 // An idle limit's box reads minutes, never, or empty for the
 // environment's, and writes them back from seconds.
 func TestIdleLimitText(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		text    string
 		seconds int
@@ -46,7 +47,7 @@ func themedTester(a *App, w, h int, dark bool) *ui.Tester {
 	if dark {
 		a.settings.Theme = "dark"
 	}
-	tt := ui.NewTester(a.view, w, h)
+	tt := testutil.NewTester(a.view, w, h)
 	tt.SetDark(dark)
 	return tt
 }
@@ -70,6 +71,7 @@ func openOptions(t *testing.T, env db.Environment, dark bool) (*App, *ui.Tester,
 // Never is a choice of the idle box's menu: the box reads never and its
 // unit goes; the default empties it again.
 func TestOptionsNeverFromMenu(t *testing.T) {
+	t.Parallel()
 	_, tt, f := openOptions(t, db.Development, false)
 	if err := tt.Click("Disconnect when idle for: the default or never"); err != nil {
 		t.Fatal(err)
@@ -104,6 +106,7 @@ func TestOptionsNeverFromMenu(t *testing.T) {
 // An empty box shows what it takes: the environment's default, off or
 // none.
 func TestOptionsShowDefaultsOfEnvironment(t *testing.T) {
+	t.Parallel()
 	minutes := func(d time.Duration) string { return strconv.Itoa(int(d.Minutes())) }
 	for env, want := range map[db.Environment][4]string{
 		db.Development: {"30", "240", "off", "none"},
@@ -122,6 +125,7 @@ func TestOptionsShowDefaultsOfEnvironment(t *testing.T) {
 // A box that holds no number is refused under itself, and Save refuses
 // it there, saving nothing.
 func TestOptionsRefuseNonNumber(t *testing.T) {
+	t.Parallel()
 	a, tt, f := openOptions(t, db.Development, false)
 	f.cfg.Name = "c"
 	for _, c := range []struct {
@@ -150,6 +154,7 @@ func TestOptionsRefuseNonNumber(t *testing.T) {
 
 // The Options section as the mock A1 draws it.
 func TestOptionsLooks(t *testing.T) {
+	t.Parallel()
 	_, tt, _ := openOptions(t, db.Production, true)
 	testutil.Snapshot(t, tt, "options-a1-production")
 	if err := tt.Click("Disconnect when idle for: the default or never"); err != nil {
@@ -171,10 +176,11 @@ func TestOptionsLooks(t *testing.T) {
 // Auto-connect is off for a new connection, and the form keeps it once
 // ticked.
 func TestConnFormAutoConnect(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	file := writeSQL(t, "x.sqlite", "")
 	a.openConnForm(nil)
-	tt := ui.NewTester(a.view, 1000, 1400)
+	tt := testutil.NewTester(a.view, 1000, 1400)
 	tt.Frame()
 	f := a.dialogSlots.connForm
 	if f.cfg.AutoConnect {
@@ -197,6 +203,7 @@ func TestConnFormAutoConnect(t *testing.T) {
 // Each commit mode loads into the form and saves back as itself; an
 // unknown one loads as the default.
 func TestCommitModeRoundTrip(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	for _, c := range []struct{ in, out db.CommitMode }{
 		{db.CommitDefault, db.CommitDefault},
@@ -215,9 +222,10 @@ func TestCommitModeRoundTrip(t *testing.T) {
 // A color is chosen from the swatches, and the environment's swatch
 // takes it back.
 func TestConnFormColor(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	tt := ui.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(a.view, 1000, 900)
 	tt.Frame()
 	if err := tt.Click("Violet"); err != nil {
 		t.Fatal(err)
@@ -238,6 +246,7 @@ func TestConnFormColor(t *testing.T) {
 // A color mistyped in a shared project file is drawn as the environment's
 // rather than stopping the app.
 func TestMalformedColor(t *testing.T) {
+	t.Parallel()
 	cfg := db.Config{Env: db.Production, Color: "red"}
 	if got, want := widgets.EnvColor(&cfg), widgets.EnvironmentColor(db.Production); got != want {
 		t.Fatalf("color %v, want the environment's %v", got, want)
@@ -255,9 +264,10 @@ func TestMalformedColor(t *testing.T) {
 // The form keeps what the chosen topology uses, and the sentinels'
 // password goes to the keychain, never to dgopher.json.
 func TestConnFormSentinel(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	tt := ui.NewTester(a.view, 1000, 1000)
+	tt := testutil.NewTester(a.view, 1000, 1000)
 	f := a.dialogSlots.connForm
 	f.syncEngineChoice(db.Redis)
 	f.redisMode = slices.Index(redisModes, db.RedisSentinel)
@@ -297,6 +307,7 @@ func TestConnFormSentinel(t *testing.T) {
 // user chose it: the default asks nothing before a write. An edit that
 // points it elsewhere asks again; a local one never asks.
 func TestConnectionEnvironmentChosen(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
 	f := a.dialogSlots.connForm
@@ -305,7 +316,7 @@ func TestConnectionEnvironmentChosen(t *testing.T) {
 	if len(a.conns) != 0 || !f.envAsked || !strings.Contains(f.err, "orders.example.com") {
 		t.Fatalf("saved without an environment: conns %d, err %q", len(a.conns), f.err)
 	}
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if err := tt.Click("Development"); err != nil { // the one shown, picked
 		t.Fatal(err)
@@ -344,6 +355,7 @@ func TestConnectionEnvironmentChosen(t *testing.T) {
 // Cancel with shows for the PostgreSQL family only; choosing
 // pg_cancel_backend counts as a change and is what the connection keeps.
 func TestOptionsCancelWith(t *testing.T) {
+	t.Parallel()
 	_, tt, f := openOptions(t, db.Development, false)
 	if !tt.HasText("Cancel with") {
 		t.Fatalf("no Cancel with row for PostgreSQL: %q", tt.Texts())

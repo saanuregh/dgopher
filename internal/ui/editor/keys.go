@@ -5,6 +5,7 @@ import (
 
 	"dgopher/internal/keymap"
 
+	"github.com/egoist/mygo/ui"
 	code "github.com/egoist/mygo/ui/editor"
 )
 
@@ -60,9 +61,9 @@ func (e *Editor) syncBindings() {
 
 // runFired runs the editor's commands whose keys of two the window took
 // in this frame (keymap.Dispatch): the editor never sees the first.
-func (e *Editor) runFired() {
+func (e *Editor) runFired(c *ui.Context) {
 	for _, a := range editorActions {
-		if keymap.Fired(a.id) {
+		if keymap.Fired(c, a.id) {
 			e.State.Run(a.command)
 		}
 	}

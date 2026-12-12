@@ -59,6 +59,7 @@ func openReporting(ctx context.Context, cfg Config, known []string) ([]ConnectSt
 // Opening reports each step of the route as it starts, in route order,
 // and only the steps the configuration has; done once the store is open.
 func TestConnectProgress(t *testing.T) {
+	t.Parallel()
 	ssh, known := trustedSSH(t)
 	socks := proxyOf(proxytest.SOCKS5(t, "proxy-user", "proxy-pass"))
 	web := proxyOf(proxytest.HTTP(t, "web-user", "web-pass"))
@@ -92,6 +93,7 @@ func TestConnectProgress(t *testing.T) {
 		{"mongo socks5", with(mongo, SSHConfig{}, socks), false, []ConnectStage{StageProxy, StageServer}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			// MongoDB waits for a server until its context ends.
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()

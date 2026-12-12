@@ -15,6 +15,7 @@ import (
 // ⌘= and ⌘- zoom the whole window, the sidebar with the rest, a step at a
 // time, and ⌘K ⌘0 puts it back; the zoom is kept in the layout.
 func TestWindowZoom(t *testing.T) {
+	t.Parallel()
 	a, tt, _ := filterApp(t)
 	height := func() float32 {
 		t.Helper()
@@ -65,6 +66,7 @@ func TestWindowZoom(t *testing.T) {
 // The keys zoom the window from a grid too, which had them for its text,
 // and a pinch zooms it over the sidebar as over an editor.
 func TestWindowZoomFromAGridAndByAPinch(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := filterApp(t)
 	for _, o := range cn.Objects[connection.SchemaKey{Schema: cn.DefaultSchema}] {
 		if o.Name == "orders" {

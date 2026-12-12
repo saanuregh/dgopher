@@ -114,6 +114,7 @@ func TestIntegrationTiDBRefusesReadOnlyAsMySQL(t *testing.T) {
 // problem, whatever the engine; a server the proxy cannot reach is the
 // server's. The error keeps its text, which names the proxy.
 func TestClassifyProxyError(t *testing.T) {
+	t.Parallel()
 	socks := proxytest.SOCKS5(t, "proxy-user", "proxy-pass")
 	web := proxytest.HTTP(t, "web-user", "web-pass")
 	down := ProxyConfig{Kind: netproxy.SOCKS5, Host: "127.0.0.1", Port: deadPort(t)}
@@ -157,6 +158,7 @@ func TestClassifyProxyError(t *testing.T) {
 		{"redis http 403", redis, answeringHTTP(t, 403), false, StageProxy, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			cfg := c.cfg
 			cfg.Proxy = c.proxy
 			if c.ssh {

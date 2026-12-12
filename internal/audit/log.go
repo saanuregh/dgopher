@@ -160,7 +160,9 @@ func (l *Log) append(events []Event) (int64, error) {
 // as in a ticket or a chat, they anchor the log, so that a later rewrite
 // of it, whole or of its end, shows.
 func (l *Log) Head() (int64, string, error) {
-	l.Flush()
+	if err := l.Flush(); err != nil {
+		return 0, "", fmt.Errorf("reading the audit head: %w", err)
+	}
 	seq, hash, err := lastRow(l.db)
 	if err != nil {
 		return 0, "", fmt.Errorf("reading the audit head: %w", err)
@@ -221,7 +223,9 @@ func (l *Log) Read(limit int, traffic bool) ([]Event, error) {
 	if limit <= 0 {
 		limit = -1
 	}
-	l.Flush()
+	if err := l.Flush(); err != nil {
+		return nil, err
+	}
 	// As the index of what is not traffic (package state) reads it.
 	query := "SELECT event FROM audit WHERE kind != '" + KindTraffic + "' ORDER BY id DESC LIMIT ?"
 	if traffic {
@@ -253,7 +257,9 @@ func (l *Log) Read(limit int, traffic bool) ([]Event, error) {
 // nor a log rewritten whole: compare the head (Head) with a copy kept
 // elsewhere for that.
 func (l *Log) Verify() (Verification, error) {
-	l.Flush()
+	if err := l.Flush(); err != nil {
+		return Verification{}, err
+	}
 	rows, err := l.db.Query("SELECT event FROM audit ORDER BY id")
 	if err != nil {
 		return Verification{}, err
@@ -307,7 +313,9 @@ func (c *chainCheck) next(data []byte) bool {
 // Export writes the whole log, oldest entry first, one JSON entry per
 // line.
 func (l *Log) Export(w io.Writer) error {
-	l.Flush()
+	if err := l.Flush(); err != nil {
+		return err
+	}
 	rows, err := l.db.Query("SELECT event FROM audit ORDER BY id")
 	if err != nil {
 		return err
@@ -338,11 +346,18 @@ func ImportFiles(tx *sql.Tx, dir string) (files []string, imported int, err erro
 	if files, err = rotated(dir); err != nil {
 		return nil, 0, err
 	}
-	if _, err := os.Stat(filepath.Join(dir, FileName)); err == nil {
+	if _, err := os.Lstat(filepath.Join(dir, FileName)); err == nil {
 		files = append(files, filepath.Join(dir, FileName))
 	}
 	var last Event
 	for i, path := range files {
+		info, err := os.Lstat(path)
+		if err != nil {
+			return nil, 0, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, 0, fmt.Errorf("refusing to import symlink %s", filepath.Base(path))
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return nil, 0, err

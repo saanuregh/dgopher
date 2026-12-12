@@ -10,8 +10,6 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/host"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestTableEditing(t *testing.T) {
@@ -19,7 +17,7 @@ func TestTableEditing(t *testing.T) {
 	testutil.SeedPostgres(t)
 	a := NewFakeHost(t)
 	cn := a.AddConn(testutil.PGConfig())
-	tt := ui.NewTester(a.View, 1360, 860)
+	tt := testutil.NewTester(a.View, 1360, 860)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	connection.LoadObjects(a, cn, "", "shop")
@@ -87,7 +85,7 @@ func TestERDiagram(t *testing.T) {
 	testutil.SeedPostgres(t)
 	a := NewFakeHost(t)
 	cn := a.AddConn(testutil.PGConfig())
-	tt := ui.NewTester(a.View, 1360, 760)
+	tt := testutil.NewTester(a.View, 1360, 760)
 	OpenER(a, cn, "", "shop")
 	testutil.WaitFor(t, tt, "diagram", func() bool {
 		return len(a.Tabs) == 1 && !a.Tabs[0].(*ERTab).loading
@@ -110,7 +108,7 @@ func TestForeignKeyNavigation(t *testing.T) {
 	testutil.SeedPostgres(t)
 	a := NewFakeHost(t)
 	cn := a.AddConn(testutil.PGConfig())
-	tt := ui.NewTester(a.View, 1360, 760)
+	tt := testutil.NewTester(a.View, 1360, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "shop", Name: "orders", Kind: db.KindTable, Rows: -1}, PageData)
@@ -144,7 +142,7 @@ func TestApplyInsideOpenTransaction(t *testing.T) {
 	cfg := testutil.PGConfig()
 	cfg.Env = db.Production
 	cn := a.AddConn(cfg)
-	tt := ui.NewTester(a.View, 1360, 760)
+	tt := testutil.NewTester(a.View, 1360, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "shop", Name: "customers", Kind: db.KindTable, Rows: -1}, PageData)
@@ -189,9 +187,10 @@ func TestApplyInsideOpenTransaction(t *testing.T) {
 // A table whose rows cannot be read leaves no wish to focus its grid,
 // which another tab's grid would take later.
 func TestFailedTableDropsFocusWant(t *testing.T) {
+	t.Parallel()
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.View, 1000, 700)
+	tt := testutil.NewTester(a.View, 1000, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "missing", Kind: db.KindTable, Rows: -1}, PageData)
@@ -210,9 +209,10 @@ func TestFailedTableDropsFocusWant(t *testing.T) {
 // transaction or runs inside another tab's, which it names. The
 // transaction and the changes stay as they were.
 func TestDuckDBApplyInsideTxRefused(t *testing.T) {
+	t.Parallel()
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:", Commit: db.CommitManual})
-	tt := ui.NewTester(a.View, 1200, 700)
+	tt := testutil.NewTester(a.View, 1200, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, s := range []string{"CREATE TABLE n (id INTEGER PRIMARY KEY, label TEXT)", "INSERT INTO n VALUES (1, 'one'), (2, 'two')"} {
@@ -282,9 +282,10 @@ func TestDuckDBApplyInsideTxRefused(t *testing.T) {
 // waited for it that it failed, and reads the transaction again, which
 // stays open: closing and quitting still ask.
 func TestStoppedEndTxReadsTxAgain(t *testing.T) {
+	t.Parallel()
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:", Commit: db.CommitManual})
-	tt := ui.NewTester(a.View, 1200, 700)
+	tt := testutil.NewTester(a.View, 1200, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, s := range []string{"CREATE TABLE n (id INTEGER PRIMARY KEY, label TEXT)", "INSERT INTO n VALUES (1, 'one')"} {
@@ -322,9 +323,10 @@ func TestStoppedEndTxReadsTxAgain(t *testing.T) {
 // A table tab open as its connection's ID changes follows the new ID: the
 // values the project hides for the table stay hidden under the moved key.
 func TestTableTabFollowsConnectionID(t *testing.T) {
+	t.Parallel()
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := ui.NewTester(a.View, 1200, 700)
+	tt := testutil.NewTester(a.View, 1200, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, s := range []string{"CREATE TABLE n (id INTEGER PRIMARY KEY, note TEXT)", "INSERT INTO n VALUES (1, 'kept')"} {
@@ -352,6 +354,7 @@ func TestTableTabFollowsConnectionID(t *testing.T) {
 // The definition shows read only, as SQL of the connection's dialect,
 // and opens in a SQL editor.
 func TestDDLView(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := designHost(t)
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}, PageDDL)
 	tb := a.Tabs[0].(*TableTab)

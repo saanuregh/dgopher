@@ -29,7 +29,7 @@ func folderApp(t *testing.T, names ...string) (*App, *ui.Tester, *project.Projec
 	for _, name := range names {
 		conns = append(conns, a.addConn(p, db.Config{Name: name, Engine: db.SQLite, Database: ":memory:"}))
 	}
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	tt.Frame()
 	return a, tt, p, conns
 }
@@ -73,6 +73,7 @@ func chooseOn(t *testing.T, tt *ui.Tester, row string, item ...string) {
 // menus, and kept in dgopher.json; a connection is never deleted with
 // its folder.
 func TestConnectionFolders(t *testing.T) {
+	t.Parallel()
 	a, tt, p, conns := folderApp(t, "zeta", "Alpha", "mid")
 	zeta, alpha := conns[0], conns[1]
 	if got := navLabels(a); !slices.Equal(got, []string{"conn Alpha", "conn mid", "conn zeta"}) {
@@ -173,6 +174,7 @@ func TestConnectionFolders(t *testing.T) {
 // A folder is muted until a connection in it, at any depth, is
 // connected.
 func TestConnectionFolderConnected(t *testing.T) {
+	t.Parallel()
 	a, _, p, conns := folderApp(t, "deep")
 	p.Folders = []string{"A", "A/B"}
 	conns[0].Config.Folder = "A/B"
@@ -189,6 +191,7 @@ func TestConnectionFolderConnected(t *testing.T) {
 // Connections section; never into another project, nor a folder into
 // itself.
 func TestDragConnectionToFolder(t *testing.T) {
+	t.Parallel()
 	a, tt, p, conns := folderApp(t, "orders")
 	cn := conns[0]
 	other, err := a.addProject(newProjectDir(t, "else"))
@@ -245,6 +248,7 @@ func TestDragConnectionToFolder(t *testing.T) {
 // The connection form chooses a connection's folder: preset from the
 // folder a new one is made in, reset when its project changes.
 func TestConnectionFormFolder(t *testing.T) {
+	t.Parallel()
 	a, tt, p, conns := folderApp(t, "lite")
 	cn := conns[0]
 	p.Folders = []string{"Prod"}
@@ -255,7 +259,7 @@ func TestConnectionFormFolder(t *testing.T) {
 	if !tt.HasText("Folder") {
 		t.Fatalf("no Folder field: %q", tt.Texts())
 	}
-	tall := ui.NewTester(a.view, 1200, 1000)
+	tall := testutil.NewTester(a.view, 1200, 1000)
 	tall.Frame()
 	tall.Advance(time.Second) // the dialog comes in
 	testutil.Snapshot(t, tall, "connection-form-folder")
@@ -284,6 +288,7 @@ func TestConnectionFormFolder(t *testing.T) {
 // A press on a row's button that moves a little still clicks it, though
 // the rows drag.
 func TestNavigatorButtonClicksThoughRowsDrag(t *testing.T) {
+	t.Parallel()
 	a, tt, _, _ := folderApp(t, "orders")
 	r, ok := tt.Find("New Connection…")
 	if !ok {
@@ -306,6 +311,7 @@ func TestNavigatorButtonClicksThoughRowsDrag(t *testing.T) {
 // project's sections, and a click chooses a connection: rows that drag
 // keep their clicks.
 func TestDoubleClickFolder(t *testing.T) {
+	t.Parallel()
 	a, tt, p, conns := folderApp(t, "zeta")
 	a.moveConnsToFolder(p, []string{conns[0].Config.ID}, "Prod")
 	folder := navNode{kind: nodeConnFolder, projectDir: p.Dir, name: "Prod"}

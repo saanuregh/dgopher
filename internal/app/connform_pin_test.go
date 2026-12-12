@@ -35,6 +35,7 @@ func quackSheet(t *testing.T) (*App, *ui.Tester, *connForm) {
 // says at once that Verify cannot work through an SSH tunnel; it has no
 // keep-alive of the app's.
 func TestQuackForm(t *testing.T) {
+	t.Parallel()
 	_, tt, f := quackSheet(t)
 	if !tt.HasText("Token") || tt.HasText("User") || tt.HasText("Prefer") || !tt.HasText("Pin") {
 		t.Fatalf("the sign-in or TLS choices: %q", tt.Texts())
@@ -92,6 +93,7 @@ func TestQuackForm(t *testing.T) {
 // Read from server shows the certificate the server presents, to compare,
 // and Use This Fingerprint pins it; it waits for a host.
 func TestQuackReadFromServer(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewTLSServer(http.NotFoundHandler())
 	defer srv.Close()
 	u, _ := url.Parse(srv.URL)
@@ -150,6 +152,7 @@ func TestQuackReadFromServer(t *testing.T) {
 // file has it, connects as DuckDB decides by its host: editing it keeps
 // that, rather than saving TLS off.
 func TestQuackEditKeepsUnsetTLS(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "dq", Name: "analytics", Engine: db.Quack, Host: "analytics.internal", Env: db.Development})
 	tt, f := openSheet(t, a, 1200, 900, cn)

@@ -50,11 +50,21 @@ func BackgroundResetOnPanic(h connection.Runner, reset func(), work func() func(
 // whose lines the app also lists: the user is shown the panic already.
 var panicLog = log.New(os.Stderr, "", log.LstdFlags)
 
+// Go runs fn in a goroutine with RecoverBackground deferred, so a panic
+// is logged and shown to the user rather than ending the app.
+func Go(post func(func()), show func(widgets.ErrorReport), fn func()) {
+	go func() {
+		defer RecoverBackground(post, show, nil)
+		fn()
+	}()
+}
+
 // RecoverBackground, deferred by the goroutine running background work,
 // keeps a panic of the work from ending the app: it logs the panic, its
-// secrets hidden, with its stack, and has show tell the user, through
-// post, the panic's full text and stack under Details; then reset, when
-// set, runs through post, to end what showed the work running.
+// secrets hidden, with its stack, and, when post and show are set, has
+// show tell the user, through post, the panic's full text and stack under
+// Details; then reset, when post and reset are set, runs through post, to
+// end what showed the work running.
 func RecoverBackground(post func(func()), show func(widgets.ErrorReport), reset func()) {
 	if p := recover(); p != nil {
 		reportPanic(post, show, reset, p)
@@ -66,14 +76,19 @@ func reportPanic(post func(func()), show func(widgets.ErrorReport), reset func()
 	text := redact.Secrets(fmt.Sprint(p))
 	stack := debug.Stack()
 	panicLog.Printf("background task: panic: %s\n%s", text, stack)
-	post(func() {
-		show(widgets.ErrorReport{
-			Title: "Something went wrong",
-			Hint: "A background task stopped on an internal error: " + widgets.OneLine(widgets.FirstLine(text), 300) +
-				". The app kept running; the task may be incomplete.",
-			Detail: text + "\n\n" + string(stack),
+	if post == nil {
+		return
+	}
+	if show != nil {
+		post(func() {
+			show(widgets.ErrorReport{
+				Title: "Something went wrong",
+				Hint: "A background task stopped on an internal error: " + widgets.OneLine(widgets.FirstLine(text), 300) +
+					". The app kept running; the task may be incomplete.",
+				Detail: text + "\n\n" + string(stack),
+			})
 		})
-	})
+	}
 	if reset != nil {
 		post(reset)
 	}

@@ -9,6 +9,7 @@ import (
 // The search of a database finds objects by name, and views by their
 // query, and opens what it found.
 func TestSearchObjects(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, _ := liteApp(t, "")
 	for _, q := range []string{`CREATE TABLE invoices (id INTEGER PRIMARY KEY, customer TEXT)`,
 		`CREATE VIEW unpaid AS SELECT id FROM invoices WHERE customer = 'acme'`} {

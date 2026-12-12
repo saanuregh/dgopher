@@ -25,6 +25,7 @@ func dockAndFilter(t *testing.T, tt *ui.Tester) (dock, filter ui.Rect) {
 // One result takes no row for its tab: the tab starts its grid's toolbar,
 // and the dock's buttons end it.
 func TestOneResultSharesTheGridToolbar(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 42 AS answer")
 	q.Run(RunStatement)
 	testutil.WaitFor(t, tt, "the result", func() bool { return !q.Running && len(q.results) == 1 })
@@ -39,6 +40,7 @@ func TestOneResultSharesTheGridToolbar(t *testing.T) {
 
 // Several results keep their row of tabs, over the grid's toolbar.
 func TestTwoResultsKeepTheirStrip(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "select 1 as a where 1 = 1;\nselect 2 as b where 2 = 2;")
 	runWith(t, tt, q, "select 1", RunScript)
 	output, filter := dockAndFilter(t, tt)
@@ -50,6 +52,7 @@ func TestTwoResultsKeepTheirStrip(t *testing.T) {
 // A narrow pane, as one of a split, keeps the row of tabs for its one
 // result: sharing the toolbar would leave no room for the WHERE box.
 func TestNarrowPaneKeepsTheStrip(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 700, 700, "SELECT 42 AS answer")
 	q.Run(RunStatement)
 	testutil.WaitFor(t, tt, "the result", func() bool { return !q.Running && len(q.results) == 1 })
@@ -64,6 +67,7 @@ func TestNarrowPaneKeepsTheStrip(t *testing.T) {
 // more view of the same pane. Beside one result it follows that result's
 // tab; with several it ends their row, by name.
 func TestOutputFollowsTheResultTabs(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "select 1 as a where 1 = 1;\nselect 2 as b where 2 = 2;")
 	runWith(t, tt, q, "select 1", RunStatement)
 	tt.Frame()
@@ -90,6 +94,7 @@ func TestOutputFollowsTheResultTabs(t *testing.T) {
 // past the Output, and every one is in a list by name, where the row of
 // tabs has no room for some.
 func TestResultsStepByKey(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "select 1 as a where 1 = 1;\nselect 2 as b where 2 = 2;")
 	runWith(t, tt, q, "select 1", RunScript)
 	q.resultIdx = 0
@@ -113,6 +118,7 @@ func TestResultsStepByKey(t *testing.T) {
 
 // F8 puts the caret where the statement failed, as Go to Error does.
 func TestGoToErrorByKey(t *testing.T) {
+	t.Parallel()
 	text := "select 1;\nselect * from missing_table;"
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, text)
 	runWith(t, tt, q, "select *", RunStatement)

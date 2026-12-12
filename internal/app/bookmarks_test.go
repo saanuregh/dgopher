@@ -30,6 +30,7 @@ func bookmarkNames(a *App, p *project.Project) []string {
 // bookmarks.json, follows the file as it moves, opens it, is renamed, and
 // goes with the file deleted.
 func TestFileBookmarks(t *testing.T) {
+	t.Parallel()
 	a, tt, p, _ := folderApp(t, "lite")
 	writeFiles(t, p.Queries, "orders.sql", "reports/.keep")
 	scanned(t, a, tt, p, "folder reports", "file orders")
@@ -105,8 +106,9 @@ func TestFileBookmarks(t *testing.T) {
 // A table's bookmark is made by its key, and opens the table, its
 // connection connected first.
 func TestTableBookmark(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(a.view, 1280, 800)
 	a.openSample()
 	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
 	cn := a.current.tabs().At(0).(*query.Tab).Conn
@@ -151,6 +153,7 @@ func TestTableBookmark(t *testing.T) {
 
 // A dashboard renamed keeps its bookmark.
 func TestDashboardBookmarkFollowsRename(t *testing.T) {
+	t.Parallel()
 	a, tt, p, _ := folderApp(t, "lite")
 	path := dashboard.File(p, "Sales", "Ops")
 	if _, err := (&dashboard.Dashboard{Name: "Ops", Panels: []dashboard.Panel{}}).Save(path, nil); err != nil {

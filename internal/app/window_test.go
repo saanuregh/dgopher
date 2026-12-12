@@ -7,8 +7,6 @@ import (
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // A tab moved to a new window shows there alone, without the sidebar;
@@ -18,7 +16,7 @@ import (
 func TestWindows(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	main := ui.NewTester(a.windowView(a.main), 1000, 700)
+	main := testutil.NewTester(a.windowView(a.main), 1000, 700)
 	a.NewQueryTab(cn, "", "SELECT 1")
 	a.NewQueryTab(cn, "", "SELECT 2")
 	testutil.WaitFor(t, main, "the editors", func() bool { return a.main.tabs().Len() == 2 })
@@ -29,7 +27,7 @@ func TestWindows(t *testing.T) {
 		t.Fatalf("windows %d, main's tabs %d", len(a.windows), a.main.tabs().Len())
 	}
 	w := a.windows[1]
-	other := ui.NewTester(a.windowView(w), 800, 600)
+	other := testutil.NewTester(a.windowView(w), 800, 600)
 	a.lastFocused = w
 	other.Frame()
 	if other.HasText("Projects") || !other.HasText(second.Title()) {

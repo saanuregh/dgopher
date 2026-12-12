@@ -19,6 +19,7 @@ import (
 // latest first. How to begin is a row of buttons under them, not four
 // cards and a banner over them.
 func TestStartPageLeadsWithWhatThereIsToOpen(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	file := writeSQL(t, "p.sqlite", "")
 	addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
@@ -31,7 +32,7 @@ func TestStartPageLeadsWithWhatThereIsToOpen(t *testing.T) {
 		os.Chtimes(path, when, when)
 	}
 	a.ScanQueries(p, true)
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	testutil.WaitFor(t, tt, "the query files", func() bool { return len(p.Files) == 2 })
 	tt.Frame()
 	if tt.HasText("Dig into your databases.") || tt.HasText("Try the sample") {
@@ -74,7 +75,7 @@ func TestFrontTabCarriesALine(t *testing.T) {
 	a := newTestApp(t)
 	file := writeSQL(t, "p.sqlite", "")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	a.NewQueryTab(cn, "", "SELECT 1")
 	a.NewQueryTab(cn, "", "SELECT 2")
 	tt.Frame()

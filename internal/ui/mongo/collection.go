@@ -192,11 +192,17 @@ func (t *CollectionTab) Online() {
 func (t *CollectionTab) closeCursor() {
 	if cur := t.cursor; cur != nil {
 		t.cursor = nil
-		go func() {
+		host.Go(t.a.Post, t.a.ShowReport, func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			_ = cur.Close(ctx) // the server ends an abandoned cursor itself
-		}()
+		})
+	}
+}
+
+func closeCursorAsync(a Host, cur *db.DocCursor) {
+	if cur != nil {
+		host.Go(a.Post, a.ShowReport, func() { _ = cur.Close(context.Background()) })
 	}
 }
 
@@ -339,17 +345,13 @@ func (t *CollectionTab) runFind(f findArgs, op mongosh.Op) {
 		t.a.RecordRun(cfg, audit.KindMongo, database, op.Text, int64(len(docs)), took, err)
 		return func() {
 			if gen != t.readGen {
-				if res.Cursor != nil {
-					go res.Cursor.Close(context.Background())
-				}
+				closeCursorAsync(t.a, res.Cursor)
 				return
 			}
 			t.loading = false
 			if err != nil {
 				t.loadErr = err.Error()
-				if res.Cursor != nil {
-					go res.Cursor.Close(context.Background())
-				}
+				closeCursorAsync(t.a, res.Cursor)
 				return
 			}
 			t.read, t.cursor, t.done, t.elapsed = docs, res.Cursor, done, took

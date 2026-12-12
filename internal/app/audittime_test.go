@@ -8,6 +8,7 @@ import (
 // The log's times always carry their date, and the year when it is not
 // this one.
 func TestAuditTime(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 16, 20, 0, 0, 0, time.Local)
 	for _, tc := range []struct {
 		at   time.Time

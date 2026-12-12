@@ -51,7 +51,7 @@ func TestConnectMismatchOffersSwitch(t *testing.T) {
 	testutil.Integration(t)
 	a := newTestApp(t)
 	cn := mismatchedConn(t, a)
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	// Test Connection says it too, and switches the form alone.
 	a.openConnForm(cn)
 	f := a.dialogSlots.connForm
@@ -108,7 +108,7 @@ func TestConnectRedisFamilyMismatch(t *testing.T) {
 	}
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "rf", Name: "Cache", Engine: other, Host: redisserver.Host, Port: s.Port})
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	connectNow(t, a, tt, cn)
 	use := "Use " + server.Label()
 	testutil.WaitFor(t, tt, "the notice", func() bool { return tt.HasText(use) })
@@ -134,7 +134,7 @@ func TestConnectMismatchDismissRemembered(t *testing.T) {
 	testutil.Integration(t)
 	a := newTestApp(t)
 	cn := mismatchedConn(t, a)
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	connectNow(t, a, tt, cn)
 	testutil.WaitFor(t, tt, "the notice", func() bool { return tt.HasText("Use PostgreSQL") })
 	// A notice that closes on its own asks again on the next connect.
@@ -212,8 +212,9 @@ func dismissedVersion(t *testing.T, cn *connection.Conn) string {
 // The new-connection sheet lists every engine by name, and Neon and
 // Supabase as PostgreSQL filled in for them, not as engines.
 func TestNewConnectionListsPresets(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.windowView(a.main), 1200, 900)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 900)
 	a.openConnForm(nil)
 	tt.Frame()
 	for _, label := range append(engineLabels(), "Neon (PostgreSQL)", "Supabase (PostgreSQL)") {
@@ -282,9 +283,10 @@ func noticeAction(t *testing.T, a *App, name, label string) func() {
 // Each mismatched connection has a notice of its own, naming it, whose
 // switch changes that connection alone.
 func TestIdentityNoticePerConnection(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	one, two := cockroachConn(a, "one"), cockroachConn(a, "two")
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	a.offerIdentifiedEngine(one, postgresServer)
 	a.offerIdentifiedEngine(two, postgresServer)
 	tt.Frame()
@@ -306,6 +308,7 @@ func TestIdentityNoticePerConnection(t *testing.T) {
 // A switch to a connection whose password the keychain could not read
 // leaves the form open, to type it, rather than saving without it.
 func TestIdentitySwitchAsksUnreadPassword(t *testing.T) {
+	t.Parallel()
 	cfg := lockedPostgres
 	cfg.Engine = db.CockroachDB
 	a, _, cn := newLockedKeychainApp(t, cfg)
@@ -322,6 +325,7 @@ func TestIdentitySwitchAsksUnreadPassword(t *testing.T) {
 
 // A switch while a connection form is open leaves that form as it is.
 func TestIdentitySwitchKeepsOpenForm(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := cockroachConn(a, "crdb")
 	a.offerIdentifiedEngine(cn, postgresServer)
@@ -340,6 +344,7 @@ func TestIdentitySwitchKeepsOpenForm(t *testing.T) {
 // A switch offered for a server the connection no longer goes to, or
 // for an engine since changed, does nothing.
 func TestIdentitySwitchStale(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	moved, changed := cockroachConn(a, "moved"), cockroachConn(a, "changed")
 	a.offerIdentifiedEngine(moved, postgresServer)
@@ -355,6 +360,7 @@ func TestIdentitySwitchStale(t *testing.T) {
 
 // A dismissal follows its connection to a new ID.
 func TestIdentityDismissalRenamed(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := cockroachConn(a, "crdb")
 	a.dismissIdentity(cn, postgresServer)
@@ -369,6 +375,7 @@ func TestIdentityDismissalRenamed(t *testing.T) {
 // The version shown of a flavor's server is its own, as identified; of
 // another server, what it says.
 func TestShownVersion(t *testing.T) {
+	t.Parallel()
 	cockroach := identifiedServer{engine: db.CockroachDB, version: "25.2.1"}
 	for _, c := range []struct {
 		server identifiedServer

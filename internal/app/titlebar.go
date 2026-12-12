@@ -83,7 +83,7 @@ func (a *App) workspaceBar(c *ui.Context) {
 		}
 		// The window's own state: keys of two in a row, and transactions
 		// open anywhere.
-		if k := keymap.Pending(); k != "" {
+		if k := keymap.Pending(a.current); k != "" {
 			widgets.Keycap(c.Key("pending-key"), k+" …").Tooltip("Waiting for the second key; Esc forgets it")
 		}
 		a.txIndicator(c)

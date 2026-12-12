@@ -27,7 +27,7 @@ func oracleApp(t *testing.T) (*App, *ui.Tester, *connection.Conn) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "ora", Name: "ora", Engine: db.Oracle, Host: servers.Host, Port: servers.OracleSystem.Port, User: servers.OracleSystem.User, Password: servers.OracleSystem.Password,
 		Database: servers.OracleSystem.Database, Env: db.Development})
-	tt := ui.NewTester(a.view, 1300, 800)
+	tt := testutil.NewTester(a.view, 1300, 800)
 	connectNow(t, a, tt, cn)
 	return a, tt, cn
 }

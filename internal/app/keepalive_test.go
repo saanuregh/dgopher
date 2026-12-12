@@ -9,8 +9,6 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/query"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // keepAliveEvery has every connection keep its sessions alive every
@@ -42,21 +40,25 @@ func pings(t *testing.T, a *App) int {
 // An idle editor's session is pinged once per interval, as audited
 // traffic; the pings are not use, so the idle disconnect still comes.
 func TestKeepConnectionsAlive(t *testing.T) {
-	keepAliveEvery(t, 300*time.Millisecond)
-	idleAfter(t, 2*time.Second)
+	keepAliveEvery(t, 150*time.Millisecond)
+	idleAfter(t, 5*time.Second)
 	a, tt, cn := idleApp(t, true)
 	q := newAppEditor(t, a, tt, cn, "SELECT a FROM t")
 	runAt(t, tt, q, "SELECT", query.RunStatement)
 	testutil.WaitFor(t, tt, "the result", func() bool { return resultRows(tt, q, 2) })
+	used := cn.DB().LastUsed()
 	before := pings(t, a)
 	testutil.WaitFor(t, tt, "two keep-alive pings", func() bool { return pings(t, a) >= before+2 })
-	testutil.WaitFor(t, tt, "the idle disconnect despite the pings", func() bool { return cn.Status == connection.StatusIdle })
+	if !cn.DB().LastUsed().Equal(used) {
+		t.Fatal("keep-alive pings counted as use")
+	}
+	advanceIdle(t, tt, cn, 5*time.Second)
 }
 
 // While the system is offline, nothing is pinged: no server could answer,
 // and the check once the network is back decides what became of them.
 func TestKeepAliveWaitsWhileOffline(t *testing.T) {
-	keepAliveEvery(t, 200*time.Millisecond)
+	keepAliveEvery(t, 100*time.Millisecond)
 	a, tt, cn := idleApp(t, true)
 	q := newAppEditor(t, a, tt, cn, "SELECT a FROM t")
 	runAt(t, tt, q, "SELECT", query.RunStatement)
@@ -91,10 +93,11 @@ func TestKeepAliveOff(t *testing.T) {
 // connection, counts it as changed when one is set, and saves it back; a
 // local file and Redis have none. Changing it needs no reconnect.
 func TestConnFormKeepAlive(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cfg := db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "db.example", Port: 5432, Env: db.Development, KeepAlive: 120}
 	a.openConnForm(&connection.Conn{Config: cfg, Project: a.projects[0]})
-	tt := ui.NewTester(a.view, 1000, 1400)
+	tt := testutil.NewTester(a.view, 1000, 1400)
 	tt.Frame()
 	if !tt.HasText("1 changed") {
 		t.Fatalf("the Options heading does not count it: %q", tt.Texts())

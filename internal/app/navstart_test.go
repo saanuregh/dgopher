@@ -32,6 +32,7 @@ func headsApp(t *testing.T) (*App, *ui.Tester) {
 // not indent what it holds: a table's name starts a level after its
 // connection's arrow, where it took three.
 func TestHeadingsDoNotIndentWhatTheyHold(t *testing.T) {
+	t.Parallel()
 	_, tt := headsApp(t)
 	at := func(text string) float32 {
 		t.Helper()
@@ -62,6 +63,7 @@ func TestHeadingsDoNotIndentWhatTheyHold(t *testing.T) {
 // What a row tells of the headings it is under agrees with the rows above
 // it, for every row but a note, which tells nothing.
 func TestRowsKnowTheHeadingsAboveThem(t *testing.T) {
+	t.Parallel()
 	a, _ := headsApp(t)
 	rows, notes := 0, 0
 	a.nav.eachRowStart(func(n navNode, depth int, at rowStart) {
@@ -88,6 +90,7 @@ func TestRowsKnowTheHeadingsAboveThem(t *testing.T) {
 // files' pane does, by its brighter name: the list's tint, made for an
 // item, is not drawn behind small capitals.
 func TestChosenGroupIsAsQuietAsAFilesHeading(t *testing.T) {
+	t.Parallel()
 	a, tt := headsApp(t)
 	row := func(text string) ui.Rect {
 		t.Helper()
@@ -129,6 +132,7 @@ func TestChosenGroupIsAsQuietAsAFilesHeading(t *testing.T) {
 // its rows leaves the files where they are: they are not at the sidebar's
 // foot under a long tree, nor moved by each table opened.
 func TestTheTreeFollowsTheFiles(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := filterApp(t)
 	tt.Frame()
 	tt.Frame()

@@ -3,6 +3,7 @@ package dataview
 import "testing"
 
 func TestIsJSONDocument(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]bool{
 		`{"a":1}`:     true,
 		`  [1, 2]  `:  true,

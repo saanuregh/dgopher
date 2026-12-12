@@ -92,7 +92,7 @@ func TestFindLocalDatabases(t *testing.T) {
 	dir := localFixture(t, shopCompose)
 	a := newTestApp(t)
 	p, _ := addedToasts(t, a, dir)
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	a.openLocalDatabases(p)
 	pick := waitForPicker(t, a, tt)
 	tt.Frame()
@@ -177,7 +177,7 @@ func TestAddFolderToastsFound(t *testing.T) {
 			dir := localFixture(t, tc.files)
 			a := newTestApp(t)
 			_, toasts := addedToasts(t, a, dir)
-			tt := ui.NewTester(a.view, 1200, 800)
+			tt := testutil.NewTester(a.view, 1200, 800)
 			i := slices.IndexFunc(toasts, func(p pendingToast) bool { return strings.HasPrefix(p.text, "Found") })
 			if tc.text == "" {
 				if i >= 0 {
@@ -210,7 +210,7 @@ func TestFoundToastAfterReload(t *testing.T) {
 	if len(toasts) != 1 {
 		t.Fatalf("toasts %+v", toasts)
 	}
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	a.reloadProject(old)
 	tt.Frame()
 	live := a.projectByDir(dir)

@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -173,6 +174,7 @@ func SQLLine(c *ui.Context, sql string, d sqltext.Dialect, n int) ui.Element {
 		// A large script is kept by its hash, not held whole.
 		key.sum, key.size = maphash.String(sqlLineSeed, sql), len(sql)
 	}
+	sqlLinesMu.Lock()
 	line, ok := sqlLines[key]
 	if !ok {
 		if len(sqlLines) >= sqlLinesMax {
@@ -181,13 +183,17 @@ func SQLLine(c *ui.Context, sql string, d sqltext.Dialect, n int) ui.Element {
 		line = sqlLineDrawn{spans: sqlLineSpans(sql, d, pal.Syntax, n), text: OneLine(sql, n)}
 		sqlLines[key] = line
 	}
+	sqlLinesMu.Unlock()
 	return ui.RichText(c, line.spans...).Font(MonoFont).Label(line.text)
 }
 
 // sqlLines keeps the runs of the lines SQLLine drew, as tokenizing a
 // thousand statements every frame takes tens of milliseconds; it is
-// emptied once it holds sqlLinesMax, and read on the main thread alone.
-var sqlLines = map[sqlLineKey]sqlLineDrawn{}
+// emptied once it holds sqlLinesMax.
+var (
+	sqlLinesMu sync.Mutex
+	sqlLines   = map[sqlLineKey]sqlLineDrawn{}
+)
 
 type sqlLineDrawn struct {
 	spans []ui.Span

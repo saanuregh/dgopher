@@ -12,11 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestProjectFolderArg(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	file := filepath.Join(dir, "shop.sqlite")
 	if err := os.WriteFile(file, nil, 0o644); err != nil {
@@ -51,7 +50,7 @@ func TestQueryFlow(t *testing.T) {
 	prod := testutil.PGConfig()
 	prod.ID, prod.Name, prod.Env = "pgprod", "Billing (prod)", db.Production
 	addConn(a, prod)
-	tt := ui.NewTester(a.view, 1360, 860)
+	tt := testutil.NewTester(a.view, 1360, 860)
 
 	a.activate(navNode{kind: nodeConn, conn: cn.Config.ID})
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected && cn.Schemas[""] != nil })
@@ -173,7 +172,7 @@ func TestEnginesSmoke(t *testing.T) {
 			d.Close()
 			a := newTestApp(t)
 			cn := addConn(a, ec.cfg)
-			tt := ui.NewTester(a.view, 1360, 760)
+			tt := testutil.NewTester(a.view, 1360, 760)
 			a.activate(navNode{kind: nodeConn, conn: cn.Config.ID})
 			testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected && cn.Schemas[""] != nil })
 			a.nav.expand(navNode{kind: nodeSchema, conn: cn.Config.ID, schema: ec.schema})
@@ -213,10 +212,11 @@ func TestEnginesSmoke(t *testing.T) {
 // A mouse wheel scrolling the results to their end, gliding there, reads
 // the next page, as a trackpad's scrolling does.
 func TestWheelReadsNextPage(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	file := writeSQL(t, "numbers.sqlite", "")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(a.view, 1280, 820)
+	tt := testutil.NewTester(a.view, 1280, 820)
 	connectNow(t, a, tt, cn)
 	a.NewQueryTab(cn, "", "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) SELECT i AS number FROM n;")
 	testutil.WaitFor(t, tt, "tab", func() bool { return a.current.tabs().Len() == 1 })

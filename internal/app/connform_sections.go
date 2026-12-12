@@ -82,7 +82,7 @@ func (a *App) hostPaste(f *connForm, in ui.Element, before string) {
 // port, the servers beside it, and the database.
 func (a *App) serverSection(c *ui.Context, f *connForm, engine db.Engine) {
 	mode, topology := db.RedisStandalone, false
-	if engine.Base() == db.Redis {
+	if engine.IsKeyValue() {
 		mode, topology = redisModes[f.redisMode], true
 	}
 	port, protocol := engine.DefaultPort(), false

@@ -69,10 +69,11 @@ func above(t *testing.T, tt *ui.Tester, a, b string) bool {
 // A table tab comes back after a restart with its filter in the WHERE
 // box, its sort, read on the server, and its chosen cell.
 func TestTableTabRestoresFilterSortCursor(t *testing.T) {
+	t.Parallel()
 	cfgDir := t.TempDir()
 	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	cn := fruitTable(t, a, tt, writeSQL(t, "x.sqlite", ""))
 	a.OpenTable(cn, "", fruit, dataview.PageData)
 	tb := activeTable(t, a, tt)
@@ -106,7 +107,7 @@ func TestTableTabRestoresFilterSortCursor(t *testing.T) {
 
 	st2, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	b := startApp(t, st2)
-	tt2 := ui.NewTester(b.view, 1200, 760)
+	tt2 := testutil.NewTester(b.view, 1200, 760)
 	tt2.Frame()
 	w, ok := b.ActiveTab().(*waitingTab)
 	if !ok || w.saved.Filter != "id > 1" || w.saved.Column != "label" || w.saved.Row != 2 || w.saved.Sort == "" {
@@ -154,10 +155,11 @@ func sameState(a, b dataview.TableState) bool {
 // A workspace written before tabs kept their filter, sort and cell
 // restores its table as it did: unfiltered, in the key's order.
 func TestOldWorkspaceTableTabLoads(t *testing.T) {
+	t.Parallel()
 	cfgDir := t.TempDir()
 	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	fruitTable(t, a, tt, writeSQL(t, "x.sqlite", ""))
 	old := `{"editors":[],"active":-1,"tabs":[{"kind":"table","connection":"lite","schema":"main","name":"fruit","objectKind":"table","page":0}],"order":["tabs/0"],"front":"tabs/0"}`
 	if err := a.projects[0].Local.SaveJSON(workspaceFile, json.RawMessage(old)); err != nil {
@@ -166,7 +168,7 @@ func TestOldWorkspaceTableTabLoads(t *testing.T) {
 
 	st2, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	b := startApp(t, st2)
-	tt2 := ui.NewTester(b.view, 1200, 760)
+	tt2 := testutil.NewTester(b.view, 1200, 760)
 	tt2.Frame()
 	w, ok := b.ActiveTab().(*waitingTab)
 	if !ok || w.saved.Name != "fruit" {
@@ -186,8 +188,9 @@ func TestOldWorkspaceTableTabLoads(t *testing.T) {
 // A restored filter the table no longer allows stays in the WHERE box,
 // and the tab says why it read no rows, offering to edit or clear it.
 func TestRestoredBadFilterShowsBanner(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	path := writeSQL(t, "x.sqlite", "")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: path})
 	connectNow(t, a, tt, cn)
@@ -221,8 +224,9 @@ func TestRestoredBadFilterShowsBanner(t *testing.T) {
 // A table opened from the sidebar takes the place of its waiting tab,
 // whatever filter, sort and cell the waiting tab keeps.
 func TestWaitingTableGivesWayWhateverItsState(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	connectNow(t, a, tt, cn)
 	if _, err := cn.DB().SQL.Exec("CREATE TABLE fruit (id INTEGER PRIMARY KEY, label TEXT)"); err != nil {
@@ -249,8 +253,9 @@ func TestWaitingTableGivesWayWhateverItsState(t *testing.T) {
 // table hides, is not kept in workspace.json: the tab comes back
 // unfiltered. The tab itself keeps showing it.
 func TestSavedTabLeavesOutSecretFilters(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	cn := fruitTable(t, a, tt, writeSQL(t, "x.sqlite", ""))
 	cn.Project.HiddenValues = map[string][]string{"lite/main.fruit": {"label"}}
 	a.OpenTable(cn, "", fruit, dataview.PageData)
@@ -278,8 +283,9 @@ func TestSavedTabLeavesOutSecretFilters(t *testing.T) {
 // Reopen Closed Tab brings a table back with the filter, sort and cell it
 // closed with.
 func TestReopenTableKeepsFilterSortCursor(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	cn := fruitTable(t, a, tt, writeSQL(t, "x.sqlite", ""))
 	a.OpenTable(cn, "", fruit, dataview.PageData)
 	tb := activeTable(t, a, tt)

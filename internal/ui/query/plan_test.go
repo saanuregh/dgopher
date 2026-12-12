@@ -15,14 +15,13 @@ import (
 	"dgopher/internal/testutil/optionalserver"
 	"dgopher/internal/testutil/servers"
 	"dgopher/internal/ui/widgets"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // Explain shows the plan's steps with the advice about them, as a flame
 // graph too; Explain Analyze refuses an engine that explains without
 // running, and a statement that writes.
 func TestPlanView(t *testing.T) {
+	t.Parallel()
 	_, tt, cn, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1200, 800, "SELECT * FROM things WHERE kind = 'a' ORDER BY name")
 	cn.DB().SQL.Exec(`CREATE TABLE things (name TEXT, kind TEXT)`)
 	q.Run(RunExplain)
@@ -103,13 +102,14 @@ func TestIntegrationCockroachDBExplainPlan(t *testing.T) {
 // the result's, then After, which runs when the statement fails too. A
 // temporary table, the session's own, shows them.
 func TestExplainStepsRunAroundStatement(t *testing.T) {
+	t.Parallel()
 	a := newFakeQueryHost(t)
 	path := filepath.Join(t.TempDir(), "steps.db")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: path})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := newEditor(t, a, tt, cn, "")
 	explain := &db.ExplainRun{
 		Before: []string{"CREATE TEMP TABLE plan_steps (step TEXT)"},
@@ -154,6 +154,7 @@ func TestExplainStepsRunAroundStatement(t *testing.T) {
 // index offers its CREATE INDEX to put in the editor after the statement,
 // never running it.
 func TestPlanCompare(t *testing.T) {
+	t.Parallel()
 	_, tt, cn, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1400, 800, "SELECT * FROM things WHERE kind = 'a'")
 	cn.DB().SQL.Exec(`CREATE TABLE things (name TEXT, kind TEXT)`)
 	explain := func() *result {
@@ -234,6 +235,7 @@ func TestPlanCompare(t *testing.T) {
 }
 
 func TestPlanChange(t *testing.T) {
+	t.Parallel()
 	plan := func(analyzed bool, cost, time float64) *db.Plan {
 		n := &db.PlanNode{Cost: cost, Rows: -1, ActualRows: -1, Time: time, Loops: -1}
 		return &db.Plan{Root: n, Analyzed: analyzed}

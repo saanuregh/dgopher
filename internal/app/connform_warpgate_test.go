@@ -12,6 +12,7 @@ import (
 // its protocol, with the user Warpgate reads the target from, or, where
 // Warpgate has none, at its SSH listener; Undo puts the form back.
 func TestWarpgatePopoverWritesSettings(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		engine db.Engine
 		check  func(t *testing.T, f *connForm, cfg db.Config)

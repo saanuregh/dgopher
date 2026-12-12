@@ -119,7 +119,14 @@ func NewWriter(w io.Writer, f Format, columns []string, opt Options) (RowWriter,
 			}
 		}
 		if opt.Header {
-			if err := cw.writeFields(columns); err != nil {
+			header := columns
+			if opt.FormulaGuard {
+				header = make([]string, len(columns))
+				for i, c := range columns {
+					header[i] = guardFormula(c)
+				}
+			}
+			if err := cw.writeFields(header); err != nil {
 				return nil, err
 			}
 		}
@@ -410,8 +417,8 @@ func (d *delimitedWriter) Write(row []any) error {
 			fields[i] = d.opt.NullText
 		} else {
 			fields[i] = text(v)
-			if d.opt.FormulaGuard && isText(v) && startsFormula(fields[i]) {
-				fields[i] = "'" + fields[i]
+			if d.opt.FormulaGuard && isText(v) {
+				fields[i] = guardFormula(fields[i])
 			}
 		}
 	}
@@ -428,6 +435,13 @@ func isText(v any) bool {
 		return utf8.Valid(t)
 	}
 	return false
+}
+
+func guardFormula(s string) string {
+	if startsFormula(s) {
+		return "'" + s
+	}
+	return s
 }
 
 func startsFormula(s string) bool {

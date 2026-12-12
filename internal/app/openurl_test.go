@@ -52,10 +52,11 @@ func shownTitles(a *App) []string {
 // its name and environment, the AWS chain for an uncovered s3:// URL,
 // or nothing for a public https:// one.
 func TestOpenURLNamesSigner(t *testing.T) {
+	t.Parallel()
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, cloudstorage.Credential{ID: "lake", Name: "prod-lake", Kind: cloudstorage.S3, Scope: "s3://acme-prod-lake/", SignIn: cloudstorage.AWSChain, Env: db.Production})
 	addCredential(t, a, cloudstorage.Credential{ID: "dev", Name: "dev-lake", Kind: cloudstorage.S3, Scope: "s3://acme-dev-lake/", SignIn: cloudstorage.AWSChain})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	for _, c := range []struct{ url, open string }{
 		{"s3://acme-prod-lake/2026/*.parquet", "Open | Parquet · prod-lake signs · Production"},
 		{"s3://acme-dev-lake/a.csv", "Open | CSV · dev-lake signs"},
@@ -88,8 +89,9 @@ func TestOpenURLNamesSigner(t *testing.T) {
 }
 
 func TestOpenURLRefusesUnknownScheme(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	typeURL(t, a, tt, "ftp://files.example.org/a.csv")
 	if len(a.dialogSlots.palette.shown) != 0 || !tt.HasText("Not a URL DGopher can open. Use s3://, gs://, r2://, az:// or https://.") {
 		t.Fatalf("rows %q, texts %q", shownTitles(a), tt.Texts())
@@ -103,8 +105,9 @@ func TestOpenURLRefusesUnknownScheme(t *testing.T) {
 }
 
 func TestOpenURLRefusesExcel(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	typeURL(t, a, tt, "s3://acme-prod-lake/finance/q3.xlsx")
 	if len(a.dialogSlots.palette.shown) != 0 || !tt.HasText("Excel files can't be read from a URL yet. Download it, then drop the file.") {
 		t.Fatalf("rows %q, texts %q", shownTitles(a), tt.Texts())
@@ -123,7 +126,7 @@ func TestRecentDropsQuery(t *testing.T) {
 	duckhome.Isolate(t)
 	fakeInstall(t)
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	const signed = "https://data.example.org/opendata/trips.csv?X-Amz-Signature=secret"
 	typeURL(t, a, tt, signed)
 	tt.Key(0, ui.KeyEnter)
@@ -177,7 +180,7 @@ func TestSignedURLEditorAsksBeforeClosingEdits(t *testing.T) {
 	duckhome.Isolate(t)
 	fakeInstall(t)
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	typeURL(t, a, tt, "https://data.example.org/trips.csv?X-Goog-Signature=abc")
 	tt.Key(0, ui.KeyEnter)
 	testutil.WaitFor(t, tt, "the editor's run to ask for httpfs", func() bool {
@@ -202,7 +205,7 @@ func TestSignedURLEditorAsksBeforeClosingEdits(t *testing.T) {
 func TestLocalGlobCharactersStillEscaped(t *testing.T) {
 	duckhome.Isolate(t)
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "d1.csv"), []byte("n\n1\n2\n3\n"), 0o600)
 	bracketed := filepath.Join(dir, "d[1].csv")
@@ -247,7 +250,7 @@ func TestOpenURLOpensEditorOnFiles(t *testing.T) {
 	writeParquet(t, s, "lake", "2026/orders.parquet", 42)
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, localCredential(s))
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	typeURL(t, a, tt, "s3://lake/2026/orders.parquet")
 	if got := shownTitles(a); len(got) == 0 || got[0] != "Open | Parquet · Local S3 signs" {
 		t.Fatalf("rows %q", got)
@@ -310,13 +313,14 @@ func TestImportFromURLAsksForExtension(t *testing.T) {
 // The File menu lists Open URL… with its key, and choosing it opens Open
 // URL.
 func TestFileMenuOpensURL(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	file := a.appMenus()[0]
 	at := slices.IndexFunc(file.items, func(e menuEntry) bool { return e.label == "Open URL…" })
 	if at < 0 || file.items[at].id != keymap.OpenURL || accelerator(keymap.OpenURL) == "" || !slices.Contains(menuCommands, keymap.OpenURL) {
 		t.Fatalf("File has no Open URL… with its key: %+v", file.items)
 	}
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	if err := tt.Click("Menu"); err != nil {
 		t.Fatal(err)
@@ -344,7 +348,7 @@ func TestSignedURLTabMark(t *testing.T) {
 	duckhome.Isolate(t)
 	fakeInstall(t)
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	open := func(url string) {
 		t.Helper()
 		typeURL(t, a, tt, url)
@@ -375,8 +379,9 @@ func TestSignedURLTabMark(t *testing.T) {
 }
 
 func TestConnectionFromURL(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	a.openConnForm(nil)
 	tt.Frame()
 	f := a.dialogSlots.connForm

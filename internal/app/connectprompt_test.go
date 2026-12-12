@@ -7,8 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/sshtunnel"
@@ -23,6 +21,7 @@ import (
 // approval link, which the main button opens, then an SSH server's
 // question, whose answer the connect waits on.
 func TestConnectSurfaceShowsServerPrompts(t *testing.T) {
+	t.Parallel()
 	a, tt := surfaceApp(t, false, 1200, 840)
 	cfg := billing
 	cfg.SSH, cfg.Host, cfg.Port, cfg.User = db.SSHConfig{}, "warpgate.example.com", 55432, "alice#billing-prod"
@@ -75,8 +74,9 @@ func TestConnectSurfaceShowsServerPrompts(t *testing.T) {
 // open pool asking for Warpgate's approval, is a notification with its
 // link.
 func TestServerPromptAfterConnectIsANotification(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(a.view, 1200, 840)
 	cn := addConn(a, billing)
 	cn.Status = connection.StatusConnected
 	ask := a.connectPrompter(cn)
@@ -97,6 +97,7 @@ func TestServerPromptAfterConnectIsANotification(t *testing.T) {
 // to touch a security key does not, and goes with Edit Connection to the
 // sheet.
 func TestServerMessageStaysOnFailure(t *testing.T) {
+	t.Parallel()
 	a, tt := surfaceApp(t, false, 1200, 840)
 	cn := addConn(a, billing)
 	cn.Status = connection.StatusConnecting
@@ -138,6 +139,7 @@ func TestServerMessageStaysOnFailure(t *testing.T) {
 // as Warpgate's approval, asks it on the tunnel's hop of the route panel;
 // Continue answers it and the test goes on, Stop drops it.
 func TestTestAsksSSHQuestionInPanel(t *testing.T) {
+	t.Parallel()
 	answered := make(chan []string, 4)
 	s := sshtest.StartKeyboardInteractive(t, func(challenge ssh.KeyboardInteractiveChallenge) error {
 		got, err := challenge("Warpgate authentication", "Please verify the SSH authentication request in your browser.\nhttps://warpgate.example.com/x",

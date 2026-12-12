@@ -28,6 +28,7 @@ func setSecret(t *testing.T, cfg *db.Config, what, v string) {
 // withoutSecrets clears every secret a connection keeps, so one added to
 // trust.SecretNames later cannot be left in memory.
 func TestWithoutSecretsClearsEverySecretName(t *testing.T) {
+	t.Parallel()
 	for _, what := range trust.SecretNames {
 		cfg := db.Config{Name: "c", Engine: db.Redis}
 		setSecret(t, &cfg, what, "s3cret")
@@ -43,6 +44,7 @@ func TestWithoutSecretsClearsEverySecretName(t *testing.T) {
 // A duplicate keeps its secrets in the keychain, as before, and none in
 // memory: neither the proxy's nor the sentinels' password.
 func TestDuplicateKeepsNoSecretInMemory(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "r", Name: "r", Engine: db.Redis, Host: "127.0.0.1", Port: 6379,
 		Redis: db.RedisConfig{Mode: db.RedisSentinel, Master: "mymaster"}, Proxy: db.ProxyConfig{Kind: "socks5", Host: "127.0.0.1", Port: 1080, User: "me"}})

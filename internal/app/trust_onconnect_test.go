@@ -34,6 +34,7 @@ func changedRow(t *testing.T, a *App, label string) (row agreementRow, ask bool)
 }
 
 func TestTrustAsksWhenCommandChanges(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, kubectlBilling())
 	if !a.trusted(cn) {
@@ -57,6 +58,7 @@ func TestTrustAsksWhenCommandChanges(t *testing.T) {
 }
 
 func TestTrustAsksWhenStatementsChange(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, kubectlBilling())
 	cn.Config.OnConnect.Statements = "SET search_path = billing, public;\nSET ROLE billing_admin;"
@@ -69,6 +71,7 @@ func TestTrustAsksWhenStatementsChange(t *testing.T) {
 // A connection without commands or statements keeps its rows and its
 // fingerprint: no one is asked again after upgrading.
 func TestTrustUnchangedWithoutOnConnect(t *testing.T) {
+	t.Parallel()
 	cfg := billing
 	for _, d := range secretDetails(&cfg) {
 		if d.Label == "Run before" || d.Label == "Run after" || d.Label == "Statements" {
@@ -85,6 +88,7 @@ func TestTrustUnchangedWithoutOnConnect(t *testing.T) {
 
 // The surface says a command runs, and lists it on the route.
 func TestNoticeSaysCommandRuns(t *testing.T) {
+	t.Parallel()
 	a, tt := surfaceApp(t, false, 1200, 840)
 	cn := addConn(a, kubectlBilling())
 	pulled(a)
@@ -107,6 +111,7 @@ func TestNoticeSaysCommandRuns(t *testing.T) {
 // The server's rows stay on its hop, though the statements come after
 // it on the route.
 func TestAgreementRowsOnServerHop(t *testing.T) {
+	t.Parallel()
 	cfg := kubectlBilling()
 	route := formRoute(cfg)
 	fl := &connectFlow{details: secretDetails(&cfg), routeRows: len(secretDetails(&cfg))}
@@ -127,6 +132,7 @@ func TestAgreementRowsOnServerHop(t *testing.T) {
 // A connection imported with commands from another's file asks before
 // they first run, as a teammate's would.
 func TestDistrustAsksFirst(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, kubectlBilling())
 	if !a.trusted(cn) {
@@ -139,6 +145,7 @@ func TestDistrustAsksFirst(t *testing.T) {
 }
 
 func TestKubectlLineQuotes(t *testing.T) {
+	t.Parallel()
 	_, _, f := openOnConnectSheet(t, db.Postgres)
 	f.kubectl.namespace, f.kubectl.target = "my ns", "svc/pg"
 	if got := f.kubectlLine(); got != "kubectl port-forward -n 'my ns' svc/pg 15432:5432" {

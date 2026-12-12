@@ -199,3 +199,33 @@ func TestContainsDanglingSymlink(t *testing.T) {
 		}
 	}
 }
+
+func TestImportLegacyRefusesSymlink(t *testing.T) {
+	for _, name := range append(append([]string(nil), legacyValues...), legacyHistory) {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), ".dgopher")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(t.TempDir(), "secret.txt")
+			content := `{"files":["a.sql"]}`
+			if name == legacyHistory {
+				content = `{"sql":"SELECT 1"}` + "\n"
+			}
+			if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+				t.Skip(err)
+			}
+			d, err := Open(dir)
+			if err == nil {
+				d.Close()
+				t.Fatalf("Open imported legacy symlink %s", name)
+			}
+			if !strings.Contains(err.Error(), "symbolic link") {
+				t.Fatalf("error = %v, want symbolic link error", err)
+			}
+		})
+	}
+}

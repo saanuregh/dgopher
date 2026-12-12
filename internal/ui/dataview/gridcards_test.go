@@ -18,6 +18,7 @@ import (
 
 // A key's path in a JSON column is written as each engine reads it.
 func TestJSONPathPerEngine(t *testing.T) {
+	t.Parallel()
 	path := []any{"items", 0, "sku"}
 	for _, tc := range []struct {
 		engine db.Engine
@@ -55,6 +56,7 @@ func TestJSONPathPerEngine(t *testing.T) {
 // Only a cell with more to show than it shows gets a card: a JSON
 // document, a time, a long or cut text; a plain value none.
 func TestCellCardKinds(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 3, 2, 9, 14, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		v       any
@@ -86,6 +88,7 @@ func TestCellCardKinds(t *testing.T) {
 
 // A JSON document keeps its keys' order.
 func TestParseJSONOrdered(t *testing.T) {
+	t.Parallel()
 	n, err := parseJSON(`{"z": 1, "a": [true, null, {"k": "v"}]}`)
 	if err != nil {
 		t.Fatal(err)
@@ -101,6 +104,7 @@ func TestParseJSONOrdered(t *testing.T) {
 // Resting on a JSON cell shows it indented; a click on a key copies its
 // path, and Copy Pretty the indented document.
 func TestJSONCardCopy(t *testing.T) {
+	t.Parallel()
 	h := NewFakeHost(t)
 	src := &Source{
 		Cols: []db.ColumnInfo{{Name: "id", Type: "INTEGER"}, {Name: "payload", Type: "TEXT"}},
@@ -109,7 +113,7 @@ func TestJSONCardCopy(t *testing.T) {
 	g := NewGrid()
 	g.SQLOpts = export.Options{Engine: db.SQLite}
 	var copied string
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := testutil.NewTester(func(c *ui.Context) {
 		g.View(c, h, src)
 	}, 900, 600)
 	tt.Frame()
@@ -160,7 +164,7 @@ func refTable(t *testing.T, env db.Environment) (*FakeHost, *ui.Tester, *TableTa
 	}
 	setup.Close()
 	cn := h.AddConn(cfg)
-	tt := ui.NewTester(h.View, 1100, 700)
+	tt := testutil.NewTester(h.View, 1100, 700)
 	h.OpenTable(cn, "", db.Object{Schema: "main", Name: "orders", Kind: db.KindTable, Rows: -1}, PageData)
 	testutil.WaitFor(t, tt, "the rows", func() bool {
 		tb, ok := h.ActiveTab().(*TableTab)
@@ -188,6 +192,7 @@ func askCard(t *testing.T, tt *ui.Tester, s string) {
 // A foreign key's cell shows the row it points at, read once, its
 // sensitive values masked.
 func TestFKPreviewFetchesOnce(t *testing.T) {
+	t.Parallel()
 	h, tt, _ := refTable(t, db.Development)
 	askCard(t, tt, "42")
 	testutil.WaitFor(t, tt, "the row", func() bool { return tt.HasText("Ada Lovelace") })
@@ -207,6 +212,7 @@ func TestFKPreviewFetchesOnce(t *testing.T) {
 
 // On production, the row is read only once asked.
 func TestFKPreviewProductionAsks(t *testing.T) {
+	t.Parallel()
 	_, tt, _ := refTable(t, db.Production)
 	askCard(t, tt, "42")
 	if !tt.HasText("Show Row") || tt.HasText("Ada Lovelace") {
@@ -221,6 +227,7 @@ func TestFKPreviewProductionAsks(t *testing.T) {
 // A table's column header shows its column's card; a result's column
 // that is no table's shows its name and type.
 func TestHeaderCard(t *testing.T) {
+	t.Parallel()
 	_, tt, _ := refTable(t, db.Development)
 	askCard(t, tt, "customer_id")
 	testutil.WaitFor(t, tt, "the card", func() bool { return tt.HasText("→ customers.id") })
@@ -228,7 +235,7 @@ func TestHeaderCard(t *testing.T) {
 	h := NewFakeHost(t)
 	src := &Source{Cols: []db.ColumnInfo{{Name: "total", Type: "numeric"}}, Rows: [][]any{{"1.5"}}}
 	g := NewGrid()
-	tt = ui.NewTester(func(c *ui.Context) { g.View(c, h, src) }, 600, 300)
+	tt = testutil.NewTester(func(c *ui.Context) { g.View(c, h, src) }, 600, 300)
 	tt.Frame()
 	askCard(t, tt, "total")
 	if !tt.HasText("numeric") || !hasPart(tt, "not a column of one table") {
@@ -239,10 +246,11 @@ func TestHeaderCard(t *testing.T) {
 // A JSON card follows its cell: rows read again with another value at
 // the same place show the new document.
 func TestJSONCardFollowsValue(t *testing.T) {
+	t.Parallel()
 	h := NewFakeHost(t)
 	src := &Source{Cols: []db.ColumnInfo{{Name: "doc", Type: "TEXT"}}, Rows: [][]any{{`{"oldkey":1}`}}}
 	g := NewGrid()
-	tt := ui.NewTester(func(c *ui.Context) { g.View(c, h, src) }, 700, 400)
+	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, h, src) }, 700, 400)
 	tt.Frame()
 	askCard(t, tt, `{"oldkey":1}`)
 	if !tt.HasText(`"oldkey"`) {
@@ -259,6 +267,7 @@ func TestJSONCardFollowsValue(t *testing.T) {
 // Each node of a document has an id of its own, the same keys under
 // different parents included, and the path to it.
 func TestJSONNodeIDs(t *testing.T) {
+	t.Parallel()
 	n, err := parseJSON(`{"items":[{"sku":"A"},{"sku":"B"}]}`)
 	if err != nil {
 		t.Fatal(err)
@@ -274,10 +283,11 @@ func TestJSONNodeIDs(t *testing.T) {
 
 // Resting on a cell or a header shows no card; its menu's Show Card does.
 func TestGridCardsOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
 	h := NewFakeHost(t)
 	src := &Source{Cols: []db.ColumnInfo{{Name: "doc", Type: "TEXT"}}, Rows: [][]any{{`{"a":1}`}}}
 	g := NewGrid()
-	tt := ui.NewTester(func(c *ui.Context) { g.View(c, h, src); widgets.FinishCards(c) }, 700, 400)
+	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, h, src); widgets.FinishCards(c) }, 700, 400)
 	tt.Frame()
 	for _, s := range []string{`{"a":1}`, "doc"} {
 		r, _ := tt.Find(s)
@@ -304,10 +314,11 @@ func TestGridCardsOnlyWhenAsked(t *testing.T) {
 
 // Alt+click on a header shows its card, without sorting by it.
 func TestHeaderAltClickNoSort(t *testing.T) {
+	t.Parallel()
 	h := NewFakeHost(t)
 	src := &Source{Cols: []db.ColumnInfo{{Name: "total", Type: "numeric"}}, Rows: [][]any{{"2"}, {"1"}}}
 	g := NewGrid()
-	tt := ui.NewTester(func(c *ui.Context) { g.View(c, h, src); widgets.FinishCards(c) }, 600, 300)
+	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, h, src); widgets.FinishCards(c) }, 600, 300)
 	tt.Frame()
 	askCard(t, tt, "total")
 	if !hasPart(tt, "its name and type only") {
@@ -321,10 +332,11 @@ func TestHeaderAltClickNoSort(t *testing.T) {
 // Every cell offers its card: a plain value's shows its column and the
 // value, with Copy.
 func TestPlainCellCard(t *testing.T) {
+	t.Parallel()
 	h := NewFakeHost(t)
 	src := &Source{Cols: []db.ColumnInfo{{Name: "status", Type: "TEXT"}}, Rows: [][]any{{"paid"}, {nil}}}
 	g := NewGrid()
-	tt := ui.NewTester(func(c *ui.Context) { g.View(c, h, src); widgets.FinishCards(c) }, 700, 400)
+	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, h, src); widgets.FinishCards(c) }, 700, 400)
 	tt.Frame()
 	if err := tt.RightClick("paid"); err != nil {
 		t.Fatal(err)

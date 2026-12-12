@@ -41,7 +41,7 @@ func hoverEditor(t *testing.T, text string) (*fakeQueryHost, *ui.Tester, *connec
 		}
 	}
 	setup.Close()
-	tt := ui.NewTester(a.view, 1100, 760)
+	tt := testutil.NewTester(a.view, 1100, 760)
 	q := newEditor(t, a, tt, cn, text)
 	connection.ObjectsOf(a, cn, "", "main")
 	testutil.WaitFor(t, tt, "the schema", func() bool { _, ok := cn.Objects[connection.SchemaKey{Schema: "main"}]; return ok })
@@ -70,6 +70,7 @@ func at(text, s string, n int) int {
 // The name under the pointer resolves to what it names, in the statement
 // and the catalog.
 func TestHoverTargets(t *testing.T) {
+	t.Parallel()
 	_, _, _, q := hoverEditor(t, hoverText)
 	cases := []struct {
 		at   int
@@ -110,6 +111,7 @@ func showHoverAt(tt *ui.Tester, q *Tab, off int) {
 // A table's card shows in the editor, and a click on a column inserts
 // it, qualified by the alias.
 func TestHoverInsertColumn(t *testing.T) {
+	t.Parallel()
 	text := "SELECT o.id FROM orders o WHERE "
 	_, tt, _, q := hoverEditor(t, text)
 	q.GoTo(len(text))
@@ -128,6 +130,7 @@ func TestHoverInsertColumn(t *testing.T) {
 
 // A related table's pill writes the join after the FROM clause.
 func TestHoverJoin(t *testing.T) {
+	t.Parallel()
 	text := "SELECT *\nFROM orders o\nWHERE o.total > 10"
 	_, tt, _, q := hoverEditor(t, text)
 	showHoverAt(tt, q, at(text, "orders", 1)+1)
@@ -144,6 +147,7 @@ func TestHoverJoin(t *testing.T) {
 
 // * expands to the columns of the statement's tables.
 func TestHoverStarExpand(t *testing.T) {
+	t.Parallel()
 	text := "SELECT * FROM customers"
 	_, tt, _, q := hoverEditor(t, text)
 	showHoverAt(tt, q, at(text, "*", 1))
@@ -158,6 +162,7 @@ func TestHoverStarExpand(t *testing.T) {
 
 // A function's card shows its signature from the dialect's table.
 func TestHoverFunction(t *testing.T) {
+	t.Parallel()
 	text := "SELECT round(2.5, 1)"
 	_, tt, _, q := hoverEditor(t, text)
 	showHoverAt(tt, q, 8)
@@ -166,6 +171,7 @@ func TestHoverFunction(t *testing.T) {
 
 // A parameter's card says it is asked for when run, without a value.
 func TestHoverParam(t *testing.T) {
+	t.Parallel()
 	text := "SELECT * FROM orders WHERE id = :id"
 	_, tt, _, q := hoverEditor(t, text)
 	showHoverAt(tt, q, len(text)-1)
@@ -176,6 +182,7 @@ func TestHoverParam(t *testing.T) {
 
 // A keyword has no card.
 func TestHoverKeywordNone(t *testing.T) {
+	t.Parallel()
 	text := "SELECT 1"
 	_, tt, _, q := hoverEditor(t, text)
 	showHoverAt(tt, q, 2)
@@ -186,6 +193,7 @@ func TestHoverKeywordNone(t *testing.T) {
 
 // The keymap's key shows the card of the name at the caret.
 func TestShowHoverKey(t *testing.T) {
+	t.Parallel()
 	text := "SELECT * FROM orders"
 	_, tt, _, q := hoverEditor(t, text)
 	q.GoTo(len(text) - 2)
@@ -211,6 +219,7 @@ func hasTextPart(tt *ui.Tester, s string) bool {
 // Only names the catalog or the statement knows are links; a click on
 // one opens it.
 func TestLinkAtKnownNamesOnly(t *testing.T) {
+	t.Parallel()
 	text := "WITH r AS (SELECT 1 AS x) SELECT nothing FROM orders, r"
 	a, tt, _, q := hoverEditor(t, text)
 	if s, e, ok := q.linkAt(at(text, "orders", 1) + 2); !ok || text[s:e] != "orders" {
@@ -231,6 +240,7 @@ func TestLinkAtKnownNamesOnly(t *testing.T) {
 // * expands to the tables of its own SELECT, not those of a subquery,
 // and an expression column without a name leaves nothing to expand.
 func TestHoverStarScope(t *testing.T) {
+	t.Parallel()
 	text := "SELECT * FROM orders WHERE customer_id IN (SELECT id FROM customers)"
 	_, tt, _, q := hoverEditor(t, text)
 	showHoverAt(tt, q, at(text, "*", 1))
@@ -252,6 +262,7 @@ func TestHoverStarScope(t *testing.T) {
 
 // A table joined to itself gets an alias of its own.
 func TestHoverJoinSelf(t *testing.T) {
+	t.Parallel()
 	text := "SELECT *\nFROM refunds"
 	_, tt, cn, q := hoverEditor(t, text)
 	_ = cn

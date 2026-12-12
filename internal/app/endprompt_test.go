@@ -13,8 +13,6 @@ import (
 	"dgopher/internal/ui/dashboard"
 	"dgopher/internal/ui/modelview"
 	"dgopher/internal/ui/widgets"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // reasonTab is a tab without a connection whose closing loses what
@@ -29,6 +27,7 @@ func (t *reasonTab) CloseReason() string { return t.reason }
 // Quitting asks about a tab without a connection that closing would
 // lose work of, as a data model's unsaved table.
 func TestQuitAsksAboutTabsWithoutConnection(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	a.AddTab(&reasonTab{plainTab{"orders model"}, "The table's changes are not saved to the model. Closing discards them."})
 	quit := false
@@ -49,9 +48,10 @@ func TestQuitAsksAboutTabsWithoutConnection(t *testing.T) {
 // disconnecting it would lose nothing, as text that conflicts with its
 // file on disk, and says it closes the tabs.
 func TestQuitAsksAboutCloseOnlyLosses(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := newAppEditor(t, a, tt, cn, "SELECT 1")
 	q.Path, q.Saved, q.DiskConflict = filepath.Join(t.TempDir(), "x.sql"), "SELECT 2", "changed on disk"
 	if q.DisconnectReason() != "" || q.CloseReason() == "" {
@@ -69,6 +69,7 @@ func TestQuitAsksAboutCloseOnlyLosses(t *testing.T) {
 // A quit asked while another question is open replaces it: the quit is
 // not dropped, and the other question counts as cancelled.
 func TestQuitWhileAnotherQuestionIsOpen(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	a.AddTab(&reasonTab{plainTab{"m"}, "Unsaved."})
 	discarded := false
@@ -136,6 +137,7 @@ func tabsOfProject(a *App, p *project.Project) []widgets.Tab {
 // Removing a project always asks, and closes its dashboards and models
 // with the tabs of its connections.
 func TestRemoveProjectClosesItsDashboardsAndModels(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	p := a.projects[0]
 	projectViews(t, a, p)
@@ -159,6 +161,7 @@ func TestRemoveProjectClosesItsDashboardsAndModels(t *testing.T) {
 // Reloading a project binds its dashboards and models to the project
 // read again: none keeps the closed one.
 func TestReloadProjectRebindsDashboardsAndModels(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	p := a.projects[0]
 	projectViews(t, a, p)
@@ -180,11 +183,12 @@ func TestReloadProjectRebindsDashboardsAndModels(t *testing.T) {
 // Reloading a project asks about what closing its tabs loses, worded as
 // a reload.
 func TestReloadProjectAsksAboutTabsWithoutConnection(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	p := a.projects[0]
 	projectViews(t, a, p)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := newAppEditor(t, a, tt, cn, "SELECT 1")
 	q.Path, q.Saved, q.DiskConflict = filepath.Join(t.TempDir(), "x.sql"), "SELECT 2", "changed on disk"
 	a.reloadProject(p)
@@ -196,6 +200,7 @@ func TestReloadProjectAsksAboutTabsWithoutConnection(t *testing.T) {
 
 // Deleting a connection with an open transaction offers to commit it.
 func TestDeleteConnectionOffersCommit(t *testing.T) {
+	t.Parallel()
 	a, tt, q, _ := txApp(t, 0)
 	a.askDeleteConn(q.Conn)
 	if a.closing == nil || len(a.closing.txs) != 1 || a.closing.txs[0] != q {
@@ -210,6 +215,7 @@ func TestDeleteConnectionOffersCommit(t *testing.T) {
 // Deleting a connection of a project that may not be written says so
 // before asking.
 func TestDeleteConnectionChecksProjectFirst(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	a.saveProject(cn.Project)
@@ -225,6 +231,7 @@ func TestDeleteConnectionChecksProjectFirst(t *testing.T) {
 // The middle button on a pinned tab says why it stays, as the close key
 // does.
 func TestMiddleClickOnPinnedTabSaysWhy(t *testing.T) {
+	t.Parallel()
 	a, tt := tabsApp(t)
 	a.current.tabs().SetPinned(a.current.tabs().At(0), true)
 	tt.Frame()

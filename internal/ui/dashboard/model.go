@@ -6,7 +6,6 @@ package dashboard
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -58,7 +57,7 @@ type Panel struct {
 // File is a dashboard's file in a project, by its name, in a folder of
 // Folder, a / path, "" for its top.
 func File(p *project.Project, folder, name string) string {
-	return filepath.Join(p.Dir, Folder, filepath.FromSlash(folder), project.Slug(name)+".json")
+	return project.JSONFile(p, Folder, folder, name)
 }
 
 // List names a project's dashboards, by their files, in order, those

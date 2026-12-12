@@ -20,9 +20,10 @@ import (
 // The palette offers the tab's own commands first, each with its key,
 // and runs them as the key would.
 func TestPaletteTabCommands(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := query.New(a, cn, "", "q", "SELECT 1 AS one;")
 	a.AddTab(q)
 	tt.Frame()
@@ -65,10 +66,11 @@ func TestPaletteTabCommands(t *testing.T) {
 // ⌘P offers the projects' query files, those added since the palette
 // opened too, and opens one in its editor.
 func TestPaletteQueryFiles(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	p := a.projects[0]
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	if err := os.MkdirAll(p.Queries, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -92,8 +94,9 @@ func TestPaletteQueryFiles(t *testing.T) {
 // The palette opens the dashboard chosen, not what a data model listed
 // after it holds at its place.
 func TestPaletteOpensItsDashboard(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	p := a.projects[0]
 	path := dashboard.File(p, "", "terst")
 	if _, err := (&dashboard.Dashboard{Name: "terst", Panels: []dashboard.Panel{}}).Save(path, nil); err != nil {
@@ -116,10 +119,11 @@ func TestPaletteOpensItsDashboard(t *testing.T) {
 // The palette acts on the current connection: connect, edit, duplicate,
 // delete, back up, restore, import.
 func TestPaletteConnectionCommands(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	file := writeSQL(t, "p.sqlite", "")
 	addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	a.openPalette(false)
 	titles := lists.Map(a.dialogSlots.palette.items, func(it paletteItem) string { return it.title })

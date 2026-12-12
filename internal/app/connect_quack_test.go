@@ -10,8 +10,6 @@ import (
 	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/duckhome"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // quackConn is a connection to a DuckDB server nobody runs: the test
@@ -28,7 +26,7 @@ func TestConnectAsksForQuackExtensions(t *testing.T) {
 	duckhome.Isolate(t)
 	installs := fakeInstall(t)
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	cn := quackConn(a)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "the question", func() bool { return tt.HasText(extensionTitle) })
@@ -69,7 +67,7 @@ func TestQuietReconnectNeedsExtensions(t *testing.T) {
 	duckhome.Isolate(t)
 	fakeInstall(t)
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	cn := quackConn(a)
 	a.connect(cn, nil, connectQuiet)
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })

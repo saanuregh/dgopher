@@ -8,6 +8,7 @@ import (
 // DuckDB reads one in a CSV as a HUGEINT, or past 128 bits a BIGNUM, and
 // a column it would read as a DOUBLE that rounds it is read as text.
 func TestIntegersPastInt64KeepTheirDigits(t *testing.T) {
+	t.Parallel()
 	const big = "99999999999999999999"
 	csv := write(t, "n.csv", "id,n\n1,"+big+"\n2,5\n")
 	if got := rows(t, open(t, csv, Options{}, Column{"id", "BIGINT"}, Column{"n", "HUGEINT"})); got[0][1] != big || got[1][1] != "5" {

@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestImportCSV(t *testing.T) {
@@ -20,7 +18,7 @@ func TestImportCSV(t *testing.T) {
 	testutil.SeedPostgres(t)
 	a := newTestApp(t)
 	cn := addConn(a, testutil.PGConfig())
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	connectNow(t, a, tt, cn)
 	path := t.TempDir() + "/people.csv"
 	os.WriteFile(path, []byte("\uFEFFName,EMAIL,ignored,country\nAda,ada@csv.test,x,GB\n\"Lovelace, A.\",,y,\nGrace,grace@csv.test,z,US\n"), 0o600)
@@ -56,6 +54,7 @@ func TestImportCSV(t *testing.T) {
 
 // Each format becomes a new table, its columns typed as the file's.
 func TestImportNewTables(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, _ := liteApp(t, "")
 	dir := t.TempDir()
 	csv := filepath.Join(dir, "2024 Sales (EU).csv")
@@ -118,7 +117,7 @@ func TestImportNewTableServers(t *testing.T) {
 		t.Run(string(cfg.Engine), func(t *testing.T) {
 			a := newTestApp(t)
 			cn := addConn(a, cfg)
-			tt := ui.NewTester(a.view, 1200, 800)
+			tt := testutil.NewTester(a.view, 1200, 800)
 			connectNow(t, a, tt, cn)
 			schema := map[db.Engine]string{db.Postgres: "public", db.MySQL: "shop", db.ClickHouse: "default"}[cfg.Engine]
 			table := db.QualifiedName(cn.DB().Dialect, schema, "it_orders")
@@ -164,6 +163,7 @@ func writeCSV(t *testing.T) string {
 // An import dialog whose connection was dropped draws without the pool,
 // and refuses to import.
 func TestImportAfterDisconnect(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, _ := liteApp(t, "")
 	a.startImport(cn, "", "main", nil, writeCSV(t))
 	x := a.dialogSlots.importing
@@ -180,6 +180,7 @@ func TestImportAfterDisconnect(t *testing.T) {
 // An open import dialog holds its connection, as the copy dialog does,
 // so the idle disconnect leaves it.
 func TestImportHoldsConnection(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, _ := liteApp(t, "")
 	tt.Frame()
 	if a.connectionHeld(cn) {
@@ -198,6 +199,7 @@ func TestImportHoldsConnection(t *testing.T) {
 
 // A re-read that fails leaves no file to import.
 func TestImportFailedRereadClearsFile(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, _ := liteApp(t, "")
 	a.startImport(cn, "", "main", nil, writeCSV(t))
 	x := a.dialogSlots.importing
@@ -212,6 +214,7 @@ func TestImportFailedRereadClearsFile(t *testing.T) {
 
 // The result of an older read never lands over a newer one's.
 func TestImportStaleReadIgnored(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, _ := liteApp(t, "")
 	good := writeCSV(t)
 	a.startImport(cn, "", "main", nil, good)
@@ -231,6 +234,7 @@ func TestImportStaleReadIgnored(t *testing.T) {
 
 // When the table's columns fail to load, the dialog says why.
 func TestImportColumnLoadError(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, _ := liteApp(t, "")
 	obj := db.Object{Schema: "nosuch", Name: "t", Kind: db.KindTable}
 	a.startImport(cn, "", "", &obj, writeCSV(t))

@@ -11,6 +11,7 @@ import (
 // A foreign key's cell takes its value from a row of the table it points
 // at, found by its key or its text.
 func TestRefPicker(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := designHost(t)
 	for _, q := range []string{`CREATE TABLE owners (id INTEGER PRIMARY KEY, name TEXT, secret_token TEXT)`,
 		`INSERT INTO owners (name, secret_token) VALUES ('Alice', 'x1'), ('Bob', 'x2'), ('Alina', 'x3')`,

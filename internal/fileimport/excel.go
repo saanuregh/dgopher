@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -62,7 +63,7 @@ type workbook struct {
 func openWorkbook(ctx context.Context, p string) (*workbook, error) {
 	z, err := zip.OpenReader(p)
 	if err != nil {
-		return nil, fmt.Errorf("%s is not an Excel workbook: %w", path.Base(p), err)
+		return nil, fmt.Errorf("%s is not an Excel workbook: %w", filepath.Base(p), err)
 	}
 	wb := &workbook{zip: z, parts: map[string]string{}, dates: map[int]bool{}}
 	read := false

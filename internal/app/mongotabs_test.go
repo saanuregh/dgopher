@@ -12,12 +12,12 @@ import (
 	"dgopher/internal/testutil/mongoserver"
 	"dgopher/internal/ui/mongo"
 
-	"github.com/egoist/mygo/ui"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 // The MongoDB tabs are kept only for a document engine.
 func TestMongoSavedKindsOnlyOnDocuments(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	for _, kind := range []string{savedCollection, savedConsole} {
@@ -55,7 +55,7 @@ func TestMongoSavedTabsRestore(t *testing.T) {
 
 	a := newTestApp(t)
 	cn := addConn(a, cfg)
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	for _, s := range []savedTab{
 		{Kind: savedCollection, Connection: cn.Config.ID, Database: database, Name: "orders", Filter: `{ status: "paid" }`},
 		{Kind: savedConsole, Connection: cn.Config.ID, Database: database},
@@ -96,6 +96,7 @@ func TestMongoSavedTabsRestore(t *testing.T) {
 // console's parser reads it: a quote inside a regular expression starts
 // no string that would hide the password after it.
 func TestKeptMongoFilter(t *testing.T) {
+	t.Parallel()
 	for filter, want := range map[string]string{
 		`{ status: "paid" }`:                        `{ status: "paid" }`,
 		`{ name: /O'Brien/ }`:                       `{ name: /O'Brien/ }`,

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 )
 
 // FileName is the user's keymap in the config directory.
@@ -40,7 +41,14 @@ type table struct {
 	firsts    []Chord
 }
 
-var current = build(nil)
+var (
+	defaultTable = build(nil)
+	current      atomic.Pointer[table]
+)
+
+func init() { current.Store(defaultTable) }
+
+func cur() *table { return current.Load() }
 
 // build makes the table of overrides, the later of two of a context's
 // key winning.
@@ -101,15 +109,29 @@ func build(overrides []Override) *table {
 }
 
 // Use puts the user's overrides to use.
-func Use(overrides []Override) { current = build(slices.Clone(overrides)) }
+func Use(overrides []Override) {
+	if len(overrides) == 0 {
+		current.Store(defaultTable)
+		return
+	}
+	current.Store(build(slices.Clone(overrides)))
+}
 
 // Overrides are the user's keys now in use.
-func Overrides() []Override { return slices.Clone(current.overrides) }
+func Overrides() []Override { return slices.Clone(cur().overrides) }
 
 // SetBindings gives an action exactly the keys of bindings, in its own
 // context, as the keys editor sets them; it returns the overrides that
 // make it so, to keep, and puts them to use.
 func SetBindings(id string, bindings []Binding) []Override {
+	out := setBindings(cur(), id, bindings)
+	Use(out)
+	return out
+}
+
+// setBindings returns the minimized overrides that give id bindings
+// starting from table t, without changing the active table.
+func setBindings(t *table, id string, bindings []Binding) []Override {
 	cmd, _ := Lookup(id)
 	var out []Override
 	// What the action had that it no longer has is unbound, and what
@@ -118,10 +140,10 @@ func SetBindings(id string, bindings []Binding) []Override {
 		out = slices.DeleteFunc(out, func(x Override) bool { return x.Scope == o.Scope && x.Keys == o.Keys })
 		out = append(out, o)
 	}
-	for _, o := range current.overrides {
+	for _, o := range t.overrides {
 		keep(o)
 	}
-	for _, b := range Bindings(id) {
+	for _, b := range t.byCommand[id] {
 		if !slices.ContainsFunc(bindings, func(n Binding) bool { return n.Keys == b.Keys && n.Arg == b.Arg }) {
 			keep(Override{Scope: b.Scope, Keys: b.Keys})
 		}
@@ -132,14 +154,12 @@ func SetBindings(id string, bindings []Binding) []Override {
 		}
 		keep(Override{Scope: b.Scope, Keys: b.Keys, ID: id, Arg: b.Arg})
 	}
-	out = minimize(out)
-	Use(out)
-	return out
+	return minimize(out)
 }
 
 // minimize drops the overrides that say what the defaults say.
 func minimize(overrides []Override) []Override {
-	defaults := build(nil)
+	defaults := defaultTable
 	var out []Override
 	for i, o := range overrides {
 		// Only the last of a place counts.
@@ -384,9 +404,7 @@ func scopeNames() []string {
 // FromLegacy turns the keys the settings once kept, by the old IDs, as
 // {"editor.run": ["Cmd+Enter"]}, into overrides.
 func FromLegacy(keys map[string][]string) ([]Override, []error) {
-	saved := current
-	defer func() { current = saved }()
-	current = build(nil)
+	t := defaultTable
 	var errs []error
 	var out []Override
 	for _, old := range slices.Sorted(maps.Keys(keys)) {
@@ -407,7 +425,8 @@ func FromLegacy(keys map[string][]string) ([]Override, []error) {
 		if len(bindings) == 0 && len(keys[old]) > 0 {
 			continue // none read: the action keeps its own
 		}
-		out = SetBindings(id, bindings)
+		out = setBindings(t, id, bindings)
+		t = build(slices.Clone(out))
 	}
 	return out, errs
 }
