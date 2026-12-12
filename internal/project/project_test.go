@@ -365,10 +365,10 @@ func TestCloseReturnsAuditFlushError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.Audit.Traffic(func() audit.Event { return audit.Event{Statement: "SELECT 1"} })
 	if _, err := p.Local.SQL().Exec("CREATE TRIGGER no_writes BEFORE INSERT ON audit BEGIN SELECT RAISE(FAIL, 'disk full'); END"); err != nil {
 		t.Fatal(err)
 	}
+	p.Audit.Traffic(func() audit.Event { return audit.Event{Statement: "SELECT 1"} })
 	if err := p.Close(); err == nil {
 		t.Fatal("Close returned nil error when Audit.Flush failed")
 	}

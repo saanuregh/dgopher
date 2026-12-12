@@ -350,10 +350,10 @@ func TestReadOperationsReturnFlushError(t *testing.T) {
 		t.Helper()
 		d := openState(t, t.TempDir())
 		l := openLog(t, d)
-		l.Traffic(func() audit.Event { return audit.Event{Statement: "SELECT 1"} })
 		if _, err := d.SQL().Exec("CREATE TRIGGER no_writes BEFORE INSERT ON audit BEGIN SELECT RAISE(FAIL, 'disk full'); END"); err != nil {
 			t.Fatal(err)
 		}
+		l.Traffic(func() audit.Event { return audit.Event{Statement: "SELECT 1"} })
 		return l
 	}
 	t.Run("Head", func(t *testing.T) {
