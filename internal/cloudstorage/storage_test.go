@@ -114,16 +114,30 @@ func TestSignerLongestScope(t *testing.T) {
 		{Name: "deep", Scope: "s3://b/raw/2026/"},
 		{Name: "raw", Scope: "s3://b/raw/"},
 		{Name: "gcs", Scope: "gcs://g/"},
+		{Name: "gs", Scope: "gs://gs-b/"},
+		{Name: "az", Scope: "az://c/"},
+		{Name: "https", Scope: "https://h/"},
+		{Name: "mixed-scope", Scope: "S3://Mixed/"},
 	}
-	// DuckDB matches a secret's scope as a prefix of the URL as written:
-	// s3a:// and gs:// URLs are not signed by s3:// and gcs:// scopes.
+	// DuckDB matches a secret's scope as a prefix of the URL, case-insensitively
+	// on the scheme only: s3a:// and gs:// URLs are not signed by s3:// and gcs://
+	// scopes, and bucket/path casing still matters.
 	cases := []struct{ url, want string }{
 		{"s3://b/raw/2026/x.parquet", "deep"},
 		{"s3://b/raw/x.csv", "raw"},
+		{"S3://b/raw/2026/x.parquet", "deep"},
+		{"s3://Mixed/x.parquet", "mixed-scope"},
+		{"S3://B/raw/x.csv", ""},
 		{"s3a://b/raw/x.csv", ""},
 		{"s3n://b/other.csv", ""},
 		{"gcs://g/x.json", "gcs"},
 		{"gs://g/x.json", ""},
+		{"GS://gs-b/x.json", "gs"},
+		{"Gs://gs-b/x.json", "gs"},
+		{"AZ://c/x.parquet", "az"},
+		{"Az://c/x.parquet", "az"},
+		{"HTTPS://h/x.csv", "https"},
+		{"HtTpS://h/x.csv", "https"},
 		{"s3://other/x", ""},
 		{"https://b/raw/x", ""},
 	}
@@ -145,6 +159,8 @@ func TestOverlaps(t *testing.T) {
 		{ID: "2", Name: "raw", Scope: "s3://b/raw/"},
 		{ID: "3", Name: "other", Scope: "s3://c/"},
 		{ID: "4", Name: "gcs", Scope: "gs://b/"},
+		{ID: "5", Name: "az", Scope: "AZ://c/"},
+		{ID: "6", Name: "https", Scope: "https://h/"},
 	}
 	cases := []struct {
 		c    Credential
@@ -154,10 +170,17 @@ func TestOverlaps(t *testing.T) {
 		{creds[1], []string{"bucket"}},
 		{creds[2], nil},
 		{Credential{ID: "new", Scope: "s3://b/raw/x/"}, []string{"bucket", "raw"}},
+		{Credential{ID: "new", Scope: "S3://b/raw/x/"}, []string{"bucket", "raw"}},
+		{Credential{ID: "new", Scope: "S3://B/raw/x/"}, nil},
 		// Scopes of other schemes sign other URLs, as DuckDB matches them.
 		{Credential{ID: "new", Scope: "s3a://b/raw/x/"}, nil},
 		{Credential{ID: "new", Scope: "gcs://b/"}, nil},
 		{Credential{ID: "new", Scope: "gs://b/x/"}, []string{"gcs"}},
+		{Credential{ID: "new", Scope: "GS://b/x/"}, []string{"gcs"}},
+		{Credential{ID: "new", Scope: "az://c/sub/"}, []string{"az"}},
+		{Credential{ID: "new", Scope: "Az://c/sub/"}, []string{"az"}},
+		{Credential{ID: "new", Scope: "HTTPS://h/data/"}, []string{"https"}},
+		{Credential{ID: "new", Scope: "HtTpS://h/data/"}, []string{"https"}},
 	}
 	for _, tc := range cases {
 		if got := Overlaps(creds, tc.c); !slices.Equal(got, tc.want) {

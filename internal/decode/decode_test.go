@@ -92,6 +92,18 @@ func TestMessagePack(t *testing.T) {
 	}
 }
 
+func TestMessagePackSpecialFloats(t *testing.T) {
+	// [float32 NaN, float32 +Inf, float32 -Inf, float64 NaN, float64 +Inf, float64 -Inf]
+	b := unhex(t, "96 ca7fc00000 ca7f800000 caff800000 cb7ff8000000000000 cb7ff0000000000000 cbfff0000000000000")
+	d, err := As(MessagePack, b)
+	if err != nil {
+		t.Fatalf("As(MessagePack): %v", err)
+	}
+	if got, want := compact(t, d.Text), `["NaN","+Inf","-Inf","NaN","+Inf","-Inf"]`; got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
 func TestPHP(t *testing.T) {
 	for in, want := range map[string]string{
 		`a:2:{i:0;s:1:"x";i:1;d:1.5;}`: `["x",1.5]`,

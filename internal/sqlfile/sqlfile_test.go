@@ -246,3 +246,37 @@ func TestPsqlCommandAfterBlockComment(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+type maxReadRecorder struct {
+	r       io.Reader
+	maxRead int
+}
+
+func (m *maxReadRecorder) Read(p []byte) (int, error) {
+	if len(p) > m.maxRead {
+		m.maxRead = len(p)
+	}
+	return m.r.Read(p)
+}
+
+func TestLargeLineChunkedReads(t *testing.T) {
+	line := strings.Repeat("z", 12<<20)
+	src := "COPY t (a) FROM stdin;\n" + line + "\n\\.\nSELECT 1;\n"
+	rec := &maxReadRecorder{r: strings.NewReader(src)}
+	r := NewReader(rec, sqltext.Postgres)
+	st, err := r.Next()
+	if err != nil || !st.Copy {
+		t.Fatalf("first stmt: %+v %v", st, err)
+	}
+	b, err := io.ReadAll(r.Data())
+	if err != nil || len(b) != len(line)+1 {
+		t.Fatalf("data %d bytes: %v", len(b), err)
+	}
+	st2, err := r.Next()
+	if err != nil || st2.SQL != "SELECT 1" || st2.Line != 4 {
+		t.Fatalf("second stmt: %+v %v", st2, err)
+	}
+	if rec.maxRead > 4<<20 {
+		t.Fatalf("single read was %d bytes, want <= %d", rec.maxRead, 4<<20)
+	}
+}

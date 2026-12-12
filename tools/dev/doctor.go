@@ -27,6 +27,7 @@ var checks = []doctorCheck{
 	{"GTK 3", true, checkGTK},
 	{"Container engine", false, checkEngine},
 	{"pg_dump", false, checkPgDump},
+	{"rclone", false, checkRclone},
 }
 
 // doctor prints one line per check, with what to do under each that
@@ -217,4 +218,18 @@ func checkPgDump(s system) (bool, string, string) {
 			strings.TrimSpace(out), want), fix
 	}
 	return true, "PostgreSQL " + want, ""
+}
+
+func checkRclone(s system) (bool, string, string) {
+	path, err := s.lookPath("rclone")
+	if err != nil {
+		return false, "not found; the cloud storage tests (internal/testutil/s3server) skip",
+			"install rclone (or on NixOS run nix develop)"
+	}
+	if out, err := s.output("rclone", "--version"); err == nil {
+		if first, _, _ := strings.Cut(strings.TrimSpace(out), "\n"); first != "" {
+			return true, strings.TrimSpace(first), ""
+		}
+	}
+	return true, path, ""
 }

@@ -3,25 +3,25 @@ module dgopher
 go 1.27.5
 
 require (
-	github.com/ClickHouse/clickhouse-go/v2 v2.51.0
+	github.com/ClickHouse/clickhouse-go/v2 v2.52.0
 	github.com/andybalholm/brotli v1.3.0
 	github.com/duckdb/duckdb-go/v2 v2.20001.0
 	github.com/egoist/mygo v0.10.0
-	github.com/go-sql-driver/mysql v1.10.2
+	github.com/go-sql-driver/mysql v1.11.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/kevinburke/ssh_config v1.6.0
 	github.com/klauspost/compress v1.20.5
 	github.com/microsoft/go-mssqldb v1.12.0
 	github.com/otan/gopgkrb5 v1.0.6
-	github.com/pierrec/lz4/v4 v4.1.34
+	github.com/pierrec/lz4/v4 v4.1.35
 	github.com/redis/rueidis v1.0.80
 	github.com/saanuregh/agent-cli-connector/bindings/go v0.4.1
 	github.com/sijms/go-ora/v3 v3.0.1
 	github.com/zalando/go-keyring v0.2.8
-	go.mongodb.org/mongo-driver/v2 v2.10.1
+	go.mongodb.org/mongo-driver/v2 v2.11.0
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto v0.61.0
-	modernc.org/sqlite v1.63.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (

@@ -74,8 +74,11 @@ func (k *KV) CommandLog(ctx context.Context, log CommandLog, n int64) ([]SlowEnt
 		}
 		for _, m := range raw {
 			fields, err := m.ToArray()
-			if err != nil || len(fields) < 4 {
-				return nil, fmt.Errorf("a log entry the app cannot read: %v", err)
+			if err != nil {
+				return nil, fmt.Errorf("a log entry the app cannot read: %w", err)
+			}
+			if len(fields) < 4 {
+				return nil, fmt.Errorf("a log entry the app cannot read: got %d fields, want at least 4", len(fields))
 			}
 			e := SlowEntry{Node: node}
 			e.ID, _ = fields[0].AsInt64()

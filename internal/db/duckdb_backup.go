@@ -27,6 +27,9 @@ var ErrRestoreInTransaction = errors.New("a transaction is open on the connectio
 // which reaches no file outside the folder, and the connection then
 // copies what that made into its current database.
 func planDuckDBRestore(ctx context.Context, d *DB, folder string) (ToolRun, error) {
+	if r, ok := SQL(d.Config.Engine); !ok || len(r.BackupFormats()) == 0 {
+		return ToolRun{}, fmt.Errorf("%s does not support restore", d.Config.Engine.Label())
+	}
 	if d.sharedTxOpen() {
 		return ToolRun{}, ErrRestoreInTransaction
 	}

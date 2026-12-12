@@ -1,15 +1,23 @@
 package db
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
+	"errors"
+	"io"
+	"net"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"dgopher/internal/testutil/redisserver"
 	"dgopher/internal/testutil/servers"
+
+	"github.com/redis/rueidis"
 )
 
 // TestIntegrationRedisBulk exports keys of every type, binary values
@@ -110,5 +118,127 @@ func TestIntegrationRedisBulk(t *testing.T) {
 	}
 	if n, _ := from.DBSize(ctx); n != 1 {
 		t.Fatalf("%d keys left, want the one not matching", n)
+	}
+}
+
+// fakeRedisKV opens a KV backed by an in-process RESP2 handler over net.Pipe.
+func fakeRedisKV(t *testing.T, reply func(args []string) string) *KV {
+	t.Helper()
+	client, err := rueidis.NewClient(rueidis.ClientOption{
+		InitAddress:       []string{"127.0.0.1:0"},
+		DisableCache:      true,
+		AlwaysRESP2:       true,
+		ForceSingleClient: true,
+		DialCtxFn: func(context.Context, string, *net.Dialer, *tls.Config) (net.Conn, error) {
+			c, s := net.Pipe()
+			go serveFakeRESP(s, reply)
+			return c, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close() })
+	return &KV{Client: client}
+}
+
+func serveFakeRESP(conn net.Conn, reply func(args []string) string) {
+	defer conn.Close()
+	r := bufio.NewReader(conn)
+	for {
+		args, err := readRESPArray(r)
+		if err != nil {
+			return
+		}
+		resp := "+OK\r\n"
+		if len(args) > 0 {
+			if out := reply(args); out != "" {
+				resp = out
+			}
+		}
+		if _, err := io.WriteString(conn, resp); err != nil {
+			return
+		}
+	}
+}
+
+func readRESPArray(r *bufio.Reader) ([]string, error) {
+	line, err := r.ReadString('\n')
+	if err != nil {
+		return nil, err
+	}
+	line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+	if !strings.HasPrefix(line, "*") {
+		return strings.Fields(line), nil
+	}
+	n, err := strconv.Atoi(line[1:])
+	if err != nil {
+		return nil, err
+	}
+	args := make([]string, 0, n)
+	for range n {
+		hdr, err := r.ReadString('\n')
+		if err != nil {
+			return nil, err
+		}
+		hdr = strings.TrimSuffix(strings.TrimSuffix(hdr, "\n"), "\r")
+		sz, err := strconv.Atoi(strings.TrimPrefix(hdr, "$"))
+		if err != nil {
+			return nil, err
+		}
+		buf := make([]byte, sz+2)
+		if _, err := io.ReadFull(r, buf); err != nil {
+			return nil, err
+		}
+		args = append(args, string(buf[:sz]))
+	}
+	return args, nil
+}
+
+// Malformed stream entries from XRANGE preserve underlying decode errors
+// with %w and report wrong-length entries without formatting "<nil>".
+func TestRedisDumpKeyStreamEntryErrors(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name      string
+		xrangeRaw string
+		wantWrap  bool
+	}{
+		{
+			name:      "non-array entry preserves error chain",
+			xrangeRaw: "*1\r\n+not-an-array\r\n",
+			wantWrap:  true,
+		},
+		{
+			name:      "short entry omits nil",
+			xrangeRaw: "*1\r\n*1\r\n$3\r\n1-0\r\n",
+			wantWrap:  false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			kv := fakeRedisKV(t, func(args []string) string {
+				switch strings.ToUpper(args[0]) {
+				case "TYPE":
+					return "+stream\r\n"
+				case "PTTL":
+					return ":-1\r\n"
+				case "XRANGE":
+					return tc.xrangeRaw
+				default:
+					return "+OK\r\n"
+				}
+			})
+			_, _, err := kv.DumpKey(ctx, "s")
+			if err == nil {
+				t.Fatal("DumpKey succeeded, want error")
+			}
+			if strings.Contains(err.Error(), "<nil>") {
+				t.Fatalf("error formats <nil>: %v", err)
+			}
+			if tc.wantWrap && errors.Unwrap(err) == nil {
+				t.Fatalf("error %q lost wrapped cause", err)
+			}
+		})
 	}
 }

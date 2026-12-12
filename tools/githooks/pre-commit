@@ -1,25 +1,65 @@
 #!/bin/sh
-# Checks a commit as CI does: gofmt of the staged Go files, with the Go of
-# go.mod (a gofmt on PATH may be another version and lay files out
-# differently), then go vet. Install it with the commands in
-# docs/development.md.
+# Checks a commit as CI does: rejects local replace directives in go.mod,
+# checks gofmt of the staged Go files with the Go of go.mod (a gofmt on PATH
+# may be another version and lay files out differently), then runs go vet.
+# Install it with the commands in docs/development.md.
 set -eu
+
+if [ -n "$(git diff --cached --name-only --diff-filter=ACMR -- go.mod)" ]; then
+	tmp_gomod=$(mktemp)
+	trap 'rm -f "$tmp_gomod"' EXIT
+	git show :go.mod > "$tmp_gomod"
+	mod_json=$(go mod edit -json "$tmp_gomod")
+	bad_replaces=$(printf '%s\n' "$mod_json" | awk '
+		/^\t"Replace": \[/ { in_replace = 1; next }
+		in_replace && /^\t\]/ { in_replace = 0; next }
+		!in_replace { next }
+		/^\t\t\{/ { old_path = ""; new_path = ""; new_ver = ""; sec = ""; next }
+		/^\t\t\t"Old": \{/ { sec = "old"; next }
+		/^\t\t\t"New": \{/ { sec = "new"; next }
+		/^\t\t\t\}/ { sec = ""; next }
+		sec == "old" && /"Path": "/ {
+			val = $0; sub(/^.*"Path": "/, "", val); sub(/",?$/, "", val); old_path = val; next
+		}
+		sec == "new" && /"Path": "/ {
+			val = $0; sub(/^.*"Path": "/, "", val); sub(/",?$/, "", val); new_path = val; next
+		}
+		sec == "new" && /"Version": "/ {
+			val = $0; sub(/^.*"Version": "/, "", val); sub(/",?$/, "", val); new_ver = val; next
+		}
+		/^\t\t\}/ {
+			if (new_ver == "" || new_path ~ /^(\.\/|\.\.\/|\/)/) {
+				print old_path " => " new_path
+			}
+		}
+	')
+	rm -f "$tmp_gomod"
+	trap - EXIT
+	if [ -n "$bad_replaces" ]; then
+		echo "pre-commit: local replace directives in go.mod are not allowed:" >&2
+		printf '%s\n' "$bad_replaces" | while IFS= read -r line; do
+			echo "  $line" >&2
+		done
+		exit 1
+	fi
+fi
 
 files=$(git diff --cached --name-only --diff-filter=ACMR -- '*.go')
 [ -n "$files" ] || exit 0
 
 gofmt="$(go env GOROOT)/bin/gofmt"
-bad=""
-for f in $files; do
+bad=$(printf '%s\n' "$files" | while IFS= read -r f; do
 	# The staged version, not the working tree's.
 	if [ -n "$(git show ":$f" | "$gofmt" -l)" ]; then
-		bad="$bad $f"
+		printf '%s\n' "$f"
 	fi
-done
+done)
 if [ -n "$bad" ]; then
 	echo "pre-commit: not gofmt-formatted (run $gofmt -w on them):" >&2
-	for f in $bad; do echo "  $f" >&2; done
+	printf '%s\n' "$bad" | while IFS= read -r f; do
+		echo "  $f" >&2
+	done
 	exit 1
 fi
 
-go vet ./...
+CGO_ENABLED=1 go vet ./...

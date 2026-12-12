@@ -22,6 +22,8 @@ const xmlMaxDepth = 8
 const (
 	maxElementDepth   = 10_000
 	maxOpenNamespaces = 10_000
+	maxXMLPaths       = 10_000
+	maxXMLRowRepeats  = 10_000
 )
 
 // newTokenReader reads the tokens of r as xml.Decoder's Token does,
@@ -245,7 +247,7 @@ func (l *nestingLimit) Token() (xml.Token, error) {
 func (f *File) loadXML(ctx context.Context, opt Options) error {
 	f.Rows = opt.Rows
 	if f.Rows == "" {
-		path, err := mostRepeated(f.Path)
+		path, err := mostRepeated(ctx, f.Path)
 		if err != nil {
 			return err
 		}
@@ -256,7 +258,7 @@ func (f *File) loadXML(ctx context.Context, opt Options) error {
 	var names []string
 	index := map[string]int{}
 	found := false
-	err := xmlRows(f.Path, f.Rows, func(fields map[string][]string, order []string) error {
+	err := xmlRows(ctx, f.Path, f.Rows, func(fields map[string][]string, order []string) error {
 		found = true
 		for _, n := range order {
 			if _, ok := index[n]; !ok {
@@ -283,7 +285,7 @@ func (f *File) loadXML(ctx context.Context, opt Options) error {
 		f.Columns[i] = Column{Name: n, Type: "VARCHAR"}
 	}
 	err = f.createAndAppend(ctx, func(add func([]any) error) error {
-		return xmlRows(f.Path, f.Rows, func(fields map[string][]string, _ []string) error {
+		return xmlRows(ctx, f.Path, f.Rows, func(fields map[string][]string, _ []string) error {
 			vals := make([]any, len(names))
 			for n, vs := range fields {
 				i, ok := index[n]
@@ -311,7 +313,7 @@ func (f *File) loadXML(ctx context.Context, opt Options) error {
 // repeats most among those with attributes or child elements, which a
 // row has, the shallowest of those repeated as often: its rows. The
 // fields of a row, repeated as often or more, hold only text.
-func mostRepeated(path string) (string, error) {
+func mostRepeated(ctx context.Context, path string) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -320,7 +322,7 @@ func mostRepeated(path string) (string, error) {
 	counts := map[string]int{}
 	var stack []string
 	var structured []bool // whether each open element has attributes or children
-	d := newTokenReader(file, filepath.Base(path))
+	d := newTokenReader(&partReader{ctx: ctx, ReadCloser: file}, filepath.Base(path))
 	for {
 		tok, err := d.Token()
 		if err == io.EOF {
@@ -338,7 +340,11 @@ func mostRepeated(path string) (string, error) {
 			structured = append(structured, len(t.Attr) > 0)
 		case xml.EndElement:
 			if n := len(stack); n > 1 && n <= xmlMaxDepth && structured[n-1] {
-				counts[strings.Join(stack[1:], "/")]++
+				p := strings.Join(stack[1:], "/")
+				if _, ok := counts[p]; !ok && len(counts) >= maxXMLPaths {
+					return "", fmt.Errorf("%s has more than %d distinct element paths", filepath.Base(path), maxXMLPaths)
+				}
+				counts[p]++
 			}
 			stack, structured = stack[:len(stack)-1], structured[:len(structured)-1]
 		}
@@ -358,7 +364,7 @@ func mostRepeated(path string) (string, error) {
 
 // xmlRows calls each with the fields of every element at path under the
 // root, by name, and the names in the order they came.
-func xmlRows(path, rows string, each func(fields map[string][]string, order []string) error) error {
+func xmlRows(ctx context.Context, path, rows string, each func(fields map[string][]string, order []string) error) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
@@ -368,16 +374,23 @@ func xmlRows(path, rows string, each func(fields map[string][]string, order []st
 	var stack []string
 	var fields map[string][]string
 	var order []string
-	add := func(name, v string) {
+	add := func(name, v string) error {
 		if _, ok := fields[name]; !ok {
+			if len(order) >= export.ExcelMaxColumns {
+				return fmt.Errorf("the elements %s hold more than %d attributes and child elements; an import takes at most %d columns", rows, export.ExcelMaxColumns, export.ExcelMaxColumns)
+			}
 			order = append(order, name)
 		}
+		if len(fields[name]) >= maxXMLRowRepeats {
+			return fmt.Errorf("%s repeats the element %s more than %d times in one row", filepath.Base(path), name, maxXMLRowRepeats)
+		}
 		fields[name] = append(fields[name], v)
+		return nil
 	}
 	// While in a row: the child being read, and its text.
 	child, depth := "", 0
 	var text strings.Builder
-	d := newTokenReader(file, filepath.Base(path))
+	d := newTokenReader(&partReader{ctx: ctx, ReadCloser: file}, filepath.Base(path))
 	for {
 		tok, err := d.Token()
 		if err == io.EOF {
@@ -393,13 +406,17 @@ func xmlRows(path, rows string, each func(fields map[string][]string, order []st
 			case fields == nil && atPath(stack, want):
 				fields, order = map[string][]string{}, nil
 				for _, a := range t.Attr {
-					add(a.Name.Local, a.Value)
+					if err := add(a.Name.Local, a.Value); err != nil {
+						return err
+					}
 				}
 			case fields != nil && child == "":
 				child, depth = t.Name.Local, len(stack)
 				text.Reset()
 				for _, a := range t.Attr {
-					add(child+"_"+a.Name.Local, a.Value)
+					if err := add(child+"_"+a.Name.Local, a.Value); err != nil {
+						return err
+					}
 				}
 			}
 		case xml.CharData:
@@ -415,7 +432,9 @@ func xmlRows(path, rows string, each func(fields map[string][]string, order []st
 		case xml.EndElement:
 			switch {
 			case child != "" && len(stack) == depth:
-				add(child, strings.TrimSpace(text.String()))
+				if err := add(child, strings.TrimSpace(text.String())); err != nil {
+					return err
+				}
 				child = ""
 			case fields != nil && atPath(stack, want):
 				if err := each(fields, order); err != nil {

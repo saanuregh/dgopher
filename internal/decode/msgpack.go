@@ -129,10 +129,16 @@ func (r *reader) msgpack(depth int) (any, error) {
 		return r.msgpackExt(n)
 	case 0xca:
 		v, err := r.uint(4)
-		return float64(math.Float32frombits(uint32(v))), err
+		if err != nil {
+			return nil, err
+		}
+		return floatValue(float64(math.Float32frombits(uint32(v)))), nil
 	case 0xcb:
 		v, err := r.uint(8)
-		return math.Float64frombits(v), err
+		if err != nil {
+			return nil, err
+		}
+		return floatValue(math.Float64frombits(v)), nil
 	case 0xcc, 0xcd, 0xce, 0xcf:
 		return r.uint(1 << (t - 0xcc))
 	case 0xd0, 0xd1, 0xd2, 0xd3:

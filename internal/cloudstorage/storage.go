@@ -231,13 +231,25 @@ func (c Credential) SecretSQL() string {
 	return "CREATE OR REPLACE SECRET " + c.SecretName() + " (" + strings.Join(opts, ", ") + ")"
 }
 
+// lowerScheme folds the scheme before "://" to lower case while leaving
+// the rest of the URL as written.
+func lowerScheme(u string) string {
+	i := strings.Index(u, "://")
+	if i < 0 {
+		return u
+	}
+	return strings.ToLower(u[:i]) + u[i:]
+}
+
 // Signer returns the credential whose scope is the longest prefix of url,
-// as DuckDB picks the secret for a read: it compares the URL as written,
-// so an s3a:// URL is not signed by an s3:// scope.
+// as DuckDB picks the secret for a read: the scheme is compared
+// case-insensitively (matching IsURL) while distinct schemes and the path
+// are compared as written, so an s3a:// URL is not signed by an s3:// scope.
 func Signer(creds []Credential, url string) (*Credential, bool) {
+	u := lowerScheme(url)
 	best := -1
 	for i, c := range creds {
-		if IsURL(c.Scope) && strings.HasPrefix(url, c.Scope) && (best < 0 || len(c.Scope) > len(creds[best].Scope)) {
+		if IsURL(c.Scope) && strings.HasPrefix(u, lowerScheme(c.Scope)) && (best < 0 || len(c.Scope) > len(creds[best].Scope)) {
 			best = i
 		}
 	}
@@ -249,17 +261,19 @@ func Signer(creds []Credential, url string) (*Credential, bool) {
 
 // Overlaps names the other credentials whose scope contains c's or lies
 // inside it, so the form can warn that one of them signs some URLs. Scopes
-// are compared as written, as Signer does.
+// are compared with lower-cased schemes, as Signer does.
 func Overlaps(creds []Credential, c Credential) []string {
 	if !IsURL(c.Scope) {
 		return nil
 	}
+	scope := lowerScheme(c.Scope)
 	var names []string
 	for _, o := range creds {
 		if o.ID == c.ID || !IsURL(o.Scope) {
 			continue
 		}
-		if strings.HasPrefix(c.Scope, o.Scope) || strings.HasPrefix(o.Scope, c.Scope) {
+		other := lowerScheme(o.Scope)
+		if strings.HasPrefix(scope, other) || strings.HasPrefix(other, scope) {
 			names = append(names, o.Name)
 		}
 	}
