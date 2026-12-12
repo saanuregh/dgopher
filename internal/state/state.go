@@ -5,6 +5,7 @@
 package state
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -157,11 +158,7 @@ func openFile(dir, file string, migrations []func(*sql.Tx) error) (*DB, error) {
 		return nil, err
 	}
 	d := &DB{dir: dir, file: file, migrations: migrations, sql: s}
-	if err := d.useWAL(); err != nil {
-		s.Close()
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if err := d.migrate(); err != nil {
+	if err := d.initNewAndMigrate(); err != nil {
 		s.Close()
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -204,15 +201,46 @@ func makePrivate(f *os.File, path string) error {
 	return f.Chmod(0o600)
 }
 
-// useWAL turns the file to write-ahead logging, which it keeps. Changing
+// initNewAndMigrate sets incremental auto_vacuum on brand-new databases,
+// enables WAL mode, and brings the schema up to date on one connection so
+// SQLite writes auto_vacuum into page 1 when it creates the database.
+func (d *DB) initNewAndMigrate() error {
+	ctx := context.Background()
+	conn, err := d.sql.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	var pages int
+	if err := conn.QueryRowContext(ctx, "PRAGMA page_count").Scan(&pages); err == nil && pages == 0 {
+		_, _ = conn.ExecContext(ctx, "PRAGMA auto_vacuum = INCREMENTAL")
+	}
+	if err := d.useWALOn(ctx, conn); err != nil {
+		return err
+	}
+	return d.migrate(ctx, conn)
+}
+
+// useWAL turns the file to write-ahead logging, which it keeps.
+func (d *DB) useWAL() error {
+	ctx := context.Background()
+	conn, err := d.sql.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	return d.useWALOn(ctx, conn)
+}
+
+// useWALOn turns the file to write-ahead logging on conn. Changing
 // the mode takes the file whole, which another window opening it at the
 // same moment can hold: the busy timeout does not wait for that, so this
 // does.
-func (d *DB) useWAL() error {
+func (d *DB) useWALOn(ctx context.Context, conn *sql.Conn) error {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		var mode string
-		err := d.sql.QueryRow("PRAGMA journal_mode = WAL").Scan(&mode)
+		err := conn.QueryRowContext(ctx, "PRAGMA journal_mode = WAL").Scan(&mode)
 		var se *sqlite.Error
 		if err != nil {
 			if !errors.As(err, &se) || se.Code()&0xff != sqlite3.SQLITE_BUSY || time.Now().After(deadline) {
@@ -230,8 +258,8 @@ func (d *DB) useWAL() error {
 
 // migrate brings the schema up to date in one transaction, which locks the
 // file from its start: windows opening it at once migrate it once.
-func (d *DB) migrate() error {
-	tx, err := d.sql.Begin()
+func (d *DB) migrate(ctx context.Context, conn *sql.Conn) error {
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}

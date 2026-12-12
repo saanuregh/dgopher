@@ -2,23 +2,34 @@ package audit
 
 import (
 	"bufio"
+	"io"
 	"os"
 )
 
-// VerifyFile checks a log exported to a file, from the first entry of all.
+// VerifyFile checks a log exported to a file, using the same chain and
+// pruned-origin rules as Verify.
 func VerifyFile(path string) (Verification, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return Verification{}, err
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 16<<20)
-	var c chainCheck
-	for sc.Scan() {
-		if !c.next(sc.Bytes()) {
-			return c.v, nil
+	br := bufio.NewReaderSize(f, 64*1024)
+	var seg segCheck
+	for {
+		line, rerr := br.ReadBytes('\n')
+		if rerr != nil && rerr != io.EOF {
+			return Verification{}, rerr
+		}
+		if rerr == io.EOF && len(line) == 0 {
+			break
+		}
+		if !seg.next(trimLineEnd(line)) {
+			return stitchSegments([]segCheck{seg}, 0), nil
+		}
+		if rerr == io.EOF {
+			break
 		}
 	}
-	return c.v, sc.Err()
+	return stitchSegments([]segCheck{seg}, 0), nil
 }

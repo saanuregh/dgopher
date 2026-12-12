@@ -262,3 +262,33 @@ func TestUseWALChecksMode(t *testing.T) {
 		t.Fatal("useWAL succeeded on :memory: DB where journal_mode cannot be WAL")
 	}
 }
+
+func TestNewDBEnablesIncrementalAutoVacuum(t *testing.T) {
+	dir := t.TempDir()
+	d, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mode int
+	if err := d.SQL().QueryRow("PRAGMA auto_vacuum").Scan(&mode); err != nil {
+		d.Close()
+		t.Fatal(err)
+	}
+	d.Close()
+	if mode != 2 {
+		t.Fatalf("new state DB auto_vacuum = %d, want 2 (INCREMENTAL)", mode)
+	}
+
+	// Reopening persists auto_vacuum = 2.
+	d2, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d2.Close()
+	if err := d2.SQL().QueryRow("PRAGMA auto_vacuum").Scan(&mode); err != nil {
+		t.Fatal(err)
+	}
+	if mode != 2 {
+		t.Fatalf("reopened state DB auto_vacuum = %d, want 2 (INCREMENTAL)", mode)
+	}
+}

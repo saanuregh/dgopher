@@ -5,6 +5,7 @@
 package audit
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -36,7 +38,19 @@ const (
 	KindRecovered  = "recovered" // a damaged end of the log set aside
 	KindTraffic    = "traffic"   // a statement or command as it went to the server
 	KindShell      = "shell"     // a Run before command got ready, ended or was stopped, a Run after command ran, or a Teleport sign-in ran
+	KindRotated    = "rotated"   // older entries moved to a compressed archive file
+	KindPruned     = "pruned"    // older entries removed by the retention policy
 )
+
+// Rotation records a contiguous range of entries moved to an archive
+// file (KindRotated) or removed by the retention policy (KindPruned).
+type Rotation struct {
+	FromSeq     int64     `json:"fromSeq"`
+	ThroughSeq  int64     `json:"throughSeq"`
+	ThroughHash string    `json:"throughHash"`
+	ThroughTime time.Time `json:"throughTime"`
+	File        string    `json:"file,omitempty"`
+}
 
 // Who wrote a statement or command.
 const (
@@ -64,14 +78,15 @@ type Event struct {
 	// traffic, how many there were.
 	Params string `json:"params,omitempty"`
 	// Purpose says why the app sent a statement of its own.
-	Purpose    string `json:"purpose,omitempty"`
-	Origin     string `json:"origin,omitempty"`
-	Rows       int64  `json:"rows,omitempty"`
-	DurationMS int64  `json:"durationMs,omitempty"`
-	Error      string `json:"error,omitempty"`
-	Detail     string `json:"detail,omitempty"`
-	Prev       string `json:"prev"`
-	Hash       string `json:"hash"`
+	Purpose    string    `json:"purpose,omitempty"`
+	Origin     string    `json:"origin,omitempty"`
+	Rows       int64     `json:"rows,omitempty"`
+	DurationMS int64     `json:"durationMs,omitempty"`
+	Error      string    `json:"error,omitempty"`
+	Detail     string    `json:"detail,omitempty"`
+	Rotation   *Rotation `json:"rotation,omitempty"`
+	Prev       string    `json:"prev"`
+	Hash       string    `json:"hash"`
 
 	// Err is the error of what was done, which the sink writes into Error
 	// as secretcmd.AuditText does, without what a command printed to
@@ -127,18 +142,76 @@ func hashOf(e Event) string {
 // Log appends events to the audit table of a state file (created by
 // package state): one row per entry, in the order written.
 type Log struct {
-	db   *sql.DB
-	user string
+	db         *sql.DB
+	user       string
+	archiveDir string
+
+	retentionDays atomic.Int64
+	maxRows       int
+	keepRows      int
+	checkEvery    int
+	now           func() time.Time
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
+	// maintainMu serializes rotation, expiry and disk reclamation on this Log.
+	maintainMu          sync.Mutex
+	checkedLeftoverHead string // archives[0].name last verified free of rotated KindPruned leftovers
 
 	// write keeps one writer at a time, so traffic waiting is written
 	// before an entry recorded after it.
-	write sync.Mutex
-	// mu guards the traffic waiting to be written.
-	mu      sync.Mutex
-	pending []waiting
-	dropped int
-	writing bool // a write of a full batch has started
-	timer   *time.Timer
+	write   sync.Mutex
+	appends int
+	// mu guards the traffic waiting to be written and maintenance lifecycle.
+	mu            sync.Mutex
+	pending       []waiting
+	dropped       int
+	writing       bool // a write of a full batch has started
+	maintaining   bool // a background Maintain goroutine is running
+	maintainAgain bool // another Maintain pass was requested while running
+	closed        bool
+	timer         *time.Timer
+}
+
+// Option configures a Log when opened.
+type Option func(*Log)
+
+// WithArchiveDir enables automatic prefix rotation into compressed
+// archive files stored in dir.
+func WithArchiveDir(dir string) Option {
+	return func(l *Log) { l.archiveDir = dir }
+}
+
+// WithLimits overrides the live-row high-water mark, low-water mark and
+// append check cadence for this Log. Requires maxRows >= 2 and keeps
+// keepRows <= maxRows-2 so each rotation batch removes at least 2 rows
+// (net shrink after appending KindRotated).
+func WithLimits(maxRows, keepRows, checkEvery int) Option {
+	return func(l *Log) {
+		if maxRows >= 2 {
+			l.maxRows = maxRows
+		}
+		if keepRows >= 0 {
+			l.keepRows = keepRows
+		}
+		if l.keepRows > l.maxRows-2 {
+			l.keepRows = max(0, l.maxRows-2)
+		}
+		if checkEvery > 0 {
+			l.checkEvery = checkEvery
+		}
+	}
+}
+
+// WithNow overrides the clock used for retention cutoffs and timestamps.
+func WithNow(fn func() time.Time) Option {
+	return func(l *Log) {
+		if fn != nil {
+			l.now = fn
+		}
+	}
 }
 
 // How traffic waits: written within trafficDelay, or at once when
@@ -147,19 +220,37 @@ var (
 	trafficDelay = 250 * time.Millisecond
 	trafficBatch = 256
 	trafficMax   = 10000
+
+	rotateMax          = 50_000
+	rotateKeep         = 25_000
+	maintainCheckEvery = 500
 )
 
 // Verification is what Verify found.
 type Verification struct {
 	Entries int
+	// Archived is the count of verified entries read from archive files
+	// (included in Entries).
+	Archived int
+	// ArchiveFiles is the number of archive files verified.
+	ArchiveFiles int
+	// FirstSeq is the sequence number of the first verified entry (1 for
+	// an unpruned non-empty log, 0 for an empty log).
+	FirstSeq int64
+	// PrunedThrough is the highest sequence number removed by retention
+	// (0 when the log starts at entry 1 or is empty).
+	PrunedThrough int64
 	// Broken is the number of the first entry whose hash or chain does
 	// not hold, 0 when every entry does.
 	Broken int64
 	Reason string
 }
 
-// Intact reports a chain that holds from its first entry to its last.
+// Intact reports a chain that holds from its first remaining entry to its last.
 func (v Verification) Intact() bool { return v.Reason == "" }
+
+// Full reports an intact chain that starts at entry 1 (or is empty).
+func (v Verification) Full() bool { return v.Intact() && v.PrunedThrough == 0 }
 
 // FileName is the file an older version kept the log in, in the
 // project's .dgopher folder, before it moved into the state file.
