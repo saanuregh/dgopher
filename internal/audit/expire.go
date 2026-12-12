@@ -14,6 +14,23 @@ import (
 
 var prunedKindNeedle = []byte(`"` + KindPruned + `"`)
 
+// validPrunedEvent verifies that e is an intact, well-formed KindPruned
+// entry using the hashed JSON payload rather than the unhashed SQLite column.
+func validPrunedEvent(e Event) bool {
+	return e.Kind == KindPruned &&
+		e.Rotation != nil &&
+		e.Rotation.FromSeq >= 1 &&
+		e.Rotation.ThroughSeq >= e.Rotation.FromSeq &&
+		e.Rotation.ThroughSeq < e.Seq &&
+		isHex64(e.Rotation.ThroughHash) &&
+		hashOf(e) == e.Hash
+}
+
+func (l *Log) clearLeftoverCache() {
+	l.checkedLeftoverHead = ""
+	l.checkedLeftoverTail = ""
+}
+
 func (l *Log) hasPrunedAnchor(ctx context.Context, throughSeq int64, throughHash string) (bool, error) {
 	rows, err := l.db.QueryContext(ctx, "SELECT event FROM audit WHERE kind != '"+KindTraffic+"' AND kind = ?", KindPruned)
 	if err != nil {
@@ -26,7 +43,7 @@ func (l *Log) hasPrunedAnchor(ctx context.Context, throughSeq int64, throughHash
 			return false, err
 		}
 		var e Event
-		if json.Unmarshal([]byte(raw), &e) != nil || hashOf(e) != e.Hash || e.Rotation == nil {
+		if json.Unmarshal([]byte(raw), &e) != nil || !validPrunedEvent(e) {
 			continue
 		}
 		if e.Rotation.ThroughSeq == throughSeq && e.Rotation.ThroughHash == throughHash {
@@ -61,7 +78,7 @@ func (l *Log) hasPrunedAnchorAll(ctx context.Context, throughSeq int64, throughH
 				return true, nil
 			}
 			var e Event
-			if json.Unmarshal(line, &e) == nil && e.Kind == KindPruned && e.Rotation != nil && hashOf(e) == e.Hash {
+			if json.Unmarshal(line, &e) == nil && validPrunedEvent(e) {
 				if e.Rotation.ThroughSeq == throughSeq && e.Rotation.ThroughHash == throughHash {
 					found = true
 					return false, nil
@@ -102,8 +119,7 @@ func maxPrunedInArchives(ctx context.Context, archives []archiveFile, stopAt int
 				return true, nil
 			}
 			var e Event
-			if json.Unmarshal(line, &e) == nil && e.Kind == KindPruned && e.Rotation != nil &&
-				hashOf(e) == e.Hash && e.Rotation.ThroughSeq >= 1 && e.Rotation.ThroughSeq < e.Seq {
+			if json.Unmarshal(line, &e) == nil && validPrunedEvent(e) {
 				if e.Rotation.ThroughSeq > maxThrough {
 					maxThrough = e.Rotation.ThroughSeq
 				}
@@ -129,7 +145,7 @@ func maxPrunedInArchives(ctx context.Context, archives []archiveFile, stopAt int
 func (l *Log) cleanupPrunedLeftovers(ctx context.Context) error {
 	archives, err := listArchives(l.archiveDir)
 	if err != nil || len(archives) == 0 {
-		l.checkedLeftoverHead = ""
+		l.clearLeftoverCache()
 		return err
 	}
 	var firstLiveSeq int64
@@ -152,12 +168,14 @@ func (l *Log) cleanupPrunedLeftovers(ctx context.Context) error {
 		committed = append(committed, a)
 	}
 	if len(committed) == 0 {
-		l.checkedLeftoverHead = ""
+		l.clearLeftoverCache()
 		return nil
 	}
+	tailName := committed[len(committed)-1].name
 	// Only scan newer archives for rotated-out KindPruned markers when the
-	// oldest committed archive has not already been cleared in this process.
-	if maxPruned < committed[0].toSeq && len(committed) > 1 && l.checkedLeftoverHead != committed[0].name {
+	// committed archive window (head or tail) has changed since our last scan.
+	if maxPruned < committed[0].toSeq && len(committed) > 1 &&
+		(l.checkedLeftoverHead != committed[0].name || l.checkedLeftoverTail != tailName) {
 		archMax, err := maxPrunedInArchives(ctx, committed[1:], committed[0].toSeq)
 		if err != nil {
 			return err
@@ -174,9 +192,10 @@ func (l *Log) cleanupPrunedLeftovers(ctx context.Context) error {
 			continue
 		}
 		l.checkedLeftoverHead = a.name
+		l.checkedLeftoverTail = tailName
 		return nil
 	}
-	l.checkedLeftoverHead = ""
+	l.clearLeftoverCache()
 	return nil
 }
 
@@ -216,7 +235,7 @@ func (l *Log) expireArchives(ctx context.Context, days int, cutoff time.Time) (b
 			if rerr := os.Remove(a.path); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
 				return changed, rerr
 			}
-			l.checkedLeftoverHead = ""
+			l.clearLeftoverCache()
 			changed = true
 			continue
 		}
@@ -241,20 +260,26 @@ func (l *Log) expireArchives(ctx context.Context, days int, cutoff time.Time) (b
 			if seg.firstPrev != "" {
 				return changed, nil
 			}
-		} else if seg.prunedAnchors[seg.firstSeq-1] != seg.firstPrev {
-			ok, err := l.hasPrunedAnchorAll(ctx, seg.firstSeq-1, seg.firstPrev, newer)
-			if err != nil || !ok {
-				return changed, err
+		} else {
+			if !isHex64(seg.firstPrev) {
+				return changed, nil
+			}
+			anchor, ok := seg.prunedAnchors[seg.firstSeq-1]
+			if !ok || anchor != seg.firstPrev {
+				anchored, err := l.hasPrunedAnchorAll(ctx, seg.firstSeq-1, seg.firstPrev, newer)
+				if err != nil || !anchored {
+					return changed, err
+				}
 			}
 		}
 
 		pruned, err := l.pruneOneArchive(ctx, a, seg, days)
+		if pruned {
+			l.clearLeftoverCache()
+			changed = true
+		}
 		if err != nil {
 			return changed, err
-		}
-		if pruned {
-			l.checkedLeftoverHead = ""
-			changed = true
 		}
 	}
 	return changed, nil
@@ -324,10 +349,7 @@ func latestPrunedThrough(ctx context.Context, q querier) (int64, error) {
 		return 0, err
 	}
 	var e Event
-	if json.Unmarshal([]byte(raw), &e) != nil || e.Rotation == nil {
-		return 0, nil
-	}
-	if hashOf(e) != e.Hash || e.Rotation.ThroughSeq < 1 || e.Rotation.ThroughSeq >= e.Seq {
+	if json.Unmarshal([]byte(raw), &e) != nil || !validPrunedEvent(e) {
 		return 0, nil
 	}
 	return e.Rotation.ThroughSeq, nil

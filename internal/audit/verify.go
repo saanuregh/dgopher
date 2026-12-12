@@ -228,6 +228,8 @@ func filterCommittedArchives(all []archiveFile, firstLiveSeq, maxPrunedThrough i
 	return out
 }
 
+const snapshotRetryMax = 5
+
 // Verify checks the whole log across retained archive files and live
 // SQLite, in the order written: that every entry's hash holds, that each
 // names the one before it, and that the first remaining entry is either
@@ -236,11 +238,43 @@ func (l *Log) Verify() (Verification, error) {
 	if err := l.Flush(); err != nil {
 		return Verification{}, err
 	}
-	v, retry, err := l.verifyOnce(context.Background())
-	if retry {
-		v, _, err = l.verifyOnce(context.Background())
+	var err error
+	for range snapshotRetryMax {
+		var v Verification
+		var retry bool
+		v, retry, err = l.verifyOnce(context.Background())
+		if !retry {
+			return v, err
+		}
 	}
-	return v, err
+	if err != nil {
+		return Verification{}, err
+	}
+	return Verification{}, errors.New("the audit log was rotated or pruned concurrently during verification; try again")
+}
+
+// snapshotStale reports whether concurrent pruning or rotation changed the
+// live audit boundary after snap was opened. Querying latestPrunedThrough
+// before firstLiveSeq closes the ABA window where a newly committed
+// KindPruned is itself rotated out of live SQLite before the check.
+func (l *Log) snapshotStale(ctx context.Context, snap *readSnapshot) (bool, error) {
+	if l.archiveDir == "" {
+		return false, nil
+	}
+	curPruned, err := latestPrunedThrough(ctx, l.db)
+	if err != nil {
+		return false, err
+	}
+	if curPruned != snap.maxPrunedThrough {
+		return true, nil
+	}
+	var curFirstLiveSeq int64
+	err = l.db.QueryRowContext(ctx, "SELECT seq FROM audit ORDER BY id ASC LIMIT 1").Scan(&curFirstLiveSeq)
+	curHasLive := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	return curHasLive != snap.hasLive || curFirstLiveSeq != snap.firstLiveSeq, nil
 }
 
 func (l *Log) verifyOnce(ctx context.Context) (v Verification, retry bool, err error) {
@@ -253,6 +287,11 @@ func (l *Log) verifyOnce(ctx context.Context) (v Verification, retry bool, err e
 	allArchives, err := listArchives(l.archiveDir)
 	if err != nil {
 		return Verification{}, false, err
+	}
+	if stale, err := l.snapshotStale(ctx, snap); err != nil {
+		return Verification{}, false, err
+	} else if stale {
+		return Verification{}, true, nil
 	}
 	if !snap.hasLive {
 		if len(allArchives) > 0 {
@@ -429,11 +468,18 @@ func (l *Log) Export(w io.Writer) error {
 	if err := l.Flush(); err != nil {
 		return err
 	}
-	retry, err := l.exportOnce(context.Background(), w)
-	if retry {
-		_, err = l.exportOnce(context.Background(), w)
+	var err error
+	for range snapshotRetryMax {
+		var retry bool
+		retry, err = l.exportOnce(context.Background(), w)
+		if !retry {
+			return err
+		}
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return errors.New("the audit log was rotated or pruned concurrently during export; try again")
 }
 
 func (l *Log) exportOnce(ctx context.Context, w io.Writer) (retry bool, err error) {
@@ -449,6 +495,11 @@ func (l *Log) exportOnce(ctx context.Context, w io.Writer) (retry bool, err erro
 	allArchives, err := listArchives(l.archiveDir)
 	if err != nil {
 		return false, err
+	}
+	if stale, err := l.snapshotStale(ctx, snap); err != nil {
+		return false, err
+	} else if stale {
+		return true, nil
 	}
 	archives := filterCommittedArchives(allArchives, snap.firstLiveSeq, snap.maxPrunedThrough)
 

@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -374,6 +378,160 @@ func TestCorruptGzipAndLimitsClamp(t *testing.T) {
 		if v, err := l.Verify(); err != nil || !v.Intact() || !v.Full() {
 			t.Fatalf("verify = %+v, err = %v", v, err)
 		}
+	})
+
+	t.Run("tampered_sql_kind_column_cannot_delete_archive", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		archDir := filepath.Join(dir, "audit")
+		d := openState(t, dir)
+		l := openLogWith(t, d, audit.WithArchiveDir(archDir), audit.WithLimits(8, 4, 1000))
+		for i := range 10 {
+			if _, err := l.Record(audit.Event{Kind: audit.KindStatement, Statement: fmt.Sprint(i)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := l.Maintain(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		names := listArchiveNames(t, archDir)
+		if len(names) != 1 {
+			t.Fatalf("expected 1 archive, got %v", names)
+		}
+		if _, err := d.SQL().Exec("UPDATE audit SET kind = 'pruned' WHERE kind = 'rotated'"); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.Maintain(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := listArchiveNames(t, archDir); len(got) != 1 || got[0] != names[0] {
+			t.Fatalf("unhashed SQL kind column caused archive deletion: before=%v after=%v", names, got)
+		}
+	})
+
+	t.Run("unanchored_empty_prev_archive_cannot_be_laundered", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		archDir := filepath.Join(dir, "audit")
+		d := openState(t, dir)
+		oldTime := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+		now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+
+		seal := func(e audit.Event) (audit.Event, []byte) {
+			e.Hash = ""
+			raw, err := json.Marshal(e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum := sha256.Sum256(raw)
+			e.Hash = hex.EncodeToString(sum[:])
+			signed, err := json.Marshal(e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return e, signed
+		}
+
+		// Craft valid-hash entries 5..8 with prev="" on seq 5 (no KindPruned).
+		var archBuf bytes.Buffer
+		prev := ""
+		for seq := int64(5); seq <= 8; seq++ {
+			e, line := seal(audit.Event{Seq: seq, Time: oldTime, User: "u", Kind: audit.KindStatement, Statement: fmt.Sprintf("a%d", seq), Prev: prev})
+			prev = e.Hash
+			archBuf.Write(line)
+			archBuf.WriteByte('\n')
+		}
+		if err := os.MkdirAll(archDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		archPath := filepath.Join(archDir, "audit-000000000005-000000000008.jsonl.gz")
+		writeGzip(t, archPath, archBuf.Bytes())
+
+		// Insert live entries 9..10 chaining from entry 8.
+		for seq := int64(9); seq <= 10; seq++ {
+			e, line := seal(audit.Event{Seq: seq, Time: now, User: "u", Kind: audit.KindStatement, Statement: fmt.Sprintf("l%d", seq), Prev: prev})
+			prev = e.Hash
+			if _, err := d.SQL().Exec("INSERT INTO audit (seq, time, kind, hash, event) VALUES (?, ?, ?, ?, ?)",
+				e.Seq, e.Time.Format(time.RFC3339Nano), e.Kind, e.Hash, string(line)); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		l := openLogWith(t, d,
+			audit.WithArchiveDir(archDir),
+			audit.WithLimits(100, 50, 1000),
+			audit.WithNow(func() time.Time { return now }),
+		)
+		l.SetRetentionDays(30)
+		if err := l.Maintain(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(archPath); err != nil {
+			t.Fatalf("unanchored seq>1 prev=\"\" archive was pruned/laundered: %v", err)
+		}
+		if v, err := l.Verify(); err != nil || v.Intact() {
+			t.Fatalf("Verify should still report broken, got %+v %v", v, err)
+		}
+	})
+
+	t.Run("concurrent_verify_and_export_during_archive_pruning", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		archDir := filepath.Join(dir, "audit")
+		d := openState(t, dir)
+		oldTime := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+		now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+		l := openLogWith(t, d,
+			audit.WithArchiveDir(archDir),
+			audit.WithLimits(8, 4, 1000),
+			audit.WithNow(func() time.Time { return now }),
+		)
+		for i := range 24 {
+			if _, err := l.Record(audit.Event{Kind: audit.KindStatement, Time: oldTime, Statement: fmt.Sprintf("old %d", i)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i := range 6 {
+			if _, err := l.Record(audit.Event{Kind: audit.KindStatement, Time: now, Statement: fmt.Sprintf("fresh %d", i)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := l.Maintain(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			l.SetRetentionDays(30)
+			if err := l.Maintain(context.Background()); err != nil {
+				t.Errorf("maintain during verify/export: %v", err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for range 10 {
+				v, err := l.Verify()
+				if err == nil && !v.Intact() {
+					t.Errorf("concurrent verify falsely reported broken: %+v", v)
+					return
+				}
+				var buf bytes.Buffer
+				if err := l.Export(&buf); err == nil && buf.Len() > 0 {
+					p := filepath.Join(t.TempDir(), "snap.jsonl")
+					if werr := os.WriteFile(p, buf.Bytes(), 0o600); werr != nil {
+						t.Errorf("write export: %v", werr)
+						return
+					}
+					if ev, verr := audit.VerifyFile(p); verr != nil || !ev.Intact() {
+						t.Errorf("concurrent export produced broken log: %+v %v", ev, verr)
+						return
+					}
+				}
+			}
+		}()
+		wg.Wait()
 	})
 }
 

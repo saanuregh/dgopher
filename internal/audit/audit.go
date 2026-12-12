@@ -158,7 +158,8 @@ type Log struct {
 
 	// maintainMu serializes rotation, expiry and disk reclamation on this Log.
 	maintainMu          sync.Mutex
-	checkedLeftoverHead string // archives[0].name last verified free of rotated KindPruned leftovers
+	checkedLeftoverHead string // oldest committed archive name at last leftover scan
+	checkedLeftoverTail string // newest committed archive name at last leftover scan
 
 	// write keeps one writer at a time, so traffic waiting is written
 	// before an entry recorded after it.
