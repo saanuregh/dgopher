@@ -552,8 +552,9 @@ func TestEditorAuditTypedAndSent(t *testing.T) {
 	t.Parallel()
 	a, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT :n + 1 AS v")
 	last := func() audit.Event {
-		for i := len(a.Events) - 1; i >= 0; i-- {
-			if e := a.Events[i]; e.Kind == audit.KindStatement {
+		events := a.RecordedEvents()
+		for i := len(events) - 1; i >= 0; i-- {
+			if e := events[i]; e.Kind == audit.KindStatement {
 				return e
 			}
 		}
@@ -564,13 +565,13 @@ func TestEditorAuditTypedAndSent(t *testing.T) {
 		t.Helper()
 		q.Editor.SetText("-- connection: lite\n\n" + text)
 		testutil.SetCaret(tt, q.Editor, len(q.Editor.Text()))
-		n := len(a.Events)
+		n := len(a.RecordedEvents())
 		q.Run(mode)
 		if value != "" {
 			a.dialogs.params.fields[0].value = value
 			a.dialogs.params.submit()
 		}
-		testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running && len(a.Events) > n })
+		testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running && len(a.RecordedEvents()) > n })
 		return last()
 	}
 	if e := run("SELECT :n + 1 AS v", "41", RunStatement); e.Statement != "SELECT ? + 1 AS v" || e.Typed != "SELECT :n + 1 AS v" || e.Params != ":n = 41" || e.Origin != audit.OriginTyped {

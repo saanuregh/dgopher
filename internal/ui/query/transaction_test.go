@@ -31,7 +31,7 @@ func mysqlConfig() db.Config {
 // ranTimes counts the runs of a statement the host recorded.
 func ranTimes(a *fakeQueryHost, sql string) int {
 	n := 0
-	for _, e := range a.Events {
+	for _, e := range a.RecordedEvents() {
 		if e.Kind == audit.KindStatement && e.Statement == sql {
 			n++
 		}

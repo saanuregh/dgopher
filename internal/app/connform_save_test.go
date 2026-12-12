@@ -56,10 +56,13 @@ func TestConnectionFormSavesOnTheDialogKey(t *testing.T) {
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	tt.Frame()
-	if len(a.conns) != 1 || a.dialogSlots.connForm != nil && a.dialogSlots.connForm.open {
+	if len(a.conns) != 1 {
 		t.Fatalf("%d connections; the form's error %q", len(a.conns), f.err)
 	}
 	testutil.WaitFor(t, tt, "the connection", func() bool { return a.conns[0].Status == connection.StatusConnected })
+	if a.dialogSlots.connForm != nil && a.dialogSlots.connForm.open {
+		t.Fatalf("the form stayed open after connecting; error %q", f.err)
+	}
 }
 
 // With the question about discarding the form's changes over it, the

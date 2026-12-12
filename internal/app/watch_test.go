@@ -61,7 +61,6 @@ func fakeWatches(t *testing.T, fail bool) func(path string) *fakeWatch {
 }
 
 func TestProjectListUpdatesOnWatch(t *testing.T) {
-	t.Parallel()
 	watch := fakeWatches(t, false)
 	a := newBareApp(t)
 	p, _ := a.addProject(newProjectDir(t, "billing"))
@@ -95,7 +94,6 @@ func TestProjectListUpdatesOnWatch(t *testing.T) {
 }
 
 func TestProjectListPollsWhenWatchFails(t *testing.T) {
-	t.Parallel()
 	fakeWatches(t, true)
 	a := newBareApp(t)
 	p, _ := a.addProject(newProjectDir(t, "billing"))
@@ -109,7 +107,6 @@ func TestProjectListPollsWhenWatchFails(t *testing.T) {
 // A folder that cannot be watched, as one too big to, is not tried again
 // at every poll.
 func TestProjectWatchNotRetriedEachPoll(t *testing.T) {
-	t.Parallel()
 	tries := 0
 	was := query.WatchFiles
 	query.WatchFiles = func(context.Context, string, mygo.FileWatchOptions) (query.FileWatch, error) {
@@ -132,7 +129,6 @@ func TestProjectWatchNotRetriedEachPoll(t *testing.T) {
 // Saved projects load before the app is ready to watch: their folders are
 // watched once it is, without waiting out the retry delay.
 func TestProjectWatchStartsWhenReady(t *testing.T) {
-	t.Parallel()
 	watch := fakeWatches(t, false)
 	ready := false
 	fake := query.WatchFiles
