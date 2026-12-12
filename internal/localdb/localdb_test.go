@@ -330,3 +330,19 @@ func TestFilesRefusesSymlinksOutsideRoot(t *testing.T) {
 		}
 	})
 }
+
+func TestComposeFileSizeCap(t *testing.T) {
+	dir := t.TempDir()
+	body := "services:\n  db:\n    image: postgres:16\n    ports: ['5432:5432']\n# " + strings.Repeat("a", (2<<20)+1024) + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := Files(dir)
+	if len(r.Found) != 0 {
+		t.Fatalf("oversized compose file read: %q", describeAll(r))
+	}
+	wantNote := "compose.yaml is over 2 MiB, so it is not read"
+	if !slices.Contains(r.Notes, wantNote) {
+		t.Fatalf("notes %q missing %q", r.Notes, wantNote)
+	}
+}

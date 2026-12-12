@@ -6,9 +6,11 @@ package sqlfile
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"dgopher/internal/sqltext"
@@ -27,7 +29,7 @@ type Statement struct {
 type Reader struct {
 	src     *bufio.Reader
 	dialect sqltext.Dialect
-	pending string // read, not yet given as statements
+	pending []byte // read, not yet given as statements
 	line    int    // the line pending starts on
 	eof     bool
 	queue   []Statement
@@ -40,9 +42,12 @@ type Reader struct {
 }
 
 // chunk is how much is read at a time, at least: a statement longer
-// than what was read makes the next read longer, for reading it to stay
-// linear in its length.
-const chunk = 256 << 10
+// than what was read makes the next read longer, up to maxChunk, for
+// reading it to stay linear without huge read-chunk spikes.
+const (
+	chunk    = 256 << 10
+	maxChunk = 4 << 20
+)
 
 // maxStatement and maxLine bound what is held to find where a statement
 // or a line ends: a quote or a comment that never closes would otherwise
@@ -60,15 +65,21 @@ func NewReader(src io.Reader, d sqltext.Dialect) *Reader {
 // Read is how many bytes of the file were read so far, for progress.
 func (r *Reader) Read() int64 { return r.read }
 
-// more reads at least n more bytes into pending, fewer at the end.
+// more reads at least n more bytes into pending (capped at maxChunk), fewer at the end.
 func (r *Reader) more(n int) error {
 	if r.eof {
 		return nil
 	}
-	buf := make([]byte, n)
+	n = min(n, maxChunk)
+	if len(r.pending) == 0 {
+		r.pending = nil
+	}
+	oldLen := len(r.pending)
+	r.pending = slices.Grow(r.pending, n)
+	buf := r.pending[oldLen : oldLen+n]
 	got, err := io.ReadFull(r.src, buf)
+	r.pending = r.pending[:oldLen+got]
 	r.read += int64(got)
-	r.pending += string(buf[:got])
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		r.eof = true
 		return nil
@@ -104,7 +115,7 @@ func (r *Reader) Next() (Statement, error) {
 		if err := r.fill(); err != nil {
 			return Statement{}, err
 		}
-		if len(r.queue) == 0 && r.eof && strings.TrimSpace(r.pending) == "" {
+		if len(r.queue) == 0 && r.eof && len(bytes.TrimSpace(r.pending)) == 0 {
 			return Statement{}, io.EOF
 		}
 	}
@@ -123,21 +134,21 @@ func (r *Reader) fill() error {
 	if err := r.skipPsqlCommands(); err != nil {
 		return err
 	}
-	if strings.TrimSpace(r.pending) == "" {
+	if len(bytes.TrimSpace(r.pending)) == 0 {
 		if r.eof {
-			r.pending = ""
+			r.pending = nil
 			return nil
 		}
 		return r.more(chunk)
 	}
-	stmts := sqltext.SplitWith(r.pending, r.dialect, sqltext.SplitOptions{Mode: sqltext.SemicolonOnly, Delimiter: r.delimiter})
+	stmts := sqltext.SplitWith(string(r.pending), r.dialect, sqltext.SplitOptions{Mode: sqltext.SemicolonOnly, Delimiter: r.delimiter})
 	complete := len(stmts)
 	if !r.eof {
 		complete-- // the last may go on in what is not read yet
 	}
 	if complete <= 0 {
 		if len(stmts) == 0 && r.eof {
-			r.pending = "" // only comments are left
+			r.pending = nil // only comments are left
 			return nil
 		}
 		if len(r.pending) > maxStatement {
@@ -149,7 +160,7 @@ func (r *Reader) fill() error {
 	// counted as it goes.
 	at, line := 0, r.line
 	advance := func(to int) {
-		line += strings.Count(r.pending[at:to], "\n")
+		line += bytes.Count(r.pending[at:to], []byte("\n"))
 		at = to
 	}
 	queued := 0
@@ -170,7 +181,7 @@ func (r *Reader) fill() error {
 			// Its rows start on the line after its semicolon.
 			advance(s.End)
 			rest := r.pending[at:]
-			if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
+			if nl := bytes.IndexByte(rest, '\n'); nl >= 0 {
 				at, line = at+nl+1, line+1
 			} else {
 				at = len(r.pending)
@@ -186,7 +197,7 @@ func (r *Reader) fill() error {
 		advance(stmts[queued].Start)
 		r.delimiter = stmts[queued].Delimiter
 	} else {
-		at, line = len(r.pending), line+strings.Count(r.pending[at:], "\n")
+		at, line = len(r.pending), line+bytes.Count(r.pending[at:], []byte("\n"))
 	}
 	r.pending, r.line = r.pending[at:], line
 	return nil
@@ -201,22 +212,25 @@ func (r *Reader) fill() error {
 func (r *Reader) skipPsqlCommands() error {
 	for {
 		body := stripComments(r.pending, r.dialect)
-		if !strings.HasPrefix(body, `\`) {
+		if !bytes.HasPrefix(body, []byte(`\`)) {
 			return nil
 		}
-		r.line += strings.Count(r.pending[:len(r.pending)-len(body)], "\n")
+		r.line += bytes.Count(r.pending[:len(r.pending)-len(body)], []byte("\n"))
 		r.pending = body
-		nl := strings.IndexByte(r.pending, '\n')
+		nl := bytes.IndexByte(r.pending, '\n')
 		for nl < 0 && !r.eof {
+			off := len(r.pending)
 			if err := r.moreOfLine(); err != nil {
 				return err
 			}
-			nl = strings.IndexByte(r.pending, '\n')
+			if i := bytes.IndexByte(r.pending[off:], '\n'); i >= 0 {
+				nl = off + i
+			}
 		}
 		if nl < 0 {
 			nl = len(r.pending)
 		}
-		cmd := strings.TrimSpace(r.pending[:nl])
+		cmd := strings.TrimSpace(string(r.pending[:nl]))
 		if word, _, _ := strings.Cut(cmd, " "); word != `\restrict` && word != `\unrestrict` {
 			return fmt.Errorf("line %d: %s is a command of psql, which only psql runs", r.line, word)
 		}
@@ -226,7 +240,7 @@ func (r *Reader) skipPsqlCommands() error {
 }
 
 // moreOfLine reads more of a line not ended yet, as much again as was
-// read, for reading it to stay linear in its length.
+// read (up to maxChunk), for reading it to stay linear in its length.
 func (r *Reader) moreOfLine() error {
 	if len(r.pending) > maxLine {
 		return fmt.Errorf("line %d: a line longer than %d MB", r.line, maxLine>>20)
@@ -236,18 +250,18 @@ func (r *Reader) moreOfLine() error {
 
 // stripComments drops the blank lines and comments text starts with, as
 // d reads them; one not read to its end yet stays.
-func stripComments(text string, d sqltext.Dialect) string {
+func stripComments(text []byte, d sqltext.Dialect) []byte {
 	for {
-		t := strings.TrimLeft(text, " \t\r\n")
+		t := bytes.TrimLeft(text, " \t\r\n")
 		switch {
-		case strings.HasPrefix(t, "--"):
-			nl := strings.IndexByte(t, '\n')
+		case bytes.HasPrefix(t, []byte("--")):
+			nl := bytes.IndexByte(t, '\n')
 			if nl < 0 {
 				return t
 			}
 			text = t[nl+1:]
-		case strings.HasPrefix(t, "/*"):
-			c := sqltext.Tokenize(t, d)[0]
+		case bytes.HasPrefix(t, []byte("/*")):
+			c := sqltext.Tokenize(string(t), d)[0]
 			if c.Kind != sqltext.Comment || len(c.Text) < len("/**/") || !strings.HasSuffix(c.Text, "*/") {
 				return t
 			}
@@ -273,15 +287,18 @@ func (c *copyData) Read(p []byte) (int, error) {
 		if !r.copying {
 			return 0, io.EOF
 		}
-		nl := strings.IndexByte(r.pending, '\n')
+		nl := bytes.IndexByte(r.pending, '\n')
 		for nl < 0 && !r.eof {
+			off := len(r.pending)
 			if err := r.moreOfLine(); err != nil {
 				return 0, err
 			}
-			nl = strings.IndexByte(r.pending, '\n')
+			if i := bytes.IndexByte(r.pending[off:], '\n'); i >= 0 {
+				nl = off + i
+			}
 		}
 		if nl < 0 {
-			if r.pending == "" {
+			if len(r.pending) == 0 {
 				return 0, fmt.Errorf("line %d: the rows of a COPY end without \\.", r.line)
 			}
 			nl = len(r.pending) - 1
@@ -289,11 +306,11 @@ func (c *copyData) Read(p []byte) (int, error) {
 		line := r.pending[:nl+1]
 		r.pending = r.pending[nl+1:]
 		r.line++
-		if strings.TrimRight(line, "\r\n") == `\.` {
+		if bytes.Equal(bytes.TrimRight(line, "\r\n"), []byte(`\.`)) {
 			r.copying = false
 			return 0, io.EOF
 		}
-		c.line = []byte(line)
+		c.line = line
 	}
 	n := copy(p, c.line)
 	c.line = c.line[n:]

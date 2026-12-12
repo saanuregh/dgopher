@@ -338,3 +338,22 @@ func TestLoadRefusesSymlinkedQueriesOutsideProject(t *testing.T) {
 		loaded.Close()
 	})
 }
+
+func TestLoadGitignorePermissions(t *testing.T) {
+	dir := t.TempDir()
+	p, _, err := Load(dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Close()
+	if runtime.GOOS == "windows" {
+		return
+	}
+	info, err := os.Stat(filepath.Join(dir, LocalDir, ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf(".gitignore perm = %#o, want 0600", got)
+	}
+}

@@ -1,6 +1,7 @@
 package localdb
 
 import (
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,6 +14,9 @@ import (
 
 	"go.yaml.in/yaml/v3"
 )
+
+// maxComposeSize is the largest compose file read.
+const maxComposeSize = 2 << 20
 
 // The compose file names Docker Compose looks for, in its order, and its
 // override files, of which it reads the first that exists.
@@ -230,9 +234,19 @@ func deref(n *yaml.Node) *yaml.Node {
 var yamlLine = regexp.MustCompile(`line (\d+)`)
 
 func (r *composeReader) readFile(name string) []servicePart {
-	data, err := os.ReadFile(filepath.Join(r.dir, name))
+	f, err := os.Open(filepath.Join(r.dir, name))
 	if err != nil {
 		r.notes = append(r.notes, name+": could not be read")
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxComposeSize+1))
+	f.Close()
+	if err != nil {
+		r.notes = append(r.notes, name+": could not be read")
+		return nil
+	}
+	if len(data) > maxComposeSize {
+		r.notes = append(r.notes, name+" is over 2 MiB, so it is not read")
 		return nil
 	}
 	var doc yaml.Node

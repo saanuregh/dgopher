@@ -229,3 +229,24 @@ func TestOpenRefusesSymlink(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenTightensDirPermissions(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), ".dgopher")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	open(t, dir)
+	if runtime.GOOS == "windows" {
+		return
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o700 {
+		t.Fatalf("dir perm = %#o, want 0700", got)
+	}
+}

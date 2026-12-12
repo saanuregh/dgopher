@@ -171,7 +171,7 @@ func Load(dir string, create bool) (*Project, Config, error) {
 	ignore := filepath.Join(local.Dir(), ".gitignore")
 	if fi, err := os.Lstat(ignore); err != nil || !fi.Mode().IsRegular() || !ignoresAll(ignore) {
 		os.Remove(ignore)
-		if err := os.WriteFile(ignore, []byte("*\n"), 0o644); err != nil {
+		if err := fileutil.WriteFileAtomic(ignore, []byte("*\n"), 0o600); err != nil {
 			local.Close()
 			return p, pc, err
 		}

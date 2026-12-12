@@ -467,3 +467,48 @@ func TestXMLDoctypeCommentsImport(t *testing.T) {
 		}
 	}
 }
+
+func TestXMLContextCancelAndCaps(t *testing.T) {
+	path := write(t, "cancel.xml", `<rows><row><a>1</a></row></rows>`)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := mostRepeated(ctx, path); !errors.Is(err, context.Canceled) {
+		t.Fatalf("mostRepeated with cancelled ctx: got %v, want context.Canceled", err)
+	}
+	for _, opt := range []Options{{}, {Rows: "row"}} {
+		f, err := Open(ctx, path, opt)
+		if err == nil {
+			f.Close()
+			t.Fatalf("%+v: opened with cancelled context", opt)
+		}
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("%+v: got %v, want context.Canceled", opt, err)
+		}
+	}
+
+	// Hostile XML with >10,000 distinct paths in mostRepeated.
+	var paths strings.Builder
+	paths.WriteString("<root>")
+	for i := range 10_005 {
+		fmt.Fprintf(&paths, `<p%d a="1"/>`, i)
+	}
+	paths.WriteString("</root>")
+	manyPaths := write(t, "manypaths.xml", paths.String())
+	if f, err := Open(context.Background(), manyPaths, Options{}); err == nil {
+		f.Close()
+		t.Fatal("accepted XML with >10,000 distinct paths")
+	}
+
+	// Hostile XML with >10,000 repeated child elements in one row.
+	var rep strings.Builder
+	rep.WriteString("<rows><row>")
+	for range 10_005 {
+		rep.WriteString("<tag>x</tag>")
+	}
+	rep.WriteString("</row></rows>")
+	manyReps := write(t, "manyreps.xml", rep.String())
+	if f, err := Open(context.Background(), manyReps, Options{Rows: "row"}); err == nil {
+		f.Close()
+		t.Fatal("accepted XML row with >10,000 repeated child elements")
+	}
+}

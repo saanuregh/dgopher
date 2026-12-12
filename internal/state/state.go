@@ -117,6 +117,15 @@ func openFile(dir, file string, migrations []func(*sql.Tx) error) (*DB, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return nil, err
+		}
+	}
 	path := filepath.Join(dir, file)
 	// A symlink here, as a cloned repository can carry, would send the
 	// state into a file it points at; SQLite follows it, and its -wal and
