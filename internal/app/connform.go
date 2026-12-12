@@ -454,7 +454,7 @@ func (f *connForm) config() db.Config {
 		cfg.KeySeparator = ""
 	}
 	switch {
-	case cfg.Engine.Base() != db.Redis:
+	case !cfg.Engine.IsKeyValue():
 		cfg.Redis = db.RedisConfig{}
 	case cfg.Redis.Mode == db.RedisStandalone:
 		cfg.Redis = db.RedisConfig{}

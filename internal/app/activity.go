@@ -167,7 +167,7 @@ func redisActivity(ctx context.Context, kv *db.KV) (map[string]string, dataview.
 func (t *activityTab) act(row []any, terminate bool) {
 	var stmt, title string
 	page := t.pages[t.page]
-	redis := t.conn.Config.Engine.Base() == db.Redis
+	redis := t.conn.Config.Engine.IsKeyValue()
 	switch {
 	case redis:
 		stmt, title = "CLIENT KILL ID "+db.Display(row[0]), "Disconnect client "+db.Display(row[0])+"?"

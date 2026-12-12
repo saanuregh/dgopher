@@ -157,7 +157,7 @@ func destination(cfg db.Config) string {
 		return hostedSummary(&cfg)
 	}
 	at := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
-	if cfg.Engine.Base() == db.Redis && strings.TrimSpace(cfg.Redis.Nodes) != "" {
+	if cfg.Engine.IsKeyValue() && strings.TrimSpace(cfg.Redis.Nodes) != "" {
 		at += ", " + strings.TrimSpace(cfg.Redis.Nodes)
 	}
 	at = mongoDestination(&cfg, at)
@@ -180,7 +180,7 @@ func remote(cfg *db.Config) bool {
 	if cfg.SSH.Enabled {
 		hosts = append(hosts, cfg.SSH.Host)
 	}
-	if cfg.Engine.Base() == db.Redis {
+	if cfg.Engine.IsKeyValue() {
 		hosts = append(hosts, strings.Split(cfg.Redis.Nodes, ",")...)
 	}
 	hosts = append(hosts, mongoMoreHosts(cfg)...)
