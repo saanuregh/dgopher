@@ -74,12 +74,13 @@ func complete() *fake {
 	return &fake{
 		goos:      "linux",
 		env:       map[string]string{"LD_LIBRARY_PATH": "/gtk/lib"},
-		installed: []string{"gcc", "pg_dump"},
+		installed: []string{"gcc", "pg_dump", "rclone"},
 		outputs: map[string]string{
 			"go env GOVERSION":       "go1.27.4\n",
 			"go env CC":              "gcc\n",
 			"podman compose version": "podman-compose version 1.6.0\npodman version 5.7.0\n",
 			"pg_dump --version":      "pg_dump (PostgreSQL) 19.1\n",
+			"rclone --version":       "rclone v1.76.0\n- os/version: nixos 27.05 (64 bit)\n",
 			podmanSocket:             "/run/user/1000/podman/podman.sock\n",
 		},
 		files: map[string]string{
@@ -215,6 +216,21 @@ func TestDoctorWarnsOnPgDumpMajorMismatch(t *testing.T) {
 	got, ok := results(t, f)
 	if !ok || got["pg_dump"] != "warn" {
 		t.Errorf("passed %v, pg_dump %q", ok, got["pg_dump"])
+	}
+}
+
+// rclone is optional: present passes, missing warns without failing doctor.
+func TestDoctorChecksRclone(t *testing.T) {
+	f := complete()
+	got, ok := results(t, f)
+	if !ok || got["rclone"] != "ok" {
+		t.Errorf("present: passed %v, rclone %q", ok, got["rclone"])
+	}
+
+	f.installed = slices.DeleteFunc(slices.Clone(f.installed), func(s string) bool { return s == "rclone" })
+	got, ok = results(t, f)
+	if !ok || got["rclone"] != "warn" {
+		t.Errorf("missing: passed %v, rclone %q", ok, got["rclone"])
 	}
 }
 
