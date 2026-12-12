@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"dgopher/internal/audit"
 	"dgopher/internal/cloudstorage"
 	"dgopher/internal/db"
 )
@@ -355,5 +356,20 @@ func TestLoadGitignorePermissions(t *testing.T) {
 	}
 	if got := info.Mode().Perm(); got != 0o600 {
 		t.Fatalf(".gitignore perm = %#o, want 0600", got)
+	}
+}
+
+func TestCloseReturnsAuditFlushError(t *testing.T) {
+	dir := t.TempDir()
+	p, _, err := Load(dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Audit.Traffic(func() audit.Event { return audit.Event{Statement: "SELECT 1"} })
+	if _, err := p.Local.SQL().Exec("CREATE TRIGGER no_writes BEFORE INSERT ON audit BEGIN SELECT RAISE(FAIL, 'disk full'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Close(); err == nil {
+		t.Fatal("Close returned nil error when Audit.Flush failed")
 	}
 }

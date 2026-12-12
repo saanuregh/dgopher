@@ -36,7 +36,11 @@ type statement struct {
 func Script(s *Schema) string {
 	var stmts []statement
 	add := func(kind, name, label, def, err string) {
-		st := statement{rank: slices.Index(kindOrder, kind), name: name}
+		rank := slices.Index(kindOrder, kind)
+		if rank < 0 {
+			rank = len(kindOrder)
+		}
+		st := statement{rank: rank, name: name}
 		if err != "" {
 			st.text, st.failed = comment(label+": "+err), true
 		} else {

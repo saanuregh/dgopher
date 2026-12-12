@@ -410,19 +410,30 @@ func (w *textWriter) Write(p []byte) (int, error) {
 
 func (w *textWriter) WriteString(s string) (int, error) { return w.Write([]byte(s)) }
 
+// textCutNote marks text cut at MaxText.
+func textCutNote() string { return fmt.Sprintf("\n… cut at %d MB", MaxText>>20) }
+
 // text is what was written, with a note where it was cut.
 func (w *textWriter) text() string {
 	s := strings.TrimRight(w.b.String(), "\n")
 	if w.full {
-		s = strings.ToValidUTF8(s, "") + fmt.Sprintf("\n… cut at %d MB", MaxText>>20)
+		s = strings.ToValidUTF8(s, "") + textCutNote()
 	}
 	return s
 }
 
-// Text shows bytes as text when they are, else as a hex dump.
+// hexDumpLineBytes is the width of one full 16-byte line of hex.Dump,
+// including its trailing newline.
+const hexDumpLineBytes = 79
+
+// Text shows bytes as text when they are, else as a hex dump cut past MaxText.
 func Text(b []byte) string {
 	if utf8.Valid(b) {
 		return string(b)
+	}
+	const maxHexBytes = (MaxText / hexDumpLineBytes) * 16
+	if len(b) > maxHexBytes {
+		return strings.TrimRight(hex.Dump(b[:maxHexBytes]), "\n") + textCutNote()
 	}
 	return hex.Dump(b)
 }

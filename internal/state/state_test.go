@@ -1,6 +1,7 @@
 package state
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -248,5 +249,16 @@ func TestOpenTightensDirPermissions(t *testing.T) {
 	}
 	if got := info.Mode().Perm(); got != 0o700 {
 		t.Fatalf("dir perm = %#o, want 0700", got)
+	}
+}
+
+func TestUseWALChecksMode(t *testing.T) {
+	s, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := (&DB{sql: s}).useWAL(); err == nil {
+		t.Fatal("useWAL succeeded on :memory: DB where journal_mode cannot be WAL")
 	}
 }

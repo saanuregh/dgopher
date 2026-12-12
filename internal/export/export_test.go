@@ -436,6 +436,22 @@ func TestFormulaGuard(t *testing.T) {
 	if !strings.Contains(quoted, "'''=x'") {
 		t.Errorf("custom quote: %q", quoted)
 	}
+	hdrCols := []string{"=SUM(A1)", "+cmd", "-1", "@at", "plain"}
+	origCols := append([]string(nil), hdrCols...)
+	if got := render(t, CSV, hdrCols, [][]any{{1, 2, 3, 4, 5}}, Options{Header: true, FormulaGuard: true}); got != "'=SUM(A1),'+cmd,'-1,'@at,plain\n1,2,3,4,5\n" {
+		t.Errorf("CSV guarded header: %q", got)
+	}
+	if got := render(t, TSV, hdrCols, [][]any{{1, 2, 3, 4, 5}}, Options{Header: true, FormulaGuard: true}); got != "'=SUM(A1)\t'+cmd\t'-1\t'@at\tplain\n1\t2\t3\t4\t5\n" {
+		t.Errorf("TSV guarded header: %q", got)
+	}
+	if got := render(t, CSV, hdrCols, [][]any{{1, 2, 3, 4, 5}}, Options{Header: true}); got != "=SUM(A1),+cmd,-1,@at,plain\n1,2,3,4,5\n" {
+		t.Errorf("CSV unguarded header: %q", got)
+	}
+	for i := range origCols {
+		if hdrCols[i] != origCols[i] {
+			t.Errorf("columns slice mutated at %d: %q, want %q", i, hdrCols[i], origCols[i])
+		}
+	}
 }
 
 func TestMarkdownEscapes(t *testing.T) {

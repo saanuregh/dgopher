@@ -49,6 +49,7 @@ var pickles = map[string]string{
 }
 
 func TestPickle(t *testing.T) {
+	t.Parallel()
 	want := `{"a":1,"b":[true,null,2.5],"c":[1,"x"],"d":"0x00ff","big":"1180591620717411303424","s":[3]}`
 	for proto, h := range pickles {
 		b := unhex(t, h)
@@ -105,6 +106,7 @@ func TestMessagePackSpecialFloats(t *testing.T) {
 }
 
 func TestPHP(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		`a:2:{i:0;s:1:"x";i:1;d:1.5;}`: `["x",1.5]`,
 		`a:2:{s:1:"k";b:1;i:7;N;}`:     `{"k":true,"7":null}`,
@@ -163,6 +165,7 @@ func TestProtobuf(t *testing.T) {
 }
 
 func TestCompressions(t *testing.T) {
+	t.Parallel()
 	text := []byte(strings.Repeat("compressed text ", 50))
 	var gz, zl, lz, br bytes.Buffer
 	w := gzip.NewWriter(&gz)
@@ -294,6 +297,7 @@ func encodedWhole(v any) (string, error) {
 // The JSON written a piece at a time is the JSON json.Encoder wrote of
 // the value whole, byte for byte, cut the same past MaxText.
 func TestStreamedJSONMatches(t *testing.T) {
+	t.Parallel()
 	var values []any
 	decoded := func(decode func([]byte) (any, error), b []byte) {
 		t.Helper()
@@ -401,6 +405,7 @@ func TestStreamedJSONMatches(t *testing.T) {
 // Keys and names made of decoded values read as fmt.Sprint writes them,
 // up to maxName, and past it are cut, their start kept.
 func TestNamesMatchSprint(t *testing.T) {
+	t.Parallel()
 	m := &orderedMap{}
 	m.set("k", bytesValue("\xff"))
 	m.set("<", []any{int64(1), &orderedMap{}, bytesValue("hi")})
@@ -522,6 +527,7 @@ func TestNamesMatchSprint(t *testing.T) {
 }
 
 func TestDecodePickleMaxDepth(t *testing.T) {
+	t.Parallel()
 	const depth = maxDepth + 50
 	// Nested tuples: None wrapped in depth 1-tuples (TUPLE1 = 0x85).
 	tuples := append([]byte("\x80\x02N"), bytes.Repeat([]byte{0x85}, depth)...)
@@ -545,5 +551,34 @@ func TestDecodePickleMaxDepth(t *testing.T) {
 	}
 	if _, err := bounded(deep, newWalk()); err == nil {
 		t.Errorf("bounded() on slice nested %d deep succeeded; want maxDepth error", depth)
+	}
+}
+
+func TestTextHexDumpCappedAtMaxText(t *testing.T) {
+	t.Parallel()
+	small := []byte{0xff, 0x00, 0x01}
+	if got := Text(small); got != hex.Dump(small) {
+		t.Fatalf("small binary: %q, want %q", got, hex.Dump(small))
+	}
+	big := bytes.Repeat([]byte{0xff, 0x00, 0xfe, 0x01}, (2<<20)/4)
+	got := Text(big)
+	wantSuffix := fmt.Sprintf("\n… cut at %d MB", MaxText>>20)
+	if len(got) > MaxText {
+		t.Errorf("Text(2 MiB binary) length = %d, want <= %d", len(got), MaxText)
+	}
+	if !strings.HasSuffix(got, wantSuffix) {
+		tail := got[max(len(got)-40, 0):]
+		t.Errorf("Text(2 MiB binary) tail = %q, want suffix %q", tail, wantSuffix)
+	}
+	var gz bytes.Buffer
+	w := gzip.NewWriter(&gz)
+	w.Write(big)
+	w.Close()
+	d, err := Auto(gz.Bytes())
+	if err != nil {
+		t.Fatalf("Auto(gzipped binary): %v", err)
+	}
+	if len(d.Text) > MaxText || !strings.HasSuffix(d.Text, wantSuffix) {
+		t.Errorf("Auto(gzipped binary) length = %d, hasSuffix = %v", len(d.Text), strings.HasSuffix(d.Text, wantSuffix))
 	}
 }

@@ -32,7 +32,7 @@ var byDriver = map[string]target{
 	"generic/oracle":                      {engine: db.Oracle},
 	"generic/sqlite_xerial":               {engine: db.SQLite},
 	"duckdb/duckdb_jdbc":                  {engine: db.DuckDB},
-	"duckdb/motherduck_jdbc":              {skip: "MotherDuck is not supported"},
+	"duckdb/motherduck_jdbc":              {engine: db.MotherDuck},
 }
 
 // byProvider maps provider ids. DBeaver's ClickHouse drivers speak HTTP.
@@ -125,6 +125,10 @@ func mapConnection(id string, c connection, types map[string]connectionType, cre
 	}
 	cfg.Engine = t.engine
 
+	noHost := false
+	if r, ok := db.SQL(cfg.Engine); ok {
+		noHost = r.ConnectionFields().NoHost
+	}
 	oracleKind := text(conf.ProviderProperties["@dbeaver-connection-type@"])
 	switch {
 	case oracleKind == "TNS":
@@ -143,6 +147,9 @@ func mapConnection(id string, c connection, types map[string]connectionType, cre
 		if len(u) >= 5 && strings.EqualFold(u[:5], "jdbc:") {
 			u = u[5:]
 		}
+		if noHost && len(u) >= 7 && strings.EqualFold(u[:7], "duckdb:") {
+			u = u[7:]
+		}
 		parsed, err := db.ParseURL(u)
 		if err != nil {
 			// The URL may hold a password, which the error quotes.
@@ -151,6 +158,19 @@ func mapConnection(id string, c connection, types map[string]connectionType, cre
 		}
 		parsed.Name, parsed.Engine, parsed.Env, parsed.Commit, parsed.ReadOnly = cfg.Name, cfg.Engine, cfg.Env, cfg.Commit, cfg.ReadOnly
 		*cfg = parsed
+	case noHost:
+		dbName := strings.TrimSpace(conf.Database)
+		if db.IsRemoteDuckDBName(dbName) {
+			parsed, err := db.ParseURL(dbName)
+			if err != nil {
+				e.Skip = redact.Secrets(err.Error())
+				return e
+			}
+			if parsed.Engine == cfg.Engine {
+				dbName = parsed.Database
+			}
+		}
+		cfg.Database = dbName
 	default:
 		cfg.Host, cfg.Port, cfg.Database = conf.Host, port(conf.Port), conf.Database
 		cfg.Oracle.SID = text(conf.ProviderProperties["@dbeaver-sid-service@"]) == "SID"

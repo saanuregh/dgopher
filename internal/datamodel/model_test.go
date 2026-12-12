@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"dgopher/internal/db"
+	"dgopher/internal/project"
 	"dgopher/internal/sqltext"
 )
 
@@ -399,5 +400,23 @@ func TestModelOfFlavorsParent(t *testing.T) {
 	got, notes := Script(mysql, db.MariaDB, "shop")
 	if got.Text() != want.Text() || !slices.Equal(notes, wantNotes) {
 		t.Fatalf("for MariaDB:\n%s\n%q\nfor MySQL:\n%s\n%q", got.Text(), notes, want.Text(), wantNotes)
+	}
+}
+
+func TestFileStaysInsideModelsFolder(t *testing.T) {
+	p := &project.Project{Dir: t.TempDir()}
+	base := filepath.Join(p.Dir, Folder)
+	if got, want := File(p, "", "Shop"), filepath.Join(base, "shop.json"); got != want {
+		t.Errorf("top level: got %q, want %q", got, want)
+	}
+	if got, want := File(p, "Sales/EU", "Shop"), filepath.Join(base, "Sales", "EU", "shop.json"); got != want {
+		t.Errorf("subfolder: got %q, want %q", got, want)
+	}
+	for _, folder := range []string{"..", "../outside", "../../outside", "a/../../outside", `..\..\outside`, "/etc/evil"} {
+		got := File(p, folder, "Shop")
+		rel, err := filepath.Rel(base, got)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			t.Errorf("File(p, %q, \"Shop\") = %q escapes %q (rel=%q, err=%v)", folder, got, base, rel, err)
+		}
 	}
 }

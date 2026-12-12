@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -210,12 +211,20 @@ func makePrivate(f *os.File, path string) error {
 func (d *DB) useWAL() error {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		_, err := d.sql.Exec("PRAGMA journal_mode = WAL")
+		var mode string
+		err := d.sql.QueryRow("PRAGMA journal_mode = WAL").Scan(&mode)
 		var se *sqlite.Error
-		if err == nil || !errors.As(err, &se) || se.Code()&0xff != sqlite3.SQLITE_BUSY || time.Now().After(deadline) {
-			return err
+		if err != nil {
+			if !errors.As(err, &se) || se.Code()&0xff != sqlite3.SQLITE_BUSY || time.Now().After(deadline) {
+				return err
+			}
+			time.Sleep(20 * time.Millisecond)
+			continue
 		}
-		time.Sleep(20 * time.Millisecond)
+		if !strings.EqualFold(mode, "wal") {
+			return fmt.Errorf("could not enable WAL journal mode (got %q)", mode)
+		}
+		return nil
 	}
 }
 

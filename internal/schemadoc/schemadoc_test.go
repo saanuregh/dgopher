@@ -254,3 +254,26 @@ func TestScriptErrorStaysComment(t *testing.T) {
 		}
 	}
 }
+
+func TestScriptPlacesUnknownKindLast(t *testing.T) {
+	s := &Schema{
+		Engine: db.Postgres,
+		Tables: []Table{
+			{Object: db.Object{Name: "orders", Kind: db.KindTable}, Definition: "CREATE TABLE orders (id int)"},
+		},
+		Items: []Item{
+			{Item: db.Item{Name: "custom_thing", Kind: db.ItemKind("unknown_future_kind")}, Definition: "CREATE UNKNOWN custom_thing"},
+			{Item: db.Item{Name: "_chunk_1", Kind: db.ItemChunk}, Definition: "-- chunk"},
+		},
+	}
+	got := Script(s)
+	tablePos := strings.Index(got, "CREATE TABLE orders")
+	chunkPos := strings.Index(got, "-- chunk")
+	unknownPos := strings.Index(got, "CREATE UNKNOWN custom_thing")
+	if tablePos < 0 || chunkPos < 0 || unknownPos < 0 {
+		t.Fatalf("missing statement in:\n%s", got)
+	}
+	if !(tablePos < chunkPos && chunkPos < unknownPos) {
+		t.Fatalf("unknown kind sorted before known kinds (table=%d chunk=%d unknown=%d):\n%s", tablePos, chunkPos, unknownPos, got)
+	}
+}
