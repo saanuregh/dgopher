@@ -41,6 +41,7 @@ func (u unreadable) ReferencedBy(ctx context.Context, q db.Querier, schema, tabl
 // A table diagram draws a neighbour it cannot read as a box saying so,
 // and says which foreign keys it could not read, rather than failing.
 func TestTableDiagramKeepsUnreadableNeighbours(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	d, err := db.Open(ctx, db.Config{Name: "m", Engine: db.SQLite, Database: ":memory:"}, nil)
 	if err != nil {

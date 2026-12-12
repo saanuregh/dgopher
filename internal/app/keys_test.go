@@ -23,7 +23,7 @@ import (
 func TestKeysEditor(t *testing.T) {
 	a := newTestApp(t)
 	defer keymap.Use(nil)
-	tt := ui.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(a.view, 1280, 800)
 	a.dialogSlots.keys = &keysEditor{open: true, recording: keymap.Format}
 	testutil.WaitFor(t, tt, "the recorder", func() bool { return testutil.HasTextContaining(tt, "Press a key") })
 	tt.Frame()
@@ -77,7 +77,7 @@ func TestKeysEditor(t *testing.T) {
 func TestKeymapFile(t *testing.T) {
 	a := newTestApp(t)
 	defer keymap.Use(nil)
-	tt := ui.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(a.view, 1280, 800)
 	tt.Frame()
 	if err := a.st.WriteFile(keymap.FileName, []byte(`// mine
 [{"bindings": {"cmd-k cmd-h": "workspace::QueryHistory",}}]`)); err != nil {
@@ -92,7 +92,7 @@ func TestKeymapFile(t *testing.T) {
 	}
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Frame()
-	if keymap.Pending() == "" {
+	if keymap.Pending(a.current) == "" {
 		t.Fatal("the first key is not waiting")
 	}
 	tt.Key(ui.Cmd, ui.KeyH)
@@ -119,7 +119,7 @@ func TestKeymapFile(t *testing.T) {
 func TestDialogKey(t *testing.T) {
 	a := newTestApp(t)
 	defer keymap.Use(nil)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	var renamed []string
 	ask := func() {
 		a.dialogSlots.renaming = &renameForm{open: true, title: "Rename", name: "new", rename: func(n string) error { renamed = append(renamed, n); return nil }}
@@ -145,8 +145,9 @@ func TestDialogKey(t *testing.T) {
 
 // ⌘1…⌘9 put the keys in the tab chosen: an editor's text, a table's rows.
 func TestTabKeyFocus(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(a.view, 1280, 800)
 	a.openSample()
 	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
 	cn := a.current.tabs().At(0).(*query.Tab).Conn
@@ -173,8 +174,9 @@ func TestTabKeyFocus(t *testing.T) {
 
 // A table chosen in the navigator takes the keys of its menu's items.
 func TestNavigatorObjectKeys(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(a.view, 1280, 800)
 	a.openSample()
 	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
 	cn := a.current.tabs().At(0).(*query.Tab).Conn
@@ -219,8 +221,9 @@ func TestNavigatorObjectKeys(t *testing.T) {
 
 // On a table, ⌘L focuses the WHERE; pressed there, the quick filter.
 func TestFilterKeyTwice(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(a.view, 1280, 800)
 	a.openSample()
 	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
 	cn := a.current.tabs().At(0).(*query.Tab).Conn
@@ -246,10 +249,11 @@ func TestFilterKeyTwice(t *testing.T) {
 }
 
 func TestKeyboard(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	file := writeSQL(t, "k.sqlite", "")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	connectNow(t, a, tt, cn)
 	cn.DB().SQL.Exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT)")
 	cn.DB().SQL.Exec("INSERT INTO notes (title) VALUES ('a'), ('b')")

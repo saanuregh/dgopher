@@ -17,11 +17,12 @@ import (
 // A query built of a table, a table it refers to joined by its key, a
 // column summed, a condition, an order and a limit runs as written.
 func TestQueryBuilder(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "shop.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(a.View, 1300, 900)
+	tt := testutil.NewTester(a.View, 1300, 900)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, q := range []string{
@@ -140,11 +141,12 @@ LIMIT 10`
 
 // A table whose name holds a dot is found by its columns, and goes alone.
 func TestQueryBuilderDottedName(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "dots.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(a.View, 1300, 900)
+	tt := testutil.NewTester(a.View, 1300, 900)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, q := range []string{`CREATE TABLE "a.b" (id INTEGER PRIMARY KEY, n INTEGER)`, `CREATE TABLE a (id INTEGER PRIMARY KEY)`} {
@@ -178,11 +180,12 @@ func TestQueryBuilderDottedName(t *testing.T) {
 // The builder closes at Escape as it opened, once its table is read, and
 // asks once a column is chosen.
 func TestQueryBuilderKeepsEdits(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "b.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(a.View, 1000, 800)
+	tt := testutil.NewTester(a.View, 1000, 800)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	if _, err := cn.DB().SQL.Exec(`CREATE TABLE orders (id INTEGER PRIMARY KEY, total REAL)`); err != nil {

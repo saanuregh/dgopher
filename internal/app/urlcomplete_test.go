@@ -91,7 +91,7 @@ func lakeApp(t *testing.T) (*App, *ui.Tester) {
 	installedAre(t, "httpfs", "aws")
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
-	return a, ui.NewTester(a.view, 1200, 800)
+	return a, testutil.NewTester(a.view, 1200, 800)
 }
 
 // framesFor draws frames for d, as time passes with nothing typed.
@@ -279,7 +279,7 @@ func TestURLCompletionFromBucket(t *testing.T) {
 	writeParquet(t, s, "lake", "2026/archive/old.parquet", 1)
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, localCredential(s))
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	_, q := filesEditor(t, a, tt, "")
 	tt.Type("SELECT * FROM 's3://lake/2026/")
 	tt.Type("o")

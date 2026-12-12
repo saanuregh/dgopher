@@ -59,6 +59,7 @@ func scanned(t *testing.T, a *App, tt *ui.Tester, p *project.Project, labels ...
 // Query files in folders show as a tree: folders first, then files, each
 // by name in any case, and a file by its own name.
 func TestQueryFoldersShowAsATree(t *testing.T) {
+	t.Parallel()
 	a, tt, p, _ := folderApp(t, "lite")
 	writeFiles(t, p.Queries, "b.sql", "A.sql", "reports/daily.sql", "reports/2026/q1.sql", "archive/.keep", ".hidden/x.sql")
 	a.expandFileFolder(p, queriesSection, "reports")
@@ -76,6 +77,7 @@ func TestQueryFoldersShowAsATree(t *testing.T) {
 // Folders of queries are made, filled, renamed and deleted from the
 // navigator's menus, on disk; the editors open on their files follow.
 func TestQueryFolders(t *testing.T) {
+	t.Parallel()
 	a, tt, p, conns := folderApp(t, "lite")
 	writeFiles(t, p.Queries, "orders.sql", "reports/daily.sql")
 	scanned(t, a, tt, p, "folder reports", "file orders")
@@ -157,6 +159,7 @@ func TestQueryFolders(t *testing.T) {
 // dashboard renamed stays in its folder, and its name is unique across
 // them.
 func TestDashboardAndModelFolders(t *testing.T) {
+	t.Parallel()
 	a, tt, p, _ := folderApp(t, "lite")
 	for _, d := range []struct{ folder, name string }{{"Sales/EU", "Revenue"}, {"", "Ops"}} {
 		if _, err := (&dashboard.Dashboard{Name: d.name, Panels: []dashboard.Panel{}}).Save(dashboard.File(p, d.folder, d.name), nil); err != nil {
@@ -219,6 +222,7 @@ func TestDashboardAndModelFolders(t *testing.T) {
 // A section sorted by when its files last changed lists the last first,
 // its folders still first, by name; the order is kept per section.
 func TestSortByModified(t *testing.T) {
+	t.Parallel()
 	a, tt, p, _ := folderApp(t, "lite")
 	writeFiles(t, p.Queries, "alpha.sql", "beta.sql", "zeta/x.sql")
 	old := time.Now().Add(-time.Hour)
@@ -239,6 +243,7 @@ func TestSortByModified(t *testing.T) {
 // A queries folder that is the project's own does not offer the folders
 // of the dashboards and the models as folders of queries.
 func TestQueriesFolderOfTheProject(t *testing.T) {
+	t.Parallel()
 	a, tt, p, _ := folderApp(t, "lite")
 	p.Queries = p.Dir
 	writeFiles(t, p.Dir, "top.sql", "reports/daily.sql")

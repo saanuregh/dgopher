@@ -8,8 +8,6 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // findEvent returns the first event of the app's audit log that match
@@ -29,10 +27,11 @@ func findEvent(t *testing.T, a *App, what string, match func(audit.Event) bool) 
 // A copy's read of the source table is audited on the source's connection,
 // with the text sent and the rows read.
 func TestCopySourceReadAudited(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	lite := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	duck := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	for _, cn := range []*connection.Conn{lite, duck} {
 		connectNow(t, a, tt, cn)
 	}
@@ -52,10 +51,11 @@ func TestCopySourceReadAudited(t *testing.T) {
 // A row compare's reads of both tables are audited, one entry for each
 // connection.
 func TestCompareRowsReadsAudited(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	lite := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	duck := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	for _, cn := range []*connection.Conn{lite, duck} {
 		connectNow(t, a, tt, cn)
 	}
@@ -86,9 +86,10 @@ func TestCompareRowsReadsAudited(t *testing.T) {
 // A fill's reads of another table's values and of a key's highest are
 // audited.
 func TestFillSamplesAudited(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	lite := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, lite)
 	mustExec(t, lite.DB(),
 		`CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT)`,

@@ -45,7 +45,7 @@ func openSQLite(t *testing.T, pageSize int, obj db.Object, setup func(*db.DB)) (
 	setup(d)
 	d.Close()
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(a.View, 1200, 700)
+	tt := testutil.NewTester(a.View, 1200, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", obj, PageData)
@@ -114,7 +114,7 @@ func openCustomers(t *testing.T) (*FakeHost, *ui.Tester, *TableTab) {
 	a := NewFakeHost(t)
 	a.Settings().PageSize = 100
 	cn := a.AddConn(testutil.PGConfig())
-	tt := ui.NewTester(a.View, 1360, 860)
+	tt := testutil.NewTester(a.View, 1360, 860)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "shop", Name: "customers", Kind: db.KindTable, Rows: -1}, PageData)
@@ -209,6 +209,7 @@ func lastStatement(a *FakeHost) string {
 // What asked about pending changes goes on after Discard, and after
 // Apply once they are written.
 func TestCheckPendingRunsThen(t *testing.T) {
+	t.Parallel()
 	a, tt, tb, file := openNumbers(t, 3, 100)
 	v := tb.view
 	ran := 0
@@ -236,6 +237,7 @@ func TestCheckPendingRunsThen(t *testing.T) {
 // While changes are being written, a sort does not ask about them: it
 // goes back, and what runs after the apply stays.
 func TestSortWhileApplying(t *testing.T) {
+	t.Parallel()
 	a, tt, tb, _ := openNumbers(t, 3, 100)
 	v := tb.view
 	v.truncated = true // the server sorts
@@ -259,6 +261,7 @@ func TestSortWhileApplying(t *testing.T) {
 // Rows that stopped before the last, at the limit or closed by another
 // statement, sort on the server: the rows in memory are not all of them.
 func TestSmartSortCutShort(t *testing.T) {
+	t.Parallel()
 	a, tt, tb, _ := openNumbers(t, 3, 100)
 	v := tb.view
 	v.truncated = true
@@ -275,6 +278,7 @@ func TestSmartSortCutShort(t *testing.T) {
 // Cancel on the question about pending changes keeps the filter as it
 // was, typed or from the Filter menu.
 func TestFilterCancelKeepsFilter(t *testing.T) {
+	t.Parallel()
 	a, tt, tb, _ := openNumbers(t, 3, 100)
 	v := tb.view
 	v.grid.setValue(&v.src, 0, 1, db.Typed("edited"))
@@ -306,6 +310,7 @@ func TestFilterCancelKeepsFilter(t *testing.T) {
 
 // A read that does not start leaves no Fetch All waiting for the next one.
 func TestFetchAllForgottenWhenReadRefused(t *testing.T) {
+	t.Parallel()
 	a, _, tb, _ := openNumbers(t, 3, 100)
 	v := tb.view
 	v.grid.setValue(&v.src, 0, 1, db.Typed("edited"))
@@ -325,7 +330,7 @@ func TestFilterCannotLeaveReadOnly(t *testing.T) {
 	cfg := testutil.PGConfig()
 	cfg.ReadOnly = true
 	cn := a.AddConn(cfg)
-	tt := ui.NewTester(a.View, 1360, 860)
+	tt := testutil.NewTester(a.View, 1360, 860)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "shop", Name: "customers", Kind: db.KindTable, Rows: -1}, PageData)
@@ -343,6 +348,7 @@ func TestFilterCannotLeaveReadOnly(t *testing.T) {
 // executable comments unwrapped as each reads them: one that only reads with
 // backslash escapes still holds code without them.
 func TestCheckFilterEveryQuoting(t *testing.T) {
+	t.Parallel()
 	v := &Viewer{source: ViewerSource{Conn: &connection.Conn{Config: db.Config{Name: "my", Engine: db.MySQL}}}}
 	for _, w := range []string{
 		`id = 'a\' OR GET_LOCK('k', 0) -- '`,
@@ -361,6 +367,7 @@ func TestCheckFilterEveryQuoting(t *testing.T) {
 // a page landing would number a row added meanwhile as a read one, and a
 // reload drops edits.
 func TestNoEditWhileReading(t *testing.T) {
+	t.Parallel()
 	_, tt, tb, _ := openNumbers(t, 300, 100)
 	v := tb.view
 	tt.Frame()
@@ -384,6 +391,7 @@ func TestNoEditWhileReading(t *testing.T) {
 // A masked column's values stay masked in what applying edits shows and
 // keeps: the review, the audit log and an error; the rows get the values.
 func TestMaskedValuesNotShownOrAudited(t *testing.T) {
+	t.Parallel()
 	a, tt, tb, file := openNumbers(t, 3, 100)
 	v := tb.view
 	v.chooseMask("label", true)

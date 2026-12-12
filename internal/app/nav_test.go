@@ -14,8 +14,9 @@ import (
 // its name above them, and a database of one schema its folders, the
 // schema named on its row.
 func TestNavigatorShallow(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.openSample()
 	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
 	cn := a.current.tabs().At(0).(*query.Tab).Conn
@@ -47,9 +48,10 @@ func TestNavigatorShallow(t *testing.T) {
 // choice goes past it the way it moves, and a click on it leaves the
 // choice where it was.
 func TestNavigatorSkipsNotes(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	filesOfEveryKind(t, a)
-	tt := ui.NewTester(a.view, 1000, 400)
+	tt := testutil.NewTester(a.view, 1000, 400)
 	tt.Frame()
 	files := a.nav.panes()[1]
 	chosen := func() navNode {
@@ -84,10 +86,11 @@ func TestNavigatorSkipsNotes(t *testing.T) {
 
 // F4 on a connection in the navigator edits it; Delete asks to delete it.
 func TestNavigatorConnectionKeys(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	file := writeSQL(t, "n.sqlite", "")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(a.view, 1280, 800)
 	node := navNode{kind: nodeConn, conn: cn.Config.ID}
 	testutil.WaitFor(t, tt, "the connection row", func() bool {
 		for i := range a.nav.tree.Rows() {

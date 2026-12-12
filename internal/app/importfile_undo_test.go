@@ -42,6 +42,7 @@ func importIntoNew(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn, tab
 // The confirmation of an import into a new table names the DROP TABLE a
 // failure runs, where creating a table commits, and only there.
 func TestImportPreviewListsCompensatingDrop(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := ddlCommitsApp(t, db.Production)
 	x := importIntoNew(t, a, tt, cn, "people", "id,name\n1,Ada\n")
 	a.confirmImport(x)
@@ -68,6 +69,7 @@ func TestImportPreviewListsCompensatingDrop(t *testing.T) {
 // A failed import into a table it created drops the table, and the
 // audit log has the DROP.
 func TestFailedImportAuditsDrop(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := ddlCommitsApp(t, db.Development)
 	x := importIntoNew(t, a, tt, cn, "bad", "id\n1\n1\n")
 	x.newCols[0].typ = "INTEGER PRIMARY KEY"
@@ -92,6 +94,7 @@ func TestFailedImportAuditsDrop(t *testing.T) {
 // When rolling back a failed import fails too, the error says so, keeps
 // the rollback's error, and does not claim a rollback.
 func TestFailedImportKeepsRollbackError(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, _ := liteApp(t, db.Development)
 	// A conflict on this column ends the transaction itself, so the
 	// import's own ROLLBACK finds none to end.
@@ -114,10 +117,11 @@ func TestFailedImportKeepsRollbackError(t *testing.T) {
 // The confirmation of a copy names the DROP TABLE that a failure runs on
 // each table it creates, where creating a table commits.
 func TestCopyPreviewListsCompensatingDrop(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	from := addConn(a, db.Config{ID: "from", Name: "from", Engine: db.SQLite, Database: writeSQL(t, "from.sqlite", "")})
 	to := addConn(a, db.Config{ID: "to", Name: "to", Engine: db.SQLite, Database: writeSQL(t, "to.sqlite", ""), Env: db.Production})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	for _, cn := range []*connection.Conn{from, to} {
 		connectNow(t, a, tt, cn)
 	}
@@ -141,6 +145,7 @@ func TestCopyPreviewListsCompensatingDrop(t *testing.T) {
 // A policy that refuses the DROP TABLE a failed import would run refuses
 // the import, and nothing is sent.
 func TestImportRefusedWhenDropIsBlocked(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := ddlCommitsApp(t, db.Development)
 	cn.Config.ReadOnly = true
 	x := importIntoNew(t, a, tt, cn, "people", "id,name\n1,Ada\n")

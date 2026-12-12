@@ -14,6 +14,7 @@ import (
 )
 
 func TestStorageNotes(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
 	f := a.dialogSlots.connForm
@@ -42,7 +43,7 @@ func TestStorageNotes(t *testing.T) {
 	if pw, _ := a.st.Secrets().Get(trust.KeychainKey(&a.conns[0].Config, "password")); pw != "pw" || !strings.Contains(note, trust.KeychainKey(&a.conns[0].Config, "password")) {
 		t.Fatalf("saved under another account than the note said: %q", pw)
 	}
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	a.openConnForm(a.conns[0])
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-form-storage")
@@ -51,6 +52,7 @@ func TestStorageNotes(t *testing.T) {
 // The keychain account a secret's tooltip names is the one it is saved
 // under.
 func TestSecretTooltipNamesSavedAccount(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Name, f.cfg.Host, f.envChosen = "", "db.example.com", true
@@ -75,6 +77,7 @@ func TestSecretTooltipNamesSavedAccount(t *testing.T) {
 // Without a keychain, each kept secret's field says so: the SSH
 // passphrase and password, the proxy's and the sentinels'.
 func TestNoKeychainLineUnderEachSecret(t *testing.T) {
+	t.Parallel()
 	a := newTestAppOn(t, noKeychain{storetest.MemorySecrets()})
 	tt, f := openSheet(t, a, 1200, 1400, nil)
 	f.cfg.SSH = db.SSHConfig{Enabled: true, Host: "bastion", User: "deploy"}
@@ -95,6 +98,7 @@ func TestNoKeychainLineUnderEachSecret(t *testing.T) {
 // A password kept in the keychain says so by a lock in its field, whose
 // tooltip says where; no line under it.
 func TestKeychainLockInField(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Name, f.cfg.Password = "Billing", "pw"
@@ -109,6 +113,7 @@ func TestKeychainLockInField(t *testing.T) {
 // With no keychain on the computer, the line under the password says so,
 // in the warning color.
 func TestNoKeychainStillSaysSo(t *testing.T) {
+	t.Parallel()
 	a := newTestAppOn(t, noKeychain{storetest.MemorySecrets()})
 	tt, _ := openSheet(t, a, 1200, 840, nil)
 	testutil.Snapshot(t, tt, "polish-no-keychain")

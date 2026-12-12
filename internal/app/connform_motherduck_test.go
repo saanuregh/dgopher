@@ -13,6 +13,7 @@ import (
 // which database and a token: no host, port or network, and a new
 // connection is named after the service or its database.
 func TestMotherDuckForm(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 900, nil)
 	tt.Type("motherduck")

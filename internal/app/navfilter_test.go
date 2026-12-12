@@ -43,7 +43,7 @@ func filterApp(t *testing.T) (*App, *ui.Tester, *connection.Conn) {
 		os.WriteFile(filepath.Join(p.Queries, name), []byte("-- connection: shop\nSELECT 1;"), 0o644)
 	}
 	a.ScanQueries(p, true)
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	// Opened once, which reads its tables, then closed again: the filter
 	// searches what is known.
 	node := navNode{kind: nodeConn, conn: cn.Config.ID}
@@ -79,6 +79,7 @@ func navNames(a *App) []string {
 // a query file under Queries. What is not known, as the tables of a
 // connection never opened, is not read to be matched.
 func TestNavigatorFilterShowsMatchesAndWhatHoldsThem(t *testing.T) {
+	t.Parallel()
 	a, tt, _ := filterApp(t)
 	if slices.Contains(navNames(a), "orders") {
 		t.Fatalf("the tables show before anything opened them: %q", navNames(a))
@@ -127,6 +128,7 @@ func TestNavigatorFilterShowsMatchesAndWhatHoldsThem(t *testing.T) {
 // with no match at all the navigator says what it could not search, with
 // the way out.
 func TestFilterShowsOnlyThePanesWithMatches(t *testing.T) {
+	t.Parallel()
 	a, tt, _ := filterApp(t)
 	box, _ := tt.Find("Filter the navigator")
 	frames := func() {
@@ -161,6 +163,7 @@ func TestFilterShowsOnlyThePanesWithMatches(t *testing.T) {
 // A heading's count follows the filter, as how many of its rows show, and
 // a heading over nothing has no count: a row of zeros says nothing.
 func TestHeadingCountsFollowTheFilter(t *testing.T) {
+	t.Parallel()
 	a, tt, _ := filterApp(t)
 	has := func(text string) bool { _, ok := tt.Find(text); return ok }
 	if !has("2") || has("0") {
@@ -187,6 +190,7 @@ func TestHeadingCountsFollowTheFilter(t *testing.T) {
 // Of the two panes' chosen rows, the one in the pane worked in has the
 // tint and the other a fainter one: one row reads as the current.
 func TestOnlyThePaneWorkedInHasTheFullTint(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := filterApp(t)
 	a.nav.expand(navNode{kind: nodeConn, conn: cn.Config.ID})
 	a.nav.expand(navNode{kind: nodeFolder, conn: cn.Config.ID, schema: cn.DefaultSchema})
@@ -219,6 +223,7 @@ func TestOnlyThePaneWorkedInHasTheFullTint(t *testing.T) {
 // Clearing the filter leaves the tree as open as it was before it, with
 // the row chosen meanwhile in view.
 func TestNavigatorFilterClearedRestoresTheTree(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := filterApp(t)
 	before := navNames(a)
 	a.nav.filter = "order_it"
@@ -249,6 +254,7 @@ func TestNavigatorFilterClearedRestoresTheTree(t *testing.T) {
 // The box answers to the keys: ⌘L goes to it from the navigator, ↵ opens
 // the match chosen, ↓ goes on to the tree, Esc clears it.
 func TestNavigatorFilterKeys(t *testing.T) {
+	t.Parallel()
 	a, tt, _ := filterApp(t)
 	a.current.focusWant = host.FocusNav
 	tt.Frame()
@@ -292,6 +298,7 @@ func TestNavigatorFilterKeys(t *testing.T) {
 // the connections and what their databases hold, under one heading that
 // closes them all.
 func TestNavigatorHasTwoPanes(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := filterApp(t)
 	tree, files := a.nav.panes()[0], a.nav.panes()[1]
 	if first := tree.tree.Item(0); first != (navNode{kind: nodeConnections, projectDir: a.projects[0].Dir}) {
@@ -324,6 +331,7 @@ func TestNavigatorHasTwoPanes(t *testing.T) {
 // The files keep their place however many rows the tree has: they are
 // above it, and a connection's tables scroll in their own pane.
 func TestFilesPaneStaysInViewUnderManyTables(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := filterApp(t)
 	before, ok := tt.Find("orders-by-day.sql")
 	if !ok {
@@ -347,6 +355,7 @@ func TestFilesPaneStaysInViewUnderManyTables(t *testing.T) {
 // F5 reads the chosen connection's schema again from the navigator, as in
 // DBeaver and pgAdmin: a table made elsewhere shows.
 func TestNavigatorRefreshesOnF5(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := filterApp(t)
 	node := navNode{kind: nodeConn, conn: cn.Config.ID}
 	a.nav.expand(node)
@@ -373,6 +382,7 @@ func TestNavigatorRefreshesOnF5(t *testing.T) {
 // A table dragged from the navigator into an editor writes its name
 // there, quoted as Copy Name writes it, at the caret; a column's too.
 func TestDraggedTableNameIsInsertedAtTheCaret(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := filterApp(t)
 	a.nav.expand(navNode{kind: nodeConn, conn: cn.Config.ID})
 	a.nav.expand(navNode{kind: nodeFolder, conn: cn.Config.ID, schema: cn.DefaultSchema})

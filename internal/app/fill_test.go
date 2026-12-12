@@ -7,17 +7,16 @@ import (
 	"dgopher/internal/testutil/servers"
 	"strings"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // Generated rows fill tables: unique keys and e-mails, values in their
 // ranges, foreign keys taking the values of the table they refer to.
 func TestFillTables(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	file := writeSQL(t, "x.sqlite", "")
 	lite := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, lite)
 	mustExec(t, lite.DB(),
 		`PRAGMA foreign_keys = ON`,
@@ -79,7 +78,7 @@ func TestFillTablesOnServers(t *testing.T) {
 	a := newTestApp(t)
 	pg := addConn(a, testutil.PGConfig())
 	my := addConn(a, db.Config{ID: "my", Name: "my", Engine: db.MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password, Database: servers.MySQL.Database, Env: db.Development})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	for _, cn := range []*connection.Conn{pg, my} {
 		connectNow(t, a, tt, cn)
 	}

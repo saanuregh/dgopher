@@ -17,8 +17,6 @@ import (
 	"dgopher/internal/ui/dashboard"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // A connection's new ID goes everywhere its old one was: dgopher.json, its
@@ -27,6 +25,7 @@ import (
 // data models, the local filters and colors, the keychain and the trust
 // the user gave it. Another connection's file is not touched.
 func TestRenameConn(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	p := a.projects[0]
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", ""), Host: "h"})
@@ -59,7 +58,7 @@ func TestRenameConn(t *testing.T) {
 	}
 	oldKey, oldTrust := trust.KeychainKey(&cn.Config, "password"), trustKey(cn)
 	a.trust(cn)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.openQueryFile(p, "a.sql", nil)
 	tt.Frame()
 	q := a.ActiveTab().(*query.Tab)
@@ -142,6 +141,7 @@ func TestRenameConn(t *testing.T) {
 // there under the new ID: it still asks to be typed once, never sent where
 // the rule has not seen it go.
 func TestRenameConnKeepsOldPasswordAsking(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "localhost", Port: 5432, User: "u",
 		Proxy: db.ProxyConfig{Kind: "socks5", Host: "proxy", Port: 1080}})
@@ -169,6 +169,7 @@ func TestRenameConnKeepsOldPasswordAsking(t *testing.T) {
 // When dgopher.json cannot be written, as after a pull changed it, the
 // rename is undone: the ID, the tables' settings and the secrets stay.
 func TestRenameConnUndone(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	p := a.projects[0]
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:", Host: "h"})
@@ -208,6 +209,7 @@ func TestRenameConnUndone(t *testing.T) {
 // A connection's ID is as a generated one is, and the project's other
 // connections do not have it.
 func TestConnIDProblem(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	addConn(a, db.Config{ID: "beta", Name: "beta", Engine: db.SQLite, Database: ":memory:"})
@@ -221,6 +223,7 @@ func TestConnIDProblem(t *testing.T) {
 // The connection form changes a connection's ID once the user agrees to
 // what it rewrites; an ID another connection has is refused, unasked.
 func TestConnFormChangesID(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	p := a.projects[0]
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
@@ -230,7 +233,7 @@ func TestConnFormChangesID(t *testing.T) {
 	os.WriteFile(filepath.Join(p.Queries, "a.sql"), []byte("-- connection: lite\n\nSELECT 1;"), 0o644)
 	// Left from a connection deleted: it runs on lite once lite takes its ID.
 	os.WriteFile(filepath.Join(p.Queries, "old.sql"), []byte("-- connection: lite2\n\nSELECT 2;"), 0o644)
-	tt := ui.NewTester(a.view, 1000, 760)
+	tt := testutil.NewTester(a.view, 1000, 760)
 	a.openConnForm(cn)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-form-id")
@@ -263,10 +266,11 @@ func TestConnFormChangesID(t *testing.T) {
 // What goes on after a rename runs once its question closed: a question it
 // asks stays.
 func TestRenameConnThenAsks(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	a.saveProject(a.projects[0])
-	tt := ui.NewTester(a.view, 1000, 760)
+	tt := testutil.NewTester(a.view, 1000, 760)
 	a.askRenameConn(cn, "lite", "lite2", func() { a.AskDiscard("Next question?", "", "Next", func() {}) })
 	tt.Frame()
 	if err := tt.Click("Change ID"); err != nil {
@@ -281,6 +285,7 @@ func TestRenameConnThenAsks(t *testing.T) {
 // A new ID and a new server saved together leave no password behind: none
 // under the new ID for the old server.
 func TestConnFormIDAndHostLeaveNoSecret(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "localhost", Port: 5432, User: "u", Env: db.Development})
 	a.saveProject(a.projects[0])
@@ -289,7 +294,7 @@ func TestConnFormIDAndHostLeaveNoSecret(t *testing.T) {
 	if err := a.saveSecrets(&withPassword, true, nil); err != nil {
 		t.Fatal(err)
 	}
-	tt := ui.NewTester(a.view, 1000, 760)
+	tt := testutil.NewTester(a.view, 1000, 760)
 	a.openConnForm(cn)
 	tt.Frame()
 	f := a.dialogSlots.connForm
@@ -313,11 +318,12 @@ func TestConnFormIDAndHostLeaveNoSecret(t *testing.T) {
 // The ID field remakes the ID from the name, kept apart from the project's
 // other connections' but not from the connection's own.
 func TestConnFormIDFromName(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "Billing Prod", Engine: db.SQLite, Database: writeSQL(t, "b.sqlite", "")})
 	addConn(a, db.Config{ID: "billing-prod", Name: "Billing", Engine: db.SQLite, Database: writeSQL(t, "c.sqlite", "")})
 	a.openConnForm(cn)
-	tt := ui.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(a.view, 1000, 900)
 	tt.Frame()
 	if err := tt.Click("ID from the name"); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())

@@ -93,6 +93,7 @@ const (
 // column's new value first, read-only, under a bar with their count; the
 // table is as it was.
 func TestPreviewUpdateShowsNewValues(t *testing.T) {
+	t.Parallel()
 	cfg := previewDB(t, db.Development)
 	_, tt, _, q := openEditor(t, cfg, 1000, 700, "UPDATE t SET name = upper(name) WHERE id <= 2")
 	previewAtStart(t, tt, q)
@@ -123,6 +124,7 @@ func TestPreviewUpdateShowsNewValues(t *testing.T) {
 // Preview Changes of a DELETE says the rows would be deleted, and tints
 // every cell as a deleted row's.
 func TestPreviewDeleteTintsRows(t *testing.T) {
+	t.Parallel()
 	cfg := previewDB(t, db.Development)
 	_, tt, _, q := openEditor(t, cfg, 1000, 700, "DELETE FROM t WHERE id = 3")
 	previewAtStart(t, tt, q)
@@ -143,6 +145,7 @@ func TestPreviewDeleteTintsRows(t *testing.T) {
 // A statement the preview cannot read is refused in Output, as an error,
 // with nothing sent.
 func TestPreviewRefusesJoin(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q := openEditor(t, previewDB(t, db.Development), 1000, 700, "UPDATE t SET a = 1 FROM u")
 	sent := len(a.Events)
 	previewAtStart(t, tt, q)
@@ -164,6 +167,7 @@ func TestPreviewRefusesJoin(t *testing.T) {
 // Once the statement is edited, the preview's Run is unavailable, and
 // says why.
 func TestPreviewRunDisabledAfterEdit(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, previewDB(t, db.Development), 1000, 700, "UPDATE t SET name = 'x' WHERE id = 1")
 	previewAtStart(t, tt, q)
 	shownPreview(t, q)
@@ -182,6 +186,7 @@ func TestPreviewRunDisabledAfterEdit(t *testing.T) {
 // The preview's Run runs the statement previewed, in place of the
 // preview; Cancel closes the preview.
 func TestPreviewRunRunsStatement(t *testing.T) {
+	t.Parallel()
 	cfg := previewDB(t, db.Development)
 	_, tt, _, q := openEditor(t, cfg, 1000, 700, "UPDATE t SET name = upper(name) WHERE id <= 2")
 	previewAtStart(t, tt, q)
@@ -210,6 +215,7 @@ func TestPreviewRunRunsStatement(t *testing.T) {
 // Preview Changes in a production question stops the run and previews
 // the statement instead: nothing changes.
 func TestConfirmPreviewButton(t *testing.T) {
+	t.Parallel()
 	cfg := previewDB(t, db.Production)
 	a, tt, _, q := openEditor(t, cfg, 1000, 700, "UPDATE t SET name = upper(name) WHERE id <= 2")
 	runAtStart(tt, q)
@@ -236,6 +242,7 @@ func TestConfirmPreviewButton(t *testing.T) {
 // A parameter in a SET value is given to the preview's rows and its
 // count alike, so it previews rather than refusing.
 func TestPreviewTakesSetParameter(t *testing.T) {
+	t.Parallel()
 	cfg := previewDB(t, db.Development)
 	_, tt, _, q := openEditor(t, cfg, 1000, 700, "UPDATE t SET name = :name WHERE id = :id")
 	dataview.SaveParamValue(q.Conn.Project, "lite", ":name", params.Input{Value: "zed"})

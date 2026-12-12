@@ -91,7 +91,9 @@ type hoverState struct {
 	extra    map[string]any       // what a card's content keeps (Keep)
 	// content is the last card CardContent built, whose state goes as
 	// another is built.
-	content string
+	content  string
+	hasPrefs bool
+	prefs    HoverSettings
 }
 
 // pinnedCard is a card the user pinned: it stays where it was, in front,
@@ -109,6 +111,28 @@ func hoverOf(c *ui.Context) *hoverState {
 		return hoverState{copied: map[string]time.Time{}, expanded: map[string]bool{}, filters: map[string]*string{},
 			pages: map[string]int{}, extra: map[string]any{}}
 	})
+}
+
+// SetHoverCards sets the hover-card preferences for c's window.
+func SetHoverCards(c *ui.Context, s HoverSettings) {
+	st := hoverOf(c)
+	st.prefs, st.hasPrefs = s, true
+}
+
+func (st *hoverState) hoverPrefs() HoverSettings {
+	if st.hasPrefs {
+		return st.prefs
+	}
+	return HoverCards
+}
+
+// HoverCardsOf returns the hover-card preferences for c's window,
+// falling back to the package default HoverCards when none were set.
+func HoverCardsOf(c *ui.Context) HoverSettings {
+	if c != nil {
+		return hoverOf(c).hoverPrefs()
+	}
+	return HoverCards
 }
 
 // close closes the open card; warm, the next one opens at once.
@@ -174,10 +198,11 @@ type CardOptions struct {
 // thing that may have a card calls it in each frame the pointer is on it
 // and while its card shows; the root calls FinishCards after.
 func HoverCard(c *ui.Context, anchor ui.Element, surface, key string, o CardOptions, build func(c *ui.Context, card *Card)) {
-	if !o.OnRequest && !HoverCards.Shows(surface) {
+	st := hoverOf(c)
+	prefs := st.hoverPrefs()
+	if !o.OnRequest && !prefs.Shows(surface) {
 		return
 	}
-	st := hoverOf(c)
 	now := c.Now()
 	hovered := anchor.Hovered()
 	if o.Hovered != nil {
@@ -202,7 +227,7 @@ func HoverCard(c *ui.Context, anchor ui.Element, surface, key string, o CardOpti
 	}
 	pinned := st.pinned != nil && st.pinned.key == key
 	if hovered && !o.OnRequest && st.dismissed != key && st.open != key && !pinned {
-		if wait := HoverCards.Delay - now.Sub(st.restSince); wait <= 0 || now.Before(st.warmUntil) {
+		if wait := prefs.Delay - now.Sub(st.restSince); wait <= 0 || now.Before(st.warmUntil) {
 			st.open, st.leftAt = key, time.Time{}
 		} else {
 			c.After(wait)

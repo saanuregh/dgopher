@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // A file of SQL runs without an editor: read through once to say what it
@@ -76,6 +74,7 @@ func TestRunSQLFile(t *testing.T) {
 }
 
 func TestRunSQLFileRedactsFailureError(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, _ := liteApp(t, "")
 	path := filepath.Join(t.TempDir(), "fail.sql")
 	os.WriteFile(path, []byte("SELECT * FROM \"https://u:urlsecret99@h/db\";\nSELECT * FROM \"host=h password=connpw99\";\n"), 0o600)
@@ -97,7 +96,7 @@ func TestRunPostgresDump(t *testing.T) {
 	testutil.Integration(t)
 	a := newTestApp(t)
 	cn := addConn(a, testutil.PGConfig())
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, cn)
 	cn.DB().SQL.Exec(`DROP TABLE IF EXISTS public.it_dump`)
 	defer cn.DB().SQL.Exec(`DROP TABLE IF EXISTS public.it_dump`)

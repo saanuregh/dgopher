@@ -12,6 +12,7 @@ import (
 // words, numbered when repeated, with a pin when pinned; the statement
 // shown below is marked in the gutter, where it is now.
 func TestResultTabsSayWhatRan(t *testing.T) {
+	t.Parallel()
 	script := "CREATE TABLE orders (id int);\nINSERT INTO orders VALUES (1);\n\nSELECT * FROM orders;\n\nSELECT 42 AS answer;\n\nSELECT id FROM orders"
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1200, 800, script)
 	q.Run(RunScript)

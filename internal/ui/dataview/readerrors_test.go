@@ -20,6 +20,7 @@ func (failingIndexes) Indexes(ctx context.Context, q db.Querier, schema, table s
 // A Structure view whose index read failed says so, rather than showing
 // a table without indexes.
 func TestStructureShowsIndexReadError(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := designHost(t)
 	testutil.WaitFor(t, tt, "schemas", func() bool { return len(cn.Loading) == 0 })
 	cn.DB().Dialect = failingIndexes{cn.DB().Dialect}
@@ -37,6 +38,7 @@ func TestStructureShowsIndexReadError(t *testing.T) {
 
 // The banner of a failed rows read opens the full error on Details.
 func TestRowsErrorBannerDetails(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := designHost(t)
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}, PageData)
 	tb := a.Tabs[0].(*TableTab)

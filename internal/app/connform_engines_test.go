@@ -3,23 +3,23 @@ package app
 import (
 	"dgopher/internal/db"
 	"dgopher/internal/project"
+	"dgopher/internal/testutil"
 	"dgopher/internal/trust"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // ClickHouse's protocol is chosen in the form: a connection saved before
 // the choice shows the protocol its port gave it, a switch drops a port
 // left at the old protocol's default, and saving writes the choice.
 func TestConnFormClickHouseProtocol(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	tt := ui.NewTester(a.view, 1000, 1000)
+	tt := testutil.NewTester(a.view, 1000, 1000)
 	f := a.dialogSlots.connForm
 	tt.Frame()
 	if tt.HasText("Protocol") {
@@ -77,6 +77,7 @@ func TestConnFormClickHouseProtocol(t *testing.T) {
 // only, and keeps no password of the form; it is part of what a shared
 // connection is trusted for.
 func TestCloudIdentityForm(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
 	f := a.dialogSlots.connForm

@@ -10,6 +10,7 @@ import (
 // Each connection keeps its own values; an empty one is forgotten
 // unless a kind was chosen for it.
 func TestParamValuesPerConnection(t *testing.T) {
+	t.Parallel()
 	p := NewFakeHost(t).Project
 	must := func(err error) {
 		t.Helper()
@@ -35,6 +36,7 @@ func TestParamValuesPerConnection(t *testing.T) {
 
 // A connection's values follow its new ID.
 func TestRenameConnectionMovesParams(t *testing.T) {
+	t.Parallel()
 	p := NewFakeHost(t).Project
 	if err := SaveParamValue(p, "duck", "${table}", params.Input{Value: "orders", Kind: "auto"}); err != nil {
 		t.Fatal(err)

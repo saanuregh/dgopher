@@ -7,6 +7,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/export"
 	"dgopher/internal/settings"
+	"dgopher/internal/testutil"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -24,6 +25,7 @@ func chooseBlock(tt *ui.Tester, g *Grid, rows []int, from, to int) {
 }
 
 func TestCopyBlock(t *testing.T) {
+	t.Parallel()
 	tt, g, src := selectionGrid(t)
 	chooseBlock(tt, g, []int{0, 1}, 1, 2)
 	if got := g.copySelection(src, export.TSV, false); got != "aa\tn1\nbb\tn2" {
@@ -43,6 +45,7 @@ func TestCopyBlock(t *testing.T) {
 }
 
 func TestCopyRowsVisibleColumnsOnly(t *testing.T) {
+	t.Parallel()
 	tt, g, src := selectionGrid(t)
 	g.hidden = map[int]bool{1: true}
 	tt.Frame()
@@ -59,6 +62,7 @@ func TestCopyRowsVisibleColumnsOnly(t *testing.T) {
 }
 
 func TestCopyAsInList(t *testing.T) {
+	t.Parallel()
 	tt, g, src := selectionGrid(t)
 	src.Rows[2][1] = "aa"
 	src.Rows[1][1] = nil
@@ -79,6 +83,7 @@ func TestCopyAsInList(t *testing.T) {
 }
 
 func TestCopyAsValuesList(t *testing.T) {
+	t.Parallel()
 	tt, g, src := selectionGrid(t)
 	src.Rows[1][2] = nil
 	chooseBlock(tt, g, []int{0, 1}, 0, 2)
@@ -88,6 +93,7 @@ func TestCopyAsValuesList(t *testing.T) {
 }
 
 func TestAdvancedCopyBlock(t *testing.T) {
+	t.Parallel()
 	tt, g, src := selectionGrid(t)
 	chooseBlock(tt, g, []int{0, 1}, 2, 1)
 	got := g.copyAdvanced(src, settings.CopyOptions{Delimiter: ',', Header: true, RowNumbers: true, NullText: "NULL"})
@@ -101,5 +107,5 @@ func TestAdvancedCopyBlock(t *testing.T) {
 func chooseWholeRows(t *testing.T, g *Grid, src *Source) {
 	a := NewFakeHost(t)
 	g.List.Cells = ui.ColumnRange{All: true}
-	ui.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 800, 300).Frame()
+	testutil.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 800, 300).Frame()
 }

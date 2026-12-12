@@ -7,6 +7,7 @@ import (
 
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
+	"dgopher/internal/testutil"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -36,7 +37,7 @@ func cardConn(h *FakeHost) (*connection.Conn, db.Object) {
 // hoverTester shows "orders" with the card build fills.
 func hoverTester(t *testing.T, build func(c *ui.Context, card *widgets.Card)) *ui.Tester {
 	t.Helper()
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := testutil.NewTester(func(c *ui.Context) {
 		ui.Column(c).Padding(20).AlignItems(ui.Start).Children(func() {
 			name := ui.Text(c, "orders").Padding(4)
 			widgets.HoverCard(c, name, widgets.CardSidebar, "orders", widgets.CardOptions{Place: widgets.PlaceBelow}, build)
@@ -54,6 +55,7 @@ func hoverTester(t *testing.T, build func(c *ui.Context, card *widgets.Card)) *u
 // A table's card says what it is, how big, what it means and what it
 // holds, keys first, and how it joins.
 func TestTableCardShowsFacts(t *testing.T) {
+	t.Parallel()
 	h := NewFakeHost(t)
 	cn, obj := cardConn(h)
 	tt := hoverTester(t, func(c *ui.Context, card *widgets.Card) { TableCard(c, card, h, cn, "", obj, TableCardOptions{}) })
@@ -76,6 +78,7 @@ func hasPart(tt *ui.Tester, s string) bool {
 
 // A click on a column inserts it, where the card offers that.
 func TestTableCardInsertColumn(t *testing.T) {
+	t.Parallel()
 	h := NewFakeHost(t)
 	cn, obj := cardConn(h)
 	var inserted []string
@@ -93,6 +96,7 @@ func TestTableCardInsertColumn(t *testing.T) {
 
 // New Query opens an editor on the table.
 func TestTableCardNewQuery(t *testing.T) {
+	t.Parallel()
 	h := NewFakeHost(t)
 	cn, obj := cardConn(h)
 	tt := hoverTester(t, func(c *ui.Context, card *widgets.Card) {
@@ -109,6 +113,7 @@ func TestTableCardNewQuery(t *testing.T) {
 
 // A column's card shows its type and constraints as pills.
 func TestColumnCardPills(t *testing.T) {
+	t.Parallel()
 	h := NewFakeHost(t)
 	cn, _ := cardConn(h)
 	col := db.Column{Name: "customer_id", Type: "bigint", Comment: "The buyer."}

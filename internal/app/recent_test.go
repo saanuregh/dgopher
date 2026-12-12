@@ -8,8 +8,7 @@ import (
 
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
-
-	"github.com/egoist/mygo/ui"
+	"dgopher/internal/testutil"
 )
 
 // No test reaches MyGo's recent documents: they wait for the running app's
@@ -71,7 +70,7 @@ func TestOpenRecentMenu(t *testing.T) {
 		t.Fatalf("Open Recent does not follow Open SQL Script…: %+v", file.items)
 	}
 
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	if err := tt.Click("Menu"); err != nil {
 		t.Fatal(err)

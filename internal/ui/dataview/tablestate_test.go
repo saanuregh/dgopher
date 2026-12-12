@@ -12,6 +12,7 @@ import (
 // since left out, and chooses its cell, in view, past the rows that fit;
 // a row past those read chooses the last.
 func TestRestoredTableSortAndCursorInView(t *testing.T) {
+	t.Parallel()
 	a, tt, _, _ := openNumbers(t, 100, 100)
 	cn := a.Tabs[0].(*TableTab).Conn
 	obj := db.Object{Schema: "main", Name: "n", Kind: db.KindTable, Rows: -1}
@@ -44,6 +45,7 @@ func TestRestoredTableSortAndCursorInView(t *testing.T) {
 // A table opened with no state reads as before: in the key's order, no
 // row chosen.
 func TestTableWithoutRestoredStateUnchanged(t *testing.T) {
+	t.Parallel()
 	a, tt, tb, _ := openNumbers(t, 3, 100)
 	tt.Frame()
 	if ran := lastStatement(a); !strings.HasSuffix(ran, `ORDER BY "id"`) {
@@ -57,6 +59,7 @@ func TestTableWithoutRestoredStateUnchanged(t *testing.T) {
 // A negative row, as a hand-edited workspace.json may hold, chooses the
 // first row.
 func TestRestoredNegativeRowChoosesFirst(t *testing.T) {
+	t.Parallel()
 	a, tt, _, _ := openNumbers(t, 10, 100)
 	cn := a.Tabs[0].(*TableTab).Conn
 	obj := db.Object{Schema: "main", Name: "n", Kind: db.KindTable, Rows: -1}

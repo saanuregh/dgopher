@@ -48,6 +48,7 @@ func TestSchemaSwitcher(t *testing.T) {
 // A switch chosen after the connection closed, as from a palette left
 // open while it went unused, says so.
 func TestSchemaSwitchClosedConnection(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, q := openEditor(t, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"}, 1000, 700, "SELECT 1;")
 	testutil.WaitFor(t, tt, "the connection", func() bool { return cn.DB() != nil })
 	cn.DB().Close()

@@ -18,6 +18,7 @@ import (
 // The parameters asked close at Escape as they opened, and ask once a
 // value was typed.
 func TestParamsKeepEdits(t *testing.T) {
+	t.Parallel()
 	a := newFakeQueryHost(t)
 	file := filepath.Join(t.TempDir(), "p.sqlite")
 	os.WriteFile(file, nil, 0o600)
@@ -25,7 +26,7 @@ func TestParamsKeepEdits(t *testing.T) {
 	setup.SQL.Exec("CREATE TABLE n (i INTEGER)")
 	setup.Close()
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(a.view, 1100, 760)
+	tt := testutil.NewTester(a.view, 1100, 760)
 	q := newEditor(t, a, tt, cn, "-- connection: lite\n\nSELECT * FROM n WHERE i <= :last")
 	ask := func() {
 		q.withParams([]string{q.Editor.Text()}, func(map[string]params.Input) {})
@@ -62,6 +63,7 @@ func paramsEditor(t *testing.T, text string) (*fakeQueryHost, *ui.Tester, *Tab) 
 // A run takes the values kept for its connection without asking, and
 // says which it ran with; those of another connection are not its own.
 func TestParamsSavedSkipAsk(t *testing.T) {
+	t.Parallel()
 	a, tt, q := paramsEditor(t, "SELECT :last")
 	dataview.SaveParamValue(q.Conn.Project, "lite", ":last", params.Input{Value: "10", Kind: "number"})
 	dataview.SaveParamValue(q.Conn.Project, "other", ":more", params.Input{Value: "1"})
@@ -84,6 +86,7 @@ func TestParamsSavedSkipAsk(t *testing.T) {
 // A run asks only for what has no value, and keeps what it is given for
 // the next run.
 func TestParamsAskOnlyUnset(t *testing.T) {
+	t.Parallel()
 	a, tt, q := paramsEditor(t, "SELECT :a, :b")
 	dataview.SaveParamValue(q.Conn.Project, "lite", ":a", params.Input{Value: "1"})
 	var got map[string]params.Input
@@ -107,6 +110,7 @@ func TestParamsAskOnlyUnset(t *testing.T) {
 // is kept, and runs take it without asking; one kept from elsewhere
 // shows; a run takes what was typed just before it.
 func TestParamsBar(t *testing.T) {
+	t.Parallel()
 	a, tt, q := paramsEditor(t, "SELECT :id")
 	if !tt.HasText("Parameters") || !tt.HasText(":id") {
 		t.Fatalf("no bar: %q", tt.Texts())
@@ -155,6 +159,7 @@ func TestParamsBar(t *testing.T) {
 // What was typed in the bar and not kept yet does not overwrite a value
 // kept since in another editor, and follows a new ID of the connection.
 func TestParamsBarPendingEdits(t *testing.T) {
+	t.Parallel()
 	_, tt, q := paramsEditor(t, "SELECT :id")
 	p := q.Conn.Project
 	typed := func(v string) {

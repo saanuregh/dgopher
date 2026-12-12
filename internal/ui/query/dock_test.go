@@ -14,6 +14,7 @@ import (
 // for ⌘J, a run or the focus, and fills the tab while maximized; the
 // state is the layout's, which every editor shares.
 func TestResultsDockHidesAndMaximizes(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 42 AS answer")
 	run := func() {
 		t.Helper()

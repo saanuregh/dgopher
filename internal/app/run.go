@@ -15,6 +15,7 @@ import (
 	"dgopher/internal/settings"
 	"dgopher/internal/state"
 	"dgopher/internal/store"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
@@ -198,11 +199,11 @@ func (a *App) deliverNoticeNatively(x alerting) {
 	n := mygo.NewNotification(mygo.NotificationOptions{ID: x.ID, Title: x.Title, Body: x.Body, Silent: true})
 	n.OnClick(func() { a.Post(x.onClick) })
 	// On macOS the first one waits for the user to allow them.
-	go func() {
+	host.Go(a.Post, a.ShowReport, func() {
 		if err := n.Show(); err != nil && !errors.Is(err, mygo.ErrNotificationsDenied) {
 			log.Println("notification:", err)
 		}
-	}()
+	})
 }
 
 // wireSystemEvents follows the system's region, activation, quit and
@@ -308,6 +309,9 @@ func (a *App) shutdown() {
 		r := <-results
 		a.commandsEnded(r.cfg, r.end, false)
 	}
+	a.audit.mu.Lock()
+	clear(a.audit.projects)
+	a.audit.mu.Unlock()
 	for _, p := range a.projects {
 		p.Close()
 	}

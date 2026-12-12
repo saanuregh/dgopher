@@ -14,6 +14,7 @@ import (
 // MariaDB's roles have no host, so its New Role form asks none; its users
 // and MySQL's roles still have one.
 func TestNewRoleHost(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		engine db.Engine
 		kind   accountFormKind
@@ -26,7 +27,7 @@ func TestNewRoleHost(t *testing.T) {
 		a := newTestApp(t)
 		cn := addConn(a, db.Config{ID: "u", Name: "u", Engine: c.engine, Host: "h"})
 		ut := &usersTab{a: a, conn: cn, sel: -1}
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := testutil.NewTester(func(c *ui.Context) {
 			if ut.form != nil {
 				ut.formView(c)
 			}
@@ -47,7 +48,7 @@ func TestUsersTab(t *testing.T) {
 	testutil.SeedPostgres(t)
 	a := newTestApp(t)
 	cn := addConn(a, testutil.PGConfig())
-	tt := ui.NewTester(a.view, 1300, 800)
+	tt := testutil.NewTester(a.view, 1300, 800)
 	const secret = "Tr0ub4dor&3-it"
 	cleanup := func() {
 		cn.DB().SQL.Exec(`REASSIGN OWNED BY dgopher_it_grace TO CURRENT_USER; DROP OWNED BY dgopher_it_grace`)

@@ -10,13 +10,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // Cancel and End session pass the safety policy, as a connection that
 // only reads, being exempt, may still stop another user's work.
 func TestActivityGoesThroughPolicy(t *testing.T) {
+	t.Parallel()
 	ask := func(cfg db.Config, terminate bool) (title string, reasons []string, typeName bool, preview string) {
 		t.Helper()
 		a := newTestApp(t)
@@ -49,13 +48,14 @@ func TestActivityGoesThroughPolicy(t *testing.T) {
 
 // A page that loads empty says why, when its engine knows why it may be.
 func TestActivityEmptyPageHint(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "maria", Name: "maria", Engine: db.MariaDB})
 	pages := db.MariaDB.ActivityPages()
 	stats := slices.IndexFunc(pages, func(p db.ActivityPage) bool { return p.Name == "Statistics" })
 	at := &activityTab{a: a, conn: cn, grid: dataview.NewGrid(), pages: pages, page: stats}
 	at.src = dataview.Source{Cols: []db.ColumnInfo{{Name: "query"}}}
-	tt := ui.NewTester(at.View, 1200, 800)
+	tt := testutil.NewTester(at.View, 1200, 800)
 	tt.Frame()
 	if !testutil.HasTextContaining(tt, "performance_schema=ON") {
 		t.Fatalf("no hint on an empty page: %q", tt.Texts())
@@ -70,6 +70,7 @@ func TestActivityEmptyPageHint(t *testing.T) {
 // A row naming no session, as a YugabyteDB lock held on another node, is
 // not stopped: the app says why, asking nothing.
 func TestActivityRowWithoutSession(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "yb", Name: "yb", Engine: db.YugabyteDB})
 	pages := db.YugabyteDB.ActivityPages()
@@ -99,7 +100,7 @@ func TestServerActivity(t *testing.T) {
 		{ID: "ch", Name: "ch", Engine: db.ClickHouse, Host: servers.Host, Port: servers.ClickHouse.Port, User: servers.ClickHouse.User, Password: servers.ClickHouse.Password},
 		{ID: "rd", Name: "rd", Engine: db.Engine(rs.Engine), Host: redisserver.Host, Port: rs.Port},
 	}
-	tt := ui.NewTester(a.view, 1360, 760)
+	tt := testutil.NewTester(a.view, 1360, 760)
 	for _, cfg := range cases {
 		cn := addConn(a, cfg)
 		a.openActivity(cn)
@@ -141,7 +142,7 @@ func TestRedisActivityVersion(t *testing.T) {
 	}
 	a := newTestApp(t)
 	cn := addConn(a, cfg)
-	tt := ui.NewTester(a.view, 1360, 760)
+	tt := testutil.NewTester(a.view, 1360, 760)
 	a.openActivity(cn)
 	testutil.WaitFor(t, tt, "the figures", func() bool {
 		at, ok := a.ActiveTab().(*activityTab)
@@ -158,7 +159,7 @@ func TestClickHouseMetrics(t *testing.T) {
 	testutil.Integration(t)
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "ch", Name: "ch", Engine: db.ClickHouse, Host: servers.Host, Port: servers.ClickHouse.Port, User: servers.ClickHouse.User, Password: servers.ClickHouse.Password})
-	tt := ui.NewTester(a.view, 1360, 760)
+	tt := testutil.NewTester(a.view, 1360, 760)
 	a.openActivity(cn)
 	testutil.WaitFor(t, tt, "the activity", func() bool { _, ok := a.ActiveTab().(*activityTab); return ok })
 	at := a.ActiveTab().(*activityTab)
@@ -172,6 +173,7 @@ func TestClickHouseMetrics(t *testing.T) {
 // The session chosen in the activity stays chosen as refreshes reorder
 // the sessions: Stop never reaches another one.
 func TestActivityKeepsTheChosenSession(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	at := &activityTab{a: a, grid: dataview.NewGrid()}
 	cols := []db.ColumnInfo{{Name: "pid"}, {Name: "user"}}
@@ -244,7 +246,7 @@ func TestLocksShowWhoWaits(t *testing.T) {
 			}()
 			a := newTestApp(t)
 			cn := addConn(a, c.cfg)
-			tt := ui.NewTester(a.view, 1360, 760)
+			tt := testutil.NewTester(a.view, 1360, 760)
 			a.openActivity(cn)
 			testutil.WaitFor(t, tt, "the activity", func() bool { _, ok := a.ActiveTab().(*activityTab); return ok })
 			at := a.ActiveTab().(*activityTab)

@@ -165,9 +165,6 @@ var look *struct {
 	pal   Palette
 }
 
-// root is the theme the window's root uses, kept for the frame.
-var root ui.Theme
-
 // UseTheme puts a theme to use, over the light or dark one as its Base
 // says; nil for none.
 func UseTheme(t *Theme) {
@@ -206,7 +203,7 @@ func UseTheme(t *Theme) {
 // font, "" for the system's, and text of the body's size, which the
 // toolkit has differ from one system to the next.
 func ApplyTheme(c *ui.Context, font string) {
-	root = *c.Theme()
+	root := *c.Theme()
 	if look != nil {
 		root = look.theme
 	} else {

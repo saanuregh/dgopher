@@ -18,11 +18,10 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestProjectsLoadAndPersist(t *testing.T) {
+	t.Parallel()
 	cfgDir := t.TempDir()
 	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
@@ -115,6 +114,7 @@ func TestProjectLocalStateIsIgnored(t *testing.T) {
 }
 
 func TestRelativeFilePaths(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	p := a.projects[0]
 	inside := filepath.Join(p.Dir, "data", "app.db")
@@ -154,7 +154,7 @@ func TestMissingProjectStaysListed(t *testing.T) {
 	if len(b.projects) != 1 || b.projects[0].Err == "" {
 		t.Fatalf("projects %+v", b.projects)
 	}
-	tt := ui.NewTester(b.view, 1000, 700)
+	tt := testutil.NewTester(b.view, 1000, 700)
 	b.nav.expand(navNode{kind: nodeProject, projectDir: dir})
 	tt.Frame()
 	if !tt.HasText("gone") {
@@ -169,6 +169,7 @@ func TestMissingProjectStaysListed(t *testing.T) {
 
 // A dgopher.json changed on disk, as by a git pull, is not overwritten.
 func TestProjectFileChangedOnDiskIsKept(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	p := a.projects[0]
 	a.addConn(p, db.Config{Name: "mine", Engine: db.SQLite, Database: ":memory:"})
@@ -185,6 +186,7 @@ func TestProjectFileChangedOnDiskIsKept(t *testing.T) {
 }
 
 func TestSidebarListsProjects(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
 	p1, _ := a.addProject(newProjectDir(t, "billing"))
 	p2, _ := a.addProject(newProjectDir(t, "analytics"))
@@ -192,7 +194,7 @@ func TestSidebarListsProjects(t *testing.T) {
 	a.addConn(p2, db.Config{Name: "Warehouse", Engine: db.DuckDB, Database: ":memory:"})
 	os.WriteFile(filepath.Join(p1.Queries, "monthly.sql"), []byte("-- connection: billing-db\nSELECT 1;\n"), 0o644)
 	a.ScanQueries(p1, true)
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	a.nav.expand(navNode{kind: nodeProject, projectDir: p2.Dir})
 	a.nav.expand(navNode{kind: nodeQueries, projectDir: p1.Dir})
 	testutil.WaitFor(t, tt, "the query file", func() bool { return tt.HasText("monthly.sql") })
@@ -213,6 +215,7 @@ func TestSidebarListsProjects(t *testing.T) {
 
 // A folder of queries that cannot be read does not break the project.
 func TestScanErrorKeepsProjectUsable(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("a folder's mode does not stop reading it on Windows, so chmod cannot make the scan fail")
 	}
@@ -224,7 +227,7 @@ func TestScanErrorKeepsProjectUsable(t *testing.T) {
 	locked := filepath.Join(p.Queries, "locked")
 	os.MkdirAll(locked, 0o000)
 	t.Cleanup(func() { os.Chmod(locked, 0o755) })
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.ScanQueries(p, true)
 	testutil.WaitFor(t, tt, "the scan", func() bool { return p.ScanErr != "" })
 	if p.Err != "" || a.addConn(p, db.Config{Name: "x", Engine: db.SQLite, Database: ":memory:"}) == nil {
@@ -235,11 +238,12 @@ func TestScanErrorKeepsProjectUsable(t *testing.T) {
 // New Connection from a project's menu goes to that project, whatever
 // editor is in front.
 func TestNewConnectionFromProjectMenu(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	other, _ := a.addProject(newProjectDir(t, "other"))
 	a.current.tabs().Add(query.New(a, cn, "", "q.sql", ""))
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	if err := tt.RightClick("other"); err != nil {
 		t.Fatal(err)
@@ -255,6 +259,7 @@ func TestNewConnectionFromProjectMenu(t *testing.T) {
 
 // The themes folder is the user's alone, as the rest of the config.
 func TestThemesFolderPrivate(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix permissions")
 	}
@@ -273,6 +278,7 @@ func TestThemesFolderPrivate(t *testing.T) {
 }
 
 func TestProjectFolder(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	p := a.projects[0]
 	dir := p.Dir
@@ -316,7 +322,7 @@ func TestProjectFolder(t *testing.T) {
 	// A query file names its connection.
 	os.MkdirAll(dir+"/queries/reports", 0o755)
 	os.WriteFile(dir+"/queries/reports/top.sql", []byte("-- connection: billing-prod\nSELECT 1;\n"), 0o644)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.ScanQueries(p, true)
 	testutil.WaitFor(t, tt, "query files", func() bool { return len(p.Files) == 1 })
 	a.connByID(p.Prefix + "billing-prod").Status = connection.StatusConnected // no server: the editor needs none to open

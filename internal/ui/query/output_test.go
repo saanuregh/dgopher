@@ -11,6 +11,7 @@ import (
 // A statement that returns no rows shows what it did as the Output's
 // headline, in the size of a title, over the log of what ran before.
 func TestOutputLeadsWithTheLastOutcome(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700,
 		"create table t (id integer);\ninsert into t values (1), (2), (3);")
 	q.Run(RunScript)

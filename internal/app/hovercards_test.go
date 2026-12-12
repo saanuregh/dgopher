@@ -14,9 +14,10 @@ import (
 // Resting on a table of the sidebar opens its card at the sidebar's
 // right; Open Data opens the table.
 func TestSidebarTableCard(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
 	p, _ := a.addProject(newProjectDir(t, "acme"))
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	a.openSampleIn(p)
 	testutil.WaitFor(t, tt, "the sample", func() bool { return a.current.tabs().Len() == 1 })
 	// The tables list once the sample's connection reads them, in real time.
@@ -47,9 +48,10 @@ func TestSidebarTableCard(t *testing.T) {
 // A table's card opens from its menu's Show Card, and with Alt+click,
 // which still chooses the row.
 func TestSidebarShowCard(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
 	p, _ := a.addProject(newProjectDir(t, "acme"))
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	a.openSampleIn(p)
 	testutil.WaitFor(t, tt, "the sample", func() bool { return a.current.tabs().Len() == 1 })
 	testutil.WaitFor(t, tt, "the tables", func() bool { return tt.HasText("customers") })
@@ -87,9 +89,10 @@ func TestSidebarShowCard(t *testing.T) {
 // A click on a table of the sidebar chooses it, its card notwithstanding:
 // a thing with a card does not take the clicks meant for it.
 func TestSidebarClickWithCards(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
 	p, _ := a.addProject(newProjectDir(t, "acme"))
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	a.openSampleIn(p)
 	testutil.WaitFor(t, tt, "the sample", func() bool { return a.current.tabs().Len() == 1 })
 	testutil.WaitFor(t, tt, "the tables", func() bool { return tt.HasText("customers") })
@@ -104,9 +107,10 @@ func TestSidebarClickWithCards(t *testing.T) {
 // Alt+click anywhere in a grid's cell, its padding too, shows its card;
 // a date the database keeps as text has one.
 func TestGridCellCardAltClick(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
 	p, _ := a.addProject(newProjectDir(t, "acme"))
-	tt := ui.NewTester(a.view, 1300, 800)
+	tt := testutil.NewTester(a.view, 1300, 800)
 	a.openSampleIn(p)
 	testutil.WaitFor(t, tt, "the sample", func() bool { return a.current.tabs().Len() == 1 })
 	testutil.WaitFor(t, tt, "the tables", func() bool { return tt.HasText("customers") })

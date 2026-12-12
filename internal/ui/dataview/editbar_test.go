@@ -10,6 +10,7 @@ import (
 // The first change of a cell moves no row: what waits to be applied shows
 // in the bar under the rows, with the buttons that add and delete them.
 func TestEditBarKeepsRowsInPlace(t *testing.T) {
+	t.Parallel()
 	_, tt, tb, _ := openNumbers(t, 5, 100)
 	tt.Frame()
 	before, _ := tt.Find("row 2")
@@ -42,6 +43,7 @@ func TestEditBarKeepsRowsInPlace(t *testing.T) {
 // Rows that cannot be edited say why in the bar, beside the buttons that
 // would edit them, which stay in their place, unavailable.
 func TestEditBarSaysWhyRowsAreReadOnly(t *testing.T) {
+	t.Parallel()
 	_, tt, tb, _ := openNumbers(t, 5, 100)
 	tb.view.source.Conn.Config.ReadOnly = true
 	tt.Frame()

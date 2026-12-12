@@ -11,8 +11,6 @@ import (
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/optionalserver"
 	"dgopher/internal/testutil/servers"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // An Oracle table tab shows its rows; its distinct values and groups,
@@ -48,7 +46,7 @@ func TestIntegrationOracleTableTab(t *testing.T) {
 	}
 	a := NewFakeHost(t)
 	cn := a.AddConn(cfg)
-	tt := ui.NewTester(a.View, 1200, 700)
+	tt := testutil.NewTester(a.View, 1200, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "DGOPHER", Name: "it_tab_child", Kind: db.KindTable, Rows: -1}, PageData)

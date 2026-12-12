@@ -77,7 +77,7 @@ func TestCountStop(t *testing.T) {
 func TestCountStopRefusedInSharedTx(t *testing.T) {
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:", Commit: db.CommitManual})
-	tt := ui.NewTester(a.View, 1200, 700)
+	tt := testutil.NewTester(a.View, 1200, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, s := range []string{"CREATE TABLE n (id INTEGER PRIMARY KEY, label TEXT)", "INSERT INTO n VALUES (1, 'one')"} {
@@ -156,7 +156,7 @@ func TestApplyStopBetweenStatements(t *testing.T) {
 	setup.SQL.Exec("INSERT INTO n VALUES (1, 'one'), (2, 'two'), (3, 'three')")
 	setup.Close()
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file, Commit: db.CommitManual})
-	tt := ui.NewTester(a.View, 1200, 700)
+	tt := testutil.NewTester(a.View, 1200, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	tb := NewTableTab(a, cn, "", db.Object{Schema: "main", Name: "n", Kind: db.KindTable, Rows: -1}, PageData)
@@ -202,7 +202,7 @@ func TestApplyStopRollsBackOnPostgres(t *testing.T) {
 	testutil.SeedPostgres(t)
 	a := NewFakeHost(t)
 	cn := a.AddConn(testutil.PGConfig())
-	tt := ui.NewTester(a.View, 1200, 700)
+	tt := testutil.NewTester(a.View, 1200, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "shop", Name: "customers", Kind: db.KindTable, Rows: -1}, PageData)

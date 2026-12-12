@@ -18,8 +18,6 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/pins"
-
-	"github.com/egoist/mygo/ui"
 )
 
 var pinEngines = []db.Engine{db.Postgres, db.MySQL, db.ClickHouse, db.SQLite, db.DuckDB, db.Redis, db.MongoDB, "unknown"}
@@ -30,6 +28,7 @@ var sqlDialectEngines = []db.Engine{db.Postgres, db.MySQL, db.ClickHouse, db.SQL
 
 // The grid's filters as SQL: a LIKE of each engine's, and its literals.
 func TestPinFilterSQL(t *testing.T) {
+	t.Parallel()
 	filter := func(e db.Engine, col string, c rowCond) string { return db.ConditionSQL(e, col, c.op, c.vals) }
 	conds := []struct {
 		name string
@@ -106,6 +105,7 @@ func TestPinFilterSQL(t *testing.T) {
 
 // The statements Generate SQL writes, an upsert of each engine's.
 func TestPinGeneratedSQL(t *testing.T) {
+	t.Parallel()
 	cols := []db.ColumnInfo{{Name: "id", Type: "integer"}, {Name: "name", Type: "text"}, {Name: "blob", Type: "bytea"}}
 	src := &Source{Cols: cols, Rows: [][]any{{int64(1), "it's", []byte{0xca, 0xfe}}}}
 	pins.Values(t, "generated sql", map[string]string{
@@ -163,6 +163,7 @@ func TestPinGeneratedSQL(t *testing.T) {
 
 // The expression reading a JSON column at a path.
 func TestPinJSONPath(t *testing.T) {
+	t.Parallel()
 	jsonPath := func(e db.Engine, col string, path []any, leaf bool) string { return JSONPath(e, col, path, leaf) }
 	paths := [][]any{{"a"}, {"a", 0, "b"}, {"it's", `back\slash`, "has space"}}
 	pins.Values(t, "json path", map[string]string{
@@ -227,6 +228,7 @@ func TestPinJSONPath(t *testing.T) {
 
 // Which columns the server compares for a profile, and how it profiles.
 func TestPinProfile(t *testing.T) {
+	t.Parallel()
 	isComparable := func(r db.SQLRules, typ string) bool { return r.Comparable(typ) }
 	types := []string{"json", "jsonb", "point", "Map(String, UInt8)", "JSON", "Nested(a Int8)", "Variant(String)", "text", "integer"}
 	cols := []db.ColumnInfo{{Name: "n", Type: "integer"}, {Name: "doc", Type: "json"}}
@@ -277,6 +279,7 @@ func TestPinProfile(t *testing.T) {
 
 // The key column a new table starts with.
 func TestPinFirstColumn(t *testing.T) {
+	t.Parallel()
 	first := func(e db.Engine) db.ColumnDesign { return FirstColumn(e) }
 	pins.Values(t, "first column", map[string]string{
 		"postgres":   "{Was: Name:id Type:bigint Nullable:false Default: PrimaryKey:true AutoIncrement:true Comment: Extra: Generated:false}",
@@ -296,6 +299,7 @@ func TestPinFirstColumn(t *testing.T) {
 
 // What the table form shows, and what it cannot change, by engine.
 func TestPinTableForm(t *testing.T) {
+	t.Parallel()
 	labels := []string{"Columns", "Indexes", "Foreign Keys", "Checks", "Auto", "Comment", "Name", "Type"}
 	pins.Values(t, "table form", map[string]string{
 		"postgres fixed":   "",
@@ -322,7 +326,7 @@ func TestPinTableForm(t *testing.T) {
 			a := NewFakeHost(t)
 			start := db.TableDesign{Schema: "s", Name: "t", Columns: []db.ColumnDesign{FirstColumn(e)}}
 			f := NewModelTableForm(a, e, start, func() []string { return nil }, func(string) []string { return nil }, func(db.TableDesign) error { return nil })
-			tt := ui.NewTester(f.View, 1200, 700)
+			tt := testutil.NewTester(f.View, 1200, 700)
 			tt.Frame()
 			var shown []string
 			for _, l := range labels {
@@ -336,6 +340,7 @@ func TestPinTableForm(t *testing.T) {
 // The grid's and the diagram's engine rules: an UPDATE to DEFAULT, the
 // order of a table's rows, true and false typed in, foreign keys drawn.
 func TestPinViewerRules(t *testing.T) {
+	t.Parallel()
 	pins.Values(t, "viewer rules", map[string]string{
 		"postgres":          "noDefaultUpdate=false countStop=\"\" diagram=\"\" true=true false=false tinyint=1",
 		"mysql":             "noDefaultUpdate=false countStop=\"\" diagram=\"\" true=1 false=0 tinyint=1",
@@ -373,6 +378,7 @@ func TestPinViewerRules(t *testing.T) {
 // Stopping a count on DuckDB's one connection would abort the
 // transaction open there.
 func TestPinCountStopOnSharedConnection(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pins.Values(t, "count stop", map[string]string{
 		"duckdb": "idle=\"\" in a transaction=\"Stopping the count would abort the transaction open on duckdb.\"",
@@ -381,7 +387,7 @@ func TestPinCountStopOnSharedConnection(t *testing.T) {
 		for _, e := range []db.Engine{db.DuckDB, db.SQLite} {
 			a := NewFakeHost(t)
 			cn := a.AddConn(db.Config{ID: string(e), Name: string(e), Engine: e, Database: ":memory:"})
-			tt := ui.NewTester(a.View, 800, 600)
+			tt := testutil.NewTester(a.View, 800, 600)
 			a.Connect(cn, nil)
 			testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 			s, err := cn.DB().Session(ctx)

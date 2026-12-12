@@ -188,19 +188,19 @@ func TestAllowed(t *testing.T) {
 // focus.
 func TestShadowed(t *testing.T) {
 	defer Use(nil)
-	defer func() { frame.askedLast = nil }()
+	fs := &frameState{}
 	overrides, _ := Parse([]byte(`[{"context": "Editor", "bindings": {"cmd-p": "editor::Format"}}]`))
 	Use(overrides)
 	b := Bindings(OpenTable)[0]
-	if shadowed(OpenTable, b) {
+	if shadowed(fs, OpenTable, b) {
 		t.Fatal("shadowed with no context asking")
 	}
-	frame.askedLast = map[Scope]bool{Editor: true}
-	if !shadowed(OpenTable, b) {
+	fs.askedLast = map[Scope]bool{Editor: true}
+	if !shadowed(fs, OpenTable, b) {
 		t.Error("the editor's cmd-p did not win in the editor")
 	}
-	frame.askedLast = map[Scope]bool{Grid: true}
-	if shadowed(OpenTable, b) {
+	fs.askedLast = map[Scope]bool{Grid: true}
+	if shadowed(fs, OpenTable, b) {
 		t.Error("shadowed in the grid")
 	}
 }

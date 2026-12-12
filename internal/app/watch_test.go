@@ -15,7 +15,6 @@ import (
 	"dgopher/internal/ui/query"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 )
 
 type fakeWatch struct {
@@ -62,10 +61,11 @@ func fakeWatches(t *testing.T, fail bool) func(path string) *fakeWatch {
 }
 
 func TestProjectListUpdatesOnWatch(t *testing.T) {
+	t.Parallel()
 	watch := fakeWatches(t, false)
 	a := newBareApp(t)
 	p, _ := a.addProject(newProjectDir(t, "billing"))
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	w := watch(p.Queries)
 	if w == nil || !w.opts.Recursive {
 		t.Fatalf("the queries folder is not watched recursively: %+v", w)
@@ -95,10 +95,11 @@ func TestProjectListUpdatesOnWatch(t *testing.T) {
 }
 
 func TestProjectListPollsWhenWatchFails(t *testing.T) {
+	t.Parallel()
 	fakeWatches(t, true)
 	a := newBareApp(t)
 	p, _ := a.addProject(newProjectDir(t, "billing"))
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	os.WriteFile(filepath.Join(p.Queries, "polled.sql"), []byte("SELECT 1;"), 0o644)
 	p.Scanned = time.Time{}
 	a.ScanQueries(p, false)
@@ -108,6 +109,7 @@ func TestProjectListPollsWhenWatchFails(t *testing.T) {
 // A folder that cannot be watched, as one too big to, is not tried again
 // at every poll.
 func TestProjectWatchNotRetriedEachPoll(t *testing.T) {
+	t.Parallel()
 	tries := 0
 	was := query.WatchFiles
 	query.WatchFiles = func(context.Context, string, mygo.FileWatchOptions) (query.FileWatch, error) {
@@ -130,6 +132,7 @@ func TestProjectWatchNotRetriedEachPoll(t *testing.T) {
 // Saved projects load before the app is ready to watch: their folders are
 // watched once it is, without waiting out the retry delay.
 func TestProjectWatchStartsWhenReady(t *testing.T) {
+	t.Parallel()
 	watch := fakeWatches(t, false)
 	ready := false
 	fake := query.WatchFiles

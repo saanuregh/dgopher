@@ -39,7 +39,7 @@ func erSchema(t *testing.T, n int, seed uint64) (*FakeHost, *ui.Tester, *ERTab) 
 	e.tables[n-1].fks = append(e.tables[n-1].fks, db.ForeignKey{Columns: []string{"c0"}, RefTable: fmt.Sprintf("t%d", n-2)})
 	e.layout()
 	a.AddTab(e)
-	tt := ui.NewTester(a.View, 1400, 900)
+	tt := testutil.NewTester(a.View, 1400, 900)
 	tt.Frame()
 	return a, tt, e
 }
@@ -81,6 +81,7 @@ func noOverlap(t *testing.T, boxes map[string]ui.Rect) {
 }
 
 func TestERLayoutNeverOverlaps(t *testing.T) {
+	t.Parallel()
 	for _, n := range []int{2, 7, 30, 64} {
 		for seed := range uint64(5) {
 			_, tt, e := erSchema(t, n, seed)
@@ -91,6 +92,7 @@ func TestERLayoutNeverOverlaps(t *testing.T) {
 
 // A table dropped on another settles beside it, near the drop.
 func TestERDropSettles(t *testing.T) {
+	t.Parallel()
 	_, tt, e := erSchema(t, 12, 1)
 	before := boxes(t, tt, e)
 	from, _ := tt.Find("Table t5")
@@ -136,13 +138,14 @@ func linkSchema(t *testing.T) (*FakeHost, *ui.Tester, *ERTab) {
 	}
 	e.layout()
 	a.AddTab(e)
-	tt := ui.NewTester(a.View, 1400, 900)
+	tt := testutil.NewTester(a.View, 1400, 900)
 	tt.Frame()
 	return a, tt, e
 }
 
 // The pointer near a line is on it, within a few DIPs; far, on none.
 func TestERLinkHit(t *testing.T) {
+	t.Parallel()
 	_, _, e := linkSchema(t)
 	conns := e.connectors(ui.Rect{})
 	if len(conns) != 1 {
@@ -160,6 +163,7 @@ func TestERLinkHit(t *testing.T) {
 
 // Resting on a line shows its foreign key's card.
 func TestERLinkCard(t *testing.T) {
+	t.Parallel()
 	_, tt, e := linkSchema(t)
 	canvas, ok := tt.Find("ER diagram of main")
 	if !ok {
@@ -181,6 +185,7 @@ func TestERLinkCard(t *testing.T) {
 
 // Alt+click on a line shows its card at once.
 func TestERLinkAltClick(t *testing.T) {
+	t.Parallel()
 	_, tt, e := linkSchema(t)
 	canvas, _ := tt.Find("ER diagram of main")
 	conns := e.connectors(ui.Rect{})

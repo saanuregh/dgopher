@@ -5,6 +5,7 @@ import (
 )
 
 func TestSetNullOverBlock(t *testing.T) {
+	t.Parallel()
 	tt, g, src := selectionGrid(t)
 	chooseBlock(tt, g, []int{1, 2, 3}, 1, 2)
 	g.setSelectedNull(src)
@@ -21,6 +22,7 @@ func TestSetNullOverBlock(t *testing.T) {
 }
 
 func TestRevertOverBlock(t *testing.T) {
+	t.Parallel()
 	tt, g, src := selectionGrid(t)
 	chooseBlock(tt, g, []int{0, 1, 2, 3, 4}, 0, 2)
 	g.setSelectedNull(src)
@@ -43,6 +45,7 @@ func TestRevertOverBlock(t *testing.T) {
 }
 
 func TestBulkEditOneUndoStep(t *testing.T) {
+	t.Parallel()
 	tt, g, src := selectionGrid(t)
 	chooseBlock(tt, g, []int{0, 1, 2}, 0, 2)
 	before := len(g.undoStack)
@@ -65,6 +68,7 @@ func TestBulkEditOneUndoStep(t *testing.T) {
 }
 
 func TestBulkEditSkipsReadOnly(t *testing.T) {
+	t.Parallel()
 	tt, g, src := selectionGrid(t)
 	g.readOnlyCols = map[int]string{1: "computed"}
 	g.edits.deleted[2] = true

@@ -31,7 +31,7 @@ func firstSheet(t *testing.T) (*App, *ui.Tester, *connForm) {
 	t.Helper()
 	homeIn(t)
 	a := newBareApp(t)
-	tt := ui.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(a.view, 1200, 840)
 	a.openConnForm(nil)
 	tt.Frame()
 	tt.Advance(time.Second)

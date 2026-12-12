@@ -17,6 +17,7 @@ import (
 // script without cells reads as a cell for each statement, after its
 // header.
 func TestParseCells(t *testing.T) {
+	t.Parallel()
 	text := "-- connection: lite\n\n-- %%\nSELECT 1;\n\n-- %% [markdown]\n-- # Orders\n--\n-- by day\n\n-- %%\nSELECT 2;\nSELECT 3;\n"
 	pre, cells := parseCells(text, sqltext.SQLite, sqltext.SplitOptions{})
 	want := []cellSource{{Text: "SELECT 1;"}, {Markdown: true, Text: "# Orders\n\nby day", Tag: "[markdown]"}, {Text: "SELECT 2;\nSELECT 3;"}}
@@ -40,6 +41,7 @@ func TestParseCells(t *testing.T) {
 // Cells run on the editor's one session, each keeping its own results;
 // Run All runs them in order; the file holds the cells as SQL.
 func TestNotebookRuns(t *testing.T) {
+	t.Parallel()
 	text := "-- %%\nCREATE TEMP TABLE n AS SELECT 41 AS answer;\n\n-- %% [markdown]\n-- # Notes\n\n-- %%\nSELECT answer + 1 AS next FROM n;\n"
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1100, 900, text)
 	q.ToggleNotebook()
@@ -94,6 +96,7 @@ func TestNotebookRuns(t *testing.T) {
 
 // The file changing on disk reads the cells again.
 func TestNotebookReadsAgain(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 1;\n\nSELECT 2;\n")
 	q.ToggleNotebook()
 	tt.Frame()
@@ -110,6 +113,7 @@ func TestNotebookReadsAgain(t *testing.T) {
 // Run All goes past a cell with nothing to run; a run the user starts
 // ends what Run All had left.
 func TestNotebookRunAllSkipsComments(t *testing.T) {
+	t.Parallel()
 	text := "-- %%\nSELECT 1 AS one;\n\n-- %%\n-- a note alone\n\n-- %%\nSELECT 333 AS three;\n"
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1100, 900, text)
 	q.ToggleNotebook()
@@ -124,6 +128,7 @@ func TestNotebookRunAllSkipsComments(t *testing.T) {
 // What follows a cell's marker, as a title or jupytext's metadata, stays
 // as the file had it, Markdown tag rebuilt from the cell's kind.
 func TestCellTagsKept(t *testing.T) {
+	t.Parallel()
 	text := "-- %% Load users\nSELECT 1;\n\n-- %% [markdown] tags=[\"x\"]\n-- hi\n"
 	pre, cells := parseCells(text, sqltext.SQLite, sqltext.SplitOptions{})
 	if cells[0].Tag != "Load users" || !cells[1].Markdown || cells[1].Tag != `[markdown] tags=["x"]` {
@@ -142,6 +147,7 @@ func TestCellTagsKept(t *testing.T) {
 // The file read again keeps each cell's results with the SQL they came
 // from: a cell put before the others takes none of theirs.
 func TestReadAgainKeepsResultsWithTheirSQL(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1100, 800, "-- %%\nSELECT 42 AS answer;\n")
 	q.ToggleNotebook()
 	tt.Frame()
@@ -157,6 +163,7 @@ func TestReadAgainKeepsResultsWithTheirSQL(t *testing.T) {
 
 // Run All tells of its end once, not once a cell.
 func TestNotebookRunAllNotifiesOnce(t *testing.T) {
+	t.Parallel()
 	text := "-- %%\nSELECT 1;\n\n-- %%\nSELECT 2;\n\n-- %%\nSELECT 3;\n"
 	a, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "Lite", Engine: db.SQLite, Database: ":memory:"}, 1100, 900, text)
 	q.ToggleNotebook()
@@ -176,6 +183,7 @@ func TestNotebookRunAllNotifiesOnce(t *testing.T) {
 // closes every cell's cursor, not only those of the cell last run: the
 // transaction they were on rolled back with the session.
 func TestNotebookDisconnectClosesEveryCellsResults(t *testing.T) {
+	t.Parallel()
 	var setup []string
 	setup = append(setup, "CREATE TABLE m (id INTEGER PRIMARY KEY, label TEXT)")
 	for i := 1; i <= 300; i++ {
@@ -223,6 +231,7 @@ func TestNotebookDisconnectClosesEveryCellsResults(t *testing.T) {
 // Each cell keeps its own results, the one in front and its messages as
 // another cell's become the tab's, and has them back as its own do.
 func TestNotebookBindingKeepsEachCellsResults(t *testing.T) {
+	t.Parallel()
 	text := "-- %%\nSELECT 1 AS one;\nSELECT 2 AS two;\n\n-- %%\nCREATE TEMP TABLE kept (x INTEGER);\n"
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1100, 900, text)
 	q.ToggleNotebook()

@@ -8,8 +8,6 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // A change the app writes runs in a transaction of its own, which cannot
@@ -18,9 +16,10 @@ import (
 // refused before anything is sent, before it is asked and once agreed, and
 // the transaction stays open.
 func TestApplyChangeRefusedInSharedTx(t *testing.T) {
+	t.Parallel()
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := ui.NewTester(a.View, 1000, 700)
+	tt := testutil.NewTester(a.View, 1000, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	ctx := context.Background()

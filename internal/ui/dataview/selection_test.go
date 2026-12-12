@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"dgopher/internal/db"
+	"dgopher/internal/testutil"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -21,7 +22,7 @@ func selectionGrid(t *testing.T) (*ui.Tester, *Grid, *Source) {
 	}
 	g := NewGrid()
 	g.edits = newPendingEdits()
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := testutil.NewTester(func(c *ui.Context) {
 		g.View(c, a, src)
 		if a.dialogs.valueEdit != nil {
 			valueEditorView(a, c)
@@ -57,6 +58,7 @@ func press(t *testing.T, tt *ui.Tester, text string) (float32, float32) {
 }
 
 func TestShiftClickExtends(t *testing.T) {
+	t.Parallel()
 	tt, g, _ := selectionGrid(t)
 	if err := tt.Click("bb"); err != nil {
 		t.Fatal(err)
@@ -69,6 +71,7 @@ func TestShiftClickExtends(t *testing.T) {
 }
 
 func TestCmdClickToggles(t *testing.T) {
+	t.Parallel()
 	tt, g, _ := selectionGrid(t)
 	if err := tt.Click("aa"); err != nil {
 		t.Fatal(err)
@@ -84,6 +87,7 @@ func TestCmdClickToggles(t *testing.T) {
 }
 
 func TestShiftArrowFromClickedRow(t *testing.T) {
+	t.Parallel()
 	tt, g, _ := selectionGrid(t)
 	if err := tt.Click("bb"); err != nil {
 		t.Fatal(err)
@@ -99,6 +103,7 @@ func TestShiftArrowFromClickedRow(t *testing.T) {
 }
 
 func TestRightClickDeletesClickedRow(t *testing.T) {
+	t.Parallel()
 	tt, g, _ := selectionGrid(t)
 	if err := tt.Click("bb"); err != nil {
 		t.Fatal(err)
@@ -116,6 +121,7 @@ func TestRightClickDeletesClickedRow(t *testing.T) {
 }
 
 func TestDragOnRowNumbersSelectsRows(t *testing.T) {
+	t.Parallel()
 	tt, g, _ := selectionGrid(t)
 	x, y := press(t, tt, "2")
 	_, y4 := press(t, tt, "4")
@@ -129,6 +135,7 @@ func TestDragOnRowNumbersSelectsRows(t *testing.T) {
 }
 
 func TestDragOverCellsSelectsBlock(t *testing.T) {
+	t.Parallel()
 	tt, g, src := selectionGrid(t)
 	x, y := press(t, tt, "aa")
 	x2, y2 := press(t, tt, "n3")
@@ -142,6 +149,7 @@ func TestDragOverCellsSelectsBlock(t *testing.T) {
 }
 
 func TestDoubleClickEdits(t *testing.T) {
+	t.Parallel()
 	tt, g, _ := selectionGrid(t)
 	x, y := press(t, tt, "cc")
 	tt.ClickAt(x, y)
@@ -153,6 +161,7 @@ func TestDoubleClickEdits(t *testing.T) {
 }
 
 func TestSelectSubmenu(t *testing.T) {
+	t.Parallel()
 	tt, g, src := selectionGrid(t)
 	if err := tt.Click("bb"); err != nil {
 		t.Fatal(err)
@@ -189,6 +198,7 @@ func TestSelectSubmenu(t *testing.T) {
 }
 
 func TestSelectColumnKey(t *testing.T) {
+	t.Parallel()
 	tt, g, src := selectionGrid(t)
 	if err := tt.Click("n2"); err != nil {
 		t.Fatal(err)
@@ -207,6 +217,7 @@ func TestSelectColumnKey(t *testing.T) {
 }
 
 func TestSelectMatchingChangedInvert(t *testing.T) {
+	t.Parallel()
 	tt, g, src := selectionGrid(t)
 	src.Rows[3][2] = "n1" // dd's note as aa's
 	tt.Frame()
@@ -248,6 +259,7 @@ func TestSelectMatchingChangedInvert(t *testing.T) {
 }
 
 func TestEscCollapsesThenReverts(t *testing.T) {
+	t.Parallel()
 	tt, g, src := selectionGrid(t)
 	g.setValue(src, 1, 1, "changed")
 	tt.Frame()
@@ -271,6 +283,7 @@ func TestEscCollapsesThenReverts(t *testing.T) {
 }
 
 func TestShiftLastRowExtends(t *testing.T) {
+	t.Parallel()
 	tt, g, _ := selectionGrid(t)
 	if err := tt.Click("bb"); err != nil {
 		t.Fatal(err)
@@ -288,6 +301,7 @@ func TestShiftLastRowExtends(t *testing.T) {
 // Editing a cell leaves it the only one chosen, as in DBeaver: from F2 at
 // the cursor, and from Edit Cell on a cell inside the block.
 func TestEditCollapsesToCell(t *testing.T) {
+	t.Parallel()
 	tt, g, src := selectionGrid(t)
 	if err := tt.Click("bb"); err != nil {
 		t.Fatal(err)
@@ -323,6 +337,7 @@ func TestEditCollapsesToCell(t *testing.T) {
 // the table reports them (column 0 is the row numbers, data column n is
 // table column n+1).
 func TestChosenCellsKnown(t *testing.T) {
+	t.Parallel()
 	tt, g, _ := selectionGrid(t)
 	if err := tt.Click("bb"); err != nil {
 		t.Fatal(err)
@@ -349,6 +364,7 @@ func TestChosenCellsKnown(t *testing.T) {
 // A double-click on a cell of a grid that cannot be edited shows its value
 // rather than editing it.
 func TestDoubleClickReadOnlyShowsValue(t *testing.T) {
+	t.Parallel()
 	tt, g, _ := selectionGrid(t)
 	g.edits = nil
 	tt.Frame()
@@ -364,13 +380,14 @@ func TestDoubleClickReadOnlyShowsValue(t *testing.T) {
 // Opening a cell's menu never reads the clipboard, which can block on
 // another program (Wayland); "By Clipboard Value" reads it once chosen.
 func TestCellMenuReadsClipboardOnlyWhenChosen(t *testing.T) {
+	t.Parallel()
 	a := NewFakeHost(t)
 	src := &Source{
 		Cols: []db.ColumnInfo{{Name: "id", Type: "INTEGER"}, {Name: "name", Type: "TEXT"}},
 		Rows: [][]any{{int64(1), "aa"}, {int64(2), "bb"}, {int64(3), "cc"}},
 	}
 	g := NewGrid()
-	tt := ui.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 800, 300)
+	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 800, 300)
 	tt.Frame()
 	a.Clipboard = "cc"
 	if err := tt.RightClick("bb"); err != nil {
@@ -391,6 +408,7 @@ func TestCellMenuReadsClipboardOnlyWhenChosen(t *testing.T) {
 // A row number has a menu for whole rows: it chooses its row with every
 // column, and leaves out what acts on one column.
 func TestRowNumberMenu(t *testing.T) {
+	t.Parallel()
 	tt, g, src := selectionGrid(t)
 	if err := tt.RightClick("2"); err != nil {
 		t.Fatal(err)
@@ -429,6 +447,7 @@ func TestRowNumberMenu(t *testing.T) {
 // While a drag chooses cells, the status bar's sums and the Calc panel keep
 // what they showed; they follow the new block once the drag ends.
 func TestStatsWaitForDragEnd(t *testing.T) {
+	t.Parallel()
 	tt, g, src := selectionGrid(t)
 	if err := tt.Click("11"); err != nil {
 		t.Fatal(err)

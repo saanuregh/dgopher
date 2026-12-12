@@ -14,6 +14,7 @@ import (
 // Hover cards show everywhere after the default rest unless set
 // otherwise; a surface turned off is off alone.
 func TestHoverSettings(t *testing.T) {
+	t.Parallel()
 	h := hoverSettings(settings.Default().HoverCards)
 	if h.Off || h.Delay != widgets.DefaultHoverDelay || !h.Shows(widgets.CardGrid) {
 		t.Fatalf("default %+v", h)
@@ -31,8 +32,9 @@ func TestHoverSettings(t *testing.T) {
 // after it. The setting is drawn alone, so that its stepper is the only
 // one Find sees.
 func TestHoverDelayInputFits(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := testutil.NewTester(func(c *ui.Context) {
 		ui.Form(c, func() { a.hoverCardsSetting(c) })
 	}, 640, 200)
 	stepperClearOf(t, tt, "ms before a card shows")

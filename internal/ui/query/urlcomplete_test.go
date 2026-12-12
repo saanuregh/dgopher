@@ -11,6 +11,7 @@ import (
 // Where the caret is in a string literal naming a cloud folder: the
 // folder, and where the path's segment being typed starts.
 func TestURLCompletionPathAt(t *testing.T) {
+	t.Parallel()
 	d := db.LexDialect(db.DuckDB)
 	for _, c := range []struct {
 		text   string // | marks the caret
@@ -45,6 +46,7 @@ func TestURLCompletionPathAt(t *testing.T) {
 // In a notebook, focusing a cell whose caret follows a cloud folder's "/"
 // completes nothing: only typing does.
 func TestURLCompletionNotOnCellFocus(t *testing.T) {
+	t.Parallel()
 	text := "-- %%\nSELECT * FROM 's3://lake/2026/\n\n-- %%\nSELECT 2;\n"
 	a, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1100, 900, text)
 	a.paths = map[string][]BucketPath{"s3://lake/2026/": {{Name: "orders-11.parquet", Size: 10}}}

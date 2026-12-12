@@ -18,6 +18,7 @@ import (
 // New Notebook's keys open a notebook of one cell in a new query file,
 // which comes back as a notebook after a restart.
 func TestNewNotebook(t *testing.T) {
+	t.Parallel()
 	cfgDir := t.TempDir()
 	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
@@ -29,7 +30,7 @@ func TestNewNotebook(t *testing.T) {
 	}
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	a.saveProject(p)
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	connectNow(t, a, tt, cn)
 	a.nav.row = -1 // none chosen: the only connection is the one
 	tt.Key(ui.Cmd, ui.KeyK)
@@ -56,6 +57,7 @@ func TestNewNotebook(t *testing.T) {
 // A file opens as a script, cells or not, unless its header names the
 // notebook view.
 func TestCellsOpenAsScript(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	path := filepath.Join(a.projects[0].Dir, "cells.sql")

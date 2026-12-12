@@ -11,16 +11,15 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestHistoryPerProject(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
 	p1, _ := a.addProject(newProjectDir(t, "one"))
 	p2, _ := a.addProject(newProjectDir(t, "two"))
 	c1 := a.addConn(p1, db.Config{Name: "a", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := newAppEditor(t, a, tt, c1, "SELECT 1;")
 	testutil.SetCaret(tt, q.Editor, len(q.Editor.Text())-2)
 	q.Run(query.RunStatement)
@@ -37,12 +36,13 @@ func TestHistoryPerProject(t *testing.T) {
 }
 
 func TestClearHistoryButton(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	p := a.projects[0]
 	if err := p.Local.AppendHistory(state.HistoryEntry{SQL: "SELECT 42", Connection: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	a.openHistoryOf(p)
 	testutil.WaitFor(t, tt, "entries", func() bool { return len(a.dialogSlots.history.entries) == 1 })
 	if err := tt.Click("Clear History…"); err != nil {
@@ -86,13 +86,14 @@ func TestRecordTypedLinksHistoryToAudit(t *testing.T) {
 // A query in the history shows its audit entry, with what was typed and
 // what was sent; ⌘⇧A opens the same dialog on the audit log.
 func TestHistoryShowsAuditEntry(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	p := a.projects[0]
 	cfg := db.Config{ID: p.Prefix + "pg", Name: "pg"}
 	a.RecordRun(cfg, audit.KindStatement, "", "SELECT version()", 1, 0, nil)
 	a.RecordTyped(cfg, audit.TypedRun{Kind: audit.KindStatement, Sent: "SELECT 2 AS v", Typed: "SELECT ${c} AS v", History: true})
 	a.RecordRun(cfg, audit.KindStatement, "", "SELECT 3", 1, 0, nil)
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	a.openHistoryOf(p)
 	testutil.WaitFor(t, tt, "entries", func() bool { return len(a.dialogSlots.history.entries) == 1 })
 	a.dialogSlots.history.row = 0
@@ -126,9 +127,10 @@ func TestHistoryShowsAuditEntry(t *testing.T) {
 // A project that could not be read shows why in both tabs, and has no
 // history to clear.
 func TestHistoryOfUnreadProject(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
 	p := &project.Project{Name: "broken", Err: "dgopher.json: not valid JSON"}
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	a.openAuditOf(p)
 	tt.Frame()
 	if !tt.HasText("The project could not be read: dgopher.json: not valid JSON") {

@@ -81,7 +81,7 @@ func TestScreenshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tt := ui.NewTester(a.view, 1440, 900)
+	tt := testutil.NewTester(a.view, 1440, 900)
 	tt.SetDark(true)
 	tt.SetScale(2)
 	a.openSampleIn(p)
@@ -332,7 +332,7 @@ func TestScreenshotsServers(t *testing.T) {
 		if _, err := a.addProject(newProjectDir(t, "acme-analytics")); err != nil {
 			t.Fatal(err)
 		}
-		tt := ui.NewTester(a.view, 1440, 900)
+		tt := testutil.NewTester(a.view, 1440, 900)
 		tt.SetDark(true)
 		tt.SetScale(2)
 		return a, tt

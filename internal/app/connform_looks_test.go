@@ -19,6 +19,7 @@ import (
 // The sheet in each state its mocks draw, as snapshots to compare with
 // them, each with what it must show.
 func TestConnectionSheetLooks(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		w, h int
@@ -117,7 +118,7 @@ func TestConnectionSheetLooks(t *testing.T) {
 				cn = addConn(a, *c.edit)
 			}
 			w, h := cmp.Or(c.w, 1200), cmp.Or(c.h, 840)
-			tt := ui.NewTester(a.view, w, h)
+			tt := testutil.NewTester(a.view, w, h)
 			tt.SetDark(c.dark)
 			a.openConnForm(cn)
 			f := a.dialogSlots.connForm
@@ -139,6 +140,7 @@ func TestConnectionSheetLooks(t *testing.T) {
 
 // The Safety rows and the TLS row in each state the feedback mocks draw.
 func TestFeedbackLooks(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		w, h int
@@ -183,6 +185,7 @@ func tooltips(tt *ui.Tester) []string {
 // Editing, the project shows in the header, not as a row of the form, at
 // every window width.
 func TestEditShowsProjectInHeader(t *testing.T) {
+	t.Parallel()
 	for _, w := range []int{1200, 700} {
 		a := newTestApp(t)
 		cn := addConn(a, db.Config{ID: "billing", Name: "Billing", Engine: db.Postgres, Host: "db", Env: db.Staging, Color: "#7c3aed"})

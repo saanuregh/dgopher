@@ -12,6 +12,7 @@ import (
 )
 
 func TestDateText(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		text     string
 		withTime bool
@@ -38,6 +39,7 @@ func TestDateText(t *testing.T) {
 // Paging the date form's calendar to another month only shows it: the
 // date saved changes when a day is chosen.
 func TestValueEditorCalendarBrowses(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := designHost(t)
 	cn.DB().SQL.Exec(`CREATE TABLE things (id INTEGER PRIMARY KEY, due DATE)`)
 	cn.DB().SQL.Exec(`INSERT INTO things (due) VALUES ('2026-01-31')`)
@@ -67,6 +69,7 @@ func TestValueEditorCalendarBrowses(t *testing.T) {
 // The value editor offers the form a column's type suits, which writes
 // the text saved.
 func TestValueEditorForms(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := designHost(t)
 	cn.DB().SQL.Exec(`CREATE TABLE things (id INTEGER PRIMARY KEY, due DATE, done BOOLEAN, meta TEXT)`)
 	cn.DB().SQL.Exec(`INSERT INTO things (due, done, meta) VALUES ('2026-01-31', 0, '{"tags": ["a", "b"], "n": 1}')`)
@@ -120,6 +123,7 @@ func TestValueEditorForms(t *testing.T) {
 }
 
 func TestJSONTreeReadsAgainWhenTextChanges(t *testing.T) {
+	t.Parallel()
 	var tree jsonTree
 	tree.read(`{"b":1,"a":{"c":[1]}}`, 1)
 	if tree.node == nil || tree.node.children[0].key != "b" {
@@ -146,9 +150,10 @@ func TestJSONTreeReadsAgainWhenTextChanges(t *testing.T) {
 // Escape closes the value editor while its text has the keys; typed in,
 // the value saves.
 func TestValueEditorTextKeys(t *testing.T) {
+	t.Parallel()
 	a := NewFakeHost(t)
 	g, src := editableGrid()
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := testutil.NewTester(func(c *ui.Context) {
 		if a.dialogs.valueEdit != nil {
 			valueEditorView(a, c)
 		}
@@ -197,6 +202,7 @@ func TestValueEditorTextKeys(t *testing.T) {
 // An editable value starts as the database gives it, never in the grid's
 // display format, which would be written back as the value.
 func TestValueEditorStartsWithRawValue(t *testing.T) {
+	t.Parallel()
 	a := NewFakeHost(t)
 	g, src := editableGrid()
 	src.Rows[0][0] = int64(1234567)

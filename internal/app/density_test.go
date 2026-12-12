@@ -6,15 +6,14 @@ import (
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/query"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // An editor and its one result, in a window of 1280 by 800, show fifteen
 // rows of the result under the editor: the bars around them leave room.
 func TestSampleShowsFifteenResultRows(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(a.view, 1280, 800)
 	if err := tt.Click("Try the sample"); err != nil {
 		t.Fatal(err)
 	}

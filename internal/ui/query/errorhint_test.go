@@ -12,6 +12,7 @@ import (
 // its class under the message; one stopped by the statement timeout does
 // not take the connect timeout's hint.
 func TestErrorPanelShowsConnectionHint(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT * FROM nowhere")
 	runWith(t, tt, q, "SELECT", RunStatement)
 	if len(q.results) != 1 || q.results[0].err == "" {

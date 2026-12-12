@@ -12,6 +12,7 @@ import (
 // A session lost with its connection refuses the next run, saying so,
 // and runs nothing.
 func TestExecuteAfterLostSessionRunsNothing(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q, _ := liteEditor(t, db.Config{}, "INSERT INTO t VALUES (1, 0);")
 	q.sessionLost = true
 	runWith(t, tt, q, "INSERT", RunStatement)
@@ -24,6 +25,7 @@ func TestExecuteAfterLostSessionRunsNothing(t *testing.T) {
 
 // A connection closed while a question waited connects again, then runs.
 func TestExecuteConnectsFirst(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, q, file := liteEditor(t, db.Config{}, "")
 	old := cn.DB()
 	t.Cleanup(func() { old.Close() })
@@ -41,6 +43,7 @@ note: INSERT · 1 row affected · <took>
 // A change declined at the change guard's question rolls back and stops
 // the run, even when errors are skipped.
 func TestRunStopsAtDeclinedGuardDespiteContinueOnError(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q, file := liteEditor(t, db.Config{Env: db.Staging}, "UPDATE t SET a = 1 WHERE id > 0;\nSELECT 1 AS one;",
 		"INSERT INTO t VALUES (1, 0), (2, 0), (3, 0)")
 	a.Settings().ChangeLimit, a.Settings().ContinueOnError = 2, true
@@ -64,6 +67,7 @@ error: not committed: it changed 3 rows, more than the 2 a change makes without 
 // An explain step before the statement that fails is the result's error;
 // one after it shows with the plan's rows.
 func TestExecuteExplainStepFailures(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, q, _ := liteEditor(t, db.Config{}, "")
 	run := func(explain *db.ExplainRun) *result {
 		t.Helper()
@@ -92,6 +96,7 @@ error: SQL logic error: no such table: nowhere (1)
 // A session that cannot open for a production run that asks inside
 // itself asks nothing, says why, and keeps the editor as it was.
 func TestRunAskingFailsToOpenSession(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, q, _ := liteEditor(t, db.Config{ID: "prod", Name: "prod", Env: db.Production}, "INSERT INTO t VALUES (1, 0)")
 	cn.DB().SQL.Close()
 	runWith(t, tt, q, "INSERT", RunStatement)
@@ -105,6 +110,7 @@ func TestRunAskingFailsToOpenSession(t *testing.T) {
 // A statement read for rows that returns no columns, as a PRAGMA that
 // sets, shows as done; a parameter's value follows the outcome.
 func TestRunOutcomeNotes(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q, _ := liteEditor(t, db.Config{}, "PRAGMA foreign_keys = ON;\n\nSELECT :n + 1 AS v;")
 	runWith(t, tt, q, "PRAGMA", RunStatement)
 	if r := q.results[0]; r.rowsMode || r.affected != -1 {

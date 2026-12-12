@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // A table's maintenance runs in an editor, through the policy: on
@@ -22,7 +20,7 @@ func TestMaintenanceOnProduction(t *testing.T) {
 	cfg := testutil.PGConfig()
 	cfg.Env = db.Production
 	cn := addConn(a, cfg)
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, cn)
 	r, _ := db.SQL(db.Postgres)
 	cmds := r.MaintenanceCommands(db.QualifiedName(cn.DB().Dialect, "shop", "orders"))
@@ -45,7 +43,7 @@ func TestNavigatorItems(t *testing.T) {
 	testutil.Integration(t)
 	a := newTestApp(t)
 	cn := addConn(a, testutil.PGConfig())
-	tt := ui.NewTester(a.view, 1200, 900)
+	tt := testutil.NewTester(a.view, 1200, 900)
 	connectNow(t, a, tt, cn)
 	mustExec(t, cn.DB(), "DROP SCHEMA IF EXISTS it_nav CASCADE", "CREATE SCHEMA it_nav",
 		"CREATE FUNCTION it_nav.twice(a int) RETURNS int LANGUAGE sql AS 'SELECT a * 2'",
@@ -79,6 +77,7 @@ func TestNavigatorItems(t *testing.T) {
 }
 
 func TestPartitionTemplate(t *testing.T) {
+	t.Parallel()
 	d := db.DialectOf(db.Postgres)
 	for keydef, bounds := range map[string]string{"RANGE (at)": "FROM ('…') TO ('…')", "LIST (region)": "IN ('…')", "HASH (id)": "WITH (MODULUS 4, REMAINDER 0)"} {
 		got := partitionTemplate(d, db.Object{Schema: "s", Name: "events", Partitioning: keydef})

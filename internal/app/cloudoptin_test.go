@@ -33,7 +33,7 @@ func bucketEditor(t *testing.T, env db.Environment, text string) (*App, *ui.Test
 	cred := localCredential(s)
 	cred.Env = env
 	addCredential(t, a, cred)
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	cn, q := filesEditor(t, a, tt, text)
 	return a, tt, s, cn, q
 }
@@ -115,7 +115,7 @@ func blockedFileEditor(t *testing.T) (*App, *ui.Tester, *connection.Conn, *query
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeKeys)
 	cn := duckFileConn(t, a)
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, cn)
 	return a, tt, cn, newAppEditor(t, a, tt, cn, blockedQuery)
 }
@@ -150,7 +150,7 @@ func TestBlockedFileShowsAllowButton(t *testing.T) {
 func TestBlockedInMemoryOffersNothing(t *testing.T) {
 	duckhome.Isolate(t, "httpfs")
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	_, q := filesEditor(t, a, tt, "SET disabled_filesystems='HTTPFileSystem';\n"+blockedQuery)
 	runAt(t, tt, q, "SET", query.RunScript)
 	testutil.WaitFor(t, tt, "the error", func() bool {
@@ -235,7 +235,7 @@ func TestTurnOffFromMenu(t *testing.T) {
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	cn := duckFileConn(t, a)
 	a.settings.AllowCloudAccess(cn.Config.Database)
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, cn)
 	pool := cn.DB()
 	if _, err := cn.DB().SQL.Exec(blockedQuery); err == nil || strings.Contains(err.Error(), "disabled by configuration") {
@@ -284,7 +284,7 @@ func TestCloudMarkOnRow(t *testing.T) {
 	cn := duckFileConn(t, a)
 	filesConn(a)
 	addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: filepath.Join(t.TempDir(), "x.sqlite")})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	if tt.HasText(cloudMarkLabel) {
 		t.Fatal("a cloud mark without access")
@@ -324,7 +324,7 @@ func TestTurnOffAppliesToSameFile(t *testing.T) {
 		ReadOnly: true, Env: db.Development})
 	other := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	a.settings.AllowCloudAccess(first.Config.Database)
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	for _, cn := range []*connection.Conn{first, second, other} {
 		connectNow(t, a, tt, cn)
 	}

@@ -10,6 +10,7 @@ import (
 // Conditions of the app that became rules calls, against the engine
 // comparisons they replaced, for each engine and an unknown one.
 func TestRewrittenEngineConditions(t *testing.T) {
+	t.Parallel()
 	for _, e := range pinEngines {
 		r, isSQL := db.SQL(e)
 		// db.WriteRows: a table made before the rows' transaction.

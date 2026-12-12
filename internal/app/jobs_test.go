@@ -28,7 +28,7 @@ func liteApp(t *testing.T, env db.Environment) (*App, *ui.Tester, *connection.Co
 	a := newTestApp(t)
 	file := writeSQL(t, "jobs.sqlite", "")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file, Env: env})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, cn)
 	return a, tt, cn, file
 }
@@ -153,7 +153,7 @@ func TestIntegrationSQLFileOpenTransaction(t *testing.T) {
 		t.Run(string(c.cfg.Engine), func(t *testing.T) {
 			a := newTestApp(t)
 			cn := addConn(a, c.cfg)
-			tt := ui.NewTester(a.view, 1200, 800)
+			tt := testutil.NewTester(a.view, 1200, 800)
 			connectNow(t, a, tt, cn)
 			cn.DB().SQL.Exec(`DROP TABLE IF EXISTS it_open_tx`)
 			defer cn.DB().SQL.Exec(`DROP TABLE IF EXISTS it_open_tx`)
@@ -176,6 +176,7 @@ func TestIntegrationSQLFileOpenTransaction(t *testing.T) {
 // On production, a file that writes asks for the connection's name; one
 // that only reads runs without asking.
 func TestSQLFileProductionNeedsTypedName(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, _ := liteApp(t, db.Production)
 	path := writeSQL(t, "writes.sql", "CREATE TABLE p (a int);\nINSERT INTO p VALUES (1);\n")
 	a.startSQLFileRun(cn, "", path, "")
@@ -212,6 +213,7 @@ func TestSQLFileProductionNeedsTypedName(t *testing.T) {
 // A question asked from a dialog shows above it: a click where the Run SQL
 // File dialog's Cancel is reaches the confirmation, not the dialog.
 func TestQuestionAboveSQLFileDialog(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, _ := liteApp(t, db.Production)
 	path := writeSQL(t, "writes.sql", "CREATE TABLE p (a int);\nINSERT INTO p VALUES (1);\n")
 	a.startSQLFileRun(cn, "", path, "")
@@ -234,6 +236,7 @@ func TestQuestionAboveSQLFileDialog(t *testing.T) {
 // Run clicked again while its confirmation shows, then both confirmations
 // answered, runs the file once.
 func TestSQLFileRunsOnce(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, _ := liteApp(t, db.Production)
 	path := writeSQL(t, "writes.sql", "CREATE TABLE IF NOT EXISTS p (a int);\nINSERT INTO p VALUES (1);\n")
 	a.startSQLFileRun(cn, "", path, "")
@@ -261,6 +264,7 @@ func TestSQLFileRunsOnce(t *testing.T) {
 // One transaction is the default wherever the engine holds schema changes
 // in one and the file has no transaction control of its own.
 func TestSQLFileOneTransactionDefault(t *testing.T) {
+	t.Parallel()
 	a, tt, lite, _ := liteApp(t, db.Development)
 	plain := writeSQL(t, "plain.sql", "CREATE TABLE d (id integer primary key);\nINSERT INTO d VALUES (1);\nINSERT INTO d VALUES (1);\n")
 	own := writeSQL(t, "own.sql", "BEGIN;\nCREATE TABLE e (a int);\nCOMMIT;\n")
@@ -370,6 +374,7 @@ func TestQuitListsRunningJobs(t *testing.T) {
 // Disconnecting lists the work running on the connection, then stops it
 // and closes the pool once it ended, its transaction rolled back.
 func TestDisconnectCancelsJobs(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, file := liteApp(t, db.Development)
 	x := startLongFile(t, a, tt, cn)
 	pool := cn.DB()
@@ -495,7 +500,7 @@ func TestBackgroundPanicRecovered(t *testing.T) {
 
 	// So does the fake host of the feature packages' tests.
 	h := hosttest.NewFakeHost(t)
-	ht := ui.NewTester(h.View, 800, 600)
+	ht := testutil.NewTester(h.View, 800, 600)
 	h.Background(func() func() { panic("boom") })
 	testutil.WaitFor(t, ht, "the fake host's error", func() bool { return len(h.Errors) > 0 })
 	if r := h.Reports[0]; r.Title != "Something went wrong" || !strings.HasPrefix(r.Hint, "A background task stopped on an internal error: boom.") {
@@ -507,8 +512,9 @@ func TestBackgroundPanicRecovered(t *testing.T) {
 // runs the reset, so what waits on the work does not stay busy; work that
 // returns runs what it returns and not the reset.
 func TestBackgroundResetOnPanic(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
-	tt := ui.NewTester(a.view, 800, 600)
+	tt := testutil.NewTester(a.view, 800, 600)
 	reset := false
 	host.BackgroundResetOnPanic(a, func() { reset = true }, func() func() { panic("boom") })
 	testutil.WaitFor(t, tt, "the error and the reset", func() bool { return a.frontAlert() != nil && reset })

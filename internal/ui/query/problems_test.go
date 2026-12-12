@@ -41,6 +41,7 @@ func messages(text string, cat catalog) []string {
 }
 
 func TestCheckText(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		text string
 		want []string
@@ -72,6 +73,7 @@ func TestCheckText(t *testing.T) {
 // The editor marks a table it does not know, says why at the caret, and
 // Alt+Enter mends it.
 func TestProblemsInEditor(t *testing.T) {
+	t.Parallel()
 	_, tt, cn, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "")
 	cn.DB().SQL.Exec(`CREATE TABLE invoices (id INTEGER)`)
 	q.Editor.SetText("SELECT * FROM invoces")

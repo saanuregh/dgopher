@@ -9,8 +9,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
-
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/store"
@@ -99,8 +97,9 @@ var lockedPostgres = db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: 
 // A password the keychain cannot give fails the connect with the reason,
 // before any server is reached, and offers to retry or edit.
 func TestKeychainReadFailureStopsConnect(t *testing.T) {
+	t.Parallel()
 	a, _, cn := newLockedKeychainApp(t, lockedPostgres)
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "the alert", func() bool { return failureShown(a) != nil })
 	if cn.Status != connection.StatusFailed || cn.ErrKind != db.ProblemKeychain {
@@ -136,9 +135,10 @@ func TestKeychainReadFailureStopsConnect(t *testing.T) {
 // Saving the form of a connection whose password the keychain could not
 // read keeps that password, and the form says why the field is empty.
 func TestFormKeepsSecretItCouldNotRead(t *testing.T) {
+	t.Parallel()
 	a, sec, cn := newLockedKeychainApp(t, lockedPostgres)
 	key := trust.KeychainKey(&cn.Config, "password")
-	tt := ui.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(a.view, 1000, 900)
 	a.openConnForm(cn)
 	tt.Frame()
 	if !testutil.HasTextContaining(tt, "Couldn't read the saved password from the keychain: the user denied access") {
@@ -157,9 +157,10 @@ func TestFormKeepsSecretItCouldNotRead(t *testing.T) {
 
 // A new password typed over one the keychain could not read replaces it.
 func TestFormReplacesUnreadSecretWhenTyped(t *testing.T) {
+	t.Parallel()
 	a, sec, cn := newLockedKeychainApp(t, lockedPostgres)
 	key := trust.KeychainKey(&cn.Config, "password")
-	tt := ui.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(a.view, 1000, 900)
 	a.openConnForm(cn)
 	tt.Frame()
 	f := a.dialogSlots.connForm
@@ -174,6 +175,7 @@ func TestFormReplacesUnreadSecretWhenTyped(t *testing.T) {
 // Duplicating a connection whose password the keychain could not read
 // leaves the original's password, and says the copy has none.
 func TestDuplicateKeepsOriginalSecret(t *testing.T) {
+	t.Parallel()
 	a, sec, cn := newLockedKeychainApp(t, lockedPostgres)
 	key := trust.KeychainKey(&cn.Config, "password")
 	a.duplicateConn(cn)
@@ -196,13 +198,14 @@ func TestDuplicateKeepsOriginalSecret(t *testing.T) {
 // A locked keychain stops only a connection whose password it keeps: a
 // file opens, and one asking for its password asks.
 func TestKeychainReadFailureIgnoredWhenPasswordIsNotKept(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "x.sqlite")
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	lite := db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file}
 	a, _, cn := newLockedKeychainApp(t, lite)
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "the file to open", func() bool { return cn.Status != connection.StatusConnecting })
 	if cn.Status != connection.StatusConnected {
@@ -222,9 +225,10 @@ func TestKeychainReadFailureIgnoredWhenPasswordIsNotKept(t *testing.T) {
 // Moving a connection to another host keeps the password the keychain
 // could not read: it was never moved to the new key, so the old one stays.
 func TestFormKeepsUnreadSecretWhenDestinationChanges(t *testing.T) {
+	t.Parallel()
 	a, sec, cn := newLockedKeychainApp(t, lockedPostgres)
 	key := trust.KeychainKey(&cn.Config, "password")
-	tt := ui.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(a.view, 1000, 900)
 	a.openConnForm(cn)
 	tt.Frame()
 	f := a.dialogSlots.connForm
@@ -242,11 +246,12 @@ func TestFormKeepsUnreadSecretWhenDestinationChanges(t *testing.T) {
 // A locked keychain does not stop a connection whose SSH tunnel logs in
 // without a secret from it: what it could not read is left to the server.
 func TestKeychainReadFailureOfOtherSecretsDoesNotStopConnect(t *testing.T) {
+	t.Parallel()
 	cfg := lockedPostgres
 	cfg.PasswordEnv = "DGOPHER_TEST_UNSET_PASSWORD"
 	cfg.SSH = db.SSHConfig{Enabled: true, Host: "127.0.0.1", Port: 1, User: "u"}
 	a, _, cn := newLockedKeychainApp(t, cfg)
-	tt := ui.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
 	a.ConnectInline(cn, nil)
 	testutil.WaitFor(t, tt, "the connect to end", func() bool { return cn.Status == connection.StatusFailed })
 	if cn.ErrKind == db.ProblemKeychain {

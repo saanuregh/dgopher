@@ -19,8 +19,6 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestAuditTrail(t *testing.T) {
@@ -28,7 +26,7 @@ func TestAuditTrail(t *testing.T) {
 	file := writeSQL(t, "audited.sqlite", "")
 	cfg := db.Config{ID: "lite", Name: "Ledger", Engine: db.SQLite, Database: file, Env: db.Production}
 	cn := addConn(a, cfg)
-	tt := ui.NewTester(a.view, 1280, 820)
+	tt := testutil.NewTester(a.view, 1280, 820)
 	connectNow(t, a, tt, cn)
 	a.NewQueryTab(cn, "", "CREATE TABLE accounts (id INTEGER PRIMARY KEY, owner TEXT, balance INT);")
 	testutil.WaitFor(t, tt, "tab", func() bool { return a.current.tabs().Len() == 1 })
@@ -159,7 +157,7 @@ func TestCommandStderrNotAudited(t *testing.T) {
 		t.Skip("needs sh")
 	}
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	cn := addConn(a, db.Config{ID: "r", Name: "r", Engine: db.Redis, Host: "127.0.0.1", Port: 1,
 		PasswordCommand: `sh -c 'echo "refused hunter2" >&2; exit 3'`})
 	a.Connect(cn, nil)
@@ -187,7 +185,7 @@ func TestIdentityStderrNotAudited(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "u", Database: "d",
 		TLS: db.TLSVerifyFull, Identity: db.IdentityAWS, IdentityRegion: "eu-west-1",
 		Proxy: db.ProxyConfig{Kind: netproxy.SOCKS5, Host: "127.0.0.1", Port: 1, Password: "zzproxy-pass"}})
@@ -226,7 +224,7 @@ func TestEverySendIsTraffic(t *testing.T) {
 	a := newTestApp(t)
 	p := a.projects[0]
 	cn := a.addConn(p, db.Config{Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := newAppEditor(t, a, tt, cn, "SELECT 41 + 1 AS v;")
 	testutil.SetCaret(tt, q.Editor, len(q.Editor.Text())-2)
 	q.Run(query.RunStatement)
@@ -268,13 +266,14 @@ func TestEverySendIsTraffic(t *testing.T) {
 
 // The audit log hides traffic until its box is ticked.
 func TestAuditTrafficToggle(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	p := a.projects[0]
 	cfg := db.Config{ID: p.Prefix + "pg", Name: "pg", Engine: db.Postgres}
 	a.recordSent(&cfg, db.Sent{Text: "SELECT relname FROM pg_class", Took: 3 * time.Millisecond})
 	a.recordSent(&cfg, db.Sent{Text: "-- ping"})
 	a.RecordTyped(cfg, audit.TypedRun{Kind: audit.KindStatement, Sent: "SELECT 1"})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	a.openAudit()
 	v := a.dialogSlots.history.audit
 	testutil.WaitFor(t, tt, "the log", func() bool { return v.read })
@@ -297,7 +296,7 @@ func TestTrafficFollowsRename(t *testing.T) {
 	a := newTestApp(t)
 	p := a.projects[0]
 	cn := a.addConn(p, db.Config{Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "the connection", func() bool { return cn.DB() != nil })
 	cn.Config.Name, cn.Config.Env = "ledger", db.Production

@@ -20,6 +20,7 @@ import (
 )
 
 func TestErrorOffset(t *testing.T) {
+	t.Parallel()
 	stmt := "SELECT *\nFROM missing"
 	cases := []struct {
 		info db.ErrorInfo
@@ -61,6 +62,7 @@ func TestErrorOffset(t *testing.T) {
 // A failed statement shows its error with where it is, and Go to Error
 // selects the spot in the editor.
 func TestErrorPanelGoToError(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"}, 1100, 760, "SELECT 1;\n\nSELECT *\nFRM nowhere;")
 	at := strings.Index(q.Editor.Text(), "FRM")
 	testutil.SetCaret(tt, q.Editor, at)
@@ -89,6 +91,7 @@ func runWith(t *testing.T, tt *ui.Tester, q *Tab, at string, mode RunMode) {
 
 // ⌘↵ runs the statement around the caret, which blank lines delimit.
 func TestRunsStatementAtCaretAcrossBlankLines(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 1 AS one\n\nSELECT 2 AS two\nUNION ALL SELECT 3")
 	runWith(t, tt, q, "UNION", RunStatement)
 	if len(q.results) != 1 || q.results[0].sql != "SELECT 2 AS two\nUNION ALL SELECT 3" || len(q.results[0].view.Rows()) != 2 {
@@ -104,6 +107,7 @@ func TestRunsStatementAtCaretAcrossBlankLines(t *testing.T) {
 }
 
 func TestScriptStopsOrContinues(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 1;\nSELECT * FROM missing;\nSELECT 3;")
 	runWith(t, tt, q, "SELECT 1", RunScript)
 	if len(q.results) != 2 || q.results[1].err == "" || q.current() != q.results[1] {
@@ -119,6 +123,7 @@ func TestScriptStopsOrContinues(t *testing.T) {
 // With errors skipped, the statements after a failed one run, and each
 // shows its own outcome.
 func TestScriptContinuesPastFailedWrite(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT * FROM missing;\nCREATE TABLE t (a int);\nINSERT INTO t VALUES (1);\nSELECT count(*) AS n FROM t;")
 	a.Settings().ContinueOnError = true
 	runWith(t, tt, q, "SELECT *", RunScript)
@@ -138,6 +143,7 @@ func TestScriptContinuesPastFailedWrite(t *testing.T) {
 // Two statements on adjacent lines run in one step, each with its own
 // result, as a script and as a selection.
 func TestScriptTwoSelectsTwoResults(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "select 1 as a where 1 = 1;\nselect 2 as b where 2 = 2;")
 	runWith(t, tt, q, "select 1", RunScript)
 	if len(q.results) != 2 || len(q.results[0].view.Rows()) != 1 || len(q.results[1].view.Rows()) != 1 {
@@ -153,6 +159,7 @@ func TestScriptTwoSelectsTwoResults(t *testing.T) {
 
 // ⌘\ keeps the results shown; a plain run keeps only those pinned.
 func TestNewTabAndPinnedResults(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 1 AS a\n\nSELECT 2 AS b")
 	runWith(t, tt, q, "1 AS", RunStatement)
 	runWith(t, tt, q, "2 AS", RunNewTab)
@@ -191,6 +198,7 @@ func TestStatementTimeout(t *testing.T) {
 // Values ask before a run, are bound, and a ${var} that hides a write is
 // reviewed as one.
 func TestParametersBoundAndReviewed(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:", Env: db.Production}, 1000, 700, "SELECT :n + 1 AS v")
 	testutil.SetCaret(tt, q.Editor, strings.Index(q.Editor.Text(), "SELECT"))
 	q.Run(RunStatement)
@@ -233,6 +241,7 @@ func TestParametersBoundAndReviewed(t *testing.T) {
 
 // Explain on a selection explains it, never runs it.
 func TestExplainSelectionNeverRuns(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "CREATE TABLE t (a INT);\nINSERT INTO t VALUES (1);")
 	runWith(t, tt, q, "CREATE", RunScript)
 	q.Editor.SetText("-- connection: lite\n\nDELETE FROM t WHERE a = 1")
@@ -257,6 +266,7 @@ func TestExplainSelectionNeverRuns(t *testing.T) {
 // A production script asks before each write: Run, Skip, Run All, and a
 // destructive statement asks even after Run All.
 func TestProductionScriptConfirmsEachWrite(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q := openEditor(t, db.Config{ID: "prod", Name: "prod", Engine: db.SQLite, Database: ":memory:", Env: db.Production}, 1000, 700, "CREATE TABLE t (a INT);\nINSERT INTO t VALUES (1);\nINSERT INTO t VALUES (2);\nINSERT INTO t VALUES (3);\nDELETE FROM t;\nSELECT count(*) FROM t;")
 	testutil.SetCaret(tt, q.Editor, strings.Index(q.Editor.Text(), "CREATE"))
 	q.Run(RunScript)
@@ -296,6 +306,7 @@ func TestProductionScriptConfirmsEachWrite(t *testing.T) {
 
 // The editor's menu acts on the statement at the caret, or the selection.
 func TestEditorMenuActsOnSelection(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "select 'a' as x\n\nselect 2 as y")
 	if err := tt.RightClick("SQL editor"); err != nil {
 		t.Fatal(err)
@@ -330,6 +341,7 @@ func TestEditorMenuActsOnSelection(t *testing.T) {
 // Opening an editor on a short line of SQL does not offer completions as
 // if it had just been typed.
 func TestOpeningDoesNotComplete(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 1 AS v")
 	tt.Frame()
 	if q.Editor.State.CompletionsOpen() {
@@ -347,6 +359,7 @@ func TestOpeningDoesNotComplete(t *testing.T) {
 // A paste does not offer completions, however short; typing after it
 // does.
 func TestPasteDoesNotComplete(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 1 AS v")
 	tt.Frame()
 	tt.SetClipboard(" FR")
@@ -368,6 +381,7 @@ func TestPasteDoesNotComplete(t *testing.T) {
 // The completion popup shows over the window rather than inside the
 // editor: past the editor's bottom, over the results, it takes a click.
 func TestCompletionPopupPastEditor(t *testing.T) {
+	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 1")
 	q.editorPercent = 10
 	tt.Frame()
@@ -410,6 +424,7 @@ func TestCompletionPopupPastEditor(t *testing.T) {
 // A table completed in a query's FROM or JOIN takes a short alias, apart
 // from the statement's others; elsewhere, or with one after it, none.
 func TestCompletingTableAddsAlias(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "x.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	setup, _ := db.Open(context.Background(), db.Config{Name: "s", Engine: db.SQLite, Database: file}, nil)
@@ -446,6 +461,7 @@ func TestCompletingTableAddsAlias(t *testing.T) {
 // function with its parentheses, the caret between, unless they follow;
 // a table in FROM with an alias; each as one step of undo.
 func TestCompletionAcceptsAliasAndParens(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "x.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	setup, _ := db.Open(context.Background(), db.Config{Name: "s", Engine: db.SQLite, Database: file}, nil)
@@ -502,6 +518,7 @@ func TestCompletionAcceptsAliasAndParens(t *testing.T) {
 // A SELECT that writes shows its rows, unless it writes them INTO a table
 // or file: that one returns none, and runs for its count of rows.
 func TestWantsRowsForWritingSelects(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		engine db.Engine
 		sql    string
@@ -532,6 +549,7 @@ func TestWantsRowsForWritingSelects(t *testing.T) {
 // and what was typed when binding changed it; Explain sends what the
 // history keeps, EXPLAIN and all.
 func TestEditorAuditTypedAndSent(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT :n + 1 AS v")
 	last := func() audit.Event {
 		for i := len(a.Events) - 1; i >= 0; i-- {
@@ -569,6 +587,7 @@ func TestEditorAuditTypedAndSent(t *testing.T) {
 // The statement at the caret, and the one a ▶ runs with the caret put at
 // its start, are found past characters of several bytes.
 func TestRunStatementAtCaretMultibyte(t *testing.T) {
+	t.Parallel()
 	text := "SELECT '日本' AS a;\n\nSELECT 'é' AS b;\n\nSELECT '🎉' AS c;"
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, text)
 	last := func() string {
@@ -596,9 +615,10 @@ func TestRunStatementAtCaretMultibyte(t *testing.T) {
 // the editor's own \n lines are not a change, nor a conflict with the
 // file on disk.
 func TestSaveKeepsCRLF(t *testing.T) {
+	t.Parallel()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	path := filepath.Join(t.TempDir(), "crlf.sql")
 	disk := "-- connection: lite\r\n\r\nSELECT 1;\r\n"
 	if err := os.WriteFile(path, []byte(disk), 0o644); err != nil {

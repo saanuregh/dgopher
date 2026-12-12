@@ -7,16 +7,15 @@ import (
 	"dgopher/internal/testutil/servers"
 	"strings"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // The copy dialog connects a connection as it is chosen as the target.
 func TestCopyTargetConnectsAsChosen(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	lite := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	duck := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, lite)
 	a.openCopy(lite, "", "main", nil)
 	tt.Frame()
@@ -30,11 +29,12 @@ func TestCopyTargetConnectsAsChosen(t *testing.T) {
 // Tables copy into another engine, made there with their types mapped,
 // or into one there already, their rows added or replaced.
 func TestCopyTables(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	file := writeSQL(t, "x.sqlite", "")
 	lite := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
 	duck := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	for _, cn := range []*connection.Conn{lite, duck} {
 		connectNow(t, a, tt, cn)
 	}
@@ -73,7 +73,7 @@ func TestCopyTablesAcrossServers(t *testing.T) {
 	pg := addConn(a, testutil.PGConfig())
 	my := addConn(a, db.Config{ID: "my", Name: "my", Engine: db.MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password, Database: servers.MySQL.Database, Env: db.Development})
 	ch := addConn(a, db.Config{ID: "ch", Name: "ch", Engine: db.ClickHouse, Host: servers.Host, Port: servers.ClickHouse.Port, User: servers.ClickHouse.User, Password: servers.ClickHouse.Password, Env: db.Development})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	for _, cn := range []*connection.Conn{pg, my, ch} {
 		connectNow(t, a, tt, cn)
 	}

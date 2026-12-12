@@ -12,13 +12,12 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestDropFiles(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	dir := t.TempDir()
 	file := dir + "/dropped.sqlite"
 	os.WriteFile(file, nil, 0o600)

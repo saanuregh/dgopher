@@ -12,21 +12,20 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // The sheet's keys work from anywhere in it, and nothing behind it takes
 // them: the test and its stop, Save, the field of a failure, and the
 // search box.
 func TestSheetKeys(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	file := filepath.Join(t.TempDir(), "shop.sqlite")
 	if err := db.CreateFile(context.Background(), db.SQLite, file); err != nil {
 		t.Fatal(err)
 	}
 	lite := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:", Env: db.Development})
-	tt := ui.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(a.view, 1200, 840)
 	q := newAppEditor(t, a, tt, lite, "SELECT 1")
 	q.Path = writeSQL(t, "behind.sql", "-- as on disk")
 	tabs := a.current.tabs().Len()
@@ -94,15 +93,16 @@ func TestSheetKeys(t *testing.T) {
 // The welcome page has one way to a new connection, which says it takes
 // a server, a file or a pasted URL.
 func TestWelcomeHasOneConnectionCard(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "welcome")
 	if !tt.HasText("A server, a file, or a pasted URL") || tt.HasText("Paste a URL") || !tt.HasText("Try the sample") || !tt.HasText("Add a project folder") {
 		t.Fatalf("welcome: %q", tt.Texts())
 	}
 	a = newTestApp(t)
-	tt = ui.NewTester(a.view, 1200, 760)
+	tt = testutil.NewTester(a.view, 1200, 760)
 	tt.Frame()
 	if tt.HasText("Paste a URL…") || !tt.HasText("New Connection…") {
 		t.Fatalf("home: %q", tt.Texts())

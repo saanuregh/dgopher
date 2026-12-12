@@ -53,7 +53,7 @@ func silentPostgres(t *testing.T) db.Config {
 func TestDisconnectWhileConnectingDropsWaiters(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, silentPostgres(t))
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	ran := false
 	a.Connect(cn, func() { ran = true })
 	if cn.Status != connection.StatusConnecting {
@@ -109,9 +109,10 @@ func cancelledConnect(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn) 
 }
 
 func TestConnectCancel(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, silentPostgres(t))
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	slowConnect(t, a, tt, cn)
 	if !tt.HasText("Working") || !tt.HasText("connecting…") {
 		t.Fatalf("the status bar shows no work: %q", tt.Texts())
@@ -124,9 +125,10 @@ func TestConnectCancel(t *testing.T) {
 }
 
 func TestConnectCancelFromNavigator(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, silentPostgres(t))
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	slowConnect(t, a, tt, cn)
 	if err := tt.RightClick("silent"); err != nil {
 		t.Fatal(err)
@@ -140,9 +142,10 @@ func TestConnectCancelFromNavigator(t *testing.T) {
 
 // An editor open on the connection says so once its connect is cancelled.
 func TestConnectCancelFromEditor(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, silentPostgres(t))
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	slowConnect(t, a, tt, cn)
 	// As an editor restored with the workspace, open before its connection.
 	a.AddTab(query.New(a, cn, "", "query", "select 1"))
@@ -161,10 +164,11 @@ func TestConnectCancelFromEditor(t *testing.T) {
 // The editor's Connect button turns into Disconnect once connected, in
 // place, and back: disconnecting from there keeps the editor.
 func TestEditorConnectTurnsToDisconnect(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	// DuckDB, whose editor has a schema menu once connected.
 	cn := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1100, 400)
+	tt := testutil.NewTester(a.view, 1100, 400)
 	q := query.New(a, cn, "", "query", "SELECT 1;")
 	a.AddTab(q)
 	tt.Frame()
@@ -194,10 +198,11 @@ func TestEditorConnectTurnsToDisconnect(t *testing.T) {
 // Switching reopens the file on the connection it names, in the editor's
 // place.
 func TestSwitchConnection(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	alpha := addConn(a, db.Config{ID: "alpha", Name: "alpha", Engine: db.SQLite, Database: ":memory:"})
 	beta := addConn(a, db.Config{ID: "beta", Name: "beta", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.NewQueryTab(alpha, "", "SELECT 1;")
 	testutil.WaitFor(t, tt, "the editor", func() bool { _, ok := a.ActiveTab().(*query.Tab); return ok })
 	a.NewQueryTab(alpha, "", "SELECT 2;")
@@ -225,11 +230,12 @@ func TestSwitchConnection(t *testing.T) {
 // A shared connection asks before its first connect, and again when the
 // project file sends it elsewhere.
 func TestSharedConnectionAsksBeforeConnecting(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	file := writeSQL(t, "shared.sqlite", "")
 	cn := addConn(a, db.Config{ID: "s", Name: "shared", Engine: db.SQLite, Database: file})
 	a.settings.TrustedShared = nil // as if it arrived in a pull
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.Connect(cn, nil)
 	if asked(a, stepAgree) == nil || cn.Status != connection.StatusIdle {
 		t.Fatalf("connected without asking: status %v", cn.Status)
@@ -257,7 +263,7 @@ func TestLateConnectIsDropped(t *testing.T) {
 	a := newTestApp(t)
 	file := writeSQL(t, "late.sqlite", "")
 	cn := addConn(a, db.Config{ID: "late", Name: "late", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.Connect(cn, nil)
 	a.disconnect(cn) // before the connect's result is applied
 	time.Sleep(300 * time.Millisecond)
@@ -270,6 +276,7 @@ func TestLateConnectIsDropped(t *testing.T) {
 
 // On, a connection opens as DGopher starts, with nothing shown.
 func TestAutoConnectAtStart(t *testing.T) {
+	t.Parallel()
 	a, st := newAppWithProject(t, "p")
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "x.sqlite"), nil, 0o600)
@@ -279,7 +286,7 @@ func TestAutoConnectAtStart(t *testing.T) {
 	a.saveProject(a.projects[0])
 
 	b := startApp(t, st)
-	tt := ui.NewTester(b.view, 1000, 700)
+	tt := testutil.NewTester(b.view, 1000, 700)
 	auto, lazy := b.connByID(b.projects[0].Prefix+"lite"), b.connByID(b.projects[0].Prefix+"lazy")
 	testutil.WaitFor(t, tt, "the auto-connect", func() bool { return auto.Status == connection.StatusConnected })
 	if lazy.Status != connection.StatusIdle {
@@ -290,12 +297,13 @@ func TestAutoConnectAtStart(t *testing.T) {
 // An auto-connect that fails as DGopher starts raises no dialog: the
 // connection is marked failed and the failure is in the notifications.
 func TestAutoConnectAtStartFailsQuietly(t *testing.T) {
+	t.Parallel()
 	a, st := newAppWithProject(t, "p")
 	addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x", AutoConnect: true})
 	a.saveProject(a.projects[0])
 
 	b := startApp(t, st)
-	tt := ui.NewTester(b.view, 1000, 700)
+	tt := testutil.NewTester(b.view, 1000, 700)
 	cn := b.connByID(b.projects[0].Prefix + "pg")
 	testutil.WaitFor(t, tt, "the failed auto-connect", func() bool { return cn.Status == connection.StatusFailed })
 	tt.Frame()

@@ -20,7 +20,7 @@ func schemaApp(t *testing.T) (*App, *ui.Tester, *connection.Conn) {
 	a := newTestApp(t)
 	file := writeSQL(t, "p.sqlite", "")
 	cn := addConn(a, db.Config{ID: "wh", Name: "warehouse", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	connectNow(t, a, tt, cn)
 	// As a server of several schemas reports them.
 	cn.Schemas[""] = []string{"analytics", "audit", "public", "sales"}
@@ -44,6 +44,7 @@ func schemaRows(a *App) []string {
 // until some are, and says how many on the connection's row; the choice
 // is the user's own, kept for the next run and not in the project's file.
 func TestSchemaPickerShowsOnlyTheSchemasTicked(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := schemaApp(t)
 	if got := schemaRows(a); !slices.Equal(got, []string{"analytics", "audit", "public", "sales"}) {
 		t.Fatalf("before any choice the tree shows %q", got)
@@ -100,6 +101,7 @@ func TestSchemaPickerShowsOnlyTheSchemasTicked(t *testing.T) {
 // The dialog shows nothing with no schema ticked: a tree without schemas
 // would read as a server without any.
 func TestSchemaPickerNeedsOneSchema(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := schemaApp(t)
 	a.openSchemaPicker(cn, "")
 	tt.Frame()

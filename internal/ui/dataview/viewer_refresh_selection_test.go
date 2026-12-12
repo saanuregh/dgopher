@@ -39,6 +39,7 @@ func reloadAndWait(t *testing.T, tt *ui.Tester, v *Viewer) {
 
 // Rows moved or gone between reads: the rows chosen are found by their key.
 func TestRefreshKeepsSelectionByKey(t *testing.T) {
+	t.Parallel()
 	_, tt, tb, file := openNumbers(t, 5, 100)
 	v := tb.view
 	g := v.grid
@@ -64,6 +65,7 @@ func TestRefreshKeepsSelectionByKey(t *testing.T) {
 
 // Without a key, the rows chosen keep their places, up to the rows read.
 func TestRefreshKeepsSelectionByPosition(t *testing.T) {
+	t.Parallel()
 	_, tt, tb, file := openSQLite(t, 100, db.Object{Schema: "main", Name: "log", Kind: db.KindTable, Rows: -1}, func(d *db.DB) {
 		d.SQL.Exec("CREATE TABLE log (code TEXT, note TEXT)")
 		d.SQL.Exec("INSERT INTO log VALUES ('a','x'),('b','y'),('c','z'),('d','w'),('e','v')")

@@ -10,6 +10,7 @@ import (
 // A table and a column are renamed from the navigator, through the
 // policy: at once in development, once agreed on production.
 func TestRenameInDatabase(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, _ := liteApp(t, db.Development)
 	if _, err := cn.DB().SQL.Exec(`CREATE TABLE orders (id INTEGER PRIMARY KEY, total REAL)`); err != nil {
 		t.Fatal(err)

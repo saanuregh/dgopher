@@ -46,6 +46,7 @@ var notAudited = map[string]string{
 // call whose receiver text says it is the app's own state ("state", "st.",
 // "Local") or a catalog read is not a send.
 func TestEverySendIsAudited(t *testing.T) {
+	t.Parallel()
 	fset := token.NewFileSet()
 	var unrecorded []string
 	found := map[string]bool{}

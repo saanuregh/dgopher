@@ -61,9 +61,11 @@ func cleartextAsker(t *testing.T, ln net.Listener, got chan<- string) {
 // A mode that checks no certificate, prefer or require, cannot tell the
 // server from one in the middle: neither may have the password as it is.
 func TestTLSUnverifiedRefusesCleartextPassword(t *testing.T) {
+	t.Parallel()
 	const password = "not-a-real-password-7"
 	for _, mode := range []TLSMode{TLSPrefer, TLSRequire} {
 		t.Run(string(mode), func(t *testing.T) {
+			t.Parallel()
 			ln, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)

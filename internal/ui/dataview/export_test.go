@@ -22,6 +22,7 @@ import (
 )
 
 func TestExportFileNamePattern(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 8, 14, 5, 6, 0, time.UTC)
 	if got := expandPattern("${table}_${timestamp}", "orders", "prod", now); got != "orders_20261008-140506" {
 		t.Fatalf("got %q", got)
@@ -32,6 +33,7 @@ func TestExportFileNamePattern(t *testing.T) {
 }
 
 func TestExportRefusesWrites(t *testing.T) {
+	t.Parallel()
 	cn := &connection.Conn{Config: db.Config{Engine: db.SQLite}}
 	if rerunReason(ExportSource{Conn: cn, SQL: "SELECT 1"}) != "" {
 		t.Fatal("a read is refused")
@@ -72,7 +74,7 @@ func exportHost(t *testing.T) (*FakeHost, *ui.Tester, ExportSource) {
 	setup.SQL.Exec("WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM r WHERE i < 1200) INSERT INTO n SELECT i, 'row ' || i FROM r")
 	setup.Close()
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(a.View, 1100, 760)
+	tt := testutil.NewTester(a.View, 1100, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	const query = "SELECT * FROM n ORDER BY i"
@@ -110,6 +112,7 @@ func runExportTo(t *testing.T, a *FakeHost, tt *ui.Tester, src ExportSource, for
 
 // An export runs the statement again for every row, not only those read.
 func TestExportReRunsFullQuery(t *testing.T) {
+	t.Parallel()
 	a, tt, src := exportHost(t)
 	path := runExportTo(t, a, tt, src, export.CSV, true)
 	data, err := os.ReadFile(path)
@@ -132,6 +135,7 @@ func TestExportReRunsFullQuery(t *testing.T) {
 }
 
 func TestExportParquet(t *testing.T) {
+	t.Parallel()
 	a, tt, src := exportHost(t)
 	path := runExportTo(t, a, tt, src, export.Parquet, true)
 	d, err := db.Open(context.Background(), db.Config{Name: "d", Engine: db.DuckDB, Database: ":memory:"}, nil)
@@ -155,6 +159,7 @@ func TestExportParquet(t *testing.T) {
 // A statement run again stops at the export's limit, and the export says
 // that rows were left; at a limit the rows do not reach, it says nothing.
 func TestExportStopsAtItsLimit(t *testing.T) {
+	t.Parallel()
 	a, tt, src := exportHost(t)
 	for _, c := range []struct {
 		limit   int
@@ -187,6 +192,7 @@ func TestExportStopsAtItsLimit(t *testing.T) {
 }
 
 func TestExportExcel(t *testing.T) {
+	t.Parallel()
 	a, tt, src := exportHost(t)
 	path := runExportTo(t, a, tt, src, export.XLSX, true)
 	zr, err := zip.OpenReader(path)
@@ -212,6 +218,7 @@ func TestExportExcel(t *testing.T) {
 // Tables chosen export each to a file of its own, its INSERTs into its
 // own name; the limit stops each; one left out is not written.
 func TestExportTables(t *testing.T) {
+	t.Parallel()
 	a, tt, src := exportHost(t)
 	for _, q := range []string{"CREATE TABLE m (x TEXT)", "INSERT INTO m VALUES ('a'), ('b')", "CREATE TABLE skipped (y)"} {
 		if _, err := src.Conn.DB().SQL.Exec(q); err != nil {
@@ -255,6 +262,7 @@ func TestExportTables(t *testing.T) {
 // The formula guard is off at first; once chosen, the next export keeps
 // it, and the file's text is guarded.
 func TestFormulaGuardRemembered(t *testing.T) {
+	t.Parallel()
 	a, tt, src := exportHost(t)
 	src.SQL, src.Name, src.RowsRead, src.Read = "SELECT '=1+1' AS f, -5 AS n", "guarded", nil, 0
 	OpenExport(a, src)
@@ -278,6 +286,7 @@ func TestFormulaGuardRemembered(t *testing.T) {
 }
 
 func TestDuckDBExportStyle(t *testing.T) {
+	t.Parallel()
 	cn := &connection.Conn{Config: db.Config{Engine: db.DuckDB}}
 	if got := SQLOptionsFor(cn, "", "t").Engine; got != db.DuckDB {
 		t.Fatalf("DuckDB exports in style %q", got)
@@ -287,6 +296,7 @@ func TestDuckDBExportStyle(t *testing.T) {
 // A source's schema qualifies the table of the SQL INSERTs; cleared, the
 // table goes bare; each table of Export Tables keeps its own schema.
 func TestExportSQLNamesSchema(t *testing.T) {
+	t.Parallel()
 	a, tt, src := exportHost(t)
 	src.Schema = "s"
 	path := runExportTo(t, a, tt, src, export.SQL, false)
@@ -335,6 +345,7 @@ func TestExportSQLNamesSchema(t *testing.T) {
 // An export to a folder that does not exist stops before it reads a row,
 // rather than after, when a Parquet file is written.
 func TestExportToMissingFolder(t *testing.T) {
+	t.Parallel()
 	a, tt, src := exportHost(t)
 	OpenExport(a, src)
 	x := a.dialogs.export
@@ -374,6 +385,7 @@ func TestExportDefaultFolder(t *testing.T) {
 // dialog says why under the file name and refuses, writing nothing, when
 // the name lacks ${table} or two tables' names clean to the same file.
 func TestExportTablesRefuseOneFileName(t *testing.T) {
+	t.Parallel()
 	a, tt, src := exportHost(t)
 	if _, err := src.Conn.DB().SQL.Exec(`CREATE TABLE m (x TEXT); INSERT INTO m VALUES ('a'); CREATE TABLE "a:b" (y); CREATE TABLE "a/b" (y)`); err != nil {
 		t.Fatal(err)

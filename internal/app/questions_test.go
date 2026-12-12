@@ -15,8 +15,9 @@ import (
 // Reading a table again with a change pending asks first, in the app's
 // own dialog; Discard drops the change and reads the rows.
 func TestPendingChangesDialog(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(a.view, 1280, 800)
 	a.openSample()
 	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
 	cn := a.current.tabs().At(0).(*query.Tab).Conn
@@ -55,8 +56,9 @@ func TestPendingChangesDialog(t *testing.T) {
 // Escape answers the pending-changes question as Cancel does: what asked
 // is undone, nothing is applied or dropped.
 func TestPendingChangesEscapeCancels(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(a.view, 1280, 800)
 	var answers []string
 	a.AskPending(1, func() { answers = append(answers, "apply") }, func() { answers = append(answers, "discard") }, func() { answers = append(answers, "cancel") })
 	tt.Frame()
@@ -73,9 +75,10 @@ func TestPendingChangesEscapeCancels(t *testing.T) {
 // Escape on a question to close leaves things as they are: it neither
 // closes nor, with transactions open, commits or rolls them back.
 func TestCloseQuestionEscapeClosesNothing(t *testing.T) {
+	t.Parallel()
 	for _, txs := range [][]txHolder{nil, {nil}} {
 		a := newTestApp(t)
-		tt := ui.NewTester(a.view, 1280, 800)
+		tt := testutil.NewTester(a.view, 1280, 800)
 		closed := false
 		a.closing = &closeRequest{open: true, title: "Close the tab?", reason: "Its work goes.", onClose: func() { closed = true }, txs: txs}
 		tt.Frame()
@@ -94,10 +97,11 @@ func TestCloseQuestionEscapeClosesNothing(t *testing.T) {
 // Discard that asks the next question keeps it on screen, and the run
 // starts after the last answer.
 func TestPendingChangesOfTwoResults(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	file := writeSQL(t, "two.sqlite", "")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(a.view, 1280, 800)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected && cn.DefaultSchema != "" })
 	cn.DB().SQL.Exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT)")

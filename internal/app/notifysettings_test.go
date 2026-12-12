@@ -6,8 +6,6 @@ import (
 
 	"dgopher/internal/settings"
 	"dgopher/internal/testutil"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // The Notifications page chooses, for long work and for work at risk,
@@ -15,7 +13,7 @@ import (
 // Results page no longer has the setting.
 func TestNotificationsPage(t *testing.T) {
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.settingsDialog.open = true
 	a.settingsDialog.page = slices.Index(settingsPages, "Notifications")
 	testutil.WaitFor(t, tt, "the page", func() bool { return tt.HasText("When work is at risk") && tt.HasText("Long work takes") })

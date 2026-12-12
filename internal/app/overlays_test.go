@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"dgopher/internal/db"
+	"dgopher/internal/testutil"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -12,8 +13,9 @@ import (
 // the later in the drawing order whichever opened first, and leaves the
 // other open.
 func TestEscapeClosesTopOverlayOnly(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(a.view, 1000, 900)
 	a.dialogSlots.keys = &keysEditor{open: true}
 	a.dialogSlots.renaming = &renameForm{open: true, title: "Rename x", name: "x", rename: func(string) error { return nil }}
 	tt.Frame()
@@ -36,9 +38,10 @@ func TestEscapeClosesTopOverlayOnly(t *testing.T) {
 // A dialog closed while its work is under way, as a file of SQL being
 // read, cancels that work and is gone.
 func TestClosingOverlayCancelsItsWork(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "o.sqlite", "")})
-	tt := ui.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(a.view, 1000, 900)
 	for _, c := range []struct {
 		name string
 		open func(cancel func())

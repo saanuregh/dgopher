@@ -12,6 +12,7 @@ import (
 )
 
 func TestFileSectionReadFilesCache(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	now := time.Now()
 	a.projectFiles.now = func() time.Time { return now }
@@ -61,6 +62,7 @@ func TestFileSectionReadFilesCache(t *testing.T) {
 }
 
 func TestBookmarkMissingCache(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	now := time.Now()
 	a.projectFiles.now = func() time.Time { return now }
@@ -103,6 +105,7 @@ func TestBookmarkMissingCache(t *testing.T) {
 }
 
 func TestConnFormFileErrorCache(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	pathA := filepath.Join(dir, "a.sqlite")
 	pathB := filepath.Join(dir, "b.sqlite")

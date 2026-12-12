@@ -15,6 +15,7 @@ var oracleEditorConfig = db.Config{ID: "ora", Name: "ora", Engine: db.Oracle, Ho
 
 // Oracle finds an unquoted name in upper case, a quoted one as written.
 func TestOracleMatchName(t *testing.T) {
+	t.Parallel()
 	names := []string{"ORDERS", "Orders", "orders", "LINES"}
 	for _, c := range []struct {
 		name   string
@@ -29,6 +30,7 @@ func TestOracleMatchName(t *testing.T) {
 
 // Oracle explains, and measures a statement that reads by running it.
 func TestOracleExplains(t *testing.T) {
+	t.Parallel()
 	h := newFakeQueryHost(t)
 	cn := h.AddConn(db.Config{ID: "x", Name: "x", Engine: db.Oracle, Host: "h"})
 	q := New(h, cn, "", "query", "SELECT 1 FROM dual")

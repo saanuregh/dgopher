@@ -30,6 +30,7 @@ func sqlsOf(sts []connection.TxStatement) []string {
 // within a run ends it, and the statements after it begin the next.
 // Ending the transaction keeps its statements as the previous ones.
 func TestTxLogFollowsRuns(t *testing.T) {
+	t.Parallel()
 	a, tt, q, _ := txApp(t, 0)
 	if got := sqlsOf(q.Log().Statements()); !slices.Equal(got, []string{"INSERT INTO t VALUES (1)"}) {
 		t.Fatalf("log %q", got)
@@ -60,9 +61,10 @@ func TestTxLogFollowsRuns(t *testing.T) {
 // On a connection every session shares, a tab that runs inside another's
 // transaction logs what it ran there, until the transaction ends.
 func TestTxLogSharedInside(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	owner := newAppEditor(t, a, tt, cn, "CREATE TABLE t (a INT);\n\nBEGIN;\n\nINSERT INTO t VALUES (1);\n\nCOMMIT;")
 	runAt(t, tt, owner, "CREATE", query.RunStatement)
 	runAt(t, tt, owner, "BEGIN", query.RunStatement)
@@ -120,6 +122,7 @@ func secondTx(t *testing.T, a *App, tt *ui.Tester, env db.Environment) (*query.T
 }
 
 func TestPendingTxShowsTransactions(t *testing.T) {
+	t.Parallel()
 	a, tt, q, _ := txApp(t, 0)
 	pendingTab(t, a, tt)
 	for _, want := range []string{"lite", q.Title(), "INSERT INTO t VALUES (1)", "1 changed", "1 open"} {
@@ -130,8 +133,9 @@ func TestPendingTxShowsTransactions(t *testing.T) {
 }
 
 func TestPendingTxEmpty(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	pendingTab(t, a, tt)
 	if !testutil.HasTextContaining(tt, "No open transactions") {
 		t.Fatalf("no empty state: %q", tt.Texts())
@@ -141,6 +145,7 @@ func TestPendingTxEmpty(t *testing.T) {
 // The command, the palette and the indicator's menu open one tab, and
 // focus it after.
 func TestPendingTxOpensOnce(t *testing.T) {
+	t.Parallel()
 	a, tt, _, _ := txApp(t, 0)
 	n := a.current.tabs().Len()
 	a.openPendingTx()
@@ -156,6 +161,7 @@ func TestPendingTxOpensOnce(t *testing.T) {
 }
 
 func TestPendingTxCommitKey(t *testing.T) {
+	t.Parallel()
 	a, tt, _, file := txApp(t, 0)
 	pendingTab(t, a, tt)
 	tt.Key(0, ui.KeyC)
@@ -166,6 +172,7 @@ func TestPendingTxCommitKey(t *testing.T) {
 }
 
 func TestPendingTxRollbackKey(t *testing.T) {
+	t.Parallel()
 	a, tt, q, file := txApp(t, 0)
 	secondTx(t, a, tt, db.Production)
 	pendingTab(t, a, tt)
@@ -182,6 +189,7 @@ func TestPendingTxRollbackKey(t *testing.T) {
 }
 
 func TestPendingTxProductionAsks(t *testing.T) {
+	t.Parallel()
 	a, tt, q, file := txApp(t, 0)
 	q.Conn.Config.Env = db.Production // after the write, which production would ask about
 	p := pendingTab(t, a, tt)
@@ -204,6 +212,7 @@ func TestPendingTxProductionAsks(t *testing.T) {
 }
 
 func TestPendingTxSeveralAsk(t *testing.T) {
+	t.Parallel()
 	a, tt, _, file := txApp(t, 0)
 	_, file2 := secondTx(t, a, tt, db.Development)
 	p := pendingTab(t, a, tt)
@@ -221,9 +230,10 @@ func TestPendingTxSeveralAsk(t *testing.T) {
 // A transaction an error aborted only rolls back: its commit is refused,
 // saying why, and nothing is sent.
 func TestPendingTxAbortedRefusesCommit(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := newAppEditor(t, a, tt, cn, "CREATE TABLE t (a INT PRIMARY KEY);\n\nBEGIN;\n\nINSERT INTO t VALUES (1);\n\nINSERT INTO t VALUES (1);")
 	runAt(t, tt, q, "CREATE", query.RunStatement)
 	runAt(t, tt, q, "BEGIN", query.RunStatement)
@@ -244,6 +254,7 @@ func TestPendingTxAbortedRefusesCommit(t *testing.T) {
 
 // The indicator's menu starts with the item that opens the tab.
 func TestIndicatorOpensPendingTx(t *testing.T) {
+	t.Parallel()
 	a, tt, _, _ := txApp(t, 0)
 	tt.Frame()
 	if err := tt.Click("1 open transaction"); err != nil {
@@ -261,6 +272,7 @@ func TestIndicatorOpensPendingTx(t *testing.T) {
 
 // ⌘C copies what the transaction ran as a script to run again.
 func TestPendingTxCopiesStatements(t *testing.T) {
+	t.Parallel()
 	a, tt, _, _ := txApp(t, 0)
 	var copied string
 	a.system.clipboard = func(s string) { copied = s }
@@ -285,6 +297,7 @@ func pendingRowOf(p *pendingTxTab, h txHolder) *pendingRow {
 // A tab closed with Roll Back and Close takes its row's transaction with
 // it: the row ends, and no action reaches it.
 func TestPendingTxClosedTabEnds(t *testing.T) {
+	t.Parallel()
 	a, tt, q, _ := txApp(t, 0)
 	p := pendingTab(t, a, tt)
 	a.closeTabOf(q)
@@ -305,6 +318,7 @@ func TestPendingTxClosedTabEnds(t *testing.T) {
 // Shown again after being hidden, the tab drops the rows that ended,
 // there or meanwhile, so none shows a later transaction's statements.
 func TestPendingTxHiddenDropsEnded(t *testing.T) {
+	t.Parallel()
 	a, tt, q, _ := txApp(t, 0)
 	p := pendingTab(t, a, tt)
 	first := pendingRowOf(p, q)
@@ -324,9 +338,10 @@ func TestPendingTxHiddenDropsEnded(t *testing.T) {
 // On a connection every session shares, the owner's row keeps the
 // statements of the tabs that ran inside its transaction once it ends.
 func TestPendingTxSharedKeepsInsidersWhenEnded(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	owner := newAppEditor(t, a, tt, cn, "CREATE TABLE t (a INT);\n\nBEGIN;\n\nINSERT INTO t VALUES (1);")
 	runAt(t, tt, owner, "CREATE", query.RunStatement)
 	runAt(t, tt, owner, "BEGIN", query.RunStatement)
@@ -352,6 +367,7 @@ func TestPendingTxSharedKeepsInsidersWhenEnded(t *testing.T) {
 
 // A transaction the idle limit rolled back says so.
 func TestPendingTxIdleRollbackNamed(t *testing.T) {
+	t.Parallel()
 	a, tt, q, _ := txApp(t, 13)
 	p := pendingTab(t, a, tt)
 	testutil.WaitFor(t, tt, "the warning", func() bool { return a.idleWarn != nil })
@@ -367,6 +383,7 @@ func TestPendingTxIdleRollbackNamed(t *testing.T) {
 // The title bar's button says when an open transaction is on production,
 // or failed, without opening its menu.
 func TestIndicatorShowsRisk(t *testing.T) {
+	t.Parallel()
 	_, tt, q, _ := txApp(t, 0)
 	tt.Frame()
 	if testutil.HasTextContaining(tt, "PROD") {
@@ -380,7 +397,7 @@ func TestIndicatorShowsRisk(t *testing.T) {
 
 	b := newTestApp(t)
 	cn := addConn(b, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tb := ui.NewTester(b.view, 1000, 700)
+	tb := testutil.NewTester(b.view, 1000, 700)
 	d := newAppEditor(t, b, tb, cn, "CREATE TABLE t (a INT PRIMARY KEY);\n\nBEGIN;\n\nINSERT INTO t VALUES (1);\n\nINSERT INTO t VALUES (1);")
 	runAt(t, tb, d, "CREATE", query.RunStatement)
 	runAt(t, tb, d, "BEGIN", query.RunStatement)
@@ -397,6 +414,7 @@ func TestIndicatorShowsRisk(t *testing.T) {
 // A script that commits midway ends its row's transaction, and the
 // statements after the COMMIT begin a new row.
 func TestPendingTxCommitMidScript(t *testing.T) {
+	t.Parallel()
 	a, tt, q, file := txApp(t, 0)
 	p := pendingTab(t, a, tt)
 	first := pendingRowOf(p, q)
@@ -431,6 +449,7 @@ func TestPendingTxCommitMidScript(t *testing.T) {
 // ⌘C leaves out a statement whose text is not the one that ran: a secret
 // hidden, or the text cut.
 func TestPendingTxCopyLeavesOutHidden(t *testing.T) {
+	t.Parallel()
 	a, tt, q, _ := txApp(t, 0)
 	q.Log().Add(connection.TxStatement{SQL: "UPDATE t SET a = 2 WHERE note = 'password=hunter2'", Rows: 1, Writes: true}, db.TxOpen)
 	var copied string
@@ -445,6 +464,7 @@ func TestPendingTxCopyLeavesOutHidden(t *testing.T) {
 
 // A busy row says how long its statement has run.
 func TestPendingTxRunningClock(t *testing.T) {
+	t.Parallel()
 	a, tt, q, _ := txApp(t, 0)
 	pendingTab(t, a, tt)
 	q.Running = true // as a long statement in the transaction

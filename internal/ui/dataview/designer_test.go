@@ -21,7 +21,7 @@ func designHost(t *testing.T) (*FakeHost, *ui.Tester, *connection.Conn) {
 	file := filepath.Join(t.TempDir(), "x.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(a.View, 1300, 800)
+	tt := testutil.NewTester(a.View, 1300, 800)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, q := range []string{`CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT, price TEXT)`,
@@ -36,6 +36,7 @@ func designHost(t *testing.T) (*FakeHost, *ui.Tester, *connection.Conn) {
 // The structure of a table changes in its form, once its SQL is
 // reviewed; the table's tab then shows it as it now is, its rows kept.
 func TestEditStructure(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := designHost(t)
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}, PageStructure)
 	tb := a.Tabs[0].(*TableTab)
@@ -80,6 +81,7 @@ func TestEditStructure(t *testing.T) {
 
 // A read-only connection's table offers no form.
 func TestEditStructureReadOnly(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := designHost(t)
 	cn.Config.ReadOnly = true
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}, PageStructure)
@@ -95,6 +97,7 @@ func TestEditStructureReadOnly(t *testing.T) {
 // A new table is designed in a tab of its own, which becomes the
 // table's once it is made.
 func TestNewTable(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := designHost(t)
 	OpenNewTable(a, cn, "", "main")
 	nt := a.Tabs[0].(*TableDesignTab)
@@ -136,6 +139,7 @@ func TestNewTable(t *testing.T) {
 // The table form on a model's table saves to the model, not a database;
 // an index the engine wrote is kept as written, not changed.
 func TestModelTableForm(t *testing.T) {
+	t.Parallel()
 	h := NewFakeHost(t)
 	var saved []db.TableDesign
 	start := db.TableDesign{Schema: "public", Name: "orders", Columns: []db.ColumnDesign{{Name: "id", Type: "bigint", PrimaryKey: true}},
@@ -155,6 +159,7 @@ func TestModelTableForm(t *testing.T) {
 // A referential action and its label in the form map to each other; an
 // unknown one shows as the default.
 func TestReferentialActions(t *testing.T) {
+	t.Parallel()
 	if want := []string{"Default", "Restrict", "Cascade", "Set null", "Set default"}; !slices.Equal(actionLabels, want) {
 		t.Fatalf("labels %q", actionLabels)
 	}
@@ -184,6 +189,7 @@ func TestReferentialActions(t *testing.T) {
 // grid's, and cells that take the window's width, where a form of boxes
 // took a row and a half each and left half the window empty.
 func TestDesignColumnsAreAGrid(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := designHost(t)
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}, PageStructure)
 	tb := a.Tabs[0].(*TableTab)

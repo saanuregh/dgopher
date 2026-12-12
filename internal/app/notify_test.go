@@ -14,14 +14,13 @@ import (
 	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/host"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // An older DGopher saved 0 seconds for never: it starts with long work
 // off and the time back at 10 seconds. The alerts chosen survive a
 // restart, and one this version does not know reads as both.
 func TestNotifySettingsMigrate(t *testing.T) {
+	t.Parallel()
 	st, err := store.Open(t.TempDir(), storetest.MemorySecrets())
 	if err != nil {
 		t.Fatal(err)
@@ -79,9 +78,10 @@ func mustStore(t *testing.T) *store.Store {
 // risk is not. The settings choose a notification, a sound, both or
 // nothing, and a click brings the tab forward in its own window.
 func TestNotify(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.NewQueryTab(cn, "", "SELECT 1")
 	a.NewQueryTab(cn, "", "SELECT 2")
 	testutil.WaitFor(t, tt, "the editors", func() bool { return a.main.tabs().Len() == 2 })
@@ -162,6 +162,7 @@ func titles(got []alerting) []string {
 // then that it did, in the same notification; long work's setting does
 // not silence it.
 func TestIdleTxNotifiesAtRisk(t *testing.T) {
+	t.Parallel()
 	a, tt, q, _ := txApp(t, 13)
 	got := recordAlerts(a) // long work tells too, but not of the rollback the app made
 	testutil.WaitFor(t, tt, "the warning", func() bool { return a.idleWarn != nil })
@@ -178,6 +179,7 @@ func TestIdleTxNotifiesAtRisk(t *testing.T) {
 
 // A tunnel lost under a connection tells at once.
 func TestRouteLostNotifiesAtRisk(t *testing.T) {
+	t.Parallel()
 	a, tt, q, _ := txApp(t, 0)
 	got := recordAlerts(a)
 	cn := q.Conn
@@ -192,6 +194,7 @@ func TestRouteLostNotifiesAtRisk(t *testing.T) {
 
 // Work lost while the computer slept tells at once.
 func TestLostAfterWakeNotifiesAtRisk(t *testing.T) {
+	t.Parallel()
 	a, tt, q := lostTxApp(t)
 	got := recordAlerts(a)
 	a.checkConnectionsAfterWake()
@@ -203,10 +206,11 @@ func TestLostAfterWakeNotifiesAtRisk(t *testing.T) {
 
 // A connect that fails tells of it, as long work.
 func TestConnectFailureNotifies(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	got := recordAlerts(a)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
 	if slices.Index(titles(*got), "Could not connect pg") < 0 {
@@ -216,11 +220,12 @@ func TestConnectFailureNotifies(t *testing.T) {
 
 // Reading rows to compare tells of its end.
 func TestRowCompareReadNotifies(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	got := recordAlerts(a)
 	lite := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	duck := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	for _, cn := range []*connection.Conn{lite, duck} {
 		connectNow(t, a, tt, cn)
 	}
@@ -245,6 +250,7 @@ func TestRowCompareReadNotifies(t *testing.T) {
 
 // Generating a script tells of its end.
 func TestGenerateNotifies(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, _ := liteApp(t, "")
 	got := recordAlerts(a)
 	mustExec(t, cn.DB(), `CREATE TABLE orders (id INTEGER PRIMARY KEY)`)
@@ -264,7 +270,7 @@ func TestRestoreFailureTitle(t *testing.T) {
 	got := recordAlerts(a)
 	t.Setenv("TMPDIR", t.TempDir())
 	cn := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, cn)
 	a.openBackup(cn, "", true)
 	b := a.dialogSlots.backup

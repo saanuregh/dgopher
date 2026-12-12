@@ -7,6 +7,7 @@ import (
 )
 
 func TestColumnIsNumeric(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name        string
 		typ         string

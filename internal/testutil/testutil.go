@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,6 +27,28 @@ import (
 func PostgresFeatureNotSupported(err error) bool {
 	var pe *pgconn.PgError
 	return errors.As(err, &pe) && pe.Code == "0A000"
+}
+
+// newTesterMu serializes ui.NewTester construction to work around MyGo's
+// unsynchronized lazy MYGO_FRAME_STATS read in ui.newRuntime
+// (ui/runtime.go:703-704). Proper fix: synchronize frameStatsOn/Threshold
+// upstream in MyGo (1.0). Once constructed, each Tester owns its own
+// text.System and runs frames concurrently without races.
+var newTesterMu sync.Mutex
+
+// NewTester creates a headless ui.Tester safely from parallel tests.
+func NewTester(view func(*ui.Context), width, height int) *ui.Tester {
+	newTesterMu.Lock()
+	defer newTesterMu.Unlock()
+	return ui.NewTester(view, width, height)
+}
+
+// NewTesterWith creates a headless ui.Tester with options safely from
+// parallel tests.
+func NewTesterWith(view func(*ui.Context), width, height int, opts ui.TesterOptions) *ui.Tester {
+	newTesterMu.Lock()
+	defer newTesterMu.Unlock()
+	return ui.NewTesterWith(view, width, height, opts)
 }
 
 // WaitFor draws frames until cond holds, then lets the motion that came

@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"dgopher/internal/keymap"
@@ -94,7 +95,10 @@ var (
 var systemFontFamilies = ui.FontFamilies
 
 // The font suggestions, made the first time Settings shows them.
-var monoFamilies, uiFamilies []string
+var (
+	fontFamiliesMu           sync.Mutex
+	monoFamilies, uiFamilies []string
+)
 
 // fontFamilySuggestions gives the editor's suggestions, the monospaced
 // families, and the interface's, every family.
@@ -158,9 +162,12 @@ func (a *App) settingsView(c *ui.Context) {
 
 // appearancePage chooses the theme and the fonts.
 func (a *App) appearancePage(c *ui.Context) {
+	fontFamiliesMu.Lock()
 	if uiFamilies == nil {
 		monoFamilies, uiFamilies = fontFamilySuggestions()
 	}
+	mono, uiAll := monoFamilies, uiFamilies
+	fontFamiliesMu.Unlock()
 	appearance := appearanceOf(a.settings.Theme)
 	choices := slices.Clone(appearances)
 	for _, t := range a.themes {
@@ -186,7 +193,7 @@ func (a *App) appearancePage(c *ui.Context) {
 		})
 	}).Description("System follows the system's appearance. A theme is light or dark; the themes folder's are read as Settings opens.")
 	ui.Field(c, "Editor font", func() {
-		if ui.Autocomplete(c, &a.settings.EditorFontFamily, monoFamilies).Placeholder("Monospace, the system's").Label("Editor font").Width(240).Changed() {
+		if ui.Autocomplete(c, &a.settings.EditorFontFamily, mono).Placeholder("Monospace, the system's").Label("Editor font").Width(240).Changed() {
 			a.applyTheme()
 			a.settingsDialog.dirty = true
 		}
@@ -208,7 +215,7 @@ func (a *App) appearancePage(c *ui.Context) {
 		}
 	})
 	ui.Field(c, "Interface font", func() {
-		if ui.Autocomplete(c, &a.settings.UIFontFamily, uiFamilies).Placeholder("The system's").Label("Interface font").Width(240).Changed() {
+		if ui.Autocomplete(c, &a.settings.UIFontFamily, uiAll).Placeholder("The system's").Label("Interface font").Width(240).Changed() {
 			a.settingsDialog.dirty = true
 		}
 	}).Description("A family the system lacks shows in its own font.")

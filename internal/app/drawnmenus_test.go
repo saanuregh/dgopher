@@ -4,17 +4,16 @@ import (
 	"testing"
 
 	"dgopher/internal/testutil"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // A click on an item of the sidebar's menu, drawn by the app, does what
 // the item says: the choice reaches the menu's function in the frame of
 // the click, as one of the system's menu would.
 func TestSidebarMenuItemClicked(t *testing.T) {
+	t.Parallel()
 	a := newBareApp(t)
 	p, _ := a.addProject(newProjectDir(t, "acme"))
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	a.openSampleIn(p)
 	testutil.WaitFor(t, tt, "the sample", func() bool { return a.current.tabs().Len() == 1 })
 	testutil.WaitFor(t, tt, "the tables", func() bool { return tt.HasText("customers") })

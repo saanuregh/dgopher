@@ -20,7 +20,7 @@ import (
 func TestEditorGroups(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1300, 800)
+	tt := testutil.NewTester(a.view, 1300, 800)
 	connectNow(t, a, tt, cn)
 	left := query.New(a, cn, "", "left", "SELECT 'left one';")
 	right := query.New(a, cn, "", "right", "SELECT 'right one';")

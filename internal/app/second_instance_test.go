@@ -9,6 +9,7 @@ import (
 // A second launch passes its arguments on; a file it was opened with is
 // not a project folder, while a folder, relative to its working folder, is.
 func TestSecondInstanceIgnoresFileArgument(t *testing.T) {
+	t.Parallel()
 	wd := t.TempDir()
 	if err := os.WriteFile(filepath.Join(wd, "shop.sqlite"), nil, 0o644); err != nil {
 		t.Fatal(err)

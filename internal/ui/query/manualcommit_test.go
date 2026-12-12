@@ -20,6 +20,7 @@ var manualLite = db.Config{Commit: db.CommitManual}
 // and says so once; the reads after the last write run in it. Nothing is
 // committed until Commit, and Roll Back undoes it all.
 func TestManualCommitBeginsBeforeTheFirstStatement(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q, file := liteEditor(t, manualLite,
 		"SELECT 1 AS one;\nINSERT INTO t VALUES (1, 0);\nINSERT INTO t VALUES (2, 0);\nSELECT count(*) AS n FROM t;")
 	runWith(t, tt, q, "SELECT 1", RunScript)
@@ -46,6 +47,7 @@ note: SELECT · 1 rows · <took>
 
 // A run that only reads opens no transaction under manual commit.
 func TestManualCommitReadsOpenNone(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q, _ := liteEditor(t, manualLite, "SELECT 1 AS one;\nSELECT 2 AS two;")
 	runWith(t, tt, q, "SELECT 1", RunScript)
 	wantTranscript(t, a, q, 0, 0, `audit statement user: SELECT 1 AS one
@@ -61,6 +63,7 @@ note: SELECT · 1 rows · <took>
 // A typed COMMIT ends the app's transaction: the next write opens another,
 // said again, and Roll Back undoes only what came after the COMMIT.
 func TestManualCommitBeginsAgainAfterTypedCommit(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q, file := liteEditor(t, manualLite, "INSERT INTO t VALUES (1, 0);\nCOMMIT;\nINSERT INTO t VALUES (2, 0);")
 	runWith(t, tt, q, "INSERT", RunScript)
 	wantTranscript(t, a, q, 0, 0, `audit statement manual-commit: BEGIN
@@ -90,6 +93,7 @@ note: INSERT · 1 row affected · <took>
 // session as the second INSERT is audited, standing in for an engine's
 // implicit commit.
 func TestManualCommitBeginsAgainAfterImplicitCommit(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q, file := liteEditor(t, manualLite, "SELECT 1 AS one;\n\nINSERT INTO t VALUES (1, 0);\nINSERT INTO t VALUES (2, 0);\nINSERT INTO t VALUES (3, 0);")
 	runWith(t, tt, q, "SELECT 1", RunStatement)
 	sess, events, messages := q.sess, len(a.Events), len(q.messages)
@@ -131,6 +135,7 @@ note: INSERT · 1 row affected · <took>
 // A BEGIN that fails stops the run before the statement it was for,
 // audited with its error; nothing after it runs.
 func TestManualCommitBeginFailureStopsRun(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q, file := liteEditor(t, manualLite, "INSERT INTO t VALUES (1, 0);\nCOMMIT;\nINSERT INTO t VALUES (2, 0);")
 	cancels := make(chan context.CancelFunc, 1)
 	var once sync.Once
@@ -161,6 +166,7 @@ error: Stopped before statement 3 of 3: could not open a transaction for it: con
 // Explain under manual commit opens no transaction: its statement is
 // explained, not run as a write.
 func TestManualCommitExplainOpensNone(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, q, file := liteEditor(t, manualLite, "")
 	explain := &db.ExplainRun{Read: "SELECT 'plan' AS step"}
 	q.execute(safety.Analyze(&cn.Config, []string{"INSERT INTO t VALUES (1, 0)"}), true, explain, nil)
@@ -178,6 +184,7 @@ note: INSERT · 1 rows · <took>
 // next, audited and said; Cancel stops the run before its statement,
 // saying where, and keeps the transaction the app opened.
 func TestManualCommitProductionSkipThenCancel(t *testing.T) {
+	t.Parallel()
 	a, tt, _, q, file := liteEditor(t, db.Config{ID: "prod", Name: "prod", Env: db.Production},
 		"INSERT INTO t VALUES (1, 0);\nINSERT INTO t VALUES (2, 0);\nINSERT INTO t VALUES (3, 0);")
 	testutil.SetCaret(tt, q.Editor, 0)

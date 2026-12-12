@@ -30,7 +30,7 @@ func listedLakeApp(t *testing.T) (*App, *ui.Tester) {
 	})
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	tt.Frame()
 	a.nav.expand(credNode(a, "lake"))
 	testutil.WaitFor(t, tt, "the listing", func() bool { return tt.HasText("2026/") })

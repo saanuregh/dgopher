@@ -22,6 +22,7 @@ import (
 // The layout is kept in the UI state file as it changes, and read back by
 // the next run; a sidebar width the settings kept comes over once.
 func TestLayoutPersists(t *testing.T) {
+	t.Parallel()
 	cfg, data := t.TempDir(), t.TempDir()
 	st, err := store.Open(cfg, storetest.MemorySecrets())
 	if err != nil {
@@ -38,7 +39,7 @@ func TestLayoutPersists(t *testing.T) {
 		t.Cleanup(func() { db.Close() })
 		a := startApp(t, st)
 		a.useUIState(db)
-		return a, ui.NewTester(a.view, 1000, 600)
+		return a, testutil.NewTester(a.view, 1000, 600)
 	}
 
 	a, tt := run()
@@ -74,6 +75,7 @@ func TestLayoutPersists(t *testing.T) {
 // An editor the next run restores takes the percentage above its results
 // dragged last, as a new one does.
 func TestRestoredEditorTakesSavedPercent(t *testing.T) {
+	t.Parallel()
 	cfg, data, projDir := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "proj")
 	os.MkdirAll(projDir, 0o755)
 	hint := "Output" // the button in the results' bar
@@ -89,7 +91,7 @@ func TestRestoredEditorTakesSavedPercent(t *testing.T) {
 		t.Cleanup(func() { uiDB.Close() })
 		a := newApp(st, uiDB)
 		t.Cleanup(a.shutdown)
-		return a, ui.NewTester(a.view, 1000, 700)
+		return a, testutil.NewTester(a.view, 1000, 700)
 	}
 	// resultsTop is where the results under the editor start, once it
 	// connects.
@@ -128,6 +130,7 @@ func TestRestoredEditorTakesSavedPercent(t *testing.T) {
 // MyGo's window states are kept in the UI state file: nothing saved loads
 // as none, and what is saved, the next run loads back.
 func TestWindowStateInUIState(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
 	open := func() *state.DB {
 		uiDB, err := state.OpenUI(data)

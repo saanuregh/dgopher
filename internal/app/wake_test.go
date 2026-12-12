@@ -60,10 +60,11 @@ func actionLabels(n notification) []string {
 
 // A server that still answers after the wake is left as it was.
 func TestWakeKeepsLiveConnection(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, unreachable)
 	connectedTo(cn, sqliteStore(t))
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	gen, store, notes := cn.Generation, cn.Store, len(a.notes.list)
 	a.checkConnectionsAfterWake()
 	settle(t, a, tt)
@@ -82,7 +83,7 @@ func TestWakeReconnectFailureOnlyNotifies(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, unreachable)
 	connectedTo(cn, deadStore(t))
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := newAppEditor(t, a, tt, cn, "SELECT 1")
 	connects := countEvents(t, a, cn, audit.KindConnect)
 	a.checkConnectionsAfterWake()
@@ -114,7 +115,7 @@ func TestWakeReconnectsDeadIdleConnection(t *testing.T) {
 	testutil.Integration(t)
 	a := newTestApp(t)
 	cn := addConn(a, testutil.PGConfig())
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	connectNow(t, a, tt, cn)
 	q := newAppEditor(t, a, tt, cn, "SELECT 1")
 	runAt(t, tt, q, "SELECT", query.RunStatement)
@@ -263,7 +264,7 @@ func TestWakeReportsRunningJob(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, unreachable)
 	connectedTo(cn, deadStore(t))
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	cancelled := make(chan struct{})
 	finish := a.StartJob(cn, "Waiting: stopping it loses nothing.", func() { close(cancelled) })
 	t.Cleanup(finish)
@@ -291,13 +292,14 @@ func TestWakeReportsRunningJob(t *testing.T) {
 // A quiet reconnect runs no password command, which may raise a system
 // prompt: the connection is left failed, with a notification.
 func TestWakePasswordCommandNotifies(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	ran := filepath.Join(t.TempDir(), "ran")
 	cfg := unreachable
 	cfg.PasswordCommand = "touch " + ran
 	cn := addConn(a, cfg)
 	connectedTo(cn, deadStore(t))
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.checkConnectionsAfterWake()
 	testutil.WaitFor(t, tt, "the connection to fail", func() bool { return cn.Status == connection.StatusFailed })
 	settle(t, a, tt)
@@ -313,6 +315,7 @@ func TestWakePasswordCommandNotifies(t *testing.T) {
 // The network coming back checks the connections as the wake does, and
 // says so.
 func TestBackOnlineAsksForLostTransaction(t *testing.T) {
+	t.Parallel()
 	a, tt, q := lostTxApp(t)
 	a.setOnline(false)
 	a.setOnline(true)
@@ -327,12 +330,13 @@ func TestBackOnlineAsksForLostTransaction(t *testing.T) {
 // A quiet reconnect that would ask for a password asks nothing: the
 // connection is left failed, with a notification whose Reconnect asks.
 func TestWakeNeedsPasswordNotifies(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cfg := unreachable
 	cfg.AskPassword = true
 	cn := addConn(a, cfg)
 	connectedTo(cn, deadStore(t))
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.checkConnectionsAfterWake()
 	testutil.WaitFor(t, tt, "the connection to fail", func() bool { return cn.Status == connection.StatusFailed })
 	settle(t, a, tt)
@@ -350,11 +354,12 @@ func TestWakeNeedsPasswordNotifies(t *testing.T) {
 // A quiet reconnect that would ask whether the destination is trusted
 // asks nothing either.
 func TestWakeNeedsTrustNotifies(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, unreachable)
 	connectedTo(cn, deadStore(t))
 	a.settings.TrustedShared, a.settings.TrustedDetails = nil, nil
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	a.checkConnectionsAfterWake()
 	testutil.WaitFor(t, tt, "the connection to fail", func() bool { return cn.Status == connection.StatusFailed })
 	settle(t, a, tt)
@@ -369,6 +374,7 @@ func TestWakeNeedsTrustNotifies(t *testing.T) {
 
 // The idle limits count from the wake, not from before the sleep.
 func TestWakeResetsIdleClocks(t *testing.T) {
+	t.Parallel()
 	a, tt, q, _ := txApp(t, 60)
 	cn := q.Conn
 	slept := a.now.Add(-time.Hour)
@@ -389,6 +395,7 @@ func TestWakeResetsIdleClocks(t *testing.T) {
 // The network coming back does not restart the idle limits: the
 // computer ran meanwhile, and the transaction held its locks.
 func TestBackOnlineKeepsIdleClocks(t *testing.T) {
+	t.Parallel()
 	a, tt, q, _ := txApp(t, 3600)
 	slept := a.now.Add(-time.Minute)
 	q.Times().Used = slept
@@ -403,6 +410,7 @@ func TestBackOnlineKeepsIdleClocks(t *testing.T) {
 // Local files lose nothing to a sleep: they are not pinged, even when
 // their pool no longer answers.
 func TestWakeSkipsFileEngines(t *testing.T) {
+	t.Parallel()
 	a, tt, cn, _ := liteApp(t, db.Development)
 	live := cn.Store
 	t.Cleanup(func() { closeStore(live) })
@@ -425,7 +433,7 @@ func TestIntegrationWakeAsksForLostTransaction(t *testing.T) {
 	fastWakeChecks(t, 10*time.Millisecond)
 	a := newTestApp(t)
 	cn := addConn(a, testutil.PGConfig())
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	connectNow(t, a, tt, cn)
 	q := newAppEditor(t, a, tt, cn, "BEGIN")
 	runAt(t, tt, q, "BEGIN", query.RunStatement)
@@ -457,7 +465,7 @@ func TestIntegrationWakeKeepsLiveRedis(t *testing.T) {
 	rs := redisserver.Get(t)
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "rd", Name: "rd", Engine: db.Engine(rs.Engine), Host: redisserver.Host, Port: rs.Port})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	connectNow(t, a, tt, cn)
 	gen, notes := cn.Generation, len(a.notes.list)
 	a.checkConnectionsAfterWake()

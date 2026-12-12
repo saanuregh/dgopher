@@ -50,12 +50,14 @@ func (l *promptLog) all() []ConnectPrompt {
 // one that shows none, or one the ask drops, as a plain warning, and
 // waits as long fails at the limit.
 func TestPostgresApprovalWaitsPastTheLimit(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name    string
 		notice  bool
 		dropped bool
 	}{{"approval", true, false}, {"silent", false, false}, {"dropped", true, true}} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			f := &pgFake{wait: 1500 * time.Millisecond}
 			if c.notice {
 				f.notices = []pgproto3.NoticeResponse{warpgateApproval}

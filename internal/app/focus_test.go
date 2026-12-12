@@ -16,8 +16,9 @@ import (
 // focusWant at the end of the frame instead of hijacking focus when later
 // switching to a tab that has a filter box.
 func TestUnconsumedFocusFilterCleared(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(a.view, 1280, 800)
 	a.openSample()
 	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
 	cn := a.current.tabs().At(0).(*query.Tab).Conn

@@ -13,9 +13,10 @@ import (
 // The navigator's rows are as dense as DBeaver's, about 24 high, and a
 // query file takes one of them: its connection shows on its line.
 func TestNavigatorRowsAreCompact(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	filesOfEveryKind(t, a)
-	tt := ui.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(a.view, 1280, 800)
 	if err := tt.Click("Try the sample"); err != nil {
 		t.Fatal(err)
 	}
@@ -49,6 +50,7 @@ func TestNavigatorRowsAreCompact(t *testing.T) {
 // name, with no room kept for an arrow it will never have: the room goes
 // to the name.
 func TestNavigatorRowsStartWithoutAGutter(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := filterApp(t)
 	a.nav.expand(navNode{kind: nodeConn, conn: cn.Config.ID})
 	a.nav.expand(navNode{kind: nodeFolder, conn: cn.Config.ID, schema: cn.DefaultSchema})
@@ -76,6 +78,7 @@ func TestNavigatorRowsStartWithoutAGutter(t *testing.T) {
 // the button that makes another fades in beside it, in room it had all
 // along, where it used to take the count's place.
 func TestHeadingCountKeepsItsPlace(t *testing.T) {
+	t.Parallel()
 	_, tt, _ := filterApp(t)
 	tt.Frame()
 	heading, _ := tt.Find("Queries")

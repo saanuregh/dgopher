@@ -15,8 +15,6 @@ import (
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/optionalserver"
 	"dgopher/internal/testutil/servers"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // exportDuckDB writes a DuckDB backup folder holding a table t.
@@ -48,7 +46,7 @@ func TestRestoreRefusedWithOpenTransaction(t *testing.T) {
 	stages := t.TempDir()
 	t.Setenv("TMPDIR", stages)
 	cn := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, cn)
 	editor, err := cn.DB().Session(ctx)
 	if err != nil {
@@ -144,8 +142,9 @@ func TestRestoreRefusedWithOpenTransaction(t *testing.T) {
 // through, as every restore is: always, the connection's name typed on
 // production.
 func TestSQLRestoreConfirms(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	sql := filepath.Join(t.TempDir(), "rows.sql")
 	if err := os.WriteFile(sql, []byte("INSERT INTO t VALUES (1);\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -197,7 +196,7 @@ func TestRestoreNotInOneTransactionSaysWhatStays(t *testing.T) {
 	}
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "yb", Name: "yb", Engine: db.YugabyteDB, Host: servers.Host, Port: servers.YugabyteDB.Port, User: servers.YugabyteDB.User, Password: servers.YugabyteDB.Password, Database: servers.YugabyteDB.Database})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, cn)
 	a.openBackup(cn, "shop", true)
 	b := a.dialogSlots.backup
@@ -238,7 +237,7 @@ func TestBackupAsksBeforePgDumpArchiveOfYugabyteDB(t *testing.T) {
 	t.Setenv("PATH", bin)
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "yb", Name: "yb", Engine: db.YugabyteDB, Host: servers.Host, Port: servers.YugabyteDB.Port, User: servers.YugabyteDB.User, Password: servers.YugabyteDB.Password, Database: servers.YugabyteDB.Database})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, cn)
 	a.openBackup(cn, "shop", false)
 	b := a.dialogSlots.backup
@@ -290,7 +289,7 @@ func TestRestoreOfTimescaleDBWrapsPgRestore(t *testing.T) {
 	}
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "ts", Name: "ts", Engine: db.TimescaleDB, Host: servers.Host, Port: servers.TimescaleDB.Port, User: servers.TimescaleDB.User, Password: servers.TimescaleDB.Password, Database: servers.TimescaleDB.Database})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	connectNow(t, a, tt, cn)
 	pool := cn.DB().SQL
 	ctx := context.Background()

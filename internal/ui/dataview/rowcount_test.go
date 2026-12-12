@@ -7,6 +7,7 @@ import (
 )
 
 func TestRowCountPhrase(t *testing.T) {
+	t.Parallel()
 	read := rowCountFacts{Rows: 500, Reads: true, Count: -1, TableRows: -1, Done: true}
 	with := func(change func(*rowCountFacts)) rowCountFacts {
 		f := read

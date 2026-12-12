@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"dgopher/internal/db"
+	"dgopher/internal/testutil"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -24,7 +25,7 @@ func TestLargeResultFrameTime(t *testing.T) {
 		src.Rows = append(src.Rows, []any{int64(i), fmt.Sprintf("row %d", i), float64(i) * 1.5, day0.AddDate(0, 0, i%365).Format("2006-01-02")})
 	}
 	g := NewGrid()
-	tt := ui.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 1280, 800)
+	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 1280, 800)
 	start := time.Now()
 	const frames = 20
 	for i := range frames {

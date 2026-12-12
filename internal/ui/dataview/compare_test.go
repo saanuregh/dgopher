@@ -9,6 +9,7 @@ import (
 )
 
 func TestCompareRows(t *testing.T) {
+	t.Parallel()
 	a := &rowSnapshot{cols: []string{"id", "name", "gone"}, rows: [][]any{{int64(1), "pen", "x"}, {int64(2), "ink", "y"}, {int64(3), nil, "z"}}}
 	b := &rowSnapshot{cols: []string{"id", "name"}, rows: [][]any{{int64(3), nil}, {int64(1), "Pen"}, {int64(4), "cap"}}}
 	cols, diffs := compareRows(a, b, []string{"id"})
@@ -36,6 +37,7 @@ func TestCompareRows(t *testing.T) {
 // Rows pinned compare with the rows read again, matched by the table's
 // key, and their differences shown.
 func TestCompareResults(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := designHost(t)
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}, PageData)
 	v := a.Tabs[0].(*TableTab).view

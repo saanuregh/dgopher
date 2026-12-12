@@ -31,6 +31,7 @@ func closedPort(t *testing.T) int {
 // the proxy, a server refused behind a working tunnel at the server, not
 // at the tunnel it last reached.
 func TestSaveAndConnectFailurePlacesHopFromError(t *testing.T) {
+	t.Parallel()
 	s := sshtest.Start(t, "secret", nil)
 	for _, c := range []struct {
 		name, failed, passed string
@@ -72,6 +73,7 @@ func TestSaveAndConnectFailurePlacesHopFromError(t *testing.T) {
 // Save and Connect's new SSH host key, declined, is said to be not
 // trusted yet, from the key the connection kept.
 func TestSaveAndConnectDeclinedHostKeyNotTrusted(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn, _ := sshBehind(t, a)
 	tt, _ := openSheet(t, a, 1200, 840, cn)
@@ -95,6 +97,7 @@ func TestSaveAndConnectDeclinedHostKeyNotTrusted(t *testing.T) {
 
 // A new attempt forgets why the last one failed.
 func TestNewAttemptClearsCause(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, refused)
 	tt, _ := openSheet(t, a, 1200, 840, nil)

@@ -127,7 +127,7 @@ func openEditor(t *testing.T, cfg db.Config, w, h int, text string) (*fakeQueryH
 	t.Helper()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(cfg)
-	tt := ui.NewTester(a.view, w, h)
+	tt := testutil.NewTester(a.view, w, h)
 	return a, tt, cn, newEditor(t, a, tt, cn, text)
 }
 

@@ -72,7 +72,7 @@ func TestImportFromDBeaver(t *testing.T) {
 	p := a.projects[0]
 	a.addConn(p, db.Config{Name: "Mine", Engine: db.SQLite, Database: sqlite})
 	a.addConn(p, db.Config{Name: "Old", Engine: db.SQLite, Database: filepath.Join(t.TempDir(), "old.db"), Folder: "prod"})
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	d := openDBeaverFixture(t, a, tt, dir)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "import-dbeaver")
@@ -132,7 +132,7 @@ func TestImportFromDBeaver(t *testing.T) {
 func TestDBeaverUnsupportedShowsDriver(t *testing.T) {
 	a := newTestApp(t)
 	dir := dbeaverFixture(t, filepath.Join(t.TempDir(), "local.db"))
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	openDBeaverFixture(t, a, tt, dir)
 	tt.Frame()
 	if !tt.HasText("db2") {
@@ -143,7 +143,7 @@ func TestDBeaverUnsupportedShowsDriver(t *testing.T) {
 func TestImportFromDBeaverWithPasswords(t *testing.T) {
 	a := newTestApp(t)
 	dir := dbeaverFixture(t, filepath.Join(t.TempDir(), "local.db"))
-	tt := ui.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(a.view, 1200, 800)
 	d := openDBeaverFixture(t, a, tt, dir)
 	if err := tt.Click("Import saved passwords into the keychain"); err != nil {
 		t.Fatal(err)
@@ -192,6 +192,7 @@ func (a *App) connByName(name string) *connection.Conn {
 }
 
 func TestDBeaverFolder(t *testing.T) {
+	t.Parallel()
 	p := &project.Project{Folders: []string{"Prod", "Prod/EU"}}
 	for _, c := range []struct{ in, want string }{
 		{"", ""},

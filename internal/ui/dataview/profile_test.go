@@ -11,11 +11,10 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestProfileRows(t *testing.T) {
+	t.Parallel()
 	day := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	src := &Source{Cols: []db.ColumnInfo{{Name: "n", Type: "int"}, {Name: "s", Type: "text"}, {Name: "t", Type: "timestamp"}}}
 	for i := range 100 {
@@ -45,11 +44,12 @@ func TestProfileRows(t *testing.T) {
 // statement of counts and bounds elsewhere, which leaves out what the
 // server cannot compare.
 func TestProfileOnServer(t *testing.T) {
+	t.Parallel()
 	for _, engine := range []db.Engine{db.DuckDB, db.SQLite} {
 		t.Run(string(engine), func(t *testing.T) {
 			a := NewFakeHost(t)
 			cn := a.AddConn(db.Config{ID: "x", Name: "x", Engine: engine, Database: ":memory:"})
-			tt := ui.NewTester(a.View, 1100, 760)
+			tt := testutil.NewTester(a.View, 1100, 760)
 			a.Connect(cn, nil)
 			testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 			ctx := context.Background()

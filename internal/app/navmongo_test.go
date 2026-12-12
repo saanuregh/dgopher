@@ -29,6 +29,7 @@ func navTexts(tt *ui.Tester) string { return strings.Join(tt.Texts(), "|") }
 // and a collection its indexes; a collection opens its documents. Read
 // from a catalog the test gives, as a connection that read it would hold.
 func TestNavigatorListsDocumentCatalog(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "mg", Name: "catalog", Engine: db.MongoDB, Host: "127.0.0.1", Port: 1})
 	cn.Status = connection.StatusConnected
@@ -44,7 +45,7 @@ func TestNavigatorListsDocumentCatalog(t *testing.T) {
 		{Name: "_id_", Keys: bson.D{{Key: "_id", Value: int32(1)}}, Unique: true},
 		{Name: "status_1_createdAt_-1", Keys: bson.D{{Key: "status", Value: int32(1)}, {Key: "createdAt", Value: int32(-1)}}, ExpireAfter: &one},
 	}
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	conn := navNode{kind: nodeConn, conn: cn.Config.ID}
 	shop := navNode{kind: nodeDocDatabase, conn: cn.Config.ID, database: "shop"}
 	colls := navNode{kind: nodeDocFolder, conn: cn.Config.ID, database: "shop", folder: docCollections}
@@ -100,13 +101,14 @@ func TestNavigatorListsDocumentCatalog(t *testing.T) {
 // after it is kept: what was read before the refresh may be stale. The
 // reads are the test's, so no server is needed.
 func TestNavigatorDocRefreshDropsReadsStartedBefore(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "mg", Name: "catalog", Engine: db.MongoDB, Host: "127.0.0.1", Port: 1})
 	cn.Status = connection.StatusConnected
 	cn.HeldAt = time.Now().Add(time.Hour)
 	cn.Store = &db.Doc{}                 // never sent anything: the reads below are the test's
 	t.Cleanup(func() { cn.Store = nil }) // before the app's shutdown, which would close it
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	shop := navNode{kind: nodeDocDatabase, conn: cn.Config.ID, database: "shop"}
 	orders := navNode{kind: nodeDocCollection, conn: cn.Config.ID, database: "shop", name: "orders"}
 	read := func(release chan struct{}, colls []db.DocCollection, idx []db.DocIndex) func(context.Context, *db.Doc) (func(*docCatalog), error) {
@@ -215,7 +217,7 @@ func TestMongoNavigatorFromServer(t *testing.T) {
 
 	a := newTestApp(t)
 	cn := addConn(a, cfg)
-	tt := ui.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(a.view, 1200, 760)
 	conn := navNode{kind: nodeConn, conn: cn.Config.ID}
 	a.nav.expand(conn)
 	testutil.WaitFor(t, tt, "the connection", func() bool { return cn.Status == connection.StatusConnected })

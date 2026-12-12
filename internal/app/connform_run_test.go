@@ -34,6 +34,7 @@ func hopShows(tt *ui.Tester, title, state string) bool {
 // Each hop ticks as the connect passes it, with the time it took; the one
 // under way spins, those after it wait. A real test of a file ticks too.
 func TestRouteTicksStages(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Name, f.cfg.Host, f.envChosen = "billing", "localhost", true
@@ -87,6 +88,7 @@ func TestRouteTicksStages(t *testing.T) {
 // in plain words and as the error said it, with Show Field and Copy; the
 // hops after it did not run.
 func TestRouteShowsFailedHop(t *testing.T) {
+	t.Parallel()
 	t.Run("SSH", func(t *testing.T) {
 		a := newTestApp(t)
 		s := sshtest.Start(t, "secret", nil)
@@ -166,6 +168,7 @@ func failTest(f *connForm, err error) {
 // Show Field, and F6, focus the field a failure's cause points at, open
 // where it is, and say why under it.
 func TestShowFieldFocuses(t *testing.T) {
+	t.Parallel()
 	ssh := func(f *connForm) {
 		f.cfg.SSH = db.SSHConfig{Enabled: true, Host: "bastion", User: "deploy", KeyPath: "~/.ssh/id_ed25519"}
 	}
@@ -216,6 +219,7 @@ func TestShowFieldFocuses(t *testing.T) {
 // A server of another engine than the form's says so at the last hop,
 // with the change one click away.
 func TestEngineMismatchOnRoute(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Name, f.cfg.Host, f.envChosen = "Ledger", "localhost", true
@@ -241,6 +245,7 @@ func TestEngineMismatchOnRoute(t *testing.T) {
 // its reason, Show Field and Copy, or the success; in a wide window it
 // shows only a refusal no field holds.
 func TestNarrowWindowResultLine(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 900, 700, nil)
 	f.cfg.Name, f.envChosen = "Billing", true
@@ -284,6 +289,7 @@ func TestNarrowWindowResultLine(t *testing.T) {
 // The TLS mark of a hop says what TLS will do until the hop passes, then
 // what it did: verified, on, or none at all.
 func TestTlsMarkAfterPass(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Name, f.envChosen, f.tls = "c", true, tlsLabels[db.TLSVerifyFull]
@@ -359,6 +365,7 @@ func listenAndHold(t *testing.T) int {
 // Save and Connect saves the connection and stays, now editing it, while
 // the connect runs on its route; closing the sheet does not stop it.
 func TestSaveAndConnectStaysOpen(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Name, f.cfg.Host, f.port, f.envChosen = "Billing", "127.0.0.1", strconv.Itoa(listenAndHold(t)), true
@@ -391,6 +398,7 @@ func TestSaveAndConnectStaysOpen(t *testing.T) {
 // Once connected, the sheet closes, and the navigator shows the
 // connection open.
 func TestSaveAndConnectClosesWhenConnected(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	file := filepath.Join(t.TempDir(), "shop.sqlite")
 	if err := db.CreateFile(context.Background(), db.SQLite, file); err != nil {
@@ -413,6 +421,7 @@ func TestSaveAndConnectClosesWhenConnected(t *testing.T) {
 // failed hop holding the reason; no alert rises, but the failure is in
 // the notifications and the audit log.
 func TestSaveAndConnectFailureStays(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -449,6 +458,7 @@ func TestSaveAndConnectFailureStays(t *testing.T) {
 }
 
 func TestShortDuration(t *testing.T) {
+	t.Parallel()
 	for d, want := range map[time.Duration]string{
 		500 * time.Microsecond:  "<1 ms",
 		84 * time.Millisecond:   "84 ms",
@@ -467,6 +477,7 @@ func TestShortDuration(t *testing.T) {
 // later is not drawn on the changed form. A Save and Connect's result is
 // not drawn on a form changed since either; its connect goes on.
 func TestLateTestResultDroppedAfterChange(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Name, f.cfg.Host, f.port, f.envChosen = "c", "127.0.0.1", strconv.Itoa(listenAndHold(t)), true
@@ -508,8 +519,9 @@ func TestLateTestResultDroppedAfterChange(t *testing.T) {
 
 // A failed test shows its whole error, which can be selected.
 func TestConnFormTestErrorInFull(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(a.view, 1000, 900)
 	f := formWith(t, a)
 	f.testResult, f.testOK = "dial tcp: refused\n\nthe second line says why", false
 	tt.Frame()
@@ -522,8 +534,9 @@ func TestConnFormTestErrorInFull(t *testing.T) {
 // route panel is not shown, a failure shows over the buttons, inside the
 // dialog, which do not move as it comes.
 func TestConnectionTestShowsProgressAndFailure(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(a.view, 1000, 900)
 	f := formWith(t, a)
 	tt.Frame()
 	tt.Advance(time.Second) // the dialog has come in

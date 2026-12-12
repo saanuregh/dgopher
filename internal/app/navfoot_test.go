@@ -13,6 +13,7 @@ import (
 // The sidebar's foot shows the memory the app uses, as the system counts
 // it, with Go's part on hover.
 func TestSidebarShowsMemoryUsed(t *testing.T) {
+	t.Parallel()
 	a, tt, _ := filterApp(t)
 	tt.Frame()
 	if !a.nav.memory.ok {
@@ -37,6 +38,7 @@ func TestSidebarShowsMemoryUsed(t *testing.T) {
 // Go's part and the rest, the rows each tab holds, the connections open,
 // and a button that frees what is not needed.
 func TestMemoryDetails(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := filterApp(t)
 	tt.Frame()
 	if !a.nav.memory.ok {

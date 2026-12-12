@@ -12,6 +12,7 @@ import (
 // The TLS row is one line in every mode at every width: the state, the
 // certificate's icon and the choice side by side.
 func TestTLSRowOneLine(t *testing.T) {
+	t.Parallel()
 	for _, size := range [][2]int{{1200, 840}, {900, 700}, {700, 700}} {
 		for _, mode := range []db.TLSMode{db.TLSPrefer, db.TLSRequire, db.TLSVerifyFull} {
 			a := newTestApp(t)
@@ -33,6 +34,7 @@ func TestTLSRowOneLine(t *testing.T) {
 
 // TLS says its state in every mode: Prefer and Require check no one.
 func TestTLSStateAlwaysShown(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	for mode, want := range map[db.TLSMode]string{
@@ -50,6 +52,7 @@ func TestTLSStateAlwaysShown(t *testing.T) {
 // The network rows say only what changes: SSH's user@host once on, the
 // proxy's host:port once chosen.
 func TestNetworkRowsSayWhatChanges(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.focus = fieldTLS

@@ -14,9 +14,10 @@ import (
 )
 
 func TestSnippets(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(a.view, 1000, 700)
 	q := query.New(a, cn, "", "q", "SELECT 1;\nSELECT count(*) FROM t;")
 	a.AddTab(q)
 	testutil.SetCaret(tt, q.Editor, 15)

@@ -14,8 +14,9 @@ import (
 // The start page offers the tour, which goes from stop to stop, shows the
 // sidebar at its stop, ends with Esc or Done, and is not offered after.
 func TestTour(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(a.view, 1280, 800)
 	tt.Frame()
 	if err := tt.Click("Take the Tour"); err != nil {
 		t.Fatal(err)
@@ -60,8 +61,9 @@ func TestTour(t *testing.T) {
 // Every button of a stop is inside its card, at each stop: one with a
 // button of its own, as Open the Palette, has four to fit.
 func TestTourButtonsStayInTheCard(t *testing.T) {
+	t.Parallel()
 	a := newTestApp(t)
-	tt := ui.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(a.view, 1280, 800)
 	a.startTour()
 	for i, stop := range tourStops() {
 		a.tour.stop = i

@@ -9,6 +9,7 @@ import (
 )
 
 func TestLooksSensitive(t *testing.T) {
+	t.Parallel()
 	for name, want := range map[string]bool{
 		"password": true, "password_hash": true, "apiKey": true, "APIKey": true, "access_token": true, "card_number": true,
 		"pin": true, "user_pin": true, "ssn": true, "passenger": false, "shipping": false, "tokens_used": false, "spinner": false, "name": false,
@@ -22,6 +23,7 @@ func TestLooksSensitive(t *testing.T) {
 // A sensitive column's values show masked, and a column hidden for the
 // team is kept in the project's file; showing it takes it out.
 func TestHiddenValues(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := designHost(t)
 	cn.DB().SQL.Exec(`ALTER TABLE items ADD COLUMN api_token TEXT`)
 	cn.DB().SQL.Exec(`UPDATE items SET api_token = 'tok-secret-1'`)
@@ -55,6 +57,7 @@ func TestHiddenValues(t *testing.T) {
 // invalidates when ShowSensitive, maskChosen, project HiddenValues, or
 // src.Cols change.
 func TestMaskColumnsCache(t *testing.T) {
+	t.Parallel()
 	a, tt, cn := designHost(t)
 	cn.DB().SQL.Exec(`ALTER TABLE items ADD COLUMN api_token TEXT`)
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}, PageData)

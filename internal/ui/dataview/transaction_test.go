@@ -9,8 +9,6 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/host"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // A session adopted for a tab is kept on the main thread, the autocommit
@@ -18,9 +16,10 @@ import (
 // adopted by a tab that has a session already, or closed meanwhile, is
 // closed instead.
 func TestSessionTxStateAdoptResetsAutocommit(t *testing.T) {
+	t.Parallel()
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.View, 400, 300)
+	tt := testutil.NewTester(a.View, 400, 300)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	open := func() *db.Session {
@@ -84,9 +83,10 @@ func TestSessionTxStateAdoptResetsAutocommit(t *testing.T) {
 // caller, ends the transaction otherwise, and has nothing to end without
 // a session or a transaction.
 func TestFinishTxBusyMessagePerCaller(t *testing.T) {
+	t.Parallel()
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := ui.NewTester(a.View, 400, 300)
+	tt := testutil.NewTester(a.View, 400, 300)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	sess, err := cn.DB().Session(context.Background())
