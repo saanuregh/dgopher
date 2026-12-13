@@ -10,7 +10,6 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/export"
-	"dgopher/internal/keymap"
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
 
@@ -321,27 +320,9 @@ func (g *Grid) columnWidths(src *Source) []float32 {
 
 // View builds the grid; it returns its table.
 func (g *Grid) View(c *ui.Context, a Host, src *Source) ui.Element {
-	pal := widgets.PaletteOf(c)
 	order := g.ViewOrder(src)
-	widths := g.columnWidths(src)
 	g.List.Key = func(i int) any { return order[i] }
-	cols := make([]ui.TableColumn, 0, len(src.Cols)+1)
-	digits := len(strconv.Itoa(len(order) + 1))
-	cols = append(cols, ui.TableColumn{Title: "#", ID: "#", Width: float32(digits*8 + 18), Fixed: true, Frozen: true, RowHeader: true})
-	visible := make([]int, 0, len(src.Cols))
-	for i, col := range src.Cols {
-		if g.hidden[i] {
-			continue
-		}
-		visible = append(visible, i)
-		// Numbers line up on the right, digit under digit, to compare by
-		// their length; their header with them.
-		align := ui.Start
-		if g.numericColumn(src, i) {
-			align = ui.End
-		}
-		cols = append(cols, ui.TableColumn{Title: col.Name, ID: colID(i), Width: widths[i], MinWidth: 40, Align: align, Sortable: true, Frozen: g.pinned[i]})
-	}
+	cols, visible := g.tableColumns(src, order)
 	// The theme's accent: the table's own is the tint of its chosen cells.
 	accent := c.Theme().Accent
 	g.List.HeaderCell = func(cell ui.Element, col int) {
@@ -359,75 +340,16 @@ func (g *Grid) View(c *ui.Context, a Host, src *Source) ui.Element {
 	}
 	sortBefore := g.sort
 	var table ui.Element
-	// Rows as dense as a spreadsheet's: the theme's spacing sizes them.
-	theme := c.Theme()
-	// Chosen cells tinted, as a spreadsheet's, their values in their own
-	// colors: NULL stays NULL-colored, a number a number's.
-	dense := widgets.ChosenCells(*theme, theme.Background, pal.CellSelected)
-	dense.Spacing = 2.5
 	g.List.RowHeight = RowHeight(a.Settings().GridFontSize())
 	// A pinch over the grid, which takes its own input, zooms the window.
 	ui.Row(c).Grow(1).AlignItems(ui.Stretch).HandleInput(a.ZoomInput).Children(func() {
 		switch g.mode {
 		case viewRecord:
 			g.recordView(c, a, src, order)
-			return
 		case viewText:
 			g.textView(c, a, src, order)
-			return
-		}
-		c.SetTheme(&dense)
-		// The menu covers the whole cell, its padding too: a row number's
-		// is for whole rows.
-		g.List.CellMenu = func(m *ui.Menu, r, col int) {
-			switch {
-			case r >= len(order):
-			case col == 0:
-				g.cellMenu(m, a, src, order[r], wholeRow)
-			default:
-				g.cellMenu(m, a, src, order[r], visible[col-1])
-			}
-		}
-		table = ui.Table(c, &g.List, cols, len(order), func(r, col int) {
-			if r >= len(order) {
-				return
-			}
-			data := order[r]
-			if col == 0 {
-				numColor := pal.Muted
-				if g.List.CellSelected(r, col) {
-					numColor = theme.Text
-				}
-				num := ui.Text(c, strconv.Itoa(r+1)).FontSize(widgets.TextMeta).FontFeatures("tnum").TextColor(numColor).SingleLine()
-				if g.edits != nil {
-					switch {
-					case data >= len(src.Rows):
-						num.Background(pal.Inserted)
-					case g.edits.deleted[data]:
-						num.Background(pal.Deleted)
-					}
-				}
-				return
-			}
-			g.cell(c, a, src, data, visible[col-1])
-		}).Grow(1).Label("Results").Draw(func(_ *ui.Painter, r ui.Rect) { g.viewW = r.W }).
-			FontSize(widgets.TextSmall) // the header's, a step under the cells', which set their own
-		c.SetTheme(theme)
-		if len(order) == 0 && !g.reading {
-			g.emptyView(c)
-		}
-		if g.keysBack && g.List.Focus(c) {
-			g.keysBack = false
-		}
-		if table.Changed() {
-			g.selGen++
-		}
-		// The table moves the chosen cell's column with clicks and keys.
-		if col, ok := colIndex(g.List.Cells.Cursor, len(src.Cols)); ok {
-			g.selCol = col
-		}
-		if g.ShowValue {
-			g.panelsView(c, a, src, order)
+		default:
+			table = g.tableView(c, a, src, order, cols, visible)
 		}
 	})
 	// Alt+click anywhere in a cell, its padding too, asks for its card:
@@ -446,39 +368,32 @@ func (g *Grid) View(c *ui.Context, a Host, src *Source) ui.Element {
 	if !slices.Equal(g.sort, sortBefore) {
 		g.sortChanged = true
 	}
-	// Tab shows the chosen row as a record, ⌘` switches presentations.
-	if g.mode == viewGrid && g.List.Shortcut(c, 0, ui.KeyTab) {
-		g.mode, g.keysBack = viewRecord, true
-	}
-	if g.keys && keymap.Pressed(c, keymap.NextPresentation) {
-		g.mode, g.keysBack = (g.mode+1)%3, true
-	}
-	g.moveKeys(c, a, src, order)
-	escaped := g.selectKeys(c, src, order)
-	if keymap.ListPressed(c, &g.List, keymap.ValuePanel) || keymap.ListPressed(c, &g.recList, keymap.ValuePanel) {
-		g.ShowValue = !g.ShowValue
-	}
-	if keymap.ListPressed(c, &g.List, keymap.Copy) {
-		a.WriteClipboard(g.copySelection(src, export.TSV, false))
-	}
-	if keymap.ListPressed(c, &g.List, keymap.AdvancedCopy) {
-		openAdvancedCopy(a, g, src)
-	}
-	if keymap.ListPressed(c, &g.List, keymap.Paste) {
-		pasteInto(a, g, src, c.ReadClipboard(), pasteOptions{NullText: "NULL"})
-	}
-	if keymap.ListPressed(c, &g.List, keymap.AdvancedPaste) {
-		openAdvancedPaste(a, g, src)
-	}
-	if g.edits != nil && g.readOnly == "" {
-		g.editKeys(c, src, order, escaped)
-		if g.List.Shortcut(c, 0, ui.KeyF2) || table.Submitted() {
-			if g.SelRow >= 0 && g.SelRow < len(order) {
-				g.startEdit(src, order[g.SelRow], g.selCol)
-			}
-		}
-	}
+	g.viewKeys(c, a, src, order, table)
 	return table
+}
+
+// tableColumns builds the table's column descriptors (starting with the row
+// number column) and the visible source column indices.
+func (g *Grid) tableColumns(src *Source, order []int) ([]ui.TableColumn, []int) {
+	widths := g.columnWidths(src)
+	cols := make([]ui.TableColumn, 0, len(src.Cols)+1)
+	digits := len(strconv.Itoa(len(order) + 1))
+	cols = append(cols, ui.TableColumn{Title: "#", ID: "#", Width: float32(digits*8 + 18), Fixed: true, Frozen: true, RowHeader: true})
+	visible := make([]int, 0, len(src.Cols))
+	for i, col := range src.Cols {
+		if g.hidden[i] {
+			continue
+		}
+		visible = append(visible, i)
+		// Numbers line up on the right, digit under digit, to compare by
+		// their length; their header with them.
+		align := ui.Start
+		if g.numericColumn(src, i) {
+			align = ui.End
+		}
+		cols = append(cols, ui.TableColumn{Title: col.Name, ID: colID(i), Width: widths[i], MinWidth: 40, Align: align, Sortable: true, Frozen: g.pinned[i]})
+	}
+	return cols, visible
 }
 
 func (g *Grid) cell(c *ui.Context, a Host, src *Source, data, col int) {

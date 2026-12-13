@@ -45,6 +45,75 @@ func (v *Viewer) presentationButtons(c *ui.Context) {
 	})
 }
 
+// tableView draws the spreadsheet grid presentation and its side panels.
+func (g *Grid) tableView(c *ui.Context, a Host, src *Source, order []int, cols []ui.TableColumn, visible []int) ui.Element {
+	pal := widgets.PaletteOf(c)
+	theme := c.Theme()
+	// Rows as dense as a spreadsheet's: the theme's spacing sizes them.
+	// Chosen cells tinted, as a spreadsheet's, their values in their own
+	// colors: NULL stays NULL-colored, a number a number's.
+	dense := widgets.ChosenCells(*theme, theme.Background, pal.CellSelected)
+	dense.Spacing = 2.5
+	c.SetTheme(&dense)
+	// The menu covers the whole cell, its padding too: a row number's
+	// is for whole rows.
+	g.List.CellMenu = func(m *ui.Menu, r, col int) {
+		switch {
+		case r >= len(order):
+		case col == 0:
+			g.cellMenu(m, a, src, order[r], wholeRow)
+		default:
+			g.cellMenu(m, a, src, order[r], visible[col-1])
+		}
+	}
+	table := ui.Table(c, &g.List, cols, len(order), func(r, col int) {
+		if r >= len(order) {
+			return
+		}
+		data := order[r]
+		if col == 0 {
+			g.rowNumberCell(c, pal, theme, src, r, data)
+			return
+		}
+		g.cell(c, a, src, data, visible[col-1])
+	}).Grow(1).Label("Results").Draw(func(_ *ui.Painter, r ui.Rect) { g.viewW = r.W }).
+		FontSize(widgets.TextSmall) // the header's, a step under the cells', which set their own
+	c.SetTheme(theme)
+	if len(order) == 0 && !g.reading {
+		g.emptyView(c)
+	}
+	if g.keysBack && g.List.Focus(c) {
+		g.keysBack = false
+	}
+	if table.Changed() {
+		g.selGen++
+	}
+	// The table moves the chosen cell's column with clicks and keys.
+	if col, ok := colIndex(g.List.Cells.Cursor, len(src.Cols)); ok {
+		g.selCol = col
+	}
+	if g.ShowValue {
+		g.panelsView(c, a, src, order)
+	}
+	return table
+}
+
+func (g *Grid) rowNumberCell(c *ui.Context, pal *widgets.Palette, theme *ui.Theme, src *Source, r, data int) {
+	numColor := pal.Muted
+	if g.List.CellSelected(r, 0) {
+		numColor = theme.Text
+	}
+	num := ui.Text(c, strconv.Itoa(r+1)).FontSize(widgets.TextMeta).FontFeatures("tnum").TextColor(numColor).SingleLine()
+	if g.edits != nil {
+		switch {
+		case data >= len(src.Rows):
+			num.Background(pal.Inserted)
+		case g.edits.deleted[data]:
+			num.Background(pal.Deleted)
+		}
+	}
+}
+
 // recordView shows the chosen row as a list of its fields, editable as the
 // grid is.
 func (g *Grid) recordView(c *ui.Context, a Host, src *Source, order []int) {
