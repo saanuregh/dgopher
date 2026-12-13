@@ -16,10 +16,8 @@ var Changelog string
 // bundle's; tests set their own.
 var appVersion = func() string { return "" }
 
-// whatsNewDialog is the release notes dialog: whether it shows, and the
-// notes it shows.
+// whatsNewDialog is the release notes dialog, holding the notes it shows.
 type whatsNewDialog struct {
-	open  bool
 	notes string
 }
 
@@ -38,7 +36,7 @@ func (a *App) checkWhatsNew(firstInstall bool) {
 	tourBanner := !a.settings.TourDone && a.main.tabCount() == 0
 	if !firstInstall && !tourBanner &&
 		(a.settings.LastSeenVersion == "" || changelog.Newer(v, a.settings.LastSeenVersion)) {
-		a.whatsNewDialog.open, a.whatsNewDialog.notes = true, notes
+		a.dialogSlots.whatsNew = &whatsNewDialog{notes: notes}
 	}
 	a.settings.LastSeenVersion = v
 	a.SaveSettings()
@@ -46,14 +44,17 @@ func (a *App) checkWhatsNew(firstInstall bool) {
 
 // openWhatsNew shows the running version's release notes, when it has any.
 func (a *App) openWhatsNew() {
-	a.whatsNewDialog.notes = changelog.Section(Changelog, appVersion())
-	a.whatsNewDialog.open = a.whatsNewDialog.notes != ""
+	if notes := changelog.Section(Changelog, appVersion()); notes != "" {
+		a.dialogSlots.whatsNew = &whatsNewDialog{notes: notes}
+	} else {
+		a.dialogSlots.whatsNew = nil
+	}
 }
 
-func (a *App) whatsNewView(c *ui.Context) {
+func (d *whatsNewDialog) draw(_ *App, c *ui.Context) bool {
 	pal := widgets.PaletteOf(c)
 	v := appVersion()
-	open := a.whatsNewDialog.open
+	open := true
 	widgets.Dialog(c, &open, widgets.DialogMedium, func(panel ui.Element) {
 		_, h := c.Size()
 		panel.MaxHeight(min(680, h-60)).Label("What's New in DGopher")
@@ -63,7 +64,7 @@ func (a *App) whatsNewView(c *ui.Context) {
 		}).AlignItems(ui.Baseline)
 		ui.Scroll(c).Shrink(1).Children(func() {
 			widgets.DialogBody(c, func() {
-				markdown.View(c, a.whatsNewDialog.notes, &markdown.Options{WrapCode: true}).FillWidth()
+				markdown.View(c, d.notes, &markdown.Options{WrapCode: true}).FillWidth()
 			}).FillWidth()
 		})
 		widgets.DialogActions(c, func() {
@@ -73,5 +74,7 @@ func (a *App) whatsNewView(c *ui.Context) {
 			}
 		})
 	})
-	a.whatsNewDialog.open = open
+	return open
 }
+
+func (*whatsNewDialog) onClose(*App) {}

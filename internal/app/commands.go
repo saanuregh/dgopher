@@ -87,7 +87,7 @@ func buildAppCommands() []command {
 		{id: keymap.ZoomIn, title: "Zoom In", key: keymap.ZoomIn, icon: widgets.IconMaximize, run: func(a *App) { a.stepZoom(1) }},
 		{id: keymap.ZoomOut, title: "Zoom Out", key: keymap.ZoomOut, icon: widgets.IconMinimize, run: func(a *App) { a.stepZoom(-1) }},
 		{id: keymap.ZoomReset, title: "Actual Size", key: keymap.ZoomReset, icon: widgets.IconMaximize, run: func(a *App) { a.stepZoom(0) }},
-		{id: keymap.ShortcutsList, title: "Keyboard Shortcuts", key: keymap.ShortcutsList, icon: widgets.IconCode, run: func(a *App) { a.shortcutsDialog.open = true }},
+		{id: keymap.ShortcutsList, title: "Keyboard Shortcuts", key: keymap.ShortcutsList, icon: widgets.IconCode, run: (*App).openShortcuts},
 		{id: whatsNewCommand, title: "What's New in DGopher", detail: "this version's release notes", icon: widgets.IconWand, run: (*App).openWhatsNew},
 		{id: newProjectCommand, title: "New Project…", icon: widgets.IconFolder, run: func(a *App) { a.openNewProject(nil) }},
 		{id: keymap.ToggleChat, title: "AI Chat", key: keymap.ToggleChat, detail: "Claude Code, Codex or pi, beside the editor", icon: widgets.IconSparkles, run: (*App).toggleChat},

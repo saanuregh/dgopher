@@ -20,6 +20,7 @@ type dialogSlots struct {
 	// storageSheet is the storage credential sheet.
 	storageSheet *storageSheet
 	palette      *paletteState
+	settings     *settingsDialog
 	// extensions is the question before DuckDB extensions download
 	// (askExtensions).
 	extensions *extensionAsk
@@ -45,6 +46,8 @@ type dialogSlots struct {
 	newModel       *newModelForm
 	// dbeaverImport is the dialog importing DBeaver's connections.
 	dbeaverImport *dbeaverImport
+	shortcuts     *shortcutsDialog
+	whatsNew      *whatsNewDialog
 	keys          *keysEditor
 }
 

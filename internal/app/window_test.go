@@ -40,7 +40,7 @@ func TestWindows(t *testing.T) {
 	if !other.HasText("Settings") || main.HasText("Customize Keyboard Shortcuts…") {
 		t.Fatal("the settings show in a window not used")
 	}
-	a.settingsDialog.open = false
+	a.dialogSlots.settings = nil
 
 	a.lastFocused = a.main
 	if !a.ActivateTab(func(t widgets.Tab) bool { return t == second }) || a.current != w || w.ActiveTab() != second {

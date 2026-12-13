@@ -44,7 +44,7 @@ func (a *App) shortcuts(c *ui.Context) {
 			a.current.focusWant = host.FocusNavFilter
 		}
 	case keymap.Pressed(c, keymap.ShortcutsList):
-		a.shortcutsDialog.open = !a.shortcutsDialog.open
+		a.toggleShortcuts()
 	case keymap.Pressed(c, keymap.NextTab):
 		if a.current.tabs().Len() > 0 {
 			a.current.tabs().Next()

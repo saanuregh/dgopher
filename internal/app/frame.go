@@ -123,8 +123,8 @@ func (a *App) view(c *ui.Context) {
 	}
 	widgets.FinishCards(c)
 	a.saveWorkspace(false)
-	if a.settingsDialog.dirty && !c.Root().Dragging() {
-		a.settingsDialog.dirty = false
+	if d := a.dialogSlots.settings; d != nil && d.dirty && !c.Root().Dragging() {
+		d.dirty = false
 		a.SaveSettings()
 	}
 	if a.layout != a.layoutSaved && !c.Root().Dragging() {
@@ -160,12 +160,8 @@ func (a *App) overlays(c *ui.Context) {
 	if a.idleWarn != nil {
 		a.idleWarningView(c)
 	}
-	if a.shortcutsDialog.open {
-		a.shortcutsView(c)
-	}
-	if a.whatsNewDialog.open {
-		a.whatsNewView(c)
-	}
+	drawOverlay(a, c, &a.dialogSlots.shortcuts)
+	drawOverlay(a, c, &a.dialogSlots.whatsNew)
 	if a.tour.active {
 		a.tourView(c)
 	}
