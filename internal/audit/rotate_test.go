@@ -151,17 +151,22 @@ func TestRotationAbortsOnCorruption(t *testing.T) {
 	dir := t.TempDir()
 	archDir := filepath.Join(dir, "audit")
 	d := openState(t, dir)
-	l := openLogWith(t, d, audit.WithArchiveDir(archDir), audit.WithLimits(10, 5, 1000))
-
+	// Seed 15 entries without auto-rotation so background maintenance cannot
+	// rotate the prefix before entry 2 is tampered below.
+	seed := openLogWith(t, d)
 	for i := range 15 {
-		if _, err := l.Record(audit.Event{Kind: audit.KindStatement, Statement: fmt.Sprintf("SELECT %d", i+1)}); err != nil {
+		if _, err := seed.Record(audit.Event{Kind: audit.KindStatement, Statement: fmt.Sprintf("SELECT %d", i+1)}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
 	}
 	// Tamper entry 2 inside the candidate rotation prefix.
 	if _, err := d.SQL().Exec(`UPDATE audit SET event = replace(event, 'SELECT 2', 'SELECT 999') WHERE seq = 2`); err != nil {
 		t.Fatal(err)
 	}
+	l := openLogWith(t, d, audit.WithArchiveDir(archDir), audit.WithLimits(10, 5, 1000))
 	if err := l.Maintain(context.Background()); err != nil {
 		t.Fatal(err)
 	}

@@ -200,7 +200,7 @@ func TestRestoredEditorWaitsToConnect(t *testing.T) {
 	}
 	testutil.SetCaret(tt, q.Editor, 3)
 	q.Run(query.RunStatement)
-	testutil.WaitFor(t, tt, "the run", func() bool { return resultRows(tt, q, 1) })
+	testutil.WaitFor(t, tt, "the run", func() bool { return resultRows(tt, q, 1) && len(q.Conn.Loading) == 0 })
 }
 
 // Duplicate opens a copy of an editor in a new file of its project, with
@@ -314,7 +314,7 @@ func TestOpenQueryFileWaitsToConnect(t *testing.T) {
 	// Running connects it.
 	testutil.SetCaret(tt, q.Editor, len(q.Editor.Text())-2)
 	q.Run(query.RunStatement)
-	testutil.WaitFor(t, tt, "the run", func() bool { return resultRows(tt, q, 1) })
+	testutil.WaitFor(t, tt, "the run", func() bool { return resultRows(tt, q, 1) && len(q.Conn.Loading) == 0 })
 }
 
 // A restored editor opens on the connection its file names, as after a

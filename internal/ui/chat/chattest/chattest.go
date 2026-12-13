@@ -11,7 +11,8 @@ import (
 )
 
 // FakeAgent has the chats talk to the agent library's fake, which replies
-// with the message it was sent, until the test ends.
+// with the message it was sent, until the test ends. Because it replaces
+// package-level chat.OpenClient, callers must not call t.Parallel().
 func FakeAgent(t host.TB) {
 	saved := chat.OpenClient
 	t.Cleanup(func() { chat.OpenClient = saved })

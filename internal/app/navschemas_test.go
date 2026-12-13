@@ -22,6 +22,9 @@ func schemaApp(t *testing.T) (*App, *ui.Tester, *connection.Conn) {
 	cn := addConn(a, db.Config{ID: "wh", Name: "warehouse", Engine: db.SQLite, Database: file})
 	tt := testutil.NewTester(a.view, 1200, 760)
 	connectNow(t, a, tt, cn)
+	// Wait for connect's background schema read to finish before replacing
+	// cn.Schemas[""], so it cannot overwrite the fake list mid-test.
+	testutil.WaitFor(t, tt, "schemas loaded", func() bool { return cn.Schemas[""] != nil })
 	// As a server of several schemas reports them.
 	cn.Schemas[""] = []string{"analytics", "audit", "public", "sales"}
 	a.nav.expand(navNode{kind: nodeConn, conn: cn.Config.ID})

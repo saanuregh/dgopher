@@ -271,10 +271,9 @@ func wireSystemEvents(a *App, win *mygo.Window) {
 func (a *App) shutdown() {
 	a.SaveSettings()
 	a.saveWorkspace(true)
-	for _, t := range a.everyTab() {
-		t.Close()
-	}
+	closingTabs := a.closeAllTabs()
 	stopJobs(a.runningJobs())
+	waitTabClose(closingTabs)
 	// What connecting started on this computer ends with the app: connects
 	// and tests under way stop, kept commands stop and Run after commands
 	// run, for a while at most; how each went is recorded here, on the
@@ -317,7 +316,38 @@ func (a *App) shutdown() {
 	}
 }
 
-// quitCommandsWait is how long quitting waits for Run after commands.
+// closeAllTabs closes every tab and returns the completion channels of any
+// background session or cursor cleanup so shutdown can wait for them after
+// running jobs stop and before closeStore closes the pools.
+func (a *App) closeAllTabs() []<-chan struct{} {
+	var closing []<-chan struct{}
+	for _, t := range a.everyTab() {
+		t.Close()
+		if ac, ok := t.(interface{ CloseDone() <-chan struct{} }); ok {
+			if done := ac.CloseDone(); done != nil {
+				closing = append(closing, done)
+			}
+		}
+	}
+	return closing
+}
+
+func waitTabClose(closing []<-chan struct{}) {
+	if len(closing) == 0 {
+		return
+	}
+	timeout := time.After(quitCommandsWait)
+	for _, done := range closing {
+		select {
+		case <-done:
+		case <-timeout:
+			return
+		}
+	}
+}
+
+// quitCommandsWait is how long quitting waits for closing tabs and for
+// Run after commands.
 const quitCommandsWait = 5 * time.Second
 
 // quitAllowed tells whether a quit the system started may go on, and

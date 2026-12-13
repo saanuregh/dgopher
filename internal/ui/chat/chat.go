@@ -154,6 +154,7 @@ type Chat struct {
 	clientOpenedFor    string
 	clientProviderName string
 	clientClosed       atomic.Bool
+	openClient         func(ctx context.Context, provider string) (*agent.Client, string, error)
 }
 
 type sentMessage struct {
@@ -169,7 +170,7 @@ type notice struct {
 // dir, with the model and effort last chosen for it.
 func New(a Host, ed Editor, provider, dir string) *Chat {
 	t := &Chat{a: a, ed: ed, dir: dir, expanded: map[string]bool{}, follow: true, allowReads: map[string]bool{}, connecting: map[string]*connectAsk{}, fx: newGlow(),
-		idPrefix: fmt.Sprintf("dgopher-%08x-", rand.Uint32())}
+		idPrefix: fmt.Sprintf("dgopher-%08x-", rand.Uint32()), openClient: OpenClient}
 	t.setProvider(provider)
 	return t
 }

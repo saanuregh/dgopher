@@ -98,11 +98,12 @@ type message struct {
 
 // Tab is a SQL editor with its results, on a session of its own.
 type Tab struct {
-	a        Host
-	Conn     *connection.Conn
-	Database string
-	Name     string
-	closed   bool
+	a         Host
+	Conn      *connection.Conn
+	Database  string
+	Name      string
+	closed    bool
+	closeDone chan struct{}
 	fileFields
 	statementFields
 	runFields

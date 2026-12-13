@@ -43,7 +43,8 @@ type TableTab struct {
 	// diagram is the Diagram page, read when first shown.
 	diagram *er.Tab
 	host.SessionTxState
-	closed bool
+	closed    bool
+	closeDone chan struct{}
 
 	columns []db.Column
 	indexes []db.Index
@@ -116,6 +117,9 @@ func (t *TableTab) CloseReason() string {
 // Close ends the tab's work: fields are read on the main thread, what may
 // block runs on another goroutine.
 func (t *TableTab) Close() {
+	if t.closed {
+		return
+	}
 	t.closed = true
 	closeCursor, sess, name := t.view.Release(), t.sess, t.Title()
 	if t.design != nil {
@@ -124,7 +128,10 @@ func (t *TableTab) Close() {
 	if t.Tx != db.TxNone {
 		t.a.Record(&t.Conn.Config, audit.Event{Kind: audit.KindStatement, Database: t.Database, Statement: "ROLLBACK", Detail: "the tab closed with its transaction open"})
 	}
+	done := make(chan struct{})
+	t.closeDone = done
 	go func() {
+		defer close(done)
 		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
 		closeCursor()
 		if sess != nil {
@@ -132,6 +139,10 @@ func (t *TableTab) Close() {
 		}
 	}()
 }
+
+// CloseDone is closed once Close's background session and cursor cleanup
+// finishes; nil before Close is called.
+func (t *TableTab) CloseDone() <-chan struct{} { return t.closeDone }
 
 // adoptSession keeps a session a goroutine started for the tab.
 func (t *TableTab) adoptSession(s *db.Session) {
