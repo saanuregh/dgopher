@@ -1,4 +1,4 @@
-package dataview
+package er
 
 import (
 	"fmt"
@@ -7,20 +7,24 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/pins"
+	"dgopher/internal/ui/host/hosttest"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
 )
 
+var _ Host = (*hosttest.FakeHost)(nil)
+
 // erSchema draws n tables of a few to many columns, each referring to
 // some of those before it, the first to itself and the last two to each
 // other, in a cycle.
-func erSchema(t *testing.T, n int, seed uint64) (*FakeHost, *ui.Tester, *ERTab) {
+func erSchema(t *testing.T, n int, seed uint64) (*hosttest.FakeHost, *ui.Tester, *Tab) {
 	t.Helper()
-	a := NewFakeHost(t)
+	a := hosttest.NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	r := rand.New(rand.NewPCG(seed, seed))
-	e := &ERTab{a: a, conn: cn, schema: "main", byName: map[string]*erTable{}}
+	e := &Tab{a: a, conn: cn, schema: "main", byName: map[string]*erTable{}}
 	for i := range n {
 		tb := &erTable{schema: "main", obj: db.Object{Schema: "main", Name: fmt.Sprintf("t%d", i), Kind: db.KindTable}}
 		for c := range r.IntN(20) {
@@ -47,7 +51,7 @@ func erSchema(t *testing.T, n int, seed uint64) (*FakeHost, *ui.Tester, *ERTab) 
 // boxes are the tables' boxes, by name, in the canvas. Those the window
 // shows in full are checked to be drawn as large as the layout takes
 // them to be, which the rest are then taken to be too.
-func boxes(t *testing.T, tt *ui.Tester, e *ERTab) map[string]ui.Rect {
+func boxes(t *testing.T, tt *ui.Tester, e *Tab) map[string]ui.Rect {
 	t.Helper()
 	canvas, _ := tt.Find("Table " + e.tables[0].obj.Name)
 	canvas.X, canvas.Y = canvas.X-e.tables[0].x+e.scroll.X, canvas.Y-e.tables[0].y+e.scroll.Y
@@ -122,11 +126,11 @@ func TestERDropSettles(t *testing.T) {
 }
 
 // linkSchema shows orders, whose customer_id points at customers.
-func linkSchema(t *testing.T) (*FakeHost, *ui.Tester, *ERTab) {
+func linkSchema(t *testing.T) (*hosttest.FakeHost, *ui.Tester, *Tab) {
 	t.Helper()
-	a := NewFakeHost(t)
+	a := hosttest.NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	e := &ERTab{a: a, conn: cn, schema: "main", byName: map[string]*erTable{}}
+	e := &Tab{a: a, conn: cn, schema: "main", byName: map[string]*erTable{}}
 	customers := &erTable{schema: "main", obj: db.Object{Schema: "main", Name: "customers", Kind: db.KindTable},
 		cols: []db.Column{{Name: "id", Type: "int", PrimaryKey: true}, {Name: "name", Type: "text"}}}
 	orders := &erTable{schema: "main", obj: db.Object{Schema: "main", Name: "orders", Kind: db.KindTable},
@@ -196,4 +200,50 @@ func TestERLinkAltClick(t *testing.T) {
 	if !tt.HasText("orders_customer_fk") {
 		t.Fatalf("no card: %q", tt.Texts())
 	}
+}
+
+func TestERDiagram(t *testing.T) {
+	testutil.Integration(t)
+	testutil.SeedPostgres(t)
+	a := hosttest.NewFakeHost(t)
+	cn := a.AddConn(testutil.PGConfig())
+	tt := testutil.NewTester(a.View, 1360, 760)
+	Open(a, cn, "", "shop")
+	testutil.WaitFor(t, tt, "diagram", func() bool {
+		return len(a.Tabs) == 1 && !a.Tabs[0].(*Tab).loading
+	})
+	e := a.Tabs[0].(*Tab)
+	if e.err != "" || len(e.tables) != 2 {
+		t.Fatalf("diagram %q %d", e.err, len(e.tables))
+	}
+	// orders refers to customers: it stands to its right.
+	orders, customers := e.byName[erKey("shop", "orders")], e.byName[erKey("shop", "customers")]
+	if orders.x <= customers.x {
+		t.Errorf("layout: orders at %v, customers at %v", orders.x, customers.x)
+	}
+	tt.Frame()
+	testutil.Snapshot(t, tt, "er-diagram")
+}
+
+// The ER diagram's engine rules: which engines allow editing foreign keys.
+func TestPinEREditable(t *testing.T) {
+	t.Parallel()
+	pinEngines := []db.Engine{db.Postgres, db.MySQL, db.ClickHouse, db.SQLite, db.DuckDB, db.Redis, db.MongoDB, "unknown"}
+	pins.Values(t, "er editable", map[string]string{
+		"postgres":   "",
+		"mysql":      "",
+		"clickhouse": "ClickHouse has no foreign keys.",
+		"sqlite":     "",
+		"duckdb":     "",
+		"redis":      "",
+		"mongodb":    "",
+		"unknown":    "",
+	}, func(add func(key, got string)) {
+		a := hosttest.NewFakeHost(t)
+		for _, e := range pinEngines {
+			cn := a.AddConn(db.Config{ID: "c-" + string(e), Name: "c", Engine: e, Host: "h"})
+			tab := &Tab{conn: cn}
+			add(string(e), tab.editable())
+		}
+	})
 }

@@ -10,7 +10,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/chart"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -37,8 +37,8 @@ type seriesState struct {
 	last      time.Time
 	props     []db.Property
 	bucket    time.Duration
-	source    *dataview.Source
-	chart     dataview.Chart
+	source    *chart.Source
+	chart     chart.Chart
 	newAt     string // the new sample's time, as typed
 	newValue  string
 	reads     int // counts the reads: a stale one's result is dropped
@@ -68,7 +68,7 @@ func (r *Tab) loadSeries() {
 		return func() {
 			s.first, s.last, s.props, s.bucket = first, last, props, bucket
 			rows := lists.Map(samples, func(p db.Sample) []any { return []any{p.At, p.Value} })
-			s.source = &dataview.Source{Cols: []db.ColumnInfo{{Name: "time", Type: "TIMESTAMP"}, {Name: "average", Type: "DOUBLE"}}, Rows: rows}
+			s.source = &chart.Source{Cols: []db.ColumnInfo{{Name: "time", Type: "TIMESTAMP"}, {Name: "average", Type: "DOUBLE"}}, Rows: rows}
 		}, err
 	})
 }
@@ -103,7 +103,7 @@ func (r *Tab) seriesView(c *ui.Context, ro bool) {
 		ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
 			ui.Column(c).Grow(1).Children(func() {
 				if s.source != nil && len(s.source.Rows) > 0 {
-					dataview.ChartView(c, &s.chart, s.source)
+					chart.View(c, &s.chart, s.source)
 				}
 			})
 			ui.Column(c).Width(240).BorderWidth(0, 0, 0, 1).BorderColor(th.Border).Children(func() {

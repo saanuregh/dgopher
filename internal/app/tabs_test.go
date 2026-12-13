@@ -9,6 +9,7 @@ import (
 	"dgopher/internal/testutil/redisserver"
 	"dgopher/internal/ui/dashboard"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/er"
 	"dgopher/internal/ui/modelview"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/redis"
@@ -26,7 +27,7 @@ import (
 // ask of them: a method misnamed would fall back unnoticed.
 var (
 	_ widgets.Iconed           = (*dataview.TableTab)(nil)
-	_ widgets.Iconed           = (*dataview.ERTab)(nil)
+	_ widgets.Iconed           = (*er.Tab)(nil)
 	_ widgets.Iconed           = (*redis.Tab)(nil)
 	_ widgets.Iconed           = (*activityTab)(nil)
 	_ widgets.Iconed           = (*usersTab)(nil)
@@ -34,7 +35,7 @@ var (
 	_ widgets.Iconed           = (*modelview.Tab)(nil)
 	_ widgets.Placed           = (*query.Tab)(nil)
 	_ widgets.Placed           = (*dataview.TableTab)(nil)
-	_ widgets.Placed           = (*dataview.ERTab)(nil)
+	_ widgets.Placed           = (*er.Tab)(nil)
 	_ widgets.Placed           = (*dashboard.Tab)(nil)
 	_ widgets.Placed           = (*modelview.Tab)(nil)
 	_ widgets.ConnectionHolder = (*query.Tab)(nil)

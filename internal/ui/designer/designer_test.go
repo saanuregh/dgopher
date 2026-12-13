@@ -1,6 +1,7 @@
-package dataview
+package designer
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,14 +11,30 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/ui/host"
+	"dgopher/internal/ui/host/hosttest"
+	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
 )
 
+var _ Host = (*hosttest.FakeHost)(nil)
+
+type designerTab struct {
+	cn *connection.Conn
+	d  *Designer
+}
+
+func (t *designerTab) Title() string                { return t.d.now.Name }
+func (t *designerTab) Connection() *connection.Conn { return t.cn }
+func (t *designerTab) CloseReason() string          { return "" }
+func (t *designerTab) Close()                       { t.d.Cancel() }
+func (t *designerTab) View(c *ui.Context)           { t.d.View(c) }
+
 // designHost is a host with a SQLite file holding a table of two rows.
-func designHost(t *testing.T) (*FakeHost, *ui.Tester, *connection.Conn) {
+func designHost(t *testing.T) (*hosttest.FakeHost, *ui.Tester, *connection.Conn) {
 	t.Helper()
-	a := NewFakeHost(t)
+	a := hosttest.NewFakeHost(t)
 	file := filepath.Join(t.TempDir(), "x.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
@@ -34,18 +51,19 @@ func designHost(t *testing.T) (*FakeHost, *ui.Tester, *connection.Conn) {
 }
 
 // The structure of a table changes in its form, once its SQL is
-// reviewed; the table's tab then shows it as it now is, its rows kept.
+// reviewed; its rows are kept and applied hears the new design.
 func TestEditStructure(t *testing.T) {
 	t.Parallel()
 	a, tt, cn := designHost(t)
-	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}, PageStructure)
-	tb := a.Tabs[0].(*TableTab)
-	testutil.WaitFor(t, tt, "the structure", func() bool { return tb.columns != nil })
-	if err := tt.Click("Edit Structure"); err != nil {
+	obj := db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}
+	design, err := db.ReadTableDesign(context.Background(), cn.DB(), obj)
+	if err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the form", func() bool { return tb.design != nil })
-	d := tb.design
+	var applied *db.TableDesign
+	d := New(a, cn, "", &design, design, func(made db.TableDesign) { applied = &made })
+	a.AddTab(&designerTab{cn: cn, d: d})
+	tt.Frame()
 	d.now.Columns[1].Name = "name"
 	d.now.Columns[2].Type = "REAL"
 	if err := tt.Click("Add Column"); err != nil {
@@ -57,8 +75,8 @@ func TestEditStructure(t *testing.T) {
 	if _, err := d.change(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(tb.CloseReason(), "not been applied") {
-		t.Fatalf("closing with changes: %q", tb.CloseReason())
+	if !d.Changed() {
+		t.Fatal("form did not report changes")
 	}
 	if err := tt.Click("Review SQL…"); err != nil {
 		t.Fatal(err)
@@ -68,7 +86,7 @@ func TestEditStructure(t *testing.T) {
 	}
 	a.Confirm.OnConfirm()
 	a.Confirm = nil
-	testutil.WaitFor(t, tt, "the table again", func() bool { next, ok := a.Tabs[0].(*TableTab); return ok && next != tb && next.columns != nil })
+	testutil.WaitFor(t, tt, "applied", func() bool { return applied != nil })
 	var name string
 	var price float64
 	if err := cn.DB().SQL.QueryRow(`SELECT name, price FROM items WHERE stock IS NULL ORDER BY id LIMIT 1`).Scan(&name, &price); err != nil || name != "pen" || price != 1.5 {
@@ -76,21 +94,6 @@ func TestEditStructure(t *testing.T) {
 	}
 	if len(a.Errors) != 0 {
 		t.Fatal(a.Errors)
-	}
-}
-
-// A read-only connection's table offers no form.
-func TestEditStructureReadOnly(t *testing.T) {
-	t.Parallel()
-	a, tt, cn := designHost(t)
-	cn.Config.ReadOnly = true
-	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}, PageStructure)
-	tb := a.Tabs[0].(*TableTab)
-	testutil.WaitFor(t, tt, "the structure", func() bool { return tb.columns != nil && tt.HasText("The connection is read-only.") })
-	tb.editStructure()
-	tt.Frame()
-	if tb.design != nil || tb.readingDesign {
-		t.Fatal("a read-only table is edited")
 	}
 }
 
@@ -130,7 +133,10 @@ func TestNewTable(t *testing.T) {
 	}
 	a.Confirm.OnConfirm()
 	a.Confirm = nil
-	testutil.WaitFor(t, tt, "the table's tab", func() bool { tb, ok := a.Tabs[0].(*TableTab); return ok && tb.Object.Name == "people" })
+	testutil.WaitFor(t, tt, "the table's tab", func() bool {
+		tb, ok := a.Tabs[0].(*hosttest.FakeTableTab)
+		return ok && tb.Object.Name == "people" && tb.Page == host.TablePageStructure
+	})
 	if _, err := cn.DB().SQL.Exec(`INSERT INTO people (email) VALUES ('a@b'), ('a@b')`); err == nil || !strings.Contains(err.Error(), "UNIQUE") {
 		t.Fatalf("the unique index: %v", err)
 	}
@@ -140,7 +146,7 @@ func TestNewTable(t *testing.T) {
 // an index the engine wrote is kept as written, not changed.
 func TestModelTableForm(t *testing.T) {
 	t.Parallel()
-	h := NewFakeHost(t)
+	h := hosttest.NewFakeHost(t)
 	var saved []db.TableDesign
 	start := db.TableDesign{Schema: "public", Name: "orders", Columns: []db.ColumnDesign{{Name: "id", Type: "bigint", PrimaryKey: true}},
 		Indexes: []db.IndexDesign{{Name: "orders_lower", Columns: []string{"lower(code)"}, Definition: "CREATE INDEX orders_lower ON public.orders USING btree (lower(code))"}}}
@@ -191,13 +197,13 @@ func TestReferentialActions(t *testing.T) {
 func TestDesignColumnsAreAGrid(t *testing.T) {
 	t.Parallel()
 	a, tt, cn := designHost(t)
-	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}, PageStructure)
-	tb := a.Tabs[0].(*TableTab)
-	testutil.WaitFor(t, tt, "the structure", func() bool { return tb.columns != nil })
-	if err := tt.Click("Edit Structure"); err != nil {
+	obj := db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}
+	design, err := db.ReadTableDesign(context.Background(), cn.DB(), obj)
+	if err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the form", func() bool { return tb.design != nil })
+	d := New(a, cn, "", &design, design, func(db.TableDesign) {})
+	a.AddTab(&designerTab{cn: cn, d: d})
 	tt.Frame()
 	var names, defaults []ui.Rect
 	for _, n := range tt.AccessAll() {
@@ -211,7 +217,7 @@ func TestDesignColumnsAreAGrid(t *testing.T) {
 	if len(names) < 3 || len(defaults) != len(names) {
 		t.Fatalf("%d names and %d defaults show", len(names), len(defaults))
 	}
-	row := RowHeight(a.Settings().GridFontSize()) + 2
+	row := widgets.RowHeight(a.Settings().GridFontSize()) + 2
 	if pitch := names[1].Y - names[0].Y; pitch > row {
 		t.Errorf("a column takes %v px, more than a grid's row and its line (%v)", pitch, row)
 	}
@@ -225,7 +231,7 @@ func TestDesignColumnsAreAGrid(t *testing.T) {
 	}
 	tt.Type("7")
 	tt.Frame()
-	if got := tb.design.now.Columns[0].Default; got != "7" {
+	if got := d.now.Columns[0].Default; got != "7" {
 		t.Errorf("typing in the default's cell left %q", got)
 	}
 }

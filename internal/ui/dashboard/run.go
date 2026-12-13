@@ -15,7 +15,7 @@ import (
 	"dgopher/internal/params"
 	"dgopher/internal/safety"
 	"dgopher/internal/sqltext"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/chart"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 )
@@ -118,7 +118,7 @@ func panelTimeout(cfg db.Config) time.Duration {
 // run runs a panel's statement on a session of its own, in a read-only
 // transaction where the engine has one, and reads up to maxRows of its
 // result.
-func run(ctx context.Context, pool *db.DB, cfg db.Config, database string, p prepared) (src *dataview.Source, err error) {
+func run(ctx context.Context, pool *db.DB, cfg db.Config, database string, p prepared) (src *chart.Source, err error) {
 	ctx, cancel := context.WithTimeout(ctx, panelTimeout(cfg))
 	defer cancel()
 	defer func() {
@@ -139,11 +139,11 @@ func run(ctx context.Context, pool *db.DB, cfg db.Config, database string, p pre
 	if rows == nil {
 		rows = [][]any{}
 	}
-	return &dataview.Source{Cols: cursor.Columns, Rows: rows}, nil
+	return &chart.Source{Cols: cursor.Columns, Rows: rows}, nil
 }
 
 // audited records a panel's run as an editor's is recorded.
-func audited(h Host, cfg db.Config, database string, p prepared, src *dataview.Source, took time.Duration, err error) {
+func audited(h Host, cfg db.Config, database string, p prepared, src *chart.Source, took time.Duration, err error) {
 	rows := int64(-1)
 	if src != nil {
 		rows = int64(len(src.Rows))

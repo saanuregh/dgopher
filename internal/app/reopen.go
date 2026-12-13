@@ -9,6 +9,7 @@ import (
 	"dgopher/internal/project"
 	"dgopher/internal/ui/dashboard"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/er"
 	"dgopher/internal/ui/modelview"
 	"dgopher/internal/ui/mongo"
 	"dgopher/internal/ui/panes"
@@ -104,9 +105,9 @@ func (a *App) reopener(t widgets.Tab) func() string {
 		// With the filter, sort and cell it closed with.
 		s, _ := savedTabOf(t)
 		return a.withConn(s.Connection, gone, func(cn *connection.Conn) { a.openTableWith(cn, s) })
-	case *dataview.ERTab:
+	case *er.Tab:
 		database, schema := t.Where()
-		return a.withConn(t.Connection().Config.ID, gone, func(cn *connection.Conn) { dataview.OpenER(a, cn, database, schema) })
+		return a.withConn(t.Connection().Config.ID, gone, func(cn *connection.Conn) { er.Open(a, cn, database, schema) })
 	case *redis.Tab:
 		return a.withConn(t.Connection().Config.ID, gone, a.openRedis)
 	case *mongo.CollectionTab:

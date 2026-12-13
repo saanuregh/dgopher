@@ -1,4 +1,4 @@
-package dataview
+package querybuilder
 
 import (
 	"os"
@@ -10,9 +10,27 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host/hosttest"
+	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
 )
+
+type qbHost struct {
+	*hosttest.FakeHost
+	builder *Dialog
+}
+
+func newQBHost(t *testing.T) *qbHost {
+	h := &qbHost{FakeHost: hosttest.NewFakeHost(t)}
+	h.Overlay = func(c *ui.Context) {
+		if h.builder != nil && !h.builder.Draw(h, c) {
+			h.builder = nil
+		}
+	}
+	return h
+}
 
 // A query built of a table, a table it refers to joined by its key, a
 // column summed, a condition, an order and a limit runs as written.
@@ -20,7 +38,7 @@ func TestQueryBuilder(t *testing.T) {
 	t.Parallel()
 	file := filepath.Join(t.TempDir(), "shop.sqlite")
 	os.WriteFile(file, nil, 0o600)
-	a := NewFakeHost(t)
+	a := newQBHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
 	tt := testutil.NewTester(a.View, 1300, 900)
 	a.Connect(cn, nil)
@@ -36,8 +54,8 @@ func TestQueryBuilder(t *testing.T) {
 			t.Fatal(q, err)
 		}
 	}
-	OpenQueryBuilder(a, cn, "", db.Object{Schema: "main", Name: "orders", Kind: db.KindTable})
-	b := a.Dialogs().builder
+	a.builder = Open(a, cn, "", db.Object{Schema: "main", Name: "orders", Kind: db.KindTable})
+	b := a.builder
 	testutil.WaitFor(t, tt, "the table", func() bool { return !b.tables[0].loading && len(b.schemaTables) > 0 })
 	cands := b.candidates()
 	i := slices.IndexFunc(cands, func(c qbCandidate) bool { return c.name == "customers" && c.on != nil })
@@ -49,7 +67,7 @@ func TestQueryBuilder(t *testing.T) {
 	b.setChosen("customers.name", true)
 	b.setChosen("orders.total", true)
 	b.columns[1].agg = "sum"
-	b.addCond(builderCond{column: "orders.total", op: ">", value: "5"})
+	b.addCond(dataview.FilterCond{Column: "orders.total", Op: ">", Value: "5"})
 	b.addSort(qbSort{label: "sum_total", desc: 1})
 	b.limit = "10"
 	sql, err := b.sql()
@@ -76,7 +94,7 @@ LIMIT 10`
 	testutil.Snapshot(t, tt, "query-builder")
 
 	// The joined table goes with its column and its condition.
-	b.addCond(builderCond{column: "customers.name", op: "=", value: "Ada"})
+	b.addCond(dataview.FilterCond{Column: "customers.name", Op: "=", Value: "Ada"})
 	b.removeTable(b.tables[1])
 	if len(b.tables) != 1 || len(b.columns) != 1 || len(b.conds) != 1 {
 		t.Fatalf("after removing customers: %d tables, columns %+v, conditions %+v", len(b.tables), b.columns, b.conds)
@@ -102,8 +120,8 @@ LIMIT 10`
 	b.addTable(a, "main", "orders", nil)
 	testutil.WaitFor(t, tt, "orders again", func() bool { return !b.tables[1].loading })
 	b.columns = nil
-	b.colKeys = rowKeys{}
-	b.conds, b.condKeys = nil, rowKeys{}
+	b.colKeys = widgets.RowKeys{}
+	b.conds, b.condKeys = nil, widgets.RowKeys{}
 	b.setChosen("orders.id", true)
 	b.setChosen("orders2.id", true)
 	b.setChosen("orders.total", true)
@@ -144,7 +162,7 @@ func TestQueryBuilderDottedName(t *testing.T) {
 	t.Parallel()
 	file := filepath.Join(t.TempDir(), "dots.sqlite")
 	os.WriteFile(file, nil, 0o600)
-	a := NewFakeHost(t)
+	a := newQBHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
 	tt := testutil.NewTester(a.View, 1300, 900)
 	a.Connect(cn, nil)
@@ -154,8 +172,8 @@ func TestQueryBuilderDottedName(t *testing.T) {
 			t.Fatal(q, err)
 		}
 	}
-	OpenQueryBuilder(a, cn, "", db.Object{Schema: "main", Name: "a", Kind: db.KindTable})
-	b := a.Dialogs().builder
+	a.builder = Open(a, cn, "", db.Object{Schema: "main", Name: "a", Kind: db.KindTable})
+	b := a.builder
 	testutil.WaitFor(t, tt, "the table", func() bool { return !b.tables[0].loading })
 	b.addTable(a, "main", "a.b", nil)
 	testutil.WaitFor(t, tt, "the dotted table", func() bool { return !b.tables[1].loading })
@@ -183,7 +201,7 @@ func TestQueryBuilderKeepsEdits(t *testing.T) {
 	t.Parallel()
 	file := filepath.Join(t.TempDir(), "b.sqlite")
 	os.WriteFile(file, nil, 0o600)
-	a := NewFakeHost(t)
+	a := newQBHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
 	tt := testutil.NewTester(a.View, 1000, 800)
 	a.Connect(cn, nil)
@@ -191,16 +209,16 @@ func TestQueryBuilderKeepsEdits(t *testing.T) {
 	if _, err := cn.DB().SQL.Exec(`CREATE TABLE orders (id INTEGER PRIMARY KEY, total REAL)`); err != nil {
 		t.Fatal(err)
 	}
-	open := func() *queryBuilder {
-		OpenQueryBuilder(a, cn, "", db.Object{Schema: "main", Name: "orders", Kind: db.KindTable})
-		b := a.Dialogs().builder
+	open := func() *Dialog {
+		a.builder = Open(a, cn, "", db.Object{Schema: "main", Name: "orders", Kind: db.KindTable})
+		b := a.builder
 		testutil.WaitFor(t, tt, "the table", func() bool { return !b.tables[0].loading })
 		return b
 	}
 	open()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.Dialogs().builder != nil {
+	if a.builder != nil {
 		t.Fatalf("an untouched builder asks: %q", tt.Texts())
 	}
 	b := open()
@@ -209,7 +227,7 @@ func TestQueryBuilderKeepsEdits(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.Dialogs().builder != b || !tt.HasText("Discard your changes?") {
+	if a.builder != b || !tt.HasText("Discard your changes?") {
 		t.Fatalf("an edited builder closed: %q", tt.Texts())
 	}
 }

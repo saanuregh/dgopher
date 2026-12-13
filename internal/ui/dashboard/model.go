@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"dgopher/internal/project"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/chart"
 )
 
 // Folder is where a project keeps its dashboards.
@@ -46,12 +46,12 @@ type Dashboard struct {
 type Panel struct {
 	Title string `json:"title"`
 	// Connection is the connection's ID in the project's dgopher.json.
-	Connection string                  `json:"connection"`
-	Database   string                  `json:"database,omitempty"`
-	SQL        string                  `json:"sql"`
-	View       string                  `json:"view"`
-	Chart      *dataview.ChartSettings `json:"chart,omitempty"`
-	Width      int                     `json:"width"` // in grid columns, 1 to Columns
+	Connection string          `json:"connection"`
+	Database   string          `json:"database,omitempty"`
+	SQL        string          `json:"sql"`
+	View       string          `json:"view"`
+	Chart      *chart.Settings `json:"chart,omitempty"`
+	Width      int             `json:"width"` // in grid columns, 1 to Columns
 }
 
 // File is a dashboard's file in a project, by its name, in a folder of

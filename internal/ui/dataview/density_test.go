@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"dgopher/internal/settings"
+	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -29,7 +30,7 @@ func TestGridRowsAreCompact(t *testing.T) {
 		t.Errorf("rows are %v apart at the default size, want 22", got)
 	}
 	a.Settings().GridFont = settings.MaxGridFont
-	if got, want := rowPitch(t, tt, "row 1", "row 2"), RowHeight(settings.MaxGridFont); got != want {
+	if got, want := rowPitch(t, tt, "row 1", "row 2"), widgets.RowHeight(settings.MaxGridFont); got != want {
 		t.Errorf("rows are %v apart at the largest size, want %v", got, want)
 	}
 }

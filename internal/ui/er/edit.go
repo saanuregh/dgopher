@@ -1,4 +1,4 @@
-package dataview
+package er
 
 import (
 	"context"
@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"dgopher/internal/db"
+	"dgopher/internal/ui/designer"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -24,7 +26,7 @@ type erLink struct {
 }
 
 // editable says why the diagram cannot change the schema, "" when it can.
-func (e *ERTab) editable() string {
+func (e *Tab) editable() string {
 	r, isSQL := db.SQL(e.conn.Config.Engine)
 	switch {
 	case e.conn.Config.ReadOnly:
@@ -37,7 +39,7 @@ func (e *ERTab) editable() string {
 
 // dragColumn follows a column dragged out of its table; dropped on another
 // table, it offers to refer to it.
-func (e *ERTab) dragColumn(t *erTable, column string, row ui.Element) {
+func (e *Tab) dragColumn(t *erTable, column string, row ui.Element) {
 	if e.editable() != "" {
 		return
 	}
@@ -61,7 +63,7 @@ func (e *ERTab) dragColumn(t *erTable, column string, row ui.Element) {
 }
 
 // tableAt is the table whose box holds a point of the diagram, nil for none.
-func (e *ERTab) tableAt(x, y float32) *erTable {
+func (e *Tab) tableAt(x, y float32) *erTable {
 	for _, t := range e.tables {
 		if x >= t.x && x <= t.x+erBoxW && y >= t.y && y <= t.y+t.height() {
 			return t
@@ -71,7 +73,7 @@ func (e *ERTab) tableAt(x, y float32) *erTable {
 }
 
 // drawLinking draws the column being dragged to its target, dashed.
-func (e *ERTab) drawLinking(p *ui.Painter, r ui.Rect, c *ui.Context) {
+func (e *Tab) drawLinking(p *ui.Painter, r ui.Rect, c *ui.Context) {
 	l := e.linking
 	if l == nil || !l.moved {
 		return
@@ -98,7 +100,7 @@ func abs32(f float32) float32 {
 
 // proposeForeignKey offers to make a column of a table refer to another
 // table's primary key.
-func (e *ERTab) proposeForeignKey(from *erTable, column string, to *erTable) {
+func (e *Tab) proposeForeignKey(from *erTable, column string, to *erTable) {
 	var key []string
 	for _, c := range to.cols {
 		if c.PrimaryKey {
@@ -117,7 +119,7 @@ func (e *ERTab) proposeForeignKey(from *erTable, column string, to *erTable) {
 }
 
 // dropForeignKey offers to drop a foreign key of a table.
-func (e *ERTab) dropForeignKey(t *erTable, fk db.ForeignKey) {
+func (e *Tab) dropForeignKey(t *erTable, fk db.ForeignKey) {
 	why := fmt.Sprintf("%s.%s will no longer have to refer to rows of %s.", t.obj.Name, strings.Join(fk.Columns, ", "), fk.RefTable)
 	e.changeTable(t, "Drop the foreign key of "+t.obj.Name+"?", why, func(d *db.TableDesign) {
 		d.ForeignKeys = slices.DeleteFunc(d.ForeignKeys, func(k db.ForeignKeyDesign) bool {
@@ -128,7 +130,7 @@ func (e *ERTab) dropForeignKey(t *erTable, fk db.ForeignKey) {
 
 // changeTable reads a table's design, changes it, and applies the change
 // the engine writes for it, once agreed; then reads the diagram again.
-func (e *ERTab) changeTable(t *erTable, title, why string, change func(*db.TableDesign)) {
+func (e *Tab) changeTable(t *erTable, title, why string, change func(*db.TableDesign)) {
 	poolOf, obj := e.conn.PoolFor(e.database), t.obj
 	obj.Schema = t.schema
 	e.a.Background(func() func() {
@@ -139,7 +141,7 @@ func (e *ERTab) changeTable(t *erTable, title, why string, change func(*db.Table
 		if err == nil {
 			var was db.TableDesign
 			if was, err = db.ReadTableDesign(ctx, d, obj); err == nil {
-				now := cloneDesign(was)
+				now := designer.CloneDesign(was)
 				change(&now)
 				ch, err = db.AlterTableChange(d.Dialect, was, now)
 			}
@@ -155,7 +157,7 @@ func (e *ERTab) changeTable(t *erTable, title, why string, change func(*db.Table
 }
 
 // dropTable offers to drop a table, with its rows.
-func (e *ERTab) dropTable(t *erTable) {
+func (e *Tab) dropTable(t *erTable) {
 	if e.conn.DB() == nil {
 		e.a.ShowError("The table was not dropped", e.conn.Config.Name+" is not connected.")
 		return
@@ -166,8 +168,8 @@ func (e *ERTab) dropTable(t *erTable) {
 
 // apply runs a change of the schema, always asked first, then reads the
 // diagram again, its tables where they stood.
-func (e *ERTab) apply(title, why string, ch db.SchemaChange) {
-	ApplyChange(e.a, e.conn, e.database, title, ch, why, nil, func(err error) {
+func (e *Tab) apply(title, why string, ch db.SchemaChange) {
+	host.ApplyChange(e.a, e.conn, e.database, title, ch, why, nil, func(err error) {
 		if err != nil {
 			e.a.ShowReport(widgets.ErrorReportOf("The schema was not changed", err))
 		}
@@ -178,7 +180,7 @@ func (e *ERTab) apply(title, why string, ch db.SchemaChange) {
 
 // reload reads the diagram again, keeping its tables where they stand;
 // those new find a free place.
-func (e *ERTab) reload() {
+func (e *Tab) reload() {
 	e.kept = map[string][2]float32{}
 	for _, t := range e.tables {
 		e.kept[erKey(t.schema, t.obj.Name)] = [2]float32{t.x, t.y}
@@ -189,7 +191,7 @@ func (e *ERTab) reload() {
 
 // place puts the tables where they stood before a reload; those new to
 // the right of the others, where they hide none.
-func (e *ERTab) place() {
+func (e *Tab) place() {
 	right := float32(24)
 	for _, t := range e.tables {
 		if at, ok := e.kept[erKey(t.schema, t.obj.Name)]; ok {
@@ -207,14 +209,14 @@ func (e *ERTab) place() {
 }
 
 // tableMenu is a table's menu in the diagram: open it, change it.
-func (e *ERTab) tableMenu(m *ui.Menu, t *erTable) {
+func (e *Tab) tableMenu(m *ui.Menu, t *erTable) {
 	obj := t.obj
 	obj.Schema = t.schema
 	if m.Item("Open Data").Chosen() {
-		e.a.OpenTable(e.conn, e.database, obj, PageData)
+		e.a.OpenTable(e.conn, e.database, obj, host.TablePageData)
 	}
 	if m.Item("Open Structure").Chosen() {
-		e.a.OpenTable(e.conn, e.database, obj, PageStructure)
+		e.a.OpenTable(e.conn, e.database, obj, host.TablePageStructure)
 	}
 	why := e.editable()
 	if why != "" || obj.Kind != db.KindTable {

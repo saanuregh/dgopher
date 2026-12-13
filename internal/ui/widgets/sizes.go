@@ -1,5 +1,7 @@
 package widgets
 
+import "math"
+
 // The sizes of text: every text in the app has one of them.
 const (
 	TextMark    = 9  // the two letters of an engine's badge
@@ -39,3 +41,9 @@ const (
 	PadSectionY, PadSectionX = 10, 16
 	PadStatusY, PadStatusX   = 3, 8
 )
+
+// RowHeight is how tall a grid's rows are with text of a size: a row of
+// DBeaver's, 22 high, at the default one.
+func RowHeight(fontSize float32) float32 {
+	return float32(math.Round(float64(fontSize) * 1.7))
+}

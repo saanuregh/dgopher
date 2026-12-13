@@ -102,6 +102,11 @@ func (a *App) OpenTable(cn *connection.Conn, database string, obj db.Object, pag
 	a.openTable(cn, database, obj, page, dataview.TableState{})
 }
 
+// NewTableTab returns a new table tab for cn and obj.
+func (a *App) NewTableTab(cn *connection.Conn, database string, obj db.Object, page int) widgets.Tab {
+	return dataview.NewTableTab(a, cn, database, obj, page)
+}
+
 // openTableWith opens the table s keeps, showing its rows as s does; an
 // open tab of it comes forward as it is.
 func (a *App) openTableWith(cn *connection.Conn, s savedTab) {

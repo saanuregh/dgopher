@@ -13,7 +13,10 @@ import (
 	"dgopher/internal/project"
 	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/designer"
+	"dgopher/internal/ui/er"
 	"dgopher/internal/ui/query"
+	"dgopher/internal/ui/querybuilder"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -123,7 +126,7 @@ func (a *App) navObjectMenu(m *ui.Menu, n navNode) {
 		a.NewQueryTab(cn, n.database, db.LimitSQL(cn.Config.Engine, "SELECT *\nFROM "+quoted, "\n", 100)+";\n")
 	}
 	if m.Item("Build a Query…").Chosen() {
-		dataview.OpenQueryBuilder(a, cn, n.database, obj)
+		a.queryBuilder = querybuilder.Open(a, cn, n.database, obj)
 	}
 	if keymap.Item(m.Item("Copy Name"), keymap.NavigatorCopyName).Chosen() {
 		a.WriteClipboard(quoted)
@@ -223,10 +226,10 @@ func (a *App) navSchemaMenu(m *ui.Menu, cn *connection.Conn, n navNode) {
 		a.openSchemaPicker(cn, n.database)
 	}
 	if n.kind != nodeDatabase && widgets.MenuItem(m.Item("New Table…"), ro).Chosen() {
-		dataview.OpenNewTable(a, cn, n.database, n.schema)
+		designer.OpenNewTable(a, cn, n.database, n.schema)
 	}
 	if n.kind != nodeDatabase && m.Item("View ER Diagram").Chosen() {
-		dataview.OpenER(a, cn, n.database, n.schema)
+		er.Open(a, cn, n.database, n.schema)
 	}
 	if n.kind != nodeDatabase && widgets.MenuItem(m.Item("Import File as New Table…"), ro).Chosen() {
 		a.openImport(cn, n.database, n.schema, nil)

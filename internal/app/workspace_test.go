@@ -7,6 +7,7 @@ import (
 	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/er"
 	"dgopher/internal/ui/panes"
 	"dgopher/internal/ui/query"
 	"encoding/json"
@@ -87,7 +88,7 @@ func TestWorkspaceRestoresConnectionTabs(t *testing.T) {
 	}
 	newAppEditor(t, a, tt, cn, "SELECT 1;")
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "orders", Kind: db.KindTable, Rows: -1}, dataview.PageDDL)
-	dataview.OpenER(a, cn, "", "main")
+	er.Open(a, cn, "", "main")
 	table := a.main.tabs().At(1)
 	a.main.tabs().SetPinned(table, true)
 	a.main.tabs().Select(table)

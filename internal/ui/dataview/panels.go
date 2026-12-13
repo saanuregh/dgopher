@@ -8,6 +8,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
+	"dgopher/internal/ui/chart"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -23,7 +24,7 @@ type groupRow struct {
 }
 
 type groupCacheKey struct {
-	sourceKey
+	chart.SourceKey
 	server bool
 }
 
@@ -162,10 +163,10 @@ func (g *Grid) groups(src *Source, cols []int) []groupRow {
 // recomputing client-side groups only when the source, row count, columns,
 // or server-grouping mode changes.
 func (g *Grid) cachedGroups(src *Source) []groupRow {
-	key := groupCacheKey{sourceKey: src.cacheKey(), server: g.groupServer}
+	key := groupCacheKey{SourceKey: src.CacheKey(), server: g.groupServer}
 	if g.groupRows != nil && slices.Equal(g.groupKeyCols, g.groupCols) {
 		if g.groupServer {
-			if g.groupKey.src == src && g.groupKey.colsFrom == key.colsFrom && g.groupKey.colsLen == key.colsLen {
+			if g.groupKey.SameSchema(key.SourceKey) {
 				return g.groupRows
 			}
 		} else if g.groupKey == key {
@@ -222,7 +223,7 @@ func (g *Grid) groupingPanel(c *ui.Context, a Host, src *Source) {
 						rows = []groupRow{}
 					}
 					g.groupRows, g.groupServer, g.groupErr = rows, err == nil, ""
-					g.groupKey = groupCacheKey{sourceKey: src.cacheKey(), server: g.groupServer}
+					g.groupKey = groupCacheKey{SourceKey: src.CacheKey(), server: g.groupServer}
 					g.groupKeyCols = cols
 					if err != nil {
 						g.groupErr = err.Error()

@@ -8,6 +8,7 @@ import (
 	"dgopher/internal/audit"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
+	"dgopher/internal/ui/chart"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -150,11 +151,11 @@ type Viewer struct {
 	// sortRead is the order the rows were read in, which a cancelled
 	// server sort goes back to.
 	sortRead  []ui.SortOrder
-	chart     Chart
+	chart     chart.Chart
 	showChart bool
 	// chartAsked is how the chart is to draw the result once its columns
 	// are read (ShowChart), nil for none.
-	chartAsked *ChartSettings
+	chartAsked *chart.Settings
 	// truncated is set when the rows end before the last: a later
 	// statement closed their cursor, or the rows reached db.MaxRows.
 	truncated bool
@@ -316,7 +317,7 @@ func (v *Viewer) Rows() [][]any { return v.src.Rows }
 
 // ShowChart shows the rows as a chart drawn as settings say, as far as
 // the columns allow.
-func (v *Viewer) ShowChart(settings ChartSettings) {
+func (v *Viewer) ShowChart(settings chart.Settings) {
 	v.showChart, v.chartAsked = true, &settings
 }
 

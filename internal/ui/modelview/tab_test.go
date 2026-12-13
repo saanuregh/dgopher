@@ -11,8 +11,8 @@ import (
 	"dgopher/internal/datamodel"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
-	"dgopher/internal/ui/dataview"
-	"dgopher/internal/ui/dataview/dataviewtest"
+	"dgopher/internal/ui/designer"
+	"dgopher/internal/ui/host/hosttest"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -22,7 +22,7 @@ import (
 // makes the schema like the model again, and an update makes the model
 // like the schema.
 func TestModelTab(t *testing.T) {
-	h := dataviewtest.NewFakeHost(t)
+	h := hosttest.NewFakeHost(t)
 	file := filepath.Join(t.TempDir(), "shop.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	cn := h.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
@@ -105,10 +105,10 @@ func TestModelTab(t *testing.T) {
 	// Designed in the model: a table added, changed, and dropped.
 	tab.result = nil
 	tab.edit(-1)
-	if err := tab.saveTable(db.TableDesign{Schema: "main", Name: "items", Columns: []db.ColumnDesign{dataview.FirstColumn(db.SQLite)}}); err != nil {
+	if err := tab.saveTable(db.TableDesign{Schema: "main", Name: "items", Columns: []db.ColumnDesign{designer.FirstColumn(db.SQLite)}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := tab.saveTable(db.TableDesign{Schema: "main", Name: "orders", Columns: []db.ColumnDesign{dataview.FirstColumn(db.SQLite)}}); err == nil {
+	if err := tab.saveTable(db.TableDesign{Schema: "main", Name: "orders", Columns: []db.ColumnDesign{designer.FirstColumn(db.SQLite)}}); err == nil {
 		t.Fatal("two tables of one name")
 	}
 	tab.edit(tab.table)
@@ -147,7 +147,7 @@ func TestModelTab(t *testing.T) {
 // A MySQL model takes a connection since set to MariaDB as its own: it
 // compares with it and updates from it.
 func TestModelKeepsFlavorsConnection(t *testing.T) {
-	h := dataviewtest.NewFakeHost(t)
+	h := hosttest.NewFakeHost(t)
 	// Nothing listens on port 1: the update goes as far as connecting.
 	cn := h.AddConn(db.Config{ID: "maria", Name: "maria", Engine: db.MariaDB, Host: "127.0.0.1", Port: 1})
 	tt := ui.NewTester(h.View, 1280, 800)

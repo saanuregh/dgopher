@@ -37,6 +37,14 @@ const (
 	FocusResults FocusTarget = "results"
 )
 
+// Table tab page indices, shared by the table tab and packages that open one.
+const (
+	TablePageData = iota
+	TablePageStructure
+	TablePageDDL
+	TablePageDiagram
+)
+
 // Base is what every tab needs of the app.
 type Base interface {
 	connection.Runner

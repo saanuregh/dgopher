@@ -12,7 +12,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/params"
 	"dgopher/internal/project"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/chart"
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
@@ -70,10 +70,10 @@ type Tab struct {
 // panelState is a panel's result, and its settings as edited.
 type panelState struct {
 	key     string // the panel's UI key, which follows it as panels move
-	src     *dataview.Source
-	chart   dataview.Chart
-	applied bool                   // the panel's chart settings were applied to src
-	shown   dataview.ChartSettings // the chart's settings as applied, or last saved
+	src     *chart.Source
+	chart   chart.Chart
+	applied bool           // the panel's chart settings were applied to src
+	shown   chart.Settings // the chart's settings as applied, or last saved
 	err     string
 	running bool
 	cancel  context.CancelCauseFunc // its cause says what stopped the run

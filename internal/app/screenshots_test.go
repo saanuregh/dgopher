@@ -20,8 +20,10 @@ import (
 	"dgopher/internal/project"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/servers"
+	"dgopher/internal/ui/chart"
 	"dgopher/internal/ui/dashboard"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/er"
 	"dgopher/internal/ui/panes"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
@@ -141,10 +143,10 @@ LIMIT 10;
 		{Title: "Customers", Connection: id, View: dashboard.ViewValue, Width: 1, SQL: `SELECT count(*) AS "registered" FROM customers`},
 		{Title: "Products", Connection: id, View: dashboard.ViewValue, Width: 1, SQL: `SELECT count(*) AS "in the catalog" FROM products`},
 		{Title: "Revenue by month", Connection: id, View: dashboard.ViewChart, Width: 2, SQL: "SELECT month, revenue FROM revenue_by_month",
-			Chart: &dataview.ChartSettings{Kind: "Area", X: "month", Series: []string{"revenue"}}},
+			Chart: &chart.Settings{Kind: "Area", X: "month", Series: []string{"revenue"}}},
 		{Title: "Customers by country", Connection: id, View: dashboard.ViewChart, Width: 2,
 			SQL:   "SELECT country, count(*) AS customers FROM customers GROUP BY 1 ORDER BY 2 DESC",
-			Chart: &dataview.ChartSettings{Kind: "Bar", X: "country", Series: []string{"customers"}}},
+			Chart: &chart.Settings{Kind: "Bar", X: "country", Series: []string{"customers"}}},
 		{Title: "Best sellers", Connection: id, View: dashboard.ViewTable, Width: 4,
 			SQL: "SELECT p.name AS product, p.category, sum(i.quantity) AS units, round(sum(i.quantity * i.unit_price), 2) AS revenue FROM order_items i JOIN products p ON p.id = i.product_id GROUP BY p.id ORDER BY revenue DESC LIMIT 6"},
 	}}
@@ -195,7 +197,7 @@ LIMIT 10;
 	shot(tt, "dashboard")
 
 	// The shop's ER diagram.
-	dataview.OpenER(a, shop, "", "main")
+	er.Open(a, shop, "", "main")
 	testutil.WaitFor(t, tt, "the diagram", func() bool { return tt.HasText("order_items") && tt.HasText("unit_price") })
 	shot(tt, "er-diagram")
 

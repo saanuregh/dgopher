@@ -1,6 +1,5 @@
 // Package dataview shows rows: the grid of a result or a table, its panels,
-// filters, generated SQL, chart and export, the table tab and the ER
-// diagram.
+// filters, generated SQL, export and the table tab.
 package dataview
 
 import (
@@ -10,6 +9,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/export"
+	"dgopher/internal/ui/chart"
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
 
@@ -17,10 +17,7 @@ import (
 )
 
 // Source is what a grid shows: the rows read so far.
-type Source struct {
-	Cols []db.ColumnInfo
-	Rows [][]any
-}
+type Source = chart.Source
 
 // Grid shows rows in columns, with a chosen cell, and edits them when
 // edits is set.
@@ -255,7 +252,7 @@ func (g *Grid) ViewOrder(src *Source) []int {
 		inserted = len(g.edits.inserted)
 	}
 	key := orderCacheKey{
-		sourceKey:  src.cacheKey(),
+		SourceKey:  src.CacheKey(),
 		inserted:   inserted,
 		filter:     g.Filter,
 		serverSort: g.serverSort,
@@ -340,7 +337,7 @@ func (g *Grid) View(c *ui.Context, a Host, src *Source) ui.Element {
 	}
 	sortBefore := g.sort
 	var table ui.Element
-	g.List.RowHeight = RowHeight(a.Settings().GridFontSize())
+	g.List.RowHeight = widgets.RowHeight(a.Settings().GridFontSize())
 	// A pinch over the grid, which takes its own input, zooms the window.
 	ui.Row(c).Grow(1).AlignItems(ui.Stretch).HandleInput(a.ZoomInput).Children(func() {
 		switch g.mode {

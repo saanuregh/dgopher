@@ -15,7 +15,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
 	"dgopher/internal/project"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/designer"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
@@ -24,7 +24,7 @@ import (
 
 // Host is what the tab needs of the app.
 type Host interface {
-	dataview.Host
+	host.Base
 	ConnByID(id string) *connection.Conn
 }
 
@@ -53,7 +53,7 @@ type Tab struct {
 
 	// form designs a table of the model: the table at editing, or a new
 	// one at -1.
-	form        *dataview.TableForm
+	form        *designer.TableForm
 	editing     int
 	confirmDrop bool
 }
@@ -367,7 +367,7 @@ func (t *Tab) schema() string {
 
 // edit opens the table form on a table of the model, or a new one at -1.
 func (t *Tab) edit(i int) {
-	start := db.TableDesign{Schema: t.schema(), Columns: []db.ColumnDesign{dataview.FirstColumn(t.m.Engine)}}
+	start := db.TableDesign{Schema: t.schema(), Columns: []db.ColumnDesign{designer.FirstColumn(t.m.Engine)}}
 	if i >= 0 {
 		start = t.m.Tables[i]
 	}
@@ -385,7 +385,7 @@ func (t *Tab) edit(i int) {
 		tb, _ := t.m.Table(start.Schema, table)
 		return lists.Map(tb.Columns, func(col db.ColumnDesign) string { return col.Name })
 	}
-	t.form = dataview.NewModelTableForm(t.h, t.m.Engine, start, tables, columns, t.saveTable)
+	t.form = designer.NewModelTableForm(t.h, t.m.Engine, start, tables, columns, t.saveTable)
 }
 
 // saveTable keeps a table the form designed in the model, and its file.
