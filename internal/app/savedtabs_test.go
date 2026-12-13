@@ -9,6 +9,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/er"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
 
@@ -97,9 +98,9 @@ func TestWaitingTabConnectsWhenShown(t *testing.T) {
 	}
 	a.main.tabs().Select(second)
 	testutil.WaitFor(t, tt, "the auto-connected table", func() bool { _, ok := a.main.tabs().At(1).(*dataview.TableTab); return ok })
-	dataview.OpenER(a, cn, "", "main")
+	er.Open(a, cn, "", "main")
 	tt.Frame()
-	if _, ok := a.main.tabs().At(2).(*dataview.ERTab); !ok || a.main.tabs().Len() != 3 || a.ActiveTab() != a.main.tabs().At(2) {
+	if _, ok := a.main.tabs().At(2).(*er.Tab); !ok || a.main.tabs().Len() != 3 || a.ActiveTab() != a.main.tabs().At(2) {
 		t.Fatalf("the diagram did not take the waiting tab's place: %d tabs, %T", a.main.tabs().Len(), a.main.tabs().At(2))
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/host/hosttest"
+	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -35,4 +36,9 @@ func (h *FakeHost) Dialogs() *dataview.Dialogs { return &h.dialogs }
 // OpenTable brings forward the table's tab, or connects and opens one.
 func (h *FakeHost) OpenTable(cn *connection.Conn, database string, obj db.Object, page int) {
 	dataview.OpenOrActivateTable(h, cn, database, obj, page)
+}
+
+// NewTableTab returns a new table tab for cn and obj.
+func (h *FakeHost) NewTableTab(cn *connection.Conn, database string, obj db.Object, page int) widgets.Tab {
+	return dataview.NewTableTab(h, cn, database, obj, page)
 }

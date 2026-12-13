@@ -157,6 +157,9 @@ func (a *App) overlays(c *ui.Context) {
 	drawOverlay(a, c, &a.dialogSlots.dbeaverImport)
 	query.DialogsView(a, c)
 	dataview.DialogsView(a, c)
+	if a.queryBuilder != nil && !a.queryBuilder.Draw(a, c) {
+		a.queryBuilder = nil
+	}
 	if a.idleWarn != nil {
 		a.idleWarningView(c)
 	}

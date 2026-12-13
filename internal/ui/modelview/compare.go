@@ -14,7 +14,6 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
 	"dgopher/internal/sqltext"
-	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
@@ -478,7 +477,7 @@ func (t *Tab) applyMigration() {
 		always += " " + strings.Join(notes, " ")
 	}
 	var started time.Time
-	dataview.ApplyChange(t.h, r.conn, r.database, "Make "+r.schema+" like the model?", ch, always,
+	host.ApplyChange(t.h, r.conn, r.database, "Make "+r.schema+" like the model?", ch, always,
 		func(cancel func()) { r.applying, r.cancel, started = true, cancel, time.Now() },
 		func(err error) {
 			r.applying, r.cancel = false, nil

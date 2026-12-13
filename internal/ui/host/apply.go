@@ -1,4 +1,4 @@
-package dataview
+package host
 
 import (
 	"context"
@@ -12,7 +12,6 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/redact"
 	"dgopher/internal/safety"
-	"dgopher/internal/ui/host"
 )
 
 // ApplyChange runs a change the app wrote, as a table's or an account's,
@@ -23,7 +22,7 @@ import (
 // it gives up after a minute; done hears how it ended, on the main thread.
 // A change in a transaction of its own is refused while one is open on a
 // connection every session shares, as it cannot begin inside it.
-func ApplyChange(a Host, cn *connection.Conn, database, title string, ch db.SchemaChange, always string, running func(cancel func()), done func(error)) {
+func ApplyChange(a Base, cn *connection.Conn, database, title string, ch db.SchemaChange, always string, running func(cancel func()), done func(error)) {
 	cfg := cn.Config
 	stmts := ch.Statements()
 	v := safety.ReviewSQL(&cfg, safety.Analyze(&cfg, stmts))
@@ -58,7 +57,7 @@ func ApplyChange(a Host, cn *connection.Conn, database, title string, ch db.Sche
 			job = strings.TrimSuffix(title, "?") + " on " + cfg.Name + ": stopping it rolls it back, and nothing of it stays."
 		}
 		stopped := func() { done(errors.New("it stopped on an internal error")) }
-		host.RunJob(a, cn, job, cancel, stopped, func() func() {
+		RunJob(a, cn, job, cancel, stopped, func() func() {
 			defer cancel()
 			var failed string
 			sess, err := connection.OpenSession(ctx, pool, database)

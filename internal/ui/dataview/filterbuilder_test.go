@@ -22,11 +22,11 @@ func TestFilterBuilder(t *testing.T) {
 	}
 	tt.Frame()
 	b := v.builder
-	b.conds[0] = builderCond{column: "price", op: "is between", value: "2", to: "9"}
+	b.conds[0] = FilterCond{Column: "price", Op: "is between", Value: "2", To: "9"}
 	if err := tt.Click("Condition"); err != nil {
 		t.Fatal(err)
 	}
-	b.conds[1] = builderCond{column: "label", op: "contains", value: "%_"}
+	b.conds[1] = FilterCond{Column: "label", Op: "contains", Value: "%_"}
 	tt.Frame()
 	testutil.Snapshot(t, tt, "filter-builder")
 	tt.SetDark(true)
@@ -42,12 +42,12 @@ func TestFilterBuilder(t *testing.T) {
 		t.Fatalf("filter %q", v.whereIn)
 	}
 	b.any = 1
-	b.conds = []builderCond{{column: "label", op: "is NULL"}, {column: "label", op: "is one of", value: "pen, ink"}}
+	b.conds = []FilterCond{{Column: "label", Op: "is NULL"}, {Column: "label", Op: "is one of", Value: "pen, ink"}}
 	where, err := b.where(v)
 	if err != nil || where != `("label" IS NULL) OR ("label" IN ('pen', 'ink'))` {
 		t.Fatalf("%q %v", where, err)
 	}
-	b.conds = []builderCond{{column: "label", op: "="}}
+	b.conds = []FilterCond{{Column: "label", Op: "="}}
 	if _, err := b.where(v); err == nil {
 		t.Fatal("a condition without its value")
 	}
@@ -72,14 +72,14 @@ func TestFilterBuilderShowsTheFilter(t *testing.T) {
 
 	// The builder's own conditions come back as they were.
 	toggle()
-	v.builder.conds[0] = builderCond{column: "label", op: "is one of", value: "pen, ink"}
+	v.builder.conds[0] = FilterCond{Column: "label", Op: "is one of", Value: "pen, ink"}
 	if err := tt.Click("Apply"); err != nil {
 		t.Fatal(err)
 	}
 	testutil.WaitFor(t, tt, "the filter applied", func() bool { return v.where != "" && !v.loading })
 	toggle()
 	toggle()
-	if got := v.builder.conds; len(got) != 1 || got[0].column != "label" || got[0].op != "is one of" || got[0].value != "pen, ink" {
+	if got := v.builder.conds; len(got) != 1 || got[0].Column != "label" || got[0].Op != "is one of" || got[0].Value != "pen, ink" {
 		t.Fatalf("builder's conditions not shown: %+v", got)
 	}
 
@@ -89,7 +89,7 @@ func TestFilterBuilderShowsTheFilter(t *testing.T) {
 	v.setFilter(func() { v.where, v.typedWhere, v.menuFilters = v.whereIn, v.whereIn, nil })
 	testutil.WaitFor(t, tt, "the typed filter", func() bool { return v.where == "price > 2" && !v.loading })
 	toggle()
-	if got := v.builder.conds; len(got) != 1 || got[0].column != "" || got[0].sql != "price > 2" {
+	if got := v.builder.conds; len(got) != 1 || got[0].Column != "" || got[0].sql != "price > 2" {
 		t.Fatalf("typed filter not shown: %+v", got)
 	}
 	if where, err := v.builder.where(v); err != nil || where != "price > 2" {
@@ -102,7 +102,7 @@ func TestFilterBuilderShowsTheFilter(t *testing.T) {
 	testutil.WaitFor(t, tt, "the menu's filter", func() bool { return len(v.menuFilters) == 1 && !v.loading })
 	tt.Frame()
 	got := v.builder.conds
-	if len(got) != 2 || got[1].column != "label" || got[1].op != "=" || got[1].value != "pen" || !got[1].applied() {
+	if len(got) != 2 || got[1].Column != "label" || got[1].Op != "=" || got[1].Value != "pen" || !got[1].applied() {
 		t.Fatalf("menu's filter not shown: %+v", got)
 	}
 	want := "(price > 2) AND (" + v.menuFilters[0].sql + ")"
@@ -110,7 +110,7 @@ func TestFilterBuilderShowsTheFilter(t *testing.T) {
 		t.Fatalf("menu's filter written %q %v, want %q", where, err, want)
 	}
 	// Changed, it is written from what it shows.
-	v.builder.conds[1].value = "ink"
+	v.builder.conds[1].Value = "ink"
 	if where, _ := v.builder.where(v); !strings.Contains(where, `"label" = 'ink'`) {
 		t.Fatalf("changed condition written %q", where)
 	}

@@ -426,3 +426,29 @@ func (h *FakeHost) ProjectConfigs(p *project.Project) []db.Config {
 	}
 	return out
 }
+
+// FakeTableTab is a placeholder table tab returned by FakeHost.NewTableTab
+// for packages that open or replace table tabs without importing dataview.
+type FakeTableTab struct {
+	Conn     *connection.Conn
+	Database string
+	Object   db.Object
+	Page     int
+}
+
+func (t *FakeTableTab) Title() string                { return t.Object.Name }
+func (t *FakeTableTab) Connection() *connection.Conn { return t.Conn }
+func (t *FakeTableTab) CloseReason() string          { return "" }
+func (t *FakeTableTab) Close()                       {}
+func (t *FakeTableTab) View(c *ui.Context)           { ui.Text(c, t.Object.Name) }
+
+// OpenTable connects cn and adds a FakeTableTab, for packages whose tests
+// use this host without dataview.
+func (h *FakeHost) OpenTable(cn *connection.Conn, database string, obj db.Object, page int) {
+	h.Connect(cn, func() { h.AddTab(h.NewTableTab(cn, database, obj, page)) })
+}
+
+// NewTableTab returns a FakeTableTab for cn and obj.
+func (h *FakeHost) NewTableTab(cn *connection.Conn, database string, obj db.Object, page int) widgets.Tab {
+	return &FakeTableTab{Conn: cn, Database: database, Object: obj, Page: page}
+}

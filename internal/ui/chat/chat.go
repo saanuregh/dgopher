@@ -23,7 +23,7 @@ import (
 
 	"dgopher/internal/connection"
 	"dgopher/internal/redact"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/chart"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 	"github.com/egoist/mygo/ui"
@@ -50,7 +50,7 @@ type Editor interface {
 	// runs what the user typed, and shows its rows as a chart drawn as
 	// settings say; done is told of the rows, on the UI thread. It
 	// returns why it does not, "" when it does.
-	ChartSQL(sql string, settings dataview.ChartSettings, done func(ChartResult)) string
+	ChartSQL(sql string, settings chart.Settings, done func(ChartResult)) string
 }
 
 // ChartResult is what a chart in the editor drew: the rows' columns and

@@ -30,16 +30,31 @@ func PostgresFeatureNotSupported(err error) bool {
 }
 
 // newTesterMu serializes ui.NewTester construction to work around MyGo's
-// unsynchronized lazy MYGO_FRAME_STATS read in ui.newRuntime
-// (ui/runtime.go:703-704). Proper fix: synchronize frameStatsOn/Threshold
-// upstream in MyGo (1.0). Once constructed, each Tester owns its own
-// text.System and runs frames concurrently without races.
-var newTesterMu sync.Mutex
+// unsynchronized lazy globals: MYGO_FRAME_STATS in ui.newRuntime
+// (ui/runtime.go:703-704) and paintGroup/checkFlat in ui.linkGroups
+// (ui/group.go:32, read unsynchronized in ui/paint.go:341). Proper fix:
+// synchronize those package globals upstream in MyGo (1.0). Once warmed
+// and constructed, each Tester owns its own text.System and runs frames
+// concurrently without races.
+var (
+	newTesterMu sync.Mutex
+	mygoWarmed  bool
+)
+
+func warmMyGoLocked() {
+	if mygoWarmed {
+		return
+	}
+	mygoWarmed = true
+	// Trigger ui.linkGroups() once before any parallel test runs a frame.
+	ui.NewTester(func(c *ui.Context) { ui.Box(c).Opacity(0.5) }, 1, 1)
+}
 
 // NewTester creates a headless ui.Tester safely from parallel tests.
 func NewTester(view func(*ui.Context), width, height int) *ui.Tester {
 	newTesterMu.Lock()
 	defer newTesterMu.Unlock()
+	warmMyGoLocked()
 	return ui.NewTester(view, width, height)
 }
 
@@ -48,6 +63,7 @@ func NewTester(view func(*ui.Context), width, height int) *ui.Tester {
 func NewTesterWith(view func(*ui.Context), width, height int, opts ui.TesterOptions) *ui.Tester {
 	newTesterMu.Lock()
 	defer newTesterMu.Unlock()
+	warmMyGoLocked()
 	return ui.NewTesterWith(view, width, height, opts)
 }
 

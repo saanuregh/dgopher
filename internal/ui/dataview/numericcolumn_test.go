@@ -33,8 +33,8 @@ func TestColumnIsNumeric(t *testing.T) {
 			for _, v := range c.values {
 				src.Rows = append(src.Rows, []any{v})
 			}
-			if got := columnIsNumeric(src, 0, c.numericText); got != c.want {
-				t.Fatalf("columnIsNumeric = %v, want %v", got, c.want)
+			if got := src.ColumnIsNumeric(0, c.numericText); got != c.want {
+				t.Fatalf("ColumnIsNumeric = %v, want %v", got, c.want)
 			}
 		})
 	}

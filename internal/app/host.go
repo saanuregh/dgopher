@@ -7,6 +7,8 @@ import (
 	"dgopher/internal/settings"
 	"dgopher/internal/ui/dashboard"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/designer"
+	"dgopher/internal/ui/er"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/modelview"
 	"dgopher/internal/ui/mongo"
@@ -79,6 +81,8 @@ func (a *App) QueryDialogs() *query.Dialogs { return &a.queries }
 
 var (
 	_ dataview.Host  = (*App)(nil)
+	_ designer.Host  = (*App)(nil)
+	_ er.Host        = (*App)(nil)
 	_ query.Host     = (*App)(nil)
 	_ redis.Host     = (*App)(nil)
 	_ mongo.Host     = (*App)(nil)

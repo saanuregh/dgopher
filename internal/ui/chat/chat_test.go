@@ -16,7 +16,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/chart"
 	"dgopher/internal/ui/host/hosttest"
 	"dgopher/internal/ui/widgets"
 
@@ -29,7 +29,7 @@ type fakeEditor struct {
 	cn       *connection.Conn
 	ctx      EditorContext
 	inserted []string
-	charted  []dataview.ChartSettings
+	charted  []chart.Settings
 	// chartedSQL is the SQL each chart ran.
 	chartedSQL []string
 }
@@ -38,7 +38,7 @@ func (e *fakeEditor) Connection() *connection.Conn { return e.cn }
 func (e *fakeEditor) EditorContext() EditorContext { return e.ctx }
 func (e *fakeEditor) InsertSQL(sql string)         { e.inserted = append(e.inserted, sql) }
 
-func (e *fakeEditor) ChartSQL(sql string, s dataview.ChartSettings, done func(ChartResult)) string {
+func (e *fakeEditor) ChartSQL(sql string, s chart.Settings, done func(ChartResult)) string {
 	e.charted = append(e.charted, s)
 	e.chartedSQL = append(e.chartedSQL, sql)
 	done(ChartResult{Columns: []string{"k", "n"}, Rows: [][]any{{"a", 1}, {"b", 2}}})

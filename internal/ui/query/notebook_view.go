@@ -297,7 +297,7 @@ func (q *Tab) cellResultsView(c *ui.Context, cl *cell) {
 // to a screenful, under the viewer's bars.
 func (q *Tab) resultHeight(r *result) float32 {
 	rows := len(r.view.Rows())
-	return float32(min(max(rows, 3), 12))*dataview.RowHeight(q.a.Settings().GridFontSize()) + dataview.BarsHeight
+	return float32(min(max(rows, 3), 12))*widgets.RowHeight(q.a.Settings().GridFontSize()) + dataview.BarsHeight
 }
 
 // markdownCell shows a Markdown cell as it reads; focused and clicked, or

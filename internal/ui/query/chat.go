@@ -6,8 +6,8 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
+	"dgopher/internal/ui/chart"
 	"dgopher/internal/ui/chat"
-	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
 
@@ -155,7 +155,7 @@ func (q *Tab) tintLanded(c *ui.Context, ed *editor.Editor) {
 // chartAsk is a chart the AI chat asked for: the next run's rows drawn
 // as settings say, which done is told of.
 type chartAsk struct {
-	settings dataview.ChartSettings
+	settings chart.Settings
 	done     func(chat.ChartResult)
 }
 
@@ -166,7 +166,7 @@ const chartPurpose = "a chart the AI chat asked for, as the user allowed"
 // cell after the focused one, runs it as Run does, and shows its rows as
 // a chart drawn as settings say. It returns why it does not, "" when it
 // does.
-func (q *Tab) ChartSQL(sql string, settings dataview.ChartSettings, done func(chat.ChartResult)) string {
+func (q *Tab) ChartSQL(sql string, settings chart.Settings, done func(chat.ChartResult)) string {
 	switch {
 	case q.Running:
 		return "a statement is running in the editor: try once it ends"

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"math/big"
 	"slices"
 	"strconv"
@@ -13,6 +12,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/project"
+	"dgopher/internal/ui/chart"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -124,25 +124,7 @@ func (g *Grid) blockStats(src *Source, cols []int) string {
 
 // cellText is a value's text as a cell shows it: its first line, cut to
 // max runes.
-func cellText(s string, max int) string {
-	// A cell is drawn every frame: a long value is read no further than
-	// the runes that can show, and the one past them.
-	n := 0
-	for i := range s {
-		if n > max {
-			s = s[:i]
-			break
-		}
-		n++
-	}
-	if i := strings.IndexAny(s, "\r\n"); i >= 0 {
-		s = s[:i] + " ⏎…"
-	}
-	if r := []rune(s); len(r) > max {
-		s = string(r[:max]) + "…"
-	}
-	return s
-}
+func cellText(s string, max int) string { return chart.CellText(s, max) }
 
 // formatMenu is the View/Format submenu: how every grid shows values.
 func formatMenu(a Host, m *ui.Menu) {
@@ -183,12 +165,6 @@ func formatMenu(a Host, m *ui.Menu) {
 			a.SaveSettings()
 		}
 	})
-}
-
-// RowHeight is how tall a grid's rows are with text of a size: a row of
-// DBeaver's, 22 high, at the default one.
-func RowHeight(fontSize float32) float32 {
-	return float32(math.Round(float64(fontSize) * 1.7))
 }
 
 // colorRule colors the rows whose column holds a value.

@@ -7,6 +7,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/redact"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/er"
 	"dgopher/internal/ui/mongo"
 	"dgopher/internal/ui/redis"
 	"dgopher/internal/ui/widgets"
@@ -71,7 +72,7 @@ func savedTabOf(t widgets.Tab) (savedTab, bool) {
 			s.Sort = string(sort)
 		}
 		return s, true
-	case *dataview.ERTab:
+	case *er.Tab:
 		database, schema := t.Where()
 		return savedTab{Kind: savedDiagram, Connection: t.Connection().Config.ID, Database: database, Schema: schema}, true
 	case *redis.Tab:
@@ -153,7 +154,7 @@ var savedKinds = map[string]savedKind{
 	},
 	savedDiagram: {
 		on:    db.Engine.IsSQL,
-		open:  func(a *App, cn *connection.Conn, s savedTab) { dataview.OpenER(a, cn, s.Database, s.Schema) },
+		open:  func(a *App, cn *connection.Conn, s savedTab) { er.Open(a, cn, s.Database, s.Schema) },
 		icon:  widgets.IconSchema,
 		title: func(_ string, s savedTab) string { return s.Schema + " · ER diagram" },
 		what:  func(s savedTab) string { return "The ER diagram of " + s.Schema },

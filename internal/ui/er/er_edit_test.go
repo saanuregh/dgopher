@@ -1,4 +1,4 @@
-package dataview
+package er
 
 import (
 	"os"
@@ -9,6 +9,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/ui/host/hosttest"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -20,7 +21,7 @@ func TestEREditsSchema(t *testing.T) {
 	t.Parallel()
 	file := filepath.Join(t.TempDir(), "shop.sqlite")
 	os.WriteFile(file, nil, 0o600)
-	a := NewFakeHost(t)
+	a := hosttest.NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
 	tt := testutil.NewTester(a.View, 1360, 760)
 	a.Connect(cn, nil)
@@ -34,9 +35,9 @@ func TestEREditsSchema(t *testing.T) {
 			t.Fatal(q, err)
 		}
 	}
-	OpenER(a, cn, "", "main")
-	testutil.WaitFor(t, tt, "the diagram", func() bool { return len(a.Tabs) == 1 && !a.Tabs[0].(*ERTab).loading })
-	e := a.Tabs[0].(*ERTab)
+	Open(a, cn, "", "main")
+	testutil.WaitFor(t, tt, "the diagram", func() bool { return len(a.Tabs) == 1 && !a.Tabs[0].(*Tab).loading })
+	e := a.Tabs[0].(*Tab)
 	customers := e.byName[erKey("main", "customers")]
 	customers.x, customers.y = 500, 300 // moved by hand: a reload keeps it there
 
@@ -92,7 +93,7 @@ func TestEREditsSchema(t *testing.T) {
 // data.
 func TestERKeyboard(t *testing.T) {
 	t.Parallel()
-	a := NewFakeHost(t)
+	a := hosttest.NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	tt := testutil.NewTester(a.View, 1360, 760)
 	a.Connect(cn, nil)
@@ -100,9 +101,9 @@ func TestERKeyboard(t *testing.T) {
 	if _, err := cn.DB().SQL.Exec(`CREATE TABLE orders (id INTEGER PRIMARY KEY)`); err != nil {
 		t.Fatal(err)
 	}
-	OpenER(a, cn, "", "main")
-	testutil.WaitFor(t, tt, "the diagram", func() bool { return len(a.Tabs) == 1 && !a.Tabs[0].(*ERTab).loading })
-	orders := a.Tabs[0].(*ERTab).byName[erKey("main", "orders")]
+	Open(a, cn, "", "main")
+	testutil.WaitFor(t, tt, "the diagram", func() bool { return len(a.Tabs) == 1 && !a.Tabs[0].(*Tab).loading })
+	orders := a.Tabs[0].(*Tab).byName[erKey("main", "orders")]
 	tt.Frame()
 	if err := tt.Click("orders"); err != nil {
 		t.Fatal(err)

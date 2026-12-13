@@ -1,4 +1,4 @@
-package dataview
+package host_test
 
 import (
 	"context"
@@ -8,6 +8,8 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/ui/host"
+	"dgopher/internal/ui/host/hosttest"
 )
 
 // A change the app writes runs in a transaction of its own, which cannot
@@ -17,7 +19,7 @@ import (
 // the transaction stays open.
 func TestApplyChangeRefusedInSharedTx(t *testing.T) {
 	t.Parallel()
-	a := NewFakeHost(t)
+	a := hosttest.NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
 	tt := testutil.NewTester(a.View, 1000, 700)
 	a.Connect(cn, nil)
@@ -39,7 +41,7 @@ func TestApplyChangeRefusedInSharedTx(t *testing.T) {
 	run("CREATE TABLE t (a INT)", "BEGIN", "INSERT INTO t VALUES (1)")
 	ch := db.SchemaChange{Steps: []db.Step{{SQL: "CREATE TABLE u (a INT)"}}, Atomic: true}
 	var done []error
-	ApplyChange(a, cn, "", "Create table u?", ch, "Review the statements before they run.", nil, func(err error) { done = append(done, err) })
+	host.ApplyChange(a, cn, "", "Create table u?", ch, "Review the statements before they run.", nil, func(err error) { done = append(done, err) })
 	tt.Frame()
 	if a.Confirm != nil || len(a.Errors) != 1 || !strings.Contains(a.Errors[0], "commit or roll it back first") || len(done) != 0 {
 		t.Fatalf("asked %v, errors %q, done %v", a.Confirm != nil, a.Errors, done)
@@ -51,7 +53,7 @@ func TestApplyChangeRefusedInSharedTx(t *testing.T) {
 
 	// A transaction begun while the change waits to be agreed.
 	run("COMMIT")
-	ApplyChange(a, cn, "", "Create table u?", ch, "Review the statements before they run.", nil, func(err error) { done = append(done, err) })
+	host.ApplyChange(a, cn, "", "Create table u?", ch, "Review the statements before they run.", nil, func(err error) { done = append(done, err) })
 	if a.Confirm == nil {
 		t.Fatal("not asked")
 	}

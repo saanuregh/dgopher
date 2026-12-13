@@ -4,8 +4,8 @@ import (
 	"testing"
 
 	"dgopher/internal/testutil"
-	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/query"
+	"dgopher/internal/ui/widgets"
 )
 
 // An editor and its one result, in a window of 1280 by 800, show fifteen
@@ -28,7 +28,7 @@ func TestSampleShowsFifteenResultRows(t *testing.T) {
 		t.Fatal("no grid of results")
 	}
 	const header = 21
-	row := dataview.RowHeight(a.settings.GridFontSize())
+	row := widgets.RowHeight(a.settings.GridFontSize())
 	if rows := (grid.Bounds.H - header) / row; rows < 14.5 {
 		t.Errorf("the grid, %v high, shows %.1f rows of %v, want 15", grid.Bounds.H, rows, row)
 	}

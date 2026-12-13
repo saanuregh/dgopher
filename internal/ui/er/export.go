@@ -1,4 +1,4 @@
-package dataview
+package er
 
 import (
 	"bytes"
@@ -34,7 +34,7 @@ const (
 )
 
 // save asks where the diagram goes, then writes it in the form given.
-func (e *ERTab) save(form string) {
+func (e *Tab) save(form string) {
 	name := strings.NewReplacer("/", "_", " ", "_").Replace(e.schema) + "-diagram." + form
 	if e.focus != nil {
 		name = e.focus.Name + "-diagram." + form
@@ -47,7 +47,7 @@ func (e *ERTab) save(form string) {
 
 // writeTo writes snapshot to path in form, off the UI thread, and tells
 // how it went.
-func (e *ERTab) writeTo(snapshot *ERTab, form, path string) {
+func (e *Tab) writeTo(snapshot *Tab, form, path string) {
 	started := time.Now()
 	var data []byte
 	var err error
@@ -72,8 +72,8 @@ func (e *ERTab) writeTo(snapshot *ERTab, form, path string) {
 
 // snapshot is a copy of the diagram as it stands, which a save reads off
 // the UI thread while the tables may move on it.
-func (e *ERTab) snapshot() *ERTab {
-	c := &ERTab{a: e.a, conn: e.conn, database: e.database, schema: e.schema, focus: e.focus, byName: map[string]*erTable{}}
+func (e *Tab) snapshot() *Tab {
+	c := &Tab{a: e.a, conn: e.conn, database: e.database, schema: e.schema, focus: e.focus, byName: map[string]*erTable{}}
 	for _, t := range e.tables {
 		copied := *t
 		c.tables = append(c.tables, &copied)
@@ -84,7 +84,7 @@ func (e *ERTab) snapshot() *ERTab {
 
 // png draws the diagram as the app does, at erExportScale, in a light
 // theme.
-func (e *ERTab) png() ([]byte, error) {
+func (e *Tab) png() ([]byte, error) {
 	w, h := e.extent()
 	scale := min(erExportScale, erExportMax/max(w, h))
 	img := ui.Render(func(c *ui.Context) {
@@ -109,7 +109,7 @@ const (
 )
 
 // svg writes the diagram as SVG, its tables and links where they stand.
-func (e *ERTab) svg() string {
+func (e *Tab) svg() string {
 	w, h := e.extent()
 	var b strings.Builder
 	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" width="%g" height="%g" viewBox="0 0 %g %g" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">`+"\n", w, h, w, h)
@@ -154,7 +154,7 @@ func (e *ERTab) svg() string {
 
 // svgTable writes a table's box: its name, then its columns with their
 // types, keys marked, a column that takes no NULL in bold.
-func (e *ERTab) svgTable(b *strings.Builder, t *erTable) {
+func (e *Tab) svgTable(b *strings.Builder, t *erTable) {
 	x, y, h := t.x, t.y, t.height()
 	esc := html.EscapeString
 	header := svgHeader

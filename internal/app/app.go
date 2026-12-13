@@ -19,6 +19,7 @@ import (
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/query"
+	"dgopher/internal/ui/querybuilder"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -70,11 +71,12 @@ type App struct {
 	nav navState
 	// cardWanted is the sidebar card a menu's Show Card or an Alt+click
 	// asked for, shown as its row is next built.
-	cardWanted  string
-	dialogSlots dialogSlots
-	data        dataview.Dialogs
-	queries     query.Dialogs
-	confirm     *widgets.ConfirmRequest
+	cardWanted   string
+	dialogSlots  dialogSlots
+	data         dataview.Dialogs
+	queries      query.Dialogs
+	queryBuilder *querybuilder.Dialog
+	confirm      *widgets.ConfirmRequest
 	// endings close, by connection (trustKey), once what its last session
 	// started on this computer has ended; a connect or a test waits for
 	// it. Kept apart from the connection, which a project's reload makes

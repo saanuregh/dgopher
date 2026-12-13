@@ -50,17 +50,15 @@ func TestTableDiagramShowsNeighbours(t *testing.T) {
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "shop", Name: "customers", Kind: db.KindTable, Rows: -1}, pageDiagram)
-	tb := a.Tabs[0].(*TableTab)
-	testutil.WaitFor(t, tt, "the diagram", func() bool { return tb.diagram != nil && !tb.diagram.loading })
-	if tb.diagram.err != "" {
-		t.Fatal(tb.diagram.err)
-	}
-	names := map[string]*erTable{}
-	for _, e := range tb.diagram.tables {
-		names[e.obj.Name] = e
-	}
-	if names["customers"] == nil || names["orders"] == nil || names["orders"].x >= names["customers"].x {
-		t.Fatalf("tables %v", names)
+	testutil.WaitFor(t, tt, "the diagram", func() bool {
+		_, ok1 := tt.Find("Table customers")
+		_, ok2 := tt.Find("Table orders")
+		return ok1 && ok2
+	})
+	customers, _ := tt.Find("Table customers")
+	orders, _ := tt.Find("Table orders")
+	if orders.X >= customers.X {
+		t.Fatalf("orders at %v, customers at %v", orders, customers)
 	}
 	tt.Frame()
 	testutil.Snapshot(t, tt, "table-diagram")

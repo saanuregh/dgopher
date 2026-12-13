@@ -10,7 +10,7 @@ import (
 
 	agent "github.com/saanuregh/agent-cli-connector/bindings/go"
 
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/chart"
 )
 
 // chartRows is how many of a chart's rows the agent is told of.
@@ -19,12 +19,16 @@ const chartRows = 10
 // chartWait is how long a chart's run may take, past the user's answer.
 const chartWait = 5 * time.Minute
 
-var chartSchema = json.RawMessage(`{"type":"object","properties":{
-	"sql":{"type":"string","description":"One statement that only reads, for the editor's connection, whose rows the chart draws."},
-	"kind":{"type":"string","enum":` + string(mustJSON(dataview.ChartKinds())) + `,"description":"The kind of chart."},
-	"x":{"type":"string","description":"The column along the x axis, or the labels of a pie."},
-	"series":{"type":"array","items":{"type":"string"},"description":"The numeric columns drawn as series."}},
-	"required":["sql","kind"]}`)
+var chartSchema = mustJSON(map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"sql":    map[string]any{"type": "string", "description": "One statement that only reads, for the editor's connection, whose rows the chart draws."},
+		"kind":   map[string]any{"type": "string", "enum": chart.Kinds(), "description": "The kind of chart."},
+		"x":      map[string]any{"type": "string", "description": "The column along the x axis, or the labels of a pie."},
+		"series": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "The numeric columns drawn as series."},
+	},
+	"required": []string{"sql", "kind"},
+})
 
 func mustJSON(v any) json.RawMessage {
 	data, err := json.Marshal(v)
@@ -49,8 +53,8 @@ func (t *Chat) chartTool() agent.Tool {
 
 func (t *Chat) chartInEditor(ctx context.Context, args chartArgs) (agent.ToolResult, error) {
 	sql := strings.TrimSpace(args.SQL)
-	if !slices.Contains(dataview.ChartKinds(), args.Kind) {
-		return agent.ErrorResult("kind is one of " + strings.Join(dataview.ChartKinds(), ", ")), nil
+	if !slices.Contains(chart.Kinds(), args.Kind) {
+		return agent.ErrorResult("kind is one of " + strings.Join(chart.Kinds(), ", ")), nil
 	}
 	r := &request{id: fmt.Sprintf("chart-%d", t.nextID.Add(1)), sql: sql, answer: make(chan decision, 1)}
 	noRows := false
@@ -106,7 +110,7 @@ func (t *Chat) chartInEditor(ctx context.Context, args chartArgs) (agent.ToolRes
 		}
 		sql = checked
 		noRows = cur.Config.NoRowsToChat
-		return t.ed.ChartSQL(sql, dataview.ChartSettings{Kind: args.Kind, X: args.X, Series: args.Series}, func(res ChartResult) { got <- res })
+		return t.ed.ChartSQL(sql, chart.Settings{Kind: args.Kind, X: args.X, Series: args.Series}, func(res ChartResult) { got <- res })
 	})
 	if err != nil {
 		return agent.ToolResult{}, err

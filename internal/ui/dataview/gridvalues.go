@@ -11,6 +11,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/export"
+	"dgopher/internal/ui/chart"
 )
 
 func rowMatches(row []any, filter string) bool {
@@ -114,46 +115,11 @@ func (g *Grid) numericColumn(src *Source, col int) bool {
 	if g.numericFrom != &src.Cols[0] || g.numericRows != len(src.Rows) || len(g.numeric) != len(src.Cols) {
 		g.numeric = make([]bool, len(src.Cols))
 		for i := range src.Cols {
-			g.numeric[i] = columnIsNumeric(src, i, false)
+			g.numeric[i] = src.ColumnIsNumeric(i, false)
 		}
 		g.numericFrom, g.numericRows = &src.Cols[0], len(src.Rows)
 	}
 	return col < len(g.numeric) && g.numeric[col]
-}
-
-// columnIsNumeric reports whether a column holds numbers: its type names
-// a number. Otherwise, with numericText (the chart), its first values that
-// are not NULL all convert with db.Float, numeric text included, whatever
-// its type; without (the grid), an untyped column's first value that is
-// not NULL is a number, so a text column of digits stays text, left
-// aligned.
-func columnIsNumeric(src *Source, col int, numericText bool) bool {
-	typ := src.Cols[col].Type
-	if db.IsNumericType(typ) {
-		return true
-	}
-	if !numericText {
-		if typ != "" {
-			return false
-		}
-		for _, row := range src.Rows[:min(len(src.Rows), 1000)] {
-			if col < len(row) && row[col] != nil {
-				return db.IsNumeric(row[col])
-			}
-		}
-		return false
-	}
-	seen := 0
-	for _, row := range src.Rows[:min(len(src.Rows), 20)] {
-		if row[col] == nil {
-			continue
-		}
-		if _, ok := db.Float(row[col]); !ok {
-			return false
-		}
-		seen++
-	}
-	return seen > 0
 }
 
 // isMasked reports whether a column's values are hidden on screen.
@@ -168,34 +134,8 @@ func holdsText(typ string) bool {
 	})
 }
 
-// sliceBase returns a pointer to the first element of s, or nil if empty.
-func sliceBase[T any](s []T) *T {
-	if len(s) == 0 {
-		return nil
-	}
-	return &s[0]
-}
-
-// sourceKey identifies a Source's identity, row count, and column slice header
-// for per-frame view caches.
-type sourceKey struct {
-	src      *Source
-	rows     int
-	colsFrom *db.ColumnInfo
-	colsLen  int
-}
-
-func (s *Source) cacheKey() sourceKey {
-	return sourceKey{
-		src:      s,
-		rows:     len(s.Rows),
-		colsFrom: sliceBase(s.Cols),
-		colsLen:  len(s.Cols),
-	}
-}
-
 type orderCacheKey struct {
-	sourceKey
+	chart.SourceKey
 	inserted   int
 	filter     string
 	serverSort bool

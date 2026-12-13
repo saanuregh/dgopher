@@ -80,27 +80,52 @@ func TestTableEditing(t *testing.T) {
 	testutil.Snapshot(t, tt, "table-ddl")
 }
 
-func TestERDiagram(t *testing.T) {
-	testutil.Integration(t)
-	testutil.SeedPostgres(t)
-	a := NewFakeHost(t)
-	cn := a.AddConn(testutil.PGConfig())
-	tt := testutil.NewTester(a.View, 1360, 760)
-	OpenER(a, cn, "", "shop")
-	testutil.WaitFor(t, tt, "diagram", func() bool {
-		return len(a.Tabs) == 1 && !a.Tabs[0].(*ERTab).loading
-	})
-	e := a.Tabs[0].(*ERTab)
-	if e.err != "" || len(e.tables) != 2 {
-		t.Fatalf("diagram %q %d", e.err, len(e.tables))
+// A read-only connection's table offers no structure form.
+func TestEditStructureReadOnly(t *testing.T) {
+	t.Parallel()
+	a, tt, cn := designHost(t)
+	cn.Config.ReadOnly = true
+	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}, PageStructure)
+	tb := a.Tabs[0].(*TableTab)
+	testutil.WaitFor(t, tt, "the structure", func() bool { return tb.columns != nil && tt.HasText("The connection is read-only.") })
+	tb.editStructure()
+	tt.Frame()
+	if tb.design != nil || tb.readingDesign {
+		t.Fatal("a read-only table is edited")
 	}
-	// orders refers to customers: it stands to its right.
-	orders, customers := e.byName[erKey("shop", "orders")], e.byName[erKey("shop", "customers")]
-	if orders.x <= customers.x {
-		t.Errorf("layout: orders at %v, customers at %v", orders.x, customers.x)
+}
+
+// Clicking Edit Structure opens the designer form inside the table tab,
+// warns on close while modified, and replaces the tab once applied.
+func TestTableTabEditStructure(t *testing.T) {
+	t.Parallel()
+	a, tt, cn := designHost(t)
+	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}, PageStructure)
+	tb := a.Tabs[0].(*TableTab)
+	testutil.WaitFor(t, tt, "the structure", func() bool { return tb.columns != nil })
+	if err := tt.Click("Edit Structure"); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WaitFor(t, tt, "the form", func() bool { return tb.design != nil })
+	if err := tt.Click("Add Column"); err != nil {
+		t.Fatal(err)
 	}
 	tt.Frame()
-	testutil.Snapshot(t, tt, "er-diagram")
+	if !strings.Contains(tb.CloseReason(), "not been applied") {
+		t.Fatalf("closing with changes: %q", tb.CloseReason())
+	}
+	if err := tt.Click("Review SQL…"); err != nil {
+		t.Fatal(err)
+	}
+	if a.Confirm == nil {
+		t.Fatal("expected SQL confirmation")
+	}
+	a.Confirm.OnConfirm()
+	a.Confirm = nil
+	testutil.WaitFor(t, tt, "the table again", func() bool { next, ok := a.Tabs[0].(*TableTab); return ok && next != tb && next.columns != nil })
+	if len(a.Errors) != 0 {
+		t.Fatal(a.Errors)
+	}
 }
 
 func TestForeignKeyNavigation(t *testing.T) {

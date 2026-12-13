@@ -8,6 +8,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
 	"dgopher/internal/sqltext"
+	"dgopher/internal/ui/chart"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
@@ -274,7 +275,7 @@ func (v *Viewer) body(c *ui.Context, keys bool) bool {
 			v.chart.Use(*s, &v.src)
 			v.chartAsked = nil
 		}
-		ChartView(c, &v.chart, &v.src)
+		chart.View(c, &v.chart, &v.src)
 		v.dropGridFocus(keys)
 	} else {
 		v.grid.reading = v.loading

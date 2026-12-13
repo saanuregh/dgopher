@@ -11,7 +11,9 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
 	"dgopher/internal/sqltext"
+	"dgopher/internal/ui/designer"
 	"dgopher/internal/ui/editor"
+	"dgopher/internal/ui/er"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
@@ -19,10 +21,10 @@ import (
 )
 
 const (
-	PageData = iota
-	PageStructure
-	PageDDL
-	pageDiagram
+	PageData      = host.TablePageData
+	PageStructure = host.TablePageStructure
+	PageDDL       = host.TablePageDDL
+	pageDiagram   = host.TablePageDiagram
 )
 
 // TableTab shows a table's rows, structure and definition.
@@ -39,7 +41,7 @@ type TableTab struct {
 	// ending is set while a COMMIT or ROLLBACK is on its way.
 	ending bool
 	// diagram is the Diagram page, read when first shown.
-	diagram *ERTab
+	diagram *er.Tab
 	host.SessionTxState
 	closed bool
 
@@ -55,7 +57,7 @@ type TableTab struct {
 	metaGen int
 
 	// design is the table form, while the structure is being changed.
-	design        *designer
+	design        *designer.Designer
 	readingDesign bool
 }
 
@@ -101,7 +103,7 @@ func (t *TableTab) Places() []connection.Place { return []connection.Place{t.Con
 
 func (t *TableTab) CloseReason() string {
 	switch {
-	case t.design != nil && t.design.changed():
+	case t.design != nil && t.design.Changed():
 		return "The changes to " + t.Object.Name + "'s structure have not been applied. Closing discards them."
 	case t.view.PendingCount() > 0:
 		return fmt.Sprintf("%s to %s not applied. Closing discards them.", widgets.Count(t.view.PendingCount(), "change"), t.Object.Name)
@@ -116,8 +118,8 @@ func (t *TableTab) CloseReason() string {
 func (t *TableTab) Close() {
 	t.closed = true
 	closeCursor, sess, name := t.view.Release(), t.sess, t.Title()
-	if t.design != nil && t.design.cancel != nil {
-		t.design.cancel()
+	if t.design != nil {
+		t.design.Cancel()
 	}
 	if t.Tx != db.TxNone {
 		t.a.Record(&t.Conn.Config, audit.Event{Kind: audit.KindStatement, Database: t.Database, Statement: "ROLLBACK", Detail: "the tab closed with its transaction open"})
@@ -310,7 +312,7 @@ func (t *TableTab) View(c *ui.Context) {
 			t.ddlView(c, a)
 		case pageDiagram:
 			if t.diagram == nil {
-				t.diagram = newTableDiagram(a, t.Conn, t.Database, t.Object)
+				t.diagram = er.NewTableDiagram(a, t.Conn, t.Database, t.Object)
 			}
 			t.diagram.View(c)
 		}
@@ -474,7 +476,7 @@ func (t *TableTab) editStructure() {
 				t.a.ShowReport(widgets.ErrorReportOf("Could not read the structure of "+obj.Name, err))
 				return
 			}
-			t.design = newDesigner(t.a, t.Conn, t.Database, &design, design, t.structureChanged)
+			t.design = designer.New(t.a, t.Conn, t.Database, &design, design, t.structureChanged)
 		}
 	})
 }

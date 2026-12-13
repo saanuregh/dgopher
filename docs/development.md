@@ -435,8 +435,12 @@ go run ./tools/licenses -duckdb <DuckDB source directory>
 | `internal/ui/tablist` | a group's tabs: their order, pins and the one in front, changed only through its methods |
 | `internal/ui/editor` | the SQL editor, including Vim keys |
 | `internal/ui/query` | SQL editor tabs: running statements and scripts, plans, parameters, and the notebook view |
-| `internal/ui/host` | what every tab needs of the window (`host.Base`), background work and its panics, notices, and a session's transaction state; `hosttest` is a fake window for tests |
-| `internal/ui/dataview` | the results grid and its panels, table tabs, export, charts, the query builder and the ER diagram; `dataviewtest` is the fake window with its dialogs |
+| `internal/ui/host` | what every tab needs of the window (`host.Base`), schema-change application (`ApplyChange`), background work and its panics, notices, and a session's transaction state; `hosttest` is a fake window for tests |
+| `internal/ui/chart` | charts over tabular rows (`Source`, `Chart`, `Settings`): bar, stacked bar, line, area, stacked area, scatter, pie and histogram |
+| `internal/ui/designer` | the table designer form and new-table tab (`Designer`, `TableForm`, `TableDesignTab`) |
+| `internal/ui/er` | schema ER diagrams and table-neighbour diagrams (`er.Tab`), layout, drag-to-link foreign keys, and PNG/SVG export |
+| `internal/ui/querybuilder` | the visual SELECT query builder dialog: joins, columns, aggregates, conditions, ordering and limits |
+| `internal/ui/dataview` | the results grid and its panels, filter builder, generated SQL, export, and table tabs; `dataviewtest` is the fake window with its dialogs |
 | `internal/ui/dashboard` | dashboard tabs: panels of reads shown as charts, rows or values, with parameters and refresh, kept in a project's file |
 | `internal/ui/modelview` | data model tabs: a model's tables, its DDL, and its comparison with a database or another model |
 | `internal/ui/redis` | Redis tabs: the key tree, values and their editing, the console, and the monitor, slow log, memory and Pub/Sub panels |
@@ -444,7 +448,7 @@ go run ./tools/licenses -duckdb <DuckDB source directory>
 | `internal/ui/chat` | a SQL editor's AI chat: an agent's session through agent-cli-connector, its transcript, its model and effort, and the app's tools it may call |
 | `internal/keymap` | the actions that have keys, their default keys, keymap.json, and keys of two in a row |
 
-The tab packages (`dataview`, `query`, `redis`, `mongo`, `dashboard`, `modelview`) and `chat`
+The tab packages (`dataview`, `designer`, `er`, `query`, `redis`, `mongo`, `dashboard`, `modelview`) and `chat`
 each declare a small `Host` interface for what they need from the window.
 `internal/app` implements all of them.
 

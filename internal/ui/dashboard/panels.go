@@ -8,7 +8,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/settings"
-	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/chart"
 	"dgopher/internal/ui/widgets"
 	"github.com/egoist/mygo/ui"
 )
@@ -27,18 +27,18 @@ func (t *Tab) chartView(c *ui.Context, p *Panel, s *panelState) {
 		return
 	}
 	if !t.editing {
-		dataview.ChartPlot(c, &s.chart, s.src)
+		chart.Plot(c, &s.chart, s.src)
 		return
 	}
-	dataview.ChartControls(c, &s.chart, s.src)
-	dataview.ChartPlot(c, &s.chart, s.src)
+	chart.Controls(c, &s.chart, s.src)
+	chart.Plot(c, &s.chart, s.src)
 	if now := s.chart.Settings(s.src); !chartSettingsEqual(s.shown, now) {
 		p.Chart, s.shown = &now, now
 		t.save()
 	}
 }
 
-func chartSettingsEqual(a, b dataview.ChartSettings) bool {
+func chartSettingsEqual(a, b chart.Settings) bool {
 	return a.Kind == b.Kind && a.X == b.X && slices.Equal(a.Series, b.Series)
 }
 

@@ -130,12 +130,13 @@ the window, so it does not import `internal/app`:
 | Package | Host |
 | --- | --- |
 | `internal/ui/host` | `host.Base`, what every tab needs: settings, toasts, the clipboard, connecting, opening tabs, confirmations, audit recording and jobs, plus `Post` and `Background` |
-| `internal/ui/dataview` | `dataview.Host`: `host.Base`, plus opening tables and the data view's dialogs |
-| `internal/ui/query` | `query.Host`: `dataview.Host`, plus dialogs, snippets, saving files and switching connections |
-| `internal/ui/redis` | `redis.Host`: its own subset, with confirmations and audit recording |
+| `internal/ui/designer` | `designer.Host`: `host.Base`, plus opening and creating table tabs (also `er.Host`) |
+| `internal/ui/dataview` | `dataview.Host`: `designer.Host`, plus the data view's dialogs |
+| `internal/ui/query` | `query.Host`: `dataview.Host`, `CloudHost`, plus dialogs, snippets, saving files and switching connections |
+| `internal/ui/redis` | `redis.Host`: `host.Base`, plus discard prompts |
 | `internal/ui/mongo` | `mongo.Host`: `dataview.Host`, plus whether the computer is online |
-| `internal/ui/dashboard` | `dashboard.Host`: finding a project's connections |
-| `internal/ui/modelview` | `modelview.Host`: `dataview.Host`, plus finding connections |
+| `internal/ui/dashboard` | `dashboard.Host`: `host.Base`, plus finding and connecting a project's connections |
+| `internal/ui/modelview` | `modelview.Host`: `host.Base`, plus finding connections |
 | `internal/ui/chat` | `chat.Host`: `host.Base`, plus the connections; `chat.Editor`: the editor a chat is about |
 
 `*app.App` implements all of them. Tests use `hosttest.FakeHost`, or
@@ -225,7 +226,7 @@ first. Whatever an agent asks the user to allow, the chat refuses unasked
 (`apply`): that refusal is what keeps Codex's patches out. `chart_in_editor` asks `chat.Editor.ChartSQL` to put a read in the
 editor and run it through `query.Tab.Run`; the run's end (`runEnded`)
 shows its first result's rows in the Chart view with the agent's
-`dataview.ChartSettings` (`Viewer.ShowChart`) and tells the tool of the
+`chart.Settings` (`Viewer.ShowChart`) and tells the tool of the
 rows. The run records `audit.TypedRun.Purpose`, which makes it the app's.
 Each message begins with an `<editor>` block made from `EditorContext`,
 which the view strips back off, showing its summary. The chat talks to an

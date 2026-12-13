@@ -11,9 +11,9 @@ import (
 	"dgopher/internal/audit"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/ui/chart"
 	"dgopher/internal/ui/chat"
 	"dgopher/internal/ui/chat/chattest"
-	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -73,7 +73,7 @@ func TestEditorChart(t *testing.T) {
 	h, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1400, 900, "SELECT 1;")
 	sql := "SELECT 'a' AS k, 1 AS n UNION ALL SELECT 'b', 2"
 	got := make(chan chat.ChartResult, 1)
-	if why := q.ChartSQL(sql, dataview.ChartSettings{Kind: "Pie", X: "k", Series: []string{"n"}}, func(r chat.ChartResult) { got <- r }); why != "" {
+	if why := q.ChartSQL(sql, chart.Settings{Kind: "Pie", X: "k", Series: []string{"n"}}, func(r chat.ChartResult) { got <- r }); why != "" {
 		t.Fatal(why)
 	}
 	var res chat.ChartResult
@@ -100,7 +100,7 @@ func TestEditorChart(t *testing.T) {
 	q.ToggleNotebook()
 	tt.Frame()
 	n := len(q.nb.cells)
-	if why := q.ChartSQL("SELECT 3 AS n", dataview.ChartSettings{Kind: "Bar"}, func(r chat.ChartResult) { got <- r }); why != "" {
+	if why := q.ChartSQL("SELECT 3 AS n", chart.Settings{Kind: "Bar"}, func(r chat.ChartResult) { got <- r }); why != "" {
 		t.Fatal(why)
 	}
 	testutil.WaitFor(t, tt, "the cell's chart", func() bool {
@@ -140,7 +140,7 @@ func TestEditorChartRefused(t *testing.T) {
 	h.AddConn(db.Config{ID: "other", Name: "other", Engine: db.SQLite, Database: ":memory:"})
 	tt.Frame()
 	called := false
-	why := q.ChartSQL("SELECT 2 AS n", dataview.ChartSettings{Kind: "Bar"}, func(chat.ChartResult) { called = true })
+	why := q.ChartSQL("SELECT 2 AS n", chart.Settings{Kind: "Bar"}, func(chat.ChartResult) { called = true })
 	if why == "" || !strings.Contains(why, "names the connection other") || called || q.chartAsk != nil {
 		t.Fatalf("why %q, called %v", why, called)
 	}
@@ -157,7 +157,7 @@ func TestChartNotTakenByNextRun(t *testing.T) {
 	h, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1200, 800, "SELECT 1 AS one;")
 	got := make(chan chat.ChartResult, 1)
 	// A parameter the user is asked for, and does not give.
-	if why := q.ChartSQL("SELECT :n AS n", dataview.ChartSettings{Kind: "Bar"}, func(r chat.ChartResult) { got <- r }); why != "" {
+	if why := q.ChartSQL("SELECT :n AS n", chart.Settings{Kind: "Bar"}, func(r chat.ChartResult) { got <- r }); why != "" {
 		t.Fatal(why)
 	}
 	tt.Frame()
@@ -188,7 +188,7 @@ func TestChartRunNotCancelledByRefusedRun(t *testing.T) {
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1200, 800, "SELECT 1;")
 	got := make(chan chat.ChartResult, 1)
 	sql := "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300000) SELECT count(*) AS c FROM n"
-	if why := q.ChartSQL(sql, dataview.ChartSettings{Kind: "Bar"}, func(r chat.ChartResult) { got <- r }); why != "" {
+	if why := q.ChartSQL(sql, chart.Settings{Kind: "Bar"}, func(r chat.ChartResult) { got <- r }); why != "" {
 		t.Fatal(why)
 	}
 	if !q.Running {
@@ -227,7 +227,7 @@ func TestLandedTint(t *testing.T) {
 	}
 	q.ToggleNotebook()
 	tt.Frame()
-	if why := q.ChartSQL("SELECT 3 AS n", dataview.ChartSettings{Kind: "Bar"}, func(chat.ChartResult) {}); why != "" {
+	if why := q.ChartSQL("SELECT 3 AS n", chart.Settings{Kind: "Bar"}, func(chat.ChartResult) {}); why != "" {
 		t.Fatal(why)
 	}
 	if q.landedIn != q.nb.focused.ed || q.landedLines != [2]int{0, 0} {

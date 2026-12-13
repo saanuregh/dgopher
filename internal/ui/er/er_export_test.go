@@ -1,4 +1,4 @@
-package dataview
+package er
 
 import (
 	"bytes"
@@ -10,13 +10,14 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/ui/host/hosttest"
 )
 
 // A diagram saves as SVG, its tables, columns and links in it, and as
 // a PNG twice its size, as the screen draws it.
 func TestERExport(t *testing.T) {
-	a := NewFakeHost(t)
-	e := &ERTab{a: a, conn: a.AddConn(db.Config{ID: "x", Name: "x", Engine: db.SQLite, Database: ":memory:"}), schema: "main"}
+	a := hosttest.NewFakeHost(t)
+	e := &Tab{a: a, conn: a.AddConn(db.Config{ID: "x", Name: "x", Engine: db.SQLite, Database: ":memory:"}), schema: "main"}
 	customers := &erTable{schema: "main", obj: db.Object{Name: "customers"}, cols: []db.Column{{Name: "id", Type: "INTEGER", PrimaryKey: true}, {Name: "name & title", Type: "TEXT", Nullable: true}}}
 	orders := &erTable{schema: "main", obj: db.Object{Name: "orders"}, cols: []db.Column{{Name: "id", Type: "INTEGER", PrimaryKey: true}, {Name: "customer_id", Type: "INTEGER"}},
 		fks: []db.ForeignKey{{Columns: []string{"customer_id"}, RefTable: "customers", RefColumns: []string{"id"}}}}
@@ -51,8 +52,8 @@ func TestERExport(t *testing.T) {
 // saved one does, beside the error shown.
 func TestERSaveFailureNotifies(t *testing.T) {
 	t.Parallel()
-	a := NewFakeHost(t)
-	e := &ERTab{a: a, conn: a.AddConn(db.Config{ID: "x", Name: "x", Engine: db.SQLite, Database: ":memory:"}), schema: "main", byName: map[string]*erTable{}}
+	a := hosttest.NewFakeHost(t)
+	e := &Tab{a: a, conn: a.AddConn(db.Config{ID: "x", Name: "x", Engine: db.SQLite, Database: ":memory:"}), schema: "main", byName: map[string]*erTable{}}
 	tt := testutil.NewTester(a.View, 400, 300)
 	dir := t.TempDir()
 	e.writeTo(e.snapshot(), exportSVG, filepath.Join(dir, "missing", "main-diagram.svg"))

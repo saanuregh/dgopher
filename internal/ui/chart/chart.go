@@ -1,4 +1,4 @@
-package dataview
+package chart
 
 import (
 	"fmt"
@@ -44,9 +44,8 @@ const (
 
 var chartKinds = []string{"Bar", "Stacked Bar", "Line", "Area", "Stacked Area", "Scatter", "Pie", "Histogram"}
 
-// ChartKinds are the kinds a chart draws, by the names ChartSettings
-// takes.
-func ChartKinds() []string { return slices.Clone(chartKinds) }
+// Kinds are the kinds a chart draws, by the names Settings takes.
+func Kinds() []string { return slices.Clone(chartKinds) }
 
 // stacked reports whether a kind draws its series on top of each other.
 func stacked(kind int) bool { return kind == chartStackedBar || kind == chartStackedArea }
@@ -58,7 +57,7 @@ func banded(kind int) bool {
 }
 
 type chartPointsKey struct {
-	sourceKey
+	SourceKey
 	colsOf string
 	x      string
 	kind   int
@@ -77,7 +76,7 @@ type Chart struct {
 	colsOf string // the columns the choice was made for
 	hover  int    // the point under the pointer, -1 for none
 
-	numericKey    sourceKey
+	numericKey    SourceKey
 	numericCols   []bool
 	ptsKey        chartPointsKey
 	ptsSeries     []int
@@ -107,13 +106,13 @@ func (s *Chart) sameCols(cols []db.ColumnInfo) bool {
 }
 
 func (s *Chart) numericColumns(src *Source) []bool {
-	key := src.cacheKey()
+	key := src.CacheKey()
 	if s.numericKey == key {
 		return s.numericCols
 	}
 	out := make([]bool, len(src.Cols))
 	for i := range src.Cols {
-		out[i] = columnIsNumeric(src, i, true)
+		out[i] = src.ColumnIsNumeric(i, true)
 	}
 	s.numericKey = key
 	s.numericCols = out
@@ -203,7 +202,7 @@ const maxChartPoints = 5000
 
 func (s *Chart) points(src *Source, series []int) (pts []chartPoint, continuous, timeAxis bool) {
 	key := chartPointsKey{
-		sourceKey: src.cacheKey(),
+		SourceKey: src.CacheKey(),
 		colsOf:    s.colsOf,
 		x:         s.x,
 		kind:      s.kind,
@@ -227,7 +226,7 @@ func (s *Chart) points(src *Source, series []int) (pts []chartPoint, continuous,
 		if len(pts) == maxChartPoints {
 			break
 		}
-		p := chartPoint{label: cellText(db.Display(row[xi]), 40), ys: make([]float64, len(series)), ok: make([]bool, len(series))}
+		p := chartPoint{label: CellText(db.Display(row[xi]), 40), ys: make([]float64, len(series)), ok: make([]bool, len(series))}
 		if continuous {
 			switch v := row[xi].(type) {
 			case time.Time:
@@ -342,17 +341,17 @@ func fmtAxisTime(ms float64, span float64) string {
 	return t.Format("15:04")
 }
 
-// ChartView builds a chart of a result, with its controls.
-func ChartView(c *ui.Context, s *Chart, src *Source) {
+// View builds a chart of a result, with its controls.
+func View(c *ui.Context, s *Chart, src *Source) {
 	ui.Column(c).Grow(1).Children(func() {
-		ChartControls(c, s, src)
-		ChartPlot(c, s, src)
+		Controls(c, s, src)
+		Plot(c, s, src)
 	})
 }
 
-// ChartControls draws the choice of a chart's kind, its x column and its
+// Controls draws the choice of a chart's kind, its x column and its
 // series.
-func ChartControls(c *ui.Context, s *Chart, src *Source) {
+func Controls(c *ui.Context, s *Chart, src *Source) {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	if !s.sameCols(src.Cols) {
@@ -376,9 +375,9 @@ func ChartControls(c *ui.Context, s *Chart, src *Source) {
 	})
 }
 
-// ChartPlot draws a chart of a result, with its legend and tooltip, as
+// Plot draws a chart of a result, with its legend and tooltip, as
 // its settings say.
-func ChartPlot(c *ui.Context, s *Chart, src *Source) {
+func Plot(c *ui.Context, s *Chart, src *Source) {
 	pal := widgets.PaletteOf(c)
 	if !s.sameCols(src.Cols) {
 		s.detect(src)
@@ -469,8 +468,6 @@ func histogramBins(pts []chartPoint) []chartPoint {
 	return out
 }
 
-// pieView draws the shares of one series, the largest seven slices and
-// the rest as "Other".
 // chartDescription says what a chart shows, for a screen reader, which
 // cannot see it: its kind, its series, along what, of how many points.
 func chartDescription(kind string, names []string, x string, points int) string {
@@ -507,6 +504,8 @@ func (s *Chart) pieData(pts []chartPoint) ([]pieSlice, float64) {
 	return out, total
 }
 
+// pieView draws the shares of one series, the largest seven slices and
+// the rest as "Other".
 func pieView(c *ui.Context, s *Chart, src *Source, col int, pts []chartPoint) {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
@@ -560,17 +559,17 @@ func pieView(c *ui.Context, s *Chart, src *Source, col int, pts []chartPoint) {
 	})
 }
 
-// ChartSettings is how a chart is drawn, as a dashboard keeps it: its
+// Settings is how a chart is drawn, as a dashboard keeps it: its
 // kind and columns by name, which a result of other rows charts alike.
-type ChartSettings struct {
+type Settings struct {
 	Kind   string   `json:"kind"`
 	X      string   `json:"x,omitempty"`
 	Series []string `json:"series,omitempty"`
 }
 
 // Settings is how the chart draws a result now.
-func (s *Chart) Settings(src *Source) ChartSettings {
-	out := ChartSettings{Kind: chartKinds[s.kind], X: s.x}
+func (s *Chart) Settings(src *Source) Settings {
+	out := Settings{Kind: chartKinds[s.kind], X: s.x}
 	for _, i := range s.series() {
 		out.Series = append(out.Series, src.Cols[i].Name)
 	}
@@ -579,7 +578,7 @@ func (s *Chart) Settings(src *Source) ChartSettings {
 
 // Use draws a result as settings say, as far as its columns allow: the
 // chart otherwise chooses as it does for any result.
-func (s *Chart) Use(settings ChartSettings, src *Source) {
+func (s *Chart) Use(settings Settings, src *Source) {
 	s.detect(src)
 	if k := slices.Index(chartKinds, settings.Kind); k >= 0 {
 		s.kind = k

@@ -1,4 +1,4 @@
-package dataview
+package chart
 
 import (
 	"math"
@@ -7,6 +7,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+
 	"github.com/egoist/mygo/ui"
 )
 
@@ -54,7 +55,7 @@ func TestChartIgnoresNonFiniteValues(t *testing.T) {
 				s.detect(src)
 				s.kind = kind
 			}
-			ChartView(c, &s, src)
+			View(c, &s, src)
 		}, 600, 300)
 		tt.Frame()
 	}
