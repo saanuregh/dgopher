@@ -105,9 +105,8 @@ type App struct {
 	identified []identifiedConn
 	notes      notificationList
 
-	settingsDialog  settingsDialog
-	shortcutsDialog shortcutsDialog
-	whatsNewDialog  whatsNewDialog
+	// settingsPage is the Settings tab last shown (an index of settingsPages).
+	settingsPage int
 	// layout is the windows' layout, which ui keeps, when there is one,
 	// as layoutSaved was last written to it.
 	layout, layoutSaved widgets.Layout

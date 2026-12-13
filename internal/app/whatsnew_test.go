@@ -66,12 +66,12 @@ func TestWhatsNewShownOnceAfterUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.whatsNewDialog.open || tt.HasText("What's New in DGopher 0.8.0") {
+	if a.dialogSlots.whatsNew != nil || tt.HasText("What's New in DGopher 0.8.0") {
 		t.Fatal("Close left the release notes open")
 	}
 
 	again := startApp(t, st)
-	if again.whatsNewDialog.open {
+	if again.dialogSlots.whatsNew != nil {
 		t.Fatal("a second start showed the release notes again")
 	}
 }
@@ -84,7 +84,7 @@ func TestWhatsNewSilentOnFirstInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := startApp(t, st)
-	if a.whatsNewDialog.open {
+	if a.dialogSlots.whatsNew != nil {
 		t.Fatal("a first install showed release notes")
 	}
 	if got := lastSeen(t, st); got != "0.8.0" {
@@ -99,7 +99,7 @@ func TestWhatsNewSilentOnDowngrade(t *testing.T) {
 	prev.TourDone, prev.LastSeenVersion = true, "0.8.0"
 	st := storeWithSettings(t, prev)
 	a := startApp(t, st)
-	if a.whatsNewDialog.open {
+	if a.dialogSlots.whatsNew != nil {
 		t.Fatal("a downgrade showed release notes")
 	}
 	if got := lastSeen(t, st); got != "0.7.3" {
@@ -127,7 +127,7 @@ func TestWhatsNewFromHelpMenu(t *testing.T) {
 	testutil.Snapshot(t, tt, "whats-new")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.whatsNewDialog.open {
+	if a.dialogSlots.whatsNew != nil {
 		t.Fatal("Esc left the release notes open")
 	}
 }
@@ -158,10 +158,10 @@ func TestWhatsNewShownWithoutTourWhenTabsRestored(t *testing.T) {
 	if b.current.tabs().Len() != 1 {
 		t.Fatalf("restored %d tabs", b.current.tabs().Len())
 	}
-	if !b.whatsNewDialog.open {
+	if b.dialogSlots.whatsNew == nil {
 		t.Fatal("the release notes did not show behind a restored tab")
 	}
-	if again := startApp(t, st); again.whatsNewDialog.open {
+	if again := startApp(t, st); again.dialogSlots.whatsNew != nil {
 		t.Fatal("a second start showed the release notes again")
 	}
 }
@@ -173,7 +173,7 @@ func TestWhatsNewSilentBehindTourBanner(t *testing.T) {
 	prev := settings.Default()
 	prev.TourDone, prev.LastSeenVersion = false, "0.7.3"
 	st := storeWithSettings(t, prev)
-	if a := startApp(t, st); a.whatsNewDialog.open {
+	if a := startApp(t, st); a.dialogSlots.whatsNew != nil {
 		t.Fatal("the notes showed over the tour banner")
 	}
 	if got := lastSeen(t, st); got != "0.8.0" {

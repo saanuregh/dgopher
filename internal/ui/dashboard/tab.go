@@ -8,40 +8,31 @@ import (
 	"strings"
 	"time"
 
-	"dgopher/internal/audit"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/params"
 	"dgopher/internal/project"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/editor"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 	"github.com/egoist/mygo/ui"
 )
 
 // Host is what a dashboard needs of the app.
 type Host interface {
-	connection.Runner
+	host.Base
 	// ConnByID finds a connection by its ID in the app.
 	ConnByID(id string) *connection.Conn
 	// ProjectConns are the connections of a project, which its panels
 	// may run on.
 	ProjectConns(p *project.Project) []*connection.Conn
-	Connect(cn *connection.Conn, then func())
 	// ConnectInline connects as Connect, for a view that shows a failure
 	// itself: no alert says it again.
 	ConnectInline(cn *connection.Conn, then func())
-	ShowError(title, message string)
-	// ShowReport shows an error with its hint and actions.
-	ShowReport(r widgets.ErrorReport)
 	// ConnectionReport is a failed connection's report, whose Retry
 	// connects again.
 	ConnectionReport(cn *connection.Conn) widgets.ErrorReport
-	Toast(text, action string, run func())
-	RecordTyped(cfg db.Config, t audit.TypedRun)
-	NewQueryTab(cn *connection.Conn, database, text string)
-	// KeysTo reports whether a tab takes the shortcuts pressed.
-	KeysTo(t widgets.Tab) bool
 }
 
 const (

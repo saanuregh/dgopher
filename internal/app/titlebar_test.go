@@ -30,7 +30,7 @@ func TestTitleBar(t *testing.T) {
 		t.Fatalf("%v; texts %q", err, tt.Texts())
 	}
 	tt.Frame()
-	if !a.shortcutsDialog.open {
+	if a.dialogSlots.shortcuts == nil {
 		t.Fatal("Keyboard Shortcuts did not open the list")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -79,8 +79,8 @@ func TestCmdSlashCommentsInEditor(t *testing.T) {
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeySlash)
 	tt.Frame()
-	if a.shortcutsDialog.open || q.Editor.Text() != "-- SELECT 1;" {
-		t.Fatalf("⌘/: list of keys open %v, text %q", a.shortcutsDialog.open, q.Editor.Text())
+	if a.dialogSlots.shortcuts != nil || q.Editor.Text() != "-- SELECT 1;" {
+		t.Fatalf("⌘/: list of keys open %v, text %q", a.dialogSlots.shortcuts != nil, q.Editor.Text())
 	}
 }
 

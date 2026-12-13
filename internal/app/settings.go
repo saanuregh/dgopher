@@ -23,10 +23,9 @@ import (
 // light or dark, then the themes by their names.
 var appearances = []string{"System", "Light", "Dark"}
 
-// settingsDialog is the settings dialog: whether it shows, its page (an
-// index of settingsPages), and whether a change waits to be saved.
+// settingsDialog is the settings dialog: its page (an index of
+// settingsPages), and whether a change waits to be saved.
 type settingsDialog struct {
-	open                  bool
 	page                  int
 	dirty                 bool
 	auditRetentionDirty   bool
@@ -36,8 +35,11 @@ type settingsDialog struct {
 // openSettings opens the settings, the themes read again.
 func (a *App) openSettings() {
 	a.loadThemes()
-	a.settingsDialog.auditRetentionDirty = false
-	a.settingsDialog.open = true
+	if d := a.dialogSlots.settings; d != nil {
+		d.auditRetentionDirty = false
+		return
+	}
+	a.dialogSlots.settings = &settingsDialog{page: a.settingsPage}
 }
 
 // appearanceOf is the label of the setting's appearance.
@@ -126,22 +128,21 @@ func fontFamilySuggestions() (mono, all []string) {
 // The pages of the settings, as their tabs name them.
 var settingsPages = []string{"Appearance", "Editor", "Results", "Notifications", "Safety", "Storage"}
 
-func (a *App) settingsView(c *ui.Context) {
+func (d *settingsDialog) draw(a *App, c *ui.Context) bool {
 	th := c.Theme()
-	wasOpen := a.settingsDialog.open
-	open := wasOpen
+	open := true
 	widgets.Dialog(c, &open, widgets.DialogMedium, func(panel ui.Element) {
 		_, winH := c.Size()
 		panel.Height(min(620, winH-40)).Role(ui.RoleDialog).Label("Settings")
 		widgets.DialogHeader(c, func() { widgets.DialogTitle(c, "Settings") })
 		ui.Row(c).Padding(0, widgets.DialogPad).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
-			ui.Tabs(c, &a.settingsDialog.page, settingsPages...).Label("Settings pages")
+			ui.Tabs(c, &d.page, settingsPages...).Label("Settings pages")
 		})
 		ui.Scroll(c).Grow(1).Shrink(1).Children(func() {
 			ui.Form(c, func() {
-				switch settingsPages[a.settingsDialog.page] {
+				switch settingsPages[d.page] {
 				case "Appearance":
-					a.appearancePage(c)
+					a.appearancePage(c, d)
 				case "Editor":
 					a.editorPage(c, &open)
 				case "Results":
@@ -149,7 +150,7 @@ func (a *App) settingsView(c *ui.Context) {
 				case "Notifications":
 					a.notificationsPage(c)
 				case "Safety":
-					a.safetyPage(c)
+					a.safetyPage(c, d)
 				case "Storage":
 					a.storagePage(c)
 				}
@@ -162,11 +163,18 @@ func (a *App) settingsView(c *ui.Context) {
 			}
 		})
 	})
-	a.settingsDialog.open = open
-	if wasOpen && !open && a.settingsDialog.auditRetentionDirty {
-		a.settingsDialog.auditRetentionDirty = false
-		a.settings.AuditRetentionDays = a.settingsDialog.auditRetentionPending
+	return open
+}
+
+func (d *settingsDialog) onClose(a *App) {
+	a.settingsPage = d.page
+	if d.auditRetentionDirty {
+		a.settings.AuditRetentionDays = d.auditRetentionPending
+	}
+	if d.dirty || d.auditRetentionDirty {
 		a.SaveSettings()
+	}
+	if d.auditRetentionDirty {
 		for _, p := range a.projects {
 			if p.Audit != nil {
 				p.Audit.SetRetentionDays(a.settings.AuditRetentionDays)
@@ -176,7 +184,7 @@ func (a *App) settingsView(c *ui.Context) {
 }
 
 // appearancePage chooses the theme and the fonts.
-func (a *App) appearancePage(c *ui.Context) {
+func (a *App) appearancePage(c *ui.Context, d *settingsDialog) {
 	fontFamiliesMu.Lock()
 	if uiFamilies == nil {
 		monoFamilies, uiFamilies = fontFamilySuggestions()
@@ -210,7 +218,7 @@ func (a *App) appearancePage(c *ui.Context) {
 	ui.Field(c, "Editor font", func() {
 		if ui.Autocomplete(c, &a.settings.EditorFontFamily, mono).Placeholder("Monospace, the system's").Label("Editor font").Width(240).Changed() {
 			a.applyTheme()
-			a.settingsDialog.dirty = true
+			d.dirty = true
 		}
 	})
 	font := float64(a.settings.EditorFont)
@@ -231,7 +239,7 @@ func (a *App) appearancePage(c *ui.Context) {
 	})
 	ui.Field(c, "Interface font", func() {
 		if ui.Autocomplete(c, &a.settings.UIFontFamily, uiAll).Placeholder("The system's").Label("Interface font").Width(240).Changed() {
-			a.settingsDialog.dirty = true
+			d.dirty = true
 		}
 	}).Description("A family the system lacks shows in its own font.")
 	a.hoverCardsSetting(c)
@@ -410,7 +418,7 @@ func (a *App) numberSetting(c *ui.Context, setting *int, low, high, step float64
 }
 
 // safetyPage sets what asks before it changes rows, and what values hide.
-func (a *App) safetyPage(c *ui.Context) {
+func (a *App) safetyPage(c *ui.Context, d *settingsDialog) {
 	ui.Field(c, "Large changes", func() {
 		a.numberSetting(c, &a.settings.ChangeLimit, 0, 1_000_000, 100, "Rows a change makes without asking", "rows, 0 for no limit")
 	}).Description("On staging and production in auto-commit, an UPDATE, DELETE, MERGE, REPLACE or upsert that changes more rows than this asks before it commits; until then it is held in a transaction.")
@@ -425,7 +433,7 @@ func (a *App) safetyPage(c *ui.Context) {
 		}
 	}).Description("Passwords, tokens, keys and card numbers show as •••••• in the grids. Any column's values can be hidden or shown from its header's menu.")
 	ui.Field(c, "Audit retention", func() {
-		a.auditRetentionSetting(c)
+		a.auditRetentionSetting(c, d)
 	}).Description("Older audit entries automatically move to compressed archive files in .dgopher/audit/. Choosing a retention window removes entries older than that age when Settings closes.")
 }
 
@@ -439,10 +447,10 @@ var auditRetentionChoices = []struct {
 	{30, "30 days"},
 }
 
-func (a *App) auditRetentionSetting(c *ui.Context) {
+func (a *App) auditRetentionSetting(c *ui.Context, d *settingsDialog) {
 	days := max(0, a.settings.AuditRetentionDays)
-	if a.settingsDialog.auditRetentionDirty {
-		days = a.settingsDialog.auditRetentionPending
+	if d.auditRetentionDirty {
+		days = d.auditRetentionPending
 	}
 	labels := make([]string, 0, len(auditRetentionChoices)+1)
 	chosen := ""
@@ -467,8 +475,8 @@ func (a *App) auditRetentionSetting(c *ui.Context) {
 				break
 			}
 		}
-		a.settingsDialog.auditRetentionPending = next
-		a.settingsDialog.auditRetentionDirty = true
+		d.auditRetentionPending = next
+		d.auditRetentionDirty = true
 	}
 }
 

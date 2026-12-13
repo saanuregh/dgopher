@@ -62,14 +62,14 @@ func TestDarkMode(t *testing.T) {
 func TestSettingsCloseWithEscape(t *testing.T) {
 	a := newTestApp(t)
 	tt := testutil.NewTester(a.view, 1200, 800)
-	a.settingsDialog.open = true
+	a.dialogSlots.settings = &settingsDialog{}
 	tt.Frame()
 	if !tt.HasText("Settings") {
 		t.Fatal("settings not shown")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.settingsDialog.open {
+	if a.dialogSlots.settings != nil {
 		t.Fatal("Escape left the settings open")
 	}
 }
@@ -91,8 +91,7 @@ func TestSettingsAuditRetentionAppliedOnClose(t *testing.T) {
 	}
 
 	tt := testutil.NewTester(a.view, 1200, 800)
-	a.settingsDialog.open = true
-	a.settingsDialog.page = slices.Index(settingsPages, "Safety")
+	a.dialogSlots.settings = &settingsDialog{page: slices.Index(settingsPages, "Safety")}
 	tt.Frame()
 	tt.Advance(500 * time.Millisecond)
 	if !tt.HasText("Audit retention") || !tt.HasText("Keep forever") {
@@ -139,10 +138,10 @@ func TestSettingsAuditRetentionAppliedOnClose(t *testing.T) {
 		t.Fatalf("verify after Settings retention close = %+v, err = %v", v, err)
 	}
 
-	// Custom positive value (e.g. hand-edited settings.json) is shown and kept.
+	// Custom positive value (e.g. hand-edited settings.json) is shown and kept;
+	// reopening also remembers the Safety page.
 	a.settings.AuditRetentionDays = 14
-	a.settingsDialog.open = true
-	a.settingsDialog.page = slices.Index(settingsPages, "Safety")
+	a.openSettings()
 	tt.Frame()
 	if !tt.HasText("14 days") {
 		t.Fatalf("custom retention value not shown: %q", tt.Texts())

@@ -297,13 +297,13 @@ func TestKeyboard(t *testing.T) {
 	// F1 lists the keys.
 	tt.Key(0, ui.KeyF1)
 	tt.Frame()
-	if !a.shortcutsDialog.open || !tt.HasText("Keyboard Shortcuts") {
+	if a.dialogSlots.shortcuts == nil || !tt.HasText("Keyboard Shortcuts") {
 		t.Fatal("F1 showed no shortcuts")
 	}
 	testutil.Snapshot(t, tt, "shortcuts")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.shortcutsDialog.open || tt.HasText("Keyboard Shortcuts") {
+	if a.dialogSlots.shortcuts != nil || tt.HasText("Keyboard Shortcuts") {
 		t.Fatal("Escape left the shortcuts open")
 	}
 }

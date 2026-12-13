@@ -24,23 +24,10 @@ func (q *Tab) hoverTarget(off int) (hoverTarget, bool) {
 		return hoverTarget{}, false
 	}
 	t := toks[i]
-	switch {
-	case t.Kind == sqltext.Param || t.Text == ":" || t.Text == "$" || t.Text == "@":
-		for _, p := range sqltext.Params(text, d) {
-			if p.Start <= off && off <= p.End {
-				return hoverTarget{kind: hoverParam, start: p.Start, end: p.End, param: params.Key(p)}, true
-			}
-		}
-		return hoverTarget{}, false
-	case t.Text == "*":
-		if i > 0 && isSelectListStart(toks[i-1]) {
-			return hoverTarget{kind: hoverStar, start: t.Start, end: t.End, refs: tableRefsOf(levelTokens(toks, i), d)}, true
-		}
-		if i > 1 && toks[i-1].Text == "." && sqltext.IsName(toks[i-2]) {
-			return hoverTarget{kind: hoverStar, start: toks[i-2].Start, end: t.End, alias: tokenName(toks[i-2], d), refs: tableRefsOf(levelTokens(toks, i), d)}, true
-		}
-		return hoverTarget{}, false
-	case !isWord(t):
+	if ht, ok, handled := hoverTokenSpecial(text, d, toks, i, off); handled {
+		return ht, ok
+	}
+	if !isWord(t) {
 		return hoverTarget{}, false
 	}
 	name := tokenName(t, d)
@@ -53,61 +40,16 @@ func (q *Tab) hoverTarget(off int) (hoverTarget, bool) {
 	call := i+1 < len(toks) && toks[i+1].Text == "("
 	target := hoverTarget{start: t.Start, end: t.End, refs: refs}
 	if call && qualifier == "" && !(i > 0 && isTableWord(toks[i-1])) {
-		if it, ok := q.routine(name); ok {
-			target.kind, target.item = hoverRoutine, it
-			return target, true
-		}
-		if t.Kind != sqltext.Keyword || slices.Contains(sqltext.Functions(d), strings.ToLower(name)) {
-			target.kind, target.fn, target.args = hoverFunction, name, callArgs(toks, i+1)
-			return target, true
-		}
-		return hoverTarget{}, false
+		return q.hoverCall(target, d, toks, i, name)
 	}
-	refOf := func(n string) (sqltext.TableRef, bool) {
-		for _, r := range refs {
-			if strings.EqualFold(r.Alias, n) {
-				return r, true
-			}
-		}
-		for _, r := range refs {
-			if strings.EqualFold(r.Name, n) {
-				return r, true
-			}
-		}
-		return sqltext.TableRef{}, false
-	}
-	// derivedOf is the CTE or subquery a name or an alias of one names.
-	derivedOf := func(n string) (derivedTable, bool) {
-		if dt, ok := derived[strings.ToLower(n)]; ok {
-			return dt, true
-		}
-		if r, ok := refOf(n); ok {
-			dt, ok := derived[strings.ToLower(r.Name)]
-			return dt, ok
-		}
-		return derivedTable{}, false
-	}
-	if dt, ok := derivedOf(cmp.Or(qualifier, name)); ok {
+	if dt, ok := derivedByName(derived, refs, cmp.Or(qualifier, name)); ok {
 		target.kind, target.derived = hoverDerived, dt
 		return target, true
 	}
 	if qualifier != "" {
-		if r, ok := refOf(qualifier); ok {
-			if obj, ok := q.object(r.Schema, r.Name); ok {
-				if col, ok := q.columnOf(obj, name); ok {
-					target.kind, target.obj, target.col, target.alias = hoverColumn, obj, col, r.Alias
-					return target, true
-				}
-			}
-			return hoverTarget{}, false
-		}
-		if obj, ok := q.object(qualifier, name); ok {
-			target.kind, target.obj = hoverTable, obj
-			return target, true
-		}
-		return hoverTarget{}, false
+		return q.hoverQualified(target, qualifier, name)
 	}
-	if r, ok := refOf(name); ok {
+	if r, ok := tableRefByName(refs, name); ok {
 		if obj, ok := q.object(r.Schema, r.Name); ok {
 			target.kind, target.obj = hoverTable, obj
 			if strings.EqualFold(r.Alias, name) {
@@ -124,31 +66,8 @@ func (q *Tab) hoverTarget(off int) (hoverTarget, bool) {
 			}
 		}
 	}
-	// A column of the statement's tables, unqualified.
-	var found []db.Object
-	var col db.Column
-	for _, r := range refs {
-		if _, ok := derived[strings.ToLower(r.Name)]; ok {
-			continue
-		}
-		if obj, ok := q.object(r.Schema, r.Name); ok && !slices.ContainsFunc(found, func(o db.Object) bool { return o.Schema == obj.Schema && o.Name == obj.Name }) {
-			if c, ok := q.columnOf(obj, name); ok {
-				found, col = append(found, obj), c
-				target.alias = r.Alias
-			}
-		}
-	}
-	switch len(found) {
-	case 0:
-	case 1:
-		target.kind, target.obj, target.col = hoverColumn, found[0], col
-		return target, true
-	default:
-		target.kind, target.col = hoverColumns, col
-		for _, o := range found {
-			target.tables = append(target.tables, o.Name)
-		}
-		return target, true
+	if ht, ok := q.hoverUnqualifiedColumn(target, derived, name); ok {
+		return ht, true
 	}
 	if t.Kind == sqltext.Keyword {
 		return hoverTarget{}, false
@@ -162,6 +81,116 @@ func (q *Tab) hoverTarget(off int) (hoverTarget, bool) {
 		return target, true
 	}
 	return hoverTarget{}, false
+}
+
+// hoverTokenSpecial resolves a parameter or "*" token at toks[i], reporting
+// whether the token was handled as one (even when no target matched).
+func hoverTokenSpecial(text string, d sqltext.Dialect, toks []sqltext.Token, i, off int) (target hoverTarget, ok, handled bool) {
+	t := toks[i]
+	switch {
+	case t.Kind == sqltext.Param || t.Text == ":" || t.Text == "$" || t.Text == "@":
+		for _, p := range sqltext.Params(text, d) {
+			if p.Start <= off && off <= p.End {
+				return hoverTarget{kind: hoverParam, start: p.Start, end: p.End, param: params.Key(p)}, true, true
+			}
+		}
+		return hoverTarget{}, false, true
+	case t.Text == "*":
+		if i > 0 && isSelectListStart(toks[i-1]) {
+			return hoverTarget{kind: hoverStar, start: t.Start, end: t.End, refs: tableRefsOf(levelTokens(toks, i), d)}, true, true
+		}
+		if i > 1 && toks[i-1].Text == "." && sqltext.IsName(toks[i-2]) {
+			return hoverTarget{kind: hoverStar, start: toks[i-2].Start, end: t.End, alias: tokenName(toks[i-2], d), refs: tableRefsOf(levelTokens(toks, i), d)}, true, true
+		}
+		return hoverTarget{}, false, true
+	}
+	return hoverTarget{}, false, false
+}
+
+func (q *Tab) hoverCall(target hoverTarget, d sqltext.Dialect, toks []sqltext.Token, i int, name string) (hoverTarget, bool) {
+	if it, ok := q.routine(name); ok {
+		target.kind, target.item = hoverRoutine, it
+		return target, true
+	}
+	if toks[i].Kind != sqltext.Keyword || slices.Contains(sqltext.Functions(d), strings.ToLower(name)) {
+		target.kind, target.fn, target.args = hoverFunction, name, callArgs(toks, i+1)
+		return target, true
+	}
+	return hoverTarget{}, false
+}
+
+func tableRefByName(refs []sqltext.TableRef, n string) (sqltext.TableRef, bool) {
+	for _, r := range refs {
+		if strings.EqualFold(r.Alias, n) {
+			return r, true
+		}
+	}
+	for _, r := range refs {
+		if strings.EqualFold(r.Name, n) {
+			return r, true
+		}
+	}
+	return sqltext.TableRef{}, false
+}
+
+// derivedByName is the CTE or subquery a name or an alias of one names.
+func derivedByName(derived map[string]derivedTable, refs []sqltext.TableRef, n string) (derivedTable, bool) {
+	if dt, ok := derived[strings.ToLower(n)]; ok {
+		return dt, true
+	}
+	if r, ok := tableRefByName(refs, n); ok {
+		dt, ok := derived[strings.ToLower(r.Name)]
+		return dt, ok
+	}
+	return derivedTable{}, false
+}
+
+func (q *Tab) hoverQualified(target hoverTarget, qualifier, name string) (hoverTarget, bool) {
+	if r, ok := tableRefByName(target.refs, qualifier); ok {
+		if obj, ok := q.object(r.Schema, r.Name); ok {
+			if col, ok := q.columnOf(obj, name); ok {
+				target.kind, target.obj, target.col, target.alias = hoverColumn, obj, col, r.Alias
+				return target, true
+			}
+		}
+		return hoverTarget{}, false
+	}
+	if obj, ok := q.object(qualifier, name); ok {
+		target.kind, target.obj = hoverTable, obj
+		return target, true
+	}
+	return hoverTarget{}, false
+}
+
+// hoverUnqualifiedColumn resolves an unqualified column against the
+// statement's referenced tables.
+func (q *Tab) hoverUnqualifiedColumn(target hoverTarget, derived map[string]derivedTable, name string) (hoverTarget, bool) {
+	var found []db.Object
+	var col db.Column
+	for _, r := range target.refs {
+		if _, ok := derived[strings.ToLower(r.Name)]; ok {
+			continue
+		}
+		if obj, ok := q.object(r.Schema, r.Name); ok && !slices.ContainsFunc(found, func(o db.Object) bool { return o.Schema == obj.Schema && o.Name == obj.Name }) {
+			if c, ok := q.columnOf(obj, name); ok {
+				found, col = append(found, obj), c
+				target.alias = r.Alias
+			}
+		}
+	}
+	switch len(found) {
+	case 0:
+		return hoverTarget{}, false
+	case 1:
+		target.kind, target.obj, target.col = hoverColumn, found[0], col
+		return target, true
+	default:
+		target.kind, target.col = hoverColumns, col
+		for _, o := range found {
+			target.tables = append(target.tables, o.Name)
+		}
+		return target, true
+	}
 }
 
 func isWord(t sqltext.Token) bool {

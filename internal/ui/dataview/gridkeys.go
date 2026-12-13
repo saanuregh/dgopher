@@ -1,14 +1,15 @@
 package dataview
 
 import (
-	"dgopher/internal/ui/widgets"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
 
 	"dgopher/internal/db"
+	"dgopher/internal/export"
 	"dgopher/internal/keymap"
+	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -76,6 +77,43 @@ func (g *Grid) copyFromNeighbour(src *Source, step int) {
 	}
 	g.checkpoint()
 	g.setValue(src, row, g.selCol, v)
+}
+
+// viewKeys handles the grid's presentation, navigation, clipboard and edit
+// shortcuts for a frame.
+func (g *Grid) viewKeys(c *ui.Context, a Host, src *Source, order []int, table ui.Element) {
+	// Tab shows the chosen row as a record, ⌘` switches presentations.
+	if g.mode == viewGrid && g.List.Shortcut(c, 0, ui.KeyTab) {
+		g.mode, g.keysBack = viewRecord, true
+	}
+	if g.keys && keymap.Pressed(c, keymap.NextPresentation) {
+		g.mode, g.keysBack = (g.mode+1)%3, true
+	}
+	g.moveKeys(c, a, src, order)
+	escaped := g.selectKeys(c, src, order)
+	if keymap.ListPressed(c, &g.List, keymap.ValuePanel) || keymap.ListPressed(c, &g.recList, keymap.ValuePanel) {
+		g.ShowValue = !g.ShowValue
+	}
+	if keymap.ListPressed(c, &g.List, keymap.Copy) {
+		a.WriteClipboard(g.copySelection(src, export.TSV, false))
+	}
+	if keymap.ListPressed(c, &g.List, keymap.AdvancedCopy) {
+		openAdvancedCopy(a, g, src)
+	}
+	if keymap.ListPressed(c, &g.List, keymap.Paste) {
+		pasteInto(a, g, src, c.ReadClipboard(), pasteOptions{NullText: "NULL"})
+	}
+	if keymap.ListPressed(c, &g.List, keymap.AdvancedPaste) {
+		openAdvancedPaste(a, g, src)
+	}
+	if g.edits != nil && g.readOnly == "" {
+		g.editKeys(c, src, order, escaped)
+		if g.List.Shortcut(c, 0, ui.KeyF2) || table.Submitted() {
+			if g.SelRow >= 0 && g.SelRow < len(order) {
+				g.startEdit(src, order[g.SelRow], g.selCol)
+			}
+		}
+	}
 }
 
 // editKeys are DBeaver's keys of an editable grid.

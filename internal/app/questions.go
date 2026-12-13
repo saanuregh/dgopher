@@ -54,9 +54,7 @@ func (a *App) dialogs(c *ui.Context) {
 	drawOverlay(a, c, &a.dialogSlots.connForm)
 	drawOverlay(a, c, &a.dialogSlots.storageSheet)
 	drawOverlay(a, c, &a.dialogSlots.palette)
-	if a.settingsDialog.open {
-		a.settingsView(c)
-	}
+	drawOverlay(a, c, &a.dialogSlots.settings)
 }
 
 // questions draws the questions, above every other dialog that may ask them.

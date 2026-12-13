@@ -14,8 +14,7 @@ import (
 func TestNotificationsPage(t *testing.T) {
 	a := newTestApp(t)
 	tt := testutil.NewTester(a.view, 1000, 700)
-	a.settingsDialog.open = true
-	a.settingsDialog.page = slices.Index(settingsPages, "Notifications")
+	a.dialogSlots.settings = &settingsDialog{page: slices.Index(settingsPages, "Notifications")}
 	testutil.WaitFor(t, tt, "the page", func() bool { return tt.HasText("When work is at risk") && tt.HasText("Long work takes") })
 	testutil.Snapshot(t, tt, "settings-notifications")
 
@@ -42,7 +41,7 @@ func TestNotificationsPage(t *testing.T) {
 		t.Fatalf("saved %q, %q", b.settings.NotifyLongWork, b.settings.NotifyAtRisk)
 	}
 
-	a.settingsDialog.page = slices.Index(settingsPages, "Results")
+	a.dialogSlots.settings.page = slices.Index(settingsPages, "Results")
 	tt.Frame()
 	if tt.HasText("seconds, 0 for never") {
 		t.Fatal("the Results page still sets notifications")
