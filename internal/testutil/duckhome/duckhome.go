@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 
 	_ "github.com/duckdb/duckdb-go/v2"
@@ -51,18 +52,46 @@ func cacheHome(t testing.TB) string {
 	return cache
 }
 
+type extKey struct{ dir, name string }
+
+var (
+	installedMu sync.Mutex
+	installed   = map[extKey]bool{}
+)
+
 // installInto installs extensions into home/.duckdb/extensions, unless
 // there already.
 func installInto(t testing.TB, home string, extensions []string) {
 	t.Helper()
-	d, err := sql.Open("duckdb", "?extension_directory="+filepath.ToSlash(filepath.Join(home, ".duckdb", "extensions")))
+	installedMu.Lock()
+	defer installedMu.Unlock()
+	extDir := filepath.Join(home, ".duckdb", "extensions")
+	if _, err := os.Stat(extDir); err != nil {
+		for k := range installed {
+			if k.dir == extDir {
+				delete(installed, k)
+			}
+		}
+	}
+	var need []string
+	for _, e := range extensions {
+		if installed[extKey{extDir, e}] {
+			continue
+		}
+		need = append(need, e)
+	}
+	if len(need) == 0 {
+		return
+	}
+	d, err := sql.Open("duckdb", "?extension_directory="+filepath.ToSlash(extDir))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	for _, e := range extensions {
+	for _, e := range need {
 		if _, err := d.Exec("INSTALL " + e); err != nil {
 			t.Skipf("cannot install DuckDB's %s extension (offline?): %v", e, err)
 		}
+		installed[extKey{extDir, e}] = true
 	}
 }

@@ -205,7 +205,7 @@ func TestNavigatorConnectionMenuUnchanged(t *testing.T) {
 	tt := testutil.NewTester(a.view, 1200, 800)
 	open("sql", a, cn, tt, "Catalog Queries")
 	a.Connect(cn, nil)
-	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected && cn.DB() != nil })
+	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected && cn.DB() != nil && cn.Schemas[""] != nil })
 	open("sql connected", a, cn, tt)
 
 	a = newTestApp(t)

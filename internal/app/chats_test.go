@@ -16,7 +16,6 @@ import (
 // The AI chat key with no editor in front opens one on the connection in
 // front, with its chat; with an editor in front, it is that editor's.
 func TestToggleChatOpensEditor(t *testing.T) {
-	t.Parallel()
 	a := newTestApp(t)
 	chattest.FakeAgent(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
@@ -40,7 +39,6 @@ func TestToggleChatOpensEditor(t *testing.T) {
 // An editor's chat comes back after a restart, open as it was, to
 // continue its session.
 func TestChatKeptAcrossRestart(t *testing.T) {
-	t.Parallel()
 	chattest.FakeAgent(t)
 	cfgDir := t.TempDir()
 	st, _ := store.Open(cfgDir, storetest.MemorySecrets())

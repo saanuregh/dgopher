@@ -824,7 +824,7 @@ func TestToolLeftRunning(t *testing.T) {
 // An agent whose command line is not there says to install it.
 func TestNotInstalled(t *testing.T) {
 	_, tt, _, tab := chatWith(t)
-	OpenClient = func(ctx context.Context, provider string) (*agent.Client, string, error) {
+	tab.openClient = func(ctx context.Context, provider string) (*agent.Client, string, error) {
 		client, err := agent.Open(ctx, agent.WithProviders(map[string]any{provider: agent.ClaudeOptions{Path: filepath.Join(t.TempDir(), "claude")}}))
 		return client, provider, err
 	}

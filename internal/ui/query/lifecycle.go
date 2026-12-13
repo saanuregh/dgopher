@@ -66,6 +66,9 @@ func (q *Tab) Mark() string {
 // Close ends the tab's work: its fields are read here, on the main
 // thread, and what may block runs on another goroutine.
 func (q *Tab) Close() {
+	if q.closed {
+		return
+	}
 	q.closed = true
 	q.ac.stopPathListing()
 	if q.chat.Chat != nil {
@@ -85,7 +88,10 @@ func (q *Tab) Close() {
 	}
 	closers := releaseResults(q.allResults())
 	cancel, sess, name := q.cancel, q.sess, q.Name
+	done := make(chan struct{})
+	q.closeDone = done
 	go func() {
+		defer close(done)
 		defer host.RecoverBackground(q.a.Post, q.a.ShowReport, nil)
 		for _, close := range closers {
 			close()
@@ -96,6 +102,10 @@ func (q *Tab) Close() {
 		}
 	}()
 }
+
+// CloseDone is closed once Close's background session and cursor cleanup
+// finishes; nil before Close is called.
+func (q *Tab) CloseDone() <-chan struct{} { return q.closeDone }
 
 // pendingCount counts the changes of the results not applied yet.
 func (q *Tab) pendingCount() int {

@@ -66,7 +66,7 @@ func (t *Chat) agentClient(ctx context.Context, provider string) (*agent.Client,
 		t.client = nil
 		host.Go(t.a.Post, t.a.ShowReport, func() { old.Close() }) // the chat started over with another agent
 	}
-	client, name, err := OpenClient(ctx, provider)
+	client, name, err := t.openClient(ctx, provider)
 	if err != nil {
 		return nil, "", err
 	}

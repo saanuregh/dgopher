@@ -74,14 +74,20 @@ func NewTesterWith(view func(*ui.Context), width, height int, opts ui.TesterOpti
 // in a window.
 func WaitFor(t *testing.T, tt *ui.Tester, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
+	last := time.Now()
+	deadline := last.Add(20 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s; texts: %q", what, tt.Texts())
 		}
 		time.Sleep(step)
 		tt.Frame()
-		tt.Advance(step)
+		now := time.Now()
+		// Advance the tester's clock with real elapsed time (bounded per frame
+		// so a slow frame cannot overshoot short timers), keeping animations
+		// from stalling under heavy CI CPU load.
+		tt.Advance(min(max(step, now.Sub(last)), maxAdvance))
+		last = now
 	}
 	// What came with it done coming, as a button fading in, which takes
 	// no click while it shows at nothing.
@@ -89,11 +95,12 @@ func WaitFor(t *testing.T, tt *ui.Tester, what string, cond func() bool) {
 	tt.Advance(settle)
 }
 
-// step is how long WaitFor waits between frames; settle, the time the
-// app's motion takes to end.
+// step is how long WaitFor waits between frames; maxAdvance caps one frame's
+// wall-clock advance; settle is the time the app's motion takes to end.
 const (
-	step   = 20 * time.Millisecond
-	settle = 300 * time.Millisecond
+	step       = 20 * time.Millisecond
+	maxAdvance = 250 * time.Millisecond
+	settle     = 300 * time.Millisecond
 )
 
 // Integration is servers.Integration, for the packages that import
