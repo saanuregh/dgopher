@@ -15,6 +15,31 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// keyScanner holds the key-list scan filter, cursor, results and database size.
+type keyScanner struct {
+	pattern    string // applied
+	patternIn  string
+	typeFilter string
+	keys       []string
+	keySet     map[string]bool
+	cursor     db.ScanPos
+	scanning   bool
+	scanDone   bool
+	scanErr    string
+	dbsize     int64
+	dbsizeErr  string // why dbsize is unknown
+}
+
+// keyTree holds the key outline state and its cached folder hierarchy.
+type keyTree struct {
+	tree         ui.OutlineState[string]
+	treeRow      int
+	children     map[string][]string // prefix → its children, folders ending in the separator
+	folderCounts map[string]int      // folder prefix → keys with that prefix
+	treeKey      int                 // len(keys) the tree was built for
+	treeSep      string              // the separator it was built with
+}
+
 func (r *Tab) rescan() {
 	r.keys, r.keySet, r.cursor, r.scanDone, r.scanErr = nil, map[string]bool{}, db.ScanPos{}, false, ""
 	r.children, r.folderCounts, r.treeKey = nil, nil, -1

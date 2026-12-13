@@ -19,6 +19,21 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// gridValuePanel holds the side panel selection and Value panel state.
+type gridValuePanel struct {
+	// panel is the panel shown when showValue is set (panelNames), and
+	// panelMax has it take the grid's place.
+	panel    int
+	panelMax bool
+	// The Value panel's viewer, its image, the cell they are for, and
+	// the area showing its text.
+	viewer     string
+	bitmap     *ui.Bitmap
+	valueKey   string
+	valueArea  editor.CodeArea
+	valueShown valueShown
+}
+
 // valuePanel shows the whole value of the chosen cell, in the viewer its
 // content asks for.
 func (g *Grid) valuePanel(c *ui.Context, a Host, src *Source, row int) {

@@ -156,7 +156,7 @@ func (q *Tab) cancelQueryKey(c *ui.Context) {
 // run.
 func (q *Tab) stop() {
 	if q.scan.sizing {
-		q.cancelSizing()
+		q.scan.cancel()
 		return
 	}
 	if !q.Running || q.cancel == nil {

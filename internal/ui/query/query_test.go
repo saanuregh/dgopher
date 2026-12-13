@@ -436,7 +436,7 @@ func TestCompletingTableAddsAlias(t *testing.T) {
 		q.Editor.SetText(before + after)
 		testutil.SetCaret(tt, q.Editor, len(before))
 		testutil.WaitFor(t, tt, "the table's suggestion", func() bool {
-			q.suggest(q.Editor.Caret(), true)
+			q.ac.suggest(q.Editor.Caret(), true)
 			return offers(q, "reflex_order")
 		})
 		tt.Key(0, ui.KeyEnter)
@@ -484,7 +484,7 @@ func TestCompletionAcceptsAliasAndParens(t *testing.T) {
 		e.State.SetSelections(sels...)
 		tt.Frame()
 		testutil.WaitFor(t, tt, label, func() bool {
-			q.suggest(e.Caret(), true)
+			q.ac.suggest(e.Caret(), true)
 			return offers(q, label)
 		})
 		tt.Key(0, ui.KeyEnter)

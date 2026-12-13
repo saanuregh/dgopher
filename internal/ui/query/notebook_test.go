@@ -53,7 +53,7 @@ func TestNotebookRuns(t *testing.T) {
 	if q.nb.cells[0].ed.Run != nil {
 		t.Fatal("a cell shows a run button by each statement besides its own")
 	}
-	q.runCells(q.nb.cells)
+	q.nb.runCells(q.nb.cells)
 	testutil.WaitFor(t, tt, "both cells' runs", func() bool {
 		return !q.Running && len(q.nb.queue) == 0 && q.nb.cells[2].count == 2
 	})
@@ -75,7 +75,7 @@ func TestNotebookRuns(t *testing.T) {
 		t.Fatalf("file text:\n%s", got)
 	}
 	// Run in place: the first cell's results stay as they were.
-	q.focusCell(q.nb.cells[2])
+	q.nb.focusCell(q.nb.cells[2])
 	testutil.WaitFor(t, tt, "the cell's focus", func() bool { return q.nb.cells[2].ed.HasFocus() })
 	tt.Key(ui.Shift, ui.KeyEnter)
 	testutil.WaitFor(t, tt, "the rerun", func() bool { return !q.Running && tt.HasText("82") })
@@ -118,7 +118,7 @@ func TestNotebookRunAllSkipsComments(t *testing.T) {
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1100, 900, text)
 	q.ToggleNotebook()
 	tt.Frame()
-	q.runCells(q.nb.cells)
+	q.nb.runCells(q.nb.cells)
 	testutil.WaitFor(t, tt, "the last cell's run", func() bool { return !q.Running && q.nb.cells[2].count > 0 })
 	if len(q.nb.queue) != 0 || q.nb.running != nil {
 		t.Fatalf("queue %d left", len(q.nb.queue))
@@ -152,7 +152,7 @@ func TestReadAgainKeepsResultsWithTheirSQL(t *testing.T) {
 	q.ToggleNotebook()
 	tt.Frame()
 	ran := q.nb.cells[0]
-	q.runCells(q.nb.cells)
+	q.nb.runCells(q.nb.cells)
 	testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running && ran.count > 0 })
 	q.setFileText("-- view: notebook\n\n-- %%\nSELECT 7 AS seven;\n\n-- %%\nSELECT 42 AS answer;\n")
 	tt.Frame()
@@ -168,7 +168,7 @@ func TestNotebookRunAllNotifiesOnce(t *testing.T) {
 	a, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "Lite", Engine: db.SQLite, Database: ":memory:"}, 1100, 900, text)
 	q.ToggleNotebook()
 	tt.Frame()
-	q.runCells(q.nb.cells)
+	q.nb.runCells(q.nb.cells)
 	testutil.WaitFor(t, tt, "the last cell's run", func() bool { return !q.Running && q.nb.cells[2].count > 0 })
 	tt.Frame()
 	if len(a.Notified) != 1 || a.Notified[0].Title != "Notebook finished" || !strings.Contains(a.Notified[0].Body, "3 cells") || a.Notified[0].Tab != q {
@@ -194,11 +194,11 @@ func TestNotebookDisconnectClosesEveryCellsResults(t *testing.T) {
 	q.ToggleNotebook()
 	tt.Frame()
 	first, second := q.nb.cells[0], q.nb.cells[1]
-	q.runCells([]*cell{first})
+	q.nb.runCells([]*cell{first})
 	testutil.WaitFor(t, tt, "the first cell's run", func() bool { return !q.Running && first.count > 0 })
 	waitEditable(t, tt, q)
 	editCell(t, tt, "row 2", "edited")
-	q.runCells([]*cell{second})
+	q.nb.runCells([]*cell{second})
 	testutil.WaitFor(t, tt, "the second cell's run", func() bool { return !q.Running && second.count > 0 })
 	waitEditable(t, tt, q)
 	editCell(t, tt, "m 2", "edited")
@@ -237,14 +237,14 @@ func TestNotebookBindingKeepsEachCellsResults(t *testing.T) {
 	q.ToggleNotebook()
 	tt.Frame()
 	first, second := q.nb.cells[0], q.nb.cells[1]
-	q.runCells([]*cell{first})
+	q.nb.runCells([]*cell{first})
 	testutil.WaitFor(t, tt, "the first cell's run", func() bool { return !q.Running && first.count > 0 })
 	q.resultIdx = 0
 	firstResults, firstMessages := first.set.results, first.set.messages
 	if len(firstResults) != 2 || len(firstMessages) == 0 {
 		t.Fatalf("first cell: %d results, %d messages", len(firstResults), len(firstMessages))
 	}
-	q.runCells([]*cell{second})
+	q.nb.runCells([]*cell{second})
 	testutil.WaitFor(t, tt, "the second cell's run", func() bool { return !q.Running && second.count > 0 })
 	tt.Frame()
 	secondResults, secondMessages := second.set.results, second.set.messages
@@ -254,7 +254,7 @@ func TestNotebookBindingKeepsEachCellsResults(t *testing.T) {
 	if results, idx, messages := first.set.results, first.set.resultIdx, first.set.messages; !slices.Equal(results, firstResults) || idx != 0 || !slices.Equal(messages, firstMessages) {
 		t.Fatalf("the first cell's results changed with the second's run: %d results at %d, %d messages", len(results), idx, len(messages))
 	}
-	q.bindCell(first)
+	q.nb.bindCell(first)
 	if !slices.Equal(q.results, firstResults) || q.resultIdx != 0 || !slices.Equal(q.messages, firstMessages) {
 		t.Fatalf("bound again, the tab has %d results at %d, %d messages", len(q.results), q.resultIdx, len(q.messages))
 	}

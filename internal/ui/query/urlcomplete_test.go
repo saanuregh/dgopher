@@ -53,7 +53,7 @@ func TestURLCompletionNotOnCellFocus(t *testing.T) {
 	q.ToggleNotebook()
 	tt.Frame()
 	first, second := q.nb.cells[0], q.nb.cells[1]
-	q.focusCell(second)
+	q.nb.focusCell(second)
 	testutil.WaitFor(t, tt, "the second cell's focus", func() bool { return second.ed.HasFocus() })
 	for _, k := range []string{" ", "-", "-", " ", "x"} {
 		tt.Type(k)

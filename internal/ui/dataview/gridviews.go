@@ -12,6 +12,22 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// gridPresent holds the grid's presentation mode (grid, record, or text)
+// and per-presentation view state.
+type gridPresent struct {
+	// mode is the presentation: viewGrid, viewRecord or viewText; recList
+	// and recRow are the record's list and its chosen field, text the
+	// text view's, for textKey.
+	mode    int
+	recList ui.ListState
+	recRow  int
+	text    string
+	textKey textCacheKey
+	// viewW is the table's width in the last frame, which fitting the
+	// columns to the screen shares out.
+	viewW float32
+}
+
 // The grid's presentations, as DBeaver's: rows in a grid, one row as a
 // record of fields, or rows as plain text.
 const (

@@ -16,6 +16,45 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// keyDetail holds the selected key's metadata, value, decoded view and edit inputs.
+type keyDetail struct {
+	selected  string
+	info      db.KeyInfo
+	value     string
+	whole     bool // value is the whole string, not its start
+	strView   decodeView
+	itemView  decodeView // the chosen item's
+	itemName  string     // the item itemView and itemRaw were made for
+	itemValue string
+	itemRaw   string // the chosen item's value as stored, as shown
+	binaryHex string // a string that is not UTF-8, as hex; "" for text
+	// serverVersion is Redis's version, read once a string is saved.
+	serverVersion string
+	fields        []db.Field
+	itemsPos      db.ItemsPos
+	itemsDone     bool
+	loadingKey    bool
+	keyErr        string
+	valueGen      int
+
+	editValue string
+	editDirty bool
+	// valueArea edits a string's editValue, jsonArea a JSON document's.
+	valueArea editor.CodeArea
+	jsonArea  editor.CodeArea
+	itemArea  editor.CodeArea // an item's value, read only
+	fieldList ui.ListState
+	fieldRow  int
+	newName   string
+	newValue  string
+	newScore  string
+	ttlIn     string
+	ttlErr    string // why the TTL typed was not set
+	fieldTTL  string // seconds, for the chosen hash field
+	renameIn  string
+	renaming  bool
+}
+
 func (r *Tab) keyView(c *ui.Context, a Host) {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)

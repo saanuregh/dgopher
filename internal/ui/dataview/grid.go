@@ -10,7 +10,6 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/export"
 	"dgopher/internal/ui/chart"
-	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -26,30 +25,18 @@ type Grid struct {
 	tint func(row, col int, pal *widgets.Palette) (ui.Color, bool)
 	// keys is set while the grid's tab takes the shortcuts pressed
 	// anywhere, as ⌘` .
-	keys bool
-	// numeric caches numericColumn for the columns and rows it was
-	// worked out for.
-	numeric     []bool
-	numericFrom *db.ColumnInfo
-	numericRows int
-	List        ui.ListState
-	SelRow      int // in view order
-	selection   ui.Selection[int]
-	selCol      int
-	sort        []ui.SortOrder
+	keys      bool
+	List      ui.ListState
+	SelRow    int // in view order
+	selection ui.Selection[int]
+	selCol    int
+	sort      []ui.SortOrder
 	// serverSort leaves the order to the database: the grid reports a new
 	// sort instead of sorting the rows itself.
 	serverSort  bool
 	sortChanged bool
 	Filter      string
-
-	Order      []int // view row → data row
-	orderKey   orderCacheKey
-	orderSort  []ui.SortOrder
-	orderConds []rowCond
-	orderGen   uint64
-	widths     []float32
-	widthsCols []db.ColumnInfo
+	Order       []int // view row → data row
 
 	editing *cellEdit
 	// keysBack is set as what had the keys goes by a key, the cell editor
@@ -93,60 +80,6 @@ type Grid struct {
 	// undoStack and redoStack are the pending edits as they were before
 	// each change, and as they were before each undo.
 	undoStack, redoStack []*pendingEdits
-	// panel is the panel shown when showValue is set (panelNames), and
-	// panelMax has it take the grid's place.
-	panel    int
-	panelMax bool
-	// The Value panel's viewer, its image, the cell they are for, and
-	// the area showing its text.
-	viewer     string
-	bitmap     *ui.Bitmap
-	valueKey   string
-	valueArea  editor.CodeArea
-	valueShown valueShown
-	// The Grouping panel's columns, its cached groups (client or server),
-	// and its virtual list state; groupOnServer counts them on the server,
-	// for a table.
-	groupCols     []int
-	groupRows     []groupRow
-	groupKey      groupCacheKey
-	groupKeyCols  []int
-	groupList     ui.ListState
-	groupServer   bool
-	groupErr      string
-	groupOnServer func(cols []int, then func([]groupRow, error))
-	// The Profile panel's profiles of the rows read, for profileKey's rows;
-	// of every row when profiled on the server, as profileOnServer does.
-	profiles        []columnProfile
-	profileKey      string
-	profileServer   []columnProfile
-	profileErr      string
-	profiling       bool
-	profileOnServer func(then func([]columnProfile, error))
-	// referencesOf reads the rows of other tables that refer to a row,
-	// for a table; refsRow is the row they were read for.
-	referencesOf func(row int, then func([]refRows, error))
-	// hasRefPreview reports whether a column's cells point at rows of another
-	// table, whose card fillRefPreview fills: the viewer's, of a table.
-	hasRefPreview  func(col int) bool
-	fillRefPreview func(c *ui.Context, card *widgets.Card, src *Source, row, col int, v any)
-	// fillHeaderCard fills a column header's card, reporting false for a
-	// column that is no table's: the viewer's.
-	fillHeaderCard func(c *ui.Context, card *widgets.Card, col int) bool
-	// cardCell and cardHeader are the cell and the column header whose
-	// card was last asked for, cardAsked and headerAsked set until it
-	// opens; cardRead is what the grid worked out of that cell.
-	cardCell               gridCell
-	cardHeader             int
-	cardAsked, headerAsked bool
-	// headerPressed is set while a header is pressed in the frame, which
-	// is no cell's Alt+click.
-	headerPressed bool
-	cardRead      cellCardRead
-	refsRow       int
-	refsShown     []refRows
-	refsErr       string
-	refsLoading   bool
 	// Exported records an export of rows in the audit log, for the
 	// grid's owner, who knows the connection.
 	Exported func(detail string, rows int)
@@ -161,17 +94,6 @@ type Grid struct {
 	// the grid's own; stats keep what they worked out until it moves.
 	selGen int
 	stats  statsCache
-	// mode is the presentation: viewGrid, viewRecord or viewText; recList
-	// and recRow are the record's list and its chosen field, text the
-	// text view's, for textKey.
-	mode    int
-	recList ui.ListState
-	recRow  int
-	text    string
-	textKey textCacheKey
-	// viewW is the table's width in the last frame, which fitting the
-	// columns to the screen shares out.
-	viewW float32
 	// distinctOf, when set, reads a column's distinct values on the
 	// server, as a table does; else they are counted in the rows read.
 	distinctOf func(col int, then func([]distinctValue, error))
@@ -181,10 +103,39 @@ type Grid struct {
 	// readOnlyCols say why columns cannot be edited when the rows can, by
 	// index: a query's column that is not its table's.
 	readOnlyCols map[int]string
+
+	gridOrderCache
+	gridValuePanel
+	gridGroupPanel
+	gridProfilePanel
+	gridCards
+	gridRefsPanel
+	gridPresent
+}
+
+// gridOrderCache holds the cached view order, numeric column flags, and
+// measured column widths for a Grid.
+type gridOrderCache struct {
+	// numeric caches numericColumn for the columns and rows it was
+	// worked out for.
+	numeric     []bool
+	numericFrom *db.ColumnInfo
+	numericRows int
+
+	orderKey   orderCacheKey
+	orderSort  []ui.SortOrder
+	orderConds []rowCond
+	orderGen   uint64
+	widths     []float32
+	widthsCols []db.ColumnInfo
 }
 
 func NewGrid() *Grid {
-	g := &Grid{SelRow: -1, refsRow: -1, cardCell: gridCell{-1, -1}, cardHeader: -1}
+	g := &Grid{
+		SelRow:        -1,
+		gridRefsPanel: gridRefsPanel{refsRow: -1},
+		gridCards:     gridCards{cardCell: gridCell{-1, -1}, cardHeader: -1},
+	}
 	g.List.Selected = &g.SelRow
 	g.List.Selection = &g.selection
 	g.List.SortBy = &g.sort

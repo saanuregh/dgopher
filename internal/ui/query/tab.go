@@ -19,6 +19,7 @@ import (
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
+	code "github.com/egoist/mygo/ui/editor"
 )
 
 // result is the outcome of one statement.
@@ -108,8 +109,9 @@ type Tab struct {
 	sessionFields
 	dockFields
 	chatFields
+	analysisFields
 	// scan is what the tab knows of its statements' cloud files
-	// (checkScanSize).
+	// (scanCheck.check).
 	scan           scanCheck
 	paramsBarState paramsBarState
 
@@ -124,13 +126,6 @@ type Tab struct {
 	ac completion
 	// snippet is the fields of a snippet being filled in, nil for none.
 	snippet *snippetSession
-	// checkedText and checkedCatalog are what the editor's problems were
-	// found for: its text, and how much of the catalog was read.
-	checkedText, checkedCatalog string
-	// lexedText is the editor's text read for hovers and links;
-	// hoverAsked is set while the card key asks for one.
-	lexedText lexedText
-	lastLink  linkAsked
 
 	host.SessionTxState
 	// resultSet is what the dock shows and a run adds to: the script's,
@@ -274,6 +269,17 @@ type chatFields struct {
 	chartRun bool
 }
 
+// analysisFields are what the editor's text was last checked or lexed for:
+// problems, hovers and links.
+type analysisFields struct {
+	// checkedText and checkedCatalog are what the editor's problems were
+	// found for: its text, and how much of the catalog was read.
+	checkedText, checkedCatalog string
+	// lexedText is the editor's text read for hovers and links.
+	lexedText lexedText
+	lastLink  linkAsked
+}
+
 // pressed reports whether a key of a command was pressed, the keys going
 // to the tab.
 func (q *Tab) pressed(c *ui.Context, id string) bool {
@@ -282,6 +288,7 @@ func (q *Tab) pressed(c *ui.Context, id string) bool {
 
 func New(a Host, cn *connection.Conn, database, name, text string) *Tab {
 	q := &Tab{a: a, Conn: cn, Database: database, Name: name, editorPercent: a.Layout().EditorPercent, resultSet: &resultSet{}}
+	q.ac.q, q.scan.q = q, q
 	q.script = q.newEditor(text)
 	q.Editor = q.script
 	q.Editor.WantFocus = true
@@ -302,9 +309,9 @@ func (q *Tab) newEditor(text string) *editor.Editor {
 	e := editor.New(text, db.LexDialect(q.Conn.Config.Engine))
 	e.SplitOptions = SplitOptions(q.a.Settings())
 	e.KeyHook = q.editorInput
-	e.State.OnCompletion = q.complete
-	e.State.OnAcceptCompletion = q.acceptCompletion
-	e.State.RenderCompletions = q.renderCompletions
+	e.State.OnCompletion = func(r code.CompletionRequest) { q.ac.suggest(r.Offset, r.Explicit) }
+	e.State.OnAcceptCompletion = q.ac.accept
+	e.State.RenderCompletions = q.ac.render
 	e.State.ContextMenu = q.editorMenu
 	e.State.OnHover = q.hover
 	e.State.LinkAt = q.linkAt
@@ -315,7 +322,17 @@ func (q *Tab) newEditor(text string) *editor.Editor {
 // editorInput takes an editor's input before it: a pinch or the wheel
 // with ⌘ held zooms the window, and a snippet takes its keys.
 func (q *Tab) editorInput(ev ui.InputEvent) bool {
-	return q.a.ZoomInput(ev) || q.snippetKey(ev)
+	if q.a.ZoomInput(ev) {
+		return true
+	}
+	if q.snippet == nil {
+		return false
+	}
+	handled, keep := q.snippet.key(q.Editor, ev)
+	if !keep {
+		q.snippet = nil
+	}
+	return handled
 }
 
 // Text is the editor's text, its lines ending in \n: the script's, which
@@ -331,7 +348,7 @@ func (q *Tab) FileText() string { return q.script.FileText() }
 func (q *Tab) setFileText(text string) {
 	q.script.SetFileText(text)
 	if q.nb != nil {
-		q.nb.readAgain(q)
+		q.nb.readAgain()
 	}
 }
 
@@ -340,7 +357,7 @@ func (q *Tab) setFileText(text string) {
 func (q *Tab) SetText(text string) {
 	q.script.ChangeTo(text)
 	if q.nb != nil {
-		q.nb.readAgain(q)
+		q.nb.readAgain()
 	}
 }
 

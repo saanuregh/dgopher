@@ -27,7 +27,7 @@ type cell struct {
 	// another asks for it.
 	hadFocus bool
 	// set is what the cell's last run brought, the tab's while the cell
-	// is bound (bindCell).
+	// is bound (notebook.bindCell).
 	set *resultSet
 	// count is its last run's number among the notebook's runs, 0
 	// before it ran; took how long that run took.
@@ -45,6 +45,7 @@ func (cl *cell) text() string {
 
 // notebook is the state of the notebook view.
 type notebook struct {
+	q        *Tab
 	preamble string
 	cells    []*cell
 	// focused is the cell the keys act on; bound the cell whose results
@@ -83,31 +84,31 @@ func (q *Tab) Notebook() bool { return q.nb != nil }
 // script; its text, session and results stay.
 func (q *Tab) ToggleNotebook() {
 	if q.nb != nil {
-		q.closeNotebook()
+		q.nb.close()
 		return
 	}
 	if q.Running {
 		q.note("The view changes once the run ends.", "", true)
 		return
 	}
-	q.setHeaderView(true)
-	nb := &notebook{}
+	setHeaderView(q.script, true)
+	nb := &notebook{q: q}
 	q.nb = nb
-	nb.readAgain(q)
+	nb.readAgain()
 	// The results of the script go with the first cell.
 	nb.bound = nb.firstSQL()
 	if nb.bound == nil {
-		nb.bound = q.addCell(len(nb.cells), false, "")
+		nb.bound = nb.addCell(len(nb.cells), false, "")
 	}
 	nb.bound.set = q.resultSet
-	q.focusCell(nb.bound)
+	nb.focusCell(nb.bound)
 }
 
-// closeNotebook shows the editor as one script again: the results of the
-// cells but the one whose results are the tab's go.
-func (q *Tab) closeNotebook() {
-	nb := q.nb
-	q.syncNotebook()
+// close shows the editor as one script again: the results of the cells
+// but the one whose results are the tab's go.
+func (nb *notebook) close() {
+	q := nb.q
+	nb.sync()
 	var closers []func()
 	for _, cl := range nb.cells {
 		if cl != nb.bound {
@@ -116,15 +117,15 @@ func (q *Tab) closeNotebook() {
 	}
 	q.nb = nil
 	q.Editor = q.script
-	q.setHeaderView(false)
+	setHeaderView(q.script, false)
 	q.Editor.WantFocus = true
 	q.closeLater(closers)
 }
 
 // setHeaderView has the file's header name the view it shows in, as one
 // change undo takes back, the caret staying where it was in the rest.
-func (q *Tab) setHeaderView(notebook bool) {
-	old := q.script.Text()
+func setHeaderView(ed *editor.Editor, notebook bool) {
+	old := ed.Text()
 	text := project.SetHeaderView(old, notebook)
 	if text == old {
 		return
@@ -137,15 +138,15 @@ func (q *Tab) setHeaderView(notebook bool) {
 	for suf < len(old)-pre && suf < len(text)-pre && old[len(old)-1-suf] == text[len(text)-1-suf] {
 		suf++
 	}
-	start, end := q.script.Selection()
-	q.script.Replace(pre, len(old)-suf, text[pre:len(text)-suf])
+	start, end := ed.Selection()
+	ed.Replace(pre, len(old)-suf, text[pre:len(text)-suf])
 	shift := func(at int) int {
 		if at >= len(old)-suf {
 			return at + len(text) - len(old)
 		}
 		return at
 	}
-	q.script.Select(shift(start), shift(end))
+	ed.Select(shift(start), shift(end))
 }
 
 // releaseResults lets results go, returning what closes their cursors.
@@ -174,7 +175,8 @@ func (q *Tab) closeLater(closers []func()) {
 
 // readAgain reads the cells from the script's text, keeping the cells
 // whose text and kind stayed, with their results.
-func (nb *notebook) readAgain(q *Tab) {
+func (nb *notebook) readAgain() {
+	q := nb.q
 	text := q.script.Text()
 	pre, sources := parseCells(text, q.script.Dialect, SplitOptions(q.a.Settings()))
 	nb.preamble = pre
@@ -188,7 +190,7 @@ func (nb *notebook) readAgain(q *Tab) {
 			return cl != nil && cl.markdown == src.Markdown && cl.text() == src.Text
 		})
 		if i < 0 {
-			nb.cells = append(nb.cells, q.newCell(src))
+			nb.cells = append(nb.cells, nb.newCell(src))
 			continue
 		}
 		cl := old[i]
@@ -196,17 +198,18 @@ func (nb *notebook) readAgain(q *Tab) {
 		cl.tag = src.Tag
 		nb.cells = append(nb.cells, cl)
 	}
-	old = slices.DeleteFunc(old, func(cl *cell) bool { return cl == nil })
 	for _, cl := range old {
-		closers = append(closers, q.dropCell(cl)...) // none of them kept
+		if cl != nil {
+			closers = append(closers, nb.dropCell(cl)...) // none of them kept
+		}
 	}
 	if len(nb.cells) == 0 {
-		nb.cells = append(nb.cells, q.newCell(cellSource{}))
+		nb.cells = append(nb.cells, nb.newCell(cellSource{}))
 	}
 	if !slices.Contains(nb.cells, nb.focused) {
 		nb.focused = nil
 		if cl := nb.firstSQL(); cl != nil {
-			q.focusCell(cl)
+			nb.focusCell(cl)
 		}
 	}
 	nb.made = nb.sources()
@@ -216,8 +219,8 @@ func (nb *notebook) readAgain(q *Tab) {
 
 // dropCell lets a cell go: its results, and the tab's when they are its,
 // with those its run going on has yet to bring.
-func (q *Tab) dropCell(cl *cell) []func() {
-	nb := q.nb
+func (nb *notebook) dropCell(cl *cell) []func() {
+	q := nb.q
 	if nb.running == cl {
 		nb.running = nil
 	}
@@ -233,25 +236,23 @@ func (q *Tab) dropCell(cl *cell) []func() {
 }
 
 // newCell makes a cell of a source.
-func (q *Tab) newCell(src cellSource) *cell {
-	nb := q.nb
+func (nb *notebook) newCell(src cellSource) *cell {
 	nb.nextID++
 	cl := &cell{id: nb.nextID, markdown: src.Markdown, tag: src.Tag, set: &resultSet{}}
 	if src.Markdown {
 		cl.md = src.Text
 	} else {
-		cl.ed = q.newEditor(src.Text)
+		cl.ed = nb.q.newEditor(src.Text)
 	}
 	return cl
 }
 
 // addCell puts a new cell at i, focused, and returns it.
-func (q *Tab) addCell(i int, md bool, text string) *cell {
-	nb := q.nb
-	cl := q.newCell(cellSource{Markdown: md, Text: text})
+func (nb *notebook) addCell(i int, md bool, text string) *cell {
+	cl := nb.newCell(cellSource{Markdown: md, Text: text})
 	i = max(0, min(i, len(nb.cells)))
 	nb.cells = slices.Insert(nb.cells, i, cl)
-	q.focusCell(cl)
+	nb.focusCell(cl)
 	if md {
 		cl.editing = true
 	}
@@ -280,12 +281,12 @@ func (nb *notebook) sources() []cellSource {
 	return out
 }
 
-// syncNotebook keeps the script's text, which is the file's, as the cells
-// make it, and the cells as the script's when it changed otherwise.
-func (q *Tab) syncNotebook() {
-	nb := q.nb
+// sync keeps the script's text, which is the file's, as the cells make
+// it, and the cells as the script's when it changed otherwise.
+func (nb *notebook) sync() {
+	q := nb.q
 	if q.script.Text() != nb.scriptText {
-		nb.readAgain(q)
+		nb.readAgain()
 		return
 	}
 	// The cells' texts are their editors' own, the same strings while
@@ -303,8 +304,8 @@ func (q *Tab) syncNotebook() {
 }
 
 // focusCell gives a cell the keys: a SQL cell's editor becomes the tab's.
-func (q *Tab) focusCell(cl *cell) {
-	nb := q.nb
+func (nb *notebook) focusCell(cl *cell) {
+	q := nb.q
 	nb.focused = cl
 	if !cl.markdown {
 		if q.Editor != cl.ed {
@@ -326,8 +327,8 @@ func (q *Tab) resumeCell(cl *cell) bool {
 	if nb == nil || nb.index(cl) < 0 {
 		return false
 	}
-	q.focusCell(cl)
-	q.bindCell(cl)
+	nb.focusCell(cl)
+	nb.bindCell(cl)
 	nb.running, nb.startedAt = cl, time.Now()
 	return true
 }
@@ -335,9 +336,9 @@ func (q *Tab) resumeCell(cl *cell) bool {
 // bindCell makes a cell's results the tab's, which a run replaces and
 // adds to, the other cells keeping theirs. Never during a run, whose
 // results come to the tab's as it goes.
-func (q *Tab) bindCell(cl *cell) {
-	nb := q.nb
-	if nb == nil || nb.bound == cl || q.Running {
+func (nb *notebook) bindCell(cl *cell) {
+	q := nb.q
+	if nb.bound == cl || q.Running {
 		return
 	}
 	q.resultSet, q.stale = cl.set, nil
@@ -368,11 +369,8 @@ func (q *Tab) allResults() []*result {
 }
 
 // cellOf is the cell a result is of, nil for none.
-func (q *Tab) cellOf(r *result) *cell {
-	if q.nb == nil {
-		return nil
-	}
-	for _, cl := range q.nb.cells {
+func (nb *notebook) cellOf(r *result) *cell {
+	for _, cl := range nb.cells {
 		if results := cl.set.results; slices.Contains(results, r) {
 			return cl
 		}
@@ -382,17 +380,17 @@ func (q *Tab) cellOf(r *result) *cell {
 
 // runCell runs a SQL cell, all of it, as the tab's run, in place of what
 // Run All had left to run.
-func (q *Tab) runCell(cl *cell) {
-	if cl == nil || cl.markdown || q.Running {
+func (nb *notebook) runCell(cl *cell) {
+	if cl == nil || cl.markdown || nb.q.Running {
 		return
 	}
-	q.nb.queue = nil
-	q.startCell(cl)
+	nb.queue = nil
+	nb.startCell(cl)
 }
 
-func (q *Tab) startCell(cl *cell) {
-	q.focusCell(cl)
-	q.Run(RunScript)
+func (nb *notebook) startCell(cl *cell) {
+	nb.focusCell(cl)
+	nb.q.Run(RunScript)
 }
 
 // cellSkipped goes on to Run All's next cell after one with nothing to
@@ -401,14 +399,13 @@ func (q *Tab) cellSkipped() {
 	q.chartSkipped()
 	if nb := q.nb; nb != nil && nb.running != nil {
 		nb.running = nil
-		q.runNextCell()
+		nb.runNextCell()
 	}
 }
 
 // runCells runs cells one after the other, each once the one before
 // ended, stopping at an error unless errors are skipped.
-func (q *Tab) runCells(cells []*cell) {
-	nb := q.nb
+func (nb *notebook) runCells(cells []*cell) {
 	nb.queue = nil
 	for _, cl := range cells {
 		if !cl.markdown && strings.TrimSpace(cl.ed.Text()) != "" {
@@ -419,23 +416,22 @@ func (q *Tab) runCells(cells []*cell) {
 	if len(nb.queue) > 0 {
 		nb.allStartedAt = time.Now()
 	}
-	q.runNextCell()
+	nb.runNextCell()
 }
 
 // runNextCell runs the next cell of the queue.
-func (q *Tab) runNextCell() {
-	nb := q.nb
-	if q.Running {
+func (nb *notebook) runNextCell() {
+	if nb.q.Running {
 		return
 	}
 	if len(nb.queue) == 0 {
-		q.runAllEnded()
+		nb.runAllEnded()
 		return
 	}
 	next := nb.queue[0]
 	nb.queue = nb.queue[1:]
 	nb.fromQueue = true
-	q.startCell(next)
+	nb.startCell(next)
 	nb.fromQueue = false // read by Run, which may have returned before
 }
 
@@ -443,21 +439,20 @@ func (q *Tab) runNextCell() {
 // for, and the notebook's next cell.
 func (q *Tab) runEnded() {
 	q.chartRunEnded()
-	q.cellRunEnded()
+	if q.nb != nil {
+		q.nb.runEnded()
+	}
 }
 
-// cellRunEnded numbers the cell whose run ended, then runs the next of
-// Run All: not after an error, unless errors are skipped. A cell dropped
+// runEnded numbers the cell whose run ended, then runs the next of Run
+// All: not after an error, unless errors are skipped. A cell dropped
 // while it ran is not numbered, and Run All goes on.
-func (q *Tab) cellRunEnded() {
-	nb := q.nb
-	if nb == nil {
-		return
-	}
+func (nb *notebook) runEnded() {
+	q := nb.q
 	cl := nb.running
 	nb.running = nil
 	if cl == nil {
-		q.runNextCell()
+		nb.runNextCell()
 		return
 	}
 	nb.runs++
@@ -468,15 +463,15 @@ func (q *Tab) cellRunEnded() {
 	}
 	if q.lastRunFailed && !q.a.Settings().ContinueOnError {
 		nb.queue = nil
-		q.runAllEnded()
+		nb.runAllEnded()
 		return
 	}
-	q.runNextCell()
+	nb.runNextCell()
 }
 
 // runAllEnded tells of the end of Run All, once, when one went on.
-func (q *Tab) runAllEnded() {
-	nb := q.nb
+func (nb *notebook) runAllEnded() {
+	q := nb.q
 	started := nb.allStartedAt
 	if started.IsZero() {
 		return
@@ -494,42 +489,44 @@ func (q *Tab) runAllEnded() {
 }
 
 // moveCell moves the focused cell by d places.
-func (q *Tab) moveCell(d int) {
-	nb := q.nb
+func (nb *notebook) moveCell(d int) {
 	i := nb.index(nb.focused)
 	j := i + d
 	if i < 0 || j < 0 || j >= len(nb.cells) {
 		return
 	}
 	nb.cells[i], nb.cells[j] = nb.cells[j], nb.cells[i]
-	q.focusCell(nb.focused)
+	nb.focusCell(nb.focused)
 }
 
 // deleteCell takes a cell away, once its results' changes are settled;
 // not while it runs. The last cell stays, emptied.
-func (q *Tab) deleteCell(cl *cell) {
-	nb := q.nb
+func (nb *notebook) deleteCell(cl *cell) {
+	q := nb.q
 	if cl == nil || q.Running && nb.running == cl {
 		return
 	}
 	results := cl.set.results
 	q.settlePending(results, func() {
+		if q.nb != nb {
+			return
+		}
 		i := nb.index(cl)
 		if i < 0 {
 			return
 		}
-		q.closeLater(q.dropCell(cl))
+		q.closeLater(nb.dropCell(cl))
 		nb.cells = slices.Delete(nb.cells, i, i+1)
 		if len(nb.cells) == 0 {
-			nb.cells = append(nb.cells, q.newCell(cellSource{}))
+			nb.cells = append(nb.cells, nb.newCell(cellSource{}))
 		}
-		q.focusCell(nb.cells[min(i, len(nb.cells)-1)])
+		nb.focusCell(nb.cells[min(i, len(nb.cells)-1)])
 	})
 }
 
 // changeCell makes a cell SQL or Markdown, keeping its text.
-func (q *Tab) changeCell(cl *cell, md bool) {
-	nb := q.nb
+func (nb *notebook) changeCell(cl *cell, md bool) {
+	q := nb.q
 	if cl == nil || cl.markdown == md || q.Running && nb.running == cl {
 		return
 	}
@@ -538,31 +535,35 @@ func (q *Tab) changeCell(cl *cell, md bool) {
 		return
 	}
 	text := cl.text()
-	q.closeLater(q.dropCell(cl))
-	next := q.newCell(cellSource{Markdown: md, Text: text})
+	q.closeLater(nb.dropCell(cl))
+	next := nb.newCell(cellSource{Markdown: md, Text: text})
 	nb.cells[i] = next
-	q.focusCell(next)
+	nb.focusCell(next)
 }
 
 // clearOutputs lets every cell's results go, once their changes are
 // settled.
-func (q *Tab) clearOutputs() {
+func (nb *notebook) clearOutputs() {
+	q := nb.q
 	if q.Running {
 		return
 	}
 	q.settlePending(q.allResults(), func() {
+		if q.nb != nb {
+			return
+		}
 		var closers []func()
-		for _, cl := range q.nb.cells {
+		for _, cl := range nb.cells {
 			closers = append(closers, releaseResults(cl.set.results)...)
 			*cl.set, cl.count = resultSet{}, 0
 		}
-		// The tab's are a cell's but once that cell went (dropCell).
-		if q.nb.bound == nil {
+		// The tab's are a cell's but once that cell went (notebook.dropCell).
+		if nb.bound == nil {
 			closers = append(closers, releaseResults(q.results)...)
 			*q.resultSet = resultSet{}
 		}
 		q.stale = nil
-		q.nb.runs = 0
+		nb.runs = 0
 		q.closeLater(closers)
 	})
 }

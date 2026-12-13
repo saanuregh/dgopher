@@ -28,7 +28,7 @@ func (q *Tab) View(c *ui.Context) {
 		q.ToggleNotebook()
 	}
 	if q.nb != nil {
-		q.notebookKeys(c)
+		q.nb.keys(c)
 	}
 	// Shortcuts of the editor: by default, those of DataGrip and DBeaver.
 	if q.pressed(c, keymap.Run) {
@@ -171,8 +171,10 @@ func (q *Tab) body(c *ui.Context) {
 				q.Editor.WantFocus = q.Editor.WantFocus && !waits
 				q.takeName(c, q.Editor.View(c, a.Settings().EditorFont), q.Editor)
 				q.Editor.WantFocus = q.Editor.WantFocus || waits
-				q.trackSnippet()
-				q.completionKeys(c)
+				if q.snippet != nil && !q.snippet.track(q.Editor) {
+					q.snippet = nil
+				}
+				q.ac.keys(c)
 				q.problemBar(c)
 				q.vimBar(c)
 			})
@@ -180,7 +182,7 @@ func (q *Tab) body(c *ui.Context) {
 		l := a.Layout()
 		switch {
 		case q.nb != nil:
-			q.notebookView(c)
+			q.nb.view(c)
 		case l.Results == widgets.ResultsHidden:
 			ui.Column(c).Grow(1).Children(editor)
 			q.resultsView(c, a)

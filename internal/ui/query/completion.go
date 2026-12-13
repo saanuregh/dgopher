@@ -11,6 +11,7 @@ import (
 	"dgopher/internal/keymap"
 	"dgopher/internal/project"
 	"dgopher/internal/sqltext"
+	"dgopher/internal/ui/editor"
 
 	"github.com/egoist/mygo/ui"
 	code "github.com/egoist/mygo/ui/editor"
@@ -35,6 +36,7 @@ var completionKinds = map[string]code.CompletionKind{
 // completion is what the editor's completions were last asked for: the
 // editor filters and ranks them as typing goes on.
 type completion struct {
+	q *Tab
 	// items are the suggestions last given the editor, in their order.
 	items []suggestion
 	// retry asks again once the schema being read arrives, while the
@@ -59,11 +61,10 @@ func IsIdentRune(r rune) bool {
 	return r == '_' || r == '$' || unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
-// completionKeys asks for completions by the keymap's key, which the
-// editor's own Ctrl+Space does too, and again once the schema they
-// wait for is read.
-func (q *Tab) completionKeys(c *ui.Context) {
-	ac := &q.ac
+// keys asks for completions by the keymap's key, which the editor's own
+// Ctrl+Space does too, and again once the schema they wait for is read.
+func (ac *completion) keys(c *ui.Context) {
+	q := ac.q
 	e := q.Editor
 	if q.pressed(c, keymap.Complete) && e.HasFocus() {
 		e.State.Run(code.ShowCompletions)
@@ -71,94 +72,90 @@ func (q *Tab) completionKeys(c *ui.Context) {
 	if ac.retry && len(q.Conn.Loading) == 0 {
 		ac.retry = false
 		if e.HasFocus() && (e.State.CompletionsOpen() || e.Caret() == ac.retryAt) {
-			q.suggest(e.Caret(), ac.explicit)
+			ac.suggest(e.Caret(), ac.explicit)
 		}
 	}
-	q.pathKeys()
-}
-
-// complete answers the editor's request for completions.
-func (q *Tab) complete(r code.CompletionRequest) {
-	q.suggest(r.Offset, r.Explicit)
+	ac.pathKeys()
 }
 
 // suggest gives the editor what may complete the word before a byte
 // offset, the caret. With explicit, it shows even before a letter is
 // typed.
-func (q *Tab) suggest(caret int, explicit bool) {
-	ac := &q.ac
+func (ac *completion) suggest(caret int, explicit bool) {
+	q := ac.q
 	e := q.Editor
 	text := e.Text()
 	caret = max(0, min(caret, len(text)))
 	ac.retry, ac.retryAt, ac.explicit = false, caret, explicit
 	ac.inQueryFrom, ac.tables, ac.items, ac.pathsOf = false, nil, nil, ""
 	if start, _, ok := project.HeaderAt(text, caret); ok {
-		q.show(start, q.connectionSuggestions(q.a))
+		ac.show(start, connectionSuggestions(q.a, q.Conn.Project))
 		return
 	}
-	if q.suggestPath(text, caret) {
+	if ac.suggestPath(text, caret) {
 		return
 	}
 	cc := sqltext.CompletionAt(text, caret, e.Dialect)
 	if !explicit && cc.Prefix == "" && cc.Qualifier == "" {
-		q.show(-1, nil)
+		ac.show(-1, nil)
 		return
 	}
 	ac.inQueryFrom, ac.tables = cc.InQueryFrom, cc.Tables
-	q.show(cc.PrefixStart, q.candidates(q.a, cc))
+	ac.show(cc.PrefixStart, ac.candidates(cc))
 }
 
 // show gives the editor suggestions of the word from start to the caret.
-func (q *Tab) show(start int, items []suggestion) {
-	q.ac.items = items
+func (ac *completion) show(start int, items []suggestion) {
+	ac.items = items
 	out := make([]code.Completion, len(items))
 	for i, it := range items {
 		out[i] = code.Completion{Label: it.label, Detail: it.detail, Kind: completionKinds[it.kind], Insert: it.text}
 	}
-	q.Editor.State.ShowCompletions(start, out)
+	ac.q.Editor.State.ShowCompletions(start, out)
 }
 
-// acceptCompletion inserts a completion accepted in the editor, in place
-// of the word typed from start to end, the caret, and at the other carets
-// with the same word before them: a function with its parentheses, a
-// table in FROM or JOIN with an alias, a snippet with its fields. It
-// leaves the others to the editor.
-func (q *Tab) acceptCompletion(it code.Completion, start, end int) bool {
-	if q.ac.pathsOf != "" {
-		return q.acceptPath(it, start, end)
+// accept inserts a completion accepted in the editor, in place of the
+// word typed from start to end, the caret, and at the other carets with
+// the same word before them: a function with its parentheses, a table in
+// FROM or JOIN with an alias, a snippet with its fields. It leaves the
+// others to the editor.
+func (ac *completion) accept(it code.Completion, start, end int) bool {
+	if ac.pathsOf != "" {
+		return ac.acceptPath(it, start, end)
 	}
+	q := ac.q
 	e := q.Editor
 	text := e.Text()
 	ins := cmp.Or(it.Insert, it.Label)
 	switch {
 	case it.Kind == code.CompletionSnippet:
-		expanded, fields := expandSnippet(ins)
 		if len(e.State.Selections()) == 1 {
-			q.insertSnippetAt(start, end, ins)
+			q.snippet = startSnippet(e, start, end, ins)
 			return true
 		}
+		expanded, fields := expandSnippet(ins)
 		// At several carets, each copy's first field is selected.
 		var first snippetField
 		if len(fields) > 0 {
 			first = fields[0]
 		}
-		q.typeAtCarets(start, end, func(int) (string, int, int) { return expanded, first.start, first.end })
+		typeAtCarets(e, start, end, func(int) (string, int, int) { return expanded, first.start, first.end })
 	case it.Kind == code.CompletionFunction:
 		// The caret goes between the parentheses, unless they follow.
-		q.typeAtCarets(start, end, func(after int) (string, int, int) {
+		typeAtCarets(e, start, end, func(after int) (string, int, int) {
 			if after < len(text) && text[after] == '(' {
 				return ins, len(ins), len(ins)
 			}
 			return ins + "()", len(ins) + 1, len(ins) + 1
 		})
-	case it.Kind == code.CompletionType && q.ac.inQueryFrom:
+	case it.Kind == code.CompletionType && ac.inQueryFrom:
 		var taken []string
-		for _, t := range q.ac.tables {
+		for _, t := range ac.tables {
 			taken = append(taken, t.Name, t.Alias)
 		}
 		withAlias := ins + " " + sqltext.TableAlias(it.Label, taken, e.Dialect)
-		q.typeAtCarets(start, end, func(after int) (string, int, int) {
-			if q.aliasFollows(text, after) {
+		typeAtCarets(e, start, end, func(after int) (string, int, int) {
+			if aliasFollows(text, after, e.Dialect) {
 				return ins, len(ins), len(ins)
 			}
 			return withAlias, len(withAlias), len(withAlias)
@@ -174,8 +171,7 @@ func (q *Tab) acceptCompletion(it code.Completion, start, end int) bool {
 // word is before, as the editor completes; elsewhere it replaces the
 // selection. place is given the end of the text replaced, and gives the
 // text and the selection to make in it. All is one step of undo.
-func (q *Tab) typeAtCarets(start, end int, place func(after int) (text string, selStart, selEnd int)) {
-	e := q.Editor
+func typeAtCarets(e *editor.Editor, start, end int, place func(after int) (text string, selStart, selEnd int)) {
 	text := e.Text()
 	n, typed := end-start, text[start:end]
 	newest := e.State.Selection()
@@ -219,8 +215,8 @@ func (q *Tab) typeAtCarets(start, end int, place func(after int) (text string, s
 
 // aliasFollows reports whether the table name ending at byte end of text
 // has an alias after it already, or goes on: a name, AS, or a dot.
-func (q *Tab) aliasFollows(text string, end int) bool {
-	for _, t := range sqltext.Tokenize(text[min(end, len(text)):], q.Editor.Dialect) {
+func aliasFollows(text string, end int, dialect sqltext.Dialect) bool {
+	for _, t := range sqltext.Tokenize(text[min(end, len(text)):], dialect) {
 		switch {
 		case t.Kind == sqltext.Whitespace || t.Kind == sqltext.Comment:
 		case sqltext.IsName(t):
@@ -236,8 +232,7 @@ func (q *Tab) aliasFollows(text string, end int) bool {
 
 // connectionSuggestions are the connections of the editor's project a
 // query file may name.
-func (q *Tab) connectionSuggestions(a Host) []suggestion {
-	p := q.Conn.Project
+func connectionSuggestions(a Host, p *project.Project) []suggestion {
 	var out []suggestion
 	for _, cfg := range a.ProjectConfigs(p) {
 		if !cfg.Engine.IsSQL() {
@@ -250,7 +245,9 @@ func (q *Tab) connectionSuggestions(a Host) []suggestion {
 }
 
 // candidates lists what fits where the caret is.
-func (q *Tab) candidates(a Host, cc sqltext.CompletionContext) []suggestion {
+func (ac *completion) candidates(cc sqltext.CompletionContext) []suggestion {
+	q := ac.q
+	a := q.a
 	cn := q.Conn
 	if cn.DB() == nil {
 		return nil
@@ -269,7 +266,7 @@ func (q *Tab) candidates(a Host, cc sqltext.CompletionContext) []suggestion {
 			// One that could not be read is not read again at each key:
 			// the navigator's refresh tries again.
 			if cn.LoadErr[key] == "" && connection.WantColumns(a, cn, q.Database, tableSchema, table) {
-				q.ac.retry = true
+				ac.retry = true
 			}
 			return
 		}
@@ -281,7 +278,7 @@ func (q *Tab) candidates(a Host, cc sqltext.CompletionContext) []suggestion {
 		objs, ok := connection.ObjectsOf(a, cn, q.Database, s)
 		if !ok {
 			if cn.LoadErr[connection.SchemaKey{Database: q.Database, Schema: s}] == "" {
-				q.ac.retry = true
+				ac.retry = true
 			}
 			return
 		}
@@ -319,7 +316,7 @@ func (q *Tab) candidates(a Host, cc sqltext.CompletionContext) []suggestion {
 		columnsOf(t.Schema, t.Name)
 	}
 	objectsOf(schema)
-	out = append(out, q.snippetSuggestions()...)
+	out = append(out, snippetSuggestions(cn.Project.Snippets)...)
 	if items, ok := cn.Items[connection.SchemaKey{Database: q.Database, Schema: schema}]; ok {
 		for _, it := range items {
 			if it.Kind == db.ItemFunction || it.Kind == db.ItemProcedure {
@@ -328,7 +325,7 @@ func (q *Tab) candidates(a Host, cc sqltext.CompletionContext) []suggestion {
 		}
 	} else if cn.ItemsError(q.Database, schema) == "" {
 		connection.LoadItems(a, cn, q.Database, schema)
-		q.ac.retry = true
+		ac.retry = true
 	}
 	for _, f := range sqltext.Functions(q.Editor.Dialect) {
 		out = append(out, suggestion{text: f, label: f, detail: "function", kind: "function"})
@@ -341,11 +338,13 @@ func (q *Tab) candidates(a Host, cc sqltext.CompletionContext) []suggestion {
 
 // snippetSuggestions are the snippets a keyword completes to: the
 // project's, then those every editor has.
-func (q *Tab) snippetSuggestions() []suggestion {
+func snippetSuggestions(projectSnippets []project.Snippet) []suggestion {
 	var out []suggestion
-	for _, s := range append(slices.Clone(q.Conn.Project.Snippets), builtinSnippets...) {
-		if s.Keyword != "" {
-			out = append(out, suggestion{text: s.SQL, label: s.Keyword, detail: s.Name, kind: "snippet"})
+	for _, list := range [2][]project.Snippet{projectSnippets, builtinSnippets} {
+		for _, s := range list {
+			if s.Keyword != "" {
+				out = append(out, suggestion{text: s.SQL, label: s.Keyword, detail: s.Name, kind: "snippet"})
+			}
 		}
 	}
 	return out

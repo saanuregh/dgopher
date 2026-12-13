@@ -86,9 +86,9 @@ func TestNotebookSizingRunsAskingCell(t *testing.T) {
 		t.Fatalf("cells %d", len(q.nb.cells))
 	}
 	started, release := slowSizing(t, h)
-	q.runCell(q.nb.cells[0])
+	q.nb.runCell(q.nb.cells[0])
 	<-started
-	q.focusCell(q.nb.cells[1])
+	q.nb.focusCell(q.nb.cells[1])
 	q.Run(RunScript)
 	tt.Frame()
 	if ranTimes(h, localRead) != 0 {

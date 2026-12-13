@@ -514,9 +514,11 @@ func TestMonitorMorphs(t *testing.T) {
 // the end of the line and the focus in the input.
 func TestConsoleHistoryUpDownAndTabCompletion(t *testing.T) {
 	r := &Tab{
-		history: []string{"GET a", "GET b"},
-		histIdx: 2,
-		docs:    map[string]db.CommandDoc{"HGET": {Name: "HGET"}, "HSET": {Name: "HSET"}},
+		redisConsole: redisConsole{
+			history: []string{"GET a", "GET b"},
+			histIdx: 2,
+			docs:    map[string]db.CommandDoc{"HGET": {Name: "HGET"}, "HSET": {Name: "HSET"}},
+		},
 	}
 	tt := ui.NewTester(r.consoleView, 1000, 600)
 	if err := tt.Click("Command"); err != nil {

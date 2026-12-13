@@ -186,9 +186,8 @@ func (q *Tab) ChartSQL(sql string, settings chart.Settings, done func(chat.Chart
 		if f := nb.focused; f != nil {
 			at = nb.index(f) + 1
 		}
-		cl := q.addCell(at, false, sql)
+		cl := nb.addCell(at, false, sql)
 		cl.ed.Select(0, 0)
-		q.focusCell(cl)
 		q.landed(cl.ed, 0, len(sql))
 	} else {
 		text := q.script.Text()

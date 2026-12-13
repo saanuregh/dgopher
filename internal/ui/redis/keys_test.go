@@ -83,7 +83,7 @@ func TestTreeFolderCounts(t *testing.T) {
 
 	r := &Tab{
 		conn:    &connection.Conn{Config: db.Config{Engine: db.Redis}},
-		treeKey: -1,
+		keyTree: keyTree{treeKey: -1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
