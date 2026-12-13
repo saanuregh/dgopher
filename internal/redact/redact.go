@@ -51,7 +51,7 @@ func Secrets(s string) string {
 	}
 	s = redactRedisSettings(s)
 	// In SQL, < and > are operators.
-	if f := strings.Fields(s); len(f) > 0 && strings.EqualFold(f[0], "ACL") {
+	if strings.EqualFold(firstWord(s), "ACL") {
 		s = aclPassword.ReplaceAllString(s, "${1}${2}•••")
 	} else if mayContainFold(s, "setuser") {
 		if loc := aclSetUser.FindStringIndex(s); loc != nil {
@@ -77,17 +77,21 @@ func Error(msg, stmt string) string {
 	if msg == "" {
 		return ""
 	}
-	for _, d := range lexDialects {
-		_, found := sqlSecrets(stmt, d)
-		for _, text := range found {
-			for _, v := range secretValues(text) {
-				msg = hideValue(msg, v)
+	if mayContainSQLSecret(stmt) {
+		for _, d := range lexDialects {
+			_, found := sqlSecrets(stmt, d)
+			for _, text := range found {
+				for _, v := range secretValues(text) {
+					msg = hideValue(msg, v)
+				}
 			}
 		}
 	}
-	for _, m := range urlPassword.FindAllStringSubmatch(stmt, -1) {
-		if len([]rune(m[2])) >= 3 {
-			msg = hideValue(msg, m[2])
+	if strings.Contains(stmt, "://") {
+		for _, m := range urlPassword.FindAllStringSubmatch(stmt, -1) {
+			if len([]rune(m[2])) >= 3 {
+				msg = hideValue(msg, m[2])
+			}
 		}
 	}
 	return Secrets(msg)

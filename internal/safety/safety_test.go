@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"dgopher/internal/db"
+	"dgopher/internal/sqltext"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/optionalserver"
 	"dgopher/internal/testutil/servers"
@@ -162,7 +163,7 @@ func TestVersionedExecutableCommentHidesNothing(t *testing.T) {
 func TestDisablesReadOnlyQuoting(t *testing.T) {
 	t.Parallel()
 	sql := `SELECT 'a\' ; SET SESSION TRANSACTION READ WRITE -- '`
-	if !disablesReadOnly(sql, db.LexDialect(db.MySQL)) {
+	if !sqltext.ClassifyExecutable(sql, db.LexDialect(db.MySQL)).DisablesReadOnly {
 		t.Errorf("not seen: %s", sql)
 	}
 }

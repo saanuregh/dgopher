@@ -298,6 +298,14 @@ func Clicked(b ui.Element, why string) bool {
 	return Unavailable(b, why).Clicked() && why == ""
 }
 
+// MenuItem disables it with why as its tooltip while why is not "".
+func MenuItem(it *ui.MenuItem, why string) *ui.MenuItem {
+	if why != "" {
+		it.Disabled(true).Tooltip(why)
+	}
+	return it
+}
+
 // ActivatedUnless is Activated of a dialog's main button that is
 // unavailable while why is not "", with why as its tooltip.
 func ActivatedUnless(c *ui.Context, b ui.Element, why string) bool {

@@ -82,7 +82,7 @@ func (a *App) recentMenu(m *ui.Menu) {
 	if len(paths)+len(urls) > 0 {
 		m.Separator()
 	}
-	if m.Item("Clear Recent").Disabled(len(paths)+len(urls) == 0).Chosen() {
+	if widgets.MenuItem(m.Item("Clear Recent"), widgets.When(len(paths)+len(urls) == 0, "No recent files or URLs")).Chosen() {
 		if err := clearRecentDocuments(); err != nil {
 			log.Println("recent documents:", err)
 		}

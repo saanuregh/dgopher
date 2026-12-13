@@ -172,7 +172,7 @@ func ReviewSQL(cfg *db.Config, stmts []Statement) Verdict {
 				v.Blocked = fmt.Sprintf("%s is read-only: %s statements are not allowed. Edit the connection to allow writes.", cfg.Name, verbOf(s.Analysis))
 				return v
 			}
-			if disablesReadOnly(s.SQL, db.LexDialect(cfg.Engine)) {
+			if s.Analysis.DisablesReadOnly {
 				v.Blocked = cfg.Name + " is read-only: the session's read-only setting cannot be changed."
 				return v
 			}

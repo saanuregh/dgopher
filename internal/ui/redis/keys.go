@@ -142,19 +142,19 @@ func (r *Tab) keysView(c *ui.Context, a Host) {
 					r.newKey = &newKeyForm{open: true, typ: "string"}
 				}
 				widgets.IconButton(c, widgets.IconMore, "More").Menu(func(m *ui.Menu) {
-					ro := r.conn.Config.ReadOnly
-					if m.Item("Delete Keys Matching…").Disabled(ro).Chosen() {
+					ro := widgets.When(r.conn.Config.ReadOnly, "The connection is read-only")
+					if widgets.MenuItem(m.Item("Delete Keys Matching…"), ro).Chosen() {
 						r.openBulk(bulkDelete)
 					}
 					m.Separator()
 					if m.Item("Export Keys…").Chosen() {
 						r.openBulk(bulkExport)
 					}
-					if m.Item("Import Keys…").Disabled(ro).Chosen() {
+					if widgets.MenuItem(m.Item("Import Keys…"), ro).Chosen() {
 						r.openBulk(bulkImport)
 					}
 					m.Separator()
-					if m.Item("Run Commands File…").Disabled(r.file != nil).Chosen() {
+					if widgets.MenuItem(m.Item("Run Commands File…"), widgets.When(r.file != nil, "A commands file is already running")).Chosen() {
 						r.chooseCommandFile()
 					}
 				})

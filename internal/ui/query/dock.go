@@ -276,17 +276,26 @@ func (q *Tab) resultTabs(c *ui.Context, results []*result, idx int) {
 			q.showResults()
 		}
 		p.ContextMenu(func(m *ui.Menu) {
-			title := "Pin"
-			if r.pinned {
-				title = "Unpin"
-			}
-			if m.Item(title).Chosen() {
-				r.pinned = !r.pinned
-			}
-			if m.Item("Close Result").Disabled(q.Running || r.view != nil && (r.view.Applying() || r.view.Counting())).Chosen() {
-				q.a.Post(func() { q.settlePending([]*result{r}, func() { q.closeResult(r) }) })
-			}
+			q.resultMenuItems(m, r)
 		})
+	}
+}
+
+func (q *Tab) resultMenuItems(m *ui.Menu, r *result) {
+	title := "Pin"
+	if r.pinned {
+		title = "Unpin"
+	}
+	if m.Item(title).Chosen() {
+		r.pinned = !r.pinned
+	}
+	why := cmp.Or(
+		widgets.When(q.Running, "Wait for the query to finish"),
+		widgets.When(r.view != nil && r.view.Applying(), "Wait for pending edits to finish"),
+		widgets.When(r.view != nil && r.view.Counting(), "Wait for the result read to finish"),
+	)
+	if widgets.MenuItem(m.Item("Close Result"), why).Chosen() {
+		q.a.Post(func() { q.settlePending([]*result{r}, func() { q.closeResult(r) }) })
 	}
 }
 
@@ -338,16 +347,7 @@ func (q *Tab) resultsMenu(m *ui.Menu) {
 		return
 	}
 	m.Separator()
-	title := "Pin"
-	if r.pinned {
-		title = "Unpin"
-	}
-	if m.Item(title).Chosen() {
-		r.pinned = !r.pinned
-	}
-	if m.Item("Close Result").Disabled(q.Running || r.view != nil && (r.view.Applying() || r.view.Counting())).Chosen() {
-		q.a.Post(func() { q.settlePending([]*result{r}, func() { q.closeResult(r) }) })
-	}
+	q.resultMenuItems(m, r)
 }
 
 // outputTab is the Output's tab, after the results': one more view of

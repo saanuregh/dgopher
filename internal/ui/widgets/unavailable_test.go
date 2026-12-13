@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/sourcetree"
 	"dgopher/internal/ui/widgets"
 
@@ -93,5 +94,59 @@ func TestClickedIgnoresAnUnavailableButton(t *testing.T) {
 		if info.Disabled != (busy || empty) || !info.Focusable {
 			t.Errorf("busy %v, empty %v: disabled %v, focusable %v", busy, empty, info.Disabled, info.Focusable)
 		}
+	}
+}
+
+func TestMenuItemDisabledShowsTooltip(t *testing.T) {
+	why := "The connection is read-only"
+	chosen := false
+	tt := ui.NewTester(func(c *ui.Context) {
+		c.SetMenuPresentation(ui.PopoverMenus)
+		widgets.IconButton(c, widgets.IconMore, "More").Menu(func(m *ui.Menu) {
+			if widgets.MenuItem(m.Item("Delete"), why).Chosen() {
+				chosen = true
+			}
+		})
+	}, 400, 300)
+	tt.Frame()
+	if err := tt.Click("More"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	r, ok := tt.Find("Delete")
+	if !ok {
+		t.Fatalf("menu item not shown: %q", tt.Texts())
+	}
+	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	if !tt.HasText(why) {
+		t.Fatalf("disabled menu item did not show tooltip %q: %q", why, tt.Texts())
+	}
+	testutil.Snapshot(t, tt, "disabled-menu-tooltip-light")
+	tt.SetDark(true)
+	tt.Frame()
+	testutil.Snapshot(t, tt, "disabled-menu-tooltip-dark")
+	tt.SetDark(false)
+	tt.Frame()
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	if chosen {
+		t.Fatal("disabled menu item triggered Chosen()")
+	}
+	why = ""
+	tt.Frame()
+	if tt.Menu() == nil {
+		if err := tt.Click("More"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	if err := tt.Click("Delete"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !chosen {
+		t.Fatal("enabled menu item did not trigger Chosen()")
 	}
 }
