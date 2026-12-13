@@ -35,6 +35,19 @@ type fileRun struct {
 	cancel context.CancelFunc
 }
 
+// redisConsole holds the command console's input, log, history, command docs and running file.
+type redisConsole struct {
+	consoleIn   string
+	consoleLog  []consoleLine
+	history     []string
+	histIdx     int
+	consoleList ui.ListState
+	docs        map[string]db.CommandDoc // the commands' help; nil before it is read, or without it
+	docsAsked   time.Time                // when the help was asked for; zero before, and after it failed a while
+	caretToEnd  bool                     // the console's caret goes to the end of its line next frame
+	file        *fileRun
+}
+
 // docsRetry is how long help that failed to load waits to be asked again.
 const docsRetry = 30 * time.Second
 

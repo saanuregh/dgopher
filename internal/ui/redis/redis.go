@@ -6,11 +6,8 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"time"
 
 	"dgopher/internal/connection"
-	"dgopher/internal/db"
-	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
 	"github.com/egoist/mygo/ui"
 )
@@ -20,77 +17,19 @@ type Tab struct {
 	a    Host
 	conn *connection.Conn
 
-	pattern    string // applied
-	patternIn  string
-	typeFilter string
-	keys       []string
-	keySet     map[string]bool
-	cursor     db.ScanPos
-	scanning   bool
-	scanDone   bool
-	scanErr    string
-	dbsize     int64
-	dbsizeErr  string // why dbsize is unknown
+	keyScanner
+	keyTree
+	keyDetail
+	redisConsole
 
-	tree         ui.OutlineState[string]
-	treeRow      int
-	children     map[string][]string // prefix → its children, folders ending in the separator
-	folderCounts map[string]int      // folder prefix → keys with that prefix
-	treeKey      int                 // len(keys) the tree was built for
-	treeSep      string              // the separator it was built with
-
-	selected  string
-	info      db.KeyInfo
-	value     string
-	whole     bool // value is the whole string, not its start
-	strView   decodeView
-	itemView  decodeView // the chosen item's
-	itemName  string     // the item itemView and itemRaw were made for
-	itemValue string
-	itemRaw   string // the chosen item's value as stored, as shown
-	binaryHex string // a string that is not UTF-8, as hex; "" for text
-	// serverVersion is Redis's version, read once a string is saved.
-	serverVersion string
-	fields        []db.Field
-	itemsPos      db.ItemsPos
-	itemsDone     bool
-	loadingKey    bool
-	keyErr        string
-	valueGen      int
-
-	editValue string
-	editDirty bool
-	// valueArea edits a string's editValue, jsonArea a JSON document's.
-	valueArea editor.CodeArea
-	jsonArea  editor.CodeArea
-	itemArea  editor.CodeArea // an item's value, read only
-	fieldList ui.ListState
-	fieldRow  int
-	newName   string
-	newValue  string
-	newScore  string
-	ttlIn     string
-	ttlErr    string // why the TTL typed was not set
-	fieldTTL  string // seconds, for the chosen hash field
-	renameIn  string
-	renaming  bool
-	newKey    *newKeyForm
-	bulk      *bulkDialog
+	newKey *newKeyForm
+	bulk   *bulkDialog
 
 	split float32
 	// panelH is the height of the panel under the keys, and viewH that
 	// of the whole browser as last drawn, which the keys take the rest
 	// of.
 	panelH, viewH float32
-	consoleIn     string
-	consoleLog    []consoleLine
-	history       []string
-	histIdx       int
-	consoleList   ui.ListState
-	docs          map[string]db.CommandDoc // the commands' help; nil before it is read, or without it
-	docsAsked     time.Time                // when the help was asked for; zero before, and after it failed a while
-	caretToEnd    bool                     // the console's caret goes to the end of its line next frame
-	file          *fileRun
 
 	panel   int // the panel below the keys: console, monitor, slow log or memory
 	monitor monitorState
@@ -113,7 +52,15 @@ const (
 
 func New(a Host, cn *connection.Conn) *Tab {
 	l := a.Layout()
-	r := &Tab{a: a, conn: cn, typeFilter: allTypes, split: l.RedisKeysWidth, panelH: l.RedisPanelHeight, treeRow: -1, fieldRow: -1}
+	r := &Tab{
+		a:          a,
+		conn:       cn,
+		keyScanner: keyScanner{typeFilter: allTypes},
+		keyTree:    keyTree{treeRow: -1},
+		keyDetail:  keyDetail{fieldRow: -1},
+		split:      l.RedisKeysWidth,
+		panelH:     l.RedisPanelHeight,
+	}
 	r.tree.List.Selected = &r.treeRow
 	r.consoleList.FollowEnd = true
 	r.rescan()
