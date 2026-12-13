@@ -27,7 +27,7 @@ func TestConnectionFormSavesWithoutPassword(t *testing.T) {
 	a.openConnForm(nil)
 	f := a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "local", "127.0.0.1", "s3cret"
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	tt.Frame()
 	if len(a.conns) != 1 || a.conns[0].Config.Password != "" {
 		t.Fatalf("conns %+v", a.conns)
@@ -106,7 +106,7 @@ func TestEditingAConnectionKeepsWork(t *testing.T) {
 	a.openConnForm(cn)
 	a.dialogSlots.connForm.cfg.Name = "renamed"
 	a.dialogSlots.connForm.env = 2
-	a.saveConnForm(a.dialogSlots.connForm, false)
+	a.dialogSlots.connForm.saveConnForm(a, false)
 	if cn.Status != connection.StatusConnected || a.current.tabs().Len() != 1 || cn.Config.Env != db.Production {
 		t.Fatalf("a rename disconnected: status %v, tabs %d", cn.Status, a.current.tabs().Len())
 	}
@@ -115,7 +115,7 @@ func TestEditingAConnectionKeepsWork(t *testing.T) {
 	other := writeSQL(t, "other.sqlite", "")
 	a.openConnForm(cn)
 	a.dialogSlots.connForm.cfg.Database = other
-	a.saveConnForm(a.dialogSlots.connForm, false)
+	a.dialogSlots.connForm.saveConnForm(a, false)
 	if a.closing != nil || a.current.tabs().Len() != 1 || a.current.tabs().At(0) != q || cn.Config.Database != other {
 		t.Fatalf("changing the file: closing %v, tabs %d, database %q", a.closing, a.current.tabs().Len(), cn.Config.Database)
 	}
@@ -123,7 +123,7 @@ func TestEditingAConnectionKeepsWork(t *testing.T) {
 	q.Tx = db.TxOpen
 	a.openConnForm(cn)
 	a.dialogSlots.connForm.cfg.Database = file
-	a.saveConnForm(a.dialogSlots.connForm, false)
+	a.dialogSlots.connForm.saveConnForm(a, false)
 	if a.closing == nil || cn.Config.Database != other {
 		t.Fatalf("with a transaction open: closing %v, database %q", a.closing, cn.Config.Database)
 	}
@@ -144,7 +144,7 @@ func TestRefusedSaveChangesNothing(t *testing.T) {
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "x", "db", "s3cret"
 	f.envChosen = true
 	trusted := len(a.settings.TrustedShared)
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	if len(a.conns) != 0 || f.err == "" || len(a.settings.TrustedShared) != trusted {
 		t.Fatalf("conns %d, err %q", len(a.conns), f.err)
 	}
@@ -190,7 +190,7 @@ func TestFirstSaveKeychainRefusalStaysShown(t *testing.T) {
 	f := a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "local", "localhost", "pw"
 	tt.Frame()
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	for range 4 {
 		tt.Frame()
 	}
@@ -264,7 +264,7 @@ func TestConnFormRefusesBadPorts(t *testing.T) {
 		f := formWith(t, a)
 		c.set(f)
 		f.optionsOpen = true
-		a.saveConnForm(f, false)
+		f.saveConnForm(a, false)
 		tt.Frame()
 		if len(a.conns) != n || !strings.Contains(f.err, c.name) {
 			t.Fatalf("%s: saved, or error %q", c.name, f.err)
@@ -289,7 +289,7 @@ func TestConnFormSaveErrorShowsOnItsField(t *testing.T) {
 	f := formWith(t, a)
 	f.cfg.SSH = db.SSHConfig{Enabled: true, User: "u"}
 	tt.Frame()
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	if f.err == "" || f.errField != fieldSSHHost {
 		t.Fatalf("error %q about field %d", f.err, f.errField)
 	}

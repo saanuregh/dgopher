@@ -46,7 +46,7 @@ func TestOwnConnectionIsTrusted(t *testing.T) {
 	f := a.dialogSlots.connForm
 	f.engine = db.SQLite.Label()
 	f.cfg.Name, f.cfg.Database = "own", file
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	tt := testutil.NewTester(a.view, 1000, 700)
 	cn := a.conns[0]
 	a.Connect(cn, nil)
@@ -88,7 +88,7 @@ func TestTestButtonAsksForAPulledCommand(t *testing.T) {
 	cn := addConn(a, db.Config{ID: "r", Name: "r", Engine: db.Redis, Host: "127.0.0.1", Port: 1, PasswordCommand: "touch " + marker})
 	a.settings.TrustedShared = nil
 	a.openConnForm(cn)
-	a.testConnection(a.dialogSlots.connForm)
+	a.dialogSlots.connForm.testConnection(a)
 	time.Sleep(200 * time.Millisecond)
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("Test ran a pulled command without asking")
@@ -98,7 +98,7 @@ func TestTestButtonAsksForAPulledCommand(t *testing.T) {
 	}
 	// Renamed only, it stays as untrusted as it came.
 	a.dialogSlots.connForm.cfg.Name = "renamed"
-	a.saveConnForm(a.dialogSlots.connForm, false)
+	a.dialogSlots.connForm.saveConnForm(a, false)
 	if a.trusted(cn) {
 		t.Fatal("a rename trusted a pulled command")
 	}
@@ -106,7 +106,7 @@ func TestTestButtonAsksForAPulledCommand(t *testing.T) {
 	cn.Project.Folders = []string{"Prod"}
 	a.openConnForm(cn)
 	a.dialogSlots.connForm.cfg.Folder = "Prod"
-	a.saveConnForm(a.dialogSlots.connForm, false)
+	a.dialogSlots.connForm.saveConnForm(a, false)
 	if cn.Config.Folder != "Prod" || a.trusted(cn) {
 		t.Fatalf("moved to %q: trusted %v", cn.Config.Folder, a.trusted(cn))
 	}
@@ -152,7 +152,7 @@ func TestPulledProxyAsksWithDetails(t *testing.T) {
 	f := a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Host, f.cfg.User, f.cfg.Password = "Billing", "127.0.0.1", "app", "s3cret"
 	f.port, f.tls, f.envChosen = "1", tlsLabels[db.TLSVerifyFull], true
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	p := a.projects[0]
 	pulled := a.conns[0].Config
 	pulled.TLS = db.TLSDisable

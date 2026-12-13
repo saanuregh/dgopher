@@ -144,7 +144,7 @@ func TestOptionsRefuseNonNumber(t *testing.T) {
 		if !tt.HasText(c.why) {
 			t.Errorf("no reason %q: %q", c.why, tt.Texts())
 		}
-		a.saveConnForm(f, false)
+		f.saveConnForm(a, false)
 		tt.Frame()
 		if f.errField != c.field || len(a.conns) != 0 || strings.Count(strings.Join(tt.Texts(), "\n"), c.why) != 1 {
 			t.Errorf("%s: refused %q about %d, %d saved", c.why, f.err, f.errField, len(a.conns))
@@ -193,7 +193,7 @@ func TestConnFormAutoConnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	tt.Frame()
 	if len(a.conns) != 1 || !a.conns[0].Config.AutoConnect {
 		t.Fatalf("saved %+v", a.conns)
@@ -255,7 +255,7 @@ func TestMalformedColor(t *testing.T) {
 	a.openConnForm(nil)
 	f := a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Color = "pg", "red"
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	if !strings.Contains(f.err, "#rrggbb") || len(a.conns) != 0 {
 		t.Fatalf("saved a malformed color: %q, %d connections", f.err, len(a.conns))
 	}
@@ -281,7 +281,7 @@ func TestConnFormSentinel(t *testing.T) {
 	if got := f.config(); got.Port != 0 || got.Redis.Nodes != "10.0.0.2:26379" {
 		t.Fatalf("config %+v", got)
 	}
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	if len(a.conns) != 1 || a.conns[0].Config.Redis.SentinelPassword != "" {
 		t.Fatalf("saved %+v", a.conns)
 	}
@@ -312,7 +312,7 @@ func TestConnectionEnvironmentChosen(t *testing.T) {
 	a.openConnForm(nil)
 	f := a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Host = "orders", "orders.example.com"
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	if len(a.conns) != 0 || !f.envAsked || !strings.Contains(f.err, "orders.example.com") {
 		t.Fatalf("saved without an environment: conns %d, err %q", len(a.conns), f.err)
 	}
@@ -322,7 +322,7 @@ func TestConnectionEnvironmentChosen(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	if len(a.conns) != 1 {
 		t.Fatalf("not saved once chosen: %q", f.err)
 	}
@@ -331,14 +331,14 @@ func TestConnectionEnvironmentChosen(t *testing.T) {
 	a.openConnForm(a.conns[0])
 	f = a.dialogSlots.connForm
 	f.cfg.Name = "orders 2"
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	if f.err != "" || a.conns[0].Config.Name != "orders 2" {
 		t.Fatalf("a rename asked: %q", f.err)
 	}
 	a.openConnForm(a.conns[0])
 	f = a.dialogSlots.connForm
 	f.cfg.Host = "orders-prod.example.com"
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	if a.conns[0].Config.Host != "orders.example.com" || !f.envAsked {
 		t.Fatalf("moved without asking: %q", a.conns[0].Config.Host)
 	}
@@ -346,7 +346,7 @@ func TestConnectionEnvironmentChosen(t *testing.T) {
 	a.openConnForm(nil)
 	f = a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Host = "local", "127.0.0.1"
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	if f.err != "" || len(a.conns) != 2 {
 		t.Fatalf("a local connection asked: %q", f.err)
 	}

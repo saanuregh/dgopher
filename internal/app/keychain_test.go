@@ -145,7 +145,7 @@ func TestFormKeepsSecretItCouldNotRead(t *testing.T) {
 		t.Fatalf("no note: %q", tt.Texts())
 	}
 	f := a.dialogSlots.connForm
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	testutil.WaitFor(t, tt, "the form saved", func() bool { return !f.open })
 	if sec.wasDeleted(key) {
 		t.Fatal("the unread password was deleted")
@@ -165,7 +165,7 @@ func TestFormReplacesUnreadSecretWhenTyped(t *testing.T) {
 	tt.Frame()
 	f := a.dialogSlots.connForm
 	f.cfg.Password = "typed-new-pw"
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	testutil.WaitFor(t, tt, "the form saved", func() bool { return !f.open })
 	if pw, err := sec.stored(key); pw != "typed-new-pw" || err != nil {
 		t.Fatalf("stored %q, %v", pw, err)
@@ -233,7 +233,7 @@ func TestFormKeepsUnreadSecretWhenDestinationChanges(t *testing.T) {
 	tt.Frame()
 	f := a.dialogSlots.connForm
 	f.cfg.Host = "127.0.0.2"
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	testutil.WaitFor(t, tt, "the form saved", func() bool { return !f.open })
 	if cn.Config.Host != "127.0.0.2" {
 		t.Fatalf("host %q: the test did not change the destination", cn.Config.Host)

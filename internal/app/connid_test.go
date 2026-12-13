@@ -242,12 +242,12 @@ func TestConnFormChangesID(t *testing.T) {
 		t.Fatalf("the form's ID %q", f.id)
 	}
 	f.id = "beta"
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	if f.err == "" || a.closing != nil {
 		t.Fatalf("another connection's ID: error %q, asked %v", f.err, a.closing != nil)
 	}
 	f.id, f.err = "lite2", ""
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	tt.Frame()
 	if a.closing == nil || !tt.HasText("Change the ID of lite to lite2?") || !strings.Contains(a.closing.reason, "dgopher.json and 1 query file") ||
 		!strings.Contains(a.closing.reason, "1 query file already name lite2, and will run on this connection") {
@@ -299,7 +299,7 @@ func TestConnFormIDAndHostLeaveNoSecret(t *testing.T) {
 	tt.Frame()
 	f := a.dialogSlots.connForm
 	f.id, f.cfg.Host = "pg2", "127.0.0.1"
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	tt.Frame()
 	if err := tt.Click("Change ID"); err != nil {
 		t.Fatalf("%v: %q, form error %q", err, tt.Texts(), f.err)

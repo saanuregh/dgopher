@@ -394,7 +394,7 @@ func TestSaveAndConnectTicksThroughPassword(t *testing.T) {
 	if err := tt.Click("Save and Connect"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the password", func() bool { return a.dialogSlots.connForm != nil && a.sheetQuestion(a.dialogSlots.connForm) != nil })
+	testutil.WaitFor(t, tt, "the password", func() bool { return a.dialogSlots.connForm != nil && a.dialogSlots.connForm.sheetQuestion(a) != nil })
 	settleSurface(tt)
 	f = a.dialogSlots.connForm
 	if a.frontFlow() != nil || !tt.HasText("The keychain no longer has this password.") || !tt.HasText("Keep it in the system keychain") {
@@ -420,7 +420,7 @@ func TestSaveAndConnectAsksHostKeyInPanel(t *testing.T) {
 	if err := tt.Click("Save and Connect"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the host key", func() bool { return a.dialogSlots.connForm != nil && a.sheetQuestion(a.dialogSlots.connForm) != nil })
+	testutil.WaitFor(t, tt, "the host key", func() bool { return a.dialogSlots.connForm != nil && a.dialogSlots.connForm.sheetQuestion(a) != nil })
 	settleSurface(tt)
 	if a.frontFlow() != nil || !tt.HasText("First time here.") || !hopShows(tt, "SSH tunnel", "running") {
 		t.Fatalf("asked: surface %v, %q", a.frontFlow(), tt.Texts())
@@ -501,9 +501,9 @@ func TestNarrowWindowShowsKeepChoice(t *testing.T) {
 	if err := tt.Click("Save and Connect"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the password", func() bool { return a.dialogSlots.connForm != nil && a.sheetQuestion(a.dialogSlots.connForm) != nil })
+	testutil.WaitFor(t, tt, "the password", func() bool { return a.dialogSlots.connForm != nil && a.dialogSlots.connForm.sheetQuestion(a) != nil })
 	settleSurface(tt)
-	q := a.sheetQuestion(a.dialogSlots.connForm)
+	q := a.dialogSlots.connForm.sheetQuestion(a)
 	if !tt.HasText("The keychain no longer has this password.") || !tt.HasText("Keep it in the system keychain") || !q.keep {
 		t.Fatalf("the line: %q", tt.Texts())
 	}

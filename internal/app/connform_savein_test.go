@@ -16,7 +16,7 @@ func TestSaveInTrailingSlash(t *testing.T) {
 	if got := f.saveInDir(); got != want {
 		t.Fatalf("named %q", got)
 	}
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	if len(a.projects) != 1 || a.projects[0].Dir != want {
 		t.Fatalf("made %+v, err %q", a.projects, f.err)
 	}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -18,12 +19,15 @@ import (
 	"dgopher/internal/redact"
 	"dgopher/internal/secretcmd"
 	"dgopher/internal/trust"
+	"dgopher/internal/ui/host"
+	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
 // checkConnForm says what keeps the form's connection from being saved.
-func (a *App) checkConnForm(f *connForm, cfg *db.Config) error {
+func (f *connForm) checkConnForm(a *App, cfg *db.Config) error {
 	if !cfg.Engine.IsFile() && hostHoldsURL(cfg.Host) {
 		return formError{fieldHost, errHostHoldsURL}
 	}
@@ -49,7 +53,7 @@ func (a *App) checkConnForm(f *connForm, cfg *db.Config) error {
 	if err := validateForm(&resolved); err != nil {
 		return err
 	}
-	if (f.project == nil || f.project.Err != "") && (f.project != nil || f.saveIn == "") {
+	if f.project == nil && f.saveIn == "" || f.project != nil && f.project.Err != "" {
 		return formError{fieldProject, errors.New("choose the project to keep the connection in")}
 	}
 	if why := trust.EnvAllowed(cfg); why != "" {
@@ -96,10 +100,10 @@ func (a *App) checkConnForm(f *connForm, cfg *db.Config) error {
 	return nil
 }
 
-func (a *App) saveConnForm(f *connForm, connect bool) {
+func (f *connForm) saveConnForm(a *App, connect bool) {
 	cfg := f.config()
 	f.seenInputs = fmt.Sprint(f.inputs())
-	if err := a.checkConnForm(f, &cfg); err != nil {
+	if err := f.checkConnForm(a, &cfg); err != nil {
 		f.refuse(err)
 		return
 	}
@@ -112,12 +116,12 @@ func (a *App) saveConnForm(f *connForm, connect bool) {
 			a.askRenameConn(cn, old, id, func() {
 				// The secrets the form read, under the old ID, moved too.
 				f.cfg.ID, f.loaded.ID, f.id = cn.Config.ID, cn.Config.ID, id
-				a.saveConnForm(f, connect)
+				f.saveConnForm(a, connect)
 			})
 			return
 		}
 	}
-	if a.confirmStatements(f, cfg, func() { a.saveConnForm(f, connect) }) {
+	if f.confirmStatements(a, cfg, func() { f.saveConnForm(a, connect) }) {
 		return
 	}
 	if f.environmentUnchosen(&cfg) {
@@ -126,7 +130,7 @@ func (a *App) saveConnForm(f *connForm, connect bool) {
 		return
 	}
 	if f.project == nil {
-		if err := a.makeSaveIn(f); err != nil {
+		if err := f.makeSaveIn(a); err != nil {
 			f.refuse(formError{fieldSaveIn, err})
 			return
 		}
@@ -142,11 +146,11 @@ func (a *App) saveConnForm(f *connForm, connect bool) {
 		// The open connection no longer matches: it closes, its tabs wait.
 		a.requestDisconnect("Apply the changes to "+cn.Config.Name+"?", "Apply", []*connection.Conn{cn}, func() {
 			a.disconnect(cn)
-			a.finishConnForm(f, cfg, connect)
+			f.finishConnForm(a, cfg, connect)
 		})
 		return
 	}
-	a.finishConnForm(f, cfg, connect)
+	f.finishConnForm(a, cfg, connect)
 }
 
 // destination is where a connection goes: its host and port, and a Redis
@@ -199,7 +203,7 @@ func reconnectNeeded(old, cfg db.Config) bool {
 	return !reflect.DeepEqual(strip(old), strip(cfg))
 }
 
-func (a *App) finishConnForm(f *connForm, cfg db.Config, connect bool) {
+func (f *connForm) finishConnForm(a *App, cfg db.Config, connect bool) {
 	if err := f.project.Writable(); err != nil {
 		f.refuse(fmt.Errorf("Could not save %s: %w", project.File, err))
 		return
@@ -263,14 +267,14 @@ func (a *App) finishConnForm(f *connForm, cfg db.Config, connect bool) {
 	if cfg.AskPassword {
 		typed = password // typed just now: used once, not kept
 	}
-	a.connectSaved(f, cn, typed)
+	f.connectSaved(a, cn, typed)
 }
 
 // fillFromURL fills the form from the URL or the path in the search box,
 // then forgets it, as it may hold a password; one that cannot be read
 // stays, with the reason.
-func (a *App) fillFromURL(f *connForm) {
-	if why := a.fillPasted(f, f.query); why != "" {
+func (f *connForm) fillFromURL() {
+	if why := f.fillPasted(f.query); why != "" {
 		f.urlErr = why
 		return
 	}
@@ -280,7 +284,7 @@ func (a *App) fillFromURL(f *connForm) {
 // fillPasted fills the form from text, a URL or a database file's path
 // pasted or entered in the search box or in Host. It says why it could
 // not, in words that hold none of text, which may hold a password.
-func (a *App) fillPasted(f *connForm, text string) string {
+func (f *connForm) fillPasted(text string) string {
 	err := f.fillFromText(text)
 	if err == nil {
 		return ""
@@ -407,4 +411,144 @@ func (a *App) projectByLabel(label string) *project.Project {
 		}
 	}
 	return nil
+}
+
+// freeProjectFolder is the folder in parent, written with ~ for the home
+// folder, of a first project: main, or the first of main-2, main-3… that
+// does not exist.
+func freeProjectFolder(parent string) string {
+	if parent == "" {
+		return ""
+	}
+	for n := 1; ; n++ {
+		name := "main"
+		if n > 1 {
+			name = fmt.Sprintf("main-%d", n)
+		}
+		if _, err := os.Stat(filepath.Join(parent, name)); err != nil {
+			return homeRelative(filepath.Join(parent, name))
+		}
+	}
+}
+
+// homeRelative writes a path under the home folder from ~, as ExpandPath
+// reads it back.
+func homeRelative(path string) string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
+	}
+	if rel, err := filepath.Rel(home, path); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+		return filepath.Join("~", rel)
+	}
+	return path
+}
+
+// saveInDir is the folder Save in names, in full.
+func (f *connForm) saveInDir() string {
+	dir, _, _ := saveInTarget(f.saveIn)
+	return dir
+}
+
+// saveInTarget is the folder a Save in path names, in full, and the
+// folder it is made in and its name; all "" for none. A separator at its
+// end names the same folder.
+func saveInTarget(saveIn string) (dir, parent, name string) {
+	in := strings.TrimSpace(saveIn)
+	if in == "" {
+		return "", "", ""
+	}
+	dir = filepath.Clean(db.ExpandPath(in))
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	return dir, filepath.Dir(dir), filepath.Base(dir)
+}
+
+// makeSaveIn makes the project Save in names, as New Project does, and
+// keeps the form's connection in it.
+func (f *connForm) makeSaveIn(a *App) error {
+	_, parent, name := saveInTarget(f.saveIn)
+	dir, err := newProjectFolder(parent, name)
+	if err != nil {
+		return err
+	}
+	p, err := a.addProject(dir)
+	if err != nil {
+		return err
+	}
+	f.project, f.projectSel, f.saveIn = p, a.projectLabel(p), ""
+	return nil
+}
+
+// adoptAddedProject has a form waiting on Save in keep its connection in
+// the project added meanwhile, as by Add Existing Folder.
+func (f *connForm) adoptAddedProject(a *App) {
+	if f.project != nil || f.saveIn == "" {
+		return
+	}
+	ps := a.usableProjects()
+	if len(ps) == 0 {
+		return
+	}
+	f.project = ps[0]
+	if p := a.currentProject(); p != nil && p.Err == "" {
+		f.project = p
+	}
+	f.projectSel, f.saveIn = a.projectLabel(f.project), ""
+}
+
+// saveInField is where a first connection's project goes: a folder made
+// on Save, chosen elsewhere, or one that exists, added instead.
+func (f *connForm) saveInField(a *App, c *ui.Context) {
+	full := f.saveInDir()
+	sheetField(c, "Save in", "The folder of a new project, made when you save: "+full, nil, func() {
+		ui.Row(c).Gap(6).Children(func() {
+			f.focusIf(fieldSaveIn, ui.TextInput(c, &f.saveIn).Font(widgets.MonoFont).FontSize(widgets.TextBody).Grow(1).Label("Save in").Tooltip(full))
+			if ui.Button(c, "Choose…").Tooltip("Choose the folder to make the project in").Clicked() {
+				name := filepath.Base(strings.TrimSpace(f.saveIn))
+				opts := mygo.OpenDialogOptions{Title: "Create the Project In", Directory: true, CreateDirectories: true}
+				widgets.ChoosePath(host.FileDialog(a), opts, func(path string) {
+					if a.dialogSlots.connForm == f {
+						f.saveIn = homeRelative(filepath.Join(path, name))
+					}
+				})
+			}
+			if ui.Button(c, "Add Existing Folder…").Tooltip("List a folder as the project instead, as a Git repository").Clicked() {
+				a.addExistingProject()
+			}
+		})
+	}).Error(f.fieldError(fieldSaveIn))
+	fieldNote(c, "A new project folder, to keep in Git: connections without passwords, and your .sql files.", full, widgets.PaletteOf(c).Muted)
+}
+
+// topLevel is the folder choice of the top level: no folder's path
+// starts with a /, so none is labeled alike.
+const topLevel = "/ (top level)"
+
+// folderField chooses the navigator folder of the form's connection, as
+// DBeaver's General page does; shown when its project has folders. A new
+// connection moved to another project leaves a folder of the one before.
+func folderField(c *ui.Context, f *connForm) {
+	if f.project == nil {
+		return
+	}
+	if f.cfg.Folder != "" && !slices.Contains(f.project.Folders, f.cfg.Folder) {
+		f.cfg.Folder = ""
+	}
+	if len(f.project.Folders) == 0 {
+		return
+	}
+	sel := f.cfg.Folder
+	if sel == "" {
+		sel = topLevel
+	}
+	ui.Field(c, "Folder", func() {
+		if ui.Select(c, &sel, slices.Concat([]string{topLevel}, f.project.Folders)).Label("Folder").Changed() {
+			f.cfg.Folder = sel
+			if sel == topLevel {
+				f.cfg.Folder = ""
+			}
+		}
+	}).Tooltip("Where it shows in the navigator.")
 }

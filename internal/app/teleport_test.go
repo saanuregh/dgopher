@@ -161,7 +161,7 @@ func TestTeleportPopoverWritesCommand(t *testing.T) {
 	fake := fakeTsh(t, false)
 	f.cfg.OnConnect.Before, f.runBefore = fake+" proxy db --tunnel --port 16432 orders-prod", true
 	tt.Frame()
-	if a.teleportLoginNote(f) != "" || f.teleport.reading != "" {
+	if f.teleportLoginNote(a) != "" || f.teleport.reading != "" {
 		t.Fatal("ran a tsh by its path")
 	}
 	t.Setenv("PATH", filepath.Dir(fake)+string(os.PathListSeparator)+os.Getenv("PATH"))

@@ -252,7 +252,7 @@ func (a *App) secretField(c *ui.Context, s *storageSheet, cred cloudstorage.Cred
 			}
 			a.keychainInput(c, &s.secret, label, placeholder, "Kept in the system keychain")
 		})
-		a.secretFieldNotes(c, s.shared, "secret", s.secret, what)
+		s.shared.secretFieldNotes(a, c, "secret", s.secret, what)
 		if s.missing && s.secret == "" {
 			warnNote(c, "Not in this computer's keychain. Enter it to use "+cred.Name+" here.")
 		}

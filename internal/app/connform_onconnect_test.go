@@ -87,7 +87,7 @@ func TestReadyWithinRefused(t *testing.T) {
 	f.cfg.OnConnect = db.OnConnect{Before: "kubectl port-forward svc/pg 15432:5432", KeepRunning: true}
 	f.readyWithinText = "soon"
 	cfg := f.config()
-	err := a.checkConnForm(f, &cfg)
+	err := f.checkConnForm(a, &cfg)
 	if err == nil || fieldOf(err) != fieldReadyWithin {
 		t.Fatalf("got %v at %v", err, fieldOf(err))
 	}
@@ -99,7 +99,7 @@ func TestStatementsWriteRefusedReadOnly(t *testing.T) {
 	f.cfg.ReadOnly, f.runStatements = true, true
 	f.cfg.OnConnect.Statements = "SET search_path = billing;\nUPDATE app_settings SET last_seen = now();"
 	cfg := f.config()
-	err := a.checkConnForm(f, &cfg)
+	err := f.checkConnForm(a, &cfg)
 	if err == nil || fieldOf(err) != fieldStatements || err.Error() != "Statement 2 writes, and this connection is read-only." {
 		t.Fatalf("got %v at %v", err, fieldOf(err))
 	}
@@ -112,7 +112,7 @@ func TestProductionConfirmListsWrites(t *testing.T) {
 	a, tt, f := openOnConnectSheet(t, db.Postgres)
 	f.cfg.Name, f.env, f.envChosen, f.runStatements = "billing", 2, true, true
 	f.cfg.OnConnect.Statements = "SET search_path = billing;\nUPDATE app_settings SET last_seen = now() WHERE id = 1;\nINSERT INTO logins (at) VALUES (now());"
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	r := a.confirm
 	if r == nil {
 		t.Fatal("not asked")
@@ -200,7 +200,7 @@ func TestStatementTurningReadOnlyOffRefused(t *testing.T) {
 	f.cfg.ReadOnly, f.runStatements = true, true
 	f.cfg.OnConnect.Statements = "SET default_transaction_read_only = off;"
 	cfg := f.config()
-	err := a.checkConnForm(f, &cfg)
+	err := f.checkConnForm(a, &cfg)
 	if err == nil || fieldOf(err) != fieldStatements || !strings.Contains(err.Error(), "read-only setting off") {
 		t.Fatalf("got %v at %v", err, fieldOf(err))
 	}
@@ -213,7 +213,7 @@ func TestStatementsConfirmBeyondProduction(t *testing.T) {
 	a, _, f := openOnConnectSheet(t, db.Postgres)
 	f.cfg.Name, f.envChosen, f.runStatements = "dev", true, true
 	f.cfg.OnConnect.Statements = "DELETE FROM sessions;"
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	if a.confirm == nil || !strings.Contains(a.confirm.Reasons[0], "Statement 1 will run on every new session") {
 		t.Fatalf("not asked: %+v", a.confirm)
 	}

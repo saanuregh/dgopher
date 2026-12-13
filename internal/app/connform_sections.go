@@ -18,41 +18,41 @@ import (
 // formSections are the form, in the order a connection is thought
 // through: where the database is, who signs in, how carefully it runs,
 // how it shows, how it is reached, and the rest.
-func (a *App) formSections(c *ui.Context, f *connForm, engine db.Engine, cfg *db.Config) {
+func (f *connForm) formSections(a *App, c *ui.Context, engine db.Engine, cfg *db.Config) {
 	section := func(build func()) { ui.Column(c).Gap(6).Children(build) }
 	ui.Column(c).Padding(sheetPadY, sheetPadX).Gap(12).Children(func() {
 		noHost := connectionFields(engine).NoHost
 		switch {
 		case engine.IsFile():
-			section(func() { a.fileSection(c, f, engine) })
+			section(func() { f.fileSection(a, c, engine) })
 		case noHost:
 			section(func() { serviceSection(c, f, engine) })
-			section(func() { a.signInSection(c, f, engine, cfg) })
+			section(func() { f.signInSection(a, c, engine, cfg) })
 		default:
-			section(func() { a.serverSection(c, f, engine) })
-			section(func() { a.signInSection(c, f, engine, cfg) })
+			section(func() { f.serverSection(a, c, engine) })
+			section(func() { f.signInSection(a, c, engine, cfg) })
 		}
 		section(func() { safetySection(c, f, engine, cfg) })
-		section(func() { a.shownAsSection(c, f, cfg) })
+		section(func() { f.shownAsSection(a, c, cfg) })
 		if !engine.IsFile() && !noHost {
-			section(func() { a.networkSection(c, f, cfg) })
+			section(func() { f.networkSection(a, c, cfg) })
 		}
-		section(func() { a.onConnectSection(c, f, engine) })
+		section(func() { f.onConnectSection(a, c, engine) })
 		section(func() { optionsSection(c, f, engine) })
 	})
 }
 
 // fileSection is where a file engine's database is.
-func (a *App) fileSection(c *ui.Context, f *connForm, engine db.Engine) {
+func (f *connForm) fileSection(a *App, c *ui.Context, engine db.Engine) {
 	sectionHeading(c, "File", nil)
 	ui.Field(c, "Database file", func() {
 		ui.Row(c).Gap(6).Children(func() {
 			f.focusIf(fieldDatabase, ui.TextInput(c, &f.cfg.Database).Placeholder("/path/to/database").Grow(1))
 			if ui.Button(c, "Choose…").Clicked() {
-				a.chooseFile(engine)
+				f.chooseFile(a, engine)
 			}
 			if ui.Button(c, "New…").Tooltip("Create an empty " + engine.Label() + " database").Clicked() {
-				a.newDatabaseFile(engine)
+				f.newDatabaseFile(a, engine)
 			}
 		})
 	}).Error(f.showError(fieldDatabase, f.fileError()))
@@ -62,7 +62,7 @@ func (a *App) fileSection(c *ui.Context, f *connForm, engine db.Engine) {
 // does, from before, the host before this frame's change. The URL never
 // stays: one that cannot be read gives the host back as it was before it,
 // and the reason, which does not repeat it.
-func (a *App) hostPaste(f *connForm, in ui.Element, before string) {
+func (f *connForm) hostPaste(in ui.Element, before string) {
 	now := f.cfg.Host
 	if in.Changed() {
 		f.hostURLErr = ""
@@ -73,14 +73,14 @@ func (a *App) hostPaste(f *connForm, in ui.Element, before string) {
 	if !strings.Contains(now, "://") || !pastedOrEntered(in, before, now) {
 		return
 	}
-	if why := a.fillPasted(f, now); why != "" {
+	if why := f.fillPasted(now); why != "" {
 		f.cfg.Host, f.hostURLErr = f.hostBeforeURL, why
 	}
 }
 
 // serverSection is where a server engine's database is: its host and
 // port, the servers beside it, and the database.
-func (a *App) serverSection(c *ui.Context, f *connForm, engine db.Engine) {
+func (f *connForm) serverSection(a *App, c *ui.Context, engine db.Engine) {
 	mode, topology := db.RedisStandalone, false
 	if engine.IsKeyValue() {
 		mode, topology = redisModes[f.redisMode], true
@@ -98,14 +98,12 @@ func (a *App) serverSection(c *ui.Context, f *connForm, engine db.Engine) {
 	}
 	sectionHeading(c, title, func() {
 		if engine.WarpgatePort() != 0 || engine.IsKeyValue() || engine.IsDocument() {
-			a.warpgateLink(c, f)
+			f.warpgateLink(a, c)
 		}
 		switch {
 		case protocol:
-			was := f.chProtocol
-			if ui.Segmented(c, &f.chProtocol, chProtocolLabels...).Label("Protocol").Changed() {
-				next := f.chProtocol
-				f.chProtocol = was
+			next := f.chProtocol
+			if ui.Segmented(c, &next, chProtocolLabels...).Label("Protocol").Changed() {
 				f.switchClickHouseProtocol(next)
 			}
 		case topology:
@@ -119,7 +117,7 @@ func (a *App) serverSection(c *ui.Context, f *connForm, engine db.Engine) {
 			ui.Field(c, label, func() {
 				before := f.cfg.Host
 				in := ui.TextInput(c, &f.cfg.Host).Placeholder(f.hostPlaceholder())
-				a.hostPaste(f, in, before)
+				f.hostPaste(in, before)
 				f.focusIf(fieldHost, in)
 			}).Error(f.showError(fieldHost, f.hostURLErr))
 			if note := f.hostSetNote(); note != "" {
@@ -204,11 +202,11 @@ func serviceSection(c *ui.Context, f *connForm, engine db.Engine) {
 }
 
 // signInSection is who connects, and how the password comes.
-func (a *App) signInSection(c *ui.Context, f *connForm, engine db.Engine, cfg *db.Config) {
+func (f *connForm) signInSection(a *App, c *ui.Context, engine db.Engine, cfg *db.Config) {
 	sectionHeading(c, "Sign in", nil)
 	if fields := connectionFields(engine); fields.Token {
 		// A token alone: no user.
-		fieldRow(c, span(12, func() { a.passwordField(c, f, cfg) }))
+		fieldRow(c, span(12, func() { f.passwordField(a, c, cfg) }))
 		if fields.TokenNote != "" {
 			fieldNote(c, fields.TokenNote, "", widgets.PaletteOf(c).Muted)
 		}
@@ -217,7 +215,7 @@ func (a *App) signInSection(c *ui.Context, f *connForm, engine db.Engine, cfg *d
 			ui.Field(c, "User", func() {
 				f.focusIf(fieldUser, ui.TextInput(c, &f.cfg.User).Placeholder(engine.DefaultUser()))
 			}).Error(f.fieldError(fieldUser))
-		}), span(6, func() { a.passwordField(c, f, cfg) }))
+		}), span(6, func() { f.passwordField(a, c, cfg) }))
 	}
 	if cfg.Identity == db.IdentityAWS && f.passwordSource() == trust.SourceIdentity {
 		fieldRow(c, span(6, func() {
@@ -236,7 +234,7 @@ func (a *App) signInSection(c *ui.Context, f *connForm, engine db.Engine, cfg *d
 	}
 	mongoLoginFields(c, f, engine)
 	if cfg.Redis.Mode == db.RedisSentinel {
-		a.sentinelFields(c, f)
+		f.sentinelFields(a, c)
 	}
 }
 
@@ -325,7 +323,7 @@ func environmentChoice(c *ui.Context, f *connForm, unchosen bool, why string) {
 
 // shownAsSection is how the connection shows: its name, ID and color,
 // and where it is kept, when there is a choice.
-func (a *App) shownAsSection(c *ui.Context, f *connForm, cfg *db.Config) {
+func (f *connForm) shownAsSection(a *App, c *ui.Context, cfg *db.Config) {
 	sectionHeading(c, "Shown as", nil)
 	name := func() {
 		derived := cfg.Name
@@ -339,7 +337,7 @@ func (a *App) shownAsSection(c *ui.Context, f *connForm, cfg *db.Config) {
 	if f.editing == nil {
 		fieldRow(c, span(6, name), span(6, func() { colorField(c, f) }))
 	} else {
-		fieldRow(c, span(7, name), span(5, func() { a.idField(c, f) }))
+		fieldRow(c, span(7, name), span(5, func() { f.idField(a, c) }))
 		colorField(c, f)
 	}
 	project := func() {
@@ -353,7 +351,7 @@ func (a *App) shownAsSection(c *ui.Context, f *connForm, cfg *db.Config) {
 	// where the project has none.
 	folder := func() { folderField(c, f) }
 	if f.project == nil && f.editing == nil {
-		a.saveInField(c, f)
+		f.saveInField(a, c)
 		return
 	}
 	// Editing, the header names the project, which cannot change here.
@@ -374,7 +372,7 @@ func (a *App) shownAsSection(c *ui.Context, f *connForm, cfg *db.Config) {
 
 // idField is the ID of a connection being edited, which query files name
 // it by, with a button that makes it from the name.
-func (a *App) idField(c *ui.Context, f *connForm) {
+func (f *connForm) idField(a *App, c *ui.Context) {
 	sheetField(c, "ID", "Query files name the connection by it, in their first lines: -- connection: "+f.id, nil, func() {
 		ui.Row(c).Gap(6).Children(func() {
 			f.focusIf(fieldID, ui.TextInput(c, &f.id).Font(widgets.MonoFont).Label("ID").Grow(1))

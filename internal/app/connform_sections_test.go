@@ -183,13 +183,13 @@ func TestSafetyUnchosenAsksInRow(t *testing.T) {
 	if !ok || abs(ask.Y+ask.H/2-(choice.Bounds.Y+choice.Bounds.H/2)) > 2 || ask.X+ask.W > choice.Bounds.X {
 		t.Fatalf("choose one at %v, the choice at %v", ask, choice.Bounds)
 	}
-	a.chooseEngine(f, "MongoDB")
+	f.chooseEngine("MongoDB")
 	f.cfg.Host, f.mongo.hosts = "mongo-1.example.com", "mongo-2.example.com"
 	tt.Frame()
 	if track, _ := tt.AccessByRole(ui.RoleRadioGroup, "Environment"); !strings.Contains(track.Description, "statements run on these servers.") {
 		t.Errorf("a replica set's: %q", track.Description)
 	}
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	tt.Frame()
 	if f.errField != fieldEnvironment || !f.errShown || !tt.Focused("Development") && !tt.Focused("Environment") {
 		t.Fatalf("refused %q about %d shown %v", f.err, f.errField, f.errShown)

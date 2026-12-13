@@ -21,7 +21,7 @@ func TestStorageNotes(t *testing.T) {
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "Billing", "db", "pw"
 	f.envChosen = true
 	cfg := f.config()
-	note := a.storageNote(f, &cfg)
+	note := f.storageNote(a, &cfg)
 	id := a.projects[0].Prefix + "billing"
 	for _, want := range []string{keychainName(), `"DGopher"`, `"conn/` + id + `/`, "/password\"", project.File} {
 		if !strings.Contains(note, want) {
@@ -32,14 +32,14 @@ func TestStorageNotes(t *testing.T) {
 		f.source = passwordSources[src]
 		f.cfg.PasswordEnv = "DGOPHER_X"
 		cfg := f.config()
-		if note := a.storageNote(f, &cfg); !strings.HasPrefix(note, want) {
+		if note := f.storageNote(a, &cfg); !strings.HasPrefix(note, want) {
 			t.Errorf("%s: %s", passwordSources[src], note)
 		}
 	}
 	// What the note promises is where the password goes.
 	f.source = passwordSources[trust.SourceKeychain]
 	f.cfg.PasswordEnv = ""
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	if pw, _ := a.st.Secrets().Get(trust.KeychainKey(&a.conns[0].Config, "password")); pw != "pw" || !strings.Contains(note, trust.KeychainKey(&a.conns[0].Config, "password")) {
 		t.Fatalf("saved under another account than the note said: %q", pw)
 	}
@@ -60,9 +60,9 @@ func TestSecretTooltipNamesSavedAccount(t *testing.T) {
 	f.cfg.SSH = db.SSHConfig{Enabled: true, Host: "bastion", User: "u", Password: "sp"}
 	f.initSSHChips()
 	tt.Frame()
-	proxyNote := a.optionalSecretNote(f, f.cfg.Proxy.Password, "proxy-password", "")
-	sshNote := a.sshSecretNote(f)
-	a.saveConnForm(f, false)
+	proxyNote := f.optionalSecretNote(a, f.cfg.Proxy.Password, "proxy-password", "")
+	sshNote := f.sshSecretNote(a)
+	f.saveConnForm(a, false)
 	if len(a.conns) != 1 {
 		t.Fatalf("not saved: %q", f.err)
 	}
@@ -87,7 +87,7 @@ func TestNoKeychainLineUnderEachSecret(t *testing.T) {
 	if n := strings.Count(strings.Join(tt.Texts(), "\n"), "No system keychain here to keep it"); n != 3 {
 		t.Errorf("%d lines for the SSH passphrase, password and the proxy: %q", n, tt.Texts())
 	}
-	a.chooseEngine(f, "Redis")
+	f.chooseEngine("Redis")
 	f.redisMode = 2
 	tt.Frame()
 	if !tt.HasText("No system keychain here to keep it") || !tt.HasText("Sentinel password") {

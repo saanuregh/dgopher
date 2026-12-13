@@ -30,7 +30,7 @@ func TestBadURLInHostIsNotSaved(t *testing.T) {
 	}
 	f.env, f.envChosen = 2, true
 	tt.Frame()
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	tt.Frame()
 	for _, text := range tt.Texts() {
 		if strings.Contains(text, "s3cretpw") {
@@ -66,7 +66,7 @@ func TestHostHoldingURLRefusesSave(t *testing.T) {
 		if strings.Contains(f.config().Name, "db.example.com") {
 			t.Errorf("%s: the derived name is %q", host, f.config().Name)
 		}
-		a.saveConnForm(f, false)
+		f.saveConnForm(a, false)
 		tt.Frame()
 		if f.errField != fieldHost || f.err != "Host holds a URL: paste it into the search box, or type the host's name." || len(a.conns) != 0 {
 			t.Errorf("%s: refused %q about %d, %d saved", host, f.err, f.errField, len(a.conns))

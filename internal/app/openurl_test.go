@@ -386,7 +386,7 @@ func TestConnectionFromURL(t *testing.T) {
 	tt.Frame()
 	f := a.dialogSlots.connForm
 	f.query = "mysql://app:pw@db.internal:3307/shop?tls=true"
-	a.fillFromURL(f)
+	f.fillFromURL()
 	if f.engine != "MySQL" || f.cfg.Host != "db.internal" || f.port != "3307" || f.cfg.Password != "pw" || f.query != "" || f.tls != tlsLabels[db.TLSVerifyFull] {
 		t.Fatalf("form %+v", f)
 	}

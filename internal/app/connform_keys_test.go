@@ -33,7 +33,7 @@ func TestSheetKeys(t *testing.T) {
 	tt.Frame()
 	tt.Advance(time.Second)
 	f := a.dialogSlots.connForm
-	a.chooseEngine(f, "SQLite")
+	f.chooseEngine("SQLite")
 	f.cfg.Name, f.cfg.Database, f.focus = "shop", file, fieldDatabase
 	tt.Frame()
 	if !tt.HasText(testKey.Label()) || !tt.HasText("test") {
@@ -48,7 +48,7 @@ func TestSheetKeys(t *testing.T) {
 		t.Fatalf("the test key: passed %v, tabs %d, want %d", f.passed(), a.current.tabs().Len(), tabs)
 	}
 
-	a.chooseEngine(f, "PostgreSQL")
+	f.chooseEngine("PostgreSQL")
 	f.cfg.Name, f.cfg.Host, f.port, f.envChosen = "hang", "127.0.0.1", strconv.Itoa(listenAndHold(t)), true
 	f.tls = tlsLabels[db.TLSDisable]
 	tt.Frame()
@@ -77,7 +77,7 @@ func TestSheetKeys(t *testing.T) {
 		t.Fatal("the search key did not reach the box")
 	}
 
-	a.chooseEngine(f, "SQLite")
+	f.chooseEngine("SQLite")
 	f.cfg.Name, f.cfg.Database = "shop", file
 	tt.Frame()
 	tt.Key(saveKey.Mods, saveKey.Key)

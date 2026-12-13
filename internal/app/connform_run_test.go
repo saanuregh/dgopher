@@ -70,7 +70,7 @@ func TestRouteTicksStages(t *testing.T) {
 	if err := db.CreateFile(context.Background(), db.SQLite, file); err != nil {
 		t.Fatal(err)
 	}
-	a.chooseEngine(f, "SQLite")
+	f.chooseEngine("SQLite")
 	f.cfg.Database = file
 	tt.Frame()
 	if err := tt.Click("Test Connection"); err != nil {
@@ -279,7 +279,7 @@ func TestNarrowWindowResultLine(t *testing.T) {
 	}
 	f.cfg.Name = ""
 	f.cfg.Host = ""
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	tt.Frame()
 	if f.errField != fieldHost || !f.errShown {
 		t.Fatalf("refusal about %d shown %v", f.errField, f.errShown)
@@ -405,7 +405,7 @@ func TestSaveAndConnectClosesWhenConnected(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt, f := openSheet(t, a, 1200, 840, nil)
-	a.chooseEngine(f, "SQLite")
+	f.chooseEngine("SQLite")
 	f.cfg.Name, f.cfg.Database = "shop", file
 	tt.Frame()
 	if err := tt.Click("Save and Connect"); err != nil {
@@ -483,12 +483,12 @@ func TestLateTestResultDroppedAfterChange(t *testing.T) {
 	f.cfg.Name, f.cfg.Host, f.port, f.envChosen = "c", "127.0.0.1", strconv.Itoa(listenAndHold(t)), true
 	f.tls = tlsLabels[db.TLSDisable]
 	tt.Frame()
-	a.testConnection(f)
+	f.testConnection(a)
 	tt.Frame()
 	if !f.testing {
 		t.Fatal("no test")
 	}
-	a.chooseEngine(f, "MySQL")
+	f.chooseEngine("MySQL")
 	tt.Frame()
 	if f.testing {
 		t.Fatal("the test runs on after a change")
@@ -500,10 +500,10 @@ func TestLateTestResultDroppedAfterChange(t *testing.T) {
 		t.Fatalf("a late result: %v %q", f.runError(), f.testResult)
 	}
 
-	a.chooseEngine(f, "PostgreSQL")
+	f.chooseEngine("PostgreSQL")
 	f.port = strconv.Itoa(listenAndHold(t))
 	tt.Frame()
-	a.saveConnForm(f, true)
+	f.saveConnForm(a, true)
 	tt.Frame()
 	g := a.dialogSlots.connForm
 	cn := a.conns[0]

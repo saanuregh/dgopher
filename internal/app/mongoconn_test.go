@@ -220,7 +220,7 @@ func TestConnectionFromMongoURL(t *testing.T) {
 		a.openConnForm(nil)
 		f := a.dialogSlots.connForm
 		f.query = url
-		a.fillFromURL(f)
+		f.fillFromURL()
 		if f.urlErr != "" {
 			t.Fatalf("%s: %s", url, f.urlErr)
 		}
@@ -245,7 +245,7 @@ func TestConnectionFromMongoURL(t *testing.T) {
 		a.openConnForm(nil)
 		f := a.dialogSlots.connForm
 		f.query = url
-		a.fillFromURL(f)
+		f.fillFromURL()
 		if !strings.Contains(f.urlErr, want) || f.cfg.Host == "h" {
 			t.Errorf("%s: error %q, host %q", url, f.urlErr, f.cfg.Host)
 		}

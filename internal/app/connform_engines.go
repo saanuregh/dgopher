@@ -54,7 +54,7 @@ func (f *connForm) hostPlaceholder() string {
 
 // chooseEngine follows the engine choice: an engine, or a preset, which
 // fills in its engine and settings.
-func (a *App) chooseEngine(f *connForm, choice string) {
+func (f *connForm) chooseEngine(choice string) {
 	if i := slices.IndexFunc(connectionPresets, func(p connectionPreset) bool { return p.choiceLabel() == choice }); i >= 0 {
 		p := &connectionPresets[i]
 		f.syncEngineChoice(p.engine)
@@ -115,14 +115,14 @@ func clickHouseDefaultPort(p db.ClickHouseProtocol, tls db.TLSMode) int {
 	return cfg.DefaultPort()
 }
 
-func (a *App) chooseFile(e db.Engine) {
+func (f *connForm) chooseFile(a *App, e db.Engine) {
 	exts := e.FileExtensions()
 	widgets.ChoosePath(host.FileDialog(a), mygo.OpenDialogOptions{
 		Title:   "Open " + e.Label() + " Database",
 		Filters: []mygo.FileFilter{{Name: e.Label() + " databases", Extensions: exts}, {Name: "All files", Extensions: []string{"*"}}},
 	}, func(path string) {
-		if a.dialogSlots.connForm != nil {
-			a.dialogSlots.connForm.cfg.Database = path
+		if a.dialogSlots.connForm == f {
+			f.cfg.Database = path
 		}
 	})
 }
@@ -130,7 +130,7 @@ func (a *App) chooseFile(e db.Engine) {
 // newDatabaseFile asks where to make an empty database of a file engine,
 // makes it there, and puts it in the form. A file chosen that exists is
 // opened as it is.
-func (a *App) newDatabaseFile(e db.Engine) {
+func (f *connForm) newDatabaseFile(a *App, e db.Engine) {
 	name := "database.sqlite"
 	if e == db.DuckDB {
 		name = "database.duckdb"
@@ -143,9 +143,9 @@ func (a *App) newDatabaseFile(e db.Engine) {
 			return
 		}
 		a.Post(func() {
-			if a.dialogSlots.connForm != nil {
-				a.dialogSlots.connForm.cfg.Database = path
-				a.dialogSlots.connForm.fileErr = fileErrCache{}
+			if a.dialogSlots.connForm == f {
+				f.cfg.Database = path
+				f.fileErr = fileErrCache{}
 			}
 		})
 	})
@@ -263,7 +263,7 @@ func (f *connForm) chosenChoice() string {
 // engineList is the sheet's left part: a box that searches the engines
 // and takes a URL or a file's path, the engines by family, and the
 // import of DBeaver's connections.
-func (a *App) engineList(c *ui.Context, f *connForm) {
+func (f *connForm) engineList(a *App, c *ui.Context) {
 	t := c.Theme()
 	pal := widgets.PaletteOf(c)
 	all := engineChoices(f.editing == nil)
@@ -281,13 +281,13 @@ func (a *App) engineList(c *ui.Context, f *connForm) {
 				f.urlErr = ""
 			}
 			if url && pastedOrEntered(in, before, f.query) {
-				a.fillFromURL(f)
+				f.fillFromURL()
 				url = looksLikeURL(f.query)
 			}
 			if !url {
 				shown = filterEngines(all, f.query)
 				if in.Changed() && len(shown) > 0 && !slices.ContainsFunc(shown, func(e engineChoice) bool { return e.choice() == f.chosenChoice() }) {
-					a.chooseEngine(f, shown[0].choice())
+					f.chooseEngine(shown[0].choice())
 				}
 			} else {
 				shown = all
@@ -297,9 +297,9 @@ func (a *App) engineList(c *ui.Context, f *connForm) {
 			case in.Submitted(), in.Shortcut(0, ui.KeyTab):
 				f.focus = firstField(engineByLabel(f.engine))
 			case in.Shortcut(0, ui.KeyDown):
-				a.stepEngine(f, shown, 1)
+				f.stepEngine(shown, 1)
 			case in.Shortcut(0, ui.KeyUp):
-				a.stepEngine(f, shown, -1)
+				f.stepEngine(shown, -1)
 			}
 			if f.urlErr != "" {
 				widgets.FormError(c, f.urlErr)
@@ -321,7 +321,7 @@ func (a *App) engineList(c *ui.Context, f *connForm) {
 						group = e.group
 						navHeadingText(c, group, false).Padding(10, 8, 4, 8)
 					}
-					a.engineRow(c, f, e)
+					f.engineRow(c, e)
 				}
 				if filtering {
 					ui.Text(c, strconv.Itoa(len(shown))+" of "+strconv.Itoa(len(all))+" · Esc clears").FontSize(widgets.TextSmall).TextColor(pal.Muted).Padding(10, 8)
@@ -351,7 +351,7 @@ func (a *App) engineList(c *ui.Context, f *connForm) {
 }
 
 // engineRow is a row of the engine list, which a click chooses.
-func (a *App) engineRow(c *ui.Context, f *connForm, e engineChoice) {
+func (f *connForm) engineRow(c *ui.Context, e engineChoice) {
 	pal := widgets.PaletteOf(c)
 	chosen := e.choice() == f.chosenChoice()
 	label := e.engine.Label()
@@ -377,16 +377,16 @@ func (a *App) engineRow(c *ui.Context, f *connForm, e engineChoice) {
 		}
 	})
 	if row.Clicked() {
-		a.chooseEngine(f, e.choice())
+		f.chooseEngine(e.choice())
 	}
 }
 
 // stepEngine chooses the row by from the one chosen, among those shown.
-func (a *App) stepEngine(f *connForm, shown []engineChoice, by int) {
+func (f *connForm) stepEngine(shown []engineChoice, by int) {
 	if len(shown) == 0 {
 		return
 	}
 	i := slices.IndexFunc(shown, func(e engineChoice) bool { return e.choice() == f.chosenChoice() })
 	i = max(0, min(i+by, len(shown)-1))
-	a.chooseEngine(f, shown[i].choice())
+	f.chooseEngine(shown[i].choice())
 }

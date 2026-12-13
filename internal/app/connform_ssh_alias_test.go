@@ -87,7 +87,7 @@ func TestAliasFromLineAndPlaceholders(t *testing.T) {
 	}
 	// Validated as it connects: the file gives the user.
 	cfg := f.config()
-	if err := a.checkConnForm(f, &cfg); err != nil {
+	if err := f.checkConnForm(a, &cfg); err != nil {
 		t.Errorf("refused: %v", err)
 	}
 }
@@ -105,7 +105,7 @@ func TestProxyCommandAliasFieldError(t *testing.T) {
 	a, tt, f := aliasSheet(t)
 	f.cfg.SSH.Host, f.cfg.SSH.User = "legacy", "u"
 	cfg := f.config()
-	err := a.checkConnForm(f, &cfg)
+	err := f.checkConnForm(a, &cfg)
 	if err == nil || fieldOf(err) != fieldSSHHost || err.Error() != "legacy uses ProxyCommand, which DGopher does not run" {
 		t.Fatalf("got %v at %v", err, fieldOf(err))
 	}

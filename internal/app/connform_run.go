@@ -284,7 +284,7 @@ func (f *connForm) showFailedField() {
 // sheet once connected, then does what a double click on it does. A
 // failure stays on the route and in the notifications, with no alert.
 // typed is a password asked for each time, typed in the form, used once.
-func (a *App) connectSaved(f *connForm, cn *connection.Conn, typed string) {
+func (f *connForm) connectSaved(a *App, cn *connection.Conn, typed string) {
 	a.openConnForm(cn)
 	g := a.dialogSlots.connForm
 	g.open, g.saved, g.focus = true, true, fieldNone

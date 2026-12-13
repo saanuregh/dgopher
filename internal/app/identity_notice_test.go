@@ -55,7 +55,7 @@ func TestConnectMismatchOffersSwitch(t *testing.T) {
 	// Test Connection says it too, and switches the form alone.
 	a.openConnForm(cn)
 	f := a.dialogSlots.connForm
-	a.testConnection(f)
+	f.testConnection(a)
 	testutil.WaitFor(t, tt, "the test", func() bool { return !f.testing })
 	if !strings.HasPrefix(f.testResult, "Connected to PostgreSQL ") || !strings.HasSuffix(f.testResult, ", but the connection is set to CockroachDB.") {
 		t.Fatalf("test result %q", f.testResult)

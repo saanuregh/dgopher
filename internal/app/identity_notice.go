@@ -188,7 +188,7 @@ func (a *App) useIdentifiedEngine(cn *connection.Conn, e db.Engine) {
 	}
 	// The environment is the connection's, kept as it was.
 	f.envChosen = true
-	a.saveConnForm(f, connected)
+	f.saveConnForm(a, connected)
 }
 
 // setFormEngine sets the form to engine e, of the same family, keeping
