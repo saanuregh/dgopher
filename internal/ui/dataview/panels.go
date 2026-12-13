@@ -14,6 +14,33 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// gridGroupPanel holds the Grouping panel's columns, cached groups, and
+// server-side grouping callback.
+type gridGroupPanel struct {
+	// The Grouping panel's columns, its cached groups (client or server),
+	// and its virtual list state; groupOnServer counts them on the server,
+	// for a table.
+	groupCols     []int
+	groupRows     []groupRow
+	groupKey      groupCacheKey
+	groupKeyCols  []int
+	groupList     ui.ListState
+	groupServer   bool
+	groupErr      string
+	groupOnServer func(cols []int, then func([]groupRow, error))
+}
+
+// gridRefsPanel holds the References panel's state and lookup callback.
+type gridRefsPanel struct {
+	// referencesOf reads the rows of other tables that refer to a row,
+	// for a table; refsRow is the row they were read for.
+	referencesOf func(row int, then func([]refRows, error))
+	refsRow      int
+	refsShown    []refRows
+	refsErr      string
+	refsLoading  bool
+}
+
 // The panels beside a grid, as DBeaver's: F7 shows them.
 var panelNames = []string{"Value", "Calc", "Profile", "Metadata", "Grouping", "References"}
 

@@ -16,6 +16,19 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// gridProfilePanel holds the Profile panel's cached column profiles and
+// server-side profiling state.
+type gridProfilePanel struct {
+	// The Profile panel's profiles of the rows read, for profileKey's rows;
+	// of every row when profiled on the server, as profileOnServer does.
+	profiles        []columnProfile
+	profileKey      string
+	profileServer   []columnProfile
+	profileErr      string
+	profiling       bool
+	profileOnServer func(then func([]columnProfile, error))
+}
+
 // profileBins is how many bars a histogram of numbers or times has.
 const profileBins = 24
 

@@ -16,6 +16,27 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// gridCards holds the cell and column header hover-card state and callbacks.
+type gridCards struct {
+	// hasRefPreview reports whether a column's cells point at rows of another
+	// table, whose card fillRefPreview fills: the viewer's, of a table.
+	hasRefPreview  func(col int) bool
+	fillRefPreview func(c *ui.Context, card *widgets.Card, src *Source, row, col int, v any)
+	// fillHeaderCard fills a column header's card, reporting false for a
+	// column that is no table's: the viewer's.
+	fillHeaderCard func(c *ui.Context, card *widgets.Card, col int) bool
+	// cardCell and cardHeader are the cell and the column header whose
+	// card was last asked for, cardAsked and headerAsked set until it
+	// opens; cardRead is what the grid worked out of that cell.
+	cardCell               gridCell
+	cardHeader             int
+	cardAsked, headerAsked bool
+	// headerPressed is set while a header is pressed in the frame, which
+	// is no cell's Alt+click.
+	headerPressed bool
+	cardRead      cellCardRead
+}
+
 // cellCardKind is what a cell's card shows, by what its value is.
 type cellCardKind uint8
 
