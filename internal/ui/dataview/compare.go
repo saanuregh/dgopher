@@ -49,12 +49,12 @@ func (v *Viewer) snapshot() *rowSnapshot {
 // pinned.
 func (v *Viewer) compareMenu(m *ui.Menu) {
 	pinned := v.a.Dialogs().pinned
-	if m.Item("Pin These Rows for Comparison").Disabled(len(v.src.Cols) == 0).Chosen() {
+	if widgets.MenuItem(m.Item("Pin These Rows for Comparison"), widgets.When(len(v.src.Cols) == 0, "No rows to pin")).Chosen() {
 		v.a.Dialogs().pinned = v.snapshot()
 		v.a.Toast("Pinned the rows: compare another result with them", "", nil)
 	}
 	if pinned == nil {
-		m.Item("Compare with Pinned Rows").Disabled(true)
+		widgets.MenuItem(m.Item("Compare with Pinned Rows"), "Pin another result's rows first")
 		return
 	}
 	if m.Item("Compare with " + pinned.title).Chosen() {

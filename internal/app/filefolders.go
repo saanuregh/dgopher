@@ -148,7 +148,7 @@ func (a *App) moveToFolderMenu(m *ui.Menu, p *project.Project, n navNode) {
 			if to == "" {
 				label = topLevel
 			}
-			if m.Item(label).Disabled(a.canDropFile(p, s, n, to) != nil).Chosen() {
+			if widgets.MenuItem(m.Item(label), widgets.WhyNot(a.canDropFile(p, s, n, to))).Chosen() {
 				a.moveFileTo(p, s, n, to)
 			}
 		}

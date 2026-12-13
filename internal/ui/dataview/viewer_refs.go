@@ -80,7 +80,7 @@ func (v *Viewer) cellMenu(m *ui.Menu, row, col int) {
 	m.Submenu("Generate SQL", func(m *ui.Menu) {
 		rows := v.selectedReadRows()
 		for _, kind := range []struct{ id, label string }{{"select", "SELECT by Key"}, {"insert", "INSERT"}, {"update", "UPDATE"}, {"delete", "DELETE"}} {
-			if m.Item(kind.label).Disabled(len(rows) == 0).Chosen() {
+			if widgets.MenuItem(m.Item(kind.label), widgets.When(len(rows) == 0, "Select a saved row first")).Chosen() {
 				showSQL(v.a, kind.label+" of "+v.source.Table.Name, v.tableStatements().Rows(kind.id, v.src.Cols, lists.Map(rows, func(r int) []any { return v.src.Rows[r] })), v.source.Conn, v.source.Database)
 			}
 		}

@@ -138,26 +138,26 @@ func (q *Tab) editorMenu(m *ui.Menu) {
 	if keymap.Item(m.Item("Save As…"), keymap.SaveAs).Chosen() {
 		q.a.SaveSQLFile(q, true)
 	}
+	start, end, ok := q.target()
+	noStmt := widgets.When(!ok, "Place the caret on a statement or select text first")
 	m.Submenu("Format", func(m *ui.Menu) {
 		if keymap.Item(m.Item("Format SQL"), keymap.Format).Chosen() {
 			q.format()
 		}
-		_, _, ok := q.target()
-		if m.Item("To Upper Case").Disabled(!ok).Chosen() {
+		if widgets.MenuItem(m.Item("To Upper Case"), noStmt).Chosen() {
 			q.changeCase(true)
 		}
-		if m.Item("To Lower Case").Disabled(!ok).Chosen() {
+		if widgets.MenuItem(m.Item("To Lower Case"), noStmt).Chosen() {
 			q.changeCase(false)
 		}
 		if m.Item("Toggle Comment").Chosen() {
 			q.toggleComment()
 		}
 	})
-	start, end, ok := q.target()
-	if m.Item("Copy Statement").Disabled(!ok).Chosen() {
+	if widgets.MenuItem(m.Item("Copy Statement"), noStmt).Chosen() {
 		q.a.WriteClipboard(q.Editor.Text()[start:end])
 	}
-	if m.Item("Save as Snippet…").Disabled(!ok).Chosen() {
+	if widgets.MenuItem(m.Item("Save as Snippet…"), noStmt).Chosen() {
 		q.a.AskSnippet(q)
 	}
 }

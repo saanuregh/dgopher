@@ -48,8 +48,8 @@ func (a *App) navMenu(m *ui.Menu, n navNode) {
 // navConnMenu is the menu of a connection's row.
 func (a *App) navConnMenu(m *ui.Menu, cn *connection.Conn, n navNode) {
 	if cn.Status == connection.StatusConnected {
-		a.navCommandItem(m, cn, disconnectCommand, false)
-		a.navCommandItem(m, cn, refreshCommand, false)
+		a.navCommandItem(m, cn, disconnectCommand, "")
+		a.navCommandItem(m, cn, refreshCommand, "")
 		if len(cn.Schemas[""]) > 1 && m.Item("Schemas…").Chosen() {
 			a.openSchemaPicker(cn, "")
 		}
@@ -74,28 +74,28 @@ func (a *App) navConnMenu(m *ui.Menu, cn *connection.Conn, n navNode) {
 		if keymap.Item(m.Item("New SQL Editor"), keymap.NewEditor).Chosen() {
 			a.NewQueryTab(cn, "", "")
 		}
-		a.navCommandItem(m, cn, runSQLFileCommand, false)
-		a.navCommandItem(m, cn, searchCommand, false)
+		a.navCommandItem(m, cn, runSQLFileCommand, "")
+		a.navCommandItem(m, cn, searchCommand, "")
 	}
-	a.navCommandItem(m, cn, activityCommand, false)
-	a.navCommandItem(m, cn, usersCommand, false)
-	a.navCommandItem(m, cn, catalogQueriesCommand, cn.DB() == nil)
+	a.navCommandItem(m, cn, activityCommand, "")
+	a.navCommandItem(m, cn, usersCommand, "")
+	a.navCommandItem(m, cn, catalogQueriesCommand, widgets.When(cn.DB() == nil, "Connect first"))
 	if backupSupported(cn.Config.Engine) {
 		m.Separator()
-		a.navCommandItem(m, cn, backUpCommand, false)
-		a.navCommandItem(m, cn, restoreCommand, false)
+		a.navCommandItem(m, cn, backUpCommand, "")
+		a.navCommandItem(m, cn, restoreCommand, "")
 	}
 	if sn, ok := schemaOf(cn, n); ok {
 		m.Separator()
 		m.Submenu("Schema "+sn.schema, func(m *ui.Menu) { a.navMenu(m, sn) })
 	}
 	m.Separator()
-	a.navCommandItem(m, cn, editConnCommand, false)
-	a.navCommandItem(m, cn, duplicateConnCommand, false)
+	a.navCommandItem(m, cn, editConnCommand, "")
+	a.navCommandItem(m, cn, duplicateConnCommand, "")
 	a.connFolderItems(m, cn)
 	a.cloudAccessItem(m, cn)
 	m.Separator()
-	a.navCommandItem(m, cn, deleteConnCommand, false)
+	a.navCommandItem(m, cn, deleteConnCommand, "")
 }
 
 // navObjectMenu is the menu of a table's or a view's row.
@@ -128,7 +128,8 @@ func (a *App) navObjectMenu(m *ui.Menu, n navNode) {
 	if keymap.Item(m.Item("Copy Name"), keymap.NavigatorCopyName).Chosen() {
 		a.WriteClipboard(quoted)
 	}
-	if renamable(cn, obj) && keymap.Item(m.Item("Rename…"), keymap.NavigatorRename).Disabled(cn.Config.ReadOnly).Chosen() {
+	ro := widgets.When(cn.Config.ReadOnly, "The connection is read-only")
+	if renamable(cn, obj) && widgets.MenuItem(keymap.Item(m.Item("Rename…"), keymap.NavigatorRename), ro).Chosen() {
 		a.renameObject(cn, n.database, obj)
 	}
 	if m.Item("Export Data…").Chosen() {
@@ -141,13 +142,13 @@ func (a *App) navObjectMenu(m *ui.Menu, n navNode) {
 		a.openRowCompare(cn, n.database, obj)
 	}
 	if obj.Kind == db.KindTable {
-		if m.Item("Import Data…").Disabled(cn.Config.ReadOnly).Chosen() {
+		if widgets.MenuItem(m.Item("Import Data…"), ro).Chosen() {
 			a.openImport(cn, n.database, obj.Schema, &obj)
 		}
-		if m.Item("Generate Test Data…").Disabled(cn.Config.ReadOnly).Chosen() {
+		if widgets.MenuItem(m.Item("Generate Test Data…"), ro).Chosen() {
 			a.openFill(cn, n.database, obj)
 		}
-		if obj.Partitioning != "" && m.Item("New Partition…").Disabled(cn.Config.ReadOnly).Chosen() {
+		if obj.Partitioning != "" && widgets.MenuItem(m.Item("New Partition…"), ro).Chosen() {
 			a.NewQueryTab(cn, n.database, partitionTemplate(cn.DB().Dialect, obj))
 		}
 		var cmds []db.MaintenanceCommand
@@ -157,7 +158,7 @@ func (a *App) navObjectMenu(m *ui.Menu, n navNode) {
 		if len(cmds) > 0 {
 			m.Submenu("Maintenance", func(m *ui.Menu) {
 				for _, mc := range cmds {
-					if m.Item(mc.Label).Disabled(cn.Config.ReadOnly).Chosen() {
+					if widgets.MenuItem(m.Item(mc.Label), ro).Chosen() {
 						a.runInEditor(cn, n.database, mc.SQL)
 					}
 				}
@@ -183,7 +184,7 @@ func (a *App) navColumnMenu(m *ui.Menu, n navNode) {
 	if m.Item("Copy Name").Chosen() {
 		a.WriteClipboard(cn.DB().Dialect.Quote(column))
 	}
-	if obj.Kind == db.KindTable && m.Item("Rename…").Disabled(cn.Config.ReadOnly).Chosen() {
+	if obj.Kind == db.KindTable && widgets.MenuItem(m.Item("Rename…"), widgets.When(cn.Config.ReadOnly, "The connection is read-only")).Chosen() {
 		a.askRenameInDatabase(cn, n.database, column, func(name string) (string, error) {
 			return db.RenameColumnSQL(cn.DB().Dialect, obj.Schema, obj.Name, column, name), nil
 		})
@@ -200,7 +201,7 @@ func (a *App) navItemMenu(m *ui.Menu, n navNode) {
 		if m.Item("Open Data").Chosen() {
 			a.openItem(cn, n.database, it)
 		}
-		if m.Item("Detach…").Disabled(cn.Config.ReadOnly).Chosen() {
+		if widgets.MenuItem(m.Item("Detach…"), widgets.When(cn.Config.ReadOnly, "The connection is read-only")).Chosen() {
 			d := cn.DB().Dialect
 			a.NewQueryTab(cn, n.database, "ALTER TABLE "+db.QualifiedName(d, it.Schema, it.Table)+" DETACH PARTITION "+db.QualifiedName(d, it.Schema, it.Name)+";\n")
 		}
@@ -217,16 +218,17 @@ func (a *App) navItemMenu(m *ui.Menu, n navNode) {
 // navSchemaMenu is the menu of a database's, a schema's or a group's row: what
 // is done to a schema, less for a database, which holds several.
 func (a *App) navSchemaMenu(m *ui.Menu, cn *connection.Conn, n navNode) {
+	ro := widgets.When(cn.Config.ReadOnly, "The connection is read-only")
 	if n.kind == nodeDatabase && len(cn.Schemas[n.database]) > 1 && m.Item("Schemas…").Chosen() {
 		a.openSchemaPicker(cn, n.database)
 	}
-	if n.kind != nodeDatabase && m.Item("New Table…").Disabled(cn.Config.ReadOnly).Chosen() {
+	if n.kind != nodeDatabase && widgets.MenuItem(m.Item("New Table…"), ro).Chosen() {
 		dataview.OpenNewTable(a, cn, n.database, n.schema)
 	}
 	if n.kind != nodeDatabase && m.Item("View ER Diagram").Chosen() {
 		dataview.OpenER(a, cn, n.database, n.schema)
 	}
-	if n.kind != nodeDatabase && m.Item("Import File as New Table…").Disabled(cn.Config.ReadOnly).Chosen() {
+	if n.kind != nodeDatabase && widgets.MenuItem(m.Item("Import File as New Table…"), ro).Chosen() {
 		a.openImport(cn, n.database, n.schema, nil)
 	}
 	if n.kind != nodeDatabase && m.Item("Export Tables…").Chosen() {
@@ -252,7 +254,7 @@ func (a *App) navSchemaMenu(m *ui.Menu, cn *connection.Conn, n navNode) {
 		if m.Item("Back Up…").Chosen() {
 			a.openBackup(cn, database, false)
 		}
-		if m.Item("Restore…").Disabled(cn.Config.ReadOnly).Chosen() {
+		if widgets.MenuItem(m.Item("Restore…"), ro).Chosen() {
 			a.openBackup(cn, database, true)
 		}
 	}

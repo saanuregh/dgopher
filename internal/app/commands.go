@@ -266,9 +266,9 @@ func (a *App) connectionRows(cn *connection.Conn, ids ...string) []paletteItem {
 }
 
 // navCommandItem adds the command id on cn to the navigator's menu, if cn
-// has it, disabled when disabled or when it writes to a read-only
-// connection, and runs it when chosen.
-func (a *App) navCommandItem(m *ui.Menu, cn *connection.Conn, id string, disabled bool) {
+// has it, disabled with a tooltip when whyDisabled is set or when it
+// writes to a read-only connection, and runs it when chosen.
+func (a *App) navCommandItem(m *ui.Menu, cn *connection.Conn, id, whyDisabled string) {
 	c := connectionCommandOf(id)
 	if !c.has(cn) {
 		return
@@ -277,7 +277,8 @@ func (a *App) navCommandItem(m *ui.Menu, cn *connection.Conn, id string, disable
 	if c.navKey != "" {
 		keymap.Item(it, c.navKey)
 	}
-	if it.Disabled(disabled || c.writes && cn.Config.ReadOnly).Chosen() {
+	why := cmp.Or(whyDisabled, widgets.When(c.writes && cn.Config.ReadOnly, "The connection is read-only"))
+	if widgets.MenuItem(it, why).Chosen() {
 		c.run(a, cn)
 	}
 }

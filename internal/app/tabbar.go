@@ -288,7 +288,7 @@ func (a *App) tabMenu(m *ui.Menu, w *window, g *panes.Group, tb widgets.Tab, i i
 	if m.Item(pin).Chosen() {
 		a.Post(func() { g.Tabs.SetPinned(tb, !pinned) }) // after the tabs are drawn
 	}
-	if m.Item("Move to New Window").Disabled(a.current != a.main && w.tabCount() == 1).Chosen() {
+	if widgets.MenuItem(m.Item("Move to New Window"), widgets.When(a.current != a.main && w.tabCount() == 1, "This is the only tab in this window")).Chosen() {
 		a.Post(func() { a.moveToWindow(tb, nil) })
 	}
 	if a.current != a.main && m.Item("Move to Main Window").Chosen() {
@@ -300,7 +300,7 @@ func (a *App) tabMenu(m *ui.Menu, w *window, g *panes.Group, tb widgets.Tab, i i
 		label, id string
 		d         panes.Direction
 	}{{"Split Right", keymap.SplitRight, panes.Right}, {"Split Down", keymap.SplitDown, panes.Down}} {
-		if keymap.Item(m.Item(s.label), s.id).Disabled(g.Tabs.Len() == 1 && !isQuery).Chosen() {
+		if widgets.MenuItem(keymap.Item(m.Item(s.label), s.id), widgets.When(g.Tabs.Len() == 1 && !isQuery, "Open another tab to split this pane")).Chosen() {
 			a.Post(func() {
 				g.Tabs.Select(tb)
 				a.splitTab(w, g, s.d)
@@ -314,7 +314,7 @@ func (a *App) tabMenu(m *ui.Menu, w *window, g *panes.Group, tb widgets.Tab, i i
 				if front := to.Tabs.Active(); front != nil {
 					label += " — " + front.Title()
 				}
-				if m.Item(label).Disabled(to == g).Chosen() {
+				if widgets.MenuItem(m.Item(label), widgets.When(to == g, "Already in this group")).Chosen() {
 					a.Post(func() { a.moveTabToGroup(w, tb, to, to.Tabs.Len()) })
 				}
 			}
@@ -328,12 +328,12 @@ func (a *App) tabMenu(m *ui.Menu, w *window, g *panes.Group, tb widgets.Tab, i i
 		*closed = tb
 	}
 	for _, bulk := range bulkCloses(tb, i) {
-		if m.Item(bulk.label).Disabled(!anyUnpinned(g, bulk.which)).Chosen() {
+		if widgets.MenuItem(m.Item(bulk.label), widgets.When(!anyUnpinned(g, bulk.which), "No unpinned tabs to close")).Chosen() {
 			a.closeTabs(g, bulk.which)
 		}
 	}
 	m.Separator()
-	if keymap.Item(m.Item("Reopen Closed Tab"), keymap.ReopenTab).Disabled(len(a.closedTabs) == 0).Chosen() {
+	if widgets.MenuItem(keymap.Item(m.Item("Reopen Closed Tab"), keymap.ReopenTab), widgets.When(len(a.closedTabs) == 0, "No closed tabs to reopen")).Chosen() {
 		a.Post(a.reopenTab)
 	}
 }

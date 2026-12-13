@@ -300,7 +300,7 @@ func (a *App) connFolderItems(m *ui.Menu, cn *connection.Conn) {
 			if path == "" {
 				label = topLevel
 			}
-			if m.Item(label).Disabled(path == cn.Config.Folder).Chosen() {
+			if widgets.MenuItem(m.Item(label), widgets.When(path == cn.Config.Folder, "Already in this folder")).Chosen() {
 				a.moveConnsToFolder(p, []string{cn.Config.ID}, path)
 			}
 		}

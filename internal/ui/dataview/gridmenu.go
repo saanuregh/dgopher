@@ -1,6 +1,7 @@
 package dataview
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/export"
 	"dgopher/internal/keymap"
+	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -155,7 +157,7 @@ func (g *Grid) editMenu(m *ui.Menu, src *Source, row, col int) {
 		defaultOK := slices.ContainsFunc(rows, func(r int) bool { return g.defaultAllowed(src, r) })
 		// ⌘⌫ deletes rows here, as on a Mac keyboard without Delete: DEFAULT
 		// has no key of its own.
-		if m.Item(cellLabel("Set to DEFAULT", "Set %d Cells to DEFAULT")).Disabled(!defaultOK).Chosen() {
+		if widgets.MenuItem(m.Item(cellLabel("Set to DEFAULT", "Set %d Cells to DEFAULT")), widgets.When(!defaultOK, "This database only allows DEFAULT on new rows")).Chosen() {
 			g.setSelectedDefault(src)
 		}
 		m.Separator()
@@ -238,7 +240,7 @@ func (g *Grid) showAllMenu(m *ui.Menu) {
 			n++
 		}
 	}
-	if m.Item(fmt.Sprintf("Show All Columns (%d hidden)", n)).Disabled(n == 0).Chosen() {
+	if widgets.MenuItem(m.Item(fmt.Sprintf("Show All Columns (%d hidden)", n)), widgets.When(n == 0, "No columns are hidden")).Chosen() {
 		clear(g.hidden)
 	}
 }
@@ -316,14 +318,14 @@ func (g *Grid) cellMenu(m *ui.Menu, a Host, src *Source, row, col int) {
 	if keymap.Item(m.Item("Advanced Copy…"), keymap.AdvancedCopy).Chosen() {
 		openAdvancedCopy(a, g, src)
 	}
-	editable := g.edits != nil && g.readOnly == ""
+	editWhy := cmp.Or(g.readOnly, widgets.When(g.edits == nil, "This result cannot be edited"))
 	if col != wholeRow && keymap.Item(m.Item("Edit Value…"), keymap.EditValue).Chosen() {
 		openValueEditor(a, g, src, row, col)
 	}
-	if keymap.Item(m.Item("Paste"), keymap.Paste).Disabled(!editable).Chosen() {
+	if widgets.MenuItem(keymap.Item(m.Item("Paste"), keymap.Paste), editWhy).Chosen() {
 		pasteInto(a, g, src, a.ReadClipboard(), pasteOptions{NullText: "NULL"})
 	}
-	if keymap.Item(m.Item("Advanced Paste…"), keymap.AdvancedPaste).Disabled(!editable).Chosen() {
+	if widgets.MenuItem(keymap.Item(m.Item("Advanced Paste…"), keymap.AdvancedPaste), editWhy).Chosen() {
 		openAdvancedPaste(a, g, src)
 	}
 	m.Submenu("Copy as", func(m *ui.Menu) {
@@ -335,7 +337,7 @@ func (g *Grid) cellMenu(m *ui.Menu, a Host, src *Source, row, col int) {
 		if m.Item("Plain Text Table").Chosen() {
 			a.WriteClipboard(g.copyText(a, src, "text"))
 		}
-		if m.Item("SQL IN List").Disabled(len(g.selectedCols(src)) != 1).Chosen() {
+		if widgets.MenuItem(m.Item("SQL IN List"), widgets.When(len(g.selectedCols(src)) != 1, "Select cells in a single column")).Chosen() {
 			inList, _ := g.copyInList(src)
 			a.WriteClipboard(inList)
 		}

@@ -2,6 +2,7 @@ package dataview
 
 import (
 	"dgopher/internal/keymap"
+	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -106,7 +107,7 @@ func (g *Grid) selectMenu(m *ui.Menu, src *Source, row, col int) {
 		if col != wholeRow && keymap.Item(m.Item("Select Matching Rows"), keymap.SelectMatching).Chosen() {
 			g.selectMatching(src, order, row, col)
 		}
-		if keymap.Item(m.Item("Select Changed Rows"), keymap.SelectChanged).Disabled(g.edits == nil || g.edits.count() == 0).Chosen() {
+		if widgets.MenuItem(keymap.Item(m.Item("Select Changed Rows"), keymap.SelectChanged), widgets.When(g.edits == nil || g.edits.count() == 0, "No pending edits")).Chosen() {
 			g.selectChanged(src, order)
 		}
 		if keymap.Item(m.Item("Invert Selection"), keymap.InvertSelection).Chosen() {

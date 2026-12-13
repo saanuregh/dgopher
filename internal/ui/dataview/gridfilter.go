@@ -213,7 +213,7 @@ func (g *Grid) orderMenu(m *ui.Menu, col int) {
 				g.sort = append(withoutSort(g.sort, id), ui.SortOrder{Column: id, Descending: true})
 			}
 		}
-		if m.Item("No Order").Disabled(len(g.sort) == 0).Chosen() {
+		if widgets.MenuItem(m.Item("No Order"), widgets.When(len(g.sort) == 0, "Rows are not sorted")).Chosen() {
 			g.sort = nil
 		}
 	})
