@@ -287,7 +287,7 @@ func (q *Tab) Run(mode RunMode) {
 				if q.nb == nil || q.nb.index(cl) < 0 {
 					return // the cell, or the notebook view, went meanwhile
 				}
-				q.focusCell(cl)
+				q.nb.focusCell(cl)
 			}
 			q.chartRun = chart
 			q.Run(mode)
@@ -296,8 +296,8 @@ func (q *Tab) Run(mode RunMode) {
 		return
 	}
 	if nb := q.nb; nb != nil {
-		q.focusCell(cl)
-		q.bindCell(cl)
+		nb.focusCell(cl)
+		nb.bindCell(cl)
 		nb.running, nb.startedAt = cl, time.Now()
 	}
 	q.settlePending(q.replaced(mode), func() { q.run(mode) })
@@ -494,7 +494,7 @@ func (q *Tab) review(an []safety.Statement) (safety.Verdict, bool) {
 // is on, which the question shows; run are those it runs: the same, or
 // a preview's rows without its count.
 func (q *Tab) runReviewed(v safety.Verdict, reviewed, run []safety.Statement, starts []int, explain *db.ExplainRun, prev *writePreview) {
-	if explain == nil && q.checkScanSize(reviewed, func() { q.runReviewed(v, reviewed, run, starts, explain, prev) }) {
+	if explain == nil && q.scan.check(reviewed, func() { q.runReviewed(v, reviewed, run, starts, explain, prev) }) {
 		return
 	}
 	cfg := &q.Conn.Config

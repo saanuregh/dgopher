@@ -67,7 +67,7 @@ func (q *Tab) Mark() string {
 // thread, and what may block runs on another goroutine.
 func (q *Tab) Close() {
 	q.closed = true
-	q.stopPathListing()
+	q.ac.stopPathListing()
 	if q.chat.Chat != nil {
 		q.chat.Close()
 	}

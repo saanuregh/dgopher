@@ -14,88 +14,87 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 )
 
-// notebookKeys handles the keys of the notebook's cells.
-func (q *Tab) notebookKeys(c *ui.Context) {
-	nb := q.nb
+// keys handles the keys of the notebook's cells.
+func (nb *notebook) keys(c *ui.Context) {
+	q := nb.q
 	at := nb.index(nb.focused)
 	switch {
 	case q.Editor.HasFocus() && q.pressed(c, keymap.RunCellAdvance):
 		cl := nb.focused
-		q.runCell(cl)
+		nb.runCell(cl)
 		if i := nb.index(cl); i == len(nb.cells)-1 {
-			q.addCell(i+1, false, "")
+			nb.addCell(i+1, false, "")
 		} else if i >= 0 {
-			q.focusCell(nb.cells[i+1])
+			nb.focusCell(nb.cells[i+1])
 		}
 	case q.pressed(c, keymap.RunCell):
-		q.runCell(nb.focused)
+		nb.runCell(nb.focused)
 	case q.pressed(c, keymap.RunAllCells):
-		q.runCells(nb.cells)
+		nb.runCells(nb.cells)
 	case q.pressed(c, keymap.RunCellsAbove) && at >= 0:
-		q.runCells(nb.cells[:at])
+		nb.runCells(nb.cells[:at])
 	case q.pressed(c, keymap.RunCellsBelow) && at >= 0:
-		q.runCells(nb.cells[at:])
+		nb.runCells(nb.cells[at:])
 	case q.pressed(c, keymap.AddCellAbove):
-		q.addCell(max(at, 0), false, "")
+		nb.addCell(max(at, 0), false, "")
 	case q.pressed(c, keymap.AddCellBelow):
-		q.addCell(at+1, false, "")
+		nb.addCell(at+1, false, "")
 	case q.pressed(c, keymap.DeleteCell):
-		q.deleteCell(nb.focused)
+		nb.deleteCell(nb.focused)
 	case q.pressed(c, keymap.MoveCellUp):
-		q.moveCell(-1)
+		nb.moveCell(-1)
 	case q.pressed(c, keymap.MoveCellDown):
-		q.moveCell(1)
+		nb.moveCell(1)
 	case q.pressed(c, keymap.CellToSQL):
-		q.changeCell(nb.focused, false)
+		nb.changeCell(nb.focused, false)
 	case q.pressed(c, keymap.CellToMarkdown):
-		q.changeCell(nb.focused, true)
+		nb.changeCell(nb.focused, true)
 	case q.pressed(c, keymap.ClearOutputs):
-		q.clearOutputs()
+		nb.clearOutputs()
 	case q.pressed(c, keymap.PreviousCell) && at > 0:
-		q.focusCell(nb.cells[at-1])
+		nb.focusCell(nb.cells[at-1])
 	case q.pressed(c, keymap.NextCell) && at >= 0 && at < len(nb.cells)-1:
-		q.focusCell(nb.cells[at+1])
+		nb.focusCell(nb.cells[at+1])
 	}
 }
 
-// notebookBar is the notebook's toolbar.
-func (q *Tab) notebookBar(c *ui.Context) {
-	nb := q.nb
+// bar is the notebook's toolbar.
+func (nb *notebook) bar(c *ui.Context) {
+	q := nb.q
 	if q.Running && widgets.Lasted(c, q.StartedAt) {
 		q.stopButton(c, "Stop the running cell; the cells after it do not run")
 	} else if q.runButton(c, "Run Cell", keymap.Hint("Run the cell", keymap.RunCellAdvance)) {
-		q.runCell(nb.focused)
+		nb.runCell(nb.focused)
 	}
 	if widgets.ToolButton(c.Key("run-all"), widgets.IconLayers, "Run All", keymap.Hint("Run every cell, from the first", keymap.RunAllCells)).Clicked() {
-		q.runCells(nb.cells)
+		nb.runCells(nb.cells)
 	}
 	if widgets.ToolButton(c.Key("add-sql"), widgets.IconPlus, "SQL", keymap.Hint("Add a SQL cell below", keymap.AddCellBelow)).Clicked() {
-		q.addCell(nb.index(nb.focused)+1, false, "")
+		nb.addCell(nb.index(nb.focused)+1, false, "")
 	}
 	if widgets.ToolButton(c.Key("add-md"), widgets.IconText, "Markdown", "Add a Markdown cell below").Clicked() {
-		q.addCell(nb.index(nb.focused)+1, true, "")
+		nb.addCell(nb.index(nb.focused)+1, true, "")
 	}
 	if widgets.ToolButton(c.Key("clear"), widgets.IconTrash, "Clear", keymap.Hint("Clear every cell's results", keymap.ClearOutputs)).Clicked() {
-		q.clearOutputs()
+		nb.clearOutputs()
 	}
 }
 
-// notebookView shows the cells, one under the other.
-func (q *Tab) notebookView(c *ui.Context) {
-	q.syncNotebook()
-	nb := q.nb
+// view shows the cells, one under the other.
+func (nb *notebook) view(c *ui.Context) {
+	nb.sync()
 	pal := widgets.PaletteOf(c)
 	ui.Scroll(c.Key("cells")).Grow(1).Children(func() {
 		ui.Column(c).Padding(12, 16, 24, 8).Gap(10).Children(func() {
 			for _, cl := range slices.Clone(nb.cells) {
-				q.cellView(c, cl)
+				nb.cellView(c, cl)
 			}
 			ui.Row(c).Gap(8).Padding(0, 0, 0, 52).Children(func() {
 				if ui.Button(c, "+ SQL").Tooltip("Add a SQL cell at the end").Clicked() {
-					q.addCell(len(nb.cells), false, "")
+					nb.addCell(len(nb.cells), false, "")
 				}
 				if ui.Button(c, "+ Markdown").Tooltip("Add a Markdown cell at the end").Clicked() {
-					q.addCell(len(nb.cells), true, "")
+					nb.addCell(len(nb.cells), true, "")
 				}
 				ui.Spacer(c)
 				ui.Text(c, keymap.Hint("Run a cell and go on", keymap.RunCellAdvance)).FontSize(widgets.TextSmall).TextColor(pal.Muted)
@@ -106,10 +105,10 @@ func (q *Tab) notebookView(c *ui.Context) {
 
 // cellView shows a cell: its run's number and button, its SQL or
 // Markdown, its actions, and under it what its last run brought.
-func (q *Tab) cellView(c *ui.Context, cl *cell) {
+func (nb *notebook) cellView(c *ui.Context, cl *cell) {
+	q := nb.q
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
-	nb := q.nb
 	focused := nb.focused == cl
 	running := q.Running && nb.running == cl
 	queued := slices.Contains(nb.queue, cl)
@@ -138,7 +137,7 @@ func (q *Tab) cellView(c *ui.Context, cl *cell) {
 						q.stop()
 					}
 				} else if widgets.Clicked(widgets.IconButton(c.Key("run"), widgets.IconPlay, "Run the cell"), widgets.When(q.Running, "Another cell is running")) {
-					q.runCell(cl)
+					nb.runCell(cl)
 				}
 			}
 		})
@@ -158,12 +157,12 @@ func (q *Tab) cellView(c *ui.Context, cl *cell) {
 		}
 		body.Children(func() {
 			if cl.markdown {
-				q.markdownCell(c, cl)
+				nb.markdownCell(c, cl)
 			} else {
-				q.sqlCell(c, cl)
+				nb.sqlCell(c, cl)
 			}
 			if focused || row.Hovered() {
-				q.cellActions(c, cl)
+				nb.cellActions(c, cl)
 			}
 		})
 	})
@@ -171,35 +170,35 @@ func (q *Tab) cellView(c *ui.Context, cl *cell) {
 
 // cellActions are a cell's actions, at its top right while it is focused
 // or pointed at.
-func (q *Tab) cellActions(c *ui.Context, cl *cell) {
+func (nb *notebook) cellActions(c *ui.Context, cl *cell) {
 	th := c.Theme()
 	ui.Row(c.Key("actions")).Absolute().Top(3).Right(6).Gap(1).Padding(1, 2).Radius(widgets.RadiusMedium).Background(th.Background).Border(1, th.Border).Children(func() {
 		if widgets.IconButton(c.Key("up"), widgets.IconArrowUp, "Move Cell Up").Tooltip(keymap.Hint("Move up", keymap.MoveCellUp)).Clicked() {
-			q.focusCell(cl)
-			q.moveCell(-1)
+			nb.focusCell(cl)
+			nb.moveCell(-1)
 		}
 		if widgets.IconButton(c.Key("down"), widgets.IconArrowDown, "Move Cell Down").Tooltip(keymap.Hint("Move down", keymap.MoveCellDown)).Clicked() {
-			q.focusCell(cl)
-			q.moveCell(1)
+			nb.focusCell(cl)
+			nb.moveCell(1)
 		}
 		kind, tip := widgets.IconText, keymap.Hint("Change to Markdown", keymap.CellToMarkdown)
 		if cl.markdown {
 			kind, tip = widgets.IconCode, keymap.Hint("Change to SQL", keymap.CellToSQL)
 		}
 		if widgets.IconButton(c.Key("kind"), kind, "Change Cell Kind").Tooltip(tip).Clicked() {
-			q.changeCell(cl, !cl.markdown)
+			nb.changeCell(cl, !cl.markdown)
 		}
 		if widgets.IconButton(c.Key("delete"), widgets.IconTrash, "Delete Cell").Tooltip(keymap.Hint("Delete the cell", keymap.DeleteCell)).Clicked() {
-			q.deleteCell(cl)
+			nb.deleteCell(cl)
 		}
 	})
 }
 
 // sqlCell shows a SQL cell's editor, as tall as its lines, and its
 // results.
-func (q *Tab) sqlCell(c *ui.Context, cl *cell) {
+func (nb *notebook) sqlCell(c *ui.Context, cl *cell) {
+	q := nb.q
 	a := q.a
-	nb := q.nb
 	ed := cl.ed
 	font := a.Settings().EditorFont
 	lines := strings.Count(ed.Text(), "\n") + 1
@@ -224,25 +223,27 @@ func (q *Tab) sqlCell(c *ui.Context, cl *cell) {
 		ed.WantFocus = ed.WantFocus || waits
 	})
 	if ed.HasFocus() && !cl.hadFocus && nb.focused != cl {
-		q.focusCell(cl)
+		nb.focusCell(cl)
 	}
 	cl.hadFocus = ed.HasFocus()
 	if focused && q.Editor == ed {
-		q.trackSnippet()
-		q.completionKeys(c)
+		if q.snippet != nil && !q.snippet.track(ed) {
+			q.snippet = nil
+		}
+		q.ac.keys(c)
 		q.problemBar(c)
 		q.vimBar(c)
 	}
-	q.cellResultsView(c, cl)
+	nb.cellResultsView(c, cl)
 }
 
 // cellResultsView shows what a SQL cell's last run brought: its results,
 // a result tab for each when there are several, and what ran without
 // rows.
-func (q *Tab) cellResultsView(c *ui.Context, cl *cell) {
+func (nb *notebook) cellResultsView(c *ui.Context, cl *cell) {
+	q := nb.q
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
-	nb := q.nb
 	results, idx, messages := cl.set.results, cl.set.resultIdx, cl.set.messages
 	running := q.Running && nb.running == cl
 	if len(results) == 0 && len(messages) == 0 && !running {
@@ -302,9 +303,8 @@ func (q *Tab) resultHeight(r *result) float32 {
 
 // markdownCell shows a Markdown cell as it reads; focused and clicked, or
 // new, as text to edit.
-func (q *Tab) markdownCell(c *ui.Context, cl *cell) {
+func (nb *notebook) markdownCell(c *ui.Context, cl *cell) {
 	pal := widgets.PaletteOf(c)
-	nb := q.nb
 	if cl.editing {
 		ui.Column(c).Padding(6).Gap(6).Children(func() {
 			area := ui.TextArea(c.Key("md"), &cl.md).Label("Markdown").Font(widgets.MonoFont).MinHeight(64).FillWidth()

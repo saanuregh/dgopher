@@ -67,7 +67,7 @@ func (q *Tab) runTools(c *ui.Context) {
 	// one leaves it as it is. A notebook has its own.
 	switch {
 	case q.nb != nil:
-		q.notebookBar(c)
+		q.nb.bar(c)
 	case q.Running && widgets.Lasted(c, q.StartedAt):
 		q.stopButton(c, "Stop the running statement")
 	default:

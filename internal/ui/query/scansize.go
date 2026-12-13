@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"dgopher/internal/cloudstorage"
+	"dgopher/internal/connection"
+	"dgopher/internal/db"
 	"dgopher/internal/keymap"
 	"dgopher/internal/safety"
 	"dgopher/internal/ui/host"
@@ -38,6 +40,7 @@ type ScanSize struct {
 
 // scanCheck is what a tab knows of its statements' cloud files.
 type scanCheck struct {
+	q *Tab
 	// asked is set once the tab's question was answered Run: it asks no
 	// more.
 	asked bool
@@ -80,7 +83,7 @@ func (q *Tab) runButton(c *ui.Context, label, tip string) bool {
 	if q.scan.sizing && widgets.Lasted(c, q.scan.sizingSince) {
 		b := widgets.TimedToolButton(c.Key("run"), widgets.IconStop, "Stop", keymap.Hint("Stop sizing the cloud files; the run does not start", keymap.CancelQuery), c.Theme().Danger, q.scan.sizingSince)
 		if b.Clicked() {
-			q.cancelSizing()
+			q.scan.cancel()
 		}
 		ui.Text(c, sizingLabel).FontSize(widgets.TextSmall).TextColor(widgets.PaletteOf(c).Muted)
 		return false
@@ -95,14 +98,15 @@ func (q *Tab) runButton(c *ui.Context, label, tip string) bool {
 	return b.Clicked()
 }
 
-// checkScanSize sizes, before a run, the cloud files its statements
-// name, then runs then: at once when the total is within the limit or
-// unknown, after asking when over it. It returns false, sizing nothing,
-// when the run goes on as it is: a connection without cloud access, or
-// no cloud URL, as most statements, adds no round trip.
-func (q *Tab) checkScanSize(stmts []safety.Statement, then func()) bool {
-	if q.scan.pass {
-		q.scan.pass = false
+// check sizes, before a run, the cloud files its statements name, then
+// runs then: at once when the total is within the limit or unknown,
+// after asking when over it. It returns false, sizing nothing, when the
+// run goes on as it is: a connection without cloud access, or no cloud
+// URL, as most statements, adds no round trip.
+func (sc *scanCheck) check(stmts []safety.Statement, then func()) bool {
+	q := sc.q
+	if sc.pass {
+		sc.pass = false
 		return false
 	}
 	cs := q.a.CloudScan(q.Conn)
@@ -124,30 +128,30 @@ func (q *Tab) checkScanSize(stmts []safety.Statement, then func()) bool {
 		return true
 	}
 	ctx, stop := context.WithCancel(context.Background())
-	q.scan.sizingRun++
-	q.scan.sizing, q.scan.sizingSince, q.scan.stopSizing = true, time.Now(), stop
-	id := q.scan.sizingRun
+	sc.sizingRun++
+	sc.sizing, sc.sizingSince, sc.stopSizing = true, time.Now(), stop
+	id := sc.sizingRun
 	cn := q.Conn
 	var cl *cell
 	if q.nb != nil {
 		cl = q.nb.running
 	}
 	go func() {
-		defer host.RecoverBackground(q.a.Post, q.a.ShowReport, func() { q.endSizing(id) })
+		defer host.RecoverBackground(q.a.Post, q.a.ShowReport, func() { sc.end(id) })
 		sizes := cs.Estimate(ctx, urls)
 		q.a.Post(func() {
-			if !q.endSizing(id) {
+			if !sc.end(id) {
 				return // stopped
 			}
 			if q.closed || q.Conn != cn {
 				return
 			}
-			if q.scan.sizes == nil {
-				q.scan.sizes = map[string]ScanSize{}
+			if sc.sizes == nil {
+				sc.sizes = map[string]ScanSize{}
 			}
 			var total int64
 			for i, u := range urls {
-				q.scan.sizes[u] = sizes[i]
+				sc.sizes[u] = sizes[i]
 				total += sizes[i].Bytes
 			}
 			run := func() {
@@ -155,15 +159,15 @@ func (q *Tab) checkScanSize(stmts []safety.Statement, then func()) bool {
 				if !q.resumeCell(cl) {
 					return
 				}
-				q.scan.pass = true
+				sc.pass = true
 				then()
 			}
-			if q.scan.asked || total <= cs.Limit {
+			if sc.asked || total <= cs.Limit {
 				run()
 				return
 			}
-			q.askScanSize(cs, stmts, urls, sizes, total, func() {
-				q.scan.asked = true
+			askScanSize(q.a, q.Conn, cs, stmts, urls, sizes, total, func() {
+				sc.asked = true
 				run()
 			})
 		})
@@ -171,31 +175,31 @@ func (q *Tab) checkScanSize(stmts []safety.Statement, then func()) bool {
 	return true
 }
 
-// endSizing ends sizing id, reporting false when it was stopped, or
-// another began since.
-func (q *Tab) endSizing(id int) bool {
-	if id != q.scan.sizingRun || !q.scan.sizing {
+// end ends sizing id, reporting false when it was stopped, or another
+// began since.
+func (sc *scanCheck) end(id int) bool {
+	if id != sc.sizingRun || !sc.sizing {
 		return false
 	}
-	q.scan.stopSizing()
-	q.scan.sizing, q.scan.stopSizing = false, nil
+	sc.stopSizing()
+	sc.sizing, sc.stopSizing = false, nil
 	return true
 }
 
-// cancelSizing stops the sizing going on: its run does not start, and in
-// a notebook the cells after it do not run.
-func (q *Tab) cancelSizing() {
-	if !q.endSizing(q.scan.sizingRun) {
+// cancel stops the sizing going on: its run does not start, and in a
+// notebook the cells after it do not run.
+func (sc *scanCheck) cancel() {
+	if !sc.end(sc.sizingRun) {
 		return
 	}
-	if nb := q.nb; nb != nil {
+	if nb := sc.q.nb; nb != nil {
 		nb.queue, nb.running = nil, nil
 	}
-	q.chartSkipped()
+	sc.q.chartSkipped()
 }
 
 // askScanSize asks before a run reads total bytes of cloud files.
-func (q *Tab) askScanSize(cs *CloudScan, stmts []safety.Statement, urls []string, sizes []ScanSize, total int64, run func()) {
+func askScanSize(a Host, cn *connection.Conn, cs *CloudScan, stmts []safety.Statement, urls []string, sizes []ScanSize, total int64, run func()) {
 	var lines []string
 	for i, u := range urls {
 		if sizes[i].Why == "" {
@@ -210,7 +214,7 @@ func (q *Tab) askScanSize(cs *CloudScan, stmts []safety.Statement, urls []string
 		note += " Signed by " + by + "."
 	}
 	title := "Run on " + widgets.HumanBytes(total) + " of cloud files?"
-	r := q.a.AskConfirm(q.Conn, safety.Verdict{Reasons: lines}, title, "Run", statementsPreview(stmts), run)
+	r := a.AskConfirm(cn, safety.Verdict{Reasons: lines}, title, "Run", statementsPreview(stmts), run)
 	r.Notes, r.Harmless, r.NoBand = []string{note}, true, true
 }
 
@@ -241,15 +245,14 @@ func statementsPreview(stmts []safety.Statement) string {
 	return preview
 }
 
-// cloudNote draws, in a result's footer, what its statement read from
-// the cloud: the scheme, the files counted and the signer, and whether
-// the size went unchecked; nil for a statement that names no cloud URL.
-func (q *Tab) cloudNote(sql string) func(c *ui.Context) {
-	cs := q.a.CloudScan(q.Conn)
+// note draws, in a result's footer, what its statement read from the
+// cloud: the scheme, the files counted and the signer, and whether the
+// size went unchecked; nil for a statement that names no cloud URL.
+func (sc *scanCheck) note(cs *CloudScan, engine db.Engine, sql string) func(c *ui.Context) {
 	if cs == nil {
 		return nil
 	}
-	urls := cloudstorage.URLsIn(q.Conn.Config.Engine, sql)
+	urls := cloudstorage.URLsIn(engine, sql)
 	if len(urls) == 0 {
 		return nil
 	}
@@ -258,7 +261,7 @@ func (q *Tab) cloudNote(sql string) func(c *ui.Context) {
 	var why []string
 	counted := true
 	for _, u := range urls {
-		s, ok := q.scan.sizes[u]
+		s, ok := sc.sizes[u]
 		switch {
 		case !ok:
 			counted = false

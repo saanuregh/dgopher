@@ -87,7 +87,7 @@ func (q *Tab) planView(c *ui.Context, r *result) {
 		case planRows:
 			r.view.View(c)
 		case planFlame:
-			q.flameView(c, r)
+			flameView(c, r)
 		case planCompare:
 			q.compareView(c, r)
 		default:
@@ -98,7 +98,7 @@ func (q *Tab) planView(c *ui.Context, r *result) {
 						treeView(c, r.plan, &r.planSel)
 					})
 				})
-				q.stepView(c, r)
+				stepView(c, r)
 			})
 		}
 	})
@@ -255,7 +255,7 @@ func shareColor(th *ui.Theme, share float64) ui.Color {
 }
 
 // stepView shows everything the engine tells of the step chosen.
-func (q *Tab) stepView(c *ui.Context, r *result) {
+func stepView(c *ui.Context, r *result) {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	ui.Scroll(c).Width(340).BorderWidth(0, 0, 0, 1).BorderColor(th.Border).Children(func() {
@@ -278,7 +278,7 @@ func (q *Tab) stepView(c *ui.Context, r *result) {
 
 // flameView draws the plan as an icicle: each step as wide as its share
 // of the query, under the step taking its rows.
-func (q *Tab) flameView(c *ui.Context, r *result) {
+func flameView(c *ui.Context, r *result) {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	metric, unit := planMetric(r.plan)

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"dgopher/internal/project"
+	"dgopher/internal/ui/editor"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -128,61 +129,54 @@ type snippetSession struct {
 func (q *Tab) InsertSnippet(sql string) {
 	e := q.Editor
 	start, end := e.Selection()
-	q.insertSnippetAt(start, end, sql)
+	q.snippet = startSnippet(e, start, end, sql)
 	e.WantFocus = true
 }
 
-func (q *Tab) insertSnippetAt(start, end int, sql string) {
+func startSnippet(e *editor.Editor, start, end int, sql string) *snippetSession {
 	text, fields := expandSnippet(sql)
-	e := q.Editor
 	e.Replace(start, end, text)
-	q.snippet = nil
 	if len(fields) == 0 {
-		return
+		return nil
 	}
 	for i := range fields {
 		fields[i].start += start
 		fields[i].end += start
 	}
-	q.snippet = &snippetSession{fields: fields, length: len(e.Text()), version: e.State.Buffer.Version()}
-	q.selectField(0)
+	s := &snippetSession{fields: fields, length: len(e.Text()), version: e.State.Buffer.Version()}
+	if !s.selectField(e, 0) {
+		return nil
+	}
+	return s
 }
 
-func (q *Tab) selectField(i int) {
-	s := q.snippet
+func (s *snippetSession) selectField(e *editor.Editor, i int) bool {
 	s.at = i
 	f := s.fields[i]
-	q.Editor.Select(f.start, f.end)
-	if i == len(s.fields)-1 && f.start == f.end {
-		q.snippet = nil // the end: nothing more to fill in
-	}
+	e.Select(f.start, f.end)
+	return i != len(s.fields)-1 || f.start != f.end // false at the end: nothing more to fill in
 }
 
-// trackSnippet follows the text typed into the field: the fields after
-// it move by what it grew. An edit elsewhere ends the session.
-func (q *Tab) trackSnippet() {
-	s := q.snippet
-	if s == nil {
-		return
-	}
-	e := q.Editor
+// track follows the text typed into the field: the fields after it move
+// by what it grew. It reports false when an edit elsewhere ends the
+// session.
+func (s *snippetSession) track(e *editor.Editor) bool {
 	v := e.State.Buffer.Version()
 	if v == s.version {
-		return
+		return true
 	}
 	s.version = v
 	length := len(e.Text())
 	delta := length - s.length
 	if delta == 0 {
-		return
+		return true
 	}
 	s.length = length
 	f := &s.fields[s.at]
 	oldEnd := f.end
 	caret, _ := e.Selection()
 	if caret < f.start || caret > oldEnd+delta || oldEnd+delta < f.start {
-		q.snippet = nil
-		return
+		return false
 	}
 	f.end += delta
 	for i := range s.fields {
@@ -191,28 +185,27 @@ func (q *Tab) trackSnippet() {
 			s.fields[i].end += delta
 		}
 	}
+	return true
 }
 
-// snippetKey takes Tab, Shift+Tab and Escape while a snippet's fields are
-// being filled in, and the completions do not show: their Tab accepts.
-func (q *Tab) snippetKey(ev ui.InputEvent) bool {
-	s := q.snippet
-	if s == nil || ev.Kind != ui.InputKeyDown || q.Editor.State.CompletionsOpen() {
-		return false
+// key takes Tab, Shift+Tab and Escape while a snippet's fields are being
+// filled in, and the completions do not show: their Tab accepts. keep
+// reports whether the session stays active.
+func (s *snippetSession) key(e *editor.Editor, ev ui.InputEvent) (handled, keep bool) {
+	if ev.Kind != ui.InputKeyDown || e.State.CompletionsOpen() {
+		return false, true
 	}
 	switch mods, key := ev.Mods, ev.Key; {
 	case key == ui.KeyTab && mods == 0:
 		if s.at+1 < len(s.fields) {
-			q.selectField(s.at + 1)
-		} else {
-			q.snippet = nil
+			return true, s.selectField(e, s.at+1)
 		}
+		return true, false
 	case key == ui.KeyTab && mods == ui.Shift && s.at > 0:
-		q.selectField(s.at - 1)
+		return true, s.selectField(e, s.at-1)
 	case key == ui.KeyEscape && mods == 0:
-		q.snippet = nil
+		return true, false
 	default:
-		return false
+		return false, true
 	}
-	return true
 }

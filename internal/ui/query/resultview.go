@@ -53,7 +53,7 @@ func (q *Tab) newView(res *result, c *db.Cursor, rows [][]any, done bool, stop c
 		SessionReset:   q.rereadSchema,
 		Rerun:          func() { q.rerun(s) },
 		Bars:           q.previewBar(res),
-		Note:           q.cloudNote(s.SQL),
+		Note:           q.scan.note(q.a.CloudScan(q.Conn), q.Conn.Config.Engine, s.SQL),
 	})
 	if res.preview != nil {
 		v.SetTint(res.preview.tint)

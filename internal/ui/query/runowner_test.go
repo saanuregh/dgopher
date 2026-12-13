@@ -26,7 +26,7 @@ func TestNotebookReadAgainDuringRun(t *testing.T) {
 	first, second := q.nb.cells[0], q.nb.cells[1]
 	// Two runs of the first cell, both pinned.
 	for range 2 {
-		q.runCell(first)
+		q.nb.runCell(first)
 		testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running })
 		for _, r := range q.results {
 			r.pinned = true
@@ -35,7 +35,7 @@ func TestNotebookReadAgainDuringRun(t *testing.T) {
 	if len(q.results) != 2 {
 		t.Fatalf("pinned %d results", len(q.results))
 	}
-	q.runCell(first)
+	q.nb.runCell(first)
 	if !q.Running {
 		t.Fatal("the run did not start at once")
 	}
@@ -53,7 +53,7 @@ func TestNotebookReadAgainDuringRun(t *testing.T) {
 		}
 	}
 	// The next run of a cell shows its own results alone.
-	q.runCell(q.nb.cells[0])
+	q.nb.runCell(q.nb.cells[0])
 	testutil.WaitFor(t, tt, "the new cell's run", func() bool { return !q.Running && q.nb.cells[0].count > 0 })
 	if len(q.results) != 1 || q.results[0].sql != "SELECT 11 AS eleven" {
 		t.Fatalf("results %d: %q", len(q.results), q.results[0].sql)
@@ -70,7 +70,7 @@ func TestRunAllPastPinnedError(t *testing.T) {
 	q.ToggleNotebook()
 	tt.Frame()
 	first, second := q.nb.cells[0], q.nb.cells[1]
-	q.runCell(first)
+	q.nb.runCell(first)
 	testutil.WaitFor(t, tt, "the failing run", func() bool { return !q.Running && first.count > 0 })
 	if len(q.results) != 1 || q.results[0].err == "" {
 		t.Fatalf("results %d", len(q.results))
@@ -78,7 +78,7 @@ func TestRunAllPastPinnedError(t *testing.T) {
 	q.results[0].pinned = true
 	first.ed.SetText("SELECT 1 AS one;")
 	tt.Frame()
-	q.runCells(q.nb.cells)
+	q.nb.runCells(q.nb.cells)
 	testutil.WaitFor(t, tt, "Run All's end", func() bool { return !q.Running && q.nb.running == nil && len(q.nb.queue) == 0 })
 	if second.count == 0 {
 		t.Fatal("Run All stopped at the pinned error of an earlier run")
@@ -87,7 +87,7 @@ func TestRunAllPastPinnedError(t *testing.T) {
 	first.ed.SetText("SELECT * FROM missing;")
 	tt.Frame()
 	ran := second.count
-	q.runCells(q.nb.cells)
+	q.nb.runCells(q.nb.cells)
 	testutil.WaitFor(t, tt, "Run All's end", func() bool { return !q.Running && q.nb.running == nil && len(q.nb.queue) == 0 })
 	if second.count != ran {
 		t.Fatal("Run All went past a cell failing now")
@@ -193,7 +193,7 @@ func TestDroppedCellRunBindsNowhere(t *testing.T) {
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1100, 800, text)
 	q.ToggleNotebook()
 	tt.Frame()
-	q.runCell(q.nb.cells[0])
+	q.nb.runCell(q.nb.cells[0])
 	if !q.Running {
 		t.Fatal("the run did not start at once")
 	}
@@ -248,7 +248,7 @@ func TestRunAllPastDroppedCell(t *testing.T) {
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1100, 800, text)
 	q.ToggleNotebook()
 	tt.Frame()
-	q.runCells(q.nb.cells)
+	q.nb.runCells(q.nb.cells)
 	if !q.Running {
 		t.Fatal("Run All did not start at once")
 	}

@@ -100,30 +100,31 @@ func bucketPathAt(text string, caret int, d sqltext.Dialect) (folder string, at 
 // a cloud URL's literal at the caret, from the folder's listing; one not
 // listed yet is listed once typing pauses. It reports false, doing
 // nothing, when the caret is not in such a literal.
-func (q *Tab) suggestPath(text string, caret int) bool {
+func (ac *completion) suggestPath(text string, caret int) bool {
+	q := ac.q
 	folder, at, ok := bucketPathAt(text, caret, q.Editor.Dialect)
 	if !ok {
-		q.stopPathListing()
+		ac.stopPathListing()
 		return false
 	}
 	paths, state := q.a.BucketPaths(q.Conn, folder, false)
 	switch state {
 	case ListingDone:
-		q.stopPathListing()
-		q.showPaths(at, folder, paths)
+		ac.stopPathListing()
+		ac.showPaths(at, folder, paths)
 	case ListingNotStarted, ListingRunning:
-		q.show(-1, nil)
-		q.listAfterPause(folder, state == ListingRunning)
+		ac.show(-1, nil)
+		ac.listAfterPause(folder, state == ListingRunning)
 	default:
-		q.stopPathListing()
-		q.show(-1, nil)
+		ac.stopPathListing()
+		ac.show(-1, nil)
 	}
 	return true
 }
 
 // showPaths shows a folder's paths, folders first, as completions of the
 // segment typed from at.
-func (q *Tab) showPaths(at int, folder string, paths []BucketPath) {
+func (ac *completion) showPaths(at int, folder string, paths []BucketPath) {
 	items := make([]suggestion, len(paths))
 	for i, p := range paths {
 		it := suggestion{text: p.Name, label: p.Name, kind: "file"}
@@ -134,17 +135,18 @@ func (q *Tab) showPaths(at int, folder string, paths []BucketPath) {
 		}
 		items[i] = it
 	}
-	q.ac.pathsOf = folder
-	q.show(at, items)
+	ac.pathsOf = folder
+	ac.show(at, items)
 }
 
 // listAfterPause waits for typing in folder to pause, then has it
 // listed. Typing again in the same folder restarts the wait; a listing
 // already running is waited for.
-func (q *Tab) listAfterPause(folder string, running bool) {
-	p := &q.ac.path
+func (ac *completion) listAfterPause(folder string, running bool) {
+	q := ac.q
+	p := &ac.path
 	if p.folder != folder {
-		q.stopPathListing()
+		ac.stopPathListing()
 		p.folder = folder
 	}
 	if running || p.due {
@@ -166,14 +168,14 @@ func (q *Tab) listAfterPause(folder string, running bool) {
 
 // stopPathListing ends the wait for a folder's listing: its pause, and
 // its listing when the tab started it and it runs.
-func (q *Tab) stopPathListing() {
-	p := &q.ac.path
+func (ac *completion) stopPathListing() {
+	p := &ac.path
 	if p.timer != nil {
 		p.timer.Stop()
 		p.timer = nil
 	}
 	if p.started {
-		q.a.StopBucketListing(q.Conn, p.folder)
+		ac.q.a.StopBucketListing(ac.q.Conn, p.folder)
 	}
 	p.folder, p.due, p.started = "", false, false
 	p.gen++
@@ -184,22 +186,23 @@ func (q *Tab) stopPathListing() {
 // in it; else waited for no more. After a "/" typed in a cloud URL's
 // literal, which the editor does not complete after, it completes the
 // folder the "/" ends.
-func (q *Tab) pathKeys() {
-	p := &q.ac.path
+func (ac *completion) pathKeys() {
+	q := ac.q
+	p := &ac.path
 	e := q.Editor
 	if p.folder != "" {
 		folder, at, ok := bucketPathAt(e.Text(), e.Caret(), e.Dialect)
 		switch {
 		case !ok || folder != p.folder || !e.HasFocus():
-			q.stopPathListing()
+			ac.stopPathListing()
 		case p.timer == nil:
 			ask := p.due && !p.started
 			switch paths, state := q.a.BucketPaths(q.Conn, folder, ask); state {
 			case ListingDone:
 				p.started = false
-				q.stopPathListing()
-				q.ac.retry = false
-				q.showPaths(at, folder, paths)
+				ac.stopPathListing()
+				ac.retry = false
+				ac.showPaths(at, folder, paths)
 			case ListingRunning:
 				p.started = p.started || ask
 			case ListingNotStarted:
@@ -207,13 +210,13 @@ func (q *Tab) pathKeys() {
 				case p.started:
 					// Stopped by the user, or failed: listed again only
 					// after more typing.
-					q.stopPathListing()
+					ac.stopPathListing()
 				case !p.due:
 					// The listing waited for, another's, stopped.
-					q.listAfterPause(folder, false)
+					ac.listAfterPause(folder, false)
 				}
 			case ListingNone:
-				q.stopPathListing()
+				ac.stopPathListing()
 			}
 		}
 	}
@@ -223,7 +226,7 @@ func (q *Tab) pathKeys() {
 		caret := e.Caret()
 		if edited && e.HasFocus() && caret > 0 && e.State.Buffer.Slice(caret-1, caret) == "/" && !e.State.CompletionsOpen() {
 			if _, _, ok := bucketPathAt(e.Text(), caret, e.Dialect); ok {
-				q.suggest(caret, true)
+				ac.suggest(caret, true)
 			}
 		}
 	}
@@ -231,19 +234,19 @@ func (q *Tab) pathKeys() {
 
 // acceptPath inserts a path accepted: a folder completes inside it at
 // once, as path completion does.
-func (q *Tab) acceptPath(it code.Completion, start, end int) bool {
+func (ac *completion) acceptPath(it code.Completion, start, end int) bool {
 	if !strings.HasSuffix(it.Label, "/") {
 		return false
 	}
-	q.typeAtCarets(start, end, func(int) (string, int, int) { return it.Label, len(it.Label), len(it.Label) })
-	q.suggest(q.Editor.Caret(), true)
+	typeAtCarets(ac.q.Editor, start, end, func(int) (string, int, int) { return it.Label, len(it.Label), len(it.Label) })
+	ac.suggest(ac.q.Editor.Caret(), true)
 	return true
 }
 
-// renderCompletions builds the editor's completions as it would, but for
-// a cloud folder's paths, which show a folder's or a file's icon.
-func (q *Tab) renderCompletions(c *ui.Context, panel ui.Element, m *code.CompletionMenu) {
-	if q.ac.pathsOf == "" {
+// render builds the editor's completions as it would, but for a cloud
+// folder's paths, which show a folder's or a file's icon.
+func (ac *completion) render(c *ui.Context, panel ui.Element, m *code.CompletionMenu) {
+	if ac.pathsOf == "" {
 		code.DefaultCompletions(c, panel, m)
 		return
 	}

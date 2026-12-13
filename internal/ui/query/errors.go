@@ -103,8 +103,10 @@ func (q *Tab) goToError(r *result) {
 	if at < 0 {
 		return
 	}
-	if cl := q.cellOf(r); cl != nil && !cl.markdown {
-		q.focusCell(cl) // its start is in its cell's text
+	if nb := q.nb; nb != nil {
+		if cl := nb.cellOf(r); cl != nil && !cl.markdown {
+			nb.focusCell(cl) // its start is in its cell's text
+		}
 	}
 	text := q.Editor.Text()
 	end := at

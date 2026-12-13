@@ -195,16 +195,16 @@ A SQL editor tab (`query.Tab`) shows as a script or as a notebook
 to: the script's, or the focused cell's, so completion, cards, find,
 format and the run keys work in a cell unchanged. `Tab.script` holds the
 file's text in both views; the notebook joins its cells into it
-(`syncNotebook`) and reads them again when it changes otherwise, as on
+(`notebook.sync`) and reads them again when it changes otherwise, as on
 disk.
 
 Every cell runs on the tab's one session through the same `Run`. A run
-first binds the cell (`bindCell`): its results become `Tab.results`, which
+first binds the cell (`notebook.bindCell`): its results become `Tab.results`, which
 the run replaces and appends to, and the cell bound before keeps its own.
 Checks that mean every result, such as pending changes, busy results or
 open cursors, read `allResults`; a run cuts short the cursors other cells
 still read, as the session runs one statement at a time. Run All advances
-from the run's end (`cellRunEnded`), never from the view.
+from the run's end (`notebook.runEnded`), never from the view.
 
 ### AI chat
 
