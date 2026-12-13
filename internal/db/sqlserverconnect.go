@@ -95,7 +95,10 @@ func sqlserverParams(cfg Config, ep endpoint, tc *tls.Config) (msdsn.Config, err
 	// local address.
 	if tc == nil {
 		// disable: the login's TLS, unverified, as prefer's.
-		tc = &tls.Config{InsecureSkipVerify: true, ServerName: cfg.Host}
+		tc, err = serverTLS(&Config{TLS: TLSPrefer}, cfg.Host)
+		if err != nil {
+			return msdsn.Config{}, err
+		}
 	}
 	p.TLSConfig = tc
 	p.TrustServerCertificate = tc.InsecureSkipVerify
