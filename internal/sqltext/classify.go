@@ -19,10 +19,11 @@ const (
 
 // Analysis is the safety classification of one statement.
 type Analysis struct {
-	Class     Class
-	Verb      string
-	Dangerous bool
-	Reason    string
+	Class            Class
+	Verb             string
+	Dangerous        bool
+	DisablesReadOnly bool
+	Reason           string
 }
 
 var verbClasses = map[string]Class{}
@@ -230,6 +231,7 @@ func unclearSpace(stmt string, d Dialect, q quoting) string {
 func classifyStatements(stmt string, d Dialect, q quoting) Analysis {
 	o := SplitOptions{Mode: SemicolonOnly}
 	toks := tokenizeQuoted(stmt, d, q)
+	disablesRO := tokensDisableReadOnly(toks, d)
 	// resumeAt may overwrite a token of the slice a split is given, so the
 	// split without bodies reads a copy taken before the first split.
 	unsplit := slices.Clone(toks)
@@ -245,9 +247,9 @@ func classifyStatements(stmt string, d Dialect, q quoting) Analysis {
 	first, count := statementCode(segs)
 	if count == 0 {
 		if strings.TrimSpace(stmt) == "" {
-			return Analysis{Class: Read}
+			return Analysis{Class: Read, DisablesReadOnly: disablesRO}
 		}
-		return Analysis{Class: Write}
+		return Analysis{Class: Write, DisablesReadOnly: disablesRO}
 	}
 	r := newReading(len(stmt), q)
 	var a Analysis
@@ -256,6 +258,7 @@ func classifyStatements(stmt string, d Dialect, q quoting) Analysis {
 	} else {
 		a = classifyTokens(first, d, r)
 	}
+	a.DisablesReadOnly = a.DisablesReadOnly || disablesRO
 	if count == 1 && d != TSQL {
 		for _, seg := range segs {
 			if bodyHidesStatement(seg, d) {
@@ -397,6 +400,7 @@ func raise(a, b Analysis, o raising) Analysis {
 			a.Reason = b.Reason
 		}
 	}
+	a.DisablesReadOnly = a.DisablesReadOnly || b.DisablesReadOnly
 	return keepDanger(a, b, o.prefix)
 }
 

@@ -40,8 +40,7 @@ func unquoteText(s string) string {
 		return s
 	}
 	q := s[:1]
-	s = strings.TrimPrefix(s[1:], q)
-	s = strings.TrimSuffix(s, q)
+	s = strings.TrimSuffix(s[1:], q)
 	return strings.ReplaceAll(s, q+q, q)
 }
 

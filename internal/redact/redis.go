@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // redisAuth finds AUTH [user] password.
@@ -16,16 +17,19 @@ var aclPassword = regexp.MustCompile(`([\s'"])([` + aclSecretPrefixes + `])[^\s'
 
 var aclSetUser = regexp.MustCompile(`(?i)\bacl\s+setuser\b`)
 
+// firstWord returns the first whitespace-delimited field of s without
+// allocating a slice of all fields (matching strings.Fields(s)[0]).
+func firstWord(s string) string {
+	s = strings.TrimLeftFunc(s, unicode.IsSpace)
+	if i := strings.IndexFunc(s, unicode.IsSpace); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
 func isRedisCredentialCommand(s string) bool {
-	f := strings.Fields(s)
-	if len(f) == 0 {
-		return false
-	}
-	switch strings.ToUpper(f[0]) {
-	case "MIGRATE", "HELLO":
-		return true
-	}
-	return false
+	w := firstWord(s)
+	return strings.EqualFold(w, "MIGRATE") || strings.EqualFold(w, "HELLO")
 }
 
 // redactRedisArgs hides what follows AUTH (one argument) and AUTH2 (two),

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 )
 
 func TestRedactSecrets(t *testing.T) {
@@ -413,5 +414,52 @@ func TestRedactUnquotedSecrets(t *testing.T) {
 	}
 	if got := Error("bad signature sig9", "SELECT * FROM 'https://b.s3.amazonaws.com/x.csv?X-Amz-Signature=sig9&X-Amz-Date=2026'"); strings.Contains(got, "sig9") {
 		t.Errorf("Error kept short signature before &: %q", got)
+	}
+}
+
+func TestMayContainSQLSecretCoversAllTriggers(t *testing.T) {
+	t.Parallel()
+	// Every credential function (when '(' is present) and every credential
+	// procedure must pass the fast-path guard regardless of casing.
+	for fn := range credentialFunctions {
+		if !mayContainSQLSecret("SELECT * FROM " + strings.ToUpper(fn) + "('a', 'b')") {
+			t.Errorf("mayContainSQLSecret missed credentialFunction %q", fn)
+		}
+	}
+	for proc := range credentialProcedures {
+		if !mayContainSQLSecret("EXEC " + strings.ToUpper(proc) + " 'a', 'b'") {
+			t.Errorf("mayContainSQLSecret missed credentialProcedure %q", proc)
+		}
+	}
+	for _, kw := range append([]string{
+		"PASSWORD", "MY_PASSWORD", "SECRET", "CLIENT_SECRET", "TOKEN", "SESSION_TOKEN",
+		"ACCESS_KEY", "AWS_ACCESS_KEY", "CONNECTION_STRING", "EXTRA_HTTP_HEADERS",
+		"IDENTIFIED", "Bearer tok",
+	}, connPasswordHints...) {
+		if !mayContainSQLSecret("SELECT " + strings.ToUpper(kw)) {
+			t.Errorf("mayContainSQLSecret missed trigger %q", kw)
+		}
+	}
+	// Verify every non-ASCII Unicode rune whose case folding reaches ASCII is
+	// caught by mayContainSQLSecret (preventing Unicode case-fold bypasses).
+	for r := rune(0x80); r <= unicode.MaxRune; r++ {
+		if !unicode.IsPrint(r) && !unicode.IsLetter(r) {
+			continue
+		}
+		if unicode.ToUpper(r) < 0x80 || unicode.ToLower(r) < 0x80 {
+			if !mayContainSQLSecret("SELECT " + string(r) + "x") {
+				t.Errorf("mayContainSQLSecret missed ASCII-folding rune U+%04X (%q)", r, r)
+			}
+		}
+	}
+	// Ordinary clean SQL (ASCII and normal UTF-8) takes the fast path.
+	for _, clean := range []string{
+		"SELECT id, name, status FROM orders WHERE customer_id = 42 ORDER BY id LIMIT 100",
+		"SELECT COALESCE(a, 0), COUNT(*) FROM 'café' WHERE label = '日本語'",
+		"INSERT INTO items (id, title) VALUES (1, 'hello'), (2, 'world')",
+	} {
+		if mayContainSQLSecret(clean) {
+			t.Errorf("mayContainSQLSecret false-positive on clean SQL: %q", clean)
+		}
 	}
 }

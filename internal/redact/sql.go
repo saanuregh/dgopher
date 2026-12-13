@@ -33,9 +33,94 @@ var credentialProcedures = map[string]bool{
 // q'[…]' quotes).
 var lexDialects = []sqltext.Dialect{sqltext.Postgres, sqltext.MySQL, sqltext.ClickHouse, sqltext.Oracle}
 
+// sqlAlwaysHints and sqlFuncHints index lowercase ASCII secret triggers by
+// their first byte for the single-pass fast path in mayContainSQLSecret.
+// Every word in credentialProcedures and credentialFunctions is registered
+// in init so new entries cannot drift out of sync.
+var (
+	sqlAlwaysHints [256][]string
+	sqlFuncHints   [256][]string
+)
+
+func init() {
+	always := []string{
+		// secretWord keywords & suffixes (password covers *_password,
+		// secret covers *_secret, token covers *_token and motherduck_token).
+		"password", "secret", "token", "access_key", "connection_string", "extra_http_headers",
+		// IDENTIFIED BY / REPLACE
+		"identified",
+		// carriesPassword bearer token
+		"bearer",
+	}
+	for _, w := range connPasswordHints {
+		if !slices.ContainsFunc(always, func(a string) bool { return strings.Contains(w, a) }) {
+			always = append(always, w)
+		}
+	}
+	for _, w := range always {
+		sqlAlwaysHints[w[0]] = append(sqlAlwaysHints[w[0]], w)
+	}
+	for proc := range credentialProcedures {
+		sqlAlwaysHints[proc[0]] = append(sqlAlwaysHints[proc[0]], proc)
+	}
+	for fn := range credentialFunctions {
+		sqlFuncHints[fn[0]] = append(sqlFuncHints[fn[0]], fn)
+	}
+}
+
+// mayContainSQLSecret reports whether s could contain any token that
+// sqlSecrets would redact in any dialect. When it returns false,
+// sqlSecrets is guaranteed to return no ranges and no found secrets.
+func mayContainSQLSecret(s string) bool {
+	if len(s) < 2 {
+		return false
+	}
+	hasParen := strings.IndexByte(s, '(') >= 0
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b >= 0x80 {
+			// The 4 Unicode code points whose case-folding reaches ASCII:
+			// İ (U+0130: c4 b0), ı (U+0131: c4 b1), ſ (U+017F: c5 bf), K (U+212A: e2 84 aa).
+			if b == 0xc4 && i+1 < len(s) && (s[i+1] == 0xb0 || s[i+1] == 0xb1) ||
+				b == 0xc5 && i+1 < len(s) && s[i+1] == 0xbf ||
+				b == 0xe2 && i+2 < len(s) && s[i+1] == 0x84 && s[i+2] == 0xaa {
+				return true
+			}
+			continue
+		}
+		lb := asciiLower(b)
+		if hits := sqlAlwaysHints[lb]; len(hits) > 0 && matchAnyFoldAt(s, i, hits) {
+			return true
+		}
+		if hasParen {
+			if hits := sqlFuncHints[lb]; len(hits) > 0 && matchAnyFoldAt(s, i, hits) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func matchAnyFoldAt(s string, i int, words []string) bool {
+	rem := len(s) - i
+	if rem < 2 {
+		return false
+	}
+	b1 := asciiLower(s[i+1])
+	for _, w := range words {
+		if len(w) <= rem && b1 == w[1] && asciiEqualFold(s[i:i+len(w)], w) {
+			return true
+		}
+	}
+	return false
+}
+
 // redactSQL cuts the union of the secrets every lexer finds in the
 // original text, so a string one lexer ends early is still cut whole.
 func redactSQL(s string) string {
+	if !mayContainSQLSecret(s) {
+		return s
+	}
 	var ranges []secretRange
 	for _, d := range lexDialects {
 		r, _ := sqlSecrets(s, d)
