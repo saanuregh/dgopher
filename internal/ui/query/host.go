@@ -11,6 +11,7 @@ import (
 // host, for its results, and its own dialogs and files.
 type Host interface {
 	dataview.Host
+	CloudHost
 	QueryDialogs() *Dialogs
 	// AskSnippet asks a name for the editor's selection, kept as a
 	// snippet of its project.
@@ -39,6 +40,11 @@ type Host interface {
 	// AskExtensions asks to download the DuckDB extensions names that cn
 	// needs, then runs then; verb is what follows, as "Run".
 	AskExtensions(cn *connection.Conn, names []string, verb string, then func())
+}
+
+// CloudHost is what the query tab needs of the app for cloud storage files
+// and DuckDB cloud access.
+type CloudHost interface {
 	// CloudScan is how cn sizes and signs the cloud files a statement
 	// names; nil when it reads none, as off DuckDB.
 	CloudScan(cn *connection.Conn) *CloudScan
