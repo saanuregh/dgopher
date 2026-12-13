@@ -54,6 +54,9 @@ type Settings struct {
 	// ShowSensitive shows the values of columns that look sensitive, as
 	// passwords and tokens, which the grids otherwise hide.
 	ShowSensitive bool `json:"showSensitiveValues,omitempty"`
+	// AuditRetentionDays removes audit log entries older than this many
+	// days; 0 keeps compressed archives forever.
+	AuditRetentionDays int `json:"auditRetentionDays,omitempty"`
 	// HoverCards are how the cards about what the pointer rests on show.
 	HoverCards HoverCardPrefs `json:"hoverCards,omitzero"`
 	// Export keeps the export dialog's choices.

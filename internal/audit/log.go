@@ -1,22 +1,62 @@
 package audit
 
 import (
-	"bufio"
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"time"
 )
 
 // Open opens the log kept in a state file.
-func Open(db *sql.DB) (*Log, error) {
-	return &Log{db: db, user: currentUser()}, nil
+func Open(db *sql.DB, opts ...Option) (*Log, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	l := &Log{
+		db:         db,
+		user:       currentUser(),
+		maxRows:    rotateMax,
+		keepRows:   rotateKeep,
+		checkEvery: maintainCheckEvery,
+		now:        time.Now,
+		ctx:        ctx,
+		cancel:     cancel,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(l)
+		}
+	}
+	l.scheduleMaintain()
+	return l, nil
+}
+
+// Close cancels background maintenance, waits for in-flight background
+// work to finish, and flushes pending traffic before the database closes.
+func (l *Log) Close() error {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return nil
+	}
+	l.closed = true
+	if l.timer != nil {
+		l.timer.Stop()
+		l.timer = nil
+	}
+	l.cancel()
+	l.mu.Unlock()
+
+	l.wg.Wait()
+	return l.flushPending(false)
 }
 
 // Record appends an event after the traffic waiting, in one transaction
@@ -53,25 +93,47 @@ func (l *Log) Traffic(entry func() Event) {
 		return
 	}
 	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return
+	}
 	if len(l.pending) < trafficMax {
-		l.pending = append(l.pending, waiting{time.Now(), entry})
+		l.pending = append(l.pending, waiting{l.now(), entry})
 	} else {
 		l.dropped++
 	}
 	write := len(l.pending) >= trafficBatch && !l.writing
 	if write {
 		l.writing = true
+		l.wg.Add(1)
 	} else if l.timer == nil {
-		l.timer = time.AfterFunc(trafficDelay, func() { l.Flush() })
+		l.timer = time.AfterFunc(trafficDelay, func() {
+			l.mu.Lock()
+			if l.closed {
+				l.mu.Unlock()
+				return
+			}
+			l.wg.Add(1)
+			l.mu.Unlock()
+			defer l.wg.Done()
+			_ = l.Flush()
+		})
 	}
 	l.mu.Unlock()
 	if write {
-		go l.Flush()
+		go func() {
+			defer l.wg.Done()
+			_ = l.Flush()
+		}()
 	}
 }
 
 // Flush writes the traffic waiting.
 func (l *Log) Flush() error {
+	return l.flushPending(true)
+}
+
+func (l *Log) flushPending(allowMaintain bool) error {
 	if l == nil {
 		return nil
 	}
@@ -87,7 +149,7 @@ func (l *Log) Flush() error {
 	if len(traffic)+dropped == 0 {
 		return nil
 	}
-	_, err := l.append(withDropped(traffic, dropped))
+	_, err := l.appendLocked(withDropped(traffic, dropped), allowMaintain)
 	if err != nil {
 		l.countDropped(len(traffic) + dropped)
 	}
@@ -134,6 +196,10 @@ func (l *Log) countDropped(n int) {
 // append writes events after the last entry, in one transaction, and
 // returns the number of the last.
 func (l *Log) append(events []Event) (int64, error) {
+	return l.appendLocked(events, true)
+}
+
+func (l *Log) appendLocked(events []Event, allowMaintain bool) (int64, error) {
 	tx, err := l.db.Begin()
 	if err != nil {
 		return 0, err
@@ -152,6 +218,13 @@ func (l *Log) append(events []Event) (int64, error) {
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
+	}
+	if allowMaintain && l.maintenanceEnabled() {
+		l.appends += len(events)
+		if l.checkEvery > 0 && l.appends >= l.checkEvery {
+			l.appends = 0
+			l.scheduleMaintain()
+		}
 	}
 	return seq, nil
 }
@@ -185,7 +258,11 @@ func currentUser() string {
 func (l *Log) chain(e Event, seq int64, prev string) Event {
 	e.Seq, e.Prev = seq+1, prev
 	if e.Time.IsZero() {
-		e.Time = time.Now()
+		now := l.now
+		if now == nil {
+			now = time.Now
+		}
+		e.Time = now()
 	}
 	e.Time = e.Time.UTC().Truncate(time.Millisecond)
 	e.User = l.user
@@ -194,13 +271,13 @@ func (l *Log) chain(e Event, seq int64, prev string) Event {
 }
 
 type querier interface {
-	QueryRow(query string, args ...any) *sql.Row
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 func lastRow(q querier) (int64, string, error) {
 	var seq int64
 	var hash string
-	err := q.QueryRow("SELECT seq, hash FROM audit ORDER BY id DESC LIMIT 1").Scan(&seq, &hash)
+	err := q.QueryRowContext(context.Background(), "SELECT seq, hash FROM audit ORDER BY id DESC LIMIT 1").Scan(&seq, &hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, "", nil
 	}
@@ -218,20 +295,29 @@ func insert(tx *sql.Tx, e Event) error {
 }
 
 // Read returns the newest events first, at most limit (all for 0), with
-// the traffic or without it.
+// the traffic or without it. When traffic is false and live rows have
+// fewer than limit entries, it backfills newest-first from up to 5 recent
+// committed archives.
 func (l *Log) Read(limit int, traffic bool) ([]Event, error) {
-	if limit <= 0 {
-		limit = -1
+	sqlLimit := limit
+	if sqlLimit <= 0 {
+		sqlLimit = -1
 	}
 	if err := l.Flush(); err != nil {
 		return nil, err
 	}
+	snap, err := l.openReadSnapshot(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	defer snap.close()
+
 	// As the index of what is not traffic (package state) reads it.
 	query := "SELECT event FROM audit WHERE kind != '" + KindTraffic + "' ORDER BY id DESC LIMIT ?"
 	if traffic {
 		query = "SELECT event FROM audit ORDER BY id DESC LIMIT ?"
 	}
-	rows, err := l.db.Query(query, limit)
+	rows, err := snap.conn.QueryContext(context.Background(), query, sqlLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -247,93 +333,38 @@ func (l *Log) Read(limit int, traffic bool) ([]Event, error) {
 			out = append(out, e)
 		}
 	}
-	return out, rows.Err()
-}
-
-// Verify checks the whole log, in the order written: that the first entry
-// is the first of all, that every entry's hash holds, and that each names
-// the one before it. It finds an entry changed, removed, inserted or
-// moved, and a log begun anew; not the newest entries cut off the end,
-// nor a log rewritten whole: compare the head (Head) with a copy kept
-// elsewhere for that.
-func (l *Log) Verify() (Verification, error) {
-	if err := l.Flush(); err != nil {
-		return Verification{}, err
-	}
-	rows, err := l.db.Query("SELECT event FROM audit ORDER BY id")
-	if err != nil {
-		return Verification{}, err
-	}
-	defer rows.Close()
-	var c chainCheck
-	for rows.Next() {
-		var data string
-		if err := rows.Scan(&data); err != nil {
-			return c.v, err
-		}
-		if !c.next([]byte(data)) {
-			return c.v, nil
-		}
-	}
-	return c.v, rows.Err()
-}
-
-// chainCheck follows the chain one entry after the other.
-type chainCheck struct {
-	v       Verification
-	prev    string
-	prevSeq int64
-}
-
-func (c *chainCheck) next(data []byte) bool {
-	var e Event
-	broken := func(seq int64, reason string) bool {
-		c.v.Broken, c.v.Reason = seq, reason
-		return false
-	}
-	if err := json.Unmarshal(data, &e); err != nil {
-		return broken(c.prevSeq+1, "the entry is not valid JSON")
-	}
-	switch {
-	case hashOf(e) != e.Hash:
-		return broken(e.Seq, "the entry was changed after it was written")
-	case e.Prev != c.prev:
-		if c.prevSeq == 0 {
-			return broken(e.Seq, fmt.Sprintf("the log starts at entry %d: the entries before it were removed", e.Seq))
-		}
-		return broken(e.Seq, "an entry before this one was removed, changed or inserted")
-	case e.Seq != c.prevSeq+1:
-		return broken(e.Seq, fmt.Sprintf("entries %d to %d are missing", c.prevSeq+1, e.Seq-1))
-	}
-	c.prev, c.prevSeq = e.Hash, e.Seq
-	c.v.Entries++
-	return true
-}
-
-// Export writes the whole log, oldest entry first, one JSON entry per
-// line.
-func (l *Log) Export(w io.Writer) error {
-	if err := l.Flush(); err != nil {
-		return err
-	}
-	rows, err := l.db.Query("SELECT event FROM audit ORDER BY id")
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	bw := bufio.NewWriter(w)
-	for rows.Next() {
-		var data string
-		if err := rows.Scan(&data); err != nil {
-			return err
-		}
-		bw.WriteString(data)
-		bw.WriteByte('\n')
-	}
 	if err := rows.Err(); err != nil {
-		return err
+		return out, err
 	}
-	return bw.Flush()
+
+	if !traffic && l.archiveDir != "" && snap.hasLive && (limit <= 0 || len(out) < limit) {
+		all, err := listArchives(l.archiveDir)
+		if err == nil && len(all) > 0 {
+			archives := filterCommittedArchives(all, snap.firstLiveSeq, snap.maxPrunedThrough)
+			start := max(0, len(archives)-readBackfillArchives)
+			for i := len(archives) - 1; i >= start; i-- {
+				var batch []Event
+				rerr := readArchiveLines(archives[i].path, func(line []byte) (bool, error) {
+					var e Event
+					if json.Unmarshal(line, &e) == nil && e.Kind != KindTraffic {
+						batch = append(batch, e)
+					}
+					return true, nil
+				})
+				if rerr != nil {
+					continue
+				}
+				slices.Reverse(batch)
+				for _, e := range batch {
+					out = append(out, e)
+					if limit > 0 && len(out) >= limit {
+						return out, nil
+					}
+				}
+			}
+		}
+	}
+	return out, nil
 }
 
 // ImportFiles copies the log an older version kept in files of dir, its

@@ -111,6 +111,9 @@ func (a *App) adoptProject(p *project.Project, pc project.Config, i int) {
 	a.audit.mu.Lock()
 	a.audit.projects[p.Prefix] = p
 	a.audit.mu.Unlock()
+	if p.Audit != nil && a.settings.AuditRetentionDays > 0 {
+		p.Audit.SetRetentionDays(a.settings.AuditRetentionDays)
+	}
 	for _, cfg := range pc.Connections {
 		if cfg.ID == "" {
 			cfg.ID = project.Slug(cfg.Name)

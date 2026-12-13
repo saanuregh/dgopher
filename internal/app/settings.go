@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"fmt"
 	"log"
 	"os"
 	"slices"
@@ -25,14 +26,17 @@ var appearances = []string{"System", "Light", "Dark"}
 // settingsDialog is the settings dialog: whether it shows, its page (an
 // index of settingsPages), and whether a change waits to be saved.
 type settingsDialog struct {
-	open  bool
-	page  int
-	dirty bool
+	open                  bool
+	page                  int
+	dirty                 bool
+	auditRetentionDirty   bool
+	auditRetentionPending int
 }
 
 // openSettings opens the settings, the themes read again.
 func (a *App) openSettings() {
 	a.loadThemes()
+	a.settingsDialog.auditRetentionDirty = false
 	a.settingsDialog.open = true
 }
 
@@ -124,7 +128,8 @@ var settingsPages = []string{"Appearance", "Editor", "Results", "Notifications",
 
 func (a *App) settingsView(c *ui.Context) {
 	th := c.Theme()
-	open := a.settingsDialog.open
+	wasOpen := a.settingsDialog.open
+	open := wasOpen
 	widgets.Dialog(c, &open, widgets.DialogMedium, func(panel ui.Element) {
 		_, winH := c.Size()
 		panel.Height(min(620, winH-40)).Role(ui.RoleDialog).Label("Settings")
@@ -158,6 +163,16 @@ func (a *App) settingsView(c *ui.Context) {
 		})
 	})
 	a.settingsDialog.open = open
+	if wasOpen && !open && a.settingsDialog.auditRetentionDirty {
+		a.settingsDialog.auditRetentionDirty = false
+		a.settings.AuditRetentionDays = a.settingsDialog.auditRetentionPending
+		a.SaveSettings()
+		for _, p := range a.projects {
+			if p.Audit != nil {
+				p.Audit.SetRetentionDays(a.settings.AuditRetentionDays)
+			}
+		}
+	}
 }
 
 // appearancePage chooses the theme and the fonts.
@@ -409,6 +424,52 @@ func (a *App) safetyPage(c *ui.Context) {
 			a.SaveSettings()
 		}
 	}).Description("Passwords, tokens, keys and card numbers show as •••••• in the grids. Any column's values can be hidden or shown from its header's menu.")
+	ui.Field(c, "Audit retention", func() {
+		a.auditRetentionSetting(c)
+	}).Description("Older audit entries automatically move to compressed archive files in .dgopher/audit/. Choosing a retention window removes entries older than that age when Settings closes.")
+}
+
+var auditRetentionChoices = []struct {
+	days  int
+	label string
+}{
+	{0, "Keep forever"},
+	{365, "1 year"},
+	{90, "90 days"},
+	{30, "30 days"},
+}
+
+func (a *App) auditRetentionSetting(c *ui.Context) {
+	days := max(0, a.settings.AuditRetentionDays)
+	if a.settingsDialog.auditRetentionDirty {
+		days = a.settingsDialog.auditRetentionPending
+	}
+	labels := make([]string, 0, len(auditRetentionChoices)+1)
+	chosen := ""
+	for _, ch := range auditRetentionChoices {
+		labels = append(labels, ch.label)
+		if ch.days == days {
+			chosen = ch.label
+		}
+	}
+	if chosen == "" {
+		chosen = fmt.Sprintf("%d days", days)
+		if days == 1 {
+			chosen = "1 day"
+		}
+		labels = append(labels, chosen)
+	}
+	if ui.Select(c, &chosen, labels).Width(240).Label("Audit retention").Changed() {
+		next := days
+		for _, ch := range auditRetentionChoices {
+			if ch.label == chosen {
+				next = ch.days
+				break
+			}
+		}
+		a.settingsDialog.auditRetentionPending = next
+		a.settingsDialog.auditRetentionDirty = true
+	}
 }
 
 // storagePage says where the app keeps what it keeps.

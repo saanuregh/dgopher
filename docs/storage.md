@@ -26,6 +26,7 @@ except `.dgopher/`:
 | `bookmarks.json` | committed | [bookmarks](project-files.md#bookmarksjson) of tables, routines and files |
 | `.dgopher/.gitignore` | ignored | holds `*`, so the folder ignores itself and your own `.gitignore` is never touched |
 | `.dgopher/state.sqlite` | ignored | your state for this project (below), with SQLite's `-wal` and `-shm` files beside it |
+| `.dgopher/audit/` | ignored | compressed `.jsonl.gz` archives rotated out of the live `audit` table (mode `0700` folder, `0600` files) |
 | `.dgopher/sample.sqlite` | ignored | the sample database, if you created it in this project |
 | `.dgopher/*.migrated` | ignored | files an older DGopher kept this state in, set aside once imported; delete them when you like |
 
@@ -44,7 +45,7 @@ This file holds what is yours alone in a project:
 | --- | --- |
 | `kv` | small values, listed below |
 | `history` | query history, with secrets redacted. Trimmed to the newest 4,000 entries once it passes 5,000. You can clear it. Each entry links to its audit entry. |
-| `audit` | the [audit log](audit-log.md): append-only and hash-chained. It records every statement and command sent, so it grows with use. It is never trimmed. |
+| `audit` | the [audit log](audit-log.md): append-only and hash-chained. Rotates the oldest 25,000 entries to `.dgopher/audit/` once live rows pass 50,000; archives are kept forever unless you enable retention in **Settings › Safety**. |
 
 The `kv` table holds:
 
