@@ -19,12 +19,16 @@ const chartRows = 10
 // chartWait is how long a chart's run may take, past the user's answer.
 const chartWait = 5 * time.Minute
 
-var chartSchema = json.RawMessage(`{"type":"object","properties":{
-	"sql":{"type":"string","description":"One statement that only reads, for the editor's connection, whose rows the chart draws."},
-	"kind":{"type":"string","enum":` + string(mustJSON(chart.Kinds())) + `,"description":"The kind of chart."},
-	"x":{"type":"string","description":"The column along the x axis, or the labels of a pie."},
-	"series":{"type":"array","items":{"type":"string"},"description":"The numeric columns drawn as series."}},
-	"required":["sql","kind"]}`)
+var chartSchema = mustJSON(map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"sql":    map[string]any{"type": "string", "description": "One statement that only reads, for the editor's connection, whose rows the chart draws."},
+		"kind":   map[string]any{"type": "string", "enum": chart.Kinds(), "description": "The kind of chart."},
+		"x":      map[string]any{"type": "string", "description": "The column along the x axis, or the labels of a pie."},
+		"series": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "The numeric columns drawn as series."},
+	},
+	"required": []string{"sql", "kind"},
+})
 
 func mustJSON(v any) json.RawMessage {
 	data, err := json.Marshal(v)
