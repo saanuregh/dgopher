@@ -34,7 +34,6 @@ type connForm struct {
 	// (openFoundConnection), "" for a connection not found.
 	foundIn    string
 	port       string
-	sshPort    string
 	env        int
 	tls        string
 	commit     string
@@ -52,50 +51,50 @@ type connForm struct {
 	projectSel string           // its label in the project choice
 	// saveIn is the folder of the project a first connection makes, as
 	// typed, while there is none to keep it in.
-	saveIn    string
-	source    string // where the password comes from: a passwordSources label
-	identity  string // the cloud identity's label, when the source is one
-	sshSource string // where the SSH secret comes from: keychain or command
-	// sshKey, sshPassword and sshJump are the SSH tunnel's ways to sign
-	// in ticked, beside its agent (cfg.SSH.UseAgent): a key file, a
-	// password and jump hosts. What a way off holds is not saved.
-	sshKey, sshPassword, sshJump bool
-	// aliasMenu shows the menu of the hosts of ~/.ssh/config; aliasSeen
-	// is the host of it last resolved.
-	aliasMenu bool
-	aliasSeen aliasMemo
+	saveIn   string
+	source   string // where the password comes from: a passwordSources label
+	identity string // the cloud identity's label, when the source is one
 	// formWidth is the width the form's content has in the window, for
 	// what lays itself out by it.
 	formWidth float32
-	// The Options' boxes, as typed: the statement timeout and the
-	// keep-alive in seconds, the idle limits in minutes or "never", each
-	// empty for its default; and whether the idle limits' menus show.
-	timeoutText, keepAliveText, idleText, idleConnText string
-	idleTxMenu, idleConnMenu                           bool
-	dismiss                                            widgets.DismissGuard
+	dismiss   widgets.DismissGuard
 
 	loaded db.Config // the connection as it was, secrets included
 
-	// query is the engine list's search box: a filter of the engines, or a
-	// URL or a file's path to fill the form from; urlErr, why the last one
-	// could not be, and hostURLErr, why a URL pasted in Host could not.
-	query, urlErr, hostURLErr string
-	// hostBeforeURL is Host as it was before a URL came into it, which a
-	// URL that cannot be read gives back.
-	hostBeforeURL string
-	// showList shows the engine list while editing, or in a window too
-	// narrow for it, once Change engine is pressed.
-	showList bool
-	// focusSearch puts the focus in the search box in the next frame.
-	focusSearch bool
-	// optionsOpen shows the Options section's settings.
-	optionsOpen bool
-	// passwordMenu and sshSecretMenu are whether the menus of the secrets'
-	// sources show.
-	passwordMenu, sshSecretMenu bool
+	// passwordMenu is whether the menu of the password's sources shows.
+	passwordMenu bool
 	// colorPicker shows the picker of a color of the user's own.
 	colorPicker bool
 
+	// showClientCert shows the client certificate's field under a TLS
+	// that does not verify, where it is offered by a button.
+	showClientCert bool
+	// tlsPin: TLS pins the server's certificate, of an engine whose TLS
+	// may (pinTLSRow); tlsAuto: a new connection's TLS follows its host
+	// until the user chooses, as DuckDB's does.
+	tlsPin, tlsAuto bool
+	pinRead         pinRead
+
+	// unread are why the keychain failed to give secrets, by trust.SecretNames
+	// name: left empty, those are kept as they are.
+	unread map[string]error
+
+	kubectl kubectlForm
+	// warpgate is the Warpgate popover of the Server heading.
+	warpgate warpgateForm
+	// teleport is the tsh proxy db popover of the Command's label.
+	teleport teleportForm
+
+	onConnectForm
+	connFormTest
+	connFormSSH
+	connFormSearch
+	connFormOptions
+	connFormValidation
+}
+
+// connFormTest holds the route test and Save-and-Connect run state.
+type connFormTest struct {
 	testing    bool
 	testResult string
 	testOK     bool
@@ -132,13 +131,6 @@ type connForm struct {
 	// testAfterSkipped is set when Run after did not run, as the
 	// connection tested is open.
 	testAfterSkipped bool
-
-	onConnectForm
-	kubectl kubectlForm
-	// warpgate is the Warpgate popover of the Server heading.
-	warpgate warpgateForm
-	// teleport is the tsh proxy db popover of the Command's label.
-	teleport teleportForm
 	// question is what the test asks before it runs, or before it runs
 	// again, on the route: the agreement, a password, a new host key.
 	question *connectFlow
@@ -150,15 +142,53 @@ type connForm struct {
 	// place, which Close then leaves.
 	connecting *connection.Conn
 	saved      bool
-	// showClientCert shows the client certificate's field under a TLS
-	// that does not verify, where it is offered by a button.
-	showClientCert bool
-	// tlsPin: TLS pins the server's certificate, of an engine whose TLS
-	// may (pinTLSRow); tlsAuto: a new connection's TLS follows its host
-	// until the user chooses, as DuckDB's does.
-	tlsPin, tlsAuto bool
-	pinRead         pinRead
+}
 
+// connFormSSH holds the SSH tunnel section's form fields and menus.
+type connFormSSH struct {
+	sshPort   string
+	sshSource string // where the SSH secret comes from: keychain or command
+	// sshKey, sshPassword and sshJump are the SSH tunnel's ways to sign
+	// in ticked, beside its agent (cfg.SSH.UseAgent): a key file, a
+	// password and jump hosts. What a way off holds is not saved.
+	sshKey, sshPassword, sshJump bool
+	// aliasMenu shows the menu of the hosts of ~/.ssh/config; aliasSeen
+	// is the host of it last resolved.
+	aliasMenu bool
+	aliasSeen aliasMemo
+	// sshSecretMenu is whether the menu of the SSH secrets' sources shows.
+	sshSecretMenu bool
+}
+
+// connFormSearch holds the engine list's search/URL paste state.
+type connFormSearch struct {
+	// query is the engine list's search box: a filter of the engines, or a
+	// URL or a file's path to fill the form from; urlErr, why the last one
+	// could not be, and hostURLErr, why a URL pasted in Host could not.
+	query, urlErr, hostURLErr string
+	// hostBeforeURL is Host as it was before a URL came into it, which a
+	// URL that cannot be read gives back.
+	hostBeforeURL string
+	// showList shows the engine list while editing, or in a window too
+	// narrow for it, once Change engine is pressed.
+	showList bool
+	// focusSearch puts the focus in the search box in the next frame.
+	focusSearch bool
+}
+
+// connFormOptions holds the Options section's disclosure and text boxes.
+type connFormOptions struct {
+	// optionsOpen shows the Options section's settings.
+	optionsOpen bool
+	// The Options' boxes, as typed: the statement timeout and the
+	// keep-alive in seconds, the idle limits in minutes or "never", each
+	// empty for its default; and whether the idle limits' menus show.
+	timeoutText, keepAliveText, idleText, idleConnText string
+	idleTxMenu, idleConnMenu                           bool
+}
+
+// connFormValidation holds refusal, focus, input tracking, and file stat cache.
+type connFormValidation struct {
 	// err is why the form was refused, about the field errField, or about
 	// none: errShown is set in a frame whose field showed it, which the
 	// line over the buttons then does not.
@@ -170,11 +200,6 @@ type connForm struct {
 	// seenInputs are the inputs as the last frame saw them, to tell a
 	// change, which drops a test's result and a refusal.
 	seenInputs string
-
-	// unread are why the keychain failed to give secrets, by trust.SecretNames
-	// name: left empty, those are kept as they are.
-	unread map[string]error
-
 	// fileErr caches fileError()'s os.Stat result for fileStatTTL, keyed
 	// by (path, engine, readOnly).
 	fileErr fileErrCache

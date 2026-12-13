@@ -139,7 +139,7 @@ func (f *connForm) tlsMark(c *ui.Context, h routeHop, state hopState) (string, u
 // routePanel is the sheet's right part: the connection as the navigator
 // will show it, the route it takes as the last test or connect left it,
 // and Test Connection under it.
-func (a *App) routePanel(c *ui.Context, f *connForm, cfg *db.Config) {
+func (f *connForm) routePanel(a *App, c *ui.Context, cfg *db.Config) {
 	pal := widgets.PaletteOf(c)
 	ui.Column(c).Width(routePanelWidth).Shrink(0).Background(pal.Sidebar).BorderWidth(0, 0, 0, 1).BorderColor(c.Theme().Border).Children(func() {
 		ui.Scroll(c).Grow(1).Shrink(1).Children(func() {
@@ -149,17 +149,22 @@ func (a *App) routePanel(c *ui.Context, f *connForm, cfg *db.Config) {
 				ui.Box(c).Height(4)
 				sectionHeading(c, "Route", nil)
 				route := shownRoute(f, cfg)
-				q := a.sheetQuestion(f)
+				q := f.sheetQuestion(a)
 				states := askedStates(f.routeStates(route), q)
 				var facts [][]agreementRow
+				var care []agreementRow
 				if q != nil && q.step == stepAgree {
-					facts, _ = agreementRows(route, q)
+					facts, care = shownAgreement(route, q)
 				}
 				ui.Column(c).Children(func() {
 					for i, h := range route {
 						mark, col := f.tlsMark(c, h, states[i].state)
-						below := a.panelAsk(c, f, q, route, states, i)
-						if facts != nil && len(facts[i]) > 0 {
+						var hopFacts []agreementRow
+						if facts != nil {
+							hopFacts = facts[i]
+						}
+						below := f.panelAsk(a, c, q, states, i, hopFacts, care)
+						if len(hopFacts) > 0 {
 							h.detail, h.more = "", ""
 						} else {
 							h.more = f.hopMore(h, states[i].state)
@@ -179,7 +184,7 @@ func (a *App) routePanel(c *ui.Context, f *connForm, cfg *db.Config) {
 				}
 				ui.Box(c).Height(4)
 				routeResult(c, f, q, cfg)
-				a.testButton(c, f).FillWidth()
+				f.testButton(a, c).FillWidth()
 			})
 		})
 	})
@@ -315,9 +320,9 @@ func (f *connForm) passedText(cfg *db.Config) string {
 }
 
 // testButton runs the test, or stops it, or the connect, while it runs.
-func (a *App) testButton(c *ui.Context, f *connForm) ui.Element {
+func (f *connForm) testButton(a *App, c *ui.Context) ui.Element {
 	label := "Test Connection"
-	q := a.sheetQuestion(f)
+	q := f.sheetQuestion(a)
 	switch {
 	case q != nil && q.step == stepAgree && q.reads:
 		label = "Agree and Read"
@@ -332,7 +337,7 @@ func (a *App) testButton(c *ui.Context, f *connForm) ui.Element {
 	}
 	b := widgets.MorphButton(c.Key("test"), label).Tooltip(keyHint(label, testKey))
 	if b.Clicked() {
-		a.testOrStop(f)
+		f.testOrStop(a)
 	}
 	return b
 }
@@ -340,18 +345,18 @@ func (a *App) testButton(c *ui.Context, f *connForm) ui.Element {
 // testOrStop runs the test, or stops what runs: the test, or the
 // connect Save and Connect began; while the route asks, it agrees, or
 // cancels the question.
-func (a *App) testOrStop(f *connForm) {
-	switch q := a.sheetQuestion(f); {
+func (f *connForm) testOrStop(a *App) {
+	switch q := f.sheetQuestion(a); {
 	case q != nil && q.step == stepAgree:
-		a.answerSheet(f, q)
+		f.answerSheet(a, q)
 	case q != nil:
-		a.cancelSheet(f, q)
+		f.cancelSheet(a, q)
 	case f.connecting != nil && f.running():
 		a.CancelConnect(f.connecting)
 	case f.testing:
 		f.stopTest()
 	default:
-		a.testConnection(f)
+		f.testConnection(a)
 	}
 }
 
@@ -432,20 +437,19 @@ func agreementSays(c *ui.Context, f *connForm, q *connectFlow) {
 
 // panelAsk is what q, the sheet's question, shows under the route's hop
 // i in the route panel: nil for nothing.
-func (a *App) panelAsk(c *ui.Context, f *connForm, q *connectFlow, route []routeHop, states []hopShown, i int) func() {
+func (f *connForm) panelAsk(a *App, c *ui.Context, q *connectFlow, states []hopShown, i int, facts, care []agreementRow) func() {
 	if q == nil {
 		return nil
 	}
-	last := i == len(route)-1
+	last := i == len(states)-1
 	switch q.step {
 	case stepAgree:
-		rows, care := shownAgreement(route, q)
-		if !last && len(rows[i]) == 0 {
+		if !last && len(facts) == 0 {
 			return nil
 		}
 		return func() {
-			if len(rows[i]) > 0 {
-				factRowsNarrow(c, rows[i], q.changed())
+			if len(facts) > 0 {
+				factRowsNarrow(c, facts, q.changed())
 			}
 			if !last {
 				return
@@ -462,7 +466,7 @@ func (a *App) panelAsk(c *ui.Context, f *connForm, q *connectFlow, route []route
 		note := widgets.When(q == f.question, "For this test only; not kept.")
 		return func() {
 			if passwordAsk(c, q, note) {
-				a.answerSheet(f, q)
+				f.answerSheet(a, q)
 			}
 		}
 	case stepConnecting, stepChallenge:
@@ -478,7 +482,7 @@ func (a *App) panelAsk(c *ui.Context, f *connForm, q *connectFlow, route []route
 			hostKeyAsk(c, q, true, func() {
 				bg := c.Theme().Background
 				if widgets.StatusButton(c.Key("trust"), "Trust").Background(bg).Tooltip("Trust this key, keep it in DGopher’s known_hosts, and go on").Clicked() {
-					a.answerSheet(f, q)
+					f.answerSheet(a, q)
 				}
 				if widgets.StatusButton(c.Key("copy-key"), "Copy Key").Background(bg).Clicked() {
 					a.WriteClipboard(q.fingerprint)
@@ -492,7 +496,7 @@ func (a *App) panelAsk(c *ui.Context, f *connForm, q *connectFlow, route []route
 
 // questionLine asks q, the sheet's question, in the line over its
 // buttons, where the route panel is not shown.
-func (a *App) questionLine(c *ui.Context, f *connForm, q *connectFlow) {
+func (f *connForm) questionLine(a *App, c *ui.Context, q *connectFlow) {
 	t := c.Theme()
 	pal := widgets.PaletteOf(c)
 	tone, icon := t.Accent, widgets.IconInfo
@@ -512,7 +516,7 @@ func (a *App) questionLine(c *ui.Context, f *connForm, q *connectFlow) {
 						}
 					})
 				}) {
-					a.answerSheet(f, q)
+					f.answerSheet(a, q)
 				}
 			case stepConnecting, stepChallenge:
 				a.panelPrompt(c, q)
@@ -539,14 +543,14 @@ func (a *App) questionLine(c *ui.Context, f *connForm, q *connectFlow) {
 			switch q.step {
 			case stepPassword:
 				if widgets.StatusButton(c.Key("answer"), map[bool]string{true: "Test", false: "Connect"}[q == f.question]).Background(bg).Clicked() {
-					a.answerSheet(f, q)
+					f.answerSheet(a, q)
 				}
 			case stepHostKey:
 				if widgets.StatusButton(c.Key("copy-key"), "Copy Key").Background(bg).Clicked() {
 					a.WriteClipboard(q.fingerprint)
 				}
 				if widgets.StatusButton(c.Key("trust"), "Trust").Background(bg).Clicked() {
-					a.answerSheet(f, q)
+					f.answerSheet(a, q)
 				}
 			}
 		})

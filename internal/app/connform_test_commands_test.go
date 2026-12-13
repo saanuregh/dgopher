@@ -38,7 +38,7 @@ func TestTestRunsBeforeAndAfter(t *testing.T) {
 	cfg.OnConnect = db.OnConnect{Before: helperLine(t, "touch", filepath.Join(dir, "before"), "0"), After: helperLine(t, "touch", filepath.Join(dir, "after"), "0"),
 		Statements: "SET search_path = public;\nSET TIME ZONE 'UTC';"}
 	tt, f := openTestSheet(t, a, cfg, 1200, 840)
-	a.testConnection(f)
+	f.testConnection(a)
 	testutil.WaitFor(t, tt, "the test", func() bool { return !f.testing })
 	testutil.Snapshot(t, tt, "connection-route-command-passed")
 	for _, hop := range []string{"Command", "Server and sign in", "Statements", "Run after"} {
@@ -68,7 +68,7 @@ func TestTestReusesOpenConnectionsCommand(t *testing.T) {
 	a.openConnForm(cn)
 	f := a.dialogSlots.connForm
 	tt.Frame()
-	a.testConnection(f)
+	f.testConnection(a)
 	testutil.WaitFor(t, tt, "the test", func() bool { return !f.testing })
 	testutil.Snapshot(t, tt, "connection-route-command-reused")
 	if !f.passed() || !tt.HasText("already running for the open connection") || !tt.HasText("not run: the connection is still open") {
@@ -90,7 +90,7 @@ func TestRunAfterFailureResult(t *testing.T) {
 	cfg := testutil.PGConfig()
 	cfg.OnConnect = db.OnConnect{After: helperLine(t, "touch", filepath.Join(t.TempDir(), "after"), "2")}
 	tt, f := openTestSheet(t, a, cfg, 1200, 840)
-	a.testConnection(f)
+	f.testConnection(a)
 	testutil.WaitFor(t, tt, "the test", func() bool { return !f.testing })
 	testutil.Snapshot(t, tt, "connection-route-run-after-failed")
 	if !hopShows(tt, "Run after", "failed") || !testutil.HasTextContaining(tt, ", but Run after failed") || !testutil.HasTextContaining(tt, "ended with status 2") {
@@ -118,7 +118,7 @@ func TestCommandFailureAtItsHop(t *testing.T) {
 			cfg := refused
 			cfg.OnConnect = db.OnConnect{Before: helperLine(t, "touch", filepath.Join(t.TempDir(), "before"), "1")}
 			tt, f := openTestSheet(t, a, cfg, c.w, 840)
-			a.testConnection(f)
+			f.testConnection(a)
 			testutil.WaitFor(t, tt, "the test", func() bool { return !f.testing })
 			testutil.Snapshot(t, tt, "connection-route-command-failed-"+c.name)
 			if !c.check(tt) {
@@ -134,7 +134,7 @@ func TestStatementFailureSelectsIt(t *testing.T) {
 	cfg := testutil.PGConfig()
 	cfg.OnConnect = db.OnConnect{Statements: "SET search_path = public;\nSET ROLE no_such_role;"}
 	tt, f := openTestSheet(t, a, cfg, 1200, 840)
-	a.testConnection(f)
+	f.testConnection(a)
 	testutil.WaitFor(t, tt, "the test", func() bool { return !f.testing })
 	testutil.Snapshot(t, tt, "connection-route-statement-failed")
 	if !hopShows(tt, "Statements", "failed") || !tt.HasText("Statement 2 of 2 failed, so the connect stopped.") || !tt.HasText("Stopped at the statements") {

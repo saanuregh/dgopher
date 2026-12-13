@@ -55,7 +55,7 @@ func TestUntickedSSHWayDeletesUnreadSecret(t *testing.T) {
 		t.Fatalf("password chip %v, unread %v", f.sshPassword, f.unread)
 	}
 	f.sshPassword = false
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	if f.err != "" {
 		t.Fatal(f.err)
 	}
@@ -78,7 +78,7 @@ func TestUntickedKeyFileDeletesOldSecrets(t *testing.T) {
 	a.openConnForm(cn)
 	f := a.dialogSlots.connForm
 	f.sshKey = false
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	if f.err != "" {
 		t.Fatal(f.err)
 	}
@@ -127,7 +127,7 @@ func TestSSHNoteListsOnlySavedSecrets(t *testing.T) {
 	f.cfg.SSH = db.SSHConfig{Enabled: true, Host: "bastion", User: "deploy", KeyPath: "~/.ssh/id", KeyPassphrase: "pp", Password: "sp"}
 	f.initSSHChips()
 	f.sshPassword = false
-	note := a.sshSecretNote(f)
+	note := f.sshSecretNote(a)
 	if strings.Contains(note, "ssh-password") || !strings.Contains(note, "ssh-passphrase") {
 		t.Fatalf("note %q", note)
 	}
@@ -283,7 +283,7 @@ func TestSSHChipOffClearsOnSave(t *testing.T) {
 	if s := f.config().SSH; s.KeyPath != "" || s.KeyPassphrase != "" || s.Password != "" || s.Jump != "" {
 		t.Fatalf("hidden values kept: %+v", s)
 	}
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	if len(a.conns) != 1 || a.conns[0].Config.SSH.KeyPath != "" || a.conns[0].Config.SSH.Jump != "" {
 		t.Fatalf("saved %+v", a.conns)
 	}

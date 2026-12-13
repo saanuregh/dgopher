@@ -14,7 +14,7 @@ func TestMongoSRVShowsReplicaSet(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
-	a.chooseEngine(f, "MongoDB")
+	f.chooseEngine("MongoDB")
 	f.cfg.Host, f.cfg.Mongo.SRV, f.cfg.Mongo.ReplicaSet = "cluster0.ab1cd.mongodb.net", true, "atlas-x"
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -57,7 +57,7 @@ func TestMongoDefaultLabelsFit(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
-	a.chooseEngine(f, "MongoDB")
+	f.chooseEngine("MongoDB")
 	tt.Frame()
 	tt.Advance(time.Second)
 	testutil.Snapshot(t, tt, "polish-mongo")

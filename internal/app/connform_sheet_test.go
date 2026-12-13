@@ -84,7 +84,7 @@ func TestEngineListFilters(t *testing.T) {
 	if f.query != "" || a.dialogSlots.connForm == nil || len(engineRows(tt)) != 20 {
 		t.Fatalf("Escape: query %q, open %v, %d rows", f.query, a.dialogSlots.connForm != nil, len(engineRows(tt)))
 	}
-	a.chooseEngine(f, "PostgreSQL")
+	f.chooseEngine("PostgreSQL")
 	tt.Frame()
 	tt.Key(0, ui.KeyDown)
 	tt.Frame()
@@ -416,7 +416,7 @@ func TestHopTitleNotCut(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
-	a.chooseEngine(f, "MongoDB")
+	f.chooseEngine("MongoDB")
 	f.cfg.Host, f.cfg.Mongo.ReplicaSet, f.tls = "mongo-1.internal.example.com", "rs0", tlsLabels[db.TLSVerifyFull]
 	tt.Frame()
 	title, ok := tt.Find("Replica set rs0 and sign in")

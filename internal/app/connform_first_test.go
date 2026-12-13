@@ -53,7 +53,7 @@ func TestFirstConnectionOpensSheet(t *testing.T) {
 	}
 	f.cfg.Name, f.cfg.Password = "Billing", "pw"
 	cfg := f.config()
-	note := a.storageNote(f, &cfg)
+	note := f.storageNote(a, &cfg)
 	dir := filepath.Join(os.Getenv("HOME"), "dgopher-projects", "main")
 	if !strings.Contains(note, project.Prefix(dir)+"billing") {
 		t.Fatalf("the keychain note names another account: %s", note)
@@ -97,7 +97,7 @@ func TestSaveInRefusesExistingFolder(t *testing.T) {
 	os.MkdirAll(taken, 0o755)
 	f.cfg.Name, f.cfg.Host, f.saveIn = "local", "localhost", taken
 	tt.Frame()
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	tt.Frame()
 	want := taken + " exists already: use Add Existing Folder to list it."
 	if f.errField != fieldSaveIn || f.err != want || !f.errShown || len(a.projects) != 0 || len(a.conns) != 0 {
@@ -115,7 +115,7 @@ func TestSaveInRefusesBadName(t *testing.T) {
 		a, tt, f := firstSheet(t)
 		f.cfg.Name, f.cfg.Host, f.saveIn = "local", "localhost", in
 		tt.Frame()
-		a.saveConnForm(f, false)
+		f.saveConnForm(a, false)
 		tt.Frame()
 		if f.err != want || len(a.projects) != 0 || len(a.conns) != 0 {
 			t.Errorf("%q: refused %q about %d; %d projects", in, f.err, f.errField, len(a.projects))
@@ -134,7 +134,7 @@ func TestFirstConnectionTestNeedsNoProject(t *testing.T) {
 	if err := db.CreateFile(context.Background(), db.SQLite, file); err != nil {
 		t.Fatal(err)
 	}
-	a.chooseEngine(f, "SQLite")
+	f.chooseEngine("SQLite")
 	f.cfg.Database = file
 	tt.Frame()
 	if err := tt.Click("Test Connection"); err != nil {

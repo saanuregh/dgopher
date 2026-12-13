@@ -65,7 +65,7 @@ func TestOnlyTheChosenSourceIsKept(t *testing.T) {
 	f.envChosen = true
 	f.source = passwordSources[trust.SourceCommand]
 	f.cfg.PasswordCommand = "printf pw"
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	cn := a.conns[0]
 	if pw, _ := a.st.Secrets().Get(trust.KeychainKey(&cn.Config, "password")); pw != "" {
 		t.Fatalf("the typed password was kept: %q", pw)
@@ -126,10 +126,10 @@ func TestEditAndDuplicateKeepSecrets(t *testing.T) {
 	f.source = passwordSources[trust.SourceEnv]
 	f.cfg.SSH = db.SSHConfig{Enabled: true, Host: "bastion", User: "u", Password: "sshpw"}
 	f.initSSHChips()
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	cn := a.conns[0]
 	a.openConnForm(cn)
-	a.saveConnForm(a.dialogSlots.connForm, false)
+	a.dialogSlots.connForm.saveConnForm(a, false)
 	if pw, _ := a.st.Secrets().Get(trust.KeychainKey(&cn.Config, "ssh-password")); pw != "sshpw" {
 		t.Fatalf("SSH password after an edit that changed nothing: %q", pw)
 	}
@@ -137,7 +137,7 @@ func TestEditAndDuplicateKeepSecrets(t *testing.T) {
 	f = a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "kc", "db2", "s3cret"
 	f.envChosen = true
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	a.duplicateConn(a.conns[1])
 	dup := a.conns[2]
 	if pw, _ := a.st.Secrets().Get(trust.KeychainKey(&dup.Config, "password")); pw != "s3cret" {
@@ -155,7 +155,7 @@ func TestTestConnectionAsksForThePassword(t *testing.T) {
 	f.cfg.Name, f.cfg.Host, f.cfg.User, f.cfg.Database = "ask", pg.Host, pg.User, pg.Database
 	f.port = "15432"
 	f.source = passwordSources[trust.SourceAsk]
-	a.testConnection(f)
+	f.testConnection(a)
 	tt.Frame()
 	if f.question == nil || f.question.step != stepPassword || f.testing || !tt.HasText("Password for "+pg.User) {
 		t.Fatalf("no prompt before the test: prompt %v, testing %v", f.question != nil, f.testing)

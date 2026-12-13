@@ -206,7 +206,7 @@ func TestFormErrorField(t *testing.T) {
 		c.set(a, f)
 		f.initSSHChips()
 		tt.Frame()
-		a.saveConnForm(f, false)
+		f.saveConnForm(a, false)
 		if f.err == "" || f.errField != c.want {
 			t.Errorf("%s: refused %q about field %d, want %d", c.name, f.err, f.errField, c.want)
 			continue

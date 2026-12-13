@@ -46,7 +46,7 @@ func TestConnFormClickHouseProtocol(t *testing.T) {
 	if got := f.config(); got.ClickHouseProtocol != db.ClickHouseHTTP || got.Port != 9100 {
 		t.Fatalf("config %+v", got)
 	}
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	data, _ := os.ReadFile(filepath.Join(a.projects[0].Dir, project.File))
 	if !strings.Contains(string(data), `"clickhouseProtocol": "http"`) {
 		t.Fatalf("dgopher.json: %s", data)
@@ -67,7 +67,7 @@ func TestConnFormClickHouseProtocol(t *testing.T) {
 	// A JDBC URL picks the protocol.
 	a.openConnForm(nil)
 	a.dialogSlots.connForm.query = "jdbc:clickhouse:https://ch.example.com/logs"
-	a.fillFromURL(a.dialogSlots.connForm)
+	a.dialogSlots.connForm.fillFromURL()
 	if got := a.dialogSlots.connForm.config(); got.ClickHouseProtocol != db.ClickHouseHTTP || got.TLS != db.TLSVerifyFull {
 		t.Fatalf("from URL: %+v", got)
 	}

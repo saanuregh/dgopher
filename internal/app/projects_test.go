@@ -288,13 +288,13 @@ func TestProjectFolder(t *testing.T) {
 	f.envChosen = true
 	f.source = passwordSources[trust.SourceEnv]
 	f.env = 2
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	a.openConnForm(nil)
 	f = a.dialogSlots.connForm
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "Alpha", "h", "s3cret"
 	f.envChosen = true
 	f.engine = db.MySQL.Label()
-	a.saveConnForm(f, false)
+	f.saveConnForm(a, false)
 	raw, err := os.ReadFile(filepath.Join(dir, project.File))
 	if err != nil {
 		t.Fatal(err)

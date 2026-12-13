@@ -441,7 +441,7 @@ func TestPinConnectionTestOpensByEngine(t *testing.T) {
 			if e.IsFile() {
 				cfg.Database = ":memory:"
 			}
-			a.runTest(f, cfg)
+			f.runTest(a, cfg)
 			testutil.WaitFor(t, tt, "the test", func() bool { return !f.testing })
 			result := f.testResult
 			if f.testOK {
@@ -887,7 +887,7 @@ func TestPinIntegrationRedisConnectionTest(t *testing.T) {
 	a.openConnForm(nil)
 	f := a.dialogSlots.connForm
 	cfg := redisConfig(t)
-	a.runTest(f, cfg)
+	f.runTest(a, cfg)
 	testutil.WaitFor(t, tt, "the test", func() bool { return !f.testing })
 	if !f.testOK || !strings.HasPrefix(f.testResult, "Connected to "+cfg.Engine.Label()+" ") {
 		t.Fatalf("ok %v: %q", f.testOK, f.testResult)

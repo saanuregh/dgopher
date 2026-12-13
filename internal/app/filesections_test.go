@@ -114,9 +114,9 @@ func TestConnFormFileErrorCache(t *testing.T) {
 	}
 	now := time.Now()
 	f := &connForm{
-		cfg:    db.Config{Database: pathA},
-		engine: db.SQLite.Label(),
-		now:    func() time.Time { return now },
+		cfg:                db.Config{Database: pathA},
+		engine:             db.SQLite.Label(),
+		connFormValidation: connFormValidation{now: func() time.Time { return now }},
 	}
 	if got := f.fileError(); got != "" {
 		t.Fatalf("existing file error = %q, want empty", got)

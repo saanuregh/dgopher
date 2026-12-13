@@ -36,21 +36,15 @@ type kubectlUndo struct {
 const kubectlFirstPort = 15432
 
 // kubectlLink opens the popover from the end of the Command's label.
-func (a *App) kubectlLink(c *ui.Context, f *connForm) {
-	link := widgets.RowButton(c, "kubectl port-forward…", f.kubectl.open).Padding(1, 4).Tooltip("Fill in a kubectl port-forward command")
-	link.Children(func() {
-		ui.Text(c, "kubectl port-forward…").FontSize(widgets.TextSmall).TextColor(c.Theme().Accent)
-	})
-	if link.Clicked() && !f.kubectl.open {
-		f.kubectl.open = true
+func (f *connForm) kubectlLink(a *App, c *ui.Context) {
+	popoverLink(c, "kubectl port-forward…", "Fill in a kubectl port-forward command", &f.kubectl.open, func() {
 		f.kubectl.freeLocal = freePortFrom(kubectlFirstPort)
-	}
-	ui.Popover(c, link, &f.kubectl.open, func() { a.kubectlPopover(c, f) })
+	}, func() { f.kubectlPopover(a, c) })
 }
 
 // kubectlPopover asks for the service to forward to, shows the command
 // it makes and what else it changes, and writes it.
-func (a *App) kubectlPopover(c *ui.Context, f *connForm) {
+func (f *connForm) kubectlPopover(a *App, c *ui.Context) {
 	k := &f.kubectl
 	pal := widgets.PaletteOf(c)
 	ui.Column(c).Width(400).Padding(14).Gap(10).Children(func() {
@@ -116,9 +110,14 @@ func (f *connForm) kubectlLine() string {
 		target = "svc/postgres"
 	}
 	words = append(words, target, strconv.Itoa(f.localPort())+":"+strconv.Itoa(f.remotePort()))
+	return joinCommand(words)
+}
+
+// joinCommand joins argv words into a command line that secretcmd.Split
+// reads back unchanged.
+func joinCommand(words []string) string {
 	for i, w := range words {
 		if strings.ContainsAny(w, " \t'\"\\$") {
-			// As the command's words split again (secretcmd.Split).
 			words[i] = "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
 		}
 	}

@@ -264,7 +264,7 @@ func TestConnectionFormFolder(t *testing.T) {
 	tall.Advance(time.Second) // the dialog comes in
 	testutil.Snapshot(t, tall, "connection-form-folder")
 	a.dialogSlots.connForm.cfg.Folder = "Prod"
-	a.saveConnForm(a.dialogSlots.connForm, false)
+	a.dialogSlots.connForm.saveConnForm(a, false)
 	if cn.Config.Folder != "Prod" || !strings.Contains(projectFile(t, p), `"folder": "Prod"`) {
 		t.Fatalf("saved in %q:\n%s", cn.Config.Folder, projectFile(t, p))
 	}

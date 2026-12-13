@@ -80,7 +80,7 @@ func TestSaveAndConnectDeclinedHostKeyNotTrusted(t *testing.T) {
 	if err := tt.Click("Save and Connect"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the host key", func() bool { return a.dialogSlots.connForm != nil && a.sheetQuestion(a.dialogSlots.connForm) != nil })
+	testutil.WaitFor(t, tt, "the host key", func() bool { return a.dialogSlots.connForm != nil && a.dialogSlots.connForm.sheetQuestion(a) != nil })
 	tt.Frame()
 	if err := tt.Click("Stop"); err != nil {
 		t.Fatal(err)

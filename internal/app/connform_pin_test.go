@@ -22,7 +22,7 @@ func quackSheet(t *testing.T) (*App, *ui.Tester, *connForm) {
 	t.Helper()
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 900, nil)
-	a.chooseEngine(f, db.Quack.Label())
+	f.chooseEngine(db.Quack.Label())
 	f.focus = fieldTLS // scrolls the Network section into view
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -143,7 +143,7 @@ func TestQuackReadFromServer(t *testing.T) {
 	// Pin without a fingerprint is refused, not saved as Verify.
 	f.cfg.TLSFingerprint = ""
 	cfg := f.config()
-	if err := a.checkConnForm(f, &cfg); fieldOf(err) != fieldFingerprint {
+	if err := f.checkConnForm(a, &cfg); fieldOf(err) != fieldFingerprint {
 		t.Fatalf("an empty pin: %v (field %v)", err, fieldOf(err))
 	}
 }
