@@ -99,6 +99,18 @@ func serverText(cfg *db.Config) string {
 			where += ", logging in to them as " + cfg.Redis.SentinelUser
 		}
 	}
+	if cfg.Engine.IsDocument() {
+		m := cfg.Mongo
+		if m.SRV {
+			where += " via DNS SRV"
+		}
+		if len(m.Hosts) > 0 {
+			where += ", " + strings.Join(m.Hosts, ", ")
+		}
+		if m.ReplicaSet != "" {
+			where += ", replica set " + m.ReplicaSet
+		}
+	}
 	if cfg.Database != "" {
 		where += ", database " + cfg.Database
 	}

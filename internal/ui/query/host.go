@@ -34,8 +34,7 @@ type Host interface {
 	// Connections are the app's connections, as the navigator lists them,
 	// which the editor's AI chat reads.
 	Connections() []*connection.Conn
-	// ChatDir is the folder the AI chat of an editor without a project
-	// works in.
+	// ChatDir is the private folder the editor's locked-down AI chat works in.
 	ChatDir() string
 	// AskExtensions asks to download the DuckDB extensions names that cn
 	// needs, then runs then; verb is what follows, as "Run".

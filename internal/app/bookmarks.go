@@ -62,7 +62,7 @@ type bookmarkList struct {
 // changes, as by a git pull.
 func (a *App) bookmarks(p *project.Project) bookmarkList {
 	var mod time.Time
-	if info, err := os.Stat(filepath.Join(p.Dir, project.BookmarksFile)); err == nil {
+	if info, err := os.Lstat(filepath.Join(p.Dir, project.BookmarksFile)); err == nil {
 		mod = info.ModTime()
 	}
 	if l, ok := a.projectFiles.bookmarkLists[p.Dir]; ok && l.mod.Equal(mod) {
@@ -195,6 +195,9 @@ func (a *App) bookmark(p *project.Project, n navNode) (project.Bookmark, bool) {
 // connection of an object's; false for a file outside the sections.
 func (a *App) bookmarkTarget(p *project.Project, b project.Bookmark) (navNode, *connection.Conn, bool) {
 	if b.File != "" {
+		if !filepath.IsLocal(filepath.FromSlash(b.File)) || !project.Contains(p.Dir, b.File) {
+			return navNode{}, nil, false
+		}
 		path := p.ResolvePath(b.File)
 		for _, s := range fileSections {
 			if rel, ok := s.rel(p, path); ok && strings.EqualFold(filepath.Ext(rel), s.ext) {

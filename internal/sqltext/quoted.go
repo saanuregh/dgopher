@@ -7,8 +7,9 @@ import (
 
 // DecodeQuoted returns the text a string or quoted-name token of dialect d
 // stands for, so a name spelled with escapes is the name: the quotes are
-// dropped and doubled quotes undone; Postgres U&"…", U&'…' and E'…' escapes
-// and ClickHouse backslash escapes are decoded, as are T-SQL [names], whose
+// dropped and doubled quotes undone; Postgres U&"…", U&'…', E'…' escapes
+// and dollar-quoted $$…$$ / $tag$…$tag$ strings, and ClickHouse backslash
+// escapes and dollar-quoted strings are decoded, as are T-SQL [names], whose
 // ]] is one ], and N'…' strings, and Oracle's q'X…X' strings and "names",
 // which have no escape. A U& escape changed with UESCAPE is not decoded;
 // callers check for UESCAPE themselves.
@@ -16,6 +17,10 @@ func DecodeQuoted(text string, d Dialect) string {
 	switch {
 	case d == Oracle:
 		return decodeOracleQuoted(text)
+	case (d == Postgres || d == ClickHouse) && len(text) >= 2 && text[0] == '$':
+		if inner, ok := decodeDollarQuoted(text); ok {
+			return inner
+		}
 	case d == TSQL && len(text) >= 2 && text[0] == '[':
 		return strings.ReplaceAll(strings.TrimSuffix(text[1:], "]"), "]]", "]")
 	case d == TSQL && len(text) > 1 && (text[0] == 'N' || text[0] == 'n') && text[1] == '\'':
@@ -32,6 +37,25 @@ func DecodeQuoted(text string, d Dialect) string {
 		return unquoteText(text)
 	}
 	return strings.Trim(text, "'\"`")
+}
+
+// decodeDollarQuoted strips the opening and closing $tag$ delimiters of a
+// PostgreSQL or ClickHouse dollar-quoted string.
+func decodeDollarQuoted(s string) (string, bool) {
+	if len(s) < 2 || s[0] != '$' {
+		return "", false
+	}
+	j := 1
+	if j < len(s) && isIdentStart(s[j]) {
+		for j < len(s) && s[j] != '$' && (isIdentStart(s[j]) || isDigit(s[j])) {
+			j++
+		}
+	}
+	if j >= len(s) || s[j] != '$' {
+		return "", false
+	}
+	tag := s[:j+1]
+	return strings.TrimSuffix(s[len(tag):], tag), true
 }
 
 // unquoteText drops the quotes around s and undoes doubled quotes.

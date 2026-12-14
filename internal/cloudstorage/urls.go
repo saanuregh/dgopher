@@ -65,17 +65,54 @@ func DisplayName(url string) string {
 	return url
 }
 
+// readString decodes the string literal at toks[i], merging any following
+// String tokens separated only by whitespace or comments containing a
+// newline (SQL string literal continuation), and returns the decoded value
+// and the index of the last String token consumed.
+func readString(toks []sqltext.Token, i int, d sqltext.Dialect) (string, int) {
+	s := sqltext.DecodeQuoted(toks[i].Text, d)
+	var b strings.Builder
+	merged := false
+	last := i
+	for {
+		sawNewline := false
+		j := last + 1
+		for j < len(toks) && (toks[j].Kind == sqltext.Whitespace || toks[j].Kind == sqltext.Comment) {
+			if strings.ContainsAny(toks[j].Text, "\n\r") {
+				sawNewline = true
+			}
+			j++
+		}
+		if !sawNewline || j >= len(toks) || toks[j].Kind != sqltext.String {
+			break
+		}
+		if !merged {
+			b.WriteString(s)
+			merged = true
+		}
+		b.WriteString(sqltext.DecodeQuoted(toks[j].Text, d))
+		last = j
+	}
+	if merged {
+		return b.String(), last
+	}
+	return s, last
+}
+
 // URLsIn returns the string literals of sql that are storage URLs, in
 // order and without repeats. Reading tokens keeps comments and quoted
 // names out.
 func URLsIn(e db.Engine, sql string) []string {
 	d := db.LexDialect(e)
+	toks := sqltext.Tokenize(sql, d)
 	var urls []string
-	for _, t := range sqltext.Tokenize(sql, d) {
-		if t.Kind != sqltext.String {
+	for i := 0; i < len(toks); i++ {
+		if toks[i].Kind != sqltext.String {
 			continue
 		}
-		if s := sqltext.DecodeQuoted(t.Text, d); IsURL(s) && !slices.Contains(urls, s) {
+		var s string
+		s, i = readString(toks, i, d)
+		if IsURL(s) && !slices.Contains(urls, s) {
 			urls = append(urls, s)
 		}
 	}
@@ -88,20 +125,26 @@ func URLsIn(e db.Engine, sql string) []string {
 // under the first string after it, whatever options follow.
 func WriteTargets(e db.Engine, sql string) []string {
 	d := db.LexDialect(e)
+	toks := sqltext.Tokenize(sql, d)
 	var urls []string
-	add := func(t sqltext.Token) {
-		if t.Kind != sqltext.String {
-			return
+	add := func(i int) int {
+		if toks[i].Kind != sqltext.String {
+			return i
 		}
-		if s := sqltext.DecodeQuoted(t.Text, d); IsURL(s) && !slices.Contains(urls, s) {
+		s, last := readString(toks, i, d)
+		if IsURL(s) && !slices.Contains(urls, s) {
 			urls = append(urls, s)
 		}
+		return last
 	}
 	inCopy, afterTo, depth := false, false, 0
 	// prev is the word of the token before, "" for another token, and
-	// "EXPORT DATABASE" after those two words.
-	prev := ""
-	for _, t := range sqltext.Tokenize(sql, d) {
+	// "EXPORT DATABASE" after those two words. prevText is its raw text,
+	// so a table named "to" after COPY or "." is not mistaken for the TO
+	// keyword.
+	prev, prevText := "", ""
+	for i := 0; i < len(toks); i++ {
+		t := toks[i]
 		if t.Kind == sqltext.Whitespace || t.Kind == sqltext.Comment {
 			continue
 		}
@@ -109,8 +152,8 @@ func WriteTargets(e db.Engine, sql string) []string {
 		if t.Kind == sqltext.Keyword || t.Kind == sqltext.Identifier {
 			word = strings.ToUpper(t.Text)
 		}
-		before := prev
-		prev = word
+		before, beforeText := prev, prevText
+		prev, prevText = word, t.Text
 		if before == "EXPORT" && word == "DATABASE" {
 			prev = "EXPORT DATABASE"
 		}
@@ -118,10 +161,10 @@ func WriteTargets(e db.Engine, sql string) []string {
 		case t.Text == ";":
 			inCopy, afterTo, depth = false, false, 0
 		case before == "EXPORT DATABASE":
-			add(t)
+			i = add(i)
 		case afterTo:
 			afterTo = false
-			add(t)
+			i = add(i)
 			inCopy = false
 		case word == "COPY" && !inCopy:
 			inCopy, depth = true, 0
@@ -130,7 +173,7 @@ func WriteTargets(e db.Engine, sql string) []string {
 			depth++
 		case t.Text == ")":
 			depth--
-		case word == "TO" && depth == 0:
+		case word == "TO" && depth == 0 && before != "COPY" && beforeText != ".":
 			afterTo = true
 		}
 	}

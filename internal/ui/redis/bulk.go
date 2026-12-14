@@ -387,6 +387,8 @@ func (r *Tab) bulkView(c *ui.Context) {
 
 // notifyBulk tells of the end of bulk work begun at start, with the
 // keys it got through and the file, if any; stopped, it tells nothing.
+// Raw error text is omitted, matching notify, so server replies and file
+// paths do not show on another app's screen.
 func (r *Tab) notifyBulk(start time.Time, done, failed string, n int64, err error, file string) {
 	if errors.Is(err, context.Canceled) {
 		return
@@ -395,12 +397,11 @@ func (r *Tab) notifyBulk(start time.Time, done, failed string, n int64, err erro
 	if file != "" {
 		detail += " · " + file
 	}
-	title, errText := done, ""
+	title := done
 	if err != nil {
-		title, errText = failed, err.Error()
+		title = failed
 	}
-	body := host.NoticeBody(r.Title(), r.conn.Config.Name, start, detail, errText)
-	r.a.Notify(host.Notice{Started: start, Title: title, Body: body, Tab: r})
+	r.notify(start, title, detail)
 }
 
 // bulkFailure says why bulk work ended early, after n keys were done.

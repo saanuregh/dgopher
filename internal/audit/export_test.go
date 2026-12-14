@@ -15,3 +15,11 @@ func SetReclaimThresholds(fullMin, incMin int64) func() {
 	reclaimFullMinBytes, reclaimIncMinBytes = fullMin, incMin
 	return func() { reclaimFullMinBytes, reclaimIncMinBytes = oldFull, oldInc }
 }
+
+// SetArchiveReadLimits overrides the per-archive total decompressed size
+// and per-line byte caps for a test; the returned func restores them.
+func SetArchiveReadLimits(maxBytes int64, maxLineBytes int) func() {
+	oldBytes, oldLine := maxArchiveBytes, maxArchiveLineBytes
+	maxArchiveBytes, maxArchiveLineBytes = maxBytes, maxLineBytes
+	return func() { maxArchiveBytes, maxArchiveLineBytes = oldBytes, oldLine }
+}

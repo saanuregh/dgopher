@@ -57,17 +57,11 @@ func subscripted(t Token) bool {
 // directory DuckDB then writes to.
 var fileSettings = setOf("log_query_path profiling_output profile_output http_logging_output temp_directory extension_directory extension_directories secret_directory home_directory")
 
-// setsFile reports whether a SET, after any SESSION, LOCAL or GLOBAL,
-// changes one of fileSettings. DuckDB reads as Postgres.
+// setsFile reports whether a SET or RESET, after any SESSION, LOCAL or
+// GLOBAL, changes one of fileSettings. DuckDB reads as Postgres.
 func setsFile(toks []Token) bool {
-	i := 1
-	if i < len(toks) {
-		switch word(toks[i]) {
-		case "SESSION", "LOCAL", "GLOBAL":
-			i++
-		}
-	}
-	if i >= len(toks) {
+	i := settingAt(toks)
+	if i < 0 {
 		return false
 	}
 	name := toks[i].Text
@@ -109,8 +103,9 @@ func searchesInternalSchema(toks []Token, q quoting) bool {
 // writes outside transactions, and yb_enable_upsert_mode makes INSERT
 // overwrite rows, skipping unique and foreign key checks; TimescaleDB's
 // timescaledb.restoring turns off what makes hypertables work, so that
-// their inserts land in no chunk.
-var unsafeSettings = setOf("allow_unsafe_internals yb_disable_transactional_writes yb_enable_upsert_mode timescaledb.restoring")
+// their inserts land in no chunk; DuckDB's extension, secret, and
+// external-access settings control code loading and lockdown boundaries.
+var unsafeSettings = setOf("allow_unsafe_internals yb_disable_transactional_writes yb_enable_upsert_mode timescaledb.restoring autoinstall_known_extensions autoload_known_extensions allow_community_extensions allow_unsigned_extensions custom_extension_repository autoinstall_extension_repository allow_persistent_secrets enable_external_access")
 
 // changesUnsafeSetting reports whether a SET or RESET changes one of the
 // unsafeSettings, named by its first name or its whole dotted one, or,
@@ -130,11 +125,14 @@ func changesUnsafeSetting(toks []Token) bool {
 }
 
 // settingAt returns the index of the setting a SET or RESET names, after
-// any SESSION or LOCAL, or -1.
+// any SESSION, LOCAL or GLOBAL, or -1.
 func settingAt(toks []Token) int {
 	i := 1
-	if i < len(toks) && (word(toks[i]) == "SESSION" || word(toks[i]) == "LOCAL") {
-		i++
+	if i < len(toks) {
+		switch word(toks[i]) {
+		case "SESSION", "LOCAL", "GLOBAL":
+			i++
+		}
 	}
 	if i >= len(toks) {
 		return -1

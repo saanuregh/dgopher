@@ -276,12 +276,22 @@ type querier interface {
 
 func lastRow(q querier) (int64, string, error) {
 	var seq int64
-	var hash string
-	err := q.QueryRowContext(context.Background(), "SELECT seq, hash FROM audit ORDER BY id DESC LIMIT 1").Scan(&seq, &hash)
+	var hash, raw string
+	err := q.QueryRowContext(context.Background(), "SELECT seq, hash, event FROM audit ORDER BY id DESC LIMIT 1").Scan(&seq, &hash, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, "", nil
 	}
-	return seq, hash, err
+	if err != nil {
+		return 0, "", err
+	}
+	var e Event
+	if err := json.Unmarshal([]byte(raw), &e); err != nil {
+		return 0, "", fmt.Errorf("the last audit entry is not valid JSON: %w", err)
+	}
+	if seq != e.Seq || hash != e.Hash {
+		return 0, "", errors.New("the last audit entry's columns do not match its signed data")
+	}
+	return seq, hash, nil
 }
 
 func insert(tx *sql.Tx, e Event) error {

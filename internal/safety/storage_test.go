@@ -63,6 +63,12 @@ func TestCopyToProductionBucketTypesCredential(t *testing.T) {
 		// EXPORT DATABASE writes every table under the directory.
 		{"an export of the database", dev, []string{"EXPORT DATABASE 's3://prod-lake/backup/' (FORMAT parquet)"}, "prod-lake",
 			[]string{"EXPORT DATABASE writes to s3://prod-lake/backup/, signed by prod-lake (Production)"}},
+		{"dollar-quoted target", dev, []string{"COPY t TO $$s3://prod-lake/out.parquet$$"}, "prod-lake",
+			[]string{"COPY writes to s3://prod-lake/out.parquet, signed by prod-lake (Production)"}},
+		{"newline-split target", dev, []string{"COPY t TO 's3://prod-'\n'lake/out.csv'"}, "prod-lake",
+			[]string{"COPY writes to s3://prod-lake/out.csv, signed by prod-lake (Production)"}},
+		{"table named to", dev, []string{"COPY to TO 's3://prod-lake/x.csv'"}, "prod-lake",
+			[]string{"COPY writes to s3://prod-lake/x.csv, signed by prod-lake (Production)"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

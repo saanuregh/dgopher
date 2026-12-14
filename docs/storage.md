@@ -99,7 +99,7 @@ Set `DGOPHER_CONFIG_DIR` to use another directory.
 | --- | --- |
 | `settings.json` | preferences, the project folders in the sidebar, the AI chat's agent with its model and effort, and the connections you trusted (no secrets) |
 | `keymap.json` | the keys you set, over the defaults ([Your keymap file](keyboard.md#your-keymap-file)); keys an older DGopher kept in `settings.json` move here |
-| `chat/` | where the AI chat of an editor on a connection without a project works |
+| `chat/` | private working folder for the AI chat |
 | `known_hosts` | SSH hosts trusted in the app; `~/.ssh/known_hosts` is also read |
 | `themes/` | your theme files (Settings → Appearance → Themes Folder) |
 

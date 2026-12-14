@@ -10,10 +10,12 @@ import (
 	"dgopher/internal/audit"
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
+	"dgopher/internal/params"
 	"dgopher/internal/safety"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/optionalserver"
 	"dgopher/internal/testutil/servers"
+	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/widgets"
 )
 
@@ -281,5 +283,65 @@ func TestIntegrationPlanIndexOnPartitionedTable(t *testing.T) {
 	}
 	if want := []string{"CREATE INDEX zz_plan_parts_g_idx ON public.zz_plan_parts (g);"}; !slices.Equal(offered, want) {
 		t.Fatalf("offered %q, want %q", offered, want)
+	}
+}
+
+// Explain Analyze re-checks statements after ${var} parameters are bound,
+// refusing write or side-effect expressions before anything reaches the DB,
+// while allowing read-only bindings.
+func TestExplainAnalyzeRefusesBoundWriteParam(t *testing.T) {
+	t.Parallel()
+	cfg := db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:", Env: db.Development, Commit: db.CommitManual}
+	a, tt, cn, q := openEditor(t, cfg, 1200, 800, "SELECT ${expr}")
+	if _, err := cn.DB().SQL.Exec(`CREATE SEQUENCE seq; CREATE TABLE items (id INT); INSERT INTO items VALUES (1)`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Side-effect expression bound via ${expr} must be refused and never run.
+	if err := dataview.SaveParamValue(q.Conn.Project, "duck", "${expr}", params.Input{Value: "nextval('seq')"}); err != nil {
+		t.Fatal(err)
+	}
+	q.Run(RunExplainAnalyze)
+	tt.Frame()
+	if q.Running || len(q.results) != 0 {
+		t.Fatalf("side-effect param was not refused: running=%v results=%d", q.Running, len(q.results))
+	}
+	if len(q.messages) == 0 || !strings.Contains(q.messages[len(q.messages)-1].text, "only one that reads") {
+		t.Fatalf("expected Explain Analyze refusal message, got %+v", q.messages)
+	}
+	for _, e := range a.Events {
+		if e.Kind == audit.KindStatement && strings.Contains(e.Statement, "nextval") {
+			t.Fatalf("side-effect statement reached DB: %+v", e)
+		}
+	}
+	var seqVal int
+	if err := cn.DB().SQL.QueryRow(`SELECT nextval('seq')`).Scan(&seqVal); err != nil || seqVal != 1 {
+		t.Fatalf("sequence advanced before our check: val=%d err=%v", seqVal, err)
+	}
+
+	// Write CTE / DELETE bound via ${cte} must also be refused.
+	q.Editor.SetText("WITH x AS (SELECT 1), ${cte} SELECT * FROM x")
+	if err := dataview.SaveParamValue(q.Conn.Project, "duck", "${cte}", params.Input{Value: "d AS (DELETE FROM items RETURNING *)"}); err != nil {
+		t.Fatal(err)
+	}
+	q.Run(RunExplainAnalyze)
+	tt.Frame()
+	if q.Running || len(q.results) != 0 {
+		t.Fatalf("write CTE param was not refused: running=%v results=%d", q.Running, len(q.results))
+	}
+	var count int
+	if err := cn.DB().SQL.QueryRow(`SELECT count(*) FROM items`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("items modified: count=%d err=%v", count, err)
+	}
+
+	// Read-only ${expr} binding still succeeds and produces an analyzed plan.
+	q.Editor.SetText("SELECT ${expr}")
+	if err := dataview.SaveParamValue(q.Conn.Project, "duck", "${expr}", params.Input{Value: "1 + 1"}); err != nil {
+		t.Fatal(err)
+	}
+	q.Run(RunExplainAnalyze)
+	testutil.WaitFor(t, tt, "the analyzed plan", func() bool { r := q.current(); return !q.Running && r != nil && r.plan != nil })
+	if r := q.current(); r.err != "" || r.plan == nil || !r.plan.Analyzed {
+		t.Fatalf("read-only Explain Analyze failed: err=%q plan=%+v", r.err, r.plan)
 	}
 }

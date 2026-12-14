@@ -26,6 +26,13 @@ const (
 	readBackfillArchives = 5
 )
 
+// Bounds on reading a gzipped archive so a crafted or corrupted archive
+// cannot exhaust memory. Variables for tests.
+var (
+	maxArchiveBytes     int64 = 256 << 20
+	maxArchiveLineBytes       = 4 << 20
+)
+
 // archiveFile describes one compressed archive segment in .dgopher/audit/.
 type archiveFile struct {
 	path    string
@@ -151,8 +158,71 @@ func listArchives(dir string) ([]archiveFile, error) {
 	return out, nil
 }
 
-// readArchiveLines streams each JSON line from a gzipped archive using
-// bufio.Reader (no 64 KB scanner cap). Returning cont=false stops early.
+// limitedArchiveReader caps total decompressed bytes read from a gzip
+// stream and returns a descriptive error if the stream produces more.
+type limitedArchiveReader struct {
+	r     io.Reader
+	left  int64
+	limit int64
+	name  string
+}
+
+func (l *limitedArchiveReader) Read(p []byte) (int, error) {
+	if l.left <= 0 {
+		var probe [1]byte
+		n, err := l.r.Read(probe[:])
+		if n > 0 {
+			return 0, fmt.Errorf("archive %s exceeds the %d-byte decompressed size limit", l.name, l.limit)
+		}
+		return 0, err
+	}
+	if int64(len(p)) > l.left {
+		p = p[:l.left]
+	}
+	n, err := l.r.Read(p)
+	l.left -= int64(n)
+	return n, err
+}
+
+// readBoundedLine reads one line from br without exceeding maxLine bytes
+// (excluding trailing \r/\n).
+func readBoundedLine(br *bufio.Reader, maxLine int, name string) (line []byte, eof bool, err error) {
+	tooLong := func() error {
+		return fmt.Errorf("archive %s contains a line exceeding the %d-byte limit", name, maxLine)
+	}
+	var full []byte
+	for {
+		frag, rerr := br.ReadSlice('\n')
+		if rerr == bufio.ErrBufferFull {
+			if len(full)+len(frag) > maxLine+2 {
+				return nil, false, tooLong()
+			}
+			full = append(full, frag...)
+			continue
+		}
+		if rerr != nil && rerr != io.EOF {
+			return nil, false, rerr
+		}
+		raw := frag
+		if full != nil {
+			if len(full)+len(frag) > maxLine+2 {
+				return nil, false, tooLong()
+			}
+			raw = append(full, frag...)
+		} else if rerr == io.EOF && len(frag) == 0 {
+			return nil, true, nil
+		}
+		trimmed := trimLineEnd(raw)
+		if len(trimmed) > maxLine {
+			return nil, false, tooLong()
+		}
+		return trimmed, rerr == io.EOF, nil
+	}
+}
+
+// readArchiveLines streams each JSON line from a gzipped archive, capped at
+// maxArchiveBytes total decompressed bytes and maxArchiveLineBytes per line.
+// Returning cont=false stops early.
 func readArchiveLines(path string, fn func(line []byte) (cont bool, err error)) error {
 	if err := refuseNonRegular(path); err != nil {
 		return err
@@ -167,23 +237,28 @@ func readArchiveLines(path string, fn func(line []byte) (cont bool, err error)) 
 		return err
 	}
 	defer gz.Close()
-	br := bufio.NewReaderSize(gz, 64*1024)
+	name := filepath.Base(path)
+	limitBytes := maxArchiveBytes
+	limitLine := maxArchiveLineBytes
+	lr := &limitedArchiveReader{r: gz, left: limitBytes, limit: limitBytes, name: name}
+	bufSize := min(64*1024, max(16, limitLine+2))
+	br := bufio.NewReaderSize(lr, bufSize)
 	for {
-		line, rerr := br.ReadBytes('\n')
-		if rerr != nil && rerr != io.EOF {
+		line, eof, rerr := readBoundedLine(br, limitLine, name)
+		if rerr != nil {
 			return rerr
 		}
-		if rerr == io.EOF && len(line) == 0 {
+		if eof && line == nil {
 			break
 		}
-		cont, ferr := fn(trimLineEnd(line))
+		cont, ferr := fn(line)
 		if ferr != nil {
 			return ferr
 		}
 		if !cont {
 			return nil
 		}
-		if rerr == io.EOF {
+		if eof {
 			break
 		}
 	}

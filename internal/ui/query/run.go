@@ -158,7 +158,14 @@ func (q *Tab) analyzeRefusal() string {
 	if len(stmts) != 1 {
 		return "Put the caret in one statement, or select it, to explain it."
 	}
-	err := safety.CheckRead(&q.Conn.Config, stmts[0])
+	return q.analyzeStatementRefusal(stmts[0])
+}
+
+// analyzeStatementRefusal says why stmt's plan cannot be measured by
+// running it, "" when it can: stmt is not a read that safety.CheckRead
+// lets run unasked.
+func (q *Tab) analyzeStatementRefusal(stmt string) string {
+	err := safety.CheckRead(&q.Conn.Config, stmt)
 	if err == nil {
 		return ""
 	}
@@ -367,7 +374,7 @@ func (q *Tab) run(mode RunMode) {
 	newTab := q.newTab
 	q.withParams(stmts, func(values map[string]params.Input) {
 		q.newTab = newTab
-		q.runBound(stmts, starts, values, skip, explain)
+		q.runBound(stmts, starts, values, skip, explain, mode)
 	})
 }
 
@@ -417,7 +424,7 @@ func (q *Tab) keepParam(connID, key string, in params.Input) {
 // runs them. The policy reads them as they will run: a ${var} that holds
 // a DELETE is a DELETE. explain is Explain's run, whose rows are a plan,
 // nil for another run.
-func (q *Tab) runBound(stmts []string, starts []int, values map[string]params.Input, skip int, explain *db.ExplainRun) {
+func (q *Tab) runBound(stmts []string, starts []int, values map[string]params.Input, skip int, explain *db.ExplainRun, mode RunMode) {
 	cfg := &q.Conn.Config
 	sqls := make([]string, len(stmts))
 	args := make([][]any, len(stmts))
@@ -441,6 +448,25 @@ func (q *Tab) runBound(stmts []string, starts []int, values map[string]params.In
 			q.note(msg, s, true)
 			q.a.RecordBlocked(q.Conn, msg, s)
 			q.a.ShowError("Not allowed", msg)
+			return
+		}
+	}
+	// Explain Analyze runs the statement without manual-commit wrapping or
+	// production write confirmation, so re-check the bound statement after
+	// ${var} substitution before it reaches review or execution.
+	if mode == RunExplainAnalyze {
+		why := "Put the caret in one statement, or select it, to explain it."
+		blockedSQL := ""
+		if len(sqls) == 1 && skip <= len(sqls[0]) {
+			blockedSQL = sqls[0]
+			why = q.analyzeStatementRefusal(sqls[0][skip:])
+		}
+		if why != "" {
+			q.note(why, blockedSQL, true)
+			if blockedSQL != "" {
+				q.a.RecordBlocked(q.Conn, why, blockedSQL)
+			}
+			q.cellSkipped()
 			return
 		}
 	}

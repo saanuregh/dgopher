@@ -268,3 +268,31 @@ func TestClassifyDeleteLimitZeroForms(t *testing.T) {
 		}
 	}
 }
+
+func TestMongoshMapReduceInlineStrict(t *testing.T) {
+	for _, src := range []string{
+		`db.c.mapReduce("f", "g", {out: {inline: 0}})`,
+		`db.c.mapReduce("f", "g", {out: {inline: false}})`,
+		`db.c.mapReduce("f", "g", {out: {inline: null}})`,
+		`db.c.mapReduce("f", "g", {out: {inline: 0, replace: "dst"}})`,
+		`db.c.mapReduce("f", "g", {out: {inline: 1, replace: "dst"}})`,
+		`db.c.mapReduce("f", "g", {out: {replace: "dst", inline: 1}})`,
+		`db.runCommand({mapReduce: "c", map: "f", reduce: "g", out: {inline: 0, replace: "dst"}})`,
+		`db.runCommand({mapReduce: "c", map: "f", reduce: "g", out: {inline: 0}})`,
+		`db.runCommand({mapReduce: "c", map: "f", reduce: "g", out: {inline: 1, merge: "dst"}})`,
+	} {
+		if got := classify(t, src); !got.Writes {
+			t.Errorf("%s = %+v, want Writes=true", src, got)
+		}
+	}
+	for _, src := range []string{
+		`db.c.mapReduce("f", "g", {out: {inline: 1}})`,
+		`db.c.mapReduce("f", "g", {out: {inline: true}})`,
+		`db.runCommand({mapReduce: "c", map: "f", reduce: "g", out: {inline: 1}})`,
+		`db.runCommand({mapReduce: "c", map: "f", reduce: "g", out: {inline: true}})`,
+	} {
+		if got := classify(t, src); got.Writes {
+			t.Errorf("%s = %+v, want Writes=false", src, got)
+		}
+	}
+}

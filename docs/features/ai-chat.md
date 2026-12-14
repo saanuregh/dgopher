@@ -33,9 +33,10 @@ install `claude`, `codex` or `pi` first.
   without asking, with a line in the chat saying so. Codex, which has no
   switch for all of its tools, has its shell, patches, web search,
   plugins and the rest turned off one by one, runs in its read-only
-  sandbox, and has every approval it asks for refused. It runs in the project folder of the editor's
-  connection, else in a `chat` folder of the config directory, but cannot
-  touch either.
+  sandbox, and has every approval it asks for refused. It always runs in the
+  config directory's private `chat` folder rather than the project folder,
+  with `DGOPHER_*` environment variables and project context files stripped,
+  and cannot touch either.
 - **SQL it writes** comes in SQL blocks, each with Insert, or Replace
   Selection while the editor has one, and New Editor. Insert puts the SQL
   in the editor as one change undo takes back; nothing runs until you run

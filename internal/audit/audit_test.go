@@ -378,3 +378,62 @@ func TestReadOperationsReturnFlushError(t *testing.T) {
 		}
 	})
 }
+
+func TestVerifyDetectsUnhashedColumnTamper(t *testing.T) {
+	cases := []struct {
+		name string
+		sql  string
+	}{
+		{"seq", `UPDATE audit SET seq = 99 WHERE id = 2`},
+		{"time", `UPDATE audit SET time = '2020-01-01T00:00:00Z' WHERE id = 2`},
+		{"kind", `UPDATE audit SET kind = 'traffic' WHERE id = 2`},
+		{"hash", `UPDATE audit SET hash = '` + strings.Repeat("0", 64) + `' WHERE id = 2`},
+	}
+	for _, tc := range cases {
+		t.Run("verify_"+tc.name, func(t *testing.T) {
+			d := openState(t, t.TempDir())
+			l := openLog(t, d)
+			for i := range 3 {
+				if _, err := l.Record(audit.Event{Kind: audit.KindStatement, Statement: fmt.Sprintf("SELECT %d", i+1)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := d.SQL().Exec(tc.sql); err != nil {
+				t.Fatal(err)
+			}
+			v, err := l.Verify()
+			if err != nil || v.Intact() || v.Broken != 2 || v.Entries != 1 {
+				t.Fatalf("Verify after %s tamper = %+v, err = %v; want Broken=2 Entries=1", tc.name, v, err)
+			}
+		})
+	}
+
+	lastCases := []struct {
+		name string
+		sql  string
+	}{
+		{"seq", `UPDATE audit SET seq = 99 WHERE seq = 3`},
+		{"hash", `UPDATE audit SET hash = '` + strings.Repeat("0", 64) + `' WHERE seq = 3`},
+		{"invalid_json", `UPDATE audit SET event = '{not-json' WHERE seq = 3`},
+	}
+	for _, tc := range lastCases {
+		t.Run("lastRow_"+tc.name, func(t *testing.T) {
+			d := openState(t, t.TempDir())
+			l := openLog(t, d)
+			for i := range 3 {
+				if _, err := l.Record(audit.Event{Kind: audit.KindStatement, Statement: fmt.Sprintf("SELECT %d", i+1)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := d.SQL().Exec(tc.sql); err != nil {
+				t.Fatal(err)
+			}
+			if seq, hash, err := l.Head(); err == nil {
+				t.Fatalf("Head succeeded after %s tamper: seq=%d hash=%q", tc.name, seq, hash)
+			}
+			if seq, err := l.Record(audit.Event{Kind: audit.KindConnect}); err == nil {
+				t.Fatalf("Record succeeded after %s tamper: seq=%d", tc.name, seq)
+			}
+		})
+	}
+}

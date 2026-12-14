@@ -50,13 +50,14 @@ func fileReaderTokens(raw []sqltext.Token, d sqltext.Dialect, readers []string, 
 			open += 2
 		}
 		hasOpen := open < len(toks) && toks[open].Kind == sqltext.Punct && toks[open].Text == "("
+		hasCall := hasOpen || isMemberCall(toks, open)
 		switch t.Kind {
 		case sqltext.Identifier, sqltext.Keyword:
-			if name := strings.ToLower(t.Text); hasOpen && slices.Contains(readers, name) {
+			if name := strings.ToLower(t.Text); hasCall && slices.Contains(readers, name) {
 				return name
 			}
 		case sqltext.QuotedIdent:
-			if hasOpen {
+			if hasCall {
 				if uescape && isUnicodeQuoted(t) {
 					return t.Text
 				}
@@ -75,6 +76,24 @@ func fileReaderTokens(raw []sqltext.Token, d sqltext.Dialect, readers []string, 
 		}
 	}
 	return ""
+}
+
+// isMemberCall reports whether toks[dot:] begins a package or type member
+// call, ".member(", as Oracle's UTL_HTTP.REQUEST(...) or "UTL_HTTP"."REQUEST"(...).
+func isMemberCall(toks []sqltext.Token, dot int) bool {
+	if dot+2 >= len(toks) || toks[dot].Kind != sqltext.Punct || toks[dot].Text != "." {
+		return false
+	}
+	switch toks[dot+1].Kind {
+	case sqltext.Identifier, sqltext.Keyword, sqltext.QuotedIdent:
+	default:
+		return false
+	}
+	open := dot + 2
+	if open < len(toks) && isWord(toks[open], "UESCAPE") {
+		open += 2
+	}
+	return open < len(toks) && toks[open].Kind == sqltext.Punct && toks[open].Text == "("
 }
 
 func isWord(t sqltext.Token, want string) bool {

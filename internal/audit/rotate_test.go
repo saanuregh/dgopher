@@ -576,3 +576,109 @@ func writeGzip(t *testing.T, path string, data []byte) {
 		t.Fatal(err)
 	}
 }
+
+func TestReadArchiveLinesRejectsOversizedStreamAndLine(t *testing.T) {
+	setup := func(t *testing.T) (*audit.Log, string) {
+		t.Helper()
+		dir := t.TempDir()
+		archDir := filepath.Join(dir, "audit")
+		d := openState(t, dir)
+		l := openLogWith(t, d, audit.WithArchiveDir(archDir), audit.WithLimits(8, 4, 1000))
+		for i := range 10 {
+			if _, err := l.Record(audit.Event{Kind: audit.KindStatement, Statement: fmt.Sprintf("SELECT %d", i+1)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := l.Maintain(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		names := listArchiveNames(t, archDir)
+		if len(names) != 1 {
+			t.Fatalf("expected 1 archive, got %v", names)
+		}
+		return l, filepath.Join(archDir, names[0])
+	}
+
+	t.Run("oversized_stream", func(t *testing.T) {
+		l, archPath := setup(t)
+		raw := readGzip(t, archPath)
+		maxLine := 0
+		for _, ln := range bytes.Split(bytes.TrimRight(raw, "\n"), []byte("\n")) {
+			if len(ln) > maxLine {
+				maxLine = len(ln)
+			}
+		}
+		// One byte below the valid archive's decompressed size must fail both Verify and Export.
+		defer audit.SetArchiveReadLimits(int64(len(raw))-1, maxLine)()
+
+		var out bytes.Buffer
+		if err := l.Export(&out); err == nil || !strings.Contains(err.Error(), "decompressed size limit") {
+			t.Fatalf("Export error = %v, want decompressed size limit error", err)
+		}
+		if v, err := l.Verify(); err == nil || !strings.Contains(err.Error(), "decompressed size limit") {
+			t.Fatalf("Verify = (%+v, %v), want decompressed size limit error", v, err)
+		}
+
+		// A synthetic repetitive stream (gzip-bomb style) also fails Export.
+		var bomb bytes.Buffer
+		line := strings.Repeat("a", 100) + "\n"
+		for range 30 {
+			bomb.WriteString(line)
+		}
+		writeGzip(t, archPath, bomb.Bytes())
+		out.Reset()
+		if err := l.Export(&out); err == nil || !strings.Contains(err.Error(), "decompressed size limit") {
+			t.Fatalf("Export on gzip bomb error = %v, want decompressed size limit error", err)
+		}
+	})
+
+	t.Run("oversized_line_with_newline", func(t *testing.T) {
+		l, archPath := setup(t)
+		defer audit.SetArchiveReadLimits(8192, 256)()
+		// Single line of 512 bytes (within stream cap, over line cap).
+		writeGzip(t, archPath, []byte(strings.Repeat("b", 512)+"\n"))
+
+		var out bytes.Buffer
+		if err := l.Export(&out); err == nil {
+			t.Fatalf("Export accepted oversized line (%d bytes)", out.Len())
+		}
+		if v, err := l.Verify(); err == nil {
+			t.Fatalf("Verify did not return limit error for oversized line: v=%+v", v)
+		}
+	})
+
+	t.Run("oversized_line_without_newline", func(t *testing.T) {
+		l, archPath := setup(t)
+		defer audit.SetArchiveReadLimits(8192, 256)()
+		writeGzip(t, archPath, []byte(strings.Repeat("c", 512)))
+
+		var out bytes.Buffer
+		if err := l.Export(&out); err == nil {
+			t.Fatalf("Export accepted oversized unterminated line (%d bytes)", out.Len())
+		}
+		if v, err := l.Verify(); err == nil {
+			t.Fatalf("Verify did not return limit error for oversized unterminated line: v=%+v", v)
+		}
+	})
+
+	t.Run("exact_limit_archive_succeeds", func(t *testing.T) {
+		l, archPath := setup(t)
+		raw := readGzip(t, archPath)
+		maxLine := 0
+		for _, ln := range bytes.Split(bytes.TrimRight(raw, "\n"), []byte("\n")) {
+			if len(ln) > maxLine {
+				maxLine = len(ln)
+			}
+		}
+		defer audit.SetArchiveReadLimits(int64(len(raw)), maxLine)()
+
+		v, err := l.Verify()
+		if err != nil || !v.Intact() || !v.Full() {
+			t.Fatalf("Verify at exact limits failed: v=%+v err=%v", v, err)
+		}
+		var out bytes.Buffer
+		if err := l.Export(&out); err != nil {
+			t.Fatalf("Export at exact limits failed: %v", err)
+		}
+	})
+}

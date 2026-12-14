@@ -8,8 +8,8 @@ import (
 )
 
 // UnwrapExecutable turns MySQL's executable comments, /*! … */, /*!80000
-// … */, MariaDB's /*M! … */ and TiDB's /*T! … */ and /*T![feature] … */,
-// into the code they hold, which the server
+// … */, MariaDB's /*M! … */ and TiDB's /*T! … */, /*T!40000 … */ and
+// /*T![feature] … */, into the code they hold, which the server
 // runs: classified as comments, they would hide a DELETE or an INTO
 // OUTFILE from the safety policy, or DDL from a reader of what commits.
 // Strings and ordinary comments are copied as they are, so a quote inside
@@ -80,15 +80,19 @@ func executableReadings(sql string, q quoting) (readings []string, tooMany bool)
 	var lists []string
 	for i := 0; i < len(sql); i++ {
 		if strings.HasPrefix(sql[i:], "/*T!") {
-			if list, _, ok := featureList(sql, i+len("/*T!")); ok && !slices.Contains(lists, list) {
-				lists = append(lists, list)
+			if list, _, ok := featureList(sql, i+len("/*T!")); ok {
+				if !slices.Contains(lists, list) {
+					lists = append(lists, list)
+				}
+			} else if v, _, ok := executableVersion(sql, i); ok {
+				versions = append(versions, v)
 			}
 			continue
 		}
 		if !strings.HasPrefix(sql[i:], "/*!") && !strings.HasPrefix(sql[i:], "/*M!") {
 			continue
 		}
-		if v, ok := executableVersion(sql, i); ok {
+		if v, _, ok := executableVersion(sql, i); ok {
 			versions = append(versions, v)
 		}
 	}
@@ -164,10 +168,11 @@ func hasExecutable(sql string) bool {
 }
 
 // executableVersion reads the version of the executable comment opening
-// at sql[i]: 0 for none, and false when it names none.
-func executableVersion(sql string, i int) (int, bool) {
+// at sql[i], returning it, the index past the opener and its digits, and
+// false when it names no version (version is 0).
+func executableVersion(sql string, i int) (int, int, bool) {
 	j := i + len("/*!")
-	if sql[i+2] == 'M' {
+	if sql[i+2] == 'M' || sql[i+2] == 'T' {
 		j++
 	}
 	end := j
@@ -175,13 +180,13 @@ func executableVersion(sql string, i int) (int, bool) {
 		end++
 	}
 	if end == j {
-		return 0, false
+		return 0, end, false
 	}
 	v, err := strconv.Atoi(sql[j:end])
 	if err != nil {
-		return math.MaxInt, true
+		return math.MaxInt, end, true
 	}
-	return v, true
+	return v, end, true
 }
 
 // unwrapExecutable is UnwrapExecutable with strings read as q reads them,
@@ -218,8 +223,16 @@ func unwrapExecutable(sql string, q quoting, s executableServer) string {
 		case at(i, "/*T!"):
 			b.WriteByte(' ')
 			list, end, ok := featureList(sql, i+len("/*T!"))
-			if ok && s.lacking[list] {
-				// TiDB's ordinary comment, to its first */.
+			skip := false
+			if ok {
+				skip = s.lacking[list]
+			} else {
+				var version int
+				version, end, _ = executableVersion(sql, i)
+				skip = !s.runs(false, version)
+			}
+			if skip {
+				// TiDB's skipped /*T! comment ends at its first */ (no nesting).
 				stop := strings.Index(sql[end:], "*/")
 				if stop < 0 {
 					return b.String()
@@ -231,7 +244,7 @@ func unwrapExecutable(sql string, q quoting, s executableServer) string {
 			i = end - 1
 			continue
 		case at(i, "/*!") || at(i, "/*M!"):
-			version, _ := executableVersion(sql, i)
+			version, end, _ := executableVersion(sql, i)
 			b.WriteByte(' ')
 			if !s.runs(sql[i+2] == 'M', version) {
 				// Skipped as a comment, which may hold one comment: the
@@ -240,13 +253,7 @@ func unwrapExecutable(sql string, q quoting, s executableServer) string {
 				continue
 			}
 			inExec = true
-			i += 2
-			if sql[i] == 'M' {
-				i++
-			}
-			for i+1 < len(sql) && sql[i+1] >= '0' && sql[i+1] <= '9' {
-				i++ // the version it needs
-			}
+			i = end - 1
 			continue
 		case inExec && at(i, "*/"):
 			inExec = false

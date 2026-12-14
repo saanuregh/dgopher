@@ -47,11 +47,11 @@ func classifyVerb(toks []Token, d Dialect, r reading) Analysis {
 			return write
 		}
 	case "SELECT", "TABLE", "VALUES", "FROM":
-		return classifyQuery(toks, verb)
+		return classifyQuery(toks, d, verb)
 	case "RESET":
 		// RESET MASTER, REPLICA, PERSIST and the like change server state,
 		// as CockroachDB's RESET CLUSTER SETTING does.
-		if d == MySQL || next == "CLUSTER" || d == Postgres && changesUnsafeSetting(toks) {
+		if d == MySQL || next == "CLUSTER" || d == Postgres && (setsFile(toks) || changesUnsafeSetting(toks)) {
 			return write
 		}
 	case "SET":
@@ -141,10 +141,10 @@ func classifyMariaDBAnalyze(toks []Token, d Dialect, r reading) (Analysis, bool)
 
 // classifyQuery classifies SELECT, TABLE, VALUES and DuckDB's FROM-first
 // SELECT: a read, unless it locks the rows it reads or stores rows.
-func classifyQuery(toks []Token, verb string) Analysis {
+func classifyQuery(toks []Token, d Dialect, verb string) Analysis {
 	read, write := Analysis{Class: Read, Verb: verb}, Analysis{Class: Write, Verb: verb}
-	dep := depths(toks)
 	if verb == "FROM" {
+		dep := depths(toks)
 		// Anything that stores rows is a write.
 		for _, w := range []string{"INTO", "INSERT", "UPDATE", "DELETE"} {
 			if topLevelIndexAt(toks, dep, w) >= 0 {
@@ -157,10 +157,15 @@ func classifyQuery(toks []Token, verb string) Analysis {
 		// Its rows stay locked while the result is open, as for a write.
 		return write
 	}
-	if i := topLevelIndexAt(toks, dep, "INTO"); i >= 0 {
-		// MySQL "INTO @var" only sets a user variable.
-		if i+1 < len(toks) && toks[i+1].Kind == Param {
-			return read
+	for i, t := range toks {
+		if word(t) != "INTO" {
+			continue
+		}
+		// MySQL "INTO @var" only sets a user variable; any other INTO
+		// (OUTFILE, DUMPFILE, a table, or a system variable) is a write.
+		if d == MySQL && i+1 < len(toks) && toks[i+1].Kind == Param &&
+			strings.HasPrefix(toks[i+1].Text, "@") && !strings.HasPrefix(toks[i+1].Text, "@@") {
+			continue
 		}
 		return write
 	}
@@ -404,12 +409,19 @@ func readOnlyPragma(toks []Token) bool {
 	return i == len(toks)
 }
 
+func higherClass(a, b Class) Class {
+	if classRank(b) > classRank(a) {
+		return b
+	}
+	return a
+}
+
 func classifyWith(toks []Token, d Dialect, r reading) Analysis {
 	i := 1
 	if i < len(toks) && word(toks[i]) == "RECURSIVE" {
 		i++
 	}
-	cteWrites := false
+	cteClass := Read
 	var danger Analysis // the first dangerous CTE body's
 	for i < len(toks) {
 		// Skip "name [(cols)] AS [NOT] [MATERIALIZED]" up to the CTE body.
@@ -427,12 +439,12 @@ func classifyWith(toks []Token, d Dialect, r reading) Analysis {
 		for _, t := range toks[i:end] {
 			switch word(t) {
 			case "INSERT", "UPDATE", "DELETE", "MERGE":
-				cteWrites = true
+				cteClass = higherClass(cteClass, Write)
 			}
 		}
 		body := classifyTokens(toks[i+1:max(end-1, i+1)], d, r)
-		if body.Class == Write {
-			cteWrites = true // as a body that locks its rows
+		if body.Class == Write || body.Class == DDL {
+			cteClass = higherClass(cteClass, body.Class) // as a body that locks its rows, or holds DDL
 		}
 		danger = keepDanger(danger, body, "")
 		i = skipSearchCycle(toks, end)
@@ -452,7 +464,7 @@ func classifyWith(toks []Token, d Dialect, r reading) Analysis {
 			}
 			switch word(toks[j]) {
 			case "INSERT", "UPDATE", "DELETE", "MERGE":
-				cteWrites = true
+				cteClass = higherClass(cteClass, Write)
 			case "SELECT":
 				i = j
 			}
@@ -462,12 +474,10 @@ func classifyWith(toks []Token, d Dialect, r reading) Analysis {
 		}
 	}
 	if i >= len(toks) {
-		return Analysis{Class: Write, Verb: "WITH"}
+		return keepDanger(Analysis{Class: higherClass(Write, cteClass), Verb: "WITH"}, danger, "in a WITH query, ")
 	}
 	a := classifyTokens(toks[i:], d, r)
-	if cteWrites && a.Class == Read {
-		a.Class = Write
-	}
+	a.Class = higherClass(a.Class, cteClass)
 	return keepDanger(a, danger, "in a WITH query, ")
 }
 
@@ -483,12 +493,36 @@ func skipSearchCycle(toks []Token, i int) int {
 		}
 		j := i + 1
 		for j < len(toks) && word(toks[j]) != "SET" {
+			if isPunct(toks[j], "(") {
+				j = skipParens(toks, j)
+				continue
+			}
 			j++
 		}
 		j += 2 // SET col
 		if w == "CYCLE" {
+			skipCycleValue := func(j int, stop string) int {
+				for j < len(toks) && !isPunct(toks[j], ",") {
+					w := word(toks[j])
+					if w == stop || w == "USING" {
+						break
+					}
+					if _, isVerb := verbClasses[w]; isVerb {
+						break
+					}
+					if isPunct(toks[j], "(") {
+						j = skipParens(toks, j)
+						continue
+					}
+					j++
+				}
+				return j
+			}
 			if j < len(toks) && word(toks[j]) == "TO" {
-				j += 4 // TO v DEFAULT v
+				j = skipCycleValue(j+1, "DEFAULT")
+				if j < len(toks) && word(toks[j]) == "DEFAULT" {
+					j = skipCycleValue(j+1, "USING")
+				}
 			}
 			if j < len(toks) && word(toks[j]) == "USING" {
 				j += 2

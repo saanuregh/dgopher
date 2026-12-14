@@ -237,3 +237,66 @@ func TestValidateSSHPort(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateSSHHosts(t *testing.T) {
+	base := Config{
+		Name:   "x",
+		Engine: Postgres,
+		Host:   "db",
+		User:   "u",
+		SSH:    SSHConfig{Enabled: true, Host: "bastion.example.com", User: "deploy"},
+	}
+	for _, host := range []string{"bastion", "bastion.example.com", "127.0.0.1", "::1", "[::1]"} {
+		cfg := base
+		cfg.SSH.Host = host
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("valid SSH host %q refused: %v", host, err)
+		}
+	}
+	for _, jump := range []string{"ops@jump1.example.com,jump2:2222,[::1]:22", "[::1]", "::1"} {
+		cfg := base
+		cfg.SSH.Jump = jump
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("valid SSH jump %q refused: %v", jump, err)
+		}
+	}
+	badHosts := []string{
+		"bastion,victim.example.com",
+		"*.example.com",
+		"bastion?",
+		"!bastion",
+		"@cert-authority",
+		"user@bastion",
+		"|1|abc|def",
+		"bastion\n* ssh-ed25519 AAAA",
+		"bastion\r\n",
+		"bastion\x00",
+		"bastion\x7f",
+		"bastion host",
+		"[evil.example.com]",
+		"[127.0.0.1]",
+	}
+	for _, host := range badHosts {
+		cfg := base
+		cfg.SSH.Host = host
+		if err := cfg.Validate(); err == nil {
+			t.Errorf("malicious SSH host %q accepted by Validate", host)
+		}
+	}
+	badJumps := []string{
+		"ops@*",
+		"ops@jump?",
+		"ops@!jump",
+		"ops@a@b",
+		"ops@|1|abc|def",
+		"ops@jump\nevil",
+		"ops@[evil.example.com]",
+	}
+	for _, jump := range badJumps {
+		cfg := base
+		cfg.SSH.Jump = jump
+		if err := cfg.Validate(); err == nil {
+			t.Errorf("malicious SSH jump %q accepted by Validate", jump)
+		}
+	}
+}

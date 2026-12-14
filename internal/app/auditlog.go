@@ -152,6 +152,9 @@ func (a *App) recordSent(cfg *db.Config, s db.Sent) {
 			e.Statement = cmp.Or(s.Text, s.Mongo)
 		}
 		e = sealed(&connConfig, e)
+		if s.Redis != nil && e.Error != "" {
+			e.Error = redact.RedisError(e.Error, "", s.Redis)
+		}
 		e.Statement = cutText(e.Statement)
 		return e
 	})

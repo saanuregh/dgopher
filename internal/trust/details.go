@@ -124,6 +124,25 @@ func SecretDetails(typed, resolved *db.Config) []Row {
 		}
 		add("Clear-text password", clear)
 	}
+	if cfg.Engine.IsDocument() {
+		m := cfg.Mongo
+		if m.AuthMechanism != "" {
+			val := m.AuthMechanism
+			switch strings.ToUpper(m.AuthMechanism) {
+			case "PLAIN":
+				val = "PLAIN: sends the password as clear text, as LDAP logins need"
+			case "MONGODB-AWS":
+				val = "MONGODB-AWS: uses local AWS credentials from this computer"
+			}
+			add("Auth mechanism", val)
+		}
+		if m.AuthSource != "" {
+			add("Auth source", m.AuthSource)
+		}
+		if m.DirectConnection {
+			add("Direct connection", "yes: connects directly to this server alone")
+		}
+	}
 	return out
 }
 

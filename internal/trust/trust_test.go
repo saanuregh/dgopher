@@ -368,3 +368,128 @@ func TestSSHKeychainIncludesJumpAndProxy(t *testing.T) {
 		}
 	}
 }
+
+// MongoDB auth mechanism, auth source, direct connection, DNS SRV,
+// additional hosts and replica set are bound into keychain keys,
+// fingerprints, server descriptions and secret details, while plain
+// single-server MongoDB and non-document engines keep their existing keys.
+func TestMongoTrustIncludesAuthAndHosts(t *testing.T) {
+	t.Parallel()
+	base := db.Config{ID: "mg", Engine: db.MongoDB, Host: "db.example.com", Port: 27017, User: "app", Database: "shop"}
+	if got := mongoWhere(&base); got != "" {
+		t.Fatalf("plain MongoDB mongoWhere = %q, want empty", got)
+	}
+	if KeychainKey(&base, "password") != LegacyKeychainKey(&base, "password") {
+		t.Fatalf("plain MongoDB KeychainKey != LegacyKeychainKey")
+	}
+
+	pgLeftovers := db.Config{
+		ID: "pg", Engine: db.Postgres, Host: "db.example.com", Port: 5432, User: "app", Database: "shop",
+		Mongo: db.MongoConfig{SRV: true, AuthMechanism: "PLAIN", AuthSource: "admin", DirectConnection: true},
+	}
+	if got := mongoWhere(&pgLeftovers); got != "" {
+		t.Fatalf("Postgres with Mongo leftovers mongoWhere = %q, want empty", got)
+	}
+	if got := mongoAuthWhere(&pgLeftovers); got != "" {
+		t.Fatalf("Postgres with Mongo leftovers mongoAuthWhere = %q, want empty", got)
+	}
+
+	// Existing hosts/replicaSet format stays unchanged when auth/direct are unset.
+	hosts := base
+	hosts.Mongo = db.MongoConfig{Hosts: []string{"m2:27017", "m3:27017"}, ReplicaSet: "rs0"}
+	if got, want := mongoWhere(&hosts), `|mongo|false|"m2:27017,m3:27017"|"rs0"`; got != want {
+		t.Fatalf("hosts mongoWhere = %q, want %q", got, want)
+	}
+
+	variants := map[string]func(*db.Config){
+		"scram":      func(c *db.Config) { c.Mongo.AuthMechanism = "SCRAM-SHA-256" },
+		"plain":      func(c *db.Config) { c.Mongo.AuthMechanism = "PLAIN" },
+		"aws":        func(c *db.Config) { c.Mongo.AuthMechanism = "MONGODB-AWS" },
+		"source":     func(c *db.Config) { c.Mongo.AuthSource = "admin" },
+		"source2":    func(c *db.Config) { c.Mongo.AuthSource = "other" },
+		"direct":     func(c *db.Config) { c.Mongo.DirectConnection = true },
+		"hosts+auth": func(c *db.Config) { c.Mongo = hosts.Mongo; c.Mongo.AuthSource = "admin" },
+	}
+	seenKeys := map[string]string{KeychainKey(&base, "password"): "base", KeychainKey(&hosts, "password"): "hosts"}
+	seenFPs := map[string]string{Fingerprint(&base, "/p"): "base", Fingerprint(&hosts, "/p"): "hosts"}
+	for name, mutate := range variants {
+		c := base
+		mutate(&c)
+		k := KeychainKey(&c, "password")
+		if other, dup := seenKeys[k]; dup {
+			t.Errorf("%s and %s share KeychainKey %q", name, other, k)
+		}
+		seenKeys[k] = name
+		fp := Fingerprint(&c, "/p")
+		if other, dup := seenFPs[fp]; dup {
+			t.Errorf("%s and %s share Fingerprint %q", name, other, fp)
+		}
+		seenFPs[fp] = name
+		wantLegacy := LegacyKeychainKey(&base, "password")
+		if name == "hosts+auth" {
+			wantLegacy = LegacyKeychainKey(&hosts, "password")
+		}
+		if got := LegacyKeychainKey(&c, "password"); got != wantLegacy {
+			t.Errorf("%s changed LegacyKeychainKey: got %q, want %q", name, got, wantLegacy)
+		}
+	}
+
+	// serverText and SharedDestination show DNS SRV, additional hosts and replica set.
+	srv := db.Config{ID: "mg", Engine: db.MongoDB, Host: "cluster0.example.net", User: "app", Database: "admin", Mongo: db.MongoConfig{SRV: true}}
+	if got := serverText(&srv); !strings.Contains(got, "DNS SRV") {
+		t.Errorf("SRV serverText = %q, want DNS SRV", got)
+	}
+	if got := SharedDestination(&srv, "shop"); !strings.Contains(got, "DNS SRV") {
+		t.Errorf("SRV SharedDestination = %q, want DNS SRV", got)
+	}
+	for _, want := range []string{"m2:27017", "m3:27017", "rs0"} {
+		if got := serverText(&hosts); !strings.Contains(got, want) {
+			t.Errorf("hosts serverText = %q, missing %q", got, want)
+		}
+	}
+	ferret := hosts
+	ferret.Engine = db.FerretDB
+	for _, want := range []string{"m2:27017", "rs0"} {
+		if got := serverText(&ferret); !strings.Contains(got, want) {
+			t.Errorf("ferret serverText = %q, missing %q", got, want)
+		}
+	}
+
+	findRow := func(cfg *db.Config, label string) (string, bool) {
+		for _, r := range SecretDetails(cfg, cfg) {
+			if r.Label == label {
+				return r.Value, true
+			}
+		}
+		return "", false
+	}
+	for _, label := range []string{"Auth mechanism", "Auth source", "Direct connection"} {
+		if v, ok := findRow(&base, label); ok {
+			t.Errorf("base MongoDB has unexpected %q row: %q", label, v)
+		}
+		if v, ok := findRow(&pgLeftovers, label); ok {
+			t.Errorf("Postgres with Mongo leftovers has unexpected %q row: %q", label, v)
+		}
+	}
+
+	plain := base
+	plain.Mongo = db.MongoConfig{AuthMechanism: "PLAIN", AuthSource: "$external"}
+	if v, ok := findRow(&plain, "Auth mechanism"); !ok || !strings.Contains(v, "PLAIN") || !strings.Contains(strings.ToLower(v), "clear text") {
+		t.Errorf("PLAIN Auth mechanism row = (%q, %v), want PLAIN and clear text", v, ok)
+	}
+	if v, ok := findRow(&plain, "Auth source"); !ok || v != "$external" {
+		t.Errorf("PLAIN Auth source row = (%q, %v), want $external", v, ok)
+	}
+
+	awsCfg := base
+	awsCfg.Mongo = db.MongoConfig{AuthMechanism: "MONGODB-AWS"}
+	if v, ok := findRow(&awsCfg, "Auth mechanism"); !ok || !strings.Contains(v, "MONGODB-AWS") || !strings.Contains(v, "AWS") {
+		t.Errorf("MONGODB-AWS Auth mechanism row = (%q, %v), want MONGODB-AWS and AWS credentials note", v, ok)
+	}
+
+	direct := base
+	direct.Mongo = db.MongoConfig{DirectConnection: true}
+	if v, ok := findRow(&direct, "Direct connection"); !ok || v == "" {
+		t.Errorf("Direct connection row = (%q, %v), want non-empty", v, ok)
+	}
+}

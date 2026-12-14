@@ -2,7 +2,9 @@ package project
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -19,15 +21,33 @@ type Listing struct {
 }
 
 // List lists the files under root whose extension is ext, in any case,
-// and the folders, at any depth; it skips a folder whose name starts with
-// a dot, as .git. A missing root holds nothing.
+// and the folders, at any depth; it skips symbolic links, non-regular
+// entries, and any folder whose name starts with a dot, as .git. A
+// missing root holds nothing; a symlinked or non-folder root is refused.
 func List(root, ext string) (Listing, error) {
 	l := Listing{Modified: map[string]time.Time{}}
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	root = filepath.Clean(root)
+	info, err := os.Lstat(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return l, nil
+	}
+	if err != nil {
+		return l, err
+	}
+	if info.Mode().Type() != fs.ModeDir {
+		return l, fmt.Errorf("%s is a symbolic link or not a folder", root)
+	}
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if path == root {
+			return nil
+		}
+		// Skip symbolic links and other non-regular, non-folder entries
+		// (including Windows junctions, reported as ModeIrregular).
+		typ := d.Type()
+		if typ&fs.ModeSymlink != 0 || (!typ.IsDir() && !typ.IsRegular()) {
 			return nil
 		}
 		rel, err := filepath.Rel(root, path)
@@ -61,13 +81,19 @@ func List(root, ext string) (Listing, error) {
 // ListFiles lists the JSON files under a project's folder, at any depth,
 // as absolute paths, in order; none when it is missing.
 func ListFiles(p *Project, folder string) ([]string, error) {
-	root := filepath.Join(p.Dir, folder)
+	if !Contains(p.Dir, folder) {
+		return nil, fmt.Errorf("the %s folder is outside the project", folder)
+	}
+	root := filepath.Join(p.Dir, filepath.FromSlash(folder))
 	l, err := List(root, ".json")
+	if err != nil {
+		return nil, err
+	}
 	out := make([]string, len(l.Files))
 	for i, rel := range l.Files {
 		out[i] = filepath.Join(root, filepath.FromSlash(rel))
 	}
-	return out, err
+	return out, nil
 }
 
 // JSONFile returns the path of a named JSON file under p's root folder

@@ -53,6 +53,21 @@ func (c *segCheck) next(data []byte) bool {
 	return c.nextEvent(e)
 }
 
+func (c *segCheck) nextRow(seq int64, timeStr, kind, hash string, data []byte) bool {
+	var e Event
+	if err := json.Unmarshal(data, &e); err != nil {
+		return c.fail(c.lastSeq+1, "the entry is not valid JSON")
+	}
+	if !c.nextEvent(e) {
+		return false
+	}
+	if seq != e.Seq || timeStr != e.Time.UTC().Format(time.RFC3339Nano) || kind != e.Kind || hash != e.Hash {
+		c.entries--
+		return c.fail(e.Seq, "the entry's stored columns do not match its signed data")
+	}
+	return true
+}
+
 func (c *segCheck) nextEvent(e Event) bool {
 	if e.Seq < 1 {
 		return c.fail(c.lastSeq+1, "the entry has an invalid sequence number")
@@ -337,18 +352,19 @@ func (l *Log) verifyOnce(ctx context.Context) (v Verification, retry bool, err e
 	}
 
 	// Verify live SQLite rows on the pinned WAL read snapshot.
-	rows, err := snap.conn.QueryContext(ctx, "SELECT event FROM audit ORDER BY id")
+	rows, err := snap.conn.QueryContext(ctx, "SELECT seq, time, kind, hash, event FROM audit ORDER BY id")
 	if err != nil {
 		return Verification{}, false, err
 	}
 	defer rows.Close()
 	var liveSeg segCheck
 	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
+		var seq int64
+		var timeStr, kind, hash, raw string
+		if err := rows.Scan(&seq, &timeStr, &kind, &hash, &raw); err != nil {
 			return Verification{}, false, err
 		}
-		if !liveSeg.next([]byte(raw)) {
+		if !liveSeg.nextRow(seq, timeStr, kind, hash, []byte(raw)) {
 			break
 		}
 	}

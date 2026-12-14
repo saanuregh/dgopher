@@ -89,6 +89,16 @@ func (mongodbEngine) checkConfig(c *Config) []string {
 	if !slices.Contains(MongoAuthMechanisms, m.AuthMechanism) {
 		errs = append(errs, fmt.Sprintf("unknown authentication mechanism %q", m.AuthMechanism))
 	}
+	if c.TLS != TLSVerifyFull {
+		switch {
+		case strings.EqualFold(m.AuthMechanism, "PLAIN"):
+			errs = append(errs, "PLAIN authentication sends the password in clear text and goes only over verified TLS: choose TLS verify-full "+
+				"(Verify certificate and host) and, unless the system trusts it, the server's CA file")
+		case strings.EqualFold(m.AuthMechanism, "MONGODB-AWS"):
+			errs = append(errs, "MONGODB-AWS authentication goes only over verified TLS: choose TLS verify-full "+
+				"(Verify certificate and host) and, unless the system trusts it, the server's CA file")
+		}
+	}
 	if !slices.Contains(MongoReadPreferences, m.ReadPreference) {
 		errs = append(errs, fmt.Sprintf("unknown read preference %q", m.ReadPreference))
 	}

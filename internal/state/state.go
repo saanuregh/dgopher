@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"dgopher/internal/sqltext"
 	"dgopher/internal/store"
 
 	"modernc.org/sqlite"
@@ -129,10 +130,10 @@ func openFile(dir, file string, migrations []func(*sql.Tx) error) (*DB, error) {
 		}
 	}
 	path := filepath.Join(dir, file)
-	// A symlink here, as a cloned repository can carry, would send the
-	// state into a file it points at; SQLite follows it, and its -wal and
-	// -shm files beside it.
-	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+	// A symlink or non-regular file here, as a cloned repository can carry,
+	// would send the state into another file; SQLite follows it, and its
+	// -wal, -shm, and -journal files beside it.
+	for _, p := range []string{path, path + "-wal", path + "-shm", path + "-journal"} {
 		if err := refuseSymlink(p); err != nil {
 			return nil, err
 		}
@@ -150,6 +151,8 @@ func openFile(dir, file string, migrations []func(*sql.Tx) error) (*DB, error) {
 	q := url.Values{}
 	q.Add("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "synchronous(FULL)")
+	q.Add("_pragma", "trusted_schema(OFF)")
+	q.Add("_pragma", "cell_size_check(ON)")
 	// A write transaction locks the file from its start: the audit log
 	// reads its last entry and appends after it in one.
 	q.Set("_txlock", "immediate")
@@ -165,7 +168,8 @@ func openFile(dir, file string, migrations []func(*sql.Tx) error) (*DB, error) {
 	return d, nil
 }
 
-// refuseSymlink fails when path is a symbolic link.
+// refuseSymlink fails when path exists and is a symbolic link or any other
+// non-regular file (such as a junction, directory, FIFO, or device).
 func refuseSymlink(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -177,12 +181,15 @@ func refuseSymlink(path string) error {
 	if info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("%s is a symbolic link; remove it so DGopher can keep its own state file there", path)
 	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file; remove it so DGopher can keep its own state file there", path)
+	}
 	return nil
 }
 
 // makePrivate makes the open file f its owner's alone, after checking
-// that path still names it and not a symbolic link put there after the
-// check before opening.
+// that path still names that regular file and not a symbolic link or
+// non-regular file put there after the check before opening.
 func makePrivate(f *os.File, path string) error {
 	if err := refuseSymlink(path); err != nil {
 		return err
@@ -190,6 +197,9 @@ func makePrivate(f *os.File, path string) error {
 	opened, err := f.Stat()
 	if err != nil {
 		return err
+	}
+	if !opened.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file; remove it so DGopher can keep its own state file there", path)
 	}
 	named, err := os.Lstat(path)
 	if err != nil {
@@ -272,6 +282,9 @@ func (d *DB) migrate(ctx context.Context, conn *sql.Conn) error {
 	if version > len(migrations) {
 		return fmt.Errorf("written by a newer DGopher (schema %d, this one knows %d)", version, len(migrations))
 	}
+	if err := checkSchema(tx); err != nil {
+		return err
+	}
 	if version == len(migrations) {
 		return nil
 	}
@@ -284,6 +297,56 @@ func (d *DB) migrate(ctx context.Context, conn *sql.Conn) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// checkSchema refuses databases containing triggers, views, or virtual
+// tables: DGopher's state schemas use only plain tables and indexes, so
+// any of those in a project's state file is unexpected and could execute
+// code when the file is queried or migrated.
+func checkSchema(tx *sql.Tx) error {
+	rows, err := tx.Query(`SELECT type, name, coalesce(sql, '') FROM sqlite_master WHERE type IN ('trigger', 'view', 'table')`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var typ, name, ddl string
+		if err := rows.Scan(&typ, &name, &ddl); err != nil {
+			return err
+		}
+		switch typ {
+		case "trigger", "view":
+			return fmt.Errorf("unexpected %s %q in state schema", typ, name)
+		case "table":
+			if isVirtualTableSQL(ddl) {
+				return fmt.Errorf("unexpected virtual table %q in state schema", name)
+			}
+		}
+	}
+	return rows.Err()
+}
+
+// isVirtualTableSQL reports whether a sqlite_master DDL statement starts
+// with CREATE VIRTUAL TABLE, ignoring leading whitespace and SQL comments.
+func isVirtualTableSQL(ddl string) bool {
+	var words [3]string
+	n := 0
+	for _, tok := range sqltext.Tokenize(ddl, sqltext.SQLite) {
+		if tok.Kind == sqltext.Whitespace || tok.Kind == sqltext.Comment {
+			continue
+		}
+		if tok.Kind != sqltext.Keyword && tok.Kind != sqltext.Identifier {
+			return false
+		}
+		words[n] = tok.Text
+		n++
+		if n == 3 {
+			return strings.EqualFold(words[0], "CREATE") &&
+				strings.EqualFold(words[1], "VIRTUAL") &&
+				strings.EqualFold(words[2], "TABLE")
+		}
+	}
+	return false
 }
 
 // Dir is the .dgopher folder.

@@ -81,6 +81,23 @@ func TestRedactRedisArgs(t *testing.T) {
 	if out := Redis([]string{"SENTINEL", "SET", "mymaster", "quorum", "2"}); out != "SENTINEL SET mymaster quorum 2" {
 		t.Errorf("a sentinel setting that is no secret was hidden: %s", out)
 	}
+	for _, c := range []struct{ line, secret string }{
+		{`CONFIG SET requirepass "unclosed secret`, "unclosed secret"},
+		{`CONFIG SET x requirepass "shifted secret`, "shifted secret"},
+		{`SENTINEL SET mymaster x auth-pass "shifted sent`, "shifted sent"},
+		{`ACL SETUSER bob on ">acl unclosed`, "acl unclosed"},
+	} {
+		if out := RedisLine(c.line); strings.Contains(out, c.secret) {
+			t.Errorf("RedisLine(%q) kept secret: %q", c.line, out)
+		}
+	}
+	if out := RedisError(
+		"ERR invalid value mysecret42 for requirepass",
+		"CONFIG SET requirepass mysecret42",
+		[]string{"CONFIG", "SET", "requirepass", "mysecret42"},
+	); strings.Contains(out, "mysecret42") {
+		t.Errorf("RedisError kept secret: %q", out)
+	}
 }
 
 // Secrets reads a Redis command written as text by the same rules Redis

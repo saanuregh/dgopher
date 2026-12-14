@@ -361,6 +361,125 @@ func TestLockDown(t *testing.T) {
 	}
 }
 
+// lockDown disables context/project doc loading and strips every DGOPHER_*
+// environment variable from locked-down agent sessions.
+func TestLockDownIsolatesContextEnvAndChatDir(t *testing.T) {
+	t.Setenv("DGOPHER_TEST_SECRET_Z", "z")
+	t.Setenv("DGOPHER_TEST_SECRET_A", "a")
+	t.Setenv("dgopher_test_lower", "l")
+	t.Setenv("NON_DGOPHER_TEST_KEEP", "keep")
+
+	for _, provider := range []string{"claude", "codex", "pi"} {
+		var cfg agent.Config
+		lockDown(provider, &cfg)
+		if !slices.IsSorted(cfg.UnsetEnv) {
+			t.Errorf("%s: UnsetEnv not sorted: %v", provider, cfg.UnsetEnv)
+		}
+		if !slices.Contains(cfg.UnsetEnv, "DGOPHER_TEST_SECRET_A") ||
+			!slices.Contains(cfg.UnsetEnv, "DGOPHER_TEST_SECRET_Z") ||
+			!slices.Contains(cfg.UnsetEnv, "dgopher_test_lower") {
+			t.Errorf("%s: UnsetEnv missing DGOPHER_* vars: %v", provider, cfg.UnsetEnv)
+		}
+		if slices.Contains(cfg.UnsetEnv, "NON_DGOPHER_TEST_KEEP") {
+			t.Errorf("%s: UnsetEnv included non-DGOPHER_ var: %v", provider, cfg.UnsetEnv)
+		}
+		if provider == "pi" {
+			var p agent.PiSessionOptions
+			if err := json.Unmarshal(cfg.ProviderOptions, &p); err != nil || !p.NoContextFiles {
+				t.Errorf("pi: NoContextFiles not set: %s (%v)", cfg.ProviderOptions, err)
+			}
+		}
+	}
+	if codexConfig["project_doc_max_bytes"] != "0" {
+		t.Errorf("codexConfig[project_doc_max_bytes] = %q, want %q", codexConfig["project_doc_max_bytes"], "0")
+	}
+}
+
+// run_read_query re-validates connection status, environment, and NoRowsToChat
+// after the user approves the prompt, refusing if anything changed meanwhile.
+func TestRunReadQueryRevalidatesAfterApproval(t *testing.T) {
+	h, tt, ed, tab := chatWith(t)
+	orig := ed.cn
+	origPool := orig.Store
+	type answer struct {
+		res agent.ToolResult
+		err error
+	}
+	call := func(sql string) chan answer {
+		out := make(chan answer, 1)
+		go func() {
+			res, err := tab.runReadQuery(context.Background(), place{SQL: sql})
+			out <- answer{res, err}
+		}()
+		return out
+	}
+	wait := func(ch chan answer) (a answer) {
+		testutil.WaitFor(t, tt, "the answer", func() bool {
+			select {
+			case a = <-ch:
+				return true
+			default:
+				return false
+			}
+		})
+		return a
+	}
+
+	// Switching the connection to Production while approval is pending refuses it,
+	// even if the user clicks Allow Always.
+	got := call("SELECT 11 AS eleven")
+	testutil.WaitFor(t, tt, "first card", func() bool { return tt.HasText("Run a read on lite") })
+	orig.Config.Env = db.Production
+	if err := tt.Click("Allow for This Chat"); err != nil {
+		t.Fatal(err)
+	}
+	a := wait(got)
+	if a.err != nil || !a.res.IsError || !strings.Contains(a.res.Text(), "production") {
+		t.Fatalf("switched to production: res=%q isErr=%v err=%v", a.res.Text(), a.res.IsError, a.err)
+	}
+	if tab.allowReads[orig.Config.ID] {
+		t.Fatal("allowReads set despite post-approval refusal")
+	}
+	if slices.ContainsFunc(h.Events, func(e audit.Event) bool { return e.Kind == audit.KindStatement && strings.Contains(e.Statement, "11") }) {
+		t.Fatalf("statement ran after switch to production: %+v", h.Events)
+	}
+
+	// Enabling NoRowsToChat while approval is pending refuses the read.
+	orig.Config.Env = db.Development
+	got = call("SELECT 22 AS twentytwo")
+	testutil.WaitFor(t, tt, "second card", func() bool { return tt.HasText("Run a read on lite") })
+	orig.Config.NoRowsToChat = true
+	if err := tt.Click("Allow"); err != nil {
+		t.Fatal(err)
+	}
+	a = wait(got)
+	if a.err != nil || !a.res.IsError || !strings.Contains(a.res.Text(), "keeps its rows") {
+		t.Fatalf("enabled NoRowsToChat: res=%q isErr=%v err=%v", a.res.Text(), a.res.IsError, a.err)
+	}
+	if slices.ContainsFunc(h.Events, func(e audit.Event) bool { return e.Kind == audit.KindStatement && strings.Contains(e.Statement, "22") }) {
+		t.Fatalf("statement ran after NoRowsToChat enabled: %+v", h.Events)
+	}
+
+	// Disconnecting while approval is pending refuses the read.
+	orig.Config.NoRowsToChat = false
+	got = call("SELECT 33 AS thirtythree")
+	testutil.WaitFor(t, tt, "third card", func() bool { return tt.HasText("Run a read on lite") })
+	orig.Status = connection.StatusIdle
+	orig.Store = nil
+	if err := tt.Click("Allow"); err != nil {
+		t.Fatal(err)
+	}
+	a = wait(got)
+	if a.err != nil || !a.res.IsError || !strings.Contains(a.res.Text(), "not connected") {
+		t.Fatalf("disconnected: res=%q isErr=%v err=%v", a.res.Text(), a.res.IsError, a.err)
+	}
+	if slices.ContainsFunc(h.Events, func(e audit.Event) bool { return e.Kind == audit.KindStatement && strings.Contains(e.Statement, "33") }) {
+		t.Fatalf("statement ran after disconnect: %+v", h.Events)
+	}
+	orig.Store = origPool
+	orig.Status = connection.StatusConnected
+}
+
 // A chart waits for the user, then is the editor's, and the agent hears
 // of its first rows; a write, or a kind unknown, it refuses unasked.
 func TestChartTool(t *testing.T) {
@@ -785,11 +904,51 @@ func TestFileReadersRefused(t *testing.T) {
 		{db.Postgres, "SELECT 'pg_read_file(x)' AS s -- pg_read_file(", false},
 		{db.DuckDB, "SELECT read_text FROM t", false},
 		{db.Postgres, "SELECT count(*) FROM orders", false},
+		{db.Oracle, "SELECT UTL_HTTP.REQUEST('http://internal/') FROM DUAL", true},
+		{db.Oracle, `SELECT "UTL_HTTP".REQUEST('http://internal/') FROM DUAL`, true},
+		{db.Oracle, "SELECT SYS.UTL_HTTP.REQUEST('http://internal/') FROM DUAL", true},
+		{db.Oracle, "SELECT DBMS_LOB.LOADCLOBFROMFILE(b, f, 10, d, s, 0, c, w) FROM DUAL", true},
+		{db.Oracle, "SELECT DBMS_LOB.SUBSTR(col, 4000, 1) FROM t", true},
+		{db.Oracle, "SELECT UTL_FILE.FOPEN('/etc', 'passwd', 'r') FROM DUAL", true},
+		{db.Oracle, "SELECT utl_http.col FROM my_table utl_http", false},
 	} {
 		cfg := db.Config{Name: "x", Engine: c.engine}
 		_, why := readRefusal(&cfg, c.sql)
 		if got := strings.Contains(why, "files or URLs"); got != c.refuse {
 			t.Errorf("%s %q: %q", c.engine, c.sql, why)
+		}
+	}
+}
+
+// Oracle file- and network-reading packages are refused even when called
+// through package/schema qualifiers or quoted identifiers, while plain table
+// alias column references are not false positives.
+func TestFileReadersRefusesOraclePackages(t *testing.T) {
+	for _, c := range []struct {
+		engine db.Engine
+		sql    string
+		want   string
+	}{
+		{db.Oracle, "SELECT UTL_HTTP.REQUEST('http://internal/') FROM DUAL", "utl_http"},
+		{db.Oracle, "SELECT SYS.UTL_HTTP.REQUEST('http://internal/') FROM DUAL", "utl_http"},
+		{db.Oracle, `SELECT "UTL_HTTP".REQUEST('http://internal/') FROM DUAL`, "utl_http"},
+		{db.Oracle, `SELECT "UTL_HTTP"."REQUEST"('http://internal/') FROM DUAL`, "utl_http"},
+		{db.Oracle, `SELECT SYS."UTL_HTTP"."REQUEST"('http://internal/') FROM DUAL`, "utl_http"},
+		{db.Oracle, "SELECT DBMS_LOB.LOADCLOBFROMFILE(b, f, 10, d, s, 0, c, w) FROM DUAL", "dbms_lob"},
+		{db.Oracle, "SELECT DBMS_LOB.SUBSTR(col, 4000, 1) FROM t", "dbms_lob"},
+		{db.Oracle, "SELECT UTL_FILE.FOPEN('/etc', 'passwd', 'r') FROM DUAL", "utl_file"},
+		{db.Oracle, "SELECT UTL_TCP.OPEN_CONNECTION('internal', 80) FROM DUAL", "utl_tcp"},
+		{db.Oracle, "SELECT UTL_SMTP.OPEN_CONNECTION('internal', 25) FROM DUAL", "utl_smtp"},
+		{db.Oracle, "SELECT DBMS_CLOUD.GET_OBJECT('c', 'https://x', 'd', 'f') FROM DUAL", "dbms_cloud"},
+		{db.Oracle, "SELECT HTTPURITYPE.CREATEURI('http://internal/').GETCLOB() FROM DUAL", "httpuritype"},
+		{db.Oracle, "SELECT BFILENAME('DIR', 'secret') FROM DUAL", "bfilename"},
+		{db.Oracle, "SELECT utl_http.col FROM my_table utl_http", ""},
+		{db.Oracle, "SELECT utl_http FROM dual", ""},
+		{db.Oracle, "SELECT 'UTL_HTTP.REQUEST(x)' FROM dual", ""},
+		{db.ClickHouse, "SELECT url.host FROM url", ""},
+	} {
+		if got := fileReader(c.engine, c.sql); got != c.want {
+			t.Errorf("%s %q: got %q, want %q", c.engine, c.sql, got, c.want)
 		}
 	}
 }

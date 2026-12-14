@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"dgopher/internal/netproxy"
+	"dgopher/internal/sshtunnel"
 )
 
 // Validate reports every problem that keeps the connection from being
@@ -127,6 +128,8 @@ func (c *Config) validateSSH() []string {
 	var errs []string
 	if strings.TrimSpace(c.SSH.Host) == "" {
 		errs = append(errs, "the SSH host is required")
+	} else if err := sshtunnel.ValidateHost(c.SSH.Host); err != nil {
+		errs = append(errs, err.Error())
 	}
 	if strings.TrimSpace(c.SSH.User) == "" {
 		errs = append(errs, "the SSH user is required")
@@ -134,8 +137,15 @@ func (c *Config) validateSSH() []string {
 	if c.SSH.Port < 0 || c.SSH.Port > 65535 {
 		errs = append(errs, "the SSH port must be between 1 and 65535")
 	}
-	if _, err := c.SSH.Jumps(); err != nil {
+	jumps, err := c.SSH.Jumps()
+	if err != nil {
 		errs = append(errs, err.Error())
+	} else {
+		for _, h := range jumps {
+			if err := sshtunnel.ValidateHost(h.Host); err != nil {
+				errs = append(errs, err.Error())
+			}
+		}
 	}
 	return errs
 }

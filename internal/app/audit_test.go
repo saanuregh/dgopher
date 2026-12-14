@@ -10,6 +10,7 @@ import (
 	"dgopher/internal/secretcmd"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/query"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -231,6 +232,7 @@ func TestEverySendIsTraffic(t *testing.T) {
 	testutil.WaitFor(t, tt, "the run", func() bool { return resultRows(tt, q, 1) })
 	a.recordSent(&cn.Config, db.Sent{Text: "ALTER USER u PASSWORD 'hunter2'", Args: 2})
 	a.recordSent(&cn.Config, db.Sent{Redis: []string{"AUTH", "u", "hunter2"}})
+	a.recordSent(&cn.Config, db.Sent{Redis: []string{"CONFIG", "SET", "requirepass", "hunter2"}, Err: errors.New("ERR Invalid argument 'hunter2' for CONFIG SET 'requirepass'")})
 	a.recordSent(&cn.Config, db.Sent{Text: "INSERT INTO t VALUES " + strings.Repeat("('é'),", 2000)})
 	events, err := p.Audit.Read(0, true)
 	if err != nil {
@@ -238,8 +240,8 @@ func TestEverySendIsTraffic(t *testing.T) {
 	}
 	var sent, typed int64
 	for _, e := range events {
-		if strings.Contains(e.Statement, "hunter2") {
-			t.Errorf("a secret reached the traffic: %q", e.Statement)
+		if strings.Contains(e.Statement, "hunter2") || strings.Contains(e.Error, "hunter2") {
+			t.Errorf("a secret reached the traffic: stmt=%q err=%q", e.Statement, e.Error)
 		}
 		switch {
 		case e.Kind == audit.KindTraffic && e.Statement == "SELECT 41 + 1 AS v" && e.Connection == "lite" && e.ConnectionID == cn.Config.ID:

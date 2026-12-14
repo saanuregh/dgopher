@@ -169,3 +169,60 @@ func TestDashboardBookmarkFollowsRename(t *testing.T) {
 		t.Fatalf("the bookmark did not follow: %+v", b)
 	}
 }
+
+// File bookmarks refuse escape paths and symlinks pointing outside the
+// project while continuing to accept normal files inside it.
+func TestBookmarksRejectEscapePathsAndSymlinks(t *testing.T) {
+	t.Parallel()
+	a, _, p, _ := folderApp(t, "lite")
+	outside := t.TempDir()
+	outsideSQL := filepath.Join(outside, "secret.sql")
+	if err := os.WriteFile(outsideSQL, []byte("SELECT 1;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outsideDash := filepath.Join(outside, "secret.json")
+	if err := os.WriteFile(outsideDash, []byte(`{"name":"x","panels":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	writeFiles(t, p.Queries, "ok.sql")
+	if err := os.MkdirAll(filepath.Join(p.Dir, "dashboards"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideSQL, filepath.Join(p.Queries, "escape.sql")); err != nil {
+		t.Skip(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(p.Queries, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideDash, filepath.Join(p.Dir, "dashboards", "escape.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, ok := a.bookmarkTarget(p, project.Bookmark{Name: "ok", File: "queries/ok.sql"}); !ok {
+		t.Fatal("bookmarkTarget rejected valid project file")
+	}
+	for _, file := range []string{
+		"../secret.sql",
+		"queries/../../secret.sql",
+		"/etc/passwd",
+		"~/secret.sql",
+		outsideSQL,
+		"queries/escape.sql",
+		"queries/linked/secret.sql",
+		"dashboards/escape.json",
+	} {
+		if n, _, ok := a.bookmarkTarget(p, project.Bookmark{Name: "bad", File: file}); ok {
+			t.Errorf("bookmarkTarget(%q) accepted escape target as %+v", file, n)
+		}
+	}
+
+	// bookmarks.json on disk with an escape path is refused by LoadBookmarks.
+	if err := os.WriteFile(filepath.Join(p.Dir, project.BookmarksFile), []byte(`{"bookmarks":[{"name":"bad","file":"../secret.sql"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	delete(a.projectFiles.bookmarkLists, p.Dir)
+	if l := a.bookmarks(p); l.err == nil || len(l.list) != 0 {
+		t.Fatalf("bookmarks() accepted escape path in bookmarks.json: list=%+v err=%v", l.list, l.err)
+	}
+}

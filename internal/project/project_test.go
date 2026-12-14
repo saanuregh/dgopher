@@ -373,3 +373,140 @@ func TestCloseReturnsAuditFlushError(t *testing.T) {
 		t.Fatal("Close returned nil error when Audit.Flush failed")
 	}
 }
+
+// Project listing, loading, shared JSON helpers and bookmarks refuse
+// symlinks and non-local paths that escape the project root while keeping
+// normal files and folders working.
+func TestProjectListAndLoadRejectExternalSymlinks(t *testing.T) {
+	outside := t.TempDir()
+	outsideSQL := filepath.Join(outside, "secret.sql")
+	if err := os.WriteFile(outsideSQL, []byte("SELECT 1;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outsideJSON := filepath.Join(outside, "secret.json")
+	if err := os.WriteFile(outsideJSON, []byte(`{"connections":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("List rejects symlinked root", func(t *testing.T) {
+		dir := t.TempDir()
+		link := filepath.Join(dir, "queries")
+		if err := os.Symlink(outside, link); err != nil {
+			t.Skip(err)
+		}
+		l, err := List(link, ".sql")
+		if err == nil || len(l.Files) != 0 {
+			t.Fatalf("List on symlinked root = (%+v, %v), want error and no files", l, err)
+		}
+	})
+
+	t.Run("List skips symlinked files and directories", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, "ok.sql"), []byte("SELECT 1;\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(root, "sub"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "sub", "nested.sql"), []byte("SELECT 2;\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outsideSQL, filepath.Join(root, "evil.sql")); err != nil {
+			t.Skip(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(root, "linked")); err != nil {
+			t.Fatal(err)
+		}
+		l, err := List(root, ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(l.Files, []string{"ok.sql", "sub/nested.sql"}) {
+			t.Errorf("List files = %q, want [ok.sql sub/nested.sql]", l.Files)
+		}
+		if !reflect.DeepEqual(l.Folders, []string{"sub"}) {
+			t.Errorf("List folders = %q, want [sub]", l.Folders)
+		}
+	})
+
+	t.Run("ListFiles rejects symlinked folder outside project", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.Symlink(outside, filepath.Join(dir, "dashboards")); err != nil {
+			t.Skip(err)
+		}
+		files, err := ListFiles(&Project{Dir: dir}, "dashboards")
+		if err == nil || len(files) != 0 {
+			t.Fatalf("ListFiles on symlinked folder = (%q, %v), want error and no files", files, err)
+		}
+	})
+
+	t.Run("Load rejects symlinked dgopher.json", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.Symlink(outsideJSON, filepath.Join(dir, File)); err != nil {
+			t.Skip(err)
+		}
+		if p, _, err := Load(dir, false); err == nil {
+			p.Close()
+			t.Fatal("Load accepted symlinked dgopher.json")
+		}
+		if p, _, err := Load(dir, true); err == nil {
+			p.Close()
+			t.Fatal("Load(create=true) accepted symlinked dgopher.json")
+		}
+	})
+
+	t.Run("LoadJSON and SaveShared reject symlinks", func(t *testing.T) {
+		dir := t.TempDir()
+		link := filepath.Join(dir, "link.json")
+		if err := os.Symlink(outsideJSON, link); err != nil {
+			t.Skip(err)
+		}
+		if _, _, err := LoadJSON(link, func(*map[string]any) error { return nil }); err == nil {
+			t.Fatal("LoadJSON accepted symlink")
+		}
+		if err := SaveShared(link, nil, []byte(`{"x":1}`)); err == nil {
+			t.Fatal("SaveShared accepted symlink")
+		}
+		danglingTarget := filepath.Join(outside, "created-via-symlink.json")
+		dangling := filepath.Join(dir, "dangling.json")
+		if err := os.Symlink(danglingTarget, dangling); err != nil {
+			t.Fatal(err)
+		}
+		if err := SaveShared(dangling, nil, []byte(`{"x":1}`)); err == nil {
+			t.Fatal("SaveShared accepted dangling symlink")
+		}
+		if _, err := os.Stat(danglingTarget); !os.IsNotExist(err) {
+			t.Fatalf("SaveShared created target through dangling symlink: %v", err)
+		}
+	})
+
+	t.Run("LoadBookmarks rejects non-local paths and symlinked bookmarks.json", func(t *testing.T) {
+		dir := t.TempDir()
+		p := &Project{Dir: dir}
+		bpath := filepath.Join(dir, BookmarksFile)
+		for _, bad := range []string{
+			`{"bookmarks":[{"name":"up","file":"../secret.sql"}]}`,
+			`{"bookmarks":[{"name":"nested","file":"queries/../../secret.sql"}]}`,
+			`{"bookmarks":[{"name":"abs","file":"/etc/passwd"}]}`,
+			`{"bookmarks":[{"name":"home","file":"~/secret.sql"}]}`,
+		} {
+			if err := os.WriteFile(bpath, []byte(bad), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := LoadBookmarks(p); err == nil {
+				t.Errorf("LoadBookmarks accepted %s", bad)
+			}
+		}
+		os.Remove(bpath)
+		outsideBookmarks := filepath.Join(outside, "bookmarks.json")
+		if err := os.WriteFile(outsideBookmarks, []byte(`{"bookmarks":[{"name":"ok","file":"queries/a.sql"}]}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outsideBookmarks, bpath); err != nil {
+			t.Skip(err)
+		}
+		if _, _, err := LoadBookmarks(p); err == nil {
+			t.Fatal("LoadBookmarks accepted symlinked bookmarks.json")
+		}
+	})
+}

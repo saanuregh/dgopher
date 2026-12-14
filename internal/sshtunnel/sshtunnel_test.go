@@ -23,6 +23,7 @@ import (
 	"dgopher/internal/sshtunnel/sshtest"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 const testPassword = "secret"
@@ -528,5 +529,181 @@ func TestKeyboardInteractiveRefusals(t *testing.T) {
 		Jumps: []Hop{{Host: jump.Host, Port: jump.Port, User: "j"}}, Ask: asked.ask}, known)
 	if err == nil || len(asked.asked) != 0 {
 		t.Fatalf("through a keyboard-interactive jump host: %v, asked %q", err, asked.asked)
+	}
+}
+
+func TestSSHTunnelRejectsMaliciousHostNames(t *testing.T) {
+	signer, priv := newSigner(t)
+	pub := signer.PublicKey()
+	kp := keyFile(t, priv)
+
+	validHosts := []string{
+		"bastion",
+		"bastion.example.com",
+		"127.0.0.1",
+		"::1",
+		"2001:db8::1",
+		"[::1]",
+		"[2001:db8::1]",
+	}
+	for _, h := range validHosts {
+		if err := ValidateHost(h); err != nil {
+			t.Errorf("ValidateHost(%q) = %v, want nil", h, err)
+		}
+	}
+
+	badHosts := []string{
+		"",
+		"evil.com,victim.com",
+		"*",
+		"*.example.com",
+		"host?",
+		"!host",
+		"@cert-authority",
+		"user@host",
+		"|1|abc|def",
+		"host\n* ssh-ed25519 AAAA",
+		"host\r\n",
+		"host\x00",
+		"host\x1f",
+		"host\x7f",
+		"host name",
+		" host",
+		"[evil.com]",
+		"[127.0.0.1]",
+		"host[0]",
+		"[::1",
+		"[::1]:22",
+		"evil.com:22",
+	}
+
+	dialed := false
+	noDial := func(context.Context, string, string) (net.Conn, error) {
+		dialed = true
+		return nil, errors.New("should not dial")
+	}
+
+	for _, h := range badHosts {
+		if err := ValidateHost(h); err == nil {
+			t.Errorf("ValidateHost(%q) = nil, want error", h)
+		}
+		dialed = false
+		_, err := Connect(context.Background(), Config{Host: h, User: "u", Password: "p", Dial: noDial}, nil)
+		if err == nil || dialed {
+			t.Errorf("Connect(Host=%q): err=%v dialed=%v, want pre-dial error", h, err, dialed)
+		}
+		dialed = false
+		_, err = Connect(context.Background(), Config{
+			Host:     "127.0.0.1",
+			User:     "u",
+			Password: "p",
+			KeyPath:  kp,
+			Jumps:    []Hop{{Host: h, User: "j"}},
+			Dial:     noDial,
+		}, nil)
+		if err == nil || dialed {
+			t.Errorf("Connect(Jump.Host=%q): err=%v dialed=%v, want pre-dial error", h, err, dialed)
+		}
+	}
+
+	trustPath := filepath.Join(t.TempDir(), "known_hosts")
+	badTrustHosts := []string{
+		"",
+		"evil.com,victim.com",
+		"*",
+		"*.example.com",
+		"host?",
+		"!host",
+		"@cert-authority",
+		"user@host",
+		"|1|abc|def",
+		"host\n* ssh-ed25519 AAAA",
+		"host\r\n",
+		"host\x00",
+		"host\x1f",
+		"host\x7f",
+		"host name",
+		" host",
+		"[evil.com]",
+		"[127.0.0.1]",
+		"host[0]",
+		"[::1",
+		"evil.com,victim.com:22",
+		"evil.com:22\n* ssh-ed25519 AAAA",
+		"*:22",
+		"@cert-authority:22",
+		"|1|abc|def:22",
+		"[::1]:badport",
+		"[::1]:0",
+		"[::1]:65536",
+		":22",
+	}
+	for _, h := range badTrustHosts {
+		if err := Trust(trustPath, h, pub); err == nil {
+			t.Errorf("Trust(%q) = nil, want error", h)
+		}
+	}
+	if _, err := os.Stat(trustPath); !os.IsNotExist(err) {
+		t.Fatalf("Trust wrote %s despite invalid hosts", trustPath)
+	}
+
+	validTrustHosts := []string{
+		"bastion.example.com",
+		"bastion.example.com:2222",
+		"127.0.0.1:22",
+		"::1",
+		"[::1]",
+		"[::1]:22",
+		"[::1]:2222",
+	}
+	for _, h := range validTrustHosts {
+		p := filepath.Join(t.TempDir(), "known_hosts")
+		if err := Trust(p, h, pub); err != nil {
+			t.Errorf("Trust(%q) failed: %v", h, err)
+		}
+	}
+}
+
+func TestTrustPrependsNewlineWhenMissing(t *testing.T) {
+	first, _ := newSigner(t)
+	second, _ := newSigner(t)
+
+	path := filepath.Join(t.TempDir(), "known_hosts")
+	firstLine := knownhosts.Line([]string{knownhosts.Normalize("first.example.com:22")}, first.PublicKey())
+	if err := os.WriteFile(path, []byte(firstLine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Trust(path, "second.example.com:2222", second.PublicKey()); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSecond := knownhosts.Line([]string{knownhosts.Normalize("second.example.com:2222")}, second.PublicKey())
+	want := firstLine + "\n" + wantSecond + "\n"
+	if string(data) != want {
+		t.Fatalf("known_hosts =\n%q\nwant\n%q", string(data), want)
+	}
+	if _, err := knownhosts.New(path); err != nil {
+		t.Fatalf("knownhosts.New failed on written file: %v", err)
+	}
+
+	// Appending to a file that already ends with '\n' adds no blank line.
+	third, _ := newSigner(t)
+	if err := Trust(path, "[::1]:2222", third.PublicKey()); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "\n\n") {
+		t.Fatalf("unexpected blank line in known_hosts:\n%q", string(data))
+	}
+	if _, err := knownhosts.New(path); err != nil {
+		t.Fatalf("knownhosts.New failed after second append: %v", err)
 	}
 }
