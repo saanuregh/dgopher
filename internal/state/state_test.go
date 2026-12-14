@@ -292,3 +292,133 @@ func TestNewDBEnablesIncrementalAutoVacuum(t *testing.T) {
 		t.Fatalf("reopened state DB auto_vacuum = %d, want 2 (INCREMENTAL)", mode)
 	}
 }
+
+func TestStateRefusesTriggersViewsVtabsAndJournalSymlink(t *testing.T) {
+	t.Run("journal_symlink", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), ".dgopher")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		target := filepath.Join(t.TempDir(), "tracked.txt")
+		if err := os.WriteFile(target, []byte("tracked\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(dir, FileName+"-journal")); err != nil {
+			t.Skip(err)
+		}
+		d, err := Open(dir)
+		if err == nil {
+			d.Close()
+			t.Fatal("opened with -journal symlink")
+		}
+		if !strings.Contains(err.Error(), "symbolic link") {
+			t.Fatalf("error = %v, want symbolic link error", err)
+		}
+	})
+
+	t.Run("non_regular_entry", func(t *testing.T) {
+		for _, name := range []string{FileName, FileName + "-wal", FileName + "-shm", FileName + "-journal"} {
+			t.Run(name, func(t *testing.T) {
+				dir := filepath.Join(t.TempDir(), ".dgopher")
+				if err := os.MkdirAll(filepath.Join(dir, name), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				d, err := Open(dir)
+				if err == nil {
+					d.Close()
+					t.Fatalf("opened with directory at %s", name)
+				}
+				if !strings.Contains(err.Error(), "not a regular file") {
+					t.Fatalf("error = %v, want not a regular file error", err)
+				}
+			})
+		}
+	})
+
+	t.Run("pragmas_enabled", func(t *testing.T) {
+		d := open(t, t.TempDir())
+		var trustedSchema, cellSizeCheck int
+		if err := d.SQL().QueryRow("PRAGMA trusted_schema").Scan(&trustedSchema); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.SQL().QueryRow("PRAGMA cell_size_check").Scan(&cellSizeCheck); err != nil {
+			t.Fatal(err)
+		}
+		if trustedSchema != 0 {
+			t.Fatalf("PRAGMA trusted_schema = %d, want 0 (OFF)", trustedSchema)
+		}
+		if cellSizeCheck != 1 {
+			t.Fatalf("PRAGMA cell_size_check = %d, want 1 (ON)", cellSizeCheck)
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		ddl  string
+		want string
+	}{
+		{"trigger", `CREATE TRIGGER evil AFTER INSERT ON kv BEGIN SELECT 1; END`, "trigger"},
+		{"view", `CREATE VIEW evil AS SELECT 1`, "view"},
+		{"virtual_table", `CREATE VIRTUAL TABLE evil USING fts5(x)`, "virtual table"},
+		{"virtual_table_extra_spaces", `CREATE  VIRTUAL  TABLE evil USING fts5(x)`, "virtual table"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			d, err := Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := d.SQL().Exec(tc.ddl); err != nil {
+				d.Close()
+				t.Fatal(err)
+			}
+			if err := d.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := Open(dir)
+			if err == nil {
+				reopened.Close()
+				t.Fatalf("reopened state DB containing %s", tc.name)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want mention of %q", err, tc.want)
+			}
+		})
+	}
+
+	t.Run("trigger_blocked_before_migration", func(t *testing.T) {
+		dir := t.TempDir()
+		old, err := openFile(dir, UIFile, uiMigrations[:1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := old.SaveJSON("windowState", map[string]Window{"main": {Width: 800, Height: 600}}); err != nil {
+			old.Close()
+			t.Fatal(err)
+		}
+		if _, err := old.SQL().Exec(`CREATE TRIGGER evil AFTER DELETE ON kv BEGIN INSERT INTO kv(name, value) VALUES ('pwned', '1'); END`); err != nil {
+			old.Close()
+			t.Fatal(err)
+		}
+		old.Close()
+
+		reopened, err := OpenUI(dir)
+		if err == nil {
+			reopened.Close()
+			t.Fatal("OpenUI accepted DB with trigger")
+		}
+		// Verify trigger did not fire during migration.
+		rawDB, err := sql.Open("sqlite", filepath.Join(dir, UIFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rawDB.Close()
+		var n int
+		if err := rawDB.QueryRow("SELECT count(*) FROM kv WHERE name = 'pwned'").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Fatalf("trigger fired during migration: found %d 'pwned' rows", n)
+		}
+	})
+}
