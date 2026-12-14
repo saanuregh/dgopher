@@ -192,46 +192,153 @@ func isRedisSpace(c byte) bool {
 	return false
 }
 
+// forEachRedisSecret calls onSecret for each secret argument index in args
+// and onACL for each ACL secret rule argument index (starting with <, > or #).
+// settingStep is passed to secretSettingValues (2 for parsed args, 1 for
+// lenient/unparsed args).
+func forEachRedisSecret(args []string, settingStep int, onSecret, onACL func(int)) {
+	if len(args) == 0 {
+		return
+	}
+	switch strings.ToUpper(args[0]) {
+	case "AUTH":
+		for i := 1; i < len(args); i++ {
+			onSecret(i)
+		}
+	case "ACL":
+		for i := 2; i < len(args); i++ {
+			if args[i] != "" && strings.ContainsRune(aclSecretPrefixes, rune(args[i][0])) {
+				onACL(i)
+			}
+		}
+	}
+	for _, i := range secretSettingValues(args, settingStep) {
+		onSecret(i)
+	}
+	for i := 1; i < len(args); i++ {
+		switch strings.ToUpper(args[i]) {
+		case "AUTH":
+			onSecret(i + 1)
+			if strings.EqualFold(args[0], "HELLO") {
+				onSecret(i + 2)
+			}
+		case "AUTH2":
+			onSecret(i + 1)
+			onSecret(i + 2)
+		}
+	}
+}
+
 // Redis hides the secrets among a Redis command's arguments, read
 // as the server reads them, and writes the command for the logs.
 func Redis(args []string) string {
-	out := append([]string(nil), args...)
-	hide := func(i int) {
-		if i < len(out) {
-			out[i] = "•••"
-		}
-	}
-	if len(out) == 0 {
+	return redactRedis(args, 2)
+}
+
+func redactRedis(args []string, settingStep int) string {
+	if len(args) == 0 {
 		return ""
 	}
-	switch strings.ToUpper(out[0]) {
-	case "AUTH":
-		for i := 1; i < len(out); i++ {
-			hide(i)
-		}
-	case "ACL":
-		for i := 2; i < len(out); i++ {
-			if out[i] != "" && strings.ContainsRune(aclSecretPrefixes, rune(out[i][0])) {
-				out[i] = out[i][:1] + "•••"
+	out := append([]string(nil), args...)
+	forEachRedisSecret(out, settingStep,
+		func(i int) {
+			if i < len(out) {
+				out[i] = "•••"
 			}
-		}
-	}
-	for _, i := range secretSettingValues(out, 2) {
-		hide(i)
-	}
-	for i := 1; i < len(out); i++ {
-		switch strings.ToUpper(out[i]) {
-		case "AUTH":
-			hide(i + 1)
-			if strings.EqualFold(out[0], "HELLO") {
-				hide(i + 2)
-			}
-		case "AUTH2":
-			hide(i + 1)
-			hide(i + 2)
-		}
-	}
+		},
+		func(i int) {
+			out[i] = out[i][:1] + "•••"
+		},
+	)
 	return quoteArgs(out)
+}
+
+// RedisLine hides secrets in a raw Redis console line that failed strict
+// splitting (such as an unclosed quote or a shifted setting name), parsing
+// fields leniently with redisCommandFields and redacting with step 1.
+func RedisLine(line string) string {
+	fields, _ := redisCommandFields(line, []int{0})
+	if len(fields) == 0 {
+		return Secrets(line)
+	}
+	args := make([]string, len(fields))
+	for i, f := range fields {
+		args[i] = unquoteRedisField(line[f.start:f.end])
+	}
+	if len(RedisSecrets(args)) > 0 {
+		return Secrets(redactRedis(args, 1))
+	}
+	return Secrets(line)
+}
+
+// unquoteRedisField removes surrounding quotes from a leniently split Redis
+// field so ACL prefixes (">secret) and setting names ("requirepass") match
+// when an opening quote was never closed.
+func unquoteRedisField(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		q := s[i]
+		if q != '"' && q != '\'' {
+			b.WriteByte(q)
+			continue
+		}
+		for i++; i < len(s) && s[i] != q; i++ {
+			if s[i] == '\\' && i+1 < len(s) && (q == '"' || s[i+1] == '\'') {
+				i++
+				if q == '"' {
+					switch s[i] {
+					case 'n':
+						b.WriteByte('\n')
+						continue
+					case 't':
+						b.WriteByte('\t')
+						continue
+					case 'r':
+						b.WriteByte('\r')
+						continue
+					}
+				}
+			}
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
+// RedisSecrets returns the secret argument values carried by a Redis command's
+// arguments, matching the positions Redis hides.
+func RedisSecrets(args []string) []string {
+	var secrets []string
+	forEachRedisSecret(args, 1,
+		func(i int) {
+			if i < len(args) && args[i] != "" {
+				secrets = append(secrets, args[i])
+			}
+		},
+		func(i int) {
+			a := args[i]
+			secrets = append(secrets, a)
+			if len(a) > 1 {
+				secrets = append(secrets, a[1:])
+			}
+		},
+	)
+	return secrets
+}
+
+// RedisError hides in an error any secret carried by a Redis command's
+// arguments or text, then whatever Error and Secrets find.
+func RedisError(msg, line string, args []string) string {
+	if msg == "" {
+		return ""
+	}
+	msg = Error(msg, line)
+	for _, secret := range RedisSecrets(args) {
+		if len([]rune(secret)) >= 3 {
+			msg = hideValue(msg, secret)
+		}
+	}
+	return msg
 }
 
 // quoteArgs writes a Redis command's words for a log, in double quotes

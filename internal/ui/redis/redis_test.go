@@ -628,3 +628,94 @@ func TestRedisBulkNotifies(t *testing.T) {
 		}
 	}
 }
+
+// Console commands with secrets are redacted in the console log, in its
+// history, and in server errors that echo them — including malformed lines
+// and command-file failures — while ordinary commands stay unchanged.
+func TestConsoleRedactsSecretsInLogHistoryAndErrors(t *testing.T) {
+	f := newFakeRedis(t, func(args []string) any {
+		switch strings.ToUpper(args[0]) {
+		case "GET":
+			return "ok-value"
+		case "CONFIG":
+			return errors.New("ERR Invalid argument 'cfgerrpw99' for CONFIG SET 'requirepass'")
+		case "ACL":
+			return errors.New("ERR Error in ACL SETUSER modifier '>aclerrpw99': Syntax error")
+		case "MIGRATE":
+			return errors.New("ERR IOERR target rejected 'migerrpw99'")
+		}
+		return unhandled{}
+	})
+	a, tt, _, r := openFake(t, f, db.Development)
+
+	runAndWait := func(line string, waitNotify bool) {
+		t.Helper()
+		before := len(a.Notified)
+		r.runConsole(line)
+		if a.Confirm != nil {
+			a.Confirm.OnConfirm()
+			a.Confirm = nil
+		}
+		if waitNotify {
+			testutil.WaitFor(t, tt, line, func() bool { return len(a.Notified) > before })
+		}
+	}
+
+	runAndWait("GET user:1", true)
+	runAndWait("AUTH default authsecret99", false)
+	runAndWait("ACL SETUSER alice on >aclerrpw99 ~* +@all", true)
+	runAndWait("CONFIG SET requirepass cfgerrpw99", true)
+	runAndWait("MIGRATE target 6379 key 0 5000 AUTH migerrpw99", true)
+	runAndWait(`AUTH default "auth unclosed99`, false)
+	runAndWait(`ACL SETUSER bob on ">acl unclosed99`, false)
+	runAndWait(`CONFIG SET requirepass "cfg unclosed99`, false)
+	runAndWait(`CONFIG SET x requirepass "shiftedsecret99`, false)
+	runAndWait(`MIGRATE target 6379 key 0 5000 AUTH "mig unclosed99`, false)
+
+	// Command files redact echoed secrets from server error lines too.
+	path := filepath.Join(t.TempDir(), "secrets.redis")
+	if err := os.WriteFile(path, []byte("CONFIG SET requirepass cfgerrpw99\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := len(a.Notified)
+	r.runCommandFile(path)
+	if a.Confirm != nil {
+		a.Confirm.OnConfirm()
+		a.Confirm = nil
+	}
+	testutil.WaitFor(t, tt, "command file error", func() bool { return r.file == nil && len(a.Notified) > before })
+
+	if !slices.Contains(r.history, "GET user:1") {
+		t.Fatalf("non-secret command missing from history: %q", r.history)
+	}
+	if !slices.ContainsFunc(r.consoleLog, func(l consoleLine) bool { return l.input && l.text == "> GET user:1" }) {
+		t.Fatalf("non-secret command missing from console log: %+v", r.consoleLog)
+	}
+
+	secrets := []string{
+		"authsecret99",
+		"aclerrpw99",
+		"cfgerrpw99",
+		"migerrpw99",
+		"unclosed99",
+		"shiftedsecret99",
+	}
+	events := a.RecordedEvents()
+	for _, s := range secrets {
+		for _, h := range r.history {
+			if strings.Contains(h, s) {
+				t.Errorf("history leaked secret %q in %q", s, h)
+			}
+		}
+		for _, l := range r.consoleLog {
+			if strings.Contains(l.text, s) {
+				t.Errorf("consoleLog leaked secret %q in %q", s, l.text)
+			}
+		}
+		for _, ev := range events {
+			if strings.Contains(ev.Statement, s) || strings.Contains(ev.Error, s) || (ev.Err != nil && strings.Contains(ev.Err.Error(), s)) {
+				t.Errorf("audit event leaked secret %q in %+v", s, ev)
+			}
+		}
+	}
+}

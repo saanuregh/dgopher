@@ -1,6 +1,8 @@
 package redis
 
 import (
+	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -34,5 +36,76 @@ func TestStoppedBulkDeleteSaysSo(t *testing.T) {
 	testutil.WaitFor(t, tt, "the stop", func() bool { return !b.running })
 	if !strings.HasPrefix(b.err, "Stopped after ") || strings.Contains(b.err, "context") {
 		t.Fatalf("stopped: %q", b.err)
+	}
+}
+
+// Bulk failure notifications omit raw server and OS error text, matching
+// console notifications so sensitive key names or paths do not leak.
+func TestNotifyBulkOmitsRawErrorText(t *testing.T) {
+	f := newFakeRedis(t, func(args []string) any {
+		switch strings.ToUpper(args[0]) {
+		case "SCAN":
+			return []any{"0", []string{"secret:key"}}
+		case "UNLINK", "DEL":
+			return errors.New("ERR NOPERM for key secret-delete-detail")
+		case "TYPE":
+			return fakeStatus("string")
+		case "EXISTS":
+			return int64(0)
+		case "GET":
+			return errors.New("ERR secret-export-detail")
+		case "WATCH", "MULTI", "SET":
+			return errors.New("ERR secret-import-detail")
+		}
+		return unhandled{}
+	})
+	a, tt, _, r := openFake(t, f, db.Development)
+
+	// 1. Delete failure
+	r.openBulk(bulkDelete)
+	b := r.bulk
+	b.counted, b.count = "secret:*", 1
+	r.deleteKeys(b)
+	a.Confirm.OnConfirm()
+	a.Confirm = nil
+	testutil.WaitFor(t, tt, "delete failure notice", func() bool { return len(a.Notified) == 1 })
+
+	// 2. Export failure (OS error with full path)
+	missingDir := filepath.Join(t.TempDir(), "missing-secret-dir")
+	b.pattern, b.path = "secret:*", filepath.Join(missingDir, "keys.jsonl")
+	r.exportKeys(b)
+	testutil.WaitFor(t, tt, "export failure notice", func() bool { return len(a.Notified) == 2 })
+
+	// 3. Import failure (server error)
+	b.kind = bulkImport
+	b.path = filepath.Join(t.TempDir(), "import.jsonl")
+	val := "v"
+	b.dumps = []db.KeyDump{{Key: "secret:key", Type: "string", String: &val}}
+	r.importKeys(b)
+	if a.Confirm != nil {
+		a.Confirm.OnConfirm()
+		a.Confirm = nil
+	}
+	testutil.WaitFor(t, tt, "import failure notice", func() bool { return len(a.Notified) == 3 })
+
+	cases := []struct {
+		title     string
+		wantBody  string
+		forbidden []string
+	}{
+		{"Delete failed", "Cache · keys on Cache", []string{"secret-delete-detail", "NOPERM"}},
+		{"Export failed", "keys.jsonl", []string{"missing-secret-dir", "no such file", "secret-export-detail"}},
+		{"Import failed", "import.jsonl", []string{"secret-import-detail", "secret:key"}},
+	}
+	for i, c := range cases {
+		n := a.Notified[i]
+		if n.Title != c.title || !strings.Contains(n.Body, c.wantBody) {
+			t.Errorf("notice %d: got %+v, want title %q and body containing %q", i, n, c.title, c.wantBody)
+		}
+		for _, bad := range c.forbidden {
+			if strings.Contains(n.Body, bad) {
+				t.Errorf("notice %d leaked raw error text %q in %q", i, bad, n.Body)
+			}
+		}
 	}
 }

@@ -212,12 +212,16 @@ func (r *Tab) runConsole(line string) {
 		return
 	}
 	r.consoleIn = ""
-	r.history = append(r.history, line)
-	r.histIdx = len(r.history)
-	r.logConsole(consoleLine{input: true, text: "> " + line})
 	args, err := db.SplitCommand(line)
+	if err == nil && len(args) == 0 {
+		return
+	}
+	shown := consoleDisplayLine(line, args, err)
+	r.history = append(r.history, shown)
+	r.histIdx = len(r.history)
+	r.logConsole(consoleLine{input: true, text: "> " + shown})
 	if err != nil {
-		r.logConsole(consoleLine{text: "(error) " + err.Error(), err: true})
+		r.logConsole(consoleLine{text: "(error) " + redact.RedisError(err.Error(), line, nil), err: true})
 		return
 	}
 	v := safety.ReviewRedis(&r.conn.Config, r.conn.KV(), args)
@@ -226,7 +230,13 @@ func (r *Tab) runConsole(line string) {
 		r.runAudited(60*time.Second, true, func(ctx context.Context, record func(string, time.Time, error)) func() {
 			start := time.Now()
 			out, err := kv.Do(ctx, args)
-			record(redact.Redis(args), start, err)
+			var errText string
+			var loggedErr error
+			if err != nil {
+				errText = redact.RedisError(err.Error(), line, args)
+				loggedErr = redactedRedisErr{msg: errText, err: err}
+			}
+			record(redact.Redis(args), start, loggedErr)
 			return func() {
 				title := "Command finished"
 				if err != nil {
@@ -234,7 +244,7 @@ func (r *Tab) runConsole(line string) {
 				}
 				r.notify(start, title, "")
 				if err != nil {
-					r.logConsole(consoleLine{text: "(error) " + err.Error(), err: true})
+					r.logConsole(consoleLine{text: "(error) " + errText, err: true})
 					return
 				}
 				r.logConsole(replyLines(out)...)
@@ -244,11 +254,12 @@ func (r *Tab) runConsole(line string) {
 			}
 		})
 	}
-	shown := redact.Redis(args)
 	r.guardedRun(guardedCommand{
 		verdict: v,
 		logged:  shown,
-		refused: func(why string) { r.logConsole(consoleLine{text: "(refused) " + why, err: true}) },
+		refused: func(why string) {
+			r.logConsole(consoleLine{text: "(refused) " + redact.RedisError(why, line, args), err: true})
+		},
 		title:   "Run " + strings.ToUpper(args[0]) + " on " + r.conn.Config.Name + "?",
 		action:  "Run",
 		preview: shown,
@@ -265,7 +276,7 @@ func (r *Tab) chooseCommandFile() {
 // other, stopping at the first that fails: every one through the safety
 // policy first, then, when any writes, once the user agrees.
 func (r *Tab) runCommandFile(path string) {
-	fail := func(msg string) { r.logConsole(consoleLine{text: "(error) " + msg, err: true}) }
+	fail := func(msg string) { r.logConsole(consoleLine{text: "(error) " + redact.Secrets(msg), err: true}) }
 	text, err := os.ReadFile(path)
 	if err != nil {
 		fail(err.Error())
@@ -317,7 +328,7 @@ func (r *Tab) startCommandFile(path string, cmds []db.CommandLine) {
 	for _, cmd := range cmds {
 		if v := safety.ReviewRedis(&cfg, r.conn.KV(), cmd.Args); v.Blocked != "" {
 			r.a.RecordBlocked(r.conn, v.Blocked, redact.Redis(cmd.Args))
-			r.logConsole(consoleLine{text: fmt.Sprintf("(refused) line %d: %s", cmd.Line, v.Blocked), err: true})
+			r.logConsole(consoleLine{text: fmt.Sprintf("(refused) line %d: %s", cmd.Line, redact.Secrets(v.Blocked)), err: true})
 			return
 		}
 	}
@@ -345,12 +356,18 @@ func (r *Tab) startCommandFile(path string, cmds []db.CommandLine) {
 			out, err := kv.Do(cctx, cmd.Args)
 			ccancel()
 			logged := redact.Redis(cmd.Args)
-			r.a.RecordTyped(cfg, audit.TypedRun{Kind: audit.KindCommand, Database: cfg.Database, Sent: logged, Rows: -1, Took: time.Since(start), Err: err, History: true})
+			var errText string
+			var loggedErr error
+			if err != nil {
+				errText = redact.RedisError(err.Error(), "", cmd.Args)
+				loggedErr = redactedRedisErr{msg: errText, err: err}
+			}
+			r.a.RecordTyped(cfg, audit.TypedRun{Kind: audit.KindCommand, Database: cfg.Database, Sent: logged, Rows: -1, Took: time.Since(start), Err: loggedErr, History: true})
 			r.a.Post(func() {
 				f.done = i + 1
 				r.logConsole(consoleLine{input: true, text: fmt.Sprintf("%d> %s", cmd.Line, logged)})
 				if err != nil {
-					r.logConsole(consoleLine{text: "(error) " + err.Error(), err: true})
+					r.logConsole(consoleLine{text: "(error) " + errText, err: true})
 					return
 				}
 				r.logConsole(replyLines(out)...)
@@ -404,3 +421,22 @@ func replyLines(out any) []consoleLine {
 	split := strings.Split(db.FormatReply(out), "\n")
 	return lists.Map(split, func(l string) consoleLine { return consoleLine{text: l} })
 }
+
+// consoleDisplayLine returns line with secrets redacted for the console log
+// and command history, including malformed lines that failed to split.
+func consoleDisplayLine(line string, args []string, splitErr error) string {
+	if splitErr == nil {
+		return redact.Secrets(redact.Redis(args))
+	}
+	return redact.RedisLine(line)
+}
+
+// redactedRedisErr hides secrets carried by a Redis command in err's text
+// while preserving err in the unwrap chain for callers inspecting its type.
+type redactedRedisErr struct {
+	msg string
+	err error
+}
+
+func (e redactedRedisErr) Error() string { return e.msg }
+func (e redactedRedisErr) Unwrap() error { return e.err }

@@ -642,8 +642,8 @@ list.
   `GET_LOCK`), `SELECT … FOR UPDATE` and `FOR SHARE` (which lock rows while
   the result or transaction is open), `SELECT … INTO`, and statements that
   change the server rather than the session (`SET GLOBAL`, `RESET`, …).
-- **Secrets are redacted** from history and the audit log, including from
-  error messages that quote the statement.
+- **Secrets are redacted** from history, the Redis console and the audit
+  log, including from error messages that quote the statement.
 
 ## What the policy cannot catch
 
@@ -782,8 +782,12 @@ it.
   asking could be anyone in the path. Such a server fails to connect, with
   an error that says so and points at the TLS setting; use verify-full.
   Warpgate's PostgreSQL listener asks this way.
-- **Cloud identity tokens and MySQL clear-text passwords** are sent only
-  over verified TLS.
+- **Cloud identity tokens, MySQL clear-text passwords, and MongoDB
+  `PLAIN` clear-text passwords and `MONGODB-AWS` credentials** are sent
+  only over verified TLS (`verify-full`).
+- **SQLite file paths** holding `?` or `#` are refused (like DuckDB): the
+  driver would read them as URI query parameters or drop the app's options
+  (`mode=ro`, `query_only`) as a URI fragment.
 - **MySQL `caching_sha2_password`** under `disable` and `prefer` fetches
   the server's public key without checking it, so an attacker in the path
   can learn the password. Where the network is not yours, use require, or
