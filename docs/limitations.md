@@ -8,7 +8,7 @@ What DGopher does not do, or does only in part, and why.
 | --- | --- |
 | Kerberos | PostgreSQL and SQL Server; MySQL's Kerberos plugin has no Go client. Oracle's is not offered: its driver, go-ora, leaves getting the ticket to the app, and no test server has a Kerberos realm to try it against. On macOS, `KRB5CCNAME` must name a `FILE:` cache, because the system's default cache is not a file. |
 | Cancelling behind a proxy | Cancelling a MySQL statement sends `KILL QUERY` for the session's connection ID as MySQL numbers it. ProxySQL or RDS Proxy, which share server connections, may number it differently. |
-| Oracle wallets | Only an auto-login wallet (`cwallet.sso`) is read, and of its client certificates only one with an RSA key. The tests use wallets they write as Oracle's tools lay them out, not wallets `orapki` wrote: the test server's image has no `orapki`, which needs Java. |
+| Oracle wallets | Only an auto-login wallet (`cwallet.sso`) is read (up to 4 MiB). The tests use wallets they write as Oracle's tools lay them out, not wallets `orapki` wrote: the test server's image has no `orapki`, which needs Java. |
 | Trust prompt | A change to the prompt's wording asks once more for connections already trusted. |
 | Commands on Windows | Stopping a kept Run before command ends that process only; a process it started, as from `sh -c` or a `.bat` file, may keep running. |
 | `~/.ssh/config` | A `Match` block other than `Match host` or `Match all` is skipped. An included file's lines are read where its `Include` line is, and a change to an included file is read once `~/.ssh/config` itself changes. `ProxyCommand` is never run. |

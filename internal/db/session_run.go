@@ -403,13 +403,19 @@ func (s *Session) CurrentSchema(ctx context.Context) (string, error) {
 
 // SessionDatabase is the database the session works in, read on the
 // server where a statement can move it to another (sessionDatabaseSQL);
-// ok is false where none can.
+// ok is false where none can, or when the session has no live connection
+// (including a pending reset or lost transaction).
 func (s *Session) SessionDatabase(ctx context.Context) (name string, ok bool, err error) {
 	r, isSQL := s.db.rules()
 	if !isSQL || r.sessionDatabaseSQL() == "" {
 		return "", false, nil
 	}
-	names, err := s.queryStrings(ctx, r.sessionDatabaseSQL())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.resetPending || s.txLost != nil || s.conn == nil || s.q == nil {
+		return "", false, nil
+	}
+	names, err := queryStrings(ctx, s.q, r.sessionDatabaseSQL())
 	if err != nil || len(names) != 1 {
 		return "", true, err
 	}

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"os"
@@ -691,4 +692,214 @@ func TestReadAsideResetPendingRace(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+}
+
+type dbNameStubRunner struct {
+	runner
+	dbName string
+}
+
+func (r *dbNameStubRunner) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if strings.Contains(strings.ToUpper(query), "DB_NAME") {
+		return r.runner.QueryContext(ctx, "SELECT ?", r.dbName)
+	}
+	return r.runner.QueryContext(ctx, query, args...)
+}
+
+func TestSessionDatabaseLeavesSessionReset(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("live connection reads database", func(t *testing.T) {
+		d, err := Open(ctx, sqliteFile(t), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		d.Config.Engine = SQLServer
+		s, err := d.Session(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		s.mu.Lock()
+		s.q = &dbNameStubRunner{runner: s.q, dbName: "otherdb"}
+		s.mu.Unlock()
+
+		name, ok, err := s.SessionDatabase(ctx)
+		if err != nil || !ok || name != "otherdb" {
+			t.Fatalf("SessionDatabase = (%q, %v, %v), want (%q, true, nil)", name, ok, err, "otherdb")
+		}
+	})
+
+	t.Run("preserves resetPending", func(t *testing.T) {
+		d, err := Open(ctx, sqliteFile(t), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		d.Config.Engine = SQLServer
+		s, err := d.Session(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		s.mu.Lock()
+		s.q = &dbNameStubRunner{runner: s.q, dbName: "otherdb"}
+		s.resetPending = true
+		s.mu.Unlock()
+
+		name, ok, err := s.SessionDatabase(ctx)
+		if err != nil || ok || name != "" {
+			t.Fatalf("SessionDatabase with resetPending = (%q, %v, %v), want (\"\", false, nil)", name, ok, err)
+		}
+		if _, err := s.Exec(ctx, "SELECT 1"); !errors.Is(err, ErrSessionReset) {
+			t.Fatalf("Exec after SessionDatabase = %v, want ErrSessionReset", err)
+		}
+	})
+
+	t.Run("preserves txLost", func(t *testing.T) {
+		d, err := Open(ctx, sqliteFile(t), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		d.Config.Engine = SQLServer
+		s, err := d.Session(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		s.mu.Lock()
+		s.q = &dbNameStubRunner{runner: s.q, dbName: "otherdb"}
+		s.txLost = fmt.Errorf("%w (ping failed)", ErrTxLost)
+		s.mu.Unlock()
+
+		name, ok, err := s.SessionDatabase(ctx)
+		if err != nil || ok || name != "" {
+			t.Fatalf("SessionDatabase with txLost = (%q, %v, %v), want (\"\", false, nil)", name, ok, err)
+		}
+		if _, err := s.Exec(ctx, "SELECT 1"); !errors.Is(err, ErrTxLost) {
+			t.Fatalf("Exec after SessionDatabase = %v, want ErrTxLost", err)
+		}
+	})
+
+	t.Run("does not reconnect dropped connection", func(t *testing.T) {
+		d, err := Open(ctx, sqliteFile(t), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		d.Config.Engine = SQLServer
+		s, err := d.Session(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		s.mu.Lock()
+		s.ran = true
+		_ = s.drop()
+		s.mu.Unlock()
+
+		name, ok, err := s.SessionDatabase(ctx)
+		if err != nil || ok || name != "" {
+			t.Fatalf("SessionDatabase on dropped conn = (%q, %v, %v), want (\"\", false, nil)", name, ok, err)
+		}
+		s.mu.Lock()
+		reconnected := s.conn != nil
+		resetStillPending := s.resetPending
+		s.mu.Unlock()
+		if reconnected {
+			t.Fatal("SessionDatabase reconnected a dropped connection")
+		}
+		if !resetStillPending {
+			t.Fatal("SessionDatabase cleared resetPending on a dropped connection")
+		}
+	})
+}
+
+type failOnSQLRunner struct {
+	runner
+	failSubstr string
+	failErr    error
+}
+
+func (r *failOnSQLRunner) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if strings.Contains(query, r.failSubstr) {
+		return nil, r.failErr
+	}
+	return r.runner.ExecContext(ctx, query, args...)
+}
+
+func TestSessionApplySkipsRollbackOnTxLost(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("skips rollback on ErrTxLost and preserves ErrSessionReset", func(t *testing.T) {
+		d, err := Open(ctx, sqliteFile(t), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		if _, err := d.SQL.ExecContext(ctx, "CREATE TABLE t (a INT)"); err != nil {
+			t.Fatal(err)
+		}
+		s, err := d.Session(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+
+		s.mu.Lock()
+		s.q = &failOnSQLRunner{runner: s.q, failSubstr: "INSERT INTO t", failErr: driver.ErrBadConn}
+		s.mu.Unlock()
+
+		var ran []string
+		err = s.Apply(ctx, SchemaChange{
+			Atomic: true,
+			Steps:  []Step{{SQL: "INSERT INTO t VALUES (1)"}},
+		}, func(stmt string, _ int64, _ time.Duration, _ error) {
+			ran = append(ran, stmt)
+		})
+		if !errors.Is(err, ErrTxLost) {
+			t.Fatalf("Apply = %v, want ErrTxLost", err)
+		}
+		if slices.Contains(ran, "ROLLBACK") {
+			t.Fatalf("Apply ran ROLLBACK after ErrTxLost: %v", ran)
+		}
+		if _, err := s.Exec(ctx, "SELECT 1"); !errors.Is(err, ErrSessionReset) {
+			t.Fatalf("Exec after Apply ErrTxLost = %v, want ErrSessionReset", err)
+		}
+	})
+
+	t.Run("still rolls back on ordinary step error", func(t *testing.T) {
+		d, err := Open(ctx, sqliteFile(t), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		if _, err := d.SQL.ExecContext(ctx, "CREATE TABLE t (a INT PRIMARY KEY)"); err != nil {
+			t.Fatal(err)
+		}
+		s, err := d.Session(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+
+		var ran []string
+		err = s.Apply(ctx, SchemaChange{
+			Atomic: true,
+			Steps: []Step{
+				{SQL: "INSERT INTO t VALUES (1)"},
+				{SQL: "INSERT INTO t VALUES (1)"},
+			},
+		}, func(stmt string, _ int64, _ time.Duration, _ error) {
+			ran = append(ran, stmt)
+		})
+		if err == nil {
+			t.Fatal("Apply succeeded on duplicate key, want error")
+		}
+		if !slices.Contains(ran, "ROLLBACK") {
+			t.Fatalf("Apply did not roll back on ordinary error: %v", ran)
+		}
+	})
 }
