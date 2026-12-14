@@ -3,6 +3,7 @@ package dataview
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -82,5 +83,67 @@ func TestProfileOnServer(t *testing.T) {
 			}
 			testutil.Snapshot(t, tt, fmt.Sprint("profile-", engine))
 		})
+	}
+}
+
+func TestProfileHistogramExtremeDatesAndFloats(t *testing.T) {
+	t.Parallel()
+	dateMin := time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)
+	dateMid := time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC)
+	dateMax := time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
+	src := &Source{
+		Cols: []db.ColumnInfo{
+			{Name: "ts", Type: "timestamp"},
+			{Name: "spread", Type: "double"},
+			{Name: "huge", Type: "double"},
+		},
+		Rows: [][]any{
+			{dateMax, 1e308, 1e308},
+			{dateMin, -1e308, 1e308},
+			{dateMid, 0.0, nil},
+		},
+	}
+	ps := profileRows(src, func(v any) string { return db.Display(v) })
+
+	ts, spread, huge := ps[0], ps[1], ps[2]
+	if len(ts.bins) != profileBins || ts.bins[0] != 1 || ts.bins[profileBins-1] != 1 {
+		t.Fatalf("extreme dates bins = %v, want first=1 and last=1", ts.bins)
+	}
+	var tsTotal int64
+	for _, n := range ts.bins {
+		tsTotal += n
+	}
+	if tsTotal != 3 {
+		t.Fatalf("extreme dates total = %d, want 3", tsTotal)
+	}
+
+	if len(spread.bins) != profileBins || spread.bins[0] != 1 || spread.bins[profileBins-1] != 1 {
+		t.Fatalf("extreme floats bins = %v, want first=1 and last=1", spread.bins)
+	}
+	var spreadTotal int64
+	for _, n := range spread.bins {
+		spreadTotal += n
+	}
+	if spreadTotal != 3 {
+		t.Fatalf("extreme floats total = %d, want 3", spreadTotal)
+	}
+
+	if strings.Contains(strings.ToLower(huge.avg), "inf") || strings.Contains(strings.ToLower(huge.median), "inf") {
+		t.Fatalf("huge floats overflowed stats: avg=%q median=%q", huge.avg, huge.median)
+	}
+
+	if empty := histogram(nil); len(empty) != profileBins {
+		t.Fatalf("empty histogram len = %d, want %d", len(empty), profileBins)
+	}
+	mixed := histogram([]float64{math.NaN(), math.Inf(-1), -1e308, 1e308, math.Inf(1)})
+	if len(mixed) != profileBins || mixed[0] != 1 || mixed[profileBins-1] != 1 {
+		t.Fatalf("mixed non-finite histogram = %v, want first=1 and last=1", mixed)
+	}
+	var mixedTotal int64
+	for _, n := range mixed {
+		mixedTotal += n
+	}
+	if mixedTotal != 2 {
+		t.Fatalf("mixed non-finite total = %d, want 2", mixedTotal)
 	}
 }

@@ -91,19 +91,27 @@ func profileRows(src *Source, format func(any) string) []columnProfile {
 			for _, n := range nums {
 				sum += n
 			}
+			avg := sum / float64(len(nums))
+			if math.IsInf(sum, 0) || math.IsNaN(sum) {
+				avg = 0
+				denom := float64(len(nums))
+				for _, n := range nums {
+					avg += n / denom
+				}
+			}
 			p.min, p.max = format(nums[0]), format(nums[len(nums)-1])
-			p.avg = format(sum / float64(len(nums)))
+			p.avg = format(avg)
 			if m := len(nums) / 2; len(nums)%2 == 1 {
 				p.median = format(nums[m])
 			} else {
-				p.median = format((nums[m-1] + nums[m]) / 2)
+				p.median = format(nums[m-1]/2 + nums[m]/2)
 			}
 			p.bins = histogram(nums)
 		case !other && len(nums) == 0 && len(times) > 0:
 			slices.SortFunc(times, func(a, b time.Time) int { return a.Compare(b) })
 			p.min, p.max = format(times[0]), format(times[len(times)-1])
 			p.median = format(times[len(times)/2])
-			secs := lists.Map(times, func(t time.Time) float64 { return float64(t.UnixNano()) / 1e9 })
+			secs := lists.Map(times, func(t time.Time) float64 { return float64(t.Unix()) + float64(t.Nanosecond())/1e9 })
 			p.bins = histogram(secs)
 		default:
 			p.top = topValues(counts, 5)
@@ -120,15 +128,42 @@ func profileRows(src *Source, format func(any) string) []columnProfile {
 	return out
 }
 
-// histogram counts sorted values in profileBins widths from the first to
-// the last.
+// histogram counts sorted finite values in profileBins widths from the
+// smallest to the largest.
 func histogram(sorted []float64) []int64 {
 	bins := make([]int64, profileBins)
-	lo, hi := sorted[0], sorted[len(sorted)-1]
+	var lo, hi float64
+	haveBounds := false
 	for _, v := range sorted {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			continue
+		}
+		if !haveBounds {
+			lo, hi, haveBounds = v, v, true
+		} else {
+			if v < lo {
+				lo = v
+			}
+			if v > hi {
+				hi = v
+			}
+		}
+	}
+	if !haveBounds {
+		return bins
+	}
+	lo2, hi2 := lo/2, hi/2
+	span := hi2 - lo2
+	for _, v := range sorted {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			continue
+		}
 		i := 0
-		if hi > lo {
-			i = min(profileBins-1, int((v-lo)/(hi-lo)*profileBins))
+		if span > 0 && !math.IsInf(span, 0) {
+			f := (v/2 - lo2) / span * profileBins
+			if !math.IsNaN(f) && !math.IsInf(f, 0) {
+				i = max(0, min(profileBins-1, int(f)))
+			}
 		}
 		bins[i]++
 	}

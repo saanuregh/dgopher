@@ -44,6 +44,7 @@ type CollectionTab struct {
 	read        []bson.Raw
 	readGen     int // counts the finds, so that a page of an older one is dropped
 	cursor      *db.DocCursor
+	fetchPage   func(context.Context, *db.DocCursor, int) ([]bson.Raw, bool, error)
 	done        bool
 	loading     bool
 	fetchingAll bool
@@ -67,7 +68,7 @@ type CollectionTab struct {
 	detail     int
 	detailJSON bool
 	detailText string
-	detailOf   int // the edits' generation detailText was written at
+	detailOf   [2]int // {readVer, edits.gen} detailText was written at
 	detailErr  string
 	detailArea editor.CodeArea
 	split      float32 // the percentage of the room the rows take beside it
@@ -86,10 +87,12 @@ type findArgs struct {
 	filter, sort, fields             bson.D
 }
 
+var noDetailOf = [2]int{-1, -1}
+
 // NewCollectionFiltered opens a collection's documents found with a
 // filter, as a saved tab keeps it; one that does not read shows why.
 func NewCollectionFiltered(h Host, cn *connection.Conn, database, coll, filter string) *CollectionTab {
-	t := &CollectionTab{a: h, conn: cn, Database: database, Collection: coll, FilterIn: filter, total: -1, detail: -1, edits: newPendingEdits(), view: newDocView(), split: 64}
+	t := &CollectionTab{a: h, conn: cn, Database: database, Collection: coll, FilterIn: filter, total: -1, detail: -1, detailOf: noDetailOf, edits: newPendingEdits(), view: newDocView(), split: 64}
 	t.detailArea = editor.CodeArea{Label: "Document", Language: editor.LanguageJSON}
 	t.readKind()
 	t.Find()
@@ -178,8 +181,30 @@ func (t *CollectionTab) Discard() {
 	if t.refused(t.savingWhy()) {
 		return
 	}
+	prevChosen := t.view.chosen()
 	t.edits.clear()
 	t.detailErr = ""
+	t.dropInsertedSelection()
+	t.syncViewSelection(prevChosen, len(t.read), 0)
+}
+
+func (t *CollectionTab) syncViewSelection(prevChosen, from, delta int) {
+	t.view.tree.shiftRoots(from, delta)
+	t.view.set(t.shownDocs(), t.shownKey[0]<<32|t.shownKey[1])
+	t.view.grid.ShiftSelection(&t.view.src, prevChosen, from, delta)
+}
+
+func (t *CollectionTab) clearDetail() {
+	t.detail, t.detailOf, t.field = -1, noDetailOf, nil
+}
+
+func (t *CollectionTab) dropInsertedSelection() {
+	if t.detail >= len(t.read) {
+		t.detail, t.detailOf = -1, noDetailOf
+	}
+	if t.field != nil && t.field.place >= len(t.read) {
+		t.field = nil
+	}
 }
 
 // Online finds the documents again when the network took the last find.
@@ -357,7 +382,7 @@ func (t *CollectionTab) runFind(f findArgs, op mongosh.Op) {
 			t.read, t.cursor, t.done, t.elapsed = docs, res.Cursor, done, took
 			t.readVer++
 			t.edits.clear()
-			t.detail = -1
+			t.clearDetail()
 			t.view.reset()
 			if done {
 				t.total = int64(len(docs))
@@ -400,7 +425,7 @@ func (t *CollectionTab) fetch(all bool) {
 		return
 	}
 	t.loading, t.fetchingAll = true, all
-	gen, cur := t.readGen, t.cursor
+	gen, cur, fetchFn := t.readGen, t.cursor, t.fetchPage
 	host.BackgroundResetOnPanic(t.a, func() {
 		if gen == t.readGen {
 			t.loading, t.fetchingAll = false, false
@@ -409,7 +434,14 @@ func (t *CollectionTab) fetch(all bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
 		defer cancel()
 		start := time.Now()
-		docs, done, err := cur.Fetch(ctx, pageSize)
+		var docs []bson.Raw
+		var done bool
+		var err error
+		if fetchFn != nil {
+			docs, done, err = fetchFn(ctx, cur, pageSize)
+		} else {
+			docs, done, err = cur.Fetch(ctx, pageSize)
+		}
 		took := time.Since(start)
 		return func() {
 			if gen != t.readGen {
@@ -420,8 +452,19 @@ func (t *CollectionTab) fetch(all bool) {
 				t.loadErr, t.fetchingAll = err.Error(), false
 				return
 			}
+			prevRead, prevReadVer, prevChosen := len(t.read), t.readVer, t.view.chosen()
 			t.read = append(t.read, docs...)
 			t.readVer++
+			if t.detail >= prevRead {
+				t.detail += len(docs)
+			}
+			if t.detail >= 0 && t.detailOf == [2]int{prevReadVer, t.edits.gen} {
+				t.detailOf = [2]int{t.readVer, t.edits.gen}
+			}
+			if t.field != nil && t.field.place >= prevRead {
+				t.field.place += len(docs)
+			}
+			t.syncViewSelection(prevChosen, prevRead, len(docs))
 			t.done, t.elapsed = done, t.elapsed+took
 			if done {
 				t.total = int64(len(t.read))

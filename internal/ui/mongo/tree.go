@@ -2,6 +2,7 @@ package mongo
 
 import (
 	"strconv"
+	"strings"
 
 	"dgopher/internal/mongosh"
 	"dgopher/internal/sqltext"
@@ -23,6 +24,35 @@ type docTree struct {
 	// flipped are the nodes folded or unfolded from how they start, by
 	// their path.
 	flipped map[string]bool
+	// previews caches folded root summaries by root index until cleared
+	// when the documents change.
+	previews map[int]string
+}
+
+// shiftRoots moves folded state for roots at or after from forward by delta
+// when delta > 0, or drops them when delta <= 0.
+func (t *docTree) shiftRoots(from, delta int) {
+	t.previews = nil
+	if len(t.flipped) == 0 {
+		return
+	}
+	moved := make(map[string]bool, len(t.flipped))
+	for k, v := range t.flipped {
+		head, rest, hasRest := strings.Cut(k, "\x00")
+		if idx, err := strconv.Atoi(head); err == nil && idx >= from {
+			if delta <= 0 {
+				continue
+			}
+			newKey := strconv.Itoa(idx + delta)
+			if hasRest {
+				newKey += "\x00" + rest
+			}
+			moved[newKey] = v
+		} else {
+			moved[k] = v
+		}
+	}
+	t.flipped = moved
 }
 
 // treeRoot is a document of a tree: its label, and the document it was
@@ -45,9 +75,11 @@ func (t *docTree) view(c *ui.Context, roots []treeRoot, maxLines int) bool {
 		return ui.Text(c, s).Font(widgets.MonoFont).FontSize(widgets.TextSmall).TextColor(color).SingleLine()
 	}
 	lines := 0
+	truncated := false
 	var walk func(id, key string, v bson.RawValue, was *bson.RawValue, depth int, startsOpen bool)
 	walk = func(id, key string, v bson.RawValue, was *bson.RawValue, depth int, startsOpen bool) {
 		if lines >= maxLines {
+			truncated = true
 			return
 		}
 		lines++
@@ -90,6 +122,10 @@ func (t *docTree) view(c *ui.Context, roots []treeRoot, maxLines int) bool {
 			return
 		}
 		for i, ch := range vals {
+			if lines >= maxLines {
+				truncated = true
+				return
+			}
 			label := strconv.Itoa(i)
 			if keys != nil {
 				label = keys[i]
@@ -98,24 +134,30 @@ func (t *docTree) view(c *ui.Context, roots []treeRoot, maxLines int) bool {
 		}
 	}
 	for i, r := range roots {
+		if lines >= maxLines {
+			return true
+		}
 		id := strconv.Itoa(i)
 		v := bson.RawValue{Type: bson.TypeEmbeddedDocument, Value: r.doc}
 		open := (i == 0) != t.flipped[id]
-		keys, vals := children(v)
 		// A root without a label is its fields alone, as the document
 		// beside the rows, whose bar names it.
 		depth := 0
 		if r.label != "" {
 			depth = 1
 			lines++
-			t.rootRow(c, id, r.label, v, open)
+			t.rootRow(c, i, id, r.label, v, open)
 		} else {
 			open = true
 		}
 		if !open {
 			continue
 		}
+		keys, vals := children(v)
 		for j, ch := range vals {
+			if lines >= maxLines {
+				return true
+			}
 			var was *bson.RawValue
 			if r.was != nil {
 				old, err := r.was.LookupErr(keys[j])
@@ -128,16 +170,13 @@ func (t *docTree) view(c *ui.Context, roots []treeRoot, maxLines int) bool {
 			}
 			walk(id+"\x00"+keys[j], keys[j], ch, was, depth, true)
 		}
-		if lines >= maxLines {
-			return true
-		}
 	}
-	return lines >= maxLines
+	return truncated
 }
 
 // rootRow is the line of a document of the tree: its label, and its text
 // while folded.
-func (t *docTree) rootRow(c *ui.Context, id, label string, v bson.RawValue, open bool) {
+func (t *docTree) rootRow(c *ui.Context, index int, id, label string, v bson.RawValue, open bool) {
 	pal := widgets.PaletteOf(c)
 	ui.Row(c.Key(id)).Height(treeLine).AlignItems(ui.Center).Gap(4).Children(func() {
 		icon, name := widgets.IconChevronRight, "Unfold "+label
@@ -149,9 +188,22 @@ func (t *docTree) rootRow(c *ui.Context, id, label string, v bson.RawValue, open
 		}
 		ui.Text(c, label).FontSize(widgets.TextSmall).FontWeight(600).SingleLine()
 		if !open {
-			ui.Text(c, widgets.OneLine(mongosh.FormatValue(v), 120)).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(pal.Muted).SingleLine().Shrink(1)
+			ui.Text(c, t.rootPreview(index, v)).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(pal.Muted).SingleLine().Shrink(1)
 		}
 	})
+}
+
+func (t *docTree) rootPreview(index int, v bson.RawValue) string {
+	if s, ok := t.previews[index]; ok {
+		return s
+	}
+	if t.previews == nil {
+		t.previews = map[int]string{}
+	}
+	// Four bytes per rune covers UTF-8, plus headroom for collapsed whitespace.
+	s := widgets.OneLine(mongosh.PreviewValue(v, 120*4+64), 120)
+	t.previews[index] = s
+	return s
 }
 
 // children are an object's keys and values, or an array's values with
