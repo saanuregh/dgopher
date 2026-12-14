@@ -172,7 +172,7 @@ func TestApplyInsideOpenTransaction(t *testing.T) {
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "shop", Name: "customers", Kind: db.KindTable, Rows: -1}, PageData)
 	tb := a.Tabs[0].(*TableTab)
-	testutil.WaitFor(t, tt, "rows", func() bool { return len(tb.view.src.Rows) > 0 && tb.sess != nil })
+	testutil.WaitFor(t, tt, "rows", func() bool { return len(tb.view.src.Rows) > 0 && tb.Session() != nil })
 	// The first apply opens the transaction (manual commit), the second
 	// runs inside it and fails on the unique email.
 	tb.view.grid.setValue(&tb.view.src, 0, 1, db.Typed("Changed once"))
@@ -193,20 +193,20 @@ func TestApplyInsideOpenTransaction(t *testing.T) {
 	a.Errors = nil
 	// Still in the transaction: the first change is there, not the second.
 	var n int
-	err := tb.sess.DB().SQL.QueryRow("SELECT 1").Scan(&n)
+	err := tb.Session().DB().SQL.QueryRow("SELECT 1").Scan(&n)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := tb.sess.Query(context.Background(), "SELECT name FROM shop.customers WHERE name IN ('Changed once', 'Changed twice') ORDER BY name")
+	c, err := tb.Session().Query(context.Background(), "SELECT name FROM shop.customers WHERE name IN ('Changed once', 'Changed twice') ORDER BY name")
 	if err != nil {
 		t.Fatal(err)
 	}
 	rows, _ := c.Fetch(10)
-	if len(rows) != 1 || db.Display(rows[0][0]) != "Changed once" || tb.sess.Tx() != db.TxOpen {
-		t.Fatalf("inside the transaction: %v, tx %v", rows, tb.sess.Tx())
+	if len(rows) != 1 || db.Display(rows[0][0]) != "Changed once" || tb.Session().Tx() != db.TxOpen {
+		t.Fatalf("inside the transaction: %v, tx %v", rows, tb.Session().Tx())
 	}
 	tb.endTx(false)
-	testutil.WaitFor(t, tt, "rollback", func() bool { return tb.sess.Tx() == db.TxNone })
+	testutil.WaitFor(t, tt, "rollback", func() bool { return tb.Session().Tx() == db.TxNone })
 }
 
 // A table whose rows cannot be read leaves no wish to focus its grid,
@@ -249,7 +249,9 @@ func TestDuckDBApplyInsideTxRefused(t *testing.T) {
 	open := func() *TableTab {
 		tb := NewTableTab(a, cn, "", obj, PageData)
 		a.AddTab(tb)
-		testutil.WaitFor(t, tt, "rows", func() bool { return tb.view.src.Rows != nil && tb.columns != nil && !tb.view.loading && tb.sess != nil })
+		testutil.WaitFor(t, tt, "rows", func() bool {
+			return tb.view.src.Rows != nil && tb.columns != nil && !tb.view.loading && tb.Session() != nil
+		})
 		return tb
 	}
 	apply := func(tb *TableTab, row int, label string) {
@@ -292,15 +294,15 @@ func TestDuckDBApplyInsideTxRefused(t *testing.T) {
 	inside.SetTxOwner("the owner") // as the app names it
 	apply(inside, 1, "dos")
 	refused(inside, "DuckDB has no savepoints", "the owner's")
-	if owner.sess.Tx() != db.TxOpen || !owner.sess.OwnsTx() {
-		t.Fatalf("the owner's transaction: %v, owned %v", owner.sess.Tx(), owner.sess.OwnsTx())
+	if owner.Session().Tx() != db.TxOpen || !owner.Session().OwnsTx() {
+		t.Fatalf("the owner's transaction: %v, owned %v", owner.Session().Tx(), owner.Session().OwnsTx())
 	}
 	var label string
 	if err := cn.DB().SQL.QueryRow("SELECT label FROM n WHERE id = 2").Scan(&label); err != nil || label != "two" {
 		t.Fatalf("row 2 holds %q, %v", label, err)
 	}
 	owner.endTx(false)
-	testutil.WaitFor(t, tt, "the rollback", func() bool { return owner.sess.Tx() == db.TxNone && !owner.Busy() })
+	testutil.WaitFor(t, tt, "the rollback", func() bool { return owner.Session().Tx() == db.TxNone && !owner.Busy() })
 }
 
 // A Commit or Roll Back that stopped on an internal error tells what
@@ -320,7 +322,9 @@ func TestStoppedEndTxReadsTxAgain(t *testing.T) {
 	}
 	tb := NewTableTab(a, cn, "", db.Object{Schema: "main", Name: "n", Kind: db.KindTable, Rows: -1}, PageData)
 	a.AddTab(tb)
-	testutil.WaitFor(t, tt, "rows", func() bool { return tb.view.src.Rows != nil && tb.columns != nil && !tb.view.loading && tb.sess != nil })
+	testutil.WaitFor(t, tt, "rows", func() bool {
+		return tb.view.src.Rows != nil && tb.columns != nil && !tb.view.loading && tb.Session() != nil
+	})
 	tb.view.grid.setValue(&tb.view.src, 0, 1, db.Typed("uno"))
 	stmts, shown, err := tb.view.changeStatements()
 	if err != nil {
@@ -394,5 +398,62 @@ func TestDDLView(t *testing.T) {
 	}
 	if len(a.Queries) != 1 || !strings.Contains(a.Queries[0], "CREATE TABLE") {
 		t.Fatalf("opened %q", a.Queries)
+	}
+}
+
+// Finishing a transaction that closes the tab (such as Commit and Close or
+// Commit and Disconnect) does not trigger a reload or spurious audit error on
+// the closed tab.
+func TestTableEndTxClosedSkipsReload(t *testing.T) {
+	t.Parallel()
+	a := NewFakeHost(t)
+	cn := a.AddConn(db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:", Commit: db.CommitManual})
+	tt := testutil.NewTester(a.View, 1200, 700)
+	a.Connect(cn, nil)
+	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
+	for _, s := range []string{"CREATE TABLE n (id INTEGER PRIMARY KEY, label TEXT)", "INSERT INTO n VALUES (1, 'one')"} {
+		if _, err := cn.DB().SQL.Exec(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	obj := db.Object{Schema: "main", Name: "n", Kind: db.KindTable, Rows: -1}
+	tb := NewTableTab(a, cn, "", obj, PageData)
+	a.AddTab(tb)
+	testutil.WaitFor(t, tt, "rows", func() bool {
+		return tb.view.src.Rows != nil && tb.columns != nil && !tb.view.loading && tb.Session() != nil
+	})
+	tb.view.grid.setValue(&tb.view.src, 0, 1, db.Typed("uno"))
+	stmts, shown, err := tb.view.changeStatements()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tb.view.apply(stmts, shown)
+	testutil.WaitFor(t, tt, "apply", func() bool { return !tb.view.applying && !tb.view.loading && tb.Tx == db.TxOpen })
+
+	eventsBefore := len(a.RecordedEvents())
+	finished := false
+	tb.FinishTx(true, func(err error) {
+		if err != nil {
+			t.Errorf("FinishTx: %v", err)
+		}
+		finished = true
+		tb.Close()
+		cn.Store = nil
+	})
+	testutil.WaitFor(t, tt, "commit and close", func() bool { return finished && !tb.ending })
+	// Pump extra frames to confirm no reload or error fires after close.
+	for range 5 {
+		tt.Frame()
+	}
+	if tb.view.loading {
+		t.Fatal("closed TableTab started reloading after FinishTx closed it")
+	}
+	if len(a.Errors) > 0 {
+		t.Fatalf("unexpected errors after closed FinishTx: %q", a.Errors)
+	}
+	for _, ev := range a.RecordedEvents()[eventsBefore:] {
+		if strings.Contains(ev.Error, "not connected") || strings.Contains(ev.Statement, "SELECT") {
+			t.Fatalf("closed TableTab ran spurious reload after FinishTx: %+v", ev)
+		}
 	}
 }

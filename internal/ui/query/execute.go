@@ -63,6 +63,10 @@ type runPlan struct {
 	again           func(from int)
 	extensionsAsked bool
 
+	// adopt stores a newly opened session in the tab's SessionTxState,
+	// captured on the main thread before spawning the run's goroutine.
+	adopt func(*db.Session) bool
+
 	// Kept by the run's goroutine.
 	sess *db.Session
 	// replaced is whether the run replaced the results: at once, or, for a
@@ -73,10 +77,11 @@ type runPlan struct {
 	replaced bool
 	// afterRun is what an answer asked to do once the run ends.
 	afterRun func()
-	// resetSchema is where a connection made again finds names, read
-	// as a statement is refused on it (db.ErrSessionReset).
-	resetSchema string
-	tx          manualCommit
+	// sessionReset is set when a statement hits db.ErrSessionReset;
+	// resetSchema is where the connection made again finds names.
+	sessionReset bool
+	resetSchema  string
+	tx           manualCommit
 	// transactional keeps, by schema and name, whether a MySQL table
 	// keeps transactions (tableKeepsTransactions), until a statement that
 	// is no change of rows could alter its engine or the database.
@@ -100,6 +105,9 @@ type ranStatement struct {
 // statement, holds the steps run around it, nil for another run; prev,
 // for Preview Changes, the count read before its rows, nil for another.
 func (q *Tab) execute(stmts []safety.Statement, writes bool, explain *db.ExplainRun, prev *writePreview) {
+	if q.closed {
+		return
+	}
 	if q.Conn.Status != connection.StatusConnected {
 		// It closed while a confirmation or the parameters waited. The
 		// question in the run goes with it, not to a run after a failed
@@ -107,6 +115,9 @@ func (q *Tab) execute(stmts []safety.Statement, writes bool, explain *db.Explain
 		ask := q.askInRun
 		q.askInRun = nil
 		q.a.Connect(q.Conn, func() {
+			if q.closed {
+				return
+			}
 			q.askInRun = ask
 			q.execute(stmts, writes, explain, prev)
 		})
@@ -136,21 +147,22 @@ func (q *Tab) startRun(stmts []safety.Statement, writes bool, explain *db.Explai
 	q.newTab = false
 	p.ask = q.askInRun
 	q.askInRun = nil
+	p.cfg = q.Conn.Config
+	p.sess, p.adopt, p.pool, p.database = q.Session(), q.Adopter(q.a, true), q.Conn.DB(), q.Database
 	p.replaced = p.ask == nil
 	if p.replaced {
 		p.closers = q.replaceResults(stmts, p.newTab)
 	} else {
-		p.ask.sess, p.ask.database, p.ask.schema = q.sess, q.Database, q.schema
+		p.ask.cfg = p.cfg
+		p.ask.sess, p.ask.database, p.ask.schema = p.sess, q.Database, q.schema
 		p.ask.dialect, p.ask.scanLimit = q.Editor.Dialect, q.a.Settings().ScanLimit
 		p.closers = q.cutHeldCursors()
 	}
-	p.timeout = time.Duration(q.Conn.Config.StatementTimeout) * time.Second
+	p.timeout = time.Duration(p.cfg.StatementTimeout) * time.Second
 	p.continueOnError = q.a.Settings().ContinueOnError
 	p.changeLimit = q.a.Settings().ChangeLimit
-	p.manual = q.Conn.Config.ManualCommit()
+	p.manual = p.cfg.ManualCommit()
 	p.pageSize = q.a.Settings().PageSize
-	p.cfg = q.Conn.Config
-	p.sess, p.pool, p.database = q.sess, q.Conn.DB(), q.Database
 	p.dialect = q.Editor.Dialect
 	p.readsDatabase = q.movedTo != "" || mayMoveDatabase(stmts, p.dialect)
 	if q.chartAsk != nil {
@@ -212,14 +224,29 @@ func (q *Tab) openRunSession(p *runPlan) bool {
 				p.cancel()
 				q.cancel = p.oldCancel // the results kept read on
 			}
+			if q.closed {
+				return
+			}
 			q.note(err.Error(), "", true)
 			q.notifyRunEnd(len(p.stmts), err.Error(), true)
 			q.runEnded()
 		})
 		return false
 	}
+	if !p.adopt(sess) {
+		q.a.Post(func() {
+			p.cancel()
+			q.Running, q.ongoing = false, nil
+			if !p.replaced {
+				q.cancel = p.oldCancel
+			}
+			if !q.closed {
+				q.runEnded()
+			}
+		})
+		return false
+	}
 	p.sess = sess
-	q.adoptSession(sess)
 	return true
 }
 
@@ -231,7 +258,13 @@ func (q *Tab) askBefore(p *runPlan, i int, s safety.Statement) askAnswer {
 	p.afterRun = after
 	if !p.replaced && answer != answerCancel {
 		swapped := make(chan []func(), 1)
-		q.a.Post(func() { swapped <- q.replaceResults(p.stmts, p.newTab) })
+		q.a.Post(func() {
+			if q.closed {
+				swapped <- nil
+				return
+			}
+			swapped <- q.replaceResults(p.stmts, p.newTab)
+		})
 		for _, close := range <-swapped {
 			close()
 		}
@@ -240,10 +273,14 @@ func (q *Tab) askBefore(p *runPlan, i int, s safety.Statement) askAnswer {
 	}
 	switch answer {
 	case answerSkip:
-		q.a.Post(func() { q.note("Skipped: "+widgets.OneLine(s.SQL, 120), s.SQL, false) })
+		q.postOpen(func() { q.note("Skipped: "+widgets.OneLine(s.SQL, 120), s.SQL, false) })
 	case answerCancel:
 		if len(p.stmts) > 1 {
-			q.a.Post(func() { q.note(fmt.Sprintf("Stopped before statement %d of %d.", i+1, len(p.stmts)), "", true) })
+			q.a.Post(func() {
+				if !q.closed {
+					q.note(fmt.Sprintf("Stopped before statement %d of %d.", i+1, len(p.stmts)), "", true)
+				}
+			})
 		}
 	}
 	return answer
@@ -268,33 +305,35 @@ func (q *Tab) runStatement(p *runPlan, i int, s safety.Statement) (stop bool) {
 	if p.timeout > 0 {
 		timer = time.AfterFunc(p.timeout, func() { timedOut.Store(true); scancel() })
 	}
-	if p.prev != nil {
-		q.countPreview(sctx, p.sess, p.cfg, p.database, p.prev, p.purpose)
-		p.prev.dress(res)
-	}
-	if wantsRows(s, p.dialect) && res.tableWhy == "" && res.table.Schema == "" {
-		// Where the session finds the table now, before the statement:
-		// its own SET search_path or USE may have moved.
-		if p.sess.Tx() == db.TxFailed {
-			res.schemaErr = errors.New("the transaction failed")
-		} else {
-			res.schema, res.schemaErr = p.sess.CurrentSchema(sctx)
-		}
-	}
 	var read readRows
 	var guard *changeGuard
 	var rows int64
 	var err error
-	// A statement that begins or ends a transaction goes where it is
-	// checked, whatever its text holds (RETURNING in a comment).
-	// Explain's is read for its plan, whatever it is: under SQL Server's
-	// SHOWPLAN_XML an UPDATE returns its plan, not run.
-	if p.explain != nil || wantsRows(s, p.dialect) && !safety.ControlsTransaction(p.cfg.Engine, s) {
-		read, err = q.queryRows(sctx, p, s, res)
-		rows = read.rows
-	} else {
-		guard, err = q.execChange(sctx, p, s, res)
-		rows = res.affected
+	if p.prev != nil {
+		err = q.countPreview(sctx, p.sess, p.cfg, p.database, p.prev, p.purpose)
+		p.prev.dress(res)
+	}
+	if err == nil {
+		if wantsRows(s, p.dialect) && res.tableWhy == "" && res.table.Schema == "" {
+			// Where the session finds the table now, before the statement:
+			// its own SET search_path or USE may have moved.
+			if p.sess.Tx() == db.TxFailed {
+				res.schemaErr = errors.New("the transaction failed")
+			} else {
+				res.schema, res.schemaErr = p.sess.CurrentSchema(sctx)
+			}
+		}
+		// A statement that begins or ends a transaction goes where it is
+		// checked, whatever its text holds (RETURNING in a comment).
+		// Explain's is read for its plan, whatever it is: under SQL Server's
+		// SHOWPLAN_XML an UPDATE returns its plan, not run.
+		if p.explain != nil || wantsRows(s, p.dialect) && !safety.ControlsTransaction(p.cfg.Engine, s) {
+			read, err = q.queryRows(sctx, p, s, res)
+			rows = read.rows
+		} else {
+			guard, err = q.execChange(sctx, p, s, res)
+			rows = res.affected
+		}
 	}
 	if timer != nil {
 		timer.Stop()
@@ -306,7 +345,7 @@ func (q *Tab) runStatement(p *runPlan, i int, s safety.Statement) (stop bool) {
 		for j, left := range p.stmts[i:] {
 			rest[j] = left.SQL
 		}
-		q.a.Post(func() { q.refuseInsideRun(s, i, len(p.stmts), strings.Join(rest, ";\n")) })
+		q.postOpen(func() { q.refuseInsideRun(s, i, len(p.stmts), strings.Join(rest, ";\n")) })
 		return true
 	}
 	stopCursor := context.CancelFunc(scancel) // with the cursor
@@ -330,7 +369,7 @@ func (q *Tab) runStatement(p *runPlan, i int, s safety.Statement) (stop bool) {
 	// this one had set or the transaction it had open.
 	lost := errors.Is(err, db.ErrSessionReset) || errors.Is(err, db.ErrTxLost)
 	if lost && p.continueOnError && i < len(p.stmts)-1 {
-		q.a.Post(func() {
+		q.postOpen(func() {
 			q.noteDetail(fmt.Sprintf("Stopped after statement %d of %d: the connection was lost.", i+1, len(p.stmts)),
 				"Errors are skipped, but the rest would run on a new connection, without what the lost one had set or its open transaction.", "", true)
 		})
@@ -345,7 +384,7 @@ func (q *Tab) execChange(sctx context.Context, p *runPlan, s safety.Statement, r
 	var err error
 	if guarded(p.cfg, p.changeLimit, s, p.sess, p.dialect) {
 		changed, _ := sqltext.ChangedTable(s.SQL, p.dialect)
-		guard, err = q.beginGuard(sctx, p.sess, s, changed, p.changeLimit, p.database, p.transactional)
+		guard, err = q.beginGuard(sctx, p.cfg, p.sess, s, changed, p.changeLimit, p.database, p.transactional)
 	}
 	switch {
 	case err != nil:
@@ -393,6 +432,7 @@ func (q *Tab) describeRunError(p *runPlan, res *result, err error, i int, timedO
 		res.errInfo.Message = fmt.Sprintf("Stopped after the connection's statement timeout of %s. %s", p.timeout, res.errInfo.Message)
 	}
 	if errors.Is(err, db.ErrSessionReset) {
+		p.sessionReset = true
 		p.resetSchema, _ = p.sess.CurrentSchema(p.ctx)
 	}
 }
@@ -402,6 +442,22 @@ func (q *Tab) describeRunError(p *runPlan, res *result, err error, i int, timedO
 func (q *Tab) postStatementResult(run *runState, r ranStatement) {
 	s, res := r.s, r.res
 	q.a.Post(func() {
+		if q.closed {
+			var cursors []*db.Cursor
+			if r.read.cursor != nil {
+				cursors = append(cursors, r.read.cursor)
+			}
+			for _, f := range r.read.following {
+				if f.cursor != nil {
+					cursors = append(cursors, f.cursor)
+				}
+			}
+			stop := r.stopCursor
+			if len(cursors) > 0 || stop != nil {
+				q.closeLater([]func(){func() { connection.CloseThenCancel(cursors, stop) }})
+			}
+			return
+		}
 		// A statement may end the transaction and the next begin
 		// another, within the run: each is followed as it ends, so
 		// that the next has its own log and opening time.
@@ -460,6 +516,9 @@ func (q *Tab) finishRun(p *runPlan) {
 		q.a.Post(func() {
 			p.cancel()
 			q.Running, q.ongoing, q.cancel, q.StartedAt, q.stopping = false, nil, p.oldCancel, p.oldStartedAt, false
+			if q.closed {
+				return
+			}
 			if afterRun != nil {
 				afterRun()
 			}
@@ -484,6 +543,12 @@ func (q *Tab) finishRun(p *runPlan) {
 	run := p.run
 	q.a.Post(func() {
 		q.Running, q.ongoing, q.lastRunFailed = false, nil, run.failed()
+		if q.closed {
+			return
+		}
+		if p.sessionReset {
+			q.movedTo = ""
+		}
 		if schema != "" {
 			q.schema = schema
 		}

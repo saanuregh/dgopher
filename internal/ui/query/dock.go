@@ -295,7 +295,7 @@ func (q *Tab) resultMenuItems(m *ui.Menu, r *result) {
 		widgets.When(r.view != nil && r.view.Counting(), "Wait for the result read to finish"),
 	)
 	if widgets.MenuItem(m.Item("Close Result"), why).Chosen() {
-		q.a.Post(func() { q.settlePending([]*result{r}, func() { q.closeResult(r) }) })
+		q.requestCloseResult(r)
 	}
 }
 

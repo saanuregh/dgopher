@@ -43,6 +43,10 @@ func (v *Viewer) apply(stmts, shown []db.Statement) {
 	v.applying = true
 	manual := v.source.Conn.Config.ManualCommit()
 	sess, pool, database, cfg := v.source.Session(), v.source.Conn.DB(), v.source.Database, v.source.Conn.Config
+	var adopt func(*db.Session) bool
+	if sess == nil && v.source.AdoptSession != nil {
+		adopt = v.source.AdoptSession()
+	}
 	engine := cfg.Engine.Label()
 	owner := ""
 	if v.source.TxOwner != nil {
@@ -66,7 +70,10 @@ func (v *Viewer) apply(stmts, shown []db.Statement) {
 				v.a.Post(func() { v.applying = false; v.a.ShowReport(v.applyFailure("Could not apply the changes", err)) })
 				return
 			}
-			v.source.AdoptSession(sess)
+			if adopt != nil && !adopt(sess) {
+				v.a.Post(func() { v.applying = false })
+				return
+			}
 		}
 		var logged []connection.TxStatement
 		res, err := db.ApplyBatch(ctx, sess, stmts, db.ApplyOptions{

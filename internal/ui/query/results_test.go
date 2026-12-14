@@ -446,7 +446,7 @@ func TestSessionReadsSeeEditorState(t *testing.T) {
 	})
 	_, tt, cn, q := openEditor(t, testutil.PGConfig(), 1200, 760, "SET search_path TO rvcount;\n\nBEGIN;\n\nINSERT INTO rvc_a VALUES (4);\n\nINSERT INTO rvc_b VALUES (4);\n\n"+
 		"CREATE TEMP TABLE rvc_tmp AS SELECT 1 AS x;\n\nSELECT * FROM rvc_a JOIN rvc_b USING (id);\n\nSELECT * FROM rvc_tmp;")
-	t.Cleanup(func() { q.sess.Close() })
+	t.Cleanup(func() { q.Session().Close() })
 	testutil.WaitFor(t, tt, "the schemas", func() bool { return cn.DefaultSchema != "" })
 	runWith(t, tt, q, "SET", RunScript)
 	if len(q.results) < 2 {
@@ -501,7 +501,7 @@ func TestSessionReadRefusedWhileCursorOpen(t *testing.T) {
 func TestRunRefusedWhileReadingOnSession(t *testing.T) {
 	testutil.Integration(t)
 	a, tt, _, q := openEditor(t, testutil.PGConfig(), 1200, 760, "BEGIN;\n\nSELECT pg_sleep(1)::text || 'slept' AS x;\n\nSELECT 42 AS y")
-	t.Cleanup(func() { q.sess.Close() })
+	t.Cleanup(func() { q.Session().Close() })
 	runWith(t, tt, q, "BEGIN", RunScript)
 	q.resultIdx = len(q.results) - 2
 	tt.Frame()
@@ -618,8 +618,8 @@ func TestQueryResultApplyCancelledRollsBack(t *testing.T) {
 			holder.Rollback()
 			var v string
 			d.SQL.QueryRow("SELECT v FROM shop.rv_cancel WHERE id = 1").Scan(&v)
-			if v != "alpha" || q.Tx != db.TxNone || q.sess.Tx() != db.TxNone {
-				t.Fatalf("after the cancelled apply: row 1 %q, tx %v, session tx %v", v, q.Tx, q.sess.Tx())
+			if v != "alpha" || q.Tx != db.TxNone || q.Session().Tx() != db.TxNone {
+				t.Fatalf("after the cancelled apply: row 1 %q, tx %v, session tx %v", v, q.Tx, q.Session().Tx())
 			}
 			var outcome audit.Event
 			for _, e := range a.Events {
@@ -659,8 +659,8 @@ func TestQueryResultApplyStoppedBetweenStatements(t *testing.T) {
 	r.view.Release()()
 	close(resume)
 	testutil.WaitFor(t, tt, "the apply's end", func() bool { return !r.view.Applying() })
-	if got := sqliteValue(t, file, "SELECT label FROM n WHERE id = 11"); got != "row 1" || q.sess.Tx() != db.TxNone {
-		t.Fatalf("after the stopped apply: row 1 %q, session tx %v", got, q.sess.Tx())
+	if got := sqliteValue(t, file, "SELECT label FROM n WHERE id = 11"); got != "row 1" || q.Session().Tx() != db.TxNone {
+		t.Fatalf("after the stopped apply: row 1 %q, session tx %v", got, q.Session().Tx())
 	}
 }
 
@@ -779,7 +779,7 @@ func TestStopShowsElapsedTime(t *testing.T) {
 func TestIntegrationPostgresNoticesInOutput(t *testing.T) {
 	testutil.Integration(t)
 	_, tt, _, q := openEditor(t, testutil.PGConfig(), 1200, 760, "DO $$BEGIN RAISE WARNING 'see https://wiki.example.com/orders'; END$$")
-	t.Cleanup(func() { q.sess.Close() })
+	t.Cleanup(func() { q.Session().Close() })
 	runWith(t, tt, q, "DO", RunStatement)
 	q.resultIdx = len(q.results)
 	q.showResults()

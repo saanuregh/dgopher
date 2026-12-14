@@ -58,7 +58,7 @@ func TestResetStopsContinueOnError(t *testing.T) {
 	cn := a.AddConn(testutil.PGConfig())
 	tt := testutil.NewTester(a.view, 1200, 760)
 	q := newEditor(t, a, tt, cn, "SET search_path TO zz_fix_reset")
-	t.Cleanup(func() { q.sess.Close() })
+	t.Cleanup(func() { q.Session().Close() })
 	runWith(t, tt, q, "SET", RunStatement)
 	if len(q.results) != 1 || q.results[0].err != "" {
 		t.Fatalf("SET: %+v", q.results)
@@ -97,7 +97,7 @@ func TestApplyLostConnectionKeepsRefusal(t *testing.T) {
 	testutil.Integration(t)
 	d := lostSchema(t, "zz_fix_apply", "zz_fix_apply_rows", "INSERT INTO zz_fix_apply.zz_fix_apply_rows VALUES (1, 'alpha'), (2, 'beta')")
 	a, tt, cn, q := openEditor(t, testutil.PGConfig(), 1200, 760, "SET search_path TO zz_fix_apply;\n\nSELECT * FROM zz_fix_apply_rows ORDER BY id;\n\nINSERT INTO zz_fix_apply_rows VALUES (3, 'gamma');")
-	t.Cleanup(func() { q.sess.Close() })
+	t.Cleanup(func() { q.Session().Close() })
 	testutil.WaitFor(t, tt, "the schemas", func() bool { return cn.DefaultSchema != "" })
 	runWith(t, tt, q, "SET", RunStatement)
 	runWith(t, tt, q, "SELECT", RunStatement)

@@ -2,10 +2,14 @@ package query
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"dgopher/internal/audit"
@@ -255,4 +259,134 @@ func TestPreviewTakesSetParameter(t *testing.T) {
 	if !testutil.HasTextContaining(tt, "1 row of t would change. Nothing has run.") {
 		t.Fatalf("no count bar: %q", tt.Texts())
 	}
+}
+
+// pingDropConnector wraps a SQLite driver so a test can make KeepAlive
+// pings fail and drop the session's connection on demand.
+type pingDropConnector struct {
+	drv      driver.Driver
+	dsn      string
+	failPing atomic.Bool
+}
+
+func (c *pingDropConnector) Driver() driver.Driver { return c.drv }
+
+func (c *pingDropConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.drv.Open(c.dsn)
+	if err != nil {
+		return nil, err
+	}
+	return &pingDropConn{Conn: conn, failPing: &c.failPing}, nil
+}
+
+type pingDropConn struct {
+	driver.Conn
+	failPing *atomic.Bool
+}
+
+func (c *pingDropConn) Ping(ctx context.Context) error {
+	if c.failPing.Load() {
+		return errors.New("connection dropped by test")
+	}
+	if p, ok := c.Conn.(driver.Pinger); ok {
+		return p.Ping(ctx)
+	}
+	return nil
+}
+
+func (c *pingDropConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if q, ok := c.Conn.(driver.QueryerContext); ok {
+		return q.QueryContext(ctx, query, args)
+	}
+	return nil, driver.ErrSkip
+}
+
+func (c *pingDropConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	if e, ok := c.Conn.(driver.ExecerContext); ok {
+		return e.ExecContext(ctx, query, args)
+	}
+	return nil, driver.ErrSkip
+}
+
+// countPreview must not swallow db.ErrSessionReset or db.ErrTxLost into
+// p.countErr: ErrSessionReset must surface once from the preview's main
+// query (clearing q.movedTo and allowing the next run to succeed), and
+// ErrTxLost must fail the preview intact without running the main query.
+func TestCountPreviewPreservesSessionResetAndTxLost(t *testing.T) {
+	t.Parallel()
+
+	setupLostPreview := func(t *testing.T) (*fakeQueryHost, *ui.Tester, *Tab, *pingDropConnector) {
+		t.Helper()
+		cfg := previewDB(t, db.Development)
+		a, tt, cn, q := openEditor(t, cfg, 1000, 700, "UPDATE t SET a = a WHERE 0")
+		ctrl := &pingDropConnector{drv: cn.DB().SQL.Driver(), dsn: cfg.Database}
+		oldSQL := cn.DB().SQL
+		cn.DB().SQL = sql.OpenDB(ctrl)
+		_ = oldSQL.Close()
+		// Run a first statement so the session opens and marks s.ran = true.
+		runAtStart(tt, q)
+		testutil.WaitFor(t, tt, "initial select", func() bool { return !q.Running && len(q.results) == 1 && q.results[0].err == "" })
+		return a, tt, q, ctrl
+	}
+
+	t.Run("ErrSessionReset surfaces once and clears movedTo", func(t *testing.T) {
+		t.Parallel()
+		_, tt, q, ctrl := setupLostPreview(t)
+		q.movedTo = "otherdb"
+		ctrl.failPing.Store(true)
+		if _, err := q.Conn.DB().KeepAlive(context.Background(), 0); err == nil {
+			t.Fatal("KeepAlive succeeded when ping was configured to fail")
+		}
+		ctrl.failPing.Store(false)
+
+		q.Editor.SetText("UPDATE t SET name = 'x' WHERE id = 1")
+		previewAtStart(t, tt, q)
+		if len(q.results) != 1 {
+			t.Fatalf("results = %d, want 1", len(q.results))
+		}
+		r := q.results[0]
+		if !strings.Contains(r.err, "made again") {
+			t.Fatalf("preview err = %q (countErr = %q), want ErrSessionReset", r.err, r.preview.countErr)
+		}
+		if r.preview.countErr != "" {
+			t.Fatalf("countPreview swallowed ErrSessionReset into countErr = %q", r.preview.countErr)
+		}
+		if q.movedTo != "" {
+			t.Fatalf("q.movedTo = %q after ErrSessionReset, want empty", q.movedTo)
+		}
+
+		// The next preview must succeed cleanly (resetPending was consumed once).
+		previewAtStart(t, tt, q)
+		r2 := shownPreview(t, q)
+		if r2.preview.total != 1 {
+			t.Fatalf("second preview total = %d, want 1", r2.preview.total)
+		}
+	})
+
+	t.Run("ErrTxLost fails preview intact without running main query", func(t *testing.T) {
+		t.Parallel()
+		_, tt, q, ctrl := setupLostPreview(t)
+		q.Editor.SetText("BEGIN")
+		runAtStart(tt, q)
+		testutil.WaitFor(t, tt, "BEGIN", func() bool { return !q.Running && q.Tx == db.TxOpen })
+
+		ctrl.failPing.Store(true)
+		if _, err := q.Conn.DB().KeepAlive(context.Background(), 0); err == nil {
+			t.Fatal("KeepAlive succeeded when ping was configured to fail")
+		}
+		ctrl.failPing.Store(false)
+
+		q.Editor.SetText("UPDATE t SET name = 'x' WHERE id = 1")
+		previewAtStart(t, tt, q)
+		if len(q.results) != 1 {
+			t.Fatalf("results = %d, want 1", len(q.results))
+		}
+		r := q.results[0]
+		if !strings.Contains(r.err, "transaction open") {
+			t.Fatalf("preview err = %q (countErr = %q), want ErrTxLost", r.err, r.preview.countErr)
+		}
+		if r.preview.countErr != "" {
+			t.Fatalf("countPreview swallowed ErrTxLost into countErr = %q", r.preview.countErr)
+		}
+	})
 }

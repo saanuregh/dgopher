@@ -68,12 +68,6 @@ func (q *Tab) resultsBusy() bool {
 	return false
 }
 
-// adoptSession keeps a session a goroutine started for the tab, on the
-// main thread; a tab closed meanwhile closes it instead.
-func (q *Tab) adoptSession(s *db.Session) {
-	q.Adopt(q.a, s, &q.sess, func() bool { return q.closed }, true)
-}
-
 // RunMode is what a run takes from the editor.
 type RunMode int
 
@@ -259,6 +253,9 @@ func (q *Tab) runLine(line int) {
 // Run runs statements of the editor, through the safety policy, once
 // the results it replaces have no changes pending.
 func (q *Tab) Run(mode RunMode) {
+	if q.closed {
+		return
+	}
 	if q.nb != nil {
 		q.nb.fromRunAll = q.nb.fromQueue
 	}
@@ -290,6 +287,9 @@ func (q *Tab) Run(mode RunMode) {
 		// once it is open, in the cell it was asked in.
 		chart := q.chartRun // the chart's run, once connected, is still its
 		q.a.Connect(q.Conn, func() {
+			if q.closed {
+				return
+			}
 			if cl != nil {
 				if q.nb == nil || q.nb.index(cl) < 0 {
 					return // the cell, or the notebook view, went meanwhile
@@ -382,6 +382,9 @@ func (q *Tab) run(mode RunMode) {
 // those kept for the connection, and the others asked in the parameter
 // form, then kept for the next run; with none, it runs then(nil) at once.
 func (q *Tab) withParams(stmts []string, then func(map[string]params.Input)) {
+	if q.closed {
+		return
+	}
 	keys := params.Keys(stmts, q.Editor.Dialect)
 	if len(keys) == 0 {
 		then(nil)
@@ -404,6 +407,9 @@ func (q *Tab) withParams(stmts []string, then func(map[string]params.Input)) {
 		return
 	}
 	f.run = func(given map[string]params.Input) {
+		if q.closed {
+			return
+		}
 		for k, in := range given {
 			q.keepParam(id, k, in)
 			values[k] = in
@@ -544,7 +550,7 @@ func (q *Tab) runReviewed(v safety.Verdict, reviewed, run []safety.Statement, st
 // that writes: always once confirmed, as DBeaver does, since it writes
 // again.
 func (q *Tab) rerun(s safety.Statement) {
-	if q.Running || q.refuseWhileSizing() || q.refuseWhileResultsWork() {
+	if q.closed || q.Running || q.refuseWhileSizing() || q.refuseWhileResultsWork() {
 		return
 	}
 	q.extensionsAsked = false

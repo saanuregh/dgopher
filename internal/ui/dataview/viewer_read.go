@@ -156,6 +156,10 @@ func (v *Viewer) reload() {
 	ctx, cancel := context.WithCancel(context.Background())
 	v.cancel = cancel
 	sess, pool, database, cfg := v.source.Session(), v.source.Conn.DB(), v.source.Database, v.source.Conn.Config
+	var adopt func(*db.Session) bool
+	if sess == nil && v.source.AdoptSession != nil {
+		adopt = v.source.AdoptSession()
+	}
 	go func() {
 		defer host.RecoverBackground(v.a.Post, v.a.ShowReport, func() { v.loading = false })
 		closeOld()
@@ -163,7 +167,10 @@ func (v *Viewer) reload() {
 		var err error
 		if sess == nil {
 			if sess, err = connection.OpenSession(ctx, pool, database); err == nil {
-				v.source.AdoptSession(sess)
+				if adopt != nil && !adopt(sess) {
+					v.a.Post(func() { v.loading = false })
+					return
+				}
 			}
 		}
 		var c *db.Cursor

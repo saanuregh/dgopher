@@ -217,10 +217,9 @@ type runFields struct {
 	toRun *writePreview
 }
 
-// sessionFields are the tab's database session and what was last read
-// of it.
+// sessionFields is what was last read of the tab's database session
+// (the session itself lives on embedded host.SessionTxState).
 type sessionFields struct {
-	sess *db.Session
 	// schema is the schema the session finds names in, as last read,
 	// "" before it is.
 	schema string

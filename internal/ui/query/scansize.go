@@ -166,10 +166,10 @@ func (sc *scanCheck) check(stmts []safety.Statement, then func()) bool {
 				run()
 				return
 			}
-			askScanSize(q.a, q.Conn, cs, stmts, urls, sizes, total, func() {
+			askScanSize(q.a, q.Conn, cs, stmts, urls, sizes, total, q.ifOpen(func() {
 				sc.asked = true
 				run()
-			})
+			}))
 		})
 	}()
 	return true

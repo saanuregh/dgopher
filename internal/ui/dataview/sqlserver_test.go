@@ -136,14 +136,9 @@ func TestIntegrationSQLServerEditCountsOwnRows(t *testing.T) {
 	testutil.WaitFor(t, tt, "the rows", func() bool { return len(v.src.Rows) == 2 && tb.columns != nil && !v.loading })
 	for _, nocount := range []bool{false, true} {
 		if nocount {
-			sess, err := connection.OpenSession(context.Background(), cn.DB(), "")
-			if err != nil {
+			if _, err := tb.Session().Exec(context.Background(), "SET NOCOUNT ON"); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := sess.Exec(context.Background(), "SET NOCOUNT ON"); err != nil {
-				t.Fatal(err)
-			}
-			v.source.AdoptSession(sess)
 		}
 		v.grid.setValue(&v.src, 0, 1, db.Typed(map[bool]string{false: "5", true: "6"}[nocount]))
 		v.reviewChanges()

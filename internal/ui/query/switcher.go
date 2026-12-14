@@ -92,9 +92,12 @@ func (q *Tab) switchSchema(schema string) {
 		return
 	}
 	run := func() {
+		if q.closed {
+			return
+		}
 		q.Running, q.StartedAt = true, time.Now()
 		began := q.StartedAt
-		sess, pool, database := q.sess, cn.DB(), q.Database
+		sess, adopt, pool, database := q.Session(), q.Adopter(q.a, true), cn.DB(), q.Database
 		go func() {
 			defer host.RecoverBackground(q.a.Post, q.a.ShowReport, func() { q.Running = false })
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -102,7 +105,10 @@ func (q *Tab) switchSchema(schema string) {
 			var err error
 			if sess == nil {
 				if sess, err = connection.OpenSession(ctx, pool, database); err == nil {
-					q.adoptSession(sess)
+					if !adopt(sess) {
+						q.a.Post(func() { q.Running = false })
+						return
+					}
 				}
 			}
 			var current string
@@ -111,13 +117,20 @@ func (q *Tab) switchSchema(schema string) {
 				_, err = sess.Exec(ctx, stmt)
 				q.a.RecordRun(cfg, audit.KindStatement, database, stmt, -1, time.Since(start), err)
 			}
+			reset := errors.Is(err, db.ErrSessionReset)
 			if err == nil {
 				current, err = sess.CurrentSchema(ctx)
-			} else if errors.Is(err, db.ErrSessionReset) {
+			} else if reset {
 				current, _ = sess.CurrentSchema(ctx)
 			}
 			q.a.Post(func() {
 				q.Running = false
+				if q.closed {
+					return
+				}
+				if reset {
+					q.movedTo = ""
+				}
 				if err != nil {
 					if current != "" {
 						q.schema = current // the connection made again finds names there
@@ -143,7 +156,8 @@ func (q *Tab) switchSchema(schema string) {
 // names, after a statement found its connection made again
 // (db.ErrSessionReset): the switcher shows the new connection's.
 func (q *Tab) rereadSchema() {
-	sess := q.sess
+	q.movedTo = ""
+	sess := q.Session()
 	if sess == nil {
 		return
 	}
@@ -152,7 +166,7 @@ func (q *Tab) rereadSchema() {
 		defer cancel()
 		schema, err := sess.CurrentSchema(ctx)
 		return func() {
-			if err == nil && q.sess == sess {
+			if err == nil && !q.closed && q.Session() == sess {
 				q.schema = schema
 			}
 		}
@@ -189,7 +203,8 @@ func (q *Tab) releaseConnection() {
 			closers = append(closers, r.view.CutShort())
 		}
 	}
-	sess, name := q.sess, q.Name
+	sess, name := q.TakeSession(), q.Name
+	q.schema, q.AutocommitOff, q.movedTo = "", false, ""
 	go func() {
 		defer host.RecoverBackground(q.a.Post, q.a.ShowReport, nil)
 		for _, close := range closers {
@@ -199,14 +214,13 @@ func (q *Tab) releaseConnection() {
 			host.CloseSession(q.a, name, sess)
 		}
 	}()
-	q.sess, q.schema, q.AutocommitOff, q.movedTo = nil, "", false, ""
 }
 
 // ConnectionClosed lets the session go with its connection, closed as
 // unused. The next run is refused once, as after a lost connection: it
 // would run without what the session had set, as USE or search_path.
 func (q *Tab) ConnectionClosed() {
-	q.sessionLost = q.sessionLost || q.sess != nil
+	q.sessionLost = q.sessionLost || q.Session() != nil
 	q.releaseConnection()
 }
 

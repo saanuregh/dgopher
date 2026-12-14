@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"dgopher/internal/connection"
@@ -34,6 +35,75 @@ type SessionTxState struct {
 	// with no transaction open, the bar says so, and nothing asks before
 	// closing.
 	AutocommitOff bool
+
+	sessMu     sync.Mutex
+	sess       *db.Session
+	sessClosed bool
+	sessEpoch  uint64
+}
+
+// Session returns the tab's current database session, or nil until one is
+// adopted. Safe to call from any goroutine.
+func (s *SessionTxState) Session() *db.Session {
+	s.sessMu.Lock()
+	defer s.sessMu.Unlock()
+	return s.sess
+}
+
+// Adopter captures the current session epoch on the main thread and returns a
+// closure that a background goroutine calls to adopt a newly opened session.
+// If the tab closed, already has a session, or released its connection since
+// Adopter was called, the closure closes sess (unless already stored) and
+// returns false so the caller does not run statements on it. When
+// resetAutocommit is true, adoption clears AutocommitOff on the main thread if
+// sess is still the active session.
+func (s *SessionTxState) Adopter(a Base, resetAutocommit bool) func(*db.Session) bool {
+	s.sessMu.Lock()
+	epoch := s.sessEpoch
+	s.sessMu.Unlock()
+	return func(sess *db.Session) bool {
+		s.sessMu.Lock()
+		if s.sessClosed || s.sess != nil || s.sessEpoch != epoch {
+			same := s.sess == sess
+			s.sessMu.Unlock()
+			if !same && sess != nil {
+				_ = sess.Close()
+			}
+			return false
+		}
+		s.sess = sess
+		s.sessMu.Unlock()
+		if resetAutocommit {
+			a.Post(func() {
+				if s.Session() == sess {
+					s.AutocommitOff = false
+				}
+			})
+		}
+		return true
+	}
+}
+
+// CloseSession marks the tab closed, clears and returns its session so any
+// concurrent or later Adopter rejects and closes newly opened sessions.
+func (s *SessionTxState) CloseSession() *db.Session {
+	s.sessMu.Lock()
+	s.sessClosed = true
+	sess := s.sess
+	s.sess = nil
+	s.sessMu.Unlock()
+	return sess
+}
+
+// TakeSession bumps the session epoch and clears and returns the current
+// session, invalidating any in-flight Adopter captured before the release.
+func (s *SessionTxState) TakeSession() *db.Session {
+	s.sessMu.Lock()
+	s.sessEpoch++
+	sess := s.sess
+	s.sess = nil
+	s.sessMu.Unlock()
+	return sess
 }
 
 func (s *SessionTxState) OpenTx() bool { return s.Tx != db.TxNone }
@@ -82,25 +152,6 @@ func (s *SessionTxState) Finish(sess *db.Session, busy func() bool, busyText str
 		s.times.Then = then
 		end()
 	}
-}
-
-// Adopt keeps sess, a session a goroutine started for a tab, in *slot on
-// the main thread; a tab closed meanwhile, or that has a session by then,
-// closes it instead. resetAutocommit, for a tab that reads
-// AutocommitOff, forgets what the session before left.
-func (s *SessionTxState) Adopt(a Base, sess *db.Session, slot **db.Session, closed func() bool, resetAutocommit bool) {
-	a.Post(func() {
-		if closed() || *slot != nil {
-			if *slot != sess {
-				Go(a.Post, a.ShowReport, func() { _ = sess.Close() })
-			}
-			return
-		}
-		*slot = sess
-		if resetAutocommit {
-			s.AutocommitOff = false
-		}
-	})
 }
 
 // LendSession lends sess to work of the tab's, as an export, unless why

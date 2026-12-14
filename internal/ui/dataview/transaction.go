@@ -8,7 +8,7 @@ import (
 func (t *TableTab) Busy() bool { return t.view.applying || t.view.loading || t.ending }
 
 func (t *TableTab) FinishTx(commit bool, then func(error)) {
-	t.Finish(t.sess, t.Busy, t.Title()+" is still busy", func() { t.endTx(commit) }, then)
+	t.Finish(t.Session(), t.Busy, t.Title()+" is still busy", func() { t.endTx(commit) }, then)
 }
 
 // setTx keeps the session's transaction as last read (host.SessionTx).
@@ -20,11 +20,11 @@ func (t *TableTab) setTx(own, inside db.TxState) { t.KeepTx(own, inside, t.a.Now
 func (t *TableTab) endTxStopped() {
 	t.ending = false
 	t.TellFinishTx(host.ErrTxEndStopped)
-	if sess := t.sess; sess != nil {
-		t.ReadTxAgain(t.a, sess, func() bool { return t.sess == sess && !t.Busy() }, nil)
+	if sess := t.Session(); sess != nil {
+		t.ReadTxAgain(t.a, sess, func() bool { return t.Session() == sess && !t.Busy() }, nil)
 	}
 }
 
 // RefreshTx reads the session's transaction again on a connection every
 // session shares (host.SessionTxState.RefreshShared).
-func (t *TableTab) RefreshTx() bool { return t.RefreshShared(t.a, t.sess, t.Busy) }
+func (t *TableTab) RefreshTx() bool { return t.RefreshShared(t.a, t.Session(), t.Busy) }

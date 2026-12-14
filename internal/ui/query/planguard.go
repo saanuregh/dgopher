@@ -48,6 +48,7 @@ type inRunAsk struct {
 	// files, read as it began (Host.StorageSigner).
 	signer storageSigner
 	// Filled in as the run starts.
+	cfg       db.Config
 	sess      *db.Session
 	database  string
 	schema    string // where the session finds names, as last read
@@ -79,7 +80,7 @@ const (
 // open is whether a transaction is open on the session that holds what
 // the statement may commit.
 func (q *Tab) askStep(ctx context.Context, ask *inRunAsk, s safety.Statement, i, n int, open bool) (answer askAnswer, after func()) {
-	cfg := q.Conn.Config
+	cfg := ask.cfg
 	var v safety.Verdict
 	commits := false
 	switch {
@@ -118,7 +119,12 @@ func (q *Tab) askStep(ctx context.Context, ask *inRunAsk, s safety.Statement, i,
 		return answerCancel, nil
 	}
 	answers := make(chan askAnswer, 1)
+	asked := make(chan *widgets.ConfirmRequest, 1)
 	q.a.Post(func() {
+		if q.closed {
+			answers <- answerCancel
+			return
+		}
 		title := fmt.Sprintf("Run statement %d of %d on %s?", i+1, n, cfg.Name)
 		shown := s.SQL
 		if n == 1 {
@@ -159,10 +165,18 @@ func (q *Tab) askStep(ctx context.Context, ask *inRunAsk, s safety.Statement, i,
 		case previewable:
 			r.Extra, r.OnExtra = "Preview Changes", lookFirst(answerPreview)
 		}
+		asked <- r
 	})
 	select {
 	case answer = <-answers:
 	case <-ctx.Done():
+		q.a.Post(func() {
+			select {
+			case r := <-asked:
+				r.Open, r.Answered = false, true
+			default:
+			}
+		})
 		return answerCancel, nil
 	}
 	switch answer {
@@ -184,8 +198,8 @@ func (q *Tab) scanReasons(ctx context.Context, ask *inRunAsk, s safety.Statement
 	if ask.scanLimit <= 0 || !explainable(s) {
 		return nil
 	}
-	cfg := q.Conn.Config
-	q.a.Post(func() { q.readingPlan = true })
+	cfg := ask.cfg
+	q.postOpen(func() { q.readingPlan = true })
 	scans, _, err := largeScans(ctx, ask.sess, s.SQL, float64(ask.scanLimit), func(sql string, took time.Duration, err error) {
 		q.a.Record(&cfg, audit.Event{Kind: audit.KindStatement, Database: ask.database, Statement: sql, Params: s.Shown, Purpose: purposeScanCheck,
 			Rows: -1, DurationMS: took.Milliseconds(), Err: err})
@@ -196,7 +210,7 @@ func (q *Tab) scanReasons(ctx context.Context, ask *inRunAsk, s safety.Statement
 		// (ErrSessionReset), which says why.
 		if ctx.Err() == nil && !errors.Is(err, db.ErrSessionReset) {
 			msg := "Ran without the scan check: " + strings.TrimSuffix(widgets.FirstLine(err.Error()), ".") + "."
-			q.a.Post(func() { q.noteDetail(msg, err.Error(), s.SQL, false) })
+			q.postOpen(func() { q.noteDetail(msg, err.Error(), s.SQL, false) })
 		}
 		return nil
 	}
@@ -235,7 +249,7 @@ func explainable(s safety.Statement) bool {
 // read makes, for its question; "" when the count is not a plain read,
 // or the statement's values cannot be given to it.
 func (q *Tab) countNote(ctx context.Context, ask *inRunAsk, s safety.Statement, p sqltext.WritePreview) string {
-	cfg := q.Conn.Config
+	cfg := ask.cfg
 	if err := safety.CheckRead(&cfg, p.Count); err != nil {
 		return ""
 	}

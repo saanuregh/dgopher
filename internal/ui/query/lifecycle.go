@@ -87,7 +87,7 @@ func (q *Tab) Close() {
 		q.a.Record(&q.Conn.Config, audit.Event{Kind: audit.KindStatement, Database: q.Database, Statement: "ROLLBACK", Detail: "the tab closed with its transaction open"})
 	}
 	closers := releaseResults(q.allResults())
-	cancel, sess, name := q.cancel, q.sess, q.Name
+	cancel, sess, name := q.cancel, q.CloseSession(), q.Name
 	done := make(chan struct{})
 	q.closeDone = done
 	go func() {
@@ -127,6 +127,23 @@ func (q *Tab) pendingTable() string {
 	return ""
 }
 
+// ifOpen returns a callback that runs fn only while the tab is open.
+func (q *Tab) ifOpen(fn func()) func() {
+	return func() {
+		if !q.closed {
+			fn()
+		}
+	}
+}
+
+// postOpen posts fn to the main thread, dropping it if the tab closes first.
+func (q *Tab) postOpen(fn func()) { q.a.Post(q.ifOpen(fn)) }
+
+// requestCloseResult settles pending edits on r and closes it while the tab stays open.
+func (q *Tab) requestCloseResult(r *result) {
+	q.postOpen(func() { q.settlePending([]*result{r}, func() { q.closeResult(r) }) })
+}
+
 // hasPending says a result has changes not applied yet.
 func hasPending(r *result) bool { return r.view != nil && r.view.PendingCount() > 0 }
 
@@ -134,6 +151,9 @@ func hasPending(r *result) bool { return r.view != nil && r.view.PendingCount() 
 // pending in results, then runs then: after they are applied or
 // discarded, never when the user cancels.
 func (q *Tab) settlePending(results []*result, then func()) {
+	if q.closed {
+		return
+	}
 	if i := slices.IndexFunc(results, hasPending); i >= 0 {
 		rest := results[i+1:]
 		results[i].view.CheckPending(func() { q.settlePending(rest, then) }, nil)
@@ -145,6 +165,9 @@ func (q *Tab) settlePending(results []*result, then func()) {
 // save applies the changes pending in results, reviewed one result after
 // the other, then saves the file, as DBeaver's ⌘S does in an editor.
 func (q *Tab) save() {
+	if q.closed {
+		return
+	}
 	all := q.allResults()
 	if i := slices.IndexFunc(all, hasPending); i >= 0 {
 		all[i].view.Review(q.save)
@@ -219,7 +242,7 @@ func (q *Tab) keepMine() {
 	if target, err := os.Readlink(q.Path); err == nil {
 		v.Reasons = []string{"The file is a symlink to " + target + ", which is missing or outside the project folder: the text is written there."}
 	}
-	q.a.AskConfirm(q.Conn, v, "Write over "+filepath.Base(q.Path)+"?", "Write", q.Path, func() { q.Flush(true) })
+	q.a.AskConfirm(q.Conn, v, "Write over "+filepath.Base(q.Path)+"?", "Write", q.Path, q.ifOpen(func() { q.Flush(true) }))
 }
 
 // headerBar says that the file names another connection than the

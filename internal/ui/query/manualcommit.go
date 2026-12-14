@@ -57,17 +57,18 @@ func (m *manualCommit) beforeStatement(q *Tab, p *runPlan, i int, s safety.State
 		Purpose: purposeManualCommit, Rows: -1, Err: err})
 	if err != nil {
 		if errors.Is(err, db.ErrSessionReset) {
+			p.sessionReset = true
 			p.resetSchema, _ = p.sess.CurrentSchema(p.ctx)
 		}
 		msg := "Could not open a transaction: " + err.Error()
 		if i > 0 {
 			msg = fmt.Sprintf("Stopped before statement %d of %d: could not open a transaction for it: %s", i+1, len(p.stmts), err)
 		}
-		q.a.Post(func() { q.note(msg, "", true) })
+		q.postOpen(func() { q.note(msg, "", true) })
 		return err
 	}
 	if !m.reopens {
-		q.a.Post(func() {
+		q.postOpen(func() {
 			q.noteDetail("Manual commit: opened a transaction.", "Commit or roll back when done.", "", false)
 		})
 	}
@@ -90,7 +91,7 @@ func (m *manualCommit) afterStatement(q *Tab, p *runPlan, s safety.Statement, ow
 		if verb == "" {
 			verb = "The statement"
 		}
-		q.a.Post(func() {
+		q.postOpen(func() {
 			q.noteDetail(verb+" committed the transaction.", "Roll Back will not undo what ran before it. A new one opens before the next write.", s.SQL, false)
 		})
 		m.reopens = true

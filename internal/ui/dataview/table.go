@@ -35,7 +35,6 @@ type TableTab struct {
 	Object   db.Object
 	Page     int
 
-	sess *db.Session
 	// view is the Data page.
 	view *Viewer
 	// ending is set while a COMMIT or ROLLBACK is on its way.
@@ -77,8 +76,8 @@ func NewTableTabWith(a Host, cn *connection.Conn, database string, obj db.Object
 		Statement:    "SELECT * FROM " + db.QualifiedName(cn.DB().Dialect, obj.Schema, obj.Name),
 		Reads:        true,
 		Table:        &t.Object,
-		Session:      func() *db.Session { return t.sess },
-		AdoptSession: t.adoptSession,
+		Session:      t.Session,
+		AdoptSession: func() func(*db.Session) bool { return t.Adopter(t.a, false) },
 		TxChanged:    t.setTx,
 		Logged:       t.LogRan,
 		TxOwner:      t.TxOwner,
@@ -121,7 +120,7 @@ func (t *TableTab) Close() {
 		return
 	}
 	t.closed = true
-	closeCursor, sess, name := t.view.Release(), t.sess, t.Title()
+	closeCursor, sess, name := t.view.Release(), t.CloseSession(), t.Title()
 	if t.design != nil {
 		t.design.Cancel()
 	}
@@ -143,11 +142,6 @@ func (t *TableTab) Close() {
 // CloseDone is closed once Close's background session and cursor cleanup
 // finishes; nil before Close is called.
 func (t *TableTab) CloseDone() <-chan struct{} { return t.closeDone }
-
-// adoptSession keeps a session a goroutine started for the tab.
-func (t *TableTab) adoptSession(s *db.Session) {
-	t.Adopt(t.a, s, &t.sess, func() bool { return t.closed }, false)
-}
 
 func (t *TableTab) loadMeta(then func()) {
 	cn, database, obj := t.Conn, t.Database, t.Object
@@ -210,7 +204,7 @@ func (t *TableTab) endOpenTx(commit bool) {
 }
 
 func (t *TableTab) endTx(commit bool) {
-	sess, cfg, database := t.sess, t.Conn.Config, t.Database
+	sess, cfg, database := t.Session(), t.Conn.Config, t.Database
 	if sess == nil || t.ending {
 		return
 	}
@@ -238,7 +232,11 @@ func (t *TableTab) endTx(commit bool) {
 		t.a.Post(func() {
 			t.ending = false
 			t.setTx(own, inside)
-			if t.TellFinishTx(err) {
+			told := t.TellFinishTx(err)
+			if t.closed {
+				return
+			}
+			if told {
 				if err != nil {
 					t.RequestReload()
 					return

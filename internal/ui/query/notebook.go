@@ -508,7 +508,7 @@ func (nb *notebook) deleteCell(cl *cell) {
 	}
 	results := cl.set.results
 	q.settlePending(results, func() {
-		if q.nb != nb {
+		if q.closed || q.nb != nb {
 			return
 		}
 		i := nb.index(cl)
@@ -549,7 +549,7 @@ func (nb *notebook) clearOutputs() {
 		return
 	}
 	q.settlePending(q.allResults(), func() {
-		if q.nb != nb {
+		if q.closed || q.nb != nb {
 			return
 		}
 		var closers []func()

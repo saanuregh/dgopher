@@ -34,7 +34,7 @@ func (q *Tab) busyWhy() string {
 }
 
 func (q *Tab) FinishTx(commit bool, then func(error)) {
-	q.Finish(q.sess, q.Busy, q.Name+" is still running a statement", func() { q.endTx(commit, false) }, then)
+	q.Finish(q.Session(), q.Busy, q.Name+" is still running a statement", func() { q.endTx(commit, false) }, then)
 }
 
 // endOpenTx commits or rolls back the open transaction, when one is open
@@ -58,6 +58,9 @@ func (q *Tab) setTx(own, inside db.TxState) { q.KeepTx(own, inside, q.a.Now()) }
 // run opened still shows, and closing and quitting still ask.
 func (q *Tab) runStopped() {
 	q.Running, q.ongoing = false, nil
+	if q.closed {
+		return
+	}
 	q.readTxAgain()
 	if q.nb != nil {
 		q.nb.queue = nil // what follows a run that broke does not run
@@ -75,6 +78,9 @@ func (q *Tab) runStopped() {
 func (q *Tab) endTxStopped() {
 	q.Running = false
 	q.TellFinishTx(host.ErrTxEndStopped)
+	if q.closed {
+		return
+	}
 	q.readTxAgain()
 }
 
@@ -82,11 +88,11 @@ func (q *Tab) endTxStopped() {
 // keeps it, as a run's end does. A tab busy by then is left alone, as
 // RefreshTx leaves it: its work reads it as it ends.
 func (q *Tab) readTxAgain() {
-	sess := q.sess
+	sess := q.Session()
 	if sess == nil {
 		return
 	}
-	q.ReadTxAgain(q.a, sess, func() bool { return q.sess == sess && !q.Busy() }, func(sess *db.Session) func() {
+	q.ReadTxAgain(q.a, sess, func() bool { return !q.closed && q.Session() == sess && !q.Busy() }, func(sess *db.Session) func() {
 		autocommitOff := sess.AutocommitOff()
 		return func() { q.AutocommitOff = autocommitOff }
 	})
@@ -94,15 +100,15 @@ func (q *Tab) readTxAgain() {
 
 // RefreshTx reads the session's transaction again on a connection every
 // session shares (host.SessionTxState.RefreshShared).
-func (q *Tab) RefreshTx() bool { return q.RefreshShared(q.a, q.sess, q.Busy) }
+func (q *Tab) RefreshTx() bool { return q.RefreshShared(q.a, q.Session(), q.Busy) }
 
 // insideOthersTx reports whether the tab's statements run inside a
 // transaction another session began on a connection every session shares,
 // as the connection's last statement left it: a tab that has run nothing
 // since, or has no session yet, runs inside it too.
 func (q *Tab) insideOthersTx() bool {
-	if q.sess != nil {
-		_, inside, ok := host.SharedSessionTx(q.sess)
+	if sess := q.Session(); sess != nil {
+		_, inside, ok := host.SharedSessionTx(sess)
 		return ok && inside != db.TxNone
 	}
 	if q.Conn.DB() == nil {
@@ -176,11 +182,12 @@ func (q *Tab) warnImplicitCommits(v *safety.Verdict, stmts []safety.Statement) {
 // endTx commits or rolls back the session's transaction; tell has its end
 // told by a notice, which what the app ends itself (FinishTx) does not.
 func (q *Tab) endTx(commit, tell bool) {
-	if q.sess == nil || q.Busy() {
+	sess := q.Session()
+	if sess == nil || q.Busy() {
 		return
 	}
 	q.Running = true
-	sess, cfg, database := q.sess, q.Conn.Config, q.Database
+	cfg, database := q.Conn.Config, q.Database
 	began := time.Now()
 	go func() {
 		defer host.RecoverBackground(q.a.Post, q.a.ShowReport, q.endTxStopped)
@@ -206,6 +213,9 @@ func (q *Tab) endTx(commit, tell bool) {
 			q.Running = false
 			q.setTx(own, inside)
 			q.TellFinishTx(err)
+			if q.closed {
+				return
+			}
 			var closers []func()
 			for _, r := range q.allResults() {
 				if r.view != nil {
