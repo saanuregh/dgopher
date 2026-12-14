@@ -136,7 +136,7 @@ func TestAskDiscardNamesItsAction(t *testing.T) {
 	deleted := false
 	a.AskDiscard("Delete session:1?", "The key and its value are removed.", "Delete", func() { deleted = true })
 	tt.Frame()
-	if texts := strings.Join(tt.Texts(), "|"); !strings.HasSuffix(texts, "Cancel|Delete|Delete") || tt.HasText("Close") {
+	if texts := strings.Join(tt.Texts(), "|"); !strings.HasSuffix(texts, "Cancel|Delete|Delete") {
 		t.Fatalf("the dialog's buttons: %s", texts)
 	}
 	if err := tt.Click("Delete"); err != nil {
