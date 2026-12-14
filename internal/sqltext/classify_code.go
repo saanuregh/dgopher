@@ -234,12 +234,10 @@ func codeText(t Token, d Dialect, q quoting) string {
 	s := t.Text
 	switch {
 	case strings.HasPrefix(s, "$"):
-		end := strings.IndexByte(s[1:], '$')
-		if end < 0 {
-			return s
+		if inner, ok := decodeDollarQuoted(s); ok {
+			return inner
 		}
-		tag := s[:end+2]
-		return strings.TrimSuffix(s[len(tag):], tag)
+		return s
 	case d == MySQL && (strings.HasPrefix(s, "'") || strings.HasPrefix(s, `"`)):
 		if !q.backslashes {
 			return unquoteText(s)

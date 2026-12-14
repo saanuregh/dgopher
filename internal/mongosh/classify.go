@@ -349,7 +349,7 @@ func RemovesOne(v Value) bool {
 // writing them to a collection.
 func isInline(out Value) bool {
 	d, ok := out.(bson.D)
-	return ok && len(d) > 0 && d[0].Key == "inline"
+	return ok && len(d) == 1 && d[0].Key == "inline" && truthy(d[0].Value)
 }
 
 // hasStageThatWrites reports whether a pipeline holds $out or $merge at any

@@ -864,3 +864,83 @@ func TestClassifyBracketStatements(t *testing.T) {
 		t.Errorf("%d nested sources: %+v", 3000, a)
 	}
 }
+
+func TestTiDBVersionedComments(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		src       string
+		class     Class
+		verb      string
+		dangerous bool
+	}{
+		{"/*T!40000 DROP TABLE users */", DDL, "DROP", true},
+		{"/*T!40000 DELETE FROM users */", Write, "DELETE", true},
+		{"/*T!40000 CREATE TABLE t (id int) */", DDL, "CREATE", false},
+		{"/*T!99999 SELECT */ DELETE FROM users WHERE id = 1", Write, "DELETE", false},
+		{"/*T!99999 SELECT */ DELETE FROM users", Write, "DELETE", true},
+		{"SELECT 1 /*T!40000 , ' */ FROM t FOR UPDATE -- '", Write, "SELECT", false},
+		{"/*T!99999 /* */ DELETE FROM users", Write, "DELETE", true},
+		{"/*T!40000 SELECT 1 */", Read, "SELECT", false},
+	} {
+		a := ClassifyExecutable(c.src, MySQL)
+		if a.Class != c.class || a.Verb != c.verb || a.Dangerous != c.dangerous {
+			t.Errorf("%q: got %+v, want class %v verb %q dangerous %v", c.src, a, c.class, c.verb, c.dangerous)
+		}
+	}
+	// Too many TiDB versioned comments hits the version cap.
+	var many strings.Builder
+	many.WriteString("SELECT 1")
+	for v := range maxExecutableVersions + 1 {
+		fmt.Fprintf(&many, " /*T!%d , %d */", 40000+v, v)
+	}
+	if a := ClassifyExecutable(many.String(), MySQL); !a.Dangerous {
+		t.Errorf("%d TiDB versions read: %+v", maxExecutableVersions+1, a)
+	}
+}
+
+func TestWithCycleMultiTokenAndDDLCTE(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		src       string
+		class     Class
+		dangerous bool
+	}{
+		{"WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM t WHERE n < 5) CYCLE n SET is_cycle TO -1 DEFAULT 0 USING path DELETE FROM users", Write, true},
+		{"WITH RECURSIVE t(n) AS (SELECT 1) CYCLE n SET is_cycle TO +1 DEFAULT -1 USING path DELETE FROM users", Write, true},
+		{"WITH RECURSIVE t(n) AS (SELECT 1) CYCLE n SET is_cycle TO TEXT 'Y' DEFAULT TEXT 'N' USING path DELETE FROM users", Write, true},
+		{"WITH RECURSIVE t(n) AS (SELECT 1) CYCLE n SET is_cycle TO 'Y'::text DEFAULT 'N'::text USING path, u AS (DELETE FROM users) SELECT * FROM t", Write, true},
+		{"WITH RECURSIVE t(n) AS (SELECT 1) CYCLE n SET is_cycle TO 'Y'::text DEFAULT 'N'::text USING path SELECT * FROM t", Read, false},
+		{"WITH RECURSIVE t(n) AS (SELECT 1) CYCLE n SET is_cycle TO -1 DEFAULT 0 USING path SELECT * FROM t", Read, false},
+		{"WITH x AS (CREATE TABLE t (id int)) SELECT 1", DDL, false},
+		{"WITH x AS (ALTER TABLE t ADD COLUMN c int) SELECT 1", DDL, false},
+		{"WITH x AS (DROP TABLE t) SELECT 1", DDL, true},
+	} {
+		a := Classify(c.src, Postgres)
+		if a.Class != c.class || a.Dangerous != c.dangerous {
+			t.Errorf("%q: got %+v, want class %v dangerous %v", c.src, a, c.class, c.dangerous)
+		}
+	}
+}
+
+func TestMySQLParenthesizedUnionIntoOutfile(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		d     Dialect
+		src   string
+		class Class
+	}{
+		{MySQL, "SELECT 1 UNION (SELECT * FROM users INTO OUTFILE '/tmp/pwn')", Write},
+		{MySQL, "(SELECT 1) UNION (SELECT * FROM users INTO OUTFILE '/tmp/pwn')", Write},
+		{MySQL, "SELECT 1 UNION (SELECT * FROM users INTO DUMPFILE '/tmp/pwn')", Write},
+		{MySQL, "SELECT 1 INTO @v UNION (SELECT * FROM users INTO OUTFILE '/tmp/pwn')", Write},
+		{MySQL, "SELECT 1 INTO @@global.max_connections", Write},
+		{Postgres, "SELECT 1 INTO $1", Write},
+		{MySQL, "SELECT 1 INTO @v", Read},
+		{MySQL, "SELECT a, b INTO @v1, @v2 FROM t", Read},
+	} {
+		a := Classify(c.src, c.d)
+		if a.Class != c.class {
+			t.Errorf("%v %q: got %+v, want class %v", c.d, c.src, a, c.class)
+		}
+	}
+}

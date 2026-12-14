@@ -231,6 +231,49 @@ func TestWriteTargets(t *testing.T) {
 	}
 }
 
+func TestCloudStorageDollarQuotedAndSplitURLs(t *testing.T) {
+	urlCases := []struct {
+		sql  string
+		want []string
+	}{
+		{`SELECT * FROM $$s3://prod-lake/a.parquet$$`, []string{"s3://prod-lake/a.parquet"}},
+		{`SELECT * FROM $u$gs://prod-lake/b.csv$u$`, []string{"gs://prod-lake/b.csv"}},
+		{"SELECT * FROM 's3://prod-'\n'lake/out.csv'", []string{"s3://prod-lake/out.csv"}},
+		{"SELECT * FROM 's3://prod-' -- split\n'lake/out.csv'", []string{"s3://prod-lake/out.csv"}},
+		{"SELECT * FROM 's3://' /* line1\nline2 */ 'prod-'\r'lake/out.csv'", []string{"s3://prod-lake/out.csv"}},
+		{`SELECT 's3://prod-' 'lake/no-newline.csv'`, []string{"s3://prod-"}},
+		{`SELECT 's3:' '//prod-lake/no-newline.csv'`, nil},
+	}
+	for _, tc := range urlCases {
+		if got := URLsIn(db.DuckDB, tc.sql); !slices.Equal(got, tc.want) {
+			t.Errorf("URLsIn(%q) = %q, want %q", tc.sql, got, tc.want)
+		}
+	}
+
+	writeCases := []struct {
+		sql  string
+		want []string
+	}{
+		{`COPY t TO $$s3://prod-lake/out.parquet$$`, []string{"s3://prod-lake/out.parquet"}},
+		{`COPY t TO $u$s3://prod-lake/out.csv$u$`, []string{"s3://prod-lake/out.csv"}},
+		{`EXPORT DATABASE $$s3://prod-lake/backup/$$`, []string{"s3://prod-lake/backup/"}},
+		{"COPY t TO 's3://prod-'\n'lake/out.csv'", []string{"s3://prod-lake/out.csv"}},
+		{"COPY t TO 's3://prod-' -- comment\n'lake/out.csv' (FORMAT csv)", []string{"s3://prod-lake/out.csv"}},
+		{"EXPORT DATABASE 's3://prod-'\n'lake/backup/' (FORMAT parquet)", []string{"s3://prod-lake/backup/"}},
+		{`COPY to TO 's3://prod-lake/x.csv'`, []string{"s3://prod-lake/x.csv"}},
+		{`COPY s.to TO 's3://prod-lake/x.csv'`, []string{"s3://prod-lake/x.csv"}},
+		{`COPY c.s.to TO 's3://prod-lake/x.csv'`, []string{"s3://prod-lake/x.csv"}},
+		{`COPY to (a, b) TO 's3://prod-lake/x.csv'`, []string{"s3://prod-lake/x.csv"}},
+		{`COPY to FROM 's3://prod-lake/in.csv'`, nil},
+		{`COPY s.to FROM 's3://prod-lake/in.csv'`, nil},
+	}
+	for _, tc := range writeCases {
+		if got := WriteTargets(db.DuckDB, tc.sql); !slices.Equal(got, tc.want) {
+			t.Errorf("WriteTargets(%q) = %q, want %q", tc.sql, got, tc.want)
+		}
+	}
+}
+
 func TestDisplayNameAndWithoutQuery(t *testing.T) {
 	cases := []struct{ url, name, bare string }{
 		{"s3://b/2026/*.parquet", "*.parquet", "s3://b/2026/*.parquet"},

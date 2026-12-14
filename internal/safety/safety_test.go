@@ -927,3 +927,73 @@ func TestReviewSQLBlocksUnanalyzedStatement(t *testing.T) {
 		t.Errorf("analyzed SELECT 1: Blocked = %q", v.Blocked)
 	}
 }
+
+func TestTiDBVersionedComments(t *testing.T) {
+	t.Parallel()
+	ro := &db.Config{Name: "ro", Engine: db.TiDB, ReadOnly: true}
+	prod := &db.Config{Name: "prod", Engine: db.TiDB, Env: db.Production}
+	for _, sql := range []string{
+		"/*T!40000 DROP TABLE users */",
+		"/*T!40000 DELETE FROM users */",
+	} {
+		an := Analyze(prod, []string{sql})
+		if v := ReviewSQL(ro, an); v.Blocked == "" {
+			t.Errorf("read-only TiDB did not block %s", sql)
+		}
+		if v := ReviewSQL(prod, an); !v.Confirm || !v.TypeName {
+			t.Errorf("prod TiDB %s: got %+v, want Confirm+TypeName", sql, v)
+		}
+	}
+	createStmt := Analyze(prod, []string{"/*T!40000 CREATE TABLE t (id int) */"})
+	if !CommitsImplicitly(db.TiDB, createStmt[0]) {
+		t.Errorf("CommitsImplicitly(TiDB, /*T!40000 CREATE TABLE ... */) = false, want true")
+	}
+	if v := ReviewSQL(ro, createStmt); v.Blocked == "" {
+		t.Errorf("read-only TiDB did not block /*T!40000 CREATE TABLE ... */")
+	}
+}
+
+func TestDuckDBLockdownSettingsBlocked(t *testing.T) {
+	t.Parallel()
+	ro := &db.Config{Name: "duck", Engine: db.DuckDB, ReadOnly: true}
+	prod := &db.Config{Name: "duck", Engine: db.DuckDB, Env: db.Production}
+	lockdown := []string{
+		"autoinstall_known_extensions",
+		"autoload_known_extensions",
+		"allow_community_extensions",
+		"allow_unsigned_extensions",
+		"custom_extension_repository",
+		"autoinstall_extension_repository",
+		"allow_persistent_secrets",
+		"enable_external_access",
+	}
+	var stmts []string
+	for _, name := range lockdown {
+		stmts = append(stmts,
+			"SET "+name+" = true",
+			"SET SESSION "+name+" = true",
+			"SET GLOBAL "+name+" = true",
+			"RESET "+name,
+			"RESET SESSION "+name,
+			"RESET GLOBAL "+name,
+		)
+	}
+	stmts = append(stmts,
+		"RESET temp_directory",
+		"RESET extension_directory",
+		"RESET secret_directory",
+		"RESET GLOBAL temp_directory",
+	)
+	for _, sql := range stmts {
+		an := Analyze(ro, []string{sql})
+		if v := ReviewSQL(ro, an); v.Blocked == "" {
+			t.Errorf("read-only DuckDB did not block %q", sql)
+		}
+		if v := ReviewSQL(prod, an); !v.Confirm {
+			t.Errorf("prod DuckDB did not confirm %q: %+v", sql, v)
+		}
+	}
+	if v := ReviewSQL(ro, Analyze(ro, []string{"RESET threads"})); v.Blocked != "" {
+		t.Errorf("RESET threads was blocked: %s", v.Blocked)
+	}
+}
