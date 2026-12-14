@@ -271,6 +271,37 @@ func TestCollectionLoadMoreShiftsInsertedDetailAndDiscardClears(t *testing.T) {
 	if got := ct.view.chosen(); got >= len(ct.read) {
 		t.Fatalf("deleteChosen left selection on remaining insert index %d (len(read)=%d)", got, len(ct.read))
 	}
+
+	// Filtered grid where from-1 is hidden: deleting an inserted doc must never
+	// land SelRow on a remaining pending insert (falls back to -1 when no read
+	// row matches the filter, or to the last visible read row < len(read)).
+	ct.edits.inserted = []bson.Raw{ins1, ins2}
+	ct.edits.gen++
+	ct.view.grid.Filter = "ins"
+	ct.view.set(ct.shownDocs(), ct.shownKey[0]<<32|ct.shownKey[1])
+	ct.view.grid.SelRow = 0 // first filtered view row -> ins1 (data index 4)
+	tt.Frame()
+	ct.deleteChosen()
+	if got := ct.view.chosen(); got != -1 {
+		t.Fatalf("filtered deleteChosen (only inserts visible): chosen = %d, want -1", got)
+	}
+	if sel := ct.view.grid.SelectedRows(&ct.view.src); len(sel) != 0 {
+		t.Fatalf("filtered deleteChosen (only inserts visible): SelectedRows = %v, want empty", sel)
+	}
+
+	// Filter matching doc0 (index 0) and inserts, while hiding from-1 (index 3).
+	doc0Match := rawDoc(t, bson.D{{Key: "_id", Value: int32(1)}, {Key: "status", Value: "ins-read"}})
+	ct.read[0] = doc0Match
+	ct.readVer++
+	ct.edits.inserted = []bson.Raw{ins1, ins2}
+	ct.edits.gen++
+	ct.view.set(ct.shownDocs(), ct.shownKey[0]<<32|ct.shownKey[1])
+	ct.view.grid.SelRow = 1 // filtered view order [0, 4, 5] -> ins1 (data index 4)
+	tt.Frame()
+	ct.deleteChosen()
+	if got := ct.view.chosen(); got != 0 {
+		t.Fatalf("filtered deleteChosen (doc0 visible, from-1 hidden): chosen = %d, want 0", got)
+	}
 }
 
 // A tree with more than treeLines collapsed roots stops at treeLines and

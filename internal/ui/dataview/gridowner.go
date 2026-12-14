@@ -48,20 +48,22 @@ func (g *Grid) ShiftSelection(src *Source, prevChosen, from, delta int) {
 	order := g.ViewOrder(src)
 	switch {
 	case prevChosen >= from && delta > 0:
-		if idx := slices.Index(order, prevChosen+delta); idx >= 0 {
-			g.SelRow = idx
-		}
+		g.SelRow = slices.Index(order, prevChosen+delta)
 	case prevChosen >= from && delta <= 0:
-		if from <= 0 || len(order) == 0 {
-			g.SelRow = -1
-		} else if idx := slices.Index(order, from-1); idx >= 0 {
-			g.SelRow = idx
-		} else {
-			g.SelRow = min(from-1, len(order)-1)
+		g.SelRow = -1
+		if from > 0 {
+			if idx := slices.Index(order, from-1); idx >= 0 {
+				g.SelRow = idx
+			} else {
+				for i := len(order) - 1; i >= 0; i-- {
+					if order[i] < from {
+						g.SelRow = i
+						break
+					}
+				}
+			}
 		}
 	case prevChosen >= 0:
-		if idx := slices.Index(order, prevChosen); idx >= 0 {
-			g.SelRow = idx
-		}
+		g.SelRow = slices.Index(order, prevChosen)
 	}
 }
