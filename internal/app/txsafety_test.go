@@ -136,7 +136,7 @@ func TestAskDiscardNamesItsAction(t *testing.T) {
 	deleted := false
 	a.AskDiscard("Delete session:1?", "The key and its value are removed.", "Delete", func() { deleted = true })
 	tt.Frame()
-	if texts := strings.Join(tt.Texts(), "|"); !strings.HasSuffix(texts, "Cancel|Delete") {
+	if texts := strings.Join(tt.Texts(), "|"); !strings.HasSuffix(texts, "Cancel|Delete|Delete") || tt.HasText("Close") {
 		t.Fatalf("the dialog's buttons: %s", texts)
 	}
 	if err := tt.Click("Delete"); err != nil {
@@ -412,5 +412,47 @@ func TestSharedIdleCountsInsideWork(t *testing.T) {
 	var n int
 	if err := cn.DB().SQL.QueryRow("SELECT count(*) FROM t").Scan(&n); err != nil || n != 0 {
 		t.Fatalf("after the rollback: %d rows, %v", n, err)
+	}
+}
+
+func TestCloseTxPromptEnterCancels(t *testing.T) {
+	t.Parallel()
+	a, tt, q, file := txApp(t, 0)
+	a.closeTab(a.current.tabs().ActiveIndex())
+	if a.closing == nil {
+		t.Fatal("expected close prompt for open transaction")
+	}
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if a.closing != nil {
+		t.Fatalf("Enter did not dismiss close prompt: %+v", a.closing)
+	}
+	if a.current.tabs().Len() != 1 || !q.OpenTx() {
+		t.Fatalf("Enter closed or ended open tx: tabs=%d openTx=%v", a.current.tabs().Len(), q.OpenTx())
+	}
+	if got := rowsIn(t, file); got != "0" {
+		t.Fatalf("Enter committed open tx: rows=%s, want 0", got)
+	}
+
+	// A pending prompt with nil cancel must cancel safely on Enter and Esc.
+	for _, key := range []ui.Key{ui.KeyEnter, ui.KeyEscape} {
+		applied, discarded := false, false
+		a.pending = &pendingAsk{
+			open:    true,
+			n:       2,
+			apply:   func() { applied = true },
+			discard: func() { discarded = true },
+		}
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
+		tt.Key(0, key)
+		tt.Frame()
+		if a.pending != nil || applied || discarded {
+			t.Fatalf("key %v on pending prompt: pending=%v applied=%v discarded=%v", key, a.pending != nil, applied, discarded)
+		}
 	}
 }

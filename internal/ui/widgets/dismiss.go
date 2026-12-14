@@ -59,7 +59,10 @@ func (g *DismissGuard) Keep(c *ui.Context, dialog ui.Element, open *bool, inputs
 			*open, g.asking = true, true
 		}
 	}
-	if g.asking && Prompt(c, &g.asking, "Discard your changes?", "What you entered here is lost.", "Discard", "Keep Editing") == 0 {
+	if g.asking && Prompt(c, &g.asking, "Discard your changes?", "What you entered here is lost.",
+		PromptButton{Label: "Discard"},
+		PromptButton{Label: "Keep Editing", Tone: PromptPrimary, Focus: true},
+	) == 0 {
 		*open = false
 		if g.then != nil {
 			g.then()
