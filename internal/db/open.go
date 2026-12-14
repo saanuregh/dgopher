@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -551,7 +550,7 @@ func serverVersionQuery(e Engine) string {
 }
 
 func isMemory(path string) bool {
-	return path == ":memory:" || strings.Contains(path, "mode=memory")
+	return path == ":memory:"
 }
 
 // ExpandPath resolves a leading ~ to the home directory, before either

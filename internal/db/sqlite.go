@@ -17,6 +17,10 @@ import (
 	"modernc.org/sqlite"
 )
 
+func init() {
+	sqlite.StrictPragmas(true)
+}
+
 type sqliteDialect struct{}
 
 func (sqliteDialect) Engine() Engine           { return SQLite }
@@ -279,7 +283,21 @@ func (sqliteEngine) pingAfterError() bool                                       
 func (sqliteEngine) takesServerParameters() bool                                   { return false }
 func (sqliteEngine) copyFromStdin() bool                                           { return false }
 
+func (sqliteEngine) checkConfig(c *Config) []string {
+	path := ExpandPath(c.Database)
+	if isMemory(path) {
+		return nil
+	}
+	if err := sqlitePathRefusal(path); err != nil {
+		return []string{err.Error()}
+	}
+	return nil
+}
+
 func (sqliteEngine) CreateFile(_ context.Context, path string) error {
+	if err := sqlitePathRefusal(path); err != nil {
+		return err
+	}
 	// An empty file is an empty SQLite database.
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -617,13 +635,31 @@ func (sqliteEngine) nonFiniteLiteral(f float64) string {
 	return "-9e999"
 }
 
+// sqlitePathRefusal rejects paths containing '?' or '#' so user input
+// cannot smuggle SQLite URI query parameters or strip driver options as a
+// URI fragment.
+func sqlitePathRefusal(path string) error {
+	for _, c := range []string{"?", "#"} {
+		if strings.Contains(path, c) {
+			return fmt.Errorf("%s: SQLite cannot open a path that contains '%s'", path, c)
+		}
+	}
+	return nil
+}
+
 func openSQLite(cfg Config, w wire) (*sql.DB, error) {
 	path := ExpandPath(cfg.Database)
+	if !isMemory(path) {
+		if err := sqlitePathRefusal(path); err != nil {
+			return nil, err
+		}
+	}
 	q := url.Values{}
 	q.Add("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "foreign_keys(1)")
 	if cfg.ReadOnly {
 		q.Set("mode", "ro")
+		q.Set("_query_only", "1")
 		q.Add("_pragma", "query_only(1)")
 	} else if !isMemory(path) {
 		if _, err := os.Stat(path); err != nil {
@@ -632,14 +668,11 @@ func openSQLite(cfg Config, w wire) (*sql.DB, error) {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 	}
-	dsn := path
-	if !isMemory(path) {
-		dsn = "file:" + (&url.URL{Path: path}).EscapedPath()
-	}
-	if strings.Contains(dsn, "?") {
-		dsn += "&" + q.Encode()
+	var dsn string
+	if isMemory(path) {
+		dsn = ":memory:?" + q.Encode()
 	} else {
-		dsn += "?" + q.Encode()
+		dsn = "file:" + (&url.URL{Path: path}).EscapedPath() + "?" + q.Encode()
 	}
 	connector, err := sqlite.NewConnector(dsn)
 	if err != nil {

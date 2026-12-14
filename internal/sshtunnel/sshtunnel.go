@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"dgopher/internal/connectwait"
 
@@ -62,7 +64,57 @@ func (h Hop) addr() string {
 	if port == 0 {
 		port = 22
 	}
-	return net.JoinHostPort(h.Host, strconv.Itoa(port))
+	host := h.Host
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port))
+}
+
+// ValidateHost reports an error if host is empty or contains characters that
+// could inject entries, patterns, or markers into known_hosts.
+func ValidateHost(host string) error {
+	if host == "" {
+		return errors.New("sshtunnel: host is required")
+	}
+	invalid := func() error { return fmt.Errorf("sshtunnel: invalid SSH host %q", host) }
+	for _, r := range host {
+		if r < 0x20 || r == 0x7f || unicode.IsSpace(r) {
+			return invalid()
+		}
+		switch r {
+		case ',', '*', '?', '!', '@', '|':
+			return invalid()
+		}
+	}
+	if strings.ContainsAny(host, "[]:") {
+		addrStr := host
+		if strings.ContainsAny(host, "[]") {
+			if len(host) < 2 || host[0] != '[' || host[len(host)-1] != ']' {
+				return invalid()
+			}
+			addrStr = host[1 : len(host)-1]
+		}
+		if addr, err := netip.ParseAddr(addrStr); err != nil || !addr.Is6() {
+			return invalid()
+		}
+	}
+	return nil
+}
+
+// validateTrustHost validates host or host:port passed to Trust.
+func validateTrustHost(host string) error {
+	if h, port, err := net.SplitHostPort(host); err == nil {
+		if err := ValidateHost(h); err != nil {
+			return err
+		}
+		p, err := strconv.Atoi(port)
+		if err != nil || p < 1 || p > 65535 || strconv.Itoa(p) != port {
+			return fmt.Errorf("sshtunnel: invalid SSH port %q", port)
+		}
+		return nil
+	}
+	return ValidateHost(host)
 }
 
 // HostKeyError reports a host key that is unknown or does not match known_hosts.
@@ -138,8 +190,8 @@ func Connect(ctx context.Context, cfg Config, knownHostsFiles []string) (*Tunnel
 // connect connects to the SSH server. The tunnel takes listener, nil for none, before anything
 // can stop it.
 func connect(ctx context.Context, cfg Config, knownHostsFiles []string, listener net.Listener, remote string) (*Tunnel, error) {
-	if cfg.Host == "" {
-		return nil, errors.New("sshtunnel: host is required")
+	if err := ValidateHost(cfg.Host); err != nil {
+		return nil, err
 	}
 	if cfg.User == "" {
 		return nil, errors.New("sshtunnel: user is required")
@@ -148,6 +200,9 @@ func connect(ctx context.Context, cfg Config, knownHostsFiles []string, listener
 	for _, h := range hops {
 		if h.Host == "" || h.User == "" {
 			return nil, errors.New("sshtunnel: every jump host needs a host and a user")
+		}
+		if err := ValidateHost(h.Host); err != nil {
+			return nil, err
 		}
 	}
 
@@ -480,15 +535,34 @@ func expandHome(path string) string {
 // Trust appends host's key to the known_hosts-format file at path, creating it 0600 and its
 // parent directory 0700 if needed.
 func Trust(path string, host string, key ssh.PublicKey) error {
+	if err := validateTrustHost(host); err != nil {
+		return fmt.Errorf("sshtunnel: trust: %w", err)
+	}
 	path = expandHome(path)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("sshtunnel: trust: %w", err)
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		return fmt.Errorf("sshtunnel: trust: %w", err)
 	}
-	line := knownhosts.Line([]string{knownhosts.Normalize(host)}, key) + "\n"
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return fmt.Errorf("sshtunnel: trust: %w", err)
+	}
+	prefix := ""
+	if info.Size() > 0 {
+		var last [1]byte
+		if _, err := f.ReadAt(last[:], info.Size()-1); err != nil {
+			f.Close()
+			return fmt.Errorf("sshtunnel: trust: %w", err)
+		}
+		if last[0] != '\n' {
+			prefix = "\n"
+		}
+	}
+	line := prefix + knownhosts.Line([]string{knownhosts.Normalize(host)}, key) + "\n"
 	if _, err := f.WriteString(line); err != nil {
 		f.Close()
 		return fmt.Errorf("sshtunnel: trust: %w", err)

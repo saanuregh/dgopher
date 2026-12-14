@@ -90,7 +90,7 @@ func TestMongoConfigValidate(t *testing.T) {
 		{"srv with hosts", func(c *Config) { c.Mongo.SRV, c.Mongo.Hosts = true, []string{"h2"} }, "a mongodb+srv:// connection names one host"},
 		{"direct with hosts", func(c *Config) { c.Mongo.DirectConnection, c.Mongo.Hosts = true, []string{"h2"} }, "a direct connection goes to one host"},
 		{"bad host", func(c *Config) { c.Mongo.Hosts = []string{"h2:x"} }, `the host "h2:x" is not host or host:port`},
-		{"mechanism", func(c *Config) { c.Mongo.AuthMechanism = "MONGODB-AWS" }, ""},
+		{"mechanism", func(c *Config) { c.Mongo.AuthMechanism = "MONGODB-AWS"; c.TLS = TLSVerifyFull }, ""},
 		{"bad mechanism", func(c *Config) { c.Mongo.AuthMechanism = "MONGODB-CR" }, `unknown authentication mechanism "MONGODB-CR"`},
 		{"oidc", func(c *Config) { c.Mongo.AuthMechanism = "MONGODB-OIDC" }, `unknown authentication mechanism "MONGODB-OIDC"`},
 		{"read preference", func(c *Config) { c.Mongo.ReadPreference = "nearest" }, ""},
@@ -104,6 +104,50 @@ func TestMongoConfigValidate(t *testing.T) {
 			err := cfg.Validate()
 			if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
 				t.Errorf("%s %s: %v, want %q", e, c.name, err, c.want)
+			}
+		}
+	}
+}
+
+func TestMongoPlainAndAWSRequireVerifyFull(t *testing.T) {
+	for _, e := range documentEngines {
+		for _, mech := range []string{"PLAIN", "plain", "MONGODB-AWS", "mongodb-aws"} {
+			canonical := mech == "PLAIN" || mech == "MONGODB-AWS"
+			for _, mode := range TLSModes() {
+				cfg := Config{
+					Name:   "m",
+					Engine: e,
+					Host:   "db.example.com",
+					TLS:    mode,
+					Mongo:  MongoConfig{AuthMechanism: mech},
+				}
+				err := cfg.Validate()
+				if mode == TLSVerifyFull && canonical {
+					if err != nil {
+						t.Errorf("%s %s under verify-full: %v", e, mech, err)
+					}
+					continue
+				}
+				if mode != TLSVerifyFull {
+					if err == nil || !strings.Contains(err.Error(), "verify-full") || !strings.Contains(err.Error(), "CA") {
+						t.Errorf("%s %s under %q: %v, want verify-full/CA refusal", e, mech, mode, err)
+					}
+				}
+			}
+		}
+		// Standard SCRAM and default mechanisms continue to validate under every TLS mode.
+		for _, mech := range []string{"", "SCRAM-SHA-1", "SCRAM-SHA-256"} {
+			for _, mode := range TLSModes() {
+				cfg := Config{
+					Name:   "m",
+					Engine: e,
+					Host:   "db.example.com",
+					TLS:    mode,
+					Mongo:  MongoConfig{AuthMechanism: mech},
+				}
+				if err := cfg.Validate(); err != nil {
+					t.Errorf("%s %q under %q: %v", e, mech, mode, err)
+				}
 			}
 		}
 	}
