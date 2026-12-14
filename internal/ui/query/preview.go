@@ -67,7 +67,7 @@ func (q *Tab) runPreview(mode RunMode) {
 			q.cellSkipped()
 			return
 		}
-		q.runBound([]string{p.sql}, []int{p.start}, p.values, 0, nil)
+		q.runBound([]string{p.sql}, []int{p.start}, p.values, 0, nil, runPreviewed)
 		return
 	}
 	stmts, starts := q.statements(RunStatement)

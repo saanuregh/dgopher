@@ -401,10 +401,14 @@ func (t *Chat) runReadQuery(ctx context.Context, p place) (agent.ToolResult, err
 	if err != nil {
 		return agent.ErrorResult(err.Error()), nil
 	}
-	checked, why := readRefusal(&c.cfg, sql)
-	if why == "" && c.cfg.NoRowsToChat {
-		why = c.cfg.Name + " keeps its rows from the AI chat: write the statement in a sql block for the user to run in the editor"
+	checkRead := func(cfg *db.Config) (string, string) {
+		checked, why := readRefusal(cfg, sql)
+		if why == "" && cfg.NoRowsToChat {
+			why = cfg.Name + " keeps its rows from the AI chat: write the statement in a sql block for the user to run in the editor"
+		}
+		return checked, why
 	}
+	checked, why := checkRead(&c.cfg)
 	if why != "" {
 		onMain(ctx, t.a.Post, func() struct{} { t.a.RecordBlocked(c.cn, "AI chat: "+why, sql); return struct{}{} })
 		return agent.ErrorResult("Not run: " + why), nil
@@ -425,6 +429,7 @@ func (t *Chat) runReadQuery(ctx context.Context, p place) (agent.ToolResult, err
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
+	allowAll := false
 	if asked {
 		select {
 		case d := <-r.answer:
@@ -432,13 +437,42 @@ func (t *Chat) runReadQuery(ctx context.Context, p place) (agent.ToolResult, err
 			case deny:
 				return agent.ErrorResult("The user did not allow the statement to run."), nil
 			case allowAlways:
-				onMain(ctx, t.a.Post, func() struct{} { t.allowReads[c.cfg.ID] = true; return struct{}{} })
+				allowAll = true
 			}
 		case <-ctx.Done():
 			t.a.Post(func() { t.answer(r, deny, "") })
 			return agent.ToolResult{}, ctx.Err()
 		}
 	}
+	// Re-validate on the UI thread after approval: the connection may have
+	// switched to Production, enabled NoRowsToChat, or disconnected meanwhile.
+	type recheck struct {
+		cfg     db.Config
+		pool    *db.DB
+		checked string
+		why     string
+	}
+	rc, err := onMain(ctx, t.a.Post, func() recheck {
+		if c.cn.Status != connection.StatusConnected || c.cn.DB() == nil {
+			return recheck{why: c.cn.Config.Name + " is not connected"}
+		}
+		checked, why := checkRead(&c.cn.Config)
+		if why != "" {
+			t.a.RecordBlocked(c.cn, "AI chat: "+why, sql)
+			return recheck{why: why}
+		}
+		if allowAll {
+			t.allowReads[c.cn.Config.ID] = true
+		}
+		return recheck{cfg: c.cn.Config, pool: c.cn.DB(), checked: checked}
+	})
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	if rc.why != "" {
+		return agent.ErrorResult("Not run: " + rc.why), nil
+	}
+	c.cfg, c.pool, sql = rc.cfg, rc.pool, rc.checked
 	return t.read(ctx, c, p.Database, sql)
 }
 

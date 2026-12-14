@@ -11,8 +11,8 @@ import (
 // Connections are the app's connections, as the navigator lists them.
 func (a *App) Connections() []*connection.Conn { return a.conns }
 
-// ChatDir is the folder a chat without a project works in, made when
-// missing.
+// ChatDir is the private folder the editor's locked-down AI chat works in,
+// made when missing.
 func (a *App) ChatDir() string {
 	dir := filepath.Join(a.st.Dir(), "chat")
 	if err := os.MkdirAll(dir, 0o700); err != nil {

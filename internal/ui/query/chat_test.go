@@ -10,6 +10,7 @@ import (
 
 	"dgopher/internal/audit"
 	"dgopher/internal/db"
+	"dgopher/internal/project"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/chart"
 	"dgopher/internal/ui/chat"
@@ -231,5 +232,22 @@ func TestLandedTint(t *testing.T) {
 	}
 	if q.landedIn != q.nb.focused.ed || q.landedLines != [2]int{0, 0} {
 		t.Fatal("the new cell's lines are not tinted")
+	}
+}
+
+// The editor's AI chat always runs in the app's private ChatDir rather than
+// an untrusted project directory, even when the connection belongs to a project.
+func TestLockDownIsolatesContextEnvAndChatDir(t *testing.T) {
+	t.Parallel()
+	h, tt, cn, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1200, 800, "SELECT 1;")
+	projDir := t.TempDir()
+	cn.Project = &project.Project{Dir: projDir}
+	q.ToggleChat()
+	tt.Frame()
+	if q.Chat() == nil {
+		t.Fatal("chat did not open")
+	}
+	if got := q.Chat().Dir(); got != h.ChatDir() || got == projDir {
+		t.Fatalf("chat dir = %q, want private ChatDir %q (not project dir %q)", got, h.ChatDir(), projDir)
 	}
 }

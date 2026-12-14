@@ -58,13 +58,10 @@ func (q *Tab) RestoreChat(provider, session string, open bool) {
 	q.chat.open = open
 }
 
-// newChat makes the editor's chat, with an agent.
+// newChat makes the editor's chat, with an agent, always working in the
+// app's private chat folder rather than the project directory.
 func (q *Tab) newChat(provider string) {
-	dir := q.a.ChatDir()
-	if p := q.Conn.Project; p != nil && p.Dir != "" {
-		dir = p.Dir
-	}
-	q.chat = editorChat{Chat: chat.New(q.a, q, provider, dir)}
+	q.chat = editorChat{Chat: chat.New(q.a, q, provider, q.a.ChatDir())}
 	q.chat.OnHide = q.hideChat
 }
 
