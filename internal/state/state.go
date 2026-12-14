@@ -24,6 +24,9 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
+// ErrClosed is returned when an operation is attempted on a closed state DB.
+var ErrClosed = errors.New("state database is closed")
+
 // FileName is the state's file in the project's .dgopher folder.
 const FileName = "state.sqlite"
 
@@ -93,6 +96,10 @@ type DB struct {
 	dir, file  string
 	migrations []func(*sql.Tx) error
 	sql        *sql.DB
+	// closeMu guards closed and keeps Close from closing sql while callers use it.
+	// Lock order: closeMu -> historyMu.
+	closeMu sync.RWMutex
+	closed  bool
 	// historyMu keeps the trim of one append from racing another's.
 	historyMu sync.Mutex
 }
@@ -358,10 +365,26 @@ func (d *DB) Path() string { return filepath.Join(d.dir, d.file) }
 // SQL is the file's connection pool, for the audit log.
 func (d *DB) SQL() *sql.DB { return d.sql }
 
-func (d *DB) Close() error { return d.sql.Close() }
+func (d *DB) Close() error {
+	if d == nil {
+		return nil
+	}
+	d.closeMu.Lock()
+	defer d.closeMu.Unlock()
+	if d.closed {
+		return nil
+	}
+	d.closed = true
+	return d.sql.Close()
+}
 
 // LoadJSON decodes the named value into v; store.ErrNotFound when there is none.
 func (d *DB) LoadJSON(name string, v any) error {
+	d.closeMu.RLock()
+	defer d.closeMu.RUnlock()
+	if d.closed {
+		return ErrClosed
+	}
 	var data string
 	err := d.sql.QueryRow("SELECT value FROM kv WHERE name = ?", name).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -378,6 +401,11 @@ func (d *DB) SaveJSON(name string, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return err
+	}
+	d.closeMu.RLock()
+	defer d.closeMu.RUnlock()
+	if d.closed {
+		return ErrClosed
 	}
 	_, err = d.sql.Exec("INSERT INTO kv (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value", name, string(data))
 	return err

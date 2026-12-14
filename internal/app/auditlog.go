@@ -44,7 +44,7 @@ func (a *App) record(cfg *db.Config, e audit.Event) (*project.Project, audit.Eve
 	e = sealed(cfg, e.WithOrigin())
 	if p.Audit != nil {
 		seq, err := p.Audit.Record(e)
-		if err != nil {
+		if err != nil && !errors.Is(err, audit.ErrClosed) {
 			log.Println("audit:", err)
 		}
 		e.Seq = seq
@@ -73,7 +73,7 @@ func (a *App) RecordTyped(cfg db.Config, t audit.TypedRun) {
 	}
 	h := state.HistoryEntry{Time: time.Now().Add(-t.Took), ConnectionID: cfg.ID, Connection: cfg.Name, Database: e.Database,
 		SQL: sql, Duration: t.Took, Rows: t.Rows, Error: e.Error, AuditSeq: e.Seq}
-	if err := p.Local.AppendHistory(h); err != nil {
+	if err := p.Local.AppendHistory(h); err != nil && !errors.Is(err, state.ErrClosed) {
 		log.Println("history:", err)
 	}
 }

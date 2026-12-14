@@ -239,23 +239,27 @@ func (a *App) nextEnding(cn *connection.Conn) (prior <-chan struct{}, next chan 
 }
 
 // endingOf returns what ends what a session of cn with cfg started, off
-// the main thread, as endCommands; until it returns, a connect after waits.
-// ran is as endCommands takes it.
+// the main thread, as endCommands, or nil when nothing needs ending;
+// until it returns, a connect after waits. ran is as endCommands takes it.
 func (a *App) endingOf(cn *connection.Conn, cfg db.Config, proc *connectcmd.Process, ran bool) func() {
 	if proc == nil && !(ran && cfg.RunsAfter()) {
-		return func() {}
+		return nil
 	}
 	_, ended := a.nextEnding(cn)
 	return a.ender(ended, cfg, proc, ran)
 }
 
-// ender ends what a session with cfg started, as endCommands, then closes
-// ended, whatever happens.
+// ender ends what a session with cfg started, as endCommands, records its
+// audit entries synchronously before closing ended, and posts only the
+// failure toast to the main thread.
 func (a *App) ender(ended chan struct{}, cfg db.Config, proc *connectcmd.Process, ran bool) func() {
 	return func() {
 		defer close(ended)
 		end := endCommands(cfg, proc, ran)
-		a.Post(func() { a.commandsEnded(cfg, end, true) })
+		a.recordCommandsEnded(cfg, end)
+		if end.ranAfter && end.afterErr != nil {
+			a.Post(func() { a.toastAfterFailed(cfg, end.afterErr) })
+		}
 	}
 }
 
@@ -273,14 +277,33 @@ func (a *App) endInBackground(ended chan struct{}, cfg db.Config, proc *connectc
 // toast is set, says so with a toast when Run after failed, which nothing
 // waited for.
 func (a *App) commandsEnded(cfg db.Config, end commandsEnd, toast bool) {
+	a.recordCommandsEnded(cfg, end)
+	if toast && end.ranAfter {
+		a.toastAfterFailed(cfg, end.afterErr)
+	}
+}
+
+// recordCommandsEnded writes the audit entries for ending a session's
+// commands; safe to call on any goroutine.
+func (a *App) recordCommandsEnded(cfg db.Config, end commandsEnd) {
 	if end.stopped {
 		ev := audit.Event{Kind: audit.KindShell, Detail: "Run before stopped: " + commandAudit(cfg.OnConnect.Before)}
 		ev.Err = end.stopErr
 		a.Record(&cfg, ev)
 	}
 	if end.ranAfter {
-		a.afterRan(cfg, end.afterErr, toast)
+		ev := audit.Event{Kind: audit.KindShell, Detail: "Run after: " + commandAudit(cfg.OnConnect.After), Err: end.afterErr}
+		a.Record(&cfg, ev)
 	}
+}
+
+// toastAfterFailed shows a toast on the main thread when Run after failed.
+func (a *App) toastAfterFailed(cfg db.Config, err error) {
+	if err == nil {
+		return
+	}
+	text := redact.Secrets(err.Error())
+	a.Toast("Run after failed for "+cfg.Name+": "+cfg.OnConnect.After+" "+strings.TrimPrefix(text, "the command "), "Copy", func() { a.WriteClipboard(text) })
 }
 
 // commandAudit is a command line as the audit log keeps it, tokens in
@@ -295,17 +318,6 @@ func beforeAudit(cfg *db.Config) audit.Event {
 		how = "kept running"
 	}
 	return audit.Event{Kind: audit.KindShell, Detail: "Run before " + how + ": " + commandAudit(cfg.OnConnect.Before)}
-}
-
-// afterRan records how Run after went, and, when toast is set, says so
-// with a toast when it failed, which the disconnect does not wait for.
-func (a *App) afterRan(cfg db.Config, err error, toast bool) {
-	ev := audit.Event{Kind: audit.KindShell, Detail: "Run after: " + commandAudit(cfg.OnConnect.After), Err: err}
-	a.Record(&cfg, ev)
-	if err != nil && toast {
-		text := redact.Secrets(err.Error())
-		a.Toast("Run after failed for "+cfg.Name+": "+cfg.OnConnect.After+" "+strings.TrimPrefix(text, "the command "), "Copy", func() { a.WriteClipboard(text) })
-	}
 }
 
 // watchCommand waits for the kept Run before command of a connection

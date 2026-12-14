@@ -116,7 +116,8 @@ type App struct {
 	zoomSteps widgets.ZoomSteps
 	ui        *state.DB
 
-	audit auditRouting
+	audit    auditRouting
+	draining sync.WaitGroup // removed projects finishing background teardown before closing
 
 	appKnownHosts  string
 	now            time.Time

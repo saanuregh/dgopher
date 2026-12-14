@@ -10,6 +10,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/project"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
 )
@@ -140,25 +141,28 @@ func (a *App) removeProject(p *project.Project) {
 }
 
 // dropProject forgets a project: its connections, tabs (its dashboards
-// and data models too) and audit log.
+// and data models too) and audit log. When any connection or tab has
+// background teardown running, the project stays routed in the audit map
+// until that teardown completes, without blocking the UI thread.
 func (a *App) dropProject(p *project.Project) int {
 	if p.Err == "" {
 		a.saveWorkspaceOf(p)
 	}
+	var connWaits []<-chan struct{}
 	for i := len(a.conns) - 1; i >= 0; i-- {
 		if a.conns[i].Project == p {
-			a.closeConnection(a.conns[i])
+			if done := a.closeConnection(a.conns[i]); done != nil {
+				connWaits = append(connWaits, done)
+			}
 			a.conns = slices.Delete(a.conns, i, i+1)
 		}
 	}
+	var tabWaits []<-chan struct{}
 	for _, t := range a.projectTabs(p) {
-		a.removeTab(t)
-		t.Close()
+		if done := a.closeAndRemoveTab(t); done != nil {
+			tabWaits = append(tabWaits, done)
+		}
 	}
-	a.audit.mu.Lock()
-	delete(a.audit.projects, p.Prefix)
-	a.audit.mu.Unlock()
-	p.Close()
 	if w := a.projectFiles.queryWatches[p]; w != nil {
 		w.Close()
 		delete(a.projectFiles.queryWatches, p)
@@ -170,6 +174,28 @@ func (a *App) dropProject(p *project.Project) int {
 	}
 	a.settings.Projects = slices.DeleteFunc(a.settings.Projects, func(d string) bool { return d == p.Dir })
 	a.SaveSettings()
+	finish := func() {
+		a.audit.mu.Lock()
+		if a.audit.projects[p.Prefix] == p {
+			delete(a.audit.projects, p.Prefix)
+		}
+		a.audit.mu.Unlock()
+		_ = p.Close()
+	}
+	if len(connWaits) == 0 && len(tabWaits) == 0 {
+		finish()
+		return i
+	}
+	a.draining.Add(1)
+	go func() {
+		defer a.draining.Done()
+		defer host.RecoverBackground(a.Post, a.ShowReport, nil)
+		defer finish()
+		for _, done := range connWaits {
+			<-done
+		}
+		waitTabClose(tabWaits)
+	}()
 	return i
 }
 

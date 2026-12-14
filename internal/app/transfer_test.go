@@ -1,12 +1,17 @@
 package app
 
 import (
+	"context"
+	"database/sql"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/duckhome"
 	"dgopher/internal/testutil/servers"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The copy dialog connects a connection as it is chosen as the target.
@@ -106,4 +111,90 @@ func TestCopyTablesAcrossServers(t *testing.T) {
 			t.Fatalf("%s: %q %q %q %q", c.to.Config.Engine, amount, at, ok, note)
 		}
 	}
+}
+
+// Copy and extension/secret reload snapshot Conn.Config and Conn.Store on the
+// main thread before spawning goroutines, so mutating them on the main thread
+// while background work runs does not race or dereference nil.
+func TestCopyAndExtensionsSnapshotConnOffMainThread(t *testing.T) {
+	t.Run("copy snapshots config and store", func(t *testing.T) {
+		a := newTestApp(t)
+		file := writeSQL(t, "race.sqlite", "")
+		lite := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
+		duck := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
+		tt := testutil.NewTester(a.view, 1200, 800)
+		connectNow(t, a, tt, lite)
+		connectNow(t, a, tt, duck)
+		mustExec(t, lite.DB(),
+			`CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)`,
+			`WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 500) INSERT INTO items SELECT x, 'item-' || x FROM c`)
+		a.openCopy(lite, "", "main", []string{"items"})
+		x := a.dialogSlots.copying
+		x.target.label, x.target.schema, x.mode = targetLabel(duck), "main", copyCreate
+		duckStore := duck.Store
+		a.runCopy(x, duck, []string{"items"})
+		// Mutate Config and Store on the main thread while runCopy works off-thread.
+		lite.Config.Name = "lite-renamed"
+		duck.Config.Name = "duck-renamed"
+		duck.Store = nil
+		testutil.WaitFor(t, tt, "copy finished", func() bool { return !x.running })
+		duck.Store = duckStore
+		if x.err != "" {
+			t.Fatalf("copy failed: %s", x.err)
+		}
+		var n int
+		if err := duck.DB().SQL.QueryRow(`SELECT count(*) FROM items`).Scan(&n); err != nil || n != 500 {
+			t.Fatalf("copied %d rows (%v)", n, err)
+		}
+	})
+
+	t.Run("extensions and secret reload snapshot pool and config", func(t *testing.T) {
+		duckhome.Isolate(t)
+		started := make(chan struct{})
+		release := make(chan struct{})
+		old := installExtensions
+		installExtensions = func(_ context.Context, _ *sql.DB, _ []string) error {
+			close(started)
+			<-release
+			return nil
+		}
+		t.Cleanup(func() { installExtensions = old })
+
+		a := newTestAppOn(t, storetest.MemorySecrets())
+		tt := testutil.NewTester(a.view, 1200, 800)
+		cn := filesConn(a)
+		cn2 := addConn(a, db.Config{ID: "duck2", Name: "duck2", Engine: db.DuckDB, Database: ":memory:"})
+		connectNow(t, a, tt, cn)
+		connectNow(t, a, tt, cn2)
+		cnStore := cn.Store
+		cn2Pool := cn2.DB()
+
+		done := false
+		a.askExtensions(cn, []string{"httpfs"}, "Run", func() { done = true })
+		a.downloadExtensions(a.dialogSlots.extensions)
+		// Mutate Store and Config on the main thread while downloadExtensions runs off-thread.
+		cn.Store = nil
+		cn.Config.Name = "files-renamed"
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("installExtensions did not start (alert=%v)", a.frontAlert())
+		}
+		// Force reloadOn to return an error for cn2 so reloadSecrets formats the error using its snapshotted name.
+		cn2Pool.Close()
+		cn2.Config.Name = "duck2-renamed"
+		close(release)
+
+		testutil.WaitFor(t, tt, "download finished", func() bool { return done })
+		cn.Store = cnStore
+		if al := a.frontAlert(); al == nil || !strings.Contains(al.report.Detail, "duck2:") {
+			t.Fatalf("expected reload problem using snapshotted name duck2, got alert=%+v", al)
+		}
+		a.alerts = nil
+
+		// Also exercise refreshCloudAccess (storagesheet.go) under concurrent rename.
+		a.refreshCloudAccess(cn.Project, "cred", "updated")
+		cn2.Config.Name = "duck2-renamed-again"
+		testutil.WaitFor(t, tt, "refresh problem shown", func() bool { return a.frontAlert() != nil })
+	})
 }

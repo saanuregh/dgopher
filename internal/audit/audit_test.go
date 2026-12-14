@@ -2,8 +2,10 @@ package audit_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -435,5 +437,103 @@ func TestVerifyDetectsUnhashedColumnTamper(t *testing.T) {
 				t.Fatalf("Record succeeded after %s tamper: seq=%d", tc.name, seq)
 			}
 		})
+	}
+}
+
+func TestAuditCloseConcurrentWithReadsAndWrites(t *testing.T) {
+	d, err := state.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	l, err := audit.Open(d.SQL(), audit.WithArchiveDir(t.TempDir()), audit.WithLimits(10, 4, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 12 {
+		if _, err := l.Record(audit.Event{Kind: audit.KindStatement, Statement: fmt.Sprintf("SELECT %d", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+
+	for g := range 4 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			<-start
+			for i := range 25 {
+				_, _ = l.Record(audit.Event{Kind: audit.KindStatement, Statement: fmt.Sprintf("SELECT %d, %d", id, i)})
+				l.Traffic(func() audit.Event { return audit.Event{Statement: fmt.Sprintf("SELECT 't-%d-%d'", id, i)} })
+				_ = l.Flush()
+			}
+		}(g)
+	}
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for range 20 {
+				_, _ = l.Read(50, true)
+				_, _, _ = l.Head()
+				_, _ = l.Verify()
+				var buf bytes.Buffer
+				_ = l.Export(&buf)
+				_ = l.Maintain(context.Background())
+			}
+		}()
+	}
+
+	closeErrs := make(chan error, 2)
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			time.Sleep(2 * time.Millisecond)
+			closeErrs <- l.Close()
+		}()
+	}
+
+	close(start)
+	wg.Wait()
+	close(closeErrs)
+	for err := range closeErrs {
+		if err != nil {
+			t.Fatalf("Close returned error: %v", err)
+		}
+	}
+	if err := d.Close(); err != nil {
+		t.Fatalf("state.DB.Close returned error: %v", err)
+	}
+
+	if _, err := l.Record(audit.Event{Kind: audit.KindConnect}); !errors.Is(err, audit.ErrClosed) {
+		t.Errorf("Record after Close = %v, want ErrClosed", err)
+	}
+	if err := l.Flush(); !errors.Is(err, audit.ErrClosed) {
+		t.Errorf("Flush after Close = %v, want ErrClosed", err)
+	}
+	if _, err := l.Read(10, false); !errors.Is(err, audit.ErrClosed) {
+		t.Errorf("Read after Close = %v, want ErrClosed", err)
+	}
+	if _, _, err := l.Head(); !errors.Is(err, audit.ErrClosed) {
+		t.Errorf("Head after Close = %v, want ErrClosed", err)
+	}
+	if _, err := l.Verify(); !errors.Is(err, audit.ErrClosed) {
+		t.Errorf("Verify after Close = %v, want ErrClosed", err)
+	}
+	var buf bytes.Buffer
+	if err := l.Export(&buf); !errors.Is(err, audit.ErrClosed) {
+		t.Errorf("Export after Close = %v, want ErrClosed", err)
+	}
+	if err := l.Maintain(context.Background()); !errors.Is(err, audit.ErrClosed) {
+		t.Errorf("Maintain after Close = %v, want ErrClosed", err)
+	}
+	if err := l.Close(); err != nil {
+		t.Errorf("repeated Close = %v, want nil", err)
 	}
 }
