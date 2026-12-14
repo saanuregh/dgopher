@@ -29,13 +29,13 @@ func KeychainKey(cfg *db.Config, what string) string {
 	if strings.HasPrefix(what, "ssh-") {
 		return keyOf(cfg, what, sshWhere(cfg)+jumpWhere(cfg)+proxyWhere(cfg))
 	}
-	return keyOf(cfg, what, serverWhere(cfg)+clientCertWhere(cfg)+jumpWhere(cfg)+proxyWhere(cfg)+identityWhere(cfg)+oracleWalletWhere(cfg))
+	return keyOf(cfg, what, serverWhere(cfg)+clientCertWhere(cfg)+jumpWhere(cfg)+proxyWhere(cfg)+identityWhere(cfg)+oracleWalletWhere(cfg)+mongoAuthWhere(cfg))
 }
 
 // LegacyKeychainKey is the key a secret was kept under before the client
-// certificate, the Oracle wallet, the jump hosts, the proxy and the
-// identity joined it: the same as KeychainKey for a connection without
-// them.
+// certificate, the Oracle wallet, MongoDB auth/direct settings, the jump
+// hosts, the proxy and the identity joined it: the same as KeychainKey for
+// a connection without them.
 func LegacyKeychainKey(cfg *db.Config, what string) string {
 	if strings.HasPrefix(what, "ssh-") {
 		return keyOf(cfg, what, sshWhere(cfg))
@@ -102,6 +102,20 @@ func mongoWhere(cfg *db.Config) string {
 		return ""
 	}
 	return fmt.Sprintf("|mongo|%v|%q|%q", m.SRV, strings.Join(m.Hosts, ","), m.ReplicaSet)
+}
+
+// mongoAuthWhere is how a MongoDB connection logs in or connects directly,
+// "" when unset, which keeps legacy keychain keys and fingerprints of
+// connections without them.
+func mongoAuthWhere(cfg *db.Config) string {
+	if !cfg.Engine.IsDocument() {
+		return ""
+	}
+	m := cfg.Mongo
+	if m.AuthMechanism == "" && m.AuthSource == "" && !m.DirectConnection {
+		return ""
+	}
+	return fmt.Sprintf("|auth|%q|%q|%v", m.AuthMechanism, m.AuthSource, m.DirectConnection)
 }
 
 // clientCertWhere is the client certificate a connection logs in with,

@@ -126,6 +126,9 @@ func Load(dir string, create bool) (*Project, Config, error) {
 		return p, pc, fmt.Errorf("%s is not a folder", dir)
 	}
 	path := filepath.Join(dir, File)
+	if err := refuseSymlink(path); err != nil {
+		return p, pc, err
+	}
 	data, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && create:
@@ -245,7 +248,11 @@ func (p *Project) Writable() error {
 	if p.Err != "" {
 		return errors.New(p.Err)
 	}
-	if disk, err := os.ReadFile(filepath.Join(p.Dir, File)); err == nil && !bytes.Equal(disk, p.disk) {
+	path := filepath.Join(p.Dir, File)
+	if err := refuseSymlink(path); err != nil {
+		return err
+	}
+	if disk, err := os.ReadFile(path); err == nil && !bytes.Equal(disk, p.disk) {
 		return errChanged
 	}
 	return nil
@@ -308,10 +315,29 @@ func encodeProject(pc Config) ([]byte, error) {
 // a pull of a teammate's version, which the save would undo.
 var ErrChanged = errors.New("the file changed on disk since it was read: reload it to see what changed")
 
+// refuseSymlink rejects a symbolic link or other non-regular file at path;
+// a missing path is allowed.
+func refuseSymlink(path string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is a symbolic link or not a regular file", path)
+	}
+	return nil
+}
+
 // SaveShared writes a file a project shares with its team, as a
 // dashboard, whole or not at all, when it still holds was, as read; a new
 // one, when there is none.
 func SaveShared(path string, was, data []byte) error {
+	if err := refuseSymlink(path); err != nil {
+		return err
+	}
 	switch disk, err := os.ReadFile(path); {
 	case err == nil && (was == nil || !bytes.Equal(disk, was)):
 		return ErrChanged
@@ -329,6 +355,9 @@ func SaveShared(path string, was, data []byte) error {
 // LoadJSON reads a shared file into a T that check accepts, with the
 // file's bytes, which a save checks the file still holds.
 func LoadJSON[T any](path string, check func(*T) error) (*T, []byte, error) {
+	if err := refuseSymlink(path); err != nil {
+		return nil, nil, err
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, nil, err
@@ -364,6 +393,9 @@ func SaveJSON(path string, was []byte, v any) ([]byte, error) {
 func MoveJSON(path, to string, was []byte, v any) ([]byte, error) {
 	if to == path {
 		return SaveJSON(path, was, v)
+	}
+	if err := refuseSymlink(path); err != nil {
+		return nil, err
 	}
 	switch disk, err := os.ReadFile(path); {
 	case err != nil:

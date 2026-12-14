@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // BookmarksFile holds a project's bookmarks, beside its dgopher.json:
@@ -55,6 +56,8 @@ func (f *bookmarks) check() error {
 			return errors.New("a bookmark " + b.Name + " needs a file or an object, one of them")
 		case b.Object != "" && b.Connection == "":
 			return errors.New("the bookmark " + b.Name + " has no connection")
+		case b.File != "" && (!filepath.IsLocal(filepath.FromSlash(b.File)) || strings.HasPrefix(b.File, "~")):
+			return errors.New("the bookmark " + b.Name + " has a file path outside the project")
 		}
 	}
 	return nil
@@ -80,6 +83,9 @@ func SaveBookmarks(p *Project, list []Bookmark, was []byte) ([]byte, error) {
 	path := filepath.Join(p.Dir, BookmarksFile)
 	if len(list) > 0 {
 		return SaveJSON(path, was, bookmarks{Bookmarks: list})
+	}
+	if err := refuseSymlink(path); err != nil {
+		return nil, err
 	}
 	switch disk, err := os.ReadFile(path); {
 	case errors.Is(err, fs.ErrNotExist):
