@@ -31,7 +31,7 @@ func withBracketStatements(a Analysis, toks []Token, d Dialect, r reading) Analy
 		if *r.left -= toks[min(end, len(toks)-1)].End - toks[i].Start; *r.left < 0 {
 			return Analysis{Class: Write, Verb: a.Verb, Dangerous: true, Reason: "it holds too much code to check"}
 		}
-		inner := classifyTokens(toks[i+1:end], d, r)
+		inner := classifyTokens(toks[i+1:end], d, r.nested())
 		a = raise(a, inner, raising{prefix: "in a [ ] data source, "})
 		i = end
 	}

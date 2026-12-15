@@ -85,9 +85,9 @@ func classifyTSQLVerb(toks []Token, r reading) Analysis {
 			case len(rest) == 0:
 				return write
 			case isPunct(rest[0], ","):
-				return classifyWith(append([]Token{toks[0]}, rest[1:]...), TSQL, r)
+				return classifyWith(append([]Token{toks[0]}, rest[1:]...), TSQL, r.nested())
 			}
-			return classifyTokens(rest, TSQL, r)
+			return classifyTokens(rest, TSQL, r.nested())
 		}
 		return classifyWith(toks, TSQL, r)
 	case "UPDATE":

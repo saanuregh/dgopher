@@ -134,7 +134,7 @@ func classifyMariaDBAnalyze(toks []Token, d Dialect, r reading) (Analysis, bool)
 		i += 3
 	}
 	if i < len(toks) && (analyzedVerbs[word(toks[i])] || isPunct(toks[i], "(")) {
-		return classifyTokens(toks[i:], d, r), true
+		return classifyTokens(toks[i:], d, r.nested()), true
 	}
 	return Analysis{}, false
 }
@@ -205,8 +205,8 @@ func classifyRowChange(toks []Token, verb string) Analysis {
 	}
 	end := len(toks)
 	for _, w := range whereEnds {
-		if i := topLevelIndexAt(toks, dep, w); i > where {
-			end = min(end, i)
+		if i := topLevelIndexAt(toks[where+1:], dep[where+1:], w); i >= 0 {
+			end = min(end, where+1+i)
 		}
 	}
 	if alwaysTrue(toks[where+1 : end]) {
@@ -227,7 +227,7 @@ func classifyCreate(toks []Token, d Dialect, r reading) (Analysis, bool) {
 		return Analysis{}, false
 	}
 	if action, ok := ruleAction(toks); ok {
-		if inner := classifyTokens(action, d, r); inner.Dangerous {
+		if inner := classifyTokens(action, d, r.nested()); inner.Dangerous {
 			return Analysis{Class: DDL, Verb: "CREATE", Dangerous: true, Reason: heldReason(r, "the rule's action is dangerous: ", inner)}, true
 		}
 	} else if routineHeader(toks) {
@@ -379,7 +379,7 @@ func classifyCursor(toks []Token, dep []int, d Dialect, r reading) (Analysis, bo
 			if i+1 >= len(toks) {
 				return Analysis{}, false
 			}
-			a := classifyTokens(toks[i+1:], d, r)
+			a := classifyTokens(toks[i+1:], d, r.nested())
 			a.Verb = "DECLARE"
 			return a, true
 		}
@@ -442,7 +442,7 @@ func classifyWith(toks []Token, d Dialect, r reading) Analysis {
 				cteClass = higherClass(cteClass, Write)
 			}
 		}
-		body := classifyTokens(toks[i+1:max(end-1, i+1)], d, r)
+		body := classifyTokens(toks[i+1:max(end-1, i+1)], d, r.nested())
 		if body.Class == Write || body.Class == DDL {
 			cteClass = higherClass(cteClass, body.Class) // as a body that locks its rows, or holds DDL
 		}
@@ -476,7 +476,7 @@ func classifyWith(toks []Token, d Dialect, r reading) Analysis {
 	if i >= len(toks) {
 		return keepDanger(Analysis{Class: higherClass(Write, cteClass), Verb: "WITH"}, danger, "in a WITH query, ")
 	}
-	a := classifyTokens(toks[i:], d, r)
+	a := classifyTokens(toks[i:], d, r.nested())
 	a.Class = higherClass(a.Class, cteClass)
 	return keepDanger(a, danger, "in a WITH query, ")
 }
@@ -611,7 +611,7 @@ func classifyExplain(toks []Token, d Dialect, r reading) Analysis {
 	if !analyze || i >= len(toks) {
 		return read
 	}
-	inner := classifyTokens(toks[i:], d, r)
+	inner := classifyTokens(toks[i:], d, r.nested())
 	if inner.Class == Read && !inner.Dangerous {
 		return read
 	}

@@ -10,13 +10,21 @@ import (
 // dangerous, unread.
 const maxCodeDepth = 8
 
-// reading follows Classify into code quoted as strings: how many quotes
-// deep the code at hand is, how many bytes are left to read across
-// every level of one Classify call, and how its strings are quoted.
+// maxClassifyDepth caps structural nesting across recursive classification
+// calls (WITH, EXPLAIN, PREPARE, cursor/rule/block bodies, FORALL, etc.).
+const maxClassifyDepth = 64
+
+// reading follows Classify into code quoted as strings and nested
+// statements: depth counts string-code levels (for maxCodeDepth and
+// heldReason), nest counts structural recursion depth (for maxClassifyDepth),
+// left bounds string-code bytes, tokens bounds total tokens inspected, and
+// q is the quoting rule in effect.
 type reading struct {
-	depth int
-	left  *int
-	q     quoting
+	depth  int
+	nest   int
+	left   *int
+	tokens *int
+	q      quoting
 }
 
 // newReading starts reading a statement of n bytes. Legitimate code reads
@@ -25,10 +33,41 @@ type reading struct {
 // Reading more than 16 n + 1024 bytes counts as dangerous, unread.
 func newReading(n int, q quoting) reading {
 	left := 16*n + 1024
-	return reading{left: &left, q: q}
+	tokens := max(16*n+4096, 65536)
+	return reading{left: &left, tokens: &tokens, q: q}
 }
 
-func (r reading) deeper() reading { return reading{depth: r.depth + 1, left: r.left, q: r.q} }
+func (r reading) deeper() reading { r.depth++; r.nest++; return r }
+
+func (r reading) nested() reading { r.nest++; return r }
+
+// firstVerb returns the leading word of toks after any opening parentheses.
+func firstVerb(toks []Token) string {
+	for _, t := range toks {
+		if isPunct(t, "(") {
+			continue
+		}
+		if w := word(t); w != "" {
+			return w
+		}
+		return strings.ToUpper(t.Text)
+	}
+	return ""
+}
+
+// classifyOverLimit checks structural nesting depth and token budget,
+// failing closed as a dangerous write when either is exceeded.
+func classifyOverLimit(toks []Token, r reading) (Analysis, bool) {
+	if r.nest > maxClassifyDepth {
+		return Analysis{Class: Write, Verb: firstVerb(toks), Dangerous: true, Reason: "the statement nests too deep to check"}, true
+	}
+	if r.tokens != nil {
+		if *r.tokens -= len(toks) + 1; *r.tokens < 0 {
+			return Analysis{Class: Write, Verb: firstVerb(toks), Dangerous: true, Reason: "it holds too much code to check"}, true
+		}
+	}
+	return Analysis{}, false
+}
 
 const routineHolds = "the routine's text holds a statement that is dangerous on its own: "
 
@@ -59,7 +98,7 @@ func dangerInside(stmts [][]Token, d Dialect, r reading) (Analysis, bool) {
 			if !starts || i == 0 && j == 0 {
 				continue
 			}
-			if inner := classifyTokens(code[j:], d, r); inner.Dangerous {
+			if inner := classifyTokens(code[j:], d, r.nested()); inner.Dangerous {
 				return inner, true
 			}
 		}
@@ -78,7 +117,7 @@ func codeDanger(code string, d Dialect, r reading) (Analysis, bool) {
 	if len(stmts) == 0 {
 		return Analysis{}, false
 	}
-	if a := classifyTokens(stmts[0], d, r); a.Dangerous {
+	if a := classifyTokens(stmts[0], d, r.nested()); a.Dangerous {
 		return a, true
 	}
 	if a, ok := dangerInside(stmts, d, r); ok {
@@ -287,7 +326,7 @@ func preparedDanger(toks []Token, d Dialect, r reading) (Analysis, bool) {
 	}
 	switch word(toks[i]) {
 	case "AS":
-		if a := classifyTokens(toks[i+1:], d, r); a.Dangerous {
+		if a := classifyTokens(toks[i+1:], d, r.nested()); a.Dangerous {
 			return a, true
 		}
 	case "FROM":

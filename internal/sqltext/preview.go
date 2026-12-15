@@ -19,7 +19,7 @@ type WritePreview struct {
 const NotAWrite = "Preview Changes shows the rows an UPDATE or DELETE would change."
 
 // setEnds are the clauses that end an UPDATE's SET list.
-var setEnds = []string{"WHERE", "FROM", "RETURNING", "ORDER", "LIMIT", "OFFSET", "OUTPUT"}
+var setEnds = []string{"WHERE", "FROM", "RETURNING", "ORDER", "LIMIT"}
 
 // PreviewWrite rewrites stmt; why is one sentence when it cannot.
 // newName quotes the alias of a SET column's new value, as the engine quotes names.
@@ -218,7 +218,7 @@ func (pr *previewReader) setItems(i int, newName func(col string) string) (set p
 				break
 			}
 		}
-		if eq <= a[0] || eq+1 >= a[1] || !IsName(toks[eq-1]) {
+		if eq <= a[0] || eq+1 >= a[1] || !isColumnName(toks[eq-1]) {
 			return set, "sets columns it cannot read."
 		}
 		col := unquote(toks[eq-1])
@@ -226,7 +226,7 @@ func (pr *previewReader) setItems(i int, newName func(col string) string) (set p
 			// MySQL sets the columns in order, so a value that reads one
 			// set before it reads the new value, which a SELECT does not.
 			for k := eq + 1; k < a[1]; k++ {
-				if IsName(toks[k]) && slices.ContainsFunc(set.changed, func(c string) bool { return strings.EqualFold(c, unquote(toks[k])) }) {
+				if isColumnName(toks[k]) && slices.ContainsFunc(set.changed, func(c string) bool { return strings.EqualFold(c, unquote(toks[k])) }) {
 					return set, "sets " + col + " from " + unquote(toks[k]) + ", which it sets before: MySQL reads the new value."
 				}
 			}
@@ -247,6 +247,12 @@ func (pr *previewReader) setItems(i int, newName func(col string) string) (set p
 		return set, "sets columns it cannot read."
 	}
 	return set, ""
+}
+
+// isColumnName reports whether t can name a column in an UPDATE's SET list,
+// including unreserved keywords such as offset or output.
+func isColumnName(t Token) bool {
+	return IsName(t) || t.Kind == Keyword
 }
 
 // whereAndTail reads, from toks[i], the WHERE clause as " WHERE …" and an

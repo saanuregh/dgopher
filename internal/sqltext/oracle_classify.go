@@ -131,6 +131,9 @@ const plsqlBlockHolds = "the PL/SQL block holds a statement that is dangerous on
 // call, or a SQL*Plus command, as DESCRIBE or SET SERVEROUTPUT, which the
 // server refuses (ORA-00900).
 func classifyOracleVerb(toks []Token, r reading) Analysis {
+	if a, over := classifyOverLimit(toks, r); over {
+		return a
+	}
 	for len(toks) > 2 && toks[0].Kind == Operator && toks[0].Text == "<<" {
 		end := 1
 		for end < len(toks) && !(toks[end].Kind == Operator && toks[end].Text == ">>") {
@@ -202,7 +205,7 @@ func classifyOracleVerb(toks []Token, r reading) Analysis {
 		for j := 1; j < len(toks); j++ {
 			switch word(toks[j]) {
 			case "INSERT", "UPDATE", "DELETE", "MERGE", "EXECUTE":
-				a := classifyOracleVerb(toks[j:], r)
+				a := classifyOracleVerb(toks[j:], r.nested())
 				a.Verb = verb
 				return a
 			}

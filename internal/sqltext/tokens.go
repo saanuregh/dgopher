@@ -89,13 +89,7 @@ func isOperator(t Token, s string) bool { return t.Kind == Operator && t.Text ==
 // closes reports whether the first token's parenthesis closes at the
 // last token.
 func closes(toks []Token) bool {
-	dep := depths(toks)
-	for i := 1; i < len(toks)-1; i++ {
-		if dep[i] == 0 {
-			return false
-		}
-	}
-	return true
+	return len(toks) >= 2 && isPunct(toks[0], "(") && MatchingParen(toks, 0) == len(toks)-1
 }
 
 // splitTopLevel splits toks, whose depths are dep, at the tokens outside
@@ -161,10 +155,31 @@ func topLevelIndexAt(toks []Token, dep []int, w string) int {
 
 // unwrapParens returns toks without the parentheses around all of them.
 func unwrapParens(toks []Token) []Token {
-	for len(toks) >= 2 && isPunct(toks[0], "(") && isPunct(toks[len(toks)-1], ")") && closes(toks) {
-		toks = toks[1 : len(toks)-1]
+	k := 0
+	for len(toks)-2*k >= 2 && isPunct(toks[k], "(") && isPunct(toks[len(toks)-1-k], ")") {
+		k++
 	}
-	return toks
+	if k == 0 {
+		return toks
+	}
+	depth, minDepth := k, k
+	for i := k; i < len(toks)-k; i++ {
+		if isPunct(toks[i], "(") {
+			depth++
+		} else if isPunct(toks[i], ")") {
+			depth--
+			if depth < minDepth {
+				minDepth = depth
+				if minDepth <= 0 {
+					return toks
+				}
+			}
+		}
+	}
+	if depth != k || minDepth <= 0 {
+		return toks
+	}
+	return toks[minDepth : len(toks)-minDepth]
 }
 
 // MatchingParen is the index of the ")" closing the "(" at open, or -1 if

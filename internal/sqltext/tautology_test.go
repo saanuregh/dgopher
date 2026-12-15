@@ -1,6 +1,11 @@
 package sqltext
 
-import "testing"
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
 
 // A WHERE always true is as none: the statement changes every row.
 func TestAlwaysTrueWhere(t *testing.T) {
@@ -73,10 +78,87 @@ func TestAlwaysTrueWhere(t *testing.T) {
 		{"delete from t where id::int = 5", false},
 		{"delete from t where 1::int = 2", false},
 		{"delete from t where d::date = '2024-01-01'::date", false},
+		{"DELETE FROM jobs WHERE output = output", true},
+		{"DELETE FROM jobs WHERE offset = offset", true},
+		{"UPDATE t SET output = 1 WHERE offset = 0 OR 1 = 1", true},
+		{"UPDATE t SET limit = 1 WHERE 1 = 1 LIMIT 5", true},
+		{"UPDATE t SET order = 1 WHERE 1 = 1 ORDER BY id", true},
+		{"UPDATE t SET returning = 1 WHERE 1 = 1 RETURNING *", true},
+		{"UPDATE t SET offset = 1 WHERE output = 2", false},
 	} {
 		a := Classify(c.sql, Postgres)
 		if a.Dangerous != c.dangerous {
 			t.Errorf("%s: dangerous %v (%s)", c.sql, a.Dangerous, a.Reason)
 		}
+	}
+}
+
+func TestAlwaysTrueAdversarial(t *testing.T) {
+	t.Parallel()
+	deepParens := func(n int, inner string) string {
+		return "DELETE FROM t WHERE " + strings.Repeat("(", n) + inner + strings.Repeat(")", n)
+	}
+	deepCasts := func(n int, inner string) string {
+		return strings.Repeat("CAST(", n) + inner + strings.Repeat(" AS int)", n)
+	}
+	deepOr := func(n int) string {
+		var b strings.Builder
+		b.WriteString("DELETE FROM t WHERE ")
+		for range n {
+			b.WriteString("(id = 1 OR ")
+		}
+		b.WriteString("id = 2")
+		b.WriteString(strings.Repeat(")", n))
+		return b.String()
+	}
+	inCasts := func(items, depth int) string {
+		item := deepCasts(depth, "x")
+		var b strings.Builder
+		b.WriteString("DELETE FROM t WHERE id IN (")
+		for i := range items {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(item)
+		}
+		b.WriteString(")")
+		return b.String()
+	}
+	var plainIn strings.Builder
+	plainIn.WriteString("DELETE FROM t WHERE id IN (")
+	for i := range 1000 {
+		if i > 0 {
+			plainIn.WriteString(", ")
+		}
+		fmt.Fprintf(&plainIn, "%d", i)
+	}
+	plainIn.WriteString(")")
+
+	for _, c := range []struct {
+		name      string
+		sql       string
+		dangerous bool
+	}{
+		{"deep parens tautology", deepParens(10000, "1 = 1"), true},
+		{"deep parens safe", deepParens(10000, "id = 5"), false},
+		{"deep nested OR fails closed", deepOr(100), true},
+		{"deep nested OR then AND fails closed", deepOr(100) + " AND id = 0", true},
+		{"deep CAST fails closed", "DELETE FROM t WHERE " + deepCasts(200, "id") + " = 5", true},
+		{"very deep CAST fails closed", "DELETE FROM t WHERE " + deepCasts(2000, "id") + " = 5", true},
+		{"large IN with nested CAST work budget fails closed", inCasts(100, 40), true},
+		{"large IN with deep CAST depth fails closed", inCasts(50, 70), true},
+		{"large IN with plain literals stays safe", plainIn.String(), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			start := time.Now()
+			a := Classify(c.sql, Postgres)
+			if took := time.Since(start); took > 500*time.Millisecond {
+				t.Errorf("%s took %v", c.name, took)
+			}
+			if a.Class != Write || a.Dangerous != c.dangerous {
+				t.Errorf("%s: got %+v, want Write dangerous=%v", c.name, a, c.dangerous)
+			}
+		})
 	}
 }

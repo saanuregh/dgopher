@@ -41,6 +41,9 @@ var tsqlOperand = setOf("SELECT WHERE AND OR NOT ON BY SET WHEN THEN ELSE AS DIS
 // that start none. A routine's statements keep their danger, as
 // classifyQuoted keeps it for other dialects.
 func classifyTSQL(code []Token, r reading) Analysis {
+	if a, over := classifyOverLimit(code, r); over {
+		return a
+	}
 	code = tsqlColonWords(code)
 	stmts, nested, raised := tsqlStatements(code)
 	if len(stmts) == 0 {
@@ -49,7 +52,7 @@ func classifyTSQL(code []Token, r reading) Analysis {
 	routine := newTSQLPiece(stmts[0]).routine
 	var a Analysis
 	for k, stmt := range stmts {
-		s := classifyTokens(stmt, TSQL, r)
+		s := classifyTokens(stmt, TSQL, r.nested())
 		if k == 0 {
 			a = s
 			continue
@@ -60,7 +63,7 @@ func classifyTSQL(code []Token, r reading) Analysis {
 		a = raise(a, s, raising{verb: true, reason: true})
 	}
 	for _, run := range nested {
-		a = raise(a, classifyTokens(run, TSQL, r), raising{verb: true, reason: true})
+		a = raise(a, classifyTokens(run, TSQL, r.nested()), raising{verb: true, reason: true})
 	}
 	if classRank(raised) > classRank(a.Class) {
 		a.Class = raised

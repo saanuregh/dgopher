@@ -944,3 +944,44 @@ func TestMySQLParenthesizedUnionIntoOutfile(t *testing.T) {
 		}
 	}
 }
+
+func TestClassifyAdversarialNestingAndBudget(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name      string
+		d         Dialect
+		src       string
+		wantWrite bool
+		reason    string
+	}{
+		{"chained EXPLAIN ANALYZE", Postgres, strings.Repeat("EXPLAIN ANALYZE ", 200) + "SELECT 1", true, "too deep"},
+		{"chained DECLARE CURSOR", Postgres, strings.Repeat("DECLARE c CURSOR FOR ", 200) + "SELECT 1", true, "too deep"},
+		{"chained PREPARE", Postgres, strings.Repeat("PREPARE p AS ", 200) + "SELECT 1", false, "too deep"},
+		{"chained WITH", Postgres, strings.Repeat("WITH x AS (SELECT 1) ", 70) + "SELECT 1", true, "too deep"},
+		{"very long chained WITH", Postgres, strings.Repeat("WITH x AS (SELECT 1) ", 200) + "SELECT 1", true, "too much code"},
+		{"nested WITH", Postgres, strings.Repeat("WITH x AS (", 70) + "SELECT 1" + strings.Repeat(") SELECT 1", 70), true, "too deep"},
+		{"BEGIN LOOP O(N^2) in DO", Postgres, "DO $$ BEGIN " + strings.Repeat("LOOP ", 1000) + "SELECT 1; END $$", true, "too much code"},
+		{"BEGIN ATOMIC LOOP O(N^2)", Postgres, "CREATE FUNCTION f() RETURNS void LANGUAGE sql BEGIN ATOMIC " + strings.Repeat("LOOP ", 1000) + "SELECT 1; SELECT 2; END", false, "too much code"},
+		{"chained MariaDB ANALYZE", MySQL, strings.Repeat("ANALYZE (", 100) + "SELECT 1" + strings.Repeat(")", 100), true, "too deep"},
+		{"nested T-SQL WITH XMLNAMESPACES", TSQL, strings.Repeat("WITH XMLNAMESPACES('a' AS a), x AS (", 70) + "SELECT 1" + strings.Repeat(") SELECT 1", 70), true, "too deep"},
+		{"Oracle deep parens EXECUTE IMMEDIATE", Oracle, "EXECUTE IMMEDIATE " + strings.Repeat("(", 10000) + "'DROP TABLE t'" + strings.Repeat(")", 10000), true, "DROP"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			start := time.Now()
+			a := Classify(c.src, c.d)
+			if took := time.Since(start); took > 500*time.Millisecond {
+				t.Errorf("%s took %v", c.name, took)
+			}
+			if !a.Dangerous {
+				t.Errorf("%s: expected Dangerous=true, got %+v", c.name, a)
+			}
+			if c.wantWrite && a.Class != Write {
+				t.Errorf("%s: expected Class=Write, got %+v", c.name, a)
+			}
+			if !strings.Contains(a.Reason, c.reason) {
+				t.Errorf("%s: reason %q does not contain %q", c.name, a.Reason, c.reason)
+			}
+		})
+	}
+}

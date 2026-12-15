@@ -131,8 +131,10 @@ func (r *Reader) Next() (Statement, error) {
 // needed: a statement is complete once the next one starts, or the file
 // ends.
 func (r *Reader) fill() error {
-	if err := r.skipPsqlCommands(); err != nil {
-		return err
+	if r.dialect == sqltext.Postgres {
+		if err := r.skipPsqlCommands(); err != nil {
+			return err
+		}
 	}
 	if len(bytes.TrimSpace(r.pending)) == 0 {
 		if r.eof {
@@ -143,7 +145,7 @@ func (r *Reader) fill() error {
 	}
 	stmts := sqltext.SplitWith(string(r.pending), r.dialect, sqltext.SplitOptions{Mode: sqltext.SemicolonOnly, Delimiter: r.delimiter})
 	complete := len(stmts)
-	if !r.eof {
+	if !r.eof && !(len(stmts) > 0 && r.dialect == sqltext.Postgres && stmts[len(stmts)-1].Terminated && copiesStdin(stmts[len(stmts)-1].Text)) {
 		complete-- // the last may go on in what is not read yet
 	}
 	if complete <= 0 {
@@ -165,7 +167,7 @@ func (r *Reader) fill() error {
 	}
 	queued := 0
 	for _, s := range stmts[:complete] {
-		if strings.HasPrefix(s.Text, `\`) {
+		if r.dialect == sqltext.Postgres && strings.HasPrefix(s.Text, `\`) {
 			if queued == 0 {
 				// Not at the start, where it would have been skipped: after
 				// a comment of another kind.
@@ -174,23 +176,47 @@ func (r *Reader) fill() error {
 			}
 			break // a psql command: read from it on, once the statements before go
 		}
+		if r.dialect == sqltext.Postgres && copiesStdin(s.Text) {
+			if queued > 0 {
+				break
+			}
+			advance(s.Start)
+			st := Statement{SQL: s.Text, Line: line, Copy: true}
+			// Its rows start on the line after its semicolon.
+			if s.Terminated {
+				advance(s.TermEnd)
+			} else {
+				advance(s.End)
+			}
+			r.pending, r.line = r.pending[at:], line
+			nl, err := r.readLineEnd()
+			if err != nil {
+				return err
+			}
+			var rest []byte
+			if nl >= 0 {
+				rest = stripComments(r.pending[:nl+1], sqltext.Postgres)
+			} else {
+				rest = stripComments(r.pending, sqltext.Postgres)
+				if bytes.HasPrefix(rest, []byte("--")) {
+					rest = nil
+				}
+			}
+			if len(rest) > 0 {
+				return fmt.Errorf("line %d: unexpected text after COPY ... FROM stdin; on the same line", r.line)
+			}
+			if nl >= 0 {
+				r.pending = r.pending[nl+1:]
+				r.line++
+			} else {
+				r.pending = nil
+			}
+			r.queue = append(r.queue, st)
+			return nil
+		}
 		advance(s.Start)
 		st := Statement{SQL: s.Text, Line: line}
 		queued++
-		if r.dialect == sqltext.Postgres && copiesStdin(s.Text) {
-			// Its rows start on the line after its semicolon.
-			advance(s.End)
-			rest := r.pending[at:]
-			if nl := bytes.IndexByte(rest, '\n'); nl >= 0 {
-				at, line = at+nl+1, line+1
-			} else {
-				at = len(r.pending)
-			}
-			st.Copy = true
-			r.queue = append(r.queue, st)
-			r.pending, r.line = r.pending[at:], line
-			return nil
-		}
 		r.queue = append(r.queue, st)
 	}
 	if queued < len(stmts) {
@@ -217,15 +243,9 @@ func (r *Reader) skipPsqlCommands() error {
 		}
 		r.line += bytes.Count(r.pending[:len(r.pending)-len(body)], []byte("\n"))
 		r.pending = body
-		nl := bytes.IndexByte(r.pending, '\n')
-		for nl < 0 && !r.eof {
-			off := len(r.pending)
-			if err := r.moreOfLine(); err != nil {
-				return err
-			}
-			if i := bytes.IndexByte(r.pending[off:], '\n'); i >= 0 {
-				nl = off + i
-			}
+		nl, err := r.readLineEnd()
+		if err != nil {
+			return err
 		}
 		if nl < 0 {
 			nl = len(r.pending)
@@ -237,6 +257,22 @@ func (r *Reader) skipPsqlCommands() error {
 		r.pending = r.pending[min(nl+1, len(r.pending)):]
 		r.line++
 	}
+}
+
+// readLineEnd reads until r.pending holds a '\n' or EOF, returning the
+// index of the first '\n' or -1 at EOF.
+func (r *Reader) readLineEnd() (int, error) {
+	nl := bytes.IndexByte(r.pending, '\n')
+	for nl < 0 && !r.eof {
+		off := len(r.pending)
+		if err := r.moreOfLine(); err != nil {
+			return -1, err
+		}
+		if i := bytes.IndexByte(r.pending[off:], '\n'); i >= 0 {
+			nl = off + i
+		}
+	}
+	return nl, nil
 }
 
 // moreOfLine reads more of a line not ended yet, as much again as was
@@ -251,25 +287,49 @@ func (r *Reader) moreOfLine() error {
 // stripComments drops the blank lines and comments text starts with, as
 // d reads them; one not read to its end yet stays.
 func stripComments(text []byte, d sqltext.Dialect) []byte {
+	nested := d == sqltext.Postgres || d == sqltext.ClickHouse || d == sqltext.TSQL
 	for {
 		t := bytes.TrimLeft(text, " \t\r\n")
 		switch {
 		case bytes.HasPrefix(t, []byte("--")):
-			nl := bytes.IndexByte(t, '\n')
-			if nl < 0 {
+			end := bytes.IndexAny(t, "\r\n")
+			if end < 0 {
 				return t
 			}
-			text = t[nl+1:]
+			text = t[end+1:]
 		case bytes.HasPrefix(t, []byte("/*")):
-			c := sqltext.Tokenize(string(t), d)[0]
-			if c.Kind != sqltext.Comment || len(c.Text) < len("/**/") || !strings.HasSuffix(c.Text, "*/") {
+			end := scanBlockCommentEnd(t, nested)
+			if end < 0 {
 				return t
 			}
-			text = t[c.End:]
+			text = t[end:]
 		default:
 			return t
 		}
 	}
+}
+
+// scanBlockCommentEnd returns the index just past the block comment starting
+// at t[0:2] ("/*"), or -1 if it never closes.
+func scanBlockCommentEnd(t []byte, nested bool) int {
+	depth := 1
+	for i := 2; i < len(t); {
+		if nested && t[i] == '/' && i+1 < len(t) && t[i+1] == '*' {
+			depth++
+			i += 2
+			continue
+		}
+		if t[i] == '*' && i+1 < len(t) && t[i+1] == '/' {
+			depth--
+			i += 2
+			if depth == 0 {
+				return i
+			}
+			continue
+		}
+		i++
+	}
+	return -1
 }
 
 // Data reads the rows of the COPY statement last given, in the file's
@@ -287,15 +347,9 @@ func (c *copyData) Read(p []byte) (int, error) {
 		if !r.copying {
 			return 0, io.EOF
 		}
-		nl := bytes.IndexByte(r.pending, '\n')
-		for nl < 0 && !r.eof {
-			off := len(r.pending)
-			if err := r.moreOfLine(); err != nil {
-				return 0, err
-			}
-			if i := bytes.IndexByte(r.pending[off:], '\n'); i >= 0 {
-				nl = off + i
-			}
+		nl, err := r.readLineEnd()
+		if err != nil {
+			return 0, err
 		}
 		if nl < 0 {
 			if len(r.pending) == 0 {

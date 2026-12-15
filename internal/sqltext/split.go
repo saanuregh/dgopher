@@ -10,6 +10,12 @@ type Statement struct {
 	Start, End int
 	// Delimiter is what ends it: ';', or on MySQL the DELIMITER in effect.
 	Delimiter string
+	// Terminated reports whether the statement ended at an explicit ';'
+	// or custom delimiter, rather than at a blank line or the end of input.
+	Terminated bool
+	// TermEnd is the byte offset just past the terminating delimiter when
+	// Terminated is true.
+	TermEnd int
 }
 
 // DelimiterMode selects what ends a statement besides ';'.
@@ -33,6 +39,7 @@ type SplitOptions struct {
 type segment struct {
 	toks       []Token
 	terminated bool
+	termEnd    int
 	// directive marks a MySQL DELIMITER line; it is formatted but is not a statement.
 	directive bool
 	// delimited means the last token is the custom DELIMITER string that ended
@@ -79,15 +86,15 @@ func splitTokens(s string, toks []Token, d Dialect, q quoting, o SplitOptions, b
 		st.reset()
 		codeTokens = 0
 	}
-	closeSegment := func(terminated bool) {
-		out = append(out, segment{toks: cur, terminated: terminated, bodyEnd: st.bodyEnd, delim: delimiter})
+	closeSegment := func(terminated bool, termEnd int) {
+		out = append(out, segment{toks: cur, terminated: terminated, termEnd: termEnd, bodyEnd: st.bodyEnd, delim: delimiter})
 		reset()
 	}
 	// flush ends the statement at the end of the text or at a separator
 	// line.
 	flush := func() {
 		if st.openBodies == 0 {
-			closeSegment(false)
+			closeSegment(false, 0)
 			return
 		}
 		again := o
@@ -138,12 +145,12 @@ func splitTokens(s string, toks []Token, d Dialect, q quoting, o SplitOptions, b
 		// A T-SQL batch is sent whole, as SSMS sends it: ';' ends no
 		// statement there, so a variable stays in scope after one.
 		if isPunct(t, ";") && st.openBodies == 0 && !tsql && !st.unit {
-			closeSegment(true)
+			closeSegment(true, t.End)
 			continue
 		}
 		if t.Kind == Whitespace {
 			if o.Mode == BlankLineAndSemicolon && st.parens <= 0 && len(st.blocks) == 0 && len(cur) > 0 && lineBreaks(t.Text) >= 2 && !st.keepsTogether(toks, i, cur, d) {
-				closeSegment(false)
+				closeSegment(false, 0)
 				continue
 			}
 			if len(cur) > 0 {
@@ -250,7 +257,18 @@ func splitWithComments(src string, d Dialect, o SplitOptions) ([]Statement, []in
 				end = t.End
 			}
 		}
-		out = append(out, Statement{Text: src[start:end], Start: start, End: end, Delimiter: seg.delim})
+		terminated, termEnd := seg.terminated, seg.termEnd
+		if seg.delimited && len(seg.toks) > 0 {
+			terminated, termEnd = true, seg.toks[len(seg.toks)-1].End
+		}
+		out = append(out, Statement{
+			Text:       src[start:end],
+			Start:      start,
+			End:        end,
+			Delimiter:  seg.delim,
+			Terminated: terminated,
+			TermEnd:    termEnd,
+		})
 		comments = append(comments, lead)
 	}
 	return out, comments

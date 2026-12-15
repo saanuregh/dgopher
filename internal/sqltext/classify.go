@@ -355,6 +355,9 @@ func bodyHidesStatement(seg segment, d Dialect) bool {
 }
 
 func classifyTokens(toks []Token, d Dialect, r reading) Analysis {
+	if a, over := classifyOverLimit(toks, r); over {
+		return a
+	}
 	for len(toks) > 0 && isPunct(toks[0], "(") {
 		toks = toks[1:]
 	}
