@@ -7,6 +7,20 @@ import (
 
 func (t *TableTab) Busy() bool { return t.view.applying || t.view.loading || t.ending }
 
+// busyWhy says why the tab's session cannot take a statement now, ""
+// while it can: a button's reason while the tab is Busy.
+func (t *TableTab) busyWhy() string {
+	switch {
+	case t.view.applying:
+		return "The changes are being written"
+	case t.view.loading:
+		return "The rows are being read"
+	case t.ending:
+		return "The transaction is ending"
+	}
+	return ""
+}
+
 func (t *TableTab) FinishTx(commit bool, then func(error)) {
 	t.Finish(t.Session(), t.Busy, t.Title()+" is still busy", func() { t.endTx(commit) }, then)
 }

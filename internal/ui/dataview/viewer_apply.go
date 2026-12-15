@@ -36,6 +36,9 @@ func (e reworded) Unwrap() error { return e.err }
 // as shown has them. On a connection in manual commit, the transaction
 // stays open for the user to commit.
 func (v *Viewer) apply(stmts, shown []db.Statement) {
+	if v.released {
+		return
+	}
 	if why := v.sessionBusy(); why != "" {
 		v.a.ShowError("The changes were not applied", why)
 		return
@@ -67,7 +70,13 @@ func (v *Viewer) apply(stmts, shown []db.Statement) {
 		var err error
 		if sess == nil {
 			if sess, err = connection.OpenSession(ctx, pool, database); err != nil {
-				v.a.Post(func() { v.applying = false; v.a.ShowReport(v.applyFailure("Could not apply the changes", err)) })
+				v.a.Post(func() {
+					v.applying = false
+					if v.released {
+						return
+					}
+					v.a.ShowReport(v.applyFailure("Could not apply the changes", err))
+				})
 				return
 			}
 			if adopt != nil && !adopt(sess) {
@@ -128,6 +137,9 @@ func (v *Viewer) apply(stmts, shown []db.Statement) {
 		}
 		v.a.Post(func() {
 			v.applying = false
+			if v.released {
+				return
+			}
 			if v.source.Logged != nil && len(logged) > 0 {
 				v.source.Logged(logged, cmp.Or(own, inside))
 			}

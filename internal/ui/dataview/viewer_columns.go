@@ -158,6 +158,11 @@ func (v *Viewer) enumValues(col int, then func([]string)) {
 		if d, err := poolOf(ctx); err == nil {
 			values, _ = db.EnumValues(ctx, d, typ) // without them, the text editor stays
 		}
-		return func() { then(values) }
+		return func() {
+			if v.released {
+				return
+			}
+			then(values)
+		}
 	})
 }

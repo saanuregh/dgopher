@@ -132,9 +132,13 @@ func (v *Viewer) loadRefs(then func()) {
 			}
 		}
 		return func() {
-			v.refs, v.refsLoading = refs, false
+			v.refsLoading = false
 			waiting := v.refsWaiting
 			v.refsWaiting = nil
+			if v.released {
+				return
+			}
+			v.refs = refs
 			for _, then := range waiting {
 				then()
 			}
@@ -276,6 +280,9 @@ func (v *Viewer) loadRefSelects(then func()) {
 			selects[i] = db.TableSelectSQL(dialect, r.Schema, r.Table, cols)
 		}
 		return func() {
+			if v.released {
+				return
+			}
 			v.refSelects = selects
 			then()
 		}
