@@ -1,13 +1,17 @@
 package redis
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
+	"dgopher/internal/audit"
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
+	"dgopher/internal/redact"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
@@ -85,7 +89,7 @@ func (r *Tab) runSearch() {
 	}
 	s.loading, s.err = true, ""
 	s.reads++
-	kv, query, read := r.conn.KV(), strings.TrimSpace(s.query), s.reads
+	kv, cfg, query, read := r.conn.KV(), r.conn.Config, strings.TrimSpace(s.query), s.reads
 	host.BackgroundResetOnPanic(r.a, func() {
 		if read == s.reads {
 			s.loading = false
@@ -93,7 +97,12 @@ func (r *Tab) runSearch() {
 	}, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
+		start := time.Now()
 		total, hits, err := kv.Search(ctx, index, query, searchHits)
+		// Pass the command through redact.Redis only; App.sealed() uses the
+		// raw statement to scrub echoed secrets from err before redacting it.
+		stmt := redact.Redis([]string{"FT.SEARCH", index, cmp.Or(query, "*"), "LIMIT", "0", strconv.Itoa(searchHits)})
+		r.a.RecordRun(cfg, audit.KindCommand, cfg.Database, stmt, int64(len(hits)), time.Since(start), err)
 		return func() {
 			if read != s.reads {
 				return

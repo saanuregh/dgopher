@@ -364,13 +364,19 @@ func (r *Tab) analyseMemory() {
 	m := &r.memory
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel, m.read, m.err, m.row = cancel, 0, "", -1
-	kv, sep, limit := r.conn.KV(), r.conn.Config.Separator(), memoryLimits[m.limit]
+	kv, cfg, sep, limit := r.conn.KV(), r.conn.Config, r.conn.Config.Separator(), memoryLimits[m.limit]
 	host.BackgroundResetOnPanic(r.a, func() { m.cancel = nil }, func() func() {
 		defer cancel()
+		start := time.Now()
 		report, err := kv.AnalyseMemory(ctx, sep, limit, largestKeys, func(n int64) { r.a.Post(func() { m.read = n }) })
 		if ctx.Err() != nil {
 			err = errors.New("cancelled")
 		}
+		rows := int64(-1)
+		if report != nil {
+			rows = report.Keys
+		}
+		r.recordRead(cfg, "analysed memory of up to "+widgets.HumanCount(limit)+" keys", rows, start, err)
 		return func() {
 			m.cancel = nil
 			if err != nil {

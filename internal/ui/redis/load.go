@@ -52,8 +52,7 @@ func (r *Tab) loadKey() {
 		}
 		// Several commands read a value, as its type asks: the entry
 		// says what was read rather than one of them.
-		r.a.Record(&cfg, audit.Event{Kind: audit.KindCommand, Database: cfg.Database, Detail: "read the value of " + cmp.Or(info.Type, "the") + " key " + key,
-			Rows: rows, DurationMS: time.Since(start).Milliseconds(), Err: err})
+		r.recordRead(cfg, "read the value of "+cmp.Or(info.Type, "the")+" key "+key, rows, start, err)
 		return func() {
 			// Whole when read in full (RedisJSON) or shorter than asked:
 			// the length read before may be of another moment.
@@ -121,6 +120,12 @@ func (r *Tab) addItems(fields []db.Field) {
 	}
 }
 
+// recordRead audits a multi-command read described in plain text.
+func (r *Tab) recordRead(cfg db.Config, detail string, rows int64, start time.Time, err error) {
+	r.a.Record(&cfg, audit.Event{Kind: audit.KindCommand, Database: cfg.Database, Detail: detail,
+		Rows: rows, DurationMS: time.Since(start).Milliseconds(), Err: err})
+}
+
 // loadMore reads the next page of the key's items.
 func (r *Tab) loadMore() {
 	if r.loadingKey || r.itemsDone {
@@ -128,9 +133,11 @@ func (r *Tab) loadMore() {
 	}
 	r.loadingKey = true
 	gen := r.valueGen
-	kv, key, typ, pos := r.conn.KV(), r.selected, r.info.Type, r.itemsPos
+	kv, cfg, key, typ, pos := r.conn.KV(), r.conn.Config, r.selected, r.info.Type, r.itemsPos
 	r.loadLatest(func() bool { return gen == r.valueGen }, &r.loadingKey, &r.keyErr, 30*time.Second, func(ctx context.Context) (func(), error) {
+		start := time.Now()
 		fields, next, done, err := readPage(ctx, kv, key, typ, pos)
+		r.recordRead(cfg, "read more items of "+cmp.Or(typ, "the")+" key "+key, int64(len(fields)), start, err)
 		return func() {
 			r.itemsPos, r.itemsDone = next, done
 			r.addItems(fields)
@@ -142,9 +149,11 @@ func (r *Tab) loadMore() {
 func (r *Tab) loadWhole() {
 	r.loadingKey = true
 	gen := r.valueGen
-	kv, key := r.conn.KV(), r.selected
+	kv, cfg, key := r.conn.KV(), r.conn.Config, r.selected
 	r.loadLatest(func() bool { return gen == r.valueGen }, &r.loadingKey, &r.keyErr, 60*time.Second, func(ctx context.Context) (func(), error) {
+		start := time.Now()
 		value, err := kv.ReadString(ctx, key, 0)
+		r.recordRead(cfg, "read the whole value of string key "+key, -1, start, err)
 		return func() { r.setStringValue(value, true) }, err
 	})
 }

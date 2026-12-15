@@ -395,13 +395,17 @@ func (t *CollectionTab) runFind(f findArgs, op mongosh.Op) {
 
 // count counts the documents matching, for "200 of 1,842".
 func (t *CollectionTab) count(gen int, d *db.Doc, database, coll string, filter bson.D) {
+	cfg := t.conn.Config
 	t.a.Background(func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
 		defer cancel()
 		if filter == nil {
 			filter = bson.D{} // a nil bson.D in an any is no nil filter
 		}
+		start := time.Now()
 		n, err := d.Count(ctx, database, coll, filter)
+		stmt := collectionRef(coll) + ".countDocuments(" + mongosh.Format(filter) + ")"
+		t.a.RecordRun(cfg, audit.KindMongo, database, stmt, -1, time.Since(start), err)
 		return func() {
 			if err == nil && gen == t.readGen {
 				t.total = n
