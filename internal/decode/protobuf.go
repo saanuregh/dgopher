@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -18,11 +17,12 @@ func decodeProtobuf(b []byte) (string, error) {
 		return "", errors.New("an empty message")
 	}
 	work := maxScan
-	if _, err := parseMessage(b, 0, &work); err != nil {
+	fields, err := parseMessage(b, 0, &work)
+	if err != nil {
 		return "", fmt.Errorf("not a Protocol Buffers message: %w", err)
 	}
 	out := &textWriter{}
-	if err := writeMessage(out, b, "", 0, &work); err != nil && err != errTextFull {
+	if err := writeFields(out, fields, "", 0, &work); err != nil && err != errTextFull {
 		return "", fmt.Errorf("not a Protocol Buffers message: %w", err)
 	}
 	return out.text(), nil
@@ -172,11 +172,7 @@ func groupEnd(b []byte, number uint64, depth int, work *int) (groupBounds, error
 	return groupBounds{}, errors.New("a group without its end")
 }
 
-func writeMessage(out *textWriter, b []byte, indent string, depth int, work *int) error {
-	fields, err := parseMessage(b, depth, work)
-	if err != nil {
-		return err
-	}
+func writeFields(out *textWriter, fields []protoField, indent string, depth int, work *int) error {
 	for _, f := range fields {
 		if out.full {
 			return errTextFull
@@ -191,15 +187,19 @@ func writeMessage(out *textWriter, b []byte, indent string, depth int, work *int
 			fmt.Fprintf(out, ": 0x%08x\n", f.value)
 		case 2, 3:
 			// A nested message where it reads as one, whole.
-			if _, err := parseMessage(f.bytes, depth+1, work); err == nil && len(f.bytes) > 0 && (f.wire == 3 || !printable(f.bytes)) {
-				out.WriteString(" {\n")
-				if err := writeMessage(out, f.bytes, indent+"  ", depth+1, work); err != nil {
-					return err
+			if len(f.bytes) > 0 && (f.wire == 3 || !printable(f.bytes)) {
+				if sub, err := parseMessage(f.bytes, depth+1, work); err == nil {
+					out.WriteString(" {\n")
+					if err := writeFields(out, sub, indent+"  ", depth+1, work); err != nil {
+						return err
+					}
+					out.WriteString(indent + "}\n")
+					continue
 				}
-				out.WriteString(indent + "}\n")
-				continue
 			}
-			out.WriteString(": " + quoteBytes(f.bytes) + "\n")
+			out.WriteString(": ")
+			writeQuotedBytes(out, f.bytes)
+			out.WriteString("\n")
 		}
 	}
 	return nil
@@ -219,25 +219,57 @@ func printable(b []byte) bool {
 	return true
 }
 
-// quoteBytes writes bytes as protoc does: text in quotes, other bytes
-// escaped in octal.
-func quoteBytes(b []byte) string {
+// writeQuotedBytes writes bytes as protoc does: text in quotes, other
+// bytes escaped in octal, stopping once out is full.
+func writeQuotedBytes(out *textWriter, b []byte) {
+	if out.full {
+		return
+	}
 	text := utf8.Valid(b)
-	var s strings.Builder
-	s.WriteByte('"')
+	var buf [256]byte
+	n := 0
+	flush := func() bool {
+		if n == 0 {
+			return !out.full
+		}
+		_, _ = out.Write(buf[:n])
+		n = 0
+		return !out.full
+	}
+	buf[n] = '"'
+	n++
 	for _, c := range b {
+		if n+4 > len(buf) {
+			if !flush() {
+				return
+			}
+		}
 		switch {
 		case c == '"' || c == '\\':
-			s.WriteByte('\\')
-			s.WriteByte(c)
+			buf[n] = '\\'
+			buf[n+1] = c
+			n += 2
 		case c == '\n':
-			s.WriteString(`\n`)
+			buf[n] = '\\'
+			buf[n+1] = 'n'
+			n += 2
 		case c >= 0x20 && c < 0x7f || c >= 0x80 && text:
-			s.WriteByte(c)
+			buf[n] = c
+			n++
 		default:
-			fmt.Fprintf(&s, `\%03o`, c)
+			buf[n] = '\\'
+			buf[n+1] = '0' + (c >> 6)
+			buf[n+2] = '0' + ((c >> 3) & 7)
+			buf[n+3] = '0' + (c & 7)
+			n += 4
 		}
 	}
-	s.WriteByte('"')
-	return s.String()
+	if n+1 > len(buf) {
+		if !flush() {
+			return
+		}
+	}
+	buf[n] = '"'
+	n++
+	flush()
 }
