@@ -2,9 +2,17 @@ package db
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -234,6 +242,143 @@ func TestStatementsOnOneConnection(t *testing.T) {
 			}
 			if ran != 1 {
 				t.Fatalf("the statement ran %d times, want 1", ran)
+			}
+		})
+	}
+}
+
+// clickhouseNativeHello encodes the 5-column, 1-row Native block
+// (with preflight revision >= DBMS_MIN_REVISION_WITH_CUSTOM_SERIALIZATION)
+// that clickhouse-go's HTTP queryHello expects, returning revision 0 so
+// subsequent blocks decode without BlockInfo/hasCustom headers.
+func clickhouseNativeHello(readOnly uint8) []byte {
+	var b []byte
+	putStr := func(s string) {
+		b = append(b, byte(len(s)))
+		b = append(b, s...)
+	}
+	b = append(b, 1, 0, 2, 0xff, 0xff, 0xff, 0xff, 0) // BlockInfo (field1=false, field2=-1, end=0)
+	b = append(b, 5, 1)                               // 5 columns, 1 row
+	putStr("d")
+	putStr("String")
+	b = append(b, 0) // hasCustom = false
+	putStr("ch")
+	putStr("v")
+	putStr("String")
+	b = append(b, 0)
+	putStr("24.1.0")
+	putStr("rev")
+	putStr("UInt32")
+	b = append(b, 0)
+	b = binary.LittleEndian.AppendUint32(b, 0)
+	putStr("tz")
+	putStr("String")
+	b = append(b, 0)
+	putStr("UTC")
+	putStr("ro")
+	putStr("UInt8")
+	b = append(b, 0)
+	b = append(b, readOnly)
+	return b
+}
+
+// clickhouseNativeUInt64 encodes a 1-row, 1-column UInt64 Native block as
+// clickhouse-go's HTTP transport decodes it (revision 0).
+func clickhouseNativeUInt64(v uint64) []byte {
+	var b []byte
+	b = append(b, 1, 1) // 1 column, 1 row
+	b = append(b, 1, 'r')
+	b = append(b, byte(len("UInt64")))
+	b = append(b, "UInt64"...)
+	b = binary.LittleEndian.AppendUint64(b, v)
+	return b
+}
+
+// A read-only ClickHouse connection probes the user's readonly level without
+// running OnConnect.Statements, then opens the real pool with readonly=2
+// when level==0 (or without when level!=0), reusing the probe only when
+// level!=0 and no OnConnect.Statements exist.
+func TestClickHouseReadOnlyProbeSkipsOnConnectStatements(t *testing.T) {
+	type seenReq struct {
+		query    string
+		readonly string
+	}
+	for _, tc := range []struct {
+		name        string
+		level       uint64
+		stmts       []string
+		wantProbeRO string
+		wantStmtRO  string
+		wantHellos  int
+	}{
+		{name: "writable user with statements", level: 0, stmts: []string{"SET max_threads = 2"}, wantProbeRO: "", wantStmtRO: "2", wantHellos: 2},
+		{name: "server readonly user with statements", level: 1, stmts: []string{"SET max_threads = 2"}, wantProbeRO: "", wantStmtRO: "", wantHellos: 2},
+		{name: "server readonly user without statements", level: 1, stmts: nil, wantProbeRO: "", wantHellos: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var reqs []seenReq
+			hellos := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				q := strings.TrimSpace(string(body))
+				if q == "" {
+					q = r.URL.Query().Get("query")
+				}
+				if strings.Contains(q, "displayName()") {
+					mu.Lock()
+					hellos++
+					mu.Unlock()
+					w.Write(clickhouseNativeHello(uint8(tc.level)))
+					return
+				}
+				mu.Lock()
+				reqs = append(reqs, seenReq{query: q, readonly: r.URL.Query().Get("readonly")})
+				mu.Unlock()
+				if strings.Contains(q, "getSetting('readonly')") {
+					w.Write(clickhouseNativeUInt64(tc.level))
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+			u, _ := url.Parse(srv.URL)
+			port, _ := strconv.Atoi(u.Port())
+			cfg := Config{Name: "ch-ro-" + tc.name, Engine: ClickHouse, Host: "127.0.0.1", Port: port, ClickHouseProtocol: ClickHouseHTTP, ReadOnly: true}
+			w := wire{who: newSendsAs(cfg), engine: ClickHouse, statements: tc.stmts}
+			pool, err := (clickhouseEngine{}).open(context.Background(), cfg, endpoint{host: "127.0.0.1", port: port, serverName: "127.0.0.1"}, nil, w)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.sql.Close()
+
+			// During open(), ONLY the readonly probe may have run; no OnConnect
+			// statement may have run on the probe connection.
+			mu.Lock()
+			afterOpen := slices.Clone(reqs)
+			mu.Unlock()
+			if len(afterOpen) != 1 || !strings.Contains(afterOpen[0].query, "getSetting('readonly')") || afterOpen[0].readonly != tc.wantProbeRO {
+				t.Fatalf("after open: got %+v, want only readonly probe with readonly=%q", afterOpen, tc.wantProbeRO)
+			}
+
+			// First statement on the opened pool triggers OnConnect.Statements
+			// (if any) with the final pool's readonly setting.
+			if _, err := pool.sql.ExecContext(context.Background(), "SELECT 1"); err != nil {
+				t.Fatal(err)
+			}
+			mu.Lock()
+			all := slices.Clone(reqs)
+			gotHellos := hellos
+			mu.Unlock()
+			if gotHellos != tc.wantHellos {
+				t.Fatalf("server hellos = %d, want %d (reqs: %+v)", gotHellos, tc.wantHellos, all)
+			}
+			if len(tc.stmts) > 0 {
+				if len(all) < 3 || !strings.Contains(all[1].query, "SET max_threads = 2") || all[1].readonly != tc.wantStmtRO {
+					t.Fatalf("statements on final pool: %+v, want SET max_threads = 2 with readonly=%q", all, tc.wantStmtRO)
+				}
+			} else if len(all) != 2 || all[1].readonly != "" {
+				t.Fatalf("reused probe pool: %+v", all)
 			}
 		})
 	}

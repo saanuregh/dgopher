@@ -110,10 +110,24 @@ func TestSQLServerSqlpackageRun(t *testing.T) {
 	for _, c := range []Config{
 		{Engine: SQLServer, Host: "db", User: "ada", Password: `a"b`},
 		{Engine: SQLServer, Host: "db", User: "ada", Password: `a\b`},
+		{Engine: SQLServer, Host: "db", User: "ada", Password: "a\rb"},
+		{Engine: SQLServer, Host: "db", User: "ada", Password: "a\nb"},
+		{Engine: SQLServer, Host: "db", User: "ada", Password: "a\x00b"},
+		{Engine: SQLServer, Host: "db", User: "ada\r", Password: "x"},
 		{Engine: SQLServer, Host: "db", User: "ada", Password: "x", TLS: TLSVerifyFull, CAFile: "/ca.pem"},
 	} {
 		if _, err := sqlpackageRun(c, "db", 1433, "Export", "/tmp/a.bacpac", "db", ""); err == nil {
 			t.Errorf("%+v: no refusal", c)
+		}
+	}
+	for _, badHost := range []string{"", "db;Encrypt=False", "db,1433", "db'x", `db"x`, `db\x`, "db host", "db\thost", "db\rhost", "db\nhost", "db\x00host", "db\x7fhost"} {
+		if _, err := sqlpackageRun(Config{Engine: SQLServer, Host: "db", User: "ada", Password: "x"}, badHost, 1433, "Export", "/tmp/a.bacpac", "db", ""); err == nil {
+			t.Errorf("host %q: no refusal", badHost)
+		}
+	}
+	for _, badToken := range []string{"tok\r\n/Other:1", "tok\x00x"} {
+		if _, err := sqlpackageRun(token, "x.database.windows.net", 1433, "Export", "/tmp/a.bacpac", "db", badToken); err == nil {
+			t.Errorf("token %q: no refusal", badToken)
 		}
 	}
 }

@@ -48,7 +48,7 @@ func (postgresEngine) ListAccounts(ctx context.Context, q Querier) ([]Account, e
 func listPostgresAccounts(ctx context.Context, q Querier, which string) ([]Account, error) {
 	return scanAll(ctx, q, `SELECT r.rolname, r.rolcanlogin, r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolreplication, r.rolbypassrls,
   r.rolconnlimit, coalesce(r.rolvaliduntil::text, ''),
-  coalesce((SELECT string_agg(b.rolname, ',' ORDER BY b.rolname) FROM pg_auth_members m JOIN pg_roles b ON b.oid = m.roleid WHERE m.member = r.oid), '')
+  coalesce((SELECT string_agg(b.rolname, chr(31) ORDER BY b.rolname) FROM pg_auth_members m JOIN pg_roles b ON b.oid = m.roleid WHERE m.member = r.oid), '')
 FROM pg_roles r WHERE `+which+` ORDER BY r.rolname`, nil, func(scan func(...any) error) (Account, error) {
 		var a Account
 		var login, super, createDB, createRole, replication, bypass bool

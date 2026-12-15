@@ -268,12 +268,15 @@ func sqlpackagePlan(ctx context.Context, d *DB, action, file, database string) (
 // Import from it, on a database of the server cfg names, reached at host
 // and port. Its connection string, which holds the password, or the
 // token, goes in its file of arguments: sqlpackage reads a password
-// nowhere else but its command line. That file cannot hold a " or a \,
-// which sqlpackage reads as quoting.
+// nowhere else but its command line. That file cannot hold a ", \,
+// newline or NUL byte, which sqlpackage reads as quoting or line ends.
 func sqlpackageRun(cfg Config, host string, port int, action, file, database, token string) (ToolRun, error) {
 	if cfg.TLS == TLSVerifyFull && cfg.CAFile != "" {
 		return ToolRun{}, errors.New("sqlpackage checks the server's certificate against the system's certificate authorities only, " +
 			"not the connection's CA file: add the CA to the system's, or back up to a file on the server")
+	}
+	if host == "" || strings.ContainsAny(host, ";,'\"\\") || strings.ContainsFunc(host, func(r rune) bool { return r <= 0x20 || r == 0x7f }) {
+		return ToolRun{}, fmt.Errorf("sqlpackage cannot connect to host %q in a connection string", host)
 	}
 	value := func(v string) string { return "'" + strings.ReplaceAll(v, "'", "''") + "'" }
 	encrypt := "Encrypt=False;TrustServerCertificate=True"
@@ -295,8 +298,8 @@ func sqlpackageRun(cfg Config, host string, port int, action, file, database, to
 	default:
 		conn += ";User ID=" + value(cfg.User) + ";Password=" + value(cfg.Password)
 	}
-	if strings.ContainsAny(conn+token, "\"\\\n") {
-		return ToolRun{}, errors.New(`sqlpackage cannot be given a password, user or database holding " or \ in the file of arguments DGopher passes it, ` +
+	if strings.ContainsAny(conn+token, "\"\\\r\n\x00") {
+		return ToolRun{}, errors.New(`sqlpackage cannot be given a password, user or database holding ", \, a newline or a NUL byte in the file of arguments DGopher passes it, ` +
 			`never its command line: back up to a file on the server instead`)
 	}
 	side, fileArg := "Source", "/TargetFile:"

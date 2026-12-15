@@ -8,8 +8,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -132,43 +134,104 @@ func (oracleEngine) open(_ context.Context, cfg Config, ep endpoint, tc *tls.Con
 	return openedPool{sql: sql.OpenDB(w.connector(c)), tls: c.tls}, nil
 }
 
+// parseOracleURLBool reads a boolean value for Oracle's SSL and SSL VERIFY
+// URL parameters, accepting only go-ora's recognized words and failing
+// closed on empty or unknown values.
+func parseOracleURLBool(key, v string) (bool, error) {
+	switch strings.ToLower(v) {
+	case "true", "enable", "enabled":
+		return true, nil
+	case "false", "disable", "disabled":
+		return false, nil
+	default:
+		return false, fmt.Errorf("unknown %s=%s in the URL", key, v)
+	}
+}
+
+type oracleURLParam[T comparable] struct {
+	set  bool
+	val  T
+	from string
+}
+
+func (p *oracleURLParam[T]) record(key, raw string, val T) error {
+	if p.set {
+		if val != p.val {
+			return fmt.Errorf("the URL's %s=%s disagrees with %s", key, raw, p.from)
+		}
+		return nil
+	}
+	p.set, p.val, p.from = true, val, key+"="+raw
+	return nil
+}
+
 // readURL reads what an oracle:// URL, as go-ora writes it, says besides
 // host, port and user: the path is the service; SID, SSL, SSL VERIFY and
 // WALLET are parameters. Any other parameter is refused, rather than
 // dropped, as DBA PRIVILEGE, which would log in otherwise.
 func (oracleEngine) readURL(cfg *Config, u *url.URL) error {
 	cfg.Database = strings.Trim(u.Path, "/")
-	on := func(v string) bool {
-		return oracleEngine{}.urlTLSParameters()["ssl"][strings.ToLower(v)] == TLSVerifyFull
+	var (
+		sid, wallet oracleURLParam[string]
+		ssl, verify oracleURLParam[bool]
+	)
+	recordBool := func(p *oracleURLParam[bool], key string, values []string) error {
+		for _, v := range values {
+			b, err := parseOracleURLBool(key, v)
+			if err != nil {
+				return err
+			}
+			if err := p.record(key, v, b); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
-	ssl, verify := cfg.TLS == TLSVerifyFull, ""
-	for key, values := range u.Query() {
-		value := values[len(values)-1]
+	q := u.Query()
+	for _, key := range slices.Sorted(maps.Keys(q)) {
+		values := q[key]
 		switch strings.ToUpper(key) {
 		case "SID":
-			if cfg.Database != "" {
-				return fmt.Errorf("the URL names both a service, %s, and a SID, %s", cfg.Database, value)
+			for _, v := range values {
+				if !sid.set && cfg.Database != "" {
+					return fmt.Errorf("the URL names both a service, %s, and a SID, %s", cfg.Database, v)
+				}
+				if err := sid.record(key, v, v); err != nil {
+					return err
+				}
+				cfg.Database, cfg.Oracle.SID = v, true
 			}
-			cfg.Database, cfg.Oracle.SID = value, true
 		case "SSL":
-			if key != "ssl" {
-				ssl = on(value)
+			if err := recordBool(&ssl, key, values); err != nil {
+				return err
 			}
 		case "SSL VERIFY":
-			verify = value
+			if err := recordBool(&verify, key, values); err != nil {
+				return err
+			}
 		case "WALLET":
-			cfg.Oracle.Wallet = value
+			for _, v := range values {
+				if err := wallet.record(key, v, v); err != nil {
+					return err
+				}
+				cfg.Oracle.Wallet = v
+			}
 		default:
 			return fmt.Errorf("the URL's %s is not supported: DGopher connects with host, port, service or SID, user, password, SSL and WALLET", key)
 		}
 	}
-	switch {
-	case ssl && verify != "" && !on(verify):
-		cfg.TLS = TLSRequire
-	case ssl:
-		cfg.TLS = TLSVerifyFull
-	case verify != "":
+	if verify.set && (!ssl.set || !ssl.val) {
 		return errors.New("the URL's SSL VERIFY needs SSL=TRUE")
+	}
+	if ssl.set {
+		switch {
+		case !ssl.val:
+			cfg.TLS = TLSDisable
+		case verify.set && !verify.val:
+			cfg.TLS = TLSRequire
+		default:
+			cfg.TLS = TLSVerifyFull
+		}
 	}
 	return nil
 }

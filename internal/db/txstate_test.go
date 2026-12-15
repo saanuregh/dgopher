@@ -3,11 +3,13 @@ package db
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"io"
 	"net"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/duckdb/duckdb-go/v2"
@@ -601,5 +603,124 @@ func BenchmarkCommitsImplicitlyLargeInsert(b *testing.B) {
 		if CommitsImplicitly(MySQL, insert) {
 			b.Fatal("an INSERT commits")
 		}
+	}
+}
+
+type failRollbackConnector struct {
+	inner driver.Connector
+	mu    sync.Mutex
+	err   error
+}
+
+func (c *failRollbackConnector) setErr(err error) {
+	c.mu.Lock()
+	c.err = err
+	c.mu.Unlock()
+}
+
+func (c *failRollbackConnector) getErr() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+
+func (c *failRollbackConnector) Driver() driver.Driver { return c.inner.Driver() }
+
+func (c *failRollbackConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	dc, err := c.inner.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &failRollbackConn{Conn: dc, ctl: c}, nil
+}
+
+type failRollbackConn struct {
+	driver.Conn
+	ctl *failRollbackConnector
+}
+
+func (c *failRollbackConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	if strings.EqualFold(strings.TrimSpace(query), "ROLLBACK") {
+		if err := c.ctl.getErr(); err != nil {
+			return nil, err
+		}
+	}
+	return c.Conn.(driver.ExecerContext).ExecContext(ctx, query, args)
+}
+
+func (c *failRollbackConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	return c.Conn.(driver.QueryerContext).QueryContext(ctx, query, args)
+}
+
+func TestFailedTxCommitRollbackError(t *testing.T) {
+	ctx := context.Background()
+	raw, err := duckdb.NewConnector("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	ctl := &failRollbackConnector{inner: raw}
+	sqldb := sql.OpenDB(ctl)
+	sqldb.SetMaxOpenConns(1)
+	defer sqldb.Close()
+	d := &DB{Config: Config{Name: "duck-rb", Engine: DuckDB}, Dialect: DialectOf(DuckDB), SQL: sqldb, single: true}
+	s, err := d.Session(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	enterFailed := func() {
+		t.Helper()
+		if err := s.Begin(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Exec(ctx, "SELEC 1"); err == nil {
+			t.Fatal("bad SQL succeeded")
+		}
+		if s.Tx() != TxFailed {
+			t.Fatalf("Tx = %v, want TxFailed", s.Tx())
+		}
+	}
+
+	// Server error during rollback is propagated rather than masked as ErrTxFailed.
+	enterFailed()
+	serverErr := errors.New("rollback refused by server")
+	ctl.setErr(serverErr)
+	if err := s.Commit(ctx); !errors.Is(err, serverErr) || errors.Is(err, ErrTxFailed) || !strings.Contains(err.Error(), "rolling it back failed") {
+		t.Fatalf("Commit rollback failure = %v, want wrapped serverErr (not ErrTxFailed)", err)
+	}
+	if _, err := s.ExecTransactionControl(ctx, "COMMIT"); !errors.Is(err, serverErr) || errors.Is(err, ErrTxFailed) || !strings.Contains(err.Error(), "rolling it back failed") {
+		t.Fatalf("ExecTransactionControl(COMMIT) rollback failure = %v, want wrapped serverErr (not ErrTxFailed)", err)
+	}
+
+	// Successful rollback still returns ErrTxFailed in both Commit and ExecTransactionControl.
+	ctl.setErr(nil)
+	if err := s.Commit(ctx); !errors.Is(err, ErrTxFailed) {
+		t.Fatalf("Commit on TxFailed = %v, want ErrTxFailed", err)
+	}
+	enterFailed()
+	if _, err := s.ExecTransactionControl(ctx, "COMMIT"); !errors.Is(err, ErrTxFailed) {
+		t.Fatalf("ExecTransactionControl(COMMIT) on TxFailed = %v, want ErrTxFailed", err)
+	}
+
+	// Non-single connection losing the connection on ROLLBACK propagates ErrTxLost.
+	fileDB, err := Open(ctx, sqliteFile(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fileDB.Close()
+	fs, err := fileDB.Session(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fs.Close()
+	fs.mu.Lock()
+	fs.q = &failOnSQLRunner{runner: fs.q, failSubstr: "ROLLBACK", failErr: driver.ErrBadConn}
+	fs.db.Config.Engine = DuckDB // force verb-based TxFailed on non-single session
+	fs.verbs = txByVerbs{tx: TxFailed}
+	fs.mu.Unlock()
+	if err := fs.Commit(ctx); !errors.Is(err, ErrTxLost) || errors.Is(err, ErrTxFailed) {
+		t.Fatalf("non-single Commit rollback ErrBadConn = %v, want wrapped ErrTxLost (not ErrTxFailed)", err)
 	}
 }
