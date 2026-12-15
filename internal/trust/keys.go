@@ -8,7 +8,6 @@ package trust
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -63,9 +62,9 @@ func (c *canonical) sliceField(xs []string) {
 // with a cloud identity it was not typed for.
 func KeychainKey(cfg *db.Config, what string) string {
 	if strings.HasPrefix(what, "ssh-") {
-		return keyOf(cfg, what, canonicalHeader+sshWhere(cfg)+jumpWhere(cfg)+proxyWhere(cfg))
+		return keyOf(cfg, what, canonicalHeader+sshWhere(cfg)+jumpWhere(cfg)+proxyWhere(cfg), 16)
 	}
-	return keyOf(cfg, what, canonicalHeader+serverWhere(cfg)+clientCertWhere(cfg)+jumpWhere(cfg)+proxyWhere(cfg)+identityWhere(cfg)+oracleWalletWhere(cfg)+mongoAuthWhere(cfg))
+	return keyOf(cfg, what, canonicalHeader+serverWhere(cfg)+clientCertWhere(cfg)+jumpWhere(cfg)+proxyWhere(cfg)+identityWhere(cfg)+oracleWalletWhere(cfg)+mongoAuthWhere(cfg), 16)
 }
 
 // V1KeychainKey is the 48-bit pre-v2 keychain key of cfg, returned only
@@ -79,9 +78,9 @@ func V1KeychainKey(cfg *db.Config, what string) (string, bool) {
 		return "", false
 	}
 	if strings.HasPrefix(what, "ssh-") {
-		return v1KeyOf(cfg, what, v1SSHWhere(cfg)+v1JumpWhere(cfg)+v1ProxyWhere(cfg)), true
+		return keyOf(cfg, what, v1SSHWhere(cfg)+v1JumpWhere(cfg)+v1ProxyWhere(cfg), 6), true
 	}
-	return v1KeyOf(cfg, what, v1ServerWhere(cfg)+v1ClientCertWhere(cfg)+v1JumpWhere(cfg)+v1ProxyWhere(cfg)+v1IdentityWhere(cfg)+v1OracleWalletWhere(cfg)+v1MongoAuthWhere(cfg)), true
+	return keyOf(cfg, what, v1ServerWhere(cfg)+v1ClientCertWhere(cfg)+v1JumpWhere(cfg)+v1ProxyWhere(cfg)+v1IdentityWhere(cfg)+v1OracleWalletWhere(cfg)+v1MongoAuthWhere(cfg), 6), true
 }
 
 // BaseKeychainKey is the v2 keychain key of cfg without the proxy, client
@@ -91,9 +90,9 @@ func V1KeychainKey(cfg *db.Config, what string) (string, bool) {
 // password again.
 func BaseKeychainKey(cfg *db.Config, what string) string {
 	if strings.HasPrefix(what, "ssh-") {
-		return keyOf(cfg, what, canonicalHeader+sshWhere(cfg))
+		return keyOf(cfg, what, canonicalHeader+sshWhere(cfg), 16)
 	}
-	return keyOf(cfg, what, canonicalHeader+serverWhere(cfg))
+	return keyOf(cfg, what, canonicalHeader+serverWhere(cfg), 16)
 }
 
 // LegacyKeychainKey is the key a secret was kept under before the client
@@ -102,9 +101,9 @@ func BaseKeychainKey(cfg *db.Config, what string) string {
 // for a clean connection without them.
 func LegacyKeychainKey(cfg *db.Config, what string) string {
 	if strings.HasPrefix(what, "ssh-") {
-		return v1KeyOf(cfg, what, v1SSHWhere(cfg))
+		return keyOf(cfg, what, v1SSHWhere(cfg), 6)
 	}
-	return v1KeyOf(cfg, what, v1ServerWhere(cfg))
+	return keyOf(cfg, what, v1ServerWhere(cfg), 6)
 }
 
 // SecretNames are what a connection keeps in the keychain, as
@@ -128,18 +127,11 @@ func sshWhere(cfg *db.Config) string {
 	return string(c)
 }
 
-// keyOf is the 128-bit keychain key of a secret of a connection that goes
-// where says.
-func keyOf(cfg *db.Config, what, where string) string {
+// keyOf is the keychain key of a secret of a connection that goes where
+// says, using hashBytes of its SHA-256 digest (16 for v2, 6 for v1).
+func keyOf(cfg *db.Config, what, where string, hashBytes int) string {
 	sum := sha256.Sum256([]byte(where))
-	return "conn/" + cfg.ID + "/" + hex.EncodeToString(sum[:16]) + "/" + what
-}
-
-// v1KeyOf is the pre-v2 48-bit keychain key kept for V1KeychainKey and
-// LegacyKeychainKey.
-func v1KeyOf(cfg *db.Config, what, where string) string {
-	sum := sha256.Sum256([]byte(where))
-	return "conn/" + cfg.ID + "/" + hex.EncodeToString(sum[:6]) + "/" + what
+	return "conn/" + cfg.ID + "/" + hex.EncodeToString(sum[:hashBytes]) + "/" + what
 }
 
 // serverWhere is the server a connection's password goes to, and its SSH
@@ -327,8 +319,42 @@ func onConnectWhere(cfg *db.Config) string {
 // Pre-v2 framing helpers kept verbatim for LegacyKeychainKey, V1KeychainKey
 // and V1Fingerprint.
 
+type v1Builder []byte
+
+func (b *v1Builder) raw(s string) { *b = append(*b, s...) }
+
+func (b *v1Builder) sep(s string) {
+	*b = append(*b, '|')
+	*b = append(*b, s...)
+}
+
+func (b *v1Builder) sepInt(n int) {
+	*b = append(*b, '|')
+	*b = strconv.AppendInt(*b, int64(n), 10)
+}
+
+func (b *v1Builder) sepBool(v bool) {
+	if v {
+		*b = append(*b, "|true"...)
+	} else {
+		*b = append(*b, "|false"...)
+	}
+}
+
+func (b *v1Builder) sepQuote(s string) {
+	*b = append(*b, '|')
+	q := strconv.Quote(s)
+	*b = append(*b, q...)
+}
+
 func v1SSHWhere(cfg *db.Config) string {
-	return fmt.Sprintf("ssh|%s|%d|%s|%s", cfg.SSH.Host, cfg.SSH.Port, cfg.SSH.User, cfg.SSH.KeyPath)
+	var b v1Builder
+	b.raw("ssh")
+	b.sep(cfg.SSH.Host)
+	b.sepInt(cfg.SSH.Port)
+	b.sep(cfg.SSH.User)
+	b.sep(cfg.SSH.KeyPath)
+	return string(b)
 }
 
 func v1ServerWhere(cfg *db.Config) string {
@@ -336,18 +362,39 @@ func v1ServerWhere(cfg *db.Config) string {
 }
 
 func v1AddressWhere(cfg *db.Config) string {
-	return fmt.Sprintf("%s|%s|%d|%s|%s", cfg.Engine, cfg.Host, cfg.Port, cfg.User, cfg.Database)
+	var b v1Builder
+	b.raw(string(cfg.Engine))
+	b.sep(cfg.Host)
+	b.sepInt(cfg.Port)
+	b.sep(cfg.User)
+	b.sep(cfg.Database)
+	return string(b)
 }
 
 func v1TunnelWhere(cfg *db.Config) string {
-	return fmt.Sprintf("%v|%s|%d|%s", cfg.SSH.Enabled, cfg.SSH.Host, cfg.SSH.Port, cfg.SSH.User)
+	var b v1Builder
+	if cfg.SSH.Enabled {
+		b.raw("true")
+	} else {
+		b.raw("false")
+	}
+	b.sep(cfg.SSH.Host)
+	b.sepInt(cfg.SSH.Port)
+	b.sep(cfg.SSH.User)
+	return string(b)
 }
 
 func v1RedisWhere(cfg *db.Config) string {
 	if cfg.Redis == (db.RedisConfig{}) {
 		return ""
 	}
-	return fmt.Sprintf("|redis|%s|%s|%s|%s", cfg.Redis.Mode, cfg.Redis.Nodes, cfg.Redis.Master, cfg.Redis.SentinelUser)
+	var b v1Builder
+	b.sep("redis")
+	b.sep(string(cfg.Redis.Mode))
+	b.sep(cfg.Redis.Nodes)
+	b.sep(cfg.Redis.Master)
+	b.sep(cfg.Redis.SentinelUser)
+	return string(b)
 }
 
 func v1MongoWhere(cfg *db.Config) string {
@@ -355,7 +402,12 @@ func v1MongoWhere(cfg *db.Config) string {
 	if !cfg.Engine.IsDocument() || !m.SRV && len(m.Hosts) == 0 && m.ReplicaSet == "" {
 		return ""
 	}
-	return fmt.Sprintf("|mongo|%v|%q|%q", m.SRV, strings.Join(m.Hosts, ","), m.ReplicaSet)
+	var b v1Builder
+	b.sep("mongo")
+	b.sepBool(m.SRV)
+	b.sepQuote(strings.Join(m.Hosts, ","))
+	b.sepQuote(m.ReplicaSet)
+	return string(b)
 }
 
 func v1MongoAuthWhere(cfg *db.Config) string {
@@ -366,21 +418,33 @@ func v1MongoAuthWhere(cfg *db.Config) string {
 	if m.AuthMechanism == "" && m.AuthSource == "" && !m.DirectConnection {
 		return ""
 	}
-	return fmt.Sprintf("|auth|%q|%q|%v", m.AuthMechanism, m.AuthSource, m.DirectConnection)
+	var b v1Builder
+	b.sep("auth")
+	b.sepQuote(m.AuthMechanism)
+	b.sepQuote(m.AuthSource)
+	b.sepBool(m.DirectConnection)
+	return string(b)
 }
 
 func v1ClientCertWhere(cfg *db.Config) string {
 	if cfg.CertFile == "" {
 		return ""
 	}
-	return fmt.Sprintf("|cert|%q|%q", cfg.CertFile, cfg.KeyFile)
+	var b v1Builder
+	b.sep("cert")
+	b.sepQuote(cfg.CertFile)
+	b.sepQuote(cfg.KeyFile)
+	return string(b)
 }
 
 func v1OracleWalletWhere(cfg *db.Config) string {
 	if cfg.Oracle.Wallet == "" {
 		return ""
 	}
-	return fmt.Sprintf("|oracle-wallet|%q", cfg.Oracle.Wallet)
+	var b v1Builder
+	b.sep("oracle-wallet")
+	b.sepQuote(cfg.Oracle.Wallet)
+	return string(b)
 }
 
 func v1CertPinWhere(cfg *db.Config) string {
@@ -394,7 +458,10 @@ func v1JumpWhere(cfg *db.Config) string {
 	if !cfg.SSH.Enabled || cfg.SSH.Jump == "" {
 		return ""
 	}
-	return fmt.Sprintf("|jump|%q", cfg.SSH.Jump)
+	var b v1Builder
+	b.sep("jump")
+	b.sepQuote(cfg.SSH.Jump)
+	return string(b)
 }
 
 func v1ProxyWhere(cfg *db.Config) string {
@@ -402,14 +469,26 @@ func v1ProxyWhere(cfg *db.Config) string {
 		return ""
 	}
 	p := cfg.Proxy
-	return fmt.Sprintf("|proxy|%s|%s|%d|%s", p.Kind, p.Host, p.Port, p.User)
+	var b v1Builder
+	b.sep("proxy")
+	b.sep(p.Kind)
+	b.sep(p.Host)
+	b.sepInt(p.Port)
+	b.sep(p.User)
+	return string(b)
 }
 
 func v1IdentityWhere(cfg *db.Config) string {
 	if cfg.Identity == "" && !cfg.ClearTextPassword {
 		return ""
 	}
-	return fmt.Sprintf("|identity|%s|%s|%s|%v", cfg.Identity, cfg.IdentityRegion, cfg.IdentityProfile, cfg.ClearTextPassword)
+	var b v1Builder
+	b.sep("identity")
+	b.sep(string(cfg.Identity))
+	b.sep(cfg.IdentityRegion)
+	b.sep(cfg.IdentityProfile)
+	b.sepBool(cfg.ClearTextPassword)
+	return string(b)
 }
 
 func v1OnConnectWhere(cfg *db.Config) string {
@@ -417,7 +496,15 @@ func v1OnConnectWhere(cfg *db.Config) string {
 	if o == (db.OnConnect{}) {
 		return ""
 	}
-	return fmt.Sprintf("|onconnect|%q|%v|%q|%d|%q|%q", o.Before, o.KeepRunning, o.ReadyAt, o.ReadyWithin, o.After, o.Statements)
+	var b v1Builder
+	b.sep("onconnect")
+	b.sepQuote(o.Before)
+	b.sepBool(o.KeepRunning)
+	b.sepQuote(o.ReadyAt)
+	b.sepInt(o.ReadyWithin)
+	b.sepQuote(o.After)
+	b.sepQuote(o.Statements)
+	return string(b)
 }
 
 func hasPipe(xs ...string) bool {

@@ -3,7 +3,6 @@ package trust
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"slices"
 
 	"dgopher/internal/db"
@@ -51,9 +50,28 @@ func V1Fingerprint(cfg *db.Config, projectDir string) (string, bool) {
 	if !v1FingerprintClean(cfg, projectDir) {
 		return "", false
 	}
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%s|%s|%q|%s|%q|%s|%q|%q%s", projectDir, cfg.ID, v1AddressWhere(cfg), cfg.TLS, cfg.CAFile,
-		v1TunnelWhere(cfg), cfg.SSH.KeyPath, cfg.PasswordEnv, cfg.PasswordCommand, cfg.SSH.PasswordCommand,
-		v1RedisWhere(cfg)+v1MongoWhere(cfg)+v1ClientCertWhere(cfg)+v1CertPinWhere(cfg)+v1JumpWhere(cfg)+v1ProxyWhere(cfg)+v1IdentityWhere(cfg)+v1OnConnectWhere(cfg)+v1OracleWalletWhere(cfg)+v1MongoAuthWhere(cfg))))
+	var b v1Builder
+	b.raw(projectDir)
+	b.sep(cfg.ID)
+	b.sep(v1AddressWhere(cfg))
+	b.sep(string(cfg.TLS))
+	b.sepQuote(cfg.CAFile)
+	b.sep(v1TunnelWhere(cfg))
+	b.sepQuote(cfg.SSH.KeyPath)
+	b.sep(cfg.PasswordEnv)
+	b.sepQuote(cfg.PasswordCommand)
+	b.sepQuote(cfg.SSH.PasswordCommand)
+	b.raw(v1RedisWhere(cfg))
+	b.raw(v1MongoWhere(cfg))
+	b.raw(v1ClientCertWhere(cfg))
+	b.raw(v1CertPinWhere(cfg))
+	b.raw(v1JumpWhere(cfg))
+	b.raw(v1ProxyWhere(cfg))
+	b.raw(v1IdentityWhere(cfg))
+	b.raw(v1OnConnectWhere(cfg))
+	b.raw(v1OracleWalletWhere(cfg))
+	b.raw(v1MongoAuthWhere(cfg))
+	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:]), true
 }
 
