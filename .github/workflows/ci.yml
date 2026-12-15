@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -75,15 +76,48 @@ jobs:
       - name: Race tests
         run: go test -race -timeout 15m $(go list ./... | grep -v '^dgopher/internal/app$')
 
+  race-app:
+    name: race-app (${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    env:
+      CGO_ENABLED: "1" # DuckDB
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Race tests (internal/app shard ${{ matrix.shard }})
+        run: |
+          set -euo pipefail
+          list=$(go test -race -list . ./internal/app)
+          tests=$(printf '%s\n' "$list" | grep -E '^(Test|Example|Fuzz)' | awk -v s="${{ matrix.shard }}" '(NR - 1) % 4 == s' | paste -sd'|' -)
+          if [ -z "$tests" ]; then
+            echo "No tests assigned to shard ${{ matrix.shard }}" >&2
+            exit 1
+          fi
+          go test -race -timeout 15m -run "^(${tests})$" ./internal/app
+
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-26]
+        include:
+          - { os: ubuntu-24.04 }
+          # DGopher's windows all show native UI: leave WebView2 out.
+          - { os: windows-2025, goflags: -tags=mygo_nowebview }
+          - { os: macos-26 }
     env:
       CGO_ENABLED: "1" # DuckDB
+      GOFLAGS: ${{ matrix.goflags }}
     defaults:
       run:
         shell: bash
