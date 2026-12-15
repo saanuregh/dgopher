@@ -3,11 +3,127 @@ package chart
 import (
 	"math"
 	"strconv"
+	"time"
 
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
 )
+
+// clampAdd adds two finite values and saturates at ±MaxFloat64 instead of
+// overflowing to ±Inf.
+func clampAdd(a, b float64) float64 {
+	s := a + b
+	if math.IsInf(s, 1) {
+		return math.MaxFloat64
+	}
+	if math.IsInf(s, -1) {
+		return -math.MaxFloat64
+	}
+	return s
+}
+
+// frac is v's position along [lo, hi], halved first so wide finite ranges
+// stay finite and degenerate ranges return 0.5 instead of NaN.
+func frac(v, lo, hi float64) float64 {
+	span := hi/2 - lo/2
+	if span == 0 || math.IsNaN(span) || math.IsInf(span, 0) {
+		return 0.5
+	}
+	f := (v/2 - lo/2) / span
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0.5
+	}
+	return f
+}
+
+// maxTicks bounds the ticks of an axis, whatever its range.
+const maxTicks = 64
+
+// niceTicks returns about n round values covering [lo, hi]: at least two,
+// at most maxTicks, for any finite range.
+func niceTicks(lo, hi float64, n int) []float64 {
+	if math.IsNaN(lo) || math.IsNaN(hi) || math.IsInf(lo, 0) || math.IsInf(hi, 0) {
+		return []float64{0, 1}
+	}
+	if lo > hi {
+		lo, hi = hi, lo
+	}
+	if hi == lo {
+		if next := lo + 1; !math.IsInf(next, 0) {
+			hi = next
+		}
+	}
+	n = min(max(n, 1), maxTicks-3)
+	// Halving first keeps the width of the widest ranges finite; the floor
+	// keeps a step that float64 can still add to the bounds.
+	raw := (hi/2 - lo/2) / float64(n) * 2
+	raw = max(raw, max(math.Abs(lo), math.Abs(hi))*1e-12, 1e-300)
+	mag := math.Pow(10, math.Floor(math.Log10(raw)))
+	step := mag
+	for _, m := range []float64{1, 2, 2.5, 5, 10} {
+		if raw <= m*mag {
+			step = m * mag
+			break
+		}
+	}
+	if hi-lo < step {
+		if next := lo + step; !math.IsInf(next, 0) {
+			hi = next
+		}
+	}
+	// From a tick at or under lo to one at or over hi, so that the axis
+	// holds the highest value under a line of its own. Each tick is its
+	// index times the step, so that no sum stalls on a large value.
+	var out []float64
+	first, last := math.Floor(lo/step), math.Ceil(hi/step-0.001)
+	for k := first; k <= last && len(out) < maxTicks; k++ {
+		v := k * step
+		if math.IsInf(v, 0) {
+			if k > 0 {
+				break
+			}
+			continue
+		}
+		out = append(out, v)
+	}
+	if len(out) < 2 {
+		return []float64{lo, hi}
+	}
+	return out
+}
+
+func fmtNumber(v float64) string {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return ""
+	}
+	short := func(x float64) string {
+		return strconv.FormatFloat(math.Round(x*10)/10, 'f', -1, 64)
+	}
+	a := math.Abs(v)
+	switch {
+	case a >= 1e9:
+		return short(v/1e9) + "B"
+	case a >= 1e6:
+		return short(v/1e6) + "M"
+	case a >= 1e4:
+		return short(v/1e3) + "k"
+	}
+	return strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64)
+}
+
+func fmtAxisTime(ms float64, span float64) string {
+	t := time.UnixMilli(int64(ms))
+	switch {
+	case span > 2*365*24*3600e3:
+		return t.Format("2006")
+	case span > 60*24*3600e3:
+		return t.Format("Jan 2006")
+	case span > 2*24*3600e3:
+		return t.Format("Jan 2")
+	}
+	return t.Format("15:04")
+}
 
 // xyPlot is one paint of a chart on x and y axes: its points, the area
 // they are drawn in and the scales that place them there.
@@ -80,7 +196,7 @@ func stackSides(kind int, names []string, pts []chartPoint) []bool {
 			sum := 0.0
 			for _, pt := range pts {
 				if pt.ok[j] {
-					sum += pt.ys[j]
+					sum = clampAdd(sum, pt.ys[j])
 				}
 			}
 			below[j] = sum < 0
@@ -107,28 +223,29 @@ func (g *xyPlot) yRange() (lo, hi float64, ok bool) {
 			switch {
 			case !pt.ok[j]:
 			case stacked(g.kind) && !g.side(i, j):
-				up += pt.ys[j]
+				up = clampAdd(up, pt.ys[j])
 				lo, hi = min(lo, up), max(hi, up)
 			case stacked(g.kind):
-				down += pt.ys[j]
+				down = clampAdd(down, pt.ys[j])
 				lo, hi = min(lo, down), max(hi, down)
 			default:
 				lo, hi = min(lo, pt.ys[j]), max(hi, pt.ys[j])
 			}
 		}
 	}
-	return lo, hi, !math.IsInf(lo, 1)
+	ok = !math.IsInf(lo, 0) && !math.IsInf(hi, 0) && !math.IsNaN(lo) && !math.IsNaN(hi)
+	return lo, hi, ok
 }
 
 func (g *xyPlot) yOf(v float64) float32 {
-	return g.plot.Y + g.plot.H - float32((v-g.lo)/(g.hi-g.lo))*g.plot.H
+	return g.plot.Y + g.plot.H - float32(frac(v, g.lo, g.hi))*g.plot.H
 }
 
 // xOf is the x position of point i: a band per row for bars and
 // categories, else a continuous scale.
 func (g *xyPlot) xOf(i int) float32 {
 	if g.continuous {
-		return g.plot.X + float32((g.pts[i].x-g.xlo)/(g.xhi-g.xlo))*g.plot.W
+		return g.plot.X + float32(frac(g.pts[i].x, g.xlo, g.xhi))*g.plot.W
 	}
 	return g.plot.X + g.band*(float32(i)+0.5)
 }
@@ -142,7 +259,7 @@ func (g *xyPlot) base(i, j int) float64 {
 	sum := 0.0
 	for k := range j {
 		if g.pts[i].ok[k] && g.side(i, k) == g.side(i, j) {
-			sum += g.pts[i].ys[k]
+			sum = clampAdd(sum, g.pts[i].ys[k])
 		}
 	}
 	return sum
@@ -187,7 +304,7 @@ func (g *xyPlot) drawAxes(r ui.Rect, ticks []float64, timeAxis bool) {
 			if tv < xlo || tv > xhi {
 				continue
 			}
-			x := plot.X + float32((tv-xlo)/(xhi-xlo))*plot.W
+			x := plot.X + float32(frac(tv, xlo, xhi))*plot.W
 			p.Text(x-12, plot.Y+plot.H+8, fmtNumber(tv), 11, muted)
 		}
 	} else {
@@ -218,7 +335,7 @@ func (g *xyPlot) drawStackedBars() {
 				continue
 			}
 			b := g.base(i, j)
-			y0, y1 := g.yOf(b), g.yOf(b+g.pts[i].ys[j])
+			y0, y1 := g.yOf(b), g.yOf(clampAdd(b, g.pts[i].ys[j]))
 			top, h := min(y0, y1), float32(math.Abs(float64(y1-y0)))
 			col := g.pointColor(i, j)
 			// A line of the surface between the parts of a stack.
@@ -247,7 +364,7 @@ func (g *xyPlot) drawAreas() {
 			top, area := new(ui.Path), new(ui.Path)
 			for k, i := range run {
 				v, _ := value(i)
-				x, y := g.xOf(i), g.yOf(g.base(i, j)+v)
+				x, y := g.xOf(i), g.yOf(clampAdd(g.base(i, j), v))
 				if k == 0 {
 					top.MoveTo(x, y)
 					area.MoveTo(x, y)

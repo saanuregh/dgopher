@@ -192,10 +192,27 @@ func (v *Vim) endChange() {
 	v.change = nil
 }
 
+const (
+	maxVimUndo      = 200
+	maxVimUndoBytes = 16 << 20
+)
+
 // snapshot keeps the text before a change, for u.
 func (v *Vim) snapshot() {
 	v.undo = append(v.undo, vimSnapshot{v.Text, v.Caret})
 	v.redo = nil
+	total := 0
+	for _, s := range v.undo {
+		total += len(s.text)
+	}
+	drop := 0
+	for len(v.undo)-drop > maxVimUndo || (len(v.undo)-drop > 1 && total > maxVimUndoBytes) {
+		total -= len(v.undo[drop].text)
+		drop++
+	}
+	if drop > 0 {
+		v.undo = slices.Clone(v.undo[drop:])
+	}
 }
 
 // run runs a command, as typed so far; it reports whether the command is
@@ -324,8 +341,10 @@ func (v *Vim) step(from, to *[]vimSnapshot) {
 		v.Message = "Nothing to undo"
 		return
 	}
-	s := (*from)[len(*from)-1]
-	*from = (*from)[:len(*from)-1]
+	last := len(*from) - 1
+	s := (*from)[last]
+	(*from)[last] = vimSnapshot{}
+	*from = (*from)[:last]
 	*to = append(*to, vimSnapshot{v.Text, v.Caret})
 	v.Text, v.Caret = s.text, v.clampNormalIn(s.text, s.caret)
 }

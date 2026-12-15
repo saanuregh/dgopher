@@ -15,9 +15,7 @@ func (v *Vim) simple(toks []string, k string, n int) bool {
 		v.yank(lineStart(v.Text, v.Caret), min(lineEnd(v.Text, lineAt(v.Text, v.Caret, n-1))+1, len(v.Text)), true)
 		return true
 	case "p", "P":
-		v.startChange(toks)
-		v.put(k == "P", n)
-		v.endChange()
+		v.put(toks, k == "P", n)
 		return true
 	}
 	v.startChange(toks)
@@ -404,17 +402,25 @@ func (v *Vim) yank(from, to int, lines bool) {
 	}
 }
 
+const maxVimPutBytes = 16 << 20
+
 // put puts the register after the caret, or before it, n times: lines go
 // below or above the caret's line.
-func (v *Vim) put(before bool, n int) {
+func (v *Vim) put(toks []string, before bool, n int) {
 	if v.ReadClipboard == nil {
 		return
 	}
-	clip := v.ReadClipboard()
-	s := strings.Repeat(clip, n)
-	if s == "" {
+	clip := strings.ReplaceAll(strings.ReplaceAll(v.ReadClipboard(), "\r\n", "\n"), "\r", "\n")
+	if len(clip) == 0 {
 		return
 	}
+	if n > 1 && n > maxVimPutBytes/len(clip) {
+		v.Message = "Paste too large"
+		return
+	}
+	v.startChange(toks)
+	defer v.endChange()
+	s := strings.Repeat(clip, n)
 	// Lines only as Vim yanked them: the clipboard may hold another's
 	// text since.
 	lines := v.lines && clip == v.yanked
