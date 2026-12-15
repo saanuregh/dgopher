@@ -1,0 +1,6 @@
+# DuckDB version must match the duckdb-go version in go.mod (Quack requires
+# matching versions on client and server). Update both wheel hashes from PyPI
+# when upgrading duckdb-go.
+duckdb==2.0.1 \
+    --hash=sha256:39ffeb136abed770a496e5592a464f18a07b1543e7ddb1ff6453215e179f1647 \
+    --hash=sha256:ba06918b64d4061bd9ed722dc10adf66f9a10f96426e2403db93a36f590ba3dc
