@@ -75,7 +75,7 @@ func NewTesterWith(view func(*ui.Context), width, height int, opts ui.TesterOpti
 func WaitFor(t *testing.T, tt *ui.Tester, what string, cond func() bool) {
 	t.Helper()
 	last := time.Now()
-	deadline := last.Add(20 * time.Second)
+	deadline := last.Add(waitTimeout)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s; texts: %q", what, tt.Texts())

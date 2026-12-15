@@ -194,6 +194,9 @@ func TestWaitingTabOneButton(t *testing.T) {
 		t.Fatal(err)
 	}
 	testutil.WaitFor(t, tt, "connecting", func() bool { return a.connecting[cn] != nil })
+	// Keep the connect in its brief window regardless of -race frame latency.
+	a.connecting[cn].started = time.Now().Add(time.Minute)
+	tt.Frame()
 	if r, ok := tt.Find("Connect"); !ok || r.X+r.W != connect.X+connect.W || r.Y != connect.Y {
 		t.Fatalf("while connecting briefly: Connect found %v at %v, was at %v", ok, r, connect)
 	}

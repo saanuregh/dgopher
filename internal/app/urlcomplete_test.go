@@ -96,7 +96,10 @@ func lakeApp(t *testing.T) (*App, *ui.Tester) {
 
 // framesFor draws frames for d, as time passes with nothing typed.
 func framesFor(tt *ui.Tester, d time.Duration) {
-	for end := time.Now().Add(d); time.Now().Before(end); {
+	for rem := d; rem > 0; {
+		adv := min(50*time.Millisecond, rem)
+		rem -= adv
+		tt.Advance(adv)
 		time.Sleep(10 * time.Millisecond)
 		tt.Frame()
 	}

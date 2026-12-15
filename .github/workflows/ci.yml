@@ -82,7 +82,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5]
     env:
       CGO_ENABLED: "1" # DuckDB
     defaults:
@@ -97,7 +97,7 @@ jobs:
         run: |
           set -euo pipefail
           list=$(go test -race -list . ./internal/app)
-          tests=$(printf '%s\n' "$list" | grep -E '^(Test|Example|Fuzz)' | awk -v s="${{ matrix.shard }}" '(NR - 1) % 4 == s' | paste -sd'|' -)
+          tests=$(printf '%s\n' "$list" | grep -E '^(Test|Example|Fuzz)' | awk -v s="${{ matrix.shard }}" '(NR - 1) % 6 == s' | paste -sd'|' -)
           if [ -z "$tests" ]; then
             echo "No tests assigned to shard ${{ matrix.shard }}" >&2
             exit 1
