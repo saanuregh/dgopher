@@ -304,3 +304,50 @@ func TestTrustPersistsNoRowsToChat(t *testing.T) {
 		t.Fatal("trustCheck did not ask after lowering NoRowsToChat")
 	}
 }
+
+// Clean v1 fingerprints are accepted by trustCheck (still enforcing
+// TrustedDetails and ProtectionDropped), promoted in place by trust, and
+// cleared alongside v2 by distrust; dirty/newly-protected configs fail
+// closed and ask again.
+func TestV1FingerprintAutoUpgradeAndDistrust(t *testing.T) {
+	t.Parallel()
+	a := newTestApp(t)
+	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "db.example.com", Port: 5432, User: "app", Database: "shop", Env: db.Production, ReadOnly: true})
+	v1, ok := trust.V1Fingerprint(&cn.Config, cn.Project.Dir)
+	if !ok {
+		t.Fatal("clean config rejected by V1Fingerprint")
+	}
+	v2 := trust.Fingerprint(&cn.Config, cn.Project.Dir)
+	a.settings.TrustedShared = []string{v1}
+
+	if ask, _ := a.trustCheck(cn); ask {
+		t.Fatal("trustCheck rejected clean v1 fingerprint")
+	}
+	// ProtectionDropped still forces ask even when v1 matches.
+	cn.Config.ReadOnly = false
+	if ask, _ := a.trustCheck(cn); !ask {
+		t.Fatal("trustCheck skipped ProtectionDropped on v1 fingerprint")
+	}
+	cn.Config.ReadOnly = true
+
+	// trust promotes v1 -> v2 in place.
+	a.trust(cn)
+	if len(a.settings.TrustedShared) != 1 || a.settings.TrustedShared[0] != v2 {
+		t.Fatalf("TrustedShared after promotion = %v, want [%s]", a.settings.TrustedShared, v2)
+	}
+
+	// distrust removes both v2 and v1.
+	a.settings.TrustedShared = []string{v2, v1}
+	a.distrust(cn)
+	if len(a.settings.TrustedShared) != 0 {
+		t.Fatalf("TrustedShared after distrust = %v, want empty", a.settings.TrustedShared)
+	}
+
+	// Dirty/newly-protected configs (AskPassword, SSH.UseAgent, ClickHouse protocol override)
+	// fail closed even if a v1 entry was present.
+	cn.Config.AskPassword = true
+	a.settings.TrustedShared = []string{v1}
+	if ask, _ := a.trustCheck(cn); !ask {
+		t.Fatal("trustCheck accepted v1 fingerprint for AskPassword=true")
+	}
+}

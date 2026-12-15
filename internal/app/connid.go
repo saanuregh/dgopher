@@ -199,43 +199,74 @@ func (a *App) hasSecrets(cfg *db.Config) bool {
 		return false
 	}
 	return slices.ContainsFunc(trust.SecretNames, func(what string) bool {
-		_, err := sec.Get(trust.KeychainKey(cfg, what))
+		v2 := trust.KeychainKey(cfg, what)
+		if _, err := sec.Get(v2); err == nil {
+			return true
+		}
+		if v1, ok := trust.V1KeychainKey(cfg, what); ok {
+			if _, err := sec.Get(v1); err == nil {
+				return true
+			}
+		}
+		if base := trust.BaseKeychainKey(cfg, what); base != v2 {
+			if _, err := sec.Get(base); err == nil {
+				return true
+			}
+		}
 		_, errOld := sec.Get(trust.LegacyKeychainKey(cfg, what))
-		return err == nil || errOld == nil
+		return errOld == nil
 	})
 }
 
 // copySecrets copies the keychain's secrets of from to the keys of to,
-// each to its like: one kept under the key of before (trust.LegacyKeychainKey)
-// goes under to's key of before, and so still asks to be typed once. It
-// returns the keys it wrote; those are removed again when one cannot be
-// copied.
+// each to its like: clean v1 keys promote to to's v2 key, while one kept
+// only under the key of before (trust.LegacyKeychainKey) goes under to's
+// key of before, and so still asks to be typed once. It returns the keys
+// it wrote; those are removed again when one cannot be copied.
 func (a *App) copySecrets(from, to *db.Config) ([]string, error) {
 	sec := a.st.Secrets()
 	if !sec.Available() {
 		return nil, nil
 	}
 	var wrote []string
-	for _, what := range trust.SecretNames {
-		keys := [][2]string{{trust.KeychainKey(from, what), trust.KeychainKey(to, what)}}
-		if old := trust.LegacyKeychainKey(from, what); old != keys[0][0] {
-			keys = append(keys, [2]string{old, trust.LegacyKeychainKey(to, what)})
+	copyOne := func(src, dst string) (bool, error) {
+		v, err := sec.Get(src)
+		if errors.Is(err, store.ErrNotFound) {
+			return false, nil
 		}
-		for _, k := range keys {
-			v, err := sec.Get(k[0])
-			if errors.Is(err, store.ErrNotFound) {
-				continue
+		if err == nil {
+			err = sec.Set(dst, v)
+		}
+		if err != nil {
+			for _, w := range wrote {
+				sec.Delete(w)
 			}
-			if err == nil {
-				err = sec.Set(k[1], v)
-			}
-			if err != nil {
-				for _, w := range wrote {
-					sec.Delete(w)
-				}
+			return false, err
+		}
+		wrote = append(wrote, dst)
+		return true, nil
+	}
+	for _, what := range trust.SecretNames {
+		v2From, v2To := trust.KeychainKey(from, what), trust.KeychainKey(to, what)
+		copied, err := copyOne(v2From, v2To)
+		if err != nil {
+			return nil, err
+		}
+		v1From, v1OK := trust.V1KeychainKey(from, what)
+		if !copied && v1OK {
+			if _, err := copyOne(v1From, v2To); err != nil {
 				return nil, err
 			}
-			wrote = append(wrote, k[1])
+		}
+		if baseFrom := trust.BaseKeychainKey(from, what); baseFrom != v2From {
+			if _, err := copyOne(baseFrom, trust.BaseKeychainKey(to, what)); err != nil {
+				return nil, err
+			}
+		}
+		if old := trust.LegacyKeychainKey(from, what); old != v2From && (!v1OK || old != v1From) {
+			if _, err := copyOne(old, trust.LegacyKeychainKey(to, what)); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return wrote, nil
@@ -254,11 +285,7 @@ func (a *App) forgetConn(cn *connection.Conn) {
 		a.noteReport(widgets.ErrorReportOf("Could not forget what was kept of "+cn.Config.Name, err)) // the connection is deleted all the same
 	}
 	delete(a.nav.databasesKept, cn.Config.ID)
-	changed := false
-	if i := slices.Index(a.settings.TrustedShared, trust.Fingerprint(&cn.Config, p.Dir)); i >= 0 {
-		a.settings.TrustedShared = slices.Delete(a.settings.TrustedShared, i, i+1)
-		changed = true
-	}
+	changed := a.removeTrustedFingerprints(&cn.Config, p.Dir)
 	if _, ok := a.settings.TrustedDetails[trustKey(cn)]; ok {
 		delete(a.settings.TrustedDetails, trustKey(cn))
 		changed = true
@@ -272,8 +299,10 @@ func (a *App) forgetConn(cn *connection.Conn) {
 // ID: trusted, it stays trusted; asking first, it still asks.
 func (a *App) moveTrust(was, renamed *db.Config, projectDir string) {
 	changed := false
-	if i := slices.Index(a.settings.TrustedShared, trust.Fingerprint(was, projectDir)); i >= 0 {
-		a.settings.TrustedShared[i] = trust.Fingerprint(renamed, projectDir)
+	if a.removeTrustedFingerprints(was, projectDir) {
+		if newV2 := trust.Fingerprint(renamed, projectDir); !slices.Contains(a.settings.TrustedShared, newV2) {
+			a.settings.TrustedShared = append(a.settings.TrustedShared, newV2)
+		}
 		changed = true
 	}
 	if d, ok := a.settings.TrustedDetails[trust.DetailsKey(projectDir, was.ID)]; ok {

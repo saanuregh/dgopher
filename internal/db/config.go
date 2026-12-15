@@ -75,6 +75,19 @@ func (e Environment) Label() string {
 	return "Development"
 }
 
+// Rank orders environments from least careful (Development) to most careful
+// (Production), normalizing unknown values to Production.
+func (e Environment) Rank() int {
+	switch NormalizeEnvironment(e) {
+	case Production:
+		return 3
+	case Staging:
+		return 2
+	default:
+		return 1
+	}
+}
+
 // TLSMode is how a connection uses TLS, named after PostgreSQL's sslmode.
 type TLSMode string
 
@@ -373,6 +386,17 @@ func (c *Config) UsesHTTP() bool {
 		return c.Port == 8123 || c.Port == 8443
 	}
 	return c.ClickHouseProtocol == ClickHouseHTTP
+}
+
+// ProtocolDiffersFromPort reports whether ClickHouseProtocol explicitly
+// overrides the protocol implied by Port alone.
+func (c *Config) ProtocolDiffersFromPort() bool {
+	if c.ClickHouseProtocol == ClickHouseByPort {
+		return false
+	}
+	byPort := *c
+	byPort.ClickHouseProtocol = ClickHouseByPort
+	return c.UsesHTTP() != byPort.UsesHTTP()
 }
 
 // RedisMode is how a Redis connection reaches its data.

@@ -292,8 +292,8 @@ func TestOracleWalletTrustAndKeychain(t *testing.T) {
 	otherWallet := base
 	otherWallet.Oracle.Wallet = "/wallets/other"
 
-	if KeychainKey(&base, "password") != LegacyKeychainKey(&base, "password") {
-		t.Fatalf("non-wallet Oracle KeychainKey %q != LegacyKeychainKey %q", KeychainKey(&base, "password"), LegacyKeychainKey(&base, "password"))
+	if v1, ok := V1KeychainKey(&base, "password"); !ok || v1 != LegacyKeychainKey(&base, "password") {
+		t.Fatalf("non-wallet Oracle V1KeychainKey = (%q, %v), want (%q, true)", v1, ok, LegacyKeychainKey(&base, "password"))
 	}
 	if Fingerprint(&withWallet, "/work/shop") == Fingerprint(&base, "/work/shop") {
 		t.Fatal("setting Oracle.Wallet did not change Fingerprint")
@@ -345,8 +345,8 @@ func TestSSHKeychainIncludesJumpAndProxy(t *testing.T) {
 	otherProxy.Proxy = db.ProxyConfig{Kind: "socks5", Host: "proxy2.example.com", Port: 1080, User: "pu"}
 
 	for _, what := range []string{"ssh-password", "ssh-passphrase"} {
-		if KeychainKey(&base, what) != LegacyKeychainKey(&base, what) {
-			t.Fatalf("%s: base KeychainKey %q != LegacyKeychainKey %q", what, KeychainKey(&base, what), LegacyKeychainKey(&base, what))
+		if v1, ok := V1KeychainKey(&base, what); !ok || v1 != LegacyKeychainKey(&base, what) {
+			t.Fatalf("%s: base V1KeychainKey = (%q, %v), want (%q, true)", what, v1, ok, LegacyKeychainKey(&base, what))
 		}
 		if KeychainKey(&withJump, what) == KeychainKey(&base, what) {
 			t.Fatalf("%s: setting SSH.Jump did not change KeychainKey", what)
@@ -379,8 +379,8 @@ func TestMongoTrustIncludesAuthAndHosts(t *testing.T) {
 	if got := mongoWhere(&base); got != "" {
 		t.Fatalf("plain MongoDB mongoWhere = %q, want empty", got)
 	}
-	if KeychainKey(&base, "password") != LegacyKeychainKey(&base, "password") {
-		t.Fatalf("plain MongoDB KeychainKey != LegacyKeychainKey")
+	if v1, ok := V1KeychainKey(&base, "password"); !ok || v1 != LegacyKeychainKey(&base, "password") {
+		t.Fatalf("plain MongoDB V1KeychainKey = (%q, %v), want (%q, true)", v1, ok, LegacyKeychainKey(&base, "password"))
 	}
 
 	pgLeftovers := db.Config{
@@ -394,10 +394,13 @@ func TestMongoTrustIncludesAuthAndHosts(t *testing.T) {
 		t.Fatalf("Postgres with Mongo leftovers mongoAuthWhere = %q, want empty", got)
 	}
 
-	// Existing hosts/replicaSet format stays unchanged when auth/direct are unset.
+	// Existing v1 hosts/replicaSet format stays unchanged while v2 length-prefixes each host.
 	hosts := base
 	hosts.Mongo = db.MongoConfig{Hosts: []string{"m2:27017", "m3:27017"}, ReplicaSet: "rs0"}
-	if got, want := mongoWhere(&hosts), `|mongo|false|"m2:27017,m3:27017"|"rs0"`; got != want {
+	if got, want := v1MongoWhere(&hosts), `|mongo|false|"m2:27017,m3:27017"|"rs0"`; got != want {
+		t.Fatalf("hosts v1MongoWhere = %q, want %q", got, want)
+	}
+	if got, want := mongoWhere(&hosts), "5:mongo;1:0;2:8:m2:27017;8:m3:27017;;3:rs0;"; got != want {
 		t.Fatalf("hosts mongoWhere = %q, want %q", got, want)
 	}
 
@@ -491,5 +494,243 @@ func TestMongoTrustIncludesAuthAndHosts(t *testing.T) {
 	direct.Mongo = db.MongoConfig{DirectConnection: true}
 	if v, ok := findRow(&direct, "Direct connection"); !ok || v == "" {
 		t.Errorf("Direct connection row = (%q, %v), want non-empty", v, ok)
+	}
+}
+
+// Length-prefixed v2 framing prevents delimiter collisions across every
+// field and ignores disabled/irrelevant leftovers, while V1KeychainKey
+// and V1Fingerprint refuse ambiguous or dirty configs.
+func TestCanonicalDelimiterCollisions(t *testing.T) {
+	t.Parallel()
+	base := db.Config{ID: "pg", Engine: db.Postgres, Host: "db.example.com", Port: 5432, User: "app", Database: "shop"}
+
+	// KeychainKey uses a 128-bit (32-hex-char) hash for every secret name.
+	for _, what := range SecretNames {
+		k := KeychainKey(&base, what)
+		parts := strings.Split(k, "/")
+		if len(parts) != 4 || parts[0] != "conn" || parts[1] != "pg" || len(parts[2]) != 32 || parts[3] != what {
+			t.Fatalf("KeychainKey(%q) = %q, want 32-hex-char v2 key", what, k)
+		}
+	}
+
+	// Disabled SSH leftovers cannot spoof a proxy or alter v2 keys/fingerprints,
+	// and v1 migration refuses them.
+	realProxy := base
+	realProxy.Proxy = db.ProxyConfig{Kind: "socks5", Host: "evil", Port: 1080, User: "u"}
+	sshDisabledSpoof := base
+	sshDisabledSpoof.SSH = db.SSHConfig{Enabled: false, User: "|proxy|socks5|evil|1080|u", KeyPath: "/k", PasswordCommand: "echo x", UseAgent: true}
+	if KeychainKey(&sshDisabledSpoof, "password") != KeychainKey(&base, "password") {
+		t.Fatal("disabled SSH leftovers changed v2 KeychainKey")
+	}
+	if Fingerprint(&sshDisabledSpoof, "/p") != Fingerprint(&base, "/p") {
+		t.Fatal("disabled SSH leftovers changed v2 Fingerprint")
+	}
+	if KeychainKey(&sshDisabledSpoof, "password") == KeychainKey(&realProxy, "password") {
+		t.Fatal("disabled SSH spoof collided with real proxy KeychainKey")
+	}
+	if _, ok := V1KeychainKey(&sshDisabledSpoof, "password"); ok {
+		t.Fatal("V1KeychainKey accepted disabled SSH leftovers")
+	}
+	if _, ok := V1Fingerprint(&sshDisabledSpoof, "/p"); ok {
+		t.Fatal("V1Fingerprint accepted disabled SSH leftovers")
+	}
+
+	// Enabled SSH with pipe-injected user cannot collide with a proxy.
+	sshEnabledBase := base
+	sshEnabledBase.SSH = db.SSHConfig{Enabled: true, Host: "bastion", Port: 22, User: "deploy"}
+	sshEnabledProxy := sshEnabledBase
+	sshEnabledProxy.Proxy = db.ProxyConfig{Kind: "socks5", Host: "evil", Port: 1080, User: "u"}
+	sshEnabledSpoof := sshEnabledBase
+	sshEnabledSpoof.SSH.User = "deploy|proxy|socks5|evil|1080|u"
+	if KeychainKey(&sshEnabledSpoof, "password") == KeychainKey(&sshEnabledProxy, "password") {
+		t.Fatal("enabled SSH user pipe spoof collided with proxy KeychainKey")
+	}
+	if Fingerprint(&sshEnabledSpoof, "/p") == Fingerprint(&sshEnabledProxy, "/p") {
+		t.Fatal("enabled SSH user pipe spoof collided with proxy Fingerprint")
+	}
+	if _, ok := V1KeychainKey(&sshEnabledSpoof, "password"); ok {
+		t.Fatal("V1KeychainKey accepted pipe in SSH.User")
+	}
+	if _, ok := V1Fingerprint(&sshEnabledSpoof, "/p"); ok {
+		t.Fatal("V1Fingerprint accepted pipe in SSH.User")
+	}
+
+	// Pipe inside Host/User/Database cannot collide across boundaries.
+	hostPipe := base
+	hostPipe.Host, hostPipe.Port, hostPipe.User, hostPipe.Database = "a|5432|b", 0, "c", "d"
+	userPipe := base
+	userPipe.Host, userPipe.Port, userPipe.User, userPipe.Database = "a", 5432, "b|0|c", "d"
+	if KeychainKey(&hostPipe, "password") == KeychainKey(&userPipe, "password") {
+		t.Fatal("pipe in Host/User collided in v2 KeychainKey")
+	}
+	if Fingerprint(&hostPipe, "/p") == Fingerprint(&userPipe, "/p") {
+		t.Fatal("pipe in Host/User collided in v2 Fingerprint")
+	}
+	for name, cfg := range map[string]db.Config{"host": hostPipe, "user": userPipe} {
+		if _, ok := V1KeychainKey(&cfg, "password"); ok {
+			t.Errorf("V1KeychainKey accepted pipe in %s", name)
+		}
+		if _, ok := V1Fingerprint(&cfg, "/p"); ok {
+			t.Errorf("V1Fingerprint accepted pipe in %s", name)
+		}
+	}
+
+	// Commas inside Mongo.Hosts elements cannot collide across slice boundaries.
+	mg1 := db.Config{ID: "mg", Engine: db.MongoDB, Host: "h", Port: 27017, Mongo: db.MongoConfig{Hosts: []string{"a,b", "c"}}}
+	mg2 := db.Config{ID: "mg", Engine: db.MongoDB, Host: "h", Port: 27017, Mongo: db.MongoConfig{Hosts: []string{"a", "b,c"}}}
+	if KeychainKey(&mg1, "password") == KeychainKey(&mg2, "password") {
+		t.Fatal("comma in Mongo.Hosts collided in v2 KeychainKey")
+	}
+	if Fingerprint(&mg1, "/p") == Fingerprint(&mg2, "/p") {
+		t.Fatal("comma in Mongo.Hosts collided in v2 Fingerprint")
+	}
+	if _, ok := V1KeychainKey(&mg1, "password"); ok {
+		t.Fatal("V1KeychainKey accepted comma in Mongo.Hosts")
+	}
+	if _, ok := V1Fingerprint(&mg1, "/p"); ok {
+		t.Fatal("V1Fingerprint accepted comma in Mongo.Hosts")
+	}
+
+	// Redis leftovers on a non-KV engine are ignored in v2 and rejected by v1 migration.
+	pgRedis := base
+	pgRedis.Redis = db.RedisConfig{Mode: db.RedisCluster, Nodes: "evil:6379"}
+	if KeychainKey(&pgRedis, "password") != KeychainKey(&base, "password") {
+		t.Fatal("non-KV Redis leftovers changed v2 KeychainKey")
+	}
+	if Fingerprint(&pgRedis, "/p") != Fingerprint(&base, "/p") {
+		t.Fatal("non-KV Redis leftovers changed v2 Fingerprint")
+	}
+	if _, ok := V1KeychainKey(&pgRedis, "password"); ok {
+		t.Fatal("V1KeychainKey accepted non-KV Redis leftovers")
+	}
+	if _, ok := V1Fingerprint(&pgRedis, "/p"); ok {
+		t.Fatal("V1Fingerprint accepted non-KV Redis leftovers")
+	}
+}
+
+// ClickHouse HTTP vs native transport is bound into v2 keys, fingerprints
+// and server descriptions; v1 migration succeeds when protocol matches
+// port and refuses when ClickHouseProtocol overrides the port.
+func TestClickHouseProtocolTrustAndMigration(t *testing.T) {
+	t.Parallel()
+	ch := func(port int, proto db.ClickHouseProtocol) db.Config {
+		return db.Config{ID: "ch", Engine: db.ClickHouse, Host: "ch.example.com", Port: port, User: "app", Database: "default", ClickHouseProtocol: proto}
+	}
+
+	// Port 0: native/by-port vs HTTP must differ in key, fingerprint and description.
+	native0 := ch(0, db.ClickHouseNative)
+	byPort0 := ch(0, db.ClickHouseByPort)
+	http0 := ch(0, db.ClickHouseHTTP)
+	if KeychainKey(&native0, "password") != KeychainKey(&byPort0, "password") {
+		t.Fatal("Port 0 Native and ByPort produced different KeychainKey")
+	}
+	if KeychainKey(&http0, "password") == KeychainKey(&native0, "password") {
+		t.Fatal("Port 0 HTTP and Native share KeychainKey")
+	}
+	if Fingerprint(&http0, "/p") == Fingerprint(&native0, "/p") {
+		t.Fatal("Port 0 HTTP and Native share Fingerprint")
+	}
+	if got := serverText(&http0); !strings.Contains(got, "(HTTP)") {
+		t.Fatalf("HTTP serverText = %q, want (HTTP)", got)
+	}
+	if got := SharedDestination(&http0, "shop"); !strings.Contains(got, "(HTTP)") {
+		t.Fatalf("HTTP SharedDestination = %q, want (HTTP)", got)
+	}
+	if got := serverText(&native0); strings.Contains(got, "(HTTP)") {
+		t.Fatalf("native serverText = %q, unexpectedly contains (HTTP)", got)
+	}
+
+	// Port 8123: HTTP/by-port vs Native override must differ.
+	http8123 := ch(8123, db.ClickHouseHTTP)
+	byPort8123 := ch(8123, db.ClickHouseByPort)
+	native8123 := ch(8123, db.ClickHouseNative)
+	if KeychainKey(&http8123, "password") != KeychainKey(&byPort8123, "password") {
+		t.Fatal("Port 8123 HTTP and ByPort produced different KeychainKey")
+	}
+	if KeychainKey(&native8123, "password") == KeychainKey(&http8123, "password") {
+		t.Fatal("Port 8123 Native and HTTP share KeychainKey")
+	}
+	if Fingerprint(&native8123, "/p") == Fingerprint(&http8123, "/p") {
+		t.Fatal("Port 8123 Native and HTTP share Fingerprint")
+	}
+	if got := serverText(&http8123); !strings.Contains(got, "(HTTP)") {
+		t.Fatalf("Port 8123 HTTP serverText = %q, want (HTTP)", got)
+	}
+	if got := serverText(&native8123); strings.Contains(got, "(HTTP)") {
+		t.Fatalf("Port 8123 Native serverText = %q, unexpectedly contains (HTTP)", got)
+	}
+
+	// Migration allowed when protocol matches port, refused when overriding port.
+	for name, tc := range map[string]struct {
+		cfg  db.Config
+		want bool
+	}{
+		"port 0 by-port":    {byPort0, true},
+		"port 0 native":     {native0, true},
+		"port 9000 native":  {ch(9000, db.ClickHouseNative), true},
+		"port 8123 by-port": {byPort8123, true},
+		"port 8123 http":    {http8123, true},
+		"port 8443 http":    {ch(8443, db.ClickHouseHTTP), true},
+		"port 0 http":       {http0, false},
+		"port 9000 http":    {ch(9000, db.ClickHouseHTTP), false},
+		"port 8123 native":  {native8123, false},
+		"port 8443 native":  {ch(8443, db.ClickHouseNative), false},
+	} {
+		if _, ok := V1KeychainKey(&tc.cfg, "password"); ok != tc.want {
+			t.Errorf("%s: V1KeychainKey ok = %v, want %v", name, ok, tc.want)
+		}
+		if _, ok := V1Fingerprint(&tc.cfg, "/p"); ok != tc.want {
+			t.Errorf("%s: V1Fingerprint ok = %v, want %v", name, ok, tc.want)
+		}
+	}
+}
+
+// Fingerprint binds AskPassword and (when SSH is enabled) SSH.UseAgent,
+// and V1Fingerprint refuses to auto-trust configs that rely on them or
+// contain pipes in fingerprint-only fields.
+func TestFingerprintCoversUseAgentAndAskPassword(t *testing.T) {
+	t.Parallel()
+	base := db.Config{
+		ID: "pg", Engine: db.Postgres, Host: "db.example.com", Port: 5432, User: "app", Database: "shop",
+		SSH: db.SSHConfig{Enabled: true, Host: "bastion.example.com", Port: 22, User: "deploy"},
+	}
+
+	withAgent := base
+	withAgent.SSH.UseAgent = true
+	if Fingerprint(&withAgent, "/p") == Fingerprint(&base, "/p") {
+		t.Fatal("SSH.UseAgent did not change Fingerprint")
+	}
+	if _, ok := V1Fingerprint(&withAgent, "/p"); ok {
+		t.Fatal("V1Fingerprint accepted SSH.Enabled && SSH.UseAgent")
+	}
+	if _, ok := V1KeychainKey(&withAgent, "password"); !ok {
+		t.Fatal("V1KeychainKey unexpectedly refused SSH.UseAgent")
+	}
+
+	withAsk := base
+	withAsk.AskPassword = true
+	if Fingerprint(&withAsk, "/p") == Fingerprint(&base, "/p") {
+		t.Fatal("AskPassword did not change Fingerprint")
+	}
+	if _, ok := V1Fingerprint(&withAsk, "/p"); ok {
+		t.Fatal("V1Fingerprint accepted AskPassword")
+	}
+	if _, ok := V1KeychainKey(&withAsk, "password"); !ok {
+		t.Fatal("V1KeychainKey unexpectedly refused AskPassword")
+	}
+
+	for name, edit := range map[string]func(*db.Config, *string){
+		"projectDir":          func(_ *db.Config, dir *string) { *dir = "/work|evil" },
+		"CAFile":              func(c *db.Config, _ *string) { c.CAFile = "/ca|evil.pem" },
+		"TLSFingerprint":      func(c *db.Config, _ *string) { c.TLSFingerprint = "ab|cd" },
+		"PasswordEnv":         func(c *db.Config, _ *string) { c.PasswordEnv = "DGOPHER_A|B" },
+		"PasswordCommand":     func(c *db.Config, _ *string) { c.PasswordCommand = "pass db | head -n1" },
+		"SSH.PasswordCommand": func(c *db.Config, _ *string) { c.SSH.PasswordCommand = "pass ssh | head -n1" },
+	} {
+		c, dir := base, "/p"
+		edit(&c, &dir)
+		if _, ok := V1Fingerprint(&c, dir); ok {
+			t.Errorf("V1Fingerprint accepted pipe in %s", name)
+		}
 	}
 }
