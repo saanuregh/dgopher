@@ -2,6 +2,7 @@ package export
 
 import (
 	"database/sql"
+	"errors"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -229,6 +230,115 @@ func TestDuckAndParquetStagingAndCleanup(t *testing.T) {
 			}
 			if len(entries) != 1 || entries[0].Name() != filepath.Base(path) {
 				t.Errorf("leftover entries after symlink refusal: %v", entries)
+			}
+		})
+	}
+}
+
+func TestDuckDBPathRefusesQueryAndFragment(t *testing.T) {
+	cases := []struct {
+		name string
+		dir  string
+		file string
+		bad  string
+	}{
+		{name: "hash in filename", dir: "plain", file: "out#frag.duckdb", bad: "#"},
+		{name: "query in filename", dir: "plain", file: "out?access_mode=read_only.duckdb", bad: "?"},
+		{name: "hash in directory", dir: "dir#frag", file: "out.duckdb", bad: "#"},
+		{name: "query in directory", dir: "dir?opt=1", file: "out.duckdb", bad: "?"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := filepath.Join(t.TempDir(), tc.dir)
+			if err := os.MkdirAll(parent, 0o700); err != nil {
+				t.Skipf("filesystem refused directory %q: %v", tc.dir, err)
+			}
+			path := filepath.Join(parent, tc.file)
+			w, err := NewFileWriter(path, DuckDBFile, []Column{{"n", "BIGINT"}}, Options{})
+			if err == nil {
+				w.Close()
+				t.Fatalf("accepted DuckDB path %q containing %q", path, tc.bad)
+			}
+			if !strings.Contains(err.Error(), tc.bad) {
+				t.Errorf("err=%q, want mention of %q", err, tc.bad)
+			}
+			entries, err := os.ReadDir(parent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 0 {
+				t.Errorf("leftover entries after path refusal: %v", entries)
+			}
+		})
+	}
+}
+
+func TestDuckAndParquetAtomicPublishRefusesRaceTarget(t *testing.T) {
+	for _, f := range []Format{DuckDBFile, Parquet} {
+		t.Run(string(f)+"/file-created-before-close", func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "raced."+f.Extension())
+			w, err := NewFileWriter(path, f, []Column{{"n", "BIGINT"}}, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Write([]any{int64(7)}); err != nil {
+				t.Fatal(err)
+			}
+			// Simulate another process creating the destination after NewFileWriter opened.
+			if err := os.WriteFile(path, []byte("keep-raced"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			err = w.Close()
+			if err == nil {
+				t.Fatal("Close succeeded over file created after NewFileWriter")
+			}
+			if !errors.Is(err, os.ErrExist) {
+				t.Errorf("Close err=%v, want errors.Is(_, os.ErrExist)", err)
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != "keep-raced" {
+				t.Errorf("destination corrupted: got %q, err=%v", got, err)
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 1 || entries[0].Name() != filepath.Base(path) {
+				t.Errorf("leftover entries after race refusal: %v", entries)
+			}
+		})
+
+		t.Run(string(f)+"/dangling-symlink-created-before-close", func(t *testing.T) {
+			dir := t.TempDir()
+			outside := filepath.Join(t.TempDir(), "should-not-be-created")
+			path := filepath.Join(dir, "raced-link."+f.Extension())
+			w, err := NewFileWriter(path, f, []Column{{"n", "BIGINT"}}, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Write([]any{int64(7)}); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, path); err != nil {
+				w.Close()
+				t.Skip(err)
+			}
+			err = w.Close()
+			if err == nil {
+				t.Fatal("Close succeeded over dangling symlink created after NewFileWriter")
+			}
+			if !errors.Is(err, os.ErrExist) {
+				t.Errorf("Close err=%v, want errors.Is(_, os.ErrExist)", err)
+			}
+			if _, err := os.Lstat(outside); !os.IsNotExist(err) {
+				t.Errorf("symlink target was created: %v", err)
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 1 || entries[0].Name() != filepath.Base(path) {
+				t.Errorf("leftover entries after symlink race refusal: %v", entries)
 			}
 		})
 	}

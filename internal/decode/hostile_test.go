@@ -2,6 +2,7 @@ package decode
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"runtime"
 	"slices"
@@ -111,6 +112,14 @@ func TestHostileValues(t *testing.T) {
 				inner = append(append([]byte{0x0a}, varint(len(inner))...), inner...)
 			}
 			return Protobuf, inner
+		},
+		"Protobuf groups nested 500 deep around 4 MB": func() (Format, []byte) {
+			inner := bytes.Repeat([]byte{0x08, 0x00}, 2_000_000)
+			b := make([]byte, 0, len(inner)+1000)
+			b = append(b, bytes.Repeat([]byte{0x0b}, 500)...)
+			b = append(b, inner...)
+			b = append(b, bytes.Repeat([]byte{0x0c}, 500)...)
+			return Protobuf, b
 		},
 		"a PHP array of 200,000": func() (Format, []byte) {
 			var b bytes.Buffer
@@ -269,4 +278,110 @@ func TestHostileValues(t *testing.T) {
 			t.Errorf("%q detected as %s", s, f)
 		}
 	}
+}
+
+func TestProtobufGroupLimits(t *testing.T) {
+	t.Run("deeply nested groups over large payload trip work budget", func(t *testing.T) {
+		const depth = 200 // below maxDepth so the work budget trips first
+		inner := bytes.Repeat([]byte{0x08, 0x00}, 2_000_000)
+		b := make([]byte, 0, len(inner)+2*depth)
+		b = append(b, bytes.Repeat([]byte{0x0b}, depth)...)
+		b = append(b, inner...)
+		b = append(b, bytes.Repeat([]byte{0x0c}, depth)...)
+
+		// Direct parseMessage with a budget that covers len(b) once but not
+		// groupEnd scanning the entire payload must trip errProtoTooLarge.
+		work := len(b) + 1024
+		start := time.Now()
+		_, err := parseMessage(b, 0, &work)
+		took := time.Since(start)
+		if !errors.Is(err, errProtoTooLarge) {
+			t.Fatalf("parseMessage err=%v, want %v", err, errProtoTooLarge)
+		}
+		if took > time.Second {
+			t.Fatalf("parseMessage took %v, want <= 1s", took)
+		}
+
+		// End-to-end As(Protobuf, ...) must finish promptly without hanging.
+		start = time.Now()
+		_, _ = As(Protobuf, b)
+		limit := 3 * time.Second
+		if raceDetector {
+			limit = 10 * time.Second
+		}
+		if d := time.Since(start); d > limit {
+			t.Fatalf("As(Protobuf, ...) took %v, want <= %v", d, limit)
+		}
+	})
+
+	t.Run("groupEnd charges exact bytes consumed, not len(b)", func(t *testing.T) {
+		// A tiny group followed by 10 KiB of trailing bytes: work of 20 suffices
+		// because groupEnd only charges the bytes it consumes up to the end tag.
+		msg := append([]byte{0x08, 0x01, 0x0c}, bytes.Repeat([]byte{0x00}, 10_000)...)
+		work := 20
+		bounds, err := groupEnd(msg, 1, 1, &work)
+		if err != nil {
+			t.Fatalf("groupEnd failed: %v", err)
+		}
+		if bounds.start != 2 || bounds.next != 3 {
+			t.Fatalf("bounds=%+v, want {2 3}", bounds)
+		}
+		if work != 20-3 {
+			t.Fatalf("remaining work=%d, want %d", work, 20-3)
+		}
+
+		// Nested group does not double-charge inner.next.
+		nested := []byte{0x0b, 0x08, 0x01, 0x0c, 0x0c}
+		work = 5
+		bounds, err = groupEnd(nested, 1, 1, &work)
+		if err != nil {
+			t.Fatalf("nested groupEnd failed: %v", err)
+		}
+		if bounds.start != 4 || bounds.next != 5 || work != 0 {
+			t.Fatalf("nested bounds=%+v work=%d, want {4 5} work=0", bounds, work)
+		}
+	})
+
+	t.Run("truncated fixed64 inside group", func(t *testing.T) {
+		// 0x0b = start group 1; 0x09 = field 1 fixed64; only 2 bytes follow.
+		_, err := As(Protobuf, []byte{0x0b, 0x09, 0x01, 0x02})
+		if !errors.Is(err, errTruncated) {
+			t.Fatalf("got err=%v, want %v", err, errTruncated)
+		}
+	})
+
+	t.Run("truncated fixed32 inside group", func(t *testing.T) {
+		// 0x0b = start group 1; 0x0d = field 1 fixed32; only 1 byte follows.
+		_, err := As(Protobuf, []byte{0x0b, 0x0d, 0x01})
+		if !errors.Is(err, errTruncated) {
+			t.Fatalf("got err=%v, want %v", err, errTruncated)
+		}
+	})
+
+	t.Run("invalid field number inside group", func(t *testing.T) {
+		// Field 0 inside group 1.
+		if _, err := As(Protobuf, []byte{0x0b, 0x00, 0x00, 0x0c}); err == nil {
+			t.Fatal("accepted field number 0 inside group")
+		}
+		// Field number 1<<29 (past max 1<<29-1) inside group 1.
+		tag := varint((1 << 29) << 3)
+		msg := append([]byte{0x0b}, tag...)
+		msg = append(msg, 0x00, 0x0c)
+		if _, err := As(Protobuf, msg); err == nil {
+			t.Fatal("accepted field number 1<<29 inside group")
+		}
+	})
+
+	t.Run("valid nested group with all wire types", func(t *testing.T) {
+		// Group 1 containing: field 2 varint 5, field 3 fixed64 1, field 4 fixed32 2,
+		// field 5 bytes "hi", nested group 6 containing field 1 varint 9.
+		msg := unhex(t, "0b 1005 190100000000000000 2502000000 2a026869 33 0809 34 0c")
+		d, err := As(Protobuf, msg)
+		if err != nil {
+			t.Fatalf("valid group failed: %v", err)
+		}
+		if !strings.Contains(d.Text, "2: 5") || !strings.Contains(d.Text, `5: "hi"`) || !strings.Contains(d.Text, "1: 9") {
+			t.Fatalf("unexpected decoded group:\n%s", d.Text)
+		}
+	})
 }

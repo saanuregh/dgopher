@@ -40,6 +40,8 @@ type protoField struct {
 // nested message is read again, which a deep one makes slow.
 const maxScan = 64 << 20
 
+var errProtoTooLarge = errors.New("the message is too large or nests too deep to read")
+
 // parseMessage reads a message's fields, failing unless they take all of
 // its bytes; work counts the bytes scanned, down to none.
 func parseMessage(b []byte, depth int, work *int) ([]protoField, error) {
@@ -47,7 +49,7 @@ func parseMessage(b []byte, depth int, work *int) ([]protoField, error) {
 		return nil, errors.New("the message nests too deep")
 	}
 	if *work -= len(b); *work < 0 {
-		return nil, errors.New("the message is too large or nests too deep to read")
+		return nil, errProtoTooLarge
 	}
 	var fields []protoField
 	for len(b) > 0 {
@@ -85,7 +87,7 @@ func parseMessage(b []byte, depth int, work *int) ([]protoField, error) {
 			f.bytes, b = b[n:n+int(size)], b[n+int(size):]
 		case 3:
 			// A group: its fields up to the end group of its number.
-			end, err := groupEnd(b, f.number, depth)
+			end, err := groupEnd(b, f.number, depth+1, work)
 			if err != nil {
 				return nil, err
 			}
@@ -101,8 +103,8 @@ func parseMessage(b []byte, depth int, work *int) ([]protoField, error) {
 type groupBounds struct{ start, next int }
 
 // groupEnd finds the end group of a group's number, past the fields
-// inside it.
-func groupEnd(b []byte, number uint64, depth int) (groupBounds, error) {
+// inside it; work counts the bytes scanned, down to none.
+func groupEnd(b []byte, number uint64, depth int, work *int) (groupBounds, error) {
 	if depth > maxDepth {
 		return groupBounds{}, errors.New("the groups nest too deep")
 	}
@@ -111,7 +113,14 @@ func groupEnd(b []byte, number uint64, depth int) (groupBounds, error) {
 		if n <= 0 {
 			return groupBounds{}, errTruncated
 		}
-		if tag>>3 == number && tag&7 == 4 {
+		if *work -= n; *work < 0 {
+			return groupBounds{}, errProtoTooLarge
+		}
+		fieldNum := tag >> 3
+		if fieldNum == 0 || fieldNum > 1<<29-1 {
+			return groupBounds{}, fmt.Errorf("the field number %d", fieldNum)
+		}
+		if fieldNum == number && tag&7 == 4 {
 			return groupBounds{i, i + n}, nil
 		}
 		i += n
@@ -121,19 +130,37 @@ func groupEnd(b []byte, number uint64, depth int) (groupBounds, error) {
 			if n <= 0 {
 				return groupBounds{}, errTruncated
 			}
+			if *work -= n; *work < 0 {
+				return groupBounds{}, errProtoTooLarge
+			}
 			i += n
 		case 1:
+			if len(b)-i < 8 {
+				return groupBounds{}, errTruncated
+			}
+			if *work -= 8; *work < 0 {
+				return groupBounds{}, errProtoTooLarge
+			}
 			i += 8
 		case 5:
+			if len(b)-i < 4 {
+				return groupBounds{}, errTruncated
+			}
+			if *work -= 4; *work < 0 {
+				return groupBounds{}, errProtoTooLarge
+			}
 			i += 4
 		case 2:
 			size, n := binary.Uvarint(b[i:])
 			if n <= 0 || size > uint64(len(b)-i-n) {
 				return groupBounds{}, errTruncated
 			}
+			if *work -= n; *work < 0 {
+				return groupBounds{}, errProtoTooLarge
+			}
 			i += n + int(size)
 		case 3:
-			inner, err := groupEnd(b[i:], tag>>3, depth+1)
+			inner, err := groupEnd(b[i:], fieldNum, depth+1, work)
 			if err != nil {
 				return groupBounds{}, err
 			}
