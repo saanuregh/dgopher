@@ -26,6 +26,19 @@ func (v *Verdict) EndsTransaction(cfg *db.Config, stmts []Statement, open bool) 
 	v.Reasons = dedupe(v.Reasons)
 }
 
+// takesEffectName names the statement that TakesEffectAtOnce: in a T-SQL
+// batch, the batch's own statement that does.
+func takesEffectName(e db.Engine, s Statement) string {
+	if parts := batchParts(e, s); len(parts) > 1 {
+		for _, p := range parts {
+			if TakesEffectAtOnce(e, p) {
+				return statementName(e, p)
+			}
+		}
+	}
+	return verbOf(s.Analysis)
+}
+
 // takesEffectAtOnce makes a statement that TakesEffectAtOnce, run inside
 // a transaction, ask first: in a T-SQL batch, by the name of the
 // statement of it that does.
@@ -33,17 +46,8 @@ func (v *Verdict) takesEffectAtOnce(e db.Engine, s Statement) {
 	if !TakesEffectAtOnce(e, s) {
 		return
 	}
-	name := verbOf(s.Analysis)
-	if parts := batchParts(e, s); len(parts) > 1 {
-		for _, p := range parts {
-			if TakesEffectAtOnce(e, p) {
-				name = statementName(e, p)
-				break
-			}
-		}
-	}
 	v.Confirm = true
-	reason := name + " takes effect at once: Roll Back will not undo it"
+	reason := takesEffectName(e, s) + " takes effect at once: Roll Back will not undo it"
 	if OutsideTransaction(e, s.SQL) {
 		reason += ", and it should run outside a transaction, as inside one the server refuses it or runs it another way"
 	}
@@ -158,7 +162,7 @@ func (v *Verdict) EndsRunTransaction(cfg *db.Config, stmts []Statement, manual, 
 		if BeginsTransaction(s) {
 			begun = BeginStatement(s.Analysis.Verb)
 		}
-		if on, ok := db.SetsAutocommit(cfg.Engine, s.SQL); ok {
+		if on, ok := db.SetsAutocommit(cfg.Engine, PolicyText(cfg.Engine, s.SQL)); ok {
 			off = !on
 		}
 	}

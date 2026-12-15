@@ -99,6 +99,15 @@ func TestValidate(t *testing.T) {
 		{Credential{Name: "n", Kind: Azure, SignIn: ConnectionString, Scope: "az://c/"}, "connection string"},
 		{Credential{Name: "n", Kind: "ftp", SignIn: Keys, Scope: "s3://b/"}, "kind"},
 		{Credential{Name: "n", Kind: S3, SignIn: AWSChain, Scope: "s3://b/", Env: "test"}, "environment"},
+		{Credential{Name: "n", Kind: S3, SignIn: AWSChain, Scope: "s3://b/../prod/"}, "scope"},
+		{Credential{Name: "n", Kind: S3, SignIn: AWSChain, Scope: "s3://b/.."}, "scope"},
+		{Credential{Name: "n", Kind: S3, SignIn: AWSChain, Scope: `s3://b/dev\..\prod/`}, "scope"},
+		{Credential{Name: "n", Kind: S3, SignIn: AWSChain, Scope: `s3://b/dev\sub/`}, "scope"},
+		{Credential{Name: "n", Kind: S3, SignIn: AWSChain, Scope: "s3://b/%2e%2e/prod/"}, "scope"},
+		{Credential{Name: "n", Kind: S3, SignIn: AWSChain, Scope: "s3://b/%252e%252e/prod/"}, "scope"},
+		{Credential{Name: "n", Kind: S3, SignIn: AWSChain, Scope: "s3://b/dev%2f..%2fprod/"}, "scope"},
+		{Credential{Name: "n", Kind: S3, SignIn: AWSChain, Scope: "s3://b/dev%5c..%5cprod/"}, "scope"},
+		{Credential{Name: "n", Kind: S3, SignIn: AWSChain, Scope: "s3://b/%zz/%2e%2e/prod/"}, "scope"},
 	}
 	for _, tc := range bad {
 		err := tc.c.Validate()
@@ -140,6 +149,75 @@ func TestSignerLongestScope(t *testing.T) {
 		{"HtTpS://h/x.csv", "https"},
 		{"s3://other/x", ""},
 		{"https://b/raw/x", ""},
+	}
+	for _, tc := range cases {
+		c, ok := Signer(creds, tc.url)
+		got := ""
+		if ok {
+			got = c.Name
+		}
+		if got != tc.want || ok != (tc.want != "") {
+			t.Errorf("Signer(%q) = %q, %v; want %q", tc.url, got, ok, tc.want)
+		}
+	}
+}
+
+func TestURLCandidates(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want []string
+	}{
+		{"s3://bucket", []string{"s3://bucket"}},
+		{"S3://bucket?sig=1#frag", []string{"s3://bucket"}},
+		{"s3://b/dev/../prod/x", []string{"s3://b/dev/../prod/x", "s3://b/prod/x"}},
+		{"s3://b/prod/../dev/x", []string{"s3://b/prod/../dev/x", "s3://b/dev/x"}},
+		{"s3://b/dev/%2e%2e/prod/x", []string{"s3://b/dev/%2e%2e/prod/x", "s3://b/prod/x"}},
+		{"s3://b/dev/%252e%252e/prod/x", []string{"s3://b/dev/%252e%252e/prod/x", "s3://b/prod/x"}},
+		{"s3://b/%zz/%2e%2e/prod/x", []string{"s3://b/%zz/%2e%2e/prod/x", "s3://b/prod/x"}},
+		{`s3://dev\..\prod/x`, []string{`s3://dev\..\prod/x`, "s3://dev/prod/x", "s3://prod/x"}},
+		{"s3://dev%2f..%2fprod/x", []string{"s3://dev%2f..%2fprod/x", "s3://dev/prod/x", "s3://prod/x"}},
+		{"s3://b/dev//../prod/x", []string{"s3://b/dev//../prod/x", "s3://b/prod/x"}},
+		{"s3://dev/../prod/x", []string{"s3://dev/../prod/x", "s3://dev/prod/x", "s3://prod/x"}},
+		{"s3://dev/../prod/", []string{"s3://dev/../prod/", "s3://dev/prod/", "s3://prod/"}},
+		{"s3://b/prod/sub/..", []string{"s3://b/prod/sub/..", "s3://b/prod/"}},
+		{"s3://b/prod/.", []string{"s3://b/prod/.", "s3://b/prod/"}},
+		{"S3A://b/x", []string{"s3a://b/x"}},
+		{"GCS://b/x", []string{"gcs://b/x"}},
+	}
+	for _, tc := range cases {
+		if got := URLCandidates(tc.raw); !slices.Equal(got, tc.want) {
+			t.Errorf("URLCandidates(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}
+
+func TestSignerTraversalStrictestEnv(t *testing.T) {
+	creds := []Credential{
+		{Name: "dev", Scope: "s3://b/dev/", Env: db.Development},
+		{Name: "dev2", Scope: "s3://b/dev2/", Env: db.Development},
+		{Name: "stg", Scope: "s3://b/stg/", Env: db.Staging},
+		{Name: "prod", Scope: "s3://b/prod/", Env: db.Production},
+		{Name: "dev-bucket", Scope: "s3://dev/", Env: db.Development},
+		{Name: "prod-bucket", Scope: "s3://prod/", Env: db.Production},
+		{Name: "gs-prod", Scope: "gs://b/prod/", Env: db.Production},
+	}
+	cases := []struct{ url, want string }{
+		{"s3://b/dev/../prod/x.csv", "prod"},
+		{"s3://b/prod/../dev/x.csv", "prod"},
+		{"s3://b/dev/%2e%2e/prod/x.csv", "prod"},
+		{"s3://b/dev/%252e%252e/prod/x.csv", "prod"},
+		{"s3://b/dev/%zz/%2e%2e/%2e%2e/prod/x.csv", "prod"},
+		{`s3://b/dev\..\prod/x.csv`, "prod"},
+		{"s3://b/dev//../prod/x.csv", "prod"},
+		{"s3://b/prod/sub/..", "prod"},
+		{"s3://dev/../prod/x.csv", "prod-bucket"},
+		{`s3://dev\..\prod/x.csv`, "prod-bucket"},
+		{"s3://dev%2f..%2fprod/x.csv", "prod-bucket"},
+		{"s3://b/dev/../stg/x.csv", "stg"},
+		{"s3://b/stg/../prod/x.csv", "prod"},
+		{"s3://b/dev/../dev2/x.csv", "dev"},
+		{"s3a://b/dev/../prod/x.csv", ""},
+		{"gcs://b/dev/../prod/x.csv", ""},
 	}
 	for _, tc := range cases {
 		c, ok := Signer(creds, tc.url)
