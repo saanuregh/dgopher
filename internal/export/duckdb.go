@@ -220,9 +220,26 @@ func ensureNotExists(path string) error {
 	return nil
 }
 
+// duckDBPathRefusal says why DuckDB's driver cannot open path, nil when
+// it can. The driver cuts the path at its first '?' and parses after '#'
+// as a URL fragment, so neither may appear in a DuckDB file path.
+func duckDBPathRefusal(path string) error {
+	for _, c := range []string{"?", "#"} {
+		if strings.Contains(path, c) {
+			return fmt.Errorf("export: DuckDB file path must not contain '%s': %s", c, path)
+		}
+	}
+	return nil
+}
+
 func newDuckWriter(path string, f Format, cols []Column, opt Options) (*duckWriter, error) {
 	if err := ensureNotExists(path); err != nil {
 		return nil, err
+	}
+	if f == DuckDBFile {
+		if err := duckDBPathRefusal(path); err != nil {
+			return nil, err
+		}
 	}
 	stageDir, err := os.MkdirTemp(filepath.Dir(path), ".dgopher-export-*")
 	if err != nil {
@@ -231,11 +248,6 @@ func newDuckWriter(path string, f Format, cols []Column, opt Options) (*duckWrit
 	stagePath := filepath.Join(stageDir, "export."+f.Extension())
 	dsn := ""
 	if f == DuckDBFile {
-		// duckdb-go reads '?' in a DSN as the start of options.
-		if strings.Contains(stagePath, "?") {
-			os.RemoveAll(stageDir)
-			return nil, fmt.Errorf("export: DuckDB file path must not contain '?': %s", path)
-		}
 		dsn = stagePath
 	}
 	connector, err := duckdb.NewConnector(dsn, nil)
@@ -379,10 +391,7 @@ func (w *duckWriter) Close() error {
 		err = os.Chmod(w.stagePath, 0o600) // DuckDB writes files others may read
 	}
 	if err == nil {
-		err = ensureNotExists(w.path)
-	}
-	if err == nil {
-		err = os.Rename(w.stagePath, w.path)
+		err = publishNoOverwrite(w.stagePath, w.path)
 	}
 	return err
 }

@@ -252,18 +252,39 @@ func (s *Session) RunExplain(ctx context.Context, run ExplainRun, step func(sql 
 	s.mu.Lock()
 	wasTx := s.txState()
 	s.mu.Unlock()
+	beforeSent := false
+	statementCalled := false
 	for _, sql := range run.Before {
-		if err = send(ctx, sql); err != nil {
-			break
+		if err = send(ctx, sql); err == nil {
+			beforeSent = true
+			continue
 		}
+		if !errors.Is(err, ErrSessionReset) && !errors.Is(err, ErrTxLost) && !errors.Is(err, ErrSessionClosed) {
+			beforeSent = true
+		}
+		break
 	}
 	held := s.heldRunner()
 	defer func() {
-		err = errors.Join(err, s.discardExplain(ctx, run.Discard, wasTx, held, step, send), s.runAfter(ctx, run.After, held, send))
+		var discardErr, afterErr error
+		if len(run.Discard) > 0 && statementCalled {
+			discardErr = s.discardExplain(ctx, run.Discard, wasTx, held, step, send)
+		}
+		if len(run.After) > 0 && (beforeSent || len(run.Before) == 0 && statementCalled) {
+			afterHeld := held
+			if len(run.Before) == 0 && afterHeld == nil {
+				afterHeld = s.heldRunner()
+			}
+			if afterHeld != nil {
+				afterErr = s.runAfter(ctx, run.After, afterHeld, send)
+			}
+		}
+		err = errors.Join(err, discardErr, afterErr)
 	}()
 	if err != nil {
 		return err
 	}
+	statementCalled = true
 	return statement(ctx)
 }
 
@@ -275,7 +296,7 @@ func (s *Session) RunExplain(ctx context.Context, run ExplainRun, step func(sql 
 // hold a transaction of the app's own.
 func (s *Session) discardExplain(ctx context.Context, steps []string, wasTx TxState, held runner,
 	step func(string, time.Duration, error), send func(context.Context, string) error) error {
-	if len(steps) == 0 || held == nil {
+	if len(steps) == 0 {
 		return nil
 	}
 	if wasTx != TxNone {
@@ -284,7 +305,8 @@ func (s *Session) discardExplain(ctx context.Context, steps []string, wasTx TxSt
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), AfterStepsWait)
 	defer cancel()
 	s.mu.Lock()
-	open := s.q == held && s.txState() != TxNone
+	cur := s.q
+	open := cur != nil && s.txState() != TxNone
 	s.mu.Unlock()
 	if !open {
 		return nil
@@ -294,7 +316,7 @@ func (s *Session) discardExplain(ctx context.Context, steps []string, wasTx TxSt
 	step(endStatement(s.db.Config.Engine, false), time.Since(start), err)
 	if err != nil {
 		s.mu.Lock()
-		if s.q == held && s.conn != nil {
+		if s.q == cur && s.conn != nil {
 			err = errors.Join(err, s.drop())
 		}
 		s.mu.Unlock()

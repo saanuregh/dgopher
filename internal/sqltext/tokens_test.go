@@ -103,3 +103,34 @@ func TestMatchingParenAndSkipParens(t *testing.T) {
 		}
 	}
 }
+
+func TestUnwrapParens(t *testing.T) {
+	t.Parallel()
+	join := func(toks []Token) string {
+		texts := make([]string, len(toks))
+		for i, tok := range toks {
+			texts[i] = tok.Text
+		}
+		return strings.Join(texts, " ")
+	}
+	for _, c := range []struct {
+		src, want string
+	}{
+		{"a", "a"},
+		{"(a)", "a"},
+		{"(((a)))", "a"},
+		{"(a) + (b)", "( a ) + ( b )"},
+		{"((a) + (b))", "( a ) + ( b )"},
+		{"(((a)) + (b))", "( ( a ) ) + ( b )"},
+		{"((()))", ""},
+		{"((a)", "( ( a )"},
+		{"(a))", "( a ) )"},
+		{"((a) + b))", "( ( a ) + b ) )"},
+		{strings.Repeat("(", 5000) + "1 = 1" + strings.Repeat(")", 5000), "1 = 1"},
+	} {
+		got := join(unwrapParens(codeTokens(c.src)))
+		if got != c.want {
+			t.Errorf("unwrapParens(%q) = %q, want %q", c.src, got, c.want)
+		}
+	}
+}

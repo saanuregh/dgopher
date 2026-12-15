@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -119,6 +120,66 @@ func TestExcelPartSizes(t *testing.T) {
 	_, err = Open(context.Background(), path, Options{})
 	if err == nil || !strings.Contains(err.Error(), "sharedStrings.xml") {
 		t.Fatalf("shared strings past the limit: %v", err)
+	}
+}
+
+func TestExcelSheetSizeLimit(t *testing.T) {
+	saved := maxSheetSize
+	maxSheetSize = 8 << 10
+	defer func() { maxSheetSize = saved }()
+
+	// A sheet padded with XML comments (small tokens, one row) exceeding maxSheetSize is rejected.
+	comments := strings.Repeat("<!-- "+strings.Repeat("x", 64)+" -->", 200)
+	sheet := `<worksheet>` + comments + `<sheetData><row><c><v>1</v></c></row></sheetData></worksheet>`
+	path := writeWorkbook(t, map[string]string{"xl/worksheets/sheet1.xml": sheet})
+	f, err := Open(context.Background(), path, Options{})
+	if err == nil {
+		f.Close()
+		t.Fatal("oversized padded sheet opened")
+	}
+	if !strings.Contains(err.Error(), "sheet1.xml") || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("oversized sheet error = %v, want sheet1.xml size limit", err)
+	}
+
+	// A sheet within maxSheetSize opens cleanly.
+	small := writeWorkbook(t, map[string]string{"xl/worksheets/sheet1.xml": sheetOf(`<c><v>1</v></c>`)})
+	f, err = Open(context.Background(), small, Options{Header: HeaderNone})
+	if err != nil {
+		t.Fatalf("sheet within maxSheetSize failed: %v", err)
+	}
+	f.Close()
+
+	// Defense-in-depth: partReader enforces limit while streaming even if a zip
+	// entry's declared UncompressedSize64 was forged below limit.
+	exact := &partReader{
+		ctx:        context.Background(),
+		ReadCloser: io.NopCloser(strings.NewReader(strings.Repeat("a", 64))),
+		name:       "xl/worksheets/sheet1.xml",
+		limit:      64,
+		limited:    true,
+	}
+	if got, err := io.ReadAll(exact); err != nil || len(got) != 64 {
+		t.Fatalf("exact limit stream: len=%d err=%v", len(got), err)
+	}
+	over := &partReader{
+		ctx:        context.Background(),
+		ReadCloser: io.NopCloser(strings.NewReader(strings.Repeat("a", 65))),
+		name:       "xl/worksheets/sheet1.xml",
+		limit:      64,
+		limited:    true,
+	}
+	if _, err := io.ReadAll(over); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("streaming past limit: err=%v, want size limit error", err)
+	}
+	zero := &partReader{
+		ctx:        context.Background(),
+		ReadCloser: io.NopCloser(strings.NewReader("x")),
+		name:       "xl/worksheets/sheet1.xml",
+		limit:      0,
+		limited:    true,
+	}
+	if _, err := io.ReadAll(zero); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("streaming past zero limit: err=%v, want size limit error", err)
 	}
 }
 

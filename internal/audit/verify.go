@@ -154,6 +154,12 @@ func isArchiveCorruptErr(err error) bool {
 	return errors.As(err, &corrupt) || errors.As(err, &internal)
 }
 
+func (l *Log) verifyArchiveFile(a archiveFile) (segCheck, error) {
+	l.archiveMu.RLock()
+	defer l.archiveMu.RUnlock()
+	return verifyArchiveFile(a)
+}
+
 // verifyArchiveFile reads and chain-verifies a single gzipped archive file.
 // Damaged gzip streams are reported in seg.broken/seg.reason; OS errors
 // such as os.ErrNotExist or symlink refusals are returned as err.
@@ -349,7 +355,7 @@ func (l *Log) verifyOnce(ctx context.Context) (v Verification, retry bool, err e
 						archErrs[i] = err
 						continue
 					}
-					archSegs[i], archErrs[i] = verifyArchiveFile(archives[i])
+					archSegs[i], archErrs[i] = l.verifyArchiveFile(archives[i])
 				}
 			}()
 		}
@@ -547,7 +553,7 @@ func (l *Log) exportOnce(ctx context.Context, w io.Writer) (retry bool, err erro
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
-		err := readArchiveLines(a.path, func(line []byte) (bool, error) {
+		err := l.readArchive(a.path, func(line []byte) (bool, error) {
 			if err := ctx.Err(); err != nil {
 				return false, err
 			}

@@ -223,6 +223,22 @@ func readBoundedLine(br *bufio.Reader, maxLine int, name string) (line []byte, e
 // readArchiveLines streams each JSON line from a gzipped archive, capped at
 // maxArchiveBytes total decompressed bytes and maxArchiveLineBytes per line.
 // Returning cont=false stops early.
+func (l *Log) readArchive(path string, fn func(line []byte) (cont bool, err error)) error {
+	l.archiveMu.RLock()
+	defer l.archiveMu.RUnlock()
+	return readArchiveLines(path, fn)
+}
+
+func (l *Log) removeArchive(path string) error {
+	l.archiveMu.Lock()
+	defer l.archiveMu.Unlock()
+	err := os.Remove(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 func readArchiveLines(path string, fn func(line []byte) (cont bool, err error)) error {
 	if err := refuseNonRegular(path); err != nil {
 		return err

@@ -411,7 +411,7 @@ func (l *Log) Read(limit int, traffic bool) ([]Event, error) {
 					return nil, err
 				}
 				var batch []Event
-				rerr := readArchiveLines(archives[i].path, func(line []byte) (bool, error) {
+				rerr := l.readArchive(archives[i].path, func(line []byte) (bool, error) {
 					if err := ctx.Err(); err != nil {
 						return false, err
 					}

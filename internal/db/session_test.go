@@ -903,3 +903,157 @@ func TestSessionApplySkipsRollbackOnTxLost(t *testing.T) {
 		}
 	})
 }
+
+type failOnceRunner struct {
+	runner
+	failed bool
+	err    error
+}
+
+func (r *failOnceRunner) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if !r.failed {
+		r.failed = true
+		return nil, r.err
+	}
+	return r.runner.ExecContext(ctx, query, args...)
+}
+
+func TestRunExplainCleanupEdgeCases(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("Before nil with s.q nil rolls back plan transaction", func(t *testing.T) {
+		d, err := Open(ctx, sqliteFile(t), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		mustExec(t, d, "CREATE TABLE plan_table (id INT)")
+		s, err := d.Session(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		// Drop the idle connection before any statement ran so s.q == nil and
+		// ready() will reconnect without ErrSessionReset.
+		s.mu.Lock()
+		_ = s.drop()
+		s.mu.Unlock()
+
+		var steps []string
+		err = s.RunExplain(ctx, ExplainRun{Discard: []string{"DELETE FROM plan_table"}}, func(sql string, _ time.Duration, _ error) {
+			steps = append(steps, sql)
+		}, func(ctx context.Context) error {
+			if _, err := s.Exec(ctx, "BEGIN"); err != nil {
+				return err
+			}
+			_, err := s.Exec(ctx, "INSERT INTO plan_table VALUES (1)")
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Tx() != TxNone {
+			t.Fatalf("Tx = %v after Discard rollback, want TxNone", s.Tx())
+		}
+		if !slices.Contains(steps, endStatement(SQLite, false)) {
+			t.Fatalf("steps = %q, want %q", steps, endStatement(SQLite, false))
+		}
+		var n int
+		if err := d.SQL.QueryRowContext(ctx, "SELECT count(*) FROM plan_table").Scan(&n); err != nil || n != 0 {
+			t.Fatalf("plan_table has %d rows (%v), want 0", n, err)
+		}
+	})
+
+	t.Run("Before nil with ErrBadConn retry rolls back plan transaction", func(t *testing.T) {
+		d, err := Open(ctx, sqliteFile(t), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		mustExec(t, d, "CREATE TABLE plan_table (id INT)")
+		s, err := d.Session(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		// First Exec hits driver.ErrBadConn; s.retry() reconnects to a new s.q
+		// (s.ran is false so no ErrSessionReset), and BEGIN runs on the new conn.
+		s.mu.Lock()
+		s.q = &failOnceRunner{runner: s.q, err: driver.ErrBadConn}
+		s.mu.Unlock()
+
+		var steps []string
+		err = s.RunExplain(ctx, ExplainRun{Discard: []string{"DELETE FROM plan_table"}}, func(sql string, _ time.Duration, _ error) {
+			steps = append(steps, sql)
+		}, func(ctx context.Context) error {
+			if _, err := s.Exec(ctx, "BEGIN"); err != nil {
+				return err
+			}
+			_, err := s.Exec(ctx, "INSERT INTO plan_table VALUES (1)")
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Tx() != TxNone {
+			t.Fatalf("Tx = %v after retry + Discard rollback, want TxNone", s.Tx())
+		}
+		if !slices.Contains(steps, endStatement(SQLite, false)) {
+			t.Fatalf("steps = %q, want %q", steps, endStatement(SQLite, false))
+		}
+		var n int
+		if err := d.SQL.QueryRowContext(ctx, "SELECT count(*) FROM plan_table").Scan(&n); err != nil || n != 0 {
+			t.Fatalf("plan_table has %d rows (%v), want 0", n, err)
+		}
+	})
+
+	t.Run("Before[0] failing with ErrSessionReset skips After and Discard", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			setup   func(*Session)
+			wantErr error
+		}{
+			{"ErrSessionReset", func(s *Session) { s.resetPending = true }, ErrSessionReset},
+			{"ErrTxLost", func(s *Session) { s.txLost = fmt.Errorf("%w (test)", ErrTxLost) }, ErrTxLost},
+			{"ErrSessionClosed", func(s *Session) { s.closed = true }, ErrSessionClosed},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				d, err := Open(ctx, sqliteFile(t), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer d.Close()
+				s, err := d.Session(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer s.Close()
+				s.mu.Lock()
+				tc.setup(s)
+				s.mu.Unlock()
+
+				var steps []string
+				stmtRan := false
+				err = s.RunExplain(ctx, ExplainRun{
+					Before:  []string{"SELECT 1"},
+					After:   []string{"SELECT 2"},
+					Discard: []string{"SELECT 3"},
+				}, func(sql string, _ time.Duration, _ error) {
+					steps = append(steps, sql)
+				}, func(context.Context) error {
+					stmtRan = true
+					return nil
+				})
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("RunExplain = %v, want %v", err, tc.wantErr)
+				}
+				if stmtRan {
+					t.Fatal("statement ran after Before[0] failed")
+				}
+				if !slices.Equal(steps, []string{"SELECT 1"}) {
+					t.Fatalf("steps = %q, want only Before[0] ([SELECT 1])", steps)
+				}
+			})
+		}
+	})
+}

@@ -5,6 +5,7 @@ package netproxy
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
@@ -33,7 +34,10 @@ type Config struct {
 	User, Password string
 }
 
-const dialTimeout = 15 * time.Second
+const (
+	dialTimeout             = 15 * time.Second
+	maxConnectResponseBytes = 64 << 10
+)
 
 // Error is a failure to reach the proxy, or the proxy's own refusal:
 // its login or ways of logging in refused, its rules refusing the
@@ -109,9 +113,15 @@ func (p Config) socks5(conn net.Conn, addr string) error {
 	if err != nil {
 		return err
 	}
+	if host == "" {
+		return errors.New("the target host is empty")
+	}
 	port, err := strconv.Atoi(portText)
 	if err != nil {
 		return err
+	}
+	if port < 1 || port > 65535 {
+		return fmt.Errorf("invalid target port %d", port)
 	}
 	methods := []byte{0x00} // no login
 	if p.User != "" {
@@ -124,9 +134,15 @@ func (p Config) socks5(conn net.Conn, addr string) error {
 	if _, err := io.ReadFull(conn, reply[:]); err != nil {
 		return err
 	}
+	if reply[0] != 0x05 {
+		return ownError{fmt.Errorf("the proxy answered SOCKS version %d, want 5", reply[0])}
+	}
 	switch reply[1] {
 	case 0x00:
 	case 0x02:
+		if p.User == "" {
+			return ownError{errors.New("the proxy asked for user and password authentication, which was not offered")}
+		}
 		if len(p.User) > 255 || len(p.Password) > 255 {
 			return errors.New("the proxy's user and password are 255 bytes at most")
 		}
@@ -137,6 +153,9 @@ func (p Config) socks5(conn net.Conn, addr string) error {
 		}
 		if _, err := io.ReadFull(conn, reply[:]); err != nil {
 			return err
+		}
+		if reply[0] != 0x01 {
+			return ownError{fmt.Errorf("the proxy answered SOCKS5 auth version %d, want 1", reply[0])}
 		}
 		if reply[1] != 0x00 {
 			return ownError{errors.New("the proxy refused the user and password")}
@@ -161,6 +180,9 @@ func (p Config) socks5(conn net.Conn, addr string) error {
 	var head [4]byte
 	if _, err := io.ReadFull(conn, head[:]); err != nil {
 		return err
+	}
+	if head[0] != 0x05 {
+		return ownError{fmt.Errorf("the proxy answered SOCKS version %d, want 5", head[0])}
 	}
 	if head[1] != 0x00 {
 		err := fmt.Errorf("the proxy did not connect: %s", socksReply(head[1]))
@@ -210,9 +232,13 @@ func (p Config) connect(conn net.Conn, addr string) (net.Conn, error) {
 	if err := req.Write(conn); err != nil {
 		return conn, err
 	}
-	br := bufio.NewReader(conn)
+	lr := &io.LimitedReader{R: conn, N: maxConnectResponseBytes}
+	br := bufio.NewReader(lr)
 	resp, err := http.ReadResponse(br, req)
 	if err != nil {
+		if lr.N == 0 {
+			return conn, ownError{errors.New("the proxy's HTTP response exceeded 64 KiB")}
+		}
 		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, new(net.Error)) {
 			return conn, err
 		}
@@ -227,12 +253,17 @@ func (p Config) connect(conn net.Conn, addr string) (net.Conn, error) {
 		}
 		return conn, err
 	}
-	return &bufferedConn{Conn: conn, r: br}, nil
+	if n := br.Buffered(); n > 0 {
+		peeked, _ := br.Peek(n)
+		pre := bytes.Clone(peeked)
+		return &bufferedConn{Conn: conn, r: io.MultiReader(bytes.NewReader(pre), conn)}, nil
+	}
+	return conn, nil
 }
 
 type bufferedConn struct {
 	net.Conn
-	r *bufio.Reader
+	r io.Reader
 }
 
 func (c *bufferedConn) Read(b []byte) (int, error) { return c.r.Read(b) }
@@ -245,6 +276,8 @@ type Forwarder struct {
 	dial     func(ctx context.Context, network, addr string) (net.Conn, error)
 
 	mu     sync.Mutex
+	ctx    context.Context
+	cancel context.CancelFunc
 	conns  map[net.Conn]struct{}
 	closed bool
 	// dialErr is the last dial's failure, nil once a dial succeeds.
@@ -258,7 +291,8 @@ func Forward(addr string, dial func(ctx context.Context, network, addr string) (
 	if err != nil {
 		return nil, err
 	}
-	f := &Forwarder{listener: l, addr: addr, dial: dial, conns: map[net.Conn]struct{}{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	f := &Forwarder{listener: l, addr: addr, dial: dial, ctx: ctx, cancel: cancel, conns: map[net.Conn]struct{}{}}
 	go f.accept()
 	return f, nil
 }
@@ -282,15 +316,44 @@ func (f *Forwarder) DialErr() error {
 	return f.dialErr
 }
 
-// Close stops listening, and closes the connections forwarded.
+// Close stops listening, cancels in-flight dials, and closes the connections forwarded.
 func (f *Forwarder) Close() error {
 	f.mu.Lock()
+	if f.closed {
+		f.mu.Unlock()
+		return nil
+	}
 	f.closed = true
+	cancel := f.cancel
+	conns := make([]net.Conn, 0, len(f.conns))
 	for c := range f.conns {
-		c.Close()
+		conns = append(conns, c)
 	}
 	f.mu.Unlock()
-	return f.listener.Close()
+	if cancel != nil {
+		cancel()
+	}
+	for _, c := range conns {
+		c.Close()
+	}
+	if f.listener != nil {
+		return f.listener.Close()
+	}
+	return nil
+}
+
+// dialContext returns the forwarder's context for a new dial, initializing it
+// lazily so a directly constructed Forwarder still supports cancellation.
+func (f *Forwarder) dialContext() (context.Context, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed {
+		return nil, false
+	}
+	if f.ctx == nil {
+		f.ctx, f.cancel = context.WithCancel(context.Background())
+	}
+	return f.ctx, true
 }
 
 // track keeps a connection to close with the forwarder, unless it closed.
@@ -299,6 +362,9 @@ func (f *Forwarder) track(c net.Conn) bool {
 	defer f.mu.Unlock()
 	if f.closed {
 		return false
+	}
+	if f.conns == nil {
+		f.conns = map[net.Conn]struct{}{}
 	}
 	f.conns[c] = struct{}{}
 	return true
@@ -322,18 +388,24 @@ func (f *Forwarder) accept() {
 
 func (f *Forwarder) forward(local net.Conn) {
 	defer local.Close()
-	remote, err := f.dial(context.Background(), "tcp", f.addr)
+	if !f.track(local) {
+		return
+	}
+	defer f.untrack(local)
+	ctx, ok := f.dialContext()
+	if !ok {
+		return
+	}
+	remote, err := f.dial(ctx, "tcp", f.addr)
 	f.mu.Lock()
-	f.dialErr = err
+	if !f.closed {
+		f.dialErr = err
+	}
 	f.mu.Unlock()
 	if err != nil {
 		return // the driver sees its connection close, and says so
 	}
 	defer remote.Close()
-	if !f.track(local) {
-		return
-	}
-	defer f.untrack(local)
 	if !f.track(remote) {
 		return
 	}
@@ -342,4 +414,7 @@ func (f *Forwarder) forward(local net.Conn) {
 	go func() { io.Copy(remote, local); done <- struct{}{} }()
 	go func() { io.Copy(local, remote); done <- struct{}{} }()
 	<-done // either way closing ends the other
+	local.Close()
+	remote.Close()
+	<-done
 }

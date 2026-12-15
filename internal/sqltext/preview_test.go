@@ -72,6 +72,10 @@ func TestPreviewWrite(t *testing.T) {
 			"DELETE", nil, `SELECT emp.* FROM emp WHERE dept = 10`, `SELECT COUNT(*) FROM emp WHERE dept = 10`},
 		{ClickHouse, "DELETE FROM db.t WHERE a = 1",
 			"DELETE", nil, `SELECT db.t.* FROM db.t WHERE a = 1`, `SELECT COUNT(*) FROM db.t WHERE a = 1`},
+		{Postgres, "UPDATE t SET offset = 1 WHERE output = 2",
+			"UPDATE", []string{"offset"},
+			`SELECT 1 AS "offset → new", t.* FROM t WHERE output = 2`,
+			`SELECT COUNT(*) FROM t WHERE output = 2`},
 	} {
 		p, why := PreviewWrite(c.sql, c.d, newName)
 		if why != "" || p.Verb != c.verb || !slices.Equal(p.Changed, c.changed) || p.Rows != c.rows || p.Count != c.count {

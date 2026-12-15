@@ -1,6 +1,9 @@
 package db
 
 import (
+	"context"
+	"database/sql"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -57,5 +60,36 @@ func TestScramVerifier(t *testing.T) {
 	}
 	if !strings.HasPrefix(got, "SCRAM-SHA-256$4096:W2xNDUib2ogBXjUs+HKIBQ==$") || strings.Count(got, ":") != 2 {
 		t.Fatalf("verifier %s", got)
+	}
+}
+
+type stubPostgresRolesQuerier struct {
+	sqlDB    *sql.DB
+	lastSQL  string
+	memberOf string
+}
+
+func (q *stubPostgresRolesQuerier) QueryContext(ctx context.Context, query string, _ ...any) (*sql.Rows, error) {
+	q.lastSQL = query
+	return q.sqlDB.QueryContext(ctx, `SELECT 'ada', 1, 0, 1, 0, 0, 0, -1, '', ?`, q.memberOf)
+}
+
+func TestListPostgresAccountsUsesUnitSeparator(t *testing.T) {
+	ctx := context.Background()
+	lite, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lite.Close()
+	q := &stubPostgresRolesQuerier{sqlDB: lite, memberOf: "alpha,team\x1fbeta\x1freader"}
+	accounts, err := (postgresEngine{}).ListAccounts(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(q.lastSQL, "string_agg(b.rolname, chr(31) ORDER BY b.rolname)") {
+		t.Fatalf("query did not use chr(31): %s", q.lastSQL)
+	}
+	if len(accounts) != 1 || !slices.Equal(accounts[0].MemberOf, []string{"alpha,team", "beta", "reader"}) {
+		t.Fatalf("accounts = %+v", accounts)
 	}
 }

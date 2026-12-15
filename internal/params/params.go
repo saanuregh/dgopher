@@ -130,7 +130,7 @@ func Bind(sql string, e db.Engine, d sqltext.Dialect, values map[string]Input) (
 	if len(params) == 0 {
 		return sql, nil, "", nil
 	}
-	if err := mixedStyles(sql, d, params); err != nil {
+	if err := mixedStyles(sql, e, d, params); err != nil {
 		return "", nil, "", err
 	}
 	sort.Slice(params, func(i, j int) bool { return params[i].Start < params[j].Start })
@@ -194,7 +194,7 @@ func Placeholders(sql string, e db.Engine, d sqltext.Dialect) int {
 
 // mixedStyles refuses a statement with both :name parameters and the
 // engine's own placeholders, which would be numbered or ordered wrongly.
-func mixedStyles(sql string, d sqltext.Dialect, params []sqltext.Parameter) error {
+func mixedStyles(sql string, e db.Engine, d sqltext.Dialect, params []sqltext.Parameter) error {
 	named := false
 	for _, p := range params {
 		named = named || p.Kind == sqltext.ParamNamed
@@ -202,15 +202,28 @@ func mixedStyles(sql string, d sqltext.Dialect, params []sqltext.Parameter) erro
 	if !named {
 		return nil
 	}
+	dialect := db.DialectOf(e)
+	if dialect == nil {
+		return nil
+	}
+	style := dialect.Placeholder(1)
+	if style != "$1" && style != "?" && style != "@p1" {
+		return nil
+	}
 	for _, t := range sqltext.Tokenize(sql, d) {
-		if t.Kind != sqltext.Param {
-			continue
-		}
-		if d == sqltext.Postgres && len(t.Text) > 1 && t.Text[0] == '$' && strings.Trim(t.Text[1:], "0123456789") == "" {
-			return fmt.Errorf("this statement mixes :name parameters with $1-style placeholders; use one style")
-		}
-		if d != sqltext.Postgres && t.Text == "?" {
-			return fmt.Errorf("this statement mixes :name parameters with ? placeholders; use one style")
+		switch style {
+		case "$1":
+			if t.Kind == sqltext.Param && len(t.Text) > 1 && t.Text[0] == '$' && strings.Trim(t.Text[1:], "0123456789") == "" {
+				return fmt.Errorf("this statement mixes :name parameters with $1-style placeholders; use one style")
+			}
+		case "?":
+			if t.Text == "?" && (t.Kind == sqltext.Param || t.Kind == sqltext.Operator) {
+				return fmt.Errorf("this statement mixes :name parameters with ? placeholders; use one style")
+			}
+		case "@p1":
+			if t.Kind == sqltext.Param && len(t.Text) > 2 && t.Text[0] == '@' && (t.Text[1] == 'p' || t.Text[1] == 'P') && strings.Trim(t.Text[2:], "0123456789") == "" {
+				return fmt.Errorf("this statement mixes :name parameters with @p1-style placeholders; use one style")
+			}
 		}
 	}
 	return nil

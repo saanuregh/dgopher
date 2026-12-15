@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"dgopher/internal/lists"
 	"dgopher/internal/sqltext"
@@ -278,5 +279,98 @@ func TestLargeLineChunkedReads(t *testing.T) {
 	}
 	if rec.maxRead > 4<<20 {
 		t.Fatalf("single read was %d bytes, want <= %d", rec.maxRead, 4<<20)
+	}
+}
+
+// COPY ... FROM stdin; yields as soon as its ';' is buffered so comment-like
+// data rows (-- or unclosed /*) are never lexed as SQL, even across chunk boundaries.
+func TestCopyCommentLikeRowsAcrossChunks(t *testing.T) {
+	// Pad before COPY so the first 256 KiB chunk ends inside the COPY data
+	// rows (with !r.eof) right after comment-like rows.
+	stmt := "SELECT 1;\n"
+	nPad := (chunk - 64) / len(stmt)
+	prefix := strings.Repeat(stmt, nPad)
+	rows := "-- not a sql comment\n/* unclosed block comment in data\n1\t'unclosed string\n" + strings.Repeat("row\n", 100)
+	src := prefix + "COPY t (a) FROM stdin;\n" + rows + "\\.\nSELECT 2;\n"
+
+	got, data := all(t, src, sqltext.Postgres)
+	if len(got) != nPad+2 {
+		t.Fatalf("got %d statements, want %d", len(got), nPad+2)
+	}
+	copyStmt := got[nPad]
+	if !copyStmt.Copy || copyStmt.SQL != "COPY t (a) FROM stdin" {
+		t.Fatalf("copy stmt: %+v", copyStmt)
+	}
+	if len(data) != 1 || data[0] != rows {
+		t.Fatalf("copy data mismatch: got %d bytes, want %d bytes", len(data[0]), len(rows))
+	}
+	last := got[nPad+1]
+	if last.SQL != "SELECT 2" {
+		t.Fatalf("last stmt: %+v", last)
+	}
+}
+
+// Trailing non-comment text on the same line as COPY ... FROM stdin; is
+// rejected, while trailing comments on the same line succeed even across
+// chunk boundaries.
+func TestCopySameLineTrailing(t *testing.T) {
+	for _, bad := range []string{
+		"COPY t FROM stdin; DROP TABLE u;\n1\n\\.\n",
+		"SELECT 1;\nCOPY t FROM stdin; DROP TABLE u;\n1\n\\.\n",
+		"COPY t FROM stdin; /* unclosed comment\n1\n\\.\n",
+		"COPY t FROM stdin; /* ok */ DROP TABLE u;\n1\n\\.\n",
+		"COPY t FROM stdin; -- ok\rDROP TABLE u;\n1\n\\.\n",
+	} {
+		r := NewReader(strings.NewReader(bad), sqltext.Postgres)
+		var err error
+		for err == nil {
+			_, err = r.Next()
+		}
+		if errors.Is(err, io.EOF) || !strings.Contains(err.Error(), "unexpected text after COPY") {
+			t.Errorf("%q: got %v, want unexpected text after COPY error", bad, err)
+		}
+	}
+
+	// Trailing comments on the same line succeed, including when the 256 KiB
+	// chunk boundary splits the comment before '\n'.
+	stmt := "SELECT 1;\n"
+	copyLead := "COPY t FROM stdin; -- com"
+	nPad := (chunk - len(copyLead)) / len(stmt)
+	padLen := nPad * len(stmt)
+	// Add spaces so the chunk boundary lands right inside "-- com|ment\n".
+	padSpaces := strings.Repeat(" ", chunk-padLen-len(copyLead))
+	src := strings.Repeat(stmt, nPad) + padSpaces + copyLead + "ment\n1\n\\.\nSELECT 2;\n"
+	got, data := all(t, src, sqltext.Postgres)
+	if len(got) != nPad+2 || !got[nPad].Copy || len(data) != 1 || data[0] != "1\n" || got[nPad+1].SQL != "SELECT 2" {
+		t.Fatalf("chunk-split trailing comment: len=%d last=%+v data=%q", len(got), got[len(got)-1], data)
+	}
+
+	got2, data2 := all(t, "COPY t FROM stdin; /* ok */ -- also ok\n1\n\\.\nSELECT 2;\n", sqltext.Postgres)
+	if len(got2) != 2 || !got2[0].Copy || len(data2) != 1 || data2[0] != "1\n" || got2[1].SQL != "SELECT 2" {
+		t.Fatalf("block+line trailing comment: %+v data=%q", got2, data2)
+	}
+}
+
+// Non-Postgres dialects must not treat leading backslashes as psql commands.
+func TestNonPostgresBackslashNotPsql(t *testing.T) {
+	for _, d := range []sqltext.Dialect{sqltext.MySQL, sqltext.SQLite, sqltext.Generic} {
+		src := "\\connect other;\nSELECT 1;\n"
+		got, _ := all(t, src, d)
+		if len(got) != 2 || got[0].SQL != "\\connect other" || got[1].SQL != "SELECT 1" {
+			t.Errorf("dialect %v: got %+v", d, got)
+		}
+	}
+}
+
+// Thousands of leading block comments strip in linear time.
+func TestLeadingBlockCommentsLinearTime(t *testing.T) {
+	src := strings.Repeat("/* c */ ", 50000) + "SELECT 1;\n"
+	start := time.Now()
+	got, _ := all(t, src, sqltext.Postgres)
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Fatalf("50000 leading comments took %v", took)
+	}
+	if len(got) != 1 || got[0].SQL != "SELECT 1" {
+		t.Fatalf("got %+v", got)
 	}
 }

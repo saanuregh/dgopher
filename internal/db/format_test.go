@@ -44,6 +44,29 @@ func TestLiteral(t *testing.T) {
 	}
 }
 
+func TestJSONPathSQLBackslashAndNUL(t *testing.T) {
+	cases := []struct {
+		e    Engine
+		col  string
+		path []any
+		leaf bool
+		want string
+	}{
+		{ClickHouse, "`doc`", []any{`a\`}, true, `JSONExtractString(` + "`doc`" + `, 'a\\')`},
+		{ClickHouse, "`doc`", []any{`a\'b`, 0}, false, `JSONExtractRaw(` + "`doc`" + `, 'a\\\'b', 1)`},
+		{ClickHouse, "`doc`", []any{"a\x00b"}, true, `JSONExtractString(` + "`doc`" + `, 'a\0b')`},
+		{Postgres, `"doc"`, []any{`a\`}, true, `"doc"->>E'a\\'`},
+		{Postgres, `"doc"`, []any{`a\'b`, 0}, false, `"doc"->E'a\\''b'->0`},
+		{Postgres, `"doc"`, []any{"a\x00b"}, true, `"doc"->>('a' || chr(0) || 'b')`},
+		{Postgres, `"doc"`, []any{"a\x00" + `\'`}, true, `"doc"->>('a' || chr(0) || E'\\''')`},
+	}
+	for _, c := range cases {
+		if got := JSONPathSQL(c.e, c.col, c.path, c.leaf); got != c.want {
+			t.Errorf("JSONPathSQL(%s, %q, %v, %v) = %s, want %s", c.e, c.col, c.path, c.leaf, got, c.want)
+		}
+	}
+}
+
 // TestQuoteClickHouse checks a ClickHouse name quotes as one identifier
 // that reads back as itself, since ClickHouse reads backslash escapes
 // inside backticks; MySQL reads a backslash there as itself.

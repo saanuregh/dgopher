@@ -27,11 +27,30 @@ func (a *App) loadSecrets(cfg *db.Config) map[string]error {
 		return nil
 	}
 	var unread map[string]error
+	read := func(what string) (string, error) {
+		v2 := trust.KeychainKey(cfg, what)
+		got, err := sec.Get(v2)
+		if !errors.Is(err, store.ErrNotFound) {
+			return got, err
+		}
+		v1, ok := trust.V1KeychainKey(cfg, what)
+		if !ok {
+			return "", err
+		}
+		got, err = sec.Get(v1)
+		if err != nil {
+			return "", err
+		}
+		if err := sec.Set(v2, got); err == nil {
+			sec.Delete(v1)
+		}
+		return got, nil
+	}
 	get := func(v *string, what string) {
 		if *v != "" {
 			return
 		}
-		got, err := sec.Get(trust.KeychainKey(cfg, what))
+		got, err := read(what)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			if unread == nil {
 				unread = map[string]error{}
@@ -44,7 +63,7 @@ func (a *App) loadSecrets(cfg *db.Config) map[string]error {
 		get(&cfg.Password, "password")
 	} else if cfg.Password == "" {
 		// Not the password's source: a read that fails here costs nothing.
-		cfg.Password, _ = sec.Get(trust.KeychainKey(cfg, "password"))
+		cfg.Password, _ = read("password")
 	}
 	if cfg.Redis.Mode == db.RedisSentinel {
 		get(&cfg.Redis.SentinelPassword, "sentinel-password")
@@ -71,10 +90,19 @@ func (a *App) saveSecrets(cfg *db.Config, savePassword bool, keep map[string]err
 		if v == "" && keep[what] != nil {
 			return nil
 		}
+		cur := trust.KeychainKey(cfg, what)
 		if v == "" || !savePassword {
-			return sec.Delete(trust.KeychainKey(cfg, what))
+			err := sec.Delete(cur)
+			if v1, ok := trust.V1KeychainKey(cfg, what); ok && v1 != cur {
+				err = errors.Join(err, sec.Delete(v1))
+			}
+			return err
 		}
-		return sec.Set(trust.KeychainKey(cfg, what), v)
+		if err := sec.Set(cur, v); err != nil {
+			return err
+		}
+		_ = deleteSecretKeys(sec, cfg, what, cur)
+		return nil
 	}
 	return errors.Join(set("password", cfg.Password), set("ssh-password", cfg.SSH.Password), set("ssh-passphrase", cfg.SSH.KeyPassphrase),
 		set("sentinel-password", cfg.Redis.SentinelPassword), set("proxy-password", cfg.Proxy.Password))
@@ -104,13 +132,33 @@ func secretValue(cfg *db.Config, what string) string {
 	return ""
 }
 
+// deleteSecretKeys deletes every keychain key variant of (cfg, what) except
+// keepKey (when non-empty).
+func deleteSecretKeys(sec store.Secrets, cfg *db.Config, what, keepKey string) error {
+	keys := []string{
+		trust.KeychainKey(cfg, what),
+		trust.BaseKeychainKey(cfg, what),
+		trust.LegacyKeychainKey(cfg, what),
+	}
+	if v1, ok := trust.V1KeychainKey(cfg, what); ok {
+		keys = append(keys, v1)
+	}
+	seen := map[string]bool{}
+	var err error
+	for _, k := range keys {
+		if k == "" || k == keepKey || seen[k] {
+			continue
+		}
+		seen[k] = true
+		err = errors.Join(err, sec.Delete(k))
+	}
+	return err
+}
+
 func (a *App) deleteSecrets(cfg *db.Config) {
 	sec := a.st.Secrets()
 	for _, what := range trust.SecretNames {
-		sec.Delete(trust.KeychainKey(cfg, what))
-		if old := trust.LegacyKeychainKey(cfg, what); old != trust.KeychainKey(cfg, what) {
-			sec.Delete(old)
-		}
+		_ = deleteSecretKeys(sec, cfg, what, "")
 	}
 }
 
@@ -123,27 +171,32 @@ func (a *App) passwordLost(cfg *db.Config) bool {
 	if cfg.Password != "" || trust.PasswordSourceOf(cfg) != trust.SourceKeychain || cfg.Engine.IsFile() {
 		return false
 	}
-	old := trust.LegacyKeychainKey(cfg, "password")
-	if old == trust.KeychainKey(cfg, "password") {
-		return false
-	}
 	sec := a.st.Secrets()
 	if !sec.Available() {
 		return false
 	}
-	_, err := sec.Get(old)
-	return err == nil
+	cur := trust.KeychainKey(cfg, "password")
+	for _, prior := range []string{trust.BaseKeychainKey(cfg, "password"), trust.LegacyKeychainKey(cfg, "password")} {
+		if prior == cur {
+			continue
+		}
+		if _, err := sec.Get(prior); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // keepPassword keeps a password typed again for a connection whose
 // keychain lost it, and forgets the one kept under the key of before.
 func (a *App) keepPassword(cfg *db.Config, pw string) {
 	sec := a.st.Secrets()
-	if err := sec.Set(trust.KeychainKey(cfg, "password"), pw); err != nil {
+	cur := trust.KeychainKey(cfg, "password")
+	if err := sec.Set(cur, pw); err != nil {
 		a.ShowReport(widgets.ErrorReportOf("Could not save the password in the keychain", err))
 		return
 	}
-	sec.Delete(trust.LegacyKeychainKey(cfg, "password"))
+	_ = deleteSecretKeys(sec, cfg, "password", cur)
 }
 
 func (a *App) knownHosts() []string {

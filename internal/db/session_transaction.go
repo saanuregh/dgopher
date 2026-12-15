@@ -151,10 +151,23 @@ func (s *Session) Commit(ctx context.Context) error {
 			return err
 		}
 	}
-	if _, err := s.exec(ctx, "ROLLBACK", s.mayEndSharedTx, false); errors.Is(err, ErrNotOwner) || errors.Is(err, ErrNoTransaction) {
+	return s.rollBackFailedTx(ctx)
+}
+
+// rollBackFailedTx rolls back an aborted transaction instead of committing
+// it: ErrTxFailed when the rollback succeeded, ownership or state refusals
+// as they are, and any other rollback error wrapped rather than claiming
+// the transaction was rolled back.
+func (s *Session) rollBackFailedTx(ctx context.Context) error {
+	_, err := s.exec(ctx, "ROLLBACK", s.mayEndSharedTx, false)
+	switch {
+	case err == nil:
+		return ErrTxFailed
+	case errors.Is(err, ErrNotOwner), errors.Is(err, ErrNoTransaction):
 		return err
+	default:
+		return fmt.Errorf("the transaction failed before the commit, and rolling it back failed: %w", err)
 	}
-	return ErrTxFailed
 }
 
 // commitImplicit commits, once, the transaction the session began
@@ -448,8 +461,5 @@ func (s *Session) ExecTransactionControl(ctx context.Context, query string) (int
 	if !errors.Is(err, errSharedTxFailed) {
 		return n, err
 	}
-	if _, err := s.exec(ctx, "ROLLBACK", s.mayEndSharedTx, false); errors.Is(err, ErrNotOwner) || errors.Is(err, ErrNoTransaction) {
-		return 0, err
-	}
-	return 0, ErrTxFailed
+	return 0, s.rollBackFailedTx(ctx)
 }

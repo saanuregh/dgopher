@@ -17,17 +17,19 @@ import (
 	"dgopher/internal/export"
 )
 
-// The most of a workbook's part that is read, as its zip entry declares
-// it, which archive/zip holds the entry to: the shared strings, all held
-// in memory, may be larger than the other parts. Sheets, read a row at a
-// time, are bounded by Excel's rows and columns instead, and their cells
-// by maxTokenSize: the longest run between two '<', a text or a tag that
-// the XML decoder holds whole. Excel's cells hold at most 32,767
-// characters, a few times longer escaped. Variables for tests.
+// The most of a workbook's part that is read, enforced both against the
+// zip entry's declared size and while streaming: the shared strings, all
+// held in memory, may be larger than the other parts. Sheets, read a row
+// at a time, are bounded by maxSheetSize as well as Excel's rows and
+// columns, and their cells by maxTokenSize: the longest run between two
+// '<', a text or a tag that the XML decoder holds whole. Excel's cells
+// hold at most 32,767 characters, a few times longer escaped. Variables
+// for tests.
 var (
-	maxPartSize          = 64 << 20
-	maxSharedStringsSize = 256 << 20
-	maxTokenSize         = 1 << 20
+	maxPartSize                = 64 << 20
+	maxSharedStringsSize       = 256 << 20
+	maxSheetSize         int64 = 2 << 30
+	maxTokenSize               = 1 << 20
 )
 
 // The most shared strings a workbook may hold, and bytes of text among
@@ -76,21 +78,28 @@ func openWorkbook(ctx context.Context, p string) (*workbook, error) {
 }
 
 // open opens a part of the workbook no larger than limit bytes, which
-// stops reading once ctx is done.
-func (wb *workbook) open(ctx context.Context, name string, limit int) (io.ReadCloser, error) {
+// stops reading once ctx is done or more than limit bytes have been read.
+func (wb *workbook) open(ctx context.Context, name string, limit int64) (io.ReadCloser, error) {
 	for _, f := range wb.zip.File {
 		if f.Name == name {
-			if f.UncompressedSize64 > uint64(limit) {
-				return nil, fmt.Errorf("the workbook's %s is larger than %d MB", name, limit>>20)
+			if limit < 0 || f.UncompressedSize64 > uint64(limit) {
+				return nil, partTooLargeError(name, limit)
 			}
 			r, err := f.Open()
 			if err != nil {
 				return nil, err
 			}
-			return &partReader{ctx: ctx, ReadCloser: r}, nil
+			return &partReader{ctx: ctx, ReadCloser: r, name: name, limit: limit, limited: true}, nil
 		}
 	}
 	return nil, missingPart(name)
+}
+
+func partTooLargeError(name string, limit int64) error {
+	if limit >= 1<<20 {
+		return fmt.Errorf("the workbook's %s is larger than %d MB", name, limit>>20)
+	}
+	return fmt.Errorf("the workbook's %s is larger than %d bytes", name, limit)
 }
 
 // missingPart is the error of a part the workbook does not have.
@@ -98,23 +107,45 @@ type missingPart string
 
 func (m missingPart) Error() string { return "the workbook has no " + string(m) }
 
-// partReader reads a part of the workbook until its context is done. How
-// long its text and tags run is bounded where it is decoded (markupLimit).
+// partReader reads a part of the workbook until its context is done, or,
+// when limited is true, more than limit bytes have been read. How long its
+// text and tags run is bounded where it is decoded (markupLimit).
 type partReader struct {
 	ctx context.Context
 	io.ReadCloser
+	name    string
+	limit   int64
+	limited bool
+	read    int64
 }
 
 func (p *partReader) Read(b []byte) (int, error) {
 	if err := p.ctx.Err(); err != nil {
 		return 0, err
 	}
-	return p.ReadCloser.Read(b)
+	if !p.limited {
+		return p.ReadCloser.Read(b)
+	}
+	if p.read > p.limit {
+		return 0, partTooLargeError(p.name, p.limit)
+	}
+	// Read at most one byte past limit so overflow is caught mid-stream
+	// even if the zip entry's declared UncompressedSize64 was forged.
+	rem := p.limit - p.read
+	if rem < math.MaxInt64 && int64(len(b)) > rem+1 {
+		b = b[:rem+1]
+	}
+	n, err := p.ReadCloser.Read(b)
+	p.read += int64(n)
+	if p.read > p.limit {
+		return 0, partTooLargeError(p.name, p.limit)
+	}
+	return n, err
 }
 
 // decode reads a part of the workbook into v; a part that is not there
 // leaves v as it is, when optional.
-func (wb *workbook) decode(ctx context.Context, name string, limit int, v any, optional bool) error {
+func (wb *workbook) decode(ctx context.Context, name string, limit int64, v any, optional bool) error {
 	r, err := wb.open(ctx, name, limit)
 	if err != nil {
 		if _, missing := err.(missingPart); optional && missing {
@@ -139,7 +170,7 @@ func (wb *workbook) readParts(ctx context.Context) error {
 			ID   string `xml:"http://schemas.openxmlformats.org/officeDocument/2006/relationships id,attr"`
 		} `xml:"sheets>sheet"`
 	}
-	if err := wb.decode(ctx, "xl/workbook.xml", maxPartSize, &book, false); err != nil {
+	if err := wb.decode(ctx, "xl/workbook.xml", int64(maxPartSize), &book, false); err != nil {
 		return err
 	}
 	wb.date1904 = book.Pr.Date1904 == "1" || book.Pr.Date1904 == "true"
@@ -149,7 +180,7 @@ func (wb *workbook) readParts(ctx context.Context) error {
 			Target string `xml:"Target,attr"`
 		} `xml:"Relationship"`
 	}
-	if err := wb.decode(ctx, "xl/_rels/workbook.xml.rels", maxPartSize, &rels, false); err != nil {
+	if err := wb.decode(ctx, "xl/_rels/workbook.xml.rels", int64(maxPartSize), &rels, false); err != nil {
 		return err
 	}
 	targets := make(map[string][]string, len(rels.Rels))
@@ -181,7 +212,7 @@ func (wb *workbook) readParts(ctx context.Context) error {
 			Format int `xml:"numFmtId,attr"`
 		} `xml:"cellXfs>xf"`
 	}
-	if err := wb.decode(ctx, "xl/styles.xml", maxPartSize, &styles, true); err != nil {
+	if err := wb.decode(ctx, "xl/styles.xml", int64(maxPartSize), &styles, true); err != nil {
 		return err
 	}
 	custom := map[int]string{}
@@ -199,7 +230,7 @@ func (wb *workbook) readParts(ctx context.Context) error {
 // runs are left out.
 func (wb *workbook) readSharedStrings(ctx context.Context) error {
 	const name = "xl/sharedStrings.xml"
-	r, err := wb.open(ctx, name, maxSharedStringsSize)
+	r, err := wb.open(ctx, name, int64(maxSharedStringsSize))
 	if _, missing := err.(missingPart); missing {
 		return nil
 	} else if err != nil {
@@ -310,7 +341,7 @@ func unescapeExcel(s string) string {
 // sheetRows calls each with every row of a sheet, as values by column:
 // float64, bool, time.Time or string, nil for an empty cell.
 func (wb *workbook) sheetRows(ctx context.Context, sheet string, each func([]any) error) error {
-	r, err := wb.open(ctx, wb.parts[sheet], math.MaxInt)
+	r, err := wb.open(ctx, wb.parts[sheet], maxSheetSize)
 	if err != nil {
 		return err
 	}

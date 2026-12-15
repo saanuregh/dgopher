@@ -1,6 +1,9 @@
 package db
 
 import (
+	"context"
+	"database/sql/driver"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -110,5 +113,63 @@ func TestRemoteProblem(t *testing.T) {
 		if got := remoteProblem(msg); got != want {
 			t.Errorf("%q: %v, want %v", msg, got, want)
 		}
+	}
+}
+
+type fakeRemoteDuckDB struct{}
+
+func (fakeRemoteDuckDB) connectExtensions() []string { return nil }
+func (fakeRemoteDuckDB) attach(Config, endpoint) remoteAttach {
+	return remoteAttach{use: "memory"}
+}
+
+// Remote DuckDB's cancel connector and Apart connections go through SetOnSend
+// (audit logging) without executing the user's OnConnect.Statements.
+func TestOpenRemoteDuckDBWiresCancelAndApartWithoutUserStatements(t *testing.T) {
+	ctx := context.Background()
+	cfg := Config{Name: "remote-duck-wire", Engine: Quack}
+	l := captureSends(t, cfg.Name)
+	w := wire{who: newSendsAs(cfg), engine: Quack, statements: []string{"SET threads = 2"}}
+	p, err := openRemoteDuckDB(ctx, cfg, endpoint{}, w, fakeRemoteDuckDB{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.sql.Close()
+
+	// Pool connection runs OnConnect.Statements and audits both.
+	if _, err := p.sql.ExecContext(ctx, "SELECT 1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := texts(l.take()); !slices.Equal(got, []string{"SET threads = 2", "SELECT 1"}) {
+		t.Fatalf("pool sends = %q, want [SET threads = 2, SELECT 1]", got)
+	}
+
+	// Cancel connector audits statements without running OnConnect.Statements.
+	cc, err := p.connector.Connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := cc.(driver.ExecerContext)
+	if _, err := exec.ExecContext(ctx, "SELECT 2", nil); err != nil {
+		cc.Close()
+		t.Fatal(err)
+	}
+	cc.Close()
+	if got := texts(l.take()); !slices.Equal(got, []string{"SELECT 2"}) {
+		t.Fatalf("cancelConnector sends = %q, want [SELECT 2]", got)
+	}
+
+	// Apart connection audits statements without running OnConnect.Statements.
+	d := &DB{Config: cfg, SQL: p.sql, apart: p.apart, single: true}
+	apart, err := d.Apart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer apart.Close()
+	if _, err := apart.ExecContext(ctx, "SELECT 3"); err != nil {
+		t.Fatal(err)
+	}
+	if got := texts(l.take()); !slices.Equal(got, []string{"SELECT 3"}) {
+		t.Fatalf("Apart sends = %q, want [SELECT 3]", got)
 	}
 }

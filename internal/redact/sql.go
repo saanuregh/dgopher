@@ -46,7 +46,7 @@ func init() {
 	always := []string{
 		// secretWord keywords & suffixes (password covers *_password,
 		// secret covers *_secret, token covers *_token and motherduck_token).
-		"password", "secret", "token", "access_key", "connection_string", "extra_http_headers",
+		"password", "secret", "token", "access_key", "account_key", "connection_string", "extra_http_headers",
 		// IDENTIFIED BY / REPLACE
 		"identified",
 		// carriesPassword bearer token
@@ -177,7 +177,7 @@ func sqlSecrets(s string, d sqltext.Dialect) (ranges []secretRange, found []stri
 		wantSecret
 		wantEquals // after PASSWORD FOR: the user, then =
 	)
-	state, identified := idle, false
+	state, identified, identifiedWith := idle, false, false
 	// bare: the token may be a bare-word password, as right after
 	// IDENTIFIED BY, or after the REPLACE that follows that password;
 	// afterSecret: the last token was that password.
@@ -241,7 +241,7 @@ func sqlSecrets(s string, d sqltext.Dialect) (ranges []secretRange, found []stri
 		}
 		switch {
 		case word == ";":
-			inCall = false
+			inCall, identified, identifiedWith = false, false, false
 		case t.Kind == sqltext.Identifier || t.Kind == sqltext.Keyword:
 			inCall = inCall || credentialProcedures[strings.ToLower(t.Text)]
 		}
@@ -271,10 +271,16 @@ func sqlSecrets(s string, d sqltext.Dialect) (ranges []secretRange, found []stri
 		case state == wantSecret && (word == "(" || word == "U" || word == "E" || word == "N" || word == "&" || word == "MAP"):
 			// PASSWORD('x'), U&'x', E'x', MAP {…}: the secret is what follows
 		case word == "IDENTIFIED":
-			identified = true
+			identified, identifiedWith = true, false
+		case word == "WITH" && identified:
+			identifiedWith = true
+		case word == "AS" && identifiedWith:
+			state = wantSecret
+			identifiedWith = false
 		case (word == "BY" || word == "REPLACE") && identified:
 			state = wantSecret
 			bare = word == "BY" && prevWord == "IDENTIFIED" || word == "REPLACE" && wasSecret
+			identifiedWith = false
 		default:
 			state = idle
 		}
@@ -283,6 +289,12 @@ func sqlSecrets(s string, d sqltext.Dialect) (ranges []secretRange, found []stri
 			prevIdent = t.Text
 		}
 		lastWord = word
+	}
+	if mapDepth > 0 {
+		if hasMapValue {
+			found = append(found, s[mapValue.Start:mapValue.End])
+		}
+		ranges = append(ranges, secretRange{mapStart, len(s)})
 	}
 	return ranges, found
 }
@@ -324,7 +336,7 @@ func prefixesString(toks []sqltext.Token, i int) bool {
 // and EXTRA_HTTP_HEADERS.
 func secretWord(w string) bool {
 	switch w {
-	case "PASSWORD", "SECRET", "TOKEN", "SESSION_TOKEN", "CONNECTION_STRING", "EXTRA_HTTP_HEADERS":
+	case "PASSWORD", "SECRET", "TOKEN", "SESSION_TOKEN", "ACCOUNT_KEY", "CONNECTION_STRING", "EXTRA_HTTP_HEADERS":
 		return true
 	}
 	for _, suffix := range []string{"_PASSWORD", "_SECRET", "_TOKEN", "ACCESS_KEY"} {

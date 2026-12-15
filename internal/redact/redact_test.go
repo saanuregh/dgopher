@@ -450,7 +450,7 @@ func TestMayContainSQLSecretCoversAllTriggers(t *testing.T) {
 	}
 	for _, kw := range append([]string{
 		"PASSWORD", "MY_PASSWORD", "SECRET", "CLIENT_SECRET", "TOKEN", "SESSION_TOKEN",
-		"ACCESS_KEY", "AWS_ACCESS_KEY", "CONNECTION_STRING", "EXTRA_HTTP_HEADERS",
+		"ACCESS_KEY", "AWS_ACCESS_KEY", "ACCOUNT_KEY", "CONNECTION_STRING", "EXTRA_HTTP_HEADERS",
 		"IDENTIFIED", "Bearer tok",
 	}, connPasswordHints...) {
 		if !mayContainSQLSecret("SELECT " + strings.ToUpper(kw)) {
@@ -478,5 +478,179 @@ func TestMayContainSQLSecretCoversAllTriggers(t *testing.T) {
 		if mayContainSQLSecret(clean) {
 			t.Errorf("mayContainSQLSecret false-positive on clean SQL: %q", clean)
 		}
+	}
+}
+
+func TestRedactQuotedConnPasswordsAndV2Signatures(t *testing.T) {
+	t.Parallel()
+	// Secrets runs redactSQL before connPasswordSpans, so password='...' is
+	// also redacted by SQL rules, while pwd=/passwd=/accountkey=/signature=
+	// exercise connPasswordSpans directly through Secrets.
+	for _, c := range []struct{ in, want string }{
+		{`host=h password='my secret; pw' user=u`, `host=h password='•••' user=u`},
+		{`host=h pwd='my secret; pw' user=u`, `host=h pwd='•••' user=u`},
+		{`host=h pwd="my secret & pw" user=u`, `host=h pwd="•••" user=u`},
+		{`host=h pwd='it''s a secret' user=u`, `host=h pwd='•••' user=u`},
+		{`host=h pwd='a\'b p4ss' user=u`, `host=h pwd='•••' user=u`},
+		{`host=h pwd="a \"quoted\" secret" user=u`, `host=h pwd="•••" user=u`},
+		{"host=h pwd='unclosed secret\nnext line", "host=h pwd='•••\nnext line"},
+		{`host=h pwd='unclosed secret`, `host=h pwd='•••`},
+		{`host=h pwd='' user=u`, `host=h pwd='' user=u`},
+		{`host=h pwd="" user=u`, `host=h pwd="" user=u`},
+		{`host=h passwd='a pwd="b' user=u`, `host=h passwd='•••' user=u`},
+		{`https://s3.amazonaws.com/b/f?AWSAccessKeyId=AKIA&Signature=s3v2sig99&Expires=123`, `https://s3.amazonaws.com/b/f?AWSAccessKeyId=AKIA&Signature=•••&Expires=123`},
+		{`https://storage.googleapis.com/b/f?signature=gcsv2sig99&GoogleAccessId=a`, `https://storage.googleapis.com/b/f?signature=•••&GoogleAccessId=a`},
+		{`SELECT * FROM events WHERE signature = 'abc'`, `SELECT * FROM events WHERE signature = 'abc'`},
+		{`can't open 'https://x?sig=' or 'keepme'`, `can't open 'https://x?sig=' or 'keepme'`},
+		{`can't open 'https://x?signature=' or 'keepme'`, `can't open 'https://x?signature=' or 'keepme'`},
+	} {
+		if got := Secrets(c.in); got != c.want {
+			t.Errorf("Secrets(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	// Verify connPasswordSpans directly on password= with quotes, escapes, and unclosed quotes.
+	for _, c := range []struct{ in, want string }{
+		{`host=h password="my secret & pw" user=u`, `host=h password="•••" user=u`},
+		{`host=h password='a\'b secret' user=u`, `host=h password='•••' user=u`},
+		{"host=h password='unclosed secret\nnext line", "host=h password='•••\nnext line"},
+		{`host=h password='' user=u`, `host=h password='' user=u`},
+	} {
+		if got := hideRanges(c.in, connPasswordSpans(c.in), "•••"); got != c.want {
+			t.Errorf("connPasswordSpans(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	if out := Secrets(`SELECT * FROM 'https://s3.amazonaws.com/b/f?AWSAccessKeyId=AKIA&Signature=s3v2sig99&Expires=123'`); strings.Contains(out, "s3v2sig99") || !strings.Contains(out, "SELECT * FROM") {
+		t.Errorf("SQL S3 V2 signature: %q", out)
+	}
+	for _, c := range []struct{ msg, stmt, secret string }{
+		{`auth failed for my secret; pw`, `SELECT dblink_connect('host=h password=''my secret; pw''')`, `my secret; pw`},
+		{`auth failed for a "quoted" pw`, `ATTACH 'host=h password="a \"quoted\" pw"'`, `a "quoted" pw`},
+		{`bad sig s3v2sig99`, `SELECT * FROM 'https://s3.amazonaws.com/b/f?AWSAccessKeyId=AKIA&Signature=s3v2sig99&Expires=123'`, `s3v2sig99`},
+		{`auth failed for raw quoted pw`, `host=h pwd='raw quoted pw'`, `raw quoted pw`},
+	} {
+		if got := Error(c.msg, c.stmt); strings.Contains(got, c.secret) {
+			t.Errorf("Error(%q, %q) kept %q: %q", c.msg, c.stmt, c.secret, got)
+		}
+	}
+}
+
+func TestRedactRedisQuotedAndACLRemoveHash(t *testing.T) {
+	t.Parallel()
+	const hash = "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8"
+	if out := Redis([]string{"ACL", "SETUSER", "bob", "on", "!" + hash}); strings.Contains(out, "5e8848") || !strings.Contains(out, "!•••") {
+		t.Errorf("Redis ACL !hash = %q", out)
+	}
+	for _, c := range []struct{ in, secret, keep string }{
+		{`ACL SETUSER bob on !` + hash, "5e8848", "ACL SETUSER bob on !•••"},
+		{`ACL SETUSER bob on "!` + hash + `"`, "5e8848", "ACL SETUSER bob on !•••"},
+		{`ACL SETUSER alice on ">my secret pass" ~* +@all`, "secret", "ACL SETUSER alice on >••• ~* +@all"},
+		{`"ACL" SETUSER alice on ">my secret pass"`, "secret", `>•••`},
+		{`ERR Error in ACL SETUSER modifier '>my secret pass': Syntax error`, "secret", "Syntax error"},
+		{`ERR Error in ACL SETUSER modifier '!` + hash + `': Syntax error`, "5e8848", "Syntax error"},
+		{`HELLO 3 AUTH alice "my spaced secret"`, "spaced", "HELLO 3 AUTH ••• •••"},
+		{`"HELLO" 3 "AUTH" alice "my spaced secret"`, "spaced", `"HELLO" 3 "AUTH" ••• •••`},
+		{`MIGRATE host 6379 "" 0 5000 AUTH "mig spaced pw" KEYS a`, "spaced", `KEYS a`},
+		{`"MIGRATE" host 6379 key 0 5000 AUTH2 "user 1" "mig spaced pw"`, "spaced", `AUTH2 ••• •••`},
+		{`"AUTH" default "my secret"`, "secret", `"AUTH" •••`},
+		{`CONFIG SET "requirepass" mysecret`, "mysecret", `CONFIG SET "requirepass" •••`},
+		{`CONFIG SET 'requirepass' "my secret"`, "secret", `CONFIG SET 'requirepass' •••`},
+		{`"CONFIG" "SET" "requirepass" mysecret`, "mysecret", `"CONFIG" "SET" "requirepass" •••`},
+		{`SENTINEL SET m "auth-pass" mysecret`, "mysecret", `SENTINEL SET m "auth-pass" •••`},
+		{`SENTINEL CONFIG SET "sentinel-pass" "my secret"`, "secret", `SENTINEL CONFIG SET "sentinel-pass" •••`},
+		{`ERR in 'CONFIG SET requirepass hunter22'`, "hunter22", `CONFIG SET requirepass •••`},
+	} {
+		if out := Secrets(c.in); strings.Contains(out, c.secret) || !strings.Contains(out, c.keep) {
+			t.Errorf("Secrets(%q) = %q (want no %q, keep %q)", c.in, out, c.secret, c.keep)
+		}
+	}
+	for _, s := range []string{
+		`UPDATE config SET name = 'requirepass', value = 'x'`,
+		`UPDATE ONLY config SET name = 'requirepass', value = 'x'`,
+		`UPDATE public.config SET name = 'requirepass', value = 'x'`,
+		`UPDATE "config" SET name = 'requirepass', value = 'x'`,
+		`near 'config SET name = 'requirepass' WHERE id = 1'`,
+	} {
+		if out := Secrets(s); out != s {
+			t.Errorf("SQL non-redaction invariant broken: %q became %q", s, out)
+		}
+	}
+	if out := RedisLine(`ACL SETUSER bob on "!` + hash); strings.Contains(out, "5e8848") {
+		t.Errorf("RedisLine unclosed !hash = %q", out)
+	}
+	for _, c := range []struct {
+		msg, line string
+		args      []string
+		secret    string
+	}{
+		{`ERR unclosed quote near unclosedsecret`, `CONFIG SET requirepass "unclosedsecret`, nil, `unclosedsecret`},
+		{`ERR invalid hash ` + hash, `ACL SETUSER bob "!` + hash, nil, `5e8848`},
+		{`ERR bad innerpw`, "", []string{"AUTH", "u", "postgres://a:innerpw@h"}, `innerpw`},
+	} {
+		if got := RedisError(c.msg, c.line, c.args); strings.Contains(got, c.secret) {
+			t.Errorf("RedisError(%q, %q, %q) kept %q: %q", c.msg, c.line, c.args, c.secret, got)
+		}
+	}
+	for _, c := range []struct{ msg, stmt, secret string }{
+		{`ERR invalid password mysecret42`, `AUTH u "mysecret42"`, `mysecret42`},
+		{`ERR invalid value mysecret42`, `CONFIG SET "requirepass" "mysecret42"`, `mysecret42`},
+		{`ERR invalid pass spaced secret`, `HELLO 3 AUTH alice "spaced secret"`, `spaced secret`},
+		{`ERR bad hash ` + hash, `ACL SETUSER bob "!` + hash + `"`, `5e8848`},
+	} {
+		if got := Error(c.msg, c.stmt); strings.Contains(got, c.secret) {
+			t.Errorf("Error(%q, %q) kept %q: %q", c.msg, c.stmt, c.secret, got)
+		}
+	}
+	if got := Error(`relation "users" does not exist`, `SELECT * FROM auth users`); got != `relation "users" does not exist` {
+		t.Errorf("Error on SQL with auth word changed: %q", got)
+	}
+}
+
+func TestRedactSQLUnclosedMapIdentifiedWithAsAndAccountKey(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ in, secret, keep string }{
+		{`CREATE SECRET h (TYPE http, EXTRA_HTTP_HEADERS MAP {'X-Api-Key': 'apikey777'`, "apikey777", "EXTRA_HTTP_HEADERS MAP"},
+		{`CREATE USER 'u'@'%' IDENTIFIED WITH mysql_native_password AS '*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19'`, "2470C0C0", "IDENTIFIED WITH mysql_native_password AS"},
+		{`ALTER USER u IDENTIFIED WITH caching_sha2_password AS '$A$005$hashsecret'`, "hashsecret", "IDENTIFIED WITH caching_sha2_password AS"},
+		{`ALTER USER u IDENTIFIED WITH 'caching_sha2_password' AS '$A$005$hashsecret'`, "hashsecret", "caching_sha2_password"},
+		{`CREATE SECRET az (TYPE azure, ACCOUNT_NAME 'acct', ACCOUNT_KEY 'azkey123==')`, "azkey123", "ACCOUNT_NAME 'acct'"},
+		{`CREATE SECRET az (TYPE azure, ACCOUNT_KEY = 'azkey123==')`, "azkey123", "TYPE azure"},
+	} {
+		if out := Secrets(c.in); strings.Contains(out, c.secret) || !strings.Contains(out, c.keep) {
+			t.Errorf("Secrets(%q) = %q", c.in, out)
+		}
+	}
+	for _, s := range []string{
+		`CREATE USER g IDENTIFIED GLOBALLY AS 'CN=g,O=example'`,
+		`CREATE USER u IDENTIFIED WITH auth_plugin; SELECT 'keepme' AS 'alias'`,
+		`CREATE TABLE t (id INT PRIMARY_KEY, fk INT FOREIGN_KEY)`,
+	} {
+		if out := Secrets(s); out != s {
+			t.Errorf("%q changed: %q", s, out)
+		}
+	}
+	for _, c := range []struct{ msg, stmt, secret string }{
+		{`ERR bad apikey777`, `CREATE SECRET h (TYPE http, EXTRA_HTTP_HEADERS MAP {'X-Api-Key': 'apikey777'`, `apikey777`},
+		{`ERR bad tok99999`, `CREATE SECRET h (TYPE http, EXTRA_HTTP_HEADERS MAP {'Authorization': 'Bearer tok99999`, `tok99999`},
+		{`ERR bad $A$005$hashsecret`, `ALTER USER u IDENTIFIED WITH caching_sha2_password AS '$A$005$hashsecret'`, `hashsecret`},
+		{`ERR invalid azkey123==`, `CREATE SECRET az (TYPE azure, ACCOUNT_NAME 'acct', ACCOUNT_KEY 'azkey123==')`, `azkey123`},
+	} {
+		if got := Error(c.msg, c.stmt); strings.Contains(got, c.secret) {
+			t.Errorf("Error(%q, %q) kept %q: %q", c.msg, c.stmt, c.secret, got)
+		}
+	}
+}
+
+func TestHideValuesLargeNonEchoedSecretAndAuthLiteral(t *testing.T) {
+	// A huge secret absent from the error message must short-circuit in O(1),
+	// not allocate O(len(secret)^2) prefix strings.
+	huge := strings.Repeat("x", 256<<10)
+	if got := HideValues("WRONGPASS invalid username-password pair", []string{huge}); got != "WRONGPASS invalid username-password pair" {
+		t.Fatalf("unexpected change: %q", got)
+	}
+	// A credential literally named "auth" must not cause subsequent non-secret
+	// HELLO/MIGRATE tokens to be treated as secrets.
+	got := RedisSecrets([]string{"HELLO", "3", "AUTH", "default", "auth", "SETNAME", "myclient"})
+	if len(got) != 2 || got[0] != "default" || got[1] != "auth" {
+		t.Fatalf("RedisSecrets(HELLO AUTH default auth SETNAME myclient) = %q, want [default auth]", got)
 	}
 }

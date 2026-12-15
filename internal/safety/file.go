@@ -46,11 +46,24 @@ func SurveyFile(ctx context.Context, cfg *db.Config, signer func(string) (string
 	h := sha256.New()
 	r := sqlfile.NewReader(io.TeeReader(file, h), db.LexDialect(cfg.Engine))
 	// begun is the line of the BEGIN of the transaction the file holds
-	// open, 0 for none; commits counts the statements that commit it
-	// implicitly, as MySQL's DDL does, which the prompt names up to
-	// maxImplicitCommits of.
-	begun, commits := 0, 0
+	// open, 0 for none; held is the line of the first write that opened a
+	// transaction while autocommit was off; commits and atOnce count the
+	// statements that commit it implicitly or take effect at once, which
+	// the prompt names up to maxImplicitCommits of each.
+	begun, held := 0, 0
+	autocommitOff := false
+	commits, atOnce := 0, 0
 	const maxImplicitCommits = 5
+	warnAtOnce := func(line, txLine int, s Statement) {
+		sum.Verdict.Confirm = true
+		if atOnce++; atOnce <= maxImplicitCommits {
+			reason := fmt.Sprintf("line %d: %s takes effect at once in the transaction begun at line %d: if the file fails later, it stays", line, takesEffectName(cfg.Engine, s), txLine)
+			if OutsideTransaction(cfg.Engine, s.SQL) {
+				reason += ", and it should run outside a transaction, as inside one the server refuses it or runs it another way"
+			}
+			sum.Verdict.Reasons = append(sum.Verdict.Reasons, reason)
+		}
+	}
 	for {
 		st, err := r.Next()
 		progress.Store(r.Read())
@@ -80,22 +93,43 @@ func SurveyFile(ctx context.Context, cfg *db.Config, signer func(string) (string
 		if sum.Verdict.Blocked != "" {
 			return sum, fmt.Errorf("line %d: %s", st.Line, sum.Verdict.Blocked)
 		}
-		if begun > 0 && CommitsImplicitly(cfg.Engine, an[0]) {
+		txLine := cmp.Or(begun, held)
+		inTx := txLine > 0
+		switch {
+		case inTx && CommitsImplicitly(cfg.Engine, an[0]):
 			sum.Verdict.Confirm = true
 			if commits++; commits <= maxImplicitCommits {
-				sum.Verdict.Reasons = append(sum.Verdict.Reasons, fmt.Sprintf("line %d: %s commits the transaction begun at line %d: if the file fails later, what ran up to it stays", st.Line, verb, begun))
+				sum.Verdict.Reasons = append(sum.Verdict.Reasons, fmt.Sprintf("line %d: %s commits the transaction begun at line %d: if the file fails later, what ran up to it stays", st.Line, verb, txLine))
 			}
-			begun = 0
+			begun, held = 0, 0
+		case inTx && TakesEffectAtOnce(cfg.Engine, an[0]):
+			warnAtOnce(st.Line, txLine, an[0])
 		}
 		switch {
 		case BeginsTransaction(an[0]):
-			begun = st.Line
+			begun, held = st.Line, 0
 		case CommitsOrRollsBack(cfg.Engine, an[0]):
-			begun = 0
+			begun, held = 0, 0
+		case WritesInTransaction(cfg.Engine, an[0]):
+			if begun == 0 && autocommitOff && held == 0 {
+				held = st.Line
+				if !inTx && TakesEffectAtOnce(cfg.Engine, an[0]) {
+					warnAtOnce(st.Line, held, an[0])
+				}
+			}
+		}
+		if on, ok := db.SetsAutocommit(cfg.Engine, PolicyText(cfg.Engine, st.SQL)); ok {
+			autocommitOff = !on
+			if !on {
+				sum.TxControl = true
+			}
 		}
 	}
 	if commits > maxImplicitCommits {
 		sum.Verdict.Reasons = append(sum.Verdict.Reasons, fmt.Sprintf("%d more statements commit a transaction the file began", commits-maxImplicitCommits))
+	}
+	if atOnce > maxImplicitCommits {
+		sum.Verdict.Reasons = append(sum.Verdict.Reasons, fmt.Sprintf("%d more statements take effect at once in a transaction the file began", atOnce-maxImplicitCommits))
 	}
 	sum.Hash = hex.EncodeToString(h.Sum(nil))
 	if sum.Statements == 0 {

@@ -8,14 +8,10 @@ import (
 	"unicode"
 )
 
-// redisAuth finds AUTH [user] password.
-var redisAuth = regexp.MustCompile(`(?i)^(\s*auth\s+)(.*)$`)
+// redisAuth finds AUTH [user] password, with or without quotes around AUTH.
+var redisAuth = regexp.MustCompile(`(?i)^(\s*(?:"auth"|'auth'|auth)\s+)(.*)$`)
 
-// aclPassword finds ACL SETUSER's >password, <password (which removes
-// one) and #hash rules.
-var aclPassword = regexp.MustCompile(`([\s'"])([` + aclSecretPrefixes + `])[^\s'"]+`)
-
-var aclSetUser = regexp.MustCompile(`(?i)\bacl\s+setuser\b`)
+var aclSetUser = regexp.MustCompile(`(?i)\bacl['"]?\s+['"]?setuser\b['"]?`)
 
 // firstWord returns the first whitespace-delimited field of s without
 // allocating a slice of all fields (matching strings.Fields(s)[0]).
@@ -27,32 +23,86 @@ func firstWord(s string) string {
 	return s
 }
 
-func isRedisCredentialCommand(s string) bool {
+func firstRedisWord(s string) string {
 	w := firstWord(s)
+	if !strings.ContainsAny(w, `"'`) {
+		return w
+	}
+	return unquoteRedisField(w)
+}
+
+func isRedisCredentialCommand(s string) bool {
+	w := firstRedisWord(s)
 	return strings.EqualFold(w, "MIGRATE") || strings.EqualFold(w, "HELLO")
 }
 
-// redactRedisArgs hides what follows AUTH (one argument) and AUTH2 (two),
-// as MIGRATE and HELLO take them.
+// redactRedisArgs hides what follows AUTH (one argument, or two for HELLO)
+// and AUTH2 (two), as MIGRATE and HELLO take them, handling quoted fields.
 func redactRedisArgs(s string) string {
-	f := strings.Fields(s)
-	for i := 0; i < len(f); i++ {
+	fields, _ := redisCommandFields(s, []int{0})
+	if len(fields) == 0 {
+		return s
+	}
+	args := make([]string, len(fields))
+	for i, f := range fields {
+		args[i] = unquoteRedisField(s[f.start:f.end])
+	}
+	var hidden []secretRange
+	for i := 1; i < len(args); i++ {
 		n := 0
-		switch strings.ToUpper(f[i]) {
+		switch strings.ToUpper(args[i]) {
 		case "AUTH":
 			n = 1
-			if strings.EqualFold(f[0], "HELLO") {
+			if strings.EqualFold(args[0], "HELLO") {
 				n = 2 // HELLO … AUTH user password
 			}
 		case "AUTH2":
 			n = 2
 		}
-		for k := 1; k <= n && i+k < len(f); k++ {
-			f[i+k] = "•••"
+		for k := 1; k <= n && i+k < len(fields); k++ {
+			hidden = append(hidden, fields[i+k])
 		}
 		i += n
 	}
-	return strings.Join(f, " ")
+	return hideRanges(s, hidden, "•••")
+}
+
+// redactACL hides ACL SETUSER password and hash rules (>, <, #, !),
+// including quoted values with spaces, keeping the leading prefix intact.
+func redactACL(s string) string {
+	start, skip := -1, 0
+	if strings.EqualFold(firstRedisWord(s), "ACL") {
+		start, skip = 0, 2
+	} else if mayContainFold(s, "setuser") {
+		if loc := aclSetUser.FindStringIndex(s); loc != nil {
+			start, skip = loc[1], 0
+		}
+	}
+	if start < 0 {
+		return s
+	}
+	fields, _ := redisCommandFields(s, []int{start})
+	var b strings.Builder
+	last := 0
+	changed := false
+	for i, f := range fields {
+		if i < skip {
+			continue
+		}
+		u := unquoteRedisField(s[f.start:f.end])
+		if len(u) > 1 && strings.ContainsRune(aclSecretPrefixes, rune(u[0])) {
+			b.WriteString(s[last:f.start])
+			b.WriteByte(u[0])
+			b.WriteString("•••")
+			last = f.end
+			changed = true
+		}
+	}
+	if !changed {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
 }
 
 // redisSettingCommands are the Redis commands that take settings as
@@ -74,8 +124,8 @@ var redisSettingCommands = map[string]struct {
 }
 
 // aclSecretPrefixes start the ACL SETUSER rules that hold a password or
-// its hash.
-const aclSecretPrefixes = "<>#"
+// its hash (>pass, <pass, #hash, !hash).
+const aclSecretPrefixes = "<>#!"
 
 // secretSettingValues are the indexes of the values of secret settings
 // among a command's arguments. step is 2 to read the pairs as the server
@@ -103,12 +153,13 @@ func secretSettingValues(args []string, step int) []int {
 
 // redisSettingCommand finds where a CONFIG SET, SENTINEL SET or SENTINEL
 // CONFIG SET may start.
-var redisSettingCommand = regexp.MustCompile(`(?i)\b(?:config|sentinel)\s+(?:\S+\s+)?set\b`)
+var redisSettingCommand = regexp.MustCompile(`(?i)(?:"(?:config|sentinel)"|'(?:config|sentinel)'|\b(?:config|sentinel)\b)\s+(?:\S+\s+)?(?:"set"|'set'|\bset\b)`)
 
 // redactRedisSettings hides the values of secret settings in each CONFIG
 // SET, SENTINEL SET and SENTINEL CONFIG SET of a text, wherever it starts,
-// as an error may quote one. Its pairs follow SET. A setting's name counts
-// only unquoted, as `UPDATE config SET name = 'requirepass'` is SQL.
+// as an error may quote one. Its pairs follow SET. SQL statements such as
+// `UPDATE [ONLY] config SET name = 'requirepass'` and quoted RHS tokens
+// immediately after `=` are left intact.
 // Scripts, as EVAL's, are not read: a CONFIG SET inside one stays.
 func redactRedisSettings(s string) string {
 	if !mayContainFold(s, "config", "sentinel") {
@@ -120,11 +171,25 @@ func redactRedisSettings(s string) string {
 	}
 	var hidden []secretRange
 	for len(starts) > 0 {
+		start := starts[0]
+		if precededByUpdate(s, start) {
+			starts = starts[1:]
+			continue
+		}
 		var fields []secretRange
 		fields, starts = redisCommandFields(s, starts)
+		if len(fields) == 0 {
+			continue
+		}
 		args := make([]string, len(fields))
 		for i, f := range fields {
-			args[i] = s[f.start:f.end]
+			raw := s[f.start:f.end]
+			quoted := raw != "" && (raw[0] == '"' || raw[0] == '\'')
+			if quoted && i > 0 && strings.HasSuffix(s[fields[i-1].start:fields[i-1].end], "=") {
+				args[i] = raw
+			} else {
+				args[i] = unquoteRedisField(raw)
+			}
 		}
 		command, ok := redisSettingCommands[strings.ToUpper(args[0])]
 		if !ok || !slices.ContainsFunc(args[1:min(command.firstPair, len(args))], func(a string) bool { return strings.EqualFold(a, "SET") }) {
@@ -135,6 +200,35 @@ func redactRedisSettings(s string) string {
 		}
 	}
 	return hideRanges(s, hidden, "•••")
+}
+
+func prevWord(s string, pos int) (word string, start int) {
+	end := pos
+	for end > 0 && isRedisSpace(s[end-1]) {
+		end--
+	}
+	start = end
+	for start > 0 && !isRedisSpace(s[start-1]) {
+		start--
+	}
+	return s[start:end], start
+}
+
+func precededByUpdate(s string, pos int) bool {
+	if pos > 0 && s[pos-1] == '.' {
+		for pos > 0 && !isRedisSpace(s[pos-1]) {
+			pos--
+		}
+	}
+	w, wStart := prevWord(s, pos)
+	if strings.EqualFold(w, "UPDATE") {
+		return true
+	}
+	if strings.EqualFold(w, "ONLY") {
+		w2, _ := prevWord(s, wStart)
+		return strings.EqualFold(w2, "UPDATE")
+	}
+	return false
 }
 
 // redisCommandFields splits the command of s that starts at starts[0]
@@ -193,7 +287,7 @@ func isRedisSpace(c byte) bool {
 }
 
 // forEachRedisSecret calls onSecret for each secret argument index in args
-// and onACL for each ACL secret rule argument index (starting with <, > or #).
+// and onACL for each ACL secret rule argument index (starting with <, >, # or !).
 // settingStep is passed to secretSettingValues (2 for parsed args, 1 for
 // lenient/unparsed args).
 func forEachRedisSecret(args []string, settingStep int, onSecret, onACL func(int)) {
@@ -211,21 +305,26 @@ func forEachRedisSecret(args []string, settingStep int, onSecret, onACL func(int
 				onACL(i)
 			}
 		}
+	case "HELLO", "MIGRATE":
+		for i := 1; i < len(args); i++ {
+			n := 0
+			switch strings.ToUpper(args[i]) {
+			case "AUTH":
+				n = 1
+				if strings.EqualFold(args[0], "HELLO") {
+					n = 2
+				}
+			case "AUTH2":
+				n = 2
+			}
+			for k := 1; k <= n; k++ {
+				onSecret(i + k)
+			}
+			i += n
+		}
 	}
 	for _, i := range secretSettingValues(args, settingStep) {
 		onSecret(i)
-	}
-	for i := 1; i < len(args); i++ {
-		switch strings.ToUpper(args[i]) {
-		case "AUTH":
-			onSecret(i + 1)
-			if strings.EqualFold(args[0], "HELLO") {
-				onSecret(i + 2)
-			}
-		case "AUTH2":
-			onSecret(i + 1)
-			onSecret(i + 2)
-		}
 	}
 }
 
@@ -253,17 +352,26 @@ func redactRedis(args []string, settingStep int) string {
 	return quoteArgs(out)
 }
 
-// RedisLine hides secrets in a raw Redis console line that failed strict
-// splitting (such as an unclosed quote or a shifted setting name), parsing
-// fields leniently with redisCommandFields and redacting with step 1.
-func RedisLine(line string) string {
+// lenientRedisArgs splits line with redisCommandFields and unquotes each field.
+func lenientRedisArgs(line string) []string {
 	fields, _ := redisCommandFields(line, []int{0})
 	if len(fields) == 0 {
-		return Secrets(line)
+		return nil
 	}
 	args := make([]string, len(fields))
 	for i, f := range fields {
 		args[i] = unquoteRedisField(line[f.start:f.end])
+	}
+	return args
+}
+
+// RedisLine hides secrets in a raw Redis console line that failed strict
+// splitting (such as an unclosed quote or a shifted setting name), parsing
+// fields leniently with redisCommandFields and redacting with step 1.
+func RedisLine(line string) string {
+	args := lenientRedisArgs(line)
+	if len(args) == 0 {
+		return Secrets(line)
 	}
 	if len(RedisSecrets(args)) > 0 {
 		return Secrets(redactRedis(args, 1))
@@ -333,12 +441,10 @@ func RedisError(msg, line string, args []string) string {
 		return ""
 	}
 	msg = Error(msg, line)
-	for _, secret := range RedisSecrets(args) {
-		if len([]rune(secret)) >= 3 {
-			msg = hideValue(msg, secret)
-		}
+	if len(args) == 0 && line != "" {
+		args = lenientRedisArgs(line)
 	}
-	return msg
+	return HideValues(msg, RedisSecrets(args))
 }
 
 // quoteArgs writes a Redis command's words for a log, in double quotes

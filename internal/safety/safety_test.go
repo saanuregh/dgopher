@@ -432,6 +432,7 @@ func TestEndsRunTransactionAutocommitOff(t *testing.T) {
 		{"SELECT 1; CREATE INDEX i ON t (a)", true, ""},
 		{"INSERT INTO t VALUES (1); COMMIT; CREATE INDEX i ON t (a)", true, ""},
 		{"SET autocommit = 0; INSERT INTO t VALUES (1); CREATE INDEX i ON t (a)", false, "CREATE commits the writes before it, which autocommit off holds"},
+		{"/*!50000 SET autocommit = 0 */; INSERT INTO t VALUES (1); CREATE INDEX i ON t (a)", false, "CREATE commits the writes before it, which autocommit off holds"},
 		{"SET autocommit = 0; INSERT INTO t VALUES (1); SET autocommit = 1", false, "SET commits the writes before it, which autocommit off holds"},
 		{"SET autocommit = 1; INSERT INTO t VALUES (1); CREATE INDEX i ON t (a)", true, ""},
 		{"INSERT INTO t VALUES (1); CREATE INDEX i ON t (a)", false, ""},

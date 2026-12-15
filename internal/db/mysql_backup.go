@@ -94,6 +94,9 @@ func mysqlTool(ctx context.Context, d *DB, tool string, flags func(*DB) []string
 	run := ToolRun{Argv: []string{tool, "--host=" + host, "--port=" + strconv.Itoa(port), "--protocol=TCP", "--user=" + cfg.User}}
 	run.Argv = append(run.Argv, flags(d)...)
 	if pw != "" {
+		if strings.ContainsAny(pw, "\r\n\x00") {
+			return ToolRun{}, fmt.Errorf("%s cannot take a password holding a newline or NUL byte in its option file", tool)
+		}
 		// An option file's value is quoted, its quotes and backslashes
 		// escaped.
 		run.MySQLDefaults = "[client]\npassword=\"" + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(pw) + "\"\n"

@@ -157,6 +157,12 @@ type Log struct {
 	wg     sync.WaitGroup
 
 	// Lock order: closeMu -> maintainMu -> write -> mu.
+	// archiveMu is a leaf lock (never holds or acquires other locks while held):
+	// Read, Verify, and Export hold archiveMu.RLock while reading an archive file,
+	// and archive removal holds archiveMu.Lock so Windows does not fail os.Remove
+	// with a sharing violation while another goroutine in this Log reads it.
+	archiveMu sync.RWMutex
+
 	// closeMu guards dbClosed and keeps Close from finishing while any
 	// exported operation still uses db.
 	closeMu   sync.RWMutex

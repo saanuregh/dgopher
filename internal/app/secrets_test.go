@@ -237,21 +237,28 @@ func TestConnectLoadsSecretsInBackground(t *testing.T) {
 	}
 }
 
-// A connection to one server keeps the keychain key, and the trust, it
-// had before Redis topologies: its saved password is still found.
+// A connection to one server keeps its clean v1 keychain key for
+// promotion while moving to a 128-bit v2 key; adding cluster nodes
+// changes both the key and the trust fingerprint.
 func TestSecretKeyUnchangedForOneServer(t *testing.T) {
 	t.Parallel()
 	cfg := db.Config{ID: "p.r", Engine: db.Redis, Host: "cache", Port: 6379, User: "u", Database: "2"}
 	where := fmt.Sprintf("%s|%s|%d|%s|%s|%v|%s|%d|%s", cfg.Engine, cfg.Host, cfg.Port, cfg.User, cfg.Database, false, "", 0, "")
 	sum := sha256.Sum256([]byte(where))
-	if got, want := trust.KeychainKey(&cfg, "password"), "conn/p.r/"+hex.EncodeToString(sum[:6])+"/password"; got != want {
-		t.Fatalf("key %s, want %s", got, want)
+	wantV1 := "conn/p.r/" + hex.EncodeToString(sum[:6]) + "/password"
+	if got, ok := trust.V1KeychainKey(&cfg, "password"); !ok || got != wantV1 {
+		t.Fatalf("v1 key (%s, %v), want (%s, true)", got, ok, wantV1)
+	}
+	v2 := trust.KeychainKey(&cfg, "password")
+	parts := strings.Split(v2, "/")
+	if len(parts) != 4 || parts[0] != "conn" || parts[1] != "p.r" || len(parts[2]) != 32 || parts[3] != "password" {
+		t.Fatalf("v2 key %q, want 32-hex-char 128-bit key", v2)
 	}
 	// A node added, as by a pull, is a new destination: a new key, and
 	// the trust asked again.
 	cluster := cfg
 	cluster.Redis = db.RedisConfig{Mode: db.RedisCluster, Nodes: "evil:6379"}
-	if trust.KeychainKey(&cluster, "password") == trust.KeychainKey(&cfg, "password") || trust.Fingerprint(&cluster, "/p") == trust.Fingerprint(&cfg, "/p") {
+	if trust.KeychainKey(&cluster, "password") == v2 || trust.Fingerprint(&cluster, "/p") == trust.Fingerprint(&cfg, "/p") {
 		t.Fatal("a cluster's nodes do not change where the password is kept, or the trust")
 	}
 }
@@ -292,8 +299,8 @@ func TestProxyPasswordKeyedByHost(t *testing.T) {
 	}
 	noProxy := base
 	noProxy.Proxy = db.ProxyConfig{}
-	if trust.KeychainKey(&noProxy, "password") != legacyPasswordKey(&noProxy) {
-		t.Fatal("a connection without a proxy lost the key of its password")
+	if v1, ok := trust.V1KeychainKey(&noProxy, "password"); !ok || v1 != legacyPasswordKey(&noProxy) {
+		t.Fatalf("a connection without a proxy lost its v1 key: (%q, %v)", v1, ok)
 	}
 }
 
@@ -330,5 +337,177 @@ func TestMissingKeychainPasswordAsks(t *testing.T) {
 	testutil.WaitFor(t, tt, "the failure", func() bool { return none.Status == connection.StatusFailed })
 	if asked(a, stepPassword) != nil {
 		t.Fatal("asked for the password of a connection that never had one")
+	}
+}
+
+type failingSetSecrets struct {
+	store.Secrets
+	setErr error
+	getErr map[string]error
+}
+
+func (f failingSetSecrets) Set(key, value string) error {
+	if f.setErr != nil {
+		return f.setErr
+	}
+	return f.Secrets.Set(key, value)
+}
+
+func (f failingSetSecrets) Get(key string) (string, error) {
+	if err, ok := f.getErr[key]; ok {
+		return "", err
+	}
+	return f.Secrets.Get(key)
+}
+
+// Clean v1 keychain entries across all 5 SecretNames (and the non-keychain
+// fallback read) promote seamlessly to v2 on load, clean up on save/delete,
+// preserve v1 when Set fails, propagate non-ErrNotFound v1 errors, and
+// refuse dirty v1 configs.
+func TestV1SecretPromotionAndCleanup(t *testing.T) {
+	t.Parallel()
+	a := newTestApp(t)
+	sec := a.st.Secrets()
+	cfg := db.Config{
+		ID: "p.r", Engine: db.Redis, Host: "redis.example.com", Port: 26379, User: "app",
+		Redis: db.RedisConfig{Mode: db.RedisSentinel, Master: "mymaster", SentinelUser: "watch"},
+		Proxy: db.ProxyConfig{Kind: "socks5", Host: "proxy.example.com", Port: 1080, User: "pu"},
+		SSH:   db.SSHConfig{Enabled: true, Host: "bastion.example.com", Port: 22, User: "deploy", KeyPath: "/k"},
+	}
+	want := map[string]string{
+		"password":          "db-pw",
+		"ssh-password":      "ssh-pw",
+		"ssh-passphrase":    "ssh-pass",
+		"sentinel-password": "sent-pw",
+		"proxy-password":    "proxy-pw",
+	}
+	for _, what := range trust.SecretNames {
+		v1, ok := trust.V1KeychainKey(&cfg, what)
+		if !ok {
+			t.Fatalf("%s: clean config rejected by V1KeychainKey", what)
+		}
+		if err := sec.Set(v1, want[what]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loaded := cfg
+	if unread := a.loadSecrets(&loaded); len(unread) != 0 {
+		t.Fatalf("unexpected unread errors: %v", unread)
+	}
+	for _, what := range trust.SecretNames {
+		if got := secretValue(&loaded, what); got != want[what] {
+			t.Errorf("%s: loaded %q, want %q", what, got, want[what])
+		}
+		if got, err := sec.Get(trust.KeychainKey(&cfg, what)); err != nil || got != want[what] {
+			t.Errorf("%s: v2 after promotion = (%q, %v), want %q", what, got, err, want[what])
+		}
+		v1, _ := trust.V1KeychainKey(&cfg, what)
+		if _, err := sec.Get(v1); err == nil {
+			t.Errorf("%s: v1 key %q still present after promotion", what, v1)
+		}
+	}
+
+	// Non-keychain-source fallback read also promotes v1 -> v2.
+	envCfg := db.Config{ID: "p.env", Engine: db.Postgres, Host: "db.example.com", Port: 5432, User: "app", PasswordEnv: "DGOPHER_UNSET_FOR_TEST"}
+	v1Env, ok := trust.V1KeychainKey(&envCfg, "password")
+	if !ok {
+		t.Fatal("clean env config rejected by V1KeychainKey")
+	}
+	sec.Set(v1Env, "fallback-pw")
+	envLoaded := envCfg
+	a.loadSecrets(&envLoaded)
+	if envLoaded.Password != "fallback-pw" {
+		t.Fatalf("fallback loaded %q, want fallback-pw", envLoaded.Password)
+	}
+	if got, err := sec.Get(trust.KeychainKey(&envCfg, "password")); err != nil || got != "fallback-pw" {
+		t.Fatalf("fallback v2 = (%q, %v)", got, err)
+	}
+	if _, err := sec.Get(v1Env); err == nil {
+		t.Fatal("fallback v1 still present after promotion")
+	}
+
+	// Dirty config (pipe in Host, disabled SSH leftovers, ClickHouse protocol override)
+	// refuses silent v1 migration.
+	for name, dirty := range map[string]db.Config{
+		"pipe host":     {ID: "d1", Engine: db.Postgres, Host: "a|b", Port: 5432, User: "u"},
+		"ssh leftovers": {ID: "d2", Engine: db.Postgres, Host: "db", Port: 5432, User: "u", SSH: db.SSHConfig{Enabled: false, User: "stale"}},
+		"ch override":   {ID: "d3", Engine: db.ClickHouse, Host: "ch", Port: 0, User: "u", ClickHouseProtocol: db.ClickHouseHTTP},
+	} {
+		sec.Set(trust.LegacyKeychainKey(&dirty, "password"), "dirty-pw")
+		c := dirty
+		a.loadSecrets(&c)
+		if c.Password != "" {
+			t.Errorf("%s: dirty v1 secret was migrated into Password=%q", name, c.Password)
+		}
+		if _, err := sec.Get(trust.KeychainKey(&dirty, "password")); err == nil {
+			t.Errorf("%s: dirty v1 secret was promoted to v2", name)
+		}
+	}
+
+	// saveSecrets deleting a secret also removes v1 so it cannot resurrect.
+	clearCfg := db.Config{ID: "p.clear", Engine: db.Postgres, Host: "db", Port: 5432, User: "u"}
+	v1Clear, _ := trust.V1KeychainKey(&clearCfg, "password")
+	sec.Set(v1Clear, "stale")
+	if err := a.saveSecrets(&clearCfg, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sec.Get(v1Clear); err == nil {
+		t.Fatal("saveSecrets left v1 entry when clearing secret")
+	}
+
+	// deleteSecrets removes v2, v1, and legacy keys.
+	delCfg := db.Config{ID: "p.del", Engine: db.Postgres, Host: "db", Port: 5432, User: "u",
+		Proxy: db.ProxyConfig{Kind: "socks5", Host: "proxy", Port: 1080}}
+	v1Del, _ := trust.V1KeychainKey(&delCfg, "password")
+	sec.Set(trust.KeychainKey(&delCfg, "password"), "v2pw")
+	sec.Set(v1Del, "v1pw")
+	sec.Set(trust.LegacyKeychainKey(&delCfg, "password"), "legacypw")
+	a.deleteSecrets(&delCfg)
+	for label, k := range map[string]string{
+		"v2":     trust.KeychainKey(&delCfg, "password"),
+		"v1":     v1Del,
+		"legacy": trust.LegacyKeychainKey(&delCfg, "password"),
+	} {
+		if _, err := sec.Get(k); err == nil {
+			t.Errorf("deleteSecrets left %s key %q", label, k)
+		}
+	}
+
+	// When Set fails during promotion, the secret is still returned and v1 is NOT deleted;
+	// non-ErrNotFound errors on v1 read are reported in unread.
+	mem := storetest.MemorySecrets()
+	failCfg := db.Config{ID: "p.fail", Engine: db.Postgres, Host: "db", Port: 5432, User: "u"}
+	v1Fail, _ := trust.V1KeychainKey(&failCfg, "password")
+	mem.Set(v1Fail, "keep-me")
+	stFail, err := store.Open(t.TempDir(), failingSetSecrets{Secrets: mem, setErr: fmt.Errorf("keychain locked")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	aFail := startApp(t, stFail)
+	gotFail := failCfg
+	if unread := aFail.loadSecrets(&gotFail); len(unread) != 0 {
+		t.Fatalf("unexpected unread on failed Set: %v", unread)
+	}
+	if gotFail.Password != "keep-me" {
+		t.Fatalf("loaded %q when Set failed, want keep-me", gotFail.Password)
+	}
+	if v, err := mem.Get(v1Fail); err != nil || v != "keep-me" {
+		t.Fatalf("v1 deleted despite failed Set: (%q, %v)", v, err)
+	}
+
+	errCfg := db.Config{ID: "p.err", Engine: db.Postgres, Host: "db", Port: 5432, User: "u"}
+	v1Err, _ := trust.V1KeychainKey(&errCfg, "password")
+	stErr, err := store.Open(t.TempDir(), failingSetSecrets{
+		Secrets: storetest.MemorySecrets(),
+		getErr:  map[string]error{v1Err: fmt.Errorf("denied")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	aErr := startApp(t, stErr)
+	gotErr := errCfg
+	unread := aErr.loadSecrets(&gotErr)
+	if unread["password"] == nil || !strings.Contains(unread["password"].Error(), "denied") {
+		t.Fatalf("unread = %v, want password error containing denied", unread)
 	}
 }

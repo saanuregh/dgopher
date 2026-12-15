@@ -342,3 +342,81 @@ func TestConnFormIDFromName(t *testing.T) {
 		t.Fatalf("its own ID taken as another's: %q", a.dialogSlots.connForm.id)
 	}
 }
+
+// hasSecrets detects clean v1 secrets, copySecrets promotes clean v1 -> v2
+// without duplicating legacy keys, and renameConn/forgetConn handle v1
+// trust fingerprints cleanly.
+func TestCopySecretsAndHasSecretsV1Promotion(t *testing.T) {
+	t.Parallel()
+	a := newTestApp(t)
+	p := a.projects[0]
+	sec := a.st.Secrets()
+
+	// Proxy connection with secret only under clean v1 (distinct from legacy).
+	from := db.Config{ID: "p.from", Name: "from", Engine: db.Postgres, Host: "db", Port: 5432, User: "u",
+		Proxy: db.ProxyConfig{Kind: "socks5", Host: "proxy", Port: 1080}}
+	to := from
+	to.ID = "p.to"
+	v1From, ok := trust.V1KeychainKey(&from, "password")
+	if !ok {
+		t.Fatal("clean proxy config rejected by V1KeychainKey")
+	}
+	sec.Set(v1From, "v1-secret")
+	if !a.hasSecrets(&from) {
+		t.Fatal("hasSecrets returned false for v1-only secret")
+	}
+	wrote, err := a.copySecrets(&from, &to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wrote) != 1 || wrote[0] != trust.KeychainKey(&to, "password") {
+		t.Fatalf("wrote %v, want only v2 key %q", wrote, trust.KeychainKey(&to, "password"))
+	}
+	if got, err := sec.Get(trust.KeychainKey(&to, "password")); err != nil || got != "v1-secret" {
+		t.Fatalf("copied v2 = (%q, %v), want v1-secret", got, err)
+	}
+
+	// Plain connection where v1 == legacy: copySecrets promotes v1 -> v2
+	// without creating a stray legacy entry under the new ID.
+	plainFrom := db.Config{ID: "p.plain1", Name: "plain", Engine: db.Postgres, Host: "db", Port: 5432, User: "u"}
+	plainTo := plainFrom
+	plainTo.ID = "p.plain2"
+	v1Plain, _ := trust.V1KeychainKey(&plainFrom, "password")
+	sec.Set(v1Plain, "plain-pw")
+	if _, err := a.copySecrets(&plainFrom, &plainTo); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := sec.Get(trust.KeychainKey(&plainTo, "password")); err != nil || got != "plain-pw" {
+		t.Fatalf("plain promoted v2 = (%q, %v), want plain-pw", got, err)
+	}
+	if _, err := sec.Get(trust.LegacyKeychainKey(&plainTo, "password")); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("copySecrets created stray legacy key for plain config: %v", err)
+	}
+
+	// renameConn promotes a v1 TrustedShared entry to v2 under the new ID,
+	// and forgetConn clears a v1 TrustedShared entry.
+	cn := addConn(a, db.Config{ID: "pg1", Name: "pg1", Engine: db.Postgres, Host: "db", Port: 5432, User: "u"})
+	a.saveProject(p)
+	v1FP, ok := trust.V1Fingerprint(&cn.Config, p.Dir)
+	if !ok {
+		t.Fatal("clean config rejected by V1Fingerprint")
+	}
+	a.settings.TrustedShared = []string{v1FP}
+	if err := a.renameConn(cn, "pg2"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.trusted(cn) {
+		t.Fatal("renamed connection lost v1 trust")
+	}
+	if strings.Contains(strings.Join(a.settings.TrustedShared, ","), v1FP) {
+		t.Fatalf("old v1 fingerprint remained in TrustedShared: %v", a.settings.TrustedShared)
+	}
+
+	cnDel := addConn(a, db.Config{ID: "pgdel", Name: "pgdel", Engine: db.Postgres, Host: "db", Port: 5432, User: "u"})
+	v1DelFP, _ := trust.V1Fingerprint(&cnDel.Config, p.Dir)
+	a.settings.TrustedShared = []string{v1DelFP}
+	a.forgetConn(cnDel)
+	if len(a.settings.TrustedShared) != 0 {
+		t.Fatalf("forgetConn left v1 fingerprint in TrustedShared: %v", a.settings.TrustedShared)
+	}
+}

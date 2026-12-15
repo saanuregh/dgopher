@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,7 +17,6 @@ import (
 	"dgopher/internal/safety"
 	"dgopher/internal/secretcmd"
 	"dgopher/internal/sshconfig"
-	"dgopher/internal/trust"
 	"dgopher/internal/ui/host"
 )
 
@@ -31,8 +29,7 @@ func runsCommand(cfg *db.Config) bool {
 // distrust forgets that the user agreed to cn, so that its next connect
 // asks first.
 func (a *App) distrust(cn *connection.Conn) {
-	fp := trust.Fingerprint(&cn.Config, cn.Project.Dir)
-	a.settings.TrustedShared = slices.DeleteFunc(a.settings.TrustedShared, func(s string) bool { return s == fp })
+	a.removeTrustedFingerprints(&cn.Config, cn.Project.Dir)
 	delete(a.settings.TrustedDetails, trustKey(cn))
 	a.SaveSettings()
 }

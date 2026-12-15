@@ -44,6 +44,18 @@ func TestPlanBackupKeepsPasswordsOffTheCommandLine(t *testing.T) {
 	}
 }
 
+func TestMySQLBackupRejectsNewlineAndNULInPassword(t *testing.T) {
+	ctx := context.Background()
+	for _, pw := range []string{"pw\n[mysqldump]\nresult-file=/tmp/pwn", "pw\rx", "pw\x00x"} {
+		for _, eng := range []Engine{MySQL, MariaDB} {
+			d := &DB{Config: Config{Engine: eng, Host: "127.0.0.1", Port: 3306, User: "root", Password: pw, Database: "shop", TLS: TLSRequire}}
+			if _, err := PlanBackup(ctx, d, BackupOptions{Format: BackupSQL, Path: "/tmp/x.sql"}); err == nil {
+				t.Errorf("%s password %q: accepted, want refusal", eng, pw)
+			}
+		}
+	}
+}
+
 // fixedRoute is an SSH tunnel's or a proxy's local port.
 type fixedRoute int
 

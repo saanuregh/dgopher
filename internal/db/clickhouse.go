@@ -126,22 +126,25 @@ func (clickhouseEngine) open(ctx context.Context, cfg Config, ep endpoint, tc *t
 	if cfg.TLS == TLSPrefer && !speaksTLS(ctx, ep, tc) {
 		tc = nil
 	}
-	sqldb := openClickHouse(cfg, ep, tc, w, false)
 	if !cfg.ReadOnly {
-		return openedPool{sql: sqldb, tls: tc}, nil
+		return openedPool{sql: openClickHouse(cfg, ep, tc, w, false), tls: tc}, nil
 	}
 	// A user the server keeps read-only may not change readonly, even to
-	// 2: the setting goes only to a user the server lets write.
-	level, err := clickhouseReadOnlyLevel(ctx, sqldb)
+	// 2: probe without OnConnect statements so user SQL never runs before
+	// readonly=2 is set on a writable user.
+	probeWire := w
+	probeWire.statements = nil
+	probe := openClickHouse(cfg, ep, tc, probeWire, false)
+	level, err := clickhouseReadOnlyLevel(ctx, probe)
 	if err != nil {
-		sqldb.Close()
+		probe.Close()
 		return openedPool{}, err
 	}
-	if level == 0 {
-		sqldb.Close()
-		sqldb = openClickHouse(cfg, ep, tc, w, true)
+	if level != 0 && len(w.statements) == 0 {
+		return openedPool{sql: probe, tls: tc}, nil
 	}
-	return openedPool{sql: sqldb, tls: tc}, nil
+	probe.Close()
+	return openedPool{sql: openClickHouse(cfg, ep, tc, w, level == 0), tls: tc}, nil
 }
 
 // clickhouseReadOnlyLevel is the user's own readonly setting: 0 when it may
@@ -329,7 +332,7 @@ func (clickhouseEngine) LikeFilterSQL(column, pattern string, not bool) string {
 	return "toString(" + column + ")" + likeOperator(true, not) + pattern
 }
 
-func (clickhouseEngine) JSONPathSQL(column string, path []any, leaf bool) string {
+func (c clickhouseEngine) JSONPathSQL(column string, path []any, leaf bool) string {
 	fn := "JSONExtractRaw"
 	if leaf {
 		fn = "JSONExtractString"
@@ -340,7 +343,7 @@ func (clickhouseEngine) JSONPathSQL(column string, path []any, leaf bool) string
 		case int:
 			parts = append(parts, strconv.Itoa(x+1)) // ClickHouse counts from 1
 		case string:
-			parts = append(parts, standardLiteral(x))
+			parts = append(parts, c.textLiteral(x))
 		}
 	}
 	return fn + "(" + strings.Join(parts, ", ") + ")"

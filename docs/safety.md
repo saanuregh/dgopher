@@ -306,10 +306,14 @@ the open transaction, still asks on its own after Run All.
 1. It reads the whole file first and asks once for all of it. On
    production, a file that writes asks for the connection's name.
 2. It names any statement that commits a transaction the file began
-   itself, such as MySQL's DDL. Everything that ran before that statement
-   stays even if the file fails later.
+   itself (whether by `BEGIN` or by turning autocommit off), such as
+   MySQL's DDL, or that takes effect at once outside the transaction,
+   such as YugabyteDB's DDL or MySQL's `CREATE TEMPORARY TABLE`.
+   Everything that ran before an implicit commit — or took effect at
+   once — stays even if the file fails later.
 3. It runs the file in one transaction, all or nothing, when the engine
-   supports it and the file begins and ends no transaction of its own.
+   supports it and the file does not manage its own transactions
+   (`BEGIN`, `SET autocommit = 0`, `SET IMPLICIT_TRANSACTIONS ON`).
 4. It checks each statement against what you agreed to as it runs.
 5. If the file stops with a transaction it began still open, the app rolls
    it back, records the rollback in the audit log, and fails the run with

@@ -125,18 +125,24 @@ func (a *App) recordSent(cfg *db.Config, s db.Sent) {
 		return
 	}
 	connConfig := *cfg
-	if s.Redis != nil {
-		// Each argument is redacted on its own, so it may be cut first:
-		// a large value is not kept, nor redacted whole.
-		for i, arg := range s.Redis {
-			s.Redis[i] = cutText(arg)
-		}
-	}
 	a.audit.mu.Lock()
 	defer a.audit.mu.Unlock()
 	p := a.projectByIDLocked(connConfig.ID)
 	if p == nil || p.Audit == nil {
 		return
+	}
+	var cutArgs, rawSecrets []string
+	if s.Redis != nil {
+		// Copy into a fresh slice so the caller's slice is never mutated;
+		// each argument is cut before queuing so a large value is not kept.
+		cutArgs = make([]string, len(s.Redis))
+		for i, arg := range s.Redis {
+			cutArgs[i] = cutText(arg)
+		}
+		if s.Err != nil {
+			rawSecrets = redact.RedisSecrets(s.Redis)
+		}
+		s.Redis = nil
 	}
 	p.Audit.Traffic(func() audit.Event {
 		e := audit.Event{Database: s.Database, Statement: s.Text, DurationMS: s.Took.Milliseconds(), Err: s.Err}
@@ -144,16 +150,16 @@ func (a *App) recordSent(cfg *db.Config, s db.Sent) {
 			e.Params = fmt.Sprintf("%d sent apart", s.Args)
 		}
 		switch {
-		case s.Redis != nil:
-			e.Statement = redact.Redis(s.Redis)
+		case cutArgs != nil:
+			e.Statement = redact.Redis(cutArgs)
 		case s.Mongo != "":
 			// The body, redacted whole as SQL is; a command that carries
 			// credentials is sent without one, and named alone.
 			e.Statement = cmp.Or(s.Text, s.Mongo)
 		}
 		e = sealed(&connConfig, e)
-		if s.Redis != nil && e.Error != "" {
-			e.Error = redact.RedisError(e.Error, "", s.Redis)
+		if cutArgs != nil && e.Error != "" {
+			e.Error = redact.HideValues(e.Error, rawSecrets)
 		}
 		e.Statement = cutText(e.Statement)
 		return e

@@ -83,6 +83,9 @@ func serverText(cfg *db.Config) string {
 	if cfg.Port > 0 {
 		where += fmt.Sprintf(":%d", cfg.Port)
 	}
+	if cfg.UsesHTTP() {
+		where += " (HTTP)"
+	}
 	switch cfg.Redis.Mode {
 	case db.RedisCluster:
 		where += " and the nodes of its cluster"

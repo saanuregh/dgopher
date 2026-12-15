@@ -6,6 +6,7 @@ package cloudstorage
 import (
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -95,6 +96,8 @@ func (c Credential) Validate() error {
 		return fmt.Errorf("sign-in %q does not work with %s", c.SignIn, c.Kind)
 	case !IsURL(c.Scope) || !slices.Contains(scopeSchemes[c.Kind], Service(c.Scope)):
 		return fmt.Errorf("the scope must be a URL starting with %s://", scopeSchemes[c.Kind][0])
+	case scopeHasTraversal(c.Scope):
+		return errors.New("the scope must not contain path traversal or backslashes")
 	}
 	if c.SignIn == Keys {
 		if c.KeyID == "" {
@@ -241,16 +244,163 @@ func lowerScheme(u string) string {
 	return strings.ToLower(u[:i]) + u[i:]
 }
 
-// Signer returns the credential whose scope is the longest prefix of url,
-// as DuckDB picks the secret for a read: the scheme is compared
-// case-insensitively (matching IsURL) while distinct schemes and the path
-// are compared as written, so an s3a:// URL is not signed by an s3:// scope.
-func Signer(creds []Credential, url string) (*Credential, bool) {
-	u := lowerScheme(url)
+func fromHex(b byte) (byte, bool) {
+	switch {
+	case b >= '0' && b <= '9':
+		return b - '0', true
+	case b >= 'a' && b <= 'f':
+		return b - 'a' + 10, true
+	case b >= 'A' && b <= 'F':
+		return b - 'A' + 10, true
+	default:
+		return 0, false
+	}
+}
+
+// unescapeLenient decodes valid %XX hex sequences in place and leaves
+// malformed % sequences literal so a broken escape such as %zz cannot shield
+// a later %2e%2e or %2f from decoding.
+func unescapeLenient(s string) string {
+	if !strings.ContainsRune(s, '%') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] == '%' && i+2 < len(s) {
+			if hi, ok1 := fromHex(s[i+1]); ok1 {
+				if lo, ok2 := fromHex(s[i+2]); ok2 {
+					b.WriteByte(hi<<4 | lo)
+					i += 3
+					continue
+				}
+			}
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
+}
+
+func decodeLenient(s string) string {
+	decoded := s
+	for range 2 {
+		next := unescapeLenient(decoded)
+		if next == decoded {
+			break
+		}
+		decoded = next
+	}
+	return decoded
+}
+
+// scopeHasTraversal reports whether a credential scope contains a backslash
+// or a ".." path segment, literally or after lenient percent-decoding.
+func scopeHasTraversal(scope string) bool {
+	raw := WithoutQuery(scope)
+	i := strings.Index(raw, "://")
+	if i < 0 {
+		return false
+	}
+	rest := raw[i+3:]
+	decoded := decodeLenient(rest)
+	if strings.ContainsRune(rest, '\\') || strings.ContainsRune(decoded, '\\') {
+		return true
+	}
+	for _, seg := range strings.Split(decoded, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// URLCandidates returns the query-stripped, scheme-lowercased rawURL followed
+// by any distinct normalized and bucket-escaping path interpretations. Callers
+// evaluate every candidate and pick the strictest matching environment so path
+// traversal cannot evade a credential's scope.
+func URLCandidates(rawURL string) []string {
+	raw := lowerScheme(WithoutQuery(rawURL))
+	candidates := []string{raw}
+	add := func(u string) {
+		if u != "" && !slices.Contains(candidates, u) {
+			candidates = append(candidates, u)
+		}
+	}
+	i := strings.Index(raw, "://")
+	if i < 0 {
+		return candidates
+	}
+	scheme := raw[:i]
+	rest := raw[i+3:]
+	decoded := strings.ReplaceAll(decodeLenient(rest), `\`, "/")
+	slash := strings.IndexByte(decoded, '/')
+	if slash < 0 {
+		add(scheme + "://" + decoded)
+		return candidates
+	}
+	authority := decoded[:slash]
+	decodedPath := decoded[slash:]
+	hasDirSuffix := strings.HasSuffix(decodedPath, "/") || strings.HasSuffix(decodedPath, "/.") || strings.HasSuffix(decodedPath, "/..")
+	normPath := path.Clean(decodedPath)
+	if normPath != "/" && hasDirSuffix {
+		normPath += "/"
+	}
+	add(scheme + "://" + authority + normPath)
+
+	depth := 0
+	escapesBucket := false
+	for _, seg := range strings.Split(decodedPath, "/") {
+		switch seg {
+		case "", ".":
+		case "..":
+			depth--
+			if depth < 0 {
+				escapesBucket = true
+			}
+		default:
+			depth++
+		}
+	}
+	if escapesBucket {
+		escaped := path.Clean("/" + authority + decodedPath)
+		if escaped != "/" && hasDirSuffix {
+			escaped += "/"
+		}
+		if trimmed := strings.TrimPrefix(escaped, "/"); trimmed != "" {
+			add(scheme + "://" + trimmed)
+		}
+	}
+	return candidates
+}
+
+func signerMatch(creds []Credential, u string) int {
 	best := -1
 	for i, c := range creds {
 		if IsURL(c.Scope) && strings.HasPrefix(u, lowerScheme(c.Scope)) && (best < 0 || len(c.Scope) > len(creds[best].Scope)) {
 			best = i
+		}
+	}
+	return best
+}
+
+// Signer returns the credential whose scope is the longest prefix of url
+// across all URLCandidates(url), choosing the match with the strictest
+// environment (Production > Staging > Development) and breaking ties in favor
+// of the raw URL. Schemes are compared case-insensitively while distinct
+// schemes stay separate, so an s3a:// URL is not signed by an s3:// scope.
+func Signer(creds []Credential, url string) (*Credential, bool) {
+	best := -1
+	bestRank := 0
+	for _, cand := range URLCandidates(url) {
+		i := signerMatch(creds, cand)
+		if i < 0 {
+			continue
+		}
+		rank := creds[i].Env.Rank()
+		if best < 0 || rank > bestRank {
+			best = i
+			bestRank = rank
 		}
 	}
 	if best < 0 {

@@ -187,3 +187,45 @@ func TestTypedNameCovers(t *testing.T) {
 		t.Fatalf("the connection's name lost: %+v", v)
 	}
 }
+
+func TestCopyTraversalStrictestEnv(t *testing.T) {
+	t.Parallel()
+	cfg := &db.Config{Name: "files", Engine: db.DuckDB, Env: db.Development}
+	scoped := bucketSigner(map[string]db.Environment{
+		"s3://lake/prod/": db.Production,
+		"s3://lake/stg/":  db.Staging,
+		"s3://lake/dev/":  db.Development,
+		"s3://prod-lake/": db.Production,
+		"s3://stg-lake/":  db.Staging,
+		"s3://dev-lake/":  db.Development,
+	})
+	cases := []struct {
+		name     string
+		url      string
+		wantEnv  db.Environment
+		wantWhat string
+	}{
+		{"dev to prod", "s3://lake/dev/../prod/out.csv", db.Production, "lake/prod"},
+		{"prod to dev", "s3://lake/prod/../dev/out.csv", db.Production, "lake/prod"},
+		{"encoded dotdot", "s3://lake/dev/%2e%2e/prod/out.csv", db.Production, "lake/prod"},
+		{"double encoded dotdot", "s3://lake/dev/%252e%252e/prod/out.csv", db.Production, "lake/prod"},
+		{"malformed percent before dotdot", "s3://lake/dev/%zz/%2e%2e/%2e%2e/prod/out.csv", db.Production, "lake/prod"},
+		{"backslash traversal", `s3://lake/dev\..\prod/out.csv`, db.Production, "lake/prod"},
+		{"double slash traversal", "s3://lake/dev//../prod/out.csv", db.Production, "lake/prod"},
+		{"trailing dotdot", "s3://lake/prod/sub/..", db.Production, "lake/prod"},
+		{"bucket escape", "s3://dev-lake/../prod-lake/out.csv", db.Production, "prod-lake"},
+		{"bucket escape backslash", `s3://dev-lake\..\prod-lake/out.csv`, db.Production, "prod-lake"},
+		{"bucket escape encoded slash", "s3://dev-lake%2f..%2fprod-lake/out.csv", db.Production, "prod-lake"},
+		{"dev to staging", "s3://lake/dev/../stg/out.csv", db.Staging, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			an := Analyze(cfg, []string{"COPY t TO '" + tc.url + "'"})
+			v := ReviewStorageWrites(cfg, an, scoped)
+			wantTyped := tc.wantEnv == db.Production
+			if !v.Confirm || v.TypeName != wantTyped || v.TypeWhat != tc.wantWhat {
+				t.Fatalf("url %q: verdict %+v, want confirm=true typed=%v what=%q", tc.url, v, wantTyped, tc.wantWhat)
+			}
+		})
+	}
+}

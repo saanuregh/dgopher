@@ -7,19 +7,51 @@ import (
 )
 
 // whereEnds are the clauses that end an UPDATE's or a DELETE's WHERE.
-var whereEnds = []string{"RETURNING", "ORDER", "LIMIT", "OFFSET", "OUTPUT"}
+var whereEnds = []string{"RETURNING", "ORDER", "LIMIT"}
+
+// maxTautologyDepth caps nesting of parenthesized boolean groups and CAST
+// peels in alwaysTrue; exceeding it or the work budget fails closed.
+const maxTautologyDepth = 64
+
+type tautologyBudget struct {
+	depth int
+	work  int
+}
+
+func newTautologyBudget(n int) *tautologyBudget {
+	return &tautologyBudget{work: max(16*n+1024, 16384)}
+}
+
+func (b *tautologyBudget) over() bool {
+	if b.depth > maxTautologyDepth {
+		b.work = -1
+	}
+	return b.work < 0
+}
+
+func (b *tautologyBudget) charge(n int) bool {
+	b.work -= n
+	return b.over()
+}
 
 // alwaysTrue reports whether a WHERE condition holds for every row, as
 // TRUE, 1 = 1 or a column compared with itself does: the slip of a
 // condition left to be filled in. toks are the condition's tokens.
 func alwaysTrue(toks []Token) bool {
+	return alwaysTrueWith(toks, newTautologyBudget(len(toks)))
+}
+
+func alwaysTrueWith(toks []Token, b *tautologyBudget) bool {
+	if b.over() || b.charge(len(toks)+1) {
+		return true
+	}
 	for len(toks) > 0 && isPunct(toks[len(toks)-1], ";") {
 		toks = toks[:len(toks)-1]
 	}
 	dep := depths(toks)
 	// One term of an OR at the top always true makes the whole so.
 	for _, term := range splitTop(toks, dep, "OR") {
-		if allTrue(term) {
+		if allTrue(term, b) || b.over() {
 			return true
 		}
 	}
@@ -28,10 +60,16 @@ func alwaysTrue(toks []Token) bool {
 
 // allTrue reports whether every part of a term's top-level AND always
 // holds.
-func allTrue(toks []Token) bool {
+func allTrue(toks []Token, b *tautologyBudget) bool {
+	if b.over() {
+		return true
+	}
 	for _, part := range splitTop(toks, depths(toks), "AND") {
-		if !trueTerm(part) {
-			return false
+		if !trueTerm(part, b) {
+			return b.over()
+		}
+		if b.over() {
+			return true
 		}
 	}
 	return true
@@ -60,17 +98,26 @@ func splitTop(toks []Token, dep []int, sep string) [][]Token {
 // constant IN, BETWEEN or IS NULL test that holds, or a group in
 // parentheses always true. Casts are read through: TRUE::bool and
 // CAST(1 AS int) are constants.
-func trueTerm(toks []Token) bool {
-	if len(toks) >= 2 && isPunct(toks[0], "(") && isPunct(toks[len(toks)-1], ")") && closes(toks) {
-		return alwaysTrue(toks[1 : len(toks)-1]) // a group may hold ORs and ANDs
+func trueTerm(toks []Token, b *tautologyBudget) bool {
+	if b.over() || b.charge(len(toks)+1) {
+		return true
+	}
+	if u := unwrapParens(toks); len(u) < len(toks) {
+		b.depth++
+		res := alwaysTrueWith(u, b)
+		b.depth--
+		return res || b.over()
 	}
 	dep := depths(toks)
 	for i := 1; i < len(toks)-1; i++ {
 		if toks[i].Kind != Operator || toks[i].Text == "::" || dep[i] != 0 {
 			continue
 		}
-		left, _ := stripCasts(toks[:i])
-		right, _ := stripCasts(toks[i+1:])
+		left, _ := stripCasts(toks[:i], b)
+		right, _ := stripCasts(toks[i+1:], b)
+		if b.over() {
+			return true
+		}
 		if !sameTokens(left, right) && !sameColumn(left, right) {
 			return constantsCompare(left, right, toks[i].Text)
 		}
@@ -80,28 +127,41 @@ func trueTerm(toks []Token) bool {
 		}
 		return false
 	}
-	if i := topLevelIndex(toks, "BETWEEN"); i > 0 {
-		return trueBetween(toks[:i], toks[i+1:])
+	if i := topLevelIndexAt(toks, dep, "BETWEEN"); i > 0 {
+		return trueBetween(toks[:i], toks[i+1:], b)
 	}
-	if i := topLevelIndex(toks, "IN"); i > 0 {
-		return trueIn(toks[:i], toks[i+1:])
+	if i := topLevelIndexAt(toks, dep, "IN"); i > 0 {
+		return trueIn(toks[:i], toks[i+1:], b)
 	}
-	if i := topLevelIndex(toks, "IS"); i > 0 {
-		return trueIsNull(toks[:i], toks[i+1:])
+	if i := topLevelIndexAt(toks, dep, "IS"); i > 0 {
+		return trueIsNull(toks[:i], toks[i+1:], b)
 	}
 	if len(toks) > 1 && word(toks[0]) == "NOT" {
-		v, toBool := stripCasts(toks[1:])
+		v, toBool := stripCasts(toks[1:], b)
+		if b.over() {
+			return true
+		}
 		return len(v) == 1 && falsy(v[0], toBool)
 	}
-	v, toBool := stripCasts(toks)
+	v, toBool := stripCasts(toks, b)
+	if b.over() {
+		return true
+	}
 	return len(v) == 1 && truthy(v[0], toBool)
 }
 
 // stripCasts returns the value toks cast, without its casts: "::type", any
 // number of times, CAST(value AS type), and parentheses around the value.
 // toBool reports a cast to boolean among them.
-func stripCasts(toks []Token) (value []Token, toBool bool) {
-	for {
+func stripCasts(toks []Token, b *tautologyBudget) (value []Token, toBool bool) {
+	for iter := 0; ; iter++ {
+		if b.charge(len(toks) + 1) {
+			return toks, toBool
+		}
+		if u := unwrapParens(toks); len(u) < len(toks) && len(u) > 0 {
+			toks = u
+			continue
+		}
 		dep := depths(toks)
 		cast := -1
 		for i, t := range toks {
@@ -112,15 +172,21 @@ func stripCasts(toks []Token) (value []Token, toBool bool) {
 		}
 		switch {
 		case cast > 0:
+			if iter >= maxTautologyDepth {
+				b.work = -1
+				return toks, toBool
+			}
 			// Each part after a top-level "::" is a type.
 			types := toks[cast+1:]
 			for _, part := range splitTopLevel(types, dep[cast+1:], func(j int) bool { return isOperator(types[j], "::") }) {
 				toBool = toBool || boolType(part)
 			}
 			toks = toks[:cast]
-		case len(toks) > 2 && isPunct(toks[0], "(") && isPunct(toks[len(toks)-1], ")") && closes(toks):
-			toks = toks[1 : len(toks)-1]
-		case len(toks) > 3 && word(toks[0]) == "CAST" && isPunct(toks[1], "(") && isPunct(toks[len(toks)-1], ")") && closes(toks[1:]):
+		case len(toks) > 3 && word(toks[0]) == "CAST" && isPunct(toks[1], "(") && MatchingParen(toks, 1) == len(toks)-1:
+			if iter >= maxTautologyDepth {
+				b.work = -1
+				return toks, toBool
+			}
 			as := -1
 			for j := 2; j < len(toks)-1; j++ {
 				if dep[j] == 1 && word(toks[j]) == "AS" {
@@ -211,7 +277,10 @@ func number(t Token) (*big.Rat, bool) {
 
 // trueBetween reports whether "left [NOT] BETWEEN rest" holds of
 // constants: 1 BETWEEN 0 AND 2.
-func trueBetween(left, rest []Token) bool {
+func trueBetween(left, rest []Token, b *tautologyBudget) bool {
+	if b.over() {
+		return true
+	}
 	not := len(left) > 1 && word(left[len(left)-1]) == "NOT"
 	if not {
 		left = left[:len(left)-1]
@@ -224,9 +293,12 @@ func trueBetween(left, rest []Token) bool {
 	if and < 0 {
 		return false
 	}
-	x, xok := constantNumber(left)
-	lo, lok := constantNumber(rest[:and])
-	hi, hok := constantNumber(rest[and+1:])
+	x, xok := constantNumber(left, b)
+	lo, lok := constantNumber(rest[:and], b)
+	hi, hok := constantNumber(rest[and+1:], b)
+	if b.over() {
+		return true
+	}
 	if !xok || !lok || !hok {
 		return false
 	}
@@ -239,7 +311,10 @@ func trueBetween(left, rest []Token) bool {
 // trueIn reports whether "left [NOT] IN (list)" holds: the list holds
 // left, as 1 IN (2, 1) or id IN (id), or, for NOT IN, only constants
 // that differ from a constant left.
-func trueIn(left, list []Token) bool {
+func trueIn(left, list []Token, b *tautologyBudget) bool {
+	if b.over() {
+		return true
+	}
 	not := len(left) > 1 && word(left[len(left)-1]) == "NOT"
 	if not {
 		left = left[:len(left)-1]
@@ -247,13 +322,19 @@ func trueIn(left, list []Token) bool {
 	if len(list) < 3 || !isPunct(list[0], "(") || !isPunct(list[len(list)-1], ")") || !closes(list) {
 		return false
 	}
-	left, _ = stripCasts(left)
+	left, _ = stripCasts(left, b)
+	if b.over() {
+		return true
+	}
 	if len(left) == 1 && word(left[0]) == "NULL" {
 		return false // NULL IN (...) is NULL, never true
 	}
 	inner := list[1 : len(list)-1]
 	for _, item := range splitTopLevel(inner, depths(inner), func(i int) bool { return isPunct(inner[i], ",") }) {
-		item, _ := stripCasts(item)
+		item, _ := stripCasts(item, b)
+		if b.over() {
+			return true
+		}
 		same := sameTokens(left, item) || sameColumn(left, item) || constantsCompare(left, item, "=")
 		switch {
 		case !not && same:
@@ -267,8 +348,14 @@ func trueIn(left, list []Token) bool {
 
 // trueIsNull reports whether "left IS [NOT] NULL" holds of a constant:
 // NULL IS NULL, 1 IS NOT NULL.
-func trueIsNull(left, rest []Token) bool {
-	left, _ = stripCasts(left)
+func trueIsNull(left, rest []Token, b *tautologyBudget) bool {
+	if b.over() {
+		return true
+	}
+	left, _ = stripCasts(left, b)
+	if b.over() {
+		return true
+	}
 	not := len(rest) > 0 && word(rest[0]) == "NOT"
 	if not {
 		rest = rest[1:]
@@ -284,9 +371,9 @@ func trueIsNull(left, rest []Token) bool {
 }
 
 // constantNumber is the number toks hold, read through casts.
-func constantNumber(toks []Token) (*big.Rat, bool) {
-	v, _ := stripCasts(toks)
-	if len(v) != 1 {
+func constantNumber(toks []Token, b *tautologyBudget) (*big.Rat, bool) {
+	v, _ := stripCasts(toks, b)
+	if b.over() || len(v) != 1 {
 		return nil, false
 	}
 	return number(v[0])

@@ -62,7 +62,14 @@ func TestBindMixedStyles(t *testing.T) {
 		{"select $1, :a", db.Postgres, sqltext.Postgres, true},
 		{"select ?, :a", db.MySQL, sqltext.MySQL, true},
 		{"select ?, :a", db.SQLite, sqltext.SQLite, true},
+		{"select ?, :a", db.DuckDB, sqltext.Postgres, true},
+		{"select ?, :a", db.Quack, sqltext.Postgres, true},
+		{"select ?, :a", db.MotherDuck, sqltext.Postgres, true},
+		{"select '?', :a -- ?", db.DuckDB, sqltext.Postgres, false},
 		{"select :a, x ? 'k'", db.Postgres, sqltext.Postgres, false},
+		{"select @p1, :a", db.SQLServer, sqltext.TSQL, true},
+		{"select @P2, :a", db.SQLServer, sqltext.TSQL, true},
+		{"DECLARE @id INT; SELECT @id, @@ROWCOUNT, :a", db.SQLServer, sqltext.TSQL, false},
 		{"select :a", db.MySQL, sqltext.MySQL, false},
 	} {
 		_, _, _, err := Bind(c.sql, c.e, c.d, values)

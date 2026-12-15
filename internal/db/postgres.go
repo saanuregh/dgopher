@@ -312,7 +312,7 @@ func (postgresEngine) LikeFilterSQL(column, pattern string, not bool) string {
 	return "CAST(" + column + " AS TEXT)" + likeOperator(true, not) + pattern
 }
 
-func (postgresEngine) JSONPathSQL(column string, path []any, leaf bool) string {
+func (e postgresEngine) JSONPathSQL(column string, path []any, leaf bool) string {
 	var b strings.Builder
 	b.WriteString(column)
 	for i, p := range path {
@@ -325,7 +325,7 @@ func (postgresEngine) JSONPathSQL(column string, path []any, leaf bool) string {
 		case int:
 			b.WriteString(strconv.Itoa(x))
 		case string:
-			b.WriteString(standardLiteral(x))
+			b.WriteString(e.textLiteral(x))
 		}
 	}
 	return b.String()

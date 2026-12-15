@@ -108,7 +108,11 @@ func openRemoteDuckDB(ctx context.Context, cfg Config, ep endpoint, w wire, r re
 	if err != nil {
 		return openedPool{}, err
 	}
-	return openedPool{sql: sql.OpenDB(w.connector(connector)), connector: connector, apart: connector, single: true}, nil
+	wired := w.connector(connector)
+	auxWire := w
+	auxWire.statements = nil
+	aux := auxWire.connector(connector)
+	return openedPool{sql: sql.OpenDB(wired), connector: aux, apart: aux, single: true}, nil
 }
 
 // remoteDuckDBInit is the driver's hook of a remote DuckDB: the lock-down

@@ -363,3 +363,75 @@ func TestAuditViewRendersPrunedBannerAndChip(t *testing.T) {
 	tt.Frame()
 	testutil.Snapshot(t, tt, "audit-pruned-dark")
 }
+
+// recordSent must never mutate the caller's Redis argument slice (which
+// would race with concurrent callers or async Traffic flushes), and must
+// scrub embedded URL/connection-string secrets, over-4096-byte secrets, and
+// ACL !hash rules from both the recorded statement and error.
+func TestRecordSentRedisAsyncSafeAndScrubbed(t *testing.T) {
+	t.Parallel()
+	a := newBareApp(t)
+	p, _ := a.addProject(newProjectDir(t, "redis-audit"))
+	cn := a.addConn(p, db.Config{Name: "r", Engine: db.Redis, Host: "127.0.0.1", Port: 6379})
+
+	// 1. Caller's slice is never mutated even when an arg exceeds trafficTextMax,
+	// and mutating the caller's slice immediately after recordSent does not race.
+	bigVal := strings.Repeat("x", trafficTextMax+500)
+	setArgs := []string{"SET", "k", bigVal}
+	a.recordSent(&cn.Config, db.Sent{Redis: setArgs})
+	if setArgs[2] != bigVal {
+		t.Fatalf("recordSent mutated caller's Redis slice: len=%d, want %d", len(setArgs[2]), len(bigVal))
+	}
+	setArgs[2] = "reused-by-caller"
+
+	// 2. When no project/audit exists, caller's slice is also untouched.
+	noProjCfg := db.Config{ID: "unknown-prefix/1", Name: "missing", Engine: db.Redis}
+	untouched := []string{"SET", "k", bigVal}
+	a.recordSent(&noProjCfg, db.Sent{Redis: untouched})
+	if untouched[2] != bigVal {
+		t.Fatalf("recordSent mutated slice when project had no audit: len=%d", len(untouched[2]))
+	}
+
+	// 3. Embedded URL password and quoted connection-string password inside AUTH args.
+	urlArgs := []string{"AUTH", "u", "postgres://a:innerpw@h"}
+	a.recordSent(&cn.Config, db.Sent{Redis: urlArgs, Err: errors.New("ERR auth failed for innerpw")})
+	urlArgs[2] = "mutated"
+
+	connArgs := []string{"AUTH", "u", `host=h password='my secret pw'`}
+	a.recordSent(&cn.Config, db.Sent{Redis: connArgs, Err: errors.New("ERR rejected my secret pw")})
+	connArgs[2] = "mutated"
+
+	// 4. Secret longer than trafficTextMax echoed in error is scrubbed in full.
+	longSecret := strings.Repeat("s", trafficTextMax+200) + "tailsecret99"
+	longArgs := []string{"CONFIG", "SET", "requirepass", longSecret}
+	a.recordSent(&cn.Config, db.Sent{Redis: longArgs, Err: errors.New("ERR bad value " + longSecret)})
+	if longArgs[3] != longSecret {
+		t.Fatalf("recordSent mutated caller's long secret arg")
+	}
+	longArgs[3] = "mutated"
+
+	// 5. ACL SETUSER !hash rule scrubbed from both statement and error.
+	const hash = "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8"
+	a.recordSent(&cn.Config, db.Sent{
+		Redis: []string{"ACL", "SETUSER", "alice", "on", "!" + hash},
+		Err:   errors.New("ERR invalid hash " + hash),
+	})
+
+	events, err := p.Audit.Read(0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 5 {
+		t.Fatalf("got %d traffic events, want 5: %+v", len(events), events)
+	}
+	for _, e := range events {
+		for _, secret := range []string{"innerpw", "my secret pw", "tailsecret99", "5e8848"} {
+			if strings.Contains(e.Statement, secret) || strings.Contains(e.Error, secret) {
+				t.Errorf("secret %q leaked into audit event: stmt=%q err=%q", secret, e.Statement, e.Error)
+			}
+		}
+		if strings.Contains(e.Statement, "reused-by-caller") || strings.Contains(e.Statement, "mutated") {
+			t.Errorf("post-call caller mutation reached async audit event: %+v", e)
+		}
+	}
+}

@@ -24,6 +24,10 @@ func (a *App) trust(cn *connection.Conn) {
 		a.settings.TrustedShared = append(a.settings.TrustedShared, fp)
 		changed = true
 	}
+	if v1, ok := trust.V1Fingerprint(&cn.Config, cn.Project.Dir); ok && slices.Contains(a.settings.TrustedShared, v1) {
+		a.settings.TrustedShared = slices.DeleteFunc(a.settings.TrustedShared, func(s string) bool { return s == v1 })
+		changed = true
+	}
 	now := trust.Snapshot(&cn.Config, secretDetails(&cn.Config))
 	key := trustKey(cn)
 	if was, ok := a.settings.TrustedDetails[key]; !ok || !slices.Equal(was.Rows, now.Rows) || was.Env != now.Env ||
@@ -43,6 +47,18 @@ func (a *App) trust(cn *connection.Conn) {
 // folder and the connection's ID.
 func trustKey(cn *connection.Conn) string { return trust.DetailsKey(cn.Project.Dir, cn.Config.ID) }
 
+// removeTrustedFingerprints removes cfg's v2 and (when clean) v1 fingerprints
+// from TrustedShared, reporting whether any entry was removed.
+func (a *App) removeTrustedFingerprints(cfg *db.Config, projectDir string) bool {
+	fp := trust.Fingerprint(cfg, projectDir)
+	v1, v1OK := trust.V1Fingerprint(cfg, projectDir)
+	before := len(a.settings.TrustedShared)
+	a.settings.TrustedShared = slices.DeleteFunc(a.settings.TrustedShared, func(s string) bool {
+		return s == fp || (v1OK && s == v1)
+	})
+	return len(a.settings.TrustedShared) != before
+}
+
 // trustCheck compares a connection with what the user last agreed to:
 // whether to ask before it connects, and the details to show, those that
 // changed since marked. It asks when its fingerprint is new, when where
@@ -52,7 +68,13 @@ func trustKey(cn *connection.Conn) string { return trust.DetailsKey(cn.Project.D
 // values it has as the baseline.
 func (a *App) trustCheck(cn *connection.Conn) (ask bool, details []agreementRow) {
 	cfg := &cn.Config
-	ask = !slices.Contains(a.settings.TrustedShared, trust.Fingerprint(cfg, cn.Project.Dir))
+	trusted := slices.Contains(a.settings.TrustedShared, trust.Fingerprint(cfg, cn.Project.Dir))
+	if !trusted {
+		if v1, ok := trust.V1Fingerprint(cfg, cn.Project.Dir); ok {
+			trusted = slices.Contains(a.settings.TrustedShared, v1)
+		}
+	}
+	ask = !trusted
 	details = secretDetails(cfg)
 	was, ok := a.settings.TrustedDetails[trustKey(cn)]
 	if !ok {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestSplit(t *testing.T) {
@@ -139,5 +140,85 @@ func TestRunCancelledByCaller(t *testing.T) {
 	_, err := Run(ctx, "sleep 5")
 	if err == nil || err.Error() != "the command was cancelled" {
 		t.Fatalf("error %v", err)
+	}
+}
+
+func TestFormatStderr(t *testing.T) {
+	t.Run("token straddling byte 300 is masked", func(t *testing.T) {
+		token := "0123456789abcdefghij0123456789"
+		prefix := strings.Repeat("a ", 145) // 290 bytes
+		got := formatStderr([]byte(prefix+token), false)
+		if strings.Contains(got, "0123456789") {
+			t.Fatalf("token leaked across byte 300: %q", got)
+		}
+		if !strings.Contains(got, hiddenToken) {
+			t.Fatalf("expected %q in %q", hiddenToken, got)
+		}
+		if len(got) > stderrShown {
+			t.Fatalf("len = %d, want <= %d", len(got), stderrShown)
+		}
+	})
+
+	t.Run("truncation does not split [hidden]", func(t *testing.T) {
+		token := "0123456789abcdefghij0123456789"
+		prefix := strings.Repeat("a ", 147) + "x " // 296 bytes, so [hidden] spans 296..304
+		got := formatStderr([]byte(prefix+token), false)
+		if strings.Contains(got, "0123456789") {
+			t.Fatalf("token leaked: %q", got)
+		}
+		if strings.Contains(got, "[") {
+			t.Fatalf("partial [hidden] marker left in %q", got)
+		}
+		if len(got) > stderrShown {
+			t.Fatalf("len = %d, want <= %d", len(got), stderrShown)
+		}
+	})
+
+	t.Run("multi-byte UTF-8 rune at byte 300", func(t *testing.T) {
+		prefix := strings.Repeat("a ", 149) + "x" // 299 bytes
+		got := formatStderr([]byte(prefix+"é tail"), false)
+		if !utf8.ValidString(got) {
+			t.Fatalf("invalid UTF-8: %q", got)
+		}
+		if len(got) > stderrShown {
+			t.Fatalf("len = %d, want <= %d", len(got), stderrShown)
+		}
+		if strings.HasSuffix(got, "é") {
+			t.Fatalf("expected rune crossing byte 300 to be excluded: %q", got)
+		}
+	})
+
+	t.Run("leading whitespace past 300 bytes", func(t *testing.T) {
+		token := "secretToken0123456789abcdef"
+		raw := strings.Repeat(" \t\n", 150) + "denied: " + token
+		got := formatStderr([]byte(raw), false)
+		if got != "denied: [hidden]" {
+			t.Fatalf("got %q, want %q", got, "denied: [hidden]")
+		}
+	})
+
+	t.Run("overflow masks trailing token fragment", func(t *testing.T) {
+		raw := strings.Repeat(" ", outputLimit-10) + "secret1234"
+		got := formatStderr([]byte(raw), true)
+		if strings.Contains(got, "secret1234") {
+			t.Fatalf("overflow fragment leaked: %q", got)
+		}
+		if got != hiddenToken {
+			t.Fatalf("got %q, want %q", got, hiddenToken)
+		}
+	})
+}
+
+func TestRunStderrMaskingOrder(t *testing.T) {
+	skipWindows(t)
+	token := "secretToken0123456789abcdef"
+	cmd := fmt.Sprintf(`sh -c 'printf "%%400s%%s\n" "" "denied: %s" >&2; exit 2'`, token)
+	_, err := Run(context.Background(), cmd)
+	var ce *CommandError
+	if !errors.As(err, &ce) {
+		t.Fatalf("expected CommandError, got %v", err)
+	}
+	if ce.Stderr != "denied: [hidden]" {
+		t.Fatalf("Stderr = %q, want %q", ce.Stderr, "denied: [hidden]")
 	}
 }

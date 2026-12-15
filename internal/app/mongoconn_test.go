@@ -22,9 +22,9 @@ func TestSecretKeyByFamily(t *testing.T) {
 	pg := db.Config{ID: "p", Engine: db.Postgres, Host: "h", Port: 5432, User: "u", Database: "d"}
 	rd := db.Config{ID: "r", Engine: db.Redis, Host: "h", Port: 6379, Redis: db.RedisConfig{Mode: db.RedisCluster, Nodes: "h2:7000"}}
 	pins.Values(t, "secret key", map[string]string{
-		"postgres":        "conn/p/8c10df4e897f/password",
+		"postgres":        "conn/p/d70bc880146c786992c71e2e40e8bfa5/password",
 		"postgres legacy": "conn/p/8c10df4e897f/password",
-		"redis":           "conn/r/e180149bfffb/password",
+		"redis":           "conn/r/83fc9ee04c611ba2fc94fff49d19ec2c/password",
 		"redis legacy":    "conn/r/e180149bfffb/password",
 	}, func(add func(key, got string)) {
 		add("postgres", trust.KeychainKey(&pg, "password"))
@@ -32,6 +32,12 @@ func TestSecretKeyByFamily(t *testing.T) {
 		add("redis", trust.KeychainKey(&rd, "password"))
 		add("redis legacy", trust.LegacyKeychainKey(&rd, "password"))
 	})
+	if v1, ok := trust.V1KeychainKey(&pg, "password"); !ok || v1 != "conn/p/8c10df4e897f/password" {
+		t.Fatalf("postgres v1 = (%q, %v), want conn/p/8c10df4e897f/password", v1, ok)
+	}
+	if v1, ok := trust.V1KeychainKey(&rd, "password"); !ok || v1 != "conn/r/e180149bfffb/password" {
+		t.Fatalf("redis v1 = (%q, %v), want conn/r/e180149bfffb/password", v1, ok)
+	}
 
 	base := db.Config{ID: "m", Engine: db.MongoDB, Host: "h", Port: 27017, User: "u", Database: "admin"}
 	keys := map[string]db.Config{"one server": base}
@@ -60,8 +66,8 @@ func TestSecretKeyByFamily(t *testing.T) {
 			t.Errorf("%s and %s share the key %s", name, other, k)
 		}
 		seen[k] = name
-		if trust.LegacyKeychainKey(&cfg, "password") != k {
-			t.Errorf("%s: the legacy key differs from the key", name)
+		if v1, ok := trust.V1KeychainKey(&cfg, "password"); !ok || trust.LegacyKeychainKey(&cfg, "password") != v1 {
+			t.Errorf("%s: the legacy key differs from the v1 key (%q, %v)", name, v1, ok)
 		}
 	}
 	if trust.Fingerprint(&hosts, "d") == trust.Fingerprint(&otherHosts, "d") {

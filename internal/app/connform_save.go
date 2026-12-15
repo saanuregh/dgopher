@@ -234,7 +234,7 @@ func (f *connForm) finishConnForm(a *App, cfg db.Config, connect bool) {
 				continue
 			}
 			if trust.KeychainKey(&f.loaded, what) != trust.KeychainKey(&cfg, what) {
-				a.st.Secrets().Delete(trust.KeychainKey(&f.loaded, what))
+				_ = deleteSecretKeys(a.st.Secrets(), &f.loaded, what, trust.KeychainKey(&cfg, what))
 			}
 		}
 	}

@@ -186,7 +186,7 @@ func (l *Log) cleanupPrunedLeftovers(ctx context.Context) error {
 	}
 	for _, a := range committed {
 		if a.toSeq <= maxPruned {
-			if rerr := os.Remove(a.path); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+			if rerr := l.removeArchive(a.path); rerr != nil {
 				return rerr
 			}
 			continue
@@ -232,7 +232,7 @@ func (l *Log) expireArchives(ctx context.Context, days int, cutoff time.Time) (b
 		if covered, err := latestPrunedThrough(ctx, l.db); err != nil {
 			return changed, err
 		} else if covered >= a.toSeq {
-			if rerr := os.Remove(a.path); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+			if rerr := l.removeArchive(a.path); rerr != nil {
 				return changed, rerr
 			}
 			l.clearLeftoverCache()
@@ -286,6 +286,17 @@ func (l *Log) expireArchives(ctx context.Context, days int, cutoff time.Time) (b
 }
 
 func (l *Log) pruneOneArchive(ctx context.Context, a archiveFile, seg segCheck, days int) (bool, error) {
+	committed, err := l.commitPruneArchive(ctx, a, seg, days)
+	if err != nil || !committed {
+		return false, err
+	}
+	if err := l.removeArchive(a.path); err != nil {
+		return true, err
+	}
+	return true, nil
+}
+
+func (l *Log) commitPruneArchive(ctx context.Context, a archiveFile, seg segCheck, days int) (bool, error) {
 	l.write.Lock()
 	defer l.write.Unlock()
 
@@ -300,10 +311,6 @@ func (l *Log) pruneOneArchive(ctx context.Context, a archiveFile, seg segCheck, 
 	if latestThrough, err := latestPrunedThrough(ctx, tx); err != nil {
 		return false, err
 	} else if latestThrough >= a.toSeq {
-		_ = tx.Rollback()
-		if rerr := os.Remove(a.path); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
-			return false, rerr
-		}
 		return true, nil
 	}
 	if _, err := os.Lstat(a.path); err != nil {
@@ -332,9 +339,6 @@ func (l *Log) pruneOneArchive(ctx context.Context, a archiveFile, seg segCheck, 
 	}
 	if err := tx.Commit(); err != nil {
 		return false, err
-	}
-	if err := os.Remove(a.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return true, err
 	}
 	return true, nil
 }

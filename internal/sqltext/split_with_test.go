@@ -534,3 +534,27 @@ func TestSplitKeepsExecutableComments(t *testing.T) {
 		t.Fatalf("a plain comment kept: %+v", got)
 	}
 }
+
+func TestSplitTerminated(t *testing.T) {
+	t.Parallel()
+	src := "SELECT 1 /* note */ ; SELECT 2"
+	got := SplitWith(src, Postgres, SplitOptions{Mode: SemicolonOnly})
+	if len(got) != 2 {
+		t.Fatalf("got %+v", got)
+	}
+	if !got[0].Terminated || got[0].TermEnd != strings.IndexByte(src, ';')+1 {
+		t.Fatalf("first stmt: %+v", got[0])
+	}
+	if got[1].Terminated || got[1].TermEnd != 0 {
+		t.Fatalf("second stmt: %+v", got[1])
+	}
+	blank := SplitWith("SELECT 1\n\nSELECT 2", Postgres, SplitOptions{Mode: BlankLineAndSemicolon})
+	if len(blank) != 2 || blank[0].Terminated || blank[1].Terminated {
+		t.Fatalf("blank split: %+v", blank)
+	}
+	delimSrc := "DELIMITER ;;\nSELECT 1;;\nDELIMITER ;\nSELECT 2"
+	delim := SplitWith(delimSrc, MySQL, SplitOptions{Mode: SemicolonOnly})
+	if len(delim) != 2 || !delim[0].Terminated || delim[0].TermEnd != strings.Index(delimSrc, ";;\nDELIMITER")+2 || delim[1].Terminated {
+		t.Fatalf("custom delimiter: %+v", delim)
+	}
+}
