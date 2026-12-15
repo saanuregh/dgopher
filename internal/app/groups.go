@@ -188,8 +188,7 @@ func (a *App) splitTab(w *window, g *panes.Group, d panes.Direction) {
 		}
 		ng := w.panes.Split(g, d)
 		w.panes.Focus(ng)
-		a.current = w
-		a.duplicateQuery(q) // in front of the new group
+		a.withCurrent(w, func() { a.duplicateQuery(q) }) // in front of the new group
 		return
 	}
 	ng := w.panes.Split(g, d)

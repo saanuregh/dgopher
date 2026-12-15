@@ -161,6 +161,8 @@ func (a *App) flowFor(cn *connection.Conn, step connectStep) *connectFlow {
 	if fl == nil {
 		fl = &connectFlow{}
 		a.flows = append(a.flows, fl)
+	} else {
+		fl.cancelPrompt()
 	}
 	*fl = connectFlow{conn: cn, gen: cn.Generation, step: step, cfg: withoutSecrets(cn.Config), progress: fl.progress,
 		stage: fl.stage, started: fl.started}
@@ -177,6 +179,10 @@ func (a *App) ask(cn *connection.Conn, step connectStep) *connectFlow {
 
 // dropFlow takes fl off the surface, nil doing nothing.
 func (a *App) dropFlow(fl *connectFlow) {
+	if fl == nil {
+		return
+	}
+	fl.cancelPrompt()
 	a.flows = slices.DeleteFunc(a.flows, func(x *connectFlow) bool { return x == fl })
 }
 
@@ -187,7 +193,13 @@ func (fl *connectFlow) current() bool { return fl.conn == nil || fl.gen == fl.co
 // dropStale drops the flows of a connection disconnected or cancelled
 // since they were asked: an answer to them does nothing.
 func (a *App) dropStale() {
-	a.flows = slices.DeleteFunc(a.flows, func(fl *connectFlow) bool { return !fl.current() })
+	a.flows = slices.DeleteFunc(a.flows, func(fl *connectFlow) bool {
+		if fl.current() {
+			return false
+		}
+		fl.cancelPrompt()
+		return true
+	})
 }
 
 // followFlows drops the flows left behind: stale ones, and those
@@ -196,7 +208,11 @@ func (a *App) dropStale() {
 func (a *App) followFlows() {
 	a.dropStale()
 	a.flows = slices.DeleteFunc(a.flows, func(fl *connectFlow) bool {
-		return (fl.step == stepConnecting || fl.step == stepChallenge) && fl.conn.Status != connection.StatusConnecting
+		if (fl.step == stepConnecting || fl.step == stepChallenge) && fl.conn.Status != connection.StatusConnecting {
+			fl.cancelPrompt()
+			return true
+		}
+		return false
 	})
 }
 
@@ -261,11 +277,15 @@ func (a *App) askHostKey(cn *connection.Conn, cfg db.Config, hk *sshtunnel.HostK
 	fl.host, fl.fingerprint = hk.Host, hk.Fingerprint
 	fl.answer = func() {
 		if err := sshtunnel.Trust(a.appKnownHosts, hk.Host, hk.Key); err != nil {
+			cn.Waiters = nil
 			a.ShowReport(widgets.ErrorReportOf("Could not save the host key", err))
 			return
 		}
 		a.Record(&cfg, audit.Event{Kind: audit.KindTrust, Detail: "trusted SSH host " + hk.Host + " with key " + hk.Fingerprint})
 		a.open(cn, cfg, alert)
+	}
+	fl.cancel = func() {
+		cn.Waiters = nil
 	}
 }
 
@@ -380,6 +400,7 @@ func (a *App) showFailure(cn *connection.Conn, r widgets.ErrorReport) {
 		fl = a.flowFor(cn, stepFailed)
 		fl.started = nil
 	}
+	fl.cancelPrompt()
 	cause := cn.Cause
 	fl.step, fl.report, fl.kind, fl.hop, fl.ended = stepFailed, r, cn.ErrKind, cause.Hop, time.Now()
 	fl.prompt, fl.reason = nil, reason

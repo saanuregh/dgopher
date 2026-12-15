@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -454,5 +455,128 @@ func TestCloseTxPromptEnterCancels(t *testing.T) {
 		if a.pending != nil || applied || discarded {
 			t.Fatalf("key %v on pending prompt: pending=%v applied=%v discarded=%v", key, a.pending != nil, applied, discarded)
 		}
+	}
+}
+
+type fakeTxTab struct {
+	cn        *connection.Conn
+	title     string
+	openTx    bool
+	txFailed  bool
+	times     connection.TxTimes
+	commitErr error
+	commits   int
+	rollbacks int
+}
+
+func (f *fakeTxTab) Title() string                { return f.title }
+func (f *fakeTxTab) Connection() *connection.Conn { return f.cn }
+func (f *fakeTxTab) View(*ui.Context)             {}
+func (f *fakeTxTab) Close()                       {}
+func (f *fakeTxTab) CloseReason() string          { return "" }
+func (f *fakeTxTab) OpenTx() bool                 { return f.openTx }
+func (f *fakeTxTab) TxFailed() bool               { return f.txFailed }
+func (f *fakeTxTab) Busy() bool                   { return false }
+func (f *fakeTxTab) Times() *connection.TxTimes   { return &f.times }
+func (f *fakeTxTab) Log() *connection.TxLog       { return nil }
+func (f *fakeTxTab) RefreshTx() bool              { return false }
+func (f *fakeTxTab) FinishTx(commit bool, then func(error)) {
+	if commit {
+		f.commits++
+		if f.commitErr != nil {
+			then(f.commitErr)
+			return
+		}
+		f.openTx = false
+		then(nil)
+		return
+	}
+	f.rollbacks++
+	f.openTx = false
+	then(nil)
+}
+
+// Failed transactions disable Commit in both the close prompt and the idle
+// warning, and a failed Commit from the idle warning refreshes Times().Used
+// instead of letting the countdown silently roll back the transaction.
+func TestIdleWarnAndCloseFailedTx(t *testing.T) {
+	t.Parallel()
+	a := newTestApp(t)
+	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:", IdleTxTimeout: 60})
+	tt := testutil.NewTester(a.view, 1000, 700)
+
+	now := time.Now()
+	failed := &fakeTxTab{
+		cn:       cn,
+		title:    "failed.sql",
+		openTx:   true,
+		txFailed: true,
+		times:    connection.TxTimes{Opened: now.Add(-time.Minute), Used: now.Add(-time.Minute)},
+	}
+	a.AddTab(failed)
+
+	// Close prompt disables "Commit and Close" for a failed transaction.
+	a.closing = &closeRequest{
+		open:    true,
+		title:   "Close failed.sql?",
+		reason:  "It has an open transaction.",
+		action:  "Close",
+		onClose: func() {},
+		txs:     []txHolder{failed},
+	}
+	tt.Frame()
+	if acc, ok := tt.Access("Commit and Close"); !ok || !acc.Disabled {
+		t.Fatalf("close prompt Commit and Close on failed tx: found=%v disabled=%v", ok, acc.Disabled)
+	}
+	a.closing = nil
+
+	// Idle warning disables "Commit" for a failed transaction.
+	a.idleWarn = &idleWarning{
+		open:     true,
+		tab:      failed,
+		deadline: now.Add(idleWarnAhead),
+		used:     failed.times.Used,
+	}
+	tt.Frame()
+	if acc, ok := tt.Access("Commit"); !ok || !acc.Disabled {
+		t.Fatalf("idle warning Commit on failed tx: found=%v disabled=%v", ok, acc.Disabled)
+	}
+	a.idleWarn = nil
+	failed.openTx = false
+
+	// Idle warning Commit that errors must NOT silently roll back when time advances past the old deadline.
+	healthy := &fakeTxTab{
+		cn:        cn,
+		title:     "healthy.sql",
+		openTx:    true,
+		times:     connection.TxTimes{Opened: now.Add(-time.Minute), Used: now.Add(-time.Minute)},
+		commitErr: errors.New("serialization failure"),
+	}
+	a.AddTab(healthy)
+	origUsed := healthy.times.Used
+	a.idleWarn = &idleWarning{
+		open:     true,
+		tab:      healthy,
+		deadline: now.Add(idleWarnAhead),
+		used:     origUsed,
+	}
+	tt.Frame()
+	if err := tt.Click("Commit"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if healthy.commits != 1 {
+		t.Fatalf("commits=%d, want 1", healthy.commits)
+	}
+	if a.idleWarn != nil {
+		t.Fatalf("idleWarn stayed armed after Commit click")
+	}
+	if healthy.times.Used.Equal(origUsed) {
+		t.Fatalf("Times().Used was not refreshed after failed Commit")
+	}
+	tt.Advance(idleWarnAhead + 5*time.Second)
+	tt.Frame()
+	if healthy.rollbacks != 0 || !healthy.openTx {
+		t.Fatalf("failed Commit led to silent rollback: rollbacks=%d openTx=%v", healthy.rollbacks, healthy.openTx)
 	}
 }

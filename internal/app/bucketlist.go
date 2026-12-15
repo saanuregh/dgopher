@@ -307,7 +307,18 @@ func (a *App) listing(p *project.Project, c cloudstorage.Credential, key bucketK
 	st.lists[key] = l
 	sec := a.st.Secrets()
 	go func() {
-		defer host.RecoverBackground(a.Post, a.ShowReport, nil)
+		defer cancel()
+		defer host.RecoverBackground(a.Post, a.ShowReport, func() {
+			if st.lists[key] == l {
+				l.done = true
+				e := navError{
+					title:   "Stopped on an internal error",
+					full:    "Stopped on an internal error.",
+					refresh: func() { a.refreshListings(key.project, key.cred, key.prefix) },
+				}
+				l.err = &e
+			}
+		})
 		page, err := func() (bucketPage, error) {
 			secret, err := loadStorageSecret(sec, p, c)
 			if err != nil {
@@ -318,7 +329,6 @@ func (a *App) listing(p *project.Project, c cloudstorage.Credential, key bucketK
 		}()
 		secretSQL := c.SecretSQL()
 		a.Post(func() {
-			cancel()
 			if st.lists[key] != l {
 				return // stopped, or refreshed
 			}

@@ -307,3 +307,20 @@ func TestKeyboard(t *testing.T) {
 		t.Fatal("Escape left the shortcuts open")
 	}
 }
+
+func TestFileURL(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		in, want string
+	}{
+		{"/home/alice/keymap.json", "file:///home/alice/keymap.json"},
+		{"/home/alice/my config/keymap.json", "file:///home/alice/my%20config/keymap.json"},
+		{"C:/Users/alice/AppData/Roaming/DGopher/keymap.json", "file:///C:/Users/alice/AppData/Roaming/DGopher/keymap.json"},
+		{"C:/Users/alice smith/keymap.json", "file:///C:/Users/alice%20smith/keymap.json"},
+	}
+	for _, tc := range cases {
+		if got := fileURL(tc.in); got != tc.want {
+			t.Errorf("fileURL(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

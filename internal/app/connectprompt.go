@@ -101,6 +101,9 @@ func (fl *connectFlow) showPrompt(p *flowPrompt) bool {
 		return false
 	}
 	if p.reply != nil {
+		if fl.prompt != nil && fl.prompt.reply != nil {
+			fl.cancelPrompt()
+		}
 		p.again = fl.answered != "" && fl.answered == p.Name+"\x00"+strings.Join(questionTexts(p), "\x00")
 		fl.step = stepChallenge
 	}

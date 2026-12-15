@@ -288,7 +288,7 @@ func (a *App) idleWarningView(c *ui.Context) {
 				if ui.Button(c, "Keep Open").Clicked() {
 					choice = 0
 				}
-				if ui.Button(c, "Commit").Clicked() {
+				if widgets.Clicked(ui.Button(c, "Commit"), widgets.When(w.tab.TxFailed(), "The transaction failed: it can only be rolled back")) {
 					choice = 1
 				}
 				if ui.PrimaryButton(c, "Roll Back").Clicked() {
@@ -305,8 +305,13 @@ func (a *App) idleWarningView(c *ui.Context) {
 		w.tab.Times().Used = a.now // a new idle period starts
 	case choice == 1:
 		h := w.tab
+		h.Times().Used = a.now
+		a.idleWarn = nil
 		h.FinishTx(true, func(err error) {
 			if err != nil && !errors.Is(err, db.ErrNoTransaction) {
+				if h.OpenTx() {
+					h.Times().Used = a.now
+				}
 				a.ShowReport(widgets.ErrorReportOf("Could not commit", err))
 			}
 		})

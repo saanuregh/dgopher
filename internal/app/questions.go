@@ -44,6 +44,29 @@ func (a *App) AskConfirm(cn *connection.Conn, v safety.Verdict, title, action, p
 	return r
 }
 
+// advanceConfirm promotes the next queued confirmation, or clears the active one.
+func (a *App) advanceConfirm() {
+	if len(a.confirmQueue) > 0 {
+		a.confirm, a.confirmQueue = a.confirmQueue[0], a.confirmQueue[1:]
+		return
+	}
+	a.confirm = nil
+}
+
+// dismissConfirm closes a confirmation that is no longer needed, whether
+// shown now or waiting in the queue, without running its OnCancel.
+func (a *App) dismissConfirm(r *widgets.ConfirmRequest) {
+	if r == nil {
+		return
+	}
+	r.Open, r.Answered = false, true
+	if a.confirm == r {
+		a.advanceConfirm()
+		return
+	}
+	a.confirmQueue = slices.DeleteFunc(a.confirmQueue, func(x *widgets.ConfirmRequest) bool { return x == r })
+}
+
 // RecordBlocked notes in the audit log what the safety policy refused.
 func (a *App) RecordBlocked(cn *connection.Conn, why, what string) {
 	a.Record(&cn.Config, audit.Event{Kind: audit.KindBlocked, Statement: what, Detail: why})
@@ -65,10 +88,7 @@ func (a *App) questions(c *ui.Context) {
 			if !r.Answered && r.OnCancel != nil {
 				r.OnCancel()
 			}
-			a.confirm = nil
-			if len(a.confirmQueue) > 0 {
-				a.confirm, a.confirmQueue = a.confirmQueue[0], a.confirmQueue[1:]
-			}
+			a.advanceConfirm()
 		}
 	}
 	a.connectSurface(c)
@@ -99,10 +119,11 @@ func (a *App) questions(c *ui.Context) {
 	if r := a.closing; r != nil {
 		action := cmp.Or(r.action, "Close")
 		if len(r.txs) > 0 {
+			failed := slices.ContainsFunc(r.txs, func(h txHolder) bool { return h != nil && h.TxFailed() })
 			switch widgets.Prompt(c, &r.open, r.title, r.reason,
 				widgets.PromptButton{Label: "Cancel", Focus: true},
 				widgets.PromptButton{Label: "Roll Back and " + action},
-				widgets.PromptButton{Label: "Commit and " + action},
+				widgets.PromptButton{Label: "Commit and " + action, Why: widgets.When(failed, "A failed transaction can only be rolled back")},
 			) {
 			case 1:
 				r.onClose()

@@ -47,6 +47,9 @@ func ApplyChange(a Base, cn *connection.Conn, database, title string, ch db.Sche
 		if running != nil {
 			ctx, cancel = context.WithCancel(context.Background())
 			running(cancel)
+			if ctx.Err() != nil {
+				return
+			}
 		} else {
 			// Nothing can cancel it: a change waiting on a lock gives up.
 			ctx, cancel = context.WithTimeout(context.Background(), time.Minute)

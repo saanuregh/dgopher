@@ -163,6 +163,17 @@ func (a *App) openKeymap() {
 	a.keymapFile.openWanted = true
 }
 
+// fileURL turns an absolute filesystem path into a file:// URL, adding a
+// leading slash for Windows drive paths (C:/...) so net/url produces
+// file:///C:/....
+func fileURL(abs string) string {
+	slash := filepath.ToSlash(abs)
+	if !strings.HasPrefix(slash, "/") {
+		slash = "/" + slash
+	}
+	return (&url.URL{Scheme: "file", Path: slash}).String()
+}
+
 // openKeymapNow opens keymap.json as a frame asked.
 func (a *App) openKeymapNow(c *ui.Context) {
 	if !a.keymapFile.openWanted {
@@ -174,8 +185,7 @@ func (a *App) openKeymapNow(c *ui.Context) {
 		return
 	}
 	abs, _ := filepath.Abs(p)
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}
-	c.OpenURLThen(u.String(), func(err error) {
+	c.OpenURLThen(fileURL(abs), func(err error) {
 		if err != nil {
 			r := widgets.ErrorReportOf("Could not open "+keymap.FileName, err)
 			r.Detail += "\n\nIt is " + abs

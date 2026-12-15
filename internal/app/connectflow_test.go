@@ -282,8 +282,7 @@ func TestConnectFlowQueuesSecondConnection(t *testing.T) {
 }
 
 // One asked about while it is asked, as by an editor that connects as it
-// shows, is asked once; what waited for the first asking runs once, on
-// connect.
+// shows, is asked once; every waiter runs once, on connect.
 func TestConnectFlowAsksOnce(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
@@ -299,7 +298,7 @@ func TestConnectFlowAsksOnce(t *testing.T) {
 	a.answerFlow(asked(a, stepAgree))
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	tt.Frame()
-	if first != 1 || second != 0 || a.frontFlow() != nil {
+	if first != 1 || second != 1 || a.frontFlow() != nil {
 		t.Fatalf("waiters ran %d and %d; surface %v", first, second, a.frontFlow())
 	}
 }
@@ -499,4 +498,48 @@ func TestConnectFlowFailureRedacted(t *testing.T) {
 			t.Fatalf("shown: %q", s)
 		}
 	}
+}
+
+// Waiters registered before and during askTrust and askHostKey are preserved
+// until the connection succeeds, fails permanently, or is cancelled.
+func TestConnectFlowWaitersPreservedAcrossTrustAndHostKey(t *testing.T) {
+	t.Parallel()
+	t.Run("trust preserves multiple waiters", func(t *testing.T) {
+		a := newTestApp(t)
+		cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "w.sqlite", "")})
+		pulled(a)
+		tt := testutil.NewTester(a.view, 1200, 840)
+		var w1, w2 int
+		a.Connect(cn, func() { w1++ })
+		a.Connect(cn, func() { w2++ })
+		if asked(a, stepAgree) == nil {
+			t.Fatal("expected stepAgree")
+		}
+		a.answerFlow(asked(a, stepAgree))
+		testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
+		tt.Frame()
+		if w1 != 1 || w2 != 1 {
+			t.Fatalf("waiters ran w1=%d w2=%d, want 1 and 1", w1, w2)
+		}
+	})
+
+	t.Run("host key preserves waiter until trust or cancel", func(t *testing.T) {
+		a := newTestApp(t)
+		cn, _ := sshBehind(t, a)
+		tt := testutil.NewTester(a.view, 1200, 840)
+		ran := 0
+		a.Connect(cn, func() { ran++ })
+		testutil.WaitFor(t, tt, "host key prompt", func() bool { return asked(a, stepHostKey) != nil })
+		if len(cn.Waiters) != 1 {
+			t.Fatalf("host key prompt dropped waiters: len=%d, want 1", len(cn.Waiters))
+		}
+		// Point known_hosts at a directory so sshtunnel.Trust fails and clears waiters.
+		a.appKnownHosts = t.TempDir()
+		fl := asked(a, stepHostKey)
+		a.answerFlow(fl)
+		tt.Frame()
+		if len(cn.Waiters) != 0 || ran != 0 {
+			t.Fatalf("failed sshtunnel.Trust left waiters=%d ran=%d", len(cn.Waiters), ran)
+		}
+	})
 }

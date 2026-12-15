@@ -176,6 +176,9 @@ func newApp(st *store.Store, uiState *state.DB) *App {
 
 // Post runs fn on the main thread before the next frame.
 func (a *App) Post(fn func()) {
+	if fn == nil {
+		return
+	}
 	a.queueMu.Lock()
 	a.queue = append(a.queue, fn)
 	a.queueMu.Unlock()
@@ -198,7 +201,9 @@ func (a *App) drain() {
 			return
 		}
 		for _, fn := range q {
-			fn()
+			if fn != nil {
+				fn()
+			}
 		}
 	}
 }
