@@ -22,7 +22,8 @@ const usage = `Usage: go run ./tools/dev <command>
 
   doctor                  check the tools a build and the tests need
   setup                   download modules, register the pre-commit check, run doctor
-  check                   gofmt, go vet, staticcheck and the tests, as CI runs them
+  check                   gofmt, local replaces, go vet, staticcheck, license
+                          notices and the tests, as CI runs them
   test [--it] [--snapshots] [--redis redis|valkey] [-- <go test arguments>]
                           the tests (./... by default); --it also against the
                           integration servers; --snapshots writes PNGs of the UI;
@@ -93,7 +94,7 @@ func main() {
 			os.Exit(1)
 		}
 	case "setup":
-		err = setup(s)
+		err = setup(s, os.Stdout)
 	case "check":
 		err = check(s)
 	case "test":

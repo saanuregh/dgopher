@@ -76,12 +76,14 @@ func complete() *fake {
 		env:       map[string]string{"LD_LIBRARY_PATH": "/gtk/lib"},
 		installed: []string{"gcc", "pg_dump", "rclone"},
 		outputs: map[string]string{
-			"go env GOVERSION":       "go1.27.4\n",
-			"go env CC":              "gcc\n",
-			"podman compose version": "podman-compose version 1.6.0\npodman version 5.7.0\n",
-			"pg_dump --version":      "pg_dump (PostgreSQL) 19.1\n",
-			"rclone --version":       "rclone v1.76.0\n- os/version: nixos 27.05 (64 bit)\n",
-			podmanSocket:             "/run/user/1000/podman/podman.sock\n",
+			"go env GOVERSION":         "go1.27.4\n",
+			"go env CC":                "gcc\n",
+			"go mod edit -json":        "{}\n",
+			"git hook list pre-commit": "dgopher-checks\n",
+			"podman compose version":   "podman-compose version 1.6.0\npodman version 5.7.0\n",
+			"pg_dump --version":        "pg_dump (PostgreSQL) 19.1\n",
+			"rclone --version":         "rclone v1.76.0\n- os/version: nixos 27.05 (64 bit)\n",
+			podmanSocket:               "/run/user/1000/podman/podman.sock\n",
 		},
 		files: map[string]string{
 			"go.mod":       "module dgopher\n\ngo 1.27.4\n",
@@ -333,7 +335,7 @@ func TestComposeArgs(t *testing.T) {
 	}
 }
 
-// check runs gofmt, then vet, then staticcheck, then the tests, and stops at unformatted files.
+// check runs gofmt, local-replace check, vet, staticcheck, licenses, then the tests, and stops at unformatted files.
 func TestCheckStopsAtUnformattedFiles(t *testing.T) {
 	f := complete()
 	f.outputs["go env GOROOT"] = "/go\n"
@@ -342,7 +344,7 @@ func TestCheckStopsAtUnformattedFiles(t *testing.T) {
 	if err := check(f.system()); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"go vet ./...", "go run " + staticcheck + " ./...", "go test -timeout 30m ./..."}; !slices.Equal(f.ran, want) {
+	if want := []string{"go vet ./...", "go run " + staticcheck + " ./...", "go run ./tools/licenses -check", "go test -timeout 30m ./..."}; !slices.Equal(f.ran, want) {
 		t.Errorf("ran %q, want %q", f.ran, want)
 	}
 
@@ -356,7 +358,37 @@ func TestCheckStopsAtUnformattedFiles(t *testing.T) {
 	}
 }
 
-// A staticcheck finding stops check before the tests.
+// check rejects local replace directives in go.mod and allows versioned replaces.
+func TestCheckRejectsLocalReplaces(t *testing.T) {
+	f := complete()
+	f.outputs["go env GOROOT"] = "/go\n"
+	f.outputs[filepath.Join("/go", "bin", "gofmt")+" -l ."] = ""
+	f.outputs["go mod edit -json"] = `{
+		"Replace": [
+			{"Old": {"Path": "github.com/egoist/mygo"}, "New": {"Path": "github.com/saanuregh/mygo", "Version": "v0.3.4"}}
+		]
+	}`
+	if err := check(f.system()); err != nil {
+		t.Fatalf("versioned replace rejected: %v", err)
+	}
+
+	f.ran = nil
+	f.outputs["go mod edit -json"] = `{
+		"Replace": [
+			{"Old": {"Path": "github.com/egoist/mygo"}, "New": {"Path": "github.com/saanuregh/mygo", "Version": "v0.3.4"}},
+			{"Old": {"Path": "example.com/local"}, "New": {"Path": "../local"}}
+		]
+	}`
+	err := check(f.system())
+	if err == nil || !strings.Contains(err.Error(), "example.com/local => ../local") {
+		t.Fatalf("got %v, want error naming example.com/local => ../local", err)
+	}
+	if len(f.ran) != 0 {
+		t.Errorf("ran %q after local replace check failed", f.ran)
+	}
+}
+
+// A staticcheck finding stops check before licenses and the tests.
 func TestCheckStopsAtStaticcheck(t *testing.T) {
 	f := complete()
 	f.outputs["go env GOROOT"] = "/go\n"
@@ -367,5 +399,87 @@ func TestCheckStopsAtStaticcheck(t *testing.T) {
 	}
 	if want := []string{"go vet ./...", f.failing}; !slices.Equal(f.ran, want) {
 		t.Errorf("ran %q, want %q", f.ran, want)
+	}
+}
+
+// A stale THIRD_PARTY_NOTICES.txt stops check before the tests.
+func TestCheckStopsAtLicenses(t *testing.T) {
+	f := complete()
+	f.outputs["go env GOROOT"] = "/go\n"
+	f.outputs[filepath.Join("/go", "bin", "gofmt")+" -l ."] = ""
+	f.failing = "go run ./tools/licenses -check"
+	if err := check(f.system()); err == nil {
+		t.Fatal("check passed with a licenses failure")
+	}
+	if want := []string{"go vet ./...", "go run " + staticcheck + " ./...", f.failing}; !slices.Equal(f.ran, want) {
+		t.Errorf("ran %q, want %q", f.ran, want)
+	}
+}
+
+// setup succeeds cleanly when Git 2.54+ lists dgopher-checks as a pre-commit hook.
+func TestSetupRegistersGitHook(t *testing.T) {
+	f := complete()
+	var out strings.Builder
+	if err := setup(f.system(), &out); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"go mod download",
+		"git config hook.dgopher-checks.command test ! -e tools/githooks/pre-commit || tools/githooks/pre-commit",
+		"git config hook.dgopher-checks.event pre-commit",
+	}
+	if !slices.Equal(f.ran, want) {
+		t.Errorf("ran %q, want %q", f.ran, want)
+	}
+	if !strings.Contains(out.String(), "Registered tools/githooks/pre-commit") {
+		t.Errorf("unexpected output:\n%s", out.String())
+	}
+}
+
+// On Git < 2.54, setup removes the inert hook section, warns, does not touch core.hooksPath, and still runs doctor.
+func TestSetupWarnsAndCleansUpOnOldGit(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		prep func(*fake)
+	}{
+		{
+			name: "git hook list fails",
+			prep: func(f *fake) { delete(f.outputs, "git hook list pre-commit") },
+		},
+		{
+			name: "git hook list omits dgopher-checks",
+			prep: func(f *fake) { f.outputs["git hook list pre-commit"] = "other-hook\n" },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := complete()
+			tc.prep(f)
+			var out strings.Builder
+			if err := setup(f.system(), &out); err != nil {
+				t.Fatalf("setup failed: %v", err)
+			}
+			want := []string{
+				"go mod download",
+				"git config hook.dgopher-checks.command test ! -e tools/githooks/pre-commit || tools/githooks/pre-commit",
+				"git config hook.dgopher-checks.event pre-commit",
+				"git config --remove-section hook.dgopher-checks",
+			}
+			if !slices.Equal(f.ran, want) {
+				t.Errorf("ran %q, want %q", f.ran, want)
+			}
+			for _, cmd := range f.ran {
+				if strings.Contains(cmd, "core.hooksPath") {
+					t.Errorf("setup modified core.hooksPath: %q", cmd)
+				}
+			}
+			msg := out.String()
+			if !strings.Contains(msg, "Git 2.54+") || !strings.Contains(msg, "go run ./tools/dev check") {
+				t.Errorf("missing expected warning in output:\n%s", msg)
+			}
+			// Doctor must still have run.
+			if !strings.Contains(msg, "C compiler:") {
+				t.Errorf("doctor output missing after warning:\n%s", msg)
+			}
+		})
 	}
 }
