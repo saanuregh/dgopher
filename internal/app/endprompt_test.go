@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"dgopher/internal/datamodel"
 	"dgopher/internal/db"
@@ -13,6 +14,8 @@ import (
 	"dgopher/internal/ui/dashboard"
 	"dgopher/internal/ui/modelview"
 	"dgopher/internal/ui/widgets"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // reasonTab is a tab without a connection whose closing loses what
@@ -241,5 +244,27 @@ func TestMiddleClickOnPinnedTabSaysWhy(t *testing.T) {
 	}
 	if a.current.tabs().Len() != 4 {
 		t.Fatalf("%d tabs", a.current.tabs().Len())
+	}
+}
+
+func TestEndPromptEnterCancels(t *testing.T) {
+	t.Parallel()
+	a := newTestApp(t)
+	p := a.projects[0]
+	tt := testutil.NewTester(a.view, 1000, 700)
+	a.removeProject(p)
+	if a.closing == nil {
+		t.Fatal("expected remove project prompt")
+	}
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if a.closing != nil {
+		t.Fatalf("Enter did not cancel remove project prompt: %+v", a.closing)
+	}
+	if len(a.projects) != 1 || a.projects[0] != p {
+		t.Fatalf("Enter removed project: projects=%d", len(a.projects))
 	}
 }

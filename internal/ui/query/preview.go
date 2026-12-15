@@ -3,6 +3,7 @@ package query
 import (
 	"cmp"
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -152,10 +153,23 @@ func (q *Tab) previewStatement(start int, s safety.Statement) {
 
 // countPreview reads, off the main thread, how many rows a preview's
 // statement changes, as one of the editor's reads, before the rows.
-func (q *Tab) countPreview(ctx context.Context, sess *db.Session, cfg db.Config, database string, p *writePreview, purpose string) {
+// A session-reset refusal (db.ErrSessionReset) is left pending via ReadAside
+// so the preview's main query surfaces it once; a lost transaction
+// (db.ErrTxLost) is returned directly so the run fails with it intact.
+func (q *Tab) countPreview(ctx context.Context, sess *db.Session, cfg db.Config, database string, p *writePreview, purpose string) error {
 	s := p.count
 	sent := time.Now()
-	value, err := db.QueryValue(ctx, sess, s.SQL, s.Args...)
+	var value any
+	err := sess.ReadAside(ctx, func(ctx context.Context) (err error) {
+		value, err = db.QueryValue(ctx, sess, s.SQL, s.Args...)
+		return err
+	})
+	if errors.Is(err, db.ErrSessionReset) {
+		return nil
+	}
+	if errors.Is(err, db.ErrTxLost) {
+		return err
+	}
 	read := int64(0)
 	if err == nil {
 		read = 1
@@ -164,14 +178,15 @@ func (q *Tab) countPreview(ctx context.Context, sess *db.Session, cfg db.Config,
 		Rows: read, Took: time.Since(sent), Err: err, History: true, Purpose: purpose})
 	if err != nil {
 		p.countErr = strings.TrimSuffix(widgets.FirstLine(err.Error()), ".")
-		return
+		return nil
 	}
 	n, err := strconv.Atoi(db.Display(value))
 	if err != nil {
 		p.countErr = "the count read " + db.Display(value)
-		return
+		return nil
 	}
 	p.total = n
+	return nil
 }
 
 // dress makes a result the preview's: named for the statement, its rows

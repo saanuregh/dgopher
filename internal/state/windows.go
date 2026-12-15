@@ -73,6 +73,11 @@ func addWindowPixels(tx *sql.Tx) error {
 
 // Windows returns the windows' places by their keys.
 func (d *DB) Windows() (map[string]Window, error) {
+	d.closeMu.RLock()
+	defer d.closeMu.RUnlock()
+	if d.closed {
+		return nil, ErrClosed
+	}
 	rows, err := d.sql.Query("SELECT key, x, y, width, height, maximized, full_screen, pixel_x, pixel_y, pixel_width, pixel_height FROM windows")
 	if err != nil {
 		return nil, err
@@ -93,6 +98,11 @@ func (d *DB) Windows() (map[string]Window, error) {
 
 // SaveWindows replaces the windows' places with windows.
 func (d *DB) SaveWindows(windows map[string]Window) error {
+	d.closeMu.RLock()
+	defer d.closeMu.RUnlock()
+	if d.closed {
+		return ErrClosed
+	}
 	tx, err := d.sql.Begin()
 	if err != nil {
 		return err

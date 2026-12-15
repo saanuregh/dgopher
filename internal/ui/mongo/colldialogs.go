@@ -47,11 +47,11 @@ func (t *CollectionTab) detailView(c *ui.Context, readOnly string) {
 					t.detailJSON = false
 				}
 				if widgets.ToggleIconButton(c, widgets.IconCode, "JSON", t.detailJSON).Tooltip("JSON: the document as text, to edit").Clicked() {
-					t.detailJSON, t.detailOf = true, -1
+					t.detailJSON, t.detailOf = true, noDetailOf
 				}
 			})
 			if widgets.IconButton(c, widgets.IconX, "Close").Tooltip("Close the document").Clicked() {
-				t.detail = -1
+				t.detail, t.detailOf = -1, noDetailOf
 			}
 		})
 		if !t.detailJSON {
@@ -64,8 +64,9 @@ func (t *CollectionTab) detailView(c *ui.Context, readOnly string) {
 			})
 			return
 		}
-		if t.detailOf != t.edits.gen {
-			t.detailText, t.detailOf, t.detailErr = mongosh.FormatDocument(doc), t.edits.gen, ""
+		want := [2]int{t.readVer, t.edits.gen}
+		if t.detailOf != want {
+			t.detailText, t.detailOf, t.detailErr = mongosh.FormatDocument(doc), want, ""
 		}
 		why := readOnly
 		if why == "" && state == "deleted" {

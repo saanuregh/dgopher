@@ -96,7 +96,7 @@ func TestManualCommitBeginsAgainAfterImplicitCommit(t *testing.T) {
 	t.Parallel()
 	a, tt, _, q, file := liteEditor(t, manualLite, "SELECT 1 AS one;\n\nINSERT INTO t VALUES (1, 0);\nINSERT INTO t VALUES (2, 0);\nINSERT INTO t VALUES (3, 0);")
 	runWith(t, tt, q, "SELECT 1", RunStatement)
-	sess, events, messages := q.sess, len(a.Events), len(q.messages)
+	sess, events, messages := q.Session(), len(a.Events), len(q.messages)
 	ran := 0
 	a.afterRun = func(kind string) {
 		if kind != audit.KindStatement {

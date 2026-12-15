@@ -298,6 +298,7 @@ func (a *App) shutdown() {
 		}
 	}
 	ends.Go(stopLiveCommands)
+	ends.Go(a.draining.Wait)
 	ended := make(chan struct{})
 	go func() { ends.Wait(); close(ended) }()
 	select {
@@ -323,13 +324,24 @@ func (a *App) closeAllTabs() []<-chan struct{} {
 	var closing []<-chan struct{}
 	for _, t := range a.everyTab() {
 		t.Close()
-		if ac, ok := t.(interface{ CloseDone() <-chan struct{} }); ok {
-			if done := ac.CloseDone(); done != nil {
-				closing = append(closing, done)
-			}
+		if done := closeDoneOf(t); done != nil {
+			closing = append(closing, done)
 		}
 	}
 	return closing
+}
+
+func (a *App) closeAndRemoveTab(t widgets.Tab) <-chan struct{} {
+	a.removeTab(t)
+	t.Close()
+	return closeDoneOf(t)
+}
+
+func closeDoneOf(t widgets.Tab) <-chan struct{} {
+	if ac, ok := t.(interface{ CloseDone() <-chan struct{} }); ok {
+		return ac.CloseDone()
+	}
+	return nil
 }
 
 func waitTabClose(closing []<-chan struct{}) {

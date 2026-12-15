@@ -258,3 +258,112 @@ func TestRunAllPastDroppedCell(t *testing.T) {
 		t.Fatalf("Run All stopped at the dropped cell: counts %d %d", q.nb.cells[1].count, q.nb.cells[2].count)
 	}
 }
+
+// Closing a query tab stops future Run/execute calls, ignores late async
+// confirmation callbacks, and cancels/dismisses in-run askStep prompts.
+func TestClosedTabIgnoresAsyncCallbacksAndAbortsAdopt(t *testing.T) {
+	t.Parallel()
+	cfg := previewDB(t, db.Staging)
+	a, tt, _, q := openEditor(t, cfg, 1000, 700, "DELETE FROM t")
+	runAtStart(tt, q)
+	testutil.WaitFor(t, tt, "staging confirm", func() bool { return a.Confirm != nil })
+	confirm := a.Confirm
+	a.Confirm = nil
+
+	// Close the tab while the confirmation dialog is pending, then fire it
+	// and also invoke Run directly on the closed tab.
+	q.Close()
+	<-q.CloseDone()
+	eventsBefore := len(a.Events)
+	confirm.OnConfirm()
+	q.Run(RunStatement)
+	tt.Frame()
+	if q.Running {
+		t.Fatal("closed tab started running after late confirm / Run")
+	}
+	if len(a.Events) != eventsBefore {
+		t.Fatalf("closed tab audited %d unexpected events after close", len(a.Events)-eventsBefore)
+	}
+	if got := namesIn(t, cfg); !slices.Equal(got, []string{"ann", "bob", "cy"}) {
+		t.Fatalf("closed tab mutated database: %q", got)
+	}
+
+	// askStep dismisses its open confirm dialog when ctx is cancelled.
+	cfgProd := previewDB(t, db.Production)
+	a2, tt2, _, q2 := openEditor(t, cfgProd, 1000, 700, "UPDATE t SET name = 'prod' WHERE id = 1")
+	runAtStart(tt2, q2)
+	testutil.WaitFor(t, tt2, "prod askStep confirm", func() bool { return a2.Confirm != nil })
+	r := a2.Confirm
+	q2.stop()
+	testutil.WaitFor(t, tt2, "run stops and dismisses confirm", func() bool { return !q2.Running && !r.Open && r.Answered })
+	if got := namesIn(t, cfgProd); !slices.Equal(got, []string{"ann", "bob", "cy"}) {
+		t.Fatalf("stopped prod run mutated database: %q", got)
+	}
+
+	// openRunSession aborts when the tab closes before adoption, closes the
+	// opened session, resets Running, and runs no SQL.
+	cfgAbort := previewDB(t, db.Development)
+	a3, tt3, _, q3 := openEditor(t, cfgAbort, 1000, 700, "UPDATE t SET name = 'never' WHERE id = 1")
+	an := safety.Analyze(&q3.Conn.Config, []string{"UPDATE t SET name = 'never' WHERE id = 1"})
+	plan := q3.startRun(an, true, nil, nil)
+	q3.Close()
+	<-q3.CloseDone()
+	if q3.openRunSession(plan) {
+		t.Fatal("openRunSession succeeded after tab closed")
+	}
+	testutil.WaitFor(t, tt3, "aborted adopt resets Running", func() bool { return !q3.Running })
+	if q3.Session() != nil {
+		t.Fatal("closed tab adopted session")
+	}
+	if got := namesIn(t, cfgAbort); !slices.Equal(got, []string{"ann", "bob", "cy"}) {
+		t.Fatalf("aborted adopt mutated database: %q", got)
+	}
+	if len(a3.Events) != 0 {
+		t.Fatalf("aborted adopt audited %d events", len(a3.Events))
+	}
+}
+
+// planguard (askStep/scanReasons/countNote) and changeguard
+// (beginGuard/finish/end/askCommit) read a main-thread snapshot of
+// Conn.Config rather than q.Conn.Config off the main thread.
+func TestPlanAndChangeGuardSnapshotConfig(t *testing.T) {
+	t.Parallel()
+	cfg := previewDB(t, db.Production)
+	cfg.Commit = db.CommitAuto
+	a, tt, _, q := openEditor(t, cfg, 1000, 700, "UPDATE t SET name = 'guard' WHERE id <= 2")
+	a.Settings().ChangeLimit = 1
+	a.Settings().ScanLimit = 1000
+	runAtStart(tt, q)
+
+	// Mutate q.Conn.Config.Name on the main thread while askStep and
+	// changeGuard execute in the background goroutine.
+	mutated := false
+	testutil.WaitFor(t, tt, "prod askStep confirm", func() bool {
+		if !mutated {
+			q.Conn.Config.Name = "renamed-live"
+			mutated = true
+		}
+		return a.Confirm != nil
+	})
+	askReq := a.Confirm
+	if !strings.Contains(askReq.Title, "on lite?") {
+		t.Fatalf("askStep title = %q, want snapshotted name lite", askReq.Title)
+	}
+	a.Confirm = nil
+	askReq.Open, askReq.Answered = false, true
+	askReq.OnConfirm()
+
+	// Now changeGuard runs and asks to commit the 2 changed rows (> limit 1).
+	testutil.WaitFor(t, tt, "changeGuard commit confirm", func() bool {
+		q.Conn.Config.Name = "renamed-again"
+		return a.Confirm != nil
+	})
+	commitReq := a.Confirm
+	if !strings.Contains(commitReq.Title, "on lite?") {
+		t.Fatalf("askCommit title = %q, want snapshotted name lite", commitReq.Title)
+	}
+	a.Confirm = nil
+	commitReq.Open, commitReq.Answered = false, true
+	commitReq.OnCancel()
+	testutil.WaitFor(t, tt, "rollback finishes", func() bool { return !q.Running })
+}

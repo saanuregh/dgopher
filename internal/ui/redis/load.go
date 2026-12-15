@@ -55,10 +55,10 @@ func (r *Tab) loadKey() {
 		r.a.Record(&cfg, audit.Event{Kind: audit.KindCommand, Database: cfg.Database, Detail: "read the value of " + cmp.Or(info.Type, "the") + " key " + key,
 			Rows: rows, DurationMS: time.Since(start).Milliseconds(), Err: err})
 		return func() {
-			// Whole when shorter than asked: the length read before may
-			// be of another moment.
+			// Whole when read in full (RedisJSON) or shorter than asked:
+			// the length read before may be of another moment.
 			r.info = info
-			r.setStringValue(value, len(value) < stringStart)
+			r.setStringValue(value, info.Type == "ReJSON-RL" || len(value) < stringStart)
 			r.strView = newDecodeView(value)
 			// An element's vector and attributes, and a series' samples,
 			// are read again too.

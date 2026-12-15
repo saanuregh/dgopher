@@ -36,6 +36,7 @@ var errDeclined = errors.New("not committed")
 // commit.
 type changeGuard struct {
 	q        *Tab
+	cfg      db.Config
 	sess     *db.Session
 	s        safety.Statement
 	limit    int
@@ -123,8 +124,7 @@ func changesRows(s safety.Statement, dialect sqltext.Dialect) bool {
 // beginGuard opens the guard's transaction, nil when the statement's table
 // keeps none, as a MySQL MyISAM table: its changes cannot wait. known is
 // what the run has learned of the tables (tableKeepsTransactions).
-func (q *Tab) beginGuard(ctx context.Context, sess *db.Session, s safety.Statement, table sqltext.TableRef, limit int, database string, known map[[2]string]bool) (*changeGuard, error) {
-	cfg := q.Conn.Config
+func (q *Tab) beginGuard(ctx context.Context, cfg db.Config, sess *db.Session, s safety.Statement, table sqltext.TableRef, limit int, database string, known map[[2]string]bool) (*changeGuard, error) {
 	if r, ok := db.SQL(cfg.Engine); ok && r.TableTransactionsSQL() != "" && table.Name != "" {
 		record := func(sql, params string, took time.Duration, err error) {
 			q.recordGuardRead(&cfg, database, purposeGuardEngine, sql, params, took, err)
@@ -142,7 +142,7 @@ func (q *Tab) beginGuard(ctx context.Context, sess *db.Session, s safety.Stateme
 	if err != nil {
 		return nil, err
 	}
-	return &changeGuard{q: q, sess: sess, s: s, limit: limit, database: database}, nil
+	return &changeGuard{q: q, cfg: cfg, sess: sess, s: s, limit: limit, database: database}, nil
 }
 
 // tableKeepsTransactions reports whether a table keeps transactions
@@ -188,8 +188,8 @@ func (g *changeGuard) finish(ctx context.Context, n int64, err error) error {
 	switch {
 	case err != nil:
 		return errors.Join(err, g.end(ctx, false, n))
-	case n > int64(g.limit) && !g.q.askCommit(ctx, g.s, n, g.limit):
-		why := fmt.Errorf("%w: it %s %d rows, more than the %d a change makes without asking", errDeclined, changedWord(g.q.Conn.Config.Engine), n, g.limit)
+	case n > int64(g.limit) && !g.q.askCommit(ctx, g.cfg, g.s, n, g.limit):
+		why := fmt.Errorf("%w: it %s %d rows, more than the %d a change makes without asking", errDeclined, changedWord(g.cfg.Engine), n, g.limit)
 		if ctx.Err() != nil {
 			why = fmt.Errorf("%w: the run was stopped while asking", errDeclined)
 		}
@@ -206,7 +206,7 @@ func (g *changeGuard) finish(ctx context.Context, n int64, err error) error {
 // for. A table that keeps no transactions, as a trigger's MyISAM table
 // on MySQL, keeps its rows changed, which a rollback says.
 func (g *changeGuard) end(ctx context.Context, commit bool, n int64) error {
-	cfg := g.q.Conn.Config
+	cfg := g.cfg
 	ectx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if commit {
@@ -256,11 +256,14 @@ func changedWord(e db.Engine) string {
 
 // askCommit asks whether a change of more rows than the limit commits.
 // A run stopped while asking closes the question, which then answers no.
-func (q *Tab) askCommit(ctx context.Context, s safety.Statement, n int64, limit int) bool {
-	cfg := q.Conn.Config
+func (q *Tab) askCommit(ctx context.Context, cfg db.Config, s safety.Statement, n int64, limit int) bool {
 	answer := make(chan bool, 1)
 	asked := make(chan *widgets.ConfirmRequest, 1)
 	q.a.Post(func() {
+		if q.closed {
+			answer <- false
+			return
+		}
 		q.uncommitted = n
 		v := safety.Verdict{Confirm: true, Reasons: []string{fmt.Sprintf(
 			"It %s %d rows, more than the %d a change makes without asking (Settings). Not committed yet: Cancel rolls it back.",

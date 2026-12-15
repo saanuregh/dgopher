@@ -250,14 +250,23 @@ const snapshotRetryMax = 5
 // names the one before it, and that the first remaining entry is either
 // entry 1 or anchored by a KindPruned boundary.
 func (l *Log) Verify() (Verification, error) {
-	if err := l.Flush(); err != nil {
+	if l == nil {
+		return Verification{}, nil
+	}
+	l.closeMu.RLock()
+	defer l.closeMu.RUnlock()
+	if l.dbClosed {
+		return Verification{}, ErrClosed
+	}
+	if err := l.flushPending(true); err != nil {
 		return Verification{}, err
 	}
+	ctx := l.readCtx()
 	var err error
 	for range snapshotRetryMax {
 		var v Verification
 		var retry bool
-		v, retry, err = l.verifyOnce(context.Background())
+		v, retry, err = l.verifyOnce(ctx)
 		if !retry {
 			return v, err
 		}
@@ -336,6 +345,10 @@ func (l *Log) verifyOnce(ctx context.Context) (v Verification, retry bool, err e
 			go func() {
 				defer wg.Done()
 				for i := range jobs {
+					if err := ctx.Err(); err != nil {
+						archErrs[i] = err
+						continue
+					}
 					archSegs[i], archErrs[i] = verifyArchiveFile(archives[i])
 				}
 			}()
@@ -481,13 +494,22 @@ func stitchSegments(segs []segCheck, archiveCount int) Verification {
 // Export writes the whole retained log (committed archives oldest-first,
 // then live SQLite rows), one JSON entry per line.
 func (l *Log) Export(w io.Writer) error {
-	if err := l.Flush(); err != nil {
+	if l == nil {
+		return nil
+	}
+	l.closeMu.RLock()
+	defer l.closeMu.RUnlock()
+	if l.dbClosed {
+		return ErrClosed
+	}
+	if err := l.flushPending(true); err != nil {
 		return err
 	}
+	ctx := l.readCtx()
 	var err error
 	for range snapshotRetryMax {
 		var retry bool
-		retry, err = l.exportOnce(context.Background(), w)
+		retry, err = l.exportOnce(ctx, w)
 		if !retry {
 			return err
 		}
@@ -522,7 +544,13 @@ func (l *Log) exportOnce(ctx context.Context, w io.Writer) (retry bool, err erro
 	bw := bufio.NewWriter(w)
 	wroteAny := false
 	for _, a := range archives {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
 		err := readArchiveLines(a.path, func(line []byte) (bool, error) {
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
 			if _, werr := bw.Write(line); werr != nil {
 				return false, werr
 			}

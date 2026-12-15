@@ -422,3 +422,86 @@ func TestStateRefusesTriggersViewsVtabsAndJournalSymlink(t *testing.T) {
 		}
 	})
 }
+
+func TestStateCloseConcurrentWithHistoryAndWindows(t *testing.T) {
+	proj, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	uiDB, err := OpenUI(t.TempDir())
+	if err != nil {
+		proj.Close()
+		t.Fatal(err)
+	}
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for g := range 4 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			<-start
+			for i := range 25 {
+				_ = proj.AppendHistory(HistoryEntry{Time: time.Now(), SQL: fmt.Sprintf("SELECT %d, %d", id, i)})
+				_, _ = proj.History(10)
+				_ = proj.SaveJSON("k", map[string]int{"i": i})
+				var v map[string]int
+				_ = proj.LoadJSON("k", &v)
+				if i%10 == 0 {
+					_ = proj.ClearHistory()
+				}
+				_ = uiDB.SaveWindows(map[string]Window{"main": {Width: 800 + i, Height: 600}})
+				_, _ = uiDB.Windows()
+			}
+		}(g)
+	}
+
+	closeErrs := make(chan error, 4)
+	for _, target := range []*DB{proj, proj, uiDB, uiDB} {
+		wg.Add(1)
+		go func(d *DB) {
+			defer wg.Done()
+			<-start
+			time.Sleep(2 * time.Millisecond)
+			closeErrs <- d.Close()
+		}(target)
+	}
+
+	close(start)
+	wg.Wait()
+	close(closeErrs)
+	for err := range closeErrs {
+		if err != nil {
+			t.Fatalf("Close returned error: %v", err)
+		}
+	}
+
+	if err := proj.AppendHistory(HistoryEntry{SQL: "SELECT 1"}); !errors.Is(err, ErrClosed) {
+		t.Errorf("AppendHistory after Close = %v, want ErrClosed", err)
+	}
+	if _, err := proj.History(10); !errors.Is(err, ErrClosed) {
+		t.Errorf("History after Close = %v, want ErrClosed", err)
+	}
+	if err := proj.ClearHistory(); !errors.Is(err, ErrClosed) {
+		t.Errorf("ClearHistory after Close = %v, want ErrClosed", err)
+	}
+	if err := proj.SaveJSON("k", 1); !errors.Is(err, ErrClosed) {
+		t.Errorf("SaveJSON after Close = %v, want ErrClosed", err)
+	}
+	var out int
+	if err := proj.LoadJSON("k", &out); !errors.Is(err, ErrClosed) {
+		t.Errorf("LoadJSON after Close = %v, want ErrClosed", err)
+	}
+	if _, err := uiDB.Windows(); !errors.Is(err, ErrClosed) {
+		t.Errorf("Windows after Close = %v, want ErrClosed", err)
+	}
+	if err := uiDB.SaveWindows(map[string]Window{}); !errors.Is(err, ErrClosed) {
+		t.Errorf("SaveWindows after Close = %v, want ErrClosed", err)
+	}
+	if err := proj.Close(); err != nil {
+		t.Errorf("repeated proj.Close = %v, want nil", err)
+	}
+	if err := uiDB.Close(); err != nil {
+		t.Errorf("repeated uiDB.Close = %v, want nil", err)
+	}
+}

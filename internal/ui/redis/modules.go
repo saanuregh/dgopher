@@ -85,34 +85,40 @@ func readJSON(ctx context.Context, kv *db.KV, key string) (string, error) {
 	return dataview.PrettyValue(doc), nil
 }
 
-// jsonView edits a RedisJSON document: whole, saved with JSON.SET once it
-// is JSON.
+// jsonView edits a RedisJSON document: whole and within stringStart,
+// saved with JSON.SET once it is JSON.
 func (r *Tab) jsonView(c *ui.Context, ro bool) {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	key := r.selected
+	editable := !ro && r.whole && !r.truncated
 	ui.Column(c).Grow(1).Padding(10, 14).Gap(8).Children(func() {
-		if !r.whole {
-			// A document longer than the editor shows is not saved from it.
-			ui.Text(c, fmt.Sprintf("The document is longer than %s: shown in part, and edited with JSON.SET in the console.", widgets.HumanBytes(stringStart))).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-		}
 		area := &r.jsonArea
-		area.Label, area.Language, area.ReadOnly = "Document", editor.LanguageJSON, ro || !r.whole
+		area.Label, area.Language, area.ReadOnly = "Document", editor.LanguageJSON, !editable
 		el, changed := area.View(c, &r.editValue)
 		el.Grow(1)
 		if changed {
 			r.editDirty = r.editValue != r.value
 		}
-		valid := json.Valid([]byte(r.editValue))
+		valid := editable && json.Valid([]byte(r.editValue))
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if !valid {
-				widgets.Appear(ui.Text(c.Key("json-invalid"), "Not JSON.").FontSize(widgets.TextSmall).TextColor(th.Danger))
-			} else if pretty := dataview.PrettyValue(r.editValue); pretty != r.editValue && widgets.Appear(ui.Button(c.Key("json-format"), "Format")).Clicked() {
-				r.editValue = pretty
-				r.editDirty = r.editValue != r.value
+			if r.truncated {
+				// A document longer than the editor shows is not saved from it.
+				note := fmt.Sprintf("Loaded %s (first %s shown): too large to edit here; copy it or edit it with JSON.SET in the console.", widgets.HumanBytes(int64(len(r.value))), widgets.HumanBytes(stringStart))
+				ui.Text(c, note).FontSize(widgets.TextSmall).TextColor(pal.Muted).Shrink(1)
+				if ui.Button(c, "Copy All").Clicked() {
+					r.a.WriteClipboard(r.value)
+				}
+			} else if editable {
+				if !valid {
+					widgets.Appear(ui.Text(c.Key("json-invalid"), "Not JSON.").FontSize(widgets.TextSmall).TextColor(th.Danger))
+				} else if pretty := dataview.PrettyValue(r.editValue); pretty != r.editValue && widgets.Appear(ui.Button(c.Key("json-format"), "Format")).Clicked() {
+					r.editValue = pretty
+					r.editDirty = r.editValue != r.value
+				}
 			}
 			ui.Spacer(c)
-			if r.editDirty && !ro && r.whole {
+			if r.editDirty && editable {
 				if widgets.Appear(ui.Button(c.Key("json-revert"), "Revert")).Clicked() {
 					r.editValue, r.editDirty = r.value, false
 				}

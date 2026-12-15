@@ -113,13 +113,18 @@ func (t *CollectionTab) apply(plan savePlan) {
 			t.saving, t.saveStop = false, nil
 			switch {
 			case err == nil:
+				prevChosen := t.view.chosen()
 				t.edits.clear()
+				t.dropInsertedSelection()
+				t.syncViewSelection(prevChosen, len(t.read), 0)
 				t.a.Toast(fmt.Sprintf("Saved %s to %s", widgets.Count(res.Applied, "change"), t.Title()), "", nil)
 				t.Find()
 			case res.Applied > 0:
 				t.read = t.edits.applySaved(t.read, plan, res.Applied)
 				t.readVer++
-				t.detail = -1
+				t.clearDetail()
+				t.view.reset()
+				t.view.set(t.shownDocs(), t.shownKey[0]<<32|t.shownKey[1])
 				t.a.ShowReport(widgets.ErrorReportOf(fmt.Sprintf("%d of %d changes saved", res.Applied, len(plan.edits)), err))
 			default:
 				t.a.ShowReport(widgets.ErrorReportOf("Not saved", err))

@@ -34,9 +34,10 @@ type ViewerSource struct {
 	Table    *db.Object
 	ReadOnly string
 	// Session is the session to read and apply on, read on the main thread; nil until one is
-	// open. AdoptSession keeps one the Viewer opened, and is called off the main thread.
+	// open. AdoptSession, called on the main thread before opening one, returns a closure that
+	// keeps one the Viewer opened off the main thread and reports whether it was adopted.
 	Session      func() *db.Session
-	AdoptSession func(*db.Session)
+	AdoptSession func() func(*db.Session) bool
 	// CountOnSession runs Count, distinct values and grouping on Session rather than on another
 	// connection, so that they see what the rows saw. CursorOpen then says which of the owner's
 	// results still reads rows, which a statement on the session would end; "" when none.

@@ -138,7 +138,7 @@ func (q *Tab) resultCommands() []widgets.Command {
 	cmds = append(cmds, q.planCommands(r)...)
 	if !q.Running && (r.view == nil || !r.view.Applying() && !r.view.Counting()) {
 		cmds = append(cmds, widgets.Command{Title: "Close Result", Icon: widgets.IconX, Run: func() {
-			q.a.Post(func() { q.settlePending([]*result{r}, func() { q.closeResult(r) }) })
+			q.requestCloseResult(r)
 		}})
 	}
 	return cmds

@@ -40,6 +40,7 @@ func isBinary(value string, whole bool) bool {
 // setStringValue keeps a string read, and its hex when it is binary.
 func (r *Tab) setStringValue(value string, whole bool) {
 	r.value, r.whole = value, whole
+	r.truncated = len(value) > stringStart
 	r.editValue, r.editDirty = widgets.TextStart(value, stringStart), false
 	r.binaryHex = ""
 	if isBinary(value, whole) {
@@ -116,11 +117,12 @@ func setKeepingTTL(key, value, version string) []string {
 const ttlInvalid = "TTL is whole seconds: empty removes it."
 
 // stringView shows a string key's value, editable where it is UTF-8,
-// read whole and the connection is not read-only.
+// read whole, within stringStart and the connection is not read-only.
 func (r *Tab) stringView(c *ui.Context, a Host) {
 	pal := widgets.PaletteOf(c)
 	ro := r.conn.Config.ReadOnly
 	key := r.selected
+	editable := !ro && r.whole && !r.truncated
 	ui.Column(c).Grow(1).Padding(10, 14).Gap(8).Children(func() {
 		// Decoded, a value is read only; shown in part, it is not
 		// decoded, as its start alone does not decode.
@@ -136,29 +138,38 @@ func (r *Tab) stringView(c *ui.Context, a Host) {
 			r.binaryView(c, loadAll)
 			return
 		}
-		// A string shown in part is not saved: its rest would go.
+		// A string shown in part or truncated to stringStart is not saved: its rest would go.
 		area := &r.valueArea
-		area.Label, area.Language, area.ReadOnly = "Value", editor.LanguageDetected, ro || !r.whole
+		area.Label, area.Language, area.ReadOnly = "Value", editor.LanguageDetected, !editable
 		el, changed := area.View(c, &r.editValue)
 		el.Grow(1)
 		if changed {
 			r.editDirty = r.editValue != r.value
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if !r.whole {
+			switch {
+			case !r.whole:
 				note := fmt.Sprintf("Showing the first %s of %s.", widgets.HumanBytes(int64(len(r.value))), widgets.HumanBytes(r.info.Length))
 				if f := decode.Detect([]byte(r.value)); f != "" {
 					note += " It looks like " + string(f) + ": loaded whole, it shows decoded."
 				}
 				ui.Text(c, note).FontSize(widgets.TextSmall).TextColor(pal.Muted).Shrink(1)
+			case r.truncated:
+				note := fmt.Sprintf("Loaded %s (first %s shown): too large to edit here; copy it or set it with SET in the console.", widgets.HumanBytes(int64(len(r.value))), widgets.HumanBytes(stringStart))
+				ui.Text(c, note).FontSize(widgets.TextSmall).TextColor(pal.Muted).Shrink(1)
+				if ui.Button(c, "Copy All").Clicked() {
+					a.WriteClipboard(r.value)
+				}
 			}
 			loadAll(c)
-			if pretty := dataview.PrettyValue(r.editValue); pretty != r.editValue && ui.Button(c, "Format JSON").Clicked() {
-				r.editValue = pretty
-				r.editDirty = r.editValue != r.value
+			if editable {
+				if pretty := dataview.PrettyValue(r.editValue); pretty != r.editValue && ui.Button(c, "Format JSON").Clicked() {
+					r.editValue = pretty
+					r.editDirty = r.editValue != r.value
+				}
 			}
 			ui.Spacer(c)
-			if r.editDirty && !ro && r.whole {
+			if r.editDirty && editable {
 				if widgets.Appear(ui.Button(c.Key("value-revert"), "Revert")).Clicked() {
 					r.editValue, r.editDirty = r.value, false
 				}

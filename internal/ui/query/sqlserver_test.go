@@ -130,7 +130,7 @@ func TestIntegrationSQLServerManualCommitBatch(t *testing.T) {
 	d := serverWith(t, cfg, []string{"DROP TABLE IF EXISTS dbo.rv_ms_manual", "CREATE TABLE dbo.rv_ms_manual (id INT PRIMARY KEY, v INT)",
 		"INSERT INTO dbo.rv_ms_manual VALUES (1, 1)"}, "DROP TABLE IF EXISTS dbo.rv_ms_manual")
 	a, tt, _, q := openEditor(t, cfg, 1200, 760, "UPDATE STATISTICS dbo.rv_ms_manual\nUPDATE dbo.rv_ms_manual SET v = 2 WHERE id = 1")
-	t.Cleanup(func() { q.sess.Close() })
+	t.Cleanup(func() { q.Session().Close() })
 	q.Run(RunStatement)
 	testutil.WaitFor(t, tt, "the question", func() bool { return a.Confirm != nil })
 	if !slices.ContainsFunc(a.Confirm.Reasons, func(r string) bool { return strings.HasPrefix(r, "UPDATE STATISTICS takes effect at once") }) {
@@ -200,7 +200,7 @@ func TestIntegrationSQLServerUseMovesSession(t *testing.T) {
 		"IF OBJECT_ID('master.dbo.rv_ms_moved') IS NULL EXEC master.sys.sp_executesql N'CREATE TABLE dbo.rv_ms_moved (id INT PRIMARY KEY)'"},
 		"DROP TABLE IF EXISTS dbo.rv_ms_moved", "DROP TABLE IF EXISTS master.dbo.rv_ms_moved")
 	_, tt, _, q := openEditor(t, cfg, 1200, 760, "")
-	t.Cleanup(func() { q.sess.Close() })
+	t.Cleanup(func() { q.Session().Close() })
 	read := func(use string) string {
 		t.Helper()
 		q.Editor.SetText(use)

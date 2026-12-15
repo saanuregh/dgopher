@@ -170,7 +170,7 @@ func (q *Tab) lendSession() (sess *db.Session, done func(), why string) {
 	if why = q.cursorOpen(); why == "" {
 		why = q.sessionBusy(nil)
 	}
-	return host.LendSession(q.a, q.sess, why, &q.exports, func(own, inside db.TxState) {
+	return host.LendSession(q.a, q.Session(), why, &q.exports, func(own, inside db.TxState) {
 		if !q.closed {
 			q.setTx(own, inside)
 		}

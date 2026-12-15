@@ -43,7 +43,7 @@ func ranTimes(a *fakeQueryHost, sql string) int {
 // which sees its open transaction.
 func sessionLabels(t *testing.T, q *Tab) string {
 	t.Helper()
-	c, err := q.sess.Query(context.Background(), "SELECT label FROM u ORDER BY id")
+	c, err := q.Session().Query(context.Background(), "SELECT label FROM u ORDER BY id")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func sessionLabels(t *testing.T, q *Tab) string {
 // sessionValue reads one value on the editor's own session.
 func sessionValue(t *testing.T, q *Tab, sql string) string {
 	t.Helper()
-	c, err := q.sess.Query(context.Background(), sql)
+	c, err := q.Session().Query(context.Background(), sql)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestNonReadResultIsReadOnly(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		t.Cleanup(func() { q.sess.Close() })
+		t.Cleanup(func() { q.Session().Close() })
 		check(t, a, tt, q, "SELECT * FROM shop.rv_lock FOR UPDATE", "beta")
 	})
 }
@@ -148,8 +148,8 @@ func TestFailedApplyKeepsUserTransaction(t *testing.T) {
 		if len(a.Errors) == 0 {
 			t.Fatal("the failed batch reported nothing")
 		}
-		if q.Tx != db.TxOpen || q.sess.Tx() != db.TxOpen || !commitOffered(tt) {
-			t.Fatalf("after the failed batch: tx %v, session tx %v, texts %q", q.Tx, q.sess.Tx(), tt.Texts())
+		if q.Tx != db.TxOpen || q.Session().Tx() != db.TxOpen || !commitOffered(tt) {
+			t.Fatalf("after the failed batch: tx %v, session tx %v, texts %q", q.Tx, q.Session().Tx(), tt.Texts())
 		}
 		if got := sessionLabels(t, q); got != "one,two,three,mine" {
 			t.Fatalf("the editor's transaction holds %q", got)
@@ -192,7 +192,7 @@ func TestFailedApplyKeepsUserTransaction(t *testing.T) {
 		d := serverWith(t, cfg, []string{"DROP TABLE IF EXISTS shop.u", "CREATE TABLE shop.u (id INT PRIMARY KEY, label VARCHAR(20) UNIQUE) ENGINE=InnoDB",
 			"INSERT INTO shop.u VALUES (1, 'one'), (2, 'two'), (3, 'three')"}, "DROP TABLE IF EXISTS shop.u")
 		a, tt, cn, q := openEditor(t, cfg, 1200, 760, text)
-		t.Cleanup(func() { q.sess.Close() })
+		t.Cleanup(func() { q.Session().Close() })
 		testutil.WaitFor(t, tt, "the schemas", func() bool { return cn.DefaultSchema != "" })
 		try(t, a, tt, q, func() string {
 			var n string
@@ -222,7 +222,7 @@ func TestSchemaReReadAfterReset(t *testing.T) {
 	} {
 		t.Run(string(c.cfg.Engine), func(t *testing.T) {
 			_, tt, cn, q := openEditor(t, c.cfg, 1200, 760, c.set+";\n\nSELECT 1 AS one;")
-			t.Cleanup(func() { q.sess.Close() })
+			t.Cleanup(func() { q.Session().Close() })
 			testutil.WaitFor(t, tt, "the schemas", func() bool { return cn.DefaultSchema != "" })
 			runWith(t, tt, q, c.set, RunStatement)
 			if q.schema != c.before {
@@ -286,7 +286,7 @@ func TestEndsTransactionAsksInEditor(t *testing.T) {
 	cfg := mysqlConfig()
 	serverWith(t, cfg, []string{"DROP TABLE IF EXISTS shop.rv_implicit", "CREATE TABLE shop.rv_implicit (id INT PRIMARY KEY, v INT) ENGINE=InnoDB"}, "DROP TABLE IF EXISTS shop.rv_implicit")
 	a, tt, _, q := openEditor(t, cfg, 1200, 760, "CREATE INDEX rv_implicit_v ON rv_implicit (v);\n\nBEGIN;\n\nINSERT INTO rv_implicit VALUES (1, 1);")
-	t.Cleanup(func() { q.sess.Close() })
+	t.Cleanup(func() { q.Session().Close() })
 	runWith(t, tt, q, "CREATE", RunStatement)
 	if a.Confirm != nil || len(q.results) != 1 || q.results[0].err != "" {
 		t.Fatalf("without a transaction: confirm %+v, results %+v", a.Confirm, q.results)
@@ -343,8 +343,8 @@ func TestSharedTransactionInsideTab(t *testing.T) {
 	ended := false
 	other.FinishTx(false, func(err error) { ended = err == nil })
 	tt.Frame()
-	if !ended || other.Running || owner.sess.Tx() != db.TxOpen {
-		t.Fatalf("the other tab's FinishTx: ended %v, running %v, session tx %v", ended, other.Running, owner.sess.Tx())
+	if !ended || other.Running || owner.Session().Tx() != db.TxOpen {
+		t.Fatalf("the other tab's FinishTx: ended %v, running %v, session tx %v", ended, other.Running, owner.Session().Tx())
 	}
 	owner.FinishTx(true, func(error) {})
 	testutil.WaitFor(t, tt, "the owner's commit", func() bool { return owner.Tx == db.TxNone && !owner.Busy() })
@@ -368,7 +368,7 @@ func TestApplyLostConnectionResetsSchema(t *testing.T) {
 	d := serverWith(t, cfg, []string{"DROP TABLE IF EXISTS shop.rv_lost", "CREATE TABLE shop.rv_lost (id INT PRIMARY KEY, v VARCHAR(20)) ENGINE=InnoDB",
 		"INSERT INTO shop.rv_lost VALUES (1, 'alpha'), (2, 'beta')"}, "DROP TABLE IF EXISTS shop.rv_lost")
 	a, tt, cn, q := openEditor(t, cfg, 1200, 760, "USE information_schema;\n\nSELECT * FROM shop.rv_lost ORDER BY id;")
-	t.Cleanup(func() { q.sess.Close() })
+	t.Cleanup(func() { q.Session().Close() })
 	testutil.WaitFor(t, tt, "the schemas", func() bool { return cn.DefaultSchema != "" })
 	runWith(t, tt, q, "USE", RunScript)
 	if q.schema != "information_schema" {
@@ -411,7 +411,7 @@ func TestLargeChangeHoldKeepsRefusal(t *testing.T) {
 		"CREATE TABLE rvguard.rv_guard (id INT PRIMARY KEY, v VARCHAR(20)) ENGINE=InnoDB", "INSERT INTO rvguard.rv_guard VALUES (1, 'kept')",
 		"DROP TABLE IF EXISTS shop.rv_guard", "CREATE TABLE shop.rv_guard (id INT PRIMARY KEY, v VARCHAR(20)) ENGINE=InnoDB", "INSERT INTO shop.rv_guard VALUES (1, 'kept')"}, "DROP DATABASE IF EXISTS rvguard", "DROP TABLE IF EXISTS shop.rv_guard")
 	_, tt, _, q := openEditor(t, cfg, 1200, 760, "USE rvguard;\n\nUPDATE rv_guard SET v = 'changed' WHERE id = 1;\n\nSELECT 1;")
-	t.Cleanup(func() { q.sess.Close() })
+	t.Cleanup(func() { q.Session().Close() })
 	runWith(t, tt, q, "USE", RunStatement)
 	if _, err := d.SQL.Exec("KILL " + sessionValue(t, q, "SELECT CONNECTION_ID()")); err != nil {
 		t.Fatal(err)
@@ -459,13 +459,13 @@ func TestInsideTabRefusesCommit(t *testing.T) {
 			t.Fatalf("%s: errors %q", end, a.Errors)
 		}
 	}
-	if got := sessionValue(t, owner, "SELECT count(*) FROM t"); got != "1" || owner.sess.Tx() != db.TxOpen || !owner.sess.OwnsTx() {
-		t.Fatalf("the owner's transaction: %s rows, tx %v, owned %v", got, owner.sess.Tx(), owner.sess.OwnsTx())
+	if got := sessionValue(t, owner, "SELECT count(*) FROM t"); got != "1" || owner.Session().Tx() != db.TxOpen || !owner.Session().OwnsTx() {
+		t.Fatalf("the owner's transaction: %s rows, tx %v, owned %v", got, owner.Session().Tx(), owner.Session().OwnsTx())
 	}
 	a.Errors = nil
 	runWith(t, tt, fresh, "COMMIT", RunStatement)
-	if len(a.Errors) != 1 || !strings.Contains(a.Errors[0], "another session's") || owner.sess.Tx() != db.TxOpen {
-		t.Fatalf("the tab that ran nothing: errors %q, the owner's tx %v", a.Errors, owner.sess.Tx())
+	if len(a.Errors) != 1 || !strings.Contains(a.Errors[0], "another session's") || owner.Session().Tx() != db.TxOpen {
+		t.Fatalf("the tab that ran nothing: errors %q, the owner's tx %v", a.Errors, owner.Session().Tx())
 	}
 	owner.FinishTx(false, func(error) {})
 	testutil.WaitFor(t, tt, "the owner's rollback", func() bool { return owner.Tx == db.TxNone && !owner.Busy() })
@@ -682,7 +682,7 @@ func TestManualCommitReopensAfterImplicitCommit(t *testing.T) {
 	cfg.Commit = db.CommitManual
 	d := mysqlTable(t, cfg, "rv_reopen")
 	a, tt, _, q := openEditor(t, cfg, 1200, 760, "INSERT INTO rv_reopen VALUES (1, 1);\nCREATE INDEX rv_reopen_v ON rv_reopen (v);\nINSERT INTO rv_reopen VALUES (2, 2);")
-	t.Cleanup(func() { q.sess.Close() })
+	t.Cleanup(func() { q.Session().Close() })
 	runWith(t, tt, q, "INSERT", RunScript)
 	if a.Confirm == nil || !slices.ContainsFunc(a.Confirm.Reasons, func(r string) bool { return strings.Contains(r, "CREATE commits the writes before it") }) {
 		t.Fatalf("no warning: %+v", a.Confirm)
@@ -729,8 +729,8 @@ func TestTypedBeginAsksImplicitCommit(t *testing.T) {
 	d := mysqlTable(t, cfg, "rv_begun")
 	a, tt, _, q := openEditor(t, cfg, 1200, 760, "BEGIN;\nINSERT INTO rv_begun VALUES (1, 1);\nCREATE INDEX rv_begun_v ON rv_begun (v);\nROLLBACK;")
 	t.Cleanup(func() {
-		if q.sess != nil {
-			q.sess.Close()
+		if q.Session() != nil {
+			q.Session().Close()
 		}
 	})
 	runWith(t, tt, q, "BEGIN", RunScript)
@@ -754,7 +754,7 @@ func TestProductionRunAllAsksImplicitCommit(t *testing.T) {
 	cfg.Env = db.Production // manual commit
 	d := mysqlTable(t, cfg, "rv_runall")
 	a, tt, _, q := openEditor(t, cfg, 1200, 760, "INSERT INTO rv_runall VALUES (1, 1);\nINSERT INTO rv_runall VALUES (2, 2);\nCREATE INDEX rv_runall_v ON rv_runall (v);\nINSERT INTO rv_runall VALUES (3, 3);")
-	t.Cleanup(func() { q.sess.Close() })
+	t.Cleanup(func() { q.Session().Close() })
 	testutil.SetCaret(tt, q.Editor, 0)
 	q.Run(RunScript)
 	testutil.WaitFor(t, tt, "the first question", func() bool { return a.Confirm != nil && strings.Contains(a.Confirm.Preview, "(1, 1)") })
@@ -793,7 +793,7 @@ func TestAutocommitOffNote(t *testing.T) {
 	cfg := mysqlConfig()
 	mysqlTable(t, cfg, "rv_acoff")
 	_, tt, _, q := openEditor(t, cfg, 1200, 760, "SET autocommit = 0;\nCOMMIT;\nSELECT 1;")
-	t.Cleanup(func() { q.sess.Close() })
+	t.Cleanup(func() { q.Session().Close() })
 	runWith(t, tt, q, "SET", RunScript)
 	tt.Frame()
 	if q.Tx != db.TxNone || q.CloseReason() != "" || commitOffered(tt) || !testutil.HasTextContaining(tt, "Autocommit is off") {
@@ -829,7 +829,7 @@ func TestAutocommitOffHoldsWrites(t *testing.T) {
 		return v
 	}
 	a, tt, _, q := openEditor(t, cfg, 1200, 760, "SET autocommit = 0;\nCOMMIT;")
-	t.Cleanup(func() { q.sess.Close() })
+	t.Cleanup(func() { q.Session().Close() })
 	runWith(t, tt, q, "SET", RunScript)
 
 	q.Editor.SetText("INSERT INTO rv_acheld VALUES (2, 20);\nCREATE INDEX rv_acheld_v ON rv_acheld (v);")
@@ -851,8 +851,8 @@ func TestAutocommitOffHoldsWrites(t *testing.T) {
 	applyEdits(t, a, tt)
 	r := q.results[0]
 	testutil.WaitFor(t, tt, "the apply", func() bool { return !r.view.Applying() })
-	if got := committed(); got != "10" || q.sess.Tx() != db.TxOpen {
-		t.Fatalf("after the apply: committed %q, session tx %v", got, q.sess.Tx())
+	if got := committed(); got != "10" || q.Session().Tx() != db.TxOpen {
+		t.Fatalf("after the apply: committed %q, session tx %v", got, q.Session().Tx())
 	}
 	q.endTx(true, true)
 	testutil.WaitFor(t, tt, "the commit", func() bool { return !q.Running && q.Tx == db.TxNone })
@@ -889,7 +889,7 @@ func TestYugabyteDBSchemaChangeOutsideManualTransaction(t *testing.T) {
 	d := serverWith(t, cfg, []string{"DROP TABLE IF EXISTS public.rv_yb_at_once", "CREATE TABLE public.rv_yb_at_once (id INT PRIMARY KEY, v INT)",
 		"INSERT INTO public.rv_yb_at_once VALUES (1, 1)"}, "DROP TABLE IF EXISTS public.rv_yb_at_once")
 	a, tt, _, q := openEditor(t, cfg, 1200, 760, "CREATE INDEX rv_yb_at_once_v ON rv_yb_at_once (v);")
-	t.Cleanup(func() { q.sess.Close() })
+	t.Cleanup(func() { q.Session().Close() })
 	// at lists the statements the host recorded, the app's BEGIN as such.
 	ran := func() []string {
 		var out []string
@@ -960,7 +960,7 @@ func TestYugabyteDBProductionRunAllAsksSchemaChange(t *testing.T) {
 	serverWith(t, cfg, []string{"DROP TABLE IF EXISTS public.rv_yb_runall", "CREATE TABLE public.rv_yb_runall (id INT PRIMARY KEY, v INT)"},
 		"DROP TABLE IF EXISTS public.rv_yb_runall")
 	a, tt, _, q := openEditor(t, cfg, 1200, 760, "INSERT INTO rv_yb_runall VALUES (1, 1);\nINSERT INTO rv_yb_runall VALUES (2, 2);\nALTER TABLE rv_yb_runall ADD w INT;")
-	t.Cleanup(func() { q.sess.Close() })
+	t.Cleanup(func() { q.Session().Close() })
 	testutil.SetCaret(tt, q.Editor, 0)
 	q.Run(RunScript)
 	testutil.WaitFor(t, tt, "the first question", func() bool { return a.Confirm != nil && strings.Contains(a.Confirm.Preview, "(1, 1)") })
@@ -1023,8 +1023,8 @@ func TestChangeGuardStatementsAreAudited(t *testing.T) {
 	a, tt, _, q := openEditor(t, cfg, 1000, 700, "UPDATE rv_guard_audit SET v = 1 WHERE id > 0")
 	a.Settings().ChangeLimit = 2
 	t.Cleanup(func() {
-		if q.sess != nil {
-			q.sess.Close()
+		if q.Session() != nil {
+			q.Session().Close()
 		}
 	})
 	q.Run(RunStatement)

@@ -45,20 +45,28 @@ func (a *App) releaseTabsAs(cn *connection.Conn, editor func(*query.Tab)) {
 }
 
 // closeConnection closes a connection with its tabs, as when it goes.
-func (a *App) closeConnection(cn *connection.Conn) {
+// It returns a channel that closes once background teardown finishes, or
+// nil when nothing needed background teardown.
+func (a *App) closeConnection(cn *connection.Conn) <-chan struct{} {
+	var tabDone []<-chan struct{}
 	for _, t := range a.everyTab() {
 		if t.Connection() == cn {
-			a.removeTab(t)
-			t.Close()
+			if done := a.closeAndRemoveTab(t); done != nil {
+				tabDone = append(tabDone, done)
+			}
 		}
 	}
-	a.dropConnection(cn, "")
+	return a.dropConnectionWith(cn, "", tabDone)
 }
 
 // dropConnection closes a connection whose tabs let it go: its jobs stop,
 // its pools close, and what is known of its schema goes. detail, in the
 // audit log, says why when it is not asked.
 func (a *App) dropConnection(cn *connection.Conn, detail string) {
+	a.dropConnectionWith(cn, detail, nil)
+}
+
+func (a *App) dropConnectionWith(cn *connection.Conn, detail string, tabDone []<-chan struct{}) <-chan struct{} {
 	jobs := a.jobsOf(cn)
 	cn.Generation++
 	// A connect under way stops, and what waited for it never runs.
@@ -71,15 +79,25 @@ func (a *App) dropConnection(cn *connection.Conn, detail string) {
 	cn.Store, cn.Command, cn.Status, cn.Err, cn.ErrKind, cn.Cause = nil, nil, connection.StatusIdle, "", db.ProblemUnknown, nil
 	cn.Reset()
 	// The work running on the pool ends first, rolling back what it left
-	// open there; then what connecting started on this computer, which a
+	// open there; then closing tabs finish their rollbacks before the pool
+	// closes; then what connecting started on this computer, which a
 	// connect after this one waits for.
 	ended := a.endingOf(cn, cfg, proc, opened != nil)
+	if len(jobs) == 0 && opened == nil && ended == nil && len(tabDone) == 0 {
+		return nil
+	}
+	done := make(chan struct{})
 	go func() {
-		defer ended()
+		defer close(done)
 		defer host.RecoverBackground(a.Post, a.ShowReport, nil)
+		if ended != nil {
+			defer ended()
+		}
 		stopJobs(jobs)
+		waitTabClose(tabDone)
 		closeStore(opened)
 	}()
+	return done
 }
 
 // closeStore closes a connection's store, if one opened.

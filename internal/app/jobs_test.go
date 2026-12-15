@@ -556,3 +556,120 @@ func TestJobsKeepTheAppRunning(t *testing.T) {
 		t.Fatalf("held %d times for two jobs together", n)
 	}
 }
+
+// Removing a project with running work returns without blocking the UI
+// thread, keeps the project's audit log open until the rollback audit entry
+// lands, and reloading an active project keeps the new project's audit
+// routing after the old project drains.
+func TestDropProjectWaitsForRollbackAuditAndReloadKeepsNewProject(t *testing.T) {
+	t.Run("drop waits for rollback audit", func(t *testing.T) {
+		a, tt, cn, file := liteApp(t, db.Development)
+		p := cn.Project
+		x := startLongFile(t, a, tt, cn)
+
+		start := time.Now()
+		a.dropProject(p)
+		if took := time.Since(start); took > 500*time.Millisecond {
+			t.Fatalf("dropProject blocked the UI thread for %s", took)
+		}
+		if len(a.projects) != 0 {
+			t.Fatalf("project still listed after dropProject: %d", len(a.projects))
+		}
+		testutil.WaitFor(t, tt, "the file's end", func() bool { return !x.running })
+		if !strings.Contains(x.err, "BEGIN at line 2 was never committed; its changes were rolled back") {
+			t.Fatalf("the file: %q", x.err)
+		}
+		a.draining.Wait()
+		if p.Local.SQL().Ping() == nil {
+			t.Fatal("removed project state remained open after draining")
+		}
+
+		reopened, _, err := project.Load(p.Dir, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reopened.Close()
+		events, err := reopened.Audit.Read(0, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i := slices.IndexFunc(events, func(e audit.Event) bool {
+			return e.Kind == audit.KindStatement && e.Statement == "ROLLBACK" && strings.Contains(e.Detail, "line 2")
+		}); i < 0 || events[i].Error != "" {
+			t.Fatalf("rollback audit entry lost after dropProject: %+v", events)
+		}
+		if v, err := reopened.Audit.Verify(); err != nil || !v.Intact() {
+			t.Fatalf("audit chain broken: %+v %v", v, err)
+		}
+		if rowsIn(t, file) != "0" {
+			t.Fatal("the file's transaction was not rolled back")
+		}
+	})
+
+	t.Run("reload keeps new project after old drains", func(t *testing.T) {
+		a, tt, cn, _ := liteApp(t, db.Development)
+		p := cn.Project
+		a.saveProject(p)
+		cfg := cn.Config
+
+		cancelled := make(chan struct{})
+		release := make(chan struct{})
+		finish := a.StartJob(cn, "Running work: stopping it rolls back.", func() { close(cancelled) })
+		go func() {
+			<-release
+			a.Record(&cfg, audit.Event{Kind: audit.KindStatement, Statement: "ROLLBACK", Detail: "reload cleanup"})
+			finish()
+		}()
+
+		a.reloadProject(p)
+		if a.closing == nil {
+			t.Fatal("reloadProject did not prompt for running job")
+		}
+		r := a.closing
+		r.open = false
+		r.onClose()
+
+		if len(a.projects) != 1 {
+			t.Fatalf("expected 1 reloaded project, got %d", len(a.projects))
+		}
+		q := a.projects[0]
+		if q == p || q.Audit == nil {
+			t.Fatalf("project not reloaded: %+v", q)
+		}
+		select {
+		case <-cancelled:
+		case <-time.After(5 * time.Second):
+			t.Fatal("reloadProject did not cancel running job")
+		}
+		close(release)
+		testutil.WaitFor(t, tt, "job finished", func() bool { return len(a.runningJobs()) == 0 })
+		a.draining.Wait()
+		if p.Local.SQL().Ping() == nil {
+			t.Fatal("old reloaded project state remained open after draining")
+		}
+		if q.Local.SQL().Ping() != nil {
+			t.Fatal("new reloaded project state was closed when old project drained")
+		}
+
+		a.audit.mu.Lock()
+		routed := a.audit.projects[p.Prefix]
+		a.audit.mu.Unlock()
+		if routed != q {
+			t.Fatalf("audit routing after old project drained = %p, want new project %p", routed, q)
+		}
+		a.Record(&a.conns[0].Config, audit.Event{Kind: audit.KindStatement, Statement: "SELECT 'after-reload'"})
+		events, err := q.Audit.Read(0, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(events, func(e audit.Event) bool { return e.Statement == "ROLLBACK" && e.Detail == "reload cleanup" }) {
+			t.Fatalf("missing reload cleanup rollback entry: %+v", events)
+		}
+		if !slices.ContainsFunc(events, func(e audit.Event) bool { return e.Statement == "SELECT 'after-reload'" }) {
+			t.Fatalf("missing post-reload entry: %+v", events)
+		}
+		if v, err := q.Audit.Verify(); err != nil || !v.Intact() {
+			t.Fatalf("audit chain broken after reload: %+v %v", v, err)
+		}
+	})
+}

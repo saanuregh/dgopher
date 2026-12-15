@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"crypto"
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql/driver"
@@ -107,7 +108,7 @@ func oracleVerifiedAs(tc *tls.Config, name string) *tls.Config {
 // one. The wallet is read from its auto-login file, cwallet.sso; a wallet
 // that only a password opens (ewallet.p12) is not read.
 func withOracleWallet(tc *tls.Config, dir string) (*tls.Config, error) {
-	w, err := configurations.NewWallet(filepath.Join(ExpandPath(dir), "cwallet.sso"))
+	w, err := readOracleWallet(filepath.Join(ExpandPath(dir), "cwallet.sso"))
 	if err != nil {
 		return nil, fmt.Errorf("reading the wallet's cwallet.sso in %s: %w", dir, err)
 	}
@@ -118,24 +119,29 @@ func withOracleWallet(tc *tls.Config, dir string) (*tls.Config, error) {
 			roots = x509.NewCertPool()
 		}
 	}
-	for _, der := range w.Certificates {
-		cert, err := x509.ParseCertificate(der)
-		if err != nil {
-			return nil, fmt.Errorf("reading the wallet's certificates: %w", err)
-		}
+	for _, cert := range w.Certificates {
 		roots.AddCert(cert)
 		if len(tc.Certificates) > 0 {
 			continue
 		}
-		for _, k := range w.PrivateKeys {
-			key, err := x509.ParsePKCS1PrivateKey(k)
-			if err == nil && key.PublicKey.Equal(cert.PublicKey) {
-				tc.Certificates = []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key, Leaf: cert}}
+		for _, key := range w.PrivateKeys {
+			if oracleKeyMatchesCert(key, cert) {
+				tc.Certificates = []tls.Certificate{{Certificate: [][]byte{cert.Raw}, PrivateKey: key, Leaf: cert}}
+				break
 			}
 		}
 	}
 	tc.RootCAs = roots
 	return tc, nil
+}
+
+func oracleKeyMatchesCert(key crypto.PrivateKey, cert *x509.Certificate) bool {
+	signer, ok := key.(crypto.Signer)
+	if !ok {
+		return false
+	}
+	pub, ok := signer.Public().(interface{ Equal(crypto.PublicKey) bool })
+	return ok && pub.Equal(cert.PublicKey)
 }
 
 // oracleSessionSettings make the text of times and numbers the same on

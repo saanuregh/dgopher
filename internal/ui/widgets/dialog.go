@@ -76,14 +76,31 @@ func EnvModal(c *ui.Context, open *bool, cfg *db.Config, width float32, fn func(
 // choosing no button.
 const PromptDismissed = -2
 
+// PromptTone is the visual emphasis of a Prompt button.
+type PromptTone uint8
+
+const (
+	PromptSecondary PromptTone = iota // regular button
+	PromptPrimary                     // accent button
+	PromptDanger                      // red destructive button (DangerButton)
+)
+
+// PromptButton is one button of a Prompt.
+type PromptButton struct {
+	Label string
+	Tone  PromptTone
+	Focus bool // initial keyboard focus (which Enter activates); if none sets Focus, the modal focuses button 0
+}
+
 // Prompt asks a question over the window while *open is true, in a small
-// Dialog: title, message, and buttons, the last of which is the main one,
-// with the focus, which Enter clicks. Escape closes it choosing no
-// button; a click outside it does nothing, as it must be answered. It
-// returns the index of the button clicked, in the frame it is, which
-// closes the prompt, PromptDismissed in the frame Escape closes it, and
-// -1 otherwise.
-func Prompt(c *ui.Context, open *bool, title, message string, buttons ...string) int {
+// Dialog: title, message, and buttons. Each button carries its visual Tone
+// and whether it takes initial keyboard focus (the first button with Focus
+// receives AutoFocus; if none sets Focus, MyGo's modal focuses button 0).
+// Escape closes it choosing no button; a click outside it does nothing, as
+// it must be answered. It returns the index of the button clicked, in the
+// frame it is, which closes the prompt, PromptDismissed in the frame Escape
+// closes it, and -1 otherwise.
+func Prompt(c *ui.Context, open *bool, title, message string, buttons ...PromptButton) int {
 	if !*open {
 		return -1
 	}
@@ -99,12 +116,20 @@ func Prompt(c *ui.Context, open *bool, title, message string, buttons ...string)
 				ui.Text(c, message).TextColor(PaletteOf(c).Muted)
 			}
 			ui.Row(c).Wrap().Gap(8).Justify(ui.End).Children(func() {
-				for i, label := range buttons {
+				focused := false
+				for i, btn := range buttons {
 					var b ui.Element
-					if i == len(buttons)-1 {
-						b = ui.PrimaryButton(c, label).AutoFocus()
-					} else {
-						b = ui.Button(c, label)
+					switch btn.Tone {
+					case PromptPrimary:
+						b = ui.PrimaryButton(c, btn.Label)
+					case PromptDanger:
+						b = DangerButton(c, btn.Label, "")
+					default:
+						b = ui.Button(c, btn.Label)
+					}
+					if btn.Focus && !focused {
+						b.AutoFocus()
+						focused = true
 					}
 					if b.Clicked() {
 						chosen = i

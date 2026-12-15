@@ -23,6 +23,30 @@ func (l *Log) Maintain(ctx context.Context) error {
 	if l == nil {
 		return nil
 	}
+	l.closeMu.RLock()
+	defer l.closeMu.RUnlock()
+	if l.dbClosed {
+		return ErrClosed
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if l.ctx != nil && ctx != l.ctx {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		stop := context.AfterFunc(l.ctx, cancel)
+		defer func() {
+			stop()
+			cancel()
+		}()
+	}
+	return l.maintain(ctx)
+}
+
+func (l *Log) maintain(ctx context.Context) error {
+	if l == nil {
+		return nil
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -123,7 +147,7 @@ func (l *Log) scheduleMaintain() {
 	go func() {
 		defer l.wg.Done()
 		for {
-			_ = l.Maintain(l.ctx)
+			_ = l.maintain(l.ctx)
 			l.mu.Lock()
 			if l.closed || !l.maintainAgain {
 				l.maintaining = false

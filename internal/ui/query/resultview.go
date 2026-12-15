@@ -44,8 +44,8 @@ func (q *Tab) newView(res *result, c *db.Cursor, rows [][]any, done bool, stop c
 		ReadOnly:       why,
 		CountOnSession: true,
 		CursorOpen:     q.cursorOpen,
-		Session:        func() *db.Session { return q.sess },
-		AdoptSession:   q.adoptSession,
+		Session:        q.Session,
+		AdoptSession:   func() func(*db.Session) bool { return q.Adopter(q.a, true) },
 		SessionBusy:    func() string { return q.sessionBusy(res) },
 		TxChanged:      q.setTx,
 		Logged:         q.LogRan,
@@ -112,6 +112,9 @@ func (q *Tab) bindTable(v *dataview.Viewer, ref sqltext.TableRef, schema string)
 			}
 		}
 		return func() {
+			if q.closed {
+				return
+			}
 			switch {
 			case q.movedTo != "":
 				v.SetReadOnly(q.movedReason())

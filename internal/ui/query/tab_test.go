@@ -731,7 +731,7 @@ func TestIntegrationLargeChangeAutocommitOff(t *testing.T) {
 	tt := testutil.NewTester(a.view, 1000, 700)
 	q := newEditor(t, a, tt, cn, "SET autocommit = 0")
 	t.Cleanup(func() {
-		q.sess.Close()
+		q.Session().Close()
 		cn.DB().SQL.Exec(`DROP TABLE IF EXISTS it_guard_off`)
 	})
 	for _, s := range []string{`DROP TABLE IF EXISTS it_guard_off`, `CREATE TABLE it_guard_off (id INT PRIMARY KEY, a INT) ENGINE=InnoDB`,
@@ -908,7 +908,7 @@ func TestNotifyRunSessionFailed(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lite.db")
 	os.WriteFile(path, nil, 0o600)
 	a, tt, cn, q := openEditor(t, db.Config{ID: "lite", Name: "Lite", Engine: db.SQLite, Database: path}, 1000, 700, "SELECT 1;")
-	if q.sess != nil {
+	if q.Session() != nil {
 		t.Fatal("a session before the first run")
 	}
 	cn.DB().SQL.Close() // no connection of its own opens for the run

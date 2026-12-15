@@ -156,6 +156,14 @@ type Log struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
+	// Lock order: closeMu -> maintainMu -> write -> mu.
+	// closeMu guards dbClosed and keeps Close from finishing while any
+	// exported operation still uses db.
+	closeMu   sync.RWMutex
+	dbClosed  bool
+	closeOnce sync.Once
+	closeErr  error
+
 	// maintainMu serializes rotation, expiry and disk reclamation on this Log.
 	maintainMu          sync.Mutex
 	checkedLeftoverHead string // oldest committed archive name at last leftover scan

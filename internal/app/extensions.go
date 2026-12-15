@@ -143,8 +143,8 @@ func (a *App) downloadExtensions(x *extensionAsk) {
 		}
 		return
 	}
-	cfg, names := cn.Config, x.names
-	install := func(ctx context.Context, step func(int)) error { return installApart(ctx, cn.DB(), names, step) }
+	cfg, names, pool := cn.Config, x.names, cn.DB()
+	install := func(ctx context.Context, step func(int)) error { return installApart(ctx, pool, names, step) }
 	if x.beforeConnect {
 		install = func(ctx context.Context, step func(int)) error { return installScratch(ctx, names, step) }
 	}
@@ -197,6 +197,9 @@ func (a *App) downloadExtensions(x *extensionAsk) {
 // installApart installs extensions on a connection of d's database apart
 // from its pool (installOn).
 func installApart(ctx context.Context, d *db.DB, names []string, step func(int)) error {
+	if d == nil {
+		return errors.New("not connected")
+	}
 	apart, err := d.Apart()
 	if err != nil {
 		return err
@@ -233,6 +236,7 @@ func installOn(ctx context.Context, d *sql.DB, names []string, step func(int)) e
 // change.
 type secretReload struct {
 	cn    *connection.Conn
+	name  string
 	pool  *db.DB
 	grant *cloudGrant
 }
@@ -247,7 +251,7 @@ func (a *App) secretReloads(p *project.Project) []secretReload {
 			continue
 		}
 		if g := a.cloudAccessFor(c); g != nil && g.allowed {
-			out = append(out, secretReload{cn: c, pool: c.DB(), grant: g})
+			out = append(out, secretReload{cn: c, name: c.Config.Name, pool: c.DB(), grant: g})
 		}
 	}
 	return out
@@ -269,7 +273,7 @@ func (a *App) reloadSecrets(ctx context.Context, reloads []secretReload) (map[*c
 	for _, r := range reloads {
 		note, err := reloadOn(ctx, r, a.st.Secrets())
 		if err != nil {
-			problems = append(problems, r.cn.Config.Name+": "+err.Error())
+			problems = append(problems, r.name+": "+err.Error())
 		}
 		if note != "" {
 			loaded[r.cn] = note

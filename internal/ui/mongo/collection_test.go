@@ -1,10 +1,14 @@
 package mongo
 
 import (
+	"context"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"dgopher/internal/db"
+	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dataview/dataviewtest"
 	"dgopher/internal/ui/host"
 
@@ -164,4 +168,195 @@ func offlineConfig(t *testing.T) db.Config {
 	}
 	cfg.ID, cfg.Name, cfg.Env = "mg", "catalog", db.Development
 	return cfg
+}
+
+// LoadMore shifts open detail, field edit, and tree fold state for inserted
+// documents that follow read documents, preserves unsaved detailText edits,
+// and Discard clears stale detail/field state pointing at dropped inserts.
+func TestCollectionLoadMoreShiftsInsertedDetailAndDiscardClears(t *testing.T) {
+	h := testHost{dataviewtest.NewFakeHost(t)}
+	cn := h.AddConn(offlineConfig(t))
+	ct := NewCollection(h, cn, "shop", "orders")
+	h.AddTab(ct)
+	tt := ui.NewTester(h.View, 1360, 820)
+
+	doc1 := rawDoc(t, bson.D{{Key: "_id", Value: int32(1)}, {Key: "status", Value: "read-1"}})
+	doc2 := rawDoc(t, bson.D{{Key: "_id", Value: int32(2)}, {Key: "status", Value: "read-2"}})
+	doc3 := rawDoc(t, bson.D{{Key: "_id", Value: int32(3)}, {Key: "status", Value: "read-3"}})
+	doc4 := rawDoc(t, bson.D{{Key: "_id", Value: int32(4)}, {Key: "status", Value: "read-4"}})
+	ins := rawDoc(t, bson.D{{Key: "_id", Value: int32(99)}, {Key: "status", Value: "draft"}})
+
+	ct.read = []bson.Raw{doc1, doc2}
+	ct.readVer++
+	ct.loadErr = ""
+	ct.cursor, ct.done = &db.DocCursor{}, false
+	t.Cleanup(func() { ct.cursor = nil })
+	ct.edits.inserted = []bson.Raw{ins}
+	ct.edits.gen++
+
+	// Open the inserted document (index 2) in JSON detail mode and select it in the grid.
+	ct.showDetail(2)
+	ct.detailJSON = true
+	ct.openFieldEdit(2, "status")
+	ct.view.tree.flipped = map[string]bool{"2": true, "2\x00status": true, "1": true}
+	tt.Frame()
+	ct.view.grid.SelRow = 2
+
+	unsaved := `{ _id: 99, status: "edited-draft" }`
+	ct.detailText = unsaved
+	tt.Frame()
+
+	// LoadMore brings two more server documents ahead of the pending insert.
+	ct.fetchPage = func(context.Context, *db.DocCursor, int) ([]bson.Raw, bool, error) {
+		return []bson.Raw{doc3, doc4}, true, nil
+	}
+	ct.LoadMore()
+	testutil.WaitFor(t, tt, "LoadMore", func() bool { return !ct.loading && len(ct.read) == 4 })
+	tt.Frame()
+
+	if ct.detail != 4 {
+		t.Fatalf("ct.detail = %d after LoadMore, want 4", ct.detail)
+	}
+	if got := ct.view.chosen(); got != 4 {
+		t.Fatalf("ct.view.chosen() = %d after LoadMore, want 4", got)
+	}
+	if got := ct.view.grid.SelectedRows(&ct.view.src); len(got) != 1 || got[0] != 4 {
+		t.Fatalf("SelectedRows = %v after LoadMore, want [4]", got)
+	}
+	if ct.detailText != unsaved {
+		t.Fatalf("unsaved detailText was overwritten after LoadMore: %q", ct.detailText)
+	}
+	if ct.field == nil || ct.field.place != 4 {
+		t.Fatalf("ct.field.place = %v after LoadMore, want 4", ct.field)
+	}
+	if !ct.view.tree.flipped["4"] || !ct.view.tree.flipped["4\x00status"] || ct.view.tree.flipped["2"] || !ct.view.tree.flipped["1"] {
+		t.Fatalf("tree.flipped not shifted properly: %v", ct.view.tree.flipped)
+	}
+
+	// Keeping detail changes updates the inserted doc, NOT ct.read[2] (doc3).
+	ct.keepDetail(ct.detail)
+	tt.Frame()
+	if got := ct.edits.changed[2]; got != nil {
+		t.Fatalf("LoadMore shift bug: Keep Changes overwrote read[2] instead of inserted doc")
+	}
+	if got := ct.edits.inserted[0].Lookup("status").StringValue(); got != "edited-draft" {
+		t.Fatalf("inserted doc status = %q, want edited-draft", got)
+	}
+
+	// Discard drops pending inserts and must clear stale detail, field, and grid selection pointing at them.
+	ct.Discard()
+	if ct.detail != -1 {
+		t.Fatalf("Discard left stale ct.detail = %d, want -1", ct.detail)
+	}
+	if ct.field != nil {
+		t.Fatalf("Discard left stale ct.field = %+v, want nil", ct.field)
+	}
+	if got := ct.view.chosen(); got >= len(ct.read) {
+		t.Fatalf("Discard left stale ct.view.chosen() = %d (len(read)=%d)", got, len(ct.read))
+	}
+
+	// deleteChosen removing one of two pending inserts clears inserted selection
+	// instead of silently shifting selection onto the remaining pending insert.
+	ins1 := rawDoc(t, bson.D{{Key: "_id", Value: int32(101)}, {Key: "status", Value: "ins1"}})
+	ins2 := rawDoc(t, bson.D{{Key: "_id", Value: int32(102)}, {Key: "status", Value: "ins2"}})
+	ct.edits.inserted = []bson.Raw{ins1, ins2}
+	ct.edits.gen++
+	ct.view.set(ct.shownDocs(), ct.shownKey[0]<<32|ct.shownKey[1])
+	ct.view.grid.SelRow = len(ct.read) // index 4 (ins1)
+	tt.Frame()
+	ct.deleteChosen()
+	if len(ct.edits.inserted) != 1 || ct.edits.inserted[0].Lookup("status").StringValue() != "ins2" {
+		t.Fatalf("deleteChosen left unexpected inserts: %d", len(ct.edits.inserted))
+	}
+	if got := ct.view.chosen(); got >= len(ct.read) {
+		t.Fatalf("deleteChosen left selection on remaining insert index %d (len(read)=%d)", got, len(ct.read))
+	}
+
+	// Filtered grid where from-1 is hidden: deleting an inserted doc must never
+	// land SelRow on a remaining pending insert (falls back to -1 when no read
+	// row matches the filter, or to the last visible read row < len(read)).
+	ct.edits.inserted = []bson.Raw{ins1, ins2}
+	ct.edits.gen++
+	ct.view.grid.Filter = "ins"
+	ct.view.set(ct.shownDocs(), ct.shownKey[0]<<32|ct.shownKey[1])
+	ct.view.grid.SelRow = 0 // first filtered view row -> ins1 (data index 4)
+	tt.Frame()
+	ct.deleteChosen()
+	if got := ct.view.chosen(); got != -1 {
+		t.Fatalf("filtered deleteChosen (only inserts visible): chosen = %d, want -1", got)
+	}
+	if sel := ct.view.grid.SelectedRows(&ct.view.src); len(sel) != 0 {
+		t.Fatalf("filtered deleteChosen (only inserts visible): SelectedRows = %v, want empty", sel)
+	}
+
+	// Filter matching doc0 (index 0) and inserts, while hiding from-1 (index 3).
+	doc0Match := rawDoc(t, bson.D{{Key: "_id", Value: int32(1)}, {Key: "status", Value: "ins-read"}})
+	ct.read[0] = doc0Match
+	ct.readVer++
+	ct.edits.inserted = []bson.Raw{ins1, ins2}
+	ct.edits.gen++
+	ct.view.set(ct.shownDocs(), ct.shownKey[0]<<32|ct.shownKey[1])
+	ct.view.grid.SelRow = 1 // filtered view order [0, 4, 5] -> ins1 (data index 4)
+	tt.Frame()
+	ct.deleteChosen()
+	if got := ct.view.chosen(); got != 0 {
+		t.Fatalf("filtered deleteChosen (doc0 visible, from-1 hidden): chosen = %d, want 0", got)
+	}
+}
+
+// A tree with more than treeLines collapsed roots stops at treeLines and
+// reports truncation instead of rendering every collapsed root.
+func TestDocTreeCapsCollapsedRoots(t *testing.T) {
+	const total = treeLines + 500
+	doc := rawDoc(t, bson.D{{Key: "_id", Value: int32(1)}, {Key: "note", Value: "hello"}})
+	roots := make([]treeRoot, total)
+	for i := range roots {
+		roots[i] = treeRoot{label: "Document " + strconv.Itoa(i+1), doc: doc}
+	}
+	var tree docTree
+	tree.flipped = map[string]bool{"0": true} // collapse root 0 too so all roots are collapsed
+	var truncated bool
+	tt := ui.NewTester(func(c *ui.Context) {
+		truncated = tree.view(c, roots, treeLines)
+	}, 800, 600)
+	tt.Frame()
+
+	if !truncated {
+		t.Fatal("docTree.view reported truncated=false for >treeLines collapsed roots")
+	}
+	if tt.HasText("Document " + strconv.Itoa(total)) {
+		t.Fatalf("docTree.view rendered Document %d past maxLines=%d", total, treeLines)
+	}
+	if tt.HasText("Document " + strconv.Itoa(treeLines+1)) {
+		t.Fatalf("docTree.view rendered Document %d past maxLines=%d", treeLines+1, treeLines)
+	}
+	// Every text should stay within the capped rows.
+	count := 0
+	for _, s := range tt.Texts() {
+		if strings.HasPrefix(s, "Document ") {
+			count++
+		}
+	}
+	if count != treeLines {
+		t.Fatalf("rendered %d root labels, want %d", count, treeLines)
+	}
+
+	// An open array larger than maxLines also stops walking at maxLines.
+	bigArr := make(bson.A, 5000)
+	for i := range bigArr {
+		bigArr[i] = int32(i)
+	}
+	arrDoc := rawDoc(t, bson.D{{Key: "items", Value: bigArr}})
+	var arrTree docTree
+	var arrTruncated bool
+	ttArr := ui.NewTester(func(c *ui.Context) {
+		arrTruncated = arrTree.view(c, []treeRoot{{label: "Document 1", doc: arrDoc}}, 50)
+	}, 800, 600)
+	ttArr.Frame()
+	if !arrTruncated {
+		t.Fatal("docTree.view reported truncated=false for large open array")
+	}
+	if ttArr.HasText("4999") {
+		t.Fatal("docTree.view walked array elements past maxLines")
+	}
 }

@@ -22,6 +22,7 @@ type keyDetail struct {
 	info      db.KeyInfo
 	value     string
 	whole     bool // value is the whole string, not its start
+	truncated bool // value exceeds stringStart, so editValue holds only its start
 	strView   decodeView
 	itemView  decodeView // the chosen item's
 	itemName  string     // the item itemView and itemRaw were made for

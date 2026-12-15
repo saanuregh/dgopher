@@ -28,6 +28,11 @@ type HistoryEntry struct {
 func (d *DB) AppendHistory(e HistoryEntry) error {
 	e.Error = redact.Error(e.Error, e.SQL)
 	e.SQL = redact.Secrets(e.SQL)
+	d.closeMu.RLock()
+	defer d.closeMu.RUnlock()
+	if d.closed {
+		return ErrClosed
+	}
 	d.historyMu.Lock()
 	defer d.historyMu.Unlock()
 	if err := insertHistory(d.sql, e); err != nil {
@@ -53,6 +58,11 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, e.Time.UTC().Format(time.RFC3339Nano), e.Co
 
 // History returns up to limit entries, newest first; limit <= 0 returns all.
 func (d *DB) History(limit int) ([]HistoryEntry, error) {
+	d.closeMu.RLock()
+	defer d.closeMu.RUnlock()
+	if d.closed {
+		return nil, ErrClosed
+	}
 	if limit <= 0 {
 		limit = -1
 	}
@@ -79,6 +89,11 @@ FROM history ORDER BY id DESC LIMIT ?`, limit)
 
 // ClearHistory removes every entry.
 func (d *DB) ClearHistory() error {
+	d.closeMu.RLock()
+	defer d.closeMu.RUnlock()
+	if d.closed {
+		return ErrClosed
+	}
 	_, err := d.sql.Exec("DELETE FROM history")
 	return err
 }

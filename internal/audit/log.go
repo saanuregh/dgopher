@@ -14,6 +14,9 @@ import (
 	"time"
 )
 
+// ErrClosed is returned when an operation is attempted on a closed audit Log.
+var ErrClosed = errors.New("audit log is closed")
+
 // Open opens the log kept in a state file.
 func Open(db *sql.DB, opts ...Option) (*Log, error) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -37,26 +40,39 @@ func Open(db *sql.DB, opts ...Option) (*Log, error) {
 }
 
 // Close cancels background maintenance, waits for in-flight background
-// work to finish, and flushes pending traffic before the database closes.
+// work to finish, drains concurrent callers, and flushes pending traffic
+// before the database closes.
 func (l *Log) Close() error {
 	if l == nil {
 		return nil
 	}
-	l.mu.Lock()
-	if l.closed {
+	l.closeOnce.Do(func() {
+		l.mu.Lock()
+		l.closed = true
+		if l.timer != nil {
+			l.timer.Stop()
+			l.timer = nil
+		}
+		l.cancel()
 		l.mu.Unlock()
-		return nil
-	}
-	l.closed = true
-	if l.timer != nil {
-		l.timer.Stop()
-		l.timer = nil
-	}
-	l.cancel()
-	l.mu.Unlock()
 
-	l.wg.Wait()
-	return l.flushPending(false)
+		l.wg.Wait()
+
+		l.closeMu.Lock()
+		defer l.closeMu.Unlock()
+		l.write.Lock()
+		defer l.write.Unlock()
+		l.closeErr = l.flushLocked(false)
+		l.dbClosed = true
+	})
+	return l.closeErr
+}
+
+func (l *Log) readCtx() context.Context {
+	if l.ctx != nil {
+		return l.ctx
+	}
+	return context.Background()
 }
 
 // Record appends an event after the traffic waiting, in one transaction
@@ -65,6 +81,11 @@ func (l *Log) Close() error {
 func (l *Log) Record(e Event) (int64, error) {
 	if l == nil {
 		return 0, nil
+	}
+	l.closeMu.RLock()
+	defer l.closeMu.RUnlock()
+	if l.dbClosed {
+		return 0, ErrClosed
 	}
 	l.write.Lock()
 	defer l.write.Unlock()
@@ -116,20 +137,28 @@ func (l *Log) Traffic(entry func() Event) {
 			l.wg.Add(1)
 			l.mu.Unlock()
 			defer l.wg.Done()
-			_ = l.Flush()
+			_ = l.flushPending(true)
 		})
 	}
 	l.mu.Unlock()
 	if write {
 		go func() {
 			defer l.wg.Done()
-			_ = l.Flush()
+			_ = l.flushPending(true)
 		}()
 	}
 }
 
 // Flush writes the traffic waiting.
 func (l *Log) Flush() error {
+	if l == nil {
+		return nil
+	}
+	l.closeMu.RLock()
+	defer l.closeMu.RUnlock()
+	if l.dbClosed {
+		return ErrClosed
+	}
 	return l.flushPending(true)
 }
 
@@ -145,6 +174,10 @@ func (l *Log) flushPending(allowMaintain bool) error {
 	}
 	l.write.Lock()
 	defer l.write.Unlock()
+	return l.flushLocked(allowMaintain)
+}
+
+func (l *Log) flushLocked(allowMaintain bool) error {
 	traffic, dropped := l.takeTraffic()
 	if len(traffic)+dropped == 0 {
 		return nil
@@ -233,10 +266,18 @@ func (l *Log) appendLocked(events []Event, allowMaintain bool) (int64, error) {
 // as in a ticket or a chat, they anchor the log, so that a later rewrite
 // of it, whole or of its end, shows.
 func (l *Log) Head() (int64, string, error) {
-	if err := l.Flush(); err != nil {
+	if l == nil {
+		return 0, "", nil
+	}
+	l.closeMu.RLock()
+	defer l.closeMu.RUnlock()
+	if l.dbClosed {
+		return 0, "", ErrClosed
+	}
+	if err := l.flushPending(true); err != nil {
 		return 0, "", fmt.Errorf("reading the audit head: %w", err)
 	}
-	seq, hash, err := lastRow(l.db)
+	seq, hash, err := lastRowContext(l.readCtx(), l.db)
 	if err != nil {
 		return 0, "", fmt.Errorf("reading the audit head: %w", err)
 	}
@@ -275,9 +316,13 @@ type querier interface {
 }
 
 func lastRow(q querier) (int64, string, error) {
+	return lastRowContext(context.Background(), q)
+}
+
+func lastRowContext(ctx context.Context, q querier) (int64, string, error) {
 	var seq int64
 	var hash, raw string
-	err := q.QueryRowContext(context.Background(), "SELECT seq, hash, event FROM audit ORDER BY id DESC LIMIT 1").Scan(&seq, &hash, &raw)
+	err := q.QueryRowContext(ctx, "SELECT seq, hash, event FROM audit ORDER BY id DESC LIMIT 1").Scan(&seq, &hash, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, "", nil
 	}
@@ -309,14 +354,23 @@ func insert(tx *sql.Tx, e Event) error {
 // fewer than limit entries, it backfills newest-first from up to 5 recent
 // committed archives.
 func (l *Log) Read(limit int, traffic bool) ([]Event, error) {
+	if l == nil {
+		return nil, nil
+	}
+	l.closeMu.RLock()
+	defer l.closeMu.RUnlock()
+	if l.dbClosed {
+		return nil, ErrClosed
+	}
 	sqlLimit := limit
 	if sqlLimit <= 0 {
 		sqlLimit = -1
 	}
-	if err := l.Flush(); err != nil {
+	if err := l.flushPending(true); err != nil {
 		return nil, err
 	}
-	snap, err := l.openReadSnapshot(context.Background())
+	ctx := l.readCtx()
+	snap, err := l.openReadSnapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +381,7 @@ func (l *Log) Read(limit int, traffic bool) ([]Event, error) {
 	if traffic {
 		query = "SELECT event FROM audit ORDER BY id DESC LIMIT ?"
 	}
-	rows, err := snap.conn.QueryContext(context.Background(), query, sqlLimit)
+	rows, err := snap.conn.QueryContext(ctx, query, sqlLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -353,8 +407,14 @@ func (l *Log) Read(limit int, traffic bool) ([]Event, error) {
 			archives := filterCommittedArchives(all, snap.firstLiveSeq, snap.maxPrunedThrough)
 			start := max(0, len(archives)-readBackfillArchives)
 			for i := len(archives) - 1; i >= start; i-- {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
 				var batch []Event
 				rerr := readArchiveLines(archives[i].path, func(line []byte) (bool, error) {
+					if err := ctx.Err(); err != nil {
+						return false, err
+					}
 					var e Event
 					if json.Unmarshal(line, &e) == nil && e.Kind != KindTraffic {
 						batch = append(batch, e)
@@ -362,6 +422,9 @@ func (l *Log) Read(limit int, traffic bool) ([]Event, error) {
 					return true, nil
 				})
 				if rerr != nil {
+					if errors.Is(rerr, context.Canceled) || errors.Is(rerr, context.DeadlineExceeded) {
+						return nil, rerr
+					}
 					continue
 				}
 				slices.Reverse(batch)

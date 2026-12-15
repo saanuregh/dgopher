@@ -106,8 +106,8 @@ func liteEditor(t *testing.T, cfg db.Config, text string, setup ...string) (*fak
 	a, tt, cn, q := openEditor(t, cfg, 1000, 700, text)
 	testutil.WaitFor(t, tt, "the schemas", func() bool { return cn.DefaultSchema != "" })
 	t.Cleanup(func() {
-		if q.sess != nil {
-			q.sess.Close()
+		if q.Session() != nil {
+			q.Session().Close()
 		}
 	})
 	return a, tt, cn, q, file

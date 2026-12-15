@@ -76,9 +76,15 @@ func (a *App) questions(c *ui.Context) {
 	drawOverlay(a, c, &a.dialogSlots.cloudOptIn)
 	if p := a.pending; p != nil {
 		title := "Apply " + widgets.Count(p.n, "pending change") + " first?"
-		switch widgets.Prompt(c, &p.open, title, "Reading the rows again shows them as the database has them: the changes not applied yet are written first, or dropped.", "Cancel", "Discard", "Apply…") {
+		switch widgets.Prompt(c, &p.open, title, "Reading the rows again shows them as the database has them: the changes not applied yet are written first, or dropped.",
+			widgets.PromptButton{Label: "Cancel", Focus: true},
+			widgets.PromptButton{Label: "Discard"},
+			widgets.PromptButton{Label: "Apply…"},
+		) {
 		case 0, widgets.PromptDismissed:
-			p.cancel()
+			if p.cancel != nil {
+				p.cancel()
+			}
 		case 1:
 			p.discard()
 		case 2:
@@ -93,13 +99,20 @@ func (a *App) questions(c *ui.Context) {
 	if r := a.closing; r != nil {
 		action := cmp.Or(r.action, "Close")
 		if len(r.txs) > 0 {
-			switch widgets.Prompt(c, &r.open, r.title, r.reason, "Cancel", "Roll Back and "+action, "Commit and "+action) {
+			switch widgets.Prompt(c, &r.open, r.title, r.reason,
+				widgets.PromptButton{Label: "Cancel", Focus: true},
+				widgets.PromptButton{Label: "Roll Back and " + action},
+				widgets.PromptButton{Label: "Commit and " + action},
+			) {
 			case 1:
 				r.onClose()
 			case 2:
 				a.commitThen(r.txs, r.onClose)
 			}
-		} else if widgets.Prompt(c, &r.open, r.title, r.reason, "Cancel", action) == 1 {
+		} else if widgets.Prompt(c, &r.open, r.title, r.reason,
+			widgets.PromptButton{Label: "Cancel", Focus: true},
+			widgets.PromptButton{Label: action, Tone: widgets.PromptDanger},
+		) == 1 {
 			r.onClose()
 		}
 		if !r.open {

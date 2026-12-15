@@ -87,7 +87,7 @@ func TestCountStopRefusedInSharedTx(t *testing.T) {
 	}
 	tb := NewTableTab(a, cn, "", db.Object{Schema: "main", Name: "n", Kind: db.KindTable, Rows: -1}, PageData)
 	a.AddTab(tb)
-	testutil.WaitFor(t, tt, "rows", func() bool { return tb.view.src.Rows != nil && !tb.view.loading && tb.sess != nil })
+	testutil.WaitFor(t, tt, "rows", func() bool { return tb.view.src.Rows != nil && !tb.view.loading && tb.Session() != nil })
 	if why := tb.view.countStopRefusal(); why != "" {
 		t.Fatalf("refused with no transaction: %q", why)
 	}
@@ -136,8 +136,8 @@ func TestApplyCancelBeforeCommitRollsBack(t *testing.T) {
 	})
 	editLabels(t, v, "edited")
 	testutil.WaitFor(t, tt, "the apply", func() bool { return !v.applying })
-	if tb.sess.Tx() != db.TxNone {
-		t.Fatalf("a transaction stays open: %v; errors %q", tb.sess.Tx(), a.Errors)
+	if tb.Session().Tx() != db.TxNone {
+		t.Fatalf("a transaction stays open: %v; errors %q", tb.Session().Tx(), a.Errors)
 	}
 	if len(a.Errors) != 1 || !strings.Contains(a.Errors[0], "not applied") {
 		t.Fatalf("errors %q", a.Errors)
@@ -181,7 +181,7 @@ func TestApplyStopBetweenStatements(t *testing.T) {
 	if len(a.Toasts) == 0 || !strings.Contains(a.Toasts[len(a.Toasts)-1], "none of the 2 changes were applied") {
 		t.Fatalf("toasts %q", a.Toasts)
 	}
-	c, err := tb.sess.Query(context.Background(), "SELECT label FROM n ORDER BY id")
+	c, err := tb.Session().Query(context.Background(), "SELECT label FROM n ORDER BY id")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,8 +216,8 @@ func TestApplyStopRollsBackOnPostgres(t *testing.T) {
 	})
 	editLabels(t, v, "stopped 1", "stopped 2")
 	testutil.WaitFor(t, tt, "the apply", func() bool { return !v.applying })
-	if tb.sess.Tx() != db.TxNone || len(a.Errors) != 0 {
-		t.Fatalf("tx %v, errors %q", tb.sess.Tx(), a.Errors)
+	if tb.Session().Tx() != db.TxNone || len(a.Errors) != 0 {
+		t.Fatalf("tx %v, errors %q", tb.Session().Tx(), a.Errors)
 	}
 	d, err := db.Open(context.Background(), testutil.PGConfig(), nil)
 	if err != nil {

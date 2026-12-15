@@ -117,3 +117,159 @@ func TestLoadAllAsksAboveTenMiB(t *testing.T) {
 	a.Confirm = nil
 	testutil.WaitFor(t, tt, "the whole string", func() bool { return r.whole })
 }
+
+// stringKeyRanged answers string commands honoring GETRANGE bounds.
+func stringKeyRanged(key, value string) func(args []string) any {
+	return func(args []string) any {
+		switch strings.ToUpper(args[0]) {
+		case "GETRANGE":
+			end := min(len(value), stringStart)
+			return value[:end]
+		default:
+			return stringKey(key, value, -1)(args)
+		}
+	}
+}
+
+// A UTF-8 string larger than 64 KiB stays read-only after Load All with a
+// Copy All action and ignores Save, an exact-64 KiB string becomes editable
+// after Load All, and a <=64 KiB string edited past 64 KiB still saves.
+func TestStringLoadAllAboveCapIsReadOnlyWithCopyAll(t *testing.T) {
+	t.Run("above cap stays read-only with Copy All", func(t *testing.T) {
+		full := `{"data":"` + strings.Repeat("a", stringStart+100) + `"}`
+		f := newFakeRedis(t, stringKeyRanged("huge", full))
+		a, tt, _, r := openFake(t, f, db.Development)
+		r.open("huge")
+		testutil.WaitFor(t, tt, "the value", func() bool { return !r.loadingKey && r.info.Type == "string" })
+		if r.whole {
+			t.Fatal("initial load marked >64 KiB string whole")
+		}
+		if err := tt.Click("Load All"); err != nil {
+			t.Fatal(err)
+		}
+		testutil.WaitFor(t, tt, "the whole string", func() bool { return !r.loadingKey && r.whole })
+		tt.Frame()
+
+		if !r.valueArea.ReadOnly {
+			t.Fatal("editor became writable for >64 KiB string after Load All")
+		}
+		if tt.HasText("Format JSON") {
+			t.Fatal("Format JSON shown on read-only >64 KiB string")
+		}
+		if !tt.HasText("too large to edit here") {
+			t.Fatalf("missing read-only truncation note: %v", slices.Compact(tt.Texts()))
+		}
+		if err := tt.Click("Copy All"); err != nil {
+			t.Fatalf("Copy All button missing: %v", err)
+		}
+		if a.Clipboard != full {
+			t.Fatalf("Copy All copied %d bytes, want %d", len(a.Clipboard), len(full))
+		}
+		// Even if editDirty is set, Save must not show or fire on keymap.Save.
+		r.editDirty = true
+		tt.Frame()
+		if tt.HasText("Save") {
+			t.Fatal("Save button shown for truncated >64 KiB string")
+		}
+		tt.Key(ui.Ctrl, ui.KeyS)
+		tt.Frame()
+		if sets := f.SentNamed("SET"); len(sets) > 0 {
+			t.Fatalf("keymap.Save wrote truncated value: %d SET commands", len(sets))
+		}
+	})
+
+	t.Run("exact 64 KiB string is editable after Load All", func(t *testing.T) {
+		exact := strings.Repeat("b", stringStart)
+		f := newFakeRedis(t, stringKeyRanged("exact", exact))
+		_, tt, _, r := openFake(t, f, db.Development)
+		r.open("exact")
+		testutil.WaitFor(t, tt, "the value", func() bool { return !r.loadingKey && r.info.Type == "string" })
+		if err := tt.Click("Load All"); err != nil {
+			t.Fatal(err)
+		}
+		testutil.WaitFor(t, tt, "the whole string", func() bool { return !r.loadingKey && r.whole })
+		tt.Frame()
+
+		if r.valueArea.ReadOnly {
+			t.Fatal("exact 64 KiB string should be editable after Load All")
+		}
+		if tt.HasText("Copy All") {
+			t.Fatal("Copy All should not appear for exact 64 KiB string")
+		}
+		edited := "z" + exact[1:]
+		r.editValue, r.editDirty = edited, true
+		testutil.Settled(t, tt, "Save")
+		if err := tt.Click("Save"); err != nil {
+			t.Fatalf("Save button missing for exact 64 KiB string: %v", err)
+		}
+		testutil.WaitFor(t, tt, "SET", func() bool { return len(f.SentNamed("SET")) > 0 })
+		if got := f.SentNamed("SET")[0][2]; got != edited {
+			t.Fatalf("SET wrote %d bytes, want %d", len(got), len(edited))
+		}
+	})
+
+	t.Run("small string edited past 64 KiB still saves", func(t *testing.T) {
+		f := newFakeRedis(t, stringKeyRanged("small", "hello"))
+		_, tt, _, r := openFake(t, f, db.Development)
+		r.open("small")
+		testutil.WaitFor(t, tt, "the value", func() bool { return !r.loadingKey && r.whole })
+		tt.Frame()
+
+		pasted := strings.Repeat("p", stringStart+200)
+		r.editValue, r.editDirty = pasted, true
+		testutil.Settled(t, tt, "Save")
+		if err := tt.Click("Save"); err != nil {
+			t.Fatalf("Save button missing after pasting past 64 KiB: %v", err)
+		}
+		testutil.WaitFor(t, tt, "SET", func() bool { return len(f.SentNamed("SET")) > 0 })
+		if got := f.SentNamed("SET")[0][2]; got != pasted {
+			t.Fatalf("SET wrote %d bytes, want %d", len(got), len(pasted))
+		}
+	})
+
+	t.Run("ReJSON-RL above cap stays read-only with Copy All", func(t *testing.T) {
+		full := `{"data":"` + strings.Repeat("j", stringStart+100) + `"}`
+		f := newFakeRedis(t, func(args []string) any {
+			switch strings.ToUpper(args[0]) {
+			case "SCAN":
+				return []any{"0", []string{"bigdoc"}}
+			case "TYPE":
+				return fakeStatus("ReJSON-RL")
+			case "PTTL":
+				return int64(-1)
+			case "JSON.GET":
+				return full
+			case "JSON.SET":
+				return fakeStatus("OK")
+			}
+			return unhandled{}
+		})
+		a, tt, _, r := openFake(t, f, db.Development)
+		r.open("bigdoc")
+		testutil.WaitFor(t, tt, "json doc", func() bool { return !r.loadingKey && r.info.Type == "ReJSON-RL" })
+		tt.Frame()
+
+		if !r.whole {
+			t.Fatal("ReJSON-RL doc should be marked whole")
+		}
+		if !r.jsonArea.ReadOnly {
+			t.Fatal("ReJSON-RL >64 KiB doc should be read-only")
+		}
+		if tt.HasText("Not JSON.") || tt.HasText("Format") {
+			t.Fatalf("unexpected edit controls on truncated ReJSON-RL: %v", slices.Compact(tt.Texts()))
+		}
+		if err := tt.Click("Copy All"); err != nil {
+			t.Fatalf("Copy All button missing on truncated ReJSON-RL: %v", err)
+		}
+		if a.Clipboard != r.value || len(a.Clipboard) <= stringStart {
+			t.Fatalf("Copy All copied %d bytes, want full %d bytes", len(a.Clipboard), len(r.value))
+		}
+		r.editDirty = true
+		tt.Frame()
+		tt.Key(ui.Ctrl, ui.KeyS)
+		tt.Frame()
+		if sets := f.SentNamed("JSON.SET"); len(sets) > 0 {
+			t.Fatalf("keymap.Save sent JSON.SET for truncated doc")
+		}
+	})
+}

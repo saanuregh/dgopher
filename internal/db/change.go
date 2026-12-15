@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -123,7 +124,7 @@ func (s *Session) Apply(ctx context.Context, ch SchemaChange, each func(stmt str
 			return err
 		}
 		defer func() {
-			if err != nil {
+			if err != nil && !errors.Is(err, ErrTxLost) {
 				rollback, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
 				exec(rollback, "ROLLBACK")

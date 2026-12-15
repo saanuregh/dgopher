@@ -178,6 +178,7 @@ func (a *App) runCopy(x *copyDialog, to *connection.Conn, tables []string) {
 		x.tables[i].status = ""
 	}
 	from, fromDB, fromSchema, toDB, toSchema, mode := x.from, x.fromDB, x.fromSchema, x.target.database, x.target.schema, x.mode
+	fromCfg, toCfg, toBase := from.Config, to.Config, to.DB()
 	fromPool, toPool := from.PoolFor(fromDB), to.PoolFor(toDB)
 	status := func(table, s string) {
 		a.Post(func() {
@@ -188,10 +189,10 @@ func (a *App) runCopy(x *copyDialog, to *connection.Conn, tables []string) {
 	}
 	started := time.Now()
 	loss := "stopping it keeps the tables copied so far, and rolls back the one it is copying."
-	if !to.Config.Engine.Transactions() {
+	if !toCfg.Engine.Transactions() {
 		loss = "stopping it keeps what was copied so far."
 	}
-	job := fmt.Sprintf("Copying %s from %s into %s: %s", widgets.Count(len(tables), "table"), from.Config.Name, to.Config.Name, loss)
+	job := fmt.Sprintf("Copying %s from %s into %s: %s", widgets.Count(len(tables), "table"), fromCfg.Name, toCfg.Name, loss)
 	// The source's pool closing stops it too.
 	finishFrom := func() {}
 	if from != to {
@@ -204,17 +205,17 @@ func (a *App) runCopy(x *copyDialog, to *connection.Conn, tables []string) {
 		var err error
 		for _, table := range tables {
 			var n int64
-			n, err = a.copyTable(ctx, from, fromPool, fromDB, fromSchema, to, toPool, toDB, toSchema, table, mode, func(done int64) {
+			n, err = a.copyTableSnap(ctx, fromCfg, fromPool, fromDB, fromSchema, toCfg, toBase, toPool, toDB, toSchema, table, mode, func(done int64) {
 				status(table, widgets.Count(done, "row")+"…")
 			})
 			ev := audit.Event{Kind: audit.KindImport, Database: toDB, Rows: n, Statement: "INSERT INTO " + table,
-				Detail: fmt.Sprintf("copied from %s, %s.%s", from.Config.Name, fromSchema, table), Err: err}
+				Detail: fmt.Sprintf("copied from %s, %s.%s", fromCfg.Name, fromSchema, table), Err: err}
 			if err != nil {
 				status(table, "failed")
 			} else {
 				status(table, widgets.Count(n, "row")+" copied")
 			}
-			a.Record(&to.Config, ev)
+			a.Record(&toCfg, ev)
 			if err != nil {
 				break
 			}
@@ -235,9 +236,15 @@ func (a *App) runCopy(x *copyDialog, to *connection.Conn, tables []string) {
 
 // copyTable copies a table's rows into the target's schema
 // (db.CopyTable). The read is audited on the source's connection; the
-// import, on the target's.
+// import, on the target's. Callers off the main thread use copyTableSnap
+// with snapshots taken on the main thread.
 func (a *App) copyTable(ctx context.Context, from *connection.Conn, fromPool func(context.Context) (*db.DB, error), fromDB, fromSchema string,
 	to *connection.Conn, toPool func(context.Context) (*db.DB, error), toDB, toSchema, table string, mode int, progress func(int64)) (int64, error) {
+	return a.copyTableSnap(ctx, from.Config, fromPool, fromDB, fromSchema, to.Config, to.DB(), toPool, toDB, toSchema, table, mode, progress)
+}
+
+func (a *App) copyTableSnap(ctx context.Context, fromCfg db.Config, fromPool func(context.Context) (*db.DB, error), fromDB, fromSchema string,
+	toCfg db.Config, toBase *db.DB, toPool func(context.Context) (*db.DB, error), toDB, toSchema, table string, mode int, progress func(int64)) (int64, error) {
 	src, err := fromPool(ctx)
 	if err != nil {
 		return 0, err
@@ -246,14 +253,14 @@ func (a *App) copyTable(ctx context.Context, from *connection.Conn, fromPool fun
 	if err != nil {
 		return 0, err
 	}
-	c := db.TableCopy{From: src, FromEngine: from.Config.Engine, FromSchema: fromSchema, To: dst, ToEngine: to.Config.Engine, ToSchema: toSchema,
+	c := db.TableCopy{From: src, FromEngine: fromCfg.Engine, FromSchema: fromSchema, To: dst, ToEngine: toCfg.Engine, ToSchema: toSchema,
 		Table: table, Mode: db.CopyMode(mode), Progress: progress}
 	return db.CopyTable(ctx, c,
 		func(sql string, rows int64, took time.Duration, err error) {
-			a.RecordRun(from.Config, audit.KindStatement, fromDB, sql, rows, took, err)
+			a.RecordRun(fromCfg, audit.KindStatement, fromDB, sql, rows, took, err)
 		},
 		func(ctx context.Context, plan db.WritePlan, rows db.RowSource) (int64, error) {
-			return writeRows(ctx, a, to.DB(), to.Config, toDB, plan, rows)
+			return writeRows(ctx, a, toBase, toCfg, toDB, plan, rows)
 		})
 }
 

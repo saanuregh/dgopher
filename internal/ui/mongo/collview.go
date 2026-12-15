@@ -307,7 +307,7 @@ func (t *CollectionTab) showDetail(place int) {
 	if place < 0 {
 		return
 	}
-	t.detail, t.detailErr, t.detailOf = place, "", -1
+	t.detail, t.detailErr, t.detailOf = place, "", noDetailOf
 }
 
 // deleteChosen marks the documents chosen for deletion, or keeps them
@@ -334,14 +334,16 @@ func (t *CollectionTab) deleteChosen() {
 			t.edits.deleted[r] = true
 		}
 	}
+	prevChosen := t.view.chosen()
 	slices.Sort(gone)
 	for _, j := range slices.Backward(gone) {
 		t.edits.inserted = slices.Delete(t.edits.inserted, j, j+1)
 	}
-	if len(gone) > 0 {
-		t.detail = -1
-	}
 	t.edits.gen++
+	if len(gone) > 0 {
+		t.clearDetail()
+		t.syncViewSelection(prevChosen, len(t.read), 0)
+	}
 }
 
 // duplicate opens the insert dialog on a copy of the chosen document,

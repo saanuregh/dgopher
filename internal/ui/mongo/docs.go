@@ -53,6 +53,7 @@ func (v *docView) set(docs []bson.Raw, gen int) {
 		return
 	}
 	v.gen, v.docs = gen, docs
+	v.tree.previews = nil
 	v.cols = columnsOf(docs)
 	v.src.Cols = make([]db.ColumnInfo, len(v.cols))
 	for i, col := range v.cols {
