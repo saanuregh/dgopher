@@ -40,7 +40,8 @@ func (t *Chat) requestCard(c *ui.Context, r *request) {
 		if r.sql != "" {
 			// Formatted when asked, highlighted as a reply's SQL is.
 			ui.Column(c).FillWidth().Children(func() {
-				markdown.View(c, "````sql\n"+r.sql+"\n````", &markdown.Options{WrapCode: true}).FillWidth()
+				fence := codeFence(r.sql, 4)
+				markdown.View(c, fence+"sql\n"+strings.TrimRight(r.sql, "\n")+"\n"+fence, &markdown.Options{WrapCode: true}).FillWidth()
 			})
 		}
 		if r.detail != "" {

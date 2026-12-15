@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const Timeout = 30 * time.Second
@@ -137,9 +138,7 @@ func RunArgv(ctx context.Context, argv []string) (string, error) {
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			msg := stderr.data[:min(len(stderr.data), stderrShown)]
-			detail := MaskTokens(strings.TrimSpace(strings.ToValidUTF8(string(msg), "")))
-			return "", &CommandError{Command: argv[0], Status: exitErr.ExitCode(), Stderr: detail}
+			return "", &CommandError{Command: argv[0], Status: exitErr.ExitCode(), Stderr: formatStderr(stderr.data, stderr.overflow)}
 		}
 		return "", fmt.Errorf("running %s: %w", argv[0], err)
 	}
@@ -216,10 +215,38 @@ func AuditText(err error) string {
 	return before + ": " + failed + after
 }
 
-var tokenRe = regexp.MustCompile(`[A-Za-z0-9_\-+/=.:]{20,}`)
+var (
+	tokenRe         = regexp.MustCompile(`[A-Za-z0-9_\-+/=.:]{20,}`)
+	trailingTokenRe = regexp.MustCompile(`[A-Za-z0-9_\-+/=.:]+$`)
+)
+
+const hiddenToken = "[hidden]"
 
 // MaskTokens hides long runs that may be a secret a tool printed in its
 // diagnostics, as a token in a verbose log.
 func MaskTokens(s string) string {
-	return tokenRe.ReplaceAllString(s, "[hidden]")
+	return tokenRe.ReplaceAllString(s, hiddenToken)
+}
+
+// formatStderr cleans, masks, and truncates captured stderr to stderrShown
+// bytes on a valid UTF-8 boundary without splitting a [hidden] marker.
+func formatStderr(data []byte, overflow bool) string {
+	s := strings.ToValidUTF8(string(data), "")
+	if overflow {
+		s = trailingTokenRe.ReplaceAllString(s, hiddenToken)
+	}
+	detail := MaskTokens(strings.TrimSpace(s))
+	if len(detail) <= stderrShown {
+		return detail
+	}
+	cut := stderrShown
+	for cut > 0 && !utf8.RuneStart(detail[cut]) {
+		cut--
+	}
+	searchFrom := max(0, cut-len(hiddenToken)+1)
+	searchTo := min(len(detail), cut+len(hiddenToken)-1)
+	if idx := strings.Index(detail[searchFrom:searchTo], hiddenToken); idx >= 0 {
+		cut = searchFrom + idx
+	}
+	return strings.TrimSpace(detail[:cut])
 }

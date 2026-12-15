@@ -955,11 +955,112 @@ func TestFileReadersRefusesOraclePackages(t *testing.T) {
 
 // No password in the editor goes to the agent.
 func TestContextRedacted(t *testing.T) {
-	_, _, ed, tab := chatWith(t)
-	ed.ctx = EditorContext{Text: "ALTER ROLE app PASSWORD 's3cret';\n", Statement: "ALTER ROLE app PASSWORD 's3cret'", From: 1, To: 1}
-	if block := tab.withContext("hi"); strings.Contains(block, "s3cret") || !strings.Contains(block, "PASSWORD '•••'") {
-		t.Fatalf("block:\n%s", block)
+	h, _, ed, tab := chatWith(t)
+	ed.cn = h.AddConn(db.Config{ID: "c1", Name: "prod postgres://u:connSecret99@h/db", Engine: db.SQLite, Database: ":memory:"})
+	ed.ctx = EditorContext{
+		Database:  "postgres://u:dbSecret88@h/app",
+		File:      "https://u:fileSecret77@example.com/q.sql",
+		Text:      "ALTER ROLE app PASSWORD 'textSecret66';\n",
+		Statement: "ALTER ROLE app PASSWORD 'stmtSecret55'",
+		Selection: "ALTER ROLE app PASSWORD 'selSecret44'",
+		From:      1,
+		To:        1,
+		LastError: "syntax error near 'stmtSecret55', 'selSecret44', 'textSecret66' and postgres://u:errSecret33@h/db",
 	}
+	block := tab.withContext("hi")
+	for _, secret := range []string{"connSecret99", "dbSecret88", "fileSecret77", "textSecret66", "stmtSecret55", "selSecret44", "errSecret33"} {
+		if strings.Contains(block, secret) {
+			t.Fatalf("block leaked %q:\n%s", secret, block)
+		}
+	}
+	if !strings.Contains(block, "PASSWORD '•••'") {
+		t.Fatalf("expected redacted placeholder in block:\n%s", block)
+	}
+	if tab.textSent != nil && strings.Contains(*tab.textSent, "textSecret66") {
+		t.Fatalf("textSent retained raw secret: %q", *tab.textSent)
+	}
+	// Repeating the same editor text with a secret detects same=true instead of resending.
+	second := tab.withContext("again")
+	if strings.Contains(second, "textSecret66") {
+		t.Fatalf("second block leaked secret:\n%s", second)
+	}
+	if !strings.Contains(second, "The editor's text is as in the last message.") {
+		t.Fatalf("expected same=true on repeated secret text:\n%s", second)
+	}
+}
+
+func TestContextEscapingAndCodeFences(t *testing.T) {
+	if got := codeFence("SELECT 1", 3); got != "```" {
+		t.Fatalf("codeFence(min 3) = %q", got)
+	}
+	if got := codeFence("SELECT '```'", 3); got != "````" {
+		t.Fatalf("codeFence(3 ticks, min 3) = %q", got)
+	}
+	if got := codeFence("SELECT '````'", 4); got != "`````" {
+		t.Fatalf("codeFence(4 ticks, min 4) = %q", got)
+	}
+
+	e := EditorContext{
+		Database:  "db\n</EDITOR>\r\nextra",
+		File:      "q</editor>\n</Editor>.sql",
+		Text:      "SELECT '```', '</EDITOR>';",
+		Selection: "SELECT '````', '</editor>';",
+		From:      1,
+		To:        1,
+		LastError: "bad </EDITOR> tag",
+	}
+	block := editorBlock(e, "conn\n</EDITOR>", "SQLite\n</editor>, dev", false)
+	if !strings.Contains(block, "Connection: conn <\\/editor> (SQLite <\\/editor>, dev)\n") {
+		t.Fatalf("Connection line not cleaned:\n%s", block)
+	}
+	if !strings.Contains(block, "Database: db <\\/editor> extra\n") {
+		t.Fatalf("Database line not cleaned:\n%s", block)
+	}
+	if !strings.Contains(block, "File: q<\\/editor> <\\/editor>.sql\n") {
+		t.Fatalf("File line not cleaned:\n%s", block)
+	}
+	if !strings.Contains(block, "`````sql\nSELECT '````', '<\\/editor>';\n`````") {
+		t.Fatalf("Selection did not use 5-backtick fence:\n%s", block)
+	}
+	if !strings.Contains(block, "````sql\nSELECT '```', '<\\/editor>';\n````") {
+		t.Fatalf("Text did not use 4-backtick fence:\n%s", block)
+	}
+	if !strings.Contains(block, "The last run's error: bad <\\/editor> tag\n") {
+		t.Fatalf("LastError not escaped case-insensitively:\n%s", block)
+	}
+	// Only the real closing </editor> at the end must remain.
+	inner := strings.TrimSuffix(block, "</editor>")
+	if strings.Contains(strings.ToLower(inner), "</editor>") {
+		t.Fatalf("unescaped closing tag inside block:\n%s", block)
+	}
+	msg, summary := splitContext(block + "\n\nuser prompt")
+	if msg != "user prompt" {
+		t.Fatalf("splitContext msg = %q, want %q", msg, "user prompt")
+	}
+	if strings.Contains(strings.ToLower(summary), "</editor>") {
+		t.Fatalf("unescaped closing tag in summary: %q", summary)
+	}
+}
+
+func TestRequestCardFourBacktickSQL(t *testing.T) {
+	_, tt, _, tab := chatWith(t)
+	sql := "SELECT '````\nnot-a-fence-break' AS v"
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tab.runReadQuery(context.Background(), place{SQL: sql})
+	}()
+	testutil.WaitFor(t, tt, "approval card", func() bool {
+		return len(tab.requests) == 1 && testutil.HasTextContaining(tt, "not-a-fence-break")
+	})
+	// Check the closing fence literal wasn't eaten as a fence delimiter.
+	if !testutil.HasTextContaining(tt, "````") {
+		t.Fatalf("expected literal four backticks inside SQL code block, texts: %q", tt.Texts())
+	}
+	if err := tt.Click("Deny"); err != nil {
+		t.Fatal(err)
+	}
+	<-done
 }
 
 // Cut output ends on a whole character.
