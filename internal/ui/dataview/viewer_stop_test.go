@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"dgopher/internal/audit"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
@@ -229,4 +230,140 @@ func TestApplyStopRollsBackOnPostgres(t *testing.T) {
 	if n != 0 {
 		t.Fatalf("%d rows changed after Stop", n)
 	}
+}
+
+// Releasing a Viewer cancels or closes a late reload's cursor and suppresses
+// post-release callbacks for both reload and apply; TableTab also refuses to
+// end an open transaction while rows are loading.
+func TestViewerReleaseClosesLateCursor(t *testing.T) {
+	t.Run("late reload", func(t *testing.T) {
+		a, tt, tb, _ := openNumbers(t, 200, 10)
+		v := tb.view
+		txCalls, afterCalls := 0, 0
+		origTx := v.source.TxChanged
+		v.source.TxChanged = func(own, inside db.TxState) {
+			txCalls++
+			origTx(own, inside)
+		}
+		v.afterRead = func() { afterCalls++ }
+		recorded := make(chan struct{}, 1)
+		a.AfterRecord = func(e audit.Event) {
+			if e.Kind == audit.KindStatement {
+				select {
+				case recorded <- struct{}{}:
+				default:
+				}
+			}
+		}
+		v.reload()
+		select {
+		case <-recorded:
+		case <-time.After(5 * time.Second):
+			t.Fatal("reload did not run")
+		}
+		a.AfterRecord = nil
+		closeOld := v.Release()
+		closeOld()
+		testutil.WaitFor(t, tt, "late reload finishes", func() bool { return !v.loading })
+		if v.cursor != nil {
+			t.Fatalf("late reload stored cursor after Release: %v", v.cursor)
+		}
+		if txCalls != 0 || afterCalls != 0 {
+			t.Fatalf("post-release reload ran callbacks: txCalls=%d afterCalls=%d", txCalls, afterCalls)
+		}
+		// Calling reload again after Release is a no-op.
+		v.reload()
+		if v.loading {
+			t.Fatal("reload started on a released Viewer")
+		}
+	})
+
+	t.Run("late apply", func(t *testing.T) {
+		a, tt, tb, _ := openNumbers(t, 3, 100)
+		v := tb.view
+		txCalls := 0
+		origTx := v.source.TxChanged
+		v.source.TxChanged = func(own, inside db.TxState) {
+			txCalls++
+			origTx(own, inside)
+		}
+		inApply := make(chan struct{})
+		releaseDone := make(chan struct{})
+		applyAt(t, func(stage string, _ int) {
+			if stage == "finish" {
+				close(inApply)
+				<-releaseDone
+			}
+		})
+		editLabels(t, v, "edited")
+		select {
+		case <-inApply:
+		case <-time.After(5 * time.Second):
+			t.Fatal("apply did not reach finish")
+		}
+		closeCursor := v.Release()
+		closeCursor()
+		close(releaseDone)
+		testutil.WaitFor(t, tt, "late apply finishes", func() bool { return !v.applying })
+		for range 3 {
+			tt.Frame()
+		}
+		if len(a.Errors) != 0 || len(a.Toasts) != 0 || v.loading || txCalls != 0 {
+			t.Fatalf("post-release apply had side effects: errors=%q toasts=%q loading=%v txCalls=%d", a.Errors, a.Toasts, v.loading, txCalls)
+		}
+		// Calling apply again after Release is a no-op.
+		stmts, shown, err := v.changeStatements()
+		if err != nil {
+			t.Fatal(err)
+		}
+		v.apply(stmts, shown)
+		if v.applying {
+			t.Fatal("apply started on a released Viewer")
+		}
+	})
+
+	t.Run("TableTab endOpenTx refused while loading", func(t *testing.T) {
+		a := NewFakeHost(t)
+		file := filepath.Join(t.TempDir(), "n.sqlite")
+		os.WriteFile(file, nil, 0o600)
+		setup, err := db.Open(context.Background(), db.Config{Name: "s", Engine: db.SQLite, Database: file}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		setup.SQL.Exec("CREATE TABLE n (id INTEGER PRIMARY KEY, label TEXT)")
+		setup.SQL.Exec("INSERT INTO n VALUES (1, 'one')")
+		setup.Close()
+		cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file, Commit: db.CommitManual})
+		tt := testutil.NewTester(a.View, 1200, 700)
+		a.Connect(cn, nil)
+		testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
+		tb := NewTableTab(a, cn, "", db.Object{Schema: "main", Name: "n", Kind: db.KindTable, Rows: -1}, PageData)
+		a.AddTab(tb)
+		v := tb.view
+		testutil.WaitFor(t, tt, "rows", func() bool { return v.src.Rows != nil && !v.loading && tb.columns != nil })
+		editLabels(t, v, "uno")
+		testutil.WaitFor(t, tt, "apply", func() bool { return !v.applying && !v.loading && tb.Tx == db.TxOpen })
+
+		v.loading = true
+		tt.Frame()
+		if commitBtn, ok := tt.Access("Commit"); !ok || !commitBtn.Disabled {
+			t.Fatalf("Commit button while loading: ok=%v disabled=%v", ok, commitBtn.Disabled)
+		}
+		if backBtn, ok := tt.Access("Roll Back"); !ok || !backBtn.Disabled {
+			t.Fatalf("Roll Back button while loading: ok=%v disabled=%v", ok, backBtn.Disabled)
+		}
+		for _, cmd := range tb.Commands() {
+			if cmd.Title == "Commit" || cmd.Title == "Roll Back" {
+				t.Fatalf("command %q offered while loading", cmd.Title)
+			}
+		}
+		tb.endOpenTx(true)
+		tb.endOpenTx(false)
+		if tb.ending {
+			t.Fatal("endOpenTx started while loading")
+		}
+		v.loading = false
+		tb.endOpenTx(false)
+		testutil.WaitFor(t, tt, "rollback", func() bool { return tb.Tx == db.TxNone && !tb.ending })
+	})
 }

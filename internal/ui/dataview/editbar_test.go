@@ -2,9 +2,12 @@ package dataview
 
 import (
 	"testing"
+	"time"
 
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // The first change of a cell moves no row: what waits to be applied shows
@@ -62,5 +65,52 @@ func TestEditBarSaysWhyRowsAreReadOnly(t *testing.T) {
 	}
 	if n := tb.view.grid.edits.count(); n != 0 {
 		t.Errorf("Add Row added %d rows to rows that are read-only", n)
+	}
+}
+
+// While an apply is running, Undo, Discard All, and the Discard shortcut are
+// disabled so the pending edits stay put, and Stop remains visible.
+func TestEditBarDisablesUndoDiscardWhileApplying(t *testing.T) {
+	t.Parallel()
+	_, tt, tb, _ := openNumbers(t, 5, 100)
+	v := tb.view
+	v.grid.checkpoint()
+	v.grid.setValue(&v.src, 0, 1, db.Typed("edited"))
+	v.applying = true
+	v.applyStarted = time.Now().Add(-time.Second)
+	defer func() { v.applying = false }()
+	tt.Frame()
+
+	undo, ok := tt.Access("Undo")
+	if !ok || !undo.Disabled {
+		t.Fatalf("Undo while applying: ok=%v disabled=%v", ok, undo.Disabled)
+	}
+	discard, ok := tt.Access("Discard All")
+	if !ok || !discard.Disabled {
+		t.Fatalf("Discard All while applying: ok=%v disabled=%v", ok, discard.Disabled)
+	}
+	if !tt.HasText("Stop") {
+		t.Fatalf("Stop missing while applying: %q", tt.Texts())
+	}
+	if err := tt.Click("Undo"); err == nil {
+		tt.Frame()
+	}
+	if err := tt.Click("Discard All"); err == nil {
+		tt.Frame()
+	}
+	tt.Key(ui.Cmd, ui.KeyR)
+	tt.Frame()
+	if v.grid.edits.count() != 1 || v.reloadAgain {
+		t.Fatalf("edits changed while applying: pending=%d reloadAgain=%v", v.grid.edits.count(), v.reloadAgain)
+	}
+	if !tt.HasText("Stop") {
+		t.Fatalf("Stop vanished while applying: %q", tt.Texts())
+	}
+
+	// Even with 0 pending edits while applying, Stop stays visible.
+	v.grid.edits.clear()
+	tt.Frame()
+	if !tt.HasText("Stop") {
+		t.Fatalf("Stop missing while applying with 0 pending: %q", tt.Texts())
 	}
 }

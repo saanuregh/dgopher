@@ -5,7 +5,6 @@ import (
 	"math"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -66,6 +65,7 @@ type chartPointsKey struct {
 type pieSlice struct {
 	label string
 	v     float64
+	share float64
 }
 
 // Chart is how a result is charted.
@@ -265,82 +265,6 @@ func chartFloat(v any) (float64, bool) {
 	return f, ok && !math.IsNaN(f) && !math.IsInf(f, 0)
 }
 
-// maxTicks bounds the ticks of an axis, whatever its range.
-const maxTicks = 64
-
-// niceTicks returns about n round values covering [lo, hi]: at least two,
-// at most maxTicks, for any finite range.
-func niceTicks(lo, hi float64, n int) []float64 {
-	if math.IsNaN(lo) || math.IsNaN(hi) || math.IsInf(lo, 0) || math.IsInf(hi, 0) {
-		return []float64{0, 1}
-	}
-	if lo > hi {
-		lo, hi = hi, lo
-	}
-	if hi == lo {
-		hi = lo + 1
-	}
-	n = min(max(n, 1), maxTicks-3)
-	// Halving first keeps the width of the widest ranges finite; the floor
-	// keeps a step that float64 can still add to the bounds.
-	raw := (hi/2 - lo/2) * 2 / float64(n)
-	raw = max(raw, max(math.Abs(lo), math.Abs(hi))*1e-12, 1e-300)
-	mag := math.Pow(10, math.Floor(math.Log10(raw)))
-	step := mag
-	for _, m := range []float64{1, 2, 2.5, 5, 10} {
-		if raw <= m*mag {
-			step = m * mag
-			break
-		}
-	}
-	if hi-lo < step {
-		hi = lo + step
-	}
-	// From a tick at or under lo to one at or over hi, so that the axis
-	// holds the highest value under a line of its own. Each tick is its
-	// index times the step, so that no sum stalls on a large value.
-	var out []float64
-	first, last := math.Floor(lo/step), math.Ceil(hi/step-0.001)
-	for k := first; k <= last && len(out) < maxTicks; k++ {
-		if v := k * step; !math.IsInf(v, 0) {
-			out = append(out, v)
-		}
-	}
-	if len(out) < 2 {
-		return []float64{lo, hi}
-	}
-	return out
-}
-
-func fmtNumber(v float64) string {
-	short := func(x float64) string {
-		return strconv.FormatFloat(math.Round(x*10)/10, 'f', -1, 64)
-	}
-	a := math.Abs(v)
-	switch {
-	case a >= 1e9:
-		return short(v/1e9) + "B"
-	case a >= 1e6:
-		return short(v/1e6) + "M"
-	case a >= 1e4:
-		return short(v/1e3) + "k"
-	}
-	return strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64)
-}
-
-func fmtAxisTime(ms float64, span float64) string {
-	t := time.UnixMilli(int64(ms))
-	switch {
-	case span > 2*365*24*3600e3:
-		return t.Format("2006")
-	case span > 60*24*3600e3:
-		return t.Format("Jan 2006")
-	case span > 2*24*3600e3:
-		return t.Format("Jan 2")
-	}
-	return t.Format("15:04")
-}
-
 // View builds a chart of a result, with its controls.
 func View(c *ui.Context, s *Chart, src *Source) {
 	ui.Column(c).Grow(1).Children(func() {
@@ -451,7 +375,11 @@ func histogramBins(pts []chartPoint) []chartPoint {
 	lo, hi := slices.Min(values), slices.Max(values)
 	edges := niceTicks(lo, hi, min(max(int(math.Sqrt(float64(len(values)))), 5), 40))
 	if edges[len(edges)-1] <= hi {
-		edges = append(edges, edges[len(edges)-1]+(edges[1]-edges[0]))
+		step := (edges[1]/2 - edges[0]/2) * 2
+		next := edges[len(edges)-1] + step
+		if !math.IsInf(next, 0) && !math.IsNaN(next) && next > edges[len(edges)-1] {
+			edges = append(edges, next)
+		}
 	}
 	out := make([]chartPoint, len(edges)-1)
 	for i := range out {
@@ -486,18 +414,30 @@ func (s *Chart) pieData(pts []chartPoint) ([]pieSlice, float64) {
 	total := 0.0
 	for _, pt := range pts {
 		if pt.ok[0] && pt.ys[0] > 0 {
-			out = append(out, pieSlice{pt.label, pt.ys[0]})
+			out = append(out, pieSlice{label: pt.label, v: pt.ys[0]})
 			total += pt.ys[0]
 		}
 	}
-	if total > 0 {
+	if len(out) > 0 {
 		sort.SliceStable(out, func(i, j int) bool { return out[i].v > out[j].v })
+		// Scale by the largest value so shares stay finite even if the sum
+		// overflows float64.
+		maxV := out[0].v
+		scaledTotal := 0.0
+		for i := range out {
+			out[i].share = out[i].v / maxV
+			scaledTotal += out[i].share
+		}
 		if len(out) > 8 {
-			other := 0.0
+			other, otherShare := 0.0, 0.0
 			for _, sl := range out[7:] {
 				other += sl.v
+				otherShare += sl.share
 			}
-			out = append(out[:7], pieSlice{"Other", other})
+			out = append(out[:7], pieSlice{label: "Other", v: other, share: otherShare})
+		}
+		for i := range out {
+			out[i].share /= scaledTotal
 		}
 	}
 	s.pieSlices, s.pieTotal, s.pieValid = out, total, true
@@ -510,14 +450,14 @@ func pieView(c *ui.Context, s *Chart, src *Source, col int, pts []chartPoint) {
 	th := c.Theme()
 	pal := widgets.PaletteOf(c)
 	slices, total := s.pieData(pts)
-	if total == 0 {
+	if len(slices) == 0 {
 		ui.Text(c, "A pie needs positive values.").TextColor(pal.Muted).Padding(16)
 		return
 	}
 	ui.Row(c).Grow(1).Padding(16).Gap(24).Children(func() {
 		var parts []string
 		for _, sl := range slices {
-			parts = append(parts, fmt.Sprintf("%s %.0f%%", sl.label, 100*sl.v/total))
+			parts = append(parts, fmt.Sprintf("%s %.0f%%", sl.label, 100*sl.share))
 		}
 		desc := "Pie chart of " + src.Cols[col].Name + ": " + strings.Join(parts, ", ")
 		ui.Box(c).Grow(1).AspectRatio(1).MaxWidth(420).Role(ui.RoleImage).Label(desc).Draw(func(p *ui.Painter, r ui.Rect) {
@@ -526,7 +466,7 @@ func pieView(c *ui.Context, s *Chart, src *Source, col int, pts []chartPoint) {
 			radius := size / 2
 			start := -math.Pi / 2
 			for i, sl := range slices {
-				sweep := sl.v / total * 2 * math.Pi
+				sweep := sl.share * 2 * math.Pi
 				steps := max(2, int(sweep*24))
 				wedge := new(ui.Path).MoveTo(cx, cy)
 				for k := 0; k <= steps; k++ {
@@ -541,10 +481,12 @@ func pieView(c *ui.Context, s *Chart, src *Source, col int, pts []chartPoint) {
 			for _, sl := range slices {
 				edge := new(ui.Path).MoveTo(cx, cy).LineTo(cx+radius*float32(math.Cos(start)), cy+radius*float32(math.Sin(start)))
 				p.StrokePath(edge, 2, th.Background)
-				start += sl.v / total * 2 * math.Pi
+				start += sl.share * 2 * math.Pi
 			}
 			p.Fill(ui.Rect{X: cx - radius*0.55, Y: cy - radius*0.55, W: radius * 1.1, H: radius * 1.1}, th.Background, radius*0.55)
-			p.Text(cx-30, cy-8, fmtNumber(total), 14, th.Text)
+			if center := fmtNumber(total); center != "" {
+				p.Text(cx-30, cy-8, center, 14, th.Text)
+			}
 		})
 		ui.Column(c).Gap(8).Children(func() {
 			ui.Text(c, src.Cols[col].Name).Bold()
@@ -552,7 +494,11 @@ func pieView(c *ui.Context, s *Chart, src *Source, col int, pts []chartPoint) {
 				ui.Row(c).Gap(8).Children(func() {
 					ui.Box(c).Size(10, 10).Radius(2).Background(seriesColor(c, i))
 					ui.Text(c, sl.label).FontSize(widgets.TextBody).SingleLine().MaxWidth(200)
-					ui.Text(c, fmt.Sprintf("%s · %.1f%%", fmtNumber(sl.v), sl.v/total*100)).FontSize(widgets.TextSmall).TextColor(pal.Muted)
+					val := fmt.Sprintf("%.1f%%", sl.share*100)
+					if num := fmtNumber(sl.v); num != "" {
+						val = num + " · " + val
+					}
+					ui.Text(c, val).FontSize(widgets.TextSmall).TextColor(pal.Muted)
 				})
 			}
 		})

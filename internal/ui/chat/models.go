@@ -127,7 +127,7 @@ func (t *Chat) chooseModel(id string, effort agent.Effort) {
 	s.ChatModels = setOrDelete(s.ChatModels, t.provider, id)
 	s.ChatEfforts = setOrDelete(s.ChatEfforts, t.provider, string(effort))
 	t.a.SaveSettings()
-	sess := t.sess
+	sess, gen := t.sess, t.gen
 	if sess == nil {
 		return // the session starts with them
 	}
@@ -144,6 +144,9 @@ func (t *Chat) chooseModel(id string, effort agent.Effort) {
 		}
 		if err != nil {
 			t.a.Post(func() {
+				if gen != t.gen || t.closed {
+					return
+				}
 				t.notices = append(t.notices, notice{text: "Not switched: " + redact.Secrets(err.Error()) + ". It takes effect when the chat starts over.", err: true})
 			})
 		}

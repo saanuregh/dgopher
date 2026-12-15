@@ -376,12 +376,17 @@ func (a *App) testStorageSheet(s *storageSheet) {
 	t := &storageTest{state: testRunning, scope: c.Scope, stop: cancel}
 	s.test = t
 	go func() {
-		defer host.RecoverBackground(a.Post, a.ShowReport, nil)
+		defer cancel()
+		defer host.RecoverBackground(a.Post, a.ShowReport, func() {
+			if s.test == t {
+				t.state, t.title, t.hint, t.raw = testFailed, "Couldn't list "+c.Scope, "Stopped on an internal error.", "Stopped on an internal error."
+			}
+		})
 		started := time.Now()
 		listed, missing, err := listScope(ctx, c)
 		took := time.Since(started)
+		timedOut := errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded)
 		a.Post(func() {
-			cancel()
 			if s.test != t {
 				return // stopped, or tested again
 			}
@@ -392,7 +397,7 @@ func (a *App) testStorageSheet(s *storageSheet) {
 			case err != nil:
 				t.state = testFailed
 				t.raw = redact.Secrets(redact.Error(err.Error(), c.SecretSQL()))
-				if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				if timedOut {
 					t.title = "No answer listing " + c.Scope + " in " + testTimeout.String()
 					break
 				}

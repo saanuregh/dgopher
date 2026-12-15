@@ -71,7 +71,11 @@ func (v *Viewer) queryOnPool(q string, args []any, limit int, then func(cols []s
 	poolOf := v.source.Conn.PoolFor(v.source.Database)
 	cfg, database := v.source.Conn.Config, v.source.Database
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	host.BackgroundResetOnPanic(v.a, func() { then(nil, nil, errors.New("stopped on an internal error")) }, func() func() {
+	host.BackgroundResetOnPanic(v.a, func() {
+		if !v.released {
+			then(nil, nil, errors.New("stopped on an internal error"))
+		}
+	}, func() func() {
 		defer cancel()
 		start := time.Now()
 		var cols []string
@@ -106,7 +110,12 @@ func (v *Viewer) queryOnPool(q string, args []any, limit int, then func(cols []s
 			}
 		}
 		v.a.RecordRun(cfg, audit.KindStatement, database, q, int64(len(out)), time.Since(start), err)
-		return func() { then(cols, out, err) }
+		return func() {
+			if v.released {
+				return
+			}
+			then(cols, out, err)
+		}
 	})
 	return cancel
 }

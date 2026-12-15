@@ -106,29 +106,34 @@ func (t *CollectionTab) apply(plan savePlan) {
 		for _, text := range texts[:res.Applied] {
 			t.a.RecordRun(cfg, audit.KindMongo, database, text, 1, took, nil)
 		}
+		var failedStmt string
 		if err != nil {
-			t.a.RecordRun(cfg, audit.KindMongo, database, strings.Join(texts[res.Applied:], "\n"), 0, took, err)
+			failedStmt = strings.Join(texts[res.Applied:], "\n")
+			t.a.RecordRun(cfg, audit.KindMongo, database, failedStmt, 0, took, err)
 		}
 		return func() {
 			t.saving, t.saveStop = false, nil
-			switch {
-			case err == nil:
+			if err == nil {
 				prevChosen := t.view.chosen()
 				t.edits.clear()
 				t.dropInsertedSelection()
 				t.syncViewSelection(prevChosen, len(t.read), 0)
 				t.a.Toast(fmt.Sprintf("Saved %s to %s", widgets.Count(res.Applied, "change"), t.Title()), "", nil)
 				t.Find()
-			case res.Applied > 0:
+				return
+			}
+			title := "Not saved"
+			if res.Applied > 0 {
 				t.read = t.edits.applySaved(t.read, plan, res.Applied)
 				t.readVer++
 				t.clearDetail()
 				t.view.reset()
 				t.view.set(t.shownDocs(), t.shownKey[0]<<32|t.shownKey[1])
-				t.a.ShowReport(widgets.ErrorReportOf(fmt.Sprintf("%d of %d changes saved", res.Applied, len(plan.edits)), err))
-			default:
-				t.a.ShowReport(widgets.ErrorReportOf("Not saved", err))
+				title = fmt.Sprintf("%d of %d changes saved", res.Applied, len(plan.edits))
 			}
+			r := widgets.ErrorReportOf(title, err)
+			r.Detail = redact.MongoError(r.Detail, failedStmt)
+			t.a.ShowReport(r)
 		}
 	})
 }

@@ -76,8 +76,8 @@ func TestQueryBuilder(t *testing.T) {
 	}
 	want := `SELECT "customers"."name",
        SUM("orders"."total") AS "sum_total"
-FROM "main"."orders" AS "orders"
-JOIN "main"."customers" AS "customers" ON "customers"."id" = "orders"."customer_id"
+FROM "main"."orders" "orders"
+JOIN "main"."customers" "customers" ON "customers"."id" = "orders"."customer_id"
 WHERE "orders"."total" > 5
 GROUP BY "customers"."name"
 ORDER BY "sum_total" DESC
@@ -229,5 +229,44 @@ func TestQueryBuilderKeepsEdits(t *testing.T) {
 	tt.Frame()
 	if a.builder != b || !tt.HasText("Discard your changes?") {
 		t.Fatalf("an edited builder closed: %q", tt.Texts())
+	}
+}
+
+// Oracle rejects AS on table aliases; QueryBuilder omits AS on table aliases
+// while keeping AS on column aliases.
+func TestQueryBuilderOracleNoAS(t *testing.T) {
+	t.Parallel()
+	a := newQBHost(t)
+	cn := a.AddConn(db.Config{ID: "ora", Name: "ora", Engine: db.Oracle, Host: "localhost", Database: "FREEPDB1"})
+	cn.Store = &db.DB{Config: cn.Config, Dialect: db.DialectOf(db.Oracle)}
+	b := &Dialog{
+		conn: cn,
+		tables: []*qbTable{
+			{
+				schema: "HR", name: "ORDERS", alias: "ORDERS",
+				cols: []db.Column{{Name: "ID"}, {Name: "CUSTOMER_ID"}, {Name: "TOTAL"}},
+			},
+			{
+				schema: "HR", name: "CUSTOMERS", alias: "CUSTOMERS",
+				cols: []db.Column{{Name: "ID"}, {Name: "NAME"}},
+				on:   []qbOn{{column: "ID", other: "ORDERS.CUSTOMER_ID"}},
+			},
+		},
+		columns: []qbColumn{
+			{label: "CUSTOMERS.NAME"},
+			{label: "ORDERS.TOTAL", agg: "sum"},
+		},
+	}
+	got, err := b.sql()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `SELECT "CUSTOMERS"."NAME",
+       SUM("ORDERS"."TOTAL") AS "sum_TOTAL"
+FROM "HR"."ORDERS" "ORDERS"
+JOIN "HR"."CUSTOMERS" "CUSTOMERS" ON "CUSTOMERS"."ID" = "ORDERS"."CUSTOMER_ID"
+GROUP BY "CUSTOMERS"."NAME"`
+	if got != want {
+		t.Fatalf("built\n%s\nwant\n%s", got, want)
 	}
 }

@@ -101,7 +101,11 @@ func (r *Tab) background(b *bulkDialog, job string, work func(ctx context.Contex
 
 // countKeys counts the keys matching the pattern, naming a few.
 func (r *Tab) countKeys(b *bulkDialog) {
-	kv, pattern := r.conn.KV(), b.pattern
+	kv, cfg, pattern := r.conn.KV(), r.conn.Config, b.pattern
+	if kv == nil {
+		b.err = cfg.Name + " is not connected."
+		return
+	}
 	r.background(b, "", func(ctx context.Context) func() {
 		n, sample, err := kv.CountMatching(ctx, pattern, sampleKeys)
 		return func() {
@@ -127,8 +131,17 @@ func (r *Tab) deleteKeys(b *bulkDialog) {
 		v.Reasons = append(v.Reasons, "The pattern matches every key of the database.")
 	}
 	preview := "UNLINK each key matching " + pattern + "\n\n" + strings.Join(b.sample, "\n")
+	logged := "UNLINK keys matching " + pattern
+	refused := func(why string) { b.err = why }
 	run := func() {
-		kv := r.conn.KV()
+		kv, cfg := r.conn.KV(), r.conn.Config
+		if kv == nil {
+			b.err = cfg.Name + " is not connected."
+			return
+		}
+		if r.refuseIfBlocked(safety.ReviewRedis(&cfg, kv, []string{"UNLINK", pattern}), logged, refused) {
+			return
+		}
 		job := fmt.Sprintf("Deleting the keys matching %s on %s: stopping it keeps the deletions made so far.", pattern, cfg.Name)
 		r.background(b, job, func(ctx context.Context) func() {
 			start := time.Now()
@@ -149,8 +162,8 @@ func (r *Tab) deleteKeys(b *bulkDialog) {
 	}
 	r.guardedRun(guardedCommand{
 		verdict: v,
-		logged:  "UNLINK keys matching " + pattern,
-		refused: func(why string) { b.err = why },
+		logged:  logged,
+		refused: refused,
 		title:   fmt.Sprintf("Delete %s keys from %s?", widgets.HumanCount(n), cfg.Name),
 		action:  "Delete",
 		preview: preview,
@@ -169,6 +182,10 @@ func (r *Tab) chooseExport(b *bulkDialog) {
 
 func (r *Tab) exportKeys(b *bulkDialog) {
 	kv, cfg, pattern, path := r.conn.KV(), r.conn.Config, b.pattern, b.path
+	if kv == nil {
+		b.err = cfg.Name + " is not connected."
+		return
+	}
 	job := fmt.Sprintf("Exporting the keys matching %s of %s: stopping it removes the file it is writing.", pattern, cfg.Name)
 	r.background(b, job, func(ctx context.Context) func() {
 		start := time.Now()
@@ -236,36 +253,45 @@ func (r *Tab) readImport(b *bulkDialog, path string) {
 	})
 }
 
+// reviewImportCommands checks every distinct command kind an import runs.
+func reviewImportCommands(cfg *db.Config, kv *db.KV, dumps []db.KeyDump, replace bool) (v safety.Verdict, kinds []string, logged string) {
+	for _, d := range dumps {
+		for _, args := range db.ImportCommands(d, replace) {
+			if slices.Contains(kinds, args[0]) {
+				continue
+			}
+			kinds = append(kinds, args[0])
+			cv := safety.ReviewRedis(cfg, kv, args)
+			if cv.Blocked != "" {
+				return cv, kinds, redact.Redis(args)
+			}
+			v.Add(cv)
+		}
+	}
+	return v, kinds, logged
+}
+
 // importKeys writes the file's keys, once the policy and, where it asks,
 // the user agree.
 func (r *Tab) importKeys(b *bulkDialog) {
 	cfg := r.conn.Config
 	// Every kind of command the import runs, as the policy weighs them.
-	var v safety.Verdict
-	var kinds []string
-	var logged string
-review:
-	for _, d := range b.dumps {
-		for _, args := range db.ImportCommands(d, b.replace) {
-			if slices.Contains(kinds, args[0]) {
-				continue
-			}
-			kinds = append(kinds, args[0])
-			kv := safety.ReviewRedis(&cfg, r.conn.KV(), args)
-			if kv.Blocked != "" {
-				v, logged = kv, redact.Redis(args)
-				break review
-			}
-			v.Add(kv)
-		}
-	}
+	v, kinds, logged := reviewImportCommands(&cfg, r.conn.KV(), b.dumps, b.replace)
 	if b.replace {
 		v.Confirm = true
 		v.Reasons = append(v.Reasons, "Keys there already are deleted, then written as the file holds them.")
 	}
 	dumps, replace, path := b.dumps, b.replace, b.path
+	refused := func(why string) { b.err = why }
 	run := func() {
-		kv := r.conn.KV()
+		kv, cfg := r.conn.KV(), r.conn.Config
+		if kv == nil {
+			b.err = cfg.Name + " is not connected."
+			return
+		}
+		if rv, _, blockedCmd := reviewImportCommands(&cfg, kv, dumps, replace); r.refuseIfBlocked(rv, blockedCmd, refused) {
+			return
+		}
 		job := fmt.Sprintf("Importing the keys of %s into %s: stopping it keeps the keys written so far.", filepath.Base(path), cfg.Name)
 		r.background(b, job, func(ctx context.Context) func() {
 			start := time.Now()
@@ -288,7 +314,7 @@ review:
 	r.guardedRun(guardedCommand{
 		verdict: v,
 		logged:  logged,
-		refused: func(why string) { b.err = why },
+		refused: refused,
 		title:   fmt.Sprintf("Import %s keys into %s?", widgets.HumanCount(int64(len(dumps))), cfg.Name),
 		action:  "Import",
 		preview: strings.Join(kinds, ", ") + " from " + path,

@@ -36,7 +36,7 @@ func BackgroundResetOnPanic(h connection.Runner, reset func(), work func() func(
 	h.Background(func() func() {
 		returned := false
 		defer func() {
-			if !returned {
+			if !returned && reset != nil {
 				h.Post(reset)
 			}
 		}()

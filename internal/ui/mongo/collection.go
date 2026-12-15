@@ -375,7 +375,7 @@ func (t *CollectionTab) runFind(f findArgs, op mongosh.Op) {
 			}
 			t.loading = false
 			if err != nil {
-				t.loadErr = err.Error()
+				t.loadErr = redact.MongoError(err.Error(), op.Text)
 				closeCursorAsync(t.a, res.Cursor)
 				return
 			}
@@ -429,7 +429,7 @@ func (t *CollectionTab) fetch(all bool) {
 		return
 	}
 	t.loading, t.fetchingAll = true, all
-	gen, cur, fetchFn := t.readGen, t.cursor, t.fetchPage
+	gen, cur, fetchFn, opText := t.readGen, t.cursor, t.fetchPage, t.findOp(t.found).Text
 	host.BackgroundResetOnPanic(t.a, func() {
 		if gen == t.readGen {
 			t.loading, t.fetchingAll = false, false
@@ -453,7 +453,7 @@ func (t *CollectionTab) fetch(all bool) {
 			}
 			t.loading = false
 			if err != nil {
-				t.loadErr, t.fetchingAll = err.Error(), false
+				t.loadErr, t.fetchingAll = redact.MongoError(err.Error(), opText), false
 				return
 			}
 			prevRead, prevReadVer, prevChosen := len(t.read), t.readVer, t.view.chosen()

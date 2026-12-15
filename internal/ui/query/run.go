@@ -549,32 +549,42 @@ func (q *Tab) runReviewed(v safety.Verdict, reviewed, run []safety.Statement, st
 // rerun runs a result's statement again, for a refresh of a statement
 // that writes: always once confirmed, as DBeaver does, since it writes
 // again.
-func (q *Tab) rerun(s safety.Statement) {
-	if q.closed || q.Running || q.refuseWhileSizing() || q.refuseWhileResultsWork() {
+func (q *Tab) rerun(res *result) {
+	if res == nil || q.closed || q.Running || q.refuseWhileSizing() || q.refuseWhileResultsWork() || q.refuseAnotherConnection() {
 		return
 	}
 	q.extensionsAsked = false
+	q.chartSkipped()
+	var cl *cell
+	if nb := q.nb; nb != nil {
+		cl = nb.cellOf(res)
+		if cl == nil {
+			return
+		}
+		nb.queue, nb.allStartedAt = nil, time.Time{}
+		nb.focusCell(cl)
+		nb.bindCell(cl)
+	}
 	q.settlePending(q.replaced(RunStatement), func() {
-		cfg := &q.Conn.Config
+		if q.closed || q.Running || q.refuseWhileSizing() || q.refuseWhileResultsWork() || q.refuseAnotherConnection() {
+			return
+		}
+		if cl == nil && q.nb != nil || !q.resumeCell(cl) {
+			return
+		}
+		s := res.stmt
 		s.Start = -1 // the editor's text may have moved since the run
-		if q.refuseEndingOthersTx([]safety.Statement{s}) {
+		stmts := []safety.Statement{s}
+		v, ok := q.review(stmts)
+		if !ok {
+			if q.nb != nil && q.nb.running == cl {
+				q.nb.running = nil
+			}
 			return
 		}
-		v := reviewSQL(cfg, []safety.Statement{s}, q.a.StorageSigner(q.Conn))
-		q.warnImplicitCommits(&v, []safety.Statement{s})
-		q.warnUncounted(&v, []safety.Statement{s})
-		if v.Blocked != "" {
-			q.a.RecordBlocked(q.Conn, v.Blocked, s.SQL)
-			q.note(v.Blocked, "", true)
-			q.a.ShowError("Not allowed", v.Blocked)
-			return
-		}
+		v.Confirm = true
 		v.Reasons = append(v.Reasons, "Refreshing runs the statement again: "+verbLabel(s.Analysis.Verb)+" changes the database again.")
-		preview := s.SQL + ";"
-		if s.Shown != "" {
-			preview += "\n-- " + s.Shown
-		}
-		title := fmt.Sprintf("Run the statement again on %s?", cfg.Name)
-		q.a.AskConfirm(q.Conn, v, title, "Run", preview, func() { q.execute([]safety.Statement{s}, v.Writes, nil, nil) })
+		q.newTab = false
+		q.runReviewed(v, stmts, stmts, []int{-1}, nil, nil)
 	})
 }

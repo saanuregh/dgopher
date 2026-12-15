@@ -2,6 +2,7 @@ package redis
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -24,6 +25,8 @@ type keyScanner struct {
 	keySet     map[string]bool
 	cursor     db.ScanPos
 	scanning   bool
+	scanGen    int
+	scanCancel context.CancelFunc
 	scanDone   bool
 	scanErr    string
 	dbsize     int64
@@ -40,7 +43,17 @@ type keyTree struct {
 	treeSep      string              // the separator it was built with
 }
 
+func (r *Tab) cancelScan() {
+	r.scanGen++
+	if r.scanCancel != nil {
+		r.scanCancel()
+		r.scanCancel = nil
+	}
+	r.scanning = false
+}
+
 func (r *Tab) rescan() {
+	r.cancelScan()
 	r.keys, r.keySet, r.cursor, r.scanDone, r.scanErr = nil, map[string]bool{}, db.ScanPos{}, false, ""
 	r.children, r.folderCounts, r.treeKey = nil, nil, -1
 	r.scan()
@@ -52,15 +65,25 @@ var scanTimeout = 30 * time.Second
 // scan reads the next keys, a thousand at a time, without blocking the
 // server as KEYS would.
 func (r *Tab) scan() {
-	if r.scanning || r.scanDone {
+	if r.closed || r.scanning || r.scanDone {
+		return
+	}
+	kv := r.conn.KV()
+	if kv == nil {
 		return
 	}
 	r.scanning = true
-	kv := r.conn.KV()
+	gen := r.scanGen
 	cursor, pattern := r.cursor, r.pattern
 	typ := typeOf(r.typeFilter, r.conn.Config.Engine)
-	host.BackgroundResetOnPanic(r.a, func() { r.scanning = false }, func() func() {
-		ctx, cancel := context.WithTimeout(context.Background(), scanTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), scanTimeout)
+	r.scanCancel = cancel
+	host.BackgroundResetOnPanic(r.a, func() {
+		if gen != r.scanGen {
+			return
+		}
+		r.scanning, r.scanCancel = false, nil
+	}, func() func() {
 		defer cancel()
 		var found []string
 		var done bool
@@ -74,11 +97,18 @@ func (r *Tab) scan() {
 			}
 		}
 		// Counted apart: the scan may have used up its time.
-		sizeCtx, cancelSize := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancelSize()
-		size, sizeErr := kv.DBSize(sizeCtx)
+		var size int64
+		var sizeErr error
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			sizeCtx, cancelSize := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancelSize()
+			size, sizeErr = kv.DBSize(sizeCtx)
+		}
 		return func() {
-			r.scanning = false
+			if gen != r.scanGen {
+				return
+			}
+			r.scanning, r.scanCancel = false, nil
 			r.dbsize, r.dbsizeErr = size, ""
 			if sizeErr != nil {
 				r.dbsizeErr = sizeErr.Error()

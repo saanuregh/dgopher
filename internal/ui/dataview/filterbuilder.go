@@ -31,6 +31,8 @@ func FilterOpLabels() []string {
 	return lists.Map(FilterOps, func(o FilterOp) string { return o.Label })
 }
 
+func isListOp(op string) bool { return op == "in" || op == "notin" }
+
 // filterBuilder builds the filter of the rows from conditions chosen
 // rather than typed: a column, an operator and a value each.
 type filterBuilder struct {
@@ -92,7 +94,7 @@ func (v *Viewer) newFilterBuilder() *filterBuilder {
 		}
 		bc := FilterCond{Column: v.src.Cols[f.col].Name, Op: FilterOps[op].Label, sql: f.sql}
 		vals := lists.Map(f.cond.vals, func(x any) string { return db.Display(x) })
-		if f.cond.op == "in" {
+		if isListOp(f.cond.op) {
 			bc.Value = strings.Join(vals, ", ")
 		} else if len(vals) > 0 {
 			bc.Value = vals[0]
@@ -140,7 +142,7 @@ func CondsSQL(e db.Engine, orJoined bool, conds []FilterCond, expr func(column s
 		}
 		c := rowCond{op: op.Op}
 		switch {
-		case op.Op == "in" || op.Op == "notin":
+		case isListOp(op.Op):
 			for _, s := range strings.Split(bc.Value, ",") {
 				if s = strings.TrimSpace(s); s != "" {
 					c.vals = append(c.vals, typedFilterValue(s))
@@ -151,7 +153,7 @@ func CondsSQL(e db.Engine, orJoined bool, conds []FilterCond, expr func(column s
 		case op.Values == 1:
 			c.vals = []any{typedFilterValue(strings.TrimSpace(bc.Value))}
 		}
-		if op.Values > 0 && (strings.TrimSpace(bc.Value) == "" || op.Values == 2 && strings.TrimSpace(bc.To) == "") {
+		if op.Values > 0 && (strings.TrimSpace(bc.Value) == "" || op.Values == 2 && strings.TrimSpace(bc.To) == "" || isListOp(op.Op) && len(c.vals) == 0) {
 			return "", errors.New("enter a value for " + bc.Column)
 		}
 		sql := db.ConditionSQL(e, col, c.op, c.vals)
@@ -219,7 +221,7 @@ func (v *Viewer) builderView(c *ui.Context) {
 				ui.Select(c, &bc.Op, ops).Label("Operator").Width(130)
 				if op.Values > 0 {
 					placeholder := "value"
-					if op.Op == "in" {
+					if isListOp(op.Op) {
 						placeholder = "a, b, c"
 					}
 					submitted = ui.TextInput(c, &bc.Value).Placeholder(placeholder).Font(widgets.MonoFont).FontSize(widgets.TextBody).Grow(1).Label("Value").Submitted() || submitted

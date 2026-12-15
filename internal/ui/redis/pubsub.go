@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"dgopher/internal/audit"
 	"dgopher/internal/db"
@@ -14,8 +15,25 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// pubSubKeep is how many messages the panel keeps, the latest.
-const pubSubKeep = 5000
+const (
+	// pubSubKeep is how many messages the panel keeps, the latest.
+	pubSubKeep = 5000
+	// pubSubMsgMax is how much of a Pub/Sub message is kept, matching monitorLineMax.
+	pubSubMsgMax = 4 << 10
+)
+
+// capPubSubMessage truncates s to at most maxBytes on a UTF-8 rune boundary
+// with a trailing ellipsis so large Pub/Sub payloads are not retained whole.
+func capPubSubMessage(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && maxBytes-cut < utf8.UTFMax && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
+}
 
 // subscribe and monitor are the server's, replaced in tests.
 var (
@@ -59,9 +77,13 @@ func (r *Tab) listenTo(names string) {
 	if len(channels)+len(patterns) == 0 || p.cancel != nil {
 		return
 	}
+	kv, cfg := r.conn.KV(), r.conn.Config
+	if kv == nil {
+		p.err = cfg.Name + " is not connected."
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	p.cancel, p.err, p.resume, p.listening = cancel, "", false, strings.Join(strings.Fields(names), " ")
-	kv, cfg := r.conn.KV(), r.conn.Config
 	messages := feed[db.PubSubMessage]{keep: pubSubKeep}
 	go func() {
 		defer host.RecoverBackground(r.a.Post, r.a.ShowReport, func() { p.cancel = nil })
@@ -72,7 +94,10 @@ func (r *Tab) listenTo(names string) {
 			r.a.Post(func() { p.messages = keepLatest(p.messages, batch, pubSubKeep) })
 		})
 		start := time.Now()
-		err := subscribe(kv, ctx, channels, patterns, messages.add)
+		err := subscribe(kv, ctx, channels, patterns, func(m db.PubSubMessage) {
+			m.Message = capPubSubMessage(m.Message, pubSubMsgMax)
+			messages.add(m)
+		})
 		stopped := ctx.Err() != nil
 		r.a.RecordRun(cfg, audit.KindCommand, cfg.Database, "SUBSCRIBE "+strings.Join(append(channels, patterns...), " "), -1, time.Since(start), err)
 		r.a.Post(func() {

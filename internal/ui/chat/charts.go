@@ -59,7 +59,7 @@ func (t *Chat) chartInEditor(ctx context.Context, args chartArgs) (agent.ToolRes
 	r := &request{id: fmt.Sprintf("chart-%d", t.nextID.Add(1)), sql: sql, answer: make(chan decision, 1)}
 	noRows := false
 	connID := ""
-	refusal, err := onMain(ctx, t.a.Post, func() string {
+	refusal, err := onMainTool(t, ctx, func() string {
 		cn := t.conn()
 		if cn == nil || !cn.Config.Engine.IsSQL() {
 			return "the editor has no SQL connection"
@@ -80,6 +80,7 @@ func (t *Chat) chartInEditor(ctx context.Context, args chartArgs) (agent.ToolRes
 		return ""
 	})
 	if err != nil {
+		t.a.Post(func() { t.answer(r, deny, "") })
 		return agent.ToolResult{}, err
 	}
 	if refusal != "" {
@@ -95,7 +96,7 @@ func (t *Chat) chartInEditor(ctx context.Context, args chartArgs) (agent.ToolRes
 		return agent.ToolResult{}, ctx.Err()
 	}
 	got := make(chan ChartResult, 1)
-	why, err := onMain(ctx, t.a.Post, func() string {
+	why, err := onMainTool(t, ctx, func() string {
 		cur := t.conn()
 		if cur == nil || !cur.Config.Engine.IsSQL() {
 			return "the editor has no SQL connection"

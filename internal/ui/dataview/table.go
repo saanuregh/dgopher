@@ -170,7 +170,7 @@ func (t *TableTab) loadMeta(then func()) {
 			}
 		}
 		return func() {
-			if gen != t.metaGen {
+			if t.closed || gen != t.metaGen {
 				return
 			}
 			if err != nil {
@@ -191,13 +191,13 @@ func (t *TableTab) loadMeta(then func()) {
 }
 
 // endOpenTx commits or rolls back the open transaction, when one is open
-// that can: a failed one only rolls back, none ends while changes are
-// being applied, and another session's is refused.
+// that can: a failed one only rolls back, none ends while the tab is
+// busy, and another session's is refused.
 func (t *TableTab) endOpenTx(commit bool) {
 	if t.RefuseEndInside(t.a, commit) {
 		return
 	}
-	if t.Tx == db.TxNone || t.view.applying || commit && t.Tx != db.TxOpen {
+	if t.Tx == db.TxNone || t.Busy() || commit && t.Tx != db.TxOpen {
 		return
 	}
 	t.endTx(commit)
@@ -309,7 +309,7 @@ func (t *TableTab) View(c *ui.Context) {
 			})
 			if t.InTx() || t.Conn.Config.Engine.Transactions() && t.Conn.Config.ManualCommit() {
 				ui.Divider(c).Margin(0, 4)
-				t.EndButtons(c, &t.Conn.Config, widgets.When(t.view.applying, "The changes are being written"), t.endOpenTx)
+				t.EndButtons(c, &t.Conn.Config, t.busyWhy(), t.endOpenTx)
 			}
 		})
 		switch t.Page {
@@ -481,6 +481,9 @@ func (t *TableTab) editStructure() {
 		}
 		return func() {
 			t.readingDesign = false
+			if t.closed {
+				return
+			}
 			if err != nil {
 				t.a.ShowReport(widgets.ErrorReportOf("Could not read the structure of "+obj.Name, err))
 				return

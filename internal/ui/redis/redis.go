@@ -24,6 +24,7 @@ type Tab struct {
 
 	newKey *newKeyForm
 	bulk   *bulkDialog
+	closed bool
 
 	split float32
 	// panelH is the height of the panel under the keys, and viewH that
@@ -89,8 +90,13 @@ func (r *Tab) Mark() string { return "" }
 func (r *Tab) Busy() bool { return r.file != nil }
 
 func (r *Tab) Close() {
+	r.closed = true
+	r.cancelScan()
 	if r.file != nil {
 		r.file.cancel()
+	}
+	if r.bulk != nil && r.bulk.cancel != nil {
+		r.bulk.cancel()
 	}
 	for _, cancel := range []context.CancelFunc{r.monitor.cancel, r.memory.cancel, r.pubsub.cancel} {
 		if cancel != nil {

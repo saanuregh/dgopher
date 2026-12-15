@@ -137,3 +137,27 @@ func TestFilterClearAppears(t *testing.T) {
 	v.clearFilters(-1)
 	testutil.WaitFor(t, tt, "the button gone", func() bool { _, ok := tt.Find(clear); return !ok })
 }
+
+// Comma-only values for "is one of" and "is not one of" are rejected instead
+// of producing invalid IN () / NOT IN (), while trailing or extra commas in
+// non-empty lists still work.
+func TestFilterBuilderCommaOnlyIn(t *testing.T) {
+	t.Parallel()
+	expr := func(col string) (string, bool) { return `"` + col + `"`, true }
+	for _, op := range []string{"is one of", "is not one of"} {
+		for _, val := range []string{"", ",", " , , "} {
+			got, err := CondsSQL(db.SQLite, false, []FilterCond{{Column: "label", Op: op, Value: val}}, expr)
+			if err == nil {
+				t.Errorf("CondsSQL(%q, %q) = %q, want error", op, val, got)
+			} else if err.Error() != "enter a value for label" {
+				t.Errorf("CondsSQL(%q, %q) err = %q, want %q", op, val, err.Error(), "enter a value for label")
+			}
+		}
+	}
+	if got, err := CondsSQL(db.SQLite, false, []FilterCond{{Column: "label", Op: "is one of", Value: "pen, , ink,"}}, expr); err != nil || got != `"label" IN ('pen', 'ink')` {
+		t.Fatalf("non-empty in with extra commas: got %q, err %v", got, err)
+	}
+	if got, err := CondsSQL(db.SQLite, false, []FilterCond{{Column: "label", Op: "is not one of", Value: "a, , b,"}}, expr); err != nil || got != `("label" NOT IN ('a', 'b') OR "label" IS NULL)` {
+		t.Fatalf("non-empty notin with extra commas: got %q, err %v", got, err)
+	}
+}

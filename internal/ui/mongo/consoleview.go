@@ -8,6 +8,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/keymap"
 	"dgopher/internal/mongosh"
+	"dgopher/internal/redact"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -138,7 +139,7 @@ func (t *ConsoleTab) resultsView(c *ui.Context) {
 		ui.ScrollHorizontal(c.Key("result-pills")).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 			ui.Row(c).Gap(2).Children(func() {
 				for i, res := range t.results {
-					if widgets.Pill(c.Key("result"+strconv.Itoa(i)), res.title(), i == t.shown).Tooltip(widgets.OneLine(res.op.Text, 200)).Clicked() {
+					if widgets.Pill(c.Key("result"+strconv.Itoa(i)), res.title(), i == t.shown).Tooltip(widgets.OneLine(redact.Mongo(res.op.Text), 200)).Clicked() {
 						t.shown = i
 					}
 				}

@@ -92,6 +92,31 @@ func (a *App) focusedWindow() *window {
 	return a.main
 }
 
+// withCurrent runs fn with w as the current window, restoring the window
+// being drawn when called during a frame.
+func (a *App) withCurrent(w *window, fn func()) {
+	a.current = w
+	defer func() {
+		if a.drawing != nil {
+			a.current = a.drawing
+		}
+	}()
+	fn()
+}
+
+// windowOf returns the window whose system window is native, or the
+// focused window when native is nil or not among the app's windows.
+func (a *App) windowOf(native *mygo.Window) *window {
+	if native != nil {
+		for _, w := range a.windows {
+			if w.native == native {
+				return w
+			}
+		}
+	}
+	return a.focusedWindow()
+}
+
 // everyTab yields the tabs of every window, with their window.
 func (a *App) everyTab() iter.Seq2[*window, widgets.Tab] {
 	return func(yield func(*window, widgets.Tab) bool) {
@@ -171,23 +196,27 @@ func (a *App) dropEmptyGroup(w *window, g *panes.Group) {
 }
 
 // moveToWindow moves a tab to a window, in front there; nil makes a new
-// window for it.
-func (a *App) moveToWindow(t widgets.Tab, to *window) {
+// window for it. It returns the destination window, or nil when the tab
+// was already gone.
+func (a *App) moveToWindow(t widgets.Tab, to *window) *window {
 	if !slices.ContainsFunc(a.windows, func(w *window) bool { return w.holds(t) }) {
-		return // closed since the move was asked
+		return nil // closed since the move was asked
 	}
 	if to == nil {
 		to = a.openWindow()
 	}
 	from, _, _, ok := a.removeTab(t)
 	if !ok {
-		return
+		return nil
 	}
 	to.tabs().Add(t)
-	a.current = to
+	if a.drawing == nil {
+		a.current = to
+	}
 	if to != from {
 		to.raise()
 	}
+	return to
 }
 
 // followMaximized keeps w.maximized in step with its system window, for
@@ -211,9 +240,8 @@ func (a *App) tearOut(from *window, t widgets.Tab, at ui.Point) {
 	if from != a.main && from.tabCount() == 1 {
 		return
 	}
-	a.moveToWindow(t, nil)
-	to := a.current
-	if to == from || !to.holds(t) || from.native == nil || to.native == nil {
+	to := a.moveToWindow(t, nil)
+	if to == nil || to == from || !to.holds(t) || from.native == nil || to.native == nil {
 		return // closed since, or no system windows, as in tests
 	}
 	// The pointer over the new window's tab bar, where it let go. Where

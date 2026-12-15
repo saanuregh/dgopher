@@ -154,8 +154,16 @@ type fileFields struct {
 	// DiskConflict says why the file is not saved as typed: it changed or
 	// went on disk since the editor read it, as by a git pull.
 	DiskConflict string
-	watch        FileWatch
-	watchedPath  string
+	// diskReadable caches whether Path can be read for conflictBar's Reload
+	// button, refreshed off the main thread so drawing never hits the disk.
+	diskReadable      bool
+	diskCheckPath     string
+	diskCheckConflict string
+	diskCheckAt       time.Time
+	diskChecking      bool
+	diskCheckGen      int
+	watch             FileWatch
+	watchedPath       string
 	// named is the connection the file's header names, as namedConnection last
 	// read it from namedText.
 	named, namedText string

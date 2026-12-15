@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -485,5 +486,57 @@ func TestDownloadShowsEachStep(t *testing.T) {
 	defer mu.Unlock()
 	if !slices.EqualFunc(calls, [][]string{{"httpfs"}, {"aws"}}, slices.Equal) {
 		t.Fatalf("installs %q", calls)
+	}
+}
+
+// A panic inside downloadExtensions resets the dialog to extensionsFailed and
+// cancels its timeout context.
+func TestExtensionsPanicResetsDialog(t *testing.T) {
+	duckhome.Isolate(t)
+	ctxCh := make(chan context.Context, 1)
+	old := installExtensions
+	installExtensions = func(ctx context.Context, _ *sql.DB, _ []string) error {
+		ctxCh <- ctx
+		panic("boom-ext")
+	}
+	t.Cleanup(func() { installExtensions = old })
+
+	a := newTestAppOn(t, storetest.MemorySecrets())
+	tt := testutil.NewTester(a.view, 1200, 800)
+	cn := filesConn(a)
+	connectNow(t, a, tt, cn)
+	a.askExtensions(cn, []string{"httpfs"}, "Run", func() {})
+	x := a.dialogSlots.extensions
+	a.downloadExtensions(x)
+
+	testutil.WaitFor(t, tt, "failed stage", func() bool { return x.stage == extensionsFailed && a.frontAlert() != nil })
+	ctx := <-ctxCh
+	if ctx.Err() == nil {
+		t.Fatal("downloadExtensions did not cancel ctx on panic")
+	}
+}
+
+// A panic inside bucket listing marks the listing done with an error and
+// cancels its context.
+func TestBucketListPanicResetsListing(t *testing.T) {
+	ctxCh := make(chan context.Context, 1)
+	old := listBucket
+	listBucket = func(ctx context.Context, _ cloudstorage.Credential, _, _ string, _ *atomic.Int64) (bucketPage, error) {
+		ctxCh <- ctx
+		panic("boom-list")
+	}
+	t.Cleanup(func() { listBucket = old })
+
+	a := newTestAppOn(t, storetest.MemorySecrets())
+	tt := testutil.NewTester(a.view, 1000, 700)
+	p := a.projects[0]
+	c := cloudstorage.Credential{ID: "lake", Name: "Lake", Kind: cloudstorage.S3, Scope: "s3://lake/", SignIn: cloudstorage.AWSChain}
+	key := bucketKey{project: p.Dir, cred: c.ID, prefix: c.Scope}
+	l := a.listing(p, c, key)
+
+	testutil.WaitFor(t, tt, "listing done on panic", func() bool { return l.done && l.err != nil })
+	ctx := <-ctxCh
+	if ctx.Err() == nil {
+		t.Fatal("listing did not cancel ctx on panic")
 	}
 }

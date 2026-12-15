@@ -153,7 +153,12 @@ func (a *App) downloadExtensions(x *extensionAsk) {
 	x.stop = cancel
 	started := time.Now()
 	go func() {
-		defer host.RecoverBackground(a.Post, a.ShowReport, nil)
+		defer cancel()
+		defer host.RecoverBackground(a.Post, a.ShowReport, func() {
+			if a.dialogSlots.extensions == x {
+				x.stage, x.err = extensionsFailed, errors.New("stopped on an internal error")
+			}
+		})
 		err := install(ctx, func(i int) {
 			a.Post(func() {
 				if a.dialogSlots.extensions == x {
@@ -170,7 +175,6 @@ func (a *App) downloadExtensions(x *extensionAsk) {
 			loaded, problems = a.reloadSecrets(ctx, reload)
 		}
 		a.Post(func() {
-			cancel()
 			var stmts []string
 			for _, n := range names {
 				stmts = append(stmts, "INSTALL "+n, "LOAD "+n)

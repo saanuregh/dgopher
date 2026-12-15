@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net"
 	"runtime"
 	"slices"
@@ -497,7 +498,11 @@ func (f *connForm) readServerCertificate(a *App, cfg db.Config) {
 	f.pinRead = pinRead{run: run, reading: true, started: time.Now(), where: where, from: serverAddress(&cfg)}
 	known := a.knownHosts()
 	go func() {
-		defer host.RecoverBackground(a.Post, a.ShowReport, nil)
+		defer host.RecoverBackground(a.Post, a.ShowReport, func() {
+			if f.pinRead.run == run {
+				f.pinRead.reading, f.pinRead.err = false, errors.New("stopped on an internal error")
+			}
+		})
 		// The SSH tunnel's secrets, as a connect reads them.
 		a.loadSecrets(&cfg)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

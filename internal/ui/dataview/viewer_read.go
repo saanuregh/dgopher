@@ -130,6 +130,9 @@ func (v *Viewer) selectSQL() string {
 
 // reload reads the first page of rows anew.
 func (v *Viewer) reload() {
+	if v.released {
+		return
+	}
 	if v.loading {
 		v.reloadAgain = true
 		return
@@ -168,6 +171,7 @@ func (v *Viewer) reload() {
 		if sess == nil {
 			if sess, err = connection.OpenSession(ctx, pool, database); err == nil {
 				if adopt != nil && !adopt(sess) {
+					cancel()
 					v.a.Post(func() { v.loading = false })
 					return
 				}
@@ -188,7 +192,19 @@ func (v *Viewer) reload() {
 			own, inside = host.SessionTx(sess)
 		}
 		v.a.Post(func() {
-			v.loading, v.elapsed = false, elapsed
+			v.loading = false
+			if v.released {
+				if c != nil {
+					go func() {
+						defer host.RecoverBackground(v.a.Post, v.a.ShowReport, nil)
+						connection.CloseThenCancel([]*db.Cursor{c}, cancel)
+					}()
+				} else {
+					cancel()
+				}
+				return
+			}
+			v.elapsed = elapsed
 			v.source.TxChanged(own, inside)
 			v.noteReset(err)
 			if v.reloadAgain {
@@ -266,7 +282,13 @@ func (v *Viewer) Release() (closeCursor func()) {
 	if v.applyCancel != nil {
 		v.applyCancel()
 	}
-	return v.closer()
+	if v.countStop != nil {
+		v.countStop()
+		v.countStop = nil
+	}
+	closeCursor = v.closer()
+	v.cursor = nil
+	return closeCursor
 }
 
 // closer closes the cursor, then ends its context.
@@ -300,7 +322,7 @@ func (v *Viewer) fetchMore() {
 		done := c.Done()
 		v.a.Post(func() {
 			v.loading = false
-			if c != v.cursor {
+			if v.released || c != v.cursor {
 				return
 			}
 			v.src.Rows = append(v.src.Rows, rows...)

@@ -1,7 +1,6 @@
 package modelview
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -255,7 +254,7 @@ func (t *Tab) runCompare(f *compareForm) {
 	started := time.Now()
 	t.readSchema(cn, database, schema, func(r *comparison, err error) {
 		f.running = false
-		if t.comparing != f || !f.open {
+		if t.closed || t.comparing != f || !f.open {
 			return // cancelled
 		}
 		title, errText := "Compare finished", ""
@@ -275,6 +274,9 @@ func (t *Tab) runCompare(f *compareForm) {
 // tab's with it; done hears of it on the main thread.
 func (t *Tab) readSchema(cn *connection.Conn, database, schema string, done func(*comparison, error)) {
 	t.h.Connect(cn, func() {
+		if t.closed {
+			return
+		}
 		if cn.Status != connection.StatusConnected {
 			done(nil, fmt.Errorf("could not connect to %s: %s", cn.Config.Name, cn.Err))
 			return
@@ -284,8 +286,13 @@ func (t *Tab) readSchema(cn *connection.Conn, database, schema string, done func
 		}
 		pool := cn.PoolFor(database)
 		m, rev := t.m, t.rev
-		host.BackgroundResetOnPanic(t.h, func() { done(nil, errors.New("stopped on an internal error")) }, func() func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		ctx, cancel := t.workContext(5 * time.Minute)
+		host.BackgroundResetOnPanic(t.h, func() {
+			if t.closed {
+				return
+			}
+			done(nil, errors.New("stopped on an internal error"))
+		}, func() func() {
 			defer cancel()
 			var tables []db.TableDesign
 			d, err := pool(ctx)
@@ -298,6 +305,9 @@ func (t *Tab) readSchema(cn *connection.Conn, database, schema string, done func
 				diffs, err = datamodel.Compare(m, other)
 			}
 			return func() {
+				if t.closed {
+					return
+				}
 				if err == nil && t.rev != rev {
 					err = errors.New("the model changed while the schema was read: compare again")
 				}
@@ -348,7 +358,7 @@ func (t *Tab) comparisonView(c *ui.Context) {
 			if r.conn != nil && widgets.Clicked(widgets.ToolButton(c, widgets.IconRefresh, "Compare Again", "Read the schema again"), widgets.When(r.applying, "The changes are being applied")) {
 				t.recompare()
 			}
-			if widgets.ToolButton(c, widgets.IconX, "Close", "Back to the model's tables").Clicked() {
+			if widgets.Clicked(widgets.ToolButton(c, widgets.IconX, "Close", "Back to the model's tables"), widgets.When(r.applying, "The migration is running")) {
 				t.result = nil
 			}
 		})
@@ -395,7 +405,9 @@ func (t *Tab) comparisonView(c *ui.Context) {
 				}
 			})
 		})
-		t.migrationBar(c)
+		if t.result != nil {
+			t.migrationBar(c)
+		}
 	})
 }
 
@@ -468,6 +480,9 @@ func (t *Tab) migrationText() (string, bool) {
 
 func (t *Tab) applyMigration() {
 	r := t.result
+	if r == nil || r.conn == nil {
+		return
+	}
 	ch, notes, ok := t.migration()
 	if !ok {
 		return
@@ -477,10 +492,21 @@ func (t *Tab) applyMigration() {
 		always += " " + strings.Join(notes, " ")
 	}
 	var started time.Time
+	aborted := false
 	host.ApplyChange(t.h, r.conn, r.database, "Make "+r.schema+" like the model?", ch, always,
-		func(cancel func()) { r.applying, r.cancel, started = true, cancel, time.Now() },
+		func(cancel func()) {
+			if t.closed || t.result != r {
+				aborted = true
+				cancel()
+				return
+			}
+			r.applying, r.cancel, started = true, cancel, time.Now()
+		},
 		func(err error) {
 			r.applying, r.cancel = false, nil
+			if aborted || t.closed {
+				return
+			}
 			r.conn.ForgetCatalog()
 			// Without the error, which starts with the failing statement.
 			title := "Migration applied"
@@ -491,7 +517,9 @@ func (t *Tab) applyMigration() {
 			if err != nil {
 				t.h.ShowReport(widgets.ErrorReportOf("The migration failed", err))
 			}
-			t.recompare()
+			if t.result == r {
+				t.recompare()
+			}
 		})
 }
 
@@ -505,13 +533,13 @@ func (t *Tab) notify(started time.Time, title, conn, errText string) {
 // recompare reads the database compared with again, and compares anew.
 func (t *Tab) recompare() {
 	r := t.result
-	if r == nil || r.conn == nil {
+	if t.closed || r == nil || r.conn == nil {
 		return
 	}
 	r.applying = true
 	t.readSchema(r.conn, r.database, r.schema, func(next *comparison, err error) {
 		r.applying = false
-		if t.result != r {
+		if t.closed || t.result != r {
 			return // closed, or compared with another since
 		}
 		if err != nil {

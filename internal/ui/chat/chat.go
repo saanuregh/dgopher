@@ -94,8 +94,10 @@ type Chat struct {
 	textSent *string
 	frameCtx EditorContext
 
-	sess     *agent.Session
-	starting bool
+	sess       *agent.Session
+	sessCtx    context.Context
+	sessCancel context.CancelFunc
+	starting   bool
 	// gen counts the sessions started, by which the events of one
 	// stopped are told from the next's.
 	gen      int
@@ -169,10 +171,35 @@ type notice struct {
 // New is a chat about an editor with the agent of a provider, working in
 // dir, with the model and effort last chosen for it.
 func New(a Host, ed Editor, provider, dir string) *Chat {
-	t := &Chat{a: a, ed: ed, dir: dir, expanded: map[string]bool{}, follow: true, allowReads: map[string]bool{}, connecting: map[string]*connectAsk{}, fx: newGlow(),
+	sessCtx, sessCancel := context.WithCancel(context.Background())
+	t := &Chat{a: a, ed: ed, dir: dir, sessCtx: sessCtx, sessCancel: sessCancel, expanded: map[string]bool{}, follow: true, allowReads: map[string]bool{}, connecting: map[string]*connectAsk{}, fx: newGlow(),
 		idPrefix: fmt.Sprintf("dgopher-%08x-", rand.Uint32()), openClient: OpenClient}
 	t.setProvider(provider)
 	return t
+}
+
+// sessionCtx is the context for background work tied to the current chat
+// session, cancelled on Restart and Close.
+func (t *Chat) sessionCtx() context.Context {
+	if t.sessCtx == nil {
+		t.sessCtx, t.sessCancel = context.WithCancel(context.Background())
+		if t.closed {
+			t.sessCancel()
+		}
+	}
+	return t.sessCtx
+}
+
+// resetSessionCtx cancels the current session context and, when active,
+// creates a fresh one for the next session.
+func (t *Chat) resetSessionCtx(active bool) {
+	if t.sessCancel != nil {
+		t.sessCancel()
+	}
+	t.sessCtx, t.sessCancel = context.WithCancel(context.Background())
+	if !active {
+		t.sessCancel()
+	}
 }
 
 // setProvider takes an agent, with the model and effort last chosen for
@@ -257,7 +284,10 @@ func (t *Chat) CloseReason() string {
 // Close stops the agent, and closes the chat's client.
 func (t *Chat) Close() {
 	t.closed = true
+	t.gen++
 	t.clientClosed.Store(true)
+	t.resetSessionCtx(false)
+	t.connecting = map[string]*connectAsk{}
 	t.denyAll("the chat was closed")
 	sess := t.sess
 	t.sess = nil
@@ -297,9 +327,13 @@ func (t *Chat) start() {
 		Title:              "DGopher chat",
 	}
 	lockDown(t.provider, &cfg)
-	name, tools := t.provider, t.tools()
+	name, tools := t.provider, t.tools(gen)
 	go func() {
-		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, func() { t.starting = false })
+		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, func() {
+			if gen == t.gen && !t.closed {
+				t.starting = false
+			}
+		})
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		client, providerName, err := t.agentClient(ctx, name)
@@ -362,13 +396,13 @@ func (t *Chat) watch(sess *agent.Session, events <-chan agent.Event, gen int) {
 	defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
 	for ev := range events {
 		t.a.Post(func() {
-			if gen == t.gen {
+			if gen == t.gen && !t.closed {
 				t.apply(sess, ev)
 			}
 		})
 	}
 	t.a.Post(func() {
-		if gen != t.gen || t.sess != sess {
+		if gen != t.gen || t.closed || t.sess != sess {
 			return
 		}
 		t.sess, t.running, t.textSent = nil, false, nil // a new session has had nothing
@@ -413,15 +447,31 @@ func (t *Chat) apply(sess *agent.Session, ev agent.Event) {
 	case agent.PermissionRequest:
 		// The agent's own tools are not the chat's (lockDown): what one
 		// still asks is refused, unasked.
-		t.notices = append(t.notices, notice{text: "Refused: " + permissionTitle(&p) + ". The chat uses DGopher's tools alone."})
+		t.notices = append(t.notices, notice{text: "Refused: " + redact.Secrets(permissionTitle(&p)) + ". The chat uses DGopher's tools alone."})
 		r := &request{id: p.ID, perm: &p, sess: sess}
 		t.answer(r, deny, "DGopher's chat allows only DGopher's own tools; write the SQL instead, or use them.")
 	case agent.UserInputRequest:
 		t.requests = append(t.requests, &request{id: p.ID, title: cmp.Or(p.Title, "A question"), question: &p, sess: sess})
 		t.notify("Chat asks a question", "")
+	case agent.ElicitationRequest:
+		req := p
+		t.refuseAgentRequest(sess, cmp.Or(req.Title, req.Message, req.Server, "an input request"), "DGopher's chat does not support elicitation forms.", func(ctx context.Context) { _ = req.Decline(ctx, sess) })
+	case agent.DialogRequest:
+		req := p
+		t.refuseAgentRequest(sess, cmp.Or(req.Kind, "a dialog"), "DGopher's chat does not support agent dialogs.", func(ctx context.Context) { _ = req.Cancel(ctx, sess) })
+	case agent.NativeRequest:
+		req := p
+		t.refuseAgentRequest(sess, cmp.Or(req.Method, "a native request"), "DGopher's chat does not support native requests.", func(ctx context.Context) { _ = req.Fail(ctx, sess, -32601, "unsupported in DGopher chat") })
 	case agent.RequestResolved:
 		id := p.RequestID
 		t.requests = slices.DeleteFunc(t.requests, func(r *request) bool { return r.answer == nil && r.id == id })
+	}
+}
+
+func (t *Chat) refuseAgentRequest(sess *agent.Session, what, why string, reply func(context.Context)) {
+	t.notices = append(t.notices, notice{text: "Refused: " + widgets.FirstLine(redact.Secrets(what)) + ". " + why})
+	if sess != nil {
+		t.goWithin(30*time.Second, reply)
 	}
 }
 
@@ -444,7 +494,7 @@ func (t *Chat) Send(text string) {
 // sendNow sends a message to the session started: while a reply is
 // written, it waits for the reply's end.
 func (t *Chat) sendNow(text string) {
-	sess := t.sess
+	sess, gen := t.sess, t.gen
 	id := t.idPrefix + strconv.FormatInt(t.nextID.Add(1), 10)
 	t.sent = append(t.sent, sentMessage{id: id, text: text})
 	in := agent.Text(text)
@@ -455,6 +505,9 @@ func (t *Chat) sendNow(text string) {
 		defer cancel()
 		if _, err := sess.Send(ctx, in); err != nil {
 			t.a.Post(func() {
+				if gen != t.gen || t.closed {
+					return
+				}
 				t.sent = slices.DeleteFunc(t.sent, func(s sentMessage) bool { return s.id == id })
 				t.notices = append(t.notices, notice{text: "Not sent: " + redact.Secrets(err.Error()), err: true})
 				t.textSent = nil // the agent did not get it
@@ -485,6 +538,8 @@ func (t *Chat) Restart(provider string) {
 	t.denyAll("the chat started over")
 	t.sess, t.starting, t.startErr = nil, false, ""
 	t.gen++
+	t.resetSessionCtx(!t.closed)
+	t.connecting = map[string]*connectAsk{}
 	t.resume, t.textSent = "", nil
 	t.setProvider(provider)
 	t.transcript.Reset()

@@ -15,15 +15,53 @@ const feedFlush = 150 * time.Millisecond
 // or messages published, to the UI thread in batches, keeping the latest
 // keep of them.
 type feed[T any] struct {
-	mu      sync.Mutex
-	pending []T
-	keep    int
+	mu    sync.Mutex
+	buf   []T
+	head  int
+	count int
+	keep  int
 }
 
 func (f *feed[T]) add(x T) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.pending = keepLatest(f.pending, []T{x}, f.keep)
+	if f.keep <= 0 {
+		return
+	}
+	if len(f.buf) < f.keep {
+		f.buf = append(f.buf, x)
+		f.count = len(f.buf)
+		return
+	}
+	if f.count < f.keep {
+		f.buf[(f.head+f.count)%f.keep] = x
+		f.count++
+		return
+	}
+	f.buf[f.head] = x
+	f.head = (f.head + 1) % f.keep
+}
+
+func (f *feed[T]) drain() []T {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.count == 0 {
+		return nil
+	}
+	batch := make([]T, f.count)
+	first := min(len(f.buf)-f.head, f.count)
+	copy(batch, f.buf[f.head:f.head+first])
+	clear(f.buf[f.head : f.head+first])
+	if first < f.count {
+		rest := f.count - first
+		copy(batch[first:], f.buf[:rest])
+		clear(f.buf[:rest])
+	}
+	if len(f.buf) < f.keep {
+		f.buf = f.buf[:0]
+	}
+	f.head, f.count = 0, 0
+	return batch
 }
 
 // run hands deliver what came, every feedFlush, until done closes; then
@@ -31,11 +69,7 @@ func (f *feed[T]) add(x T) {
 func (f *feed[T]) run(done <-chan struct{}, post func(func()), show func(widgets.ErrorReport), deliver func([]T)) {
 	defer host.RecoverBackground(post, show, nil)
 	flush := func() {
-		f.mu.Lock()
-		batch := f.pending
-		f.pending = nil
-		f.mu.Unlock()
-		if len(batch) > 0 {
+		if batch := f.drain(); len(batch) > 0 {
 			deliver(batch)
 		}
 	}

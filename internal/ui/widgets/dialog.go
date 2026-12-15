@@ -89,7 +89,8 @@ const (
 type PromptButton struct {
 	Label string
 	Tone  PromptTone
-	Focus bool // initial keyboard focus (which Enter activates); if none sets Focus, the modal focuses button 0
+	Focus bool   // initial keyboard focus (which Enter activates); if none sets Focus, the modal focuses button 0
+	Why   string // non-empty marks the button unavailable with Why as its tooltip
 }
 
 // Prompt asks a question over the window while *open is true, in a small
@@ -127,11 +128,11 @@ func Prompt(c *ui.Context, open *bool, title, message string, buttons ...PromptB
 					default:
 						b = ui.Button(c, btn.Label)
 					}
-					if btn.Focus && !focused {
+					if btn.Focus && btn.Why == "" && !focused {
 						b.AutoFocus()
 						focused = true
 					}
-					if b.Clicked() {
+					if Clicked(b, btn.Why) {
 						chosen = i
 					}
 				}

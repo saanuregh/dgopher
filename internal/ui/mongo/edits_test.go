@@ -6,7 +6,9 @@ import (
 	"testing"
 
 	"dgopher/internal/db"
+	"dgopher/internal/ui/dataview/dataviewtest"
 
+	"github.com/egoist/mygo/ui"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
@@ -117,6 +119,94 @@ func TestSavePlanRefuses(t *testing.T) {
 	p.deleted[1] = true
 	if _, err := p.plan(read, "c"); err == nil || !strings.Contains(err.Error(), "has no _id") {
 		t.Errorf("no _id: %v", err)
+	}
+}
+
+func TestSavePlanRefusesUnsetIDAndCountsDeletedEditedOnce(t *testing.T) {
+	read := []bson.Raw{
+		rawDoc(t, bson.D{{Key: "_id", Value: int32(1)}, {Key: "status", Value: "open"}}),
+		rawDoc(t, bson.D{{Key: "_id", Value: int32(2)}, {Key: "status", Value: "open"}}),
+	}
+
+	// Removing _id in an edit must be rejected by plan().
+	p := newPendingEdits()
+	p.edit(read, 0, rawDoc(t, bson.D{{Key: "status", Value: "paid"}}))
+	if _, err := p.plan(read, "orders"); err == nil || !strings.Contains(err.Error(), "_id cannot change") {
+		t.Errorf("removed _id: got err=%v, want error mentioning _id cannot change", err)
+	}
+
+	// Marking an edited document for deletion counts as 1 change (deleted),
+	// and un-deleting restores the pending edit.
+	p = newPendingEdits()
+	p.edit(read, 0, rawDoc(t, bson.D{{Key: "_id", Value: int32(1)}, {Key: "status", Value: "paid"}}))
+	p.deleted[0] = true
+	if got := p.count(); got != 1 {
+		t.Errorf("deleted+edited count = %d, want 1", got)
+	}
+	if got := p.summary(); got != "1 change: 1 deleted" {
+		t.Errorf("deleted+edited summary = %q, want %q", got, "1 change: 1 deleted")
+	}
+	s, err := p.plan(read, "orders")
+	if err != nil {
+		t.Fatalf("plan deleted+edited: %v", err)
+	}
+	if len(s.edits) != 1 || s.edits[0].Kind != db.DocDelete {
+		t.Errorf("plan deleted+edited edits = %+v, want 1 DocDelete", s.edits)
+	}
+
+	// With another edited doc alongside the deleted+edited one.
+	p.edit(read, 1, rawDoc(t, bson.D{{Key: "_id", Value: int32(2)}, {Key: "status", Value: "paid"}}))
+	if got := p.count(); got != 2 {
+		t.Errorf("2 docs (1 edited, 1 deleted+edited) count = %d, want 2", got)
+	}
+	if got := p.summary(); got != "2 changes: 1 edited, 1 deleted" {
+		t.Errorf("summary = %q, want %q", got, "2 changes: 1 edited, 1 deleted")
+	}
+
+	// Un-deleting doc 0 restores its pending edit.
+	delete(p.deleted, 0)
+	if got := p.count(); got != 2 {
+		t.Errorf("after un-delete count = %d, want 2", got)
+	}
+	if got := p.summary(); got != "2 changes: 2 edited" {
+		t.Errorf("after un-delete summary = %q, want %q", got, "2 changes: 2 edited")
+	}
+	s, err = p.plan(read, "orders")
+	if err != nil {
+		t.Fatalf("plan after un-delete: %v", err)
+	}
+	if len(s.edits) != 2 || s.edits[0].Kind != db.DocSetFields || s.edits[1].Kind != db.DocSetFields {
+		t.Errorf("plan after un-delete edits = %+v, want 2 DocSetFields", s.edits)
+	}
+
+	// Toggling Delete on and off via CollectionTab.deleteChosen keeps the pending edit intact.
+	h := testHost{dataviewtest.NewFakeHost(t)}
+	cn := h.AddConn(offlineConfig(t))
+	ct := NewCollection(h, cn, "shop", "orders")
+	h.AddTab(ct)
+	tt := ui.NewTester(h.View, 1200, 760)
+	ct.read = read
+	ct.readVer++
+	ct.loadErr = ""
+	ct.edits.edit(ct.read, 0, rawDoc(t, bson.D{{Key: "_id", Value: int32(1)}, {Key: "status", Value: "paid"}}))
+	tt.Frame()
+	ct.view.grid.SelRow = 0
+	ct.deleteChosen()
+	if got := ct.edits.count(); got != 1 {
+		t.Errorf("UI deleteChosen on edited doc: count = %d, want 1", got)
+	}
+	if got := ct.edits.summary(); got != "1 change: 1 deleted" {
+		t.Errorf("UI deleteChosen on edited doc: summary = %q, want %q", got, "1 change: 1 deleted")
+	}
+	ct.deleteChosen() // toggle delete off
+	if got := ct.edits.count(); got != 1 {
+		t.Errorf("UI un-delete on edited doc: count = %d, want 1", got)
+	}
+	if got := ct.edits.summary(); got != "1 change: 1 edited" {
+		t.Errorf("UI un-delete on edited doc: summary = %q, want %q", got, "1 change: 1 edited")
+	}
+	if ct.edits.changed[0] == nil {
+		t.Error("UI un-delete lost pending edit in ct.edits.changed[0]")
 	}
 }
 

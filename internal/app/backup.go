@@ -122,16 +122,35 @@ func restoreVerdict(cn *connection.Conn, what string) safety.Verdict {
 // waits for the answer: false when declined or stopped.
 func (a *App) agreedDuringJob(ctx context.Context, cn *connection.Conn, tool db.ToolRun, title, action string) bool {
 	answer := make(chan bool, 1)
+	var req *widgets.ConfirmRequest // main thread only
 	a.Post(func() {
+		if ctx.Err() != nil {
+			return
+		}
 		r := a.AskConfirm(cn, safety.Verdict{Confirm: true, Reasons: []string{tool.Warning}}, title, action, tool.Shown(), func() { answer <- true })
 		r.OnCancel = func() { answer <- false }
+		req = r
 	})
 	select {
 	case ok := <-answer:
 		return ok
 	case <-ctx.Done():
+		a.Post(func() { a.dismissConfirm(req) })
 		return false
 	}
+}
+
+// openTxRestoreError reports why restoring into cn cannot start while an
+// open transaction would be rolled back by the sessions the restore ends,
+// or "" when none blocks it.
+func (a *App) openTxRestoreError(cn *connection.Conn, choices db.BackupChoices) string {
+	if !choices.RestoreEndsSessions {
+		return ""
+	}
+	if txs := a.openTxTabs(cn); len(txs) > 0 {
+		return "A transaction is open in " + txs[0].Title() + ", which the restore would roll back with the other sessions it ends: commit it or roll it back, then restore."
+	}
+	return ""
 }
 
 // startBackup backs up as the dialog says, or restores, once agreed.
@@ -157,8 +176,8 @@ func (a *App) startBackup(b *backupDialog) {
 		return
 	}
 	// A transaction the restore would end is never rolled back unasked.
-	if txs := a.openTxTabs(cn); choices.RestoreEndsSessions && len(txs) > 0 {
-		b.err = "A transaction is open in " + txs[0].Title() + ", which the restore would roll back with the other sessions it ends: commit it or roll it back, then restore."
+	if err := a.openTxRestoreError(cn, choices); err != "" {
+		b.err = err
 		return
 	}
 	// A restore writes: always asked, the connection's name typed on
@@ -190,6 +209,12 @@ type backupJob struct {
 // restore planned before it was asked, as DuckDB's is.
 func (a *App) runBackup(b *backupDialog, setup backupJob, planned *db.ToolRun) {
 	cn, cfg, choices, poolOf, base, opts := setup.cn, setup.cfg, setup.choices, setup.poolOf, setup.base, setup.opts
+	if b.restore {
+		if err := a.openTxRestoreError(cn, choices); err != "" {
+			b.err = err
+			return
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	b.running, b.cancel, b.err, b.lines, b.done = true, cancel, "", nil, false
 	b.dismiss.Used()
@@ -219,8 +244,14 @@ func (a *App) runBackup(b *backupDialog, setup backupJob, planned *db.ToolRun) {
 		default:
 			tool, err = db.PlanBackup(ctx, base, opts)
 		}
-		if err == nil && tool.Warning != "" && !a.agreedDuringJob(ctx, cn, tool, "Back up "+what+"?", "Back Up") {
-			return func() { b.running, b.cancel = false, nil }
+		if err == nil && tool.Warning != "" {
+			warnTitle, warnAction := "Back up "+what+"?", "Back Up"
+			if restore {
+				warnTitle, warnAction = "Restore into "+what+"?", "Restore"
+			}
+			if !a.agreedDuringJob(ctx, cn, tool, warnTitle, warnAction) {
+				return func() { b.running, b.cancel = false, nil }
+			}
 		}
 		if err == nil {
 			err = db.RunPlanned(ctx, tool, poolOf, func(line string) { a.Post(func() { b.addLine(line) }) })

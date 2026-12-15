@@ -131,32 +131,47 @@ func (a *App) appMenus() []menuGroup {
 	}
 }
 
+// postForWindow posts run on the main thread with win's window current,
+// updating lastFocused when win matches an open window.
+func (a *App) postForWindow(win *mygo.Window, run func()) {
+	a.Post(func() {
+		target := a.windowOf(win)
+		if win != nil && target.native == win {
+			a.lastFocused = target
+		}
+		a.withCurrent(target, run)
+	})
+}
+
+// nativeMenuItems turns a menuGroup into macOS menu bar items whose clicks
+// route to the window the menu was invoked on.
+func (a *App) nativeMenuItems(g menuGroup) []*mygo.MenuItem {
+	var out []*mygo.MenuItem
+	for _, e := range g.items {
+		if e.label == "" {
+			out = append(out, mygo.Separator())
+			continue
+		}
+		if e.openRecent {
+			out = append(out, &mygo.MenuItem{Role: mygo.RoleOpenRecent})
+			continue
+		}
+		run := e.run
+		out = append(out, &mygo.MenuItem{Label: e.label, Accelerator: accelerator(e.id),
+			Click: func(_ *mygo.MenuItem, win *mygo.Window) { a.postForWindow(win, run) }})
+	}
+	return out
+}
+
 // buildMenu builds the system's menu bar of macOS, whose items act on the
 // window's app: the commands' keys as they are set, built again once they
 // change.
 func buildMenu(a *App) *mygo.Menu {
-	native := func(g menuGroup) []*mygo.MenuItem {
-		var out []*mygo.MenuItem
-		for _, e := range g.items {
-			if e.label == "" {
-				out = append(out, mygo.Separator())
-				continue
-			}
-			if e.openRecent {
-				out = append(out, &mygo.MenuItem{Role: mygo.RoleOpenRecent})
-				continue
-			}
-			run := e.run
-			out = append(out, &mygo.MenuItem{Label: e.label, Accelerator: accelerator(e.id),
-				Click: func(*mygo.MenuItem, *mygo.Window) { a.Post(run) }})
-		}
-		return out
-	}
 	menus := a.appMenus()
 	file, view, help := menus[0], menus[1], menus[2]
 	open := appCommand(keymap.Settings)
 	settings := &mygo.MenuItem{Label: open.title, Accelerator: accelerator(open.key),
-		Click: func(*mygo.MenuItem, *mygo.Window) { a.Post(func() { open.run(a) }) }}
+		Click: func(_ *mygo.MenuItem, win *mygo.Window) { a.postForWindow(win, func() { open.run(a) }) }}
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{
 			{Role: mygo.RoleAbout},
@@ -170,10 +185,10 @@ func buildMenu(a *App) *mygo.Menu {
 			mygo.Separator(),
 			{Role: mygo.RoleQuit, Accelerator: accelerator(keymap.Quit)},
 		}},
-		{Label: file.label, Submenu: native(file)},
+		{Label: file.label, Submenu: a.nativeMenuItems(file)},
 		{Role: mygo.RoleEditMenu},
-		{Label: view.label, Submenu: native(view)},
+		{Label: view.label, Submenu: a.nativeMenuItems(view)},
 		{Role: mygo.RoleWindowMenu},
-		{Label: help.label, Submenu: native(help)},
+		{Label: help.label, Submenu: a.nativeMenuItems(help)},
 	})
 }

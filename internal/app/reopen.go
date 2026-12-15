@@ -55,22 +55,25 @@ func (a *App) reopenTab() {
 	}
 	c := a.closedTabs[n-1]
 	a.closedTabs = a.closedTabs[:n-1]
+	target := a.current
 	// Into its group, while the group is there.
 	if slices.Contains(a.windows, c.win) && c.win.panes.Index(c.group) >= 0 {
-		a.current = c.win
+		target = c.win
 		c.win.panes.Focus(c.group)
 	}
-	w, before := a.current, a.current.tabs().Tabs()
-	if why := c.open(); why != "" {
-		a.ShowError("Could not reopen "+c.title, why)
-		return
-	}
-	// One open in another window came forward there, and stays as it is.
-	for _, t := range w.tabs().Tabs() {
-		if !slices.Contains(before, t) {
-			w.tabs().Move(t, c.at)
+	a.withCurrent(target, func() {
+		before := target.tabs().Tabs()
+		if why := c.open(); why != "" {
+			a.ShowError("Could not reopen "+c.title, why)
+			return
 		}
-	}
+		// One open in another window came forward there, and stays as it is.
+		for _, t := range target.tabs().Tabs() {
+			if !slices.Contains(before, t) {
+				target.tabs().Move(t, c.at)
+			}
+		}
+	})
 }
 
 // reopener is how a tab opens again, by what it showed rather than the

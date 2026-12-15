@@ -278,3 +278,118 @@ func TestVimMultibyte(t *testing.T) {
 		}
 	}
 }
+
+func TestVimUndoAndPutLimits(t *testing.T) {
+	t.Run("undo count cap", func(t *testing.T) {
+		v, _ := vimOn("|" + strings.Repeat("a", 300))
+		for range 250 {
+			v.typeIn("x")
+		}
+		if len(v.undo) != 200 {
+			t.Fatalf("undo len = %d, want 200", len(v.undo))
+		}
+		for range 200 {
+			v.typeIn("u")
+		}
+		if len(v.Text) != 250 {
+			t.Fatalf("after 200 undos text len = %d, want 250", len(v.Text))
+		}
+		v.typeIn("u")
+		if v.Message != "Nothing to undo" {
+			t.Fatalf("extra undo message = %q, want %q", v.Message, "Nothing to undo")
+		}
+	})
+
+	t.Run("undo byte cap", func(t *testing.T) {
+		v, _ := vimOn("|" + strings.Repeat("a", 5<<20))
+		for range 6 {
+			v.typeIn("x")
+		}
+		total := 0
+		for _, s := range v.undo {
+			total += len(s.text)
+		}
+		if total > 16<<20 {
+			t.Fatalf("undo bytes = %d, exceeds 16 MiB cap", total)
+		}
+		if len(v.undo) != 3 {
+			t.Fatalf("undo len = %d, want 3 (3 * ~5 MiB <= 16 MiB)", len(v.undo))
+		}
+	})
+
+	t.Run("undo keeps at least one snapshot", func(t *testing.T) {
+		v, _ := vimOn("|" + strings.Repeat("a", 17<<20))
+		v.typeIn("x")
+		beforeSecond := v.Text
+		v.typeIn("x")
+		if len(v.undo) != 1 {
+			t.Fatalf("undo len = %d, want 1", len(v.undo))
+		}
+		v.typeIn("u")
+		if v.Text != beforeSecond {
+			t.Fatalf("undo did not restore last snapshot")
+		}
+	})
+
+	t.Run("repeated paste guard and single large paste", func(t *testing.T) {
+		v, clip := vimOn("|x")
+		*clip = strings.Repeat("a", 4096)
+		v.typeIn("10000p")
+		if v.Text != "x" {
+			t.Fatalf("10000p mutated text to len %d", len(v.Text))
+		}
+		if v.Message != "Paste too large" {
+			t.Fatalf("10000p message = %q, want %q", v.Message, "Paste too large")
+		}
+		if len(v.undo) != 0 {
+			t.Fatalf("10000p recorded %d undo snapshots, want 0", len(v.undo))
+		}
+
+		// Empty clipboard paste must not record a snapshot.
+		*clip = ""
+		v.typeIn("p")
+		if len(v.undo) != 0 || v.Text != "x" {
+			t.Fatalf("empty paste: undo=%d text=%q", len(v.undo), v.Text)
+		}
+
+		// Single paste (n == 1) of a clipboard > 16 MiB still succeeds.
+		big := strings.Repeat("b", 17<<20)
+		*clip = big
+		v.typeIn("p")
+		if len(v.Text) != 1+len(big) || v.Message != "" {
+			t.Fatalf("single large paste: len=%d msg=%q", len(v.Text), v.Message)
+		}
+	})
+
+	t.Run("CRLF and CR paste through Editor.vimFeed", func(t *testing.T) {
+		v, clip := vimOn("|ab")
+		*clip = "1\r\n2\r3"
+		e := New(v.Text, sqltext.Generic)
+		e.Vim = v
+		e.showVim()
+		e.vimFeed([]string{"p"})
+		want := "a1\n2\n3b"
+		if e.Text() != want || v.Text != want {
+			t.Fatalf("text editor=%q vim=%q, want %q", e.Text(), v.Text, want)
+		}
+		if e.Caret() != v.Caret {
+			t.Fatalf("caret editor=%d vim=%d", e.Caret(), v.Caret)
+		}
+
+		// Linewise yank round-tripped through a CRLF clipboard stays linewise.
+		v2, clip2 := vimOn("|one\ntwo")
+		e2 := New(v2.Text, sqltext.Generic)
+		e2.Vim = v2
+		e2.showVim()
+		e2.vimFeed([]string{"y", "y"})
+		*clip2 = strings.ReplaceAll(*clip2, "\n", "\r\n")
+		e2.vimFeed([]string{"p"})
+		want2 := "one\none\ntwo"
+		if e2.Text() != want2 || v2.Text != want2 {
+			t.Fatalf("linewise CRLF paste: editor=%q vim=%q, want %q", e2.Text(), v2.Text, want2)
+		}
+		if e2.Caret() != v2.Caret {
+			t.Fatalf("linewise CRLF caret: editor=%d vim=%d", e2.Caret(), v2.Caret)
+		}
+	})
+}

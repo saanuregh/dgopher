@@ -258,7 +258,7 @@ func (t *ConsoleTab) step(gen int, stmts []statement, i int) {
 	op, err := mongosh.Parse(s.text)
 	if err != nil {
 		line, _ := t.Editor.LineCol(s.from)
-		t.fail(fmt.Sprintf("Statement %d, from line %d: %s", i+1, line+1, err))
+		t.fail(fmt.Sprintf("Statement %d, from line %d: %s", i+1, line+1, redact.MongoError(err.Error(), s.text)))
 		return
 	}
 	if op.Database == "" {
@@ -306,7 +306,7 @@ func (t *ConsoleTab) step(gen int, stmts []statement, i int) {
 		}
 	}
 	if filter := mongosh.Classify(op).Filter; filter != nil {
-		t.countThenAsk(op, filter, ask)
+		t.countThenAsk(gen, op, filter, ask)
 		return
 	}
 	ask(nil)
@@ -314,29 +314,48 @@ func (t *ConsoleTab) step(gen int, stmts []statement, i int) {
 
 // countThenAsk counts, within countWait, the documents a change to many
 // matches, for its question.
-func (t *ConsoleTab) countThenAsk(op mongosh.Op, filter any, ask func(notes []string)) {
+func (t *ConsoleTab) countThenAsk(gen int, op mongosh.Op, filter any, ask func(notes []string)) {
 	d, cfg := t.conn.Doc(), t.conn.Config
+	if d == nil {
+		t.fail(cfg.Name + " is not connected.")
+		return
+	}
 	database := cmp.Or(op.Database, t.Database)
-	t.a.Background(func() func() {
-		ctx, cancel := context.WithTimeout(context.Background(), countWait)
+	ctx, cancel := context.WithTimeout(context.Background(), countWait)
+	t.cancel = cancel
+	host.BackgroundResetOnPanic(t.a, func() {
+		if gen == t.runGen {
+			t.running, t.cancel = false, nil
+		}
+	}, func() func() {
 		defer cancel()
 		start := time.Now()
 		n, err := d.Count(ctx, database, op.Collection, filter)
-		t.a.Record(&cfg, audit.Event{Kind: audit.KindMongo, Database: database, Statement: collectionRef(op.Collection) + ".countDocuments(" + mongosh.Format(filter) + ")",
+		countStmt := collectionRef(op.Collection) + ".countDocuments(" + mongosh.Format(filter) + ")"
+		t.a.Record(&cfg, audit.Event{Kind: audit.KindMongo, Database: database, Statement: countStmt,
 			Purpose: purposeCount, Rows: -1, DurationMS: time.Since(start).Milliseconds(), Err: err})
 		note := fmt.Sprintf("It matches %s of %s, counted just now.", widgets.Count(n, "document"), op.Collection)
 		switch {
 		case errors.Is(err, context.DeadlineExceeded):
 			note = "The documents could not be counted in 5 seconds."
 		case err != nil:
-			note = "The documents could not be counted: " + strings.TrimSuffix(widgets.FirstLine(err.Error()), ".") + "."
+			note = "The documents could not be counted: " + strings.TrimSuffix(widgets.FirstLine(redact.MongoError(err.Error(), countStmt)), ".") + "."
 		}
-		return func() { ask([]string{note}) }
+		return func() {
+			if gen != t.runGen {
+				return
+			}
+			t.cancel = nil
+			ask([]string{note})
+		}
 	})
 }
 
 // exec runs op, shows its result, and goes on with next.
 func (t *ConsoleTab) exec(gen int, op mongosh.Op, next func()) {
+	if gen != t.runGen {
+		return
+	}
 	d, cfg := t.conn.Doc(), t.conn.Config
 	if d == nil {
 		t.fail(cfg.Name + " is not connected.")
@@ -350,7 +369,7 @@ func (t *ConsoleTab) exec(gen int, op mongosh.Op, next func()) {
 	finish := t.a.StartJob(t.conn, "A statement of "+t.Title()+" is running: stopping ends it", cancel)
 	host.BackgroundResetOnPanic(t.a, func() {
 		if gen == t.runGen {
-			t.running = false
+			t.running, t.cancel = false, nil
 		}
 	}, func() func() {
 		defer finish()
@@ -379,7 +398,7 @@ func (t *ConsoleTab) exec(gen int, op mongosh.Op, next func()) {
 			r := &consoleResult{op: op, database: database, elapsed: took, affected: res.Affected, view: newDocView()}
 			if err != nil {
 				closeCursorAsync(t.a, res.Cursor)
-				t.fail(widgets.OneLine(shown, 80) + ": " + err.Error())
+				t.fail(widgets.OneLine(shown, 80) + ": " + redact.MongoError(err.Error(), op.Text))
 				return
 			}
 			r.reply, r.docs, r.done = res.Reply, docs, done
@@ -475,7 +494,7 @@ func (t *ConsoleTab) loadMore(r *consoleResult, all bool) {
 		return func() {
 			r.loading = false
 			if err != nil {
-				r.err = err.Error()
+				r.err = redact.MongoError(err.Error(), r.op.Text)
 				return
 			}
 			r.docs = append(r.docs, docs...)

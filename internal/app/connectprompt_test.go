@@ -184,3 +184,66 @@ func TestTestAsksSSHQuestionInPanel(t *testing.T) {
 		tt.Frame()
 	}
 }
+
+// A second interactive ConnectPrompt supersedes the first and closes its reply
+// channel; dropping or failing a flow also closes an active interactive reply.
+func TestConnectPromptOverlappingClosesPrevious(t *testing.T) {
+	t.Parallel()
+	a, tt := surfaceApp(t, false, 1200, 840)
+	cn := addConn(a, billing)
+	cn.Status = connection.StatusConnecting
+	fl := a.flowFor(cn, stepConnecting)
+	fl.stage, fl.started = db.StageSSH, map[db.ConnectStage]time.Time{db.StageSSH: time.Now()}
+	ask := a.connectPrompter(cn)
+	ctx := t.Context()
+
+	err1 := make(chan error, 1)
+	go func() {
+		_, err := ask(ctx, db.ConnectPrompt{
+			Stage:     db.StageSSH,
+			Name:      "First",
+			Questions: []db.PromptQuestion{{Text: "Code 1: ", Echo: true}},
+		})
+		err1 <- err
+	}()
+	testutil.WaitFor(t, tt, "first prompt", func() bool { return tt.HasText("Code 1") })
+
+	ans2 := make(chan []string, 1)
+	err2 := make(chan error, 1)
+	go func() {
+		got, err := ask(ctx, db.ConnectPrompt{
+			Stage:     db.StageSSH,
+			Name:      "Second",
+			Questions: []db.PromptQuestion{{Text: "Code 2: ", Echo: true}},
+		})
+		if err != nil {
+			err2 <- err
+			return
+		}
+		ans2 <- got
+	}()
+	testutil.WaitFor(t, tt, "second prompt", func() bool { return tt.HasText("Code 2") })
+
+	select {
+	case err := <-err1:
+		if !errors.Is(err, errPromptCancelled) {
+			t.Fatalf("first prompt error = %v, want errPromptCancelled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("superseded interactive prompt hung instead of closing reply channel")
+	}
+
+	// showFailure closes the active interactive prompt's reply channel.
+	cn.Fail(errors.New("disconnected"))
+	a.showFailure(cn, widgets.ErrorReport{Title: "Failed"})
+	select {
+	case err := <-err2:
+		if !errors.Is(err, errPromptCancelled) {
+			t.Fatalf("second prompt error after showFailure = %v, want errPromptCancelled", err)
+		}
+	case got := <-ans2:
+		t.Fatalf("unexpected answer %q", got)
+	case <-time.After(2 * time.Second):
+		t.Fatal("showFailure did not close active prompt reply channel")
+	}
+}

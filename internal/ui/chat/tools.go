@@ -18,7 +18,6 @@ import (
 	"dgopher/internal/redact"
 	"dgopher/internal/safety"
 	"dgopher/internal/sqltext"
-	"dgopher/internal/ui/host"
 )
 
 // maxRows is how many rows a read gives the agent; maxResult how many
@@ -67,8 +66,60 @@ type place struct {
 	SQL        string `json:"sql"`
 }
 
+// onMainTool runs f on the UI thread unless the chat closed, ctx ended, or
+// ctx belongs to an earlier session generation.
+func onMainTool[T any](t *Chat, ctx context.Context, f func() T) (T, error) {
+	type result struct {
+		v     T
+		stale bool
+	}
+	r, err := onMain(ctx, t.a.Post, func() result {
+		if t.staleTool(ctx) || ctx.Err() != nil {
+			return result{stale: true}
+		}
+		return result{v: f()}
+	})
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	if r.stale {
+		var zero T
+		if ctx.Err() != nil {
+			return zero, ctx.Err()
+		}
+		return zero, context.Canceled
+	}
+	return r.v, nil
+}
+
+// toolGenKey carries the session generation on tool call contexts so
+// callbacks from a restarted or closed session cannot mutate the chat.
+type toolGenKey struct{}
+
+// withToolGen tags tool's handler context with session generation gen.
+func withToolGen(gen int, tool agent.Tool) agent.Tool {
+	handler := tool.Handler
+	tool.Handler = func(ctx context.Context, call agent.ToolCallRequest) (agent.ToolResult, error) {
+		return handler(context.WithValue(ctx, toolGenKey{}, gen), call)
+	}
+	return tool
+}
+
+// staleTool reports whether ctx belongs to a closed chat or an earlier
+// session generation. Called on the UI thread.
+func (t *Chat) staleTool(ctx context.Context) bool {
+	if t.closed {
+		return true
+	}
+	if gen, ok := ctx.Value(toolGenKey{}).(int); ok && gen != t.gen {
+		return true
+	}
+	return false
+}
+
 // tools are the app's tools the agent may call.
-func (t *Chat) tools() []agent.Tool {
+func (t *Chat) tools(gen int) []agent.Tool {
 	read := func(tool agent.Tool) agent.Tool {
 		tool.ReadOnly = true
 		return tool
@@ -83,7 +134,7 @@ func (t *Chat) tools() []agent.Tool {
 		// as the chat asks the user itself.
 		read(t.chartTool()),
 	}
-	return lists.Map(tools, redactErrors)
+	return lists.Map(tools, func(tool agent.Tool) agent.Tool { return redactErrors(withToolGen(gen, tool)) })
 }
 
 // redactErrors hides the secrets in the errors a tool gives the agent, as
@@ -121,7 +172,7 @@ type connInfo struct {
 }
 
 func (t *Chat) listConnections(ctx context.Context, _ struct{}) (agent.ToolResult, error) {
-	infos, err := onMain(ctx, t.a.Post, func() []connInfo {
+	infos, err := onMainTool(t, ctx, func() []connInfo {
 		var out []connInfo
 		for _, cn := range t.a.Connections() {
 			cfg := cn.Config
@@ -176,7 +227,7 @@ func (t *Chat) connected(ctx context.Context, name, database string) (sqlPool, e
 		err      error
 	}
 	find := func() (found, error) {
-		return onMain(ctx, t.a.Post, func() found {
+		return onMainTool(t, ctx, func() found {
 			cn, err := t.findConn(name)
 			switch {
 			case err != nil:
@@ -202,101 +253,6 @@ func (t *Chat) connected(ctx context.Context, name, database string) (sqlPool, e
 		err = f.err
 	}
 	return f.p, err
-}
-
-// connectAsk is the user's answer to connecting a connection the agent's
-// tools need, which every call waiting for it shares: done closes once it
-// connected, or err says why not.
-type connectAsk struct {
-	done chan struct{}
-	err  error
-}
-
-// connectWait is how long a connection the user agreed to may take to
-// open, its password asked included.
-const connectWait = 2 * time.Minute
-
-// askToConnect asks the user to connect cn, once for every call that
-// needs it meanwhile, and waits for it to connect.
-func (t *Chat) askToConnect(ctx context.Context, cn *connection.Conn) error {
-	r := &request{id: fmt.Sprintf("connect-%d", t.nextID.Add(1)), connect: true, answer: make(chan decision, 1)}
-	type askInfo struct {
-		ask  *connectAsk
-		name string
-	}
-	info, err := onMain(ctx, t.a.Post, func() askInfo {
-		if ask := t.connecting[cn.Config.ID]; ask != nil {
-			r = nil
-			return askInfo{ask: ask, name: cn.Config.Name}
-		}
-		ask := &connectAsk{done: make(chan struct{})}
-		t.connecting[cn.Config.ID] = ask
-		r.title = "Connect to " + cn.Config.Name + "?"
-		r.detail = providerLabel(t.provider) + " needs " + cn.Config.Name + " (" + cn.Config.Env.Label() + ") to answer: its tables, and the reads you allow. DGopher connects as it always does, asking for a password where it needs one."
-		t.requests = append(t.requests, r)
-		return askInfo{ask: ask, name: cn.Config.Name}
-	})
-	if err != nil {
-		return err
-	}
-	if r != nil {
-		go t.connectAnswered(ctx, cn, info.name, r, info.ask)
-	}
-	select {
-	case <-info.ask.done:
-		return info.ask.err
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-// connectAnswered takes the user's answer to connecting, connects, and
-// waits until the connection opens or fails.
-func (t *Chat) connectAnswered(ctx context.Context, cn *connection.Conn, connName string, r *request, ask *connectAsk) {
-	defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
-	finish := func(err error) {
-		t.a.Post(func() {
-			ask.err = err
-			delete(t.connecting, cn.Config.ID)
-			close(ask.done)
-		})
-	}
-	select {
-	case d := <-r.answer:
-		if d == deny {
-			finish(fmt.Errorf("%s is not connected: the user chose not to connect it now", connName))
-			return
-		}
-	case <-ctx.Done():
-		t.a.Post(func() { t.answer(r, deny, "") })
-		finish(ctx.Err())
-		return
-	}
-	onMain(ctx, t.a.Post, func() struct{} { t.a.Connect(cn, nil); return struct{}{} })
-	type state struct {
-		status connection.Status
-		err    string
-		name   string
-	}
-	// Idle while a prompt asks for its password or its destination: it
-	// is waited for.
-	deadline := time.Now().Add(connectWait)
-	for time.Now().Before(deadline) {
-		st, err := onMain(ctx, t.a.Post, func() state { return state{cn.Status, cn.Err, cn.Config.Name} })
-		switch {
-		case err != nil:
-			finish(err)
-			return
-		case st.status == connection.StatusConnected:
-			finish(nil)
-			return
-		case st.status == connection.StatusFailed:
-			finish(fmt.Errorf("%s did not connect: %s", st.name, st.err))
-			return
-		}
-		time.Sleep(150 * time.Millisecond)
-	}
-	finish(fmt.Errorf("%s had not connected after %s", connName, connectWait))
 }
 
 // schemaOf is the pool of the database a tool names, and its schema:
@@ -399,6 +355,9 @@ func (t *Chat) runReadQuery(ctx context.Context, p place) (agent.ToolResult, err
 	sql := strings.TrimSpace(p.SQL)
 	c, err := t.connected(ctx, p.Connection, p.Database)
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return agent.ToolResult{}, err
+		}
 		return agent.ErrorResult(err.Error()), nil
 	}
 	checkRead := func(cfg *db.Config) (string, string) {
@@ -410,7 +369,7 @@ func (t *Chat) runReadQuery(ctx context.Context, p place) (agent.ToolResult, err
 	}
 	checked, why := checkRead(&c.cfg)
 	if why != "" {
-		onMain(ctx, t.a.Post, func() struct{} { t.a.RecordBlocked(c.cn, "AI chat: "+why, sql); return struct{}{} })
+		_, _ = onMainTool(t, ctx, func() struct{} { t.a.RecordBlocked(c.cn, "AI chat: "+why, sql); return struct{}{} })
 		return agent.ErrorResult("Not run: " + why), nil
 	}
 	// The user allows each read, or every read of the connection for
@@ -418,15 +377,16 @@ func (t *Chat) runReadQuery(ctx context.Context, p place) (agent.ToolResult, err
 	sql = checked
 	r := &request{id: fmt.Sprintf("read-%d", t.nextID.Add(1)), title: "Run a read on " + c.cfg.Name, sql: formatSQL(&c.cfg, sql), conn: c.cfg.ID,
 		connName: c.cfg.Name, answer: make(chan decision, 1), always: true}
-	asked, err := onMain(ctx, t.a.Post, func() bool {
-		if t.allowReads[c.cfg.ID] || ctx.Err() != nil {
-			return false // allowed, or no one waits for the answer any more
+	asked, err := onMainTool(t, ctx, func() bool {
+		if t.allowReads[c.cfg.ID] {
+			return false
 		}
 		r.detail = "Up to " + fmt.Sprint(maxRows) + " of its rows go to " + providerLabel(t.provider) + "."
 		t.requests = append(t.requests, r)
 		return true
 	})
 	if err != nil {
+		t.a.Post(func() { t.answer(r, deny, "") })
 		return agent.ToolResult{}, err
 	}
 	allowAll := false
@@ -452,7 +412,7 @@ func (t *Chat) runReadQuery(ctx context.Context, p place) (agent.ToolResult, err
 		checked string
 		why     string
 	}
-	rc, err := onMain(ctx, t.a.Post, func() recheck {
+	rc, err := onMainTool(t, ctx, func() recheck {
 		if c.cn.Status != connection.StatusConnected || c.cn.DB() == nil {
 			return recheck{why: c.cn.Config.Name + " is not connected"}
 		}
@@ -481,7 +441,7 @@ func (t *Chat) runReadQuery(ctx context.Context, p place) (agent.ToolResult, err
 func (t *Chat) read(ctx context.Context, c sqlPool, database, sql string) (agent.ToolResult, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	finish, err := onMain(ctx, t.a.Post, func() func() { return t.a.StartJob(c.cn, "A read the AI chat runs", cancel) })
+	finish, err := onMainTool(t, ctx, func() func() { return t.a.StartJob(c.cn, "A read the AI chat runs", cancel) })
 	if err != nil {
 		return agent.ToolResult{}, err
 	}

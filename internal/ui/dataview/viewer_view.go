@@ -1,6 +1,7 @@
 package dataview
 
 import (
+	"cmp"
 	"fmt"
 	"strconv"
 	"strings"
@@ -62,7 +63,9 @@ func (v *Viewer) handleKeys(c *ui.Context, keys bool) {
 	switch {
 	case pressed(keymap.Discard) && v.grid.edits.count() > 0:
 		// DBeaver's Cancel: the pending changes go; without any, a refresh.
-		v.discard()
+		if !v.applying {
+			v.discard()
+		}
 	case pressed(keymap.Discard) || pressed(keymap.Refresh):
 		v.RequestReload()
 	case listed(keymap.FetchNext) && !v.done:
@@ -337,7 +340,7 @@ func (v *Viewer) statusBar(c *ui.Context, readOnly string, heldBack bool) {
 			readOnly = v.grid.readOnlyCols[v.grid.selCol]
 		}
 		switch {
-		case pending > 0:
+		case pending > 0 || v.applying:
 			v.pendingButtons(c, pending)
 		case readOnly != "" && !passing(readOnly):
 			ui.Row(c).Gap(4).Shrink(1).MinWidth(0).Children(func() {
@@ -485,29 +488,23 @@ func (v *Viewer) editButtons(c *ui.Context, readOnly string) {
 // what is done with them. The keys are in the tooltips: labels short
 // enough to scan.
 func (v *Viewer) pendingButtons(c *ui.Context, n int) {
-	ui.Text(c, fmt.Sprintf("%d pending change%s", n, widgets.Plural(n))).Bold().FontSize(widgets.TextSmall).SingleLine().Shrink(0).
-		Tooltip("Nothing is written until you review and apply.")
-	undoWhy := ""
-	if len(v.grid.undoStack) == 0 {
-		undoWhy = "Nothing to undo"
-	}
-	undo := widgets.StatusButton(c, "Undo").Tooltip(keymap.Hint("Undo the last change", keymap.Undo))
-	if widgets.Unavailable(undo, undoWhy).Clicked() && undoWhy == "" {
-		v.grid.undo()
-	}
-	if widgets.StatusButton(c, "Discard All").Tooltip(keymap.Hint("Drop every pending change", keymap.Discard)).Clicked() {
-		v.discard()
+	applyWhy := widgets.When(v.applying, "The changes are being applied")
+	if n > 0 {
+		ui.Text(c, fmt.Sprintf("%d pending change%s", n, widgets.Plural(n))).Bold().FontSize(widgets.TextSmall).SingleLine().Shrink(0).
+			Tooltip("Nothing is written until you review and apply.")
+		undoWhy := cmp.Or(applyWhy, widgets.When(len(v.grid.undoStack) == 0, "Nothing to undo"))
+		if widgets.Clicked(widgets.StatusButton(c, "Undo").Tooltip(keymap.Hint("Undo the last change", keymap.Undo)), undoWhy) {
+			v.grid.undo()
+		}
+		if widgets.Clicked(widgets.StatusButton(c, "Discard All").Tooltip(keymap.Hint("Drop every pending change", keymap.Discard)), applyWhy) {
+			v.discard()
+		}
 	}
 	if v.applying && widgets.Lasted(c, v.applyStarted) &&
 		widgets.Appear(widgets.StatusButton(c.Key("stop-apply"), "Stop")).Tooltip("Stop before the next change: every change rolls back").Clicked() {
 		v.stopApply()
 	}
-	applyWhy := ""
-	if v.applying {
-		applyWhy = "The changes are being applied"
-	}
-	apply := widgets.StatusPrimaryButton(c, "Review and Apply").Tooltip(keymap.Hint("Review the statements, then write them", keymap.Apply))
-	if widgets.Unavailable(apply, applyWhy).Clicked() && applyWhy == "" {
+	if widgets.Clicked(widgets.StatusPrimaryButton(c, "Review and Apply").Tooltip(keymap.Hint("Review the statements, then write them", keymap.Apply)), applyWhy) {
 		v.Review(nil)
 	}
 }

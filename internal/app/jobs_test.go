@@ -531,6 +531,26 @@ func TestBackgroundResetOnPanic(t *testing.T) {
 	}
 }
 
+// Post(nil), nil entries in queue, and BackgroundResetOnPanic(nil) must not
+// panic when drained.
+func TestBackgroundResetOnPanicNilAndPostNil(t *testing.T) {
+	t.Parallel()
+	a := newBareApp(t)
+	tt := testutil.NewTester(a.view, 800, 600)
+
+	a.Post(nil)
+	a.queueMu.Lock()
+	a.queue = append(a.queue, nil)
+	a.queueMu.Unlock()
+	a.drain()
+
+	host.BackgroundResetOnPanic(a, nil, func() func() { panic("boom-nil-reset") })
+	testutil.WaitFor(t, tt, "the error", func() bool { return a.frontAlert() != nil })
+	if !strings.Contains(a.frontAlert().report.Detail, "boom-nil-reset") {
+		t.Fatalf("unexpected alert: %+v", a.frontAlert().report)
+	}
+}
+
 // While a job runs, the app holds the system off slowing it down with its
 // windows out of sight (App Nap): one hold for the jobs together, let go
 // once the last one ends.

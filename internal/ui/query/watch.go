@@ -100,16 +100,19 @@ func (q *Tab) fileChanged() {
 	disk, err := os.ReadFile(q.Path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		q.DiskConflict = "was deleted on disk"
+		q.setDiskConflict("was deleted on disk", false)
 	case err != nil:
+		q.setDiskReadable(false)
 	case string(disk) == q.Saved:
 		if q.DiskConflict == "was deleted on disk" || q.DiskConflict == "changed on disk" {
 			q.DiskConflict = ""
 		}
+		q.setDiskReadable(true)
 	case q.FileText() == q.Saved:
 		q.setFileText(string(disk))
 		q.Saved, q.Typed, q.DiskConflict = string(disk), string(disk), ""
+		q.setDiskReadable(true)
 	default:
-		q.DiskConflict = "changed on disk"
+		q.setDiskConflict("changed on disk", true)
 	}
 }

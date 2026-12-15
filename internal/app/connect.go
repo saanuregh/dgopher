@@ -143,15 +143,18 @@ func (a *App) connect(cn *connection.Conn, then func(), mode connectMode) {
 	if ask, details := a.trustCheck(cn); ask {
 		// A file from a repository chose this destination: the user says
 		// whether a password may go there, once per destination.
-		cn.Waiters = nil
 		if mode == connectQuiet {
-			a.reconnectNeeds(cn, "its destination needs your agreement")
+			if fl := a.flowOf(cn); fl == nil || !fl.asking() {
+				cn.Waiters = nil
+				a.reconnectNeeds(cn, "its destination needs your agreement")
+			}
 			return
 		}
 		a.askTrust(cn, &cfg, details, func() {
 			a.trust(cn)
-			a.connect(cn, then, mode)
+			a.connect(cn, nil, mode)
 		}, func() {
+			cn.Waiters = nil
 			// Not idle: what connects as it comes into view, as an
 			// editor, would ask again each time.
 			cn.Fail(errors.New("not connected: you did not agree to its destination"))
@@ -386,16 +389,20 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 				// it, while the failure shows.
 				a.endInBackground(ending, cfg, proc, beforeRan)
 				cn.Fail(err)
-				cn.Waiters = nil
 				var hk *sshtunnel.HostKeyError
-				if errors.As(err, &hk) && at.quiet {
-					a.reconnectNeeds(cn, "its SSH server's host key needs checking")
-					return
-				}
 				if errors.As(err, &hk) {
+					if at.quiet {
+						cn.Waiters = nil
+						a.reconnectNeeds(cn, "its SSH server's host key needs checking")
+						return
+					}
+					if hk.Mismatch {
+						cn.Waiters = nil
+					}
 					a.askHostKey(cn, cfg, hk, at.alert, at.progress)
 					return
 				}
+				cn.Waiters = nil
 				a.connectFailed(cn, at.alert, at.started)
 				return
 			}
