@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -182,5 +183,73 @@ func TestWatchFilesBeforeAppStarts(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("WatchFiles waited for an app that never starts")
+	}
+}
+
+// conflictBar does not synchronously read the file on every UI frame, shows
+// Reload immediately when a conflict is set, and reads the file once on click.
+func TestConflictBarDoesNotReadEveryFrame(t *testing.T) {
+	var reads, stats atomic.Int64
+	wasRead, wasCheck := readConflictFile, conflictFileReadable
+	readConflictFile = func(name string) ([]byte, error) {
+		reads.Add(1)
+		return os.ReadFile(name)
+	}
+	conflictFileReadable = func(name string) bool {
+		stats.Add(1)
+		return fileReadable(name)
+	}
+	t.Cleanup(func() {
+		readConflictFile = wasRead
+		conflictFileReadable = wasCheck
+	})
+
+	_, tt, cn, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 1; -- mine")
+	path := filepath.Join(cn.Project.Dir, "conflict.sql")
+	if err := os.WriteFile(path, []byte("SELECT 'disk';"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	q.Path, q.Saved, q.DiskConflict = path, "SELECT 1;", "changed on disk"
+
+	// Frame 1 must show Reload immediately without reading the file.
+	tt.Frame()
+	if !tt.HasText("Reload") {
+		t.Fatalf("Reload not shown on frame 1: %q", tt.Texts())
+	}
+	for range 20 {
+		tt.Frame()
+	}
+	if got := reads.Load(); got != 0 {
+		t.Fatalf("conflictBar called os.ReadFile %d times across 21 frames, want 0", got)
+	}
+	if got := stats.Load(); got > 1 {
+		t.Fatalf("conflictBar called os.Stat %d times across 21 frames, want <= 1", got)
+	}
+
+	testutil.Settled(t, tt, "Reload")
+	if err := tt.Click("Reload"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := reads.Load(); got != 1 {
+		t.Fatalf("Reload called os.ReadFile %d times, want 1", got)
+	}
+	if q.Editor.FileText() != "SELECT 'disk';" || q.DiskConflict != "" {
+		t.Fatalf("after Reload: text=%q conflict=%q", q.Editor.FileText(), q.DiskConflict)
+	}
+
+	// If the file disappears before clicking Reload, clicking Reload marks it deleted.
+	q.DiskConflict = "changed on disk"
+	tt.Frame()
+	testutil.Settled(t, tt, "Reload")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Reload"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if q.DiskConflict != "was deleted on disk" || tt.HasText("Reload") {
+		t.Fatalf("after Reload on deleted file: conflict=%q texts=%q", q.DiskConflict, tt.Texts())
 	}
 }

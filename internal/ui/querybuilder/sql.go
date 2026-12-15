@@ -225,7 +225,7 @@ func (b *Dialog) sql() (string, error) {
 	}
 	sb.WriteString(strings.Join(outs, ",\n       "))
 	for i, t := range b.tables {
-		table := db.QualifiedName(d, t.schema, t.name) + " AS " + d.Quote(t.alias)
+		table := db.QualifiedName(d, t.schema, t.name) + " " + d.Quote(t.alias)
 		if i == 0 {
 			sb.WriteString("\nFROM " + table)
 			continue

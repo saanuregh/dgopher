@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"dgopher/internal/audit"
 	"dgopher/internal/connection"
@@ -196,32 +197,122 @@ func (q *Tab) Flush(force bool) {
 		disk, err := os.ReadFile(q.Path)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			q.DiskConflict = "was deleted on disk"
+			q.setDiskConflict("was deleted on disk", false)
 			return
 		case err != nil:
-			q.DiskConflict = "could not be read: " + err.Error()
+			q.setDiskConflict("could not be read: "+err.Error(), false)
 			return
 		case string(disk) != q.Saved:
-			q.DiskConflict = "changed on disk"
+			q.setDiskConflict("changed on disk", true)
 			return
 		}
 	}
 	if err := os.WriteFile(q.Path, []byte(text), 0o644); err != nil {
-		q.DiskConflict = "could not be saved: " + err.Error()
+		q.setDiskConflict("could not be saved: "+err.Error(), !errors.Is(err, fs.ErrNotExist))
 		return
 	}
 	q.Saved, q.DiskConflict = text, ""
+	q.setDiskReadable(true)
+}
+
+// setDiskReadable caches Path's readability for the current DiskConflict and
+// invalidates any earlier background stat.
+func (q *Tab) setDiskReadable(readable bool) {
+	q.diskReadable = readable
+	q.diskCheckPath = q.Path
+	q.diskCheckConflict = q.DiskConflict
+	q.diskCheckAt = q.a.Now()
+	q.diskChecking = false
+	q.diskCheckGen++
+}
+
+// setDiskConflict records a file conflict and whether Path is currently
+// readable.
+func (q *Tab) setDiskConflict(reason string, readable bool) {
+	q.DiskConflict = reason
+	q.setDiskReadable(readable)
+}
+
+// readConflictFile and conflictFileReadable read or check readability of a
+// conflicted file; replaced in tests to verify conflictBar does not hit the
+// disk on every frame.
+var (
+	readConflictFile     = os.ReadFile
+	conflictFileReadable = fileReadable
+)
+
+func fileReadable(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	info, err := f.Stat()
+	_ = f.Close()
+	return err == nil && !info.IsDir()
+}
+
+// refreshDiskReadable keeps diskReadable up to date off the main thread, at
+// most once a second or when Path or DiskConflict changes.
+func (q *Tab) refreshDiskReadable() {
+	if q.Path == "" {
+		q.diskReadable = false
+		return
+	}
+	now := q.a.Now()
+	if q.diskCheckPath != q.Path || q.diskCheckConflict != q.DiskConflict {
+		q.setDiskReadable(q.DiskConflict != "was deleted on disk")
+		q.diskCheckAt = time.Time{}
+	}
+	if q.diskChecking || (!q.diskCheckAt.IsZero() && now.Sub(q.diskCheckAt) < time.Second) {
+		return
+	}
+	q.diskChecking = true
+	q.diskCheckAt = now
+	q.diskCheckGen++
+	gen, path, conflict, checkReadable := q.diskCheckGen, q.Path, q.DiskConflict, conflictFileReadable
+	host.BackgroundResetOnPanic(q.a, func() {
+		if gen == q.diskCheckGen {
+			q.diskChecking = false
+		}
+	}, func() func() {
+		readable := checkReadable(path)
+		return func() {
+			if gen != q.diskCheckGen {
+				return
+			}
+			q.diskChecking = false
+			if q.closed || q.Path != path || q.DiskConflict != conflict {
+				return
+			}
+			q.diskReadable = readable
+		}
+	})
+}
+
+// reloadFromDisk reads the editor's file once after the user chooses Reload.
+func (q *Tab) reloadFromDisk() {
+	disk, err := readConflictFile(q.Path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		q.setDiskConflict("was deleted on disk", false)
+	case err != nil:
+		q.setDiskConflict("could not be read: "+err.Error(), false)
+	default:
+		q.setFileText(string(disk))
+		q.Saved, q.Typed, q.DiskConflict = string(disk), string(disk), ""
+		q.setDiskReadable(true)
+	}
 }
 
 // conflictBar says why the file is not saved, and offers the ways out.
 func (q *Tab) conflictBar(c *ui.Context) {
+	q.refreshDiskReadable()
 	t := c.Theme()
 	widgets.AppearBar(widgets.NoticeBar(c.Key("conflict-bar"), t.Warning, func() {
 		ui.Text(c, filepath.Base(q.Path)+" "+q.DiskConflict+": the editor's text is not saved.").Grow(1).Shrink(1).SingleLine().Tooltip(q.Path)
-		if disk, err := os.ReadFile(q.Path); err == nil {
+		if q.diskReadable {
 			if ui.Button(c, "Reload").Tooltip("Replace the editor's text with the file's").Clicked() {
-				q.setFileText(string(disk))
-				q.Saved, q.Typed, q.DiskConflict = string(disk), string(disk), ""
+				q.reloadFromDisk()
 			}
 		}
 		if ui.Button(c, "Keep Mine").Tooltip("Write the editor's text over the file").Clicked() {

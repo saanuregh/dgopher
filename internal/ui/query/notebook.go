@@ -83,12 +83,18 @@ func (q *Tab) Notebook() bool { return q.nb != nil }
 // ToggleNotebook shows the editor as a notebook of cells, or as one
 // script; its text, session and results stay.
 func (q *Tab) ToggleNotebook() {
-	if q.nb != nil {
-		q.nb.close()
+	if q.closed {
 		return
 	}
 	if q.Running {
 		q.note("The view changes once the run ends.", "", true)
+		return
+	}
+	if q.refuseWhileSizing() || q.refuseWhileResultsWork() {
+		return
+	}
+	if q.nb != nil {
+		q.nb.close()
 		return
 	}
 	setHeaderView(q.script, true)
@@ -105,21 +111,27 @@ func (q *Tab) ToggleNotebook() {
 }
 
 // close shows the editor as one script again: the results of the cells
-// but the one whose results are the tab's go.
+// but the one whose results are the tab's go, once their changes are
+// settled.
 func (nb *notebook) close() {
 	q := nb.q
-	nb.sync()
-	var closers []func()
-	for _, cl := range nb.cells {
-		if cl != nb.bound {
-			closers = append(closers, releaseResults(cl.set.results)...)
+	q.settlePending(q.otherResults(), func() {
+		if q.closed || q.nb != nb || q.Running || q.scan.sizing || q.resultsBusy() || q.exports > 0 {
+			return
 		}
-	}
-	q.nb = nil
-	q.Editor = q.script
-	setHeaderView(q.script, false)
-	q.Editor.WantFocus = true
-	q.closeLater(closers)
+		nb.sync()
+		var closers []func()
+		for _, cl := range nb.cells {
+			if cl != nb.bound {
+				closers = append(closers, releaseResults(cl.set.results)...)
+			}
+		}
+		q.nb = nil
+		q.Editor = q.script
+		setHeaderView(q.script, false)
+		q.Editor.WantFocus = true
+		q.closeLater(closers)
+	})
 }
 
 // setHeaderView has the file's header name the view it shows in, as one
@@ -524,21 +536,27 @@ func (nb *notebook) deleteCell(cl *cell) {
 	})
 }
 
-// changeCell makes a cell SQL or Markdown, keeping its text.
+// changeCell makes a cell SQL or Markdown, keeping its text, once its
+// results' changes are settled; not while it runs.
 func (nb *notebook) changeCell(cl *cell, md bool) {
 	q := nb.q
 	if cl == nil || cl.markdown == md || q.Running && nb.running == cl {
 		return
 	}
-	i := nb.index(cl)
-	if i < 0 {
-		return
-	}
-	text := cl.text()
-	q.closeLater(nb.dropCell(cl))
-	next := nb.newCell(cellSource{Markdown: md, Text: text})
-	nb.cells[i] = next
-	nb.focusCell(next)
+	q.settlePending(cl.set.results, func() {
+		if q.closed || q.nb != nb || cl.markdown == md || q.Running && nb.running == cl {
+			return
+		}
+		i := nb.index(cl)
+		if i < 0 {
+			return
+		}
+		text := cl.text()
+		q.closeLater(nb.dropCell(cl))
+		next := nb.newCell(cellSource{Markdown: md, Text: text})
+		nb.cells[i] = next
+		nb.focusCell(next)
+	})
 }
 
 // clearOutputs lets every cell's results go, once their changes are

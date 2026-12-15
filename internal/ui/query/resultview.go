@@ -51,7 +51,7 @@ func (q *Tab) newView(res *result, c *db.Cursor, rows [][]any, done bool, stop c
 		Logged:         q.LogRan,
 		TxOwner:        q.TxOwner,
 		SessionReset:   q.rereadSchema,
-		Rerun:          func() { q.rerun(s) },
+		Rerun:          func() { q.rerun(res) },
 		Bars:           q.previewBar(res),
 		Note:           q.scan.note(q.a.CloudScan(q.Conn), q.Conn.Config.Engine, s.SQL),
 	})

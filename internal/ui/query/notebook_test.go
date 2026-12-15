@@ -1,9 +1,11 @@
 package query
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"dgopher/internal/db"
@@ -264,4 +266,206 @@ func TestNotebookBindingKeepsEachCellsResults(t *testing.T) {
 	if all := q.allResults(); len(all) != len(firstResults)+len(secondResults) {
 		t.Fatalf("all results %d", len(all))
 	}
+}
+
+// Leaving notebook view or changing a cell's kind settles pending grid edits
+// before releasing results; ToggleNotebook also refuses while a run is active.
+func TestNotebookToggleAndChangeSettlePending(t *testing.T) {
+	t.Parallel()
+	a, tt, q, _ := numbersEditor(t, 3,
+		"-- %%\nSELECT * FROM n;\n\n-- %%\nSELECT * FROM m;\n",
+		"CREATE TABLE m (id INTEGER PRIMARY KEY, label TEXT)",
+		"INSERT INTO m VALUES (1, 'm 1'), (2, 'm 2')",
+	)
+	q.ToggleNotebook()
+	tt.Frame()
+	first, second := q.nb.cells[0], q.nb.cells[1]
+	q.nb.runCells([]*cell{first})
+	testutil.WaitFor(t, tt, "first cell", func() bool { return !q.Running && first.count > 0 })
+	waitEditable(t, tt, q)
+	editCell(t, tt, "row 2", "edited")
+
+	// Running the second cell binds it, leaving the first cell's pending edit in otherResults.
+	q.nb.runCells([]*cell{second})
+	testutil.WaitFor(t, tt, "second cell", func() bool { return !q.Running && second.count > 0 })
+	waitEditable(t, tt, q)
+	if q.nb.bound != second || first.set.results[0].view.PendingCount() != 1 {
+		t.Fatalf("bound=%v, first pending=%d", q.nb.bound == second, first.set.results[0].view.PendingCount())
+	}
+
+	// ToggleNotebook asks before discarding non-bound cell's pending edit.
+	q.ToggleNotebook()
+	if a.Pending == nil || !q.Notebook() {
+		t.Fatalf("ToggleNotebook did not settle pending edits: pending=%v, notebook=%v", a.Pending, q.Notebook())
+	}
+	a.Pending.Cancel()
+	a.Pending = nil
+	if !q.Notebook() || first.set.results[0].view.PendingCount() != 1 {
+		t.Fatalf("Cancel closed notebook or dropped edit: notebook=%v, pending=%d", q.Notebook(), first.set.results[0].view.PendingCount())
+	}
+
+	// changeCell settles pending edits on the cell before changing its kind.
+	q.nb.changeCell(first, true)
+	if a.Pending == nil || q.nb.cells[0].markdown {
+		t.Fatalf("changeCell did not settle pending edits: pending=%v, markdown=%v", a.Pending, q.nb.cells[0].markdown)
+	}
+	a.Pending.Cancel()
+	a.Pending = nil
+	if q.nb.cells[0].markdown || first.set.results[0].view.PendingCount() != 1 {
+		t.Fatalf("Cancel changed cell or dropped edit: markdown=%v, pending=%d", q.nb.cells[0].markdown, first.set.results[0].view.PendingCount())
+	}
+
+	// Discarding pending edit lets changeCell proceed.
+	q.nb.changeCell(first, true)
+	if a.Pending == nil {
+		t.Fatal("changeCell did not ask on retry")
+	}
+	a.Pending.Discard()
+	a.Pending = nil
+	if !q.nb.cells[0].markdown {
+		t.Fatal("changeCell did not change cell to Markdown after Discard")
+	}
+	tt.Frame()
+
+	// Edit the second cell, bind a third cell, then check Running guard and Discard on ToggleNotebook.
+	editCell(t, tt, "m 2", "edited-m")
+	if second.set.results[0].view.PendingCount() != 1 {
+		t.Fatalf("expected 1 pending edit on second cell, got %d", second.set.results[0].view.PendingCount())
+	}
+	third := q.nb.addCell(len(q.nb.cells), false, "SELECT 1 AS ok;")
+	q.nb.runCells([]*cell{third})
+	testutil.WaitFor(t, tt, "third cell", func() bool { return !q.Running && third.count > 0 })
+
+	// ToggleNotebook while running refuses without leaving notebook mode.
+	q.Running = true
+	q.ToggleNotebook()
+	q.Running = false
+	if !q.Notebook() || !slices.ContainsFunc(q.messages, func(m message) bool {
+		return m.text == "The view changes once the run ends."
+	}) {
+		t.Fatalf("ToggleNotebook while Running: notebook=%v messages=%+v", q.Notebook(), q.messages)
+	}
+
+	q.ToggleNotebook()
+	if a.Pending == nil || !q.Notebook() {
+		t.Fatalf("ToggleNotebook did not ask for second cell edit: pending=%v, notebook=%v", a.Pending, q.Notebook())
+	}
+	a.Pending.Discard()
+	a.Pending = nil
+	if q.Notebook() || q.Editor != q.script {
+		t.Fatalf("ToggleNotebook did not return to script after Discard: notebook=%v", q.Notebook())
+	}
+}
+
+// Refreshing a write result in a notebook binds that result's cell, refuses
+// mismatched header connections, and routes through cloud scan sizing and
+// production plan/scan guards.
+func TestRerunBindsCellAndRunsGuards(t *testing.T) {
+	t.Run("notebook cell binding", func(t *testing.T) {
+		t.Parallel()
+		a, tt, q, _ := numbersEditor(t, 2,
+			"-- %%\nINSERT INTO n (label) VALUES ('from-c0') RETURNING id, label;\n\n-- %%\nSELECT * FROM n;\n")
+		q.ToggleNotebook()
+		tt.Frame()
+		first, second := q.nb.cells[0], q.nb.cells[1]
+		q.nb.runCells([]*cell{first})
+		testutil.WaitFor(t, tt, "first cell", func() bool { return !q.Running && first.count == 1 })
+		res0 := first.set.results[0]
+		q.nb.runCells([]*cell{second})
+		testutil.WaitFor(t, tt, "second cell", func() bool { return !q.Running && second.count == 2 })
+		res1 := second.set.results[0]
+		if q.nb.bound != second {
+			t.Fatalf("expected second cell bound")
+		}
+
+		// Refresh cell 0's result (first Refresh button in notebook view).
+		if err := tt.Click("Refresh"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if a.Confirm == nil || !strings.Contains(a.Confirm.Preview, "INSERT") {
+			t.Fatalf("expected confirm for cell 0 INSERT, got %+v", a.Confirm)
+		}
+		confirm := a.Confirm
+		a.Confirm = nil
+		confirm.OnConfirm()
+		testutil.WaitFor(t, tt, "cell 0 refresh", func() bool { return !q.Running && first.count == 3 })
+		if q.nb.bound != first {
+			t.Fatalf("expected cell 0 to be bound after its refresh")
+		}
+		if len(first.set.results) != 1 || first.set.results[0] == res0 {
+			t.Fatalf("cell 0 result was not replaced: %+v", first.set.results)
+		}
+		if len(second.set.results) != 1 || second.set.results[0] != res1 {
+			t.Fatalf("cell 1 result was clobbered by cell 0 refresh")
+		}
+	})
+
+	t.Run("refuses another connection", func(t *testing.T) {
+		t.Parallel()
+		a, tt, q, _ := numbersEditor(t, 2, "INSERT INTO n (label) VALUES ('x') RETURNING id, label")
+		runWith(t, tt, q, "INSERT", RunStatement)
+		q.Editor.SetText("-- connection: other\nINSERT INTO n (label) VALUES ('x') RETURNING id, label")
+		tt.Frame()
+		if err := tt.Click("Refresh"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if a.Confirm != nil || q.Running || len(a.Errors) == 0 {
+			t.Fatalf("rerun did not refuse mismatched connection: confirm=%+v running=%v errors=%q", a.Confirm, q.Running, a.Errors)
+		}
+	})
+
+	t.Run("production plan scan guard", func(t *testing.T) {
+		a, tt, _, q := openEditor(t, bigTable(t), 1000, 700, "UPDATE big SET id = id WHERE id % 7 = 3 RETURNING id")
+		a.Settings().ScanLimit = 1000
+		runAtStart(tt, q)
+		testutil.WaitFor(t, tt, "initial confirm", func() bool { return a.Confirm != nil })
+		c := a.Confirm
+		a.Confirm = nil
+		c.OnConfirm()
+		testutil.WaitFor(t, tt, "initial run", func() bool { return !q.Running && len(q.results) == 1 && q.results[0].view != nil })
+
+		a.Events = nil
+		if err := tt.Click("Refresh"); err != nil {
+			t.Fatal(err)
+		}
+		testutil.WaitFor(t, tt, "refresh confirm", func() bool { return a.Confirm != nil })
+		r := a.Confirm
+		if !sentWithPurpose(a, purposeScanCheck) {
+			t.Fatalf("rerun bypassed production plan scan check: events %+v", a.Events)
+		}
+		if !slices.Contains(r.Reasons, scanReason) {
+			t.Fatalf("rerun confirm missing scan reason: %q", r.Reasons)
+		}
+		a.Confirm = nil
+		r.OnCancel()
+		testutil.WaitFor(t, tt, "cancel", func() bool { return !q.Running })
+	})
+
+	t.Run("cloud scan sizing", func(t *testing.T) {
+		t.Parallel()
+		a, tt, q, _ := numbersEditor(t, 2, "INSERT INTO n (label) VALUES ('s3://lake/a.parquet') RETURNING id, label")
+		runWith(t, tt, q, "INSERT", RunStatement)
+		var estimates atomic.Int64
+		a.cloudScan = &CloudScan{
+			Limit:  100,
+			Signer: func(string) (string, string) { return "", "" },
+			Estimate: func(_ context.Context, urls []string) []ScanSize {
+				estimates.Add(1)
+				out := make([]ScanSize, len(urls))
+				for i := range out {
+					out[i] = ScanSize{Files: 1, Bytes: 500}
+				}
+				return out
+			},
+		}
+		if err := tt.Click("Refresh"); err != nil {
+			t.Fatal(err)
+		}
+		testutil.WaitFor(t, tt, "cloud scan confirm", func() bool { return a.Confirm != nil })
+		if estimates.Load() != 1 || !strings.Contains(a.Confirm.Title, "cloud files") {
+			t.Fatalf("rerun bypassed cloud scan sizing: estimates=%d confirm=%+v", estimates.Load(), a.Confirm)
+		}
+	})
 }
