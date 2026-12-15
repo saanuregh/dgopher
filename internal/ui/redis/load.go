@@ -147,9 +147,16 @@ func (r *Tab) loadMore() {
 
 // loadWhole reads all of a string shown in part.
 func (r *Tab) loadWhole() {
-	r.loadingKey = true
-	gen := r.valueGen
 	kv, cfg, key := r.conn.KV(), r.conn.Config, r.selected
+	if kv == nil {
+		r.keyErr = cfg.Name + " is not connected."
+		return
+	}
+	if key == "" {
+		return
+	}
+	r.loadingKey, r.keyErr = true, ""
+	gen := r.valueGen
 	r.loadLatest(func() bool { return gen == r.valueGen }, &r.loadingKey, &r.keyErr, 60*time.Second, func(ctx context.Context) (func(), error) {
 		start := time.Now()
 		value, err := kv.ReadString(ctx, key, 0)

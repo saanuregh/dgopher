@@ -44,24 +44,38 @@ func (r *Tab) review(args, fallback []string, ask string, then func()) {
 		v.Confirm = true
 		v.Reasons = append([]string{ask}, v.Reasons...)
 	}
+	shown := redact.Redis(args)
+	refused := func(why string) { r.a.ShowError("Not allowed", why) }
 	run := func() {
-		kv := r.conn.KV()
+		kv, cfg := r.conn.KV(), r.conn.Config
+		if kv == nil {
+			r.a.ShowError("Not connected", cfg.Name+" is not connected.")
+			return
+		}
+		if r.refuseIfBlocked(safety.ReviewRedis(&cfg, kv, args), shown, refused) {
+			return
+		}
+		fb := fallback
+		if fb != nil && safety.ReviewRedis(&cfg, kv, fb).Blocked != "" {
+			fb = nil
+		}
 		r.runAudited(30*time.Second, false, func(ctx context.Context, record func(string, time.Time, error)) func() {
+			cmd := args
 			start := time.Now()
-			out, err := kv.Do(ctx, args)
-			record(redact.Redis(args), start, err)
-			if err != nil && fallback != nil && strings.Contains(strings.ToLower(err.Error()), "unknown command") {
-				args = fallback
+			out, err := kv.Do(ctx, cmd)
+			record(redact.Redis(cmd), start, err)
+			if err != nil && fb != nil && strings.Contains(strings.ToLower(err.Error()), "unknown command") {
+				cmd = fb
 				start = time.Now()
-				out, err = kv.Do(ctx, args)
-				record(redact.Redis(args), start, err)
+				out, err = kv.Do(ctx, cmd)
+				record(redact.Redis(cmd), start, err)
 			}
-			if err == nil && strings.EqualFold(args[0], "RENAMENX") && out == int64(0) {
-				err = fmt.Errorf("a key named %s already exists: nothing was renamed", args[2])
+			if err == nil && strings.EqualFold(cmd[0], "RENAMENX") && out == int64(0) {
+				err = fmt.Errorf("a key named %s already exists: nothing was renamed", cmd[2])
 			}
 			return func() {
 				if err != nil {
-					r.a.ShowReport(widgets.ErrorReportOf(strings.ToUpper(args[0])+" failed", err))
+					r.a.ShowReport(widgets.ErrorReportOf(strings.ToUpper(cmd[0])+" failed", err))
 					return
 				}
 				if then != nil {
@@ -70,11 +84,10 @@ func (r *Tab) review(args, fallback []string, ask string, then func()) {
 			}
 		})
 	}
-	shown := redact.Redis(args)
 	r.guardedRun(guardedCommand{
 		verdict: v,
 		logged:  shown,
-		refused: func(why string) { r.a.ShowError("Not allowed", why) },
+		refused: refused,
 		title:   "Run " + strings.ToUpper(args[0]) + " on " + r.conn.Config.Name + "?",
 		action:  "Run",
 		preview: shown,
@@ -95,12 +108,21 @@ type guardedCommand struct {
 	run     func()
 }
 
+// refuseIfBlocked records and reports a blocked verdict, returning true
+// when the command cannot proceed.
+func (r *Tab) refuseIfBlocked(v safety.Verdict, logged string, refused func(string)) bool {
+	if v.Blocked == "" {
+		return false
+	}
+	r.a.RecordBlocked(r.conn, v.Blocked, logged)
+	refused(v.Blocked)
+	return true
+}
+
 // guardedRun records and reports a refused command; otherwise it runs the
 // command, once the user agrees when the verdict asks for it.
 func (r *Tab) guardedRun(g guardedCommand) {
-	if g.verdict.Blocked != "" {
-		r.a.RecordBlocked(r.conn, g.verdict.Blocked, g.logged)
-		g.refused(g.verdict.Blocked)
+	if r.refuseIfBlocked(g.verdict, g.logged, g.refused) {
 		return
 	}
 	if g.verdict.Confirm {

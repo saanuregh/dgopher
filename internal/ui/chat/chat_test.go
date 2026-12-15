@@ -3,11 +3,13 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	agent "github.com/saanuregh/agent-cli-connector/bindings/go"
@@ -1185,5 +1187,301 @@ func TestChatTurnNotifies(t *testing.T) {
 	}
 	if b := h.Notified[1].Body; !strings.Contains(b, "rate limited") || strings.Contains(b, "more") {
 		t.Errorf("failure body %q", b)
+	}
+}
+
+// Unhandled harness request types (dialog, native, elicitation) are
+// answered promptly instead of hanging the turn, and post a redacted
+// notice.
+func TestChatUnhandledRequestsDeclined(t *testing.T) {
+	_, tt, _, tab := chatWith(t)
+
+	// Fake provider emits a DialogRequest when prompted with "dialog" and
+	// finishes once Cancel is sent.
+	tab.Send("dialog")
+	testutil.WaitFor(t, tt, "dialog cancelled reply", func() bool {
+		return len(replies(tab)) == 1 && !tab.Busy()
+	})
+	if got := replies(tab)[0]; !strings.Contains(got, "dialog cancelled") {
+		t.Fatalf("dialog reply = %q, want dialog cancelled", got)
+	}
+	if len(tab.requests) != 0 || len(tab.notices) == 0 {
+		t.Fatalf("dialog: requests=%d notices=%+v", len(tab.requests), tab.notices)
+	}
+
+	// Fake provider emits a NativeRequest when prompted with "native" and
+	// finishes once Fail(-32601, ...) is sent.
+	nNotices := len(tab.notices)
+	tab.Send("native")
+	testutil.WaitFor(t, tt, "native error reply", func() bool {
+		return len(replies(tab)) == 2 && !tab.Busy()
+	})
+	if got := replies(tab)[1]; !strings.Contains(got, "native error -32601 unsupported in DGopher chat") {
+		t.Fatalf("native reply = %q, want native error -32601 unsupported in DGopher chat", got)
+	}
+	if len(tab.requests) != 0 || len(tab.notices) <= nNotices {
+		t.Fatalf("native: requests=%d notices=%+v", len(tab.requests), tab.notices)
+	}
+
+	// ElicitationRequest (and secrets inside request fields) post a redacted
+	// notice and decline without hanging or adding a card.
+	tab.notices = nil
+	tab.apply(tab.sess, event(agent.ElicitationRequest{
+		ID:    "elicit-1",
+		Title: "Auth postgres://u:elicitSecret99@h/db",
+	}))
+	tab.apply(tab.sess, event(agent.DialogRequest{
+		ID:   "dlg-1",
+		Kind: "confirm postgres://u:dialogSecret88@h/db",
+	}))
+	tab.apply(tab.sess, event(agent.NativeRequest{
+		ID:     "nat-1",
+		Method: "custom/postgres://u:nativeSecret77@h/db",
+	}))
+	if len(tab.requests) != 0 {
+		t.Fatalf("unexpected pending requests: %d", len(tab.requests))
+	}
+	if len(tab.notices) != 3 {
+		t.Fatalf("got %d notices, want 3: %+v", len(tab.notices), tab.notices)
+	}
+	for _, n := range tab.notices {
+		for _, secret := range []string{"elicitSecret99", "dialogSecret88", "nativeSecret77"} {
+			if strings.Contains(n.text, secret) {
+				t.Fatalf("notice leaked secret %q: %q", secret, n.text)
+			}
+		}
+	}
+}
+
+// Stale callbacks from a restarted (same provider) or closed chat do not
+// leak notices, pending requests, or editor mutations into the new/closed
+// chat.
+func TestChatRestartIgnoresStaleCallbacks(t *testing.T) {
+	h, tt, ed, tab := chatWith(t)
+	other := h.AddConn(db.Config{ID: "other", Name: "other", Engine: db.SQLite, Database: ":memory:"})
+
+	// Start a live session, capture its generation-bound tools, close the
+	// underlying session so sendNow and chooseModel fail asynchronously, and
+	// immediately Restart with the same provider before callbacks drain.
+	tab.Send("hello")
+	testutil.WaitFor(t, tt, "first reply", func() bool { return len(replies(tab)) == 1 && !tab.Busy() })
+	oldTools := map[string]agent.Tool{}
+	for _, tool := range tab.tools(tab.gen) {
+		oldTools[tool.Name] = tool
+	}
+	if err := tab.sess.Close(); err != nil {
+		t.Fatal(err)
+	}
+	tab.sendNow("stale message")
+	tab.chooseModel("opus", agent.EffortHigh)
+	tab.Restart("claude")
+
+	// Give the background sendNow/chooseModel goroutines time to fail and post.
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(tab.notices) != 0 {
+		t.Fatalf("stale notices leaked after Restart: %+v", tab.notices)
+	}
+	if len(tab.sent) != 0 {
+		t.Fatalf("stale sent entries after Restart: %+v", tab.sent)
+	}
+
+	// Stale generation tools invoked after Restart(sameProvider) must refuse
+	// without leaking requests, connecting entries, or editor charts.
+	type toolAns struct {
+		res agent.ToolResult
+		err error
+	}
+	callTool := func(name string, args string) toolAns {
+		ch := make(chan toolAns, 1)
+		go func() {
+			res, err := oldTools[name].Handler(context.Background(), agent.ToolCallRequest{Name: name, Arguments: json.RawMessage(args)})
+			ch <- toolAns{res, err}
+		}()
+		var ans toolAns
+		testutil.WaitFor(t, tt, "stale tool "+name, func() bool {
+			select {
+			case ans = <-ch:
+				return true
+			default:
+				return false
+			}
+		})
+		return ans
+	}
+	if a := callTool("run_read_query", `{"sql":"SELECT 1"}`); !errors.Is(a.err, context.Canceled) {
+		t.Fatalf("stale run_read_query = (%+v, %v), want context.Canceled", a.res, a.err)
+	}
+	if a := callTool("chart_in_editor", `{"sql":"SELECT 1","kind":"Bar"}`); !errors.Is(a.err, context.Canceled) {
+		t.Fatalf("stale chart_in_editor = (%+v, %v), want context.Canceled", a.res, a.err)
+	}
+	if a := callTool("list_tables", `{"connection":"other"}`); !a.res.IsError || !strings.Contains(a.res.Text(), "canceled") {
+		t.Fatalf("stale list_tables = (%+v, %v), want canceled error result", a.res, a.err)
+	}
+	tt.Frame()
+	if len(tab.requests) != 0 || len(tab.connecting) != 0 || len(ed.charted) != 0 {
+		t.Fatalf("mutations after Restart: requests=%d connecting=%d charted=%d", len(tab.requests), len(tab.connecting), len(ed.charted))
+	}
+
+	// After Close(), tool calls must not mutate requests, connecting, or editor.
+	tab.Close()
+	runDone := make(chan error, 1)
+	go func() { runDone <- tab.askToConnect(context.Background(), other) }()
+	var askErr error
+	testutil.WaitFor(t, tt, "askToConnect after Close", func() bool {
+		select {
+		case askErr = <-runDone:
+			return true
+		default:
+			return false
+		}
+	})
+	if !errors.Is(askErr, context.Canceled) {
+		t.Fatalf("askToConnect after Close = %v, want context.Canceled", askErr)
+	}
+
+	readDone := make(chan toolAns, 1)
+	go func() {
+		res, err := tab.runReadQuery(context.Background(), place{SQL: "SELECT 1"})
+		readDone <- toolAns{res, err}
+	}()
+	var readAns toolAns
+	testutil.WaitFor(t, tt, "runReadQuery after Close", func() bool {
+		select {
+		case readAns = <-readDone:
+			return true
+		default:
+			return false
+		}
+	})
+	if !errors.Is(readAns.err, context.Canceled) {
+		t.Fatalf("runReadQuery after Close = (%+v, %v), want context.Canceled", readAns.res, readAns.err)
+	}
+
+	chartDone := make(chan toolAns, 1)
+	go func() {
+		res, err := tab.chartInEditor(context.Background(), chartArgs{SQL: "SELECT 1", Kind: "Bar"})
+		chartDone <- toolAns{res, err}
+	}()
+	var chartAns toolAns
+	testutil.WaitFor(t, tt, "chartInEditor after Close", func() bool {
+		select {
+		case chartAns = <-chartDone:
+			return true
+		default:
+			return false
+		}
+	})
+	if !errors.Is(chartAns.err, context.Canceled) {
+		t.Fatalf("chartInEditor after Close = (%+v, %v), want context.Canceled", chartAns.res, chartAns.err)
+	}
+	tt.Frame()
+	if len(tab.requests) != 0 || len(tab.connecting) != 0 || len(ed.charted) != 0 {
+		t.Fatalf("mutations after Close: requests=%d connecting=%d charted=%d", len(tab.requests), len(tab.connecting), len(ed.charted))
+	}
+}
+
+// Cancelling the first caller of askToConnect only unblocks that caller;
+// a second caller waiting on the same prompt still succeeds when the user
+// connects. Closing the chat cancels an in-flight connectAnswered promptly.
+func TestAskToConnectSurvivesFirstCallerCancel(t *testing.T) {
+	h, tt, _, tab := chatWith(t)
+	other := h.AddConn(db.Config{ID: "other", Name: "other", Engine: db.SQLite, Database: ":memory:"})
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	err1Ch := make(chan error, 1)
+	go func() { err1Ch <- tab.askToConnect(ctx1, other) }()
+	testutil.WaitFor(t, tt, "connect card", func() bool { return tt.HasText("Connect to other?") })
+
+	err2Ch := make(chan error, 1)
+	go func() { err2Ch <- tab.askToConnect(context.Background(), other) }()
+	for range 5 {
+		tt.Frame()
+	}
+	if len(tab.requests) != 1 {
+		t.Fatalf("expected 1 shared connect card, got %d", len(tab.requests))
+	}
+
+	cancel1()
+	var err1 error
+	testutil.WaitFor(t, tt, "caller 1 cancelled", func() bool {
+		select {
+		case err1 = <-err1Ch:
+			return true
+		default:
+			return false
+		}
+	})
+	if !errors.Is(err1, context.Canceled) {
+		t.Fatalf("caller 1 err = %v, want context.Canceled", err1)
+	}
+
+	// Give any broken cancellation callback frames to run; caller 2 and the
+	// prompt card must remain alive.
+	for range 5 {
+		tt.Frame()
+		time.Sleep(5 * time.Millisecond)
+	}
+	select {
+	case err2 := <-err2Ch:
+		t.Fatalf("caller 2 ended early after caller 1 cancelled: %v", err2)
+	default:
+	}
+	if !tt.HasText("Connect to other?") {
+		t.Fatalf("connect card disappeared after caller 1 cancelled")
+	}
+
+	if err := tt.Click("Connect"); err != nil {
+		t.Fatal(err)
+	}
+	var err2 error
+	testutil.WaitFor(t, tt, "caller 2 connected", func() bool {
+		select {
+		case err2 = <-err2Ch:
+			return true
+		default:
+			return false
+		}
+	})
+	if err2 != nil || other.Status != connection.StatusConnected {
+		t.Fatalf("caller 2 = %v, status = %v", err2, other.Status)
+	}
+
+	// Close() must promptly cancel a connectAnswered polling loop.
+	stuck := h.AddConn(db.Config{ID: "stuck", Name: "stuck", Engine: db.SQLite, Database: ":memory:"})
+	stuck.Status = connection.StatusConnecting // FakeHost.Connect leaves StatusConnecting in place
+	stuckCh := make(chan error, 1)
+	go func() { stuckCh <- tab.askToConnect(context.Background(), stuck) }()
+	testutil.WaitFor(t, tt, "stuck connect card", func() bool { return tt.HasText("Connect to stuck?") })
+	if err := tt.Click("Connect"); err != nil {
+		t.Fatal(err)
+	}
+	// Let connectAnswered enter its polling loop.
+	for range 3 {
+		tt.Frame()
+		time.Sleep(5 * time.Millisecond)
+	}
+	closedAt := time.Now()
+	tab.Close()
+	var stuckErr error
+	testutil.WaitFor(t, tt, "stuck connect cancelled on Close", func() bool {
+		select {
+		case stuckErr = <-stuckCh:
+			return true
+		default:
+			return false
+		}
+	})
+	if !errors.Is(stuckErr, context.Canceled) {
+		t.Fatalf("stuck err = %v, want context.Canceled", stuckErr)
+	}
+	if elapsed := time.Since(closedAt); elapsed > time.Second {
+		t.Fatalf("Close took %v to cancel connectAnswered", elapsed)
+	}
+	if len(tab.connecting) != 0 {
+		t.Fatalf("tab.connecting not cleared on Close: %v", tab.connecting)
 	}
 }

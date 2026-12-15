@@ -26,7 +26,18 @@ func newPendingEdits() *pendingEdits {
 	return &pendingEdits{changed: map[int]bson.Raw{}, deleted: map[int]bool{}}
 }
 
-func (p *pendingEdits) count() int { return len(p.changed) + len(p.deleted) + len(p.inserted) }
+// editedCount is the edited documents not also marked for deletion.
+func (p *pendingEdits) editedCount() int {
+	n := 0
+	for i := range p.changed {
+		if !p.deleted[i] {
+			n++
+		}
+	}
+	return n
+}
+
+func (p *pendingEdits) count() int { return p.editedCount() + len(p.deleted) + len(p.inserted) }
 
 func (p *pendingEdits) clear() {
 	clear(p.changed)
@@ -43,7 +54,7 @@ func (p *pendingEdits) summary() string {
 	for _, k := range []struct {
 		n    int
 		word string
-	}{{len(p.changed), "edited"}, {len(p.inserted), "new"}, {len(p.deleted), "deleted"}} {
+	}{{p.editedCount(), "edited"}, {len(p.inserted), "new"}, {len(p.deleted), "deleted"}} {
 		if k.n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", k.n, k.word))
 		}
@@ -135,7 +146,7 @@ func (p *pendingEdits) plan(read []bson.Raw, coll string) (savePlan, error) {
 			return s, err
 		}
 		set, unset := fieldChanges(read[i], p.changed[i])
-		if v, ok := fieldOf(set, "_id"); ok && !sameValue(v.(bson.RawValue), id) {
+		if v, ok := fieldOf(set, "_id"); slices.Contains(unset, "_id") || (ok && !sameValue(v.(bson.RawValue), id)) {
 			return s, fmt.Errorf("document %d: its _id cannot change; insert a copy and delete it instead", i+1)
 		}
 		e := db.DocEdit{Kind: db.DocSetFields, ID: id, Set: set, Unset: unset}

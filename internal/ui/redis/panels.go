@@ -93,6 +93,7 @@ type slowLogState struct {
 
 type memoryState struct {
 	limit   int // an index of memoryLimits
+	gen     int
 	cancel  context.CancelFunc
 	read    int64
 	report  *db.MemoryReport
@@ -149,9 +150,13 @@ func (r *Tab) runMonitor() {
 	if m.cancel != nil {
 		return
 	}
+	kv, cfg := r.conn.KV(), r.conn.Config
+	if kv == nil {
+		m.err = cfg.Name + " is not connected."
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel, m.err, m.resume, m.started = cancel, "", false, time.Now()
-	kv, cfg := r.conn.KV(), r.conn.Config
 	lines := feed[db.MonitorLine]{keep: monitorKeep}
 	go func() {
 		defer host.RecoverBackground(r.a.Post, r.a.ShowReport, func() { m.cancel = nil })
@@ -276,8 +281,16 @@ func (r *Tab) resetSlowLog() {
 	log := commandLogs[r.slow.shown].log
 	args := log.ResetArgs()
 	command := strings.Join(args, " ")
+	refused := func(why string) { r.slow.err = why }
 	run := func() {
-		kv := r.conn.KV()
+		kv, cfg := r.conn.KV(), r.conn.Config
+		if kv == nil {
+			r.slow.err = cfg.Name + " is not connected."
+			return
+		}
+		if r.refuseIfBlocked(safety.ReviewRedis(&cfg, kv, args), command, refused) {
+			return
+		}
 		r.runAudited(30*time.Second, false, func(ctx context.Context, record func(string, time.Time, error)) func() {
 			start := time.Now()
 			err := kv.ResetCommandLog(ctx, log)
@@ -294,7 +307,7 @@ func (r *Tab) resetSlowLog() {
 	r.guardedRun(guardedCommand{
 		verdict: safety.ReviewRedis(&cfg, r.conn.KV(), args),
 		logged:  command,
-		refused: func(why string) { r.slow.err = why },
+		refused: refused,
 		title:   "Reset the " + strings.ToLower(commandLogs[r.slow.shown].label) + " log of " + cfg.Name + "?",
 		action:  "Reset",
 		preview: command,
@@ -362,13 +375,33 @@ func (r *Tab) startAnalysis() {
 // analyseMemory reads the keys' sizes and TTLs, up to the limit chosen.
 func (r *Tab) analyseMemory() {
 	m := &r.memory
+	if m.cancel != nil {
+		return
+	}
+	kv, cfg := r.conn.KV(), r.conn.Config
+	if kv == nil {
+		m.err = cfg.Name + " is not connected."
+		return
+	}
+	m.gen++
+	gen := m.gen
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel, m.read, m.err, m.row = cancel, 0, "", -1
-	kv, cfg, sep, limit := r.conn.KV(), r.conn.Config, r.conn.Config.Separator(), memoryLimits[m.limit]
-	host.BackgroundResetOnPanic(r.a, func() { m.cancel = nil }, func() func() {
+	sep, limit := cfg.Separator(), memoryLimits[m.limit]
+	host.BackgroundResetOnPanic(r.a, func() {
+		if gen == m.gen {
+			m.cancel = nil
+		}
+	}, func() func() {
 		defer cancel()
 		start := time.Now()
-		report, err := kv.AnalyseMemory(ctx, sep, limit, largestKeys, func(n int64) { r.a.Post(func() { m.read = n }) })
+		report, err := kv.AnalyseMemory(ctx, sep, limit, largestKeys, func(n int64) {
+			r.a.Post(func() {
+				if gen == m.gen {
+					m.read = n
+				}
+			})
+		})
 		if ctx.Err() != nil {
 			err = errors.New("cancelled")
 		}
@@ -378,6 +411,9 @@ func (r *Tab) analyseMemory() {
 		}
 		r.recordRead(cfg, "analysed memory of up to "+widgets.HumanCount(limit)+" keys", rows, start, err)
 		return func() {
+			if gen != m.gen {
+				return
+			}
 			m.cancel = nil
 			if err != nil {
 				m.err = err.Error()

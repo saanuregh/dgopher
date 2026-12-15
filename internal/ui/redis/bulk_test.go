@@ -4,6 +4,8 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -108,4 +110,81 @@ func TestNotifyBulkOmitsRawErrorText(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Close cancels a running bulk operation, and analyseMemory ignores re-entrant
+// calls while an analysis is already running.
+func TestCloseCancelsBulkAndAnalyseMemoryNoReentry(t *testing.T) {
+	t.Run("Close cancels running bulk", func(t *testing.T) {
+		f := newFakeRedis(t, func(args []string) any {
+			switch strings.ToUpper(args[0]) {
+			case "SCAN":
+				return []any{"7", []string{"a", "b"}}
+			case "UNLINK", "DEL":
+				time.Sleep(150 * time.Millisecond)
+				return int64(len(args) - 1)
+			}
+			return unhandled{}
+		})
+		a, tt, _, r := openFake(t, f, db.Development)
+		r.openBulk(bulkDelete)
+		b := r.bulk
+		b.counted, b.count = "x*", 4
+		r.deleteKeys(b)
+		a.Confirm.OnConfirm()
+		a.Confirm = nil
+		testutil.WaitFor(t, tt, "bulk delete started", func() bool { return b.running && b.done > 0 })
+
+		r.Close()
+		testutil.WaitFor(t, tt, "bulk delete cancelled by Close", func() bool { return !b.running })
+		if !strings.HasPrefix(b.err, "Stopped after ") {
+			t.Fatalf("after Close: b.err = %q, want Stopped after ...", b.err)
+		}
+	})
+
+	t.Run("analyseMemory ignores re-entry", func(t *testing.T) {
+		var analysisActive atomic.Bool
+		var analysisScans atomic.Int32
+		started := make(chan struct{})
+		release := make(chan struct{})
+		var startOnce sync.Once
+		f := newFakeRedis(t, func(args []string) any {
+			switch strings.ToUpper(args[0]) {
+			case "SCAN":
+				if !analysisActive.Load() {
+					return []any{"0", []string{}}
+				}
+				if analysisScans.Add(1) == 1 {
+					startOnce.Do(func() { close(started) })
+					select {
+					case <-release:
+					case <-time.After(2 * time.Second):
+					}
+				}
+				return []any{"0", []string{}}
+			case "DBSIZE":
+				return int64(0)
+			}
+			return unhandled{}
+		})
+		_, tt, _, r := openFake(t, f, db.Development)
+		testutil.WaitFor(t, tt, "initial scan done", func() bool { return !r.scanning && r.scanDone })
+
+		analysisActive.Store(true)
+		r.analyseMemory()
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("first analyseMemory did not start")
+		}
+		// Re-entrant call while first analysis is running must be ignored.
+		r.analyseMemory()
+		time.Sleep(100 * time.Millisecond)
+		if got := analysisScans.Load(); got != 1 {
+			close(release)
+			t.Fatalf("re-entrant analyseMemory started %d scans, want 1", got)
+		}
+		close(release)
+		testutil.WaitFor(t, tt, "analyseMemory done", func() bool { return r.memory.cancel == nil })
+	})
 }

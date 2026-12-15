@@ -225,8 +225,19 @@ func (r *Tab) runConsole(line string) {
 		return
 	}
 	v := safety.ReviewRedis(&r.conn.Config, r.conn.KV(), args)
+	refused := func(why string) {
+		r.logConsole(consoleLine{text: "(refused) " + redact.RedisError(why, line, args), err: true})
+	}
 	run := func() {
-		kv := r.conn.KV()
+		kv, cfg := r.conn.KV(), r.conn.Config
+		if kv == nil {
+			r.logConsole(consoleLine{text: "(error) " + cfg.Name + " is not connected.", err: true})
+			return
+		}
+		rv := safety.ReviewRedis(&cfg, kv, args)
+		if r.refuseIfBlocked(rv, shown, refused) {
+			return
+		}
 		r.runAudited(60*time.Second, true, func(ctx context.Context, record func(string, time.Time, error)) func() {
 			start := time.Now()
 			out, err := kv.Do(ctx, args)
@@ -248,7 +259,7 @@ func (r *Tab) runConsole(line string) {
 					return
 				}
 				r.logConsole(replyLines(out)...)
-				if v.Writes && r.selected != "" {
+				if rv.Writes && r.selected != "" {
 					r.loadKey()
 				}
 			}
@@ -257,9 +268,7 @@ func (r *Tab) runConsole(line string) {
 	r.guardedRun(guardedCommand{
 		verdict: v,
 		logged:  shown,
-		refused: func(why string) {
-			r.logConsole(consoleLine{text: "(refused) " + redact.RedisError(why, line, args), err: true})
-		},
+		refused: refused,
 		title:   "Run " + strings.ToUpper(args[0]) + " on " + r.conn.Config.Name + "?",
 		action:  "Run",
 		preview: shown,
@@ -324,9 +333,13 @@ func (r *Tab) runCommandFile(path string) {
 
 func (r *Tab) startCommandFile(path string, cmds []db.CommandLine) {
 	// Asked again: the connection may have changed while the user read.
-	cfg := r.conn.Config
+	kv, cfg := r.conn.KV(), r.conn.Config
+	if kv == nil {
+		r.logConsole(consoleLine{text: "(error) " + cfg.Name + " is not connected.", err: true})
+		return
+	}
 	for _, cmd := range cmds {
-		if v := safety.ReviewRedis(&cfg, r.conn.KV(), cmd.Args); v.Blocked != "" {
+		if v := safety.ReviewRedis(&cfg, kv, cmd.Args); v.Blocked != "" {
 			r.a.RecordBlocked(r.conn, v.Blocked, redact.Redis(cmd.Args))
 			r.logConsole(consoleLine{text: fmt.Sprintf("(refused) line %d: %s", cmd.Line, redact.Secrets(v.Blocked)), err: true})
 			return
@@ -336,7 +349,6 @@ func (r *Tab) startCommandFile(path string, cmds []db.CommandLine) {
 	f := &fileRun{path: path, total: len(cmds), cancel: cancel}
 	r.file = f
 	r.logConsole(consoleLine{input: true, text: "> run " + filepath.Base(path)})
-	kv := r.conn.KV()
 	began := time.Now()
 	go func() {
 		defer host.RecoverBackground(r.a.Post, r.a.ShowReport, func() { r.file = nil })
@@ -386,8 +398,11 @@ func (r *Tab) startCommandFile(path string, cmds []db.CommandLine) {
 			case failed != nil:
 				title = "Command file failed"
 			}
-			r.notify(began, title, counted)
 			r.file = nil
+			if r.closed {
+				return
+			}
+			r.notify(began, title, counted)
 			r.rescan()
 			if r.selected != "" {
 				r.loadKey()
@@ -400,6 +415,9 @@ func (r *Tab) startCommandFile(path string, cmds []db.CommandLine) {
 // its reply, error replies too, which may quote the command's arguments
 // that another app's screen should not show.
 func (r *Tab) notify(start time.Time, title, detail string) {
+	if r.closed {
+		return
+	}
 	body := host.NoticeBody(r.Title(), r.conn.Config.Name, start, detail, "")
 	r.a.Notify(host.Notice{Started: start, Title: title, Body: body, Tab: r})
 }

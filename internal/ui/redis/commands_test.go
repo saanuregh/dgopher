@@ -1,6 +1,8 @@
 package redis
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -82,4 +84,202 @@ func TestGuardedRunAsksOnRisk(t *testing.T) {
 	if !ran {
 		t.Fatal("agreeing did not run the command")
 	}
+}
+
+// Post-confirm callbacks fail cleanly when the connection disconnects
+// (KV() == nil) and refuse writes when the connection flips to ReadOnly while
+// the confirmation dialog is open.
+func TestRedisPostConfirmNilKVAndReadOnly(t *testing.T) {
+	t.Run("nil KV fails cleanly without panic", func(t *testing.T) {
+		f := newFakeRedis(t, nil)
+		a, _, cn, r := openFake(t, f, db.Production)
+		origStore := cn.Store
+
+		confirmWithNilKV := func(name string, trigger func()) {
+			t.Helper()
+			cn.Store = origStore
+			a.Confirm = nil
+			trigger()
+			if a.Confirm == nil {
+				t.Fatalf("%s: expected confirmation dialog", name)
+			}
+			cn.Store = nil
+			cb := a.Confirm.OnConfirm
+			a.Confirm = nil
+			cb()
+		}
+
+		// 1. review
+		prevErrs := len(a.Errors)
+		confirmWithNilKV("review", func() { r.write([]string{"SET", "k", "v"}, nil) })
+		if len(a.Errors) == prevErrs || !strings.Contains(a.Errors[len(a.Errors)-1], "not connected") {
+			t.Fatalf("review nil KV: errors=%v", a.Errors)
+		}
+
+		// 2. runConsole
+		r.consoleLog = nil
+		confirmWithNilKV("runConsole", func() { r.runConsole("SET k v") })
+		if len(r.consoleLog) == 0 || !strings.Contains(r.consoleLog[len(r.consoleLog)-1].text, "not connected") {
+			t.Fatalf("runConsole nil KV: log=%+v", r.consoleLog)
+		}
+
+		// 3. startCommandFile
+		cmdPath := filepath.Join(t.TempDir(), "cmd.redis")
+		if err := os.WriteFile(cmdPath, []byte("SET k v\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r.consoleLog = nil
+		confirmWithNilKV("startCommandFile", func() { r.runCommandFile(cmdPath) })
+		if r.file != nil || len(r.consoleLog) == 0 || !strings.Contains(r.consoleLog[len(r.consoleLog)-1].text, "not connected") {
+			t.Fatalf("startCommandFile nil KV: file=%v log=%+v", r.file, r.consoleLog)
+		}
+
+		// 4. deleteKeys
+		r.openBulk(bulkDelete)
+		b := r.bulk
+		b.counted, b.count = "k*", 2
+		confirmWithNilKV("deleteKeys", func() { r.deleteKeys(b) })
+		if b.running || !strings.Contains(b.err, "not connected") {
+			t.Fatalf("deleteKeys nil KV: running=%v err=%q", b.running, b.err)
+		}
+
+		// 5. importKeys
+		r.openBulk(bulkImport)
+		b = r.bulk
+		val := "v"
+		b.path = filepath.Join(t.TempDir(), "in.jsonl")
+		b.dumps = []db.KeyDump{{Key: "k", Type: "string", String: &val}}
+		b.replace = true
+		confirmWithNilKV("importKeys", func() { r.importKeys(b) })
+		if b.running || !strings.Contains(b.err, "not connected") {
+			t.Fatalf("importKeys nil KV: running=%v err=%q", b.running, b.err)
+		}
+
+		// 6. resetSlowLog
+		r.slow.err = ""
+		confirmWithNilKV("resetSlowLog", func() { r.resetSlowLog() })
+		if !strings.Contains(r.slow.err, "not connected") {
+			t.Fatalf("resetSlowLog nil KV: err=%q", r.slow.err)
+		}
+
+		// 7. runMonitor
+		r.monitor.err = ""
+		confirmWithNilKV("startMonitor", func() { r.startMonitor() })
+		if r.monitor.cancel != nil || !strings.Contains(r.monitor.err, "not connected") {
+			t.Fatalf("runMonitor nil KV: cancel=%v err=%q", r.monitor.cancel != nil, r.monitor.err)
+		}
+
+		// 8. analyseMemory
+		r.memory.err = ""
+		confirmWithNilKV("startAnalysis", func() { r.startAnalysis() })
+		if r.memory.cancel != nil || !strings.Contains(r.memory.err, "not connected") {
+			t.Fatalf("analyseMemory nil KV: cancel=%v err=%q", r.memory.cancel != nil, r.memory.err)
+		}
+
+		// 9. loadWhole
+		r.selected = "big"
+		r.info.Length = loadWholeAsk + 1
+		r.loadingKey, r.keyErr = false, ""
+		confirmWithNilKV("askLoadWhole", func() { r.askLoadWhole() })
+		if r.loadingKey || !strings.Contains(r.keyErr, "not connected") {
+			t.Fatalf("loadWhole nil KV: loading=%v err=%q", r.loadingKey, r.keyErr)
+		}
+
+		// 10. listenTo
+		cn.Store = nil
+		r.pubsub.err = ""
+		r.listenTo("news")
+		if r.pubsub.cancel != nil || !strings.Contains(r.pubsub.err, "not connected") {
+			t.Fatalf("listenTo nil KV: cancel=%v err=%q", r.pubsub.cancel != nil, r.pubsub.err)
+		}
+
+		cn.Store = origStore
+	})
+
+	t.Run("ReadOnly flip during confirm blocks and audits", func(t *testing.T) {
+		f := newFakeRedis(t, func(args []string) any {
+			return fakeStatus("OK")
+		})
+		a, tt, cn, r := openFake(t, f, db.Production)
+		testutil.WaitFor(t, tt, "initial scan", func() bool { return !r.scanning })
+
+		confirmWithReadOnly := func(name string, trigger func()) {
+			t.Helper()
+			cn.Config.ReadOnly = false
+			a.Confirm = nil
+			beforeBlocked := countBlocked(a.RecordedEvents())
+			trigger()
+			if a.Confirm == nil {
+				t.Fatalf("%s: expected confirmation dialog", name)
+			}
+			cn.Config.ReadOnly = true
+			cb := a.Confirm.OnConfirm
+			a.Confirm = nil
+			cb()
+			tt.Frame()
+			if countBlocked(a.RecordedEvents()) != beforeBlocked+1 {
+				t.Fatalf("%s: expected KindBlocked audit event", name)
+			}
+		}
+
+		// 1. review (with fallback)
+		prevErrs := len(a.Errors)
+		confirmWithReadOnly("review", func() {
+			r.review([]string{"UNLINK", "k"}, []string{"DEL", "k"}, "", nil)
+		})
+		if len(a.Errors) == prevErrs || !strings.Contains(a.Errors[len(a.Errors)-1], "Not allowed") {
+			t.Fatalf("review ReadOnly flip: errors=%v", a.Errors)
+		}
+
+		// 2. runConsole
+		r.consoleLog = nil
+		confirmWithReadOnly("runConsole", func() { r.runConsole("SET k v") })
+		if len(r.consoleLog) == 0 || !strings.HasPrefix(r.consoleLog[len(r.consoleLog)-1].text, "(refused)") {
+			t.Fatalf("runConsole ReadOnly flip: log=%+v", r.consoleLog)
+		}
+
+		// 3. deleteKeys
+		r.openBulk(bulkDelete)
+		b := r.bulk
+		b.counted, b.count = "k*", 2
+		confirmWithReadOnly("deleteKeys", func() { r.deleteKeys(b) })
+		if b.running || b.err == "" {
+			t.Fatalf("deleteKeys ReadOnly flip: running=%v err=%q", b.running, b.err)
+		}
+
+		// 4. importKeys
+		r.openBulk(bulkImport)
+		b = r.bulk
+		val := "v"
+		b.path = filepath.Join(t.TempDir(), "in.jsonl")
+		b.dumps = []db.KeyDump{{Key: "k", Type: "string", String: &val}}
+		b.replace = true
+		confirmWithReadOnly("importKeys", func() { r.importKeys(b) })
+		if b.running || b.err == "" {
+			t.Fatalf("importKeys ReadOnly flip: running=%v err=%q", b.running, b.err)
+		}
+
+		// 5. resetSlowLog
+		r.slow.err = ""
+		confirmWithReadOnly("resetSlowLog", func() { r.resetSlowLog() })
+		if r.slow.err == "" {
+			t.Fatal("resetSlowLog ReadOnly flip: expected error")
+		}
+
+		for _, cmd := range []string{"SET", "UNLINK", "DEL", "SLOWLOG"} {
+			if sent := f.SentNamed(cmd); len(sent) > 0 {
+				t.Fatalf("ReadOnly flip still sent %s: %v", cmd, sent)
+			}
+		}
+	})
+}
+
+func countBlocked(events []audit.Event) int {
+	n := 0
+	for _, e := range events {
+		if e.Kind == audit.KindBlocked {
+			n++
+		}
+	}
+	return n
 }
