@@ -51,9 +51,10 @@ func (r *Tab) loadSeries() {
 	s := &r.series
 	s.loading, s.err = true, ""
 	s.reads++
-	kv, key, span, read := r.conn.KV(), r.selected, seriesSpans[s.span].span, s.reads
+	kv, cfg, key, span, read := r.conn.KV(), r.conn.Config, r.selected, seriesSpans[s.span].span, s.reads
 	s.readFor = key + "\x00" + seriesSpans[s.span].label
 	r.loadLatest(func() bool { return read == s.reads }, &s.loading, &s.err, 30*time.Second, func(ctx context.Context) (func(), error) {
+		start := time.Now()
 		first, last, props, err := kv.SeriesInfo(ctx, key)
 		var samples []db.Sample
 		var bucket time.Duration
@@ -65,6 +66,7 @@ func (r *Tab) loadSeries() {
 			bucket = max(last.Sub(from)/seriesPoints, time.Millisecond).Truncate(time.Millisecond)
 			samples, err = kv.SeriesRange(ctx, key, from, last, bucket)
 		}
+		r.recordRead(cfg, "read the samples of time series key "+key, int64(len(samples)), start, err)
 		return func() {
 			s.first, s.last, s.props, s.bucket = first, last, props, bucket
 			rows := lists.Map(samples, func(p db.Sample) []any { return []any{p.At, p.Value} })

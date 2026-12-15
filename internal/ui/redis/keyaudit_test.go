@@ -2,10 +2,12 @@ package redis
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"dgopher/internal/audit"
 	"dgopher/internal/db"
+	"dgopher/internal/redact"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/redisserver"
 	"dgopher/internal/ui/host/hosttest"
@@ -50,5 +52,101 @@ func TestOpeningKeyAuditsItsRead(t *testing.T) {
 	want = "read the value of hash key user:42"
 	if len(events) != 1 || events[0].Detail != want || events[0].Rows != 2 {
 		t.Fatalf("opening a hash audited %+v, want one %q of 2 rows", events, want)
+	}
+}
+
+// Each secondary Redis read (search, pagination, full string, time series,
+// vector detail, and memory analysis) records an audit event, with secrets in
+// search queries redacted.
+func TestReadsAuditEvents(t *testing.T) {
+	f := newFakeRedis(t, func(args []string) any {
+		switch strings.ToUpper(args[0]) {
+		case "SCAN":
+			return []any{"0", []any{"k1"}}
+		case "DBSIZE":
+			return int64(1)
+		case "TYPE":
+			return fakeStatus("string")
+		case "MEMORY":
+			return int64(64)
+		case "PTTL":
+			return int64(-1)
+		case "FT.SEARCH":
+			return []any{int64(1), "doc:1", []any{"title", "hello"}}
+		case "HSCAN":
+			return []any{"0", []any{"role", "admin"}}
+		case "GET":
+			return "full-value"
+		case "TS.INFO":
+			return []any{"totalSamples", int64(2), "firstTimestamp", int64(1700000000000), "lastTimestamp", int64(1700000060000)}
+		case "TS.RANGE":
+			return []any{[]any{int64(1700000000000), "1.5"}, []any{int64(1700000060000), "2.5"}}
+		case "VEMB":
+			return []any{"0.1", "0.2"}
+		case "VSIM":
+			return []any{"item1", "1.0", "item2", "0.9"}
+		}
+		return unhandled{}
+	})
+	a, tt, _, r := openFake(t, f, db.Development)
+
+	await := func(what string, run func(), done func() bool) []audit.Event {
+		t.Helper()
+		before := len(a.RecordedEvents())
+		run()
+		testutil.WaitFor(t, tt, what, done)
+		return a.RecordedEvents()[before:]
+	}
+
+	// 1. Search passes the raw FT.SEARCH command to RecordRun so App.sealed()
+	// can scrub echoed secrets from server errors before redacting the statement.
+	r.search.indexes = []string{"idx"}
+	r.search.index = 0
+	r.search.query = "postgres://admin:supersecret@db.internal/app"
+	evs := await("runSearch", r.runSearch, func() bool { return !r.search.loading && r.search.searched })
+	if len(evs) != 1 || evs[0].Kind != audit.KindCommand || evs[0].Rows != 1 ||
+		!strings.Contains(evs[0].Statement, "FT.SEARCH idx") {
+		t.Fatalf("runSearch audited %+v", evs)
+	}
+	if errMsg := redact.Error("Syntax error near 'supersec'", evs[0].Statement); strings.Contains(errMsg, "supersec") {
+		t.Fatalf("redact.Error failed to scrub echoed secret using recorded statement %q: %q", evs[0].Statement, errMsg)
+	}
+	if red := redact.Secrets(evs[0].Statement); strings.Contains(red, "supersecret") {
+		t.Fatalf("redact.Secrets left secret in %q", red)
+	}
+
+	// 2. loadMore (next page of hash items).
+	r.selected, r.info = "user:42", db.KeyInfo{Type: "hash"}
+	r.itemsDone, r.loadingKey = false, false
+	evs = await("loadMore", r.loadMore, func() bool { return !r.loadingKey && r.itemsDone })
+	if len(evs) != 1 || evs[0].Kind != audit.KindCommand || evs[0].Detail != "read more items of hash key user:42" || evs[0].Rows != 1 {
+		t.Fatalf("loadMore audited %+v", evs)
+	}
+
+	// 3. loadWhole (full string value).
+	r.selected, r.info, r.whole = "big", db.KeyInfo{Type: "string"}, false
+	evs = await("loadWhole", r.loadWhole, func() bool { return !r.loadingKey && r.whole })
+	if len(evs) != 1 || evs[0].Kind != audit.KindCommand || evs[0].Detail != "read the whole value of string key big" || evs[0].Rows != -1 {
+		t.Fatalf("loadWhole audited %+v", evs)
+	}
+
+	// 4. loadSeries (time series info + range).
+	r.selected = "cpu"
+	evs = await("loadSeries", r.loadSeries, func() bool { return !r.series.loading && r.series.source != nil })
+	if len(evs) != 1 || evs[0].Kind != audit.KindCommand || evs[0].Detail != "read the samples of time series key cpu" || evs[0].Rows != 2 {
+		t.Fatalf("loadSeries audited %+v", evs)
+	}
+
+	// 5. loadVector (vector + similar elements).
+	r.selected = "emb"
+	evs = await("loadVector", func() { r.loadVector("item1") }, func() bool { return !r.vector.loading && len(r.vector.vector) == 2 })
+	if len(evs) != 1 || evs[0].Kind != audit.KindCommand || evs[0].Detail != "read the vector of item1 in vector set key emb" || evs[0].Rows != 2 {
+		t.Fatalf("loadVector audited %+v", evs)
+	}
+
+	// 6. analyseMemory.
+	evs = await("analyseMemory", r.analyseMemory, func() bool { return r.memory.cancel == nil && r.memory.report != nil })
+	if len(evs) != 1 || evs[0].Kind != audit.KindCommand || evs[0].Detail != "analysed memory of up to 10k keys" || evs[0].Rows != 1 {
+		t.Fatalf("analyseMemory audited %+v", evs)
 	}
 }

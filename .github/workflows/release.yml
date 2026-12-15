@@ -1,6 +1,6 @@
-# A tag v<version>, the version of mygo.json, builds the app on every
-# platform it ships for and publishes them as that version's release, with
-# the signed updates that installed apps download from it.
+# A tag v<version>, the version of mygo.json, verifies the repo, builds the app
+# on every platform it ships for, and publishes them atomically as that
+# version's release with the signed updates that installed apps download.
 # DuckDB needs cgo, so each platform builds on a runner of its own system.
 name: Release
 
@@ -9,11 +9,18 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write # the release, and the uploads to it
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  draft-release:
+  preflight:
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check the tag against the version
@@ -22,30 +29,46 @@ jobs:
       - name: Check the update signing key
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
-        run: test -n "$MYGO_UPDATER_PRIVATE_KEY" || { echo "set the MYGO_UPDATER_PRIVATE_KEY secret"; exit 1; }
-      - name: Create the draft release
+        run: test -n "$MYGO_UPDATER_PRIVATE_KEY" || { echo "set the MYGO_UPDATER_PRIVATE_KEY secret" >&2; exit 1; }
+      - name: Refuse to overwrite a published release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-              --draft --verify-tag --title "DGopher $GITHUB_REF_NAME" --generate-notes
+          set -euo pipefail
+          out=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft 2>&1) && rc=0 || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            is_draft=$(printf '%s' "$out" | jq -r .isDraft)
+            if [ "$is_draft" != "true" ]; then
+              echo "Release $GITHUB_REF_NAME is already published; refusing to overwrite." >&2
+              exit 1
+            fi
+          elif printf '%s' "$out" | grep -qi "release not found"; then
+            echo "No published release exists yet for $GITHUB_REF_NAME."
+          else
+            echo "Failed to inspect release $GITHUB_REF_NAME: $out" >&2
+            exit 1
           fi
 
+  verify:
+    needs: preflight
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
   build:
-    needs: draft-release
+    needs: [preflight, verify]
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: Linux amd64, os: ubuntu-24.04, platform: linux/amd64 }
-          - { name: Linux arm64, os: ubuntu-24.04-arm, platform: linux/arm64 }
-          - { name: macOS arm64, os: macos-26, platform: darwin/arm64 }
-          - { name: macOS amd64, os: macos-26-intel, platform: darwin/amd64 }
+          - { name: Linux amd64, os: ubuntu-24.04, platform: linux/amd64, target: linux-amd64 }
+          - { name: Linux arm64, os: ubuntu-24.04-arm, platform: linux/arm64, target: linux-arm64 }
+          - { name: macOS arm64, os: macos-26, platform: darwin/arm64, target: darwin-arm64 }
+          - { name: macOS amd64, os: macos-26-intel, platform: darwin/amd64, target: darwin-amd64 }
           # DGopher's windows all show native UI: leave WebView2 out.
-          - { name: Windows amd64, os: windows-2025, platform: windows/amd64, goflags: -tags=mygo_nowebview }
+          - { name: Windows amd64, os: windows-2025, platform: windows/amd64, target: windows-amd64, goflags: -tags=mygo_nowebview }
     env:
       CGO_ENABLED: "1"
       GOFLAGS: ${{ matrix.goflags }}
@@ -64,29 +87,140 @@ jobs:
         with:
           path: ~\AppData\Local\mygo\nsis-*
           key: nsis-${{ hashFiles('go.sum') }}
-      - name: Build and upload
+      - name: Build and sign
         env:
+          # Read-only token gives api.github.com headroom when fetching deltas.
           GH_TOKEN: ${{ github.token }}
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
-        run: go tool mygo build -platform "${{ matrix.platform }}" -upload
+        run: go tool mygo build -platform "${{ matrix.platform }}"
+      - name: Stage publishable artifacts
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/stage"
+          mkdir -p "$stage"
+          # Match mygo's publishable allowlist (cmd/mygo/publish.go uploads())
+          # and exclude raw binaries, .app bundles, .desktop files, and PKGBUILD.
+          while IFS= read -r -d '' f; do
+            name=$(basename "$f")
+            case "$name" in
+              update-*.json|install.sh|install.ps1|*.dmg|*-setup-*.exe|*.deb|*.rpm|*.tar.gz|*.delta)
+                if [ -e "$stage/$name" ]; then
+                  cmp -s "$f" "$stage/$name" || { echo "Conflicting duplicate artifact: $f" >&2; exit 1; }
+                else
+                  cp "$f" "$stage/$name"
+                fi
+                ;;
+            esac
+          done < <(find build -maxdepth 2 \( -name '*.app' -o -name '.dmg-*' \) -prune -o -type f -print0)
+          test -f build/SHA256SUMS || { echo "Missing build/SHA256SUMS" >&2; exit 1; }
+          cp build/SHA256SUMS "$stage/SHA256SUMS.${{ matrix.target }}"
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd "$stage" && sha256sum -c "SHA256SUMS.${{ matrix.target }}")
+          else
+            (cd "$stage" && shasum -a 256 -c "SHA256SUMS.${{ matrix.target }}")
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.target }}
+          path: ${{ runner.temp }}/stage
+          retention-days: 1
+          if-no-files-found: error
 
   publish:
     needs: build
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write # sole job creating, uploading to, and publishing the release
+    defaults:
+      run:
+        shell: bash
     steps:
-      - name: Upload the checksums
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/artifacts
+          merge-multiple: false
+      - name: Verify, merge, and checksum artifacts
+        run: |
+          set -euo pipefail
+          merged="$RUNNER_TEMP/merged"
+          mkdir -p "$merged"
+          count=0
+          for dir in "$RUNNER_TEMP/artifacts"/release-*; do
+            test -d "$dir" || continue
+            count=$((count + 1))
+            sums=("$dir"/SHA256SUMS.*)
+            if [ "${#sums[@]}" -ne 1 ] || [ ! -f "${sums[0]}" ]; then
+              echo "Expected one SHA256SUMS.* file in $dir" >&2
+              exit 1
+            fi
+            (cd "$dir" && sha256sum -c "$(basename "${sums[0]}")")
+            for f in "$dir"/*; do
+              test -f "$f" || continue
+              name=$(basename "$f")
+              case "$name" in
+                SHA256SUMS.*) continue ;;
+              esac
+              if [ -e "$merged/$name" ]; then
+                if [ "$name" = "install.sh" ] && cmp -s "$f" "$merged/$name"; then
+                  continue
+                fi
+                echo "Unexpected colliding release asset: $name" >&2
+                exit 1
+              fi
+              cp "$f" "$merged/$name"
+            done
+          done
+          if [ "$count" -ne 5 ]; then
+            echo "Expected 5 platform artifact bundles, found $count" >&2
+            exit 1
+          fi
+          (cd "$merged" && LC_ALL=C sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS")
+          mv "$RUNNER_TEMP/SHA256SUMS" "$merged/SHA256SUMS"
+      - name: Upload assets and publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          dir="$RUNNER_TEMP/assets"
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir "$dir"
-          rm -f "$dir/SHA256SUMS"
-          (cd "$dir" && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS")
-          gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/SHA256SUMS" --repo "$GITHUB_REPOSITORY" --clobber
-      - name: Publish the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
+          set -euo pipefail
+          merged="$RUNNER_TEMP/merged"
+          out=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft 2>&1) && rc=0 || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            is_draft=$(printf '%s' "$out" | jq -r .isDraft)
+            if [ "$is_draft" != "true" ]; then
+              echo "Release $GITHUB_REF_NAME is already published; refusing to overwrite." >&2
+              exit 1
+            fi
+            echo "Reusing existing draft release $GITHUB_REF_NAME."
+          elif printf '%s' "$out" | grep -qi "release not found"; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --draft --verify-tag --title "DGopher $GITHUB_REF_NAME" --generate-notes
+          else
+            echo "Failed to inspect release $GITHUB_REF_NAME: $out" >&2
+            exit 1
+          fi
+
+          shopt -s nullglob
+          assets=()
+          manifests=()
+          for f in "$merged"/*; do
+            name=$(basename "$f")
+            case "$name" in
+              update-*.json) manifests+=("$f") ;;
+              *) assets+=("$f") ;;
+            esac
+          done
+          if [ "${#assets[@]}" -eq 0 ]; then
+            echo "No release assets found to upload" >&2
+            exit 1
+          fi
+          if [ "${#manifests[@]}" -ne 5 ]; then
+            echo "Expected 5 update-*.json manifests, found ${#manifests[@]}" >&2
+            exit 1
+          fi
+          # Upload installers, archives, deltas, scripts, and SHA256SUMS first so
+          # update-*.json manifests never reference missing assets.
+          gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$GITHUB_REF_NAME" "${manifests[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then
             gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
           else

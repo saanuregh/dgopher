@@ -44,10 +44,9 @@ const pathListDelay = 300 * time.Millisecond
 type pathCompletion struct {
 	// folder is the folder waited for, "" for none.
 	folder string
-	// gen counts the waits, so a pause timed for one that ended does
-	// nothing.
-	gen   int
-	timer *time.Timer
+	// armedAt is when the pause wait began on the frame clock; zero when
+	// no pause is being waited for.
+	armedAt time.Time
 	// due is set once typing paused: the folder is to be listed.
 	due bool
 	// started is set once the tab's request started the folder's listing,
@@ -143,7 +142,6 @@ func (ac *completion) showPaths(at int, folder string, paths []BucketPath) {
 // listed. Typing again in the same folder restarts the wait; a listing
 // already running is waited for.
 func (ac *completion) listAfterPause(folder string, running bool) {
-	q := ac.q
 	p := &ac.path
 	if p.folder != folder {
 		ac.stopPathListing()
@@ -152,33 +150,17 @@ func (ac *completion) listAfterPause(folder string, running bool) {
 	if running || p.due {
 		return
 	}
-	if p.timer != nil {
-		p.timer.Stop()
-	}
-	p.gen++
-	gen := p.gen
-	p.timer = time.AfterFunc(pathListDelay, func() {
-		q.a.Post(func() {
-			if p.gen == gen && !q.closed {
-				p.timer, p.due = nil, true
-			}
-		})
-	})
+	p.armedAt = ac.q.a.Now()
 }
 
 // stopPathListing ends the wait for a folder's listing: its pause, and
 // its listing when the tab started it and it runs.
 func (ac *completion) stopPathListing() {
 	p := &ac.path
-	if p.timer != nil {
-		p.timer.Stop()
-		p.timer = nil
-	}
 	if p.started {
 		ac.q.a.StopBucketListing(ac.q.Conn, p.folder)
 	}
-	p.folder, p.due, p.started = "", false, false
-	p.gen++
+	p.folder, p.armedAt, p.due, p.started = "", time.Time{}, false, false
 }
 
 // pathKeys follows, at each frame, the folder a completion waits for:
@@ -186,7 +168,7 @@ func (ac *completion) stopPathListing() {
 // in it; else waited for no more. After a "/" typed in a cloud URL's
 // literal, which the editor does not complete after, it completes the
 // folder the "/" ends.
-func (ac *completion) pathKeys() {
+func (ac *completion) pathKeys(c *ui.Context) {
 	q := ac.q
 	p := &ac.path
 	e := q.Editor
@@ -195,7 +177,14 @@ func (ac *completion) pathKeys() {
 		switch {
 		case !ok || folder != p.folder || !e.HasFocus():
 			ac.stopPathListing()
-		case p.timer == nil:
+		default:
+			if !p.armedAt.IsZero() {
+				if wait := pathListDelay - q.a.Now().Sub(p.armedAt); wait > 0 {
+					c.After(wait)
+					break
+				}
+				p.armedAt, p.due = time.Time{}, true
+			}
 			ask := p.due && !p.started
 			switch paths, state := q.a.BucketPaths(q.Conn, folder, ask); state {
 			case ListingDone:
@@ -228,6 +217,11 @@ func (ac *completion) pathKeys() {
 			if _, _, ok := bucketPathAt(e.Text(), caret, e.Dialect); ok {
 				ac.suggest(caret, true)
 			}
+		}
+	}
+	if !p.armedAt.IsZero() {
+		if wait := pathListDelay - q.a.Now().Sub(p.armedAt); wait > 0 {
+			c.After(wait)
 		}
 	}
 }

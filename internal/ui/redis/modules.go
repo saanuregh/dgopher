@@ -153,13 +153,15 @@ const similarShown = 10
 func (r *Tab) loadVector(element string) {
 	v := &r.vector
 	v.element, v.loading, v.err, v.vector, v.similar = element, true, "", nil, nil
-	kv, key, gen := r.conn.KV(), r.selected, r.valueGen
+	kv, cfg, key, gen := r.conn.KV(), r.conn.Config, r.selected, r.valueGen
 	r.loadLatest(func() bool { return gen == r.valueGen && v.element == element }, &v.loading, &v.err, 30*time.Second, func(ctx context.Context) (func(), error) {
+		start := time.Now()
 		vector, err := kv.VectorOf(ctx, key, element)
 		var similar []db.Field
 		if err == nil {
 			similar, err = kv.Similar(ctx, key, element, similarShown+1)
 		}
+		r.recordRead(cfg, "read the vector of "+element+" in vector set key "+key, int64(len(similar)), start, err)
 		return func() {
 			// Not the element itself, which is the most like it.
 			v.vector, v.similar = vector, slices.DeleteFunc(similar, func(f db.Field) bool { return f.Name == element })

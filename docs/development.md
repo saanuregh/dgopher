@@ -238,7 +238,8 @@ up --profile enterprise oracle`, which makes it again.
 The DuckDB server tests (`go run ./tools/dev test --it -- ./internal/db
 -run Quack`) use the `quack` service (profile `compat`), whose DuckDB,
 installed as the container starts, must be the version duckdb-go bundles:
-change `duckdb==` in `compose.yaml` with each duckdb-go upgrade. They
+update `duckdb==` and its PyPI wheel hashes in
+`internal/db/testdata/quack/requirements.txt` with each duckdb-go upgrade. They
 download DuckDB's `httpfs` and `quack` extensions once, into the tests'
 cache (`internal/testutil/duckhome`), never `~/.duckdb`. With `--it`, the
 MotherDuck tests download its `motherduck` extension the same way; none
@@ -290,14 +291,16 @@ Pushing a tag `v<version>` builds and publishes a release
    git tag v0.2.0 && git push origin main v0.2.0
    ```
 
-Each platform builds on a runner of its own system, because DuckDB needs
-cgo. `go tool mygo build -upload` uploads its installers, the macOS disk
-image, the Windows installer, the Linux Debian and RPM packages and archive, and
-the install scripts, `install.sh` for macOS and Linux and `install.ps1`
-for Windows, with its signed update: an archive of the app, a manifest
-(`update-<platform>.json`) and deltas from earlier versions. The release
-is published, with a `SHA256SUMS` of every file, once every platform's
-files are there. Installed apps then update to it.
+The workflow runs a read-only `preflight` check (tag vs `mygo.json`, signing
+key, and no existing published release) and the full CI suite (`ci.yml`) before
+building. Each platform then builds on a runner of its own system with
+`go tool mygo build` (without `-upload`), because DuckDB needs cgo, and uploads
+only its publishable installers, scripts, signed update archive, manifest
+(`update-<platform>.json`), deltas, and per-platform `SHA256SUMS` as a
+workflow artifact. A single `publish` job verifies every platform's checksums,
+merges the assets with one combined `SHA256SUMS`, uploads binaries before the
+`update-*.json` manifests to a draft release, and publishes it once every
+platform's files are there. Installed apps then update to it.
 
 ### The update signing key
 

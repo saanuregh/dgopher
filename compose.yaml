@@ -4,7 +4,7 @@ name: dgopher-test
 
 services:
   postgres:
-    image: docker.io/library/postgres:19
+    image: docker.io/library/postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
     container_name: dgopher-pg
     ports: ["127.0.0.1:15432:5432"]
     environment:
@@ -15,7 +15,7 @@ services:
       retries: 30
 
   mysql:
-    image: docker.io/library/mysql:9.7
+    image: docker.io/library/mysql:9.7.4.1@sha256:2649e23cc0ddb47550b1d4159662390e43a2326a190ae40365479ef94bded9c0
     container_name: dgopher-mysql
     ports: ["127.0.0.1:13306:3306"]
     environment:
@@ -29,7 +29,7 @@ services:
   # MariaDB, in the compat profile: go run ./tools/dev servers up --profile
   # compat mariadb. Its tests skip when it is not running.
   mariadb:
-    image: docker.io/library/mariadb:12.3
+    image: docker.io/library/mariadb:12.3.4@sha256:627879448e584e4483ca080e2278c504e222324a745185b4e313a4e9a5ae3bba
     container_name: dgopher-mariadb
     profiles: ["compat"]
     ports: ["127.0.0.1:13307:3306"]
@@ -67,7 +67,7 @@ services:
   # them without TLS; the image makes the database, and the user dgopher
   # (an admin) with its password. Healthy once both exist.
   cockroachdb:
-    image: docker.io/cockroachdb/cockroach:latest-v26.4
+    image: docker.io/cockroachdb/cockroach:v26.4.2@sha256:ad63ef3bd0c6ff6bd85755200c21a17b0efad83ac063981172dd7865fbbc3ea7
     container_name: dgopher-cockroachdb
     profiles: ["compat"]
     ports: ["127.0.0.1:26257:26257"]
@@ -104,7 +104,7 @@ services:
   # it makes, shop, and in template1. Healthy once it listens on TCP, which
   # the server that runs the image's setup does not.
   timescaledb:
-    image: docker.io/timescale/timescaledb:latest-pg18
+    image: docker.io/timescale/timescaledb:2.32.3-pg18@sha256:4deb92527e98e7d694a5726f8a667d9ab40f04f8e38c3dc7f8c778f5cad430e9
     container_name: dgopher-timescaledb
     profiles: ["compat"]
     ports: ["127.0.0.1:15434:5432"]
@@ -122,13 +122,14 @@ services:
   # serves plain HTTP on 19494 and HTTPS, with a certificate it makes at
   # each start, on 19495; the token is dgopher.
   quack:
-    image: docker.io/library/python:3.12-slim
+    image: docker.io/library/python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
     container_name: dgopher-quack
     profiles: ["compat"]
     ports: ["127.0.0.1:19494:9494", "127.0.0.1:19495:9495"]
     volumes:
       - ./internal/db/testdata/quack/serve.py:/serve.py:ro,z
-    command: ["sh", "-c", "pip install --quiet --root-user-action=ignore duckdb==2.0.1 && python -u /serve.py"]
+      - ./internal/db/testdata/quack/requirements.txt:/requirements.txt:ro,z
+    command: ["sh", "-c", "pip install --quiet --root-user-action=ignore --no-deps --only-binary=:all: --require-hashes -r /requirements.txt && python -u /serve.py"]
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 9495), 1)"]
       interval: 3s
@@ -137,7 +138,7 @@ services:
   # SQL Server 2025 Developer edition, for x86-64 only; it needs about 2 GB
   # of memory. sa's password must meet SQL Server's complexity rules.
   sqlserver:
-    image: mcr.microsoft.com/mssql/server:2025-latest
+    image: mcr.microsoft.com/mssql/server:2025-CU11-GDR1-ubuntu-24.04@sha256:8b39805405ae65bd6342cc9e848ee8fe33f7af819b85899654610c368ebfb901
     container_name: dgopher-sqlserver
     profiles: ["enterprise"]
     ports: ["127.0.0.1:11433:1433"]
@@ -154,7 +155,7 @@ services:
   # The app user dgopher owns the test schema in the FREEPDB1 service.
   # TCPS is set up by internal/db/testdata/oracle-tls/tcps.sh.
   oracle:
-    image: docker.io/gvenzl/oracle-free:slim-faststart
+    image: docker.io/gvenzl/oracle-free:23.26.4-slim-faststart@sha256:cebd977833411a42170777d8e9ccf616a028a2bb137ae96498354ab6c7510268
     container_name: dgopher-oracle
     profiles: ["enterprise"]
     ports: ["127.0.0.1:11521:1521", "127.0.0.1:12484:2484", "127.0.0.1:12485:2485"]
@@ -171,7 +172,7 @@ services:
       retries: 60
 
   clickhouse:
-    image: docker.io/clickhouse/clickhouse-server:26.8
+    image: docker.io/clickhouse/clickhouse-server:26.8.65.19@sha256:eecff5f5565942683ac41ad0a897b8eaf1dbd9fd27c17aee2a755c6a2e1b45f5
     container_name: dgopher-ch
     ports: ["127.0.0.1:19000:9000", "127.0.0.1:18123:8123"]
     environment:
@@ -184,7 +185,7 @@ services:
       retries: 30
 
   redis:
-    image: docker.io/library/redis:7
+    image: docker.io/library/redis:7.4.12@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
     container_name: dgopher-redis
     ports: ["127.0.0.1:16379:6379"]
     healthcheck:
@@ -195,7 +196,7 @@ services:
   # Redis 8, with its modules (JSON, Search, TimeSeries, vector sets) and
   # arrays.
   redis8:
-    image: docker.io/library/redis:8
+    image: docker.io/library/redis:8.12.2@sha256:e490f9a6ba3361161b216cfd6f2fc4126c6e41d63b4c3611fb36dd3f14757030
     container_name: dgopher-redis8
     ports: ["127.0.0.1:16385:6379"]
     healthcheck:
@@ -206,7 +207,7 @@ services:
   # A cluster of three masters. It uses the host's network, so the
   # addresses the nodes announce are reachable from the tests.
   redis-cluster:
-    image: docker.io/library/redis:7
+    image: docker.io/library/redis:7.4.12@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
     container_name: dgopher-redis-cluster
     network_mode: host
     command:
@@ -229,7 +230,7 @@ services:
   # A master on 16380 watched by a sentinel on 26379, also on the host's
   # network.
   redis-sentinel:
-    image: docker.io/library/redis:7
+    image: docker.io/library/redis:7.4.12@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
     container_name: dgopher-redis-sentinel
     network_mode: host
     command:

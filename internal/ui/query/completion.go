@@ -75,7 +75,7 @@ func (ac *completion) keys(c *ui.Context) {
 			ac.suggest(e.Caret(), ac.explicit)
 		}
 	}
-	ac.pathKeys()
+	ac.pathKeys(c)
 }
 
 // suggest gives the editor what may complete the word before a byte

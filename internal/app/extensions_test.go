@@ -304,7 +304,9 @@ func TestReloadFailureShown(t *testing.T) {
 	duckhome.Isolate(t)
 	fakeInstall(t) // ignores the timeout, which has passed when the reload starts
 	oldTimeout := extensionsTimeout
-	extensionsTimeout = time.Nanosecond
+	// Negative timeout expires synchronously on every OS, independent of
+	// Windows' coarse system clock tick.
+	extensionsTimeout = -time.Second
 	t.Cleanup(func() { extensionsTimeout = oldTimeout })
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeKeys)

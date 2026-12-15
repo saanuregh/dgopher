@@ -114,7 +114,9 @@ func listModules() map[string]module {
 			// directory is where it is on this machine, not what it is.
 			`{{with .Module}}{{if not .Main}}{{if and .Replace .Replace.Version}}{{with .Replace}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Dir}}{{end}}`+
 				`{{else if .Replace}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Replace.Dir}}{{else}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Dir}}{{end}}{{end}}{{end}}`, ".")
-		cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=1")
+		// Clear ambient GOFLAGS (such as -tags=mygo_nowebview on Windows CI) so
+		// cross-platform notice verification always inspects the real release graph.
+		cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=1", "GOFLAGS=")
 		cmd.Stderr = os.Stderr
 		out, err := cmd.Output()
 		if err != nil {
