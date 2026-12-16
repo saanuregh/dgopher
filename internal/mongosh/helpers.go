@@ -276,6 +276,16 @@ func field(d bson.D, key string) (Value, bool) {
 	return nil, false
 }
 
+func fields(d bson.D, key string) []Value {
+	var out []Value
+	for _, e := range d {
+		if e.Key == key {
+			out = append(out, e.Value)
+		}
+	}
+	return out
+}
+
 // extendedJSON is the value of a document that is an Extended JSON
 // wrapper, as {"$oid": "…"}, or the document itself. A query operator
 // such as {$regex: …} is no wrapper.

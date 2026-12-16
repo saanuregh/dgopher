@@ -857,6 +857,44 @@ func TestCodexOff(t *testing.T) {
 	}
 }
 
+func TestCodexFeaturesRetriesAfterFailure(t *testing.T) {
+	codexKnownMu.Lock()
+	origCache := codexKnownCache
+	origFetch := fetchCodexFeatures
+	codexKnownCache = nil
+	codexKnownMu.Unlock()
+	t.Cleanup(func() {
+		codexKnownMu.Lock()
+		codexKnownCache = origCache
+		fetchCodexFeatures = origFetch
+		codexKnownMu.Unlock()
+	})
+
+	calls := 0
+	fetchCodexFeatures = func() map[string]bool {
+		calls++
+		if calls == 1 {
+			return nil
+		}
+		return map[string]bool{"shell_tool": true}
+	}
+
+	if got := codexKnown(); got != nil {
+		t.Fatalf("call 1: got %v, want nil", got)
+	}
+	if calls != 1 {
+		t.Fatalf("call 1: calls=%d, want 1", calls)
+	}
+	got := codexKnown()
+	if !got["shell_tool"] || calls != 2 {
+		t.Fatalf("call 2: got=%v calls=%d, want retry success", got, calls)
+	}
+	got2 := codexKnown()
+	if !got2["shell_tool"] || calls != 2 {
+		t.Fatalf("call 3: got=%v calls=%d, want cached", got2, calls)
+	}
+}
+
 // The editor's text goes with a message only where the agent has not had
 // it as it is: the statement at the caret goes with each.
 func TestTextSentOnce(t *testing.T) {

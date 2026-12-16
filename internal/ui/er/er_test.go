@@ -251,3 +251,40 @@ func TestPinEREditable(t *testing.T) {
 		}
 	})
 }
+
+func TestERConnectorsCached(t *testing.T) {
+	t.Parallel()
+	_, tt, e := linkSchema(t)
+	c1 := e.cachedConnectors()
+	if len(c1) != 1 {
+		t.Fatalf("expected 1 connector, got %d", len(c1))
+	}
+	c2 := e.cachedConnectors()
+	if len(c2) != 1 || &c1[0] != &c2[0] {
+		t.Fatal("cachedConnectors recomputed without schemaVer or posVer change")
+	}
+
+	// Hovering over the canvas reuses the cache cleanly without reactivity diagnostics.
+	canvas, _ := tt.Find("ER diagram of main")
+	a, b := c1[0].pts[0], c1[0].pts[1]
+	tt.MoveTo(ui.Point{X: canvas.X + (a.X+b.X)/2, Y: canvas.Y + (a.Y+b.Y)/2})
+	tt.Frame()
+	if c3 := e.cachedConnectors(); &c3[0] != &c1[0] {
+		t.Fatal("pointer hover invalidated cached connectors")
+	}
+
+	// Moving a table bumps posVer and recomputes connector geometry.
+	orders := e.byName[erKey("main", "orders")]
+	e.moveTo(orders, orders.x+100, orders.y+40)
+	c4 := e.cachedConnectors()
+	if &c4[0] == &c1[0] || c4[0].pts[0] == c1[0].pts[0] {
+		t.Fatalf("moveTo did not recompute connectors: before=%v after=%v", c1[0].pts, c4[0].pts)
+	}
+
+	// Bumping schemaVer also invalidates the cache.
+	e.bumpSchema()
+	c5 := e.cachedConnectors()
+	if &c5[0] == &c4[0] {
+		t.Fatal("bumpSchema did not invalidate cached connectors")
+	}
+}

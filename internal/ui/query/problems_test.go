@@ -1,12 +1,14 @@
 package query
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"dgopher/internal/db"
 	"dgopher/internal/sqltext"
 	"dgopher/internal/testutil"
+	"dgopher/internal/ui/editor"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -105,5 +107,73 @@ func TestProblemsInEditor(t *testing.T) {
 	tt.Frame()
 	if q.Editor.Text() != "SELECT '日本' AS é FROM invoices" {
 		t.Fatalf("fixed %q", q.Editor.Text())
+	}
+}
+
+func TestProblemsCursorMatchesFullScan(t *testing.T) {
+	t.Parallel()
+	fullScan := func(text string, d sqltext.Dialect, o sqltext.SplitOptions, cat catalog) []editor.Problem {
+		toks := sqltext.Tokenize(text, d)
+		var out []editor.Problem
+		add := func(p editor.Problem) {
+			if len(out) < problemLimit {
+				out = append(out, p)
+			}
+		}
+		for _, tok := range toks {
+			if why := unclosed(tok, len(text), d); why != "" {
+				add(editor.Problem{Start: tok.Start, End: tok.Start + 1, Message: why})
+			}
+		}
+		for _, st := range sqltext.SplitWith(text, d, o) {
+			var stmt []sqltext.Token
+			for _, tok := range toks {
+				if tok.Start >= st.Start && tok.End <= st.End && tok.Kind != sqltext.Whitespace && tok.Kind != sqltext.Comment {
+					stmt = append(stmt, tok)
+				}
+			}
+			for _, p := range parentheses(stmt) {
+				add(p)
+			}
+			if cat != nil && checksNames(stmt, st.Text, d) {
+				for _, p := range unknownNames(stmt, d, cat) {
+					add(p)
+				}
+			}
+		}
+		slices.SortFunc(out, func(a, b editor.Problem) int { return a.Start - b.Start })
+		return out
+	}
+
+	var many strings.Builder
+	for i := range 200 {
+		if i%20 == 0 {
+			many.WriteString("-- leading comment\nSELECT o.totl FROM ordrs o;\n\n")
+		} else {
+			many.WriteString("SELECT id FROM orders;\n")
+		}
+	}
+	cases := []struct {
+		name string
+		text string
+		opts sqltext.SplitOptions
+	}{
+		{"multi_comments", "-- a\nSELECT * FROM ordrs;\n/* mid */ SELECT count(* FROM orders;\n; ; SELECT 'é日' FROM ordrs", sqltext.SplitOptions{}},
+		{"blank_line_mode", "SELECT * FROM ordrs\n\nSELECT o.totl FROM orders o\n\nSELECT 'open", sqltext.SplitOptions{Mode: sqltext.BlankLineAndSemicolon}},
+		{"200_statements", many.String(), sqltext.SplitOptions{Mode: sqltext.SemicolonOnly}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := checkText(tc.text, sqltext.Postgres, tc.opts, fakeCatalog{})
+			want := fullScan(tc.text, sqltext.Postgres, tc.opts, fakeCatalog{})
+			if len(got) != len(want) {
+				t.Fatalf("got %d problems, want %d:\n got=%+v\nwant=%+v", len(got), len(want), got, want)
+			}
+			for i := range got {
+				if got[i] != want[i] {
+					t.Fatalf("problem[%d]: got %+v, want %+v", i, got[i], want[i])
+				}
+			}
+		})
 	}
 }

@@ -69,6 +69,7 @@ func negate(v Value) Value {
 func (p *parser) document() (Value, error) {
 	open := p.next()
 	d := bson.D{}
+	seen := map[string]struct{}{}
 	for {
 		t := p.next()
 		var key string
@@ -86,6 +87,10 @@ func (p *parser) document() (Value, error) {
 		default:
 			return nil, p.unexpected(t, `a key or "}"`)
 		}
+		if _, dup := seen[key]; dup {
+			return nil, p.errAt(t, "duplicate key %q", key)
+		}
+		seen[key] = struct{}{}
 		if _, err := p.expect(":", `":" after the key`); err != nil {
 			return nil, err
 		}
@@ -164,13 +169,13 @@ func integer(n int64) Value {
 
 func (p *parser) regex(t token) (Value, error) {
 	end := strings.LastIndexByte(t.text, '/')
-	flags := []byte(t.text[end+1:])
+	flags := t.text[end+1:]
 	for _, f := range flags {
-		if !strings.ContainsRune("imsxu", rune(f)) {
+		if !strings.ContainsRune("imsxu", f) {
 			return nil, p.errAt(t, "the regular expression flag %q is not supported; use i, m, s, x or u", string(f))
 		}
 	}
-	return bson.Regex{Pattern: t.text[1:end], Options: sortedFlags(string(flags))}, nil
+	return bson.Regex{Pattern: t.text[1:end], Options: sortedFlags(flags)}, nil
 }
 
 // sortedFlags puts a regular expression's options in alphabetical order,

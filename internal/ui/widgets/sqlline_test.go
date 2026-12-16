@@ -3,6 +3,7 @@ package widgets
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"dgopher/internal/sqltext"
 
@@ -74,5 +75,64 @@ func TestSQLLineSpansCutsAsOneLine(t *testing.T) {
 				t.Fatalf("%q cut at %d: %q, OneLine %q", sql, n, got, want)
 			}
 		}
+	}
+}
+
+func TestWidgetsCutNonPositiveAndSQLLineSpansCapped(t *testing.T) {
+	for _, n := range []int{0, -1, -100} {
+		if got := Cut("hello", n); got != "" {
+			t.Errorf("Cut(%q, %d) = %q, want empty", "hello", n, got)
+		}
+		if got := Cut("", n); got != "" {
+			t.Errorf("Cut(%q, %d) = %q, want empty", "", n, got)
+		}
+	}
+
+	syntax := map[sqltext.Kind]style.Color{
+		sqltext.Keyword: style.Hex("#111111"),
+		sqltext.String:  style.Hex("#222222"),
+		sqltext.Comment: style.Hex("#333333"),
+	}
+	hugeScript := strings.Repeat("SELECT 1; ", 20_000)
+	if pref := sqlLinePrefix(hugeScript, 80); len(pref) >= 1024 || !utf8.ValidString(pref) {
+		t.Fatalf("sqlLinePrefix not bounded/valid: len=%d valid=%v", len(pref), utf8.ValidString(pref))
+	}
+
+	cases := []struct {
+		name string
+		sql  string
+		n    int
+	}{
+		{"huge_script", hugeScript, 80},
+		{"huge_string", "SELECT '" + strings.Repeat("日a", 50_000) + "'", 40},
+		{"leading_spaces", strings.Repeat(" ", 500) + "SELECT 1 FROM orders", 20},
+		{"keyword_prefix_ident", "SELECTX" + strings.Repeat("a", 500) + " FROM orders", 6},
+		{"line_comment_then_huge", "SELECT 1 -- note\nFROM t; " + hugeScript, 40},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			spans := sqlLineSpans(tc.sql, sqltext.Postgres, syntax, tc.n)
+			var text strings.Builder
+			for _, sp := range spans {
+				text.WriteString(sp.Text)
+			}
+			if got, want := text.String(), OneLine(tc.sql, tc.n); got != want {
+				t.Fatalf("text=%q, want OneLine=%q", got, want)
+			}
+			if tc.name == "keyword_prefix_ident" && len(spans) > 0 && spans[0].Style == style.TextColor(syntax[sqltext.Keyword]) {
+				t.Fatalf("truncated identifier %q falsely styled as Keyword", spans[0].Text)
+			}
+			if tc.name == "line_comment_then_huge" {
+				foundFrom := false
+				for _, sp := range spans {
+					if sp.Text == "FROM" && sp.Style == style.TextColor(syntax[sqltext.Keyword]) {
+						foundFrom = true
+					}
+				}
+				if !foundFrom {
+					t.Fatalf("FROM not styled as Keyword: %+v", spans)
+				}
+			}
+		})
 	}
 }

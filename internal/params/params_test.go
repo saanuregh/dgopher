@@ -90,8 +90,12 @@ func TestBindServerParams(t *testing.T) {
 	}{
 		{Input{Value: "5", Kind: "auto"}, "5"},
 		{Input{Value: "null", Kind: "auto"}, `\N`},
+		{Input{Value: "null"}, `\N`},
+		{Input{Value: " NULL "}, `\N`},
 		{Input{Value: "x", Kind: "null"}, `\N`},
 		{Input{Value: "null", Kind: "text"}, "null"},
+		{Input{Value: " 42 ", Kind: "number"}, "42"},
+		{Input{Value: "-3.14", Kind: "number"}, "-3.14"},
 	} {
 		got, args, shown, err := Bind(sql, db.ClickHouse, sqltext.ClickHouse, map[string]Input{"{id:UInt32}": c.in})
 		if err != nil || got != sql {
@@ -102,6 +106,11 @@ func TestBindServerParams(t *testing.T) {
 		}
 		if shown != "{id:UInt32} = "+c.want {
 			t.Fatalf("shown %q", shown)
+		}
+	}
+	for _, bad := range []string{"seven", "", "0123", "nan", "Inf"} {
+		if _, _, _, err := Bind(sql, db.ClickHouse, sqltext.ClickHouse, map[string]Input{"{id:UInt32}": {Value: bad, Kind: KindNumber}}); err == nil {
+			t.Errorf("ParamTyped KindNumber accepted %q", bad)
 		}
 	}
 }

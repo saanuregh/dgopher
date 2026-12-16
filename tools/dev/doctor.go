@@ -173,13 +173,14 @@ var podmanSocketQuery = []string{"info", "--format", "{{.Host.RemoteSocket.Path}
 // servers: on Linux its image policy and subordinate IDs, which the
 // distribution's setup provides, and the API socket docker-compose talks to.
 func checkPodmanSetup(s system, viaDockerCompose bool) (bool, string, string) {
+	if s.goos != "linux" {
+		return true, "", ""
+	}
 	const nixos = "on NixOS: virtualisation.podman.enable = true"
-	if s.goos == "linux" {
-		dirs := []string{filepath.Join(s.getenv("HOME"), ".config"), "/etc", "/usr/share"}
-		if !slices.ContainsFunc(dirs, func(dir string) bool { return s.exists(filepath.Join(dir, "containers", "policy.json")) }) {
-			return false, "podman has no policy.json, so it pulls no image",
-				"install your distribution's containers-common, or " + nixos
-		}
+	dirs := []string{filepath.Join(s.getenv("HOME"), ".config"), "/etc", "/usr/share"}
+	if !slices.ContainsFunc(dirs, func(dir string) bool { return s.exists(filepath.Join(dir, "containers", "policy.json")) }) {
+		return false, "podman has no policy.json, so it pulls no image",
+			"install your distribution's containers-common, or " + nixos
 	}
 	out, _ := s.output("podman", podmanSocketQuery...)
 	if strings.Contains(out, "cannot find UID/GID") {
@@ -188,7 +189,7 @@ func checkPodmanSetup(s system, viaDockerCompose bool) (bool, string, string) {
 	}
 	// podman info reports the socket as there whether it is or not.
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if socket := lines[len(lines)-1]; viaDockerCompose && s.goos != "windows" && !s.exists(socket) {
+	if socket := lines[len(lines)-1]; viaDockerCompose && !s.exists(socket) {
 		return false, "podman compose runs docker-compose, which needs Podman's socket, and it is not running",
 			"systemctl --user enable --now podman.socket, or set PODMAN_COMPOSE_PROVIDER=podman-compose"
 	}

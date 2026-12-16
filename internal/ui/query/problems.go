@@ -55,10 +55,15 @@ func checkText(text string, d sqltext.Dialect, o sqltext.SplitOptions, cat catal
 			add(editor.Problem{Start: t.Start, End: t.Start + 1, Message: why})
 		}
 	}
+	ti := 0
 	for _, st := range sqltext.SplitWith(text, d, o) {
+		for ti < len(toks) && toks[ti].Start < st.Start {
+			ti++
+		}
 		var stmt []sqltext.Token
-		for _, t := range toks {
-			if t.Start >= st.Start && t.End <= st.End && t.Kind != sqltext.Whitespace && t.Kind != sqltext.Comment {
+		for ; ti < len(toks) && toks[ti].Start < st.End; ti++ {
+			t := toks[ti]
+			if t.End <= st.End && t.Kind != sqltext.Whitespace && t.Kind != sqltext.Comment {
 				stmt = append(stmt, t)
 			}
 		}

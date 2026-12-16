@@ -270,7 +270,7 @@ func TestDuplicateQueryFileFromSidebar(t *testing.T) {
 	a.ScanQueries(p, true)
 	a.nav.expand(navNode{kind: nodeQueries, projectDir: p.Dir})
 	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
-	tt.Frame()
+	testutil.WaitFor(t, tt, "report.sql listed", func() bool { return tt.HasText("report.sql") })
 	if err := tt.RightClick("report.sql"); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
 	}

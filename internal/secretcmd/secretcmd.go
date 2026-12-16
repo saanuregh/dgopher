@@ -31,7 +31,7 @@ func Split(line string) ([]string, error) {
 	for i := 0; i < len(line); i++ {
 		c := line[i]
 		switch {
-		case c == ' ' || c == '\t' || c == '\n':
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
 			if inWord {
 				words = append(words, word.String())
 				word.Reset()
@@ -78,21 +78,22 @@ func Split(line string) ([]string, error) {
 	return words, nil
 }
 
-// cappedBuffer keeps reading past its limit, so that the child is not blocked or killed by a
-// broken pipe, and only records that it overflowed.
-type cappedBuffer struct {
-	data     []byte
-	overflow bool
+// CappedBuffer keeps reading past Limit, so that a child process is not
+// blocked or killed by a broken pipe, and only records that it overflowed.
+type CappedBuffer struct {
+	Data     []byte
+	Limit    int
+	Overflow bool
 }
 
-func (b *cappedBuffer) Write(p []byte) (int, error) {
+func (b *CappedBuffer) Write(p []byte) (int, error) {
 	n := len(p)
-	room := outputLimit - len(b.data)
+	room := b.Limit - len(b.Data)
 	if n > room {
-		b.overflow = true
+		b.Overflow = true
 		p = p[:max(room, 0)]
 	}
-	b.data = append(b.data, p...)
+	b.Data = append(b.Data, p...)
 	return n, nil
 }
 
@@ -122,8 +123,10 @@ func RunArgv(ctx context.Context, argv []string) (string, error) {
 	deadline, _ := ctx.Deadline()
 	limit := time.Until(deadline)
 
-	var stdout, stderr cappedBuffer
+	stdout := CappedBuffer{Limit: outputLimit}
+	stderr := CappedBuffer{Limit: outputLimit}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	isolateProcess(cmd)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	// A child that hands its pipes to a grandchild would otherwise keep Wait blocked after the kill.
@@ -138,14 +141,14 @@ func RunArgv(ctx context.Context, argv []string) (string, error) {
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			return "", &CommandError{Command: argv[0], Status: exitErr.ExitCode(), Stderr: formatStderr(stderr.data, stderr.overflow)}
+			return "", &CommandError{Command: argv[0], Status: exitErr.ExitCode(), Stderr: formatStderr(stderr.Data, stderr.Overflow)}
 		}
 		return "", fmt.Errorf("running %s: %w", argv[0], err)
 	}
-	if stdout.overflow {
+	if stdout.Overflow {
 		return "", errors.New("the command printed more than 64 KiB")
 	}
-	out := string(stdout.data)
+	out := string(stdout.Data)
 	if s, ok := strings.CutSuffix(out, "\r\n"); ok {
 		out = s
 	} else {

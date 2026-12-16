@@ -80,7 +80,9 @@ func TestWindows(t *testing.T) {
 	}
 	main.Frame()
 	other2.Frame()
-	if !main.HasText(second.Title()) || main.HasText(first.Title()) || !other2.HasText(first.Title()) {
+	// Match the tab bar's "Close <title>" buttons rather than bare titles so an
+	// async sidebar ScanQueries listing query-1.sql in main does not false-match.
+	if !main.HasText("Close "+second.Title()) || main.HasText("Close "+first.Title()) || !other2.HasText("Close "+first.Title()) {
 		t.Fatalf("after ActivateTab: main=%q other=%q", main.Texts(), other2.Texts())
 	}
 

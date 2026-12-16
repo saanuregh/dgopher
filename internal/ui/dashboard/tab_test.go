@@ -581,3 +581,44 @@ func TestDashboardAutoRefreshAndChartSettings(t *testing.T) {
 		t.Fatalf("saved chart settings: %+v, err=%v", saved, err)
 	}
 }
+
+func TestDashboardRemoveCancelsQuery(t *testing.T) {
+	h := newTestHost(t)
+	file := filepath.Join(t.TempDir(), "c.sqlite")
+	os.WriteFile(file, nil, 0o600)
+	h.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
+	d := &Dashboard{Name: "Cancel", Panels: []Panel{
+		{Title: "P1", Connection: "lite", SQL: "SELECT 1", View: ViewTable, Width: 2},
+	}}
+	path := File(h.Project, "", d.Name)
+	if _, err := d.Save(path, nil); err != nil {
+		t.Fatal(err)
+	}
+	tab, err := Open(h, h.Project, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx1, cancel1 := context.WithCancelCause(context.Background())
+	s1 := tab.panels[0]
+	s1.cancel = cancel1
+	tab.remove(s1)
+	if ctx1.Err() == nil {
+		t.Fatal("remove did not cancel in-flight panel query")
+	}
+	if s1.cancel != nil {
+		t.Fatal("remove did not clear panel cancel func")
+	}
+
+	tab.addPanel()
+	s2 := tab.panels[len(tab.panels)-1]
+	ctx2, cancel2 := context.WithCancelCause(context.Background())
+	s2.cancel = cancel2
+	tab.dropNew(s2)
+	if ctx2.Err() == nil {
+		t.Fatal("dropNew did not cancel in-flight panel query")
+	}
+	if s2.cancel != nil {
+		t.Fatal("dropNew did not clear panel cancel func")
+	}
+}

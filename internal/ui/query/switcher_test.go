@@ -84,3 +84,42 @@ func TestDatabaseSwitcher(t *testing.T) {
 		t.Fatalf("database %q, current_database() %q", q.Database, got)
 	}
 }
+
+func TestQueryDisconnectedCancelsSizingAndQueue(t *testing.T) {
+	t.Parallel()
+	h, tt, _, q := openEditor(t, db.Config{ID: sizingTestConn, Name: sizingTestConn, Engine: db.SQLite, Database: ":memory:"}, 1100, 900,
+		"-- %%\n"+cloudRead+";\n\n-- %%\n"+localRead+";\n")
+	q.ToggleNotebook()
+	tt.Frame()
+	if len(q.nb.cells) != 2 {
+		t.Fatalf("cells %d", len(q.nb.cells))
+	}
+	started, release := slowSizing(t, h)
+	q.nb.runCells(q.nb.cells)
+	<-started
+	tt.Frame()
+	if !q.scan.sizing || len(q.nb.queue) != 1 {
+		t.Fatalf("before disconnect: sizing=%v queue=%d", q.scan.sizing, len(q.nb.queue))
+	}
+	q.Disconnected()
+	if q.scan.sizing {
+		t.Fatal("Disconnected left scan.sizing active")
+	}
+	if len(q.nb.queue) != 0 {
+		t.Fatalf("Disconnected left %d queued notebook cells", len(q.nb.queue))
+	}
+	release()
+	for range 5 {
+		tt.Frame()
+	}
+	if ranTimes(h, cloudRead) != 0 || ranTimes(h, localRead) != 0 {
+		t.Fatalf("after disconnect: cloudRead=%d localRead=%d", ranTimes(h, cloudRead), ranTimes(h, localRead))
+	}
+
+	// Disconnecting without sizing active still clears a pending notebook queue.
+	q.nb.queue = []*cell{q.nb.cells[1]}
+	q.Disconnected()
+	if len(q.nb.queue) != 0 {
+		t.Fatalf("Disconnected left %d queued cells when not sizing", len(q.nb.queue))
+	}
+}

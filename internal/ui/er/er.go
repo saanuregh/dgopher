@@ -62,6 +62,12 @@ type Tab struct {
 	posVer    *ui.Signal[uint64]
 	linkVer   *ui.Signal[uint64]
 	cardVer   *ui.Signal[uint64]
+
+	// Cached connectors at origin, keyed by (schemaVer, posVer).
+	connCacheValid  bool
+	connCacheSchema uint64
+	connCachePos    uint64
+	connCache       []erConnector
 }
 
 func (e *Tab) init() {
@@ -110,6 +116,28 @@ func (e *Tab) bumpCard() {
 func (e *Tab) moveTo(t *erTable, x, y float32) {
 	t.x, t.y = x, y
 	e.bumpPos()
+}
+
+// cachedConnectors returns the diagram's connectors at the canvas origin,
+// recomputing only when schemaVer or posVer has changed. It peeks versions so
+// callers in draw/event handlers do not record untracked signal reads.
+func (e *Tab) cachedConnectors() []erConnector {
+	var sv, pv uint64
+	if e.schemaVer != nil {
+		sv = e.schemaVer.Peek()
+	}
+	if e.posVer != nil {
+		pv = e.posVer.Peek()
+	}
+	if e.connCacheValid && e.connCacheSchema == sv && e.connCachePos == pv {
+		return e.connCache
+	}
+	conns := e.connectors(ui.Rect{})
+	e.connCache = conns
+	e.connCacheSchema = sv
+	e.connCachePos = pv
+	e.connCacheValid = true
+	return conns
 }
 
 const (

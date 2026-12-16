@@ -396,10 +396,10 @@ func negotiatedMySQLTLS(ctx context.Context, sqldb *sql.DB) string {
 	return tlsWord(cipher != "")
 }
 
-// openMySQL returns the pool of a MySQL server, and the connector that
-// makes its connections; readOnly is the session variable that makes a
-// read-only connection's transactions read-only, "" for a server that has
-// none, where the app's check alone refuses writes.
+// openMySQL returns the pool of a MySQL server, and the cancel connector
+// without user on-connect statements; readOnly is the session variable
+// that makes a read-only connection's transactions read-only, "" for a
+// server that has none, where the app's check alone refuses writes.
 func openMySQL(cfg Config, ep endpoint, tc *tls.Config, w wire, readOnly string) (*sql.DB, driver.Connector, error) {
 	mc := mysql.NewConfig()
 	mc.User = cfg.User
@@ -443,6 +443,7 @@ func openMySQL(cfg Config, ep endpoint, tc *tls.Config, w wire, readOnly string)
 	if err != nil {
 		return nil, nil, err
 	}
-	conn := w.connector(inner, onConnect...)
-	return sql.OpenDB(conn), conn, nil
+	auxWire := w
+	auxWire.statements = nil
+	return sql.OpenDB(w.connector(inner, onConnect...)), auxWire.connector(inner, onConnect...), nil
 }

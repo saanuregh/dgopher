@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -221,4 +225,79 @@ func TestRunStderrMaskingOrder(t *testing.T) {
 	if ce.Stderr != "denied: [hidden]" {
 		t.Fatalf("Stderr = %q, want %q", ce.Stderr, "denied: [hidden]")
 	}
+}
+
+func TestSecretCmdSplitCRAndProcessGroup(t *testing.T) {
+	t.Run("Split treats CR as whitespace outside quotes", func(t *testing.T) {
+		got, err := Split("a\r\nb\rc")
+		if err != nil {
+			t.Fatalf("Split: %v", err)
+		}
+		if want := []string{"a", "b", "c"}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("Split = %q, want %q", got, want)
+		}
+		if _, err := Split(" \t\r\n"); err == nil {
+			t.Fatal("Split of whitespace-only with CR should fail")
+		}
+		for _, in := range []string{"'a\rb'", "\"a\rb\""} {
+			got, err := Split(in)
+			if err != nil || !reflect.DeepEqual(got, []string{"a\rb"}) {
+				t.Fatalf("Split(%q) = %q, %v; want [\"a\\rb\"]", in, got, err)
+			}
+		}
+	})
+
+	t.Run("cancelling kills process group", func(t *testing.T) {
+		skipWindows(t)
+		pidFile := filepath.Join(t.TempDir(), "child.pid")
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		done := make(chan error, 1)
+		go func() {
+			_, err := Run(ctx, fmt.Sprintf(`sh -c 'sleep 30 & echo $! > %q; wait'`, pidFile))
+			done <- err
+		}()
+
+		var pidStr string
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if b, err := os.ReadFile(pidFile); err == nil {
+				s := strings.TrimSpace(string(b))
+				if n, err := strconv.Atoi(s); err == nil && n > 0 {
+					pidStr = s
+					break
+				}
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if pidStr == "" {
+			cancel()
+			<-done
+			t.Fatal("grandchild pid file was not written")
+		}
+		t.Cleanup(func() {
+			_ = exec.Command("kill", "-9", pidStr).Run()
+		})
+
+		cancel()
+		err := <-done
+		if err == nil || err.Error() != "the command was cancelled" {
+			t.Fatalf("Run error = %v, want cancellation error", err)
+		}
+
+		// Wait briefly for the kernel to reap the killed grandchild.
+		alive := true
+		reapDeadline := time.Now().Add(1 * time.Second)
+		for time.Now().Before(reapDeadline) {
+			if exec.Command("kill", "-0", pidStr).Run() != nil {
+				alive = false
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if alive {
+			t.Fatalf("grandchild pid %s survived cancellation", pidStr)
+		}
+	})
 }

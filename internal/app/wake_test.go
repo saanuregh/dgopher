@@ -224,6 +224,9 @@ func TestWakeFullPoolIsInconclusive(t *testing.T) {
 	t.Cleanup(func() { wakePingTimeout = old })
 	a, tt, q, _ := txApp(t, 0)
 	cn := q.Conn
+	// Wait for initial catalog loads before shrinking the pool to 1, otherwise
+	// a catalog query blocks for its 30s timeout behind the editor's open tx.
+	testutil.WaitFor(t, tt, "catalog idle", func() bool { return len(cn.Loading) == 0 })
 	cn.Config.Engine = db.Postgres // checked as a server's
 	cn.DB().SQL.SetMaxOpenConns(1) // the editor's session holds the one connection
 	gen, notes := cn.Generation, len(a.notes.list)

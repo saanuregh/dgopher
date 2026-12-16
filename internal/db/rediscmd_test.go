@@ -53,3 +53,45 @@ func TestIntegrationRedisCommandDocs(t *testing.T) {
 		}
 	})
 }
+
+func TestRedisStatefulAndRiskCommands(t *testing.T) {
+	t.Parallel()
+	if why := StatefulCommand([]string{"SWAPDB", "0", "1"}); why != "" {
+		t.Errorf("SWAPDB should not be blocked as stateful, got %q", why)
+	}
+	for _, args := range [][]string{
+		{"READONLY"},
+		{"readonly"},
+		{"READWRITE"},
+		{"ASKING"},
+		{"UNSUBSCRIBE", "ch"},
+		{"PUNSUBSCRIBE", "ch*"},
+		{"SUNSUBSCRIBE", "ch"},
+		{"CLIENT", "CACHING", "YES"},
+		{"client", "setinfo", "LIB-NAME", "dgopher"},
+		{"CLIENT", "CAPA", "redirect"},
+	} {
+		if why := StatefulCommand(args); why == "" {
+			t.Errorf("StatefulCommand(%v) = \"\", want non-empty", args)
+		}
+	}
+	for _, c := range []struct {
+		args []string
+		risk bool
+	}{
+		{[]string{"SWAPDB", "0", "1"}, true},
+		{[]string{"ACL", "SETUSER", "bob", "on"}, true},
+		{[]string{"acl", "load"}, true},
+		{[]string{"MODULE", "LOAD", "/tmp/mod.so"}, true},
+		{[]string{"module", "loadex", "/tmp/mod.so"}, true},
+		{[]string{"CONFIG", "HELP"}, false},
+		{[]string{"config", "help"}, false},
+		{[]string{"CONFIG", "GET", "maxmemory"}, false},
+		{[]string{"CONFIG", "SET", "maxmemory", "100mb"}, true},
+		{[]string{"CONFIG", "REWRITE"}, true},
+	} {
+		if got := RiskOf(c.args) != ""; got != c.risk {
+			t.Errorf("RiskOf(%v) asks %v, want %v", c.args, got, c.risk)
+		}
+	}
+}

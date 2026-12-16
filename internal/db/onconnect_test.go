@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql/driver"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -379,6 +380,78 @@ func TestClickHouseReadOnlyProbeSkipsOnConnectStatements(t *testing.T) {
 				}
 			} else if len(all) != 2 || all[1].readonly != "" {
 				t.Fatalf("reused probe pool: %+v", all)
+			}
+		})
+	}
+}
+
+func TestCancelConnectorSkipsOnConnectStatements(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("postgres", func(t *testing.T) {
+		cfg := (&pgFake{}).start(t)
+		cfg.Name = "pg-cancel-onconnect"
+		cfg.CancelWith = CancelByStatement
+		l := captureSends(t, cfg.Name)
+		w := wire{who: newSendsAs(cfg), engine: Postgres, statements: []string{"SET application_name = 'user-init'"}}
+		p, err := (postgresEngine{}).open(ctx, cfg, endpoint{host: cfg.Host, port: cfg.Port, serverName: cfg.Host}, nil, w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.sql.Close()
+
+		// Pool connection runs OnConnect.Statements and audits both.
+		if _, err := p.sql.ExecContext(ctx, "SELECT 1"); err != nil {
+			t.Fatal(err)
+		}
+		if got := texts(l.take()); !slices.Equal(got, []string{"SET application_name = 'user-init'", "SELECT 1"}) {
+			t.Fatalf("pool sends = %q, want [SET application_name = 'user-init', SELECT 1]", got)
+		}
+
+		// Cancel connector audits pg_cancel_backend without running OnConnect.Statements.
+		cc, err := p.connector.Connect(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cc.(driver.ExecerContext).ExecContext(ctx, "SELECT pg_cancel_backend(1)", nil); err != nil {
+			cc.Close()
+			t.Fatal(err)
+		}
+		cc.Close()
+		if got := texts(l.take()); !slices.Equal(got, []string{"SELECT pg_cancel_backend(1)"}) {
+			t.Fatalf("cancelConnector sends = %q, want [SELECT pg_cancel_backend(1)]", got)
+		}
+	})
+
+	for _, tc := range []struct {
+		engine        Engine
+		wantOnConnect []string
+	}{
+		{MySQL, []string{"SET transaction_read_only = 1"}},
+		{MariaDB, []string{"SET tx_read_only = 1"}},
+		{TiDB, nil},
+	} {
+		t.Run(string(tc.engine), func(t *testing.T) {
+			r, _ := SQL(tc.engine)
+			cfg := Config{Name: "cancel-" + string(tc.engine), Engine: tc.engine, User: "u", ReadOnly: true}
+			w := wire{who: newSendsAs(cfg), engine: tc.engine, statements: []string{"SET @user_init = 1"}}
+			p, err := r.open(ctx, cfg, endpoint{host: "127.0.0.1", port: 1}, nil, w)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.sql.Close()
+			c, ok := p.connector.(*wireConnector)
+			if !ok {
+				t.Fatalf("connector = %T, want *wireConnector", p.connector)
+			}
+			if len(c.statements) != 0 {
+				t.Errorf("cancel connector statements = %q, want none", c.statements)
+			}
+			if c.who == nil {
+				t.Errorf("cancel connector lost wire.who auditing")
+			}
+			if !slices.Equal(c.onConnect, tc.wantOnConnect) {
+				t.Errorf("cancel connector onConnect = %q, want %q", c.onConnect, tc.wantOnConnect)
 			}
 		})
 	}

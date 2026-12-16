@@ -14,7 +14,7 @@ import (
 func bruteCountUnder(keys []string, prefix string) int {
 	n := 0
 	for _, k := range keys {
-		if strings.HasPrefix(k, prefix) {
+		if prefix == "" || (strings.HasPrefix(k, prefix) && k != prefix) {
 			n++
 		}
 	}
@@ -96,14 +96,14 @@ func TestTreeFolderCounts(t *testing.T) {
 			r.treeKey = -1
 			r.buildTree()
 
-			// Every folder emitted into r.children must match brute-force prefix count.
+			// Every folder emitted into r.children must match brute-force descendant count.
 			for _, list := range r.children {
 				for _, node := range list {
-					if isFolder(node, r) {
-						got := r.countUnder(node)
-						want := bruteCountUnder(tc.keys, node)
+					if node.kind == nodeFolder {
+						got := r.countUnder(node.path)
+						want := bruteCountUnder(tc.keys, node.path)
 						if got != want {
-							t.Errorf("countUnder(%q) = %d, want %d", node, got, want)
+							t.Errorf("countUnder(%q) = %d, want %d", node.path, got, want)
 						}
 					}
 				}
@@ -217,4 +217,58 @@ func TestTreeFolderCountsAfterKeyUpdates(t *testing.T) {
 		"new:":      2,
 		"new:sub:":  1,
 	})
+}
+
+func TestKeyTreeColonSuffixAndEmptyKey(t *testing.T) {
+	keys := []string{"", "a:", "a:1", "a:2", "a:b:", "a:b:1"}
+	f := newFakeRedis(t, func(args []string) any {
+		switch strings.ToUpper(args[0]) {
+		case "SCAN":
+			return []any{"0", keys}
+		case "DBSIZE":
+			return int64(len(keys))
+		case "TYPE":
+			return fakeStatus("string")
+		case "PTTL":
+			return int64(-1)
+		case "STRLEN":
+			return int64(1)
+		case "GETRANGE", "GET":
+			return "v"
+		}
+		return unhandled{}
+	})
+
+	_, tt, _, r := openFake(t, f, db.Development)
+	testutil.WaitFor(t, tt, "keys loaded", func() bool { return len(r.keys) == len(keys) })
+	tt.Frame()
+
+	// Folder "a:" counts strictly descendants inside "a:", not the sibling leaf "a:".
+	if got := r.countUnder("a:"); got != 4 {
+		t.Errorf("countUnder(\"a:\") = %d, want 4", got)
+	}
+	if got := r.countUnder("a:b:"); got != 1 {
+		t.Errorf("countUnder(\"a:b:\") = %d, want 1", got)
+	}
+
+	// Root must contain empty key "", leaf "a:", and folder "a:" as distinct siblings.
+	wantRoot := []treeNode{keyNode(""), keyNode("a:"), folderNode("a:")}
+	if !slices.Equal(r.children[""], wantRoot) {
+		t.Fatalf("root children = %+v, want %+v", r.children[""], wantRoot)
+	}
+	// Empty key node must not collide with zero-value nodeNone.
+	if keyNode("") == (treeNode{}) {
+		t.Fatal("keyNode(\"\") collided with zero-value nodeNone")
+	}
+
+	// Expanding folder "a:" exposes its children even though sibling leaf "a:" exists.
+	wantUnderA := []treeNode{keyNode("a:1"), keyNode("a:2"), keyNode("a:b:"), folderNode("a:b:")}
+	if !slices.Equal(r.children["a:"], wantUnderA) {
+		t.Fatalf("children[\"a:\"] = %+v, want %+v", r.children["a:"], wantUnderA)
+	}
+	r.expanded.Add(folderNode("a:"))
+	tt.Frame()
+	if !tt.HasText("1") || !tt.HasText("2") || !tt.HasText("b:") {
+		t.Fatalf("expanded folder \"a:\" did not render children: %v", tt.Texts())
+	}
 }

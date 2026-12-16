@@ -62,23 +62,40 @@ func (k *keyScanner) ensure() {
 	}
 }
 
+// treeNodeKind distinguishes an unselected slot, a folder prefix, and a key leaf.
+type treeNodeKind uint8
+
+const (
+	nodeNone treeNodeKind = iota
+	nodeFolder
+	nodeKey
+)
+
+type treeNode struct {
+	kind treeNodeKind
+	path string
+}
+
+func folderNode(prefix string) treeNode { return treeNode{kind: nodeFolder, path: prefix} }
+func keyNode(key string) treeNode       { return treeNode{kind: nodeKey, path: key} }
+
 // keyTree holds the key tree state and its cached folder hierarchy.
 type keyTree struct {
-	expanded     *ui.Set[string]
-	treeSel      *ui.Signal[string]
-	children     map[string][]string // prefix → its children, folders ending in the separator
-	folderCounts map[string]int      // folder prefix → keys with that prefix
-	treeKey      int                 // len(keys) the tree was built for
-	treeVer      uint64              // keysVer the tree was built for
-	treeSep      string              // the separator it was built with
+	expanded     *ui.Set[treeNode]
+	treeSel      *ui.Signal[treeNode]
+	children     map[string][]treeNode // folder prefix → its child folders and keys
+	folderCounts map[string]int        // folder prefix → descendant keys inside that folder
+	treeKey      int                   // len(keys) the tree was built for
+	treeVer      uint64                // keysVer the tree was built for
+	treeSep      string                // the separator it was built with
 }
 
 func (k *keyTree) ensure() {
 	if k.expanded == nil {
-		k.expanded = ui.NewSet[string]()
+		k.expanded = ui.NewSet[treeNode]()
 	}
 	if k.treeSel == nil {
-		k.treeSel = ui.NewSignal("")
+		k.treeSel = ui.NewSignal(treeNode{})
 	}
 }
 
@@ -205,7 +222,7 @@ func (r *Tab) buildTree() {
 		return
 	}
 	r.treeKey, r.treeVer, r.treeSep = len(r.keys), ver, sep
-	r.children = map[string][]string{}
+	r.children = map[string][]treeNode{}
 	r.folderCounts = map[string]int{"": len(r.keys)}
 	seen := map[string]bool{}
 	for _, k := range slices.Sorted(slices.Values(r.keys)) {
@@ -221,20 +238,13 @@ func (r *Tab) buildTree() {
 				r.folderCounts[folder]++
 				if !seen[folder] {
 					seen[folder] = true
-					r.children[parent] = append(r.children[parent], folder)
+					r.children[parent] = append(r.children[parent], folderNode(folder))
 				}
 				parent, rest = folder, rest[i+len(sep):]
 			}
-			if strings.HasSuffix(k, sep) {
-				r.folderCounts[k]++
-			}
 		}
-		r.children[parent] = append(r.children[parent], k)
+		r.children[parent] = append(r.children[parent], keyNode(k))
 	}
-}
-
-func isFolder(node string, r *Tab) bool {
-	return strings.HasSuffix(node, r.treeSep) && !r.keySet[node]
 }
 
 func (r *Tab) countUnder(prefix string) int {
@@ -243,7 +253,7 @@ func (r *Tab) countUnder(prefix string) int {
 
 func (r *Tab) keysView(a Host) {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		var tree *ui.TreeElement[string, string]
+		var tree *ui.TreeElement[treeNode, treeNode]
 		ui.Column().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(6), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
 			ui.Row().Style(s.Gap(6)).Children(func() {
 				search := widgets.SearchBox(r.patternIn, "Pattern, e.g. user:*", 0)
@@ -288,24 +298,26 @@ func (r *Tab) keysView(a Host) {
 			ui.Text(r.scanErr).Style(s.TextColor(s.Palette.Danger), s.Padding(8))
 		})
 		widgets.ChosenRows(func() {
-			roots := func() []string {
+			roots := func() []treeNode {
 				_ = r.keysVer.Get()
 				_ = a.TrackConn(r.conn)
 				r.buildTree()
 				return r.children[""]
 			}
-			tree = ui.Tree(roots, func(n string) string { return n }, func(n string) []string {
-				if isFolder(n, r) {
-					return r.children[n]
+			tree = ui.Tree(roots, func(n treeNode) treeNode { return n }, func(n treeNode) []treeNode {
+				if n.kind == nodeFolder {
+					return r.children[n.path]
 				}
 				return nil
-			}, func(n string, _ ui.TreeRow) {
+			}, func(n treeNode, _ ui.TreeRow) {
 				ui.Row().Style(s.Gap(6), s.Grow(1)).Children(func() {
 					sep := r.treeSep
-					if isFolder(n, r) {
-						parent := strings.TrimSuffix(n, sep)
-						if i := strings.LastIndex(parent, sep); i >= 0 {
-							parent = parent[i+len(sep):]
+					if n.kind == nodeFolder {
+						parent := strings.TrimSuffix(n.path, sep)
+						if sep != "" {
+							if i := strings.LastIndex(parent, sep); i >= 0 {
+								parent = parent[i+len(sep):]
+							}
 						}
 						ui.Icon(widgets.IconSchema).Style(s.TextColor(widgets.MutedColor()), s.FontSize(widgets.IconSmall))
 						ui.Text(parent).Style(s.SingleLine(true), s.Grow(1), s.Shrink(1))
@@ -313,22 +325,24 @@ func (r *Tab) keysView(a Host) {
 							_ = r.keysVer.Get()
 							_ = a.TrackConn(r.conn)
 							r.buildTree()
-							return strconv.Itoa(r.countUnder(n))
+							return strconv.Itoa(r.countUnder(n.path))
 						}).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 						return
 					}
-					name := n
-					if i := strings.LastIndex(strings.TrimSuffix(n, sep), sep); i >= 0 {
-						name = n[i+len(sep):]
+					name := n.path
+					if sep != "" {
+						if i := strings.LastIndex(strings.TrimSuffix(n.path, sep), sep); i >= 0 {
+							name = n.path[i+len(sep):]
+						}
 					}
 					ui.Icon(widgets.IconKey).Style(s.TextColor(widgets.MutedColor()), s.FontSize(widgets.IconSmall))
-					ui.Text(name).Style(s.SingleLine(true), s.Grow(1), s.Shrink(1)).Tooltip(n)
+					ui.Text(name).Style(s.SingleLine(true), s.Grow(1), s.Shrink(1)).Tooltip(n.path)
 				})
 			}).Expanded(r.expanded).Select(r.treeSel).Style(s.Grow(1)).Label("Keys")
 		})
 		tree.OnChange(func() {
-			if n := r.treeSel.Peek(); n != "" && !isFolder(n, r) {
-				r.open(n)
+			if n := r.treeSel.Peek(); n.kind == nodeKey {
+				r.open(n.path)
 			}
 		})
 		host.OnFocusTarget(a, host.FocusEditor, func() bool {
@@ -344,7 +358,7 @@ func (r *Tab) keysView(a Host) {
 		})
 		keymap.OnElementWhen(tree.Element, keymap.DeleteRows, func() bool {
 			sel := r.selected.Peek()
-			return !r.conn.Config.ReadOnly && sel != "" && r.treeSel.Peek() == sel
+			return !r.conn.Config.ReadOnly && sel != "" && r.treeSel.Peek() == keyNode(sel)
 		}, func() {
 			r.askDelete(r.selected.Peek())
 		})

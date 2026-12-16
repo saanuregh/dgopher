@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,10 +53,12 @@ type ConsoleTab struct {
 	shown  int
 	output []outputLine
 
-	running  bool
-	runStart time.Time
-	cancel   context.CancelFunc
-	runGen   int // counts the runs, so that what an older one posts is dropped
+	running   bool
+	runStart  time.Time
+	cancel    context.CancelFunc
+	runGen    int // counts the runs, so that what an older one posts is dropped
+	closed    bool
+	fetchPage func(context.Context, *db.DocCursor, int) ([]bson.Raw, bool, error) // test hook; nil uses cur.Fetch
 
 	// collections are Database's, for completion, read for collsOf.
 	collections []string
@@ -86,11 +89,14 @@ type consoleResult struct {
 	database string
 	elapsed  time.Duration
 	// The documents of a cursor, read a page at a time.
-	docs    []bson.Raw
-	cursor  *db.DocCursor
-	done    bool
-	loading bool
-	err     string
+	docs         []bson.Raw
+	cursor       *db.DocCursor
+	cursorClosed bool
+	done         bool
+	loading      bool
+	cancel       context.CancelFunc
+	loadGen      int
+	err          string
 	// reply is a single reply, shown as a document.
 	reply    bson.Raw
 	affected int64
@@ -153,7 +159,7 @@ func (t *ConsoleTab) Mark() string { return "" }
 
 func (t *ConsoleTab) Busy() bool {
 	t.ver.Get()
-	return t.running
+	return t.running || slices.ContainsFunc(t.results, func(r *consoleResult) bool { return r.loading })
 }
 
 // HoldsConnection reports a statement running or a cursor open.
@@ -161,17 +167,22 @@ func (t *ConsoleTab) HoldsConnection(cn *connection.Conn) bool {
 	if cn != t.conn {
 		return false
 	}
-	for _, r := range t.results {
-		if r.cursor != nil && !r.done {
-			return true
-		}
-	}
-	return t.running
+	return t.running || slices.ContainsFunc(t.results, func(r *consoleResult) bool {
+		return r.loading || (r.cursor != nil && !r.done)
+	})
 }
 
 func (t *ConsoleTab) Close() {
+	t.closed = true
 	t.Stop()
 	t.closeResults()
+}
+
+// Disconnected cancels any running statement or page read and closes open cursors.
+func (t *ConsoleTab) Disconnected() {
+	t.Stop()
+	t.closeResults()
+	t.bump()
 }
 
 // Stop ends the statement running, and the script after it.
@@ -181,18 +192,30 @@ func (t *ConsoleTab) Stop() {
 		t.cancel()
 		t.cancel = nil
 	}
+	stoppedLoad := false
+	for _, r := range t.results {
+		if r.cancelLoad(t.a) {
+			stoppedLoad = true
+		}
+	}
 	if t.running {
 		t.running = false
 		t.log("Stopped.", true)
+	} else if stoppedLoad {
+		t.bump()
+	}
+}
+
+func (t *ConsoleTab) stopLoadMore(r *consoleResult) {
+	if r != nil && r.cancelLoad(t.a) {
+		t.bump()
 	}
 }
 
 func (t *ConsoleTab) closeResults() {
 	for _, r := range t.results {
-		if cur := r.cursor; cur != nil {
-			r.cursor = nil
-			closeCursorAsync(t.a, cur)
-		}
+		r.cancelLoad(t.a)
+		r.retireCursor(t.a)
 	}
 }
 
@@ -461,51 +484,61 @@ func (t *ConsoleTab) finish() {
 	t.bump()
 }
 
-// loadMore reads the next page of a result's documents, or every one
-// left with all.
+// loadMore reads the next page of a result's documents, or continues page by
+// page until done or db.MaxRows when all is true so stopping keeps completed pages.
 func (t *ConsoleTab) loadMore(r *consoleResult, all bool) {
-	if r.loading || r.done || r.cursor == nil {
+	if t.closed || r.loading || !t.canLoadMore(r) {
 		return
 	}
-	r.loading = true
+	r.loading, r.err = true, ""
+	r.loadGen++
+	gen, loadGen, cur, fetchFn := t.runGen, r.loadGen, r.cursor, t.fetchPage
+	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
+	r.cancel = cancel
 	t.bump()
-	cur := r.cursor
 	host.BackgroundResetOnPanic(t.a, func() {
-		r.loading = false
+		if t.closed || t.runGen != gen || r.loadGen != loadGen {
+			return
+		}
+		r.loading, r.cancel = false, nil
 		t.bump()
 	}, func() func() {
-		ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
 		defer cancel()
 		start := time.Now()
 		var docs []bson.Raw
-		done := false
+		var done bool
 		var err error
-		for {
-			var page []bson.Raw
-			page, done, err = cur.Fetch(ctx, pageSize)
-			docs = append(docs, page...)
-			if !all || done || err != nil || len(r.docs)+len(docs) >= db.MaxRows {
-				break
-			}
+		if fetchFn != nil {
+			docs, done, err = fetchFn(ctx, cur, pageSize)
+		} else {
+			docs, done, err = cur.Fetch(ctx, pageSize)
 		}
 		took := time.Since(start)
 		return func() {
-			r.loading = false
+			if t.closed || t.runGen != gen || r.loadGen != loadGen {
+				return
+			}
+			r.loading, r.cancel = false, nil
+			if len(docs) > 0 {
+				r.docs = append(r.docs, docs...)
+				r.gen++
+				r.syncView()
+				t.bumpResults()
+			}
 			if err != nil {
 				r.err = redact.MongoError(err.Error(), r.op.Text)
+				r.retireCursor(t.a)
 				t.bump()
 				return
 			}
-			r.docs = append(r.docs, docs...)
 			r.done, r.elapsed = done, r.elapsed+took
-			r.gen++
 			if done {
-				r.cursor = nil
-				closeCursorAsync(t.a, cur)
+				r.retireCursor(t.a)
 			}
-			r.syncView()
-			t.bumpResults()
 			t.bump()
+			if all && !done && len(r.docs) < db.MaxRows {
+				t.loadMore(r, true)
+			}
 		}
 	})
 }

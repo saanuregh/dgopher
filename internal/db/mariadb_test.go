@@ -236,6 +236,40 @@ func TestMariaDBGrantText(t *testing.T) {
 	}
 }
 
+func TestMariaDBPrivilegeEscapedQuotes(t *testing.T) {
+	for grant, want := range map[string]Privilege{
+		`GRANT USAGE ON *.* TO 'o\'brien'@'%' IDENTIFIED BY PASSWORD '*B69027D44F6E5EDC07F1AEAD1477967B16F28227'`: {
+			Text: `GRANT USAGE ON *.* TO 'o\'brien'@'%'`,
+		},
+		`GRANT USAGE ON *.* TO 'o''brien'@'%' IDENTIFIED BY PASSWORD '*B69027D44F6E5EDC07F1AEAD1477967B16F28227'`: {
+			Text: `GRANT USAGE ON *.* TO 'o''brien'@'%'`,
+		},
+		`GRANT ALL PRIVILEGES ON *.* TO 'o\'brien'@'localhost' IDENTIFIED BY PASSWORD '*HASH' WITH GRANT OPTION`: {
+			Text:   `GRANT ALL PRIVILEGES ON *.* TO 'o\'brien'@'localhost' WITH GRANT OPTION`,
+			Revoke: `REVOKE ALL PRIVILEGES ON *.* FROM 'o\'brien'@'localhost'`,
+		},
+		`GRANT USAGE ON *.* TO 'trail\\'@'%' IDENTIFIED BY PASSWORD '*HASH'`: {
+			Text: `GRANT USAGE ON *.* TO 'trail\\'@'%'`,
+		},
+		"GRANT USAGE ON *.* TO `trail\\`@`%` IDENTIFIED BY PASSWORD '*HASH'": {
+			Text: "GRANT USAGE ON *.* TO `trail\\`@`%`",
+		},
+		"GRANT USAGE ON *.* TO `a`` IDENTIFIED b`@`%` IDENTIFIED BY PASSWORD '*HASH'": {
+			Text: "GRANT USAGE ON *.* TO `a`` IDENTIFIED b`@`%`",
+		},
+		`GRANT USAGE ON *.* TO 'ada'@'%' IDENTIFIED VIA ed25519 USING 'sec\' WITH fake' REQUIRE SSL`: {
+			Text: `GRANT USAGE ON *.* TO 'ada'@'%' REQUIRE SSL`,
+		},
+		`GRANT USAGE ON *.* TO "a\"b"@"%" IDENTIFIED BY PASSWORD '*HASH'`: {
+			Text: `GRANT USAGE ON *.* TO "a\"b"@"%"`,
+		},
+	} {
+		if got := mariadbPrivilege(grant); got != want {
+			t.Errorf("%s:\n got %+v\nwant %+v", grant, got, want)
+		}
+	}
+}
+
 // fakeDumpTools puts the named tools on PATH, each printing version for
 // --version and its arguments otherwise, to standard error.
 func fakeDumpTools(t *testing.T, version string, tools ...string) {

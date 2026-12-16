@@ -47,6 +47,11 @@ func (s TableStatements) match(cols []ColumnInfo, row []any) string {
 // Rows writes a "select", "insert", "update" or "delete" of rows, whose
 // columns are cols.
 func (s TableStatements) Rows(kind string, cols []ColumnInfo, rows [][]any) string {
+	if len(s.Key) == 0 || slices.ContainsFunc(s.Key, func(k string) bool {
+		return !slices.ContainsFunc(cols, func(c ColumnInfo) bool { return c.Name == k })
+	}) {
+		s.Key = nil
+	}
 	var out []string
 	note := ""
 	if s.Key == nil && kind != "insert" {
@@ -56,14 +61,25 @@ func (s TableStatements) Rows(kind string, cols []ColumnInfo, rows [][]any) stri
 	switch kind {
 	case "select":
 		if len(s.Key) == 1 {
-			col := -1
-			for i, c := range cols {
-				if c.Name == s.Key[0] {
-					col = i
+			col := slices.IndexFunc(cols, func(c ColumnInfo) bool { return c.Name == s.Key[0] })
+			var vals []string
+			hasNull := false
+			for _, r := range rows {
+				if r[col] == nil {
+					hasNull = true
+					continue
 				}
+				vals = append(vals, s.lit(r[col]))
 			}
-			vals := lists.Map(rows, func(r []any) string { return s.lit(r[col]) })
-			return "SELECT * FROM " + s.name() + " WHERE " + s.Dialect.Quote(s.Key[0]) + " IN (" + strings.Join(vals, ", ") + ");"
+			key := s.Dialect.Quote(s.Key[0])
+			switch {
+			case len(vals) > 0 && hasNull:
+				return "SELECT * FROM " + s.name() + " WHERE " + key + " IN (" + strings.Join(vals, ", ") + ") OR " + key + " IS NULL;"
+			case hasNull:
+				return "SELECT * FROM " + s.name() + " WHERE " + key + " IS NULL;"
+			default:
+				return "SELECT * FROM " + s.name() + " WHERE " + key + " IN (" + strings.Join(vals, ", ") + ");"
+			}
 		}
 		conds := lists.Map(rows, func(r []any) string { return "(" + s.match(cols, r) + ")" })
 		return note + "SELECT * FROM " + s.name() + " WHERE " + strings.Join(conds, "\n   OR ") + ";"

@@ -54,6 +54,22 @@ func TestQuackAttachStatements(t *testing.T) {
 	}
 }
 
+func TestQuackAttachNormalizesFingerprint(t *testing.T) {
+	want := strings.Repeat("ab", 32)
+	wantAttach := "ATTACH IF NOT EXISTS 'quack:analytics.internal:9494' AS remote (TYPE quack, DISABLE_SSL false, SSL_FINGERPRINT '" + want + "')"
+	for _, raw := range []string{
+		strings.ToUpper(want),
+		strings.Repeat("AB:", 31) + "AB",
+		" " + strings.Repeat("ab ", 32),
+		strings.Repeat("AB-", 31) + "AB",
+	} {
+		a := quackEngine{}.attach(Config{Host: "analytics.internal", TLS: TLSVerifyFull, TLSFingerprint: raw}, endpoint{host: "analytics.internal", port: 9494})
+		if len(a.setup) != 1 || a.setup[0] != wantAttach {
+			t.Errorf("fingerprint %q:\n got %q\nwant %q", raw, a.setup, wantAttach)
+		}
+	}
+}
+
 func TestQuackCheckConfig(t *testing.T) {
 	pin := strings.Repeat("AB:", 31) + "AB"
 	cases := []struct {

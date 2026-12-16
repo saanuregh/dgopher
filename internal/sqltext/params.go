@@ -59,13 +59,10 @@ func Params(stmt string, d Dialect) []Parameter {
 			if len(slices) > 0 {
 				slices = slices[:len(slices)-1]
 			}
-		case t.Text == "$" && t.End < len(stmt) && stmt[t.End] == '{':
-			for j := t.End + 1; j < len(stmt); j++ {
-				if stmt[j] == '}' {
-					out = append(out, Parameter{Name: stmt[t.End+1 : j], Start: t.Start, End: j + 1, Kind: ParamVar})
-					skipUntil = j + 1
-					break
-				}
+		case t.Text == "$" && i+1 < len(toks) && isPunct(toks[i+1], "{") && toks[i+1].Start == t.End:
+			if p, ok := varParam(toks[i+2:], stmt, t.Start, toks[i+1].End); ok {
+				out = append(out, p)
+				skipUntil = p.End
 			}
 		case d == ClickHouse && isPunct(t, "{"):
 			if p, ok := typedParam(toks[i+1:], stmt, t.Start); ok {
@@ -98,6 +95,32 @@ func Params(stmt string, d Dialect) []Parameter {
 		}
 	}
 	return out
+}
+
+// varParam reads name} from the tokens after "${" at start, bounded to one
+// line without crossing quotes, comments, dollar-quotes, nested braces or
+// statement boundaries.
+func varParam(toks []Token, stmt string, start, nameStart int) (Parameter, bool) {
+	for _, tk := range toks {
+		switch {
+		case isPunct(tk, "}"):
+			name := stmt[nameStart:tk.Start]
+			if strings.TrimSpace(name) == "" {
+				return Parameter{}, false
+			}
+			return Parameter{Name: name, Start: start, End: tk.End, Kind: ParamVar}, true
+		case isPunct(tk, "{"), isPunct(tk, ";"),
+			tk.Kind == String, tk.Kind == QuotedIdent, tk.Kind == Comment:
+			return Parameter{}, false
+		case tk.Kind == Whitespace && strings.ContainsAny(tk.Text, "\r\n"):
+			return Parameter{}, false
+		case strings.ContainsAny(tk.Text, "'\"`"):
+			return Parameter{}, false
+		case tk.Text == "$" && strings.HasPrefix(stmt[tk.Start:], "$$"):
+			return Parameter{}, false
+		}
+	}
+	return Parameter{}, false
 }
 
 // typedParam reads name:Type} from the tokens after a ClickHouse '{' at start.

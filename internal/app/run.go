@@ -262,7 +262,8 @@ func wireSystemEvents(a *App, win *mygo.Window) {
 // shutdown ends what the app holds as it quits, once the user agreed to
 // what quitting loses: it saves the settings and the workspace, closes the
 // tabs, stops the work running and waits for it to roll back what it left
-// open, then closes the connections and the projects' state files.
+// open, then closes the connections, query watchers, project state files,
+// and UI state file.
 func (a *App) shutdown() {
 	if a.cancelSettingsSave != nil {
 		a.cancelSettingsSave()
@@ -320,8 +321,18 @@ func (a *App) shutdown() {
 	a.audit.mu.Lock()
 	clear(a.audit.projects)
 	a.audit.mu.Unlock()
+	for p, w := range a.projectFiles.queryWatches {
+		if w != nil {
+			w.Close()
+		}
+		delete(a.projectFiles.queryWatches, p)
+	}
+	clear(a.projectFiles.queryWatchAt)
 	for _, p := range a.projects {
 		p.Close()
+	}
+	if a.ui != nil {
+		a.ui.Close()
 	}
 }
 

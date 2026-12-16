@@ -286,14 +286,23 @@ func mariadbPrivilege(grant string) Privilege {
 }
 
 // unquotedIndexes lists where each space of s outside quotes is.
+// Single- and double-quoted strings honor backslash escapes and doubled
+// quotes; backtick-quoted identifiers honor doubled backticks only.
 func unquotedIndexes(s string) []int {
 	var out []int
 	var quote byte
 	for i := 0; i < len(s); i++ {
 		switch c := s[i]; {
 		case quote != 0:
-			if c == quote {
-				quote = 0
+			switch {
+			case c == '\\' && quote != '`':
+				i++
+			case c == quote:
+				if i+1 < len(s) && s[i+1] == quote {
+					i++
+				} else {
+					quote = 0
+				}
 			}
 		case c == '`' || c == '\'' || c == '"':
 			quote = c

@@ -12,6 +12,7 @@ import (
 type fakeStore struct {
 	Secrets
 	setErr      error
+	delErr      error
 	readBack    string // when set, Get returns it in place of what was stored
 	unavailable bool
 	calls       int
@@ -36,6 +37,9 @@ func (f *fakeStore) Set(key, value string) error {
 
 func (f *fakeStore) Delete(key string) error {
 	f.calls++
+	if f.delErr != nil {
+		return f.delErr
+	}
 	return f.Secrets.Delete(key)
 }
 
@@ -181,4 +185,51 @@ func TestSecretsFallBackWhenUnsupported(t *testing.T) {
 		t.Fatalf("Delete: %v", err)
 	}
 	wantNoSecret(t, old, "k")
+}
+
+func TestMigratingSecretsSetDeletesLegacy(t *testing.T) {
+	t.Run("deletes legacy item after current Set succeeds", func(t *testing.T) {
+		current, old := newMemorySecrets(), newMemorySecrets()
+		sec := newMigratingSecrets(current, old, false)
+		old.Set("k", "legacy")
+		if err := sec.Set("k", "fresh"); err != nil {
+			t.Fatalf("Set: %v", err)
+		}
+		wantSecret(t, current, "k", "fresh")
+		wantNoSecret(t, old, "k")
+	})
+
+	t.Run("keeps legacy item when current Set fails", func(t *testing.T) {
+		old := newMemorySecrets()
+		old.Set("k", "legacy")
+		sec := newMigratingSecrets(&fakeStore{Secrets: newMemorySecrets(), setErr: errors.New("write failed")}, old, false)
+		if err := sec.Set("k", "fresh"); err == nil {
+			t.Fatal("want Set error")
+		}
+		wantSecret(t, old, "k", "legacy")
+	})
+
+	t.Run("best-effort when legacy Delete fails", func(t *testing.T) {
+		current := newMemorySecrets()
+		old := &fakeStore{Secrets: newMemorySecrets(), delErr: errors.New("delete failed")}
+		old.Secrets.Set("k", "legacy")
+		sec := newMigratingSecrets(current, old, false)
+		if err := sec.Set("k", "fresh"); err != nil {
+			t.Fatalf("Set should succeed despite legacy delete error: %v", err)
+		}
+		wantSecret(t, current, "k", "fresh")
+	})
+
+	t.Run("sameItem does not touch old store", func(t *testing.T) {
+		current := newMemorySecrets()
+		old := &fakeStore{Secrets: newMemorySecrets()}
+		sec := newMigratingSecrets(current, old, true)
+		if err := sec.Set("k", "fresh"); err != nil {
+			t.Fatalf("Set: %v", err)
+		}
+		wantSecret(t, current, "k", "fresh")
+		if old.calls != 0 {
+			t.Fatalf("old store called %d times, want 0", old.calls)
+		}
+	})
 }

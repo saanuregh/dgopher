@@ -28,6 +28,43 @@ func TestGenerateSQL(t *testing.T) {
 	}
 }
 
+func TestTableStatementsRowsMissingKeyAndNull(t *testing.T) {
+	cols := []ColumnInfo{{Name: "id"}, {Name: "name"}}
+	base := TableStatements{Dialect: DialectOf(Postgres), Engine: Postgres, Schema: "s", Table: "t"}
+
+	// Key column missing from cols must not panic or emit empty WHERE ().
+	missing := base
+	missing.Key = []string{"absent"}
+	if got, want := missing.Rows("select", cols, [][]any{{int64(1), "a"}}),
+		noKeyNote+`SELECT * FROM "s"."t" WHERE ("id" = 1 AND "name" = 'a');`; got != want {
+		t.Errorf("missing key select:\n%s\nwant\n%s", got, want)
+	}
+	if got, want := missing.Rows("delete", cols, [][]any{{int64(1), "a"}}),
+		noKeyNote+`DELETE FROM "s"."t" WHERE "id" = 1 AND "name" = 'a';`; got != want {
+		t.Errorf("missing key delete:\n%s\nwant\n%s", got, want)
+	}
+
+	// Composite key with one column missing also falls back to every column.
+	partial := base
+	partial.Key = []string{"id", "absent"}
+	if got, want := partial.Rows("select", cols, [][]any{{int64(1), "a"}}),
+		noKeyNote+`SELECT * FROM "s"."t" WHERE ("id" = 1 AND "name" = 'a');`; got != want {
+		t.Errorf("partial composite key select:\n%s\nwant\n%s", got, want)
+	}
+
+	// Nullable single UNIQUE key must use IS NULL instead of IN (NULL).
+	keyed := base
+	keyed.Key = []string{"id"}
+	if got, want := keyed.Rows("select", cols, [][]any{{nil, "a"}}),
+		`SELECT * FROM "s"."t" WHERE "id" IS NULL;`; got != want {
+		t.Errorf("all-null select:\n%s\nwant\n%s", got, want)
+	}
+	if got, want := keyed.Rows("select", cols, [][]any{{int64(1), "a"}, {nil, "b"}, {int64(2), "c"}}),
+		`SELECT * FROM "s"."t" WHERE "id" IN (1, 2) OR "id" IS NULL;`; got != want {
+		t.Errorf("mixed null select:\n%s\nwant\n%s", got, want)
+	}
+}
+
 func TestGenerateTableTemplates(t *testing.T) {
 	cols := []ColumnInfo{{Name: "id"}, {Name: "name"}}
 	fks := []ForeignKey{{Columns: []string{"owner_id"}, RefSchema: "s", RefTable: "owners", RefColumns: []string{"id"}}}

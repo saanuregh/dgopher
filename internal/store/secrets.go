@@ -206,7 +206,14 @@ func (s *migratingSecrets) Set(key, value string) error {
 	if s.fallback() {
 		return s.old.Set(key, value)
 	}
-	return s.current.Set(key, value)
+	if err := s.current.Set(key, value); err != nil {
+		return err
+	}
+	if !s.sameItem {
+		// Best-effort cleanup of any stale legacy item before first Get.
+		_ = s.old.Delete(key)
+	}
+	return nil
 }
 
 func (s *migratingSecrets) Delete(key string) error {

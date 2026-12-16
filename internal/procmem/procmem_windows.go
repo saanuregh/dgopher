@@ -1,8 +1,9 @@
 package procmem
 
 import (
-	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 // processMemoryCounters is PROCESS_MEMORY_COUNTERS of psapi.h.
@@ -19,7 +20,7 @@ type processMemoryCounters struct {
 	peakPagefileUsage          uintptr
 }
 
-var getProcessMemoryInfo = syscall.NewLazyDLL("psapi.dll").NewProc("GetProcessMemoryInfo")
+var getProcessMemoryInfo = windows.NewLazySystemDLL("psapi.dll").NewProc("GetProcessMemoryInfo")
 
 // used is the working set, as Task Manager's memory of a process.
 func used() uint64 { return uint64(counters().workingSetSize) }
@@ -30,13 +31,9 @@ func peak() uint64 { return uint64(counters().peakWorkingSetSize) }
 // counters asks the system for the process's memory counters, all zero
 // when it does not answer.
 func counters() processMemoryCounters {
-	process, err := syscall.GetCurrentProcess()
-	if err != nil {
-		return processMemoryCounters{}
-	}
 	var counters processMemoryCounters
 	counters.cb = uint32(unsafe.Sizeof(counters))
-	if ok, _, _ := getProcessMemoryInfo.Call(uintptr(process), uintptr(unsafe.Pointer(&counters)), uintptr(counters.cb)); ok == 0 {
+	if ok, _, _ := getProcessMemoryInfo.Call(uintptr(windows.CurrentProcess()), uintptr(unsafe.Pointer(&counters)), uintptr(counters.cb)); ok == 0 {
 		return processMemoryCounters{}
 	}
 	return counters

@@ -1,9 +1,12 @@
 package sshconfig
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -266,4 +269,122 @@ func TestJumpThroughProxyCommandMarked(t *testing.T) {
 	if h, ok := Load(path).Resolve("db"); !ok || !h.ProxyCommand {
 		t.Errorf("db %+v: its jump host needs ProxyCommand", h)
 	}
+}
+
+func TestSSHConfigIncludeCapsAndHome(t *testing.T) {
+	t.Run("Include respects overridden HOME", func(t *testing.T) {
+		home := t.TempDir()
+		setHome(t, home)
+		writeFile(t, filepath.Join(home, ".ssh", "extra.conf"), "Host rel-inc\n  HostName rel.example.com\n")
+		writeFile(t, filepath.Join(home, "tilde.conf"), "Host tilde-inc\n  HostName tilde.example.com\n")
+		conf := filepath.Join(home, ".ssh", "config")
+		writeFile(t, conf, "Include extra.conf\nInclude ~/tilde.conf\n")
+		f := Load(conf)
+		if h := mustResolve(t, f, "rel-inc"); h.HostName != "rel.example.com" {
+			t.Fatalf("rel-inc = %+v", h)
+		}
+		if h := mustResolve(t, f, "tilde-inc"); h.HostName != "tilde.example.com" {
+			t.Fatalf("tilde-inc = %+v", h)
+		}
+	})
+
+	t.Run("file count cap", func(t *testing.T) {
+		dir := t.TempDir()
+		for i := 0; i < 70; i++ {
+			name := fmt.Sprintf("h%02d", i)
+			writeFile(t, filepath.Join(dir, "conf.d", name+".conf"),
+				fmt.Sprintf("Host %s\n  HostName %s.example.com\n", name, name))
+		}
+		conf := filepath.Join(dir, "config")
+		writeFile(t, conf, "Include "+filepath.Join(dir, "conf.d", "*.conf")+"\n")
+		f := Load(conf)
+		if err := f.Err(); err != nil {
+			t.Fatal(err)
+		}
+		if got := len(f.Aliases()); got != 64 {
+			t.Fatalf("loaded %d aliases, want 64", got)
+		}
+		mustResolve(t, f, "h00")
+		mustResolve(t, f, "h63")
+		if _, ok := f.Resolve("h64"); ok {
+			t.Fatal("h64 should not be loaded past the 64-file cap")
+		}
+	})
+
+	t.Run("byte size cap", func(t *testing.T) {
+		dir := t.TempDir()
+		line := "# " + strings.Repeat("a", 77) + "\n" // 80 bytes
+		pad := strings.Repeat(line, 5120)             // 400 KiB
+		for _, name := range []string{"a", "b", "c"} {
+			writeFile(t, filepath.Join(dir, "big", name+".conf"),
+				fmt.Sprintf("Host big-%s\n  HostName %s.example.com\n%s", name, name, pad))
+		}
+		hugePad := strings.Repeat(line, 13200) // > 1 MiB
+		writeFile(t, filepath.Join(dir, "huge", "one.conf"), "Host too-big\n  HostName huge.example.com\n"+hugePad)
+		conf := filepath.Join(dir, "config")
+		writeFile(t, conf, "Include "+filepath.Join(dir, "big", "*.conf")+"\nInclude "+filepath.Join(dir, "huge", "one.conf")+"\n")
+		f := Load(conf)
+		if err := f.Err(); err != nil {
+			t.Fatal(err)
+		}
+		mustResolve(t, f, "big-a")
+		mustResolve(t, f, "big-b")
+		if _, ok := f.Resolve("big-c"); ok {
+			t.Fatal("big-c should be skipped once 1 MiB cap would be exceeded")
+		}
+		if _, ok := f.Resolve("too-big"); ok {
+			t.Fatal("too-big (>1 MiB) should be skipped")
+		}
+	})
+
+	t.Run("non-regular files skipped and rejected", func(t *testing.T) {
+		dir := t.TempDir()
+		// A directory matching an Include glob is skipped; regular files still load.
+		if err := os.MkdirAll(filepath.Join(dir, "inc", "00-dir.conf"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(dir, "inc", "01-ok.conf"), "Host ok-host\n  HostName ok.example.com\n")
+		conf := filepath.Join(dir, "config")
+		writeFile(t, conf, "Include "+filepath.Join(dir, "inc", "*.conf")+"\n")
+		if h := mustResolve(t, Load(conf), "ok-host"); h.HostName != "ok.example.com" {
+			t.Fatalf("ok-host = %+v", h)
+		}
+
+		if runtime.GOOS == "windows" {
+			return
+		}
+		fifo := filepath.Join(dir, "inc", "00-pipe.conf")
+		if out, err := exec.Command("mkfifo", fifo).CombinedOutput(); err != nil {
+			t.Fatalf("mkfifo: %v: %s", err, out)
+		}
+		loadWithTimeout := func(path string) (*File, bool) {
+			done := make(chan *File, 1)
+			go func() { done <- Load(path) }()
+			select {
+			case f := <-done:
+				return f, false
+			case <-time.After(time.Second):
+				// Unblock any reader stuck opening the FIFO.
+				if w, err := os.OpenFile(fifo, os.O_WRONLY, 0); err == nil {
+					_ = w.Close()
+				}
+				<-done
+				return nil, true
+			}
+		}
+		f, timedOut := loadWithTimeout(fifo)
+		if timedOut {
+			t.Fatal("Load blocked on FIFO")
+		}
+		if f.Err() == nil {
+			t.Fatal("Load on FIFO should return an error")
+		}
+		f, timedOut = loadWithTimeout(conf)
+		if timedOut {
+			t.Fatal("Include blocked on FIFO")
+		}
+		if h := mustResolve(t, f, "ok-host"); h.HostName != "ok.example.com" {
+			t.Fatalf("ok-host after FIFO include = %+v", h)
+		}
+	})
 }

@@ -1,9 +1,11 @@
 package dataview
 
 import (
+	"context"
 	"strings"
 	"testing"
 
+	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 
@@ -187,4 +189,128 @@ func TestScrollWithPendingChangesSaysWhy(t *testing.T) {
 	if !testutil.HasTextContaining(tt, pendingHoldsRows) || len(v.src.Rows) != 100 {
 		t.Fatalf("%d rows; texts %q", len(v.src.Rows), tt.Texts())
 	}
+}
+
+func TestDataViewEdgeGuardsAndSerializedSessionFKCounts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("addRow_zero_cols", func(t *testing.T) {
+		g, src := editableGrid(t)
+		src.Cols, src.Rows = nil, nil
+		g.addRow(src)
+		if len(g.edits.inserted) != 0 || g.editing.Peek() != nil {
+			t.Fatalf("inserted=%d editing=%+v", len(g.edits.inserted), g.editing.Peek())
+		}
+	})
+
+	t.Run("addRow_first_editable_col", func(t *testing.T) {
+		g, src := editableGrid(t)
+		g.readOnlyCols = map[int]string{0: "generated"}
+		g.masked = []bool{false, true, false}
+		g.addRow(src)
+		ed := g.editing.Peek()
+		if ed == nil || ed.col != 2 || g.selColPeek() != 2 {
+			t.Fatalf("expected edit on col 2, got ed=%+v selCol=%d", ed, g.selColPeek())
+		}
+
+		// When no column is editable, the row is added without opening an inline edit.
+		g.readOnlyCols[2] = "generated"
+		g.addRow(src)
+		if g.editing.Peek() != nil {
+			t.Fatalf("opened inline edit when no column is editable: %+v", g.editing.Peek())
+		}
+	})
+
+	t.Run("valueEditor_stale_gen", func(t *testing.T) {
+		a := NewFakeHost(t)
+		g, src := editableGrid(t)
+		tt := testutil.NewTester(t, func() { DialogsView(a) }, 800, 600)
+
+		openValueEditor(a, g, src, 1, 1)
+		e := a.dialogs.valueEdit.get()
+		tt.Frame()
+		e.text.Set("stale-write")
+		g.reset() // simulates reload/new result while modal is open
+		if err := tt.Click("Save"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if len(g.edits.updates) != 0 || a.dialogs.valueEdit.get() != nil {
+			t.Fatalf("stale Save wrote updates=%+v open=%v", g.edits.updates, a.dialogs.valueEdit.get() != nil)
+		}
+
+		openValueEditor(a, g, src, 1, 1)
+		tt.Frame()
+		g.reset()
+		if err := tt.Click("Set to NULL"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if len(g.edits.updates) != 0 || a.dialogs.valueEdit.get() != nil {
+			t.Fatalf("stale Set to NULL wrote updates=%+v open=%v", g.edits.updates, a.dialogs.valueEdit.get() != nil)
+		}
+	})
+
+	t.Run("NewTableTabWith_disconnected", func(t *testing.T) {
+		a := NewFakeHost(t)
+		cn := a.AddConn(db.Config{ID: "disc", Name: "disc", Engine: db.SQLite, Database: ":memory:"})
+		if cn.DB() != nil {
+			t.Fatal("expected disconnected conn")
+		}
+		tb := NewTableTabWith(a, cn, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}, PageData, TableState{})
+		if tb.view.source.Statement != `SELECT * FROM "main"."items"` {
+			t.Fatalf("statement %q", tb.view.source.Statement)
+		}
+	})
+
+	t.Run("referencingRows_CountOnSession_multiple_FKs", func(t *testing.T) {
+		a := NewFakeHost(t)
+		cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
+		tt := testutil.NewTester(t, a.View, 1000, 700)
+		a.Connect(cn, nil)
+		testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
+		for _, q := range []string{
+			`CREATE TABLE parent (id INTEGER PRIMARY KEY, name TEXT)`,
+			`CREATE TABLE child_a (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent(id))`,
+			`CREATE TABLE child_b (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent(id))`,
+			`INSERT INTO parent VALUES (1, 'p1')`,
+			`INSERT INTO child_a VALUES (10, 1), (11, 1)`,
+			`INSERT INTO child_b VALUES (20, 1)`,
+		} {
+			if _, err := cn.DB().SQL.Exec(q); err != nil {
+				t.Fatal(q, err)
+			}
+		}
+		sess, err := connection.OpenSession(context.Background(), cn.DB(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { sess.Close() })
+		parentObj := db.Object{Schema: "main", Name: "parent", Kind: db.KindTable, Rows: -1}
+		v := NewViewer(a, ViewerSource{
+			Conn:           cn,
+			Statement:      `SELECT * FROM "main"."parent"`,
+			Reads:          true,
+			Table:          &parentObj,
+			CountOnSession: true,
+			Session:        func() *db.Session { return sess },
+			CursorOpen:     func() string { return "" },
+			TxChanged:      func(db.TxState, db.TxState) {},
+		})
+		v.src = Source{
+			Cols: []db.ColumnInfo{{Name: "id", Type: "INTEGER"}, {Name: "name", Type: "TEXT"}},
+			Rows: [][]any{{int64(1), "p1"}},
+		}
+		var refs []refRows
+		var rerr error
+		done := false
+		v.referencingRows(0, func(r []refRows, err error) { refs, rerr, done = r, err, true })
+		testutil.WaitFor(t, tt, "serialized FK counts", func() bool { return done })
+		if rerr != nil {
+			t.Fatalf("referencingRows on session failed: %v", rerr)
+		}
+		if len(refs) != 2 || refs[0].title != "main.child_a" || len(refs[0].rows) != 2 || refs[1].title != "main.child_b" || len(refs[1].rows) != 1 {
+			t.Fatalf("refs=%+v", refs)
+		}
+	})
 }

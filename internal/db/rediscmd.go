@@ -254,7 +254,7 @@ func StatefulCommand(args []string) string {
 		return ""
 	}
 	switch strings.ToUpper(args[0]) {
-	case "SELECT", "SWAPDB":
+	case "SELECT":
 		return "SELECT would switch only one connection of the pool: open another connection with that database index instead."
 	case "AUTH", "HELLO", "RESET", "QUIT":
 		return strings.ToUpper(args[0]) + " changes the connection itself: edit the connection's settings instead."
@@ -262,10 +262,14 @@ func StatefulCommand(args []string) string {
 		return "Transactions need one connection for all their commands, which this console does not hold: use a script (EVAL) instead."
 	case "SUBSCRIBE", "PSUBSCRIBE", "SSUBSCRIBE", "MONITOR", "SYNC", "PSYNC":
 		return strings.ToUpper(args[0]) + " takes the connection over, which this console does not support."
+	case "UNSUBSCRIBE", "PUNSUBSCRIBE", "SUNSUBSCRIBE":
+		return strings.ToUpper(args[0]) + " changes one connection's subscriptions, which this console does not support."
+	case "READONLY", "READWRITE", "ASKING":
+		return strings.ToUpper(args[0]) + " changes one connection of the pool only."
 	case "CLIENT":
 		if len(args) > 1 {
 			switch strings.ToUpper(args[1]) {
-			case "REPLY", "TRACKING", "SETNAME", "NO-EVICT", "NO-TOUCH":
+			case "REPLY", "TRACKING", "SETNAME", "NO-EVICT", "NO-TOUCH", "CACHING", "SETINFO", "CAPA":
 				return "CLIENT " + strings.ToUpper(args[1]) + " changes one connection of the pool only."
 			}
 		}
@@ -291,7 +295,7 @@ func RiskOf(args []string) string {
 	case "DEBUG":
 		return "DEBUG can crash or stall the server."
 	case "CONFIG":
-		if len(args) > 1 && !strings.EqualFold(args[1], "GET") {
+		if len(args) > 1 && !strings.EqualFold(args[1], "GET") && !strings.EqualFold(args[1], "HELP") {
 			return "CONFIG changes the server's configuration."
 		}
 	case "SWAPDB":
@@ -317,12 +321,24 @@ func RiskOf(args []string) string {
 			}
 		}
 	case "ACL":
-		if len(args) > 1 && strings.EqualFold(args[1], "DELUSER") {
-			return "ACL DELUSER deletes users and disconnects their clients."
+		if len(args) > 1 {
+			switch strings.ToUpper(args[1]) {
+			case "DELUSER":
+				return "ACL DELUSER deletes users and disconnects their clients."
+			case "SETUSER":
+				return "ACL SETUSER changes users and their permissions on the server."
+			case "LOAD":
+				return "ACL LOAD reloads all users and permissions from the server's ACL file."
+			}
 		}
 	case "MODULE":
-		if len(args) > 1 && strings.EqualFold(args[1], "UNLOAD") {
-			return "MODULE UNLOAD removes a module whose commands and keys clients may use."
+		if len(args) > 1 {
+			switch strings.ToUpper(args[1]) {
+			case "UNLOAD":
+				return "MODULE UNLOAD removes a module whose commands and keys clients may use."
+			case "LOAD", "LOADEX":
+				return "MODULE " + strings.ToUpper(args[1]) + " loads native code into the server."
+			}
 		}
 	case "SAVE":
 		return "SAVE blocks every client until the database is written to disk; BGSAVE does not."

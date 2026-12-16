@@ -45,7 +45,7 @@ func TestRedisBrowser(t *testing.T) {
 	r := a.Tabs[0].(*Tab)
 
 	testutil.WaitFor(t, tt, "keys", func() bool { return len(r.keys) == 42 })
-	r.expanded.Add("user:")
+	r.expanded.Add(folderNode("user:"))
 	r.open("user:42")
 	testutil.WaitFor(t, tt, "hash", func() bool { return len(r.fields.Peek()) == 3 })
 	r.runConsole(`HGET user:42 name`)

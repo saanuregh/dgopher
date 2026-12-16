@@ -183,3 +183,22 @@ func TestItemChangesAsk(t *testing.T) {
 		}
 	}
 }
+
+func TestAddItemsDedupWithNullBytes(t *testing.T) {
+	ui.TakeTurn(t)
+	r := &Tab{}
+	r.initSignals()
+	r.info.Set(db.KeyInfo{Type: "hash"})
+	r.addItems([]db.Field{
+		{Name: "a\x00b", Value: "c"},
+		{Name: "a", Value: "b\x00c"},
+	})
+	if got := r.fields.Peek(); len(got) != 2 {
+		t.Fatalf("addItems dropped distinct items containing NUL: %+v", got)
+	}
+	// Exact duplicate is still skipped.
+	r.addItems([]db.Field{{Name: "a\x00b", Value: "c"}})
+	if got := r.fields.Peek(); len(got) != 2 {
+		t.Fatalf("addItems did not dedup exact duplicate: %+v", got)
+	}
+}

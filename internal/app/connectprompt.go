@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -168,11 +169,27 @@ func plainMessage(p *flowPrompt) bool {
 	return p.reply == nil && p.Name == "" && widgets.FirstLink(p.Instruction) == "" && warpgateCode(p.Instruction) == ""
 }
 
-// openLink opens u, a link a server sent, in the browser, when it is one
-// that is safe to open there.
+// openLink opens u, a link a server sent, in the browser, when it is an
+// http or https URL safe to open there.
 func (a *App) openLink(u string) {
-	if a.system.openURL != nil && ui.SafeToOpen(u) {
+	if a.system.openURL != nil && safeHTTPURL(u) {
 		a.system.openURL(u)
+	}
+}
+
+func safeHTTPURL(u string) bool {
+	if !ui.SafeToOpen(u) {
+		return false
+	}
+	parsed, err := url.Parse(u)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https":
+		return parsed.Hostname() != ""
+	default:
+		return false
 	}
 }
 

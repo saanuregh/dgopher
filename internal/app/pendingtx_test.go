@@ -422,6 +422,9 @@ func TestPendingTxCommitMidScript(t *testing.T) {
 	a.ActivateTab(func(o widgets.Tab) bool { return o == q })
 	q.Editor.SetText("INSERT INTO t VALUES (2);\nCOMMIT;\nINSERT INTO t VALUES (3);")
 	runAt(t, tt, q, "INSERT", query.RunScript)
+	// TestPendingTxHiddenDropsEnded covers the >2s hidden drop; keep this
+	// immediate return independent of slow CI wall time during runAt.
+	p.drawn = a.Now()
 	a.openPendingTx()
 	tt.Frame()
 	if rowsIn(t, file) != "2" {

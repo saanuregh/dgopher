@@ -59,14 +59,17 @@ func TestBinaryStringIsNotEditedRaw(t *testing.T) {
 	}
 }
 
-// Saving a string keeps its time to live: by KEEPTTL from Redis 6, by a
-// script that sets it again before.
+// Saving a string keeps its time to live and guards against concurrent
+// deletion or type change: by SET XX GET KEEPTTL from Redis 6.2, and by
+// an atomic script before.
 func TestSaveStringKeepsTTL(t *testing.T) {
 	for _, c := range []struct {
 		version string
 		sent    string
 	}{
 		{"7.4.0", "SET"},
+		{"6.2.0", "SET"},
+		{"6.0.20", "EVAL"},
 		{"5.0.14", "EVAL"},
 	} {
 		f := newFakeRedis(t, stringKey("greeting", "hello", 90_000))
@@ -82,7 +85,7 @@ func TestSaveStringKeepsTTL(t *testing.T) {
 		args := f.SentNamed(c.sent)[0]
 		switch c.sent {
 		case "SET":
-			if !slices.Equal(args, []string{"SET", "greeting", "hi", "KEEPTTL"}) {
+			if !slices.Equal(args, []string{"SET", "greeting", "hi", "XX", "GET", "KEEPTTL"}) {
 				t.Fatalf("Redis %s: sent %q", c.version, args)
 			}
 		case "EVAL":
@@ -275,3 +278,117 @@ func TestStringLoadAllAboveCapIsReadOnlyWithCopyAll(t *testing.T) {
 		}
 	})
 }
+
+func TestSaveStringGuardsDeleteAndTypeChange(t *testing.T) {
+	t.Run("version routing", func(t *testing.T) {
+		for _, ver := range []string{"", "6.2.0", "7.2.4", "7.4.0", "8.0.0"} {
+			got := setKeepingTTL("k", "v", ver)
+			want := []string{"SET", "k", "v", "XX", "GET", "KEEPTTL"}
+			if !slices.Equal(got, want) {
+				t.Errorf("version %q: setKeepingTTL = %q, want %q", ver, got, want)
+			}
+		}
+		for _, ver := range []string{"5.0.14", "6.0.20"} {
+			got := setKeepingTTL("k", "v", ver)
+			if len(got) != 5 || got[0] != "EVAL" || got[2] != "1" || got[3] != "k" || got[4] != "v" {
+				t.Fatalf("version %q: setKeepingTTL = %q, want EVAL", ver, got)
+			}
+			for _, sub := range []string{"TYPE", ".ok", "none", "string", "PTTL", "ttl == 0", "PX"} {
+				if !strings.Contains(got[1], sub) {
+					t.Errorf("version %q: saveStringScript missing %q", ver, sub)
+				}
+			}
+		}
+	})
+
+	t.Run("deleted key preserves unsaved edit", func(t *testing.T) {
+		f := newFakeRedis(t, func(args []string) any {
+			if strings.EqualFold(args[0], "SET") {
+				return nil // XX nil reply: key was deleted
+			}
+			return stringKey("greeting", "hello", -1)(args)
+		})
+		a, tt, _, r := openFake(t, f, db.Development)
+		r.open("greeting")
+		testutil.WaitFor(t, tt, "loaded", func() bool { return !r.loadingKey.Peek() && r.info.Peek().Type == "string" })
+		r.editValue.Set("unsaved edit")
+		r.editDirty.Set(true)
+		r.saveString("greeting", "unsaved edit")
+		testutil.WaitFor(t, tt, "error report", func() bool { return len(a.Reports) > 0 })
+		if got := a.Reports[len(a.Reports)-1].Detail; !strings.Contains(got, "was deleted: reload it") {
+			t.Fatalf("unexpected error report: %+v", a.Reports[len(a.Reports)-1])
+		}
+		if r.editValue.Peek() != "unsaved edit" || !r.editDirty.Peek() {
+			t.Fatalf("unsaved edit lost: value=%q dirty=%v", r.editValue.Peek(), r.editDirty.Peek())
+		}
+	})
+
+	t.Run("type changed key wraps WRONGTYPE and preserves unsaved edit", func(t *testing.T) {
+		f := newFakeRedis(t, func(args []string) any {
+			if strings.EqualFold(args[0], "SET") {
+				return fakeError("WRONGTYPE Operation against a key holding the wrong kind of value")
+			}
+			return stringKey("greeting", "hello", -1)(args)
+		})
+		a, tt, _, r := openFake(t, f, db.Development)
+		r.open("greeting")
+		testutil.WaitFor(t, tt, "loaded", func() bool { return !r.loadingKey.Peek() && r.info.Peek().Type == "string" })
+		r.editValue.Set("unsaved edit")
+		r.editDirty.Set(true)
+		r.saveString("greeting", "unsaved edit")
+		testutil.WaitFor(t, tt, "error report", func() bool { return len(a.Reports) > 0 })
+		detail := a.Reports[len(a.Reports)-1].Detail
+		if !strings.Contains(detail, "is no longer a string: reload it") || !strings.Contains(detail, "WRONGTYPE") {
+			t.Fatalf("unexpected error report: %+v", a.Reports[len(a.Reports)-1])
+		}
+		if r.editValue.Peek() != "unsaved edit" || !r.editDirty.Peek() {
+			t.Fatalf("unsaved edit lost: value=%q dirty=%v", r.editValue.Peek(), r.editDirty.Peek())
+		}
+	})
+
+	t.Run("nil KV fails cleanly without panic", func(t *testing.T) {
+		f := newFakeRedis(t, stringKey("greeting", "hello", -1))
+		a, _, cn, r := openFake(t, f, db.Development)
+		orig := cn.Store
+		cn.Store = nil
+		defer func() { cn.Store = orig }()
+		r.serverVersion = ""
+		r.saveString("greeting", "hi")
+		if len(a.Errors) == 0 || !strings.Contains(a.Errors[len(a.Errors)-1], "not connected") {
+			t.Fatalf("expected not-connected error, got %v", a.Errors)
+		}
+	})
+
+	t.Run("closed tab during version lookup skips write", func(t *testing.T) {
+		infoStarted := make(chan struct{}, 1)
+		releaseInfo := make(chan struct{})
+		f := newFakeRedis(t, func(args []string) any {
+			if strings.EqualFold(args[0], "INFO") {
+				select {
+				case infoStarted <- struct{}{}:
+				default:
+				}
+				<-releaseInfo
+				return "# Server\r\nredis_version:7.4.0\r\n"
+			}
+			return stringKey("greeting", "hello", -1)(args)
+		})
+		a, tt, _, r := openFake(t, f, db.Development)
+		r.serverVersion = ""
+		r.saveString("greeting", "hi")
+		<-infoStarted
+		r.Close()
+		close(releaseInfo)
+		// Pump frames so the background callback runs on the UI thread.
+		for range 10 {
+			tt.Frame()
+		}
+		if len(f.SentNamed("SET"))+len(f.SentNamed("EVAL")) > 0 || len(a.Errors) > 0 || len(a.Reports) > 0 {
+			t.Fatalf("closed tab ran write: sent=%v errors=%v reports=%v", f.Sent(), a.Errors, a.Reports)
+		}
+	})
+}
+
+type fakeError string
+
+func (e fakeError) Error() string { return string(e) }

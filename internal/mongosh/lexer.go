@@ -157,11 +157,7 @@ func regexEnd(src string, i int, afterOpen bool) (end, lineEnd int) {
 			if j == i+1 {
 				return 0, 0 // "//" is a comment, not an empty pattern
 			}
-			k := j + 1
-			for k < len(src) && isIdentPart(rune(src[k])) {
-				k++
-			}
-			return k, 0
+			return identEnd(src, j+1), 0
 		}
 	}
 	return 0, len(src)
@@ -197,10 +193,7 @@ func numberEnd(src string, i int) int {
 	}
 	// A letter right after a number belongs to it, for the parser to refuse
 	// whole, as 12abc.
-	for i < len(src) && isIdentPart(rune(src[i])) {
-		i++
-	}
-	return i
+	return identEnd(src, i)
 }
 
 func isIdentStart(s string) bool {

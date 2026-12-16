@@ -128,17 +128,18 @@ func oracleUserID(cfg Config, host string, port int) (string, error) {
 	if !oracleUnquotedName.MatchString(user) {
 		user = `"` + user + `"`
 	}
+	wallet := ExpandPath(cfg.Oracle.Wallet)
 	protocol, security := "TCP", ""
 	switch cfg.TLS {
 	case TLSRequire, TLSVerifyFull:
-		if cfg.Oracle.Wallet == "" {
+		if wallet == "" {
 			return "", errors.New("Data Pump reaches a server over TLS with an Oracle wallet: set the connection's wallet")
 		}
 		match := "NO"
 		if cfg.TLS == TLSVerifyFull {
 			match = "YES"
 		}
-		protocol, security = "TCPS", "(SECURITY=(MY_WALLET_DIRECTORY="+ExpandPath(cfg.Oracle.Wallet)+")(SSL_SERVER_DN_MATCH="+match+"))"
+		protocol, security = "TCPS", "(SECURITY=(MY_WALLET_DIRECTORY="+wallet+")(SSL_SERVER_DN_MATCH="+match+"))"
 	}
 	data := "(SERVICE_NAME=" + cfg.Database + ")"
 	if cfg.Oracle.SID {
@@ -147,7 +148,7 @@ func oracleUserID(cfg Config, host string, port int) (string, error) {
 	userid := user + `/"` + strings.ReplaceAll(cfg.Password, "'", "''") + `"@(DESCRIPTION=(ADDRESS=(PROTOCOL=` + protocol + `)(HOST=` + host +
 		`)(PORT=` + strconv.Itoa(port) + `))(CONNECT_DATA=` + data + `)` + security + `)`
 	if strings.Contains(cfg.Password, `"`) || strings.ContainsAny(cfg.User, `"'`) ||
-		strings.ContainsAny(host+cfg.Database+cfg.Oracle.Wallet, `()='"`) || strings.ContainsAny(userid, "\r\n\x00") {
+		strings.ContainsAny(host+cfg.Database+wallet, `()='"`) || strings.ContainsAny(userid, "\r\n\x00") {
 		return "", errors.New(`Data Pump cannot be given a user, password, host, service or wallet holding a quote, a parenthesis, = or a line break ` +
 			`in the parameter file DGopher passes it, never its command line`)
 	}

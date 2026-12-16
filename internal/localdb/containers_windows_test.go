@@ -13,11 +13,13 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 // An engine on a named pipe is read through the same code as a socket.
 func TestNamedPipe(t *testing.T) {
-	kernel32 := syscall.NewLazyDLL("kernel32.dll")
+	kernel32 := windows.NewLazySystemDLL("kernel32.dll")
 	name := fmt.Sprintf(`\\.\pipe\dgopher-test-%d-%d`, os.Getpid(), time.Now().UnixNano())
 	name16, err := syscall.UTF16PtrFromString(name)
 	if err != nil {
