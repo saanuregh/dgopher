@@ -194,6 +194,7 @@ var (
 	errClosed       = errors.New("the dashboard closed")
 	errReload       = errors.New("reload")
 	errQueryChanged = errors.New("query changed")
+	errRemoved      = errors.New("panel removed")
 )
 
 // stop cancels the panels' runs, for why.
@@ -427,6 +428,10 @@ func (t *Tab) addPanel() {
 // dropNew takes away a panel added whose query never ran.
 func (t *Tab) dropNew(s *panelState) {
 	if i := slices.Index(t.panels, s); i >= 0 {
+		if s.cancel != nil {
+			s.cancel(errRemoved)
+			s.cancel = nil
+		}
 		t.d.Panels = slices.Delete(t.d.Panels, i, i+1)
 		t.panels = slices.Delete(t.panels, i, i+1)
 		t.bumpLayout()
@@ -451,6 +456,10 @@ func (t *Tab) remove(s *panelState) {
 	i := slices.Index(t.panels, s)
 	if i < 0 {
 		return
+	}
+	if s.cancel != nil {
+		s.cancel(errRemoved)
+		s.cancel = nil
 	}
 	removed := t.d.Panels[i]
 	t.d.Panels = slices.Delete(t.d.Panels, i, i+1)

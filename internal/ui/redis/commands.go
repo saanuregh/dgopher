@@ -73,6 +73,16 @@ func (r *Tab) review(args, fallback []string, ask string, then func()) {
 			if err == nil && strings.EqualFold(cmd[0], "RENAMENX") && out == int64(0) {
 				err = fmt.Errorf("a key named %s already exists: nothing was renamed", cmd[2])
 			}
+			if strings.EqualFold(cmd[0], "SET") && len(cmd) > 3 {
+				switch {
+				case err == nil && out == nil && hasCommandFlag(cmd[3:], "XX"):
+					err = fmt.Errorf("the key %s was deleted: reload it", cmd[1])
+				case err == nil && out == nil && hasCommandFlag(cmd[3:], "NX"):
+					err = fmt.Errorf("a key named %s already exists: nothing was created", cmd[1])
+				case err != nil && strings.Contains(strings.ToUpper(err.Error()), "WRONGTYPE"):
+					err = fmt.Errorf("the key %s is no longer a string: reload it (%w)", cmd[1], err)
+				}
+			}
 			return func() {
 				if err != nil {
 					r.a.ShowReport(widgets.ErrorReportOf(strings.ToUpper(cmd[0])+" failed", err))
@@ -93,6 +103,15 @@ func (r *Tab) review(args, fallback []string, ask string, then func()) {
 		preview: shown,
 		run:     run,
 	})
+}
+
+func hasCommandFlag(opts []string, flag string) bool {
+	for _, opt := range opts {
+		if strings.EqualFold(opt, flag) {
+			return true
+		}
+	}
+	return false
 }
 
 // guardedCommand is a command the safety policy has reviewed, with what

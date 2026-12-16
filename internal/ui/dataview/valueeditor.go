@@ -31,6 +31,7 @@ type valueEditor struct {
 	open     *ui.Signal[bool]
 	g        *Grid
 	src      *Source
+	gen      int
 	row, col int
 	text     *ui.Signal[string]
 	area     editor.CodeArea // edits text
@@ -76,6 +77,7 @@ func openValueEditor(a Host, g *Grid, src *Source, row, col int) {
 		open:     ui.NewSignal(true),
 		g:        g,
 		src:      src,
+		gen:      g.gen,
 		row:      row,
 		col:      col,
 		text:     ui.NewSignal(text),
@@ -95,7 +97,7 @@ func openValueEditor(a Host, g *Grid, src *Source, row, col int) {
 	a.Dialogs().valueEdit.set(e)
 	if g.enumValues != nil && e.editable && e.form.Peek() == formText {
 		g.enumValues(col, func(values []string) {
-			if len(values) > 0 && a.Dialogs().valueEdit.peek() == e {
+			if len(values) > 0 && a.Dialogs().valueEdit.peek() == e && e.g.gen == e.gen {
 				e.enum = values
 				e.choice.Set(e.text.Peek())
 				e.forms.Set([]string{formList, formText})
@@ -278,25 +280,24 @@ func valueEditorView(a Host, e *valueEditor) {
 				}, func() {
 					a.WriteClipboard(e.text.Peek())
 				})
+				apply := func(v any) {
+					e.dismiss.AllowClose()
+					e.open.Set(false)
+					if e.g.gen != e.gen || e.g.edits == nil {
+						return
+					}
+					e.g.checkpoint()
+					e.g.setValue(e.src, e.row, e.col, v)
+				}
 				if e.editable {
-					ui.Button("Set to NULL").OnClick(func() {
-						e.dismiss.AllowClose()
-						e.open.Set(false)
-						e.g.checkpoint()
-						e.g.setValue(e.src, e.row, e.col, nil)
-					})
+					ui.Button("Set to NULL").OnClick(func() { apply(nil) })
 				}
 				ui.Button("Cancel").OnClick(func() {
 					e.dismiss.AllowClose()
 					e.open.Set(false)
 				})
 				if e.editable {
-					widgets.OnConfirm(ui.PrimaryButton("Save"), func() {
-						e.dismiss.AllowClose()
-						e.open.Set(false)
-						e.g.checkpoint()
-						e.g.setValue(e.src, e.row, e.col, db.Typed(e.text.Peek()))
-					})
+					widgets.OnConfirm(ui.PrimaryButton("Save"), func() { apply(db.Typed(e.text.Peek())) })
 				}
 			})
 		})

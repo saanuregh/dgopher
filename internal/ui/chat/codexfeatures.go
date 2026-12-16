@@ -10,17 +10,36 @@ import (
 	"time"
 )
 
-// codexKnown are the features the installed Codex has, read once from
-// `codex features list`; nil where it could not be read.
-var codexKnown = sync.OnceValue(func() map[string]bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "codex", "features", "list").Output()
-	if err != nil {
-		return nil
+var (
+	codexKnownMu    sync.Mutex
+	codexKnownCache map[string]bool
+	// fetchCodexFeatures runs `codex features list`; replaced in tests.
+	fetchCodexFeatures = func() map[string]bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "codex", "features", "list").Output()
+		if err != nil {
+			return nil
+		}
+		return parseCodexFeatures(string(out))
 	}
-	return parseCodexFeatures(string(out))
-})
+)
+
+// codexKnown are the features the installed Codex has, read from
+// `codex features list` and cached once read; nil where it could not be
+// read, so a transient failure is tried again on the next call.
+func codexKnown() map[string]bool {
+	codexKnownMu.Lock()
+	defer codexKnownMu.Unlock()
+	if codexKnownCache != nil {
+		return codexKnownCache
+	}
+	known := fetchCodexFeatures()
+	if known != nil {
+		codexKnownCache = known
+	}
+	return known
+}
 
 // parseCodexFeatures reads `codex features list`: a feature a line, its
 // name, its stage and whether it is on; those removed it leaves out,

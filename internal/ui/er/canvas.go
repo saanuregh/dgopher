@@ -36,7 +36,7 @@ func (e *Tab) canvas(a Host) {
 	var overCanvas bool
 	var lastX, lastY float32
 	updateHover := func() {
-		conns := e.connectors(ui.Rect{})
+		conns := e.cachedConnectors()
 		cardKey := ""
 		if i := e.cardLine - 1; i >= 0 && i < len(conns) {
 			cardKey = e.linkKey(conns[i])
@@ -75,14 +75,14 @@ func (e *Tab) canvas(a Host) {
 	// Alt+click on a line shows its card at once.
 	canvas.OnPressInside(func() {
 		if e.linkOn >= 0 && c.Modifiers()&ui.Alt != 0 {
-			conns := e.connectors(ui.Rect{})
+			conns := e.cachedConnectors()
 			if e.linkOn < len(conns) {
 				widgets.ShowCard(e.linkKey(conns[e.linkOn]))
 			}
 		}
 	})
 	canvas.Draw(func(p *ui.Painter, r ui.Rect) {
-		conns := e.connectors(ui.Rect{})
+		conns := e.cachedConnectors()
 		e.drawLinks(p, r, conns)
 		e.drawLinking(p, r)
 	})
@@ -101,7 +101,7 @@ func (e *Tab) canvas(a Host) {
 		ui.DynamicOn(func() string {
 			_ = e.schemaVer.Get()
 			_ = e.cardVer.Get()
-			conns := e.connectors(ui.Rect{})
+			conns := e.cachedConnectors()
 			if i := e.cardLine - 1; i >= 0 && i < len(conns) {
 				return e.linkKey(conns[i])
 			}
@@ -110,7 +110,7 @@ func (e *Tab) canvas(a Host) {
 			if cardKey == "" {
 				return
 			}
-			conns := e.connectors(ui.Rect{})
+			conns := e.cachedConnectors()
 			i := e.cardLine - 1
 			if i < 0 || i >= len(conns) {
 				return

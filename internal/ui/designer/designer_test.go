@@ -307,3 +307,87 @@ func TestReactiveSectionsAndRestore(t *testing.T) {
 		t.Fatalf("discard did not reset form: changed=%v fks=%d chks=%d", d.Changed(), len(d.fks.Peek()), len(d.chks.Peek()))
 	}
 }
+
+func TestDesignerInputsDisabledWhileApplying(t *testing.T) {
+	t.Parallel()
+	a, tt, cn := designHost(t)
+	obj := db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}
+	design, err := db.ReadTableDesign(context.Background(), cn.DB(), obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Use Postgres engine on the Designer so Table comment is rendered too.
+	d := New(a, cn, "", &design, design, func(db.TableDesign) {})
+	d.engine = db.Postgres
+	a.AddTab(&designerTab{cn: cn, d: d})
+	tt.Frame()
+
+	// Focus a column input before applying starts.
+	if err := tt.Click("Default of id"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("1")
+	tt.Frame()
+	if got := d.cols.Peek()[0].def.Peek(); got != "1" {
+		t.Fatalf("setup typing failed: %q", got)
+	}
+
+	canceled := false
+	d.cancel = func() { canceled = true }
+	d.applying.Set(true)
+	tt.Frame()
+
+	// Typing into the previously focused field must have no effect.
+	tt.Type("999")
+	tt.Frame()
+	if got := d.cols.Peek()[0].def.Peek(); got != "1" {
+		t.Fatalf("previously focused input accepted text while applying: %q", got)
+	}
+
+	// Clicking and typing into Table name, Table comment, and column fields must not edit them.
+	origName := d.name.Peek()
+	_ = tt.Click("Table name")
+	tt.Type("renamed")
+	tt.Frame()
+	if d.name.Peek() != origName {
+		t.Fatalf("Table name edited while applying: %q -> %q", origName, d.name.Peek())
+	}
+
+	_ = tt.Click("Table comment")
+	tt.Type("note")
+	tt.Frame()
+	if d.comment.Peek() != "" {
+		t.Fatalf("Table comment edited while applying: %q", d.comment.Peek())
+	}
+
+	colsBefore := len(d.cols.Peek())
+	_ = tt.Click("Add Column")
+	tt.Frame()
+	if len(d.cols.Peek()) != colsBefore {
+		t.Fatalf("Add Column clicked while applying: cols %d -> %d", colsBefore, len(d.cols.Peek()))
+	}
+	_ = tt.Click("Drop price")
+	tt.Frame()
+	if len(d.cols.Peek()) != colsBefore {
+		t.Fatalf("Drop column clicked while applying: cols %d -> %d", colsBefore, len(d.cols.Peek()))
+	}
+
+	// Footer Cancel remains clickable while applying.
+	if err := tt.Click("Cancel"); err != nil {
+		t.Fatalf("Cancel not clickable while applying: %v", err)
+	}
+	if !canceled {
+		t.Fatal("Cancel did not invoke d.cancel")
+	}
+
+	// Re-enables once applying finishes.
+	d.applying.Set(false)
+	tt.Frame()
+	if err := tt.Click("Add Column"); err != nil {
+		t.Fatalf("Add Column after applying finished: %v", err)
+	}
+	tt.Frame()
+	if len(d.cols.Peek()) != colsBefore+1 {
+		t.Fatalf("Add Column did not work after applying finished: %d", len(d.cols.Peek()))
+	}
+}

@@ -200,6 +200,9 @@ func (g *Grid) deleteSelected(src *Source) {
 
 // addRow adds a new row, left to its defaults, and starts editing it.
 func (g *Grid) addRow(src *Source) {
+	if len(src.Cols) == 0 {
+		return
+	}
 	g.checkpoint()
 	row := make([]any, len(src.Cols))
 	for i := range row {
@@ -211,8 +214,20 @@ func (g *Grid) addRow(src *Source) {
 	data := len(src.Rows) + len(g.edits.inserted) - 1
 	g.selKey.Set(data)
 	g.selection.Clear()
-	g.setCursorCol(0)
-	g.setEditing(&cellEdit{row: data, col: 0, value: ui.NewSignal("")})
+	editCol := -1
+	for i := range src.Cols {
+		if g.columnReadOnly(i) == "" && !g.isMasked(i) {
+			editCol = i
+			break
+		}
+	}
+	if editCol >= 0 {
+		g.setCursorCol(editCol)
+		g.setEditing(&cellEdit{row: data, col: editCol, value: ui.NewSignal("")})
+	} else {
+		g.setCursorCol(0)
+		g.setEditing(nil)
+	}
 	g.bumpRows()
 	g.bumpEdit()
 	_ = order

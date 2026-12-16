@@ -385,3 +385,218 @@ func TestCountThenAskNilDocAndCancel(t *testing.T) {
 		t.Errorf("stale exec started a job: %v", h.JobTitles[jobsBefore:])
 	}
 }
+
+func TestMongoConsoleLoadMoreRaceAndStop(t *testing.T) {
+	h := testHost{dataviewtest.NewFakeHost(t)}
+	cn := h.AddConn(offlineConfig(t))
+	con := NewConsole(h, cn, "shop")
+	h.AddTab(con)
+	tt := testutil.NewTester(t, h.View, 1200, 760)
+
+	op, err := mongosh.Parse(`db.orders.find()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeRes := func() *consoleResult {
+		r := &consoleResult{
+			op:       op,
+			database: "shop",
+			docs:     []bson.Raw{rawDoc(t, bson.D{{Key: "_id", Value: int32(1)}})},
+			done:     false,
+			view:     newDocView(),
+		}
+		r.syncView()
+		return r
+	}
+
+	// 1. Clicking Fetch All keeps completed pages when Stop cancels the next
+	// in-flight page, retires the poisoned cursor, and hides dead Load More buttons.
+	page2Started := make(chan struct{}, 1)
+	canceled := make(chan struct{}, 1)
+	pageCalls := 0
+	con.fetchPage = func(ctx context.Context, _ *db.DocCursor, _ int) ([]bson.Raw, bool, error) {
+		pageCalls++
+		if pageCalls == 1 {
+			return []bson.Raw{rawDoc(t, bson.D{{Key: "_id", Value: int32(2)}})}, false, nil
+		}
+		select {
+		case page2Started <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		select {
+		case canceled <- struct{}{}:
+		default:
+		}
+		return nil, false, ctx.Err()
+	}
+
+	res := makeRes()
+	con.results = []*consoleResult{res}
+	con.shown = 0
+	con.bumpResults()
+	con.bump()
+	tt.Frame()
+
+	if err := tt.Click("Fetch All"); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WaitFor(t, tt, "page 1 committed and page 2 loading", func() bool {
+		select {
+		case <-page2Started:
+			return true
+		default:
+			return false
+		}
+	})
+	tt.Frame()
+	if !res.loading || len(res.docs) != 2 || !tt.HasText("Stop") {
+		t.Fatalf("expected loading=true, 2 docs, and Stop button, loading=%v docs=%d texts=%v", res.loading, len(res.docs), tt.Texts())
+	}
+	if err := tt.Click("Stop"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop did not cancel in-flight loadMore promptly")
+	}
+	tt.Frame()
+	if res.loading || res.err != "" || len(res.docs) != 2 || !res.cursorClosed || tt.HasText("Stop") || tt.HasText("Load More") || tt.HasText("Fetch All") {
+		t.Fatalf("after Stop: loading=%v err=%q docs=%d closed=%v texts=%v", res.loading, res.err, len(res.docs), res.cursorClosed, tt.Texts())
+	}
+
+	// 2. Multi-page Fetch All reads every page cleanly under -race.
+	resMulti := makeRes()
+	con.results = []*consoleResult{resMulti}
+	con.shown = 0
+	con.bumpResults()
+	con.bump()
+	tt.Frame()
+	pages := 0
+	con.fetchPage = func(_ context.Context, _ *db.DocCursor, _ int) ([]bson.Raw, bool, error) {
+		pages++
+		doc := rawDoc(t, bson.D{{Key: "_id", Value: int32(pages + 1)}})
+		return []bson.Raw{doc}, pages >= 3, nil
+	}
+	con.loadMore(resMulti, true)
+	testutil.WaitFor(t, tt, "multi-page fetch all", func() bool { return !resMulti.loading && resMulti.done })
+	if len(resMulti.docs) != 4 || resMulti.err != "" {
+		t.Fatalf("after multi-page fetch all: docs=%d err=%q", len(resMulti.docs), resMulti.err)
+	}
+
+	// 2b. Exported Stop() while !running cancels loadMore and bumps reactivity.
+	resStop := makeRes()
+	con.results = []*consoleResult{resStop}
+	con.shown = 0
+	con.bumpResults()
+	con.bump()
+	tt.Frame()
+	stopStarted := make(chan struct{}, 1)
+	stopCanceled := make(chan struct{}, 1)
+	con.fetchPage = func(ctx context.Context, _ *db.DocCursor, _ int) ([]bson.Raw, bool, error) {
+		select {
+		case stopStarted <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		select {
+		case stopCanceled <- struct{}{}:
+		default:
+		}
+		return nil, false, ctx.Err()
+	}
+	con.loadMore(resStop, false)
+	<-stopStarted
+	tt.Frame()
+	if !tt.HasText("Stop") {
+		t.Fatalf("expected Stop button before con.Stop(), texts=%v", tt.Texts())
+	}
+	con.Stop()
+	<-stopCanceled
+	tt.Frame()
+	if resStop.loading || tt.HasText("Stop") || tt.HasText("Load More") {
+		t.Fatalf("after con.Stop(): loading=%v texts=%v", resStop.loading, tt.Texts())
+	}
+
+	// 3. Disconnected cancels in-flight loadMore, hides dead Load More buttons, and discards stale completion.
+	res2 := makeRes()
+	con.results = []*consoleResult{res2}
+	con.shown = 0
+	con.bumpResults()
+	con.bump()
+	tt.Frame()
+
+	started2 := make(chan struct{}, 1)
+	canceled2 := make(chan struct{}, 1)
+	release2 := make(chan struct{})
+	con.fetchPage = func(ctx context.Context, _ *db.DocCursor, _ int) ([]bson.Raw, bool, error) {
+		select {
+		case started2 <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		select {
+		case canceled2 <- struct{}{}:
+		default:
+		}
+		<-release2
+		// Return a document even after cancel to verify stale completion is ignored.
+		return []bson.Raw{rawDoc(t, bson.D{{Key: "_id", Value: int32(99)}})}, true, nil
+	}
+	con.loadMore(res2, false)
+	<-started2
+	con.Disconnected()
+	select {
+	case <-canceled2:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Disconnected did not cancel in-flight loadMore promptly")
+	}
+	close(release2)
+	for range 10 {
+		tt.Frame()
+	}
+	if len(res2.docs) != 1 || res2.done || res2.err != "" || tt.HasText("Load More") || tt.HasText("Fetch All") {
+		t.Fatalf("after Disconnected: docs=%d done=%v err=%q texts=%v", len(res2.docs), res2.done, res2.err, tt.Texts())
+	}
+
+	// 4. Close cancels in-flight loadMore and discards stale completion.
+	res3 := makeRes()
+	con.results = []*consoleResult{res3}
+	con.shown = 0
+	con.bumpResults()
+	con.bump()
+	tt.Frame()
+
+	started3 := make(chan struct{}, 1)
+	canceled3 := make(chan struct{}, 1)
+	release3 := make(chan struct{})
+	con.fetchPage = func(ctx context.Context, _ *db.DocCursor, _ int) ([]bson.Raw, bool, error) {
+		select {
+		case started3 <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		select {
+		case canceled3 <- struct{}{}:
+		default:
+		}
+		<-release3
+		return []bson.Raw{rawDoc(t, bson.D{{Key: "_id", Value: int32(100)}})}, true, nil
+	}
+	con.loadMore(res3, false)
+	<-started3
+	con.Close()
+	select {
+	case <-canceled3:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close did not cancel in-flight loadMore promptly")
+	}
+	close(release3)
+	for range 10 {
+		tt.Frame()
+	}
+	if len(res3.docs) != 1 || res3.done || res3.err != "" {
+		t.Fatalf("stale completion applied after Close: docs=%d done=%v err=%q", len(res3.docs), res3.done, res3.err)
+	}
+}

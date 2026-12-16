@@ -83,39 +83,70 @@ func (r *Tab) askLoadWhole() {
 	r.a.AskConfirm(r.conn, v, "Load all "+size+" of "+sel+"?", "Load All", "GET "+sel, r.loadWhole).Harmless = true
 }
 
-// saveString writes a string's new value, keeping its time to live: by
-// KEEPTTL from Redis 6, and before by a script that sets it again.
+// saveString writes a string's new value, keeping its time to live and
+// refusing to overwrite a deleted or type-changed key: by SET XX GET
+// KEEPTTL from Redis 6.2 (and Valkey), and by an atomic script before.
 func (r *Tab) saveString(key, value string) {
 	if r.serverVersion != "" {
 		r.write(setKeepingTTL(key, value, r.serverVersion), r.loadKey)
 		return
 	}
 	kv := r.conn.KV()
+	if kv == nil {
+		r.write(setKeepingTTL(key, value, ""), r.loadKey)
+		return
+	}
 	r.a.Background(func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		version := kv.ServerVersion(ctx)
 		return func() {
+			if r.closed {
+				return
+			}
 			r.serverVersion = version
 			r.write(setKeepingTTL(key, value, version), r.loadKey)
 		}
 	})
 }
 
-// keepTTLScript sets a string, then its time to live again, as KEEPTTL
-// does, which Redis before 6 lacks.
-const keepTTLScript = `local ttl = redis.call('PTTL', KEYS[1])
+// saveStringScript atomically verifies the key still exists as a string
+// and preserves its remaining TTL (clamping 0 ms to 1 ms so an expiring
+// key is not persisted) on servers before Redis 6.2 that lack SET GET.
+const saveStringScript = `local t = redis.call('TYPE', KEYS[1]).ok
+if t == 'none' then return redis.error_reply('the key was deleted: reload it') end
+if t ~= 'string' then return redis.error_reply('the key is no longer a string: reload it') end
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl == -2 then return redis.error_reply('the key was deleted: reload it') end
+if ttl == 0 then ttl = 1 end
 if ttl > 0 then return redis.call('SET', KEYS[1], ARGV[1], 'PX', ttl) end
 return redis.call('SET', KEYS[1], ARGV[1])`
 
-// setKeepingTTL is the command that sets a string and keeps its time to
-// live on a server of version; KEEPTTL when the version is unknown.
+// setKeepingTTL is the command that sets a string, guarding against
+// concurrent deletion or type change and keeping its TTL; SET XX GET
+// KEEPTTL when the version is >= 6.2 or unknown.
 func setKeepingTTL(key, value, version string) []string {
-	major, _, _ := strings.Cut(version, ".")
-	if n, err := strconv.Atoi(major); err == nil && n < 6 {
-		return []string{"EVAL", keepTTLScript, "1", key, value}
+	if versionBefore(version, 6, 2) {
+		return []string{"EVAL", saveStringScript, "1", key, value}
 	}
-	return []string{"SET", key, value, "KEEPTTL"}
+	return []string{"SET", key, value, "XX", "GET", "KEEPTTL"}
+}
+
+func versionBefore(version string, wantMajor, wantMinor int) bool {
+	majorStr, rest, _ := strings.Cut(version, ".")
+	major, err := strconv.Atoi(majorStr)
+	if err != nil {
+		return false
+	}
+	if major != wantMajor {
+		return major < wantMajor
+	}
+	minorStr, _, _ := strings.Cut(rest, ".")
+	minor, err := strconv.Atoi(minorStr)
+	if err != nil {
+		return false
+	}
+	return minor < wantMinor
 }
 
 // ttlInvalid says how a key's TTL is typed.

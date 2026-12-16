@@ -32,6 +32,15 @@ func (t *ConsoleTab) View() {
 			t.readNames()
 		}
 	})
+	ui.Watch(func() uint64 {
+		return a.TrackConn(t.conn)
+	}, func(_, _ uint64) {
+		if t.conn.Doc() == nil && (t.running || slices.ContainsFunc(t.results, func(r *consoleResult) bool {
+			return r.loading || r.cancel != nil || r.cursor != nil
+		})) {
+			t.Disconnected()
+		}
+	})
 
 	ui.Column().Style(style.Grow(1)).Children(func() {
 		t.toolbar()
@@ -325,24 +334,17 @@ func (t *ConsoleTab) resultsView() {
 			}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 			ui.Show(func() bool {
 				t.ver.Get()
-				return !r.done
+				return r.loading || t.canLoadMore(r)
 			}, func() {
-				busy := func() string {
+				ui.Show(func() bool {
 					t.ver.Get()
-					return widgets.When(r.loading, "The documents are being read")
-				}
-				widgets.OnClickTip(
-					widgets.StatusButton("Load More").Key("load-more"),
-					keymap.Hint("Read the next documents", keymap.FetchNext),
-					busy,
-					func() { t.loadMore(r, false) },
-				)
-				widgets.OnClickTip(
-					widgets.StatusButton("Fetch All").Key("fetch-all"),
-					keymap.Hint("Read every document", keymap.FetchAll),
-					busy,
-					func() { t.loadMore(r, true) },
-				)
+					return r.loading
+				}, func() {
+					widgets.StatusButton("Stop").Key("stop-load").Tooltip("Stop reading more documents").OnClick(func() { t.stopLoadMore(r) })
+				}, func() {
+					widgets.StatusButton("Load More").Key("load-more").Tooltip(keymap.Hint("Read the next documents", keymap.FetchNext)).OnClick(func() { t.loadMore(r, false) })
+					widgets.StatusButton("Fetch All").Key("fetch-all").Tooltip(keymap.Hint("Read every document", keymap.FetchAll)).OnClick(func() { t.loadMore(r, true) })
+				})
 			})
 		})
 	})
@@ -350,6 +352,34 @@ func (t *ConsoleTab) resultsView() {
 
 // readOnlyNote says why a console's documents are not edited.
 const readOnlyNote = "Read-only: open the collection to edit documents"
+
+// cancelLoad aborts any in-flight page read and retires the cursor, since
+// cancelling a MongoDB cursor's context leaves it permanently unusable.
+func (r *consoleResult) cancelLoad(a Host) bool {
+	r.loadGen++
+	if r.cancel != nil {
+		r.cancel()
+		r.cancel = nil
+	}
+	was := r.loading
+	r.loading = false
+	if was {
+		r.retireCursor(a)
+	}
+	return was
+}
+
+func (r *consoleResult) retireCursor(a Host) {
+	r.cursorClosed = true
+	if cur := r.cursor; cur != nil {
+		r.cursor = nil
+		closeCursorAsync(a, cur)
+	}
+}
+
+func (t *ConsoleTab) canLoadMore(r *consoleResult) bool {
+	return !r.done && !r.cursorClosed && (r.cursor != nil || t.fetchPage != nil)
+}
 
 // The widths the result bar's parts take, roughly, to tell whether the
 // note fits: a pill's or a button's from its label.

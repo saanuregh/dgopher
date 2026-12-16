@@ -286,3 +286,78 @@ func countBlocked(events []audit.Event) int {
 	}
 	return n
 }
+
+func TestNewKeyNXNilAndZSetScoreValidation(t *testing.T) {
+	t.Run("SET NX nil reports already exists and skips then", func(t *testing.T) {
+		f := newFakeRedis(t, func(args []string) any {
+			if strings.EqualFold(args[0], "SET") {
+				return nil // NX nil reply: key already exists
+			}
+			return unhandled{}
+		})
+		a, tt, _, r := openFake(t, f, db.Development)
+		r.newKey.Set(newNewKeyForm())
+		tt.Frame()
+		form := r.newKey.Peek()
+		form.typ.Set("string")
+		form.key.Set("existing")
+		form.value.Set("val")
+		tt.Frame()
+		if err := tt.Click("Create"); err != nil {
+			t.Fatal(err)
+		}
+		testutil.WaitFor(t, tt, "SET NX error", func() bool { return len(a.Reports) > 0 || r.selected.Peek() == "existing" })
+		if len(a.Reports) == 0 || !strings.Contains(a.Reports[len(a.Reports)-1].Detail, "already exists: nothing was created") {
+			t.Fatalf("expected already-exists error report, got reports=%+v selected=%q", a.Reports, r.selected.Peek())
+		}
+		if r.selected.Peek() == "existing" {
+			t.Fatal("then callback opened existing key despite NX nil reply")
+		}
+	})
+
+	t.Run("zset score validation rejects invalid and non-finite scores", func(t *testing.T) {
+		f := newFakeRedis(t, func(args []string) any {
+			if strings.EqualFold(args[0], "ZADD") {
+				return int64(1)
+			}
+			return unhandled{}
+		})
+		_, tt, _, r := openFake(t, f, db.Development)
+		r.newKey.Set(newNewKeyForm())
+		tt.Frame()
+		form := r.newKey.Peek()
+		form.typ.Set("zset")
+		form.key.Set("scores")
+		form.value.Set("alice")
+		tt.Frame()
+
+		for _, bad := range []string{"", "abc", "NaN", "Inf", "+Inf", "-Inf"} {
+			form.field.Set(bad)
+			tt.Frame()
+			if err := tt.Click("Create"); err != nil {
+				t.Fatalf("score %q: click Create: %v", bad, err)
+			}
+			tt.Frame()
+			if !form.open.Peek() {
+				t.Fatalf("score %q: modal closed on invalid score", bad)
+			}
+			if !tt.HasText("Score must be a finite number.") {
+				t.Fatalf("score %q: missing validation error text: %v", bad, tt.Texts())
+			}
+			if len(f.SentNamed("ZADD")) > 0 {
+				t.Fatalf("score %q: sent ZADD %v", bad, f.SentNamed("ZADD"))
+			}
+		}
+
+		// Valid finite score succeeds.
+		form.field.Set("42.5")
+		tt.Frame()
+		if err := tt.Click("Create"); err != nil {
+			t.Fatal(err)
+		}
+		testutil.WaitFor(t, tt, "ZADD sent", func() bool { return len(f.SentNamed("ZADD")) == 1 })
+		if got := f.SentNamed("ZADD")[0]; !slices.Equal(got, []string{"ZADD", "scores", "42.5", "alice"}) {
+			t.Fatalf("ZADD args = %q", got)
+		}
+	})
+}

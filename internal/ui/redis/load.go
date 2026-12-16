@@ -104,13 +104,14 @@ func readPage(ctx context.Context, kv *db.KV, key, typ string, pos db.ItemsPos) 
 // addItems adds read items to those shown, but for those a scan gave
 // again; a hash's in the order of their names, a set's of their values.
 func (r *Tab) addItems(fields []db.Field) {
+	type itemKey struct{ name, value string }
 	cur := slices.Clone(r.fields.Peek())
-	seen := make(map[string]bool, len(cur))
+	seen := make(map[itemKey]bool, len(cur))
 	for _, f := range cur {
-		seen[f.Name+"\x00"+f.Value] = true
+		seen[itemKey{f.Name, f.Value}] = true
 	}
 	for _, f := range fields {
-		if id := f.Name + "\x00" + f.Value; !seen[id] {
+		if id := (itemKey{f.Name, f.Value}); !seen[id] {
 			seen[id] = true
 			cur = append(cur, f)
 		}

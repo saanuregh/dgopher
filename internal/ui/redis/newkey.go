@@ -1,6 +1,10 @@
 package redis
 
 import (
+	"math"
+	"strconv"
+	"strings"
+
 	"dgopher/internal/ui/widgets"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -12,6 +16,7 @@ type newKeyForm struct {
 	key     *ui.Signal[string]
 	field   *ui.Signal[string]
 	value   *ui.Signal[string]
+	err     *ui.Signal[string]
 	dismiss widgets.DismissGuard
 }
 
@@ -22,6 +27,7 @@ func newNewKeyForm() *newKeyForm {
 		key:   ui.NewSignal(""),
 		field: ui.NewSignal(""),
 		value: ui.NewSignal(""),
+		err:   ui.NewSignal(""),
 	}
 }
 
@@ -32,7 +38,9 @@ func (r *Tab) newKeyView(f *newKeyForm) {
 	widgets.Modal(f.open, widgets.DialogSmall, func() {
 		ui.Column().Style(s.Gap(10)).Children(func() {
 			widgets.DialogTitle("New Key")
-			ui.Select(f.typ, newKeyTypes).Label("Type")
+			ui.Select(f.typ, newKeyTypes).Label("Type").OnChange(func() {
+				f.err.Set("")
+			})
 			ui.TextInput(f.key).Placeholder("Key name, e.g. user:42").AutoFocus().Label("Key")
 			ui.Show(func() bool { return f.typ.Get() == "hash" }, func() {
 				ui.TextInput(f.field).Placeholder("Field").Label("Field")
@@ -41,11 +49,15 @@ func (r *Tab) newKeyView(f *newKeyForm) {
 				ui.TextInput(f.field).Placeholder("Score").Label("Score")
 			})
 			ui.TextArea(f.value).Placeholder("Value").Lines(2, 8).Label("Value")
+			ui.Show(func() bool { return f.err.Get() != "" }, func() {
+				ui.Text(f.err).Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Danger))
+			})
 			widgets.DialogFooter(f.open, "Create", func() {
 				key := f.key.Peek()
 				if key == "" {
 					return
 				}
+				f.err.Set("")
 				field, value := f.field.Peek(), f.value.Peek()
 				var args []string
 				switch f.typ.Peek() {
@@ -58,7 +70,13 @@ func (r *Tab) newKeyView(f *newKeyForm) {
 				case "set":
 					args = []string{"SADD", key, value}
 				case "zset":
-					args = []string{"ZADD", key, field, value}
+					score := strings.TrimSpace(field)
+					n, err := strconv.ParseFloat(score, 64)
+					if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+						f.err.Set("Score must be a finite number.")
+						return
+					}
+					args = []string{"ZADD", key, score, value}
 				}
 				f.dismiss.AllowClose()
 				f.open.Set(false)

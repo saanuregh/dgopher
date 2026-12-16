@@ -158,6 +158,9 @@ func OneLine(s string, n int) string {
 // Cut cuts text to at most n characters, the last an ellipsis when it is
 // cut.
 func Cut(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
 	if r := []rune(s); len(r) > n {
 		return string(r[:n-1]) + "…"
 	}
@@ -245,7 +248,7 @@ func sqlLineSpans(sql string, d sqltext.Dialect, syntax map[sqltext.Kind]style.C
 		spans = append(spans, ui.Span{Text: text, Style: st})
 		lastCol = col
 	}
-	for _, tok := range sqltext.Tokenize(sql, d) {
+	for _, tok := range sqltext.Tokenize(sqlLinePrefix(sql, n), d) {
 		text := strings.Join(strings.Fields(tok.Text), " ")
 		if text == "" {
 			space = len(spans) > 0
@@ -272,6 +275,30 @@ func sqlLineSpans(sql string, d sqltext.Dialect, syntax map[sqltext.Kind]style.C
 		left -= len(r)
 	}
 	return spans
+}
+
+// sqlLinePrefix returns a UTF-8-safe prefix of sql (past leading whitespace)
+// long enough to produce the same first n collapsed runes as tokenizing the
+// full script, plus a small margin so a token straddling n stays intact.
+func sqlLinePrefix(sql string, n int) string {
+	limit := max(n, 0) + 64
+	if len(sql) <= limit {
+		return sql
+	}
+	sql = strings.TrimLeftFunc(sql, unicode.IsSpace)
+	collapsed, inSpace := 0, false
+	maxBytes := max(16<<10, limit*4)
+	for i, r := range sql {
+		if collapsed >= limit || i >= maxBytes {
+			return sql[:i]
+		}
+		space := unicode.IsSpace(r)
+		if !space || !inSpace {
+			collapsed++
+		}
+		inSpace = space
+	}
+	return sql
 }
 
 // TextStart is a text's first n bytes, then an ellipsis: a text area lays

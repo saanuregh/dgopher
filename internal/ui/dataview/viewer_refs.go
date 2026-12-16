@@ -240,31 +240,69 @@ func (v *Viewer) referencingRows(row int, then func([]refRows, error)) {
 		v.loadRefSelects(func() { v.referencingRows(row, then) })
 		return
 	}
-	var out []refRows
-	left := 0
-	var firstErr error
+	type refJob struct {
+		ref   db.Reference
+		where string
+		sql   string
+	}
+	var jobs []refJob
 	for i, r := range v.refs {
 		where, ok := v.referencingWhere(r, row)
 		if !ok {
 			continue
 		}
-		left++
-		ref := r
 		q := v.refSelects[i] + " WHERE " + where
-		v.queryRows(db.LimitSQL(v.dialect().Engine(), q, " ", 50), nil, 50, func(cols []string, rows [][]any, err error) {
+		jobs = append(jobs, refJob{
+			ref:   r,
+			where: where,
+			sql:   db.LimitSQL(v.dialect().Engine(), q, " ", 50),
+		})
+	}
+	if len(jobs) == 0 {
+		then(nil, nil)
+		return
+	}
+	out := make([]refRows, 0, len(jobs))
+	var firstErr error
+	finish := func() {
+		sort.Slice(out, func(i, j int) bool { return out[i].title < out[j].title })
+		then(out, firstErr)
+	}
+	runJob := func(j refJob, done func()) {
+		v.queryRows(j.sql, nil, 50, func(cols []string, rows [][]any, err error) {
 			if err != nil && firstErr == nil {
 				firstErr = err
 			}
-			out = append(out, refRows{title: ref.Schema + "." + ref.Table, where: where, cols: cols, rows: rows,
-				open: func() { v.openTableWhere(ref.Schema, ref.Table, where) }})
-			if left--; left == 0 {
-				sort.Slice(out, func(i, j int) bool { return out[i].title < out[j].title })
-				then(out, firstErr)
-			}
+			out = append(out, refRows{
+				title: j.ref.Schema + "." + j.ref.Table,
+				where: j.where,
+				cols:  cols,
+				rows:  rows,
+				open:  func() { v.openTableWhere(j.ref.Schema, j.ref.Table, j.where) },
+			})
+			done()
 		})
 	}
-	if left == 0 {
-		then(nil, nil)
+	if v.source.CountOnSession {
+		// Session reads are exclusive (v.sessionReads); run them sequentially.
+		var next func(int)
+		next = func(i int) {
+			if i >= len(jobs) {
+				finish()
+				return
+			}
+			runJob(jobs[i], func() { next(i + 1) })
+		}
+		next(0)
+		return
+	}
+	left := len(jobs)
+	for _, j := range jobs {
+		runJob(j, func() {
+			if left--; left == 0 {
+				finish()
+			}
+		})
 	}
 }
 

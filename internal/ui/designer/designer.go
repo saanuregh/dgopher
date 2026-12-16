@@ -145,7 +145,12 @@ func (f *TableForm) Changed() bool { return f.d.Changed() }
 func (f *TableForm) View() { f.d.View() }
 
 // discard puts the form back as it started.
-func (d *Designer) discard() { d.load(d.first.Peek()) }
+func (d *Designer) discard() {
+	if d.applying.Peek() {
+		return
+	}
+	d.load(d.first.Peek())
+}
 
 // CloneDesign copies a design, so that changing one leaves the other.
 func CloneDesign(t db.TableDesign) db.TableDesign {
@@ -199,6 +204,9 @@ func (d *Designer) fixed() string {
 }
 
 func (d *Designer) apply() {
+	if d.applying.Peek() {
+		return
+	}
 	now := ui.Untrack(d.design)
 	ch, err := d.changeOf(now)
 	if err != nil || len(ch.Steps) == 0 {
@@ -251,12 +259,12 @@ func (d *Designer) View() {
 	keepsComments, hasIndexes := !ok || r.HasComments(), !ok || r.HasSecondaryIndexes()
 	ui.Column().Style(s.Grow(1)).Children(func() {
 		widgets.Bar("Table design", func() {
-			name := ui.TextInput(d.name).Placeholder("table name").Label("Table name").Style(s.Font(widgets.MonoFont), s.Width(240))
+			name := ui.TextInput(d.name).Placeholder("table name").Label("Table name").Disabled(d.applying).Style(s.Font(widgets.MonoFont), s.Width(240))
 			if d.was == nil {
 				name.AutoFocus()
 			}
 			if keepsComments {
-				ui.TextInput(d.comment).Placeholder("comment").Label("Table comment").Style(s.Grow(1))
+				ui.TextInput(d.comment).Placeholder("comment").Label("Table comment").Disabled(d.applying).Style(s.Grow(1))
 			} else {
 				ui.Spacer()
 			}
@@ -265,7 +273,7 @@ func (d *Designer) View() {
 			}
 		})
 		ui.ScrollView().Style(s.Grow(1)).Children(func() {
-			ui.Column().Style(s.Padding(12, 16), s.Gap(8)).Children(func() {
+			ui.Column().Disabled(d.applying).Style(s.Padding(12, 16), s.Gap(8)).Children(func() {
 				ui.DynamicOn(d.section.Get, func(sec int) {
 					switch sec {
 					case designColumns:

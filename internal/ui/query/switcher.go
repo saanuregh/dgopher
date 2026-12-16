@@ -299,6 +299,13 @@ func (q *Tab) Disconnected() {
 			r.view.Discard()
 		}
 	}
+	if q.scan.sizing {
+		q.scan.cancel()
+	}
+	if q.nb != nil {
+		q.nb.queue = nil
+		q.nb.bump()
+	}
 	if q.Running && q.cancel != nil {
 		q.cancel()
 	}
