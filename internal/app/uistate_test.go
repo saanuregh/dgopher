@@ -94,6 +94,7 @@ func TestRestoredEditorTakesSavedPercent(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { uiDB.Close() })
+		ui.TakeTurn(t)
 		a := newApp(st, uiDB)
 		t.Cleanup(a.shutdown)
 		return a, testutil.NewTester(t, a.viewMain, 1000, 700)
