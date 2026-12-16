@@ -193,11 +193,37 @@ func floatValue(f float64) any {
 
 // pyQuoted turns a Python string literal, 'x' or "x", into Go's.
 func pyQuoted(s string) string {
-	if len(s) >= 2 && s[0] == '\'' && s[len(s)-1] == '\'' {
-		inner := strings.ReplaceAll(s[1:len(s)-1], `\'`, `'`)
-		return `"` + strings.ReplaceAll(inner, `"`, `\"`) + `"`
+	if len(s) < 2 || (s[0] != '\'' && s[0] != '"') || s[len(s)-1] != s[0] {
+		return ""
 	}
-	return s
+	quote := s[0]
+	inner := s[1 : len(s)-1]
+	var b strings.Builder
+	b.Grow(len(s))
+	b.WriteByte('"')
+	for i := 0; i < len(inner); i++ {
+		switch inner[i] {
+		case '\\':
+			if i+1 >= len(inner) {
+				return ""
+			}
+			i++
+			if inner[i] == '\'' {
+				b.WriteByte('\'')
+			} else {
+				b.WriteByte('\\')
+				b.WriteByte(inner[i])
+			}
+		case quote:
+			return ""
+		case '"':
+			b.WriteString(`\"`)
+		default:
+			b.WriteByte(inner[i])
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }
 
 // rawUnicode reads Python's raw-unicode-escape: \uXXXX and \UXXXXXXXX

@@ -4,7 +4,6 @@
 package tsh
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,9 +18,13 @@ import (
 	"dgopher/internal/secretcmd"
 )
 
-// statusTimeout bounds `tsh status` when ctx has no deadline; with
-// --client it reads only local files.
-const statusTimeout = 10 * time.Second
+const (
+	// statusTimeout bounds `tsh status` when ctx has no deadline; with
+	// --client it reads only local files.
+	statusTimeout  = 10 * time.Second
+	statusOutLimit = 1 << 20  // 1 MiB
+	statusErrLimit = 64 << 10 // 64 KiB
+)
 
 // Command is a before-connect line that runs `tsh … proxy db …`.
 type Command struct {
@@ -49,12 +52,25 @@ func ProxyDB(line string) (Command, bool) {
 		w := argv[i]
 		if w == "proxy" && i+1 < len(argv) && argv[i+1] == "db" {
 			proxyDB = true
+			i++
+			continue
 		}
-		for flag, dst := range map[string]*string{"--proxy": &c.Proxy, "--user": &c.User, "--cluster": &c.Cluster} {
-			if v, ok := strings.CutPrefix(w, flag+"="); ok {
-				*dst = v
-			} else if w == flag && i+1 < len(argv) {
+		var dst *string
+		flag, val, hasEq := strings.Cut(w, "=")
+		switch flag {
+		case "--proxy":
+			dst = &c.Proxy
+		case "--user":
+			dst = &c.User
+		case "--cluster":
+			dst = &c.Cluster
+		}
+		if dst != nil {
+			if hasEq {
+				*dst = val
+			} else if i+1 < len(argv) {
 				*dst = argv[i+1]
+				i++
 			}
 		}
 	}
@@ -116,9 +132,12 @@ func Status(ctx context.Context, c Command) (Login, error) {
 		args = append(args, "--proxy="+c.Proxy)
 	}
 	cmd := exec.CommandContext(ctx, prog[0], args...)
-	var stdout, stderr bytes.Buffer
+	stdout := secretcmd.CappedBuffer{Limit: statusOutLimit}
+	stderr := secretcmd.CappedBuffer{Limit: statusErrLimit}
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	// A child that hands its pipes to a grandchild would otherwise keep Wait blocked after the kill.
+	cmd.WaitDelay = 2 * time.Second
 	runErr := cmd.Run()
 	if errors.Is(runErr, exec.ErrNotFound) || errors.Is(runErr, fs.ErrNotExist) {
 		return Login{State: NotInstalled}, nil
@@ -127,8 +146,11 @@ func Status(ctx context.Context, c Command) (Login, error) {
 	if runErr != nil && (!errors.As(runErr, &exitErr) || ctx.Err() != nil) {
 		return Login{}, fmt.Errorf("tsh status: %w", runErr)
 	}
+	if stdout.Overflow {
+		return Login{}, errors.New("tsh status output exceeded 1 MiB")
+	}
 	var st statusJSON
-	jsonErr := json.Unmarshal(stdout.Bytes(), &st)
+	jsonErr := json.Unmarshal(stdout.Data, &st)
 	if jsonErr == nil && st.Active != nil {
 		l := Login{
 			State:      LoggedIn,
@@ -142,7 +164,7 @@ func Status(ctx context.Context, c Command) (Login, error) {
 		}
 		return l, nil
 	}
-	errText := stderr.String()
+	errText := string(stderr.Data)
 	if strings.Contains(errText, "Not logged in") || strings.Contains(errText, "No active profile") {
 		return Login{State: Missing}, nil
 	}

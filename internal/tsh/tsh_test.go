@@ -3,6 +3,7 @@ package tsh
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -216,4 +217,109 @@ func TestRecognisesTshTexts(t *testing.T) {
 			t.Errorf("Expired(%q) = %v", c.text, got)
 		}
 	}
+}
+
+func TestProxyDBSkipsFlagValues(t *testing.T) {
+	for _, c := range []struct {
+		line string
+		ok   bool
+		want Command
+	}{
+		{"tsh --cluster proxy db", false, Command{}},
+		{"tsh --user proxy db", false, Command{}},
+		{"tsh --proxy proxy db", false, Command{}},
+		{"tsh --proxy=proxy db", false, Command{}},
+		{"tsh --user --proxy tp.example.com proxy db pg",
+			true, Command{User: "--proxy"}},
+		{"tsh --cluster --user alice proxy db pg",
+			true, Command{Cluster: "--user"}},
+		{"tsh --proxy --cluster leaf proxy db pg",
+			true, Command{Proxy: "--cluster"}},
+		{"tsh --proxy tp.example.com --user alice proxy db --cluster leaf pg",
+			true, Command{Proxy: "tp.example.com", User: "alice", Cluster: "leaf"}},
+	} {
+		got, ok := ProxyDB(c.line)
+		if ok != c.ok {
+			t.Errorf("%q: ok = %v, want %v (got %+v)", c.line, ok, c.ok, got)
+			continue
+		}
+		if !ok {
+			continue
+		}
+		got.Argv = nil
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%q: got %+v, want %+v", c.line, got, c.want)
+		}
+	}
+}
+
+func TestStatusCapsOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake tsh is a sh script")
+	}
+
+	t.Run("stdout cap", func(t *testing.T) {
+		dir := t.TempDir()
+		prog := filepath.Join(dir, "tsh")
+		body := fixture(t, "status-active.json")
+		script := "#!/bin/sh\n" +
+			"printf '%s' '" + strings.TrimSpace(body) + "'\n" +
+			"head -c 1200000 /dev/zero | tr '\\0' ' '\n"
+		if err := os.WriteFile(prog, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Status(context.Background(), Command{Argv: []string{prog}})
+		if err == nil {
+			t.Fatal("expected error for oversized stdout, got nil")
+		}
+	})
+
+	t.Run("stderr cap", func(t *testing.T) {
+		dir := t.TempDir()
+		prog := filepath.Join(dir, "tsh")
+		// Short tokens keep MaskTokens from collapsing the entire output.
+		chunk := strings.Repeat("err x ", 20000) // 120 KiB
+		errFile := filepath.Join(dir, "err")
+		if err := os.WriteFile(errFile, []byte(chunk), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		script := "#!/bin/sh\ncat '" + errFile + "' >&2\nexit 2\n"
+		if err := os.WriteFile(prog, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Status(context.Background(), Command{Argv: []string{prog}})
+		if err == nil {
+			t.Fatal("expected error, got nil")
+		}
+		const maxErrLen = 64<<10 + 256
+		if len(err.Error()) > maxErrLen {
+			t.Fatalf("stderr error len = %d, want <= %d", len(err.Error()), maxErrLen)
+		}
+	})
+
+	t.Run("WaitDelay bounds inherited pipes", func(t *testing.T) {
+		dir := t.TempDir()
+		pidFile := filepath.Join(dir, "sleep.pid")
+		prog := filepath.Join(dir, "tsh")
+		script := "#!/bin/sh\nsleep 6 &\necho $! > '" + pidFile + "'\nexit 1\n"
+		if err := os.WriteFile(prog, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if b, err := os.ReadFile(pidFile); err == nil {
+				if pid := strings.TrimSpace(string(b)); pid != "" {
+					_ = exec.Command("kill", "-9", pid).Run()
+				}
+			}
+		})
+		start := time.Now()
+		_, err := Status(context.Background(), Command{Argv: []string{prog}})
+		elapsed := time.Since(start)
+		if err == nil {
+			t.Fatal("expected error when child exits 1 with grandchild holding pipe")
+		}
+		if elapsed > 4500*time.Millisecond {
+			t.Fatalf("Status took %v, want bounded by WaitDelay", elapsed)
+		}
+	})
 }

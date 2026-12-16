@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	osuser "os/user"
@@ -85,12 +86,16 @@ func Load(path string) *File {
 		return f
 	}
 	f.exists, f.modTime, f.size = true, info.ModTime(), info.Size()
+	if !info.Mode().IsRegular() {
+		f.err = fmt.Errorf("read SSH config %s: not a regular file", path)
+		return f
+	}
 	text, err := os.ReadFile(path)
 	if err != nil {
 		f.err = fmt.Errorf("read SSH config %s: %w", path, err)
 		return f
 	}
-	text, f.skipped = readable(text, 0)
+	text, f.skipped = readable(text, 0, &includeBudget{})
 	config, err := ssh_config.DecodeBytes(text)
 	if err != nil {
 		f.err = fmt.Errorf("parse SSH config %s: %w", path, err)
@@ -307,9 +312,49 @@ func localUser() string {
 	return os.Getenv("USERNAME")
 }
 
-// maxIncludeDepth is how deep Include lines are followed; a loop stops
-// there.
-const maxIncludeDepth = 8
+const (
+	// maxIncludeDepth is how deep Include lines are followed; a loop stops
+	// there.
+	maxIncludeDepth = 8
+	// maxIncludeFiles and maxIncludeBytes bound Include expansion across
+	// all included files.
+	maxIncludeFiles = 64
+	maxIncludeBytes = 1 << 20
+)
+
+type includeBudget struct {
+	files int
+	bytes int
+}
+
+func readIncluded(path string, budget *includeBudget) ([]byte, bool) {
+	if budget.files >= maxIncludeFiles || budget.bytes >= maxIncludeBytes {
+		return nil, false
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, false
+	}
+	rem := maxIncludeBytes - budget.bytes
+	if info.Size() > int64(rem) {
+		return nil, false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, int64(rem)+1))
+	if err != nil || len(data) > rem {
+		return nil, false
+	}
+	budget.files++
+	budget.bytes += len(data)
+	return data, true
+}
 
 // readable is text as the library can read it: each Include line replaced
 // by the files it names, read the same way, and each Match block with a
@@ -318,7 +363,7 @@ const maxIncludeDepth = 8
 // exec is never run. skipped reports whether a block was blanked. An
 // included file's lines stand where its Include line was, as OpenSSH reads
 // them.
-func readable(text []byte, depth int) (out []byte, skipped bool) {
+func readable(text []byte, depth int, budget *includeBudget) (out []byte, skipped bool) {
 	lines := bytes.Split(text, []byte("\n"))
 	var b bytes.Buffer
 	inSkipped := false
@@ -333,11 +378,14 @@ func readable(text []byte, depth int) (out []byte, skipped bool) {
 		case "include":
 			if !inSkipped && depth < maxIncludeDepth {
 				for _, path := range includedFiles(rest) {
-					text, err := os.ReadFile(path)
-					if err != nil {
+					if budget.files >= maxIncludeFiles || budget.bytes >= maxIncludeBytes {
+						break
+					}
+					inc, ok := readIncluded(path, budget)
+					if !ok {
 						continue
 					}
-					more, skippedThere := readable(text, depth+1)
+					more, skippedThere := readable(inc, depth+1, budget)
 					skipped = skipped || skippedThere
 					b.Write(more)
 					b.WriteByte('\n')
@@ -413,12 +461,15 @@ func aliasNames(config *ssh_config.Config) []string {
 	return names
 }
 
-// includePath is where an Include's file is, as ssh_config v1.6.0's
-// NewInclude finds it, with os/user's home folder rather than $HOME.
+// includePath is where an Include's file is, relative to os.UserHomeDir
+// (falling back to os/user when UserHomeDir fails), matching Default and
+// IdentityFile's ~ expansion.
 func includePath(directive string) string {
-	home := os.Getenv("HOME")
-	if u, err := osuser.Current(); err == nil {
-		home = u.HomeDir
+	home, err := os.UserHomeDir()
+	if err != nil {
+		if u, uerr := osuser.Current(); uerr == nil {
+			home = u.HomeDir
+		}
 	}
 	switch {
 	case filepath.IsAbs(directive):

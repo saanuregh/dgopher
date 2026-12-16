@@ -153,6 +153,15 @@ func (g Generator) maker(run string) (Values, error) {
 		if g.Scale < 0 || g.Scale > 18 {
 			return nil, errors.New("a decimal has from 0 to 18 digits after its point")
 		}
+		if math.IsInf(to-from, 0) {
+			// Half-scale so spans wider than math.MaxFloat64 stay finite.
+			halfFrom, halfTo := from/2, to/2
+			halfSpan := halfTo - halfFrom
+			return func(r *rand.Rand, _ int) any {
+				v := min(max(halfFrom+r.Float64()*halfSpan, halfFrom), halfTo)
+				return strconv.FormatFloat(2*v, 'f', g.Scale, 64)
+			}, nil
+		}
 		return func(r *rand.Rand, _ int) any {
 			return strconv.FormatFloat(from+r.Float64()*(to-from), 'f', g.Scale, 64)
 		}, nil

@@ -151,10 +151,18 @@ func (w *textWriter) text() string {
 // including its trailing newline.
 const hexDumpLineBytes = 79
 
-// Text shows bytes as text when they are, else as a hex dump cut past MaxText.
+// Text shows bytes as text when they are, else as a hex dump, cut past MaxText.
 func Text(b []byte) string {
 	if utf8.Valid(b) {
-		return string(b)
+		if len(b) <= MaxText {
+			return string(b)
+		}
+		note := textCutNote()
+		i := MaxText - len(note)
+		for i > 0 && !utf8.RuneStart(b[i]) {
+			i--
+		}
+		return strings.TrimRight(string(b[:i]), "\n") + note
 	}
 	const maxHexBytes = (MaxText / hexDumpLineBytes) * 16
 	if len(b) > maxHexBytes {

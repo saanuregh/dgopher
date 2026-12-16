@@ -582,3 +582,183 @@ func TestTextHexDumpCappedAtMaxText(t *testing.T) {
 		t.Errorf("Auto(gzipped binary) length = %d, hasSuffix = %v", len(d.Text), strings.HasSuffix(d.Text, wantSuffix))
 	}
 }
+
+func TestJavaResetInsideArrayAndEnum(t *testing.T) {
+	t.Parallel()
+	// Enum whose constant name is preceded by TC_RESET (0x79).
+	enumStream := unhex(t, "aced0005"+
+		"7e 72 0001 45 0000000000000001 12 0000 78 70"+
+		"79 74 0001 41")
+	v, err := decodeJava(enumStream)
+	if err != nil {
+		t.Fatalf("decodeJava(enum with reset): %v", err)
+	}
+	if v != "E.A" {
+		t.Fatalf("decodeJava(enum with reset) = %#v, want %q", v, "E.A")
+	}
+	if d, err := As(Java, enumStream); err != nil || compact(t, d.Text) != `"E.A"` {
+		t.Fatalf("As(Java, enum with reset) = %q, err=%v", d.Text, err)
+	}
+
+	// Object array whose element is preceded by TC_RESET (0x79).
+	arrayStream := unhex(t, "aced0005"+
+		"75 72 0002 5b4c 0000000000000001 02 0000 78 70 00000001"+
+		"79 74 0001 78")
+	v, err = decodeJava(arrayStream)
+	if err != nil {
+		t.Fatalf("decodeJava(array with reset): %v", err)
+	}
+	if items, ok := v.([]any); !ok || len(items) != 1 || items[0] != "x" {
+		t.Fatalf("decodeJava(array with reset) = %#v, want [\"x\"]", v)
+	}
+	if d, err := As(Java, arrayStream); err != nil || compact(t, d.Text) != `["x"]` {
+		t.Fatalf("As(Java, array with reset) = %q, err=%v", d.Text, err)
+	}
+
+	// TC_RESET inside an array followed by two new handles; the stale pre-reset
+	// handle index must not overwrite handle 1 of the post-reset table.
+	clobberStream := unhex(t, "aced0005"+
+		"75 72 0002 5b4c 0000000000000001 02 0000 78 70 00000002"+
+		"79 74 0001 61 74 0001 62"+
+		"71 007e0001")
+	if d, err := As(Java, clobberStream); err != nil || compact(t, d.Text) != `[["a","b"],"b"]` {
+		t.Fatalf("As(Java, post-reset handle reference) = %q, err=%v", d.Text, err)
+	}
+
+	// Object with every primitive field type code (B, C, D, F, I, J, S, Z).
+	primStream := unhex(t, "aced0005"+
+		"73 72 0004 5072696d 0000000000000001 02 0008"+
+		"42 0001 62"+ // byte b
+		"43 0001 63"+ // char c
+		"44 0001 64"+ // double d
+		"46 0001 66"+ // float f
+		"49 0001 69"+ // int i
+		"4a 0001 6a"+ // long j
+		"53 0001 73"+ // short s
+		"5a 0001 7a"+ // boolean z
+		"78 70"+
+		"ff"+ // b = -1
+		"0041"+ // c = 'A'
+		"3ff8000000000000"+ // d = 1.5
+		"40200000"+ // f = 2.5
+		"fffffffe"+ // i = -2
+		"0000000000000003"+ // j = 3
+		"fffd"+ // s = -3
+		"01") // z = true
+	d, err := As(Java, primStream)
+	if err != nil {
+		t.Fatalf("As(Java, primitives): %v", err)
+	}
+	wantPrim := `{"__class":"Prim","b":-1,"c":"A","d":1.5,"f":2.5,"i":-2,"j":3,"s":-3,"z":true}`
+	if got := compact(t, d.Text); got != wantPrim {
+		t.Fatalf("primitives = %s, want %s", got, wantPrim)
+	}
+}
+
+func TestDecodeTextRespectsMaxText(t *testing.T) {
+	t.Parallel()
+	wantSuffix := fmt.Sprintf("\n… cut at %d MB", MaxText>>20)
+
+	if got := Text([]byte("hello é€😀")); got != "hello é€😀" {
+		t.Fatalf("small UTF-8 = %q", got)
+	}
+	exact := bytes.Repeat([]byte("a"), MaxText)
+	if got := Text(exact); len(got) != MaxText || strings.HasSuffix(got, wantSuffix) {
+		t.Fatalf("exact MaxText UTF-8: len=%d, cut=%v", len(got), strings.HasSuffix(got, wantSuffix))
+	}
+
+	// Over MaxText with ASCII and multi-byte runes shifted to land mid-rune.
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{"ascii", bytes.Repeat([]byte("a"), MaxText+1024)},
+		{"2-byte", append([]byte("x"), bytes.Repeat([]byte("é"), MaxText/2+100)...)},
+		{"3-byte", append([]byte("xx"), bytes.Repeat([]byte("€"), MaxText/3+100)...)},
+		{"4-byte-shift-1", append([]byte("x"), bytes.Repeat([]byte("😀"), MaxText/4+100)...)},
+		{"4-byte-shift-2", append([]byte("xx"), bytes.Repeat([]byte("😀"), MaxText/4+100)...)},
+		{"4-byte-shift-3", append([]byte("xxx"), bytes.Repeat([]byte("😀"), MaxText/4+100)...)},
+	} {
+		got := Text(tc.data)
+		if len(got) > MaxText {
+			t.Errorf("%s: len=%d, want <= %d", tc.name, len(got), MaxText)
+		}
+		if !utf8.ValidString(got) {
+			t.Errorf("%s: truncated text is not valid UTF-8", tc.name)
+		}
+		if !strings.HasSuffix(got, wantSuffix) {
+			tail := got[max(len(got)-40, 0):]
+			t.Errorf("%s: tail = %q, want suffix %q", tc.name, tail, wantSuffix)
+		}
+		prefix := strings.TrimSuffix(got, wantSuffix)
+		if !bytes.HasPrefix(tc.data, []byte(prefix)) {
+			t.Errorf("%s: truncated prefix does not match start of input", tc.name)
+		}
+	}
+
+	// Gzipped large UTF-8 through Auto must also stay bounded by MaxText.
+	var gz bytes.Buffer
+	w := gzip.NewWriter(&gz)
+	w.Write(bytes.Repeat([]byte("é"), MaxText/2+100))
+	w.Close()
+	d, err := Auto(gz.Bytes())
+	if err != nil {
+		t.Fatalf("Auto(gzipped UTF-8): %v", err)
+	}
+	if len(d.Text) > MaxText || !utf8.ValidString(d.Text) || !strings.HasSuffix(d.Text, wantSuffix) {
+		t.Errorf("Auto(gzipped UTF-8): len=%d valid=%v hasSuffix=%v", len(d.Text), utf8.ValidString(d.Text), strings.HasSuffix(d.Text, wantSuffix))
+	}
+}
+
+func TestPickleQuotedEscapedBackslash(t *testing.T) {
+	t.Parallel()
+	valid := []struct {
+		literal string
+		want    string
+	}{
+		{`'foo\\'`, `foo\`},
+		{`'foo\'bar'`, `foo'bar`},
+		{`'foo\\\'bar'`, `foo\'bar`},
+		{`'foo"bar'`, `foo"bar`},
+		{`'foo\"bar'`, `foo"bar`},
+		{`'foo\\"bar'`, `foo\"bar`},
+		{`'foo\\\"bar'`, `foo\"bar`},
+		{`"foo\'bar"`, `foo'bar`},
+		{`"foo\\"`, `foo\`},
+		{`"foo\"bar"`, `foo"bar`},
+		{`''`, ``},
+		{`""`, ``},
+	}
+	for _, tc := range valid {
+		p := []byte("S" + tc.literal + "\n.")
+		d, err := As(Pickle, p)
+		if err != nil {
+			t.Errorf("pickle S %s: unexpected error: %v", tc.literal, err)
+			continue
+		}
+		var got string
+		if err := json.Unmarshal([]byte(d.Text), &got); err != nil {
+			t.Errorf("pickle S %s: invalid JSON %q: %v", tc.literal, d.Text, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("pickle S %s = %q, want %q", tc.literal, got, tc.want)
+		}
+	}
+
+	invalid := []string{
+		`'foo\'`,
+		`'foo\\\'`,
+		`'foo\\'bar'`,
+		`'foo\\''`,
+		`"foo\"`,
+		`"foo""`,
+		"`foo`",
+	}
+	for _, lit := range invalid {
+		p := []byte("S" + lit + "\n.")
+		if d, err := As(Pickle, p); err == nil {
+			t.Errorf("pickle S %s: accepted as %q, want error", lit, d.Text)
+		}
+	}
+}

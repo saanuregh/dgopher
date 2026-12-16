@@ -50,6 +50,7 @@ type javaClass struct {
 type javaReader struct {
 	reader
 	handles []any
+	resets  int
 }
 
 // decodeJava reads what Java's ObjectOutputStream wrote: an object as its
@@ -193,6 +194,7 @@ func (r *javaReader) content(depth int) (any, error) {
 			r.pos++
 		}
 		r.handles = nil
+		r.resets++
 		return r.content(depth)
 	case tcException:
 		return nil, errors.New("the stream holds an exception thrown as it was written")
@@ -209,13 +211,15 @@ func (r *javaReader) enum(depth int) (any, error) {
 	if c == nil {
 		return nil, errors.New("an enum without a class")
 	}
-	h := r.handle(nil)
+	h, reset := r.handle(nil), r.resets
 	name, err := r.content(depth + 1)
 	if err != nil {
 		return nil, err
 	}
 	v := r.names.name(c.name, ".", name)
-	r.handles[h] = v
+	if r.resets == reset && h >= 0 && h < len(r.handles) {
+		r.handles[h] = v
+	}
 	return v, nil
 }
 
@@ -228,7 +232,7 @@ func (r *javaReader) array(depth int) (any, error) {
 	if c == nil || len(c.name) < 2 || c.name[0] != '[' {
 		return nil, errors.New("an array without an array's class")
 	}
-	h := r.handle(nil)
+	h, reset := r.handle(nil), r.resets
 	n, err := r.count(4)
 	if err != nil {
 		return nil, err
@@ -241,7 +245,9 @@ func (r *javaReader) array(depth int) (any, error) {
 		}
 		items = append(items, v)
 	}
-	r.handles[h] = items
+	if r.resets == reset && h >= 0 && h < len(r.handles) {
+		r.handles[h] = items
+	}
 	return items, nil
 }
 
@@ -414,11 +420,19 @@ func (r *javaReader) classData(c *javaClass, m *orderedMap, depth int) error {
 
 // fieldValue reads a field's value, or an array's item, of a type code.
 func (r *javaReader) fieldValue(typ byte, depth int) (any, error) {
-	size := map[byte]int{'B': 1, 'C': 2, 'D': 8, 'F': 4, 'I': 4, 'J': 8, 'S': 2, 'Z': 1}[typ]
-	if typ == 'L' || typ == '[' {
+	var size int
+	switch typ {
+	case 'L', '[':
 		return r.content(depth + 1)
-	}
-	if size == 0 {
+	case 'B', 'Z':
+		size = 1
+	case 'C', 'S':
+		size = 2
+	case 'F', 'I':
+		size = 4
+	case 'D', 'J':
+		size = 8
+	default:
 		return nil, fmt.Errorf("%q is not a type of a field", typ)
 	}
 	v, err := r.uint(size)

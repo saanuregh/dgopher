@@ -1,6 +1,7 @@
 package datagen
 
 import (
+	"math"
 	"math/rand/v2"
 	"strconv"
 	"strings"
@@ -224,6 +225,47 @@ func TestDatagenShortNonUniqueEmail(t *testing.T) {
 			if n := len([]rune(s)); n > limit {
 				t.Fatalf("MaxLength=%d: got %q (%d runes), exceeds limit", limit, s, n)
 			}
+		}
+	}
+}
+
+func TestFloatRangeOverflow(t *testing.T) {
+	t.Parallel()
+	r := rand.New(rand.NewPCG(1, 2))
+	cases := []struct {
+		name     string
+		from, to string
+		min, max float64
+		scale    int
+	}{
+		{"symmetric 1e308", "-1e308", "1e308", -1e308, 1e308, 2},
+		{"full float64", "-1.7976931348623157e308", "1.7976931348623157e308", -math.MaxFloat64, math.MaxFloat64, 0},
+		{"asymmetric high", "-1e292", "1.7976931348623157e308", -1e292, math.MaxFloat64, 0},
+		{"asymmetric low", "-1.7976931348623157e308", "1e292", -math.MaxFloat64, 1e292, 0},
+	}
+	for _, tc := range cases {
+		next, err := (Generator{Kind: Decimal, From: tc.from, To: tc.to, Scale: tc.scale}).Prepare("ab")
+		if err != nil {
+			t.Fatalf("%s: Prepare failed: %v", tc.name, err)
+		}
+		var sawNeg, sawPos bool
+		for i := range 200 {
+			s := next(r, i).(string)
+			v, err := strconv.ParseFloat(s, 64)
+			if err != nil || math.IsInf(v, 0) || math.IsNaN(v) {
+				t.Fatalf("%s[%d]: non-finite decimal %q (err=%v)", tc.name, i, s, err)
+			}
+			if v < tc.min || v > tc.max {
+				t.Fatalf("%s[%d]: %g outside [%g, %g]", tc.name, i, v, tc.min, tc.max)
+			}
+			if v < 0 {
+				sawNeg = true
+			} else if v > 0 {
+				sawPos = true
+			}
+		}
+		if tc.name == "symmetric 1e308" && (!sawNeg || !sawPos) {
+			t.Errorf("%s: expected both negative and positive values (sawNeg=%v, sawPos=%v)", tc.name, sawNeg, sawPos)
 		}
 	}
 }

@@ -281,7 +281,15 @@ func (m *pickleMachine) texts(op byte) error {
 		}
 		m.push(bytesValue(u))
 	case 'T', 'U', 'B', 'C', 0x8e, 0x96: // strings of Python 2, bytes, bytearray
-		size := map[byte]int{'T': 4, 'U': 1, 'B': 4, 'C': 1, 0x8e: 8, 0x96: 8}[op]
+		var size int
+		switch op {
+		case 'U', 'C':
+			size = 1
+		case 'T', 'B':
+			size = 4
+		default:
+			size = 8
+		}
 		b, err := m.sized(size)
 		if err != nil {
 			return err
@@ -294,7 +302,13 @@ func (m *pickleMachine) texts(op byte) error {
 		}
 		m.push(rawUnicode(s))
 	case 'X', 0x8c, 0x8d: // BINUNICODE, SHORT_BINUNICODE, BINUNICODE8
-		size := map[byte]int{'X': 4, 0x8c: 1, 0x8d: 8}[op]
+		size := 4
+		switch op {
+		case 0x8c:
+			size = 1
+		case 0x8d:
+			size = 8
+		}
 		b, err := m.sized(size)
 		if err != nil {
 			return err
