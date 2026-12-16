@@ -29,7 +29,7 @@ func folderApp(t *testing.T, names ...string) (*App, *ui.Tester, *project.Projec
 	for _, name := range names {
 		conns = append(conns, a.addConn(p, db.Config{Name: name, Engine: db.SQLite, Database: ":memory:"}))
 	}
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	tt.Frame()
 	return a, tt, p, conns
 }
@@ -63,7 +63,7 @@ func chooseOn(t *testing.T, tt *ui.Tester, row string, item ...string) {
 	if err := tt.RightClick(row); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
 	}
-	if err := tt.ChooseMenuItem(item...); err != nil {
+	if err := chooseMenuItem(tt, item...); err != nil {
 		t.Fatalf("%v; menu %q", err, tt.Menu())
 	}
 	tt.Frame()
@@ -82,33 +82,33 @@ func TestConnectionFolders(t *testing.T) {
 
 	// From the project's name: its connections have no heading of their own.
 	chooseOn(t, tt, a.projectLabel(p), "New Folder…")
-	if a.dialogSlots.renaming == nil || a.dialogSlots.renaming.action != "Create" {
-		t.Fatalf("no new folder form: %+v", a.dialogSlots.renaming)
+	if r := a.dialogSlots.renaming.Peek(); r == nil || r.action != "Create" {
+		t.Fatalf("no new folder form: %+v", r)
 	}
 	for _, bad := range []string{" ", "a/b"} {
-		if err := a.dialogSlots.renaming.rename(bad); err == nil {
+		if err := a.dialogSlots.renaming.Peek().rename(bad); err == nil {
 			t.Errorf("folder %q was made", bad)
 		}
 	}
-	if err := a.dialogSlots.renaming.rename("Prod"); err != nil {
+	if err := a.dialogSlots.renaming.Peek().rename("Prod"); err != nil {
 		t.Fatal(err)
 	}
-	a.dialogSlots.renaming = nil
+	a.dialogSlots.renaming.Clear()
 	a.askNewFolder(p, "", nil)
-	if err := a.dialogSlots.renaming.rename("prod"); err == nil {
+	if err := a.dialogSlots.renaming.Peek().rename("prod"); err == nil {
 		t.Error("a second Prod, by case, was made")
 	}
-	a.dialogSlots.renaming = nil
+	a.dialogSlots.renaming.Clear()
 	tt.Frame()
 	if got := navLabels(a); !slices.Equal(got, []string{"folder Prod", "conn Alpha", "conn mid", "conn zeta"}) {
 		t.Fatalf("folders first: %q", got)
 	}
 
 	chooseOn(t, tt, "Prod", "New Folder…")
-	if err := a.dialogSlots.renaming.rename("EU"); err != nil {
+	if err := a.dialogSlots.renaming.Peek().rename("EU"); err != nil {
 		t.Fatal(err)
 	}
-	a.dialogSlots.renaming = nil
+	a.dialogSlots.renaming.Clear()
 	tt.Frame()
 	chooseOn(t, tt, "zeta", "Move to Folder", "Prod/EU")
 	if zeta.Config.Folder != "Prod/EU" {
@@ -116,10 +116,10 @@ func TestConnectionFolders(t *testing.T) {
 	}
 	// New Folder… on a connection makes it beside it, and moves it in.
 	chooseOn(t, tt, "Alpha", "New Folder…")
-	if err := a.dialogSlots.renaming.rename("Mine"); err != nil {
+	if err := a.dialogSlots.renaming.Peek().rename("Mine"); err != nil {
 		t.Fatal(err)
 	}
-	a.dialogSlots.renaming = nil
+	a.dialogSlots.renaming.Clear()
 	if alpha.Config.Folder != "Mine" {
 		t.Fatalf("Alpha in %q", alpha.Config.Folder)
 	}
@@ -136,10 +136,10 @@ func TestConnectionFolders(t *testing.T) {
 	}
 
 	chooseOn(t, tt, "Prod", "Rename…")
-	if err := a.dialogSlots.renaming.rename("Live"); err != nil {
+	if err := a.dialogSlots.renaming.Peek().rename("Live"); err != nil {
 		t.Fatal(err)
 	}
-	a.dialogSlots.renaming = nil
+	a.dialogSlots.renaming.Clear()
 	if zeta.Config.Folder != "Live/EU" || !slices.Equal(p.Folders, []string{"Live", "Live/EU", "Mine"}) {
 		t.Fatalf("renamed: zeta in %q, folders %q", zeta.Config.Folder, p.Folders)
 	}
@@ -150,11 +150,11 @@ func TestConnectionFolders(t *testing.T) {
 	// Deleted, with its subfolder; its connections go to its parent.
 	tt.Frame()
 	chooseOn(t, tt, "Live", "Delete…")
-	if a.closing == nil || !strings.Contains(a.closing.reason, "will not be deleted") {
-		t.Fatalf("no question: %+v", a.closing)
+	if a.closing.Peek() == nil || !strings.Contains(a.closing.Peek().reason, "will not be deleted") {
+		t.Fatalf("no question: %+v", a.closing.Peek())
 	}
-	a.closing.onClose()
-	a.closing = nil
+	a.closing.Peek().onClose()
+	a.closing.Clear()
 	if zeta.Config.Folder != "" || !slices.Equal(p.Folders, []string{"Mine"}) || len(a.projectConns(p)) != 3 {
 		t.Fatalf("deleted: zeta in %q, folders %q, %d connections", zeta.Config.Folder, p.Folders, len(a.projectConns(p)))
 	}
@@ -166,7 +166,7 @@ func TestConnectionFolders(t *testing.T) {
 		t.Errorf("moved though not saved: %q", zeta.Config.Folder)
 	}
 	a.askNewFolder(p, "", nil)
-	if err := a.dialogSlots.renaming.rename("Other"); err == nil || slices.Contains(p.Folders, "Other") {
+	if err := a.dialogSlots.renaming.Peek().rename("Other"); err == nil || slices.Contains(p.Folders, "Other") {
 		t.Errorf("made though not saved: %v, %q", err, p.Folders)
 	}
 }
@@ -234,7 +234,7 @@ func TestDragConnectionToFolder(t *testing.T) {
 	}
 	// The project's name takes it to the top level: its row in the
 	// database tree, under the files' pane, which shows the name too.
-	tree, _ := tt.Access("Navigator")
+	tree, _ := tt.AccessNamed("Navigator")
 	for i := range a.nav.tree.Rows() {
 		if a.nav.tree.Item(i) == (navNode{kind: nodeProject, projectDir: p.Dir}) {
 			dragToPoint(t, tt, "orders", tree.Bounds.X+tree.Bounds.W/2, tree.Bounds.Y+(float32(i)+0.5)*navRowHeight)
@@ -259,29 +259,29 @@ func TestConnectionFormFolder(t *testing.T) {
 	if !tt.HasText("Folder") {
 		t.Fatalf("no Folder field: %q", tt.Texts())
 	}
-	tall := testutil.NewTester(a.view, 1200, 1000)
+	tall := testutil.NewTester(t, a.viewMain, 1200, 1000)
 	tall.Frame()
 	tall.Advance(time.Second) // the dialog comes in
 	testutil.Snapshot(t, tall, "connection-form-folder")
-	a.dialogSlots.connForm.cfg.Folder = "Prod"
-	a.dialogSlots.connForm.saveConnForm(a, false)
+	a.dialogSlots.connForm.Peek().cfg.Folder = "Prod"
+	a.dialogSlots.connForm.Peek().saveConnForm(a, false)
 	if cn.Config.Folder != "Prod" || !strings.Contains(projectFile(t, p), `"folder": "Prod"`) {
 		t.Fatalf("saved in %q:\n%s", cn.Config.Folder, projectFile(t, p))
 	}
-	a.dialogSlots.connForm = nil
+	a.dialogSlots.connForm.Clear()
 
 	a.newConnIn(p, "Prod")
-	if a.dialogSlots.connForm == nil || a.dialogSlots.connForm.cfg.Folder != "Prod" {
-		t.Fatalf("new connection form: %+v", a.dialogSlots.connForm)
+	if f := a.dialogSlots.connForm.Peek(); f == nil || f.cfg.Folder != "Prod" {
+		t.Fatalf("new connection form: %+v", f)
 	}
 	other, err := a.addProject(newProjectDir(t, "else"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.dialogSlots.connForm.project = other
+	a.dialogSlots.connForm.Peek().project = other
 	tt.Frame()
-	if a.dialogSlots.connForm.cfg.Folder != "" {
-		t.Errorf("kept Prod in another project: %q", a.dialogSlots.connForm.cfg.Folder)
+	if a.dialogSlots.connForm.Peek().cfg.Folder != "" {
+		t.Errorf("kept Prod in another project: %q", a.dialogSlots.connForm.Peek().cfg.Folder)
 	}
 }
 
@@ -295,14 +295,14 @@ func TestNavigatorButtonClicksThoughRowsDrag(t *testing.T) {
 		t.Fatalf("no button: %q", tt.Texts())
 	}
 	x, y := float32(r.X+r.W/2), float32(r.Y+r.H/2)
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	tt.Frame()
-	tt.Press(x, y)
-	tt.Move(x+3, y+3)
-	tt.Move(x+6, y+5)
-	tt.Release(x+6, y+5)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x + 3, Y: y + 3})
+	tt.MoveTo(ui.Point{X: x + 6, Y: y + 5})
+	tt.Release(ui.Point{X: x + 6, Y: y + 5})
 	tt.Frame()
-	if a.dialogSlots.connForm == nil {
+	if a.dialogSlots.connForm.Peek() == nil {
 		t.Fatal("the button did not click")
 	}
 }
@@ -315,7 +315,7 @@ func TestDoubleClickFolder(t *testing.T) {
 	a, tt, p, conns := folderApp(t, "zeta")
 	a.moveConnsToFolder(p, []string{conns[0].Config.ID}, "Prod")
 	folder := navNode{kind: nodeConnFolder, projectDir: p.Dir, name: "Prod"}
-	a.nav.tree.Open.Remove(folder)
+	a.nav.tree.open.Delete(folder)
 	tt.Frame()
 	doubleClick := func() {
 		t.Helper()
@@ -323,13 +323,14 @@ func TestDoubleClickFolder(t *testing.T) {
 		if !ok {
 			t.Fatalf("no Prod row: %q", tt.Texts())
 		}
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		p := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+		tt.ClickCount(p, 1)
+		tt.ClickCount(p, 2)
 		tt.Frame()
 		tt.Frame()
 	}
 	doubleClick()
-	if !a.nav.tree.Open.Has(folder) {
+	if !a.nav.tree.open.PeekHas(folder) {
 		t.Fatalf("double-click did not open the folder: %q", navLabels(a))
 	}
 	// A connection's row, which drags too, is chosen by a click.
@@ -338,12 +339,12 @@ func TestDoubleClickFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if n := a.nav.tree.Item(max(a.nav.row, 0)); a.nav.row < 0 || n.kind != nodeConn {
-		t.Fatalf("a click on zeta chose row %d", a.nav.row)
+	if n := a.nav.tree.sel.Peek(); a.nav.tree.indexOf(n) < 0 || n.kind != nodeConn {
+		t.Fatalf("a click on zeta chose %+v", n)
 	}
 	tt.Advance(time.Second) // a click then is not the first's third
 	doubleClick()
-	if a.nav.tree.Open.Has(folder) {
+	if a.nav.tree.open.PeekHas(folder) {
 		t.Fatalf("double-click did not close the folder: %q", navLabels(a))
 	}
 }

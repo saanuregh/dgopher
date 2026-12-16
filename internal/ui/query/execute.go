@@ -43,6 +43,7 @@ type runPlan struct {
 	// cancelled at its first question leaves as they were.
 	oldCancel    context.CancelFunc
 	oldStartedAt time.Time
+	oldWallStart time.Time
 	newTab       bool
 	ask          *inRunAsk
 	// closers end the rows still read on the session, before the run.
@@ -138,11 +139,12 @@ func (q *Tab) execute(stmts []safety.Statement, writes bool, explain *db.Explain
 // startRun marks the tab running and reads, on the main thread, what the
 // run's goroutine needs.
 func (q *Tab) startRun(stmts []safety.Statement, writes bool, explain *db.ExplainRun, prev *writePreview) *runPlan {
-	p := &runPlan{stmts: stmts, writes: writes, explain: explain, prev: prev, oldCancel: q.cancel, oldStartedAt: q.StartedAt}
+	p := &runPlan{stmts: stmts, writes: writes, explain: explain, prev: prev, oldCancel: q.cancel, oldStartedAt: q.StartedAt, oldWallStart: q.runWallStart}
 	p.ctx, p.cancel = context.WithCancel(context.Background())
-	q.Running, q.cancel, q.StartedAt = true, p.cancel, time.Now()
+	q.Running, q.cancel, q.StartedAt, q.runWallStart = true, p.cancel, q.a.Now(), time.Now()
 	p.run = &runState{}
 	q.ongoing, q.stopping = p.run, false
+	q.bumpRun()
 	p.newTab = q.newTab
 	q.newTab = false
 	p.ask = q.askInRun
@@ -515,7 +517,8 @@ func (q *Tab) finishRun(p *runPlan) {
 		// before the run, the results' cursors read on as they did.
 		q.a.Post(func() {
 			p.cancel()
-			q.Running, q.ongoing, q.cancel, q.StartedAt, q.stopping = false, nil, p.oldCancel, p.oldStartedAt, false
+			q.Running, q.ongoing, q.cancel, q.StartedAt, q.runWallStart, q.stopping = false, nil, p.oldCancel, p.oldStartedAt, p.oldWallStart, false
+			q.bumpRun()
 			if q.closed {
 				return
 			}
@@ -543,7 +546,9 @@ func (q *Tab) finishRun(p *runPlan) {
 	run := p.run
 	q.a.Post(func() {
 		q.Running, q.ongoing, q.lastRunFailed = false, nil, run.failed()
+		q.bumpRun()
 		if q.closed {
+			q.stopping = false
 			return
 		}
 		if p.sessionReset {
@@ -552,72 +557,25 @@ func (q *Tab) finishRun(p *runPlan) {
 		if schema != "" {
 			q.schema = schema
 		}
+		if p.sessionReset || schema != "" {
+			q.bumpEnv()
+		}
 		q.setTx(own, inside)
-		q.AutocommitOff = autocommitOff
+		q.SetAutocommitOff(autocommitOff)
 		if tracked {
 			q.noteMoved(sessionDB, run.results)
 		}
 		q.runsShown++
+		q.stale = nil
 		q.showRunResults(run, p.explain != nil)
+		q.bumpResults()
 		refreshAfterDDL(q.Conn, p.stmts)
 		q.notifyRun(len(p.stmts), run.results)
+		q.stopping = false
 		q.runEnded()
 		if afterRun != nil {
 			afterRun()
 		}
 		q.askMissingExtensions(run, p.extensionsAsked, p.again)
 	})
-}
-
-// mayMoveDatabase reports whether a statement may move the session to
-// another database: it has the word USE, anywhere, as a T-SQL batch or a
-// procedure's body may, but in a name, a string or a comment.
-func mayMoveDatabase(stmts []safety.Statement, d sqltext.Dialect) bool {
-	return slices.ContainsFunc(stmts, func(s safety.Statement) bool {
-		// Only text holding the letters is lexed; ToUpper folds as EqualFold does.
-		if !strings.Contains(strings.ToUpper(s.SQL), "USE") {
-			return false
-		}
-		return slices.ContainsFunc(sqltext.Tokenize(s.SQL, d), func(t sqltext.Token) bool {
-			return (t.Kind == sqltext.Keyword || t.Kind == sqltext.Identifier) && strings.EqualFold(t.Text, "USE")
-		})
-	})
-}
-
-// noteMoved follows the database the session works in, read after a run:
-// moved away from the editor's, it says so once, and the run's rows,
-// read there, are not edited as the editor's database's tables.
-func (q *Tab) noteMoved(sessionDB string, results []*result) {
-	database := q.currentDatabase()
-	if strings.EqualFold(sessionDB, database) {
-		q.movedTo = ""
-		return
-	}
-	if !strings.EqualFold(sessionDB, q.movedTo) {
-		q.noteDetail(fmt.Sprintf("The session works in %s now: rows read there are not edited.", sessionDB),
-			fmt.Sprintf("The editor's database is %s. USE %s, or switch the editor's database, to edit them.", database, database), "", false)
-	}
-	q.movedTo = sessionDB
-	for _, r := range results {
-		if r.view != nil {
-			r.view.Unbind(q.movedReason())
-		}
-	}
-}
-
-// movedReason says why rows read after a USE moved the session are not
-// edited.
-func (q *Tab) movedReason() string {
-	return "The session works in " + q.movedTo + ", not in the editor's database " + q.currentDatabase() +
-		" whose tables the rows would be edited as."
-}
-
-// refreshAfterDDL forgets the schema a statement may have changed.
-func refreshAfterDDL(cn *connection.Conn, stmts []safety.Statement) {
-	for _, s := range stmts {
-		if s.Analysis.Class == sqltext.DDL {
-			cn.ForgetCatalog()
-			return
-		}
-	}
 }

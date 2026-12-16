@@ -15,6 +15,8 @@ import (
 	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/widgets"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // replaced lists the results a run replaces: all but those pinned, none
@@ -306,6 +308,7 @@ func (q *Tab) Run(mode RunMode) {
 		nb.focusCell(cl)
 		nb.bindCell(cl)
 		nb.running, nb.startedAt = cl, time.Now()
+		nb.bump()
 	}
 	q.settlePending(q.replaced(mode), func() { q.run(mode) })
 }
@@ -394,12 +397,16 @@ func (q *Tab) withParams(stmts []string, then func(map[string]params.Input)) {
 	id := q.connID()
 	kept := dataview.ParamValues(q.Conn.Project, id)
 	values := map[string]params.Input{}
-	f := &paramForm{open: true}
+	f := &paramForm{open: ui.NewSignal(true)}
 	for _, k := range keys {
 		if kept[k].IsSet() {
 			values[k] = kept[k]
 		} else {
-			f.fields = append(f.fields, paramField{key: k, kind: max(slices.Index(params.Kinds, kept[k].Kind), 0)})
+			f.fields = append(f.fields, paramField{
+				key:   k,
+				value: ui.NewSignal(""),
+				kind:  ui.NewSignal(max(slices.Index(params.Kinds, kept[k].Kind), 0)),
+			})
 		}
 	}
 	if len(f.fields) == 0 {
@@ -416,14 +423,16 @@ func (q *Tab) withParams(stmts []string, then func(map[string]params.Input)) {
 		}
 		then(values)
 	}
-	q.a.QueryDialogs().params = f
+	q.a.QueryDialogs().params.set(f)
 }
 
 // keepParam keeps a parameter's value for a connection's editors.
 func (q *Tab) keepParam(connID, key string, in params.Input) {
 	if err := dataview.SaveParamValue(q.Conn.Project, connID, key, in); err != nil {
 		q.a.ShowReport(widgets.ErrorReportOf("Could not keep the parameter's value", err))
+		return
 	}
+	bumpKeptParams()
 }
 
 // runBound reviews statements whose parameters have their values, then

@@ -8,6 +8,7 @@ import (
 
 	"dgopher/internal/project"
 	"dgopher/internal/ui/widgets"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,10 +16,10 @@ import (
 // renameForm asks a new name for something: a query file, a table, a
 // column.
 type renameForm struct {
-	open  bool
+	open  *ui.Signal[bool]
 	title string
-	name  string
-	err   string
+	name  *ui.Signal[string]
+	err   *ui.Signal[string]
 	// action is the button's, "" for Rename: the form names what is new
 	// too.
 	action string
@@ -27,9 +28,20 @@ type renameForm struct {
 	rename func(name string) error
 }
 
+func (a *App) openRename(title, name, action string, rename func(string) error) {
+	a.dialogSlots.renaming.Set(&renameForm{
+		open:   ui.NewSignal(true),
+		title:  title,
+		name:   ui.NewSignal(name),
+		err:    ui.NewSignal(""),
+		action: action,
+		rename: rename,
+	})
+}
+
 func (a *App) askRename(p *project.Project, path string) {
-	a.dialogSlots.renaming = &renameForm{open: true, title: "Rename " + filepath.Base(path), name: filepath.Base(path),
-		rename: func(name string) error { return a.renameQueryFile(p, path, name) }}
+	a.openRename("Rename "+filepath.Base(path), filepath.Base(path), "",
+		func(name string) error { return a.renameQueryFile(p, path, name) })
 }
 
 // renameQueryFile renames a query file and the editors open on it.
@@ -55,21 +67,24 @@ func (a *App) renameQueryFile(p *project.Project, path, name string) error {
 	return nil
 }
 
-func (f *renameForm) draw(a *App, c *ui.Context) bool {
-	widgets.Modal(c, &f.open, widgets.DialogSmall, func() {
-		ui.Column(c).Gap(10).Children(func() {
-			widgets.DialogTitle(c, f.title)
-			submit := ui.TextInput(c, &f.name).AutoFocus().Label("Name").Font(widgets.MonoFont).Submitted()
-			if f.err != "" {
-				widgets.FormError(c, f.err)
-			}
-			if widgets.DialogFooter(c, &f.open, cmp.Or(f.action, "Rename"), submit) {
-				if err := f.rename(f.name); err != nil {
-					f.err = err.Error()
-				} else {
-					f.open = false
+func (f *renameForm) view(a *App) *ui.Signal[bool] {
+	submit := func() {
+		if err := f.rename(f.name.Peek()); err != nil {
+			f.err.Set(err.Error())
+		} else {
+			f.open.Set(false)
+		}
+	}
+	widgets.Modal(f.open, widgets.DialogSmall, func() {
+		ui.Column().Style(s.Gap(10)).Children(func() {
+			widgets.DialogTitle(f.title)
+			ui.TextInput(f.name).OnSubmit(submit).AutoFocus().Label("Name").Style(s.Font(widgets.MonoFont))
+			ui.DynamicOn(f.err.Get, func(msg string) {
+				if msg != "" {
+					widgets.FormError(msg)
 				}
-			}
+			})
+			widgets.DialogFooter(f.open, cmp.Or(f.action, "Rename"), submit)
 		})
 	})
 	return f.open

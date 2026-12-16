@@ -9,9 +9,12 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/export"
+	"dgopher/internal/keymap"
 	"dgopher/internal/ui/chart"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,32 +25,57 @@ type Source = chart.Source
 // edits is set.
 type Grid struct {
 	// tint colours cells from outside the grid's edits (Viewer.SetTint).
-	tint func(row, col int, pal *widgets.Palette) (ui.Color, bool)
-	// keys is set while the grid's tab takes the shortcuts pressed
-	// anywhere, as ⌘` .
-	keys      bool
-	List      ui.ListState
-	SelRow    int // in view order
-	selection ui.Selection[int]
-	selCol    int
-	sort      []ui.SortOrder
-	// serverSort leaves the order to the database: the grid reports a new
-	// sort instead of sorting the rows itself.
-	serverSort  bool
-	sortChanged bool
-	Filter      string
-	Order       []int // view row → data row
+	tint func(row, col int, pal *widgets.Palette) (s.Color, bool)
+	// keys reports whether the grid's tab takes the shortcuts pressed
+	// anywhere, as ⌘` ; nil means always.
+	keys func() bool
+	// attachKeys attaches owner-level grid shortcuts to the mounted rows element.
+	attachKeys func(rows ui.Element)
 
-	editing *cellEdit
-	// keysBack is set as what had the keys goes by a key, the cell editor
-	// left by Enter or Esc or the rows of a presentation another takes the
-	// place of, until the rows shown have the keys again: left alone,
-	// nothing would have them, and an arrow would scroll what the pointer
-	// is over.
-	keysBack  bool
-	edits     *pendingEdits
-	readOnly  string // why the rows cannot be edited, when edits is set
-	ShowValue bool
+	// table and recTable are the currently mounted TableElements (nil when
+	// unmounted); pendingScroll holds a ScrollTo requested before mount.
+	table              *ui.TableElement[int, int]
+	recTable           *ui.TableElement[int, int]
+	pendingScrollRow   int
+	pendingScrollAlign s.Alignment
+
+	// Reactive selection, layout, sort, filter, presentation, and editing state.
+	selKey    *ui.Signal[int]            // chosen cursor data row key (-1 for none)
+	selection *ui.Set[int]               // multi-selected data row keys
+	cells     *ui.Signal[ui.ColumnRange] // selected column block
+	colLayout *ui.Signal[ui.TableLayout] // column order & user widths
+	sortSig   *ui.Signal[[]ui.SortOrder] // multi-column sort order
+	Filter    *ui.Signal[string]         // quick filter text
+	ShowValue *ui.Signal[bool]           // whether side panels are shown
+
+	// serverSort leaves the order to the database: the grid reports a new
+	// sort via onSort instead of sorting the rows itself.
+	serverSort bool
+	onSort     func(prev []ui.SortOrder)
+	onScroll   func()
+	Order      []int // view row → data row
+	orderPos   map[int]int
+
+	// Reactive version counters:
+	// - schemaVer bumps ONLY when columns schema, hidden, or pinned change
+	//   (keying ui.DynamicOn around ui.Table for 0 remakes on nav/edits).
+	// - rowsVer bumps when visible row order changes (data, filter, sort, inserted).
+	// - editVer bumps when cell values, deletion flags, color rules, masking, or
+	//   formatting change.
+	// - filterVer bumps when column filter marks change.
+	schemaVer *ui.Signal[uint64]
+	rowsVer   *ui.Signal[uint64]
+	editVer   *ui.Signal[uint64]
+	filterVer *ui.Signal[uint64]
+
+	editing  *ui.Signal[*cellEdit]
+	editCell *ui.Signal[gridCell]
+	editSel  *ui.Selector[gridCell]
+	// keysBack is set when leaving a cell editor or switching presentations
+	// by keyboard so the newly shown rows take keyboard focus.
+	keysBack bool
+	edits    *pendingEdits
+	readOnly string // why the rows cannot be edited, when edits is set
 	// menu adds items of the grid's owner to a cell's context menu.
 	menu func(m *ui.Menu, row, col int)
 	// SQLOpts writes copied rows as SQL of the grid's connection.
@@ -65,7 +93,7 @@ type Grid struct {
 	sqlFilter func(col int) string
 	// reading is set while the rows are being read: none yet is then not
 	// none at all.
-	reading bool
+	reading *ui.Signal[bool]
 	// masked are the columns whose values show as MaskedText, and
 	// valuesMenu offers to hide or show a column's.
 	masked     []bool
@@ -90,8 +118,8 @@ type Grid struct {
 	// gen counts the times the grid showed new rows, for work that ends
 	// after a reload to tell its rows are gone.
 	gen int
-	// selGen counts changes of the choice and of values, the table's and
-	// the grid's own; stats keep what they worked out until it moves.
+	// selGen counts changes of the choice and of values; stats keep what
+	// they worked out until it moves.
 	selGen int
 	stats  statsCache
 	// distinctOf, when set, reads a column's distinct values on the
@@ -103,6 +131,10 @@ type Grid struct {
 	// readOnlyCols say why columns cannot be edited when the rows can, by
 	// index: a query's column that is not its table's.
 	readOnlyCols map[int]string
+
+	// lastSchema tracks the schema signature seen by Refresh so schemaVer
+	// only bumps when the column set changes.
+	lastSchema string
 
 	gridOrderCache
 	gridValuePanel
@@ -131,58 +163,297 @@ type gridOrderCache struct {
 }
 
 func NewGrid() *Grid {
+	editCell := ui.NewSignal(gridCell{-1, -1})
+	cardCell := ui.NewSignal(gridCell{-1, -1})
 	g := &Grid{
-		SelRow:        -1,
-		gridRefsPanel: gridRefsPanel{refsRow: -1},
-		gridCards:     gridCards{cardCell: gridCell{-1, -1}, cardHeader: -1},
+		pendingScrollRow: -1,
+		selKey:           ui.NewSignal(-1),
+		selection:        ui.NewSet[int](),
+		cells:            ui.NewSignal(ui.ColumnRange{Cursor: "0", Anchor: "0"}),
+		colLayout:        ui.NewSignalFunc(ui.TableLayout{}, ui.TableLayout.Equal),
+		sortSig:          ui.NewSignalFunc([]ui.SortOrder(nil), slices.Equal),
+		Filter:           ui.NewSignal(""),
+		ShowValue:        ui.NewSignal(false),
+		schemaVer:        ui.NewSignal[uint64](0),
+		rowsVer:          ui.NewSignal[uint64](0),
+		editVer:          ui.NewSignal[uint64](0),
+		filterVer:        ui.NewSignal[uint64](0),
+		editing:          ui.NewSignal[*cellEdit](nil),
+		editCell:         editCell,
+		reading:          ui.NewSignal(false),
+		gridValuePanel: gridValuePanel{
+			panel:    ui.NewSignal(0),
+			panelMax: ui.NewSignal(false),
+			viewer:   ui.NewSignal(""),
+		},
+		gridGroupPanel: gridGroupPanel{
+			groupVer: ui.NewSignal[uint64](0),
+		},
+		gridProfilePanel: gridProfilePanel{
+			profileVer: ui.NewSignal[uint64](0),
+		},
+		gridRefsPanel: gridRefsPanel{
+			refsRow: -1,
+			refsVer: ui.NewSignal[uint64](0),
+		},
+		gridCards: gridCards{
+			cardCell:      cardCell,
+			cardHeader:    ui.NewSignal(-1),
+			cardAskVer:    ui.NewSignal[uint64](0),
+			headerAskVer:  ui.NewSignal[uint64](0),
+			cardCellVal:   gridCell{-1, -1},
+			cardHeaderVal: -1,
+		},
+		gridPresent: gridPresent{
+			mode:   ui.NewSignal(viewGrid),
+			recRow: ui.NewSignal(0),
+		},
 	}
-	g.List.Selected = &g.SelRow
-	g.List.Selection = &g.selection
-	g.List.SortBy = &g.sort
-	g.List.CellSelect = true
 	return g
+}
+
+func (g *Grid) bumpSchema() { g.schemaVer.Set(g.schemaVer.Peek() + 1) }
+func (g *Grid) bumpRows()   { g.rowsVer.Set(g.rowsVer.Peek() + 1) }
+func (g *Grid) bumpEdit()   { g.selGen++; g.editVer.Set(g.editVer.Peek() + 1) }
+func (g *Grid) bumpFilter() { g.filterVer.Set(g.filterVer.Peek() + 1) }
+
+func (g *Grid) keysActive() bool {
+	return g.keys == nil || g.keys()
+}
+
+// Refresh notifies the grid after its Source's columns or rows were mutated
+// externally.
+func (g *Grid) Refresh(src *Source) {
+	g.invalidateOrder()
+	if src != nil {
+		sig := schemaSignature(src)
+		if sig != g.lastSchema {
+			g.lastSchema = sig
+			g.bumpSchema()
+		}
+	}
+	g.bumpRows()
+	g.bumpEdit()
+}
+
+func schemaSignature(src *Source) string {
+	var b strings.Builder
+	for _, c := range src.Cols {
+		b.WriteString(c.Name)
+		b.WriteByte('\x00')
+		b.WriteString(c.Type)
+		b.WriteByte('\x01')
+	}
+	return b.String()
+}
+
+// SelRow returns the chosen cursor row index in view order (-1 for none).
+// Calling it inside a reactive binding subscribes to selection and row order.
+func (g *Grid) SelRow() int {
+	g.rowsVer.Get()
+	data := g.selKey.Get()
+	if data < 0 {
+		return -1
+	}
+	return g.viewPos(data)
+}
+
+func (g *Grid) selRowPeek() int {
+	data := g.selKey.Peek()
+	if data < 0 {
+		return -1
+	}
+	return g.viewPos(data)
+}
+
+// SetSelRow moves the cursor to viewRow in src's current view order (-1 clears).
+func (g *Grid) SetSelRow(src *Source, viewRow int) {
+	order := g.ViewOrder(src)
+	if viewRow < 0 || viewRow >= len(order) {
+		g.selKey.Set(-1)
+		return
+	}
+	g.selKey.Set(order[viewRow])
+}
+
+// ChooseRow selects viewRow alone in src's current view order and scrolls it into view.
+func (g *Grid) ChooseRow(src *Source, viewRow int) {
+	order := g.ViewOrder(src)
+	if viewRow < 0 || viewRow >= len(order) {
+		g.selKey.Set(-1)
+		g.selection.Clear()
+		return
+	}
+	data := order[viewRow]
+	g.selGen++
+	g.selKey.Set(data)
+	g.selection.Replace(data)
+	g.ScrollIntoView(viewRow)
+}
+
+func (g *Grid) viewPos(data int) int {
+	if g.orderPos != nil {
+		if pos, ok := g.orderPos[data]; ok {
+			return pos
+		}
+		return -1
+	}
+	return slices.Index(g.Order, data)
+}
+
+// selCol returns the cursor's source column index (reactive).
+func (g *Grid) selCol() int {
+	if i, err := strconv.Atoi(g.cells.Get().Cursor); err == nil && i >= 0 {
+		return i
+	}
+	return 0
+}
+
+func (g *Grid) selColPeek() int {
+	if i, err := strconv.Atoi(g.cells.Peek().Cursor); err == nil && i >= 0 {
+		return i
+	}
+	return 0
 }
 
 // setCursorCol makes col the chosen cell's column, alone: the table's
 // block of cells collapses to it.
 func (g *Grid) setCursorCol(col int) {
 	g.selGen++
-	g.selCol = col
-	g.List.Cells = ui.ColumnRange{Cursor: colID(col), Anchor: colID(col)}
+	id := colID(col)
+	g.cells.Set(ui.ColumnRange{Cursor: id, Anchor: id})
+}
+
+// RowsElement returns the mounted rows element for external keymap scoping.
+func (g *Grid) RowsElement() ui.Element {
+	if g.table != nil && g.table.Valid() {
+		return g.table.Rows.Element
+	}
+	return ui.Element{}
+}
+
+// FocusRows gives keyboard focus to the mounted rows element.
+func (g *Grid) FocusRows() bool {
+	if g.table != nil && g.table.Valid() {
+		g.table.Rows.Focus()
+		return true
+	}
+	return false
+}
+
+// ScrollTo scrolls the mounted table to viewRow at align, or defers until
+// the table mounts if it is not yet mounted.
+func (g *Grid) ScrollTo(viewRow int, align s.Alignment) {
+	if g.table != nil && g.table.Valid() {
+		g.pendingScrollRow = -1
+		g.table.Rows.ScrollTo(viewRow, align)
+		return
+	}
+	g.pendingScrollRow = viewRow
+	g.pendingScrollAlign = align
+}
+
+// ScrollIntoView scrolls the mounted table as little as shows viewRow.
+func (g *Grid) ScrollIntoView(viewRow int) {
+	g.ScrollTo(viewRow, 0)
+}
+
+// ScrollToEnd scrolls the mounted table to its last row.
+func (g *Grid) ScrollToEnd() {
+	if g.table != nil && g.table.Valid() {
+		g.table.Rows.ScrollToEnd()
+	}
+}
+
+// Visible returns the view row range shown by the mounted table.
+func (g *Grid) Visible() (first, last int) {
+	if g.table != nil && g.table.Valid() {
+		return g.table.Rows.Visible()
+	}
+	return 0, 0
+}
+
+// Cells returns the reactive column selection signal.
+func (g *Grid) Cells() *ui.Signal[ui.ColumnRange] { return g.cells }
+
+func (g *Grid) dragSelecting() bool {
+	return g.table != nil && g.table.Valid() && g.table.Rows.DragSelecting()
 }
 
 // selectedCols are the columns of the block chosen, as indexes in the
 // result, in the order shown: every column shown when whole rows are.
 func (g *Grid) selectedCols(src *Source) []int {
 	var cols []int
-	for _, id := range g.List.SelectedColumns() {
-		if col, ok := colIndex(id, len(src.Cols)); ok && !g.hidden[col] {
-			cols = append(cols, col)
+	if g.table != nil && g.table.Valid() {
+		for _, id := range g.table.SelectedColumns() {
+			if col, ok := colIndex(id, len(src.Cols)); ok && !g.hidden[col] {
+				cols = append(cols, col)
+			}
 		}
+	} else {
+		cols = g.selectedColsUnmounted(src)
 	}
-	if len(cols) == 0 && g.selCol >= 0 && g.selCol < len(src.Cols) {
-		cols = []int{g.selCol}
+	if len(cols) == 0 {
+		if cur := g.selColPeek(); cur >= 0 && cur < len(src.Cols) {
+			cols = []int{cur}
+		}
 	}
 	return cols
 }
 
+func (g *Grid) selectedColsUnmounted(src *Source) []int {
+	c := g.cells.Peek()
+	var vis []int
+	for i := range src.Cols {
+		if !g.hidden[i] && g.pinned[i] {
+			vis = append(vis, i)
+		}
+	}
+	for i := range src.Cols {
+		if !g.hidden[i] && !g.pinned[i] {
+			vis = append(vis, i)
+		}
+	}
+	if c.All {
+		return vis
+	}
+	a, okA := colIndex(c.Anchor, len(src.Cols))
+	b, okB := colIndex(c.Cursor, len(src.Cols))
+	if !okA || !okB {
+		return nil
+	}
+	pa, pb := slices.Index(vis, a), slices.Index(vis, b)
+	if pa < 0 || pb < 0 {
+		return nil
+	}
+	lo, hi := min(pa, pb), max(pa, pb)
+	return slices.Clone(vis[lo : hi+1])
+}
+
 // reset forgets what the grid showed, for a new result.
 func (g *Grid) reset() {
-	g.SelRow = -1
+	g.pendingScrollRow = -1
+	g.selKey.Set(-1)
 	g.setCursorCol(0)
 	g.selection.Clear()
-	g.Order, g.widths, g.widthsCols = nil, nil, nil
+	g.colLayout.Set(ui.TableLayout{})
+	g.Order, g.orderPos, g.widths, g.widthsCols = nil, nil, nil, nil
 	g.invalidateOrder()
 	g.hidden, g.pinned, g.conds = nil, nil, nil
 	g.refsRow, g.refsShown, g.groupRows, g.groupServer, g.valueKey = -1, nil, nil, false, ""
-	g.groupKey, g.groupKeyCols, g.groupList = groupCacheKey{}, nil, ui.ListState{}
+	g.groupKey, g.groupKeyCols = groupCacheKey{}, nil
 	g.gen++
 	// Edits kept for undo name rows by their place: other rows now.
 	g.undoStack, g.redoStack = nil, nil
-	g.editing = nil
+	g.setEditing(nil)
 	if !g.serverSort {
-		g.sort = nil
+		g.sortSig.Set(nil)
 	}
+	g.lastSchema = ""
+	g.bumpSchema()
+	g.bumpRows()
+	g.bumpEdit()
+	g.bumpFilter()
 }
 
 func colID(i int) string { return strconv.Itoa(i) }
@@ -196,237 +467,87 @@ func colIndex(id string, n int) (int, bool) {
 // invalidateOrder forces ViewOrder to recompute on the next call.
 func (g *Grid) invalidateOrder() { g.orderKey = orderCacheKey{} }
 
-// ViewOrder returns the data rows in the order shown, filtered.
-func (g *Grid) ViewOrder(src *Source) []int {
-	inserted := 0
-	if g.edits != nil {
-		inserted = len(g.edits.inserted)
-	}
-	key := orderCacheKey{
-		SourceKey:  src.CacheKey(),
-		inserted:   inserted,
-		filter:     g.Filter,
-		serverSort: g.serverSort,
-	}
-	if g.Order != nil && g.orderKey == key &&
-		sortKeysEqual(g.sort, len(src.Cols), g.orderSort) &&
-		condsEqual(g.conds, g.orderConds) {
-		return g.Order
-	}
-	g.orderKey = key
-	g.orderSort = sortKeys(g.sort, len(src.Cols))
-	g.orderConds = cloneConds(g.conds)
-	g.orderGen++
-	g.Order = g.Order[:0]
-	filter := strings.ToLower(strings.TrimSpace(g.Filter))
-	for i, row := range src.Rows {
-		if filter != "" && !rowMatches(row, filter) || !g.passes(row) {
-			continue
-		}
-		g.Order = append(g.Order, i)
-	}
-	if len(g.orderSort) > 0 && !g.serverSort {
-		slices.SortStableFunc(g.Order, func(x, y int) int {
-			for _, k := range g.orderSort {
-				col, _ := strconv.Atoi(k.Column)
-				c := compareValues(src.Rows[x][col], src.Rows[y][col])
-				if k.Descending {
-					c = -c
-				}
-				if c != 0 {
-					return c
-				}
-			}
-			return 0
-		})
-	}
-	for i := range inserted {
-		g.Order = append(g.Order, len(src.Rows)+i)
-	}
-	if g.Order == nil {
-		g.Order = []int{}
-	}
-	return g.Order
-}
+// View builds the grid.
+func (g *Grid) View(a Host, src *Source) ui.Element {
+	g.lastSchema = schemaSignature(src)
+	g.editSel = ui.NewSelector[gridCell](g.editCell)
+	g.cardCellSel = ui.NewSelector[gridCell](g.cardCell)
 
-// columnWidths sizes the columns to their names and first rows.
-func (g *Grid) columnWidths(src *Source) []float32 {
-	if g.widths != nil && slices.Equal(g.widthsCols, src.Cols) {
-		return g.widths
-	}
-	g.widthsCols = slices.Clone(src.Cols)
-	g.widths = make([]float32, len(src.Cols))
-	for i, col := range src.Cols {
-		n := len([]rune(col.Name)) + 2
-		for r := 0; r < len(src.Rows) && r < 100; r++ {
-			n = max(n, len([]rune(cellText(db.Display(src.Rows[r][i]), 60))))
-		}
-		g.widths[i] = float32(min(max(n*7+28, 72), 380))
-	}
-	return g.widths
-}
+	// Re-normalize column order whenever the user finishes dragging a header
+	// across the frozen/unfrozen boundary.
+	ui.WatchFunc(g.colLayout.Get, func(_, _ ui.TableLayout) {
+		g.normalizeLayoutOrder(len(src.Cols))
+	}, ui.TableLayout.Equal)
 
-// View builds the grid; it returns its table.
-func (g *Grid) View(c *ui.Context, a Host, src *Source) ui.Element {
-	order := g.ViewOrder(src)
-	g.List.Key = func(i int) any { return order[i] }
-	cols, visible := g.tableColumns(src, order)
-	// The theme's accent: the table's own is the tint of its chosen cells.
-	accent := c.Theme().Accent
-	g.List.HeaderCell = func(cell ui.Element, col int) {
-		if col > 0 {
-			g.headerCard(c, src, cell, visible[col-1])
-			g.filterMark(c, src, visible[col-1], accent)
+	// Follow sort changes: Alt+click on a header asks for its card, not a sort;
+	// otherwise notify server-side sort owner or update client-side order.
+	ui.WatchFunc(g.sortSig.Get, func(next, prev []ui.SortOrder) {
+		if slices.Equal(next, prev) {
+			return
 		}
-	}
-	g.List.HeaderMenu = func(m *ui.Menu, col int) {
-		if col > 0 {
-			g.headerMenu(m, a, src, visible[col-1])
-		} else {
-			g.showAllMenu(m)
+		if g.suppressNextSort {
+			g.suppressNextSort = false
+			g.sortSig.Set(prev)
+			return
 		}
-	}
-	sortBefore := g.sort
-	var table ui.Element
-	g.List.RowHeight = widgets.RowHeight(a.Settings().GridFontSize())
-	// A pinch over the grid, which takes its own input, zooms the window.
-	ui.Row(c).Grow(1).AlignItems(ui.Stretch).HandleInput(a.ZoomInput).Children(func() {
-		switch g.mode {
-		case viewRecord:
-			g.recordView(c, a, src, order)
-		case viewText:
-			g.textView(c, a, src, order)
-		default:
-			table = g.tableView(c, a, src, order, cols, visible)
+		g.invalidateOrder()
+		g.bumpRows()
+		if g.onSort != nil {
+			g.onSort(prev)
 		}
+	}, slices.Equal)
+
+	// Quick filter changes recompute view order.
+	ui.Watch(g.Filter.Get, func(_, _ string) {
+		g.invalidateOrder()
+		g.bumpRows()
 	})
-	// Alt+click anywhere in a cell, its padding too, asks for its card:
-	// the click chose the cell. One on a header asks for the header's.
-	if table.PressedInside() && c.Modifiers()&ui.Alt != 0 && !g.headerPressed && g.SelRow >= 0 && g.SelRow < len(order) {
-		if data := order[g.SelRow]; g.selCol >= 0 && g.selCol < len(src.Cols) && g.hasCard(src, data, g.selCol) {
-			g.cardCell, g.cardAsked = gridCell{data, g.selCol}, true
-			c.Invalidate()
-		}
-	}
-	g.headerPressed = false
-	if !slices.Equal(g.sort, sortBefore) && c.Modifiers()&ui.Alt != 0 {
-		// An Alt+click on a header asks for its card, not a sort.
-		g.sort = sortBefore
-	}
-	if !slices.Equal(g.sort, sortBefore) {
-		g.sortChanged = true
-	}
-	g.viewKeys(c, a, src, order, table)
-	return table
+
+	// Global tab shortcut to cycle presentations (⌘`).
+	keymap.OnWhen(keymap.NextPresentation, g.keysActive, func() {
+		g.keysBack = true
+		g.mode.Set((g.mode.Peek() + 1) % 3)
+	})
+
+	row := ui.Row().Style(s.Grow(1), s.Align(s.Stretch))
+	host.AttachZoom(a, row)
+	row.Children(func() {
+		ui.DynamicOn(g.mode.Get, func(mode int) {
+			switch mode {
+			case viewRecord:
+				g.recordView(a, src)
+			case viewText:
+				g.textView(a, src)
+			default:
+				g.tablePresentation(a, src)
+			}
+		})
+	})
+	return row
 }
 
-// tableColumns builds the table's column descriptors (starting with the row
-// number column) and the visible source column indices.
-func (g *Grid) tableColumns(src *Source, order []int) ([]ui.TableColumn, []int) {
-	widths := g.columnWidths(src)
-	cols := make([]ui.TableColumn, 0, len(src.Cols)+1)
-	digits := len(strconv.Itoa(len(order) + 1))
-	cols = append(cols, ui.TableColumn{Title: "#", ID: "#", Width: float32(digits*8 + 18), Fixed: true, Frozen: true, RowHeader: true})
-	visible := make([]int, 0, len(src.Cols))
-	for i, col := range src.Cols {
-		if g.hidden[i] {
-			continue
-		}
-		visible = append(visible, i)
-		// Numbers line up on the right, digit under digit, to compare by
-		// their length; their header with them.
-		align := ui.Start
-		if g.numericColumn(src, i) {
-			align = ui.End
-		}
-		cols = append(cols, ui.TableColumn{Title: col.Name, ID: colID(i), Width: widths[i], MinWidth: 40, Align: align, Sortable: true, Frozen: g.pinned[i]})
-	}
-	return cols, visible
-}
-
-func (g *Grid) cell(c *ui.Context, a Host, src *Source, data, col int) {
-	pal := widgets.PaletteOf(c)
-	t := c.Theme()
-	if e := g.editing; e != nil && e.row == data && e.col == col {
-		in := ui.TextInputBase(c, &e.value).Font(widgets.MonoFont).FontSize(widgets.TextSmall).FillWidth().Padding(1, 4).
-			Background(t.Background).Border(1, t.Focus).Radius(3).Label("Cell value")
-		if !e.focused {
-			in.AutoFocus().Focus()
-		}
-		switch {
-		case in.Shortcut(0, ui.KeyEscape):
-			g.editing, g.keysBack = nil, true
-		case in.Submitted():
-			g.commitEdit(src, true)
-			g.keysBack = true
-		case e.focused && !in.Focused():
-			g.commitEdit(src, false)
-		}
-		if in.Focused() {
-			e.focused = true
+func (g *Grid) focusActiveRows() {
+	if g.mode.Peek() == viewRecord {
+		if g.recTable != nil && g.recTable.Valid() {
+			g.recTable.Rows.Focus()
 		}
 		return
 	}
-	v, changed := g.value(src, data, col)
-	box := ui.Box(c).FillWidth().Padding(0, 2)
-	if g.numericColumn(src, col) {
-		box.AlignItems(ui.End)
-	}
-	if fill := g.cellFill(src, pal, data, col, changed); fill != (ui.Color{}) {
-		// The whole cell, past the table's padding around this box, which
-		// the cell clips; under the text. A changed one has a bar along
-		// its edge too, which shows on a chosen cell.
-		padX := t.Space(2.5)
-		box.Draw(func(p *ui.Painter, r ui.Rect) {
-			cell := ui.Rect{X: r.X - padX, Y: r.Y - 40, W: r.W + 2*padX, H: r.H + 80}
-			p.Fill(cell, fill, 0)
-			if changed {
-				p.Fill(ui.Rect{X: cell.X, Y: cell.Y, W: 2, H: cell.H}, pal.Modified.Alpha(1), 0)
-			}
-		})
-	}
-	null, muted := pal.Null, pal.Muted
-	shown := ""
-	box.Children(func() {
-		var txt ui.Element
-		switch {
-		case v == unset || v == db.Default:
-			txt = ui.Text(c, "DEFAULT").TextColor(null).Italic()
-		case v == nil:
-			txt = ui.Text(c, a.Settings().ViewFormat.Format(nil)).TextColor(null).Italic()
-		case g.isMasked(col):
-			txt = ui.Text(c, MaskedText).TextColor(muted)
-		default:
-			if typed, ok := v.(db.Typed); ok {
-				v = string(typed)
-			}
-			shown = cellText(a.Settings().ViewFormat.Format(v), cellTextRunes)
-			txt = ui.Text(c, shown).FontFeatures("tnum")
-		}
-		txt.SingleLine().FontSize(a.Settings().GridFontSize())
-		if g.edits != nil && g.edits.deleted[data] {
-			txt.Strikethrough()
-		}
-	})
-	g.cellCard(c, a, src, box, data, col, v, shown)
-	// The row takes the click and chooses, as the table does; the cell
-	// only hears of a double click on it. One that edits submits the table,
-	// which starts the edit.
-	if box.RowDoubleClicked() && (g.edits == nil || g.columnReadOnly(col) != "") {
-		g.setCursorCol(col)
-		g.ShowValue = true
-	}
+	g.FocusRows()
 }
 
 func (g *Grid) selectedRows(src *Source) []int {
 	var rows []int
-	for _, r := range g.ViewOrder(src) {
-		if g.selection.Has(r) {
+	order := g.ViewOrder(src)
+	for _, r := range order {
+		if g.selection.PeekHas(r) {
 			rows = append(rows, r)
 		}
 	}
-	if len(rows) == 0 && g.SelRow >= 0 && g.SelRow < len(g.Order) {
-		rows = []int{g.Order[g.SelRow]}
+	if len(rows) == 0 {
+		if sel := g.selRowPeek(); sel >= 0 && sel < len(order) {
+			rows = []int{order[sel]}
+		}
 	}
 	return rows
 }
@@ -455,27 +576,3 @@ func (g *Grid) copySelection(src *Source, f export.Format, header bool) string {
 // wholeRow is the column a row number's menu passes: none, for the items
 // that act on whole rows only.
 const wholeRow = -1
-
-// cellFill is the fill under a cell: a pending edit's, else the tint set
-// from outside the grid, else its row's colour rule; none is zero.
-func (g *Grid) cellFill(src *Source, pal *widgets.Palette, data, col int, changed bool) ui.Color {
-	if g.edits != nil {
-		switch {
-		case data >= len(src.Rows):
-			return pal.Inserted
-		case g.edits.deleted[data]:
-			return pal.Deleted
-		case changed:
-			return pal.Modified
-		}
-	}
-	if g.tint != nil {
-		if fill, ok := g.tint(data, col, pal); ok {
-			return fill
-		}
-	}
-	if color, ok := g.rowColor(src, data); ok {
-		return ui.Hex(color).Alpha(0.45)
-	}
-	return ui.Color{}
-}

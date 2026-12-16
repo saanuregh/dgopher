@@ -3,13 +3,14 @@ package app
 import (
 	"fmt"
 	"path"
-	"slices"
 	"strings"
 
 	"dgopher/internal/connection"
+	"dgopher/internal/keymap"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -143,17 +144,18 @@ func (a *App) navShown(n navNode) []navNode {
 	return a.navKeep(kids)
 }
 
-// navFilterSync takes up the text typed, before the trees are built: the
-// nodes above each match are opened, so that it shows, from the trees as
-// open as they were before the filter; cleared, they are that again, and
-// the row chosen meanwhile is brought into view.
+// navFilterSync takes up the text typed: the nodes above each match are
+// opened, so that it shows, from the trees as open as they were before the
+// filter; cleared, they are that again, and the row chosen meanwhile is
+// brought into view.
 func (a *App) navFilterSync() {
 	if a.nav.holds == nil {
 		a.nav.holds = map[navNode]bool{}
 	}
-	clear(a.nav.holds) // what a node holds is asked again each frame
-	a.storageFilterSync(strings.TrimSpace(a.nav.filter))
-	needle := strings.ToLower(strings.TrimSpace(a.nav.filter))
+	clear(a.nav.holds)
+	raw := a.nav.filter.Peek()
+	a.storageFilterSync(strings.TrimSpace(raw))
+	needle := strings.ToLower(strings.TrimSpace(raw))
 	if needle == a.nav.needle {
 		return
 	}
@@ -161,7 +163,7 @@ func (a *App) navFilterSync() {
 	if a.nav.needle == "" {
 		a.nav.openBefore = nil
 		for _, pane := range panes {
-			a.nav.openBefore = slices.AppendSeq(a.nav.openBefore, pane.tree.Open.All())
+			a.nav.openBefore = append(a.nav.openBefore, pane.open.PeekKeys()...)
 		}
 	}
 	// The row chosen under the filter, in the pane that had the keys.
@@ -170,8 +172,9 @@ func (a *App) navFilterSync() {
 		chosen = &n
 	}
 	a.nav.needle = needle
+	a.nav.needleSig.Set(needle)
 	for _, pane := range panes {
-		pane.tree.Open.Clear()
+		pane.open.Clear()
 	}
 	for _, n := range a.nav.openBefore {
 		a.nav.expand(n)
@@ -180,6 +183,7 @@ func (a *App) navFilterSync() {
 		a.nav.openBefore = nil
 		if chosen != nil {
 			a.nav.revealNode(chosen)
+			a.bumpReveal()
 		}
 		return
 	}
@@ -220,39 +224,77 @@ func (a *App) navPickMatch() {
 	panes := a.nav.panes()
 	for _, i := range [2]int{1, 0} {
 		pane := panes[i]
-		for r := range pane.tree.Rows() {
-			n := pane.tree.Item(r)
+		for r := range pane.Rows() {
+			n := pane.Item(r)
 			if n.kind != nodeColumn && strings.Contains(strings.ToLower(a.navName(n)), a.nav.needle) {
-				*pane.row = r
-				pane.tree.List.ScrollIntoView(r)
-				a.nav.inFiles = i == 1
+				pane.selectNode(n)
+				a.nav.setInFiles(i == 1)
 				return
 			}
 		}
 	}
 }
 
+var navMatchStyle = style.Of(
+	style.Underline(true),
+	style.DecorationColor(style.Palette.Warning),
+	style.DecorationThickness(2),
+	style.UnderlineOffset(3),
+)
+
+func navMatchAt(name, needle string) int {
+	low := strings.ToLower(name)
+	// A name whose lower case is another length cannot be cut by it.
+	if needle != "" && len(low) == len(name) {
+		return strings.Index(low, needle)
+	}
+	return -1
+}
+
+func navMatchSpans(name, needle string) []ui.Span {
+	at := navMatchAt(name, needle)
+	if at < 0 {
+		return []ui.Span{{Text: name}}
+	}
+	end := at + len(needle)
+	return []ui.Span{
+		{Text: name[:at]},
+		{Text: name[at:end], Style: navMatchStyle},
+		{Text: name[end:]},
+	}
+}
+
+func navNameTextOf[V ui.StringValue](a *App, name V, read func() string) ui.Element {
+	box := ui.Row().Style(style.MinWidth(0), style.Align(style.Center))
+	box.Children(func() {
+		ui.DynamicOn(func() bool {
+			return navMatchAt(read(), a.nav.needleSig.Get()) >= 0
+		}, func(matched bool) {
+			if !matched {
+				ui.Text(name).Style(style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+				return
+			}
+			ui.Spans(func() []ui.Span {
+				return navMatchSpans(read(), a.nav.needleSig.Get())
+			}).Label(name).Style(style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+		})
+	})
+	return box
+}
+
 // navNameText is a row's name, with the letters the filter matched
 // underlined in the warning's color: why the row shows reads at a glance.
 // A line and not a background, which is as tall as the row's text and
-// reads as heavy as the chosen row's tint.
-func (a *App) navNameText(c *ui.Context, name string) ui.Element {
-	needle := a.nav.needle
-	low := strings.ToLower(name)
-	at := -1
-	// A name whose lower case is another length cannot be cut by it.
-	if needle != "" && len(low) == len(name) {
-		at = strings.Index(low, needle)
-	}
-	if at < 0 {
-		return ui.Text(c, name)
-	}
-	end := at + len(needle)
-	return ui.RichText(c,
-		ui.Span{Text: name[:at]},
-		ui.Span{Text: name[at:end], Underline: true, DecorationColor: c.Theme().Warning, DecorationThickness: 2, UnderlineOffset: 3},
-		ui.Span{Text: name[end:]},
-	).Label(name)
+// reads as heavy as the chosen row's tint. Plain ui.Text is used whenever
+// there is no match so ui.Spans's pointer handler does not block tree row
+// drags.
+func (a *App) navNameText(name string) ui.Element {
+	return navNameTextOf(a, name, func() string { return name })
+}
+
+// navNameTextFn is navNameText for a row whose name changes reactively.
+func (a *App) navNameTextFn(name func() string) ui.Element {
+	return navNameTextOf(a, name, name)
 }
 
 // navCount is the count beside a heading of n things: nothing for none,
@@ -287,39 +329,51 @@ func (a *App) navShownUnder(heading navNode) int {
 
 // navFilterBox is the navigator's filter, under its bar: ↵ opens the row
 // chosen, ↓ goes on to its pane, Esc clears it.
-func (a *App) navFilterBox(c *ui.Context) {
-	ui.Row(c).Padding(0, 8, 6, 8).Children(func() {
-		in := widgets.SearchBox(c, &a.nav.filter, "Filter by name", 0).Label("Filter the navigator").
+func (a *App) navFilterBox(w *window) {
+	ui.Row().Style(style.Padding(0, 8, 6, 8)).Children(func() {
+		in := widgets.SearchBox(a.nav.filter, "Filter by name", 0)
+		in.Label("Filter the navigator").
 			Tooltip("Show the connections, tables, files, dashboards and models whose names hold what you type")
-		// The match chosen is in the pane navPickMatch found it in.
-		pane := a.nav.panes()[b2i(a.nav.inFiles)]
-		switch n, ok := pane.chosen(); {
-		case ok && in.Submitted():
-			a.activate(n)
-		case in.Shortcut(0, ui.KeyDown):
+		keymap.InterceptPending(in.Element)
+		in.OnSubmit(func() {
+			// The match chosen is in the pane navPickMatch found it in.
+			pane := a.nav.panes()[b2i(a.nav.inFiles)]
+			if n, ok := pane.chosen(); ok {
+				a.activate(n)
+			}
+		})
+		in.OnShortcut(0, ui.KeyDown, func() {
 			// To the pane of the match chosen; with nothing typed, to
 			// the one under the box, the files'.
-			a.current.focusWant = [2]host.FocusTarget{host.FocusNav, host.FocusNavFiles}[b2i(a.nav.inFiles || a.nav.needle == "")]
-		}
-		if a.current.focusWant == host.FocusNavFilter && in.Focus().Focused() {
-			a.current.focusWant = host.FocusNone
-		}
+			w.requestFocus([2]host.FocusTarget{host.FocusNav, host.FocusNavFiles}[b2i(a.nav.inFiles || a.nav.needle == "")])
+		})
+		host.OnFocusTarget(a, host.FocusNavFilter, func() bool {
+			in.Focus()
+			return true
+		})
 	})
 }
 
 // navNoMatch says that the filter leaves nothing, what it did not search,
 // and the way out: in place of the two panes, which have no rows to show.
-func (a *App) navNoMatch(c *ui.Context) {
-	pal := widgets.PaletteOf(c)
-	ui.Column(c).Padding(28, 16, 16, 16).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, widgets.IconSearch).FontSize(widgets.IconLarge).TextColor(pal.Muted).Margin(0, 0, 4, 0)
-		ui.Text(c, "No matches for “"+strings.TrimSpace(a.nav.filter)+"”").TextAlign(ui.Center)
-		ui.Text(c, a.navUnsearched()).FontSize(widgets.TextSmall).TextColor(pal.Muted).TextAlign(ui.Center)
-		ui.Row(c).Gap(8).Margin(6, 0, 0, 0).Children(func() {
-			if ui.Button(c, "Clear Filter").Clicked() {
-				a.nav.filter = ""
+func (a *App) navNoMatch() {
+	ui.Column().Style(style.Padding(28, 16, 16, 16), style.Gap(6), style.Align(style.Center)).Children(func() {
+		ui.Icon(widgets.IconSearch).Style(style.FontSize(widgets.IconLarge), style.TextColor(widgets.MutedColor()), style.Margin(0, 0, 4, 0))
+		ui.Text(func() string {
+			return "No matches for “" + strings.TrimSpace(a.nav.filter.Get()) + "”"
+		}).Style(style.TextAlign(style.Center))
+		ui.Text(func() string {
+			a.connsVer.Get()
+			for _, cn := range a.conns {
+				a.TrackConn(cn)
 			}
-			widgets.Keycap(c, "Esc")
+			return a.navUnsearched()
+		}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.TextAlign(style.Center))
+		ui.Row().Style(style.Gap(8), style.Margin(6, 0, 0, 0)).Children(func() {
+			ui.Button("Clear Filter").OnClick(func() {
+				a.nav.filter.Set("")
+			})
+			widgets.Keycap("Esc")
 		})
 	})
 }

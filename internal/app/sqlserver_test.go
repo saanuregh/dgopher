@@ -28,7 +28,7 @@ func sqlserverApp(t *testing.T) (*App, *ui.Tester, *connection.Conn) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "ss", Name: "ss", Engine: db.SQLServer, Host: servers.Host, Port: servers.SQLServer.Port, User: servers.SQLServer.User, Password: servers.SQLServer.Password,
 		Database: servers.SQLServer.Database, Env: db.Development})
-	tt := testutil.NewTester(a.view, 1300, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1300, 800)
 	connectNow(t, a, tt, cn)
 	return a, tt, cn
 }
@@ -50,29 +50,36 @@ func TestSQLServerUsersTab(t *testing.T) {
 	a.openUsers(cn)
 	testutil.WaitFor(t, tt, "the users", func() bool {
 		ut, ok := a.ActiveTab().(*usersTab)
-		return ok && !ut.loading && len(ut.accounts) > 0
+		return ok && !ut.loading.Peek() && len(ut.accounts) > 0
 	})
 	ut := a.ActiveTab().(*usersTab)
 	agree := func(what string) {
 		t.Helper()
-		testutil.WaitFor(t, tt, what+" confirmation", func() bool { return a.confirm != nil })
-		if strings.Contains(a.confirm.Preview, secret) {
-			t.Fatalf("the confirmation shows the password: %s", a.confirm.Preview)
+		testutil.WaitFor(t, tt, what+" confirmation", func() bool { return a.confirm.Peek() != nil })
+		if strings.Contains(a.confirm.Peek().Preview, secret) {
+			t.Fatalf("the confirmation shows the password: %s", a.confirm.Peek().Preview)
 		}
-		a.confirm.OnConfirm()
-		a.confirm = nil
+		a.confirm.Peek().OnConfirm()
+		a.confirm.Clear()
 	}
 	ut.openForm(formNewUser)
-	ut.form.name, ut.form.password, ut.form.repeated = "dgopher_it_grace", secret, secret
-	ut.submit(ut.form)
+	f := ut.form.Peek()
+	f.name.Set("dgopher_it_grace")
+	f.password.Set(secret)
+	f.repeated.Set(secret)
+	ut.submit(f)
 	agree("create")
-	testutil.WaitFor(t, tt, "the new user", func() bool { return !ut.loading && ut.sel >= 0 && ut.accounts[ut.sel].Name == "dgopher_it_grace" })
-	if acc := ut.accounts[ut.sel]; acc.User != "dgopher_it_grace" || acc.Role {
+	testutil.WaitFor(t, tt, "the new user", func() bool {
+		return !ut.loading.Peek() && ut.sel.Peek() >= 0 && ut.accounts[ut.sel.Peek()].Name == "dgopher_it_grace"
+	})
+	if acc := ut.accounts[ut.sel.Peek()]; acc.User != "dgopher_it_grace" || acc.Role {
 		t.Fatalf("listed %+v", acc)
 	}
 	ut.openForm(formGrant)
-	ut.form.schema, ut.form.table = "dbo", "it_orders_users"
-	ut.submit(ut.form)
+	f = ut.form.Peek()
+	f.schema.Set("dbo")
+	f.table.Set("it_orders_users")
+	ut.submit(f)
 	agree("grant")
 	const priv = "GRANT SELECT ON [dbo].[it_orders_users]"
 	testutil.WaitFor(t, tt, "the privilege", func() bool { return tt.HasText(priv) })
@@ -80,13 +87,13 @@ func TestSQLServerUsersTab(t *testing.T) {
 		t.Fatal(err)
 	}
 	agree("revoke")
-	testutil.WaitFor(t, tt, "the revoke", func() bool { return !ut.loading && !tt.HasText(priv) })
+	testutil.WaitFor(t, tt, "the revoke", func() bool { return !ut.loading.Peek() && !tt.HasText(priv) })
 	if err := tt.Click("Drop…"); err != nil {
 		t.Fatal(err)
 	}
 	agree("drop")
 	testutil.WaitFor(t, tt, "the drop", func() bool {
-		return !ut.loading && !slices.ContainsFunc(ut.accounts, func(acc db.Account) bool { return acc.Name == "dgopher_it_grace" })
+		return !ut.loading.Peek() && !slices.ContainsFunc(ut.accounts, func(acc db.Account) bool { return acc.Name == "dgopher_it_grace" })
 	})
 	events, _ := a.projects[0].Audit.Read(0, true)
 	for _, e := range events {
@@ -109,26 +116,26 @@ func TestSQLServerBackupDialog(t *testing.T) {
 	defer drop()
 	mustExec(t, cn.DB(), "CREATE DATABASE ["+name+"]", "CREATE TABLE ["+name+"].dbo.t (id int PRIMARY KEY)", "INSERT INTO ["+name+"].dbo.t VALUES (1)")
 	a.openBackup(cn, name, false)
-	b := a.dialogSlots.backup
+	b := a.dialogSlots.backup.Peek()
 	formats, _ := backupRules(db.SQLServer)
-	b.format = slices.Index(formats, db.BackupServerFile)
+	b.format.Set(slices.Index(formats, db.BackupServerFile))
 	tt.Frame()
 	if !tt.HasText("File on the server") || tt.HasText("Choose…") {
 		t.Fatalf("the server's path is not typed: %q", tt.Texts())
 	}
-	b.path = name + ".bak"
+	b.path.Set(name + ".bak")
 	a.startBackup(b)
-	testutil.WaitFor(t, tt, "the question", func() bool { return a.confirm != nil || !b.running })
-	if a.confirm == nil {
-		t.Fatalf("not asked: %q", b.err)
+	testutil.WaitFor(t, tt, "the question", func() bool { return a.confirm.Peek() != nil || !b.running.Peek() })
+	if a.confirm.Peek() == nil {
+		t.Fatalf("not asked: %q", b.err.Peek())
 	}
-	a.confirm.OnConfirm()
-	a.confirm = nil
-	testutil.WaitFor(t, tt, "the backup", func() bool { return !b.running })
-	if b.err != "" || !b.done {
-		t.Fatalf("backup: %q", b.err)
+	a.confirm.Peek().OnConfirm()
+	a.confirm.Clear()
+	testutil.WaitFor(t, tt, "the backup", func() bool { return !b.running.Peek() })
+	if b.err.Peek() != "" || !b.done.Peek() {
+		t.Fatalf("backup: %q", b.err.Peek())
 	}
-	b.open = false
+	b.open.Set(false)
 	tt.Frame()
 	mustExec(t, cn.DB(), "INSERT INTO ["+name+"].dbo.t VALUES (2)")
 	// The restore would end an editor's transaction: it is refused while
@@ -138,26 +145,26 @@ func TestSQLServerBackupDialog(t *testing.T) {
 	q.Run(query.RunScript)
 	testutil.WaitFor(t, tt, "the editor's transaction", func() bool { return q.OpenTx() })
 	a.openBackup(cn, name, true)
-	b = a.dialogSlots.backup
-	b.path = name + ".bak"
+	b = a.dialogSlots.backup.Peek()
+	b.path.Set(name + ".bak")
 	a.startBackup(b)
-	if a.confirm != nil || !strings.Contains(b.err, "transaction") || !q.OpenTx() {
-		t.Fatalf("asked %v, error %q, transaction open %v", a.confirm != nil, b.err, q.OpenTx())
+	if a.confirm.Peek() != nil || !strings.Contains(b.err.Peek(), "transaction") || !q.OpenTx() {
+		t.Fatalf("asked %v, error %q, transaction open %v", a.confirm.Peek() != nil, b.err.Peek(), q.OpenTx())
 	}
 	rolledBack := false
 	q.FinishTx(false, func(error) { rolledBack = true })
 	testutil.WaitFor(t, tt, "the rollback", func() bool { return rolledBack && !q.OpenTx() })
-	b.err = ""
+	b.err.Set("")
 	a.startBackup(b)
-	testutil.WaitFor(t, tt, "the question", func() bool { return a.confirm != nil || b.err != "" })
-	if a.confirm == nil {
-		t.Fatalf("not asked: %q", b.err)
+	testutil.WaitFor(t, tt, "the question", func() bool { return a.confirm.Peek() != nil || b.err.Peek() != "" })
+	if a.confirm.Peek() == nil {
+		t.Fatalf("not asked: %q", b.err.Peek())
 	}
-	a.confirm.OnConfirm()
-	a.confirm = nil
-	testutil.WaitFor(t, tt, "the restore", func() bool { return !b.running && (b.done || b.err != "") })
-	if b.err != "" {
-		t.Fatalf("restore: %q", b.err)
+	a.confirm.Peek().OnConfirm()
+	a.confirm.Clear()
+	testutil.WaitFor(t, tt, "the restore", func() bool { return !b.running.Peek() && (b.done.Peek() || b.err.Peek() != "") })
+	if b.err.Peek() != "" {
+		t.Fatalf("restore: %q", b.err.Peek())
 	}
 	if n := queryInt(t, cn.DB(), "SELECT count(*) FROM ["+name+"].dbo.t"); n != 1 {
 		t.Fatalf("%d rows after the restore", n)
@@ -178,8 +185,8 @@ func TestSQLServerCopyTables(t *testing.T) {
 	defer drop()
 	mustExec(t, lite.DB(), `CREATE TABLE it_copy_items (id INTEGER PRIMARY KEY, name TEXT, price REAL, sold BOOLEAN, at DATE, raw BLOB)`,
 		`INSERT INTO it_copy_items VALUES (1, 'pen''s', 1.5, 1, '2026-01-31', x'0102'), (2, 'ink', NULL, 0, NULL, NULL)`)
-	if x := copyTables(t, a, tt, lite, "main", []string{"it_copy_items"}, ss, "dbo", copyCreate); x.err != "" {
-		t.Fatal(x.err)
+	if x := copyTables(t, a, tt, lite, "main", []string{"it_copy_items"}, ss, "dbo", copyCreate); x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
 	var name, at string
 	var price float64
@@ -189,8 +196,8 @@ func TestSQLServerCopyTables(t *testing.T) {
 		name != "pen's" || price != 1.5 || !sold || at != "2026-01-31" || string(raw) != "\x01\x02" {
 		t.Fatalf("copied into SQL Server %q %v %v %q %v: %v", name, price, sold, at, raw, err)
 	}
-	if x := copyTables(t, a, tt, ss, "dbo", []string{"it_copy_items"}, duck, "main", copyCreate); x.err != "" {
-		t.Fatal(x.err)
+	if x := copyTables(t, a, tt, ss, "dbo", []string{"it_copy_items"}, duck, "main", copyCreate); x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
 	if err := duck.DB().SQL.QueryRow(`SELECT name, price, sold, CAST("at" AS VARCHAR), raw FROM it_copy_items WHERE id = 1`).Scan(&name, &price, &sold, &at, &raw); err != nil ||
 		name != "pen's" || price != 1.5 || !sold || at != "2026-01-31" || string(raw) != "\x01\x02" {
@@ -215,8 +222,8 @@ func TestSQLServerFill(t *testing.T) {
 			code nvarchar(40) NOT NULL UNIQUE, level tinyint, paid bit NOT NULL, total money, ref uniqueidentifier, placed datetimeoffset(7),
 			note nvarchar(max), ver rowversion, twice AS id * 2, bin varbinary(16) NOT NULL)`)
 	x := fillTable(t, a, tt, cn, "dbo", "it_fill_orders", "50", nil)
-	if x.err != "" {
-		t.Fatal(x.err)
+	if x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
 	if n := queryInt(t, cn.DB(), "SELECT count(*) FROM dbo.it_fill_orders WHERE customer_id IN (1, 2) AND level BETWEEN 0 AND 100"); n != 50 {
 		t.Fatalf("%d rows", n)
@@ -241,9 +248,9 @@ func TestSQLServerImportNewTable(t *testing.T) {
 	drop := func() { cn.DB().SQL.Exec("DROP TABLE IF EXISTS dbo.it_orders_import") }
 	drop()
 	defer drop()
-	x := importNew(t, a, tt, cn, "dbo", path, func(x *importState) { x.table = "it_orders_import" })
-	if x.err != "" {
-		t.Fatal(x.err)
+	x := importNew(t, a, tt, cn, "dbo", path, func(x *importState) { x.table.Set("it_orders_import") })
+	if x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
 	var n int
 	var note string
@@ -263,9 +270,9 @@ func TestSQLServerActivity(t *testing.T) {
 		if i > 0 {
 			at.showPage(i)
 		}
-		testutil.WaitFor(t, tt, page.Name, func() bool { return !at.loading && (at.src.Cols != nil || at.err != "") })
-		if at.err != "" {
-			t.Fatalf("%s: %s", page.Name, at.err)
+		testutil.WaitFor(t, tt, page.Name, func() bool { return !at.loading.Peek() && (at.src.Cols != nil || at.err.Peek() != "") })
+		if at.err.Peek() != "" {
+			t.Fatalf("%s: %s", page.Name, at.err.Peek())
 		}
 	}
 	if _, err := os.Stat(filepath.Join(a.projects[0].Dir, "queries")); err == nil {

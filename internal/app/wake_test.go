@@ -64,7 +64,7 @@ func TestWakeKeepsLiveConnection(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, unreachable)
 	connectedTo(cn, sqliteStore(t))
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	gen, store, notes := cn.Generation, cn.Store, len(a.notes.list)
 	a.checkConnectionsAfterWake()
 	settle(t, a, tt)
@@ -83,7 +83,7 @@ func TestWakeReconnectFailureOnlyNotifies(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, unreachable)
 	connectedTo(cn, deadStore(t))
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	q := newAppEditor(t, a, tt, cn, "SELECT 1")
 	connects := countEvents(t, a, cn, audit.KindConnect)
 	a.checkConnectionsAfterWake()
@@ -115,7 +115,7 @@ func TestWakeReconnectsDeadIdleConnection(t *testing.T) {
 	testutil.Integration(t)
 	a := newTestApp(t)
 	cn := addConn(a, testutil.PGConfig())
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	connectNow(t, a, tt, cn)
 	q := newAppEditor(t, a, tt, cn, "SELECT 1")
 	runAt(t, tt, q, "SELECT", query.RunStatement)
@@ -264,7 +264,7 @@ func TestWakeReportsRunningJob(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, unreachable)
 	connectedTo(cn, deadStore(t))
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	cancelled := make(chan struct{})
 	finish := a.StartJob(cn, "Waiting: stopping it loses nothing.", func() { close(cancelled) })
 	t.Cleanup(finish)
@@ -299,7 +299,7 @@ func TestWakePasswordCommandNotifies(t *testing.T) {
 	cfg.PasswordCommand = "touch " + ran
 	cn := addConn(a, cfg)
 	connectedTo(cn, deadStore(t))
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.checkConnectionsAfterWake()
 	testutil.WaitFor(t, tt, "the connection to fail", func() bool { return cn.Status == connection.StatusFailed })
 	settle(t, a, tt)
@@ -336,7 +336,7 @@ func TestWakeNeedsPasswordNotifies(t *testing.T) {
 	cfg.AskPassword = true
 	cn := addConn(a, cfg)
 	connectedTo(cn, deadStore(t))
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.checkConnectionsAfterWake()
 	testutil.WaitFor(t, tt, "the connection to fail", func() bool { return cn.Status == connection.StatusFailed })
 	settle(t, a, tt)
@@ -359,12 +359,12 @@ func TestWakeNeedsTrustNotifies(t *testing.T) {
 	cn := addConn(a, unreachable)
 	connectedTo(cn, deadStore(t))
 	a.settings.TrustedShared, a.settings.TrustedDetails = nil, nil
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.checkConnectionsAfterWake()
 	testutil.WaitFor(t, tt, "the connection to fail", func() bool { return cn.Status == connection.StatusFailed })
 	settle(t, a, tt)
-	if a.confirm != nil || len(a.flows) > 0 || a.frontAlert() != nil {
-		t.Fatalf("confirm %v, surface %d, alert %v", a.confirm != nil, len(a.flows), a.frontAlert())
+	if a.confirm.Peek() != nil || len(a.flows) > 0 || a.frontAlert() != nil {
+		t.Fatalf("confirm %v, surface %d, alert %v", a.confirm.Peek() != nil, len(a.flows), a.frontAlert())
 	}
 	n := a.notes.list[len(a.notes.list)-1]
 	if !strings.HasPrefix(n.title, "Reconnect pg: ") || !slices.Contains(actionLabels(n), "Reconnect") {
@@ -377,14 +377,15 @@ func TestWakeResetsIdleClocks(t *testing.T) {
 	t.Parallel()
 	a, tt, q, _ := txApp(t, 60)
 	cn := q.Conn
-	slept := a.now.Add(-time.Hour)
+	slept := a.Now().Add(-time.Hour)
 	q.Times().Used, cn.HeldAt = slept, slept
+	woke := a.Now()
 	a.checkConnectionsAfterWake()
 	tt.Frame()
-	if !q.Times().Used.Equal(a.now) || !cn.HeldAt.Equal(a.now) {
-		t.Fatalf("transaction used %v, connection held %v, now %v", q.Times().Used, cn.HeldAt, a.now)
+	if q.Times().Used.Before(woke) || cn.HeldAt.Before(woke) {
+		t.Fatalf("transaction used %v, connection held %v, woke %v", q.Times().Used, cn.HeldAt, woke)
 	}
-	if a.idleWarn != nil {
+	if a.idleWarn.Peek() != nil {
 		t.Fatal("the idle warning showed for the sleep")
 	}
 	if !q.OpenTx() || cn.Status != connection.StatusConnected {
@@ -397,7 +398,7 @@ func TestWakeResetsIdleClocks(t *testing.T) {
 func TestBackOnlineKeepsIdleClocks(t *testing.T) {
 	t.Parallel()
 	a, tt, q, _ := txApp(t, 3600)
-	slept := a.now.Add(-time.Minute)
+	slept := a.Now().Add(-time.Minute)
 	q.Times().Used = slept
 	a.setOnline(false)
 	a.setOnline(true)
@@ -433,7 +434,7 @@ func TestIntegrationWakeAsksForLostTransaction(t *testing.T) {
 	fastWakeChecks(t, 10*time.Millisecond)
 	a := newTestApp(t)
 	cn := addConn(a, testutil.PGConfig())
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	connectNow(t, a, tt, cn)
 	q := newAppEditor(t, a, tt, cn, "BEGIN")
 	runAt(t, tt, q, "BEGIN", query.RunStatement)
@@ -465,7 +466,7 @@ func TestIntegrationWakeKeepsLiveRedis(t *testing.T) {
 	rs := redisserver.Get(t)
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "rd", Name: "rd", Engine: db.Engine(rs.Engine), Host: redisserver.Host, Port: rs.Port})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	connectNow(t, a, tt, cn)
 	gen, notes := cn.Generation, len(a.notes.list)
 	a.checkConnectionsAfterWake()

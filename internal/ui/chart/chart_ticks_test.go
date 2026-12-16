@@ -52,21 +52,22 @@ func TestNiceTicksBoundedForAnyFiniteRange(t *testing.T) {
 // draws the rest.
 func TestChartIgnoresNonFiniteValues(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	src := &Source{Cols: []db.ColumnInfo{{Name: "x", Type: "FLOAT8"}, {Name: "y", Type: "FLOAT8"}}}
 	for i, v := range []float64{math.NaN(), math.Inf(1), 3, math.Inf(-1), 5} {
 		src.Rows = append(src.Rows, []any{float64(i), v})
 	}
 	src.Rows = append(src.Rows, []any{math.NaN(), 7.0})
-	for kind := range chartKinds {
-		s := Chart{}
-		tt := testutil.NewTester(func(c *ui.Context) {
-			if s.colsOf == "" {
-				s.detect(src)
-				s.kind = kind
-			}
-			View(c, &s, src)
-		}, 600, 300)
-		tt.Frame()
+	for kind, name := range chartKinds {
+		t.Run(name, func(t *testing.T) {
+			s := Chart{}
+			s.detect(src)
+			s.kind.Set(kind)
+			tt := testutil.NewTester(t, func() {
+				View(&s, src)
+			}, 600, 300)
+			tt.Frame()
+		})
 	}
 	s := Chart{}
 	s.detect(src)
@@ -93,6 +94,7 @@ func hasNonFiniteText(s string) bool {
 // rendered text.
 func TestChartExtremeFiniteRanges(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 
 	// fmtNumber never formats NaN or ±Inf as "NaN" / "+InfB".
 	for _, v := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
@@ -205,27 +207,27 @@ func TestChartExtremeFiniteRanges(t *testing.T) {
 		Cols: []db.ColumnInfo{{Name: "x", Type: "FLOAT8"}, {Name: "y", Type: "FLOAT8"}},
 		Rows: [][]any{{1e17, 1e17}, {1e17, 1e17}},
 	}
-	for _, src := range []*Source{pieOverflow, wideSigned, highULP} {
+	for si, src := range []*Source{pieOverflow, wideSigned, highULP} {
 		for kind, name := range chartKinds {
-			s := Chart{}
-			tt := testutil.NewTester(func(c *ui.Context) {
-				if s.colsOf == "" {
-					s.detect(src)
-					s.kind = kind
+			t.Run(fmt.Sprintf("%d/%s", si, name), func(t *testing.T) {
+				s := Chart{}
+				s.detect(src)
+				s.kind.Set(kind)
+				tt := testutil.NewTester(t, func() {
+					View(&s, src)
+				}, 700, 360)
+				tt.Frame()
+				for _, txt := range tt.Texts() {
+					if hasNonFiniteText(txt) {
+						t.Errorf("%s rendered non-finite text %q", name, txt)
+					}
 				}
-				View(c, &s, src)
-			}, 700, 360)
-			tt.Frame()
-			for _, txt := range tt.Texts() {
-				if hasNonFiniteText(txt) {
-					t.Errorf("%s rendered non-finite text %q", name, txt)
+				if src == pieOverflow && kind == chartPie {
+					if !tt.HasText("10.0%") || !tt.HasText("30.0%") {
+						t.Errorf("pie overflow expected 10.0%% and 30.0%% shares, got texts: %q", tt.Texts())
+					}
 				}
-			}
-			if src == pieOverflow && kind == chartPie {
-				if !tt.HasText("10.0%") || !tt.HasText("30.0%") {
-					t.Errorf("pie overflow expected 10.0%% and 30.0%% shares, got texts: %q", tt.Texts())
-				}
-			}
+			})
 		}
 	}
 }

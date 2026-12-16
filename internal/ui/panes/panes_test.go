@@ -1,6 +1,10 @@
 package panes
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+)
 
 // Splits put groups where they were asked; neighbours are found across
 // splits; a group taken out gives its place and the focus to the one
@@ -50,9 +54,9 @@ func TestSaveRestore(t *testing.T) {
 	l := New()
 	b := l.Split(l.Focused(), Right)
 	l.Split(b, Down)
-	l.Root().Percent = 30
+	l.Root().Percent.Set(30)
 	r := Restore(l.Save())
-	if r.Len() != 3 || r.Root().Percent != 30 || r.Root().Then.Axis != Column {
+	if r.Len() != 3 || r.Root().Percent.Peek() != 30 || r.Root().Then.Axis != Column {
 		t.Fatalf("restored %+v", r.Save())
 	}
 	if Restore(&Saved{First: &Saved{}}).Len() != 1 {
@@ -95,5 +99,73 @@ func TestBeside(t *testing.T) {
 	}
 	if got := l.Beside(a); got != b {
 		t.Fatalf("beside a: group %d, want b (nearest of b|c from the left)", l.Index(got))
+	}
+}
+
+func TestReactiveSignals(t *testing.T) {
+	ui.TakeTurn(t)
+	l := New()
+	a := l.Focused()
+	if a.TabScroll == nil || a.RevealTab == nil || a.Dropping == nil {
+		t.Fatal("group signals not initialized")
+	}
+
+	verCalls, focusCalls, lenCalls := 0, 0, 0
+	var lastVer, lastLen int
+	var lastFocused *Group
+
+	tt := ui.NewTester(func() {
+		ui.Watch(l.Version, func(v, _ int) {
+			verCalls++
+			lastVer = v
+		})
+		ui.Watch(l.Focused, func(g, _ *Group) {
+			focusCalls++
+			lastFocused = g
+		})
+		ui.Watch(l.Len, func(n, _ int) {
+			lenCalls++
+			lastLen = n
+		})
+	}, 100, 100)
+	t.Cleanup(tt.Close)
+
+	if verCalls != 1 || lastVer != 0 || focusCalls != 1 || lastFocused != a || lenCalls != 1 || lastLen != 1 {
+		t.Fatalf("initial: ver=%d(%d) focus=%d(%v) len=%d(%d)", verCalls, lastVer, focusCalls, idOf(lastFocused), lenCalls, lastLen)
+	}
+
+	// Split bumps Version and Len, does not change Focused.
+	b := l.Split(a, Right)
+	if verCalls != 2 || lastVer != 1 || lenCalls != 2 || lastLen != 2 || focusCalls != 1 || lastFocused != a {
+		t.Fatalf("after Split: ver=%d(%d) len=%d(%d) focus=%d(%v)", verCalls, lastVer, lenCalls, lastLen, focusCalls, idOf(lastFocused))
+	}
+
+	// Changing Focus or Percent must NOT bump Version or Len.
+	l.Focus(b)
+	l.Root().Percent.Set(65)
+	if verCalls != 2 || lenCalls != 2 || focusCalls != 2 || lastFocused != b {
+		t.Fatalf("after Focus+Percent: ver=%d len=%d focus=%d(%v)", verCalls, lenCalls, focusCalls, idOf(lastFocused))
+	}
+
+	// Removing focused group bumps Version, decrements Len, and updates Focused.
+	l.Remove(b)
+	if verCalls != 3 || lastVer != 2 || lenCalls != 3 || lastLen != 1 || focusCalls != 3 || lastFocused != a {
+		t.Fatalf("after Remove: ver=%d(%d) len=%d(%d) focus=%d(%v)", verCalls, lastVer, lenCalls, lastLen, focusCalls, idOf(lastFocused))
+	}
+
+	if got := tt.Untracked(); len(got) != 0 {
+		t.Errorf("Untracked = %v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) != 0 {
+		t.Errorf("OwnedWrites = %v", got)
+	}
+	if got := tt.StaticEffects(); len(got) != 0 {
+		t.Errorf("StaticEffects = %v", got)
+	}
+	if got := tt.StoreWrites(); len(got) != 0 {
+		t.Errorf("StoreWrites = %v", got)
+	}
+	if got := tt.DisposedMemos(); len(got) != 0 {
+		t.Errorf("DisposedMemos = %v", got)
 	}
 }

@@ -18,12 +18,12 @@ import (
 // a window w by h, once it has come in.
 func openSheet(t *testing.T, a *App, w, h int, cn *connection.Conn) (*ui.Tester, *connForm) {
 	t.Helper()
-	tt := testutil.NewTester(a.view, w, h)
+	tt := testutil.NewTester(t, a.viewMain, float32(w), float32(h))
 	a.openConnForm(cn)
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
-	return tt, a.dialogSlots.connForm
+	return tt, a.dialogSlots.connForm.Peek()
 }
 
 // clickOptions opens the Options section from its heading, once the form
@@ -31,7 +31,7 @@ func openSheet(t *testing.T, a *App, w, h int, cn *connection.Conn) (*ui.Tester,
 func clickOptions(t *testing.T, tt *ui.Tester) {
 	t.Helper()
 	if r, ok := tt.Find("Shown as"); ok {
-		tt.Scroll(r.X, r.Y, 0, 2000)
+		tt.Scroll(ui.Point{X: r.X, Y: r.Y}, 0, 2000)
 		tt.Frame()
 	}
 	if err := tt.Click("Options"); err != nil {
@@ -44,7 +44,7 @@ func clickOptions(t *testing.T, tt *ui.Tester) {
 func engineRows(tt *ui.Tester) []string {
 	var rows []string
 	for _, c := range engineChoices(true) {
-		if r, ok := tt.AccessByRole(ui.RoleOption, c.choice()); ok && r.Bounds.H > 0 {
+		if r, ok := tt.AccessByRole(ui.RoleListItem, c.choice()); ok && r.Bounds.H > 0 {
 			rows = append(rows, c.choice())
 		}
 	}
@@ -72,6 +72,7 @@ func TestEngineListFilters(t *testing.T) {
 	}
 	for query, want := range map[string]string{"MY": "MySQL", "mssql": "SQL Server", "rd": "Redis", "SUPA": "Supabase (PostgreSQL)"} {
 		f.query = ""
+		f.sync()
 		tt.Frame()
 		tt.Type(query)
 		tt.Frame()
@@ -81,8 +82,8 @@ func TestEngineListFilters(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if f.query != "" || a.dialogSlots.connForm == nil || len(engineRows(tt)) != 20 {
-		t.Fatalf("Escape: query %q, open %v, %d rows", f.query, a.dialogSlots.connForm != nil, len(engineRows(tt)))
+	if f.query != "" || a.dialogSlots.connForm.Peek() == nil || len(engineRows(tt)) != 20 {
+		t.Fatalf("Escape: query %q, open %v, %d rows", f.query, a.dialogSlots.connForm.Peek() != nil, len(engineRows(tt)))
 	}
 	f.chooseEngine("PostgreSQL")
 	tt.Frame()
@@ -106,7 +107,7 @@ func TestEngineListFilters(t *testing.T) {
 	if !tt.Focused("Search, or paste a URL") {
 		t.Fatal("the search key did not focus the box")
 	}
-	if k := keymap.Pending(a.current); k != "" {
+	if k := keymap.PendingIn(a.focusedWindow().ctx); k != "" {
 		t.Fatalf("the search key also waits for a second key: %q", k)
 	}
 }
@@ -151,6 +152,8 @@ func TestEngineListTakesURL(t *testing.T) {
 	f.syncEngineChoice(db.Postgres)
 	f.cfg.Host = ""
 	f.focus = fieldHost
+	f.sync()
+	f.bumpFocus()
 	tt.Frame()
 	tt.Type("postgres://pg@pg.internal:5433/app")
 	tt.Frame()
@@ -174,7 +177,7 @@ func TestEngineListKeepsBadURL(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if f.query != "" || a.dialogSlots.connForm == nil {
+	if f.query != "" || a.dialogSlots.connForm.Peek() == nil {
 		t.Fatal("Escape did not clear the box first")
 	}
 }
@@ -187,6 +190,7 @@ func TestSheetNarrowWindow(t *testing.T) {
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 900, 700, nil)
 	f.cfg.Name = "Billing"
+	f.sync()
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-sheet-narrow")
 	test, ok := tt.Find("Test Connection")
@@ -197,7 +201,7 @@ func TestSheetNarrowWindow(t *testing.T) {
 	if !tt.HasText("Search, or paste a URL") || tt.HasText("Change engine") {
 		t.Fatal("900 px has no engine list")
 	}
-	tt.SetSize(700, 700)
+	tt.Resize(700, 700)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-sheet-narrowest")
 	if tt.HasText("Search, or paste a URL") || !tt.HasText("Change engine") {
@@ -230,7 +234,7 @@ func TestEditHidesEngineList(t *testing.T) {
 	}
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-sheet-change-engine")
-	row, ok := tt.AccessByRole(ui.RoleOption, "MySQL")
+	row, ok := tt.AccessByRole(ui.RoleListItem, "MySQL")
 	if !ok || !row.Selected || tt.HasText("Neon") || tt.HasText("Change engine") {
 		t.Fatalf("the list: MySQL %v selected %v: %q", ok, row.Selected, tt.Texts())
 	}
@@ -272,7 +276,7 @@ func TestPasswordSourceMenu(t *testing.T) {
 	if f.source != "Environment variable" || !tt.HasText("Variable") || !tt.HasText("Not stored. Read each time you connect.") {
 		t.Fatalf("variable: %q", tt.Texts())
 	}
-	note, _ := tt.Access("Not stored. Read each time you connect.")
+	note, _ := tt.AccessNamed("Not stored. Read each time you connect.")
 	if !strings.Contains(note.Description, "Read from the variable above each time you connect") {
 		t.Errorf("the line's tooltip: %q", note.Description)
 	}
@@ -281,6 +285,7 @@ func TestPasswordSourceMenu(t *testing.T) {
 		trust.SourceAsk:     "Kept in memory until you disconnect.",
 	} {
 		f.source = passwordSources[src]
+		f.sync()
 		tt.Frame()
 		if !tt.HasText(line) || !tt.HasText(passwordSourceNames[src]) {
 			t.Errorf("%s: %q", passwordSources[src], tt.Texts())
@@ -288,6 +293,7 @@ func TestPasswordSourceMenu(t *testing.T) {
 	}
 	f.syncEngineChoice(db.MySQL)
 	f.source, f.tls = passwordSources[trust.SourceIdentity], tlsLabels[db.TLSVerifyFull]
+	f.sync()
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-sheet-cloud-identity")
 	if !tt.HasText("A cloud login's token; verified TLS only.") || !tt.HasText("AWS region") || !tt.HasText("AWS profile") || !tt.HasText("Identity") {
@@ -309,12 +315,13 @@ func TestOptionsHeadingOpens(t *testing.T) {
 		t.Fatalf("open: %q", tt.Texts())
 	}
 	f.keepAliveText, f.cfg.AutoConnect = "60", true
+	f.sync()
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-sheet-options-open")
 	if !tt.HasText("2 changed") {
 		t.Fatalf("changed: %q", tt.Texts())
 	}
-	if tip, _ := tt.Access("Keep-alive"); !strings.Contains(tip.Description, "firewalls and proxies") {
+	if tip, _ := tt.AccessNamed("Keep-alive"); !strings.Contains(tip.Description, "firewalls and proxies") {
 		t.Errorf("the keep-alive's tooltip: %q", tip.Description)
 	}
 	if err := tt.Click("Options"); err != nil {
@@ -336,19 +343,20 @@ func TestImportFromSheetAsksFirst(t *testing.T) {
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Host = "db.example.com"
+	f.sync()
 	tt.Frame()
 	if err := tt.Click("Import from DBeaver…"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("Discard your changes?") || a.dialogSlots.dbeaverImport != nil {
+	if !tt.HasText("Discard your changes?") || a.dialogSlots.dbeaverImport.Peek() != nil {
 		t.Fatalf("no question first: %q", tt.Texts())
 	}
 	if err := tt.Click("Keep Editing"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.dialogSlots.connForm == nil || a.dialogSlots.dbeaverImport != nil {
+	if a.dialogSlots.connForm.Peek() == nil || a.dialogSlots.dbeaverImport.Peek() != nil {
 		t.Fatal("Keep Editing left the sheet")
 	}
 	if err := tt.Click("Import from DBeaver…"); err != nil {
@@ -359,8 +367,8 @@ func TestImportFromSheetAsksFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.dialogSlots.connForm != nil || a.dialogSlots.dbeaverImport == nil || a.dialogSlots.dbeaverImport.project != a.projects[0] {
-		t.Fatalf("after Discard: sheet %v, import %v", a.dialogSlots.connForm != nil, a.dialogSlots.dbeaverImport != nil)
+	if a.dialogSlots.connForm.Peek() != nil || a.dialogSlots.dbeaverImport.Peek() == nil || a.dialogSlots.dbeaverImport.Peek().project != a.projects[0] {
+		t.Fatalf("after Discard: sheet %v, import %v", a.dialogSlots.connForm.Peek() != nil, a.dialogSlots.dbeaverImport.Peek() != nil)
 	}
 }
 
@@ -380,23 +388,26 @@ func TestClientCertificateOffer(t *testing.T) {
 	}
 	for _, mode := range []db.TLSMode{db.TLSPrefer, db.TLSRequire} {
 		f.tls, f.showClientCert = tlsLabels[mode], false
+		f.sync()
 		tt.Frame()
 		if _, ok := tt.Find("Choose the Client Certificate"); ok || !strings.Contains(icon().Description, "Client certificate…") {
 			t.Fatalf("%s: %q", mode, tt.Texts())
 		}
 	}
 	b := icon().Bounds
-	tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
+	tt.ClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 	tt.Frame()
 	if !tt.Focused("Choose the Client Certificate") || tt.HasText("Client key") {
 		t.Fatalf("asked for: %q", tt.Texts())
 	}
 	f.cfg.CertFile, f.showClientCert = "/c.pem", false
+	f.sync()
 	tt.Frame()
 	if !tt.HasText("Client key") {
 		t.Fatal("a certificate set shows no key")
 	}
 	f.cfg.CertFile, f.tls = "", tlsLabels[db.TLSVerifyFull]
+	f.sync()
 	tt.Frame()
 	ca, okCA := tt.Find("CA certificate")
 	cert, okCert := tt.Find("Client certificate")
@@ -404,6 +415,7 @@ func TestClientCertificateOffer(t *testing.T) {
 		t.Fatalf("verifying: CA %v, certificate %v", ca, cert)
 	}
 	f.tls = tlsLabels[db.TLSDisable]
+	f.sync()
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Add a client certificate"); ok {
 		t.Fatal("a certificate offered with TLS off")
@@ -418,6 +430,7 @@ func TestHopTitleNotCut(t *testing.T) {
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.chooseEngine("MongoDB")
 	f.cfg.Host, f.cfg.Mongo.ReplicaSet, f.tls = "mongo-1.internal.example.com", "rs0", tlsLabels[db.TLSVerifyFull]
+	f.sync()
 	tt.Frame()
 	title, ok := tt.Find("Replica set rs0 and sign in")
 	mark, _ := tt.Find("TLS will verify")
@@ -425,6 +438,7 @@ func TestHopTitleNotCut(t *testing.T) {
 		t.Fatalf("title %v, mark %v: %q", title, mark, tt.Texts())
 	}
 	f.cfg.Mongo.ReplicaSet, f.tls = "", tlsLabels[db.TLSRequire]
+	f.sync()
 	tt.Frame()
 	title, _ = tt.Find("Server and sign in")
 	mark, _ = tt.Find("TLS required")

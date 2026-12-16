@@ -24,6 +24,9 @@ func (a *App) releaseTabs(cn *connection.Conn) { a.releaseTabsAs(cn, (*query.Tab
 // releaseTabsAs is releaseTabs, whose editors give their session up with
 // editor.
 func (a *App) releaseTabsAs(cn *connection.Conn, editor func(*query.Tab)) {
+	// Mark idle before replacing tabs so a newly mounted waitingTab does not
+	// observe StatusConnected during the disconnect and schedule a reopen.
+	cn.Status = connection.StatusIdle
 	for _, t := range a.everyTab() {
 		if t.Connection() != cn {
 			continue
@@ -77,6 +80,7 @@ func (a *App) dropConnectionWith(cn *connection.Conn, detail string, tabDone []<
 		a.Record(&cn.Config, audit.Event{Kind: audit.KindDisconnect, Detail: detail})
 	}
 	cn.Store, cn.Command, cn.Status, cn.Err, cn.ErrKind, cn.Cause = nil, nil, connection.StatusIdle, "", db.ProblemUnknown, nil
+	delete(a.connLastUsed, cn)
 	cn.Reset()
 	// The work running on the pool ends first, rolling back what it left
 	// open there; then closing tabs finish their rollbacks before the pool

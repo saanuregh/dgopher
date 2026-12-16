@@ -18,6 +18,7 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -29,13 +30,14 @@ type activityTab struct {
 	a     *App
 	conn  *connection.Conn
 	pages []db.ActivityPage
-	page  int
+	page  *ui.Signal[int]
 
 	src      dataview.Source
 	grid     *dataview.Grid
-	err      string
-	loading  bool
-	auto     bool
+	dataVer  *ui.Signal[uint64]
+	err      *ui.Signal[string]
+	loading  *ui.Signal[bool]
+	auto     *ui.Signal[bool]
 	loadedAt time.Time
 	// gen counts the pages shown, for a read to tell its page is gone.
 	gen int
@@ -52,7 +54,17 @@ type activityTab struct {
 }
 
 func newActivityTab(a *App, cn *connection.Conn) *activityTab {
-	t := &activityTab{a: a, conn: cn, grid: dataview.NewGrid(), auto: true, pages: cn.Config.Engine.ActivityPages()}
+	t := &activityTab{
+		a:       a,
+		conn:    cn,
+		page:    ui.NewSignal(0),
+		grid:    dataview.NewGrid(),
+		dataVer: ui.NewSignal[uint64](0),
+		err:     ui.NewSignal(""),
+		loading: ui.NewSignal(false),
+		auto:    ui.NewSignal(true),
+		pages:   cn.Config.Engine.ActivityPages(),
+	}
 	t.refresh()
 	return t
 }
@@ -64,15 +76,15 @@ func (t *activityTab) CloseReason() string          { return "" }
 func (t *activityTab) Close()                       {}
 
 func (t *activityTab) refresh() {
-	if t.loading {
+	if t.loading.Peek() {
 		return
 	}
-	t.loading = true
+	t.loading.Set(true)
 	kv, pool := t.conn.KV(), t.conn.DB() // read on the main thread
-	page, gen := t.pages[t.page], t.gen
+	page, gen := t.pages[t.page.Peek()], t.gen
 	host.BackgroundResetOnPanic(t.a, func() {
 		if gen == t.gen {
-			t.loading = false
+			t.loading.Set(false)
 		}
 	}, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -101,15 +113,17 @@ func (t *activityTab) refresh() {
 			if gen != t.gen {
 				return // another page shows now, whose read this is not
 			}
-			t.loading, t.loadedAt = false, time.Now()
+			t.loadedAt = t.a.Now()
+			t.loading.Set(false)
 			if err != nil {
-				t.err = err.Error()
+				msg := err.Error()
 				if page.Hint != "" {
-					t.err += "\n\n" + page.Hint
+					msg += "\n\n" + page.Hint
 				}
+				t.err.Set(msg)
 				return
 			}
-			t.err = ""
+			t.err.Set("")
 			if page.Metrics {
 				t.adoptMetrics(src)
 				return
@@ -121,11 +135,19 @@ func (t *activityTab) refresh() {
 
 // showPage shows another page, read at once.
 func (t *activityTab) showPage(i int) {
-	t.page, t.gen = i, t.gen+1
-	t.src, t.info, t.err, t.selID, t.metrics, t.before = dataview.Source{}, nil, "", "", nil, nil
+	t.page.Set(i)
+	t.gen++
+	t.src, t.info, t.selID, t.metrics, t.before = dataview.Source{}, nil, "", nil, nil
+	t.err.Set("")
 	t.grid = dataview.NewGrid()
-	t.loading = false // the read of the page before goes unseen
+	t.loading.Set(false) // the read of the page before goes unseen
+	t.dataVer.Set(t.dataVer.Peek() + 1)
 	t.refresh()
+}
+
+// SyncSettings refreshes the activity grid when grid font or format settings change.
+func (t *activityTab) SyncSettings() {
+	t.grid.Refresh(&t.src)
 }
 
 // redisActivity reads the server's INFO and its clients.
@@ -166,7 +188,7 @@ func redisActivity(ctx context.Context, kv *db.KV) (map[string]string, dataview.
 // act stops a row's query or ends its session, once the user confirms.
 func (t *activityTab) act(row []any, terminate bool) {
 	var stmt, title string
-	page := t.pages[t.page]
+	page := t.pages[t.page.Peek()]
 	redis := t.conn.Config.Engine.IsKeyValue()
 	switch {
 	case redis:
@@ -229,78 +251,165 @@ func (t *activityTab) act(row []any, terminate bool) {
 	})
 }
 
-func (t *activityTab) View(c *ui.Context) {
+func (t *activityTab) View() {
+	c := ui.Current()
 	a := t.a
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	page := t.pages[t.page]
-	if page.Live && t.auto && !t.loading && c.Now().Sub(t.loadedAt) >= 2*time.Second {
-		t.refresh()
+
+	var stopTimer func()
+	stopAuto := func() {
+		if stopTimer != nil {
+			stopTimer()
+			stopTimer = nil
+		}
 	}
-	if page.Live && t.auto {
-		c.After(time.Second)
+	schedule := func() {
+		stopAuto()
+		page := t.pages[t.page.Peek()]
+		if !page.Live || !t.auto.Peek() || t.loading.Peek() {
+			return
+		}
+		wait := 2*time.Second - c.Now().Sub(t.loadedAt)
+		if wait <= 0 {
+			t.refresh()
+			return
+		}
+		stopTimer = c.After(wait, func() {
+			stopTimer = nil
+			t.refresh()
+		})
 	}
-	ui.Column(c).Grow(1).Children(func() {
-		widgets.Bar(c, "Server activity", func() {
+	type autoState struct {
+		page    int
+		auto    bool
+		loading bool
+	}
+	ui.Watch(func() autoState {
+		return autoState{t.page.Get(), t.auto.Get(), t.loading.Get()}
+	}, func(_, _ autoState) {
+		schedule()
+	})
+	ui.OnCleanup(stopAuto)
+
+	ui.Column().Style(style.Grow(1)).Children(func() {
+		widgets.Bar("Server activity", func() {
 			if len(t.pages) > 1 {
 				names := lists.Map(t.pages, func(p db.ActivityPage) string { return p.Name })
-				if ui.Segmented(c, &t.page, names...).Label("Page").FontSize(widgets.TextBody).Changed() {
-					t.showPage(t.page)
-				}
+				ui.Segmented(t.page, names...).Label("Page").Style(style.FontSize(widgets.TextBody)).OnChange(func() {
+					t.showPage(t.page.Peek())
+				})
 			} else {
-				ui.Text(c, "Server activity").Bold()
+				ui.Text("Server activity").Style(style.FontWeight(style.Bold))
 			}
-			if !page.Metrics {
-				ui.Text(c, widgets.Count(len(t.src.Rows), "row")).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			}
-			ui.Spacer(c)
-			if page.Live {
-				ui.Checkbox(c, &t.auto, "Refresh every 2 seconds")
-			}
-			if widgets.ToolButton(c, widgets.IconRefresh, "Refresh", "Read the page now").Clicked() {
-				t.refresh()
-			}
+			ui.Show(func() bool { return !t.pages[t.page.Get()].Metrics }, func() {
+				ui.Text(func() string {
+					t.dataVer.Get()
+					return widgets.Count(len(t.src.Rows), "row")
+				}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			})
+			ui.Spacer()
+			ui.Show(func() bool { return t.pages[t.page.Get()].Live }, func() {
+				ui.Checkbox(t.auto, "Refresh every 2 seconds")
+			})
+			widgets.ToolButton(widgets.IconRefresh, "Refresh", "Read the page now").OnClick(t.refresh)
 			// What acts on a row keeps its place, unavailable until one is
 			// chosen: coming and going, it would move Refresh under the
 			// pointer.
-			row := t.selected()
-			none := widgets.When(row == nil, "Choose a row first")
+			noneWhy := func() string {
+				return widgets.When(t.selected() == nil, "Choose a row first")
+			}
 			if t.conn.KV() != nil {
-				if widgets.Clicked(ui.Button(c.Key("disconnect-client"), "Disconnect Client"), none) {
-					t.act(row, true)
-				}
+				widgets.OnClick(ui.Button("Disconnect Client").Key("disconnect-client"), noneWhy, func() {
+					if row := ui.Untrack(t.selected); row != nil {
+						t.act(row, true)
+					}
+				})
 			} else {
-				if page.Stop != nil && widgets.Clicked(ui.Button(c.Key("cancel-query"), "Cancel Query"), none) {
-					t.act(row, false)
-				}
-				if page.Kill != nil && widgets.Clicked(ui.Button(c.Key("end-session"), "End Session"), none) {
-					t.act(row, true)
-				}
+				ui.DynamicOn(t.page.Get, func(idx int) {
+					page := t.pages[idx]
+					if page.Stop != nil {
+						widgets.OnClick(ui.Button("Cancel Query").Key("cancel-query"), noneWhy, func() {
+							if row := ui.Untrack(t.selected); row != nil {
+								t.act(row, false)
+							}
+						})
+					}
+					if page.Kill != nil {
+						widgets.OnClick(ui.Button("End Session").Key("end-session"), noneWhy, func() {
+							if row := ui.Untrack(t.selected); row != nil {
+								t.act(row, true)
+							}
+						})
+					}
+				})
 			}
 		})
-		if t.err != "" {
-			ui.Text(c, t.err).TextColor(th.Danger).Padding(12).Selectable()
-		} else if page.EmptyHint != "" && t.src.Cols != nil && len(t.src.Rows) == 0 {
-			ui.Text(c, page.EmptyHint).TextColor(pal.Muted).Padding(12).Selectable()
-		}
-		switch {
-		case page.Metrics:
-			t.metricsView(c)
-		case t.info != nil:
-			t.redisMetrics(c)
-		}
-		if t.src.Cols != nil {
-			t.grid.View(c, a, &t.src)
-		}
+		ui.DynamicOn(func() [2]string {
+			t.dataVer.Get()
+			errMsg := t.err.Get()
+			if errMsg != "" {
+				return [2]string{errMsg, ""}
+			}
+			page := t.pages[t.page.Get()]
+			if page.EmptyHint != "" && t.src.Cols != nil && len(t.src.Rows) == 0 {
+				return [2]string{"", page.EmptyHint}
+			}
+			return [2]string{}
+		}, func(msg [2]string) {
+			if msg[0] != "" {
+				ui.Text(msg[0]).Style(style.TextColor(style.Palette.Danger), style.Padding(12)).Selectable()
+			} else if msg[1] != "" {
+				ui.Text(msg[1]).Style(style.TextColor(widgets.MutedColor()), style.Padding(12)).Selectable()
+			}
+		})
+		ui.DynamicOn(func() struct {
+			page int
+			ver  uint64
+		} {
+			return struct {
+				page int
+				ver  uint64
+			}{t.page.Get(), t.dataVer.Get()}
+		}, func(st struct {
+			page int
+			ver  uint64
+		}) {
+			page := t.pages[st.page]
+			switch {
+			case page.Metrics:
+				t.metricsView()
+			case t.info != nil:
+				t.redisMetrics()
+			}
+		})
+		ui.DynamicOn(func() struct {
+			page    int
+			hasCols bool
+		} {
+			t.dataVer.Get()
+			return struct {
+				page    int
+				hasCols bool
+			}{t.page.Get(), t.src.Cols != nil}
+		}, func(st struct {
+			page    int
+			hasCols bool
+		}) {
+			if st.hasCols {
+				t.grid.View(a, &t.src)
+			}
+		})
 	})
 }
 
 func (t *activityTab) selected() []any {
-	if t.grid.SelRow < 0 || t.grid.SelRow >= len(t.grid.Order) {
+	t.dataVer.Get()
+	sel := t.grid.SelRow()
+	order := t.grid.ViewOrder(&t.src)
+	if sel < 0 || sel >= len(order) {
 		t.selID = ""
 		return nil
 	}
-	r := t.grid.Order[t.grid.SelRow]
+	r := order[sel]
 	if r >= len(t.src.Rows) {
 		return nil
 	}
@@ -323,7 +432,7 @@ func (t *activityTab) describe(row []any) string {
 // the rates between them.
 func (t *activityTab) adoptMetrics(src dataview.Source) {
 	if len(src.Rows) != 1 {
-		t.err = fmt.Sprintf("the metrics came back as %d rows", len(src.Rows))
+		t.err.Set(fmt.Sprintf("the metrics came back as %d rows", len(src.Rows)))
 		return
 	}
 	m := map[string]float64{}
@@ -331,12 +440,13 @@ func (t *activityTab) adoptMetrics(src dataview.Source) {
 		m[col.Name], _ = strconv.ParseFloat(db.Display(src.Rows[0][i]), 64)
 	}
 	t.before, t.beforeAt = t.metrics, t.metricsAt
-	t.metrics, t.metricsAt = m, time.Now()
+	t.metrics, t.metricsAt = m, t.a.Now()
+	t.dataVer.Set(t.dataVer.Peek() + 1)
 }
 
 // metricsView shows a server's figures as tiles: what it holds now, and
 // what it does per second, between the last two reads.
-func (t *activityTab) metricsView(c *ui.Context) {
+func (t *activityTab) metricsView() {
 	m := t.metrics
 	if m == nil {
 		return
@@ -348,7 +458,7 @@ func (t *activityTab) metricsView(c *ui.Context) {
 		}
 		return widgets.HumanCount(int64((m[name]-t.before[name])/secs + 0.5))
 	}
-	tilesView(c, [][2]string{
+	tilesView([][2]string{
 		{"Uptime", uptime(strconv.Itoa(int(m["uptime"])))},
 		{"Queries running", strconv.Itoa(int(m["queries"]))},
 		{"Connections", strconv.Itoa(int(m["connections"]))},
@@ -363,26 +473,23 @@ func (t *activityTab) metricsView(c *ui.Context) {
 }
 
 // tilesView shows figures as tiles, a name above each.
-func tilesView(c *ui.Context, tiles [][2]string) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	ui.Row(c).Padding(12).Gap(10).Wrap().Children(func() {
+func tilesView(tiles [][2]string) {
+	ui.Row().Style(style.Padding(12), style.Gap(10), style.Wrap(true)).Children(func() {
 		for _, tl := range tiles {
-			ui.Column(c).Width(170).Padding(10, 12).Gap(4).Radius(widgets.RadiusLarge).Border(1, th.Border).Label(tl[0]).Children(func() {
-				ui.Text(c, tl[0]).FontSize(widgets.TextMeta).TextColor(pal.Muted)
-				ui.Text(c, tl[1]).FontSize(widgets.TextHeading).Bold().SingleLine()
+			ui.Column().Style(style.Width(170), style.Padding(10, 12), style.Gap(4), style.Radius(widgets.RadiusLarge), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Label(tl[0]).Children(func() {
+				ui.Text(tl[0]).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
+				ui.Text(tl[1]).Style(style.FontSize(widgets.TextHeading), style.FontWeight(style.Bold), style.SingleLine(true))
 			})
 		}
 	})
 }
 
 // redisMetrics shows the figures of INFO that say how the server is.
-func (t *activityTab) redisMetrics(c *ui.Context) {
-	pal := widgets.PaletteOf(c)
+func (t *activityTab) redisMetrics() {
 	if t.conn.Config.Redis.Mode == db.RedisCluster {
-		ui.Text(c, "These are the figures, and the clients, of one node of the cluster.").FontSize(widgets.TextSmall).TextColor(pal.Muted).Padding(12, 12, 0, 12)
+		ui.Text("These are the figures, and the clients, of one node of the cluster.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(12, 12, 0, 12))
 	}
-	tilesView(c, [][2]string{
+	tilesView([][2]string{
 		// As the connection identified it: Valkey's own, not the Redis it
 		// forked.
 		{"Version", t.conn.Version},
@@ -402,7 +509,7 @@ func (t *activityTab) redisMetrics(c *ui.Context) {
 	}
 	sort.Strings(spaces)
 	if len(spaces) > 0 {
-		ui.Text(c, strings.Join(spaces, "\n")).Font(widgets.MonoFont).FontSize(widgets.TextSmall).TextColor(pal.Muted).Padding(0, 12, 8, 12)
+		ui.Text(strings.Join(spaces, "\n")).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(0, 12, 8, 12))
 	}
 }
 
@@ -451,16 +558,19 @@ func (a *App) openActivity(cn *connection.Conn) {
 // session may now hold.
 func (t *activityTab) adopt(src dataview.Source, info map[string]string) {
 	t.info, t.src = info, src
-	t.grid.SelRow = -1
-	if t.selID == "" {
-		return
-	}
-	for pos, data := range t.grid.ViewOrder(&t.src) {
-		if data < len(src.Rows) && db.Display(src.Rows[data][0]) == t.selID {
-			t.grid.SelRow = pos
+	t.grid.Refresh(&t.src)
+	found := -1
+	if t.selID != "" {
+		for pos, data := range t.grid.ViewOrder(&t.src) {
+			if data < len(src.Rows) && db.Display(src.Rows[data][0]) == t.selID {
+				found = pos
+				break
+			}
 		}
 	}
-	if t.grid.SelRow < 0 {
+	t.grid.SetSelRow(&t.src, found)
+	if found < 0 {
 		t.selID = "" // it ended
 	}
+	t.dataVer.Set(t.dataVer.Peek() + 1)
 }

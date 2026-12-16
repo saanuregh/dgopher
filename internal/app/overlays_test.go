@@ -9,29 +9,28 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// With two dialogs open, Escape closes the one drawn on top, which is
-// the later in the drawing order whichever opened first, and leaves the
-// other open.
+// With two dialogs open, Escape closes the one on top (opened last),
+// and leaves the other open until a second Escape.
 func TestEscapeClosesTopOverlayOnly(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1000, 900)
-	a.dialogSlots.keys = &keysEditor{open: true}
-	a.dialogSlots.renaming = &renameForm{open: true, title: "Rename x", name: "x", rename: func(string) error { return nil }}
+	tt := testutil.NewTester(t, a.viewMain, 1000, 900)
+	a.dialogSlots.keys.Set(newKeysEditor())
+	a.openRename("Rename x", "x", "", func(string) error { return nil })
 	tt.Frame()
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.dialogSlots.keys != nil {
-		t.Fatal("Escape left the keys editor, drawn on top, open")
+	if a.dialogSlots.renaming.Peek() != nil {
+		t.Fatal("Escape left the rename form, opened on top, open")
 	}
-	if a.dialogSlots.renaming == nil || !a.dialogSlots.renaming.open {
-		t.Fatal("Escape closed the rename form under the keys editor too")
+	if k := a.dialogSlots.keys.Peek(); k == nil || !k.open.Peek() {
+		t.Fatal("Escape closed the keys editor under the rename form too")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.dialogSlots.renaming != nil {
-		t.Fatal("a second Escape left the rename form open")
+	if a.dialogSlots.keys.Peek() != nil {
+		t.Fatal("a second Escape left the keys editor open")
 	}
 }
 
@@ -41,17 +40,32 @@ func TestClosingOverlayCancelsItsWork(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "o.sqlite", "")})
-	tt := testutil.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 900)
 	for _, c := range []struct {
 		name string
 		open func(cancel func())
 		gone func() bool
 	}{
 		{"sql file", func(cancel func()) {
-			a.dialogSlots.sqlFile = &sqlFileRun{open: true, conn: cn, path: "big.sql", reading: true, cancel: cancel}
-		}, func() bool { return a.dialogSlots.sqlFile == nil }},
-		{"copy", func(cancel func()) { a.dialogSlots.copying = &copyDialog{open: true, from: cn, cancel: cancel} },
-			func() bool { return a.dialogSlots.copying == nil }},
+			a.dialogSlots.sqlFile.Set(&sqlFileRun{
+				open:        ui.NewSignal(true),
+				conn:        cn,
+				path:        "big.sql",
+				reading:     ui.NewSignal(true),
+				stopOnError: ui.NewSignal(true),
+				oneTx:       ui.NewSignal(false),
+				running:     ui.NewSignal(false),
+				finished:    ui.NewSignal(false),
+				err:         ui.NewSignal(""),
+				ver:         ui.NewSignal[uint64](0),
+				tick:        ui.NewSignal[uint64](0),
+				cancel:      cancel,
+			})
+		}, func() bool { return a.dialogSlots.sqlFile.Peek() == nil }},
+		{"copy", func(cancel func()) {
+			a.openCopy(cn, "", "main", []string{"t"})
+			a.dialogSlots.copying.Peek().cancel = cancel
+		}, func() bool { return a.dialogSlots.copying.Peek() == nil }},
 	} {
 		cancelled := 0
 		c.open(func() { cancelled++ })

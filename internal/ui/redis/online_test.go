@@ -14,8 +14,6 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/host/hosttest"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // A subscription or MONITOR the network ended starts again once the
@@ -26,7 +24,8 @@ func TestPubSubRestartsWhenOnline(t *testing.T) {
 	cn.Store = &db.KV{}
 	t.Cleanup(func() { cn.Store = nil })
 	r := &Tab{a: a, conn: cn}
-	tt := ui.NewTester(a.View, 400, 200)
+	r.initSignals()
+	tt := testutil.NewTester(t, a.View, 400, 200)
 
 	var subscribes, monitors atomic.Int32
 	dropped := errors.New("connection reset by peer")
@@ -46,19 +45,19 @@ func TestPubSubRestartsWhenOnline(t *testing.T) {
 	}
 	t.Cleanup(func() { subscribe, monitor = (*db.KV).Subscribe, (*db.KV).Monitor })
 
-	r.pubsub.listenIn = "news orders.*"
+	r.pubsub.listenIn.Set("news orders.*")
 	r.listen()
 	r.runMonitor()
 	testutil.WaitFor(t, tt, "both to fail", func() bool {
-		return r.pubsub.cancel == nil && r.pubsub.err != "" && r.monitor.cancel == nil && r.monitor.err != ""
+		return r.pubsub.cancel == nil && r.pubsub.err.Peek() != "" && r.monitor.cancel == nil && r.monitor.err.Peek() != ""
 	})
-	r.pubsub.listenIn = "typed since"
+	r.pubsub.listenIn.Set("typed since")
 	r.Online()
-	if r.pubsub.cancel == nil || r.pubsub.listening != "news orders.*" {
-		t.Fatalf("the subscription did not start again: listening %q", r.pubsub.listening)
+	if r.pubsub.cancel == nil || r.pubsub.listening.Peek() != "news orders.*" {
+		t.Fatalf("the subscription did not start again: listening %q", r.pubsub.listening.Peek())
 	}
-	if r.pubsub.listenIn != "typed since" {
-		t.Fatalf("what was typed since became %q", r.pubsub.listenIn)
+	if r.pubsub.listenIn.Peek() != "typed since" {
+		t.Fatalf("what was typed since became %q", r.pubsub.listenIn.Peek())
 	}
 	if r.monitor.cancel == nil || a.Confirm != nil {
 		t.Fatalf("MONITOR did not start again without asking: confirm %+v", a.Confirm)
@@ -94,7 +93,8 @@ func TestPubSubAndMonitorPanicClosesFeed(t *testing.T) {
 	cn.Store = &db.KV{}
 	t.Cleanup(func() { cn.Store = nil })
 	r := &Tab{a: a, conn: cn}
-	tt := ui.NewTester(a.View, 400, 200)
+	r.initSignals()
+	tt := testutil.NewTester(t, a.View, 400, 200)
 
 	subscribe = func(_ *db.KV, _ context.Context, _, _ []string, _ func(db.PubSubMessage)) error {
 		panic("subscribe boom")
@@ -104,7 +104,7 @@ func TestPubSubAndMonitorPanicClosesFeed(t *testing.T) {
 	}
 	t.Cleanup(func() { subscribe, monitor = (*db.KV).Subscribe, (*db.KV).Monitor })
 
-	r.pubsub.listenIn = "news"
+	r.pubsub.listenIn.Set("news")
 	r.listen()
 	r.runMonitor()
 	testutil.WaitFor(t, tt, "both panics to recover", func() bool {
@@ -185,7 +185,8 @@ func TestFeedRingBufferAndPubSubCap(t *testing.T) {
 	cn.Store = &db.KV{}
 	t.Cleanup(func() { cn.Store = nil })
 	r := &Tab{a: a, conn: cn}
-	tt := ui.NewTester(a.View, 400, 200)
+	r.initSignals()
+	tt := testutil.NewTester(t, a.View, 400, 200)
 
 	const maxBytes = 4 << 10
 	longASCII := strings.Repeat("a", 10<<10)
@@ -200,17 +201,18 @@ func TestFeedRingBufferAndPubSubCap(t *testing.T) {
 	t.Cleanup(func() { subscribe = (*db.KV).Subscribe })
 
 	r.listenTo("news")
-	testutil.WaitFor(t, tt, "3 pubsub messages", func() bool { return len(r.pubsub.messages) == 3 })
+	testutil.WaitFor(t, tt, "3 pubsub messages", func() bool { return len(r.pubsub.messages.Peek()) == 3 })
 	r.pubsub.cancel()
 	testutil.WaitFor(t, tt, "pubsub stop", func() bool { return r.pubsub.cancel == nil })
 
-	if got := r.pubsub.messages[0].Message; got != "hello" {
+	msgs := r.pubsub.messages.Peek()
+	if got := msgs[0].Message; got != "hello" {
 		t.Fatalf("short message: got %q, want %q", got, "hello")
 	}
-	if got := r.pubsub.messages[1].Message; got != strings.Repeat("a", maxBytes)+"…" {
+	if got := msgs[1].Message; got != strings.Repeat("a", maxBytes)+"…" {
 		t.Fatalf("long ASCII message: len=%d suffix=%q, want len=%d with ellipsis", len(got), got[max(0, len(got)-8):], maxBytes+len("…"))
 	}
-	if got := r.pubsub.messages[2].Message; !utf8.ValidString(got) || got != strings.Repeat("x", maxBytes-2)+"…" {
+	if got := msgs[2].Message; !utf8.ValidString(got) || got != strings.Repeat("x", maxBytes-2)+"…" {
 		t.Fatalf("multi-byte UTF-8 truncation: valid=%v len=%d", utf8.ValidString(got), len(got))
 	}
 }

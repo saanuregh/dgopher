@@ -9,8 +9,10 @@ import (
 	"dgopher/internal/project"
 	"dgopher/internal/redact"
 	"dgopher/internal/ui/dataview"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,168 +21,239 @@ import (
 // name is what the row is chosen by.
 const fileConnectionShrink = 1000
 
-func (a *App) navRow(c *ui.Context, n navNode) {
-	a.navStart(c, n)
+func (a *App) navRow(n navNode, r ui.TreeRow, files bool) {
+	a.navStart(n, r, files)
 	if n.projectDir != "" {
-		a.projectRow(c, n)
+		a.projectRow(n, r)
 		return
 	}
 	cn := a.connByID(n.conn)
 	if cn == nil {
 		return
 	}
-	row := ui.Row(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Height(navRowHeight).AlignItems(ui.Center).Padding(0, navEdge, 0, 0)
-	quiet := a.quietHeading(c, n)
-	if quiet != ui.Transparent {
-		row.Background(quiet)
-	}
+	row := ui.Row().Style(
+		style.Gap(6),
+		style.Grow(1),
+		style.Shrink(1),
+		style.MinWidth(0),
+		style.Height(navRowHeight),
+		style.Align(style.Center),
+		style.Padding(0, navEdge, 0, 0),
+		a.quietHeadingBg(n, r),
+	)
 	row.Children(func() {
 		switch n.kind {
 		case nodeConn:
-			a.navConnRow(c, row, cn, n)
+			a.navConnRow(row, cn, n)
 		case nodeDatabase:
-			a.navDatabaseRow(c, row, cn, n)
+			a.navDatabaseRow(row, cn, n, r)
 		case nodeSchema:
-			a.navSchemaRow(c, n)
+			a.navSchemaRow(n)
 		case nodeFolder:
-			a.navGroupRow(c, cn, n, quiet)
+			a.navGroupRow(cn, n, r)
 		case nodeObject:
-			a.navObjectRow(c, n)
+			a.navObjectRow(cn, n)
 		case nodeColumn:
-			navColumnRow(c, cn, n)
+			navColumnRow(cn, n)
 		case nodeItem:
-			a.navItemRow(c, n)
+			a.navItemRow(n)
 		case nodeInfo:
-			a.navNoteRow(c, row, n)
+			a.navNoteRow(row, n)
 		case nodeDocDatabase, nodeDocFolder, nodeDocCollection, nodeDocIndex:
-			a.navDocRow(c, row, cn, n, quiet)
+			a.navDocRow(row, cn, n, r)
 		}
 	})
 	row.ContextMenu(func(m *ui.Menu) { a.navMenu(m, n) })
 	if n.kind == nodeObject {
-		a.objectCard(c, row, cn, n)
+		a.objectCard(row, cn, n)
 	}
 }
 
 // navConnRow is a connection's row: its badge, its name, heavier as a
 // heading's, its one schema, and how it stands.
-func (a *App) navConnRow(c *ui.Context, row ui.Element, cn *connection.Conn, n navNode) {
-	t := c.Theme()
-	muted := widgets.PaletteOf(c).Muted
+func (a *App) navConnRow(row ui.Element, cn *connection.Conn, n navNode) {
+	c := ui.Current()
+	status := host.ConnStatus(a, cn)
+	connected := func() bool { return status() == connection.StatusConnected }
+	hasSole := func() bool {
+		a.TrackConn(cn)
+		_, ok := schemaOf(cn, n)
+		return ok
+	}
 	// One mark before the name: the engine's badge, gray until
 	// connected as the explorers of DataGrip and VS Code have it,
 	// with the connection's dot on its corner.
-	connected := cn.Status == connection.StatusConnected
-	tip := cn.Config.Engine.Label() + ", not connected"
-	if connected {
-		tip = cn.Config.Engine.Label() + " " + cn.Version
-		if s := cn.TLSState(); s != "" {
-			tip += ", " + s
+	widgets.ConnBadge(cn, status, widgets.SidebarColor()).Tooltip(func() string {
+		a.TrackConn(cn)
+		if cn.Status == connection.StatusConnected {
+			tip := cn.Config.Engine.Label() + " " + cn.Version
+			if s := cn.TLSState(); s != "" {
+				tip += ", " + s
+			}
+			return tip
 		}
-	}
-	widgets.ConnBadge(c, cn, widgets.PaletteOf(c).Sidebar).Tooltip(tip)
+		return cn.Config.Engine.Label() + ", not connected"
+	})
 	// A heading too: its databases start where it does, and its
 	// badge and heavier name set it apart from them.
-	name := a.navNameText(c, cn.Config.Name).FontWeight(600).SingleLine().Shrink(1)
-	if !connected {
-		name.TextColor(muted)
-	}
-	if sn, ok := schemaOf(cn, n); ok {
-		ui.Text(c, sn.schema).FontSize(widgets.TextSmall).TextColor(muted).SingleLine().Grow(1).Shrink(1).Tooltip("Its schema")
-	} else {
-		name.Grow(1)
-	}
-	a.schemaCountButton(c, cn, "")
-	switch cn.Status {
-	case connection.StatusFailed:
-		ui.Icon(c, widgets.IconAlert).TextColor(t.Danger).FontSize(widgets.IconSmall).Tooltip(redact.Secrets(cn.Err))
-		if row.Clicked() {
-			a.showConnError(cn)
+	a.navNameTextFn(func() string {
+		a.TrackConn(cn)
+		a.connsVer.Get()
+		return cn.Config.Name
+	}).Style(
+		style.FontWeight(600),
+		style.SingleLine(true),
+		style.Shrink(1),
+		style.TextColor(func() style.Color {
+			if !connected() {
+				return widgets.PaletteFor(c).Muted
+			}
+			return style.Palette.Text
+		}),
+		style.Dynamic(func() style.Attr {
+			if !hasSole() {
+				return style.Grow(1)
+			}
+			return style.Grow(0)
+		}),
+	)
+	ui.Show(hasSole, func() {
+		ui.Text(func() string {
+			a.TrackConn(cn)
+			sn, _ := schemaOf(cn, n)
+			return sn.schema
+		}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Grow(1), style.Shrink(1)).Tooltip("Its schema")
+	})
+	a.schemaCountButton(cn, "")
+	ui.Show(func() bool { return status() == connection.StatusFailed }, func() {
+		ui.Icon(widgets.IconAlert).Style(style.TextColor(style.Palette.Danger), style.FontSize(widgets.IconSmall)).Tooltip(func() string {
+			a.TrackConn(cn)
+			return redact.Secrets(cn.Err)
+		})
+	})
+	row.ObserveInput(func(ev ui.InputEvent) {
+		if ev.Kind == ui.InputPointerDown && ev.Button == 0 && cn.Status == connection.StatusFailed {
+			// Post past this PointerDown so DialogBase's layerOutside does not
+			// immediately dismiss the newly opened modal on the same press.
+			a.Post(func() { a.showConnError(cn) })
 		}
-	}
-	if cn.Config.ReadOnly {
-		ui.Icon(c, widgets.IconLock).TextColor(muted).FontSize(widgets.IconSmall).Tooltip("Read-only")
-	}
-	a.cloudMark(c, cn)
+	})
+	ui.Show(func() bool {
+		a.TrackConn(cn)
+		a.connsVer.Get()
+		return cn.Config.ReadOnly
+	}, func() {
+		ui.Icon(widgets.IconLock).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconSmall)).Tooltip("Read-only")
+	})
+	ui.DynamicOn(func() bool {
+		a.TrackConn(cn)
+		a.projectsVer.Get()
+		a.settingsVer.Get()
+		file, on := a.CloudAccessFile(cn)
+		return file != "" && on
+	}, func(on bool) {
+		if on {
+			a.cloudMark(cn)
+		}
+	})
 }
 
 // navDatabaseRow is a database's row, with the button that opens an
 // editor on it.
-func (a *App) navDatabaseRow(c *ui.Context, row ui.Element, cn *connection.Conn, n navNode) {
-	muted := widgets.PaletteOf(c).Muted
+func (a *App) navDatabaseRow(row ui.Element, cn *connection.Conn, n navNode, r ui.TreeRow) {
 	name := cmp.Or(n.database, cn.Config.Database)
-	ui.Icon(c, widgets.IconDatabase).TextColor(muted).FontSize(widgets.IconMedium)
-	a.navNameText(c, name).SingleLine().Shrink(1)
-	if sn, ok := schemaOf(cn, n); ok {
-		ui.Text(c, sn.schema).FontSize(widgets.TextSmall).TextColor(muted).SingleLine().Shrink(1).Tooltip("Its schema")
-	}
-	ui.Spacer(c)
+	ui.Icon(widgets.IconDatabase).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconMedium))
+	a.navNameText(name).Style(style.SingleLine(true), style.Shrink(1))
+	ui.Show(func() bool {
+		a.TrackConn(cn)
+		_, ok := schemaOf(cn, n)
+		return ok
+	}, func() {
+		ui.Text(func() string {
+			a.TrackConn(cn)
+			sn, _ := schemaOf(cn, n)
+			return sn.schema
+		}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Tooltip("Its schema")
+	})
+	ui.Spacer()
 	// An editor on it, for the pointer: its menu has the same.
-	at, ok := a.nav.paneOf(n).chosen()
-	if rowAdd(c, row, ok && at == n, "New SQL Editor on "+name) {
+	rowAdd(row, r.Selected, "New SQL Editor on "+name, func() {
 		a.NewQueryTab(cn, n.database, "")
-	}
-	a.schemaCountButton(c, cn, n.database)
+	})
+	a.schemaCountButton(cn, n.database)
 }
 
 // navSchemaRow is a schema's row.
-func (a *App) navSchemaRow(c *ui.Context, n navNode) {
-	muted := widgets.PaletteOf(c).Muted
-	ui.Icon(c, widgets.IconSchema).TextColor(muted).FontSize(widgets.IconMedium)
-	a.navNameText(c, n.schema).SingleLine()
+func (a *App) navSchemaRow(n navNode) {
+	ui.Icon(widgets.IconSchema).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconMedium))
+	a.navNameText(n.schema).Style(style.SingleLine(true))
 }
 
-// navGroupRow is the row of a group of a schema's objects, as Tables: a
-// heading with their count.
-func (a *App) navGroupRow(c *ui.Context, cn *connection.Conn, n navNode, quiet ui.Color) {
-	t := c.Theme()
-	muted := widgets.PaletteOf(c).Muted
+func groupCount(cn *connection.Conn, n navNode) int {
 	key := connection.SchemaKey{Database: n.database, Schema: n.schema}
-	var label string
-	var count int
 	switch n.folder {
 	case folderTables, folderViews:
-		label, count = "Tables", connection.CountObjects(cn.Objects[key], n.folder == folderViews)
-		if n.folder == folderViews {
-			label = "Views"
-		}
+		return connection.CountObjects(cn.Objects[key], n.folder == folderViews)
 	default:
-		label = db.ItemKind(n.folder).Plural()
+		count := 0
 		for _, it := range cn.Items[key] {
 			if string(it.Kind) == n.folder && (n.folder != folderPartitions || it.Table == n.name) {
 				count++
 			}
 		}
+		return count
+	}
+}
+
+// navGroupRow is the row of a group of a schema's objects, as Tables: a
+// heading with their count.
+func (a *App) navGroupRow(cn *connection.Conn, n navNode, r ui.TreeRow) {
+	var label string
+	switch n.folder {
+	case folderTables:
+		label = "Tables"
+	case folderViews:
+		label = "Views"
+	default:
+		if n.folder != "" {
+			label = db.ItemKind(n.folder).Plural()
+		}
 	}
 	// A heading over its rows, as the files' pane has them: its
 	// small capitals stand in for the level it does not indent.
-	// Chosen, it brightens, as theirs do (quietHeading).
-	name := navHeadingText(c, label, false)
-	if quiet != ui.Transparent {
-		name.TextColor(t.Text)
-	}
-	ui.Text(c, a.navCount(n, count)).FontSize(widgets.TextMeta).FontFeatures("tnum").TextColor(muted)
+	// Chosen, it brightens, as theirs do (quietHeadingBg).
+	navHeadingText(label, false, r.Selected)
+	ui.Text(func() string {
+		a.TrackConn(cn)
+		a.nav.needleSig.Get()
+		return a.navCount(n, groupCount(cn, n))
+	}).Style(style.FontSize(widgets.TextMeta), style.FontFeatures("tnum"), style.TextColor(widgets.MutedColor()))
 }
 
 // navObjectRow is a table's or a view's row, with its rows' count.
-func (a *App) navObjectRow(c *ui.Context, n navNode) {
-	muted := widgets.PaletteOf(c).Muted
+func (a *App) navObjectRow(cn *connection.Conn, n navNode) {
 	_, obj, _ := a.object(n)
 	ic := widgets.IconTable
 	if obj.Kind == db.KindView || obj.Kind == db.KindMaterializedView {
 		ic = widgets.IconView
 	}
-	ui.Icon(c, ic).TextColor(muted).FontSize(widgets.IconMedium)
-	a.navNameText(c, n.name).SingleLine().Grow(1).Shrink(1)
-	if obj.Rows >= 0 && obj.Kind == db.KindTable {
-		ui.Text(c, widgets.HumanCount(obj.Rows)).FontSize(widgets.TextMeta).TextColor(muted)
-	}
+	ui.Icon(ic).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconMedium))
+	a.navNameText(n.name).Style(style.SingleLine(true), style.Grow(1), style.Shrink(1))
+	ui.Show(func() bool {
+		a.TrackConn(cn)
+		_, cur, ok := a.object(n)
+		return ok && cur.Rows >= 0 && cur.Kind == db.KindTable
+	}, func() {
+		ui.Text(func() string {
+			a.TrackConn(cn)
+			_, cur, _ := a.object(n)
+			return widgets.HumanCount(cur.Rows)
+		}).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
+	})
 }
 
 // navColumnRow is a column's row: its name, its key's mark and its type.
-func navColumnRow(c *ui.Context, cn *connection.Conn, n navNode) {
-	t := c.Theme()
-	muted := widgets.PaletteOf(c).Muted
+func navColumnRow(cn *connection.Conn, n navNode) {
 	table, col, _ := strings.Cut(n.name, "\x00")
 	var column db.Column
 	for _, cc := range cn.Columns[connection.ObjectKey{Database: n.database, Schema: n.schema, Name: table}] {
@@ -191,54 +264,51 @@ func navColumnRow(c *ui.Context, cn *connection.Conn, n navNode) {
 	// The names read down one line and the types down another, at
 	// the row's right edge in the grid's own font; a key's mark is
 	// before its type, so that it takes no room from the names.
-	ui.Text(c, col).SingleLine().Shrink(1)
-	ui.Spacer(c)
+	ui.Text(col).Style(style.SingleLine(true), style.Shrink(1))
+	ui.Spacer()
 	if column.PrimaryKey {
-		ui.Icon(c, widgets.IconKey).TextColor(t.Warning).FontSize(widgets.IconSmall).Tooltip("Primary key")
+		ui.Icon(widgets.IconKey).Style(style.TextColor(style.Palette.Warning), style.FontSize(widgets.IconSmall)).Tooltip("Primary key")
 	}
 	// The standard's long names by their short ones, which leave
 	// the column's name its room; the whole type on hover.
-	ui.Text(c, db.ShortType(column.Type)).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(muted).SingleLine().Shrink(1).Tooltip(column.Type)
+	ui.Text(db.ShortType(column.Type)).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Tooltip(column.Type)
 }
 
 // navItemRow is the row of a routine, a partition or another item.
-func (a *App) navItemRow(c *ui.Context, n navNode) {
-	muted := widgets.PaletteOf(c).Muted
+func (a *App) navItemRow(n navNode) {
 	_, it, _ := a.item(n)
-	ui.Icon(c, itemIcon(it.Kind)).TextColor(muted).FontSize(widgets.IconSmall)
+	ui.Icon(itemIcon(it.Kind)).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconSmall))
 	label := it.Label()
 	if it.Kind == db.ItemPartition {
 		label = it.Name
 	}
-	a.navNameText(c, label).SingleLine().Grow(1).Shrink(1).Tooltip(label)
+	a.navNameText(label).Style(style.SingleLine(true), style.Grow(1), style.Shrink(1)).Tooltip(label)
 	if it.Kind != db.ItemFunction && it.Kind != db.ItemProcedure && it.Detail != "" {
-		ui.Text(c, it.Detail).FontSize(widgets.TextMeta).TextColor(muted).SingleLine().Shrink(1)
+		ui.Text(it.Detail).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
 	}
 }
 
 // navNoteRow is a note's row: its text, or the error it stands for.
-func (a *App) navNoteRow(c *ui.Context, row ui.Element, n navNode) {
-	muted := widgets.PaletteOf(c).Muted
+func (a *App) navNoteRow(row ui.Element, n navNode) {
 	if e, ok := a.nav.errors[n]; ok {
-		a.errorNoteText(c, row, n, e)
+		a.errorNoteText(row, n, e)
 		return
 	}
-	ui.Text(c, n.name).FontSize(widgets.TextSmall).TextColor(muted).Italic().SingleLine()
+	ui.Text(n.name).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Italic(true), style.SingleLine(true))
 }
 
 // objectCard gives a table's or a view's row its card, at the sidebar's
 // right, level with the row.
-func (a *App) objectCard(c *ui.Context, row ui.Element, cn *connection.Conn, n navNode) {
+func (a *App) objectCard(row ui.Element, cn *connection.Conn, n navNode) {
 	key := objectCardKey(n)
 	// Alt+click shows the card at once; the click goes on to the row.
-	if row.PressedInside() && c.Modifiers()&ui.Alt != 0 {
-		a.cardWanted = key
-	}
-	if a.cardWanted == key {
-		a.cardWanted = ""
-		widgets.ShowCard(c, key)
-	}
-	widgets.HoverCard(c, row, widgets.CardSidebar, key, widgets.CardOptions{Place: widgets.PlaceRight, Edge: a.layout.SidebarWidth}, func(c *ui.Context, card *widgets.Card) {
+	// Use ObserveInput so widgets.HoverCard's OnPressInside does not overwrite it.
+	row.ObserveInput(func(ev ui.InputEvent) {
+		if ev.Kind == ui.InputPointerDown && ev.Button == 0 && ev.Mods&ui.Alt != 0 {
+			widgets.ShowCard(key)
+		}
+	})
+	widgets.HoverCard(row, widgets.CardSidebar, key, widgets.CardOptions{Place: widgets.PlaceRight, EdgeFunc: a.layout.SidebarWidth.Peek}, func(card *widgets.Card) {
 		_, obj, ok := a.object(n)
 		if !ok {
 			obj = db.Object{Name: n.name, Kind: db.KindTable, Rows: -1, Bytes: -1}
@@ -246,7 +316,7 @@ func (a *App) objectCard(c *ui.Context, row ui.Element, cn *connection.Conn, n n
 		if obj.Schema == "" {
 			obj.Schema = n.schema
 		}
-		dataview.TableCard(c, card, a, cn, n.database, obj, dataview.TableCardOptions{NewQuery: true})
+		dataview.TableCard(card, a, cn, n.database, obj, dataview.TableCardOptions{NewQuery: true})
 	})
 }
 
@@ -256,104 +326,157 @@ func objectCardKey(n navNode) string {
 }
 
 // projectRow shows a project, its Queries folder, a query file, or a note.
-func (a *App) projectRow(c *ui.Context, n navNode) {
+func (a *App) projectRow(n navNode, r ui.TreeRow) {
 	p := a.projectByDir(n.projectDir)
 	if p == nil {
 		return
 	}
-	muted := widgets.PaletteOf(c).Muted
-	row := ui.Row(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Height(navRowHeight).AlignItems(ui.Center).Padding(0, navEdge, 0, 0)
-	if quiet := a.quietHeading(c, n); quiet != ui.Transparent {
-		row.Background(quiet)
-	}
+	row := ui.Row().Style(
+		style.Gap(6),
+		style.Grow(1),
+		style.Shrink(1),
+		style.MinWidth(0),
+		style.Height(navRowHeight),
+		style.Align(style.Center),
+		style.Padding(0, navEdge, 0, 0),
+		a.quietHeadingBg(n, r),
+	)
 	row.Children(func() {
 		switch n.kind {
 		case nodeProject:
-			a.projectName(c, p)
+			a.projectName(p)
 		case nodeConnections, nodeQueries, nodeDashboards, nodeModels, nodeBookmarks, nodeStorage:
-			_, label, count := a.section(p, n.kind)
-			at, ok := a.nav.paneOf(n).chosen()
-			chosen := ok && at == n
+			_, label, _ := a.section(p, n.kind)
 			// A heading over its items: small capitals, quieter than they
 			// are, and no icon, which the items' own would only repeat.
 			// Chosen, it brightens: the list's own tint, made for an item,
-			// would shout on a heading (quietHeading).
-			name := navHeadingText(c, label, true)
-			if chosen {
-				name.TextColor(c.Theme().Text)
-			}
-			var newLabel string
-			var run func()
-			if p.Err == "" {
-				newLabel, run = a.sectionNew(p, n.kind)
-			}
-			if run == nil {
-				ui.Box(c).Size(widgets.IconMedium+2, widgets.IconMedium+2).Shrink(0) // its room, kept
-			} else if rowAdd(c, row, chosen, newLabel) {
-				run()
-			}
-			ui.Text(c, a.navCount(n, count)).FontSize(widgets.TextMeta).FontFeatures("tnum").TextColor(muted).MinWidth(14).TextAlign(ui.End)
+			// would shout on a heading (quietHeadingBg).
+			navHeadingText(label, true, r.Selected)
+			ui.DynamicOn(func() string {
+				a.projectsVer.Get()
+				a.connsVer.Get()
+				if p.Err != "" {
+					return ""
+				}
+				newLabel, _ := a.sectionNew(p, n.kind)
+				return newLabel
+			}, func(newLabel string) {
+				if newLabel == "" {
+					ui.Box().Style(style.Width(widgets.IconMedium+2), style.Height(widgets.IconMedium+2), style.NoShrink(true)) // its room, kept
+					return
+				}
+				rowAdd(row, r.Selected, newLabel, func() {
+					if _, run := a.sectionNew(p, n.kind); run != nil {
+						run()
+					}
+				})
+			})
+			ui.Text(func() string {
+				a.projectsVer.Get()
+				a.connsVer.Get()
+				a.nav.needleSig.Get()
+				_, _, count := a.section(p, n.kind)
+				return a.navCount(n, count)
+			}).Style(style.FontSize(widgets.TextMeta), style.FontFeatures("tnum"), style.TextColor(widgets.MutedColor()), style.MinWidth(14), style.TextAlign(style.End))
 		case nodeConnFolder:
-			a.connFolderRow(c, p, n)
+			a.connFolderRow(p, n)
 		case nodeQueryFile:
 			// The connection the file's header names: its color before
 			// the file, as a connection's row has its own, and its name
 			// after it, which gives way first where the row is narrow.
 			// An ID no connection of the project has shows as it is, in
 			// the warning color, and none shows nothing.
-			id := p.FileConnections[n.name].ID
-			var runsOn *connection.Conn
-			if id != "" {
-				runsOn = a.connByID(p.Prefix + id)
-			}
-			a.fileMark(c, n, func() {
-				dot := ui.Box(c).Size(6, 6).Radius(3).Shrink(0)
-				if runsOn != nil {
-					dot.Background(widgets.EnvColor(&runsOn.Config))
+			runsOnFn := func() (string, *connection.Conn) {
+				a.projectsVer.Get()
+				a.connsVer.Get()
+				id := p.FileConnections[n.name].ID
+				if id == "" {
+					return "", nil
 				}
+				return id, a.connByID(p.Prefix + id)
+			}
+			a.fileMark(n, func() {
+				ui.Box().Style(
+					style.Width(6),
+					style.Height(6),
+					style.Radius(3),
+					style.NoShrink(true),
+					style.Background(func() style.Color {
+						if _, runsOn := runsOnFn(); runsOn != nil {
+							a.TrackConn(runsOn)
+							return widgets.EnvColor(&runsOn.Config)
+						}
+						return style.Transparent
+					}),
+				)
 			})
 			// Its name without ".sql", which every file of the list ends
 			// in, and no icon, which every row would share: the room goes
 			// to the name and the connection.
 			// Named whole to a screen reader, and to what looks it up.
-			a.navNameText(c, a.fileName(p, queriesSection, n.name)).Label(n.name).SingleLine().Shrink(1).Tooltip(filePath(p, n))
-			ui.Spacer(c)
-			switch {
-			case id == "":
-			case runsOn == nil:
-				ui.Text(c, id).SingleLine().Shrink(fileConnectionShrink).FontSize(widgets.TextMeta).TextColor(c.Theme().Warning).Tooltip("No connection of " + p.Name + " has this ID")
-			default:
-				ui.Text(c, runsOn.Config.Name).SingleLine().Shrink(fileConnectionShrink).FontSize(widgets.TextMeta).TextColor(muted).Tooltip("Runs on " + runsOn.Config.Name)
-			}
+			a.navNameText(a.fileName(p, queriesSection, n.name)).Label(n.name).Style(style.SingleLine(true), style.Shrink(1)).Tooltip(filePath(p, n))
+			ui.Spacer()
+			ui.DynamicOn(func() struct {
+				id   string
+				name string
+				has  bool
+			} {
+				id, runsOn := runsOnFn()
+				if runsOn != nil {
+					a.TrackConn(runsOn)
+					return struct {
+						id   string
+						name string
+						has  bool
+					}{id: id, name: runsOn.Config.Name, has: true}
+				}
+				return struct {
+					id   string
+					name string
+					has  bool
+				}{id: id}
+			}, func(st struct {
+				id   string
+				name string
+				has  bool
+			}) {
+				switch {
+				case st.id == "":
+				case !st.has:
+					ui.Text(st.id).Style(style.SingleLine(true), style.Shrink(fileConnectionShrink), style.FontSize(widgets.TextMeta), style.TextColor(style.Palette.Warning)).Tooltip("No connection of " + p.Name + " has this ID")
+				default:
+					ui.Text(st.name).Style(style.SingleLine(true), style.Shrink(fileConnectionShrink), style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor())).Tooltip("Runs on " + st.name)
+				}
+			})
 		case nodeDashboard, nodeModel:
 			s, _ := sectionOf(n)
-			a.fileMark(c, n, nil)
-			a.navNameText(c, a.fileName(p, s, n.name)).SingleLine().Shrink(1).Tooltip(filePath(p, n))
+			a.fileMark(n, nil)
+			a.navNameText(a.fileName(p, s, n.name)).Style(style.SingleLine(true), style.Shrink(1)).Tooltip(filePath(p, n))
 		case nodeFileFolder:
-			a.fileFolderRow(c, p, n)
+			a.fileFolderRow(p, n)
 		case nodeBookmark:
-			a.bookmarkRow(c, p, n)
+			a.bookmarkRow(p, n)
 		case nodeCredential, nodeBucketFolder, nodeBucketFile:
-			a.storageRow(c, p, n)
+			a.storageRow(p, n)
 		case nodeInfo:
 			if isStorageNote(n) {
-				a.storageNoteRow(c, row, n)
+				a.storageNoteRow(row, n)
 				break
 			}
 			if e, ok := a.nav.errors[n]; ok {
-				a.errorNoteText(c, row, n, e)
+				a.errorNoteText(row, n, e)
 				break
 			}
-			ui.Text(c, n.name).FontSize(widgets.TextSmall).TextColor(muted).Italic().SingleLine()
+			ui.Text(n.name).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Italic(true), style.SingleLine(true))
 		}
 	})
 	// A folder takes what is dragged onto it; a project's row in the
 	// database tree, or a section's heading, for its top level.
 	switch s, ok := sectionOf(n); {
 	case n.kind == nodeConnFolder || n.kind == nodeProject && !n.files:
-		a.folderDropTarget(c, row, p, n)
+		a.folderDropTarget(row, p, n)
 	case ok && (n.kind == nodeFileFolder || n.kind == s.heading):
-		a.fileDropTarget(c, row, p, n)
+		a.fileDropTarget(row, p, n)
 	}
 	row.ContextMenu(func(m *ui.Menu) { a.navMenu(m, n) })
 }
@@ -361,14 +484,14 @@ func (a *App) projectRow(c *ui.Context, n navNode) {
 // fileMark draws what a file's row has before its name, mark, which may
 // be nil: among folders, in the room of their icons, for the names to
 // line up.
-func (a *App) fileMark(c *ui.Context, n navNode, mark func()) {
+func (a *App) fileMark(n navNode, mark func()) {
 	if !a.besideFolders(n) {
 		if mark != nil {
 			mark()
 		}
 		return
 	}
-	room := ui.Row(c).Width(widgets.IconMedium).Shrink(0).Center()
+	room := ui.Row().Style(style.Width(widgets.IconMedium), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center))
 	if mark != nil {
 		room.Children(mark)
 	}
@@ -399,12 +522,12 @@ func (a *App) sectionNew(p *project.Project, kind nodeKind) (string, func()) {
 		return "New Connection…", func() {
 			a.selectProject(p)
 			a.openConnForm(nil)
-			if f := a.dialogSlots.connForm; f != nil {
+			if f := a.dialogSlots.connForm.Peek(); f != nil {
 				f.project, f.projectSel = p, a.projectLabel(p)
 			}
 		}
 	case nodeQueries:
-		if a.queryConn(p) == nil {
+		if a.firstSQLConn(p) == nil {
 			return "", nil
 		}
 		return "New SQL Editor", a.newEditor

@@ -17,62 +17,81 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
 // importState is the dialog importing a data file into a table: one
 // there, or one it creates from the file's columns.
 type importState struct {
-	open     bool
+	open     *ui.Signal[bool]
 	conn     *connection.Conn
 	database string
 	schema   string
 	// obj is the table the rows go into, nil to create one named table.
 	obj     *db.Object
 	columns []db.Column // obj's
-	table   string
+	table   *ui.Signal[string]
 
 	path string
 	// cloud is what a URL is read with, nil for a local file.
 	cloud   *cloudGrant
 	opt     fileimport.Options
 	file    *fileimport.File
-	loading bool
+	fileVer *ui.Signal[uint64]
+	loading *ui.Signal[bool]
 	// reads counts the reads of the file started: only the latest one's
 	// result is kept.
 	reads     int
 	preview   [][]any
 	total     int64
-	delimiter string // as the dialog shows it
-	header    bool
-	xmlRows   string // as typed, applied on Enter
+	delimiter *ui.Signal[string] // as the dialog shows it
+	sheet     *ui.Signal[string] // Excel sheet
+	header    *ui.Signal[bool]
+	allText   *ui.Signal[bool]
+	xmlRows   *ui.Signal[string] // as typed, applied on Enter
 
-	mapping []string    // into a table there: for each file column, the column it fills, or skipColumn
-	newCols []newColumn // into a new table: each file column as a column of it
+	mapping []*ui.Signal[string] // into a table there: for each file column, the column it fills, or skipColumn
+	newCols []newColumn          // into a new table: each file column as a column of it
 
-	running bool
-	done    int64
+	running *ui.Signal[bool]
+	done    *ui.Signal[int64]
 	cancel  context.CancelFunc
-	err     string
+	err     *ui.Signal[string]
 	dismiss widgets.DismissGuard
 }
+
+func (x *importState) keepAlive() bool { return x.running.Get() }
 
 // inputs are what the user set in the dialog (widgets.DismissGuard), past
 // what reading the file filled in.
 func (x *importState) inputs() any {
+	mapping := make([]string, len(x.mapping))
+	for i, m := range x.mapping {
+		mapping[i] = m.Peek()
+	}
+	type colSnap struct {
+		keep       bool
+		name, typ  string
+		fileColumn string
+	}
+	newCols := make([]colSnap, len(x.newCols))
+	for i, c := range x.newCols {
+		newCols[i] = colSnap{keep: c.keep.Peek(), name: c.name.Peek(), typ: c.typ.Peek(), fileColumn: c.fileColumn}
+	}
 	return struct {
 		table, delimiter, xmlRows string
 		opt                       fileimport.Options
 		header                    bool
 		mapping                   []string
-		newCols                   []newColumn
-	}{x.table, x.delimiter, x.xmlRows, x.opt, x.header, x.mapping, x.newCols}
+		newCols                   []colSnap
+	}{x.table.Peek(), x.delimiter.Peek(), x.xmlRows.Peek(), x.opt, x.header.Peek(), mapping, newCols}
 }
 
 // newColumn is a file's column as a column of the table an import
 // creates.
 type newColumn struct {
-	keep       bool
-	name, typ  string
+	keep       *ui.Signal[bool]
+	name, typ  *ui.Signal[string]
 	fileColumn string
 }
 
@@ -113,7 +132,25 @@ func importSource(path string) string {
 }
 
 func (a *App) startImport(cn *connection.Conn, database, schema string, obj *db.Object, path string) {
-	x := &importState{open: true, conn: cn, database: database, schema: schema, obj: obj, path: path, header: true}
+	x := &importState{
+		open:      ui.NewSignal(true),
+		conn:      cn,
+		database:  database,
+		schema:    schema,
+		obj:       obj,
+		table:     ui.NewSignal(""),
+		path:      path,
+		fileVer:   ui.NewSignal[uint64](0),
+		loading:   ui.NewSignal(false),
+		delimiter: ui.NewSignal(""),
+		sheet:     ui.NewSignal(""),
+		header:    ui.NewSignal(true),
+		allText:   ui.NewSignal(false),
+		xmlRows:   ui.NewSignal(""),
+		running:   ui.NewSignal(false),
+		done:      ui.NewSignal[int64](0),
+		err:       ui.NewSignal(""),
+	}
 	if cloudstorage.IsURL(path) {
 		x.cloud = a.urlGrant(cmp.Or(cn.Project, a.currentProject()))
 	}
@@ -123,14 +160,15 @@ func (a *App) startImport(cn *connection.Conn, database, schema string, obj *db.
 			untouched := !x.dismiss.Edited(x.inputs())
 			x.columns = cols
 			x.mapColumns()
+			x.fileVer.Set(x.fileVer.Peek() + 1)
 			if untouched {
 				x.dismiss.Used() // the mapping the columns give is the dialog's
 			}
 		})
 	} else {
-		x.table = tableNameOf(path)
+		x.table.Set(tableNameOf(path))
 	}
-	a.dialogSlots.importing = x
+	a.dialogSlots.importing.Set(x)
 	a.readImportFile(x)
 }
 
@@ -156,9 +194,10 @@ func tableNameOf(path string) string {
 // main thread: its columns, first rows and count.
 func (a *App) readImportFile(x *importState) {
 	x.reads++
-	x.loading, x.err = true, ""
+	x.loading.Set(true)
+	x.err.Set("")
 	path, opt, read, grant, sec := x.path, x.opt, x.reads, x.cloud, a.st.Secrets()
-	host.BackgroundResetOnPanic(a, func() { x.loading = false }, func() func() {
+	host.BackgroundResetOnPanic(a, func() { x.loading.Set(false) }, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		opt.Cloud, _ = grant.access(sec)
@@ -172,7 +211,7 @@ func (a *App) readImportFile(x *importState) {
 			total, err = f.Count(ctx)
 		}
 		return func() {
-			if a.dialogSlots.importing != x || !x.open || read != x.reads {
+			if a.dialogSlots.importing.Peek() != x || !x.open.Peek() || read != x.reads {
 				if f != nil {
 					f.Close()
 				}
@@ -186,23 +225,27 @@ func (a *App) readImportFile(x *importState) {
 					x.dismiss.Used()
 				}
 			}()
-			x.loading = false
+			x.loading.Set(false)
 			if err != nil {
 				if f != nil {
 					f.Close()
 				}
-				x.err = err.Error()
+				x.err.Set(err.Error())
 				// Nothing read is importable: the file shown before was
 				// read with other options.
 				x.closeFile()
+				x.fileVer.Set(x.fileVer.Peek() + 1)
 				a.askImportExtension(x, err)
 				return
 			}
 			x.closeFile()
 			x.file, x.preview, x.total = f, preview, total
-			x.header, x.xmlRows = f.HasHeader, f.Rows
-			x.delimiter = delimiterLabel(f.Delimiter)
+			x.header.Set(f.HasHeader)
+			x.xmlRows.Set(f.Rows)
+			x.delimiter.Set(delimiterLabel(f.Delimiter))
+			x.sheet.Set(f.Sheet)
 			x.mapColumns()
+			x.fileVer.Set(x.fileVer.Peek() + 1)
 		}
 	})
 }
@@ -216,7 +259,7 @@ func (a *App) askImportExtension(x *importState, err error) {
 	}
 	if files := a.filesConnection(x.cloud.project); files != nil {
 		a.askExtensions(files, []string{name}, "Import", func() {
-			if a.dialogSlots.importing == x && x.open {
+			if a.dialogSlots.importing.Peek() == x && x.open.Peek() {
 				a.readImportFile(x)
 			}
 		})
@@ -265,21 +308,27 @@ func (x *importState) mapColumns() {
 	if x.obj == nil {
 		x.newCols = make([]newColumn, len(x.file.Columns))
 		for i, c := range x.file.Columns {
-			x.newCols[i] = newColumn{keep: true, name: c.Name, typ: db.ColumnType(x.conn.Config.Engine, c.Type), fileColumn: c.Name}
+			x.newCols[i] = newColumn{
+				keep:       ui.NewSignal(true),
+				name:       ui.NewSignal(c.Name),
+				typ:        ui.NewSignal(db.ColumnType(x.conn.Config.Engine, c.Type)),
+				fileColumn: c.Name,
+			}
 		}
 		return
 	}
 	if x.columns == nil {
 		return
 	}
-	x.mapping = make([]string, len(x.file.Columns))
+	x.mapping = make([]*ui.Signal[string], len(x.file.Columns))
 	for i, fc := range x.file.Columns {
-		x.mapping[i] = skipColumn
+		chosen := skipColumn
 		for _, c := range x.columns {
 			if strings.EqualFold(strings.TrimSpace(fc.Name), c.Name) {
-				x.mapping[i] = c.Name
+				chosen = c.Name
 			}
 		}
+		x.mapping[i] = ui.NewSignal(chosen)
 	}
 }
 
@@ -298,7 +347,8 @@ func (x *importState) plan() (cols []db.Column, idx []int, create string, err er
 			return nil, nil, "", errors.New("the table's columns are not read yet")
 		}
 		seen := map[string]bool{}
-		for i, m := range x.mapping {
+		for i, ms := range x.mapping {
+			m := ms.Peek()
 			if m == skipColumn || m == "" {
 				continue
 			}
@@ -318,16 +368,17 @@ func (x *importState) plan() (cols []db.Column, idx []int, create string, err er
 		}
 		return cols, idx, "", nil
 	}
-	if strings.TrimSpace(x.table) == "" {
+	table := strings.TrimSpace(x.table.Peek())
+	if table == "" {
 		return nil, nil, "", errors.New("name the new table")
 	}
 	var defs []db.NewColumn
 	seen := map[string]bool{}
 	for i, c := range x.newCols {
-		if !c.keep {
+		if !c.keep.Peek() {
 			continue
 		}
-		name, typ := strings.TrimSpace(c.name), strings.TrimSpace(c.typ)
+		name, typ := strings.TrimSpace(c.name.Peek()), strings.TrimSpace(c.typ.Peek())
 		if name == "" || typ == "" {
 			return nil, nil, "", fmt.Errorf("the file's column %s needs a name and a type", c.fileColumn)
 		}
@@ -346,7 +397,7 @@ func (x *importState) plan() (cols []db.Column, idx []int, create string, err er
 	if err != nil {
 		return nil, nil, "", err
 	}
-	return cols, idx, db.CreateTableSQL(pool.Dialect, x.schema, strings.TrimSpace(x.table), defs), nil
+	return cols, idx, db.CreateTableSQL(pool.Dialect, x.schema, table, defs), nil
 }
 
 // targetName is the table the rows go into.
@@ -354,5 +405,5 @@ func (x *importState) targetName() string {
 	if x.obj != nil {
 		return x.obj.Name
 	}
-	return strings.TrimSpace(x.table)
+	return strings.TrimSpace(x.table.Peek())
 }

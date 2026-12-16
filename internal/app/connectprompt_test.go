@@ -76,7 +76,7 @@ func TestConnectSurfaceShowsServerPrompts(t *testing.T) {
 func TestServerPromptAfterConnectIsANotification(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 	cn := addConn(a, billing)
 	cn.Status = connection.StatusConnected
 	ask := a.connectPrompter(cn)
@@ -130,7 +130,7 @@ func TestServerMessageStaysOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	testutil.WaitFor(t, tt, "the sheet's failure", func() bool {
-		f := a.dialogSlots.connForm
+		f := a.dialogSlots.connForm.Peek()
 		return f != nil && f.testReason != "" && testutil.HasTextContaining(tt, "Teleport needs a security key or SSO: Per-session MFA")
 	})
 }
@@ -156,6 +156,7 @@ func TestTestAsksSSHQuestionInPanel(t *testing.T) {
 	f.cfg.Name, f.cfg.Host, f.cfg.User, f.port, f.envChosen = "Sessions", "127.0.0.1", "app", strconv.Itoa(listenAndHold(t)), true
 	f.cfg.SSH = db.SSHConfig{Enabled: true, Host: s.Host, Port: s.Port, User: "alice:sessions"}
 	f.sshPort = strconv.Itoa(s.Port)
+	f.sync()
 	tt.Frame()
 	for _, stop := range []bool{false, true} {
 		if err := tt.Click(map[bool]string{false: "Test Connection", true: "Test Again"}[stop]); err != nil {

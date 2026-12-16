@@ -23,7 +23,7 @@ func (a *App) confirmImport(x *importState) {
 		_, err = x.pool()
 	}
 	if err != nil {
-		x.err = err.Error()
+		x.err.Set(err.Error())
 		return
 	}
 	pool, _ := x.pool()
@@ -46,7 +46,7 @@ func (a *App) confirmImport(x *importState) {
 	}
 	if v.Blocked != "" {
 		a.RecordBlocked(x.conn, v.Blocked, preview)
-		x.err = v.Blocked
+		x.err.Set(v.Blocked)
 		return
 	}
 	if v.Confirm {
@@ -65,23 +65,29 @@ func (a *App) runImport(x *importState) {
 		pool, err = x.pool()
 	}
 	if err != nil {
-		x.err = err.Error()
+		x.err.Set(err.Error())
 		return
 	}
 	cn := x.conn
 	target := &db.EditTarget{Dialect: pool.Dialect, Schema: x.schema, Table: x.targetName(), Columns: cols}
 	ctx, cancel := context.WithCancel(context.Background())
-	x.running, x.cancel, x.done, x.err = true, cancel, 0, ""
+	x.running.Set(true)
+	x.cancel = cancel
+	x.done.Set(0)
+	x.err.Set("")
 	x.dismiss.Used()
 	f, cfg, database, path := x.file, cn.Config, x.database, x.path
 	started := time.Now()
 	job := fmt.Sprintf("Importing %s into %s on %s: %s", fileimport.Name(path), target.Table, cfg.Name, writeStopLoss(cfg.Engine, create != ""))
-	stopped := func() { x.running, x.err = false, "The import stopped on an internal error." }
+	stopped := func() {
+		x.running.Set(false)
+		x.err.Set("The import stopped on an internal error.")
+	}
 	host.RunJob(a, cn, job, cancel, stopped, func() func() {
 		defer cancel()
 		fileCols := f.Columns
 		plan := db.WritePlan{Engine: cfg.Engine, Target: target, Columns: cols, Create: create, Verb: "imported",
-			Progress: func(done int64) { a.Post(func() { x.done = done }) }}
+			Progress: func(done int64) { a.Post(func() { x.done.Set(done) }) }}
 		n, err := writeRows(ctx, a, pool, cfg, database, plan, func(ctx context.Context, batch int, emit func([][]any) error) error {
 			_, err := f.Read(ctx, batch, func(rows [][]any) error {
 				values := make([][]any, len(rows))
@@ -100,13 +106,14 @@ func (a *App) runImport(x *importState) {
 			Statement: "INSERT INTO " + target.Table, Detail: "imported from " + importSource(path), Err: err}
 		a.Record(&cfg, ev)
 		return func() {
-			x.running = false
+			x.running.Set(false)
 			if err != nil {
-				x.err = widgets.ErrorText(err)
+				x.err.Set(widgets.ErrorText(err))
 				a.Notify(host.Notice{Started: started, Title: "Import failed", Body: target.Table + " · " + host.NoticeError(err.Error())})
 				return
 			}
-			x.open = false
+			x.dismiss.AllowClose()
+			x.open.Set(false)
 			if create != "" {
 				// The navigator reads the schema again, the new table in it.
 				cn.ForgetCatalog()

@@ -45,6 +45,7 @@ func TestWarpgatePopoverWritesSettings(t *testing.T) {
 				t.Fatalf("no popover: %q", tt.Texts())
 			}
 			f.warpgate.host, f.warpgate.user, f.warpgate.target = "warpgate.example.com", "alice", "billing-prod"
+			f.sync()
 			tt.Frame()
 			if c.engine == db.Postgres {
 				testutil.Snapshot(t, tt, "connection-sheet-warpgate")

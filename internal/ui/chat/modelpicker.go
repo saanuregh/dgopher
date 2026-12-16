@@ -7,8 +7,10 @@ import (
 
 	agent "github.com/saanuregh/agent-cli-connector/bindings/go"
 
+	"dgopher/internal/keymap"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,16 +21,26 @@ const pickerHeight = 360
 // modelPicker is the model picker's state: whether it shows, what is
 // typed in its search, and the model the keys are on.
 type modelPicker struct {
-	open  bool
-	query string
-	hi    int
-	// moved asks the model the keys are on to come into view.
-	moved bool
+	open  *ui.Signal[bool]
+	query *ui.Signal[string]
+	hi    *ui.Signal[int]
+	// moved bumps when the keys move hi so the highlighted row scrolls into view.
+	moved *ui.Signal[uint64]
+}
+
+func newModelPicker() modelPicker {
+	return modelPicker{
+		open:  ui.NewSignal(false),
+		query: ui.NewSignal(""),
+		hi:    ui.NewSignal(0),
+		moved: ui.NewSignal[uint64](0),
+	}
 }
 
 // pickEntry is a model the picker offers: id "" for the agent's default.
+// header is non-empty on the first entry of a provider group.
 type pickEntry struct {
-	id, label, detail, group string
+	id, label, detail, group, header string
 }
 
 // pickEntries are the models matching the search, the default first,
@@ -66,122 +78,135 @@ func (t *Chat) pickEntries(l *modelList, query string) []pickEntry {
 			}
 		}
 	}
-	words := strings.Fields(strings.ToLower(query))
-	if len(words) == 0 {
-		return all
+	if words := strings.Fields(strings.ToLower(query)); len(words) > 0 {
+		// Every word typed, anywhere in its name, ID or group.
+		all = slices.DeleteFunc(all, func(e pickEntry) bool {
+			hay := strings.ToLower(e.label + " " + e.id + " " + e.group + " " + e.detail)
+			return slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(hay, w) })
+		})
 	}
-	// Every word typed, anywhere in its name, ID or group.
-	return slices.DeleteFunc(all, func(e pickEntry) bool {
-		hay := strings.ToLower(e.label + " " + e.id + " " + e.group + " " + e.detail)
-		return slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(hay, w) })
-	})
+	group := ""
+	for i := range all {
+		if all[i].group != group {
+			group = all[i].group
+			all[i].header = group
+		}
+	}
+	return all
 }
 
 // modelPickerView is the model button, and, open, the picker above it:
 // a search field and the models, which the arrows walk and ↵ chooses.
-func (t *Chat) modelPickerView(c *ui.Context, button ui.Element) {
+func (t *Chat) modelPickerView(button ui.Element) {
+	c := ui.Current()
 	p := &t.picker
-	if button.Clicked() {
-		p.open = !p.open
-		p.query, p.hi, p.moved = "", 0, true
-	}
-	if !p.open {
-		return
-	}
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	l := t.models()
-	entries := t.pickEntries(l, p.query)
-	p.hi = max(0, min(p.hi, len(entries)-1))
-	ui.Overlay(c, func() {
-		panel := ui.Column(c.Key("model-picker")).AttachTo(button, ui.AnchorTopLeft, ui.AnchorBottomLeft).
-			Width(340).Margin(0, 0, 6, 0).Padding(6).Gap(4).Radius(th.Radius+2).Background(th.Background).Border(1, th.Border).
-			Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.18)).Role(ui.RoleMenu).Label("Models")
-		panel.Children(func() {
-			search := ui.TextInput(c.Key("model-search"), &p.query).Placeholder("Search models").Label("Search models").AutoFocus().FillWidth()
-			if search.Changed() {
-				p.hi, p.moved = 0, true
+	button.OnClick(func() {
+		next := !p.open.Peek()
+		p.open.Set(next)
+		p.query.Set("")
+		p.hi.Set(0)
+		p.moved.Set(p.moved.Peek() + 1)
+		if next {
+			t.models()
+		}
+	})
+	ui.Popover(button, p.open, func(panel ui.Element) {
+		panel.Role(ui.RoleMenu).Label("Models").Style(
+			s.Width(340), s.Padding(6), s.Gap(4),
+			s.Radius(func() float32 { return c.Theme().Radius + 2 }),
+		)
+		entries := ui.NewMemoFunc(func() []pickEntry {
+			return t.pickEntries(t.listed(), p.query.Get())
+		}, slices.Equal)
+		ui.Watch(func() int { return len(entries.Get()) }, func(n, _ int) {
+			if hi := p.hi.Peek(); hi >= n {
+				p.hi.Set(max(0, n-1))
 			}
-			search.HandleInput(func(ev ui.InputEvent) bool {
-				if ev.Kind != ui.InputKeyDown {
-					return false
-				}
-				switch ev.Key {
-				case ui.KeyDown:
-					p.hi, p.moved = min(p.hi+1, len(entries)-1), true
-				case ui.KeyUp:
-					p.hi, p.moved = max(p.hi-1, 0), true
-				case ui.KeyEnter:
-					if p.hi < len(entries) {
-						t.pick(entries[p.hi])
+		})
+		move := func(step int) {
+			n := len(entries.Peek())
+			if n <= 0 {
+				return
+			}
+			p.hi.Set(max(0, min(p.hi.Peek()+step, n-1)))
+			p.moved.Set(p.moved.Peek() + 1)
+		}
+		search := ui.TextInput(p.query).Placeholder("Search models").OnChange(func() {
+			p.hi.Set(0)
+			p.moved.Set(p.moved.Peek() + 1)
+		}).OnSubmit(func() {
+			list := entries.Peek()
+			if hi := p.hi.Peek(); hi >= 0 && hi < len(list) {
+				t.pick(list[hi])
+			}
+		}).Label("Search models").AutoFocus().Style(s.Width(s.Fill))
+		search.OnShortcut(0, ui.KeyDown, func() { move(1) })
+		search.OnShortcut(0, ui.KeyUp, func() { move(-1) })
+		keymap.InterceptPending(search)
+		ui.ScrollView().Style(s.MaxHeight(pickerHeight), s.Width(s.Fill)).Children(func() {
+			ui.Column().Style(s.Gap(1)).Children(func() {
+				ui.For(entries, func(e pickEntry) string { return e.id }, func(e pickEntry) {
+					if e.header != "" {
+						ui.Text(e.header).Style(s.FontSize(widgets.TextMeta), s.FontWeight(s.Bold), s.TextColor(widgets.MutedColor()), s.Padding(8, 8, 2, 8))
 					}
-				default:
-					return false
-				}
-				return true
-			})
-			list := ui.Scroll(c.Key("model-list")).MaxHeight(pickerHeight).FillWidth()
-			list.Children(func() {
-				ui.Column(c).Gap(1).Children(func() {
-					group := ""
-					for i, e := range entries {
-						if e.group != group {
-							group = e.group
-							ui.Text(c, group).FontSize(widgets.TextMeta).Bold().TextColor(pal.Muted).Padding(8, 8, 2, 8)
-						}
-						t.pickRow(c, e, i == p.hi)
-					}
-					switch {
-					case l.loading:
-						ui.Text(c, "Listing the models…").FontSize(widgets.TextSmall).TextColor(pal.Muted).Padding(6, 8)
-					case l.err != "":
-						ui.Text(c, "Not listed: "+widgets.OneLine(l.err, 120)).FontSize(widgets.TextSmall).TextColor(th.Danger).Padding(6, 8).Tooltip(l.err)
-						if ui.Button(c, "Try Again").Clicked() {
-							forgetModels(t.provider)
-						}
-					case len(entries) == 0:
-						ui.Text(c, "No model matches.").FontSize(widgets.TextSmall).TextColor(pal.Muted).Padding(6, 8)
-					}
+					t.pickRow(e, entries)
+				})
+				ui.Show(func() bool { return t.listed().loading }, func() {
+					ui.Text("Listing the models…").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(6, 8))
+				})
+				ui.Show(func() bool { l := t.listed(); return !l.loading && l.err != "" }, func() {
+					ui.Text(func() string { return "Not listed: " + widgets.OneLine(t.listed().err, 120) }).
+						Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Danger), s.Padding(6, 8)).
+						Tooltip(func() string { return t.listed().err })
+					ui.Button("Try Again").OnClick(func() {
+						forgetModels(t.provider.Peek())
+						t.models()
+					})
+				})
+				ui.Show(func() bool { l := t.listed(); return !l.loading && l.err == "" && len(entries.Get()) == 0 }, func() {
+					ui.Text("No model matches.").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(6, 8))
 				})
 			})
 		})
-		p.moved = false
-		if panel.OverlayShortcut(0, ui.KeyEscape) || panel.PressedOutside() {
-			p.open = false
-		}
-	})
+	}, ui.Placement{Side: ui.SideTop, Align: s.Start, Offset: 6})
 }
 
 // pickRow is a model of the picker: its name, its ID, and a check on the
 // one in use.
-func (t *Chat) pickRow(c *ui.Context, e pickEntry, hi bool) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	row := widgets.RowButton(c.Key("model-"+e.id), e.label, hi)
-	if hi && t.picker.moved {
-		row.ScrollIntoView()
+func (t *Chat) pickRow(e pickEntry, entries *ui.Memo[[]pickEntry]) {
+	p := &t.picker
+	isHi := func() bool {
+		list := entries.Get()
+		hi := p.hi.Get()
+		return hi >= 0 && hi < len(list) && list[hi].id == e.id
 	}
+	row := widgets.RowButton(e.label, isHi)
+	ui.Watch(p.moved.Get, func(_, _ uint64) {
+		if ui.Untrack(isHi) {
+			row.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
+		}
+	})
 	row.Children(func() {
-		ui.Row(c).Gap(8).Grow(1).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				ui.Text(c, e.label).FontSize(widgets.TextBody).SingleLine()
+		ui.Row().Style(s.Gap(8), s.Grow(1), s.Align(s.Center)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+				ui.Text(e.label).Style(s.FontSize(widgets.TextBody), s.SingleLine(true))
 				if e.detail != "" && e.detail != e.label {
-					ui.Text(c, e.detail).FontSize(widgets.TextMeta).TextColor(pal.Muted).SingleLine()
+					ui.Text(e.detail).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
 				}
 			})
-			if e.id == t.modelID {
-				ui.Icon(c, widgets.IconCheck).FontSize(widgets.IconSmall).TextColor(th.Accent)
-			}
+			ui.Show(func() bool { return e.id == t.modelID.Get() }, func() {
+				ui.Icon(widgets.IconCheck).Style(s.FontSize(widgets.IconSmall), s.TextColor(s.Palette.Accent))
+			})
 		})
 	})
-	if row.Clicked() {
+	row.OnClick(func() {
 		t.pick(e)
-	}
+	})
 }
 
 // pick chooses a model of the picker, and closes it.
 func (t *Chat) pick(e pickEntry) {
-	t.picker.open = false
-	t.chooseModel(e.id, t.effort)
-	t.wantFocus = true
+	t.picker.open.Set(false)
+	t.chooseModel(e.id, t.effort.Peek())
+	t.Focus()
 }

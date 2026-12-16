@@ -4,6 +4,7 @@ import (
 	"dgopher/internal/changelog"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
@@ -18,6 +19,7 @@ var appVersion = func() string { return "" }
 
 // whatsNewDialog is the release notes dialog, holding the notes it shows.
 type whatsNewDialog struct {
+	open  *ui.Signal[bool]
 	notes string
 }
 
@@ -36,7 +38,7 @@ func (a *App) checkWhatsNew(firstInstall bool) {
 	tourBanner := !a.settings.TourDone && a.main.tabCount() == 0
 	if !firstInstall && !tourBanner &&
 		(a.settings.LastSeenVersion == "" || changelog.Newer(v, a.settings.LastSeenVersion)) {
-		a.dialogSlots.whatsNew = &whatsNewDialog{notes: notes}
+		a.dialogSlots.whatsNew.Set(&whatsNewDialog{open: ui.NewSignal(true), notes: notes})
 	}
 	a.settings.LastSeenVersion = v
 	a.SaveSettings()
@@ -45,36 +47,38 @@ func (a *App) checkWhatsNew(firstInstall bool) {
 // openWhatsNew shows the running version's release notes, when it has any.
 func (a *App) openWhatsNew() {
 	if notes := changelog.Section(Changelog, appVersion()); notes != "" {
-		a.dialogSlots.whatsNew = &whatsNewDialog{notes: notes}
+		a.dialogSlots.whatsNew.Set(&whatsNewDialog{open: ui.NewSignal(true), notes: notes})
 	} else {
-		a.dialogSlots.whatsNew = nil
+		a.dialogSlots.whatsNew.Clear()
 	}
 }
 
-func (d *whatsNewDialog) draw(_ *App, c *ui.Context) bool {
-	pal := widgets.PaletteOf(c)
+func (d *whatsNewDialog) view(_ *App) *ui.Signal[bool] {
+	c := ui.Current()
+	size := c.Size()
 	v := appVersion()
-	open := true
-	widgets.Dialog(c, &open, widgets.DialogMedium, func(panel ui.Element) {
-		_, h := c.Size()
-		panel.MaxHeight(min(680, h-60)).Label("What's New in DGopher")
-		widgets.DialogHeader(c, func() {
-			widgets.DialogTitle(c, "What's New in DGopher "+v).Grow(1)
-			ui.Text(c, "Esc to close").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-		}).AlignItems(ui.Baseline)
-		ui.Scroll(c).Shrink(1).Children(func() {
-			widgets.DialogBody(c, func() {
-				markdown.View(c, d.notes, &markdown.Options{WrapCode: true}).FillWidth()
-			}).FillWidth()
+	if d.open == nil {
+		d.open = ui.NewSignal(true)
+	}
+	widgets.Dialog(d.open, widgets.DialogMedium, func(panel ui.Element) {
+		panel.Style(s.MaxHeight(func() float32 { return min(680, size.Get().Height-60) })).Label("What's New in DGopher")
+		widgets.DialogHeader(func() {
+			widgets.DialogTitle("What's New in DGopher " + v).Style(s.Grow(1))
+			ui.Text("Esc to close").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+		}).Style(s.Align(s.Baseline))
+		ui.ScrollView().Style(s.Shrink(1)).Children(func() {
+			widgets.DialogBody(func() {
+				markdown.View(d.notes, &markdown.Options{WrapCode: true}).Style(s.Width(s.Fill))
+			}).Style(s.Width(s.Fill))
 		})
-		widgets.DialogActions(c, func() {
-			ui.Spacer(c)
-			if ui.Button(c, "Close").Clicked() {
-				open = false
-			}
+		widgets.DialogActions(func() {
+			ui.Spacer()
+			ui.Button("Close").OnClick(func() {
+				d.open.Set(false)
+			})
 		})
 	})
-	return open
+	return d.open
 }
 
 func (*whatsNewDialog) onClose(*App) {}

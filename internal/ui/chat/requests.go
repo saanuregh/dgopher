@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"dgopher/internal/redact"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 	agent "github.com/saanuregh/agent-cli-connector/bindings/go"
@@ -43,10 +44,13 @@ const (
 
 // denyAll answers every request waiting with a refusal.
 func (t *Chat) denyAll(why string) {
-	for _, r := range slices.Clone(t.requests) { // answer takes each out
+	for _, r := range slices.Clone(t.requests.Peek()) { // answer takes each out
 		t.answer(r, deny, why)
 	}
-	t.requests = nil
+	if len(t.requests.Peek()) > 0 {
+		t.requests.Set(nil)
+		t.bumpContent()
+	}
 }
 
 // notify tells of the turn begun at turnAt, naming the agent and the
@@ -56,7 +60,7 @@ func (t *Chat) notify(title, detail string) {
 	if t.turnAt.IsZero() {
 		return
 	}
-	n := host.Notice{Started: t.turnAt, Title: title, Body: providerLabel(t.provider)}
+	n := host.Notice{Started: t.turnAt, Title: title, Body: providerLabel(t.provider.Peek())}
 	if tab, ok := t.ed.(widgets.Tab); ok {
 		n.Tab, n.Body = tab, n.Body+" · "+tab.Title()
 	}
@@ -85,7 +89,7 @@ func permissionTitle(r *agent.PermissionRequest) string {
 
 // answer answers a request: the agent's, or the app's tool's.
 func (t *Chat) answer(r *request, d decision, why string) {
-	t.requests = slices.DeleteFunc(t.requests, func(o *request) bool { return o == r })
+	t.removeRequest(r)
 	switch {
 	case r.answer != nil:
 		select {
@@ -112,7 +116,24 @@ func (t *Chat) answer(r *request, d decision, why string) {
 
 // answerQuestion answers the agent's question with an option.
 func (t *Chat) answerQuestion(r *request, q agent.Question, label string) {
-	t.requests = slices.DeleteFunc(t.requests, func(o *request) bool { return o == r })
+	t.removeRequest(r)
 	ui, sess := r.question, r.sess
 	t.goWithin(30*time.Second, func(ctx context.Context) { ui.Answer(ctx, sess, map[string][]string{q.ID: {label}}) })
+}
+
+func (t *Chat) refuseAgentRequest(sess *agent.Session, what, why string, reply func(context.Context)) {
+	t.addNotice("Refused: "+widgets.FirstLine(redact.Secrets(what))+". "+why, false)
+	if sess != nil {
+		t.goWithin(30*time.Second, reply)
+	}
+}
+
+// goWithin runs f off the UI thread, its context ending after timeout.
+func (t *Chat) goWithin(timeout time.Duration, f func(ctx context.Context)) {
+	go func() {
+		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		f(ctx)
+	}()
 }

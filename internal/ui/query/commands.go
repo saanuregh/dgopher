@@ -24,9 +24,9 @@ func (q *Tab) Commands() []widgets.Command {
 		{Title: "Export from Query…", Icon: widgets.IconDownload, Run: q.exportFromQuery},
 		{Title: "Save As…", Key: keymap.SaveAs, Icon: widgets.IconSave, Run: func() { q.a.SaveSQLFile(q, true) }},
 	}
-	l := q.a.Layout()
-	hide, hideTitle := hideResultsAction(l)
-	maximize, maximizeTitle := maximizeResultsAction(l)
+	state := q.a.Layout().Results.Peek()
+	hide, hideTitle := hideResultsAction(state)
+	maximize, maximizeTitle := maximizeResultsAction(state)
 	cmds = append(cmds,
 		widgets.Command{Title: hideTitle, Key: keymap.ToggleResults, Icon: hide, Run: q.toggleResults},
 		widgets.Command{Title: maximizeTitle, Key: keymap.MaximizeResults, Icon: maximize, Run: q.maximizeResults})
@@ -77,7 +77,7 @@ func (q *Tab) planCommands(r *result) []widgets.Command {
 	if r.plan == nil {
 		return nil
 	}
-	show := func(mode int) func() { return func() { r.planMode = mode } }
+	show := func(mode int) func() { return func() { r.modeSig().Set(mode) } }
 	cmds := []widgets.Command{
 		{Title: "Show Plan", Icon: widgets.IconLayers, Run: show(planTree)},
 		{Title: "Show Plan as Flame Graph", Icon: widgets.IconChart, Run: show(planFlame)},
@@ -120,6 +120,7 @@ func (q *Tab) resultCommands() []widgets.Command {
 				default:
 					q.resultIdx = shown[n-1]
 				}
+				q.bumpResults()
 			}
 		}
 		cmds = append(cmds,
@@ -134,7 +135,10 @@ func (q *Tab) resultCommands() []widgets.Command {
 	if r.pinned {
 		pin = "Unpin Result"
 	}
-	cmds = append(cmds, widgets.Command{Title: pin, Icon: widgets.IconLock, Run: func() { r.pinned = !r.pinned }})
+	cmds = append(cmds, widgets.Command{Title: pin, Icon: widgets.IconLock, Run: func() {
+		r.pinned = !r.pinned
+		q.bumpResults()
+	}})
 	cmds = append(cmds, q.planCommands(r)...)
 	if !q.Running && (r.view == nil || !r.view.Applying() && !r.view.Counting()) {
 		cmds = append(cmds, widgets.Command{Title: "Close Result", Icon: widgets.IconX, Run: func() {

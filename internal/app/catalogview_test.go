@@ -13,7 +13,7 @@ func TestCatalogQueries(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	connectNow(t, a, tt, cn)
 	connection.LoadObjects(a, cn, "", "main")
 	testutil.WaitFor(t, tt, "the tables", func() bool { _, ok := cn.Objects[connection.SchemaKey{Schema: "main"}]; return ok })

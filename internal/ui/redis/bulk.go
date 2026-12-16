@@ -20,6 +20,7 @@ import (
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -38,23 +39,23 @@ const sampleKeys = 5
 // bulkDialog deletes or exports the keys matching a pattern, or imports
 // keys from a file.
 type bulkDialog struct {
-	open    bool
+	open    *ui.Signal[bool]
 	kind    bulkKind
-	pattern string
-	path    string
-	replace bool // an import replaces the keys there already
+	pattern *ui.Signal[string]
+	path    *ui.Signal[string]
+	replace *ui.Signal[bool] // an import replaces the keys there already
 
 	// counted is the pattern count and sample are of.
-	counted string
-	count   int64
+	counted *ui.Signal[string]
+	count   *ui.Signal[int64]
 	sample  []string
-	dumps   []db.KeyDump // an import's keys, read from path
+	dumps   *ui.Signal[[]db.KeyDump] // an import's keys, read from path
 
-	running bool
+	running *ui.Signal[bool]
 	cancel  context.CancelFunc
-	done    int64
-	err     string
-	result  string
+	done    *ui.Signal[int64]
+	err     *ui.Signal[string]
+	result  *ui.Signal[string]
 	dismiss widgets.DismissGuard
 }
 
@@ -63,14 +64,29 @@ func (b *bulkDialog) inputs() any {
 	return struct {
 		pattern, path string
 		replace       bool
-	}{b.pattern, b.path, b.replace}
+	}{b.pattern.Peek(), b.path.Peek(), b.replace.Peek()}
 }
 
 func (r *Tab) openBulk(kind bulkKind) {
+	r.initSignals()
 	pattern := cmp.Or(r.pattern, "*")
-	r.bulk = &bulkDialog{open: true, kind: kind, pattern: pattern}
+	b := &bulkDialog{
+		open:    ui.NewSignal(true),
+		kind:    kind,
+		pattern: ui.NewSignal(pattern),
+		path:    ui.NewSignal(""),
+		replace: ui.NewSignal(false),
+		counted: ui.NewSignal(""),
+		count:   ui.NewSignal[int64](0),
+		dumps:   ui.NewSignalFunc[[]db.KeyDump](nil, nil),
+		running: ui.NewSignal(false),
+		done:    ui.NewSignal[int64](0),
+		err:     ui.NewSignal(""),
+		result:  ui.NewSignal(""),
+	}
+	r.bulk.Set(b)
 	if kind == bulkImport {
-		r.chooseImport(r.bulk)
+		r.chooseImport(b)
 	}
 }
 
@@ -80,15 +96,24 @@ func (r *Tab) openBulk(kind bulkKind) {
 // (Host.StartJob).
 func (r *Tab) background(b *bulkDialog, job string, work func(ctx context.Context) func()) {
 	ctx, cancel := context.WithCancel(context.Background())
-	b.running, b.cancel, b.done, b.err, b.result = true, cancel, 0, "", ""
+	b.cancel = cancel
+	b.running.Set(true)
+	b.done.Set(0)
+	b.err.Set("")
+	b.result.Set("")
 	b.dismiss.Used()
 	// A panic: the app shows it, and the dialog stops waiting.
-	stopped := func() { b.running, b.cancel, b.err = false, nil, "It stopped on an internal error." }
+	stopped := func() {
+		b.running.Set(false)
+		b.cancel = nil
+		b.err.Set("It stopped on an internal error.")
+	}
 	run := func() func() {
 		defer cancel()
 		then := work(ctx)
 		return func() {
-			b.running, b.cancel = false, nil
+			b.running.Set(false)
+			b.cancel = nil
 			then()
 		}
 	}
@@ -101,19 +126,21 @@ func (r *Tab) background(b *bulkDialog, job string, work func(ctx context.Contex
 
 // countKeys counts the keys matching the pattern, naming a few.
 func (r *Tab) countKeys(b *bulkDialog) {
-	kv, cfg, pattern := r.conn.KV(), r.conn.Config, b.pattern
+	kv, cfg, pattern := r.conn.KV(), r.conn.Config, b.pattern.Peek()
 	if kv == nil {
-		b.err = cfg.Name + " is not connected."
+		b.err.Set(cfg.Name + " is not connected.")
 		return
 	}
 	r.background(b, "", func(ctx context.Context) func() {
 		n, sample, err := kv.CountMatching(ctx, pattern, sampleKeys)
 		return func() {
 			if err != nil {
-				b.err = err.Error()
+				b.err.Set(err.Error())
 				return
 			}
-			b.counted, b.count, b.sample = pattern, n, sample
+			b.sample = sample
+			b.count.Set(n)
+			b.counted.Set(pattern)
 		}
 	})
 }
@@ -122,7 +149,7 @@ func (r *Tab) countKeys(b *bulkDialog) {
 // policy and the user agree.
 func (r *Tab) deleteKeys(b *bulkDialog) {
 	cfg := r.conn.Config
-	pattern, n := b.counted, b.count
+	pattern, n := b.counted.Peek(), b.count.Peek()
 	v := safety.ReviewRedis(&cfg, r.conn.KV(), []string{"UNLINK", pattern})
 	// Always asked: the keys are many, and counted a moment ago.
 	v.Confirm, v.TypeName = true, v.TypeName || cfg.Env == db.Production
@@ -132,11 +159,11 @@ func (r *Tab) deleteKeys(b *bulkDialog) {
 	}
 	preview := "UNLINK each key matching " + pattern + "\n\n" + strings.Join(b.sample, "\n")
 	logged := "UNLINK keys matching " + pattern
-	refused := func(why string) { b.err = why }
+	refused := func(why string) { b.err.Set(why) }
 	run := func() {
 		kv, cfg := r.conn.KV(), r.conn.Config
 		if kv == nil {
-			b.err = cfg.Name + " is not connected."
+			b.err.Set(cfg.Name + " is not connected.")
 			return
 		}
 		if r.refuseIfBlocked(safety.ReviewRedis(&cfg, kv, []string{"UNLINK", pattern}), logged, refused) {
@@ -145,18 +172,18 @@ func (r *Tab) deleteKeys(b *bulkDialog) {
 		job := fmt.Sprintf("Deleting the keys matching %s on %s: stopping it keeps the deletions made so far.", pattern, cfg.Name)
 		r.background(b, job, func(ctx context.Context) func() {
 			start := time.Now()
-			gone, err := kv.DeleteMatching(ctx, pattern, func(n int64) { r.a.Post(func() { b.done = n }) })
+			gone, err := kv.DeleteMatching(ctx, pattern, func(n int64) { r.a.Post(func() { b.done.Set(n) }) })
 			r.a.RecordRun(cfg, audit.KindCommand, cfg.Database, "UNLINK each key matching "+pattern, gone, time.Since(start), err)
 			return func() {
-				b.counted = ""
-				r.selected = ""
+				b.counted.Set("")
+				r.selected.Set("")
 				r.rescan()
 				r.notifyBulk(start, "Keys deleted", "Delete failed", gone, err, "")
 				if err != nil {
-					b.err = bulkFailure(err, "deleted", gone)
+					b.err.Set(bulkFailure(err, "deleted", gone))
 					return
 				}
-				b.result = "Deleted " + widgets.HumanCount(gone) + " keys."
+				b.result.Set("Deleted " + widgets.HumanCount(gone) + " keys.")
 			}
 		})
 	}
@@ -175,32 +202,33 @@ func (r *Tab) deleteKeys(b *bulkDialog) {
 func (r *Tab) chooseExport(b *bulkDialog) {
 	name := strings.NewReplacer("/", "_", " ", "_").Replace(r.conn.Config.Name) + "-keys.jsonl"
 	widgets.ChooseSavePath(host.FileDialog(r.a), mygo.SaveDialogOptions{Title: "Export Keys", DefaultPath: name}, func(path string) {
-		b.path = path
+		b.path.Set(path)
 		r.exportKeys(b)
 	})
 }
 
 func (r *Tab) exportKeys(b *bulkDialog) {
-	kv, cfg, pattern, path := r.conn.KV(), r.conn.Config, b.pattern, b.path
+	kv, cfg, pattern, path := r.conn.KV(), r.conn.Config, b.pattern.Peek(), b.path.Peek()
 	if kv == nil {
-		b.err = cfg.Name + " is not connected."
+		b.err.Set(cfg.Name + " is not connected.")
 		return
 	}
 	job := fmt.Sprintf("Exporting the keys matching %s of %s: stopping it removes the file it is writing.", pattern, cfg.Name)
 	r.background(b, job, func(ctx context.Context) func() {
 		start := time.Now()
-		written, skipped, err := exportTo(ctx, kv, pattern, path, func(n int64) { r.a.Post(func() { b.done = n }) })
+		written, skipped, err := exportTo(ctx, kv, pattern, path, func(n int64) { r.a.Post(func() { b.done.Set(n) }) })
 		r.a.RecordRun(cfg, audit.KindExport, cfg.Database, "keys matching "+pattern+" to "+path, written, time.Since(start), err)
 		return func() {
 			r.notifyBulk(start, "Keys exported", "Export failed", written, err, filepath.Base(path))
 			if err != nil {
-				b.err = err.Error()
+				b.err.Set(err.Error())
 				return
 			}
-			b.result = fmt.Sprintf("Exported %s keys to %s.", widgets.HumanCount(written), filepath.Base(path))
+			res := fmt.Sprintf("Exported %s keys to %s.", widgets.HumanCount(written), filepath.Base(path))
 			if skipped > 0 {
-				b.result += fmt.Sprintf(" %s of a module's types were passed over.", widgets.HumanCount(skipped))
+				res += fmt.Sprintf(" %s of a module's types were passed over.", widgets.HumanCount(skipped))
 			}
+			b.result.Set(res)
 		}
 	})
 }
@@ -235,7 +263,8 @@ func (r *Tab) chooseImport(b *bulkDialog) {
 }
 
 func (r *Tab) readImport(b *bulkDialog, path string) {
-	b.path, b.dumps = path, nil
+	b.path.Set(path)
+	b.dumps.Set(nil)
 	r.background(b, "", func(context.Context) func() {
 		f, err := os.Open(path)
 		var dumps []db.KeyDump
@@ -245,10 +274,10 @@ func (r *Tab) readImport(b *bulkDialog, path string) {
 		}
 		return func() {
 			if err != nil {
-				b.err = err.Error()
+				b.err.Set(err.Error())
 				return
 			}
-			b.dumps = dumps
+			b.dumps.Set(dumps)
 		}
 	})
 }
@@ -275,18 +304,18 @@ func reviewImportCommands(cfg *db.Config, kv *db.KV, dumps []db.KeyDump, replace
 // the user agree.
 func (r *Tab) importKeys(b *bulkDialog) {
 	cfg := r.conn.Config
+	dumps, replace, path := b.dumps.Peek(), b.replace.Peek(), b.path.Peek()
 	// Every kind of command the import runs, as the policy weighs them.
-	v, kinds, logged := reviewImportCommands(&cfg, r.conn.KV(), b.dumps, b.replace)
-	if b.replace {
+	v, kinds, logged := reviewImportCommands(&cfg, r.conn.KV(), dumps, replace)
+	if replace {
 		v.Confirm = true
 		v.Reasons = append(v.Reasons, "Keys there already are deleted, then written as the file holds them.")
 	}
-	dumps, replace, path := b.dumps, b.replace, b.path
-	refused := func(why string) { b.err = why }
+	refused := func(why string) { b.err.Set(why) }
 	run := func() {
 		kv, cfg := r.conn.KV(), r.conn.Config
 		if kv == nil {
-			b.err = cfg.Name + " is not connected."
+			b.err.Set(cfg.Name + " is not connected.")
 			return
 		}
 		if rv, _, blockedCmd := reviewImportCommands(&cfg, kv, dumps, replace); r.refuseIfBlocked(rv, blockedCmd, refused) {
@@ -295,19 +324,20 @@ func (r *Tab) importKeys(b *bulkDialog) {
 		job := fmt.Sprintf("Importing the keys of %s into %s: stopping it keeps the keys written so far.", filepath.Base(path), cfg.Name)
 		r.background(b, job, func(ctx context.Context) func() {
 			start := time.Now()
-			written, skipped, err := kv.ImportKeys(ctx, dumps, replace, func(n int64) { r.a.Post(func() { b.done = n }) })
+			written, skipped, err := kv.ImportKeys(ctx, dumps, replace, func(n int64) { r.a.Post(func() { b.done.Set(n) }) })
 			r.a.RecordRun(cfg, audit.KindImport, cfg.Database, "keys from "+path, written, time.Since(start), err)
 			return func() {
 				r.rescan()
 				r.notifyBulk(start, "Keys imported", "Import failed", written, err, filepath.Base(path))
 				if err != nil {
-					b.err = bulkFailure(err, "written", written)
+					b.err.Set(bulkFailure(err, "written", written))
 					return
 				}
-				b.result = fmt.Sprintf("Imported %s keys.", widgets.HumanCount(written))
+				res := fmt.Sprintf("Imported %s keys.", widgets.HumanCount(written))
 				if skipped > 0 {
-					b.result += fmt.Sprintf(" %s there already were left as they were.", widgets.HumanCount(skipped))
+					res += fmt.Sprintf(" %s there already were left as they were.", widgets.HumanCount(skipped))
 				}
+				b.result.Set(res)
 			}
 		})
 	}
@@ -322,93 +352,142 @@ func (r *Tab) importKeys(b *bulkDialog) {
 	})
 }
 
-func (r *Tab) bulkView(c *ui.Context) {
-	b := r.bulk
-	if b == nil {
-		return
-	}
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
+func (r *Tab) bulkView(b *bulkDialog) {
 	ro := r.conn.Config.ReadOnly
-	dlg := widgets.Modal(c, &b.open, widgets.DialogMedium, func() {
-		ui.Column(c).Gap(12).Children(func() {
+	widgets.Modal(b.open, widgets.DialogMedium, func() {
+		ui.Column().Style(s.Gap(12)).Children(func() {
 			title := map[bulkKind]string{bulkDelete: "Delete Keys", bulkExport: "Export Keys", bulkImport: "Import Keys"}[b.kind]
-			widgets.DialogTitle(c, title+" · "+r.conn.Config.Name)
-			ui.Form(c, func() {
+			widgets.DialogTitle(title + " · " + r.conn.Config.Name)
+			ui.Form(func() {
 				if b.kind != bulkImport {
-					ui.Field(c, "Matching", func() {
-						if ui.TextInput(c, &b.pattern).Font(widgets.MonoFont).Label("Pattern").Disabled(b.running).Changed() {
-							b.counted = ""
-						}
+					ui.Field("Matching", func() {
+						ui.TextInput(b.pattern).Style(s.Font(widgets.MonoFont)).Label("Pattern").Disabled(b.running).OnChange(func() {
+							b.counted.Set("")
+						})
 					}).Description("A glob, as SCAN takes: * any characters, ? one, [abc] one of them.")
 				} else {
-					ui.Field(c, "File", func() {
-						ui.Row(c).Gap(6).Children(func() {
-							ui.Text(c, b.path).Font(widgets.MonoFont).FontSize(widgets.TextSmall).SingleLine().TruncateStart().Grow(1).Shrink(1)
-							if widgets.Clicked(ui.Button(c, "Choose…"), widgets.When(b.running, "Wait for the work on the keys to end")) {
+					ui.Field("File", func() {
+						ui.Row().Style(s.Gap(6)).Children(func() {
+							ui.Text(b.path).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.SingleLine(true), s.Grow(1), s.Shrink(1)).TruncateStart()
+							widgets.OnClick(ui.Button("Choose…"), func() string {
+								return widgets.When(b.running.Get(), "Wait for the work on the keys to end")
+							}, func() {
 								r.chooseImport(b)
-							}
+							})
 						})
 					}).Description("Lines of JSON, as Export Keys writes them.")
-					ui.Field(c, "", func() {
-						ui.Checkbox(c, &b.replace, "Replace the keys there already").Disabled(b.running)
+					ui.Field("", func() {
+						ui.Checkbox(b.replace, "Replace the keys there already").Disabled(b.running)
 					})
 				}
 			})
-			switch {
-			case b.kind == bulkDelete && b.counted == b.pattern && b.counted != "":
-				text := widgets.HumanCount(b.count) + " keys match"
-				if len(b.sample) > 0 {
-					text += ", as " + strings.Join(b.sample, ", ")
-				}
-				ui.Text(c, text+".").FontSize(widgets.TextBody).SingleLine()
-			case b.kind == bulkImport && b.dumps != nil:
-				ui.Text(c, fmt.Sprintf("%s keys in the file.", widgets.HumanCount(int64(len(b.dumps))))).FontSize(widgets.TextBody)
+			switch b.kind {
+			case bulkDelete:
+				ui.Show(func() bool {
+					c := b.counted.Get()
+					return c != "" && c == b.pattern.Get()
+				}, func() {
+					ui.Text(func() string {
+						text := widgets.HumanCount(b.count.Get()) + " keys match"
+						if len(b.sample) > 0 {
+							text += ", as " + strings.Join(b.sample, ", ")
+						}
+						return text + "."
+					}).Style(s.FontSize(widgets.TextBody), s.SingleLine(true))
+				})
+			case bulkImport:
+				ui.Show(func() bool { return b.dumps.Get() != nil }, func() {
+					ui.Text(func() string {
+						return fmt.Sprintf("%s keys in the file.", widgets.HumanCount(int64(len(b.dumps.Get()))))
+					}).Style(s.FontSize(widgets.TextBody))
+				})
 			}
-			if b.err != "" {
-				ui.Text(c, b.err).TextColor(th.Danger).Selectable()
-			} else if b.result != "" {
-				ui.Text(c, b.result).TextColor(pal.Muted)
-			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if b.running {
-					if b.done > 0 {
-						ui.Text(c, widgets.HumanCount(b.done)+" keys…").FontSize(widgets.TextSmall).TextColor(pal.Muted)
+			ui.Show(func() bool { return b.err.Get() != "" }, func() {
+				ui.Text(b.err).Style(s.TextColor(s.Palette.Danger)).Selectable()
+			}, func() {
+				ui.Show(func() bool { return b.result.Get() != "" }, func() {
+					ui.Text(b.result).Style(s.TextColor(widgets.MutedColor()))
+				})
+			})
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Show(func() bool { return b.running.Get() && b.done.Get() > 0 }, func() {
+					ui.Text(func() string {
+						return widgets.HumanCount(b.done.Get()) + " keys…"
+					}).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+				})
+				ui.Spacer()
+				widgets.DismissButton(b.running, true, func() {
+					if b.cancel != nil {
+						b.cancel()
 					}
-				}
-				ui.Spacer(c)
-				widgets.DismissButton(c, b.running, true, b.cancel, func() { b.open = false })
+				}, func() {
+					b.dismiss.AllowClose()
+					b.open.Set(false)
+				})
 				// The main buttons stay, disabled, while the job runs, so the
 				// dialog does not shift. Count Keys to Delete stays an instant
 				// change: it turns what harms nothing to what destroys.
 				switch b.kind {
 				case bulkDelete:
-					if b.counted != b.pattern || b.counted == "" {
-						if widgets.ActivatedUnless(c, ui.PrimaryButton(c, "Count Keys"), cmp.Or(widgets.When(b.running, "Wait for the work on the keys to end"), widgets.When(strings.TrimSpace(b.pattern) == "", "Type a pattern first"))) {
+					ui.Show(func() bool {
+						c := b.counted.Get()
+						return c == "" || c != b.pattern.Get()
+					}, func() {
+						widgets.ConfirmButton("Count Keys", func() string {
+							return cmp.Or(
+								widgets.When(b.running.Get(), "Wait for the work on the keys to end"),
+								widgets.When(strings.TrimSpace(b.pattern.Get()) == "", "Type a pattern first"),
+							)
+						}, func() {
 							r.countKeys(b)
-						}
-					} else if widgets.Clicked(ui.PrimaryButton(c, "Delete "+widgets.HumanCount(b.count)+" Keys…"), cmp.Or(widgets.When(b.running, "Wait for the work on the keys to end"), widgets.When(ro, "The connection is read-only"), widgets.When(b.count == 0, "No key matches the pattern"))) {
-						r.deleteKeys(b)
-					}
+						})
+					}, func() {
+						widgets.OnClick(ui.PrimaryButton(func() string {
+							return "Delete " + widgets.HumanCount(b.count.Get()) + " Keys…"
+						}), func() string {
+							return cmp.Or(
+								widgets.When(b.running.Get(), "Wait for the work on the keys to end"),
+								widgets.When(ro, "The connection is read-only"),
+								widgets.When(b.count.Get() == 0, "No key matches the pattern"),
+							)
+						}, func() {
+							r.deleteKeys(b)
+						})
+					})
 				case bulkExport:
-					if widgets.ActivatedUnless(c, ui.PrimaryButton(c, "Export…"), cmp.Or(widgets.When(b.running, "Wait for the work on the keys to end"), widgets.When(strings.TrimSpace(b.pattern) == "", "Type a pattern first"))) {
+					widgets.ConfirmButton("Export…", func() string {
+						return cmp.Or(
+							widgets.When(b.running.Get(), "Wait for the work on the keys to end"),
+							widgets.When(strings.TrimSpace(b.pattern.Get()) == "", "Type a pattern first"),
+						)
+					}, func() {
 						r.chooseExport(b)
-					}
+					})
 				case bulkImport:
-					if widgets.Clicked(ui.PrimaryButton(c, "Import"), cmp.Or(widgets.When(b.running, "Wait for the work on the keys to end"), widgets.When(ro, "The connection is read-only"), widgets.When(len(b.dumps) == 0, "Choose a file of keys first"))) {
+					widgets.OnClick(ui.PrimaryButton("Import"), func() string {
+						return cmp.Or(
+							widgets.When(b.running.Get(), "Wait for the work on the keys to end"),
+							widgets.When(ro, "The connection is read-only"),
+							widgets.When(len(b.dumps.Get()) == 0, "Choose a file of keys first"),
+						)
+					}, func() {
 						r.importKeys(b)
-					}
+					})
 				}
 			})
 		})
 	})
-	b.dismiss.Keep(c, dlg, &b.open, b.inputs(), b.running)
-	if !b.open {
-		if b.cancel != nil {
-			b.cancel()
+	b.dismiss.Keep(b.open, b.inputs, b.running.Peek)
+	ui.Watch(b.open.Get, func(on, _ bool) {
+		if !on && !b.open.Peek() {
+			if b.cancel != nil {
+				b.cancel()
+			}
+			if r.bulk.Peek() == b {
+				r.bulk.Set(nil)
+			}
 		}
-		r.bulk = nil
-	}
+	})
 }
 
 // notifyBulk tells of the end of bulk work begun at start, with the

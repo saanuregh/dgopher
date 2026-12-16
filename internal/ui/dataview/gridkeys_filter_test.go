@@ -19,9 +19,9 @@ func openLabels(t *testing.T) (*FakeHost, *ui.Tester, *TableTab) {
 		d.SQL.Exec("CREATE TABLE n (id INTEGER PRIMARY KEY, label TEXT)")
 		d.SQL.Exec("INSERT INTO n VALUES (1, 'apple'), (2, 'pear'), (3, NULL)")
 	})
-	tt := testutil.NewTester(func(c *ui.Context) {
-		keymap.Dispatch(c, a)
-		a.View(c)
+	tt := testutil.NewTester(t, func() {
+		keymap.AttachWindow(ui.Current().Root())
+		a.View()
 	}, 1200, 700)
 	tt.Frame()
 	return a, tt, tb
@@ -37,7 +37,8 @@ func filterByKey(t *testing.T, tt *ui.Tester, tb *TableTab, row int, mods ui.Mod
 	if err := tt.Click("apple"); err != nil {
 		t.Fatal(err)
 	}
-	v.grid.SelRow, v.grid.selCol = row, 1
+	v.grid.SetSelRow(&v.src, row)
+	v.grid.setCursorCol(1)
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Key(mods, key)

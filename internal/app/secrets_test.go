@@ -60,7 +60,7 @@ func TestOnlyTheChosenSourceIsKept(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "x", "db", "typed"
 	f.envChosen = true
 	f.source = passwordSources[trust.SourceCommand]
@@ -84,7 +84,7 @@ func TestPasswordCommandConnects(t *testing.T) {
 	cfg := testutil.PGConfig()
 	cfg.Password, cfg.PasswordCommand = "", "printf dgopher"
 	cn := addConn(a, cfg)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status != connection.StatusConnecting && cn.Status != connection.StatusIdle })
 	if cn.Status != connection.StatusConnected {
@@ -120,7 +120,7 @@ func TestEditAndDuplicateKeepSecrets(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.cfg.Name, f.cfg.Host, f.cfg.PasswordEnv = "env", "db", "DGOPHER_X"
 	f.envChosen = true
 	f.source = passwordSources[trust.SourceEnv]
@@ -129,12 +129,12 @@ func TestEditAndDuplicateKeepSecrets(t *testing.T) {
 	f.saveConnForm(a, false)
 	cn := a.conns[0]
 	a.openConnForm(cn)
-	a.dialogSlots.connForm.saveConnForm(a, false)
+	a.dialogSlots.connForm.Peek().saveConnForm(a, false)
 	if pw, _ := a.st.Secrets().Get(trust.KeychainKey(&cn.Config, "ssh-password")); pw != "sshpw" {
 		t.Fatalf("SSH password after an edit that changed nothing: %q", pw)
 	}
 	a.openConnForm(nil)
-	f = a.dialogSlots.connForm
+	f = a.dialogSlots.connForm.Peek()
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "kc", "db2", "s3cret"
 	f.envChosen = true
 	f.saveConnForm(a, false)
@@ -148,9 +148,9 @@ func TestEditAndDuplicateKeepSecrets(t *testing.T) {
 // Test asks for a password that is asked every time, and keeps nothing.
 func TestTestConnectionAsksForThePassword(t *testing.T) {
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	a.openConnForm(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	pg := testutil.PGConfig()
 	f.cfg.Name, f.cfg.Host, f.cfg.User, f.cfg.Database = "ask", pg.Host, pg.User, pg.Database
 	f.port = "15432"
@@ -191,7 +191,7 @@ func TestConnectLoadsSecretsInBackground(t *testing.T) {
 	if _, err := a.addProject(newProjectDir(t, "p")); err != nil {
 		t.Fatal(err)
 	}
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	file := writeSQL(t, "x.sqlite", "")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
 	start := time.Now()
@@ -309,7 +309,7 @@ func TestProxyPasswordKeyedByHost(t *testing.T) {
 func TestMissingKeychainPasswordAsks(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	proxy := db.ProxyConfig{Kind: "socks5", Host: "127.0.0.1", Port: 1}
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "u", Proxy: proxy})
 	legacy := legacyPasswordKey(&cn.Config)

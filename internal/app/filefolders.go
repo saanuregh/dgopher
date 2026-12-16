@@ -12,6 +12,7 @@ import (
 	"dgopher/internal/project"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -73,11 +74,10 @@ func (a *App) fileFolderChildren(p *project.Project, s fileSection, folder strin
 
 // fileFolderRow draws a folder's row: its icon and its own name, the
 // folder's path on disk on hover.
-func (a *App) fileFolderRow(c *ui.Context, p *project.Project, n navNode) {
+func (a *App) fileFolderRow(p *project.Project, n navNode) {
 	s, _ := sectionOf(n)
-	muted := widgets.PaletteOf(c).Muted
-	ui.Icon(c, widgets.IconFolder).TextColor(muted).FontSize(widgets.IconMedium)
-	a.navNameText(c, project.FolderBase(n.name)).SingleLine().Grow(1).Shrink(1).Tooltip(s.path(p, n.name))
+	ui.Icon(widgets.IconFolder).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconMedium))
+	a.navNameText(project.FolderBase(n.name)).Style(style.SingleLine(true), style.Grow(1), style.Shrink(1)).Tooltip(s.path(p, n.name))
 }
 
 // folderOf is the folder a node of a section is, or is in: "" for the
@@ -95,20 +95,20 @@ func folderOf(n navNode) string {
 // fileFolderMenu is a folder's context menu.
 func (a *App) fileFolderMenu(m *ui.Menu, p *project.Project, n navNode) {
 	s, _ := sectionOf(n)
-	if label, run := a.newFileIn(p, s, n.name); run != nil && m.Item(label).Chosen() {
-		run()
+	if label, run := a.newFileIn(p, s, n.name); run != nil {
+		m.Item(label).OnClick(run)
 	}
-	if m.Item("New Folder…").Chosen() {
+	m.Item("New Folder…").OnClick(func() {
 		a.askNewFileFolder(p, s, n.name, "")
-	}
+	})
 	m.Separator()
 	a.moveToFolderMenu(m, p, n)
-	if keymap.Item(m.Item("Rename…"), keymap.NavigatorRename).Chosen() {
+	keymap.Item(m.Item("Rename…"), keymap.NavigatorRename).OnClick(func() {
 		a.askRenameFileFolder(p, s, n.name)
-	}
-	if keymap.Item(m.Item("Delete…"), keymap.NavigatorDrop).Chosen() {
+	})
+	keymap.Item(m.Item("Delete…"), keymap.NavigatorDrop).OnClick(func() {
 		a.askDeleteFileFolder(p, s, n.name)
-	}
+	})
 }
 
 // fileFolderItems are a file's or a section heading's items of the
@@ -121,15 +121,15 @@ func (a *App) fileFolderItems(m *ui.Menu, p *project.Project, n navNode) {
 		return
 	}
 	if n.kind == s.heading {
-		if m.Item("New Folder…").Chosen() {
+		m.Item("New Folder…").OnClick(func() {
 			a.askNewFileFolder(p, s, "", "")
-		}
+		})
 		a.sortMenu(m, s)
 		return
 	}
-	if m.Item("New Folder…").Chosen() {
+	m.Item("New Folder…").OnClick(func() {
 		a.askNewFileFolder(p, s, folderOf(n), n.name)
-	}
+	})
 	a.moveToFolderMenu(m, p, n)
 }
 
@@ -144,42 +144,41 @@ func (a *App) moveToFolderMenu(m *ui.Menu, p *project.Project, n navNode) {
 	}
 	m.Submenu("Move to Folder", func(m *ui.Menu) {
 		for _, to := range slices.Concat([]string{""}, folders) {
+			to := to
 			label := to
 			if to == "" {
 				label = topLevel
 			}
-			if widgets.MenuItem(m.Item(label), widgets.WhyNot(a.canDropFile(p, s, n, to))).Chosen() {
+			widgets.MenuItem(m.Item(label), widgets.WhyNot(a.canDropFile(p, s, n, to))).OnClick(func() {
 				a.moveFileTo(p, s, n, to)
-			}
+			})
 		}
 	})
 }
 
-// fileFolderKeys handles the keys of a folder chosen in the navigator, as
-// its menu's items.
-func (a *App) fileFolderKeys(c *ui.Context, l *ui.ListState, p *project.Project, n navNode) {
+// fileFolderKey handles a navigator keymap command on a chosen folder,
+// returning true when handled.
+func (a *App) fileFolderKey(cmd string, p *project.Project, n navNode) bool {
 	s, _ := sectionOf(n)
-	switch {
-	case keymap.ListPressed(c, l, keymap.NavigatorRename):
+	switch cmd {
+	case keymap.NavigatorRename:
 		a.askRenameFileFolder(p, s, n.name)
-	case keymap.ListPressed(c, l, keymap.NavigatorDrop):
+		return true
+	case keymap.NavigatorDrop:
 		a.askDeleteFileFolder(p, s, n.name)
+		return true
 	}
+	return false
 }
 
 // fileDrag is what a drag of a file's row, or a folder's, in the files
 // pane carries: its node.
 type fileDrag struct{ node navNode }
 
-// fileDragRows is what a drag of the files pane's rows carries, as its
-// list's DragRows: a file or a folder of a section, to a folder; a
-// bucket's file or folder, its read to an editor; nil for the other rows,
-// which do not drag.
-func (a *App) fileDragRows(rows []int) any {
-	if len(rows) != 1 {
-		return nil
-	}
-	n := a.nav.files.tree.Item(rows[0])
+// fileDragNode is what dragging a row n of the files pane carries: a file or
+// folder of a section, to a folder; a bucket's file or folder, its read to an
+// editor; nil for other rows, which do not drag.
+func (a *App) fileDragNode(n navNode) any {
 	if n.kind == nodeBucketFile || n.kind == nodeBucketFolder {
 		if text := bucketRead(n); text != "" {
 			return widgets.NameDrag{Text: text}
@@ -194,17 +193,31 @@ func (a *App) fileDragRows(rows []int) any {
 
 // fileDropTarget lets a folder's row, or a section's heading for its top,
 // take the files and folders of its section dragged onto it.
-func (a *App) fileDropTarget(c *ui.Context, row ui.Element, p *project.Project, n navNode) {
+func (a *App) fileDropTarget(row ui.Element, p *project.Project, n navNode) {
+	c := ui.Current()
 	s, _ := sectionOf(n)
 	to := folderOf(n)
-	if d, ok := ui.DragOver[fileDrag](row); ok && a.canDropFile(p, s, d.node, to) == nil {
-		row.Background(widgets.ChosenRow(c))
-	}
+	over := ui.NewSignal(false)
 	// A row that cannot take it does not light up, and takes nothing, as
 	// a connection's folder.
-	if d, ok := ui.Drop[fileDrag](row); ok && a.canDropFile(p, s, d.node, to) == nil {
-		a.moveFileTo(p, s, d.node, to)
-	}
+	row.Style(style.Dynamic(func() style.Attr {
+		if !over.Get() {
+			return style.Attr{}
+		}
+		t := c.Theme()
+		if t.Dark {
+			return style.Background(widgets.TintStrong(t.Accent))
+		}
+		return style.Background(widgets.TintNotice(t.Accent))
+	}))
+	row.OnDragOver(func(d fileDrag, in bool) {
+		over.Set(in && a.canDropFile(p, s, d.node, to) == nil)
+	}).OnDrop(func(d fileDrag, _ ui.Point) {
+		over.Set(false)
+		if a.canDropFile(p, s, d.node, to) == nil {
+			a.moveFileTo(p, s, d.node, to)
+		}
+	})
 }
 
 // canDropFile says why a file or a folder cannot move to the folder to of
@@ -283,7 +296,7 @@ func (a *App) expandFileFolder(p *project.Project, s fileSection, folder string)
 func (a *App) carryOpenFolders(p *project.Project, s fileSection, from, to string) {
 	a.expandFileFolder(p, s, to)
 	var open []navNode
-	for n := range a.nav.files.tree.Open.All() {
+	for _, n := range a.nav.filesOpenNodes() {
 		if n.kind != nodeFileFolder || n.projectDir != p.Dir || n.section != s.heading {
 			continue
 		}
@@ -299,7 +312,7 @@ func (a *App) carryOpenFolders(p *project.Project, s fileSection, from, to strin
 // askNewFileFolder asks for the name of a folder to make in the folder
 // parent of a section, and moves the file move, when set, into it.
 func (a *App) askNewFileFolder(p *project.Project, s fileSection, parent, move string) {
-	a.dialogSlots.renaming = &renameForm{open: true, title: "New Folder", action: "Create", rename: func(name string) error {
+	a.openRename("New Folder", "", "Create", func(name string) error {
 		name, err := fileFolderName(name)
 		if err != nil {
 			return err
@@ -319,14 +332,14 @@ func (a *App) askNewFileFolder(p *project.Project, s fileSection, parent, move s
 		}
 		a.expandFileFolder(p, s, path)
 		return nil
-	}}
+	})
 }
 
 // askRenameFileFolder asks for a folder's new name: what is in it moves
 // with it, open tabs and bookmarks too.
 func (a *App) askRenameFileFolder(p *project.Project, s fileSection, path string) {
 	base := project.FolderBase(path)
-	a.dialogSlots.renaming = &renameForm{open: true, title: "Rename " + base, name: base, rename: func(name string) error {
+	a.openRename("Rename "+base, base, "", func(name string) error {
 		name, err := fileFolderName(name)
 		if err != nil {
 			return err
@@ -343,5 +356,5 @@ func (a *App) askRenameFileFolder(p *project.Project, s fileSection, path string
 		}
 		a.carryOpenFolders(p, s, path, to)
 		return nil
-	}}
+	})
 }

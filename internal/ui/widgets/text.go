@@ -14,6 +14,7 @@ import (
 	"dgopher/internal/settings"
 	"dgopher/internal/sqltext"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -104,8 +105,8 @@ func ShortDuration(d time.Duration) string {
 
 // EventTime is when an event of a live list happened, to the
 // millisecond, as a log's lines show it.
-func EventTime(c *ui.Context, t time.Time) ui.Element {
-	return ui.Text(c, t.Format("15:04:05.000")).Font(MonoFont).FontSize(TextMeta).TextColor(PaletteOf(c).Muted)
+func EventTime(t time.Time) ui.Element {
+	return ui.Text(t.Format("15:04:05.000")).Style(style.Font(MonoFont), style.FontSize(TextMeta), style.TextColor(MutedColor()))
 }
 
 // Clock writes how long something has run as a clock does, in minutes and
@@ -165,8 +166,16 @@ func Cut(s string, n int) string {
 
 // SQLLine is a statement on one line, as OneLine writes it, in the
 // editor's colors for d: for lists of statements, as query history's.
-func SQLLine(c *ui.Context, sql string, d sqltext.Dialect, n int) ui.Element {
-	pal := PaletteOf(c)
+func SQLLine(sql string, d sqltext.Dialect, n int) ui.Element {
+	c := ui.Current()
+	label := OneLine(sql, n)
+	spans := func() []ui.Span {
+		return sqlLineCached(sql, d, PaletteFor(c), n, label).spans
+	}
+	return ui.Spans(spans).Style(style.Font(MonoFont)).Label(label)
+}
+
+func sqlLineCached(sql string, d sqltext.Dialect, pal *Palette, n int, text string) sqlLineDrawn {
 	key := sqlLineKey{dialect: d, n: n, palette: pal}
 	if len(sql) <= sqlLineKeyMax {
 		key.sql = sql
@@ -180,11 +189,11 @@ func SQLLine(c *ui.Context, sql string, d sqltext.Dialect, n int) ui.Element {
 		if len(sqlLines) >= sqlLinesMax {
 			clear(sqlLines)
 		}
-		line = sqlLineDrawn{spans: sqlLineSpans(sql, d, pal.Syntax, n), text: OneLine(sql, n)}
+		line = sqlLineDrawn{spans: sqlLineSpans(sql, d, pal.Syntax, n), text: text}
 		sqlLines[key] = line
 	}
 	sqlLinesMu.Unlock()
-	return ui.RichText(c, line.spans...).Font(MonoFont).Label(line.text)
+	return line
 }
 
 // sqlLines keeps the runs of the lines SQLLine drew, as tokenizing a
@@ -220,15 +229,21 @@ var sqlLineSeed = maphash.MakeSeed()
 // identifiers, punctuation and what has no color take the text's. The
 // statement is read in its lines, so that a line comment ends where its
 // line did, then put on one, cut at n characters as OneLine cuts it.
-func sqlLineSpans(sql string, d sqltext.Dialect, syntax map[sqltext.Kind]ui.Color, n int) []ui.Span {
+func sqlLineSpans(sql string, d sqltext.Dialect, syntax map[sqltext.Kind]style.Color, n int) []ui.Span {
 	var spans []ui.Span
+	var lastCol, noColor style.Color
 	left, space := n, false
-	add := func(text string, col ui.Color) {
-		if last := len(spans) - 1; last >= 0 && spans[last].Color == col {
+	add := func(text string, col style.Color) {
+		if last := len(spans) - 1; last >= 0 && lastCol == col {
 			spans[last].Text += text
 			return
 		}
-		spans = append(spans, ui.Span{Text: text, Color: col})
+		var st style.Attr
+		if col.IsSet() {
+			st = style.TextColor(col)
+		}
+		spans = append(spans, ui.Span{Text: text, Style: st})
+		lastCol = col
 	}
 	for _, tok := range sqltext.Tokenize(sql, d) {
 		text := strings.Join(strings.Fields(tok.Text), " ")
@@ -238,10 +253,10 @@ func sqlLineSpans(sql string, d sqltext.Dialect, syntax map[sqltext.Kind]ui.Colo
 		}
 		if space {
 			if left <= 0 {
-				add("…", ui.Color{})
+				add("…", noColor)
 				return spans
 			}
-			add(" ", ui.Color{})
+			add(" ", noColor)
 			left--
 			space = false
 		}
@@ -250,7 +265,7 @@ func sqlLineSpans(sql string, d sqltext.Dialect, syntax map[sqltext.Kind]ui.Colo
 			if left > 0 {
 				add(string(r[:left]), syntax[tok.Kind])
 			}
-			add("…", ui.Color{})
+			add("…", noColor)
 			return spans
 		}
 		add(text, syntax[tok.Kind])

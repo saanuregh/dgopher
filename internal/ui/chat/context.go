@@ -43,9 +43,9 @@ func (t *Chat) withContext(text string) string {
 }
 
 // contextSummary says what the next message carries of the editor.
-func (t *Chat) contextSummary() string {
+func (t *Chat) contextSummary(e EditorContext) string {
 	name, _ := t.connLabel()
-	return summaryOf(t.frameCtx, name)
+	return summaryOf(e, name)
 }
 
 // connLabel is the editor's connection: its name, and its engine and

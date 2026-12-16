@@ -131,15 +131,15 @@ func (a *App) appMenus() []menuGroup {
 	}
 }
 
-// postForWindow posts run on the main thread with win's window current,
-// updating lastFocused when win matches an open window.
+// postForWindow posts run on the main thread after making win's window the
+// focused target when win matches an open window.
 func (a *App) postForWindow(win *mygo.Window, run func()) {
 	a.Post(func() {
 		target := a.windowOf(win)
 		if win != nil && target.native == win {
-			a.lastFocused = target
+			a.setFocusedWindow(target)
 		}
-		a.withCurrent(target, run)
+		run()
 	})
 }
 

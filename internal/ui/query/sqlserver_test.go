@@ -136,7 +136,7 @@ func TestIntegrationSQLServerManualCommitBatch(t *testing.T) {
 	if !slices.ContainsFunc(a.Confirm.Reasons, func(r string) bool { return strings.HasPrefix(r, "UPDATE STATISTICS takes effect at once") }) {
 		t.Fatalf("reasons %q", a.Confirm.Reasons)
 	}
-	a.Confirm.Open = false
+	a.Confirm.Open.Set(false)
 	a.Confirm.OnConfirm()
 	a.Confirm = nil
 	testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running })
@@ -157,7 +157,8 @@ func TestIntegrationSQLServerManualCommitBatch(t *testing.T) {
 	if !slices.ContainsFunc(a.Confirm.Reasons, func(r string) bool { return strings.HasPrefix(r, "KILL cannot run in a transaction") }) {
 		t.Fatalf("reasons %q", a.Confirm.Reasons)
 	}
-	a.Confirm.Open, a.Confirm = false, nil
+	a.Confirm.Open.Set(false)
+	a.Confirm = nil
 	tt.Frame()
 	var n int
 	if err := d.SQL.QueryRow("SELECT count(*) FROM dbo.rv_ms_manual").Scan(&n); err != nil || n != 1 || q.Running {
@@ -284,7 +285,8 @@ func TestIntegrationSQLServerSeveralChangesAsk(t *testing.T) {
 	if a.Confirm == nil || !slices.ContainsFunc(a.Confirm.Reasons, func(r string) bool { return strings.Contains(r, "several changes") }) || n != 3 || sum != 0 {
 		t.Fatalf("asked %+v; %d rows, sum %d", a.Confirm, n, sum)
 	}
-	a.Confirm.Open, a.Confirm = false, nil
+	a.Confirm.Open.Set(false)
+	a.Confirm = nil
 	tt.Frame()
 
 	q.Editor.SetText("USE master\nSELECT 1 AS a")

@@ -17,6 +17,7 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,6 +26,7 @@ import (
 func (q *Tab) Unsaved() bool { return q.Path != "" && q.FileText() != q.Saved }
 
 func (q *Tab) CloseReason() string {
+	q.trackRun()
 	switch {
 	case q.Mark() != "":
 		return q.Mark()
@@ -40,6 +42,7 @@ func (q *Tab) CloseReason() string {
 
 // TabNote is why the editor keeps no file, "" once it has one.
 func (q *Tab) TabNote() string {
+	q.trackFile()
 	if q.Path != "" {
 		return ""
 	}
@@ -49,11 +52,23 @@ func (q *Tab) TabNote() string {
 // Mark is what closing the editor loses that stays: its text, changes, a
 // transaction.
 func (q *Tab) Mark() string {
+	q.trackFile()
+	q.trackResults()
+	q.trackRun()
+	q.TxVersion()
+	if q.Path != "" && q.DiskConflict != "" {
+		q.script.State.Version()
+		if q.FileText() != q.Saved {
+			return q.Name + " " + q.DiskConflict + ". Closing the editor leaves the file as it is on disk, losing the editor's text."
+		}
+	}
+	if q.Path == "" && q.Created != "" {
+		q.script.State.Version()
+		if q.FileText() != q.Created {
+			return q.Name + "'s text is in no file. Closing the editor loses it: save it first to keep it."
+		}
+	}
 	switch {
-	case q.Path != "" && q.DiskConflict != "" && q.FileText() != q.Saved:
-		return q.Name + " " + q.DiskConflict + ". Closing the editor leaves the file as it is on disk, losing the editor's text."
-	case q.Path == "" && q.Created != "" && q.FileText() != q.Created:
-		return q.Name + "'s text is in no file. Closing the editor loses it: save it first to keep it."
 	case q.pendingCount() > 0:
 		return fmt.Sprintf("%s to %s in the results not applied. Closing discards them.", widgets.Count(q.pendingCount(), "change"), q.pendingTable())
 	case q.Tx != db.TxNone:
@@ -182,7 +197,20 @@ func (q *Tab) save() {
 // the app first wrote (Created).
 func (q *Tab) Moved(path string) {
 	q.Path, q.Name, q.Created = path, filepath.Base(path), ""
+	q.bumpFile()
 }
+
+// SavedTo records that the editor's text was written to path, clearing any
+// conflict and notifying reactive views and file watchers.
+func (q *Tab) SavedTo(path, text string) {
+	q.Path, q.Saved, q.Name = path, text, filepath.Base(path)
+	q.Created, q.DiskConflict = "", ""
+	q.setDiskReadable(true)
+}
+
+// NotifyFileChange notifies reactive readers after an external update to the
+// tab's file metadata (Path, Saved, DiskConflict, NoFileWhy, or Name).
+func (q *Tab) NotifyFileChange() { q.bumpFile() }
 
 // Flush writes the editor's text to its file. Unless force is set, it
 // first checks that the file is still as the editor last read or wrote
@@ -224,6 +252,7 @@ func (q *Tab) setDiskReadable(readable bool) {
 	q.diskCheckAt = q.a.Now()
 	q.diskChecking = false
 	q.diskCheckGen++
+	q.bumpFile()
 }
 
 // setDiskConflict records a file conflict and whether Path is currently
@@ -260,8 +289,12 @@ func (q *Tab) refreshDiskReadable() {
 	}
 	now := q.a.Now()
 	if q.diskCheckPath != q.Path || q.diskCheckConflict != q.DiskConflict {
-		q.setDiskReadable(q.DiskConflict != "was deleted on disk")
+		q.diskReadable = q.DiskConflict != "was deleted on disk"
+		q.diskCheckPath = q.Path
+		q.diskCheckConflict = q.DiskConflict
 		q.diskCheckAt = time.Time{}
+		q.diskChecking = false
+		q.diskCheckGen++
 	}
 	if q.diskChecking || (!q.diskCheckAt.IsZero() && now.Sub(q.diskCheckAt) < time.Second) {
 		return
@@ -284,7 +317,10 @@ func (q *Tab) refreshDiskReadable() {
 			if q.closed || q.Path != path || q.DiskConflict != conflict {
 				return
 			}
-			q.diskReadable = readable
+			if q.diskReadable != readable {
+				q.diskReadable = readable
+				q.bumpFile()
+			}
 		}
 	})
 }
@@ -305,20 +341,56 @@ func (q *Tab) reloadFromDisk() {
 }
 
 // conflictBar says why the file is not saved, and offers the ways out.
-func (q *Tab) conflictBar(c *ui.Context) {
-	q.refreshDiskReadable()
-	t := c.Theme()
-	widgets.AppearBar(widgets.NoticeBar(c.Key("conflict-bar"), t.Warning, func() {
-		ui.Text(c, filepath.Base(q.Path)+" "+q.DiskConflict+": the editor's text is not saved.").Grow(1).Shrink(1).SingleLine().Tooltip(q.Path)
-		if q.diskReadable {
-			if ui.Button(c, "Reload").Tooltip("Replace the editor's text with the file's").Clicked() {
-				q.reloadFromDisk()
+func (q *Tab) conflictBar() {
+	c := ui.Current()
+	var stopPoll func()
+	stop := func() {
+		if stopPoll != nil {
+			stopPoll()
+			stopPoll = nil
+		}
+	}
+	var poll func()
+	poll = func() {
+		stopPoll = nil
+		if q.closed || q.DiskConflict == "" {
+			return
+		}
+		q.refreshDiskReadable()
+		stopPoll = c.After(time.Second, poll)
+	}
+	ui.Watch(q.fileVer.Get, func(_, _ uint64) {
+		if q.DiskConflict != "" {
+			q.refreshDiskReadable()
+			if stopPoll == nil {
+				stopPoll = c.After(time.Second, poll)
 			}
+		} else {
+			stop()
 		}
-		if ui.Button(c, "Keep Mine").Tooltip("Write the editor's text over the file").Clicked() {
+	})
+	ui.OnCleanup(stop)
+
+	widgets.AppearBar(widgets.NoticeBar(s.Palette.Warning, func() {
+		ui.Text(func() string {
+			q.trackFile()
+			return filepath.Base(q.Path) + " " + q.DiskConflict + ": the editor's text is not saved."
+		}).Style(s.Grow(1), s.Shrink(1), s.SingleLine(true)).Tooltip(func() string {
+			q.trackFile()
+			return q.Path
+		})
+		ui.Show(func() bool {
+			q.trackFile()
+			return q.diskReadable
+		}, func() {
+			ui.Button("Reload").Tooltip("Replace the editor's text with the file's").OnClick(func() {
+				q.reloadFromDisk()
+			})
+		})
+		ui.Button("Keep Mine").Tooltip("Write the editor's text over the file").OnClick(func() {
 			q.keepMine()
-		}
-	}))
+		})
+	}).Key("conflict-bar"))
 }
 
 // keepMine writes the editor's text over its file: at once inside the
@@ -338,18 +410,19 @@ func (q *Tab) keepMine() {
 
 // headerBar says that the file names another connection than the
 // editor's, so it runs nothing, and offers the way out.
-func (q *Tab) headerBar(c *ui.Context, id string, exists bool) {
-	t := c.Theme()
-	col := t.Warning
+func (q *Tab) headerBar(id string, exists bool) {
+	col := s.Palette.Warning
 	msg := fmt.Sprintf("This file names the connection %s, not this editor's %s: it runs nothing here.", id, q.Conn.Config.Name)
 	if !exists {
-		col = t.Danger
+		col = s.Palette.Danger
 		msg = fmt.Sprintf("This file names the connection %s, which is not a SQL connection of %s: fix its first lines to run it.", id, q.Conn.Project.Name)
 	}
-	widgets.AppearBar(widgets.NoticeBar(c.Key("header-bar"), col, func() {
-		ui.Text(c, msg).Grow(1).Shrink(1)
-		if exists && widgets.Clicked(ui.Button(c, "Switch to "+id), q.busyWhy()) {
-			q.a.SwitchConnection(q, id)
+	widgets.AppearBar(widgets.NoticeBar(col, func() {
+		ui.Text(msg).Style(s.Grow(1), s.Shrink(1))
+		if exists {
+			widgets.OnClick(ui.Button("Switch to "+id), q.busyWhy, func() {
+				q.a.SwitchConnection(q, id)
+			})
 		}
-	}))
+	}).Key("header-bar"))
 }

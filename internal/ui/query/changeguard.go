@@ -265,6 +265,7 @@ func (q *Tab) askCommit(ctx context.Context, cfg db.Config, s safety.Statement, 
 			return
 		}
 		q.uncommitted = n
+		q.bumpRun()
 		v := safety.Verdict{Confirm: true, Reasons: []string{fmt.Sprintf(
 			"It %s %d rows, more than the %d a change makes without asking (Settings). Not committed yet: Cancel rolls it back.",
 			changedWord(cfg.Engine), n, limit)}}
@@ -272,7 +273,10 @@ func (q *Tab) askCommit(ctx context.Context, cfg db.Config, s safety.Statement, 
 		r.OnCancel = func() { answer <- false }
 		asked <- r
 	})
-	defer q.a.Post(func() { q.uncommitted = 0 })
+	defer q.a.Post(func() {
+		q.uncommitted = 0
+		q.bumpRun()
+	})
 	select {
 	case ok := <-answer:
 		return ok
@@ -280,7 +284,8 @@ func (q *Tab) askCommit(ctx context.Context, cfg db.Config, s safety.Statement, 
 		q.a.Post(func() {
 			select {
 			case r := <-asked:
-				r.Open, r.Answered = false, true
+				r.Answered = true
+				r.Open.Set(false)
 			default:
 			}
 		})

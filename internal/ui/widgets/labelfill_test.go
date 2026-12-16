@@ -5,7 +5,7 @@ import (
 
 	"dgopher/internal/db"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // White text on an environment's label reads as WCAG AA asks, in the
@@ -21,14 +21,14 @@ func TestLabelFillReads(t *testing.T) {
 			t.Errorf("%s: %v already reads, changed to %v", e.Label(), col, got)
 		}
 	}
-	if got := LabelFill(ui.Hex("#dc2626")); got.R <= got.G || got.R <= got.B {
+	if got := LabelFill(s.Hex("#dc2626")); got.R <= got.G || got.R <= got.B {
 		t.Errorf("production's red became %v", got)
 	}
 }
 
 // Production's and staging's names read on the sidebar, dark or light.
 func TestLabelInkReads(t *testing.T) {
-	for _, bg := range []ui.Color{darkPalette.Sidebar, lightPalette.Sidebar} {
+	for _, bg := range []s.Color{darkPalette.Sidebar, lightPalette.Sidebar} {
 		for _, e := range []db.Environment{db.Staging, db.Production} {
 			if r := contrast(LabelInk(EnvironmentColor(e), bg), bg); r < 4.5 {
 				t.Errorf("%s on %v reads %.2f:1", e.Label(), bg, r)

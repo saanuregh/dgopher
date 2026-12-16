@@ -37,7 +37,7 @@ type CollectionTab struct {
 
 	// The filter, sort and projection as typed, and as the documents
 	// shown were found with; inputErr is why those typed do not read.
-	FilterIn, SortIn, FieldsIn string
+	FilterIn, SortIn, FieldsIn *ui.Signal[string]
 	found                      findArgs
 	inputErr                   string
 
@@ -62,20 +62,21 @@ type CollectionTab struct {
 	shown    []bson.Raw
 	shownKey [2]int
 	readVer  int
+	ver      *ui.Signal[uint64]
 
 	// detail is the place of the document shown beside the rows, -1 for
 	// none; detailJSON shows it as text to edit.
-	detail     int
-	detailJSON bool
-	detailText string
+	detail     *ui.Signal[int]
+	detailJSON *ui.Signal[bool]
+	detailText *ui.Signal[string]
 	detailOf   [2]int // {readVer, edits.gen} detailText was written at
-	detailErr  string
+	detailErr  *ui.Signal[string]
 	detailArea editor.CodeArea
-	split      float32 // the percentage of the room the rows take beside it
+	split      *ui.Signal[float32] // the percentage of the room the rows take beside it
 
-	field      *fieldEdit
-	insert     *insertDialog
-	statements *statementsDialog
+	field      *ui.Signal[*fieldEdit]
+	insert     *ui.Signal[*insertDialog]
+	statements *ui.Signal[*statementsDialog]
 	saving     bool
 	saveStop   *atomic.Bool
 	saveStart  time.Time
@@ -92,11 +93,38 @@ var noDetailOf = [2]int{-1, -1}
 // NewCollectionFiltered opens a collection's documents found with a
 // filter, as a saved tab keeps it; one that does not read shows why.
 func NewCollectionFiltered(h Host, cn *connection.Conn, database, coll, filter string) *CollectionTab {
-	t := &CollectionTab{a: h, conn: cn, Database: database, Collection: coll, FilterIn: filter, total: -1, detail: -1, detailOf: noDetailOf, edits: newPendingEdits(), view: newDocView(), split: 64}
+	t := &CollectionTab{
+		a:          h,
+		conn:       cn,
+		Database:   database,
+		Collection: coll,
+		FilterIn:   ui.NewSignal(filter),
+		SortIn:     ui.NewSignal(""),
+		FieldsIn:   ui.NewSignal(""),
+		total:      -1,
+		ver:        ui.NewSignal[uint64](0),
+		detail:     ui.NewSignal(-1),
+		detailJSON: ui.NewSignal(false),
+		detailText: ui.NewSignal(""),
+		detailOf:   noDetailOf,
+		detailErr:  ui.NewSignal(""),
+		edits:      newPendingEdits(),
+		view:       newDocView(),
+		split:      ui.NewSignal[float32](64),
+		field:      ui.NewSignal[*fieldEdit](nil),
+		insert:     ui.NewSignal[*insertDialog](nil),
+		statements: ui.NewSignal[*statementsDialog](nil),
+	}
+	t.view.grid.SetTint(t.tint)
 	t.detailArea = editor.CodeArea{Label: "Document", Language: editor.LanguageJSON}
 	t.readKind()
 	t.Find()
 	return t
+}
+
+func (t *CollectionTab) bump() {
+	t.view.set(t.shownDocs(), t.shownKey[0]<<32|t.shownKey[1])
+	t.ver.Set(t.ver.Peek() + 1)
 }
 
 // Filter is the filter the documents shown were found with, as typed.
@@ -114,6 +142,7 @@ func (t *CollectionTab) Places() []connection.Place {
 
 // CloseReason says what closing loses: changes not saved.
 func (t *CollectionTab) CloseReason() string {
+	t.ver.Get()
 	if n := t.edits.count(); n > 0 {
 		return fmt.Sprintf("%s has %s not saved: closing drops them.", t.Title(), widgets.Count(n, "change"))
 	}
@@ -122,6 +151,7 @@ func (t *CollectionTab) CloseReason() string {
 
 // Mark is the changes not saved, which stay until saved or dropped.
 func (t *CollectionTab) Mark() string {
+	t.ver.Get()
 	if t.edits.count() > 0 {
 		return t.CloseReason()
 	}
@@ -129,7 +159,10 @@ func (t *CollectionTab) Mark() string {
 }
 
 // Busy reports documents being read or saved.
-func (t *CollectionTab) Busy() bool { return t.loading || t.saving }
+func (t *CollectionTab) Busy() bool {
+	t.ver.Get()
+	return t.loading || t.saving
+}
 
 func (t *CollectionTab) Close() {
 	t.readGen++
@@ -183,9 +216,10 @@ func (t *CollectionTab) Discard() {
 	}
 	prevChosen := t.view.chosen()
 	t.edits.clear()
-	t.detailErr = ""
+	t.detailErr.Set("")
 	t.dropInsertedSelection()
 	t.syncViewSelection(prevChosen, len(t.read), 0)
+	t.bump()
 }
 
 func (t *CollectionTab) syncViewSelection(prevChosen, from, delta int) {
@@ -195,15 +229,18 @@ func (t *CollectionTab) syncViewSelection(prevChosen, from, delta int) {
 }
 
 func (t *CollectionTab) clearDetail() {
-	t.detail, t.detailOf, t.field = -1, noDetailOf, nil
+	t.detail.Set(-1)
+	t.detailOf = noDetailOf
+	t.field.Set(nil)
 }
 
 func (t *CollectionTab) dropInsertedSelection() {
-	if t.detail >= len(t.read) {
-		t.detail, t.detailOf = -1, noDetailOf
+	if t.detail.Peek() >= len(t.read) {
+		t.detail.Set(-1)
+		t.detailOf = noDetailOf
 	}
-	if t.field != nil && t.field.place >= len(t.read) {
-		t.field = nil
+	if f := t.field.Peek(); f != nil && f.place >= len(t.read) {
+		t.field.Set(nil)
 	}
 }
 
@@ -247,7 +284,11 @@ func (t *CollectionTab) readKind() {
 		}
 		for _, c := range colls {
 			if c.Name == coll {
-				return func() { t.kind = c.Type }
+				kind := c.Type
+				return func() {
+					t.kind = kind
+					t.bump()
+				}
 			}
 		}
 		return nil
@@ -268,7 +309,7 @@ func (t *CollectionTab) readOnly() string {
 
 // parseFind reads the filter, sort and projection typed.
 func (t *CollectionTab) parseFind() (findArgs, error) {
-	f := findArgs{filterText: t.FilterIn, sortText: t.SortIn, fieldsText: t.FieldsIn}
+	f := findArgs{filterText: t.FilterIn.Peek(), sortText: t.SortIn.Peek(), fieldsText: t.FieldsIn.Peek()}
 	var err error
 	if f.filter, err = parseDocument(f.filterText, "The filter"); err != nil {
 		return f, fmt.Errorf("Filter: %w", err)
@@ -312,9 +353,11 @@ func (t *CollectionTab) Find() {
 	f, err := t.parseFind()
 	if err != nil {
 		t.inputErr = err.Error()
+		t.bump()
 		return
 	}
 	t.inputErr = ""
+	t.bump()
 	if n := t.edits.count(); n > 0 {
 		t.a.AskPending(n, func() { t.Save() }, func() { t.Discard(); t.find(f) }, nil)
 		return
@@ -342,16 +385,19 @@ func (t *CollectionTab) runFind(f findArgs, op mongosh.Op) {
 	d := t.conn.Doc()
 	if d == nil {
 		t.loadErr = t.conn.Config.Name + " is not connected."
+		t.bump()
 		return
 	}
 	t.readGen++
 	gen := t.readGen
 	t.closeCursor()
 	t.found, t.loading, t.fetchingAll, t.loadErr, t.total = f, true, false, "", -1
+	t.bump()
 	cfg, database, coll := t.conn.Config, t.Database, t.Collection
 	host.BackgroundResetOnPanic(t.a, func() {
 		if gen == t.readGen {
 			t.loading = false
+			t.bump()
 		}
 	}, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
@@ -377,6 +423,7 @@ func (t *CollectionTab) runFind(f findArgs, op mongosh.Op) {
 			if err != nil {
 				t.loadErr = redact.MongoError(err.Error(), op.Text)
 				closeCursorAsync(t.a, res.Cursor)
+				t.bump()
 				return
 			}
 			t.read, t.cursor, t.done, t.elapsed = docs, res.Cursor, done, took
@@ -389,6 +436,7 @@ func (t *CollectionTab) runFind(f findArgs, op mongosh.Op) {
 			} else {
 				t.count(gen, d, database, coll, f.filter)
 			}
+			t.bump()
 		}
 	})
 }
@@ -409,6 +457,7 @@ func (t *CollectionTab) count(gen int, d *db.Doc, database, coll string, filter 
 		return func() {
 			if err == nil && gen == t.readGen {
 				t.total = n
+				t.bump()
 			}
 		}
 	})
@@ -422,17 +471,22 @@ func (t *CollectionTab) LoadMore() { t.fetch(false) }
 func (t *CollectionTab) FetchAll() { t.fetch(true) }
 
 // StopFetchAll ends Fetch All after the page being read.
-func (t *CollectionTab) StopFetchAll() { t.fetchingAll = false }
+func (t *CollectionTab) StopFetchAll() {
+	t.fetchingAll = false
+	t.bump()
+}
 
 func (t *CollectionTab) fetch(all bool) {
 	if t.loading || t.done || t.cursor == nil || t.refused(t.savingWhy()) {
 		return
 	}
 	t.loading, t.fetchingAll = true, all
+	t.bump()
 	gen, cur, fetchFn, opText := t.readGen, t.cursor, t.fetchPage, t.findOp(t.found).Text
 	host.BackgroundResetOnPanic(t.a, func() {
 		if gen == t.readGen {
 			t.loading, t.fetchingAll = false, false
+			t.bump()
 		}
 	}, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
@@ -454,19 +508,20 @@ func (t *CollectionTab) fetch(all bool) {
 			t.loading = false
 			if err != nil {
 				t.loadErr, t.fetchingAll = redact.MongoError(err.Error(), opText), false
+				t.bump()
 				return
 			}
 			prevRead, prevReadVer, prevChosen := len(t.read), t.readVer, t.view.chosen()
 			t.read = append(t.read, docs...)
 			t.readVer++
-			if t.detail >= prevRead {
-				t.detail += len(docs)
+			if d := t.detail.Peek(); d >= prevRead {
+				t.detail.Set(d + len(docs))
 			}
-			if t.detail >= 0 && t.detailOf == [2]int{prevReadVer, t.edits.gen} {
+			if t.detail.Peek() >= 0 && t.detailOf == [2]int{prevReadVer, t.edits.gen} {
 				t.detailOf = [2]int{t.readVer, t.edits.gen}
 			}
-			if t.field != nil && t.field.place >= prevRead {
-				t.field.place += len(docs)
+			if f := t.field.Peek(); f != nil && f.place >= prevRead {
+				f.place += len(docs)
 			}
 			t.syncViewSelection(prevChosen, prevRead, len(docs))
 			t.done, t.elapsed = done, t.elapsed+took
@@ -474,10 +529,12 @@ func (t *CollectionTab) fetch(all bool) {
 				t.total = int64(len(t.read))
 			}
 			if t.fetchingAll && !done && len(t.read) < db.MaxRows {
+				t.bump()
 				t.fetch(true)
 				return
 			}
 			t.fetchingAll = false
+			t.bump()
 		}
 	})
 }

@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"dgopher/internal/connection"
 	"dgopher/internal/datamodel"
@@ -29,6 +30,7 @@ func filesOfEveryKind(t *testing.T, a *App) {
 		t.Fatal(err)
 	}
 	a.invalidateFileLists()
+	a.bumpProjects()
 }
 
 // A new project has one heading over its connections, Queries: those of
@@ -37,7 +39,7 @@ func filesOfEveryKind(t *testing.T, a *App) {
 func TestEmptySectionsHaveNoHeading(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	shows := func(text string) bool { _, ok := tt.Find(text); return ok }
 	if !shows("Queries") || shows("Dashboards") || shows("Data Models") {
@@ -72,7 +74,7 @@ func TestClosedHeadingsAreRemembered(t *testing.T) {
 		t.Cleanup(func() { db.Close() })
 		a := startApp(t, st)
 		a.useUIState(db)
-		return a, testutil.NewTester(a.view, 1000, 700)
+		return a, testutil.NewTester(t, a.viewMain, 1000, 700)
 	}
 	a, tt := run()
 	if _, err := a.addProject(newProjectDir(t, "proj")); err != nil {
@@ -87,9 +89,11 @@ func TestClosedHeadingsAreRemembered(t *testing.T) {
 	a.nav.collapse(conns)
 	tt.Frame()
 	tt.Frame()
-	if !strings.Contains(a.layout.NavClosed, "connections:") || strings.Contains(a.layout.NavClosed, "queries:") {
-		t.Fatalf("with Connections closed, the layout keeps %q", a.layout.NavClosed)
+	if !strings.Contains(a.layout.NavClosed.Peek(), "connections:") || strings.Contains(a.layout.NavClosed.Peek(), "queries:") {
+		t.Fatalf("with Connections closed, the layout keeps %q", a.layout.NavClosed.Peek())
 	}
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
 	b, bt := run()
 	bt.Frame()
 	bt.Frame()
@@ -97,17 +101,19 @@ func TestClosedHeadingsAreRemembered(t *testing.T) {
 		t.Fatalf("the next run lists %d projects", len(b.projects))
 	}
 	if b.nav.isOpen(conns) || !b.nav.isOpen(queries) {
-		t.Errorf("in the next run Connections is open: %v, Queries: %v, and the layout kept %q", b.nav.isOpen(conns), b.nav.isOpen(queries), b.layout.NavClosed)
+		t.Errorf("in the next run Connections is open: %v, Queries: %v, and the layout kept %q", b.nav.isOpen(conns), b.nav.isOpen(queries), b.layout.NavClosed.Peek())
 	}
 	// Opened again, it is open in the run after.
 	b.nav.expand(conns)
 	bt.Frame()
 	bt.Frame()
+	bt.Advance(500 * time.Millisecond)
+	bt.Frame()
 	if c, ct := run(); true {
 		ct.Frame()
 		ct.Frame()
 		if !c.nav.isOpen(conns) {
-			t.Errorf("opened again, Connections is closed in the run after: the layout kept %q", c.layout.NavClosed)
+			t.Errorf("opened again, Connections is closed in the run after: the layout kept %q", c.layout.NavClosed.Peek())
 		}
 	}
 }
@@ -121,7 +127,7 @@ func TestEachProjectHasItsConnectionsHeading(t *testing.T) {
 		t.Fatal(err)
 	}
 	addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	for _, p := range a.projects {
 		a.nav.expand(navNode{kind: nodeProject, projectDir: p.Dir})
 	}
@@ -160,15 +166,16 @@ func TestPickerListsTheDatabasesKnownOfAClosedServer(t *testing.T) {
 	cn.Status, cn.Databases = connection.StatusConnected, []string{"audit", "postgres", "reports"}
 	a.keepKnownDatabases()
 	cn.Status, cn.Databases = connection.StatusIdle, nil
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	tt.Frame()
 	a.menuAction(keymap.NewEditor)()
 	tt.Frame()
-	if a.dialogSlots.palette == nil {
+	p := a.dialogSlots.palette.Peek()
+	if p == nil {
 		t.Fatal("no picker")
 	}
 	var details []string
-	for _, it := range a.dialogSlots.palette.shown {
+	for _, it := range p.shown {
 		if it.conn == cn {
 			details = append(details, it.detail)
 		}
@@ -186,13 +193,13 @@ func TestPickerConnectsAServerToListItsDatabases(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "db.invalid", Port: 5432, Database: "postgres"})
 	addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	tt.Frame()
 	a.menuAction(keymap.NewEditor)()
 	tt.Frame()
 	rows := func() []string {
 		var out []string
-		for _, it := range a.dialogSlots.palette.shown {
+		for _, it := range a.dialogSlots.palette.Peek().shown {
 			if it.conn == cn {
 				out = append(out, it.detail)
 			}
@@ -203,19 +210,20 @@ func TestPickerConnectsAServerToListItsDatabases(t *testing.T) {
 		t.Fatalf("the picker's rows of pg are %q", got)
 	}
 	// The row that connects leaves the picker open.
-	for i, it := range a.dialogSlots.palette.shown {
+	for i, it := range a.dialogSlots.palette.Peek().shown {
 		if it.stay {
-			a.dialogSlots.palette.index = i
+			a.dialogSlots.palette.Peek().index.Set(i)
 		}
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.dialogSlots.palette == nil || cn.Status == connection.StatusIdle {
-		t.Fatalf("↵ on the row that connects left the picker open: %v, and pg %v", a.dialogSlots.palette != nil, cn.Status)
+	if a.dialogSlots.palette.Peek() == nil || cn.Status == connection.StatusIdle {
+		t.Fatalf("↵ on the row that connects left the picker open: %v, and pg %v", a.dialogSlots.palette.Peek() != nil, cn.Status)
 	}
 	// As its databases are read, the picker, still open, lists them, and
 	// the row that connects is gone.
 	cn.Status, cn.Databases = connection.StatusConnected, []string{"audit", "postgres", "reports"}
+	cn.Changed()
 	tt.Frame()
 	tt.Frame()
 	got := rows()
@@ -258,7 +266,7 @@ func TestDeletedConnectionsStateIsForgotten(t *testing.T) {
 		t.Fatalf("not kept to begin with: databases %q, recent %d, trusted %v", loadKnownDatabases(p)["pg"], len(loadRecentTables(p)), a.settings.TrustedDetails[trustKey(cn)].Rows != nil)
 	}
 	key := trustKey(cn)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.askDeleteConn(cn)
 	tt.Frame()
 	if err := tt.Click("Delete"); err != nil {

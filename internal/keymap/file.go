@@ -36,9 +36,11 @@ type table struct {
 	bound     map[Scope]map[Keystroke]entry
 	byCommand map[string][]Binding
 	// sequences are the keystrokes of two chords, in any context; firsts
-	// their first chords, each once, which Dispatch claims.
+	// their first chords, each once, which the window dispatcher claims.
 	sequences []Keystroke
 	firsts    []Chord
+	seqSet    map[Keystroke]bool
+	firstSet  map[Chord]bool
 }
 
 var (
@@ -99,13 +101,46 @@ func build(overrides []Override) *table {
 		}
 	}
 	slices.SortFunc(t.sequences, func(a, b Keystroke) int { return strings.Compare(a.String(), b.String()) })
+	t.seqSet = seen
+	t.firstSet = make(map[Chord]bool, len(t.sequences))
 	for _, k := range t.sequences {
-		if !slices.Contains(t.firsts, k.First) {
+		if !t.firstSet[k.First] {
+			t.firstSet[k.First] = true
 			t.firsts = append(t.firsts, k.First)
 		}
 	}
 	t.overrides = overrides
 	return t
+}
+
+// globalChords returns the distinct single-chord keys bound in Global or for
+// a Global command, excluding first chords of two-chord sequences, in sorted
+// order.
+func (t *table) globalChords() []Chord {
+	seen := map[Chord]bool{}
+	var out []Chord
+	add := func(ch Chord) {
+		if !t.firstSet[ch] && !seen[ch] {
+			seen[ch] = true
+			out = append(out, ch)
+		}
+	}
+	for s, bound := range t.bound {
+		for k, e := range bound {
+			if k.Sequence() {
+				continue
+			}
+			if s == Global {
+				add(k.First)
+				continue
+			}
+			if cmd, ok := Lookup(e.id); ok && cmd.Scope == Global {
+				add(k.First)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b Chord) int { return strings.Compare(a.String(), b.String()) })
+	return out
 }
 
 // Use puts the user's overrides to use.
@@ -257,8 +292,9 @@ func prefixErrors(overrides []Override) []error {
 }
 
 // sequenceFrom is a keystroke of two beginning with first, in any
-// context: Dispatch claims the first keys of all of them wherever the
-// focus is, so a key of one alone in another context would never run.
+// context: the window dispatcher claims the first keys of all of them
+// wherever the focus is, so a key of one alone in another context would
+// never run.
 func (t *table) sequenceFrom(first Chord) (Keystroke, bool) {
 	for _, bound := range t.bound {
 		for k := range bound {

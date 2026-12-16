@@ -15,6 +15,7 @@ import (
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -117,10 +118,12 @@ func endEach(txs []txHolder, commit bool, then func(errs []error)) {
 
 // idleWarning counts down before an idle transaction is rolled back.
 type idleWarning struct {
-	open     bool
+	open     *ui.Signal[bool]
+	tick     *ui.Signal[uint64]
 	tab      txHolder
 	deadline time.Time
 	used     time.Time // the tab's last use when warned: a newer one cancels
+	answered bool
 }
 
 // idleRollback is the transaction the idle limit rolled back last, which
@@ -133,19 +136,19 @@ type idleRollback struct {
 // idleWarnAhead is how long the warning shows before the rollback.
 const idleWarnAhead = 10 * time.Second
 
-// followSharedTx follows, every frame, the transactions of connections
-// every session shares, where a tab's statements commit, fail or begin
-// the transaction of every tab, which each saw only after its own runs:
-// the tabs read their transaction again; those that run inside another
-// session's are told which tab of their connection holds it, as a tab
-// sees only its own session; and their work counts as that tab's use of
-// it: one busy uses it now, and it was last used when the latest of them
-// was.
-func (a *App) followSharedTx(c *ui.Context) {
+// followSharedTx follows the transactions of connections every session
+// shares, where a tab's statements commit, fail or begin the transaction
+// of every tab, which each saw only after its own runs: the tabs read
+// their transaction again; those that run inside another session's are
+// told which tab of their connection holds it, as a tab sees only its own
+// session; and their work counts as that tab's use of it: one busy uses
+// it now, and it was last used when the latest of them was.
+func (a *App) followSharedTx() {
+	now := a.Now()
 	var tabs []widgets.Tab
 	for _, t := range a.everyTab() {
-		if h, ok := t.(txHolder); ok && h.RefreshTx() {
-			c.Invalidate()
+		if h, ok := t.(txHolder); ok {
+			h.RefreshTx()
 		}
 		tabs = append(tabs, t)
 	}
@@ -177,7 +180,6 @@ func (a *App) followSharedTx(c *ui.Context) {
 		}
 		if ownerName != named {
 			in.SetTxOwner(ownerName)
-			c.Invalidate()
 		}
 		h, ok := t.(txHolder)
 		if _, inside := in.TxOwner(); !ok || !inside {
@@ -186,7 +188,7 @@ func (a *App) followSharedTx(c *ui.Context) {
 		switch {
 		case owner == nil:
 		case h.Busy():
-			owner.Times().Used = a.now
+			owner.Times().Used = now
 		case h.Times().Used.After(owner.Times().Used):
 			owner.Times().Used = h.Times().Used
 		}
@@ -194,11 +196,12 @@ func (a *App) followSharedTx(c *ui.Context) {
 }
 
 // checkIdleTransactions warns about, then rolls back, transactions left
-// idle past their connection's limit, and wakes the frame loop when the
-// next one is due. On connections every session shares, it first follows
-// their transactions (followSharedTx).
-func (a *App) checkIdleTransactions(c *ui.Context) {
-	a.followSharedTx(c)
+// idle past their connection's limit, and returns how long until the next
+// check is due (0 when none). On connections every session shares, it
+// first follows their transactions (followSharedTx).
+func (a *App) checkIdleTransactions() time.Duration {
+	now := a.Now()
+	a.followSharedTx()
 	if h := a.idleRolledBack.h; h != nil {
 		open := false
 		for _, t := range a.everyTab() {
@@ -208,16 +211,34 @@ func (a *App) checkIdleTransactions(c *ui.Context) {
 			a.idleRolledBack = idleRollback{} // its tab closed: kept, it would hold it
 		}
 	}
-	if w := a.idleWarn; w != nil {
-		if !w.tab.OpenTx() || !w.tab.Times().Used.Equal(w.used) {
-			a.idleWarn = nil // ended, or used since the warning
-			return
+	sharedOpen := false
+	for _, h := range a.openTxTabs() {
+		if cn := h.Connection(); cn != nil {
+			if d := cn.DB(); d != nil && d.Single() {
+				sharedOpen = true
+				break
+			}
 		}
-		if !a.now.Before(w.deadline) {
-			a.idleWarn = nil
+	}
+	// Shared-session connections (DuckDB, in-memory SQLite) can have another
+	// session commit or abort the transaction without a tab signal firing;
+	// poll their in-memory state briefly while a shared transaction is open.
+	capShared := func(d time.Duration) time.Duration {
+		if sharedOpen && (d <= 0 || d > 32*time.Millisecond) {
+			return 32 * time.Millisecond
+		}
+		return d
+	}
+	if w := a.idleWarn.Peek(); w != nil {
+		if !w.tab.OpenTx() || !w.tab.Times().Used.Equal(w.used) {
+			a.idleWarn.Clear() // ended, or used since the warning
+			return capShared(0)
+		}
+		if !now.Before(w.deadline) {
+			a.idleWarn.Clear()
 			h, cfg := w.tab, w.tab.Connection().Config
 			if h.Busy() {
-				return // it came back to work: no longer idle
+				return capShared(0) // it came back to work: no longer idle
 			}
 			opened := h.Times().Opened
 			h.FinishTx(false, func(err error) {
@@ -233,10 +254,10 @@ func (a *App) checkIdleTransactions(c *ui.Context) {
 				a.Toast("Rolled back the idle transaction of "+h.Title(), "", nil)
 				a.notifyIdleTx(h, "Rolled back idle transaction", "idle past the connection's limit")
 			})
-			return
+			return capShared(0)
 		}
-		c.After(time.Second)
-		return
+		w.tick.Set(w.tick.Peek() + 1)
+		return capShared(time.Second)
 	}
 	next := time.Duration(-1)
 	for _, h := range a.openTxTabs() {
@@ -246,136 +267,182 @@ func (a *App) checkIdleTransactions(c *ui.Context) {
 		}
 		if h.Busy() {
 			// A statement running in the transaction uses it.
-			h.Times().Used = a.now
+			h.Times().Used = now
 		}
 		due := h.Times().Used.Add(limit - idleWarnAhead)
-		if !a.now.Before(due) {
-			a.idleWarn = &idleWarning{open: true, tab: h, deadline: a.now.Add(idleWarnAhead), used: h.Times().Used}
+		if !now.Before(due) {
+			a.idleWarn.Set(&idleWarning{
+				open:     ui.NewSignal(true),
+				tick:     ui.NewSignal[uint64](0),
+				tab:      h,
+				deadline: now.Add(idleWarnAhead),
+				used:     h.Times().Used,
+			})
 			a.notifyIdleTx(h, "Transaction rolls back soon", "unless you keep it open")
-			c.After(time.Second)
-			return
+			return capShared(time.Second)
 		}
-		if wait := due.Sub(a.now); next < 0 || wait < next {
+		if wait := due.Sub(now); next < 0 || wait < next {
 			next = wait
 		}
 	}
 	if next > 0 {
-		c.After(next)
+		return capShared(next)
 	}
+	return capShared(0)
 }
 
-func (a *App) idleWarningView(c *ui.Context) {
-	w := a.idleWarn
-	if !w.open {
-		return // answered: the next check acts on it
-	}
-	left := max(0, int(w.deadline.Sub(a.now).Round(time.Second).Seconds()))
-	cfg := w.tab.Connection().Config
-	idle := a.now.Sub(w.tab.Times().Used)
-	if idle >= time.Minute {
-		idle = idle.Round(time.Minute)
-	} else {
-		idle = idle.Round(time.Second)
-	}
-	msg := fmt.Sprintf("The transaction of %s on %s has been idle for %s. It holds its locks until it ends, so it will be rolled back in %d seconds.",
-		w.tab.Title(), cfg.Name, idle, left)
-	choice := -1
-	widgets.Modal(c, &w.open, widgets.DialogSmall, func() {
-		ui.Column(c).Gap(12).Children(func() {
-			widgets.DialogTitle(c, "Roll back the idle transaction?")
-			ui.Text(c, msg).TextColor(widgets.PaletteOf(c).Muted)
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c, "Keep Open").Clicked() {
-					choice = 0
-				}
-				if widgets.Clicked(ui.Button(c, "Commit"), widgets.When(w.tab.TxFailed(), "The transaction failed: it can only be rolled back")) {
-					choice = 1
-				}
-				if ui.PrimaryButton(c, "Roll Back").Clicked() {
-					choice = 2
-				}
+func (a *App) idleWarningOverlay() {
+	ui.DynamicOn(a.idleWarn.Get, func(w *idleWarning) {
+		if w == nil {
+			return
+		}
+		if w.open == nil {
+			w.open = ui.NewSignal(true)
+		}
+		if w.tick == nil {
+			w.tick = ui.NewSignal[uint64](0)
+		}
+		cfg := w.tab.Connection().Config
+		msg := func() string {
+			w.tick.Get()
+			now := a.Now()
+			left := max(0, int(w.deadline.Sub(now).Round(time.Second).Seconds()))
+			idle := now.Sub(w.tab.Times().Used)
+			if idle >= time.Minute {
+				idle = idle.Round(time.Minute)
+			} else {
+				idle = idle.Round(time.Second)
+			}
+			return fmt.Sprintf("The transaction of %s on %s has been idle for %s. It holds its locks until it ends, so it will be rolled back in %d seconds.",
+				w.tab.Title(), cfg.Name, idle, left)
+		}
+		widgets.Modal(w.open, widgets.DialogSmall, func() {
+			ui.Column().Style(s.Gap(12)).Children(func() {
+				widgets.DialogTitle("Roll back the idle transaction?")
+				ui.Text(msg).Style(s.TextColor(widgets.MutedColor()))
+				ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+					ui.Button("Keep Open").OnClick(func() {
+						w.answered = true
+						w.tab.Times().Used = a.Now() // a new idle period starts
+						w.open.Set(false)
+						if a.idleWarn.Peek() == w {
+							a.idleWarn.Clear()
+						}
+						a.txKick.Set(a.txKick.Peek() + 1)
+					})
+					widgets.OnClick(ui.Button("Commit"), func() string {
+						return widgets.When(w.tab.TxFailed(), "The transaction failed: it can only be rolled back")
+					}, func() {
+						w.answered = true
+						h := w.tab
+						h.Times().Used = a.Now()
+						w.open.Set(false)
+						if a.idleWarn.Peek() == w {
+							a.idleWarn.Clear()
+						}
+						h.FinishTx(true, func(err error) {
+							if err != nil && !errors.Is(err, db.ErrNoTransaction) {
+								if h.OpenTx() {
+									h.Times().Used = a.Now()
+								}
+								a.ShowReport(widgets.ErrorReportOf("Could not commit", err))
+							}
+						})
+					})
+					ui.PrimaryButton("Roll Back").OnClick(func() {
+						w.answered = true
+						w.deadline = a.Now()
+						w.open.Set(false)
+						a.txKick.Set(a.txKick.Peek() + 1)
+					})
+				})
 			})
 		})
-	})
-	if choice >= 0 {
-		w.open = false
-	}
-	switch {
-	case choice == 0 || choice < 0 && !w.open:
-		w.tab.Times().Used = a.now // a new idle period starts
-	case choice == 1:
-		h := w.tab
-		h.Times().Used = a.now
-		a.idleWarn = nil
-		h.FinishTx(true, func(err error) {
-			if err != nil && !errors.Is(err, db.ErrNoTransaction) {
-				if h.OpenTx() {
-					h.Times().Used = a.now
+		ui.Watch(w.open.Get, func(open, _ bool) {
+			if !open && !w.answered {
+				w.tab.Times().Used = a.Now() // dismissed: a new idle period starts
+				if a.idleWarn.Peek() == w {
+					a.idleWarn.Clear()
 				}
-				a.ShowReport(widgets.ErrorReportOf("Could not commit", err))
+				a.txKick.Set(a.txKick.Peek() + 1)
 			}
 		})
-	case choice == 2:
-		w.deadline = a.now // the next check rolls it back
-	}
+	})
 }
 
-// txIndicator lists the open transactions in the status bar. It says,
+// txIndicator lists the open transactions in the title bar. It says,
 // in its text and its color, when one failed or is on production, so
 // that the risk shows without opening it.
-func (a *App) txIndicator(c *ui.Context) {
-	txs := a.openTxTabs()
-	if len(txs) == 0 {
-		return
-	}
-	label := "1 open transaction"
-	if len(txs) > 1 {
-		label = fmt.Sprintf("%d open transactions", len(txs))
-	}
-	var failed, prod []string
-	for _, h := range txs {
-		if h.TxFailed() {
-			failed = append(failed, h.Title())
+func (a *App) txIndicator() {
+	summary := func() (count int, label string, tone s.Color, tip string) {
+		txs := a.openTxTabs()
+		count = len(txs)
+		if count == 0 {
+			return 0, "", s.Palette.Warning, ""
 		}
-		if h.Connection().Config.Env == db.Production {
-			prod = append(prod, h.Connection().Config.Name)
+		label = "1 open transaction"
+		if count > 1 {
+			label = fmt.Sprintf("%d open transactions", count)
 		}
-	}
-	tone := c.Theme().Warning
-	var tips []string
-	if len(failed) > 0 {
-		label += fmt.Sprintf(" · %d failed", len(failed))
-		tone = c.Theme().Danger
-		tips = append(tips, "Failed, roll back to go on: "+strings.Join(failed, ", "))
-	}
-	if len(prod) > 0 {
-		label += " · PROD"
-		if len(failed) == 0 {
-			tone = widgets.EnvironmentColor(db.Production)
-		}
-		tips = append(tips, "On production: "+strings.Join(slices.Compact(slices.Sorted(slices.Values(prod))), ", "))
-	}
-	b := widgets.Appear(ui.ButtonBase(c.Key("open-transactions")).Padding(1, 8).Radius(widgets.RadiusSmall).Background(widgets.TintStrong(tone)).Label(label))
-	if len(tips) > 0 {
-		b.Tooltip(strings.Join(tips, "\n"))
-	}
-	b.Children(func() { ui.Text(c, label).FontSize(widgets.TextSmall).Bold().ContentTransition(ui.ContentTransition{}) })
-	b.Menu(func(m *ui.Menu) {
-		if m.Item("Pending Transactions…").Chosen() {
-			a.openPendingTx()
-		}
-		m.Separator()
+		var failed, prod []string
 		for _, h := range txs {
-			item := h.Title() + " — " + h.Connection().Config.Name
-			if opened := h.Times().Opened; !opened.IsZero() {
-				item += " — open " + a.now.Sub(opened).Round(time.Second).String()
+			if h.TxFailed() {
+				failed = append(failed, h.Title())
 			}
-			if m.Item(item).Chosen() {
-				a.ActivateTab(func(t widgets.Tab) bool { return t == h })
+			if cn := h.Connection(); cn != nil {
+				a.TrackConn(cn)
+				if cn.Config.Env == db.Production {
+					prod = append(prod, cn.Config.Name)
+				}
 			}
 		}
+		tone = s.Palette.Warning
+		var tips []string
+		if len(failed) > 0 {
+			label += fmt.Sprintf(" · %d failed", len(failed))
+			tone = s.Palette.Danger
+			tips = append(tips, "Failed, roll back to go on: "+strings.Join(failed, ", "))
+		}
+		if len(prod) > 0 {
+			label += " · PROD"
+			if len(failed) == 0 {
+				tone = widgets.EnvironmentColor(db.Production)
+			}
+			tips = append(tips, "On production: "+strings.Join(slices.Compact(slices.Sorted(slices.Values(prod))), ", "))
+		}
+		return count, label, tone, strings.Join(tips, "\n")
+	}
+
+	ui.Show(func() bool { return len(a.openTxTabs()) > 0 }, func() {
+		labelFn := func() string { _, l, _, _ := summary(); return l }
+		tipFn := func() string { _, _, _, t := summary(); return t }
+		bgFn := func() s.Color { _, _, tone, _ := summary(); return widgets.TintStrong(tone) }
+		b := widgets.Appear(ui.ButtonBase().Key("open-transactions").Style(
+			s.Padding(1, 8),
+			s.Radius(widgets.RadiusSmall),
+			s.Background(bgFn),
+		).Label(labelFn).Tooltip(tipFn))
+		b.Children(func() {
+			ui.Text(labelFn).Style(s.FontSize(widgets.TextSmall), s.FontWeight(s.Bold)).ContentTransition(ui.ContentTransition{})
+		})
+		b.Menu(func(m *ui.Menu) {
+			m.Item("Pending Transactions…").OnClick(func() {
+				a.openPendingTx()
+			})
+			m.Separator()
+			now := a.Now()
+			for _, h := range a.openTxTabs() {
+				h := h
+				item := h.Title() + " — " + h.Connection().Config.Name
+				if opened := h.Times().Opened; !opened.IsZero() {
+					item += " — open " + now.Sub(opened).Round(time.Second).String()
+				}
+				m.Item(item).OnClick(func() {
+					a.ActivateTab(func(t widgets.Tab) bool { return t == h })
+				})
+			}
+		})
 	})
-	c.After(time.Second) // the ages move on
 }
 
 // notifyIdleTx tells of h's idle transaction at once, the rollback in

@@ -50,7 +50,7 @@ func TestProfileOnServer(t *testing.T) {
 		t.Run(string(engine), func(t *testing.T) {
 			a := NewFakeHost(t)
 			cn := a.AddConn(db.Config{ID: "x", Name: "x", Engine: engine, Database: ":memory:"})
-			tt := testutil.NewTester(a.View, 1100, 760)
+			tt := testutil.NewTester(t, a.View, 1100, 760)
 			a.Connect(cn, nil)
 			testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 			ctx := context.Background()
@@ -64,7 +64,8 @@ func TestProfileOnServer(t *testing.T) {
 			tb := a.Tabs[0].(*TableTab)
 			testutil.WaitFor(t, tt, "rows", func() bool { return len(tb.view.src.Rows) > 0 })
 			g := tb.view.grid
-			g.ShowValue, g.panel = true, slices.Index(panelNames, "Profile")
+			g.ShowValue.Set(true)
+			g.panel.Set(slices.Index(panelNames, "Profile"))
 			tt.Frame()
 			if err := tt.Click("Profile Every Row"); err != nil {
 				t.Fatal(err)

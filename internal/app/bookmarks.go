@@ -15,6 +15,7 @@ import (
 	"dgopher/internal/project"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -91,6 +92,7 @@ func (a *App) changeBookmarks(p *project.Project, change func([]project.Bookmark
 	}
 	delete(a.projectFiles.bookmarkLists, p.Dir) // read again, with its new time
 	a.invalidateBookmarkMissing()
+	a.bumpProjects()
 	return nil
 }
 
@@ -165,9 +167,9 @@ func (a *App) bookmarkItem(m *ui.Menu, n navNode) {
 	if a.bookmarked(p, b.Target()) {
 		label = "Remove Bookmark"
 	}
-	if keymap.Item(m.Item(label), keymap.NavigatorBookmark).Chosen() {
+	keymap.Item(m.Item(label), keymap.NavigatorBookmark).OnClick(func() {
 		a.toggleBookmark(n)
-	}
+	})
 }
 
 // bookmarkChildren are the nodes of a project's bookmarks, in the order
@@ -248,21 +250,27 @@ func (a *App) bookmarkMissing(p *project.Project, b project.Bookmark) string {
 
 // bookmarkRow draws a bookmark's row: its name, then where it is, the
 // warning color and why on hover when what it links to is gone.
-func (a *App) bookmarkRow(c *ui.Context, p *project.Project, n navNode) {
+func (a *App) bookmarkRow(p *project.Project, n navNode) {
 	b, ok := a.bookmark(p, n)
 	if !ok {
 		return
 	}
-	muted := widgets.PaletteOf(c).Muted
 	missing := a.bookmarkMissing(p, b)
-	icon := ui.Icon(c, widgets.IconPin).TextColor(muted).FontSize(widgets.IconSmall)
-	name := a.navNameText(c, b.Name).SingleLine().Shrink(1)
+	iconStyle := []style.Attr{style.FontSize(widgets.IconSmall)}
+	nameStyle := []style.Attr{style.SingleLine(true), style.Shrink(1)}
 	if missing != "" {
-		icon.TextColor(c.Theme().Warning)
-		name.TextColor(c.Theme().Warning).Tooltip(missing)
+		iconStyle = append(iconStyle, style.TextColor(style.Palette.Warning))
+		nameStyle = append(nameStyle, style.TextColor(style.Palette.Warning))
+	} else {
+		iconStyle = append(iconStyle, style.TextColor(widgets.MutedColor()))
 	}
-	ui.Spacer(c)
-	ui.Text(c, a.bookmarkPlace(p, b)).SingleLine().Shrink(fileConnectionShrink).FontSize(widgets.TextMeta).TextColor(muted)
+	ui.Icon(widgets.IconPin).Style(iconStyle...)
+	name := a.navNameText(b.Name).Style(nameStyle...)
+	if missing != "" {
+		name.Tooltip(missing)
+	}
+	ui.Spacer()
+	ui.Text(a.bookmarkPlace(p, b)).Style(style.SingleLine(true), style.Shrink(fileConnectionShrink), style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
 }
 
 // bookmarkPlace says where what a bookmark links to is: an object's
@@ -301,6 +309,7 @@ func (a *App) openBookmark(p *project.Project, b project.Bookmark) {
 	a.Connect(cn, func() {
 		a.nav.revealNode(&n)
 		a.nav.openRevealed = &n
+		a.bumpReveal()
 	})
 }
 
@@ -310,7 +319,7 @@ func (a *App) renameBookmark(p *project.Project, n navNode) {
 	if !ok {
 		return
 	}
-	a.dialogSlots.renaming = &renameForm{open: true, title: "Rename " + b.Name, name: b.Name, rename: func(name string) error {
+	a.openRename("Rename "+b.Name, b.Name, "", func(name string) error {
 		name = strings.TrimSpace(name)
 		if name == "" {
 			return errors.New("Name the bookmark.")
@@ -323,7 +332,7 @@ func (a *App) renameBookmark(p *project.Project, n navNode) {
 			}
 			return list
 		})
-	}}
+	})
 }
 
 // removeBookmark removes a bookmark: what it links to stays.
@@ -338,28 +347,31 @@ func (a *App) removeBookmark(p *project.Project, n navNode) {
 
 // bookmarkMenu is a bookmark's context menu.
 func (a *App) bookmarkMenu(m *ui.Menu, p *project.Project, n navNode) {
-	if m.Item("Open").Chosen() {
+	m.Item("Open").OnClick(func() {
 		if b, ok := a.bookmark(p, n); ok {
 			a.openBookmark(p, b)
 		}
-	}
-	if keymap.Item(m.Item("Rename…"), keymap.NavigatorRename).Chosen() {
+	})
+	keymap.Item(m.Item("Rename…"), keymap.NavigatorRename).OnClick(func() {
 		a.renameBookmark(p, n)
-	}
-	if keymap.Item(m.Item("Remove Bookmark"), keymap.NavigatorDrop).Chosen() {
+	})
+	keymap.Item(m.Item("Remove Bookmark"), keymap.NavigatorDrop).OnClick(func() {
 		a.removeBookmark(p, n)
-	}
+	})
 }
 
-// bookmarkKeys handles the keys of a bookmark chosen in the navigator, as
-// its menu's items.
-func (a *App) bookmarkKeys(c *ui.Context, l *ui.ListState, p *project.Project, n navNode) {
-	switch {
-	case keymap.ListPressed(c, l, keymap.NavigatorRename):
+// bookmarkKey handles a navigator keymap command on a chosen bookmark,
+// returning true when handled.
+func (a *App) bookmarkKey(cmd string, p *project.Project, n navNode) bool {
+	switch cmd {
+	case keymap.NavigatorRename:
 		a.renameBookmark(p, n)
-	case keymap.ListPressed(c, l, keymap.NavigatorDrop):
+		return true
+	case keymap.NavigatorDrop:
 		a.removeBookmark(p, n)
+		return true
 	}
+	return false
 }
 
 // moveBookmarks has the bookmarks of the files at src, or in it, a

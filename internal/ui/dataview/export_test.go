@@ -74,7 +74,7 @@ func exportHost(t *testing.T) (*FakeHost, *ui.Tester, ExportSource) {
 	setup.SQL.Exec("WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM r WHERE i < 1200) INSERT INTO n SELECT i, 'row ' || i FROM r")
 	setup.Close()
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(a.View, 1100, 760)
+	tt := testutil.NewTester(t, a.View, 1100, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	const query = "SELECT * FROM n ORDER BY i"
@@ -98,14 +98,16 @@ func exportHost(t *testing.T) (*FakeHost, *ui.Tester, ExportSource) {
 func runExportTo(t *testing.T, a *FakeHost, tt *ui.Tester, src ExportSource, format export.Format, all bool) string {
 	t.Helper()
 	OpenExport(a, src)
-	x := a.dialogs.export
-	x.format, x.all, x.folder = string(format), all, t.TempDir()
+	x := a.dialogs.export.get()
+	x.format.Set(string(format))
+	x.all.Set(all)
+	x.folder.Set(t.TempDir())
 	tt.Frame()
 	path := x.pathOf(src.Name)
 	runExport(a, x)
-	testutil.WaitFor(t, tt, "the export", func() bool { return !x.running && (a.dialogs.export == nil || x.err != "") })
-	if x.err != "" {
-		t.Fatal(x.err)
+	testutil.WaitFor(t, tt, "the export", func() bool { return !x.running.Peek() && (a.dialogs.export.get() == nil || x.err.Peek() != "") })
+	if x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
 	return path
 }
@@ -167,14 +169,18 @@ func TestExportStopsAtItsLimit(t *testing.T) {
 		stopped bool
 	}{{100, 101, true}, {5000, 1201, false}} {
 		OpenExport(a, src)
-		x := a.dialogs.export
-		x.format, x.all, x.folder, x.limited, x.limit = string(export.CSV), true, t.TempDir(), true, float64(c.limit)
+		x := a.dialogs.export.get()
+		x.format.Set(string(export.CSV))
+		x.all.Set(true)
+		x.folder.Set(t.TempDir())
+		x.limited.Set(true)
+		x.limit.Set(float64(c.limit))
 		tt.Frame()
 		path := x.pathOf(src.Name)
 		runExport(a, x)
-		testutil.WaitFor(t, tt, "the export", func() bool { return !x.running })
-		if x.err != "" {
-			t.Fatal(x.err)
+		testutil.WaitFor(t, tt, "the export", func() bool { return !x.running.Peek() })
+		if x.err.Peek() != "" {
+			t.Fatal(x.err.Peek())
 		}
 		data, _ := os.ReadFile(path)
 		toast := a.Toasts[len(a.Toasts)-1]
@@ -230,18 +236,22 @@ func TestExportTables(t *testing.T) {
 		srcs = append(srcs, ExportSource{Conn: src.Conn, Name: name, SQL: "SELECT * FROM " + name})
 	}
 	OpenExportTables(a, "Export tables of main", srcs, []bool{true, true, false})
-	x := a.dialogs.export
+	x := a.dialogs.export.get()
 	dir := t.TempDir()
-	x.format, x.folder, x.pattern, x.limited, x.limit = string(export.SQL), dir, "${table}", true, 100
+	x.format.Set(string(export.SQL))
+	x.folder.Set(dir)
+	x.pattern.Set("${table}")
+	x.limited.Set(true)
+	x.limit.Set(100)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "export-tables")
 	if !tt.HasText("2 of 3 chosen, each to a file of its own") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
 	runExport(a, x)
-	testutil.WaitFor(t, tt, "the export", func() bool { return !x.running })
-	if x.err != "" {
-		t.Fatal(x.err)
+	testutil.WaitFor(t, tt, "the export", func() bool { return !x.running.Peek() })
+	if x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
 	n, _ := os.ReadFile(filepath.Join(dir, "n.sql"))
 	m, _ := os.ReadFile(filepath.Join(dir, "m.sql"))
@@ -266,7 +276,7 @@ func TestFormulaGuardRemembered(t *testing.T) {
 	a, tt, src := exportHost(t)
 	src.SQL, src.Name, src.RowsRead, src.Read = "SELECT '=1+1' AS f, -5 AS n", "guarded", nil, 0
 	OpenExport(a, src)
-	if a.dialogs.export.guard {
+	if a.dialogs.export.get().guard.Peek() {
 		t.Fatal("the formula guard is on by default")
 	}
 	a.Settings().Export.FormulaGuard = true
@@ -278,9 +288,9 @@ func TestFormulaGuardRemembered(t *testing.T) {
 	if !a.Settings().Export.FormulaGuard {
 		t.Fatal("the formula guard is not kept")
 	}
-	a.dialogs.export = nil
+	a.dialogs.export.set(nil)
 	OpenExport(a, src)
-	if !a.dialogs.export.guard {
+	if !a.dialogs.export.get().guard.Peek() {
 		t.Fatal("the formula guard is not remembered")
 	}
 }
@@ -305,14 +315,17 @@ func TestExportSQLNamesSchema(t *testing.T) {
 	}
 
 	OpenExport(a, src)
-	x := a.dialogs.export
-	x.format, x.all, x.folder, x.schema = string(export.SQL), false, t.TempDir(), ""
+	x := a.dialogs.export.get()
+	x.format.Set(string(export.SQL))
+	x.all.Set(false)
+	x.folder.Set(t.TempDir())
+	x.schema.Set("")
 	tt.Frame()
 	path = x.pathOf(src.Name)
 	runExport(a, x)
-	testutil.WaitFor(t, tt, "the export", func() bool { return !x.running })
-	if x.err != "" {
-		t.Fatal(x.err)
+	testutil.WaitFor(t, tt, "the export", func() bool { return !x.running.Peek() })
+	if x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
 	if data, _ := os.ReadFile(path); !strings.Contains(string(data), `INSERT INTO "numbers" (`) {
 		t.Fatalf("cleared schema:\n%.300s", data)
@@ -326,14 +339,16 @@ func TestExportSQLNamesSchema(t *testing.T) {
 		{Conn: src.Conn, Schema: "two", Name: "m", SQL: "SELECT * FROM m"},
 	}
 	OpenExportTables(a, "Export tables", srcs, []bool{true, true})
-	x = a.dialogs.export
+	x = a.dialogs.export.get()
 	dir := t.TempDir()
-	x.format, x.folder, x.pattern = string(export.SQL), dir, "${table}"
+	x.format.Set(string(export.SQL))
+	x.folder.Set(dir)
+	x.pattern.Set("${table}")
 	tt.Frame()
 	runExport(a, x)
-	testutil.WaitFor(t, tt, "the export", func() bool { return !x.running })
-	if x.err != "" {
-		t.Fatal(x.err)
+	testutil.WaitFor(t, tt, "the export", func() bool { return !x.running.Peek() })
+	if x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
 	n, _ := os.ReadFile(filepath.Join(dir, "n.sql"))
 	m, _ := os.ReadFile(filepath.Join(dir, "m.sql"))
@@ -348,12 +363,14 @@ func TestExportToMissingFolder(t *testing.T) {
 	t.Parallel()
 	a, tt, src := exportHost(t)
 	OpenExport(a, src)
-	x := a.dialogs.export
+	x := a.dialogs.export.get()
 	missing := filepath.Join(t.TempDir(), "Downloads")
-	x.format, x.all, x.folder = string(export.Parquet), true, missing
+	x.format.Set(string(export.Parquet))
+	x.all.Set(true)
+	x.folder.Set(missing)
 	runExport(a, x)
-	if x.running || x.err != missing+" does not exist: choose a folder that does" {
-		t.Fatalf("running %v, err %q", x.running, x.err)
+	if x.running.Peek() || x.err.Peek() != missing+" does not exist: choose a folder that does" {
+		t.Fatalf("running %v, err %q", x.running.Peek(), x.err.Peek())
 	}
 	tt.Frame()
 	if _, err := os.Stat(missing); err == nil {
@@ -376,7 +393,7 @@ func TestExportDefaultFolder(t *testing.T) {
 	a, _, src := exportHost(t)
 	OpenExport(a, src)
 	home, _ := os.UserHomeDir()
-	if got := a.dialogs.export.folder; got != filepath.Join(home, "downloads") {
+	if got := a.dialogs.export.get().folder.Peek(); got != filepath.Join(home, "downloads") {
 		t.Fatalf("folder %q", got)
 	}
 }
@@ -403,21 +420,23 @@ func TestExportTablesRefuseOneFileName(t *testing.T) {
 			srcs = append(srcs, ExportSource{Conn: src.Conn, Name: name, SQL: `SELECT * FROM "` + name + `"`})
 		}
 		OpenExportTables(a, "Export tables", srcs, []bool{true, true})
-		x := a.dialogs.export
+		x := a.dialogs.export.get()
 		dir := t.TempDir()
-		x.format, x.folder, x.pattern = string(export.CSV), dir, c.pattern
+		x.format.Set(string(export.CSV))
+		x.folder.Set(dir)
+		x.pattern.Set(c.pattern)
 		tt.Frame()
 		if !testutil.HasTextContaining(tt, c.why) {
 			t.Errorf("%s: no %q in %q", c.pattern, c.why, tt.Texts())
 		}
 		runExport(a, x)
-		testutil.WaitFor(t, tt, "the export", func() bool { return !x.running })
-		if !strings.Contains(x.err, c.why) {
-			t.Errorf("%s: error %q", c.pattern, x.err)
+		testutil.WaitFor(t, tt, "the export", func() bool { return !x.running.Peek() })
+		if !strings.Contains(x.err.Peek(), c.why) {
+			t.Errorf("%s: error %q", c.pattern, x.err.Peek())
 		}
 		if files, _ := os.ReadDir(dir); len(files) != 0 {
 			t.Errorf("%s: wrote %v", c.pattern, files)
 		}
-		a.dialogs.export = nil
+		a.dialogs.export.set(nil)
 	}
 }

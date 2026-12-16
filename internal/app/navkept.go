@@ -29,6 +29,26 @@ func headingKey(n navNode) string {
 	return ""
 }
 
+// syncHeadings opens each project's default headings that were not left closed
+// in the layout, outside any owned reactive scope.
+func (a *App) syncHeadings() {
+	a.nav.inSync = true
+	defer func() { a.nav.inSync = false }()
+	for _, p := range a.projects {
+		if p.Err != "" {
+			continue
+		}
+		a.openHeading(navNode{kind: nodeConnections, projectDir: p.Dir})
+		a.openHeading(navNode{kind: nodeQueries, projectDir: p.Dir})
+		if len(a.bookmarks(p).list) > 0 {
+			a.openHeading(navNode{kind: nodeBookmarks, projectDir: p.Dir})
+		}
+		if len(p.StorageCredentials) > 0 {
+			a.openHeading(navNode{kind: nodeStorage, projectDir: p.Dir})
+		}
+	}
+}
+
 // openHeading opens a heading as it first shows, unless it was left
 // closed in the run before: after that it is as the user leaves it.
 func (a *App) openHeading(heading navNode) {
@@ -39,8 +59,12 @@ func (a *App) openHeading(heading navNode) {
 		a.nav.listed = map[navNode]bool{}
 	}
 	a.nav.listed[heading] = true
-	if !slices.Contains(strings.Split(a.layout.NavClosed, "\n"), headingKey(heading)) {
-		a.nav.expand(heading)
+	if !slices.Contains(strings.Split(a.layout.NavClosed.Peek(), "\n"), headingKey(heading)) {
+		if a.nav.inSync {
+			a.nav.expand(heading)
+		} else {
+			a.Post(func() { a.nav.expand(heading) })
+		}
 	}
 }
 
@@ -51,8 +75,9 @@ func (a *App) keepClosedHeadings() {
 	if a.nav.needle != "" || len(a.nav.listed) == 0 {
 		return
 	}
+	cur := a.layout.NavClosed.Peek()
 	var closed []string
-	for _, key := range strings.Split(a.layout.NavClosed, "\n") {
+	for _, key := range strings.Split(cur, "\n") {
 		if key != "" {
 			closed = append(closed, key)
 		}
@@ -60,13 +85,13 @@ func (a *App) keepClosedHeadings() {
 	for heading := range a.nav.listed {
 		key := headingKey(heading)
 		closed = slices.DeleteFunc(closed, func(k string) bool { return k == key })
-		if !a.nav.isOpen(heading) {
+		if !a.nav.paneOf(heading).open.PeekHas(heading) {
 			closed = append(closed, key)
 		}
 	}
 	slices.Sort(closed)
-	if kept := strings.Join(closed, "\n"); kept != a.layout.NavClosed {
-		a.layout.NavClosed = kept
+	if kept := strings.Join(closed, "\n"); kept != cur {
+		a.layout.NavClosed.Set(kept)
 	}
 }
 

@@ -32,15 +32,29 @@ var editCommands = map[code.Command]string{
 	code.Undo: "undo", code.Redo: "redo", code.Paste: "paste", code.Copy: "copy", code.Cut: "cut", code.SelectAll: "selectAll",
 }
 
+// vimCtrlKey takes Vim's Control keys in command modes before keymap's
+// element/scope handlers (such as Ctrl+D = SelectNext on Linux) and before
+// ui.Shortcut.
+func (e *Editor) vimCtrlKey(k ui.KeyEvent) bool {
+	if e.Vim == nil || e.Vim.Mode == VimInsert || k.Mods != ui.Ctrl {
+		return false
+	}
+	if i := slices.IndexFunc(vimCtrlKeys, func(v vimCtrlKey) bool { return v.key == k.Key }); i >= 0 {
+		e.vimFeed([]string{vimCtrlKeys[i].token})
+		return true
+	}
+	return false
+}
+
 // vimInput gives Vim an input of the editor, and reports whether Vim took
 // it. In insert mode the editor types, and Esc goes back to normal mode;
 // in the others Vim takes the text typed and the keys it knows, and what
 // would change the text behind its back. Other keys, as the app's
 // commands and the pointer, go on.
-func (e *Editor) vimInput(ev ui.InputEvent) bool {
+func (e *Editor) vimInput(ev code.InputEvent) bool {
 	v := e.Vim
 	if v.Mode == VimInsert {
-		if ev.Kind != ui.InputKeyDown || !(ev.Mods == 0 && ev.Key == ui.KeyEscape || ev.Mods == ui.Ctrl && ev.Key == ui.KeyBracketLeft) {
+		if ev.Kind != code.InputKeyDown || !(ev.Mods == 0 && ev.Key == ui.KeyEscape || ev.Mods == ui.Ctrl && ev.Key == ui.KeyBracketLeft) {
 			return false
 		}
 		if e.State.CompletionsOpen() {
@@ -52,11 +66,11 @@ func (e *Editor) vimInput(ev ui.InputEvent) bool {
 	}
 	var toks []string
 	switch ev.Kind {
-	case ui.InputText:
+	case code.InputText:
 		for _, r := range ev.Text {
 			toks = append(toks, string(r))
 		}
-	case ui.InputKeyDown:
+	case code.InputKeyDown:
 		if tok := vimKeys[ev.Key]; tok != "" && ev.Mods == 0 {
 			toks = []string{tok}
 			break
@@ -72,7 +86,7 @@ func (e *Editor) vimInput(ev ui.InputEvent) bool {
 			return e.vimCommand(name)
 		}
 		return editsText(cmd)
-	case ui.InputCommand:
+	case code.InputCommand:
 		return e.vimCommand(ev.Text)
 	default:
 		return false
@@ -123,6 +137,22 @@ func (e *Editor) vimFeed(toks []string) {
 		e.edit(text, v.Text)
 	}
 	e.showVim()
+	e.syncVimState()
+}
+
+// syncVimState updates the editor's cursor shape and input-method setting
+// to match Vim's current mode.
+func (e *Editor) syncVimState() {
+	commands := e.Vim != nil && e.Vim.Mode != VimInsert
+	shape := code.CursorBar
+	if commands {
+		shape = code.CursorBlock
+	}
+	if e.State.CursorShape != shape || e.State.NoInputMethod != commands {
+		e.State.CursorShape = shape
+		e.State.NoInputMethod = commands
+		e.State.Refresh()
+	}
 }
 
 // showVim gives the editor Vim's caret, or its visual selection, the

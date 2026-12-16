@@ -6,8 +6,6 @@ import (
 
 	"dgopher/internal/connection"
 	"dgopher/internal/ui/host"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // keepAliveInterval is how often a connection's idle sessions are
@@ -16,29 +14,31 @@ var keepAliveInterval = connection.KeepAliveInterval
 
 // keepConnectionsAlive pings, off the main thread, the idle sessions of
 // each connection with keep-alive on whose next check is due
-// (db.DB.KeepAlive), and wakes the frame loop when the next one is. The
-// interval is read each time, so an edit applies at once. While the
-// system is offline nothing is pinged, and after a wake the interval
-// starts again (restartIdleClocksAfterWake): the wake's own check decides
-// first what became of the connections. A failed ping is not reported:
-// the next statement meets the lost connection, and a transaction lost
-// with it, as without keep-alive.
-func (a *App) keepConnectionsAlive(c *ui.Context) {
+// (db.DB.KeepAlive), and returns how long until the next one is due (0
+// when none). The interval is read each time, so an edit applies at once.
+// While the system is offline nothing is pinged, and after a wake the
+// interval starts again (restartIdleClocksAfterWake): the wake's own
+// check decides first what became of the connections. A failed ping is
+// not reported: the next statement meets the lost connection, and a
+// transaction lost with it, as without keep-alive.
+func (a *App) keepConnectionsAlive() time.Duration {
+	now := a.Now()
+	offline := a.offline.Peek()
 	next := time.Duration(-1)
 	for _, cn := range a.conns {
 		interval := keepAliveInterval(&cn.Config)
 		d := cn.DB()
-		if cn.Status != connection.StatusConnected || interval <= 0 || d == nil || a.offline {
+		if cn.Status != connection.StatusConnected || interval <= 0 || d == nil || offline {
 			cn.KeepAliveAt = time.Time{}
 			continue
 		}
 		if cn.KeepAliveRunning {
 			continue
 		}
-		if cn.KeepAliveAt.IsZero() || cn.KeepAliveAt.Sub(a.now) > interval {
-			cn.KeepAliveAt = a.now.Add(interval) // just connected, or the interval shortened
+		if cn.KeepAliveAt.IsZero() || cn.KeepAliveAt.Sub(now) > interval {
+			cn.KeepAliveAt = now.Add(interval) // just connected, or the interval shortened
 		}
-		if wait := cn.KeepAliveAt.Sub(a.now); wait > 0 {
+		if wait := cn.KeepAliveAt.Sub(now); wait > 0 {
 			if next < 0 || wait < next {
 				next = wait
 			}
@@ -51,15 +51,16 @@ func (a *App) keepConnectionsAlive(c *ui.Context) {
 			defer a.Post(func() {
 				cn.KeepAliveRunning = false
 				if cn.DB() == d {
-					cn.KeepAliveAt = a.now.Add(wait)
+					cn.KeepAliveAt = a.Now().Add(wait)
 				}
-				a.invalidate()
+				a.keepAliveKick.Set(a.keepAliveKick.Peek() + 1)
 			})
 			defer host.RecoverBackground(a.Post, a.ShowReport, nil)
 			wait, _ = d.KeepAlive(context.Background(), interval)
 		}()
 	}
 	if next > 0 {
-		c.After(next)
+		return next
 	}
+	return 0
 }

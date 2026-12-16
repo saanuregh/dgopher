@@ -12,72 +12,90 @@ import (
 	"dgopher/internal/keymap"
 	"dgopher/internal/project"
 	"dgopher/internal/redact"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
+
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // welcome is the start page: for a project with connections, what there
 // is to open (home); before that, how to begin.
-func (a *App) welcome(c *ui.Context) {
-	if len(a.conns) > 0 {
-		a.home(c)
-		return
-	}
-	pal := widgets.PaletteOf(c)
-	t := c.Theme()
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(48, 48).Gap(28).MaxWidth(860).Children(func() {
-			ui.Row(c).Gap(16).Children(func() {
-				ui.Box(c).Size(56, 56).Radius(widgets.RadiusLarge).Center().
-					LinearGradient(ui.LinearGradient{From: ui.Hex("#2563eb"), To: ui.Hex("#7c3aed"), Angle: 135}).
+func (a *App) welcome() {
+	ui.Show(func() bool {
+		_ = a.connsVer.Get()
+		return len(a.conns) > 0
+	}, a.home, a.welcomeEmpty)
+}
+
+func (a *App) welcomeEmpty() {
+	c := ui.Current()
+	ui.ScrollView().Style(style.Grow(1)).Children(func() {
+		ui.Column().Style(style.Padding(48, 48), style.Gap(28), style.MaxWidth(860)).Children(func() {
+			ui.Row().Style(style.Gap(16)).Children(func() {
+				ui.Box().Style(style.Width(56), style.Height(56), style.Radius(widgets.RadiusLarge), style.Align(style.Center), style.Justify(style.Center), ui.GradientFill(ui.LinearGradient{From: style.Hex("#2563eb"), To: style.Hex("#7c3aed"), Angle: 135})).
 					Children(func() {
-						ui.Icon(c, widgets.IconDatabase).FontSize(widgets.IconDisplay).TextColor(ui.RGB(255, 255, 255))
+						ui.Icon(widgets.IconDatabase).Style(style.FontSize(widgets.IconDisplay), style.TextColor(style.RGB(255, 255, 255)))
 					})
-				ui.Column(c).Gap(4).Children(func() {
-					ui.Text(c, "DGopher").FontSize(widgets.TextDisplay).Bold()
-					ui.Text(c, "Dig into your databases.").FontSize(widgets.TextTitle)
-					ui.Text(c, "PostgreSQL, MySQL, ClickHouse, SQLite, DuckDB, Redis and their kin: fast, keyboard-first, careful with production.").TextColor(pal.Muted)
+				ui.Column().Style(style.Gap(4)).Children(func() {
+					ui.Text("DGopher").Style(style.FontSize(widgets.TextDisplay), style.FontWeight(style.Bold))
+					ui.Text("Dig into your databases.").Style(style.FontSize(widgets.TextTitle))
+					ui.Text("PostgreSQL, MySQL, ClickHouse, SQLite, DuckDB, Redis and their kin: fast, keyboard-first, careful with production.").Style(style.TextColor(widgets.MutedColor()))
 				})
 			})
-			ui.Grid(c).Columns(4).GapX(12).Children(func() {
+			ui.Box().Style(style.Columns(style.Repeat(4, style.Fr(1))), style.GapX(12)).Children(func() {
 				card := func(ic *ui.SVG, title, detail, key string, onClick func()) {
-					b := ui.ButtonBase(c).Padding(14).Radius(widgets.RadiusLarge).Border(1, t.Border).Label(title).AlignItems(ui.Start) // tops in line, whatever their text
-					if b.Hovered() {
-						b.Background(pal.Hover).Border(1, t.Accent)
-					}
+					b := ui.ButtonBase().Style(
+						style.Padding(14),
+						style.Radius(widgets.RadiusLarge),
+						style.BorderWidth(1),
+						style.BorderColor(style.Palette.Border),
+						style.Align(style.Start), // tops in line, whatever their text
+						style.Dynamic(func() style.Attr {
+							return style.Hover(style.Background(widgets.PaletteFor(c).Hover), style.BorderColor(style.Palette.Accent))
+						}),
+					).Label(title)
 					b.Children(func() {
-						ui.Column(c).Gap(6).Grow(1).AlignItems(ui.Stretch).Children(func() {
+						ui.Column().Style(style.Gap(6), style.Grow(1), style.Align(style.Stretch)).Children(func() {
 							// The key at the far end of the icon's row, where
 							// it takes no room from the title.
-							ui.Row(c).Height(22).AlignItems(ui.Center).Children(func() { // one height, keycap or not
-								ui.Icon(c, ic).FontSize(widgets.IconLarge).TextColor(t.Accent)
-								ui.Spacer(c)
-								if k := keymap.First(key); k != "" {
-									widgets.Keycap(c, k)
+							ui.Row().Style(style.Height(22), style.Align(style.Center)).Children(func() { // one height, keycap or not
+								ui.Icon(ic).Style(style.FontSize(widgets.IconLarge), style.TextColor(style.Palette.Accent))
+								ui.Spacer()
+								if key != "" {
+									ui.DynamicOn(func() string {
+										_ = keymap.Version()
+										return keymap.First(key)
+									}, func(k string) {
+										if k != "" {
+											widgets.Keycap(k)
+										}
+									})
 								}
 							})
-							ui.Text(c, title).Bold()
-							ui.Text(c, detail).FontSize(widgets.TextSmall).TextColor(pal.Muted)
+							ui.Text(title).Style(style.FontWeight(style.Bold))
+							ui.Text(detail).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 						})
 					})
-					if b.Clicked() {
-						onClick()
-					}
+					b.OnClick(onClick)
 				}
 				card(widgets.IconPlus, "New connection", "A server, a file, or a pasted URL", keymap.NewConnection, func() { a.openConnForm(nil) })
 				card(widgets.IconLayers, "Try the sample", "A small shop in SQLite, to explore", "", a.openSample)
 				card(widgets.IconFolder, "Add a project folder", "A Git repository's connections and .sql files", keymap.AddFolder, a.addExistingProject)
 			})
-			if !a.settings.TourDone {
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(10, 14).Radius(widgets.RadiusLarge).Background(widgets.TintNotice(t.Accent)).Children(func() {
-					ui.Icon(c, widgets.IconWand).TextColor(t.Accent).FontSize(widgets.IconLarge)
-					ui.Text(c, "New here? A one-minute tour shows how DGopher works.").Grow(1).Shrink(1)
-					if ui.PrimaryButton(c, "Take the Tour").Clicked() {
+			ui.Show(func() bool {
+				_ = a.settingsVer.Get()
+				return !a.settings.TourDone
+			}, func() {
+				ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Padding(10, 14), style.Radius(widgets.RadiusLarge), style.Background(widgets.TintNotice(style.Palette.Accent))).Children(func() {
+					ui.Icon(widgets.IconWand).Style(style.TextColor(style.Palette.Accent), style.FontSize(widgets.IconLarge))
+					ui.Text("New here? A one-minute tour shows how DGopher works.").Style(style.Grow(1), style.Shrink(1))
+					ui.PrimaryButton("Take the Tour").OnClick(func() {
 						a.startTour()
-					}
+					})
 				})
-			}
-			a.shortcutTips(c)
+			})
+			a.shortcutTips()
 		})
 	})
 }
@@ -85,45 +103,62 @@ func (a *App) welcome(c *ui.Context) {
 // home is the start page of a project with connections: what there is
 // to open comes first, the connections and the query files last worked
 // on; how to begin, which a returning user has done, is a row of links.
-func (a *App) home(c *ui.Context) {
-	pal := widgets.PaletteOf(c)
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(32, 48).Gap(24).MaxWidth(860).Children(func() {
-			a.connectionCards(c)
-			if recent := a.recentQueries(recentQueryCount); len(recent) > 0 {
-				ui.Column(c).Gap(4).Children(func() {
-					ui.Text(c, "Recent Queries").Bold().TextColor(pal.Muted).FontSize(widgets.TextSmall).Padding(0, 0, 4, 0)
+func (a *App) home() {
+	ui.ScrollView().Style(style.Grow(1)).Children(func() {
+		ui.Column().Style(style.Padding(32, 48), style.Gap(24), style.MaxWidth(860)).Children(func() {
+			a.connectionCards()
+			ui.DynamicOn(func() uint64 {
+				return a.projectsVer.Get() + a.connsVer.Get()
+			}, func(uint64) {
+				recent := a.recentQueries(recentQueryCount)
+				if len(recent) == 0 {
+					return
+				}
+				ui.Column().Style(style.Gap(4)).Children(func() {
+					ui.Text("Recent Queries").Style(style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()), style.FontSize(widgets.TextSmall), style.Padding(0, 0, 4, 0))
 					for _, r := range recent {
-						row := widgets.RowButton(c.Key("recent-"+r.project.Prefix+r.file), "Open "+r.file, false)
+						r := r
+						row := widgets.RowButton("Open "+r.file, false).Key("recent-" + r.project.Prefix + r.file)
 						row.Children(func() {
-							ui.Row(c).Gap(8).Grow(1).AlignItems(ui.Center).Children(func() {
-								ui.Icon(c, widgets.IconFile).FontSize(widgets.IconMedium).TextColor(pal.Muted)
-								ui.Text(c, r.file).SingleLine().Shrink(1)
-								ui.Spacer(c)
+							ui.Row().Style(style.Gap(8), style.Grow(1), style.Align(style.Center)).Children(func() {
+								ui.Icon(widgets.IconFile).Style(style.FontSize(widgets.IconMedium), style.TextColor(widgets.MutedColor()))
+								ui.Text(r.file).Style(style.SingleLine(true), style.Shrink(1))
+								ui.Spacer()
 								if r.conn != "" {
-									ui.Text(c, r.conn).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine()
+									ui.Text(r.conn).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 								}
-								ui.Text(c, widgets.RelativeTime(a.Now().Sub(r.mod))).FontSize(widgets.TextSmall).TextColor(pal.Muted).Width(96).TextAlign(ui.End)
+								ui.Text(widgets.RelativeTime(time.Since(r.mod))).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Width(96), style.TextAlign(style.End))
 							})
 						})
-						if row.Clicked() {
+						row.OnClick(func() {
 							a.openQueryFile(r.project, r.file, nil)
-						}
+						})
 					}
 				})
-			}
-			ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-				if ui.Button(c, "New Connection…").Tooltip(keymap.Hint("A server, a file, or a pasted URL", keymap.NewConnection)).Clicked() {
-					a.openConnForm(nil)
-				}
-				if ui.Button(c, "Add Existing Folder…").Tooltip(keymap.Hint("A Git repository's connections and .sql files", keymap.AddFolder)).Clicked() {
-					a.addExistingProject()
-				}
-				if !a.settings.TourDone && ui.Link(c, "Take the Tour", "").Clicked() {
-					a.startTour()
-				}
 			})
-			a.shortcutTips(c)
+			ui.Row().Style(style.Gap(8), style.Wrap(true), style.Align(style.Center)).Children(func() {
+				ui.Button("New Connection…").Tooltip(func() string {
+					_ = keymap.Version()
+					return keymap.Hint("A server, a file, or a pasted URL", keymap.NewConnection)
+				}).OnClick(func() {
+					a.openConnForm(nil)
+				})
+				ui.Button("Add Existing Folder…").Tooltip(func() string {
+					_ = keymap.Version()
+					return keymap.Hint("A Git repository's connections and .sql files", keymap.AddFolder)
+				}).OnClick(func() {
+					a.addExistingProject()
+				})
+				ui.Show(func() bool {
+					_ = a.settingsVer.Get()
+					return !a.settings.TourDone
+				}, func() {
+					ui.Link("Take the Tour", "").OnClick(func() {
+						a.startTour()
+					})
+				})
+			})
+			a.shortcutTips()
 		})
 	})
 }
@@ -160,71 +195,103 @@ func (a *App) recentQueries(n int) []recentQuery {
 
 // connectionCards are the start page's connections, each a card that
 // opens an editor on it, or the key browser of a key-value engine.
-func (a *App) connectionCards(c *ui.Context) {
-	pal := widgets.PaletteOf(c)
-	t := c.Theme()
-	ui.Column(c).Gap(8).Children(func() {
-		ui.Text(c, "Connections").Bold().TextColor(pal.Muted).FontSize(widgets.TextSmall)
-		ui.Grid(c).Columns(2).GapX(10).GapY(8).Children(func() {
-			for _, cn := range a.conns {
-				retry := false // its Retry was clicked, not the card
-				row := ui.ButtonBase(c.Key("welcome-"+cn.Config.ID)).Padding(10, 14).Radius(widgets.RadiusLarge).Border(1, t.Border).Label("Open " + cn.Config.Name)
-				if row.Hovered() {
-					row.Background(pal.Hover)
-				}
+func (a *App) connectionCards() {
+	c := ui.Current()
+	ui.Column().Style(style.Gap(8)).Children(func() {
+		ui.Text("Connections").Style(style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()), style.FontSize(widgets.TextSmall))
+		ui.Box().Style(style.Columns(style.Repeat(2, style.Fr(1))), style.GapX(10), style.GapY(8)).Children(func() {
+			ui.For(func() []*connection.Conn {
+				_ = a.connsVer.Get()
+				return slices.Clone(a.conns)
+			}, func(cn *connection.Conn) any { return cn }, func(cn *connection.Conn) {
+				retryClicked := false
+				row := ui.ButtonBase().Key("welcome-"+cn.Config.ID).Style(
+					style.Padding(10, 14),
+					style.Radius(widgets.RadiusLarge),
+					style.BorderWidth(1),
+					style.BorderColor(style.Palette.Border),
+					style.Dynamic(func() style.Attr {
+						return style.Hover(style.Background(widgets.PaletteFor(c).Hover))
+					}),
+				).Label(func() string {
+					_ = a.TrackConn(cn)
+					return "Open " + cn.Config.Name
+				})
 				row.Children(func() {
-					ui.Row(c).Gap(10).Grow(1).Children(func() {
+					ui.Row().Style(style.Gap(10), style.Grow(1)).Children(func() {
 						// The environment's color down the card's side, which
 						// tells production at a glance, then the connection's
 						// mark as the navigator has it: its engine, gray until
 						// it is open, and its dot.
-						ui.Box(c).Size(4, 32).Radius(2).Background(widgets.EnvColor(&cn.Config))
-						widgets.ConnBadge(c, cn, t.Background)
-						ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
-							ui.Text(c, cn.Config.Name).Bold().SingleLine()
-							ui.Text(c, connSummary(&cn.Config)).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine()
+						ui.Box().Style(style.Width(4), style.Height(32), style.Radius(2), style.Background(func() style.Color {
+							_ = a.TrackConn(cn)
+							return widgets.EnvColor(&cn.Config)
+						}))
+						widgets.ConnBadge(cn, host.ConnStatus(a, cn), style.Palette.Background)
+						ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(2)).Children(func() {
+							ui.Text(func() string {
+								_ = a.TrackConn(cn)
+								return cn.Config.Name
+							}).Style(style.FontWeight(style.Bold), style.SingleLine(true))
+							ui.Text(func() string {
+								_ = a.TrackConn(cn)
+								return connSummary(&cn.Config)
+							}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 						})
-						if cn.Status == connection.StatusFailed {
-							why := cmp.Or(cn.ErrKind.Hint(), redact.Secrets(cn.Err))
-							ui.Icon(c, widgets.IconAlert).FontSize(widgets.IconMedium).TextColor(t.Danger).Tooltip(widgets.FirstLine(why))
-							if ui.Button(c.Key("retry-"+cn.Config.ID), "Retry").Padding(3, 10).FontSize(widgets.TextSmall).Clicked() {
-								retry = true
-							}
-						}
-						if cn.Config.ReadOnly {
-							ui.Icon(c, widgets.IconLock).FontSize(widgets.IconSmall).TextColor(pal.Muted)
-						}
+						ui.Show(func() bool {
+							_ = a.TrackConn(cn)
+							return cn.Status == connection.StatusFailed
+						}, func() {
+							ui.Icon(widgets.IconAlert).Style(style.FontSize(widgets.IconMedium), style.TextColor(style.Palette.Danger)).Tooltip(func() string {
+								_ = a.TrackConn(cn)
+								return widgets.FirstLine(cmp.Or(cn.ErrKind.Hint(), redact.Secrets(cn.Err)))
+							})
+							ui.Button("Retry").Key("retry-"+cn.Config.ID).Style(style.Padding(3, 10), style.FontSize(widgets.TextSmall)).OnClick(func() {
+								retryClicked = true
+								c.Post(func() { retryClicked = false })
+								a.Connect(cn, nil)
+							})
+						})
+						ui.Show(func() bool {
+							_ = a.TrackConn(cn)
+							return cn.Config.ReadOnly
+						}, func() {
+							ui.Icon(widgets.IconLock).Style(style.FontSize(widgets.IconSmall), style.TextColor(widgets.MutedColor()))
+						})
 					})
 				})
-				if retry {
-					a.Connect(cn, nil)
-				} else if row.Clicked() {
+				row.OnClick(func() {
+					if retryClicked {
+						retryClicked = false
+						return
+					}
 					a.NewQueryTab(cn, "", "") // the key browser for a key-value engine
-				}
-			}
+				})
+			})
 		})
 	})
 }
 
 // shortcutTips are the keys worth knowing first, under the start page.
-func (a *App) shortcutTips(c *ui.Context) {
-	pal := widgets.PaletteOf(c)
-	ui.Row(c).Gap(16).Wrap().Children(func() {
-		tip := func(keys, what string) {
-			if keys == "" {
-				return // its key taken away
+func (a *App) shortcutTips() {
+	ui.DynamicOn(keymap.Version, func(uint64) {
+		ui.Row().Style(style.Gap(16), style.Wrap(true)).Children(func() {
+			tip := func(keys, what string) {
+				if keys == "" {
+					return // its key taken away
+				}
+				ui.Row().Style(style.Gap(6)).Children(func() {
+					widgets.Keycap(keys)
+					ui.Text(what).Style(style.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()))
+				})
 			}
-			ui.Row(c).Gap(6).Children(func() {
-				widgets.Keycap(c, keys)
-				ui.Text(c, what).FontSize(widgets.TextBody).TextColor(pal.Muted)
+			tip(keymap.First(keymap.Palette), "every command")
+			tip(keymap.First(keymap.OpenTable), "open a table")
+			tip(keymap.First(keymap.Run), "run")
+			ui.Link(keymap.Hint("All shortcuts", keymap.ShortcutsList), "").Style(style.FontSize(widgets.TextBody)).OnClick(func() {
+				a.openShortcuts()
 			})
-		}
-		tip(keymap.First(keymap.Palette), "every command")
-		tip(keymap.First(keymap.OpenTable), "open a table")
-		tip(keymap.First(keymap.Run), "run")
-		if ui.Link(c, keymap.Hint("All shortcuts", keymap.ShortcutsList), "").FontSize(widgets.TextBody).Clicked() {
-			a.openShortcuts()
-		}
+		})
 	})
 }
 

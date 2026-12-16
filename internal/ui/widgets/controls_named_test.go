@@ -197,7 +197,7 @@ func firstInField(stack []ast.Node) bool {
 		if !ok {
 			continue
 		}
-		if sel, ok := field.Fun.(*ast.SelectorExpr); !ok || sel.Sel.Name != "Field" || len(field.Args) != 3 || field.Args[2] != fn {
+		if sel, ok := field.Fun.(*ast.SelectorExpr); !ok || sel.Sel.Name != "Field" || len(field.Args) != 2 || field.Args[1] != fn {
 			continue
 		}
 		var first *ast.CallExpr

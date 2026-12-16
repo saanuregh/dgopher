@@ -10,6 +10,8 @@ import (
 	"dgopher/internal/ui/modelview"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // endKind is what an action asking about its losses does to tabs and
@@ -84,7 +86,7 @@ func (a *App) endPrompt(kind endKind, title, action string, tabs []widgets.Tab, 
 			reason += "\n\nIts tabs close and the work running on it stops, losing:\n\n" + list
 		}
 	}
-	return &closeRequest{open: true, title: title, reason: reason, action: action, txs: txs}
+	return &closeRequest{open: ui.NewSignal(true), title: title, reason: reason, action: action, txs: txs}
 }
 
 // requestEnd runs then once the user agrees to what the action of kind
@@ -96,7 +98,7 @@ func (a *App) requestEnd(kind endKind, title, action string, tabs []widgets.Tab,
 		return
 	}
 	r.onClose = then
-	a.closing = r
+	a.closing.Set(r)
 }
 
 // requestDisconnect runs then, which disconnects, once the user agrees to
@@ -120,7 +122,7 @@ func (a *App) requestQuit(quit func()) bool {
 	if a.quitting {
 		return true
 	}
-	if r := a.closing; r != nil && r.quit {
+	if r := a.closing.Peek(); r != nil && r.quit {
 		return false
 	}
 	var tabs []widgets.Tab
@@ -136,7 +138,7 @@ func (a *App) requestQuit(quit func()) bool {
 		a.quitting = true
 		quit()
 	}
-	a.closing = r
+	a.closing.Set(r)
 	return false
 }
 

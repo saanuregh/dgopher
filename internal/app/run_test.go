@@ -12,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestProjectFolderArg(t *testing.T) {
@@ -50,7 +52,7 @@ func TestQueryFlow(t *testing.T) {
 	prod := testutil.PGConfig()
 	prod.ID, prod.Name, prod.Env = "pgprod", "Billing (prod)", db.Production
 	addConn(a, prod)
-	tt := testutil.NewTester(a.view, 1360, 860)
+	tt := testutil.NewTester(t, a.viewMain, 1360, 860)
 
 	a.activate(navNode{kind: nodeConn, conn: cn.Config.ID})
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected && cn.Schemas[""] != nil })
@@ -59,8 +61,8 @@ func TestQueryFlow(t *testing.T) {
 	testutil.WaitFor(t, tt, "tables", func() bool { return cn.Objects[connection.SchemaKey{Database: "", Schema: "shop"}] != nil })
 
 	a.NewQueryTab(cn, "", "SELECT c.id, c.name, c.email, c.country, count(o.id) AS orders, sum(o.total) AS spent\nFROM shop.customers c\nLEFT JOIN shop.orders o ON o.customer_id = c.id\nGROUP BY c.id\nORDER BY spent DESC NULLS LAST;\n")
-	testutil.WaitFor(t, tt, "query tab", func() bool { return a.current.tabs().Len() == 1 })
-	q := a.current.tabs().At(0).(*query.Tab)
+	testutil.WaitFor(t, tt, "query tab", func() bool { return a.focusedWindow().tabs().Len() == 1 })
+	q := a.focusedWindow().tabs().At(0).(*query.Tab)
 	testutil.SetCaret(tt, q.Editor, 10)
 	q.Run(query.RunStatement)
 	page := a.Settings().PageSize
@@ -72,7 +74,7 @@ func TestQueryFlow(t *testing.T) {
 	// Scrolling to the end reads the next page.
 	header, _ := tt.Find("spent")
 	testutil.WaitFor(t, tt, "the next page", func() bool {
-		tt.Scroll(header.X, header.Y+200, 0, 100000)
+		tt.Scroll(ui.Point{X: header.X, Y: header.Y + 200}, 0, 100000)
 		n, ok := resultCount(tt, q)
 		return ok && n > page
 	})
@@ -82,35 +84,37 @@ func TestQueryFlow(t *testing.T) {
 	testutil.SetCaret(tt, q.Editor, 3)
 	q.Run(query.RunStatement)
 	tt.Frame()
-	if a.confirm == nil || a.confirm.TypeName {
-		t.Fatalf("DELETE without WHERE on development: confirm %+v", a.confirm)
+	if a.confirm.Peek() == nil || a.confirm.Peek().TypeName {
+		t.Fatalf("DELETE without WHERE on development: confirm %+v", a.confirm.Peek())
 	}
 	testutil.Snapshot(t, tt, "confirm-dev")
-	a.confirm = nil
+	a.confirm.Clear()
 
 	// On production, it needs the connection's name typed. It asks once
 	// the plan's scans are checked and the rows counted on the server.
 	a.NewQueryTab(a.conns[1], "", "DELETE FROM shop.orders;")
-	testutil.WaitFor(t, tt, "prod tab", func() bool { return a.current.tabs().Len() == 2 })
-	pq := a.current.tabs().At(1).(*query.Tab)
+	testutil.WaitFor(t, tt, "prod tab", func() bool { return a.focusedWindow().tabs().Len() == 2 })
+	pq := a.focusedWindow().tabs().At(1).(*query.Tab)
 	testutil.SetCaret(tt, pq.Editor, 3)
 	pq.Run(query.RunStatement)
-	testutil.WaitFor(t, tt, "the production question", func() bool { return a.confirm != nil })
-	if !a.confirm.TypeName {
-		t.Fatalf("DELETE without WHERE on production: confirm %+v", a.confirm)
+	testutil.WaitFor(t, tt, "the production question", func() bool { return a.confirm.Peek() != nil })
+	if !a.confirm.Peek().TypeName {
+		t.Fatalf("DELETE without WHERE on production: confirm %+v", a.confirm.Peek())
 	}
 	testutil.Snapshot(t, tt, "confirm-prod")
-	a.confirm.Open = false
+	a.confirm.Peek().Open.Set(false)
 	tt.Frame()
 
 	// Manual commit on production: an UPDATE opens a transaction.
 	pq.Editor.SetText("UPDATE shop.orders SET status = 'paid' WHERE id = 1;")
 	testutil.SetCaret(tt, pq.Editor, 3)
 	pq.Run(query.RunStatement)
-	testutil.WaitFor(t, tt, "the UPDATE's production question", func() bool { return a.confirm != nil })
-	a.confirm.Open = false
-	a.confirm.OnConfirm()
-	a.confirm = nil
+	testutil.WaitFor(t, tt, "the UPDATE's production question", func() bool { return a.confirm.Peek() != nil })
+	cf := a.confirm.Peek()
+	cf.Answered = true
+	cf.Open.Set(false)
+	cf.OnConfirm()
+	a.confirm.Clear()
 	testutil.WaitFor(t, tt, "update", func() bool { return !pq.Running })
 	if pq.Tx != db.TxOpen {
 		t.Fatalf("manual commit left tx %v; texts %q", pq.Tx, tt.Texts())
@@ -172,7 +176,7 @@ func TestEnginesSmoke(t *testing.T) {
 			d.Close()
 			a := newTestApp(t)
 			cn := addConn(a, ec.cfg)
-			tt := testutil.NewTester(a.view, 1360, 760)
+			tt := testutil.NewTester(t, a.viewMain, 1360, 760)
 			a.activate(navNode{kind: nodeConn, conn: cn.Config.ID})
 			testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected && cn.Schemas[""] != nil })
 			a.nav.expand(navNode{kind: nodeSchema, conn: cn.Config.ID, schema: ec.schema})
@@ -196,8 +200,8 @@ func TestEnginesSmoke(t *testing.T) {
 			}
 			testutil.Snapshot(t, tt, "engine-"+string(ec.cfg.Engine))
 			a.NewQueryTab(cn, "", "SELECT title, body FROM notes WHERE body IS NOT NULL ORDER BY title;")
-			testutil.WaitFor(t, tt, "query tab", func() bool { return a.current.tabs().Len() == 2 })
-			q := a.current.tabs().At(1).(*query.Tab)
+			testutil.WaitFor(t, tt, "query tab", func() bool { return a.focusedWindow().tabs().Len() == 2 })
+			q := a.focusedWindow().tabs().At(1).(*query.Tab)
 			testutil.SetCaret(tt, q.Editor, 3)
 			q.Run(query.RunStatement)
 			testutil.WaitFor(t, tt, "the query's 2 rows", func() bool { return resultRows(tt, q, 2) })
@@ -216,11 +220,11 @@ func TestWheelReadsNextPage(t *testing.T) {
 	a := newTestApp(t)
 	file := writeSQL(t, "numbers.sqlite", "")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(a.view, 1280, 820)
+	tt := testutil.NewTester(t, a.viewMain, 1280, 820)
 	connectNow(t, a, tt, cn)
 	a.NewQueryTab(cn, "", "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) SELECT i AS number FROM n;")
-	testutil.WaitFor(t, tt, "tab", func() bool { return a.current.tabs().Len() == 1 })
-	q := a.current.tabs().At(0).(*query.Tab)
+	testutil.WaitFor(t, tt, "tab", func() bool { return a.focusedWindow().tabs().Len() == 1 })
+	q := a.focusedWindow().tabs().At(0).(*query.Tab)
 	q.Run(query.RunStatement)
 	page := a.Settings().PageSize
 	testutil.WaitFor(t, tt, "the first page", func() bool {
@@ -228,7 +232,7 @@ func TestWheelReadsNextPage(t *testing.T) {
 	})
 	header, _ := tt.Find("number")
 	testutil.WaitFor(t, tt, "the next page", func() bool {
-		tt.Wheel(header.X, header.Y+200, 0, 2000)
+		tt.Wheel(ui.Point{X: header.X, Y: header.Y + 200}, 0, 2000, false, 0)
 		n, ok := resultCount(tt, q)
 		return ok && n > page
 	})

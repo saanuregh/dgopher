@@ -16,13 +16,14 @@ import (
 // of the mocks.
 func openTestSheet(t *testing.T, a *App, cfg db.Config, w, h int) (*ui.Tester, *connForm) {
 	t.Helper()
-	tt := testutil.NewTester(a.view, w, h)
+	tt := testutil.NewTester(t, a.viewMain, float32(w), float32(h))
 	a.openConnForm(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	setFormEngine(f, cfg.Engine)
 	f.cfg.Name, f.cfg.Host, f.port, f.cfg.User, f.cfg.Password, f.cfg.Database, f.envChosen = cfg.Name, cfg.Host, portText(cfg.Port), cfg.User, cfg.Password, cfg.Database, true
 	f.cfg.OnConnect = cfg.OnConnect
 	f.initOnConnect()
+	f.sync()
 	tt.Frame()
 	tt.Advance(time.Second)
 	return tt, f
@@ -61,12 +62,12 @@ func TestTestReusesOpenConnectionsCommand(t *testing.T) {
 	cfg.OnConnect = db.OnConnect{Before: helperLine(t, "keep", filepath.Join(dir, "before"), "0", "0"), KeepRunning: true,
 		After: helperLine(t, "touch", filepath.Join(dir, "after"), "0")}
 	cn := addConn(a, cfg)
-	tt := testutil.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connected", func() bool { return cn.Status == connection.StatusConnected })
 	proc := cn.Command
 	a.openConnForm(cn)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	tt.Frame()
 	f.testConnection(a)
 	testutil.WaitFor(t, tt, "the test", func() bool { return !f.testing })

@@ -46,7 +46,7 @@ func screenshotter(t *testing.T) func(tt *ui.Tester, name string) {
 		t.Helper()
 		// The pointer out of the window, where it hovers nothing: left
 		// where a click put it, it opens a hover card in the second below.
-		tt.Move(-1, -1)
+		tt.MoveTo(ui.Point{X: -1, Y: -1})
 		// What comes in, as a tab opened or a dialog, done coming.
 		tt.Frame()
 		tt.Advance(time.Second)
@@ -83,11 +83,11 @@ func TestScreenshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tt := testutil.NewTester(a.view, 1440, 900)
+	tt := testutil.NewTester(t, a.viewMain, 1440, 900)
 	tt.SetDark(true)
 	tt.SetScale(2)
 	a.openSampleIn(p)
-	testutil.WaitFor(t, tt, "the sample", func() bool { return a.current.tabs().Len() == 1 })
+	testutil.WaitFor(t, tt, "the sample", func() bool { return a.focusedWindow().tabs().Len() == 1 })
 	a.closeTab(0)
 	shop := a.projectConns(p)[0]
 	shop.Config.Name = "shop"
@@ -214,8 +214,8 @@ LIMIT 10;
 	shot(tt, "production-confirm")
 
 	// The question left unanswered covers the screens below.
-	a.confirm = nil
-	a.closeTab(a.current.tabs().Len() - 1)
+	a.confirm.Clear()
+	a.closeTab(a.focusedWindow().tabs().Len() - 1)
 
 	// The changes of a grid edit, as SQL to review before they are applied.
 	a.OpenTable(shop, "", orders, dataview.PageData)
@@ -228,10 +228,10 @@ LIMIT 10;
 	tt.Type("delivered")
 	tt.Key(0, ui.KeyEnter)
 	tt.Key(ui.Cmd, ui.KeyS)
-	testutil.WaitFor(t, tt, "the review", func() bool { return a.confirm != nil })
+	testutil.WaitFor(t, tt, "the review", func() bool { return a.confirm.Peek() != nil })
 	shot(tt, "edit-review")
-	a.confirm.OnConfirm()
-	a.confirm = nil
+	a.confirm.Peek().OnConfirm()
+	a.confirm.Clear()
 	testutil.WaitFor(t, tt, "the edit audited", func() bool {
 		for _, e := range auditEvents(t, a) {
 			if e.Kind == audit.KindEdit {
@@ -243,9 +243,12 @@ LIMIT 10;
 
 	// The audit log of the project.
 	a.openAuditOf(p)
-	testutil.WaitFor(t, tt, "the log", func() bool { return a.dialogSlots.history.audit != nil && a.dialogSlots.history.audit.read })
+	testutil.WaitFor(t, tt, "the log", func() bool {
+		h := a.dialogSlots.history.Peek()
+		return h != nil && h.audit != nil && h.audit.read
+	})
 	shot(tt, "audit-log")
-	a.dialogSlots.history = nil
+	a.dialogSlots.history.Clear()
 
 	notebookShots(t, a, tt, p, shop, q, shot)
 }
@@ -289,7 +292,7 @@ ORDER BY units DESC;
 
 	// Two groups: the editor and its result, the dashboard beside.
 	a.closeTabOf(nb)
-	a.current.tabs().Select(q)
+	a.focusedWindow().tabs().Select(q)
 	a.openDashboard(p, dashboard.File(p, "", "Sales overview"))
 	a.splitTab(a.main, a.main.panes.Focused(), panes.Right)
 	a.main.panes.Groups()[0].Tabs.Select(q)
@@ -303,7 +306,7 @@ ORDER BY units DESC;
 	// read, and SQL to insert. Shown as written, without an agent.
 	defer func() { widgets.ShadersWithoutGPU = false }()
 	widgets.ShadersWithoutGPU = true
-	a.current.tabs().Select(q)
+	a.focusedWindow().tabs().Select(q)
 	q.ToggleChat()
 	tt.Frame()
 	q.Chat().Load([]agent.Item{
@@ -334,7 +337,7 @@ func TestScreenshotsServers(t *testing.T) {
 		if _, err := a.addProject(newProjectDir(t, "acme-analytics")); err != nil {
 			t.Fatal(err)
 		}
-		tt := testutil.NewTester(a.view, 1440, 900)
+		tt := testutil.NewTester(t, a.viewMain, 1440, 900)
 		tt.SetDark(true)
 		tt.SetScale(2)
 		return a, tt

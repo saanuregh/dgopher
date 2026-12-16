@@ -21,25 +21,23 @@ type pendingTxTab struct {
 	// rows are by when their transaction opened, never sorted again, so
 	// that none moves under the keys; an ended row stays, dimmed, until
 	// the tab is shown again (follow).
-	rows   []*pendingRow
-	cursor *pendingRow
-	chosen map[*pendingRow]bool
+	rows      []*pendingRow
+	rowsVer   *ui.Signal[uint64]
+	cursor    *ui.Signal[*pendingRow]
+	chosen    map[*pendingRow]bool
+	chosenVer *ui.Signal[uint64]
 	// outcome is what the last action did, or why a key did nothing, and
 	// outcomeDetail every reason it gave, shown on hover.
-	outcome, outcomeDetail string
-	ask                    *pendingCommitAsk
+	outcome, outcomeDetail *ui.Signal[string]
+	ask                    *ui.Signal[*pendingCommitAsk]
 	// drawn is when the tab was last drawn: a gap says it was hidden.
 	drawn time.Time
-	// reveal scrolls the cursor row into view, once it moved by a key.
-	reveal bool
-	// refocus gives the list the focus again, once the question closed.
-	refocus bool
+	// revealVer scrolls the cursor row into view, once it moved by a key.
+	revealVer *ui.Signal[uint64]
+	// tickVer refreshes ages, busy durations, and transaction state every second.
+	tickVer *ui.Signal[uint64]
 	// present are the tabs open this frame that may hold a transaction.
 	present map[txHolder]bool
-	// statementList scrolls the statements of paneRow, the row they are
-	// of.
-	statementList ui.ListState
-	paneRow       *pendingRow
 }
 
 // pendingRow is one transaction: a tab's, from when it opened.
@@ -73,7 +71,7 @@ type pendingInside struct {
 // pendingCommitAsk asks before a commit of more than one transaction, or
 // of one on production.
 type pendingCommitAsk struct {
-	open bool
+	open *ui.Signal[bool]
 	rows []*pendingRow
 }
 
@@ -81,11 +79,56 @@ type pendingCommitAsk struct {
 // counts as hidden: shown, it is drawn every second (View).
 const pendingHiddenAfter = 2 * time.Second
 
+func newPendingTxTab(a *App) *pendingTxTab {
+	return &pendingTxTab{
+		a:             a,
+		rowsVer:       ui.NewSignal[uint64](0),
+		cursor:        ui.NewSignal[*pendingRow](nil),
+		chosen:        map[*pendingRow]bool{},
+		chosenVer:     ui.NewSignal[uint64](0),
+		outcome:       ui.NewSignal(""),
+		outcomeDetail: ui.NewSignal(""),
+		ask:           ui.NewSignal[*pendingCommitAsk](nil),
+		revealVer:     ui.NewSignal[uint64](0),
+		tickVer:       ui.NewSignal[uint64](0),
+	}
+}
+
+func (t *pendingTxTab) ensure() {
+	if t.rowsVer == nil {
+		t.rowsVer = ui.NewSignal[uint64](0)
+	}
+	if t.cursor == nil {
+		t.cursor = ui.NewSignal[*pendingRow](nil)
+	}
+	if t.chosen == nil {
+		t.chosen = map[*pendingRow]bool{}
+	}
+	if t.chosenVer == nil {
+		t.chosenVer = ui.NewSignal[uint64](0)
+	}
+	if t.outcome == nil {
+		t.outcome = ui.NewSignal("")
+	}
+	if t.outcomeDetail == nil {
+		t.outcomeDetail = ui.NewSignal("")
+	}
+	if t.ask == nil {
+		t.ask = ui.NewSignal[*pendingCommitAsk](nil)
+	}
+	if t.revealVer == nil {
+		t.revealVer = ui.NewSignal[uint64](0)
+	}
+	if t.tickVer == nil {
+		t.tickVer = ui.NewSignal[uint64](0)
+	}
+}
+
 func (a *App) openPendingTx() {
 	if a.ActivateTab(func(t widgets.Tab) bool { _, ok := t.(*pendingTxTab); return ok }) {
 		return
 	}
-	a.AddTab(&pendingTxTab{a: a, chosen: map[*pendingRow]bool{}})
+	a.AddTab(newPendingTxTab(a))
 }
 
 func (t *pendingTxTab) Title() string                { return "Pending Transactions" }
@@ -100,21 +143,30 @@ func (t *pendingTxTab) isOpen(r *pendingRow) bool {
 	return r.ended == "" && t.present[r.h] && r.h.OpenTx() && r.h.Times().Opened.Equal(r.opened)
 }
 
+func (t *pendingTxTab) bumpRows()   { t.rowsVer.Set(t.rowsVer.Peek() + 1) }
+func (t *pendingTxTab) bumpChosen() { t.chosenVer.Set(t.chosenVer.Peek() + 1) }
+
 // follow lists transactions opened since the last frame, and marks those
 // that ended elsewhere. Shown again after being hidden, it drops the rows
 // that ended, there or meanwhile.
 func (t *pendingTxTab) follow() {
-	now := t.a.now
+	t.ensure()
+	now := t.a.Now()
 	t.present = map[txHolder]bool{}
 	for _, o := range t.a.everyTab() {
 		if h, ok := o.(txHolder); ok {
 			t.present[h] = true
 		}
 	}
+	changed := false
 	if !t.drawn.IsZero() && now.Sub(t.drawn) > pendingHiddenAfter {
+		prevLen := len(t.rows)
 		t.rows = slices.DeleteFunc(t.rows, func(r *pendingRow) bool { return !t.isOpen(r) })
-		if !slices.Contains(t.rows, t.cursor) {
-			t.cursor = nil
+		if len(t.rows) != prevLen {
+			changed = true
+		}
+		if !slices.Contains(t.rows, t.cursor.Peek()) {
+			t.cursor.Set(nil)
 		}
 	}
 	t.drawn = now
@@ -129,21 +181,25 @@ func (t *pendingTxTab) follow() {
 		case r.ended != "":
 		case !t.present[r.h]:
 			t.markEnded(r, "ended with its tab")
+			changed = true
 		case !t.isOpen(r):
 			how := "ended in its tab"
 			if ir := t.a.idleRolledBack; ir.h == r.h && ir.opened.Equal(r.opened) {
 				how = "rolled back (idle)"
 			}
 			t.markEnded(r, how)
+			changed = true
 		case !r.h.Busy():
 			// Busy, the owner may be ending it: the tabs inside see it end
 			// first, and their logs with it.
 			r.inside = t.insideOf(r)
 		}
 	}
+	chosenChanged := false
 	for r := range t.chosen {
 		if r.ended != "" {
 			delete(t.chosen, r)
+			chosenChanged = true
 		}
 	}
 	for _, h := range t.a.openTxTabs() {
@@ -152,12 +208,24 @@ func (t *pendingTxTab) follow() {
 			continue // ended by a statement of a run still going: the next begins it
 		}
 		if !slices.ContainsFunc(t.rows, func(r *pendingRow) bool { return r.h == h && r.opened.Equal(opened) }) {
-			t.rows = append(t.rows, &pendingRow{h: h, opened: opened, before: h.Log().Previous()})
+			row := &pendingRow{h: h, opened: opened, before: h.Log().Previous()}
+			if !h.Busy() {
+				row.inside = t.insideOf(row)
+			}
+			t.rows = append(t.rows, row)
+			changed = true
 		}
 	}
-	if t.cursor == nil && len(t.rows) > 0 {
-		t.cursor = t.rows[0]
+	if t.cursor.Peek() == nil && len(t.rows) > 0 {
+		t.cursor.Set(t.rows[0])
 	}
+	if changed {
+		t.bumpRows()
+	}
+	if chosenChanged {
+		t.bumpChosen()
+	}
+	t.tickVer.Set(t.tickVer.Peek() + 1)
 }
 
 // markEnded marks the row ended, keeping what its transaction ran: its tab's
@@ -240,14 +308,17 @@ func (t *pendingTxTab) insiders(r *pendingRow) []txHolder {
 // targets are the rows an action ends: those chosen that are open, or
 // the cursor's when none is chosen.
 func (t *pendingTxTab) targets() []*pendingRow {
+	t.rowsVer.Get()
+	t.chosenVer.Get()
 	var out []*pendingRow
 	for _, r := range t.rows {
 		if t.chosen[r] && t.isOpen(r) {
 			out = append(out, r)
 		}
 	}
-	if len(out) == 0 && t.cursor != nil && t.isOpen(t.cursor) {
-		out = append(out, t.cursor)
+	cur := t.cursor.Get()
+	if len(out) == 0 && cur != nil && t.isOpen(cur) {
+		out = append(out, cur)
 	}
 	return out
 }
@@ -255,6 +326,7 @@ func (t *pendingTxTab) targets() []*pendingRow {
 // endWhy says why the chosen transactions cannot be committed, or rolled
 // back, "" when they can.
 func (t *pendingTxTab) endWhy(commit bool) string {
+	t.tickVer.Get()
 	rows := t.targets()
 	if len(rows) == 0 {
 		return "No open transaction is chosen"
@@ -272,13 +344,14 @@ func (t *pendingTxTab) endWhy(commit bool) string {
 // end commits or rolls back the chosen transactions: a commit of more
 // than one, or of one on production, asks first.
 func (t *pendingTxTab) end(commit bool) {
-	if why := t.endWhy(commit); why != "" {
-		t.outcome = why
+	if why := ui.Untrack(func() string { return t.endWhy(commit) }); why != "" {
+		t.outcome.Set(why)
+		t.outcomeDetail.Set("")
 		return
 	}
-	rows := t.targets()
+	rows := ui.Untrack(t.targets)
 	if commit && (len(rows) > 1 || slices.ContainsFunc(rows, onProduction)) {
-		t.ask = &pendingCommitAsk{open: true, rows: rows}
+		t.ask.Set(&pendingCommitAsk{open: ui.NewSignal(true), rows: rows})
 		return
 	}
 	t.finish(rows, commit)
@@ -304,8 +377,11 @@ func (t *pendingTxTab) finish(rows []*pendingRow, commit bool) {
 		}
 		reasons = append(reasons, r.h.Title()+": already ended")
 	}
-	t.outcome, t.outcomeDetail = outcomeText(0, done, failed, reasons)
+	text, detail := outcomeText(0, done, failed, reasons)
+	t.outcome.Set(text)
+	t.outcomeDetail.Set(detail)
 	if len(live) == 0 {
+		t.bumpRows()
 		return
 	}
 	txs := make([]txHolder, len(live))
@@ -337,7 +413,12 @@ func (t *pendingTxTab) finish(rows []*pendingRow, commit bool) {
 				}
 			}
 		}
-		t.outcome, t.outcomeDetail = outcomeText(ok, done, failed, reasons)
+		text, detail := outcomeText(ok, done, failed, reasons)
+		t.outcome.Set(text)
+		t.outcomeDetail.Set(detail)
+		t.bumpRows()
+		t.bumpChosen()
+		t.tickVer.Set(t.tickVer.Peek() + 1)
 	})
 }
 
@@ -357,13 +438,16 @@ func outcomeText(ok int, done, failed string, reasons []string) (text, detail st
 
 // goTo shows the cursor row's tab.
 func (t *pendingTxTab) goTo() {
-	if t.cursor == nil {
-		t.outcome = "No transaction is chosen"
+	cur := t.cursor.Peek()
+	if cur == nil {
+		t.outcome.Set("No transaction is chosen")
+		t.outcomeDetail.Set("")
 		return
 	}
-	h := t.cursor.h
+	h := cur.h
 	if !t.a.ActivateTab(func(o widgets.Tab) bool { return o == h }) {
-		t.outcome = h.Title() + " is closed"
+		t.outcome.Set(h.Title() + " is closed")
+		t.outcomeDetail.Set("")
 	}
 }
 
@@ -371,10 +455,11 @@ func (t *pendingTxTab) goTo() {
 // script to run again; those that begin or end a transaction are left
 // out.
 func (t *pendingTxTab) copyStatements() {
-	if t.cursor == nil {
+	cur := t.cursor.Peek()
+	if cur == nil {
 		return
 	}
-	ran, earlier := t.cursor.statements()
+	ran, earlier := cur.statements()
 	var sqls []string
 	partial := 0
 	for _, s := range ran {
@@ -394,11 +479,13 @@ func (t *pendingTxTab) copyStatements() {
 		left = append(left, fmt.Sprintf("%d earlier not kept", earlier))
 	}
 	if len(sqls) == 0 {
-		t.outcome = strings.Join(append([]string{"No statements to copy"}, left...), " · ")
+		t.outcome.Set(strings.Join(append([]string{"No statements to copy"}, left...), " · "))
+		t.outcomeDetail.Set("")
 		return
 	}
 	t.a.WriteClipboard(strings.Join(sqls, "\n"))
-	t.outcome = strings.Join(append([]string{"Copied " + widgets.Count(len(sqls), "statement")}, left...), " · ")
+	t.outcome.Set(strings.Join(append([]string{"Copied " + widgets.Count(len(sqls), "statement")}, left...), " · "))
+	t.outcomeDetail.Set("")
 }
 
 // move puts the cursor step rows on; extend keeps the rows between
@@ -407,23 +494,27 @@ func (t *pendingTxTab) move(step int, extend bool) {
 	if len(t.rows) == 0 {
 		return
 	}
-	i := max(0, slices.Index(t.rows, t.cursor))
+	cur := t.cursor.Peek()
+	i := max(0, slices.Index(t.rows, cur))
 	i = min(max(i+step, 0), len(t.rows)-1)
 	if !extend {
 		clear(t.chosen)
 	}
-	t.chosen[t.cursor] = t.cursor != nil && (extend || t.chosen[t.cursor])
-	t.cursor = t.rows[i]
-	t.chosen[t.cursor] = true
-	t.reveal = true
+	t.chosen[cur] = cur != nil && (extend || t.chosen[cur])
+	next := t.rows[i]
+	t.cursor.Set(next)
+	t.chosen[next] = true
+	t.bumpChosen()
+	t.revealVer.Set(t.revealVer.Peek() + 1)
 }
 
 // click chooses a row as a list does: alone, toggled with ⌘, or the rows
 // from the cursor with ⇧.
 func (t *pendingTxTab) click(r *pendingRow, mods ui.Modifiers) {
+	cur := t.cursor.Peek()
 	switch {
-	case mods&ui.Shift != 0 && t.cursor != nil:
-		from, to := slices.Index(t.rows, t.cursor), slices.Index(t.rows, r)
+	case mods&ui.Shift != 0 && cur != nil:
+		from, to := slices.Index(t.rows, cur), slices.Index(t.rows, r)
 		if from > to {
 			from, to = to, from
 		}
@@ -436,7 +527,8 @@ func (t *pendingTxTab) click(r *pendingRow, mods ui.Modifiers) {
 		clear(t.chosen)
 		t.chosen[r] = true
 	}
-	t.cursor = r
+	t.cursor.Set(r)
+	t.bumpChosen()
 }
 
 // chooseAll chooses every open row.
@@ -447,10 +539,12 @@ func (t *pendingTxTab) chooseAll() {
 			t.chosen[r] = true
 		}
 	}
+	t.bumpChosen()
 }
 
 // chosenCount is how many open rows are chosen.
 func (t *pendingTxTab) chosenCount() int {
+	t.chosenVer.Get()
 	n := 0
 	for r, on := range t.chosen {
 		if on && t.isOpen(r) {
@@ -458,4 +552,16 @@ func (t *pendingTxTab) chosenCount() int {
 		}
 	}
 	return n
+}
+
+// shortAge writes how long a transaction has been open: 48s, 3m12s, 2h05m.
+func shortAge(d time.Duration) string {
+	s := int(d / time.Second)
+	switch {
+	case s < 60:
+		return fmt.Sprintf("%ds", s)
+	case s < 3600:
+		return fmt.Sprintf("%dm%02ds", s/60, s%60)
+	}
+	return fmt.Sprintf("%dh%02dm", s/3600, s/60%60)
 }

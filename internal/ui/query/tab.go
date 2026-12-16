@@ -13,6 +13,7 @@ import (
 	"dgopher/internal/project"
 	"dgopher/internal/safety"
 	"dgopher/internal/sqltext"
+	"dgopher/internal/ui/chat"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/host"
@@ -58,12 +59,12 @@ type result struct {
 	// advice about it; planMode is how it shows, planSel the step chosen.
 	plan     *db.Plan
 	advice   []db.Advice
-	planMode int
-	planSel  *db.PlanNode
+	planMode *ui.Signal[int]
+	planSel  *ui.Signal[*db.PlanNode]
 	// compareWith is the plan it is compared with (compareOptions), and
 	// compareSel the step chosen of that plan.
-	compareWith *db.Plan
-	compareSel  *db.PlanNode
+	compareWith *ui.Signal[*db.Plan]
+	compareSel  *ui.Signal[*db.PlanNode]
 	// preview is what Preview Changes read the rows for, nil for another
 	// result.
 	preview *writePreview
@@ -73,6 +74,34 @@ type result struct {
 	// cloudOff is where a DuckDB file without cloud access was refused
 	// reading from, as "S3"; "" for another error (cloudOffOf).
 	cloudOff string
+}
+
+func (r *result) modeSig() *ui.Signal[int] {
+	if r.planMode == nil {
+		r.planMode = ui.NewSignal(planTree)
+	}
+	return r.planMode
+}
+
+func (r *result) selSig() *ui.Signal[*db.PlanNode] {
+	if r.planSel == nil {
+		r.planSel = ui.NewSignal[*db.PlanNode](nil)
+	}
+	return r.planSel
+}
+
+func (r *result) compareWithSig() *ui.Signal[*db.Plan] {
+	if r.compareWith == nil {
+		r.compareWith = ui.NewSignal[*db.Plan](nil)
+	}
+	return r.compareWith
+}
+
+func (r *result) compareSelSig() *ui.Signal[*db.PlanNode] {
+	if r.compareSel == nil {
+		r.compareSel = ui.NewSignal[*db.PlanNode](nil)
+	}
+	return r.compareSel
 }
 
 // resultSet is what runs brought: their results, the one in front, and
@@ -121,17 +150,81 @@ type Tab struct {
 	// either view (FileText).
 	Editor        *editor.Editor
 	script        *editor.Editor
-	editorPercent float32
+	editorPercent *ui.Signal[float32]
 	// nb is the notebook view, nil for the script.
 	nb *notebook
 	ac completion
 	// snippet is the fields of a snippet being filled in, nil for none.
 	snippet *snippetSession
 
+	// Reactive version counters and state signals driving mounted views.
+	runVer     *ui.Signal[uint64]
+	resultsVer *ui.Signal[uint64]
+	fileVer    *ui.Signal[uint64]
+	envVer     *ui.Signal[uint64]
+	nbVer      *ui.Signal[uint64]
+	dockNarrow *ui.Signal[bool]
+	flashVer   *ui.Signal[uint64]
+	problemSig *ui.Signal[problemState]
+	vimStatus  *ui.Signal[string]
+
 	host.SessionTxState
 	// resultSet is what the dock shows and a run adds to: the script's,
 	// or in the notebook the bound cell's.
 	*resultSet
+}
+
+// problemState is the diagnostic at the caret, tracked reactively for problemBar.
+type problemState struct {
+	ok   bool
+	prob editor.Problem
+}
+
+func bumpVer(sig *ui.Signal[uint64]) {
+	if sig != nil {
+		sig.Set(sig.Peek() + 1)
+	}
+}
+
+func (q *Tab) bumpRun() { bumpVer(q.runVer) }
+func (q *Tab) bumpResults() {
+	bumpVer(q.resultsVer)
+	if q.nb != nil {
+		q.nb.bumpBound()
+	}
+}
+func (q *Tab) bumpFile() { bumpVer(q.fileVer) }
+func (q *Tab) bumpEnv()  { bumpVer(q.envVer) }
+func (q *Tab) bumpNB()   { bumpVer(q.nbVer) }
+
+func (q *Tab) trackRun() {
+	if q.runVer != nil {
+		q.runVer.Get()
+	}
+}
+
+func (q *Tab) trackResults() {
+	if q.resultsVer != nil {
+		q.resultsVer.Get()
+	}
+}
+
+func (q *Tab) trackFile() {
+	if q.fileVer != nil {
+		q.fileVer.Get()
+	}
+}
+
+func (q *Tab) trackEnv() {
+	if q.envVer != nil {
+		q.envVer.Get()
+	}
+}
+
+func (q *Tab) trackNB() {
+	if q.nbVer != nil {
+		q.nbVer.Get()
+	}
 }
 
 // fileFields are the tab's file: where it is, its text as read and as
@@ -192,9 +285,10 @@ type statementFields struct {
 // runFields are the tab's run: the one going on, and what the next asks
 // or keeps.
 type runFields struct {
-	Running   bool
-	cancel    context.CancelFunc
-	StartedAt time.Time
+	Running      bool
+	cancel       context.CancelFunc
+	StartedAt    time.Time
+	runWallStart time.Time
 	// ongoing is the statements' run going on, nil for none; stopping is
 	// set once Stop or Cancel Query asked it to end.
 	ongoing  *runState
@@ -257,9 +351,6 @@ type dockFields struct {
 	// runsShown counts the runs whose results showed, which bring them up;
 	// runsFaded, those brought up so far.
 	runsShown, runsFaded uint64
-	// wasRunning is whether a run went on in the last frame, by which its
-	// end is announced.
-	wasRunning bool
 }
 
 // chatFields are the editor's AI chat and what it left in the editor.
@@ -288,14 +379,31 @@ type analysisFields struct {
 	lastLink  linkAsked
 }
 
-// pressed reports whether a key of a command was pressed, the keys going
-// to the tab.
-func (q *Tab) pressed(c *ui.Context, id string) bool {
-	return q.a.KeysTo(q) && (!q.chat.focused || id == keymap.Save) && keymap.Pressed(c, id)
+// canTakeKeys reports whether a shortcut for id should act on this tab.
+func (q *Tab) canTakeKeys(id string) bool {
+	return !q.closed && q.a.KeysTo(q) && (!q.chatHasFocus() || id == keymap.Save)
 }
 
 func New(a Host, cn *connection.Conn, database, name, text string) *Tab {
-	q := &Tab{a: a, Conn: cn, Database: database, Name: name, editorPercent: a.Layout().EditorPercent, resultSet: &resultSet{}}
+	q := &Tab{
+		a:             a,
+		Conn:          cn,
+		Database:      database,
+		Name:          name,
+		editorPercent: ui.NewSignal(a.Layout().EditorPercent.Peek()),
+		runVer:        ui.NewSignal[uint64](0),
+		resultsVer:    ui.NewSignal[uint64](0),
+		fileVer:       ui.NewSignal[uint64](0),
+		envVer:        ui.NewSignal[uint64](0),
+		nbVer:         ui.NewSignal[uint64](0),
+		dockNarrow:    ui.NewSignal(false),
+		flashVer:      ui.NewSignal[uint64](0),
+		problemSig:    ui.NewSignal(problemState{}),
+		vimStatus:     ui.NewSignal(""),
+		resultSet:     &resultSet{},
+	}
+	q.chat.open = ui.NewSignal(false)
+	q.chat.inst = ui.NewSignal[*chat.Chat](nil)
 	q.ac.q, q.scan.q = q, q
 	q.script = q.newEditor(text)
 	q.Editor = q.script
@@ -327,11 +435,11 @@ func (q *Tab) newEditor(text string) *editor.Editor {
 	return e
 }
 
-// editorInput takes an editor's input before it: a pinch or the wheel
-// with ⌘ held zooms the window, and a snippet takes its keys.
-func (q *Tab) editorInput(ev ui.InputEvent) bool {
-	if q.a.ZoomInput(ev) {
-		return true
+// editorInput takes an editor's input before it: the wheel with ⌘ held
+// zooms the window, and a snippet takes its keys.
+func (q *Tab) editorInput(ev code.InputEvent) bool {
+	if ev.Kind == code.InputScroll {
+		return q.a.ZoomScroll(ui.ScrollEvent{DX: ev.DX, DY: ev.DY, Mods: ev.Mods, Precise: true})
 	}
 	if q.snippet == nil {
 		return false
@@ -369,7 +477,10 @@ func (q *Tab) SetText(text string) {
 	}
 }
 
-func (q *Tab) Title() string { return q.Name }
+func (q *Tab) Title() string {
+	q.trackFile()
+	return q.Name
+}
 
 func (q *Tab) Connection() *connection.Conn { return q.Conn }
 
@@ -395,7 +506,10 @@ func (q *Tab) RowsHeld() int {
 	return rows
 }
 
-func (q *Tab) Places() []connection.Place { return []connection.Place{q.Conn.PlaceOf(q.Database)} }
+func (q *Tab) Places() []connection.Place {
+	q.trackEnv()
+	return []connection.Place{q.Conn.PlaceOf(q.Database)}
+}
 
 // Shown connects the editor's connection as the editor comes into view,
 // when it is set to auto-connect; the others wait for Connect or a run.
@@ -403,6 +517,33 @@ func (q *Tab) Shown() {
 	if q.Conn.Status == connection.StatusIdle && q.Conn.Config.AutoConnect {
 		q.a.Connect(q.Conn, nil)
 	}
+}
+
+// SyncSettings applies updated user settings (editor font size/family, Vim
+// mode, statement split rules, grid font/masking) to the tab, its editors,
+// and its result grids.
+func (q *Tab) SyncSettings() {
+	size := q.a.Settings().EditorFont
+	q.script.SetFontSize(size)
+	syncResults := func(rs []*result) {
+		for _, r := range rs {
+			if r.view != nil {
+				r.view.SyncSettings()
+			}
+		}
+	}
+	syncResults(q.results)
+	if q.nb != nil {
+		for _, cl := range q.nb.cells {
+			if cl.ed != nil {
+				cl.ed.SetFontSize(size)
+			}
+			if cl.set != nil {
+				syncResults(cl.set.results)
+			}
+		}
+	}
+	q.bumpEnv()
 }
 
 // connID is the editor's connection's ID in its project's file.

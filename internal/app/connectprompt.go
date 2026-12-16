@@ -13,6 +13,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -28,6 +29,7 @@ type flowPrompt struct {
 	// again: the server asked again after an answer, as Warpgate does when
 	// the browser approval was not seen.
 	again bool
+	bind  fieldBinder
 }
 
 // errPromptCancelled is a question the user cancelled.
@@ -42,6 +44,7 @@ func (a *App) prompter(name string, show func(p *flowPrompt) bool) db.AskFunc {
 		p := &flowPrompt{ConnectPrompt: cp, since: time.Now()}
 		if len(cp.Questions) == 0 {
 			a.Post(func() {
+				p.since = a.Now()
 				if show(p) {
 					// Shown, it may wait on the user, as Warpgate's approval.
 					connectwait.Lift(ctx)
@@ -53,6 +56,7 @@ func (a *App) prompter(name string, show func(p *flowPrompt) bool) db.AskFunc {
 		}
 		p.reply, p.answers = make(chan []string, 1), make([]string, len(cp.Questions))
 		a.Post(func() {
+			p.since = a.Now()
 			if !show(p) {
 				close(p.reply)
 			}
@@ -108,6 +112,7 @@ func (fl *connectFlow) showPrompt(p *flowPrompt) bool {
 		fl.step = stepChallenge
 	}
 	fl.prompt = p
+	fl.bump()
 	return true
 }
 
@@ -120,6 +125,7 @@ func (fl *connectFlow) answerPrompt() {
 	p.reply <- p.answers
 	fl.answered = p.Name + "\x00" + strings.Join(questionTexts(p), "\x00")
 	fl.prompt, fl.step = nil, stepConnecting
+	fl.bump()
 }
 
 // questionTexts are p's questions' texts.
@@ -198,54 +204,50 @@ func warpgateCode(text string) string {
 }
 
 // promptAsk shows p under its hop: the server's words, its link to open
-// or copy, and a field for each question. It reports whether a field was
-// submitted with Enter.
-func (a *App) promptAsk(c *ui.Context, fl *connectFlow) bool {
+// or copy, and a field for each question. Submitting a field with Enter
+// runs onSubmit.
+func (a *App) promptAsk(fl *connectFlow, onSubmit func()) {
 	p := fl.prompt
-	submitted := false
-	box := askBox(c, func() {
-		ui.Text(c, promptTitle(p)).FontSize(widgets.TextSmall).FontWeight(600)
+	box := askBox(func() {
+		ui.Text(promptTitle(p)).Style(style.FontSize(widgets.TextSmall), style.FontWeight(600))
 		if p.again {
-			ui.Text(c, "Not confirmed yet: try again.").FontSize(widgets.TextSmall).TextColor(c.Theme().Warning)
+			ui.Text("Not confirmed yet: try again.").Style(style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Warning))
 		}
 		text, link, key := promptBody(p.Instruction)
 		if text != "" {
-			ui.Text(c, text).FontSize(widgets.TextSmall).Selectable()
+			ui.Text(text).Style(style.FontSize(widgets.TextSmall)).Selectable()
 		}
 		if link != "" {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(4, 8).Radius(widgets.RadiusSmall).Background(c.Theme().Background).Children(func() {
-				ui.Text(c, link).Font(widgets.MonoFont).FontSize(widgets.TextSmall).TextColor(c.Theme().Accent).SingleLine().Shrink(1).Tooltip(link)
-				ui.Spacer(c)
-				if widgets.StatusButton(c.Key("copy-link"), "Copy").Clicked() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Padding(4, 8), style.Radius(widgets.RadiusSmall), style.Background(style.Palette.Background)).Children(func() {
+				ui.Text(link).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Accent), style.SingleLine(true), style.Shrink(1)).Tooltip(link)
+				ui.Spacer()
+				widgets.StatusButton("Copy").Key("copy-link").OnClick(func() {
 					a.WriteClipboard(link)
-				}
+				})
 			})
 		}
 		if key != "" {
-			ui.Row(c).Gap(6).Children(func() {
-				ui.Text(c, "Security key:").FontSize(widgets.TextSmall).TextColor(widgets.PaletteOf(c).Muted)
-				ui.Text(c, key).Font(widgets.MonoFont).FontSize(widgets.TextSmall).FontWeight(600).Selectable()
+			ui.Row().Style(style.Gap(6)).Children(func() {
+				ui.Text("Security key:").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				ui.Text(key).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.FontWeight(600)).Selectable()
 			})
 		}
 		for i, q := range p.Questions {
 			label := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(q.Text), ":"))
-			ui.Text(c, label).FontSize(widgets.TextSmall).FontWeight(500)
-			in := ui.TextInput(c.Key(fmt.Sprintf("prompt-%p-%d", p, i)), &p.answers[i]).Label(label)
-			if !q.Echo {
-				in.Password()
-			}
+			ui.Text(label).Style(style.FontSize(widgets.TextSmall), style.FontWeight(500))
+			in := ui.TextInput(bindValue(&p.bind, &p.answers[i], nil)).Password(!q.Echo).OnSubmit(func() {
+				if onSubmit != nil {
+					onSubmit()
+				}
+			}).Key(fmt.Sprintf("prompt-%p-%d", p, i)).Label(label)
 			if i == 0 {
 				in.AutoFocus()
-			}
-			if in.Submitted() {
-				submitted = true
 			}
 		}
 	})
 	if p.again {
-		box.Background(widgets.TintNotice(c.Theme().Warning))
+		box.Style(style.Background(widgets.TintNotice(style.Palette.Warning)))
 	}
-	return submitted
 }
 
 // keyPattern finds the security key Warpgate asks to compare.

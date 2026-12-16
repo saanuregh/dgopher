@@ -25,9 +25,11 @@ The builds are not signed yet. Choose **More info → Run anyway** once.
 
 ### Linux: the window does not open
 
-DGopher draws its window with GTK 3 and OpenGL. The `.deb` and `.rpm`
-packages install what they need. With the `.tar.gz`, install GTK 3 (`libgtk-3-0`), Pango,
-Cairo, HarfBuzz, Fontconfig and libepoxy from your distribution.
+DGopher draws its window with GTK 4 (4.14 or newer; Ubuntu 24.04+, Debian 13+,
+Fedora 40+) and Vulkan (with OpenGL/EGL fallback). The `.deb` and `.rpm`
+packages install what they need. With the `.tar.gz`, install GTK 4
+(`libgtk-4-1`), Vulkan (`libvulkan1`), Pango, Cairo, HarfBuzz, Fontconfig and
+libepoxy from your distribution.
 
 ## Passwords and the keychain
 

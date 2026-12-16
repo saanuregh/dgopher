@@ -63,7 +63,7 @@ func TestKeepAliveWaitsWhileOffline(t *testing.T) {
 	q := newAppEditor(t, a, tt, cn, "SELECT a FROM t")
 	runAt(t, tt, q, "SELECT", query.RunStatement)
 	testutil.WaitFor(t, tt, "the result", func() bool { return resultRows(tt, q, 2) })
-	a.offline = true
+	a.offline.Set(true)
 	// A ping started before is still counted when it ends.
 	testutil.WaitFor(t, tt, "the ping in flight", func() bool { return !cn.KeepAliveRunning })
 	before := pings(t, a)
@@ -71,7 +71,7 @@ func TestKeepAliveWaitsWhileOffline(t *testing.T) {
 	if n := pings(t, a) - before; n != 0 {
 		t.Fatalf("%d pings while offline", n)
 	}
-	a.offline = false
+	a.offline.Set(false)
 	testutil.WaitFor(t, tt, "a ping once back online", func() bool { return pings(t, a) > before })
 }
 
@@ -97,7 +97,7 @@ func TestConnFormKeepAlive(t *testing.T) {
 	a := newTestApp(t)
 	cfg := db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "db.example", Port: 5432, Env: db.Development, KeepAlive: 120}
 	a.openConnForm(&connection.Conn{Config: cfg, Project: a.projects[0]})
-	tt := testutil.NewTester(a.view, 1000, 1400)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 1400)
 	tt.Frame()
 	if !tt.HasText("1 changed") {
 		t.Fatalf("the Options heading does not count it: %q", tt.Texts())
@@ -108,7 +108,7 @@ func TestConnFormKeepAlive(t *testing.T) {
 	if !tt.HasText("Keep-alive") || !tt.HasText("sec") {
 		t.Fatalf("no keep-alive field: %q", tt.Texts())
 	}
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	if got := f.config().KeepAlive; got != 120 {
 		t.Fatalf("saved keep-alive %d, want 120", got)
 	}

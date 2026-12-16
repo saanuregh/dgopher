@@ -16,7 +16,7 @@ import (
 func TestTour(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1280, 800)
 	tt.Frame()
 	if err := tt.Click("Take the Tour"); err != nil {
 		t.Fatal(err)
@@ -27,7 +27,7 @@ func TestTour(t *testing.T) {
 	}
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("Projects and connections") || a.tour.parts[tourSidebar].W == 0 {
+	if r, ok := a.tour.partRect(tourSidebar); !tt.HasText("Projects and connections") || !ok || r.W == 0 {
 		t.Fatalf("the sidebar's stop: %q, parts %+v", tt.Texts(), a.tour.parts)
 	}
 	testutil.Snapshot(t, tt, "tour-sidebar")
@@ -37,8 +37,8 @@ func TestTour(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.tour.active || !a.settings.TourDone || tt.HasText("Take the Tour") {
-		t.Fatalf("Esc left the tour %v, done %v", a.tour.active, a.settings.TourDone)
+	if a.tour.active.Peek() || !a.settings.TourDone || tt.HasText("Take the Tour") {
+		t.Fatalf("Esc left the tour %v, done %v", a.tour.active.Peek(), a.settings.TourDone)
 	}
 
 	a.startTour()
@@ -53,7 +53,7 @@ func TestTour(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.tour.active {
+	if a.tour.active.Peek() {
 		t.Fatal("Done left the tour on")
 	}
 }
@@ -63,14 +63,14 @@ func TestTour(t *testing.T) {
 func TestTourButtonsStayInTheCard(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1280, 800)
 	a.startTour()
 	for i, stop := range tourStops() {
-		a.tour.stop = i
+		a.tour.stop.Set(i)
 		tt.Frame()
 		tt.Advance(time.Second) // what comes in, come
 		tt.Frame()
-		card, ok := tt.Access(stop.title)
+		card, ok := tt.AccessNamed(stop.title)
 		if !ok {
 			t.Fatalf("stop %d shows no card named %q", i+1, stop.title)
 		}

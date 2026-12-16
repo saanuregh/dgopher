@@ -202,7 +202,8 @@ func TestShowPlanOpensExplain(t *testing.T) {
 	testutil.WaitFor(t, tt, "the scan's question", func() bool { return a.Confirm != nil })
 	r := a.Confirm
 	a.Confirm = nil
-	r.Open, r.Answered = false, true
+	r.Answered = true
+	r.Open.Set(false)
 	r.OnExtra()
 	testutil.WaitFor(t, tt, "the plan", func() bool {
 		return !q.Running && slices.ContainsFunc(q.results, func(r *result) bool { return r.plan != nil })
@@ -226,11 +227,11 @@ func TestPlanCheckTakesParameters(t *testing.T) {
 	a, tt, _, q := openEditor(t, bigTable(t), 1000, 700, "SELECT * FROM big WHERE id % 7 = :n")
 	a.Settings().ScanLimit = 1000
 	runAtStart(tt, q)
-	if a.dialogs.params == nil || len(a.dialogs.params.fields) != 1 {
-		t.Fatalf("no parameter dialog: %+v", a.dialogs.params)
+	if a.dialogs.params.peek() == nil || len(a.dialogs.params.peek().fields) != 1 {
+		t.Fatalf("no parameter dialog: %+v", a.dialogs.params.peek())
 	}
-	a.dialogs.params.fields[0].value = "3"
-	a.dialogs.params.submit()
+	a.dialogs.params.peek().fields[0].value.Set("3")
+	a.dialogs.params.peek().submit()
 	testutil.WaitFor(t, tt, "the scan's question", func() bool { return a.Confirm != nil })
 	if !slices.Equal(a.Confirm.Reasons, []string{scanReason}) {
 		t.Fatalf("reasons %q", a.Confirm.Reasons)

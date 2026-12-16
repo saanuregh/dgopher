@@ -12,6 +12,7 @@ import (
 	"dgopher/internal/project"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -72,12 +73,16 @@ func (c rowCond) matches(row []any) bool {
 func (g *Grid) addCond(c rowCond) {
 	g.conds = append(g.conds, c)
 	g.invalidateOrder()
+	g.bumpRows()
+	g.bumpFilter()
 }
 
 // clearConds drops the filters of a column, or all of them for -1.
 func (g *Grid) clearConds(col int) {
 	g.conds = slices.DeleteFunc(g.conds, func(c rowCond) bool { return col < 0 || c.col == col })
 	g.invalidateOrder()
+	g.bumpRows()
+	g.bumpFilter()
 }
 
 func condsEqual(a, b []rowCond) bool {
@@ -125,11 +130,12 @@ func (g *Grid) filterMenu(m *ui.Menu, a Host, src *Source, row, col int, apply f
 	shown := cellText(db.Display(v), 40)
 	m.Submenu("Filter", func(m *ui.Menu) {
 		if v == nil {
-			if keymap.Item(m.Item(name+" IS NULL"), keymap.FilterEquals).Chosen() {
+			keymap.Item(m.Item(name+" IS NULL"), keymap.FilterEquals).OnClick(func() {
 				apply(rowCond{col: col, op: "null"})
-			}
+			})
 		} else {
 			for _, op := range []string{"=", "<>", ">", "<"} {
+				op := op
 				item := m.Item(fmt.Sprintf("%s %s %s", name, op, shown))
 				switch op {
 				case "=":
@@ -137,85 +143,95 @@ func (g *Grid) filterMenu(m *ui.Menu, a Host, src *Source, row, col int, apply f
 				case "<>":
 					keymap.Item(item, keymap.FilterNotEquals)
 				}
-				if item.Chosen() {
+				item.OnClick(func() {
 					apply(rowCond{col: col, op: op, vals: []any{v}})
-				}
+				})
 			}
-			if m.Item(fmt.Sprintf("%s contains %s", name, shown)).Chosen() {
+			m.Item(fmt.Sprintf("%s contains %s", name, shown)).OnClick(func() {
 				apply(rowCond{col: col, op: "contains", vals: []any{v}})
-			}
+			})
 		}
 		notNull := m.Item(name + " IS NOT NULL")
 		if v == nil {
 			keymap.Item(notNull, keymap.FilterNotEquals)
 		}
-		if notNull.Chosen() {
+		notNull.OnClick(func() {
 			apply(rowCond{col: col, op: "notnull"})
-		}
+		})
 		ops := []string{"=", "<>", ">", "<", "contains"}
 		m.Submenu("By Entered Value", func(m *ui.Menu) {
 			for _, op := range ops {
-				if m.Item(fmt.Sprintf("%s %s …", name, op)).Chosen() {
-					a.Dialogs().filterPrompt = &filterPrompt{open: true, label: name + " " + op, apply: func(s string) {
-						apply(rowCond{col: col, op: op, vals: []any{typedFilterValue(s)}})
-					}}
-				}
+				op := op
+				m.Item(fmt.Sprintf("%s %s …", name, op)).OnClick(func() {
+					a.Dialogs().filterPrompt.set(&filterPrompt{
+						open:  ui.NewSignal(true),
+						label: name + " " + op,
+						value: ui.NewSignal(""),
+						apply: func(s string) {
+							apply(rowCond{col: col, op: op, vals: []any{typedFilterValue(s)}})
+						},
+					})
+				})
 			}
 		})
 		// The clipboard is read once an item is chosen: reading it as the
 		// menu builds can block on the program that owns it (Wayland).
 		m.Submenu("By Clipboard Value", func(m *ui.Menu) {
 			for _, op := range ops {
-				if m.Item(fmt.Sprintf("%s %s clipboard value", name, op)).Chosen() {
+				op := op
+				m.Item(fmt.Sprintf("%s %s clipboard value", name, op)).OnClick(func() {
 					if clip := a.ReadClipboard(); clip != "" {
 						apply(rowCond{col: col, op: op, vals: []any{typedFilterValue(clip)}})
 					}
-				}
+				})
 			}
 		})
-		if keymap.Item(m.Item("Distinct Values…"), keymap.DistinctValues).Chosen() {
+		keymap.Item(m.Item("Distinct Values…"), keymap.DistinctValues).OnClick(func() {
 			openDistinct(a, g, src, col, apply)
-		}
+		})
 		if rows := g.selectedRows(src); len(rows) > 1 {
 			vals := g.chosenValues(src, rows, col)
-			if len(vals) > 0 && m.Item(fmt.Sprintf("%s IN (%s chosen)", name, widgets.Count(len(vals), "value"))).Chosen() {
-				apply(rowCond{col: col, op: "in", vals: vals})
-			}
-			if len(vals) > 0 && m.Item(fmt.Sprintf("%s NOT IN (%s chosen)", name, widgets.Count(len(vals), "value"))).Chosen() {
-				apply(rowCond{col: col, op: "notin", vals: vals})
+			if len(vals) > 0 {
+				m.Item(fmt.Sprintf("%s IN (%s chosen)", name, widgets.Count(len(vals), "value"))).OnClick(func() {
+					apply(rowCond{col: col, op: "in", vals: vals})
+				})
+				m.Item(fmt.Sprintf("%s NOT IN (%s chosen)", name, widgets.Count(len(vals), "value"))).OnClick(func() {
+					apply(rowCond{col: col, op: "notin", vals: vals})
+				})
 			}
 		}
 		m.Separator()
-		if m.Item("Remove the Filters of " + name).Chosen() {
+		m.Item("Remove the Filters of " + name).OnClick(func() {
 			clear(col)
-		}
-		if m.Item("Clear All Filters").Chosen() {
+		})
+		m.Item("Clear All Filters").OnClick(func() {
 			clear(-1)
-		}
+		})
 	})
 }
 
 // orderMenu is the Order submenu of a column.
 func (g *Grid) orderMenu(m *ui.Menu, col int) {
 	id := colID(col)
+	cur := g.sortSig.Peek()
 	m.Submenu("Order", func(m *ui.Menu) {
-		if m.Item("Ascending").Chosen() {
-			g.sort = []ui.SortOrder{{Column: id}}
+		m.Item("Ascending").OnClick(func() {
+			g.sortSig.Set([]ui.SortOrder{{Column: id}})
+		})
+		m.Item("Descending").OnClick(func() {
+			g.sortSig.Set([]ui.SortOrder{{Column: id, Descending: true}})
+		})
+		if len(cur) > 0 && cur[0].Column != id {
+			m.Item("Then by This, Ascending").OnClick(func() {
+				g.sortSig.Set(append(withoutSort(g.sortSig.Peek(), id), ui.SortOrder{Column: id}))
+			})
+			m.Item("Then by This, Descending").OnClick(func() {
+				g.sortSig.Set(append(withoutSort(g.sortSig.Peek(), id), ui.SortOrder{Column: id, Descending: true}))
+			})
 		}
-		if m.Item("Descending").Chosen() {
-			g.sort = []ui.SortOrder{{Column: id, Descending: true}}
-		}
-		if len(g.sort) > 0 && g.sort[0].Column != id {
-			if m.Item("Then by This, Ascending").Chosen() {
-				g.sort = append(withoutSort(g.sort, id), ui.SortOrder{Column: id})
-			}
-			if m.Item("Then by This, Descending").Chosen() {
-				g.sort = append(withoutSort(g.sort, id), ui.SortOrder{Column: id, Descending: true})
-			}
-		}
-		if widgets.MenuItem(m.Item("No Order"), widgets.When(len(g.sort) == 0, "Rows are not sorted")).Chosen() {
-			g.sort = nil
-		}
+		widgets.MenuItem(m.Item("No Order"), widgets.When(len(cur) == 0, "Rows are not sorted")).OnClick(func() {
+			g.sortSig.Set(nil)
+		})
 	})
 }
 
@@ -286,61 +302,76 @@ func rememberFilter(p *project.Project, key, filter string) {
 
 // filterPrompt asks the value of a filter.
 type filterPrompt struct {
-	open  bool
+	open  *ui.Signal[bool]
 	label string
-	value string
+	value *ui.Signal[string]
 	apply func(string)
 }
 
-func filterPromptView(a Host, c *ui.Context) {
-	f := a.Dialogs().filterPrompt
-	widgets.Modal(c, &f.open, widgets.DialogSmall, func() {
-		ui.Column(c).Gap(10).Children(func() {
-			widgets.DialogTitle(c, "Filter: "+f.label)
-			submit := ui.TextInput(c, &f.value).AutoFocus().Font(widgets.MonoFont).Label("Value").Submitted()
-			ui.Text(c, "A number when it reads as one, else text.").FontSize(widgets.TextSmall).TextColor(widgets.PaletteOf(c).Muted)
-			if widgets.DialogFooter(c, &f.open, "Filter", submit) {
-				f.open = false
-				f.apply(f.value)
-			}
+func filterPromptView(a Host, f *filterPrompt) {
+	submit := func() {
+		f.open.Set(false)
+		f.apply(f.value.Peek())
+	}
+	widgets.Modal(f.open, widgets.DialogSmall, func() {
+		ui.Column().Style(style.Gap(10)).Children(func() {
+			widgets.DialogTitle("Filter: " + f.label)
+			ui.TextInput(f.value).OnSubmit(submit).AutoFocus().Style(style.Font(widgets.MonoFont)).Label("Value")
+			ui.Text("A number when it reads as one, else text.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			widgets.DialogFooter(f.open, "Filter", submit)
 		})
 	})
-	dropClosed(&a.Dialogs().filterPrompt, f, f.open)
 }
 
 // distinctValue is a value of a column and how many rows hold it.
 type distinctValue struct {
 	v       any
 	count   int64
-	checked bool
+	checked *ui.Signal[bool]
 }
 
 // distinctForm lists a column's values to filter on by ticking them.
 type distinctForm struct {
-	open    bool
+	open    *ui.Signal[bool]
 	name    string
 	values  []distinctValue
 	loading bool
 	err     string
-	search  string
-	list    ui.ListState
+	search  *ui.Signal[string]
+	ver     *ui.Signal[uint64]
 	apply   func(rowCond)
 	col     int
 	dismiss widgets.DismissGuard
 }
 
+func (f *distinctForm) bump() { f.ver.Set(f.ver.Peek() + 1) }
+
 // maxDistinct is how many values the distinct-values filter lists.
 const maxDistinct = 1000
 
 func openDistinct(a Host, g *Grid, src *Source, col int, apply func(rowCond)) {
-	f := &distinctForm{open: true, name: src.Cols[col].Name, apply: apply, col: col, loading: true}
-	a.Dialogs().distinct = f
+	f := &distinctForm{
+		open:    ui.NewSignal(true),
+		name:    src.Cols[col].Name,
+		apply:   apply,
+		col:     col,
+		loading: true,
+		search:  ui.NewSignal(""),
+		ver:     ui.NewSignal[uint64](0),
+	}
+	a.Dialogs().distinct.set(f)
 	done := func(vals []distinctValue, err error) {
+		for i := range vals {
+			if vals[i].checked == nil {
+				vals[i].checked = ui.NewSignal(false)
+			}
+		}
 		f.loading, f.values = false, vals
 		f.dismiss.Used() // the values read are the dialog's; none can be ticked before
 		if err != nil {
 			f.err = err.Error()
 		}
+		f.bump()
 	}
 	if g.distinctOf != nil {
 		g.distinctOf(col, done)
@@ -364,75 +395,101 @@ func openDistinct(a Host, g *Grid, src *Source, col int, apply func(rowCond)) {
 	done(vals, nil)
 }
 
-func distinctView(a Host, c *ui.Context) {
-	f := a.Dialogs().distinct
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	var shown []int
-	q := strings.ToLower(f.search)
-	for i, v := range f.values {
-		if q == "" || strings.Contains(strings.ToLower(db.Display(v.v)), q) {
-			shown = append(shown, i)
+func distinctView(a Host, f *distinctForm) {
+	c := ui.Current()
+	shown := func(track bool) []int {
+		if track {
+			f.ver.Get()
 		}
-	}
-	dlg := widgets.Modal(c, &f.open, widgets.DialogMedium, func() {
-		ui.Column(c).Height(520).Gap(10).Children(func() {
-			widgets.DialogTitle(c, "Filter "+f.name+" by its values")
-			ui.Row(c).Children(func() { widgets.SearchBox(c, &f.search, "Find a value", 0).AutoFocus() })
-			switch {
-			case f.loading:
-			case f.err != "":
-				ui.Text(c, f.err).TextColor(th.Danger).Selectable()
-			default:
-				ui.List(c, &f.list, len(shown), func(i int) {
-					v := &f.values[shown[i]]
-					ui.Row(c).Padding(3, 8).Gap(8).Children(func() {
-						ui.Checkbox(c, &v.checked, "")
-						text := ui.Text(c, cellText(a.Settings().ViewFormat.Format(v.v), 80)).Grow(1).Shrink(1).SingleLine()
-						if v.v == nil {
-							text.TextColor(pal.Null).Italic()
-						}
-						ui.Text(c, fmt.Sprint(v.count)).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-					})
-				}).Grow(1).Border(1, th.Border).Radius(widgets.RadiusMedium)
-				if len(f.values) == maxDistinct {
-					ui.Text(c, fmt.Sprintf("The %d most frequent values.", maxDistinct)).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-				}
+		raw := f.search.Peek()
+		if track {
+			raw = f.search.Get()
+		}
+		q := strings.ToLower(raw)
+		var out []int
+		for i, v := range f.values {
+			if q == "" || strings.Contains(strings.ToLower(db.Display(v.v)), q) {
+				out = append(out, i)
 			}
-			ui.Row(c).Gap(8).Children(func() {
-				if ui.Button(c, "All").Clicked() {
-					for _, i := range shown {
-						f.values[i].checked = true
+		}
+		return out
+	}
+	chosenValues := func(track bool) []any {
+		if track {
+			f.ver.Get()
+		}
+		var out []any
+		for _, v := range f.values {
+			on := v.checked.Peek()
+			if track {
+				on = v.checked.Get()
+			}
+			if on {
+				out = append(out, v.v)
+			}
+		}
+		return out
+	}
+	widgets.Modal(f.open, widgets.DialogMedium, func() {
+		ui.Column().Style(style.Height(520), style.Gap(10)).Children(func() {
+			widgets.DialogTitle("Filter " + f.name + " by its values")
+			ui.Row().Children(func() { widgets.SearchBox(f.search, "Find a value", 0).AutoFocus() })
+			ui.DynamicOn(f.ver.Get, func(uint64) {
+				switch {
+				case f.loading:
+				case f.err != "":
+					ui.Text(f.err).Style(style.TextColor(style.Palette.Danger)).Selectable()
+				default:
+					ui.List(func() []int { return shown(true) }, func(idx int) int { return idx }, func(idx int, _ ui.ListRow) {
+						v := &f.values[idx]
+						ui.Row().Style(style.Padding(3, 8), style.Gap(8)).Children(func() {
+							ui.Checkbox(v.checked, "")
+							text := ui.Text(cellText(a.Settings().ViewFormat.Format(v.v), 80)).Style(style.Grow(1), style.Shrink(1), style.SingleLine(true))
+							if v.v == nil {
+								text.Style(style.TextColor(func() style.Color { return widgets.PaletteFor(c).Null }), style.Italic(true))
+							}
+							ui.Text(fmt.Sprint(v.count)).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+						})
+					}).Style(style.Grow(1), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium))
+					if len(f.values) == maxDistinct {
+						ui.Textf("The %d most frequent values.", maxDistinct).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 					}
 				}
-				if ui.Button(c, "None").Clicked() {
+			})
+			ui.Row().Style(style.Gap(8)).Children(func() {
+				ui.Button("All").OnClick(func() {
+					for _, i := range shown(false) {
+						f.values[i].checked.Set(true)
+					}
+				})
+				ui.Button("None").OnClick(func() {
 					for i := range f.values {
-						f.values[i].checked = false
+						f.values[i].checked.Set(false)
 					}
-				}
-				ui.Spacer(c)
-				if ui.Button(c, "Cancel").Clicked() {
-					f.open = false
-				}
-				var chosen []any
-				for _, v := range f.values {
-					if v.checked {
-						chosen = append(chosen, v.v)
-					}
-				}
-				if widgets.ActivatedUnless(c, ui.PrimaryButton(c, "Filter"), widgets.When(len(chosen) == 0, "Choose a value first")) {
-					f.open = false
+				})
+				ui.Spacer()
+				ui.Button("Cancel").OnClick(func() {
+					f.dismiss.AllowClose()
+					f.open.Set(false)
+				})
+				widgets.OnConfirmUnless(ui.PrimaryButton("Filter"), func() string {
+					return widgets.When(len(chosenValues(true)) == 0, "Choose a value first")
+				}, func() {
+					chosen := chosenValues(false)
+					f.dismiss.AllowClose()
+					f.open.Set(false)
 					f.apply(rowCond{col: f.col, op: "in", vals: chosen})
-				}
+				})
 			})
 		})
 	})
-	checked := make([]bool, len(f.values))
-	for i, v := range f.values {
-		checked[i] = v.checked
-	}
-	f.dismiss.Keep(c, dlg, &f.open, checked, false)
-	dropClosed(&a.Dialogs().distinct, f, f.open)
+	f.dismiss.Keep(f.open, func() any {
+		checked := make([]bool, len(f.values))
+		for i, v := range f.values {
+			checked[i] = v.checked.Peek()
+		}
+		return checked
+	}, nil)
 }
 
 // filterFuncs are how the grid filters: on the server for a table, else
@@ -489,48 +546,47 @@ func (g *Grid) filterOn(src *Source, col int) string {
 // filterMark marks the header of a column the filter is on, which rows
 // are missing because of: the filter itself shows far from the column,
 // in the box over the grid.
-func (g *Grid) filterMark(c *ui.Context, src *Source, col int, accent ui.Color) {
-	on := g.filterOn(src, col)
-	if on == "" {
-		return
-	}
-	ui.Icon(c, widgets.IconFilter).FontSize(widgets.IconSmall).TextColor(accent).Margin(0, 0, 0, 4).
-		Label(src.Cols[col].Name + " is filtered").Tooltip("Filtered: " + widgets.OneLine(on, 200) + "\nRight-click the header to clear it.")
-}
-
-// filtered reports which filter leaves no row to show: the quick filter
-// or the conditions on the rows read, which hide them here, or the one
-// the server ran.
-func (g *Grid) filtered() (here, onServer bool) {
-	return g.Filter != "" || len(g.conds) > 0, g.sqlFilter != nil && g.sqlFilter(-1) != ""
+func (g *Grid) filterMark(src *Source, col int, accent func() style.Color) {
+	ui.Show(func() bool {
+		g.filterVer.Get()
+		return g.filterOn(src, col) != ""
+	}, func() {
+		ui.Icon(widgets.IconFilter).Style(style.FontSize(widgets.IconSmall), style.TextColor(accent), style.Margin(0, 0, 0, 4)).
+			Label(src.Cols[col].Name + " is filtered").
+			Tooltip(func() string {
+				g.filterVer.Get()
+				return "Filtered: " + widgets.OneLine(g.filterOn(src, col), 200) + "\nRight-click the header to clear it."
+			})
+	})
 }
 
 // emptyView says that there are no rows, under the header, where a blank
 // grid would read as rows not read yet; with a filter on, that it is the
 // filter, and the button that clears it: the one that hides rows here
 // first, as the nearer cause.
-func (g *Grid) emptyView(c *ui.Context) {
-	here, onServer := g.filtered()
-	pal := widgets.PaletteOf(c)
-	box := ui.Column(c.Key("no-rows")).Absolute().Left(0).Top(g.List.RowHeight + 28).Gap(8).AlignItems(ui.Center)
-	if g.viewW > 0 {
-		box.Width(g.viewW)
-	} else {
-		box.Right(0)
+func (g *Grid) emptyView(a Host) {
+	top := func() float32 {
+		g.editVer.Get()
+		return widgets.RowHeight(a.Settings().GridFontSize()) + 28
 	}
-	box.Children(func() {
-		if !here && !onServer {
-			ui.Text(c, "No rows").TextColor(pal.Muted)
-			return
-		}
-		ui.Text(c, "No rows match the filter").TextColor(pal.Muted)
-		if ui.Button(c, "Clear Filter").Clicked() {
-			if here {
-				g.Filter = ""
-				g.clearConds(-1)
-			} else {
-				g.clearSQL(-1)
+	ui.Column().Key("no-rows").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(top), style.Gap(8), style.Align(style.Center)).Children(func() {
+		ui.Dynamic(func() {
+			g.filterVer.Get()
+			here := g.Filter.Get() != "" || len(g.conds) > 0
+			onServer := g.sqlFilter != nil && g.sqlFilter(-1) != ""
+			if !here && !onServer {
+				ui.Text("No rows").Style(style.TextColor(widgets.MutedColor()))
+				return
 			}
-		}
+			ui.Text("No rows match the filter").Style(style.TextColor(widgets.MutedColor()))
+			ui.Button("Clear Filter").OnClick(func() {
+				if here {
+					g.Filter.Set("")
+					g.clearConds(-1)
+				} else if g.clearSQL != nil {
+					g.clearSQL(-1)
+				}
+			})
+		})
 	})
 }

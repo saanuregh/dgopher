@@ -5,15 +5,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"dgopher/internal/audit"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/safety"
+	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -32,32 +36,73 @@ func (q *Tab) currentSchema() string {
 
 // switcherView offers the databases of a PostgreSQL server, and the
 // schemas of the editor's database, to work in.
-func (q *Tab) switcherView(c *ui.Context) {
+func (q *Tab) switcherView() {
 	cn := q.Conn
-	if cn.Status != connection.StatusConnected || cn.DB() == nil {
-		return
-	}
-	if cn.SwitchesDatabase() {
-		// The app's own drop-down, in its theme, as the other choices:
-		// a copy, which shows the database switched to only once it is.
-		database := q.currentDatabase()
-		if ui.Select(c, &database, cn.Databases).Label("Database").Tooltip("The database the editor works in").
-			FontSize(widgets.TextBody).Changed() { // as the toolbar's buttons, as tall
-			q.switchDatabase(database)
+	ui.Show(func() bool {
+		q.a.TrackConn(cn)
+		return cn.Status == connection.StatusConnected && cn.DB() != nil
+	}, func() {
+		ui.Show(func() bool {
+			q.a.TrackConn(cn)
+			return cn.SwitchesDatabase()
+		}, func() {
+			// The app's own drop-down, in its theme, as the other choices:
+			// shows the database switched to only once it is.
+			dbSig := ui.NewSignal(q.currentDatabase())
+			ui.Watch(func() string {
+				q.trackEnv()
+				return q.currentDatabase()
+			}, func(v, _ string) {
+				dbSig.Set(v)
+			})
+			ui.Select(dbSig, func() []string {
+				q.a.TrackConn(cn)
+				return cn.Databases
+			}).Label("Database").Tooltip("The database the editor works in").
+				Style(s.FontSize(widgets.TextBody), s.Padding(5, 10)).OnChange(func() { // as the toolbar's buttons, as tall
+				next := dbSig.Peek()
+				dbSig.Set(q.currentDatabase())
+				q.switchDatabase(next)
+			})
+		})
+		if !switchesSchema(cn.Config.Engine) {
+			return
 		}
-	}
-	if !switchesSchema(cn.Config.Engine) {
-		return
-	}
-	schemas, ok := cn.Schemas[q.Database]
-	if !ok && cn.SchemasError(q.Database) == "" {
-		connection.LoadSchemas(q.a, cn, q.Database, nil)
-	}
-	current := q.currentSchema()
-	if ui.Select(c, &current, schemas).Label("Schema").Tooltip("The schema unqualified names are found in").
-		FontSize(widgets.TextBody).Changed() {
-		q.switchSchema(current)
-	}
+		type schemaWatchKey struct {
+			database string
+			conn     uint64
+			env      uint64
+		}
+		ui.Watch(func() schemaWatchKey {
+			return schemaWatchKey{
+				database: q.Database,
+				conn:     q.a.TrackConn(cn),
+				env:      q.envVer.Get(),
+			}
+		}, func(k, _ schemaWatchKey) {
+			if _, ok := cn.Schemas[k.database]; !ok && cn.SchemasError(k.database) == "" {
+				connection.LoadSchemas(q.a, cn, k.database, nil)
+			}
+		})
+		schemaSig := ui.NewSignal(q.currentSchema())
+		ui.Watch(func() string {
+			q.a.TrackConn(cn)
+			q.trackEnv()
+			return q.currentSchema()
+		}, func(v, _ string) {
+			schemaSig.Set(v)
+		})
+		ui.Select(schemaSig, func() []string {
+			q.a.TrackConn(cn)
+			q.trackEnv()
+			return cn.Schemas[q.Database]
+		}).Label("Schema").Tooltip("The schema unqualified names are found in").
+			Style(s.FontSize(widgets.TextBody), s.Padding(5, 10)).OnChange(func() {
+			next := schemaSig.Peek()
+			schemaSig.Set(q.currentSchema())
+			q.switchSchema(next)
+		})
+	})
 }
 
 // switchesSchema reports whether the engine's sessions have a schema to
@@ -95,18 +140,25 @@ func (q *Tab) switchSchema(schema string) {
 		if q.closed {
 			return
 		}
-		q.Running, q.StartedAt = true, time.Now()
-		began := q.StartedAt
+		q.Running, q.StartedAt = true, q.a.Now()
+		q.bumpRun()
+		began := time.Now()
 		sess, adopt, pool, database := q.Session(), q.Adopter(q.a, true), cn.DB(), q.Database
 		go func() {
-			defer host.RecoverBackground(q.a.Post, q.a.ShowReport, func() { q.Running = false })
+			defer host.RecoverBackground(q.a.Post, q.a.ShowReport, func() {
+				q.Running = false
+				q.bumpRun()
+			})
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			var err error
 			if sess == nil {
 				if sess, err = connection.OpenSession(ctx, pool, database); err == nil {
 					if !adopt(sess) {
-						q.a.Post(func() { q.Running = false })
+						q.a.Post(func() {
+							q.Running = false
+							q.bumpRun()
+						})
 						return
 					}
 				}
@@ -125,6 +177,7 @@ func (q *Tab) switchSchema(schema string) {
 			}
 			q.a.Post(func() {
 				q.Running = false
+				q.bumpRun()
 				if q.closed {
 					return
 				}
@@ -135,11 +188,15 @@ func (q *Tab) switchSchema(schema string) {
 					if current != "" {
 						q.schema = current // the connection made again finds names there
 					}
+					if reset || current != "" {
+						q.bumpEnv()
+					}
 					q.note("Could not switch to "+schema+": "+err.Error(), stmt, true)
 					q.notify(began, "Switch failed", err.Error())
 					return
 				}
 				q.schema = current
+				q.bumpEnv()
 				q.note("Names are found in "+current+" now.", stmt, false)
 				q.notify(began, "Switched to "+current, "")
 			})
@@ -157,6 +214,7 @@ func (q *Tab) switchSchema(schema string) {
 // (db.ErrSessionReset): the switcher shows the new connection's.
 func (q *Tab) rereadSchema() {
 	q.movedTo = ""
+	q.bumpEnv()
 	sess := q.Session()
 	if sess == nil {
 		return
@@ -168,6 +226,7 @@ func (q *Tab) rereadSchema() {
 		return func() {
 			if err == nil && !q.closed && q.Session() == sess {
 				q.schema = schema
+				q.bumpEnv()
 			}
 		}
 	})
@@ -189,6 +248,7 @@ func (q *Tab) switchDatabase(name string) {
 	}
 	q.releaseConnection()
 	q.Database = name
+	q.bumpEnv()
 	q.note("The editor works in the database "+name+" now.", "", false)
 }
 
@@ -204,7 +264,9 @@ func (q *Tab) releaseConnection() {
 		}
 	}
 	sess, name := q.TakeSession(), q.Name
-	q.schema, q.AutocommitOff, q.movedTo = "", false, ""
+	q.schema, q.movedTo = "", ""
+	q.SetAutocommitOff(false)
+	q.bumpEnv()
 	go func() {
 		defer host.RecoverBackground(q.a.Post, q.a.ShowReport, nil)
 		for _, close := range closers {
@@ -242,6 +304,7 @@ func (q *Tab) Disconnected() {
 	}
 	q.setTx(db.TxNone, db.TxNone)
 	q.uncommitted = 0
+	q.bumpRun()
 	q.releaseConnection()
 }
 
@@ -272,4 +335,59 @@ func (q *Tab) Uncommitted() int64 { return q.uncommitted }
 // or grid changes not applied. An editor alone does not hold it.
 func (q *Tab) HoldsConnection(cn *connection.Conn) bool {
 	return cn == q.Conn && (q.Busy() || q.Tx != db.TxNone || q.uncommitted > 0 || q.pendingCount() > 0)
+}
+
+// mayMoveDatabase reports whether a statement may move the session to
+// another database: it has the word USE, anywhere, as a T-SQL batch or a
+// procedure's body may, but in a name, a string or a comment.
+func mayMoveDatabase(stmts []safety.Statement, d sqltext.Dialect) bool {
+	return slices.ContainsFunc(stmts, func(s safety.Statement) bool {
+		// Only text holding the letters is lexed; ToUpper folds as EqualFold does.
+		if !strings.Contains(strings.ToUpper(s.SQL), "USE") {
+			return false
+		}
+		return slices.ContainsFunc(sqltext.Tokenize(s.SQL, d), func(t sqltext.Token) bool {
+			return (t.Kind == sqltext.Keyword || t.Kind == sqltext.Identifier) && strings.EqualFold(t.Text, "USE")
+		})
+	})
+}
+
+// noteMoved follows the database the session works in, read after a run:
+// moved away from the editor's, it says so once, and the run's rows,
+// read there, are not edited as the editor's database's tables.
+func (q *Tab) noteMoved(sessionDB string, results []*result) {
+	database := q.currentDatabase()
+	if strings.EqualFold(sessionDB, database) {
+		q.movedTo = ""
+		q.bumpEnv()
+		return
+	}
+	if !strings.EqualFold(sessionDB, q.movedTo) {
+		q.noteDetail(fmt.Sprintf("The session works in %s now: rows read there are not edited.", sessionDB),
+			fmt.Sprintf("The editor's database is %s. USE %s, or switch the editor's database, to edit them.", database, database), "", false)
+	}
+	q.movedTo = sessionDB
+	q.bumpEnv()
+	for _, r := range results {
+		if r.view != nil {
+			r.view.Unbind(q.movedReason())
+		}
+	}
+}
+
+// movedReason says why rows read after a USE moved the session are not
+// edited.
+func (q *Tab) movedReason() string {
+	return "The session works in " + q.movedTo + ", not in the editor's database " + q.currentDatabase() +
+		" whose tables the rows would be edited as."
+}
+
+// refreshAfterDDL forgets the schema a statement may have changed.
+func refreshAfterDDL(cn *connection.Conn, stmts []safety.Statement) {
+	for _, s := range stmts {
+		if s.Analysis.Class == sqltext.DDL {
+			cn.ForgetCatalog()
+			return
+		}
+	}
 }

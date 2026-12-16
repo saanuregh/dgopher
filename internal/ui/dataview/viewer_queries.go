@@ -26,6 +26,7 @@ func (v *Viewer) lendSession() (sess *db.Session, done func(), why string) {
 		if v.sessionReads == 0 {
 			v.readCancel = nil
 		}
+		v.bump()
 		if !v.released {
 			v.source.TxChanged(own, inside)
 		}
@@ -135,6 +136,7 @@ func (v *Viewer) queryOnSession(q string, args []any, limit int, then func(cols 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	v.sessionReads++
 	v.readCancel = cancel
+	v.bump()
 	cfg, database := v.source.Conn.Config, v.source.Database
 	go func() {
 		defer host.RecoverBackground(v.a.Post, v.a.ShowReport, func() {
@@ -142,6 +144,7 @@ func (v *Viewer) queryOnSession(q string, args []any, limit int, then func(cols 
 			if v.sessionReads == 0 {
 				v.readCancel = nil
 			}
+			v.bump()
 			if !v.released {
 				then(nil, nil, errors.New("stopped on an internal error"))
 			}
@@ -165,6 +168,7 @@ func (v *Viewer) queryOnSession(q string, args []any, limit int, then func(cols 
 			if v.sessionReads == 0 {
 				v.readCancel = nil
 			}
+			v.bump()
 			if v.released {
 				return
 			}

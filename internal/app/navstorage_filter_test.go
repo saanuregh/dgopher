@@ -66,7 +66,7 @@ func openCappedLake(t *testing.T) (*App, *ui.Tester) {
 	t.Helper()
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	a.nav.expand(credNode(a, "lake"))
 	testutil.WaitFor(t, tt, "the capped listing", func() bool { return tt.HasText(noteCapped) })
@@ -77,7 +77,7 @@ func openCappedLake(t *testing.T) (*App, *ui.Tester) {
 // fast as a person types.
 func typeFilter(tt *ui.Tester, a *App, text string) {
 	for i := range text {
-		a.nav.filter = text[:i+1]
+		a.nav.filter.Set(text[:i+1])
 		tt.Frame()
 		tt.Advance(50 * time.Millisecond)
 	}
@@ -88,7 +88,7 @@ func typeFilter(tt *ui.Tester, a *App, text string) {
 func TestFilterListsCappedFolder(t *testing.T) {
 	l := cappedLake(t)
 	a, tt := openCappedLake(t)
-	a.nav.filter = "orders-9"
+	a.nav.filter.Set("orders-9")
 	tt.Frame()
 	if got := l.all(); len(got) != 1 {
 		t.Fatalf("listed before the pause: %q", got)
@@ -120,9 +120,9 @@ func TestFilterDebounces(t *testing.T) {
 func TestFilterClearRestoresCap(t *testing.T) {
 	l := cappedLake(t)
 	a, tt := openCappedLake(t)
-	a.nav.filter = "orders-9"
+	a.nav.filter.Set("orders-9")
 	testutil.WaitFor(t, tt, "the matches", func() bool { return tt.HasText("orders-90000.parquet") })
-	a.nav.filter = ""
+	a.nav.filter.Set("")
 	tt.Frame()
 	tt.Frame()
 	if tt.HasText("orders-90000.parquet") || testutil.HasTextContaining(tt, "Matches for") || !tt.HasText(noteCapped) {
@@ -144,7 +144,7 @@ func TestFilterClearRestoresCap(t *testing.T) {
 func TestFilterEscapesGlob(t *testing.T) {
 	l := cappedLake(t)
 	a, tt := openCappedLake(t)
-	a.nav.filter = "a*b?[1]"
+	a.nav.filter.Set("a*b?[1]")
 	testutil.WaitFor(t, tt, "the listing", func() bool { return len(l.all()) == 2 })
 	if got := l.all()[1]; got != "s3://lake/a[*]b[?][[]1]" {
 		t.Fatalf("listed %q", got)

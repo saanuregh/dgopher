@@ -15,6 +15,7 @@ import (
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -74,6 +75,7 @@ func (e *Tab) writeTo(snapshot *Tab, form, path string) {
 // the UI thread while the tables may move on it.
 func (e *Tab) snapshot() *Tab {
 	c := &Tab{a: e.a, conn: e.conn, database: e.database, schema: e.schema, focus: e.focus, byName: map[string]*erTable{}}
+	c.init()
 	for _, t := range e.tables {
 		copied := *t
 		c.tables = append(c.tables, &copied)
@@ -87,8 +89,8 @@ func (e *Tab) snapshot() *Tab {
 func (e *Tab) png() ([]byte, error) {
 	w, h := e.extent()
 	scale := min(erExportScale, erExportMax/max(w, h))
-	img := ui.Render(func(c *ui.Context) {
-		ui.Box(c).Fill().Background(ui.Hex("#ffffff")).Children(func() { e.canvas(c, e.a) })
+	img := ui.Render(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Hex("#ffffff"))).Children(func() { e.canvas(e.a) })
 	}, int(w), int(h), scale)
 	var b bytes.Buffer
 	if err := png.Encode(&b, img); err != nil {

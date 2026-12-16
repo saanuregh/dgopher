@@ -101,7 +101,7 @@ func TestCancelQueryWaitsForTheEditor(t *testing.T) {
 	a := newFakeQueryHost(t)
 	a.Settings().Vim = true
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.view, 1000, 700)
 	q := New(a, cn, "", "q", "select 1")
 	q.Editor.Select(0, 0)
 	a.AddTab(q)
@@ -138,6 +138,7 @@ func TestStopShowsStopping(t *testing.T) {
 	cancelled := 0
 	q.Running, q.cancel = true, func() { cancelled++ }
 	q.StartedAt = q.a.Now().Add(-10 * 1e9)
+	q.bumpRun()
 	tt.Frame()
 	if err := tt.Click("Stop"); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
@@ -147,6 +148,7 @@ func TestStopShowsStopping(t *testing.T) {
 		t.Fatalf("cancelled %d, shown %q", cancelled, tt.Texts())
 	}
 	q.Running, q.cancel = false, nil
+	q.bumpRun()
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("Run") || tt.HasText("Stopping…") {
@@ -295,7 +297,7 @@ func TestClosedTabIgnoresAsyncCallbacksAndAbortsAdopt(t *testing.T) {
 	testutil.WaitFor(t, tt2, "prod askStep confirm", func() bool { return a2.Confirm != nil })
 	r := a2.Confirm
 	q2.stop()
-	testutil.WaitFor(t, tt2, "run stops and dismisses confirm", func() bool { return !q2.Running && !r.Open && r.Answered })
+	testutil.WaitFor(t, tt2, "run stops and dismisses confirm", func() bool { return !q2.Running && !r.Open.Peek() && r.Answered })
 	if got := namesIn(t, cfgProd); !slices.Equal(got, []string{"ann", "bob", "cy"}) {
 		t.Fatalf("stopped prod run mutated database: %q", got)
 	}
@@ -350,7 +352,8 @@ func TestPlanAndChangeGuardSnapshotConfig(t *testing.T) {
 		t.Fatalf("askStep title = %q, want snapshotted name lite", askReq.Title)
 	}
 	a.Confirm = nil
-	askReq.Open, askReq.Answered = false, true
+	askReq.Answered = true
+	askReq.Open.Set(false)
 	askReq.OnConfirm()
 
 	// Now changeGuard runs and asks to commit the 2 changed rows (> limit 1).
@@ -363,7 +366,8 @@ func TestPlanAndChangeGuardSnapshotConfig(t *testing.T) {
 		t.Fatalf("askCommit title = %q, want snapshotted name lite", commitReq.Title)
 	}
 	a.Confirm = nil
-	commitReq.Open, commitReq.Answered = false, true
+	commitReq.Answered = true
+	commitReq.Open.Set(false)
 	commitReq.OnCancel()
 	testutil.WaitFor(t, tt, "rollback finishes", func() bool { return !q.Running })
 }

@@ -27,12 +27,13 @@ func TestCollectionRefusesDiscardAndFindWhileSaving(t *testing.T) {
 	cn := h.AddConn(cfg)
 	ct := NewCollection(h, cn, "shop", "orders")
 	h.AddTab(ct)
-	tt := ui.NewTester(h.View, 1360, 820)
+	tt := testutil.NewTester(t, h.View, 1360, 820)
 
 	ct.read = []bson.Raw{rawDoc(t, bson.D{{Key: "_id", Value: int32(1)}, {Key: "status", Value: "open"}})}
 	ct.readVer++
 	ct.edits.edit(ct.read, 0, rawDoc(t, bson.D{{Key: "_id", Value: int32(1)}, {Key: "status", Value: "paid"}}))
 	ct.loadErr, ct.saving = "", true
+	ct.bump()
 	tt.Frame()
 
 	refused := func(what string, do func()) {
@@ -55,7 +56,7 @@ func TestCollectionRefusesDiscardAndFindWhileSaving(t *testing.T) {
 	refused("the Discard key", func() { tt.Key(ui.Cmd, ui.KeyR) })
 	refused("the Refresh key", func() { tt.Key(0, ui.KeyF5) })
 	refused("Enter in the filter", func() {
-		*h.FocusWant() = host.FocusFilter
+		h.RequestFocus(host.FocusFilter)
 		tt.Frame()
 		if !tt.Focused("FILTER") {
 			t.Fatal("the filter is not focused")
@@ -75,6 +76,7 @@ func TestCollectionRefusesDiscardAndFindWhileSaving(t *testing.T) {
 	}
 
 	ct.saving = false
+	ct.bump()
 	ct.Discard()
 	if ct.edits.count() != 0 {
 		t.Error("Discard after the save did not drop the changes")
@@ -90,22 +92,23 @@ func TestCollectionRefusesEditsWhileReadingAndReadsWhileSaving(t *testing.T) {
 	cn := h.AddConn(offlineConfig(t))
 	ct := NewCollection(h, cn, "shop", "orders")
 	h.AddTab(ct)
-	tt := ui.NewTester(h.View, 1360, 820)
+	tt := testutil.NewTester(t, h.View, 1360, 820)
 	ct.read = []bson.Raw{rawDoc(t, bson.D{{Key: "_id", Value: int32(1)}, {Key: "status", Value: "open"}})}
 	ct.readVer++
 	ct.edits.edit(ct.read, 0, rawDoc(t, bson.D{{Key: "_id", Value: int32(1)}, {Key: "status", Value: "paid"}}))
 	ct.loadErr, ct.loading = "", true
+	ct.bump()
 	tt.Frame()
 
 	ct.Save()
 	if h.Confirm != nil || len(h.Errors) != 1 || h.Errors[0] != "Not saved: "+beingRead {
 		t.Errorf("Save while reading: confirm %v, errors %q", h.Confirm, h.Errors)
 	}
-	ct.view.grid.SelRow = 0
+	ct.view.grid.SetSelRow(&ct.view.src, 0)
 	for what, edit := range map[string]func(){
 		"delete": ct.deleteChosen,
 		"insert": func() { ct.openInsert(bson.D{{Key: "n", Value: int32(1)}}); ct.keepInsert() },
-		"field":  func() { ct.openFieldEdit(0, "status"); ct.field.text = `"x"`; ct.keepField(false) },
+		"field":  func() { ct.openFieldEdit(0, "status"); ct.field.Peek().text.Set(`"x"`); ct.keepField(false) },
 	} {
 		toasts := len(h.Toasts)
 		edit()
@@ -115,6 +118,7 @@ func TestCollectionRefusesEditsWhileReadingAndReadsWhileSaving(t *testing.T) {
 	}
 
 	ct.loading, ct.saving, ct.cursor, ct.done = false, true, &db.DocCursor{}, false
+	ct.bump()
 	tt.Frame()
 	for what, read := range map[string]func(){"Load More": ct.LoadMore, "Fetch All": ct.FetchAll} {
 		toasts := len(h.Toasts)
@@ -131,6 +135,7 @@ func TestCollectionRefusesEditsWhileReadingAndReadsWhileSaving(t *testing.T) {
 		}
 	}
 	ct.saving, ct.cursor = false, nil
+	ct.bump()
 }
 
 // Pressing FocusFilter while the filter box already has focus still consumes
@@ -140,19 +145,19 @@ func TestCollectionFocusFilterWhenAlreadyFocused(t *testing.T) {
 	cn := h.AddConn(offlineConfig(t))
 	ct := NewCollection(h, cn, "shop", "orders")
 	h.AddTab(ct)
-	tt := ui.NewTester(h.View, 1360, 820)
+	tt := testutil.NewTester(t, h.View, 1360, 820)
 	tt.Frame()
 
-	*h.FocusWant() = host.FocusFilter
+	h.RequestFocus(host.FocusFilter)
 	tt.Frame()
-	if !tt.Focused("FILTER") || *h.FocusWant() != host.FocusNone {
-		t.Fatalf("first FocusFilter: focused=%v want=%q", tt.Focused("FILTER"), *h.FocusWant())
+	if !tt.Focused("FILTER") || h.FocusRequest().Target != host.FocusNone {
+		t.Fatalf("first FocusFilter: focused=%v want=%q", tt.Focused("FILTER"), h.FocusRequest().Target)
 	}
 
-	*h.FocusWant() = host.FocusFilter
+	h.RequestFocus(host.FocusFilter)
 	tt.Frame()
-	if *h.FocusWant() != host.FocusNone {
-		t.Fatalf("second FocusFilter while already focused left focusWant=%q", *h.FocusWant())
+	if h.FocusRequest().Target != host.FocusNone {
+		t.Fatalf("second FocusFilter while already focused left focusWant=%q", h.FocusRequest().Target)
 	}
 	if !tt.Focused("FILTER") {
 		t.Fatal("filter lost focus")
@@ -178,7 +183,7 @@ func TestCollectionLoadMoreShiftsInsertedDetailAndDiscardClears(t *testing.T) {
 	cn := h.AddConn(offlineConfig(t))
 	ct := NewCollection(h, cn, "shop", "orders")
 	h.AddTab(ct)
-	tt := ui.NewTester(h.View, 1360, 820)
+	tt := testutil.NewTester(t, h.View, 1360, 820)
 
 	doc1 := rawDoc(t, bson.D{{Key: "_id", Value: int32(1)}, {Key: "status", Value: "read-1"}})
 	doc2 := rawDoc(t, bson.D{{Key: "_id", Value: int32(2)}, {Key: "status", Value: "read-2"}})
@@ -193,17 +198,18 @@ func TestCollectionLoadMoreShiftsInsertedDetailAndDiscardClears(t *testing.T) {
 	t.Cleanup(func() { ct.cursor = nil })
 	ct.edits.inserted = []bson.Raw{ins}
 	ct.edits.gen++
+	ct.bump()
 
 	// Open the inserted document (index 2) in JSON detail mode and select it in the grid.
 	ct.showDetail(2)
-	ct.detailJSON = true
+	ct.detailJSON.Set(true)
 	ct.openFieldEdit(2, "status")
 	ct.view.tree.flipped = map[string]bool{"2": true, "2\x00status": true, "1": true}
 	tt.Frame()
-	ct.view.grid.SelRow = 2
+	ct.view.grid.SetSelRow(&ct.view.src, 2)
 
 	unsaved := `{ _id: 99, status: "edited-draft" }`
-	ct.detailText = unsaved
+	ct.detailText.Set(unsaved)
 	tt.Frame()
 
 	// LoadMore brings two more server documents ahead of the pending insert.
@@ -214,8 +220,8 @@ func TestCollectionLoadMoreShiftsInsertedDetailAndDiscardClears(t *testing.T) {
 	testutil.WaitFor(t, tt, "LoadMore", func() bool { return !ct.loading && len(ct.read) == 4 })
 	tt.Frame()
 
-	if ct.detail != 4 {
-		t.Fatalf("ct.detail = %d after LoadMore, want 4", ct.detail)
+	if ct.detail.Peek() != 4 {
+		t.Fatalf("ct.detail = %d after LoadMore, want 4", ct.detail.Peek())
 	}
 	if got := ct.view.chosen(); got != 4 {
 		t.Fatalf("ct.view.chosen() = %d after LoadMore, want 4", got)
@@ -223,18 +229,18 @@ func TestCollectionLoadMoreShiftsInsertedDetailAndDiscardClears(t *testing.T) {
 	if got := ct.view.grid.SelectedRows(&ct.view.src); len(got) != 1 || got[0] != 4 {
 		t.Fatalf("SelectedRows = %v after LoadMore, want [4]", got)
 	}
-	if ct.detailText != unsaved {
-		t.Fatalf("unsaved detailText was overwritten after LoadMore: %q", ct.detailText)
+	if ct.detailText.Peek() != unsaved {
+		t.Fatalf("unsaved detailText was overwritten after LoadMore: %q", ct.detailText.Peek())
 	}
-	if ct.field == nil || ct.field.place != 4 {
-		t.Fatalf("ct.field.place = %v after LoadMore, want 4", ct.field)
+	if f := ct.field.Peek(); f == nil || f.place != 4 {
+		t.Fatalf("ct.field.place = %v after LoadMore, want 4", f)
 	}
 	if !ct.view.tree.flipped["4"] || !ct.view.tree.flipped["4\x00status"] || ct.view.tree.flipped["2"] || !ct.view.tree.flipped["1"] {
 		t.Fatalf("tree.flipped not shifted properly: %v", ct.view.tree.flipped)
 	}
 
 	// Keeping detail changes updates the inserted doc, NOT ct.read[2] (doc3).
-	ct.keepDetail(ct.detail)
+	ct.keepDetail(ct.detail.Peek())
 	tt.Frame()
 	if got := ct.edits.changed[2]; got != nil {
 		t.Fatalf("LoadMore shift bug: Keep Changes overwrote read[2] instead of inserted doc")
@@ -245,11 +251,11 @@ func TestCollectionLoadMoreShiftsInsertedDetailAndDiscardClears(t *testing.T) {
 
 	// Discard drops pending inserts and must clear stale detail, field, and grid selection pointing at them.
 	ct.Discard()
-	if ct.detail != -1 {
-		t.Fatalf("Discard left stale ct.detail = %d, want -1", ct.detail)
+	if ct.detail.Peek() != -1 {
+		t.Fatalf("Discard left stale ct.detail = %d, want -1", ct.detail.Peek())
 	}
-	if ct.field != nil {
-		t.Fatalf("Discard left stale ct.field = %+v, want nil", ct.field)
+	if ct.field.Peek() != nil {
+		t.Fatalf("Discard left stale ct.field = %+v, want nil", ct.field.Peek())
 	}
 	if got := ct.view.chosen(); got >= len(ct.read) {
 		t.Fatalf("Discard left stale ct.view.chosen() = %d (len(read)=%d)", got, len(ct.read))
@@ -261,8 +267,8 @@ func TestCollectionLoadMoreShiftsInsertedDetailAndDiscardClears(t *testing.T) {
 	ins2 := rawDoc(t, bson.D{{Key: "_id", Value: int32(102)}, {Key: "status", Value: "ins2"}})
 	ct.edits.inserted = []bson.Raw{ins1, ins2}
 	ct.edits.gen++
-	ct.view.set(ct.shownDocs(), ct.shownKey[0]<<32|ct.shownKey[1])
-	ct.view.grid.SelRow = len(ct.read) // index 4 (ins1)
+	ct.bump()
+	ct.view.grid.SetSelRow(&ct.view.src, len(ct.read)) // index 4 (ins1)
 	tt.Frame()
 	ct.deleteChosen()
 	if len(ct.edits.inserted) != 1 || ct.edits.inserted[0].Lookup("status").StringValue() != "ins2" {
@@ -277,9 +283,9 @@ func TestCollectionLoadMoreShiftsInsertedDetailAndDiscardClears(t *testing.T) {
 	// row matches the filter, or to the last visible read row < len(read)).
 	ct.edits.inserted = []bson.Raw{ins1, ins2}
 	ct.edits.gen++
-	ct.view.grid.Filter = "ins"
-	ct.view.set(ct.shownDocs(), ct.shownKey[0]<<32|ct.shownKey[1])
-	ct.view.grid.SelRow = 0 // first filtered view row -> ins1 (data index 4)
+	ct.view.grid.Filter.Set("ins")
+	ct.bump()
+	ct.view.grid.SetSelRow(&ct.view.src, 0) // first filtered view row -> ins1 (data index 4)
 	tt.Frame()
 	ct.deleteChosen()
 	if got := ct.view.chosen(); got != -1 {
@@ -295,8 +301,8 @@ func TestCollectionLoadMoreShiftsInsertedDetailAndDiscardClears(t *testing.T) {
 	ct.readVer++
 	ct.edits.inserted = []bson.Raw{ins1, ins2}
 	ct.edits.gen++
-	ct.view.set(ct.shownDocs(), ct.shownKey[0]<<32|ct.shownKey[1])
-	ct.view.grid.SelRow = 1 // filtered view order [0, 4, 5] -> ins1 (data index 4)
+	ct.bump()
+	ct.view.grid.SetSelRow(&ct.view.src, 1) // filtered view order [0, 4, 5] -> ins1 (data index 4)
 	tt.Frame()
 	ct.deleteChosen()
 	if got := ct.view.chosen(); got != 0 {
@@ -316,8 +322,8 @@ func TestDocTreeCapsCollapsedRoots(t *testing.T) {
 	var tree docTree
 	tree.flipped = map[string]bool{"0": true} // collapse root 0 too so all roots are collapsed
 	var truncated bool
-	tt := ui.NewTester(func(c *ui.Context) {
-		truncated = tree.view(c, roots, treeLines)
+	tt := testutil.NewTester(t, func() {
+		truncated = tree.view(roots, treeLines)
 	}, 800, 600)
 	tt.Frame()
 
@@ -349,8 +355,8 @@ func TestDocTreeCapsCollapsedRoots(t *testing.T) {
 	arrDoc := rawDoc(t, bson.D{{Key: "items", Value: bigArr}})
 	var arrTree docTree
 	var arrTruncated bool
-	ttArr := ui.NewTester(func(c *ui.Context) {
-		arrTruncated = arrTree.view(c, []treeRoot{{label: "Document 1", doc: arrDoc}}, 50)
+	ttArr := testutil.NewTester(t, func() {
+		arrTruncated = arrTree.view([]treeRoot{{label: "Document 1", doc: arrDoc}}, 50)
 	}, 800, 600)
 	ttArr.Frame()
 	if !arrTruncated {

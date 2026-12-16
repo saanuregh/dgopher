@@ -28,9 +28,9 @@ func (v *Viewer) cellMenu(m *ui.Menu, row, col int) {
 	}
 	if fk, ok := v.refOf(col); ok && v.grid.edits != nil && v.grid.columnReadOnly(col) == "" {
 		m.Separator()
-		if keymap.Item(m.Item("Choose from "+fk.RefTable+"…"), keymap.PickReference).Chosen() {
+		keymap.Item(m.Item("Choose from "+fk.RefTable+"…"), keymap.PickReference).OnClick(func() {
 			v.openRefPicker(row, col, fk)
-		}
+		})
 	}
 	if row >= len(v.src.Rows) {
 		return
@@ -43,10 +43,10 @@ func (v *Viewer) cellMenu(m *ui.Menu, row, col int) {
 		for _, fk := range v.fks {
 			if len(fk.Columns) == 1 && fk.Columns[0] == name && value != nil && len(fk.RefColumns) == 1 {
 				found = true
-				if m.Item("Go to Referenced Row in " + fk.RefTable).Chosen() {
+				m.Item("Go to Referenced Row in " + fk.RefTable).OnClick(func() {
 					where := v.dialect().Quote(fk.RefColumns[0]) + " = " + db.Literal(v.source.Conn.Config.Engine, value)
 					v.openRefWhere(fk, where)
-				}
+				})
 			}
 		}
 		if v.refs == nil {
@@ -60,9 +60,9 @@ func (v *Viewer) cellMenu(m *ui.Menu, row, col int) {
 				continue
 			}
 			found = true
-			if m.Item("Rows of " + r.Table + " Referring Here").Chosen() {
+			m.Item("Rows of " + r.Table + " Referring Here").OnClick(func() {
 				v.openTableWhere(r.Schema, r.Table, where)
-			}
+			})
 		}
 		if !found && v.fkErr != "" {
 			m.Item("Couldn't read foreign keys: " + widgets.OneLine(widgets.FirstLine(v.fkErr), 120)).Disabled(true)
@@ -72,17 +72,18 @@ func (v *Viewer) cellMenu(m *ui.Menu, row, col int) {
 	})
 	if v.source.Table.Kind == db.KindTable && !v.source.Conn.Config.ReadOnly {
 		m.Submenu("Logical Structure", func(m *ui.Menu) {
-			if m.Item("Virtual Key…").Chosen() {
+			m.Item("Virtual Key…").OnClick(func() {
 				openKeyForm(v.a, v)
-			}
+			})
 		})
 	}
 	m.Submenu("Generate SQL", func(m *ui.Menu) {
 		rows := v.selectedReadRows()
 		for _, kind := range []struct{ id, label string }{{"select", "SELECT by Key"}, {"insert", "INSERT"}, {"update", "UPDATE"}, {"delete", "DELETE"}} {
-			if widgets.MenuItem(m.Item(kind.label), widgets.When(len(rows) == 0, "Select a saved row first")).Chosen() {
-				showSQL(v.a, kind.label+" of "+v.source.Table.Name, v.tableStatements().Rows(kind.id, v.src.Cols, lists.Map(rows, func(r int) []any { return v.src.Rows[r] })), v.source.Conn, v.source.Database)
-			}
+			k := kind
+			widgets.MenuItem(m.Item(k.label), widgets.When(len(rows) == 0, "Select a saved row first")).OnClick(func() {
+				showSQL(v.a, k.label+" of "+v.source.Table.Name, v.tableStatements().Rows(k.id, v.src.Cols, lists.Map(rows, func(r int) []any { return v.src.Rows[r] })), v.source.Conn, v.source.Database)
+			})
 		}
 		m.Separator()
 		for _, kind := range []struct{ id, label string }{{"select", "Table: SELECT"}, {"insert", "Table: INSERT"}, {"update", "Table: UPDATE"},
@@ -90,15 +91,15 @@ func (v *Viewer) cellMenu(m *ui.Menu, row, col int) {
 			if kind.id == "join" && len(v.fks) == 0 {
 				continue
 			}
-			if m.Item(kind.label).Chosen() {
+			m.Item(kind.label).OnClick(func() {
 				showSQL(v.a, kind.label+" of "+v.source.Table.Name, v.tableStatements().Template(kind.id, v.src.Cols, v.fks), v.source.Conn, v.source.Database)
-			}
+			})
 		}
 		if v.source.ShowDDL != nil {
 			m.Separator()
-			if m.Item("DDL").Chosen() {
+			m.Item("DDL").OnClick(func() {
 				v.source.ShowDDL()
-			}
+			})
 		}
 	})
 
@@ -188,7 +189,10 @@ func (v *Viewer) openRefWhere(fk db.ForeignKey, where string) {
 func (v *Viewer) filterActiveRef(where string) {
 	if rt, ok := v.a.ActiveTab().(*TableTab); ok && rt.view != v {
 		rv := rt.view
-		rv.where, rv.whereIn, rv.typedWhere, rv.menuFilters, rv.count = where, where, where, nil, -1
+		rv.where, rv.typedWhere, rv.menuFilters, rv.count = where, where, nil, -1
+		rv.whereIn.Set(where)
+		rv.grid.bumpFilter()
+		rv.bump()
 		if rv.columns != nil {
 			rv.RequestReload()
 		}
@@ -211,10 +215,11 @@ func (v *Viewer) openRef(fk db.ForeignKey) {
 // Alt+Space does in DBeaver.
 func (v *Viewer) followKey() {
 	order := v.grid.ViewOrder(&v.src)
-	if v.grid.SelRow < 0 || v.grid.SelRow >= len(order) || order[v.grid.SelRow] >= len(v.src.Rows) {
+	sel := v.grid.selRowPeek()
+	if sel < 0 || sel >= len(order) || order[sel] >= len(v.src.Rows) {
 		return
 	}
-	row, col := order[v.grid.SelRow], v.grid.selCol
+	row, col := order[sel], v.grid.selColPeek()
 	value := v.src.Rows[row][col]
 	for _, fk := range v.fks {
 		if len(fk.Columns) == 1 && fk.Columns[0] == v.tableName(col) && value != nil && len(fk.RefColumns) == 1 {

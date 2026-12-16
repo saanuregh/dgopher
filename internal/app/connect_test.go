@@ -53,7 +53,7 @@ func silentPostgres(t *testing.T) db.Config {
 func TestDisconnectWhileConnectingDropsWaiters(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, silentPostgres(t))
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	ran := false
 	a.Connect(cn, func() { ran = true })
 	if cn.Status != connection.StatusConnecting {
@@ -80,7 +80,6 @@ func slowConnect(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn) {
 	testutil.WaitFor(t, tt, "connecting", func() bool { return a.connecting[cn] != nil })
 	tt.Frame()
 	a.connecting[cn].started = time.Now().Add(-3 * time.Second)
-	a.jobs.busySince = time.Now().Add(-3 * time.Second)
 	tt.Frame()
 	tt.Advance(time.Second) // Cancel come in
 }
@@ -112,7 +111,7 @@ func TestConnectCancel(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, silentPostgres(t))
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	slowConnect(t, a, tt, cn)
 	if !tt.HasText("Working") || !tt.HasText("connecting…") {
 		t.Fatalf("the status bar shows no work: %q", tt.Texts())
@@ -128,12 +127,12 @@ func TestConnectCancelFromNavigator(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, silentPostgres(t))
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	slowConnect(t, a, tt, cn)
 	if err := tt.RightClick("silent"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("Cancel Connecting"); err != nil {
+	if err := chooseMenuItem(tt, "Cancel Connecting"); err != nil {
 		t.Fatalf("%v; menu %q", err, tt.Menu())
 	}
 	tt.Frame()
@@ -145,7 +144,7 @@ func TestConnectCancelFromEditor(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, silentPostgres(t))
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	slowConnect(t, a, tt, cn)
 	// As an editor restored with the workspace, open before its connection.
 	a.AddTab(query.New(a, cn, "", "query", "select 1"))
@@ -168,7 +167,7 @@ func TestEditorConnectTurnsToDisconnect(t *testing.T) {
 	a := newTestApp(t)
 	// DuckDB, whose editor has a schema menu once connected.
 	cn := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1100, 400)
+	tt := testutil.NewTester(t, a.viewMain, 1100, 400)
 	q := query.New(a, cn, "", "query", "SELECT 1;")
 	a.AddTab(q)
 	tt.Frame()
@@ -190,8 +189,8 @@ func TestEditorConnectTurnsToDisconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if cn.Status != connection.StatusIdle || a.current.tabs().Len() != 1 || a.current.tabs().At(0) != q || !hasExact(tt, "Connect") {
-		t.Fatalf("after Disconnect: %v, %d tabs, %q", cn.Status, a.current.tabs().Len(), tt.Texts())
+	if cn.Status != connection.StatusIdle || a.focusedWindow().tabs().Len() != 1 || a.focusedWindow().tabs().At(0) != q || !hasExact(tt, "Connect") {
+		t.Fatalf("after Disconnect: %v, %d tabs, %q", cn.Status, a.focusedWindow().tabs().Len(), tt.Texts())
 	}
 }
 
@@ -202,22 +201,23 @@ func TestSwitchConnection(t *testing.T) {
 	a := newTestApp(t)
 	alpha := addConn(a, db.Config{ID: "alpha", Name: "alpha", Engine: db.SQLite, Database: ":memory:"})
 	beta := addConn(a, db.Config{ID: "beta", Name: "beta", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.NewQueryTab(alpha, "", "SELECT 1;")
 	testutil.WaitFor(t, tt, "the editor", func() bool { _, ok := a.ActiveTab().(*query.Tab); return ok })
 	a.NewQueryTab(alpha, "", "SELECT 2;")
-	testutil.WaitFor(t, tt, "the second editor", func() bool { return a.current.tabs().Len() == 2 })
-	q := a.current.tabs().At(0).(*query.Tab)
-	a.current.tabs().SelectAt(0)
+	w := a.focusedWindow()
+	testutil.WaitFor(t, tt, "the second editor", func() bool { return w.tabs().Len() == 2 })
+	q := w.tabs().At(0).(*query.Tab)
+	w.tabs().SelectAt(0)
 	q.Editor.SetText(strings.Replace(q.Editor.Text(), "connection: alpha", "connection: beta", 1))
 	tt.Frame()
 	if err := tt.Click("Switch to beta"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	nq, ok := a.current.tabs().At(0).(*query.Tab)
-	if !ok || nq == q || nq.Conn != beta || nq.Path != q.Path || a.current.tabs().ActiveIndex() != 0 || a.current.tabs().Len() != 2 {
-		t.Fatalf("after switching: %v %v", ok, a.current.tabs().Tabs())
+	nq, ok := w.tabs().At(0).(*query.Tab)
+	if !ok || nq == q || nq.Conn != beta || nq.Path != q.Path || w.tabs().ActiveIndex() != 0 || w.tabs().Len() != 2 {
+		t.Fatalf("after switching: %v %v", ok, w.tabs().Tabs())
 	}
 	if data, _ := os.ReadFile(q.Path); string(data) != nq.Editor.Text() || !strings.HasPrefix(nq.Editor.Text(), "-- connection: beta") {
 		t.Fatalf("the file holds %q, the editor %q", data, nq.Editor.Text())
@@ -235,7 +235,7 @@ func TestSharedConnectionAsksBeforeConnecting(t *testing.T) {
 	file := writeSQL(t, "shared.sqlite", "")
 	cn := addConn(a, db.Config{ID: "s", Name: "shared", Engine: db.SQLite, Database: file})
 	a.settings.TrustedShared = nil // as if it arrived in a pull
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.Connect(cn, nil)
 	if asked(a, stepAgree) == nil || cn.Status != connection.StatusIdle {
 		t.Fatalf("connected without asking: status %v", cn.Status)
@@ -263,7 +263,7 @@ func TestLateConnectIsDropped(t *testing.T) {
 	a := newTestApp(t)
 	file := writeSQL(t, "late.sqlite", "")
 	cn := addConn(a, db.Config{ID: "late", Name: "late", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.Connect(cn, nil)
 	a.disconnect(cn) // before the connect's result is applied
 	time.Sleep(300 * time.Millisecond)
@@ -286,7 +286,7 @@ func TestAutoConnectAtStart(t *testing.T) {
 	a.saveProject(a.projects[0])
 
 	b := startApp(t, st)
-	tt := testutil.NewTester(b.view, 1000, 700)
+	tt := testutil.NewTester(t, b.viewMain, 1000, 700)
 	auto, lazy := b.connByID(b.projects[0].Prefix+"lite"), b.connByID(b.projects[0].Prefix+"lazy")
 	testutil.WaitFor(t, tt, "the auto-connect", func() bool { return auto.Status == connection.StatusConnected })
 	if lazy.Status != connection.StatusIdle {
@@ -303,7 +303,7 @@ func TestAutoConnectAtStartFailsQuietly(t *testing.T) {
 	a.saveProject(a.projects[0])
 
 	b := startApp(t, st)
-	tt := testutil.NewTester(b.view, 1000, 700)
+	tt := testutil.NewTester(t, b.viewMain, 1000, 700)
 	cn := b.connByID(b.projects[0].Prefix + "pg")
 	testutil.WaitFor(t, tt, "the failed auto-connect", func() bool { return cn.Status == connection.StatusFailed })
 	tt.Frame()

@@ -9,6 +9,7 @@ import (
 	"dgopher/internal/project"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -51,77 +52,90 @@ func setVirtualKey(a Host, v *Viewer, cols []string) error {
 		return err
 	}
 	v.bindColumns()
+	v.syncReadOnly()
+	v.bump()
+	v.grid.Refresh(&v.src)
 	a.Record(&v.source.Conn.Config, audit.Event{Kind: audit.KindConfig, Detail: fmt.Sprintf("virtual key of %s.%s: %v", v.source.Table.Schema, v.source.Table.Name, cols)})
 	return nil
 }
 
 // keyForm chooses the columns of a virtual key.
 type keyForm struct {
-	open    bool
+	open    *ui.Signal[bool]
 	v       *Viewer
-	on      []bool
-	err     string
+	on      []*ui.Signal[bool]
+	err     *ui.Signal[string]
 	dismiss widgets.DismissGuard
 }
 
 func openKeyForm(a Host, v *Viewer) {
-	f := &keyForm{open: true, v: v, on: make([]bool, len(v.columns))}
+	f := &keyForm{open: ui.NewSignal(true), v: v, on: make([]*ui.Signal[bool], len(v.columns)), err: ui.NewSignal("")}
 	cur, _, _ := v.keyColumns()
 	for i, c := range v.columns {
-		f.on[i] = slices.Contains(cur, c.Name)
+		f.on[i] = ui.NewSignal(slices.Contains(cur, c.Name))
 	}
-	a.Dialogs().keyForm = f
+	a.Dialogs().keyForm.set(f)
 }
 
-func keyFormView(a Host, c *ui.Context) {
-	f := a.Dialogs().keyForm
-	pal := widgets.PaletteOf(c)
-	dlg := widgets.Modal(c, &f.open, widgets.DialogSmall, func() {
-		ui.Column(c).Gap(10).Children(func() {
-			widgets.DialogTitle(c, "Virtual Key of "+f.v.source.Table.Name)
-			ui.Text(c, "Choose the columns whose values tell each row apart. The key is kept in "+project.File+" for the team; each change must still match exactly one row.").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			ui.Scroll(c).MaxHeight(300).Children(func() {
-				ui.Column(c).Gap(4).Children(func() {
+func (f *keyForm) inputs() []bool {
+	out := make([]bool, len(f.on))
+	for i, s := range f.on {
+		out[i] = s.Peek()
+	}
+	return out
+}
+
+func keyFormView(a Host, f *keyForm) {
+	widgets.Modal(f.open, widgets.DialogSmall, func() {
+		ui.Column().Style(s.Gap(10)).Children(func() {
+			widgets.DialogTitle("Virtual Key of " + f.v.source.Table.Name)
+			ui.Text("Choose the columns whose values tell each row apart. The key is kept in "+project.File+" for the team; each change must still match exactly one row.").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+			ui.ScrollView().Style(s.MaxHeight(300)).Children(func() {
+				ui.Column().Style(s.Gap(4)).Children(func() {
 					for i, col := range f.v.columns {
-						ui.Checkbox(c, &f.on[i], col.Name+"  "+col.Type)
+						ui.Checkbox(f.on[i], col.Name+"  "+col.Type)
 					}
 				})
 			})
-			if f.err != "" {
-				widgets.FormError(c, f.err)
-			}
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c, "Remove the Key").Clicked() {
+			ui.Show(func() bool { return f.err.Get() != "" }, func() {
+				ui.Dynamic(func() {
+					widgets.FormError(f.err.Get())
+				})
+			})
+			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+				ui.Button("Remove the Key").OnClick(func() {
 					if err := setVirtualKey(a, f.v, nil); err != nil {
-						f.err = err.Error()
+						f.err.Set(err.Error())
 						return
 					}
-					f.open = false
-				}
-				ui.Spacer(c)
-				if ui.Button(c, "Cancel").Clicked() {
-					f.open = false
-				}
-				if widgets.Activated(c, ui.PrimaryButton(c, "Save")) {
+					f.dismiss.AllowClose()
+					f.open.Set(false)
+				})
+				ui.Spacer()
+				ui.Button("Cancel").OnClick(func() {
+					f.dismiss.AllowClose()
+					f.open.Set(false)
+				})
+				widgets.OnConfirm(ui.PrimaryButton("Save"), func() {
 					var cols []string
 					for i, on := range f.on {
-						if on {
+						if on.Peek() {
 							cols = append(cols, f.v.columns[i].Name)
 						}
 					}
 					if len(cols) == 0 {
-						f.err = "Choose at least one column."
+						f.err.Set("Choose at least one column.")
 						return
 					}
 					if err := setVirtualKey(a, f.v, cols); err != nil {
-						f.err = err.Error()
+						f.err.Set(err.Error())
 						return
 					}
-					f.open = false
-				}
+					f.dismiss.AllowClose()
+					f.open.Set(false)
+				})
 			})
 		})
 	})
-	f.dismiss.Keep(c, dlg, &f.open, f.on, false)
-	dropClosed(&a.Dialogs().keyForm, f, f.open)
+	f.dismiss.Keep(f.open, func() any { return f.inputs() }, nil)
 }

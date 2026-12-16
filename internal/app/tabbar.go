@@ -6,222 +6,297 @@ import (
 	"time"
 
 	"dgopher/internal/keymap"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/panes"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
+
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// tabBarFrame is what one frame of a group's tab bar gathers as it draws
-// the tabs, acted on after they are drawn.
-type tabBarFrame struct {
-	g            *panes.Group
-	w            *window
-	height       float32
-	focusedGroup bool
-	// titles counts the tabs of each title.
-	titles    map[string]int
-	closed    widgets.Tab
-	dropped   *tabDrag // and where to, after the tabs are drawn
-	droppedAt int
-}
-
-func (a *App) tabBar(c *ui.Context, g *panes.Group) {
-	w := a.current
+func (a *App) tabBar(w *window, g *panes.Group) {
 	l := &g.Tabs
-	f := &tabBarFrame{g: g, w: w, height: barHeight(c), focusedGroup: w.panes.Focused() == g}
 	// A tab names its connection under its title only where another
 	// shares the title, as two query-1.sql: its dot and tooltip say it
 	// otherwise, and the status bar for the one in front.
-	f.titles = map[string]int{}
-	for _, tb := range l.All() {
-		f.titles[tb.Title()]++
-	}
-	ui.ScrollHorizontal(c).TrackScroll(&g.TabScroll).Shrink(1).Children(func() {
-		ui.Row(c).AlignItems(ui.Stretch).Children(func() {
-			for i, tb := range l.All() {
-				a.tabItem(c, f, i, tb)
+	dupTitle := func(title string) bool {
+		n := 0
+		for _, tb := range l.Tabs() {
+			if tb.Title() == title {
+				n++
+				if n > 1 {
+					return true
+				}
 			}
+		}
+		return false
+	}
+	ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Shrink(1)).TrackScroll(g.TabScroll).Children(func() {
+		ui.Row().Style(style.Align(style.Stretch)).Children(func() {
+			ui.For(l.Tabs, func(tb widgets.Tab) widgets.Tab { return tb }, func(tb widgets.Tab) {
+				a.tabItem(w, g, tb, dupTitle)
+			})
 		})
 	})
-	if g.TabScroll.MaxX > 0 {
-		a.openTabsMenu(c, g)
-	}
-	if f.dropped != nil {
-		d, at := *f.dropped, f.droppedAt
-		a.Post(func() { a.moveTabToGroup(w, d.tab, g, at) })
-	}
-	if f.closed != nil {
-		a.closeTabOf(f.closed)
-	}
+	ui.Show(func() bool { return g.TabScroll.MaxX() > 0 }, func() {
+		a.openTabsMenu(w, g)
+	})
 }
 
-// tabItem draws the tab tb, the i-th of the group.
-func (a *App) tabItem(c *ui.Context, f *tabBarFrame, i int, tb widgets.Tab) {
-	t := c.Theme()
-	pal := widgets.PaletteOf(c)
-	g, w := f.g, f.w
+// tabItem mounts the tab tb in group g of window w.
+func (a *App) tabItem(w *window, g *panes.Group, tb widgets.Tab, dupTitle func(string) bool) {
+	c := ui.Current()
 	l := &g.Tabs
-	on := i == l.ActiveIndex()
-	pinned := l.Pinned(tb)
-	groups := byConnection(tabPlaces(tb))
-	item := ui.ButtonBase(c.Key(tabKey(tb))).Padding(0, 6, 0, 12).Height(f.height).MaxWidth(260).Label(tb.Title()).
-		Drag(tabDrag{tb})
-	if at, ok := item.DragMissed(); ok && outsideWindow(c, at) {
-		a.Post(func() { a.tearOut(w, tb, at) })
-	}
-	if len(groups) > 0 {
-		item.Tooltip(placesTooltip(groups))
-	}
-	switch {
-	case on:
-		item.Background(t.Background)
-	case item.Hovered():
-		item.Background(pal.Hover)
-	}
-	if on && g.RevealTab {
-		item.ScrollIntoView()
-		g.RevealTab = false
-	}
-	hovered := item.Hovered()
-	item.Transition(tabMotion)
-	// A short line between two tabs in the back; the one in front
-	// stands out on its own.
-	if next := i + 1; !on && next < l.Len() && next != l.ActiveIndex() {
-		item.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			p.Fill(ui.Rect{X: r.X + r.W - 1, Y: r.Y + r.H/2 - 9, W: 1, H: 18}, t.Border, 0)
+	hovered := ui.NewSignal(false)
+	// dragSide is -1 for left drop indicator, +1 for right, 0 for none.
+	dragSide := ui.NewSignal(0)
+	isOn := func() bool { return l.Active() == tb }
+	isPinned := func() bool { return l.Pinned(tb) }
+
+	item := ui.ButtonBase().Key(tabKey(tb)).Style(
+		style.Padding(0, 6, 0, 12),
+		style.Height(func() float32 { return barHeightFor(c) }),
+		style.MaxWidth(260),
+		tabMotion,
+		style.Dynamic(func() style.Attr {
+			if isOn() {
+				return style.Background(style.Palette.Background)
+			}
+			return style.Hover(style.Background(widgets.PaletteFor(c).Hover))
+		}),
+	).Label(tb.Title).Drag(tabDrag{tb}).
+		OnHover(hovered.Set).
+		OnDragMissed(func(at ui.Point) {
+			if outsideWindow(c, at) {
+				a.Post(func() { a.tearOut(w, tb, at) })
+			}
+		}).
+		Tooltip(func() string {
+			groups := byConnection(tabPlaces(tb))
+			for _, grp := range groups {
+				a.TrackConn(grp.conn)
+			}
+			return placesTooltip(groups)
 		})
-	}
-	if on {
-		// The tab in front carries a line: in the accent where the
-		// keys go, gray in a group beside it. Its lighter
-		// background alone is too near the others' to find.
-		line := t.Accent
-		if !f.focusedGroup {
-			line = t.TextMuted.Alpha(0.5)
+
+	ui.Watch(func() bool { return isOn() && g.RevealTab.Get() }, func(reveal, _ bool) {
+		if reveal {
+			item.ScrollIntoView(ui.ScrollIntoViewOptions{})
+			g.RevealTab.Set(false)
 		}
-		item.DrawOver(func(p *ui.Painter, r ui.Rect) {
+	})
+
+	// Repaint the active indicator or separator whenever active tab, tab
+	// order, or group focus changes.
+	var showSep, showLine, focusedLine bool
+	ui.Effect(func() {
+		on := isOn()
+		i := l.Index(tb)
+		act := l.ActiveIndex()
+		n := l.Len()
+		showSep = !on && i >= 0 && i+1 < n && i+1 != act
+		showLine = on
+		focusedLine = w.panes.Focused() == g
+		item.Repaint()
+	})
+	item.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		th := p.Theme()
+		// A short line between two tabs in the back; the one in front
+		// stands out on its own.
+		if showSep {
+			p.Fill(ui.Rect{X: r.X + r.W - 1, Y: r.Y + r.H/2 - 9, W: 1, H: 18}, th.Border, 0)
+		}
+		if showLine {
+			// The tab in front carries a line: in the accent where the
+			// keys go, gray in a group beside it. Its lighter
+			// background alone is too near the others' to find.
+			line := th.Accent
+			if !focusedLine {
+				line = th.TextMuted.Alpha(0.5)
+			}
 			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 2}, line, 0)
-		})
-	}
+		}
+	})
+
 	// A tab dropped on another takes its place, which the side it
 	// comes from shows; from another group, it goes before it.
-	dragged, over := ui.DragOver[tabDrag](item)
-	over = over && dragged.tab != tb && (!l.Contains(dragged.tab) || l.Pinned(dragged.tab) == pinned)
-	if d, ok := ui.Drop[tabDrag](item); ok {
-		f.dropped, f.droppedAt = &d, i
+	canDrop := func(d tabDrag) bool {
+		return d.tab != tb && (!l.Contains(d.tab) || l.Pinned(d.tab) == l.Pinned(tb))
 	}
-	item.HandleInput(func(ev ui.InputEvent) bool { return a.closeOnMiddlePress(w, tb, ev) })
-	item.Children(func() {
-		if over {
-			bar := ui.Box(c).Absolute().Top(0).Bottom(0).Width(2).Background(t.Accent)
-			if at := l.Index(dragged.tab); at < 0 || at > i {
-				bar.Left(0)
-			} else {
-				bar.Right(0)
-			}
+	item.OnDragOver(func(d tabDrag, over bool) {
+		if !over || !canDrop(d) {
+			dragSide.Set(0)
+			return
 		}
-		ui.Row(c).Gap(7).Grow(1).Children(func() {
-			a.tabContents(c, f, tb, groups, on, hovered, pinned)
+		i := l.Index(tb)
+		if at := l.Index(d.tab); at < 0 || at > i {
+			dragSide.Set(-1)
+		} else {
+			dragSide.Set(1)
+		}
+	}).OnDrop(func(d tabDrag, _ ui.Point) {
+		dragSide.Set(0)
+		if !canDrop(d) {
+			return
+		}
+		if i := l.Index(tb); i >= 0 {
+			a.Post(func() { a.moveTabToGroup(w, d.tab, g, i) })
+		}
+	})
+
+	item.ObserveInput(func(ev ui.InputEvent) {
+		a.closeOnMiddlePress(w, tb, ev)
+	})
+	item.Children(func() {
+		ui.DynamicOn(dragSide.Get, func(side int) {
+			if side == 0 {
+				return
+			}
+			edge := style.Right(0)
+			if side < 0 {
+				edge = style.Left(0)
+			}
+			ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), edge, style.Width(2), style.Background(style.Palette.Accent))
+		})
+		ui.Row().Style(style.Gap(7), style.Grow(1)).Children(func() {
+			a.tabContents(g, tb, dupTitle, isOn, hovered, isPinned)
 		})
 	})
-	if item.Clicked() {
-		a.chooseTab(g, i)
-	}
-	item.ContextMenu(func(m *ui.Menu) { a.tabMenu(m, w, g, tb, i, on, &f.closed) })
+	item.OnClick(func() {
+		if i := l.Index(tb); i >= 0 {
+			a.chooseTab(w, g, i)
+		}
+	})
+	item.ContextMenu(func(m *ui.Menu) { a.tabMenu(m, w, g, tb) })
 }
 
-// tabContents draws inside a tab: its connections' dots, icon, title,
+// tabContents mounts inside a tab: its connections' dots, icon, title,
 // marks, and its pin or close button.
-func (a *App) tabContents(c *ui.Context, f *tabBarFrame, tb widgets.Tab, groups []connPlaces, on, hovered, pinned bool) {
-	t := c.Theme()
-	pal := widgets.PaletteOf(c)
-	l := &f.g.Tabs
-	if len(groups) > 0 {
-		tabDots(c, groups)
-	}
+func (a *App) tabContents(g *panes.Group, tb widgets.Tab, dupTitle func(string) bool, isOn func() bool, hovered *ui.Signal[bool], isPinned func() bool) {
+	c := ui.Current()
+	l := &g.Tabs
+	a.tabDotsView(tb)
+
 	ic := widgets.IconCode
 	if i, ok := tb.(widgets.Iconed); ok {
 		ic = i.Icon()
 	}
-	ui.Icon(c, ic).FontSize(widgets.IconSmall).TextColor(pal.Muted)
-	ui.Column(c).Shrink(1).Children(func() {
+	ui.Icon(ic).Style(style.FontSize(widgets.IconSmall), style.TextColor(widgets.MutedColor()))
+
+	ui.Column().Style(style.Shrink(1)).Children(func() {
 		// The one in front in the text's color, the others
 		// muted: the weight stays, so no tab moves as
 		// another comes in front.
-		txt := ui.Text(c, tb.Title()).SingleLine().FontSize(widgets.TextBody).FontWeight(500)
-		if !on && !hovered {
-			txt.TextColor(t.Text.Alpha(0.7))
+		ui.Text(tb.Title).Style(
+			style.SingleLine(true),
+			style.FontSize(widgets.TextBody),
+			style.FontWeight(500),
+			style.TextColor(func() style.Color {
+				if !isOn() && !hovered.Get() {
+					return style.Palette.Text.Alpha(0.7)
+				}
+				return style.Palette.Text
+			}),
+		)
+		subText := func() string {
+			if !dupTitle(tb.Title()) {
+				return ""
+			}
+			groups := byConnection(tabPlaces(tb))
+			for _, grp := range groups {
+				a.TrackConn(grp.conn)
+			}
+			return placesSubtitle(groups)
 		}
-		if sub := placesSubtitle(groups); sub != "" && f.titles[tb.Title()] > 1 {
+		ui.Show(func() bool { return subText() != "" }, func() {
 			// Under the title, and fainter until connected,
 			// as the sidebar's.
-			col := pal.Muted
-			if !anyConnected(groups) {
-				col = col.Alpha(0.6)
-			}
-			ui.Text(c, sub).SingleLine().FontSize(widgets.TextMeta).TextColor(col)
-		}
+			ui.Text(subText).Style(
+				style.SingleLine(true),
+				style.FontSize(widgets.TextMeta),
+				style.TextColor(func() style.Color {
+					col := widgets.PaletteFor(c).Muted
+					groups := byConnection(tabPlaces(tb))
+					for _, grp := range groups {
+						a.TrackConn(grp.conn)
+					}
+					if !anyConnected(groups) {
+						return col.Alpha(0.6)
+					}
+					return col
+				}),
+			)
+		})
 	})
-	if n, ok := tb.(widgets.Noted); ok && n.TabNote() != "" {
-		ui.Icon(c, widgets.IconLock).FontSize(widgets.IconSmall).TextColor(pal.Muted).Label("No file").Tooltip(n.TabNote())
+
+	if n, ok := tb.(widgets.Noted); ok {
+		ui.Show(func() bool { return n.TabNote() != "" }, func() {
+			ui.Icon(widgets.IconLock).Style(style.FontSize(widgets.IconSmall), style.TextColor(widgets.MutedColor())).Label("No file").Tooltip(n.TabNote)
+		})
 	}
-	var r string
-	if m, ok := tb.(widgets.Marked); ok {
-		r = m.Mark()
-	} else {
-		r = tb.CloseReason()
-	}
-	if r != "" {
-		ui.Box(c).Size(6, 6).Radius(3).Background(t.Warning).Tooltip(r)
-	}
-	if pinned {
-		pin := widgets.SmallIconButton(c, widgets.IconPin, "Unpin "+tb.Title()).Tooltip("Pinned: click to unpin")
-		if pin.Clicked() {
-			a.Post(func() { l.SetPinned(tb, false) }) // after the tabs are drawn
+	markReason := func() string {
+		if m, ok := tb.(widgets.Marked); ok {
+			return m.Mark()
 		}
-		return
+		return tb.CloseReason()
 	}
-	x := ui.ButtonBase(c).Padding(3).Radius(widgets.RadiusSmall).Label("Close " + tb.Title())
-	// A file not saved yet shows a dot where the button
-	// is, the button itself once pointed at.
-	unsaved := false
-	if u, ok := tb.(interface{ Unsaved() bool }); ok && u.Unsaved() && !hovered {
-		unsaved = true
-		x.Tooltip("Not saved yet")
-	}
-	if !on && !hovered && !unsaved {
-		x.Opacity(0)
-	}
-	if x.Hovered() {
-		x.Background(pal.Hover)
-	}
-	x.Children(func() {
-		if unsaved {
-			ui.Box(c).Size(8, 8).Margin(1.5).Radius(widgets.RadiusRound).Background(t.Text)
-		} else {
-			ui.Icon(c, widgets.IconX).FontSize(widgets.IconSmall).ContentTransition(ui.ContentTransition{})
-		}
+	ui.Show(func() bool { return markReason() != "" }, func() {
+		ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(style.Palette.Warning)).Tooltip(markReason)
 	})
-	if x.Clicked() {
-		f.closed = tb
-	}
+
+	ui.Show(isPinned, func() {
+		widgets.SmallIconButton(widgets.IconPin, "").Label(func() string { return "Unpin " + tb.Title() }).
+			Tooltip("Pinned: click to unpin").
+			OnClick(func() { a.Post(func() { l.SetPinned(tb, false) }) })
+	}, func() {
+		unsavedTab, hasUnsaved := tb.(interface{ Unsaved() bool })
+		isUnsaved := func() bool { return hasUnsaved && unsavedTab.Unsaved() && !hovered.Get() }
+		x := ui.ButtonBase().Style(
+			style.Padding(3),
+			style.Radius(widgets.RadiusSmall),
+			ui.LiveOpacity(func() float32 {
+				if !isOn() && !hovered.Get() && !isUnsaved() {
+					return 0
+				}
+				return 1
+			}),
+			style.Dynamic(func() style.Attr {
+				return style.Hover(style.Background(widgets.PaletteFor(c).Hover))
+			}),
+		).Label(func() string { return "Close " + tb.Title() }).
+			Tooltip(func() string {
+				if isUnsaved() {
+					return "Not saved yet"
+				}
+				return ""
+			}).
+			OnClick(func() { a.closeTabOf(tb) })
+		x.Children(func() {
+			ui.Show(isUnsaved, func() {
+				ui.Box().Style(style.Width(8), style.Height(8), style.Margin(1.5), style.Radius(widgets.RadiusRound), style.Background(style.Palette.Text))
+			}, func() {
+				ui.Icon(widgets.IconX).Style(style.FontSize(widgets.IconSmall)).ContentTransition(ui.ContentTransition{})
+			})
+		})
+	})
 }
 
 // openTabsMenu lists the group's tabs, for a bar too narrow to show them
 // all.
-func (a *App) openTabsMenu(c *ui.Context, g *panes.Group) {
+func (a *App) openTabsMenu(w *window, g *panes.Group) {
 	l := &g.Tabs
-	widgets.IconButton(c, widgets.IconDropdown, "Open Tabs").Menu(func(m *ui.Menu) {
+	widgets.IconButton(widgets.IconDropdown, "Open Tabs").Menu(func(m *ui.Menu) {
 		for i, tb := range l.All() {
+			i := i
 			label := tb.Title()
 			if sub := tabSubtitle(tb); sub != "" {
 				label += " — " + sub
 			}
-			if m.Item(label).Checked(i == l.ActiveIndex()).Chosen() {
-				a.chooseTab(g, i)
-				g.RevealTab = true
-			}
+			m.Item(label).Checked(i == l.ActiveIndex()).OnClick(func() {
+				a.chooseTab(w, g, i)
+				g.RevealTab.Set(true)
+			})
 		}
 	})
 }
@@ -229,24 +304,44 @@ func (a *App) openTabsMenu(c *ui.Context, g *panes.Group) {
 // tabMotion has a tab grow in as it opens and close up as it goes, its
 // neighbours sliding over. Its colors change at once: tabs change places
 // in front often, by keys as much as clicks.
-var tabMotion = ui.ElementTransition{
-	Position: true,
-	Size:     true,
-	Enter:    &ui.Motion{Collapse: true},
-	Exit:     &ui.Motion{Collapse: true},
-	Duration: 150 * time.Millisecond,
-}
+var tabMotion = style.Of(
+	ui.Animate(&ui.Transition{
+		Position:  true,
+		Size:      true,
+		Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut},
+	}),
+	style.Enter(style.Collapse(true)),
+	style.Exit(style.Collapse(true)),
+)
 
-// tabDots are a tab's connections, problems first: a dot each, up to
-// maxChips, then how many more. A failure says why inside the tab.
-func tabDots(c *ui.Context, groups []connPlaces) {
-	ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-		for _, g := range groups[:min(maxChips, len(groups))] {
-			widgets.ConnDot(c, g.conn)
+// tabDotsView mounts a tab's connection dots, problems first: a dot each,
+// up to maxChips, then how many more.
+func (a *App) tabDotsView(tb widgets.Tab) {
+	connKey := func() string {
+		groups := byConnection(tabPlaces(tb))
+		if len(groups) == 0 {
+			return ""
 		}
-		if n := len(groups) - maxChips; n > 0 {
-			ui.Text(c, fmt.Sprintf("+%d", n)).FontSize(widgets.TextMeta).TextColor(widgets.PaletteOf(c).Muted)
+		var b string
+		for _, grp := range groups {
+			a.TrackConn(grp.conn)
+			b += grp.conn.Config.ID + "\x00"
 		}
+		return b
+	}
+	ui.DynamicOn(connKey, func(k string) {
+		if k == "" {
+			return
+		}
+		groups := ui.Untrack(func() []connPlaces { return byConnection(tabPlaces(tb)) })
+		ui.Row().Style(style.Gap(2), style.Align(style.Center)).Children(func() {
+			for _, grp := range groups[:min(maxChips, len(groups))] {
+				widgets.ConnDot(grp.conn, host.ConnStatus(a, grp.conn))
+			}
+			if n := len(groups) - maxChips; n > 0 {
+				ui.Textf("+%d", n).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
+			}
+		})
 	})
 }
 
@@ -272,27 +367,33 @@ func (a *App) closeOnMiddlePress(w *window, tb widgets.Tab, ev ui.InputEvent) bo
 // side of a group.
 type tabDrag struct{ tab widgets.Tab }
 
-// tabMenu is a tab's menu; Close sets closed to the tab.
-func (a *App) tabMenu(m *ui.Menu, w *window, g *panes.Group, tb widgets.Tab, i int, on bool, closed *widgets.Tab) {
-	if q, ok := tb.(*query.Tab); ok && q.Path != "" && m.Item("Rename…").Chosen() {
-		a.askRename(q.Conn.Project, q.Path)
+// tabMenu is a tab's menu.
+func (a *App) tabMenu(m *ui.Menu, w *window, g *panes.Group, tb widgets.Tab) {
+	i := g.Tabs.Index(tb)
+	if q, ok := tb.(*query.Tab); ok && q.Path != "" {
+		m.Item("Rename…").OnClick(func() {
+			a.askRename(q.Conn.Project, q.Path)
+		})
 	}
-	if q, ok := tb.(*query.Tab); ok && m.Item("Duplicate").Chosen() {
-		a.Post(func() { a.duplicateQuery(q) })
+	if q, ok := tb.(*query.Tab); ok {
+		m.Item("Duplicate").OnClick(func() {
+			a.Post(func() { a.duplicateQueryIn(w, q) })
+		})
 	}
 	pinned := g.Tabs.Pinned(tb)
 	pin := "Pin"
 	if pinned {
 		pin = "Unpin"
 	}
-	if m.Item(pin).Chosen() {
-		a.Post(func() { g.Tabs.SetPinned(tb, !pinned) }) // after the tabs are drawn
-	}
-	if widgets.MenuItem(m.Item("Move to New Window"), widgets.When(a.current != a.main && w.tabCount() == 1, "This is the only tab in this window")).Chosen() {
-		a.Post(func() { a.moveToWindow(tb, nil) })
-	}
-	if a.current != a.main && m.Item("Move to Main Window").Chosen() {
-		a.Post(func() { a.moveToWindow(tb, a.main) })
+	m.Item(pin).OnClick(func() {
+		a.Post(func() { g.Tabs.SetPinned(tb, !pinned) })
+	})
+	widgets.MenuItem(m.Item("Move to New Window"), widgets.When(w != a.main && w.tabCount() == 1, "This is the only tab in this window")).
+		OnClick(func() { a.Post(func() { a.moveToWindow(tb, nil) }) })
+	if w != a.main {
+		m.Item("Move to Main Window").OnClick(func() {
+			a.Post(func() { a.moveToWindow(tb, a.main) })
+		})
 	}
 	m.Separator()
 	_, isQuery := tb.(*query.Tab)
@@ -300,42 +401,43 @@ func (a *App) tabMenu(m *ui.Menu, w *window, g *panes.Group, tb widgets.Tab, i i
 		label, id string
 		d         panes.Direction
 	}{{"Split Right", keymap.SplitRight, panes.Right}, {"Split Down", keymap.SplitDown, panes.Down}} {
-		if widgets.MenuItem(keymap.Item(m.Item(s.label), s.id), widgets.When(g.Tabs.Len() == 1 && !isQuery, "Open another tab to split this pane")).Chosen() {
-			a.Post(func() {
-				g.Tabs.Select(tb)
-				a.splitTab(w, g, s.d)
+		s := s
+		widgets.MenuItem(keymap.Item(m.Item(s.label), s.id), widgets.When(g.Tabs.Len() == 1 && !isQuery, "Open another tab to split this pane")).
+			OnClick(func() {
+				a.Post(func() {
+					g.Tabs.Select(tb)
+					a.splitTab(w, g, s.d)
+				})
 			})
-		}
 	}
 	if groups := w.panes.Groups(); len(groups) > 1 {
 		m.Submenu("Move to Group", func(m *ui.Menu) {
 			for n, to := range groups {
+				to := to
 				label := fmt.Sprintf("Group %d", n+1)
 				if front := to.Tabs.Active(); front != nil {
 					label += " — " + front.Title()
 				}
-				if widgets.MenuItem(m.Item(label), widgets.When(to == g, "Already in this group")).Chosen() {
-					a.Post(func() { a.moveTabToGroup(w, tb, to, to.Tabs.Len()) })
-				}
+				widgets.MenuItem(m.Item(label), widgets.When(to == g, "Already in this group")).
+					OnClick(func() { a.Post(func() { a.moveTabToGroup(w, tb, to, to.Tabs.Len()) }) })
 			}
 		})
-		if keymap.Item(m.Item("Close Group"), keymap.ClosePane).Chosen() {
+		keymap.Item(m.Item("Close Group"), keymap.ClosePane).OnClick(func() {
 			a.Post(func() { w.closeGroup(g) })
-		}
+		})
 	}
 	m.Separator()
-	if keymap.Item(m.Item("Close"), keymap.CloseTab).Chosen() {
-		*closed = tb
-	}
+	keymap.Item(m.Item("Close"), keymap.CloseTab).OnClick(func() {
+		a.closeTabOf(tb)
+	})
 	for _, bulk := range bulkCloses(tb, i) {
-		if widgets.MenuItem(m.Item(bulk.label), widgets.When(!anyUnpinned(g, bulk.which), "No unpinned tabs to close")).Chosen() {
-			a.closeTabs(g, bulk.which)
-		}
+		bulk := bulk
+		widgets.MenuItem(m.Item(bulk.label), widgets.When(!anyUnpinned(g, bulk.which), "No unpinned tabs to close")).
+			OnClick(func() { a.closeTabs(g, bulk.which) })
 	}
 	m.Separator()
-	if widgets.MenuItem(keymap.Item(m.Item("Reopen Closed Tab"), keymap.ReopenTab), widgets.When(len(a.closedTabs) == 0, "No closed tabs to reopen")).Chosen() {
-		a.Post(a.reopenTab)
-	}
+	widgets.MenuItem(keymap.Item(m.Item("Reopen Closed Tab"), keymap.ReopenTab), widgets.When(len(a.closedTabs) == 0, "No closed tabs to reopen")).
+		OnClick(func() { a.Post(a.reopenTab) })
 }
 
 // bulkClose is a command closing several tabs of a group: those which

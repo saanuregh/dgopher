@@ -30,7 +30,7 @@ func TestNoRowsMatchingOffersToClearTheFilter(t *testing.T) {
 	t.Parallel()
 	_, tt, tb, _ := openNumbers(t, 5, 100)
 	v := tb.view
-	v.grid.Filter = "no such row"
+	v.grid.Filter.Set("no such row")
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("No rows match the filter") {
@@ -41,8 +41,8 @@ func TestNoRowsMatchingOffersToClearTheFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if v.grid.Filter != "" || !tt.HasText("row 2") {
-		t.Fatalf("Clear Filter left the quick filter %q", v.grid.Filter)
+	if v.grid.Filter.Peek() != "" || !tt.HasText("row 2") {
+		t.Fatalf("Clear Filter left the quick filter %q", v.grid.Filter.Peek())
 	}
 	// On the server.
 	v.addFilter(rowCond{col: 1, op: "=", vals: []any{db.Typed("nothing")}})
@@ -67,16 +67,16 @@ func TestFilteredColumnIsMarked(t *testing.T) {
 	_, tt, tb, _ := openNumbers(t, 5, 100)
 	v := tb.view
 	tt.Frame()
-	if _, ok := tt.Access("label is filtered"); ok {
+	if _, ok := tt.AccessNamed("label is filtered"); ok {
 		t.Fatal("a column is marked with no filter on")
 	}
 	v.addFilter(rowCond{col: 1, op: "=", vals: []any{db.Typed("row 2")}})
 	testutil.WaitFor(t, tt, "the filtered rows", func() bool { return !v.loading && len(v.src.Rows) == 1 })
 	tt.Frame()
-	if _, ok := tt.Access("label is filtered"); !ok {
+	if _, ok := tt.AccessNamed("label is filtered"); !ok {
 		t.Error("the filtered column carries no mark")
 	}
-	if _, ok := tt.Access("id is filtered"); ok {
+	if _, ok := tt.AccessNamed("id is filtered"); ok {
 		t.Error("a column without a filter is marked")
 	}
 	testutil.Settled(t, tt, "row 2")
@@ -87,7 +87,7 @@ func TestFilteredColumnIsMarked(t *testing.T) {
 	v.setFilter(func() { v.typedWhere = "ID > 3"; v.joinFilters() })
 	testutil.WaitFor(t, tt, "the typed filter", func() bool { return !v.loading && len(v.src.Rows) == 2 })
 	tt.Frame()
-	if _, ok := tt.Access("id is filtered"); !ok {
+	if _, ok := tt.AccessNamed("id is filtered"); !ok {
 		t.Error("the column a typed filter names carries no mark")
 	}
 	// On the rows read, as a result's.
@@ -96,7 +96,7 @@ func TestFilteredColumnIsMarked(t *testing.T) {
 	v.grid.addCond(rowCond{col: 1, op: "=", vals: []any{db.Typed("row 2")}})
 	tt.Frame()
 	tt.Frame()
-	if _, ok := tt.Access("label is filtered"); !ok {
+	if _, ok := tt.AccessNamed("label is filtered"); !ok {
 		t.Error("a column filtered on the rows read carries no mark")
 	}
 	v.grid.addCond(rowCond{col: 1, op: "contains", vals: []any{db.Typed("ow")}})

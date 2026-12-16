@@ -18,6 +18,7 @@ import (
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -85,7 +86,7 @@ func (g *Grid) paste(src *Source, rows [][]string, opt pasteOptions) (int, error
 		}
 		return db.Typed(s)
 	}
-	start := g.SelRow
+	start := g.selRowPeek()
 	if start < 0 {
 		start = 0
 	}
@@ -97,7 +98,7 @@ func (g *Grid) paste(src *Source, rows [][]string, opt pasteOptions) (int, error
 			shown = append(shown, i)
 		}
 	}
-	firstCol := max(slices.Index(shown, g.selCol), 0)
+	firstCol := max(slices.Index(shown, g.selColPeek()), 0)
 	if opt.Insert || cols != nil {
 		firstCol = 0
 	}
@@ -137,6 +138,8 @@ func (g *Grid) paste(src *Source, rows [][]string, opt pasteOptions) (int, error
 		}
 	}
 	g.invalidateOrder()
+	g.bumpRows()
+	g.bumpEdit()
 	return n, nil
 }
 
@@ -176,27 +179,77 @@ func delimiterIndex(r rune) int {
 
 // clipForm is the Advanced Copy or Advanced Paste dialog of a grid.
 type clipForm struct {
-	open      bool
-	paste     bool
-	g         *Grid
-	src       *Source
-	delim     int
-	copy      settings.CopyOptions
-	pasteOpts pasteOptions
-	dismiss   widgets.DismissGuard
+	open           *ui.Signal[bool]
+	paste          bool
+	g              *Grid
+	src            *Source
+	delim          *ui.Signal[int]
+	copyHeader     *ui.Signal[bool]
+	copyRowNumbers *ui.Signal[bool]
+	copyQuoteAll   *ui.Signal[bool]
+	copyNullText   *ui.Signal[string]
+	pasteHeader    *ui.Signal[bool]
+	pasteInsert    *ui.Signal[bool]
+	pasteNullText  *ui.Signal[string]
+	dismiss        widgets.DismissGuard
 }
 
 func openAdvancedCopy(a Host, g *Grid, src *Source) {
-	f := &clipForm{open: true, g: g, src: src, copy: a.Settings().AdvancedCopy}
-	if f.copy.Delimiter == 0 {
-		f.copy = settings.CopyOptions{Delimiter: '\t', Header: true, NullText: "NULL"}
+	cp := a.Settings().AdvancedCopy
+	if cp.Delimiter == 0 {
+		cp = settings.CopyOptions{Delimiter: '\t', Header: true, NullText: "NULL"}
 	}
-	f.delim = delimiterIndex(f.copy.Delimiter)
-	a.Dialogs().clip = f
+	f := &clipForm{
+		open:           ui.NewSignal(true),
+		g:              g,
+		src:            src,
+		delim:          ui.NewSignal(delimiterIndex(cp.Delimiter)),
+		copyHeader:     ui.NewSignal(cp.Header),
+		copyRowNumbers: ui.NewSignal(cp.RowNumbers),
+		copyQuoteAll:   ui.NewSignal(cp.QuoteAll),
+		copyNullText:   ui.NewSignal(cp.NullText),
+		pasteHeader:    ui.NewSignal(false),
+		pasteInsert:    ui.NewSignal(false),
+		pasteNullText:  ui.NewSignal("NULL"),
+	}
+	a.Dialogs().clip.set(f)
 }
 
 func openAdvancedPaste(a Host, g *Grid, src *Source) {
-	a.Dialogs().clip = &clipForm{open: true, paste: true, g: g, src: src, pasteOpts: pasteOptions{NullText: "NULL"}}
+	f := &clipForm{
+		open:           ui.NewSignal(true),
+		paste:          true,
+		g:              g,
+		src:            src,
+		delim:          ui.NewSignal(0),
+		copyHeader:     ui.NewSignal(false),
+		copyRowNumbers: ui.NewSignal(false),
+		copyQuoteAll:   ui.NewSignal(false),
+		copyNullText:   ui.NewSignal(""),
+		pasteHeader:    ui.NewSignal(false),
+		pasteInsert:    ui.NewSignal(false),
+		pasteNullText:  ui.NewSignal("NULL"),
+	}
+	a.Dialogs().clip.set(f)
+}
+
+func (f *clipForm) copyOpts() settings.CopyOptions {
+	return settings.CopyOptions{
+		Delimiter:  delimiterRunes[f.delim.Peek()],
+		Header:     f.copyHeader.Peek(),
+		RowNumbers: f.copyRowNumbers.Peek(),
+		QuoteAll:   f.copyQuoteAll.Peek(),
+		NullText:   f.copyNullText.Peek(),
+	}
+}
+
+func (f *clipForm) pasteOptions() pasteOptions {
+	return pasteOptions{
+		Delimiter: delimiterRunes[f.delim.Peek()],
+		Header:    f.pasteHeader.Peek(),
+		Insert:    f.pasteInsert.Peek(),
+		NullText:  f.pasteNullText.Peek(),
+	}
 }
 
 // pasteInto pastes the clipboard into a grid, saying how it went.
@@ -214,60 +267,80 @@ func pasteInto(a Host, g *Grid, src *Source, text string, opt pasteOptions) {
 	}
 }
 
-func clipView(a Host, c *ui.Context) {
-	f := a.Dialogs().clip
-	pal := widgets.PaletteOf(c)
+func clipView(a Host, f *clipForm) {
+	c := ui.Current()
 	title := "Advanced Copy"
 	if f.paste {
 		title = "Advanced Paste"
 	}
-	dlg := widgets.Modal(c, &f.open, widgets.DialogSmall, func() {
-		ui.Column(c).Gap(12).Children(func() {
-			widgets.DialogTitle(c, title)
-			ui.Form(c, func() {
-				ui.Field(c, "Delimiter", func() {
-					ui.Segmented(c, &f.delim, delimiterLabels...).Label("Delimiter").AutoFocus()
+	widgets.Modal(f.open, widgets.DialogSmall, func() {
+		ui.Column().Style(style.Gap(12)).Children(func() {
+			widgets.DialogTitle(title)
+			ui.Form(func() {
+				ui.Field("Delimiter", func() {
+					ui.Segmented(f.delim, delimiterLabels...).Label("Delimiter").AutoFocus()
 				})
 				if f.paste {
-					ui.Field(c, "", func() { ui.Checkbox(c, &f.pasteOpts.Header, "The first row names the columns") })
-					ui.Field(c, "", func() { ui.Checkbox(c, &f.pasteOpts.Insert, "Add as new rows") })
-					ui.Field(c, "NULL text", func() { ui.TextInput(c, &f.pasteOpts.NullText).Font(widgets.MonoFont) }).
+					ui.Field("", func() {
+						ui.Checkbox(f.pasteHeader, "The first row names the columns")
+					})
+					ui.Field("", func() {
+						ui.Checkbox(f.pasteInsert, "Add as new rows")
+					})
+					ui.Field("NULL text", func() {
+						ui.TextInput(f.pasteNullText).Style(style.Font(widgets.MonoFont))
+					}).
 						Description("A cell with exactly this text is NULL.")
 					return
 				}
-				ui.Field(c, "", func() { ui.Checkbox(c, &f.copy.Header, "Column names first") })
-				ui.Field(c, "", func() { ui.Checkbox(c, &f.copy.RowNumbers, "Row numbers") })
-				ui.Field(c, "", func() { ui.Checkbox(c, &f.copy.QuoteAll, "Quote every value") })
-				ui.Field(c, "NULL text", func() { ui.TextInput(c, &f.copy.NullText).Font(widgets.MonoFont) })
+				ui.Field("", func() {
+					ui.Checkbox(f.copyHeader, "Column names first")
+				})
+				ui.Field("", func() {
+					ui.Checkbox(f.copyRowNumbers, "Row numbers")
+				})
+				ui.Field("", func() {
+					ui.Checkbox(f.copyQuoteAll, "Quote every value")
+				})
+				ui.Field("NULL text", func() {
+					ui.TextInput(f.copyNullText).Style(style.Font(widgets.MonoFont))
+				})
 			})
 			if f.paste {
-				ui.Text(c, "Pasted cells are pending changes: review them as SQL before they are applied.").FontSize(widgets.TextSmall).TextColor(pal.Muted)
+				ui.Text("Pasted cells are pending changes: review them as SQL before they are applied.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			}
 			label := "Copy"
 			if f.paste {
 				label = "Paste"
 			}
-			if widgets.DialogFooter(c, &f.open, label, false) {
-				f.open = false
-				if f.paste {
-					f.pasteOpts.Delimiter = delimiterRunes[f.delim]
-					pasteInto(a, f.g, f.src, c.ReadClipboard(), f.pasteOpts)
-					return
-				}
-				f.copy.Delimiter = delimiterRunes[f.delim]
-				a.Settings().AdvancedCopy = f.copy
-				a.SaveSettings()
-				a.WriteClipboard(f.g.copyAdvanced(f.src, f.copy))
-				c.Toast("Copied")
-			}
+			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
+				ui.Button("Cancel").OnClick(func() {
+					f.dismiss.AllowClose()
+					f.open.Set(false)
+				})
+				widgets.OnConfirm(ui.PrimaryButton(label), func() {
+					f.dismiss.AllowClose()
+					f.open.Set(false)
+					if f.paste {
+						pasteInto(a, f.g, f.src, c.Clipboard().Text(), f.pasteOptions())
+						return
+					}
+					cp := f.copyOpts()
+					a.Settings().AdvancedCopy = cp
+					a.SaveSettings()
+					a.WriteClipboard(f.g.copyAdvanced(f.src, cp))
+					c.Toast("Copied")
+				})
+			})
 		})
 	})
-	f.dismiss.Keep(c, dlg, &f.open, struct {
-		delim int
-		copy  settings.CopyOptions
-		paste pasteOptions
-	}{f.delim, f.copy, f.pasteOpts}, false)
-	dropClosed(&a.Dialogs().clip, f, f.open)
+	f.dismiss.Keep(f.open, func() any {
+		return struct {
+			delim int
+			copy  settings.CopyOptions
+			paste pasteOptions
+		}{f.delim.Peek(), f.copyOpts(), f.pasteOptions()}
+	}, nil)
 }
 
 // copyText writes the chosen cells in a "Copy as" format.

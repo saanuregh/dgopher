@@ -88,10 +88,14 @@ func (t *CollectionTab) apply(plan savePlan) {
 	}
 	cfg, database, coll := t.conn.Config, t.Database, t.Collection
 	stop := &atomic.Bool{}
-	t.saving, t.saveStop, t.saveStart = true, stop, time.Now()
+	t.saving, t.saveStop, t.saveStart = true, stop, t.a.Now()
+	t.bump()
 	ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
 	title := fmt.Sprintf("Saving %s to %s: stopping rolls back what a transaction holds", widgets.Count(len(plan.edits), "change"), t.Title())
-	host.RunJob(t.a, t.conn, title, cancel, func() { t.saving = false }, func() func() {
+	host.RunJob(t.a, t.conn, title, cancel, func() {
+		t.saving = false
+		t.bump()
+	}, func() func() {
 		defer cancel()
 		start := time.Now()
 		res, err := d.ApplyEdits(ctx, database, coll, plan.edits, stop)
@@ -118,6 +122,7 @@ func (t *CollectionTab) apply(plan savePlan) {
 				t.edits.clear()
 				t.dropInsertedSelection()
 				t.syncViewSelection(prevChosen, len(t.read), 0)
+				t.bump()
 				t.a.Toast(fmt.Sprintf("Saved %s to %s", widgets.Count(res.Applied, "change"), t.Title()), "", nil)
 				t.Find()
 				return
@@ -128,9 +133,9 @@ func (t *CollectionTab) apply(plan savePlan) {
 				t.readVer++
 				t.clearDetail()
 				t.view.reset()
-				t.view.set(t.shownDocs(), t.shownKey[0]<<32|t.shownKey[1])
 				title = fmt.Sprintf("%d of %d changes saved", res.Applied, len(plan.edits))
 			}
+			t.bump()
 			r := widgets.ErrorReportOf(title, err)
 			r.Detail = redact.MongoError(r.Detail, failedStmt)
 			t.a.ShowReport(r)

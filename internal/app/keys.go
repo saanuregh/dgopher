@@ -15,20 +15,32 @@ import (
 	"dgopher/internal/store"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // keysEditor changes the keys of the app's actions.
 type keysEditor struct {
-	open   bool
-	filter string
+	open   *ui.Signal[bool]
+	filter *ui.Signal[string]
 	// recording is the action whose next key pressed is added to its
 	// keys, "" for none; first is the first of two keys pressed for it,
 	// waiting for the second, or ↵ to keep it alone.
-	recording string
-	first     keymap.Chord
-	hasFirst  bool
-	err       string
+	recording *ui.Signal[string]
+	first     *ui.Signal[keymap.Chord]
+	hasFirst  *ui.Signal[bool]
+	err       *ui.Signal[string]
+}
+
+func newKeysEditor() *keysEditor {
+	return &keysEditor{
+		open:      ui.NewSignal(true),
+		filter:    ui.NewSignal(""),
+		recording: ui.NewSignal(""),
+		first:     ui.NewSignal(keymap.Chord{}),
+		hasFirst:  ui.NewSignal(false),
+		err:       ui.NewSignal(""),
+	}
 }
 
 // keymapFile is what the app knows of keymap.json: when it was last
@@ -37,9 +49,19 @@ type keymapFile struct {
 	modTime   time.Time
 	checkedAt time.Time
 	errs      []string
-	// openWanted asks the next frame to open the file in the system's
-	// editor, which needs the frame's context.
-	openWanted bool
+	ver       *ui.Signal[uint64]
+}
+
+func (f *keymapFile) init() {
+	if f.ver == nil {
+		f.ver = ui.NewSignal[uint64](0)
+	}
+}
+
+func (f *keymapFile) bump() {
+	if f.ver != nil {
+		f.ver.Set(f.ver.Peek() + 1)
+	}
 }
 
 // loadKeymap reads keymap.json and puts its keys to use. Keys the
@@ -74,9 +96,11 @@ func (a *App) readKeymap() {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		keymap.Use(nil)
+		f.bump()
 		return
 	case err != nil:
 		f.errs = []string{err.Error()}
+		f.bump()
 		return // the keys in use stay
 	}
 	overrides, errs := keymap.Parse(data)
@@ -84,17 +108,19 @@ func (a *App) readKeymap() {
 		f.errs = append(f.errs, err.Error())
 	}
 	if len(overrides) == 0 && len(errs) == 1 && strings.Contains(errs[0].Error(), "does not read") {
+		f.bump()
 		return // a file being written, or broken: the keys in use stay
 	}
 	keymap.Use(overrides)
+	f.bump()
 }
 
 // watchKeymap reads keymap.json again when it changed on disk, as an
 // editor saved it, looking at most once a second; what did not read
 // shows in a toast.
-func (a *App) watchKeymap(c *ui.Context) {
+func (a *App) watchKeymap() {
 	f := &a.keymapFile
-	now := c.Now()
+	now := a.Now()
 	if now.Sub(f.checkedAt) < time.Second {
 		return
 	}
@@ -104,8 +130,8 @@ func (a *App) watchKeymap(c *ui.Context) {
 		return
 	}
 	a.readKeymap()
+	keymap.NotifyReload()
 	setMenuBar(a)
-	c.Invalidate()
 	if len(f.errs) > 0 {
 		a.Toast(keymap.FileName+": "+f.errs[0], "", nil)
 	} else {
@@ -151,6 +177,7 @@ func (a *App) saveKeymap(overrides []keymap.Override) {
 		a.ShowReport(widgets.ErrorReportOf("Could not save the keys", err))
 	}
 	a.readKeymap()
+	keymap.NotifyReload()
 	setMenuBar(a)
 }
 
@@ -160,26 +187,10 @@ func (a *App) openKeymap() {
 	if _, err := a.st.ReadFile(keymap.FileName); errors.Is(err, store.ErrNotFound) {
 		a.saveKeymap(keymap.Overrides())
 	}
-	a.keymapFile.openWanted = true
-}
-
-// fileURL turns an absolute filesystem path into a file:// URL, adding a
-// leading slash for Windows drive paths (C:/...) so net/url produces
-// file:///C:/....
-func fileURL(abs string) string {
-	slash := filepath.ToSlash(abs)
-	if !strings.HasPrefix(slash, "/") {
-		slash = "/" + slash
-	}
-	return (&url.URL{Scheme: "file", Path: slash}).String()
-}
-
-// openKeymapNow opens keymap.json as a frame asked.
-func (a *App) openKeymapNow(c *ui.Context) {
-	if !a.keymapFile.openWanted {
+	c := a.activeWakeCtx()
+	if c == nil {
 		return
 	}
-	a.keymapFile.openWanted = false
 	p, err := a.st.Path(keymap.FileName)
 	if err != nil {
 		return
@@ -194,15 +205,28 @@ func (a *App) openKeymapNow(c *ui.Context) {
 	})
 }
 
+// fileURL turns an absolute filesystem path into a file:// URL, adding a
+// leading slash for Windows drive paths (C:/...) so net/url produces
+// file:///C:/....
+func fileURL(abs string) string {
+	slash := filepath.ToSlash(abs)
+	if !strings.HasPrefix(slash, "/") {
+		slash = "/" + slash
+	}
+	return (&url.URL{Scheme: "file", Path: slash}).String()
+}
+
 // record takes a key pressed for the action being recorded: Esc stops; a
 // second key makes two in a row, ↵ keeps the first alone; a key another
 // action has is refused.
-func (k *keysEditor) record(a *App, ev ui.InputEvent) bool {
-	if ev.Kind != ui.InputKeyDown || k.recording == "" {
+func (k *keysEditor) record(a *App, ev ui.KeyEvent) bool {
+	rec := k.recording.Peek()
+	if rec == "" {
 		return false
 	}
 	if ev.Key == ui.KeyEscape && ev.Mods == 0 {
-		k.recording, k.hasFirst = "", false
+		k.recording.Set("")
+		k.hasFirst.Set(false)
 		return true
 	}
 	if ev.Key == ui.KeyUnknown {
@@ -211,67 +235,84 @@ func (k *keysEditor) record(a *App, ev ui.InputEvent) bool {
 	ch := keymap.Chord{Mods: ev.Mods, Key: ev.Key}
 	var ks keymap.Keystroke
 	switch {
-	case !k.hasFirst:
-		k.first, k.hasFirst, k.err = ch, true, ""
+	case !k.hasFirst.Peek():
+		k.first.Set(ch)
+		k.hasFirst.Set(true)
+		k.err.Set("")
 		return true
 	case ev.Key == ui.KeyEnter && ev.Mods == 0:
-		ks = keymap.Keystroke{First: k.first}
+		ks = keymap.Keystroke{First: k.first.Peek()}
 	default:
-		ks = keymap.Keystroke{First: k.first, Then: ch}
+		ks = keymap.Keystroke{First: k.first.Peek(), Then: ch}
 	}
-	k.hasFirst = false
-	if err := keymap.Allowed(k.recording, ks); err != nil {
-		k.err = widgets.Sentence(err.Error())
+	k.hasFirst.Set(false)
+	if err := keymap.Allowed(rec, ks); err != nil {
+		k.err.Set(widgets.Sentence(err.Error()))
 		return true
 	}
-	bindings := keymap.Bindings(k.recording)
+	bindings := keymap.Bindings(rec)
 	if !slices.ContainsFunc(bindings, func(b keymap.Binding) bool { return b.Keys == ks }) {
-		cmd, _ := keymap.Lookup(k.recording)
+		cmd, _ := keymap.Lookup(rec)
 		b := keymap.Binding{Keys: ks, Scope: cmd.Scope}
 		if cmd.TakesArg {
 			b.Arg = 1 // the first; keymap.json gives others
 		}
-		a.setBindings(k.recording, append(slices.Clone(bindings), b))
+		a.setBindings(rec, append(slices.Clone(bindings), b))
 	}
-	k.recording, k.err = "", ""
+	k.recording.Set("")
+	k.err.Set("")
 	return true
 }
 
-func (k *keysEditor) draw(a *App, c *ui.Context) bool {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	widgets.Modal(c, &k.open, widgets.DialogLarge, func() {
-		ui.Column(c).Height(620).Gap(10).Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				widgets.DialogTitle(c, "Customize Keyboard Shortcuts")
-				ui.Spacer(c)
-				if ui.Button(c, keymap.Hint("Open keymap.json", keymap.OpenKeymap)).Tooltip("The keys you set, as Zed keeps them: contexts, keys of two, actions").Clicked() {
+func (k *keysEditor) view(a *App) *ui.Signal[bool] {
+	c := ui.Current()
+	widgets.Modal(k.open, widgets.DialogLarge, func() {
+		ui.Column().Style(s.Height(620), s.Gap(10)).Children(func() {
+			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+				widgets.DialogTitle("Customize Keyboard Shortcuts")
+				ui.Spacer()
+				ui.Button(func() string {
+					_ = keymap.Version()
+					return keymap.Hint("Open keymap.json", keymap.OpenKeymap)
+				}).Tooltip("The keys you set, as Zed keeps them: contexts, keys of two, actions").OnClick(func() {
 					a.openKeymap()
-				}
-				ui.TextInput(c, &k.filter).Placeholder("Search actions or keys").Width(240).Label("Search actions").AutoFocus()
+				})
+				ui.TextInput(k.filter).Placeholder("Search actions or keys").Style(s.Width(240)).Label("Search actions").AutoFocus()
 			})
-			if k.err != "" {
-				ui.Text(c, k.err).TextColor(th.Danger).FontSize(widgets.TextBody)
+			ui.Show(func() bool { return k.err.Get() != "" }, func() {
+				ui.Text(k.err).Style(s.TextColor(s.Palette.Danger), s.FontSize(widgets.TextBody))
+			})
+			ui.DynamicOn(func() uint64 { return a.keymapFile.ver.Get() }, func(uint64) {
+				for _, e := range a.keymapFile.errs {
+					ui.Text(keymap.FileName+": "+e).Style(s.TextColor(s.Palette.Warning), s.FontSize(widgets.TextSmall))
+				}
+			})
+			type listKey struct {
+				filter string
+				ver    uint64
 			}
-			for _, e := range a.keymapFile.errs {
-				ui.Text(c, keymap.FileName+": "+e).TextColor(th.Warning).FontSize(widgets.TextSmall)
-			}
-			filter := strings.ToLower(strings.TrimSpace(k.filter))
-			ui.Scroll(c).Grow(1).Children(func() {
-				ui.Column(c).Gap(4).PaddingX(2).Children(func() {
-					for _, scope := range keymap.Scopes {
-						ui.Text(c, scope.Label()+" · "+string(scope)).Bold().FontSize(widgets.TextSmall).TextColor(pal.Muted).Padding(8, 0, 2, 0)
-						for _, cmd := range keymap.Commands {
-							if cmd.Scope != scope || filter != "" && !strings.Contains(strings.ToLower(cmd.Title+" "+cmd.ID+" "+keymap.Label(cmd.ID)), filter) {
-								continue
-							}
-							k.commandRow(a, c, cmd)
+			ui.ScrollView().Style(s.Grow(1)).Children(func() {
+				ui.Column().Style(s.Gap(4), s.Padding(0, 2, 0, 2)).Children(func() {
+					ui.DynamicOn(func() listKey {
+						return listKey{
+							filter: strings.ToLower(strings.TrimSpace(k.filter.Get())),
+							ver:    keymap.Version(),
 						}
-					}
+					}, func(lk listKey) {
+						for _, scope := range keymap.Scopes {
+							ui.Text(scope.Label()+" · "+string(scope)).Style(s.FontWeight(s.Bold), s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(8, 0, 2, 0))
+							for _, cmd := range keymap.Commands {
+								if cmd.Scope != scope || lk.filter != "" && !strings.Contains(strings.ToLower(cmd.Title+" "+cmd.ID+" "+keymap.Label(cmd.ID)), lk.filter) {
+									continue
+								}
+								k.commandRow(a, c, cmd)
+							}
+						}
+					})
 				})
 			})
-			ui.Text(c, "Add records the next key, then a second for two in a row, or ↵ to keep one; Esc stops. Changes are written to "+keymap.FileName+", whose comments they do not keep.").
-				FontSize(widgets.TextSmall).TextColor(pal.Muted)
+			ui.Text("Add records the next key, then a second for two in a row, or ↵ to keep one; Esc stops. Changes are written to "+keymap.FileName+", whose comments they do not keep.").
+				Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 		})
 	})
 	return k.open
@@ -280,17 +321,19 @@ func (k *keysEditor) draw(a *App, c *ui.Context) bool {
 func (*keysEditor) onClose(*App) {}
 
 func (k *keysEditor) commandRow(a *App, c *ui.Context, cmd keymap.Command) {
-	pal := widgets.PaletteOf(c)
-	ui.Row(c.Key("key-"+cmd.ID)).Gap(8).AlignItems(ui.Center).Padding(3, 0).Children(func() {
-		ui.Column(c).Grow(1).Shrink(1).Children(func() {
-			title := ui.Text(c, cmd.Title).FontSize(widgets.TextBody)
-			if keymap.Changed(cmd.ID) {
-				title.Bold()
+	changed := keymap.Changed(cmd.ID)
+	ui.Row().Key("key-"+cmd.ID).Style(s.Gap(8), s.Align(s.Center), s.Padding(3, 0)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Shrink(1)).Children(func() {
+			titleStyle := []s.Attr{s.FontSize(widgets.TextBody)}
+			if changed {
+				titleStyle = append(titleStyle, s.FontWeight(s.Bold))
 			}
-			ui.Text(c, cmd.ID).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(pal.Muted)
+			ui.Text(cmd.Title).Style(titleStyle...)
+			ui.Text(cmd.ID).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 		})
 		bindings := keymap.Bindings(cmd.ID)
 		for i, b := range bindings {
+			idx := i
 			label := b.Keys.Label()
 			if b.Arg != 0 {
 				label += " → " + strconv.Itoa(b.Arg)
@@ -298,42 +341,54 @@ func (k *keysEditor) commandRow(a *App, c *ui.Context, cmd keymap.Command) {
 			if b.Scope != cmd.Scope {
 				label += " (" + b.Scope.Label() + ")"
 			}
-			ui.Row(c).Gap(2).AlignItems(ui.Center).Padding(1, 2, 1, 6).Radius(widgets.RadiusSmall).Background(pal.Hover).Children(func() {
-				ui.Text(c, label).Font(widgets.MonoFont).FontSize(widgets.TextMeta)
-				if widgets.IconButton(c, widgets.IconX, "Remove "+label).Clicked() {
-					a.setBindings(cmd.ID, slices.Delete(slices.Clone(bindings), i, i+1))
-				}
+			ui.Row().Style(s.Gap(2), s.Align(s.Center), s.Padding(1, 2, 1, 6), s.Radius(widgets.RadiusSmall), s.Background(widgets.HoverColor())).Children(func() {
+				ui.Text(label).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta))
+				widgets.IconButton(widgets.IconX, "Remove "+label).OnClick(func() {
+					a.setBindings(cmd.ID, slices.Delete(slices.Clone(bindings), idx, idx+1))
+				})
 			})
 		}
-		if k.recording == cmd.ID {
-			box := widgets.Appear(ui.Box(c.Key("recording")).Focusable().Padding(2, 8).Radius(widgets.RadiusSmall).Border(1, c.Theme().Accent).Label("Press the key for " + cmd.Title)).
-				HandleInput(func(ev ui.InputEvent) bool { return k.record(a, ev) })
+		ui.Show(func() bool { return k.recording.Get() == cmd.ID }, func() {
+			box := widgets.Appear(ui.Box().Key("recording").Focusable().AutoFocus().
+				Style(s.Padding(2, 8), s.Radius(widgets.RadiusSmall), s.BorderWidth(1), s.BorderColor(s.Palette.Accent)).
+				Label("Press the key for " + cmd.Title))
+			box.OnKey(func(ev ui.KeyEvent) bool { return k.record(a, ev) })
 			box.Children(func() {
-				text := "Press a key…"
-				if k.hasFirst {
-					text = k.first.Label() + " — a second key, or ↵"
-				}
-				ui.Text(c, text).FontSize(widgets.TextMeta).TextColor(pal.Muted)
+				ui.Text(func() string {
+					if k.hasFirst.Get() {
+						return k.first.Get().Label() + " — a second key, or ↵"
+					}
+					return "Press a key…"
+				}).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 			})
-			if !box.Focused() {
-				box.Focus()
-			}
-		} else if widgets.Appear(ui.Button(c.Key("add"), "Add")).Tooltip("Record a key for this action").Clicked() {
-			k.recording, k.err, k.hasFirst = cmd.ID, "", false
-		}
-		if keymap.Changed(cmd.ID) && widgets.Appear(ui.Button(c.Key("reset"), "Reset")).Tooltip("Back to its own keys").Clicked() {
-			k.err = ""
-			for _, b := range cmd.Default {
-				if slices.Contains(keymap.Bindings(cmd.ID), b) {
-					continue
+			c.Post(func() {
+				if box.Valid() && !box.Focused() {
+					box.Focus()
 				}
-				if err := keymap.Allowed(cmd.ID, b.Keys); err != nil {
-					k.err = widgets.Sentence(err.Error())
+			})
+		}, func() {
+			widgets.Appear(ui.Button("Add").Key("add")).Tooltip("Record a key for this action").OnClick(func() {
+				k.recording.Set(cmd.ID)
+				k.err.Set("")
+				k.hasFirst.Set(false)
+			})
+		})
+		if changed {
+			widgets.Appear(ui.Button("Reset").Key("reset")).Tooltip("Back to its own keys").OnClick(func() {
+				errMsg := ""
+				for _, b := range cmd.Default {
+					if slices.Contains(keymap.Bindings(cmd.ID), b) {
+						continue
+					}
+					if err := keymap.Allowed(cmd.ID, b.Keys); err != nil {
+						errMsg = widgets.Sentence(err.Error())
+					}
 				}
-			}
-			if k.err == "" && !a.refuseKeymapWrite() {
-				a.saveKeymap(keymap.Reset(cmd.ID))
-			}
+				k.err.Set(errMsg)
+				if errMsg == "" && !a.refuseKeymapWrite() {
+					a.saveKeymap(keymap.Reset(cmd.ID))
+				}
+			})
 		}
 	})
 }

@@ -46,7 +46,7 @@ func TestRestoreRefusedWithOpenTransaction(t *testing.T) {
 	stages := t.TempDir()
 	t.Setenv("TMPDIR", stages)
 	cn := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	connectNow(t, a, tt, cn)
 	editor, err := cn.DB().Session(ctx)
 	if err != nil {
@@ -72,18 +72,19 @@ func TestRestoreRefusedWithOpenTransaction(t *testing.T) {
 	asked := func(what string) {
 		t.Helper()
 		testutil.WaitFor(t, tt, what, func() bool {
-			return !a.dialogSlots.backup.running && (a.dialogSlots.backup.err != "" || a.confirm != nil)
+			b := a.dialogSlots.backup.Peek()
+			return !b.running.Peek() && (b.err.Peek() != "" || a.confirm.Peek() != nil)
 		})
 	}
 
 	begin()
 	a.openBackup(cn, "", true)
-	b := a.dialogSlots.backup
-	b.path = folder
+	b := a.dialogSlots.backup.Peek()
+	b.path.Set(folder)
 	a.startBackup(b)
 	asked("the refusal")
-	if a.confirm != nil || !strings.Contains(b.err, "transaction") {
-		t.Fatalf("asked %v, error %q", a.confirm != nil, b.err)
+	if a.confirm.Peek() != nil || !strings.Contains(b.err.Peek(), "transaction") {
+		t.Fatalf("asked %v, error %q", a.confirm.Peek() != nil, b.err.Peek())
 	}
 	if editor.Tx() != db.TxOpen {
 		t.Fatal("the editor's transaction ended")
@@ -94,15 +95,15 @@ func TestRestoreRefusedWithOpenTransaction(t *testing.T) {
 	}
 	a.startBackup(b)
 	asked("the question")
-	if a.confirm == nil {
-		t.Fatalf("not asked: %q", b.err)
+	if a.confirm.Peek() == nil {
+		t.Fatalf("not asked: %q", b.err.Peek())
 	}
 	begin() // after the question, before it runs
-	a.confirm.OnConfirm()
-	a.confirm = nil
-	testutil.WaitFor(t, tt, "the refusal", func() bool { return !b.running && (b.err != "" || b.done) })
-	if b.done || !strings.Contains(b.err, "transaction") {
-		t.Fatalf("restored %v, error %q", b.done, b.err)
+	a.confirm.Peek().OnConfirm()
+	a.confirm.Clear()
+	testutil.WaitFor(t, tt, "the refusal", func() bool { return !b.running.Peek() && (b.err.Peek() != "" || b.done.Peek()) })
+	if b.done.Peek() || !strings.Contains(b.err.Peek(), "transaction") {
+		t.Fatalf("restored %v, error %q", b.done.Peek(), b.err.Peek())
 	}
 	if editor.Tx() != db.TxOpen {
 		t.Fatal("the editor's transaction ended")
@@ -116,14 +117,14 @@ func TestRestoreRefusedWithOpenTransaction(t *testing.T) {
 
 	a.startBackup(b)
 	asked("the question")
-	if a.confirm == nil {
-		t.Fatalf("not asked: %q", b.err)
+	if a.confirm.Peek() == nil {
+		t.Fatalf("not asked: %q", b.err.Peek())
 	}
-	a.confirm.OnConfirm()
-	a.confirm = nil
-	testutil.WaitFor(t, tt, "the restore", func() bool { return !b.running && (b.err != "" || b.done) })
-	if b.err != "" {
-		t.Fatal(b.err)
+	a.confirm.Peek().OnConfirm()
+	a.confirm.Clear()
+	testutil.WaitFor(t, tt, "the restore", func() bool { return !b.running.Peek() && (b.err.Peek() != "" || b.done.Peek()) })
+	if b.err.Peek() != "" {
+		t.Fatal(b.err.Peek())
 	}
 	var v int
 	if err := cn.DB().SQL.QueryRow(`SELECT a FROM t`).Scan(&v); err != nil || v != 7 {
@@ -144,7 +145,7 @@ func TestRestoreRefusedWithOpenTransaction(t *testing.T) {
 func TestSQLRestoreConfirms(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	sql := filepath.Join(t.TempDir(), "rows.sql")
 	if err := os.WriteFile(sql, []byte("INSERT INTO t VALUES (1);\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -153,25 +154,29 @@ func TestSQLRestoreConfirms(t *testing.T) {
 		file := writeSQL(t, "x.sqlite", "")
 		cn := addConn(a, db.Config{ID: "lite-" + string(env), Name: "lite " + string(env), Engine: db.SQLite, Database: file, Env: env})
 		a.openBackup(cn, "", true)
-		a.dialogSlots.backup.path = sql
-		a.startBackup(a.dialogSlots.backup)
+		b := a.dialogSlots.backup.Peek()
+		b.path.Set(sql)
+		a.startBackup(b)
 		// It asks once, after reading the file through, as a restore: on
 		// development too, where the file's INSERT alone would not ask.
-		x := a.dialogSlots.sqlFile
-		if a.confirm != nil || x == nil || x.path != sql || a.dialogSlots.backup.open {
-			t.Fatalf("%s: asked before the file was read: %+v", env, a.confirm)
+		x := a.dialogSlots.sqlFile.Peek()
+		if a.confirm.Peek() != nil || x == nil || x.path != sql || b.open.Peek() {
+			t.Fatalf("%s: asked before the file was read: %+v", env, a.confirm.Peek())
 		}
-		testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading })
+		testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading.Peek() })
 		a.confirmSQLFile(x)
-		if a.confirm == nil || !strings.HasPrefix(a.confirm.Title, "Restore into") || a.confirm.Action != "Restore" ||
-			!strings.Contains(strings.Join(a.confirm.Reasons, " "), "Restoring writes") || a.confirm.TypeName != (env == db.Production) {
-			t.Fatalf("%s: %+v", env, a.confirm)
+		c := a.confirm.Peek()
+		if c == nil || !strings.HasPrefix(c.Title, "Restore into") || c.Action != "Restore" ||
+			!strings.Contains(strings.Join(c.Reasons, " "), "Restoring writes") || c.TypeName != (env == db.Production) {
+			t.Fatalf("%s: %+v", env, c)
 		}
-		a.confirm, a.dialogSlots.sqlFile, a.dialogSlots.backup = nil, nil, nil
+		a.confirm.Clear()
+		a.dialogSlots.sqlFile.Clear()
+		a.dialogSlots.backup.Clear()
 	}
 	ro := addConn(a, db.Config{ID: "ro", Name: "ro", Engine: db.SQLite, Database: filepath.Join(t.TempDir(), "ro.sqlite"), ReadOnly: true})
 	a.openBackup(ro, "", true)
-	if a.dialogSlots.backup != nil {
+	if a.dialogSlots.backup.Peek() != nil {
 		t.Fatal("a read-only connection restores")
 	}
 }
@@ -196,18 +201,18 @@ func TestRestoreNotInOneTransactionSaysWhatStays(t *testing.T) {
 	}
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "yb", Name: "yb", Engine: db.YugabyteDB, Host: servers.Host, Port: servers.YugabyteDB.Port, User: servers.YugabyteDB.User, Password: servers.YugabyteDB.Password, Database: servers.YugabyteDB.Database})
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	connectNow(t, a, tt, cn)
 	a.openBackup(cn, "shop", true)
-	b := a.dialogSlots.backup
-	b.path = archive
+	b := a.dialogSlots.backup.Peek()
+	b.path.Set(archive)
 	a.startBackup(b)
-	testutil.WaitFor(t, tt, "the question", func() bool { return a.confirm != nil || b.err != "" })
-	if a.confirm == nil {
-		t.Fatalf("not asked: %q", b.err)
+	testutil.WaitFor(t, tt, "the question", func() bool { return a.confirm.Peek() != nil || b.err.Peek() != "" })
+	if a.confirm.Peek() == nil {
+		t.Fatalf("not asked: %q", b.err.Peek())
 	}
-	a.confirm.OnConfirm()
-	a.confirm = nil
+	a.confirm.Peek().OnConfirm()
+	a.confirm.Clear()
 	const stays = "stopping it, or an error, keeps what was restored so far."
 	testutil.WaitFor(t, tt, "the job", func() bool { return len(a.runningJobs()) > 0 })
 	if title := a.runningJobs()[0].title; !strings.HasSuffix(title, stays) || strings.Contains(title, "rolls it back") {
@@ -216,9 +221,9 @@ func TestRestoreNotInOneTransactionSaysWhatStays(t *testing.T) {
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the failure", func() bool { return !b.running && (b.err != "" || b.done) })
-	if !strings.Contains(b.err, "What was restored before the error stays") {
-		t.Fatalf("error %q", b.err)
+	testutil.WaitFor(t, tt, "the failure", func() bool { return !b.running.Peek() && (b.err.Peek() != "" || b.done.Peek()) })
+	if !strings.Contains(b.err.Peek(), "What was restored before the error stays") {
+		t.Fatalf("error %q", b.err.Peek())
 	}
 }
 
@@ -237,24 +242,25 @@ func TestBackupAsksBeforePgDumpArchiveOfYugabyteDB(t *testing.T) {
 	t.Setenv("PATH", bin)
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "yb", Name: "yb", Engine: db.YugabyteDB, Host: servers.Host, Port: servers.YugabyteDB.Port, User: servers.YugabyteDB.User, Password: servers.YugabyteDB.Password, Database: servers.YugabyteDB.Database})
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	connectNow(t, a, tt, cn)
 	a.openBackup(cn, "shop", false)
-	b := a.dialogSlots.backup
+	b := a.dialogSlots.backup.Peek()
 	formats, _ := backupRules(db.YugabyteDB)
-	b.format = slices.Index(formats, db.BackupArchive)
-	b.path = filepath.Join(t.TempDir(), "x.dump")
+	b.format.Set(slices.Index(formats, db.BackupArchive))
+	b.path.Set(filepath.Join(t.TempDir(), "x.dump"))
 	a.startBackup(b)
-	testutil.WaitFor(t, tt, "the question", func() bool { return a.confirm != nil || !b.running })
-	if a.confirm == nil || !slices.ContainsFunc(a.confirm.Reasons, func(r string) bool { return strings.Contains(r, "restores only into PostgreSQL") }) {
-		t.Fatalf("not asked: %+v, error %q", a.confirm, b.err)
+	testutil.WaitFor(t, tt, "the question", func() bool { return a.confirm.Peek() != nil || !b.running.Peek() })
+	if c := a.confirm.Peek(); c == nil || !slices.ContainsFunc(c.Reasons, func(r string) bool { return strings.Contains(r, "restores only into PostgreSQL") }) {
+		t.Fatalf("not asked: %+v, error %q", c, b.err.Peek())
 	}
-	r := a.confirm
-	r.Open, a.confirm = false, nil
+	r := a.confirm.Peek()
+	r.Open.Set(false)
+	a.confirm.Clear()
 	r.OnCancel()
-	testutil.WaitFor(t, tt, "the end", func() bool { return !b.running })
-	if _, err := os.Stat(ran); err == nil || b.done || b.err != "" {
-		t.Fatalf("ran %v, done %v, error %q", err == nil, b.done, b.err)
+	testutil.WaitFor(t, tt, "the end", func() bool { return !b.running.Peek() })
+	if _, err := os.Stat(ran); err == nil || b.done.Peek() || b.err.Peek() != "" {
+		t.Fatalf("ran %v, done %v, error %q", err == nil, b.done.Peek(), b.err.Peek())
 	}
 }
 
@@ -289,7 +295,7 @@ func TestRestoreOfTimescaleDBWrapsPgRestore(t *testing.T) {
 	}
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "ts", Name: "ts", Engine: db.TimescaleDB, Host: servers.Host, Port: servers.TimescaleDB.Port, User: servers.TimescaleDB.User, Password: servers.TimescaleDB.Password, Database: servers.TimescaleDB.Database})
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	connectNow(t, a, tt, cn)
 	pool := cn.DB().SQL
 	ctx := context.Background()
@@ -329,23 +335,23 @@ func TestRestoreOfTimescaleDBWrapsPgRestore(t *testing.T) {
 		}
 	}
 	a.openBackup(cn, "shop", true)
-	b := a.dialogSlots.backup
-	b.path = archive
+	b := a.dialogSlots.backup.Peek()
+	b.path.Set(archive)
 	a.startBackup(b)
-	testutil.WaitFor(t, tt, "the question", func() bool { return a.confirm != nil || b.err != "" })
-	if a.confirm == nil {
-		t.Fatalf("not asked: %q", b.err)
+	testutil.WaitFor(t, tt, "the question", func() bool { return a.confirm.Peek() != nil || b.err.Peek() != "" })
+	if a.confirm.Peek() == nil {
+		t.Fatalf("not asked: %q", b.err.Peek())
 	}
-	a.confirm.OnConfirm()
-	a.confirm = nil
-	testutil.WaitFor(t, tt, "pg_restore", func() bool { _, err := os.Stat(started); return err == nil || b.err != "" })
+	a.confirm.Peek().OnConfirm()
+	a.confirm.Clear()
+	testutil.WaitFor(t, tt, "pg_restore", func() bool { _, err := os.Stat(started); return err == nil || b.err.Peek() != "" })
 	held(4, func(*sql.Conn) {})
 	if err := os.WriteFile(proceed, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the restore", func() bool { return !b.running && (b.err != "" || b.done) })
-	if b.err != "" {
-		t.Fatal(b.err)
+	testutil.WaitFor(t, tt, "the restore", func() bool { return !b.running.Peek() && (b.err.Peek() != "" || b.done.Peek()) })
+	if b.err.Peek() != "" {
+		t.Fatal(b.err.Peek())
 	}
 	held(4, func(c *sql.Conn) {
 		var restoring string

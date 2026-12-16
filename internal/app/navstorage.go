@@ -5,6 +5,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"dgopher/internal/cloudstorage"
 	"dgopher/internal/db"
@@ -14,6 +15,7 @@ import (
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -186,9 +188,43 @@ func bucketName(url string) string {
 	return path.Base(url)
 }
 
+func (a *App) bumpStorage() {
+	if a.nav.storageVer != nil {
+		a.nav.storageVer.Set(a.nav.storageVer.Peek() + 1)
+	}
+}
+
+// pollStorage schedules a periodic UI-thread check while a background storage
+// read or listing is running, stopping once done returns true or on cleanup.
+func (a *App) pollStorage(c *ui.Context, done func() bool, onTick func()) {
+	if done() {
+		return
+	}
+	var cancel func()
+	var tick func()
+	tick = func() {
+		cancel = nil
+		if onTick != nil {
+			onTick()
+		}
+		if done() {
+			a.bumpStorage()
+			return
+		}
+		cancel = c.After(100*time.Millisecond, tick)
+	}
+	cancel = c.After(100*time.Millisecond, tick)
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+	})
+}
+
 // storageRow draws a credential's, a folder's or a file's row.
-func (a *App) storageRow(c *ui.Context, p *project.Project, n navNode) {
-	muted := widgets.PaletteOf(c).Muted
+func (a *App) storageRow(p *project.Project, n navNode) {
+	c := ui.Current()
 	switch n.kind {
 	case nodeCredential:
 		cred, ok := credentialOf(p, n)
@@ -196,41 +232,60 @@ func (a *App) storageRow(c *ui.Context, p *project.Project, n navNode) {
 			return
 		}
 		env := cmp.Or(cred.Env, db.Development)
-		widgets.StorageBadge(c, storageMark(cred.Kind), kindLabel(cred.Kind), env, widgets.PaletteOf(c).Sidebar).
-			Tooltip(kindLabel(cred.Kind) + " · " + cred.Scope + " · " + env.Label())
-		a.navNameText(c, cred.Name).SingleLine().Shrink(1).Tooltip(kindLabel(cred.Kind) + " · " + cred.Scope + " · " + env.Label())
-		ui.Spacer(c)
-		meta, warn, why := cred.SignsWith(), "", ""
-		s := a.storageState()
-		if missing := s.missingExtensions(cred); len(missing) > 0 {
-			warn = "needs " + strings.Join(missing, ", ")
-			why = "Needs DuckDB's " + strings.Join(missing, ", ") + " " + plural("extension", len(missing)) + ": expand to download it"
-		} else if s.noSecret[credKey(p, cred.ID)] {
-			// Short, for the name to keep the row's room; the rest on hover.
-			warn = "no secret"
-			why = "Its secret is not in this computer's keychain: edit it (F4) to enter it"
-		}
-		if warn != "" {
-			ui.Text(c, warn).FontSize(widgets.TextMeta).TextColor(c.Theme().Warning).SingleLine().Shrink(fileConnectionShrink).Tooltip(why + ". Signs in with " + meta + ".")
-			return
-		}
-		ui.Text(c, meta).FontSize(widgets.TextMeta).TextColor(muted).SingleLine().Shrink(fileConnectionShrink)
+		tip := kindLabel(cred.Kind) + " · " + cred.Scope + " · " + env.Label()
+		widgets.StorageBadge(storageMark(cred.Kind), kindLabel(cred.Kind), env, widgets.SidebarColor()).
+			Tooltip(tip)
+		a.navNameText(cred.Name).Style(style.SingleLine(true), style.Shrink(1)).Tooltip(tip)
+		ui.Spacer()
+		ui.DynamicOn(func() uint64 {
+			return a.nav.storageVer.Get() + a.projectsVer.Get()
+		}, func(uint64) {
+			cur, ok := credentialOf(p, n)
+			if !ok {
+				return
+			}
+			meta, warn, why := cur.SignsWith(), "", ""
+			s := a.storageState()
+			a.pollStorage(c, func() bool { return s.read && !s.reading }, nil)
+			if missing := s.missingExtensions(cur); len(missing) > 0 {
+				warn = "needs " + strings.Join(missing, ", ")
+				why = "Needs DuckDB's " + strings.Join(missing, ", ") + " " + plural("extension", len(missing)) + ": expand to download it"
+			} else if s.noSecret[credKey(p, cur.ID)] {
+				// Short, for the name to keep the row's room; the rest on hover.
+				warn = "no secret"
+				why = "Its secret is not in this computer's keychain: edit it (F4) to enter it"
+			}
+			if warn != "" {
+				ui.Text(warn).Style(style.FontSize(widgets.TextMeta), style.TextColor(style.Palette.Warning), style.SingleLine(true), style.Shrink(fileConnectionShrink)).Tooltip(why + ". Signs in with " + meta + ".")
+				return
+			}
+			ui.Text(meta).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(fileConnectionShrink))
+		})
 	case nodeBucketFolder:
-		ui.Icon(c, widgets.IconFolder).TextColor(muted).FontSize(widgets.IconMedium)
-		a.navNameText(c, bucketName(n.name)).SingleLine().Shrink(1).Tooltip(n.name)
+		ui.Icon(widgets.IconFolder).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconMedium))
+		a.navNameText(bucketName(n.name)).Style(style.SingleLine(true), style.Shrink(1)).Tooltip(n.name)
 	case nodeBucketFile:
-		ui.Icon(c, widgets.IconFile).TextColor(muted).FontSize(widgets.IconMedium)
-		a.navNameText(c, bucketName(n.name)).SingleLine().Shrink(1).Tooltip(n.name)
-		ui.Spacer(c)
-		if size := a.bucketSize(n); size >= 0 {
-			ui.Text(c, widgets.HumanBytes(size)).FontSize(widgets.TextMeta).FontFeatures("tnum").TextColor(muted).SingleLine()
-		}
+		ui.Icon(widgets.IconFile).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconMedium))
+		a.navNameText(bucketName(n.name)).Style(style.SingleLine(true), style.Shrink(1)).Tooltip(n.name)
+		ui.Spacer()
+		ui.Show(func() bool {
+			a.nav.storageVer.Get()
+			return a.bucketSize(n) >= 0
+		}, func() {
+			ui.Text(func() string {
+				a.nav.storageVer.Get()
+				if size := a.bucketSize(n); size >= 0 {
+					return widgets.HumanBytes(size)
+				}
+				return ""
+			}).Style(style.FontSize(widgets.TextMeta), style.FontFeatures("tnum"), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
+		})
 	}
 }
 
 // noteSpinner is the spinner a note of a listing still running shows.
-func noteSpinner(c *ui.Context) {
-	ui.Box(c).Size(widgets.IconSmall, widgets.IconSmall).Center().Children(func() { ui.Spinner(c).FontSize(widgets.TextMeta) })
+func noteSpinner() {
+	ui.Box().Style(style.Width(widgets.IconSmall), style.Height(widgets.IconSmall), style.Align(style.Center), style.Justify(style.Center)).Children(func() { ui.Spinner().Style(style.FontSize(widgets.TextMeta)) })
 }
 
 // bucketSize is the size of a file's object as its listing read it, -1
@@ -251,32 +306,53 @@ func (a *App) bucketSize(n navNode) int64 {
 
 // storageNoteRow draws a note of a listing: running, with the objects
 // read so far; capped; failed, its error a click away; or another.
-func (a *App) storageNoteRow(c *ui.Context, row ui.Element, n navNode) {
-	muted := widgets.PaletteOf(c).Muted
+func (a *App) storageNoteRow(row ui.Element, n navNode) {
+	c := ui.Current()
 	if e, ok := a.nav.errors[n]; ok {
-		ui.Icon(c, widgets.IconAlert).TextColor(c.Theme().Danger).FontSize(widgets.IconSmall)
-		a.errorNoteText(c, row, n, e)
+		ui.Icon(widgets.IconAlert).Style(style.TextColor(style.Palette.Danger), style.FontSize(widgets.IconSmall))
+		a.errorNoteText(row, n, e)
 		return
 	}
 	switch n.name {
 	case noteListing:
-		noteSpinner(c)
-		text := noteListing
-		if l := a.nav.storage.lists[bucketKey{n.projectDir, n.folder, n.under, ""}]; l != nil {
-			if seen := l.seen.Load(); seen > 0 {
-				text += " " + groupedInt(int(seen)) + " objects"
+		noteSpinner()
+		key := bucketKey{n.projectDir, n.folder, n.under, ""}
+		seenSig := ui.NewSignal[int64](0)
+		readSeen := func() int64 {
+			if l := a.nav.storage.lists[key]; l != nil {
+				return l.seen.Load()
 			}
+			return 0
 		}
-		ui.Text(c, text).FontSize(widgets.TextSmall).TextColor(muted).SingleLine().Tooltip("Esc stops")
+		if s := readSeen(); s > 0 {
+			seenSig = ui.NewSignal(s)
+		}
+		a.pollStorage(c, func() bool {
+			if !a.nav.storage.status.read {
+				return false
+			}
+			l := a.nav.storage.lists[key]
+			return l == nil || l.done
+		}, func() {
+			if s := readSeen(); s != seenSig.Peek() {
+				seenSig.Set(s)
+			}
+		})
+		ui.Text(func() string {
+			if seen := seenSig.Get(); seen > 0 {
+				return noteListing + " " + groupedInt(int(seen)) + " objects"
+			}
+			return noteListing
+		}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true)).Tooltip("Esc stops")
 	case noteCapped:
-		ui.Icon(c, widgets.IconInfo).TextColor(muted).FontSize(widgets.IconSmall)
-		ui.Text(c, n.name).FontSize(widgets.TextSmall).TextColor(muted).SingleLine().Tooltip(cappedTip)
+		ui.Icon(widgets.IconInfo).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconSmall))
+		ui.Text(n.name).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true)).Tooltip(cappedTip)
 	default:
 		if isMatchesNote(n) {
-			a.matchesNoteRow(c, n)
+			a.matchesNoteRow(n)
 			return
 		}
-		ui.Text(c, n.name).FontSize(widgets.TextSmall).TextColor(muted).Italic().SingleLine()
+		ui.Text(n.name).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Italic(true), style.SingleLine(true))
 	}
 }
 
@@ -344,55 +420,59 @@ func (a *App) storageMenu(m *ui.Menu, p *project.Project, n navNode) {
 	}
 	switch n.kind {
 	case nodeCredential:
-		if keymap.Item(m.Item("Open URL in "+cred.Name+"…"), keymap.OpenURL).Chosen() {
+		keymap.Item(m.Item("Open URL in "+cred.Name+"…"), keymap.OpenURL).OnClick(func() {
 			a.openURLIn(cred)
-		}
-		if keymap.Item(m.Item("Edit"), keymap.NavigatorStructure).Chosen() {
+		})
+		keymap.Item(m.Item("Edit"), keymap.NavigatorStructure).OnClick(func() {
 			a.openStorageSheet(p, cred.ID)
-		}
-		if m.Item("Test").Chosen() {
+		})
+		m.Item("Test").OnClick(func() {
 			a.openStorageSheet(p, cred.ID)
-			a.testStorageSheet(a.dialogSlots.storageSheet)
-		}
-		if keymap.Item(m.Item("Refresh"), keymap.NavigatorRefresh).Chosen() {
+			if sh := a.dialogSlots.storageSheet.Peek(); sh != nil {
+				a.testStorageSheet(sh)
+			}
+		})
+		keymap.Item(m.Item("Refresh"), keymap.NavigatorRefresh).OnClick(func() {
 			a.refreshStorage(n)
-		}
-		if m.Item("Copy Scope URL").Chosen() {
+		})
+		m.Item("Copy Scope URL").OnClick(func() {
 			a.WriteClipboard(cred.Scope)
-		}
+		})
 		m.Separator()
-		if keymap.Item(m.Item("Delete…"), keymap.NavigatorDrop).Chosen() {
+		keymap.Item(m.Item("Delete…"), keymap.NavigatorDrop).OnClick(func() {
 			a.deleteStorageCredential(p, cred.ID)
-		}
+		})
 	case nodeBucketFolder:
-		if m.Item("Open All Parquet Files").Shortcut(0, ui.KeyEnter).Chosen() {
+		m.Item("Open All Parquet Files").Shortcut(0, ui.KeyEnter).OnClick(func() {
 			a.openURL(p, parquetGlob(n.name))
-		}
-		if m.Item("Import All into a Connection…").Chosen() {
+		})
+		m.Item("Import All into a Connection…").OnClick(func() {
 			a.importURL(p, parquetGlob(n.name))
-		}
-		if keymap.Item(m.Item("Insert into Editor"), keymap.NavigatorInsert).Chosen() {
+		})
+		keymap.Item(m.Item("Insert into Editor"), keymap.NavigatorInsert).OnClick(func() {
 			a.insertBucketRead(n)
-		}
-		if keymap.Item(m.Item("Copy URL"), keymap.NavigatorCopyName).Chosen() {
+		})
+		keymap.Item(m.Item("Copy URL"), keymap.NavigatorCopyName).OnClick(func() {
 			a.WriteClipboard(n.name)
-		}
-		if keymap.Item(m.Item("Refresh"), keymap.NavigatorRefresh).Chosen() {
+		})
+		keymap.Item(m.Item("Refresh"), keymap.NavigatorRefresh).OnClick(func() {
 			a.refreshStorage(n)
-		}
+		})
 	case nodeBucketFile:
-		if m.Item("Open").Shortcut(0, ui.KeyEnter).Chosen() {
+		m.Item("Open").Shortcut(0, ui.KeyEnter).OnClick(func() {
 			a.openURL(p, n.name)
-		}
-		if m.Item("Import into a Connection…").Chosen() {
+		})
+		m.Item("Import into a Connection…").OnClick(func() {
 			a.importURL(p, n.name)
+		})
+		if bucketRead(n) != "" {
+			keymap.Item(m.Item("Insert into Editor"), keymap.NavigatorInsert).OnClick(func() {
+				a.insertBucketRead(n)
+			})
 		}
-		if bucketRead(n) != "" && keymap.Item(m.Item("Insert into Editor"), keymap.NavigatorInsert).Chosen() {
-			a.insertBucketRead(n)
-		}
-		if keymap.Item(m.Item("Copy URL"), keymap.NavigatorCopyName).Chosen() {
+		keymap.Item(m.Item("Copy URL"), keymap.NavigatorCopyName).OnClick(func() {
 			a.WriteClipboard(n.name)
-		}
+		})
 	}
 }
 
@@ -400,7 +480,9 @@ func (a *App) storageMenu(m *ui.Menu, p *project.Project, n navNode) {
 // typed.
 func (a *App) openURLIn(cred cloudstorage.Credential) {
 	a.openURLPalette()
-	a.dialogSlots.palette.query = cred.Scope
+	if pl := a.dialogSlots.palette.Peek(); pl != nil {
+		pl.query.Set(cred.Scope)
+	}
 }
 
 // refreshStorage reads a credential's or a folder's objects again, and
@@ -417,35 +499,63 @@ func (a *App) refreshStorage(n navNode) {
 		a.forgetStatus()
 	}
 	a.refreshListings(n.projectDir, n.folder, prefix)
+	a.bumpStorage()
 }
 
-// storageKeys handles the keys of a storage node chosen in the navigator,
-// as its menu's items; Esc stops its listing while it runs.
-func (a *App) storageKeys(c *ui.Context, l *ui.ListState, p *project.Project, n navNode) {
+// storageStopListing stops a running listing for n on Escape and collapses n,
+// returning true when a running listing was stopped.
+func (a *App) storageStopListing(p *project.Project, n navNode) bool {
 	cred, ok := credentialOf(p, n)
-	if !ok {
-		return
+	if !ok || n.kind == nodeBucketFile {
+		return false
 	}
 	prefix := n.name
 	if n.kind == nodeCredential {
 		prefix = cred.Scope
 	}
 	key := bucketKey{p.Dir, cred.ID, prefix, ""}
-	if run := a.nav.storage.lists[key]; run != nil && !run.done && n.kind != nodeBucketFile && l.Shortcut(c, 0, ui.KeyEscape) {
+	if run := a.nav.storage.lists[key]; run != nil && !run.done {
 		a.stopListing(key)
 		a.nav.collapse(n)
-		return
+		a.bumpStorage()
+		return true
 	}
-	switch {
-	case n.kind != nodeBucketFile && keymap.ListPressed(c, l, keymap.NavigatorRefresh):
-		a.refreshStorage(n)
-	case n.kind != nodeCredential && keymap.ListPressed(c, l, keymap.NavigatorCopyName):
-		a.WriteClipboard(n.name)
-	case n.kind != nodeCredential && keymap.ListPressed(c, l, keymap.NavigatorInsert):
-		a.insertBucketRead(n)
-	case n.kind == nodeCredential && keymap.ListPressed(c, l, keymap.NavigatorStructure):
-		a.openStorageSheet(p, cred.ID)
-	case n.kind == nodeCredential && keymap.ListPressed(c, l, keymap.NavigatorDrop):
-		a.deleteStorageCredential(p, cred.ID)
+	return false
+}
+
+// storageKey handles a navigator keymap command on a chosen storage node,
+// returning true when handled.
+func (a *App) storageKey(cmd string, p *project.Project, n navNode) bool {
+	cred, ok := credentialOf(p, n)
+	if !ok {
+		return false
 	}
+	switch cmd {
+	case keymap.NavigatorRefresh:
+		if n.kind != nodeBucketFile {
+			a.refreshStorage(n)
+			return true
+		}
+	case keymap.NavigatorCopyName:
+		if n.kind != nodeCredential {
+			a.WriteClipboard(n.name)
+			return true
+		}
+	case keymap.NavigatorInsert:
+		if n.kind != nodeCredential {
+			a.insertBucketRead(n)
+			return true
+		}
+	case keymap.NavigatorStructure:
+		if n.kind == nodeCredential {
+			a.openStorageSheet(p, cred.ID)
+			return true
+		}
+	case keymap.NavigatorDrop:
+		if n.kind == nodeCredential {
+			a.deleteStorageCredential(p, cred.ID)
+			return true
+		}
+	}
+	return false
 }

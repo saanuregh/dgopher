@@ -422,6 +422,8 @@ func TestRerunBindsCellAndRunsGuards(t *testing.T) {
 		runAtStart(tt, q)
 		testutil.WaitFor(t, tt, "initial confirm", func() bool { return a.Confirm != nil })
 		c := a.Confirm
+		c.Answered = true
+		c.Open.Set(false)
 		a.Confirm = nil
 		c.OnConfirm()
 		testutil.WaitFor(t, tt, "initial run", func() bool { return !q.Running && len(q.results) == 1 && q.results[0].view != nil })
@@ -438,6 +440,8 @@ func TestRerunBindsCellAndRunsGuards(t *testing.T) {
 		if !slices.Contains(r.Reasons, scanReason) {
 			t.Fatalf("rerun confirm missing scan reason: %q", r.Reasons)
 		}
+		r.Answered = true
+		r.Open.Set(false)
 		a.Confirm = nil
 		r.OnCancel()
 		testutil.WaitFor(t, tt, "cancel", func() bool { return !q.Running })

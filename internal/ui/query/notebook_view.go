@@ -4,22 +4,49 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"dgopher/internal/keymap"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/editor"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
 
-// keys handles the keys of the notebook's cells.
-func (nb *notebook) keys(c *ui.Context) {
+func (nb *notebook) bump() { bumpVer(nb.ver) }
+
+func (nb *notebook) track() {
+	if nb.ver != nil {
+		nb.ver.Get()
+	}
+}
+
+func (nb *notebook) syncCells() {
+	if nb.cellsSig != nil {
+		nb.cellsSig.Set(slices.Clone(nb.cells))
+	}
+	nb.bump()
+}
+
+func (nb *notebook) bumpBound() {
+	if nb.bound != nil {
+		bumpVer(nb.bound.resVer)
+	}
+}
+
+// wireKeys registers the notebook's cell shortcuts while the notebook is mounted.
+func (nb *notebook) wireKeys() {
 	q := nb.q
-	at := nb.index(nb.focused)
-	switch {
-	case q.Editor.HasFocus() && q.pressed(c, keymap.RunCellAdvance):
+	on := func(id string, fn func()) {
+		keymap.OnWhen(id, func() bool { return q.nb == nb && q.canTakeKeys(id) }, fn)
+	}
+	keymap.OnWhen(keymap.RunCellAdvance, func() bool {
+		return q.nb == nb && q.canTakeKeys(keymap.RunCellAdvance) && q.Editor.HasFocus()
+	}, func() {
 		cl := nb.focused
 		nb.runCell(cl)
 		if i := nb.index(cl); i == len(nb.cells)-1 {
@@ -27,77 +54,118 @@ func (nb *notebook) keys(c *ui.Context) {
 		} else if i >= 0 {
 			nb.focusCell(nb.cells[i+1])
 		}
-	case q.pressed(c, keymap.RunCell):
-		nb.runCell(nb.focused)
-	case q.pressed(c, keymap.RunAllCells):
-		nb.runCells(nb.cells)
-	case q.pressed(c, keymap.RunCellsAbove) && at >= 0:
-		nb.runCells(nb.cells[:at])
-	case q.pressed(c, keymap.RunCellsBelow) && at >= 0:
-		nb.runCells(nb.cells[at:])
-	case q.pressed(c, keymap.AddCellAbove):
-		nb.addCell(max(at, 0), false, "")
-	case q.pressed(c, keymap.AddCellBelow):
-		nb.addCell(at+1, false, "")
-	case q.pressed(c, keymap.DeleteCell):
-		nb.deleteCell(nb.focused)
-	case q.pressed(c, keymap.MoveCellUp):
-		nb.moveCell(-1)
-	case q.pressed(c, keymap.MoveCellDown):
-		nb.moveCell(1)
-	case q.pressed(c, keymap.CellToSQL):
-		nb.changeCell(nb.focused, false)
-	case q.pressed(c, keymap.CellToMarkdown):
-		nb.changeCell(nb.focused, true)
-	case q.pressed(c, keymap.ClearOutputs):
-		nb.clearOutputs()
-	case q.pressed(c, keymap.PreviousCell) && at > 0:
-		nb.focusCell(nb.cells[at-1])
-	case q.pressed(c, keymap.NextCell) && at >= 0 && at < len(nb.cells)-1:
-		nb.focusCell(nb.cells[at+1])
-	}
+	})
+	on(keymap.RunCell, func() { nb.runCell(nb.focused) })
+	on(keymap.RunAllCells, func() { nb.runCells(nb.cells) })
+	on(keymap.RunCellsAbove, func() {
+		if at := nb.index(nb.focused); at >= 0 {
+			nb.runCells(nb.cells[:at])
+		}
+	})
+	on(keymap.RunCellsBelow, func() {
+		if at := nb.index(nb.focused); at >= 0 {
+			nb.runCells(nb.cells[at:])
+		}
+	})
+	on(keymap.AddCellAbove, func() {
+		nb.addCell(max(nb.index(nb.focused), 0), false, "")
+	})
+	on(keymap.AddCellBelow, func() {
+		nb.addCell(nb.index(nb.focused)+1, false, "")
+	})
+	on(keymap.DeleteCell, func() { nb.deleteCell(nb.focused) })
+	on(keymap.MoveCellUp, func() { nb.moveCell(-1) })
+	on(keymap.MoveCellDown, func() { nb.moveCell(1) })
+	on(keymap.CellToSQL, func() { nb.changeCell(nb.focused, false) })
+	on(keymap.CellToMarkdown, func() { nb.changeCell(nb.focused, true) })
+	on(keymap.ClearOutputs, nb.clearOutputs)
+	on(keymap.PreviousCell, func() {
+		if at := nb.index(nb.focused); at > 0 {
+			nb.focusCell(nb.cells[at-1])
+		}
+	})
+	on(keymap.NextCell, func() {
+		if at := nb.index(nb.focused); at >= 0 && at < len(nb.cells)-1 {
+			nb.focusCell(nb.cells[at+1])
+		}
+	})
 }
 
 // bar is the notebook's toolbar.
-func (nb *notebook) bar(c *ui.Context) {
+func (nb *notebook) bar() {
 	q := nb.q
-	if q.Running && widgets.Lasted(c, q.StartedAt) {
-		q.stopButton(c, "Stop the running cell; the cells after it do not run")
-	} else if q.runButton(c, "Run Cell", keymap.Hint("Run the cell", keymap.RunCellAdvance)) {
-		nb.runCell(nb.focused)
-	}
-	if widgets.ToolButton(c.Key("run-all"), widgets.IconLayers, "Run All", keymap.Hint("Run every cell, from the first", keymap.RunAllCells)).Clicked() {
+	lasted := widgets.Lasted(func() time.Time {
+		q.trackRun()
+		if q.Running {
+			return q.StartedAt
+		}
+		return time.Time{}
+	})
+	ui.Show(func() bool {
+		q.trackRun()
+		return q.Running && lasted.Get()
+	}, func() {
+		q.stopButton("Stop the running cell; the cells after it do not run")
+	}, func() {
+		q.runButton("Run Cell", func() string {
+			keymap.Version()
+			return keymap.Hint("Run the cell", keymap.RunCellAdvance)
+		}, func() {
+			nb.runCell(nb.focused)
+		})
+	})
+	widgets.ToolButton(widgets.IconLayers, "Run All", "").Key("run-all").Tooltip(func() string {
+		keymap.Version()
+		return keymap.Hint("Run every cell, from the first", keymap.RunAllCells)
+	}).OnClick(func() {
 		nb.runCells(nb.cells)
-	}
-	if widgets.ToolButton(c.Key("add-sql"), widgets.IconPlus, "SQL", keymap.Hint("Add a SQL cell below", keymap.AddCellBelow)).Clicked() {
+	})
+	widgets.ToolButton(widgets.IconPlus, "SQL", "").Key("add-sql").Tooltip(func() string {
+		keymap.Version()
+		return keymap.Hint("Add a SQL cell below", keymap.AddCellBelow)
+	}).OnClick(func() {
 		nb.addCell(nb.index(nb.focused)+1, false, "")
-	}
-	if widgets.ToolButton(c.Key("add-md"), widgets.IconText, "Markdown", "Add a Markdown cell below").Clicked() {
+	})
+	widgets.ToolButton(widgets.IconText, "Markdown", "Add a Markdown cell below").Key("add-md").OnClick(func() {
 		nb.addCell(nb.index(nb.focused)+1, true, "")
-	}
-	if widgets.ToolButton(c.Key("clear"), widgets.IconTrash, "Clear", keymap.Hint("Clear every cell's results", keymap.ClearOutputs)).Clicked() {
-		nb.clearOutputs()
-	}
+	})
+	widgets.ToolButton(widgets.IconTrash, "Clear", "").Key("clear").Tooltip(func() string {
+		keymap.Version()
+		return keymap.Hint("Clear every cell's results", keymap.ClearOutputs)
+	}).OnClick(nb.clearOutputs)
 }
 
 // view shows the cells, one under the other.
-func (nb *notebook) view(c *ui.Context) {
-	nb.sync()
-	pal := widgets.PaletteOf(c)
-	ui.Scroll(c.Key("cells")).Grow(1).Children(func() {
-		ui.Column(c).Padding(12, 16, 24, 8).Gap(10).Children(func() {
-			for _, cl := range slices.Clone(nb.cells) {
-				nb.cellView(c, cl)
-			}
-			ui.Row(c).Gap(8).Padding(0, 0, 0, 52).Children(func() {
-				if ui.Button(c, "+ SQL").Tooltip("Add a SQL cell at the end").Clicked() {
+func (nb *notebook) view() {
+	q := nb.q
+	nb.wireKeys()
+	ui.WatchFunc(func() uint64 {
+		nb.track()
+		return q.script.State.Version()
+	}, func(_, _ uint64) {
+		if q.nb == nb {
+			nb.sync()
+		}
+	}, nil)
+	scroll := ui.ScrollView().Key("cells").Style(s.Grow(1))
+	keymap.ScopeElement(scroll, keymap.Notebook)
+	scroll.Children(func() {
+		ui.Column().Style(s.Padding(12, 16, 24, 8), s.Gap(10)).Children(func() {
+			ui.For(nb.cellsSig, func(cl *cell) int { return cl.id }, func(cl *cell) {
+				nb.cellView(cl)
+			})
+			ui.Row().Style(s.Gap(8), s.Padding(0, 0, 0, 52)).Children(func() {
+				ui.Button("+ SQL").Tooltip("Add a SQL cell at the end").OnClick(func() {
 					nb.addCell(len(nb.cells), false, "")
-				}
-				if ui.Button(c, "+ Markdown").Tooltip("Add a Markdown cell at the end").Clicked() {
+				})
+				ui.Button("+ Markdown").Tooltip("Add a Markdown cell at the end").OnClick(func() {
 					nb.addCell(len(nb.cells), true, "")
-				}
-				ui.Spacer(c)
-				ui.Text(c, keymap.Hint("Run a cell and go on", keymap.RunCellAdvance)).FontSize(widgets.TextSmall).TextColor(pal.Muted)
+				})
+				ui.Spacer()
+				ui.Text(func() string {
+					keymap.Version()
+					return keymap.Hint("Run a cell and go on", keymap.RunCellAdvance)
+				}).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 			})
 		})
 	})
@@ -105,191 +173,250 @@ func (nb *notebook) view(c *ui.Context) {
 
 // cellView shows a cell: its run's number and button, its SQL or
 // Markdown, its actions, and under it what its last run brought.
-func (nb *notebook) cellView(c *ui.Context, cl *cell) {
+func (nb *notebook) cellView(cl *cell) {
 	q := nb.q
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	focused := nb.focused == cl
-	running := q.Running && nb.running == cl
-	queued := slices.Contains(nb.queue, cl)
-	row := ui.Row(c.Key(fmt.Sprintf("cell-%d", cl.id))).Gap(8).AlignItems(ui.Start)
+	focused := func() bool {
+		nb.track()
+		return nb.focused == cl
+	}
+	running := func() bool {
+		q.trackRun()
+		nb.track()
+		return q.Running && nb.running == cl
+	}
+	queued := func() bool {
+		nb.track()
+		return slices.Contains(nb.queue, cl)
+	}
+	hovered := ui.NewSignal(false)
+	row := ui.Row().Key(fmt.Sprintf("cell-%d", cl.id)).Style(s.Gap(8), s.Align(s.Start)).OnHover(hovered.Set)
 	row.Children(func() {
 		// The gutter: the run's number, as Jupyter's [n], and Run.
-		ui.Column(c).Width(44).Gap(4).AlignItems(ui.End).Padding(6, 0, 0, 0).Children(func() {
-			label := "[ ]"
-			switch {
-			case running:
-				label = "[*]"
-			case queued:
-				label = "[…]"
-			case cl.count > 0:
-				label = fmt.Sprintf("[%d]", cl.count)
+		ui.Column().Style(s.Width(44), s.Gap(4), s.Align(s.End), s.Padding(6, 0, 0, 0)).Children(func() {
+			if cl.markdown {
+				return
 			}
-			if !cl.markdown {
-				num := ui.Text(c, label).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(pal.Muted)
-				if cl.count > 0 && !running {
+			label := func() string {
+				cl.resVer.Get()
+				switch {
+				case running():
+					return "[*]"
+				case queued():
+					return "[…]"
+				case cl.count > 0:
+					return fmt.Sprintf("[%d]", cl.count)
+				default:
+					return "[ ]"
+				}
+			}
+			tip := func() string {
+				cl.resVer.Get()
+				if cl.count > 0 && !running() {
 					// On the run's number, not a line of its own under the
 					// results, which say their own time.
-					num.Tooltip(fmt.Sprintf("Run %d took %s", cl.count, widgets.FormatDuration(cl.took)))
+					return fmt.Sprintf("Run %d took %s", cl.count, widgets.FormatDuration(cl.took))
 				}
-				if running {
-					if widgets.Clicked(widgets.IconButton(c.Key("stop"), widgets.IconStop, "Stop the cell"), widgets.When(q.stopping, "Asked to stop: the run ends once the server stops it")) {
-						q.stop()
-					}
-				} else if widgets.Clicked(widgets.IconButton(c.Key("run"), widgets.IconPlay, "Run the cell"), widgets.When(q.Running, "Another cell is running")) {
+				return ""
+			}
+			ui.Text(label).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor())).Tooltip(tip)
+			ui.Show(running, func() {
+				widgets.OnClick(widgets.IconButton(widgets.IconStop, "Stop the cell").Key("stop"), func() string {
+					q.trackRun()
+					return widgets.When(q.stopping, "Asked to stop: the run ends once the server stops it")
+				}, q.stop)
+			}, func() {
+				widgets.OnClick(widgets.IconButton(widgets.IconPlay, "Run the cell").Key("run"), func() string {
+					q.trackRun()
+					return widgets.When(q.Running, "Another cell is running")
+				}, func() {
 					nb.runCell(cl)
-				}
-			}
-		})
-		body := ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Radius(widgets.RadiusLarge).Border(1, th.Border).Clip()
-		if focused {
-			body.Border(1, th.Accent)
-		}
-		if running {
-			// A line along its top, light sweeping on it: Run All is
-			// followed from cell to cell.
-			if !c.Preferences().ReduceMotion {
-				c.AnimationFrame()
-			}
-			body.DrawOver(func(p *ui.Painter, r ui.Rect) {
-				widgets.GlowLine(c, p, ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: 2}, widgets.GlowTime(c)) // under the border
+				})
 			})
-		}
+		})
+		body := ui.Column().Style(
+			s.Grow(1), s.Shrink(1), s.MinWidth(0),
+			s.Radius(widgets.RadiusLarge),
+			s.BorderWidth(1),
+			s.BorderColor(func() s.Color {
+				if focused() {
+					return s.Palette.Accent
+				}
+				return s.Palette.Border
+			}),
+			s.Overflow(s.Clip),
+		)
+		// A line along its top, light sweeping on it: Run All is
+		// followed from cell to cell.
+		body.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if !q.Running || nb.running != cl {
+				return
+			}
+			if !p.Preferences().ReduceMotion {
+				p.RepaintNext()
+			}
+			widgets.GlowLine(p, ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: 2}, widgets.GlowTimeAt(p.Now())) // under the border
+		})
+		ui.Watch(running, func(_, _ bool) {
+			body.Repaint()
+		})
 		body.Children(func() {
 			if cl.markdown {
-				nb.markdownCell(c, cl)
+				nb.markdownCell(cl)
 			} else {
-				nb.sqlCell(c, cl)
+				nb.sqlCell(cl)
 			}
-			if focused || row.Hovered() {
-				nb.cellActions(c, cl)
-			}
+			ui.Show(func() bool { return focused() || hovered.Get() }, func() {
+				nb.cellActions(cl)
+			})
 		})
 	})
 }
 
 // cellActions are a cell's actions, at its top right while it is focused
 // or pointed at.
-func (nb *notebook) cellActions(c *ui.Context, cl *cell) {
-	th := c.Theme()
-	ui.Row(c.Key("actions")).Absolute().Top(3).Right(6).Gap(1).Padding(1, 2).Radius(widgets.RadiusMedium).Background(th.Background).Border(1, th.Border).Children(func() {
-		if widgets.IconButton(c.Key("up"), widgets.IconArrowUp, "Move Cell Up").Tooltip(keymap.Hint("Move up", keymap.MoveCellUp)).Clicked() {
+func (nb *notebook) cellActions(cl *cell) {
+	ui.Row().Key("actions").Style(s.Position(s.Absolute), s.Top(3), s.Right(6), s.Gap(1), s.Padding(1, 2), s.Radius(widgets.RadiusMedium), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+		widgets.IconButton(widgets.IconArrowUp, "Move Cell Up").Key("up").Tooltip(func() string {
+			keymap.Version()
+			return keymap.Hint("Move up", keymap.MoveCellUp)
+		}).OnClick(func() {
 			nb.focusCell(cl)
 			nb.moveCell(-1)
-		}
-		if widgets.IconButton(c.Key("down"), widgets.IconArrowDown, "Move Cell Down").Tooltip(keymap.Hint("Move down", keymap.MoveCellDown)).Clicked() {
+		})
+		widgets.IconButton(widgets.IconArrowDown, "Move Cell Down").Key("down").Tooltip(func() string {
+			keymap.Version()
+			return keymap.Hint("Move down", keymap.MoveCellDown)
+		}).OnClick(func() {
 			nb.focusCell(cl)
 			nb.moveCell(1)
-		}
-		kind, tip := widgets.IconText, keymap.Hint("Change to Markdown", keymap.CellToMarkdown)
+		})
+		kind := widgets.IconText
 		if cl.markdown {
-			kind, tip = widgets.IconCode, keymap.Hint("Change to SQL", keymap.CellToSQL)
+			kind = widgets.IconCode
 		}
-		if widgets.IconButton(c.Key("kind"), kind, "Change Cell Kind").Tooltip(tip).Clicked() {
+		widgets.IconButton(kind, "Change Cell Kind").Key("kind").Tooltip(func() string {
+			keymap.Version()
+			if cl.markdown {
+				return keymap.Hint("Change to SQL", keymap.CellToSQL)
+			}
+			return keymap.Hint("Change to Markdown", keymap.CellToMarkdown)
+		}).OnClick(func() {
 			nb.changeCell(cl, !cl.markdown)
-		}
-		if widgets.IconButton(c.Key("delete"), widgets.IconTrash, "Delete Cell").Tooltip(keymap.Hint("Delete the cell", keymap.DeleteCell)).Clicked() {
+		})
+		widgets.IconButton(widgets.IconTrash, "Delete Cell").Key("delete").Tooltip(func() string {
+			keymap.Version()
+			return keymap.Hint("Delete the cell", keymap.DeleteCell)
+		}).OnClick(func() {
 			nb.deleteCell(cl)
-		}
+		})
 	})
 }
 
 // sqlCell shows a SQL cell's editor, as tall as its lines, and its
 // results.
-func (nb *notebook) sqlCell(c *ui.Context, cl *cell) {
+func (nb *notebook) sqlCell(cl *cell) {
 	q := nb.q
 	a := q.a
 	ed := cl.ed
-	font := a.Settings().EditorFont
-	lines := strings.Count(ed.Text(), "\n") + 1
-	height := float32(lines)*font*editor.LineHeight + 14
-	focused := nb.focused == cl
-	ed.SplitOptions = SplitOptions(a.Settings())
-	q.tintLanded(c, ed)
-	ed.Run = nil // the cell's own button runs it: no ▶ by each statement
-	ed.HasShown = false
-	ui.Column(c).Height(height).Children(func() {
-		if focused && q.Editor == ed {
-			_, _, ok := q.currentStatement()
-			ed.HasCurrent = ok && ed.HasFocus()
-			q.checkProblems()
-			q.syncVim()
-		} else {
-			ed.HasCurrent = false
-		}
-		waits := ed.WantFocus && !a.KeysTo(q)
-		ed.WantFocus = ed.WantFocus && !waits
-		q.takeName(c, ed.View(c, font), ed)
-		ed.WantFocus = ed.WantFocus || waits
+	height := func() float32 {
+		ed.State.Version()
+		font := a.Settings().EditorFont
+		lines := strings.Count(ed.Text(), "\n") + 1
+		return float32(lines)*font*editor.LineHeight + 14
+	}
+	var edEl ui.Element
+	box := ui.Column().Style(s.Height(height))
+	host.AttachZoom(a, box)
+	box.Children(func() {
+		edEl = q.mountEditor(ed, false)
+		keymap.ScopeElement(edEl, keymap.Notebook)
 	})
-	if ed.HasFocus() && !cl.hadFocus && nb.focused != cl {
-		nb.focusCell(cl)
-	}
-	cl.hadFocus = ed.HasFocus()
-	if focused && q.Editor == ed {
-		if q.snippet != nil && !q.snippet.track(ed) {
-			q.snippet = nil
+	ui.Watch(ed.State.Version, func(_, _ uint64) {
+		if q.nb == nb {
+			nb.sync()
 		}
-		q.ac.keys(c)
-		q.problemBar(c)
-		q.vimBar(c)
-	}
-	nb.cellResultsView(c, cl)
+	})
+	ui.Watch(edEl.Focused, func(in, prev bool) {
+		if in && !prev && nb.focused != cl {
+			nb.focusCell(cl)
+		}
+	})
+	ui.Show(func() bool {
+		nb.track()
+		return nb.focused == cl && q.Editor == ed
+	}, func() {
+		q.problemBar()
+		q.vimBar()
+	})
+	nb.cellResultsView(cl)
 }
 
 // cellResultsView shows what a SQL cell's last run brought: its results,
 // a result tab for each when there are several, and what ran without
 // rows.
-func (nb *notebook) cellResultsView(c *ui.Context, cl *cell) {
+func (nb *notebook) cellResultsView(cl *cell) {
 	q := nb.q
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	results, idx, messages := cl.set.results, cl.set.resultIdx, cl.set.messages
-	running := q.Running && nb.running == cl
-	if len(results) == 0 && len(messages) == 0 && !running {
-		return
+	type cellResKey struct {
+		resVer  uint64
+		running bool
 	}
-	ui.Column(c).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
-		shown := 0
-		for _, r := range results {
-			if r.rowsMode || r.err != "" {
-				shown++
-			}
+	ui.DynamicOn(func() cellResKey {
+		q.trackRun()
+		nb.track()
+		return cellResKey{
+			resVer:  cl.resVer.Get(),
+			running: q.Running && nb.running == cl,
 		}
-		if shown > 1 {
-			ui.Row(c).Padding(4, 8).Gap(2).ClipX().Children(func() {
-				names := resultNames(results)
-				for i, r := range results {
-					if !r.rowsMode && r.err == "" {
-						continue
+	}, func(k cellResKey) {
+		results, idx, messages := cl.set.results, cl.set.resultIdx, cl.set.messages
+		if len(results) == 0 && len(messages) == 0 && !k.running {
+			return
+		}
+		ui.Column().Style(s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+			shown := 0
+			for _, r := range results {
+				if r.rowsMode || r.err != "" {
+					shown++
+				}
+			}
+			if shown > 1 {
+				ui.Row().Style(s.Padding(4, 8), s.Gap(2), s.Overflow(s.ClipX)).Children(func() {
+					names := resultNames(results)
+					for i, r := range results {
+						if !r.rowsMode && r.err == "" {
+							continue
+						}
+						i := i
+						label := names[i]
+						if r.err != "" {
+							label += " ⚠"
+						}
+						widgets.IconPill(nil, label, i == idx).Tooltip(resultTip(r)).OnClick(func() {
+							cl.set.resultIdx = i
+							bumpVer(cl.resVer)
+						})
 					}
-					label := names[i]
-					if r.err != "" {
-						label += " ⚠"
-					}
-					if widgets.IconPill(c, nil, label, i == idx).Tooltip(resultTip(r)).Clicked() {
-						cl.set.resultIdx = i
+				})
+			}
+			// What ran without rows, a line each.
+			for _, r := range results {
+				if r.rowsMode || r.err != "" {
+					continue
+				}
+				ui.Text(verbLabel(r.verb)+" · "+affectedLabel(r.affected)+" · "+widgets.FormatDuration(r.elapsed)).
+					Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(4, 10))
+			}
+			q.showResult(resultAt(results, idx), k.running && q.runReads, true, func() {
+				if n := len(messages); n > 0 && (messages[n-1].err || len(results) == 0) {
+					m := messages[n-1]
+					txt := ui.Text(m.text).Style(s.FontSize(widgets.TextSmall), s.Padding(4, 10))
+					if m.err {
+						txt.Style(s.TextColor(s.Palette.Danger))
+					} else {
+						txt.Style(s.TextColor(widgets.MutedColor()))
 					}
 				}
 			})
-		}
-		// What ran without rows, a line each.
-		for _, r := range results {
-			if r.rowsMode || r.err != "" {
-				continue
-			}
-			ui.Text(c, verbLabel(r.verb)+" · "+affectedLabel(r.affected)+" · "+widgets.FormatDuration(r.elapsed)).
-				FontSize(widgets.TextSmall).TextColor(pal.Muted).Padding(4, 10)
-		}
-		q.showResult(c, resultAt(results, idx), running && q.runReads, true, func() {
-			if n := len(messages); n > 0 && (messages[n-1].err || len(results) == 0) {
-				m := messages[n-1]
-				col := pal.Muted
-				if m.err {
-					col = th.Danger
-				}
-				ui.Text(c, m.text).FontSize(widgets.TextSmall).TextColor(col).Padding(4, 10)
-			}
 		})
 	})
 }
@@ -303,42 +430,54 @@ func (q *Tab) resultHeight(r *result) float32 {
 
 // markdownCell shows a Markdown cell as it reads; focused and clicked, or
 // new, as text to edit.
-func (nb *notebook) markdownCell(c *ui.Context, cl *cell) {
-	pal := widgets.PaletteOf(c)
-	if cl.editing {
-		ui.Column(c).Padding(6).Gap(6).Children(func() {
-			area := ui.TextArea(c.Key("md"), &cl.md).Label("Markdown").Font(widgets.MonoFont).MinHeight(64).FillWidth()
-			if nb.focused == cl && !area.Focused() && cl.md == "" {
-				area.Focus()
+func (nb *notebook) markdownCell(cl *cell) {
+	ui.Show(cl.editSig, func() {
+		ui.Column().Style(s.Padding(6), s.Gap(6)).Children(func() {
+			area := ui.TextArea(cl.mdSig).OnChange(func() {
+				cl.md = cl.mdSig.Peek()
+				nb.sync()
+			}).Key("md").Label("Markdown")
+			area.Style(s.Font(widgets.MonoFont), s.MinHeight(64), s.Width(s.Fill))
+			if nb.focused == cl && cl.md == "" {
+				area.AutoFocus()
 			}
-			if area.Focused() && !cl.hadFocus && nb.focused != cl {
-				nb.focused = cl
-			}
-			cl.hadFocus = area.Focused()
-			ui.Row(c).Gap(8).Children(func() {
-				ui.Text(c, "Markdown").FontSize(widgets.TextMeta).TextColor(pal.Muted)
-				ui.Spacer(c)
-				if ui.Button(c, "Done").Tooltip("Show it as it reads").Clicked() {
-					cl.editing = false
+			ui.Watch(area.Focused, func(in, prev bool) {
+				if in && !prev && nb.focused != cl {
+					nb.focused = cl
+					nb.bump()
 				}
 			})
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				ui.Text("Markdown").Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
+				ui.Spacer()
+				ui.Button("Done").Tooltip("Show it as it reads").OnClick(func() {
+					cl.editing = false
+					cl.editSig.Set(false)
+					nb.bump()
+				})
+			})
 		})
-		return
-	}
-	view := ui.ButtonBase(c.Key("md-view")).Padding(8, 12).Label("Markdown cell: click to edit").AlignItems(ui.Stretch)
-	view.Children(func() {
-		ui.Column(c).Grow(1).AlignItems(ui.Start).Children(func() {
-			if strings.TrimSpace(cl.md) == "" {
-				ui.Text(c, "Empty Markdown cell: click to write").TextColor(pal.Muted).FontSize(widgets.TextBody)
-				return
+	}, func() {
+		view := ui.ButtonBase().Key("md-view").Style(s.Padding(8, 12), s.Align(s.Stretch)).Label("Markdown cell: click to edit")
+		view.Children(func() {
+			ui.Column().Style(s.Grow(1), s.Align(s.Start)).Children(func() {
+				ui.DynamicOn(cl.mdSig.Get, func(md string) {
+					if strings.TrimSpace(md) == "" {
+						ui.Text("Empty Markdown cell: click to write").Style(s.TextColor(widgets.MutedColor()), s.FontSize(widgets.TextBody))
+						return
+					}
+					markdown.View(md, nil).Style(s.Width(s.Fill))
+				})
+			})
+		})
+		view.OnClick(func() {
+			if nb.focused == cl {
+				cl.editing = true
+				cl.editSig.Set(true)
+			} else {
+				nb.focused = cl
+				nb.bump()
 			}
-			markdown.View(c, cl.md, nil).FillWidth()
 		})
 	})
-	if view.Clicked() {
-		if nb.focused == cl {
-			cl.editing = true
-		}
-		nb.focused = cl
-	}
 }

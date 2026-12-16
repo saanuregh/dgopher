@@ -14,6 +14,7 @@ import (
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -416,18 +417,34 @@ func (q *Tab) fixProblem() {
 	}
 }
 
-// problemBar says what is wrong where the caret is, and offers its fix.
-func (q *Tab) problemBar(c *ui.Context) {
-	e := q.Editor
-	p, ok := e.ProblemAt(e.Caret())
-	if !ok || !e.HasFocus() {
-		return
-	}
-	th := c.Theme()
-	widgets.NoticeBar(c, th.Danger, func() {
-		ui.Text(c, p.Message).FontSize(widgets.TextBody).Grow(1).Shrink(1).SingleLine()
-		if p.Fix != "" && ui.Button(c, keymap.Hint("Fix", keymap.QuickFix)).Clicked() {
-			q.fixProblem()
+// updateProblem records the problem at ed's caret while focused, for problemBar.
+func (q *Tab) updateProblem(ed *editor.Editor, focused bool) {
+	var next problemState
+	if focused {
+		if p, ok := ed.ProblemAt(ed.Caret()); ok {
+			next = problemState{ok: true, prob: p}
 		}
+	}
+	if q.problemSig != nil && q.problemSig.Peek() != next {
+		q.problemSig.Set(next)
+	}
+}
+
+// problemBar says what is wrong where the caret is, and offers its fix.
+func (q *Tab) problemBar() {
+	ui.DynamicOn(q.problemSig.Get, func(ps problemState) {
+		if !ps.ok {
+			return
+		}
+		p := ps.prob
+		widgets.NoticeBar(style.Palette.Danger, func() {
+			ui.Text(p.Message).Style(style.FontSize(widgets.TextBody), style.Grow(1), style.Shrink(1), style.SingleLine(true))
+			if p.Fix != "" {
+				ui.Button(func() string {
+					keymap.Version()
+					return keymap.Hint("Fix", keymap.QuickFix)
+				}).OnClick(q.fixProblem)
+			}
+		})
 	})
 }

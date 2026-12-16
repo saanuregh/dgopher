@@ -4,7 +4,6 @@ import (
 	"iter"
 	"slices"
 
-	"dgopher/internal/keymap"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/panes"
 	"dgopher/internal/ui/tablist"
@@ -19,22 +18,25 @@ import (
 // are tabs moved out of it.
 type window struct {
 	native *mygo.Window // nil before it is made, as in tests
+	ctx    *ui.Context  // mounted UI context; nil before mount or after cleanup
 	title  string       // what the system's window was last titled
 	// panes are its groups of tabs, as a tree of splits.
 	panes *panes.Layout
 	// focusWant is where a key asked the keyboard focus to go.
-	focusWant host.FocusTarget
-	// several is whether the frame shows more than one group, decided as
-	// it begins: a menu's command splitting the window mid-frame shows in
-	// the next, so that the title bar and the groups agree on who draws
-	// which tab bar.
-	several bool
+	focusWant *ui.Signal[host.FocusReq]
+	focusSeq  uint64
 	// maximized follows the system's window, for the restore button the
 	// app draws (drawsWindowButtons).
-	maximized bool
+	maximized *ui.Signal[bool]
 }
 
-func newWindow() *window { return &window{panes: panes.New()} }
+func newWindow() *window {
+	return &window{
+		panes:     panes.New(),
+		focusWant: ui.NewSignal(host.FocusReq{}),
+		maximized: ui.NewSignal(false),
+	}
+}
 
 // tabs are the tabs of the focused group, which keys and commands act
 // on.
@@ -58,50 +60,104 @@ func (w *window) pinned(t widgets.Tab) bool {
 // tabCount counts the tabs of every group.
 func (w *window) tabCount() int { return len(w.allTabs()) }
 
-// windowView draws a window. What was posted runs first with the focused
-// window current, so that a tab it opens shows where the user is.
-func (a *App) windowView(w *window) func(*ui.Context) {
-	return func(c *ui.Context) {
-		a.current = a.focusedWindow()
-		a.now = c.Now()
-		a.drain()
-		a.current, a.drawing = w, w
-		a.view(c)
-		a.drawing = nil
+// several reports whether the window shows more than one group, each
+// then with a tab bar of its own.
+func (w *window) several() bool { return w.panes.Len() > 1 }
+
+// requestFocus asks the view holding target in w to take keyboard focus,
+// dropping an unconsumed request after one frame turn. Deferring clearFocus
+// by two posts lets views mounted during the same flush claim focus via
+// their own c.Post before the fallback clears it, still within one Frame.
+func (w *window) requestFocus(target host.FocusTarget) {
+	w.focusSeq++
+	seq := w.focusSeq
+	w.focusWant.Set(host.FocusReq{Target: target, Seq: seq})
+	if w.ctx != nil {
+		w.ctx.Post(func() {
+			if w.ctx != nil {
+				w.ctx.Post(func() { w.clearFocus(seq) })
+			}
+		})
 	}
 }
 
-// noteShown tells the tabs that came into view since the window's last
-// frame that they did (widgets.ShownNotifier), and draws again after.
-func (a *App) noteShown(c *ui.Context) {
-	for _, g := range a.current.panes.Groups() {
-		t := g.Tabs.Active()
-		if s, ok := t.(widgets.ShownNotifier); ok && g.InView != t {
-			s.Shown()
-			c.Invalidate()
+// clearFocus clears the pending focus request when its sequence still matches.
+func (w *window) clearFocus(seq uint64) {
+	if cur := w.focusWant.Peek(); cur.Seq == seq {
+		w.focusWant.Set(host.FocusReq{})
+	}
+}
+
+// disableAnimations disables transitions in w for the upcoming change.
+func (w *window) disableAnimations() {
+	if w.ctx != nil {
+		w.ctx.DisableAnimations()
+	}
+}
+
+// attachContext binds w to c on mount, schedules a c.Post drain of any
+// pre-mount queued posts and toasts (never draining inline in the view body),
+// and rotates wakeCtx to another mounted window on cleanup.
+func (a *App) attachContext(w *window, c *ui.Context) {
+	a.queueMu.Lock()
+	w.ctx = c
+	if a.wakeCtx == nil {
+		a.wakeCtx = c
+	}
+	wake := a.takeWakeLocked()
+	a.queueMu.Unlock()
+	if wake != nil {
+		wake.Post(a.drainMain)
+	}
+	if len(a.toasts) > 0 {
+		c.Post(a.flushToasts)
+	}
+	ui.OnCleanup(func() {
+		a.queueMu.Lock()
+		if w.ctx == c {
+			w.ctx = nil
 		}
-		g.InView = t
+		if a.wakeCtx == c {
+			a.wakeCtx = nil
+			for _, other := range a.windows {
+				if other.ctx != nil {
+					a.wakeCtx = other.ctx
+					break
+				}
+			}
+			a.waking = false
+		}
+		nextWake := a.takeWakeLocked()
+		a.queueMu.Unlock()
+		if nextWake != nil {
+			nextWake.Post(a.drainMain)
+		}
+	})
+}
+
+// windowView mounts a window.
+func (a *App) windowView(w *window) func() {
+	return func() {
+		c := ui.Current()
+		a.attachContext(w, c)
+		a.view(w)
 	}
 }
 
-// focusedWindow is the window the user last used.
+// focusedWindow is the window the user last used. Safe to call both inside
+// reactive bindings and outside views.
 func (a *App) focusedWindow() *window {
-	if a.lastFocused != nil && slices.Contains(a.windows, a.lastFocused) {
-		return a.lastFocused
+	if w := a.lastFocused.Get(); w != nil && slices.Contains(a.windows, w) {
+		return w
 	}
 	return a.main
 }
 
-// withCurrent runs fn with w as the current window, restoring the window
-// being drawn when called during a frame.
-func (a *App) withCurrent(w *window, fn func()) {
-	a.current = w
-	defer func() {
-		if a.drawing != nil {
-			a.current = a.drawing
-		}
-	}()
-	fn()
+// setFocusedWindow updates the focused window when w is open.
+func (a *App) setFocusedWindow(w *window) {
+	if w != nil && slices.Contains(a.windows, w) && a.lastFocused.Peek() != w {
+		a.lastFocused.Set(w)
+	}
 }
 
 // windowOf returns the window whose system window is native, or the
@@ -120,6 +176,7 @@ func (a *App) windowOf(native *mygo.Window) *window {
 // everyTab yields the tabs of every window, with their window.
 func (a *App) everyTab() iter.Seq2[*window, widgets.Tab] {
 	return func(yield func(*window, widgets.Tab) bool) {
+		a.windowsVer.Get()
 		for _, w := range slices.Clone(a.windows) {
 			for _, t := range w.allTabs() {
 				if !yield(w, t) {
@@ -148,10 +205,8 @@ func (a *App) findTab(match func(widgets.Tab) bool) (widgets.Tab, bool) {
 			g := w.panes.GroupOf(t)
 			g.Tabs.Select(t)
 			w.panes.Focus(g)
-			if a.drawing == nil {
-				a.current = w
-			}
 			if w != a.focusedWindow() {
+				a.setFocusedWindow(w)
 				w.raise()
 			}
 			return t, true
@@ -163,8 +218,7 @@ func (a *App) findTab(match func(widgets.Tab) bool) (widgets.Tab, bool) {
 // removeTab takes a tab out of whichever window holds it, and reports the
 // window, the group and the place it had there. A group but the last goes
 // with its last tab, and a window but the main one with its last tab,
-// after the frame: the caller may put another in its place, and a window
-// closing while it draws would draw no more.
+// after the turn: the caller may put another in its place.
 func (a *App) removeTab(t widgets.Tab) (*window, *panes.Group, int, bool) {
 	for _, w := range a.windows {
 		g := w.panes.GroupOf(t)
@@ -210,10 +264,8 @@ func (a *App) moveToWindow(t widgets.Tab, to *window) *window {
 		return nil
 	}
 	to.tabs().Add(t)
-	if a.drawing == nil {
-		a.current = to
-	}
 	if to != from {
+		a.setFocusedWindow(to)
 		to.raise()
 	}
 	return to
@@ -226,11 +278,11 @@ func (a *App) followMaximized(w *window) {
 		return
 	}
 	set := func(on bool) func() {
-		return func() { a.Post(func() { w.maximized = on }) }
+		return func() { a.Post(func() { w.maximized.Set(on) }) }
 	}
 	w.native.OnMaximize(set(true))
 	w.native.OnUnmaximize(set(false))
-	w.maximized = w.native.IsMaximized()
+	w.maximized.Set(w.native.IsMaximized())
 }
 
 // tearOut moves a tab let go at, past the edge of the window from, to a
@@ -254,17 +306,18 @@ func (a *App) tearOut(from *window, t widgets.Tab, at ui.Point) {
 // of another lands under the pointer.
 const tearOutGrab = 120
 
-// outsideWindow reports whether at, in the window's coordinates, is past
+// outsideWindow reports whether at, in c's window coordinates, is past
 // its edge.
 func outsideWindow(c *ui.Context, at ui.Point) bool {
-	w, h := c.Size()
-	return at.X < 0 || at.Y < 0 || at.X >= w || at.Y >= h
+	sz := c.Size().Peek()
+	return at.X < 0 || at.Y < 0 || at.X >= sz.Width || at.Y >= sz.Height
 }
 
 // openWindow makes a window of tabs, empty until a tab moves there.
 func (a *App) openWindow() *window {
 	w := newWindow()
 	a.windows = append(a.windows, w)
+	a.windowsVer.Set(a.windowsVer.Peek() + 1)
 	if a.system.makeWindow != nil {
 		a.system.makeWindow(w)
 	}
@@ -278,27 +331,18 @@ func (a *App) closeWindow(w *window) {
 		return
 	}
 	a.windows = slices.DeleteFunc(a.windows, func(o *window) bool { return o == w })
-	keymap.Forget(w)
+	a.windowsVer.Set(a.windowsVer.Peek() + 1)
 	for _, g := range w.panes.Groups() {
 		for _, t := range g.Tabs.TakeAll() {
 			a.main.tabs().Add(t)
 		}
 	}
-	if a.current == w {
-		a.current = a.main
+	if a.lastFocused.Peek() == w {
+		a.lastFocused.Set(a.main)
 	}
 	if w.native != nil {
 		native := w.native
 		w.native = nil
 		native.Close()
-	}
-}
-
-// invalidate has every window drawn again.
-func (a *App) invalidate() {
-	for _, w := range a.windows {
-		if w.native != nil {
-			w.native.Invalidate()
-		}
 	}
 }

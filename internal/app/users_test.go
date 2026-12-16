@@ -26,11 +26,13 @@ func TestNewRoleHost(t *testing.T) {
 	} {
 		a := newTestApp(t)
 		cn := addConn(a, db.Config{ID: "u", Name: "u", Engine: c.engine, Host: "h"})
-		ut := &usersTab{a: a, conn: cn, sel: -1}
-		tt := testutil.NewTester(func(c *ui.Context) {
-			if ut.form != nil {
-				ut.formView(c)
-			}
+		ut := &usersTab{a: a, conn: cn, sel: ui.NewSignal(-1), form: ui.NewSignal[*accountForm](nil)}
+		tt := testutil.NewTester(t, func() {
+			ui.DynamicOn(ut.form.Get, func(f *accountForm) {
+				if f != nil {
+					ut.formView(f)
+				}
+			})
 		}, 1000, 800)
 		ut.openForm(c.kind)
 		tt.Frame()
@@ -48,7 +50,7 @@ func TestUsersTab(t *testing.T) {
 	testutil.SeedPostgres(t)
 	a := newTestApp(t)
 	cn := addConn(a, testutil.PGConfig())
-	tt := testutil.NewTester(a.view, 1300, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1300, 800)
 	const secret = "Tr0ub4dor&3-it"
 	cleanup := func() {
 		cn.DB().SQL.Exec(`REASSIGN OWNED BY dgopher_it_grace TO CURRENT_USER; DROP OWNED BY dgopher_it_grace`)
@@ -57,42 +59,49 @@ func TestUsersTab(t *testing.T) {
 	a.openUsers(cn)
 	testutil.WaitFor(t, tt, "the users", func() bool {
 		ut, ok := a.ActiveTab().(*usersTab)
-		return ok && !ut.loading && len(ut.accounts) > 0
+		return ok && !ut.loading.Peek() && len(ut.accounts) > 0
 	})
 	cleanup()
 	defer cleanup()
 	ut := a.ActiveTab().(*usersTab)
 	agree := func(what string) {
 		t.Helper()
-		testutil.WaitFor(t, tt, what+" confirmation", func() bool { return a.confirm != nil })
-		if strings.Contains(a.confirm.Preview, secret) {
-			t.Fatalf("the confirmation shows the password: %s", a.confirm.Preview)
+		testutil.WaitFor(t, tt, what+" confirmation", func() bool { return a.confirm.Peek() != nil })
+		if strings.Contains(a.confirm.Peek().Preview, secret) {
+			t.Fatalf("the confirmation shows the password: %s", a.confirm.Peek().Preview)
 		}
-		a.confirm.OnConfirm()
-		a.confirm = nil
+		a.confirm.Peek().OnConfirm()
+		a.confirm.Clear()
 	}
 	ut.openForm(formNewUser)
-	ut.form.name, ut.form.password, ut.form.repeated = "dgopher_it_grace", secret, secret
-	ut.submit(ut.form)
+	f := ut.form.Peek()
+	f.name.Set("dgopher_it_grace")
+	f.password.Set(secret)
+	f.repeated.Set(secret)
+	ut.submit(f)
 	agree("create")
-	testutil.WaitFor(t, tt, "the new user", func() bool { return !ut.loading && ut.sel >= 0 && ut.accounts[ut.sel].Name == "dgopher_it_grace" })
+	testutil.WaitFor(t, tt, "the new user", func() bool {
+		return !ut.loading.Peek() && ut.sel.Peek() >= 0 && ut.accounts[ut.sel.Peek()].Name == "dgopher_it_grace"
+	})
 
 	ut.openForm(formGrant)
-	ut.form.schema, ut.form.table = "shop", "orders"
-	ut.submit(ut.form)
+	f = ut.form.Peek()
+	f.schema.Set("shop")
+	f.table.Set("orders")
+	ut.submit(f)
 	agree("grant")
 	testutil.WaitFor(t, tt, "the privilege", func() bool { return tt.HasText("SELECT on table shop.orders") })
 	if err := tt.Click("Revoke SELECT on table shop.orders"); err != nil {
 		t.Fatal(err)
 	}
 	agree("revoke")
-	testutil.WaitFor(t, tt, "the revoke", func() bool { return !ut.loading && !tt.HasText("SELECT on table shop.orders") })
+	testutil.WaitFor(t, tt, "the revoke", func() bool { return !ut.loading.Peek() && !tt.HasText("SELECT on table shop.orders") })
 	if err := tt.Click("Drop…"); err != nil {
 		t.Fatal(err)
 	}
 	agree("drop")
 	testutil.WaitFor(t, tt, "the drop", func() bool {
-		return !ut.loading && !slices.ContainsFunc(ut.accounts, func(acc db.Account) bool { return acc.Name == "dgopher_it_grace" })
+		return !ut.loading.Peek() && !slices.ContainsFunc(ut.accounts, func(acc db.Account) bool { return acc.Name == "dgopher_it_grace" })
 	})
 
 	events, _ := a.projects[0].Audit.Read(0, true)

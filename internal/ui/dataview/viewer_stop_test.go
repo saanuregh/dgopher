@@ -24,7 +24,7 @@ func TestFetchAllStop(t *testing.T) {
 	a, tt, v := openSlowView(t)
 	a.Settings().PageSize = 100
 	v.FetchAll()
-	v.fetchStarted = time.Now().Add(-time.Second)
+	v.fetchStarted.Set(a.Now().Add(-time.Second))
 	tt.Frame()
 	if err := tt.Click("Stop"); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
@@ -58,7 +58,7 @@ func openSlowView(t *testing.T) (*FakeHost, *ui.Tester, *Viewer) {
 func TestCountStop(t *testing.T) {
 	a, tt, v := openSlowView(t)
 	v.countRows()
-	v.countStarted = time.Now().Add(-time.Second)
+	v.countStarted.Set(a.Now().Add(-time.Second))
 	tt.Frame()
 	if err := tt.Click("Stop"); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
@@ -78,7 +78,7 @@ func TestCountStop(t *testing.T) {
 func TestCountStopRefusedInSharedTx(t *testing.T) {
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:", Commit: db.CommitManual})
-	tt := testutil.NewTester(a.View, 1200, 700)
+	tt := testutil.NewTester(t, a.View, 1200, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, s := range []string{"CREATE TABLE n (id INTEGER PRIMARY KEY, label TEXT)", "INSERT INTO n VALUES (1, 'one')"} {
@@ -157,7 +157,7 @@ func TestApplyStopBetweenStatements(t *testing.T) {
 	setup.SQL.Exec("INSERT INTO n VALUES (1, 'one'), (2, 'two'), (3, 'three')")
 	setup.Close()
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file, Commit: db.CommitManual})
-	tt := testutil.NewTester(a.View, 1200, 700)
+	tt := testutil.NewTester(t, a.View, 1200, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	tb := NewTableTab(a, cn, "", db.Object{Schema: "main", Name: "n", Kind: db.KindTable, Rows: -1}, PageData)
@@ -203,7 +203,7 @@ func TestApplyStopRollsBackOnPostgres(t *testing.T) {
 	testutil.SeedPostgres(t)
 	a := NewFakeHost(t)
 	cn := a.AddConn(testutil.PGConfig())
-	tt := testutil.NewTester(a.View, 1200, 700)
+	tt := testutil.NewTester(t, a.View, 1200, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "shop", Name: "customers", Kind: db.KindTable, Rows: -1}, PageData)
@@ -334,7 +334,7 @@ func TestViewerReleaseClosesLateCursor(t *testing.T) {
 		setup.SQL.Exec("INSERT INTO n VALUES (1, 'one')")
 		setup.Close()
 		cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file, Commit: db.CommitManual})
-		tt := testutil.NewTester(a.View, 1200, 700)
+		tt := testutil.NewTester(t, a.View, 1200, 700)
 		a.Connect(cn, nil)
 		testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 		tb := NewTableTab(a, cn, "", db.Object{Schema: "main", Name: "n", Kind: db.KindTable, Rows: -1}, PageData)
@@ -345,11 +345,12 @@ func TestViewerReleaseClosesLateCursor(t *testing.T) {
 		testutil.WaitFor(t, tt, "apply", func() bool { return !v.applying && !v.loading && tb.Tx == db.TxOpen })
 
 		v.loading = true
+		v.bump()
 		tt.Frame()
-		if commitBtn, ok := tt.Access("Commit"); !ok || !commitBtn.Disabled {
+		if commitBtn, ok := tt.AccessNamed("Commit"); !ok || !commitBtn.Disabled {
 			t.Fatalf("Commit button while loading: ok=%v disabled=%v", ok, commitBtn.Disabled)
 		}
-		if backBtn, ok := tt.Access("Roll Back"); !ok || !backBtn.Disabled {
+		if backBtn, ok := tt.AccessNamed("Roll Back"); !ok || !backBtn.Disabled {
 			t.Fatalf("Roll Back button while loading: ok=%v disabled=%v", ok, backBtn.Disabled)
 		}
 		for _, cmd := range tb.Commands() {
@@ -359,11 +360,12 @@ func TestViewerReleaseClosesLateCursor(t *testing.T) {
 		}
 		tb.endOpenTx(true)
 		tb.endOpenTx(false)
-		if tb.ending {
+		if tb.ending.Peek() {
 			t.Fatal("endOpenTx started while loading")
 		}
 		v.loading = false
+		v.bump()
 		tb.endOpenTx(false)
-		testutil.WaitFor(t, tt, "rollback", func() bool { return tb.Tx == db.TxNone && !tb.ending })
+		testutil.WaitFor(t, tt, "rollback", func() bool { return tb.Tx == db.TxNone && !tb.ending.Peek() })
 	})
 }

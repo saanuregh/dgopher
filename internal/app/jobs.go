@@ -9,6 +9,8 @@ import (
 
 	"dgopher/internal/connection"
 	"dgopher/internal/ui/host"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // job is work running on a connection, as Run SQL File or an import:
@@ -35,14 +37,10 @@ var jobStopWait = 10 * time.Second
 type jobTracker struct {
 	mu   sync.Mutex
 	list []*job
-	// working counts the background work under way, and busySince is
-	// when the app last began to work: the status bar shows work once it
-	// has gone on a moment.
-	working   atomic.Int64
-	busySince time.Time
-	// busyShown is when the bar of the work last showed, which keeps it
-	// up a moment.
-	busyShown time.Time
+	// working counts the background work under way; workingSig mirrors it
+	// reactively on the UI thread for the status bar.
+	working    atomic.Int64
+	workingSig *ui.Signal[int64]
 	// releaseRunning ends keepRunning's hold, nil while none is held;
 	// runningMu guards it.
 	runningMu      sync.Mutex

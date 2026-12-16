@@ -9,6 +9,7 @@ import (
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
@@ -16,91 +17,144 @@ import (
 // The document beside the rows, and the dialogs of the collection tab:
 // a field's value, a new document, and the statements Save runs.
 
+func (t *CollectionTab) detailState(place int) string {
+	switch {
+	case place < 0:
+		return ""
+	case place >= len(t.read):
+		return "new"
+	case t.edits.deleted[place]:
+		return "deleted"
+	case t.edits.changed[place] != nil:
+		return "edited"
+	}
+	return ""
+}
+
 // detailView shows the chosen document as a tree, with what its edited
 // fields were, or as text to edit.
-func (t *CollectionTab) detailView(c *ui.Context, readOnly string) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	shown := t.shownDocs()
-	place := t.detail
-	doc := shown[place]
-	state := ""
-	switch {
-	case place >= len(t.read):
-		state = "new"
-	case t.edits.deleted[place]:
-		state = "deleted"
-	case t.edits.changed[place] != nil:
-		state = "edited"
+func (t *CollectionTab) detailView() {
+	state := func() string {
+		t.ver.Get()
+		return t.detailState(t.detail.Get())
 	}
-	ui.Column(c).Fill().BorderWidth(0, 0, 0, 1).BorderColor(th.Border).Children(func() {
-		widgets.Bar(c, "Document", func() {
-			widgets.BarTitle(c, func() {
-				ui.Text(c, "Document "+strconv.Itoa(place+1)).FontWeight(600).SingleLine()
-				if state != "" {
-					ui.Text(c, "· "+state).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine()
-				}
-			})
-			ui.Spacer(c)
-			ui.Row(c.Key("detail-mode")).Gap(1).Padding(1).Radius(widgets.RadiusMedium).Background(th.Surface).Label("Show the document as").Children(func() {
-				if widgets.ToggleIconButton(c, widgets.IconSchema, "Tree", !t.detailJSON).Tooltip("Tree: its fields, and what edited ones were").Clicked() {
-					t.detailJSON = false
-				}
-				if widgets.ToggleIconButton(c, widgets.IconCode, "JSON", t.detailJSON).Tooltip("JSON: the document as text, to edit").Clicked() {
-					t.detailJSON, t.detailOf = true, noDetailOf
-				}
-			})
-			if widgets.IconButton(c, widgets.IconX, "Close").Tooltip("Close the document").Clicked() {
-				t.detail, t.detailOf = -1, noDetailOf
-			}
-		})
-		if !t.detailJSON {
-			ui.Scroll(c).Grow(1).FillWidth().Padding(6, 10).Children(func() {
-				root := treeRoot{doc: doc}
-				if state == "edited" {
-					root.was = t.read[place]
-				}
-				t.view.tree.view(c, []treeRoot{root}, treeLines)
-			})
+	why := func() string {
+		t.ver.Get()
+		if ro := t.readOnly(); ro != "" {
+			return ro
+		}
+		if t.detailState(t.detail.Get()) == "deleted" {
+			return "The document is marked for deletion"
+		}
+		return ""
+	}
+
+	type syncKey struct {
+		place int
+		json  bool
+		ver   uint64
+	}
+	ui.Watch(func() syncKey {
+		return syncKey{t.detail.Get(), t.detailJSON.Get(), t.ver.Get()}
+	}, func(k, _ syncKey) {
+		shown := t.shownDocs()
+		if !k.json || k.place < 0 || k.place >= len(shown) {
 			return
 		}
 		want := [2]int{t.readVer, t.edits.gen}
 		if t.detailOf != want {
-			t.detailText, t.detailOf, t.detailErr = mongosh.FormatDocument(doc), want, ""
+			t.detailOf = want
+			t.detailText.Set(mongosh.FormatDocument(shown[k.place]))
+			t.detailErr.Set("")
 		}
-		why := readOnly
-		if why == "" && state == "deleted" {
-			why = "The document is marked for deletion"
+	})
+	ui.Watch(why, func(w, _ string) {
+		ro := w != ""
+		if t.detailArea.ReadOnly != ro {
+			t.detailArea.ReadOnly = ro
+			t.detailArea.Refresh()
 		}
-		t.detailArea.ReadOnly = why != ""
-		ui.Column(c).Grow(1).FillWidth().Padding(6).Children(func() {
-			el, _ := t.detailArea.View(c, &t.detailText)
-			el.Grow(1).FillWidth()
+	})
+
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 0, 1)).Children(func() {
+		widgets.Bar("Document", func() {
+			widgets.BarTitle(func() {
+				ui.Text(func() string {
+					return "Document " + strconv.Itoa(t.detail.Get()+1)
+				}).Style(style.FontWeight(600), style.SingleLine(true))
+				ui.Show(func() bool { return state() != "" }, func() {
+					ui.Text(func() string { return "· " + state() }).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
+				})
+			})
+			ui.Spacer()
+			ui.Row().Key("detail-mode").Style(style.Gap(1), style.Padding(1), style.Radius(widgets.RadiusMedium), style.Background(style.Palette.Surface)).Label("Show the document as").Children(func() {
+				widgets.ToggleIconButtonTip(widgets.IconSchema, "Tree", "Tree: its fields, and what edited ones were", func() bool {
+					return !t.detailJSON.Get()
+				}).OnClick(func() {
+					t.detailJSON.Set(false)
+				})
+				widgets.ToggleIconButtonTip(widgets.IconCode, "JSON", "JSON: the document as text, to edit", t.detailJSON).OnClick(func() {
+					t.detailOf = noDetailOf
+					t.detailJSON.Set(true)
+				})
+			})
+			widgets.IconButton(widgets.IconX, "Close").Tooltip("Close the document").OnClick(func() {
+				t.detailOf = noDetailOf
+				t.detail.Set(-1)
+			})
 		})
-		if t.detailErr != "" {
-			widgets.FormError(c, t.detailErr).Padding(0, 10).Selectable()
-		}
-		ui.Row(c).Padding(widgets.PadStatusY, widgets.PadStatusX).Gap(8).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
-			if why != "" {
-				ui.Icon(c, widgets.IconLock).TextColor(pal.Muted).FontSize(widgets.IconSmall)
-				ui.Text(c, widgets.FirstLine(why)).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Shrink(1).Tooltip(why)
-				return
-			}
-			ui.Spacer(c)
-			if state == "edited" && widgets.StatusButton(c, "Revert").Tooltip("Drop this document's changes").Clicked() {
-				delete(t.edits.changed, place)
-				t.edits.gen++
-			}
-			if widgets.StatusPrimaryButton(c, "Keep Changes").Tooltip("Keep the text as the document's pending change").Clicked() {
-				t.keepDetail(place)
-			}
+		ui.Show(func() bool { return !t.detailJSON.Get() }, func() {
+			ui.ScrollView().Style(style.Grow(1), style.Width(style.Fill), style.Padding(6, 10)).Children(func() {
+				ui.Dynamic(func() {
+					t.ver.Get()
+					place := t.detail.Get()
+					shown := t.shownDocs()
+					if place < 0 || place >= len(shown) {
+						return
+					}
+					root := treeRoot{doc: shown[place]}
+					if t.detailState(place) == "edited" {
+						root.was = t.read[place]
+					}
+					t.view.tree.view([]treeRoot{root}, treeLines)
+				})
+			})
+		}, func() {
+			ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Padding(6)).Children(func() {
+				t.detailArea.View(t.detailText).Style(style.Grow(1), style.Width(style.Fill))
+			})
+			ui.DynamicOn(t.detailErr.Get, func(msg string) {
+				if msg != "" {
+					widgets.FormError(msg).Style(style.Padding(0, 10)).Selectable()
+				}
+			})
+			ui.Row().Style(style.Padding(widgets.PadStatusY, widgets.PadStatusX), style.Gap(8), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+				ui.Show(func() bool { return why() != "" }, func() {
+					ui.Icon(widgets.IconLock).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconSmall))
+					ui.Text(func() string { return widgets.FirstLine(why()) }).
+						Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).
+						Tooltip(why)
+				}, func() {
+					ui.Spacer()
+					ui.Show(func() bool { return state() == "edited" }, func() {
+						widgets.StatusButton("Revert").Tooltip("Drop this document's changes").OnClick(func() {
+							delete(t.edits.changed, t.detail.Peek())
+							t.edits.gen++
+							t.bump()
+						})
+					})
+					widgets.StatusPrimaryButton("Keep Changes").Tooltip("Keep the text as the document's pending change").OnClick(func() {
+						t.keepDetail(t.detail.Peek())
+					})
+				})
+			})
 		})
 	})
 }
 
 // keepDetail keeps the text edited as the document at place.
 func (t *CollectionTab) keepDetail(place int) {
-	d, err := parseDocument(t.detailText, "The text")
+	d, err := parseDocument(t.detailText.Peek(), "The text")
 	if err == nil && d == nil {
 		d = bson.D{}
 	}
@@ -109,10 +163,10 @@ func (t *CollectionTab) keepDetail(place int) {
 		raw, err = rawOf(d)
 	}
 	if err != nil {
-		t.detailErr = err.Error()
+		t.detailErr.Set(err.Error())
 		return
 	}
-	t.detailErr = ""
+	t.detailErr.Set("")
 	t.setShown(place, raw)
 }
 
@@ -125,45 +179,58 @@ func (t *CollectionTab) setShown(place int, doc bson.Raw) {
 	if place >= len(t.read) {
 		t.edits.inserted[place-len(t.read)] = doc
 		t.edits.gen++
+		t.bump()
 		return
 	}
 	t.edits.edit(t.read, place, doc)
+	t.bump()
 }
 
 // fieldEdit edits one top-level field of a document.
 type fieldEdit struct {
-	open  bool
+	open  *ui.Signal[bool]
 	place int
 	key   string
-	text  string
-	err   string
+	text  *ui.Signal[string]
+	err   *ui.Signal[string]
 	had   bool // the document has the field
 }
 
 func (t *CollectionTab) openFieldEdit(place int, key string) {
-	f := &fieldEdit{open: true, place: place, key: key}
-	if v, err := t.shownDocs()[place].LookupErr(key); err == nil {
-		f.text, f.had = mongosh.FormatValue(v), true
+	f := &fieldEdit{
+		open:  ui.NewSignal(true),
+		place: place,
+		key:   key,
+		text:  ui.NewSignal(""),
+		err:   ui.NewSignal(""),
 	}
-	t.field = f
+	if v, err := t.shownDocs()[place].LookupErr(key); err == nil {
+		f.text.Set(mongosh.FormatValue(v))
+		f.had = true
+	}
+	t.field.Set(f)
 }
 
 // keepField sets or removes the field edited.
 func (t *CollectionTab) keepField(remove bool) {
-	f := t.field
+	f := t.field.Peek()
+	if f == nil {
+		return
+	}
 	if f.key == "_id" && f.place < len(t.read) {
-		f.err = "A document's _id cannot change: duplicate it and delete this one instead."
+		f.err.Set("A document's _id cannot change: duplicate it and delete this one instead.")
 		return
 	}
 	var v any
 	if !remove {
+		text := f.text.Peek()
 		var err error
-		if v, err = parseValue(f.text); err != nil {
-			f.err = err.Error()
+		if v, err = parseValue(text); err != nil {
+			f.err.Set(err.Error())
 			return
 		}
-		if strings.TrimSpace(f.text) == "" {
-			f.err = `Type a value, as "paid", 12 or null, or remove the field.`
+		if strings.TrimSpace(text) == "" {
+			f.err.Set(`Type a value, as "paid", 12 or null, or remove the field.`)
 			return
 		}
 	}
@@ -184,19 +251,19 @@ func (t *CollectionTab) keepField(remove bool) {
 	}
 	raw, err := rawOf(doc)
 	if err != nil {
-		f.err = err.Error()
+		f.err.Set(err.Error())
 		return
 	}
 	t.setShown(f.place, raw)
-	t.field = nil
+	t.field.Set(nil)
 }
 
 // insertDialog writes a new document.
 type insertDialog struct {
-	open bool
-	text string
+	open *ui.Signal[bool]
+	text *ui.Signal[string]
 	area editor.CodeArea
-	err  string
+	err  *ui.Signal[string]
 }
 
 // openInsert opens the dialog on doc, or an empty document for nil.
@@ -207,7 +274,12 @@ func (t *CollectionTab) openInsert(doc bson.D) {
 			text = mongosh.FormatDocument(raw)
 		}
 	}
-	t.insert = &insertDialog{open: true, text: text, area: editor.CodeArea{Label: "New document", Language: editor.LanguageJSON, AutoFocus: true}}
+	t.insert.Set(&insertDialog{
+		open: ui.NewSignal(true),
+		text: ui.NewSignal(text),
+		area: editor.CodeArea{Label: "New document", Language: editor.LanguageJSON, AutoFocus: true},
+		err:  ui.NewSignal(""),
+	})
 }
 
 // keepInsert adds the document written as a new one, with an _id when it
@@ -216,10 +288,13 @@ func (t *CollectionTab) keepInsert() {
 	if t.refused(t.readOnly()) {
 		return
 	}
-	in := t.insert
-	d, err := parseDocument(in.text, "The new document")
+	in := t.insert.Peek()
+	if in == nil {
+		return
+	}
+	d, err := parseDocument(in.text.Peek(), "The new document")
 	if err != nil {
-		in.err = err.Error()
+		in.err.Set(err.Error())
 		return
 	}
 	if _, ok := fieldOf(d, "_id"); !ok {
@@ -227,22 +302,22 @@ func (t *CollectionTab) keepInsert() {
 	}
 	raw, err := rawOf(d)
 	if err != nil {
-		in.err = err.Error()
+		in.err.Set(err.Error())
 		return
 	}
 	t.edits.inserted = append(t.edits.inserted, raw)
 	t.edits.gen++
-	t.insert = nil
+	t.insert.Set(nil)
+	t.bump()
 	g := t.view.grid
-	t.view.set(t.shownDocs(), t.shownKey[0]<<32|t.shownKey[1])
-	g.SelRow = len(g.ViewOrder(&t.view.src)) - 1
-	g.List.ScrollToEnd()
+	g.SetSelRow(&t.view.src, len(g.ViewOrder(&t.view.src))-1)
+	g.ScrollToEnd()
 }
 
 // statementsDialog shows the statements Save runs.
 type statementsDialog struct {
-	open bool
-	text string
+	open *ui.Signal[bool]
+	text *ui.Signal[string]
 	area editor.CodeArea
 }
 
@@ -258,67 +333,95 @@ func (t *CollectionTab) openStatements() {
 		}
 		text = strings.Join(texts, "\n")
 	}
-	t.statements = &statementsDialog{open: true, text: text, area: editor.CodeArea{Label: "Statements", Language: editor.LanguageJSON, ReadOnly: true, SoftWrap: true}}
+	t.statements.Set(&statementsDialog{
+		open: ui.NewSignal(true),
+		text: ui.NewSignal(text),
+		area: editor.CodeArea{Label: "Statements", Language: editor.LanguageJSON, ReadOnly: true, SoftWrap: true},
+	})
 }
 
 // dialogs draws the dialogs open.
-func (t *CollectionTab) dialogs(c *ui.Context) {
-	pal := widgets.PaletteOf(c)
-	if f := t.field; f != nil {
-		widgets.Modal(c, &f.open, widgets.DialogSmall, func() {
-			widgets.DialogTitle(c, f.key+" of document "+strconv.Itoa(f.place+1))
-			ui.Text(c, `As the console writes values: "paid", 259.0, NumberLong(7), ISODate("2026-01-31T12:00:00Z"), null.`).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			in := ui.TextInput(c, &f.text).Font(widgets.MonoFont).FillWidth().AutoFocus().Label("Value")
-			if f.err != "" {
-				widgets.FormError(c, f.err).Selectable()
+func (t *CollectionTab) dialogs() {
+	ui.DynamicOn(t.field.Get, func(f *fieldEdit) {
+		if f == nil {
+			return
+		}
+		ui.Watch(f.open.Get, func(open, _ bool) {
+			if !open && t.field.Peek() == f {
+				t.field.Set(nil)
 			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if f.had && ui.Button(c, "Remove Field").Tooltip("Remove "+f.key+" from the document").Clicked() {
-					t.keepField(true)
-				}
-				ui.Spacer(c)
-				if widgets.DialogFooter(c, &f.open, "Keep", in.Submitted()) && t.field == f {
+		})
+		widgets.Modal(f.open, widgets.DialogSmall, func() {
+			ui.DynamicOn(func() int {
+				t.ver.Get()
+				return f.place
+			}, func(place int) {
+				widgets.DialogTitle(f.key + " of document " + strconv.Itoa(place+1))
+			})
+			ui.Text(`As the console writes values: "paid", 259.0, NumberLong(7), ISODate("2026-01-31T12:00:00Z"), null.`).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			confirm := func() {
+				if t.field.Peek() == f {
 					t.keepField(false)
 				}
-			})
-		})
-		if t.field != nil && !t.field.open {
-			t.field = nil
-		}
-	}
-	if in := t.insert; in != nil {
-		widgets.Modal(c, &in.open, widgets.DialogMedium, func() {
-			widgets.DialogTitle(c, "Insert into "+t.Title())
-			ui.Text(c, "Written as the console writes documents. Without an _id, it gets a new ObjectId. Nothing is written until you save.").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			el, _ := in.area.View(c, &in.text)
-			el.Height(260).FillWidth()
-			if in.err != "" {
-				widgets.FormError(c, in.err).Selectable()
 			}
-			if widgets.DialogFooter(c, &in.open, "Add", false) {
-				t.keepInsert()
-			}
-		})
-		if t.insert != nil && !t.insert.open {
-			t.insert = nil
-		}
-	}
-	if s := t.statements; s != nil {
-		widgets.Modal(c, &s.open, widgets.DialogLarge, func() {
-			widgets.DialogTitle(c, "The statements Save runs")
-			el, _ := s.area.View(c, &s.text)
-			el.Height(240).FillWidth()
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c, "Copy").Clicked() {
-					t.a.WriteClipboard(s.text)
-				}
-				if ui.PrimaryButton(c, "Close").Clicked() {
-					s.open = false
+			ui.TextInput(f.text).OnSubmit(confirm).Style(style.Font(widgets.MonoFont), style.Width(style.Fill)).AutoFocus().Label("Value")
+			ui.DynamicOn(f.err.Get, func(msg string) {
+				if msg != "" {
+					widgets.FormError(msg).Selectable()
 				}
 			})
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				if f.had {
+					ui.Button("Remove Field").Tooltip("Remove " + f.key + " from the document").OnClick(func() {
+						t.keepField(true)
+					})
+				}
+				ui.Spacer()
+				widgets.DialogFooter(f.open, "Keep", confirm)
+			})
 		})
-		if !s.open {
-			t.statements = nil
+	})
+	ui.DynamicOn(t.insert.Get, func(in *insertDialog) {
+		if in == nil {
+			return
 		}
-	}
+		ui.Watch(in.open.Get, func(open, _ bool) {
+			if !open && t.insert.Peek() == in {
+				t.insert.Set(nil)
+			}
+		})
+		widgets.Modal(in.open, widgets.DialogMedium, func() {
+			widgets.DialogTitle("Insert into " + t.Title())
+			ui.Text("Written as the console writes documents. Without an _id, it gets a new ObjectId. Nothing is written until you save.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			in.area.View(in.text).Style(style.Height(260), style.Width(style.Fill))
+			ui.DynamicOn(in.err.Get, func(msg string) {
+				if msg != "" {
+					widgets.FormError(msg).Selectable()
+				}
+			})
+			widgets.DialogFooter(in.open, "Add", t.keepInsert)
+		})
+	})
+	ui.DynamicOn(t.statements.Get, func(s *statementsDialog) {
+		if s == nil {
+			return
+		}
+		ui.Watch(s.open.Get, func(open, _ bool) {
+			if !open && t.statements.Peek() == s {
+				t.statements.Set(nil)
+			}
+		})
+		widgets.Modal(s.open, widgets.DialogLarge, func() {
+			widgets.DialogTitle("The statements Save runs")
+			s.area.View(s.text).Style(style.Height(240), style.Width(style.Fill))
+			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
+				ui.Button("Copy").OnClick(func() {
+					t.a.WriteClipboard(s.text.Peek())
+				})
+				ui.PrimaryButton("Close").OnClick(func() {
+					s.open.Set(false)
+				})
+			})
+		})
+	})
 }

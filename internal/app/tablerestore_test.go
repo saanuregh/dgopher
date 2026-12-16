@@ -73,7 +73,7 @@ func TestTableTabRestoresFilterSortCursor(t *testing.T) {
 	cfgDir := t.TempDir()
 	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	cn := fruitTable(t, a, tt, writeSQL(t, "x.sqlite", ""))
 	a.OpenTable(cn, "", fruit, dataview.PageData)
 	tb := activeTable(t, a, tt)
@@ -107,7 +107,7 @@ func TestTableTabRestoresFilterSortCursor(t *testing.T) {
 
 	st2, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	b := startApp(t, st2)
-	tt2 := testutil.NewTester(b.view, 1200, 760)
+	tt2 := testutil.NewTester(t, b.viewMain, 1200, 760)
 	tt2.Frame()
 	w, ok := b.ActiveTab().(*waitingTab)
 	if !ok || w.saved.Filter != "id > 1" || w.saved.Column != "label" || w.saved.Row != 2 || w.saved.Sort == "" {
@@ -159,7 +159,7 @@ func TestOldWorkspaceTableTabLoads(t *testing.T) {
 	cfgDir := t.TempDir()
 	st, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	a := startApp(t, st)
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	fruitTable(t, a, tt, writeSQL(t, "x.sqlite", ""))
 	old := `{"editors":[],"active":-1,"tabs":[{"kind":"table","connection":"lite","schema":"main","name":"fruit","objectKind":"table","page":0}],"order":["tabs/0"],"front":"tabs/0"}`
 	if err := a.projects[0].Local.SaveJSON(workspaceFile, json.RawMessage(old)); err != nil {
@@ -168,7 +168,7 @@ func TestOldWorkspaceTableTabLoads(t *testing.T) {
 
 	st2, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	b := startApp(t, st2)
-	tt2 := testutil.NewTester(b.view, 1200, 760)
+	tt2 := testutil.NewTester(t, b.viewMain, 1200, 760)
 	tt2.Frame()
 	w, ok := b.ActiveTab().(*waitingTab)
 	if !ok || w.saved.Name != "fruit" {
@@ -190,7 +190,7 @@ func TestOldWorkspaceTableTabLoads(t *testing.T) {
 func TestRestoredBadFilterShowsBanner(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	path := writeSQL(t, "x.sqlite", "")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: path})
 	connectNow(t, a, tt, cn)
@@ -226,7 +226,7 @@ func TestRestoredBadFilterShowsBanner(t *testing.T) {
 func TestWaitingTableGivesWayWhateverItsState(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	connectNow(t, a, tt, cn)
 	if _, err := cn.DB().SQL.Exec("CREATE TABLE fruit (id INTEGER PRIMARY KEY, label TEXT)"); err != nil {
@@ -240,7 +240,8 @@ func TestWaitingTableGivesWayWhateverItsState(t *testing.T) {
 	w := &waitingTab{a: a, conn: cn, saved: s}
 	a.main.tabs().Append(&plainTab{"front"})
 	a.main.tabs().Append(w)
-	w.opening = true // as though it were on its way: the sidebar's tab comes first
+	w.init()
+	w.opening.Set(true) // as though it were on its way: the sidebar's tab comes first
 	a.OpenTable(cn, "", fruit, dataview.PageData)
 	tt.Frame()
 	if _, ok := a.main.tabs().At(1).(*dataview.TableTab); !ok || a.main.tabs().Len() != 2 || a.holds(w) {
@@ -255,7 +256,7 @@ func TestWaitingTableGivesWayWhateverItsState(t *testing.T) {
 func TestSavedTabLeavesOutSecretFilters(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	cn := fruitTable(t, a, tt, writeSQL(t, "x.sqlite", ""))
 	cn.Project.HiddenValues = map[string][]string{"lite/main.fruit": {"label"}}
 	a.OpenTable(cn, "", fruit, dataview.PageData)
@@ -285,7 +286,7 @@ func TestSavedTabLeavesOutSecretFilters(t *testing.T) {
 func TestReopenTableKeepsFilterSortCursor(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	cn := fruitTable(t, a, tt, writeSQL(t, "x.sqlite", ""))
 	a.OpenTable(cn, "", fruit, dataview.PageData)
 	tb := activeTable(t, a, tt)

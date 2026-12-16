@@ -9,6 +9,7 @@ import (
 
 	"dgopher/internal/connection"
 	"dgopher/internal/ui/widgets"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,17 +23,16 @@ type Tab struct {
 	keyDetail
 	redisConsole
 
-	newKey *newKeyForm
-	bulk   *bulkDialog
+	newKey *ui.Signal[*newKeyForm]
+	bulk   *ui.Signal[*bulkDialog]
 	closed bool
 
-	split float32
-	// panelH is the height of the panel under the keys, and viewH that
-	// of the whole browser as last drawn, which the keys take the rest
-	// of.
-	panelH, viewH float32
+	split *ui.Signal[float32]
+	// panelH is the height of the panel under the keys: the keys and the
+	// value take the rest of a tall window.
+	panelH *ui.Signal[float32]
 
-	panel   int // the panel below the keys: console, monitor, slow log or memory
+	panel   *ui.Signal[int] // the panel below the keys: console, monitor, slow log or memory
 	monitor monitorState
 	slow    slowLogState
 	memory  memoryState
@@ -41,6 +41,21 @@ type Tab struct {
 	vector  vectorState
 	series  seriesState
 	search  searchState
+}
+
+// indexedRow pairs a slice element with its index for tables and lists whose
+// selection is tracked by row index.
+type indexedRow[T any] struct {
+	index int
+	item  T
+}
+
+func indexedRows[T any](items []T) []indexedRow[T] {
+	out := make([]indexedRow[T], len(items))
+	for i, it := range items {
+		out[i] = indexedRow[T]{index: i, item: it}
+	}
+	return out
 }
 
 const (
@@ -54,18 +69,45 @@ const (
 func New(a Host, cn *connection.Conn) *Tab {
 	l := a.Layout()
 	r := &Tab{
-		a:          a,
-		conn:       cn,
-		keyScanner: keyScanner{typeFilter: allTypes},
-		keyTree:    keyTree{treeRow: -1},
-		keyDetail:  keyDetail{fieldRow: -1},
-		split:      l.RedisKeysWidth,
-		panelH:     l.RedisPanelHeight,
+		a:      a,
+		conn:   cn,
+		split:  ui.NewSignal(l.RedisKeysWidth.Peek()),
+		panelH: ui.NewSignal(l.RedisPanelHeight.Peek()),
 	}
-	r.tree.List.Selected = &r.treeRow
-	r.consoleList.FollowEnd = true
+	r.initSignals()
 	r.rescan()
 	return r
+}
+
+// initSignals initializes the tab's reactive signals if not already set.
+func (r *Tab) initSignals() {
+	if r.newKey == nil {
+		r.newKey = ui.NewSignal[*newKeyForm](nil)
+	}
+	if r.bulk == nil {
+		r.bulk = ui.NewSignal[*bulkDialog](nil)
+	}
+	if r.split == nil {
+		r.split = ui.NewSignal[float32](340)
+	}
+	if r.panelH == nil {
+		r.panelH = ui.NewSignal[float32](200)
+	}
+	if r.panel == nil {
+		r.panel = ui.NewSignal(panelConsole)
+	}
+	r.keyScanner.ensure()
+	r.keyTree.ensure()
+	r.keyDetail.ensure()
+	r.redisConsole.ensure()
+	r.monitor.ensure()
+	r.slow.ensure()
+	r.memory.ensure()
+	r.pubsub.ensure()
+	r.stream.ensure()
+	r.vector.ensure()
+	r.series.ensure()
+	r.search.ensure()
 }
 
 func (r *Tab) Title() string { return r.conn.Config.Name + " · keys" }
@@ -77,7 +119,9 @@ func (r *Tab) Icon() *ui.SVG { return widgets.IconKey }
 // CloseReason says what closing the tab stops: a file of commands running.
 func (r *Tab) CloseReason() string {
 	if r.file != nil {
-		return fmt.Sprintf("%s is running, %d of its %d commands done: closing stops it.", filepath.Base(r.file.path), r.file.done, r.file.total)
+		if f := r.file.Get(); f != nil {
+			return fmt.Sprintf("%s is running, %d of its %d commands done: closing stops it.", filepath.Base(f.path), f.done.Get(), f.total)
+		}
 	}
 	return ""
 }
@@ -87,16 +131,20 @@ func (r *Tab) CloseReason() string {
 func (r *Tab) Mark() string { return "" }
 
 // Busy reports a file of commands running, which runs on its own.
-func (r *Tab) Busy() bool { return r.file != nil }
+func (r *Tab) Busy() bool { return r.file != nil && r.file.Get() != nil }
 
 func (r *Tab) Close() {
 	r.closed = true
 	r.cancelScan()
 	if r.file != nil {
-		r.file.cancel()
+		if f := r.file.Peek(); f != nil {
+			f.cancel()
+		}
 	}
-	if r.bulk != nil && r.bulk.cancel != nil {
-		r.bulk.cancel()
+	if r.bulk != nil {
+		if b := r.bulk.Peek(); b != nil && b.cancel != nil {
+			b.cancel()
+		}
 	}
 	for _, cancel := range []context.CancelFunc{r.monitor.cancel, r.memory.cancel, r.pubsub.cancel} {
 		if cancel != nil {
@@ -109,26 +157,26 @@ func (r *Tab) Close() {
 // a line of the console.
 const minPanelHeight = 80
 
-func (r *Tab) View(c *ui.Context) {
+func (r *Tab) View() {
+	r.initSignals()
 	a := r.a
-	ui.Column(c).Grow(1).Draw(func(_ *ui.Painter, rect ui.Rect) { r.viewH = rect.H }).Children(func() {
+	ui.Column().Style(s.Grow(1)).Children(func() {
 		// The panel keeps its height, as dragged, and the keys and the
 		// value take the rest: a tall window shows more keys, not more of
 		// an empty console.
-		above := float32(400) // before the first frame says how tall the browser is
-		if r.viewH > 0 {
-			above = max(minPanelHeight, r.viewH-r.panelH)
-		}
-		if ui.SplitVertical(c, &above, func() {
-			if ui.Split(c, &r.split, func() { r.keysView(c, a) }, func() { r.keyView(c, a) }).Fill().Changed() {
-				a.Layout().RedisKeysWidth = r.split
-			}
+		ui.SplitVertical(r.panelH, func() {
+			ui.Split(r.split, func() { r.keysView(a) }, func() { r.keyView(a) }).
+				Style(s.Width(s.Fill), s.Height(s.Fill)).
+				OnChange(func() {
+					a.Layout().RedisKeysWidth.Set(r.split.Peek())
+				})
 		}, func() {
-			r.panelView(c)
-		}).Grow(1).Changed() && r.viewH > 0 {
-			// Where the next browser's panel starts.
-			r.panelH = max(minPanelHeight, r.viewH-above)
-			a.Layout().RedisPanelHeight = r.panelH
-		}
+			r.panelView()
+		}).Second().Limits(ui.SplitLimits{FirstMin: minPanelHeight, SecondMin: minPanelHeight}).
+			Style(s.Grow(1)).
+			OnChange(func() {
+				// Where the next browser's panel starts.
+				a.Layout().RedisPanelHeight.Set(r.panelH.Peek())
+			})
 	})
 }

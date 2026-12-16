@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	code "github.com/egoist/mygo/ui/editor"
 )
 
 // A pinch over the editor or over the results, which take their own
@@ -19,8 +20,9 @@ func TestGesturesOverEditorAndResultsZoomTheWindow(t *testing.T) {
 	if !ok {
 		t.Fatal("no editor")
 	}
-	tt.Move(editor.X+editor.W/2, editor.Y+editor.H/2)
-	tt.Pinch(editor.X+editor.W/2, editor.Y+editor.H/2, 1.2)
+	edPt := ui.Point{X: editor.X + editor.W/2, Y: editor.Y + editor.H/2}
+	tt.MoveTo(edPt)
+	tt.Pinch(edPt, 1.2)
 	if a.Zoomed != 1 {
 		t.Fatalf("pinched out over the editor: the window zoomed %d steps, want 1", a.Zoomed)
 	}
@@ -28,12 +30,13 @@ func TestGesturesOverEditorAndResultsZoomTheWindow(t *testing.T) {
 	if !ok {
 		t.Fatal("no results")
 	}
-	tt.Move(results.X+results.W/2, results.Y+results.H/2)
-	tt.Pinch(results.X+results.W/2, results.Y+results.H/2, 0.8)
+	resPt := ui.Point{X: results.X + results.W/2, Y: results.Y + results.H/2}
+	tt.MoveTo(resPt)
+	tt.Pinch(resPt, 0.8)
 	if a.Zoomed != 0 {
 		t.Fatalf("pinched in over the results: the window is %d steps from where it was, want 0", a.Zoomed)
 	}
-	if !q.editorInput(ui.InputEvent{Kind: ui.InputScroll, DY: -75, Mods: ui.Cmd, Precise: true}) || a.Zoomed != 1 {
+	if !q.editorInput(code.InputEvent{Kind: code.InputScroll, DY: -75, Mods: ui.Cmd}) || a.Zoomed != 1 {
 		t.Fatalf("⌘ with the wheel up over the editor: the window zoomed %d steps, want 1", a.Zoomed)
 	}
 	if s.EditorFont != editorFont || s.GridFont != gridFont {

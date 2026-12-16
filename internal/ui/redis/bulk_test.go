@@ -28,16 +28,17 @@ func TestStoppedBulkDeleteSaysSo(t *testing.T) {
 	})
 	a, tt, _, r := openFake(t, f, db.Development)
 	r.openBulk(bulkDelete)
-	b := r.bulk
-	b.counted, b.count = "x*", 4
+	b := r.bulk.Peek()
+	b.counted.Set("x*")
+	b.count.Set(4)
 	r.deleteKeys(b)
 	a.Confirm.OnConfirm()
 	a.Confirm = nil
-	testutil.WaitFor(t, tt, "a deletion", func() bool { return b.done > 0 })
+	testutil.WaitFor(t, tt, "a deletion", func() bool { return b.done.Peek() > 0 })
 	b.cancel()
-	testutil.WaitFor(t, tt, "the stop", func() bool { return !b.running })
-	if !strings.HasPrefix(b.err, "Stopped after ") || strings.Contains(b.err, "context") {
-		t.Fatalf("stopped: %q", b.err)
+	testutil.WaitFor(t, tt, "the stop", func() bool { return !b.running.Peek() })
+	if errText := b.err.Peek(); !strings.HasPrefix(errText, "Stopped after ") || strings.Contains(errText, "context") {
+		t.Fatalf("stopped: %q", errText)
 	}
 }
 
@@ -65,8 +66,9 @@ func TestNotifyBulkOmitsRawErrorText(t *testing.T) {
 
 	// 1. Delete failure
 	r.openBulk(bulkDelete)
-	b := r.bulk
-	b.counted, b.count = "secret:*", 1
+	b := r.bulk.Peek()
+	b.counted.Set("secret:*")
+	b.count.Set(1)
 	r.deleteKeys(b)
 	a.Confirm.OnConfirm()
 	a.Confirm = nil
@@ -74,15 +76,16 @@ func TestNotifyBulkOmitsRawErrorText(t *testing.T) {
 
 	// 2. Export failure (OS error with full path)
 	missingDir := filepath.Join(t.TempDir(), "missing-secret-dir")
-	b.pattern, b.path = "secret:*", filepath.Join(missingDir, "keys.jsonl")
+	b.pattern.Set("secret:*")
+	b.path.Set(filepath.Join(missingDir, "keys.jsonl"))
 	r.exportKeys(b)
 	testutil.WaitFor(t, tt, "export failure notice", func() bool { return len(a.Notified) == 2 })
 
 	// 3. Import failure (server error)
 	b.kind = bulkImport
-	b.path = filepath.Join(t.TempDir(), "import.jsonl")
+	b.path.Set(filepath.Join(t.TempDir(), "import.jsonl"))
 	val := "v"
-	b.dumps = []db.KeyDump{{Key: "secret:key", Type: "string", String: &val}}
+	b.dumps.Set([]db.KeyDump{{Key: "secret:key", Type: "string", String: &val}})
 	r.importKeys(b)
 	if a.Confirm != nil {
 		a.Confirm.OnConfirm()
@@ -128,17 +131,18 @@ func TestCloseCancelsBulkAndAnalyseMemoryNoReentry(t *testing.T) {
 		})
 		a, tt, _, r := openFake(t, f, db.Development)
 		r.openBulk(bulkDelete)
-		b := r.bulk
-		b.counted, b.count = "x*", 4
+		b := r.bulk.Peek()
+		b.counted.Set("x*")
+		b.count.Set(4)
 		r.deleteKeys(b)
 		a.Confirm.OnConfirm()
 		a.Confirm = nil
-		testutil.WaitFor(t, tt, "bulk delete started", func() bool { return b.running && b.done > 0 })
+		testutil.WaitFor(t, tt, "bulk delete started", func() bool { return b.running.Peek() && b.done.Peek() > 0 })
 
 		r.Close()
-		testutil.WaitFor(t, tt, "bulk delete cancelled by Close", func() bool { return !b.running })
-		if !strings.HasPrefix(b.err, "Stopped after ") {
-			t.Fatalf("after Close: b.err = %q, want Stopped after ...", b.err)
+		testutil.WaitFor(t, tt, "bulk delete cancelled by Close", func() bool { return !b.running.Peek() })
+		if errText := b.err.Peek(); !strings.HasPrefix(errText, "Stopped after ") {
+			t.Fatalf("after Close: b.err = %q, want Stopped after ...", errText)
 		}
 	})
 
@@ -168,7 +172,7 @@ func TestCloseCancelsBulkAndAnalyseMemoryNoReentry(t *testing.T) {
 			return unhandled{}
 		})
 		_, tt, _, r := openFake(t, f, db.Development)
-		testutil.WaitFor(t, tt, "initial scan done", func() bool { return !r.scanning && r.scanDone })
+		testutil.WaitFor(t, tt, "initial scan done", func() bool { return !r.scanning.Peek() && r.scanDone.Peek() })
 
 		analysisActive.Store(true)
 		r.analyseMemory()

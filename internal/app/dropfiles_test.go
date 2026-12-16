@@ -12,18 +12,20 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestDropFiles(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	dir := t.TempDir()
 	file := dir + "/dropped.sqlite"
 	os.WriteFile(file, nil, 0o600)
 	tt.Frame()
 	// At the center, under the hint the drag shows.
-	if !tt.DropFiles(600, 380, file) {
+	if !tt.DropFiles(ui.Point{X: 600, Y: 380}, file) {
 		t.Fatal("the window did not take the dropped file")
 	}
 	testutil.WaitFor(t, tt, "connection", func() bool { return len(a.conns) == 1 && a.conns[0].Status == connection.StatusConnected })
@@ -33,10 +35,11 @@ func TestDropFiles(t *testing.T) {
 	}
 	sqlFile := dir + "/report.sql"
 	os.WriteFile(sqlFile, []byte("SELECT 42 AS answer;"), 0o600)
-	a.nav.row = -1
+	a.nav.tree.selectIndex(-1)
 	a.openDropped([]string{sqlFile})
-	testutil.WaitFor(t, tt, "editor", func() bool { return a.current.tabs().Len() == 1 })
-	if q := a.current.tabs().At(0).(*query.Tab); q.Path != sqlFile || q.Editor.Text() != "SELECT 42 AS answer;" {
+	win := a.focusedWindow()
+	testutil.WaitFor(t, tt, "editor", func() bool { return win.tabs().Len() == 1 })
+	if q := win.tabs().At(0).(*query.Tab); q.Path != sqlFile || q.Editor.Text() != "SELECT 42 AS answer;" {
 		t.Fatalf("editor %q %q", q.Path, q.Editor.Text())
 	}
 	csv := dir + "/people's data\nDROP TABLE x;.csv" // a quote and a newline in the name

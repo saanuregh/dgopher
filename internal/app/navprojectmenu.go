@@ -39,81 +39,87 @@ func (a *App) projectMenu(m *ui.Menu, n navNode) {
 	if p.Err == "" {
 		// The sidebar lists what is there: the menu makes more.
 		for _, kind := range []nodeKind{nodeConnections, nodeStorage, nodeDashboards, nodeModels, nodeQueries} {
-			if label, run := a.sectionNew(p, kind); label != "" && m.Item(label).Chosen() {
-				run()
+			if label, run := a.sectionNew(p, kind); label != "" {
+				run := run
+				m.Item(label).OnClick(run)
 			}
 		}
-		if (n.kind == nodeProject || n.kind == nodeConnections) && m.Item("New Folder…").Chosen() {
-			a.askNewFolder(p, "", nil)
+		if n.kind == nodeProject || n.kind == nodeConnections {
+			m.Item("New Folder…").OnClick(func() {
+				a.askNewFolder(p, "", nil)
+			})
 		}
 		a.fileFolderItems(m, p, n)
-		if m.Item("Import from DBeaver…").Chosen() {
+		m.Item("Import from DBeaver…").OnClick(func() {
 			a.openDBeaverImport(p)
-		}
+		})
 		if rename, del := a.fileActions(p, n); rename != nil {
-			if keymap.Item(m.Item("Rename…"), keymap.NavigatorRename).Chosen() {
-				rename()
-			}
-			if n.kind == nodeQueryFile && m.Item("Duplicate").Chosen() {
-				a.duplicateQueryFile(p, n.name)
+			keymap.Item(m.Item("Rename…"), keymap.NavigatorRename).OnClick(rename)
+			if n.kind == nodeQueryFile {
+				m.Item("Duplicate").OnClick(func() {
+					a.duplicateQueryFile(p, n.name)
+				})
 			}
 			a.bookmarkItem(m, n)
-			if keymap.Item(m.Item("Delete…"), keymap.NavigatorDrop).Chosen() {
-				del()
-			}
+			keymap.Item(m.Item("Delete…"), keymap.NavigatorDrop).OnClick(del)
 		}
 		m.Separator()
-		if m.Item("Query History").Chosen() {
+		m.Item("Query History").OnClick(func() {
 			a.openHistoryOf(p)
-		}
-		if m.Item("Audit Log").Chosen() {
+		})
+		m.Item("Audit Log").OnClick(func() {
 			a.openAuditOf(p)
-		}
+		})
 	}
-	if m.Item("Show in Files").Chosen() {
+	m.Item("Show in Files").OnClick(func() {
 		mygo.Shell.OpenPath(p.Dir)
-	}
+	})
 	if n.kind == nodeProject {
 		m.Separator()
-		if m.Item("Reload").Chosen() {
+		m.Item("Reload").OnClick(func() {
 			a.reloadProject(p)
-		}
-		if m.Item("Remove from Sidebar…").Chosen() {
+		})
+		m.Item("Remove from Sidebar…").OnClick(func() {
 			a.removeProject(p)
-		}
+		})
 	}
 }
 
 // addMenu lists what the sidebar's + makes.
 func (a *App) addMenu(m *ui.Menu) {
-	if len(a.usableProjects()) > 0 && m.Item("New Connection…").Chosen() {
-		a.openConnForm(nil)
+	if len(a.usableProjects()) > 0 {
+		m.Item("New Connection…").OnClick(func() {
+			a.openConnForm(nil)
+		})
 	}
-	if p := a.currentProject(); p != nil && p.Err == "" && m.Item("New Storage Credential…").Chosen() {
-		a.openStorageSheet(p, "")
-	}
-	// What a project holds, in the project in use: a folder of
-	// connections at its top level, and a dashboard or a data model, whose
-	// headings show only once there is one.
 	if p := a.currentProject(); p != nil && p.Err == "" {
-		if m.Item("New Folder…").Chosen() {
+		m.Item("New Storage Credential…").OnClick(func() {
+			a.openStorageSheet(p, "")
+		})
+		// What a project holds, in the project in use: a folder of
+		// connections at its top level, and a dashboard or a data model, whose
+		// headings show only once there is one.
+		m.Item("New Folder…").OnClick(func() {
 			a.askNewFolder(p, "", nil)
-		}
+		})
 		for _, kind := range []nodeKind{nodeDashboards, nodeModels} {
-			if label, run := a.sectionNew(p, kind); label != "" && m.Item(label).Chosen() {
-				run()
+			if label, run := a.sectionNew(p, kind); label != "" {
+				run := run
+				m.Item(label).OnClick(run)
 			}
 		}
 	}
-	if len(a.usableProjects()) > 0 && m.Item("Import from DBeaver…").Chosen() {
-		a.openDBeaverImport(nil)
+	if len(a.usableProjects()) > 0 {
+		m.Item("Import from DBeaver…").OnClick(func() {
+			a.openDBeaverImport(nil)
+		})
 	}
-	if m.Item("New Project…").Chosen() {
+	m.Item("New Project…").OnClick(func() {
 		a.openNewProject(nil)
-	}
-	if m.Item("Add Existing Folder…").Chosen() {
+	})
+	m.Item("Add Existing Folder…").OnClick(func() {
 		a.addExistingProject()
-	}
+	})
 }
 
 // selectProject opens a project in the sidebar and chooses it.
@@ -121,12 +127,6 @@ func (a *App) selectProject(p *project.Project) {
 	for _, files := range []bool{false, true} {
 		n := navNode{kind: nodeProject, projectDir: p.Dir, files: files}
 		a.nav.expand(n)
-		pane := a.nav.paneOf(n)
-		for i := 0; i < pane.tree.Rows(); i++ {
-			if pane.tree.Item(i) == n {
-				*pane.row = i
-				break
-			}
-		}
+		a.nav.paneOf(n).selectNode(n)
 	}
 }

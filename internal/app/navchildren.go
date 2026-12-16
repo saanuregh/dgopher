@@ -67,8 +67,9 @@ func (a *App) projectChildren(n navNode) []navNode {
 		s, _ := sectionOf(n)
 		return a.fileFolderChildren(p, s, n.name)
 	case nodeQueries:
-		if a.nav.isOpen(n) {
-			a.ScanQueries(p, false)
+		if a.nav.isOpen(n) && a.projectFiles.queryWatches[p] == nil {
+			proj := p
+			a.Post(func() { a.ScanQueries(proj, false) })
 		}
 		out := a.fileFolderChildren(p, queriesSection, "")
 		if p.ScanErr != "" {
@@ -108,14 +109,28 @@ func (a *App) schemaChildren(cn *connection.Conn, n navNode, open bool) []navNod
 		if e := cn.LoadErr[key]; e != "" {
 			return a.catalogError(cn, n, "the tables", "Failed: "+widgets.FirstLine(e), e)
 		}
-		if open {
-			connection.LoadObjects(a, cn, n.database, n.schema)
+		if open && !cn.Loading[key] {
+			dbName, schName := n.database, n.schema
+			a.Post(func() {
+				if cn.Status == connection.StatusConnected {
+					if _, loaded := cn.Objects[key]; !loaded && cn.LoadErr[key] == "" {
+						connection.LoadObjects(a, cn, dbName, schName)
+					}
+				}
+			})
 		}
 		return info(n, "Loading…")
 	}
 	items, itemsRead := cn.Items[key]
 	if !itemsRead && open && cn.ItemsError(n.database, n.schema) == "" {
-		connection.LoadItems(a, cn, n.database, n.schema)
+		dbName, schName := n.database, n.schema
+		a.Post(func() {
+			if cn.Status == connection.StatusConnected {
+				if _, loaded := cn.Items[key]; !loaded && cn.ItemsError(dbName, schName) == "" {
+					connection.LoadItems(a, cn, dbName, schName)
+				}
+			}
+		})
 	}
 	folder := func(name string) navNode {
 		return navNode{kind: nodeFolder, conn: n.conn, database: n.database, schema: n.schema, folder: name}
@@ -164,10 +179,6 @@ func (a *App) navChildren(n navNode) []navNode {
 		if !cn.Config.Engine.IsSQL() && !cn.Config.Engine.IsDocument() {
 			return nil
 		}
-		opened := open && !a.nav.openConns[n.conn]
-		if open {
-			a.nav.openConnsNow[n.conn] = true
-		}
 		switch cn.Status {
 		case connection.StatusConnecting:
 			return info(n, "Connecting…")
@@ -175,8 +186,8 @@ func (a *App) navChildren(n navNode) []navNode {
 			return nil
 		case connection.StatusIdle:
 			switch {
-			case opened:
-				a.Connect(cn, nil)
+			case open && !a.nav.openConns[n.conn]:
+				a.Post(a.syncOpenConns)
 				return info(n, "Connecting…")
 			case open:
 				return info(n, "Not connected")
@@ -227,8 +238,15 @@ func (a *App) navChildren(n navNode) []navNode {
 		key := connection.ObjectKey{Database: n.database, Schema: n.schema, Name: n.name}
 		cols, ok := cn.Columns[key]
 		if !ok {
-			if open {
-				connection.LoadColumns(a, cn, n.database, n.schema, n.name, nil)
+			if open && !cn.Loading[key] {
+				dbName, schName, tblName := n.database, n.schema, n.name
+				a.Post(func() {
+					if cn.Status == connection.StatusConnected {
+						if _, loaded := cn.Columns[key]; !loaded {
+							connection.LoadColumns(a, cn, dbName, schName, tblName, nil)
+						}
+					}
+				})
 			}
 			return info(n, "Loading…")
 		}
@@ -304,7 +322,14 @@ func (a *App) schemaNodes(cn *connection.Conn, database string, open bool) []nav
 			return a.catalogError(cn, of, "the schemas", "Failed: "+widgets.FirstLine(e), e)
 		}
 		if open {
-			a.loadSchemas(cn, database)
+			dbName := database
+			a.Post(func() {
+				if cn.Status == connection.StatusConnected {
+					if _, loaded := cn.Schemas[dbName]; !loaded && cn.SchemasError(dbName) == "" {
+						a.loadSchemas(cn, dbName)
+					}
+				}
+			})
 		}
 		return info(of, "Loading…")
 	}

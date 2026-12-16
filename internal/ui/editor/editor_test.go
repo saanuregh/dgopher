@@ -10,35 +10,75 @@ import (
 	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	code "github.com/egoist/mygo/ui/editor"
 )
 
-// editorTest is an editor in a window without a screen, with views built
-// before and after it.
+// newTester builds a headless Tester taking a turn on the shared signal
+// graph and asserting all MyGo 1.0 reactivity invariants on cleanup.
+func newTester(t testing.TB, view func(), width, height float32) *ui.Tester {
+	t.Helper()
+	ui.TakeTurn(t)
+	tt := ui.NewTester(view, width, height)
+	t.Cleanup(func() {
+		defer tt.Close()
+		if t.Failed() {
+			return
+		}
+		if u := tt.Untracked(); len(u) > 0 {
+			t.Errorf("untracked signal reads:\n%s", strings.Join(u, "\n"))
+		}
+		if w := tt.OwnedWrites(); len(w) > 0 {
+			t.Errorf("writes in owned scopes:\n%s", strings.Join(w, "\n"))
+		}
+		if s := tt.StaticEffects(); len(s) > 0 {
+			t.Errorf("static effects:\n%s", strings.Join(s, "\n"))
+		}
+		if w := tt.StoreWrites(); len(w) > 0 {
+			t.Errorf("store writes outside actions:\n%s", strings.Join(w, "\n"))
+		}
+		if d := tt.DisposedMemos(); len(d) > 0 {
+			t.Errorf("disposed memo reads:\n%s", strings.Join(d, "\n"))
+		}
+	})
+	return tt
+}
+
+// editorTest is an editor in a window without a screen, with optional
+// views built before and after it.
 type editorTest struct {
-	e             *Editor
-	tt            *ui.Tester
-	before, after func(c *ui.Context)
+	e  *Editor
+	tt *ui.Tester
 }
 
 func newEditorTest(t *testing.T, text string) *editorTest {
 	t.Helper()
+	return newEditorTestWith(t, text, nil, nil, nil)
+}
+
+func newEditorTestWith(t *testing.T, text string, setup func(*Editor), before, after func()) *editorTest {
+	t.Helper()
 	et := &editorTest{e: New(text, sqltext.Postgres)}
-	et.tt = ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			if et.before != nil {
-				et.before(c)
+	et.e.WantFocus = true
+	if setup != nil {
+		setup(et.e)
+	}
+	et.tt = newTester(t, func() {
+		root := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill))
+		keymap.AttachWindow(root)
+		root.Children(func() {
+			if before != nil {
+				before()
 			}
-			et.e.View(c, 13)
-			if et.after != nil {
-				et.after(c)
+			et.e.View(13)
+			if after != nil {
+				after()
 			}
 		})
 	}, 800, 400)
-	et.e.WantFocus = true
 	et.frames()
-	if !et.e.HasFocus() || et.e.WantFocus {
+	if before == nil && (!et.e.HasFocus() || et.e.WantFocus) {
 		t.Fatal("the editor did not take the focus")
 	}
 	return et
@@ -107,6 +147,7 @@ func TestVimNormalKeepsInputMethodsOut(t *testing.T) {
 	e := et.e
 	e.Vim = NewVim()
 	e.Select(0, 0)
+	e.Refresh()
 	et.frames()
 	et.tt.Compose("に", 1)
 	et.frames()
@@ -139,6 +180,7 @@ func TestVimBlockCaretAndInsert(t *testing.T) {
 	e := et.e
 	e.Vim = NewVim()
 	e.Select(0, 0)
+	e.Refresh()
 	et.frames()
 	if (e.State.CursorShape != code.CursorBlock) || e.Typing() {
 		t.Fatal("normal mode without a block caret, or typing")
@@ -195,23 +237,21 @@ func TestVimBlockCaretAndInsert(t *testing.T) {
 // Vim's Control keys win over the app's and the editor's while the editor
 // has the keys, outside insert mode; half a page is half the lines shown.
 func TestVimCtrlKeysWin(t *testing.T) {
-	et := newEditorTest(t, strings.Repeat("select 1;\n", 200))
+	appD, appR := 0, 0
+	et := newEditorTestWith(t, strings.Repeat("select 1;\n", 200), func(e *Editor) {
+		e.Vim = NewVim()
+		e.Select(0, 0)
+	}, nil, func() {
+		ui.Shortcut(ui.Ctrl, ui.KeyD, func() { appD++ })
+		ui.Shortcut(ui.Ctrl, ui.KeyR, func() { appR++ })
+	})
 	e := et.e
-	e.Vim = NewVim()
-	e.Select(0, 0)
-	app := 0
-	et.after = func(c *ui.Context) {
-		if c.Shortcut(ui.Ctrl, ui.KeyD) {
-			app++
-		}
-	}
-	et.frames()
 	first, last := e.State.VisibleLines()
 	et.tt.Key(ui.Ctrl, ui.KeyD)
 	et.frames()
 	line, _ := e.LineCol(e.Caret())
-	if want := (last - first + 1) / 2; line != want || app != 0 || e.SelectedText() != "" {
-		t.Fatalf("Ctrl+D: line %d, want %d; the app's ran %d times, selected %q", line, want, app, e.SelectedText())
+	if want := (last - first + 1) / 2; line != want || appD != 0 || e.SelectedText() != "" {
+		t.Fatalf("Ctrl+D: line %d, want %d; the app's ran %d times, selected %q", line, want, appD, e.SelectedText())
 	}
 	et.tt.Key(ui.Ctrl, ui.KeyU)
 	et.frames()
@@ -222,15 +262,16 @@ func TestVimCtrlKeysWin(t *testing.T) {
 	et.frames()
 	et.tt.Key(ui.Ctrl, ui.KeyR)
 	et.frames()
-	if !strings.HasPrefix(e.Text(), "elect 1;") {
-		t.Fatalf("Ctrl+R: %q", e.Text()[:10])
+	if !strings.HasPrefix(e.Text(), "elect 1;") || appR != 0 {
+		t.Fatalf("Ctrl+R: %q, appR=%d", e.Text()[:10], appR)
 	}
+	// In insert mode, Vim yields Ctrl keys to the editor and window shortcuts.
 	et.tt.Type("i")
 	et.frames()
-	et.tt.Key(ui.Ctrl, ui.KeyD)
+	et.tt.Key(ui.Ctrl, ui.KeyR)
 	et.frames()
-	if app != 1 {
-		t.Fatalf("in insert mode, the app's Ctrl+D ran %d times", app)
+	if appR != 1 {
+		t.Fatalf("in insert mode, the app's Ctrl+R ran %d times", appR)
 	}
 	et.tt.Key(ui.Ctrl, ui.KeyBracketLeft)
 	et.frames()
@@ -242,26 +283,22 @@ func TestVimCtrlKeysWin(t *testing.T) {
 // A ▶ shows on each statement's line in view, named by RunTip, and a
 // click runs its statement and gives the editor back the keys.
 func TestRunButtons(t *testing.T) {
-	et := newEditorTest(t, strings.Repeat("select 1;\n", 100))
-	e := et.e
 	var ran []int
-	other, focusOther := "", true
+	other := ui.NewSignal("")
 	var otherField ui.Element
-	// The run gives the keys to another element, as a run may.
-	e.Run = func(line int) {
-		ran = append(ran, line)
-		otherField.Focus()
-	}
-	e.RunTip = "Run the statement (F5)"
-	e.RunLines = []int{0, 2, 90}
-	et.before = func(c *ui.Context) {
-		otherField = ui.TextInput(c, &other).Label("other")
-		if focusOther {
+	et := newEditorTestWith(t, strings.Repeat("select 1;\n", 100), func(e *Editor) {
+		e.WantFocus = false
+		// The run gives the keys to another element, as a run may.
+		e.Run = func(line int) {
+			ran = append(ran, line)
 			otherField.Focus()
-			focusOther = false
 		}
-	}
-	et.frames()
+		e.RunTip = "Run the statement (F5)"
+		e.RunLines = []int{0, 2, 90}
+	}, func() {
+		otherField = ui.TextInput(other).Label("other").AutoFocus()
+	}, nil)
+	e := et.e
 	count := func() int {
 		n := 0
 		for _, s := range et.tt.Texts() {
@@ -275,18 +312,19 @@ func TestRunButtons(t *testing.T) {
 		t.Fatalf("%d run buttons in view, want 2; the field has the focus: %v", n, et.tt.Focused("other"))
 	}
 	r, _ := et.tt.Find(e.RunTip)
-	et.tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	et.tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	et.tt.Frame()
 	et.tt.Advance(3 * time.Second) // the tooltip's delay
 	if count() != 3 {
 		t.Fatalf("no tooltip %q: %q", e.RunTip, et.tt.Texts())
 	}
-	et.tt.ClickAt(r.X+r.W/2, r.Y+r.H/2+2*r.H)
+	et.tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2 + 2*r.H})
 	et.frames()
 	if !slices.Equal(ran, []int{2}) || !e.HasFocus() {
 		t.Fatalf("ran %v, the editor has the focus: %v", ran, e.HasFocus())
 	}
 	e.Run = nil
+	e.Refresh()
 	et.frames()
 	if e.State.GutterButtons != nil || count() != 0 {
 		t.Fatal("run buttons without Run")
@@ -296,22 +334,25 @@ func TestRunButtons(t *testing.T) {
 // The current statement's band shows only while the owner sets
 // HasCurrent.
 func TestCurrentBand(t *testing.T) {
-	et := newEditorTest(t, "select 1;\nselect\n  2;\n")
-	e := et.e
 	var pal *widgets.Palette
-	et.after = func(c *ui.Context) { pal = widgets.PaletteOf(c) }
-	e.CurrentLines = [2]int{1, 2}
-	et.frames()
+	et := newEditorTestWith(t, "select 1;\nselect\n  2;\n", func(e *Editor) {
+		e.CurrentLines = [2]int{1, 2}
+	}, nil, func() {
+		pal = ui.Untrack(widgets.PaletteOf)
+	})
+	e := et.e
 	if e.State.LineBackgrounds != nil {
 		t.Fatal("a band without HasCurrent")
 	}
 	e.HasCurrent = true
+	e.Refresh()
 	et.frames()
 	want := []code.LineBackground{{First: 1, Last: 2, Color: pal.CurrentStatement}}
 	if !slices.Equal(e.State.LineBackgrounds, want) {
 		t.Fatalf("band %v, want %v", e.State.LineBackgrounds, want)
 	}
 	e.HasCurrent = false
+	e.Refresh()
 	et.frames()
 	if e.State.LineBackgrounds != nil {
 		t.Fatal("the band stayed")
@@ -324,6 +365,7 @@ func TestProblemsToDiagnostics(t *testing.T) {
 	et := newEditorTest(t, "select é from t")
 	e := et.e
 	e.Problems = []Problem{{Start: 14, End: 15, Message: "no table t"}, {Start: 7, End: 7, Message: "no column é", Fix: "e"}}
+	e.Refresh()
 	et.frames()
 	want := []code.Diagnostic{
 		{Start: 7, End: 9, Severity: code.SeverityError, Message: "no column é"},
@@ -339,6 +381,7 @@ func TestProblemsToDiagnostics(t *testing.T) {
 		}
 	}
 	e.Problems = nil
+	e.Refresh()
 	et.frames()
 	if got := e.State.Diagnostics(); len(got) != 0 {
 		t.Fatalf("diagnostics left: %v", got)
@@ -350,12 +393,12 @@ func TestKeyHookFirst(t *testing.T) {
 	et := newEditorTest(t, "select a")
 	e := et.e
 	var hooked []string
-	e.KeyHook = func(ev ui.InputEvent) bool {
+	e.KeyHook = func(ev code.InputEvent) bool {
 		switch {
-		case ev.Kind == ui.InputText && ev.Text == "x":
+		case ev.Kind == code.InputText && ev.Text == "x":
 			hooked = append(hooked, "x")
 			return true
-		case ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyTab:
+		case ev.Kind == code.InputKeyDown && ev.Key == ui.KeyTab:
 			hooked = append(hooked, "Tab")
 			return true
 		}
@@ -370,6 +413,7 @@ func TestKeyHookFirst(t *testing.T) {
 		t.Fatalf("text %q", e.Text())
 	}
 	e.Vim = NewVim()
+	e.Refresh()
 	et.frames()
 	et.tt.Type("x")
 	et.frames()
@@ -379,12 +423,16 @@ func TestKeyHookFirst(t *testing.T) {
 }
 
 // The editor's keys of the keymap are the user's: a key given there
-// selects the next occurrence.
+// selects the next occurrence, and hot-reloading updates the editor.
 func TestBindingsFromKeymap(t *testing.T) {
 	et := newEditorTest(t, "abc abc")
 	e := et.e
-	t.Cleanup(func() { keymap.Use(nil) })
+	t.Cleanup(func() {
+		keymap.Use(nil)
+		keymap.NotifyReload()
+	})
 	keymap.SetBindings(keymap.SelectNext, []keymap.Binding{{Keys: keymap.Of(ui.Alt, ui.KeyN)}})
+	keymap.NotifyReload()
 	e.Select(1, 1)
 	et.frames()
 	et.tt.Key(ui.Alt, ui.KeyN)
@@ -415,9 +463,10 @@ func TestBindingsFromKeymap(t *testing.T) {
 // the editor may lay out the caret's line before the highlighter hears of
 // the edit, and must not keep the old text's tokens for it.
 func TestSelectAfterSetTextHighlights(t *testing.T) {
-	et := newEditorTest(t, "")
-	var keyword ui.Color
-	et.before = func(c *ui.Context) { keyword = widgets.PaletteOf(c).Syntax[sqltext.Keyword] }
+	var keyword style.Color
+	et := newEditorTestWith(t, "", nil, func() {
+		keyword = ui.Untrack(widgets.PaletteOf).Syntax[sqltext.Keyword]
+	}, nil)
 	et.e.SetText("SELECT * FROM invoices")
 	et.e.Select(22, 22)
 	et.frames()
@@ -440,12 +489,14 @@ func TestLandedBand(t *testing.T) {
 	et := newEditorTest(t, "select 1;\nselect 2;\n")
 	e := et.e
 	e.Landed, e.LandedStrength = [2]int{1, 1}, 0.5
+	e.Refresh()
 	et.frames()
 	bands := e.State.LineBackgrounds
 	if len(bands) != 1 || bands[0].First != 1 || bands[0].Color.A == 0 || bands[0].Color.A >= widgets.LandedTint.A {
 		t.Fatalf("bands %+v", bands)
 	}
 	e.LandedStrength = 0
+	e.Refresh()
 	et.frames()
 	if e.State.LineBackgrounds != nil {
 		t.Fatal("a tint at strength 0")

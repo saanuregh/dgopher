@@ -5,13 +5,15 @@ import (
 
 	"dgopher/internal/redact"
 	"dgopher/internal/ui/widgets"
+
+	"github.com/egoist/mygo/ui"
 )
 
 type alertRequest struct {
-	open   bool
+	open   *ui.Signal[bool]
 	report widgets.ErrorReport
 	// details is whether the report's full text is shown under its hint.
-	details bool
+	details *ui.Signal[bool]
 }
 
 func (a *App) ShowError(title, message string) {
@@ -36,8 +38,29 @@ func (a *App) showAlert(r widgets.ErrorReport) bool {
 	}) {
 		return false
 	}
-	a.alerts = append(a.alerts, &alertRequest{open: true, report: r})
+	a.alerts = append(a.alerts, &alertRequest{
+		open:    ui.NewSignal(true),
+		report:  r,
+		details: ui.NewSignal(false),
+	})
+	a.alertsVer.Set(a.alertsVer.Peek() + 1)
 	return true
+}
+
+func (a *App) removeAlert(al *alertRequest) {
+	before := len(a.alerts)
+	a.alerts = slices.DeleteFunc(a.alerts, func(x *alertRequest) bool { return x == al })
+	if len(a.alerts) != before {
+		a.alertsVer.Set(a.alertsVer.Peek() + 1)
+	}
+}
+
+func (a *App) clearAlerts() {
+	if len(a.alerts) == 0 {
+		return
+	}
+	a.alerts = nil
+	a.alertsVer.Set(a.alertsVer.Peek() + 1)
 }
 
 // noteReport records an error report in the notifications.
@@ -47,8 +70,14 @@ func (a *App) noteReport(r widgets.ErrorReport) {
 
 // frontAlert is the error shown, nil when there is none.
 func (a *App) frontAlert() *alertRequest {
+	_ = a.alertsVer.Get()
 	if len(a.alerts) == 0 {
 		return nil
 	}
 	return a.alerts[0]
+}
+
+func (a *App) alertCount() int {
+	_ = a.alertsVer.Get()
+	return len(a.alerts)
 }

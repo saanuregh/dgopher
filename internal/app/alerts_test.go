@@ -12,6 +12,8 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/query"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // An error raised while another is shown waits behind it: the first says
@@ -19,7 +21,7 @@ import (
 func TestSecondErrorWaitsForFirst(t *testing.T) {
 	t.Parallel()
 	a := newBareApp(t)
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	a.ShowError("First problem", "the first detail")
 	a.ShowError("Second problem", "the second detail")
 	tt.Frame()
@@ -60,7 +62,7 @@ func TestConnectFailureOffersRetryAndEdit(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: filepath.Join(t.TempDir(), "no", "x.sqlite")})
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "the alert", func() bool { return failureShown(a) != nil })
 	tt.Frame()
@@ -91,9 +93,9 @@ func TestConnectFailureOffersRetryAndEdit(t *testing.T) {
 	if err := tt.Click("Edit Connection"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the connection's form", func() bool { return failureShown(a) == nil && a.dialogSlots.connForm != nil })
-	if a.dialogSlots.connForm.editing != cn {
-		t.Fatalf("the form edits %+v", a.dialogSlots.connForm.editing)
+	testutil.WaitFor(t, tt, "the connection's form", func() bool { return failureShown(a) == nil && a.dialogSlots.connForm.Peek() != nil })
+	if a.dialogSlots.connForm.Peek().editing != cn {
+		t.Fatalf("the form edits %+v", a.dialogSlots.connForm.Peek().editing)
 	}
 }
 
@@ -103,7 +105,7 @@ func TestConnectFailureKeepsItsKind(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "the alert", func() bool { return failureShown(a) != nil })
 	if cn.ErrKind != db.ProblemRefused || failureShown(a).report.Hint != db.ProblemRefused.Hint() {
@@ -123,7 +125,7 @@ func TestSidebarLoadErrorShowsFullTextAndCard(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	a.activate(navNode{kind: nodeConn, conn: cn.Config.ID})
 	testutil.WaitFor(t, tt, "the tables", func() bool { return len(cn.Objects) > 0 })
 	var key connection.SchemaKey
@@ -133,15 +135,16 @@ func TestSidebarLoadErrorShowsFullTextAndCard(t *testing.T) {
 	const full = "permission denied for schema main\nDETAIL: the role cannot read it"
 	delete(cn.Objects, key)
 	cn.LoadErr[key] = full
-	tt.Frame()
-	a.alerts = nil
+	cn.Changed()
+	testutil.WaitFor(t, tt, "initial alert", func() bool { return a.frontAlert() != nil })
+	a.clearAlerts()
 	tt.Frame()
 	row := "Failed: permission denied for schema main"
 	r, ok := tt.Find(row)
 	if !ok {
 		t.Fatalf("no %q in %q", row, tt.Texts())
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Advance(2 * time.Second)
 	tt.Frame()
 	if !testutil.HasTextContaining(tt, "DETAIL: the role cannot read it") {
@@ -169,17 +172,21 @@ func TestFailedTabSaysWhyOnce(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
 	cn.Status, cn.Err, cn.ErrKind = connection.StatusFailed, "dial tcp 127.0.0.1:1: connect: connection refused", db.ProblemRefused
-	a.current.tabs().Add(query.New(a, cn, "", "q.sql", ""))
-	tt := testutil.NewTester(a.windowView(a.main), 1400, 760)
+	a.focusedWindow().tabs().Add(query.New(a, cn, "", "q.sql", ""))
+	tt := testutil.NewTester(t, a.windowView(a.main), 1400, 760)
 	tt.Frame()
-	hint := 0
+	hint, labeled := 0, 0
 	for _, s := range tt.Texts() {
+		if s == "Connection failed: "+db.ProblemRefused.Hint() {
+			labeled++
+			continue
+		}
 		if strings.Contains(s, db.ProblemRefused.Hint()) {
 			hint++
 		}
 	}
-	if hint != 1 || slices.Contains(tt.Texts(), "failed") || slices.Contains(tt.Texts(), "disconnected") {
-		t.Fatalf("the hint %d times; texts %q", hint, tt.Texts())
+	if hint != 1 || labeled != 1 || slices.Contains(tt.Texts(), "failed") || slices.Contains(tt.Texts(), "disconnected") {
+		t.Fatalf("the hint %d times (labeled %d); texts %q", hint, labeled, tt.Texts())
 	}
 	testutil.Snapshot(t, tt, "failed-tab")
 }
@@ -190,7 +197,7 @@ func TestInlineConnectFailureIsNoted(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	before := len(a.notes.list)
 	a.ConnectInline(cn, nil)
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
@@ -211,7 +218,7 @@ func TestNotedRetryIgnoresDeletedConnection(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	a.ConnectInline(cn, nil)
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
 	n := a.notes.list[len(a.notes.list)-1]
@@ -243,7 +250,7 @@ func TestConnectAfterPasswordPromptAlerts(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x", AskPassword: true})
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "the password prompt", func() bool { return asked(a, stepPassword) != nil })
 	submitPassword(a, "wrong")

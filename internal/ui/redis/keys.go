@@ -13,34 +13,80 @@ import (
 	"dgopher/internal/keymap"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // keyScanner holds the key-list scan filter, cursor, results and database size.
 type keyScanner struct {
 	pattern    string // applied
-	patternIn  string
-	typeFilter string
+	patternIn  *ui.Signal[string]
+	typeFilter *ui.Signal[string]
 	keys       []string
 	keySet     map[string]bool
+	keysVer    *ui.Signal[uint64]
 	cursor     db.ScanPos
-	scanning   bool
+	scanning   *ui.Signal[bool]
 	scanGen    int
 	scanCancel context.CancelFunc
-	scanDone   bool
-	scanErr    string
-	dbsize     int64
-	dbsizeErr  string // why dbsize is unknown
+	scanDone   *ui.Signal[bool]
+	scanErr    *ui.Signal[string]
+	dbsize     *ui.Signal[int64]
+	dbsizeErr  *ui.Signal[string] // why dbsize is unknown
 }
 
-// keyTree holds the key outline state and its cached folder hierarchy.
+func (k *keyScanner) ensure() {
+	if k.patternIn == nil {
+		k.patternIn = ui.NewSignal("")
+	}
+	if k.typeFilter == nil {
+		k.typeFilter = ui.NewSignal(allTypes)
+	}
+	if k.keysVer == nil {
+		k.keysVer = ui.NewSignal[uint64](0)
+	}
+	if k.scanning == nil {
+		k.scanning = ui.NewSignal(false)
+	}
+	if k.scanDone == nil {
+		k.scanDone = ui.NewSignal(false)
+	}
+	if k.scanErr == nil {
+		k.scanErr = ui.NewSignal("")
+	}
+	if k.dbsize == nil {
+		k.dbsize = ui.NewSignal[int64](0)
+	}
+	if k.dbsizeErr == nil {
+		k.dbsizeErr = ui.NewSignal("")
+	}
+}
+
+// keyTree holds the key tree state and its cached folder hierarchy.
 type keyTree struct {
-	tree         ui.OutlineState[string]
-	treeRow      int
+	expanded     *ui.Set[string]
+	treeSel      *ui.Signal[string]
 	children     map[string][]string // prefix → its children, folders ending in the separator
 	folderCounts map[string]int      // folder prefix → keys with that prefix
 	treeKey      int                 // len(keys) the tree was built for
+	treeVer      uint64              // keysVer the tree was built for
 	treeSep      string              // the separator it was built with
+}
+
+func (k *keyTree) ensure() {
+	if k.expanded == nil {
+		k.expanded = ui.NewSet[string]()
+	}
+	if k.treeSel == nil {
+		k.treeSel = ui.NewSignal("")
+	}
+}
+
+func (r *Tab) bumpKeys() {
+	r.treeKey = -1
+	if r.keysVer != nil {
+		r.keysVer.Set(r.keysVer.Peek() + 1)
+	}
 }
 
 func (r *Tab) cancelScan() {
@@ -49,13 +95,19 @@ func (r *Tab) cancelScan() {
 		r.scanCancel()
 		r.scanCancel = nil
 	}
-	r.scanning = false
+	if r.scanning != nil {
+		r.scanning.Set(false)
+	}
 }
 
 func (r *Tab) rescan() {
+	r.keyScanner.ensure()
 	r.cancelScan()
-	r.keys, r.keySet, r.cursor, r.scanDone, r.scanErr = nil, map[string]bool{}, db.ScanPos{}, false, ""
-	r.children, r.folderCounts, r.treeKey = nil, nil, -1
+	r.keys, r.keySet, r.cursor = nil, map[string]bool{}, db.ScanPos{}
+	r.scanDone.Set(false)
+	r.scanErr.Set("")
+	r.children, r.folderCounts = nil, nil
+	r.bumpKeys()
 	r.scan()
 }
 
@@ -65,24 +117,26 @@ var scanTimeout = 30 * time.Second
 // scan reads the next keys, a thousand at a time, without blocking the
 // server as KEYS would.
 func (r *Tab) scan() {
-	if r.closed || r.scanning || r.scanDone {
+	r.keyScanner.ensure()
+	if r.closed || r.scanning.Peek() || r.scanDone.Peek() {
 		return
 	}
 	kv := r.conn.KV()
 	if kv == nil {
 		return
 	}
-	r.scanning = true
+	r.scanning.Set(true)
 	gen := r.scanGen
 	cursor, pattern := r.cursor, r.pattern
-	typ := typeOf(r.typeFilter, r.conn.Config.Engine)
+	typ := typeOf(r.typeFilter.Peek(), r.conn.Config.Engine)
 	ctx, cancel := context.WithTimeout(context.Background(), scanTimeout)
 	r.scanCancel = cancel
 	host.BackgroundResetOnPanic(r.a, func() {
 		if gen != r.scanGen {
 			return
 		}
-		r.scanning, r.scanCancel = false, nil
+		r.scanning.Set(false)
+		r.scanCancel = nil
 	}, func() func() {
 		defer cancel()
 		var found []string
@@ -108,25 +162,34 @@ func (r *Tab) scan() {
 			if gen != r.scanGen {
 				return
 			}
-			r.scanning, r.scanCancel = false, nil
-			r.dbsize, r.dbsizeErr = size, ""
+			r.scanning.Set(false)
+			r.scanCancel = nil
+			r.dbsize.Set(size)
 			if sizeErr != nil {
-				r.dbsizeErr = sizeErr.Error()
+				r.dbsizeErr.Set(sizeErr.Error())
+			} else {
+				r.dbsizeErr.Set("")
 			}
-			r.scanErr = ""
 			if err != nil {
-				r.scanErr = err.Error()
+				r.scanErr.Set(err.Error())
+			} else {
+				r.scanErr.Set("")
 			}
 			// The keys found before an error are kept, and Scan More goes
 			// on from the last batch read.
+			added := false
 			for _, k := range found {
 				if !r.keySet[k] {
 					r.keySet[k] = true
 					r.keys = append(r.keys, k)
+					added = true
 				}
 			}
 			r.cursor = cursor
-			r.scanDone = done && err == nil
+			r.scanDone.Set(done && err == nil)
+			if added {
+				r.bumpKeys()
+			}
 		}
 	})
 }
@@ -134,10 +197,14 @@ func (r *Tab) scan() {
 // buildTree groups the keys by their separator.
 func (r *Tab) buildTree() {
 	sep := r.conn.Config.Separator()
-	if r.treeKey == len(r.keys) && r.treeSep == sep && r.children != nil {
+	var ver uint64
+	if r.keysVer != nil {
+		ver = r.keysVer.Peek()
+	}
+	if r.treeKey == len(r.keys) && r.treeVer == ver && r.treeSep == sep && r.children != nil {
 		return
 	}
-	r.treeKey, r.treeSep = len(r.keys), sep
+	r.treeKey, r.treeVer, r.treeSep = len(r.keys), ver, sep
 	r.children = map[string][]string{}
 	r.folderCounts = map[string]int{"": len(r.keys)}
 	seen := map[string]bool{}
@@ -174,138 +241,173 @@ func (r *Tab) countUnder(prefix string) int {
 	return r.folderCounts[prefix]
 }
 
-func (r *Tab) keysView(c *ui.Context, a Host) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	ui.Column(c).Fill().Children(func() {
-		ui.Column(c).Padding(widgets.PadBarY, widgets.PadBarX).Gap(6).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
-			ui.Row(c).Gap(6).Children(func() {
-				search := widgets.SearchBox(c, &r.patternIn, "Pattern, e.g. user:*", 0)
-				if search.Submitted() {
-					r.pattern = r.patternIn
+func (r *Tab) keysView(a Host) {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		var tree *ui.TreeElement[string, string]
+		ui.Column().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(6), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+			ui.Row().Style(s.Gap(6)).Children(func() {
+				search := widgets.SearchBox(r.patternIn, "Pattern, e.g. user:*", 0)
+				search.OnSubmit(func() {
+					r.pattern = r.patternIn.Peek()
 					r.rescan()
-				}
-				if want := a.FocusWant(); *want == host.FocusFilter && a.KeysTo(r) && search.Focus().Focused() {
-					*want = host.FocusNone
-				}
-				r.typeButton(c)
-				if widgets.IconButton(c, widgets.IconRefresh, keymap.Hint("Refresh the keys", keymap.Refresh)).Clicked() || keymap.ListPressed(c, &r.tree.List, keymap.Refresh) {
-					r.pattern = r.patternIn
+				})
+				keymap.InterceptPending(search.Element)
+				host.OnFocusTarget(a, host.FocusFilter, func() bool {
+					if !a.KeysTo(r) {
+						return false
+					}
+					search.Focus()
+					return search.Focused()
+				})
+				r.typeButton()
+				widgets.IconButton(widgets.IconRefresh, keymap.Hint("Refresh the keys", keymap.Refresh)).OnClick(func() {
+					r.pattern = r.patternIn.Peek()
 					r.rescan()
-				}
-				if widgets.IconButton(c, widgets.IconPlus, "New key").Clicked() {
-					r.newKey = &newKeyForm{open: true, typ: "string"}
-				}
-				widgets.IconButton(c, widgets.IconMore, "More").Menu(func(m *ui.Menu) {
+				})
+				widgets.IconButton(widgets.IconPlus, "New key").OnClick(func() {
+					r.newKey.Set(newNewKeyForm())
+				})
+				widgets.IconButton(widgets.IconMore, "More").Menu(func(m *ui.Menu) {
 					ro := widgets.When(r.conn.Config.ReadOnly, "The connection is read-only")
-					if widgets.MenuItem(m.Item("Delete Keys Matching…"), ro).Chosen() {
+					widgets.MenuItem(m.Item("Delete Keys Matching…"), ro).OnClick(func() {
 						r.openBulk(bulkDelete)
-					}
+					})
 					m.Separator()
-					if m.Item("Export Keys…").Chosen() {
+					m.Item("Export Keys…").OnClick(func() {
 						r.openBulk(bulkExport)
-					}
-					if widgets.MenuItem(m.Item("Import Keys…"), ro).Chosen() {
+					})
+					widgets.MenuItem(m.Item("Import Keys…"), ro).OnClick(func() {
 						r.openBulk(bulkImport)
-					}
+					})
 					m.Separator()
-					if widgets.MenuItem(m.Item("Run Commands File…"), widgets.When(r.file != nil, "A commands file is already running")).Chosen() {
-						r.chooseCommandFile()
-					}
+					widgets.MenuItem(m.Item("Run Commands File…"), widgets.When(r.file.Peek() != nil, "A commands file is already running")).OnClick(r.chooseCommandFile)
 				})
 			})
 		})
-		if r.scanErr != "" {
-			ui.Text(c, r.scanErr).TextColor(th.Danger).Padding(8)
-		}
-		r.buildTree()
-		var tree ui.Element
-		widgets.ChosenRows(c, func() {
-			tree = ui.Outline(c, &r.tree, r.children[""], func(n string) []string {
+		ui.Show(func() bool { return r.scanErr.Get() != "" }, func() {
+			ui.Text(r.scanErr).Style(s.TextColor(s.Palette.Danger), s.Padding(8))
+		})
+		widgets.ChosenRows(func() {
+			roots := func() []string {
+				_ = r.keysVer.Get()
+				_ = a.TrackConn(r.conn)
+				r.buildTree()
+				return r.children[""]
+			}
+			tree = ui.Tree(roots, func(n string) string { return n }, func(n string) []string {
 				if isFolder(n, r) {
 					return r.children[n]
 				}
 				return nil
-			}, func(n string) {
-				ui.Row(c).Gap(6).Grow(1).Children(func() {
+			}, func(n string, _ ui.TreeRow) {
+				ui.Row().Style(s.Gap(6), s.Grow(1)).Children(func() {
 					sep := r.treeSep
 					if isFolder(n, r) {
 						parent := strings.TrimSuffix(n, sep)
 						if i := strings.LastIndex(parent, sep); i >= 0 {
 							parent = parent[i+len(sep):]
 						}
-						ui.Icon(c, widgets.IconSchema).TextColor(pal.Muted).FontSize(widgets.IconSmall)
-						ui.Text(c, parent).SingleLine().Grow(1).Shrink(1)
-						ui.Text(c, strconv.Itoa(r.countUnder(n))).FontSize(widgets.TextMeta).TextColor(pal.Muted)
+						ui.Icon(widgets.IconSchema).Style(s.TextColor(widgets.MutedColor()), s.FontSize(widgets.IconSmall))
+						ui.Text(parent).Style(s.SingleLine(true), s.Grow(1), s.Shrink(1))
+						ui.Text(func() string {
+							_ = r.keysVer.Get()
+							_ = a.TrackConn(r.conn)
+							r.buildTree()
+							return strconv.Itoa(r.countUnder(n))
+						}).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 						return
 					}
 					name := n
 					if i := strings.LastIndex(strings.TrimSuffix(n, sep), sep); i >= 0 {
 						name = n[i+len(sep):]
 					}
-					ui.Icon(c, widgets.IconKey).TextColor(pal.Muted).FontSize(widgets.IconSmall)
-					ui.Text(c, name).SingleLine().Grow(1).Shrink(1).Tooltip(n)
+					ui.Icon(widgets.IconKey).Style(s.TextColor(widgets.MutedColor()), s.FontSize(widgets.IconSmall))
+					ui.Text(name).Style(s.SingleLine(true), s.Grow(1), s.Shrink(1)).Tooltip(n)
 				})
-			}).Grow(1).Label("Keys")
+			}).Expanded(r.expanded).Select(r.treeSel).Style(s.Grow(1)).Label("Keys")
 		})
-		if want := a.FocusWant(); *want == host.FocusEditor && a.KeysTo(r) && r.tree.List.Focus(c) {
-			*want = host.FocusNone // the tab chosen by its key takes the keys
-		}
-		if keymap.ListPressed(c, &r.tree.List, keymap.DeleteRows) && !r.conn.Config.ReadOnly && r.selected != "" && r.treeRow >= 0 && r.treeRow < r.tree.Rows() && r.tree.Item(r.treeRow) == r.selected {
-			r.askDelete(r.selected)
-		}
-		if tree.Changed() && r.treeRow >= 0 && r.treeRow < r.tree.Rows() {
-			if n := r.tree.Item(r.treeRow); !isFolder(n, r) {
+		tree.OnChange(func() {
+			if n := r.treeSel.Peek(); n != "" && !isFolder(n, r) {
 				r.open(n)
 			}
-		}
+		})
+		host.OnFocusTarget(a, host.FocusEditor, func() bool {
+			if !a.KeysTo(r) {
+				return false
+			}
+			tree.Focus()
+			return tree.Focused()
+		})
+		keymap.OnElement(tree.Element, keymap.Refresh, func() {
+			r.pattern = r.patternIn.Peek()
+			r.rescan()
+		})
+		keymap.OnElementWhen(tree.Element, keymap.DeleteRows, func() bool {
+			sel := r.selected.Peek()
+			return !r.conn.Config.ReadOnly && sel != "" && r.treeSel.Peek() == sel
+		}, func() {
+			r.askDelete(r.selected.Peek())
+		})
 		// How many keys show, of how many, with the way to read more.
-		ui.Row(c).Padding(widgets.PadBarY, widgets.PadBarX).Gap(6).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
-			count := func() {
-				ui.Spacer(c)
-				text := fmt.Sprintf("%d of %d keys", len(r.keys), r.dbsize)
-				if r.dbsizeErr != "" {
-					text = fmt.Sprintf("%d keys; total unknown: %s", len(r.keys), widgets.OneLine(r.dbsizeErr, 80))
+		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(6), s.Align(s.Center), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+			done := func() bool { return r.scanDone.Get() && !r.scanning.Get() }
+			ui.Show(done, func() {
+				widgets.Appear(ui.Text("Scan complete").Key("scan-complete").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor())))
+			}, func() {
+				// One button, so its label eases from Scan More to Scanning….
+				label := func() string {
+					if r.scanning.Get() {
+						return "Scanning…"
+					}
+					return "Scan More"
 				}
-				ui.Text(c, text).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			}
-			if r.scanDone && !r.scanning {
-				widgets.Appear(ui.Text(c.Key("scan-complete"), "Scan complete").FontSize(widgets.TextSmall).TextColor(pal.Muted))
-				count()
-				return
-			}
-			// One button, so its label eases from Scan More to Scanning….
-			label := "Scan More"
-			if r.scanning {
-				label = "Scanning…"
-			}
-			if widgets.Clicked(widgets.MorphButton(c.Key("scan-more"), label), widgets.When(r.scanning, "The scan is running")) {
-				r.scan()
-			}
-			count()
+				why := func() string {
+					return widgets.When(r.scanning.Get(), "The scan is running")
+				}
+				widgets.OnClick(widgets.MorphButton(label).Key("scan-more"), why, r.scan)
+			})
+			ui.Spacer()
+			ui.Text(func() string {
+				_ = r.keysVer.Get()
+				if errText := r.dbsizeErr.Get(); errText != "" {
+					return fmt.Sprintf("%d keys; total unknown: %s", len(r.keys), widgets.OneLine(errText, 80))
+				}
+				return fmt.Sprintf("%d of %d keys", len(r.keys), r.dbsize.Get())
+			}).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 		})
 	})
-	r.newKeyView(c)
-	r.bulkView(c)
+	ui.DynamicOn(r.newKey.Get, func(f *newKeyForm) {
+		if f != nil {
+			r.newKeyView(f)
+		}
+	})
+	ui.DynamicOn(r.bulk.Get, func(b *bulkDialog) {
+		if b != nil {
+			r.bulkView(b)
+		}
+	})
 }
 
 // typeButton lists the keys of one type: beside the pattern, as both say
 // which keys to list. It is an icon while every type shows, and names
 // the type once one is chosen, so that the pattern keeps its room.
-func (r *Tab) typeButton(c *ui.Context) {
-	var b ui.Element
-	if r.typeFilter == allTypes {
-		b = widgets.IconButton(c.Key("type"), widgets.IconListFilter, "Type").Tooltip("List the keys of one type")
-	} else {
-		b = widgets.IconPill(c.Key("type"), widgets.IconDropdown, r.typeFilter, true).Label("Type").Tooltip("Only " + r.typeFilter + " keys are listed")
-	}
-	b.Menu(func(m *ui.Menu) {
-		for _, t := range typeChoices(r.conn.KV().HasCommand) {
-			if m.Item(t).Radio(t == r.typeFilter).Chosen() {
-				r.typeFilter = t
-				r.rescan()
-			}
+func (r *Tab) typeButton() {
+	ui.DynamicOn(r.typeFilter.Get, func(tf string) {
+		var b ui.Element
+		if tf == allTypes {
+			b = widgets.IconButton(widgets.IconListFilter, "Type").Key("type").Tooltip("List the keys of one type")
+		} else {
+			b = widgets.IconPill(widgets.IconDropdown, tf, true).Key("type").Label("Type").Tooltip("Only " + tf + " keys are listed")
 		}
+		b.Menu(func(m *ui.Menu) {
+			for _, t := range typeChoices(r.conn.KV().HasCommand) {
+				t := t
+				m.Item(t).Radio(t == r.typeFilter.Peek()).OnClick(func() {
+					r.typeFilter.Set(t)
+					r.rescan()
+				})
+			}
+		})
 	})
 }
 
@@ -319,8 +421,8 @@ func (r *Tab) askDelete(key string) {
 			if i := slices.Index(r.keys, key); i >= 0 {
 				r.keys = slices.Delete(r.keys, i, i+1)
 			}
-			r.treeKey = -1
-			r.selected = ""
+			r.bumpKeys()
+			r.selected.Set("")
 		})
 	})
 }

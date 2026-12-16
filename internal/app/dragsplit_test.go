@@ -20,30 +20,30 @@ func TestDragTabSplits(t *testing.T) {
 	a, tt := tabsApp(t)
 	f := testutil.Settled(t, tt, "b")
 	x, y := f.X+f.W/2, f.Y+f.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	const toX, toY = 1150, 400
 	for i := 1; i <= 12; i++ {
-		tt.Move(x+(toX-x)*float32(i)/12, y+(toY-y)*float32(i)/12)
+		tt.MoveTo(ui.Point{X: x + (toX-x)*float32(i)/12, Y: y + (toY-y)*float32(i)/12})
 		tt.Frame()
 	}
 	// Over a zone, the zones stay up.
 	for range 4 {
-		tt.Move(toX, toY+1)
+		tt.MoveTo(ui.Point{X: toX, Y: toY + 1})
 		tt.Frame()
 		if !tt.HasText("Split Left") {
 			t.Fatalf("no drop zones while dragging: %q", tt.Texts())
 		}
 	}
-	tt.Release(toX, toY)
+	tt.Release(ui.Point{X: toX, Y: toY})
 	tt.Frame()
 	tt.Frame()
-	if n := a.current.panes.Len(); n != 2 {
+	if n := a.focusedWindow().panes.Len(); n != 2 {
 		t.Fatalf("%d groups after the drop", n)
 	}
 	if tt.HasText("Split Left") {
 		t.Fatal("the drop zones stayed after the drop")
 	}
-	right := a.current.panes.Groups()[1]
+	right := a.focusedWindow().panes.Groups()[1]
 	if right.Tabs.Len() != 1 || right.Tabs.Active().Title() != "b" {
 		t.Fatalf("right group holds %d tabs", right.Tabs.Len())
 	}
@@ -58,16 +58,16 @@ func TestDragTabSplits(t *testing.T) {
 // drag drags what is at f to (toX, toY), holding it there a few frames.
 func drag(tt *ui.Tester, f ui.Rect, toX, toY float32) {
 	x, y := f.X+f.W/2, f.Y+f.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	for i := 1; i <= 12; i++ {
-		tt.Move(x+(toX-x)*float32(i)/12, y+(toY-y)*float32(i)/12)
+		tt.MoveTo(ui.Point{X: x + (toX-x)*float32(i)/12, Y: y + (toY-y)*float32(i)/12})
 		tt.Frame()
 	}
 	for range 3 {
-		tt.Move(toX, toY+1)
+		tt.MoveTo(ui.Point{X: toX, Y: toY + 1})
 		tt.Frame()
 	}
-	tt.Release(toX, toY)
+	tt.Release(ui.Point{X: toX, Y: toY})
 	tt.Frame()
 	tt.Frame()
 }
@@ -79,15 +79,15 @@ func TestCloseLastTabOfGroup(t *testing.T) {
 	for _, side := range []float32{1150, 300} {
 		a, tt := tabsApp(t)
 		drag(tt, testutil.Settled(t, tt, "b"), side, 400)
-		if a.current.panes.Len() != 2 {
-			t.Fatalf("%d groups", a.current.panes.Len())
+		if a.focusedWindow().panes.Len() != 2 {
+			t.Fatalf("%d groups", a.focusedWindow().panes.Len())
 		}
 		if err := tt.Click("Close b"); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
 		tt.Frame()
-		if n := a.current.panes.Len(); n != 1 {
+		if n := a.focusedWindow().panes.Len(); n != 1 {
 			t.Fatalf("%d groups after closing", n)
 		}
 	}
@@ -100,7 +100,7 @@ func TestEachGroupHasItsStatus(t *testing.T) {
 	a := newTestApp(t)
 	alpha := addConn(a, db.Config{ID: "alpha", Name: "alpha", Engine: db.SQLite, Database: ":memory:", ReadOnly: true})
 	beta := addConn(a, db.Config{ID: "beta", Name: "beta", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1400, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1400, 800)
 	tt.Frame()
 	qa := newAppEditor(t, a, tt, alpha, "SELECT 1;")
 	qb := newAppEditor(t, a, tt, beta, "SELECT 2;")
@@ -141,8 +141,8 @@ func TestPressFocusesGroup(t *testing.T) {
 	a.main.panes.Focus(right)
 	tt.Frame()
 	// A plain tab's empty space, far from its title.
-	tt.Press(400, 600)
-	tt.Release(400, 600)
+	tt.Press(ui.Point{X: 400, Y: 600}, 0)
+	tt.Release(ui.Point{X: 400, Y: 600})
 	tt.Frame()
 	if a.main.panes.Focused() != left {
 		t.Fatal("the press left the focus on the other group")
@@ -155,7 +155,7 @@ func TestFocusGroupByKey(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1400, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1400, 800)
 	tt.Frame()
 	ql := newAppEditor(t, a, tt, cn, "SELECT 1;")
 	qr := newAppEditor(t, a, tt, cn, "SELECT 2;")

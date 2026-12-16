@@ -13,6 +13,8 @@ import (
 	"dgopher/internal/ui/modelview"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // fileActions rename and delete the file of a project a node names: a
@@ -103,7 +105,7 @@ func (a *App) askRenameModel(p *project.Project, path string) {
 // as Add to Dashboard picks one by its name, and the bookmarks of the
 // file follow it.
 func (a *App) askRenameNamed(p *project.Project, s fileSection, path, was string, rename func(name string) (string, error)) {
-	a.dialogSlots.renaming = &renameForm{open: true, title: "Rename " + was, name: was, rename: func(name string) error {
+	a.openRename("Rename "+was, was, "", func(name string) error {
 		name = strings.TrimSpace(name)
 		if name == "" {
 			return errors.New("Name the " + s.noun + ".")
@@ -119,7 +121,7 @@ func (a *App) askRenameNamed(p *project.Project, s fileSection, path, was string
 		a.filesChanged(p, s)
 		a.bookmarksFollow(p, path, to)
 		return nil
-	}}
+	})
 }
 
 // askDeleteFile deletes a project's file, once the user agrees, closing
@@ -132,7 +134,7 @@ func (a *App) askDeleteFile(path, what, name string, after func()) {
 			reason += "\n\nIts tab closes: " + r
 		}
 	}
-	a.closing = &closeRequest{open: true, title: "Delete " + name + "?", reason: reason, action: "Delete", onClose: func() {
+	req := &closeRequest{open: ui.NewSignal(true), title: "Delete " + name + "?", reason: reason, action: "Delete", onClose: func() {
 		if tab != nil {
 			if _, _, _, ok := a.removeTab(tab); ok {
 				tab.Close() // which may save it first: it goes after
@@ -147,6 +149,7 @@ func (a *App) askDeleteFile(path, what, name string, after func()) {
 		}
 	}}
 	if h, ok := tab.(txHolder); ok && h.OpenTx() {
-		a.closing.txs = []txHolder{h}
+		req.txs = []txHolder{h}
 	}
+	a.closing.Set(req)
 }

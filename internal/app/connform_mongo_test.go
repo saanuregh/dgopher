@@ -16,6 +16,7 @@ func TestMongoSRVShowsReplicaSet(t *testing.T) {
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.chooseEngine("MongoDB")
 	f.cfg.Host, f.cfg.Mongo.SRV, f.cfg.Mongo.ReplicaSet = "cluster0.ab1cd.mongodb.net", true, "atlas-x"
+	f.sync()
 	tt.Frame()
 	tt.Advance(time.Second)
 	testutil.Snapshot(t, tt, "connection-sheet-mongodb-srv")
@@ -40,7 +41,7 @@ func TestMongoChoicesRoundTrip(t *testing.T) {
 		cn := addConn(a, db.Config{ID: "m", Name: "m", Engine: db.MongoDB, Host: "h", Env: db.Development,
 			Mongo: db.MongoConfig{AuthMechanism: c.auth, ReadPreference: c.read}})
 		a.openConnForm(cn)
-		got := a.dialogSlots.connForm.config().Mongo
+		got := a.dialogSlots.connForm.Peek().config().Mongo
 		if got.AuthMechanism != c.auth || got.ReadPreference != c.read {
 			t.Errorf("%+v saved as %q, %q", c, got.AuthMechanism, got.ReadPreference)
 		}

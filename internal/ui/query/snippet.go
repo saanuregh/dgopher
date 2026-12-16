@@ -9,6 +9,7 @@ import (
 	"dgopher/internal/ui/editor"
 
 	"github.com/egoist/mygo/ui"
+	code "github.com/egoist/mygo/ui/editor"
 )
 
 // builtinSnippets are the snippets every editor completes, by keyword,
@@ -130,7 +131,7 @@ func (q *Tab) InsertSnippet(sql string) {
 	e := q.Editor
 	start, end := e.Selection()
 	q.snippet = startSnippet(e, start, end, sql)
-	e.WantFocus = true
+	e.Focus()
 }
 
 func startSnippet(e *editor.Editor, start, end int, sql string) *snippetSession {
@@ -191,8 +192,8 @@ func (s *snippetSession) track(e *editor.Editor) bool {
 // key takes Tab, Shift+Tab and Escape while a snippet's fields are being
 // filled in, and the completions do not show: their Tab accepts. keep
 // reports whether the session stays active.
-func (s *snippetSession) key(e *editor.Editor, ev ui.InputEvent) (handled, keep bool) {
-	if ev.Kind != ui.InputKeyDown || e.State.CompletionsOpen() {
+func (s *snippetSession) key(e *editor.Editor, ev code.InputEvent) (handled, keep bool) {
+	if ev.Kind != code.InputKeyDown || e.State.CompletionsOpen() {
 		return false, true
 	}
 	switch mods, key := ev.Mods, ev.Key; {

@@ -3,9 +3,11 @@ package app
 import (
 	"dgopher/internal/audit"
 	"dgopher/internal/connection"
+	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/query"
+	"dgopher/internal/ui/widgets"
 	"slices"
 	"testing"
 	"time"
@@ -16,11 +18,11 @@ import (
 func TestDarkMode(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1280, 800)
 	tt.SetDark(true)
 	a.openSample()
-	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
-	q := a.current.tabs().At(0).(*query.Tab)
+	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.focusedWindow().tabs().Len() == 1 })
+	q := a.focusedWindow().tabs().At(0).(*query.Tab)
 	testutil.SetCaret(tt, q.Editor, 80)
 	q.Run(query.RunStatement)
 	testutil.WaitFor(t, tt, "sample query", func() bool { return resultRows(tt, q, -1) })
@@ -40,7 +42,7 @@ func TestDarkMode(t *testing.T) {
 	if !ok {
 		t.Fatal("no ordered_at column")
 	}
-	tt.ClickAt(h.X+10, h.Y+h.H+12)
+	tt.ClickAt(ui.Point{X: h.X + 10, Y: h.Y + h.H + 12})
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyRight)
@@ -61,15 +63,15 @@ func TestDarkMode(t *testing.T) {
 // one must still reach the App.
 func TestSettingsCloseWithEscape(t *testing.T) {
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1200, 800)
-	a.dialogSlots.settings = &settingsDialog{}
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
+	a.dialogSlots.settings.Set(&settingsDialog{open: ui.NewSignal(true), page: ui.NewSignal(0)})
 	tt.Frame()
 	if !tt.HasText("Settings") {
 		t.Fatal("settings not shown")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.dialogSlots.settings != nil {
+	if a.dialogSlots.settings.Peek() != nil {
 		t.Fatal("Escape left the settings open")
 	}
 }
@@ -90,8 +92,8 @@ func TestSettingsAuditRetentionAppliedOnClose(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tt := testutil.NewTester(a.view, 1200, 800)
-	a.dialogSlots.settings = &settingsDialog{page: slices.Index(settingsPages, "Safety")}
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
+	a.dialogSlots.settings.Set(&settingsDialog{open: ui.NewSignal(true), page: ui.NewSignal(slices.Index(settingsPages, "Safety"))})
 	tt.Frame()
 	tt.Advance(500 * time.Millisecond)
 	if !tt.HasText("Audit retention") || !tt.HasText("Keep forever") {
@@ -148,5 +150,38 @@ func TestSettingsAuditRetentionAppliedOnClose(t *testing.T) {
 	}
 	if a.settings.AuditRetentionDays != 14 {
 		t.Fatalf("custom retention overwritten: %d", a.settings.AuditRetentionDays)
+	}
+}
+
+// Live settings changes update already-open grids (ShowSensitive masking) and
+// SQL editors (EditorFontFamily under the default "system" theme).
+func TestLiveSettingsSyncOpenTabs(t *testing.T) {
+	a, tt, cn, _ := liteApp(t, db.Development)
+	if _, err := cn.DB().SQL.Exec(`CREATE TABLE secrets (id INTEGER PRIMARY KEY, password TEXT); INSERT INTO secrets VALUES (1, 's3cret-val')`); err != nil {
+		t.Fatal(err)
+	}
+	a.settings.ShowSensitive = true
+	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "secrets", Kind: db.KindTable}, dataview.PageData)
+	testutil.WaitFor(t, tt, "unmasked secret row", func() bool { return tt.HasText("s3cret-val") })
+
+	// Toggling ShowSensitive masks the already-open table grid without reloading.
+	a.settings.ShowSensitive = false
+	a.notifySettingsChanged()
+	tt.Frame()
+	if tt.HasText("s3cret-val") || !tt.HasText(dataview.MaskedText) {
+		t.Fatalf("open grid did not mask sensitive column on live ShowSensitive toggle: %q", tt.Texts())
+	}
+
+	// Changing EditorFontFamily under the default "system" theme updates an
+	// already-open SQL editor even when EditorFont size is unchanged.
+	q := newAppEditor(t, a, tt, cn, "SELECT 1;")
+	tt.Frame()
+	prevMono := widgets.MonoFont
+	t.Cleanup(func() { widgets.MonoFont = prevMono })
+	widgets.MonoFont = "JetBrains Mono"
+	a.notifySettingsChanged()
+	tt.Frame()
+	if got := q.Editor.State.Font.Family; got != "JetBrains Mono" {
+		t.Fatalf("open editor font family = %q, want %q", got, "JetBrains Mono")
 	}
 }

@@ -39,7 +39,7 @@ func idleApp(t *testing.T, autoConnect bool) (*App, *ui.Tester, *connection.Conn
 	setup.SQL.Exec("INSERT INTO t VALUES (1), (2)")
 	setup.Close()
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file, AutoConnect: autoConnect})
-	return a, testutil.NewTester(a.view, 1000, 700), cn
+	return a, testutil.NewTester(t, a.viewMain, 1000, 700), cn
 }
 
 // stillConnected advances the tester's clock by d, failing if cn disconnects.
@@ -58,14 +58,18 @@ func stillConnected(t *testing.T, tt *ui.Tester, cn *connection.Conn, d time.Dur
 // stillConnectedWall runs frames over real wall time d while keeping the
 // tester's clock caught up to wall time (needed when checking
 // db.DB.LastUsed, which reads wall time), failing if cn disconnects.
-func stillConnectedWall(t *testing.T, tt *ui.Tester, cn *connection.Conn, d time.Duration, why string) {
+func stillConnectedWall(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn, d time.Duration, why string) {
 	t.Helper()
 	const step = 20 * time.Millisecond
+	const refresh = 16 * time.Millisecond
+	startWall := time.Now()
+	startUI := a.Now()
 	check := func() {
-		if delta := time.Since(tt.Now()); delta > 0 {
-			tt.Advance(delta)
+		// Advance adds one refresh (16ms) at the end; subtract it so the
+		// tester's virtual clock advances 1:1 with wall time.
+		if delta := startUI.Add(time.Since(startWall)).Sub(a.Now()); delta >= refresh {
+			tt.Advance(delta - refresh)
 		}
-		tt.Frame()
 		if cn.Status != connection.StatusConnected {
 			t.Fatalf("disconnected %s", why)
 		}
@@ -81,6 +85,9 @@ func stillConnectedWall(t *testing.T, tt *ui.Tester, cn *connection.Conn, d time
 // disconnects an unheld connection without sleeping.
 func advanceIdle(t *testing.T, tt *ui.Tester, cn *connection.Conn, limit time.Duration) {
 	t.Helper()
+	// Wait for any background catalog read (which holds the connection) to
+	// settle before advancing virtual time past the idle limit.
+	testutil.WaitFor(t, tt, "catalog reads to finish", func() bool { return len(cn.Loading) == 0 })
 	tt.Advance(limit + time.Second)
 	tt.Frame()
 	if cn.Status != connection.StatusIdle {
@@ -127,7 +134,7 @@ func TestIdleConnectionDisconnects(t *testing.T) {
 	if cn.Status != connection.StatusIdle {
 		t.Fatal("connected again with its editor behind")
 	}
-	a.current.tabs().Select(q)
+	a.focusedWindow().tabs().Select(q)
 	testutil.WaitFor(t, tt, "the editor brought back connecting", func() bool { return cn.Status == connection.StatusConnected })
 	// The next run is refused once: the new session has none of what the
 	// old one had set.
@@ -148,10 +155,10 @@ func TestIdleConnectionConfirmedRunConnects(t *testing.T) {
 	a.trust(cn)
 	q := newAppEditor(t, a, tt, cn, "CREATE TABLE u (a INT)")
 	runAt(t, tt, q, "CREATE", query.RunStatement)
-	testutil.WaitFor(t, tt, "the confirmation", func() bool { return a.confirm != nil })
+	testutil.WaitFor(t, tt, "the confirmation", func() bool { return a.confirm.Peek() != nil })
 	advanceIdle(t, tt, cn, 10*time.Second)
-	a.confirm.OnConfirm()
-	a.confirm = nil
+	a.confirm.Peek().OnConfirm()
+	a.confirm.Clear()
 	testutil.WaitFor(t, tt, "the create", func() bool {
 		return cn.Status == connection.StatusConnected && !q.Running && testutil.HasTextContaining(tt, "CREATE · ")
 	})
@@ -176,9 +183,9 @@ func TestIdleConnectionKeptByOtherTab(t *testing.T) {
 	node := navNode{kind: nodeConn, conn: cn.Config.ID}
 	a.nav.expand(node)
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "t", Kind: db.KindTable}, 0)
-	testutil.WaitFor(t, tt, "the table", func() bool { return a.current.tabs().Len() == 1 })
+	testutil.WaitFor(t, tt, "the table", func() bool { return a.focusedWindow().tabs().Len() == 1 })
 	stillConnected(t, tt, cn, 2500*time.Millisecond, "under an open table")
-	a.closeTab(a.current.tabs().ActiveIndex())
+	a.closeTab(a.focusedWindow().tabs().ActiveIndex())
 	advanceIdle(t, tt, cn, time.Second)
 	sidebarStaysDisconnected(t, a, tt, cn)
 }
@@ -203,10 +210,10 @@ func sidebarStaysDisconnected(t *testing.T, a *App, tt *ui.Tester, cn *connectio
 		tt.Advance(20 * time.Millisecond)
 		tt.Frame()
 	}
-	if cn.Status != connection.StatusIdle || !a.nav.tree.Open.Has(node) || !slices.Contains(tt.Texts(), "Not connected") {
-		t.Fatalf("connected again by the sidebar, or closed there: %v, open %v, %q", cn.Status, a.nav.tree.Open.Has(node), tt.Texts())
+	if cn.Status != connection.StatusIdle || !a.nav.tree.open.PeekHas(node) || !slices.Contains(tt.Texts(), "Not connected") {
+		t.Fatalf("connected again by the sidebar, or closed there: %v, open %v, %q", cn.Status, a.nav.tree.open.PeekHas(node), tt.Texts())
 	}
-	a.nav.tree.Open.Remove(node)
+	a.nav.tree.open.Delete(node)
 	tt.Frame()
 	a.nav.expand(node)
 	testutil.WaitFor(t, tt, "the connection opened again", func() bool { return cn.Status == connection.StatusConnected })
@@ -218,9 +225,9 @@ func TestIdleConnectionKeptByDialog(t *testing.T) {
 	a, tt, cn := idleApp(t, false)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "the connection", func() bool { return cn.Status == connection.StatusConnected })
-	a.dialogSlots.copying = &copyDialog{open: true, from: cn}
+	a.openCopy(cn, "", "main", []string{"t"})
 	stillConnected(t, tt, cn, 2500*time.Millisecond, "under an open copy dialog")
-	a.dialogSlots.copying = nil
+	a.dialogSlots.copying.Clear()
 	advanceIdle(t, tt, cn, time.Second)
 }
 
@@ -230,9 +237,9 @@ func TestIdleConnectionCountsRecentUse(t *testing.T) {
 	a, tt, cn := idleApp(t, false)
 	q := newAppEditor(t, a, tt, cn, "SELECT a FROM t")
 	runAt(t, tt, q, "SELECT", query.RunStatement)
-	stillConnectedWall(t, tt, cn, 2*time.Second, "within the limit")
+	stillConnectedWall(t, a, tt, cn, 2*time.Second, "within the limit")
 	runAt(t, tt, q, "SELECT", query.RunStatement)
-	stillConnectedWall(t, tt, cn, 2*time.Second, "soon after a statement")
+	stillConnectedWall(t, a, tt, cn, 2*time.Second, "soon after a statement")
 	advanceIdle(t, tt, cn, 3*time.Second)
 }
 
@@ -243,14 +250,14 @@ func TestConnFormIdleConnection(t *testing.T) {
 	a := newTestApp(t)
 	cn := &connection.Conn{Config: db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "h", Env: db.Production, IdleConnectionTimeout: 5400}, Project: a.projects[0]}
 	a.openConnForm(cn)
-	f := a.dialogSlots.connForm
-	tt := testutil.NewTester(a.view, 1000, 1400)
+	f := a.dialogSlots.connForm.Peek()
+	tt := testutil.NewTester(t, a.viewMain, 1000, 1400)
 	tt.Frame()
 	if !tt.HasText("1 changed") {
 		t.Fatalf("the Options heading does not count the limit: %q", tt.Texts())
 	}
 	clickOptions(t, tt)
-	if tip, _ := tt.Access("Disconnect when idle for"); f.idleConnText != "90" || !strings.Contains(tip.Description, "1 hour on Production") {
+	if tip, _ := tt.AccessNamed("Disconnect when idle for"); f.idleConnText != "90" || !strings.Contains(tip.Description, "1 hour on Production") {
 		t.Fatalf("loaded %q, tooltip %q: %q", f.idleConnText, tip.Description, tt.Texts())
 	}
 	for _, c := range []struct {

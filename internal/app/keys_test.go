@@ -22,9 +22,14 @@ import (
 // another action has is refused; Reset gives the action its own back.
 func TestKeysEditor(t *testing.T) {
 	a := newTestApp(t)
-	defer keymap.Use(nil)
-	tt := testutil.NewTester(a.view, 1280, 800)
-	a.dialogSlots.keys = &keysEditor{open: true, recording: keymap.Format}
+	defer func() {
+		keymap.Use(nil)
+		keymap.NotifyReload()
+	}()
+	tt := testutil.NewTester(t, a.viewMain, 1280, 800)
+	ke := newKeysEditor()
+	ke.recording.Set(keymap.Format)
+	a.dialogSlots.keys.Set(ke)
 	testutil.WaitFor(t, tt, "the recorder", func() bool { return testutil.HasTextContaining(tt, "Press a key") })
 	tt.Frame()
 	tt.Key(ui.Alt|ui.Shift, ui.KeyF)
@@ -33,11 +38,11 @@ func TestKeysEditor(t *testing.T) {
 	tt.Frame()
 	file, _ := a.st.ReadFile(keymap.FileName)
 	if !strings.Contains(string(file), `"alt-shift-f": "editor::Format"`) || !keyIs(keymap.Format, ui.Alt|ui.Shift, ui.KeyF) || !keyIs(keymap.Format, ui.Cmd|ui.Shift, ui.KeyF) {
-		t.Fatalf("format's keys %v, recording %q, file:\n%s", keymap.Bindings(keymap.Format), a.dialogSlots.keys.recording, file)
+		t.Fatalf("format's keys %v, recording %q, file:\n%s", keymap.Bindings(keymap.Format), ke.recording.Peek(), file)
 	}
 
 	// Two keys in a row.
-	a.dialogSlots.keys.recording = keymap.Explain
+	ke.recording.Set(keymap.Explain)
 	tt.Frame()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyK)
@@ -48,19 +53,19 @@ func TestKeysEditor(t *testing.T) {
 		t.Fatalf("explain's keys %v", keymap.Bindings(keymap.Explain))
 	}
 
-	a.dialogSlots.keys.recording = keymap.Explain
+	ke.recording.Set(keymap.Explain)
 	tt.Frame()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyP)
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.dialogSlots.keys.err == "" || keyIs(keymap.Explain, ui.Cmd, ui.KeyP) {
-		t.Fatalf("explain took the file finder's key: %q", a.dialogSlots.keys.err)
+	if ke.err.Peek() == "" || keyIs(keymap.Explain, ui.Cmd, ui.KeyP) {
+		t.Fatalf("explain took the file finder's key: %q", ke.err.Peek())
 	}
 	testutil.Snapshot(t, tt, "keys-editor")
 
-	a.dialogSlots.keys.filter = "format"
+	ke.filter.Set("format")
 	tt.Frame()
 	if err := tt.Click("Reset"); err != nil {
 		t.Fatal(err)
@@ -76,8 +81,11 @@ func TestKeysEditor(t *testing.T) {
 // older version move there; two keys in a row run their action.
 func TestKeymapFile(t *testing.T) {
 	a := newTestApp(t)
-	defer keymap.Use(nil)
-	tt := testutil.NewTester(a.view, 1280, 800)
+	defer func() {
+		keymap.Use(nil)
+		keymap.NotifyReload()
+	}()
+	tt := testutil.NewTester(t, a.viewMain, 1280, 800)
 	tt.Frame()
 	if err := a.st.WriteFile(keymap.FileName, []byte(`// mine
 [{"bindings": {"cmd-k cmd-h": "workspace::QueryHistory",}}]`)); err != nil {
@@ -85,20 +93,20 @@ func TestKeymapFile(t *testing.T) {
 	}
 	a.keymapFile.checkedAt = time.Time{}
 	a.keymapFile.modTime = time.Time{}
-	tt.Frame()
+	tt.Advance(time.Second)
 	tt.Frame()
 	if keymap.Label(keymap.History) == keymap.Of(ui.Cmd, ui.KeyY).Label() {
 		t.Fatalf("not read again: %v %v", keymap.Bindings(keymap.History), a.keymapFile.errs)
 	}
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Frame()
-	if keymap.Pending(a.current) == "" {
+	if keymap.PendingIn(a.main.ctx) == "" {
 		t.Fatal("the first key is not waiting")
 	}
 	tt.Key(ui.Cmd, ui.KeyH)
 	tt.Frame()
 	tt.Frame()
-	if a.dialogSlots.history == nil {
+	if a.dialogSlots.history.Peek() == nil {
 		t.Fatal("cmd-k cmd-h did not open the history")
 	}
 
@@ -118,11 +126,14 @@ func TestKeymapFile(t *testing.T) {
 // the key changed in the settings does it in its place.
 func TestDialogKey(t *testing.T) {
 	a := newTestApp(t)
-	defer keymap.Use(nil)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	defer func() {
+		keymap.Use(nil)
+		keymap.NotifyReload()
+	}()
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	var renamed []string
 	ask := func() {
-		a.dialogSlots.renaming = &renameForm{open: true, title: "Rename", name: "new", rename: func(n string) error { renamed = append(renamed, n); return nil }}
+		a.openRename("Rename", "new", "", func(n string) error { renamed = append(renamed, n); return nil })
 		tt.Frame()
 		tt.Frame()
 	}
@@ -133,6 +144,7 @@ func TestDialogKey(t *testing.T) {
 		t.Fatalf("renamed %q", renamed)
 	}
 	keymap.SetBindings(keymap.ConfirmDialog, []keymap.Binding{{Keys: keymap.Of(ui.Alt, ui.KeyEnter)}})
+	keymap.NotifyReload()
 	ask()
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	tt.Frame()
@@ -147,10 +159,10 @@ func TestDialogKey(t *testing.T) {
 func TestTabKeyFocus(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1280, 800)
 	a.openSample()
-	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
-	cn := a.current.tabs().At(0).(*query.Tab).Conn
+	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.focusedWindow().tabs().Len() == 1 })
+	cn := a.focusedWindow().tabs().At(0).(*query.Tab).Conn
 	testutil.WaitFor(t, tt, "objects", func() bool { return cn.Objects[connection.SchemaKey{Database: "", Schema: "main"}] != nil })
 	for _, o := range cn.Objects[connection.SchemaKey{Database: "", Schema: "main"}] {
 		if o.Name == "orders" {
@@ -161,14 +173,15 @@ func TestTabKeyFocus(t *testing.T) {
 	tt.Key(ui.Cmd, ui.Key1)
 	tt.Frame()
 	tt.Frame()
-	if !a.current.tabs().At(0).(*query.Tab).Editor.HasFocus() {
+	if !a.focusedWindow().tabs().At(0).(*query.Tab).Editor.HasFocus() {
 		t.Fatal("⌘1 left the editor without the keys")
 	}
 	tt.Key(ui.Cmd, ui.Key2)
 	tt.Frame()
 	tt.Frame()
-	if a.current.focusWant != host.FocusNone || !tt.Focused("status") {
-		t.Fatalf("⌘2 left the rows without the keys: focus wanted %q", a.current.focusWant)
+	rowsFocused := tt.Focused("paid") || tt.Focused("shipped") || tt.Focused("new") || tt.Focused("cancelled")
+	if a.focusedWindow().focusWant.Peek().Target != host.FocusNone || !rowsFocused {
+		t.Fatalf("⌘2 left the rows without the keys: focus wanted %q", a.focusedWindow().focusWant.Peek().Target)
 	}
 }
 
@@ -176,10 +189,10 @@ func TestTabKeyFocus(t *testing.T) {
 func TestNavigatorObjectKeys(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1280, 800)
 	a.openSample()
-	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
-	cn := a.current.tabs().At(0).(*query.Tab).Conn
+	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.focusedWindow().tabs().Len() == 1 })
+	cn := a.focusedWindow().tabs().At(0).(*query.Tab).Conn
 	testutil.WaitFor(t, tt, "objects", func() bool { return cn.Objects[connection.SchemaKey{Database: "", Schema: "main"}] != nil })
 	a.nav.expand(navNode{kind: nodeConn, conn: cn.Config.ID})
 	a.nav.expand(navNode{kind: nodeSchema, conn: cn.Config.ID, schema: "main"})
@@ -188,13 +201,13 @@ func TestNavigatorObjectKeys(t *testing.T) {
 	testutil.WaitFor(t, tt, "orders", func() bool {
 		for i := range a.nav.tree.Rows() {
 			if a.nav.tree.Item(i) == orders {
-				a.nav.row = i
+				a.nav.tree.selectIndex(i)
 				return true
 			}
 		}
 		return false
 	})
-	a.current.focusWant = host.FocusNav
+	a.focusedWindow().requestFocus(host.FocusNav)
 	tt.Frame()
 	tt.Frame()
 	var copied string
@@ -207,9 +220,9 @@ func TestNavigatorObjectKeys(t *testing.T) {
 	tt.Key(0, ui.KeyF4)
 	testutil.WaitFor(t, tt, "the structure", func() bool {
 		tb, ok := a.ActiveTab().(*dataview.TableTab)
-		return ok && tb.Page == dataview.PageStructure
+		return ok && tb.Page.Peek() == dataview.PageStructure
 	})
-	a.current.focusWant = host.FocusNav
+	a.focusedWindow().requestFocus(host.FocusNav)
 	tt.Frame()
 	tt.Frame()
 	tt.Key(0, ui.KeyDelete)
@@ -223,10 +236,10 @@ func TestNavigatorObjectKeys(t *testing.T) {
 func TestFilterKeyTwice(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1280, 800)
 	a.openSample()
-	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
-	cn := a.current.tabs().At(0).(*query.Tab).Conn
+	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.focusedWindow().tabs().Len() == 1 })
+	cn := a.focusedWindow().tabs().At(0).(*query.Tab).Conn
 	testutil.WaitFor(t, tt, "objects", func() bool { return cn.Objects[connection.SchemaKey{Database: "", Schema: "main"}] != nil })
 	for _, o := range cn.Objects[connection.SchemaKey{Database: "", Schema: "main"}] {
 		if o.Name == "orders" {
@@ -243,8 +256,8 @@ func TestFilterKeyTwice(t *testing.T) {
 	tt.Key(ui.Cmd, ui.KeyL)
 	tt.Frame()
 	tt.Frame()
-	if !tt.Focused("Filter rows") || a.current.focusWant != host.FocusNone {
-		t.Fatalf("⌘L again did not focus the quick filter: focus wanted %q", a.current.focusWant)
+	if !tt.Focused("Filter rows") || a.focusedWindow().focusWant.Peek().Target != host.FocusNone {
+		t.Fatalf("⌘L again did not focus the quick filter: focus wanted %q", a.focusedWindow().focusWant.Peek().Target)
 	}
 }
 
@@ -253,7 +266,7 @@ func TestKeyboard(t *testing.T) {
 	a := newTestApp(t)
 	file := writeSQL(t, "k.sqlite", "")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	connectNow(t, a, tt, cn)
 	cn.DB().SQL.Exec("CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT)")
 	cn.DB().SQL.Exec("INSERT INTO notes (title) VALUES ('a'), ('b')")
@@ -262,48 +275,48 @@ func TestKeyboard(t *testing.T) {
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.Key1)
 	tt.Frame()
-	if a.current.tabs().ActiveIndex() != 0 {
-		t.Fatalf("⌘1: tab %d", a.current.tabs().ActiveIndex())
+	if a.focusedWindow().tabs().ActiveIndex() != 0 {
+		t.Fatalf("⌘1: tab %d", a.focusedWindow().tabs().ActiveIndex())
 	}
 	tt.Key(ui.Cmd, ui.Key9)
 	tt.Frame()
-	if a.current.tabs().ActiveIndex() != 1 {
-		t.Fatalf("⌘9: tab %d", a.current.tabs().ActiveIndex())
+	if a.focusedWindow().tabs().ActiveIndex() != 1 {
+		t.Fatalf("⌘9: tab %d", a.focusedWindow().tabs().ActiveIndex())
 	}
 	// ⌘0: the navigator has the keyboard; ↵ connects and opens.
 	tt.Key(ui.Cmd, ui.Key0)
 	tt.Frame()
 	tt.Frame()
-	if a.current.focusWant != host.FocusNone || !tt.Focused("Navigator") && !tt.Focused("lite") {
-		t.Fatalf("⌘0: focus still wanted %q", a.current.focusWant)
+	if a.focusedWindow().focusWant.Peek().Target != host.FocusNone || !tt.Focused("Navigator") && !tt.Focused("lite") {
+		t.Fatalf("⌘0: focus still wanted %q", a.focusedWindow().focusWant.Peek().Target)
 	}
-	// ⌘J goes from the editor to the results and back.
+	// ⌘⇧J goes from the editor to the results and back.
 	tt.Key(ui.Cmd, ui.Key1)
 	tt.Frame()
-	q := a.current.tabs().At(0).(*query.Tab)
+	q := a.focusedWindow().tabs().At(0).(*query.Tab)
 	testutil.SetCaret(tt, q.Editor, 3)
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	testutil.WaitFor(t, tt, "results", func() bool { return resultRows(tt, q, -1) })
 
-	q.Editor.WantFocus = true
+	q.Editor.Focus()
 	tt.Frame()
 	tt.Frame()
-	tt.Key(ui.Cmd, ui.KeyJ)
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyJ)
 	tt.Frame()
 	tt.Frame()
-	if a.current.focusWant != host.FocusNone || q.Editor.HasFocus() {
-		t.Fatalf("⌘J: focus wanted %q, editor focused %v", a.current.focusWant, q.Editor.HasFocus())
+	if a.focusedWindow().focusWant.Peek().Target != host.FocusNone || q.Editor.HasFocus() {
+		t.Fatalf("⌘⇧J: focus wanted %q, editor focused %v", a.focusedWindow().focusWant.Peek().Target, q.Editor.HasFocus())
 	}
 	// F1 lists the keys.
 	tt.Key(0, ui.KeyF1)
 	tt.Frame()
-	if a.dialogSlots.shortcuts == nil || !tt.HasText("Keyboard Shortcuts") {
+	if a.dialogSlots.shortcuts.Peek() == nil || !tt.HasText("Keyboard Shortcuts") {
 		t.Fatal("F1 showed no shortcuts")
 	}
 	testutil.Snapshot(t, tt, "shortcuts")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.dialogSlots.shortcuts != nil || tt.HasText("Keyboard Shortcuts") {
+	if a.dialogSlots.shortcuts.Peek() != nil || tt.HasText("Keyboard Shortcuts") {
 		t.Fatal("Escape left the shortcuts open")
 	}
 }

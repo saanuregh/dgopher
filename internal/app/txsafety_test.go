@@ -32,7 +32,7 @@ func txApp(t *testing.T, idle int) (*App, *ui.Tester, *query.Tab, string) {
 	setup.SQL.Exec("CREATE TABLE t (a INT)")
 	setup.Close()
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file, Commit: db.CommitManual, IdleTxTimeout: idle})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	q := newAppEditor(t, a, tt, cn, "INSERT INTO t VALUES (1)")
 	runAt(t, tt, q, "INSERT", query.RunStatement)
 	if !q.OpenTx() {
@@ -57,9 +57,9 @@ func TestCloseAsksCommitOrRollback(t *testing.T) {
 	t.Parallel()
 	for _, commit := range []bool{true, false} {
 		a, tt, q, file := txApp(t, 0)
-		a.closeTab(a.current.tabs().ActiveIndex())
-		if a.closing == nil || len(a.closing.txs) != 1 || a.closing.txs[0] != q {
-			t.Fatalf("closing %+v", a.closing)
+		a.closeTab(a.focusedWindow().tabs().ActiveIndex())
+		if r := a.closing.Peek(); r == nil || len(r.txs) != 1 || r.txs[0] != q {
+			t.Fatalf("closing %+v", r)
 		}
 		tt.Frame()
 		texts := strings.Join(tt.Texts(), "|")
@@ -67,14 +67,14 @@ func TestCloseAsksCommitOrRollback(t *testing.T) {
 			t.Fatalf("the dialog's buttons: %s", texts)
 		}
 		// As the dialog's buttons do (the editor's bar has a Commit too).
-		r := a.closing
-		r.open = false
+		r := a.closing.Peek()
+		r.open.Set(false)
 		if commit {
 			a.commitThen(r.txs, r.onClose)
 		} else {
 			r.onClose()
 		}
-		testutil.WaitFor(t, tt, "the tab to close", func() bool { return a.current.tabs().Len() == 0 })
+		testutil.WaitFor(t, tt, "the tab to close", func() bool { return a.focusedWindow().tabs().Len() == 0 })
 		want := "0"
 		if commit {
 			want = "1"
@@ -90,12 +90,12 @@ func TestCloseAsksCommitOrRollback(t *testing.T) {
 func TestSessionEndRollsBackWithoutAsking(t *testing.T) {
 	t.Parallel()
 	a, tt, _, file := txApp(t, 0)
-	if a.quitAllowed(false) || a.closing == nil {
+	if a.quitAllowed(false) || a.closing.Peek() == nil {
 		t.Fatal("a quit the system started did not ask")
 	}
-	a.closing = nil
-	if !a.quitAllowed(true) || a.closing != nil || !a.quitting {
-		t.Fatalf("the session's end asked: %+v", a.closing)
+	a.closing.Clear()
+	if !a.quitAllowed(true) || a.closing.Peek() != nil || !a.quitting {
+		t.Fatalf("the session's end asked: %+v", a.closing.Peek())
 	}
 	a.shutdown()
 	testutil.WaitFor(t, tt, "the rollback", func() bool { return rowsIn(t, file) == "0" })
@@ -105,7 +105,7 @@ func TestQuitAsksAboutOpenTransactions(t *testing.T) {
 	t.Parallel()
 	a, tt, _, file := txApp(t, 0)
 	quit := false
-	if a.requestQuit(func() { quit = true }) || a.closing == nil {
+	if a.requestQuit(func() { quit = true }) || a.closing.Peek() == nil {
 		t.Fatal("quit without asking")
 	}
 	tt.Frame()
@@ -116,8 +116,8 @@ func TestQuitAsksAboutOpenTransactions(t *testing.T) {
 	if texts := strings.Join(tt.Texts(), "|"); !strings.HasSuffix(texts, "Cancel|Roll Back and Quit|Commit and Quit") || !tt.HasText("Quit DGopher?") {
 		t.Fatalf("the dialog's buttons: %s", texts)
 	}
-	r := a.closing
-	r.open = false
+	r := a.closing.Peek()
+	r.open.Set(false)
 	a.commitThen(r.txs, r.onClose)
 	testutil.WaitFor(t, tt, "the quit", func() bool { return quit })
 	if !a.requestQuit(func() {}) {
@@ -133,11 +133,11 @@ func TestQuitAsksAboutOpenTransactions(t *testing.T) {
 func TestAskDiscardNamesItsAction(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	deleted := false
 	a.AskDiscard("Delete session:1?", "The key and its value are removed.", "Delete", func() { deleted = true })
 	tt.Frame()
-	if texts := strings.Join(tt.Texts(), "|"); !strings.HasSuffix(texts, "Cancel|Delete|Delete") {
+	if texts := strings.Join(tt.Texts(), "|"); !strings.HasSuffix(texts, "Cancel|Delete") {
 		t.Fatalf("the dialog's buttons: %s", texts)
 	}
 	if err := tt.Click("Delete"); err != nil {
@@ -152,22 +152,23 @@ func TestAskDiscardNamesItsAction(t *testing.T) {
 func TestIdleTransactionRollsBack(t *testing.T) {
 	t.Parallel()
 	a, tt, q, file := txApp(t, 13) // warned three seconds after its last use
-	testutil.WaitFor(t, tt, "the warning", func() bool { return a.idleWarn != nil })
+	testutil.WaitFor(t, tt, "the warning", func() bool { return a.idleWarn.Peek() != nil })
 	testutil.Snapshot(t, tt, "idle-transaction")
-	a.idleWarn.deadline = a.now // as the countdown ends
+	a.idleWarn.Peek().deadline = a.Now() // as the countdown ends
+	a.txKick.Set(a.txKick.Peek() + 1)
 	testutil.WaitFor(t, tt, "the rollback", func() bool { return !q.OpenTx() })
 	if rowsIn(t, file) != "0" {
 		t.Fatal("the idle transaction was not rolled back")
 	}
 	// Keeping it open restarts the idle time.
 	runAt(t, tt, q, "INSERT", query.RunStatement)
-	testutil.WaitFor(t, tt, "the warning", func() bool { return a.idleWarn != nil })
+	testutil.WaitFor(t, tt, "the warning", func() bool { return a.idleWarn.Peek() != nil })
 	if err := tt.Click("Keep Open"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	tt.Frame()
-	if a.idleWarn != nil || !q.OpenTx() {
+	if a.idleWarn.Peek() != nil || !q.OpenTx() {
 		t.Fatal("keep it open")
 	}
 	q.FinishTx(false, func(error) {})
@@ -182,7 +183,7 @@ func TestBusyTransactionIsNotIdle(t *testing.T) {
 	deadline := time.Now().Add(2500 * time.Millisecond)
 	for time.Now().Before(deadline) {
 		tt.Frame()
-		if a.idleWarn != nil {
+		if a.idleWarn.Peek() != nil {
 			t.Fatal("warned about a transaction in use")
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -213,12 +214,12 @@ func TestConfirmationsQueue(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	cancelled := false
 	first := a.AskConfirm(cn, safety.Verdict{Reasons: []string{"one"}}, "First?", "Run", "", func() {})
 	first.OnCancel = func() { cancelled = true }
 	second := a.AskConfirm(cn, safety.Verdict{Reasons: []string{"two"}}, "Second?", "Run", "", func() {})
-	if a.confirm != first {
+	if a.confirm.Peek() != first {
 		t.Fatal("the second replaced the first")
 	}
 	tt.Frame()
@@ -226,8 +227,8 @@ func TestConfirmationsQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !cancelled || a.confirm != second {
-		t.Fatalf("after the first: cancelled %v, shown %v", cancelled, a.confirm == second)
+	if !cancelled || a.confirm.Peek() != second {
+		t.Fatalf("after the first: cancelled %v, shown %v", cancelled, a.confirm.Peek() == second)
 	}
 }
 
@@ -240,7 +241,7 @@ func TestSharedTransactionOwner(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:", IdleTxTimeout: 13})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	owner := newAppEditor(t, a, tt, cn, "CREATE TABLE t (a INT);\n\nBEGIN;\n\nINSERT INTO t VALUES (1);\n\nINSERT INTO t VALUES (2);")
 	runAt(t, tt, owner, "CREATE", query.RunStatement)
 	runAt(t, tt, owner, "BEGIN", query.RunStatement)
@@ -262,7 +263,7 @@ func TestSharedTransactionOwner(t *testing.T) {
 	if a.frontAlert() == nil || !strings.Contains(a.frontAlert().report.Detail, owner.Title()) || other.Running {
 		t.Fatalf("the other editor's Commit: alert %+v, running %v", a.frontAlert(), other.Running)
 	}
-	a.alerts = nil
+	a.clearAlerts()
 
 	// A table tab reads inside it too.
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "t", Kind: db.KindTable, Rows: -1}, dataview.PageData)
@@ -279,28 +280,29 @@ func TestSharedTransactionOwner(t *testing.T) {
 	if a.frontAlert() == nil || !strings.Contains(a.frontAlert().report.Detail, owner.Title()) || !owner.OpenTx() {
 		t.Fatalf("the table tab's Roll Back: alert %+v, owner's tx %v", a.frontAlert(), owner.OpenTx())
 	}
-	a.alerts = nil
+	a.clearAlerts()
 
 	if txs := a.openTxTabs(); len(txs) != 1 || txs[0] != owner {
 		t.Fatalf("open transactions %d", len(txs))
 	}
-	if a.requestQuit(func() {}) || a.closing == nil || len(a.closing.txs) != 1 || a.closing.txs[0] != owner ||
-		strings.Contains(a.closing.reason, other.Title()) {
-		t.Fatalf("the quit prompt: %+v", a.closing)
+	if a.requestQuit(func() {}) || a.closing.Peek() == nil || len(a.closing.Peek().txs) != 1 || a.closing.Peek().txs[0] != owner ||
+		strings.Contains(a.closing.Peek().reason, other.Title()) {
+		t.Fatalf("the quit prompt: %+v", a.closing.Peek())
 	}
-	a.closing = nil
+	a.closing.Clear()
 	a.endTab(other, "Close?", func(*window, *panes.Group, int) {})
-	if a.closing != nil {
-		t.Fatalf("closing the other editor asks: %q", a.closing.reason)
+	if a.closing.Peek() != nil {
+		t.Fatalf("closing the other editor asks: %q", a.closing.Peek().reason)
 	}
 
 	// The owner used last: warned about first, alone.
 	runAt(t, tt, owner, "INSERT INTO t VALUES (2)", query.RunStatement)
-	testutil.WaitFor(t, tt, "the warning", func() bool { return a.idleWarn != nil })
-	if a.idleWarn.tab != owner || !testutil.HasTextContaining(tt, "The transaction of "+owner.Title()+" on duck") {
-		t.Fatalf("the warning names %s: %q", a.idleWarn.tab.Title(), tt.Texts())
+	testutil.WaitFor(t, tt, "the warning", func() bool { return a.idleWarn.Peek() != nil })
+	if a.idleWarn.Peek().tab != owner || !testutil.HasTextContaining(tt, "The transaction of "+owner.Title()+" on duck") {
+		t.Fatalf("the warning names %s: %q", a.idleWarn.Peek().tab.Title(), tt.Texts())
 	}
-	a.idleWarn.deadline = a.now
+	a.idleWarn.Peek().deadline = a.Now()
+	a.txKick.Set(a.txKick.Peek() + 1)
 	testutil.WaitFor(t, tt, "the rollback", func() bool { return !owner.OpenTx() })
 	a.ActivateTab(func(t widgets.Tab) bool { return t == table })
 	testutil.WaitFor(t, tt, "the table tab's bar to go", func() bool { return !testutil.HasTextContaining(tt, "Inside ") })
@@ -330,14 +332,14 @@ func TestOwnerSeesOtherTabCommit(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:", IdleTxTimeout: 13})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	owner := newAppEditor(t, a, tt, cn, "CREATE TABLE t (a INT PRIMARY KEY);\n\nBEGIN;\n\nINSERT INTO t VALUES (1);")
 	runAt(t, tt, owner, "CREATE", query.RunScript)
 	if !owner.OpenTx() || owner.CloseReason() == "" {
 		t.Fatalf("no transaction: %v, %q", owner.OpenTx(), owner.CloseReason())
 	}
-	testutil.WaitFor(t, tt, "the warning", func() bool { return a.idleWarn != nil })
-	if commit, ok := tt.Access("Commit"); !testutil.HasTextContaining(tt, "1 open transaction") || !ok || commit.Disabled {
+	testutil.WaitFor(t, tt, "the warning", func() bool { return a.idleWarn.Peek() != nil })
+	if commit, ok := tt.AccessNamed("Commit"); !testutil.HasTextContaining(tt, "1 open transaction") || !ok || commit.Disabled {
 		t.Fatalf("no indicator, or no Commit to press: %q", tt.Texts())
 	}
 
@@ -358,14 +360,14 @@ func TestOwnerSeesOtherTabCommit(t *testing.T) {
 	if owner.OpenTx() {
 		t.Fatalf("the owner did not notice the commit: %q", tt.Texts())
 	}
-	if a.idleWarn != nil || owner.CloseReason() != "" || len(a.openTxTabs()) != 0 {
-		t.Fatalf("after the commit: warning %v, close reason %q, open %d", a.idleWarn != nil, owner.CloseReason(), len(a.openTxTabs()))
+	if a.idleWarn.Peek() != nil || owner.CloseReason() != "" || len(a.openTxTabs()) != 0 {
+		t.Fatalf("after the commit: warning %v, close reason %q, open %d", a.idleWarn.Peek() != nil, owner.CloseReason(), len(a.openTxTabs()))
 	}
-	if _, ok := tt.Access("Commit"); testutil.HasTextContaining(tt, "open transaction") || ok {
+	if _, ok := tt.AccessNamed("Commit"); testutil.HasTextContaining(tt, "open transaction") || ok {
 		t.Fatalf("the indicator or Commit stays: %q", tt.Texts())
 	}
-	if !a.requestQuit(func() {}) || a.closing != nil {
-		t.Fatalf("quitting asks: %+v", a.closing)
+	if !a.requestQuit(func() {}) || a.closing.Peek() != nil {
+		t.Fatalf("quitting asks: %+v", a.closing.Peek())
 	}
 
 	// A tab inside the owner's transaction fails it.
@@ -386,7 +388,7 @@ func TestOwnerSeesOtherTabCommit(t *testing.T) {
 func TestSharedIdleCountsInsideWork(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:", IdleTxTimeout: 11}) // warned a second after the last use
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	owner := newAppEditor(t, a, tt, cn, "CREATE TABLE t (a INT);\n\nBEGIN;\n\nINSERT INTO t VALUES (1);")
 	runAt(t, tt, owner, "CREATE", query.RunScript)
 	if !owner.OpenTx() {
@@ -398,17 +400,18 @@ func TestSharedIdleCountsInsideWork(t *testing.T) {
 		runAt(t, tt, inside, "INSERT", query.RunStatement)
 		for range 8 {
 			tt.Frame()
-			if a.idleWarn != nil {
+			if a.idleWarn.Peek() != nil {
 				t.Fatal("warned about a transaction another tab works in")
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
 	}
-	testutil.WaitFor(t, tt, "the warning", func() bool { return a.idleWarn != nil })
-	if a.idleWarn.tab != owner {
-		t.Fatalf("the warning names %s", a.idleWarn.tab.Title())
+	testutil.WaitFor(t, tt, "the warning", func() bool { return a.idleWarn.Peek() != nil })
+	if a.idleWarn.Peek().tab != owner {
+		t.Fatalf("the warning names %s", a.idleWarn.Peek().tab.Title())
 	}
-	a.idleWarn.deadline = a.now
+	a.idleWarn.Peek().deadline = a.Now()
+	a.txKick.Set(a.txKick.Peek() + 1)
 	testutil.WaitFor(t, tt, "the rollback", func() bool { return !owner.OpenTx() && !owner.Busy() })
 	var n int
 	if err := cn.DB().SQL.QueryRow("SELECT count(*) FROM t").Scan(&n); err != nil || n != 0 {
@@ -419,8 +422,8 @@ func TestSharedIdleCountsInsideWork(t *testing.T) {
 func TestCloseTxPromptEnterCancels(t *testing.T) {
 	t.Parallel()
 	a, tt, q, file := txApp(t, 0)
-	a.closeTab(a.current.tabs().ActiveIndex())
-	if a.closing == nil {
+	a.closeTab(a.focusedWindow().tabs().ActiveIndex())
+	if a.closing.Peek() == nil {
 		t.Fatal("expected close prompt for open transaction")
 	}
 	tt.Frame()
@@ -428,11 +431,11 @@ func TestCloseTxPromptEnterCancels(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.closing != nil {
-		t.Fatalf("Enter did not dismiss close prompt: %+v", a.closing)
+	if a.closing.Peek() != nil {
+		t.Fatalf("Enter did not dismiss close prompt: %+v", a.closing.Peek())
 	}
-	if a.current.tabs().Len() != 1 || !q.OpenTx() {
-		t.Fatalf("Enter closed or ended open tx: tabs=%d openTx=%v", a.current.tabs().Len(), q.OpenTx())
+	if a.focusedWindow().tabs().Len() != 1 || !q.OpenTx() {
+		t.Fatalf("Enter closed or ended open tx: tabs=%d openTx=%v", a.focusedWindow().tabs().Len(), q.OpenTx())
 	}
 	if got := rowsIn(t, file); got != "0" {
 		t.Fatalf("Enter committed open tx: rows=%s, want 0", got)
@@ -441,19 +444,19 @@ func TestCloseTxPromptEnterCancels(t *testing.T) {
 	// A pending prompt with nil cancel must cancel safely on Enter and Esc.
 	for _, key := range []ui.Key{ui.KeyEnter, ui.KeyEscape} {
 		applied, discarded := false, false
-		a.pending = &pendingAsk{
-			open:    true,
+		a.pending.Set(&pendingAsk{
+			open:    ui.NewSignal(true),
 			n:       2,
 			apply:   func() { applied = true },
 			discard: func() { discarded = true },
-		}
+		})
 		tt.Frame()
 		tt.Advance(time.Second)
 		tt.Frame()
 		tt.Key(0, key)
 		tt.Frame()
-		if a.pending != nil || applied || discarded {
-			t.Fatalf("key %v on pending prompt: pending=%v applied=%v discarded=%v", key, a.pending != nil, applied, discarded)
+		if a.pending.Peek() != nil || applied || discarded {
+			t.Fatalf("key %v on pending prompt: pending=%v applied=%v discarded=%v", key, a.pending.Peek() != nil, applied, discarded)
 		}
 	}
 }
@@ -471,7 +474,7 @@ type fakeTxTab struct {
 
 func (f *fakeTxTab) Title() string                { return f.title }
 func (f *fakeTxTab) Connection() *connection.Conn { return f.cn }
-func (f *fakeTxTab) View(*ui.Context)             {}
+func (f *fakeTxTab) View()                        {}
 func (f *fakeTxTab) Close()                       {}
 func (f *fakeTxTab) CloseReason() string          { return "" }
 func (f *fakeTxTab) OpenTx() bool                 { return f.openTx }
@@ -503,7 +506,7 @@ func TestIdleWarnAndCloseFailedTx(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:", IdleTxTimeout: 60})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 
 	now := time.Now()
 	failed := &fakeTxTab{
@@ -516,32 +519,33 @@ func TestIdleWarnAndCloseFailedTx(t *testing.T) {
 	a.AddTab(failed)
 
 	// Close prompt disables "Commit and Close" for a failed transaction.
-	a.closing = &closeRequest{
-		open:    true,
+	a.closing.Set(&closeRequest{
+		open:    ui.NewSignal(true),
 		title:   "Close failed.sql?",
 		reason:  "It has an open transaction.",
 		action:  "Close",
 		onClose: func() {},
 		txs:     []txHolder{failed},
-	}
+	})
 	tt.Frame()
-	if acc, ok := tt.Access("Commit and Close"); !ok || !acc.Disabled {
+	if acc, ok := tt.AccessNamed("Commit and Close"); !ok || !acc.Disabled {
 		t.Fatalf("close prompt Commit and Close on failed tx: found=%v disabled=%v", ok, acc.Disabled)
 	}
-	a.closing = nil
+	a.closing.Clear()
 
 	// Idle warning disables "Commit" for a failed transaction.
-	a.idleWarn = &idleWarning{
-		open:     true,
+	a.idleWarn.Set(&idleWarning{
+		open:     ui.NewSignal(true),
+		tick:     ui.NewSignal[uint64](0),
 		tab:      failed,
 		deadline: now.Add(idleWarnAhead),
 		used:     failed.times.Used,
-	}
+	})
 	tt.Frame()
-	if acc, ok := tt.Access("Commit"); !ok || !acc.Disabled {
+	if acc, ok := tt.AccessNamed("Commit"); !ok || !acc.Disabled {
 		t.Fatalf("idle warning Commit on failed tx: found=%v disabled=%v", ok, acc.Disabled)
 	}
-	a.idleWarn = nil
+	a.idleWarn.Clear()
 	failed.openTx = false
 
 	// Idle warning Commit that errors must NOT silently roll back when time advances past the old deadline.
@@ -554,12 +558,13 @@ func TestIdleWarnAndCloseFailedTx(t *testing.T) {
 	}
 	a.AddTab(healthy)
 	origUsed := healthy.times.Used
-	a.idleWarn = &idleWarning{
-		open:     true,
+	a.idleWarn.Set(&idleWarning{
+		open:     ui.NewSignal(true),
+		tick:     ui.NewSignal[uint64](0),
 		tab:      healthy,
 		deadline: now.Add(idleWarnAhead),
 		used:     origUsed,
-	}
+	})
 	tt.Frame()
 	if err := tt.Click("Commit"); err != nil {
 		t.Fatal(err)
@@ -568,7 +573,7 @@ func TestIdleWarnAndCloseFailedTx(t *testing.T) {
 	if healthy.commits != 1 {
 		t.Fatalf("commits=%d, want 1", healthy.commits)
 	}
-	if a.idleWarn != nil {
+	if a.idleWarn.Peek() != nil {
 		t.Fatalf("idleWarn stayed armed after Commit click")
 	}
 	if healthy.times.Used.Equal(origUsed) {

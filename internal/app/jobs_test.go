@@ -28,7 +28,7 @@ func liteApp(t *testing.T, env db.Environment) (*App, *ui.Tester, *connection.Co
 	a := newTestApp(t)
 	file := writeSQL(t, "jobs.sqlite", "")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file, Env: env})
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	connectNow(t, a, tt, cn)
 	return a, tt, cn, file
 }
@@ -51,9 +51,9 @@ func connectNow(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn) {
 
 // confirmIfAsked answers yes to an open confirmation, if there is one.
 func confirmIfAsked(a *App) {
-	if a.confirm != nil {
-		a.confirm.OnConfirm()
-		a.confirm = nil
+	if c := a.confirm.Peek(); c != nil {
+		c.OnConfirm()
+		a.confirm.Clear()
 	}
 }
 
@@ -95,11 +95,11 @@ func TestSQLFileOpenTransactionRolledBackAndReported(t *testing.T) {
 	a, tt, cn, _ := liteApp(t, db.Development)
 	path := writeSQL(t, "open.sql", "CREATE TABLE t (a int);\nBEGIN;\nINSERT INTO t VALUES (1);\nINSERT INTO t VALUES (2);\n")
 	x := runFile(t, a, tt, cn, path, nil)
-	if x.oneTx {
+	if x.oneTx.Peek() {
 		t.Fatal("a file with its own BEGIN ran in the app's transaction")
 	}
-	if !strings.Contains(x.err, "BEGIN at line 2 was never committed; its changes were rolled back") || len(x.failures) != 0 {
-		t.Fatalf("the end of the file: %q, %q", x.err, x.failures)
+	if !strings.Contains(x.err.Peek(), "BEGIN at line 2 was never committed; its changes were rolled back") || len(x.failures) != 0 {
+		t.Fatalf("the end of the file: %q, %q", x.err.Peek(), x.failures)
 	}
 	var n int
 	if err := cn.DB().SQL.QueryRow(`SELECT count(*) FROM t`).Scan(&n); err != nil || n != 0 {
@@ -121,8 +121,8 @@ func TestSQLFileOpenTransactionRolledBackAndReported(t *testing.T) {
 	// Stopped at an error inside the transaction: the same.
 	path = writeSQL(t, "fails.sql", "CREATE TABLE u (a int);\nBEGIN;\nINSERT INTO u VALUES (1);\nINSERT INTO missing VALUES (1);\n")
 	x = runFile(t, a, tt, cn, path, nil)
-	if !strings.Contains(x.err, "stopped at the first error") || !strings.Contains(x.err, "BEGIN at line 2 was never committed; its changes were rolled back") {
-		t.Fatalf("a failing file: %q", x.err)
+	if !strings.Contains(x.err.Peek(), "stopped at the first error") || !strings.Contains(x.err.Peek(), "BEGIN at line 2 was never committed; its changes were rolled back") {
+		t.Fatalf("a failing file: %q", x.err.Peek())
 	}
 	if err := cn.DB().SQL.QueryRow(`SELECT count(*) FROM u`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("%d rows stayed (%v)", n, err)
@@ -132,8 +132,8 @@ func TestSQLFileOpenTransactionRolledBackAndReported(t *testing.T) {
 	duck := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
 	connectNow(t, a, tt, duck)
 	x = runFile(t, a, tt, duck, writeSQL(t, "duck.sql", "CREATE TABLE d (a int);\nBEGIN;\nINSERT INTO d VALUES (1);\n"), nil)
-	if !strings.Contains(x.err, "BEGIN at line 2 was never committed; its changes were rolled back") {
-		t.Fatalf("DuckDB: %q", x.err)
+	if !strings.Contains(x.err.Peek(), "BEGIN at line 2 was never committed; its changes were rolled back") {
+		t.Fatalf("DuckDB: %q", x.err.Peek())
 	}
 	if err := duck.DB().SQL.QueryRow(`SELECT count(*) FROM d`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("DuckDB: %d rows stayed (%v)", n, err)
@@ -153,14 +153,14 @@ func TestIntegrationSQLFileOpenTransaction(t *testing.T) {
 		t.Run(string(c.cfg.Engine), func(t *testing.T) {
 			a := newTestApp(t)
 			cn := addConn(a, c.cfg)
-			tt := testutil.NewTester(a.view, 1200, 800)
+			tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 			connectNow(t, a, tt, cn)
 			cn.DB().SQL.Exec(`DROP TABLE IF EXISTS it_open_tx`)
 			defer cn.DB().SQL.Exec(`DROP TABLE IF EXISTS it_open_tx`)
 			path := writeSQL(t, "open.sql", "CREATE TABLE it_open_tx (a int);\n"+c.begin+";\nINSERT INTO it_open_tx VALUES (1);\n")
 			x := runFile(t, a, tt, cn, path, nil)
-			if !strings.Contains(x.err, c.begin+" at line 2 was never committed; its changes were rolled back") {
-				t.Fatalf("the end of the file: %q, %q", x.err, x.failures)
+			if !strings.Contains(x.err.Peek(), c.begin+" at line 2 was never committed; its changes were rolled back") {
+				t.Fatalf("the end of the file: %q, %q", x.err.Peek(), x.failures)
 			}
 			var n int
 			if err := cn.DB().SQL.QueryRow(`SELECT count(*) FROM it_open_tx`).Scan(&n); err != nil || n != 0 {
@@ -180,33 +180,33 @@ func TestSQLFileProductionNeedsTypedName(t *testing.T) {
 	a, tt, cn, _ := liteApp(t, db.Production)
 	path := writeSQL(t, "writes.sql", "CREATE TABLE p (a int);\nINSERT INTO p VALUES (1);\n")
 	a.startSQLFileRun(cn, "", path, "")
-	x := a.dialogSlots.sqlFile
-	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading })
+	x := a.dialogSlots.sqlFile.Peek()
+	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading.Peek() })
 	a.confirmSQLFile(x)
-	if a.confirm == nil || !a.confirm.TypeName {
-		t.Fatalf("a writing file on production: %+v", a.confirm)
+	if a.confirm.Peek() == nil || !a.confirm.Peek().TypeName {
+		t.Fatalf("a writing file on production: %+v", a.confirm.Peek())
 	}
 	tt.Frame()
 	testutil.Snapshot(t, tt, "run-sql-file-production")
-	a.confirm.OnConfirm()
-	a.confirm = nil
-	testutil.WaitFor(t, tt, "the run", func() bool { return !x.running })
+	a.confirm.Peek().OnConfirm()
+	a.confirm.Clear()
+	testutil.WaitFor(t, tt, "the run", func() bool { return !x.running.Peek() })
 	var n int
-	if err := cn.DB().SQL.QueryRow(`SELECT count(*) FROM p`).Scan(&n); x.err != "" || err != nil || n != 1 {
-		t.Fatalf("the run: %q, %d rows (%v)", x.err, n, err)
+	if err := cn.DB().SQL.QueryRow(`SELECT count(*) FROM p`).Scan(&n); x.err.Peek() != "" || err != nil || n != 1 {
+		t.Fatalf("the run: %q, %d rows (%v)", x.err.Peek(), n, err)
 	}
 
 	path = writeSQL(t, "reads.sql", "SELECT count(*) FROM p;\n")
 	a.startSQLFileRun(cn, "", path, "")
-	x = a.dialogSlots.sqlFile
-	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading })
+	x = a.dialogSlots.sqlFile.Peek()
+	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading.Peek() })
 	a.confirmSQLFile(x)
-	if a.confirm != nil {
-		t.Fatalf("a reading file asked: %+v", a.confirm)
+	if a.confirm.Peek() != nil {
+		t.Fatalf("a reading file asked: %+v", a.confirm.Peek())
 	}
-	testutil.WaitFor(t, tt, "the run", func() bool { return x.finished })
-	if x.err != "" {
-		t.Fatal(x.err)
+	testutil.WaitFor(t, tt, "the run", func() bool { return x.finished.Peek() })
+	if x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
 }
 
@@ -217,8 +217,8 @@ func TestQuestionAboveSQLFileDialog(t *testing.T) {
 	a, tt, cn, _ := liteApp(t, db.Production)
 	path := writeSQL(t, "writes.sql", "CREATE TABLE p (a int);\nINSERT INTO p VALUES (1);\n")
 	a.startSQLFileRun(cn, "", path, "")
-	x := a.dialogSlots.sqlFile
-	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading })
+	x := a.dialogSlots.sqlFile.Peek()
+	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading.Peek() })
 	tt.Frame()
 	cancel, ok := tt.Find("Cancel")
 	if !ok {
@@ -226,9 +226,9 @@ func TestQuestionAboveSQLFileDialog(t *testing.T) {
 	}
 	a.confirmSQLFile(x)
 	tt.Frame()
-	tt.ClickAt(cancel.X+cancel.W/2, cancel.Y+cancel.H/2)
+	tt.ClickAt(ui.Point{X: cancel.X + cancel.W/2, Y: cancel.Y + cancel.H/2})
 	tt.Frame()
-	if !x.open || a.dialogSlots.sqlFile != x {
+	if !x.open.Peek() || a.dialogSlots.sqlFile.Peek() != x {
 		t.Fatal("the click reached the Run SQL File dialog under the confirmation")
 	}
 }
@@ -240,21 +240,22 @@ func TestSQLFileRunsOnce(t *testing.T) {
 	a, tt, cn, _ := liteApp(t, db.Production)
 	path := writeSQL(t, "writes.sql", "CREATE TABLE IF NOT EXISTS p (a int);\nINSERT INTO p VALUES (1);\n")
 	a.startSQLFileRun(cn, "", path, "")
-	x := a.dialogSlots.sqlFile
-	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading })
+	x := a.dialogSlots.sqlFile.Peek()
+	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading.Peek() })
 	a.confirmSQLFile(x)
 	a.confirmSQLFile(x)
 	tt.Frame()
-	for a.confirm != nil {
-		r := a.confirm
+	for a.confirm.Peek() != nil {
+		r := a.confirm.Peek()
 		r.OnConfirm()
-		r.Open, r.Answered = false, true
+		r.Open.Set(false)
+		r.Answered = true
 		tt.Frame()
 	}
-	testutil.WaitFor(t, tt, "the run", func() bool { return !x.running })
+	testutil.WaitFor(t, tt, "the run", func() bool { return !x.running.Peek() })
 	// A confirmation answered once the run finished runs nothing either.
 	a.runSQLFile(x)
-	testutil.WaitFor(t, tt, "the run", func() bool { return !x.running })
+	testutil.WaitFor(t, tt, "the run", func() bool { return !x.running.Peek() })
 	var n int
 	if err := cn.DB().SQL.QueryRow(`SELECT count(*) FROM p`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("the file ran into %d rows (%v)", n, err)
@@ -281,19 +282,19 @@ func TestSQLFileOneTransactionDefault(t *testing.T) {
 			cn = addConn(a, db.Config{ID: string(c.engine), Name: string(c.engine), Engine: c.engine})
 		}
 		a.startSQLFileRun(cn, "", c.path, "")
-		x := a.dialogSlots.sqlFile
-		testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading })
-		if x.err != "" || x.oneTx != c.oneTx {
-			t.Errorf("%s %s: one transaction %v, want %v (%q)", c.engine, filepath.Base(c.path), x.oneTx, c.oneTx, x.err)
+		x := a.dialogSlots.sqlFile.Peek()
+		testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading.Peek() })
+		if x.err.Peek() != "" || x.oneTx.Peek() != c.oneTx {
+			t.Errorf("%s %s: one transaction %v, want %v (%q)", c.engine, filepath.Base(c.path), x.oneTx.Peek(), c.oneTx, x.err.Peek())
 		}
-		x.open = false
+		x.open.Set(false)
 		tt.Frame()
 	}
 
 	// As it is by default: the failing row leaves nothing of the file.
 	x := runFile(t, a, tt, lite, plain, nil)
-	if !strings.Contains(x.err, "nothing of the file stays") {
-		t.Fatalf("all or nothing: %q", x.err)
+	if !strings.Contains(x.err.Peek(), "nothing of the file stays") {
+		t.Fatalf("all or nothing: %q", x.err.Peek())
 	}
 	if err := lite.DB().SQL.QueryRow(`SELECT count(*) FROM d`).Scan(new(int)); err == nil {
 		t.Fatal("the failed file left its table")
@@ -309,11 +310,11 @@ func startLongFile(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn) *sq
 	t.Helper()
 	path := writeSQL(t, "long.sql", "CREATE TABLE t (a int);\nBEGIN;\nINSERT INTO t VALUES (1);\n"+longSelect)
 	a.startSQLFileRun(cn, "", path, "")
-	x := a.dialogSlots.sqlFile
-	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading })
+	x := a.dialogSlots.sqlFile.Peek()
+	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading.Peek() })
 	a.confirmSQLFile(x)
-	if a.confirm != nil {
-		t.Fatalf("asked: %+v", a.confirm)
+	if a.confirm.Peek() != nil {
+		t.Fatalf("asked: %+v", a.confirm.Peek())
 	}
 	testutil.WaitFor(t, tt, "the long statement", func() bool { return x.done.Load() == 3 })
 	return x
@@ -326,10 +327,10 @@ func TestQuitListsRunningJobs(t *testing.T) {
 	a, tt, cn, file := liteApp(t, db.Development)
 	x := startLongFile(t, a, tt, cn)
 	quit := false
-	if a.requestQuit(func() { quit = true }) || a.closing == nil {
+	if a.requestQuit(func() { quit = true }) || a.closing.Peek() == nil {
 		t.Fatal("quit without asking about the file running")
 	}
-	if r := a.closing.reason; !strings.Contains(r, "long.sql") || !strings.Contains(r, "stopping it") {
+	if r := a.closing.Peek().reason; !strings.Contains(r, "long.sql") || !strings.Contains(r, "stopping it") {
 		t.Fatalf("the reason: %q", r)
 	}
 	tt.Frame()
@@ -337,8 +338,8 @@ func TestQuitListsRunningJobs(t *testing.T) {
 	tt.Advance(time.Second)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "quit-running-job")
-	r := a.closing
-	r.open = false
+	r := a.closing.Peek()
+	r.open.Set(false)
 	r.onClose()
 	if !quit {
 		t.Fatal("did not quit")
@@ -347,9 +348,9 @@ func TestQuitListsRunningJobs(t *testing.T) {
 	if jobs := a.runningJobs(); len(jobs) != 0 {
 		t.Fatalf("%d jobs still run after the quit", len(jobs))
 	}
-	testutil.WaitFor(t, tt, "the file's end", func() bool { return !x.running })
-	if !strings.Contains(x.err, "BEGIN at line 2 was never committed; its changes were rolled back") {
-		t.Fatalf("the file: %q", x.err)
+	testutil.WaitFor(t, tt, "the file's end", func() bool { return !x.running.Peek() })
+	if !strings.Contains(x.err.Peek(), "BEGIN at line 2 was never committed; its changes were rolled back") {
+		t.Fatalf("the file: %q", x.err.Peek())
 	}
 	// The quit closed the project's state: read its audit log again.
 	p, _, err := project.Load(a.projects[0].Dir, false)
@@ -379,15 +380,15 @@ func TestDisconnectCancelsJobs(t *testing.T) {
 	x := startLongFile(t, a, tt, cn)
 	pool := cn.DB()
 	a.requestDisconnect("Disconnect lite?", "Disconnect", []*connection.Conn{cn}, func() { a.disconnect(cn) })
-	if a.closing == nil || !strings.Contains(a.closing.reason, "long.sql") {
-		t.Fatalf("disconnected without asking: %+v", a.closing)
+	if a.closing.Peek() == nil || !strings.Contains(a.closing.Peek().reason, "long.sql") {
+		t.Fatalf("disconnected without asking: %+v", a.closing.Peek())
 	}
-	r := a.closing
-	r.open = false
+	r := a.closing.Peek()
+	r.open.Set(false)
 	r.onClose()
-	testutil.WaitFor(t, tt, "the file's end", func() bool { return !x.running })
-	if !strings.Contains(x.err, "cancelled") || !strings.Contains(x.err, "BEGIN at line 2 was never committed; its changes were rolled back") {
-		t.Fatalf("the file: %q", x.err)
+	testutil.WaitFor(t, tt, "the file's end", func() bool { return !x.running.Peek() })
+	if !strings.Contains(x.err.Peek(), "cancelled") || !strings.Contains(x.err.Peek(), "BEGIN at line 2 was never committed; its changes were rolled back") {
+		t.Fatalf("the file: %q", x.err.Peek())
 	}
 	if e := rollbackAudited(t, a, "line 2"); e == nil || e.Error != "" {
 		t.Fatalf("the rollback: %+v", e)
@@ -402,10 +403,10 @@ func TestDisconnectCancelsJobs(t *testing.T) {
 	_, cancel := context.WithCancel(context.Background())
 	finish := a.StartJob(cn, "Importing rows.csv into t: stopping it rolls the import back.", cancel)
 	a.askDeleteConn(cn)
-	if a.closing == nil || !strings.Contains(a.closing.reason, "Importing rows.csv") {
-		t.Fatalf("deleting: %+v", a.closing)
+	if a.closing.Peek() == nil || !strings.Contains(a.closing.Peek().reason, "Importing rows.csv") {
+		t.Fatalf("deleting: %+v", a.closing.Peek())
 	}
-	a.closing = nil
+	a.closing.Clear()
 	finish()
 	if r := a.endPrompt(endDisconnect, "", "", a.tabsOf(cn), []*connection.Conn{cn}); r != nil {
 		t.Fatalf("a finished job is still listed: %q", r.reason)
@@ -500,7 +501,7 @@ func TestBackgroundPanicRecovered(t *testing.T) {
 
 	// So does the fake host of the feature packages' tests.
 	h := hosttest.NewFakeHost(t)
-	ht := testutil.NewTester(h.View, 800, 600)
+	ht := testutil.NewTester(t, h.View, 800, 600)
 	h.Background(func() func() { panic("boom") })
 	testutil.WaitFor(t, ht, "the fake host's error", func() bool { return len(h.Errors) > 0 })
 	if r := h.Reports[0]; r.Title != "Something went wrong" || !strings.HasPrefix(r.Hint, "A background task stopped on an internal error: boom.") {
@@ -514,7 +515,7 @@ func TestBackgroundPanicRecovered(t *testing.T) {
 func TestBackgroundResetOnPanic(t *testing.T) {
 	t.Parallel()
 	a := newBareApp(t)
-	tt := testutil.NewTester(a.view, 800, 600)
+	tt := testutil.NewTester(t, a.viewMain, 800, 600)
 	reset := false
 	host.BackgroundResetOnPanic(a, func() { reset = true }, func() func() { panic("boom") })
 	testutil.WaitFor(t, tt, "the error and the reset", func() bool { return a.frontAlert() != nil && reset })
@@ -536,7 +537,7 @@ func TestBackgroundResetOnPanic(t *testing.T) {
 func TestBackgroundResetOnPanicNilAndPostNil(t *testing.T) {
 	t.Parallel()
 	a := newBareApp(t)
-	tt := testutil.NewTester(a.view, 800, 600)
+	tt := testutil.NewTester(t, a.viewMain, 800, 600)
 
 	a.Post(nil)
 	a.queueMu.Lock()
@@ -595,9 +596,9 @@ func TestDropProjectWaitsForRollbackAuditAndReloadKeepsNewProject(t *testing.T) 
 		if len(a.projects) != 0 {
 			t.Fatalf("project still listed after dropProject: %d", len(a.projects))
 		}
-		testutil.WaitFor(t, tt, "the file's end", func() bool { return !x.running })
-		if !strings.Contains(x.err, "BEGIN at line 2 was never committed; its changes were rolled back") {
-			t.Fatalf("the file: %q", x.err)
+		testutil.WaitFor(t, tt, "the file's end", func() bool { return !x.running.Peek() })
+		if !strings.Contains(x.err.Peek(), "BEGIN at line 2 was never committed; its changes were rolled back") {
+			t.Fatalf("the file: %q", x.err.Peek())
 		}
 		a.draining.Wait()
 		if p.Local.SQL().Ping() == nil {
@@ -642,11 +643,11 @@ func TestDropProjectWaitsForRollbackAuditAndReloadKeepsNewProject(t *testing.T) 
 		}()
 
 		a.reloadProject(p)
-		if a.closing == nil {
+		if a.closing.Peek() == nil {
 			t.Fatal("reloadProject did not prompt for running job")
 		}
-		r := a.closing
-		r.open = false
+		r := a.closing.Peek()
+		r.open.Set(false)
 		r.onClose()
 
 		if len(a.projects) != 1 {

@@ -25,11 +25,12 @@ func rowPitch(t *testing.T, tt *ui.Tester, a, b string) float32 {
 // size, and as much taller as the text is zoomed.
 func TestGridRowsAreCompact(t *testing.T) {
 	t.Parallel()
-	a, tt, _, _ := openNumbers(t, 5, 100)
+	a, tt, tb, _ := openNumbers(t, 5, 100)
 	if got := rowPitch(t, tt, "row 1", "row 2"); got != 22 {
 		t.Errorf("rows are %v apart at the default size, want 22", got)
 	}
 	a.Settings().GridFont = settings.MaxGridFont
+	tb.view.grid.Refresh(&tb.view.src)
 	if got, want := rowPitch(t, tt, "row 1", "row 2"), widgets.RowHeight(settings.MaxGridFont); got != want {
 		t.Errorf("rows are %v apart at the largest size, want %v", got, want)
 	}

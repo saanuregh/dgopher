@@ -33,16 +33,16 @@ func TestPlanView(t *testing.T) {
 		t.Fatalf("advice %+v, texts %q", r.advice, tt.Texts())
 	}
 	testutil.Snapshot(t, tt, "plan")
-	r.planMode = planFlame
+	r.modeSig().Set(planFlame)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "plan-flame")
 	if err := tt.Click("SCAN things"); err != nil {
 		t.Fatal(err)
 	}
-	if r.planSel == nil || !strings.HasPrefix(r.planSel.Op, "SCAN") {
-		t.Fatalf("chosen %+v", r.planSel)
+	if sel := r.selSig().Peek(); sel == nil || !strings.HasPrefix(sel.Op, "SCAN") {
+		t.Fatalf("chosen %+v", sel)
 	}
-	r.planMode = planRows
+	r.modeSig().Set(planRows)
 	tt.Frame()
 	q.Run(RunExplainAnalyze)
 	tt.Frame()
@@ -111,7 +111,7 @@ func TestExplainStepsRunAroundStatement(t *testing.T) {
 		t.Fatal(err)
 	}
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: path})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.view, 1000, 700)
 	q := newEditor(t, a, tt, cn, "")
 	explain := &db.ExplainRun{
 		Before: []string{"CREATE TEMP TABLE plan_steps (step TEXT)"},
@@ -166,7 +166,7 @@ func TestPlanCompare(t *testing.T) {
 		return q.current()
 	}
 	r := explain()
-	r.planMode = planCompare
+	r.modeSig().Set(planCompare)
 	tt.Frame()
 	if !tt.HasText("No plan to compare with yet") {
 		t.Fatalf("no empty state: %q", tt.Texts())
@@ -174,24 +174,25 @@ func TestPlanCompare(t *testing.T) {
 
 	cn.DB().SQL.Exec(`CREATE INDEX things_kind ON things (kind)`)
 	r = explain()
-	r.planMode = planCompare
+	r.modeSig().Set(planCompare)
 	tt.Frame()
-	if r.compareWith != q.previousPlan.plan || !tt.HasText("SCAN things") || !testutil.HasTextContaining(tt, "SEARCH things USING INDEX things_kind") ||
+	if r.compareWithSig().Peek() != q.previousPlan.plan || !tt.HasText("SCAN things") || !testutil.HasTextContaining(tt, "SEARCH things USING INDEX things_kind") ||
 		!tt.HasText(previousPlanName) || !tt.HasText("This explain") || !testutil.HasTextContaining(tt, "SCAN reads every row of things") {
-		t.Fatalf("compare with %p, previous %p: %q", r.compareWith, q.previousPlan.plan, tt.Texts())
+		t.Fatalf("compare with %p, previous %p: %q", r.compareWithSig().Peek(), q.previousPlan.plan, tt.Texts())
 	}
 	testutil.Snapshot(t, tt, "plan-compare")
 	if err := tt.Click("SCAN things"); err != nil {
 		t.Fatal(err)
 	}
-	if r.compareSel == nil || r.planSel != nil {
-		t.Fatalf("chose %+v of the plan before, %+v of this", r.compareSel, r.planSel)
+	if r.compareSelSig().Peek() == nil || r.selSig().Peek() != nil {
+		t.Fatalf("chose %+v of the plan before, %+v of this", r.compareSelSig().Peek(), r.selSig().Peek())
 	}
 
 	// A pinned plan result stays, one more to compare with; the previous
 	// explain is still the one a run last replaced.
 	first := q.previousPlan.plan
 	r.pinned = true
+	q.bumpResults()
 	pinned := r
 	r = explain()
 	options := q.compareOptions(r)
@@ -200,8 +201,10 @@ func TestPlanCompare(t *testing.T) {
 	}
 
 	// The statement of advice shows with Insert into Editor and Copy.
-	r.planMode = planTree
 	r.advice = append(r.advice, db.Advice{Node: r.plan.Root, Text: "An index would help.", SQL: "CREATE INDEX t_k_idx ON things (kind);"})
+	r.modeSig().Set(planCompare)
+	tt.Frame()
+	r.modeSig().Set(planTree)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "plan-index-advice")
 	if err := tt.Click("Insert into Editor"); err != nil {
@@ -222,8 +225,8 @@ func TestPlanCompare(t *testing.T) {
 		tt.Frame()
 	}
 	run("Compare Plans")
-	if r.planMode != planCompare {
-		t.Fatalf("plan mode %d", r.planMode)
+	if r.modeSig().Peek() != planCompare {
+		t.Fatalf("plan mode %d", r.modeSig().Peek())
 	}
 	run("Insert Suggested Index into Editor")
 	if got := strings.Count(q.Editor.Text(), "CREATE INDEX t_k_idx ON things (kind);"); got != 2 {

@@ -19,8 +19,8 @@ func openCellEditor(t *testing.T, tt *ui.Tester, v *Viewer, row, col int, text s
 	tt.Frame()
 	tt.Type(text)
 	tt.Frame()
-	if v.grid.editing == nil || !strings.HasSuffix(v.grid.editing.value, text) {
-		t.Fatalf("editor %+v", v.grid.editing)
+	if e := v.grid.editing.Peek(); e == nil || !strings.HasSuffix(e.value.Peek(), text) {
+		t.Fatalf("editor %+v", e)
 	}
 }
 
@@ -67,23 +67,24 @@ func TestOpenCellEditorCountsAsPending(t *testing.T) {
 // or a pending DEFAULT, into a read row.
 func TestCopyFromNeighbourKeepsDefaultsOutOfReadRows(t *testing.T) {
 	t.Parallel()
-	g, src := editableGrid()
+	g, src := editableGrid(t)
 	g.addRow(src)
-	g.editing = nil
-	g.SelRow, g.selCol = 1, 2 // the last read row, above the added one
+	g.setEditing(nil)
+	g.SetSelRow(src, 1)
+	g.setCursorCol(2) // the last read row, above the added one
 	g.copyFromNeighbour(src, 1)
 	if v, ok := g.edits.updates[1][2]; ok {
 		t.Errorf("an added row's default copied: %#v", v)
 	}
 	g.setCellDefault(src, 0, 2)
-	g.SelRow = 1
+	g.SetSelRow(src, 1)
 	g.copyFromNeighbour(src, -1)
 	if v, ok := g.edits.updates[1][2]; ok {
 		t.Errorf("DEFAULT copied into a read row: %#v", v)
 	}
 	// Into the added row, a DEFAULT is its default.
 	g.setCellDefault(src, 1, 2)
-	g.SelRow = 2
+	g.SetSelRow(src, 2)
 	g.copyFromNeighbour(src, -1)
 	if v := g.edits.inserted[0][2]; v != unset {
 		t.Errorf("added row holds %#v", v)
@@ -94,7 +95,7 @@ func TestCopyFromNeighbourKeepsDefaultsOutOfReadRows(t *testing.T) {
 // not marked, and restores them all when all are.
 func TestDeleteMarksMixedSelection(t *testing.T) {
 	t.Parallel()
-	g, src := editableGrid()
+	g, src := editableGrid(t)
 	g.edits.deleted[0] = true
 	g.selection.Add(0)
 	g.selection.Add(1)
@@ -116,7 +117,7 @@ func TestApplyDeletesBeforeInserts(t *testing.T) {
 	v := tb.view
 	v.grid.edits.deleted[0] = true
 	v.grid.addRow(&v.src)
-	v.grid.editing = nil
+	v.grid.setEditing(nil)
 	v.grid.edits.inserted[0][0] = db.Typed("1")
 	v.grid.edits.inserted[0][1] = db.Typed("again")
 	v.Review(nil)
@@ -139,7 +140,7 @@ func TestApplyDeletesBeforeInserts(t *testing.T) {
 // leaving the editor untouched keeps NULL.
 func TestEnterOnNullCellSetsEmptyText(t *testing.T) {
 	t.Parallel()
-	g, src := editableGrid()
+	g, src := editableGrid(t)
 	g.startEdit(src, 0, 2)
 	g.commitEdit(src, false)
 	if _, ok := g.edits.updates[0][2]; ok {
@@ -179,7 +180,7 @@ func TestScrollWithPendingChangesSaysWhy(t *testing.T) {
 	_, tt, tb, _ := openNumbers(t, 120, 100)
 	v := tb.view
 	v.grid.setValue(&v.src, 0, 1, db.Typed("edited"))
-	v.grid.List.ScrollToEnd()
+	v.grid.ScrollToEnd()
 	for range 5 {
 		tt.Frame()
 	}

@@ -8,7 +8,6 @@ import (
 
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
-	"dgopher/internal/keymap"
 	"dgopher/internal/project"
 	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/editor"
@@ -61,21 +60,17 @@ func IsIdentRune(r rune) bool {
 	return r == '_' || r == '$' || unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
-// keys asks for completions by the keymap's key, which the editor's own
-// Ctrl+Space does too, and again once the schema they wait for is read.
-func (ac *completion) keys(c *ui.Context) {
+// sync retries completions once a pending schema load arrives, and follows
+// cloud URL path completion.
+func (ac *completion) sync(c *ui.Context, e *editor.Editor, focused bool) {
 	q := ac.q
-	e := q.Editor
-	if q.pressed(c, keymap.Complete) && e.HasFocus() {
-		e.State.Run(code.ShowCompletions)
-	}
 	if ac.retry && len(q.Conn.Loading) == 0 {
 		ac.retry = false
-		if e.HasFocus() && (e.State.CompletionsOpen() || e.Caret() == ac.retryAt) {
+		if focused && (e.State.CompletionsOpen() || e.Caret() == ac.retryAt) {
 			ac.suggest(e.Caret(), ac.explicit)
 		}
 	}
-	ac.pathKeys(c)
+	ac.pathSync(c, e, focused)
 }
 
 // suggest gives the editor what may complete the word before a byte

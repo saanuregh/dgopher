@@ -104,7 +104,7 @@ func (a *App) offerIdentifiedEngine(cn *connection.Conn, s identifiedServer) {
 	// Only a choice not to be asked again is kept: a toast that closed on
 	// its own was perhaps never read.
 	dontAsk := func() { a.dismissIdentity(cn, s) }
-	a.toasts = append(a.toasts, pendingToast{id: "engine-identity " + id, text: text, action: action, run: use, life: identityNoticeTime})
+	a.addToast(pendingToast{id: "engine-identity " + id, text: text, action: action, run: use, life: identityNoticeTime})
 	a.note(notification{title: text, actions: []widgets.ErrorAction{{Label: action, Run: use}, {Label: "Don't Ask Again", Run: dontAsk}}})
 }
 
@@ -171,19 +171,21 @@ func (a *App) useIdentifiedEngine(cn *connection.Conn, e db.Engine) {
 	if cn.Config.Engine == e {
 		return
 	}
-	if a.dialogSlots.connForm != nil && a.dialogSlots.connForm.open {
+	if f := a.dialogSlots.connForm.Peek(); f != nil && f.open.Peek() {
 		a.toast("Close the connection form first, then use "+e.Label()+" again.", "", nil)
 		return
 	}
 	connected := cn.Status == connection.StatusConnected
 	a.openConnForm(cn)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	if f == nil || f.editing != cn {
 		return
 	}
 	setFormEngine(f, e)
 	if len(f.unread) > 0 {
+		f.sync()
 		f.err = "Couldn't read a saved password of " + cn.Config.Name + " from the keychain: enter it, then save."
+		f.bump()
 		return
 	}
 	// The environment is the connection's, kept as it was.

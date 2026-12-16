@@ -4,11 +4,13 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"time"
 
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -78,68 +80,126 @@ func agreementRows(route []routeHop, fl *connectFlow) (byHop [][]agreementRow, c
 	return byHop, fl.details[n:]
 }
 
-// connectSurface shows the first connect that needs the user: its
+// connectSurface mounts the first connect that needs the user: its
 // question on the hop it is about, then the hops ticking once answered,
 // or why it failed. It closes by itself once connected; Escape answers
 // Cancel, and hides a connect under way.
-func (a *App) connectSurface(c *ui.Context) {
-	a.followFlows()
-	flows := a.surfaceFlows()
-	if len(flows) == 0 {
-		return
-	}
-	fl := flows[0]
-	cfg := &fl.cfg
-	title := flowTitle(fl)
-	route := formRoute(withAlias(fl.cfg))
-	states := askedStates(fl.run().states(route), fl)
-	open := true
-	widgets.Dialog(c, &open, connectSurfaceWidth, func(panel ui.Element) {
-		panel.Role(ui.RoleAlertDialog).Label(title)
-		ui.Box(c).Height(3).Shrink(0).Background(widgets.EnvColor(cfg))
-		widgets.DialogHeader(c, func() {
-			widgets.EngineBadge(c, cfg.Engine, true).Size(28, 20)
-			widgets.DialogTitle(c, title).SingleLine().Shrink(1).Tooltip(title)
-			ui.Spacer(c)
-			if len(flows) > 1 {
-				ui.Text(c, fmt.Sprintf("1 of %d", len(flows))).FontSize(widgets.TextSmall).TextColor(widgets.PaletteOf(c).Muted).Shrink(0)
-			}
-			envChip(c, cfg)
-		})
-		if fl.step == stepAgree {
-			agreementNotice(c, fl)
+func (a *App) connectSurface() {
+	front := func() *connectFlow {
+		_ = a.connectVer.Get()
+		if f := a.dialogSlots.connForm.Get(); f != nil {
+			_ = f.open.Get()
+			_ = f.verSig().Get()
 		}
-		ui.Scroll(c).Shrink(1).Children(func() {
-			ui.Column(c).Padding(16, widgets.DialogPad).Children(func() { a.surfaceRoute(c, fl, route, states) })
+		for _, fl := range a.flows {
+			if fl.conn != nil {
+				_ = a.TrackConn(fl.conn)
+			}
+		}
+		a.followFlows()
+		flows := a.surfaceFlows()
+		if len(flows) == 0 {
+			return nil
+		}
+		return flows[0]
+	}
+	ui.DynamicOn(front, func(fl *connectFlow) {
+		if fl == nil {
+			return
+		}
+		open := ui.NewSignal(true)
+		ui.Watch(open.Get, func(on, prev bool) {
+			if prev && !on && a.flowOf(fl.conn) == fl {
+				if fl.step == stepConnecting {
+					a.dropFlow(fl) // hidden: the connect goes on
+					if fl.prompt != nil {
+						// What the server asks still needs you: a notification keeps it.
+						a.promptNotice(fl.cfg.Name, fl.prompt)
+					}
+				} else {
+					a.cancelFlow(fl)
+				}
+			}
 		})
-		a.surfaceFooter(c, fl)
+		a.connectSurfaceDialog(open, fl)
 	})
-	if !open && a.flowOf(fl.conn) == fl {
-		if fl.step == stepConnecting {
-			a.dropFlow(fl) // hidden: the connect goes on
-			if fl.prompt != nil {
-				// What the server asks still needs you: a notification keeps it.
-				a.promptNotice(fl.cfg.Name, fl.prompt)
-			}
-		} else {
-			a.cancelFlow(fl)
-		}
+}
+
+func (a *App) connectSurfaceDialog(open *ui.Signal[bool], fl *connectFlow) {
+	titleFn := func() string {
+		_ = fl.verSig().Get()
+		return flowTitle(fl)
 	}
+	widgets.Dialog(open, connectSurfaceWidth, func(panel ui.Element) {
+		panel.Role(ui.RoleAlertDialog).Label(titleFn)
+		ui.Box().Style(style.Height(3), style.NoShrink(true), style.Background(func() style.Color {
+			_ = fl.verSig().Get()
+			return widgets.EnvColor(&fl.cfg)
+		}))
+		widgets.DialogHeader(func() {
+			ui.DynamicOn(func() db.Engine {
+				_ = fl.verSig().Get()
+				return fl.cfg.Engine
+			}, func(e db.Engine) {
+				widgets.EngineBadge(e, true).Style(style.Width(28), style.Height(20))
+			})
+			ui.Text(titleFn).Style(style.FontSize(widgets.TextTitle), style.FontWeight(style.Bold), style.SingleLine(true), style.Shrink(1)).Tooltip(titleFn)
+			ui.Spacer()
+			ui.DynamicOn(func() int {
+				_ = a.connectVer.Get()
+				return len(a.surfaceFlows())
+			}, func(n int) {
+				if n > 1 {
+					ui.Textf("1 of %d", n).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.NoShrink(true))
+				}
+			})
+			ui.DynamicOn(func() db.Environment {
+				_ = fl.verSig().Get()
+				return fl.cfg.Env
+			}, func(db.Environment) {
+				envChip(&fl.cfg)
+			})
+		})
+		ui.Dynamic(func() {
+			_ = fl.verSig().Get()
+			if fl.step == stepFailed && fl.teleport != nil {
+				_ = a.connectVer.Get()
+			}
+			route := formRoute(withAlias(fl.cfg))
+			states := askedStates(fl.run().states(route), fl)
+			if fl.step == stepAgree {
+				agreementNotice(fl)
+			}
+			ui.ScrollView().Style(style.Shrink(1)).Children(func() {
+				ui.Column().Style(style.Padding(16, widgets.DialogPad)).Children(func() { a.surfaceRoute(fl, route, states) })
+			})
+			a.surfaceFooter(fl)
+		})
+	})
 }
 
 // envChip names the environment of cfg in its color.
-func envChip(c *ui.Context, cfg *db.Config) {
-	fill, ink := widgets.EnvironmentLabel(cfg.Env, widgets.SafetyColor(cfg), c.Theme().Background)
-	ui.Row(c).Gap(5).Padding(2, 8).Radius(widgets.RadiusRound).Background(fill).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Box(c).Size(6, 6).Radius(widgets.RadiusRound).Background(ink)
-		ui.Text(c, cfg.Env.Label()).FontSize(widgets.TextMeta).FontWeight(600).TextColor(ink)
+func envChip(cfg *db.Config) {
+	c := ui.Current()
+	env := cfg.Env
+	col := widgets.SafetyColor(cfg)
+	fill := func() style.Color {
+		f, _ := widgets.EnvironmentLabel(env, col, c.Theme().Background)
+		return f
+	}
+	ink := func() style.Color {
+		_, k := widgets.EnvironmentLabel(env, col, c.Theme().Background)
+		return k
+	}
+	ui.Row().Style(style.Gap(5), style.Padding(2, 8), style.Radius(widgets.RadiusRound), style.Background(fill), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+		ui.Box().Style(style.Width(6), style.Height(6), style.Radius(widgets.RadiusRound), style.Background(ink))
+		ui.Text(env.Label()).Style(style.FontSize(widgets.TextMeta), style.FontWeight(600), style.TextColor(ink))
 	})
 }
 
 // agreementNotice says, over the route, that the project's file chose
 // it, and what changed since the user last agreed.
-func agreementNotice(c *ui.Context, fl *connectFlow) {
-	t := c.Theme()
+func agreementNotice(fl *connectFlow) {
 	what, sets, ask := "where this connection sends your password", "sets", "Agree to the route below, or cancel and ask whoever set it."
 	if fl.cfg.Engine.IsFile() {
 		what = "the file this connection opens"
@@ -149,82 +209,104 @@ func agreementNotice(c *ui.Context, fl *connectFlow) {
 	if fl.changed() {
 		sets, ask = "changed", "Agree to the route below, or cancel and ask whoever changed it."
 	}
-	ui.Row(c).Padding(10, widgets.DialogPad).Gap(8).AlignItems(ui.Start).Background(widgets.TintNotice(t.Warning)).
-		BorderWidth(0, 0, 1, 0).BorderColor(t.Warning.Alpha(0.25)).Children(func() {
-		ui.Icon(c, widgets.IconAlert).TextColor(t.Warning).FontSize(widgets.IconMedium).Margin(2, 0, 0, 0)
-		ui.Column(c).Gap(2).Grow(1).Shrink(1).Children(func() {
-			ui.Text(c, fl.project+"’s project file "+sets+" "+what+".").FontWeight(600)
-			ui.Text(c, ask).FontSize(widgets.TextSmall).TextColor(widgets.PaletteOf(c).Muted)
+	ui.Row().Style(style.Padding(10, widgets.DialogPad), style.Gap(8), style.Align(style.Start), style.Background(widgets.TintNotice(style.Palette.Warning)), style.BorderColor(style.Palette.
+		Warning.Alpha(0.25)), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Icon(widgets.IconAlert).Style(style.TextColor(style.Palette.Warning), style.FontSize(widgets.IconMedium), style.Margin(2, 0, 0, 0))
+		ui.Column().Style(style.Gap(2), style.Grow(1), style.Shrink(1)).Children(func() {
+			ui.Text(fl.project + "’s project file " + sets + " " + what + ".").Style(style.FontWeight(600))
+			ui.Text(ask).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		})
 	})
 }
 
 // surfaceRoute draws fl's route: each hop with what fl asks or says of
 // it, and the care taken under the agreement.
-func (a *App) surfaceRoute(c *ui.Context, fl *connectFlow, route []routeHop, states []hopShown) {
-	pal := widgets.PaletteOf(c)
+func (a *App) surfaceRoute(fl *connectFlow, route []routeHop, states []hopShown) {
 	var rows [][]agreementRow
 	var care []agreementRow
 	if fl.step == stepAgree {
 		rows, care = agreementRows(route, fl)
 	}
 	at := askedHop(states, fl)
-	ui.Column(c).Children(func() {
+	ui.Column().Children(func() {
 		for i, h := range route {
 			var below func()
 			switch {
 			case fl.step == stepAgree && len(rows[i]) > 0:
-				below = func() { factRows(c, rows[i], fl.changed()) }
+				r := rows[i]
+				below = func() { factRows(r, fl.changed()) }
 				h.detail, h.more = "", "" // its address is among its facts
 			case i != at:
 			case fl.prompt != nil:
 				below = func() {
-					if a.promptAsk(c, fl) && fl.step == stepChallenge {
-						fl.answerPrompt()
-					}
+					a.promptAsk(fl, func() {
+						if fl.step == stepChallenge {
+							fl.answerPrompt()
+						}
+					})
 				}
 			case fl.step == stepPassword:
 				below = func() {
-					if passwordAsk(c, fl, "") {
-						a.answerFlow(fl)
-					}
+					passwordAsk(fl, "", func() { a.answerFlow(fl) })
 				}
 			case fl.step == stepHostKey:
-				below = func() { hostKeyAsk(c, fl, false, nil) }
+				below = func() { hostKeyAsk(fl, false, nil) }
 			case fl.step == stepHostKeyChanged:
-				below = func() { refusalBlock(c, "The SSH host key changed.", fl.report.Detail, fl.fingerprint) }
+				below = func() { refusalBlock("The SSH host key changed.", fl.report.Detail, fl.fingerprint) }
 			case fl.step == stepFailed && fl.teleport != nil:
-				below = func() { a.teleportAsk(c, fl) }
+				below = func() { a.teleportAsk(fl) }
 			case fl.step == stepFailed:
 				hint := fl.kind.Hint()
 				if fl.reason != "" {
 					hint = fl.reason
 				}
-				below = func() { refusalBlock(c, hint, fl.report.Detail, "") }
+				below = func() { refusalBlock(hint, fl.report.Detail, "") }
 			}
-			hopView(c, h, states[i], tlsNote(h), pal.Muted, i == len(route)-1, connectSurfaceWidth-30, below)
+			hopView(h, states[i], tlsNote(h), widgets.MutedColor(), i == len(route)-1, connectSurfaceWidth-30, below)
 		}
 	})
 	if len(care) > 0 {
-		ui.Box(c).Height(14)
-		sectionHeading(c, "Care taken", nil)
-		ui.Column(c).PaddingStart(30).Children(func() { factRows(c, care, fl.changed()) })
+		ui.Box().Style(style.Height(14))
+		sectionHeading("Care taken", nil)
+		ui.Column().Style(style.PaddingStart(30)).Children(func() { factRows(care, fl.changed()) })
 	}
+}
+
+// waitingClock ticks "Waiting 0:42" once a second on the UI clock.
+func waitingClock(since time.Time) {
+	c := ui.Current()
+	elapsed := func() time.Duration { return max(0, c.Now().Sub(since)) }
+	d := elapsed()
+	label := ui.NewSignal("Waiting " + waitedText(d))
+	var cancel func()
+	var tick func()
+	tick = func() {
+		d := elapsed()
+		label.Set("Waiting " + waitedText(d))
+		cancel = c.After(time.Second-d%time.Second, tick)
+	}
+	cancel = c.After(time.Second-d%time.Second, tick)
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+	})
+	ui.Text(label).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.NoShrink(true))
 }
 
 // surfaceFooter is the surface's last bar: what its keys do, or a note,
 // at the left, and the buttons of fl's step.
-func (a *App) surfaceFooter(c *ui.Context, fl *connectFlow) {
-	pal := widgets.PaletteOf(c)
+func (a *App) surfaceFooter(fl *connectFlow) {
 	note := func(text string) {
-		ui.Text(c, text).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Shrink(1)
+		ui.Text(text).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
 	}
 	hint := func(keys, what string) {
-		widgets.Keycap(c, keys)
-		ui.Text(c, what).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Shrink(0).MarginEnd(6)
+		widgets.Keycap(keys)
+		ui.Text(what).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.NoShrink(true), style.MarginEnd(6))
 	}
-	widgets.DialogActions(c, func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(1).MinWidth(0).Clip().Children(func() {
+	widgets.DialogActions(func() {
+		ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Shrink(1), style.MinWidth(0), style.Overflow(style.Clip)).Children(func() {
 			switch fl.step {
 			case stepAgree:
 				hint(keymap.First(keymap.ConfirmDialog), "connect")
@@ -246,82 +328,81 @@ func (a *App) surfaceFooter(c *ui.Context, fl *connectFlow) {
 				note("Also in the notifications")
 			}
 		})
-		ui.Spacer(c)
+		ui.Spacer()
 		switch fl.step {
 		case stepAgree, stepPassword, stepHostKey:
-			if ui.Button(c, "Cancel").Clicked() {
+			ui.Button("Cancel").OnClick(func() {
 				a.cancelFlow(fl)
-			}
+			})
 			action := "Connect"
 			if fl.step == stepHostKey {
-				if ui.Button(c, "Copy Key").Tooltip("Copy the server’s key, to compare it").Clicked() {
+				ui.Button("Copy Key").Tooltip("Copy the server’s key, to compare it").OnClick(func() {
 					a.WriteClipboard(fl.fingerprint)
-				}
+				})
 				action = "Trust and Connect"
 			}
-			if widgets.Activated(c, ui.PrimaryButton(c, action)) {
+			widgets.OnConfirm(ui.PrimaryButton(action), func() {
 				a.answerFlow(fl)
-			}
+			})
 		case stepHostKeyChanged:
-			if ui.Button(c, "Copy").Tooltip("Copy what happened").Clicked() {
+			ui.Button("Copy").Tooltip("Copy what happened").OnClick(func() {
 				a.WriteClipboard(fl.report.Detail)
-			}
-			if widgets.Activated(c, ui.PrimaryButton(c, "Close")) {
+			})
+			widgets.OnConfirm(ui.PrimaryButton("Close"), func() {
 				a.dropFlow(fl)
-			}
+			})
 		case stepChallenge:
-			if ui.Button(c, "Cancel").Clicked() {
+			ui.Button("Cancel").OnClick(func() {
 				a.cancelFlow(fl)
-			}
-			if widgets.Activated(c, ui.PrimaryButton(c, "Continue")) {
+			})
+			widgets.OnConfirm(ui.PrimaryButton("Continue"), func() {
 				fl.answerPrompt()
-			}
+			})
 		case stepConnecting:
 			if fl.prompt != nil {
-				ui.Text(c, "Waiting "+waitedText(a.now.Sub(fl.prompt.since))).FontSize(widgets.TextSmall).TextColor(pal.Muted).Shrink(0)
+				waitingClock(fl.prompt.since)
 			}
 			link := ""
 			if fl.prompt != nil {
 				link = widgets.FirstLink(fl.prompt.Instruction)
 			}
-			if ui.Button(c, "Stop").Tooltip("Stop connecting").Clicked() {
+			ui.Button("Stop").Tooltip("Stop connecting").OnClick(func() {
 				a.cancelFlow(fl)
-			}
-			if link != "" && widgets.Activated(c, ui.PrimaryButton(c, "Open Page").Tooltip(link)) {
-				a.openLink(link)
+			})
+			if link != "" {
+				widgets.OnConfirm(ui.PrimaryButton("Open Page").Tooltip(link), func() {
+					a.openLink(link)
+				})
 			}
 		case stepFailed:
 			if fl.teleport != nil {
-				a.teleportButtons(c, fl)
+				a.teleportButtons(fl)
 				break
 			}
-			if ui.Button(c, "Copy").Tooltip("Copy the error").Clicked() {
+			ui.Button("Copy").Tooltip("Copy the error").OnClick(func() {
 				a.WriteClipboard(fl.report.Detail)
-			}
+			})
 			edit, retry := func() { a.editFlow(fl) }, func() { a.retryFlow(fl) }
 			main, mainDo, other, otherDo := "Edit Connection", edit, "Retry", retry
 			if retryFirst(fl.kind) {
 				main, mainDo, other, otherDo = other, otherDo, main, mainDo
 			}
-			if ui.Button(c, other).Clicked() {
+			ui.Button(other).OnClick(func() {
 				otherDo()
-			}
-			if widgets.Activated(c, ui.PrimaryButton(c, main)) {
-				mainDo()
-			}
+			})
+			widgets.OnConfirm(ui.PrimaryButton(main), mainDo)
 		}
 	})
 }
 
 // factRows lists rows of what the user agrees to, a label and a value
 // each.
-func factRows(c *ui.Context, rows []agreementRow, quiet bool) {
-	pal := widgets.PaletteOf(c)
-	ui.Column(c).Gap(3).Margin(6, 0, 0, 0).Children(func() {
+func factRows(rows []agreementRow, quiet bool) {
+	ui.Column().Style(style.Gap(3), style.Margin(6, 0, 0, 0)).Children(func() {
 		for _, d := range rows {
-			ui.Row(c).Gap(10).AlignItems(ui.Start).Children(func() {
-				ui.Text(c, d.Label).FontSize(widgets.TextSmall).Width(130).Shrink(0).TextColor(pal.Muted)
-				ui.Row(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Start).Children(func() { factValue(c, d, quiet) })
+			ui.Row().Style(style.Gap(10), style.Align(style.Start)).Children(func() {
+				ui.Text(d.Label).Style(style.FontSize(widgets.TextSmall), style.Width(130), style.NoShrink(true), style.TextColor(widgets.MutedColor()))
+				ui.Row().Style(style.Gap(6), style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Align(style.Start)).Children(func() { factValue(d, quiet) })
 			})
 		}
 	})
@@ -329,13 +410,12 @@ func factRows(c *ui.Context, rows []agreementRow, quiet bool) {
 
 // factRowsNarrow lists rows as factRows does, for a narrow column: each
 // label over its value.
-func factRowsNarrow(c *ui.Context, rows []agreementRow, quiet bool) {
-	pal := widgets.PaletteOf(c)
-	ui.Column(c).Gap(4).Margin(6, 0, 0, 0).Children(func() {
+func factRowsNarrow(rows []agreementRow, quiet bool) {
+	ui.Column().Style(style.Gap(4), style.Margin(6, 0, 0, 0)).Children(func() {
 		for _, d := range rows {
-			ui.Column(c).Gap(1).Children(func() {
-				ui.Text(c, d.Label).FontSize(widgets.TextMeta).TextColor(pal.Muted)
-				ui.Row(c).Gap(6).AlignItems(ui.Start).Wrap().Children(func() { factValue(c, d, quiet) })
+			ui.Column().Style(style.Gap(1)).Children(func() {
+				ui.Text(d.Label).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
+				ui.Row().Style(style.Gap(6), style.Align(style.Start), style.Wrap(true)).Children(func() { factValue(d, quiet) })
 			})
 		}
 	})
@@ -343,95 +423,93 @@ func factRowsNarrow(c *ui.Context, rows []agreementRow, quiet bool) {
 
 // factValue is a fact row's value: bold and said to be changed when it
 // changed, which a color alone would not tell everyone; when quiet, muted.
-func factValue(c *ui.Context, d agreementRow, quiet bool) {
-	t := c.Theme()
-	value := ui.Text(c, d.Value).FontSize(widgets.TextSmall).Shrink(1).Selectable()
+func factValue(d agreementRow, quiet bool) {
+	value := ui.Text(d.Value).Style(style.FontSize(widgets.TextSmall), style.Shrink(1)).Selectable()
 	switch {
 	case d.Changed:
-		value.FontWeight(600)
-		ui.Text(c, "changed").FontSize(widgets.TextMeta).FontWeight(600).TextColor(t.Warning).
-			Padding(0, 6).Radius(widgets.RadiusSmall).Background(widgets.TintNotice(t.Warning)).Shrink(0)
+		value.Style(style.FontWeight(600))
+		ui.Text("changed").Style(style.FontSize(widgets.TextMeta), style.FontWeight(600), style.TextColor(style.Palette.Warning), style.Padding(0, 6), style.Radius(widgets.RadiusSmall), style.Background(widgets.TintNotice(style.Palette.
+			Warning)), style.NoShrink(true))
 	case quiet:
-		value.TextColor(widgets.PaletteOf(c).Muted)
+		value.Style(style.TextColor(widgets.MutedColor()))
 	}
 }
 
 // askBox is the box a question sits in under its hop.
-func askBox(c *ui.Context, fn func()) ui.Element {
-	return ui.Column(c).Margin(8, 0, 0, 0).Padding(10, 12).Gap(6).Radius(widgets.RadiusMedium).
-		Background(widgets.TintNotice(c.Theme().Accent)).Children(fn)
+func askBox(fn func()) ui.Element {
+	return ui.Column().Style(style.Margin(8, 0, 0, 0), style.Padding(10, 12), style.Gap(6), style.Radius(widgets.RadiusMedium), style.Background(widgets.TintNotice(style.Palette.
+		Accent))).Children(fn)
 }
 
 // passwordAsk asks fl's password under its hop, note under the field;
-// it reports whether it was submitted.
-func passwordAsk(c *ui.Context, fl *connectFlow, note string) bool {
-	submitted := false
-	askBox(c, func() {
-		submitted = passwordFields(c, fl, 0, func(label string) {
-			ui.Text(c, label).FontSize(widgets.TextSmall).FontWeight(500)
-		})
+// submitting with Enter runs onSubmit.
+func passwordAsk(fl *connectFlow, note string, onSubmit func()) {
+	askBox(func() {
+		passwordFields(fl, 0, func(label string) {
+			ui.Text(label).Style(style.FontSize(widgets.TextSmall), style.FontWeight(500))
+		}, onSubmit)
 		if note != "" {
-			ui.Text(c, note).FontSize(widgets.TextSmall).TextColor(widgets.PaletteOf(c).Muted)
+			ui.Text(note).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		}
 	})
-	return submitted
 }
 
 // passwordFields asks fl's password wherever it is asked: that the
 // keychain lost it, title drawn with the field's label, the field, at
 // most maxWidth wide when not 0, and the offer to keep it, which shows
-// whenever it would be kept. It reports whether it was submitted.
-func passwordFields(c *ui.Context, fl *connectFlow, maxWidth float32, title func(label string)) bool {
+// whenever it would be kept. Submitting with Enter runs onSubmit.
+func passwordFields(fl *connectFlow, maxWidth float32, title func(label string), onSubmit func()) {
 	label := "Password for " + cmp.Or(fl.cfg.User, fl.cfg.Name)
 	if fl.offerKeep {
-		ui.Text(c, "The keychain no longer has this password.").FontSize(widgets.TextSmall).FontWeight(600)
+		ui.Text("The keychain no longer has this password.").Style(style.FontSize(widgets.TextSmall), style.FontWeight(600))
 	}
 	title(label)
-	in := ui.TextInput(c.Key(fmt.Sprintf("password-%p", fl)), &fl.password).Password().AutoFocus().Label(label)
+	in := ui.TextInput(bindValue(&fl.bind, &fl.password, nil)).Password(true).OnSubmit(func() {
+		if onSubmit != nil {
+			onSubmit()
+		}
+	}).Key(fmt.Sprintf("password-%p", fl)).AutoFocus().Label(label)
 	if maxWidth > 0 {
-		in.MaxWidth(maxWidth)
+		in.Style(style.MaxWidth(maxWidth))
 	}
 	if fl.offerKeep {
-		ui.Checkbox(c, &fl.keep, "Keep it in the system keychain")
+		ui.Checkbox(bindValue(&fl.bind, &fl.keep, nil), "Keep it in the system keychain")
 	}
-	return in.Submitted()
 }
 
 // hostKeyAsk shows the key of the SSH server fl met for the first time,
 // to compare, short in the sheet's narrow panel, with buttons under it
 // when buttons is set.
-func hostKeyAsk(c *ui.Context, fl *connectFlow, short bool, buttons func()) {
-	askBox(c, func() {
+func hostKeyAsk(fl *connectFlow, short bool, buttons func()) {
+	askBox(func() {
 		if short {
-			ui.Row(c).Gap(4).Wrap().Children(func() {
-				ui.Text(c, "First time here.").FontSize(widgets.TextSmall).FontWeight(600)
-				ui.Text(c, "Compare its key:").FontSize(widgets.TextSmall)
+			ui.Row().Style(style.Gap(4), style.Wrap(true)).Children(func() {
+				ui.Text("First time here.").Style(style.FontSize(widgets.TextSmall), style.FontWeight(600))
+				ui.Text("Compare its key:").Style(style.FontSize(widgets.TextSmall))
 			})
 		} else {
-			ui.Text(c, "First time connecting to this SSH server.").FontWeight(600)
-			ui.Text(c, "Compare its key with one you got from its administrator:").FontSize(widgets.TextSmall)
+			ui.Text("First time connecting to this SSH server.").Style(style.FontWeight(600))
+			ui.Text("Compare its key with one you got from its administrator:").Style(style.FontSize(widgets.TextSmall))
 		}
-		ui.Text(c, fl.fingerprint).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Selectable()
+		ui.Text(fl.fingerprint).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall)).Selectable()
 		if buttons != nil {
-			ui.Row(c).Gap(6).Margin(2, 0, 0, 0).Children(buttons)
+			ui.Row().Style(style.Gap(6), style.Margin(2, 0, 0, 0)).Children(buttons)
 		}
 	})
 }
 
 // refusalBlock says under a hop why it failed: hint in bold, then text,
 // as the error or the refusal said it, and mono, a key to compare.
-func refusalBlock(c *ui.Context, hint, text, mono string) {
-	t := c.Theme()
-	pal := widgets.PaletteOf(c)
-	ui.Column(c).Margin(8, 0, 0, 0).Padding(10, 12).Gap(4).Radius(widgets.RadiusMedium).Background(widgets.TintNotice(t.Danger)).Children(func() {
+func refusalBlock(hint, text, mono string) {
+	ui.Column().Style(style.Margin(8, 0, 0, 0), style.Padding(10, 12), style.Gap(4), style.Radius(widgets.RadiusMedium), style.Background(widgets.TintNotice(style.Palette.Danger))).Children(func() {
 		if hint != "" {
-			ui.Text(c, hint).FontSize(widgets.TextSmall).FontWeight(600)
+			ui.Text(hint).Style(style.FontSize(widgets.TextSmall), style.FontWeight(600))
 		}
 		if mono != "" {
-			ui.Text(c, text).FontSize(widgets.TextSmall).Selectable()
-			ui.Text(c, mono).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(t.Danger).Selectable()
+			ui.Text(text).Style(style.FontSize(widgets.TextSmall)).Selectable()
+			ui.Text(mono).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextMeta), style.TextColor(style.Palette.Danger)).Selectable()
 			return
 		}
-		ui.Text(c, text).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(pal.Muted).Selectable()
+		ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor())).Selectable()
 	})
 }

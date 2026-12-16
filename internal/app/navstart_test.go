@@ -108,8 +108,8 @@ func TestChosenGroupIsAsQuietAsAFilesHeading(t *testing.T) {
 	choose := func(text string) {
 		t.Helper()
 		r := row(text)
-		tt.Press(r.X+2, r.Y+r.H/2)
-		tt.Release(r.X+2, r.Y+r.H/2)
+		tt.Press(ui.Point{X: r.X + 2, Y: r.Y + r.H/2}, 0)
+		tt.Release(ui.Point{X: r.X + 2, Y: r.Y + r.H/2})
 		tt.Frame()
 		tt.Advance(time.Second)
 		tt.Frame()
@@ -164,7 +164,7 @@ func TestTheTreeFollowsTheFiles(t *testing.T) {
 	}
 	// A file's heading closed, the tree comes up by its rows.
 	conns := y("Connections")
-	a.nav.files.tree.Open.Remove(navNode{kind: nodeQueries, projectDir: a.projects[0].Dir})
+	a.nav.files.open.Delete(navNode{kind: nodeQueries, projectDir: a.projects[0].Dir})
 	tt.Frame()
 	tt.Frame()
 	if got := y("Connections"); conns-got != 2*navRowHeight {

@@ -11,6 +11,7 @@ import (
 	"dgopher/internal/settings"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,7 +21,7 @@ const cloudMarkLabel = "Cloud access on"
 
 // cloudOptIn is the question before a DuckDB file may read cloud storage.
 type cloudOptIn struct {
-	open bool
+	open *ui.Signal[bool]
 	cn   *connection.Conn
 }
 
@@ -59,7 +60,7 @@ func (a *App) CloudAccessFile(cn *connection.Conn) (string, bool) {
 // for another connection, or one already allowed.
 func (a *App) AskCloudAccess(cn *connection.Conn) {
 	if file, on := a.CloudAccessFile(cn); file != "" && !on {
-		a.dialogSlots.cloudOptIn = &cloudOptIn{open: true, cn: cn}
+		a.dialogSlots.cloudOptIn.Set(&cloudOptIn{open: ui.NewSignal(true), cn: cn})
 	}
 }
 
@@ -81,6 +82,7 @@ func (a *App) setCloudAccess(cn *connection.Conn, on bool) {
 			changed = a.settings.RemoveCloudAccess(file)
 		}
 		if changed {
+			a.notifySettingsChanged()
 			a.SaveSettings()
 		}
 	}
@@ -117,43 +119,47 @@ func (a *App) openOnFile(path string) []*connection.Conn {
 	return out
 }
 
-// draw builds the question of AskCloudAccess: the file, what it
+// view mounts the question of AskCloudAccess: the file, what it
 // will read and who signs it, and where the choice is kept. Cancel has
 // the focus, so Enter does not grant it.
-func (x *cloudOptIn) draw(a *App, c *ui.Context) bool {
-	t := c.Theme()
-	pal := widgets.PaletteOf(c)
+func (x *cloudOptIn) view(a *App) *ui.Signal[bool] {
 	file, _ := duckDBFile(x.cn)
 	if abs, err := filepath.Abs(db.ExpandPath(file)); err == nil {
 		file = abs
 	}
 	title := "Allow cloud access for " + filepath.Base(file) + "?"
-	widgets.Dialog(c, &x.open, widgets.DialogMedium, func(panel ui.Element) {
+	widgets.Dialog(x.open, widgets.DialogMedium, func(panel ui.Element) {
 		panel.Role(ui.RoleAlertDialog).Label(title)
-		widgets.DialogBody(c, func() {
-			widgets.DialogTitle(c, title)
-			ui.Text(c, file).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Padding(7, 10).Radius(widgets.RadiusLarge).
-				Background(pal.EditorBg).Border(1, t.Border).Selectable()
-			ui.Row(c).Gap(8).AlignItems(ui.Start).Padding(10, 12).Radius(widgets.RadiusLarge).
-				Background(widgets.TintNotice(t.Warning)).Border(1, t.Warning.Alpha(0.3)).Children(func() {
-				ui.Icon(c, widgets.IconAlert).TextColor(t.Warning).FontSize(widgets.IconMedium)
-				ui.Text(c, cloudReadsText(credentialNames(x.cn))).Grow(1).Shrink(1)
+		widgets.DialogBody(func() {
+			widgets.DialogTitle(title)
+			ui.Text(file).Style(
+				s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall),
+				s.Padding(7, 10), s.Radius(widgets.RadiusLarge),
+				s.Background(widgets.EditorBgColor()), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+			).Selectable()
+			ui.Row().Style(
+				s.Gap(8), s.Align(s.Start), s.Padding(10, 12), s.Radius(widgets.RadiusLarge),
+				s.Background(widgets.TintNotice(s.Palette.Warning)),
+				s.BorderWidth(1), s.BorderColor(s.Palette.Warning.Alpha(0.3)),
+			).Children(func() {
+				ui.Icon(widgets.IconAlert).Style(s.TextColor(s.Palette.Warning), s.FontSize(widgets.IconMedium))
+				ui.Text(cloudReadsText(credentialNames(x.cn))).Style(s.Grow(1), s.Shrink(1))
 			})
-			ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-				ui.Icon(c, widgets.IconInfo).TextColor(pal.Muted).FontSize(widgets.IconMedium)
-				ui.Text(c, "Kept in your own settings for this file only, never in the project. Turn it off from the connection's menu.").
-					TextColor(pal.Muted).Grow(1).Shrink(1)
+			ui.Row().Style(s.Gap(8), s.Align(s.Start)).Children(func() {
+				ui.Icon(widgets.IconInfo).Style(s.TextColor(widgets.MutedColor()), s.FontSize(widgets.IconMedium))
+				ui.Text("Kept in your own settings for this file only, never in the project. Turn it off from the connection's menu.").
+					Style(s.TextColor(widgets.MutedColor()), s.Grow(1), s.Shrink(1))
 			})
 		})
-		widgets.DialogActions(c, func() {
-			ui.Spacer(c)
-			if ui.Button(c, "Cancel").AutoFocus().Clicked() {
-				x.open = false
-			}
-			if widgets.Activated(c, ui.PrimaryButton(c, "Allow and Reconnect")) {
-				x.open = false
+		widgets.DialogActions(func() {
+			ui.Spacer()
+			ui.Button("Cancel").AutoFocus().OnClick(func() {
+				x.open.Set(false)
+			})
+			widgets.OnConfirm(ui.PrimaryButton("Allow and Reconnect"), func() {
+				x.open.Set(false)
 				a.setCloudAccess(x.cn, true)
-			}
+			})
 		})
 	})
 	return x.open
@@ -188,12 +194,15 @@ func cloudReadsText(names []string) string {
 
 // cloudMark is the cloud at the end of the row of a DuckDB file allowed
 // to read cloud storage.
-func (a *App) cloudMark(c *ui.Context, cn *connection.Conn) {
-	if file, on := a.CloudAccessFile(cn); file == "" || !on {
-		return
-	}
-	ui.Icon(c, widgets.IconCloud).TextColor(widgets.PaletteOf(c).Muted).FontSize(widgets.IconSmall).
-		Label(cloudMarkLabel).Tooltip(cloudMarkLabel + " · turn off in its menu")
+func (a *App) cloudMark(cn *connection.Conn) {
+	ui.Show(func() bool {
+		a.settingsVer.Get()
+		file, on := a.CloudAccessFile(cn)
+		return file != "" && on
+	}, func() {
+		ui.Icon(widgets.IconCloud).Style(s.TextColor(widgets.MutedColor()), s.FontSize(widgets.IconSmall)).
+			Label(cloudMarkLabel).Tooltip(cloudMarkLabel + " · turn off in its menu")
+	})
 }
 
 // cloudAccessItem is the menu item of a DuckDB file's connection that
@@ -208,11 +217,11 @@ func (a *App) cloudAccessItem(m *ui.Menu, cn *connection.Conn) {
 	if on {
 		item.Trailing("on for this file")
 	}
-	if item.Chosen() {
+	item.OnClick(func() {
 		if on {
 			a.setCloudAccess(cn, false)
 		} else {
 			a.AskCloudAccess(cn)
 		}
-	}
+	})
 }

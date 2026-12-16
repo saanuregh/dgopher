@@ -17,6 +17,7 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -24,34 +25,36 @@ import (
 // same database or another, of any engine, and makes the other's as the
 // first's: the source's rows are the ones kept.
 type rowCompareDialog struct {
-	open                          bool
+	open                          *ui.Signal[bool]
 	from                          *connection.Conn
 	fromDB, fromSchema, fromTable string
 
 	target targetPicker
-	table  string
+	table  *ui.Signal[string]
 
-	running  bool
+	running  *ui.Signal[bool]
 	cancel   context.CancelFunc
-	progress string // what the comparison or the sync is doing
-	err      string
+	progress *ui.Signal[string] // what the comparison or the sync is doing
+	err      *ui.Signal[string]
 
-	result *db.RowComparison
+	result    *db.RowComparison
+	resultVer *ui.Signal[uint64]
 	// to, toDB, toSchema and toTable are the table result compared with.
 	to                      *connection.Conn
 	toDB, toSchema, toTable string
 	masked                  []bool // by the result's columns
-	list                    ui.ListState
 
-	add, update, remove bool
-	applied             string // what the last sync did
+	add, update, remove *ui.Signal[bool]
+	applied             *ui.Signal[string] // what the last sync did
 	dismiss             widgets.DismissGuard
 }
+
+func (x *rowCompareDialog) keepAlive() bool { return x.running.Get() }
 
 // inputs are what the user chose in the dialog (DismissGuard): the table
 // compared with, when not the source's name, and what a sync does.
 func (x *rowCompareDialog) inputs(a *App) any {
-	table := x.table
+	table := x.table.Peek()
 	if table == x.fromTable {
 		table = ""
 	}
@@ -59,38 +62,65 @@ func (x *rowCompareDialog) inputs(a *App) any {
 		target              [3]string
 		table               string
 		add, update, remove bool
-	}{x.target.chosen(a), table, x.add, x.update, x.remove}
+	}{x.target.chosen(a), table, x.add.Peek(), x.update.Peek(), x.remove.Peek()}
 }
 
 func (a *App) openRowCompare(cn *connection.Conn, database string, obj db.Object) {
-	a.dialogSlots.rowCompare = &rowCompareDialog{open: true, from: cn, fromDB: database, fromSchema: obj.Schema, fromTable: obj.Name, add: true, update: true}
+	x := &rowCompareDialog{
+		open:       ui.NewSignal(true),
+		from:       cn,
+		fromDB:     database,
+		fromSchema: obj.Schema,
+		fromTable:  obj.Name,
+		table:      ui.NewSignal(""),
+		running:    ui.NewSignal(false),
+		progress:   ui.NewSignal(""),
+		err:        ui.NewSignal(""),
+		resultVer:  ui.NewSignal[uint64](0),
+		add:        ui.NewSignal(true),
+		update:     ui.NewSignal(true),
+		remove:     ui.NewSignal(false),
+		applied:    ui.NewSignal(""),
+	}
+	x.target.ensure()
+	a.dialogSlots.rowCompare.Set(x)
 }
 
 // startCompare compares the source's rows with the table chosen.
 func (a *App) startCompare(x *rowCompareDialog) {
-	to := x.target.conn(a)
+	to := x.target.connPeek(a)
+	toDB, toSchema, toTable := x.target.database.Peek(), x.target.schema.Peek(), x.table.Peek()
 	switch {
-	case to == nil || x.target.schema == "" || x.table == "":
-		x.err = "Choose the table to compare with."
+	case to == nil || toSchema == "" || toTable == "":
+		x.err.Set("Choose the table to compare with.")
 		return
 	case to.DB() == nil:
-		x.err = to.Config.Name + " is not connected."
+		x.err.Set(to.Config.Name + " is not connected.")
 		return
-	case to == x.from && x.target.database == x.fromDB && x.target.schema == x.fromSchema && x.table == x.fromTable:
-		x.err = "Choose another table: this one is the source."
+	case to == x.from && toDB == x.fromDB && toSchema == x.fromSchema && toTable == x.fromTable:
+		x.err.Set("Choose another table: this one is the source.")
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	x.running, x.cancel, x.progress, x.err, x.result, x.applied = true, cancel, "Reading the rows…", "", nil, ""
+	x.running.Set(true)
+	x.cancel = cancel
+	x.progress.Set("Reading the rows…")
+	x.err.Set("")
+	x.result = nil
+	x.resultVer.Set(x.resultVer.Peek() + 1)
+	x.applied.Set("")
 	x.dismiss.Used()
-	from, toDB, toSchema, toTable := x.from, x.target.database, x.target.schema, x.table
+	from := x.from
 	fromCfg, toCfg := from.Config, to.Config
 	fromPool, toPool := from.PoolFor(x.fromDB), to.PoolFor(toDB)
 	source := db.CompareTable{Schema: x.fromSchema, Table: x.fromTable}
 	target := db.CompareTable{Schema: toSchema, Table: toTable}
 	show := a.Settings().ShowSensitive
 	begun := time.Now()
-	host.BackgroundResetOnPanic(a, func() { x.running, x.cancel = false, nil }, func() func() {
+	host.BackgroundResetOnPanic(a, func() {
+		x.running.Set(false)
+		x.cancel = nil
+	}, func() func() {
 		defer cancel()
 		var r *db.RowComparison
 		var err error
@@ -100,7 +130,7 @@ func (a *App) startCompare(x *rowCompareDialog) {
 			if target.DB, err = toPool(ctx); err == nil {
 				started := time.Now()
 				r, err = db.CompareRows(ctx, source, target, func(n int64) {
-					a.Post(func() { x.progress = widgets.HumanCount(n) + " rows read…" })
+					a.Post(func() { x.progress.Set(widgets.HumanCount(n) + " rows read…") })
 				})
 				compared = true
 				took = time.Since(started)
@@ -120,10 +150,11 @@ func (a *App) startCompare(x *rowCompareDialog) {
 			a.recordCompareRead(&toCfg, toDB, targetName, sourceName+" of "+fromCfg.Name, targetRows, took, err)
 		}
 		return func() {
-			x.running, x.cancel = false, nil
+			x.running.Set(false)
+			x.cancel = nil
 			what := x.fromTable + " and " + toTable + " of " + toCfg.Name
 			if err != nil {
-				x.err = err.Error()
+				x.err.Set(err.Error())
 				if !canceled {
 					a.Notify(host.Notice{Started: begun, Title: "Compare failed", Body: what + "\n" + host.NoticeError(err.Error())})
 				}
@@ -137,6 +168,7 @@ func (a *App) startCompare(x *rowCompareDialog) {
 			for i := range x.masked {
 				x.masked[i] = from[i] || into[i]
 			}
+			x.resultVer.Set(x.resultVer.Peek() + 1)
 		}
 	})
 }
@@ -154,7 +186,7 @@ func (a *App) recordCompareRead(cfg *db.Config, database, table, other string, r
 // hides masked, to show and audit; hides says whether any was.
 func (x *rowCompareDialog) syncStatements() (stmts, shown []db.Statement, hides bool, err error) {
 	r := x.result
-	changes := r.Changes(x.add, x.update, x.remove)
+	changes := r.Changes(x.add.Peek(), x.update.Peek(), x.remove.Peek())
 	if stmts, err = r.Target.Statements(changes); err != nil {
 		return nil, nil, false, err
 	}
@@ -213,11 +245,11 @@ func (a *App) openSyncSQL(x *rowCompareDialog) {
 	stmts, _, hides, err := x.syncStatements()
 	switch {
 	case err != nil:
-		x.err = err.Error()
+		x.err.Set(err.Error())
 		return
 	case hides:
 		// The editor's file is the project's.
-		x.err = "The changes hold values the grid hides, which an editor's file would keep: apply them from here."
+		x.err.Set("The changes hold values the grid hides, which an editor's file would keep: apply them from here.")
 		return
 	}
 	var b strings.Builder
@@ -226,7 +258,8 @@ func (a *App) openSyncSQL(x *rowCompareDialog) {
 		b.WriteByte('\n')
 	}
 	a.NewQueryTab(x.to, x.toDB, b.String())
-	x.open = false
+	x.dismiss.AllowClose()
+	x.open.Set(false)
 }
 
 // startSync makes the target's rows as the source's, in one transaction,
@@ -234,11 +267,11 @@ func (a *App) openSyncSQL(x *rowCompareDialog) {
 func (a *App) startSync(x *rowCompareDialog) {
 	stmts, shown, _, err := x.syncStatements()
 	if err != nil {
-		x.err = err.Error()
+		x.err.Set(err.Error())
 		return
 	}
 	if len(stmts) == 0 {
-		x.err = "Choose what to change."
+		x.err.Set("Choose what to change.")
 		return
 	}
 	to, cfg := x.to, x.to.Config
@@ -261,7 +294,7 @@ func (a *App) startSync(x *rowCompareDialog) {
 	v := safety.ReviewSQL(&cfg, safety.Analyze(&cfg, sample))
 	if v.Blocked != "" {
 		a.RecordBlocked(to, v.Blocked, preview)
-		x.err = v.Blocked
+		x.err.Set(v.Blocked)
 		return
 	}
 	v.Reasons = append([]string{widgets.OneRowEach}, v.Reasons...)
@@ -279,15 +312,21 @@ func (a *App) startSync(x *rowCompareDialog) {
 // runSync applies the statements, auditing each as shown.
 func (a *App) runSync(x *rowCompareDialog, stmts, shown []db.Statement) {
 	ctx, cancel := context.WithCancel(context.Background())
-	x.running, x.cancel, x.err = true, cancel, ""
+	x.running.Set(true)
+	x.cancel = cancel
+	x.err.Set("")
 	x.dismiss.Used()
-	x.progress = fmt.Sprintf("Applying %s change%s…", widgets.HumanCount(int64(len(stmts))), widgets.Plural(len(stmts)))
+	x.progress.Set(fmt.Sprintf("Applying %s change%s…", widgets.HumanCount(int64(len(stmts))), widgets.Plural(len(stmts))))
 	pool, cfg, database := x.to.PoolFor(x.toDB), x.to.Config, x.toDB
 	to, toSchema, toTable := x.to, x.toSchema, x.toTable
 	detail := fmt.Sprintf("%s making %s's rows as %s's of %s ", widgets.Count(len(stmts), "change"), x.toTable, x.fromTable, x.from.Config.Name)
 	started := time.Now()
 	job := fmt.Sprintf("Applying %s to %s on %s: stopping it rolls them back, and nothing of it stays.", widgets.Count(len(stmts), "change"), toTable, cfg.Name)
-	stopped := func() { x.running, x.cancel, x.err = false, nil, "The sync stopped on an internal error." }
+	stopped := func() {
+		x.running.Set(false)
+		x.cancel = nil
+		x.err.Set("The sync stopped on an internal error.")
+	}
 	host.RunJob(a, to, job, cancel, stopped, func() func() {
 		defer cancel()
 		d, err := pool(ctx)
@@ -312,94 +351,139 @@ func (a *App) runSync(x *rowCompareDialog, stmts, shown []db.Statement) {
 		}
 		a.Record(&cfg, ev)
 		return func() {
-			x.running, x.cancel = false, nil
+			x.running.Set(false)
+			x.cancel = nil
 			if err != nil {
-				x.err = err.Error()
+				x.err.Set(err.Error())
 				a.Notify(host.Notice{Started: started, Title: "Sync failed", Body: x.toTable})
 				return
 			}
 			done := fmt.Sprintf("Applied %s change%s to %s.", widgets.HumanCount(int64(len(stmts))), widgets.Plural(len(stmts)), x.toTable)
 			a.Notify(host.Notice{Started: started, Title: "Rows synced", Body: done})
 			a.reloadTableTabs(to, toSchema, toTable)
-			if a.dialogSlots.rowCompare != x {
+			if a.dialogSlots.rowCompare.Peek() != x {
 				return // closed meanwhile
 			}
 			// The tables as they are now.
 			a.startCompare(x)
-			x.applied = done
+			x.applied.Set(done)
 		}
 	})
 }
 
-func (x *rowCompareDialog) draw(a *App, c *ui.Context) bool {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	_, winH := c.Size()
-	dlg := widgets.Modal(c, &x.open, widgets.DialogLarge, func() {
-		ui.Column(c).MaxHeight(winH - 80).Gap(12).Children(func() {
-			widgets.DialogTitle(c, "Compare the Rows of "+x.fromSchema+"."+x.fromTable+" · "+x.from.Config.Name).SingleLine()
-			ui.Form(c, func() {
-				to := x.target.fields(c, a, "With", x.running)
-				if x.result != nil && (to != x.to || x.target.database != x.toDB || x.target.schema != x.toSchema || x.table != x.toTable) {
-					x.result = nil // of another table than the one chosen now
+func (x *rowCompareDialog) view(a *App) *ui.Signal[bool] {
+	c := ui.Current()
+	size := c.Size()
+	type targetKey struct {
+		to     *connection.Conn
+		db     string
+		schema string
+		table  string
+	}
+	ui.Watch(func() targetKey {
+		return targetKey{x.target.conn(a), x.target.database.Get(), x.target.schema.Get(), x.table.Get()}
+	}, func(k, _ targetKey) {
+		if x.result != nil && (k.to != x.to || k.db != x.toDB || k.schema != x.toSchema || k.table != x.toTable) {
+			x.result = nil // of another table than the one chosen now
+			x.resultVer.Set(x.resultVer.Peek() + 1)
+		}
+	})
+	widgets.Modal(x.open, widgets.DialogLarge, func() {
+		ui.Column().Style(style.MaxHeight(func() float32 { return size.Get().Height - 80 }), style.Gap(12)).Children(func() {
+			widgets.DialogTitle("Compare the Rows of " + x.fromSchema + "." + x.fromTable + " · " + x.from.Config.Name).Style(style.SingleLine(true))
+			ui.Form(func() {
+				x.target.fields(a, "With", x.running.Get)
+				type schemaTarget struct {
+					to     *connection.Conn
+					db     string
+					schema string
 				}
-				if to != nil && x.target.schema != "" {
-					objs, ok := to.Objects[connection.SchemaKey{Database: x.target.database, Schema: x.target.schema}]
-					if to.Status == connection.StatusConnected {
-						objs, ok = connection.ObjectsOf(a, to, x.target.database, x.target.schema)
+				ui.DynamicOn(func() schemaTarget {
+					return schemaTarget{x.target.conn(a), x.target.database.Get(), x.target.schema.Get()}
+				}, func(st schemaTarget) {
+					if st.to == nil || st.schema == "" {
+						return
 					}
-					var tables []string
-					for _, o := range objs {
-						if o.Kind == db.KindTable {
-							tables = append(tables, o.Name)
+					tables := func() []string {
+						a.TrackConn(st.to)
+						objs := st.to.Objects[connection.SchemaKey{Database: st.db, Schema: st.schema}]
+						var out []string
+						for _, o := range objs {
+							if o.Kind == db.KindTable {
+								out = append(out, o.Name)
+							}
 						}
+						return out
 					}
-					if x.table != "" && ok && !slices.Contains(tables, x.table) {
-						x.table = ""
-					}
-					if x.table == "" && slices.Contains(tables, x.fromTable) {
-						x.table = x.fromTable
-					}
-					ui.Field(c, "Table", func() {
-						ui.Select(c, &x.table, tables).Label("Table").Disabled(x.running)
+					ui.Watch(func() uint64 { return a.TrackConn(st.to) }, func(_, _ uint64) {
+						objs, ok := st.to.Objects[connection.SchemaKey{Database: st.db, Schema: st.schema}]
+						if st.to.Status == connection.StatusConnected {
+							objs, ok = connection.ObjectsOf(a, st.to, st.db, st.schema)
+						}
+						var list []string
+						for _, o := range objs {
+							if o.Kind == db.KindTable {
+								list = append(list, o.Name)
+							}
+						}
+						cur := x.table.Peek()
+						if cur != "" && ok && !slices.Contains(list, cur) {
+							x.table.Set("")
+							cur = ""
+						}
+						if cur == "" && slices.Contains(list, x.fromTable) {
+							x.table.Set(x.fromTable)
+						}
+					})
+					ui.Field("Table", func() {
+						ui.Select(x.table, tables).Label("Table").Disabled(x.running)
 					}).Description("Rows match by its primary key, over the columns both tables have. Values compare as values: 1.50 and 1.5 are alike, as are a time and the same time in UTC.")
+				})
+			})
+			ui.DynamicOn(x.resultVer.Get, func(uint64) {
+				if x.result != nil {
+					x.rowCompareResult()
 				}
 			})
-			if x.result != nil {
-				x.rowCompareResult(c)
-			}
-			if x.err != "" {
-				ui.Text(c, x.err).TextColor(th.Danger).Selectable()
-			} else if x.applied != "" {
-				ui.Text(c, x.applied).TextColor(pal.Muted)
-			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if x.running {
-					ui.Text(c, x.progress).FontSize(widgets.TextSmall).TextColor(pal.Muted)
+			ui.DynamicOn(func() [2]string { return [2]string{x.err.Get(), x.applied.Get()} }, func(msg [2]string) {
+				if msg[0] != "" {
+					ui.Text(msg[0]).Style(style.TextColor(style.Palette.Danger)).Selectable()
+				} else if msg[1] != "" {
+					ui.Text(msg[1]).Style(style.TextColor(widgets.MutedColor()))
 				}
-				ui.Spacer(c)
-				widgets.DismissButton(c, x.running, true, x.cancel, func() { x.open = false })
-				if x.result == nil {
-					compare := widgets.Appear(ui.PrimaryButton(c.Key("compare"), "Compare"))
-					if widgets.ActivatedUnless(c, compare, widgets.When(x.running, "The comparison is running")) {
-						a.startCompare(x)
+			})
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Show(x.running, func() {
+					ui.Text(x.progress).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				})
+				ui.Spacer()
+				widgets.DismissButton(x.running, true, func() {
+					if x.cancel != nil {
+						x.cancel()
 					}
-					return
-				}
-				if widgets.Clicked(ui.Button(c.Key("again"), "Compare Again"), widgets.When(x.running, "The comparison is running")) {
-					a.startCompare(x)
-				}
-				blocked := x.syncBlocked()
-				if widgets.Clicked(ui.Button(c.Key("sql"), "Open as SQL"), cmp.Or(widgets.When(x.running, "The comparison is running"), blocked)) {
-					a.openSyncSQL(x)
-				}
-				if widgets.Clicked(ui.PrimaryButton(c.Key("apply"), "Apply to "+x.toTable+"…"), cmp.Or(widgets.When(x.running, "The comparison is running"), blocked)) {
-					a.startSync(x)
-				}
+				}, func() { x.open.Set(false) })
+				ui.DynamicOn(x.resultVer.Get, func(uint64) {
+					if x.result == nil {
+						compare := widgets.Appear(ui.PrimaryButton("Compare").Key("compare"))
+						widgets.OnConfirmUnless(compare, func() string {
+							return widgets.When(x.running.Get(), "The comparison is running")
+						}, func() { a.startCompare(x) })
+						return
+					}
+					widgets.OnClick(ui.Button("Compare Again").Key("again"), func() string {
+						return widgets.When(x.running.Get(), "The comparison is running")
+					}, func() { a.startCompare(x) })
+					whySync := func() string {
+						a.TrackConn(x.to)
+						return cmp.Or(widgets.When(x.running.Get(), "The comparison is running"), x.syncBlocked())
+					}
+					widgets.OnClick(ui.Button("Open as SQL").Key("sql"), whySync, func() { a.openSyncSQL(x) })
+					widgets.OnClick(ui.PrimaryButton("Apply to "+x.toTable+"…").Key("apply"), whySync, func() { a.startSync(x) })
+				})
 			})
 		})
 	})
-	x.dismiss.Keep(c, dlg, &x.open, x.inputs(a), x.running)
+	x.dismiss.Keep(x.open, func() any { return x.inputs(a) }, x.running.Peek)
 	return x.open
 }
 
@@ -411,47 +495,49 @@ func (x *rowCompareDialog) onClose(*App) {
 
 // rowCompareResult shows what the comparison found: how many rows of
 // each kind, the differences, and what a sync changes.
-func (x *rowCompareDialog) rowCompareResult(c *ui.Context) {
+func (x *rowCompareDialog) rowCompareResult() {
 	r := x.result
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
 	src, dst := x.fromTable, x.toTable
 	if src == dst {
 		src, dst = "the source", x.toTable+" of "+x.to.Config.Name
 	}
-	ui.Row(c).Gap(16).Children(func() {
+	ui.Row().Style(style.Gap(16)).Children(func() {
 		for _, s := range []struct {
 			n     int64
 			label string
 		}{{r.Same, "alike"}, {r.Changed, "changed"}, {r.OnlyInSource, "only in " + src}, {r.OnlyInTarget, "only in " + dst}} {
-			ui.Text(c, widgets.HumanCount(s.n)+" "+s.label).FontSize(widgets.TextBody)
+			ui.Text(widgets.HumanCount(s.n) + " " + s.label).Style(style.FontSize(widgets.TextBody))
 		}
 	})
 	if len(r.Differences) == 0 {
-		ui.Text(c, "The rows are alike.").TextColor(pal.Muted)
+		ui.Text("The rows are alike.").Style(style.TextColor(widgets.MutedColor()))
 		return
 	}
 	note := "A change shows the target's value, then the source's."
 	if !r.Complete() {
 		note += fmt.Sprintf(" The first %s differences are kept.", widgets.HumanCount(db.DifferenceLimit))
 	}
-	ui.Text(c, note).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-	ui.List(c, &x.list, len(r.Differences), func(i int) {
+	ui.Text(note).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+	indices := make([]int, len(r.Differences))
+	for i := range indices {
+		indices[i] = i
+	}
+	ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
 		d := r.Differences[i]
-		kind, color := "Changed", th.Warning
+		kind, color := "Changed", style.Palette.Warning
 		switch d.Kind {
 		case db.ChangeInsert:
-			kind, color = "Only in "+src, th.Success
+			kind, color = "Only in "+src, style.Palette.Success
 		case db.ChangeDelete:
-			kind, color = "Only in "+dst, th.Danger
+			kind, color = "Only in "+dst, style.Palette.Danger
 		}
-		ui.Row(c).Padding(4, 10).Gap(12).Children(func() {
-			ui.Text(c, kind).FontSize(widgets.TextSmall).TextColor(color).Width(150).SingleLine()
+		ui.Row().Style(style.Padding(4, 10), style.Gap(12)).Children(func() {
+			ui.Text(kind).Style(style.FontSize(widgets.TextSmall), style.TextColor(color), style.Width(150), style.SingleLine(true))
 			row := d.Source
 			if row == nil {
 				row = d.Target
 			}
-			ui.Text(c, x.cellsText(row, r.Key)).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Width(140).SingleLine()
+			ui.Text(x.cellsText(row, r.Key)).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.Width(140), style.SingleLine(true))
 			detail := ""
 			if d.Kind == db.ChangeUpdate {
 				var parts []string
@@ -468,14 +554,14 @@ func (x *rowCompareDialog) rowCompareResult(c *ui.Context) {
 				}
 				detail = x.cellsText(row, rest)
 			}
-			ui.Text(c, detail).Font(widgets.MonoFont).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Grow(1).Shrink(1)
+			ui.Text(detail).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Grow(1), style.Shrink(1))
 		})
-	}).MaxHeight(320).Border(1, th.Border).Radius(widgets.RadiusMedium)
-	ui.Column(c).Gap(4).Children(func() {
-		ui.Text(c, "Make "+dst+" as "+src+":").FontSize(widgets.TextBody)
-		ui.Checkbox(c, &x.add, fmt.Sprintf("Add the %s rows only in %s", widgets.HumanCount(r.OnlyInSource), src)).Disabled(x.running || r.OnlyInSource == 0)
-		ui.Checkbox(c, &x.update, fmt.Sprintf("Update the %s changed rows", widgets.HumanCount(r.Changed))).Disabled(x.running || r.Changed == 0)
-		ui.Checkbox(c, &x.remove, fmt.Sprintf("Delete the %s rows only in %s", widgets.HumanCount(r.OnlyInTarget), dst)).Disabled(x.running || r.OnlyInTarget == 0)
+	}).Style(style.MaxHeight(320), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium))
+	ui.Column().Style(style.Gap(4)).Children(func() {
+		ui.Text("Make " + dst + " as " + src + ":").Style(style.FontSize(widgets.TextBody))
+		ui.Checkbox(x.add, fmt.Sprintf("Add the %s rows only in %s", widgets.HumanCount(r.OnlyInSource), src)).Disabled(func() bool { return x.running.Get() || r.OnlyInSource == 0 })
+		ui.Checkbox(x.update, fmt.Sprintf("Update the %s changed rows", widgets.HumanCount(r.Changed))).Disabled(func() bool { return x.running.Get() || r.Changed == 0 })
+		ui.Checkbox(x.remove, fmt.Sprintf("Delete the %s rows only in %s", widgets.HumanCount(r.OnlyInTarget), dst)).Disabled(func() bool { return x.running.Get() || r.OnlyInTarget == 0 })
 	})
 }
 

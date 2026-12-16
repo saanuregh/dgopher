@@ -26,8 +26,8 @@ func TestRestoredTableSortAndCursorInView(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	g := tb.view.grid
-	if g.SelRow != 80 || g.selCol != 1 || !tt.HasText("row 20") || tt.HasText("row 100") {
-		t.Fatalf("row %d, column %d, texts %q", g.SelRow, g.selCol, tt.Texts())
+	if g.SelRow() != 80 || g.selColPeek() != 1 || !tt.HasText("row 20") || tt.HasText("row 100") {
+		t.Fatalf("row %d, column %d, texts %q", g.SelRow(), g.selColPeek(), tt.Texts())
 	}
 	st := tb.State()
 	if len(st.Sort) != 1 || st.Sort[0] != (SortKey{Column: "id", Desc: true}) || st.Row != 80 || st.Column != "label" {
@@ -37,8 +37,8 @@ func TestRestoredTableSortAndCursorInView(t *testing.T) {
 	far := NewTableTabWith(a, cn, "", obj, PageData, TableState{Row: 500, Column: "gone"})
 	a.AddTab(far)
 	testutil.WaitFor(t, tt, "rows", func() bool { return far.view.src.Rows != nil && !far.view.loading })
-	if far.view.grid.SelRow != 99 || far.view.grid.selCol != 0 {
-		t.Fatalf("row %d, column %d", far.view.grid.SelRow, far.view.grid.selCol)
+	if far.view.grid.SelRow() != 99 || far.view.grid.selColPeek() != 0 {
+		t.Fatalf("row %d, column %d", far.view.grid.SelRow(), far.view.grid.selColPeek())
 	}
 }
 
@@ -67,7 +67,7 @@ func TestRestoredNegativeRowChoosesFirst(t *testing.T) {
 	a.AddTab(tb)
 	testutil.WaitFor(t, tt, "rows", func() bool { return tb.view.src.Rows != nil && !tb.view.loading })
 	tt.Frame()
-	if g := tb.view.grid; g.SelRow != 0 || g.selCol != 1 {
-		t.Fatalf("row %d, column %d", g.SelRow, g.selCol)
+	if g := tb.view.grid; g.SelRow() != 0 || g.selColPeek() != 1 {
+		t.Fatalf("row %d, column %d", g.SelRow(), g.selColPeek())
 	}
 }

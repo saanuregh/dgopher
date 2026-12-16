@@ -34,17 +34,17 @@ func TestScanTimeoutKeepsKeysFound(t *testing.T) {
 	scanTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { scanTimeout = 30 * time.Second })
 	_, tt, _, r := openFake(t, f, db.Staging)
-	testutil.WaitFor(t, tt, "the scan", func() bool { return !r.scanning && (r.scanErr != "" || len(r.keys) > 0) })
-	if !slices.Equal(r.keys, []string{"a", "b", "c"}) || r.cursor.Cursor != 5 || r.scanDone {
-		t.Fatalf("after the timeout: keys %v, cursor %+v, done %v", r.keys, r.cursor, r.scanDone)
+	testutil.WaitFor(t, tt, "the scan", func() bool { return !r.scanning.Peek() && (r.scanErr.Peek() != "" || len(r.keys) > 0) })
+	if !slices.Equal(r.keys, []string{"a", "b", "c"}) || r.cursor.Cursor != 5 || r.scanDone.Peek() {
+		t.Fatalf("after the timeout: keys %v, cursor %+v, done %v", r.keys, r.cursor, r.scanDone.Peek())
 	}
-	if r.scanErr == "" || r.dbsize != 4 {
-		t.Fatalf("error %q, dbsize %d", r.scanErr, r.dbsize)
+	if r.scanErr.Peek() == "" || r.dbsize.Peek() != 4 {
+		t.Fatalf("error %q, dbsize %d", r.scanErr.Peek(), r.dbsize.Peek())
 	}
 	r.scan()
-	testutil.WaitFor(t, tt, "Scan More", func() bool { return !r.scanning && r.scanDone })
-	if !slices.Equal(r.keys, []string{"a", "b", "c", "d"}) || r.scanErr != "" {
-		t.Fatalf("after Scan More: keys %v, error %q", r.keys, r.scanErr)
+	testutil.WaitFor(t, tt, "Scan More", func() bool { return !r.scanning.Peek() && r.scanDone.Peek() })
+	if !slices.Equal(r.keys, []string{"a", "b", "c", "d"}) || r.scanErr.Peek() != "" {
+		t.Fatalf("after Scan More: keys %v, error %q", r.keys, r.scanErr.Peek())
 	}
 }
 
@@ -79,12 +79,12 @@ func TestRescanCancelsInFlightScan(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("initial scan did not start")
 	}
-	if !r.scanning {
+	if !r.scanning.Peek() {
 		t.Fatal("expected initial scan to be in flight")
 	}
 	r.pattern = "new:*"
 	r.rescan()
-	testutil.WaitFor(t, tt, "new scan to finish", func() bool { return !r.scanning && r.scanDone })
+	testutil.WaitFor(t, tt, "new scan to finish", func() bool { return !r.scanning.Peek() && r.scanDone.Peek() })
 	// Wait past the old scan's sleep so any unguarded late callback would land.
 	time.Sleep(350 * time.Millisecond)
 	tt.Frame()

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"dgopher/internal/testutil/sourcetree"
@@ -16,13 +17,14 @@ import (
 // look and the dark one: the toolkit's own differs from one system to the
 // next.
 func TestUnsizedTextIsThirteen(t *testing.T) {
+	ui.TakeTurn(t)
 	for _, dark := range []bool{false, true} {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ApplyTheme(c, "")
-			ui.Column(c).Children(func() {
-				ui.Text(c, "unsized")
-				ui.Text(c, "sized").FontSize(TextBody)
-				ui.Button(c, "pressed")
+		tt := ui.NewTester(func() {
+			ApplyTheme("")
+			ui.Column().Children(func() {
+				ui.Text("unsized")
+				ui.Text("sized").Style(s.FontSize(TextBody))
+				ui.Button("pressed")
 			})
 		}, 300, 200)
 		tt.SetDark(dark)
@@ -32,6 +34,7 @@ func TestUnsizedTextIsThirteen(t *testing.T) {
 		if !okU || !okS || unsized.H != sized.H {
 			t.Errorf("dark %v: unsized text is %v high, text of the body's size %v", dark, unsized.H, sized.H)
 		}
+		tt.Close()
 	}
 }
 

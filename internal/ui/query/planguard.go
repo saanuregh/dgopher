@@ -173,7 +173,8 @@ func (q *Tab) askStep(ctx context.Context, ask *inRunAsk, s safety.Statement, i,
 		q.a.Post(func() {
 			select {
 			case r := <-asked:
-				r.Open, r.Answered = false, true
+				r.Answered = true
+				r.Open.Set(false)
 			default:
 			}
 		})
@@ -199,12 +200,18 @@ func (q *Tab) scanReasons(ctx context.Context, ask *inRunAsk, s safety.Statement
 		return nil
 	}
 	cfg := ask.cfg
-	q.postOpen(func() { q.readingPlan = true })
+	q.postOpen(func() {
+		q.readingPlan = true
+		q.bumpRun()
+	})
 	scans, _, err := largeScans(ctx, ask.sess, s.SQL, float64(ask.scanLimit), func(sql string, took time.Duration, err error) {
 		q.a.Record(&cfg, audit.Event{Kind: audit.KindStatement, Database: ask.database, Statement: sql, Params: s.Shown, Purpose: purposeScanCheck,
 			Rows: -1, DurationMS: took.Milliseconds(), Err: err})
 	}, s.Args...)
-	q.a.Post(func() { q.readingPlan = false })
+	q.a.Post(func() {
+		q.readingPlan = false
+		q.bumpRun()
+	})
 	if err != nil {
 		// A connection made again refuses the statement itself next
 		// (ErrSessionReset), which says why.

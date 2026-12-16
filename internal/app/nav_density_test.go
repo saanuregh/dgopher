@@ -16,12 +16,12 @@ func TestNavigatorRowsAreCompact(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	filesOfEveryKind(t, a)
-	tt := testutil.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1280, 800)
 	if err := tt.Click("Try the sample"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
-	q := a.current.tabs().At(0).(*query.Tab)
+	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.focusedWindow().tabs().Len() == 1 })
+	q := a.focusedWindow().tabs().At(0).(*query.Tab)
 	testutil.WaitFor(t, tt, "the tables", func() bool { return tt.HasText("order_items") && tt.HasText("query-1.sql") })
 	top := func(text string) float32 {
 		t.Helper()
@@ -40,7 +40,7 @@ func TestNavigatorRowsAreCompact(t *testing.T) {
 		t.Errorf("the query file's row is %v high: its connection is not on its line", pitch)
 	}
 	// The row reads as the file and its connection, on one line.
-	row, ok := tt.Access("query-1.sql " + q.Conn.Config.Name)
+	row, ok := tt.AccessNamed("query-1.sql " + q.Conn.Config.Name)
 	if !ok || row.Bounds.H < 23 || row.Bounds.H > 25 {
 		t.Errorf("the query file's row with its connection %s: found %v, %v high, want 24", q.Conn.Config.Name, ok, row.Bounds.H)
 	}
@@ -93,7 +93,7 @@ func TestHeadingCountKeepsItsPlace(t *testing.T) {
 		return r
 	}
 	before := count()
-	tt.Move(heading.X+40, heading.Y+heading.H/2)
+	tt.MoveTo(ui.Point{X: heading.X + 40, Y: heading.Y + heading.H/2})
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()

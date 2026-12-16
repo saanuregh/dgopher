@@ -25,11 +25,11 @@ type designerTab struct {
 	d  *Designer
 }
 
-func (t *designerTab) Title() string                { return t.d.now.Name }
+func (t *designerTab) Title() string                { return t.d.name.Get() }
 func (t *designerTab) Connection() *connection.Conn { return t.cn }
 func (t *designerTab) CloseReason() string          { return "" }
 func (t *designerTab) Close()                       { t.d.Cancel() }
-func (t *designerTab) View(c *ui.Context)           { t.d.View(c) }
+func (t *designerTab) View()                        { t.d.View() }
 
 // designHost is a host with a SQLite file holding a table of two rows.
 func designHost(t *testing.T) (*hosttest.FakeHost, *ui.Tester, *connection.Conn) {
@@ -38,7 +38,7 @@ func designHost(t *testing.T) (*hosttest.FakeHost, *ui.Tester, *connection.Conn)
 	file := filepath.Join(t.TempDir(), "x.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(a.View, 1300, 800)
+	tt := testutil.NewTester(t, a.View, 1300, 800)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, q := range []string{`CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT, price TEXT)`,
@@ -64,12 +64,13 @@ func TestEditStructure(t *testing.T) {
 	d := New(a, cn, "", &design, design, func(made db.TableDesign) { applied = &made })
 	a.AddTab(&designerTab{cn: cn, d: d})
 	tt.Frame()
-	d.now.Columns[1].Name = "name"
-	d.now.Columns[2].Type = "REAL"
+	cols := d.cols.Peek()
+	cols[1].name.Set("name")
+	cols[2].typ.Set("REAL")
 	if err := tt.Click("Add Column"); err != nil {
 		t.Fatal(err)
 	}
-	d.now.Columns[3].Name = "stock"
+	d.cols.Peek()[3].name.Set("stock")
 	tt.Frame()
 	testutil.Snapshot(t, tt, "table-form")
 	if _, err := d.change(); err != nil {
@@ -109,17 +110,21 @@ func TestNewTable(t *testing.T) {
 		t.Fatalf("an untouched design: %q", nt.CloseReason())
 	}
 	d := nt.design
-	d.now.Name = "people"
+	d.name.Set("people")
 	if err := tt.Click("Add Column"); err != nil {
 		t.Fatal(err)
 	}
-	d.now.Columns[1].Name, d.now.Columns[1].Nullable = "email", false
-	d.section = designIndexes
+	c1 := d.cols.Peek()[1]
+	c1.name.Set("email")
+	c1.nullable.Set(false)
+	d.section.Set(designIndexes)
 	tt.Frame()
 	if err := tt.Click("Add Index"); err != nil {
 		t.Fatal(err)
 	}
-	d.now.Indexes[0].Columns, d.now.Indexes[0].Unique = []string{"email"}, true
+	ix0 := d.indexes.Peek()[0]
+	ix0.columns.Set([]string{"email"})
+	ix0.unique.Set(true)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "new-table")
 	if nt.Title() != "people (new)" || nt.CloseReason() == "" {
@@ -152,10 +157,10 @@ func TestModelTableForm(t *testing.T) {
 		Indexes: []db.IndexDesign{{Name: "orders_lower", Columns: []string{"lower(code)"}, Definition: "CREATE INDEX orders_lower ON public.orders USING btree (lower(code))"}}}
 	f := NewModelTableForm(h, db.Postgres, start, func() []string { return []string{"orders"} }, func(string) []string { return []string{"id"} },
 		func(d db.TableDesign) error { saved = append(saved, d); return nil })
-	if !f.d.now.Indexes[0].Read || f.Changed() {
-		t.Fatalf("the form starts %+v", f.d.now)
+	if !f.d.indexes.Peek()[0].base.Read || f.Changed() {
+		t.Fatalf("the form starts %+v", f.d.design())
 	}
-	f.d.now.Columns = append(f.d.now.Columns, db.ColumnDesign{Name: "code", Type: "text", Nullable: true})
+	appendRow(f.d.cols, f.d.newColumnRow(db.ColumnDesign{Name: "code", Type: "text", Nullable: true}))
 	f.d.apply()
 	if len(saved) != 1 || len(saved[0].Columns) != 2 || saved[0].Indexes[0].Definition == "" || f.Changed() {
 		t.Fatalf("saved %+v", saved)
@@ -231,7 +236,74 @@ func TestDesignColumnsAreAGrid(t *testing.T) {
 	}
 	tt.Type("7")
 	tt.Frame()
-	if got := d.now.Columns[0].Default; got != "7" {
+	if got := d.cols.Peek()[0].def.Peek(); got != "7" {
 		t.Errorf("typing in the default's cell left %q", got)
+	}
+}
+
+// Dropping and restoring a column, adding foreign keys and checks, and
+// discarding changes update the form reactively without diagnostics.
+func TestReactiveSectionsAndRestore(t *testing.T) {
+	t.Parallel()
+	a, tt, cn := designHost(t)
+	obj := db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}
+	design, err := db.ReadTableDesign(context.Background(), cn.DB(), obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := New(a, cn, "", &design, design, func(db.TableDesign) {})
+	a.AddTab(&designerTab{cn: cn, d: d})
+	tt.Frame()
+
+	// Drop a column and restore it from the dropped bar.
+	if err := tt.Click("Drop price"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("Restore price") {
+		t.Fatalf("expected Restore price link, texts: %q", tt.Texts())
+	}
+	if err := tt.Click("Restore price"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.HasText("Restore price") {
+		t.Fatalf("Restore price still shown after restore")
+	}
+
+	// Switch to Foreign Keys and Checks sections and add one of each.
+	if err := tt.Click("Foreign Keys"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("Add Foreign Key"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := len(d.fks.Peek()); got != 1 {
+		t.Fatalf("expected 1 foreign key, got %d", got)
+	}
+	if err := tt.Click("Checks"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("Add Check"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := len(d.chks.Peek()); got != 1 {
+		t.Fatalf("expected 1 check, got %d", got)
+	}
+
+	// Discard Changes resets the form.
+	if !d.Changed() {
+		t.Fatal("expected form to report changes before discard")
+	}
+	if err := tt.Click("Discard Changes"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if d.Changed() || len(d.fks.Peek()) != 0 || len(d.chks.Peek()) != 0 {
+		t.Fatalf("discard did not reset form: changed=%v fks=%d chks=%d", d.Changed(), len(d.fks.Peek()), len(d.chks.Peek()))
 	}
 }

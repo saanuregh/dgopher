@@ -21,6 +21,8 @@ import (
 	"dgopher/internal/ui/modelview"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // connIDProblem says why id cannot be cn's ID, "" when it can: an ID is
@@ -111,7 +113,7 @@ func (a *App) askRenameConn(cn *connection.Conn, old, id string, then func()) {
 	}
 	reason += " Its query history and audit log keep " + old + "."
 	name := cn.Config.Name
-	a.closing = &closeRequest{open: true, title: "Change the ID of " + name + " to " + id + "?", reason: reason, action: "Change ID", onClose: func() {
+	a.closing.Set(&closeRequest{open: ui.NewSignal(true), title: "Change the ID of " + name + " to " + id + "?", reason: reason, action: "Change ID", onClose: func() {
 		err := a.renameConn(cn, id)
 		if cn.Config.ID != p.Prefix+id {
 			a.ShowReport(widgets.ErrorReportOf("Could not change the ID of "+name, err))
@@ -121,7 +123,7 @@ func (a *App) askRenameConn(cn *connection.Conn, old, id string, then func()) {
 			a.ShowReport(widgets.ErrorReportOf("Changed the ID of "+name+" to "+id+", not everywhere", err))
 		}
 		a.Post(then)
-	}}
+	}})
 }
 
 // renameConn gives cn the ID id, without the project's prefix, and moves

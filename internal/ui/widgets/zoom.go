@@ -13,43 +13,45 @@ type ZoomSteps struct {
 // pinchStep is how far a pinch goes for a step of zoom.
 const pinchStep = 1.1
 
-// Step returns the step ev zooms by, 1 larger and -1 smaller, and whether
-// ev is a gesture that zooms, even by less than a step.
-func (z *ZoomSteps) Step(ev ui.InputEvent) (step int, took bool) {
-	if ev.Kind != ui.InputZoom {
-		return z.wheel.Step(ev)
-	}
+// Pinch returns the step ev zooms by, 1 larger, -1 smaller, or 0 while the
+// gesture is still accumulating toward a step.
+func (z *ZoomSteps) Pinch(ev ui.Pinch) int {
 	if z.pinch == 0 {
 		z.pinch = 1
 	}
 	z.pinch *= float64(ev.Scale)
+	var step int
 	switch {
 	case z.pinch >= pinchStep:
 		step = 1
 	case z.pinch <= 1/pinchStep:
 		step = -1
 	default:
-		return 0, true
+		return 0
 	}
 	z.pinch = 1
-	return step, true
+	return step
+}
+
+// Scroll returns the step ev zooms by, 1 larger and -1 smaller, and whether
+// ev is a zoom gesture (scrolling with ⌘ held), even by less than a step.
+func (z *ZoomSteps) Scroll(ev ui.ScrollEvent) (step int, took bool) {
+	return z.wheel.Step(ev)
 }
 
 // WheelZoom turns scrolling with ⌘ (Ctrl elsewhere) held into steps of
-// zoom, one for a mouse wheel's notch. Scrolling that comes as
-// pixels, a touchpad's, or a wheel's as GTK reports it on Wayland, takes
-// a step each wheelStep DIPs, which it adds up.
+// zoom, one for a mouse wheel's notch. Precise scrolling in DIPs (such as
+// a touchpad's) takes a step each wheelStep DIPs, which it adds up.
 type WheelZoom struct{ rest float32 }
 
-// wheelStep is how far scrolling by pixels goes for a step: about a
-// notch, which MyGo scrolls by 50 DIPs, and GTK's on Wayland by 75.
+// wheelStep is how far precise scrolling in DIPs goes for one zoom step.
 const wheelStep = 50
 
 // Step returns the step ev zooms by, 1 larger and -1 smaller, and
 // whether ev is scrolling with ⌘ held, which zooms rather than scrolls,
 // even by less than a step.
-func (w *WheelZoom) Step(ev ui.InputEvent) (int, bool) {
-	if ev.Kind != ui.InputScroll || ev.Mods != ui.Cmd {
+func (w *WheelZoom) Step(ev ui.ScrollEvent) (int, bool) {
+	if ev.Mods != ui.Cmd {
 		return 0, false
 	}
 	if ev.Momentum {

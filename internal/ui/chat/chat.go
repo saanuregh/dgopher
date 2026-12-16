@@ -79,63 +79,71 @@ type Chat struct {
 	a Host
 	// provider is the agent's name; ed the editor the chat is about; dir
 	// where the agent works.
-	provider string
+	provider *ui.Signal[string]
 	ed       Editor
 	dir      string
 	// modelID and effort are those chosen, "" for the agent's default.
-	modelID string
-	effort  agent.Effort
+	modelID *ui.Signal[string]
+	effort  *ui.Signal[agent.Effort]
 	// resume is the session of an earlier run of the app that the next
 	// start continues, "" for a new one.
 	resume string
 	// textSent is the editor's text as the last message carried it, nil
-	// before one did in this session; frameCtx what the editor showed as
-	// the frame began.
+	// before one did in this session.
 	textSent *string
-	frameCtx EditorContext
 
 	sess       *agent.Session
+	hasSess    *ui.Signal[bool]
 	sessCtx    context.Context
 	sessCancel context.CancelFunc
-	starting   bool
+	starting   *ui.Signal[bool]
 	// gen counts the sessions started, by which the events of one
 	// stopped are told from the next's.
 	gen      int
-	startErr string
+	startErr *ui.Signal[string]
 	closed   bool
 
 	transcript agent.Transcript
+	// rowsByKey and rows hold the visible conversation rows, updated in place
+	// so streaming chunks do not remake mounted rows or the composer.
+	rowsByKey  map[string]*transcriptRow
+	rows       *ui.Signal[[]*transcriptRow]
+	writingSig *ui.Signal[bool]
 	// sent are the messages sent that the agent did not show back yet,
 	// by their client ID.
 	sent []sentMessage
 	// waiting are the messages typed before the session started.
-	waiting []string
-	running bool
+	waiting []waitingMessage
+	running *ui.Signal[bool]
 	turnAt  time.Time
-	input   string
-	// wantFocus asks the message field to take the keys.
-	wantFocus bool
+	input   *ui.Signal[string]
+	// inputKey remounts the message field only when a prompt chip seeds text
+	// so the caret lands at the end of the seeded prompt.
+	inputKey *ui.Signal[uint64]
+	// focusSeq and focusedSeq carry Focus() requests to the mounted message field.
+	focusSeq   *ui.Signal[uint64]
+	focusedSeq uint64
+	field      ui.Element
+	rootEl     ui.Element
 	// OnHide hides the chat, nil where it cannot be.
 	OnHide func()
-	// fx is the chat's motion; fieldFocused whether the message field
-	// had the keys in the last frame.
-	fx           glow
-	fieldFocused bool
-	picker       modelPicker
+	// fx is the chat's motion.
+	fx     glow
+	picker modelPicker
 	// requests wait for the user: the agent's own asking to run a tool,
 	// and the app's tools asking to run a read.
-	requests []*request
-	notices  []notice
-	model    string
-	cost     float64
+	requests *ui.Signal[[]*request]
+	notices  *ui.Signal[[]notice]
+	model    *ui.Signal[string]
+	cost     *ui.Signal[float64]
 	// expanded are the tool calls and reasoning shown in full, by item.
-	expanded map[string]bool
+	expanded map[string]*ui.Signal[bool]
 	// follow keeps the transcript scrolled to its end as it grows,
 	// until the user scrolls up.
-	scroll   ui.ScrollState
-	follow   bool
-	lastLen  int
-	inputKey int
+	scroll     *ui.ScrollState
+	follow     bool
+	lastLen    int
+	contentVer *ui.Signal[uint64]
 	// allowReads lets the app's read tool run reads on a connection
 	// without asking again, by connection ID, for this chat.
 	allowReads map[string]bool
@@ -159,21 +167,44 @@ type Chat struct {
 	openClient         func(ctx context.Context, provider string) (*agent.Client, string, error)
 }
 
-type sentMessage struct {
-	id, text string
-}
-
-type notice struct {
-	text string
-	err  bool
-}
-
 // New is a chat about an editor with the agent of a provider, working in
 // dir, with the model and effort last chosen for it.
 func New(a Host, ed Editor, provider, dir string) *Chat {
 	sessCtx, sessCancel := context.WithCancel(context.Background())
-	t := &Chat{a: a, ed: ed, dir: dir, sessCtx: sessCtx, sessCancel: sessCancel, expanded: map[string]bool{}, follow: true, allowReads: map[string]bool{}, connecting: map[string]*connectAsk{}, fx: newGlow(),
-		idPrefix: fmt.Sprintf("dgopher-%08x-", rand.Uint32()), openClient: OpenClient}
+	t := &Chat{
+		a:          a,
+		ed:         ed,
+		dir:        dir,
+		provider:   ui.NewSignal(""),
+		modelID:    ui.NewSignal(""),
+		effort:     ui.NewSignal(agent.Effort("")),
+		hasSess:    ui.NewSignal(false),
+		sessCtx:    sessCtx,
+		sessCancel: sessCancel,
+		starting:   ui.NewSignal(false),
+		startErr:   ui.NewSignal(""),
+		rowsByKey:  map[string]*transcriptRow{},
+		rows:       ui.NewSignalFunc[[]*transcriptRow](nil, slices.Equal),
+		writingSig: ui.NewSignal(false),
+		running:    ui.NewSignal(false),
+		input:      ui.NewSignal(""),
+		inputKey:   ui.NewSignal[uint64](0),
+		focusSeq:   ui.NewSignal[uint64](0),
+		fx:         newGlow(),
+		picker:     newModelPicker(),
+		requests:   ui.NewSignalFunc[[]*request](nil, slices.Equal),
+		notices:    ui.NewSignalFunc[[]notice](nil, slices.Equal),
+		model:      ui.NewSignal(""),
+		cost:       ui.NewSignal(0.0),
+		expanded:   map[string]*ui.Signal[bool]{},
+		scroll:     ui.NewScrollState(),
+		follow:     true,
+		contentVer: ui.NewSignal[uint64](0),
+		allowReads: map[string]bool{},
+		connecting: map[string]*connectAsk{},
+		idPrefix:   fmt.Sprintf("dgopher-%08x-", rand.Uint32()),
+		openClient: OpenClient,
+	}
 	t.setProvider(provider)
 	return t
 }
@@ -206,17 +237,28 @@ func (t *Chat) resetSessionCtx(active bool) {
 // it.
 func (t *Chat) setProvider(provider string) {
 	s := t.a.Settings()
-	t.provider, t.modelID, t.effort = provider, s.ChatModels[provider], agent.Effort(s.ChatEfforts[provider])
+	t.provider.Set(provider)
+	t.modelID.Set(s.ChatModels[provider])
+	t.effort.Set(agent.Effort(s.ChatEfforts[provider]))
 }
 
 // conn is the editor's connection.
 func (t *Chat) conn() *connection.Conn { return t.ed.Connection() }
 
 // Focus has the message field take the keys.
-func (t *Chat) Focus() { t.wantFocus = true }
+func (t *Chat) Focus() { t.focusSeq.Set(t.focusSeq.Peek() + 1) }
+
+// HasFocus reports whether keyboard focus is inside the chat panel.
+func (t *Chat) HasFocus() bool { return t.rootEl.Valid() && t.rootEl.FocusWithin() }
+
+func (t *Chat) focusInput() {
+	if t.field.Valid() {
+		t.field.Focus()
+	}
+}
 
 // Provider is the agent's name.
-func (t *Chat) Provider() string { return t.provider }
+func (t *Chat) Provider() string { return t.provider.Get() }
 
 // SessionID is the agent's session, to continue in a later run of the
 // app: the one running, else the one the chat is to continue; "" for
@@ -235,11 +277,11 @@ const historyItems = 400
 // show again now, read from the agent's store; the agent starts with the
 // next message.
 func (t *Chat) Resume(session string) {
-	if session == "" || t.sess != nil || t.starting {
+	if session == "" || t.sess != nil || t.starting.Peek() {
 		return
 	}
 	t.resume = session
-	gen, name := t.gen, t.provider
+	gen, name := t.gen, t.provider.Peek()
 	go func() {
 		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -253,11 +295,11 @@ func (t *Chat) Resume(session string) {
 			return
 		}
 		t.a.Post(func() {
-			if gen != t.gen || t.closed || !t.transcriptEmpty() {
+			if gen != t.gen || t.closed || !t.transcriptEmptyPeek() {
 				return // started over, or written in, meanwhile
 			}
 			if err != nil {
-				t.notices = append(t.notices, notice{text: "The earlier conversation did not show: " + redact.Secrets(err.Error())})
+				t.addNotice("The earlier conversation did not show: "+redact.Secrets(err.Error()), false)
 				return
 			}
 			t.Load(items)
@@ -267,15 +309,18 @@ func (t *Chat) Resume(session string) {
 
 // Load shows a conversation in place of the chat's, as one resumed
 // shows.
-func (t *Chat) Load(items []agent.Item) { t.transcript.Load(items) }
+func (t *Chat) Load(items []agent.Item) {
+	t.transcript.Load(items)
+	t.syncTranscript()
+}
 
 // Busy reports a reply being written.
-func (t *Chat) Busy() bool { return t.running || t.starting }
+func (t *Chat) Busy() bool { return t.running.Get() || t.starting.Get() }
 
 // CloseReason says why closing the chat's editor asks first: a reply
 // being written.
 func (t *Chat) CloseReason() string {
-	if t.running {
+	if t.running.Get() {
 		return "The AI chat is still answering. Closing the editor stops it."
 	}
 	return ""
@@ -290,7 +335,9 @@ func (t *Chat) Close() {
 	t.connecting = map[string]*connectAsk{}
 	t.denyAll("the chat was closed")
 	sess := t.sess
-	t.sess = nil
+	t.setSess(nil)
+	t.running.Set(false)
+	t.starting.Set(false)
 	go func() {
 		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
 		if sess != nil {
@@ -311,27 +358,29 @@ Write SQL in fenced sql code blocks, one statement or script per block, for the 
 
 // start starts the agent's session, then sends what was typed meanwhile.
 func (t *Chat) start() {
-	if t.sess != nil || t.starting || t.closed {
+	if t.sess != nil || t.starting.Peek() || t.closed {
 		return
 	}
-	t.starting, t.startErr = true, ""
+	t.starting.Set(true)
+	t.startErr.Set("")
 	t.models() // for the effort menu, which shows once they come
 	t.gen++
 	gen := t.gen
+	name := t.provider.Peek()
 	cfg := agent.Config{
 		Cwd:                t.dir,
 		ResumeID:           t.resume,
-		Model:              t.modelID,
-		Effort:             t.effort,
+		Model:              t.modelID.Peek(),
+		Effort:             t.effort.Peek(),
 		AppendSystemPrompt: systemPrompt + t.contextPrompt(),
 		Title:              "DGopher chat",
 	}
-	lockDown(t.provider, &cfg)
-	name, tools := t.provider, t.tools(gen)
+	lockDown(name, &cfg)
+	tools := t.tools(gen)
 	go func() {
 		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, func() {
 			if gen == t.gen && !t.closed {
-				t.starting = false
+				t.starting.Set(false)
 			}
 		})
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -354,28 +403,29 @@ func (t *Chat) start() {
 				}
 				return
 			}
-			t.starting = false
+			t.starting.Set(false)
 			if err != nil && installed && t.resume != "" {
 				// The conversation went from the agent's store: a new one,
 				// what was typed going to it.
 				t.resume, t.textSent = "", nil
-				t.notices = append(t.notices, notice{text: "The earlier conversation could not be continued (" + redact.Secrets(err.Error()) + "); this message starts a new one."})
+				t.addNotice("The earlier conversation could not be continued ("+redact.Secrets(err.Error())+"); this message starts a new one.", false)
 				t.start()
 				return
 			}
 			if err != nil {
-				t.startErr = startError(t.provider, err, installed)
+				t.startErr.Set(startError(t.provider.Peek(), err, installed))
 				return
 			}
-			t.sess = sess
+			t.setSess(sess)
 			// Events keeps only what comes after its first call: before the
 			// first message, so that no reply goes unseen.
 			go t.watch(sess, sess.Events(), gen)
 			waiting := t.waiting
 			t.waiting = nil
-			for _, text := range waiting {
-				t.sendNow(text)
+			for _, w := range waiting {
+				t.sendNow(w.text)
 			}
+			t.syncTranscript()
 		})
 	}()
 }
@@ -405,9 +455,11 @@ func (t *Chat) watch(sess *agent.Session, events <-chan agent.Event, gen int) {
 		if gen != t.gen || t.closed || t.sess != sess {
 			return
 		}
-		t.sess, t.running, t.textSent = nil, false, nil // a new session has had nothing
+		t.setSess(nil)
+		t.running.Set(false)
+		t.textSent = nil // a new session has had nothing
 		if err := sess.Err(); err != nil && !t.closed {
-			t.notices = append(t.notices, notice{text: providerLabel(t.provider) + " stopped: " + redact.Secrets(err.Error()), err: true})
+			t.addNotice(providerLabel(t.provider.Peek())+" stopped: "+redact.Secrets(err.Error()), true)
 		}
 		t.denyAll("the agent stopped")
 	})
@@ -418,21 +470,22 @@ func (t *Chat) apply(sess *agent.Session, ev agent.Event) {
 	t.transcript.Apply(ev)
 	switch p := ev.Payload.(type) {
 	case agent.SessionStarted:
-		t.model = p.Info.Model
+		t.model.Set(p.Info.Model)
 	case agent.SessionUpdated:
-		t.model = p.Info.Model
+		t.model.Set(p.Info.Model)
 	case agent.TurnStarted:
-		t.running, t.turnAt = true, time.Now()
+		t.running.Set(true)
+		t.turnAt = t.a.Now()
 	case agent.TurnCompleted:
-		t.running = false
+		t.running.Set(false)
 		r := p.Result
-		t.cost += r.Usage.CostUSD
+		t.cost.Set(t.cost.Peek() + r.Usage.CostUSD)
 		switch e := r.Error; {
 		case e == nil:
 			t.notify("Chat replied", "")
 		case r.Status != agent.TurnStatusInterrupted && e.Kind != agent.ErrorKindInterrupted:
 			msg := redact.Secrets(cmp.Or(e.Message, string(e.Kind)))
-			t.notices = append(t.notices, notice{text: msg, err: true})
+			t.addNotice(msg, true)
 			t.notify("Chat failed", widgets.FirstLine(msg))
 		}
 		t.turnAt = time.Time{} // ended: a later event without its own start tells nothing
@@ -442,16 +495,16 @@ func (t *Chat) apply(sess *agent.Session, ev agent.Event) {
 		}
 	case agent.Notice:
 		if p.Level != agent.NoticeLevelInfo {
-			t.notices = append(t.notices, notice{text: redact.Secrets(p.Message), err: p.Level == agent.NoticeLevelError})
+			t.addNotice(redact.Secrets(p.Message), p.Level == agent.NoticeLevelError)
 		}
 	case agent.PermissionRequest:
 		// The agent's own tools are not the chat's (lockDown): what one
 		// still asks is refused, unasked.
-		t.notices = append(t.notices, notice{text: "Refused: " + redact.Secrets(permissionTitle(&p)) + ". The chat uses DGopher's tools alone."})
+		t.addNotice("Refused: "+redact.Secrets(permissionTitle(&p))+". The chat uses DGopher's tools alone.", false)
 		r := &request{id: p.ID, perm: &p, sess: sess}
 		t.answer(r, deny, "DGopher's chat allows only DGopher's own tools; write the SQL instead, or use them.")
 	case agent.UserInputRequest:
-		t.requests = append(t.requests, &request{id: p.ID, title: cmp.Or(p.Title, "A question"), question: &p, sess: sess})
+		t.addRequest(&request{id: p.ID, title: cmp.Or(p.Title, "A question"), question: &p, sess: sess})
 		t.notify("Chat asks a question", "")
 	case agent.ElicitationRequest:
 		req := p
@@ -464,15 +517,9 @@ func (t *Chat) apply(sess *agent.Session, ev agent.Event) {
 		t.refuseAgentRequest(sess, cmp.Or(req.Method, "a native request"), "DGopher's chat does not support native requests.", func(ctx context.Context) { _ = req.Fail(ctx, sess, -32601, "unsupported in DGopher chat") })
 	case agent.RequestResolved:
 		id := p.RequestID
-		t.requests = slices.DeleteFunc(t.requests, func(r *request) bool { return r.answer == nil && r.id == id })
+		t.removeRequests(func(r *request) bool { return r.answer == nil && r.id == id })
 	}
-}
-
-func (t *Chat) refuseAgentRequest(sess *agent.Session, what, why string, reply func(context.Context)) {
-	t.notices = append(t.notices, notice{text: "Refused: " + widgets.FirstLine(redact.Secrets(what)) + ". " + why})
-	if sess != nil {
-		t.goWithin(30*time.Second, reply)
-	}
+	t.syncTranscript()
 }
 
 // Send sends a message, starting the agent first when it has not.
@@ -484,7 +531,8 @@ func (t *Chat) Send(text string) {
 	text = t.withContext(text)
 	t.follow = true
 	if t.sess == nil {
-		t.waiting = append(t.waiting, text)
+		t.waiting = append(t.waiting, waitingMessage{id: t.nextID.Add(1), text: text})
+		t.syncTranscript()
 		t.start()
 		return
 	}
@@ -497,6 +545,7 @@ func (t *Chat) sendNow(text string) {
 	sess, gen := t.sess, t.gen
 	id := t.idPrefix + strconv.FormatInt(t.nextID.Add(1), 10)
 	t.sent = append(t.sent, sentMessage{id: id, text: text})
+	t.syncTranscript()
 	in := agent.Text(text)
 	in.ClientID = id
 	go func() {
@@ -509,8 +558,9 @@ func (t *Chat) sendNow(text string) {
 					return
 				}
 				t.sent = slices.DeleteFunc(t.sent, func(s sentMessage) bool { return s.id == id })
-				t.notices = append(t.notices, notice{text: "Not sent: " + redact.Secrets(err.Error()), err: true})
+				t.addNotice("Not sent: "+redact.Secrets(err.Error()), true)
 				t.textSent = nil // the agent did not get it
+				t.syncTranscript()
 			})
 		}
 	}()
@@ -519,7 +569,7 @@ func (t *Chat) sendNow(text string) {
 // Stop interrupts the reply being written.
 func (t *Chat) Stop() {
 	sess := t.sess
-	if sess == nil || !t.running {
+	if sess == nil || !t.running.Peek() {
 		return
 	}
 	t.denyAll("the user stopped the reply")
@@ -529,31 +579,28 @@ func (t *Chat) Stop() {
 // Restart ends the conversation and starts a new one, with the same
 // agent, or another.
 func (t *Chat) Restart(provider string) {
-	if t.running {
+	if t.running.Peek() {
 		t.Stop()
 	}
 	if sess := t.sess; sess != nil {
 		host.Go(t.a.Post, t.a.ShowReport, func() { sess.Close() })
 	}
 	t.denyAll("the chat started over")
-	t.sess, t.starting, t.startErr = nil, false, ""
+	t.setSess(nil)
+	t.starting.Set(false)
+	t.startErr.Set("")
 	t.gen++
 	t.resetSessionCtx(!t.closed)
 	t.connecting = map[string]*connectAsk{}
 	t.resume, t.textSent = "", nil
 	t.setProvider(provider)
 	t.transcript.Reset()
-	t.sent, t.waiting, t.notices, t.model, t.cost = nil, nil, nil, "", 0
-	t.running = false
+	clear(t.expanded)
+	t.sent, t.waiting = nil, nil
+	t.clearNotices()
+	t.model.Set("")
+	t.cost.Set(0)
+	t.running.Set(false)
 	t.allowReads = map[string]bool{}
-}
-
-// goWithin runs f off the UI thread, its context ending after timeout.
-func (t *Chat) goWithin(timeout time.Duration, f func(ctx context.Context)) {
-	go func() {
-		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
-		f(ctx)
-	}()
+	t.syncTranscript()
 }

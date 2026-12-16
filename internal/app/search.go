@@ -13,6 +13,7 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,16 +24,21 @@ type searchTab struct {
 	conn     *connection.Conn
 	database string
 
-	query       string
-	definitions bool
+	query       *ui.Signal[string]
+	definitions *ui.Signal[bool]
 	// searched is the query the hits are of.
 	searched  string
 	hits      []db.SearchHit
 	more      bool
-	searching bool
-	err       string
-	row       int
-	list      ui.ListState
+	ver       *ui.Signal[uint64]
+	searching *ui.Signal[bool]
+	err       *ui.Signal[string]
+	row       *ui.Signal[int]
+}
+
+type searchRow struct {
+	idx int
+	hit db.SearchHit
 }
 
 // openSearch opens the search of a database of a connection, "" for the
@@ -48,8 +54,17 @@ func (a *App) openSearch(cn *connection.Conn, database string) {
 		return
 	}
 	a.Connect(cn, func() {
-		t := &searchTab{a: a, conn: cn, database: database, definitions: true, row: -1}
-		t.list.Selected = &t.row
+		t := &searchTab{
+			a:           a,
+			conn:        cn,
+			database:    database,
+			query:       ui.NewSignal(""),
+			definitions: ui.NewSignal(true),
+			ver:         ui.NewSignal[uint64](0),
+			searching:   ui.NewSignal(false),
+			err:         ui.NewSignal(""),
+			row:         ui.NewSignal(-1),
+		}
 		a.AddTab(t)
 	})
 }
@@ -66,13 +81,13 @@ func (t *searchTab) Close()                       {}
 
 // search runs the query, unless it is empty or running.
 func (t *searchTab) search() {
-	text := strings.TrimSpace(t.query)
-	if text == "" || t.searching {
+	text := strings.TrimSpace(t.query.Peek())
+	if text == "" || t.searching.Peek() {
 		return
 	}
-	t.searching = true
-	poolOf, definitions := t.conn.PoolFor(t.database), t.definitions
-	host.BackgroundResetOnPanic(t.a, func() { t.searching = false }, func() func() {
+	t.searching.Set(true)
+	poolOf, definitions := t.conn.PoolFor(t.database), t.definitions.Peek()
+	host.BackgroundResetOnPanic(t.a, func() { t.searching.Set(false) }, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		d, err := poolOf(ctx)
@@ -82,15 +97,19 @@ func (t *searchTab) search() {
 			hits, more, err = db.Search(ctx, d, text, definitions)
 		}
 		return func() {
-			t.searching = false
-			t.searched, t.hits, t.more, t.row = text, hits, more, -1
-			t.err = ""
+			t.searching.Set(false)
+			t.searched, t.hits, t.more = text, hits, more
 			if err != nil {
-				t.err = err.Error()
+				t.err.Set(err.Error())
+			} else {
+				t.err.Set("")
 			}
 			if len(hits) > 0 {
-				t.row = 0
+				t.row.Set(0)
+			} else {
+				t.row.Set(-1)
 			}
+			t.ver.Set(t.ver.Peek() + 1)
 		}
 	})
 }
@@ -113,49 +132,65 @@ func (t *searchTab) open(h db.SearchHit) {
 	}
 }
 
-func (t *searchTab) View(c *ui.Context) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	ui.Column(c).Grow(1).Children(func() {
-		ui.Row(c).Padding(widgets.PadBarY, widgets.PadBarX).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
-			ui.Icon(c, widgets.IconSearch).TextColor(pal.Muted).FontSize(widgets.IconMedium)
-			in := ui.TextInput(c, &t.query).Placeholder("Find tables, columns, routines… by name or definition").
-				AutoFocus().Grow(1).Label("Search")
-			if widgets.ListKeys(in, &t.row, len(t.hits), &t.list, 0) {
+func (t *searchTab) View() {
+	var list *ui.ListElement[searchRow, int]
+	rows := func() []searchRow {
+		t.ver.Get()
+		out := make([]searchRow, len(t.hits))
+		for i, h := range t.hits {
+			out[i] = searchRow{idx: i, hit: h}
+		}
+		return out
+	}
+	ui.Column().Style(s.Grow(1)).Children(func() {
+		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(10), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+			in := widgets.SearchBox(t.query, "Find tables, columns, routines… by name or definition", 0)
+			in.AutoFocus().Label("Search")
+			widgets.ListKeys(in, t.row, func() int { return len(t.hits) }, func(i int) {
+				if list != nil {
+					list.ScrollTo(i, s.Center)
+				}
+			}, 0, func() {
 				// Enter searches a new query, and opens the hit chosen
 				// among those of the query searched.
-				if strings.TrimSpace(t.query) == t.searched && t.row >= 0 && t.row < len(t.hits) {
-					t.open(t.hits[t.row])
+				row := t.row.Peek()
+				if strings.TrimSpace(t.query.Peek()) == t.searched && row >= 0 && row < len(t.hits) {
+					t.open(t.hits[row])
 				} else {
 					t.search()
 				}
-			}
-			ui.Checkbox(c, &t.definitions, "In definitions").
+			})
+			ui.Checkbox(t.definitions, "In definitions").
 				Tooltip("Search the queries of views and the bodies of routines and triggers too")
-			if widgets.Clicked(ui.PrimaryButton(c, "Search"), cmp.Or(widgets.When(t.searching, "The search is running"), widgets.When(strings.TrimSpace(t.query) == "", "Type what to search for first"))) {
-				t.search()
+			widgets.OnClick(ui.PrimaryButton("Search"), func() string {
+				return cmp.Or(
+					widgets.When(t.searching.Get(), "The search is running"),
+					widgets.When(strings.TrimSpace(t.query.Get()) == "", "Type what to search for first"),
+				)
+			}, t.search)
+		})
+		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(8), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+			ui.Text(t.status).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Grow(1), s.Shrink(1), s.SingleLine(true))
+		})
+		ui.DynamicOn(t.err.Get, func(msg string) {
+			if msg != "" {
+				ui.Text(msg).Style(s.TextColor(s.Palette.Danger), s.Padding(10, 12)).Selectable()
 			}
 		})
-		ui.Row(c).Padding(widgets.PadBarY, widgets.PadBarX).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
-			ui.Text(c, t.status()).FontSize(widgets.TextSmall).TextColor(pal.Muted).Grow(1).Shrink(1).SingleLine()
+		widgets.ChosenRows(func() {
+			list = ui.List(rows, func(r searchRow) int { return r.idx }, func(r searchRow, _ ui.ListRow) {
+				t.hitRow(r.hit)
+			}).Select(t.row).OnActivate(func(r searchRow) {
+				t.open(r.hit)
+			}).Style(s.Grow(1)).Label("Objects found")
+			list.Dividers(s.Rule{Width: 1, Color: s.Palette.Border})
 		})
-		if t.err != "" {
-			ui.Text(c, t.err).TextColor(th.Danger).Padding(10, 12).Selectable()
-		}
-		var list ui.Element
-		widgets.ChosenRows(c, func() {
-			list = ui.List(c, &t.list, len(t.hits), func(i int) {
-				t.hitRow(c, t.hits[i])
-			}).Grow(1).Label("Objects found").Dividers(1, th.Border)
-		})
-		if list.Submitted() && t.row >= 0 && t.row < len(t.hits) {
-			t.open(t.hits[t.row])
-		}
 	})
 }
 
 // status says where the search looks, or what it found.
 func (t *searchTab) status() string {
+	t.ver.Get()
 	where := t.conn.Config.Name
 	if t.database != "" {
 		where += " · " + t.database
@@ -172,11 +207,10 @@ func (t *searchTab) status() string {
 }
 
 // hitRow is a hit of the search.
-func (t *searchTab) hitRow(c *ui.Context, h db.SearchHit) {
-	muted := widgets.PaletteOf(c).Muted
-	ui.Column(c).Padding(6, 12).Gap(2).Children(func() {
-		ui.Row(c).Gap(8).Children(func() {
-			ui.Icon(c, searchIcon(h)).TextColor(muted).FontSize(widgets.IconMedium)
+func (t *searchTab) hitRow(h db.SearchHit) {
+	ui.Column().Style(s.Padding(6, 12), s.Gap(2)).Children(func() {
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Icon(searchIcon(h)).Style(s.TextColor(widgets.MutedColor()), s.FontSize(widgets.IconMedium))
 			name := h.Name
 			switch {
 			case h.Kind == db.KindColumn:
@@ -184,16 +218,16 @@ func (t *searchTab) hitRow(c *ui.Context, h db.SearchHit) {
 			case !h.IsObject():
 				name = h.Item().Label()
 			}
-			ui.Text(c, name).SingleLine().Shrink(1)
+			ui.Text(name).Style(s.SingleLine(true), s.Shrink(1))
 			if h.Kind == db.KindColumn {
-				ui.Text(c, h.Detail).FontSize(widgets.TextMeta).TextColor(muted).SingleLine().Shrink(1)
+				ui.Text(h.Detail).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Shrink(1))
 			}
-			ui.Spacer(c)
-			ui.Text(c, h.Kind).FontSize(widgets.TextMeta).TextColor(muted)
-			ui.Text(c, h.Schema).FontSize(widgets.TextMeta).TextColor(muted).SingleLine()
+			ui.Spacer()
+			ui.Text(h.Kind).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
+			ui.Text(h.Schema).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
 		})
 		if h.Excerpt != "" {
-			ui.Text(c, h.Excerpt).Font(widgets.MonoFont).FontSize(widgets.TextSmall).TextColor(muted).SingleLine().PaddingX(21)
+			ui.Text(h.Excerpt).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Padding(0, 21, 0, 21))
 		}
 	})
 }

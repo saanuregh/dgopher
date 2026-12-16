@@ -25,6 +25,7 @@ func erSchema(t *testing.T, n int, seed uint64) (*hosttest.FakeHost, *ui.Tester,
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	r := rand.New(rand.NewPCG(seed, seed))
 	e := &Tab{a: a, conn: cn, schema: "main", byName: map[string]*erTable{}}
+	e.init()
 	for i := range n {
 		tb := &erTable{schema: "main", obj: db.Object{Schema: "main", Name: fmt.Sprintf("t%d", i), Kind: db.KindTable}}
 		for c := range r.IntN(20) {
@@ -43,7 +44,7 @@ func erSchema(t *testing.T, n int, seed uint64) (*hosttest.FakeHost, *ui.Tester,
 	e.tables[n-1].fks = append(e.tables[n-1].fks, db.ForeignKey{Columns: []string{"c0"}, RefTable: fmt.Sprintf("t%d", n-2)})
 	e.layout()
 	a.AddTab(e)
-	tt := testutil.NewTester(a.View, 1400, 900)
+	tt := testutil.NewTester(t, a.View, 1400, 900)
 	tt.Frame()
 	return a, tt, e
 }
@@ -54,7 +55,7 @@ func erSchema(t *testing.T, n int, seed uint64) (*hosttest.FakeHost, *ui.Tester,
 func boxes(t *testing.T, tt *ui.Tester, e *Tab) map[string]ui.Rect {
 	t.Helper()
 	canvas, _ := tt.Find("Table " + e.tables[0].obj.Name)
-	canvas.X, canvas.Y = canvas.X-e.tables[0].x+e.scroll.X, canvas.Y-e.tables[0].y+e.scroll.Y
+	canvas.X, canvas.Y = canvas.X-e.tables[0].x+e.scroll.X(), canvas.Y-e.tables[0].y+e.scroll.Y()
 	out := map[string]ui.Rect{}
 	checked := 0
 	for _, tb := range e.tables {
@@ -101,16 +102,16 @@ func TestERDropSettles(t *testing.T) {
 	before := boxes(t, tt, e)
 	from, _ := tt.Find("Table t5")
 	onto, _ := tt.Find("Table t0")
-	tt.Press(from.X+20, from.Y+10)
+	tt.Press(ui.Point{X: from.X + 20, Y: from.Y + 10}, 0)
 	tt.Frame()
-	tt.Move(from.X+30, from.Y+20)
+	tt.MoveTo(ui.Point{X: from.X + 30, Y: from.Y + 20})
 	tt.Frame()
-	tt.Move(onto.X+20, onto.Y+15)
+	tt.MoveTo(ui.Point{X: onto.X + 20, Y: onto.Y + 15})
 	tt.Frame()
 	if e.dragged == nil {
 		t.Fatal("the drag did not start")
 	}
-	tt.Release(onto.X+20, onto.Y+15)
+	tt.Release(ui.Point{X: onto.X + 20, Y: onto.Y + 15})
 	tt.Frame()
 	tt.Frame()
 	after := boxes(t, tt, e)
@@ -131,6 +132,7 @@ func linkSchema(t *testing.T) (*hosttest.FakeHost, *ui.Tester, *Tab) {
 	a := hosttest.NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	e := &Tab{a: a, conn: cn, schema: "main", byName: map[string]*erTable{}}
+	e.init()
 	customers := &erTable{schema: "main", obj: db.Object{Schema: "main", Name: "customers", Kind: db.KindTable},
 		cols: []db.Column{{Name: "id", Type: "int", PrimaryKey: true}, {Name: "name", Type: "text"}}}
 	orders := &erTable{schema: "main", obj: db.Object{Schema: "main", Name: "orders", Kind: db.KindTable},
@@ -142,7 +144,7 @@ func linkSchema(t *testing.T) (*hosttest.FakeHost, *ui.Tester, *Tab) {
 	}
 	e.layout()
 	a.AddTab(e)
-	tt := testutil.NewTester(a.View, 1400, 900)
+	tt := testutil.NewTester(t, a.View, 1400, 900)
 	tt.Frame()
 	return a, tt, e
 }
@@ -175,7 +177,7 @@ func TestERLinkCard(t *testing.T) {
 	}
 	conns := e.connectors(ui.Rect{})
 	a, b := conns[0].pts[0], conns[0].pts[1]
-	tt.Move(canvas.X+(a.X+b.X)/2, canvas.Y+(a.Y+b.Y)/2)
+	tt.MoveTo(ui.Point{X: canvas.X + (a.X+b.X)/2, Y: canvas.Y + (a.Y+b.Y)/2})
 	tt.Frame()
 	tt.Advance(widgets.DefaultHoverDelay)
 	tt.Frame()
@@ -194,7 +196,9 @@ func TestERLinkAltClick(t *testing.T) {
 	canvas, _ := tt.Find("ER diagram of main")
 	conns := e.connectors(ui.Rect{})
 	a, b := conns[0].pts[0], conns[0].pts[1]
-	tt.ClickAtWith(ui.Alt, canvas.X+(a.X+b.X)/2, canvas.Y+(a.Y+b.Y)/2)
+	p := ui.Point{X: canvas.X + (a.X+b.X)/2, Y: canvas.Y + (a.Y+b.Y)/2}
+	tt.Press(p, ui.Alt)
+	tt.Release(p)
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("orders_customer_fk") {
@@ -207,7 +211,7 @@ func TestERDiagram(t *testing.T) {
 	testutil.SeedPostgres(t)
 	a := hosttest.NewFakeHost(t)
 	cn := a.AddConn(testutil.PGConfig())
-	tt := testutil.NewTester(a.View, 1360, 760)
+	tt := testutil.NewTester(t, a.View, 1360, 760)
 	Open(a, cn, "", "shop")
 	testutil.WaitFor(t, tt, "diagram", func() bool {
 		return len(a.Tabs) == 1 && !a.Tabs[0].(*Tab).loading

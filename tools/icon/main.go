@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,14 +21,13 @@ var gopherSVG []byte
 
 func main() {
 	art := ui.MustParseSVG(gopherSVG)
-	img := ui.Render(func(c *ui.Context) {
-		c.Root().Background(ui.Transparent)
-		ui.Box(c).Fill().Padding(100).Children(func() {
-			ui.Box(c).Fill().Radius(180).
-				LinearGradient(ui.LinearGradient{From: ui.Hex("#1e4b7a"), To: ui.Hex("#0b1b33"), Angle: 135}).
-				Shadow(0, 12, 40, 0, ui.RGBA(0, 0, 0, 0.25)).
+	img := ui.Render(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(s.Transparent))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(100)).Children(func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(180), ui.GradientFill(ui.LinearGradient{From: s.Hex("#1e4b7a"), To: s.Hex("#0b1b33"), Angle: 135}), s.Shadow(s.BoxShadow{X: 0, Y: 12, Blur: 40, Spread: 0, Color: s.RGBA(0, 0, 0, 0.25)})).
 				Children(func() {
-					ui.Image(c, art).Fill()
+					ui.Image(art).Style(s.Width(s.Fill), s.Height(s.Fill))
 				})
 		})
 	}, 1024, 1024, 1)

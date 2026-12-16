@@ -99,7 +99,7 @@ var lockedPostgres = db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: 
 func TestKeychainReadFailureStopsConnect(t *testing.T) {
 	t.Parallel()
 	a, _, cn := newLockedKeychainApp(t, lockedPostgres)
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "the alert", func() bool { return failureShown(a) != nil })
 	if cn.Status != connection.StatusFailed || cn.ErrKind != db.ProblemKeychain {
@@ -138,15 +138,15 @@ func TestFormKeepsSecretItCouldNotRead(t *testing.T) {
 	t.Parallel()
 	a, sec, cn := newLockedKeychainApp(t, lockedPostgres)
 	key := trust.KeychainKey(&cn.Config, "password")
-	tt := testutil.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 900)
 	a.openConnForm(cn)
 	tt.Frame()
 	if !testutil.HasTextContaining(tt, "Couldn't read the saved password from the keychain: the user denied access") {
 		t.Fatalf("no note: %q", tt.Texts())
 	}
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.saveConnForm(a, false)
-	testutil.WaitFor(t, tt, "the form saved", func() bool { return !f.open })
+	testutil.WaitFor(t, tt, "the form saved", func() bool { return !f.open.Peek() })
 	if sec.wasDeleted(key) {
 		t.Fatal("the unread password was deleted")
 	}
@@ -160,13 +160,13 @@ func TestFormReplacesUnreadSecretWhenTyped(t *testing.T) {
 	t.Parallel()
 	a, sec, cn := newLockedKeychainApp(t, lockedPostgres)
 	key := trust.KeychainKey(&cn.Config, "password")
-	tt := testutil.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 900)
 	a.openConnForm(cn)
 	tt.Frame()
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.cfg.Password = "typed-new-pw"
 	f.saveConnForm(a, false)
-	testutil.WaitFor(t, tt, "the form saved", func() bool { return !f.open })
+	testutil.WaitFor(t, tt, "the form saved", func() bool { return !f.open.Peek() })
 	if pw, err := sec.stored(key); pw != "typed-new-pw" || err != nil {
 		t.Fatalf("stored %q, %v", pw, err)
 	}
@@ -205,7 +205,7 @@ func TestKeychainReadFailureIgnoredWhenPasswordIsNotKept(t *testing.T) {
 	}
 	lite := db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file}
 	a, _, cn := newLockedKeychainApp(t, lite)
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "the file to open", func() bool { return cn.Status != connection.StatusConnecting })
 	if cn.Status != connection.StatusConnected {
@@ -228,13 +228,13 @@ func TestFormKeepsUnreadSecretWhenDestinationChanges(t *testing.T) {
 	t.Parallel()
 	a, sec, cn := newLockedKeychainApp(t, lockedPostgres)
 	key := trust.KeychainKey(&cn.Config, "password")
-	tt := testutil.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 900)
 	a.openConnForm(cn)
 	tt.Frame()
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.cfg.Host = "127.0.0.2"
 	f.saveConnForm(a, false)
-	testutil.WaitFor(t, tt, "the form saved", func() bool { return !f.open })
+	testutil.WaitFor(t, tt, "the form saved", func() bool { return !f.open.Peek() })
 	if cn.Config.Host != "127.0.0.2" {
 		t.Fatalf("host %q: the test did not change the destination", cn.Config.Host)
 	}
@@ -251,7 +251,7 @@ func TestKeychainReadFailureOfOtherSecretsDoesNotStopConnect(t *testing.T) {
 	cfg.PasswordEnv = "DGOPHER_TEST_UNSET_PASSWORD"
 	cfg.SSH = db.SSHConfig{Enabled: true, Host: "127.0.0.1", Port: 1, User: "u"}
 	a, _, cn := newLockedKeychainApp(t, cfg)
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	a.ConnectInline(cn, nil)
 	testutil.WaitFor(t, tt, "the connect to end", func() bool { return cn.Status == connection.StatusFailed })
 	if cn.ErrKind == db.ProblemKeychain {

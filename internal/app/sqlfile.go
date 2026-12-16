@@ -24,6 +24,7 @@ import (
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -31,7 +32,7 @@ import (
 // it reads the file through once to say what it holds and ask what the
 // safety policy asks, then again to run it, as it streams.
 type sqlFileRun struct {
-	open     bool
+	open     *ui.Signal[bool]
 	conn     *connection.Conn
 	database string
 	path     string
@@ -39,23 +40,27 @@ type sqlFileRun struct {
 	restore string
 
 	// What the first reading found.
-	reading bool
+	reading *ui.Signal[bool]
 	fileSurvey
 	// dangerousLines are fileSurvey's, cut once rather than every frame.
 	dangerousLines []string
 
-	stopOnError bool
-	oneTx       bool
+	stopOnError *ui.Signal[bool]
+	oneTx       *ui.Signal[bool]
 
-	running  bool
+	running  *ui.Signal[bool]
 	progress atomic.Int64 // bytes of the file read
 	done     atomic.Int64 // statements run
 	failures []string
-	finished bool
+	finished *ui.Signal[bool]
 	cancel   context.CancelFunc
-	err      string
+	err      *ui.Signal[string]
+	ver      *ui.Signal[uint64] // bumped on survey/failure updates
+	tick     *ui.Signal[uint64] // bumped every 200ms while reading/running
 	dismiss  widgets.DismissGuard
 }
+
+func (x *sqlFileRun) bump() { x.ver.Set(x.ver.Peek() + 1) }
 
 // openSQLFileRun asks for a file of SQL to run on a connection's database.
 func (a *App) openSQLFileRun(cn *connection.Conn, database string) {
@@ -68,32 +73,53 @@ func (a *App) openSQLFileRun(cn *connection.Conn, database string) {
 // and asks to run it; restore, when set, is what a restore writes into,
 // and the run is asked for as that restore is.
 func (a *App) startSQLFileRun(cn *connection.Conn, database, path, restore string) {
-	x := &sqlFileRun{open: true, conn: cn, database: database, path: path, restore: restore, stopOnError: true, reading: true, fileSurvey: fileSurvey{FileSurvey: safety.FileSurvey{Verbs: map[string]int{}}}}
-	a.dialogSlots.sqlFile = x
+	x := &sqlFileRun{
+		open:        ui.NewSignal(true),
+		conn:        cn,
+		database:    database,
+		path:        path,
+		restore:     restore,
+		reading:     ui.NewSignal(true),
+		stopOnError: ui.NewSignal(true),
+		oneTx:       ui.NewSignal(false),
+		running:     ui.NewSignal(false),
+		finished:    ui.NewSignal(false),
+		err:         ui.NewSignal(""),
+		ver:         ui.NewSignal[uint64](0),
+		tick:        ui.NewSignal[uint64](0),
+		fileSurvey:  fileSurvey{FileSurvey: safety.FileSurvey{Verbs: map[string]int{}}},
+	}
+	a.dialogSlots.sqlFile.Set(x)
 	ctx, cancel := context.WithCancel(context.Background())
 	x.cancel = cancel
 	cfg := cn.Config
 	signer := a.StorageSigner(cn)
-	host.BackgroundResetOnPanic(a, func() { x.reading, x.cancel = false, nil }, func() func() {
+	host.BackgroundResetOnPanic(a, func() {
+		x.reading.Set(false)
+		x.cancel = nil
+	}, func() func() {
 		defer cancel()
 		sum, err := surveySQLFile(ctx, &cfg, signer, path, &x.progress)
 		return func() {
-			untouched := !x.dismiss.Edited([2]bool{x.stopOnError, x.oneTx})
+			untouched := !x.dismiss.Edited([2]bool{x.stopOnError.Peek(), x.oneTx.Peek()})
 			defer func() {
 				if untouched {
 					x.dismiss.Used() // what reading the file sets is the dialog's
 				}
 			}()
-			x.reading, x.cancel = false, nil
+			x.cancel = nil
 			if err != nil {
-				x.err = err.Error()
+				x.err.Set(err.Error())
+				x.reading.Set(false)
 				return
 			}
 			x.fileSurvey = sum
 			x.dangerousLines = sum.cutDangerousLines()
 			// All or nothing where it can be: safer, and on SQLite, which
 			// syncs each statement it commits, far faster.
-			x.oneTx = cfg.Engine.TransactionalDDL() && !x.TxControl
+			x.oneTx.Set(cfg.Engine.TransactionalDDL() && !x.TxControl)
+			x.bump()
+			x.reading.Set(false)
 		}
 	})
 }
@@ -131,64 +157,121 @@ func (s *fileSurvey) cutDangerousLines() []string {
 	})
 }
 
-func (x *sqlFileRun) draw(a *App, c *ui.Context) bool {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	dlg := widgets.EnvModal(c, &x.open, &x.conn.Config, widgets.DialogMedium, func() {
-		ui.Column(c).Gap(12).Children(func() {
-			widgets.DialogTitle(c, "Run "+filepath.Base(x.path)+" on "+x.conn.Config.Name)
-			ui.Text(c, x.path).Font(widgets.MonoFont).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().TruncateStart()
-			switch {
-			case x.reading:
-				ui.Row(c).Gap(8).Children(func() {
-					ui.Text(c, "Reading the file: "+widgets.HumanBytes(x.progress.Load())).TextColor(pal.Muted)
+func (x *sqlFileRun) view(a *App) *ui.Signal[bool] {
+	c := ui.Current()
+	var stopTick func()
+	stop := func() {
+		if stopTick != nil {
+			stopTick()
+			stopTick = nil
+		}
+	}
+	var scheduleTick func()
+	scheduleTick = func() {
+		stop()
+		if !x.reading.Peek() && !x.running.Peek() {
+			return
+		}
+		stopTick = c.After(200*time.Millisecond, func() {
+			stopTick = nil
+			x.tick.Set(x.tick.Peek() + 1)
+			scheduleTick()
+		})
+	}
+	ui.Watch(func() bool { return x.reading.Get() || x.running.Get() }, func(active, _ bool) {
+		if active {
+			scheduleTick()
+		} else {
+			stop()
+		}
+	})
+	ui.Watch(x.oneTx.Get, func(on, prev bool) {
+		if on && !prev {
+			x.stopOnError.Set(true)
+		}
+	})
+	ui.OnCleanup(stop)
+
+	widgets.EnvModal(x.open, &x.conn.Config, widgets.DialogMedium, func() {
+		ui.Column().Style(style.Gap(12)).Children(func() {
+			widgets.DialogTitle("Run " + filepath.Base(x.path) + " on " + x.conn.Config.Name)
+			ui.Text(x.path).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true)).TruncateStart()
+			ui.Show(x.reading, func() {
+				ui.Row().Style(style.Gap(8)).Children(func() {
+					ui.Text(func() string {
+						_ = x.tick.Get()
+						return "Reading the file: " + widgets.HumanBytes(x.progress.Load())
+					}).Style(style.TextColor(widgets.MutedColor()))
 				})
-				c.After(200 * time.Millisecond)
-			case x.Statements > 0:
-				x.sqlFileSummary(c)
-			}
-			if x.running || x.finished {
-				ui.Row(c).Gap(8).Children(func() {
-					if x.running {
-						c.After(200 * time.Millisecond)
+			}, func() {
+				ui.DynamicOn(x.ver.Get, func(uint64) {
+					if x.Statements > 0 {
+						x.sqlFileSummary()
 					}
-					pct := 0.0
-					if x.size > 0 {
-						pct = float64(x.progress.Load()) / float64(x.size) * 100
-					}
-					ui.Text(c, fmt.Sprintf("%d of %d statements run (%.0f%% of the file)", x.done.Load(), x.Statements, pct)).TextColor(pal.Muted)
 				})
-			}
-			for _, f := range x.failures {
-				widgets.FormError(c, f).Selectable()
-			}
-			if x.err != "" {
-				ui.Text(c, x.err).TextColor(th.Danger).Selectable()
-			}
-			ui.Row(c).Gap(8).Children(func() {
-				ui.Spacer(c)
-				busy := x.running || x.reading
-				widgets.DismissButton(c, busy, x.finished, x.cancel, func() { x.open = false })
-				if !x.finished {
-					why := cmp.Or(widgets.When(x.reading, "The file is being read"), widgets.When(x.running, "The file is running"),
-						widgets.When(x.err != "", "The file could not be read"), widgets.When(x.Statements == 0, "The file has no statement"))
-					var run ui.Element
-					if len(x.Dangerous) > 0 {
-						run = widgets.DangerButton(c.Key("run"), "Run", why)
-					} else {
-						run = widgets.Unavailable(ui.PrimaryButton(c.Key("run"), "Run"), why)
-					}
-					widgets.Appear(run)
-					if run.Clicked() && why == "" {
-						a.confirmSQLFile(x)
-					}
+			})
+			ui.Show(func() bool { return x.running.Get() || x.finished.Get() }, func() {
+				ui.Row().Style(style.Gap(8)).Children(func() {
+					ui.Text(func() string {
+						_ = x.tick.Get()
+						_ = x.running.Get()
+						_ = x.finished.Get()
+						pct := 0.0
+						if x.size > 0 {
+							pct = float64(x.progress.Load()) / float64(x.size) * 100
+						}
+						return fmt.Sprintf("%d of %d statements run (%.0f%% of the file)", x.done.Load(), x.Statements, pct)
+					}).Style(style.TextColor(widgets.MutedColor()))
+				})
+			})
+			ui.DynamicOn(x.ver.Get, func(uint64) {
+				for _, f := range x.failures {
+					widgets.FormError(f).Selectable()
 				}
+			})
+			ui.Show(func() bool { return x.err.Get() != "" }, func() {
+				ui.Text(x.err).Style(style.TextColor(style.Palette.Danger)).Selectable()
+			})
+			ui.Row().Style(style.Gap(8)).Children(func() {
+				ui.Spacer()
+				busy := func() bool { return x.running.Get() || x.reading.Get() }
+				widgets.DismissButton(busy, x.finished, func() {
+					if x.cancel != nil {
+						x.cancel()
+					}
+				}, func() {
+					x.dismiss.AllowClose()
+					x.open.Set(false)
+				})
+				ui.Show(func() bool { return !x.finished.Get() }, func() {
+					why := func() string {
+						_ = x.ver.Get()
+						return cmp.Or(
+							widgets.When(x.reading.Get(), "The file is being read"),
+							widgets.When(x.running.Get(), "The file is running"),
+							widgets.When(x.err.Get() != "", "The file could not be read"),
+							widgets.When(x.Statements == 0, "The file has no statement"),
+						)
+					}
+					ui.Show(func() bool {
+						_ = x.ver.Get()
+						return len(x.Dangerous) > 0
+					}, func() {
+						run := widgets.Appear(widgets.DangerButton("Run", "").Key("run"))
+						widgets.OnClick(run, why, func() { a.confirmSQLFile(x) })
+					}, func() {
+						run := widgets.Appear(ui.PrimaryButton("Run").Key("run"))
+						widgets.OnClick(run, why, func() { a.confirmSQLFile(x) })
+					})
+				})
 			})
 		})
 	})
-	x.dismiss.Keep(c, dlg, &x.open, [2]bool{x.stopOnError, x.oneTx}, x.running)
-	return x.open || x.running
+	x.dismiss.Keep(x.open, func() any { return [2]bool{x.stopOnError.Peek(), x.oneTx.Peek()} }, x.running.Peek)
+	return x.open
 }
+
+func (x *sqlFileRun) keepAlive() bool { return x.running.Peek() }
 
 func (x *sqlFileRun) onClose(*App) {
 	if x.cancel != nil {
@@ -197,9 +280,7 @@ func (x *sqlFileRun) onClose(*App) {
 }
 
 // sqlFileSummary says what the file holds, and how it will run.
-func (x *sqlFileRun) sqlFileSummary(c *ui.Context) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
+func (x *sqlFileRun) sqlFileSummary() {
 	verbs := make([]string, 0, len(x.Verbs))
 	for v := range x.Verbs {
 		verbs = append(verbs, v)
@@ -208,20 +289,22 @@ func (x *sqlFileRun) sqlFileSummary(c *ui.Context) {
 		return x.Verbs[verbs[i]] > x.Verbs[verbs[j]] || x.Verbs[verbs[i]] == x.Verbs[verbs[j]] && verbs[i] < verbs[j]
 	})
 	parts := lists.Map(verbs, func(v string) string { return fmt.Sprintf("%d %s", x.Verbs[v], v) })
-	ui.Text(c, fmt.Sprintf("%s in %s: %s.", widgets.Count(x.Statements, "statement"), widgets.HumanBytes(x.size), strings.Join(parts, ", "))).FontSize(widgets.TextBody)
+	ui.Textf("%s in %s: %s.", widgets.Count(x.Statements, "statement"), widgets.HumanBytes(x.size), strings.Join(parts, ", ")).Style(style.FontSize(widgets.TextBody))
 	if len(x.Dangerous) > 0 {
-		ui.Column(c).Gap(2).Padding(8, 10).Radius(widgets.RadiusMedium).Background(widgets.TintNotice(th.Danger)).Children(func() {
-			ui.Text(c, "It destroys data:").Bold().FontSize(widgets.TextSmall).TextColor(th.Danger)
+		ui.Column().Style(style.Gap(2), style.Padding(8, 10), style.Radius(widgets.RadiusMedium), style.Background(widgets.TintNotice(style.Palette.Danger))).Children(func() {
+			ui.Text("It destroys data:").Style(style.FontWeight(style.Bold), style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Danger))
 			for _, d := range x.dangerousLines {
-				ui.Text(c, d).Font(widgets.MonoFont).FontSize(widgets.TextMeta).SingleLine()
+				ui.Text(d).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextMeta), style.SingleLine(true))
 			}
 			if x.More > 0 {
-				ui.Text(c, fmt.Sprintf("and %d more", x.More)).FontSize(widgets.TextSmall).TextColor(pal.Muted)
+				ui.Textf("and %d more", x.More).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			}
 		})
 	}
-	ui.Column(c).Gap(6).Children(func() {
-		ui.Checkbox(c, &x.stopOnError, "Stop at the first error").Disabled(x.oneTx || x.running || x.finished)
+	ui.Column().Style(style.Gap(6)).Children(func() {
+		ui.Checkbox(x.stopOnError, "Stop at the first error").Disabled(func() bool {
+			return x.oneTx.Get() || x.running.Get() || x.finished.Get()
+		})
 		why := ""
 		switch {
 		case !x.conn.Config.Engine.TransactionalDDL():
@@ -229,12 +312,11 @@ func (x *sqlFileRun) sqlFileSummary(c *ui.Context) {
 		case x.TxControl:
 			why = "The file begins and ends transactions of its own."
 		}
-		ui.Checkbox(c, &x.oneTx, "In one transaction: all or nothing").Disabled(why != "" || x.running || x.finished)
+		ui.Checkbox(x.oneTx, "In one transaction: all or nothing").Disabled(func() bool {
+			return why != "" || x.running.Get() || x.finished.Get()
+		})
 		if why != "" {
-			ui.Text(c, why).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-		}
-		if x.oneTx {
-			x.stopOnError = true
+			ui.Text(why).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		}
 	})
 }
@@ -272,22 +354,26 @@ func (a *App) confirmSQLFile(x *sqlFileRun) {
 // session of its own. Each is reviewed again: what the survey did not
 // find, as the file changed since, stops it.
 func (a *App) runSQLFile(x *sqlFileRun) {
-	if x.running || x.finished || a.dialogSlots.sqlFile != x {
+	if x.running.Peek() || x.finished.Peek() || a.dialogSlots.sqlFile.Peek() != x {
 		return // asked again, or closed while the run was being confirmed
 	}
 	if info, err := os.Stat(x.path); err != nil || info.Size() != x.size || !info.ModTime().Equal(x.modTime) {
-		x.err = "The file changed since it was read: open it again to run it."
+		x.err.Set("The file changed since it was read: open it again to run it.")
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	x.running, x.cancel, x.err, x.failures = true, cancel, "", nil
+	x.cancel = cancel
+	x.failures = nil
+	x.err.Set("")
+	x.running.Set(true)
+	x.bump()
 	x.dismiss.Used()
 	x.done.Store(0)
 	x.progress.Store(0)
 	cn := x.conn
 	run := &sqlFileJob{
 		x: x, cfg: cn.Config, database: x.database,
-		approved: x.Verdict, stopOnError: x.stopOnError, oneTx: x.oneTx,
+		approved: x.Verdict, stopOnError: x.stopOnError.Peek(), oneTx: x.oneTx.Peek(),
 		signer: a.StorageSigner(cn),
 		path:   x.path, hash: x.Hash,
 		pool:   cn.DB(),
@@ -300,7 +386,10 @@ func (a *App) runSQLFile(x *sqlFileRun) {
 		job = fmt.Sprintf("Running %s on %s in one transaction: stopping it rolls it back, and nothing of the file stays.", filepath.Base(path), cfg.Name)
 	}
 	stopped := func() {
-		x.running, x.finished, x.cancel, x.err = false, true, nil, "The file stopped on an internal error."
+		x.cancel = nil
+		x.err.Set("The file stopped on an internal error.")
+		x.running.Set(false)
+		x.finished.Set(true)
 	}
 	host.RunJob(a, cn, job, cancel, stopped, func() func() {
 		defer cancel()
@@ -313,15 +402,18 @@ func (a *App) runSQLFile(x *sqlFileRun) {
 			Detail: fmt.Sprintf("ran the file %s (sha256 %s): %d statements, %d failed", path, run.hash, x.done.Load(), len(failures)), Err: err}
 		a.Record(&cfg, ev)
 		return func() {
-			x.running, x.finished, x.cancel = false, true, nil
+			x.cancel = nil
 			x.failures = failures
 			title := "SQL file finished"
 			if err != nil {
-				x.err = widgets.ErrorText(err)
+				x.err.Set(widgets.ErrorText(err))
 				title = "SQL file failed"
 			} else if len(failures) > 0 {
 				title = fmt.Sprintf("SQL file finished with %d errors", len(failures))
 			}
+			x.bump()
+			x.running.Set(false)
+			x.finished.Set(true)
 			cn.ForgetCatalog()
 			a.Notify(host.Notice{Started: started, Title: title, Body: filepath.Base(path) + " on " + cfg.Name})
 		}

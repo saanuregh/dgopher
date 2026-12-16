@@ -43,7 +43,7 @@ func filterApp(t *testing.T) (*App, *ui.Tester, *connection.Conn) {
 		os.WriteFile(filepath.Join(p.Queries, name), []byte("-- connection: shop\nSELECT 1;"), 0o644)
 	}
 	a.ScanQueries(p, true)
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	// Opened once, which reads its tables, then closed again: the filter
 	// searches what is known.
 	node := navNode{kind: nodeConn, conn: cn.Config.ID}
@@ -51,7 +51,7 @@ func filterApp(t *testing.T) (*App, *ui.Tester, *connection.Conn) {
 	testutil.WaitFor(t, tt, "the tables", func() bool {
 		return cn.Status == connection.StatusConnected && len(cn.Objects[connection.SchemaKey{Schema: cn.DefaultSchema}]) == 3 && len(p.Files) == 2
 	})
-	a.nav.tree.Open.Remove(node)
+	a.nav.tree.open.Delete(node)
 	tt.Frame()
 	return a, tt, cn
 }
@@ -61,8 +61,8 @@ func filterApp(t *testing.T) (*App, *ui.Tester, *connection.Conn) {
 func navNames(a *App) []string {
 	var out []string
 	for _, pane := range a.nav.panes() {
-		for i := range pane.tree.Rows() {
-			n := pane.tree.Item(i)
+		for i := range pane.Rows() {
+			n := pane.Item(i)
 			if name := a.navName(n); name != "" {
 				out = append(out, name)
 			} else if n.kind != nodeInfo {
@@ -84,7 +84,7 @@ func TestNavigatorFilterShowsMatchesAndWhatHoldsThem(t *testing.T) {
 	if slices.Contains(navNames(a), "orders") {
 		t.Fatalf("the tables show before anything opened them: %q", navNames(a))
 	}
-	a.nav.filter = "ORD"
+	a.nav.filter.Set("ORD")
 	tt.Frame()
 	tt.Frame()
 	got := navNames(a)
@@ -107,7 +107,7 @@ func TestNavigatorFilterShowsMatchesAndWhatHoldsThem(t *testing.T) {
 	}
 	testutil.Snapshot(t, tt, "navigator-filter")
 	// A connection that matches shows all it holds.
-	a.nav.filter = "shop"
+	a.nav.filter.Set("shop")
 	tt.Frame()
 	tt.Frame()
 	a.nav.expand(navNode{kind: nodeFolder, conn: a.projects[0].Prefix + "shop", schema: "main"})
@@ -116,7 +116,7 @@ func TestNavigatorFilterShowsMatchesAndWhatHoldsThem(t *testing.T) {
 		t.Errorf("the matching connection's tables do not all show: %q", got)
 	}
 	// Nothing matches: the navigator says so, with the way out.
-	a.nav.filter = "no such thing"
+	a.nav.filter.Set("no such thing")
 	tt.Frame()
 	tt.Frame()
 	if len(navNames(a)) != 0 || !testutil.HasTextContaining(tt, "No matches for") {
@@ -135,17 +135,17 @@ func TestFilterShowsOnlyThePanesWithMatches(t *testing.T) {
 		tt.Frame()
 		tt.Frame()
 	}
-	a.nav.filter = "cleanup"
+	a.nav.filter.Set("cleanup")
 	frames()
 	if q, ok := tt.Find("Queries"); !ok || q.Y-(box.Y+box.H) > navRowHeight {
 		t.Errorf("only a file matches, and Queries is at %v under the box at %v: an empty tree is above it", q, box)
 	}
-	a.nav.filter = "order_items"
+	a.nav.filter.Set("order_items")
 	frames()
 	if _, files := tt.Find("Queries"); files || !tt.HasText("order_items") {
 		t.Errorf("only a table matches, and the navigator shows %q with the files' pane %v", navNames(a), files)
 	}
-	a.nav.filter = "no such thing"
+	a.nav.filter.Set("no such thing")
 	frames()
 	if !testutil.HasTextContaining(tt, "1 connection not open") {
 		t.Errorf("one of two connections is closed, and the navigator says %q", tt.Texts())
@@ -155,8 +155,8 @@ func TestFilterShowsOnlyThePanesWithMatches(t *testing.T) {
 	}
 	frames()
 	_, files := tt.Find("Queries")
-	if _, tree := tt.Find("Connections"); a.nav.filter != "" || !files || !tree {
-		t.Errorf("Clear Filter left the filter %q and the rows %q", a.nav.filter, navNames(a))
+	if _, tree := tt.Find("Connections"); a.nav.filter.Peek() != "" || !files || !tree {
+		t.Errorf("Clear Filter left the filter %q and the rows %q", a.nav.filter.Peek(), navNames(a))
 	}
 }
 
@@ -169,7 +169,7 @@ func TestHeadingCountsFollowTheFilter(t *testing.T) {
 	if !has("2") || has("0") {
 		t.Errorf("two connections and two files, no dashboards: the counts are in %q", tt.Texts())
 	}
-	a.nav.filter = "ord"
+	a.nav.filter.Set("ord")
 	tt.Frame()
 	tt.Frame()
 	// One of two files and of two connections, two of three tables.
@@ -177,7 +177,7 @@ func TestHeadingCountsFollowTheFilter(t *testing.T) {
 		t.Errorf("the counts under the filter are in %q, want 1/2 and 2/3", tt.Texts())
 	}
 	// A connection that matches shows all its tables: their count alone.
-	a.nav.filter = "shop"
+	a.nav.filter.Set("shop")
 	tt.Frame()
 	tt.Frame()
 	a.nav.expand(navNode{kind: nodeFolder, conn: a.projects[0].Prefix + "shop", schema: "main"})
@@ -197,14 +197,14 @@ func TestOnlyThePaneWorkedInHasTheFullTint(t *testing.T) {
 	tt.Frame()
 	tint := func(text string) color.Color {
 		t.Helper()
-		tt.Move(-1, -1)
+		tt.MoveTo(ui.Point{X: -1, Y: -1})
 		tt.Frame()
 		tt.Frame()
 		r, ok := tt.Find(text)
 		if !ok {
 			t.Fatalf("%q does not show: %q", text, tt.Texts())
 		}
-		side, _ := tt.Access("Navigator")
+		side, _ := tt.AccessNamed("Navigator")
 		// The row's start, before its arrow or its dot: no text is there.
 		return tt.Image().At(int(side.Bounds.X)+8, int(r.Y+r.H/2))
 	}
@@ -226,17 +226,17 @@ func TestNavigatorFilterClearedRestoresTheTree(t *testing.T) {
 	t.Parallel()
 	a, tt, cn := filterApp(t)
 	before := navNames(a)
-	a.nav.filter = "order_it"
+	a.nav.filter.Set("order_it")
 	tt.Frame()
 	tt.Frame()
 	if got := navNames(a); !slices.Contains(got, "order_items") || slices.Contains(got, "orders") {
 		t.Fatalf("the filter shows %q", got)
 	}
 	chosen := navNode{kind: nodeObject, conn: cn.Config.ID, schema: cn.DefaultSchema, name: "order_items"}
-	if a.nav.tree.Item(a.nav.row) != chosen {
-		t.Fatalf("the match is not the row chosen: %+v", a.nav.tree.Item(a.nav.row))
+	if a.nav.tree.sel.Peek() != chosen {
+		t.Fatalf("the match is not the row chosen: %+v", a.nav.tree.sel.Peek())
 	}
-	a.nav.filter = ""
+	a.nav.filter.Set("")
 	tt.Frame()
 	tt.Frame()
 	tt.Frame()
@@ -246,8 +246,8 @@ func TestNavigatorFilterClearedRestoresTheTree(t *testing.T) {
 			t.Errorf("%s was shown before the filter, and is not after it: %q", name, got)
 		}
 	}
-	if a.nav.row < 0 || a.nav.row >= a.nav.tree.Rows() || a.nav.tree.Item(a.nav.row) != chosen {
-		t.Errorf("the row chosen under the filter is not chosen after it: row %d of %q", a.nav.row, got)
+	if a.nav.tree.indexOf(a.nav.tree.sel.Peek()) < 0 || a.nav.tree.sel.Peek() != chosen {
+		t.Errorf("the row chosen under the filter is not chosen after it: %+v of %q", a.nav.tree.sel.Peek(), got)
 	}
 }
 
@@ -256,7 +256,7 @@ func TestNavigatorFilterClearedRestoresTheTree(t *testing.T) {
 func TestNavigatorFilterKeys(t *testing.T) {
 	t.Parallel()
 	a, tt, _ := filterApp(t)
-	a.current.focusWant = host.FocusNav
+	a.focusedWindow().requestFocus(host.FocusNav)
 	tt.Frame()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyL)
@@ -282,8 +282,8 @@ func TestNavigatorFilterKeys(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.nav.filter != "" {
-		t.Errorf("Esc left the filter %q", a.nav.filter)
+	if a.nav.filter.Peek() != "" {
+		t.Errorf("Esc left the filter %q", a.nav.filter.Peek())
 	}
 	// ↓ from the empty box goes on to the pane under it, the files'.
 	tt.Key(0, ui.KeyDown)
@@ -301,17 +301,17 @@ func TestNavigatorHasTwoPanes(t *testing.T) {
 	t.Parallel()
 	a, tt, cn := filterApp(t)
 	tree, files := a.nav.panes()[0], a.nav.panes()[1]
-	if first := tree.tree.Item(0); first != (navNode{kind: nodeConnections, projectDir: a.projects[0].Dir}) {
+	if first := tree.Item(0); first != (navNode{kind: nodeConnections, projectDir: a.projects[0].Dir}) {
 		t.Errorf("the tree starts with %+v, not the connections' heading", first)
 	}
-	if second := tree.tree.Item(1); second.kind != nodeConn {
+	if second := tree.Item(1); second.kind != nodeConn {
 		t.Errorf("under the heading is %+v, not a connection: it does not start open", second)
 	}
-	if first := files.tree.Item(0); first != (navNode{kind: nodeQueries, projectDir: a.projects[0].Dir}) {
+	if first := files.Item(0); first != (navNode{kind: nodeQueries, projectDir: a.projects[0].Dir}) {
 		t.Errorf("the files' pane starts with %+v, not Queries", first)
 	}
-	db, okD := tt.Access("Navigator")
-	fl, okF := tt.Access("Project files")
+	db, okD := tt.AccessNamed("Navigator")
+	fl, okF := tt.AccessNamed("Project files")
 	if !okD || !okF || db.Bounds.Y < fl.Bounds.Y+fl.Bounds.H-1 {
 		t.Fatalf("the files at %v (%v), the tree at %v (%v): not one under the other", fl.Bounds, okF, db.Bounds, okD)
 	}
@@ -339,14 +339,14 @@ func TestFilesPaneStaysInViewUnderManyTables(t *testing.T) {
 	}
 	a.nav.expand(navNode{kind: nodeConn, conn: cn.Config.ID})
 	a.nav.expand(navNode{kind: nodeFolder, conn: cn.Config.ID, schema: cn.DefaultSchema})
-	tt.SetSize(1200, 270) // too short for the tree's rows
+	tt.Resize(1200, 270) // too short for the tree's rows
 	tt.Frame()
 	tt.Frame()
 	after, ok := tt.Find("orders-by-day.sql")
 	if !ok || after.Y != before.Y {
 		t.Fatalf("with the tables open in a short window, the file is at %v (found %v), and was at %v", after, ok, before)
 	}
-	tree, _ := tt.Access("Navigator")
+	tree, _ := tt.AccessNamed("Navigator")
 	if need := float32(a.nav.tree.Rows()) * navRowHeight; tree.Bounds.H >= need || tree.Bounds.Y+tree.Bounds.H > 270 {
 		t.Errorf("the tree is at %v for rows %v tall in a window of 270: it does not scroll in what the files leave", tree.Bounds, need)
 	}
@@ -369,10 +369,10 @@ func TestNavigatorRefreshesOnF5(t *testing.T) {
 	d.Close()
 	for i := range a.nav.tree.Rows() {
 		if a.nav.tree.Item(i) == node {
-			a.nav.row = i
+			a.nav.tree.selectIndex(i)
 		}
 	}
-	a.current.focusWant = host.FocusNav
+	a.focusedWindow().requestFocus(host.FocusNav)
 	tt.Frame()
 	tt.Frame()
 	tt.Key(0, ui.KeyF5)

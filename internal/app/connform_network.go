@@ -14,6 +14,7 @@ import (
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -21,45 +22,85 @@ import (
 // and a proxy, each a row whose fields open under it once it is on. A
 // row says only what its setting makes of it; what the row is for is its
 // name's tooltip.
-func (f *connForm) networkSection(a *App, c *ui.Context, cfg *db.Config) {
-	sectionHeading(c, "Network", nil)
-	ui.Column(c).Children(func() {
-		if connectionFields(cfg.Engine).CertPin {
-			f.pinTLSRow(a, c, cfg)
+func (f *connForm) networkSection(a *App, engine db.Engine) {
+	sectionHeading("Network", nil)
+	ui.Column().Children(func() {
+		if connectionFields(engine).CertPin {
+			f.pinTLSRow(a)
 		} else {
-			mode := f.tlsMode()
 			tlsShown := db.TLSModes()
-			chosen := slices.Index(tlsShown, mode)
-			sheetRow(c, rowOf{name: "TLS", note: tlsState(mode), noteTip: tlsExplained(mode), extra: f.clientCertIcon(c), control: func() {
-				if f.focusIf(fieldTLS, ui.Segmented(c, &chosen, "Off", "Prefer", "Require", "Verify").Label("TLS")).Changed() {
-					f.tls = tlsLabels[tlsShown[chosen]]
+			chosenSig := ui.NewSignal(max(0, slices.Index(tlsShown, f.tlsMode())))
+			ui.Watch(chosenSig.Get, func(i, _ int) {
+				if i >= 0 && i < len(tlsShown) && f.tls != tlsLabels[tlsShown[i]] {
+					f.tls = tlsLabels[tlsShown[i]]
+					f.onFieldChange()
 				}
-			}, problem: f.fieldError(fieldTLS)})
-			f.tlsFields(a, c)
+			})
+			ui.Watch(f.verSig().Get, func(_, _ uint64) {
+				if i := slices.Index(tlsShown, f.tlsMode()); i >= 0 && chosenSig.Peek() != i {
+					chosenSig.Set(i)
+				}
+			})
+			sheetRow(rowOf{
+				name:      "TLS",
+				noteFn:    func() string { _ = f.verSig().Get(); return tlsState(f.tlsMode()) },
+				noteTipFn: func() string { _ = f.verSig().Get(); return tlsExplained(f.tlsMode()) },
+				extra:     f.clientCertIcon(),
+				control: func() {
+					seg := ui.Segmented(chosenSig, "Off", "Prefer", "Require", "Verify").Label("TLS")
+					f.focusIf(fieldTLS, seg)
+				},
+				problemFn: f.fieldErrorFn(fieldTLS),
+			})
+			f.tlsFields(a, engine)
 		}
-		sshNote := ""
-		if s := withAlias(*cfg).SSH; s.Enabled && strings.TrimSpace(s.Host) != "" {
-			sshNote = strings.TrimPrefix(strings.TrimSpace(s.User)+"@"+strings.TrimSpace(s.Host), "@")
-			if s.Alias != "" {
-				sshNote = s.Alias + " → " + sshNote
+		sshNoteFn := func() string {
+			_ = f.verSig().Get()
+			cfg := f.config()
+			if s := withAlias(cfg).SSH; s.Enabled && strings.TrimSpace(s.Host) != "" {
+				note := strings.TrimPrefix(strings.TrimSpace(s.User)+"@"+strings.TrimSpace(s.Host), "@")
+				if s.Alias != "" {
+					note = s.Alias + " → " + note
+				}
+				return note
 			}
+			return ""
 		}
-		sheetRow(c, rowOf{name: "SSH tunnel", tip: "Reach the server through an SSH server.", note: sshNote, control: func() {
-			ui.Switch(c, &f.cfg.SSH.Enabled).Label("SSH tunnel")
-		}})
-		if f.cfg.SSH.Enabled {
-			f.sshFields(a, c)
+		sheetRow(rowOf{
+			name:   "SSH tunnel",
+			tip:    "Reach the server through an SSH server.",
+			noteFn: sshNoteFn,
+			control: func() {
+				ui.Switch(bindValue(&f.bind, &f.cfg.SSH.Enabled, nil), "").Label("SSH tunnel")
+			},
+		})
+		ui.Show(func() bool {
+			_ = f.verSig().Get()
+			return f.cfg.SSH.Enabled
+		}, func() {
+			f.sshFields(a)
+		})
+		proxyNoteFn := func() string {
+			_ = f.verSig().Get()
+			if p := f.config().Proxy; p.Kind != "" && p.Host != "" {
+				return userAt("", p.Host, p.Port)
+			}
+			return ""
 		}
-		proxyNote := ""
-		if p := cfg.Proxy; p.Kind != "" && p.Host != "" {
-			proxyNote = userAt("", p.Host, p.Port)
-		}
-		sheetRow(c, rowOf{name: "Proxy", tip: "The connection goes through it to the server, or to the SSH host when there is one.", note: proxyNote, control: func() {
-			ui.Segmented(c, &f.proxy, proxyLabels...).Label("Proxy")
-		}})
-		if f.proxy != 0 {
-			f.proxyFields(a, c)
-		}
+		sheetRow(rowOf{
+			name:   "Proxy",
+			tip:    "The connection goes through it to the server, or to the SSH host when there is one.",
+			noteFn: proxyNoteFn,
+			control: func() {
+				ui.Segmented(bindValue(&f.bind, &f.proxy, nil), proxyLabels...).Label("Proxy")
+			},
+		})
+		ui.Show(func() bool {
+			_ = f.verSig().Get()
+			return f.proxy != 0
+		}, func() {
+			f.proxyFields(a)
+		})
 	})
 }
 
@@ -72,45 +113,58 @@ type rowOf struct {
 	name, tip     string
 	mark          bool
 	note, noteTip string
+	noteFn        func() string
+	noteTipFn     func() string
 	mono          bool // the note is code, as a command
 	extra         func()
 	control       func()
 	problem       string
+	problemFn     func() string
 }
 
 // sheetRow is a row of the sheet's Safety and Network sections: one
 // line, the name at its start and the control at its end, over a
 // hairline.
-func sheetRow(c *ui.Context, r rowOf) {
-	t := c.Theme()
-	pal := widgets.PaletteOf(c)
-	ui.Column(c).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).PaddingY(3).Children(func() {
-		ui.Row(c).Gap(12).AlignItems(ui.Center).MinHeight(30).Children(func() {
-			ui.Row(c).Gap(5).AlignItems(ui.Center).MinWidth(networkNameWidth).Shrink(0).Children(func() {
-				n := ui.Text(c, r.name).FontWeight(500).SingleLine()
+func sheetRow(r rowOf) {
+	noteGet := r.noteFn
+	if noteGet == nil {
+		noteGet = func() string { return r.note }
+	}
+	tipGet := r.noteTipFn
+	if tipGet == nil {
+		tipGet = func() string { return cmp.Or(r.noteTip, noteGet()) }
+	}
+	probGet := r.problemFn
+	if probGet == nil {
+		probGet = func() string { return r.problem }
+	}
+	ui.Column().Style(style.BorderColor(style.Palette.Border), style.Padding(widgets.PadStatusY, 0), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Row().Style(style.Gap(12), style.Align(style.Center), style.MinHeight(30)).Children(func() {
+			ui.Row().Style(style.Gap(5), style.Align(style.Center), style.MinWidth(networkNameWidth), style.NoShrink(true)).Children(func() {
+				n := ui.Text(r.name).Style(style.FontWeight(500), style.SingleLine(true))
 				if r.tip != "" {
 					n.Tooltip(r.tip)
 				}
 				if r.mark {
-					ui.Icon(c, widgets.IconInfo).FontSize(widgets.IconSmall).TextColor(pal.Muted).Tooltip(r.tip)
+					ui.Icon(widgets.IconInfo).Style(style.FontSize(widgets.IconSmall), style.TextColor(widgets.MutedColor())).Tooltip(r.tip)
 				}
 			})
-			ui.Row(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				if r.note != "" {
-					n := ui.Text(c, r.note).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Shrink(1).Tooltip(cmp.Or(r.noteTip, r.note))
+			ui.Row().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+				ui.Show(func() bool { return noteGet() != "" }, func() {
+					n := ui.Text(noteGet).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Tooltip(tipGet)
 					if r.mono {
-						n.Font(widgets.MonoFont)
+						n.Style(style.Font(widgets.MonoFont))
 					}
-				}
+				})
 			})
 			if r.extra != nil {
-				ui.Row(c).Shrink(0).AlignItems(ui.Center).Children(r.extra)
+				ui.Row().Style(style.NoShrink(true), style.Align(style.Center)).Children(r.extra)
 			}
-			ui.Row(c).Shrink(0).Children(r.control)
+			ui.Row().Style(style.NoShrink(true)).Children(r.control)
 		})
-		if r.problem != "" {
-			widgets.FormError(c, r.problem)
-		}
+		ui.Show(func() bool { return probGet() != "" }, func() {
+			ui.Text(probGet).Style(style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Danger))
+		})
 	})
 }
 
@@ -144,47 +198,59 @@ func tlsExplained(mode db.TLSMode) string {
 // tlsFields are the files TLS uses, once it is on: the CA certificate
 // verifying the server, an Oracle wallet, and a client certificate and
 // its key.
-func (f *connForm) tlsFields(a *App, c *ui.Context) {
-	if f.tlsOff() {
-		return
+func (f *connForm) tlsFields(a *App, engine db.Engine) {
+	wallet := connectionFields(engine).Wallet
+	type tlsShape struct {
+		off, verify, hasCert, showCert bool
 	}
-	verify := f.tls == tlsLabels[db.TLSVerifyFull]
-	wallet := connectionFields(engineByLabel(f.engine)).Wallet
-	if !verify && !wallet && !f.clientCertShown() {
-		return
-	}
-	fieldsUnder(c, func() {
-		if wallet {
-			sheetField(c, "Wallet", "The folder of an Oracle wallet, as Autonomous Database's: TLS trusts its certificates, and logs in with its client certificate. Read from its cwallet.sso.", nil, func() {
-				f.walletField(a, c, &f.cfg.Oracle.Wallet)
-			})
+	ui.DynamicOn(func() tlsShape {
+		_ = f.verSig().Get()
+		return tlsShape{
+			off:      f.tlsOff(),
+			verify:   f.tls == tlsLabels[db.TLSVerifyFull],
+			hasCert:  f.cfg.CertFile != "",
+			showCert: f.clientCertShown(),
 		}
-		ca := func() {
-			ui.Field(c, "CA certificate", func() {
-				f.fileField(a, c, &f.cfg.CAFile, "System certificates", "Choose the CA Certificate")
-			})
+	}, func(sh tlsShape) {
+		if sh.off {
+			return
 		}
-		cert := func() {
-			sheetField(c, "Client certificate", "A PEM certificate the server may ask the connection to log in with.", nil, func() {
-				f.focusIf(fieldClientCert, f.fileField(a, c, &f.cfg.CertFile, "none", "Choose the Client Certificate"))
-			}).Error(f.fieldError(fieldClientCert))
+		if !sh.verify && !wallet && !sh.showCert {
+			return
 		}
-		key := func() {
-			ui.Field(c, "Client key", func() {
-				f.focusIf(fieldClientKey, f.fileField(a, c, &f.cfg.KeyFile, "the certificate's key, in PEM", "Choose the Client Key"))
-			}).Error(f.fieldError(fieldClientKey))
-		}
-		switch {
-		case verify && f.cfg.CertFile != "":
-			fieldRow(c, span(12, ca))
-			fieldRow(c, span(6, cert), span(6, key))
-		case verify:
-			fieldRow(c, span(6, ca), span(6, cert))
-		case f.cfg.CertFile != "":
-			fieldRow(c, span(6, cert), span(6, key))
-		case f.clientCertShown():
-			fieldRow(c, span(6, cert))
-		}
+		fieldsUnder(func() {
+			if wallet {
+				sheetField("Wallet", "The folder of an Oracle wallet, as Autonomous Database's: TLS trusts its certificates, and logs in with its client certificate. Read from its cwallet.sso.", nil, func() {
+					f.walletField(a, &f.cfg.Oracle.Wallet)
+				})
+			}
+			ca := func() {
+				ui.Field("CA certificate", func() {
+					f.fileField(a, &f.cfg.CAFile, "System certificates", "Choose the CA Certificate")
+				})
+			}
+			cert := func() {
+				sheetField("Client certificate", "A PEM certificate the server may ask the connection to log in with.", nil, func() {
+					f.focusIf(fieldClientCert, f.fileField(a, &f.cfg.CertFile, "none", "Choose the Client Certificate"))
+				}).Error(f.fieldErrorFn(fieldClientCert))
+			}
+			key := func() {
+				ui.Field("Client key", func() {
+					f.focusIf(fieldClientKey, f.fileField(a, &f.cfg.KeyFile, "the certificate's key, in PEM", "Choose the Client Key"))
+				}).Error(f.fieldErrorFn(fieldClientKey))
+			}
+			switch {
+			case sh.verify && sh.hasCert:
+				fieldRow(span(12, ca))
+				fieldRow(span(6, cert), span(6, key))
+			case sh.verify:
+				fieldRow(span(6, ca), span(6, cert))
+			case sh.hasCert:
+				fieldRow(span(6, cert), span(6, key))
+			case sh.showCert:
+				fieldRow(span(6, cert))
+			}
+		})
 	})
 }
 
@@ -200,16 +266,22 @@ func (f *connForm) clientCertShown() bool {
 
 // clientCertIcon is the TLS row's button that brings out the client
 // certificate's fields, while TLS is on: in the accent while they show;
-// nil while TLS is off.
-func (f *connForm) clientCertIcon(c *ui.Context) func() {
-	if f.tlsOff() {
-		return nil
-	}
+// hidden while TLS is off.
+func (f *connForm) clientCertIcon() func() {
 	return func() {
-		shown := f.clientCertShown() || f.tls == tlsLabels[db.TLSVerifyFull]
-		if widgets.ToggleIconButtonTip(c, widgets.IconCertificate, "Add a client certificate", "Client certificate…", shown).Clicked() {
-			f.showClientCert, f.focus = true, fieldClientCert
-		}
+		ui.Show(func() bool {
+			_ = f.verSig().Get()
+			return !f.tlsOff()
+		}, func() {
+			widgets.ToggleIconButtonTip(widgets.IconCertificate, "Add a client certificate", "Client certificate…", func() bool {
+				_ = f.verSig().Get()
+				return f.clientCertShown() || f.tls == tlsLabels[db.TLSVerifyFull]
+			}).OnClick(func() {
+				f.showClientCert, f.focus = true, fieldClientCert
+				f.bump()
+				f.bumpFocus()
+			})
+		})
 	}
 }
 
@@ -217,61 +289,64 @@ func (f *connForm) clientCertIcon(c *ui.Context) func() {
 const networkNameWidth = 92
 
 // fieldsUnder holds the fields a network row opens, under it.
-func fieldsUnder(c *ui.Context, fn func()) {
-	ui.Column(c).Gap(8).PaddingY(8).BorderWidth(0, 0, 1, 0).BorderColor(c.Theme().Border).Children(fn)
+func fieldsUnder(fn func()) {
+	ui.Column().Style(style.Gap(8), style.Padding(widgets.PadToolbarX, 0), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(fn)
 }
 
 // jumpField is the SSH servers reached before the SSH host.
-func (f *connForm) jumpField(c *ui.Context) {
-	sheetField(c, "Jump hosts", "SSH servers reached in turn before the SSH host, as ssh -J does; each logs in with the private key or the SSH agent, never the SSH password, and its host key is checked.", nil, func() {
-		f.focusIf(fieldSSHJump, ui.TextInput(c, &f.cfg.SSH.Jump).Placeholder("none, or user@jump.example.com").Label("Jump hosts"))
-	}).Error(f.fieldError(fieldSSHJump))
+func (f *connForm) jumpField() {
+	sheetField("Jump hosts", "SSH servers reached in turn before the SSH host, as ssh -J does; each logs in with the private key or the SSH agent, never the SSH password, and its host key is checked.", nil, func() {
+		in := ui.TextInput(bindValue(&f.bind, &f.cfg.SSH.Jump, nil)).Placeholder("none, or user@jump.example.com").Label("Jump hosts")
+		f.focusIf(fieldSSHJump, in)
+	}).Error(f.fieldErrorFn(fieldSSHJump))
 }
 
 // keyField is the SSH private key's file.
-func (f *connForm) keyField(a *App, c *ui.Context) {
-	ui.Field(c, "Key file", func() {
-		f.focusIf(fieldSSHKey, f.fileField(a, c, &f.cfg.SSH.KeyPath, "~/.ssh/id_ed25519", "Choose a Private Key"))
-	}).Error(f.fieldError(fieldSSHKey))
+func (f *connForm) keyField(a *App) {
+	ui.Field("Key file", func() {
+		f.focusIf(fieldSSHKey, f.fileField(a, &f.cfg.SSH.KeyPath, "~/.ssh/id_ed25519", "Choose a Private Key"))
+	}).Error(f.fieldErrorFn(fieldSSHKey))
 }
 
 // walletField is a wallet's folder typed, or chosen by its cwallet.sso.
-func (f *connForm) walletField(a *App, c *ui.Context, dir *string) {
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-		ui.TextInput(c, dir).Placeholder("~/wallet_mydb").Grow(1).Label("Wallet folder")
-		if widgets.IconButton(c, widgets.IconFolder, "Choose the Wallet's cwallet.sso").Clicked() {
+func (f *connForm) walletField(a *App, dir *string) {
+	ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+		ui.TextInput(bindValue(&f.bind, dir, nil)).Placeholder("~/wallet_mydb").Style(style.Grow(1)).Label("Wallet folder")
+		widgets.IconButton(widgets.IconFolder, "Choose the Wallet's cwallet.sso").OnClick(func() {
 			start := db.ExpandPath(*dir)
 			if *dir == "" {
 				start, _ = os.UserHomeDir()
 			}
 			widgets.ChoosePath(host.FileDialog(a), mygo.OpenDialogOptions{Title: "Choose the Wallet's cwallet.sso", DefaultPath: start, ShowHiddenFiles: true}, func(chosen string) {
-				if a.dialogSlots.connForm == f {
+				if a.dialogSlots.connForm.Peek() == f {
 					*dir = filepath.Dir(chosen) // the form's field, while the form is open
+					f.sync()
 				}
 			})
-		}
+		})
 	})
 }
 
 // fileField is a path typed, or chosen with a button: the dialog starts
 // in the folder of the path there, else in ~/.ssh, and shows hidden files.
 // It returns the input.
-func (f *connForm) fileField(a *App, c *ui.Context, path *string, placeholder, title string) ui.Element {
+func (f *connForm) fileField(a *App, path *string, placeholder, title string) ui.Element {
 	var in ui.Element
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-		in = ui.TextInput(c, path).Placeholder(placeholder).Grow(1).Label(title)
-		if widgets.IconButton(c, widgets.IconFolder, title).Clicked() {
+	ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+		in = ui.TextInput(bindValue(&f.bind, path, nil)).Placeholder(placeholder).Label(title).Style(style.Grow(1))
+		widgets.IconButton(widgets.IconFolder, title).OnClick(func() {
 			start := filepath.Dir(db.ExpandPath(*path))
 			if *path == "" {
 				home, _ := os.UserHomeDir()
 				start = filepath.Join(home, ".ssh")
 			}
 			widgets.ChoosePath(host.FileDialog(a), mygo.OpenDialogOptions{Title: title, DefaultPath: start, ShowHiddenFiles: true}, func(chosen string) {
-				if a.dialogSlots.connForm == f {
+				if a.dialogSlots.connForm.Peek() == f {
 					*path = chosen // the form's field, while the form is open
+					f.sync()
 				}
 			})
-		}
+		})
 	})
 	return in
 }
@@ -284,25 +359,32 @@ var (
 
 // proxyFields show the proxy the connection goes through, and how it
 // logs in to it.
-func (f *connForm) proxyFields(a *App, c *ui.Context) {
-	fieldsUnder(c, func() {
-		fieldRow(c, span(6, func() {
-			ui.Field(c, "Proxy host", func() {
-				f.focusIf(fieldProxyHost, ui.TextInput(c, &f.cfg.Proxy.Host).Placeholder("proxy.example.com").Label("Proxy host"))
-			}).Error(f.fieldError(fieldProxyHost))
+func (f *connForm) proxyFields(a *App) {
+	fieldsUnder(func() {
+		fieldRow(span(6, func() {
+			ui.Field("Proxy host", func() {
+				in := ui.TextInput(bindValue(&f.bind, &f.cfg.Proxy.Host, nil)).Placeholder("proxy.example.com").Label("Proxy host")
+				f.focusIf(fieldProxyHost, in)
+			}).Error(f.fieldErrorFn(fieldProxyHost))
 		}), span(2, func() {
-			f.portCell(c, fieldProxyPort, &f.proxyPort, "1080", "Proxy port", "proxy port")
+			f.portCell(fieldProxyPort, &f.proxyPort, func() string { return "1080" }, "Proxy port", "proxy port")
 		}), span(4, func() {
-			ui.Field(c, "User", func() {
-				ui.TextInput(c, &f.cfg.Proxy.User).Placeholder("none").Label("Proxy user")
+			ui.Field("User", func() {
+				ui.TextInput(bindValue(&f.bind, &f.cfg.Proxy.User, nil)).Placeholder("none").Label("Proxy user")
 			})
 		}))
-		fieldRow(c, span(6, func() {
-			note := f.optionalSecretNote(a, f.cfg.Proxy.Password, "proxy-password", "Not needed when the proxy asks for no password.")
-			ui.Field(c, "Proxy password", func() {
-				f.focusIf(fieldProxyPassword, a.keychainInput(c, &f.cfg.Proxy.Password, "Proxy password", "If the proxy asks for one", note))
-			}).Error(f.fieldError(fieldProxyPassword))
-			f.secretFieldNotes(a, c, "proxy-password", f.cfg.Proxy.Password, "proxy password")
+		fieldRow(span(6, func() {
+			noteFn := func() string {
+				_ = f.verSig().Get()
+				return f.optionalSecretNote(a, f.cfg.Proxy.Password, "proxy-password", "Not needed when the proxy asks for no password.")
+			}
+			ui.Field("Proxy password", func() {
+				f.focusIf(fieldProxyPassword, a.keychainInput(&f.bind, &f.cfg.Proxy.Password, "Proxy password", "If the proxy asks for one", noteFn))
+			}).Error(f.fieldErrorFn(fieldProxyPassword))
+			ui.Dynamic(func() {
+				_ = f.verSig().Get()
+				f.secretFieldNotes(a, "proxy-password", f.cfg.Proxy.Password, "proxy password")
+			})
 		}))
 	})
 }
@@ -437,37 +519,52 @@ func mongoMoreHosts(cfg *db.Config) []string {
 // mongoSRVChoice chooses, for a document engine, whether the servers are
 // found by the host's DNS SRV record, as a mongodb+srv:// URL's are, or
 // listed.
-func mongoSRVChoice(c *ui.Context, f *connForm) {
-	chosen := 0
+func mongoSRVChoice(f *connForm) {
+	initial := 0
 	if f.cfg.Mongo.SRV {
-		chosen = 1
+		initial = 1
 	}
-	if ui.Segmented(c, &chosen, "Hosts", "DNS SRV").Label("DNS SRV").
-		Tooltip("DNS SRV: find the servers by the host's DNS SRV record (mongodb+srv://), as hosted services such as MongoDB Atlas publish them.").Changed() {
-		f.cfg.Mongo.SRV = chosen == 1
-	}
+	chosenSig := ui.NewSignal(initial)
+	ui.Watch(chosenSig.Get, func(v, _ int) {
+		srv := v == 1
+		if f.cfg.Mongo.SRV != srv {
+			f.cfg.Mongo.SRV = srv
+			f.onFieldChange()
+		}
+	})
+	ui.Watch(f.verSig().Get, func(_, _ uint64) {
+		want := 0
+		if f.cfg.Mongo.SRV {
+			want = 1
+		}
+		if chosenSig.Peek() != want {
+			chosenSig.Set(want)
+		}
+	})
+	ui.Segmented(chosenSig, "Hosts", "DNS SRV").Label("DNS SRV").
+		Tooltip("DNS SRV: find the servers by the host's DNS SRV record (mongodb+srv://), as hosted services such as MongoDB Atlas publish them.")
 }
 
 // mongoServerFields are a document engine's servers: its host and port,
 // its replica set and more hosts, or the host whose DNS SRV record names
 // them; and the database.
-func mongoServerFields(c *ui.Context, f *connForm, host, port, database func(), defaultPort int) {
+func mongoServerFields(f *connForm, host, port, database func(), defaultPort int) {
 	replicaSet := func() {
-		sheetField(c, "Replica set", "The replica set the servers must belong to.", nil, func() {
-			ui.TextInput(c, &f.cfg.Mongo.ReplicaSet).Placeholder("none, or rs0").Label("Replica set")
+		sheetField("Replica set", "The replica set the servers must belong to.", nil, func() {
+			ui.TextInput(bindValue(&f.bind, &f.cfg.Mongo.ReplicaSet, nil)).Placeholder("none, or rs0").Label("Replica set")
 		})
 	}
 	if f.cfg.Mongo.SRV {
 		// Kept with SRV too, as a mongodb+srv:// URL's replicaSet sets it.
-		fieldRow(c, span(6, host), span(3, replicaSet), span(3, database))
-		ui.Text(c, "The record names the servers and their ports.").FontSize(widgets.TextSmall).TextColor(widgets.PaletteOf(c).Muted)
+		fieldRow(span(6, host), span(3, replicaSet), span(3, database))
+		ui.Text("The record names the servers and their ports.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		return
 	}
-	fieldRow(c, span(7, host), span(2, port), span(3, replicaSet))
+	fieldRow(span(7, host), span(2, port), span(3, replicaSet))
 	p := strconv.Itoa(defaultPort)
-	fieldRow(c, span(8, func() {
-		sheetField(c, "More hosts", "Other members of the replica set or routers of the cluster: any one that answers is enough.", nil, func() {
-			ui.TextInput(c, &f.mongo.hosts).Placeholder("10.0.0.2:" + p + ", 10.0.0.3:" + p).Font(widgets.MonoFont).FontSize(widgets.TextBody).Label("More hosts")
+	fieldRow(span(8, func() {
+		sheetField("More hosts", "Other members of the replica set or routers of the cluster: any one that answers is enough.", nil, func() {
+			ui.TextInput(bindValue(&f.bind, &f.mongo.hosts, nil)).Placeholder("10.0.0.2:"+p+", 10.0.0.3:"+p).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody)).Label("More hosts")
 		})
 	}), span(4, database))
 }
@@ -475,24 +572,27 @@ func mongoServerFields(c *ui.Context, f *connForm, host, port, database func(), 
 // mongoLoginFields hold how a document engine's connection logs in and
 // chooses the server it reads from, and whether it talks to one server
 // alone.
-func mongoLoginFields(c *ui.Context, f *connForm, engine db.Engine) {
+func mongoLoginFields(f *connForm, engine db.Engine) {
 	if !engine.IsDocument() {
 		return
 	}
-	fieldRow(c, span(4, func() {
-		sheetField(c, "Auth source", "The database the user is defined in.", nil, func() {
-			ui.TextInput(c, &f.cfg.Mongo.AuthSource).Placeholder("else admin").Label("Auth source")
+	fieldRow(span(4, func() {
+		sheetField("Auth source", "The database the user is defined in.", nil, func() {
+			ui.TextInput(bindValue(&f.bind, &f.cfg.Mongo.AuthSource, nil)).Placeholder("else admin").Label("Auth source")
 		})
 	}), span(4, func() {
-		sheetField(c, "Auth mechanism", "Default: the server's. How the user's password is checked.", nil, func() {
-			ui.Select(c, &f.mongo.auth, mongoAuthLabels).Label("Auth mechanism")
+		sheetField("Auth mechanism", "Default: the server's. How the user's password is checked.", nil, func() {
+			ui.Select(bindValue(&f.bind, &f.mongo.auth, nil), mongoAuthLabels).Label("Auth mechanism")
 		})
 	}), span(4, func() {
-		sheetField(c, "Read from", "Default: primary. The members of a replica set reads go to; writes always go to the primary.", nil, func() {
-			ui.Select(c, &f.mongo.read, mongoReadLabels).Label("Read preference")
+		sheetField("Read from", "Default: primary. The members of a replica set reads go to; writes always go to the primary.", nil, func() {
+			ui.Select(bindValue(&f.bind, &f.mongo.read, nil), mongoReadLabels).Label("Read preference")
 		})
 	}))
-	if !f.cfg.Mongo.SRV && strings.TrimSpace(f.mongo.hosts) == "" {
-		ui.Checkbox(c, &f.cfg.Mongo.DirectConnection, "Direct connection: talk to this server alone, not to its replica set")
-	}
+	ui.Show(func() bool {
+		_ = f.verSig().Get()
+		return !f.cfg.Mongo.SRV && strings.TrimSpace(f.mongo.hosts) == ""
+	}, func() {
+		ui.Checkbox(bindValue(&f.bind, &f.cfg.Mongo.DirectConnection, nil), "Direct connection: talk to this server alone, not to its replica set")
+	})
 }

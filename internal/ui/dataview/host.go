@@ -5,8 +5,6 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/ui/designer"
 	"dgopher/internal/ui/widgets"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // Host is what the data view needs of the app: what every tab needs
@@ -19,11 +17,9 @@ type Host interface {
 
 // OverlaysView draws the data view's export dialog (when open) and its other
 // open dialogs.
-func OverlaysView(a Host, c *ui.Context) {
-	if ExportOpen(a) {
-		ExportView(a, c)
-	}
-	DialogsView(a, c)
+func OverlaysView(a Host) {
+	ExportView(a)
+	DialogsView(a)
 }
 
 // OpenOrActivateTable brings forward the table's tab if already open, or
@@ -32,7 +28,7 @@ func OpenOrActivateTable(a Host, cn *connection.Conn, database string, obj db.Ob
 	if a.ActivateTab(func(t widgets.Tab) bool {
 		tt, ok := t.(*TableTab)
 		if ok && tt.Conn == cn && tt.Database == database && tt.Object.Schema == obj.Schema && tt.Object.Name == obj.Name {
-			tt.Page = page
+			tt.Page.Set(page)
 			return true
 		}
 		return false

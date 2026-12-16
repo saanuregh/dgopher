@@ -58,7 +58,7 @@ func TestRenameConn(t *testing.T) {
 	}
 	oldKey, oldTrust := trust.KeychainKey(&cn.Config, "password"), trustKey(cn)
 	a.trust(cn)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.openQueryFile(p, "a.sql", nil)
 	tt.Frame()
 	q := a.ActiveTab().(*query.Tab)
@@ -233,33 +233,33 @@ func TestConnFormChangesID(t *testing.T) {
 	os.WriteFile(filepath.Join(p.Queries, "a.sql"), []byte("-- connection: lite\n\nSELECT 1;"), 0o644)
 	// Left from a connection deleted: it runs on lite once lite takes its ID.
 	os.WriteFile(filepath.Join(p.Queries, "old.sql"), []byte("-- connection: lite2\n\nSELECT 2;"), 0o644)
-	tt := testutil.NewTester(a.view, 1000, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 760)
 	a.openConnForm(cn)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-form-id")
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	if f.id != "lite" {
 		t.Fatalf("the form's ID %q", f.id)
 	}
 	f.id = "beta"
 	f.saveConnForm(a, false)
-	if f.err == "" || a.closing != nil {
-		t.Fatalf("another connection's ID: error %q, asked %v", f.err, a.closing != nil)
+	if f.err == "" || a.closing.Peek() != nil {
+		t.Fatalf("another connection's ID: error %q, asked %v", f.err, a.closing.Peek() != nil)
 	}
 	f.id, f.err = "lite2", ""
 	f.saveConnForm(a, false)
 	tt.Frame()
-	if a.closing == nil || !tt.HasText("Change the ID of lite to lite2?") || !strings.Contains(a.closing.reason, "dgopher.json and 1 query file") ||
-		!strings.Contains(a.closing.reason, "1 query file already name lite2, and will run on this connection") {
-		t.Fatalf("no question: %v, %q", a.closing != nil, tt.Texts())
+	if cl := a.closing.Peek(); cl == nil || !tt.HasText("Change the ID of lite to lite2?") || !strings.Contains(cl.reason, "dgopher.json and 1 query file") ||
+		!strings.Contains(cl.reason, "1 query file already name lite2, and will run on this connection") {
+		t.Fatalf("no question: %v, %q", cl != nil, tt.Texts())
 	}
 	testutil.Snapshot(t, tt, "connection-id-question")
 	if err := tt.Click("Change ID"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if cn.Config.ID != p.Prefix+"lite2" || f.open || f.err != "" {
-		t.Fatalf("after agreeing: ID %q, form open %v, error %q", cn.Config.ID, f.open, f.err)
+	if cn.Config.ID != p.Prefix+"lite2" || f.open.Peek() || f.err != "" {
+		t.Fatalf("after agreeing: ID %q, form open %v, error %q", cn.Config.ID, f.open.Peek(), f.err)
 	}
 }
 
@@ -270,15 +270,15 @@ func TestRenameConnThenAsks(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	a.saveProject(a.projects[0])
-	tt := testutil.NewTester(a.view, 1000, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 760)
 	a.askRenameConn(cn, "lite", "lite2", func() { a.AskDiscard("Next question?", "", "Next", func() {}) })
 	tt.Frame()
 	if err := tt.Click("Change ID"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.closing == nil || a.closing.title != "Next question?" {
-		t.Fatalf("the next question: %+v", a.closing)
+	if cl := a.closing.Peek(); cl == nil || cl.title != "Next question?" {
+		t.Fatalf("the next question: %+v", cl)
 	}
 }
 
@@ -294,17 +294,17 @@ func TestConnFormIDAndHostLeaveNoSecret(t *testing.T) {
 	if err := a.saveSecrets(&withPassword, true, nil); err != nil {
 		t.Fatal(err)
 	}
-	tt := testutil.NewTester(a.view, 1000, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 760)
 	a.openConnForm(cn)
 	tt.Frame()
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.id, f.cfg.Host = "pg2", "127.0.0.1"
 	f.saveConnForm(a, false)
 	tt.Frame()
 	if err := tt.Click("Change ID"); err != nil {
 		t.Fatalf("%v: %q, form error %q", err, tt.Texts(), f.err)
 	}
-	testutil.WaitFor(t, tt, "the form saved", func() bool { return !f.open })
+	testutil.WaitFor(t, tt, "the form saved", func() bool { return !f.open.Peek() })
 	stale := cn.Config
 	stale.Host = "localhost"
 	if _, err := a.st.Secrets().Get(trust.KeychainKey(&stale, "password")); !errors.Is(err, store.ErrNotFound) {
@@ -323,23 +323,25 @@ func TestConnFormIDFromName(t *testing.T) {
 	cn := addConn(a, db.Config{ID: "pg", Name: "Billing Prod", Engine: db.SQLite, Database: writeSQL(t, "b.sqlite", "")})
 	addConn(a, db.Config{ID: "billing-prod", Name: "Billing", Engine: db.SQLite, Database: writeSQL(t, "c.sqlite", "")})
 	a.openConnForm(cn)
-	tt := testutil.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 900)
 	tt.Frame()
 	if err := tt.Click("ID from the name"); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
 	}
 	tt.Frame()
-	if a.dialogSlots.connForm.id != "billing-prod-2" {
-		t.Fatalf("id %q", a.dialogSlots.connForm.id)
+	f := a.dialogSlots.connForm.Peek()
+	if f.id != "billing-prod-2" {
+		t.Fatalf("id %q", f.id)
 	}
-	a.dialogSlots.connForm.cfg.Name = "pg"
+	f.cfg.Name = "pg"
+	f.sync()
 	tt.Frame()
 	if err := tt.Click("ID from the name"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.dialogSlots.connForm.id != "pg" {
-		t.Fatalf("its own ID taken as another's: %q", a.dialogSlots.connForm.id)
+	if f.id != "pg" {
+		t.Fatalf("its own ID taken as another's: %q", f.id)
 	}
 }
 

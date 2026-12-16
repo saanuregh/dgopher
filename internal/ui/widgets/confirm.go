@@ -7,6 +7,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,7 +17,7 @@ const OneRowEach = "Each statement must change exactly one row, or every change 
 
 // ConfirmRequest asks before running something the safety policy flags.
 type ConfirmRequest struct {
-	Open     bool
+	Open     *ui.Signal[bool]
 	Conn     *connection.Conn
 	Title    string
 	Reasons  []string
@@ -26,7 +27,7 @@ type ConfirmRequest struct {
 	// connection's, as a production storage credential's: the band names
 	// it, as production. "" is the connection's.
 	TypeWhat  string
-	Typed     string
+	Typed     *ui.Signal[string]
 	Action    string
 	OnConfirm func()
 	OnCancel  func()
@@ -56,34 +57,46 @@ type ConfirmRequest struct {
 // EnvBand is the band across the top of a dialog that names the
 // connection it acts on, in the colors of its environment. It sits flush
 // at the top of a panel without padding that clips its corners.
-func EnvBand(c *ui.Context, cfg *db.Config) {
+func EnvBand(cfg *db.Config) {
+	c := ui.Current()
 	envCol := SafetyColor(cfg)
-	fill, ink := EnvironmentLabel(cfg.Env, envCol, c.Theme().Background)
-	ui.Row(c).Padding(10, 16).Gap(8).Background(fill).BorderWidth(3, 0, 0, 0).BorderColor(envCol).Children(func() {
-		ui.Icon(c, IconShield).TextColor(ink).FontSize(IconMedium)
-		ui.Text(c, cfg.Name+" · "+cfg.Env.Label()).Bold().TextColor(ink)
+	fill := func() s.Color {
+		f, _ := EnvironmentLabel(cfg.Env, envCol, c.Theme().Background)
+		return f
+	}
+	ink := func() s.Color {
+		_, i := EnvironmentLabel(cfg.Env, envCol, c.Theme().Background)
+		return i
+	}
+	ui.Row().Style(s.Padding(10, 16), s.Gap(8), s.Background(fill), s.BorderColor(envCol), s.BorderWidth(3, 0, 0, 0)).Children(func() {
+		ui.Icon(IconShield).Style(s.TextColor(ink), s.FontSize(IconMedium))
+		ui.Text(cfg.Name+" · "+cfg.Env.Label()).Style(s.FontWeight(s.Bold), s.TextColor(ink))
 		if cfg.ReadOnly {
-			ui.Text(c, "read-only").TextColor(ink)
+			ui.Text("read-only").Style(s.TextColor(ink))
 		}
 	})
 }
 
 // ConfirmView draws a request as a dialog, in the colors of the
 // connection's environment; its buttons answer it and close it.
-func ConfirmView(c *ui.Context, r *ConfirmRequest) {
-	t := c.Theme()
-	pal := PaletteOf(c)
-	Dialog(c, &r.Open, DialogMedium, func(panel ui.Element) {
-		panel.MaxHeightPercent(90).Role(ui.RoleAlertDialog).Label(r.Title)
+func ConfirmView(r *ConfirmRequest) {
+	if r.Open == nil {
+		r.Open = ui.NewSignal(true)
+	}
+	if r.Typed == nil {
+		r.Typed = ui.NewSignal("")
+	}
+	Dialog(r.Open, DialogMedium, func(panel ui.Element) {
+		panel.Style(s.MaxHeight(s.Percent(90))).Role(ui.RoleAlertDialog).Label(r.Title)
 		switch {
 		case r.TypeName && r.TypeWhat != "":
 			band := db.Config{Name: r.TypeWhat, Env: db.Production}
-			EnvBand(c, &band)
+			EnvBand(&band)
 		case !r.NoBand:
-			EnvBand(c, &r.Conn.Config)
+			EnvBand(&r.Conn.Config)
 		}
-		DialogBody(c, func() {
-			DialogTitle(c, r.Title)
+		DialogBody(func() {
+			DialogTitle(r.Title)
 			// What could go wrong in one callout; how the app guards
 			// against it, a note under it, without the warning's color.
 			var risks []string
@@ -96,85 +109,104 @@ func ConfirmView(c *ui.Context, r *ConfirmRequest) {
 				}
 			}
 			if len(risks) > 0 {
-				ui.Column(c).Gap(6).Padding(10, 12).Radius(RadiusLarge).Background(TintNotice(t.Warning)).Border(1, t.Warning.Alpha(0.3)).Children(func() {
+				ui.Column().Style(s.Gap(6), s.Padding(10, 12), s.Radius(RadiusLarge), s.Background(TintNotice(s.Palette.Warning)), s.BorderWidth(1), s.BorderColor(s.Palette.Warning.Alpha(0.3))).Children(func() {
 					for _, reason := range risks {
-						ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-							ui.Icon(c, IconAlert).TextColor(t.Warning).FontSize(IconMedium)
-							ui.Text(c, reason).Grow(1).Shrink(1)
+						ui.Row().Style(s.Gap(8), s.Align(s.Start)).Children(func() {
+							ui.Icon(IconAlert).Style(s.TextColor(s.Palette.Warning), s.FontSize(IconMedium))
+							ui.Text(reason).Style(s.Grow(1), s.Shrink(1))
 						})
 					}
 				})
 			}
 			for _, note := range notes {
-				ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-					ui.Icon(c, IconInfo).TextColor(pal.Muted).FontSize(IconMedium)
-					ui.Text(c, note).TextColor(pal.Muted).Grow(1).Shrink(1)
+				ui.Row().Style(s.Gap(8), s.Align(s.Start)).Children(func() {
+					ui.Icon(IconInfo).Style(s.TextColor(MutedColor()), s.FontSize(IconMedium))
+					ui.Text(note).Style(s.TextColor(MutedColor()), s.Grow(1), s.Shrink(1))
 				})
 			}
 			if r.Preview != "" {
-				ui.Scroll(c).MaxHeight(220).Radius(RadiusLarge).Background(pal.EditorBg).Border(1, t.Border).Children(func() {
-					ui.Text(c, r.Preview).Font(MonoFont).FontSize(TextSmall).Padding(10).Selectable()
+				ui.ScrollView().Style(s.MaxHeight(220), s.Radius(RadiusLarge), s.Background(EditorBgColor()), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+					ui.Text(r.Preview).Style(s.Font(MonoFont), s.FontSize(TextSmall), s.Padding(10)).Selectable()
 				})
 			}
-			ready := true
 			name, what, whose := r.Conn.Config.Name, "Connection name", "the connection's name"
 			if r.TypeWhat != "" {
 				name, what, whose = r.TypeWhat, "Storage credential name", "the storage credential's name"
 			}
+			ready := func() bool {
+				return !r.TypeName || strings.TrimSpace(r.Typed.Get()) == name
+			}
 			if r.TypeName {
-				ready = strings.TrimSpace(r.Typed) == name
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-					ui.Text(c, "Type").TextColor(pal.Muted)
+				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+					ui.Text("Type").Style(s.TextColor(MutedColor()))
 					// Not selectable: copied and pasted, it would not be typed.
-					ui.Text(c, name).Font(MonoFont).FontSize(TextBody).Padding(1, 6).Radius(RadiusSmall).Background(pal.Hover)
-					ui.Text(c, "to confirm.").TextColor(pal.Muted)
+					ui.Text(name).Style(s.Font(MonoFont), s.FontSize(TextBody), s.Padding(1, 6), s.Radius(RadiusSmall), s.Background(HoverColor()))
+					ui.Text("to confirm.").Style(s.TextColor(MutedColor()))
 				})
 				// No placeholder: the name in it would look typed already.
 				// The check says it matches before the button does.
-				in := ui.TextInput(c, &r.Typed).AutoFocus().Label(what)
-				if ready {
-					in.DrawOver(func(p *ui.Painter, r ui.Rect) {
-						p.Icon(IconCheck, ui.Rect{X: r.X + r.W - 26, Y: r.Y + (r.H-14)/2, W: 14, H: 14}, t.Success)
-					})
-				}
-				if in.Submitted() && ready {
-					r.Open, r.Answered = false, true
-					r.OnConfirm()
-				}
-			}
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if r.Extra != "" {
-					if ui.Button(c, r.Extra).Clicked() {
-						r.Open, r.Answered = false, true
-						r.OnExtra()
+				in := ui.TextInput(r.Typed).OnSubmit(func() {
+					if strings.TrimSpace(r.Typed.Peek()) == name {
+						r.Answered = true
+						r.Open.Set(false)
+						if r.OnConfirm != nil {
+							r.OnConfirm()
+						}
 					}
-					ui.Spacer(c)
+				}).AutoFocus().Label(what)
+				in.DrawOver(func(p *ui.Painter, rect ui.Rect) {
+					if strings.TrimSpace(r.Typed.Peek()) == name {
+						p.Icon(IconCheck, ui.Rect{X: rect.X + rect.W - 26, Y: rect.Y + (rect.H-14)/2, W: 14, H: 14}, s.Palette.Success)
+					}
+				})
+				ui.Watch(ready, func(_, _ bool) { in.Repaint() })
+			}
+			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+				if r.Extra != "" {
+					ui.Button(r.Extra).OnClick(func() {
+						r.Answered = true
+						r.Open.Set(false)
+						if r.OnExtra != nil {
+							r.OnExtra()
+						}
+					})
+					ui.Spacer()
 				}
-				if ui.Button(c, "Cancel").Clicked() {
-					r.Open, r.Answered = false, true
+				ui.Button("Cancel").OnClick(func() {
+					r.Answered = true
+					r.Open.Set(false)
 					if r.OnCancel != nil {
 						r.OnCancel()
 					}
+				})
+				if r.OnSkip != nil {
+					ui.Button("Skip").OnClick(func() {
+						r.Answered = true
+						r.Open.Set(false)
+						r.OnSkip()
+					})
 				}
-				if r.OnSkip != nil && ui.Button(c, "Skip").Clicked() {
-					r.Open, r.Answered = false, true
-					r.OnSkip()
+				if r.OnRunAll != nil {
+					ui.Button("Run All").Tooltip("Run this and the script's other writes without asking; destructive statements, and those that commit the open transaction, still ask").OnClick(func() {
+						r.Answered = true
+						r.Open.Set(false)
+						r.OnRunAll()
+					})
 				}
-				if r.OnRunAll != nil && ui.Button(c, "Run All").Tooltip("Run this and the script's other writes without asking; destructive statements, and those that commit the open transaction, still ask").Clicked() {
-					r.Open, r.Answered = false, true
-					r.OnRunAll()
-				}
+				why := func() string { return When(!ready(), "Type "+whose+" first") }
 				var confirm ui.Element
-				why := When(!ready, "Type "+whose+" first")
 				if r.Harmless {
-					confirm = Unavailable(ui.PrimaryButton(c, r.Action), why)
+					confirm = ui.PrimaryButton(r.Action)
 				} else {
-					confirm = DangerButton(c, r.Action, why)
+					confirm = DangerButton(r.Action, "")
 				}
-				if confirm.Clicked() && ready {
-					r.Open, r.Answered = false, true
-					r.OnConfirm()
-				}
+				OnClick(confirm, why, func() {
+					r.Answered = true
+					r.Open.Set(false)
+					if r.OnConfirm != nil {
+						r.OnConfirm()
+					}
+				})
 			})
 		})
 	})

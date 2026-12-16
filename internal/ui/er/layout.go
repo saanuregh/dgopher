@@ -9,6 +9,7 @@ import (
 
 	"dgopher/internal/db"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -85,6 +86,7 @@ func (e *Tab) settle(t *erTable) {
 		}
 	}
 	t.x, t.y = bestX, bestY
+	e.bumpPos()
 }
 
 // layout places the tables in columns by their references: a table
@@ -127,6 +129,7 @@ func (e *Tab) layout() {
 			x += erBoxW + erGapX
 		}
 	}
+	e.bumpPos()
 }
 
 // stackTables places tables one under another in a column at x.
@@ -185,6 +188,7 @@ func (e *Tab) layoutFocus() {
 	}
 	focus.x, focus.y = x, 24
 	stackTables(right, x+erBoxW+erGapX)
+	e.bumpPos()
 }
 
 // erConnector is a foreign key's line: from the referencing column of
@@ -260,12 +264,11 @@ func segmentDistance(p, a, b ui.Point) float32 {
 // drawLinks draws a connector for each foreign key, from the referencing
 // column to the referenced one, as connectors found them at the canvas's
 // origin; the one the pointer is on stands out.
-func (e *Tab) drawLinks(p *ui.Painter, r ui.Rect, c *ui.Context, conns []erConnector) {
-	th := c.Theme()
+func (e *Tab) drawLinks(p *ui.Painter, r ui.Rect, conns []erConnector) {
 	for i, cn := range conns {
-		col, width := th.Accent.Alpha(0.75), float32(1.5)
+		col, width := s.Palette.Accent.Alpha(0.75), float32(1.5)
 		if i == e.linkOn && e.linkOn >= 0 {
-			col, width = th.Accent, 2.5
+			col, width = s.Palette.Accent, 2.5
 		}
 		pts := cn.pts
 		if cn.self {

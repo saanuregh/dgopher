@@ -1,6 +1,7 @@
 package mongo
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -10,6 +11,7 @@ import (
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
@@ -28,21 +30,31 @@ const treeLines = 4000
 // in the console's syntax, or as trees. Its owner gives it the documents
 // with a generation that changes when they do.
 type docView struct {
-	grid *dataview.Grid
-	src  dataview.Source
-	cols []column
-	docs []bson.Raw
-	gen  int // of the documents the grid and text were made for; -1 for none
-	mode int
+	grid      *dataview.Grid
+	src       dataview.Source
+	cols      []column
+	docs      []bson.Raw
+	gen       int // of the documents the grid and text were made for; -1 for none
+	docVer    *ui.Signal[int]
+	schemaVer *ui.Signal[uint64]
+	mode      *ui.Signal[int]
 
-	text     string
+	text     *ui.Signal[string]
 	textGen  int
 	textArea editor.CodeArea
 	tree     docTree
 }
 
 func newDocView() *docView {
-	v := &docView{grid: dataview.NewGrid(), gen: -1, textGen: -1}
+	v := &docView{
+		grid:      dataview.NewGrid(),
+		gen:       -1,
+		docVer:    ui.NewSignal(-1),
+		schemaVer: ui.NewSignal[uint64](0),
+		mode:      ui.NewSignal(showGrid),
+		text:      ui.NewSignal(""),
+		textGen:   -1,
+	}
 	v.textArea = editor.CodeArea{Label: "Documents", Language: editor.LanguageJSON, ReadOnly: true, NoBorder: true}
 	return v
 }
@@ -52,6 +64,7 @@ func (v *docView) set(docs []bson.Raw, gen int) {
 	if gen == v.gen {
 		return
 	}
+	prevCols := v.cols
 	v.gen, v.docs = gen, docs
 	v.tree.previews = nil
 	v.cols = columnsOf(docs)
@@ -71,27 +84,34 @@ func (v *docView) set(docs []bson.Raw, gen int) {
 		}
 		v.src.Rows[r] = row
 	}
+	v.grid.Refresh(&v.src)
+	if !slices.Equal(prevCols, v.cols) {
+		v.schemaVer.Set(v.schemaVer.Peek() + 1)
+	}
+	v.docVer.Set(gen)
 }
 
 // reset starts the view over for documents of another statement.
 func (v *docView) reset() {
 	v.grid.Reset()
 	v.tree = docTree{}
+	v.schemaVer.Set(v.schemaVer.Peek() + 1)
 }
 
 // chosen is the document of the grid's chosen row, -1 for none.
 func (v *docView) chosen() int {
 	order := v.grid.ViewOrder(&v.src)
-	if v.grid.SelRow < 0 || v.grid.SelRow >= len(order) {
+	sel := v.grid.SelRow()
+	if sel < 0 || sel >= len(order) {
 		return -1
 	}
-	return order[v.grid.SelRow]
+	return order[sel]
 }
 
 // modeButtons switch the presentation, on a track as a segmented
 // control's.
-func (v *docView) modeButtons(c *ui.Context) {
-	ui.Row(c.Key("presentation")).Gap(1).Padding(1).Radius(widgets.RadiusMedium).Background(c.Theme().Surface).AlignItems(ui.Center).Shrink(0).
+func (v *docView) modeButtons() {
+	ui.Row().Key("presentation").Style(s.Gap(1), s.Padding(1), s.Radius(widgets.RadiusMedium), s.Background(s.Palette.Surface), s.Align(s.Center), s.NoShrink(true)).
 		Label("Show the documents as").Children(func() {
 		for _, p := range []struct {
 			mode       int
@@ -102,34 +122,46 @@ func (v *docView) modeButtons(c *ui.Context) {
 			{showJSON, widgets.IconCode, "JSON", "JSON: the documents as the console writes them"},
 			{showTree, widgets.IconSchema, "Tree", "Tree: each document's fields, folding"},
 		} {
-			if widgets.ToggleIconButton(c, p.icon, p.label, v.mode == p.mode).Tooltip(p.tip).Clicked() {
-				v.mode = p.mode
-			}
+			p := p
+			widgets.ToggleIconButtonTip(p.icon, p.label, p.tip, func() bool {
+				return v.mode.Get() == p.mode
+			}).OnClick(func() {
+				v.mode.Set(p.mode)
+			})
 		}
 	})
 }
 
 // body shows the documents as the mode has them, roots giving the
-// tree's. It returns the grid's table, and false in the other modes.
-func (v *docView) body(c *ui.Context, a Host, roots func() []treeRoot) (ui.Element, bool) {
-	switch v.mode {
-	case showJSON:
-		if v.textGen != v.gen {
-			v.text, v.textGen = documentsText(v.docs), v.gen
+// tree's. onGrid, when non-nil, attaches shortcuts to the grid element
+// whenever Grid mode mounts.
+func (v *docView) body(a Host, roots func() []treeRoot, onGrid func(gridEl ui.Element)) {
+	ui.Watch(func() [2]int {
+		return [2]int{v.mode.Get(), v.docVer.Get()}
+	}, func(next, _ [2]int) {
+		if next[0] == showJSON && v.textGen != v.gen {
+			v.textGen = v.gen
+			v.text.Set(documentsText(v.docs))
 		}
-		text := v.text
-		el, _ := v.textArea.View(c, &text)
-		el.Grow(1).FillWidth()
-		return ui.Element{}, false
-	case showTree:
-		ui.Scroll(c).Grow(1).FillWidth().Padding(6, 10).Children(func() {
-			if v.tree.view(c, roots(), treeLines) {
-				ui.Text(c, "The tree stops here: open one document, or show the documents as JSON.").FontSize(widgets.TextSmall).TextColor(widgets.PaletteOf(c).Muted)
+	})
+	ui.DynamicOn(v.mode.Get, func(mode int) {
+		switch mode {
+		case showJSON:
+			v.textArea.View(v.text).Style(s.Grow(1), s.Width(s.Fill))
+		case showTree:
+			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.Padding(6, 10)).Children(func() {
+				ui.Dynamic(func() {
+					v.docVer.Get()
+					v.tree.viewNote(roots(), treeLines, "The tree stops here: open one document, or show the documents as JSON.")
+				})
+			})
+		default:
+			el := v.grid.View(a, &v.src)
+			if onGrid != nil {
+				onGrid(el)
 			}
-		})
-		return ui.Element{}, false
-	}
-	return v.grid.View(c, a, &v.src), true
+		}
+	})
 }
 
 // documentsText is documents as the console writes them, in an array.

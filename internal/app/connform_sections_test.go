@@ -16,13 +16,13 @@ func TestConnFormOptionColumnsLineUp(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	tt := testutil.NewTester(a.view, 1000, 1400)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 1400)
 	tt.Frame()
 	clickOptions(t, tt)
 	testutil.Snapshot(t, tt, "connection-form-numbers")
 	var boxes []ui.Rect
 	for _, name := range []string{"Roll back when idle for, minutes", "Disconnect when idle for, minutes", "Keep-alive, seconds", "Statement timeout, seconds"} {
-		box, ok := tt.Access(name)
+		box, ok := tt.AccessNamed(name)
 		if !ok {
 			t.Fatalf("no box %q: %q", name, tt.Texts())
 		}
@@ -47,10 +47,10 @@ func TestConnFormSections(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	tt := testutil.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 900)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-form-general")
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	for _, l := range []string{"Server", "Sign in", "Safety", "Shown as", "Network", "Options", "Host"} {
 		if !tt.HasText(l) {
 			t.Fatalf("server form has no %q: %q", l, tt.Texts())
@@ -60,6 +60,7 @@ func TestConnFormSections(t *testing.T) {
 		t.Fatal("the SSH fields show with the tunnel off")
 	}
 	f.cfg.SSH.Enabled, f.sshKey = true, true
+	f.sync()
 	tt.Frame()
 	if _, ok := tt.Find("SSH host"); !ok || !tt.HasText("Choose a Private Key") {
 		t.Fatalf("the SSH tunnel opened no fields: %q", tt.Texts())
@@ -76,11 +77,13 @@ func TestConnFormSections(t *testing.T) {
 func TestFieldDescriptionBelowInput(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1200, 900)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 900)
 	a.openConnForm(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.cfg.SSH.Enabled, f.sshSource, f.sshPassword = true, sshSources[1], true
 	f.focus = fieldSSHSecret
+	f.sync()
+	f.bumpFocus()
 	tt.Frame()
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-form-network")
@@ -104,10 +107,10 @@ func TestSectionNewButtons(t *testing.T) {
 	a := newTestApp(t)
 	filesOfEveryKind(t, a)
 	addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	if r, ok := tt.Find("Queries"); ok {
-		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	}
 	tt.Frame()
 	testutil.Snapshot(t, tt, "section-new")
@@ -116,15 +119,15 @@ func TestSectionNewButtons(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.dialogSlots.renaming == nil || a.dialogSlots.renaming.title != "New Dashboard" || a.nav.tree.Open.Has(dashboards) {
-		t.Fatalf("asked %+v, section open %v", a.dialogSlots.renaming, a.nav.tree.Open.Has(dashboards))
+	if r := a.dialogSlots.renaming.Peek(); r == nil || r.title != "New Dashboard" || a.nav.tree.open.Has(dashboards) {
+		t.Fatalf("asked %+v, section open %v", r, a.nav.tree.open.Has(dashboards))
 	}
 	tt.Key(0, ui.KeyEscape)
 	if err := tt.Click("New Data Model…"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.dialogSlots.newModel == nil || a.dialogSlots.newModel.project != a.projects[0] {
+	if nm := a.dialogSlots.newModel.Peek(); nm == nil || nm.project != a.projects[0] {
 		t.Fatal("no data model asked for")
 	}
 	if !tt.HasText("New SQL Editor") || !tt.HasText("New Connection…") {
@@ -155,7 +158,7 @@ func TestSafetyRows(t *testing.T) {
 		if !ok {
 			t.Fatalf("no switch %q: %q", name, tt.Texts())
 		}
-		tt.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
+		tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
 		tt.Frame()
 	}
 	if cfg := f.config(); !cfg.ReadOnly || !cfg.NoRowsToChat {
@@ -177,6 +180,7 @@ func TestSafetyUnchosenAsksInRow(t *testing.T) {
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Host = "db.example.com"
+	f.sync()
 	tt.Frame()
 	ask, ok := tt.Find("choose one")
 	choice, _ := tt.AccessByRole(ui.RoleRadioGroup, "Environment")
@@ -185,6 +189,7 @@ func TestSafetyUnchosenAsksInRow(t *testing.T) {
 	}
 	f.chooseEngine("MongoDB")
 	f.cfg.Host, f.mongo.hosts = "mongo-1.example.com", "mongo-2.example.com"
+	f.sync()
 	tt.Frame()
 	if track, _ := tt.AccessByRole(ui.RoleRadioGroup, "Environment"); !strings.Contains(track.Description, "statements run on these servers.") {
 		t.Errorf("a replica set's: %q", track.Description)

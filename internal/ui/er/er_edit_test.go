@@ -23,7 +23,7 @@ func TestEREditsSchema(t *testing.T) {
 	os.WriteFile(file, nil, 0o600)
 	a := hosttest.NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(a.View, 1360, 760)
+	tt := testutil.NewTester(t, a.View, 1360, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, q := range []string{
@@ -39,7 +39,7 @@ func TestEREditsSchema(t *testing.T) {
 	testutil.WaitFor(t, tt, "the diagram", func() bool { return len(a.Tabs) == 1 && !a.Tabs[0].(*Tab).loading })
 	e := a.Tabs[0].(*Tab)
 	customers := e.byName[erKey("main", "customers")]
-	customers.x, customers.y = 500, 300 // moved by hand: a reload keeps it there
+	e.moveTo(customers, 500, 300) // moved by hand: a reload keeps it there
 
 	// customer_id dragged onto customers' box.
 	tt.Frame()
@@ -51,13 +51,13 @@ func TestEREditsSchema(t *testing.T) {
 	if !ok {
 		t.Fatal("no customers")
 	}
-	tt.Press(from.X+5, from.Y+from.H/2)
+	tt.Press(ui.Point{X: from.X + 5, Y: from.Y + from.H/2}, 0)
 	for i := 1; i <= 10; i++ {
 		x := from.X + 5 + (to.X+20-from.X-5)*float32(i)/10
 		y := from.Y + from.H/2 + (to.Y+to.H/2-from.Y-from.H/2)*float32(i)/10
-		tt.Move(x, y)
+		tt.MoveTo(ui.Point{X: x, Y: y})
 	}
-	tt.Release(to.X+20, to.Y+to.H/2)
+	tt.Release(ui.Point{X: to.X + 20, Y: to.Y + to.H/2})
 	testutil.WaitFor(t, tt, "the confirmation", func() bool { return a.Confirm != nil })
 	a.Confirm.OnConfirm()
 	a.Confirm = nil
@@ -95,7 +95,7 @@ func TestERKeyboard(t *testing.T) {
 	t.Parallel()
 	a := hosttest.NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.View, 1360, 760)
+	tt := testutil.NewTester(t, a.View, 1360, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	if _, err := cn.DB().SQL.Exec(`CREATE TABLE orders (id INTEGER PRIMARY KEY)`); err != nil {

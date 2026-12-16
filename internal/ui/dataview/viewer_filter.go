@@ -107,13 +107,28 @@ func namesColumn(filter, column string) bool {
 func (v *Viewer) setFilter(change func()) {
 	where, typed, menu, count := v.where, v.typedWhere, v.menuFilters, v.count
 	change()
+	v.syncBuilder()
+	v.grid.bumpFilter()
+	v.bump()
 	if v.applying {
 		v.reloadAgain = true // read under the new filter once the changes are written
 		return
 	}
 	v.CheckPending(v.refresh, func() {
-		v.where, v.whereIn, v.typedWhere, v.menuFilters, v.count = where, where, typed, menu, count
+		v.where, v.typedWhere, v.menuFilters, v.count = where, typed, menu, count
+		v.whereIn.Set(where)
+		v.syncBuilder()
+		v.grid.bumpFilter()
+		v.bump()
 	})
+}
+
+// syncBuilder refreshes an open filter builder when the table's filter
+// changed elsewhere (e.g. via the Filter menu or clearing filters).
+func (v *Viewer) syncBuilder() {
+	if b := v.builder.Peek(); b != nil && b.from != v.where {
+		v.builder.Set(v.newFilterBuilder())
+	}
 }
 
 // joinFilters makes the filter of the one typed and the menu's.
@@ -129,5 +144,6 @@ func (v *Viewer) joinFilters() {
 	if len(parts) == 1 && strings.TrimSpace(v.typedWhere) != "" {
 		v.where = v.typedWhere
 	}
-	v.whereIn, v.count = v.where, -1
+	v.whereIn.Set(v.where)
+	v.count = -1
 }

@@ -17,7 +17,7 @@ func TestStorageNotes(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "Billing", "db", "pw"
 	f.envChosen = true
 	cfg := f.config()
@@ -43,7 +43,7 @@ func TestStorageNotes(t *testing.T) {
 	if pw, _ := a.st.Secrets().Get(trust.KeychainKey(&a.conns[0].Config, "password")); pw != "pw" || !strings.Contains(note, trust.KeychainKey(&a.conns[0].Config, "password")) {
 		t.Fatalf("saved under another account than the note said: %q", pw)
 	}
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	a.openConnForm(a.conns[0])
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-form-storage")
@@ -59,6 +59,7 @@ func TestSecretTooltipNamesSavedAccount(t *testing.T) {
 	f.proxy, f.cfg.Proxy.Host, f.proxyPort, f.cfg.Proxy.Password = 1, "proxy", "1080", "pp"
 	f.cfg.SSH = db.SSHConfig{Enabled: true, Host: "bastion", User: "u", Password: "sp"}
 	f.initSSHChips()
+	f.sync()
 	tt.Frame()
 	proxyNote := f.optionalSecretNote(a, f.cfg.Proxy.Password, "proxy-password", "")
 	sshNote := f.sshSecretNote(a)
@@ -83,12 +84,14 @@ func TestNoKeychainLineUnderEachSecret(t *testing.T) {
 	f.cfg.SSH = db.SSHConfig{Enabled: true, Host: "bastion", User: "deploy"}
 	f.sshKey, f.sshPassword = true, true
 	f.proxy, f.cfg.Proxy.Host = 1, "proxy"
+	f.sync()
 	tt.Frame()
 	if n := strings.Count(strings.Join(tt.Texts(), "\n"), "No system keychain here to keep it"); n != 3 {
 		t.Errorf("%d lines for the SSH passphrase, password and the proxy: %q", n, tt.Texts())
 	}
 	f.chooseEngine("Redis")
 	f.redisMode = 2
+	f.sync()
 	tt.Frame()
 	if !tt.HasText("No system keychain here to keep it") || !tt.HasText("Sentinel password") {
 		t.Errorf("sentinels: %q", tt.Texts())
@@ -102,6 +105,7 @@ func TestKeychainLockInField(t *testing.T) {
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Name, f.cfg.Password = "Billing", "pw"
+	f.sync()
 	tt.Frame()
 	testutil.Snapshot(t, tt, "polish-keychain-lock")
 	box, _ := tt.AccessByRole(ui.RoleTextField, "Password")

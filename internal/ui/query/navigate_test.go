@@ -49,7 +49,7 @@ func TestNavigateNames(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "x.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.view, 1000, 700)
 	other := filepath.Join(cn.Project.Queries, "report.sql")
 	os.MkdirAll(cn.Project.Queries, 0o755)
 	os.WriteFile(other, []byte("-- connection: lite\n\nSELECT customer\nFROM invoices;\n"), 0o644)
@@ -71,7 +71,7 @@ func TestNavigateNames(t *testing.T) {
 	q.goToDefinition()
 	tt.Frame()
 	tab, ok := a.ActiveTab().(*dataview.TableTab)
-	if !ok || tab.Object.Name != "invoices" || tab.Page != dataview.PageStructure {
+	if !ok || tab.Object.Name != "invoices" || tab.Page.Peek() != dataview.PageStructure {
 		t.Fatalf("opened %+v", a.ActiveTab())
 	}
 
@@ -79,13 +79,13 @@ func TestNavigateNames(t *testing.T) {
 	q.GoTo(strings.LastIndex(q.Editor.Text(), "customer") + 2)
 	tt.Frame()
 	q.findUsages()
-	d := a.QueryDialogs().usages
+	d := a.QueryDialogs().usages.peek()
 	if d == nil || len(d.usages) != 3 || d.usages[2].file != "report.sql" || d.usages[2].line != 3 {
 		t.Fatalf("usages %+v", d)
 	}
 	tt.Frame()
 	testutil.Snapshot(t, tt, "usages")
-	d.sel = 2
+	d.sel.Set(2)
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	if len(a.opened) != 1 || !strings.HasPrefix(a.opened[0], other+"@") {
@@ -93,8 +93,8 @@ func TestNavigateNames(t *testing.T) {
 	}
 
 	q.askRename()
-	f := a.QueryDialogs().rename
-	f.name = "client"
+	f := a.QueryDialogs().rename.peek()
+	f.name.Set("client")
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()

@@ -27,18 +27,21 @@ func TestAuditTrail(t *testing.T) {
 	file := writeSQL(t, "audited.sqlite", "")
 	cfg := db.Config{ID: "lite", Name: "Ledger", Engine: db.SQLite, Database: file, Env: db.Production}
 	cn := addConn(a, cfg)
-	tt := testutil.NewTester(a.view, 1280, 820)
+	tt := testutil.NewTester(t, a.viewMain, 1280, 820)
 	connectNow(t, a, tt, cn)
 	a.NewQueryTab(cn, "", "CREATE TABLE accounts (id INTEGER PRIMARY KEY, owner TEXT, balance INT);")
-	testutil.WaitFor(t, tt, "tab", func() bool { return a.current.tabs().Len() == 1 })
-	q := a.current.tabs().At(0).(*query.Tab)
+	w := a.focusedWindow()
+	testutil.WaitFor(t, tt, "tab", func() bool { return w.tabs().Len() == 1 })
+	q := w.tabs().At(0).(*query.Tab)
 	testutil.SetCaret(tt, q.Editor, 3)
 	q.Run(query.RunStatement)
 	// Production asks inside the run, a frame or more later.
-	testutil.WaitFor(t, tt, "the CREATE's question", func() bool { return a.confirm != nil })
-	a.confirm.Open = false
-	a.confirm.OnConfirm()
-	a.confirm = nil
+	testutil.WaitFor(t, tt, "the CREATE's question", func() bool { return a.confirm.Peek() != nil })
+	cf := a.confirm.Peek()
+	cf.Answered = true
+	cf.Open.Set(false)
+	cf.OnConfirm()
+	a.confirm.Clear()
 	testutil.WaitFor(t, tt, "create", func() bool { return !q.Running && q.Tx != db.TxNone })
 	q.FinishTx(true, func(error) {})
 
@@ -47,19 +50,21 @@ func TestAuditTrail(t *testing.T) {
 	q.Editor.SetText("ALTER USER app WITH PASSWORD 'hunter2';")
 	testutil.SetCaret(tt, q.Editor, 3)
 	q.Run(query.RunStatement)
-	testutil.WaitFor(t, tt, "the ALTER USER's question", func() bool { return a.confirm != nil })
+	testutil.WaitFor(t, tt, "the ALTER USER's question", func() bool { return a.confirm.Peek() != nil })
 	// Cancelled: the question would cover the audit viewer, and the run
 	// waiting for it would hold the editor.
-	a.confirm.Open = false
-	a.confirm.OnCancel()
-	a.confirm = nil
+	cf = a.confirm.Peek()
+	cf.Answered = true
+	cf.Open.Set(false)
+	cf.OnCancel()
+	a.confirm.Clear()
 	testutil.WaitFor(t, tt, "the cancelled run", func() bool { return !q.Running })
 	ro := cn.Config
 	cn.Config.ReadOnly = true
 	q.Editor.SetText("DELETE FROM accounts WHERE id = 1;")
 	testutil.SetCaret(tt, q.Editor, 3)
 	q.Run(query.RunStatement)
-	a.alerts = nil
+	a.clearAlerts()
 	cn.Config = ro
 
 	events := auditEvents(t, a)
@@ -83,8 +88,8 @@ func TestAuditTrail(t *testing.T) {
 		t.Fatalf("verify: %+v %v", whole, err)
 	}
 	a.openAudit()
-	testutil.WaitFor(t, tt, "audit viewer", func() bool { return len(a.dialogSlots.history.audit.events) == len(events) })
-	a.dialogSlots.history.audit.row = 1
+	testutil.WaitFor(t, tt, "audit viewer", func() bool { return len(a.dialogSlots.history.Peek().audit.events) == len(events) })
+	a.dialogSlots.history.Peek().audit.row.Set(1)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "audit")
 	if err := tt.Click("Verify Integrity"); err != nil {
@@ -158,7 +163,7 @@ func TestCommandStderrNotAudited(t *testing.T) {
 		t.Skip("needs sh")
 	}
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	cn := addConn(a, db.Config{ID: "r", Name: "r", Engine: db.Redis, Host: "127.0.0.1", Port: 1,
 		PasswordCommand: `sh -c 'echo "refused hunter2" >&2; exit 3'`})
 	a.Connect(cn, nil)
@@ -186,7 +191,7 @@ func TestIdentityStderrNotAudited(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "u", Database: "d",
 		TLS: db.TLSVerifyFull, Identity: db.IdentityAWS, IdentityRegion: "eu-west-1",
 		Proxy: db.ProxyConfig{Kind: netproxy.SOCKS5, Host: "127.0.0.1", Port: 1, Password: "zzproxy-pass"}})
@@ -225,7 +230,7 @@ func TestEverySendIsTraffic(t *testing.T) {
 	a := newTestApp(t)
 	p := a.projects[0]
 	cn := a.addConn(p, db.Config{Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	q := newAppEditor(t, a, tt, cn, "SELECT 41 + 1 AS v;")
 	testutil.SetCaret(tt, q.Editor, len(q.Editor.Text())-2)
 	q.Run(query.RunStatement)
@@ -275,9 +280,9 @@ func TestAuditTrafficToggle(t *testing.T) {
 	a.recordSent(&cfg, db.Sent{Text: "SELECT relname FROM pg_class", Took: 3 * time.Millisecond})
 	a.recordSent(&cfg, db.Sent{Text: "-- ping"})
 	a.RecordTyped(cfg, audit.TypedRun{Kind: audit.KindStatement, Sent: "SELECT 1"})
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	a.openAudit()
-	v := a.dialogSlots.history.audit
+	v := a.dialogSlots.history.Peek().audit
 	testutil.WaitFor(t, tt, "the log", func() bool { return v.read })
 	if len(v.events) != 1 {
 		t.Fatalf("traffic shown before it was asked for: %+v", v.events)
@@ -298,7 +303,7 @@ func TestTrafficFollowsRename(t *testing.T) {
 	a := newTestApp(t)
 	p := a.projects[0]
 	cn := a.addConn(p, db.Config{Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "the connection", func() bool { return cn.DB() != nil })
 	cn.Config.Name, cn.Config.Env = "ledger", db.Production
@@ -343,9 +348,9 @@ func TestAuditViewRendersPrunedBannerAndChip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tt := testutil.NewTester(a.view, 1280, 820)
+	tt := testutil.NewTester(t, a.viewMain, 1280, 820)
 	a.openAudit()
-	v := a.dialogSlots.history.audit
+	v := a.dialogSlots.history.Peek().audit
 	testutil.WaitFor(t, tt, "pruned audit log", func() bool {
 		return v.read && slices.ContainsFunc(v.events, func(e audit.Event) bool { return e.Kind == audit.KindPruned })
 	})

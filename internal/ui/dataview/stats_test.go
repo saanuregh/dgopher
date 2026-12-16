@@ -6,16 +6,15 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
-	"dgopher/internal/ui/host"
 
 	"github.com/egoist/mygo/ui"
 )
 
-func statsGrid(t host.TB, src *Source) (*ui.Tester, *Grid) {
+func statsGrid(t testing.TB, src *Source) (*ui.Tester, *Grid) {
 	a := NewFakeHost(t)
 	g := NewGrid()
 	g.edits = newPendingEdits()
-	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 800, 300)
+	tt := testutil.NewTester(t, func() { g.View(a, src) }, 800, 300)
 	tt.Frame()
 	return tt, g
 }
@@ -25,7 +24,7 @@ func chooseStatsBlock(tt *ui.Tester, g *Grid, rows []int, from, to string) {
 	for _, r := range rows {
 		g.selection.Add(r)
 	}
-	g.List.Cells = ui.ColumnRange{Cursor: to, Anchor: from}
+	g.cells.Set(ui.ColumnRange{Cursor: to, Anchor: from})
 	tt.Frame()
 }
 
@@ -53,16 +52,18 @@ func TestStatsOverBlock(t *testing.T) {
 		t.Fatalf("one row: %q", got)
 	}
 	chooseStatsBlock(tt, g, nil, "0", "0")
-	g.SelRow = 0
+	g.SetSelRow(src, 0)
 	if got := g.SelectionStats(src); got != "" {
 		t.Fatalf("one cell: %q", got)
 	}
 	g.masked = []bool{false, true}
+	g.bumpEdit()
 	chooseStatsBlock(tt, g, []int{0, 1, 2}, "0", "1")
 	if got := g.SelectionStats(src); got != "3 rows × 2 columns · Count 3 · Sum 6 · Avg 2 · Min 1 · Max 3 · 1 NULL" {
 		t.Fatalf("masked: %q", got)
 	}
 	g.masked = nil
+	g.bumpEdit()
 	tt.Frame()
 	g.checkpoint()
 	g.setValue(src, 0, 0, int64(100))
@@ -100,7 +101,7 @@ func BenchmarkStatusFrameAllSelected(b *testing.B) {
 	for i := range src.Rows {
 		g.selection.Add(i)
 	}
-	g.List.Cells.All = true
+	g.cells.Set(ui.ColumnRange{All: true})
 	tt.Frame()
 	if g.SelectionStats(src) == "" {
 		b.Fatal("no stats")
@@ -120,7 +121,10 @@ func TestStatsFollowGridChanges(t *testing.T) {
 	if err := tt.Click("11"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ClickWith(ui.Shift, "12"); err != nil {
+	tt.HoldModifiers(ui.Shift)
+	err := tt.Click("12")
+	tt.HoldModifiers(0)
+	if err != nil {
 		t.Fatal(err)
 	}
 	before := g.SelectionStats(src)
@@ -145,15 +149,18 @@ func TestRecordViewKeepsChoice(t *testing.T) {
 	if err := tt.Click("aa"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ClickWith(ui.Shift, "n2"); err != nil {
+	tt.HoldModifiers(ui.Shift)
+	err := tt.Click("n2")
+	tt.HoldModifiers(0)
+	if err != nil {
 		t.Fatal(err)
 	}
-	g.mode = viewRecord
+	g.mode.Set(viewRecord)
 	tt.Frame()
-	gen, cells := g.selGen, g.List.Cells
+	gen, cells := g.selGen, g.cells.Peek()
 	tt.Frame()
 	tt.Frame()
-	if g.selGen != gen || g.List.Cells != cells {
-		t.Fatalf("record view frames: selGen %d → %d, cells %+v → %+v", gen, g.selGen, cells, g.List.Cells)
+	if g.selGen != gen || g.cells.Peek() != cells {
+		t.Fatalf("record view frames: selGen %d → %d, cells %+v → %+v", gen, g.selGen, cells, g.cells.Peek())
 	}
 }

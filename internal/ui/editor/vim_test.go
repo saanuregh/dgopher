@@ -6,7 +6,7 @@ import (
 
 	"dgopher/internal/sqltext"
 
-	"github.com/egoist/mygo/ui"
+	code "github.com/egoist/mygo/ui/editor"
 )
 
 // keys splits typed keys into tokens: a rune each, a <name> whole.
@@ -209,7 +209,7 @@ func TestVimEditMenu(t *testing.T) {
 				return e, clip
 			}
 			got, gotClip := on()
-			took := got.vimInput(ui.InputEvent{Kind: ui.InputCommand, Text: c.command})
+			took := got.vimInput(code.InputEvent{Kind: code.InputCommand, Text: c.command})
 			fed, fedClip := on()
 			if want != "" {
 				fed.vimFeed(keys(want))

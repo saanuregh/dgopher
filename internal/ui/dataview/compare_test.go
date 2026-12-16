@@ -57,7 +57,7 @@ func TestCompareResults(t *testing.T) {
 	if !tt.HasText("1 the same · 1 changed · 0 only in A · 1 only in B") || len(ct.lines) != 3 {
 		t.Fatalf("texts %q, lines %d", tt.Texts(), len(ct.lines))
 	}
-	ct.shown = 1
+	ct.shown.Set(1)
 	ct.lay()
 	if len(ct.lines) != 4 {
 		t.Fatalf("all rows: %d lines", len(ct.lines))

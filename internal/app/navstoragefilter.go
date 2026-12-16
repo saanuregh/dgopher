@@ -8,6 +8,7 @@ import (
 	"dgopher/internal/project"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -70,6 +71,7 @@ func (a *App) storageFilterSync(text string) {
 		a.Post(func() {
 			if f.gen == gen {
 				f.timer, f.due = nil, true
+				a.bumpStorage()
 			}
 		})
 	})
@@ -135,13 +137,21 @@ func (a *App) filterMatches(p *project.Project, c cloudstorage.Credential, key b
 }
 
 // matchesNoteRow draws a note of a capped folder's filter listing.
-func (a *App) matchesNoteRow(c *ui.Context, n navNode) {
-	muted := widgets.PaletteOf(c).Muted
+func (a *App) matchesNoteRow(n navNode) {
+	c := ui.Current()
 	tip := "Names in this folder starting with “" + a.nav.storage.filter.text + "”, listed again past the 10,000-object cap. Case-sensitive."
 	if strings.HasPrefix(n.name, noteListingMatches) {
-		noteSpinner(c)
+		noteSpinner()
+		key := a.matchesKey(bucketKey{n.projectDir, n.folder, n.under, ""})
+		a.pollStorage(c, func() bool {
+			if !a.nav.storage.filter.due {
+				return false
+			}
+			l := a.nav.storage.lists[key]
+			return l == nil || l.done
+		}, nil)
 	} else {
-		ui.Icon(c, widgets.IconSearch).TextColor(muted).FontSize(widgets.IconSmall)
+		ui.Icon(widgets.IconSearch).Style(s.TextColor(widgets.MutedColor()), s.FontSize(widgets.IconSmall))
 	}
-	ui.Text(c, n.name).FontSize(widgets.TextSmall).TextColor(muted).SingleLine().Tooltip(tip)
+	ui.Text(n.name).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true)).Tooltip(tip)
 }

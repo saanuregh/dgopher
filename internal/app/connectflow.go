@@ -14,6 +14,8 @@ import (
 	"dgopher/internal/sshtunnel"
 	"dgopher/internal/trust"
 	"dgopher/internal/ui/widgets"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // connectStep is where a connect that needs the user stands: a question
@@ -101,6 +103,29 @@ type connectFlow struct {
 	// inSheet is set once the sheet answered it: what follows shows on
 	// the sheet's route, not on the surface.
 	inSheet bool
+
+	ver  *ui.Signal[uint64]
+	bind fieldBinder
+}
+
+func (fl *connectFlow) verSig() *ui.Signal[uint64] {
+	if fl.ver == nil {
+		fl.ver = ui.NewSignal[uint64](0)
+	}
+	return fl.ver
+}
+
+func (fl *connectFlow) bump() {
+	fl.bind.sync()
+	if fl.ver != nil {
+		fl.ver.Set(fl.ver.Peek() + 1)
+	}
+}
+
+func (a *App) bumpConnect() {
+	if a.connectVer != nil {
+		a.connectVer.Set(a.connectVer.Peek() + 1)
+	}
 }
 
 // asking reports whether fl waits for an answer.
@@ -130,8 +155,8 @@ func (a *App) flowOf(cn *connection.Conn) *connectFlow {
 // connecting it in place: its questions and its failure show on the
 // sheet's route.
 func (a *App) sheetConnects(cn *connection.Conn) bool {
-	f := a.dialogSlots.connForm
-	return f != nil && f.open && f.connecting == cn
+	f := a.dialogSlots.connForm.Peek()
+	return f != nil && f.open.Peek() && f.connecting == cn
 }
 
 // surfaceFlows are the flows the connecting surface shows, in turn.
@@ -164,8 +189,11 @@ func (a *App) flowFor(cn *connection.Conn, step connectStep) *connectFlow {
 	} else {
 		fl.cancelPrompt()
 	}
+	ver := fl.ver
 	*fl = connectFlow{conn: cn, gen: cn.Generation, step: step, cfg: withoutSecrets(cn.Config), progress: fl.progress,
-		stage: fl.stage, started: fl.started}
+		stage: fl.stage, started: fl.started, ver: ver}
+	fl.bump()
+	a.bumpConnect()
 	return fl
 }
 
@@ -184,6 +212,7 @@ func (a *App) dropFlow(fl *connectFlow) {
 	}
 	fl.cancelPrompt()
 	a.flows = slices.DeleteFunc(a.flows, func(x *connectFlow) bool { return x == fl })
+	a.bumpConnect()
 }
 
 // current reports whether fl is about its connection as it still is:
@@ -245,6 +274,7 @@ func (a *App) askTrust(cn *connection.Conn, cfg *db.Config, details []agreementR
 	}
 	askAgreement(fl, cn, cfg, details, "Connect to "+cfg.Name+"?")
 	fl.answer, fl.cancel = then, cancel
+	fl.bump()
 }
 
 // askHostKey asks whether to trust an SSH server seen for the first time,
@@ -265,6 +295,7 @@ func (a *App) askHostKey(cn *connection.Conn, cfg db.Config, hk *sshtunnel.HostK
 		}
 		fl := a.flowFor(cn, stepHostKeyChanged)
 		fl.report, fl.host, fl.fingerprint, fl.kind, fl.hop = r, hk.Host, hk.Fingerprint, db.ProblemSSHHostKey, db.StageSSH
+		fl.bump()
 		return
 	}
 	fl := a.ask(cn, stepHostKey)
@@ -287,6 +318,7 @@ func (a *App) askHostKey(cn *connection.Conn, cfg db.Config, hk *sshtunnel.HostK
 	fl.cancel = func() {
 		cn.Waiters = nil
 	}
+	fl.bump()
 }
 
 // askPassword asks for cn's password, then connects with cfg: lost is
@@ -315,6 +347,7 @@ func (a *App) askPassword(cn *connection.Conn, cfg db.Config, lost, alert bool, 
 		// again each time.
 		cn.Fail(errors.New("no password was given"))
 	}
+	fl.bump()
 }
 
 // answerFlow answers fl's question with its main button, as its dialog
@@ -337,6 +370,8 @@ func (a *App) answerFlow(fl *connectFlow) {
 	fl.started = map[db.ConnectStage]time.Time{db.StageSecrets: time.Now()}
 	answer()
 	fl.password = ""
+	fl.bump()
+	a.bumpConnect()
 }
 
 // cancelFlow answers fl with Cancel, or Stop: a question does what its
@@ -370,6 +405,7 @@ func (a *App) flowProgress(cn *connection.Conn, other func(db.ConnectStage)) fun
 		a.Post(func() {
 			if fl := a.flowOf(cn); fl != nil && fl.gen == gen && fl.step == stepConnecting && fl.started != nil {
 				fl.stage, fl.started[s] = s, at
+				fl.bump()
 			}
 		})
 	}
@@ -409,6 +445,8 @@ func (a *App) showFailure(cn *connection.Conn, r widgets.ErrorReport) {
 	errors.As(cause, &fl.teleport)
 	fl.retry = a.kept(cn, a.connectAgain)
 	fl.edit = a.kept(cn, func(cn *connection.Conn) { a.editFailed(cn, cause, reason) })
+	fl.bump()
+	a.bumpConnect()
 	a.noteReport(r)
 }
 

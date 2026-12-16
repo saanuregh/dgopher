@@ -5,10 +5,11 @@ import (
 	"strings"
 	"time"
 
-	"dgopher/internal/project"
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // cell is a cell of the notebook view: SQL with its editor, or Markdown.
@@ -21,14 +22,13 @@ type cell struct {
 	// whether it shows as text to edit rather than as it reads.
 	ed      *editor.Editor
 	md      string
+	mdSig   *ui.Signal[string]
 	editing bool
-	// hadFocus is whether its editor had the focus in the last frame: a
-	// cell the focus comes to takes the keys, not one keeping it as
-	// another asks for it.
-	hadFocus bool
+	editSig *ui.Signal[bool]
 	// set is what the cell's last run brought, the tab's while the cell
 	// is bound (notebook.bindCell).
-	set *resultSet
+	set    *resultSet
+	resVer *ui.Signal[uint64]
 	// count is its last run's number among the notebook's runs, 0
 	// before it ran; took how long that run took.
 	count int
@@ -48,6 +48,8 @@ type notebook struct {
 	q        *Tab
 	preamble string
 	cells    []*cell
+	cellsSig *ui.Signal[[]*cell]
+	ver      *ui.Signal[uint64]
 	// focused is the cell the keys act on; bound the cell whose results
 	// are the tab's; running the cell of the run going on.
 	focused, bound, running *cell
@@ -78,7 +80,10 @@ type notebook struct {
 }
 
 // Notebook reports whether the editor shows as a notebook.
-func (q *Tab) Notebook() bool { return q.nb != nil }
+func (q *Tab) Notebook() bool {
+	q.trackNB()
+	return q.nb != nil
+}
 
 // ToggleNotebook shows the editor as a notebook of cells, or as one
 // script; its text, session and results stay.
@@ -98,7 +103,7 @@ func (q *Tab) ToggleNotebook() {
 		return
 	}
 	setHeaderView(q.script, true)
-	nb := &notebook{q: q}
+	nb := &notebook{q: q, cellsSig: ui.NewSignalFunc[[]*cell](nil, slices.Equal), ver: ui.NewSignal[uint64](0)}
 	q.nb = nb
 	nb.readAgain()
 	// The results of the script go with the first cell.
@@ -108,6 +113,7 @@ func (q *Tab) ToggleNotebook() {
 	}
 	nb.bound.set = q.resultSet
 	nb.focusCell(nb.bound)
+	q.bumpNB()
 }
 
 // close shows the editor as one script again: the results of the cells
@@ -129,36 +135,10 @@ func (nb *notebook) close() {
 		q.nb = nil
 		q.Editor = q.script
 		setHeaderView(q.script, false)
-		q.Editor.WantFocus = true
+		q.Editor.Focus()
+		q.bumpNB()
 		q.closeLater(closers)
 	})
-}
-
-// setHeaderView has the file's header name the view it shows in, as one
-// change undo takes back, the caret staying where it was in the rest.
-func setHeaderView(ed *editor.Editor, notebook bool) {
-	old := ed.Text()
-	text := project.SetHeaderView(old, notebook)
-	if text == old {
-		return
-	}
-	pre := 0
-	for pre < len(old) && pre < len(text) && old[pre] == text[pre] {
-		pre++
-	}
-	suf := 0
-	for suf < len(old)-pre && suf < len(text)-pre && old[len(old)-1-suf] == text[len(text)-1-suf] {
-		suf++
-	}
-	start, end := ed.Selection()
-	ed.Replace(pre, len(old)-suf, text[pre:len(text)-suf])
-	shift := func(at int) int {
-		if at >= len(old)-suf {
-			return at + len(text) - len(old)
-		}
-		return at
-	}
-	ed.Select(shift(start), shift(end))
 }
 
 // releaseResults lets results go, returning what closes their cursors.
@@ -226,6 +206,7 @@ func (nb *notebook) readAgain() {
 	}
 	nb.made = nb.sources()
 	nb.joined, nb.scriptText = joinCells(nb.preamble, nb.made), text
+	nb.syncCells()
 	q.closeLater(closers)
 }
 
@@ -250,7 +231,15 @@ func (nb *notebook) dropCell(cl *cell) []func() {
 // newCell makes a cell of a source.
 func (nb *notebook) newCell(src cellSource) *cell {
 	nb.nextID++
-	cl := &cell{id: nb.nextID, markdown: src.Markdown, tag: src.Tag, set: &resultSet{}}
+	cl := &cell{
+		id:       nb.nextID,
+		markdown: src.Markdown,
+		tag:      src.Tag,
+		set:      &resultSet{},
+		mdSig:    ui.NewSignal(src.Text),
+		editSig:  ui.NewSignal(false),
+		resVer:   ui.NewSignal[uint64](0),
+	}
 	if src.Markdown {
 		cl.md = src.Text
 	} else {
@@ -264,10 +253,12 @@ func (nb *notebook) addCell(i int, md bool, text string) *cell {
 	cl := nb.newCell(cellSource{Markdown: md, Text: text})
 	i = max(0, min(i, len(nb.cells)))
 	nb.cells = slices.Insert(nb.cells, i, cl)
-	nb.focusCell(cl)
 	if md {
 		cl.editing = true
+		cl.editSig.Set(true)
 	}
+	nb.focusCell(cl)
+	nb.syncCells()
 	return cl
 }
 
@@ -324,8 +315,9 @@ func (nb *notebook) focusCell(cl *cell) {
 			q.Editor = cl.ed
 			q.syncVim()
 		}
-		cl.ed.WantFocus = true
+		cl.ed.Focus()
 	}
+	nb.bump()
 }
 
 // resumeCell makes cl the running cell again, for a run that goes on
@@ -342,6 +334,7 @@ func (q *Tab) resumeCell(cl *cell) bool {
 	nb.focusCell(cl)
 	nb.bindCell(cl)
 	nb.running, nb.startedAt = cl, time.Now()
+	nb.bump()
 	return true
 }
 
@@ -411,6 +404,7 @@ func (q *Tab) cellSkipped() {
 	q.chartSkipped()
 	if nb := q.nb; nb != nil && nb.running != nil {
 		nb.running = nil
+		nb.bump()
 		nb.runNextCell()
 	}
 }
@@ -428,6 +422,7 @@ func (nb *notebook) runCells(cells []*cell) {
 	if len(nb.queue) > 0 {
 		nb.allStartedAt = time.Now()
 	}
+	nb.bump()
 	nb.runNextCell()
 }
 
@@ -442,6 +437,7 @@ func (nb *notebook) runNextCell() {
 	}
 	next := nb.queue[0]
 	nb.queue = nb.queue[1:]
+	nb.bump()
 	nb.fromQueue = true
 	nb.startCell(next)
 	nb.fromQueue = false // read by Run, which may have returned before
@@ -464,11 +460,14 @@ func (nb *notebook) runEnded() {
 	cl := nb.running
 	nb.running = nil
 	if cl == nil {
+		nb.bump()
 		nb.runNextCell()
 		return
 	}
 	nb.runs++
 	cl.count, cl.took = nb.runs, time.Since(nb.startedAt)
+	bumpVer(cl.resVer)
+	nb.bump()
 	if !nb.allStartedAt.IsZero() {
 		nb.allCells++
 		nb.allFailed = nb.allFailed || q.lastRunFailed
@@ -509,6 +508,7 @@ func (nb *notebook) moveCell(d int) {
 	}
 	nb.cells[i], nb.cells[j] = nb.cells[j], nb.cells[i]
 	nb.focusCell(nb.focused)
+	nb.syncCells()
 }
 
 // deleteCell takes a cell away, once its results' changes are settled;
@@ -533,6 +533,7 @@ func (nb *notebook) deleteCell(cl *cell) {
 			nb.cells = append(nb.cells, nb.newCell(cellSource{}))
 		}
 		nb.focusCell(nb.cells[min(i, len(nb.cells)-1)])
+		nb.syncCells()
 	})
 }
 
@@ -556,6 +557,7 @@ func (nb *notebook) changeCell(cl *cell, md bool) {
 		next := nb.newCell(cellSource{Markdown: md, Text: text})
 		nb.cells[i] = next
 		nb.focusCell(next)
+		nb.syncCells()
 	})
 }
 
@@ -574,6 +576,7 @@ func (nb *notebook) clearOutputs() {
 		for _, cl := range nb.cells {
 			closers = append(closers, releaseResults(cl.set.results)...)
 			*cl.set, cl.count = resultSet{}, 0
+			bumpVer(cl.resVer)
 		}
 		// The tab's are a cell's but once that cell went (notebook.dropCell).
 		if nb.bound == nil {
@@ -582,6 +585,8 @@ func (nb *notebook) clearOutputs() {
 		}
 		q.stale = nil
 		nb.runs = 0
+		nb.bump()
+		q.bumpResults()
 		q.closeLater(closers)
 	})
 }

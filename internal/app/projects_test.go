@@ -50,10 +50,10 @@ func TestProjectsLoadAndPersist(t *testing.T) {
 	}
 	// Removing one asks, then forgets it, without touching its folder.
 	b.removeProject(b.projects[0])
-	if b.closing == nil {
+	if b.closing.Peek() == nil {
 		t.Fatal("removed without asking")
 	}
-	b.closing.onClose()
+	b.closing.Peek().onClose()
 	if len(b.projects) != 1 || len(b.conns) != 1 || len(b.settings.Projects) != 1 {
 		t.Fatalf("after removing: %d projects, %d conns", len(b.projects), len(b.conns))
 	}
@@ -154,7 +154,7 @@ func TestMissingProjectStaysListed(t *testing.T) {
 	if len(b.projects) != 1 || b.projects[0].Err == "" {
 		t.Fatalf("projects %+v", b.projects)
 	}
-	tt := testutil.NewTester(b.view, 1000, 700)
+	tt := testutil.NewTester(t, b.viewMain, 1000, 700)
 	b.nav.expand(navNode{kind: nodeProject, projectDir: dir})
 	tt.Frame()
 	if !tt.HasText("gone") {
@@ -162,7 +162,7 @@ func TestMissingProjectStaysListed(t *testing.T) {
 	}
 	homeIn(t)
 	b.openConnForm(nil)
-	if f := b.dialogSlots.connForm; f == nil || f.project != nil || f.saveIn == "" {
+	if f := b.dialogSlots.connForm.Peek(); f == nil || f.project != nil || f.saveIn == "" {
 		t.Fatal("a connection form would keep its connection in a project that cannot be read")
 	}
 }
@@ -194,7 +194,7 @@ func TestSidebarListsProjects(t *testing.T) {
 	a.addConn(p2, db.Config{Name: "Warehouse", Engine: db.DuckDB, Database: ":memory:"})
 	os.WriteFile(filepath.Join(p1.Queries, "monthly.sql"), []byte("-- connection: billing-db\nSELECT 1;\n"), 0o644)
 	a.ScanQueries(p1, true)
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	a.nav.expand(navNode{kind: nodeProject, projectDir: p2.Dir})
 	a.nav.expand(navNode{kind: nodeQueries, projectDir: p1.Dir})
 	testutil.WaitFor(t, tt, "the query file", func() bool { return tt.HasText("monthly.sql") })
@@ -227,7 +227,7 @@ func TestScanErrorKeepsProjectUsable(t *testing.T) {
 	locked := filepath.Join(p.Queries, "locked")
 	os.MkdirAll(locked, 0o000)
 	t.Cleanup(func() { os.Chmod(locked, 0o755) })
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.ScanQueries(p, true)
 	testutil.WaitFor(t, tt, "the scan", func() bool { return p.ScanErr != "" })
 	if p.Err != "" || a.addConn(p, db.Config{Name: "x", Engine: db.SQLite, Database: ":memory:"}) == nil {
@@ -242,18 +242,18 @@ func TestNewConnectionFromProjectMenu(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	other, _ := a.addProject(newProjectDir(t, "other"))
-	a.current.tabs().Add(query.New(a, cn, "", "q.sql", ""))
-	tt := testutil.NewTester(a.view, 1000, 700)
+	a.focusedWindow().tabs().Add(query.New(a, cn, "", "q.sql", ""))
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	if err := tt.RightClick("other"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("New Connection…"); err != nil {
+	if err := chooseMenuItem(tt, "New Connection…"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.dialogSlots.connForm == nil || a.dialogSlots.connForm.project != other {
-		t.Fatalf("the form is for %+v", a.dialogSlots.connForm)
+	if f := a.dialogSlots.connForm.Peek(); f == nil || f.project != other {
+		t.Fatalf("the form is for %+v", f)
 	}
 }
 
@@ -283,14 +283,14 @@ func TestProjectFolder(t *testing.T) {
 	p := a.projects[0]
 	dir := p.Dir
 	a.openConnForm(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.cfg.Name, f.cfg.Host, f.cfg.PasswordEnv = "Billing (prod)", "db.internal", "DGOPHER_BILLING_PW"
 	f.envChosen = true
 	f.source = passwordSources[trust.SourceEnv]
 	f.env = 2
 	f.saveConnForm(a, false)
 	a.openConnForm(nil)
-	f = a.dialogSlots.connForm
+	f = a.dialogSlots.connForm.Peek()
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "Alpha", "h", "s3cret"
 	f.envChosen = true
 	f.engine = db.MySQL.Label()
@@ -322,7 +322,7 @@ func TestProjectFolder(t *testing.T) {
 	// A query file names its connection.
 	os.MkdirAll(dir+"/queries/reports", 0o755)
 	os.WriteFile(dir+"/queries/reports/top.sql", []byte("-- connection: billing-prod\nSELECT 1;\n"), 0o644)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.ScanQueries(p, true)
 	testutil.WaitFor(t, tt, "query files", func() bool { return len(p.Files) == 1 })
 	a.connByID(p.Prefix + "billing-prod").Status = connection.StatusConnected // no server: the editor needs none to open

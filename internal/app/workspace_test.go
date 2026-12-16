@@ -81,7 +81,7 @@ func TestWorkspaceRestoresConnectionTabs(t *testing.T) {
 	}
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	a.saveProject(p)
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	connectNow(t, a, tt, cn)
 	if _, err := cn.DB().SQL.Exec("CREATE TABLE orders (id INTEGER PRIMARY KEY)"); err != nil {
 		t.Fatal(err)
@@ -163,7 +163,7 @@ func TestWorkspaceRestoresGroups(t *testing.T) {
 	}
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	a.saveProject(p)
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	connectNow(t, a, tt, cn)
 	if _, err := cn.DB().SQL.Exec("CREATE TABLE orders (id INTEGER PRIMARY KEY)"); err != nil {
 		t.Fatal(err)
@@ -173,14 +173,14 @@ func TestWorkspaceRestoresGroups(t *testing.T) {
 	newAppEditor(t, a, tt, cn, "SELECT 2;")
 	a.moveTabToward(a.main, panes.Down)
 	tt.Frame()
-	a.main.panes.Root().Percent = 70
+	a.main.panes.Root().Percent.Set(70)
 	a.main.focusGroup(a.main.panes.Groups()[0])
 	a.saveWorkspace(true)
 
 	st2, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	b := startApp(t, st2)
 	groups := b.main.panes.Groups()
-	if len(groups) != 2 || b.main.panes.Root().Axis != panes.Column || b.main.panes.Root().Percent != 70 {
+	if len(groups) != 2 || b.main.panes.Root().Axis != panes.Column || b.main.panes.Root().Percent.Peek() != 70 {
 		t.Fatalf("groups %d", len(groups))
 	}
 	if groups[0].Tabs.Len() != 2 || groups[1].Tabs.Len() != 1 || b.main.panes.Focused() != groups[0] {
@@ -207,7 +207,7 @@ func TestWorkspaceRestore(t *testing.T) {
 	}
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	a.saveProject(p)
-	tt := testutil.NewTester(a.view, 900, 600)
+	tt := testutil.NewTester(t, a.viewMain, 900, 600)
 	q := newAppEditor(t, a, tt, cn, "SELECT 42;")
 	want := "-- connection: lite\n\nSELECT 42;"
 	if disk, _ := os.ReadFile(q.Path); string(disk) != want || filepath.Dir(q.Path) != filepath.Join(projDir, "queries") {
@@ -224,16 +224,16 @@ func TestWorkspaceRestore(t *testing.T) {
 
 	st2, _ := store.Open(cfgDir, storetest.MemorySecrets())
 	b := startApp(t, st2)
-	if len(b.projects) != 1 || b.current.tabs().Len() != 1 {
-		t.Fatalf("restored %d projects, %d tabs", len(b.projects), b.current.tabs().Len())
+	if len(b.projects) != 1 || b.focusedWindow().tabs().Len() != 1 {
+		t.Fatalf("restored %d projects, %d tabs", len(b.projects), b.focusedWindow().tabs().Len())
 	}
-	r := b.current.tabs().At(0).(*query.Tab)
+	r := b.focusedWindow().tabs().At(0).(*query.Tab)
 	if r.Editor.Text() != want+" -- edited" || r.Path != q.Path || r.Conn.Config.Name != "lite" {
 		t.Fatalf("restored %q at %s", r.Editor.Text(), r.Path)
 	}
 	// Shown, it waits to be asked; set to auto-connect, it connects as it
 	// comes into view again.
-	tt2 := testutil.NewTester(b.view, 900, 600)
+	tt2 := testutil.NewTester(t, b.viewMain, 900, 600)
 	for range 5 {
 		tt2.Frame()
 	}
@@ -243,6 +243,6 @@ func TestWorkspaceRestore(t *testing.T) {
 	r.Conn.Config.AutoConnect = true
 	b.AddTab(&plainTab{"other"})
 	tt2.Frame()
-	b.current.tabs().SelectAt(0)
+	b.focusedWindow().tabs().SelectAt(0)
 	testutil.WaitFor(t, tt2, "connect", func() bool { return r.Conn.Status == connection.StatusConnected })
 }

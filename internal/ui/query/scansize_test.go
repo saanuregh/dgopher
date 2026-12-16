@@ -55,7 +55,7 @@ func TestRunRefusedWhileSizing(t *testing.T) {
 	q.Run(RunStatement)
 	<-started
 	tt.Frame()
-	if run, ok := tt.Access("Run"); !ok || !run.Disabled || !strings.Contains(run.Description, sizingTooltip) {
+	if run, ok := tt.AccessNamed("Run"); !ok || !run.Disabled || !strings.Contains(run.Description, sizingTooltip) {
 		t.Errorf("Run while sizing: %+v", run)
 	}
 	testutil.SetCaret(tt, q.Editor, strings.Index(q.Editor.Text(), "SELECT 42"))

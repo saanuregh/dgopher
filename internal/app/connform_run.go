@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -277,6 +278,9 @@ func (f *connForm) showFailedField() {
 	if n, _ := failedStatement(err); n > 0 {
 		f.selectStatement = n
 	}
+	f.updateErrShown()
+	f.bump()
+	f.bumpFocus()
 }
 
 // connectSaved connects cn, which Save and Connect just saved, keeping
@@ -286,26 +290,29 @@ func (f *connForm) showFailedField() {
 // typed is a password asked for each time, typed in the form, used once.
 func (f *connForm) connectSaved(a *App, cn *connection.Conn, typed string) {
 	a.openConnForm(cn)
-	g := a.dialogSlots.connForm
-	g.open, g.saved, g.focus = true, true, fieldNone
+	g := a.dialogSlots.connForm.Peek()
+	g.saved, g.focus = true, fieldNone
 	g.optionsOpen, g.showList, g.showClientCert = f.optionsOpen, f.showList, f.showClientCert
 	g.connecting, g.testStage = cn, db.StageSecrets
 	g.testStarted = map[db.ConnectStage]time.Time{db.StageSecrets: time.Now()}
-	g.seenInputs = ""
+	g.seenInputs = fmt.Sprint(g.inputs())
 	reached := func(s db.ConnectStage) {
 		at := time.Now()
 		a.Post(func() {
 			if g.connecting == cn && g.testStarted != nil {
 				g.testStage, g.testStarted[s] = s, at
+				g.bump()
 			}
 		})
 	}
 	connected := func() {
-		if a.dialogSlots.connForm == g && g.connecting == cn {
-			g.open = false
+		if a.dialogSlots.connForm.Peek() == g && g.connecting == cn {
+			g.dismiss.AllowClose()
+			g.open.Set(false)
 		}
 		a.activate(navNode{kind: nodeConn, conn: cn.Config.ID})
 	}
+	g.bump()
 	if typed != "" && a.trusted(cn) {
 		// Not yet agreed to, the connect asks first, then for the password.
 		cfg := cn.Config
@@ -321,19 +328,21 @@ func (f *connForm) connectSaved(a *App, cn *connection.Conn, typed string) {
 
 // followConnect notes, once a Save and Connect failed, why, on the hop
 // it failed at, as the connection kept it.
-func (f *connForm) followConnect() {
+func (f *connForm) followConnect() bool {
 	cn := f.connecting
 	if cn == nil {
-		return
+		return false
 	}
 	if cn.Status == connection.StatusConnecting && f.testErr != nil {
 		// Connecting again, as after a new SSH host key was trusted.
 		f.testErr, f.testReason, f.testEnded = nil, "", time.Time{}
+		return true
 	}
 	if cn.Status != connection.StatusFailed || f.testErr != nil {
-		return
+		return false
 	}
 	f.testErr, f.testEnded = cn.Cause, time.Now()
+	return true
 }
 
 // editFailed opens the sheet on cn, which failed to connect with
@@ -342,7 +351,7 @@ func (f *connForm) followConnect() {
 // at, as Show Field puts it.
 func (a *App) editFailed(cn *connection.Conn, failure error, reason string) {
 	a.openConnForm(cn)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	if f == nil || f.editing != cn {
 		return
 	}

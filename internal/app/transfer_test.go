@@ -20,14 +20,14 @@ func TestCopyTargetConnectsAsChosen(t *testing.T) {
 	a := newTestApp(t)
 	lite := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	duck := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	connectNow(t, a, tt, lite)
 	a.openCopy(lite, "", "main", nil)
 	tt.Frame()
 	if duck.Status != connection.StatusIdle {
 		t.Fatalf("connected before chosen: %v", duck.Status)
 	}
-	a.dialogSlots.copying.target.label = targetLabel(duck)
+	a.dialogSlots.copying.Peek().target.label.Set(targetLabel(duck))
 	testutil.WaitFor(t, tt, "the target connecting", func() bool { return duck.Status == connection.StatusConnected })
 }
 
@@ -39,7 +39,7 @@ func TestCopyTables(t *testing.T) {
 	file := writeSQL(t, "x.sqlite", "")
 	lite := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
 	duck := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	for _, cn := range []*connection.Conn{lite, duck} {
 		connectNow(t, a, tt, cn)
 	}
@@ -47,8 +47,8 @@ func TestCopyTables(t *testing.T) {
 		`INSERT INTO items VALUES (1, 'pen', 1.5, 1, '2026-01-31', x'0102'), (2, 'ink', NULL, 0, NULL, NULL)`)
 	x := copyTables(t, a, tt, lite, "main", []string{"items"}, duck, "main", copyCreate)
 	testutil.Snapshot(t, tt, "copy-tables")
-	if x.err != "" {
-		t.Fatal(x.err)
+	if x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
 	var name, at string
 	var price float64
@@ -59,14 +59,14 @@ func TestCopyTables(t *testing.T) {
 		t.Fatalf("copied %q %v %v %q %v: %v", name, price, sold, at, raw, err)
 	}
 	x = copyTables(t, a, tt, lite, "main", []string{"items"}, duck, "main", copyCreate)
-	if !strings.Contains(x.err, "already") {
-		t.Fatalf("a table there: %q", x.err)
+	if !strings.Contains(x.err.Peek(), "already") {
+		t.Fatalf("a table there: %q", x.err.Peek())
 	}
 	lite.DB().SQL.Exec(`INSERT INTO items (id, name) VALUES (3, 'cap')`)
 	x = copyTables(t, a, tt, lite, "main", []string{"items"}, duck, "main", copyReplace)
 	var n int
-	if duck.DB().SQL.QueryRow(`SELECT count(*) FROM items`).Scan(&n); x.err != "" || n != 3 {
-		t.Fatalf("replaced: %d rows, %q", n, x.err)
+	if duck.DB().SQL.QueryRow(`SELECT count(*) FROM items`).Scan(&n); x.err.Peek() != "" || n != 3 {
+		t.Fatalf("replaced: %d rows, %q", n, x.err.Peek())
 	}
 }
 
@@ -78,7 +78,7 @@ func TestCopyTablesAcrossServers(t *testing.T) {
 	pg := addConn(a, testutil.PGConfig())
 	my := addConn(a, db.Config{ID: "my", Name: "my", Engine: db.MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password, Database: servers.MySQL.Database, Env: db.Development})
 	ch := addConn(a, db.Config{ID: "ch", Name: "ch", Engine: db.ClickHouse, Host: servers.Host, Port: servers.ClickHouse.Port, User: servers.ClickHouse.User, Password: servers.ClickHouse.Password, Env: db.Development})
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	for _, cn := range []*connection.Conn{pg, my, ch} {
 		connectNow(t, a, tt, cn)
 	}
@@ -100,8 +100,8 @@ func TestCopyTablesAcrossServers(t *testing.T) {
 		{ch, "default", "SELECT toString(amount), toString(at), toString(ok), note FROM default.it_copy WHERE id = 1"},
 	} {
 		x := copyTables(t, a, tt, pg, "public", []string{"it_copy"}, c.to, c.schema, copyCreate)
-		if x.err != "" {
-			t.Fatalf("%s: %s", c.to.Config.Engine, x.err)
+		if x.err.Peek() != "" {
+			t.Fatalf("%s: %s", c.to.Config.Engine, x.err.Peek())
 		}
 		var amount, at, ok, note string
 		if err := c.to.DB().SQL.QueryRow(c.query).Scan(&amount, &at, &ok, &note); err != nil {
@@ -122,25 +122,27 @@ func TestCopyAndExtensionsSnapshotConnOffMainThread(t *testing.T) {
 		file := writeSQL(t, "race.sqlite", "")
 		lite := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
 		duck := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-		tt := testutil.NewTester(a.view, 1200, 800)
+		tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 		connectNow(t, a, tt, lite)
 		connectNow(t, a, tt, duck)
 		mustExec(t, lite.DB(),
 			`CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)`,
 			`WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 500) INSERT INTO items SELECT x, 'item-' || x FROM c`)
 		a.openCopy(lite, "", "main", []string{"items"})
-		x := a.dialogSlots.copying
-		x.target.label, x.target.schema, x.mode = targetLabel(duck), "main", copyCreate
+		x := a.dialogSlots.copying.Peek()
+		x.target.label.Set(targetLabel(duck))
+		x.target.schema.Set("main")
+		x.mode.Set(copyCreate)
 		duckStore := duck.Store
 		a.runCopy(x, duck, []string{"items"})
 		// Mutate Config and Store on the main thread while runCopy works off-thread.
 		lite.Config.Name = "lite-renamed"
 		duck.Config.Name = "duck-renamed"
 		duck.Store = nil
-		testutil.WaitFor(t, tt, "copy finished", func() bool { return !x.running })
+		testutil.WaitFor(t, tt, "copy finished", func() bool { return !x.running.Peek() })
 		duck.Store = duckStore
-		if x.err != "" {
-			t.Fatalf("copy failed: %s", x.err)
+		if x.err.Peek() != "" {
+			t.Fatalf("copy failed: %s", x.err.Peek())
 		}
 		var n int
 		if err := duck.DB().SQL.QueryRow(`SELECT count(*) FROM items`).Scan(&n); err != nil || n != 500 {
@@ -161,7 +163,7 @@ func TestCopyAndExtensionsSnapshotConnOffMainThread(t *testing.T) {
 		t.Cleanup(func() { installExtensions = old })
 
 		a := newTestAppOn(t, storetest.MemorySecrets())
-		tt := testutil.NewTester(a.view, 1200, 800)
+		tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 		cn := filesConn(a)
 		cn2 := addConn(a, db.Config{ID: "duck2", Name: "duck2", Engine: db.DuckDB, Database: ":memory:"})
 		connectNow(t, a, tt, cn)
@@ -171,7 +173,7 @@ func TestCopyAndExtensionsSnapshotConnOffMainThread(t *testing.T) {
 
 		done := false
 		a.askExtensions(cn, []string{"httpfs"}, "Run", func() { done = true })
-		a.downloadExtensions(a.dialogSlots.extensions)
+		a.downloadExtensions(a.dialogSlots.extensions.Peek())
 		// Mutate Store and Config on the main thread while downloadExtensions runs off-thread.
 		cn.Store = nil
 		cn.Config.Name = "files-renamed"

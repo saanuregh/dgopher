@@ -11,6 +11,7 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -27,10 +28,10 @@ func (a *App) addExistingProject() {
 // newProjectForm asks for a new project's name and the folder to make it
 // in.
 type newProjectForm struct {
-	open    bool
-	name    string
-	parent  string
-	err     string
+	open    *ui.Signal[bool]
+	name    *ui.Signal[string]
+	parent  *ui.Signal[string]
+	err     *ui.Signal[string]
 	then    func(*project.Project) // what asked for a project, to go on with it
 	dismiss widgets.DismissGuard
 }
@@ -44,22 +45,29 @@ func defaultProjectsFolder() string {
 }
 
 func (a *App) openNewProject(then func(*project.Project)) {
-	a.dialogSlots.newProject = &newProjectForm{open: true, parent: defaultProjectsFolder(), then: then}
+	a.dialogSlots.newProject.Set(&newProjectForm{
+		open:   ui.NewSignal(true),
+		name:   ui.NewSignal(""),
+		parent: ui.NewSignal(defaultProjectsFolder()),
+		err:    ui.NewSignal(""),
+		then:   then,
+	})
 }
 
 // createProject makes the folder of a new project and lists it.
 func (a *App) createProject(f *newProjectForm) {
-	dir, err := newProjectFolder(f.parent, f.name)
+	dir, err := newProjectFolder(f.parent.Peek(), f.name.Peek())
 	if err != nil {
-		f.err = err.Error()
+		f.err.Set(err.Error())
 		return
 	}
 	p, err := a.addProject(dir)
 	if err != nil {
-		f.err = err.Error()
+		f.err.Set(err.Error())
 		return
 	}
-	f.open = false
+	f.dismiss.AllowClose()
+	f.open.Set(false)
 	a.Toast("Created "+dir, "", nil)
 	if f.then != nil {
 		f.then(p)
@@ -86,36 +94,37 @@ func newProjectFolder(parent, name string) (string, error) {
 	return dir, nil
 }
 
-func (f *newProjectForm) draw(a *App, c *ui.Context) bool {
-	pal := widgets.PaletteOf(c)
-	dlg := widgets.Modal(c, &f.open, widgets.DialogMedium, func() {
-		ui.Column(c).Gap(12).Children(func() {
-			widgets.DialogTitle(c, "New Project")
-			ui.Text(c, "A project is a folder to keep in Git: its "+project.File+" lists connections without passwords, and its queries are .sql files.").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			var submit bool
-			ui.Form(c, func() {
-				ui.Field(c, "Name", func() {
-					submit = ui.TextInput(c, &f.name).AutoFocus().Placeholder("billing").Submitted()
+func (f *newProjectForm) view(a *App) *ui.Signal[bool] {
+	submit := func() { a.createProject(f) }
+	widgets.Modal(f.open, widgets.DialogMedium, func() {
+		ui.Column().Style(s.Gap(12)).Children(func() {
+			widgets.DialogTitle("New Project")
+			ui.Text("A project is a folder to keep in Git: its "+project.File+" lists connections without passwords, and its queries are .sql files.").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+			ui.Form(func() {
+				ui.Field("Name", func() {
+					ui.TextInput(f.name).Placeholder("billing").OnSubmit(submit).AutoFocus()
 				})
-				ui.Field(c, "Create in", func() {
-					ui.Row(c).Gap(6).Children(func() {
-						ui.TextInput(c, &f.parent).Grow(1).Font(widgets.MonoFont).FontSize(widgets.TextBody)
-						if ui.Button(c, "Choose…").Clicked() {
+				ui.Field("Create in", func() {
+					ui.Row().Style(s.Gap(6)).Children(func() {
+						ui.TextInput(f.parent).OnSubmit(submit).Style(s.Grow(1), s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody))
+						ui.Button("Choose…").OnClick(func() {
 							opts := mygo.OpenDialogOptions{Title: "Create the Project In", Directory: true, CreateDirectories: true}
-							widgets.ChoosePath(host.FileDialog(a), opts, func(path string) { f.parent = path })
-						}
+							widgets.ChoosePath(host.FileDialog(a), opts, func(path string) { f.parent.Set(path) })
+						})
 					})
-				}).Description(filepath.Join(db.ExpandPath(strings.TrimSpace(f.parent)), strings.TrimSpace(f.name)))
+				}).Description(func() string {
+					return filepath.Join(db.ExpandPath(strings.TrimSpace(f.parent.Get())), strings.TrimSpace(f.name.Get()))
+				})
 			})
-			if f.err != "" {
-				widgets.FormError(c, f.err)
-			}
-			if widgets.DialogFooter(c, &f.open, "Create Project", submit) {
-				a.createProject(f)
-			}
+			ui.DynamicOn(f.err.Get, func(msg string) {
+				if msg != "" {
+					widgets.FormError(msg)
+				}
+			})
+			widgets.DialogFooter(f.open, "Create Project", submit)
 		})
 	})
-	f.dismiss.Keep(c, dlg, &f.open, [2]string{f.name, f.parent}, false)
+	f.dismiss.Keep(f.open, func() any { return [2]string{f.name.Peek(), f.parent.Peek()} }, nil)
 	return f.open
 }
 

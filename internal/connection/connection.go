@@ -71,9 +71,20 @@ type Conn struct {
 	Signatures    map[string][]db.Signature // by lower-case name; nil until read
 	Loading       map[any]bool
 	LoadErr       map[any]string
+	// OnChange is called on the main thread after live connection state
+	// (status, errors, or catalog) changes, so UI signals can react
+	// without importing the UI package here.
+	OnChange func()
 	// resets counts Resets: a read begun before one belongs to a pool or
 	// catalog since dropped, and its result is too.
 	resets int
+}
+
+// Changed notifies OnChange when set.
+func (cn *Conn) Changed() {
+	if cn != nil && cn.OnChange != nil {
+		cn.OnChange()
+	}
 }
 
 // DB is the connection's SQL pool, nil when it is not connected or not
@@ -128,6 +139,7 @@ func (cn *Conn) PlaceOf(database string) Place {
 func (cn *Conn) Fail(err error) {
 	cn.Status, cn.Err, cn.ErrKind = StatusFailed, err.Error(), db.ClassifyConnectError(err)
 	cn.Cause = failureOf(err)
+	cn.Changed()
 }
 
 // Rank orders connections problems first: failed, then not open, then
@@ -165,6 +177,7 @@ func (cn *Conn) Reset() {
 	cn.Databases = nil
 	cn.DefaultSchema = ""
 	cn.Cause = nil
+	cn.Changed()
 }
 
 // ForgetCatalog forgets the tables, items and columns read, for the
@@ -179,6 +192,7 @@ func (cn *Conn) ForgetCatalog() {
 			delete(cn.LoadErr, k)
 		}
 	}
+	cn.Changed()
 }
 
 // sinceReset returns whether no Reset came since it was called, for a
@@ -219,29 +233,22 @@ func schemasKey(database string) SchemaKey {
 // they were or are being.
 func (cn *Conn) SchemasError(database string) string { return cn.LoadErr[schemasKey(database)] }
 
-// LoadSchemas reads the schemas (and PostgreSQL's databases) of a
-// connection's database, then calls then.
-func LoadSchemas(r Runner, cn *Conn, database string, then func()) {
-	key := schemasKey(database)
+func loadCatalog[T any](r Runner, cn *Conn, database string, key any, timeout time.Duration, read func(context.Context, *db.DB) (T, error), apply func(T)) {
 	if cn.Loading[key] {
 		return
 	}
 	cn.Loading[key] = true
 	delete(cn.LoadErr, key)
+	cn.Changed()
 	poolOf := cn.PoolFor(database) // read on the main thread
 	live := cn.sinceReset()
 	r.Background(func() func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		d, err := poolOf(ctx)
-		var schemas, dbs []string
-		var current string
+		var val T
 		if err == nil {
-			schemas, err = d.Dialect.Schemas(ctx, d.Catalog())
-			current, _ = d.Dialect.CurrentSchema(ctx, d.Catalog())
-			if database == "" {
-				dbs, _ = d.Dialect.Databases(ctx, d.Catalog())
-			}
+			val, err = read(ctx, d)
 		}
 		return func() {
 			if !live() {
@@ -250,16 +257,39 @@ func LoadSchemas(r Runner, cn *Conn, database string, then func()) {
 			delete(cn.Loading, key)
 			if err != nil {
 				cn.LoadErr[key] = err.Error()
+				cn.Changed()
 				return
 			}
-			cn.Schemas[database] = schemas
-			if database == "" {
-				cn.Databases = dbs
-				cn.DefaultSchema = current
-			}
-			if then != nil {
-				then()
-			}
+			apply(val)
+		}
+	})
+}
+
+// LoadSchemas reads the schemas (and PostgreSQL's databases) of a
+// connection's database, then calls then.
+func LoadSchemas(r Runner, cn *Conn, database string, then func()) {
+	type result struct {
+		schemas, dbs []string
+		current      string
+	}
+	loadCatalog(r, cn, database, schemasKey(database), 30*time.Second, func(ctx context.Context, d *db.DB) (result, error) {
+		var res result
+		var err error
+		res.schemas, err = d.Dialect.Schemas(ctx, d.Catalog())
+		res.current, _ = d.Dialect.CurrentSchema(ctx, d.Catalog())
+		if database == "" {
+			res.dbs, _ = d.Dialect.Databases(ctx, d.Catalog())
+		}
+		return res, err
+	}, func(res result) {
+		cn.Schemas[database] = res.schemas
+		if database == "" {
+			cn.Databases = res.dbs
+			cn.DefaultSchema = res.current
+		}
+		cn.Changed()
+		if then != nil {
+			then()
 		}
 	})
 }
@@ -286,6 +316,7 @@ func LoadObjects(r Runner, cn *Conn, database, schema string) {
 	}
 	cn.Loading[key] = true
 	delete(cn.LoadErr, key)
+	cn.Changed()
 	depth := cn.Config.CatalogOf(database, schema)
 	poolOf := cn.PoolFor(database) // read on the main thread
 	live := cn.sinceReset()
@@ -313,12 +344,14 @@ func LoadObjects(r Runner, cn *Conn, database, schema string) {
 			}
 			if err != nil {
 				cn.LoadErr[key] = err.Error()
+				cn.Changed()
 				return
 			}
 			if objs == nil {
 				objs = []db.Object{}
 			}
 			cn.Objects[key] = objs
+			cn.Changed()
 			if depth == db.CatalogColumns || depth == db.CatalogEverything {
 				loadSchemaColumns(r, cn, database, schema)
 			}
@@ -336,35 +369,13 @@ type columnsKey SchemaKey
 // loadSchemaColumns reads every column of a schema at once. Not read, the
 // columns are read a table at a time, as needed.
 func loadSchemaColumns(r Runner, cn *Conn, database, schema string) {
-	key := columnsKey{Database: database, Schema: schema}
-	if cn.Loading[key] {
-		return
-	}
-	cn.Loading[key] = true
-	delete(cn.LoadErr, key)
-	poolOf := cn.PoolFor(database)
-	live := cn.sinceReset()
-	r.Background(func() func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		d, err := poolOf(ctx)
-		var cols map[string][]db.Column
-		if err == nil {
-			cols, err = d.Dialect.SchemaColumns(ctx, d.Catalog(), schema)
+	loadCatalog(r, cn, database, columnsKey{Database: database, Schema: schema}, 2*time.Minute, func(ctx context.Context, d *db.DB) (map[string][]db.Column, error) {
+		return d.Dialect.SchemaColumns(ctx, d.Catalog(), schema)
+	}, func(cols map[string][]db.Column) {
+		for name, c := range cols {
+			cn.Columns[ObjectKey{Database: database, Schema: schema, Name: name}] = c
 		}
-		return func() {
-			if !live() {
-				return
-			}
-			delete(cn.Loading, key)
-			if err != nil {
-				cn.LoadErr[key] = err.Error()
-				return
-			}
-			for name, c := range cols {
-				cn.Columns[ObjectKey{Database: database, Schema: schema, Name: name}] = c
-			}
-		}
+		cn.Changed()
 	})
 }
 
@@ -382,35 +393,14 @@ type itemsKey SchemaKey
 // of a schema.
 func LoadItems(r Runner, cn *Conn, database, schema string) {
 	key := SchemaKey{Database: database, Schema: schema}
-	if cn.Loading[itemsKey(key)] {
-		return
-	}
-	cn.Loading[itemsKey(key)] = true
-	delete(cn.LoadErr, itemsKey(key))
-	poolOf := cn.PoolFor(database) // read on the main thread
-	live := cn.sinceReset()
-	r.Background(func() func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		d, err := poolOf(ctx)
-		var items []db.Item
-		if err == nil {
-			items, err = d.Dialect.Items(ctx, d.Catalog(), schema)
+	loadCatalog(r, cn, database, itemsKey(key), 30*time.Second, func(ctx context.Context, d *db.DB) ([]db.Item, error) {
+		return d.Dialect.Items(ctx, d.Catalog(), schema)
+	}, func(items []db.Item) {
+		if items == nil {
+			items = []db.Item{}
 		}
-		return func() {
-			if !live() {
-				return
-			}
-			delete(cn.Loading, itemsKey(key))
-			if err != nil {
-				cn.LoadErr[itemsKey(key)] = err.Error()
-				return
-			}
-			if items == nil {
-				items = []db.Item{}
-			}
-			cn.Items[key] = items
-		}
+		cn.Items[key] = items
+		cn.Changed()
 	})
 }
 
@@ -433,6 +423,7 @@ func LoadColumns(r Runner, cn *Conn, database, schema, name string, then func([]
 		return
 	}
 	cn.Loading[key] = true
+	cn.Changed()
 	poolOf := cn.PoolFor(database) // read on the main thread
 	live := cn.sinceReset()
 	r.Background(func() func() {
@@ -450,9 +441,11 @@ func LoadColumns(r Runner, cn *Conn, database, schema, name string, then func([]
 			delete(cn.Loading, key)
 			if err != nil {
 				cn.LoadErr[key] = err.Error()
+				cn.Changed()
 				return
 			}
 			cn.Columns[key] = cols
+			cn.Changed()
 			if then != nil {
 				then(cols)
 			}

@@ -26,7 +26,7 @@ func execSQLite(t *testing.T, file string, stmts ...string) {
 }
 
 func chosenRows(g *Grid) []int {
-	rows := slices.Collect(g.selection.All())
+	rows := g.selection.PeekKeys()
 	slices.Sort(rows)
 	return rows
 }
@@ -47,19 +47,18 @@ func TestRefreshKeepsSelectionByKey(t *testing.T) {
 		g.selection.Add(i)
 	}
 	g.ViewOrder(&v.src)
-	g.SelRow = 4
-	g.selCol = 1
-	g.List.Cells = ui.ColumnRange{Cursor: "1", Anchor: "0"}
+	g.SetSelRow(&v.src, 4)
+	g.cells.Set(ui.ColumnRange{Cursor: "1", Anchor: "0"})
 	execSQLite(t, file, "DELETE FROM n WHERE id IN (1, 2)")
 	reloadAndWait(t, tt, v)
 	if got := chosenRows(g); !slices.Equal(got, []int{0, 2}) {
 		t.Fatalf("rows chosen %v, want [0 2] (ids 3 and 5)", got)
 	}
-	if g.SelRow != 2 {
-		t.Fatalf("cursor row %d, want 2 (id 5)", g.SelRow)
+	if g.SelRow() != 2 {
+		t.Fatalf("cursor row %d, want 2 (id 5)", g.SelRow())
 	}
-	if g.List.Cells.Cursor != "1" || g.List.Cells.Anchor != "0" || g.selCol != 1 {
-		t.Fatalf("columns %+v selCol %d", g.List.Cells, g.selCol)
+	if cells := g.cells.Peek(); cells.Cursor != "1" || cells.Anchor != "0" || g.selColPeek() != 1 {
+		t.Fatalf("columns %+v selCol %d", cells, g.selColPeek())
 	}
 }
 
@@ -75,14 +74,14 @@ func TestRefreshKeepsSelectionByPosition(t *testing.T) {
 	g.selection.Add(1)
 	g.selection.Add(4)
 	g.ViewOrder(&v.src)
-	g.SelRow = 1
+	g.SetSelRow(&v.src, 1)
 	g.setCursorCol(1)
 	execSQLite(t, file, "DELETE FROM log WHERE code IN ('a', 'b')")
 	reloadAndWait(t, tt, v)
 	if got := chosenRows(g); !slices.Equal(got, []int{1}) {
 		t.Fatalf("rows chosen %v, want [1]", got)
 	}
-	if g.SelRow != 1 || g.List.Cells.Cursor != "1" || g.selCol != 1 {
-		t.Fatalf("cursor row %d columns %+v", g.SelRow, g.List.Cells)
+	if cells := g.cells.Peek(); g.SelRow() != 1 || cells.Cursor != "1" || g.selColPeek() != 1 {
+		t.Fatalf("cursor row %d columns %+v", g.SelRow(), cells)
 	}
 }

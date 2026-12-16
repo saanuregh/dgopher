@@ -174,7 +174,7 @@ func TestPinBackupDialog(t *testing.T) {
 		"duckdb restore=true":      "Format=false Keep=false File=false Folder=true Drop what the backup makes before making it=false note shown=true",
 	}, func(add func(key, got string)) {
 		a := newTestApp(t)
-		tt := testutil.NewTester(a.view, 1200, 800)
+		tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 		for _, e := range pinEngines {
 			// Redis and an unknown engine open no backup dialog
 			// (TestPinBackupScope).
@@ -193,7 +193,7 @@ func TestPinBackupDialog(t *testing.T) {
 				}
 				add(fmt.Sprintf("%s restore=%v", e, restore), strings.Join(shown, " ")+
 					fmt.Sprintf(" note shown=%v", testutil.HasTextContaining(tt, r.BackupNote(restore)[:20])))
-				a.dialogSlots.backup = nil
+				a.dialogSlots.backup.Clear()
 				tt.Frame()
 			}
 		}
@@ -238,11 +238,13 @@ func TestPinAccountForm(t *testing.T) {
 				add(string(e)+" open", alert)
 				continue
 			}
-			ut := &usersTab{a: a, conn: cn, sel: -1}
-			tt := testutil.NewTester(func(c *ui.Context) {
-				if ut.form != nil {
-					ut.formView(c)
-				}
+			ut := &usersTab{a: a, conn: cn, sel: ui.NewSignal(-1), form: ui.NewSignal[*accountForm](nil)}
+			tt := testutil.NewTester(t, func() {
+				ui.DynamicOn(ut.form.Get, func(f *accountForm) {
+					if f != nil {
+						ut.formView(f)
+					}
+				})
 			}, 1000, 800)
 			for _, k := range kinds {
 				ut.openForm(k.kind)
@@ -254,7 +256,7 @@ func TestPinAccountForm(t *testing.T) {
 					}
 				}
 				add(string(e)+" "+k.name, strings.Join(shown, ", "))
-				ut.form = nil
+				ut.form.Set(nil)
 				tt.Frame()
 			}
 		}
@@ -297,7 +299,7 @@ func TestPinClearTextPassword(t *testing.T) {
 		a := newTestApp(t)
 		for _, e := range pinEngines {
 			a.openConnForm(nil)
-			f := a.dialogSlots.connForm
+			f := a.dialogSlots.connForm.Peek()
 			f.engine = e.Label()
 			f.cfg.Name, f.cfg.Host, f.cfg.ClearTextPassword = "c", "h", true
 			cfg := f.config()
@@ -311,7 +313,7 @@ func TestPinClearTextPassword(t *testing.T) {
 				}
 			}
 			add(string(e), fmt.Sprintf("form engine=%s keeps=%v details=%q", cfg.Engine, cfg.ClearTextPassword, rows))
-			a.dialogSlots.connForm = nil
+			a.dialogSlots.connForm.Clear()
 		}
 	})
 }
@@ -342,7 +344,7 @@ func TestPinCommitModeShown(t *testing.T) {
 		for _, e := range pinEngines {
 			for _, env := range []db.Environment{db.Development, db.Production} {
 				cn := addConn(a, db.Config{ID: "s-" + string(e) + string(env), Name: "s", Engine: e, Host: "h", Env: env})
-				tt := testutil.NewTester(func(c *ui.Context) { a.statusOf(c, nil, []connPlaces{{conn: cn}}) }, 1000, 40)
+				tt := testutil.NewTester(t, func() { a.statusOf(nil, []connPlaces{{conn: cn}}) }, 1000, 40)
 				tt.Frame()
 				add(fmt.Sprintf("%s %s", e, env), fmt.Sprintf("auto-commit=%v manual commit=%v", tt.HasText("auto-commit"), tt.HasText("manual commit")))
 			}
@@ -487,10 +489,10 @@ func TestPinConnectionFormDatabaseField(t *testing.T) {
 		"motherduck": "Database=true Database index=false Database file=false",
 	}, func(add func(key, got string)) {
 		a := newTestApp(t)
-		tt := testutil.NewTester(a.view, 1200, 900)
+		tt := testutil.NewTester(t, a.viewMain, 1200, 900)
 		for _, e := range db.Engines() {
 			a.openConnForm(nil)
-			a.dialogSlots.connForm.syncEngineChoice(e)
+			a.dialogSlots.connForm.Peek().syncEngineChoice(e)
 			tt.Frame()
 			var shown []string
 			for _, l := range labels {
@@ -501,7 +503,7 @@ func TestPinConnectionFormDatabaseField(t *testing.T) {
 				shown = append(shown, fmt.Sprintf("%s=%v", l, has))
 			}
 			add(string(e), strings.Join(shown, " "))
-			a.dialogSlots.connForm = nil
+			a.dialogSlots.connForm.Clear()
 			tt.Frame()
 		}
 	})

@@ -19,7 +19,7 @@ func TestToggleChatOpensEditor(t *testing.T) {
 	a := newTestApp(t)
 	chattest.FakeAgent(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1300, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1300, 800)
 	tt.Frame()
 	a.toggleChat()
 	tt.Frame()
@@ -31,8 +31,8 @@ func TestToggleChatOpensEditor(t *testing.T) {
 	a.toggleChat() // the chat has the keys: it hides
 	a.toggleChat()
 	tt.Frame()
-	if a.current.tabs().Len() != 1 {
-		t.Fatalf("%d tabs", a.current.tabs().Len())
+	if a.focusedWindow().tabs().Len() != 1 {
+		t.Fatalf("%d tabs", a.focusedWindow().tabs().Len())
 	}
 }
 
@@ -51,7 +51,7 @@ func TestChatKeptAcrossRestart(t *testing.T) {
 	}
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	a.saveProject(p)
-	tt := testutil.NewTester(a.view, 1300, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1300, 800)
 	connectNow(t, a, tt, cn)
 	a.toggleChat()
 	q := a.ActiveTab().(*query.Tab)

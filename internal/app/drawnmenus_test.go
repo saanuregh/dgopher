@@ -13,9 +13,10 @@ func TestSidebarMenuItemClicked(t *testing.T) {
 	t.Parallel()
 	a := newBareApp(t)
 	p, _ := a.addProject(newProjectDir(t, "acme"))
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	a.openSampleIn(p)
-	testutil.WaitFor(t, tt, "the sample", func() bool { return a.current.tabs().Len() == 1 })
+	w := a.focusedWindow()
+	testutil.WaitFor(t, tt, "the sample", func() bool { return w.tabs().Len() == 1 })
 	testutil.WaitFor(t, tt, "the tables", func() bool { return tt.HasText("customers") })
 	if err := tt.RightClick("customers"); err != nil {
 		t.Fatal(err)
@@ -24,13 +25,13 @@ func TestSidebarMenuItemClicked(t *testing.T) {
 	if !tt.HasText("View DDL") {
 		t.Fatalf("no menu: %q", tt.Texts())
 	}
-	before := a.current.tabs().Len()
+	before := w.tabs().Len()
 	if err := tt.Click("View DDL"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.current.tabs().Len() != before+1 || tt.HasText("Copy to Another Database…") {
-		t.Fatalf("View DDL: tabs %d -> %d, the menu still shown %v", before, a.current.tabs().Len(), tt.HasText("Copy to Another Database…"))
+	if w.tabs().Len() != before+1 || tt.HasText("Copy to Another Database…") {
+		t.Fatalf("View DDL: tabs %d -> %d, the menu still shown %v", before, w.tabs().Len(), tt.HasText("Copy to Another Database…"))
 	}
 	waitIdle(t, a, tt)
 }

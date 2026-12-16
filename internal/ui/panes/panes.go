@@ -18,11 +18,11 @@ type Group struct {
 	Tabs tablist.List
 	// TabScroll is its tab bar's, whose overflow shows the list of tabs;
 	// RevealTab scrolls the tab in front into view once.
-	TabScroll ui.ScrollState
-	RevealTab bool
+	TabScroll *ui.ScrollState
+	RevealTab *ui.Signal[bool]
 	// Dropping is the tab dragged over the group, whose drop zones are up:
 	// a zone, taking the drag from the content under it, keeps them up.
-	Dropping widgets.Tab
+	Dropping *ui.Signal[widgets.Tab]
 	// HadKeys is whether the keys were in it in the last frame: the keys
 	// coming into it make it the focused group, their staying does not,
 	// as they stay a frame in one a command focused another from.
@@ -31,6 +31,16 @@ type Group struct {
 	InView widgets.Tab
 	// ID tells the group from the others in the frame's keys.
 	ID int
+}
+
+func newGroup(id int) *Group {
+	return &Group{
+		Tabs:      *tablist.New(),
+		TabScroll: ui.NewScrollState(),
+		RevealTab: ui.NewSignal(false),
+		Dropping:  ui.NewSignal[widgets.Tab](nil),
+		ID:        id,
+	}
 }
 
 // Axis is how a split lays its two children out.
@@ -68,7 +78,7 @@ type Node struct {
 	Axis  Axis
 	// Percent is the first child's share of the split, as
 	// ui.SplitPercent keeps it.
-	Percent     float32
+	Percent     *ui.Signal[float32]
 	First, Then *Node
 	parent      *Node
 }
@@ -78,9 +88,11 @@ func (n *Node) Leaf() bool { return n.Group != nil }
 
 // Layout is a window's groups.
 type Layout struct {
-	root    *Node
-	focused *Group
-	nextID  int
+	root       *Node
+	focused    *ui.Signal[*Group]
+	structVer  *ui.Signal[int]
+	groupCount *ui.Signal[int]
+	nextID     int
 	// groups are Groups, made again once the tree changed (nil): the
 	// window asks for them many times a frame.
 	groups []*Group
@@ -88,26 +100,41 @@ type Layout struct {
 
 // New is a layout of one group, empty.
 func New() *Layout {
-	g := &Group{ID: 1}
-	return &Layout{root: &Node{Group: g}, focused: g, nextID: 2}
+	g := newGroup(1)
+	return &Layout{
+		root:       &Node{Group: g},
+		focused:    ui.NewSignal(g),
+		structVer:  ui.NewSignal(0),
+		groupCount: ui.NewSignal(1),
+		nextID:     2,
+	}
 }
 
 // Root is the tree's top: the one group, or the split of them all.
 func (l *Layout) Root() *Node { return l.root }
 
+// Version returns a counter bumped whenever a group is split or removed,
+// for ui.DynamicOn to remount the split tree only on structural changes.
+func (l *Layout) Version() int { return l.structVer.Get() }
+
 // Focused is the group the window's keys go to.
-func (l *Layout) Focused() *Group { return l.focused }
+func (l *Layout) Focused() *Group { return l.focused.Get() }
 
 // Focus gives a group of the layout the window's keys.
 func (l *Layout) Focus(g *Group) {
 	if l.node(g) != nil {
-		l.focused = g
+		l.focused.Set(g)
 	}
 }
 
 // Groups are the groups, left to right and top to bottom: the layout's
 // own list, not to be changed.
 func (l *Layout) Groups() []*Group {
+	l.structVer.Get()
+	return l.groupsCache()
+}
+
+func (l *Layout) groupsCache() []*Group {
 	if l.groups != nil {
 		return l.groups
 	}
@@ -127,7 +154,7 @@ func (l *Layout) Groups() []*Group {
 }
 
 // Len is how many groups there are.
-func (l *Layout) Len() int { return len(l.Groups()) }
+func (l *Layout) Len() int { return l.groupCount.Get() }
 
 // Index is a group's place among Groups, -1 for none.
 func (l *Layout) Index(g *Group) int { return slices.Index(l.Groups(), g) }
@@ -177,17 +204,19 @@ func (l *Layout) Split(g *Group, d Direction) *Group {
 	if n == nil {
 		return nil
 	}
-	ng := &Group{ID: l.nextID}
+	ng := newGroup(l.nextID)
 	l.nextID++
 	old := &Node{Group: n.Group}
 	added := &Node{Group: ng}
-	n.Group, n.Axis, n.Percent = nil, d.axis(), 50
+	n.Group, n.Axis, n.Percent = nil, d.axis(), ui.NewSignal[float32](50)
 	l.groups = nil
 	n.First, n.Then = old, added
 	if !d.forward() {
 		n.First, n.Then = added, old
 	}
 	old.parent, added.parent = n, n
+	l.groupCount.Set(l.groupCount.Peek() + 1)
+	l.structVer.Set(l.structVer.Peek() + 1)
 	return ng
 }
 
@@ -231,10 +260,12 @@ func (l *Layout) Remove(g *Group) *Group {
 	if !p.Leaf() {
 		p.First.parent, p.Then.parent = p, p
 	}
-	if l.focused == g {
-		l.focused = nearest(p, side)
+	if l.focused.Peek() == g {
+		l.focused.Set(nearest(p, side))
 	}
-	return l.focused
+	l.groupCount.Set(l.groupCount.Peek() - 1)
+	l.structVer.Set(l.structVer.Peek() + 1)
+	return l.focused.Peek()
 }
 
 // nearest is the group of n at its side: its first from the left or the
@@ -305,7 +336,7 @@ func (l *Layout) Save() *Saved {
 		if n.Leaf() {
 			return &Saved{Group: slices.Index(groups, n.Group)}
 		}
-		return &Saved{Axis: n.Axis, Percent: n.Percent, First: walk(n.First), Then: walk(n.Then)}
+		return &Saved{Axis: n.Axis, Percent: n.Percent.Get(), First: walk(n.First), Then: walk(n.Then)}
 	}
 	return walk(l.root)
 }
@@ -322,18 +353,22 @@ func Restore(s *Saved) *Layout {
 	var build func(s *Saved, depth int) *Node
 	build = func(s *Saved, depth int) *Node {
 		if s.First == nil || s.Then == nil || depth > 16 {
-			g := &Group{ID: l.nextID}
+			g := newGroup(l.nextID)
 			l.nextID++
 			return &Node{Group: g}
 		}
-		n := &Node{Axis: s.Axis % 2, Percent: s.Percent, First: build(s.First, depth+1), Then: build(s.Then, depth+1)}
-		if n.Percent <= 0 || n.Percent >= 100 {
-			n.Percent = 50
+		pct := s.Percent
+		if pct <= 0 || pct >= 100 {
+			pct = 50
 		}
+		n := &Node{Axis: s.Axis % 2, Percent: ui.NewSignal(pct), First: build(s.First, depth+1), Then: build(s.Then, depth+1)}
 		n.First.parent, n.Then.parent = n, n
 		return n
 	}
 	l.root = build(s, 0)
-	l.focused = l.Groups()[0]
+	l.groups = nil
+	groups := l.groupsCache()
+	l.focused.Set(groups[0])
+	l.groupCount.Set(len(groups))
 	return l
 }

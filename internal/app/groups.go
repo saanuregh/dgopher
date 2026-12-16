@@ -1,107 +1,162 @@
 package app
 
 import (
-	"cmp"
 	"fmt"
 
+	"dgopher/internal/connection"
 	"dgopher/internal/keymap"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/panes"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// paneNode draws a node of the window's groups: a group, or a split of
+// paneNode mounts a node of the window's groups: a group, or a split of
 // two, which the user resizes.
-func (a *App) paneNode(c *ui.Context, n *panes.Node) {
+func (a *App) paneNode(w *window, n *panes.Node) {
 	if n.Leaf() {
-		a.groupView(c, n.Group)
+		a.groupView(w, n.Group)
 		return
 	}
 	split := ui.SplitPercent
 	if n.Axis == panes.Column {
 		split = ui.SplitVerticalPercent
 	}
-	split(c.Key(fmt.Sprintf("split-%p", n)), &n.Percent, func() { a.paneNode(c, n.First) }, func() { a.paneNode(c, n.Then) }).Grow(1)
+	split(n.Percent, func() { a.paneNode(w, n.First) }, func() { a.paneNode(w, n.Then) }).
+		Key(fmt.Sprintf("split-%p", n)).
+		Style(s.Grow(1))
 }
 
-// several reports whether the window shows more than one group, each
-// then with a tab bar of its own, as of the frame's start.
-func (a *App) several() bool { return a.current.several }
-
-// groupView draws a group: its tab bar when the window has several, the
+// groupView mounts a group: its tab bar when the window has several, the
 // tab in front, and where a dragged tab may go. The focus going into it,
 // or a press on it, makes it the focused group.
-func (a *App) groupView(c *ui.Context, g *panes.Group) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	w := a.current
-	col := ui.Column(c.Key(fmt.Sprintf("group-%d", g.ID))).Grow(1).Shrink(1).MinWidth(0).MinHeight(0)
-	col.Children(func() {
-		if a.several() {
-			bar := ui.Row(c).Height(barHeight(c)).Background(pal.Sidebar).BorderWidth(0, 0, 1, 0).BorderColor(th.Border)
-			bar.Children(func() {
-				a.tabBar(c, g)
-				ui.Spacer(c)
-				if widgets.IconButton(c, widgets.IconColumns, "Split Right").Tooltip(keymap.Hint("Split right", keymap.SplitRight)).Clicked() {
-					a.Post(func() { a.splitTab(w, g, panes.Right) })
-				}
-				if widgets.IconButton(c, widgets.IconX, "Close Group").Tooltip(keymap.Hint("Close the group: its tabs move beside", keymap.ClosePane)).Clicked() {
-					a.Post(func() { w.closeGroup(g) })
-				}
-			})
-			// Dropped on the bar past the tabs: last in the group.
-			if d, ok := ui.Drop[tabDrag](bar); ok {
-				a.Post(func() { a.moveTabToGroup(w, d.tab, g, g.Tabs.Len()) })
-			}
+func (a *App) groupView(w *window, g *panes.Group) {
+	c := ui.Current()
+	col := ui.Column().Key(fmt.Sprintf("group-%d", g.ID)).Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.MinHeight(0))
+	ui.Watch(g.Tabs.Active, func(t, _ widgets.Tab) {
+		if sn, ok := t.(widgets.ShownNotifier); ok && g.InView != t {
+			g.InView = t
+			sn.Shown()
+			return
 		}
-		content := ui.Column(c).Grow(1).Shrink(1).MinHeight(0)
-		content.Children(func() {
-			if t := g.Tabs.Active(); t != nil {
-				a.pane(c, t)
-			} else {
-				a.Post(func() { a.dropEmptyGroup(w, g) }) // as a restored group no tab came back to
-				ui.Column(c).Grow(1).Center().Children(func() {
-					ui.Text(c, "No tabs in this group").TextColor(pal.Muted)
-				})
-			}
-			dragged, over := ui.DragOver[tabDrag](content)
-			if over || g.Dropping != nil {
-				t := cmp.Or[widgets.Tab](dragged.tab, g.Dropping)
-				if g.Dropping = cmp.Or(a.dropZones(c, w, g, t), dragged.tab); g.Dropping == nil {
-					c.Invalidate() // the zones go
-				}
-			}
-		})
+		g.InView = t
 	})
 	// The keys coming into it, or a press anywhere on it, as on a chart or
 	// empty space that takes no keys.
-	keys := col.FocusWithin()
-	if (keys && !g.HadKeys || col.PressedInside()) && w.panes.Focused() != g {
-		w.panes.Focus(g)
-		c.Invalidate()
-	}
-	g.HadKeys = keys
+	ui.Watch(col.FocusWithin, func(in, prev bool) {
+		if in && !prev && w.panes.Focused() != g {
+			w.panes.Focus(g)
+		}
+	})
+	col.OnPressInside(func() {
+		if w.panes.Focused() != g {
+			w.panes.Focus(g)
+		}
+	})
+
+	col.Children(func() {
+		ui.Show(w.several, func() {
+			bar := ui.Row().Style(
+				s.Height(func() float32 { return barHeightFor(c) }),
+				s.Background(widgets.SidebarColor()),
+				s.BorderColor(s.Palette.Border),
+				s.BorderWidth(0, 0, 1, 0),
+			)
+			// Dropped on the bar past the tabs: last in the group.
+			bar.OnDrop(func(d tabDrag, _ ui.Point) {
+				a.Post(func() { a.moveTabToGroup(w, d.tab, g, g.Tabs.Len()) })
+			})
+			bar.Children(func() {
+				a.tabBar(w, g)
+				ui.Spacer()
+				widgets.IconButton(widgets.IconColumns, "Split Right").
+					Tooltip(func() string { keymap.Version(); return keymap.Hint("Split right", keymap.SplitRight) }).
+					OnClick(func() { a.Post(func() { a.splitTab(w, g, panes.Right) }) })
+				widgets.IconButton(widgets.IconX, "Close Group").
+					Tooltip(func() string {
+						keymap.Version()
+						return keymap.Hint("Close the group: its tabs move beside", keymap.ClosePane)
+					}).
+					OnClick(func() { a.Post(func() { w.closeGroup(g) }) })
+			})
+		})
+
+		content := ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinHeight(0))
+		// Refcount hover across content and its child dropZones, deferring the
+		// clear via c.Post so moving from content onto a zone does not unmount
+		// the zones before the zone's OnDragOver runs.
+		overCount := 0
+		setDropOver := func(tab widgets.Tab, over bool) {
+			if over {
+				overCount++
+				g.Dropping.Set(tab)
+				return
+			}
+			if overCount > 0 {
+				overCount--
+			}
+			if overCount == 0 {
+				c.Post(func() {
+					if overCount == 0 {
+						g.Dropping.Set(nil)
+					}
+				})
+			}
+		}
+		content.OnDragOver(func(d tabDrag, over bool) { setDropOver(d.tab, over) }).
+			OnDrop(func(tabDrag, ui.Point) {})
+
+		content.Children(func() {
+			ui.DynamicOn(g.Tabs.Active, func(t widgets.Tab) {
+				if t != nil {
+					a.pane(w, g, t)
+					return
+				}
+				a.Post(func() { a.dropEmptyGroup(w, g) }) // as a restored group no tab came back to
+				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Text("No tabs in this group").Style(s.TextColor(widgets.MutedColor()))
+				})
+			})
+			ui.DynamicOn(g.Dropping.Get, func(t widgets.Tab) {
+				if t != nil {
+					a.dropZones(w, g, t, setDropOver)
+				}
+			})
+		})
+	})
 }
 
 // dropZones show, while a tab is dragged over a group, where it may go:
-// a side of the group, splitting it there, or its middle, joining it. It
-// returns the tab dragged over the zones, nil once it is over none.
-func (a *App) dropZones(c *ui.Context, w *window, g *panes.Group, t widgets.Tab) widgets.Tab {
-	th := c.Theme()
-	var over widgets.Tab
-	zone := func(label string, place func(ui.Element) ui.Element, then func(widgets.Tab)) {
-		b := place(ui.Box(c.Key("drop-"+label)).Absolute()).Radius(widgets.RadiusLarge).Border(1, th.Accent).Background(widgets.TintNotice(th.Accent)).Center().Label(label)
-		if d, ok := ui.DragOver[tabDrag](b); ok {
-			b.Background(widgets.TintStrong(th.Accent))
-			over = d.tab
-		}
-		b.Children(func() { ui.Text(c, label).FontSize(widgets.TextSmall).TextColor(th.Accent) })
-		if d, ok := ui.Drop[tabDrag](b); ok {
+// a side of the group, splitting it there, or its middle, joining it.
+func (a *App) dropZones(w *window, g *panes.Group, t widgets.Tab, setDropOver func(widgets.Tab, bool)) {
+	zone := func(label string, place s.Attr, then func(widgets.Tab)) {
+		hovered := ui.NewSignal(false)
+		b := ui.Box().Key("drop-"+label).Style(
+			s.Position(s.Absolute),
+			place,
+			s.Radius(widgets.RadiusLarge),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Accent),
+			s.Align(s.Center), s.Justify(s.Center),
+			s.Background(func() s.Color {
+				if hovered.Get() {
+					return widgets.TintStrong(s.Palette.Accent)
+				}
+				return widgets.TintNotice(s.Palette.Accent)
+			}),
+		).Label(label)
+		b.OnDragOver(func(d tabDrag, over bool) {
+			hovered.Set(over)
+			setDropOver(d.tab, over)
+		}).OnDrop(func(d tabDrag, _ ui.Point) {
+			hovered.Set(false)
 			a.Post(func() { then(d.tab) })
-		}
+		})
+		b.Children(func() {
+			ui.Text(label).Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Accent))
+		})
 	}
 	split := func(d panes.Direction) func(widgets.Tab) {
 		return func(t widgets.Tab) {
@@ -109,43 +164,49 @@ func (a *App) dropZones(c *ui.Context, w *window, g *panes.Group, t widgets.Tab)
 			a.moveTabToGroup(w, t, ng, 0)
 		}
 	}
-	zone("Split Left", func(e ui.Element) ui.Element { return e.Left(8).Top(56).Bottom(56).Width(96) }, split(panes.Left))
-	zone("Split Right", func(e ui.Element) ui.Element { return e.Right(8).Top(56).Bottom(56).Width(96) }, split(panes.Right))
-	zone("Split Up", func(e ui.Element) ui.Element { return e.Top(8).Left(112).Right(112).Height(44) }, split(panes.Up))
-	zone("Split Down", func(e ui.Element) ui.Element { return e.Bottom(8).Left(112).Right(112).Height(44) }, split(panes.Down))
-	if !g.Tabs.Contains(t) {
-		zone("Move Here", func(e ui.Element) ui.Element { return e.Top(64).Bottom(64).Left(112).Right(112) }, func(t widgets.Tab) { a.moveTabToGroup(w, t, g, g.Tabs.Len()) })
-	}
-	return over
+	zone("Split Left", s.Of(s.Left(8), s.Top(56), s.Bottom(56), s.Width(96)), split(panes.Left))
+	zone("Split Right", s.Of(s.Right(8), s.Top(56), s.Bottom(56), s.Width(96)), split(panes.Right))
+	zone("Split Up", s.Of(s.Top(8), s.Left(112), s.Right(112), s.Height(44)), split(panes.Up))
+	zone("Split Down", s.Of(s.Bottom(8), s.Left(112), s.Right(112), s.Height(44)), split(panes.Down))
+	ui.Show(func() bool { return !g.Tabs.Contains(t) }, func() {
+		zone("Move Here", s.Of(s.Top(64), s.Bottom(64), s.Left(112), s.Right(112)), func(t widgets.Tab) {
+			a.moveTabToGroup(w, t, g, g.Tabs.Len())
+		})
+	})
 }
 
 // pane shows a tab, under the color of its connection's environment; of
 // several groups, the focused one's is marked.
-func (a *App) pane(c *ui.Context, t widgets.Tab) {
-	th := c.Theme()
+func (a *App) pane(w *window, g *panes.Group, t widgets.Tab) {
 	// Keyed by a string: a pointer as the key loses the focus within.
-	ui.Column(c.Key(tabKey(t))).Grow(1).Shrink(1).MinHeight(0).Children(func() {
-		if cn := t.Connection(); cn != nil {
-			// The environment's color all along the top of the work: the
-			// first thing to see before typing into production.
-			ui.Box(c).FillWidth().Height(3).Background(widgets.SafetyColor(&cn.Config))
-		}
-		if a.several() {
-			band := th.Border
-			if t == a.ActiveTab() {
-				band = th.Accent
+	ui.Column().Key(tabKey(t)).Style(s.Grow(1), s.Shrink(1), s.MinHeight(0)).Children(func() {
+		ui.DynamicOn(t.Connection, func(cn *connection.Conn) {
+			if cn != nil {
+				// The environment's color all along the top of the work: the
+				// first thing to see before typing into production.
+				ui.Box().Style(s.Width(s.Fill), s.Height(3), s.Background(func() s.Color {
+					a.TrackConn(cn)
+					return widgets.SafetyColor(&cn.Config)
+				}))
 			}
-			ui.Box(c).FillWidth().Height(2).Background(band)
-		}
-		ui.Column(c).Grow(1).Shrink(1).MinHeight(0).Children(func() { t.View(c) })
-		a.tabStatus(c, t)
+		})
+		ui.Show(w.several, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(2), s.Background(func() s.Color {
+				if w.panes.Focused() == g {
+					return s.Palette.Accent
+				}
+				return s.Palette.Border
+			}))
+		})
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinHeight(0)).Children(func() { t.View() })
+		a.tabStatus(t)
 	})
 }
 
 // chooseTab brings the tab at i of a group in front, as a click on it
 // does, and gives the group the window's keys.
-func (a *App) chooseTab(g *panes.Group, i int) {
-	a.current.panes.Focus(g)
+func (a *App) chooseTab(w *window, g *panes.Group, i int) {
+	w.panes.Focus(g)
 	g.Tabs.SelectAt(i)
 }
 
@@ -169,7 +230,7 @@ func (a *App) moveTabToGroup(w *window, t widgets.Tab, to *panes.Group, i int) {
 	if from.Tabs.Len() == 0 {
 		a.dropEmptyGroup(w, from)
 	}
-	w.focusWant = host.FocusEditor
+	w.requestFocus(host.FocusEditor)
 }
 
 // splitTab moves the tab in front of a group to a new group beside it in
@@ -188,7 +249,7 @@ func (a *App) splitTab(w *window, g *panes.Group, d panes.Direction) {
 		}
 		ng := w.panes.Split(g, d)
 		w.panes.Focus(ng)
-		a.withCurrent(w, func() { a.duplicateQuery(q) }) // in front of the new group
+		a.duplicateQueryIn(w, q) // in front of the new group
 		return
 	}
 	ng := w.panes.Split(g, d)
@@ -219,7 +280,7 @@ func (w *window) focusGroup(g *panes.Group) {
 		return
 	}
 	w.panes.Focus(g)
-	w.focusWant = host.FocusEditor
+	w.requestFocus(host.FocusEditor)
 }
 
 // closeGroup takes a group away, its tabs going to the group beside it,

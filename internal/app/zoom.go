@@ -16,10 +16,10 @@ var zoomSteps = []float32{0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2,
 
 // zoom is the windows' zoom, 1 when it was never set.
 func (a *App) zoom() float32 {
-	if a.layout.Zoom <= 0 {
-		return 1
+	if z := a.layout.Zoom.Get(); z > 0 {
+		return z
 	}
-	return a.layout.Zoom
+	return 1
 }
 
 // stepZoom sets the zoom a step larger or smaller, or back to 1 for no
@@ -27,10 +27,14 @@ func (a *App) zoom() float32 {
 func (a *App) stepZoom(step int) {
 	next := float32(1)
 	if step != 0 {
+		cur := a.layout.Zoom.Peek()
+		if cur <= 0 {
+			cur = 1
+		}
 		// The step next to the zoom now, which a layout written by hand
 		// may have between two.
-		at, _ := slices.BinarySearch(zoomSteps, a.zoom())
-		if step < 0 || at < len(zoomSteps) && zoomSteps[at] != a.zoom() {
+		at, _ := slices.BinarySearch(zoomSteps, cur)
+		if step < 0 || at < len(zoomSteps) && zoomSteps[at] != cur {
 			at--
 		}
 		if step > 0 {
@@ -38,14 +42,20 @@ func (a *App) stepZoom(step int) {
 		}
 		next = zoomSteps[min(max(at, 0), len(zoomSteps)-1)]
 	}
-	a.layout.Zoom = next
+	a.layout.Zoom.Set(next)
 }
 
-// ZoomInput zooms the window by a pinch, or by scrolling with ⌘ held, and
-// reports whether ev was one: the window's own input, and that of the
-// views that take theirs, which a pinch does not go past.
-func (a *App) ZoomInput(ev ui.InputEvent) bool {
-	step, took := a.zoomSteps.Step(ev)
+// ZoomPinch zooms the window from a pinch gesture.
+func (a *App) ZoomPinch(ev ui.Pinch) {
+	if step := a.zoomSteps.Pinch(ev); step != 0 {
+		a.stepZoom(step)
+	}
+}
+
+// ZoomScroll zooms the window from scrolling with ⌘ held, and reports whether
+// ev was a zoom gesture.
+func (a *App) ZoomScroll(ev ui.ScrollEvent) bool {
+	step, took := a.zoomSteps.Scroll(ev)
 	if step != 0 {
 		a.stepZoom(step)
 	}

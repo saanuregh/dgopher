@@ -18,6 +18,7 @@ func TestSchemaSwitcher(t *testing.T) {
 	q.Run(RunStatement)
 	testutil.WaitFor(t, tt, "the schema made", func() bool { return !q.Running && len(q.results) > 0 })
 	delete(cn.Schemas, "") // read again, with the new schema
+	cn.Changed()
 	testutil.WaitFor(t, tt, "the schemas", func() bool { _, ok := cn.Schemas[""]; return ok })
 	if q.currentSchema() != "main" || !tt.HasText("main") {
 		t.Fatalf("current %q, texts %q", q.currentSchema(), tt.Texts())

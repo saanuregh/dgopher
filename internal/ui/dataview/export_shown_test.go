@@ -12,8 +12,8 @@ func TestExportRowsReadAsShown(t *testing.T) {
 	t.Parallel()
 	_, _, tb, _ := openNumbers(t, 5, 100)
 	v := tb.view
-	v.grid.sort = []ui.SortOrder{{Column: colID(0), Descending: true}}
-	v.grid.Filter = "row"
+	v.grid.sortSig.Set([]ui.SortOrder{{Column: colID(0), Descending: true}})
+	v.grid.Filter.Set("row")
 	v.grid.ViewOrder(&v.src)
 	src := v.exportSource()
 	ids := func() []any {
@@ -26,7 +26,7 @@ func TestExportRowsReadAsShown(t *testing.T) {
 	if got := ids(); !slices.Equal(got, []any{int64(5), int64(4), int64(3), int64(2), int64(1)}) {
 		t.Fatalf("sorted: %v", got)
 	}
-	v.grid.Filter = "row 2"
+	v.grid.Filter.Set("row 2")
 	if got := ids(); !slices.Equal(got, []any{int64(2)}) {
 		t.Fatalf("filtered: %v", got)
 	}

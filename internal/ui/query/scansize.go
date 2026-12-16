@@ -15,6 +15,7 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -77,25 +78,40 @@ const sizingLabel = "Sizing cloud files…"
 
 // runButton is the toolbar's Run, labelled label: busy, and not to be
 // pressed, while the cloud files of a run are sized; once the sizing
-// lasts, a Stop, as for a run, and what is being done. It reports
-// whether Run was pressed.
-func (q *Tab) runButton(c *ui.Context, label, tip string) bool {
-	if q.scan.sizing && widgets.Lasted(c, q.scan.sizingSince) {
-		b := widgets.TimedToolButton(c.Key("run"), widgets.IconStop, "Stop", keymap.Hint("Stop sizing the cloud files; the run does not start", keymap.CancelQuery), c.Theme().Danger, q.scan.sizingSince)
-		if b.Clicked() {
-			q.scan.cancel()
+// lasts, a Stop, as for a run, and what is being done.
+func (q *Tab) runButton(label string, tip func() string, onRun func()) {
+	lasted := widgets.Lasted(func() time.Time {
+		q.trackRun()
+		if q.scan.sizing {
+			return q.scan.sizingSince
 		}
-		ui.Text(c, sizingLabel).FontSize(widgets.TextSmall).TextColor(widgets.PaletteOf(c).Muted)
-		return false
-	}
-	if q.scan.sizing {
-		tip = sizingLabel
-	}
-	b := widgets.LeadToolButton(c.Key("run"), widgets.IconPlay, label, tip, c.Theme().Success)
-	if q.scan.sizing {
-		b.Disabled(true).Busy(true)
-	}
-	return b.Clicked()
+		return time.Time{}
+	})
+	ui.Show(func() bool {
+		q.trackRun()
+		return q.scan.sizing && lasted.Get()
+	}, func() {
+		widgets.TimedToolButton(widgets.IconStop, "Stop", "", style.Palette.Danger, q.scan.sizingSince).Key("run").
+			Tooltip(func() string {
+				keymap.Version()
+				return keymap.Hint("Stop sizing the cloud files; the run does not start", keymap.CancelQuery)
+			}).OnClick(q.scan.cancel)
+		ui.Text(sizingLabel).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+	}, func() {
+		sizing := func() bool {
+			q.trackRun()
+			return q.scan.sizing
+		}
+		widgets.LeadToolButton(widgets.IconPlay, label, "", style.Palette.Success).Key("run").
+			Tooltip(func() string {
+				if sizing() {
+					return sizingLabel
+				}
+				return tip()
+			}).
+			Disabled(sizing).Busy(sizing).
+			OnClick(onRun)
+	})
 }
 
 // check sizes, before a run, the cloud files its statements name, then
@@ -129,7 +145,8 @@ func (sc *scanCheck) check(stmts []safety.Statement, then func()) bool {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	sc.sizingRun++
-	sc.sizing, sc.sizingSince, sc.stopSizing = true, time.Now(), stop
+	sc.sizing, sc.sizingSince, sc.stopSizing = true, q.a.Now(), stop
+	q.bumpRun()
 	id := sc.sizingRun
 	cn := q.Conn
 	var cl *cell
@@ -183,6 +200,7 @@ func (sc *scanCheck) end(id int) bool {
 	}
 	sc.stopSizing()
 	sc.sizing, sc.stopSizing = false, nil
+	sc.q.bumpRun()
 	return true
 }
 
@@ -248,7 +266,7 @@ func statementsPreview(stmts []safety.Statement) string {
 // note draws, in a result's footer, what its statement read from the
 // cloud: the scheme, the files counted and the signer, and whether the
 // size went unchecked; nil for a statement that names no cloud URL.
-func (sc *scanCheck) note(cs *CloudScan, engine db.Engine, sql string) func(c *ui.Context) {
+func (sc *scanCheck) note(cs *CloudScan, engine db.Engine, sql string) func() {
 	if cs == nil {
 		return nil
 	}
@@ -287,18 +305,17 @@ func (sc *scanCheck) note(cs *CloudScan, engine db.Engine, sql string) func(c *u
 	}
 	text := strings.Join(parts, " · ")
 	tip := strings.Join(why, "\n")
-	return func(c *ui.Context) {
-		pal := widgets.PaletteOf(c)
+	return func() {
 		muted := func(s string) ui.Element {
-			return ui.Text(c, s).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine()
+			return ui.Text(s).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 		}
 		// A rule parts it from the grid's buttons, which follow.
-		ui.Row(c).Gap(4).Shrink(1).MinWidth(0).PaddingEnd(8).BorderWidth(0, 1, 0, 0).BorderColor(c.Theme().Border).Children(func() {
+		ui.Row().Style(style.Gap(4), style.Shrink(1), style.MinWidth(0), style.PaddingEnd(8), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 1, 0, 0)).Children(func() {
 			if tip == "" {
-				muted(text).Shrink(1)
+				muted(text).Style(style.Shrink(1))
 				return
 			}
-			muted(text + " · size not checked").Shrink(1).Tooltip(tip)
+			muted(text + " · size not checked").Style(style.Shrink(1)).Tooltip(tip)
 		})
 	}
 }

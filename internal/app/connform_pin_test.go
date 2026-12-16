@@ -24,6 +24,8 @@ func quackSheet(t *testing.T) (*App, *ui.Tester, *connForm) {
 	tt, f := openSheet(t, a, 1200, 900, nil)
 	f.chooseEngine(db.Quack.Label())
 	f.focus = fieldTLS // scrolls the Network section into view
+	f.sync()
+	f.bumpFocus()
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -41,16 +43,19 @@ func TestQuackForm(t *testing.T) {
 		t.Fatalf("the sign-in or TLS choices: %q", tt.Texts())
 	}
 	f.cfg.Host = "localhost"
+	f.sync()
 	tt.Frame()
 	if !tt.HasText("not encrypted") {
 		t.Errorf("localhost is not plain by default: %q", tt.Texts())
 	}
 	f.cfg.Host = "analytics.internal"
+	f.sync()
 	tt.Frame()
 	if !tt.HasText("server checked") || f.config().TLS != db.TLSVerifyFull {
 		t.Errorf("a remote host is not verified by default: %q", tt.Texts())
 	}
 	f.cfg.SSH.Enabled, f.cfg.SSH.Host, f.cfg.SSH.User = true, "bastion", "ops"
+	f.sync()
 	tt.Frame()
 	if !testutil.HasTextContaining(tt, "host name can't be checked. Choose Pin.") {
 		t.Errorf("Verify through SSH says nothing: %q", tt.Texts())
@@ -66,6 +71,7 @@ func TestQuackForm(t *testing.T) {
 	}
 	want := strings.Repeat("ab", 32)
 	f.cfg.TLSFingerprint = strings.Repeat("AB:", 31) + "AB"
+	f.sync()
 	tt.Frame()
 	if cfg := f.config(); cfg.TLSFingerprint != want || cfg.TLS != db.TLSVerifyFull || cfg.Validate() != nil {
 		t.Fatalf("pinned config: %q %q %v", cfg.TLSFingerprint, cfg.TLS, cfg.Validate())
@@ -103,6 +109,7 @@ func TestQuackReadFromServer(t *testing.T) {
 
 	a, tt, f := quackSheet(t)
 	f.cfg.Host = ""
+	f.sync()
 	if err := tt.Click("Pin"); err != nil {
 		t.Fatal(err)
 	}
@@ -111,6 +118,7 @@ func TestQuackReadFromServer(t *testing.T) {
 		t.Fatalf("no host, no read: %q", tt.Texts())
 	}
 	f.cfg.Host, f.port = "127.0.0.1", strconv.Itoa(port)
+	f.sync()
 	tt.Frame()
 	if err := tt.Click("Read from server"); err != nil {
 		t.Fatal(err)
@@ -134,6 +142,7 @@ func TestQuackReadFromServer(t *testing.T) {
 	}
 	testutil.WaitFor(t, tt, "the certificate again", func() bool { return tt.HasText("Use This Fingerprint") })
 	f.port = "1"
+	f.sync()
 	tt.Frame()
 	tt.Frame()
 	if tt.HasText("Use This Fingerprint") {

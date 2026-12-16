@@ -17,11 +17,17 @@ import (
 
 // Busy reports a statement running, or a result or an export reading or
 // applying on the session.
-func (q *Tab) Busy() bool { return q.Running || q.exports > 0 || q.resultsBusy() }
+func (q *Tab) Busy() bool {
+	q.trackRun()
+	q.trackResults()
+	return q.Running || q.exports > 0 || q.resultsBusy()
+}
 
 // busyWhy says why what needs the editor's session waits, "" while it
 // does not: a button's reason while the editor is Busy.
 func (q *Tab) busyWhy() string {
+	q.trackRun()
+	q.trackResults()
 	switch {
 	case q.Running:
 		return "A statement is running"
@@ -57,7 +63,9 @@ func (q *Tab) setTx(own, inside db.TxState) { q.KeepTx(own, inside, q.a.Now()) }
 // read what the run left: the transaction is read again, so that one the
 // run opened still shows, and closing and quitting still ask.
 func (q *Tab) runStopped() {
-	q.Running, q.ongoing = false, nil
+	q.Running, q.ongoing, q.stale = false, nil, nil
+	q.bumpRun()
+	q.bumpResults()
 	if q.closed {
 		return
 	}
@@ -77,6 +85,7 @@ func (q *Tab) runStopped() {
 // transaction, which may still be open, is read again.
 func (q *Tab) endTxStopped() {
 	q.Running = false
+	q.bumpRun()
 	q.TellFinishTx(host.ErrTxEndStopped)
 	if q.closed {
 		return
@@ -94,7 +103,7 @@ func (q *Tab) readTxAgain() {
 	}
 	q.ReadTxAgain(q.a, sess, func() bool { return !q.closed && q.Session() == sess && !q.Busy() }, func(sess *db.Session) func() {
 		autocommitOff := sess.AutocommitOff()
-		return func() { q.AutocommitOff = autocommitOff }
+		return func() { q.SetAutocommitOff(autocommitOff) }
 	})
 }
 
@@ -187,6 +196,7 @@ func (q *Tab) endTx(commit, tell bool) {
 		return
 	}
 	q.Running = true
+	q.bumpRun()
 	cfg, database := q.Conn.Config, q.Database
 	began := time.Now()
 	go func() {
@@ -211,6 +221,7 @@ func (q *Tab) endTx(commit, tell bool) {
 		own, inside := host.SessionTx(sess)
 		q.a.Post(func() {
 			q.Running = false
+			q.bumpRun()
 			q.setTx(own, inside)
 			q.TellFinishTx(err)
 			if q.closed {

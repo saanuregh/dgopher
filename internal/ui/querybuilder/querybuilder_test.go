@@ -19,15 +19,27 @@ import (
 
 type qbHost struct {
 	*hosttest.FakeHost
-	builder *Dialog
+	builder *ui.Signal[*Dialog]
 }
 
 func newQBHost(t *testing.T) *qbHost {
-	h := &qbHost{FakeHost: hosttest.NewFakeHost(t)}
-	h.Overlay = func(c *ui.Context) {
-		if h.builder != nil && !h.builder.Draw(h, c) {
-			h.builder = nil
-		}
+	h := &qbHost{
+		FakeHost: hosttest.NewFakeHost(t),
+		builder:  ui.NewSignal[*Dialog](nil),
+	}
+	h.Overlay = func() {
+		ui.DynamicOn(h.builder.Get, func(d *Dialog) {
+			if d == nil {
+				return
+			}
+			d.View(h)
+			open := d.OpenSignal()
+			ui.Watch(open.Get, func(on, _ bool) {
+				if !on && !open.Peek() && h.builder.Peek() == d {
+					h.builder.Set(nil)
+				}
+			})
+		})
 	}
 	return h
 }
@@ -40,7 +52,7 @@ func TestQueryBuilder(t *testing.T) {
 	os.WriteFile(file, nil, 0o600)
 	a := newQBHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(a.View, 1300, 900)
+	tt := testutil.NewTester(t, a.View, 1300, 900)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, q := range []string{
@@ -54,8 +66,8 @@ func TestQueryBuilder(t *testing.T) {
 			t.Fatal(q, err)
 		}
 	}
-	a.builder = Open(a, cn, "", db.Object{Schema: "main", Name: "orders", Kind: db.KindTable})
-	b := a.builder
+	b := Open(a, cn, "", db.Object{Schema: "main", Name: "orders", Kind: db.KindTable})
+	a.builder.Set(b)
 	testutil.WaitFor(t, tt, "the table", func() bool { return !b.tables[0].loading && len(b.schemaTables) > 0 })
 	cands := b.candidates()
 	i := slices.IndexFunc(cands, func(c qbCandidate) bool { return c.name == "customers" && c.on != nil })
@@ -66,10 +78,10 @@ func TestQueryBuilder(t *testing.T) {
 	testutil.WaitFor(t, tt, "the join", func() bool { return !b.tables[1].loading })
 	b.setChosen("customers.name", true)
 	b.setChosen("orders.total", true)
-	b.columns[1].agg = "sum"
+	b.columns[1].agg.Set("sum")
 	b.addCond(dataview.FilterCond{Column: "orders.total", Op: ">", Value: "5"})
-	b.addSort(qbSort{label: "sum_total", desc: 1})
-	b.limit = "10"
+	b.addSort("sum_total", 1)
+	b.limit.Set("10")
 	sql, err := b.sql()
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +116,7 @@ LIMIT 10`
 	}
 
 	// A sort by a column taken out of the result goes with it.
-	b.addSort(qbSort{label: "orders.id"})
+	b.addSort("orders.id", 0)
 	b.setChosen("orders.id", true)
 	tt.Frame()
 	if len(b.sorts) != 2 {
@@ -112,7 +124,7 @@ LIMIT 10`
 	}
 	b.setChosen("orders.id", false)
 	b.pruneSorts(b.sortChoices())
-	if len(b.sorts) != 1 || b.sorts[0].label != "sum_total" {
+	if len(b.sorts) != 1 || b.sorts[0].label.Peek() != "sum_total" {
 		t.Fatalf("sorts after taking orders.id out: %+v", b.sorts)
 	}
 
@@ -121,12 +133,15 @@ LIMIT 10`
 	testutil.WaitFor(t, tt, "orders again", func() bool { return !b.tables[1].loading })
 	b.columns = nil
 	b.colKeys = widgets.RowKeys{}
+	bumpVer(b.colsVer)
 	b.conds, b.condKeys = nil, widgets.RowKeys{}
+	bumpVer(b.condsVer)
 	b.setChosen("orders.id", true)
 	b.setChosen("orders2.id", true)
 	b.setChosen("orders.total", true)
 	b.setChosen("orders2.total", true)
-	b.columns[2].agg, b.columns[3].agg = "sum", "sum"
+	b.columns[2].agg.Set("sum")
+	b.columns[3].agg.Set("sum")
 	b.pruneSorts(b.sortChoices())
 	if len(b.sorts) != 0 {
 		t.Fatalf("sorts by sum_total, renamed: %+v", b.sorts)
@@ -134,7 +149,7 @@ LIMIT 10`
 	if got := b.sortChoices(); !slices.Equal(got, []string{"orders_id", "orders2_id", "orders_sum_total", "orders2_sum_total"}) {
 		t.Fatalf("named %q", got)
 	}
-	b.addSort(qbSort{label: "orders2_sum_total"})
+	b.addSort("orders2_sum_total", 0)
 	sql, err = b.sql()
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +179,7 @@ func TestQueryBuilderDottedName(t *testing.T) {
 	os.WriteFile(file, nil, 0o600)
 	a := newQBHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(a.View, 1300, 900)
+	tt := testutil.NewTester(t, a.View, 1300, 900)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, q := range []string{`CREATE TABLE "a.b" (id INTEGER PRIMARY KEY, n INTEGER)`, `CREATE TABLE a (id INTEGER PRIMARY KEY)`} {
@@ -172,8 +187,8 @@ func TestQueryBuilderDottedName(t *testing.T) {
 			t.Fatal(q, err)
 		}
 	}
-	a.builder = Open(a, cn, "", db.Object{Schema: "main", Name: "a", Kind: db.KindTable})
-	b := a.builder
+	b := Open(a, cn, "", db.Object{Schema: "main", Name: "a", Kind: db.KindTable})
+	a.builder.Set(b)
 	testutil.WaitFor(t, tt, "the table", func() bool { return !b.tables[0].loading })
 	b.addTable(a, "main", "a.b", nil)
 	testutil.WaitFor(t, tt, "the dotted table", func() bool { return !b.tables[1].loading })
@@ -203,32 +218,54 @@ func TestQueryBuilderKeepsEdits(t *testing.T) {
 	os.WriteFile(file, nil, 0o600)
 	a := newQBHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(a.View, 1000, 800)
+	tt := testutil.NewTester(t, a.View, 1000, 800)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	if _, err := cn.DB().SQL.Exec(`CREATE TABLE orders (id INTEGER PRIMARY KEY, total REAL)`); err != nil {
 		t.Fatal(err)
 	}
 	open := func() *Dialog {
-		a.builder = Open(a, cn, "", db.Object{Schema: "main", Name: "orders", Kind: db.KindTable})
-		b := a.builder
+		b := Open(a, cn, "", db.Object{Schema: "main", Name: "orders", Kind: db.KindTable})
+		a.builder.Set(b)
 		testutil.WaitFor(t, tt, "the table", func() bool { return !b.tables[0].loading })
 		return b
 	}
 	open()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.builder != nil {
+	if a.builder.Peek() != nil {
 		t.Fatalf("an untouched builder asks: %q", tt.Texts())
 	}
 	b := open()
-	b.tables[0].chosen[1] = true
+	b.tables[0].chosen[1].Set(true)
 	b.setChosen("orders.total", true)
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.builder != b || !tt.HasText("Discard your changes?") {
+	if a.builder.Peek() != b || !tt.HasText("Discard your changes?") {
 		t.Fatalf("an edited builder closed: %q", tt.Texts())
+	}
+	// Copy SQL and Open in Editor work from the UI, and Open in Editor closes without asking.
+	if err := tt.Click("Keep Editing"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("Copy SQL"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !strings.Contains(a.Clipboard, `SELECT "orders"."total"`) {
+		t.Fatalf("copied %q", a.Clipboard)
+	}
+	if err := tt.Click("Open in Editor"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(a.Queries) != 1 || !strings.Contains(a.Queries[0], `SELECT "orders"."total"`) {
+		t.Fatalf("opened queries %q", a.Queries)
+	}
+	if a.builder.Peek() != nil {
+		t.Fatalf("Open in Editor left builder open: %q", tt.Texts())
 	}
 }
 
@@ -239,6 +276,11 @@ func TestQueryBuilderOracleNoAS(t *testing.T) {
 	a := newQBHost(t)
 	cn := a.AddConn(db.Config{ID: "ora", Name: "ora", Engine: db.Oracle, Host: "localhost", Database: "FREEPDB1"})
 	cn.Store = &db.DB{Config: cn.Config, Dialect: db.DialectOf(db.Oracle)}
+	customers := &qbTable{
+		schema: "HR", name: "CUSTOMERS", alias: "CUSTOMERS",
+		cols: []db.Column{{Name: "ID"}, {Name: "NAME"}},
+	}
+	customers.addOn(qbOn{column: "ID", other: "ORDERS.CUSTOMER_ID"})
 	b := &Dialog{
 		conn: cn,
 		tables: []*qbTable{
@@ -246,15 +288,11 @@ func TestQueryBuilderOracleNoAS(t *testing.T) {
 				schema: "HR", name: "ORDERS", alias: "ORDERS",
 				cols: []db.Column{{Name: "ID"}, {Name: "CUSTOMER_ID"}, {Name: "TOTAL"}},
 			},
-			{
-				schema: "HR", name: "CUSTOMERS", alias: "CUSTOMERS",
-				cols: []db.Column{{Name: "ID"}, {Name: "NAME"}},
-				on:   []qbOn{{column: "ID", other: "ORDERS.CUSTOMER_ID"}},
-			},
+			customers,
 		},
-		columns: []qbColumn{
+		columns: []*qbColumn{
 			{label: "CUSTOMERS.NAME"},
-			{label: "ORDERS.TOTAL", agg: "sum"},
+			{label: "ORDERS.TOTAL", agg: ui.NewSignal("sum")},
 		},
 	}
 	got, err := b.sql()

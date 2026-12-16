@@ -17,27 +17,27 @@ func TestKeysReturnToTheGridAfterAnEdit(t *testing.T) {
 	if !ok {
 		t.Fatal("no label column")
 	}
-	tt.ClickAt(h.X+10, h.Y+h.H+12)
+	tt.ClickAt(ui.Point{X: h.X + 10, Y: h.Y + h.H + 12})
 	tt.Frame()
 	tt.Key(0, ui.KeyDown)
 	tt.Frame()
-	if g.SelRow != 1 {
-		t.Fatalf("before the edit, Down chose row %d, want 1", g.SelRow)
+	if g.SelRow() != 1 {
+		t.Fatalf("before the edit, Down chose row %d, want 1", g.SelRow())
 	}
-	first, _ := g.List.Visible()
+	first, _ := g.Visible()
 	tt.Key(0, ui.KeyF2)
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("edited")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if g.editing != nil || g.edits.count() != 1 {
-		t.Fatalf("Enter: editing %v, %d changes", g.editing != nil, g.edits.count())
+	if g.editing.Peek() != nil || g.edits.count() != 1 {
+		t.Fatalf("Enter: editing %v, %d changes", g.editing.Peek() != nil, g.edits.count())
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Frame()
-	if now, _ := g.List.Visible(); g.SelRow != 2 || now != first {
-		t.Errorf("after the edit, Down chose row %d (want 2) and the rows start at %d (want %d)", g.SelRow, now, first)
+	if now, _ := g.Visible(); g.SelRow() != 2 || now != first {
+		t.Errorf("after the edit, Down chose row %d (want 2) and the rows start at %d (want %d)", g.SelRow(), now, first)
 	}
 }
 
@@ -48,7 +48,7 @@ func TestKeysReturnToTheGridAfterEscape(t *testing.T) {
 	tt.Frame()
 	g := tb.view.grid
 	h, _ := tt.Find("label")
-	tt.ClickAt(h.X+10, h.Y+h.H+12)
+	tt.ClickAt(ui.Point{X: h.X + 10, Y: h.Y + h.H + 12})
 	tt.Frame()
 	tt.Key(0, ui.KeyF2)
 	tt.Frame()
@@ -57,8 +57,8 @@ func TestKeysReturnToTheGridAfterEscape(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyDown)
 	tt.Frame()
-	if g.editing != nil || g.edits.count() != 0 || g.SelRow != 1 {
-		t.Errorf("after Esc, editing %v, %d changes, Down chose row %d (want 1)", g.editing != nil, g.edits.count(), g.SelRow)
+	if g.editing.Peek() != nil || g.edits.count() != 0 || g.SelRow() != 1 {
+		t.Errorf("after Esc, editing %v, %d changes, Down chose row %d (want 1)", g.editing.Peek() != nil, g.edits.count(), g.SelRow())
 	}
 }
 
@@ -67,7 +67,8 @@ func TestKeysReturnToTheRecordAfterAnEdit(t *testing.T) {
 	t.Parallel()
 	_, tt, tb, _ := openNumbers(t, 80, 100)
 	g := tb.view.grid
-	g.SelRow, g.mode = 0, viewRecord
+	g.SetSelRow(&tb.view.src, 0)
+	g.mode.Set(viewRecord)
 	tt.Frame()
 	// A click on the second field's name gives its list the keys.
 	if err := tt.Click("label"); err != nil {
@@ -76,8 +77,8 @@ func TestKeysReturnToTheRecordAfterAnEdit(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyF2)
 	tt.Frame()
-	if g.editing == nil || g.recRow != 1 {
-		t.Fatalf("F2 on the record's field %d: editing %v", g.recRow, g.editing != nil)
+	if g.editing.Peek() == nil || g.recRow.Peek() != 1 {
+		t.Fatalf("F2 on the record's field %d: editing %v", g.recRow.Peek(), g.editing.Peek() != nil)
 	}
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("edited")
@@ -85,8 +86,8 @@ func TestKeysReturnToTheRecordAfterAnEdit(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyUp)
 	tt.Frame()
-	if g.editing != nil || g.edits.count() != 1 || g.recRow != 0 {
-		t.Errorf("after the edit, editing %v, %d changes, Up chose field %d (want 0)", g.editing != nil, g.edits.count(), g.recRow)
+	if g.editing.Peek() != nil || g.edits.count() != 1 || g.recRow.Peek() != 0 {
+		t.Errorf("after the edit, editing %v, %d changes, Up chose field %d (want 0)", g.editing.Peek() != nil, g.edits.count(), g.recRow.Peek())
 	}
 }
 
@@ -101,24 +102,24 @@ func TestTabGoesToTheRecordAndBack(t *testing.T) {
 	if !ok {
 		t.Fatal("no label column")
 	}
-	tt.ClickAt(h.X+10, h.Y+h.H+12)
+	tt.ClickAt(ui.Point{X: h.X + 10, Y: h.Y + h.H + 12})
 	tt.Frame()
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
 	tt.Frame()
-	if g.mode != viewRecord {
-		t.Fatalf("Tab in the grid: mode %v, want the record", g.mode)
+	if g.mode.Peek() != viewRecord {
+		t.Fatalf("Tab in the grid: mode %v, want the record", g.mode.Peek())
 	}
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
 	tt.Frame()
-	if g.mode != viewGrid {
-		t.Fatalf("Tab in the record: mode %v, want the grid", g.mode)
+	if g.mode.Peek() != viewGrid {
+		t.Fatalf("Tab in the record: mode %v, want the grid", g.mode.Peek())
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Frame()
-	if g.SelRow != 1 {
-		t.Errorf("back in the grid, Down chose row %d, want 1", g.SelRow)
+	if g.SelRow() != 1 {
+		t.Errorf("back in the grid, Down chose row %d, want 1", g.SelRow())
 	}
 }
 
@@ -133,10 +134,11 @@ func TestCellCardByKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	g.cardAsked = false
+	g.cardCell.Set(gridCell{-1, -1})
 	tt.Key(ui.Cmd, ui.KeyI)
-	if want := (gridCell{g.Order[g.SelRow], g.selCol}); g.cardCell != want {
-		t.Errorf("the key asked for the card of %v, the chosen cell is %v", g.cardCell, want)
+	tt.Frame()
+	if want := (gridCell{g.Order[g.SelRow()], g.selColPeek()}); g.cardCell.Peek() != want {
+		t.Errorf("the key asked for the card of %v, the chosen cell is %v", g.cardCell.Peek(), want)
 	}
 }
 
@@ -146,33 +148,33 @@ func TestCellCardByKey(t *testing.T) {
 func TestGridPanelIsResizedByItsEdge(t *testing.T) {
 	t.Parallel()
 	a, tt, tb, _ := openNumbers(t, 5, 100)
-	tb.view.grid.ShowValue = true
+	tb.view.grid.ShowValue.Set(true)
 	tt.Frame()
 	tt.Frame()
-	edge, ok := tt.Access("Panel width")
+	edge, ok := tt.AccessNamed("Panel width")
 	if !ok {
 		t.Fatalf("the panel has no edge to drag: %q", tt.Texts())
 	}
 	x, y := edge.Bounds.X+2, edge.Bounds.Y+100
-	tt.Press(x, y)
-	tt.Move(x-120, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x - 120, Y: y})
 	tt.Frame()
-	tt.Release(x-120, y)
+	tt.Release(ui.Point{X: x - 120, Y: y})
 	tt.Frame()
-	if got := a.Layout().GridPanelWidth; got != panelWidth+120 {
+	if got := a.Layout().GridPanelWidth.Peek(); got != panelWidth+120 {
 		t.Errorf("dragged 120 px wider, the panel is %v wide, want %v", got, panelWidth+120)
 	}
-	if moved, _ := tt.Access("Panel width"); moved.Bounds.X != edge.Bounds.X-120 {
+	if moved, _ := tt.AccessNamed("Panel width"); moved.Bounds.X != edge.Bounds.X-120 {
 		t.Errorf("the edge is at %v, was at %v", moved.Bounds.X, edge.Bounds.X)
 	}
 	// Dragged far to the right, the panel keeps its least width.
 	x = edge.Bounds.X - 120 + 2
-	tt.Press(x, y)
-	tt.Move(x+900, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
+	tt.MoveTo(ui.Point{X: x + 900, Y: y})
 	tt.Frame()
-	tt.Release(x+900, y)
+	tt.Release(ui.Point{X: x + 900, Y: y})
 	tt.Frame()
-	if got := a.Layout().GridPanelWidth; got != panelMinWidth {
+	if got := a.Layout().GridPanelWidth.Peek(); got != panelMinWidth {
 		t.Errorf("dragged past its least width, the panel is %v wide, want %v", got, panelMinWidth)
 	}
 }

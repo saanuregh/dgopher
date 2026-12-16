@@ -15,6 +15,7 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -27,24 +28,63 @@ const newIndexTemplate = "FT.CREATE idx ON HASH PREFIX 1 doc: SCHEMA title TEXT"
 // searchState is the Search panel: the server's indexes, the chosen one's
 // description, and a search of it.
 type searchState struct {
-	asked     bool
-	loading   bool
-	err       string
-	indexes   []string
-	index     int // the chosen index's row
-	info      *db.SearchIndex
-	query     string
-	total     int64
-	hits      []db.IndexHit
-	searched  bool
-	reads     int // counts the reads: a slower one's result is dropped
-	indexList ui.ListState
-	hitList   ui.ListState
+	asked    bool
+	loading  *ui.Signal[bool]
+	err      *ui.Signal[string]
+	indexes  *ui.Signal[[]string]
+	index    *ui.Signal[int] // the chosen index's row
+	info     *ui.Signal[*db.SearchIndex]
+	query    *ui.Signal[string]
+	total    *ui.Signal[int64]
+	hits     *ui.Signal[[]db.IndexHit]
+	searched *ui.Signal[bool]
+	reads    int // counts the reads: a slower one's result is dropped
+}
+
+func (s *searchState) ensure() {
+	if s.loading == nil {
+		s.loading = ui.NewSignal(false)
+	}
+	if s.err == nil {
+		s.err = ui.NewSignal("")
+	}
+	if s.indexes == nil {
+		s.indexes = ui.NewSignalFunc[[]string](nil, nil)
+	}
+	if s.index == nil {
+		s.index = ui.NewSignal(-1)
+	}
+	if s.info == nil {
+		s.info = ui.NewSignal[*db.SearchIndex](nil)
+	}
+	if s.query == nil {
+		s.query = ui.NewSignal("")
+	}
+	if s.total == nil {
+		s.total = ui.NewSignal[int64](0)
+	}
+	if s.hits == nil {
+		s.hits = ui.NewSignalFunc[[]db.IndexHit](nil, nil)
+	}
+	if s.searched == nil {
+		s.searched = ui.NewSignal(false)
+	}
 }
 
 func (s *searchState) chosen() string {
-	if s.index >= 0 && s.index < len(s.indexes) {
-		return s.indexes[s.index]
+	idx := s.index.Get()
+	indexes := s.indexes.Get()
+	if idx >= 0 && idx < len(indexes) {
+		return indexes[idx]
+	}
+	return ""
+}
+
+func (s *searchState) chosenPeek() string {
+	idx := s.index.Peek()
+	indexes := s.indexes.Peek()
+	if idx >= 0 && idx < len(indexes) {
+		return indexes[idx]
 	}
 	return ""
 }
@@ -53,10 +93,13 @@ func (s *searchState) chosen() string {
 // description.
 func (r *Tab) loadIndexes() {
 	s := &r.search
-	s.asked, s.loading, s.err = true, true, ""
+	s.ensure()
+	s.asked = true
+	s.loading.Set(true)
+	s.err.Set("")
 	s.reads++
-	kv, chosen, read := r.conn.KV(), s.chosen(), s.reads
-	r.loadLatest(func() bool { return read == s.reads }, &s.loading, &s.err, 30*time.Second, func(ctx context.Context) (func(), error) {
+	kv, chosen, read := r.conn.KV(), s.chosenPeek(), s.reads
+	r.loadLatest(func() bool { return read == s.reads }, s.loading, s.err, 30*time.Second, func(ctx context.Context) (func(), error) {
 		indexes, err := kv.SearchIndexes(ctx)
 		var info *db.SearchIndex
 		if err == nil && chosen != "" {
@@ -67,15 +110,18 @@ func (r *Tab) loadIndexes() {
 			}
 		}
 		return func() {
-			s.indexes, s.info, s.index = indexes, info, -1
+			idx := -1
 			for i, name := range indexes {
 				if name == chosen {
-					s.index = i
+					idx = i
 				}
 			}
-			if s.index < 0 {
-				s.info = nil
+			if idx < 0 {
+				info = nil
 			}
+			s.indexes.Set(indexes)
+			s.index.Set(idx)
+			s.info.Set(info)
 		}, err
 	})
 }
@@ -83,16 +129,18 @@ func (r *Tab) loadIndexes() {
 // runSearch searches the chosen index.
 func (r *Tab) runSearch() {
 	s := &r.search
-	index := s.chosen()
+	s.ensure()
+	index := s.chosenPeek()
 	if index == "" {
 		return
 	}
-	s.loading, s.err = true, ""
+	s.loading.Set(true)
+	s.err.Set("")
 	s.reads++
-	kv, cfg, query, read := r.conn.KV(), r.conn.Config, strings.TrimSpace(s.query), s.reads
+	kv, cfg, query, read := r.conn.KV(), r.conn.Config, strings.TrimSpace(s.query.Peek()), s.reads
 	host.BackgroundResetOnPanic(r.a, func() {
 		if read == s.reads {
-			s.loading = false
+			s.loading.Set(false)
 		}
 	}, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -107,104 +155,125 @@ func (r *Tab) runSearch() {
 			if read != s.reads {
 				return
 			}
-			s.loading, s.searched = false, true
+			s.loading.Set(false)
+			s.searched.Set(true)
 			if err != nil {
-				s.err = err.Error()
+				s.err.Set(err.Error())
 				return
 			}
-			s.total, s.hits = total, hits
+			s.total.Set(total)
+			s.hits.Set(hits)
 		}
 	})
 }
 
-func (r *Tab) searchActions(c *ui.Context) {
+func (r *Tab) searchActions() {
 	s := &r.search
-	if ui.Link(c, "Refresh", "").FontSize(widgets.TextSmall).Clicked() {
-		r.loadIndexes()
-	}
+	s.ensure()
+	ui.Link("Refresh", "").Style(style.FontSize(widgets.TextSmall)).OnClick(r.loadIndexes)
 	if r.conn.Config.ReadOnly {
 		return
 	}
-	if ui.Link(c, "New Index…", "").FontSize(widgets.TextSmall).Clicked() {
+	ui.Link("New Index…", "").Style(style.FontSize(widgets.TextSmall)).OnClick(func() {
 		// FT.CREATE's schema is the index: written in the console, its
 		// syntax and help beside it.
-		r.panel, r.consoleIn, r.caretToEnd = panelConsole, newIndexTemplate, true
-	}
-	if index := s.chosen(); index != "" && ui.Link(c, "Drop Index", "").FontSize(widgets.TextSmall).Clicked() {
-		r.a.AskDiscard("Drop the index "+index+"?", "The index goes; the keys it indexes stay.", "Drop Index", func() {
-			r.write([]string{"FT.DROPINDEX", index}, r.loadIndexes)
+		r.panel.Set(panelConsole)
+		r.consoleIn.Set(newIndexTemplate)
+		r.caretToEnd.Set(true)
+	})
+	ui.Show(func() bool { return s.chosen() != "" }, func() {
+		ui.Link("Drop Index", "").Style(style.FontSize(widgets.TextSmall)).OnClick(func() {
+			if index := s.chosenPeek(); index != "" {
+				r.a.AskDiscard("Drop the index "+index+"?", "The index goes; the keys it indexes stay.", "Drop Index", func() {
+					r.write([]string{"FT.DROPINDEX", index}, r.loadIndexes)
+				})
+			}
 		})
-	}
+	})
 }
 
-func (r *Tab) searchView(c *ui.Context) {
+func (r *Tab) searchView() {
+	c := ui.Current()
 	s := &r.search
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
+	s.ensure()
 	if !r.conn.KV().HasSearch() {
 		note := "This server has no search."
 		if rules, ok := db.KeyValue(r.conn.Config.Engine); ok {
 			note = rules.NoSearchNote()
 		}
-		ui.Text(c, note).FontSize(widgets.TextBody).TextColor(pal.Muted).Padding(8, 12)
+		ui.Text(note).Style(style.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()), style.Padding(8, 12))
 		return
 	}
-	if db := r.conn.Config.Database; db != "" && db != "0" {
-		ui.Text(c, "Search indexes are of database 0, and this connection opens database "+db+": connect to database 0 to search.").FontSize(widgets.TextBody).TextColor(pal.Muted).Padding(8, 12)
+	if dbName := r.conn.Config.Database; dbName != "" && dbName != "0" {
+		ui.Text("Search indexes are of database 0, and this connection opens database "+dbName+": connect to database 0 to search.").Style(style.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()), style.Padding(8, 12))
 		return
 	}
 	if !s.asked {
-		r.loadIndexes()
-	}
-	ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Width(200).BorderWidth(0, 1, 0, 0).BorderColor(th.Border).Children(func() {
-			s.indexList.Selected = &s.index
-			list := ui.List(c, &s.indexList, len(s.indexes), func(i int) {
-				ui.Text(c, s.indexes[i]).Font(widgets.MonoFont).FontSize(widgets.TextBody).Padding(3, 10).SingleLine()
-			}).Grow(1).Label("Search indexes")
-			if list.Changed() {
-				s.hits, s.searched, s.info = nil, false, nil
+		c.Post(func() {
+			if !s.asked {
 				r.loadIndexes()
 			}
 		})
-		ui.Column(c).Grow(1).Padding(6, 12).Gap(6).Children(func() {
-			if s.err != "" {
-				ui.Text(c, s.err).FontSize(widgets.TextSmall).TextColor(th.Danger).Selectable()
-			}
-			if s.info == nil {
-				if len(s.indexes) == 0 && !s.loading {
-					ui.Text(c, "The server has no search index yet.").FontSize(widgets.TextBody).TextColor(pal.Muted)
-				} else if s.chosen() == "" {
-					ui.Text(c, "Choose an index to search it.").FontSize(widgets.TextBody).TextColor(pal.Muted)
-				}
-				return
-			}
-			fields := lists.Map(s.info.Fields, func(f db.IndexField) string { return f.As + " " + f.Type })
-			ui.Text(c, fmt.Sprintf("%s keys starting %s · %s documents · %s", s.info.On, strings.Join(s.info.Prefixes, ", "), widgets.HumanCount(s.info.Docs), strings.Join(fields, ", "))).
-				FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Tooltip(strings.Join(fields, ", "))
-			ui.Row(c).Gap(6).Children(func() {
-				in := ui.TextInput(c, &s.query).Placeholder("A query, e.g. hello @n:[1 10], * for every document").Font(widgets.MonoFont).FontSize(widgets.TextBody).Grow(1).Label("Search query")
-				if ui.Button(c, "Search").Clicked() || in.Submitted() {
-					r.runSearch()
-				}
+	}
+	ui.Row().Style(style.Grow(1), style.Align(style.Stretch)).Children(func() {
+		ui.Column().Style(style.Width(200), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 1, 0, 0)).Children(func() {
+			list := ui.List(func() []indexedRow[string] { return indexedRows(s.indexes.Get()) }, func(it indexedRow[string]) int { return it.index }, func(it indexedRow[string], _ ui.ListRow) {
+				ui.Text(it.item).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody), style.Padding(3, 10), style.SingleLine(true))
+			}).Select(s.index).Style(style.Grow(1)).Label("Search indexes")
+			list.OnChange(func() {
+				s.hits.Set(nil)
+				s.searched.Set(false)
+				s.info.Set(nil)
+				r.loadIndexes()
 			})
-			if s.searched {
-				ui.Text(c, fmt.Sprintf("%s documents match; the first %d show.", widgets.HumanCount(s.total), len(s.hits))).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			}
-			ui.List(c, &s.hitList, len(s.hits), func(i int) {
-				h := s.hits[i]
-				row := widgets.RowButton(c, h.Key, false)
-				row.Children(func() {
-					ui.Row(c).Gap(10).FillWidth().Children(func() {
-						ui.Text(c, h.Key).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Width(220).SingleLine()
-						parts := lists.Map(h.Fields, func(f [2]string) string { return f[0] + "=" + f[1] })
-						ui.Text(c, widgets.OneLine(strings.Join(parts, "  "), 300)).Font(widgets.MonoFont).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Grow(1).Shrink(1)
+		})
+		ui.Column().Style(style.Grow(1), style.Padding(6, 12), style.Gap(6)).Children(func() {
+			ui.Show(func() bool { return s.err.Get() != "" }, func() {
+				ui.Text(s.err).Style(style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Danger)).Selectable()
+			})
+			ui.DynamicOn(s.info.Get, func(info *db.SearchIndex) {
+				if info == nil {
+					ui.Dynamic(func() {
+						indexes := s.indexes.Get()
+						loading := s.loading.Get()
+						chosen := s.chosen()
+						if len(indexes) == 0 && !loading {
+							ui.Text("The server has no search index yet.").Style(style.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()))
+						} else if chosen == "" {
+							ui.Text("Choose an index to search it.").Style(style.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()))
+						}
 					})
-				})
-				if row.Clicked() {
-					r.open(h.Key)
+					return
 				}
-			}).Grow(1).Label("Documents found")
+				fields := lists.Map(info.Fields, func(f db.IndexField) string { return f.As + " " + f.Type })
+				ui.Textf("%s keys starting %s · %s documents · %s", info.On, strings.Join(info.Prefixes, ", "), widgets.HumanCount(info.Docs), strings.Join(fields, ", ")).
+					Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true)).Tooltip(strings.Join(fields, ", "))
+				ui.Row().Style(style.Gap(6)).Children(func() {
+					ui.TextInput(s.query).Placeholder("A query, e.g. hello @n:[1 10], * for every document").
+						OnSubmit(r.runSearch).
+						Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody), style.Grow(1)).
+						Label("Search query")
+					ui.Button("Search").OnClick(r.runSearch)
+				})
+				ui.Show(s.searched, func() {
+					ui.Text(func() string {
+						return fmt.Sprintf("%s documents match; the first %d show.", widgets.HumanCount(s.total.Get()), len(s.hits.Get()))
+					}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				})
+				ui.List(s.hits, func(h db.IndexHit) string { return h.Key }, func(h db.IndexHit, _ ui.ListRow) {
+					row := widgets.RowButton(h.Key, false)
+					row.Children(func() {
+						ui.Row().Style(style.Gap(10), style.Width(style.Fill)).Children(func() {
+							ui.Text(h.Key).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.Width(220), style.SingleLine(true))
+							parts := lists.Map(h.Fields, func(f [2]string) string { return f[0] + "=" + f[1] })
+							ui.Text(widgets.OneLine(strings.Join(parts, "  "), 300)).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Grow(1), style.Shrink(1))
+						})
+					})
+					row.OnClick(func() {
+						r.open(h.Key)
+					})
+				}).Style(style.Grow(1)).Label("Documents found")
+			})
 		})
 	})
 }

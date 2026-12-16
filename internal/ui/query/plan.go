@@ -8,6 +8,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -72,73 +73,76 @@ func formatNumber(f float64) string {
 // planView shows an explain's plan: its steps as a tree with what they
 // take and the advice about them, as a flame graph, beside another plan,
 // or the rows as the server gave them.
-func (q *Tab) planView(c *ui.Context, r *result) {
-	pal := widgets.PaletteOf(c)
-	ui.Column(c).Grow(1).Children(func() {
-		widgets.Bar(c, "Plan", func() {
-			ui.Segmented(c, &r.planMode, "Plan", "Flame Graph", "Compare", "Rows").Label("Plan view").FontSize(widgets.TextBody)
-			if r.planMode == planCompare {
-				q.compareBar(c, r)
-				return
-			}
-			ui.Text(c, planSummary(r.plan)).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Shrink(1).Margin(0, 0, 0, 8)
-		})
-		switch r.planMode {
-		case planRows:
-			r.view.View(c)
-		case planFlame:
-			flameView(c, r)
-		case planCompare:
-			q.compareView(c, r)
-		default:
-			ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
-				ui.Scroll(c).Grow(1).Children(func() {
-					ui.Column(c).Padding(6, 0).Children(func() {
-						q.adviceView(c, r.advice, &r.planSel)
-						treeView(c, r.plan, &r.planSel)
-					})
-				})
-				stepView(c, r)
+func (q *Tab) planView(r *result) {
+	mode := r.modeSig()
+	sel := r.selSig()
+	ui.Column().Style(s.Grow(1)).Children(func() {
+		widgets.Bar("Plan", func() {
+			ui.Segmented(mode, "Plan", "Flame Graph", "Compare", "Rows").Label("Plan view").Style(s.FontSize(widgets.TextBody))
+			ui.Show(func() bool { return mode.Get() == planCompare }, func() {
+				q.compareBar(r)
+			}, func() {
+				ui.Text(planSummary(r.plan)).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Shrink(1), s.Margin(0, 0, 0, 8))
 			})
-		}
+		})
+		ui.DynamicOn(mode.Get, func(m int) {
+			switch m {
+			case planRows:
+				r.view.View()
+			case planFlame:
+				flameView(r)
+			case planCompare:
+				q.compareView(r)
+			default:
+				ui.Row().Style(s.Grow(1), s.Align(s.Stretch)).Children(func() {
+					ui.ScrollView().Style(s.Grow(1)).Children(func() {
+						ui.Column().Style(s.Padding(6, 0)).Children(func() {
+							q.adviceView(r.advice, sel)
+							treeView(r.plan, sel)
+						})
+					})
+					stepView(r)
+				})
+			}
+		})
 	})
 }
 
 // adviceView lists the advice about a plan; a click on one chooses its
 // step. Advice holding a statement, as the CREATE INDEX it names, shows
 // it, to put in the editor or copy: never to run from here.
-func (q *Tab) adviceView(c *ui.Context, advice []db.Advice, sel **db.PlanNode) {
+func (q *Tab) adviceView(advice []db.Advice, sel *ui.Signal[*db.PlanNode]) {
 	if len(advice) == 0 {
 		return
 	}
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	ui.Column(c).Padding(4, 12, 8, 12).Gap(4).Children(func() {
+
+	ui.Column().Style(s.Padding(4, 12, 8, 12), s.Gap(4)).Children(func() {
 		for i, a := range advice {
+			a := a
 			key := fmt.Sprintf("advice-%p-%d", a.Node, i)
-			ui.Column(c.Key(key)).Radius(widgets.RadiusMedium).Background(widgets.TintNotice(th.Warning)).Children(func() {
-				row := ui.ButtonBase(c.Key(key+"-text")).Padding(6, 10).Radius(widgets.RadiusMedium).Label(a.Text)
+			ui.Column().Key(key).Style(s.Radius(widgets.RadiusMedium), s.Background(widgets.TintNotice(s.Palette.Warning))).Children(func() {
+				row := ui.ButtonBase().Key(key+"-text").Style(s.Padding(6, 10), s.Radius(widgets.RadiusMedium)).Label(a.Text)
 				row.Children(func() {
-					ui.Row(c).Gap(8).FillWidth().Children(func() {
-						ui.Icon(c, widgets.IconAlert).TextColor(th.Warning).FontSize(widgets.IconMedium)
-						ui.Text(c, a.Text).FontSize(widgets.TextBody).Grow(1).Shrink(1)
+					ui.Row().Style(s.Gap(8), s.Width(s.Fill)).Children(func() {
+						ui.Icon(widgets.IconAlert).Style(s.TextColor(s.Palette.Warning), s.FontSize(widgets.IconMedium))
+						ui.Text(a.Text).Style(s.FontSize(widgets.TextBody), s.Grow(1), s.Shrink(1))
 					})
 				})
-				if row.Clicked() {
-					*sel = a.Node
-				}
+				row.OnClick(func() {
+					sel.Set(a.Node)
+				})
 				if a.SQL == "" {
 					return
 				}
-				ui.Row(c).Margin(0, 10, 6, 30).Padding(4, 8).Gap(8).AlignItems(ui.Center).Radius(widgets.RadiusSmall).Background(pal.EditorBg).Children(func() {
-					ui.Text(c, a.SQL).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Selectable().Grow(1).Shrink(1)
-					if ui.Button(c.Key(key+"-insert"), "Insert into Editor").FontSize(widgets.TextSmall).
-						Tooltip("Put the statement after the one at the caret, to look over and run; undo takes it back").Clicked() {
+				ui.Row().Style(s.Margin(0, 10, 6, 30), s.Padding(4, 8), s.Gap(8), s.Align(s.Center), s.Radius(widgets.RadiusSmall), s.Background(widgets.EditorBgColor())).Children(func() {
+					ui.Text(a.SQL).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.Grow(1), s.Shrink(1)).Selectable()
+					ui.Button("Insert into Editor").Key(key + "-insert").Style(s.FontSize(widgets.TextSmall)).
+						Tooltip("Put the statement after the one at the caret, to look over and run; undo takes it back").OnClick(func() {
 						q.insertAfterStatement(a.SQL)
-					}
-					if ui.Button(c.Key(key+"-copy"), "Copy").FontSize(widgets.TextSmall).Tooltip("Copy the statement").Clicked() {
+					})
+					ui.Button("Copy").Key(key + "-copy").Style(s.FontSize(widgets.TextSmall)).Tooltip("Copy the statement").OnClick(func() {
 						q.a.WriteClipboard(a.SQL)
-					}
+					})
 				})
 			})
 		}
@@ -172,47 +176,49 @@ func (q *Tab) insertAfterStatement(sql string) {
 
 // treeView lists a plan's steps, each under the one taking its rows, with
 // its rows and its share of the query; a click chooses one.
-func treeView(c *ui.Context, plan *db.Plan, sel **db.PlanNode) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
+func treeView(plan *db.Plan, sel *ui.Signal[*db.PlanNode]) {
+	c := ui.Current()
 	metric, _ := planMetric(plan)
 	total := max(metric(plan.Root), 1e-9)
-	ui.Row(c).Padding(4, 12).Gap(10).Children(func() {
-		ui.Text(c, "Step").FontSize(widgets.TextMeta).Bold().TextColor(pal.Muted).Grow(1)
-		ui.Text(c, "Rows").FontSize(widgets.TextMeta).Bold().TextColor(pal.Muted).Width(140).TextAlign(ui.End)
-		ui.Text(c, "Share").FontSize(widgets.TextMeta).Bold().TextColor(pal.Muted).Width(160)
+	ui.Row().Style(s.Padding(4, 12), s.Gap(10)).Children(func() {
+		ui.Text("Step").Style(s.FontSize(widgets.TextMeta), s.FontWeight(s.Bold), s.TextColor(widgets.MutedColor()), s.Grow(1))
+		ui.Text("Rows").Style(s.FontSize(widgets.TextMeta), s.FontWeight(s.Bold), s.TextColor(widgets.MutedColor()), s.Width(140), s.TextAlign(s.End))
+		ui.Text("Share").Style(s.FontSize(widgets.TextMeta), s.FontWeight(s.Bold), s.TextColor(widgets.MutedColor()), s.Width(160))
 	})
 	plan.Root.Walk(func(n *db.PlanNode, depth int) {
-		row := ui.ButtonBase(c.Key(fmt.Sprintf("step-%p", n))).Padding(4, 12).Label(n.Op)
-		if n == *sel {
-			row.Background(widgets.TintNotice(th.Accent))
-		} else if row.Hovered() {
-			row.Background(pal.Hover)
-		}
+		row := ui.ButtonBase().Key(fmt.Sprintf("step-%p", n)).Style(
+			s.Padding(4, 12),
+			s.Dynamic(func() s.Attr {
+				if n == sel.Get() {
+					return s.Background(widgets.TintNotice(s.Palette.Accent))
+				}
+				return s.Hover(s.Background(widgets.PaletteFor(c).Hover))
+			}),
+		).Label(n.Op)
 		row.Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).FillWidth().Children(func() {
-				ui.Row(c).Gap(6).Grow(1).Shrink(1).PaddingX(float32(depth) * 16).AlignItems(ui.Baseline).Children(func() {
-					ui.Text(c, n.Op).Font(widgets.MonoFont).FontSize(widgets.TextBody).Bold().SingleLine().Shrink(0)
+			ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
+				ui.Row().Style(s.Gap(6), s.Grow(1), s.Shrink(1), s.Padding(0, float32(depth)*16, 0, float32(depth)*16), s.Align(s.Baseline)).Children(func() {
+					ui.Text(n.Op).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody), s.FontWeight(s.Bold), s.SingleLine(true), s.NoShrink(true))
 					if n.Target != "" && !opNames(n) {
-						ui.Text(c, n.Target).FontSize(widgets.TextBody).SingleLine().Shrink(1)
+						ui.Text(n.Target).Style(s.FontSize(widgets.TextBody), s.SingleLine(true), s.Shrink(1))
 					}
 					if n.Detail != "" {
-						ui.Text(c, n.Detail).FontSize(widgets.TextMeta).TextColor(pal.Muted).SingleLine().Shrink(1)
+						ui.Text(n.Detail).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Shrink(1))
 					}
 				})
-				ui.Text(c, rowsLabel(n)).FontSize(widgets.TextSmall).TextColor(pal.Muted).Width(140).TextAlign(ui.End).SingleLine()
+				ui.Text(rowsLabel(n)).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Width(140), s.TextAlign(s.End), s.SingleLine(true))
 				share := metric(n) / total
-				ui.Row(c).Width(160).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Width(100).Height(6).Radius(3).Background(pal.Hover).Children(func() {
-						ui.Box(c).Width(100 * float32(min(share, 1))).Height(6).Radius(3).Background(shareColor(th, share))
+				ui.Row().Style(s.Width(160), s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Box().Style(s.Width(100), s.Height(6), s.Radius(3), s.Background(widgets.HoverColor())).Children(func() {
+						ui.Box().Style(s.Width(100*float32(min(share, 1))), s.Height(6), s.Radius(3), s.Background(shareColor(c, share)))
 					})
-					ui.Text(c, fmt.Sprintf("%.0f%%", share*100)).FontSize(widgets.TextMeta).TextColor(pal.Muted)
+					ui.Textf("%.0f%%", share*100).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 				})
 			})
 		})
-		if row.Clicked() {
-			*sel = n
-		}
+		row.OnClick(func() {
+			sel.Set(n)
+		})
 	})
 }
 
@@ -244,52 +250,55 @@ func rowsLabel(n *db.PlanNode) string {
 }
 
 // shareColor is the color of a step taking that share of the query.
-func shareColor(th *ui.Theme, share float64) ui.Color {
-	switch {
-	case share >= 0.5:
-		return th.Danger
-	case share >= 0.2:
-		return th.Warning
+func shareColor(c *ui.Context, share float64) func() s.Color {
+	return func() s.Color {
+		th := c.Theme()
+		switch {
+		case share >= 0.5:
+			return th.Danger
+		case share >= 0.2:
+			return th.Warning
+		}
+		return th.Accent
 	}
-	return th.Accent
 }
 
 // stepView shows everything the engine tells of the step chosen.
-func stepView(c *ui.Context, r *result) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	ui.Scroll(c).Width(340).BorderWidth(0, 0, 0, 1).BorderColor(th.Border).Children(func() {
-		ui.Column(c).Padding(10, 12).Gap(6).Children(func() {
-			n := r.planSel
-			if n == nil {
-				ui.Text(c, "Choose a step to see what the server tells of it.").FontSize(widgets.TextBody).TextColor(pal.Muted)
-				return
-			}
-			ui.Text(c, n.Op).Font(widgets.MonoFont).Bold()
-			for _, p := range n.Props {
-				ui.Column(c).Gap(1).Children(func() {
-					ui.Text(c, p[0]).FontSize(widgets.TextMeta).TextColor(pal.Muted)
-					ui.Text(c, p[1]).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Selectable()
-				})
-			}
+func stepView(r *result) {
+	sel := r.selSig()
+	ui.ScrollView().Style(s.Width(340), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 0, 1)).Children(func() {
+		ui.Column().Style(s.Padding(10, 12), s.Gap(6)).Children(func() {
+			ui.DynamicOn(sel.Get, func(n *db.PlanNode) {
+				if n == nil {
+					ui.Text("Choose a step to see what the server tells of it.").Style(s.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor()))
+					return
+				}
+				ui.Text(n.Op).Style(s.Font(widgets.MonoFont), s.FontWeight(s.Bold))
+				for _, p := range n.Props {
+					ui.Column().Style(s.Gap(1)).Children(func() {
+						ui.Text(p[0]).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
+						ui.Text(p[1]).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall)).Selectable()
+					})
+				}
+			})
 		})
 	})
 }
 
 // flameView draws the plan as an icicle: each step as wide as its share
 // of the query, under the step taking its rows.
-func flameView(c *ui.Context, r *result) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
+func flameView(r *result) {
+	c := ui.Current()
+	sel := r.selSig()
 	metric, unit := planMetric(r.plan)
 	const rowH = 26
 	depth := 0
 	r.plan.Root.Walk(func(_ *db.PlanNode, d int) { depth = max(depth, d+1) })
-	ui.Column(c).Grow(1).Children(func() {
-		ui.Text(c, "Each step is as wide as its "+unit+", its own and its steps'; a click chooses it.").
-			FontSize(widgets.TextSmall).TextColor(pal.Muted).Padding(6, 12)
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Box(c).FillWidth().Height(float32(depth*rowH+8)).Padding(0, 12).Children(func() {
+	ui.Column().Style(s.Grow(1)).Children(func() {
+		ui.Text("Each step is as wide as its "+unit+", its own and its steps'; a click chooses it.").
+			Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(6, 12))
+		ui.ScrollView().Style(s.Grow(1)).Children(func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(float32(depth*rowH+8)), s.Padding(0, 12)).Children(func() {
 				var lay func(n *db.PlanNode, d int, from, to float64)
 				lay = func(n *db.PlanNode, d int, from, to float64) {
 					if to-from < 0.15 {
@@ -300,21 +309,30 @@ func flameView(c *ui.Context, r *result) {
 					for _, ch := range n.Children {
 						self -= metric(ch)
 					}
-					box := ui.ButtonBase(c.Key(fmt.Sprintf("flame-%p", n))).Absolute().
-						LeftPercent(float32(from)).RightPercent(float32(100-to)).Top(float32(d*rowH)).Height(rowH-2).
-						Radius(3).Padding(0, 6).Label(n.Op).Tooltip(stepTitle(n)).ClipX()
-					col := shareColor(th, max(self, 0)/max(metric(r.plan.Root), 1e-9))
-					if n == r.planSel {
-						box.Background(col).Border(1, th.Text)
-					} else {
-						box.Background(col.Alpha(0.55))
-					}
+					colFn := shareColor(c, max(self, 0)/max(metric(r.plan.Root), 1e-9))
+					box := ui.ButtonBase().Key(fmt.Sprintf("flame-%p", n)).Style(
+						s.Position(s.Absolute),
+						s.Left(s.Percent(float32(from))),
+						s.Right(s.Percent(float32(100-to))),
+						s.Top(float32(d*rowH)),
+						s.Height(rowH-2),
+						s.Radius(3),
+						s.Padding(0, 6),
+						s.Overflow(s.ClipX),
+						s.Dynamic(func() s.Attr {
+							col := colFn()
+							if n == sel.Get() {
+								return s.Of(s.Background(col), s.BorderWidth(1), s.BorderColor(s.Palette.Text))
+							}
+							return s.Background(col.Alpha(0.55))
+						}),
+					).Label(n.Op).Tooltip(stepTitle(n))
 					box.Children(func() {
-						ui.Text(c, stepTitle(n)).FontSize(widgets.TextMeta).SingleLine()
+						ui.Text(stepTitle(n)).Style(s.FontSize(widgets.TextMeta), s.SingleLine(true))
 					})
-					if box.Clicked() {
-						r.planSel = n
-					}
+					box.OnClick(func() {
+						sel.Set(n)
+					})
 					at := from
 					for _, ch := range n.Children {
 						w := (to - from) * metric(ch) / total
@@ -325,15 +343,18 @@ func flameView(c *ui.Context, r *result) {
 				lay(r.plan.Root, 0, 0, 100)
 			})
 		})
-		if n := r.planSel; n != nil {
-			ui.Row(c).Padding(widgets.PadBarY, widgets.PadBarX).Gap(10).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
-				ui.Text(c, n.Op).Font(widgets.MonoFont).Bold()
-				ui.Text(c, n.Target).SingleLine().Shrink(1)
-				ui.Text(c, rowsLabel(n)+" rows").FontSize(widgets.TextSmall).TextColor(pal.Muted)
+		ui.DynamicOn(sel.Get, func(n *db.PlanNode) {
+			if n == nil {
+				return
+			}
+			ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(10), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+				ui.Text(n.Op).Style(s.Font(widgets.MonoFont), s.FontWeight(s.Bold))
+				ui.Text(n.Target).Style(s.SingleLine(true), s.Shrink(1))
+				ui.Text(rowsLabel(n)+" rows").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 				if n.Time >= 0 {
-					ui.Text(c, formatMs(n.Time)).FontSize(widgets.TextSmall).TextColor(pal.Muted)
+					ui.Text(formatMs(n.Time)).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 				}
 			})
-		}
+		})
 	})
 }

@@ -15,14 +15,15 @@ import (
 func openOnConnectSheet(t *testing.T, engine db.Engine) (*App, *ui.Tester, *connForm) {
 	t.Helper()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 	a.openConnForm(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	setFormEngine(f, engine)
 	f.cfg.Host = "db.example.com"
 	if engine.IsFile() {
 		f.cfg.Database = "/tmp/a.db"
 	}
+	f.sync()
 	tt.Frame()
 	tt.Advance(time.Second)
 	return a, tt, f
@@ -64,6 +65,7 @@ func TestOnConnectSavesOnlyWhatShows(t *testing.T) {
 	f.runBefore, f.runAfter, f.runStatements = true, true, true
 	f.cfg.OnConnect = db.OnConnect{Before: " wg-quick up corp ", ReadyAt: "127.0.0.1:1", After: "wg-quick down corp", Statements: "SET x = 1"}
 	f.readyWithinText = "20"
+	f.sync()
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-sheet-on-connect-wait")
 	got := f.config().OnConnect
@@ -113,7 +115,7 @@ func TestProductionConfirmListsWrites(t *testing.T) {
 	f.cfg.Name, f.env, f.envChosen, f.runStatements = "billing", 2, true, true
 	f.cfg.OnConnect.Statements = "SET search_path = billing;\nUPDATE app_settings SET last_seen = now() WHERE id = 1;\nINSERT INTO logins (at) VALUES (now());"
 	f.saveConnForm(a, false)
-	r := a.confirm
+	r := a.confirm.Peek()
 	if r == nil {
 		t.Fatal("not asked")
 	}
@@ -135,9 +137,10 @@ func TestKubectlPopoverWritesCommandAndServer(t *testing.T) {
 	t.Parallel()
 	_, tt, f := openOnConnectSheet(t, db.Postgres)
 	f.runBefore = true
+	f.sync()
 	tt.Frame()
 	if r, ok := tt.Find("Shown as"); ok {
-		tt.Scroll(r.X, r.Y, 0, 2000)
+		tt.Scroll(ui.Point{X: r.X, Y: r.Y}, 0, 2000)
 		tt.Frame()
 	}
 	if err := tt.Click("kubectl port-forward…"); err != nil {
@@ -148,6 +151,7 @@ func TestKubectlPopoverWritesCommandAndServer(t *testing.T) {
 		t.Fatalf("no popover: %q", tt.Texts())
 	}
 	f.kubectl.namespace, f.kubectl.target, f.kubectl.local = "billing", "svc/postgres", "15432"
+	f.sync()
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-sheet-kubectl")
 	if !tt.HasText("kubectl port-forward -n billing svc/postgres 15432:5432") {
@@ -214,7 +218,7 @@ func TestStatementsConfirmBeyondProduction(t *testing.T) {
 	f.cfg.Name, f.envChosen, f.runStatements = "dev", true, true
 	f.cfg.OnConnect.Statements = "DELETE FROM sessions;"
 	f.saveConnForm(a, false)
-	if a.confirm == nil || !strings.Contains(a.confirm.Reasons[0], "Statement 1 will run on every new session") {
-		t.Fatalf("not asked: %+v", a.confirm)
+	if cf := a.confirm.Peek(); cf == nil || !strings.Contains(cf.Reasons[0], "Statement 1 will run on every new session") {
+		t.Fatalf("not asked: %+v", cf)
 	}
 }

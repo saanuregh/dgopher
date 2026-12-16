@@ -6,6 +6,8 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // Where the caret is in a string literal naming a cloud folder: the
@@ -66,7 +68,7 @@ func TestURLCompletionNotOnCellFocus(t *testing.T) {
 		t.Fatal("no cell editor")
 	}
 	asks := a.pathAsks
-	tt.ClickAt(float32(r.X+r.W-10), float32(r.Y)+8)
+	tt.ClickAt(ui.Point{X: float32(r.X + r.W - 10), Y: float32(r.Y) + 8})
 	testutil.WaitFor(t, tt, "the first cell's focus", func() bool { return first.ed.HasFocus() && q.Editor == first.ed })
 	if first.ed.Caret() != len(first.ed.Text()) {
 		t.Fatalf("caret %d of %q", first.ed.Caret(), first.ed.Text())

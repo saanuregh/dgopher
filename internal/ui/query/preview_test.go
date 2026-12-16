@@ -19,6 +19,7 @@ import (
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -136,7 +137,7 @@ func TestPreviewDeleteTintsRows(t *testing.T) {
 	if !testutil.HasTextContaining(tt, "1 row of t would be deleted. Nothing has run.") {
 		t.Fatalf("no count bar: %q", tt.Texts())
 	}
-	pal := &widgets.Palette{Deleted: ui.RGBA(1, 2, 3, 1), Modified: ui.RGBA(4, 5, 6, 1)}
+	pal := &widgets.Palette{Deleted: style.RGBA(1, 2, 3, 1), Modified: style.RGBA(4, 5, 6, 1)}
 	if fill, ok := r.preview.tint(0, 1, pal); !ok || fill != pal.Deleted {
 		t.Fatalf("tint %v %v", fill, ok)
 	}
@@ -175,12 +176,12 @@ func TestPreviewRunDisabledAfterEdit(t *testing.T) {
 	_, tt, _, q := openEditor(t, previewDB(t, db.Development), 1000, 700, "UPDATE t SET name = 'x' WHERE id = 1")
 	previewAtStart(t, tt, q)
 	shownPreview(t, q)
-	if run, ok := tt.Access(previewRunLabel); !ok || run.Disabled {
+	if run, ok := tt.AccessNamed(previewRunLabel); !ok || run.Disabled {
 		t.Fatalf("Run before the edit: %+v, %v", run, ok)
 	}
 	q.Editor.SetText("UPDATE t SET name = 'y' WHERE id = 1")
 	tt.Frame()
-	run, ok := tt.Access(previewRunLabel)
+	run, ok := tt.AccessNamed(previewRunLabel)
 	if !ok || !run.Disabled || !strings.HasPrefix(run.Description, "The statement changed since this preview: preview it again (") {
 		t.Fatalf("Run after the edit: %+v, %v", run, ok)
 	}
@@ -229,7 +230,8 @@ func TestConfirmPreviewButton(t *testing.T) {
 		t.Fatalf("extra %q", r.Extra)
 	}
 	a.Confirm = nil
-	r.Open, r.Answered = false, true
+	r.Answered = true
+	r.Open.Set(false)
 	r.OnExtra()
 	testutil.WaitFor(t, tt, "the preview", func() bool {
 		return !q.Running && len(q.results) == 1 && q.results[0].preview != nil
@@ -319,6 +321,7 @@ func TestCountPreviewPreservesSessionResetAndTxLost(t *testing.T) {
 		t.Helper()
 		cfg := previewDB(t, db.Development)
 		a, tt, cn, q := openEditor(t, cfg, 1000, 700, "UPDATE t SET a = a WHERE 0")
+		testutil.WaitFor(t, tt, "catalog idle", func() bool { return len(cn.Loading) == 0 })
 		ctrl := &pingDropConnector{drv: cn.DB().SQL.Driver(), dsn: cfg.Database}
 		oldSQL := cn.DB().SQL
 		cn.DB().SQL = sql.OpenDB(ctrl)

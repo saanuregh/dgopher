@@ -19,10 +19,10 @@ func TestRenameInDatabase(t *testing.T) {
 	a.askRenameInDatabase(cn, "", "orders", func(name string) (string, error) {
 		return db.RenameObjectSQL(cn.DB().Dialect, obj, name)
 	})
-	if err := a.dialogSlots.renaming.rename(" "); err == nil {
+	if err := a.dialogSlots.renaming.Peek().rename(" "); err == nil {
 		t.Fatal("an empty name was taken")
 	}
-	if err := a.dialogSlots.renaming.rename("sales"); err != nil {
+	if err := a.dialogSlots.renaming.Peek().rename("sales"); err != nil {
 		t.Fatal(err)
 	}
 	var n int
@@ -34,15 +34,15 @@ func TestRenameInDatabase(t *testing.T) {
 	a.askRenameInDatabase(cn, "", "total", func(name string) (string, error) {
 		return db.RenameColumnSQL(cn.DB().Dialect, "main", "sales", "total", name), nil
 	})
-	if err := a.dialogSlots.renaming.rename("amount"); err != nil {
+	if err := a.dialogSlots.renaming.Peek().rename("amount"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the confirmation", func() bool { return a.confirm != nil })
-	if !strings.Contains(a.confirm.Preview, `RENAME COLUMN "total" TO "amount"`) {
-		t.Fatalf("confirmation: %q", a.confirm.Preview)
+	testutil.WaitFor(t, tt, "the confirmation", func() bool { return a.confirm.Peek() != nil })
+	if !strings.Contains(a.confirm.Peek().Preview, `RENAME COLUMN "total" TO "amount"`) {
+		t.Fatalf("confirmation: %q", a.confirm.Peek().Preview)
 	}
-	a.confirm.OnConfirm()
-	a.confirm = nil
+	a.confirm.Peek().OnConfirm()
+	a.confirm.Clear()
 	testutil.WaitFor(t, tt, "the column renamed", func() bool {
 		return cn.DB().SQL.QueryRow(`SELECT count(amount) FROM sales`).Scan(&n) == nil
 	})

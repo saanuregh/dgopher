@@ -2,67 +2,83 @@ package redis
 
 import (
 	"dgopher/internal/ui/widgets"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 type newKeyForm struct {
-	open    bool
-	typ     string
-	key     string
-	field   string
-	value   string
+	open    *ui.Signal[bool]
+	typ     *ui.Signal[string]
+	key     *ui.Signal[string]
+	field   *ui.Signal[string]
+	value   *ui.Signal[string]
 	dismiss widgets.DismissGuard
+}
+
+func newNewKeyForm() *newKeyForm {
+	return &newKeyForm{
+		open:  ui.NewSignal(true),
+		typ:   ui.NewSignal("string"),
+		key:   ui.NewSignal(""),
+		field: ui.NewSignal(""),
+		value: ui.NewSignal(""),
+	}
 }
 
 // newKeyTypes are the types of the keys the new key form makes.
 var newKeyTypes = []string{"string", "hash", "list", "set", "zset"}
 
-func (r *Tab) newKeyView(c *ui.Context) {
-	f := r.newKey
-	if f == nil {
-		return
-	}
-	dlg := widgets.Modal(c, &f.open, widgets.DialogSmall, func() {
-		ui.Column(c).Gap(10).Children(func() {
-			widgets.DialogTitle(c, "New Key")
-			ui.Select(c, &f.typ, newKeyTypes).Label("Type")
-			ui.TextInput(c, &f.key).Placeholder("Key name, e.g. user:42").AutoFocus().Label("Key")
-			if f.typ == "hash" {
-				ui.TextInput(c, &f.field).Placeholder("Field").Label("Field")
-			}
-			if f.typ == "zset" {
-				ui.TextInput(c, &f.field).Placeholder("Score").Label("Score")
-			}
-			ui.TextArea(c, &f.value).Placeholder("Value").Lines(2, 8).Label("Value")
-			if widgets.DialogFooter(c, &f.open, "Create", false) && f.key != "" {
-				var args []string
-				switch f.typ {
-				case "string":
-					args = []string{"SET", f.key, f.value, "NX"}
-				case "hash":
-					args = []string{"HSET", f.key, f.field, f.value}
-				case "list":
-					args = []string{"RPUSH", f.key, f.value}
-				case "set":
-					args = []string{"SADD", f.key, f.value}
-				case "zset":
-					args = []string{"ZADD", f.key, f.field, f.value}
+func (r *Tab) newKeyView(f *newKeyForm) {
+	widgets.Modal(f.open, widgets.DialogSmall, func() {
+		ui.Column().Style(s.Gap(10)).Children(func() {
+			widgets.DialogTitle("New Key")
+			ui.Select(f.typ, newKeyTypes).Label("Type")
+			ui.TextInput(f.key).Placeholder("Key name, e.g. user:42").AutoFocus().Label("Key")
+			ui.Show(func() bool { return f.typ.Get() == "hash" }, func() {
+				ui.TextInput(f.field).Placeholder("Field").Label("Field")
+			})
+			ui.Show(func() bool { return f.typ.Get() == "zset" }, func() {
+				ui.TextInput(f.field).Placeholder("Score").Label("Score")
+			})
+			ui.TextArea(f.value).Placeholder("Value").Lines(2, 8).Label("Value")
+			widgets.DialogFooter(f.open, "Create", func() {
+				key := f.key.Peek()
+				if key == "" {
+					return
 				}
-				key := f.key
-				f.open = false
+				field, value := f.field.Peek(), f.value.Peek()
+				var args []string
+				switch f.typ.Peek() {
+				case "string":
+					args = []string{"SET", key, value, "NX"}
+				case "hash":
+					args = []string{"HSET", key, field, value}
+				case "list":
+					args = []string{"RPUSH", key, value}
+				case "set":
+					args = []string{"SADD", key, value}
+				case "zset":
+					args = []string{"ZADD", key, field, value}
+				}
+				f.dismiss.AllowClose()
+				f.open.Set(false)
 				r.write(args, func() {
 					if !r.keySet[key] {
 						r.keySet[key] = true
 						r.keys = append(r.keys, key)
-						r.treeKey = -1
+						r.bumpKeys()
 					}
 					r.open(key)
 				})
-			}
+			})
 		})
 	})
-	f.dismiss.Keep(c, dlg, &f.open, [4]string{f.typ, f.key, f.field, f.value}, false)
-	if !f.open {
-		r.newKey = nil
-	}
+	f.dismiss.Keep(f.open, func() any {
+		return [4]string{f.typ.Peek(), f.key.Peek(), f.field.Peek(), f.value.Peek()}
+	}, nil)
+	ui.Watch(f.open.Get, func(on, _ bool) {
+		if !on && !f.open.Peek() && r.newKey.Peek() == f {
+			r.newKey.Set(nil)
+		}
+	})
 }

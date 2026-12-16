@@ -14,6 +14,7 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -28,27 +29,30 @@ const (
 // copyDialog copies tables of a schema, with their rows, into a schema
 // of another database, of the same engine or another.
 type copyDialog struct {
-	open               bool
+	open               *ui.Signal[bool]
 	from               *connection.Conn
 	fromDB, fromSchema string
 	tables             []copyTable
+	tablesVer          *ui.Signal[uint64]
 
 	target targetPicker
-	mode   int
+	mode   *ui.Signal[int]
 
-	running bool
+	running *ui.Signal[bool]
 	cancel  context.CancelFunc
-	err     string
-	done    bool
+	err     *ui.Signal[string]
+	done    *ui.Signal[bool]
 	dismiss widgets.DismissGuard
 }
+
+func (x *copyDialog) keepAlive() bool { return x.running.Get() }
 
 // inputs are what the user chose in the dialog (DismissGuard): the tables
 // left out, the target and what to do with tables there.
 func (x *copyDialog) inputs(a *App) any {
 	var left []string
 	for _, t := range x.tables {
-		if !t.chosen {
+		if !t.chosen.Peek() {
 			left = append(left, t.name)
 		}
 	}
@@ -56,22 +60,33 @@ func (x *copyDialog) inputs(a *App) any {
 		left   []string
 		target [3]string
 		mode   int
-	}{left, x.target.chosen(a), x.mode}
+	}{left, x.target.chosen(a), x.mode.Peek()}
 }
 
 type copyTable struct {
 	name   string
-	chosen bool
-	status string // what was copied, or why not
+	chosen *ui.Signal[bool]
+	status *ui.Signal[string] // what was copied, or why not
 }
 
 // openCopy copies tables of a schema: those named, or all of them.
 func (a *App) openCopy(cn *connection.Conn, database, schema string, tables []string) {
-	x := &copyDialog{open: true, from: cn, fromDB: database, fromSchema: schema}
-	for _, t := range tables {
-		x.tables = append(x.tables, copyTable{name: t, chosen: true})
+	x := &copyDialog{
+		open:       ui.NewSignal(true),
+		from:       cn,
+		fromDB:     database,
+		fromSchema: schema,
+		tablesVer:  ui.NewSignal[uint64](0),
+		mode:       ui.NewSignal(copyCreate),
+		running:    ui.NewSignal(false),
+		err:        ui.NewSignal(""),
+		done:       ui.NewSignal(false),
 	}
-	a.dialogSlots.copying = x
+	x.target.ensure()
+	for _, t := range tables {
+		x.tables = append(x.tables, copyTable{name: t, chosen: ui.NewSignal(true), status: ui.NewSignal("")})
+	}
+	a.dialogSlots.copying.Set(x)
 	if len(tables) > 0 {
 		return
 	}
@@ -86,14 +101,15 @@ func (a *App) openCopy(cn *connection.Conn, database, schema string, tables []st
 		}
 		return func() {
 			if err != nil {
-				x.err = err.Error()
+				x.err.Set(err.Error())
 				return
 			}
 			for _, o := range objs {
 				if o.Kind == db.KindTable {
-					x.tables = append(x.tables, copyTable{name: o.Name, chosen: true})
+					x.tables = append(x.tables, copyTable{name: o.Name, chosen: ui.NewSignal(true), status: ui.NewSignal("")})
 				}
 			}
+			x.tablesVer.Set(x.tablesVer.Peek() + 1)
 		}
 	})
 }
@@ -115,28 +131,29 @@ func copyStatements(to *connection.Conn, schema string, mode int, tables []strin
 
 // startCopy copies the chosen tables, once the target's policy agrees.
 func (a *App) startCopy(x *copyDialog) {
-	to := x.target.conn(a)
+	to := x.target.connPeek(a)
 	var tables []string
 	for _, t := range x.tables {
-		if t.chosen {
+		if t.chosen.Peek() {
 			tables = append(tables, t.name)
 		}
 	}
+	toDB, toSchema, mode := x.target.database.Peek(), x.target.schema.Peek(), x.mode.Peek()
 	switch {
 	case to == nil:
-		x.err = "Choose the database to copy into."
+		x.err.Set("Choose the database to copy into.")
 		return
 	case len(tables) == 0:
-		x.err = "Choose a table to copy."
+		x.err.Set("Choose a table to copy.")
 		return
 	case to.Config.ReadOnly:
-		x.err = to.Config.Name + " is read-only."
+		x.err.Set(to.Config.Name + " is read-only.")
 		return
-	case to == x.from && x.target.database == x.fromDB && x.target.schema == x.fromSchema:
-		x.err = "The tables would be copied onto themselves: choose another schema."
+	case to == x.from && toDB == x.fromDB && toSchema == x.fromSchema:
+		x.err.Set("The tables would be copied onto themselves: choose another schema.")
 		return
 	case to == x.from && singleConnection(to):
-		x.err = "This database keeps one connection, which cannot read and write at once: copy in an editor with CREATE TABLE … AS SELECT."
+		x.err.Set("This database keeps one connection, which cannot read and write at once: copy in an editor with CREATE TABLE … AS SELECT.")
 		return
 	}
 	cfg := to.Config
@@ -144,16 +161,16 @@ func (a *App) startCopy(x *copyDialog) {
 	if db.SchemaChangesCommit(cfg.Engine) {
 		d := db.DialectOf(cfg.Engine)
 		for _, t := range tables {
-			drops = append(drops, db.DropCreatedTable(d, x.target.schema, t))
+			drops = append(drops, db.DropCreatedTable(d, toSchema, t))
 		}
 	}
-	v := safety.ReviewSQL(&cfg, safety.Analyze(&cfg, copyStatements(to, x.target.schema, x.mode, tables)))
+	v := safety.ReviewSQL(&cfg, safety.Analyze(&cfg, copyStatements(to, toSchema, mode, tables)))
 	if v.Blocked == "" {
 		v.Blocked = dropBlocked(&cfg, drops)
 	}
 	if v.Blocked != "" {
 		a.RecordBlocked(to, v.Blocked, "copy of "+strings.Join(tables, ", "))
-		x.err = v.Blocked
+		x.err.Set(v.Blocked)
 		return
 	}
 	run := func() { a.runCopy(x, to, tables) }
@@ -172,18 +189,21 @@ func (a *App) startCopy(x *copyDialog) {
 // of its own where the target has them.
 func (a *App) runCopy(x *copyDialog, to *connection.Conn, tables []string) {
 	ctx, cancel := context.WithCancel(context.Background())
-	x.running, x.cancel, x.err, x.done = true, cancel, "", false
+	x.running.Set(true)
+	x.cancel = cancel
+	x.err.Set("")
+	x.done.Set(false)
 	x.dismiss.Used()
 	for i := range x.tables {
-		x.tables[i].status = ""
+		x.tables[i].status.Set("")
 	}
-	from, fromDB, fromSchema, toDB, toSchema, mode := x.from, x.fromDB, x.fromSchema, x.target.database, x.target.schema, x.mode
+	from, fromDB, fromSchema, toDB, toSchema, mode := x.from, x.fromDB, x.fromSchema, x.target.database.Peek(), x.target.schema.Peek(), x.mode.Peek()
 	fromCfg, toCfg, toBase := from.Config, to.Config, to.DB()
 	fromPool, toPool := from.PoolFor(fromDB), to.PoolFor(toDB)
 	status := func(table, s string) {
 		a.Post(func() {
 			if i := slices.IndexFunc(x.tables, func(t copyTable) bool { return t.name == table }); i >= 0 {
-				x.tables[i].status = s
+				x.tables[i].status.Set(s)
 			}
 		})
 	}
@@ -198,7 +218,11 @@ func (a *App) runCopy(x *copyDialog, to *connection.Conn, tables []string) {
 	if from != to {
 		finishFrom = a.StartJob(from, job, cancel)
 	}
-	stopped := func() { x.running, x.cancel, x.err = false, nil, "The copy stopped on an internal error." }
+	stopped := func() {
+		x.running.Set(false)
+		x.cancel = nil
+		x.err.Set("The copy stopped on an internal error.")
+	}
 	host.RunJob(a, to, job, cancel, stopped, func() func() {
 		defer finishFrom()
 		defer cancel()
@@ -221,14 +245,15 @@ func (a *App) runCopy(x *copyDialog, to *connection.Conn, tables []string) {
 			}
 		}
 		return func() {
-			x.running, x.cancel = false, nil
+			x.running.Set(false)
+			x.cancel = nil
 			to.ForgetCatalog()
 			if err != nil {
-				x.err = err.Error()
+				x.err.Set(err.Error())
 				a.Notify(host.Notice{Started: started, Title: "Copy failed", Body: to.Config.Name})
 				return
 			}
-			x.done = true
+			x.done.Set(true)
 			a.Notify(host.Notice{Started: started, Title: "Copy finished", Body: widgets.Count(len(tables), "table") + " into " + to.Config.Name})
 		}
 	})
@@ -264,48 +289,67 @@ func (a *App) copyTableSnap(ctx context.Context, fromCfg db.Config, fromPool fun
 		})
 }
 
-func (x *copyDialog) draw(a *App, c *ui.Context) bool {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	var band *db.Config
-	if to := x.target.conn(a); to != nil {
-		band = &to.Config
-	}
-	dlg := widgets.EnvModal(c, &x.open, band, widgets.DialogMedium, func() {
-		ui.Column(c).Gap(12).Children(func() {
-			widgets.DialogTitle(c, "Copy Tables of "+x.fromSchema+" · "+x.from.Config.Name).SingleLine()
-			ui.Scroll(c).MaxHeight(200).Border(1, th.Border).Radius(widgets.RadiusMedium).Children(func() {
-				ui.Column(c).Padding(4).Children(func() {
-					for i := range x.tables {
-						t := &x.tables[i]
-						ui.Row(c.Key("copy-"+t.name)).Gap(8).Padding(2, 6).Children(func() {
-							ui.Checkbox(c, &t.chosen, t.name).Disabled(x.running).Grow(1).Shrink(1)
-							ui.Text(c, t.status).FontSize(widgets.TextSmall).TextColor(pal.Muted)
+func (x *copyDialog) view(a *App) *ui.Signal[bool] {
+	c := ui.Current()
+	widgets.Dialog(x.open, widgets.DialogMedium, func(ui.Element) {
+		ui.DynamicOn(func() *connection.Conn { return x.target.conn(a) }, func(to *connection.Conn) {
+			if to != nil {
+				widgets.EnvBand(&to.Config)
+			}
+		})
+		ui.Column().Style(
+			style.Padding(widgets.DialogPad),
+			style.Gap(func() float32 { return c.Theme().Space(3) }),
+			style.Shrink(1),
+		).Children(func() {
+			ui.Column().Style(style.Gap(12)).Children(func() {
+				widgets.DialogTitle("Copy Tables of " + x.fromSchema + " · " + x.from.Config.Name).Style(style.SingleLine(true))
+				ui.ScrollView().Style(style.MaxHeight(200), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium)).Children(func() {
+					ui.Column().Style(style.Padding(4)).Children(func() {
+						ui.For(func() []int {
+							x.tablesVer.Get()
+							idx := make([]int, len(x.tables))
+							for i := range x.tables {
+								idx[i] = i
+							}
+							return idx
+						}, func(i int) string { return x.tables[i].name }, func(i int) {
+							t := &x.tables[i]
+							ui.Row().Key("copy-"+t.name).Style(style.Gap(8), style.Padding(2, 6)).Children(func() {
+								ui.Checkbox(t.chosen, t.name).Disabled(x.running).Style(style.Grow(1), style.Shrink(1))
+								ui.Text(t.status).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+							})
 						})
+					})
+				})
+				ui.Form(func() {
+					x.target.fields(a, "Into", x.running.Get)
+					ui.Field("If the table exists", func() {
+						ui.Segmented(x.mode, "Stop", "Add the Rows", "Replace the Rows").Label("If the table exists").Disabled(x.running)
+					}).Description("A table that does not exist is made, its columns typed as the target holds their values. Each table copies in one transaction where the target has them.")
+				})
+				ui.DynamicOn(x.err.Get, func(msg string) {
+					if msg != "" {
+						ui.Text(msg).Style(style.TextColor(style.Palette.Danger)).Selectable()
 					}
 				})
-			})
-			ui.Form(c, func() {
-				x.target.fields(c, a, "Into", x.running)
-				ui.Field(c, "If the table exists", func() {
-					ui.Segmented(c, &x.mode, "Stop", "Add the Rows", "Replace the Rows").Label("If the table exists").Disabled(x.running)
-				}).Description("A table that does not exist is made, its columns typed as the target holds their values. Each table copies in one transaction where the target has them.")
-			})
-			if x.err != "" {
-				ui.Text(c, x.err).TextColor(th.Danger).Selectable()
-			}
-			ui.Row(c).Gap(8).Children(func() {
-				ui.Spacer(c)
-				widgets.DismissButton(c, x.running, x.done, x.cancel, func() { x.open = false })
-				if !x.done {
-					if widgets.Clicked(widgets.Appear(ui.PrimaryButton(c.Key("copy"), "Copy")), widgets.When(x.running, "The copy is running")) {
-						a.startCopy(x)
-					}
-				}
+				ui.Row().Style(style.Gap(8)).Children(func() {
+					ui.Spacer()
+					widgets.DismissButton(x.running, x.done, func() {
+						if x.cancel != nil {
+							x.cancel()
+						}
+					}, func() { x.open.Set(false) })
+					ui.Show(func() bool { return !x.done.Get() }, func() {
+						widgets.OnClick(widgets.Appear(ui.PrimaryButton("Copy").Key("copy")), func() string {
+							return widgets.When(x.running.Get(), "The copy is running")
+						}, func() { a.startCopy(x) })
+					})
+				})
 			})
 		})
 	})
-	x.dismiss.Keep(c, dlg, &x.open, x.inputs(a), x.running)
+	x.dismiss.Keep(x.open, func() any { return x.inputs(a) }, x.running.Peek)
 	return x.open
 }
 

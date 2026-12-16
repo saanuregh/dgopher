@@ -14,6 +14,7 @@ import (
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -150,22 +151,23 @@ func (a *App) filesConnection(p *project.Project) *connection.Conn {
 
 // dropZone takes files dropped anywhere on the window, and shows where
 // they would go while they are dragged over it.
-func (a *App) dropZone(c *ui.Context, root ui.Element) {
-	if files := root.DroppedFiles(); files != nil {
-		a.openDropped(files)
-	}
-	if root.FileDragOver() {
-		t := c.Theme()
-		ui.Overlay(c, func() {
-			ui.Column(c).Absolute().Left(12).Top(12).Right(12).Bottom(12).Center().Gap(6).
-				Radius(widgets.RadiusLarge).Border(2, t.Accent).BorderStyle(ui.BorderDashed).Background(widgets.TintSubtle(t.Accent)).PassThrough().
-				Children(func() {
-					// Each part passes the pointer too: a drop on one goes to
-					// the window, not to the overlay.
-					ui.Icon(c, widgets.IconDownload).FontSize(widgets.IconDisplay).TextColor(t.Accent).PassThrough()
-					ui.Text(c, "Drop to open").FontSize(widgets.TextTitle).Bold().PassThrough()
-					ui.Text(c, "SQLite or DuckDB databases, .sql scripts, CSV, Parquet or JSON files to query, Excel or XML files to import").TextColor(widgets.PaletteOf(c).Muted).PassThrough()
-				})
+func (a *App) dropZone(root ui.Element) {
+	over := ui.NewSignal(false)
+	root.OnFileDrop(a.openDropped).OnFileDragOver(over.Set)
+	ui.Show(over, func() {
+		ui.Overlay(func() {
+			ui.Column().Style(
+				s.Position(s.Absolute), s.Left(12), s.Top(12), s.Right(12), s.Bottom(12),
+				s.Align(s.Center), s.Justify(s.Center), s.Gap(6), s.Radius(widgets.RadiusLarge),
+				s.BorderWidth(2), s.BorderColor(s.Palette.Accent), s.BorderStyle(s.Dashed),
+				s.Background(widgets.TintSubtle(s.Palette.Accent)),
+			).PassThrough(true).Children(func() {
+				// Each part passes the pointer too: a drop on one goes to
+				// the window, not to the overlay.
+				ui.Icon(widgets.IconDownload).Style(s.FontSize(widgets.IconDisplay), s.TextColor(s.Palette.Accent)).PassThrough(true)
+				ui.Text("Drop to open").Style(s.FontSize(widgets.TextTitle), s.FontWeight(s.Bold)).PassThrough(true)
+				ui.Text("SQLite or DuckDB databases, .sql scripts, CSV, Parquet or JSON files to query, Excel or XML files to import").Style(s.TextColor(widgets.MutedColor())).PassThrough(true)
+			})
 		})
-	}
+	})
 }

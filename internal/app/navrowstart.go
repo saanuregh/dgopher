@@ -7,6 +7,7 @@ import (
 
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -108,41 +109,90 @@ func (n *navState) noteStart(note navNode, depth int) rowStart {
 // Connections, is a step brighter and heavier than a group inside a
 // connection, as Tables: the group reads as the connection's, where the
 // two alike read as one level.
-func navHeadingText(c *ui.Context, label string, section bool) ui.Element {
-	color, weight := widgets.PaletteOf(c).Muted, 600
+func navHeadingText(label string, section bool, chosen ...func() bool) ui.Element {
+	c := ui.Current()
+	weight := style.Weight(600)
 	if section {
-		color, weight = color.Mix(c.Theme().Text, 0.45), 700
+		weight = 700
 	}
-	return ui.Text(c, strings.ToUpper(label)).Label(label).SingleLine().Grow(1).
-		FontSize(widgets.TextMeta).FontWeight(weight).LetterSpacing(0.6).TextColor(color)
+	var isChosen func() bool
+	if len(chosen) > 0 {
+		isChosen = chosen[0]
+	}
+	color := func() style.Color {
+		if isChosen != nil && isChosen() {
+			return style.Palette.Text
+		}
+		col := widgets.PaletteFor(c).Muted
+		if section {
+			col = col.Mix(c.Theme().Text, 0.45)
+		}
+		return col
+	}
+	return ui.Text(strings.ToUpper(label)).Label(label).Style(
+		style.SingleLine(true),
+		style.Grow(1),
+		style.FontSize(widgets.TextMeta),
+		style.FontWeight(weight),
+		style.LetterSpacing(0.6),
+		style.TextColor(color),
+	)
 }
+
+var (
+	rowAddAnim = ui.Animate(&ui.Transition{
+		Opacity:   true,
+		Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut},
+	})
+	navArrowAnim = ui.Animate(&ui.Transition{
+		Pose:      true,
+		Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut},
+	})
+)
 
 // rowAdd is the button on a row that makes another of what the row holds,
-// as a query file under Queries or an editor on a database, and reports
-// its click. It has room of its own before the row's count and fades in
-// for the row pointed at or chosen, so the count keeps its place: one
-// taking the other's place flickered as the pointer crossed the rows.
-func rowAdd(c *ui.Context, row ui.Element, chosen bool, label string) bool {
-	add := widgets.IconButton(c, widgets.IconPlus, label).Padding(1)
-	shown := row.Hovered() || chosen
-	add.Opacity(add.Animate("shown", map[bool]float32{true: 1}[shown], 120*time.Millisecond))
-	return add.Clicked()
+// as a query file under Queries or an editor on a database. It has room of
+// its own before the row's count and fades in for the row pointed at or
+// chosen, so the count keeps its place: one taking the other's place
+// flickered as the pointer crossed the rows.
+func rowAdd(row ui.Element, chosen func() bool, label string, onClick func()) {
+	row.Group()
+	add := widgets.IconButton(widgets.IconPlus, label).Style(
+		style.Padding(1),
+		rowAddAnim,
+		style.Dynamic(func() style.Attr {
+			if chosen != nil && chosen() {
+				return style.Opacity(1)
+			}
+			return style.Of(style.Opacity(0), style.GroupHover(style.Opacity(1)))
+		}),
+	)
+	add.OnClick(onClick)
 }
 
-// quietHeading is what a heading in small capitals paints over the list's
-// tint of the chosen row while it is the one chosen, Transparent
-// otherwise: the sidebar's own color. The tint is made for an item; on a
-// heading in small capitals it shouts, so a chosen heading, of the files'
-// pane or a group of the database tree, shows by its brighter name, and
-// by its button where it has one.
-func (a *App) quietHeading(c *ui.Context, n navNode) ui.Color {
+func isQuietHeading(n navNode) bool {
 	switch n.kind {
 	case nodeConnections, nodeQueries, nodeDashboards, nodeModels, nodeBookmarks, nodeStorage, nodeFolder, nodeDocFolder:
-		if at, ok := a.nav.paneOf(n).chosen(); ok && at == n {
-			return widgets.PaletteOf(c).Sidebar
-		}
+		return true
 	}
-	return ui.Transparent
+	return false
+}
+
+// quietHeadingBg paints the sidebar's own color over the list's tint of the
+// chosen row while a small-capitals heading is the one chosen. The tint is
+// made for an item; on a heading in small capitals it shouts, so a chosen
+// heading shows by its brighter name and by its button where it has one.
+func (a *App) quietHeadingBg(n navNode, r ui.TreeRow) style.Attr {
+	if !isQuietHeading(n) {
+		return style.Attr{}
+	}
+	c := ui.Current()
+	return style.Background(func() style.Color {
+		if r.Selected() {
+			return widgets.PaletteFor(c).Sidebar
+		}
+		return style.Transparent
+	})
 }
 
 // navStart builds the start of a row, before what navRow shows of n: the
@@ -152,27 +202,27 @@ func (a *App) quietHeading(c *ui.Context, n navNode) ui.Color {
 // no room for an arrow and starts under its parent's name, which under a
 // heading is after the arrow's room; a connection that does not open
 // keeps the room, to line up with those that do.
-func (a *App) navStart(c *ui.Context, n navNode) {
-	r := a.nav.start
+func (a *App) navStart(n navNode, r ui.TreeRow, files bool) {
 	var at rowStart
 	switch {
-	case a.nav.startFiles:
+	case files:
 	case n.kind == nodeInfo:
-		at = a.nav.noteStart(n, r.Depth)
+		at = a.nav.noteStart(n, r.Depth())
 	default:
 		at = rowStart{heads: navHeads(n), underHead: n.kind == nodeItem}
 	}
-	depth := r.Depth - at.heads
-	indent := ui.Box(c).Width(navInset + float32(depth)*navIndent).Height(navRowHeight).Shrink(0)
-	quiet := a.quietHeading(c, n)
-	if quiet != ui.Transparent {
-		indent.Background(quiet)
-	}
+	depth := max(0, r.Depth()-at.heads)
+	indent := ui.Box().Style(
+		style.Width(navInset+float32(depth)*navIndent),
+		style.Height(navRowHeight),
+		style.NoShrink(true),
+		a.quietHeadingBg(n, r),
+	)
 	if depth > 0 && !inFilesPane(n) && n.projectDir == "" {
 		// A faint line down from each arrow above, through the rows it
 		// indents: in a catalog levels deep, what is in what reads at a
 		// glance. The files' pane is one level, and needs none.
-		line := c.Theme().Text.Alpha(0.09)
+		line := style.Palette.Text.Alpha(0.09)
 		indent.Draw(func(p *ui.Painter, rect ui.Rect) {
 			for d := range depth {
 				x := rect.X + navInset + float32(d)*navIndent + navArrow/2
@@ -181,21 +231,34 @@ func (a *App) navStart(c *ui.Context, n navNode) {
 		})
 	}
 	switch {
-	case r.Branch:
-		arrow := r.Arrow().Size(navArrow, navRowHeight).Shrink(0).Center()
-		if quiet != ui.Transparent {
-			arrow.Background(quiet)
-		}
-		turn := arrow.Animate("open", map[bool]float32{true: 90}[r.Open], 150*time.Millisecond)
+	case r.HasChildren():
+		arrow := r.Arrow().Style(
+			style.Width(navArrow),
+			style.Height(navRowHeight),
+			style.NoShrink(true),
+			style.Align(style.Center),
+			style.Justify(style.Center),
+			a.quietHeadingBg(n, r),
+		)
 		arrow.Children(func() {
-			ui.Icon(c, widgets.IconChevronRight).FontSize(widgets.IconSmall).TextColor(widgets.PaletteOf(c).Muted).Rotate(turn)
+			ui.Icon(widgets.IconChevronRight).Style(
+				style.FontSize(widgets.IconSmall),
+				style.TextColor(widgets.MutedColor()),
+				navArrowAnim,
+				style.Rotate(func() float32 {
+					if r.Expanded() {
+						return 90
+					}
+					return 0
+				}),
+			)
 		})
 	case at.underHead, a.besideFolders(n):
-		ui.Box(c).Width(navArrow).Shrink(0)
+		ui.Box().Style(style.Width(navArrow), style.NoShrink(true))
 	case n.kind == nodeQueryFile, n.kind == nodeDashboard, n.kind == nodeModel, n.kind == nodeColumn, n.kind == nodeInfo, n.kind == nodeDocIndex:
-		ui.Box(c).Width(4).Shrink(0)
+		ui.Box().Style(style.Width(4), style.NoShrink(true))
 	default:
-		ui.Box(c).Width(navArrow).Shrink(0)
+		ui.Box().Style(style.Width(navArrow), style.NoShrink(true))
 	}
 }
 

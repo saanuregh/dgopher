@@ -11,6 +11,7 @@ import (
 
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
+	"dgopher/internal/testutil"
 	"dgopher/internal/ui/host/hosttest"
 
 	"github.com/egoist/mygo/ui"
@@ -26,9 +27,9 @@ func TestLiveChat(t *testing.T) {
 		t.Run(provider, func(t *testing.T) {
 			h := hosttest.NewFakeHost(t)
 			cn := h.AddConn(db.Config{ID: "lite", Name: "warehouse-lite", Engine: db.SQLite, Database: ":memory:"})
-			tab := New(h, &fakeEditor{cn: cn, ctx: EditorContext{File: "q.sql", Text: "SELECT 1;"}}, provider, t.TempDir())
+			tab := New(h, &fakeEditor{cn: cn, ctx: ui.NewSignal(EditorContext{File: "q.sql", Text: "SELECT 1;"})}, provider, t.TempDir())
 			h.AddTab(chatTab{tab})
-			tt := ui.NewTester(h.View, 760, 760)
+			tt := testutil.NewTester(t, h.View, 760, 760)
 			h.Connect(cn, nil)
 			for cn.Status != connection.StatusConnected {
 				tt.Frame()
@@ -43,14 +44,14 @@ func TestLiveChat(t *testing.T) {
 				for time.Now().Before(deadline) {
 					tt.Frame()
 					time.Sleep(50 * time.Millisecond)
-					if tab.startErr != "" {
-						t.Fatal(tab.startErr)
+					if err := tab.startErr.Peek(); err != "" {
+						t.Fatal(err)
 					}
 					if !tab.Busy() && len(tab.sent) == 0 && len(tab.waiting) == 0 && tab.sess != nil && strings.Contains(transcriptText(tab), want) {
 						return
 					}
 				}
-				t.Fatalf("no answer with %q: %q, notices %v", want, transcriptText(tab), tab.notices)
+				t.Fatalf("no answer with %q: %q, notices %v", want, transcriptText(tab), tab.notices.Peek())
 			}
 			tab.Send("Call the list_connections tool, then reply with the name of the only connection and nothing else.")
 			answered("warehouse-lite")
@@ -65,7 +66,7 @@ func TestLiveChat(t *testing.T) {
 					t.Logf("tool call %s %s", it.Tool.Name, it.Status)
 				}
 			}
-			t.Logf("model %q, cost $%.4f", tab.model, tab.cost)
+			t.Logf("model %q, cost $%.4f", tab.model.Peek(), tab.cost.Peek())
 			tab.Close()
 		})
 	}

@@ -20,15 +20,15 @@ func TestMaintenanceOnProduction(t *testing.T) {
 	cfg := testutil.PGConfig()
 	cfg.Env = db.Production
 	cn := addConn(a, cfg)
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	connectNow(t, a, tt, cn)
 	r, _ := db.SQL(db.Postgres)
 	cmds := r.MaintenanceCommands(db.QualifiedName(cn.DB().Dialect, "shop", "orders"))
 	vacuum := cmds[slices.IndexFunc(cmds, func(m db.MaintenanceCommand) bool { return m.Label == "Vacuum and Analyze" })]
 	a.runInEditor(cn, "", vacuum.SQL)
-	testutil.WaitFor(t, tt, "the confirmation", func() bool { return a.confirm != nil })
-	a.confirm.OnConfirm()
-	a.confirm = nil
+	testutil.WaitFor(t, tt, "the confirmation", func() bool { return a.confirm.Peek() != nil })
+	a.confirm.Peek().OnConfirm()
+	a.confirm.Clear()
 	q := a.ActiveTab().(*query.Tab)
 	testutil.WaitFor(t, tt, "the vacuum", func() bool { return !q.Running && testutil.HasTextContaining(tt, "VACUUM ·") })
 	if testutil.HasTextContaining(tt, "transaction block") || q.Tx != db.TxNone {
@@ -43,7 +43,7 @@ func TestNavigatorItems(t *testing.T) {
 	testutil.Integration(t)
 	a := newTestApp(t)
 	cn := addConn(a, testutil.PGConfig())
-	tt := testutil.NewTester(a.view, 1200, 900)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 900)
 	connectNow(t, a, tt, cn)
 	mustExec(t, cn.DB(), "DROP SCHEMA IF EXISTS it_nav CASCADE", "CREATE SCHEMA it_nav",
 		"CREATE FUNCTION it_nav.twice(a int) RETURNS int LANGUAGE sql AS 'SELECT a * 2'",

@@ -11,6 +11,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,29 +20,31 @@ type usersTab struct {
 	a    *App
 	conn *connection.Conn
 
-	accounts []db.Account
-	sel      int // the account chosen, -1 for none
-	selName  string
-	privs    []db.Privilege
-	loading  bool
-	err      string
+	accounts    []db.Account
+	accountsVer *ui.Signal[uint64]
+	sel         *ui.Signal[int] // the account chosen, -1 for none
+	selName     string
+	privs       []db.Privilege
+	privsVer    *ui.Signal[uint64]
+	loading     *ui.Signal[bool]
+	err         *ui.Signal[string]
 	// form is the dialog making or changing an account, nil when none.
-	form *accountForm
+	form *ui.Signal[*accountForm]
 }
 
 // accountForm is a dialog of the Users tab, by what it does.
 type accountForm struct {
-	open    bool
+	open    *ui.Signal[bool]
 	kind    accountFormKind
 	account db.Account // the account it changes
 
-	name, host         string
-	password, repeated string
-	createDB, create   bool // a new user may create databases, roles
-	privileges         map[string]bool
-	schema, table      string
-	role               string
-	err                string
+	name, host         *ui.Signal[string]
+	password, repeated *ui.Signal[string]
+	createDB, create   *ui.Signal[bool] // a new user may create databases, roles
+	privileges         map[string]*ui.Signal[bool]
+	schema, table      *ui.Signal[string]
+	role               *ui.Signal[string]
+	err                *ui.Signal[string]
 	dismiss            widgets.DismissGuard
 }
 
@@ -50,7 +53,7 @@ type accountForm struct {
 func (f *accountForm) inputs() any {
 	var granted []string
 	for p, on := range f.privileges {
-		if on {
+		if on.Peek() {
 			granted = append(granted, p)
 		}
 	}
@@ -59,7 +62,7 @@ func (f *accountForm) inputs() any {
 		name, host, password, repeated, schema, table, role string
 		createDB, create                                    bool
 		granted                                             []string
-	}{f.name, f.host, f.password, f.repeated, f.schema, f.table, f.role, f.createDB, f.create, granted}
+	}{f.name.Peek(), f.host.Peek(), f.password.Peek(), f.repeated.Peek(), f.schema.Peek(), f.table.Peek(), f.role.Peek(), f.createDB.Peek(), f.create.Peek(), granted}
 }
 
 type accountFormKind int
@@ -73,7 +76,16 @@ const (
 )
 
 func newUsersTab(a *App, cn *connection.Conn) *usersTab {
-	t := &usersTab{a: a, conn: cn, sel: -1}
+	t := &usersTab{
+		a:           a,
+		conn:        cn,
+		accountsVer: ui.NewSignal[uint64](0),
+		sel:         ui.NewSignal(-1),
+		privsVer:    ui.NewSignal[uint64](0),
+		loading:     ui.NewSignal(false),
+		err:         ui.NewSignal(""),
+		form:        ui.NewSignal[*accountForm](nil),
+	}
 	t.refresh()
 	return t
 }
@@ -105,22 +117,24 @@ func (a *App) openUsers(cn *connection.Conn) {
 // refresh reads the accounts again, and the chosen one's privileges.
 func (t *usersTab) refresh() {
 	pool := t.conn.DB()
-	if pool == nil || t.loading {
+	if pool == nil || t.loading.Peek() {
 		return
 	}
-	t.loading = true
-	host.BackgroundResetOnPanic(t.a, func() { t.loading = false }, func() func() {
+	t.loading.Set(true)
+	host.BackgroundResetOnPanic(t.a, func() { t.loading.Set(false) }, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		accounts, err := db.ListAccounts(ctx, pool.Dialect, pool.SQL)
 		return func() {
-			t.loading = false
+			t.loading.Set(false)
 			if err != nil {
-				t.err = err.Error()
+				t.err.Set(err.Error())
 				return
 			}
-			t.err, t.accounts = "", accounts
-			t.sel = slices.IndexFunc(accounts, func(a db.Account) bool { return a.Label() == t.selName })
+			t.err.Set("")
+			t.accounts = accounts
+			t.accountsVer.Set(t.accountsVer.Peek() + 1)
+			t.sel.Set(slices.IndexFunc(accounts, func(a db.Account) bool { return a.Label() == t.selName }))
 			t.loadPrivileges()
 		}
 	})
@@ -129,23 +143,27 @@ func (t *usersTab) refresh() {
 // loadPrivileges reads what the chosen account may do.
 func (t *usersTab) loadPrivileges() {
 	t.privs = nil
-	if t.sel < 0 {
+	t.privsVer.Set(t.privsVer.Peek() + 1)
+	sel := t.sel.Peek()
+	if sel < 0 || sel >= len(t.accounts) {
 		return
 	}
-	pool, acc := t.conn.DB(), t.accounts[t.sel]
+	pool, acc := t.conn.DB(), t.accounts[sel]
 	t.a.Background(func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		privs, err := db.AccountPrivileges(ctx, pool.Dialect, pool.SQL, acc)
 		return func() {
-			if t.sel < 0 || t.accounts[t.sel].Label() != acc.Label() {
+			cur := t.sel.Peek()
+			if cur < 0 || cur >= len(t.accounts) || t.accounts[cur].Label() != acc.Label() {
 				return // another account is chosen now
 			}
 			if err != nil {
-				t.err = err.Error()
+				t.err.Set(err.Error())
 				return
 			}
 			t.privs = privs
+			t.privsVer.Set(t.privsVer.Peek() + 1)
 		}
 	})
 }
@@ -164,133 +182,178 @@ func (t *usersTab) apply(title string, stmts []string) {
 	})
 }
 
-func (t *usersTab) View(c *ui.Context) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	ui.Column(c).Grow(1).Children(func() {
-		widgets.Bar(c, "Users", func() {
-			widgets.BarTitle(c, func() {
-				ui.Icon(c, widgets.IconUsers).TextColor(pal.Muted).FontSize(widgets.IconMedium)
-				ui.Text(c, "Users and roles").Bold()
-				ui.Text(c, fmt.Sprintf("%d", len(t.accounts))).FontSize(widgets.TextSmall).TextColor(pal.Muted)
+func (t *usersTab) View() {
+	ui.Column().Style(s.Grow(1)).Children(func() {
+		widgets.Bar("Users", func() {
+			widgets.BarTitle(func() {
+				ui.Icon(widgets.IconUsers).Style(s.TextColor(widgets.MutedColor()), s.FontSize(widgets.IconMedium))
+				ui.Text("Users and roles").Style(s.FontWeight(s.Bold))
+				ui.Text(func() string {
+					t.accountsVer.Get()
+					return fmt.Sprintf("%d", len(t.accounts))
+				}).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 			})
-			ui.Spacer(c)
-			if ui.Button(c, "New User…").Clicked() {
+			ui.Spacer()
+			ui.Button("New User…").OnClick(func() {
 				t.openForm(formNewUser)
-			}
-			if ui.Button(c, "New Role…").Clicked() {
+			})
+			ui.Button("New Role…").OnClick(func() {
 				t.openForm(formNewRole)
-			}
-			if widgets.ToolButton(c, widgets.IconRefresh, "Refresh", "Read the users again").Clicked() {
-				t.refresh()
+			})
+			widgets.ToolButton(widgets.IconRefresh, "Refresh", "Read the users again").OnClick(t.refresh)
+		})
+		ui.DynamicOn(t.err.Get, func(msg string) {
+			if msg != "" {
+				ui.Text(msg).Style(s.TextColor(s.Palette.Danger), s.Padding(10)).Selectable()
 			}
 		})
-		if t.err != "" {
-			ui.Text(c, t.err).TextColor(th.Danger).Padding(10).Selectable()
-		}
-		ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
-			ui.Scroll(c).Width(280).BorderWidth(0, 1, 0, 0).BorderColor(th.Border).Children(func() {
-				ui.Column(c).Padding(6).Gap(2).Children(func() {
-					for i, acc := range t.accounts {
-						t.accountRow(c, i, acc)
-					}
+		ui.Row().Style(s.Grow(1), s.Align(s.Stretch)).Children(func() {
+			ui.ScrollView().Style(s.Width(280), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 1, 0, 0)).Children(func() {
+				ui.DynamicOn(t.accountsVer.Get, func(uint64) {
+					ui.Column().Style(s.Padding(6), s.Gap(2)).Children(func() {
+						for i, acc := range t.accounts {
+							t.accountRow(i, acc)
+						}
+					})
 				})
 			})
-			ui.Column(c).Grow(1).Children(func() {
-				if t.sel < 0 {
-					ui.Text(c, "Choose a user or a role.").TextColor(pal.Muted).Padding(16)
-					return
-				}
-				t.accountView(c, t.accounts[t.sel])
+			ui.Column().Style(s.Grow(1)).Children(func() {
+				ui.DynamicOn(func() struct {
+					sel int
+					ver uint64
+				} {
+					return struct {
+						sel int
+						ver uint64
+					}{t.sel.Get(), t.accountsVer.Get()}
+				}, func(st struct {
+					sel int
+					ver uint64
+				}) {
+					if st.sel < 0 || st.sel >= len(t.accounts) {
+						ui.Text("Choose a user or a role.").Style(s.TextColor(widgets.MutedColor()), s.Padding(16))
+						return
+					}
+					t.accountView(t.accounts[st.sel])
+				})
 			})
 		})
 	})
-	if t.form != nil {
-		t.formView(c)
-	}
+	ui.DynamicOn(t.form.Get, func(f *accountForm) {
+		if f != nil {
+			t.formView(f)
+		}
+	})
 }
 
-func (t *usersTab) accountRow(c *ui.Context, i int, acc db.Account) {
-	pal := widgets.PaletteOf(c)
-	row := widgets.RowButton(c.Key("account-"+acc.Label()), acc.Label(), i == t.sel)
+func (t *usersTab) accountRow(i int, acc db.Account) {
+	row := widgets.RowButton(acc.Label(), func() bool { return i == t.sel.Get() }).Key("account-" + acc.Label())
 	row.Children(func() {
 		icon := widgets.IconUser
 		if acc.Role {
 			icon = widgets.IconUsers
 		}
-		ui.Icon(c, icon).FontSize(widgets.IconMedium).TextColor(pal.Muted)
-		ui.Text(c, acc.Label()).SingleLine().Grow(1).Shrink(1)
+		ui.Icon(icon).Style(s.FontSize(widgets.IconMedium), s.TextColor(widgets.MutedColor()))
+		ui.Text(acc.Label()).Style(s.SingleLine(true), s.Grow(1), s.Shrink(1))
 		if acc.Role {
-			ui.Text(c, "role").FontSize(widgets.TextMeta).TextColor(pal.Muted)
+			ui.Text("role").Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 		}
 	})
-	if row.Clicked() && i != t.sel {
-		t.sel, t.selName = i, acc.Label()
-		t.loadPrivileges()
-	}
+	row.OnClick(func() {
+		if i != t.sel.Peek() {
+			t.selName = acc.Label()
+			t.sel.Set(i)
+			t.loadPrivileges()
+		}
+	})
 }
 
 // accountView shows an account: what it is, the roles it belongs to, and
 // what it may do, each privilege with the means to take it back.
-func (t *usersTab) accountView(c *ui.Context, acc db.Account) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
+func (t *usersTab) accountView(acc db.Account) {
 	d := t.conn.DB().Dialect
-	ui.Row(c).Padding(widgets.PadSectionY, widgets.PadSectionX).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
-		ui.Text(c, acc.Label()).FontSize(widgets.TextTitle).Bold().Grow(1).Shrink(1)
-		if !acc.Role && ui.Button(c, "Change Password…").Clicked() {
-			t.openForm(formPassword)
+	ui.Row().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(8), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Text(acc.Label()).Style(s.FontSize(widgets.TextTitle), s.FontWeight(s.Bold), s.Grow(1), s.Shrink(1))
+		if !acc.Role {
+			ui.Button("Change Password…").OnClick(func() {
+				t.openForm(formPassword)
+			})
 		}
-		if ui.Button(c, "Grant…").Clicked() {
+		ui.Button("Grant…").OnClick(func() {
 			t.openForm(formGrant)
-		}
-		if ui.Button(c, "Add to Role…").Clicked() {
+		})
+		ui.Button("Add to Role…").OnClick(func() {
 			t.openForm(formJoinRole)
-		}
-		if ui.Button(c, "Drop…").Clicked() {
+		})
+		ui.Button("Drop…").OnClick(func() {
 			t.apply("Drop "+acc.Label(), db.DropAccountSQL(d, acc))
-		}
+		})
 	})
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(12, 16).Gap(10).Children(func() {
+	ui.ScrollView().Style(s.Grow(1)).Children(func() {
+		ui.Column().Style(s.Padding(12, 16), s.Gap(10)).Children(func() {
 			if len(acc.Attributes) > 0 {
-				ui.Text(c, strings.Join(acc.Attributes, " · ")).TextColor(pal.Muted)
+				ui.Text(strings.Join(acc.Attributes, " · ")).Style(s.TextColor(widgets.MutedColor()))
 			}
 			if len(acc.MemberOf) > 0 {
-				ui.Text(c, "Member of "+strings.Join(acc.MemberOf, ", "))
+				ui.Text("Member of " + strings.Join(acc.MemberOf, ", "))
 			}
-			ui.Text(c, "Privileges").Bold()
+			ui.Text("Privileges").Style(s.FontWeight(s.Bold))
 			if r, ok := db.SQL(t.conn.Config.Engine); ok && r.AccountForm().PrivilegesNote != "" {
-				ui.Text(c, r.AccountForm().PrivilegesNote).FontSize(widgets.TextSmall).TextColor(pal.Muted)
+				ui.Text(r.AccountForm().PrivilegesNote).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 			}
-			if len(t.privs) == 0 {
-				ui.Text(c, "None.").TextColor(pal.Muted)
-			}
-			for i, p := range t.privs {
-				ui.Row(c.Key(fmt.Sprint("priv-", i))).Gap(8).Children(func() {
-					ui.Text(c, p.Text).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Grow(1).Shrink(1).Selectable()
-					if p.Revoke != "" && ui.Button(c, "Revoke").Label("Revoke "+p.Text).Clicked() {
-						t.apply("Revoke from "+acc.Label(), []string{p.Revoke})
-					}
-				})
-			}
+			ui.DynamicOn(t.privsVer.Get, func(uint64) {
+				if len(t.privs) == 0 {
+					ui.Text("None.").Style(s.TextColor(widgets.MutedColor()))
+					return
+				}
+				for i, p := range t.privs {
+					p := p
+					ui.Row().Key(fmt.Sprint("priv-", i)).Style(s.Gap(8)).Children(func() {
+						ui.Text(p.Text).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.Grow(1), s.Shrink(1)).Selectable()
+						if p.Revoke != "" {
+							ui.Button("Revoke").Label("Revoke " + p.Text).OnClick(func() {
+								t.apply("Revoke from "+acc.Label(), []string{p.Revoke})
+							})
+						}
+					})
+				}
+			})
 		})
 	})
 }
 
 func (t *usersTab) openForm(kind accountFormKind) {
-	f := &accountForm{open: true, kind: kind, privileges: map[string]bool{"SELECT": true}, host: "%"}
-	if t.sel >= 0 {
-		f.account = t.accounts[t.sel]
+	f := &accountForm{
+		open:       ui.NewSignal(true),
+		kind:       kind,
+		name:       ui.NewSignal(""),
+		host:       ui.NewSignal("%"),
+		password:   ui.NewSignal(""),
+		repeated:   ui.NewSignal(""),
+		createDB:   ui.NewSignal(false),
+		create:     ui.NewSignal(false),
+		privileges: map[string]*ui.Signal[bool]{"SELECT": ui.NewSignal(true)},
+		schema:     ui.NewSignal(t.conn.DefaultSchema),
+		table:      ui.NewSignal(""),
+		role:       ui.NewSignal(""),
+		err:        ui.NewSignal(""),
 	}
-	f.schema = t.conn.DefaultSchema
-	t.form = f
+	if sel := t.sel.Peek(); sel >= 0 && sel < len(t.accounts) {
+		f.account = t.accounts[sel]
+	}
+	if kind == formJoinRole {
+		for _, acc := range t.accounts {
+			if acc.Role && acc.Label() != f.account.Label() {
+				f.role.Set(acc.Label())
+				break
+			}
+		}
+	}
+	t.form.Set(f)
 }
 
 // formView shows the form open: what it asks depends on what it does.
-func (t *usersTab) formView(c *ui.Context) {
-	f := t.form
-	th := c.Theme()
+func (t *usersTab) formView(f *accountForm) {
 	e := t.conn.Config.Engine
 	fields := db.AccountFormFields{GrantTargetLabel: "Database"}
 	var privileges []string
@@ -300,38 +363,52 @@ func (t *usersTab) formView(c *ui.Context) {
 	titles := map[accountFormKind]string{formNewUser: "New User", formNewRole: "New Role",
 		formPassword: "Change the Password of " + f.account.Label(), formGrant: "Grant to " + f.account.Label(),
 		formJoinRole: "Add " + f.account.Label() + " to a Role"}
-	dlg := widgets.Modal(c, &f.open, widgets.DialogMedium, func() {
-		ui.Column(c).Gap(12).Children(func() {
-			widgets.DialogTitle(c, titles[f.kind])
-			ui.Form(c, func() {
+	widgets.Modal(f.open, widgets.DialogMedium, func() {
+		ui.Column().Style(s.Gap(12)).Children(func() {
+			widgets.DialogTitle(titles[f.kind])
+			ui.Form(func() {
 				switch f.kind {
 				case formNewUser, formNewRole:
-					ui.Field(c, "Name", func() { ui.TextInput(c, &f.name).AutoFocus() })
+					ui.Field("Name", func() {
+						ui.TextInput(f.name).AutoFocus()
+					})
 					if fields.Host && (f.kind == formNewUser || !fields.RoleWithoutHost) {
-						ui.Field(c, "Host", func() { ui.TextInput(c, &f.host) }).Description("Where it may connect from: % for anywhere.")
+						ui.Field("Host", func() {
+							ui.TextInput(f.host)
+						}).Description("Where it may connect from: % for anywhere.")
 					}
 					if f.kind == formNewUser {
-						t.passwordFields(c, f)
+						t.passwordFields(f)
 						if fields.CreateOptions {
-							ui.Field(c, "", func() { ui.Checkbox(c, &f.createDB, "May create databases") })
-							ui.Field(c, "", func() { ui.Checkbox(c, &f.create, "May create roles") })
+							ui.Field("", func() {
+								ui.Checkbox(f.createDB, "May create databases")
+							})
+							ui.Field("", func() {
+								ui.Checkbox(f.create, "May create roles")
+							})
 						}
 					}
 				case formPassword:
-					t.passwordFields(c, f)
+					t.passwordFields(f)
 				case formGrant:
-					ui.Field(c, "Privileges", func() {
-						ui.Row(c).Gap(10).Wrap().Children(func() {
+					ui.Field("Privileges", func() {
+						ui.Row().Style(s.Gap(10), s.Wrap(true)).Children(func() {
 							for _, p := range privileges {
-								on := f.privileges[p]
-								if ui.Checkbox(c, &on, p).Changed() {
-									f.privileges[p] = on
+								sig := f.privileges[p]
+								if sig == nil {
+									sig = ui.NewSignal(false)
+									f.privileges[p] = sig
 								}
+								ui.Checkbox(sig, p)
 							}
 						})
 					})
-					ui.Field(c, fields.GrantTargetLabel, func() { ui.TextInput(c, &f.schema).Font(widgets.MonoFont) })
-					ui.Field(c, "Table", func() { ui.TextInput(c, &f.table).Font(widgets.MonoFont).Placeholder("every table") })
+					ui.Field(fields.GrantTargetLabel, func() {
+						ui.TextInput(f.schema).Style(s.Font(widgets.MonoFont))
+					})
+					ui.Field("Table", func() {
+						ui.TextInput(f.table).Placeholder("every table").Style(s.Font(widgets.MonoFont))
+					})
 				case formJoinRole:
 					var roles []string
 					for _, acc := range t.accounts {
@@ -340,41 +417,46 @@ func (t *usersTab) formView(c *ui.Context) {
 						}
 					}
 					if len(roles) == 0 {
-						ui.Text(c, "There is no role yet: make one with New Role.")
+						ui.Text("There is no role yet: make one with New Role.")
 						break
 					}
-					if f.role == "" {
-						f.role = roles[0]
-					}
-					ui.Field(c, "Role", func() { ui.Select(c, &f.role, roles).Label("Role") })
+					ui.Field("Role", func() {
+						ui.Select(f.role, roles).Label("Role")
+					})
 				}
 			})
-			if f.err != "" {
-				ui.Text(c, f.err).TextColor(th.Danger)
-			}
-			if widgets.DialogFooter(c, &f.open, "Continue", false) {
-				t.submit(f)
-			}
+			ui.DynamicOn(f.err.Get, func(msg string) {
+				if msg != "" {
+					ui.Text(msg).Style(s.TextColor(s.Palette.Danger))
+				}
+			})
+			widgets.DialogFooter(f.open, "Continue", func() { t.submit(f) })
 		})
 	})
-	f.dismiss.Keep(c, dlg, &f.open, f.inputs(), false)
-	if !f.open && t.form == f {
-		t.form = nil
-	}
+	f.dismiss.Keep(f.open, f.inputs, nil)
+	ui.Watch(f.open.Get, func(open, _ bool) {
+		if !open && !f.open.Peek() && t.form.Peek() == f {
+			t.form.Set(nil)
+		}
+	})
 }
 
-func (t *usersTab) passwordFields(c *ui.Context, f *accountForm) {
-	ui.Field(c, "Password", func() { ui.TextInput(c, &f.password).Password() })
-	ui.Field(c, "Again", func() { ui.TextInput(c, &f.repeated).Password() })
+func (t *usersTab) passwordFields(f *accountForm) {
+	ui.Field("Password", func() {
+		ui.TextInput(f.password).Password(true)
+	})
+	ui.Field("Again", func() {
+		ui.TextInput(f.repeated).Password(true)
+	})
 }
 
 // submit turns the form into statements, which apply confirms and runs.
 func (t *usersTab) submit(f *accountForm) {
 	d := t.conn.DB().Dialect
 	r, isSQL := db.SQL(d.Engine())
-	f.err = ""
-	if (f.kind == formNewUser || f.kind == formPassword) && f.password != f.repeated {
-		f.err = "The passwords differ."
+	f.err.Set("")
+	if (f.kind == formNewUser || f.kind == formPassword) && f.password.Peek() != f.repeated.Peek() {
+		f.err.Set("The passwords differ.")
 		return
 	}
 	var title string
@@ -382,24 +464,24 @@ func (t *usersTab) submit(f *accountForm) {
 	var err error
 	switch f.kind {
 	case formNewUser, formNewRole:
-		name := strings.TrimSpace(f.name)
+		name := strings.TrimSpace(f.name.Peek())
 		if name == "" {
-			f.err = "Name it."
+			f.err.Set("Name it.")
 			return
 		}
 		acc := db.Account{Name: name, Role: f.kind == formNewRole}
 		if isSQL {
 			if form := r.AccountForm(); form.Host && (f.kind == formNewUser || !form.RoleWithoutHost) {
-				acc.Host = strings.TrimSpace(f.host)
+				acc.Host = strings.TrimSpace(f.host.Peek())
 			}
 		}
 		var stmt string
-		stmt, err = db.CreateAccountSQL(d, db.NewAccount{Account: acc, Password: f.password, CreateDB: f.createDB, CreateRole: f.create})
+		stmt, err = db.CreateAccountSQL(d, db.NewAccount{Account: acc, Password: f.password.Peek(), CreateDB: f.createDB.Peek(), CreateRole: f.create.Peek()})
 		title, stmts = "Create "+acc.Label(), []string{stmt}
 		t.selName = acc.Label()
 	case formPassword:
 		var stmt string
-		stmt, err = db.PasswordSQL(d, f.account, f.password)
+		stmt, err = db.PasswordSQL(d, f.account, f.password.Peek())
 		title, stmts = "Change the password of "+f.account.Label(), []string{stmt}
 	case formGrant:
 		var privs []string
@@ -408,25 +490,27 @@ func (t *usersTab) submit(f *accountForm) {
 			offered = r.Privileges()
 		}
 		for _, p := range offered {
-			if f.privileges[p] {
+			if sig := f.privileges[p]; sig != nil && sig.Peek() {
 				privs = append(privs, p)
 			}
 		}
-		stmts, err = db.GrantSQL(d, privs, strings.TrimSpace(f.schema), strings.TrimSpace(f.table), f.account)
+		stmts, err = db.GrantSQL(d, privs, strings.TrimSpace(f.schema.Peek()), strings.TrimSpace(f.table.Peek()), f.account)
 		title = "Grant to " + f.account.Label()
 	case formJoinRole:
-		i := slices.IndexFunc(t.accounts, func(a db.Account) bool { return a.Label() == f.role })
+		role := f.role.Peek()
+		i := slices.IndexFunc(t.accounts, func(a db.Account) bool { return a.Label() == role })
 		if i < 0 {
-			f.err = "Choose the role."
+			f.err.Set("Choose the role.")
 			return
 		}
-		title, stmts = "Add "+f.account.Label()+" to "+f.role, []string{db.GrantRoleSQL(d, t.accounts[i], f.account)}
+		title, stmts = "Add "+f.account.Label()+" to "+role, []string{db.GrantRoleSQL(d, t.accounts[i], f.account)}
 	}
 	if err != nil {
-		f.err = err.Error()
+		f.err.Set(err.Error())
 		return
 	}
-	f.open = false
+	f.dismiss.AllowClose()
+	f.open.Set(false)
 	t.apply(title, stmts)
 }
 

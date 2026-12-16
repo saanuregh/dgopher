@@ -15,6 +15,7 @@ import (
 // order, through its quick filter, without hidden columns or rows marked
 // for deletion, with pending changes, and formulas guarded.
 func TestSpreadsheetFileIsTheGridShown(t *testing.T) {
+	ui.TakeTurn(t)
 	was := spreadsheetDir
 	spreadsheetDir = t.TempDir()
 	t.Cleanup(func() { spreadsheetDir = was })
@@ -25,10 +26,10 @@ func TestSpreadsheetFileIsTheGridShown(t *testing.T) {
 		Rows: [][]any{{int64(1), "=1+1", "s"}, {int64(2), "bob", "s"}, {int64(3), "carl", "s"}, {int64(4), "zed", "s"}},
 	}
 	g.hidden = map[int]bool{2: true}
-	g.sort = []ui.SortOrder{{Column: colID(0), Descending: true}}
+	g.sortSig.Set([]ui.SortOrder{{Column: colID(0), Descending: true}})
 	g.edits.deleted[1] = true
 	g.setValue(src, 2, 1, db.Typed("carla"))
-	g.Filter = "carl" // the quick filter matches the rows read
+	g.Filter.Set("carl") // the quick filter matches the rows read
 	path, n, err := g.spreadsheetFile(src)
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +38,7 @@ func TestSpreadsheetFileIsTheGridShown(t *testing.T) {
 	if want := "id,name\n3,carla\n"; string(data) != want || n != 1 {
 		t.Fatalf("%d rows: %q, want %q", n, data, want)
 	}
-	g.Filter = ""
+	g.Filter.Set("")
 	path, _, err = g.spreadsheetFile(src)
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +64,7 @@ func TestOldSpreadsheetFilesRemoved(t *testing.T) {
 	day := time.Now().Add(-25 * time.Hour)
 	os.Chtimes(old, day, day)
 	os.Chtimes(other, day, day)
-	g, src := editableGrid()
+	g, src := editableGrid(t)
 	if _, _, err := g.spreadsheetFile(src); err != nil {
 		t.Fatal(err)
 	}

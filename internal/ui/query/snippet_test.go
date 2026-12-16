@@ -41,7 +41,7 @@ func TestSnippetAndFunctionCompletion(t *testing.T) {
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	cn.Project.Snippets = []project.Snippet{{Name: "Recent", Keyword: "recent", SQL: "SELECT * FROM ${1:t} ORDER BY ${2:id} DESC LIMIT ${3:10};"}}
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.view, 1000, 700)
 	q := newEditor(t, a, tt, cn, "")
 	tt.Type("recen")
 	testutil.WaitFor(t, tt, "the snippet", func() bool {
@@ -99,7 +99,7 @@ func TestSnippetFieldsWithMultibyte(t *testing.T) {
 	t.Parallel()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.view, 1000, 700)
 	q := newEditor(t, a, tt, cn, "-- 日本\n")
 	q.InsertSnippet("SELECT '${1:é}' AS ${2:名前}, '🎉' FROM ${3:t};$0")
 	tt.Frame()

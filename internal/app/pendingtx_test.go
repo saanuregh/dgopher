@@ -64,7 +64,7 @@ func TestTxLogSharedInside(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	owner := newAppEditor(t, a, tt, cn, "CREATE TABLE t (a INT);\n\nBEGIN;\n\nINSERT INTO t VALUES (1);\n\nCOMMIT;")
 	runAt(t, tt, owner, "CREATE", query.RunStatement)
 	runAt(t, tt, owner, "BEGIN", query.RunStatement)
@@ -135,7 +135,7 @@ func TestPendingTxShowsTransactions(t *testing.T) {
 func TestPendingTxEmpty(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	pendingTab(t, a, tt)
 	if !testutil.HasTextContaining(tt, "No open transactions") {
 		t.Fatalf("no empty state: %q", tt.Texts())
@@ -147,13 +147,13 @@ func TestPendingTxEmpty(t *testing.T) {
 func TestPendingTxOpensOnce(t *testing.T) {
 	t.Parallel()
 	a, tt, _, _ := txApp(t, 0)
-	n := a.current.tabs().Len()
+	n := a.focusedWindow().tabs().Len()
 	a.openPendingTx()
 	tt.Frame()
 	a.openPendingTx()
 	tt.Frame()
-	if a.current.tabs().Len() != n+1 {
-		t.Fatalf("tabs %d, want %d", a.current.tabs().Len(), n+1)
+	if a.focusedWindow().tabs().Len() != n+1 {
+		t.Fatalf("tabs %d, want %d", a.focusedWindow().tabs().Len(), n+1)
 	}
 	if a.menuAction(keymap.PendingTransactions) == nil {
 		t.Fatal("no menu action for the command")
@@ -179,7 +179,7 @@ func TestPendingTxRollbackKey(t *testing.T) {
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Key(0, ui.KeyR) // several, one on production: no question
 	tt.Frame()
-	if p := a.ActiveTab().(*pendingTxTab); p.ask != nil {
+	if p := a.ActiveTab().(*pendingTxTab); p.ask.Peek() != nil {
 		t.Fatal("a rollback asked")
 	}
 	testutil.WaitFor(t, tt, "the rollbacks", func() bool { return !q.OpenTx() && len(a.openTxTabs()) == 0 })
@@ -195,7 +195,7 @@ func TestPendingTxProductionAsks(t *testing.T) {
 	p := pendingTab(t, a, tt)
 	tt.Key(0, ui.KeyC)
 	tt.Frame()
-	if p.ask == nil || !testutil.HasTextContaining(tt, "Commit 1 transaction on production?") {
+	if p.ask.Peek() == nil || !testutil.HasTextContaining(tt, "Commit 1 transaction on production?") {
 		t.Fatalf("no question: %q", tt.Texts())
 	}
 	if err := tt.Click("Cancel"); err != nil {
@@ -219,7 +219,7 @@ func TestPendingTxSeveralAsk(t *testing.T) {
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Key(0, ui.KeyC)
 	tt.Frame()
-	if p.ask == nil || !testutil.HasTextContaining(tt, "Commit 2 transactions?") {
+	if p.ask.Peek() == nil || !testutil.HasTextContaining(tt, "Commit 2 transactions?") {
 		t.Fatalf("no question: %q", tt.Texts())
 	}
 	tt.Key(ui.Cmd, ui.KeyEnter)
@@ -233,7 +233,7 @@ func TestPendingTxAbortedRefusesCommit(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	q := newAppEditor(t, a, tt, cn, "CREATE TABLE t (a INT PRIMARY KEY);\n\nBEGIN;\n\nINSERT INTO t VALUES (1);\n\nINSERT INTO t VALUES (1);")
 	runAt(t, tt, q, "CREATE", query.RunStatement)
 	runAt(t, tt, q, "BEGIN", query.RunStatement)
@@ -301,8 +301,8 @@ func TestPendingTxClosedTabEnds(t *testing.T) {
 	a, tt, q, _ := txApp(t, 0)
 	p := pendingTab(t, a, tt)
 	a.closeTabOf(q)
-	r := a.closing
-	r.open = false
+	r := a.closing.Peek()
+	r.open.Set(false)
 	r.onClose()
 	testutil.WaitFor(t, tt, "the editor to close", func() bool { return !p.present[q] })
 	tt.Frame()
@@ -341,7 +341,7 @@ func TestPendingTxSharedKeepsInsidersWhenEnded(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	owner := newAppEditor(t, a, tt, cn, "CREATE TABLE t (a INT);\n\nBEGIN;\n\nINSERT INTO t VALUES (1);")
 	runAt(t, tt, owner, "CREATE", query.RunStatement)
 	runAt(t, tt, owner, "BEGIN", query.RunStatement)
@@ -353,7 +353,7 @@ func TestPendingTxSharedKeepsInsidersWhenEnded(t *testing.T) {
 	if stmts, changed := row.counts(); stmts != 2 || changed != 3 {
 		t.Fatalf("open: %d statements, %d changed", stmts, changed)
 	}
-	p.cursor = row
+	p.cursor.Set(row)
 	tt.Key(0, ui.KeyC)
 	testutil.WaitFor(t, tt, "the commit", func() bool { return row.ended == "committed" })
 	tt.Frame()
@@ -370,9 +370,9 @@ func TestPendingTxIdleRollbackNamed(t *testing.T) {
 	t.Parallel()
 	a, tt, q, _ := txApp(t, 13)
 	p := pendingTab(t, a, tt)
-	testutil.WaitFor(t, tt, "the warning", func() bool { return a.idleWarn != nil })
-	a.idleWarn.open = false
-	a.idleWarn.deadline = a.now
+	testutil.WaitFor(t, tt, "the warning", func() bool { return a.idleWarn.Peek() != nil })
+	a.idleWarn.Peek().deadline = a.Now()
+	a.txKick.Set(a.txKick.Peek() + 1)
 	testutil.WaitFor(t, tt, "the rollback", func() bool { return !q.OpenTx() })
 	tt.Frame()
 	if row := pendingRowOf(p, q); row == nil || row.ended != "rolled back (idle)" {
@@ -390,6 +390,7 @@ func TestIndicatorShowsRisk(t *testing.T) {
 		t.Fatalf("PROD on a development transaction: %q", tt.Texts())
 	}
 	q.Conn.Config.Env = db.Production
+	q.Conn.Changed()
 	tt.Frame()
 	if !testutil.HasTextContaining(tt, "1 open transaction · PROD") {
 		t.Fatalf("no production mark: %q", tt.Texts())
@@ -397,7 +398,7 @@ func TestIndicatorShowsRisk(t *testing.T) {
 
 	b := newTestApp(t)
 	cn := addConn(b, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tb := testutil.NewTester(b.view, 1000, 700)
+	tb := testutil.NewTester(t, b.viewMain, 1000, 700)
 	d := newAppEditor(t, b, tb, cn, "CREATE TABLE t (a INT PRIMARY KEY);\n\nBEGIN;\n\nINSERT INTO t VALUES (1);\n\nINSERT INTO t VALUES (1);")
 	runAt(t, tb, d, "CREATE", query.RunStatement)
 	runAt(t, tb, d, "BEGIN", query.RunStatement)

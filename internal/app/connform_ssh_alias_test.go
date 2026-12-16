@@ -46,6 +46,7 @@ func aliasSheet(t *testing.T) (*App, *ui.Tester, *connForm) {
 	sshAliases(t, strings.ReplaceAll(aliasConfig, "/keys/work_ed25519", key))
 	a, tt, f := openOnConnectSheet(t, db.Postgres)
 	f.cfg.SSH.Enabled = true
+	f.sync()
 	tt.Frame()
 	return a, tt, f
 }
@@ -77,6 +78,7 @@ func TestAliasMenuListsHosts(t *testing.T) {
 func TestAliasFromLineAndPlaceholders(t *testing.T) {
 	a, tt, f := aliasSheet(t)
 	f.cfg.SSH.Host = "bastion"
+	f.sync()
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-sheet-ssh-alias")
 	if !tt.HasText("From ~/.ssh/config: 10.0.4.7 · key " + aliasKey + " · through deploy@jump.corp.example.com") {
@@ -95,6 +97,7 @@ func TestAliasFromLineAndPlaceholders(t *testing.T) {
 func TestTypedFieldWinsNote(t *testing.T) {
 	_, tt, f := aliasSheet(t)
 	f.cfg.SSH.Host, f.cfg.SSH.User = "bastion", "admin"
+	f.sync()
 	tt.Frame()
 	if !tt.HasText("The file says deploy") {
 		t.Errorf("no note: %q", tt.Texts())
@@ -104,6 +107,7 @@ func TestTypedFieldWinsNote(t *testing.T) {
 func TestProxyCommandAliasFieldError(t *testing.T) {
 	a, tt, f := aliasSheet(t)
 	f.cfg.SSH.Host, f.cfg.SSH.User = "legacy", "u"
+	f.sync()
 	cfg := f.config()
 	err := f.checkConnForm(a, &cfg)
 	if err == nil || fieldOf(err) != fieldSSHHost || err.Error() != "legacy uses ProxyCommand, which DGopher does not run" {
@@ -117,11 +121,13 @@ func TestProxyCommandAliasFieldError(t *testing.T) {
 func TestDotlessTypoNote(t *testing.T) {
 	_, tt, f := aliasSheet(t)
 	f.cfg.SSH.Host = "bastoin"
+	f.sync()
 	tt.Frame()
 	if !tt.HasText("Not in ~/.ssh/config: used as a host name.") {
 		t.Errorf("no note: %q", tt.Texts())
 	}
 	f.cfg.SSH.Host = "bastion.example.com"
+	f.sync()
 	tt.Frame()
 	if tt.HasText("Not in ~/.ssh/config: used as a host name.") {
 		t.Error("a host name with a dot has the note")

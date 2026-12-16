@@ -17,7 +17,7 @@ func TestTableEditing(t *testing.T) {
 	testutil.SeedPostgres(t)
 	a := NewFakeHost(t)
 	cn := a.AddConn(testutil.PGConfig())
-	tt := testutil.NewTester(a.View, 1360, 860)
+	tt := testutil.NewTester(t, a.View, 1360, 860)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	connection.LoadObjects(a, cn, "", "shop")
@@ -37,7 +37,7 @@ func TestTableEditing(t *testing.T) {
 	// Change a name, add a row, delete a row.
 	tb.view.grid.setValue(&tb.view.src, 0, 1, db.Typed("Renamed customer"))
 	tb.view.grid.addRow(&tb.view.src)
-	tb.view.grid.editing = nil
+	tb.view.grid.setEditing(nil)
 	tb.view.grid.edits.inserted[0][1] = db.Typed("Brand new")
 	tb.view.grid.edits.inserted[0][2] = db.Typed("new@example.com")
 	tb.view.grid.edits.deleted[5] = true
@@ -72,10 +72,10 @@ func TestTableEditing(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("inserted rows %d", n)
 	}
-	tb.Page = PageStructure
+	tb.Page.Set(PageStructure)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "table-structure")
-	tb.Page = PageDDL
+	tb.Page.Set(PageDDL)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "table-ddl")
 }
@@ -90,7 +90,7 @@ func TestEditStructureReadOnly(t *testing.T) {
 	testutil.WaitFor(t, tt, "the structure", func() bool { return tb.columns != nil && tt.HasText("The connection is read-only.") })
 	tb.editStructure()
 	tt.Frame()
-	if tb.design != nil || tb.readingDesign {
+	if tb.design.Peek() != nil || tb.readingDesign.Peek() {
 		t.Fatal("a read-only table is edited")
 	}
 }
@@ -106,7 +106,7 @@ func TestTableTabEditStructure(t *testing.T) {
 	if err := tt.Click("Edit Structure"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the form", func() bool { return tb.design != nil })
+	testutil.WaitFor(t, tt, "the form", func() bool { return tb.design.Peek() != nil })
 	if err := tt.Click("Add Column"); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestForeignKeyNavigation(t *testing.T) {
 	testutil.SeedPostgres(t)
 	a := NewFakeHost(t)
 	cn := a.AddConn(testutil.PGConfig())
-	tt := testutil.NewTester(a.View, 1360, 760)
+	tt := testutil.NewTester(t, a.View, 1360, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "shop", Name: "orders", Kind: db.KindTable, Rows: -1}, PageData)
@@ -167,7 +167,7 @@ func TestApplyInsideOpenTransaction(t *testing.T) {
 	cfg := testutil.PGConfig()
 	cfg.Env = db.Production
 	cn := a.AddConn(cfg)
-	tt := testutil.NewTester(a.View, 1360, 760)
+	tt := testutil.NewTester(t, a.View, 1360, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "shop", Name: "customers", Kind: db.KindTable, Rows: -1}, PageData)
@@ -215,16 +215,16 @@ func TestFailedTableDropsFocusWant(t *testing.T) {
 	t.Parallel()
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.View, 1000, 700)
+	tt := testutil.NewTester(t, a.View, 1000, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "missing", Kind: db.KindTable, Rows: -1}, PageData)
 	tb := a.Tabs[0].(*TableTab)
 	testutil.WaitFor(t, tt, "the error", func() bool { return tb.view.err != "" })
-	*a.FocusWant() = host.FocusEditor
+	a.RequestFocus(host.FocusEditor)
 	tt.Frame()
 	tt.Frame()
-	if want := *a.FocusWant(); want != host.FocusNone {
+	if want := a.FocusRequest().Target; want != host.FocusNone {
 		t.Fatalf("focus still wanted: %q", want)
 	}
 }
@@ -237,7 +237,7 @@ func TestDuckDBApplyInsideTxRefused(t *testing.T) {
 	t.Parallel()
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:", Commit: db.CommitManual})
-	tt := testutil.NewTester(a.View, 1200, 700)
+	tt := testutil.NewTester(t, a.View, 1200, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, s := range []string{"CREATE TABLE n (id INTEGER PRIMARY KEY, label TEXT)", "INSERT INTO n VALUES (1, 'one'), (2, 'two')"} {
@@ -312,7 +312,7 @@ func TestStoppedEndTxReadsTxAgain(t *testing.T) {
 	t.Parallel()
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:", Commit: db.CommitManual})
-	tt := testutil.NewTester(a.View, 1200, 700)
+	tt := testutil.NewTester(t, a.View, 1200, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, s := range []string{"CREATE TABLE n (id INTEGER PRIMARY KEY, label TEXT)", "INSERT INTO n VALUES (1, 'one')"} {
@@ -337,12 +337,12 @@ func TestStoppedEndTxReadsTxAgain(t *testing.T) {
 	}
 	// As a Commit that stopped on a panic leaves the tab.
 	var told error
-	tb.ending = true
+	tb.ending.Set(true)
 	tb.Times().Then = func(err error) { told = err }
 	tb.setTx(db.TxNone, db.TxNone)
 	tb.endTxStopped()
-	if !errors.Is(told, host.ErrTxEndStopped) || tb.Times().Then != nil || tb.ending {
-		t.Fatalf("told %v, then kept %v, ending %v", told, tb.Times().Then != nil, tb.ending)
+	if !errors.Is(told, host.ErrTxEndStopped) || tb.Times().Then != nil || tb.ending.Peek() {
+		t.Fatalf("told %v, then kept %v, ending %v", told, tb.Times().Then != nil, tb.ending.Peek())
 	}
 	testutil.WaitFor(t, tt, "the transaction read again", func() bool { return tb.Tx == db.TxOpen })
 	tb.endTx(false)
@@ -355,7 +355,7 @@ func TestTableTabFollowsConnectionID(t *testing.T) {
 	t.Parallel()
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := testutil.NewTester(a.View, 1200, 700)
+	tt := testutil.NewTester(t, a.View, 1200, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, s := range []string{"CREATE TABLE n (id INTEGER PRIMARY KEY, note TEXT)", "INSERT INTO n VALUES (1, 'kept')"} {
@@ -387,7 +387,7 @@ func TestDDLView(t *testing.T) {
 	a, tt, cn := designHost(t)
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}, PageDDL)
 	tb := a.Tabs[0].(*TableTab)
-	testutil.WaitFor(t, tt, "the definition", func() bool { return tb.ddl != "" })
+	testutil.WaitFor(t, tt, "the definition", func() bool { return tb.ddl.Peek() != "" })
 	tt.Frame()
 	testutil.Snapshot(t, tt, "table-ddl-sqlite")
 	if area := &tb.ddlArea; area.Label != "Definition" || !area.ReadOnly || area.Dialect != db.LexDialect(db.SQLite) {
@@ -408,7 +408,7 @@ func TestTableEndTxClosedSkipsReload(t *testing.T) {
 	t.Parallel()
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:", Commit: db.CommitManual})
-	tt := testutil.NewTester(a.View, 1200, 700)
+	tt := testutil.NewTester(t, a.View, 1200, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, s := range []string{"CREATE TABLE n (id INTEGER PRIMARY KEY, label TEXT)", "INSERT INTO n VALUES (1, 'one')"} {
@@ -440,7 +440,7 @@ func TestTableEndTxClosedSkipsReload(t *testing.T) {
 		tb.Close()
 		cn.Store = nil
 	})
-	testutil.WaitFor(t, tt, "commit and close", func() bool { return finished && !tb.ending })
+	testutil.WaitFor(t, tt, "commit and close", func() bool { return finished && !tb.ending.Peek() })
 	// Pump extra frames to confirm no reload or error fires after close.
 	for range 5 {
 		tt.Frame()

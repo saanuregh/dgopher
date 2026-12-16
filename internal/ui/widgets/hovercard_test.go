@@ -4,8 +4,10 @@ import (
 	"testing"
 	"time"
 
+	"dgopher/internal/testutil"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,22 +15,23 @@ import (
 // a Copy button and an Open button; opened counts Open's clicks.
 func cardTester(t *testing.T, opened *int) *ui.Tester {
 	t.Helper()
-	return ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Padding(40).Gap(4).AlignItems(ui.Start).Children(func() {
+	return testutil.NewTester(t, func() {
+		ui.Column().Style(style.Padding(40), style.Gap(4), style.Align(style.Start)).Children(func() {
 			for _, name := range []string{"alpha", "beta"} {
-				row := ui.Text(c.Key(name), name).Padding(4)
-				widgets.HoverCard(c, row, widgets.CardSidebar, "row:"+name, widgets.CardOptions{Place: widgets.PlaceRight}, func(c *ui.Context, card *widgets.Card) {
-					card.Header(c, widgets.IconTable, widgets.ToneTable, "card of "+name, "")
-					card.Columns(c, []widgets.CardColumn{{Name: "id", Type: "bigint", Key: true}, {Name: "note", Type: "text"}}, widgets.ColumnsOptions{})
-					card.Actions(c, func(a *widgets.CardActions) {
-						a.Copy(c, "Copy Name", name)
-						if a.Button(c, "Open", "") {
+				name := name
+				row := ui.Text(name).Key(name).Style(style.Padding(4))
+				widgets.HoverCard(row, widgets.CardSidebar, "row:"+name, widgets.CardOptions{Place: widgets.PlaceRight}, func(card *widgets.Card) {
+					card.Header(widgets.IconTable, widgets.ToneTable, "card of "+name, "")
+					card.Columns([]widgets.CardColumn{{Name: "id", Type: "bigint", Key: true}, {Name: "note", Type: "text"}}, widgets.ColumnsOptions{})
+					card.Actions(func(a *widgets.CardActions) {
+						a.Copy("Copy Name", name)
+						a.Button("Open", "", func() {
 							*opened++
-						}
+						})
 					})
 				})
 			}
-			widgets.FinishCards(c)
+			widgets.HoverCardHost()
 		})
 	}, 800, 500)
 }
@@ -39,7 +42,7 @@ func moveTo(t *testing.T, tt *ui.Tester, s string) {
 	if !ok {
 		t.Fatalf("no %q: %q", s, tt.Texts())
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 }
 
@@ -47,6 +50,7 @@ func moveTo(t *testing.T, tt *ui.Tester, s string) {
 func TestHoverCardOpensAfterRest(t *testing.T) {
 	var opened int
 	tt := cardTester(t, &opened)
+	tt.Frame()
 	moveTo(t, tt, "alpha")
 	if tt.HasText("card of alpha") {
 		t.Fatal("the card opened at once")
@@ -62,6 +66,7 @@ func TestHoverCardOpensAfterRest(t *testing.T) {
 func TestHoverCardWarm(t *testing.T) {
 	var opened int
 	tt := cardTester(t, &opened)
+	tt.Frame()
 	moveTo(t, tt, "alpha")
 	tt.Advance(widgets.DefaultHoverDelay)
 	tt.Frame()
@@ -76,6 +81,7 @@ func TestHoverCardWarm(t *testing.T) {
 func TestHoverCardStaysInside(t *testing.T) {
 	var opened int
 	tt := cardTester(t, &opened)
+	tt.Frame()
 	moveTo(t, tt, "alpha")
 	tt.Advance(widgets.DefaultHoverDelay)
 	tt.Frame()
@@ -105,10 +111,11 @@ func TestHoverCardStaysInside(t *testing.T) {
 func TestHoverCardCloses(t *testing.T) {
 	var opened int
 	tt := cardTester(t, &opened)
+	tt.Frame()
 	moveTo(t, tt, "alpha")
 	tt.Advance(widgets.DefaultHoverDelay)
 	tt.Frame()
-	tt.Move(5, 480)
+	tt.MoveTo(ui.Point{X: 5, Y: 480})
 	tt.Frame()
 	if !tt.HasText("card of alpha") {
 		t.Fatal("closed with no grace")
@@ -132,15 +139,16 @@ func TestHoverCardCloses(t *testing.T) {
 func TestHoverCardPin(t *testing.T) {
 	var opened int
 	tt := cardTester(t, &opened)
+	tt.Frame()
 	moveTo(t, tt, "alpha")
 	tt.Advance(widgets.DefaultHoverDelay)
 	tt.Frame()
 	// The pin is the header's last button, at the card's right end: the
 	// card starts 40 DIPs before its name, past the icon.
 	r, _ := tt.Find("card of alpha")
-	pin := func() { tt.ClickAt(r.X-40+widgets.CardWidth-22, r.Y+r.H/2); tt.Frame() }
+	pin := func() { tt.ClickAt(ui.Point{X: r.X - 40 + widgets.CardWidth - 22, Y: r.Y + r.H/2}); tt.Frame() }
 	pin()
-	tt.Move(5, 480)
+	tt.MoveTo(ui.Point{X: 5, Y: 480})
 	tt.Advance(2 * time.Second)
 	tt.Frame()
 	if !tt.HasText("card of alpha") {
@@ -156,26 +164,24 @@ func TestHoverCardPin(t *testing.T) {
 // A card asked for, as by a menu's Show Card, opens at once and stays
 // with the pointer away, until Escape or a press outside it.
 func TestShowCard(t *testing.T) {
-	var opened int
-	var ask bool
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Padding(40).Gap(4).AlignItems(ui.Start).Children(func() {
-			row := ui.Text(c, "alpha").Padding(4)
-			if ask {
-				widgets.ShowCard(c, "row:alpha")
-				ask = false
-			}
-			widgets.HoverCard(c, row, widgets.CardSidebar, "row:alpha", widgets.CardOptions{Place: widgets.PlaceRight}, func(c *ui.Context, card *widgets.Card) {
-				card.Header(c, widgets.IconTable, widgets.ToneTable, "card of alpha", "")
+	tt := testutil.NewTester(t, func() {
+		ui.Column().Style(style.Padding(40), style.Gap(4), style.Align(style.Start)).Children(func() {
+			row := ui.Text("alpha").Style(style.Padding(4))
+			widgets.HoverCard(row, widgets.CardSidebar, "row:alpha", widgets.CardOptions{Place: widgets.PlaceRight}, func(card *widgets.Card) {
+				card.Header(widgets.IconTable, widgets.ToneTable, "card of alpha", "")
 			})
-			ui.Text(c, "elsewhere").Padding(4)
+			ui.Button("Show").OnClick(func() {
+				widgets.ShowCard("row:alpha")
+			})
+			ui.Text("elsewhere").Style(style.Padding(4))
 		})
-		widgets.FinishCards(c)
+		widgets.HoverCardHost()
 	}, 800, 500)
-	_ = opened
-	tt.Move(5, 480)
-	ask = true
 	tt.Frame()
+	if err := tt.Click("Show"); err != nil {
+		t.Fatal(err)
+	}
+	tt.MoveTo(ui.Point{X: 5, Y: 480})
 	tt.Frame()
 	if !tt.HasText("card of alpha") {
 		t.Fatalf("not shown at once: %q", tt.Texts())
@@ -190,8 +196,9 @@ func TestShowCard(t *testing.T) {
 	if tt.HasText("card of alpha") {
 		t.Fatal("Escape left it open")
 	}
-	ask = true
-	tt.Frame()
+	if err := tt.Click("Show"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
 	if err := tt.Click("elsewhere"); err != nil {
 		t.Fatal(err)
@@ -207,17 +214,18 @@ func TestShowCard(t *testing.T) {
 func TestHoverCardStaysInWindow(t *testing.T) {
 	const height = 300
 	for _, place := range []widgets.CardPlace{widgets.PlaceBelow, widgets.PlaceRight} {
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Grow(1).Padding(8).Children(func() {
-				ui.Spacer(c)
-				row := ui.Text(c.Key("low"), "low").Padding(4)
-				widgets.HoverCard(c, row, widgets.CardSidebar, "row:low", widgets.CardOptions{Place: place}, func(c *ui.Context, card *widgets.Card) {
-					card.Header(c, widgets.IconTable, widgets.ToneTable, "card of low", "")
-					card.Columns(c, []widgets.CardColumn{{Name: "a", Type: "int"}, {Name: "b", Type: "int"}, {Name: "c", Type: "int"}, {Name: "d", Type: "int"}}, widgets.ColumnsOptions{})
+		tt := testutil.NewTester(t, func() {
+			ui.Column().Style(style.Grow(1), style.Padding(8)).Children(func() {
+				ui.Spacer()
+				row := ui.Text("low").Key("low").Style(style.Padding(4))
+				widgets.HoverCard(row, widgets.CardSidebar, "row:low", widgets.CardOptions{Place: place}, func(card *widgets.Card) {
+					card.Header(widgets.IconTable, widgets.ToneTable, "card of low", "")
+					card.Columns([]widgets.CardColumn{{Name: "a", Type: "int"}, {Name: "b", Type: "int"}, {Name: "c", Type: "int"}, {Name: "d", Type: "int"}}, widgets.ColumnsOptions{})
 				})
-				widgets.FinishCards(c)
+				widgets.HoverCardHost()
 			})
 		}, 800, height)
+		tt.Frame()
 		moveTo(t, tt, "low")
 		tt.Advance(widgets.DefaultHoverDelay)
 		tt.Frame()

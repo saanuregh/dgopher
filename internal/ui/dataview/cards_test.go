@@ -10,6 +10,7 @@ import (
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -35,17 +36,16 @@ func cardConn(h *FakeHost) (*connection.Conn, db.Object) {
 }
 
 // hoverTester shows "orders" with the card build fills.
-func hoverTester(t *testing.T, build func(c *ui.Context, card *widgets.Card)) *ui.Tester {
+func hoverTester(t *testing.T, build func(card *widgets.Card)) *ui.Tester {
 	t.Helper()
-	tt := testutil.NewTester(func(c *ui.Context) {
-		ui.Column(c).Padding(20).AlignItems(ui.Start).Children(func() {
-			name := ui.Text(c, "orders").Padding(4)
-			widgets.HoverCard(c, name, widgets.CardSidebar, "orders", widgets.CardOptions{Place: widgets.PlaceBelow}, build)
+	tt := testutil.NewTester(t, func() {
+		ui.Column().Style(style.Padding(20), style.Align(style.Start)).Children(func() {
+			name := ui.Text("orders").Style(style.Padding(4))
+			widgets.HoverCard(name, widgets.CardSidebar, "orders", widgets.CardOptions{Place: widgets.PlaceBelow}, build)
 		})
-		widgets.FinishCards(c)
 	}, 900, 700)
 	r, _ := tt.Find("orders")
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	tt.Advance(widgets.DefaultHoverDelay)
 	tt.Frame()
@@ -58,7 +58,7 @@ func TestTableCardShowsFacts(t *testing.T) {
 	t.Parallel()
 	h := NewFakeHost(t)
 	cn, obj := cardConn(h)
-	tt := hoverTester(t, func(c *ui.Context, card *widgets.Card) { TableCard(c, card, h, cn, "", obj, TableCardOptions{}) })
+	tt := hoverTester(t, func(card *widgets.Card) { TableCard(card, h, cn, "", obj, TableCardOptions{}) })
 	for _, s := range []string{"Table", "≈ 12k rows (estimate)", "3.0 MB", "One row per checkout.", "id", "customer_id", "→ customers", "refunds", "Open Data", "Structure"} {
 		if !tt.HasText(s) && !hasPart(tt, s) {
 			t.Errorf("no %q in %q", s, tt.Texts())
@@ -82,8 +82,8 @@ func TestTableCardInsertColumn(t *testing.T) {
 	h := NewFakeHost(t)
 	cn, obj := cardConn(h)
 	var inserted []string
-	tt := hoverTester(t, func(c *ui.Context, card *widgets.Card) {
-		TableCard(c, card, h, cn, "", obj, TableCardOptions{Insert: func(col string) { inserted = append(inserted, col) }})
+	tt := hoverTester(t, func(card *widgets.Card) {
+		TableCard(card, h, cn, "", obj, TableCardOptions{Insert: func(col string) { inserted = append(inserted, col) }})
 	})
 	if err := tt.Click("status"); err != nil {
 		t.Fatal(err)
@@ -99,8 +99,8 @@ func TestTableCardNewQuery(t *testing.T) {
 	t.Parallel()
 	h := NewFakeHost(t)
 	cn, obj := cardConn(h)
-	tt := hoverTester(t, func(c *ui.Context, card *widgets.Card) {
-		TableCard(c, card, h, cn, "", obj, TableCardOptions{NewQuery: true})
+	tt := hoverTester(t, func(card *widgets.Card) {
+		TableCard(card, h, cn, "", obj, TableCardOptions{NewQuery: true})
 	})
 	if err := tt.Click("New Query"); err != nil {
 		t.Fatal(err)
@@ -117,8 +117,8 @@ func TestColumnCardPills(t *testing.T) {
 	h := NewFakeHost(t)
 	cn, _ := cardConn(h)
 	col := db.Column{Name: "customer_id", Type: "bigint", Comment: "The buyer."}
-	tt := hoverTester(t, func(c *ui.Context, card *widgets.Card) {
-		ColumnCard(c, card, h, cn, "", "main", "orders", col, ColumnCardOptions{})
+	tt := hoverTester(t, func(card *widgets.Card) {
+		ColumnCard(card, h, cn, "", "main", "orders", col, ColumnCardOptions{})
 	})
 	for _, s := range []string{"customer_id", "bigint", "NOT NULL", "→ customers.id", "The buyer."} {
 		if !tt.HasText(s) {

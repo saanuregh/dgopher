@@ -1,8 +1,12 @@
 package app
 
 import (
+	"slices"
+
+	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/project"
+	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
@@ -82,32 +86,122 @@ type navNode struct {
 	under string
 }
 
-// navFiles is the navigator's pane of the projects' files, under the
-// database tree: a tree of its own, with its own chosen row.
-type navFiles struct {
-	tree ui.OutlineState[navNode]
-	row  int
-	// chose is the row chosen as the last frame ended (navState.chose).
-	chose int
+// flatNavRow is one visible row of a navigator pane, with its depth in the
+// tree.
+type flatNavRow struct {
+	node  navNode
+	depth int
+}
+
+// navPane is one of the navigator's two trees with its expanded set, chosen
+// node, and last flattened rows.
+type navPane struct {
+	open *ui.Set[navNode]
+	sel  *ui.Signal[navNode]
+	// rows are the visible rows in tree order as last computed; rowsVer
+	// increments whenever rows changes.
+	rows    []flatNavRow
+	rowsVer *ui.Signal[uint64]
+	// chose is the node chosen when skipNotes last ran, which a choice moved
+	// from.
+	chose navNode
+	// tree is the currently mounted ui.TreeElement when the sidebar is shown.
+	tree *ui.TreeElement[navNode, navNode]
+}
+
+func (p *navPane) init() {
+	p.open = ui.NewSet[navNode]()
+	p.sel = ui.NewSignal(navNode{})
+	p.rowsVer = ui.NewSignal[uint64](0)
+}
+
+// Rows returns the number of visible rows in the pane.
+func (p *navPane) Rows() int { return len(p.rows) }
+
+// Item returns the node at row index i.
+func (p *navPane) Item(i int) navNode { return p.rows[i].node }
+
+// Depth returns the tree depth of row index i.
+func (p *navPane) Depth(i int) int { return p.rows[i].depth }
+
+// indexOf returns the row index of target in the pane's current rows, or -1.
+func (p *navPane) indexOf(target navNode) int {
+	for i, r := range p.rows {
+		if r.node == target {
+			return i
+		}
+	}
+	return -1
+}
+
+// chosen is the pane's chosen node, if it is currently visible.
+func (p *navPane) chosen() (navNode, bool) {
+	if p.rowsVer != nil {
+		p.rowsVer.Get()
+	}
+	if p.sel == nil {
+		return navNode{}, false
+	}
+	n := p.sel.Get()
+	if n == (navNode{}) || p.indexOf(n) < 0 {
+		return navNode{}, false
+	}
+	return n, true
+}
+
+// selectNode selects target and scrolls it into view if present in the pane's
+// current rows, returning true when found.
+func (p *navPane) selectNode(target navNode) bool {
+	i := p.indexOf(target)
+	if i < 0 {
+		return false
+	}
+	p.sel.Set(target)
+	if p.tree != nil {
+		p.tree.ScrollTo(i, 0)
+	}
+	return true
+}
+
+// selectIndex selects row i (or clears selection when i < 0) and scrolls it
+// into view.
+func (p *navPane) selectIndex(i int) {
+	if i < 0 || i >= len(p.rows) {
+		p.sel.Set(navNode{})
+		return
+	}
+	p.sel.Set(p.rows[i].node)
+	if p.tree != nil {
+		p.tree.ScrollTo(i, 0)
+	}
+}
+
+// setRows updates the pane's flattened rows and bumps rowsVer when changed.
+func (p *navPane) setRows(rows []flatNavRow) bool {
+	if slices.Equal(p.rows, rows) {
+		return false
+	}
+	p.rows = rows
+	p.rowsVer.Set(p.rowsVer.Peek() + 1)
+	return true
 }
 
 // navState is the navigator: the tree of the connections and what their
-// databases hold (tree, row, chose), and above it the pane of the
-// projects' files (files). A node is in one of the two by its kind.
+// databases hold (tree), and above it the pane of the projects' files (files).
+// A node is in one of the two by its kind.
 type navState struct {
-	tree ui.OutlineState[navNode]
-	row  int
-	// files is the pane of the projects' files, and inFiles whether it,
-	// not the database tree, had the keys last; sideH is the height the
-	// two shared as last drawn.
-	files   navFiles
-	inFiles bool
-	sideH   float32
-	// start is the row an outline is building, as the outline tells it
-	// before the row builds: how deep, and whether it opens (navStart).
-	start ui.OutlineRow
+	tree  navPane
+	files navPane
+	// inFiles is whether the files pane, not the database tree, had the keys
+	// last; inFilesSig mirrors it for reactive styling.
+	inFiles    bool
+	inFilesSig *ui.Signal[bool]
+	// sideH is the height the two panes share as last laid out, and above is
+	// the files pane's reactive height passed to SplitVertical.
+	sideH *ui.Signal[float32]
+	above *ui.Signal[float32]
 	// notes are where the notes of the database tree start, read from
-	// its rows once in a frame that shows one (noteStart).
+	// its rows once when rows change (noteStart).
 	notes     map[noteAt]rowStart
 	notesRead bool
 	// shown is the tab in front the navigator last followed; reveal is
@@ -118,51 +212,54 @@ type navState struct {
 	opened map[navNode]bool
 	// openRevealed is the node to open once revealed, as a bookmark's.
 	openRevealed *navNode
-	// chose is the row chosen as the last frame ended, which a choice
-	// moved from.
-	chose int
 	// filter is the text typed in the navigator's box, and needle what
 	// the tree last took of it, in lower case; openBefore are the nodes
 	// open before the filter, which clearing it opens again, and
 	// pickMatch asks for the first match to be chosen once the tree
 	// shows the filter's rows (navfilter.go).
-	filter, needle string
-	openBefore     []navNode
-	pickMatch      bool
-	// holds says, for the frame, whether a node holds a match (navHolds).
+	filter     *ui.Signal[string]
+	needle     string
+	needleSig  *ui.Signal[string]
+	openBefore []navNode
+	pickMatch  bool
+	// holds says, during a pass, whether a node holds a match (navHolds).
 	holds map[navNode]bool
-	// hasKeys is whether the tree had the focus as it was last drawn.
-	hasKeys bool
+	// hasKeys is whether either tree currently has focus.
+	hasKeys      bool
+	treeFocused  bool
+	filesFocused bool
 	// memory is the memory the app uses, as the sidebar's foot shows it.
 	memory memoryUse
 	// databasesKept are the databases last kept of each connection, by
 	// its ID, a line each (keepKnownDatabases).
 	databasesKept map[string]string
-	// startFiles is whether the row an outline is building is of the
-	// files' pane.
-	startFiles bool
 	// listed are the headings opened as they first showed: a project's
-	// Connections and its Queries.
+	// Connections, Queries, Bookmarks, and Storage; inSync is true while
+	// syncHeadings runs outside an owned scope.
 	listed map[navNode]bool
+	inSync bool
 	// schemas are, by project, the schemas chosen to show of each
 	// connection's databases (navschemas.go).
-	schemas map[*project.Project]map[string][]string
-	// openConns are the IDs of the connections open in the tree as it
-	// last drew, and openConnsNow as it draws: one opened since connects.
-	openConns, openConnsNow map[string]bool
-	// errors are the errors of the notes that say one, by note, made
-	// again as each frame lists the tree: a note's text is a line of its
-	// error, so one whose error changes is a new note.
+	schemas    map[*project.Project]map[string][]string
+	schemasVer *ui.Signal[uint64]
+	// openConns are the IDs of the connections currently open in the tree:
+	// one added since connects automatically.
+	openConns map[string]bool
+	// errors are the errors of the notes that say one, by note, refreshed as
+	// the tree's rows recompute: a note's text is a line of its error, so one
+	// whose error changes is a new note.
 	errors map[navNode]navError
 	// raised are the whole errors of the notes raised already, kept
-	// across frames until the note's error is gone or changes.
+	// until the note's error is gone or changes.
 	raised map[navNode]string
 	// docs are the catalogs of the document connections, by ID
 	// (navmongo.go).
-	docs map[string]*docCatalog
+	docs    map[string]*docCatalog
+	docsVer *ui.Signal[uint64]
 	// storage is what the Storage heading shows: the buckets' listings and
 	// the credentials' states (bucketlist.go).
-	storage navStorage
+	storage    navStorage
+	storageVer *ui.Signal[uint64]
 }
 
 // navSpacing is the unit of the room the navigator's rows leave around
@@ -170,37 +267,36 @@ type navState struct {
 const navSpacing = 3
 
 func (n *navState) init() {
-	n.row, n.chose = -1, -1
-	n.files.row, n.files.chose = -1, -1
-	n.openConnsNow = map[string]bool{}
-	n.tree.List.Selected = &n.row
-	n.files.tree.List.Selected = &n.files.row
-	// The rows start themselves (navStart), which knows what a row is: the
-	// outline only says how deep it is and whether it opens.
-	n.tree.Prefix = func(r ui.OutlineRow) { n.start, n.startFiles = r, false }
-	n.files.tree.Prefix = func(r ui.OutlineRow) { n.start, n.startFiles = r, true }
-}
-
-// navPane is one of the navigator's two trees with its chosen row, for
-// what does the same to either.
-type navPane struct {
-	tree  *ui.OutlineState[navNode]
-	row   *int
-	chose *int
+	n.tree.init()
+	n.files.init()
+	n.inFilesSig = ui.NewSignal(false)
+	n.sideH = ui.NewSignal[float32](0)
+	n.above = ui.NewSignal[float32](navFilesMinHeight)
+	n.filter = ui.NewSignal("")
+	n.needleSig = ui.NewSignal("")
+	n.openConns = map[string]bool{}
+	n.schemasVer = ui.NewSignal[uint64](0)
+	n.docsVer = ui.NewSignal[uint64](0)
+	n.storageVer = ui.NewSignal[uint64](0)
+	n.memory.init()
 }
 
 // panes are the database tree and the pane of the projects' files, in
 // that order.
-func (n *navState) panes() [2]navPane {
-	return [2]navPane{{&n.tree, &n.row, &n.chose}, {&n.files.tree, &n.files.row, &n.files.chose}}
+func (n *navState) panes() [2]*navPane {
+	return [2]*navPane{&n.tree, &n.files}
 }
 
-// chosen is the pane's chosen node, if it has one.
-func (p navPane) chosen() (navNode, bool) {
-	if *p.row < 0 || *p.row >= p.tree.Rows() {
-		return navNode{}, false
+func (n *navState) setInFiles(v bool) {
+	n.inFiles = v
+	if n.inFilesSig != nil {
+		n.inFilesSig.Set(v)
 	}
-	return p.tree.Item(*p.row), true
+}
+
+// filesOpenNodes returns the currently expanded nodes in the files pane.
+func (n *navState) filesOpenNodes() []navNode {
+	return n.files.open.PeekKeys()
 }
 
 // inFilesPane reports whether a node shows in the pane of the projects'
@@ -215,30 +311,32 @@ func inFilesPane(n navNode) bool {
 }
 
 // paneOf is the pane a node shows in.
-func (n *navState) paneOf(node navNode) navPane {
+func (n *navState) paneOf(node navNode) *navPane {
 	if inFilesPane(node) {
-		return n.panes()[1]
+		return &n.files
 	}
-	return n.panes()[0]
+	return &n.tree
 }
 
 // isOpen reports whether a node shows its children, in its pane.
-func (n *navState) isOpen(node navNode) bool { return n.paneOf(node).tree.Open.Has(node) }
+func (n *navState) isOpen(node navNode) bool { return n.paneOf(node).open.Has(node) }
 
 // skipNotes keeps the choice off a note, as "Loading…" or "No tables",
 // which nothing is done with: it goes on to the next row the way it moved,
-// else back where it was; the next frame, asked at once, shows it. A note
-// of an error is chosen, as Enter raises it.
-func (a *App) skipNotes(c *ui.Context, pane navPane) {
-	rows, r, was := pane.tree.Rows(), *pane.row, *pane.chose
+// else back where it was. A note of an error is chosen, as Enter raises it.
+func (a *App) skipNotes(pane *navPane) {
+	rows := pane.Rows()
+	cur := pane.sel.Peek()
+	r := pane.indexOf(cur)
+	was := pane.indexOf(pane.chose)
 	skipped := func(i int) bool {
-		n := pane.tree.Item(i)
+		n := pane.Item(i)
 		_, isError := a.nav.errors[n]
 		return n.kind == nodeInfo && !isError
 	}
 	if r >= 0 && r < rows && skipped(r) {
 		step := 1
-		if r < was {
+		if was >= 0 && r < was {
 			step = -1
 		}
 		to := -1
@@ -251,18 +349,15 @@ func (a *App) skipNotes(c *ui.Context, pane navPane) {
 				break
 			}
 		}
-		*pane.row = to
-		if to >= 0 {
-			pane.tree.List.ScrollIntoView(to)
-		}
-		c.Invalidate()
+		pane.selectIndex(to)
+		cur = pane.sel.Peek()
 	}
-	*pane.chose = *pane.row
+	pane.chose = cur
 }
 
 // expand opens a node, in its pane; collapse closes it.
-func (n *navState) expand(node navNode)   { n.paneOf(node).tree.Open.Add(node) }
-func (n *navState) collapse(node navNode) { n.paneOf(node).tree.Open.Remove(node) }
+func (n *navState) expand(node navNode)   { n.paneOf(node).open.Add(node) }
+func (n *navState) collapse(node navNode) { n.paneOf(node).open.Delete(node) }
 
 // paneRoots are a pane's roots: what the one project holds there, the
 // heading of its connections or its sections of files, or the projects
@@ -285,4 +380,109 @@ func (a *App) paneRoots(files bool) []navNode {
 		roots[i] = navNode{kind: nodeProject, projectDir: p.Dir, files: files}
 	}
 	return roots
+}
+
+// activate does what a double click on a node does.
+func (a *App) activate(n navNode) {
+	if e, ok := a.nav.errors[n]; ok {
+		a.showNavError(e)
+		return
+	}
+	if cn := a.failedConn(n); cn != nil {
+		a.showConnError(cn)
+		return
+	}
+	switch n.kind {
+	case nodeProject, nodeConnections, nodeConnFolder, nodeQueries, nodeDashboards, nodeModels, nodeFileFolder, nodeBookmarks:
+		if a.nav.isOpen(n) {
+			a.nav.collapse(n)
+		} else {
+			a.nav.expand(n)
+		}
+		return
+	case nodeStorage, nodeCredential, nodeBucketFolder, nodeBucketFile:
+		a.activateStorage(n)
+		return
+	case nodeBookmark:
+		if p := a.projectByDir(n.projectDir); p != nil {
+			if b, ok := a.bookmark(p, n); ok {
+				a.openBookmark(p, b)
+			}
+		}
+		return
+	case nodeQueryFile, nodeDashboard, nodeModel:
+		p := a.projectByDir(n.projectDir)
+		switch {
+		case p == nil:
+		case n.kind == nodeQueryFile:
+			a.openQueryFile(p, n.name, nil)
+		case n.kind == nodeDashboard:
+			a.openDashboard(p, filePath(p, n))
+		default:
+			a.openModel(p, filePath(p, n))
+		}
+		return
+	}
+	cn := a.connByID(n.conn)
+	if cn == nil {
+		return
+	}
+	switch n.kind {
+	case nodeConn:
+		a.activateConnection(cn, n)
+	case nodeObject:
+		if cn, obj, ok := a.object(n); ok {
+			a.OpenTable(cn, n.database, obj, dataview.PageData)
+		}
+	case nodeItem:
+		if cn, it, ok := a.item(n); ok {
+			a.openItem(cn, n.database, it)
+		}
+	case nodeDocCollection:
+		a.openMongoCollection(cn, n.database, n.name)
+	case nodeDatabase, nodeSchema, nodeFolder, nodeDocDatabase, nodeDocFolder:
+		if a.nav.isOpen(n) {
+			a.nav.collapse(n)
+		} else {
+			a.nav.expand(n)
+		}
+	}
+}
+
+// activateConnection opens a connection's node: the key browser for a
+// key-value engine, which has no tree of schemas, the console for a
+// document engine, and otherwise connects and expands the node.
+func (a *App) activateConnection(cn *connection.Conn, n navNode) {
+	switch {
+	case cn.Config.Engine.IsKeyValue():
+		a.openRedis(cn)
+		return
+	case cn.Config.Engine.IsDocument():
+		a.openMongoConsole(cn, "")
+		return
+	}
+	a.connectNode(cn, n)
+}
+
+// connectNode connects cn, opening its node n and then where it starts.
+func (a *App) connectNode(cn *connection.Conn, n navNode) {
+	if a.nav.openConns == nil {
+		a.nav.openConns = map[string]bool{}
+	}
+	a.nav.openConns[cn.Config.ID] = true
+	a.nav.expand(n)
+	a.Connect(cn, func() { a.expandDefaults(cn) })
+}
+
+// expandDefaults opens the database and schema the connection starts in.
+func (a *App) expandDefaults(cn *connection.Conn) {
+	a.nav.expand(navNode{kind: nodeConn, conn: cn.Config.ID})
+	if cn.DefaultSchema == "" && cn.Schemas[""] == nil {
+		cn.ExpandWhenLoaded = true // once the schemas arrive
+		return
+	}
+	if cn.DefaultSchema != "" {
+		a.nav.expand(navNode{kind: nodeSchema, conn: cn.Config.ID, schema: cn.DefaultSchema})
+		a.nav.expand(navNode{kind: nodeFolder, conn: cn.Config.ID, schema: cn.DefaultSchema})
+	}
 }

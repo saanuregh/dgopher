@@ -1,10 +1,13 @@
 package widgets
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	// The strengths of a tint: how much of a status color or of the accent
+	// fills behind what it marks. Every tinted fill in the app has one of
+	// them, so that a notice reads as strongly here as there.
+)
 
-// The strengths of a tint: how much of a status color or of the accent
-// fills behind what it marks. Every tinted fill in the app has one of
-// them, so that a notice reads as strongly here as there.
 const (
 	tintSubtle = 0.08 // set apart, no more: a suggestion, a row pointed at
 	tintNotice = 0.12 // says something: a notice's bar, an error's box, a chosen row
@@ -12,22 +15,22 @@ const (
 )
 
 // TintSubtle is col as the fill of what is only set apart.
-func TintSubtle(col ui.Color) ui.Color { return col.Alpha(tintSubtle) }
+func TintSubtle(col s.Color) s.Color { return col.Alpha(tintSubtle) }
 
 // TintNotice is col as the fill of what says something: a notice, an
 // error, a choice.
-func TintNotice(col ui.Color) ui.Color { return col.Alpha(tintNotice) }
+func TintNotice(col s.Color) s.Color { return col.Alpha(tintNotice) }
 
 // TintStrong is col as the fill of what must be seen.
-func TintStrong(col ui.Color) ui.Color { return col.Alpha(tintStrong) }
+func TintStrong(col s.Color) s.Color { return col.Alpha(tintStrong) }
 
 // NoticeBar is a bar across a view that says something of it, as that a
 // file changed on disk or a transaction failed: an alert in tone, then
 // what fn builds, its text and its buttons, on a tint of tone. Every such
 // bar is this one, as tall and as strong wherever it shows.
-func NoticeBar(c *ui.Context, tone ui.Color, fn func()) ui.Element {
-	return ui.Row(c).Padding(PadBarY, PadBarX).Gap(10).AlignItems(ui.Center).Background(TintNotice(tone)).Children(func() {
-		ui.Icon(c, IconAlert).TextColor(tone).FontSize(IconMedium)
+func NoticeBar(tone s.Color, fn func()) ui.Element {
+	return ui.Row().Style(s.Padding(PadBarY, PadBarX), s.Gap(10), s.Align(s.Center), s.Background(TintNotice(tone))).Children(func() {
+		ui.Icon(IconAlert).Style(s.TextColor(tone), s.FontSize(IconMedium))
 		fn()
 	})
 }
@@ -35,26 +38,26 @@ func NoticeBar(c *ui.Context, tone ui.Color, fn func()) ui.Element {
 // RowButton is a row of a list that is pressed, as an account, a channel
 // or a recent file: as tall and as padded in every list, lit when
 // pointed at, tinted with the accent while on, the one chosen.
-func RowButton(c *ui.Context, label string, on bool) ui.Element {
-	b := ui.ButtonBase(c).Padding(5, 8).Radius(RadiusMedium).Label(label).Justify(ui.Start)
-	switch {
-	case on:
-		b.Background(TintNotice(c.Theme().Accent))
-	case b.Hovered():
-		b.Background(PaletteOf(c).Hover)
-	}
-	return b
+func RowButton[V BoolValue](label string, on V) ui.Element {
+	c := ui.Current()
+	isOn := readBool(on)
+	return ui.ButtonBase().Style(
+		s.Padding(5, 8), s.Radius(RadiusMedium), s.Justify(s.Start),
+		s.Dynamic(func() s.Attr {
+			if isOn() {
+				return s.Background(TintNotice(s.Palette.Accent))
+			}
+			return s.Hover(s.Background(PaletteFor(c).Hover))
+		}),
+	).Label(label)
 }
 
 // SmallIconButton is an icon button of a tight place, as a tab's close
 // button: IconButton with a smaller icon and less room around it.
-func SmallIconButton(c *ui.Context, ic *ui.SVG, label string) ui.Element {
-	b := ui.ButtonBase(c).Padding(3).Radius(RadiusSmall).Label(label)
-	if b.Hovered() {
-		b.Background(PaletteOf(c).Hover)
-	}
+func SmallIconButton(ic *ui.SVG, label string) ui.Element {
+	b := ui.ButtonBase().Style(s.Padding(3), s.Radius(RadiusSmall), hoverBg()).Label(label)
 	b.Children(func() {
-		ui.Icon(c, ic).FontSize(IconSmall).TextColor(PaletteOf(c).Muted).ContentTransition(ui.ContentTransition{})
+		ui.Icon(ic).Style(s.FontSize(IconSmall), s.TextColor(MutedColor())).ContentTransition(ui.ContentTransition{})
 	})
 	return b
 }

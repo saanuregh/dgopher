@@ -54,7 +54,7 @@ func TestWhatsNewShownOnceAfterUpgrade(t *testing.T) {
 	prev.TourDone, prev.LastSeenVersion = true, "0.7.3"
 	st := storeWithSettings(t, prev)
 	a := startApp(t, st)
-	tt := testutil.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1280, 800)
 	testutil.WaitFor(t, tt, "the release notes", func() bool { return tt.HasText("What's New in DGopher 0.8.0") })
 	if !tt.HasText("Connection folders arrived.") || tt.HasText("Older notes.") {
 		t.Fatalf("the dialog shows otherwise than 0.8.0's notes: %q", tt.Texts())
@@ -66,12 +66,12 @@ func TestWhatsNewShownOnceAfterUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.dialogSlots.whatsNew != nil || tt.HasText("What's New in DGopher 0.8.0") {
+	if a.dialogSlots.whatsNew.Peek() != nil || tt.HasText("What's New in DGopher 0.8.0") {
 		t.Fatal("Close left the release notes open")
 	}
 
 	again := startApp(t, st)
-	if again.dialogSlots.whatsNew != nil {
+	if again.dialogSlots.whatsNew.Peek() != nil {
 		t.Fatal("a second start showed the release notes again")
 	}
 }
@@ -84,7 +84,7 @@ func TestWhatsNewSilentOnFirstInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := startApp(t, st)
-	if a.dialogSlots.whatsNew != nil {
+	if a.dialogSlots.whatsNew.Peek() != nil {
 		t.Fatal("a first install showed release notes")
 	}
 	if got := lastSeen(t, st); got != "0.8.0" {
@@ -99,7 +99,7 @@ func TestWhatsNewSilentOnDowngrade(t *testing.T) {
 	prev.TourDone, prev.LastSeenVersion = true, "0.8.0"
 	st := storeWithSettings(t, prev)
 	a := startApp(t, st)
-	if a.dialogSlots.whatsNew != nil {
+	if a.dialogSlots.whatsNew.Peek() != nil {
 		t.Fatal("a downgrade showed release notes")
 	}
 	if got := lastSeen(t, st); got != "0.7.3" {
@@ -111,7 +111,7 @@ func TestWhatsNewSilentOnDowngrade(t *testing.T) {
 func TestWhatsNewFromHelpMenu(t *testing.T) {
 	useRelease(t, "0.8.0", testChangelog)
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1280, 800)
 	tt.Frame()
 	if tt.HasText("What's New in DGopher 0.8.0") {
 		t.Fatal("the notes showed before they were asked for")
@@ -127,7 +127,7 @@ func TestWhatsNewFromHelpMenu(t *testing.T) {
 	testutil.Snapshot(t, tt, "whats-new")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.dialogSlots.whatsNew != nil {
+	if a.dialogSlots.whatsNew.Peek() != nil {
 		t.Fatal("Esc left the release notes open")
 	}
 }
@@ -149,19 +149,19 @@ func TestWhatsNewShownWithoutTourWhenTabsRestored(t *testing.T) {
 	}
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	a.saveProject(p)
-	tt := testutil.NewTester(a.view, 900, 600)
+	tt := testutil.NewTester(t, a.viewMain, 900, 600)
 	newAppEditor(t, a, tt, cn, "SELECT 1;")
 	a.saveWorkspace(true)
 
 	useRelease(t, "0.8.0", testChangelog)
 	b := startApp(t, st)
-	if b.current.tabs().Len() != 1 {
-		t.Fatalf("restored %d tabs", b.current.tabs().Len())
+	if b.focusedWindow().tabs().Len() != 1 {
+		t.Fatalf("restored %d tabs", b.focusedWindow().tabs().Len())
 	}
-	if b.dialogSlots.whatsNew == nil {
+	if b.dialogSlots.whatsNew.Peek() == nil {
 		t.Fatal("the release notes did not show behind a restored tab")
 	}
-	if again := startApp(t, st); again.dialogSlots.whatsNew != nil {
+	if again := startApp(t, st); again.dialogSlots.whatsNew.Peek() != nil {
 		t.Fatal("a second start showed the release notes again")
 	}
 }
@@ -173,7 +173,7 @@ func TestWhatsNewSilentBehindTourBanner(t *testing.T) {
 	prev := settings.Default()
 	prev.TourDone, prev.LastSeenVersion = false, "0.7.3"
 	st := storeWithSettings(t, prev)
-	if a := startApp(t, st); a.dialogSlots.whatsNew != nil {
+	if a := startApp(t, st); a.dialogSlots.whatsNew.Peek() != nil {
 		t.Fatal("the notes showed over the tour banner")
 	}
 	if got := lastSeen(t, st); got != "0.8.0" {

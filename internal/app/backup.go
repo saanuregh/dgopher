@@ -16,28 +16,32 @@ import (
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // backupDialog backs up a database of a connection, or restores one.
 type backupDialog struct {
-	open     bool
+	open     *ui.Signal[bool]
 	conn     *connection.Conn
 	database string // PostgreSQL's database, MySQL's schema; "" for the connection's
 	restore  bool
 
-	format  int // an index of the engine's BackupFormats
-	content int // a db.BackupContent
-	path    string
-	clean   bool // a restore drops what it makes first
+	format  *ui.Signal[int] // an index of the engine's BackupFormats
+	content *ui.Signal[int] // a db.BackupContent
+	path    *ui.Signal[string]
+	clean   *ui.Signal[bool] // a restore drops what it makes first
 
-	running bool
-	cancel  context.CancelFunc
-	lines   []string // the tool's progress, the latest last
-	err     string
-	done    bool
-	dismiss widgets.DismissGuard
+	running  *ui.Signal[bool]
+	cancel   context.CancelFunc
+	lines    []string // the tool's progress, the latest last
+	linesVer *ui.Signal[uint64]
+	err      *ui.Signal[string]
+	done     *ui.Signal[bool]
+	dismiss  widgets.DismissGuard
 }
+
+func (b *backupDialog) keepAlive() bool { return b.running.Get() }
 
 // inputs are what the user chose in the dialog (DismissGuard).
 func (b *backupDialog) inputs() any {
@@ -45,7 +49,7 @@ func (b *backupDialog) inputs() any {
 		format, content int
 		path            string
 		clean           bool
-	}{b.format, b.content, b.path, b.clean}
+	}{b.format.Peek(), b.content.Peek(), b.path.Peek(), b.clean.Peek()}
 }
 
 // backupSupported says whether a connection's databases are backed up by
@@ -69,7 +73,20 @@ func (a *App) openBackup(cn *connection.Conn, database string, restore bool) {
 		a.ShowError("Not restored", cn.Config.Name+" is read-only.")
 		return
 	}
-	a.dialogSlots.backup = &backupDialog{open: true, conn: cn, database: database, restore: restore}
+	a.dialogSlots.backup.Set(&backupDialog{
+		open:     ui.NewSignal(true),
+		conn:     cn,
+		database: database,
+		restore:  restore,
+		format:   ui.NewSignal(0),
+		content:  ui.NewSignal(0),
+		path:     ui.NewSignal(""),
+		clean:    ui.NewSignal(false),
+		running:  ui.NewSignal(false),
+		linesVer: ui.NewSignal[uint64](0),
+		err:      ui.NewSignal(""),
+		done:     ui.NewSignal(false),
+	})
 }
 
 // what names the database the dialog works on.
@@ -86,7 +103,7 @@ func (a *App) choosePath(b *backupDialog) {
 	e := b.conn.Config.Engine
 	formats, choices := backupRules(e)
 	folder := choices.Folder
-	format := formats[b.format]
+	format := formats[b.format.Peek()]
 	name := strings.NewReplacer("/", "_", " ", "_").Replace(b.what()) + "-" + time.Now().Format("20060102-1504")
 	switch format {
 	case db.BackupArchive:
@@ -98,7 +115,10 @@ func (a *App) choosePath(b *backupDialog) {
 	case db.BackupBacpac:
 		name += ".bacpac"
 	}
-	chosen := func(path string) { b.path, b.err = path, "" }
+	chosen := func(path string) {
+		b.path.Set(path)
+		b.err.Set("")
+	}
 	if b.restore || folder {
 		widgets.ChoosePath(host.FileDialog(a), mygo.OpenDialogOptions{Title: "Choose the Backup", Directory: folder, CreateDirectories: folder && !b.restore}, func(path string) {
 			if folder && !b.restore {
@@ -158,18 +178,20 @@ func (a *App) startBackup(b *backupDialog) {
 	cn := b.conn
 	cfg := cn.Config
 	formats, choices := backupRules(cfg.Engine)
-	if b.restore && !choices.Folder && !choices.RestoresByPlan && !db.IsArchive(b.path) {
+	path := b.path.Peek()
+	if b.restore && !choices.Folder && !choices.RestoresByPlan && !db.IsArchive(path) {
 		// A SQL file restores as any SQL file runs, asked once, as any
 		// restore is, once read through.
-		b.open = false
-		a.startSQLFileRun(cn, b.database, b.path, b.what())
+		b.dismiss.AllowClose()
+		b.open.Set(false)
+		a.startSQLFileRun(cn, b.database, path, b.what())
 		return
 	}
 	job := backupJob{
 		cn: cn, cfg: cfg, choices: choices,
 		poolOf: cn.PoolFor(b.database),
 		base:   cn.DB(),
-		opts:   db.BackupOptions{Format: formats[b.format], Content: db.BackupContent(b.content), Database: b.database, Path: b.path},
+		opts:   db.BackupOptions{Format: formats[b.format.Peek()], Content: db.BackupContent(b.content.Peek()), Database: b.database, Path: path},
 	}
 	if !b.restore {
 		a.runBackup(b, job, nil)
@@ -177,18 +199,18 @@ func (a *App) startBackup(b *backupDialog) {
 	}
 	// A transaction the restore would end is never rolled back unasked.
 	if err := a.openTxRestoreError(cn, choices); err != "" {
-		b.err = err
+		b.err.Set(err)
 		return
 	}
 	// A restore writes: always asked, the connection's name typed on
 	// production, and refused where the policy refuses writes.
 	v := restoreVerdict(cn, b.what())
-	if b.clean {
+	if b.clean.Peek() {
 		v.Reasons = append(v.Reasons, "Drop objects first: what the backup holds is dropped from "+b.what()+" before it is made again.")
 	}
 	title := "Restore into " + b.what() + "?"
 	if !choices.Folder {
-		a.AskConfirm(cn, v, title, "Restore", b.path, func() { a.runBackup(b, job, nil) })
+		a.AskConfirm(cn, v, title, "Restore", path, func() { a.runBackup(b, job, nil) })
 		return
 	}
 	a.planFolderRestore(b, job, v, title)
@@ -211,15 +233,20 @@ func (a *App) runBackup(b *backupDialog, setup backupJob, planned *db.ToolRun) {
 	cn, cfg, choices, poolOf, base, opts := setup.cn, setup.cfg, setup.choices, setup.poolOf, setup.base, setup.opts
 	if b.restore {
 		if err := a.openTxRestoreError(cn, choices); err != "" {
-			b.err = err
+			b.err.Set(err)
 			return
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	b.running, b.cancel, b.err, b.lines, b.done = true, cancel, "", nil, false
+	b.running.Set(true)
+	b.cancel = cancel
+	b.err.Set("")
+	b.lines = nil
+	b.linesVer.Set(b.linesVer.Peek() + 1)
+	b.done.Set(false)
 	b.dismiss.Used()
 	started := time.Now()
-	restore, path, clean, database, what := b.restore, b.path, b.clean, b.database, b.what()
+	restore, path, clean, database, what := b.restore, b.path.Peek(), b.clean.Peek(), b.database, b.what()
 	job := "Backing up " + b.what() + ": stopping it leaves the backup unfinished."
 	switch {
 	case restore && choices.RestoreKeepsPart:
@@ -227,7 +254,11 @@ func (a *App) runBackup(b *backupDialog, setup backupJob, planned *db.ToolRun) {
 	case restore:
 		job = "Restoring " + filepath.Base(path) + " into " + b.what() + ": stopping it rolls it back, and nothing of the backup stays."
 	}
-	stopped := func() { b.running, b.cancel, b.err = false, nil, "It stopped on an internal error." }
+	stopped := func() {
+		b.running.Set(false)
+		b.cancel = nil
+		b.err.Set("It stopped on an internal error.")
+	}
 	// Stopped, the run's After steps still run, which a disconnect or a
 	// quit waits for.
 	finish := a.startJobWaiting(cn, job, cancel, db.AfterStepsWait)
@@ -250,7 +281,10 @@ func (a *App) runBackup(b *backupDialog, setup backupJob, planned *db.ToolRun) {
 				warnTitle, warnAction = "Restore into "+what+"?", "Restore"
 			}
 			if !a.agreedDuringJob(ctx, cn, tool, warnTitle, warnAction) {
-				return func() { b.running, b.cancel = false, nil }
+				return func() {
+					b.running.Set(false)
+					b.cancel = nil
+				}
 			}
 		}
 		if err == nil {
@@ -263,12 +297,14 @@ func (a *App) runBackup(b *backupDialog, setup backupJob, planned *db.ToolRun) {
 		ev := audit.Event{Kind: kind, Database: database, Statement: tool.Shown(), Detail: detail, DurationMS: time.Since(started).Milliseconds(), Err: err}
 		a.Record(&cfg, ev)
 		return func() {
-			b.running, b.cancel = false, nil
+			b.running.Set(false)
+			b.cancel = nil
 			if err != nil {
-				b.err = err.Error()
+				msg := err.Error()
 				if restore && choices.RestoreKeepsPart {
-					b.err += "\n\nWhat was restored before the error stays in " + b.what() + "."
+					msg += "\n\nWhat was restored before the error stays in " + b.what() + "."
 				}
+				b.err.Set(msg)
 				title := "Backup failed"
 				if restore {
 					title = "Restore failed"
@@ -276,7 +312,7 @@ func (a *App) runBackup(b *backupDialog, setup backupJob, planned *db.ToolRun) {
 				a.Notify(host.Notice{Started: started, Title: title, Body: b.what()})
 				return
 			}
-			b.done = true
+			b.done.Set(true)
 			if restore {
 				cn.ForgetCatalog()
 				a.Notify(host.Notice{Started: started, Title: "Restored", Body: b.what()})
@@ -294,10 +330,18 @@ func (a *App) runBackup(b *backupDialog, setup backupJob, planned *db.ToolRun) {
 func (a *App) planFolderRestore(b *backupDialog, setup backupJob, v safety.Verdict, title string) {
 	cn, cfg, poolOf := setup.cn, setup.cfg, setup.poolOf
 	ctx, cancel := context.WithCancel(context.Background())
-	b.running, b.cancel, b.err, b.lines, b.done = true, cancel, "", nil, false
+	b.running.Set(true)
+	b.cancel = cancel
+	b.err.Set("")
+	b.lines = nil
+	b.linesVer.Set(b.linesVer.Peek() + 1)
+	b.done.Set(false)
 	b.dismiss.Used()
-	path := b.path
-	host.BackgroundResetOnPanic(a, func() { b.running, b.cancel = false, nil }, func() func() {
+	path := b.path.Peek()
+	host.BackgroundResetOnPanic(a, func() {
+		b.running.Set(false)
+		b.cancel = nil
+	}, func() func() {
 		defer cancel()
 		d, err := poolOf(ctx)
 		var tool db.ToolRun
@@ -305,18 +349,19 @@ func (a *App) planFolderRestore(b *backupDialog, setup backupJob, v safety.Verdi
 			tool, err = db.PlanRestore(ctx, d, "", path, false)
 		}
 		return func() {
-			b.running, b.cancel = false, nil
-			if a.dialogSlots.backup != b || !b.open {
+			b.running.Set(false)
+			b.cancel = nil
+			if a.dialogSlots.backup.Peek() != b || !b.open.Peek() {
 				return // closed meanwhile
 			}
 			if err != nil {
-				b.err = err.Error()
+				b.err.Set(err.Error())
 				return
 			}
 			v2 := safety.ReviewSQL(&cfg, safety.Analyze(&cfg, tool.Statements))
 			if v2.Blocked != "" {
 				a.RecordBlocked(cn, v2.Blocked, tool.Shown())
-				b.err = v2.Blocked
+				b.err.Set(v2.Blocked)
 				return
 			}
 			v.Reasons = append(v2.Reasons, v.Reasons...)
@@ -330,11 +375,10 @@ func (b *backupDialog) addLine(line string) {
 	if len(b.lines) > 200 {
 		b.lines = b.lines[len(b.lines)-200:]
 	}
+	b.linesVer.Set(b.linesVer.Peek() + 1)
 }
 
-func (b *backupDialog) draw(a *App, c *ui.Context) bool {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
+func (b *backupDialog) view(a *App) *ui.Signal[bool] {
 	e := b.conn.Config.Engine
 	formats, choices := backupRules(e)
 	note := ""
@@ -344,71 +388,95 @@ func (b *backupDialog) draw(a *App, c *ui.Context) bool {
 	if d := b.conn.DB(); !b.restore && d != nil && db.MysqldumpChecksCAOnly(d) {
 		note += " Through the tunnel or proxy, verify-full checks the server's certificate against the CA file only, not the server's name, which mysqldump cannot be told."
 	}
-	dlg := widgets.EnvModal(c, &b.open, &b.conn.Config, widgets.DialogMedium, func() {
-		ui.Column(c).Gap(12).Children(func() {
+	widgets.EnvModal(b.open, &b.conn.Config, widgets.DialogMedium, func() {
+		ui.Column().Style(s.Gap(12)).Children(func() {
 			title := "Back Up " + b.what()
 			if b.restore {
 				title = "Restore into " + b.what()
 			}
-			widgets.DialogTitle(c, title)
-			ui.Form(c, func() {
+			widgets.DialogTitle(title)
+			ui.Form(func() {
 				if !b.restore {
 					if len(formats) > 1 {
 						labels := lists.Map(formats, db.BackupFormat.Label)
-						ui.Field(c, "Format", func() { ui.Segmented(c, &b.format, labels...).Label("Format").Disabled(b.running) })
+						ui.Field("Format", func() {
+							ui.Segmented(b.format, labels...).Label("Format").Disabled(b.running)
+						})
 					}
 					if choices.Content {
-						ui.Field(c, "Keep", func() {
-							ui.Segmented(c, &b.content, "Schema and Data", "Schema Only", "Data Only").Label("Keep").Disabled(b.running)
+						ui.Field("Keep", func() {
+							ui.Segmented(b.content, "Schema and Data", "Schema Only", "Data Only").Label("Keep").Disabled(b.running)
 						})
 					}
 				} else if choices.Clean {
-					ui.Field(c, "", func() {
-						ui.Checkbox(c, &b.clean, "Drop what the backup makes before making it").Disabled(b.running)
+					ui.Field("", func() {
+						ui.Checkbox(b.clean, "Drop what the backup makes before making it").Disabled(b.running)
 					}).Description("A pg_dump archive restores in one transaction with pg_restore; a SQL file runs as Run SQL File runs it.")
 				}
-				label := "File"
-				onServer := b.restore && choices.RestoreOnServer || !b.restore && b.format < len(formats) && formats[b.format].OnServer()
-				switch {
-				case choices.Folder:
-					label = "Folder"
-				case onServer:
-					label = "File on the server"
+				isOnServer := func() bool {
+					fmtIdx := b.format.Get()
+					return b.restore && choices.RestoreOnServer || !b.restore && fmtIdx < len(formats) && formats[fmtIdx].OnServer()
 				}
-				ui.Field(c, label, func() {
-					ui.Row(c).Gap(6).Children(func() {
-						ui.TextInput(c, &b.path).Font(widgets.MonoFont).FontSize(widgets.TextBody).Grow(1).Label(label).Disabled(b.running).AutoFocus()
-						if !onServer && widgets.Clicked(ui.Button(c, "Choose…"), widgets.When(b.running, "The work is running")) {
-							a.choosePath(b)
-						}
-					})
-				}).Description(note)
-			})
-			if len(b.lines) > 0 {
-				ui.Scroll(c).MaxHeight(160).Radius(widgets.RadiusMedium).Background(pal.EditorBg).Children(func() {
-					ui.Text(c, strings.Join(b.lines, "\n")).Font(widgets.MonoFont).FontSize(widgets.TextMeta).Padding(8, 10).Selectable()
+				ui.DynamicOn(func() string {
+					switch {
+					case choices.Folder:
+						return "Folder"
+					case isOnServer():
+						return "File on the server"
+					}
+					return "File"
+				}, func(label string) {
+					ui.Field(label, func() {
+						ui.Row().Style(s.Gap(6)).Children(func() {
+							ui.TextInput(b.path).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody), s.Grow(1)).Label(label).Disabled(b.running).AutoFocus()
+							ui.Show(func() bool { return !isOnServer() }, func() {
+								widgets.OnClick(ui.Button("Choose…"), func() string {
+									return widgets.When(b.running.Get(), "The work is running")
+								}, func() { a.choosePath(b) })
+							})
+						})
+					}).Description(note)
 				})
-			}
-			if b.err != "" {
-				ui.Text(c, b.err).TextColor(th.Danger).Selectable()
-			}
-			ui.Row(c).Gap(8).Children(func() {
-				ui.Spacer(c)
-				widgets.DismissButton(c, b.running, b.done, b.cancel, func() { b.open = false })
+			})
+			ui.Show(func() bool {
+				b.linesVer.Get()
+				return len(b.lines) > 0
+			}, func() {
+				ui.ScrollView().Style(s.MaxHeight(160), s.Radius(widgets.RadiusMedium), s.Background(widgets.EditorBgColor())).Children(func() {
+					ui.Text(func() string {
+						b.linesVer.Get()
+						return strings.Join(b.lines, "\n")
+					}).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.Padding(8, 10)).Selectable()
+				})
+			})
+			ui.DynamicOn(b.err.Get, func(msg string) {
+				if msg != "" {
+					ui.Text(msg).Style(s.TextColor(s.Palette.Danger)).Selectable()
+				}
+			})
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				ui.Spacer()
+				widgets.DismissButton(b.running, b.done, func() {
+					if b.cancel != nil {
+						b.cancel()
+					}
+				}, func() { b.open.Set(false) })
 				action := "Back Up"
 				if b.restore {
 					action = "Restore…"
 				}
-				if !b.done {
-					why := cmp.Or(widgets.When(b.running, "The work is running"), widgets.When(strings.TrimSpace(b.path) == "", "Choose a file first"))
-					if widgets.Clicked(widgets.Appear(ui.PrimaryButton(c.Key("start"), action)), why) {
-						a.startBackup(b)
-					}
-				}
+				ui.Show(func() bool { return !b.done.Get() }, func() {
+					widgets.OnClick(widgets.Appear(ui.PrimaryButton(action).Key("start")), func() string {
+						return cmp.Or(
+							widgets.When(b.running.Get(), "The work is running"),
+							widgets.When(strings.TrimSpace(b.path.Get()) == "", "Choose a file first"),
+						)
+					}, func() { a.startBackup(b) })
+				})
 			})
 		})
 	})
-	b.dismiss.Keep(c, dlg, &b.open, b.inputs(), b.running)
+	b.dismiss.Keep(b.open, b.inputs, b.running.Peek)
 	return b.open
 }
 

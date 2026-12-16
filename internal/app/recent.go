@@ -65,9 +65,9 @@ func (a *App) recordRecentURL(p *project.Project, url string) {
 func (a *App) recentMenu(m *ui.Menu) {
 	paths := recentDocuments()
 	for _, p := range paths {
-		if m.Item(filepath.Base(p)).Chosen() {
+		m.Item(filepath.Base(p)).OnClick(func() {
 			a.openDropped([]string{p})
-		}
+		})
 	}
 	p := a.currentProject()
 	urls := loadRecentURLs(p)
@@ -75,14 +75,14 @@ func (a *App) recentMenu(m *ui.Menu) {
 		m.Separator()
 	}
 	for _, u := range urls {
-		if m.Item(u).Chosen() {
+		m.Item(u).OnClick(func() {
 			a.openURL(p, u)
-		}
+		})
 	}
 	if len(paths)+len(urls) > 0 {
 		m.Separator()
 	}
-	if widgets.MenuItem(m.Item("Clear Recent"), widgets.When(len(paths)+len(urls) == 0, "No recent files or URLs")).Chosen() {
+	widgets.MenuItem(m.Item("Clear Recent"), widgets.When(len(paths)+len(urls) == 0, "No recent files or URLs")).OnClick(func() {
 		if err := clearRecentDocuments(); err != nil {
 			log.Println("recent documents:", err)
 		}
@@ -91,5 +91,5 @@ func (a *App) recentMenu(m *ui.Menu) {
 				log.Println("recent URLs:", err)
 			}
 		}
-	}
+	})
 }

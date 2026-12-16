@@ -19,7 +19,7 @@ func TestHistoryPerProject(t *testing.T) {
 	p1, _ := a.addProject(newProjectDir(t, "one"))
 	p2, _ := a.addProject(newProjectDir(t, "two"))
 	c1 := a.addConn(p1, db.Config{Name: "a", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	q := newAppEditor(t, a, tt, c1, "SELECT 1;")
 	testutil.SetCaret(tt, q.Editor, len(q.Editor.Text())-2)
 	q.Run(query.RunStatement)
@@ -30,7 +30,7 @@ func TestHistoryPerProject(t *testing.T) {
 		t.Fatalf("another project's history: %+v", h)
 	}
 	a.openHistory()
-	if a.dialogSlots.history == nil || a.dialogSlots.history.project != p1 {
+	if h := a.dialogSlots.history.Peek(); h == nil || h.project != p1 {
 		t.Fatal("the history did not open for the editor's project")
 	}
 }
@@ -42,9 +42,9 @@ func TestClearHistoryButton(t *testing.T) {
 	if err := p.Local.AppendHistory(state.HistoryEntry{SQL: "SELECT 42", Connection: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	a.openHistoryOf(p)
-	testutil.WaitFor(t, tt, "entries", func() bool { return len(a.dialogSlots.history.entries) == 1 })
+	testutil.WaitFor(t, tt, "entries", func() bool { return len(a.dialogSlots.history.Peek().entries) == 1 })
 	if err := tt.Click("Clear History…"); err != nil {
 		t.Fatal(err)
 	}
@@ -93,33 +93,34 @@ func TestHistoryShowsAuditEntry(t *testing.T) {
 	a.RecordRun(cfg, audit.KindStatement, "", "SELECT version()", 1, 0, nil)
 	a.RecordTyped(cfg, audit.TypedRun{Kind: audit.KindStatement, Sent: "SELECT 2 AS v", Typed: "SELECT ${c} AS v", History: true})
 	a.RecordRun(cfg, audit.KindStatement, "", "SELECT 3", 1, 0, nil)
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	a.openHistoryOf(p)
-	testutil.WaitFor(t, tt, "entries", func() bool { return len(a.dialogSlots.history.entries) == 1 })
-	a.dialogSlots.history.row = 0
+	h := a.dialogSlots.history.Peek()
+	testutil.WaitFor(t, tt, "entries", func() bool { return len(h.entries) == 1 })
+	h.row.Set(0)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "history-queries")
 	if err := tt.Click("Show in Audit Log"); err != nil {
 		t.Fatal(err)
 	}
-	v := a.dialogSlots.history.audit
-	testutil.WaitFor(t, tt, "the audit entry", func() bool { return v.read && v.row >= 0 })
-	if e := v.shown()[v.row]; a.dialogSlots.history.tab != historyAudit || e.Seq != 2 || e.Typed != "SELECT ${c} AS v" {
-		t.Fatalf("tab %d, chosen %+v", a.dialogSlots.history.tab, e)
+	v := h.audit
+	testutil.WaitFor(t, tt, "the audit entry", func() bool { return v.read && v.row.Peek() >= 0 })
+	if e := v.shown()[v.row.Peek()]; h.tab.Peek() != historyAudit || e.Seq != 2 || e.Typed != "SELECT ${c} AS v" {
+		t.Fatalf("tab %d, chosen %+v", h.tab.Peek(), e)
 	}
 	tt.Frame()
 	if !tt.HasText("SELECT ${c} AS v") || !tt.HasText("SELECT 2 AS v") {
 		t.Fatal("the entry does not show what was typed and what was sent")
 	}
 	testutil.Snapshot(t, tt, "history-audit")
-	v.origin = 2
+	v.origin.Set(2)
 	if got := v.shown(); len(got) != 2 || got[0].Origin != audit.OriginApp {
 		t.Fatalf("the app's entries: %+v", got)
 	}
-	a.dialogSlots.history.open = false
+	h.open.Set(false)
 	tt.Frame()
 	a.openAudit()
-	if a.dialogSlots.history == nil || a.dialogSlots.history.tab != historyAudit || a.dialogSlots.history.audit == nil {
+	if h2 := a.dialogSlots.history.Peek(); h2 == nil || h2.tab.Peek() != historyAudit || h2.audit == nil {
 		t.Fatal("⌘⇧A did not open the audit log's tab")
 	}
 }
@@ -130,19 +131,19 @@ func TestHistoryOfUnreadProject(t *testing.T) {
 	t.Parallel()
 	a := newBareApp(t)
 	p := &project.Project{Name: "broken", Err: "dgopher.json: not valid JSON"}
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	a.openAuditOf(p)
 	tt.Frame()
 	if !tt.HasText("The project could not be read: dgopher.json: not valid JSON") {
 		t.Fatal("the audit tab does not say why")
 	}
-	a.dialogSlots.history.showQueries(a)
+	a.dialogSlots.history.Peek().showQueries(a)
 	tt.Frame()
 	if err := tt.Click("Clear History…"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.closing != nil || !tt.HasText("The project could not be read: dgopher.json: not valid JSON") {
-		t.Fatalf("clearing an unread project's history was offered: %+v", a.closing)
+	if a.closing.Peek() != nil || !tt.HasText("The project could not be read: dgopher.json: not valid JSON") {
+		t.Fatalf("clearing an unread project's history was offered: %+v", a.closing.Peek())
 	}
 }

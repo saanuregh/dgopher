@@ -11,6 +11,7 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -78,36 +79,36 @@ func resultNames(results []*result) []string {
 // keys go back to the editor from results going out of sight.
 func (q *Tab) toggleResults() {
 	l := q.a.Layout()
-	if l.Results == widgets.ResultsHidden {
-		l.Results = widgets.ResultsShown
+	if l.Results.Peek() == widgets.ResultsHidden {
+		l.Results.Set(widgets.ResultsShown)
 		return
 	}
-	l.Results = widgets.ResultsHidden
+	l.Results.Set(widgets.ResultsHidden)
 	if !q.Editor.HasFocus() {
-		*q.a.FocusWant() = host.FocusEditor
+		q.a.RequestFocus(host.FocusEditor)
 	}
 }
 
 // showResults shows the results hidden, as they were before; maximized,
 // they stay so.
 func (q *Tab) showResults() {
-	if l := q.a.Layout(); l.Results == widgets.ResultsHidden {
-		l.Results = widgets.ResultsShown
+	if l := q.a.Layout(); l.Results.Peek() == widgets.ResultsHidden {
+		l.Results.Set(widgets.ResultsShown)
 	}
 }
 
 // hideResultsAction is the icon and title of what hides the results, or
 // shows them hidden; maximizeResultsAction of what maximizes them, or
 // restores them maximized.
-func hideResultsAction(l *widgets.Layout) (*ui.SVG, string) {
-	if l.Results == widgets.ResultsHidden {
+func hideResultsAction(state widgets.ResultsState) (*ui.SVG, string) {
+	if state == widgets.ResultsHidden {
 		return widgets.IconPanelOpen, "Show Results"
 	}
 	return widgets.IconPanelClose, "Hide Results"
 }
 
-func maximizeResultsAction(l *widgets.Layout) (*ui.SVG, string) {
-	if l.Results == widgets.ResultsMaximized {
+func maximizeResultsAction(state widgets.ResultsState) (*ui.SVG, string) {
+	if state == widgets.ResultsMaximized {
 		return widgets.IconMinimize, "Restore Results"
 	}
 	return widgets.IconMaximize, "Maximize Results"
@@ -117,75 +118,123 @@ func maximizeResultsAction(l *widgets.Layout) (*ui.SVG, string) {
 // gives the editor its place back.
 func (q *Tab) maximizeResults() {
 	l := q.a.Layout()
-	if l.Results == widgets.ResultsMaximized {
-		l.Results = widgets.ResultsShown
+	if l.Results.Peek() == widgets.ResultsMaximized {
+		l.Results.Set(widgets.ResultsShown)
 		return
 	}
-	l.Results = widgets.ResultsMaximized
+	l.Results.Set(widgets.ResultsMaximized)
 	if q.Editor.HasFocus() && q.current() != nil {
-		*q.a.FocusWant() = host.FocusResults
+		q.a.RequestFocus(host.FocusResults)
 	}
 }
 
 // autocommitBar says that MySQL's autocommit is off with no transaction
 // open: nothing waits to be committed yet, so it offers nothing to end.
-func (q *Tab) autocommitBar(c *ui.Context) {
-	t := c.Theme()
-	widgets.AppearBar(ui.Row(c.Key("autocommit-bar")).Padding(widgets.PadBarY, widgets.PadBarX).Gap(10).Background(t.Surface).BorderWidth(0, 0, 1, 0).BorderColor(t.Border)).Children(func() {
-		ui.Icon(c, widgets.IconClock).TextColor(widgets.PaletteOf(c).Muted).FontSize(widgets.IconMedium)
-		ui.Text(c, "Autocommit is off: the next statement that reads or writes a table begins a transaction.").Grow(1).Shrink(1)
+func (q *Tab) autocommitBar() {
+	widgets.AppearBar(ui.Row().Key("autocommit-bar").Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(10), s.Background(s.Palette.Surface), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0))).Children(func() {
+		ui.Icon(widgets.IconClock).Style(s.TextColor(widgets.MutedColor()), s.FontSize(widgets.IconMedium))
+		ui.Text("Autocommit is off: the next statement that reads or writes a table begins a transaction.").Style(s.Grow(1), s.Shrink(1))
 	})
 }
 
-func (q *Tab) resultsView(c *ui.Context, a Host) {
-	t := c.Theme()
-	if q.stale != nil && (!q.Running || len(q.results) > q.staleFrom) {
-		q.stale = nil
-	}
-	results, idx := q.shownResults()
-	stale := q.stale != nil
+type shownResultKey struct {
+	r       *result
+	waiting bool
+}
+
+func (q *Tab) resultsView(a Host) {
+	c := ui.Current()
 	l := a.Layout()
-	hidden := l.Results == widgets.ResultsHidden
-	panel := ui.Column(c).Disabled(stale).Draw(func(_ *ui.Painter, r ui.Rect) { q.dockW = r.W })
-	if !hidden {
-		panel.Fill()
+	hidden := func() bool { return l.Results.Get() == widgets.ResultsHidden }
+	stale := func() bool {
+		q.trackResults()
+		return q.stale != nil
 	}
+	staleLasted := widgets.Lasted(func() time.Time {
+		q.trackResults()
+		q.trackRun()
+		if q.stale != nil && q.Running {
+			return q.StartedAt
+		}
+		return time.Time{}
+	})
 	// The old results fade once the run has lasted: a quick run swaps
 	// them without a flicker.
-	if stale && widgets.Lasted(c, q.StartedAt) {
-		panel.Opacity(0.55)
-	}
+	panel := ui.Column().Disabled(stale).Style(
+		s.Dynamic(func() s.Attr {
+			if hidden() {
+				return s.Attr{}
+			}
+			return s.Of(s.Width(s.Fill), s.Height(s.Fill))
+		}),
+		ui.LiveOpacity(func() float32 {
+			if stale() && staleLasted.Get() {
+				return 0.55
+			}
+			return 1
+		}),
+	).Draw(func(_ *ui.Painter, r ui.Rect) {
+		q.dockW = r.W
+		narrow := r.W > 0 && r.W < mergedStripWidth
+		if narrow != q.dockNarrow.Peek() {
+			c.Post(func() { q.dockNarrow.Set(narrow) })
+		}
+	})
 	panel.Children(func() {
-		if !q.stripMerged() {
-			ui.Row(c).Padding(widgets.PadToolbarY, widgets.PadToolbarX).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-				ui.Row(c).Gap(2).Grow(1).Shrink(1).ClipX().Children(func() {
-					q.resultTabs(c, results, idx)
-					q.outputTab(c, results, idx, false)
+		ui.Show(func() bool { return !q.stripMerged() }, func() {
+			ui.Row().Style(s.Padding(widgets.PadToolbarY, widgets.PadToolbarX), s.Gap(4), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+				ui.Row().Style(s.Gap(2), s.Grow(1), s.Shrink(1), s.Overflow(s.ClipX)).Children(func() {
+					ui.Dynamic(func() {
+						q.trackResults()
+						results, idx := q.shownResults()
+						q.resultTabs(results, idx)
+						q.outputTab(results, idx, false)
+					})
 				})
 				// Every result by name, those the row has no room for too.
-				if len(results) > 1 {
-					widgets.IconButton(c.Key("all-results"), widgets.IconDropdown, "All Results").
-						Tooltip(keymap.Hint("Every result, by name", keymap.NextResult)).Menu(q.resultsMenu)
-				}
-				q.dockButtons(c)
+				ui.Show(func() bool {
+					q.trackResults()
+					results, _ := q.shownResults()
+					return len(results) > 1
+				}, func() {
+					widgets.IconButton(widgets.IconDropdown, "All Results").Key("all-results").
+						Tooltip(func() string {
+							keymap.Version()
+							return keymap.Hint("Every result, by name", keymap.NextResult)
+						}).Menu(q.resultsMenu)
+				})
+				q.dockButtons()
 			})
-		}
-		if hidden {
-			return
-		}
-		// What a run brought comes up out of a faint copy, so that a run
-		// whose rows look as before still shows it ran; choosing another
-		// result shows it at once.
-		body := ui.Column(c).Grow(1)
-		if q.runsFaded != q.runsShown {
-			q.runsFaded = q.runsShown
-			body.Jump("run", runFaint)
-		}
-		body.Opacity(body.AnimateTo("run", 1, runShown))
-		body.Children(func() {
-			// Nothing to show yet while waiting: where the rows will be.
-			waiting := len(results) == 0 && q.Running && q.runReads
-			q.showResult(c, resultAt(results, idx), waiting, false, func() { q.messagesView(c) })
+		})
+		ui.Show(func() bool { return !hidden() }, func() {
+			// What a run brought comes up out of a faint copy, so that a run
+			// whose rows look as before still shows it ran; choosing another
+			// result shows it at once.
+			runAnim := ui.NewAnimated(1, runShown)
+			ui.Watch(func() uint64 {
+				q.trackResults()
+				return q.runsShown
+			}, func(n, _ uint64) {
+				if q.runsFaded != n {
+					q.runsFaded = n
+					runAnim.Jump(runFaint)
+					runAnim.Set(1)
+				}
+			})
+			body := ui.Column().Style(s.Grow(1), ui.LiveOpacity(runAnim))
+			body.Children(func() {
+				// Nothing to show yet while waiting: where the rows will be.
+				ui.DynamicOn(func() shownResultKey {
+					q.trackResults()
+					q.trackRun()
+					results, idx := q.shownResults()
+					r := resultAt(results, idx)
+					waiting := len(results) == 0 && q.Running && q.runReads
+					return shownResultKey{r: r, waiting: waiting}
+				}, func(k shownResultKey) {
+					q.showResult(k.r, k.waiting, false, func() { q.messagesView() })
+				})
+			})
 		})
 	})
 }
@@ -194,25 +243,25 @@ func (q *Tab) resultsView(c *ui.Context, a Host) {
 // rows; with none, a skeleton while waiting for a run's rows, or else
 // what none shows. In a cell (inCell) each is as tall as it needs, where
 // the dock's fill the dock.
-func (q *Tab) showResult(c *ui.Context, r *result, waiting, inCell bool, none func()) {
+func (q *Tab) showResult(r *result, waiting, inCell bool, none func()) {
 	sized := func(height float32, show func()) {
 		if inCell {
-			ui.Column(c).Height(height).Children(show)
+			ui.Column().Style(s.Height(height)).Children(show)
 			return
 		}
 		show()
 	}
 	switch {
 	case r == nil && waiting:
-		sized(120, func() { widgets.Skeleton(c, q.StartedAt) })
+		sized(120, func() { widgets.Skeleton(q.StartedAt) })
 	case r == nil:
 		none()
 	case r.view == nil:
-		q.errorPanel(c, r)
+		q.errorPanel(r)
 	case r.plan != nil:
-		sized(360, func() { q.planView(c, r) })
+		sized(360, func() { q.planView(r) })
 	default:
-		sized(q.resultHeight(r), func() { r.view.View(c) })
+		sized(q.resultHeight(r), func() { r.view.View() })
 	}
 }
 
@@ -237,7 +286,9 @@ const mergedStripWidth = 820
 // plan, and results too narrow keep the row, which hidden results are
 // left with.
 func (q *Tab) stripMerged() bool {
-	if q.nb != nil || q.a.Layout().Results == widgets.ResultsHidden || q.dockW > 0 && q.dockW < mergedStripWidth {
+	q.trackNB()
+	q.trackResults()
+	if q.nb != nil || q.a.Layout().Results.Get() == widgets.ResultsHidden || q.dockNarrow.Get() {
 		return false
 	}
 	results, idx := q.shownResults()
@@ -252,12 +303,13 @@ func (q *Tab) stripMerged() bool {
 }
 
 // resultTabs draws a tab for each result that shows rows or an error.
-func (q *Tab) resultTabs(c *ui.Context, results []*result, idx int) {
+func (q *Tab) resultTabs(results []*result, idx int) {
 	names := resultNames(results)
 	for i, r := range results {
 		if !r.rowsMode && r.err == "" {
 			continue
 		}
+		i, r := i, r
 		label := names[i]
 		switch {
 		case r.err != "" && r.view == nil:
@@ -270,11 +322,12 @@ func (q *Tab) resultTabs(c *ui.Context, results []*result, idx int) {
 		if r.pinned {
 			pin, named = widgets.IconPin, label+", pinned"
 		}
-		p := widgets.IconPill(c, pin, label, idx == i).Label(named).Tooltip(resultTip(r))
-		if p.Clicked() {
+		p := widgets.IconPill(pin, label, idx == i).Label(named).Tooltip(resultTip(r))
+		p.OnClick(func() {
 			q.resultIdx = i
+			q.bumpResults()
 			q.showResults()
-		}
+		})
 		p.ContextMenu(func(m *ui.Menu) {
 			q.resultMenuItems(m, r)
 		})
@@ -286,17 +339,18 @@ func (q *Tab) resultMenuItems(m *ui.Menu, r *result) {
 	if r.pinned {
 		title = "Unpin"
 	}
-	if m.Item(title).Chosen() {
+	m.Item(title).OnClick(func() {
 		r.pinned = !r.pinned
-	}
+		q.bumpResults()
+	})
 	why := cmp.Or(
 		widgets.When(q.Running, "Wait for the query to finish"),
 		widgets.When(r.view != nil && r.view.Applying(), "Wait for pending edits to finish"),
 		widgets.When(r.view != nil && r.view.Counting(), "Wait for the result read to finish"),
 	)
-	if widgets.MenuItem(m.Item("Close Result"), why).Chosen() {
+	widgets.MenuItem(m.Item("Close Result"), why).OnClick(func() {
 		q.requestCloseResult(r)
-	}
+	})
 }
 
 // resultTabIndexes are the places of the results that show as tabs, in
@@ -320,6 +374,7 @@ func (q *Tab) stepResult(by int) {
 		at = i
 	}
 	q.resultIdx = tabs[((at+by)%len(tabs)+len(tabs))%len(tabs)]
+	q.bumpResults()
 	q.showResults()
 }
 
@@ -329,6 +384,7 @@ func (q *Tab) stepResult(by int) {
 func (q *Tab) resultsMenu(m *ui.Menu) {
 	names := resultNames(q.results)
 	for _, i := range resultTabIndexes(q.results) {
+		i := i
 		name := "Output"
 		if i < len(q.results) {
 			name = names[i]
@@ -337,10 +393,11 @@ func (q *Tab) resultsMenu(m *ui.Menu) {
 			}
 		}
 		on := i == q.resultIdx || i == len(q.results) && q.current() == nil
-		if m.Item(name).Radio(on).Chosen() {
+		m.Item(name).Radio(on).OnClick(func() {
 			q.resultIdx = i
+			q.bumpResults()
 			q.showResults()
-		}
+		})
 	}
 	r := q.current()
 	if r == nil {
@@ -353,60 +410,65 @@ func (q *Tab) resultsMenu(m *ui.Menu) {
 // outputTab is the Output's tab, after the results': one more view of
 // the same pane, as they are. Beside one result in its grid's toolbar it
 // is its icon alone, where a label would take the tools' room.
-func (q *Tab) outputTab(c *ui.Context, results []*result, idx int, compact bool) {
+func (q *Tab) outputTab(results []*result, idx int, compact bool) {
 	on := idx >= len(results) || resultAt(results, idx) == nil
 	tip := "What ran, and what it did: every statement's outcome and the server's messages"
 	var tab ui.Element
 	if compact {
-		tab = widgets.ToggleIconButton(c.Key("output"), widgets.IconTerminal, "Output", on).Tooltip(tip)
+		tab = widgets.ToggleIconButton(widgets.IconTerminal, "Output", on).Key("output").Tooltip(tip)
 	} else {
-		tab = widgets.Pill(c.Key("output"), "Output", on).Tooltip(tip)
+		tab = widgets.Pill("Output", on).Key("output").Tooltip(tip)
 	}
-	if tab.Clicked() {
+	tab.OnClick(func() {
 		q.resultIdx = len(q.results)
+		q.bumpResults()
 		q.showResults()
-	}
+	})
 }
 
 // dockButtons draws the dock's buttons: the results maximized over the
 // editor or hidden under it.
-func (q *Tab) dockButtons(c *ui.Context) {
+func (q *Tab) dockButtons() {
 	l := q.a.Layout()
-	hidden := l.Results == widgets.ResultsHidden
-	if !hidden {
-		icon, label := maximizeResultsAction(l)
-		if widgets.IconButton(c, icon, label).Tooltip(keymap.Hint(label, keymap.MaximizeResults)).Clicked() {
-			q.maximizeResults()
+	ui.DynamicOn(l.Results.Get, func(state widgets.ResultsState) {
+		if state != widgets.ResultsHidden {
+			icon, label := maximizeResultsAction(state)
+			widgets.IconButton(icon, label).Tooltip(func() string {
+				keymap.Version()
+				return keymap.Hint(label, keymap.MaximizeResults)
+			}).OnClick(q.maximizeResults)
 		}
-	}
-	icon, label := hideResultsAction(l)
-	if widgets.IconButton(c, icon, label).Tooltip(keymap.Hint(label, keymap.ToggleResults)).Clicked() {
-		q.toggleResults()
-	}
+		icon, label := hideResultsAction(state)
+		widgets.IconButton(icon, label).Tooltip(func() string {
+			keymap.Version()
+			return keymap.Hint(label, keymap.ToggleResults)
+		}).OnClick(q.toggleResults)
+	})
 }
 
 // toolbarTabs starts a result's toolbar with its tab, while it is the one
 // result (stripMerged).
-func (q *Tab) toolbarTabs(c *ui.Context) {
-	if !q.stripMerged() {
-		return
-	}
-	results, idx := q.shownResults()
-	ui.Row(c).Gap(2).Shrink(0).Padding(0, 0, 0, 8).AlignItems(ui.Center).Children(func() {
-		q.resultTabs(c, results, idx)
-		q.outputTab(c, results, idx, true)
+func (q *Tab) toolbarTabs() {
+	ui.Show(q.stripMerged, func() {
+		ui.Row().Style(s.Gap(2), s.NoShrink(true), s.Padding(0, 0, 0, 8), s.Align(s.Center)).Children(func() {
+			ui.Dynamic(func() {
+				q.trackResults()
+				results, idx := q.shownResults()
+				q.resultTabs(results, idx)
+				q.outputTab(results, idx, true)
+			})
+		})
 	})
 }
 
 // toolbarDock ends it with the dock's buttons.
-func (q *Tab) toolbarDock(c *ui.Context) {
-	if !q.stripMerged() {
-		return
-	}
-	ui.Row(c).Gap(4).Shrink(0).Padding(0, 8, 0, 0).Children(func() {
-		// Apart from the grid's own: these are the dock's.
-		ui.Divider(c).Margin(0, 4, 0, 0)
-		q.dockButtons(c)
+func (q *Tab) toolbarDock() {
+	ui.Show(q.stripMerged, func() {
+		ui.Row().Style(s.Gap(4), s.NoShrink(true), s.Padding(0, 8, 0, 0)).Children(func() {
+			// Apart from the grid's own: these are the dock's.
+			ui.Divider().Style(s.Margin(0, 4, 0, 0))
+			q.dockButtons()
+		})
 	})
 }
 
@@ -439,4 +501,5 @@ func (q *Tab) closeResult(r *result) {
 	if q.resultIdx > i || q.resultIdx >= len(q.results) {
 		q.resultIdx = max(0, q.resultIdx-1)
 	}
+	q.bumpResults()
 }

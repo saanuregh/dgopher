@@ -181,8 +181,8 @@ func TestFormErrorField(t *testing.T) {
 		{"ID", nil, func(a *App, f *connForm) {
 			cn := addConn(a, db.Config{ID: "c", Name: "c", Engine: db.Postgres, Host: "localhost", Env: db.Development})
 			a.openConnForm(cn)
-			*f = *a.dialogSlots.connForm
-			a.dialogSlots.connForm = f
+			*f = *a.dialogSlots.connForm.Peek()
+			a.dialogSlots.connForm.Set(f)
 			f.id = "Bad ID"
 		}, fieldID, false},
 		{"environment", nil, func(_ *App, f *connForm) { f.cfg.Host, f.envChosen = "db.example.com", false }, fieldEnvironment, false},
@@ -199,12 +199,13 @@ func TestFormErrorField(t *testing.T) {
 		} else {
 			a = newTestApp(t)
 		}
-		tt := testutil.NewTester(a.view, 1200, 840)
+		tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 		a.openConnForm(nil)
-		f := a.dialogSlots.connForm
+		f := a.dialogSlots.connForm.Peek()
 		f.cfg.Name, f.cfg.Host, f.envChosen = "c", "localhost", true
 		c.set(a, f)
 		f.initSSHChips()
+		f.sync()
 		tt.Frame()
 		f.saveConnForm(a, false)
 		if f.err == "" || f.errField != c.want {
@@ -212,6 +213,7 @@ func TestFormErrorField(t *testing.T) {
 			continue
 		}
 		f.optionsOpen = true
+		f.sync()
 		tt.Frame()
 		shown := 0
 		for _, text := range tt.Texts() {
@@ -258,6 +260,7 @@ func TestTestStops(t *testing.T) {
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Name, f.cfg.Host, f.port, f.envChosen = "c", "127.0.0.1", strconv.Itoa(ln.Addr().(*net.TCPAddr).Port), true
 	f.tls = tlsLabels[db.TLSDisable]
+	f.sync()
 	tt.Frame()
 	if err := tt.Click("Test Connection"); err != nil {
 		t.Fatal(err)
@@ -289,17 +292,20 @@ func TestTestResultResetsOnChange(t *testing.T) {
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.testResult, f.testOK = "Connected to PostgreSQL 17.2 in 4ms", true
+	f.bump()
 	tt.Frame()
 	if !tt.HasText("Connected") || !tt.HasText("Test Again") {
 		t.Fatalf("the result is not shown: %q", tt.Texts())
 	}
 	f.cfg.Host = "db2"
+	f.sync()
 	tt.Frame()
 	if f.testResult != "" || !f.testStale || !tt.HasText("Not tested since the last change") || tt.HasText("Connected") {
 		t.Fatalf("after a change: result %q, stale %v: %q", f.testResult, f.testStale, tt.Texts())
 	}
 	// Nothing changes on a frame alone.
 	f.testResult, f.testOK = "dial tcp: refused", false
+	f.bump()
 	tt.Frame()
 	tt.Frame()
 	if f.testResult == "" {
@@ -318,6 +324,7 @@ func TestEnvironmentUnchosenShown(t *testing.T) {
 		t.Fatal("a local connection asks for its environment")
 	}
 	f.cfg.Host = "db.example.com"
+	f.sync()
 	tt.Frame()
 	for _, e := range db.Environments() {
 		if r, ok := tt.AccessByRole(ui.RoleRadio, e.Label()); !ok || r.Checked {

@@ -48,21 +48,21 @@ func TestValueEditorCalendarBrowses(t *testing.T) {
 	testutil.WaitFor(t, tt, "the rows", func() bool { return len(v.src.Rows) == 1 && v.columns != nil })
 
 	openValueEditor(a, v.grid, &v.src, 0, 1)
-	e := a.Dialogs().valueEdit
+	e := a.Dialogs().valueEdit.get()
 	tt.Frame()
 	if err := tt.Click("Next month"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if e.text != "2026-01-31" {
-		t.Fatalf("paging to the next month set %q", e.text)
+	if e.text.Peek() != "2026-01-31" {
+		t.Fatalf("paging to the next month set %q", e.text.Peek())
 	}
 	if err := tt.Click("February 15, 2026"); err != nil {
 		t.Fatalf("no day of the month paged to: %v", err)
 	}
 	tt.Frame()
-	if e.text != "2026-02-15" {
-		t.Fatalf("choosing February 15 set %q", e.text)
+	if e.text.Peek() != "2026-02-15" {
+		t.Fatalf("choosing February 15 set %q", e.text.Peek())
 	}
 }
 
@@ -81,13 +81,13 @@ func TestValueEditorForms(t *testing.T) {
 	}
 
 	openValueEditor(a, v.grid, &v.src, 0, col("due"))
-	e := a.Dialogs().valueEdit
-	if e.form != formCalendar {
-		t.Fatalf("due: %q %v", e.form, e.forms)
+	e := a.Dialogs().valueEdit.get()
+	if e.form.Peek() != formCalendar {
+		t.Fatalf("due: %q %v", e.form.Peek(), e.forms.Peek())
 	}
 	tt.Frame()
 	testutil.Snapshot(t, tt, "value-calendar")
-	e.when = e.when.AddDate(0, 0, 1)
+	e.when.Set(e.when.Peek().AddDate(0, 0, 1))
 	tt.Frame()
 	if err := tt.Click("Save"); err != nil {
 		t.Fatal(err)
@@ -97,11 +97,11 @@ func TestValueEditorForms(t *testing.T) {
 	}
 
 	openValueEditor(a, v.grid, &v.src, 0, col("done"))
-	e = a.Dialogs().valueEdit
-	if e.form != formSwitch || e.truth != 1 {
-		t.Fatalf("done: %q %d", e.form, e.truth)
+	e = a.Dialogs().valueEdit.get()
+	if e.form.Peek() != formSwitch || e.truth.Peek() != 1 {
+		t.Fatalf("done: %q %d", e.form.Peek(), e.truth.Peek())
 	}
-	e.truth = 0
+	e.truth.Set(0)
 	tt.Frame()
 	if err := tt.Click("Save"); err != nil {
 		t.Fatal(err)
@@ -111,30 +111,31 @@ func TestValueEditorForms(t *testing.T) {
 	}
 
 	openValueEditor(a, v.grid, &v.src, 0, col("meta"))
-	e = a.Dialogs().valueEdit
+	e = a.Dialogs().valueEdit.get()
 	tt.Advance(time.Second)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "value-tree")
-	if e.form != formTree || !tt.HasText(`"tags"`) || !tt.HasText(`"a"`) {
-		t.Fatalf("meta: %q %q", e.form, tt.Texts())
+	if e.form.Peek() != formTree || !tt.HasText(`"tags"`) || !tt.HasText(`"a"`) {
+		t.Fatalf("meta: %q %q", e.form.Peek(), tt.Texts())
 	}
-	e.open = false
+	e.open.Set(false)
 	tt.Frame()
 }
 
 func TestJSONTreeReadsAgainWhenTextChanges(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	var tree jsonTree
 	tree.read(`{"b":1,"a":{"c":[1]}}`, 1)
 	if tree.node == nil || tree.node.children[0].key != "b" {
 		t.Fatalf("read %+v, %v", tree.node, tree.err)
 	}
-	if a := tree.node.children[1]; !tree.folded[a.id] || tree.folded[tree.node.id] {
-		t.Fatalf("folded %v: the top open, the next level folded", tree.folded)
+	if a := tree.node.children[1]; !tree.folded.PeekHas(a.id) || tree.folded.PeekHas(tree.node.id) {
+		t.Fatalf("folded %v: the top open, the next level folded", tree.folded.PeekKeys())
 	}
-	tree.folded[tree.node.id] = true
+	tree.folded.Add(tree.node.id)
 	tree.read(`{"b":1,"a":{"c":[1]}}`, 1)
-	if !tree.folded[tree.node.id] {
+	if !tree.folded.PeekHas(tree.node.id) {
 		t.Fatal("the same text forgot its folds")
 	}
 	tree.read(`{"c":3}`, 1)
@@ -152,14 +153,12 @@ func TestJSONTreeReadsAgainWhenTextChanges(t *testing.T) {
 func TestValueEditorTextKeys(t *testing.T) {
 	t.Parallel()
 	a := NewFakeHost(t)
-	g, src := editableGrid()
-	tt := testutil.NewTester(func(c *ui.Context) {
-		if a.dialogs.valueEdit != nil {
-			valueEditorView(a, c)
-		}
+	g, src := editableGrid(t)
+	tt := testutil.NewTester(t, func() {
+		DialogsView(a)
 	}, 800, 600)
 	openValueEditor(a, g, src, 1, 1)
-	e := a.dialogs.valueEdit
+	e := a.dialogs.valueEdit.get()
 	tt.Frame()
 	tt.Frame()
 	if !e.area.Focused() {
@@ -171,24 +170,24 @@ func TestValueEditorTextKeys(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	tt.Frame()
-	if a.dialogs.valueEdit != nil {
+	if a.dialogs.valueEdit.get() != nil {
 		t.Fatal("Escape left the value editor open")
 	}
 
 	openValueEditor(a, g, src, 1, 1)
-	e = a.dialogs.valueEdit
+	e = a.dialogs.valueEdit.get()
 	tt.Frame()
 	tt.Frame()
 	tt.Type("z")
 	tt.Frame()
-	if e.text != "zb" {
-		t.Fatalf("typed: %q", e.text)
+	if e.text.Peek() != "zb" {
+		t.Fatalf("typed: %q", e.text.Peek())
 	}
 	// Tab goes on to the dialog's buttons, as in a text field.
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
-	if e.text != "zb" || e.area.Focused() {
-		t.Fatalf("Tab: %q, the text still has the keys: %v", e.text, e.area.Focused())
+	if e.text.Peek() != "zb" || e.area.Focused() {
+		t.Fatalf("Tab: %q, the text still has the keys: %v", e.text.Peek(), e.area.Focused())
 	}
 	if err := tt.Click("Save"); err != nil {
 		t.Fatal(err)
@@ -204,10 +203,10 @@ func TestValueEditorTextKeys(t *testing.T) {
 func TestValueEditorStartsWithRawValue(t *testing.T) {
 	t.Parallel()
 	a := NewFakeHost(t)
-	g, src := editableGrid()
+	g, src := editableGrid(t)
 	src.Rows[0][0] = int64(1234567)
 	openValueEditor(a, g, src, 0, 0)
-	if got := a.dialogs.valueEdit.text; got != "1234567" {
+	if got := a.dialogs.valueEdit.get().text.Peek(); got != "1234567" {
 		t.Fatalf("editable value editor text %q, want 1234567", got)
 	}
 }

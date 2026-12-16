@@ -11,8 +11,6 @@ import (
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/redisserver"
 	"dgopher/internal/ui/host/hosttest"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // Opening a key audits that its value was read, once.
@@ -31,7 +29,7 @@ func TestOpeningKeyAuditsItsRead(t *testing.T) {
 	kv.Do(ctx, []string{"SET", "greeting", "hello"})
 	kv.Do(ctx, []string{"HSET", "user:42", "name", "Ada", "plan", "pro"})
 	kv.Close()
-	tt := ui.NewTester(a.View, 1360, 860)
+	tt := testutil.NewTester(t, a.View, 1360, 860)
 	a.Connect(cn, func() { a.AddTab(New(a, cn)) })
 	testutil.WaitFor(t, tt, "redis tab", func() bool { return len(a.Tabs) == 1 })
 	r := a.Tabs[0].(*Tab)
@@ -40,7 +38,7 @@ func TestOpeningKeyAuditsItsRead(t *testing.T) {
 	read := func(key, wantType string) []audit.Event {
 		before := len(a.Events)
 		r.open(key)
-		testutil.WaitFor(t, tt, key, func() bool { return !r.loadingKey && r.info.Type == wantType })
+		testutil.WaitFor(t, tt, key, func() bool { return !r.loadingKey.Peek() && r.info.Peek().Type == wantType })
 		return a.Events[before:]
 	}
 	events := read("greeting", "string")
@@ -100,10 +98,10 @@ func TestReadsAuditEvents(t *testing.T) {
 
 	// 1. Search passes the raw FT.SEARCH command to RecordRun so App.sealed()
 	// can scrub echoed secrets from server errors before redacting the statement.
-	r.search.indexes = []string{"idx"}
-	r.search.index = 0
-	r.search.query = "postgres://admin:supersecret@db.internal/app"
-	evs := await("runSearch", r.runSearch, func() bool { return !r.search.loading && r.search.searched })
+	r.search.indexes.Set([]string{"idx"})
+	r.search.index.Set(0)
+	r.search.query.Set("postgres://admin:supersecret@db.internal/app")
+	evs := await("runSearch", r.runSearch, func() bool { return !r.search.loading.Peek() && r.search.searched.Peek() })
 	if len(evs) != 1 || evs[0].Kind != audit.KindCommand || evs[0].Rows != 1 ||
 		!strings.Contains(evs[0].Statement, "FT.SEARCH idx") {
 		t.Fatalf("runSearch audited %+v", evs)
@@ -116,36 +114,40 @@ func TestReadsAuditEvents(t *testing.T) {
 	}
 
 	// 2. loadMore (next page of hash items).
-	r.selected, r.info = "user:42", db.KeyInfo{Type: "hash"}
-	r.itemsDone, r.loadingKey = false, false
-	evs = await("loadMore", r.loadMore, func() bool { return !r.loadingKey && r.itemsDone })
+	r.selected.Set("user:42")
+	r.info.Set(db.KeyInfo{Type: "hash"})
+	r.itemsDone.Set(false)
+	r.loadingKey.Set(false)
+	evs = await("loadMore", r.loadMore, func() bool { return !r.loadingKey.Peek() && r.itemsDone.Peek() })
 	if len(evs) != 1 || evs[0].Kind != audit.KindCommand || evs[0].Detail != "read more items of hash key user:42" || evs[0].Rows != 1 {
 		t.Fatalf("loadMore audited %+v", evs)
 	}
 
 	// 3. loadWhole (full string value).
-	r.selected, r.info, r.whole = "big", db.KeyInfo{Type: "string"}, false
-	evs = await("loadWhole", r.loadWhole, func() bool { return !r.loadingKey && r.whole })
+	r.selected.Set("big")
+	r.info.Set(db.KeyInfo{Type: "string"})
+	r.whole.Set(false)
+	evs = await("loadWhole", r.loadWhole, func() bool { return !r.loadingKey.Peek() && r.whole.Peek() })
 	if len(evs) != 1 || evs[0].Kind != audit.KindCommand || evs[0].Detail != "read the whole value of string key big" || evs[0].Rows != -1 {
 		t.Fatalf("loadWhole audited %+v", evs)
 	}
 
 	// 4. loadSeries (time series info + range).
-	r.selected = "cpu"
-	evs = await("loadSeries", r.loadSeries, func() bool { return !r.series.loading && r.series.source != nil })
+	r.selected.Set("cpu")
+	evs = await("loadSeries", r.loadSeries, func() bool { return !r.series.loading.Peek() && r.series.source.Peek() != nil })
 	if len(evs) != 1 || evs[0].Kind != audit.KindCommand || evs[0].Detail != "read the samples of time series key cpu" || evs[0].Rows != 2 {
 		t.Fatalf("loadSeries audited %+v", evs)
 	}
 
 	// 5. loadVector (vector + similar elements).
-	r.selected = "emb"
-	evs = await("loadVector", func() { r.loadVector("item1") }, func() bool { return !r.vector.loading && len(r.vector.vector) == 2 })
+	r.selected.Set("emb")
+	evs = await("loadVector", func() { r.loadVector("item1") }, func() bool { return !r.vector.loading.Peek() && len(r.vector.vector.Peek()) == 2 })
 	if len(evs) != 1 || evs[0].Kind != audit.KindCommand || evs[0].Detail != "read the vector of item1 in vector set key emb" || evs[0].Rows != 2 {
 		t.Fatalf("loadVector audited %+v", evs)
 	}
 
 	// 6. analyseMemory.
-	evs = await("analyseMemory", r.analyseMemory, func() bool { return r.memory.cancel == nil && r.memory.report != nil })
+	evs = await("analyseMemory", r.analyseMemory, func() bool { return r.memory.cancel == nil && r.memory.report.Peek() != nil })
 	if len(evs) != 1 || evs[0].Kind != audit.KindCommand || evs[0].Detail != "analysed memory of up to 10k keys" || evs[0].Rows != 1 {
 		t.Fatalf("analyseMemory audited %+v", evs)
 	}

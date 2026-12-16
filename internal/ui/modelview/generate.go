@@ -11,16 +11,17 @@ import (
 	"dgopher/internal/lists"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // generateForm asks for what engine and schema a model's DDL is written.
 type generateForm struct {
-	open    bool
+	open    *ui.Signal[bool]
 	engines []string // the labels of the engines a model may be written for
-	engine  string
-	schema  string
-	conn    string // the connection whose editor the script opens in
+	engine  *ui.Signal[string]
+	schema  *ui.Signal[string]
+	conn    *ui.Signal[string] // the connection whose editor the script opens in
 
 	// The script, written again once the engine or schema changes.
 	wrote string // the engine and schema it was written for
@@ -28,6 +29,12 @@ type generateForm struct {
 	notes bool
 
 	dismiss widgets.DismissGuard
+}
+
+type generatedScript struct {
+	to    db.Engine
+	text  string
+	notes bool
 }
 
 // previewBytes is how much of a script the dialog shows.
@@ -46,78 +53,115 @@ func engines() []db.Engine {
 }
 
 func newGenerateForm(t *Tab) *generateForm {
-	f := &generateForm{open: true, engine: t.m.Engine.Label()}
-	for _, e := range engines() {
-		f.engines = append(f.engines, e.Label())
+	all := engines()
+	labels := make([]string, len(all))
+	for i, e := range all {
+		labels[i] = e.Label()
 	}
+	schema := ""
 	if s := t.m.Source; s != nil {
-		f.schema = s.Schema
+		schema = s.Schema
 	}
-	return f
+	to := all[max(slices.Index(labels, t.m.Engine.Label()), 0)]
+	conn := ""
+	if conns := t.conns(to); len(conns) > 0 {
+		conn = conns[0].Config.Name
+	}
+	return &generateForm{
+		open:    ui.NewSignal(true),
+		engines: labels,
+		engine:  ui.NewSignal(t.m.Engine.Label()),
+		schema:  ui.NewSignal(schema),
+		conn:    ui.NewSignal(conn),
+	}
 }
 
 // target is the engine chosen.
 func (f *generateForm) target() db.Engine {
 	all := engines()
-	return all[max(slices.Index(f.engines, f.engine), 0)]
+	return all[max(slices.Index(f.engines, f.engine.Get()), 0)]
 }
 
-func (t *Tab) generateView(c *ui.Context) {
-	f := t.generating
-	pal := widgets.PaletteOf(c)
-	to := f.target()
-	schema := strings.TrimSpace(f.schema)
-	if key := fmt.Sprint(to, "\x00", schema, "\x00", t.rev); key != f.wrote {
-		ch, notes := datamodel.Script(t.m, to, schema)
-		f.wrote, f.text, f.notes = key, datamodel.ScriptText(t.m, to, ch, notes), len(notes) > 0
+func (t *Tab) generateView(f *generateForm) {
+	script := ui.NewMemo(func() generatedScript {
+		to := f.target()
+		schema := strings.TrimSpace(f.schema.Get())
+		rev := t.rev.Get()
+		if key := fmt.Sprint(to, "\x00", schema, "\x00", rev); key != f.wrote {
+			ch, notes := datamodel.Script(t.m, to, schema)
+			f.wrote, f.text, f.notes = key, datamodel.ScriptText(t.m, to, ch, notes), len(notes) > 0
+		}
+		return generatedScript{to: to, text: f.text, notes: f.notes}
+	})
+	ui.Watch(f.target, func(to, _ db.Engine) {
+		conns := t.conns(to)
+		names := lists.Map(conns, func(cn *connection.Conn) string { return cn.Config.Name })
+		if !slices.Contains(names, f.conn.Peek()) && len(names) > 0 {
+			f.conn.Set(names[0])
+		}
+	})
+	closeForm := func() {
+		f.dismiss.AllowClose()
+		f.open.Set(false)
 	}
-	text := f.text
-	conns := t.conns(to)
-	names := lists.Map(conns, func(cn *connection.Conn) string { return cn.Config.Name })
-	if !slices.Contains(names, f.conn) && len(names) > 0 {
-		f.conn = names[0]
-	}
-	dlg := widgets.Modal(c, &f.open, widgets.DialogLarge, func() {
-		ui.Column(c).Height(560).Gap(12).Children(func() {
-			widgets.DialogTitle(c, "Generate DDL")
-			ui.Row(c).Gap(12).Children(func() {
-				ui.Field(c, "Engine", func() {
-					ui.Select(c, &f.engine, f.engines).Label("Engine").Width(180).AutoFocus()
+	widgets.Modal(f.open, widgets.DialogLarge, func() {
+		muted := widgets.MutedColor()
+		ui.Column().Style(style.Height(560), style.Gap(12)).Children(func() {
+			widgets.DialogTitle("Generate DDL")
+			ui.Row().Style(style.Gap(12)).Children(func() {
+				ui.Field("Engine", func() {
+					ui.Select(f.engine, f.engines).Label("Engine").Style(style.Width(180)).AutoFocus()
 				})
-				ui.Field(c, "Schema", func() {
-					ui.TextInput(c, &f.schema).Placeholder("none: the editor's own").Font(widgets.MonoFont).Width(220).Label("Schema")
+				ui.Field("Schema", func() {
+					ui.TextInput(f.schema).Placeholder("none: the editor's own").Style(style.Font(widgets.MonoFont), style.Width(220)).Label("Schema")
 				}).Description("The tables are made in it, and their keys point into it.")
 			})
-			if f.notes {
-				ui.Text(c, "The script leaves out what "+to.Label()+" cannot have of the model; its first lines say what.").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			}
-			ui.Scroll(c).Grow(1).Background(pal.EditorBg).Radius(widgets.RadiusSmall).Children(func() {
-				ui.Text(c, widgets.TextStart(text, previewBytes)).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Selectable().Padding(8)
+			ui.Show(func() bool { return script.Get().notes }, func() {
+				ui.Text(func() string {
+					return "The script leaves out what " + script.Get().to.Label() + " cannot have of the model; its first lines say what."
+				}).Style(style.FontSize(widgets.TextSmall), style.TextColor(muted))
 			})
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if len(conns) > 0 {
-					ui.Text(c, "Open in an editor of").FontSize(widgets.TextBody).TextColor(pal.Muted)
-					ui.Select(c, &f.conn, names).Label("Connection").Width(200)
-				}
-				ui.Spacer(c)
-				if ui.Button(c, "Cancel").Clicked() {
-					f.open = false
-				}
-				if ui.Button(c, "Copy").Clicked() {
-					t.h.WriteClipboard(text)
+			ui.ScrollView().Style(style.Grow(1), style.Background(widgets.EditorBgColor()), style.Radius(widgets.RadiusSmall)).Children(func() {
+				ui.Text(func() string {
+					return widgets.TextStart(script.Get().text, previewBytes)
+				}).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.Padding(8)).Selectable()
+			})
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				connsMemo := ui.NewMemoFunc(func() []*connection.Conn {
+					return t.conns(f.target())
+				}, slices.Equal)
+				namesMemo := ui.NewMemoFunc(func() []string {
+					return lists.Map(connsMemo.Get(), func(cn *connection.Conn) string { return cn.Config.Name })
+				}, slices.Equal)
+				ui.Show(func() bool { return len(connsMemo.Get()) > 0 }, func() {
+					ui.Text("Open in an editor of").Style(style.FontSize(widgets.TextBody), style.TextColor(muted))
+					ui.Select(f.conn, namesMemo).Label("Connection").Style(style.Width(200))
+				})
+				ui.Spacer()
+				ui.Button("Cancel").OnClick(closeForm)
+				ui.Button("Copy").OnClick(func() {
+					t.h.WriteClipboard(ui.Untrack(script.Get).text)
 					t.h.Toast("The script is copied.", "", nil)
-					f.open = false
-				}
-				if i := slices.Index(names, f.conn); len(conns) > 0 && widgets.Activated(c, ui.PrimaryButton(c, "Open in Editor")) && i >= 0 {
-					cn := conns[i]
-					t.h.NewQueryTab(cn, cn.Config.Database, text)
-					f.open = false
-				}
+					closeForm()
+				})
+				ui.Show(func() bool { return len(connsMemo.Get()) > 0 }, func() {
+					widgets.OnConfirm(ui.PrimaryButton("Open in Editor"), func() {
+						conns := ui.Untrack(connsMemo.Get)
+						names := ui.Untrack(namesMemo.Get)
+						if i := slices.Index(names, f.conn.Peek()); i >= 0 {
+							cn := conns[i]
+							t.h.NewQueryTab(cn, cn.Config.Database, ui.Untrack(script.Get).text)
+							closeForm()
+						}
+					})
+				})
 			})
 		})
 	})
-	f.dismiss.Keep(c, dlg, &f.open, [3]string{f.engine, f.schema, f.conn}, false)
-	if !f.open {
-		t.generating = nil
-	}
+	f.dismiss.Keep(f.open, func() any { return [3]string{f.engine.Peek(), f.schema.Peek(), f.conn.Peek()} }, nil)
+	ui.Watch(f.open.Get, func(open, _ bool) {
+		if !open && t.generating.Peek() == f {
+			t.generating.Set(nil)
+		}
+	})
 }

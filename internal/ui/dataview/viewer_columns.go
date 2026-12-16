@@ -36,6 +36,7 @@ func (v *Viewer) BindTable(obj db.Object, cols []db.Column, fks []db.ForeignKey)
 func (v *Viewer) SetColumns(cols []db.Column, fks []db.ForeignKey) {
 	v.columns, v.fks = cols, fks
 	v.bindColumns()
+	v.bump()
 }
 
 // bindColumns finds the table's column each column of the rows holds, and

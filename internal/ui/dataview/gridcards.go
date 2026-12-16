@@ -13,6 +13,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -21,20 +22,41 @@ type gridCards struct {
 	// hasRefPreview reports whether a column's cells point at rows of another
 	// table, whose card fillRefPreview fills: the viewer's, of a table.
 	hasRefPreview  func(col int) bool
-	fillRefPreview func(c *ui.Context, card *widgets.Card, src *Source, row, col int, v any)
+	fillRefPreview func(card *widgets.Card, src *Source, row, col int, v any)
 	// fillHeaderCard fills a column header's card, reporting false for a
 	// column that is no table's: the viewer's.
-	fillHeaderCard func(c *ui.Context, card *widgets.Card, col int) bool
+	fillHeaderCard func(card *widgets.Card, col int) bool
 	// cardCell and cardHeader are the cell and the column header whose
-	// card was last asked for, cardAsked and headerAsked set until it
-	// opens; cardRead is what the grid worked out of that cell.
-	cardCell               gridCell
-	cardHeader             int
+	// card was last asked for; cardCellSel wakes only the matching cell.
+	cardCell               *ui.Signal[gridCell]
+	cardCellSel            *ui.Selector[gridCell]
+	cardHeader             *ui.Signal[int]
+	cardAskVer             *ui.Signal[uint64]
+	headerAskVer           *ui.Signal[uint64]
+	cardCellVal            gridCell
+	cardHeaderVal          int
 	cardAsked, headerAsked bool
 	// headerPressed is set while a header is pressed in the frame, which
-	// is no cell's Alt+click.
-	headerPressed bool
-	cardRead      cellCardRead
+	// is no cell's Alt+click; suppressNextSort suppresses the sort change
+	// triggered by Alt+clicking a column header.
+	headerPressed    bool
+	suppressNextSort bool
+	cardRead         cellCardRead
+}
+
+func (g *Grid) showCellCard(data, col int) {
+	cell := gridCell{data, col}
+	g.cardCellVal = cell
+	g.cardAsked = true
+	g.cardCell.Set(cell)
+	g.cardAskVer.Set(g.cardAskVer.Peek() + 1)
+}
+
+func (g *Grid) showHeaderCard(col int) {
+	g.cardHeaderVal = col
+	g.headerAsked = true
+	g.cardHeader.Set(col)
+	g.headerAskVer.Set(g.headerAskVer.Peek() + 1)
 }
 
 // cellCardKind is what a cell's card shows, by what its value is.
@@ -253,94 +275,138 @@ type cellCardRead struct {
 // the cell does, asked for by Alt+click or the cell's menu: the pointer
 // crosses cells all the time, so none opens on a rest. Only the cell
 // asked for does any work.
-func (g *Grid) cellCard(c *ui.Context, a Host, src *Source, box ui.Element, data, col int, v any, shown string) {
+func (g *Grid) cellCard(a Host, src *Source, box ui.Element, data, col int) {
 	cell := gridCell{data, col}
-	if g.cardCell != cell {
-		return
-	}
-	if g.editing != nil || g.isMasked(col) || v == unset || v == db.Default {
-		return
-	}
-	name, typ := src.Cols[col].Name, src.Cols[col].Type
-	text := a.Settings().ViewFormat.Format(v)
-	if t, ok := v.(db.Typed); ok {
-		text = string(t)
-	} else if s, ok := v.(string); ok {
-		text = s
-	}
-	width := box.Bounds().W
-	r := &g.cardRead
-	if r.cell != cell || r.value != text || r.width != width {
-		tw, _ := c.MeasureText(0, ui.Span{Text: shown, Size: a.Settings().GridFontSize()})
-		*r = cellCardRead{cell: cell, value: text, width: width, kind: cellCardOf(v, name, typ, width > 0 && tw > width-4)}
-		if r.kind != cardJSON && g.hasRefPreview != nil && g.hasRefPreview(col) {
-			r.kind = cardRef
+	ui.Show(func() bool { return g.cardCellSel.Is(cell) }, func() {
+		c := ui.Current()
+		if g.editing.Peek() != nil || g.isMasked(col) {
+			return
+		}
+		v, _ := g.value(src, data, col)
+		if v == unset || v == db.Default {
+			return
+		}
+		name, typ := src.Cols[col].Name, src.Cols[col].Type
+		text := a.Settings().ViewFormat.Format(v)
+		if t, ok := v.(db.Typed); ok {
+			text = string(t)
+		} else if s, ok := v.(string); ok {
+			text = s
+		}
+		shown := ""
+		if v != nil {
+			sv := v
+			if typed, ok := sv.(db.Typed); ok {
+				sv = string(typed)
+			}
+			shown = cellText(a.Settings().ViewFormat.Format(sv), cellTextRunes)
+		}
+		width := box.Bounds().W
+		r := &g.cardRead
+		if r.cell != cell || r.value != text || r.width != width {
+			tw := c.ShapeText(shown, style.FontSize(a.Settings().GridFontSize()), 0).Width
+			*r = cellCardRead{cell: cell, value: text, width: width, kind: cellCardOf(v, name, typ, width > 0 && tw > width-4)}
+			if r.kind != cardJSON && g.hasRefPreview != nil && g.hasRefPreview(col) {
+				r.kind = cardRef
+			}
+			if r.kind == cardNone {
+				r.kind = cardValue // every cell has a card, asked for
+			}
 		}
 		if r.kind == cardNone {
-			r.kind = cardValue // every cell has a card, asked for
+			g.cardAsked = false
+			return
 		}
-	}
-	if r.kind == cardNone {
-		g.cardAsked = false
-		return
-	}
-	kind := r.kind
-	key := fmt.Sprintf("cell:%p:%d:%d", g, data, col)
-	if g.cardAsked {
-		g.cardAsked = false
-		widgets.ShowCard(c, key)
-	}
-	o := widgets.CardOptions{Place: widgets.PlaceBelow, Wide: kind == cardJSON || kind == cardText, OnRequest: true}
-	widgets.HoverCard(c, box, widgets.CardGrid, key, o, func(c *ui.Context, card *widgets.Card) {
-		switch kind {
-		case cardJSON:
-			g.jsonCard(c, card, a, src, data, col, text)
-		case cardRef:
-			g.fillRefPreview(c, card, src, data, col, v)
-		case cardTime:
-			timeCard(c, card, a, name, typ, v)
-		case cardText:
-			g.textCard(c, card, a, src, data, col, text)
-		case cardValue:
-			g.valueCard(c, card, a, src, data, col, v, text)
+		kind := r.kind
+		key := fmt.Sprintf("cell:%p:%d:%d", g, data, col)
+		o := widgets.CardOptions{Place: widgets.PlaceBelow, Wide: kind == cardJSON || kind == cardText, OnRequest: true}
+		widgets.HoverCard(box, widgets.CardGrid, key, o, func(card *widgets.Card) {
+			ui.Dynamic(func() {
+				g.editVer.Get()
+				g.rowsVer.Get()
+				if col < 0 || col >= len(src.Cols) || data < 0 || data >= len(src.Rows) {
+					return
+				}
+				curV, _ := g.value(src, data, col)
+				if curV == unset || curV == db.Default {
+					return
+				}
+				curName, curTyp := src.Cols[col].Name, src.Cols[col].Type
+				curText := a.Settings().ViewFormat.Format(curV)
+				if t, ok := curV.(db.Typed); ok {
+					curText = string(t)
+				} else if s, ok := curV.(string); ok {
+					curText = s
+				}
+				curKind := cellCardOf(curV, curName, curTyp, kind == cardText)
+				if curKind != cardJSON && g.hasRefPreview != nil && g.hasRefPreview(col) {
+					curKind = cardRef
+				}
+				if curKind == cardNone {
+					curKind = cardValue
+				}
+				switch curKind {
+				case cardJSON:
+					g.jsonCard(card, a, src, data, col, curText)
+				case cardRef:
+					g.fillRefPreview(card, src, data, col, curV)
+				case cardTime:
+					timeCard(card, a, curName, curTyp, curV)
+				case cardText:
+					g.textCard(card, a, src, data, col, curText)
+				case cardValue:
+					g.valueCard(card, a, src, data, col, curV, curText)
+				}
+			})
+		})
+		ui.Watch(g.cardAskVer.Get, func(_, _ uint64) {
+			if g.cardAsked {
+				g.cardAsked = false
+				c.Post(func() { widgets.ShowCard(key) })
+			}
+		})
+		if g.cardAsked {
+			g.cardAsked = false
+			c.Post(func() { widgets.ShowCard(key) })
 		}
 	})
 }
 
 // valueCard shows a plain value, whole, and its column.
-func (g *Grid) valueCard(c *ui.Context, card *widgets.Card, a Host, src *Source, data, col int, v any, text string) {
-	card.Header(c, widgets.IconColumns, widgets.ToneColumn, src.Cols[col].Name, db.ShortType(src.Cols[col].Type))
-	card.Section(c, func() {
+func (g *Grid) valueCard(card *widgets.Card, a Host, src *Source, data, col int, v any, text string) {
+	c := ui.Current()
+	card.Header(widgets.IconColumns, widgets.ToneColumn, src.Cols[col].Name, db.ShortType(src.Cols[col].Type))
+	card.Section(func() {
 		if v == nil {
-			ui.Text(c, "NULL").TextColor(widgets.PaletteOf(c).Null).Italic()
+			ui.Text("NULL").Style(style.TextColor(func() style.Color { return widgets.PaletteFor(c).Null }), style.Italic(true))
 			return
 		}
-		ui.Text(c, text).Font(widgets.MonoFont).FontSize(widgets.TextBody).Selectable()
+		ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody)).Selectable()
 	})
-	card.Actions(c, func(ac *widgets.CardActions) {
+	card.Actions(func(ac *widgets.CardActions) {
 		if v != nil {
-			ac.Copy(c, "Copy", text)
+			ac.Copy("Copy", text)
 		}
-		if ac.AnchoredButton(c, "Open in Value Editor") {
+		ac.AnchoredButton("Open in Value Editor", func() {
 			openValueEditor(a, g, src, data, col)
-		}
+		})
 	})
 }
 
 // textCard shows a long or cut text whole.
-func (g *Grid) textCard(c *ui.Context, card *widgets.Card, a Host, src *Source, data, col int, text string) {
-	card.Header(c, widgets.IconFile, widgets.ToneValue, src.Cols[col].Name,
+func (g *Grid) textCard(card *widgets.Card, a Host, src *Source, data, col int, text string) {
+	card.Header(widgets.IconFile, widgets.ToneValue, src.Cols[col].Name,
 		widgets.Count(utf8.RuneCountInString(text), "character")+lineCount(text))
 	shown := text[:min(len(text), jsonCardMax)]
-	card.Section(c, func() { ui.Text(c, shown).Selectable().FontSize(widgets.TextBody) })
+	card.Section(func() { ui.Text(shown).Selectable().Style(style.FontSize(widgets.TextBody)) })
 	if len(shown) < len(text) {
-		card.Note(c, "The value goes on: the value editor shows it whole.")
+		card.Note("The value goes on: the value editor shows it whole.")
 	}
-	card.Actions(c, func(ac *widgets.CardActions) {
-		ac.Copy(c, "Copy", text)
-		if ac.AnchoredButton(c, "Open in Value Editor") {
+	card.Actions(func(ac *widgets.CardActions) {
+		ac.Copy("Copy", text)
+		ac.AnchoredButton("Open in Value Editor", func() {
 			openValueEditor(a, g, src, data, col)
-		}
+		})
 	})
 }
 
@@ -353,7 +419,7 @@ func lineCount(s string) string {
 
 // jsonCard shows a JSON document as a tree, folding objects and arrays;
 // a click on a key copies the expression reading it.
-func (g *Grid) jsonCard(c *ui.Context, card *widgets.Card, a Host, src *Source, data, col int, text string) {
+func (g *Grid) jsonCard(card *widgets.Card, a Host, src *Source, data, col int, text string) {
 	name := src.Cols[col].Name
 	// The document is read again, and its folds forgotten, when the cell
 	// holds another, as rows read again.
@@ -372,38 +438,37 @@ func (g *Grid) jsonCard(c *ui.Context, card *widgets.Card, a Host, src *Source, 
 			what = "array · " + n.size() + " · " + what
 		}
 	}
-	card.Header(c, widgets.IconCode, widgets.ToneValue, name, what)
-	card.Meta(c, tree.hint(c))
+	card.Header(widgets.IconCode, widgets.ToneValue, name, what)
+	ui.Text(tree.hint).Style(style.TextColor(widgets.MutedColor()), style.Padding(0, 12, 8, 30))
 	if tree.node == nil {
-		card.Section(c, func() {
-			ui.Text(c, text[:min(len(text), 4096)]).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Selectable()
+		card.Section(func() {
+			ui.Text(text[:min(len(text), 4096)]).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall)).Selectable()
 		})
-		card.Note(c, "Too long to show here: the value editor shows it whole.")
+		card.Note("Too long to show here: the value editor shows it whole.")
 	} else {
-		cut := false
 		// The tree scrolls in its own box, the header and the buttons
 		// staying in view.
-		card.Section(c, func() {
-			ui.Scroll(c).MaxHeight(jsonTreeHeight).Children(func() {
-				cut = tree.view(c, g.SQLOpts.Engine, name, jsonCardLines)
+		card.Section(func() {
+			ui.ScrollView().Style(style.MaxHeight(jsonTreeHeight)).Children(func() {
+				tree.view(g.SQLOpts.Engine, name, jsonCardLines)
 			})
 		})
-		if cut {
-			card.Note(c, "The document goes on: the value editor shows it whole.")
-		}
+		ui.Show(func() bool { return tree.truncated(jsonCardLines) }, func() {
+			card.Note("The document goes on: the value editor shows it whole.")
+		})
 	}
-	card.Actions(c, func(ac *widgets.CardActions) {
-		ac.Copy(c, "Copy", text)
-		ac.CopyFunc(c, "Copy Pretty", func() string { return PrettyValue(text) })
-		if ac.AnchoredButton(c, "Open in Value Editor") {
+	card.Actions(func(ac *widgets.CardActions) {
+		ac.Copy("Copy", text)
+		ac.CopyFunc("Copy Pretty", func() string { return PrettyValue(text) })
+		ac.AnchoredButton("Open in Value Editor", func() {
 			openValueEditor(a, g, src, data, col)
-		}
+		})
 	})
 }
 
 // timeCard shows a time in the computer's zone and in UTC, how long ago
 // it was, and as Unix time.
-func timeCard(c *ui.Context, card *widgets.Card, a Host, name, typ string, v any) {
+func timeCard(card *widgets.Card, a Host, name, typ string, v any) {
 	var when time.Time
 	switch x := v.(type) {
 	case time.Time:
@@ -420,52 +485,61 @@ func timeCard(c *ui.Context, card *widgets.Card, a Host, name, typ string, v any
 		}
 		_, t, ok := parseDateText(s, dateType(strings.ToLower(typ)) == "datetime")
 		if !ok {
-			card.Header(c, widgets.IconClock, widgets.ToneValue, name, "")
-			card.Note(c, "Not a time this card can read.")
+			card.Header(widgets.IconClock, widgets.ToneValue, name, "")
+			card.Note("Not a time this card can read.")
 			return
 		}
 		when = t
 	}
-	card.Header(c, widgets.IconClock, widgets.ToneValue, name, typ)
+	card.Header(widgets.IconClock, widgets.ToneValue, name, typ)
 	local := when.In(time.Local)
-	card.Rows(c, [][2]string{
+	card.Rows([][2]string{
 		{"Local", local.Format("2006-01-02 15:04:05 MST")},
 		{"UTC", when.UTC().Format("2006-01-02 15:04:05")},
-		{"Relative", widgets.RelativeTime(a.Now().Sub(when))},
+		{"Relative", widgets.RelativeTime(time.Since(when))},
 		{"Unix", strconv.FormatInt(when.Unix(), 10)},
 	})
-	card.Actions(c, func(ac *widgets.CardActions) {
-		ac.Copy(c, "Copy ISO 8601", when.UTC().Format(time.RFC3339))
-		ac.Copy(c, "Copy Unix", strconv.FormatInt(when.Unix(), 10))
+	card.Actions(func(ac *widgets.CardActions) {
+		ac.Copy("Copy ISO 8601", when.UTC().Format(time.RFC3339))
+		ac.Copy("Copy Unix", strconv.FormatInt(when.Unix(), 10))
 	})
 }
 
 // headerCard gives a column's header its card: the table's column, as
 // the viewer knows it, else the name and type the rows came with.
-func (g *Grid) headerCard(c *ui.Context, src *Source, cell ui.Element, col int) {
-	if cell.PressedInside() {
+func (g *Grid) headerCard(src *Source, cell ui.Element, col int) {
+	c := ui.Current()
+	cell.OnPressInside(func() {
 		g.headerPressed = true
 		if c.Modifiers()&ui.Alt != 0 {
-			g.cardHeader, g.headerAsked = col, true
+			g.suppressNextSort = true
+			g.showHeaderCard(col)
+		} else {
+			g.suppressNextSort = false
 		}
-	}
-	if g.cardHeader != col {
-		return // only the header asked for does any work
-	}
-	key := fmt.Sprintf("header:%p:%d", g, col)
-	if g.headerAsked {
-		g.headerAsked = false
-		widgets.ShowCard(c, key)
-	}
-	widgets.HoverCard(c, cell, widgets.CardGrid, key, widgets.CardOptions{Place: widgets.PlaceBelow, OnRequest: true}, func(c *ui.Context, card *widgets.Card) {
-		if g.fillHeaderCard != nil && g.fillHeaderCard(c, card, col) {
-			return
+	})
+	ui.Show(func() bool { return g.cardHeader.Get() == col }, func() {
+		key := fmt.Sprintf("header:%p:%d", g, col)
+		widgets.HoverCard(cell, widgets.CardGrid, key, widgets.CardOptions{Place: widgets.PlaceBelow, OnRequest: true}, func(card *widgets.Card) {
+			if g.fillHeaderCard != nil && g.fillHeaderCard(card, col) {
+				return
+			}
+			card.Header(widgets.IconColumns, widgets.ToneColumn, src.Cols[col].Name, "")
+			if typ := src.Cols[col].Type; typ != "" {
+				card.Pills(widgets.CardPill{Text: db.ShortType(typ), Mono: true})
+			}
+			card.Note("A result's column, not a column of one table: its name and type only.")
+		})
+		ui.Watch(g.headerAskVer.Get, func(_, _ uint64) {
+			if g.headerAsked {
+				g.headerAsked = false
+				c.Post(func() { widgets.ShowCard(key) })
+			}
+		})
+		if g.headerAsked {
+			g.headerAsked = false
+			c.Post(func() { widgets.ShowCard(key) })
 		}
-		card.Header(c, widgets.IconColumns, widgets.ToneColumn, src.Cols[col].Name, "")
-		if typ := src.Cols[col].Type; typ != "" {
-			card.Pills(c, widgets.CardPill{Text: db.ShortType(typ), Mono: true})
-		}
-		card.Note(c, "A result's column, not a column of one table: its name and type only.")
 	})
 }
 

@@ -26,8 +26,8 @@ func TestGoToStatement(t *testing.T) {
 	a, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 1;\n\nSELECT 2;\n\n-- the third\nSELECT 3;")
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyO)
 	tt.Frame()
-	d := a.QueryDialogs().outline
-	if d == nil || len(d.entries) != 3 || d.sel != 2 {
+	d := a.QueryDialogs().outline.peek()
+	if d == nil || len(d.entries) != 3 || d.sel.Peek() != 2 {
 		t.Fatalf("outline %+v", d)
 	}
 	testutil.Snapshot(t, tt, "outline")
@@ -36,7 +36,7 @@ func TestGoToStatement(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	tt.Frame()
-	if a.QueryDialogs().outline != nil || q.Editor.Caret() != len("SELECT 1;\n\n") {
+	if a.QueryDialogs().outline.peek() != nil || q.Editor.Caret() != len("SELECT 1;\n\n") {
 		t.Fatalf("caret %d", q.Editor.Caret())
 	}
 }

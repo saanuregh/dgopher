@@ -4,65 +4,71 @@ import (
 	"dgopher/internal/keymap"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/panes"
-
-	"github.com/egoist/mygo/ui"
 )
 
-// shortcuts handles the keys of the whole window.
-func (a *App) shortcuts(c *ui.Context) {
-	keymap.Dispatch(c, a.current)
-	a.watchKeymap(c)
-	a.openKeymapNow(c)
-	pressed := keymap.Pressed
+// shortcuts registers the retained keymap handlers for window w.
+func (a *App) shortcuts(w *window) {
+	reg := keymap.On
 	if a.hasMenuBar() {
-		pressed = keymap.LaterPressed // the first keys are the menu bar's
+		reg = keymap.OnLater // the first keys are the menu bar's
 	}
 	for _, id := range menuCommands {
-		if pressed(c, id) {
+		id := id
+		reg(id, func() {
+			a.setFocusedWindow(w)
+			w.disableAnimations()
 			a.menuAction(id)()
+		})
+	}
+	keymap.OnArg(keymap.ActivateTab, func(n int) {
+		if w.tabs().Len() > 0 {
+			w.disableAnimations()
+			w.tabs().SelectAt(n - 1)
+			w.requestFocus(host.FocusEditor) // the keys go on in the tab chosen
 		}
-	}
-	if n, ok := keymap.PressedArg(c, keymap.ActivateTab); ok && a.current.tabs().Len() > 0 {
-		a.current.tabs().SelectAt(n - 1)
-		a.current.focusWant = host.FocusEditor // the keys go on in the tab chosen
-	}
-	if keymap.Pressed(c, keymap.LastTab) && a.current.tabs().Len() > 0 {
-		a.current.tabs().SelectAt(a.current.tabs().Len() - 1)
-		a.current.focusWant = host.FocusEditor
-	}
-	a.groupKeys(c)
-	switch {
-	case keymap.Pressed(c, keymap.FocusNavigator):
-		a.layout.SidebarHidden = false
-		a.current.focusWant = host.FocusNav
-	case (a.ActiveTab() != nil || !a.layout.SidebarHidden) && keymap.Pressed(c, keymap.FocusFilter):
+	})
+	keymap.On(keymap.LastTab, func() {
+		if l := w.tabs().Len(); l > 0 {
+			w.disableAnimations()
+			w.tabs().SelectAt(l - 1)
+			w.requestFocus(host.FocusEditor)
+		}
+	})
+	a.groupKeys(w)
+	keymap.On(keymap.FocusNavigator, func() {
+		a.layout.SidebarHidden.Set(false)
+		w.requestFocus(host.FocusNav)
+	})
+	keymap.OnWhen(keymap.FocusFilter, func() bool {
+		return w.ActiveTab() != nil || (w == a.main && !a.layout.SidebarHidden.Peek())
+	}, func() {
 		// The filter of the view with the keys: the navigator's own
-		// while it has them, or no tab is open. Asked once: the key is
-		// taken as it is asked for.
-		a.current.focusWant = host.FocusFilter
-		if !a.layout.SidebarHidden && (a.nav.hasKeys || a.ActiveTab() == nil) {
-			a.current.focusWant = host.FocusNavFilter
+		// while it has them, or no tab is open.
+		if w == a.main && !a.layout.SidebarHidden.Peek() && (a.nav.hasKeys || w.ActiveTab() == nil) {
+			w.requestFocus(host.FocusNavFilter)
+			return
 		}
-	case keymap.Pressed(c, keymap.ShortcutsList):
-		a.toggleShortcuts()
-	case keymap.Pressed(c, keymap.NextTab):
-		if a.current.tabs().Len() > 0 {
-			a.current.tabs().Next()
-			a.current.focusWant = host.FocusEditor
+		w.requestFocus(host.FocusFilter)
+	})
+	keymap.On(keymap.ShortcutsList, a.toggleShortcuts)
+	keymap.On(keymap.NextTab, func() {
+		if w.tabs().Len() > 0 {
+			w.disableAnimations()
+			w.tabs().Next()
+			w.requestFocus(host.FocusEditor)
 		}
-	case keymap.Pressed(c, keymap.PreviousTab):
-		if a.current.tabs().Len() > 0 {
-			a.current.tabs().Previous()
-			a.current.focusWant = host.FocusEditor
+	})
+	keymap.On(keymap.PreviousTab, func() {
+		if w.tabs().Len() > 0 {
+			w.disableAnimations()
+			w.tabs().Previous()
+			w.requestFocus(host.FocusEditor)
 		}
-	}
+	})
 }
 
-// groupKeys handles the keys of the window's groups.
-func (a *App) groupKeys(c *ui.Context) {
-	w := a.current
-	g := w.panes.Focused()
-	pressed := func(id string) bool { return keymap.Pressed(c, id) }
+// groupKeys registers the keys of window w's groups.
+func (a *App) groupKeys(w *window) {
 	directions := []struct {
 		d                  panes.Direction
 		split, move, focus string
@@ -73,32 +79,29 @@ func (a *App) groupKeys(c *ui.Context) {
 		{panes.Up, keymap.SplitUp, keymap.MoveTabUp, keymap.FocusPaneUp},
 	}
 	for _, x := range directions {
-		if pressed(x.split) {
-			a.splitTab(w, g, x.d)
-		}
-	}
-	for _, x := range directions {
-		if pressed(x.move) {
+		x := x
+		keymap.On(x.split, func() {
+			a.splitTab(w, w.panes.Focused(), x.d)
+		})
+		keymap.On(x.move, func() {
 			a.moveTabToward(w, x.d)
-		}
+		})
+		keymap.On(x.focus, func() {
+			w.focusGroup(w.panes.Neighbor(w.panes.Focused(), x.d))
+		})
 	}
-	for _, x := range directions {
-		if pressed(x.focus) {
-			w.focusGroup(w.panes.Neighbor(g, x.d))
-		}
-	}
-	if n, ok := keymap.PressedArg(c, keymap.ActivatePane); ok {
+	keymap.OnArg(keymap.ActivatePane, func(n int) {
 		if groups := w.panes.Groups(); n >= 1 && n <= len(groups) {
 			w.focusGroup(groups[n-1])
 		}
-	}
-	if pressed(keymap.NextPane) {
-		w.focusGroup(w.panes.Next(g))
-	}
-	if pressed(keymap.ClosePane) {
-		w.closeGroup(g)
-	}
-	if pressed(keymap.JoinPanes) {
+	})
+	keymap.On(keymap.NextPane, func() {
+		w.focusGroup(w.panes.Next(w.panes.Focused()))
+	})
+	keymap.On(keymap.ClosePane, func() {
+		w.closeGroup(w.panes.Focused())
+	})
+	keymap.On(keymap.JoinPanes, func() {
 		a.joinGroups(w)
-	}
+	})
 }

@@ -45,7 +45,7 @@ func (q *Tab) insertColumn(h hoverTarget, col string) {
 		}
 	}
 	q.Editor.State.Insert(text)
-	q.Editor.WantFocus = true
+	q.Editor.Focus()
 }
 
 // insertJoin writes the join of the hovered table to a related one, after
@@ -119,5 +119,5 @@ var joinEnds = map[string]bool{"WHERE": true, "GROUP": true, "ORDER": true, "LIM
 func (q *Tab) replaceText(start, end int, text string) {
 	q.Editor.Select(start, end)
 	q.Editor.State.Insert(text)
-	q.Editor.WantFocus = true
+	q.Editor.Focus()
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"time"
 
 	"dgopher/internal/connection"
 	"dgopher/internal/keymap"
@@ -11,36 +12,48 @@ import (
 	"dgopher/internal/redact"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 // View builds the console: its bar, the editor, and the results of the
 // last run under it.
-func (t *ConsoleTab) View(c *ui.Context) {
+func (t *ConsoleTab) View() {
 	a := t.a
-	if a.KeysTo(t) {
-		if keymap.Pressed(c, keymap.Run) {
-			t.Run()
+	keys := func() bool { return a.KeysTo(t) }
+	keymap.OnWhen(keymap.Run, keys, t.Run)
+	keymap.OnWhen(keymap.RunScript, keys, t.RunScript)
+
+	ui.Watch(func() [2]uint64 {
+		return [2]uint64{a.TrackConn(t.conn), t.ver.Get()}
+	}, func(_, _ [2]uint64) {
+		if t.conn.Doc() != nil && t.collsOf != t.Database {
+			t.readNames()
 		}
-		if keymap.Pressed(c, keymap.RunScript) {
-			t.RunScript()
-		}
-	}
-	if t.conn.Doc() != nil && t.collsOf != t.Database {
-		t.readNames()
-	}
-	ui.Column(c).Grow(1).Children(func() {
-		t.toolbar(c)
-		ui.SplitVerticalPercent(c, &t.editorPct, func() {
-			ui.Column(c).Fill().Children(func() {
-				t.syncRunLines()
-				t.Editor.View(c, a.Settings().EditorFont)
+	})
+
+	ui.Column().Style(style.Grow(1)).Children(func() {
+		t.toolbar()
+		ui.SplitVerticalPercent(t.editorPct, func() {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				t.Editor.View(a.Settings().EditorFont)
+				ui.Watch(func() [2]uint64 {
+					return [2]uint64{t.Editor.State.Version(), keymap.Version()}
+				}, func(_, _ [2]uint64) {
+					t.syncRunLines()
+					t.Editor.Refresh()
+				})
 			})
 		}, func() {
-			ui.Column(c).Fill().Children(func() { t.resultsView(c) })
-		}).Grow(1)
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { t.resultsView() })
+		}).Style(style.Grow(1))
 	})
+}
+
+// SyncSettings applies updated editor font settings to the console editor.
+func (t *ConsoleTab) SyncSettings() {
+	t.Editor.SetFontSize(t.a.Settings().EditorFont)
 }
 
 // syncRunLines puts a ▶ before each statement of the text, found again
@@ -68,109 +81,82 @@ func (t *ConsoleTab) syncRunLines() {
 
 // toolbar is the console's bar, as the SQL editor's: where statements
 // run, what runs them, and the database they run on.
-func (t *ConsoleTab) toolbar(c *ui.Context) {
+func (t *ConsoleTab) toolbar() {
 	a := t.a
-	th := c.Theme()
-	ui.Row(c.Key("console-bar")).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
-		ui.Toolbar(c, func() {
-			widgets.RunsOn(c, &t.conn.Config, "console")
-			state := widgets.ConnectState{Connecting: t.conn.Status == connection.StatusConnecting, Offline: !a.Online(), Compact: true}
-			switch widgets.ConnectStatus(c, t.conn, state) {
-			case widgets.ConnectAsked:
-				a.Connect(t.conn, nil)
-			case widgets.DisconnectAsked:
-				a.Disconnect(t.conn)
-			case widgets.ConnectDetails:
-				a.ShowReport(widgets.ConnectionReport(t.conn, func() { a.Connect(t.conn, nil) }, nil))
-			}
-		}).Label("Connection").Padding(4, 0, 4, 8).FontSize(widgets.TextBody).Shrink(0)
-		ui.Divider(c).Margin(8, 6)
-		widgets.Bar(c, "Console", func() {
-			if t.running && widgets.Lasted(c, t.runStart) {
-				if widgets.TimedToolButton(c.Key("run"), widgets.IconStop, "Stop", "Stop the running statement", th.Danger, t.runStart).Clicked() {
-					t.Stop()
+	runLasted := widgets.Lasted(func() time.Time {
+		t.ver.Get()
+		if t.running {
+			return t.runStart
+		}
+		return time.Time{}
+	})
+
+	ui.Row().Key("console-bar").Style(style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Toolbar(func() {
+			widgets.RunsOn(&t.conn.Config, "console")
+			widgets.ConnectStatus(t.conn, func() widgets.ConnectState {
+				a.TrackConn(t.conn)
+				return widgets.ConnectState{
+					Connecting: t.conn.Status == connection.StatusConnecting,
+					Offline:    !a.Online(),
+					Compact:    true,
 				}
-			} else if widgets.LeadToolButton(c.Key("run"), widgets.IconPlay, "Run", keymap.Hint("Run the statement at the caret, or those selected", keymap.Run), th.Success).Clicked() {
-				t.Run()
-			}
-			if widgets.ToolButton(c.Key("run-script"), widgets.IconLayers, "Run Script", keymap.Hint("Run all statements", keymap.RunScript)).Clicked() {
-				t.RunScript()
-			}
-			ui.Spacer(c)
-			if t.conn.Doc() != nil && len(t.databases) > 0 {
-				database := t.Database
-				options := t.databases
-				if !slices.Contains(options, database) {
-					options = append([]string{database}, options...) // a database not made yet, as use makes it
+			}, func(act widgets.ConnectAction) {
+				switch act {
+				case widgets.ConnectAsked:
+					a.Connect(t.conn, nil)
+				case widgets.DisconnectAsked:
+					a.Disconnect(t.conn)
+				case widgets.ConnectDetails:
+					a.ShowReport(widgets.ConnectionReport(t.conn, func() { a.Connect(t.conn, nil) }, nil))
 				}
-				if ui.Select(c, &database, options).Label("Database").Tooltip("The database statements run on, as use switches it").
-					FontSize(widgets.TextBody).Changed() {
-					t.SwitchDatabase(database)
+			})
+		}).Label("Connection").Style(style.Padding(4, 0, 4, 8), style.FontSize(widgets.TextBody), style.NoShrink(true))
+		ui.Divider().Style(style.Margin(8, 6))
+		widgets.Bar("Console", func() {
+			ui.Show(runLasted, func() {
+				widgets.TimedToolButton(widgets.IconStop, "Stop", "Stop the running statement", style.Palette.Danger, t.runStart).Key("run").OnClick(t.Stop)
+			}, func() {
+				widgets.LeadToolButton(widgets.IconPlay, "Run", keymap.Hint("Run the statement at the caret, or those selected", keymap.Run), style.Palette.Success).Key("run").OnClick(t.Run)
+			})
+			widgets.ToolButton(widgets.IconLayers, "Run Script", keymap.Hint("Run all statements", keymap.RunScript)).Key("run-script").OnClick(t.RunScript)
+			ui.Spacer()
+			ui.Show(func() bool {
+				a.TrackConn(t.conn)
+				t.ver.Get()
+				return t.conn.Doc() != nil && len(t.databases) > 0
+			}, func() {
+				options := func() []string {
+					t.ver.Get()
+					opts := t.databases
+					if !slices.Contains(opts, t.Database) {
+						opts = append([]string{t.Database}, opts...) // a database not made yet, as use makes it
+					}
+					return opts
 				}
-			}
-		}).Grow(1).Padding(4, 0).BorderWidth(0, 0, 0, 0)
+				ui.Select(t.dbSig, options).Label("Database").Tooltip("The database statements run on, as use switches it").
+					Style(style.FontSize(widgets.TextBody)).OnChange(func() {
+					t.SwitchDatabase(t.dbSig.Peek())
+				})
+			})
+		}).Style(style.Grow(1), style.Padding(4, 0), style.BorderWidth(0, 0, 0, 0))
 	})
 }
 
-// resultsView is a pill per result and the output, and the one chosen.
-func (t *ConsoleTab) resultsView(c *ui.Context) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	var r *consoleResult
-	if t.shown < len(t.results) {
-		r = t.results[t.shown]
+func (t *ConsoleTab) currentResult() *consoleResult {
+	if t.shown >= 0 && t.shown < len(t.results) {
+		return t.results[t.shown]
 	}
-	// The pills scroll in what the bar leaves them; the switch and Open
-	// in keep their place, and the note shows only where there is room
-	// for it besides the pills, else in Open in's tooltip.
-	hasDocs := r != nil && (r.docs != nil || r.cursor != nil)
-	openIn := ""
-	if hasDocs && findCollection(r.op) != "" && t.OpenCollection != nil {
-		openIn = "Open in " + r.database + "." + findCollection(r.op)
-	}
-	pillsW := float32(0)
-	for _, res := range t.results {
-		pillsW += pillWidth(res.title())
-	}
-	pillsW += pillWidth("Output")
-	note := hasDocs && t.resultBarW-pillsW-modeSwitchWidth-pillWidth(openIn)-readOnlyNoteWidth > 0
-	ui.Row(c.Key("result-bar")).Padding(widgets.PadToolbarY, widgets.PadToolbarX).Gap(4).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).
-		Draw(func(_ *ui.Painter, rect ui.Rect) { t.resultBarW = rect.W }).Children(func() {
-		ui.ScrollHorizontal(c.Key("result-pills")).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			ui.Row(c).Gap(2).Children(func() {
-				for i, res := range t.results {
-					if widgets.Pill(c.Key("result"+strconv.Itoa(i)), res.title(), i == t.shown).Tooltip(widgets.OneLine(redact.Mongo(res.op.Text), 200)).Clicked() {
-						t.shown = i
-					}
-				}
-				if widgets.Pill(c.Key("output"), "Output", r == nil).Tooltip("What ran, and errors").Clicked() {
-					t.shown = len(t.results)
-				}
-			})
-		})
-		if r == nil || r.docs == nil && r.cursor == nil && r.reply == nil {
-			return
-		}
-		r.view.modeButtons(c)
-		if note {
-			ui.Text(c, readOnlyNote).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Shrink(0)
-		}
-		if openIn != "" {
-			coll := findCollection(r.op)
-			if widgets.ToolButton(c.Key("open-in"), widgets.IconArrowRight, openIn, "Browse and edit "+coll+"'s documents: these are read-only").Shrink(0).Clicked() {
-				t.OpenCollection(r.database, coll)
-			}
-		}
-	})
-	if r == nil {
-		t.outputView(c)
-		return
-	}
+	return nil
+}
+
+func (r *consoleResult) syncView() {
 	docs := r.docs
 	if docs == nil && r.cursor == nil {
 		// A reply is one document, shown as a tree first.
 		if r.gen == 0 {
-			r.view.mode, r.gen = showTree, 1
+			r.view.mode.Set(showTree)
+			r.gen = 1
 		}
 		docs = []bson.Raw{}
 		if r.reply != nil {
@@ -178,48 +164,188 @@ func (t *ConsoleTab) resultsView(c *ui.Context) {
 		}
 	}
 	r.view.set(docs, r.gen)
-	roots := func() []treeRoot {
-		if r.docs == nil && r.cursor == nil {
-			return []treeRoot{{doc: r.reply}}
-		}
-		return plainRoots(r.docs)
-	}
-	if r.reply == nil && r.docs == nil && r.cursor == nil {
-		ui.Text(c, r.summary()).FontSize(widgets.TextSmall).TextColor(pal.Muted).Padding(10)
-		ui.Spacer(c)
-	} else {
-		r.view.body(c, t.a, roots)
-	}
-	if r.err != "" {
-		widgets.ErrorBanner(c, widgets.ErrorReport{Title: "Could not read more documents", Detail: r.err}, t.a.ShowReport)
-	}
-	if r.docs == nil && r.cursor == nil {
-		return
-	}
-	ui.Row(c.Key("result-status")).Padding(widgets.PadStatusY, widgets.PadStatusX).Gap(6).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
-		ui.Spacer(c)
-		status := widgets.Count(len(r.docs), "document")
+}
+
+// summary says what a result holds.
+func (r *consoleResult) summary() string {
+	switch {
+	case r.docs != nil || r.cursor != nil:
+		n := widgets.Count(len(r.docs), "document")
 		if !r.done {
-			status += " loaded"
+			n += " loaded"
 		}
-		ui.Text(c, fmt.Sprintf("%s in %s", status, widgets.FormatDuration(r.elapsed))).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine()
-		if r.done {
-			return
-		}
-		busy := widgets.When(r.loading, "The documents are being read")
-		if widgets.Clicked(widgets.StatusButton(c.Key("load-more"), "Load More").Tooltip(keymap.Hint("Read the next documents", keymap.FetchNext)), busy) {
-			t.loadMore(r, false)
-		}
-		if widgets.Clicked(widgets.StatusButton(c.Key("fetch-all"), "Fetch All").Tooltip(keymap.Hint("Read every document", keymap.FetchAll)), busy) {
-			t.loadMore(r, true)
+		return n
+	case r.affected >= 0:
+		return widgets.Count(r.affected, "document") + " changed"
+	case r.reply == nil:
+		return "no document"
+	}
+	return "a reply"
+}
+
+// title names a result's pill: what ran, and how many documents.
+func (r *consoleResult) title() string {
+	what := r.op.Method
+	if r.op.Collection != "" {
+		what = r.op.Collection + "." + what
+	}
+	if (r.op.Method == "show" || r.op.Method == "use") && r.op.Collection == "" && len(r.op.Args) > 0 {
+		what = r.op.Method + " " + fmt.Sprint(r.op.Args[0])
+	}
+	switch {
+	case r.docs != nil || r.cursor != nil:
+		return fmt.Sprintf("%s · %d", what, len(r.docs))
+	case r.affected >= 0:
+		return fmt.Sprintf("%s · %d", what, r.affected)
+	}
+	return what
+}
+
+// resultsView is a pill per result and the output, and the one chosen.
+func (t *ConsoleTab) resultsView() {
+	c := ui.Current()
+	activeResult := func() *consoleResult {
+		t.ver.Get()
+		return t.currentResult()
+	}
+	ui.Watch(activeResult, func(r, _ *consoleResult) {
+		if r != nil && r.view.gen != r.gen {
+			r.syncView()
 		}
 	})
-	if keymap.ListPressed(c, &r.view.grid.List, keymap.FetchNext) {
-		t.loadMore(r, false)
-	}
-	if keymap.ListPressed(c, &r.view.grid.List, keymap.FetchAll) {
-		t.loadMore(r, true)
-	}
+
+	// The pills scroll in what the bar leaves them; the switch and Open
+	// in keep their place, and the note shows only where there is room
+	// for it besides the pills, else in Open in's tooltip.
+	ui.Row().Key("result-bar").Style(style.Padding(widgets.PadToolbarY, widgets.PadToolbarX), style.Gap(4), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).
+		Draw(func(_ *ui.Painter, rect ui.Rect) {
+			if rect.W != t.resultBarW.Peek() {
+				w := rect.W
+				c.Post(func() { t.resultBarW.Set(w) })
+			}
+		}).Children(func() {
+		ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Key("result-pills").Children(func() {
+			ui.Row().Style(style.Gap(2)).Children(func() {
+				ui.DynamicOn(t.resultsVer.Get, func(uint64) {
+					for i, res := range t.results {
+						i, res := i, res
+						widgets.Pill(res.title(), func() bool {
+							t.ver.Get()
+							return i == t.shown
+						}).Key("result" + strconv.Itoa(i)).
+							Tooltip(widgets.OneLine(redact.Mongo(res.op.Text), 200)).
+							OnClick(func() {
+								t.shown = i
+								t.bump()
+							})
+					}
+					widgets.Pill("Output", func() bool {
+						t.ver.Get()
+						return t.currentResult() == nil
+					}).Key("output").Tooltip("What ran, and errors").OnClick(func() {
+						t.shown = len(t.results)
+						t.bump()
+					})
+				})
+			})
+		})
+		ui.DynamicOn(activeResult, func(r *consoleResult) {
+			if r == nil || (r.docs == nil && r.cursor == nil && r.reply == nil) {
+				return
+			}
+			hasDocs := r.docs != nil || r.cursor != nil
+			coll := findCollection(r.op)
+			openIn := ""
+			if hasDocs && coll != "" && t.OpenCollection != nil {
+				openIn = "Open in " + r.database + "." + coll
+			}
+			r.view.modeButtons()
+			ui.Show(func() bool {
+				if !hasDocs {
+					return false
+				}
+				t.resultsVer.Get()
+				pillsW := pillWidth("Output")
+				for _, res := range t.results {
+					pillsW += pillWidth(res.title())
+				}
+				return t.resultBarW.Get()-pillsW-modeSwitchWidth-pillWidth(openIn)-readOnlyNoteWidth > 0
+			}, func() {
+				ui.Text(readOnlyNote).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.NoShrink(true))
+			})
+			if openIn != "" {
+				widgets.ToolButton(widgets.IconArrowRight, openIn, "Browse and edit "+coll+"'s documents: these are read-only").
+					Key("open-in").Style(style.Shrink(0)).OnClick(func() {
+					t.OpenCollection(r.database, coll)
+				})
+			}
+		})
+	})
+
+	ui.DynamicOn(activeResult, func(r *consoleResult) {
+		if r == nil {
+			t.outputView()
+			return
+		}
+		if r.reply == nil && r.docs == nil && r.cursor == nil {
+			ui.Text(r.summary()).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(10))
+			ui.Spacer()
+		} else {
+			roots := func() []treeRoot {
+				if r.docs == nil && r.cursor == nil {
+					return []treeRoot{{doc: r.reply}}
+				}
+				return plainRoots(r.docs)
+			}
+			r.view.body(t.a, roots, func(gridEl ui.Element) {
+				keymap.OnElement(gridEl, keymap.FetchNext, func() { t.loadMore(r, false) })
+				keymap.OnElement(gridEl, keymap.FetchAll, func() { t.loadMore(r, true) })
+			})
+		}
+		ui.DynamicOn(func() string {
+			t.ver.Get()
+			return r.err
+		}, func(msg string) {
+			if msg != "" {
+				widgets.ErrorBanner(widgets.ErrorReport{Title: "Could not read more documents", Detail: msg}, t.a.ShowReport)
+			}
+		})
+		if r.docs == nil && r.cursor == nil {
+			return
+		}
+		ui.Row().Key("result-status").Style(style.Padding(widgets.PadStatusY, widgets.PadStatusX), style.Gap(6), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+			ui.Spacer()
+			ui.Text(func() string {
+				t.ver.Get()
+				status := widgets.Count(len(r.docs), "document")
+				if !r.done {
+					status += " loaded"
+				}
+				return status + " in " + widgets.FormatDuration(r.elapsed)
+			}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
+			ui.Show(func() bool {
+				t.ver.Get()
+				return !r.done
+			}, func() {
+				busy := func() string {
+					t.ver.Get()
+					return widgets.When(r.loading, "The documents are being read")
+				}
+				widgets.OnClickTip(
+					widgets.StatusButton("Load More").Key("load-more"),
+					keymap.Hint("Read the next documents", keymap.FetchNext),
+					busy,
+					func() { t.loadMore(r, false) },
+				)
+				widgets.OnClickTip(
+					widgets.StatusButton("Fetch All").Key("fetch-all"),
+					keymap.Hint("Read every document", keymap.FetchAll),
+					busy,
+					func() { t.loadMore(r, true) },
+				)
+			})
+		})
+	})
 }
 
 // readOnlyNote says why a console's documents are not edited.
@@ -249,22 +375,25 @@ func findCollection(op mongosh.Op) string {
 }
 
 // outputView lists what ran and what failed.
-func (t *ConsoleTab) outputView(c *ui.Context) {
-	pal := widgets.PaletteOf(c)
-	ui.Scroll(c).Grow(1).FillWidth().Padding(8, 12).Children(func() {
-		if len(t.output) == 0 {
-			ui.Text(c, "Write a statement, as db.orders.find({ status: \"paid\" }), and run it with "+widgets.KeyLabel(keymap.Hint("", keymap.Run))+".").
-				FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			return
-		}
-		for i, l := range t.output {
-			txt := ui.Text(c.Key("line"+strconv.Itoa(i)), l.text).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Selectable()
-			if l.err {
-				txt.TextColor(c.Theme().Danger)
+func (t *ConsoleTab) outputView() {
+	ui.ScrollView().Style(style.Grow(1), style.Width(style.Fill), style.Padding(8, 12)).Children(func() {
+		ui.Dynamic(func() {
+			t.ver.Get()
+			if len(t.output) == 0 {
+				ui.Text("Write a statement, as db.orders.find({ status: \"paid\" }), and run it with "+widgets.KeyLabel(keymap.Hint("", keymap.Run))+".").
+					Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				return
 			}
-		}
-		if t.running {
-			ui.Text(c, "Running…").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-		}
+			for i, l := range t.output {
+				st := style.Of(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall))
+				if l.err {
+					st = style.Of(st, style.TextColor(style.Palette.Danger))
+				}
+				ui.Text(l.text).Key("line" + strconv.Itoa(i)).Style(st).Selectable()
+			}
+			if t.running {
+				ui.Text("Running…").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			}
+		})
 	})
 }

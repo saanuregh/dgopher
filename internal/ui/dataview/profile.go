@@ -13,6 +13,7 @@ import (
 	"dgopher/internal/lists"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -27,6 +28,7 @@ type gridProfilePanel struct {
 	profileErr      string
 	profiling       bool
 	profileOnServer func(then func([]columnProfile, error))
+	profileVer      *ui.Signal[uint64]
 }
 
 // profileBins is how many bars a histogram of numbers or times has.
@@ -196,43 +198,51 @@ func serverProfiles(e db.Engine, cols []db.ColumnInfo, names []string, rows [][]
 
 // profilePanel shows every column's profile at once: of the rows read, or
 // of every row, from the server; a click chooses the column in the grid.
-func (g *Grid) profilePanel(c *ui.Context, a Host, src *Source) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	format := func(v any) string { return cellText(a.Settings().ViewFormat.Format(v), 40) }
-	key := fmt.Sprint(g.gen, "/", len(src.Rows), "/", len(src.Cols))
-	if g.profileKey != key {
-		g.profileKey, g.profileServer, g.profileErr = key, nil, ""
-		g.profiles = withColumnIndexes(profileRows(src, format), src.Cols)
-	}
-	profiles := g.profiles
-	ui.Column(c).Grow(1).Children(func() {
-		widgets.Bar(c, "Profile", func() {
-			label := fmt.Sprintf("Profile of the %d rows read", len(src.Rows))
-			if g.profileServer != nil {
-				profiles = g.profileServer
-				label = "Profile of every row, made on the server"
+func (g *Grid) profilePanel(a Host, src *Source) {
+	ui.Column().Style(s.Grow(1)).Children(func() {
+		ui.Dynamic(func() {
+			g.rowsVer.Get()
+			g.editVer.Get()
+			g.schemaVer.Get()
+			g.profileVer.Get()
+			format := func(v any) string { return cellText(a.Settings().ViewFormat.Format(v), 40) }
+			key := fmt.Sprint(g.gen, "/", len(src.Rows), "/", len(src.Cols))
+			if g.profileKey != key {
+				g.profileKey, g.profileServer, g.profileErr = key, nil, ""
+				g.profiles = withColumnIndexes(profileRows(src, format), src.Cols)
 			}
-			ui.Text(c, label).FontSize(widgets.TextSmall).TextColor(pal.Muted).Grow(1).Shrink(1)
-			if g.profileOnServer != nil && widgets.Clicked(ui.Button(c, "Profile Every Row"), widgets.When(g.profiling, "The rows are being profiled")) {
-				g.profiling = true
-				g.profileOnServer(func(ps []columnProfile, err error) {
-					g.profiling = false
-					g.profileServer, g.profileErr = withColumnIndexes(ps, src.Cols), ""
-					if err != nil {
-						g.profileErr = err.Error()
+			profiles := g.profiles
+			widgets.Bar("Profile", func() {
+				label := fmt.Sprintf("Profile of the %d rows read", len(src.Rows))
+				if g.profileServer != nil {
+					profiles = g.profileServer
+					label = "Profile of every row, made on the server"
+				}
+				ui.Text(label).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Grow(1), s.Shrink(1))
+				if g.profileOnServer != nil {
+					widgets.OnClick(ui.Button("Profile Every Row"), widgets.When(g.profiling, "The rows are being profiled"), func() {
+						g.profiling = true
+						g.profileVer.Set(g.profileVer.Peek() + 1)
+						g.profileOnServer(func(ps []columnProfile, err error) {
+							g.profiling = false
+							g.profileServer, g.profileErr = withColumnIndexes(ps, src.Cols), ""
+							if err != nil {
+								g.profileErr = err.Error()
+							}
+							g.profileVer.Set(g.profileVer.Peek() + 1)
+						})
+					})
+				}
+			})
+			if g.profileErr != "" {
+				ui.Text(g.profileErr).Style(s.TextColor(s.Palette.Danger), s.Padding(8)).Selectable()
+			}
+			ui.ScrollView().Style(s.Grow(1)).Children(func() {
+				ui.Column().Style(s.Padding(6, 8), s.Gap(4)).Children(func() {
+					for i, p := range profiles {
+						g.profileRow(i, p)
 					}
 				})
-			}
-		})
-		if g.profileErr != "" {
-			ui.Text(c, g.profileErr).TextColor(th.Danger).Padding(8).Selectable()
-		}
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(6, 8).Gap(4).Children(func() {
-				for i, p := range profiles {
-					g.profileRow(c, src, i, p)
-				}
 			})
 		})
 	})
@@ -248,18 +258,16 @@ func withColumnIndexes(ps []columnProfile, cols []db.ColumnInfo) []columnProfile
 
 // profileRow shows a column's profile: its name and type, its histogram
 // or most frequent values, and its figures.
-func (g *Grid) profileRow(c *ui.Context, src *Source, i int, p columnProfile) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	row := widgets.RowButton(c.Key("profile-"+strconv.Itoa(i)), "Column "+p.name, p.col == g.selCol)
+func (g *Grid) profileRow(i int, p columnProfile) {
+	row := widgets.RowButton("Column "+p.name, func() bool { return p.col == g.selCol() }).Key("profile-" + strconv.Itoa(i))
 	row.Children(func() {
-		ui.Column(c).Gap(3).Grow(1).Children(func() {
-			ui.Row(c).Gap(8).Children(func() {
-				ui.Text(c, p.name).Bold().SingleLine().Shrink(1)
-				ui.Text(c, p.typ).FontSize(widgets.TextMeta).TextColor(pal.Muted).SingleLine().Shrink(1)
-				ui.Spacer(c)
+		ui.Column().Style(s.Gap(3), s.Grow(1)).Children(func() {
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				ui.Text(p.name).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.Shrink(1))
+				ui.Text(p.typ).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Shrink(1))
+				ui.Spacer()
 				if p.count > 0 {
-					ui.Text(c, fmt.Sprintf("%.0f%% NULL", float64(p.nulls)/float64(p.count)*100)).FontSize(widgets.TextMeta).TextColor(pal.Muted)
+					ui.Textf("%.0f%% NULL", float64(p.nulls)/float64(p.count)*100).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 				}
 			})
 			masked := g.isMasked(p.col)
@@ -268,7 +276,7 @@ func (g *Grid) profileRow(c *ui.Context, src *Source, i int, p columnProfile) {
 				p.min, p.max, p.avg, p.median, p.top = "", "", "", "", nil
 			}
 			if len(p.bins) > 0 && !masked {
-				drawHistogram(c, p.bins, th.Accent)
+				drawHistogram(p.bins)
 			}
 			figures := []string{widgets.Count(p.count-p.nulls, "value")}
 			if p.distinct >= 0 {
@@ -283,33 +291,36 @@ func (g *Grid) profileRow(c *ui.Context, src *Source, i int, p columnProfile) {
 			if p.median != "" {
 				figures = append(figures, "median "+p.median)
 			}
-			ui.Text(c, strings.Join(figures, " · ")).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(pal.Muted)
+			ui.Text(strings.Join(figures, " · ")).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 			for _, t := range p.top {
-				ui.Row(c).Gap(6).Children(func() {
-					ui.Text(c, t.text).FontSize(widgets.TextMeta).SingleLine().Grow(1).Shrink(1)
-					ui.Text(c, strconv.FormatInt(t.count, 10)).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(pal.Muted)
+				ui.Row().Style(s.Gap(6)).Children(func() {
+					ui.Text(t.text).Style(s.FontSize(widgets.TextMeta), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+					ui.Text(strconv.FormatInt(t.count, 10)).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 				})
 			}
 		})
 	})
-	if row.Clicked() {
+	row.OnClick(func() {
 		if p.col >= 0 {
 			g.setCursorCol(p.col)
 		}
-	}
+	})
 }
 
 // drawHistogram draws bars of counts, as high as the most.
-func drawHistogram(c *ui.Context, bins []int64, col ui.Color) {
+func drawHistogram(bins []int64) {
 	most := slices.Max(bins)
-	ui.Box(c).FillWidth().Height(28).Role(ui.RoleImage).Label(fmt.Sprintf("Distribution of the values, in %d bins", len(bins))).Draw(func(p *ui.Painter, r ui.Rect) {
-		w := r.W / float32(len(bins))
-		for i, n := range bins {
-			if n == 0 || most == 0 {
-				continue
+	ui.Box().Style(s.Width(s.Fill), s.Height(28)).Role(ui.RoleImage).
+		Label(fmt.Sprintf("Distribution of the values, in %d bins", len(bins))).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			col := p.Theme().Accent.Alpha(0.75)
+			w := r.W / float32(len(bins))
+			for i, n := range bins {
+				if n == 0 || most == 0 {
+					continue
+				}
+				h := max(1, r.H*float32(n)/float32(most))
+				p.Fill(ui.Rect{X: r.X + float32(i)*w + 0.5, Y: r.Y + r.H - h, W: max(1, w-1), H: h}, col, 1)
 			}
-			h := max(1, r.H*float32(n)/float32(most))
-			p.Fill(ui.Rect{X: r.X + float32(i)*w + 0.5, Y: r.Y + r.H - h, W: max(1, w-1), H: h}, col.Alpha(0.75), 1)
-		}
-	}).Label(fmt.Sprintf("Histogram: %v", bins))
+		})
 }

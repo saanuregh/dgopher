@@ -81,13 +81,14 @@ func TestNotify(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.NewQueryTab(cn, "", "SELECT 1")
 	a.NewQueryTab(cn, "", "SELECT 2")
 	testutil.WaitFor(t, tt, "the editors", func() bool { return a.main.tabs().Len() == 2 })
 	first, second := a.main.tabs().At(0), a.main.tabs().At(1)
 	a.moveToWindow(second, nil)
 	other := a.windows[1]
+	a.setFocusedWindow(a.main)
 	focused := map[*window]bool{a.main: true}
 	a.system.windowFocused = func(w *window) bool { return focused[w] }
 	var got []alerting
@@ -132,11 +133,11 @@ func TestNotify(t *testing.T) {
 	a.settings.NotifyLongWork = settings.AlertBoth
 	shown := false
 	a.Notify(host.Notice{Started: long, Title: "Query finished", Tab: second, Show: func() { shown = true }})
-	a.lastFocused, a.current = a.main, a.main
+	a.setFocusedWindow(a.main)
 	got[2].onClick()
 	tt.Frame()
-	if !shown || a.current != other || other.ActiveTab() != second {
-		t.Fatalf("the click: shown %v, window is the other %v", shown, a.current == other)
+	if !shown || a.focusedWindow() != other || other.ActiveTab() != second {
+		t.Fatalf("the click: shown %v, window is the other %v", shown, a.focusedWindow() == other)
 	}
 }
 
@@ -165,11 +166,11 @@ func TestIdleTxNotifiesAtRisk(t *testing.T) {
 	t.Parallel()
 	a, tt, q, _ := txApp(t, 13)
 	got := recordAlerts(a) // long work tells too, but not of the rollback the app made
-	testutil.WaitFor(t, tt, "the warning", func() bool { return a.idleWarn != nil })
+	testutil.WaitFor(t, tt, "the warning", func() bool { return a.idleWarn.Peek() != nil })
 	if len(*got) != 1 || (*got)[0].Title != "Transaction rolls back soon" || (*got)[0].ID == "" || !strings.Contains((*got)[0].Body, q.Title()) {
 		t.Fatalf("warned %+v", *got)
 	}
-	a.idleWarn.deadline = a.now
+	a.idleWarn.Peek().deadline = a.Now()
 	testutil.WaitFor(t, tt, "the rollback", func() bool { return !q.OpenTx() && len(*got) >= 2 })
 	tt.Frame()
 	if x := (*got)[1]; len(*got) != 2 || x.Title != "Rolled back idle transaction" || x.ID != (*got)[0].ID {
@@ -210,7 +211,7 @@ func TestConnectFailureNotifies(t *testing.T) {
 	a := newTestApp(t)
 	got := recordAlerts(a)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
 	if slices.Index(titles(*got), "Could not connect pg") < 0 {
@@ -225,26 +226,26 @@ func TestRowCompareReadNotifies(t *testing.T) {
 	got := recordAlerts(a)
 	lite := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	duck := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	for _, cn := range []*connection.Conn{lite, duck} {
 		connectNow(t, a, tt, cn)
 	}
 	mustExec(t, lite.DB(), `CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)`, `INSERT INTO items VALUES (1, 'pen')`)
 	mustExec(t, duck.DB(), `CREATE TABLE items (id INTEGER PRIMARY KEY, name VARCHAR)`, `INSERT INTO items VALUES (1, 'ink')`)
 	a.openRowCompare(lite, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable})
-	x := a.dialogSlots.rowCompare
-	x.target.label = targetLabel(duck)
-	testutil.WaitFor(t, tt, "the table chosen", func() bool { return x.table == "items" })
+	x := a.dialogSlots.rowCompare.Peek()
+	x.target.label.Set(targetLabel(duck))
+	testutil.WaitFor(t, tt, "the table chosen", func() bool { return x.table.Peek() == "items" })
 	a.startCompare(x)
-	testutil.WaitFor(t, tt, "the comparison", func() bool { return !x.running })
+	testutil.WaitFor(t, tt, "the comparison", func() bool { return !x.running.Peek() })
 	if !slices.Contains(titles(*got), "Compare finished") {
 		t.Fatalf("notified %q", titles(*got))
 	}
 	mustExec(t, duck.DB(), `DROP TABLE items`)
 	a.startCompare(x)
-	testutil.WaitFor(t, tt, "the comparison", func() bool { return !x.running })
-	if x.err == "" || !slices.Contains(titles(*got), "Compare failed") {
-		t.Fatalf("error %q, notified %q", x.err, titles(*got))
+	testutil.WaitFor(t, tt, "the comparison", func() bool { return !x.running.Peek() })
+	if x.err.Peek() == "" || !slices.Contains(titles(*got), "Compare failed") {
+		t.Fatalf("error %q, notified %q", x.err.Peek(), titles(*got))
 	}
 }
 
@@ -255,10 +256,10 @@ func TestGenerateNotifies(t *testing.T) {
 	got := recordAlerts(a)
 	mustExec(t, cn.DB(), `CREATE TABLE orders (id INTEGER PRIMARY KEY)`)
 	a.openGenerate(cn, "", "main", generateScript)
-	g := a.dialogSlots.generating
-	testutil.WaitFor(t, tt, "the objects", func() bool { return !g.loading })
+	g := a.dialogSlots.generating.Peek()
+	testutil.WaitFor(t, tt, "the objects", func() bool { return !g.loading.Peek() })
 	a.generate(g)
-	testutil.WaitFor(t, tt, "the script", func() bool { return !g.running })
+	testutil.WaitFor(t, tt, "the script", func() bool { return !g.running.Peek() })
 	if !slices.Contains(titles(*got), "Script generated") {
 		t.Fatalf("notified %q", titles(*got))
 	}
@@ -270,20 +271,20 @@ func TestRestoreFailureTitle(t *testing.T) {
 	got := recordAlerts(a)
 	t.Setenv("TMPDIR", t.TempDir())
 	cn := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	connectNow(t, a, tt, cn)
 	a.openBackup(cn, "", true)
-	b := a.dialogSlots.backup
-	b.path = t.TempDir() // an empty folder: no export to restore
+	b := a.dialogSlots.backup.Peek()
+	b.path.Set(t.TempDir()) // an empty folder: no export to restore
 	a.startBackup(b)
 	testutil.WaitFor(t, tt, "the end", func() bool {
-		if a.confirm != nil {
-			a.confirm.OnConfirm()
-			a.confirm = nil
+		if c := a.confirm.Peek(); c != nil {
+			c.OnConfirm()
+			a.confirm.Clear()
 		}
-		return !b.running && (b.err != "" || b.done)
+		return !b.running.Peek() && (b.err.Peek() != "" || b.done.Peek())
 	})
-	if b.done || !slices.Contains(titles(*got), "Restore failed") {
-		t.Fatalf("done %v, error %q, notified %q", b.done, b.err, titles(*got))
+	if b.done.Peek() || !slices.Contains(titles(*got), "Restore failed") {
+		t.Fatalf("done %v, error %q, notified %q", b.done.Peek(), b.err.Peek(), titles(*got))
 	}
 }

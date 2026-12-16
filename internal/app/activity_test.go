@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/redisserver"
@@ -10,7 +11,23 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
+
+func newTestActivityTab(a *App, cn *connection.Conn, pages []db.ActivityPage, page int) *activityTab {
+	return &activityTab{
+		a:       a,
+		conn:    cn,
+		grid:    dataview.NewGrid(),
+		pages:   pages,
+		page:    ui.NewSignal(page),
+		dataVer: ui.NewSignal[uint64](0),
+		err:     ui.NewSignal(""),
+		loading: ui.NewSignal(false),
+		auto:    ui.NewSignal(true),
+	}
+}
 
 // Cancel and End session pass the safety policy, as a connection that
 // only reads, being exempt, may still stop another user's work.
@@ -20,14 +37,15 @@ func TestActivityGoesThroughPolicy(t *testing.T) {
 		t.Helper()
 		a := newTestApp(t)
 		cn := addConn(a, cfg)
-		at := &activityTab{a: a, conn: cn, grid: dataview.NewGrid(), pages: cfg.Engine.ActivityPages()}
+		at := newTestActivityTab(a, cn, cfg.Engine.ActivityPages(), 0)
 		row := []any{int64(42), "ada"}
 		at.src = dataview.Source{Cols: []db.ColumnInfo{{Name: "pid"}, {Name: "user"}}, Rows: [][]any{row}}
 		at.act(row, terminate)
-		if a.confirm == nil {
+		cf := a.confirm.Peek()
+		if cf == nil {
 			t.Fatalf("%s: no confirmation asked (alert %v)", cfg.Name, a.frontAlert())
 		}
-		return a.confirm.Title, a.confirm.Reasons, a.confirm.TypeName, a.confirm.Preview
+		return cf.Title, cf.Reasons, cf.TypeName, cf.Preview
 	}
 	_, reasons, _, preview := ask(db.Config{ID: "ro", Name: "ro", Engine: db.Postgres, ReadOnly: true}, false)
 	if preview != "SELECT pg_cancel_backend(42)" || !strings.Contains(strings.Join(reasons, "\n"), "read-only") ||
@@ -53,14 +71,15 @@ func TestActivityEmptyPageHint(t *testing.T) {
 	cn := addConn(a, db.Config{ID: "maria", Name: "maria", Engine: db.MariaDB})
 	pages := db.MariaDB.ActivityPages()
 	stats := slices.IndexFunc(pages, func(p db.ActivityPage) bool { return p.Name == "Statistics" })
-	at := &activityTab{a: a, conn: cn, grid: dataview.NewGrid(), pages: pages, page: stats}
+	at := newTestActivityTab(a, cn, pages, stats)
 	at.src = dataview.Source{Cols: []db.ColumnInfo{{Name: "query"}}}
-	tt := testutil.NewTester(at.View, 1200, 800)
+	tt := testutil.NewTester(t, at.View, 1200, 800)
 	tt.Frame()
 	if !testutil.HasTextContaining(tt, "performance_schema=ON") {
 		t.Fatalf("no hint on an empty page: %q", tt.Texts())
 	}
 	at.src.Rows = [][]any{{"SELECT 1"}}
+	at.dataVer.Set(at.dataVer.Peek() + 1)
 	tt.Frame()
 	if testutil.HasTextContaining(tt, "performance_schema=ON") {
 		t.Fatalf("a hint on a page with rows: %q", tt.Texts())
@@ -75,13 +94,13 @@ func TestActivityRowWithoutSession(t *testing.T) {
 	cn := addConn(a, db.Config{ID: "yb", Name: "yb", Engine: db.YugabyteDB})
 	pages := db.YugabyteDB.ActivityPages()
 	locks := slices.IndexFunc(pages, func(p db.ActivityPage) bool { return p.Name == "Locks" })
-	at := &activityTab{a: a, conn: cn, grid: dataview.NewGrid(), pages: pages, page: locks}
+	at := newTestActivityTab(a, cn, pages, locks)
 	row := []any{nil, "ada"}
 	at.src = dataview.Source{Cols: []db.ColumnInfo{{Name: "pid"}, {Name: "user"}}, Rows: [][]any{row}}
 	for _, terminate := range []bool{false, true} {
 		at.act(row, terminate)
-		if a.confirm != nil {
-			t.Fatalf("terminate %v: asked %q", terminate, a.confirm.Preview)
+		if cf := a.confirm.Peek(); cf != nil {
+			t.Fatalf("terminate %v: asked %q", terminate, cf.Preview)
 		}
 		if al := a.frontAlert(); al == nil || !strings.Contains(al.report.Detail, "yb_cancel_transaction") {
 			t.Fatalf("terminate %v: alert %+v", terminate, al)
@@ -100,7 +119,7 @@ func TestServerActivity(t *testing.T) {
 		{ID: "ch", Name: "ch", Engine: db.ClickHouse, Host: servers.Host, Port: servers.ClickHouse.Port, User: servers.ClickHouse.User, Password: servers.ClickHouse.Password},
 		{ID: "rd", Name: "rd", Engine: db.Engine(rs.Engine), Host: redisserver.Host, Port: rs.Port},
 	}
-	tt := testutil.NewTester(a.view, 1360, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1360, 760)
 	for _, cfg := range cases {
 		cn := addConn(a, cfg)
 		a.openActivity(cn)
@@ -115,10 +134,10 @@ func TestServerActivity(t *testing.T) {
 				at.showPage(i)
 			}
 			testutil.WaitFor(t, tt, cfg.Name+" "+page.Name, func() bool {
-				return !at.loading && (at.src.Cols != nil || at.metrics != nil || at.err != "")
+				return !at.loading.Peek() && (at.src.Cols != nil || at.metrics != nil || at.err.Peek() != "")
 			})
-			if at.err != "" && (page.Hint == "" || !strings.Contains(at.err, page.Hint)) {
-				t.Fatalf("%s %s: %s", cfg.Name, page.Name, at.err)
+			if errMsg := at.err.Peek(); errMsg != "" && (page.Hint == "" || !strings.Contains(errMsg, page.Hint)) {
+				t.Fatalf("%s %s: %s", cfg.Name, page.Name, errMsg)
 			}
 			testutil.Snapshot(t, tt, "activity-"+string(cfg.Engine)+"-"+strings.ToLower(page.Name))
 		}
@@ -142,11 +161,11 @@ func TestRedisActivityVersion(t *testing.T) {
 	}
 	a := newTestApp(t)
 	cn := addConn(a, cfg)
-	tt := testutil.NewTester(a.view, 1360, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1360, 760)
 	a.openActivity(cn)
 	testutil.WaitFor(t, tt, "the figures", func() bool {
 		at, ok := a.ActiveTab().(*activityTab)
-		return ok && !at.loading && at.info != nil
+		return ok && !at.loading.Peek() && at.info != nil
 	})
 	tt.Frame()
 	if !tt.HasText(version) || rs.Valkey() && tt.HasText("7.2.4") {
@@ -159,14 +178,14 @@ func TestClickHouseMetrics(t *testing.T) {
 	testutil.Integration(t)
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "ch", Name: "ch", Engine: db.ClickHouse, Host: servers.Host, Port: servers.ClickHouse.Port, User: servers.ClickHouse.User, Password: servers.ClickHouse.Password})
-	tt := testutil.NewTester(a.view, 1360, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1360, 760)
 	a.openActivity(cn)
 	testutil.WaitFor(t, tt, "the activity", func() bool { _, ok := a.ActiveTab().(*activityTab); return ok })
 	at := a.ActiveTab().(*activityTab)
 	at.showPage(slices.IndexFunc(at.pages, func(p db.ActivityPage) bool { return p.Metrics }))
 	testutil.WaitFor(t, tt, "two reads", func() bool { return at.before != nil })
-	if at.err != "" || at.metrics["uptime"] <= 0 || !tt.HasText("Queries per second") || !at.metricsAt.After(at.beforeAt) {
-		t.Fatalf("metrics %v: %q", at.metrics, at.err)
+	if at.err.Peek() != "" || at.metrics["uptime"] <= 0 || !tt.HasText("Queries per second") || !at.metricsAt.After(at.beforeAt) {
+		t.Fatalf("metrics %v: %q", at.metrics, at.err.Peek())
 	}
 }
 
@@ -175,11 +194,11 @@ func TestClickHouseMetrics(t *testing.T) {
 func TestActivityKeepsTheChosenSession(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	at := &activityTab{a: a, grid: dataview.NewGrid()}
+	at := newTestActivityTab(a, nil, nil, 0)
 	cols := []db.ColumnInfo{{Name: "pid"}, {Name: "user"}}
 	at.adopt(dataview.Source{Cols: cols, Rows: [][]any{{int64(11), "ada"}, {int64(22), "grace"}}}, nil)
 	at.grid.ViewOrder(&at.src)
-	at.grid.SelRow = 1
+	at.grid.SetSelRow(&at.src, 1)
 	if row := at.selected(); db.Display(row[0]) != "22" {
 		t.Fatalf("chose %v", row)
 	}
@@ -246,14 +265,14 @@ func TestLocksShowWhoWaits(t *testing.T) {
 			}()
 			a := newTestApp(t)
 			cn := addConn(a, c.cfg)
-			tt := testutil.NewTester(a.view, 1360, 760)
+			tt := testutil.NewTester(t, a.viewMain, 1360, 760)
 			a.openActivity(cn)
 			testutil.WaitFor(t, tt, "the activity", func() bool { _, ok := a.ActiveTab().(*activityTab); return ok })
 			at := a.ActiveTab().(*activityTab)
 			at.showPage(slices.IndexFunc(at.pages, func(p db.ActivityPage) bool { return p.Name == "Locks" }))
 			waitsFor := -1
 			testutil.WaitFor(t, tt, "a lock waited for", func() bool {
-				if at.loading || at.src.Cols == nil {
+				if at.loading.Peek() || at.src.Cols == nil {
 					return false
 				}
 				waitsFor = slices.IndexFunc(at.src.Cols, func(col db.ColumnInfo) bool { return col.Name == "waits_for" })
@@ -265,8 +284,8 @@ func TestLocksShowWhoWaits(t *testing.T) {
 				at.refresh()
 				return false
 			})
-			if at.err != "" {
-				t.Fatal(at.err)
+			if at.err.Peek() != "" {
+				t.Fatal(at.err.Peek())
 			}
 		})
 	}

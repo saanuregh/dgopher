@@ -64,7 +64,7 @@ func TestPinTableForm(t *testing.T) {
 			a := hosttest.NewFakeHost(t)
 			start := db.TableDesign{Schema: "s", Name: "t", Columns: []db.ColumnDesign{FirstColumn(e)}}
 			f := NewModelTableForm(a, e, start, func() []string { return nil }, func(string) []string { return nil }, func(db.TableDesign) error { return nil })
-			tt := testutil.NewTester(f.View, 1200, 700)
+			tt := testutil.NewTester(t, f.View, 1200, 700)
 			tt.Frame()
 			var shown []string
 			for _, l := range labels {

@@ -12,6 +12,7 @@ import (
 	"dgopher/internal/audit"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
+	"dgopher/internal/keymap"
 	"dgopher/internal/project"
 	"dgopher/internal/safety"
 	"dgopher/internal/secretcmd"
@@ -21,6 +22,7 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -28,26 +30,30 @@ import (
 // toasts, confirmations and audit records are kept to check. Connections
 // open as the app opens them, without its prompts.
 type FakeHost struct {
-	tb       host.TB
-	settings settings.Settings
-	layout   widgets.Layout
-	Project  *project.Project
-	Conns    []*connection.Conn
-	Tabs     []widgets.Tab
-	active   int
-	focus    host.FocusTarget
-	// Zoomed is the steps the window would have zoomed by (ZoomInput).
+	tb        host.TB
+	settings  settings.Settings
+	layout    *widgets.Layout
+	Project   *project.Project
+	Conns     []*connection.Conn
+	Tabs      []widgets.Tab
+	active    int
+	activeTab *ui.Signal[widgets.Tab]
+	focusWant *ui.Signal[host.FocusReq]
+	focusSeq  uint64
+	connVer   map[*connection.Conn]*ui.Signal[uint64]
+	// Zoomed is the steps the window would have zoomed by (ZoomPinch/ZoomScroll).
 	Zoomed    int
 	zoomSteps widgets.ZoomSteps
-	// Overlay, when set, draws over the active tab, under a confirmation,
+	// Overlay, when set, mounts over the active tab, under a confirmation,
 	// as the dialogs of a package built on this host.
-	Overlay func(c *ui.Context)
+	Overlay func()
 
 	// What the app would have shown or kept.
-	Confirm *widgets.ConfirmRequest
-	Pending *host.PendingRequest
-	Discard func()
-	Errors  []string
+	Confirm    *widgets.ConfirmRequest
+	confirmSig *ui.Signal[*widgets.ConfirmRequest]
+	Pending    *host.PendingRequest
+	Discard    func()
+	Errors     []string
 	// Reports are the errors shown, as Errors, with their hints and actions.
 	Reports []widgets.ErrorReport
 	Toasts  []string
@@ -66,9 +72,13 @@ type FakeHost struct {
 	// goroutine that recorded it.
 	AfterRecord func(e audit.Event)
 
-	mu    sync.Mutex
-	now   time.Time
-	queue []func()
+	mu sync.Mutex
+
+	queueMu sync.Mutex
+	ctx     *ui.Context
+	wakeCtx *ui.Context
+	waking  bool
+	queue   []func()
 	// working counts the background work going on, which settle waits for.
 	working int
 }
@@ -79,9 +89,11 @@ var _ host.Base = (*FakeHost)(nil)
 func (h *FakeHost) Connections() []*connection.Conn { return h.Conns }
 
 // NewFakeHost returns a host with one empty project, in a folder of the
-// test's.
+// test's. It takes a turn on MyGo's reactive graph before creating signals
+// so LIFO cleanup runs tester assertions and close before settle.
 func NewFakeHost(t host.TB) *FakeHost {
 	t.Helper()
+	ui.TakeTurn(t)
 	dir := filepath.Join(t.TempDir(), "proj")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -90,7 +102,16 @@ func NewFakeHost(t host.TB) *FakeHost {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &FakeHost{tb: t, settings: settings.Default(), layout: widgets.DefaultLayout(), Project: p}
+	h := &FakeHost{
+		tb:         t,
+		settings:   settings.Default(),
+		layout:     widgets.NewLayout(widgets.DefaultLayout()),
+		Project:    p,
+		activeTab:  ui.NewSignal[widgets.Tab](nil),
+		focusWant:  ui.NewSignal(host.FocusReq{}),
+		connVer:    map[*connection.Conn]*ui.Signal[uint64]{},
+		confirmSig: ui.NewSignal[*widgets.ConfirmRequest](nil),
+	}
 	// As the app quits: the work going on and what it posts first, as it
 	// may hand a tab its session, then the tabs, as their sessions hold a
 	// connection of the pools, with the work their closing starts, then
@@ -137,37 +158,104 @@ func (h *FakeHost) AddConn(cfg db.Config) *connection.Conn {
 	cfg.ID = h.Project.Prefix + cfg.ID
 	cn := &connection.Conn{Config: cfg, Project: h.Project}
 	cn.Reset()
+	h.ensureConnSig(cn)
 	h.Conns = append(h.Conns, cn)
 	return cn
 }
 
-// View draws the active tab and the Overlay, after the work posted since
-// the last frame, as the app does.
-func (h *FakeHost) View(c *ui.Context) {
-	h.mu.Lock()
-	h.now = c.Now()
-	queue := h.queue
-	h.queue = nil
-	h.mu.Unlock()
-	for _, fn := range queue {
-		fn()
-	}
-	if h.active < len(h.Tabs) {
-		h.Tabs[h.active].View(c)
-	}
-	if h.Overlay != nil {
-		h.Overlay(c)
-	}
-	if r := h.Confirm; r != nil {
-		widgets.ConfirmView(c, r)
-		if !r.Open {
-			if !r.Answered && r.OnCancel != nil {
-				r.OnCancel()
+func (h *FakeHost) ensureConnSig(cn *connection.Conn) *ui.Signal[uint64] {
+	sig, ok := h.connVer[cn]
+	if !ok {
+		sig = ui.NewSignal[uint64](0)
+		h.connVer[cn] = sig
+		prev := cn.OnChange
+		cn.OnChange = func() {
+			if prev != nil {
+				prev()
 			}
-			h.Confirm = nil
+			sig.Set(sig.Peek() + 1)
 		}
 	}
-	widgets.FinishCards(c)
+	return sig
+}
+
+// View mounts the fake window: attaches the UI context for Post/Now/focus,
+// flushes pre-mount queued posts via c.Post, attaches keymap dispatch and
+// hover cards, and shows the active tab, Overlay, and confirmation dialog.
+func (h *FakeHost) View() {
+	c := ui.Current()
+	h.queueMu.Lock()
+	h.ctx = c
+	h.wakeCtx = c
+	needWake := len(h.queue) > 0 && !h.waking
+	if needWake {
+		h.waking = true
+	}
+	h.queueMu.Unlock()
+	if needWake {
+		c.Post(h.drainMain)
+	}
+	ui.OnCleanup(func() {
+		h.queueMu.Lock()
+		if h.ctx == c {
+			h.ctx = nil
+		}
+		if h.wakeCtx == c {
+			h.wakeCtx = nil
+			h.waking = false
+		}
+		h.queueMu.Unlock()
+	})
+
+	root := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill))
+	keymap.AttachWindow(root)
+	root.Children(func() {
+		ui.DynamicOn(h.activeTab.Get, func(tab widgets.Tab) {
+			if tab != nil {
+				tab.View()
+			}
+		})
+		if h.Overlay != nil {
+			h.Overlay()
+		}
+		ui.DynamicOn(h.confirmSig.Get, func(r *widgets.ConfirmRequest) {
+			if r == nil {
+				return
+			}
+			widgets.ConfirmView(r)
+			ui.Watch(r.Open.Get, func(open, _ bool) {
+				if !open {
+					if !r.Answered && r.OnCancel != nil {
+						r.OnCancel()
+					}
+					if h.Confirm == r {
+						h.Confirm = nil
+					}
+					if h.confirmSig.Peek() == r {
+						h.confirmSig.Set(nil)
+					}
+				}
+			})
+		})
+		widgets.HoverCardHost()
+	})
+}
+
+func (h *FakeHost) drainMain() {
+	for {
+		h.queueMu.Lock()
+		if len(h.queue) == 0 {
+			h.waking = false
+			h.queueMu.Unlock()
+			return
+		}
+		batch := h.queue
+		h.queue = nil
+		h.queueMu.Unlock()
+		for _, fn := range batch {
+			fn()
+		}
+	}
 }
 
 // settleWait is how long settle waits for work that does not end, as a
@@ -180,10 +268,10 @@ const settleWait = 5 * time.Second
 // work brings, as a session and its open file, to nobody.
 func (h *FakeHost) settle() {
 	for deadline := time.Now().Add(settleWait); ; time.Sleep(time.Millisecond) {
-		h.mu.Lock()
+		h.queueMu.Lock()
 		working, queue := h.working, h.queue
 		h.queue = nil
-		h.mu.Unlock()
+		h.queueMu.Unlock()
 		for _, fn := range queue {
 			fn()
 		}
@@ -194,22 +282,30 @@ func (h *FakeHost) settle() {
 }
 
 func (h *FakeHost) Post(fn func()) {
-	h.mu.Lock()
+	h.queueMu.Lock()
 	h.queue = append(h.queue, fn)
-	h.mu.Unlock()
+	var c *ui.Context
+	if !h.waking && h.wakeCtx != nil {
+		h.waking = true
+		c = h.wakeCtx
+	}
+	h.queueMu.Unlock()
+	if c != nil {
+		c.Post(h.drainMain)
+	}
 }
 
 func (h *FakeHost) Background(work func() func()) {
-	h.mu.Lock()
+	h.queueMu.Lock()
 	h.working++
-	h.mu.Unlock()
+	h.queueMu.Unlock()
 	go func() {
 		// Counted as done once what it brings is posted: settle then
 		// finds it in the queue.
 		defer func() {
-			h.mu.Lock()
+			h.queueMu.Lock()
 			h.working--
-			h.mu.Unlock()
+			h.queueMu.Unlock()
 		}()
 		defer host.RecoverBackground(h.Post, h.ShowReport, nil)
 		if done := work(); done != nil {
@@ -226,13 +322,19 @@ func (h *FakeHost) StartJob(cn *connection.Conn, title string, cancel context.Ca
 
 func (h *FakeHost) Settings() *settings.Settings { return &h.settings }
 
-func (h *FakeHost) Layout() *widgets.Layout { return &h.layout }
+func (h *FakeHost) Layout() *widgets.Layout { return h.layout }
 
 func (h *FakeHost) SaveSettings() {}
 
-// ZoomInput counts the steps the gestures given it zoom by, in Zoomed.
-func (h *FakeHost) ZoomInput(ev ui.InputEvent) bool {
-	step, took := h.zoomSteps.Step(ev)
+// ZoomPinch counts the steps the pinch gesture zooms by, in Zoomed.
+func (h *FakeHost) ZoomPinch(ev ui.Pinch) {
+	h.Zoomed += h.zoomSteps.Pinch(ev)
+}
+
+// ZoomScroll counts the steps a ⌘-scroll gesture zooms by, in Zoomed, and
+// reports whether ev was a zoom gesture.
+func (h *FakeHost) ZoomScroll(ev ui.ScrollEvent) bool {
+	step, took := h.zoomSteps.Scroll(ev)
 	h.Zoomed += step
 	return took
 }
@@ -264,16 +366,41 @@ func (h *FakeHost) ReadClipboard() string {
 }
 
 func (h *FakeHost) Now() time.Time {
-	h.mu.Lock()
-	now := h.now
-	h.mu.Unlock()
-	if !now.IsZero() {
-		return now
+	h.queueMu.Lock()
+	c := h.ctx
+	h.queueMu.Unlock()
+	if c != nil {
+		return c.Now()
 	}
 	return time.Now()
 }
 
-func (h *FakeHost) FocusWant() *host.FocusTarget { return &h.focus }
+func (h *FakeHost) RequestFocus(target host.FocusTarget) {
+	h.focusSeq++
+	seq := h.focusSeq
+	h.focusWant.Set(host.FocusReq{Target: target, Seq: seq})
+	h.queueMu.Lock()
+	c := h.ctx
+	h.queueMu.Unlock()
+	if c != nil {
+		c.Post(func() { h.ClearFocus(seq) })
+	}
+}
+
+func (h *FakeHost) FocusRequest() host.FocusReq { return h.focusWant.Get() }
+
+func (h *FakeHost) ClearFocus(seq uint64) {
+	if cur := h.focusWant.Peek(); cur.Seq == seq {
+		h.focusWant.Set(host.FocusReq{})
+	}
+}
+
+func (h *FakeHost) TrackConn(cn *connection.Conn) uint64 {
+	if cn == nil {
+		return 0
+	}
+	return h.ensureConnSig(cn).Get()
+}
 
 // Connect opens the connection as the app does, without its prompts.
 func (h *FakeHost) Connect(cn *connection.Conn, then func()) { h.connect(cn, then, true) }
@@ -298,6 +425,7 @@ func (h *FakeHost) connect(cn *connection.Conn, then func(), alert bool) {
 		cn.Waiters = append(cn.Waiters, then)
 	}
 	cn.Status = connection.StatusConnecting
+	cn.Changed()
 	cfg := cn.Config
 	h.Background(func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -314,6 +442,7 @@ func (h *FakeHost) connect(cn *connection.Conn, then func(), alert bool) {
 			}
 			cn.Reset()
 			cn.Status, cn.Store = connection.StatusConnected, store
+			cn.Changed()
 			if cn.DB() != nil {
 				connection.LoadSchemas(h, cn, "", nil)
 			}
@@ -329,11 +458,15 @@ func (h *FakeHost) connect(cn *connection.Conn, then func(), alert bool) {
 func (h *FakeHost) AddTab(t widgets.Tab) {
 	h.Tabs = append(h.Tabs, t)
 	h.active = len(h.Tabs) - 1
+	h.activeTab.Set(t)
 }
 
 func (h *FakeHost) ReplaceTab(old, next widgets.Tab) {
 	if i := slices.Index(h.Tabs, old); i >= 0 {
 		h.Tabs[i] = next
+		if i == h.active {
+			h.activeTab.Set(next)
+		}
 		old.Close()
 	}
 }
@@ -351,6 +484,7 @@ func (h *FakeHost) ActivateTab(match func(widgets.Tab) bool) bool {
 	for i, t := range h.Tabs {
 		if match(t) {
 			h.active = i
+			h.activeTab.Set(t)
 			return true
 		}
 	}
@@ -362,9 +496,21 @@ func (h *FakeHost) NewQueryTab(cn *connection.Conn, database, text string) {
 }
 
 func (h *FakeHost) AskConfirm(cn *connection.Conn, v safety.Verdict, title, action, preview string, onConfirm func()) *widgets.ConfirmRequest {
-	h.Confirm = &widgets.ConfirmRequest{Open: true, Conn: cn, Title: title, Reasons: v.Reasons, Preview: preview,
-		TypeName: v.TypeName, TypeWhat: v.TypeWhat, Action: action, OnConfirm: onConfirm}
-	return h.Confirm
+	r := &widgets.ConfirmRequest{
+		Open:      ui.NewSignal(true),
+		Typed:     ui.NewSignal(""),
+		Conn:      cn,
+		Title:     title,
+		Reasons:   v.Reasons,
+		Preview:   preview,
+		TypeName:  v.TypeName,
+		TypeWhat:  v.TypeWhat,
+		Action:    action,
+		OnConfirm: onConfirm,
+	}
+	h.Confirm = r
+	h.confirmSig.Set(r)
+	return r
 }
 
 // AskDiscard is the Redis tab's, whose tests use this host too.
@@ -440,7 +586,7 @@ func (t *FakeTableTab) Title() string                { return t.Object.Name }
 func (t *FakeTableTab) Connection() *connection.Conn { return t.Conn }
 func (t *FakeTableTab) CloseReason() string          { return "" }
 func (t *FakeTableTab) Close()                       {}
-func (t *FakeTableTab) View(c *ui.Context)           { ui.Text(c, t.Object.Name) }
+func (t *FakeTableTab) View()                        { ui.Text(t.Object.Name) }
 
 // OpenTable connects cn and adds a FakeTableTab, for packages whose tests
 // use this host without dataview.

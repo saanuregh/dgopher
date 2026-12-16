@@ -12,6 +12,7 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,12 +23,12 @@ const refPickerRows = 200
 // refPicker chooses the value of a foreign key's cell among the rows of
 // the table it points at, which it shows by their key and first columns.
 type refPicker struct {
-	open     bool
+	open     *ui.Signal[bool]
 	v        *Viewer
 	fk       db.ForeignKey
 	row, col int // the cell
 
-	search   string
+	search   *ui.Signal[string]
 	searched string
 	// columns are the referenced table's, read first; cols and rows those
 	// listed, the key first.
@@ -37,9 +38,11 @@ type refPicker struct {
 	rows    [][]any
 	loading bool
 	err     string
-	sel     int
-	list    ui.ListState
+	sel     *ui.Signal[int]
+	ver     *ui.Signal[uint64]
 }
+
+func (p *refPicker) bump() { p.ver.Set(p.ver.Peek() + 1) }
 
 // refOf is the foreign key of one column a column of the rows is, if any.
 func (v *Viewer) refOf(col int) (db.ForeignKey, bool) {
@@ -56,22 +59,35 @@ func (v *Viewer) refOf(col int) (db.ForeignKey, bool) {
 // the grid may change.
 func (v *Viewer) pickRef() {
 	order := v.grid.ViewOrder(&v.src)
-	if v.grid.SelRow < 0 || v.grid.SelRow >= len(order) {
+	selRow := v.grid.SelRow()
+	if selRow < 0 || selRow >= len(order) {
 		return
 	}
-	row, col := order[v.grid.SelRow], v.grid.selCol
+	row, col := order[selRow], v.grid.selCol()
 	if fk, ok := v.refOf(col); ok && v.grid.edits != nil && v.grid.columnReadOnly(col) == "" {
 		v.openRefPicker(row, col, fk)
 	}
 }
 
 func (v *Viewer) openRefPicker(row, col int, fk db.ForeignKey) {
-	p := &refPicker{open: true, v: v, fk: fk, row: row, col: col, loading: true}
-	p.list.Selected = &p.sel
-	v.a.Dialogs().refPicker = p
+	p := &refPicker{
+		open:    ui.NewSignal(true),
+		v:       v,
+		fk:      fk,
+		row:     row,
+		col:     col,
+		search:  ui.NewSignal(""),
+		loading: true,
+		sel:     ui.NewSignal(0),
+		ver:     ui.NewSignal[uint64](0),
+	}
+	v.a.Dialogs().refPicker.set(p)
 	schema := cmp.Or(fk.RefSchema, v.source.Table.Schema)
 	poolOf := v.source.Conn.PoolFor(v.source.Database)
-	host.BackgroundResetOnPanic(v.a, func() { p.loading = false }, func() func() {
+	host.BackgroundResetOnPanic(v.a, func() {
+		p.loading = false
+		p.bump()
+	}, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		d, err := poolOf(ctx)
@@ -82,6 +98,7 @@ func (v *Viewer) openRefPicker(row, col int, fk db.ForeignKey) {
 		return func() {
 			if err != nil {
 				p.loading, p.err = false, err.Error()
+				p.bump()
 				return
 			}
 			p.columns = cols
@@ -109,7 +126,7 @@ func (p *refPicker) query() {
 	schema := cmp.Or(p.fk.RefSchema, v.source.Table.Schema)
 	p.masked = MaskedColumns(v.source.Conn, schema, p.fk.RefTable, p.cols, v.a.Settings().ShowSensitive)
 	q := "SELECT " + db.QuoteNames(d, p.cols) + " FROM " + db.QualifiedName(d, schema, p.fk.RefTable)
-	search := strings.TrimSpace(p.search)
+	search := strings.TrimSpace(p.search.Peek())
 	if search != "" {
 		conds := []string{db.LikeSQL(e, d.Quote(key), "", search, "%", false)}
 		for _, t := range texts {
@@ -119,11 +136,14 @@ func (p *refPicker) query() {
 	}
 	q = db.LimitSQL(e, q+" ORDER BY "+d.Quote(key), " ", refPickerRows)
 	p.loading, p.searched = true, search
+	p.bump()
 	v.queryRows(q, nil, refPickerRows, func(_ []string, rows [][]any, err error) {
-		p.loading, p.rows, p.sel, p.err = false, rows, 0, ""
+		p.loading, p.rows, p.err = false, rows, ""
+		p.sel.Set(0)
 		if err != nil {
 			p.err = err.Error()
 		}
+		p.bump()
 	})
 }
 
@@ -145,80 +165,95 @@ func (p *refPicker) choose(i int) {
 		value = db.Typed(db.Display(k))
 	}
 	v.grid.setValue(&v.src, p.row, p.col, value)
-	p.open = false
+	p.open.Set(false)
 }
 
-func refPickerView(a Host, c *ui.Context) {
-	p := a.Dialogs().refPicker
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	widgets.Dialog(c, &p.open, widgets.DialogLarge, func(panel ui.Element) {
-		panel.Height(520).Label("Choose a value")
-		widgets.DialogHeader(c, func() {
-			widgets.DialogTitle(c, p.v.src.Cols[p.col].Name+" → "+p.fk.RefTable).SingleLine().Shrink(1)
-			in := widgets.SearchBox(c, &p.search, "Search the key or the text, then Enter", 0).AutoFocus().Grow(1)
-			if widgets.ListKeys(in, &p.sel, len(p.rows), &p.list, 0) {
-				if strings.TrimSpace(p.search) != p.searched {
+func refPickerView(a Host, p *refPicker) {
+	widgets.Dialog(p.open, widgets.DialogLarge, func(panel ui.Element) {
+		panel.Style(style.Height(520)).Label("Choose a value")
+		var list *ui.ListElement[int, int]
+		widgets.DialogHeader(func() {
+			widgets.DialogTitle(p.v.src.Cols[p.col].Name+" → "+p.fk.RefTable).Style(style.SingleLine(true), style.Shrink(1))
+			in := widgets.SearchBox(p.search, "Search the key or the text, then Enter", 0)
+			in.AutoFocus().Style(style.Grow(1))
+			widgets.ListKeys(in, p.sel, func() int { return len(p.rows) }, func(i int) {
+				if list != nil && list.Valid() {
+					list.ScrollTo(i, 0)
+				}
+			}, 0, func() {
+				if strings.TrimSpace(p.search.Peek()) != p.searched {
 					p.query()
 				} else {
-					p.choose(p.sel)
+					p.choose(p.sel.Peek())
 				}
-			}
+			})
 		})
-		if p.err != "" {
-			ui.Text(c, p.err).TextColor(th.Danger).Padding(10, widgets.DialogPad).Selectable()
+		ui.Show(func() bool { p.ver.Get(); return p.err != "" }, func() {
+			ui.Text(func() string { p.ver.Get(); return p.err }).Style(style.TextColor(style.Palette.Danger), style.Padding(10, widgets.DialogPad)).Selectable()
+		})
+		ui.DynamicOn(p.ver.Get, func(uint64) {
+			ui.Row().Style(style.Padding(6, widgets.DialogPad), style.Gap(12), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+				for i, name := range p.cols {
+					t := ui.Text(name).Style(style.FontSize(widgets.TextSmall), style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
+					if i == 0 {
+						t.Style(style.Width(140))
+					} else {
+						t.Style(style.Grow(1), style.Shrink(1))
+					}
+				}
+			})
+		})
+		items := func() []int {
+			p.ver.Get()
+			out := make([]int, len(p.rows))
+			for i := range out {
+				out[i] = i
+			}
+			return out
 		}
-		ui.Row(c).Padding(6, widgets.DialogPad).Gap(12).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
-			for i, name := range p.cols {
-				t := ui.Text(c, name).FontSize(widgets.TextSmall).Bold().TextColor(pal.Muted).SingleLine()
-				if i == 0 {
-					t.Width(140)
-				} else {
-					t.Grow(1).Shrink(1)
+		widgets.ChosenRows(func() {
+			list = ui.List(items, func(i int) int { return i }, func(i int, _ ui.ListRow) {
+				if i >= len(p.rows) {
+					return
 				}
-			}
-		})
-		var list ui.Element
-		widgets.ChosenRows(c, func() {
-			list = ui.List(c, &p.list, len(p.rows), func(i int) {
-				ui.Row(c).Padding(5, widgets.DialogPad).Gap(12).Children(func() {
+				ui.Row().Style(style.Padding(5, widgets.DialogPad), style.Gap(12)).Children(func() {
 					for j, v := range p.rows[i] {
 						text := cellText(db.Display(v), 80)
 						switch {
 						case v == nil:
 							text = "NULL"
-						case p.masked[j]:
+						case j < len(p.masked) && p.masked[j]:
 							text = MaskedText
 						}
-						t := ui.Text(c, text).SingleLine()
+						t := ui.Text(text).Style(style.SingleLine(true))
 						if j == 0 {
-							t.Font(widgets.MonoFont).Width(140)
+							t.Style(style.Font(widgets.MonoFont), style.Width(140))
 						} else {
-							t.Grow(1).Shrink(1).TextColor(pal.Muted)
+							t.Style(style.Grow(1), style.Shrink(1), style.TextColor(widgets.MutedColor()))
 						}
 					}
 				})
-			}).Grow(1).Label("Rows").Dividers(1, th.Border).Children(func() {
-				if !p.loading && len(p.rows) == 0 && p.err == "" {
-					ui.Text(c, "No rows match.").TextColor(pal.Muted).Padding(16)
-				}
+			}).Select(p.sel).OnActivate(func(i int) {
+				p.choose(i)
+			})
+			list.Dividers(style.Rule{Width: 1, Color: style.Palette.Border}).Style(style.Grow(1)).Label("Rows")
+			ui.Show(func() bool { p.ver.Get(); return !p.loading && len(p.rows) == 0 && p.err == "" }, func() {
+				ui.Text("No rows match.").Style(style.TextColor(widgets.MutedColor()), style.Padding(16))
 			})
 		})
-		if list.Submitted() {
-			p.choose(p.sel)
-		}
-		widgets.DialogActions(c, func() {
+		widgets.DialogActions(func() {
 			note := "The first " + strconv.Itoa(refPickerRows) + " rows by key are listed."
-			ui.Text(c, note).FontSize(widgets.TextSmall).TextColor(pal.Muted).Grow(1)
-			if ui.Button(c, "Cancel").Clicked() {
-				p.open = false
-			}
-			if widgets.Clicked(ui.PrimaryButton(c, "Choose"), widgets.When(p.sel < 0 || p.sel >= len(p.rows), "Choose a row first")) {
-				p.choose(p.sel)
-			}
+			ui.Text(note).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Grow(1))
+			ui.Button("Cancel").OnClick(func() {
+				p.open.Set(false)
+			})
+			widgets.OnClick(ui.PrimaryButton("Choose"), func() string {
+				p.ver.Get()
+				s := p.sel.Get()
+				return widgets.When(s < 0 || s >= len(p.rows), "Choose a row first")
+			}, func() {
+				p.choose(p.sel.Peek())
+			})
 		})
 	})
-	if !p.open {
-		a.Dialogs().refPicker = nil
-	}
 }

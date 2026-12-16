@@ -18,6 +18,8 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/pins"
+
+	"github.com/egoist/mygo/ui"
 )
 
 var pinEngines = []db.Engine{db.Postgres, db.MySQL, db.ClickHouse, db.SQLite, db.DuckDB, db.Redis, db.MongoDB, "unknown"}
@@ -281,6 +283,7 @@ func TestPinProfile(t *testing.T) {
 // rows, true and false typed in.
 func TestPinViewerRules(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	pins.Values(t, "viewer rules", map[string]string{
 		"postgres":          "noDefaultUpdate=false countStop=\"\" true=true false=false tinyint=1",
 		"mysql":             "noDefaultUpdate=false countStop=\"\" true=1 false=0 tinyint=1",
@@ -326,7 +329,7 @@ func TestPinCountStopOnSharedConnection(t *testing.T) {
 		for _, e := range []db.Engine{db.DuckDB, db.SQLite} {
 			a := NewFakeHost(t)
 			cn := a.AddConn(db.Config{ID: string(e), Name: string(e), Engine: e, Database: ":memory:"})
-			tt := testutil.NewTester(a.View, 800, 600)
+			tt := testutil.NewTester(t, a.View, 800, 600)
 			a.Connect(cn, nil)
 			testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 			s, err := cn.DB().Session(ctx)

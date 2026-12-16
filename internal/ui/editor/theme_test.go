@@ -6,6 +6,7 @@ import (
 	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	code "github.com/egoist/mygo/ui/editor"
 )
@@ -15,20 +16,20 @@ import (
 func TestThemeFromPalette(t *testing.T) {
 	th := ui.DarkTheme()
 	pal := &widgets.Palette{
-		EditorBg:   ui.Hex("#101010"),
-		LineNumber: ui.Hex("#202020"),
-		Syntax: map[sqltext.Kind]ui.Color{
-			sqltext.Keyword:     ui.Hex("#300000"),
-			sqltext.String:      ui.Hex("#003000"),
-			sqltext.Number:      ui.Hex("#000030"),
-			sqltext.Comment:     ui.Hex("#303000"),
-			sqltext.QuotedIdent: ui.Hex("#003030"),
-			sqltext.Param:       ui.Hex("#300030"),
-			sqltext.Operator:    ui.Hex("#303030"),
+		EditorBg:   s.Hex("#101010"),
+		LineNumber: s.Hex("#202020"),
+		Syntax: map[sqltext.Kind]s.Color{
+			sqltext.Keyword:     s.Hex("#300000"),
+			sqltext.String:      s.Hex("#003000"),
+			sqltext.Number:      s.Hex("#000030"),
+			sqltext.Comment:     s.Hex("#303000"),
+			sqltext.QuotedIdent: s.Hex("#003030"),
+			sqltext.Param:       s.Hex("#300030"),
+			sqltext.Operator:    s.Hex("#303030"),
 		},
 	}
 	ct := themeFrom(th, pal)
-	for name, c := range map[string][2]ui.Color{
+	for name, c := range map[string][2]s.Color{
 		"background":  {ct.Background, pal.EditorBg},
 		"line number": {ct.LineNumber, pal.LineNumber},
 		"text":        {ct.Text, th.Text},

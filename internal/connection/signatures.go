@@ -26,6 +26,7 @@ func LoadSignatures(r Runner, cn *Conn, then func(map[string][]db.Signature)) {
 		return
 	}
 	cn.Loading[key] = true
+	cn.Changed()
 	poolOf := cn.PoolFor("") // read on the main thread
 	engine := cn.Config.Engine
 	live := cn.sinceReset()
@@ -54,6 +55,7 @@ func LoadSignatures(r Runner, cn *Conn, then func(map[string][]db.Signature)) {
 			}
 			delete(cn.Loading, key)
 			cn.Signatures = byName
+			cn.Changed()
 			if then != nil {
 				then(byName)
 			}

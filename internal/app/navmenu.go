@@ -53,30 +53,36 @@ func (a *App) navConnMenu(m *ui.Menu, cn *connection.Conn, n navNode) {
 	if cn.Status == connection.StatusConnected {
 		a.navCommandItem(m, cn, disconnectCommand, "")
 		a.navCommandItem(m, cn, refreshCommand, "")
-		if len(cn.Schemas[""]) > 1 && m.Item("Schemas…").Chosen() {
-			a.openSchemaPicker(cn, "")
+		if len(cn.Schemas[""]) > 1 {
+			m.Item("Schemas…").OnClick(func() {
+				a.openSchemaPicker(cn, "")
+			})
 		}
-	} else if m.Item("Connect").Chosen() {
-		// Not the palette's Connect: this one opens the connection's node,
-		// or its key browser or console.
-		a.activateConnection(cn, n)
+	} else {
+		m.Item("Connect").OnClick(func() {
+			// Not the palette's Connect: this one opens the connection's node,
+			// or its key browser or console.
+			a.activateConnection(cn, n)
+		})
 	}
-	if _, ok := a.connectStarted(cn); ok && m.Item("Cancel Connecting").Chosen() {
-		a.CancelConnect(cn)
+	if _, ok := a.connectStarted(cn); ok {
+		m.Item("Cancel Connecting").OnClick(func() {
+			a.CancelConnect(cn)
+		})
 	}
 	switch {
 	case cn.Config.Engine.IsKeyValue():
-		if m.Item("Open Key Browser").Chosen() {
+		m.Item("Open Key Browser").OnClick(func() {
 			a.openRedis(cn)
-		}
+		})
 	case cn.Config.Engine.IsDocument():
-		if keymap.Item(m.Item("Open Console"), keymap.NewEditor).Chosen() {
+		keymap.Item(m.Item("Open Console"), keymap.NewEditor).OnClick(func() {
 			a.openMongoConsole(cn, "")
-		}
+		})
 	default:
-		if keymap.Item(m.Item("New SQL Editor"), keymap.NewEditor).Chosen() {
+		keymap.Item(m.Item("New SQL Editor"), keymap.NewEditor).OnClick(func() {
 			a.NewQueryTab(cn, "", "")
-		}
+		})
 		a.navCommandItem(m, cn, runSQLFileCommand, "")
 		a.navCommandItem(m, cn, searchCommand, "")
 	}
@@ -107,52 +113,57 @@ func (a *App) navObjectMenu(m *ui.Menu, n navNode) {
 	if !ok {
 		return
 	}
-	if m.Item("Open Data").Chosen() {
+	m.Item("Open Data").OnClick(func() {
 		a.OpenTable(cn, n.database, obj, dataview.PageData)
-	}
-	if keymap.Item(m.Item("View Structure"), keymap.NavigatorStructure).Chosen() {
+	})
+	keymap.Item(m.Item("View Structure"), keymap.NavigatorStructure).OnClick(func() {
 		a.OpenTable(cn, n.database, obj, dataview.PageStructure)
-	}
-	if m.Item("Show Card").Chosen() {
-		a.cardWanted = objectCardKey(n)
-	}
-	if m.Item("View DDL").Chosen() {
+	})
+	m.Item("Show Card").OnClick(func() {
+		key := objectCardKey(n)
+		ui.Current().Post(func() { widgets.ShowCard(key) })
+	})
+	m.Item("View DDL").OnClick(func() {
 		a.OpenTable(cn, n.database, obj, dataview.PageDDL)
-	}
+	})
 	a.bookmarkItem(m, n)
 	m.Separator()
 	quoted := db.QualifiedName(cn.DB().Dialect, obj.Schema, obj.Name)
-	if m.Item("New SQL: SELECT").Chosen() {
+	m.Item("New SQL: SELECT").OnClick(func() {
 		a.NewQueryTab(cn, n.database, db.LimitSQL(cn.Config.Engine, "SELECT *\nFROM "+quoted, "\n", 100)+";\n")
-	}
-	if m.Item("Build a Query…").Chosen() {
-		a.queryBuilder = querybuilder.Open(a, cn, n.database, obj)
-	}
-	if keymap.Item(m.Item("Copy Name"), keymap.NavigatorCopyName).Chosen() {
+	})
+	m.Item("Build a Query…").OnClick(func() {
+		a.queryBuilder.Set(querybuilder.Open(a, cn, n.database, obj))
+	})
+	keymap.Item(m.Item("Copy Name"), keymap.NavigatorCopyName).OnClick(func() {
 		a.WriteClipboard(quoted)
-	}
+	})
 	ro := widgets.When(cn.Config.ReadOnly, "The connection is read-only")
-	if renamable(cn, obj) && widgets.MenuItem(keymap.Item(m.Item("Rename…"), keymap.NavigatorRename), ro).Chosen() {
-		a.renameObject(cn, n.database, obj)
+	if renamable(cn, obj) {
+		widgets.MenuItem(keymap.Item(m.Item("Rename…"), keymap.NavigatorRename), ro).OnClick(func() {
+			a.renameObject(cn, n.database, obj)
+		})
 	}
-	if m.Item("Export Data…").Chosen() {
+	m.Item("Export Data…").OnClick(func() {
 		dataview.OpenExport(a, dataview.ExportSource{Conn: cn, Database: n.database, Schema: obj.Schema, Name: obj.Name, SQL: "SELECT * FROM " + quoted})
-	}
-	if obj.Kind == db.KindTable && m.Item("Copy to Another Database…").Chosen() {
-		a.openCopy(cn, n.database, obj.Schema, []string{obj.Name})
-	}
-	if obj.Kind == db.KindTable && m.Item("Compare Rows with…").Chosen() {
-		a.openRowCompare(cn, n.database, obj)
-	}
+	})
 	if obj.Kind == db.KindTable {
-		if widgets.MenuItem(m.Item("Import Data…"), ro).Chosen() {
+		m.Item("Copy to Another Database…").OnClick(func() {
+			a.openCopy(cn, n.database, obj.Schema, []string{obj.Name})
+		})
+		m.Item("Compare Rows with…").OnClick(func() {
+			a.openRowCompare(cn, n.database, obj)
+		})
+		widgets.MenuItem(m.Item("Import Data…"), ro).OnClick(func() {
 			a.openImport(cn, n.database, obj.Schema, &obj)
-		}
-		if widgets.MenuItem(m.Item("Generate Test Data…"), ro).Chosen() {
+		})
+		widgets.MenuItem(m.Item("Generate Test Data…"), ro).OnClick(func() {
 			a.openFill(cn, n.database, obj)
-		}
-		if obj.Partitioning != "" && widgets.MenuItem(m.Item("New Partition…"), ro).Chosen() {
-			a.NewQueryTab(cn, n.database, partitionTemplate(cn.DB().Dialect, obj))
+		})
+		if obj.Partitioning != "" {
+			widgets.MenuItem(m.Item("New Partition…"), ro).OnClick(func() {
+				a.NewQueryTab(cn, n.database, partitionTemplate(cn.DB().Dialect, obj))
+			})
 		}
 		var cmds []db.MaintenanceCommand
 		if r, ok := db.SQL(cn.Config.Engine); ok {
@@ -161,19 +172,20 @@ func (a *App) navObjectMenu(m *ui.Menu, n navNode) {
 		if len(cmds) > 0 {
 			m.Submenu("Maintenance", func(m *ui.Menu) {
 				for _, mc := range cmds {
-					if widgets.MenuItem(m.Item(mc.Label), ro).Chosen() {
+					mc := mc
+					widgets.MenuItem(m.Item(mc.Label), ro).OnClick(func() {
 						a.runInEditor(cn, n.database, mc.SQL)
-					}
+					})
 				}
 			})
 		}
 		m.Separator()
-		if m.Item("Truncate…").Chosen() {
+		m.Item("Truncate…").OnClick(func() {
 			a.NewQueryTab(cn, n.database, "TRUNCATE TABLE "+quoted+";\n")
-		}
-		if keymap.Item(m.Item("Drop…"), keymap.NavigatorDrop).Chosen() {
+		})
+		keymap.Item(m.Item("Drop…"), keymap.NavigatorDrop).OnClick(func() {
 			a.NewQueryTab(cn, n.database, "DROP TABLE "+quoted+";\n")
-		}
+		})
 	}
 }
 
@@ -184,12 +196,14 @@ func (a *App) navColumnMenu(m *ui.Menu, n navNode) {
 	if !ok {
 		return
 	}
-	if m.Item("Copy Name").Chosen() {
+	m.Item("Copy Name").OnClick(func() {
 		a.WriteClipboard(cn.DB().Dialect.Quote(column))
-	}
-	if obj.Kind == db.KindTable && widgets.MenuItem(m.Item("Rename…"), widgets.When(cn.Config.ReadOnly, "The connection is read-only")).Chosen() {
-		a.askRenameInDatabase(cn, n.database, column, func(name string) (string, error) {
-			return db.RenameColumnSQL(cn.DB().Dialect, obj.Schema, obj.Name, column, name), nil
+	})
+	if obj.Kind == db.KindTable {
+		widgets.MenuItem(m.Item("Rename…"), widgets.When(cn.Config.ReadOnly, "The connection is read-only")).OnClick(func() {
+			a.askRenameInDatabase(cn, n.database, column, func(name string) (string, error) {
+				return db.RenameColumnSQL(cn.DB().Dialect, obj.Schema, obj.Name, column, name), nil
+			})
 		})
 	}
 }
@@ -201,20 +215,20 @@ func (a *App) navItemMenu(m *ui.Menu, n navNode) {
 		return
 	}
 	if it.Kind == db.ItemPartition {
-		if m.Item("Open Data").Chosen() {
+		m.Item("Open Data").OnClick(func() {
 			a.openItem(cn, n.database, it)
-		}
-		if widgets.MenuItem(m.Item("Detach…"), widgets.When(cn.Config.ReadOnly, "The connection is read-only")).Chosen() {
+		})
+		widgets.MenuItem(m.Item("Detach…"), widgets.When(cn.Config.ReadOnly, "The connection is read-only")).OnClick(func() {
 			d := cn.DB().Dialect
 			a.NewQueryTab(cn, n.database, "ALTER TABLE "+db.QualifiedName(d, it.Schema, it.Table)+" DETACH PARTITION "+db.QualifiedName(d, it.Schema, it.Name)+";\n")
-		}
+		})
 	}
-	if m.Item("Open Definition").Chosen() {
+	m.Item("Open Definition").OnClick(func() {
 		dataview.OpenItemDefinition(a, cn, n.database, it)
-	}
-	if m.Item("Copy Name").Chosen() {
+	})
+	m.Item("Copy Name").OnClick(func() {
 		a.WriteClipboard(db.QualifiedName(cn.DB().Dialect, it.Schema, it.Name))
-	}
+	})
 	a.bookmarkItem(m, n)
 }
 
@@ -222,76 +236,86 @@ func (a *App) navItemMenu(m *ui.Menu, n navNode) {
 // is done to a schema, less for a database, which holds several.
 func (a *App) navSchemaMenu(m *ui.Menu, cn *connection.Conn, n navNode) {
 	ro := widgets.When(cn.Config.ReadOnly, "The connection is read-only")
-	if n.kind == nodeDatabase && len(cn.Schemas[n.database]) > 1 && m.Item("Schemas…").Chosen() {
-		a.openSchemaPicker(cn, n.database)
+	if n.kind == nodeDatabase && len(cn.Schemas[n.database]) > 1 {
+		m.Item("Schemas…").OnClick(func() {
+			a.openSchemaPicker(cn, n.database)
+		})
 	}
-	if n.kind != nodeDatabase && widgets.MenuItem(m.Item("New Table…"), ro).Chosen() {
-		designer.OpenNewTable(a, cn, n.database, n.schema)
+	if n.kind != nodeDatabase {
+		widgets.MenuItem(m.Item("New Table…"), ro).OnClick(func() {
+			designer.OpenNewTable(a, cn, n.database, n.schema)
+		})
+		m.Item("View ER Diagram").OnClick(func() {
+			er.Open(a, cn, n.database, n.schema)
+		})
+		widgets.MenuItem(m.Item("Import File as New Table…"), ro).OnClick(func() {
+			a.openImport(cn, n.database, n.schema, nil)
+		})
+		m.Item("Export Tables…").OnClick(func() {
+			a.openExportTables(cn, n.database, n.schema)
+		})
+		m.Item("Copy Tables to Another Database…").OnClick(func() {
+			a.openCopy(cn, n.database, n.schema, nil)
+		})
+		m.Item("Generate SQL Script…").OnClick(func() {
+			a.openGenerate(cn, n.database, n.schema, generateScript)
+		})
+		m.Item("Generate Documentation…").OnClick(func() {
+			a.openGenerate(cn, n.database, n.schema, generateDocs)
+		})
+		m.Item("Save as Data Model…").OnClick(func() {
+			a.openSaveModel(cn, n.database, n.schema)
+		})
 	}
-	if n.kind != nodeDatabase && m.Item("View ER Diagram").Chosen() {
-		er.Open(a, cn, n.database, n.schema)
-	}
-	if n.kind != nodeDatabase && widgets.MenuItem(m.Item("Import File as New Table…"), ro).Chosen() {
-		a.openImport(cn, n.database, n.schema, nil)
-	}
-	if n.kind != nodeDatabase && m.Item("Export Tables…").Chosen() {
-		a.openExportTables(cn, n.database, n.schema)
-	}
-	if n.kind != nodeDatabase && m.Item("Copy Tables to Another Database…").Chosen() {
-		a.openCopy(cn, n.database, n.schema, nil)
-	}
-	if n.kind != nodeDatabase && m.Item("Generate SQL Script…").Chosen() {
-		a.openGenerate(cn, n.database, n.schema, generateScript)
-	}
-	if n.kind != nodeDatabase && m.Item("Generate Documentation…").Chosen() {
-		a.openGenerate(cn, n.database, n.schema, generateDocs)
-	}
-	if n.kind != nodeDatabase && m.Item("Save as Data Model…").Chosen() {
-		a.openSaveModel(cn, n.database, n.schema)
-	}
-	if n.kind == nodeDatabase && m.Item("Run SQL File…").Chosen() {
-		a.openSQLFileRun(cn, n.database)
+	if n.kind == nodeDatabase {
+		m.Item("Run SQL File…").OnClick(func() {
+			a.openSQLFileRun(cn, n.database)
+		})
 	}
 	// A PostgreSQL database, or a MySQL schema, which is its database.
 	if database, ok := backupTarget(cn, n); ok {
-		if m.Item("Back Up…").Chosen() {
+		m.Item("Back Up…").OnClick(func() {
 			a.openBackup(cn, database, false)
-		}
-		if widgets.MenuItem(m.Item("Restore…"), ro).Chosen() {
+		})
+		widgets.MenuItem(m.Item("Restore…"), ro).OnClick(func() {
 			a.openBackup(cn, database, true)
-		}
+		})
 	}
-	if m.Item("Search Objects…").Chosen() {
+	m.Item("Search Objects…").OnClick(func() {
 		a.openSearch(cn, n.database)
-	}
+	})
 	if n.kind == nodeSchema && cn.Config.Engine.IsSQL() {
 		m.Submenu("Read Catalog", func(m *ui.Menu) {
 			now := cn.Config.CatalogOf(n.database, n.schema)
 			for _, d := range db.CatalogDepths {
-				if m.Item(catalogLabel(d)).Checked(d == now).Chosen() && d != now {
-					a.setCatalogDepth(cn, n.database, n.schema, d)
-				}
+				d := d
+				m.Item(catalogLabel(d)).Checked(d == now).OnClick(func() {
+					if d != now {
+						a.setCatalogDepth(cn, n.database, n.schema, d)
+					}
+				})
 			}
 		})
 	}
-	if m.Item("New SQL Editor").Chosen() {
+	m.Item("New SQL Editor").OnClick(func() {
 		text := ""
 		if r, ok := db.SQL(cn.Config.Engine); ok && n.kind == nodeSchema {
 			text = r.EditorSchemaPreamble(n.schema)
 		}
 		a.NewQueryTab(cn, n.database, text)
-	}
+	})
 	if sn, ok := schemaOf(cn, n); ok && n.kind == nodeDatabase {
 		m.Submenu("Schema "+sn.schema, func(m *ui.Menu) { a.navMenu(m, sn) })
 	}
-	if m.Item("Refresh").Chosen() {
+	m.Item("Refresh").OnClick(func() {
 		if n.kind == nodeDatabase {
 			delete(cn.Schemas, n.database)
 		} else {
 			delete(cn.Objects, connection.SchemaKey{Database: n.database, Schema: n.schema})
 			delete(cn.Items, connection.SchemaKey{Database: n.database, Schema: n.schema})
 		}
-	}
+		cn.Changed()
+	})
 }
 
 // openExportTables opens the export of a schema's tables and views,
@@ -332,7 +356,7 @@ func (a *App) openExportTables(cn *connection.Conn, database, schema string) {
 // runs as the safety policy says. The navigator then reads the catalog
 // again.
 func (a *App) askRenameInDatabase(cn *connection.Conn, database, current string, rename func(name string) (string, error)) {
-	a.dialogSlots.renaming = &renameForm{open: true, title: "Rename " + current, name: current, rename: func(name string) error {
+	a.openRename("Rename "+current, current, "", func(name string) error {
 		name = strings.TrimSpace(name)
 		if name == "" {
 			return errors.New("A name may not be empty.")
@@ -351,7 +375,7 @@ func (a *App) askRenameInDatabase(cn *connection.Conn, database, current string,
 			}
 		})
 		return nil
-	}}
+	})
 }
 
 // partitionTemplate is the statement making a new partition of a

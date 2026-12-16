@@ -25,23 +25,23 @@ func TestRefPicker(t *testing.T) {
 	testutil.WaitFor(t, tt, "the rows", func() bool { return len(v.src.Rows) == 1 && len(v.fks) == 1 })
 	owner := slices.IndexFunc(v.src.Cols, func(c db.ColumnInfo) bool { return c.Name == "owner" })
 	v.grid.addRow(&v.src)
-	v.grid.editing = nil
+	v.grid.setEditing(nil)
 	fk, ok := v.refOf(owner)
 	if !ok {
 		t.Fatal("no foreign key")
 	}
 	v.openRefPicker(1, owner, fk)
-	p := a.Dialogs().refPicker
+	p := a.Dialogs().refPicker.get()
 	testutil.WaitFor(t, tt, "the owners", func() bool { return !p.loading && len(p.rows) == 3 })
 	if !p.masked[2] || tt.HasText("x1") {
 		t.Fatalf("the token shows: %v", p.masked)
 	}
 	testutil.Snapshot(t, tt, "ref-picker")
-	p.search = "ali"
+	p.search.Set("ali")
 	p.query()
 	testutil.WaitFor(t, tt, "the search", func() bool { return !p.loading && len(p.rows) == 2 })
 	p.choose(1)
-	if got := v.grid.edits.inserted[0][owner]; got != db.Typed("3") || a.Dialogs().refPicker != nil && p.open {
+	if got := v.grid.edits.inserted[0][owner]; got != db.Typed("3") || a.Dialogs().refPicker.get() != nil && p.open.Peek() {
 		t.Fatalf("the cell holds %v", got)
 	}
 }

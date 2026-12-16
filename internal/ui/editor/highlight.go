@@ -28,9 +28,9 @@ func sqlLanguage(d sqltext.Dialect, o sqltext.SplitOptions) *code.Language {
 			{Open: "'", Close: "'", NotIn: []code.TokenKind{code.TokenString, code.TokenComment}},
 		},
 		TabSize: 2,
-		Highlighter: func(text code.Snapshot, _ func()) code.Highlighter {
+		Tokenizer: code.HighlighterFunc(func(text code.Snapshot, _ func()) code.Highlighter {
 			return newSQLHighlighter(text, d, o)
-		},
+		}),
 	}
 }
 

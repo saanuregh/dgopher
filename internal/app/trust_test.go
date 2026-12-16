@@ -43,11 +43,11 @@ func TestOwnConnectionIsTrusted(t *testing.T) {
 	a := newTestApp(t)
 	file := writeSQL(t, "own.sqlite", "")
 	a.openConnForm(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.engine = db.SQLite.Label()
 	f.cfg.Name, f.cfg.Database = "own", file
 	f.saveConnForm(a, false)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	cn := a.conns[0]
 	a.Connect(cn, nil)
 	if a.frontFlow() != nil {
@@ -63,8 +63,8 @@ func TestDeclinedTrustPromptSticks(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "r", Name: "r", Engine: db.SQLite, Database: filepath.Join(t.TempDir(), "x.sqlite"), AutoConnect: true})
 	a.settings.TrustedShared = nil
-	a.current.tabs().Add(query.New(a, cn, "", "q.sql", "SELECT 1;"))
-	tt := testutil.NewTester(a.view, 1000, 700)
+	a.focusedWindow().tabs().Add(query.New(a, cn, "", "q.sql", "SELECT 1;"))
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	first := asked(a, stepAgree)
 	tt.Frame()
@@ -88,25 +88,25 @@ func TestTestButtonAsksForAPulledCommand(t *testing.T) {
 	cn := addConn(a, db.Config{ID: "r", Name: "r", Engine: db.Redis, Host: "127.0.0.1", Port: 1, PasswordCommand: "touch " + marker})
 	a.settings.TrustedShared = nil
 	a.openConnForm(cn)
-	a.dialogSlots.connForm.testConnection(a)
+	a.dialogSlots.connForm.Peek().testConnection(a)
 	time.Sleep(200 * time.Millisecond)
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("Test ran a pulled command without asking")
 	}
-	if q := a.dialogSlots.connForm.question; q == nil || q.step != stepAgree {
+	if q := a.dialogSlots.connForm.Peek().question; q == nil || q.step != stepAgree {
 		t.Fatal("Test did not ask")
 	}
 	// Renamed only, it stays as untrusted as it came.
-	a.dialogSlots.connForm.cfg.Name = "renamed"
-	a.dialogSlots.connForm.saveConnForm(a, false)
+	a.dialogSlots.connForm.Peek().cfg.Name = "renamed"
+	a.dialogSlots.connForm.Peek().saveConnForm(a, false)
 	if a.trusted(cn) {
 		t.Fatal("a rename trusted a pulled command")
 	}
 	// So does one moved to another folder.
 	cn.Project.Folders = []string{"Prod"}
 	a.openConnForm(cn)
-	a.dialogSlots.connForm.cfg.Folder = "Prod"
-	a.dialogSlots.connForm.saveConnForm(a, false)
+	a.dialogSlots.connForm.Peek().cfg.Folder = "Prod"
+	a.dialogSlots.connForm.Peek().saveConnForm(a, false)
 	if cn.Config.Folder != "Prod" || a.trusted(cn) {
 		t.Fatalf("moved to %q: trusted %v", cn.Config.Folder, a.trusted(cn))
 	}
@@ -149,7 +149,7 @@ func TestPulledProxyAsksWithDetails(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.cfg.Name, f.cfg.Host, f.cfg.User, f.cfg.Password = "Billing", "127.0.0.1", "app", "s3cret"
 	f.port, f.tls, f.envChosen = "1", tlsLabels[db.TLSVerifyFull], true
 	f.saveConnForm(a, false)
@@ -165,7 +165,7 @@ func TestPulledProxyAsksWithDetails(t *testing.T) {
 	if cn.Config.Proxy.Host != "127.0.0.1" {
 		t.Fatalf("not reloaded: %+v", cn.Config)
 	}
-	tt := testutil.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 900)
 	a.Connect(cn, nil)
 	r := asked(a, stepAgree)
 	if r == nil {
@@ -229,7 +229,7 @@ func TestLoweredProtectionAsks(t *testing.T) {
 func TestRaisedProtectionDoesNot(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	file := writeSQL(t, "x.sqlite", "")
 	cn := addConn(a, db.Config{ID: "s", Name: "s", Engine: db.SQLite, Database: file, Env: db.Development})
 	cn.Config.Env, cn.Config.ReadOnly = db.Production, true

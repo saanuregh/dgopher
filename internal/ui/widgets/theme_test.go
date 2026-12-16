@@ -3,8 +3,10 @@ package widgets_test
 import (
 	"testing"
 
+	"dgopher/internal/testutil"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,19 +15,19 @@ import (
 // gray MyGo fades the accent to by default.
 func TestChosenRowInInactiveWindow(t *testing.T) {
 	for _, dark := range []bool{false, true} {
-		chosen := 0
-		list := ui.ListState{Selected: &chosen}
-		tt := ui.NewTester(func(c *ui.Context) {
+		chosen := ui.NewSignal(0)
+		tt := testutil.NewTester(t, func() {
+			c := ui.Current()
 			th := ui.LightTheme()
 			if dark {
 				th = ui.DarkTheme()
 			}
 			c.SetTheme(th)
-			ui.Box(c).Grow(1).Background(th.Background).Children(func() {
-				widgets.ChosenRows(c, func() {
-					ui.List(c, &list, 3, func(i int) {
-						ui.Row(c).Padding(8, 16).Children(func() { ui.Text(c, "row") })
-					}).Grow(1)
+			ui.Box().Style(s.Grow(1), s.Background(s.Palette.Background)).Children(func() {
+				widgets.ChosenRows(func() {
+					ui.List([]int{0, 1, 2}, func(i int) int { return i }, func(_ int, _ ui.ListRow) {
+						ui.Row().Style(s.Padding(8, 16)).Children(func() { ui.Text("row") })
+					}).Select(chosen).KeepAccent().Style(s.Grow(1))
 				})
 			})
 		}, 200, 120)

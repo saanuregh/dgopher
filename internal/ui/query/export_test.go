@@ -27,15 +27,16 @@ func TestExportFromQueryBindsParameters(t *testing.T) {
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
 	folder := t.TempDir()
 	a.Settings().Export.Folder = folder
-	tt := testutil.NewTester(a.view, 1100, 760)
+	tt := testutil.NewTester(t, a.view, 1100, 760)
 	q := newEditor(t, a, tt, cn, "-- connection: lite\n\nSELECT * FROM n WHERE i <= :last")
 	testutil.SetCaret(tt, q.Editor, len(q.Editor.Text()))
 	q.exportFromQuery()
-	if a.dialogs.params == nil {
+	f := a.dialogs.params.peek()
+	if f == nil {
 		t.Fatal("no parameters asked")
 	}
-	a.dialogs.params.fields[0].value = "10"
-	a.dialogs.params.submit()
+	f.fields[0].value.Set("10")
+	f.submit()
 	tt.Frame()
 	if err := tt.Click("Export"); err != nil {
 		t.Fatal(err)
@@ -76,7 +77,7 @@ func TestExportFromQueryOnTheEditorsSession(t *testing.T) {
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
 	folder := t.TempDir()
 	a.Settings().Export.Folder = folder
-	tt := testutil.NewTester(a.view, 1100, 760)
+	tt := testutil.NewTester(t, a.view, 1100, 760)
 	q := newEditor(t, a, tt, cn, "-- connection: lite\n\nCREATE TEMP TABLE mine AS SELECT 1 AS one UNION ALL SELECT 2;\n\nSELECT * FROM mine")
 	testutil.SetCaret(tt, q.Editor, 30)
 	q.Run(RunStatement)

@@ -51,7 +51,8 @@ func TestRunStopsAtDeclinedGuardDespiteContinueOnError(t *testing.T) {
 	q.Run(RunScript)
 	testutil.WaitFor(t, tt, "the question", func() bool { return a.Confirm != nil })
 	r := a.Confirm
-	r.Open, r.Answered, a.Confirm = false, true, nil
+	r.Answered, a.Confirm = true, nil
+	r.Open.Set(false)
 	r.OnCancel()
 	testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running })
 	wantTranscript(t, a, q, 0, 0, `audit statement to count the rows the change makes before it commits: BEGIN
@@ -118,8 +119,8 @@ func TestRunOutcomeNotes(t *testing.T) {
 	}
 	testutil.SetCaret(tt, q.Editor, len(q.Editor.Text())-2)
 	q.Run(RunStatement)
-	a.dialogs.params.fields[0].value = "41"
-	a.dialogs.params.submit()
+	a.dialogs.params.peek().fields[0].value.Set("41")
+	a.dialogs.params.peek().submit()
 	testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running && len(q.results) == 1 && q.results[0].view != nil })
 	wantTranscript(t, a, q, 0, 0, `audit statement user: PRAGMA foreign_keys = ON
 audit statement user: SELECT ? + 1 AS v

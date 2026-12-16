@@ -107,6 +107,7 @@ func (a *App) projectConns(p *project.Project) []*connection.Conn {
 func (a *App) adoptProject(p *project.Project, pc project.Config, i int) {
 	a.projects = slices.Insert(a.projects, i, p)
 	if p.Err != "" {
+		a.bumpProjects()
 		return
 	}
 	a.audit.mu.Lock()
@@ -129,8 +130,11 @@ func (a *App) adoptProject(p *project.Project, pc project.Config, i int) {
 		}
 		cn := &connection.Conn{Config: cfg, Project: p}
 		cn.Reset()
+		a.ensureConnSig(cn)
 		a.conns = append(a.conns, cn)
 	}
+	a.bumpConns()
+	a.bumpProjects()
 	a.ScanQueries(p, true)
 }
 
@@ -151,9 +155,11 @@ func (a *App) dropProject(p *project.Project) int {
 	var connWaits []<-chan struct{}
 	for i := len(a.conns) - 1; i >= 0; i-- {
 		if a.conns[i].Project == p {
-			if done := a.closeConnection(a.conns[i]); done != nil {
+			cn := a.conns[i]
+			if done := a.closeConnection(cn); done != nil {
 				connWaits = append(connWaits, done)
 			}
+			a.forgetConnSig(cn)
 			a.conns = slices.Delete(a.conns, i, i+1)
 		}
 	}
@@ -172,6 +178,8 @@ func (a *App) dropProject(p *project.Project) int {
 	if i >= 0 {
 		a.projects = slices.Delete(a.projects, i, i+1)
 	}
+	a.bumpConns()
+	a.bumpProjects()
 	a.settings.Projects = slices.DeleteFunc(a.settings.Projects, func(d string) bool { return d == p.Dir })
 	a.SaveSettings()
 	finish := func() {
@@ -295,7 +303,9 @@ func (a *App) addConn(p *project.Project, cfg db.Config) *connection.Conn {
 	cfg.ID = a.uniqueConnID(p, cfg.Name)
 	cn := &connection.Conn{Config: cfg, Project: p}
 	cn.Reset()
+	a.ensureConnSig(cn)
 	a.conns = append(a.conns, cn)
+	a.bumpConns()
 	a.trust(cn)
 	a.saveProject(p)
 	return cn

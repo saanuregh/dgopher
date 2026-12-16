@@ -20,13 +20,14 @@ func schemaApp(t *testing.T) (*App, *ui.Tester, *connection.Conn) {
 	a := newTestApp(t)
 	file := writeSQL(t, "p.sqlite", "")
 	cn := addConn(a, db.Config{ID: "wh", Name: "warehouse", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	connectNow(t, a, tt, cn)
 	// Wait for connect's background schema read to finish before replacing
 	// cn.Schemas[""], so it cannot overwrite the fake list mid-test.
 	testutil.WaitFor(t, tt, "schemas loaded", func() bool { return cn.Schemas[""] != nil })
 	// As a server of several schemas reports them.
 	cn.Schemas[""] = []string{"analytics", "audit", "public", "sales"}
+	cn.Changed()
 	a.nav.expand(navNode{kind: nodeConn, conn: cn.Config.ID})
 	tt.Frame()
 	return a, tt, cn
@@ -87,6 +88,7 @@ func TestSchemaPickerShowsOnlyTheSchemasTicked(t *testing.T) {
 	}
 	// A schema the server no longer has is not shown, nor counted.
 	cn.Schemas[""] = []string{"audit", "public", "sales"}
+	cn.Changed()
 	tt.Frame()
 	if got := schemaRows(a); !slices.Equal(got, []string{"public"}) {
 		t.Errorf("with analytics gone from the server, the tree shows %q", got)
@@ -114,14 +116,14 @@ func TestSchemaPickerNeedsOneSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	show, ok := tt.Access("Show")
+	show, ok := tt.AccessNamed("Show")
 	if !ok || !show.Disabled {
 		t.Fatalf("with none ticked, Show is disabled %v (found %v)", show.Disabled, ok)
 	}
 	if err := tt.Click("Show"); err == nil {
 		tt.Frame()
 	}
-	if a.dialogSlots.schemaPicker == nil || len(schemaRows(a)) != 4 {
+	if a.dialogSlots.schemaPicker.Peek() == nil || len(schemaRows(a)) != 4 {
 		t.Errorf("Show with none ticked closed the dialog or hid the schemas: %q", schemaRows(a))
 	}
 }

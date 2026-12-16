@@ -75,11 +75,11 @@ func (q *Tab) watchFile() {
 		}
 	}, func() {
 		// The watch ends when the file's folder is removed or replaced, as
-		// by a checkout: read the file, and watch it again from the next
-		// frame.
+		// by a checkout: read the file, and watch it again.
 		if q.watch == w && q.Path == path {
 			q.watch, q.watchedPath = nil, ""
 			q.fileChanged()
+			q.watchFile()
 		}
 	})
 }

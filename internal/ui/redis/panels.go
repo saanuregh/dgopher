@@ -3,10 +3,6 @@ package redis
 import (
 	"cmp"
 	"context"
-	"errors"
-	"fmt"
-	"maps"
-	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +13,7 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,23 +33,40 @@ const (
 	// slowLogRead is how many of the latest slow commands are read of
 	// each server.
 	slowLogRead = 128
-	// largestKeys is how many of the largest keys an analysis lists.
-	largestKeys = 50
 )
 
-// memoryLimits are how many keys an analysis may read, as its select
-// offers them.
-var memoryLimits = []int64{10_000, 100_000, 1_000_000}
+type monitorItem struct {
+	id uint64
+	db.MonitorLine
+}
 
 type monitorState struct {
+	running *ui.Signal[bool]
 	cancel  context.CancelFunc // set while it runs
-	lines   []db.MonitorLine
-	filter  string
-	allDBs  bool // the commands of every database, not only the connection's
-	err     string
-	list    ui.ListState
-	started time.Time
+	lines   *ui.Signal[[]monitorItem]
+	seq     uint64
+	filter  *ui.Signal[string]
+	allDBs  *ui.Signal[bool] // the commands of every database, not only the connection's
+	err     *ui.Signal[string]
 	resume  bool // as pubSubState's
+}
+
+func (m *monitorState) ensure() {
+	if m.running == nil {
+		m.running = ui.NewSignal(false)
+	}
+	if m.lines == nil {
+		m.lines = ui.NewSignalFunc[[]monitorItem](nil, nil)
+	}
+	if m.filter == nil {
+		m.filter = ui.NewSignal("")
+	}
+	if m.allDBs == nil {
+		m.allDBs = ui.NewSignal(false)
+	}
+	if m.err == nil {
+		m.err = ui.NewSignal("")
+	}
 }
 
 // commandLogChoice is a log the command log panel shows, with what it
@@ -78,36 +92,40 @@ var commandLogLabels = func() []string {
 	return out
 }()
 
+type slowEntryKey struct {
+	node string
+	id   int64
+}
+
 type slowLogState struct {
 	// shown indexes commandLogs: the slow log unless the server has
 	// Valkey's COMMANDLOG and another was chosen.
-	shown int
+	shown *ui.Signal[int]
 	// reads counts the reads: one of a log no longer shown is dropped.
 	reads   int
 	asked   bool
-	loading bool
-	entries []db.SlowEntry
-	err     string
-	list    ui.ListState
+	loading *ui.Signal[bool]
+	entries *ui.Signal[[]db.SlowEntry]
+	err     *ui.Signal[string]
 }
 
-type memoryState struct {
-	limit   int // an index of memoryLimits
-	gen     int
-	cancel  context.CancelFunc
-	read    int64
-	report  *db.MemoryReport
-	byType  []string // the report's types, the largest first
-	err     string
-	largest ui.ListState
-	row     int
-	spaces  ui.ListState
-	types   ui.ListState
+func (s *slowLogState) ensure() {
+	if s.shown == nil {
+		s.shown = ui.NewSignal(0)
+	}
+	if s.loading == nil {
+		s.loading = ui.NewSignal(false)
+	}
+	if s.entries == nil {
+		s.entries = ui.NewSignalFunc[[]db.SlowEntry](nil, nil)
+	}
+	if s.err == nil {
+		s.err = ui.NewSignal("")
+	}
 }
 
-func (r *Tab) panelView(c *ui.Context) {
-	pal := widgets.PaletteOf(c)
-	panels := [...]struct{ actions, view func(*ui.Context) }{
+func (r *Tab) panelView() {
+	panels := [...]struct{ actions, view func() }{
 		panelConsole: {r.consoleActions, r.consoleView},
 		panelMonitor: {r.monitorActions, r.monitorView},
 		panelSlowLog: {r.slowLogActions, r.slowLogView},
@@ -115,21 +133,25 @@ func (r *Tab) panelView(c *ui.Context) {
 		panelPubSub:  {r.pubSubActions, r.pubSubView},
 		panelSearch:  {r.searchActions, r.searchView},
 	}
-	ui.Column(c).Fill().Background(pal.EditorBg).Children(func() {
-		widgets.Bar(c, "Panels", func() {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(widgets.EditorBgColor())).Children(func() {
+		widgets.Bar("Panels", func() {
 			slow := "Slow Log"
 			if r.conn.KV().HasCommand("COMMANDLOG") {
 				slow = "Command Log"
 			}
-			ui.Segmented(c, &r.panel, "Console", "Monitor", slow, "Memory", "Pub/Sub", "Search").Label("Panel").FontSize(widgets.TextBody)
-			ui.Spacer(c)
-			if r.panel >= 0 && r.panel < len(panels) {
-				panels[r.panel].actions(c)
+			ui.Segmented(r.panel, "Console", "Monitor", slow, "Memory", "Pub/Sub", "Search").Label("Panel").Style(style.FontSize(widgets.TextBody))
+			ui.Spacer()
+			ui.DynamicOn(r.panel.Get, func(p int) {
+				if p >= 0 && p < len(panels) {
+					panels[p].actions()
+				}
+			})
+		})
+		ui.DynamicOn(r.panel.Get, func(p int) {
+			if p >= 0 && p < len(panels) {
+				panels[p].view()
 			}
 		})
-		if r.panel >= 0 && r.panel < len(panels) {
-			panels[r.panel].view(c)
-		}
 	})
 }
 
@@ -147,19 +169,25 @@ func (r *Tab) startMonitor() {
 
 func (r *Tab) runMonitor() {
 	m := &r.monitor
+	m.ensure()
 	if m.cancel != nil {
 		return
 	}
 	kv, cfg := r.conn.KV(), r.conn.Config
 	if kv == nil {
-		m.err = cfg.Name + " is not connected."
+		m.err.Set(cfg.Name + " is not connected.")
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	m.cancel, m.err, m.resume, m.started = cancel, "", false, time.Now()
+	m.cancel, m.resume = cancel, false
+	m.running.Set(true)
+	m.err.Set("")
 	lines := feed[db.MonitorLine]{keep: monitorKeep}
 	go func() {
-		defer host.RecoverBackground(r.a.Post, r.a.ShowReport, func() { m.cancel = nil })
+		defer host.RecoverBackground(r.a.Post, r.a.ShowReport, func() {
+			m.cancel = nil
+			m.running.Set(false)
+		})
 		defer cancel()
 		done := make(chan struct{})
 		defer close(done)
@@ -169,7 +197,14 @@ func (r *Tab) runMonitor() {
 			for i := range batch {
 				batch[i].Command = monitorText(batch[i].Command)
 			}
-			r.a.Post(func() { m.lines = keepLatest(m.lines, batch, monitorKeep) })
+			r.a.Post(func() {
+				items := make([]monitorItem, len(batch))
+				for i, l := range batch {
+					m.seq++
+					items[i] = monitorItem{id: m.seq, MonitorLine: l}
+				}
+				m.lines.Set(keepLatest(m.lines.Peek(), items, monitorKeep))
+			})
 		})
 		start := time.Now()
 		err := monitor(kv, ctx, lines.add)
@@ -177,115 +212,126 @@ func (r *Tab) runMonitor() {
 		r.a.RecordRun(cfg, audit.KindCommand, cfg.Database, "MONITOR", -1, time.Since(start), err)
 		r.a.Post(func() {
 			m.cancel = nil
+			m.running.Set(false)
 			if err != nil {
-				m.err = err.Error()
+				m.err.Set(err.Error())
 				m.resume = !stopped
 			}
 		})
 	}()
 }
 
-func (r *Tab) monitorActions(c *ui.Context) {
+func (r *Tab) monitorActions() {
 	m := &r.monitor
-	pal := widgets.PaletteOf(c)
-	if m.cancel != nil {
-		ui.Text(c, widgets.Count(len(m.lines), "command")).FontSize(widgets.TextSmall).TextColor(pal.Muted)
+	m.ensure()
+	ui.Show(m.running, func() {
+		ui.Text(func() string {
+			return widgets.Count(len(m.lines.Get()), "command")
+		}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+	})
+	label := func() string {
+		if m.running.Get() {
+			return "Stop"
+		}
+		return "Start"
 	}
-	label := "Start"
-	if m.cancel != nil {
-		label = "Stop"
-	}
-	if widgets.StatusButton(c.Key("monitor-run"), label).Clicked() {
+	widgets.StatusButton(label).Key("monitor-run").OnClick(func() {
 		if m.cancel != nil {
 			m.cancel()
 		} else {
 			r.startMonitor()
 		}
-	}
-	if ui.Link(c, "Clear", "").FontSize(widgets.TextSmall).Clicked() {
-		m.lines = nil
-	}
+	})
+	ui.Link("Clear", "").Style(style.FontSize(widgets.TextSmall)).OnClick(func() {
+		m.lines.Set(nil)
+	})
 }
 
-func (r *Tab) monitorView(c *ui.Context) {
+func (r *Tab) monitorView() {
 	m := &r.monitor
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	ui.Column(c).Grow(1).Children(func() {
-		ui.Row(c).Padding(6, 10).Gap(10).AlignItems(ui.Center).Children(func() {
-			widgets.SearchBox(c, &m.filter, "Filter commands", 260)
-			ui.Checkbox(c, &m.allDBs, "Every database")
+	m.ensure()
+	ownDB := cmp.Or(r.conn.Config.Database, "0")
+	ui.Column().Style(style.Grow(1)).Children(func() {
+		ui.Row().Style(style.Padding(6, 10), style.Gap(10), style.Align(style.Center)).Children(func() {
+			widgets.SearchBox(m.filter, "Filter commands", 260)
+			ui.Checkbox(m.allDBs, "Every database")
 		})
-		if m.err != "" {
-			ui.Text(c, m.err).TextColor(th.Danger).Padding(4, 12).Selectable()
-		}
-		if m.cancel == nil && len(m.lines) == 0 {
-			ui.Text(c, "Start shows each command the server runs as it runs it, from every client. It slows a busy server while it watches.").
-				FontSize(widgets.TextBody).TextColor(pal.Muted).Padding(8, 12)
-			return
-		}
-		ownDB := cmp.Or(r.conn.Config.Database, "0")
-		filter := strings.ToLower(m.filter)
-		shown := make([]int, 0, len(m.lines))
-		for i, l := range m.lines {
-			if (m.allDBs || l.DB == ownDB) && (filter == "" || strings.Contains(strings.ToLower(l.Command), filter)) {
-				shown = append(shown, i)
-			}
-		}
-		m.list.FollowEnd = true
-		ui.List(c, &m.list, len(shown), func(i int) {
-			l := m.lines[shown[i]]
-			ui.Row(c).Padding(1, 12).Gap(10).Children(func() {
-				widgets.EventTime(c, l.At)
-				where := l.Client
-				if m.allDBs {
-					where = "db" + l.DB + " " + where
+		ui.Show(func() bool { return m.err.Get() != "" }, func() {
+			ui.Text(m.err).Style(style.TextColor(style.Palette.Danger), style.Padding(4, 12)).Selectable()
+		})
+		ui.Show(func() bool { return !m.running.Get() && len(m.lines.Get()) == 0 }, func() {
+			ui.Text("Start shows each command the server runs as it runs it, from every client. It slows a busy server while it watches.").
+				Style(style.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()), style.Padding(8, 12))
+		}, func() {
+			shown := func() []monitorItem {
+				lines := m.lines.Get()
+				allDBs := m.allDBs.Get()
+				filter := strings.ToLower(m.filter.Get())
+				out := make([]monitorItem, 0, len(lines))
+				for _, l := range lines {
+					if (allDBs || l.DB == ownDB) && (filter == "" || strings.Contains(strings.ToLower(l.Command), filter)) {
+						out = append(out, l)
+					}
 				}
-				ui.Text(c, where).FontSize(widgets.TextMeta).TextColor(pal.Muted).Width(170).SingleLine()
-				ui.Text(c, l.Command).Font(widgets.MonoFont).FontSize(widgets.TextSmall).SingleLine().Grow(1).Shrink(1).Selectable()
-			})
-		}).Grow(1).Label("Commands monitored")
+				return out
+			}
+			ui.List(shown, func(l monitorItem) uint64 { return l.id }, func(l monitorItem, _ ui.ListRow) {
+				ui.Row().Style(style.Padding(1, 12), style.Gap(10)).Children(func() {
+					widgets.EventTime(l.At)
+					ui.Text(func() string {
+						if m.allDBs.Get() {
+							return "db" + l.DB + " " + l.Client
+						}
+						return l.Client
+					}).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.Width(170), style.SingleLine(true))
+					ui.Text(l.Command).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.SingleLine(true), style.Grow(1), style.Shrink(1)).Selectable()
+				})
+			}).FollowEnd().Style(style.Grow(1)).Label("Commands monitored")
+		})
 	})
 }
 
 // loadSlowLog reads the latest entries of the log shown.
 func (r *Tab) loadSlowLog() {
 	s := &r.slow
-	s.asked, s.loading, s.err = true, true, ""
+	s.ensure()
+	s.asked = true
+	s.loading.Set(true)
+	s.err.Set("")
 	s.reads++
-	kv, log, read := r.conn.KV(), commandLogs[s.shown].log, s.reads
-	r.loadLatest(func() bool { return read == s.reads }, &s.loading, &s.err, 30*time.Second, func(ctx context.Context) (func(), error) {
+	kv, log, read := r.conn.KV(), commandLogs[s.shown.Peek()].log, s.reads
+	r.loadLatest(func() bool { return read == s.reads }, s.loading, s.err, 30*time.Second, func(ctx context.Context) (func(), error) {
 		entries, err := kv.CommandLog(ctx, log, slowLogRead)
-		return func() { s.entries = entries }, err
+		return func() { s.entries.Set(entries) }, err
 	})
 }
 
-func (r *Tab) slowLogActions(c *ui.Context) {
+func (r *Tab) slowLogActions() {
+	r.slow.ensure()
 	if r.conn.KV().HasCommand("COMMANDLOG") {
-		if ui.Segmented(c, &r.slow.shown, commandLogLabels...).Label("Log").FontSize(widgets.TextSmall).Changed() {
-			r.slow.entries = nil
+		ui.Segmented(r.slow.shown, commandLogLabels...).Label("Log").Style(style.FontSize(widgets.TextSmall)).OnChange(func() {
+			r.slow.entries.Set(nil)
 			r.loadSlowLog()
-		}
+		})
 	}
-	if ui.Link(c, "Refresh", "").FontSize(widgets.TextSmall).Clicked() {
-		r.loadSlowLog()
-	}
-	if !r.conn.Config.ReadOnly && ui.Link(c, "Reset", "").FontSize(widgets.TextSmall).Clicked() {
-		r.resetSlowLog()
+	ui.Link("Refresh", "").Style(style.FontSize(widgets.TextSmall)).OnClick(r.loadSlowLog)
+	if !r.conn.Config.ReadOnly {
+		ui.Link("Reset", "").Style(style.FontSize(widgets.TextSmall)).OnClick(r.resetSlowLog)
 	}
 }
 
 // resetSlowLog empties the log shown of every master, as the policy says.
 func (r *Tab) resetSlowLog() {
+	r.slow.ensure()
 	cfg := r.conn.Config
-	log := commandLogs[r.slow.shown].log
-	args := log.ResetArgs()
+	shown := commandLogs[r.slow.shown.Peek()]
+	args := shown.log.ResetArgs()
 	command := strings.Join(args, " ")
-	refused := func(why string) { r.slow.err = why }
+	refused := func(why string) { r.slow.err.Set(why) }
 	run := func() {
 		kv, cfg := r.conn.KV(), r.conn.Config
 		if kv == nil {
-			r.slow.err = cfg.Name + " is not connected."
+			r.slow.err.Set(cfg.Name + " is not connected.")
 			return
 		}
 		if r.refuseIfBlocked(safety.ReviewRedis(&cfg, kv, args), command, refused) {
@@ -293,11 +339,11 @@ func (r *Tab) resetSlowLog() {
 		}
 		r.runAudited(30*time.Second, false, func(ctx context.Context, record func(string, time.Time, error)) func() {
 			start := time.Now()
-			err := kv.ResetCommandLog(ctx, log)
+			err := kv.ResetCommandLog(ctx, shown.log)
 			record(command, start, err)
 			return func() {
 				if err != nil {
-					r.slow.err = err.Error()
+					r.slow.err.Set(err.Error())
 					return
 				}
 				r.loadSlowLog()
@@ -308,245 +354,60 @@ func (r *Tab) resetSlowLog() {
 		verdict: safety.ReviewRedis(&cfg, r.conn.KV(), args),
 		logged:  command,
 		refused: refused,
-		title:   "Reset the " + strings.ToLower(commandLogs[r.slow.shown].label) + " log of " + cfg.Name + "?",
+		title:   "Reset the " + strings.ToLower(shown.label) + " log of " + cfg.Name + "?",
 		action:  "Reset",
 		preview: command,
 		run:     run,
 	})
 }
 
-func (r *Tab) slowLogView(c *ui.Context) {
+func (r *Tab) slowLogView() {
+	c := ui.Current()
 	s := &r.slow
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
+	s.ensure()
 	if !s.asked {
-		r.loadSlowLog()
-	}
-	if s.err != "" {
-		ui.Text(c, s.err).TextColor(th.Danger).Padding(8, 12).Selectable()
-		return
-	}
-	shown := commandLogs[s.shown]
-	if !s.loading && len(s.entries) == 0 {
-		ui.Text(c, shown.empty).FontSize(widgets.TextBody).TextColor(pal.Muted).Padding(8, 12)
-		return
-	}
-	first := "Took"
-	if shown.log != db.LogSlow {
-		first = "Size"
-	}
-	cols := []ui.TableColumn{{Title: first, Width: 90, Align: ui.End}, {Title: "When", Width: 150}, {Title: "Command"}, {Title: "Client", Width: 200}}
-	ui.Table(c, &s.list, cols, len(s.entries), func(row, col int) {
-		e := s.entries[row]
-		var text string
-		switch col {
-		case 0:
-			text = e.Duration.String()
-			if shown.log != db.LogSlow {
-				text = widgets.HumanBytes(e.Size)
+		c.Post(func() {
+			if !s.asked {
+				r.loadSlowLog()
 			}
-		case 1:
-			text = e.At.Format(time.DateTime)
-		case 2:
-			text = redact.Redis(e.Args)
-			if e.Node != "" {
-				text = e.Node + "  " + text
-			}
-		case 3:
-			text = e.Client
-		}
-		ui.Text(c, text).Font(widgets.MonoFont).FontSize(widgets.TextSmall).SingleLine()
-	}).Grow(1).Label("Slow commands")
-}
-
-// startAnalysis analyses the keys' memory, once agreed on production,
-// where reading many keys slows a busy server.
-func (r *Tab) startAnalysis() {
-	cfg := r.conn.Config
-	if cfg.Env != db.Production {
-		r.analyseMemory()
-		return
-	}
-	n := widgets.HumanCount(memoryLimits[r.memory.limit])
-	v := safety.Verdict{Confirm: true, Reasons: []string{"The analysis scans up to " + n + " keys and asks the size and TTL of each, which adds to a busy server's load while it runs."}}
-	r.a.AskConfirm(r.conn, v, "Analyse the keys of "+cfg.Name+"?", "Analyse", "SCAN, TYPE, MEMORY USAGE and PTTL of up to "+n+" keys", r.analyseMemory).Harmless = true
-}
-
-// analyseMemory reads the keys' sizes and TTLs, up to the limit chosen.
-func (r *Tab) analyseMemory() {
-	m := &r.memory
-	if m.cancel != nil {
-		return
-	}
-	kv, cfg := r.conn.KV(), r.conn.Config
-	if kv == nil {
-		m.err = cfg.Name + " is not connected."
-		return
-	}
-	m.gen++
-	gen := m.gen
-	ctx, cancel := context.WithCancel(context.Background())
-	m.cancel, m.read, m.err, m.row = cancel, 0, "", -1
-	sep, limit := cfg.Separator(), memoryLimits[m.limit]
-	host.BackgroundResetOnPanic(r.a, func() {
-		if gen == m.gen {
-			m.cancel = nil
-		}
-	}, func() func() {
-		defer cancel()
-		start := time.Now()
-		report, err := kv.AnalyseMemory(ctx, sep, limit, largestKeys, func(n int64) {
-			r.a.Post(func() {
-				if gen == m.gen {
-					m.read = n
-				}
-			})
 		})
-		if ctx.Err() != nil {
-			err = errors.New("cancelled")
-		}
-		rows := int64(-1)
-		if report != nil {
-			rows = report.Keys
-		}
-		r.recordRead(cfg, "analysed memory of up to "+widgets.HumanCount(limit)+" keys", rows, start, err)
-		return func() {
-			if gen != m.gen {
-				return
-			}
-			m.cancel = nil
-			if err != nil {
-				m.err = err.Error()
-				return
-			}
-			m.report, m.byType = report, typesBySize(report)
-		}
-	})
-}
-
-func (r *Tab) memoryActions(c *ui.Context) {
-	m := &r.memory
-	pal := widgets.PaletteOf(c)
-	if m.cancel != nil {
-		ui.Text(c, widgets.HumanCount(m.read)+" keys read").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-		if widgets.StatusButton(c.Key("analyse-run"), "Stop").Clicked() {
-			m.cancel()
-		}
-		return
 	}
-	labels := make([]string, len(memoryLimits))
-	for i, n := range memoryLimits {
-		labels[i] = "Up to " + widgets.HumanCount(n) + " keys"
-	}
-	ui.Segmented(c, &m.limit, labels...).Label("Keys to read")
-	if widgets.StatusButton(c.Key("analyse-run"), "Analyse").Clicked() {
-		r.startAnalysis()
-	}
-}
-
-func (r *Tab) memoryView(c *ui.Context) {
-	m := &r.memory
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	if m.err != "" {
-		ui.Text(c, m.err).TextColor(th.Danger).Padding(8, 12).Selectable()
-	}
-	rep := m.report
-	if rep == nil {
-		if m.cancel == nil {
-			ui.Text(c, "Analyse reads each key's type, size and TTL, as SCAN finds them, and sums them: the largest keys, the namespaces before the key separator, and when keys expire.").
-				FontSize(widgets.TextBody).TextColor(pal.Muted).Padding(8, 12)
-		}
-		return
-	}
-	share := func(n int64) string {
-		if rep.Memory == 0 {
-			return ""
-		}
-		return fmt.Sprintf("%.1f%%", 100*float64(n)/float64(rep.Memory))
-	}
-	ui.Column(c).Grow(1).Padding(8, 12).Gap(8).Children(func() {
-		w := rep.ExpiringWithin
-		summary := fmt.Sprintf("%s of %s keys read, taking %s. %s expire: %s within an hour, %s within a day, %s within a week, %s later.",
-			widgets.HumanCount(rep.Keys), widgets.HumanCount(rep.Total), widgets.HumanBytes(rep.Memory), widgets.HumanCount(rep.Expiring),
-			widgets.HumanCount(w[0]), widgets.HumanCount(w[1]), widgets.HumanCount(w[2]), widgets.HumanCount(w[3]))
-		ui.Text(c, summary).FontSize(widgets.TextBody)
-		ui.Row(c).Grow(1).Gap(12).AlignItems(ui.Stretch).Children(func() {
-			ui.Column(c).Grow(2).Gap(4).Children(func() {
-				ui.Text(c, "Largest keys").FontSize(widgets.TextSmall).Bold()
-				m.largest.Selected = &m.row
-				cols := []ui.TableColumn{{Title: "Key"}, {Title: "Type", Width: 60}, {Title: "Size", Width: 80, Align: ui.End}, {Title: "TTL", Width: 90, Align: ui.End}}
-				t := ui.Table(c, &m.largest, cols, len(rep.Largest), func(row, col int) {
-					k := rep.Largest[row]
-					text := k.Key
+	ui.Show(func() bool { return s.err.Get() != "" }, func() {
+		ui.Text(s.err).Style(style.TextColor(style.Palette.Danger), style.Padding(8, 12)).Selectable()
+	}, func() {
+		ui.DynamicOn(s.shown.Get, func(idx int) {
+			shown := commandLogs[idx]
+			ui.Show(func() bool { return !s.loading.Get() && len(s.entries.Get()) == 0 }, func() {
+				ui.Text(shown.empty).Style(style.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()), style.Padding(8, 12))
+			}, func() {
+				first := "Took"
+				if shown.log != db.LogSlow {
+					first = "Size"
+				}
+				cols := []ui.TableColumn{{Title: first, Width: 90, Align: style.End}, {Title: "When", Width: 150}, {Title: "Command"}, {Title: "Client", Width: 200}}
+				ui.Table(s.entries, func(e db.SlowEntry) slowEntryKey { return slowEntryKey{e.Node, e.ID} }, cols, func(e db.SlowEntry, col int) {
+					var text string
 					switch col {
-					case 1:
-						text = k.Type
-					case 2:
-						text = widgets.HumanBytes(k.Memory)
-					case 3:
-						text = ""
-						if k.TTL >= 0 {
-							text = k.TTL.Round(time.Second).String()
+					case 0:
+						text = e.Duration.String()
+						if shown.log != db.LogSlow {
+							text = widgets.HumanBytes(e.Size)
 						}
-					}
-					ui.Text(c, text).Font(widgets.MonoFont).FontSize(widgets.TextSmall).SingleLine()
-				}).Grow(1).Label("Largest keys")
-				if t.Changed() && m.row >= 0 && m.row < len(rep.Largest) {
-					r.open(rep.Largest[m.row].Key)
-				}
-			})
-			ui.Column(c).Grow(1).Gap(4).Children(func() {
-				ui.Text(c, "Namespaces").FontSize(widgets.TextSmall).Bold()
-				cols := []ui.TableColumn{{Title: "Prefix"}, {Title: "Keys", Width: 70, Align: ui.End}, {Title: "Size", Width: 80, Align: ui.End}, {Title: "Share", Width: 60, Align: ui.End}}
-				ui.Table(c, &m.spaces, cols, len(rep.Namespaces), func(row, col int) {
-					ns := rep.Namespaces[row]
-					text := ns.Prefix + r.conn.Config.Separator()
-					switch {
-					case col == 0 && ns.Prefix == "":
-						text = "(no separator)"
-					case col == 0 && ns.Prefix == db.OtherNamespaces:
-						text = "(other namespaces)"
-					case col == 1:
-						text = widgets.HumanCount(ns.Keys)
-					case col == 2:
-						text = widgets.HumanBytes(ns.Memory)
-					case col == 3:
-						text = share(ns.Memory)
-					}
-					ui.Text(c, text).Font(widgets.MonoFont).FontSize(widgets.TextSmall).SingleLine()
-				}).Grow(1).Label("Namespaces")
-				ui.Text(c, "Types").FontSize(widgets.TextSmall).Bold()
-				types := m.byType
-				cols = []ui.TableColumn{{Title: "Type"}, {Title: "Keys", Width: 70, Align: ui.End}, {Title: "Size", Width: 80, Align: ui.End}, {Title: "Share", Width: 60, Align: ui.End}}
-				ui.Table(c, &m.types, cols, len(types), func(row, col int) {
-					sum := rep.ByType[types[row]]
-					text := types[row]
-					switch col {
 					case 1:
-						text = widgets.HumanCount(sum.Keys)
+						text = e.At.Format(time.DateTime)
 					case 2:
-						text = widgets.HumanBytes(sum.Memory)
+						text = redact.Redis(e.Args)
+						if e.Node != "" {
+							text = e.Node + "  " + text
+						}
 					case 3:
-						text = share(sum.Memory)
+						text = e.Client
 					}
-					ui.Text(c, text).Font(widgets.MonoFont).FontSize(widgets.TextSmall).SingleLine()
-				}).Height(150).Label("Types")
+					ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.SingleLine(true))
+				}).Style(style.Grow(1)).Label("Slow commands")
 			})
 		})
 	})
-}
-
-// typesBySize is the report's types, the most memory first.
-func typesBySize(rep *db.MemoryReport) []string {
-	types := slices.Collect(maps.Keys(rep.ByType))
-	slices.SortFunc(types, func(a, b string) int {
-		if d := cmp.Compare(rep.ByType[b].Memory, rep.ByType[a].Memory); d != 0 {
-			return d
-		}
-		return strings.Compare(a, b)
-	})
-	return types
 }
 
 // monitorText is a command MONITOR told, redacted. One cut at the

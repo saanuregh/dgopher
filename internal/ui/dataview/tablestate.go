@@ -34,12 +34,13 @@ func (t *TableTab) State() TableState {
 	}
 	st := TableState{Filter: v.where}
 	g := v.grid
-	for _, k := range sortKeys(g.sort, len(v.src.Cols)) {
+	for _, k := range sortKeys(g.sortSig.Peek(), len(v.src.Cols)) {
 		i, _ := strconv.Atoi(k.Column)
 		st.Sort = append(st.Sort, SortKey{Column: v.src.Cols[i].Name, Desc: k.Descending})
 	}
-	if g.SelRow >= 0 && g.selCol >= 0 && g.selCol < len(v.src.Cols) {
-		st.Row, st.Column = g.SelRow, v.src.Cols[g.selCol].Name
+	selRow, selCol := g.selRowPeek(), g.selColPeek()
+	if selRow >= 0 && selCol >= 0 && selCol < len(v.src.Cols) {
+		st.Row, st.Column = selRow, v.src.Cols[selCol].Name
 	}
 	return st
 }
@@ -47,7 +48,8 @@ func (t *TableTab) State() TableState {
 // restore opens the rows as st shows them: the filter as typed, in the
 // WHERE box, and the sort and cell once the first rows are read.
 func (v *Viewer) restore(st TableState) {
-	v.where, v.typedWhere, v.whereIn = st.Filter, st.Filter, st.Filter
+	v.where, v.typedWhere = st.Filter, st.Filter
+	v.whereIn.Set(st.Filter)
 	if len(st.Sort) > 0 || st.Row > 0 || st.Column != "" {
 		st.Sort = slices.Clone(st.Sort)
 		v.restoring = &st
@@ -81,21 +83,22 @@ func (v *Viewer) applyRestored() {
 	v.restoring = nil
 	g := v.grid
 	names := v.columnNames()
-	g.sort = nil
+	var sortOrder []ui.SortOrder
 	for _, k := range sorted {
 		if i := slices.Index(names, k.Column); i >= 0 {
-			g.sort = append(g.sort, ui.SortOrder{Column: colID(i), Descending: k.Desc})
+			sortOrder = append(sortOrder, ui.SortOrder{Column: colID(i), Descending: k.Desc})
 		}
 	}
-	v.sortRead = g.sort
+	v.sortRead = slices.Clone(sortOrder)
+	g.sortSig.Set(sortOrder)
 	order := g.ViewOrder(&v.src)
 	if len(order) == 0 || r.Row <= 0 && r.Column == "" {
 		return
 	}
 	row := max(0, min(r.Row, len(order)-1))
-	g.List.Choose(row)
+	g.ChooseRow(&v.src, row)
 	if col := slices.Index(names, r.Column); col >= 0 {
 		g.setCursorCol(col)
 	}
-	g.List.ScrollIntoView(row)
+	g.ScrollIntoView(row)
 }

@@ -15,10 +15,10 @@ func TestPanelKeepsItsHeightInATallWindow(t *testing.T) {
 	_, tt, _, _ := openFake(t, f, db.Development)
 	heights := map[int]float32{}
 	for _, h := range []int{700, 1100} {
-		tt.SetSize(1200, h)
+		tt.Resize(1200, float32(h))
 		tt.Frame()
 		tt.Frame()
-		panels, ok := tt.Access("Panels")
+		panels, ok := tt.AccessNamed("Panels")
 		if !ok {
 			t.Fatalf("no panel bar at %d px: %q", h, tt.Texts())
 		}
@@ -35,7 +35,7 @@ func TestTypeFilterIsBesideThePattern(t *testing.T) {
 	f := newFakeRedis(t, stringKey("k", "v", -1))
 	_, tt, _, _ := openFake(t, f, db.Development)
 	tt.Frame()
-	typ, okT := tt.Access("Type")
+	typ, okT := tt.AccessNamed("Type")
 	var pattern, count struct{ y, h float32 }
 	for _, n := range tt.AccessAll() {
 		switch {

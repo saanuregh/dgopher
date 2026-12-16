@@ -30,9 +30,9 @@ func TestNewNotebook(t *testing.T) {
 	}
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	a.saveProject(p)
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	connectNow(t, a, tt, cn)
-	a.nav.row = -1 // none chosen: the only connection is the one
+	a.nav.tree.selectIndex(-1) // none chosen: the only connection is the one
 	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyT)

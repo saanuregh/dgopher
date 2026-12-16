@@ -1,28 +1,45 @@
 package app
 
 import (
-	"fmt"
-
 	"dgopher/internal/keymap"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// Parts of the window a stop of the tour shows, by the bounds they had in
-// the last frame.
+// Parts of the window a stop of the tour shows, by the elements laid out in
+// the window.
 const (
 	tourSidebar   = "sidebar"
 	tourWorkspace = "workspace"
 )
 
-// tourState is the guided tour: whether it shows, its stop, and the
-// bounds of the parts of the window it shows, as the last frame laid
-// them out.
+// tourState is the guided tour: whether it shows, its stop, and the elements
+// of the parts of the window it highlights.
 type tourState struct {
-	active bool
-	stop   int
-	parts  map[string]ui.Rect
+	active *ui.Signal[bool]
+	stop   *ui.Signal[int]
+	parts  map[string]ui.Element
+}
+
+func (t *tourState) init() {
+	if t.active == nil {
+		t.active = ui.NewSignal(false)
+		t.stop = ui.NewSignal(0)
+	}
+}
+
+func (t *tourState) partRect(name string) (ui.Rect, bool) {
+	if name == "" || t.parts == nil {
+		return ui.Rect{}, false
+	}
+	el, ok := t.parts[name]
+	if !ok || !el.Valid() {
+		return ui.Rect{}, false
+	}
+	r := el.Bounds()
+	return r, r.W > 0 && r.H > 0
 }
 
 // tourStop is a stop of the guided tour: the part of the window it shows,
@@ -59,110 +76,157 @@ func tourStops() []tourStop {
 	}
 }
 
-// tourPart keeps the bounds a part of the window had, for the tour to
-// show it.
+// tourPart keeps a part of the window for the tour to highlight.
 func (a *App) tourPart(name string, e ui.Element) {
-	if !a.tour.active {
-		return
-	}
 	if a.tour.parts == nil {
-		a.tour.parts = map[string]ui.Rect{}
+		a.tour.parts = map[string]ui.Element{}
 	}
-	a.tour.parts[name] = e.Bounds()
+	a.tour.parts[name] = e
+	ui.OnCleanup(func() {
+		if a.tour.parts[name] == e {
+			delete(a.tour.parts, name)
+		}
+	})
 }
 
 // startTour starts the tour at its first stop.
 func (a *App) startTour() {
-	a.tour.stop, a.tour.active = 0, true
+	a.tour.init()
+	a.tour.stop.Set(0)
+	a.tour.active.Set(true)
 }
 
 // endTour ends the tour, which the start page then stops offering.
 func (a *App) endTour() {
-	a.tour.active = false
+	a.tour.init()
+	a.tour.active.Set(false)
 	if !a.settings.TourDone {
 		a.settings.TourDone = true
 		a.SaveSettings()
+		a.notifySettingsChanged()
 	}
+}
+
+// tourOverlay mounts the guided tour while active.
+func (a *App) tourOverlay() {
+	a.tour.init()
+	ui.Show(a.tour.active, a.tourView)
 }
 
 // tourView shows the tour's stop: the window dimmed but for the part it
 // shows, and a card saying what it is, beside it.
-func (a *App) tourView(c *ui.Context) {
-	stops := tourStops()
-	a.tour.stop = min(a.tour.stop, len(stops)-1)
-	stop := stops[a.tour.stop]
-	part, shown := a.tour.parts[stop.part]
-	shown = shown && part.W > 0 && part.H > 0
-	if c.Shortcut(0, ui.KeyEscape) {
-		a.endTour()
-		return
-	}
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	w, h := c.Size()
-	ui.Overlay(c, func() {
-		// The window under the tour takes no pointer, and shows dimmed.
-		ui.Box(c).Absolute().Left(0).Top(0).Size(w, h).
-			HandleInput(func(ui.InputEvent) bool { return true }).
-			Draw(func(p *ui.Painter, r ui.Rect) {
-				dim := widgets.BackdropOf(c, false)
-				if !shown {
-					p.Fill(r, dim, 0)
-					return
-				}
-				p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: part.Y - r.Y}, dim, 0)
-				p.Fill(ui.Rect{X: r.X, Y: part.Y + part.H, W: r.W, H: r.Y + r.H - part.Y - part.H}, dim, 0)
-				p.Fill(ui.Rect{X: r.X, Y: part.Y, W: part.X - r.X, H: part.H}, dim, 0)
-				p.Fill(ui.Rect{X: part.X + part.W, Y: part.Y, W: r.X + r.W - part.X - part.W, H: part.H}, dim, 0)
-				p.Stroke(part, th.Accent, 6, 2)
-			})
-		const cardW = 360
-		x, y := (w-cardW)/2, h/3
-		if shown {
-			// Beside the part, on the side with room, else over it.
-			switch {
-			case part.X+part.W+cardW+24 <= w:
-				x, y = part.X+part.W+16, part.Y+24
-			case part.X-cardW-16 >= 0:
-				x, y = part.X-cardW-16, part.Y+24
-			default:
-				x, y = part.X+(part.W-cardW)/2, part.Y+24
+func (a *App) tourView() {
+	c := ui.Current()
+	size := c.Size()
+	ui.Shortcut(0, ui.KeyEscape, a.endTour)
+
+	ui.Overlay(func() {
+		// The window under the tour takes no pointer or scroll, and shows dimmed.
+		backdrop := ui.Box().Style(
+			s.Position(s.Absolute), s.Left(0), s.Top(0),
+			s.Dynamic(func() s.Attr {
+				sz := size.Get()
+				return s.Of(s.Width(sz.Width), s.Height(sz.Height))
+			}),
+		)
+		backdrop.OnPointer(func(ui.PointerEvent) {})
+		backdrop.OnScroll(func(ui.ScrollEvent) bool { return true })
+		backdrop.Draw(func(p *ui.Painter, r ui.Rect) {
+			stops := tourStops()
+			idx := min(max(a.tour.stop.Peek(), 0), len(stops)-1)
+			part, shown := a.tour.partRect(stops[idx].part)
+			dim := s.RGBA(0, 0, 0, 0.18)
+			if p.Theme().Dark {
+				dim = s.RGBA(0, 0, 0, 0.4)
 			}
+			if !shown {
+				p.Fill(r, dim, 0)
+				return
+			}
+			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: part.Y - r.Y}, dim, 0)
+			p.Fill(ui.Rect{X: r.X, Y: part.Y + part.H, W: r.W, H: r.Y + r.H - part.Y - part.H}, dim, 0)
+			p.Fill(ui.Rect{X: r.X, Y: part.Y, W: part.X - r.X, H: part.H}, dim, 0)
+			p.Fill(ui.Rect{X: part.X + part.W, Y: part.Y, W: r.X + r.W - part.X - part.W, H: part.H}, dim, 0)
+			p.Border(part, p.Theme().Accent, 2, 6)
+		})
+		ui.Effect(func() {
+			_ = a.tour.stop.Get()
+			_ = size.Get()
+			backdrop.Repaint()
+		})
+
+		type tourKey struct {
+			stop int
+			ver  uint64
 		}
-		ui.Column(c).Absolute().Left(x).Top(y).Width(cardW).Padding(18).Gap(10).Radius(widgets.RadiusLarge).
-			Background(th.Background).Border(1, th.Border).Role(ui.RoleDialog).Label(stop.title).Children(func() {
-			ui.Text(c, fmt.Sprintf("%d of %d", a.tour.stop+1, len(stops))).FontSize(widgets.TextMeta).TextColor(pal.Muted)
-			ui.Text(c, stop.title).FontSize(widgets.TextTitle).Bold()
-			ui.Text(c, stop.text).FontSize(widgets.TextBody)
-			// A stop's own button has a line of its own: beside End Tour,
-			// Back and Next it did not fit the card, and they keep their
-			// places from stop to stop.
-			if stop.action != "" && ui.Button(c, stop.action).AlignSelf(ui.Start).Clicked() {
-				a.endTour()
-				stop.run(a)
-			}
-			ui.Row(c).Gap(8).Padding(4, 0, 0, 0).Children(func() {
-				if ui.Button(c, "End Tour").Clicked() {
-					a.endTour()
-				}
-				ui.Spacer(c)
-				if a.tour.stop > 0 && widgets.Appear(ui.Button(c.Key("back"), "Back")).Clicked() {
-					a.tour.stop--
-				}
-				last := a.tour.stop == len(stops)-1
-				label := "Next"
-				if last {
-					label = "Done"
-				}
-				next := widgets.MorphPrimaryButton(c.Key("next"), label)
-				next.Focus()
-				if next.Clicked() {
-					if last {
-						a.endTour()
-					} else {
-						a.tour.stop++
+		ui.DynamicOn(func() tourKey {
+			return tourKey{stop: a.tour.stop.Get(), ver: keymap.Version()}
+		}, func(tk tourKey) {
+			stops := tourStops()
+			idx := min(max(tk.stop, 0), len(stops)-1)
+			stop := stops[idx]
+			const cardW = 360
+			cardPos := s.Dynamic(func() s.Attr {
+				sz := size.Get()
+				w, h := sz.Width, sz.Height
+				part, shown := a.tour.partRect(stop.part)
+				x, y := (w-cardW)/2, h/3
+				if shown {
+					// Beside the part, on the side with room, else over it.
+					switch {
+					case part.X+part.W+cardW+24 <= w:
+						x, y = part.X+part.W+16, part.Y+24
+					case part.X-cardW-16 >= 0:
+						x, y = part.X-cardW-16, part.Y+24
+					default:
+						x, y = part.X+(part.W-cardW)/2, part.Y+24
 					}
 				}
+				return s.Of(s.Left(x), s.Top(y))
+			})
+			ui.Column().Style(
+				s.Position(s.Absolute), cardPos, s.Width(cardW),
+				s.Padding(18), s.Gap(10), s.Radius(widgets.RadiusLarge),
+				s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+			).Role(ui.RoleDialog).Label(stop.title).Children(func() {
+				ui.Textf("%d of %d", idx+1, len(stops)).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
+				ui.Text(stop.title).Style(s.FontSize(widgets.TextTitle), s.FontWeight(s.Bold))
+				ui.Text(stop.text).Style(s.FontSize(widgets.TextBody))
+				// A stop's own button has a line of its own: beside End Tour,
+				// Back and Next it did not fit the card, and they keep their
+				// places from stop to stop.
+				if stop.action != "" {
+					ui.Button(stop.action).Style(s.AlignSelf(s.Start)).OnClick(func() {
+						a.endTour()
+						stop.run(a)
+					})
+				}
+				ui.Row().Style(s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
+					ui.Button("End Tour").OnClick(a.endTour)
+					ui.Spacer()
+					if idx > 0 {
+						widgets.Appear(ui.Button("Back").Key("back")).OnClick(func() {
+							a.tour.stop.Set(idx - 1)
+						})
+					}
+					last := idx == len(stops)-1
+					label := "Next"
+					if last {
+						label = "Done"
+					}
+					next := widgets.MorphPrimaryButton(label).Key("next").AutoFocus().OnClick(func() {
+						if last {
+							a.endTour()
+						} else {
+							a.tour.stop.Set(idx + 1)
+						}
+					})
+					c.Post(func() {
+						if next.Valid() {
+							next.Focus()
+						}
+					})
+				})
 			})
 		})
 	})

@@ -20,10 +20,10 @@ import (
 func TestNavigatorFollowsTab(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1280, 800)
 	a.openSample()
-	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
-	cn := a.current.tabs().At(0).(*query.Tab).Conn
+	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.focusedWindow().tabs().Len() == 1 })
+	cn := a.focusedWindow().tabs().At(0).(*query.Tab).Conn
 	// Chosen in its own pane: a file among the files, a table in the tree.
 	chosen := func(n navNode) bool {
 		got, ok := a.nav.paneOf(n).chosen()
@@ -68,12 +68,12 @@ func TestNavigatorFollowsTab(t *testing.T) {
 func TestTabShowsUnsaved(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.openSample()
-	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
-	q := a.current.tabs().At(0).(*query.Tab)
+	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.focusedWindow().tabs().Len() == 1 })
+	q := a.focusedWindow().tabs().At(0).(*query.Tab)
 	a.NewQueryTab(q.Conn, "", "")
-	testutil.WaitFor(t, tt, "a second editor", func() bool { return a.current.tabs().Len() == 2 })
+	testutil.WaitFor(t, tt, "a second editor", func() bool { return a.focusedWindow().tabs().Len() == 2 })
 	tt.Key(ui.Cmd, ui.Key1)
 	tt.Frame()
 	if q.Unsaved() {
@@ -96,7 +96,7 @@ func TestNavigatorChoosesNewQueryFile(t *testing.T) {
 	a := newTestApp(t)
 	p := a.projects[0]
 	cn := addConn(a, db.Config{ID: "lite", Name: "Lite DB", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.nav.expand(navNode{kind: nodeQueries, projectDir: p.Dir})
 	newAppEditor(t, a, tt, cn, "SELECT 1")
 	a.NewQueryTab(cn, "", "SELECT 2")

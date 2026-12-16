@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"dgopher/internal/sqltext"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,8 +20,8 @@ const (
 	ToneValue
 )
 
-func toneColor(c *ui.Context, tone Tone) ui.Color {
-	pal := PaletteOf(c)
+func toneColor(c *ui.Context, tone Tone) style.Color {
+	pal := PaletteFor(c)
 	switch tone {
 	case ToneColumn:
 		return pal.Syntax[sqltext.QuotedIdent]
@@ -31,7 +32,7 @@ func toneColor(c *ui.Context, tone Tone) ui.Color {
 	case ToneValue:
 		return pal.Syntax[sqltext.Number]
 	}
-	return c.Theme().Accent
+	return style.Palette.Accent
 }
 
 // Card is a card being built: its parts go down it in the order called,
@@ -39,7 +40,7 @@ func toneColor(c *ui.Context, tone Tone) ui.Color {
 type Card struct {
 	st     *hoverState
 	key    string
-	build  func(c *ui.Context, card *Card)
+	build  func(card *Card)
 	wide   bool
 	pinned bool
 	// onClose closes what shows the card, when not HoverCard.
@@ -66,41 +67,52 @@ const cardPadX, cardIndent = 12, 30
 // Header names what the card is about: an icon in its tone, the name,
 // and where it is, muted, as "· shop.main"; and the button pinning it,
 // or closing it once pinned.
-func (k *Card) Header(c *ui.Context, icon *ui.SVG, tone Tone, name, where string) {
-	t := c.Theme()
-	col := toneColor(c, tone)
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(10, cardPadX, 4, cardPadX).Children(func() {
-		ui.Box(c).Size(20, 20).Radius(RadiusMedium).Background(TintNotice(col)).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-			ui.Icon(c, icon).FontSize(IconSmall).TextColor(col)
+func (k *Card) Header(icon *ui.SVG, tone Tone, name, where string) {
+	c := ui.Current()
+	col := func() style.Color { return toneColor(c, tone) }
+	bg := func() style.Color { return TintNotice(toneColor(c, tone)) }
+	ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Padding(10, cardPadX, 4, cardPadX)).Children(func() {
+		ui.Box().Style(style.Width(20), style.Height(20), style.Radius(RadiusMedium), style.Background(bg), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+			ui.Icon(icon).Style(style.FontSize(IconSmall), style.TextColor(col))
 		})
-		ui.Text(c, name).FontWeight(600).FontSize(t.FontSize).SingleLine().Shrink(1)
+		ui.Text(name).Style(style.FontWeight(600), style.FontSize(func() float32 { return c.Theme().FontSize }), style.SingleLine(true), style.Shrink(1))
 		if where != "" {
-			ui.Text(c, where).TextColor(PaletteOf(c).Muted).SingleLine().Shrink(1)
+			ui.Text(where).Style(style.TextColor(MutedColor()), style.SingleLine(true), style.Shrink(1))
 		}
-		ui.Box(c).Grow(1)
+		ui.Box().Style(style.Grow(1))
 		if k.pinned {
-			if IconButton(c, IconX, "Close the card").Clicked() {
-				k.st.pinned = nil
+			IconButton(IconX, "Close the card").OnClick(func() {
+				k.st.pinned.Set(nil)
 				k.st.forget(k.key)
-			}
-		} else if IconButton(c, IconPin, "Pin the card, to keep it open").Clicked() {
-			k.pin(c)
+			})
+		} else {
+			IconButton(IconPin, "Pin the card, to keep it open").OnClick(func() {
+				k.pin()
+			})
 		}
 	})
 }
 
 // pin keeps the card open where it shows.
-func (k *Card) pin(c *ui.Context) {
+func (k *Card) pin() {
+	c := ui.Current()
 	at := ui.Point{X: 80, Y: 80}
-	if w, h := c.Size(); w > 0 && h > 0 {
-		at = ui.Point{X: w - cardWidth(k.wide) - 24, Y: 64}
+	if sz := c.Size().Peek(); sz.Width > 0 && sz.Height > 0 {
+		at = ui.Point{X: sz.Width - cardWidth(k.wide) - 24, Y: 64}
 	}
-	k.st.pinned = &pinnedCard{key: k.key, build: k.build, wide: k.wide, at: at}
-	k.close(c)
+	k.st.pinned.Set(&pinnedCard{
+		key:   k.key,
+		build: k.build,
+		wide:  k.wide,
+		at:    at,
+		drag:  ui.NewSignal(ui.Point{}),
+	})
+	k.close()
 }
 
 // close closes the card, unless pinned.
-func (k *Card) close(c *ui.Context) {
+func (k *Card) close() {
+	c := ui.Current()
 	if k.pinned {
 		return
 	}
@@ -112,13 +124,13 @@ func (k *Card) close(c *ui.Context) {
 }
 
 // Mono adds a line in the monospaced font, as a function's signature.
-func (k *Card) Mono(c *ui.Context, s string) {
-	ui.Text(c, s).Font(MonoFont).FontSize(TextBody).Padding(2, cardPadX, 8, cardIndent+cardPadX-12).Selectable()
+func (k *Card) Mono(s string) {
+	ui.Text(s).Style(style.Font(MonoFont), style.FontSize(TextBody), style.Padding(2, cardPadX, 8, cardIndent+cardPadX-12)).Selectable()
 }
 
 // Meta adds a muted line of facts, joined by dots; empty ones are left
 // out.
-func (k *Card) Meta(c *ui.Context, facts ...string) {
+func (k *Card) Meta(facts ...string) {
 	var shown []string
 	for _, f := range facts {
 		if f != "" {
@@ -128,21 +140,21 @@ func (k *Card) Meta(c *ui.Context, facts ...string) {
 	if len(shown) == 0 {
 		return
 	}
-	ui.Text(c, strings.Join(shown, " · ")).TextColor(PaletteOf(c).Muted).Padding(0, cardPadX, 8, cardIndent+cardPadX-12)
+	ui.Text(strings.Join(shown, " · ")).Style(style.TextColor(MutedColor()), style.Padding(0, cardPadX, 8, cardIndent+cardPadX-12))
 }
 
 // Comment adds what a comment of the database says of the thing.
-func (k *Card) Comment(c *ui.Context, s string) {
+func (k *Card) Comment(s string) {
 	if s = strings.TrimSpace(s); s == "" {
 		return
 	}
-	ui.Text(c, s).Padding(0, cardPadX, 10, cardIndent+cardPadX-12).Selectable()
+	ui.Text(s).Style(style.Padding(0, cardPadX, 10, cardIndent+cardPadX-12)).Selectable()
 }
 
 // Note adds a sentence about the card's state, as why it shows less; a
 // tooltip can carry what it leaves out.
-func (k *Card) Note(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).TextColor(PaletteOf(c).Muted).Italic().Padding(0, cardPadX, 10, cardIndent+cardPadX-12)
+func (k *Card) Note(s string) ui.Element {
+	return ui.Text(s).Style(style.TextColor(MutedColor()), style.Italic(true), style.Padding(0, cardPadX, 10, cardIndent+cardPadX-12))
 }
 
 // CardPill is a short fact shown as a rounded label.
@@ -165,42 +177,44 @@ const (
 )
 
 // Pills adds a row of pills.
-func (k *Card) Pills(c *ui.Context, pills ...CardPill) { k.LabeledPills(c, "", pills...) }
+func (k *Card) Pills(pills ...CardPill) { k.LabeledPills("", pills...) }
 
 // LabeledPills adds a row of pills after a muted label, as "Joins".
-func (k *Card) LabeledPills(c *ui.Context, label string, pills ...CardPill) {
-	t := c.Theme()
-	pal := PaletteOf(c)
-	ui.Row(c).Wrap().Gap(5).AlignItems(ui.Center).Padding(0, cardPadX, 10, cardIndent+cardPadX-12).Children(func() {
+func (k *Card) LabeledPills(label string, pills ...CardPill) {
+	ui.Row().Style(style.Wrap(true), style.Gap(5), style.Align(style.Center), style.Padding(0, cardPadX, 10, cardIndent+cardPadX-12)).Children(func() {
 		if label != "" {
-			ui.Text(c, label).FontSize(TextMeta).TextColor(pal.Muted).Margin(0, 3, 0, 0)
+			ui.Text(label).Style(style.FontSize(TextMeta), style.TextColor(MutedColor()), style.Margin(0, 3, 0, 0))
 		}
 		for i, p := range pills {
-			ink, line := pal.Muted, t.Border
+			p := p
+			line := style.Palette.Border
+			var ink func() style.Color
 			switch p.Tone {
 			case PillKey:
-				ink, line = t.Warning, t.Warning.Alpha(0.35)
+				ink = func() style.Color { return style.Palette.Warning }
+				line = style.Palette.Warning.Alpha(0.35)
 			case PillLink:
-				ink, line = t.Accent, t.Accent.Alpha(0.35)
+				ink = func() style.Color { return style.Palette.Accent }
+				line = style.Palette.Accent.Alpha(0.35)
+			default:
+				ink = MutedColor()
 			}
 			var el ui.Element
 			if p.Open != nil {
-				el = ui.ButtonBase(c.Key(i)).Label(p.Text).Cursor(ui.CursorPointer)
-				if el.Clicked() {
-					p.Open()
-				}
+				el = ui.ButtonBase().Key(i).Label(p.Text).Style(style.Cursor(style.CursorPointer))
+				el.OnClick(p.Open)
 			} else {
-				el = ui.Box(c.Key(i))
+				el = ui.Box().Key(i)
 			}
-			el.Padding(1, 7).Radius(RadiusLarge).Border(1, line)
+			el.Style(style.Padding(1, 7), style.Radius(RadiusLarge), style.BorderWidth(1), style.BorderColor(line))
 			if p.Mono {
-				el.Background(t.Text.Alpha(0.05))
-				ink = t.Text
+				el.Style(style.Background(style.Palette.Text.Alpha(0.05)))
+				ink = func() style.Color { return style.Palette.Text }
 			}
 			el.Children(func() {
-				txt := ui.Text(c, p.Text).FontSize(TextMeta).TextColor(ink).SingleLine()
+				txt := ui.Text(p.Text).Style(style.FontSize(TextMeta), style.TextColor(ink), style.SingleLine(true))
 				if p.Mono {
-					txt.Font(MonoFont)
+					txt.Style(style.Font(MonoFont))
 				}
 			})
 		}
@@ -208,18 +222,17 @@ func (k *Card) LabeledPills(c *ui.Context, label string, pills ...CardPill) {
 }
 
 // Section adds a part below a line, which fn builds.
-func (k *Card) Section(c *ui.Context, fn func()) {
-	t := c.Theme()
-	ui.Column(c).Gap(3).Padding(8, cardPadX).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(fn)
+func (k *Card) Section(fn func()) {
+	ui.Column().Style(style.Gap(3), style.Padding(8, cardPadX), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(fn)
 }
 
 // Placeholder adds bars where content is being read, as it will lie,
 // so the card does not jump when it comes.
-func (k *Card) Placeholder(c *ui.Context, lines int) {
-	k.Section(c, func() {
+func (k *Card) Placeholder(lines int) {
+	k.Section(func() {
 		for i := range lines {
 			w := float32(220 - 50*(i%3))
-			ui.Box(c.Key(i)).Height(9).Width(w).Radius(RadiusSmall).Background(c.Theme().Text.Alpha(0.08)).Margin(3, 0)
+			ui.Box().Key(i).Style(style.Height(9), style.Width(w), style.Radius(RadiusSmall), style.Background(style.Palette.Text.Alpha(0.08)), style.Margin(3, 0))
 		}
 	})
 }
@@ -269,126 +282,133 @@ func orderColumns(cols []CardColumn) []CardColumn {
 }
 
 // Columns adds a table's columns, keys and foreign keys first; past
-// o.Max, "+ N more" shows the rest, and a long list can be filtered.
-func (k *Card) Columns(c *ui.Context, cols []CardColumn, o ColumnsOptions) {
-	t := c.Theme()
-	pal := PaletteOf(c)
+// cardColumns, "+ N more" shows the rest, and a long list can be filtered.
+func (k *Card) Columns(cols []CardColumn, o ColumnsOptions) {
 	limit := cardColumns
-	cols = orderColumns(cols)
-	k.Section(c, func() {
-		if len(cols) >= filterColumnsFrom && k.st.expanded[k.key] {
-			f := k.st.filters[k.key]
-			if f == nil {
-				f = new(string)
-				k.st.filters[k.key] = f
-			}
-			ui.SearchField(c, f).Placeholder("Filter columns").FontSize(TextSmall).Margin(0, 0, 4, 0)
-			if *f != "" {
-				var kept []CardColumn
-				for _, col := range cols {
-					if strings.Contains(strings.ToLower(col.Name), strings.ToLower(*f)) {
-						kept = append(kept, col)
+	ordered := orderColumns(cols)
+	expanded := *Keep(k, "expanded", func() *ui.Signal[bool] { return ui.NewSignal(false) })
+	filter := *Keep(k, "filter", func() *ui.Signal[string] { return ui.NewSignal("") })
+	k.Section(func() {
+		ui.Show(func() bool { return len(ordered) >= filterColumnsFrom && expanded.Get() }, func() {
+			ui.SearchField(filter).Placeholder("Filter columns").Style(style.FontSize(TextSmall), style.Margin(0, 0, 4, 0))
+		})
+		ui.Dynamic(func() {
+			list := ordered
+			exp := expanded.Get()
+			if len(ordered) >= filterColumnsFrom && exp {
+				if q := strings.ToLower(filter.Get()); q != "" {
+					var kept []CardColumn
+					for _, col := range ordered {
+						if strings.Contains(strings.ToLower(col.Name), q) {
+							kept = append(kept, col)
+						}
 					}
+					list = kept
 				}
-				cols = kept
 			}
-		}
-		shown := cols
-		if !k.st.expanded[k.key] && len(cols) > limit {
-			shown = cols[:limit]
-		}
-		for i, col := range shown {
-			// A column the card inserts is a button, else a plain row.
-			var row ui.Element
-			if o.Insert != nil {
-				row = ui.ButtonBase(c.Key(insertKey{i})).Label("Insert " + col.Name).Tooltip("Insert " + col.Name + " at the caret").
-					Cursor(ui.CursorPointer).Justify(ui.Start)
-				if row.Hovered() {
-					row.Background(pal.Hover)
-				}
-				if row.Clicked() {
-					o.Insert(col.Name)
-				}
-			} else {
-				row = ui.Row(c.Key(col.Name))
+			shown := list
+			if !exp && len(list) > limit {
+				shown = list[:limit]
 			}
-			row.Gap(8).AlignItems(ui.Center).Padding(1, 4).Margin(0, -4).Radius(RadiusSmall)
-			row.Children(func() {
-				mark := ui.Box(c).Width(12).Shrink(0).AlignItems(ui.Center)
-				mark.Children(func() {
-					switch {
-					case col.Key:
-						ui.Icon(c, IconKey).FontSize(IconSmall).TextColor(t.Warning)
-					case col.Used:
-						ui.Box(c).Size(5, 5).Radius(3).Background(t.Accent)
+			for i, col := range shown {
+				col := col
+				// A column the card inserts is a button, else a plain row.
+				var row ui.Element
+				if o.Insert != nil {
+					row = ui.ButtonBase().Key(insertKey{i}).Label("Insert "+col.Name).Tooltip("Insert "+col.Name+" at the caret").
+						Style(style.Cursor(style.CursorPointer), style.Justify(style.Start), hoverBg())
+					row.OnClick(func() {
+						o.Insert(col.Name)
+					})
+				} else {
+					row = ui.Row().Key(col.Name)
+				}
+				row.Style(style.Gap(8), style.Align(style.Center), style.Padding(1, 4), style.Margin(0, -4), style.Radius(RadiusSmall))
+				row.Children(func() {
+					mark := ui.Box().Style(style.Width(12), style.NoShrink(true), style.Align(style.Center))
+					mark.Children(func() {
+						switch {
+						case col.Key:
+							ui.Icon(IconKey).Style(style.FontSize(IconSmall), style.TextColor(style.Palette.Warning))
+						case col.Used:
+							ui.Box().Style(style.Width(5), style.Height(5), style.Radius(3), style.Background(style.Palette.Accent))
+						}
+					})
+					name := ui.Text(col.Name).Style(style.SingleLine(true), style.Shrink(1))
+					if col.Used {
+						name.Style(style.FontWeight(600))
 					}
+					if col.Ref != "" {
+						ui.Text("→ "+col.Ref).Style(style.FontSize(TextMeta), style.TextColor(style.Palette.Accent), style.SingleLine(true), style.Shrink(1))
+					}
+					ui.Box().Style(style.Grow(1))
+					ui.Text(col.Type).Style(style.Font(MonoFont), style.FontSize(TextMeta), style.TextColor(MutedColor()), style.SingleLine(true), style.NoShrink(true))
 				})
-				name := ui.Text(c, col.Name).SingleLine().Shrink(1)
-				if col.Used {
-					name.FontWeight(600)
-				}
-				if col.Ref != "" {
-					ui.Text(c, "→ "+col.Ref).FontSize(TextMeta).TextColor(t.Accent).SingleLine().Shrink(1)
-				}
-				ui.Box(c).Grow(1)
-				ui.Text(c, col.Type).Font(MonoFont).FontSize(TextMeta).TextColor(pal.Muted).SingleLine().Shrink(0)
-			})
-		}
-		if more := len(cols) - len(shown); more > 0 {
-			if ui.ButtonBase(c.Key("more")).Label("Show every column").Cursor(ui.CursorPointer).Children(func() {
-				ui.Text(c, "+ "+Count(more, "more column")).FontSize(TextMeta).TextColor(pal.Muted)
-			}).Clicked() {
-				k.st.expanded[k.key] = true
 			}
-		}
+			if more := len(list) - len(shown); more > 0 {
+				ui.ButtonBase().Key("more").Label("Show every column").Style(style.Cursor(style.CursorPointer)).Children(func() {
+					ui.Text("+ "+Count(more, "more column")).Style(style.FontSize(TextMeta), style.TextColor(MutedColor()))
+				}).OnClick(func() {
+					expanded.Set(true)
+				})
+			}
+		})
 	})
 }
 
 // Rows adds labels and values, the labels right-aligned in a column, as
 // a record shows; a value Masked shows dots.
-func (k *Card) Rows(c *ui.Context, rows [][2]string) {
-	pal := PaletteOf(c)
+func (k *Card) Rows(rows [][2]string) {
+	c := ui.Current()
 	width := float32(0)
 	for _, r := range rows {
-		w, _ := c.MeasureText(0, ui.Span{Text: r[0], Size: 12})
+		w := c.ShapeText(r[0], style.FontSize(TextSmall), 0).Width
 		width = max(width, w)
 	}
 	width = min(width+2, 140)
-	k.Section(c, func() {
+	k.Section(func() {
 		for i, r := range rows {
-			ui.Row(c.Key(i)).Gap(12).Children(func() {
-				ui.Text(c, r[0]).FontSize(TextSmall).TextColor(pal.Muted).Width(width).TextAlign(ui.End).SingleLine().Shrink(0)
-				ui.Text(c, r[1]).Font(MonoFont).FontSize(TextMeta).SingleLine().Shrink(1).Selectable()
+			ui.Row().Key(i).Style(style.Gap(12)).Children(func() {
+				ui.Text(r[0]).Style(style.FontSize(TextSmall), style.TextColor(MutedColor()), style.Width(width), style.TextAlign(style.End), style.SingleLine(true), style.NoShrink(true))
+				ui.Text(r[1]).Style(style.Font(MonoFont), style.FontSize(TextMeta), style.SingleLine(true), style.Shrink(1)).Selectable()
 			})
 		}
 	})
 }
 
 // Pages adds "‹ 2 of 3 ›" to step through n pages, as a function's
-// overloads, and returns the page shown, from 0.
-func (k *Card) Pages(c *ui.Context, n int) int {
-	page := min(k.st.pages[k.key], n-1)
+// overloads, and returns a reactive signal of the page shown, from 0.
+func (k *Card) Pages(n int) *ui.Signal[int] {
+	page := *Keep(k, "page", func() *ui.Signal[int] { return ui.NewSignal(0) })
 	if n < 2 {
-		return 0
+		return page
 	}
-	pal := PaletteOf(c)
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Padding(0, cardPadX, 6, cardIndent+cardPadX-12).Children(func() {
-		if Clicked(IconButton(c, IconPrev, "The one before"), When(page == 0, "This is the first")) {
-			page--
-		}
-		ui.Text(c, strconv.Itoa(page+1)+" of "+strconv.Itoa(n)).FontSize(TextMeta).TextColor(pal.Muted)
-		if Clicked(IconButton(c, IconNext, "The next one"), When(page == n-1, "This is the last")) {
-			page++
-		}
+	clamped := func() int { return min(page.Get(), n-1) }
+	ui.Row().Style(style.Gap(4), style.Align(style.Center), style.Padding(0, cardPadX, 6, cardIndent+cardPadX-12)).Children(func() {
+		OnClick(IconButton(IconPrev, "The one before"), func() string {
+			return When(clamped() == 0, "This is the first")
+		}, func() {
+			if p := min(page.Peek(), n-1); p > 0 {
+				page.Set(p - 1)
+			}
+		})
+		ui.Text(func() string {
+			return strconv.Itoa(clamped()+1) + " of " + strconv.Itoa(n)
+		}).Style(style.FontSize(TextMeta), style.TextColor(MutedColor()))
+		OnClick(IconButton(IconNext, "The next one"), func() string {
+			return When(clamped() >= n-1, "This is the last")
+		}, func() {
+			if p := min(page.Peek(), n-1); p < n-1 {
+				page.Set(p + 1)
+			}
+		})
 	})
-	k.st.pages[k.key] = page
 	return page
 }
 
 // Actions adds the card's buttons, in a row below a line.
-func (k *Card) Actions(c *ui.Context, fn func(a *CardActions)) {
-	t := c.Theme()
-	ui.Row(c).Wrap().Gap(2).Padding(PadBarY, PadBarX).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
+func (k *Card) Actions(fn func(a *CardActions)) {
+	ui.Row().Style(style.Wrap(true), style.Gap(2), style.Padding(PadBarY, PadBarX), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 		fn(&CardActions{k: k})
 	})
 }
@@ -399,76 +419,90 @@ type CardActions struct {
 	n int
 }
 
-// Button adds a button with the keys that do the same, "" for none, and
-// reports whether it was clicked; a click closes the card, unless pinned.
-func (a *CardActions) Button(c *ui.Context, label, keys string) bool {
-	if !a.button(c, label, keys) {
-		return false
-	}
-	a.k.close(c)
-	return true
+// Button adds a button with the keys that do the same, "" for none;
+// a click closes the card (unless pinned) and runs onClick.
+func (a *CardActions) Button(label, keys string, onClick func()) ui.Element {
+	return a.button(label, keys, func() {
+		a.k.close()
+		if onClick != nil {
+			onClick()
+		}
+	})
 }
 
 // AnchoredButton is Button for an action on the place the card is of, as
 // a range of the text or a row of a grid, which may hold something else
 // by the time a pinned card is clicked: a pinned card leaves it out.
-func (a *CardActions) AnchoredButton(c *ui.Context, label string) bool {
-	return !a.k.pinned && a.Button(c, label, "")
+func (a *CardActions) AnchoredButton(label string, onClick func()) ui.Element {
+	if a.k.pinned {
+		return ui.Element{}
+	}
+	return a.Button(label, "", onClick)
 }
 
 // KeepOpen adds a button that changes the card rather than leaving it,
 // as one reading more into it: a click keeps the card open.
-func (a *CardActions) KeepOpen(c *ui.Context, label string) bool { return a.button(c, label, "") }
-
-func (a *CardActions) button(c *ui.Context, label, keys string) bool {
-	b := a.actionButton(c, label)
-	b.Gap(6).Children(func() {
-		ui.Text(c, label).FontSize(TextSmall)
-		if keys != "" {
-			Keycap(c, keys)
-		}
-	})
-	return b.Clicked()
+func (a *CardActions) KeepOpen(label string, onClick func()) ui.Element {
+	return a.button(label, "", onClick)
 }
 
-// actionButton is an action's button, without its content.
-func (a *CardActions) actionButton(c *ui.Context, label string) ui.Element {
-	a.n++
-	b := ui.ButtonBase(c.Key(actionKey{a.n})).Label(label).Padding(4, 8).Radius(RadiusMedium).Cursor(ui.CursorPointer)
-	if b.Hovered() {
-		b.Background(PaletteOf(c).Hover)
+func (a *CardActions) button(label, keys string, onClick func()) ui.Element {
+	b := a.actionButton(label)
+	b.Style(style.Gap(6)).Children(func() {
+		ui.Text(label).Style(style.FontSize(TextSmall))
+		if keys != "" {
+			Keycap(keys)
+		}
+	})
+	if onClick != nil {
+		b.OnClick(onClick)
 	}
 	return b
 }
 
+// actionButton is an action's button, without its content.
+func (a *CardActions) actionButton(label string) ui.Element {
+	a.n++
+	return ui.ButtonBase().Key(actionKey{a.n}).Label(label).Style(style.Padding(4, 8), style.Radius(RadiusMedium), style.Cursor(style.CursorPointer), hoverBg())
+}
+
 // Copy adds a button copying text, which says "Copied" for a moment.
-func (a *CardActions) Copy(c *ui.Context, label, text string) {
-	a.CopyFunc(c, label, func() string { return text })
+func (a *CardActions) Copy(label, text string) {
+	a.CopyFunc(label, func() string { return text })
 }
 
 // CopyFunc is Copy for text made only as it is copied, as a long value
 // indented.
-func (a *CardActions) CopyFunc(c *ui.Context, label string, text func() string) {
-	id := a.k.key + "\x00" + label
-	at, ok := a.k.st.copied[id]
-	copied := ok && c.Now().Sub(at) < copiedFor
-	b := a.actionButton(c, label)
-	b.Gap(5).Children(func() {
-		if copied {
-			ui.Icon(c, IconCheck).FontSize(IconSmall).TextColor(c.Theme().Success)
-			ui.Text(c, "Copied").FontSize(TextSmall)
-		} else {
-			ui.Text(c, label).FontSize(TextSmall)
+func (a *CardActions) CopyFunc(label string, text func() string) {
+	c := ui.Current()
+	copied := ui.NewSignal(false)
+	var cancel func()
+	stop := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
 		}
+	}
+	ui.OnCleanup(stop)
+	b := a.actionButton(label)
+	b.Style(style.Gap(5)).Children(func() {
+		ui.Show(copied, func() {
+			ui.Icon(IconCheck).Style(style.FontSize(IconSmall), style.TextColor(style.Palette.Success))
+			ui.Text("Copied").Style(style.FontSize(TextSmall))
+		}, func() {
+			ui.Text(label).Style(style.FontSize(TextSmall))
+		})
 	})
-	if copied {
-		c.After(copiedFor - c.Now().Sub(at))
-	}
-	if b.Clicked() {
+	b.OnClick(func() {
 		c.WriteClipboard(text())
-		a.k.st.copied[id] = c.Now()
+		copied.Set(true)
+		stop()
+		cancel = c.After(copiedFor, func() {
+			cancel = nil
+			copied.Set(false)
+		})
 		c.Announce("Copied")
-	}
+	})
 }
 
 // insertKey and actionKey key a card's column and action buttons.

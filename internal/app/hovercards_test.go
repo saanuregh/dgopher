@@ -17,13 +17,13 @@ func TestSidebarTableCard(t *testing.T) {
 	t.Parallel()
 	a := newBareApp(t)
 	p, _ := a.addProject(newProjectDir(t, "acme"))
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	a.openSampleIn(p)
-	testutil.WaitFor(t, tt, "the sample", func() bool { return a.current.tabs().Len() == 1 })
+	testutil.WaitFor(t, tt, "the sample", func() bool { return a.focusedWindow().tabs().Len() == 1 })
 	// The tables list once the sample's connection reads them, in real time.
 	testutil.WaitFor(t, tt, "the tables", func() bool { return tt.HasText("customers") })
 	r, _ := tt.Find("customers")
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
 	tt.Advance(widgets.DefaultHoverDelay)
 	tt.Frame()
@@ -31,8 +31,8 @@ func TestSidebarTableCard(t *testing.T) {
 	// click before they show could land where Open Data was.
 	testutil.WaitFor(t, tt, "the card's joins", func() bool { return tt.HasText("← orders") })
 	card := testutil.Settled(t, tt, "Open Data")
-	if card.X < a.layout.SidebarWidth {
-		t.Errorf("the card covers the sidebar: at %v, sidebar %v wide", card.X, a.layout.SidebarWidth)
+	if card.X < a.layout.SidebarWidth.Peek() {
+		t.Errorf("the card covers the sidebar: at %v, sidebar %v wide", card.X, a.layout.SidebarWidth.Peek())
 	}
 	if err := tt.Click("Open Data"); err != nil {
 		t.Fatal(err)
@@ -51,9 +51,9 @@ func TestSidebarShowCard(t *testing.T) {
 	t.Parallel()
 	a := newBareApp(t)
 	p, _ := a.addProject(newProjectDir(t, "acme"))
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	a.openSampleIn(p)
-	testutil.WaitFor(t, tt, "the sample", func() bool { return a.current.tabs().Len() == 1 })
+	testutil.WaitFor(t, tt, "the sample", func() bool { return a.focusedWindow().tabs().Len() == 1 })
 	testutil.WaitFor(t, tt, "the tables", func() bool { return tt.HasText("customers") })
 	if err := tt.RightClick("customers"); err != nil {
 		t.Fatal(err)
@@ -63,7 +63,7 @@ func TestSidebarShowCard(t *testing.T) {
 		t.Fatalf("%v: %q", err, tt.Texts())
 	}
 	tt.Frame()
-	tt.Move(1100, 700)
+	tt.MoveTo(ui.Point{X: 1100, Y: 700})
 	tt.Advance(2 * time.Second)
 	tt.Frame()
 	if !tt.HasText("Open Data") {
@@ -73,16 +73,18 @@ func TestSidebarShowCard(t *testing.T) {
 	tt.Frame()
 
 	r, _ := tt.Find("orders")
-	tt.ClickAtWith(ui.Alt, r.X+r.W/2, r.Y+r.H/2)
+	tt.HoldModifiers(ui.Alt)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
+	tt.HoldModifiers(0)
 	tt.Frame()
-	tt.Move(1100, 700)
+	tt.MoveTo(ui.Point{X: 1100, Y: 700})
 	tt.Advance(2 * time.Second)
 	tt.Frame()
 	if !tt.HasText("Open Data") {
 		t.Fatalf("no card from Alt+click: %q", tt.Texts())
 	}
-	if n := a.nav.tree.Item(a.nav.row); n.name != "orders" || a.current.tabs().Len() != 1 {
-		t.Fatalf("Alt+click chose %q, %d tabs", n.name, a.current.tabs().Len())
+	if n := a.nav.tree.sel.Peek(); n.name != "orders" || a.focusedWindow().tabs().Len() != 1 {
+		t.Fatalf("Alt+click chose %q, %d tabs", n.name, a.focusedWindow().tabs().Len())
 	}
 }
 
@@ -92,14 +94,14 @@ func TestSidebarClickWithCards(t *testing.T) {
 	t.Parallel()
 	a := newBareApp(t)
 	p, _ := a.addProject(newProjectDir(t, "acme"))
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	a.openSampleIn(p)
-	testutil.WaitFor(t, tt, "the sample", func() bool { return a.current.tabs().Len() == 1 })
+	testutil.WaitFor(t, tt, "the sample", func() bool { return a.focusedWindow().tabs().Len() == 1 })
 	testutil.WaitFor(t, tt, "the tables", func() bool { return tt.HasText("customers") })
 	r, _ := tt.Find("orders")
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Frame()
-	if n := a.nav.tree.Item(a.nav.row); n.name != "orders" {
+	if n := a.nav.tree.sel.Peek(); n.name != "orders" {
 		t.Fatalf("the click chose %q", n.name)
 	}
 }
@@ -110,9 +112,9 @@ func TestGridCellCardAltClick(t *testing.T) {
 	t.Parallel()
 	a := newBareApp(t)
 	p, _ := a.addProject(newProjectDir(t, "acme"))
-	tt := testutil.NewTester(a.view, 1300, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1300, 800)
 	a.openSampleIn(p)
-	testutil.WaitFor(t, tt, "the sample", func() bool { return a.current.tabs().Len() == 1 })
+	testutil.WaitFor(t, tt, "the sample", func() bool { return a.focusedWindow().tabs().Len() == 1 })
 	testutil.WaitFor(t, tt, "the tables", func() bool { return tt.HasText("customers") })
 	if err := tt.RightClick("orders"); err != nil {
 		t.Fatal(err)
@@ -130,7 +132,9 @@ func TestGridCellCardAltClick(t *testing.T) {
 	for _, c := range []struct{ header, card string }{{"customer_id", "Open Row"}, {"ordered_at", "Relative"}} {
 		h, _ := tt.Find(c.header)
 		// Near the cell's left edge, in its padding.
-		tt.ClickAtWith(ui.Alt, h.X+3, h.Y+h.H+15)
+		tt.HoldModifiers(ui.Alt)
+		tt.ClickAt(ui.Point{X: h.X + 3, Y: h.Y + h.H + 15})
+		tt.HoldModifiers(0)
 		tt.Frame()
 		tt.Frame()
 		if !tt.HasText(c.card) {

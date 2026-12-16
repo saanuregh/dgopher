@@ -40,10 +40,12 @@ func TestRouteTicksStages(t *testing.T) {
 	f.cfg.Name, f.cfg.Host, f.envChosen = "billing", "localhost", true
 	f.cfg.SSH = db.SSHConfig{Enabled: true, Host: "bastion.example.com", User: "deploy"}
 	f.proxy, f.cfg.Proxy.Host, f.proxyPort = 1, "proxy.example.com", "1080"
+	f.sync()
 	tt.Frame()
 	t0 := time.Now()
 	f.testing, f.testStage = true, db.StageSSH
 	f.testStarted = map[db.ConnectStage]time.Time{db.StageSecrets: t0, db.StageProxy: t0, db.StageSSH: t0.Add(42 * time.Millisecond)}
+	f.bump()
 	tt.Advance(time.Second)
 	testutil.Snapshot(t, tt, "connection-route-testing")
 	if !hopShows(tt, "SOCKS5 proxy", "passed") || !tt.HasText("42 ms") || !hopShows(tt, "SSH tunnel", "running") ||
@@ -54,6 +56,7 @@ func TestRouteTicksStages(t *testing.T) {
 	f.testStarted[db.StageServer] = t0.Add(126 * time.Millisecond)
 	f.testStarted[db.StageDone] = t0.Add(254 * time.Millisecond)
 	f.testEnded = t0.Add(260 * time.Millisecond)
+	f.bump()
 	tt.Frame()
 	for title, took := range map[string]string{"SOCKS5 proxy": "42 ms", "SSH tunnel": "84 ms", "Server and sign in": "128 ms"} {
 		if !hopShows(tt, title, "passed") || !tt.HasText(took) {
@@ -72,6 +75,7 @@ func TestRouteTicksStages(t *testing.T) {
 	}
 	f.chooseEngine("SQLite")
 	f.cfg.Database = file
+	f.sync()
 	tt.Frame()
 	if err := tt.Click("Test Connection"); err != nil {
 		t.Fatal(err)
@@ -102,6 +106,7 @@ func TestRouteShowsFailedHop(t *testing.T) {
 		f.cfg.SSH = db.SSHConfig{Enabled: true, Host: s.Host, User: "deploy", Password: "wrong"}
 		f.initSSHChips()
 		f.sshPort = strconv.Itoa(s.Port)
+		f.sync()
 		tt.Frame()
 		if err := tt.Click("Test Connection"); err != nil {
 			t.Fatal(err)
@@ -122,6 +127,7 @@ func TestRouteShowsFailedHop(t *testing.T) {
 			t.Fatalf("Show Field: %q", tt.Texts())
 		}
 		f.cfg.SSH.User = "deploy2"
+		f.sync()
 		tt.Frame()
 		if tt.HasText("The SSH server refused this password") || !hopShows(tt, "SSH tunnel", "not tested") || !tt.HasText("Not tested since the last change") {
 			t.Fatalf("after a change: %q", tt.Texts())
@@ -134,6 +140,7 @@ func TestRouteShowsFailedHop(t *testing.T) {
 		f.cfg.Name, f.cfg.Host, f.envChosen = "c", "localhost", true
 		f.proxy, f.cfg.Proxy.Host, f.proxyPort = 1, proxy.Host, strconv.Itoa(proxy.Port)
 		f.cfg.Proxy.User, f.cfg.Proxy.Password = "me", "wrong"
+		f.sync()
 		tt.Frame()
 		if err := tt.Click("Test Connection"); err != nil {
 			t.Fatal(err)
@@ -148,6 +155,7 @@ func TestRouteShowsFailedHop(t *testing.T) {
 		a := newTestApp(t)
 		tt, f := openSheet(t, a, 1200, 840, nil)
 		f.cfg.Name, f.cfg.User, f.envChosen = "c", "app", true
+		f.sync()
 		tt.Frame()
 		failTest(f, &pgconn.PgError{Severity: "FATAL", Code: "28P01", Message: `password authentication failed for user "app"`})
 		tt.Frame()
@@ -163,6 +171,7 @@ func failTest(f *connForm, err error) {
 	f.testStarted = map[db.ConnectStage]time.Time{db.StageSecrets: time.Now(), db.HopOf(err): time.Now()}
 	f.testEnded = time.Now()
 	f.seenInputs = fmt.Sprint(f.inputs())
+	f.bump()
 }
 
 // Show Field, and F6, focus the field a failure's cause points at, open
@@ -200,6 +209,7 @@ func TestShowFieldFocuses(t *testing.T) {
 				c.set(f)
 				f.initSSHChips()
 			}
+			f.sync()
 			tt.Frame()
 			failTest(f, c.err)
 			tt.Frame()
@@ -223,10 +233,12 @@ func TestEngineMismatchOnRoute(t *testing.T) {
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Name, f.cfg.Host, f.envChosen = "Ledger", "localhost", true
+	f.sync()
 	tt.Frame()
 	f.testOK, f.testResult, f.testServer = true, "Connected to CockroachDB 24.1 in 96ms, but the connection is set to PostgreSQL.", identifiedServer{engine: db.CockroachDB, version: "24.1.3"}
 	f.testEnded = time.Now()
 	f.seenInputs = fmt.Sprint(f.inputs())
+	f.bump()
 	tt.Advance(time.Second)
 	testutil.Snapshot(t, tt, "connection-route-mismatch")
 	if !tt.HasText("It is CockroachDB 24.1, not PostgreSQL.") {
@@ -251,6 +263,7 @@ func TestNarrowWindowResultLine(t *testing.T) {
 	f.cfg.Name, f.envChosen = "Billing", true
 	f.cfg.SSH = db.SSHConfig{Enabled: true, Host: "bastion.example.com", User: "deploy", KeyPath: "~/.ssh/id_ed25519"}
 	f.initSSHChips()
+	f.sync()
 	tt.Frame()
 	failTest(f, errors.New("ssh: unable to authenticate, attempted methods [none publickey], no supported methods remain"))
 	tt.Frame()
@@ -262,16 +275,18 @@ func TestNarrowWindowResultLine(t *testing.T) {
 	}
 	f.cfg.SSH = db.SSHConfig{}
 	f.cfg.Host = "billing-db"
+	f.sync()
 	tt.Frame()
 	f.testOK, f.testResult, f.testEnded = true, "Connected to PostgreSQL 17.2 in 212ms", time.Now()
 	f.seenInputs = fmt.Sprint(f.inputs())
-	tt.SetSize(700, 700)
+	f.bump()
+	tt.Resize(700, 700)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-narrowest-ok")
 	if !tt.HasText("Connected to PostgreSQL 17.2 in 212ms") {
 		t.Fatalf("narrow success: %q", tt.Texts())
 	}
-	tt.SetSize(1200, 840)
+	tt.Resize(1200, 840)
 	failTest(f, errors.New("dial tcp: lookup billing-db: no such host"))
 	tt.Frame()
 	if _, ok := tt.Find("Server and sign in: dial tcp: lookup billing-db: no such host"); ok {
@@ -293,6 +308,7 @@ func TestTlsMarkAfterPass(t *testing.T) {
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Name, f.envChosen, f.tls = "c", true, tlsLabels[db.TLSVerifyFull]
+	f.sync()
 	tt.Frame()
 	if !tt.HasText("TLS will verify") {
 		t.Fatalf("before: %q", tt.Texts())
@@ -303,10 +319,12 @@ func TestTlsMarkAfterPass(t *testing.T) {
 		want  string
 	}{{db.TLSVerifyFull, "TLS", "TLS verified"}, {db.TLSRequire, "TLS", "TLS on"}, {db.TLSPrefer, "no TLS", "no TLS"}} {
 		f.tls = tlsLabels[c.mode]
+		f.sync()
 		tt.Frame()
 		f.testOK, f.testResult, f.testTLS, f.testEnded = true, "Connected to PostgreSQL 17.2 in 4ms", c.state, time.Now()
 		f.testStarted = map[db.ConnectStage]time.Time{db.StageServer: time.Now()}
 		f.seenInputs = fmt.Sprint(f.inputs())
+		f.bump()
 		tt.Frame()
 		if !tt.HasText(c.want) || tt.HasText(tlsNote(routeHop{tls: c.mode})) {
 			t.Errorf("%s with %s: %q", c.mode, c.state, tt.Texts())
@@ -319,7 +337,7 @@ func TestTlsMarkAfterPass(t *testing.T) {
 // sheetButton reports whether the connection sheet shows a button named
 // name: the status bar's own, behind it, does not count.
 func sheetButton(tt *ui.Tester, name string) bool {
-	sheet, ok := tt.Access("Connection")
+	sheet, ok := tt.AccessNamed("Connection")
 	if !ok {
 		return false
 	}
@@ -370,18 +388,19 @@ func TestSaveAndConnectStaysOpen(t *testing.T) {
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Name, f.cfg.Host, f.port, f.envChosen = "Billing", "127.0.0.1", strconv.Itoa(listenAndHold(t)), true
 	f.tls = tlsLabels[db.TLSDisable]
+	f.sync()
 	tt.Frame()
 	if err := tt.Click("Save and Connect"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	f = a.dialogSlots.connForm
-	if len(a.conns) != 1 || f == nil || !f.open || f.editing != a.conns[0] || f.id != "billing" {
+	f = a.dialogSlots.connForm.Peek()
+	if len(a.conns) != 1 || f == nil || !f.open.Peek() || f.editing != a.conns[0] || f.id != "billing" {
 		t.Fatalf("not saved in place: %d conns, form %+v", len(a.conns), f)
 	}
 	testutil.WaitFor(t, tt, "the server stage", func() bool { return f.testStage == db.StageServer })
 	testutil.Snapshot(t, tt, "connection-route-saved-connecting")
-	button, _ := tt.Access("Connecting…")
+	button, _ := tt.AccessNamed("Connecting…")
 	if !tt.HasText("Saved. Connecting…") || !button.Disabled || !sheetButton(tt, "Close") || sheetButton(tt, "Cancel") {
 		t.Fatalf("connecting: disabled %v: %q", button.Disabled, tt.Texts())
 	}
@@ -389,8 +408,8 @@ func TestSaveAndConnectStaysOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.dialogSlots.connForm != nil || a.conns[0].Status != connection.StatusConnecting {
-		t.Fatalf("closing: form %v, status %v", a.dialogSlots.connForm != nil, a.conns[0].Status)
+	if a.dialogSlots.connForm.Peek() != nil || a.conns[0].Status != connection.StatusConnecting {
+		t.Fatalf("closing: form %v, status %v", a.dialogSlots.connForm.Peek() != nil, a.conns[0].Status)
 	}
 	a.CancelConnect(a.conns[0])
 }
@@ -407,11 +426,12 @@ func TestSaveAndConnectClosesWhenConnected(t *testing.T) {
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.chooseEngine("SQLite")
 	f.cfg.Name, f.cfg.Database = "shop", file
+	f.sync()
 	tt.Frame()
 	if err := tt.Click("Save and Connect"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the connect", func() bool { return a.dialogSlots.connForm == nil })
+	testutil.WaitFor(t, tt, "the connect", func() bool { return a.dialogSlots.connForm.Peek() == nil })
 	if cn := a.conns[0]; cn.Status != connection.StatusConnected || !a.nav.isOpen(navNode{kind: nodeConn, conn: cn.Config.ID}) {
 		t.Fatalf("status %v", cn.Status)
 	}
@@ -432,6 +452,7 @@ func TestSaveAndConnectFailureStays(t *testing.T) {
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Name, f.cfg.Host, f.port, f.envChosen = "Billing", "127.0.0.1", strconv.Itoa(port), true
 	f.tls = tlsLabels[db.TLSDisable]
+	f.sync()
 	tt.Frame()
 	if err := tt.Click("Save and Connect"); err != nil {
 		t.Fatal(err)
@@ -440,8 +461,8 @@ func TestSaveAndConnectFailureStays(t *testing.T) {
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-route-saved-failed")
-	f = a.dialogSlots.connForm
-	if f == nil || !f.open || !tt.HasText("Saved, but not connected") || !hopShows(tt, "Server and sign in", "failed") ||
+	f = a.dialogSlots.connForm.Peek()
+	if f == nil || !f.open.Peek() || !tt.HasText("Saved, but not connected") || !hopShows(tt, "Server and sign in", "failed") ||
 		!tt.HasText(db.ProblemRefused.Hint()) || !tt.HasText("Save and Connect") || !tt.HasText("Close") {
 		t.Fatalf("after the failure: %q", tt.Texts())
 	}
@@ -482,6 +503,7 @@ func TestLateTestResultDroppedAfterChange(t *testing.T) {
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Name, f.cfg.Host, f.port, f.envChosen = "c", "127.0.0.1", strconv.Itoa(listenAndHold(t)), true
 	f.tls = tlsLabels[db.TLSDisable]
+	f.sync()
 	tt.Frame()
 	f.testConnection(a)
 	tt.Frame()
@@ -502,12 +524,14 @@ func TestLateTestResultDroppedAfterChange(t *testing.T) {
 
 	f.chooseEngine("PostgreSQL")
 	f.port = strconv.Itoa(listenAndHold(t))
+	f.sync()
 	tt.Frame()
 	f.saveConnForm(a, true)
 	tt.Frame()
-	g := a.dialogSlots.connForm
+	g := a.dialogSlots.connForm.Peek()
 	cn := a.conns[0]
 	g.cfg.Name = "changed"
+	g.sync()
 	tt.Frame()
 	a.CancelConnect(cn)
 	tt.Frame()
@@ -521,9 +545,10 @@ func TestLateTestResultDroppedAfterChange(t *testing.T) {
 func TestConnFormTestErrorInFull(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 900)
 	f := formWith(t, a)
 	f.testResult, f.testOK = "dial tcp: refused\n\nthe second line says why", false
+	f.bump()
 	tt.Frame()
 	if !tt.HasText("the second line says why") && !strings.Contains(strings.Join(tt.Texts(), "\n"), "the second line says why") {
 		t.Fatalf("the full error is not shown: %q", tt.Texts())
@@ -536,16 +561,17 @@ func TestConnFormTestErrorInFull(t *testing.T) {
 func TestConnectionTestShowsProgressAndFailure(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 900)
 	f := formWith(t, a)
 	tt.Frame()
 	tt.Advance(time.Second) // the dialog has come in
 	tt.Frame()
-	before, _ := tt.Access("Test Connection")
+	before, _ := tt.AccessNamed("Test Connection")
 	f.testing = true
+	f.bump()
 	tt.Frame()
 	tt.Advance(time.Second) // the label done changing
-	during, ok := tt.Access("Stop")
+	during, ok := tt.AccessNamed("Stop")
 	if !ok || !tt.HasText("Reading the saved passwords…") {
 		t.Fatalf("a running test shows %q", tt.Texts())
 	}
@@ -556,10 +582,12 @@ func TestConnectionTestShowsProgressAndFailure(t *testing.T) {
 		t.Errorf("while testing Stop is disabled %v, focusable %v", during.Disabled, during.Focusable)
 	}
 	f.testing = false
-	tt.SetSize(900, 700)
+	f.bump()
+	tt.Resize(900, 700)
 	tt.Frame()
 	cancel, _ := tt.Find("Cancel")
 	f.testResult, f.testOK = "dial tcp: refused", false
+	f.bump()
 	tt.Frame()
 	why, ok := tt.Find("dial tcp: refused")
 	after, _ := tt.Find("Cancel")

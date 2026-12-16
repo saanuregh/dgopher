@@ -22,8 +22,14 @@ type FakeHost struct {
 }
 
 func NewFakeHost(t host.TB) *FakeHost {
+	if tt, ok := t.(interface {
+		Name() string
+		Cleanup(func())
+	}); ok {
+		ui.TakeTurn(tt)
+	}
 	h := &FakeHost{FakeHost: hosttest.NewFakeHost(t)}
-	h.Overlay = func(c *ui.Context) { OverlaysView(h, c) }
+	h.Overlay = func() { OverlaysView(h) }
 	return h
 }
 
@@ -44,7 +50,7 @@ func designHost(t *testing.T) (*FakeHost, *ui.Tester, *connection.Conn) {
 	file := filepath.Join(t.TempDir(), "x.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(a.View, 1300, 800)
+	tt := testutil.NewTester(t, a.View, 1300, 800)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, q := range []string{`CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT, price TEXT)`,
