@@ -85,6 +85,9 @@ func stillConnectedWall(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn
 // disconnects an unheld connection without sleeping.
 func advanceIdle(t *testing.T, tt *ui.Tester, cn *connection.Conn, limit time.Duration) {
 	t.Helper()
+	// Wait for any background catalog read (which holds the connection) to
+	// settle before advancing virtual time past the idle limit.
+	testutil.WaitFor(t, tt, "catalog reads to finish", func() bool { return len(cn.Loading) == 0 })
 	tt.Advance(limit + time.Second)
 	tt.Frame()
 	if cn.Status != connection.StatusIdle {
