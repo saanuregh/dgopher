@@ -258,9 +258,9 @@ func (e *Editor) Focus() {
 	e.WantFocus = true
 }
 
-// SetFontSize updates the editor's font size and refreshes its view.
+// SetFontSize updates the editor's font size and family and refreshes its view.
 func (e *Editor) SetFontSize(size float32) {
-	if size == e.fontSize && e.State.Font.Size == size {
+	if size == e.fontSize && e.State.Font.Size == size && e.State.Font.Family == widgets.MonoFont {
 		return
 	}
 	e.fontSize = size

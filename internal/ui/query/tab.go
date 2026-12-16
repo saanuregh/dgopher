@@ -519,15 +519,27 @@ func (q *Tab) Shown() {
 	}
 }
 
-// SyncSettings applies updated user settings (editor font size, Vim mode,
-// statement split rules) to the tab and its editors.
+// SyncSettings applies updated user settings (editor font size/family, Vim
+// mode, statement split rules, grid font/masking) to the tab, its editors,
+// and its result grids.
 func (q *Tab) SyncSettings() {
 	size := q.a.Settings().EditorFont
 	q.script.SetFontSize(size)
+	syncResults := func(rs []*result) {
+		for _, r := range rs {
+			if r.view != nil {
+				r.view.SyncSettings()
+			}
+		}
+	}
+	syncResults(q.results)
 	if q.nb != nil {
 		for _, cl := range q.nb.cells {
 			if cl.ed != nil {
 				cl.ed.SetFontSize(size)
+			}
+			if cl.set != nil {
+				syncResults(cl.set.results)
 			}
 		}
 	}

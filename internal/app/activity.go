@@ -145,6 +145,11 @@ func (t *activityTab) showPage(i int) {
 	t.refresh()
 }
 
+// SyncSettings refreshes the activity grid when grid font or format settings change.
+func (t *activityTab) SyncSettings() {
+	t.grid.Refresh(&t.src)
+}
+
 // redisActivity reads the server's INFO and its clients.
 func redisActivity(ctx context.Context, kv *db.KV) (map[string]string, dataview.Source, error) {
 	var src dataview.Source

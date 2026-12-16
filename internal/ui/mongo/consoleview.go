@@ -51,6 +51,11 @@ func (t *ConsoleTab) View() {
 	})
 }
 
+// SyncSettings applies updated editor font settings to the console editor.
+func (t *ConsoleTab) SyncSettings() {
+	t.Editor.SetFontSize(t.a.Settings().EditorFont)
+}
+
 // syncRunLines puts a ▶ before each statement of the text, found again
 // only when the text changes.
 func (t *ConsoleTab) syncRunLines() {

@@ -500,6 +500,13 @@ func (t *TableTab) ddlView(a Host) {
 	})
 }
 
+// SyncSettings applies updated user settings to the table's grid and DDL view.
+func (t *TableTab) SyncSettings() {
+	t.view.SyncSettings()
+	t.ddlArea.FontSize = t.a.Settings().EditorFont
+	t.ddlArea.Refresh()
+}
+
 // editBlocked says why the structure cannot be changed now, "" when it
 // can.
 func (t *TableTab) editBlocked() string {

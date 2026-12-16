@@ -3,9 +3,11 @@ package app
 import (
 	"dgopher/internal/audit"
 	"dgopher/internal/connection"
+	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/query"
+	"dgopher/internal/ui/widgets"
 	"slices"
 	"testing"
 	"time"
@@ -148,5 +150,38 @@ func TestSettingsAuditRetentionAppliedOnClose(t *testing.T) {
 	}
 	if a.settings.AuditRetentionDays != 14 {
 		t.Fatalf("custom retention overwritten: %d", a.settings.AuditRetentionDays)
+	}
+}
+
+// Live settings changes update already-open grids (ShowSensitive masking) and
+// SQL editors (EditorFontFamily under the default "system" theme).
+func TestLiveSettingsSyncOpenTabs(t *testing.T) {
+	a, tt, cn, _ := liteApp(t, db.Development)
+	if _, err := cn.DB().SQL.Exec(`CREATE TABLE secrets (id INTEGER PRIMARY KEY, password TEXT); INSERT INTO secrets VALUES (1, 's3cret-val')`); err != nil {
+		t.Fatal(err)
+	}
+	a.settings.ShowSensitive = true
+	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "secrets", Kind: db.KindTable}, dataview.PageData)
+	testutil.WaitFor(t, tt, "unmasked secret row", func() bool { return tt.HasText("s3cret-val") })
+
+	// Toggling ShowSensitive masks the already-open table grid without reloading.
+	a.settings.ShowSensitive = false
+	a.notifySettingsChanged()
+	tt.Frame()
+	if tt.HasText("s3cret-val") || !tt.HasText(dataview.MaskedText) {
+		t.Fatalf("open grid did not mask sensitive column on live ShowSensitive toggle: %q", tt.Texts())
+	}
+
+	// Changing EditorFontFamily under the default "system" theme updates an
+	// already-open SQL editor even when EditorFont size is unchanged.
+	q := newAppEditor(t, a, tt, cn, "SELECT 1;")
+	tt.Frame()
+	prevMono := widgets.MonoFont
+	t.Cleanup(func() { widgets.MonoFont = prevMono })
+	widgets.MonoFont = "JetBrains Mono"
+	a.notifySettingsChanged()
+	tt.Frame()
+	if got := q.Editor.State.Font.Family; got != "JetBrains Mono" {
+		t.Fatalf("open editor font family = %q, want %q", got, "JetBrains Mono")
 	}
 }

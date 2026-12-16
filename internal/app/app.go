@@ -309,15 +309,22 @@ func (a *App) SaveSettings() {
 	if err := a.st.SaveJSON("settings.json", a.settings); err != nil {
 		log.Println("settings:", err)
 	}
+	if a.activeWakeCtx() != nil {
+		a.syncTabsSettings()
+	}
 }
 
 // notifySettingsChanged updates reactive theme, hover-card, and tab readers
 // after a.settings changes live.
 func (a *App) notifySettingsChanged() {
 	a.settingsVer.Set(a.settingsVer.Peek() + 1)
+	a.syncTabsSettings()
+}
+
+func (a *App) syncTabsSettings() {
 	for _, t := range a.everyTab() {
-		if q, ok := t.(*query.Tab); ok {
-			q.SyncSettings()
+		if s, ok := t.(interface{ SyncSettings() }); ok {
+			s.SyncSettings()
 		}
 	}
 }

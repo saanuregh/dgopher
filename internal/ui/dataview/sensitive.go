@@ -90,6 +90,13 @@ func (v *Viewer) maskColumns() {
 	v.maskChosenCache = maps.Clone(v.maskChosen)
 }
 
+// SyncSettings refreshes column masking and grid appearance after user
+// settings (ShowSensitive, GridFont, ViewFormat) change live.
+func (v *Viewer) SyncSettings() {
+	v.maskColumns()
+	v.grid.bumpEdit()
+}
+
 // MaskedColumns says which columns of a table hide their values, as its
 // grid first hides them: those the project hides for the table, and those
 // that look sensitive unless the settings show them.
