@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -40,7 +41,9 @@ func (v *Viewer) refresh() {
 // once they are applied or discarded and the rows read again.
 func (v *Viewer) FetchAll() {
 	if v.grid.edits.count() == 0 {
-		v.fetchingAll, v.fetchStarted = true, time.Now()
+		v.fetchingAll = true
+		v.fetchStarted.Set(v.a.Now())
+		v.bump()
 		v.fetchMore()
 		return
 	}
@@ -54,7 +57,11 @@ func (v *Viewer) FetchAll() {
 // stay, and the cursor reads on when asked. Its context is the rows'
 // own, which ending would end the query, and on PostgreSQL the
 // transaction it runs in.
-func (v *Viewer) stopFetchAll() { v.fetchingAll, v.allAfterRead = false, false }
+func (v *Viewer) stopFetchAll() {
+	v.fetchingAll, v.allAfterRead = false, false
+	v.fetchStarted.Set(time.Time{})
+	v.bump()
+}
 
 // countStopRefusal says why a count cannot be stopped, "" when it can: on
 // DuckDB's one connection, ending its statement aborts the transaction
@@ -98,7 +105,7 @@ func (v *Viewer) selectSQL() string {
 		}
 		order = append(order, o)
 	}
-	for _, k := range sortKeys(v.grid.sort, len(v.src.Cols)) {
+	for _, k := range sortKeys(v.grid.sortSig.Peek(), len(v.src.Cols)) {
 		idx, _ := strconv.Atoi(k.Column)
 		if v.sharedName(idx) {
 			continue // the server could not tell which column
@@ -140,18 +147,23 @@ func (v *Viewer) reload() {
 	if err := v.checkFilter(v.where); err != nil {
 		v.err, v.errHint = "Filter: "+err.Error(), ""
 		v.allAfterRead = false
+		v.bump()
 		v.runAfterRead()
 		return
 	}
 	if why := v.sessionBusy(); why != "" {
 		v.a.ShowError("The rows were not read again", why)
 		v.allAfterRead = false
+		v.bump()
 		v.runAfterRead()
 		return
 	}
-	v.loading, v.err, v.errHint, v.loadStarted = true, "", "", time.Now()
+	v.loading, v.err, v.errHint = true, "", ""
+	v.loadStarted.Set(v.a.Now())
 	v.fetchingAll = false
-	v.sortRead = v.grid.sort
+	v.fetchStarted.Set(time.Time{})
+	v.sortRead = slices.Clone(v.grid.sortSig.Peek())
+	v.bump()
 	query := v.selectSQL()
 	args := v.source.Args
 	pageSize := v.a.Settings().PageSize
@@ -164,7 +176,11 @@ func (v *Viewer) reload() {
 		adopt = v.source.AdoptSession()
 	}
 	go func() {
-		defer host.RecoverBackground(v.a.Post, v.a.ShowReport, func() { v.loading = false })
+		defer host.RecoverBackground(v.a.Post, v.a.ShowReport, func() {
+			v.loading = false
+			v.loadStarted.Set(time.Time{})
+			v.bump()
+		})
 		closeOld()
 		start := time.Now()
 		var err error
@@ -172,7 +188,11 @@ func (v *Viewer) reload() {
 			if sess, err = connection.OpenSession(ctx, pool, database); err == nil {
 				if adopt != nil && !adopt(sess) {
 					cancel()
-					v.a.Post(func() { v.loading = false })
+					v.a.Post(func() {
+						v.loading = false
+						v.loadStarted.Set(time.Time{})
+						v.bump()
+					})
 					return
 				}
 			}
@@ -193,6 +213,7 @@ func (v *Viewer) reload() {
 		}
 		v.a.Post(func() {
 			v.loading = false
+			v.loadStarted.Set(time.Time{})
 			if v.released {
 				if c != nil {
 					go func() {
@@ -216,22 +237,39 @@ func (v *Viewer) reload() {
 			if err != nil {
 				v.err, v.errHint = err.Error(), db.ClassifyConnectError(err).Hint()
 				v.allAfterRead = false
+				v.bump()
 				return
 			}
-			// The same rows read again: their order and their hidden and
-			// pinned columns stay.
-			sortBefore, hidden, pinned := v.grid.sort, v.grid.hidden, v.grid.pinned
+			// The same rows read again: their order, column layout, and hidden
+			// and pinned columns stay.
+			sortBefore := slices.Clone(v.grid.sortSig.Peek())
+			colLayout := v.grid.colLayout.Peek()
+			hidden, pinned := v.grid.hidden, v.grid.pinned
 			kept := v.keepSelection()
 			v.grid.reset()
-			v.grid.sort, v.grid.hidden, v.grid.pinned = sortBefore, hidden, pinned
+			v.sortRead = sortBefore
+			v.grid.sortSig.Set(sortBefore)
+			v.grid.colLayout.Set(colLayout)
+			v.grid.hidden, v.grid.pinned = hidden, pinned
 			v.grid.edits.clear()
 			v.cursor, v.src.Cols, v.src.Rows, v.done, v.truncated = c, c.Columns, rows, c.Done(), false
 			v.bindColumns()
+			v.grid.normalizeLayoutOrder(len(v.src.Cols))
+			v.grid.bumpSchema()
 			v.restoreSelection(kept)
 			v.applyRestored()
+			if s := v.chartAsked; s != nil && len(v.src.Cols) > 0 {
+				v.chart.Use(*s, &v.src)
+				v.chartAsked = nil
+			}
+			v.grid.Refresh(&v.src)
+			v.chart.Refresh(&v.src)
+			v.bump()
 			if v.allAfterRead {
 				v.allAfterRead = false
-				v.fetchingAll, v.fetchStarted = true, time.Now()
+				v.fetchingAll = true
+				v.fetchStarted.Set(v.a.Now())
+				v.bump()
 				v.fetchMore()
 			}
 		})
@@ -259,8 +297,15 @@ func (v *Viewer) runAfterRead() {
 func (v *Viewer) Adopt(c *db.Cursor, rows [][]any, done bool, elapsed time.Duration, stop context.CancelFunc) {
 	v.cursor, v.cancel = c, stop
 	v.src.Cols, v.src.Rows, v.done, v.elapsed = c.Columns, rows, done, elapsed
-	v.sortRead = v.grid.sort
+	v.sortRead = slices.Clone(v.grid.sortSig.Peek())
 	v.bindColumns()
+	if s := v.chartAsked; s != nil && len(v.src.Cols) > 0 {
+		v.chart.Use(*s, &v.src)
+		v.chartAsked = nil
+	}
+	v.grid.Refresh(&v.src)
+	v.chart.Refresh(&v.src)
+	v.bump()
 }
 
 // CutShort ends the rows where they are: a later statement of the session
@@ -270,6 +315,7 @@ func (v *Viewer) Adopt(c *db.Cursor, rows [][]any, done bool, elapsed time.Durat
 func (v *Viewer) CutShort() (closeCursor func()) {
 	if !v.done {
 		v.done, v.truncated = true, true
+		v.bump()
 	}
 	return v.closer()
 }
@@ -309,15 +355,23 @@ func (v *Viewer) closer() func() {
 func (v *Viewer) fetchMore() {
 	// New rows are numbered after the rows read: no page may come between
 	// while they or an edit are pending.
-	if v.released || v.done || v.loading || v.cursor == nil || len(v.src.Rows) >= db.MaxRows || v.grid.edits.count() > 0 || v.grid.editing != nil {
-		v.fetchingAll = false
+	if v.released || v.done || v.loading || v.cursor == nil || len(v.src.Rows) >= db.MaxRows || v.grid.edits.count() > 0 || v.grid.editing.Peek() != nil {
+		if v.fetchingAll {
+			v.fetchingAll = false
+			v.fetchStarted.Set(time.Time{})
+			v.bump()
+		}
 		return
 	}
 	v.loading = true
+	v.bump()
 	c := v.cursor
 	n := min(v.a.Settings().PageSize, db.MaxRows-len(v.src.Rows))
 	go func() {
-		defer host.RecoverBackground(v.a.Post, v.a.ShowReport, func() { v.loading = false })
+		defer host.RecoverBackground(v.a.Post, v.a.ShowReport, func() {
+			v.loading = false
+			v.bump()
+		})
 		rows, err := c.Fetch(n)
 		done := c.Done()
 		v.a.Post(func() {
@@ -331,10 +385,19 @@ func (v *Viewer) fetchMore() {
 			switch {
 			case errors.Is(err, db.ErrClosedEarly):
 				v.done, v.truncated, v.fetchingAll = true, true, false
+				v.fetchStarted.Set(time.Time{})
 			case err != nil:
 				v.err, v.errHint = err.Error(), db.ClassifyConnectError(err).Hint()
 				v.fetchingAll = false
+				v.fetchStarted.Set(time.Time{})
 			}
+			if v.done {
+				v.fetchingAll = false
+				v.fetchStarted.Set(time.Time{})
+			}
+			v.grid.Refresh(&v.src)
+			v.chart.Refresh(&v.src)
+			v.bump()
 			if v.fetchingAll {
 				v.fetchMore()
 			}
@@ -345,19 +408,25 @@ func (v *Viewer) fetchMore() {
 func (v *Viewer) countRows() {
 	if err := v.checkFilter(v.where); err != nil {
 		v.err, v.errHint = "Filter: "+err.Error(), ""
+		v.bump()
 		return
 	}
 	query := "SELECT COUNT(*) FROM " + v.from() + db.WhereClause(v.where)
-	v.counting, v.countStarted = true, time.Now()
+	v.counting = true
+	v.countStarted.Set(v.a.Now())
+	v.bump()
 	v.countStop = v.queryRows(query, v.source.Args, 1, func(_ []string, rows [][]any, err error) {
 		v.counting, v.countStop = false, nil
+		v.countStarted.Set(time.Time{})
 		if errors.Is(err, context.Canceled) {
+			v.bump()
 			return // stopped: Count is offered again
 		}
 		if err == nil && (len(rows) != 1 || len(rows[0]) != 1) {
 			err = errors.New("the count returned no value")
 		}
 		if err != nil {
+			v.bump()
 			r := widgets.ErrorReportOf("Could not count the rows", err)
 			r.Actions = []widgets.ErrorAction{{Label: "Retry", Run: v.countRows}}
 			v.a.ShowReport(r)
@@ -365,5 +434,6 @@ func (v *Viewer) countRows() {
 		}
 		v.count = 0
 		fmt.Sscan(db.Display(rows[0][0]), &v.count)
+		v.bump()
 	})
 }

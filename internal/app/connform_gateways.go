@@ -13,6 +13,7 @@ import (
 	"dgopher/internal/tsh"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -43,63 +44,69 @@ const teleportFirstPort = 16432
 
 // popoverLink is a small accent link that opens a popover, running
 // onOpen once as it opens.
-func popoverLink(c *ui.Context, label, tip string, open *bool, onOpen, body func()) {
-	link := widgets.RowButton(c, label, *open).Padding(1, 4).Tooltip(tip)
+func popoverLink(b *fieldBinder, label, tip string, open *bool, onOpen, body func()) {
+	openSig := bindValue(b, open, nil)
+	link := widgets.RowButton(label, openSig).Style(s.Padding(1, 4)).Tooltip(tip)
 	link.Children(func() {
-		ui.Text(c, label).FontSize(widgets.TextSmall).TextColor(c.Theme().Accent)
+		ui.Text(label).Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Accent))
 	})
-	if link.Clicked() && !*open {
-		*open = true
-		if onOpen != nil {
-			onOpen()
+	link.OnClick(func() {
+		if !openSig.Peek() {
+			if onOpen != nil {
+				onOpen()
+			}
+			openSig.Set(true)
 		}
-	}
-	ui.Popover(c, link, open, body)
+	})
+	ui.Popover(link, openSig, func(ui.Element) { body() })
 }
 
 // teleportLink opens the popover from the end of the Command's label.
-func (f *connForm) teleportLink(a *App, c *ui.Context) {
-	popoverLink(c, "tsh proxy db…", "Fill in a Teleport tunnel, tsh proxy db --tunnel", &f.teleport.open, func() {
+func (f *connForm) teleportLink(a *App) {
+	popoverLink(&f.bind, "tsh proxy db…", "Fill in a Teleport tunnel, tsh proxy db --tunnel", &f.teleport.open, func() {
 		f.teleport.freeLocal = freePortFrom(teleportFirstPort)
-	}, func() { f.teleportPopover(a, c) })
+		f.bump()
+	}, func() { f.teleportPopover(a) })
 }
 
 // teleportPopover asks for the database to reach through Teleport, shows
 // the command it makes and what else it changes, and writes it.
-func (f *connForm) teleportPopover(a *App, c *ui.Context) {
+func (f *connForm) teleportPopover(a *App) {
 	tp := &f.teleport
-	pal := widgets.PaletteOf(c)
-	ui.Column(c).Width(410).Padding(14).Gap(10).Children(func() {
-		ui.Text(c, "tsh proxy db").FontWeight(600)
-		fieldRow(c, span(6, popoverField(c, "Teleport proxy", "your tsh login's", &tp.proxy)), span(6, popoverField(c, "Cluster", "current", &tp.cluster)))
-		fieldRow(c, span(6, popoverField(c, "Database", "orders-prod", &tp.database)), span(6, popoverField(c, "Database user", "app", &tp.dbUser)))
-		fieldRow(c, span(8, popoverField(c, "Database name", "the user's default", &tp.dbName)),
-			span(4, popoverField(c, "Local port", strconv.Itoa(f.teleportPort()), &tp.local)))
-		ui.Text(c, f.teleportLine()).Font(widgets.MonoFont).FontSize(widgets.TextBody).Selectable()
-		ui.Text(c, f.teleportAlso()).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-		if f.cfg.SSH.Enabled {
-			ui.Text(c, "The SSH tunnel is on, so 127.0.0.1 would be the SSH server's, not this computer's. Turn the tunnel off.").
-				FontSize(widgets.TextSmall).TextColor(c.Theme().Warning)
-		}
-		ui.Row(c).Gap(8).Children(func() {
-			ui.Spacer(c)
-			if ui.Button(c, "Cancel").Clicked() {
+	ui.Column().Style(s.Width(410), s.Padding(14), s.Gap(10)).Children(func() {
+		ui.Text("tsh proxy db").Style(s.FontWeight(600))
+		fieldRow(span(6, popoverField(&f.bind, "Teleport proxy", "your tsh login's", &tp.proxy)), span(6, popoverField(&f.bind, "Cluster", "current", &tp.cluster)))
+		fieldRow(span(6, popoverField(&f.bind, "Database", "orders-prod", &tp.database)), span(6, popoverField(&f.bind, "Database user", "app", &tp.dbUser)))
+		fieldRow(span(8, popoverField(&f.bind, "Database name", "the user's default", &tp.dbName)),
+			span(4, popoverField(&f.bind, "Local port", func() string { _ = f.verSig().Get(); return strconv.Itoa(f.teleportPort()) }, &tp.local)))
+		ui.Text(func() string { _ = f.verSig().Get(); return f.teleportLine() }).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody)).Selectable()
+		ui.Text(func() string { _ = f.verSig().Get(); return f.teleportAlso() }).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+		ui.Show(func() bool { _ = f.verSig().Get(); return f.cfg.SSH.Enabled }, func() {
+			ui.Text("The SSH tunnel is on, so 127.0.0.1 would be the SSH server's, not this computer's. Turn the tunnel off.").
+				Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Warning))
+		})
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Spacer()
+			ui.Button("Cancel").OnClick(func() {
 				tp.open = false
+				f.sync()
+			})
+			whyFn := func() string {
+				_ = f.verSig().Get()
+				return widgets.When(strings.TrimSpace(tp.database) == "" || strings.TrimSpace(tp.dbUser) == "", "Name the database and its user.")
 			}
-			why := widgets.When(strings.TrimSpace(tp.database) == "" || strings.TrimSpace(tp.dbUser) == "", "Name the database and its user.")
-			write := widgets.Unavailable(ui.PrimaryButton(c, "Write Command"), why)
-			if why == "" && widgets.Activated(c, write) {
+			widgets.OnConfirmUnless(ui.PrimaryButton("Write Command"), whyFn, func() {
 				f.writeTeleport()
 				a.Toast("Wrote the command and set Server to 127.0.0.1:"+f.port, "Undo", f.undoTeleport)
-			}
+			})
 		})
 	})
 }
 
 // popoverField is a labelled text input for a fieldRow span.
-func popoverField(c *ui.Context, label, placeholder string, value *string) func() {
+func popoverField[P ui.StringValue](b *fieldBinder, label string, placeholder P, value *string) func() {
 	return func() {
-		ui.Field(c, label, func() { ui.TextInput(c, value).Placeholder(placeholder).Label(label) })
+		ui.Field(label, func() { ui.TextInput(bindValue(b, value, nil)).Placeholder(placeholder).Label(label) })
 	}
 }
 
@@ -153,6 +160,8 @@ func (f *connForm) writeTeleport() {
 	f.tls = tlsLabels[db.TLSDisable]
 	tp.open = false
 	f.focus = fieldBefore
+	f.sync()
+	f.bumpFocus()
 }
 
 // undoTeleport puts back what writeTeleport changed.
@@ -163,6 +172,7 @@ func (f *connForm) undoTeleport() {
 	}
 	f.cfg, f.runBefore, f.port, f.tls, f.readyWithinText = u.cfg, u.runBefore, u.port, u.tls, u.readyWithin
 	f.teleport.undo = nil
+	f.sync()
 }
 
 // teleportLoginNote is the line under Command while it is a Teleport
@@ -193,13 +203,14 @@ func (f *connForm) teleportLoginNote(a *App) string {
 				if err == nil {
 					tp.login = &login
 				}
+				f.bump()
 			}
 		})
 	}
 	if tp.loginFor != line || tp.login == nil {
 		return ""
 	}
-	return teleportLoginText(*tp.login, a.now)
+	return teleportLoginText(*tp.login, time.Now())
 }
 
 // teleportLoginText says who tsh is signed in as, and for how long.
@@ -247,39 +258,41 @@ type warpgateUndo struct {
 const warpgateSSHPort = 2222
 
 // warpgateLink opens the popover from the end of the Server heading.
-func (f *connForm) warpgateLink(a *App, c *ui.Context) {
-	popoverLink(c, "Warpgate…", "Fill in the settings to reach the server through Warpgate", &f.warpgate.open, nil, func() {
-		f.warpgatePopover(a, c)
+func (f *connForm) warpgateLink(a *App) {
+	popoverLink(&f.bind, "Warpgate…", "Fill in the settings to reach the server through Warpgate", &f.warpgate.open, nil, func() {
+		f.warpgatePopover(a)
 	})
 }
 
 // warpgatePopover asks for Warpgate's host, the user and the target, shows
 // what it sets, and writes it.
-func (f *connForm) warpgatePopover(a *App, c *ui.Context) {
+func (f *connForm) warpgatePopover(a *App) {
 	w := &f.warpgate
-	pal := widgets.PaletteOf(c)
 	engine := engineByLabel(f.engine)
-	ui.Column(c).Width(410).Padding(14).Gap(10).Children(func() {
-		ui.Text(c, "Warpgate").FontWeight(600)
-		fieldRow(c, span(12, popoverField(c, "Warpgate host", "warpgate.example.com", &w.host)))
-		fieldRow(c, span(6, popoverField(c, "Your Warpgate user", "alice", &w.user)), span(6, popoverField(c, "Target", "billing-prod", &w.target)))
-		ui.Text(c, f.warpgateLine()).Font(widgets.MonoFont).FontSize(widgets.TextBody).Selectable()
-		ui.Text(c, warpgateAlso(engine)).FontSize(widgets.TextSmall).TextColor(pal.Muted)
+	ui.Column().Style(s.Width(410), s.Padding(14), s.Gap(10)).Children(func() {
+		ui.Text("Warpgate").Style(s.FontWeight(600))
+		fieldRow(span(12, popoverField(&f.bind, "Warpgate host", "warpgate.example.com", &w.host)))
+		fieldRow(span(6, popoverField(&f.bind, "Your Warpgate user", "alice", &w.user)), span(6, popoverField(&f.bind, "Target", "billing-prod", &w.target)))
+		ui.Text(func() string { _ = f.verSig().Get(); return f.warpgateLine() }).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody)).Selectable()
+		ui.Text(warpgateAlso(engine)).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 		if warn := warpgateWarning(engine); warn != "" {
-			ui.Text(c, warn).FontSize(widgets.TextSmall).TextColor(c.Theme().Warning)
+			ui.Text(warn).Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Warning))
 		}
-		ui.Row(c).Gap(8).Children(func() {
-			ui.Spacer(c)
-			if ui.Button(c, "Cancel").Clicked() {
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Spacer()
+			ui.Button("Cancel").OnClick(func() {
 				w.open = false
+				f.sync()
+			})
+			whyFn := func() string {
+				_ = f.verSig().Get()
+				return widgets.When(strings.TrimSpace(w.host) == "" || strings.TrimSpace(w.user) == "" || strings.TrimSpace(w.target) == "",
+					"Name Warpgate's host, your user and the target.")
 			}
-			why := widgets.When(strings.TrimSpace(w.host) == "" || strings.TrimSpace(w.user) == "" || strings.TrimSpace(w.target) == "",
-				"Name Warpgate's host, your user and the target.")
-			write := widgets.Unavailable(ui.PrimaryButton(c, "Write Settings"), why)
-			if why == "" && widgets.Activated(c, write) {
+			widgets.OnConfirmUnless(ui.PrimaryButton("Write Settings"), whyFn, func() {
 				f.writeWarpgate()
 				a.Toast("Wrote the settings to reach "+strings.TrimSpace(w.target)+" through Warpgate", "Undo", f.undoWarpgate)
-			}
+			})
 		})
 	})
 }
@@ -355,6 +368,7 @@ func (f *connForm) writeWarpgate() {
 		f.cfg.SSH.Enabled, f.cfg.SSH.Host, f.sshPort, f.cfg.SSH.User = true, host, strconv.Itoa(warpgateSSHPort), f.warpgateUser(true)
 	}
 	w.open = false
+	f.sync()
 }
 
 // undoWarpgate puts back what writeWarpgate changed.
@@ -365,4 +379,5 @@ func (f *connForm) undoWarpgate() {
 	}
 	f.cfg, f.port, f.tls, f.keepAliveText, f.sshPort = u.cfg, u.port, u.tls, u.keepAlive, u.sshPort
 	f.warpgate.undo = nil
+	f.sync()
 }

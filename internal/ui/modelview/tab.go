@@ -6,19 +6,18 @@ package modelview
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
 	"dgopher/internal/connection"
 	"dgopher/internal/datamodel"
 	"dgopher/internal/db"
-	"dgopher/internal/lists"
 	"dgopher/internal/project"
 	"dgopher/internal/ui/designer"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -35,29 +34,29 @@ type Tab struct {
 	Path    string
 	m       *datamodel.Model
 	was     []byte // the file as read, which a save checks it still holds
-	err     string
+	title   *ui.Signal[string]
+	err     *ui.Signal[string]
 	// rev counts the changes of the model, by which work begun on it
 	// knows it is stale.
-	rev int
+	rev *ui.Signal[int]
 
-	tables ui.ListState
-	table  int
+	table *ui.Signal[int]
 
-	generating *generateForm
-	comparing  *compareForm
-	result     *comparison
+	generating *ui.Signal[*generateForm]
+	comparing  *ui.Signal[*compareForm]
+	result     *ui.Signal[*comparison]
 
 	// updating is set while the model is built from its source again.
-	updating      bool
+	updating      *ui.Signal[bool]
 	updateCancel  context.CancelFunc
 	updateGen     int
-	confirmUpdate bool
+	confirmUpdate *ui.Signal[bool]
 
 	// form designs a table of the model: the table at editing, or a new
 	// one at -1.
-	form        *designer.TableForm
-	editing     int
-	confirmDrop bool
+	form        *ui.Signal[*designer.TableForm]
+	editing     *ui.Signal[int]
+	confirmDrop *ui.Signal[bool]
 
 	closeCtx    context.Context
 	closeCancel context.CancelFunc
@@ -71,13 +70,34 @@ func Open(h Host, p *project.Project, path string) (*Tab, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Tab{h: h, Project: p, Path: path, m: m, was: was, editing: -1, closeCtx: ctx, closeCancel: cancel}, nil
+	return &Tab{
+		h:             h,
+		Project:       p,
+		Path:          path,
+		m:             m,
+		was:           was,
+		title:         ui.NewSignal(m.Name),
+		err:           ui.NewSignal(""),
+		rev:           ui.NewSignal(0),
+		table:         ui.NewSignal(0),
+		generating:    ui.NewSignal[*generateForm](nil),
+		comparing:     ui.NewSignal[*compareForm](nil),
+		result:        ui.NewSignal[*comparison](nil),
+		updating:      ui.NewSignal(false),
+		confirmUpdate: ui.NewSignal(false),
+		form:          ui.NewSignal[*designer.TableForm](nil),
+		editing:       ui.NewSignal(-1),
+		confirmDrop:   ui.NewSignal(false),
+		closeCtx:      ctx,
+		closeCancel:   cancel,
+	}, nil
 }
 
-func (t *Tab) Title() string { return t.m.Name }
+func (t *Tab) Title() string { return t.title.Get() }
 
 // Places are where the model is read from, its source; none without one.
 func (t *Tab) Places() []connection.Place {
+	t.rev.Get()
 	cn := t.source()
 	if cn == nil {
 		return nil
@@ -91,12 +111,14 @@ func (t *Tab) Icon() *ui.SVG { return widgets.IconSchema }
 func (t *Tab) Connection() *connection.Conn { return nil }
 
 func (t *Tab) CloseReason() string {
+	r := t.result.Get()
+	f := t.form.Get()
 	switch {
-	case t.result != nil && t.result.applying:
+	case r != nil && r.applying.Get():
 		return "A migration is running. Closing stops it."
-	case t.updating:
+	case t.updating.Get():
 		return "The model is updating from its source. Closing stops it."
-	case t.form != nil && t.form.Changed():
+	case f != nil && f.Changed():
 		return "The table's changes are not saved to the model. Closing discards them."
 	}
 	return ""
@@ -113,9 +135,9 @@ func (t *Tab) Close() {
 }
 
 func (t *Tab) cancelMigration() {
-	if t.result != nil && t.result.cancel != nil {
-		t.result.cancel()
-		t.result.cancel = nil
+	if r := t.result.Peek(); r != nil && r.cancel != nil {
+		r.cancel()
+		r.cancel = nil
 	}
 }
 
@@ -133,32 +155,38 @@ func (t *Tab) cancelUpdate() {
 		t.updateCancel()
 		t.updateCancel = nil
 	}
-	t.updating = false
+	t.updating.Set(false)
 }
 
 // resetState clears transient dialogs, forms, and comparisons after the
 // model's tables are replaced, cancelling any running migration first.
 func (t *Tab) resetState() {
 	t.cancelMigration()
-	t.result, t.form, t.comparing, t.generating = nil, nil, nil, nil
-	t.editing = -1
-	t.confirmDrop, t.confirmUpdate = false, false
+	t.result.Set(nil)
+	t.form.Set(nil)
+	t.comparing.Set(nil)
+	t.generating.Set(nil)
+	t.editing.Set(-1)
+	t.confirmDrop.Set(false)
+	t.confirmUpdate.Set(false)
 	t.clampTable()
 }
 
 func (t *Tab) clampTable() {
-	t.table = max(0, min(t.table, len(t.m.Tables)-1))
+	t.table.Set(max(0, min(t.table.Peek(), len(t.m.Tables)-1)))
 }
 
 // Reload reads the model's file again, as changed outside the app.
 func (t *Tab) Reload() {
 	m, was, err := datamodel.LoadFile(t.Path)
 	if err != nil {
-		t.err = err.Error()
+		t.err.Set(err.Error())
 		return
 	}
-	t.m, t.was, t.err = m, was, ""
-	t.rev++
+	t.m, t.was = m, was
+	t.err.Set("")
+	t.title.Set(m.Name)
+	t.rev.Set(t.rev.Peek() + 1)
 	t.cancelUpdate()
 	t.resetState()
 }
@@ -173,6 +201,7 @@ func (t *Tab) Rename(name, to string) error {
 		return err
 	}
 	t.Path, t.was = to, data
+	t.title.Set(name)
 	return err
 }
 
@@ -201,8 +230,6 @@ func (t *Tab) conns(e db.Engine) []*connection.Conn {
 	return out
 }
 
-// source is the connection the model was built from, nil when it has
-// none, or the project no longer does.
 // whyNotUpdate says why Update cannot run, "" when it can.
 func whyNotUpdate(updating, hasSource bool) string {
 	switch {
@@ -214,6 +241,8 @@ func whyNotUpdate(updating, hasSource bool) string {
 	return ""
 }
 
+// source is the connection the model was built from, nil when it has
+// none, or the project no longer does.
 func (t *Tab) source() *connection.Conn {
 	if t.m.Source == nil {
 		return nil
@@ -224,24 +253,26 @@ func (t *Tab) source() *connection.Conn {
 // update builds the model again from its source, keeping its name.
 func (t *Tab) update() {
 	cn := t.source()
-	if cn == nil || t.updating || t.closed {
+	if cn == nil || t.updating.Peek() || t.closed {
 		return
 	}
 	if cn.Config.Engine.Base() != t.m.Engine.Base() {
-		t.err = fmt.Sprintf("%s is a %s connection now, and the model is of %s.", cn.Config.Name, cn.Config.Engine.Label(), t.m.Engine.Label())
+		t.err.Set(fmt.Sprintf("%s is a %s connection now, and the model is of %s.", cn.Config.Name, cn.Config.Engine.Label(), t.m.Engine.Label()))
 		return
 	}
 	src := *t.m.Source
-	rev := t.rev
+	rev := t.rev.Peek()
 	t.updateGen++
 	gen := t.updateGen
-	t.updating, t.err = true, ""
+	t.updating.Set(true)
+	t.err.Set("")
 	t.h.Connect(cn, func() {
 		if t.closed || t.updateGen != gen {
 			return
 		}
 		if cn.Status != connection.StatusConnected {
-			t.updating, t.err = false, "Could not connect to "+cn.Config.Name+": "+cn.Err
+			t.updating.Set(false)
+			t.err.Set("Could not connect to " + cn.Config.Name + ": " + cn.Err)
 			return
 		}
 		pool := cn.PoolFor(src.Database)
@@ -251,7 +282,8 @@ func (t *Tab) update() {
 			if t.closed || t.updateGen != gen {
 				return
 			}
-			t.updating, t.updateCancel = false, nil
+			t.updateCancel = nil
+			t.updating.Set(false)
 		}, func() func() {
 			defer cancel()
 			var tables []db.TableDesign
@@ -264,22 +296,24 @@ func (t *Tab) update() {
 				if t.closed || t.updateGen != gen {
 					return
 				}
-				t.updating, t.updateCancel = false, nil
+				t.updateCancel = nil
+				t.updating.Set(false)
 				if err != nil {
-					t.err = "Could not read " + src.Schema + ": " + err.Error()
+					t.err.Set("Could not read " + src.Schema + ": " + err.Error())
 					return
 				}
-				if t.rev != rev {
-					t.err = "The model changed while it was updating: update again."
+				if t.rev.Peek() != rev {
+					t.err.Set("The model changed while it was updating: update again.")
 					return
 				}
 				was := t.m.Tables
 				t.m.Tables = tables
 				if err := t.save(); err != nil {
-					t.m.Tables, t.err = was, "Could not save the model: "+err.Error()
+					t.m.Tables = was
+					t.err.Set("Could not save the model: " + err.Error())
 					return
 				}
-				t.rev++
+				t.rev.Set(t.rev.Peek() + 1)
 				t.resetState()
 				msg := "The model holds " + src.Schema + "'s tables as they are now."
 				if len(notes) > 0 {
@@ -291,238 +325,100 @@ func (t *Tab) update() {
 	})
 }
 
-func (t *Tab) View(c *ui.Context) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	ui.Column(c).Grow(1).Children(func() {
-		widgets.Bar(c, "Data model", func() {
-			widgets.BarTitle(c, func() {
-				ui.Icon(c, widgets.IconSchema).TextColor(pal.Muted).FontSize(widgets.IconMedium)
-				ui.Text(c, t.m.Name).Bold().SingleLine()
-				about := fmt.Sprintf("%s · %d table%s", t.m.Engine.Label(), len(t.m.Tables), widgets.Plural(len(t.m.Tables)))
-				if s := t.m.Source; s != nil {
-					about += " · from " + s.Connection + ", " + s.Schema
-				}
-				ui.Text(c, about).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Shrink(1)
+func (t *Tab) View() {
+	muted := widgets.MutedColor()
+	ui.Column().Style(style.Grow(1)).Children(func() {
+		widgets.Bar("Data model", func() {
+			widgets.BarTitle(func() {
+				ui.Icon(widgets.IconSchema).Style(style.TextColor(muted), style.FontSize(widgets.IconMedium))
+				ui.Text(t.title).Style(style.FontWeight(style.Bold), style.SingleLine(true))
+				ui.Text(func() string {
+					t.rev.Get()
+					about := fmt.Sprintf("%s · %d table%s", t.m.Engine.Label(), len(t.m.Tables), widgets.Plural(len(t.m.Tables)))
+					if s := t.m.Source; s != nil {
+						about += " · from " + s.Connection + ", " + s.Schema
+					}
+					return about
+				}).Style(style.FontSize(widgets.TextSmall), style.TextColor(muted), style.SingleLine(true), style.Shrink(1))
 			})
-			ui.Spacer(c)
-			whyNot := whyNotUpdate(t.updating, t.source() != nil)
-			if t.m.Source != nil && widgets.Unavailable(widgets.ToolButton(c, widgets.IconRefresh, "Update", "Read the model's tables again from the schema it was built from"), whyNot).
-				Clicked() && whyNot == "" {
-				t.confirmUpdate = true
-			}
-			if widgets.ToolButton(c, widgets.IconCode, "Generate DDL…", "Write the statements making the model's tables, for any engine").Clicked() {
-				t.generating = newGenerateForm(t)
-			}
-			if widgets.ToolButton(c, widgets.IconCompare, "Compare…", "Compare the model with a database or another model").Clicked() {
-				t.comparing = newCompareForm(t)
-			}
+			ui.Spacer()
+			ui.Show(func() bool {
+				t.rev.Get()
+				return t.m.Source != nil
+			}, func() {
+				whyNot := func() string {
+					t.rev.Get()
+					return whyNotUpdate(t.updating.Get(), t.source() != nil)
+				}
+				widgets.OnClick(
+					widgets.ToolButton(widgets.IconRefresh, "Update", "Read the model's tables again from the schema it was built from"),
+					whyNot,
+					func() { t.confirmUpdate.Set(true) },
+				)
+			})
+			widgets.ToolButton(widgets.IconCode, "Generate DDL…", "Write the statements making the model's tables, for any engine").OnClick(func() {
+				t.generating.Set(newGenerateForm(t))
+			})
+			widgets.ToolButton(widgets.IconCompare, "Compare…", "Compare the model with a database or another model").OnClick(func() {
+				t.comparing.Set(newCompareForm(t))
+			})
 		})
-		if t.err != "" {
-			ui.Row(c).Padding(6, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, t.err).TextColor(th.Danger).Selectable().Grow(1).Shrink(1)
-				if ui.Button(c, "Reload").Clicked() {
+		ui.Show(func() bool { return t.err.Get() != "" }, func() {
+			ui.Row().Style(style.Padding(6, 12), style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Text(t.err).Style(style.TextColor(style.Palette.Danger), style.Grow(1), style.Shrink(1)).Selectable()
+				ui.Button("Reload").OnClick(func() {
 					t.Reload()
-				}
+				})
 			})
-		}
-		if t.result != nil {
-			t.comparisonView(c)
-		} else {
-			t.tablesView(c)
+		})
+		ui.DynamicOn(t.result.Get, func(r *comparison) {
+			if r != nil {
+				t.comparisonView(r)
+			} else {
+				t.tablesView()
+			}
+		})
+	})
+	ui.DynamicOn(t.generating.Get, func(f *generateForm) {
+		if f != nil {
+			t.generateView(f)
 		}
 	})
-	if t.generating != nil {
-		t.generateView(c)
-	}
-	if t.comparing != nil {
-		t.compareView(c)
-	}
-	if t.confirmUpdate {
-		t.confirmUpdateView(c)
-	}
-	if t.confirmDrop {
-		t.confirmDropView(c)
-	}
+	ui.DynamicOn(t.comparing.Get, func(f *compareForm) {
+		if f != nil {
+			t.compareView(f)
+		}
+	})
+	t.confirmUpdateView()
+	t.confirmDropView()
 }
 
-func (t *Tab) confirmUpdateView(c *ui.Context) {
-	s := t.m.Source
-	if s == nil {
-		t.confirmUpdate = false
-		return
-	}
-	widgets.Modal(c, &t.confirmUpdate, widgets.DialogSmall, func() {
-		ui.Column(c).Gap(12).Children(func() {
-			widgets.DialogTitle(c, "Update the model?")
-			ui.Text(c, "Its tables are read again from "+s.Connection+", "+s.Schema+", in place of those it holds.")
-			ui.Row(c).Gap(8).Children(func() {
-				ui.Spacer(c)
-				if ui.Button(c, "Cancel").Clicked() {
-					t.confirmUpdate = false
-				}
-				if widgets.Activated(c, ui.PrimaryButton(c, "Update")) {
-					t.confirmUpdate = false
+func (t *Tab) confirmUpdateView() {
+	ui.Watch(func() bool {
+		t.rev.Get()
+		return t.confirmUpdate.Get() && t.m.Source == nil
+	}, func(stale, _ bool) {
+		if stale {
+			t.confirmUpdate.Set(false)
+		}
+	})
+	widgets.Modal(t.confirmUpdate, widgets.DialogSmall, func() {
+		s := t.m.Source
+		if s == nil {
+			return
+		}
+		ui.Column().Style(style.Gap(12)).Children(func() {
+			widgets.DialogTitle("Update the model?")
+			ui.Text("Its tables are read again from " + s.Connection + ", " + s.Schema + ", in place of those it holds.")
+			ui.Row().Style(style.Gap(8)).Children(func() {
+				ui.Spacer()
+				ui.Button("Cancel").OnClick(func() {
+					t.confirmUpdate.Set(false)
+				})
+				widgets.OnConfirm(ui.PrimaryButton("Update"), func() {
+					t.confirmUpdate.Set(false)
 					t.update()
-				}
-			})
-		})
-	})
-}
-
-// tablesView lists the model's tables, and shows the one chosen, or the
-// table form on it.
-func (t *Tab) tablesView(c *ui.Context) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	t.clampTable()
-	ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Width(220).BorderWidth(0, 1, 0, 0).BorderColor(th.Border).Children(func() {
-			t.tables.Selected = &t.table
-			var list ui.Element
-			widgets.ChosenRows(c, func() {
-				list = ui.List(c, &t.tables, len(t.m.Tables), func(i int) {
-					tb := t.m.Tables[i]
-					ui.Row(c).Gap(6).Padding(3, 10).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, widgets.IconTable).FontSize(widgets.IconSmall).TextColor(pal.Muted)
-						ui.Text(c, tb.Name).Font(widgets.MonoFont).FontSize(widgets.TextBody).SingleLine()
-					})
-				}).Grow(1).Label("Tables")
-			})
-			if list.Changed() && t.form != nil && !t.form.Changed() {
-				t.form, t.editing = nil, -1
-			}
-			ui.Row(c).Padding(widgets.PadBarY, widgets.PadBarX).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
-				if widgets.Clicked(widgets.ToolButton(c, widgets.IconPlus, "New Table", "Design a table of the model"), widgets.When(t.form != nil && t.form.Changed(), "Save or discard the table being designed first")) {
-					t.edit(-1)
-				}
-			})
-		})
-		ui.Column(c).Grow(1).Children(func() {
-			switch {
-			case t.form != nil:
-				widgets.Bar(c, "Table form", func() {
-					label := "New table of the model"
-					if t.editing >= 0 && t.editing < len(t.m.Tables) {
-						label = "Editing " + t.m.Tables[t.editing].Name
-					}
-					ui.Text(c, label).FontSize(widgets.TextBody).TextColor(pal.Muted)
-					ui.Spacer(c)
-					if ui.Button(c, "Close").Tooltip("Back to the table, its unsaved changes discarded").Clicked() {
-						t.form, t.editing = nil, -1
-					}
 				})
-				if t.form != nil {
-					t.form.View(c)
-				}
-			case len(t.m.Tables) == 0:
-				ui.Text(c, "The model has no tables: New Table designs one.").TextColor(pal.Muted).Padding(16)
-			default:
-				widgets.Bar(c, "Table", func() {
-					ui.Spacer(c)
-					if widgets.ToolButton(c, widgets.IconPencil, "Edit Table", "Change the table in the table form").Clicked() {
-						t.edit(t.table)
-					}
-					if widgets.ToolButton(c, widgets.IconTrash, "Drop Table…", "Take the table out of the model").Clicked() {
-						t.confirmDrop = true
-					}
-				})
-				ui.Scroll(c).Grow(1).Children(func() {
-					tableDetail(c, t.m.Engine, t.m.Tables[t.table])
-				})
-			}
-		})
-	})
-}
-
-// schema is the schema a new table of the model is in: its tables'.
-func (t *Tab) schema() string {
-	switch {
-	case len(t.m.Tables) > 0:
-		return t.m.Tables[0].Schema
-	case t.m.Source != nil:
-		return t.m.Source.Schema
-	}
-	return ""
-}
-
-// edit opens the table form on a table of the model, or a new one at -1.
-func (t *Tab) edit(i int) {
-	start := db.TableDesign{Schema: t.schema(), Columns: []db.ColumnDesign{designer.FirstColumn(t.m.Engine)}}
-	if i >= 0 && i < len(t.m.Tables) {
-		start = t.m.Tables[i]
-	} else {
-		i = -1
-	}
-	t.editing = i
-	tables := func() []string {
-		var out []string
-		for _, tb := range t.m.Tables {
-			if tb.Schema == start.Schema {
-				out = append(out, tb.Name)
-			}
-		}
-		return out
-	}
-	columns := func(table string) []string {
-		tb, _ := t.m.Table(start.Schema, table)
-		return lists.Map(tb.Columns, func(col db.ColumnDesign) string { return col.Name })
-	}
-	t.form = designer.NewModelTableForm(t.h, t.m.Engine, start, tables, columns, t.saveTable)
-}
-
-// saveTable keeps a table the form designed in the model, and its file.
-func (t *Tab) saveTable(design db.TableDesign) error {
-	design.Name = strings.TrimSpace(design.Name)
-	for i, tb := range t.m.Tables {
-		if i != t.editing && tb.Schema == design.Schema && tb.Name == design.Name {
-			return fmt.Errorf("the model has a table %s already", design.Name)
-		}
-	}
-	was := slices.Clone(t.m.Tables)
-	design = datamodel.Modelled(t.m.Engine, design)
-	if t.editing >= 0 && t.editing < len(t.m.Tables) {
-		t.m.Tables[t.editing] = design
-	} else {
-		t.m.Tables = append(t.m.Tables, design)
-	}
-	if err := t.save(); err != nil {
-		t.m.Tables = was
-		return err
-	}
-	t.rev++
-	t.form, t.editing = nil, -1
-	t.table = slices.IndexFunc(t.m.Tables, func(tb db.TableDesign) bool { return tb.Schema == design.Schema && tb.Name == design.Name })
-	t.clampTable()
-	return nil
-}
-
-func (t *Tab) confirmDropView(c *ui.Context) {
-	if t.table < 0 || t.table >= len(t.m.Tables) {
-		t.confirmDrop = false
-		return
-	}
-	name := t.m.Tables[t.table].Name
-	widgets.Modal(c, &t.confirmDrop, widgets.DialogSmall, func() {
-		ui.Column(c).Gap(12).Children(func() {
-			widgets.DialogTitle(c, "Drop "+name+" from the model?")
-			ui.Text(c, "The model's file loses the table; no database changes.")
-			ui.Row(c).Gap(8).Children(func() {
-				ui.Spacer(c)
-				if ui.Button(c, "Cancel").Clicked() {
-					t.confirmDrop = false
-				}
-				if ui.PrimaryButton(c, "Drop").Clicked() {
-					t.confirmDrop = false
-					was := slices.Clone(t.m.Tables)
-					t.m.Tables = slices.Delete(t.m.Tables, t.table, t.table+1)
-					if err := t.save(); err != nil {
-						t.m.Tables, t.err = was, "Could not save the model: "+err.Error()
-						return
-					}
-					t.rev++
-					t.clampTable()
-				}
 			})
 		})
 	})

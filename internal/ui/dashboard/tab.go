@@ -53,45 +53,45 @@ type Tab struct {
 	d       *Dashboard
 	disk    []byte // the file as last read or written
 
-	panels  []*panelState // as d.Panels
-	fields  []paramField  // the parameters, as typed
-	values  map[string]params.Input
-	editing bool
-	dirty   bool // titles edited, saved as editing ends
-	lastRun time.Time
-	err     string
-	refresh string // the refresh's choice, as its select shows it
-	closed  bool
-	// later are the changes of the list of panels asked while it was
-	// drawn, made once it is.
-	later []func()
+	name       *ui.Signal[string]
+	panels     []*panelState // as d.Panels
+	layoutVer  *ui.Signal[uint64]
+	whereVer   *ui.Signal[uint64]
+	fields     []paramField // the parameters, as typed
+	fieldsVer  *ui.Signal[uint64]
+	values     map[string]params.Input
+	editing    *ui.Signal[bool]
+	dirty      bool // titles edited, saved as editing ends
+	lastRun    *ui.Signal[time.Time]
+	err        *ui.Signal[string]
+	refresh    *ui.Signal[string] // the refresh's choice, as its select shows it
+	refreshSec *ui.Signal[int]    // d.Refresh in seconds, for auto-refresh
+	closed     bool
 }
 
 // panelState is a panel's result, and its settings as edited.
 type panelState struct {
 	key     string // the panel's UI key, which follows it as panels move
-	src     *chart.Source
+	src     *ui.Signal[*chart.Source]
 	chart   chart.Chart
-	applied bool           // the panel's chart settings were applied to src
 	shown   chart.Settings // the chart's settings as applied, or last saved
-	err     string
-	running bool
+	err     *ui.Signal[string]
+	running *ui.Signal[bool]
 	cancel  context.CancelCauseFunc // its cause says what stopped the run
 	at      time.Time
 	took    time.Duration
 	runs    int // counts the runs: an older one's result is dropped
-	list    ui.ListState
 
-	title   string // as edited
-	sql     string
+	title   *ui.Signal[string] // as edited
+	sql     *ui.Signal[string]
 	sqlArea editor.CodeArea // edits sql
-	view    string
-	editSQL bool
+	view    *ui.Signal[string]
+	editSQL *ui.Signal[bool]
 	// connID and database are the connection, by its ID, and the
 	// database the query being edited runs on: "" for its own. picked is
 	// the connection the editor showed chosen last, nil as it opens:
 	// another chosen connects.
-	connID, database string
+	connID, database *ui.Signal[string]
 	picked           *connection.Conn
 	// isNew is set for a panel added whose query has not run yet: it is
 	// not saved, and Cancel takes it away.
@@ -99,7 +99,9 @@ type panelState struct {
 }
 
 type paramField struct {
-	key, value, kind string
+	key   string
+	value *ui.Signal[string]
+	kind  *ui.Signal[string]
 }
 
 // Open opens a dashboard's file; its panels run once the tab shows, and
@@ -109,24 +111,51 @@ func Open(h Host, p *project.Project, path string) (*Tab, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &Tab{h: h, Project: p, Path: path, d: d, disk: disk, refresh: refreshLabel(d.Refresh)}
+	t := &Tab{
+		h:          h,
+		Project:    p,
+		Path:       path,
+		d:          d,
+		disk:       disk,
+		name:       ui.NewSignal(d.Name),
+		layoutVer:  ui.NewSignal[uint64](0),
+		whereVer:   ui.NewSignal[uint64](0),
+		fieldsVer:  ui.NewSignal[uint64](0),
+		editing:    ui.NewSignal(false),
+		lastRun:    ui.NewSignal(time.Time{}),
+		err:        ui.NewSignal(""),
+		refresh:    ui.NewSignal(refreshLabel(d.Refresh)),
+		refreshSec: ui.NewSignal(d.Refresh),
+	}
 	t.values = t.loadValues()
 	t.syncPanels()
 	t.syncFields()
 	return t, nil
 }
 
-func (t *Tab) Title() string { return t.d.Name }
+func (t *Tab) bumpLayout() { t.layoutVer.Set(t.layoutVer.Peek() + 1) }
+func (t *Tab) bumpWhere()  { t.whereVer.Set(t.whereVer.Peek() + 1) }
+func (t *Tab) bumpFields() { t.fieldsVer.Set(t.fieldsVer.Peek() + 1) }
+
+func (t *Tab) panelOf(s *panelState) *Panel {
+	if i := slices.Index(t.panels, s); i >= 0 {
+		return &t.d.Panels[i]
+	}
+	return nil
+}
+
+func (t *Tab) Title() string { return t.name.Get() }
 
 // Connection is none: a dashboard's panels are of any connection.
 func (t *Tab) Connection() *connection.Conn { return nil }
 
 // RowsHeld is the rows of the panels' results.
 func (t *Tab) RowsHeld() int {
+	t.layoutVer.Get()
 	rows := 0
 	for _, p := range t.panels {
-		if p.src != nil {
-			rows += len(p.src.Rows)
+		if src := p.src.Get(); src != nil {
+			rows += len(src.Rows)
 		}
 	}
 	return rows
@@ -137,6 +166,8 @@ func (t *Tab) Icon() *ui.SVG { return widgets.IconLayers }
 // Places are where the panels run, each once, in the panels' order; a
 // panel on a connection the project lacks runs nowhere.
 func (t *Tab) Places() []connection.Place {
+	t.layoutVer.Get()
+	t.whereVer.Get()
 	var out []connection.Place
 	for _, p := range t.d.Panels {
 		cn := t.conn(p)
@@ -179,28 +210,45 @@ func (t *Tab) stop(why error) {
 func (t *Tab) Reload() {
 	d, disk, err := LoadFile(t.Path)
 	if err != nil {
-		t.err = err.Error()
+		t.err.Set(err.Error())
 		return
 	}
 	t.stop(errReload)
-	t.d, t.disk, t.panels, t.err, t.dirty = d, disk, nil, "", false
-	t.refresh = refreshLabel(d.Refresh)
+	t.d, t.disk, t.panels, t.dirty = d, disk, nil, false
+	t.name.Set(d.Name)
+	t.err.Set("")
+	t.refresh.Set(refreshLabel(d.Refresh))
+	t.refreshSec.Set(d.Refresh)
 	t.syncPanels()
 	t.syncFields()
+	t.bumpLayout()
+	t.bumpWhere()
 	t.refreshAll(true)
 }
 
 // syncPanels keeps a state for each panel, after panels came or went.
 func (t *Tab) syncPanels() {
 	for len(t.panels) < len(t.d.Panels) {
-		s := &panelState{}
+		s := &panelState{
+			src:      ui.NewSignal[*chart.Source](nil),
+			err:      ui.NewSignal(""),
+			running:  ui.NewSignal(false),
+			title:    ui.NewSignal(""),
+			sql:      ui.NewSignal(""),
+			view:     ui.NewSignal(""),
+			editSQL:  ui.NewSignal(false),
+			connID:   ui.NewSignal(""),
+			database: ui.NewSignal(""),
+		}
 		s.key = fmt.Sprintf("panel-%p", s)
 		t.panels = append(t.panels, s)
 	}
 	t.panels = t.panels[:len(t.d.Panels)]
 	for i, p := range t.d.Panels {
 		s := t.panels[i]
-		s.title, s.sql, s.view = p.Title, p.SQL, p.View
+		s.title.Set(p.Title)
+		s.sql.Set(p.SQL)
+		s.view.Set(p.View)
 	}
 }
 
@@ -226,16 +274,27 @@ func (t *Tab) keys() []string {
 func (t *Tab) syncFields() {
 	var fields []paramField
 	for _, k := range t.keys() {
-		f := paramField{key: k, value: t.values[k].Value, kind: t.values[k].Kind}
+		var f paramField
 		if i := slices.IndexFunc(t.fields, func(f paramField) bool { return f.key == k }); i >= 0 {
 			f = t.fields[i]
+		} else {
+			kind := t.values[k].Kind
+			if !slices.Contains(params.Kinds, kind) {
+				kind = params.Kinds[0]
+			}
+			f = paramField{
+				key:   k,
+				value: ui.NewSignal(t.values[k].Value),
+				kind:  ui.NewSignal(kind),
+			}
 		}
-		if !slices.Contains(params.Kinds, f.kind) {
-			f.kind = params.Kinds[0]
+		if !slices.Contains(params.Kinds, f.kind.Peek()) {
+			f.kind.Set(params.Kinds[0])
 		}
 		fields = append(fields, f)
 	}
 	t.fields = fields
+	t.bumpFields()
 }
 
 func (t *Tab) conn(p Panel) *connection.Conn { return t.h.ConnByID(t.Project.Prefix + p.Connection) }
@@ -254,7 +313,7 @@ func (t *Tab) PanelsOn(pl connection.Place) []string {
 // HoldsConnection reports whether a panel's query runs on cn.
 func (t *Tab) HoldsConnection(cn *connection.Conn) bool {
 	for i, s := range t.panels {
-		if s.running && t.conn(t.d.Panels[i]) == cn {
+		if s.running.Get() && t.conn(t.d.Panels[i]) == cn {
 			return true
 		}
 	}
@@ -287,7 +346,7 @@ func (t *Tab) saveValues() {
 	}
 	all[t.valuesKey()] = t.values
 	if err := t.Project.Local.SaveJSON(paramsFile, all); err != nil {
-		t.err = "Could not keep the parameters: " + err.Error()
+		t.err.Set("Could not keep the parameters: " + err.Error())
 	}
 }
 
@@ -296,10 +355,11 @@ func (t *Tab) saveValues() {
 func (t *Tab) save() {
 	disk, err := t.kept().Save(t.Path, t.disk)
 	if err != nil {
-		t.err = "Could not save the dashboard: " + err.Error()
+		t.err.Set("Could not save the dashboard: " + err.Error())
 		return
 	}
-	t.disk, t.err, t.dirty = disk, "", false
+	t.disk, t.dirty = disk, false
+	t.err.Set("")
 }
 
 // Rename names the dashboard, its file moving to to, named after it, with
@@ -313,6 +373,7 @@ func (t *Tab) Rename(name, to string) error {
 		return err
 	}
 	t.Path, t.disk, t.dirty = to, disk, false
+	t.name.Set(name)
 	t.saveValues()
 	return err
 }
@@ -355,8 +416,12 @@ func (t *Tab) addPanel() {
 	t.d.Panels = append(t.d.Panels, Panel{Title: "New panel", Connection: strings.TrimPrefix(cn.Config.ID, t.Project.Prefix), View: ViewTable, Width: 2})
 	t.syncPanels()
 	s := t.panels[len(t.panels)-1]
-	s.isNew, s.editSQL, s.connID, s.database = true, true, cn.Config.ID, ""
-	t.editing = true
+	s.isNew = true
+	s.editSQL.Set(true)
+	s.connID.Set(cn.Config.ID)
+	s.database.Set("")
+	t.editing.Set(true)
+	t.bumpLayout()
 }
 
 // dropNew takes away a panel added whose query never ran.
@@ -364,7 +429,46 @@ func (t *Tab) dropNew(s *panelState) {
 	if i := slices.Index(t.panels, s); i >= 0 {
 		t.d.Panels = slices.Delete(t.d.Panels, i, i+1)
 		t.panels = slices.Delete(t.panels, i, i+1)
+		t.bumpLayout()
 	}
+}
+
+// swap moves a panel by one place, earlier or later.
+func (t *Tab) swap(s *panelState, by int) {
+	i := slices.Index(t.panels, s)
+	j := i + by
+	if i < 0 || j < 0 || j >= len(t.panels) {
+		return
+	}
+	t.d.Panels[i], t.d.Panels[j] = t.d.Panels[j], t.d.Panels[i]
+	t.panels[i], t.panels[j] = t.panels[j], t.panels[i]
+	t.bumpLayout()
+	t.save()
+}
+
+// remove removes a panel, which the toast's Undo puts back.
+func (t *Tab) remove(s *panelState) {
+	i := slices.Index(t.panels, s)
+	if i < 0 {
+		return
+	}
+	removed := t.d.Panels[i]
+	t.d.Panels = slices.Delete(t.d.Panels, i, i+1)
+	t.panels = slices.Delete(t.panels, i, i+1)
+	t.bumpLayout()
+	t.save()
+	t.syncFields()
+	t.h.Toast("Removed "+removed.Title, "Undo", func() {
+		if t.closed {
+			return
+		}
+		at := min(i, len(t.d.Panels))
+		t.d.Panels = slices.Insert(t.d.Panels, at, removed)
+		t.panels = slices.Insert(t.panels, at, s)
+		t.bumpLayout()
+		t.save()
+		t.syncFields()
+	})
 }
 
 func (t *Tab) saveIfDirty() {

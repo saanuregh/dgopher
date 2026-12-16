@@ -33,16 +33,46 @@ var editorActions = [...]editorAction{
 }
 
 // syncBindings binds the editor's keys of the keymap, as the user set
-// them, before the editor's own, and takes the editor's own keys for
-// those commands away, so the keymap alone says what runs them: a key of
-// the app's that the window claims with a shortcut wins over both.
+// them, before the editor's own, and takes away:
+//   - every prefix of a two-chord keymap sequence (such as Cmd+K), so
+//     ui/editor's built-in chords never swallow it before ui.Shortcut,
+//   - every single-chord Global or Editor keymap binding owned outside
+//     editorActions (except CancelQuery/Escape and Complete), so ui/editor
+//     defaults like Cmd+Enter, Cmd+E, Cmd+J or Cmd+L bubble to keymap, and
+//   - ui/editor's own default keys for editorActions when unbound or moved.
 func (e *Editor) syncBindings() {
 	e.keys = e.keys[:0]
+	hasSingle := func(mods ui.Modifiers, key ui.Key) bool {
+		return slices.ContainsFunc(e.keys, func(k code.Binding) bool {
+			return k.ThenKey == 0 && k.Mods == mods && k.Key == key
+		})
+	}
 	for _, a := range editorActions {
 		for _, b := range keymap.Bindings(a.id) {
-			// Keys of two are the window's to take (runFired).
-			if !b.Keys.Sequence() {
+			// Two-chord sequences are dispatched by keymap via wireActions.
+			if !b.Keys.Sequence() && !hasSingle(b.Keys.First.Mods, b.Keys.First.Key) {
 				e.keys = append(e.keys, code.Binding{Mods: b.Keys.First.Mods, Key: b.Keys.First.Key, Command: a.command})
+			}
+		}
+	}
+	for _, ch := range keymap.Firsts() {
+		if !hasSingle(ch.Mods, ch.Key) {
+			e.keys = append(e.keys, code.Binding{Mods: ch.Mods, Key: ch.Key, Command: code.NoCommand})
+		}
+	}
+	for _, cmd := range keymap.Commands {
+		if cmd.Scope != keymap.Global && cmd.Scope != keymap.Editor {
+			continue
+		}
+		if cmd.ID == keymap.CancelQuery || cmd.ID == keymap.Complete {
+			continue
+		}
+		if slices.ContainsFunc(editorActions[:], func(a editorAction) bool { return a.id == cmd.ID }) {
+			continue
+		}
+		for _, b := range keymap.Bindings(cmd.ID) {
+			if !b.Keys.Sequence() && !hasSingle(b.Keys.First.Mods, b.Keys.First.Key) {
+				e.keys = append(e.keys, code.Binding{Mods: b.Keys.First.Mods, Key: b.Keys.First.Key, Command: code.NoCommand})
 			}
 		}
 	}
@@ -59,13 +89,22 @@ func (e *Editor) syncBindings() {
 	}
 }
 
-// runFired runs the editor's commands whose keys of two the window took
-// in this frame (keymap.Dispatch): the editor never sees the first.
-func (e *Editor) runFired(c *ui.Context) {
+// wireActions registers keymap handlers for editorActions on el so both
+// single-chord and two-chord bindings work while focus is in the editor.
+// Text-editing actions are suppressed in Vim command modes so nothing edits
+// the text behind Vim's back.
+func (e *Editor) wireActions(el ui.Element) {
 	for _, a := range editorActions {
-		if keymap.Fired(c, a.id) {
-			e.State.Run(a.command)
+		a := a
+		if editsText(a.command) {
+			keymap.OnElementWhen(el, a.id, e.Typing, func() {
+				e.State.Run(a.command)
+			})
+			continue
 		}
+		keymap.OnElement(el, a.id, func() {
+			e.State.Run(a.command)
+		})
 	}
 }
 

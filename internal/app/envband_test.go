@@ -25,7 +25,12 @@ func TestWritingDialogsShowEnvBand(t *testing.T) {
 		t.Fatal(err)
 	}
 	closeAll := func() {
-		a.dialogSlots.sqlFile, a.dialogSlots.backup, a.dialogSlots.importing, a.dialogSlots.copying, a.dialogSlots.filling, a.confirm = nil, nil, nil, nil, nil, nil
+		a.dialogSlots.sqlFile.Clear()
+		a.dialogSlots.backup.Clear()
+		a.dialogSlots.importing.Clear()
+		a.dialogSlots.copying.Clear()
+		a.dialogSlots.filling.Clear()
+		a.confirm.Clear()
 	}
 
 	a.startSQLFileRun(cn, "", writeSQL(t, "w.sql", "INSERT INTO items VALUES (1, 'a');\n"), "")
@@ -53,7 +58,7 @@ func TestWritingDialogsShowEnvBand(t *testing.T) {
 	if showsText(tt, "· Production") || showsText(tt, "dev · ") {
 		t.Fatalf("a band before a target is chosen: %q", tt.Texts())
 	}
-	a.dialogSlots.copying.target.label = targetLabel(cn)
+	a.dialogSlots.copying.Peek().target.label.Set(targetLabel(cn))
 	testutil.WaitFor(t, tt, "the Copy Tables target band", func() bool { return showsText(tt, band) })
 	testutil.Snapshot(t, tt, "copy-tables-env-band")
 	closeAll()

@@ -43,7 +43,7 @@ func TestIntegrationSQLServerTableTab(t *testing.T) {
 	}
 	a := NewFakeHost(t)
 	cn := a.AddConn(cfg)
-	tt := testutil.NewTester(a.View, 1200, 700)
+	tt := testutil.NewTester(t, a.View, 1200, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "dbo", Name: "it_tab_child", Kind: db.KindTable, Rows: -1}, PageData)
@@ -78,12 +78,12 @@ func TestIntegrationSQLServerTableTab(t *testing.T) {
 		t.Fatal("no foreign key")
 	}
 	v.openRefPicker(0, col("parent_id"), fk)
-	p := a.Dialogs().refPicker
+	p := a.Dialogs().refPicker.get()
 	testutil.WaitFor(t, tt, "the parents", func() bool { return !p.loading })
 	if p.err != "" || len(p.rows) != 2 {
 		t.Fatalf("picker %q %v", p.err, p.rows)
 	}
-	p.open = false
+	p.open.Set(false)
 	tt.Frame()
 
 	a.OpenTable(cn, "", db.Object{Schema: "dbo", Name: "it_tab_parent", Kind: db.KindTable, Rows: -1}, PageData)
@@ -127,7 +127,7 @@ func TestIntegrationSQLServerEditCountsOwnRows(t *testing.T) {
 	}
 	a := NewFakeHost(t)
 	cn := a.AddConn(cfg)
-	tt := testutil.NewTester(a.View, 1200, 700)
+	tt := testutil.NewTester(t, a.View, 1200, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "dbo", Name: "it_grid_counted", Kind: db.KindTable, Rows: -1}, PageData)

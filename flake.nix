@@ -21,11 +21,11 @@
           # MyGo loads these by name when the window opens; NixOS keeps
           # them out of the default library path.
           guiLibraries = with pkgs; [
-            gtk3
+            gtk4
             pango
             gdk-pixbuf
-            at-spi2-core # atk
             cairo
+            vulkan-loader
             libepoxy
             fontconfig
             harfbuzz
@@ -34,7 +34,6 @@
             libxtst
             glib
             libsecret # the system keychain, where saved passwords go
-            wayland # HiDPI repaints on Wayland, loaded when needed
           ];
         in
         {
@@ -63,7 +62,7 @@
               LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath guiLibraries;
               # GTK's file chooser aborts the app without its settings schemas.
               shellHook = ''
-                export XDG_DATA_DIRS=${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}:${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}
+                export XDG_DATA_DIRS=${pkgs.gtk4}/share/gsettings-schemas/${pkgs.gtk4.name}:${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}
               '';
             }
           );

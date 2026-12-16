@@ -22,7 +22,7 @@ func fakeHostConnect(t *testing.T, cfg db.Config) string {
 	t.Helper()
 	h := NewFakeHost(t)
 	cn := h.AddConn(cfg)
-	tt := testutil.NewTester(h.View, 600, 400)
+	tt := testutil.NewTester(t, h.View, 600, 400)
 	h.ConnectInline(cn, nil)
 	testutil.WaitFor(t, tt, "the connect", func() bool { return cn.Status != connection.StatusConnecting })
 	if cn.Status != connection.StatusConnected {

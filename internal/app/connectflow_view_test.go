@@ -34,7 +34,7 @@ func surfaceApp(t *testing.T, dark bool, w, h int) (*App, *ui.Tester) {
 	if dark {
 		a.settings.Theme = "dark"
 	}
-	tt := testutil.NewTester(a.view, w, h)
+	tt := testutil.NewTester(t, a.viewMain, float32(w), float32(h))
 	tt.SetDark(dark)
 	return a, tt
 }
@@ -189,7 +189,7 @@ func TestConnectSurfaceEditOpensSheetAtField(t *testing.T) {
 		t.Fatal(err)
 	}
 	settleSurface(tt)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	if f == nil || f.editing != cn || a.frontFlow() != nil || !hopShows(tt, "Server and sign in", "failed") || !tt.Focused("Host") ||
 		!tt.HasText("Nothing listens at this host and port") {
 		t.Fatalf("the sheet: %v, %q", f, tt.Texts())
@@ -263,13 +263,14 @@ func TestTestAsksPasswordInPanel(t *testing.T) {
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Name, f.cfg.Host, f.cfg.User, f.port, f.envChosen = "Billing", "127.0.0.1", "app", "1", true
 	f.source = passwordSources[trust.SourceAsk]
+	f.sync()
 	tt.Frame()
 	if err := tt.Click("Test Connection"); err != nil {
 		t.Fatal(err)
 	}
 	settleSurface(tt)
 	testutil.Snapshot(t, tt, "test-asks-password")
-	if f.question == nil || len(a.flows) != 0 || a.confirm != nil || !tt.HasText("Password for app") || !tt.HasText("For this test only; not kept.") ||
+	if f.question == nil || len(a.flows) != 0 || a.confirm.Peek() != nil || !tt.HasText("Password for app") || !tt.HasText("For this test only; not kept.") ||
 		!tt.HasText("Waiting for the password") || !tt.HasText("Stop") || !tt.Focused("Password for app") {
 		t.Fatalf("the panel: %q", tt.Texts())
 	}
@@ -327,7 +328,7 @@ func TestTestAsksAgreementInPanel(t *testing.T) {
 	if err := tt.Click("Test Connection"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Move(4, 830) // no tooltip in the picture
+	tt.MoveTo(ui.Point{X: 4, Y: 830}) // no tooltip in the picture
 	settleSurface(tt)
 	testutil.Snapshot(t, tt, "test-asks-agreement")
 	q := f.question
@@ -340,7 +341,7 @@ func TestTestAsksAgreementInPanel(t *testing.T) {
 			t.Errorf("row %s: %q not in the panel", d.Label, d.Value)
 		}
 	}
-	tt.Scroll(1000, 400, 0, 2000) // the panel: every row is above the button
+	tt.Scroll(ui.Point{X: 1000, Y: 400}, 0, 2000) // the panel: every row is above the button
 	tt.Frame()
 	if err := tt.Click("Agree and Test"); err != nil {
 		t.Fatal(err)
@@ -363,6 +364,7 @@ func TestNarrowWindowAsksInLine(t *testing.T) {
 	tt, f := openSheet(t, a, 900, 700, nil)
 	f.cfg.Name, f.cfg.Host, f.cfg.User, f.port, f.envChosen = "Billing", "127.0.0.1", "app", "1", true
 	f.source = passwordSources[trust.SourceAsk]
+	f.sync()
 	tt.Frame()
 	if err := tt.Click("Test Connection"); err != nil {
 		t.Fatal(err)
@@ -394,9 +396,12 @@ func TestSaveAndConnectTicksThroughPassword(t *testing.T) {
 	if err := tt.Click("Save and Connect"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the password", func() bool { return a.dialogSlots.connForm != nil && a.dialogSlots.connForm.sheetQuestion(a) != nil })
+	testutil.WaitFor(t, tt, "the password", func() bool {
+		f := a.dialogSlots.connForm.Peek()
+		return f != nil && f.sheetQuestion(a) != nil
+	})
 	settleSurface(tt)
-	f = a.dialogSlots.connForm
+	f = a.dialogSlots.connForm.Peek()
 	if a.frontFlow() != nil || !tt.HasText("The keychain no longer has this password.") || !tt.HasText("Keep it in the system keychain") {
 		t.Fatalf("asked: surface %v, %q", a.frontFlow(), tt.Texts())
 	}
@@ -420,7 +425,10 @@ func TestSaveAndConnectAsksHostKeyInPanel(t *testing.T) {
 	if err := tt.Click("Save and Connect"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the host key", func() bool { return a.dialogSlots.connForm != nil && a.dialogSlots.connForm.sheetQuestion(a) != nil })
+	testutil.WaitFor(t, tt, "the host key", func() bool {
+		f := a.dialogSlots.connForm.Peek()
+		return f != nil && f.sheetQuestion(a) != nil
+	})
 	settleSurface(tt)
 	if a.frontFlow() != nil || !tt.HasText("First time here.") || !hopShows(tt, "SSH tunnel", "running") {
 		t.Fatalf("asked: surface %v, %q", a.frontFlow(), tt.Texts())
@@ -450,6 +458,7 @@ func TestTestHostKeyTrustIsAudited(t *testing.T) {
 		f.cfg.SSH = db.SSHConfig{Enabled: true, Host: s.Host, User: "tester", Password: "secret"}
 		f.initSSHChips()
 		f.sshPort = strconv.Itoa(s.Port)
+		f.sync()
 		tt.Frame()
 		if err := tt.Click("Test Connection"); err != nil {
 			t.Fatal(err)
@@ -501,9 +510,12 @@ func TestNarrowWindowShowsKeepChoice(t *testing.T) {
 	if err := tt.Click("Save and Connect"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the password", func() bool { return a.dialogSlots.connForm != nil && a.dialogSlots.connForm.sheetQuestion(a) != nil })
+	testutil.WaitFor(t, tt, "the password", func() bool {
+		f := a.dialogSlots.connForm.Peek()
+		return f != nil && f.sheetQuestion(a) != nil
+	})
 	settleSurface(tt)
-	q := a.dialogSlots.connForm.sheetQuestion(a)
+	q := a.dialogSlots.connForm.Peek().sheetQuestion(a)
 	if !tt.HasText("The keychain no longer has this password.") || !tt.HasText("Keep it in the system keychain") || !q.keep {
 		t.Fatalf("the line: %q", tt.Texts())
 	}

@@ -21,7 +21,7 @@ import (
 func TestTwoToastsInOneFrameBothShow(t *testing.T) {
 	t.Parallel()
 	a := newBareApp(t)
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	a.Toast("First toast", "", nil)
 	a.Toast("Second toast", "", nil)
 	tt.Frame()
@@ -35,11 +35,11 @@ func TestTwoToastsInOneFrameBothShow(t *testing.T) {
 func TestErrorsCountUnreadAndOpeningClears(t *testing.T) {
 	t.Parallel()
 	a := newBareApp(t)
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	a.ShowError("First problem", "first detail")
 	a.ShowError("Second problem", "second detail")
 	a.Toast("Saved the thing", "", nil)
-	a.alerts = nil // the dialog would cover the title bar
+	a.clearAlerts() // the dialog would cover the title bar
 	tt.Frame()
 	if a.unread() != 2 || !slices.Contains(tt.Texts(), "2") {
 		t.Fatalf("unread %d; texts %q", a.unread(), tt.Texts())
@@ -116,9 +116,9 @@ func TestCaptureLogRedactsStderr(t *testing.T) {
 func TestNotificationKeepsHint(t *testing.T) {
 	t.Parallel()
 	a := newBareApp(t)
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	a.ShowReport(widgets.ErrorReport{Title: "Some problem", Hint: "What it means.", Detail: "the raw text"})
-	a.alerts = nil // the dialog would cover the title bar
+	a.clearAlerts() // the dialog would cover the title bar
 	if len(a.notes.list) != 1 || a.notes.list[0].hint != "What it means." {
 		t.Fatalf("notes %+v", a.notes.list)
 	}
@@ -141,7 +141,7 @@ func TestNotificationKeepsHint(t *testing.T) {
 func TestBackgroundPanicNotedOnce(t *testing.T) {
 	a := newBareApp(t)
 	t.Cleanup(a.captureLog())
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	a.Background(func() func() { panic("boom") })
 	testutil.WaitFor(t, tt, "the error", func() bool { return a.frontAlert() != nil })
 	tt.Frame()
@@ -162,11 +162,11 @@ func TestBackgroundPanicNotedOnce(t *testing.T) {
 func TestShowLatestErrorOpensDialog(t *testing.T) {
 	t.Parallel()
 	a := newBareApp(t)
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	a.ShowError("First problem", "first detail")
 	a.ShowError("Second problem", "second detail")
 	a.Toast("Saved the thing", "", nil)
-	a.alerts = nil
+	a.clearAlerts()
 	notes := len(a.notes.list)
 	a.menuAction(keymap.ShowLatestError)()
 	tt.Frame()
@@ -181,7 +181,7 @@ func TestShowLatestErrorOpensDialog(t *testing.T) {
 	}
 
 	b := newBareApp(t)
-	bt := testutil.NewTester(b.windowView(b.main), 1200, 760)
+	bt := testutil.NewTester(t, b.windowView(b.main), 1200, 760)
 	b.menuAction(keymap.ShowLatestError)()
 	bt.Frame()
 	if len(b.alerts) != 0 || !bt.HasText("No errors in this session") {
@@ -194,10 +194,10 @@ func TestShowLatestErrorOpensDialog(t *testing.T) {
 func TestNotificationsByKeyboard(t *testing.T) {
 	t.Parallel()
 	a := newBareApp(t)
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	a.ShowError("First problem", "first detail")
 	a.ShowError("Second problem", "second detail")
-	a.alerts = nil
+	a.clearAlerts()
 	tt.Frame()
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyN)
 	testutil.WaitFor(t, tt, "the list", func() bool { return tt.HasText("Clear All") })
@@ -208,14 +208,14 @@ func TestNotificationsByKeyboard(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if newest := a.notes.list[len(a.notes.list)-1].seq; a.notes.open != newest {
-		t.Fatalf("open %d, want the newest %d", a.notes.open, newest)
+	if newest := a.notes.list[len(a.notes.list)-1].seq; a.notes.open.Peek() != newest {
+		t.Fatalf("open %d, want the newest %d", a.notes.open.Peek(), newest)
 	}
 	testutil.Snapshot(t, tt, "notifications-keyboard")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	tt.Frame()
-	if a.notes.shown || tt.HasText("Clear All") {
+	if a.notes.shown.Peek() || tt.HasText("Clear All") {
 		t.Fatalf("still open: texts %q", tt.Texts())
 	}
 }
@@ -226,9 +226,9 @@ func TestShowLatestErrorCountsItOnce(t *testing.T) {
 	a := newBareApp(t)
 	a.ShowError("First problem", "first detail")
 	a.ShowError("Second problem", "second detail")
-	a.alerts = nil
+	a.clearAlerts()
 	a.showLatestError()
-	a.alerts = nil
+	a.clearAlerts()
 	a.showLatestError()
 	if a.unread() != 1 {
 		t.Fatalf("unread %d, want 1: only the second was shown", a.unread())

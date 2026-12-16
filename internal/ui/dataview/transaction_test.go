@@ -20,7 +20,7 @@ func TestSessionTxStateAdoptResetsAutocommit(t *testing.T) {
 	t.Parallel()
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.View, 400, 300)
+	tt := testutil.NewTester(t, a.View, 400, 300)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	open := func() *db.Session {
@@ -95,7 +95,7 @@ func TestFinishTxBusyMessagePerCaller(t *testing.T) {
 	t.Parallel()
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.View, 400, 300)
+	tt := testutil.NewTester(t, a.View, 400, 300)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	sess, err := cn.DB().Session(context.Background())
@@ -144,7 +144,7 @@ func TestSessionTxStateAdopterMutexAndEpoch(t *testing.T) {
 	t.Parallel()
 	a := NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.View, 400, 300)
+	tt := testutil.NewTester(t, a.View, 400, 300)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	open := func() *db.Session {

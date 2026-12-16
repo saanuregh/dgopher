@@ -18,6 +18,7 @@ import (
 func TestERExport(t *testing.T) {
 	a := hosttest.NewFakeHost(t)
 	e := &Tab{a: a, conn: a.AddConn(db.Config{ID: "x", Name: "x", Engine: db.SQLite, Database: ":memory:"}), schema: "main"}
+	e.init()
 	customers := &erTable{schema: "main", obj: db.Object{Name: "customers"}, cols: []db.Column{{Name: "id", Type: "INTEGER", PrimaryKey: true}, {Name: "name & title", Type: "TEXT", Nullable: true}}}
 	orders := &erTable{schema: "main", obj: db.Object{Name: "orders"}, cols: []db.Column{{Name: "id", Type: "INTEGER", PrimaryKey: true}, {Name: "customer_id", Type: "INTEGER"}},
 		fks: []db.ForeignKey{{Columns: []string{"customer_id"}, RefTable: "customers", RefColumns: []string{"id"}}}}
@@ -54,7 +55,8 @@ func TestERSaveFailureNotifies(t *testing.T) {
 	t.Parallel()
 	a := hosttest.NewFakeHost(t)
 	e := &Tab{a: a, conn: a.AddConn(db.Config{ID: "x", Name: "x", Engine: db.SQLite, Database: ":memory:"}), schema: "main", byName: map[string]*erTable{}}
-	tt := testutil.NewTester(a.View, 400, 300)
+	e.init()
+	tt := testutil.NewTester(t, a.View, 400, 300)
 	dir := t.TempDir()
 	e.writeTo(e.snapshot(), exportSVG, filepath.Join(dir, "missing", "main-diagram.svg"))
 	e.writeTo(e.snapshot(), exportSVG, filepath.Join(dir, "main-diagram.svg"))

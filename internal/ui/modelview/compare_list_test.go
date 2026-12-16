@@ -10,15 +10,13 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/host/hosttest"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // When the project's models cannot be listed, the compare picker says so
 // instead of showing that there are none.
 func TestComparePickerShowsListError(t *testing.T) {
 	h := hosttest.NewFakeHost(t)
-	tt := ui.NewTester(h.View, 1280, 800)
+	tt := testutil.NewTester(t, h.View, 1280, 800)
 	m := &datamodel.Model{Name: "Shop", Engine: db.SQLite}
 	path := datamodel.File(h.Project, "", m.Name)
 	if _, err := m.Save(path, nil); err != nil {
@@ -38,7 +36,7 @@ func TestComparePickerShowsListError(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Chmod(locked, 0o700) })
 	f := newCompareForm(tab)
-	f.with = withModel
-	tab.comparing = f
+	f.with.Set(withModel)
+	tab.comparing.Set(f)
 	testutil.WaitFor(t, tt, "the listing error", func() bool { return testutil.HasTextContaining(tt, "Could not list models") })
 }

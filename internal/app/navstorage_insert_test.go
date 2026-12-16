@@ -30,7 +30,7 @@ func listedLakeApp(t *testing.T) (*App, *ui.Tester) {
 	})
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	a.nav.expand(credNode(a, "lake"))
 	testutil.WaitFor(t, tt, "the listing", func() bool { return tt.HasText("2026/") })
@@ -59,7 +59,7 @@ func TestInsertFileIntoEditor(t *testing.T) {
 	}
 	tt.Frame()
 	testutil.Snapshot(t, tt, "storage-file-menu")
-	if err := tt.ChooseMenuItem("Insert into Editor"); err != nil {
+	if err := chooseMenuItem(tt, "Insert into Editor"); err != nil {
 		t.Fatalf("%v; menu %q", err, tt.Menu())
 	}
 	tt.Frame()
@@ -69,7 +69,7 @@ func TestInsertFileIntoEditor(t *testing.T) {
 	}
 	// A CSV is read with read_csv; the row drags the same text.
 	n := navNode{kind: nodeBucketFile, projectDir: a.projects[0].Dir, folder: "lake", name: "s3://lake/2026/notes.csv", under: "s3://lake/2026/"}
-	if got := a.fileDragRows([]int{filesRowOf(a, n)}); got != (widgets.NameDrag{Text: "read_csv('s3://lake/2026/notes.csv')"}) {
+	if got := a.fileDragNode(a.nav.files.Item(filesRowOf(a, n))); got != (widgets.NameDrag{Text: "read_csv('s3://lake/2026/notes.csv')"}) {
 		t.Fatalf("the CSV's row drags %#v", got)
 	}
 }

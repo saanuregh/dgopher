@@ -14,6 +14,8 @@ import (
 	"dgopher/internal/ui/modelview"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // What moving, renaming and deleting a project's files and folders does
@@ -116,9 +118,11 @@ func (a *App) filesChanged(p *project.Project, s fileSection) {
 	a.invalidateBookmarkMissing()
 	if s.heading == nodeQueries {
 		a.ScanQueries(p, true)
+		a.bumpProjects()
 		return
 	}
 	delete(a.projectFiles.fileLists, s.root(p))
+	a.bumpProjects()
 }
 
 // askDeleteFileFolder asks before deleting a folder of a section and all
@@ -151,7 +155,7 @@ func (a *App) askDeleteFileFolder(p *project.Project, s fileSection, folder stri
 		}
 	}
 	base := project.FolderBase(folder)
-	a.closing = &closeRequest{open: true, title: "Delete folder " + base + "?", reason: reason, action: "Delete", onClose: func() {
+	req := &closeRequest{open: ui.NewSignal(true), title: "Delete folder " + base + "?", reason: reason, action: "Delete", onClose: func() {
 		for _, t := range tabs {
 			if _, _, _, ok := a.removeTab(t); ok {
 				t.Close() // which may save it first: the folder goes after
@@ -166,9 +170,10 @@ func (a *App) askDeleteFileFolder(p *project.Project, s fileSection, folder stri
 	}}
 	for _, t := range tabs {
 		if h, ok := t.(txHolder); ok && h.OpenTx() {
-			a.closing.txs = append(a.closing.txs, h)
+			req.txs = append(req.txs, h)
 		}
 	}
+	a.closing.Set(req)
 }
 
 // countOf says how many of a thing there are: "no queries", "1 query",

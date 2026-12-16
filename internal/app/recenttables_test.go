@@ -32,24 +32,24 @@ func TestPaletteRanksRecentTablesFirst(t *testing.T) {
 	other := addConn(a, db.Config{ID: "other", Name: "other", Engine: db.SQLite, Database: ":memory:"})
 	obj := func(name string) db.Object { return db.Object{Schema: "main", Name: name, Kind: db.KindTable} }
 	other.Objects[connection.SchemaKey{Database: "", Schema: "main"}] = []db.Object{obj("delta")}
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 
 	a.OpenTable(cn, "", obj("zeta"), dataview.PageData)
 	a.OpenTable(cn, "", obj("beta"), dataview.PageData)
-	testutil.WaitFor(t, tt, "both tabs", func() bool { return a.current.tabs().Len() == 2 })
+	testutil.WaitFor(t, tt, "both tabs", func() bool { return a.focusedWindow().tabs().Len() == 2 })
 	// What the catalog read is replaced by the names the test needs.
 	cn.Objects = map[connection.SchemaKey][]db.Object{{Schema: "main"}: {obj("alpha"), obj("beta"), obj("Gamma"), obj("zeta")}}
 
 	a.openPalette(true)
-	if got, want := tableTitles(a.dialogSlots.palette.items), []string{"beta", "zeta", "alpha", "delta", "Gamma"}; !slices.Equal(got, want) {
+	if got, want := tableTitles(a.dialogSlots.palette.Peek().items), []string{"beta", "zeta", "alpha", "delta", "Gamma"}; !slices.Equal(got, want) {
 		t.Fatalf("the tables %q, want %q", got, want)
 	}
-	a.dialogSlots.palette.query = "eta"
+	a.dialogSlots.palette.Peek().query.Set("eta")
 	tt.Frame()
-	if got := tableTitles(a.dialogSlots.palette.shown); len(got) < 2 || got[0] != "beta" || got[1] != "zeta" {
+	if got := tableTitles(a.dialogSlots.palette.Peek().shown); len(got) < 2 || got[0] != "beta" || got[1] != "zeta" {
 		t.Fatalf("typed, the tables %q, want beta and zeta first", got)
 	}
-	a.dialogSlots.palette = nil
+	a.dialogSlots.palette.Clear()
 }
 
 // A connection's new ID keeps the recency of its tables.

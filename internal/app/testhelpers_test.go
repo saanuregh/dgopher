@@ -29,11 +29,15 @@ func keyIs(id string, mods ui.Modifiers, key ui.Key) bool {
 	return false
 }
 
+// viewMain is the main window's view function for single-window tests.
+func (a *App) viewMain() { a.windowView(a.main)() }
+
 func (a *App) closeTab(i int) {
-	if i < 0 || i >= a.current.tabs().Len() {
+	w := a.focusedWindow()
+	if i < 0 || i >= w.tabs().Len() {
 		return
 	}
-	a.closeTabOf(a.current.tabs().At(i))
+	a.closeTabOf(w.tabs().At(i))
 }
 
 // navRoots are the projects; one alone shows its sections, a level less
@@ -80,6 +84,7 @@ func newBareApp(t *testing.T) *App {
 // ends: before the test's folders are removed, as Windows cannot remove
 // a file still open.
 func startApp(t *testing.T, st *store.Store) *App {
+	ui.TakeTurn(t)
 	a := newApp(st, nil)
 	t.Cleanup(checkStateReleased(t, a))
 	return a
@@ -107,7 +112,9 @@ func addConn(a *App, cfg db.Config) *connection.Conn {
 	cfg.ID = p.Prefix + cfg.ID
 	cn := &connection.Conn{Config: cfg, Project: p}
 	cn.Reset()
+	a.ensureConnSig(cn)
 	a.conns = append(a.conns, cn)
+	a.bumpConns()
 	a.trust(cn)
 	return cn
 }
@@ -116,17 +123,17 @@ func addConn(a *App, cfg db.Config) *connection.Conn {
 func importNew(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn, schema, path string, edit func(*importState)) *importState {
 	t.Helper()
 	a.startImport(cn, "", schema, nil, path)
-	x := a.dialogSlots.importing
-	testutil.WaitFor(t, tt, "the file", func() bool { return !x.loading })
-	if x.err != "" {
-		t.Fatal(x.err)
+	x := a.dialogSlots.importing.Peek()
+	testutil.WaitFor(t, tt, "the file", func() bool { return !x.loading.Peek() })
+	if x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
 	if edit != nil {
 		edit(x)
 	}
 	a.confirmImport(x)
 	confirmIfAsked(a)
-	testutil.WaitFor(t, tt, "the import", func() bool { return !x.running })
+	testutil.WaitFor(t, tt, "the import", func() bool { return !x.running.Peek() })
 	return x
 }
 
@@ -135,14 +142,14 @@ func importNew(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn, schema,
 func runFile(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn, path string, edit func(*sqlFileRun)) *sqlFileRun {
 	t.Helper()
 	a.startSQLFileRun(cn, "", path, "")
-	x := a.dialogSlots.sqlFile
-	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading })
+	x := a.dialogSlots.sqlFile.Peek()
+	testutil.WaitFor(t, tt, "the survey", func() bool { return !x.reading.Peek() })
 	if edit != nil {
 		edit(x)
 	}
 	a.confirmSQLFile(x)
 	confirmIfAsked(a)
-	testutil.WaitFor(t, tt, "the run", func() bool { return !x.running })
+	testutil.WaitFor(t, tt, "the run", func() bool { return !x.running.Peek() })
 	return x
 }
 
@@ -151,14 +158,15 @@ func runFile(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn, path stri
 func copyTables(t *testing.T, a *App, tt *ui.Tester, from *connection.Conn, schema string, tables []string, to *connection.Conn, toSchema string, mode int) *copyDialog {
 	t.Helper()
 	a.openCopy(from, "", schema, tables)
-	x := a.dialogSlots.copying
-	x.target.label = targetLabel(to)
+	x := a.dialogSlots.copying.Peek()
+	x.target.label.Set(targetLabel(to))
 	tt.Frame()
-	x.target.schema, x.mode = toSchema, mode
+	x.target.schema.Set(toSchema)
+	x.mode.Set(mode)
 	tt.Frame()
 	a.startCopy(x)
 	confirmIfAsked(a)
-	testutil.WaitFor(t, tt, "the copy", func() bool { return !x.running && (x.done || x.err != "") })
+	testutil.WaitFor(t, tt, "the copy", func() bool { return !x.running.Peek() && (x.done.Peek() || x.err.Peek() != "") })
 	return x
 }
 
@@ -167,19 +175,19 @@ func copyTables(t *testing.T, a *App, tt *ui.Tester, from *connection.Conn, sche
 func fillTable(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn, schema, table, rows string, set func(x *fillDialog)) *fillDialog {
 	t.Helper()
 	a.openFill(cn, "", db.Object{Schema: schema, Name: table, Kind: db.KindTable})
-	x := a.dialogSlots.filling
-	testutil.WaitFor(t, tt, "the columns", func() bool { return !x.loading })
-	if x.err != "" {
-		t.Fatalf("%s: %s", table, x.err)
+	x := a.dialogSlots.filling.Peek()
+	testutil.WaitFor(t, tt, "the columns", func() bool { return !x.loading.Peek() })
+	if x.err.Peek() != "" {
+		t.Fatalf("%s: %s", table, x.err.Peek())
 	}
-	x.count = rows
+	x.count.Set(rows)
 	if set != nil {
 		set(x)
 	}
 	tt.Frame()
 	a.startFill(x)
 	confirmIfAsked(a)
-	testutil.WaitFor(t, tt, "the fill", func() bool { return !x.running })
+	testutil.WaitFor(t, tt, "the fill", func() bool { return !x.running.Peek() })
 	return x
 }
 
@@ -202,9 +210,10 @@ func hasExact(tt *ui.Tester, s string) bool {
 // the active tab.
 func newAppEditor(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn, text string) *query.Tab {
 	t.Helper()
-	n := a.current.tabs().Len()
+	w := a.focusedWindow()
+	n := w.tabs().Len()
 	a.NewQueryTab(cn, "", text)
-	testutil.WaitFor(t, tt, "the editor", func() bool { return a.current.tabs().Len() == n+1 })
+	testutil.WaitFor(t, tt, "the editor", func() bool { return w.tabs().Len() == n+1 })
 	return a.ActiveTab().(*query.Tab)
 }
 
@@ -269,4 +278,22 @@ func legacyPasswordKey(cfg *db.Config) string {
 func shown(tt *ui.Tester, label string) bool {
 	_, ok := tt.Find(label)
 	return ok
+}
+
+// chooseMenuItem chooses a menu item under either SystemMenus or PopoverMenus
+// (MyGo 1.0's Tester.ChooseMenuItem only inspects system menus).
+func chooseMenuItem(tt *ui.Tester, path ...string) error {
+	if tt.SystemMenu() != nil {
+		return tt.ChooseMenuItem(path...)
+	}
+	if len(path) == 0 {
+		return fmt.Errorf("ui: empty menu path")
+	}
+	for _, sub := range path[:len(path)-1] {
+		if err := tt.Hover(sub); err != nil {
+			return err
+		}
+		tt.Frame()
+	}
+	return tt.Click(path[len(path)-1])
 }

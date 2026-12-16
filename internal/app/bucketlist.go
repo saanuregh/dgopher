@@ -136,7 +136,10 @@ func (a *App) storageState() *storageStatus {
 	}
 	sec := a.st.Secrets()
 	go func() {
-		defer host.RecoverBackground(a.Post, a.ShowReport, func() { s.reading = false })
+		defer host.RecoverBackground(a.Post, a.ShowReport, func() {
+			s.reading = false
+			a.bumpStorage()
+		})
 		installed, err := installedExtensions(context.Background())
 		if err != nil {
 			log.Println("installed DuckDB extensions:", err)
@@ -151,6 +154,7 @@ func (a *App) storageState() *storageStatus {
 		a.Post(func() {
 			s.reading, s.read = false, true
 			s.installed, s.noSecret, s.seen = installed, noSecret, seen
+			a.bumpStorage()
 		})
 	}()
 	return s
@@ -187,7 +191,10 @@ func missingFrom(installed map[string]bool, c cloudstorage.Credential) []string 
 }
 
 // forgetStatus has the credentials' status read again.
-func (a *App) forgetStatus() { a.nav.storage.status.read = false }
+func (a *App) forgetStatus() {
+	a.nav.storage.status.read = false
+	a.bumpStorage()
+}
 
 // listBucket lists the objects under prefix, up to listCap and one more,
 // those whose names there match match when it is set (db.GlobObjects),
@@ -317,6 +324,7 @@ func (a *App) listing(p *project.Project, c cloudstorage.Credential, key bucketK
 					refresh: func() { a.refreshListings(key.project, key.cred, key.prefix) },
 				}
 				l.err = &e
+				a.bumpStorage()
 			}
 		})
 		page, err := func() (bucketPage, error) {
@@ -338,6 +346,7 @@ func (a *App) listing(p *project.Project, c cloudstorage.Credential, key bucketK
 				e.refresh = func() { a.refreshListings(key.project, key.cred, key.prefix) }
 				l.err = &e
 			}
+			a.bumpStorage()
 		})
 	}()
 	return l
@@ -366,6 +375,7 @@ func (a *App) stopListing(key bucketKey) bool {
 	}
 	l.stop()
 	delete(a.nav.storage.lists, key)
+	a.bumpStorage()
 	return true
 }
 
@@ -378,4 +388,5 @@ func (a *App) refreshListings(project, cred, prefix string) {
 			delete(a.nav.storage.lists, key)
 		}
 	}
+	a.bumpStorage()
 }

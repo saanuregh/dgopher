@@ -19,8 +19,8 @@ import (
 // fileLabels are the files pane's rows as their kinds and names, in order.
 func fileLabels(a *App) []string {
 	var out []string
-	for i := range a.nav.files.tree.Rows() {
-		n := a.nav.files.tree.Item(i)
+	for i := range a.nav.files.Rows() {
+		n := a.nav.files.Item(i)
 		switch {
 		case n.kind == nodeFileFolder:
 			out = append(out, "folder "+n.name)
@@ -84,14 +84,14 @@ func TestQueryFolders(t *testing.T) {
 
 	chooseOn(t, tt, "Queries", "New Folder…")
 	for _, bad := range []string{" ", "a/b", "Reports", ".hidden"} {
-		if err := a.dialogSlots.renaming.rename(bad); err == nil {
+		if err := a.dialogSlots.renaming.Peek().rename(bad); err == nil {
 			t.Errorf("folder %q was made", bad)
 		}
 	}
-	if err := a.dialogSlots.renaming.rename("Archive"); err != nil {
+	if err := a.dialogSlots.renaming.Peek().rename("Archive"); err != nil {
 		t.Fatal(err)
 	}
-	a.dialogSlots.renaming = nil
+	a.dialogSlots.renaming.Clear()
 	scanned(t, a, tt, p, "folder Archive", "folder reports", "file orders")
 
 	// Moved from its menu, a file's editor follows it.
@@ -122,10 +122,10 @@ func TestQueryFolders(t *testing.T) {
 
 	// Renamed, it takes what it holds, and the editor, along.
 	a.askRenameFileFolder(p, queriesSection, "Archive")
-	if err := a.dialogSlots.renaming.rename("Old"); err != nil {
+	if err := a.dialogSlots.renaming.Peek().rename("Old"); err != nil {
 		t.Fatal(err)
 	}
-	a.dialogSlots.renaming = nil
+	a.dialogSlots.renaming.Clear()
 	if want := filepath.Join(p.Queries, "Old", "orders.sql"); a.tabOf(want) != q {
 		t.Fatalf("the editor did not follow the folder to %s", want)
 	}
@@ -142,11 +142,11 @@ func TestQueryFolders(t *testing.T) {
 
 	// Deleted, it goes with all it holds, once agreed; its tabs close.
 	a.askDeleteFileFolder(p, queriesSection, "Old")
-	if a.closing == nil || !strings.Contains(a.closing.reason, "3 queries") {
-		t.Fatalf("no question, or not how many go: %+v", a.closing)
+	if cl := a.closing.Peek(); cl == nil || !strings.Contains(cl.reason, "3 queries") {
+		t.Fatalf("no question, or not how many go: %+v", cl)
 	}
-	a.closing.onClose()
-	a.closing = nil
+	a.closing.Peek().onClose()
+	a.closing.Clear()
 	if _, err := os.Stat(filepath.Join(p.Queries, "Old")); !os.IsNotExist(err) {
 		t.Fatalf("the folder is still there: %v", err)
 	}
@@ -183,26 +183,26 @@ func TestDashboardAndModelFolders(t *testing.T) {
 
 	path := dashboard.File(p, "Sales/EU", "Revenue")
 	a.askRenameDashboard(p, path)
-	if err := a.dialogSlots.renaming.rename("Income"); err != nil {
+	if err := a.dialogSlots.renaming.Peek().rename("Income"); err != nil {
 		t.Fatal(err)
 	}
-	a.dialogSlots.renaming = nil
+	a.dialogSlots.renaming.Clear()
 	if _, err := os.Stat(dashboard.File(p, "Sales/EU", "Income")); err != nil {
 		t.Fatalf("renamed out of its folder: %v", err)
 	}
 	a.newDashboard(p, "")
-	if err := a.dialogSlots.renaming.rename("Income"); err == nil {
+	if err := a.dialogSlots.renaming.Peek().rename("Income"); err == nil {
 		t.Error("a second Income, in another folder, was made")
 	}
 	a.askRenameDashboard(p, dashboard.File(p, "", "Ops"))
-	if err := a.dialogSlots.renaming.rename("Income"); err == nil {
+	if err := a.dialogSlots.renaming.Peek().rename("Income"); err == nil {
 		t.Error("a dashboard was renamed to the name of one in another folder")
 	}
 	a.newDashboard(p, "")
-	if err := a.dialogSlots.renaming.rename("Costs"); err != nil {
+	if err := a.dialogSlots.renaming.Peek().rename("Costs"); err != nil {
 		t.Fatal(err)
 	}
-	a.dialogSlots.renaming = nil
+	a.dialogSlots.renaming.Clear()
 	tt.Frame()
 	if names, _ := a.dashboardNames(p); !slices.Equal(slices.Sorted(slices.Values(names)), []string{"Costs", "Income", "Ops"}) {
 		t.Errorf("dashboards listed: %q", names)
@@ -233,8 +233,8 @@ func TestSortByModified(t *testing.T) {
 	os.Chtimes(filepath.Join(p.Queries, "alpha.sql"), old.Add(-time.Hour), old.Add(-time.Hour))
 	chooseOn(t, tt, "Queries", "Sort By", "Last Modified")
 	scanned(t, a, tt, p, "folder zeta", "file beta", "file alpha")
-	if a.layout.NavByModified != "queries" || a.sortedByModified(dashboardsSection) {
-		t.Errorf("kept as %q", a.layout.NavByModified)
+	if a.layout.NavByModified.Peek() != "queries" || a.sortedByModified(dashboardsSection) {
+		t.Errorf("kept as %q", a.layout.NavByModified.Peek())
 	}
 	chooseOn(t, tt, "Queries", "Sort By", "Name")
 	scanned(t, a, tt, p, "folder zeta", "file alpha", "file beta")

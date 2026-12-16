@@ -16,11 +16,11 @@ import (
 func TestDarkMode(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1280, 800)
 	tt.SetDark(true)
 	a.openSample()
-	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
-	q := a.current.tabs().At(0).(*query.Tab)
+	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.focusedWindow().tabs().Len() == 1 })
+	q := a.focusedWindow().tabs().At(0).(*query.Tab)
 	testutil.SetCaret(tt, q.Editor, 80)
 	q.Run(query.RunStatement)
 	testutil.WaitFor(t, tt, "sample query", func() bool { return resultRows(tt, q, -1) })
@@ -40,7 +40,7 @@ func TestDarkMode(t *testing.T) {
 	if !ok {
 		t.Fatal("no ordered_at column")
 	}
-	tt.ClickAt(h.X+10, h.Y+h.H+12)
+	tt.ClickAt(ui.Point{X: h.X + 10, Y: h.Y + h.H + 12})
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyRight)
@@ -61,15 +61,15 @@ func TestDarkMode(t *testing.T) {
 // one must still reach the App.
 func TestSettingsCloseWithEscape(t *testing.T) {
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1200, 800)
-	a.dialogSlots.settings = &settingsDialog{}
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
+	a.dialogSlots.settings.Set(&settingsDialog{open: ui.NewSignal(true), page: ui.NewSignal(0)})
 	tt.Frame()
 	if !tt.HasText("Settings") {
 		t.Fatal("settings not shown")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.dialogSlots.settings != nil {
+	if a.dialogSlots.settings.Peek() != nil {
 		t.Fatal("Escape left the settings open")
 	}
 }
@@ -90,8 +90,8 @@ func TestSettingsAuditRetentionAppliedOnClose(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tt := testutil.NewTester(a.view, 1200, 800)
-	a.dialogSlots.settings = &settingsDialog{page: slices.Index(settingsPages, "Safety")}
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
+	a.dialogSlots.settings.Set(&settingsDialog{open: ui.NewSignal(true), page: ui.NewSignal(slices.Index(settingsPages, "Safety"))})
 	tt.Frame()
 	tt.Advance(500 * time.Millisecond)
 	if !tt.HasText("Audit retention") || !tt.HasText("Keep forever") {

@@ -11,6 +11,7 @@ import (
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -27,23 +28,24 @@ const (
 // type suits, a tree of JSON, the list of an enum's values, a calendar
 // for dates, a switch for booleans, which writes the text.
 type valueEditor struct {
-	open     bool
+	open     *ui.Signal[bool]
 	g        *Grid
 	src      *Source
 	row, col int
-	text     string
+	text     *ui.Signal[string]
 	area     editor.CodeArea // edits text
 	editable bool
 	info     columnInfo
 
-	forms []string // those offered, the text last
-	form  string   // the one shown
+	forms   *ui.Signal[[]string] // those offered, the text last
+	form    *ui.Signal[string]   // the one shown
+	formIdx *ui.Signal[int]
 
 	enum    []string
-	choice  string     // the enum value chosen
-	when    time.Time  // the calendar's date and time
-	date    dateLayout // how the value spells its date
-	truth   int        // the switch: 0 true, 1 false
+	choice  *ui.Signal[string]    // the enum value chosen
+	when    *ui.Signal[time.Time] // the calendar's date and time
+	date    dateLayout            // how the value spells its date
+	truth   *ui.Signal[int]       // the switch: 0 true, 1 false
 	tree    jsonTree
 	dismiss widgets.DismissGuard
 }
@@ -67,23 +69,38 @@ func openValueEditor(a Host, g *Grid, src *Source, row, col int) {
 	default:
 		text = PrettyValue(a.Settings().ViewFormat.Format(v))
 	}
-	e := &valueEditor{open: true, g: g, src: src, row: row, col: col, text: text,
-		editable: editable,
-		info:     columnInfo{Type: src.Cols[col].Type}}
 	if g.isMasked(col) {
-		e.text = MaskedText
+		text = MaskedText
+	}
+	e := &valueEditor{
+		open:     ui.NewSignal(true),
+		g:        g,
+		src:      src,
+		row:      row,
+		col:      col,
+		text:     ui.NewSignal(text),
+		editable: editable,
+		info:     columnInfo{Type: src.Cols[col].Type},
+		forms:    ui.NewSignalFunc([]string{formText}, slices.Equal),
+		form:     ui.NewSignal(formText),
+		formIdx:  ui.NewSignal(0),
+		choice:   ui.NewSignal(""),
+		when:     ui.NewSignal(time.Time{}),
+		truth:    ui.NewSignal(0),
 	}
 	if g.columnInfo != nil {
 		e.info = g.columnInfo(col)
 	}
 	e.offerForms()
-	a.Dialogs().valueEdit = e
-	if g.enumValues != nil && e.editable && e.form == formText {
+	a.Dialogs().valueEdit.set(e)
+	if g.enumValues != nil && e.editable && e.form.Peek() == formText {
 		g.enumValues(col, func(values []string) {
-			if len(values) > 0 && a.Dialogs().valueEdit == e {
-				e.enum, e.choice = values, e.text
-				e.forms = []string{formList, formText}
-				e.form = formList
+			if len(values) > 0 && a.Dialogs().valueEdit.peek() == e {
+				e.enum = values
+				e.choice.Set(e.text.Peek())
+				e.forms.Set([]string{formList, formText})
+				e.form.Set(formList)
+				e.formIdx.Set(0)
 			}
 		})
 	}
@@ -93,26 +110,31 @@ func openValueEditor(a Host, g *Grid, src *Source, row, col int) {
 // shown.
 func (e *valueEditor) offerForms() {
 	typ := strings.ToLower(e.info.Type)
-	e.form = formText
+	text := e.text.Peek()
+	form := formText
 	switch {
-	case e.text == MaskedText:
+	case text == MaskedText:
 	case typ == "bool" || typ == "boolean" || typ == "tinyint(1)":
-		e.form = formSwitch
-		if t := strings.ToLower(e.text); t == "false" || t == "0" || t == "f" {
-			e.truth = 1
+		form = formSwitch
+		if t := strings.ToLower(text); t == "false" || t == "0" || t == "f" {
+			e.truth.Set(1)
 		}
 	case dateType(typ) != "":
-		d, when, ok := parseDateText(e.text, dateType(typ) == "datetime")
+		d, when, ok := parseDateText(text, dateType(typ) == "datetime")
 		if ok {
-			e.form, e.date, e.when = formCalendar, d, when
+			form, e.date = formCalendar, d
+			e.when.Set(when)
 		}
-	case isJSONDocument(e.text):
-		e.form = formTree
+	case isJSONDocument(text):
+		form = formTree
 	}
-	e.forms = []string{formText}
-	if e.form != formText {
-		e.forms = []string{e.form, formText}
+	forms := []string{formText}
+	if form != formText {
+		forms = []string{form, formText}
 	}
+	e.forms.Set(forms)
+	e.form.Set(form)
+	e.formIdx.Set(0)
 }
 
 // dateType says whether a type holds dates ("date") or dates and times
@@ -191,110 +213,137 @@ func truthText(e db.Engine, typ string, truth bool) string {
 	return "false"
 }
 
-func valueEditorView(a Host, c *ui.Context) {
-	e := a.Dialogs().valueEdit
-	pal := widgets.PaletteOf(c)
-	th := c.Theme()
-	dlg := widgets.Modal(c, &e.open, widgets.DialogMedium, func() {
-		ui.Column(c).Gap(10).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Baseline).Grow(1).Children(func() {
-					widgets.DialogTitle(c, e.src.Cols[e.col].Name)
-					ui.Text(c, e.info.Type).FontSize(widgets.TextSmall).TextColor(pal.Muted)
+func valueEditorView(a Host, e *valueEditor) {
+	widgets.Modal(e.open, widgets.DialogMedium, func() {
+		ui.Column().Style(s.Gap(10)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Baseline), s.Grow(1)).Children(func() {
+					widgets.DialogTitle(e.src.Cols[e.col].Name)
+					ui.Text(e.info.Type).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 				})
-				if len(e.forms) > 1 {
-					at := slices.Index(e.forms, e.form)
-					if ui.Segmented(c, &at, e.forms...).Label("Editor").Changed() {
-						e.switchForm(e.forms[at])
+				ui.Dynamic(func() {
+					forms := e.forms.Get()
+					if len(forms) <= 1 {
+						return
 					}
-				}
-			})
-			ui.Column(c).Height(320).Children(func() {
-				switch e.form {
-				case formTree:
-					e.treeView(c)
-				case formList:
-					ui.Scroll(c).Grow(1).Border(1, th.Border).Radius(widgets.RadiusMedium).Children(func() {
-						ui.RadioGroup(c, func() {
-							for _, v := range e.enum {
-								ui.Radio(c, &e.choice, v, v).Disabled(!e.editable).Padding(4, 8)
-							}
-						}).Label("Values").Padding(4)
-					})
-					e.text = e.choice
-				case formCalendar:
-					ui.Row(c).Gap(16).Children(func() {
-						ui.Calendar(c, &e.when).Browse().Disabled(!e.editable)
-						if e.date.sep != 0 {
-							ui.TimeInput(c, &e.when).Label("Time").Disabled(!e.editable)
+					ui.Segmented(e.formIdx, forms...).Label("Editor").OnChange(func() {
+						at := e.formIdx.Peek()
+						if at >= 0 && at < len(forms) {
+							e.switchForm(forms[at])
 						}
 					})
-					e.text = e.date.text(e.when)
-					ui.Text(c, e.text).Font(widgets.MonoFont).FontSize(widgets.TextBody).TextColor(pal.Muted).Selectable()
-				case formSwitch:
-					ui.Segmented(c, &e.truth, "True", "False").Label("Value").Disabled(!e.editable)
-					e.text = truthText(e.info.Engine, e.info.Type, e.truth == 0)
-				default:
-					e.area.Label, e.area.Language = "Value", editor.LanguageDetected
-					e.area.AutoFocus, e.area.Disabled = true, !e.editable
-					el, _ := e.area.View(c, &e.text)
-					el.Grow(1)
-				}
+				})
 			})
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if widgets.Clicked(ui.Button(c, "Copy"), widgets.When(e.text == MaskedText, "The value is hidden: show the column's values to copy it")) {
-					a.WriteClipboard(e.text)
+			ui.Column().Style(s.Height(320)).Children(func() {
+				ui.DynamicOn(e.form.Get, func(form string) {
+					switch form {
+					case formTree:
+						e.treeView()
+					case formList:
+						ui.ScrollView().Style(s.Grow(1), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(widgets.RadiusMedium)).Children(func() {
+							ui.RadioGroup(func() {
+								for _, v := range e.enum {
+									ui.Radio(e.choice, v, v).Disabled(!e.editable).Style(s.Padding(4, 8)).OnChange(func() {
+										e.text.Set(e.choice.Peek())
+									})
+								}
+							}).Label("Values").Style(s.Padding(4))
+						})
+					case formCalendar:
+						ui.Watch(e.when.Get, func(next, _ time.Time) {
+							e.text.Set(e.date.text(next))
+						})
+						ui.Row().Style(s.Gap(16)).Children(func() {
+							ui.Calendar(e.when).Browse().Disabled(!e.editable)
+							if e.date.sep != 0 {
+								ui.TimeInput(e.when).Label("Time").Disabled(!e.editable)
+							}
+						})
+						ui.Text(e.text).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor())).Selectable()
+					case formSwitch:
+						ui.Watch(e.truth.Get, func(next, _ int) {
+							e.text.Set(truthText(e.info.Engine, e.info.Type, next == 0))
+						})
+						ui.Segmented(e.truth, "True", "False").Label("Value").Disabled(!e.editable)
+					default:
+						e.area.Label, e.area.Language = "Value", editor.LanguageDetected
+						e.area.AutoFocus, e.area.Disabled = true, !e.editable
+						e.area.View(e.text).Style(s.Grow(1))
+					}
+				})
+			})
+			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+				widgets.OnClick(ui.Button("Copy"), func() string {
+					return widgets.When(e.text.Get() == MaskedText, "The value is hidden: show the column's values to copy it")
+				}, func() {
+					a.WriteClipboard(e.text.Peek())
+				})
+				if e.editable {
+					ui.Button("Set to NULL").OnClick(func() {
+						e.dismiss.AllowClose()
+						e.open.Set(false)
+						e.g.checkpoint()
+						e.g.setValue(e.src, e.row, e.col, nil)
+					})
 				}
-				if e.editable && ui.Button(c, "Set to NULL").Clicked() {
-					e.open = false
-					e.g.checkpoint()
-					e.g.setValue(e.src, e.row, e.col, nil)
-				}
-				if ui.Button(c, "Cancel").Clicked() {
-					e.open = false
-				}
-				if e.editable && widgets.Activated(c, ui.PrimaryButton(c, "Save")) {
-					e.open = false
-					e.g.checkpoint()
-					e.g.setValue(e.src, e.row, e.col, db.Typed(e.text))
+				ui.Button("Cancel").OnClick(func() {
+					e.dismiss.AllowClose()
+					e.open.Set(false)
+				})
+				if e.editable {
+					widgets.OnConfirm(ui.PrimaryButton("Save"), func() {
+						e.dismiss.AllowClose()
+						e.open.Set(false)
+						e.g.checkpoint()
+						e.g.setValue(e.src, e.row, e.col, db.Typed(e.text.Peek()))
+					})
 				}
 			})
 		})
 	})
-	var edits any // a value only shown has none
-	if e.editable {
-		edits = struct {
+	e.dismiss.Keep(e.open, func() any {
+		if !e.editable {
+			return nil // a value only shown has none
+		}
+		return struct {
 			text, choice string
 			when         time.Time
 			truth        int
-		}{e.text, e.choice, e.when, e.truth}
-	}
-	e.dismiss.Keep(c, dlg, &e.open, edits, false)
-	dropClosed(&a.Dialogs().valueEdit, e, e.open)
+		}{e.text.Peek(), e.choice.Peek(), e.when.Peek(), e.truth.Peek()}
+	}, nil)
 }
 
 // switchForm shows another form, which reads the text as it now is.
 func (e *valueEditor) switchForm(form string) {
+	text := e.text.Peek()
 	switch form {
 	case formCalendar:
-		d, when, ok := parseDateText(e.text, e.date.sep != 0)
+		d, when, ok := parseDateText(text, e.date.sep != 0)
 		if !ok {
-			return // the text is no date the calendar can show: it stays
+			// the text is no date the calendar can show: it stays
+			e.formIdx.Set(slices.Index(e.forms.Peek(), e.form.Peek()))
+			return
 		}
-		e.date, e.when = d, when
+		e.date = d
+		e.when.Set(when)
 	case formTree:
-		if !json.Valid([]byte(e.text)) {
+		if !json.Valid([]byte(text)) {
+			e.formIdx.Set(slices.Index(e.forms.Peek(), e.form.Peek()))
 			return
 		}
 	case formSwitch:
-		e.truth = 0
-		if t := strings.ToLower(e.text); t == "false" || t == "0" || t == "f" {
-			e.truth = 1
+		truth := 0
+		if t := strings.ToLower(text); t == "false" || t == "0" || t == "f" {
+			truth = 1
 		}
+		e.truth.Set(truth)
 	case formList:
-		e.choice = e.text
+		e.choice.Set(text)
 	}
-	e.form = form
+	e.form.Set(form)
+	if idx := slices.Index(e.forms.Peek(), form); idx >= 0 {
+		e.formIdx.Set(idx)
+	}
 }
 
 // valueTreeLines is how many lines of a tree the value editor shows at
@@ -302,21 +351,19 @@ func (e *valueEditor) switchForm(form string) {
 const valueTreeLines = 2000
 
 // treeView shows the JSON value as a tree, its first levels open.
-func (e *valueEditor) treeView(c *ui.Context) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	e.tree.read(e.text, 2)
+func (e *valueEditor) treeView() {
+	e.tree.read(e.text.Peek(), 2)
 	if e.tree.node == nil {
-		ui.Text(c, "Not JSON: "+e.tree.err.Error()).TextColor(th.Danger)
+		ui.Text("Not JSON: " + e.tree.err.Error()).Style(s.TextColor(s.Palette.Danger))
 		return
 	}
-	cut := false
-	ui.Scroll(c).Grow(1).Border(1, th.Border).Radius(widgets.RadiusMedium).Padding(4).Children(func() {
-		cut = e.tree.view(c, e.g.SQLOpts.Engine, e.src.Cols[e.col].Name, valueTreeLines)
+	ui.ScrollView().Style(s.Grow(1), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(widgets.RadiusMedium), s.Padding(4)).Children(func() {
+		e.tree.view(e.g.SQLOpts.Engine, e.src.Cols[e.col].Name, valueTreeLines)
 	})
-	hint := e.tree.hint(c) + ". The Text editor changes the value."
-	if cut {
-		hint = "The document goes on: the Text editor shows it whole."
-	}
-	ui.Text(c, hint).FontSize(widgets.TextSmall).TextColor(pal.Muted)
+	ui.Text(func() string {
+		if e.tree.truncated(valueTreeLines) {
+			return "The document goes on: the Text editor shows it whole."
+		}
+		return e.tree.hint() + ". The Text editor changes the value."
+	}).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 }

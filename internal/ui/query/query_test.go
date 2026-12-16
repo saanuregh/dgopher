@@ -202,13 +202,14 @@ func TestParametersBoundAndReviewed(t *testing.T) {
 	a, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:", Env: db.Production}, 1000, 700, "SELECT :n + 1 AS v")
 	testutil.SetCaret(tt, q.Editor, strings.Index(q.Editor.Text(), "SELECT"))
 	q.Run(RunStatement)
-	if a.dialogs.params == nil || len(a.dialogs.params.fields) != 1 {
-		t.Fatalf("no parameter dialog: %+v", a.dialogs.params)
+	f := a.dialogs.params.peek()
+	if f == nil || len(f.fields) != 1 {
+		t.Fatalf("no parameter dialog: %+v", f)
 	}
 	tt.Frame()
 	testutil.Snapshot(t, tt, "parameters")
-	a.dialogs.params.fields[0].value = "41"
-	a.dialogs.params.submit()
+	f.fields[0].value.Set("41")
+	f.submit()
 	testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running && len(q.results) == 1 })
 	if got := db.Display(q.results[0].view.Rows()[0][0]); got != "42" {
 		t.Fatalf("got %s", got)
@@ -217,22 +218,26 @@ func TestParametersBoundAndReviewed(t *testing.T) {
 	q.Editor.SetText("-- connection: lite\n\n${stmt}")
 	testutil.SetCaret(tt, q.Editor, len(q.Editor.Text()))
 	q.Run(RunStatement)
-	a.dialogs.params.fields[0].value = "DELETE FROM t"
-	a.dialogs.params.submit()
+	f = a.dialogs.params.peek()
+	f.fields[0].value.Set("DELETE FROM t")
+	f.submit()
 	// Production asks inside the run, a frame or more later.
 	testutil.WaitFor(t, tt, "the question", func() bool { return a.Confirm != nil })
 	if !a.Confirm.TypeName {
 		t.Fatal("a DELETE without WHERE from a variable ran without asking")
 	}
 	a.Confirm.OnCancel()
+	a.Confirm.Answered = true
+	a.Confirm.Open.Set(false)
 	a.Confirm = nil
 	testutil.WaitFor(t, tt, "the cancelled run's end", func() bool { return !q.Running })
 	// A value that adds a statement is refused outright.
 	q.Editor.SetText("-- connection: lite\n\nSELECT * FROM ${t}")
 	testutil.SetCaret(tt, q.Editor, len(q.Editor.Text()))
 	q.Run(RunStatement)
-	a.dialogs.params.fields[0].value = "x; DROP TABLE y"
-	a.dialogs.params.submit()
+	f = a.dialogs.params.peek()
+	f.fields[0].value.Set("x; DROP TABLE y")
+	f.submit()
 	tt.Frame()
 	if q.Running || a.Confirm != nil || len(a.Errors) == 0 || !strings.Contains(strings.Join(a.Errors, "\n"), "adds a statement") {
 		t.Fatalf("a second statement from a variable: running %v, errors %q", q.Running, a.Errors)
@@ -274,7 +279,8 @@ func TestProductionScriptConfirmsEachWrite(t *testing.T) {
 		t.Helper()
 		testutil.WaitFor(t, tt, want, func() bool { return a.Confirm != nil && strings.Contains(a.Confirm.Preview, want) })
 		r := a.Confirm
-		r.Open, r.Answered = false, true
+		r.Answered = true
+		r.Open.Set(false)
 		a.Confirm = nil
 		choose(r)
 	}
@@ -383,7 +389,7 @@ func TestPasteDoesNotComplete(t *testing.T) {
 func TestCompletionPopupPastEditor(t *testing.T) {
 	t.Parallel()
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 1")
-	q.editorPercent = 10
+	q.editorPercent.Set(10)
 	tt.Frame()
 	tt.Type(" ")
 	tt.Type("C")
@@ -568,8 +574,9 @@ func TestEditorAuditTypedAndSent(t *testing.T) {
 		n := len(a.RecordedEvents())
 		q.Run(mode)
 		if value != "" {
-			a.dialogs.params.fields[0].value = value
-			a.dialogs.params.submit()
+			f := a.dialogs.params.peek()
+			f.fields[0].value.Set(value)
+			f.submit()
 		}
 		testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running && len(a.RecordedEvents()) > n })
 		return last()
@@ -619,7 +626,7 @@ func TestSaveKeepsCRLF(t *testing.T) {
 	t.Parallel()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.view, 1000, 700)
 	path := filepath.Join(t.TempDir(), "crlf.sql")
 	disk := "-- connection: lite\r\n\r\nSELECT 1;\r\n"
 	if err := os.WriteFile(path, []byte(disk), 0o644); err != nil {

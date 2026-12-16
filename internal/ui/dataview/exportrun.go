@@ -2,6 +2,7 @@ package dataview
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +15,8 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/export"
+	"dgopher/internal/project"
+	"dgopher/internal/safety"
 	"dgopher/internal/settings"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
@@ -24,13 +27,54 @@ import (
 // exportPage is how many rows an export reads at a time.
 const exportPage = 5000
 
+// rerunReason says why an export cannot run its statement again for
+// every row: only a read safety.CheckRead lets run unasked.
+func rerunReason(src ExportSource) string {
+	if strings.TrimSpace(src.SQL) == "" {
+		return "There is no statement to run again."
+	}
+	err := safety.CheckRead(&src.Conn.Config, src.SQL)
+	if err == nil {
+		return ""
+	}
+	var r *safety.ReadRefusal
+	if !errors.As(err, &r) {
+		return err.Error()
+	}
+	switch r.Kind {
+	case safety.NotOneStatement:
+		return "It holds more than one statement: it is not run again for an export."
+	case safety.NotARead:
+		return r.Analysis.Verb + " changes the database: it is not run again for an export."
+	case safety.PolicyBlocks:
+		return r.Verdict.Blocked
+	default:
+		return "It needs your confirmation first: it is not run again for an export."
+	}
+}
+
+// expandPattern names an export's file from its pattern.
+func expandPattern(pattern, table, connection string, now time.Time) string {
+	clean := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if strings.ContainsRune(project.ForbiddenInFileNames, r) || r < ' ' {
+				return '_'
+			}
+			return r
+		}, s)
+	}
+	name := strings.NewReplacer("${table}", table, "${connection}", connection,
+		"${timestamp}", now.Format("20060102-150405"), "${date}", now.Format("2006-01-02")).Replace(pattern)
+	return clean(name)
+}
+
 // runExport writes the rows, off the main thread, and audits it: of the
 // source, or of each table chosen, one file each.
 func runExport(a Host, x *exportState) {
 	srcs := x.chosen()
-	f, toClip := export.Format(x.format), x.clipboard
+	f, toClip := export.Format(x.format.Peek()), x.clipboard.Peek()
 	if why := x.fileNameProblem(srcs); why != "" {
-		x.err = why
+		x.err.Set(why)
 		return
 	}
 	paths, ok := x.exportPaths(srcs, toClip)
@@ -38,13 +82,13 @@ func runExport(a Host, x *exportState) {
 		return
 	}
 	x.savePrefs(a)
-	cfg, all := x.src.Conn.Config, x.all
+	cfg, all := x.src.Conn.Config, x.all.Peek()
 	var sess *db.Session
 	release := func() {}
 	if all && x.src.OnSession != nil {
 		s, done, why := x.src.OnSession()
 		if why != "" {
-			x.err = "Not exported: " + why
+			x.err.Set("Not exported: " + why)
 			return
 		}
 		if s != nil {
@@ -52,14 +96,16 @@ func runExport(a Host, x *exportState) {
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	x.running, x.cancel, x.err = true, cancel, ""
+	x.cancel = cancel
+	x.err.Set("")
+	x.running.Set(true)
 	x.dismiss.Used()
 	x.written.Store(0)
 	x.current.Store(0)
 	started := time.Now()
 	limit := 0
-	if all && x.limited {
-		limit = int(x.limit)
+	if all && x.limited.Peek() {
+		limit = int(x.limit.Peek())
 	}
 	pool, opt := x.src.Conn.DB(), x.options()
 	var read [][]any
@@ -75,7 +121,10 @@ func runExport(a Host, x *exportState) {
 		stop = ": stopping it copies nothing."
 	}
 	job := "Exporting " + name + " of " + cfg.Name + stop
-	stopped := func() { x.running, x.err = false, "The export stopped on an internal error." }
+	stopped := func() {
+		x.running.Set(false)
+		x.err.Set("The export stopped on an internal error.")
+	}
 	host.RunJob(a, x.src.Conn, job, cancel, stopped, func() func() {
 		defer cancel()
 		defer release()
@@ -109,9 +158,9 @@ func runExport(a Host, x *exportState) {
 		}
 		n := x.written.Load()
 		return func() {
-			x.running = false
+			x.running.Set(false)
 			if err != nil {
-				x.err = "The export stopped: " + err.Error()
+				x.err.Set("The export stopped: " + err.Error())
 				a.Notify(host.Notice{Started: started, Title: "Export failed", Body: name + " · " + host.NoticeError(err.Error())})
 				return
 			}
@@ -133,11 +182,11 @@ func (x *exportState) exportPaths(srcs []ExportSource, toClip bool) ([]string, b
 		paths[i] = x.pathOf(src.Name)
 		// Parquet and DuckDB files open only once every row is read.
 		if dir := filepath.Dir(paths[i]); !folderExists(dir) {
-			x.err = dir + " does not exist: choose a folder that does"
+			x.err.Set(dir + " does not exist: choose a folder that does")
 			return nil, false
 		}
 		if _, err := os.Stat(paths[i]); err == nil {
-			x.err = paths[i] + " exists already: change the file name"
+			x.err.Set(paths[i] + " exists already: change the file name")
 			return nil, false
 		}
 	}
@@ -146,9 +195,13 @@ func (x *exportState) exportPaths(srcs []ExportSource, toClip bool) ([]string, b
 
 // savePrefs keeps the dialog's choices for the next export.
 func (x *exportState) savePrefs(a Host) {
-	prefs := settings.ExportPrefs{Format: x.format, Folder: x.folder, Pattern: x.pattern, OpenFolder: x.openFolder, Unlimited: !x.limited, FormulaGuard: x.guard}
-	if x.limited {
-		prefs.RowLimit = int(x.limit)
+	limited := x.limited.Peek()
+	prefs := settings.ExportPrefs{
+		Format: x.format.Peek(), Folder: x.folder.Peek(), Pattern: x.pattern.Peek(),
+		OpenFolder: x.openFolder.Peek(), Unlimited: !limited, FormulaGuard: x.guard.Peek(),
+	}
+	if limited {
+		prefs.RowLimit = int(x.limit.Peek())
 	}
 	a.Settings().Export = prefs
 	a.SaveSettings()
@@ -194,7 +247,8 @@ func (x *exportState) finished(a Host, r exportResult) {
 		note = fmt.Sprintf(": the limit of %d rows stopped %s, with rows left", limit, strings.Join(stopped, ", "))
 	}
 	a.Notify(host.Notice{Started: r.started, Title: "Export finished", Body: fmt.Sprintf("%s of %s%s", widgets.Count(n, "row"), name, note)})
-	x.open = false
+	x.dismiss.AllowClose()
+	x.open.Set(false)
 	if r.toClip {
 		a.WriteClipboard(r.clip)
 		a.Toast(fmt.Sprintf("Copied %s as %s%s", widgets.Count(n, "row"), f.Label(), note), "", nil)
@@ -205,7 +259,7 @@ func (x *exportState) finished(a Host, r exportResult) {
 		what = fmt.Sprintf("Exported %s of %d tables%s", widgets.Count(n, "row"), srcs, note)
 	}
 	a.Toast(what, "Show in Folder", func() { mygo.Shell.ShowItemInFolder(r.last) })
-	if x.openFolder {
+	if x.openFolder.Peek() {
 		mygo.Shell.ShowItemInFolder(r.last)
 	}
 }

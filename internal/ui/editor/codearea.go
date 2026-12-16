@@ -2,12 +2,15 @@ package editor
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"dgopher/internal/keymap"
 	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	code "github.com/egoist/mygo/ui/editor"
 )
@@ -26,8 +29,8 @@ const (
 )
 
 // CodeArea shows a string in a code editor, without the SQL editor's
-// run buttons, keys or Vim. The owner keeps it across frames and sets its
-// options before View, in each frame.
+// run buttons, keys or Vim. The owner keeps it across mounts, sets its
+// options before View, and calls Refresh after changing them.
 type CodeArea struct {
 	// Label names the area for assistive technology.
 	Label    string
@@ -59,85 +62,175 @@ type CodeArea struct {
 	detected *code.Language
 	sql      *code.Language
 	sqlOf    sqltext.Dialect
+	keys     []code.Binding
+	el       ui.Element
+	rev      *ui.Signal[uint64]
 }
 
-// View shows *s, which it sets to the text the user edits; it reports
-// whether it did. A *s the owner changed replaces the text, with no step
-// to undo.
-func (a *CodeArea) View(c *ui.Context, s *string) (ui.Element, bool) {
+func (a *CodeArea) ensureRev() {
+	if a.rev == nil {
+		a.rev = ui.NewSignal[uint64](0)
+	}
+}
+
+// Refresh pushes changes to CodeArea's options (Language, Dialect,
+// FontSize, ReadOnly, Disabled, NoLineNumbers, NoFolding, SoftWrap, Label)
+// into the mounted code editor.
+func (a *CodeArea) Refresh() {
+	if a.rev != nil {
+		a.rev.Set(a.rev.Peek() + 1)
+	}
+}
+
+// View binds the area to text, updating text as the user edits and
+// calling any onChange callbacks after each user edit. External changes
+// to text replace the buffer with no undo step.
+func (a *CodeArea) View(text *ui.Signal[string], onChange ...func(string)) ui.Element {
+	c := ui.Current()
+	a.ensureRev()
 	st := &a.state
 	if st.Buffer == nil {
 		st.Buffer = code.NewBuffer("")
 	}
 	b := st.Buffer
-	changed := false
-	switch {
-	case !a.bound || *s != a.held:
-		a.reset(*s)
-	case b.Version() != a.heldOf:
-		now := b.String()
-		text := withEndings(a.held, a.heldLF, now, b.LineEnding())
-		*s, a.held, a.heldLF, a.heldOf, changed = text, text, now, b.Version(), true
-	}
-	if l := a.language(); b.Language() != l {
-		b.SetLanguage(l)
-	}
-
-	pal := widgets.PaletteOf(c)
-	size := a.FontSize
-	if size == 0 {
-		size = 12.5
-	}
-	st.Font = ui.Font{Family: widgets.MonoFont, Size: size}
-	st.LineHeight = LineHeight
-	st.Theme = themeFrom(c.Theme(), pal)
-	if a.Disabled {
-		st.Theme.Text = pal.Muted
-		for k := range st.Theme.Tokens {
-			st.Theme.Tokens[k].Color = pal.Muted
-		}
-	}
-	st.Label = a.Label
-	st.ReadOnly = a.ReadOnly || a.Disabled
-	st.LineNumbers = code.LineNumbersOn
-	if a.NoLineNumbers {
-		st.LineNumbers = code.LineNumbersOff
-	}
-	st.NoFolding = a.NoFolding
-	st.SoftWrap = a.SoftWrap
-	// Text only shown marks neither the caret's line nor the brackets
-	// around it until the user clicks into it; the editor has no switch
-	// for the brackets, whose outline then takes the background's color.
-	st.NoActiveLine = st.ReadOnly && !st.Focused()
-	if st.NoActiveLine {
-		st.Theme.MatchingBracket = st.Theme.Background
-	}
 	// A value is data: typed as it is, and Tab and Escape are the
 	// window's, as in a text field.
 	st.NoAutoClose = true
-	st.Bindings = dataKeys
 	if st.OnInput == nil {
 		st.OnInput = a.input
 	}
-	if a.NoBorder {
-		return a.editor(c), changed
+
+	ui.Watch(text.Get, func(v, _ string) {
+		if !a.bound || v != a.held {
+			a.reset(v)
+			if l := a.language(); b.Language() != l {
+				b.SetLanguage(l)
+			}
+			st.Refresh()
+		}
+	})
+	ui.Watch(keymap.Version, func(_, _ uint64) {
+		a.syncBindings()
+		st.Refresh()
+	})
+
+	var ed ui.Element
+	build := func() ui.Element {
+		ed = a.editor()
+		return ed
 	}
-	// The editor paints all of its box: the border goes around it.
-	th := c.Theme()
-	box := ui.Column(c).Border(1, th.Border).Radius(th.Radius).Clip()
-	box.Children(func() { a.editor(c).Grow(1) })
-	return box, changed
+	var root ui.Element
+	if a.NoBorder {
+		root = build()
+	} else {
+		// The editor paints all of its box: the border goes around it.
+		box := ui.Column().Style(
+			style.BorderWidth(1),
+			style.BorderColor(style.Palette.Border),
+			style.Radius(func() float32 { return c.Theme().Radius }),
+			style.Overflow(style.Clip),
+		)
+		box.Children(func() { build().Style(style.Grow(1)) })
+		root = box
+	}
+	a.el = ed
+	ui.OnCleanup(func() {
+		if a.el == ed {
+			a.el = ui.Element{}
+		}
+	})
+	keymap.InterceptPending(ed)
+
+	type areaLook struct {
+		theme   *ui.Theme
+		pal     *widgets.Palette
+		focused bool
+		rev     uint64
+	}
+	ui.Watch(func() areaLook {
+		return areaLook{
+			theme:   c.Theme(),
+			pal:     widgets.PaletteOf(),
+			focused: ed.Focused(),
+			rev:     a.rev.Get(),
+		}
+	}, func(lk, _ areaLook) {
+		if l := a.language(); b.Language() != l {
+			b.SetLanguage(l)
+		}
+		size := a.FontSize
+		if size == 0 {
+			size = 12.5
+		}
+		st.Font = code.Font{Family: widgets.MonoFont, Size: size}
+		st.LineHeight = LineHeight
+		st.Theme = themeFrom(lk.theme, lk.pal)
+		if a.Disabled {
+			st.Theme.Text = lk.pal.Muted
+			for k := range st.Theme.Tokens {
+				st.Theme.Tokens[k].Color = lk.pal.Muted
+			}
+		}
+		st.Label = a.Label
+		st.ReadOnly = a.ReadOnly || a.Disabled
+		st.LineNumbers = code.LineNumbersOn
+		if a.NoLineNumbers {
+			st.LineNumbers = code.LineNumbersOff
+		}
+		st.NoFolding = a.NoFolding
+		st.SoftWrap = a.SoftWrap
+		// Text only shown marks neither the caret's line nor the brackets
+		// around it until the user clicks into it; the editor has no switch
+		// for the brackets, whose outline then takes the background's color.
+		st.NoActiveLine = st.ReadOnly && !lk.focused
+		if st.NoActiveLine {
+			st.Theme.MatchingBracket = st.Theme.Background
+		}
+		st.Refresh()
+	})
+
+	ui.Watch(st.Version, func(ver, _ uint64) {
+		if ver == a.heldOf {
+			return
+		}
+		now := b.String()
+		out := withEndings(a.held, a.heldLF, now, b.LineEnding())
+		a.held, a.heldLF, a.heldOf = out, now, ver
+		text.Set(out)
+		for _, fn := range onChange {
+			if fn != nil {
+				fn(out)
+			}
+		}
+	})
+	return root
 }
 
 // editor builds the code editor of the area's state.
-func (a *CodeArea) editor(c *ui.Context) ui.Element {
-	el := code.View(c, &a.state)
-	if a.Disabled {
-		el.Disabled(true)
-	} else if a.AutoFocus {
+func (a *CodeArea) editor() ui.Element {
+	el := code.View(&a.state).Disabled(func() bool {
+		a.rev.Get()
+		return a.Disabled
+	})
+	if a.AutoFocus && !a.Disabled {
 		el.AutoFocus()
 	}
 	return el
+}
+
+func (a *CodeArea) syncBindings() {
+	a.keys = append(a.keys[:0], dataKeys...)
+	for _, ch := range keymap.Firsts() {
+		dup := slices.ContainsFunc(a.keys, func(k code.Binding) bool {
+			return k.ThenKey == 0 && k.Mods == ch.Mods && k.Key == ch.Key
+		})
+		if !dup {
+			a.keys = append(a.keys, code.Binding{Mods: ch.Mods, Key: ch.Key, Command: code.NoCommand})
+		}
+	}
+	if !slices.Equal(a.keys, a.state.Bindings) {
+		a.state.Bindings = slices.Clone(a.keys)
+	}
 }
 
 // reset makes the buffer hold s, with no step to undo, the caret kept in
@@ -175,8 +268,12 @@ var dataKeys = []code.Binding{
 
 // input types Enter as a line break alone, without the indentation the
 // editor would carry over.
-func (a *CodeArea) input(ev ui.InputEvent) bool {
-	if ev.Kind != ui.InputKeyDown || ev.Key != ui.KeyEnter || ev.Mods != 0 || a.ReadOnly || a.Disabled {
+func (a *CodeArea) input(ev code.InputEvent) bool {
+	if ev.Kind == code.InputKeyDown && a.el.Valid() &&
+		keymap.HandleSecond(ui.KeyEvent{Key: ev.Key, Code: ev.Code, Mods: ev.Mods, Repeat: ev.Repeat}) {
+		return true
+	}
+	if ev.Kind != code.InputKeyDown || ev.Key != ui.KeyEnter || ev.Mods != 0 || a.ReadOnly || a.Disabled {
 		return false
 	}
 	a.state.Insert("\n")

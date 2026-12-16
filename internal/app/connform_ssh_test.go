@@ -50,7 +50,7 @@ func TestUntickedSSHWayDeletesUnreadSecret(t *testing.T) {
 	sec.lock(errors.New("the keychain is locked"))
 	a.openConnForm(cn)
 	sec.lock(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	if !f.sshPassword || f.unread["ssh-password"] == nil {
 		t.Fatalf("password chip %v, unread %v", f.sshPassword, f.unread)
 	}
@@ -63,7 +63,7 @@ func TestUntickedSSHWayDeletesUnreadSecret(t *testing.T) {
 		t.Fatalf("the unticked password is still kept: %q", pw)
 	}
 	a.openConnForm(cn)
-	if a.dialogSlots.connForm.sshPassword {
+	if a.dialogSlots.connForm.Peek().sshPassword {
 		t.Fatal("opened again, the password is ticked")
 	}
 }
@@ -76,7 +76,7 @@ func TestUntickedKeyFileDeletesOldSecrets(t *testing.T) {
 	a, sec, saved := sshKeychainApp(t)
 	cn := a.conns[0]
 	a.openConnForm(cn)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.sshKey = false
 	f.saveConnForm(a, false)
 	if f.err != "" {
@@ -105,6 +105,7 @@ func TestSSHCommandRefusalPointsAtCommand(t *testing.T) {
 	f.cfg.SSH = db.SSHConfig{Enabled: true, Host: "bastion", User: "deploy", PasswordCommand: "op read x"}
 	f.sshSource = sshSources[1]
 	f.initSSHChips()
+	f.sync()
 	tt.Frame()
 	failTest(f, errors.New("ssh: unable to authenticate"))
 	tt.Frame()
@@ -178,6 +179,8 @@ func sshSheet(t *testing.T) (*App, *ui.Tester, *connForm) {
 	f.cfg.Name, f.envChosen = "c", true
 	f.cfg.SSH = db.SSHConfig{Enabled: true, Host: "bastion.example.com", User: "deploy"}
 	f.focus = fieldSSHHost
+	f.sync()
+	f.bumpFocus()
 	tt.Frame()
 	tt.Advance(time.Second)
 	return a, tt, f
@@ -190,7 +193,7 @@ func clickChip(t *testing.T, tt *ui.Tester, name string) {
 	if !ok {
 		t.Fatalf("no chip %q: %q", name, tt.Texts())
 	}
-	tt.ClickAt(box.Bounds.X+box.Bounds.W/2, box.Bounds.Y+box.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: box.Bounds.X + box.Bounds.W/2, Y: box.Bounds.Y + box.Bounds.H/2})
 }
 
 // Sign in with is three chips and Jump hosts: each shows only its own
@@ -227,11 +230,15 @@ func TestSSHSignInChips(t *testing.T) {
 	f.sshPassword, f.sshJump = false, false
 	f.cfg.SSH.KeyPath, f.cfg.SSH.KeyPassphrase = "~/.ssh/id_ed25519", "pp"
 	f.focus = fieldSSHKey
+	f.sync()
+	f.bumpFocus()
 	tt.Frame()
 	tt.Advance(time.Second)
 	testutil.Snapshot(t, tt, "polish-ssh-key")
 	f.sshKey = false
 	f.focus = fieldSSHUser
+	f.sync()
+	f.bumpFocus()
 	tt.Frame()
 	tt.Advance(time.Second)
 	testutil.Snapshot(t, tt, "polish-ssh-agent")
@@ -264,7 +271,7 @@ func TestSSHSignInSavesWhatIsShown(t *testing.T) {
 		a.saveSecrets(&cn.Config, true, nil)
 		cn.Config.SSH.Password, cn.Config.SSH.KeyPassphrase = "", ""
 		a.openConnForm(cn)
-		if got := a.dialogSlots.connForm.config().SSH; got != ssh {
+		if got := a.dialogSlots.connForm.Peek().config().SSH; got != ssh {
 			t.Errorf("%s: config gives %+v, want %+v", c.name, got, ssh)
 		}
 	}
@@ -277,8 +284,10 @@ func TestSSHChipOffClearsOnSave(t *testing.T) {
 	a, tt, f := sshSheet(t)
 	f.sshKey, f.sshPassword, f.sshJump = true, true, true
 	f.cfg.SSH.KeyPath, f.cfg.SSH.KeyPassphrase, f.cfg.SSH.Password, f.cfg.SSH.Jump = "~/.ssh/id", "pp", "sp", "jump"
+	f.sync()
 	tt.Frame()
 	f.sshKey, f.sshPassword, f.sshJump = false, false, false
+	f.sync()
 	tt.Frame()
 	if s := f.config().SSH; s.KeyPath != "" || s.KeyPassphrase != "" || s.Password != "" || s.Jump != "" {
 		t.Fatalf("hidden values kept: %+v", s)
@@ -300,6 +309,7 @@ func TestSSHChipKeepsTypedWhileOpen(t *testing.T) {
 	clickChip(t, tt, "Key file")
 	tt.Frame()
 	f.cfg.SSH.KeyPath = "~/.ssh/id"
+	f.sync()
 	tt.Frame()
 	clickChip(t, tt, "Key file")
 	tt.Frame()
@@ -318,12 +328,14 @@ func TestSSHUnreadSecretKeepsChipOn(t *testing.T) {
 	cfg := db.Config{ID: "c", Name: "c", Engine: db.Postgres, Host: "db", Env: db.Development,
 		SSH: db.SSHConfig{Enabled: true, Host: "bastion", User: "deploy"}}
 	cn := addConn(a, cfg)
-	tt := testutil.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 	a.openConnForm(cn)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.unread = map[string]error{"ssh-password": errors.New("the keychain is locked"), "ssh-passphrase": errors.New("the keychain is locked")}
 	f.initSSHChips()
 	f.focus = fieldSSHHost
+	f.sync()
+	f.bumpFocus()
 	tt.Frame()
 	if !f.sshPassword || !f.sshKey || !testutil.HasTextContaining(tt, "Couldn't read the saved SSH password") || !testutil.HasTextContaining(tt, "Couldn't read the saved key passphrase") {
 		t.Fatalf("chips key %v password %v: %q", f.sshKey, f.sshPassword, tt.Texts())
@@ -338,6 +350,8 @@ func TestSSHCommandWithKeyDisablesPassword(t *testing.T) {
 	f.sshSource, f.sshKey = sshSources[1], true
 	f.cfg.SSH.KeyPath, f.cfg.SSH.PasswordCommand = "~/.ssh/id", `op read "op://Vault/Bastion/passphrase"`
 	f.focus = fieldSSHSecret
+	f.sync()
+	f.bumpFocus()
 	tt.Frame()
 	tt.Advance(time.Second)
 	testutil.Snapshot(t, tt, "polish-ssh-command")
@@ -347,6 +361,7 @@ func TestSSHCommandWithKeyDisablesPassword(t *testing.T) {
 	}
 	f.sshKey = false
 	f.sshPassword = true
+	f.sync()
 	tt.Frame()
 	if box, _ := tt.AccessByRole(ui.RoleCheckBox, "Password"); box.Disabled || !tt.HasText("Command that prints the password") {
 		t.Fatalf("without a key: %+v: %q", box, tt.Texts())

@@ -40,7 +40,7 @@ func exists(path string) bool { _, err := os.Stat(path); return err == nil }
 func onConnectApp(t *testing.T, cfg db.Config) (*App, *ui.Tester, *connection.Conn, string) {
 	t.Helper()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 	return a, tt, addConn(a, cfg), t.TempDir()
 }
 

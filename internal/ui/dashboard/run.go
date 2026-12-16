@@ -183,7 +183,7 @@ func whyNotSaveAndRun(sql string, cn *connection.Conn) string {
 func (t *Tab) applyParams() {
 	t.values = map[string]params.Input{}
 	for _, f := range t.fields {
-		t.values[f.key] = params.Input{Value: f.value, Kind: f.kind}
+		t.values[f.key] = params.Input{Value: f.value.Peek(), Kind: f.kind.Peek()}
 	}
 	t.saveValues()
 	t.refreshAll(true)
@@ -193,9 +193,9 @@ func (t *Tab) applyParams() {
 // connects again the connections that failed, which an automatic refresh
 // leaves as they are: a prompt for a password each minute is no help.
 func (t *Tab) refreshAll(asked bool) {
-	t.lastRun = time.Now()
+	t.lastRun.Set(t.h.Now())
 	for i := range t.d.Panels {
-		if !t.panels[i].running {
+		if !t.panels[i].running.Peek() {
 			t.runPanel(i, asked)
 		}
 	}
@@ -210,7 +210,7 @@ func (t *Tab) runPanel(i int, asked bool) {
 	p, s := t.d.Panels[i], t.panels[i]
 	cn := t.conn(p)
 	if cn == nil {
-		s.err = fmt.Sprintf("The project has no connection %q.", p.Connection)
+		s.err.Set(fmt.Sprintf("The project has no connection %q.", p.Connection))
 		return
 	}
 	if cn.DB() == nil {
@@ -233,19 +233,23 @@ func (t *Tab) runPanel(i int, asked bool) {
 	}
 	prep, err := prepare(cn, p.SQL, t.values)
 	if err != nil {
-		s.err, s.src = err.Error(), nil
+		s.err.Set(err.Error())
+		s.src.Set(nil)
 		return
 	}
 	if s.cancel != nil {
 		s.cancel(errQueryChanged)
 	}
 	ctx, cancel := context.WithCancelCause(context.Background())
-	s.running, s.cancel, s.err = true, cancel, ""
+	s.cancel = cancel
+	s.running.Set(true)
+	s.err.Set("")
 	s.runs++
 	run0, pool, cfg, database := s.runs, cn.DB(), cn.Config, p.Database
 	host.BackgroundResetOnPanic(t.h, func() {
 		if run0 == s.runs {
-			s.running, s.cancel = false, nil
+			s.cancel = nil
+			s.running.Set(false)
 		}
 	}, func() func() {
 		defer cancel(nil)
@@ -263,12 +267,20 @@ func (t *Tab) runPanel(i int, asked bool) {
 			if run0 != s.runs {
 				return
 			}
-			s.running, s.cancel, s.at, s.took = false, nil, time.Now(), took
+			s.cancel, s.at, s.took = nil, t.h.Now(), took
+			s.running.Set(false)
 			if err != nil {
-				s.err, s.src = widgets.Sentence(shown), nil
+				s.err.Set(widgets.Sentence(shown))
+				s.src.Set(nil)
 				return
 			}
-			s.src, s.applied = src, false
+			if at := slices.Index(t.panels, s); at >= 0 && t.d.Panels[at].Chart != nil {
+				s.chart.Use(*t.d.Panels[at].Chart, src)
+			} else {
+				s.chart.Refresh(src)
+			}
+			s.shown = s.chart.Settings(src)
+			s.src.Set(src)
 		}
 	})
 }

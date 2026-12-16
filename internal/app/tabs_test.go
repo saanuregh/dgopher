@@ -48,7 +48,7 @@ type plainTab struct{ title string }
 
 func (t *plainTab) Title() string                { return t.title }
 func (t *plainTab) Connection() *connection.Conn { return nil }
-func (t *plainTab) View(c *ui.Context)           { ui.Text(c, t.title) }
+func (t *plainTab) View()                        { ui.Text(t.title) }
 func (t *plainTab) CloseReason() string          { return "" }
 func (t *plainTab) Close()                       {}
 
@@ -79,8 +79,8 @@ func tabsApp(t *testing.T) (*App, *ui.Tester) {
 	for _, tb := range plainTabs("a", "b", "c", "d") {
 		a.AddTab(tb)
 	}
-	a.current.tabs().SelectAt(0)
-	tt := testutil.NewTester(a.view, 1200, 700)
+	a.focusedWindow().tabs().SelectAt(0)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 700)
 	tt.Frame()
 	return a, tt
 }
@@ -99,12 +99,12 @@ func dragToPoint(t *testing.T, tt *ui.Tester, from string, x1, y1 float32) {
 	t.Helper()
 	f := testutil.Settled(t, tt, from)
 	x, y := f.X+f.W/2, f.Y+f.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	for i := 1; i <= 8; i++ {
-		tt.Move(x+(x1-x)*float32(i)/8, y+(y1-y)*float32(i)/8)
+		tt.MoveTo(ui.Point{X: x + (x1-x)*float32(i)/8, Y: y + (y1-y)*float32(i)/8})
 		tt.Frame()
 	}
-	tt.Release(x1, y1)
+	tt.Release(ui.Point{X: x1, Y: y1})
 	tt.Frame()
 	tt.Frame()
 }
@@ -115,11 +115,11 @@ func TestDragReordersTabs(t *testing.T) {
 	a, tt := tabsApp(t)
 	front := a.ActiveTab()
 	dragTo(t, tt, "a", "c")
-	if got := order(a.current); got != "b c a d" || a.ActiveTab() != front {
+	if got := order(a.focusedWindow()); got != "b c a d" || a.ActiveTab() != front {
 		t.Fatalf("dragged right: %s, front %s", got, a.ActiveTab().Title())
 	}
 	dragTo(t, tt, "d", "b")
-	if got := order(a.current); got != "d b c a" {
+	if got := order(a.focusedWindow()); got != "d b c a" {
 		t.Fatalf("dragged left: %s", got)
 	}
 }
@@ -130,7 +130,7 @@ func menu(t *testing.T, tt *ui.Tester, tab, item string) {
 	if err := tt.RightClick(tab); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem(item); err != nil {
+	if err := chooseMenuItem(tt, item); err != nil {
 		t.Fatalf("%s: %v", item, err)
 	}
 	tt.Frame()
@@ -143,26 +143,26 @@ func TestPinCloseAndReopen(t *testing.T) {
 	t.Parallel()
 	a, tt := tabsApp(t)
 	menu(t, tt, "c", "Pin")
-	if got := order(a.current); got != "c* a b d" {
+	if got := order(a.focusedWindow()); got != "c* a b d" {
 		t.Fatalf("pinned: %s", got)
 	}
 	menu(t, tt, "a", "Close to the Right")
-	if got := order(a.current); got != "c* a" {
+	if got := order(a.focusedWindow()); got != "c* a" {
 		t.Fatalf("closed to the right: %s", got)
 	}
-	a.current.tabs().SelectAt(0)
+	a.focusedWindow().tabs().SelectAt(0)
 	a.closeActive()
 	tt.Frame()
-	if got := order(a.current); got != "c* a" || !testutil.HasTextContaining(tt, "is pinned") {
+	if got := order(a.focusedWindow()); got != "c* a" || !testutil.HasTextContaining(tt, "is pinned") {
 		t.Fatalf("the key closed a pinned tab: %s", got)
 	}
 	menu(t, tt, "a", "Close All")
-	if got := order(a.current); got != "c*" {
+	if got := order(a.focusedWindow()); got != "c*" {
 		t.Fatalf("closed all: %s", got)
 	}
 	menu(t, tt, "c", "Close")
-	if a.current.tabs().Len() != 0 {
-		t.Fatalf("Close left %s", order(a.current))
+	if a.focusedWindow().tabs().Len() != 0 {
+		t.Fatalf("Close left %s", order(a.focusedWindow()))
 	}
 	// Plain tabs do not open again: nothing was kept.
 	if len(a.closedTabs) != 0 {
@@ -178,30 +178,30 @@ func TestReopenClosedTab(t *testing.T) {
 	q := newAppEditor(t, a, tt, cn, "SELECT a FROM t")
 	q.Editor.Replace(len(q.Editor.Text()), len(q.Editor.Text()), "\n-- kept")
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "t", Kind: db.KindTable}, 0)
-	testutil.WaitFor(t, tt, "the table", func() bool { return a.current.tabs().Len() == 2 })
+	testutil.WaitFor(t, tt, "the table", func() bool { return a.focusedWindow().tabs().Len() == 2 })
 	path := q.Path
 	a.closeTabOf(q)
-	a.closeTabOf(a.current.tabs().At(0))
+	a.closeTabOf(a.focusedWindow().tabs().At(0))
 	tt.Frame()
-	if a.current.tabs().Len() != 0 || len(a.closedTabs) != 2 {
-		t.Fatalf("%d tabs, %d kept", a.current.tabs().Len(), len(a.closedTabs))
+	if a.focusedWindow().tabs().Len() != 0 || len(a.closedTabs) != 2 {
+		t.Fatalf("%d tabs, %d kept", a.focusedWindow().tabs().Len(), len(a.closedTabs))
 	}
 	a.reopenTab()
 	a.reopenTab()
-	testutil.WaitFor(t, tt, "both back", func() bool { return a.current.tabs().Len() == 2 })
-	if r, ok := a.current.tabs().At(0).(*query.Tab); !ok || r.Path != path || !strings.Contains(r.Editor.Text(), "-- kept") {
-		t.Fatalf("first %T %s", a.current.tabs().At(0), a.current.tabs().At(0).Title())
+	testutil.WaitFor(t, tt, "both back", func() bool { return a.focusedWindow().tabs().Len() == 2 })
+	if r, ok := a.focusedWindow().tabs().At(0).(*query.Tab); !ok || r.Path != path || !strings.Contains(r.Editor.Text(), "-- kept") {
+		t.Fatalf("first %T %s", a.focusedWindow().tabs().At(0), a.focusedWindow().tabs().At(0).Title())
 	}
-	if _, ok := a.current.tabs().At(1).(*dataview.TableTab); !ok {
-		t.Fatalf("second %T", a.current.tabs().At(1))
+	if _, ok := a.focusedWindow().tabs().At(1).(*dataview.TableTab); !ok {
+		t.Fatalf("second %T", a.focusedWindow().tabs().At(1))
 	}
-	a.closeTabOf(a.current.tabs().At(0))
+	a.closeTabOf(a.focusedWindow().tabs().At(0))
 	tt.Frame()
 	os.Remove(path)
 	a.reopenTab()
 	tt.Frame()
-	if a.current.tabs().Len() != 1 || !testutil.HasTextContaining(tt, "is gone") {
-		t.Fatalf("a gone file: %d tabs, %q", a.current.tabs().Len(), tt.Texts())
+	if a.focusedWindow().tabs().Len() != 1 || !testutil.HasTextContaining(tt, "is gone") {
+		t.Fatalf("a gone file: %d tabs, %q", a.focusedWindow().tabs().Len(), tt.Texts())
 	}
 }
 
@@ -211,17 +211,17 @@ func TestMiddleClickClosesTab(t *testing.T) {
 	t.Parallel()
 	a, tt := tabsApp(t)
 	click(t, tt, 0, "b")
-	if got := order(a.current); got != "a b c d" {
+	if got := order(a.focusedWindow()); got != "a b c d" {
 		t.Fatalf("clicked b: %s", got)
 	}
 	click(t, tt, middleButton, "b")
-	if got := order(a.current); got != "a c d" {
+	if got := order(a.focusedWindow()); got != "a c d" {
 		t.Fatalf("middle-clicked b: %s", got)
 	}
-	a.current.tabs().SetPinned(a.current.tabs().At(0), true)
+	a.focusedWindow().tabs().SetPinned(a.focusedWindow().tabs().At(0), true)
 	tt.Frame()
 	click(t, tt, middleButton, "a")
-	if got := order(a.current); got != "a* c d" {
+	if got := order(a.focusedWindow()); got != "a* c d" {
 		t.Fatalf("middle-clicked pinned a: %s", got)
 	}
 }
@@ -234,9 +234,9 @@ func click(t *testing.T, tt *ui.Tester, button int, text string) {
 	if !ok {
 		t.Fatalf("no %q: %q", text, tt.Texts())
 	}
-	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.PressButton(button, x, y)
-	tt.ReleaseButton(button, x, y)
+	p := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+	tt.PressButton(p, button, 1)
+	tt.ReleaseButton(p, button)
 	tt.Frame()
 	tt.Frame()
 }
@@ -252,7 +252,7 @@ func TestTabOverflowList(t *testing.T) {
 	for i := range 30 {
 		a.AddTab(&plainTab{title: "a tab with a long title " + string(rune('A'+i))})
 	}
-	a.current.tabs().SelectAt(0)
+	a.focusedWindow().tabs().SelectAt(0)
 	tt.Frame()
 	tt.Frame()
 	if err := tt.Click("Open Tabs"); err != nil {
@@ -264,7 +264,7 @@ func TestTabOverflowList(t *testing.T) {
 	tt.Key(0, ui.KeyEnd)
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.ActiveTab().Title() != a.current.tabs().At(a.current.tabs().Len()-1).Title() || a.current.tabs().ActiveIndex() != a.current.tabs().Len()-1 {
+	if a.ActiveTab().Title() != a.focusedWindow().tabs().At(a.focusedWindow().tabs().Len()-1).Title() || a.focusedWindow().tabs().ActiveIndex() != a.focusedWindow().tabs().Len()-1 {
 		t.Fatalf("in front: %s", a.ActiveTab().Title())
 	}
 }
@@ -275,16 +275,16 @@ func TestPinnedEditorRestored(t *testing.T) {
 	a, st := newAppWithProject(t, "p")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	a.saveProject(a.projects[0])
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	newAppEditor(t, a, tt, cn, "SELECT 1;")
 	second := newAppEditor(t, a, tt, cn, "SELECT 2;")
-	a.current.tabs().SetPinned(second, true)
+	a.focusedWindow().tabs().SetPinned(second, true)
 	a.saveWorkspace(true)
 
 	b := startApp(t, st)
-	tt = testutil.NewTester(b.view, 1000, 700)
+	tt = testutil.NewTester(t, b.viewMain, 1000, 700)
 	tt.Frame()
-	if b.current.tabs().Len() != 2 || !b.main.tabs().Pinned(b.current.tabs().At(0)) || !strings.Contains(b.current.tabs().At(0).(*query.Tab).Editor.Text(), "SELECT 2") || b.main.tabs().Pinned(b.current.tabs().At(1)) {
+	if b.focusedWindow().tabs().Len() != 2 || !b.main.tabs().Pinned(b.focusedWindow().tabs().At(0)) || !strings.Contains(b.focusedWindow().tabs().At(0).(*query.Tab).Editor.Text(), "SELECT 2") || b.main.tabs().Pinned(b.focusedWindow().tabs().At(1)) {
 		t.Fatalf("restored: %s", order(b.main))
 	}
 }
@@ -305,7 +305,7 @@ func TestQueryFileShowsConnection(t *testing.T) {
 	} {
 		os.WriteFile(filepath.Join(p.Queries, name), []byte(text), 0o600)
 	}
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.ScanQueries(p, true)
 	testutil.WaitFor(t, tt, "the files", func() bool { return len(p.Files) == 3 })
 	a.nav.expand(navNode{kind: nodeQueries, projectDir: p.Dir})
@@ -317,7 +317,7 @@ func TestQueryFileShowsConnection(t *testing.T) {
 		t.Fatalf("the sidebar: %q", tt.Texts())
 	}
 	q := newAppEditor(t, a, tt, cn, "SELECT 1")
-	a.current.tabs().SetPinned(q, true)
+	a.focusedWindow().tabs().SetPinned(q, true)
 	newAppEditor(t, a, tt, cn, "SELECT 2")
 	testutil.Snapshot(t, tt, "tabs-sidebar-connections")
 	if got := tabSubtitle(q); got != "Lite DB" {
@@ -358,15 +358,15 @@ func (t *lossyTab) CloseReason() string { return "unsaved" }
 func TestUnpinFirstOfTwo(t *testing.T) {
 	t.Parallel()
 	a, tt := tabsApp(t)
-	a.current.tabs().SetPinned(a.current.tabs().At(0), true)
-	a.current.tabs().SetPinned(a.current.tabs().At(1), true)
+	a.focusedWindow().tabs().SetPinned(a.focusedWindow().tabs().At(0), true)
+	a.focusedWindow().tabs().SetPinned(a.focusedWindow().tabs().At(1), true)
 	tt.Frame()
 	if err := tt.Click("Unpin a"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	tt.Frame()
-	if got := order(a.current); got != "b* a c d" {
+	if got := order(a.focusedWindow()); got != "b* a c d" {
 		t.Fatalf("unpinned: %s", got)
 	}
 }
@@ -379,34 +379,35 @@ func TestCloseAllAsksOnce(t *testing.T) {
 	for _, tb := range []widgets.Tab{&lossyTab{plainTab{"a"}}, &plainTab{"b"}, &lossyTab{plainTab{"c"}}, &plainTab{"d"}} {
 		a.AddTab(tb)
 	}
-	tt := testutil.NewTester(a.view, 1200, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 700)
 	all := func(int, widgets.Tab) bool { return true }
-	a.closeTabs(a.current.panes.Focused(), all)
+	a.closeTabs(a.focusedWindow().panes.Focused(), all)
 	tt.Frame()
-	r := a.closing
-	if r == nil || r.title != "Close 4 tabs?" || r.reason != "c: unsaved\n\na: unsaved" || order(a.current) != "a b c d" {
-		t.Fatalf("question: %+v, %s", r, order(a.current))
+	r := a.closing.Peek()
+	if r == nil || r.title != "Close 4 tabs?" || r.reason != "c: unsaved\n\na: unsaved" || order(a.focusedWindow()) != "a b c d" {
+		t.Fatalf("question: %+v, %s", r, order(a.focusedWindow()))
 	}
-	a.closing = nil // declined
+	a.closing.Clear() // declined
 	tt.Frame()
-	if order(a.current) != "a b c d" {
-		t.Fatalf("declined: %s", order(a.current))
+	if order(a.focusedWindow()) != "a b c d" {
+		t.Fatalf("declined: %s", order(a.focusedWindow()))
 	}
-	a.closeTabs(a.current.panes.Focused(), all)
+	a.closeTabs(a.focusedWindow().panes.Focused(), all)
 	tt.Frame()
-	a.closing.open = false
-	a.closing.onClose()
+	r = a.closing.Peek()
+	r.open.Set(false)
+	r.onClose()
 	tt.Frame()
-	if a.closing != nil || order(a.current) != "" {
-		t.Fatalf("agreed: %+v, %s", a.closing, order(a.current))
+	if a.closing.Peek() != nil || order(a.focusedWindow()) != "" {
+		t.Fatalf("agreed: %+v, %s", a.closing.Peek(), order(a.focusedWindow()))
 	}
 	for _, name := range []string{"e", "f"} {
 		a.AddTab(&plainTab{name})
 	}
-	a.closeTabs(a.current.panes.Focused(), all)
+	a.closeTabs(a.focusedWindow().panes.Focused(), all)
 	tt.Frame()
-	if a.closing != nil || order(a.current) != "" {
-		t.Fatalf("nothing lost: %+v, %s", a.closing, order(a.current))
+	if a.closing.Peek() != nil || order(a.focusedWindow()) != "" {
+		t.Fatalf("nothing lost: %+v, %s", a.closing.Peek(), order(a.focusedWindow()))
 	}
 }
 
@@ -416,15 +417,15 @@ func TestCloseAllOffersCommit(t *testing.T) {
 	t.Parallel()
 	a, tt, q, file := txApp(t, 0)
 	a.AddTab(&lossyTab{plainTab{"other"}})
-	a.closeTabs(a.current.panes.Focused(), func(int, widgets.Tab) bool { return true })
+	a.closeTabs(a.focusedWindow().panes.Focused(), func(int, widgets.Tab) bool { return true })
 	tt.Frame()
-	r := a.closing
+	r := a.closing.Peek()
 	if r == nil || len(r.txs) != 1 || r.txs[0] != q {
 		t.Fatalf("question: %+v", r)
 	}
-	r.open = false
+	r.open.Set(false)
 	a.commitThen(r.txs, r.onClose)
-	testutil.WaitFor(t, tt, "the commit and the close", func() bool { return a.current.tabs().Len() == 0 })
+	testutil.WaitFor(t, tt, "the commit and the close", func() bool { return a.focusedWindow().tabs().Len() == 0 })
 	if got := rowsIn(t, file); got != "1" {
 		t.Fatalf("rows after the commit: %q", got)
 	}
@@ -436,16 +437,16 @@ func TestSwitchConnectionKeepsPin(t *testing.T) {
 	a := newTestApp(t)
 	one := addConn(a, db.Config{ID: "one", Name: "one", Engine: db.SQLite, Database: writeSQL(t, "1.sqlite", "")})
 	addConn(a, db.Config{ID: "two", Name: "two", Engine: db.SQLite, Database: writeSQL(t, "2.sqlite", "")})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	first := newAppEditor(t, a, tt, one, "SELECT 1")
 	second := newAppEditor(t, a, tt, one, "SELECT 2")
-	a.current.tabs().SetPinned(first, true)
-	a.current.tabs().SetPinned(second, true)
+	a.focusedWindow().tabs().SetPinned(first, true)
+	a.focusedWindow().tabs().SetPinned(second, true)
 	a.SwitchConnection(first, "two")
 	tt.Frame()
-	q, ok := a.current.tabs().At(0).(*query.Tab)
-	if !ok || q.Conn.Config.Name != "two" || !a.current.tabs().Pinned(q) || !a.current.tabs().Pinned(a.current.tabs().At(1)) {
-		t.Fatalf("switched: %s", order(a.current))
+	q, ok := a.focusedWindow().tabs().At(0).(*query.Tab)
+	if !ok || q.Conn.Config.Name != "two" || !a.focusedWindow().tabs().Pinned(q) || !a.focusedWindow().tabs().Pinned(a.focusedWindow().tabs().At(1)) {
+		t.Fatalf("switched: %s", order(a.focusedWindow()))
 	}
 }
 
@@ -458,7 +459,7 @@ func TestReopenInAnotherWindow(t *testing.T) {
 	for _, tb := range plainTabs("p", "q", "r") {
 		other.tabs().Add(tb)
 	}
-	a.closedTabs = append(a.closedTabs, closedTab{title: "r", at: 0, open: func() string { a.current = other; return "" }})
+	a.closedTabs = append(a.closedTabs, closedTab{title: "r", at: 0, open: func() string { a.setFocusedWindow(other); return "" }})
 	a.reopenTab()
 	if got := order(other); got != "p q r" {
 		t.Fatalf("the other window: %s", got)
@@ -525,7 +526,7 @@ func TestStatusBarPlaces(t *testing.T) {
 	panels = append(panels, dashboard.Panel{Title: "broken", Connection: "broken", SQL: "SELECT 1", View: dashboard.ViewValue, Width: 1})
 	path := dashboard.File(p, "", "Five")
 	(&dashboard.Dashboard{Name: "Five", Panels: panels}).Save(path, nil)
-	tt := testutil.NewTester(a.view, 1400, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1400, 800)
 	a.openDashboard(p, path)
 	four := a.connByID(p.Prefix + "four")
 	testutil.WaitFor(t, tt, "the connections", func() bool {
@@ -555,7 +556,7 @@ func TestStatusBarPlaces(t *testing.T) {
 	if tt.HasText("broken — failed: " + widgets.FirstLine(broken.Err)) {
 		t.Fatal("the failed connection is behind +2 more")
 	}
-	if err := tt.ChooseMenuItem("four — connected", "Disconnect"); err != nil {
+	if err := chooseMenuItem(tt, "four — connected", "Disconnect"); err != nil {
 		t.Fatalf("%v; texts %q", err, tt.Texts())
 	}
 	tt.Frame()
@@ -565,6 +566,7 @@ func TestStatusBarPlaces(t *testing.T) {
 	cn := a.connByID(p.Prefix + "one")
 	q := newAppEditor(t, a, tt, cn, "SELECT 1")
 	q.Database = "other"
+	q.SyncSettings()
 	tt.Frame()
 	if !slices.Contains(tt.Texts(), "· other") {
 		t.Fatalf("no database in the status bar: %q", tt.Texts())
@@ -578,7 +580,7 @@ func TestTabSubtitleOnlyForSharedTitles(t *testing.T) {
 	a := newTestApp(t)
 	alpha := addConn(a, db.Config{ID: "alpha", Name: "alpha", Engine: db.SQLite, Database: ":memory:"})
 	beta := addConn(a, db.Config{ID: "beta", Name: "beta", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1400, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1400, 800)
 	a.main.tabs().Append(query.New(a, alpha, "", "report", "SELECT 1;"))
 	a.main.tabs().Append(query.New(a, beta, "", "notes", "SELECT 1;"))
 	tt.Frame()
@@ -608,10 +610,10 @@ func TestTabSubtitleOnlyForSharedTitles(t *testing.T) {
 func TestCloseAllTabsKey(t *testing.T) {
 	t.Parallel()
 	a, tt := tabsApp(t)
-	a.current.tabs().SetPinned(a.current.tabs().At(0), true)
+	a.focusedWindow().tabs().SetPinned(a.focusedWindow().tabs().At(0), true)
 	a.menuAction(keymap.CloseAllTabs)()
 	tt.Frame()
-	if got := order(a.current); got != "a*" {
+	if got := order(a.focusedWindow()); got != "a*" {
 		t.Fatalf("after Close All Tabs: %s", got)
 	}
 }
@@ -622,15 +624,67 @@ func TestRedisTab(t *testing.T) {
 	rs := redisserver.Get(t)
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "r", Name: "Cache", Engine: db.Engine(rs.Engine), Host: redisserver.Host, Port: rs.Port, Database: "2", Env: db.Staging})
-	tt := testutil.NewTester(a.view, 1100, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1100, 760)
 	a.NewQueryTab(cn, "", "")
-	testutil.WaitFor(t, tt, "the redis tab", func() bool { return a.current.tabs().Len() == 1 })
-	if _, ok := a.current.tabs().At(0).(*redis.Tab); !ok {
-		t.Fatalf("tab %T", a.current.tabs().At(0))
+	testutil.WaitFor(t, tt, "the redis tab", func() bool { return a.focusedWindow().tabs().Len() == 1 })
+	if _, ok := a.focusedWindow().tabs().At(0).(*redis.Tab); !ok {
+		t.Fatalf("tab %T", a.focusedWindow().tabs().At(0))
 	}
 	a.NewQueryTab(cn, "", "")
 	tt.Frame()
-	if a.current.tabs().Len() != 1 || a.current.tabs().ActiveIndex() != 0 {
-		t.Fatalf("%d tabs, active %d", a.current.tabs().Len(), a.current.tabs().ActiveIndex())
+	if a.focusedWindow().tabs().Len() != 1 || a.focusedWindow().tabs().ActiveIndex() != 0 {
+		t.Fatalf("%d tabs, active %d", a.focusedWindow().tabs().Len(), a.focusedWindow().tabs().ActiveIndex())
+	}
+}
+
+// reactiveTab is a tab whose title and busy state come from signals, counting
+// how many times its View is mounted.
+type reactiveTab struct {
+	title  *ui.Signal[string]
+	busy   *ui.Signal[bool]
+	mounts int
+}
+
+func (t *reactiveTab) Title() string                { return t.title.Get() }
+func (t *reactiveTab) Busy() bool                   { return t.busy.Get() }
+func (t *reactiveTab) Connection() *connection.Conn { return nil }
+func (t *reactiveTab) CloseReason() string          { return "" }
+func (t *reactiveTab) Close()                       {}
+func (t *reactiveTab) View() {
+	t.mounts++
+	ui.Text("reactive body")
+}
+
+// Updating a tab's title or busy state in the tab bar does not remount the
+// active tab's view or remake reactive subtrees.
+func TestTabBarUpdatesDoNotRemountActiveTab(t *testing.T) {
+	t.Parallel()
+	a := newTestApp(t)
+	rt := &reactiveTab{title: ui.NewSignal("first"), busy: ui.NewSignal(false)}
+	a.AddTab(rt)
+	a.AddTab(&plainTab{title: "other"})
+	a.focusedWindow().tabs().SelectAt(0)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 700)
+	tt.Frame()
+	tt.Frame()
+
+	mountsBefore := rt.mounts
+	before := len(tt.Remakes())
+	rt.title.Set("renamed")
+	tt.Frame()
+	rt.busy.Set(true)
+	tt.Frame()
+	rt.title.Set("done")
+	rt.busy.Set(false)
+	tt.Frame()
+
+	if !tt.HasText("done") || !tt.HasText("reactive body") {
+		t.Fatalf("tab bar did not update: %q", tt.Texts())
+	}
+	if rt.mounts != mountsBefore {
+		t.Fatalf("active tab remounted %d times (before %d, after %d)", rt.mounts-mountsBefore, mountsBefore, rt.mounts)
+	}
+	if after := tt.Remakes()[before:]; len(after) != 0 {
+		t.Fatalf("tab title/busy updates remade %d subtrees: %+v", len(after), after)
 	}
 }

@@ -184,27 +184,6 @@ func TestAllowed(t *testing.T) {
 	}
 }
 
-// A key anywhere gives way to the same key of the context that has the
-// focus.
-func TestShadowed(t *testing.T) {
-	defer Use(nil)
-	fs := &frameState{}
-	overrides, _ := Parse([]byte(`[{"context": "Editor", "bindings": {"cmd-p": "editor::Format"}}]`))
-	Use(overrides)
-	b := Bindings(OpenTable)[0]
-	if shadowed(fs, OpenTable, b) {
-		t.Fatal("shadowed with no context asking")
-	}
-	fs.askedLast = map[Scope]bool{Editor: true}
-	if !shadowed(fs, OpenTable, b) {
-		t.Error("the editor's cmd-p did not win in the editor")
-	}
-	fs.askedLast = map[Scope]bool{Grid: true}
-	if shadowed(fs, OpenTable, b) {
-		t.Error("shadowed in the grid")
-	}
-}
-
 func TestLabels(t *testing.T) {
 	k := Keystroke{First: Chord{ui.Cmd, ui.KeyK}, Then: Chord{0, ui.KeyPageDown}}
 	if got := k.Label(); got != "Ctrl+K PageDown" && got != "⌘K PageDown" {
@@ -281,7 +260,7 @@ func macLabel(t *testing.T, written string) string {
 }
 
 // A key alone in one context that begins a key of two in another is
-// reported: Dispatch claims the first key wherever the focus is.
+// reported: the window dispatcher claims the first key wherever the focus is.
 func TestPrefixAcrossContexts(t *testing.T) {
 	_, errs := Parse([]byte(`[
 		{"context": "Navigator", "bindings": {"ctrl-g": "navigator::Refresh"}},

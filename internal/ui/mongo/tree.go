@@ -8,6 +8,7 @@ import (
 	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
@@ -27,6 +28,22 @@ type docTree struct {
 	// previews caches folded root summaries by root index until cleared
 	// when the documents change.
 	previews map[int]string
+	ver      *ui.Signal[uint64]
+}
+
+func (t *docTree) ensure() {
+	if t.flipped == nil {
+		t.flipped = map[string]bool{}
+	}
+	if t.ver == nil {
+		t.ver = ui.NewSignal[uint64](0)
+	}
+}
+
+func (t *docTree) bump() {
+	if t.ver != nil {
+		t.ver.Set(t.ver.Peek() + 1)
+	}
 }
 
 // shiftRoots moves folded state for roots at or after from forward by delta
@@ -53,6 +70,7 @@ func (t *docTree) shiftRoots(from, delta int) {
 		}
 	}
 	t.flipped = moved
+	t.bump()
 }
 
 // treeRoot is a document of a tree: its label, and the document it was
@@ -66,13 +84,30 @@ type treeRoot struct {
 // view shows the roots, at most maxLines lines of them. A lone document
 // starts unfolded; of several, the first. It reports whether the lines
 // ran out.
-func (t *docTree) view(c *ui.Context, roots []treeRoot, maxLines int) bool {
-	if t.flipped == nil {
-		t.flipped = map[string]bool{}
-	}
-	pal := widgets.PaletteOf(c)
-	mono := func(s string, color ui.Color) ui.Element {
-		return ui.Text(c, s).Font(widgets.MonoFont).FontSize(widgets.TextSmall).TextColor(color).SingleLine()
+func (t *docTree) view(roots []treeRoot, maxLines int) bool {
+	return t.viewNote(roots, maxLines, "")
+}
+
+// viewNote is view, showing note at the end when the lines run out.
+func (t *docTree) viewNote(roots []treeRoot, maxLines int, note string) bool {
+	t.ensure()
+	truncated := false
+	ui.Dynamic(func() {
+		t.ver.Get()
+		truncated = t.render(roots, maxLines)
+		if truncated && note != "" {
+			ui.Text(note).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+		}
+	})
+	return truncated
+}
+
+func (t *docTree) render(roots []treeRoot, maxLines int) bool {
+	c := ui.Current()
+	keyColor := func() style.Color { return widgets.PaletteFor(c).Syntax[sqltext.QuotedIdent] }
+	mutedColor := widgets.MutedColor()
+	mono := func(s string, color func() style.Color) ui.Element {
+		return ui.Text(s).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.TextColor(color), style.SingleLine(true))
 	}
 	lines := 0
 	truncated := false
@@ -86,36 +121,39 @@ func (t *docTree) view(c *ui.Context, roots []treeRoot, maxLines int) bool {
 		nested := v.Type == bson.TypeEmbeddedDocument || v.Type == bson.TypeArray
 		keys, vals := children(v)
 		open := nested && len(vals) > 0 && startsOpen != t.flipped[id]
-		ui.Row(c.Key(id)).Height(treeLine).AlignItems(ui.Center).Gap(4).Padding(0, 0, 0, float32(depth*16)).Children(func() {
+		rowID := id
+		ui.Row().Key(id).Style(style.Height(treeLine), style.Align(style.Center), style.Gap(4), style.Padding(0, 0, 0, float32(depth*16))).Children(func() {
 			if nested && len(vals) > 0 {
 				icon, label := widgets.IconChevronRight, "Unfold "+key
 				if open {
 					icon, label = widgets.IconDropdown, "Fold "+key
 				}
-				if widgets.SmallIconButton(c.Key("fold"), icon, label).Clicked() {
-					t.flipped[id] = !t.flipped[id]
-				}
+				widgets.SmallIconButton(icon, label).Key("fold").OnClick(func() {
+					t.flipped[rowID] = !t.flipped[rowID]
+					t.bump()
+				})
 			} else {
-				ui.Box(c).Width(18)
+				ui.Box().Style(style.Width(18))
 			}
 			if key != "" {
-				mono(key, pal.Syntax[sqltext.QuotedIdent])
-				mono(":", pal.Muted)
+				mono(key, keyColor)
+				mono(":", mutedColor)
 			}
 			if nested {
 				size := "{" + strconv.Itoa(len(vals)) + "}"
 				if v.Type == bson.TypeArray {
 					size = "[" + strconv.Itoa(len(vals)) + "]"
 				}
-				mono(size, pal.Muted)
+				mono(size, mutedColor)
 			} else {
-				mono(mongosh.FormatValue(v), valueColor(pal, v.Type)).Shrink(1)
+				typ := v.Type
+				mono(mongosh.FormatValue(v), func() style.Color { return valueColor(widgets.PaletteFor(c), typ) }).Style(style.Shrink(1))
 			}
 			switch {
 			case was != nil && was.Type == 0:
-				ui.Text(c, "new").FontSize(widgets.TextMeta).TextColor(pal.Muted).SingleLine()
+				ui.Text("new").Style(style.FontSize(widgets.TextMeta), style.TextColor(mutedColor), style.SingleLine(true))
 			case was != nil:
-				ui.Text(c, "was "+widgets.OneLine(mongosh.FormatValue(*was), 40)).FontSize(widgets.TextMeta).TextColor(pal.Muted).Strikethrough().SingleLine().Shrink(1)
+				ui.Text("was "+widgets.OneLine(mongosh.FormatValue(*was), 40)).Style(style.FontSize(widgets.TextMeta), style.TextColor(mutedColor), style.Strikethrough(true), style.SingleLine(true), style.Shrink(1))
 			}
 		})
 		if !open {
@@ -146,7 +184,7 @@ func (t *docTree) view(c *ui.Context, roots []treeRoot, maxLines int) bool {
 		if r.label != "" {
 			depth = 1
 			lines++
-			t.rootRow(c, i, id, r.label, v, open)
+			t.rootRow(i, id, r.label, v, open)
 		} else {
 			open = true
 		}
@@ -176,19 +214,19 @@ func (t *docTree) view(c *ui.Context, roots []treeRoot, maxLines int) bool {
 
 // rootRow is the line of a document of the tree: its label, and its text
 // while folded.
-func (t *docTree) rootRow(c *ui.Context, index int, id, label string, v bson.RawValue, open bool) {
-	pal := widgets.PaletteOf(c)
-	ui.Row(c.Key(id)).Height(treeLine).AlignItems(ui.Center).Gap(4).Children(func() {
+func (t *docTree) rootRow(index int, id, label string, v bson.RawValue, open bool) {
+	ui.Row().Key(id).Style(style.Height(treeLine), style.Align(style.Center), style.Gap(4)).Children(func() {
 		icon, name := widgets.IconChevronRight, "Unfold "+label
 		if open {
 			icon, name = widgets.IconDropdown, "Fold "+label
 		}
-		if widgets.SmallIconButton(c.Key("fold"), icon, name).Clicked() {
+		widgets.SmallIconButton(icon, name).Key("fold").OnClick(func() {
 			t.flipped[id] = !t.flipped[id]
-		}
-		ui.Text(c, label).FontSize(widgets.TextSmall).FontWeight(600).SingleLine()
+			t.bump()
+		})
+		ui.Text(label).Style(style.FontSize(widgets.TextSmall), style.FontWeight(600), style.SingleLine(true))
 		if !open {
-			ui.Text(c, t.rootPreview(index, v)).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(pal.Muted).SingleLine().Shrink(1)
+			ui.Text(t.rootPreview(index, v)).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
 		}
 	})
 }
@@ -227,7 +265,7 @@ func children(v bson.RawValue) ([]string, []bson.RawValue) {
 
 // valueColor colors a value as the editor colors code: strings, numbers,
 // and literals and helpers as keywords.
-func valueColor(pal *widgets.Palette, t bson.Type) ui.Color {
+func valueColor(pal *widgets.Palette, t bson.Type) style.Color {
 	switch t {
 	case bson.TypeString:
 		return pal.Syntax[sqltext.String]

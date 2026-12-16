@@ -10,6 +10,7 @@ import (
 	"dgopher/internal/keymap"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,6 +24,7 @@ func (q *Tab) goToLatestError() {
 	for i := len(q.results) - 1; i >= 0; i-- {
 		if r := q.results[i]; r.err != "" {
 			q.resultIdx = i
+			q.bumpResults()
 			q.showResults()
 			q.goToFailed(r)
 			return
@@ -38,7 +40,7 @@ func (q *Tab) goToFailed(r *result) {
 		return
 	}
 	q.Editor.Select(r.start, r.start)
-	q.Editor.WantFocus = true
+	q.Editor.Focus()
 }
 
 // errorOffset is where in the editor an error points: from the
@@ -122,7 +124,7 @@ func (q *Tab) goToError(r *result) {
 		end += size
 	}
 	q.Editor.Select(at, end)
-	q.Editor.WantFocus = true
+	q.Editor.Focus()
 }
 
 // errorPanel shows what the database said of a failed statement.
@@ -135,33 +137,38 @@ func runErrorHint(err error, timedOut bool) string {
 	return db.ClassifyConnectError(err).Hint()
 }
 
-func (q *Tab) errorPanel(c *ui.Context, r *result) {
-	t := c.Theme()
-	pal := widgets.PaletteOf(c)
+func (q *Tab) errorPanel(r *result) {
 	info := r.errInfo
 	if info.Message == "" {
 		info.Message = r.err
 	}
 	hint := q.cloudOffCard(r, &info)
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(16, 20).Gap(12).MaxWidth(900).Children(func() {
-			ui.Row(c).Gap(10).Children(func() {
-				ui.Icon(c, widgets.IconAlert).TextColor(t.Danger).FontSize(widgets.IconLarge)
-				ui.Text(c, info.Message).FontSize(widgets.TextTitle).Bold().Selectable().Grow(1).Shrink(1)
+	ui.ScrollView().Style(s.Grow(1)).Children(func() {
+		ui.Column().Style(s.Padding(16, 20), s.Gap(12), s.MaxWidth(900)).Children(func() {
+			ui.Row().Style(s.Gap(10)).Children(func() {
+				ui.Icon(widgets.IconAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(widgets.IconLarge))
+				ui.Text(info.Message).Style(s.FontSize(widgets.TextTitle), s.FontWeight(s.Bold), s.Grow(1), s.Shrink(1)).Selectable()
 			})
-			if hint != "" {
-				ui.Text(c, hint).FontSize(widgets.TextBody).TextColor(pal.Muted).Selectable()
+			hintText := func() string {
+				q.trackResults()
+				if hint != "" {
+					return hint
+				}
+				return r.errHint
 			}
+			ui.Show(func() bool { return hintText() != "" }, func() {
+				ui.Text(hintText).Style(s.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor())).Selectable()
+			})
 			field := func(label, value string) {
 				if value == "" {
 					return
 				}
-				ui.Row(c).Gap(12).Children(func() {
-					ui.Text(c, label).FontSize(widgets.TextSmall).TextColor(pal.Muted).Width(70)
-					v := ui.Text(c, value).FontSize(widgets.TextBody).Selectable().Grow(1).Shrink(1)
+				ui.Row().Style(s.Gap(12)).Children(func() {
+					ui.Text(label).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Width(70))
+					v := ui.Text(value).Style(s.FontSize(widgets.TextBody), s.Grow(1), s.Shrink(1)).Selectable()
 					// A detail that points with a caret needs its columns.
 					if strings.Contains(value, "\n") {
-						v.Font(widgets.MonoFont).FontSize(widgets.TextSmall)
+						v.Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall))
 					}
 				})
 			}
@@ -174,18 +181,25 @@ func (q *Tab) errorPanel(c *ui.Context, r *result) {
 				where = fmt.Sprintf("line %d, column %d", line+1, col+1)
 			}
 			field("Where", where)
-			ui.Text(c, r.sql).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Padding(10).Radius(widgets.RadiusMedium).Background(pal.EditorBg).Selectable()
-			ui.Row(c).Gap(8).Children(func() {
+			ui.Text(r.sql).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.Padding(10), s.Radius(widgets.RadiusMedium), s.Background(widgets.EditorBgColor())).Selectable()
+			ui.Row().Style(s.Gap(8)).Children(func() {
 				// One main button: the panel's own fix when it has one.
 				fix, fixTip, fixRun := q.errorAction(r)
-				goTo := ui.PrimaryButton
-				if fixRun != nil {
-					goTo = ui.Button
+				if where != "" {
+					var goTo ui.Element
+					if fixRun != nil {
+						goTo = ui.Button("Go to Error")
+					} else {
+						goTo = ui.PrimaryButton("Go to Error")
+					}
+					goTo.Tooltip(func() string {
+						keymap.Version()
+						return keymap.Hint("Put the caret where the statement failed", keymap.GoToError)
+					}).OnClick(func() {
+						q.goToError(r)
+					})
 				}
-				if where != "" && goTo(c, "Go to Error").Tooltip(keymap.Hint("Put the caret where the statement failed", keymap.GoToError)).Clicked() {
-					q.goToError(r)
-				}
-				if ui.Button(c, "Copy Error").Clicked() {
+				ui.Button("Copy Error").OnClick(func() {
 					text := info.Message
 					for _, f := range [][2]string{{"Code", info.Code}, {"Detail", info.Detail}, {"Hint", info.Hint}, {"Where", where}} {
 						if f[1] != "" {
@@ -193,9 +207,9 @@ func (q *Tab) errorPanel(c *ui.Context, r *result) {
 						}
 					}
 					q.a.WriteClipboard(text + "\n\n" + r.sql)
-				}
-				if fixRun != nil && ui.PrimaryButton(c, fix).Tooltip(fixTip).Clicked() {
-					fixRun()
+				})
+				if fixRun != nil {
+					ui.PrimaryButton(fix).Tooltip(fixTip).OnClick(fixRun)
 				}
 			})
 		})

@@ -12,6 +12,7 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -43,23 +44,49 @@ func (e *Tab) dragColumn(t *erTable, column string, row ui.Element) {
 	if e.editable() != "" {
 		return
 	}
-	if _, _, ok := row.Dragged(); ok {
-		// The pointer where it is on the diagram, from where it is on the
-		// row: the row's top is half a row above its middle.
-		px, py, _ := row.PointerPosition()
-		x, y := t.x+px, t.rowY(column)-erRowH/2+py
-		if e.linking == nil {
-			e.linking = &erLink{from: t, column: column, x0: t.x + erBoxW, y0: t.rowY(column)}
+	var pressing bool
+	var startX, startY float32
+	row.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button != 0 {
+				return
+			}
+			pressing = true
+			startX, startY = ev.X, ev.Y
+		case ui.PointerMove:
+			if !pressing {
+				return
+			}
+			dx, dy := ev.X-startX, ev.Y-startY
+			if e.linking == nil && dx*dx+dy*dy < 9 {
+				return
+			}
+			// The pointer where it is on the diagram, from where it is on the
+			// row: the row's top is half a row above its middle.
+			x, y := t.x+ev.X, t.rowY(column)-erRowH/2+ev.Y
+			if e.linking == nil {
+				e.linking = &erLink{from: t, column: column, x0: t.x + erBoxW, y0: t.rowY(column)}
+				e.linkOn = -1
+			}
+			e.linking.x, e.linking.y, e.linking.moved = x, y, true
+			e.bumpLink()
+		case ui.PointerRelease, ui.PointerCancel:
+			if !pressing {
+				return
+			}
+			pressing = false
+			if l := e.linking; l != nil && l.from == t && l.column == column {
+				e.linking = nil
+				e.bumpLink()
+				if ev.Kind == ui.PointerRelease && l.moved {
+					if target := e.tableAt(l.x, l.y); target != nil && target != t {
+						e.proposeForeignKey(t, column, target)
+					}
+				}
+			}
 		}
-		e.linking.x, e.linking.y, e.linking.moved = x, y, true
-		return
-	}
-	if l := e.linking; l != nil && l.from == t && l.column == column && !row.Pressed() {
-		e.linking = nil
-		if target := e.tableAt(l.x, l.y); target != nil && target != t && l.moved {
-			e.proposeForeignKey(t, column, target)
-		}
-	}
+	})
 }
 
 // tableAt is the table whose box holds a point of the diagram, nil for none.
@@ -73,12 +100,12 @@ func (e *Tab) tableAt(x, y float32) *erTable {
 }
 
 // drawLinking draws the column being dragged to its target, dashed.
-func (e *Tab) drawLinking(p *ui.Painter, r ui.Rect, c *ui.Context) {
+func (e *Tab) drawLinking(p *ui.Painter, r ui.Rect) {
 	l := e.linking
 	if l == nil || !l.moved {
 		return
 	}
-	col := c.Theme().Accent
+	col := s.Palette.Accent
 	// Dashes of 6 along the line.
 	dx, dy := l.x-l.x0, l.y-l.y0
 	n := int(max(1, (abs32(dx)+abs32(dy))/6))
@@ -87,7 +114,7 @@ func (e *Tab) drawLinking(p *ui.Painter, r ui.Rect, c *ui.Context) {
 		p.Line(r.X+l.x0+dx*a, r.Y+l.y0+dy*a, r.X+l.x0+dx*b, r.Y+l.y0+dy*b, 2, col)
 	}
 	if target := e.tableAt(l.x, l.y); target != nil && target != l.from {
-		p.Stroke(ui.Rect{X: r.X + target.x - 2, Y: r.Y + target.y - 2, W: erBoxW + 4, H: target.height() + 4}, col, 10, 2)
+		p.Border(ui.Rect{X: r.X + target.x - 2, Y: r.Y + target.y - 2, W: erBoxW + 4, H: target.height() + 4}, col, 2, 10)
 	}
 }
 
@@ -186,6 +213,7 @@ func (e *Tab) reload() {
 		e.kept[erKey(t.schema, t.obj.Name)] = [2]float32{t.x, t.y}
 	}
 	e.loading, e.err = true, ""
+	e.bumpSchema()
 	e.load()
 }
 
@@ -212,12 +240,12 @@ func (e *Tab) place() {
 func (e *Tab) tableMenu(m *ui.Menu, t *erTable) {
 	obj := t.obj
 	obj.Schema = t.schema
-	if m.Item("Open Data").Chosen() {
+	m.Item("Open Data").OnClick(func() {
 		e.a.OpenTable(e.conn, e.database, obj, host.TablePageData)
-	}
-	if m.Item("Open Structure").Chosen() {
+	})
+	m.Item("Open Structure").OnClick(func() {
 		e.a.OpenTable(e.conn, e.database, obj, host.TablePageStructure)
-	}
+	})
 	why := e.editable()
 	if why != "" || obj.Kind != db.KindTable {
 		return
@@ -227,10 +255,14 @@ func (e *Tab) tableMenu(m *ui.Menu, t *erTable) {
 	// does, from the keyboard.
 	m.Submenu("Add Foreign Key", func(m *ui.Menu) {
 		for _, col := range t.cols {
+			col := col
 			m.Submenu(col.Name, func(m *ui.Menu) {
 				for _, to := range e.tables {
-					if to != t && m.Item("To "+to.obj.Name).Chosen() {
-						e.proposeForeignKey(t, col.Name, to)
+					to := to
+					if to != t {
+						m.Item("To " + to.obj.Name).OnClick(func() {
+							e.proposeForeignKey(t, col.Name, to)
+						})
 					}
 				}
 			})
@@ -243,13 +275,13 @@ func (e *Tab) tableMenu(m *ui.Menu, t *erTable) {
 				if fk.Name != "" {
 					label = fk.Name + ": " + label
 				}
-				if m.Item(label).Chosen() {
+				m.Item(label).OnClick(func() {
 					e.dropForeignKey(t, fk)
-				}
+				})
 			}
 		})
 	}
-	if m.Item("Drop Table…").Chosen() {
+	m.Item("Drop Table…").OnClick(func() {
 		e.dropTable(t)
-	}
+	})
 }

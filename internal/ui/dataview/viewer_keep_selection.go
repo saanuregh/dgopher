@@ -43,22 +43,23 @@ func (v *Viewer) columnNames() []string {
 func (v *Viewer) keepSelection() keptSelection {
 	g := v.grid
 	names := v.columnNames()
-	k := keptSelection{cursorRow: -1, byKey: len(g.keyCols) > 0, allCols: g.List.Cells.All}
+	cells := g.cells.Peek()
+	k := keptSelection{cursorRow: -1, byKey: len(g.keyCols) > 0, allCols: cells.All}
 	colName := func(id string) string {
 		if i, ok := colIndex(id, len(names)); ok {
 			return names[i]
 		}
 		return ""
 	}
-	k.cursor, k.anchor = colName(g.List.Cells.Cursor), colName(g.List.Cells.Anchor)
-	for i := range g.selection.All() {
+	k.cursor, k.anchor = colName(cells.Cursor), colName(cells.Anchor)
+	for _, i := range g.selection.PeekKeys() {
 		if i < len(v.src.Rows) {
 			k.rows = append(k.rows, i)
 		}
 	}
 	slices.Sort(k.rows)
-	if order := g.ViewOrder(&v.src); g.SelRow >= 0 && g.SelRow < len(order) && order[g.SelRow] < len(v.src.Rows) {
-		k.cursorRow = order[g.SelRow]
+	if order, sel := g.ViewOrder(&v.src), g.selRowPeek(); sel >= 0 && sel < len(order) && order[sel] < len(v.src.Rows) {
+		k.cursorRow = order[sel]
 	}
 	if k.byKey {
 		for _, i := range k.rows {
@@ -101,14 +102,19 @@ func (v *Viewer) restoreSelection(k keptSelection) {
 		}
 	}
 	if cursorRow >= 0 {
-		g.SelRow = slices.Index(g.ViewOrder(&v.src), cursorRow)
+		g.SetSelRow(&v.src, slices.Index(g.ViewOrder(&v.src), cursorRow))
 	}
+	cells := g.cells.Peek()
 	cursor, anchor := slices.Index(names, k.cursor), slices.Index(names, k.anchor)
 	if cursor >= 0 {
-		g.setCursorCol(cursor)
+		id := colID(cursor)
+		cells.Cursor = id
+		cells.Anchor = id
 		if anchor >= 0 {
-			g.List.Cells.Anchor = colID(anchor)
+			cells.Anchor = colID(anchor)
 		}
 	}
-	g.List.Cells.All = k.allCols
+	cells.All = k.allCols
+	g.selGen++
+	g.cells.Set(cells)
 }

@@ -19,7 +19,6 @@ import (
 	"dgopher/internal/ui/widgets"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
-	"github.com/egoist/mygo/plugins/updater/native"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -73,7 +72,7 @@ func Run(args []string) error {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return nil // the running app comes to the front
 	}
-	mygo.Use(native.Plugin)
+	mygo.Use(updater.Plugin)
 	availableUpdate = updater.AvailableVersion
 	appVersion = mygo.App.Version
 	st, uiState, err := openStores()
@@ -107,8 +106,6 @@ func Run(args []string) error {
 		mygo.Network.OnChanged(func(s mygo.NetworkStatus) { a.Post(func() { a.setOnline(s.Online) }) })
 		// Posted: the listener may run off the main thread.
 		mygo.Power.OnResume(func() { a.Post(a.checkConnectionsAfterWake) })
-		// The title bar's menu names an update a check found.
-		updater.OnChange(func() { a.Post(a.invalidate) })
 		win := a.newNativeWindow(a.main, mygo.WindowOptions{
 			Width:     1280,
 			Height:    820,
@@ -117,7 +114,6 @@ func Run(args []string) error {
 			StateKey:  "main",
 		})
 		a.system.windowFocused = func(w *window) bool { return w.native != nil && w.native.IsFocused() }
-		a.wake.Store(win)
 		showWhenDrawn(win)
 		a.system.makeWindow = a.openOtherWindow
 		a.system.deliverNotice = a.deliverNoticeNatively
@@ -159,7 +155,7 @@ func (a *App) newNativeWindow(w *window, opts mygo.WindowOptions) *mygo.Window {
 	opts.Hidden = true
 	native := mygo.NewWindow(opts)
 	w.native = native
-	native.OnFocus(func() { a.lastFocused = w; native.FlashFrame(false); a.invalidate() })
+	native.OnFocus(func() { a.Post(func() { a.setFocusedWindow(w); native.FlashFrame(false) }) })
 	a.followMaximized(w)
 	return native
 }
@@ -225,7 +221,6 @@ func wireSystemEvents(a *App, win *mygo.Window) {
 			e.PreventDefault()
 			win.Show()
 			win.Focus()
-			win.Invalidate()
 		}
 	})
 	win.OnClose(func(e *mygo.CloseEvent) {
@@ -269,7 +264,20 @@ func wireSystemEvents(a *App, win *mygo.Window) {
 // tabs, stops the work running and waits for it to roll back what it left
 // open, then closes the connections and the projects' state files.
 func (a *App) shutdown() {
+	if a.cancelSettingsSave != nil {
+		a.cancelSettingsSave()
+		a.cancelSettingsSave = nil
+	}
+	if a.cancelLayoutSave != nil {
+		a.cancelLayoutSave()
+		a.cancelLayoutSave = nil
+	}
+	if a.cancelWorkspaceSave != nil {
+		a.cancelWorkspaceSave()
+		a.cancelWorkspaceSave = nil
+	}
 	a.SaveSettings()
+	a.saveLayout()
 	a.saveWorkspace(true)
 	closingTabs := a.closeAllTabs()
 	stopJobs(a.runningJobs())
@@ -281,7 +289,7 @@ func (a *App) shutdown() {
 	for cn := range a.connecting {
 		a.endAttempt(cn, nil)
 	}
-	if f := a.dialogSlots.connForm; f != nil && f.testCancel != nil {
+	if f := a.dialogSlots.connForm.Peek(); f != nil && f.testCancel != nil {
 		f.testCancel()
 	}
 	type ending struct {

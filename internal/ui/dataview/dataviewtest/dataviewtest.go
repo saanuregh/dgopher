@@ -9,8 +9,6 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/host/hosttest"
 	"dgopher/internal/ui/widgets"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // FakeHost is hosttest.FakeHost with the data view's dialogs, drawn over
@@ -27,7 +25,7 @@ var _ dataview.Host = (*FakeHost)(nil)
 func NewFakeHost(t host.TB) *FakeHost {
 	t.Helper()
 	h := &FakeHost{FakeHost: hosttest.NewFakeHost(t)}
-	h.Overlay = func(c *ui.Context) { dataview.OverlaysView(h, c) }
+	h.Overlay = func() { dataview.OverlaysView(h) }
 	return h
 }
 

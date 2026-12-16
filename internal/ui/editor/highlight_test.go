@@ -8,7 +8,6 @@ import (
 
 	"dgopher/internal/sqltext"
 
-	"github.com/egoist/mygo/ui"
 	code "github.com/egoist/mygo/ui/editor"
 )
 
@@ -123,7 +122,7 @@ func TestFoldEnd(t *testing.T) {
 	}
 	// The editor folds by them, the split option the editor's.
 	e := New(text, sqltext.Postgres)
-	tt := ui.NewTester(func(c *ui.Context) { e.View(c, 13) }, 800, 600)
+	tt := newTester(t, func() { e.View(13) }, 800, 600)
 	tt.Frame()
 	e.State.Run(code.FoldAll)
 	if got := e.State.Folded(); !slices.Contains(got, 0) || !slices.Contains(got, 13) || slices.Contains(got, 10) {
@@ -131,6 +130,7 @@ func TestFoldEnd(t *testing.T) {
 	}
 	e.State.Run(code.UnfoldAll)
 	e.SplitOptions = sqltext.SplitOptions{Mode: sqltext.SemicolonOnly}
+	e.Refresh()
 	tt.Frame()
 	e.State.Fold(10)
 	if got := e.State.Folded(); !slices.Equal(got, []int{10}) {

@@ -14,6 +14,7 @@ import (
 	"dgopher/internal/project"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -57,13 +58,20 @@ func (a *App) connFolderChildren(p *project.Project, path string) []navNode {
 
 // connFolderRow draws a folder's row: muted, as a connection's is, until
 // a connection in it is connected.
-func (a *App) connFolderRow(c *ui.Context, p *project.Project, n navNode) {
-	color := widgets.PaletteOf(c).Muted
-	if a.folderConnected(p, n.name) {
-		color = c.Theme().Text
+func (a *App) connFolderRow(p *project.Project, n navNode) {
+	c := ui.Current()
+	color := func() s.Color {
+		a.connsVer.Get()
+		for _, cn := range a.projectConns(p) {
+			a.TrackConn(cn)
+		}
+		if a.folderConnected(p, n.name) {
+			return s.Palette.Text
+		}
+		return widgets.PaletteFor(c).Muted
 	}
-	ui.Icon(c, widgets.IconFolder).TextColor(color).FontSize(widgets.IconMedium)
-	a.navNameText(c, project.FolderBase(n.name)).SingleLine().Grow(1).Shrink(1).TextColor(color).Tooltip(n.name)
+	ui.Icon(widgets.IconFolder).Style(s.TextColor(color), s.FontSize(widgets.IconMedium))
+	a.navNameText(project.FolderBase(n.name)).Style(s.SingleLine(true), s.Grow(1), s.Shrink(1), s.TextColor(color)).Tooltip(n.name)
 }
 
 // folderConnected reports whether a connection in a folder, at any
@@ -136,6 +144,8 @@ func (a *App) changeFolders(p *project.Project, change func()) error {
 			a.Record(&cn.Config, audit.Event{Kind: audit.KindConfig, Detail: "connection moved to " + folderPlace(f)})
 		}
 	}
+	a.bumpProjects()
+	a.bumpConns()
 	return nil
 }
 
@@ -173,7 +183,7 @@ func (a *App) moveConnsToFolder(p *project.Project, ids []string, path string) {
 // moves the connections of move, by ID, into it, as DBeaver's New Folder
 // does those chosen.
 func (a *App) askNewFolder(p *project.Project, parent string, move []string) {
-	a.dialogSlots.renaming = &renameForm{open: true, title: "New Folder", action: "Create", rename: func(name string) error {
+	a.openRename("New Folder", "", "Create", func(name string) error {
 		path, err := freeFolderPath(p, parent, name, "")
 		if err != nil {
 			return err
@@ -187,14 +197,14 @@ func (a *App) askNewFolder(p *project.Project, parent string, move []string) {
 		}
 		a.expandFolder(p, path)
 		return nil
-	}}
+	})
 }
 
 // askRenameFolder asks for a folder's new name, which the folders and
 // connections in it take too.
 func (a *App) askRenameFolder(p *project.Project, path string) {
 	base := project.FolderBase(path)
-	a.dialogSlots.renaming = &renameForm{open: true, title: "Rename " + base, name: base, rename: func(name string) error {
+	a.openRename("Rename "+base, base, "", func(name string) error {
 		to, err := freeFolderPath(p, project.FolderParent(path), name, path)
 		if err != nil || to == path {
 			return err
@@ -205,7 +215,7 @@ func (a *App) askRenameFolder(p *project.Project, path string) {
 		}
 		a.carryOpen(p, before, path, to)
 		return nil
-	}}
+	})
 }
 
 // carryOpen opens the folders moved from from to to, of those before
@@ -239,7 +249,7 @@ func (a *App) moveFolderPaths(p *project.Project, from, to string) {
 // leaves those of a folder inside it in a folder deleted.
 func (a *App) askDeleteFolder(p *project.Project, path string) {
 	base, parent := project.FolderBase(path), project.FolderParent(path)
-	a.closing = &closeRequest{open: true, title: "Delete folder " + base + "?", action: "Delete",
+	a.closing.Set(&closeRequest{open: ui.NewSignal(true), title: "Delete folder " + base + "?", action: "Delete",
 		reason: "Connections in this folder will not be deleted: they move to " + folderPlace(parent) + ".",
 		onClose: func() {
 			err := a.changeFolders(p, func() {
@@ -253,7 +263,7 @@ func (a *App) askDeleteFolder(p *project.Project, path string) {
 			if err != nil {
 				a.ShowReport(widgets.ErrorReportOf("Could not delete the folder "+base, err))
 			}
-		}}
+		}})
 }
 
 // newConnIn opens the form of a new connection of a project, in a folder.
@@ -261,26 +271,26 @@ func (a *App) newConnIn(p *project.Project, path string) {
 	if _, run := a.sectionNew(p, nodeConnections); run != nil {
 		run()
 	}
-	if f := a.dialogSlots.connForm; f != nil {
+	if f := a.dialogSlots.connForm.Peek(); f != nil {
 		f.cfg.Folder = path
 	}
 }
 
 // connFolderMenu is a folder's context menu.
 func (a *App) connFolderMenu(m *ui.Menu, p *project.Project, n navNode) {
-	if m.Item("New Connection…").Chosen() {
+	m.Item("New Connection…").OnClick(func() {
 		a.newConnIn(p, n.name)
-	}
-	if m.Item("New Folder…").Chosen() {
+	})
+	m.Item("New Folder…").OnClick(func() {
 		a.askNewFolder(p, n.name, nil)
-	}
+	})
 	m.Separator()
-	if keymap.Item(m.Item("Rename…"), keymap.NavigatorRename).Chosen() {
+	keymap.Item(m.Item("Rename…"), keymap.NavigatorRename).OnClick(func() {
 		a.askRenameFolder(p, n.name)
-	}
-	if keymap.Item(m.Item("Delete…"), keymap.NavigatorDrop).Chosen() {
+	})
+	keymap.Item(m.Item("Delete…"), keymap.NavigatorDrop).OnClick(func() {
 		a.askDeleteFolder(p, n.name)
-	}
+	})
 }
 
 // connFolderItems are a connection's items of its folders: a new folder
@@ -288,34 +298,38 @@ func (a *App) connFolderMenu(m *ui.Menu, p *project.Project, n navNode) {
 // which DBeaver lacks, for the keys.
 func (a *App) connFolderItems(m *ui.Menu, cn *connection.Conn) {
 	p := cn.Project
-	if m.Item("New Folder…").Chosen() {
+	m.Item("New Folder…").OnClick(func() {
 		a.askNewFolder(p, cn.Config.Folder, []string{cn.Config.ID})
-	}
+	})
 	if len(p.Folders) == 0 {
 		return
 	}
 	m.Submenu("Move to Folder", func(m *ui.Menu) {
 		for _, path := range slices.Concat([]string{""}, p.Folders) {
+			path := path
 			label := path
 			if path == "" {
 				label = topLevel
 			}
-			if widgets.MenuItem(m.Item(label), widgets.When(path == cn.Config.Folder, "Already in this folder")).Chosen() {
+			widgets.MenuItem(m.Item(label), widgets.When(path == cn.Config.Folder, "Already in this folder")).OnClick(func() {
 				a.moveConnsToFolder(p, []string{cn.Config.ID}, path)
-			}
+			})
 		}
 	})
 }
 
-// connFolderKeys handles the keys of a folder chosen in the navigator,
-// as its menu's items.
-func (a *App) connFolderKeys(c *ui.Context, l *ui.ListState, p *project.Project, n navNode) {
-	switch {
-	case keymap.ListPressed(c, l, keymap.NavigatorRename):
+// connFolderKey handles a navigator keymap command on a chosen connection
+// folder, returning true when handled.
+func (a *App) connFolderKey(cmd string, p *project.Project, n navNode) bool {
+	switch cmd {
+	case keymap.NavigatorRename:
 		a.askRenameFolder(p, n.name)
-	case keymap.ListPressed(c, l, keymap.NavigatorDrop):
+		return true
+	case keymap.NavigatorDrop:
 		a.askDeleteFolder(p, n.name)
+		return true
 	}
+	return false
 }
 
 // connDrag is what a drag of a connection's row, or a folder's, carries.
@@ -330,7 +344,7 @@ type connDrag struct {
 // table's, a view's or a column's, its name to an editor, written as Copy
 // Name writes it; nil for the other rows, which do not drag.
 func (a *App) navDragRows(rows []int) any {
-	if len(rows) != 1 {
+	if len(rows) != 1 || rows[0] < 0 || rows[0] >= a.nav.tree.Rows() {
 		return nil
 	}
 	switch n := a.nav.tree.Item(rows[0]); n.kind {
@@ -355,35 +369,48 @@ func (a *App) navDragRows(rows []int) any {
 
 // folderDropTarget lets a folder's row, or for the top level a project's
 // row or name, take connections and folders dragged onto it.
-func (a *App) folderDropTarget(c *ui.Context, row ui.Element, p *project.Project, n navNode) {
+func (a *App) folderDropTarget(row ui.Element, p *project.Project, n navNode) {
+	c := ui.Current()
 	path := ""
 	if n.kind == nodeConnFolder {
 		path = n.name
 	}
-	if d, ok := ui.DragOver[connDrag](row); ok && canDrop(p, d, path) == nil {
-		row.Background(widgets.ChosenRow(c))
-	}
+	over := ui.NewSignal(false)
 	// A row that cannot take it does not light up, and takes nothing, as
 	// in DBeaver.
-	d, ok := ui.Drop[connDrag](row)
-	if !ok || canDrop(p, d, path) != nil {
-		return
-	}
-	before := slices.Clone(p.Folders)
-	err := a.changeFolders(p, func() {
-		for _, f := range d.folders {
-			a.moveFolderPaths(p, f, folderPath(path, project.FolderBase(f)))
+	row.Style(s.Dynamic(func() s.Attr {
+		if !over.Get() {
+			return s.Attr{}
 		}
-		a.setConnsFolder(p, d.ids, path)
+		t := c.Theme()
+		if t.Dark {
+			return s.Background(widgets.TintStrong(t.Accent))
+		}
+		return s.Background(widgets.TintNotice(t.Accent))
+	}))
+	row.OnDragOver(func(d connDrag, in bool) {
+		over.Set(in && canDrop(p, d, path) == nil)
+	}).OnDrop(func(d connDrag, _ ui.Point) {
+		over.Set(false)
+		if canDrop(p, d, path) != nil {
+			return
+		}
+		before := slices.Clone(p.Folders)
+		err := a.changeFolders(p, func() {
+			for _, f := range d.folders {
+				a.moveFolderPaths(p, f, folderPath(path, project.FolderBase(f)))
+			}
+			a.setConnsFolder(p, d.ids, path)
+		})
+		if err != nil {
+			a.ShowReport(widgets.ErrorReportOf("Could not move it there", err))
+			return
+		}
+		a.expandFolder(p, path)
+		for _, f := range d.folders {
+			a.carryOpen(p, before, f, folderPath(path, project.FolderBase(f)))
+		}
 	})
-	if err != nil {
-		a.ShowReport(widgets.ErrorReportOf("Could not move it there", err))
-		return
-	}
-	a.expandFolder(p, path)
-	for _, f := range d.folders {
-		a.carryOpen(p, before, f, folderPath(path, project.FolderBase(f)))
-	}
 }
 
 // canDrop says why what is dragged cannot go into the folder path of p,

@@ -16,7 +16,7 @@ import (
 // the settings kept before the file did comes over once.
 func (a *App) useUIState(ui *state.DB) {
 	a.ui = ui
-	values, err := layoutValues(a.layout)
+	values, err := layoutValues(a.layout.Peek())
 	if err != nil {
 		log.Println("ui state:", err)
 		return
@@ -31,17 +31,17 @@ func (a *App) useUIState(ui *state.DB) {
 		}
 	}
 	data, _ := json.Marshal(values)
-	if err := json.Unmarshal(data, &a.layout); err != nil {
+	if err := json.Unmarshal(data, a.layout); err != nil {
 		log.Println("ui state:", err)
 	}
-	a.layoutSaved = a.layout
+	a.layoutSaved = a.layout.Peek()
 	var legacy struct {
 		SidebarWidth float32 `json:"sidebarWidth"`
 	}
 	var kept json.RawMessage
 	if errors.Is(ui.LoadJSON("sidebarWidth", &kept), store.ErrNotFound) &&
 		a.st.LoadJSON("settings.json", &legacy) == nil && legacy.SidebarWidth > 0 {
-		a.layout.SidebarWidth = legacy.SidebarWidth // written with the next save
+		a.layout.SidebarWidth.Set(legacy.SidebarWidth) // written with the next save
 	}
 }
 
@@ -50,9 +50,14 @@ func (a *App) useUIState(ui *state.DB) {
 // that cannot be written is said once, not tried each frame: the next
 // change writes it again.
 func (a *App) saveLayout() {
-	now, err := layoutValues(a.layout)
+	if a.cancelLayoutSave != nil {
+		a.cancelLayoutSave()
+		a.cancelLayoutSave = nil
+	}
+	cur := a.layout.Peek()
+	now, err := layoutValues(cur)
 	was, _ := layoutValues(a.layoutSaved)
-	a.layoutSaved = a.layout
+	a.layoutSaved = cur
 	if a.ui == nil || err != nil {
 		return
 	}

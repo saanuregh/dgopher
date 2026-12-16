@@ -49,6 +49,8 @@ jobs:
           '
       - name: Vet
         run: go vet ./...
+      - name: MyGo vet
+        run: go tool mygo vet .
       - name: Staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
       - name: Check licenses
@@ -112,12 +114,12 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04 }
-          # DGopher's windows all show native UI: leave WebView2 out.
-          - { os: windows-2025, goflags: -tags=mygo_nowebview }
+          - { os: windows-2025 }
           - { os: macos-26 }
     env:
       CGO_ENABLED: "1" # DuckDB
-      GOFLAGS: ${{ matrix.goflags }}
+      # DGopher's windows all show native UI: leave WebView / WebKitGTK / WKWebView out.
+      GOFLAGS: -tags=mygo_nowebview
     defaults:
       run:
         shell: bash

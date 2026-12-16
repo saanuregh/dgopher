@@ -18,7 +18,7 @@ func TestTitleBar(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.AddTab(query.New(a, cn, "", "q", "SELECT 1;"))
 	tt.Frame()
 	testutil.Snapshot(t, tt, "title-bar")
@@ -26,11 +26,11 @@ func TestTitleBar(t *testing.T) {
 	if err := tt.Click("Menu"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("Help", "Keyboard Shortcuts"); err != nil {
+	if err := chooseMenuItem(tt, "Help", "Keyboard Shortcuts"); err != nil {
 		t.Fatalf("%v; texts %q", err, tt.Texts())
 	}
 	tt.Frame()
-	if a.dialogSlots.shortcuts == nil {
+	if a.dialogSlots.shortcuts.Peek() == nil {
 		t.Fatal("Keyboard Shortcuts did not open the list")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -39,11 +39,11 @@ func TestTitleBar(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.dialogSlots.palette == nil || a.dialogSlots.palette.tables {
-		t.Fatalf("the search opened %+v", a.dialogSlots.palette)
+	if p := a.dialogSlots.palette.Peek(); p == nil || p.tables {
+		t.Fatalf("the search opened %+v", p)
 	}
 	tt.Key(0, ui.KeyEscape)
-	if a.dialogSlots.palette != nil {
+	if a.dialogSlots.palette.Peek() != nil {
 		t.Fatal("Escape left the palette open")
 	}
 
@@ -51,7 +51,7 @@ func TestTitleBar(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if err := tt.Click("Show Sidebar"); err != nil || a.layout.SidebarHidden {
+	if err := tt.Click("Show Sidebar"); err != nil || a.layout.SidebarHidden.Peek() {
 		t.Fatalf("the sidebar did not come back: %v", err)
 	}
 	tt.Frame()
@@ -59,7 +59,7 @@ func TestTitleBar(t *testing.T) {
 	if !nativeMenuBar {
 		tt.Key(ui.Cmd, ui.KeyB)
 		tt.Frame()
-		if !a.layout.SidebarHidden {
+		if !a.layout.SidebarHidden.Peek() {
 			t.Fatal("the first key of Toggle Sidebar did nothing")
 		}
 	}
@@ -71,7 +71,7 @@ func TestCmdSlashCommentsInEditor(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	q := query.New(a, cn, "", "q", "SELECT 1;")
 	a.AddTab(q)
 	q.Editor.WantFocus = true
@@ -79,8 +79,8 @@ func TestCmdSlashCommentsInEditor(t *testing.T) {
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeySlash)
 	tt.Frame()
-	if a.dialogSlots.shortcuts != nil || q.Editor.Text() != "-- SELECT 1;" {
-		t.Fatalf("⌘/: list of keys open %v, text %q", a.dialogSlots.shortcuts != nil, q.Editor.Text())
+	if a.dialogSlots.shortcuts.Peek() != nil || q.Editor.Text() != "-- SELECT 1;" {
+		t.Fatalf("⌘/: list of keys open %v, text %q", a.dialogSlots.shortcuts.Peek() != nil, q.Editor.Text())
 	}
 }
 
@@ -89,7 +89,7 @@ func TestCmdAltSlashBlockCommentsInEditor(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	q := query.New(a, cn, "", "q", "SELECT 1;")
 	a.AddTab(q)
 	q.Editor.WantFocus = true
@@ -110,7 +110,7 @@ func TestTitleMenuNamesAnUpdate(t *testing.T) {
 	version := "9.9.9"
 	availableUpdate = func() string { return version }
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	if err := tt.Click("Menu"); err != nil {
 		t.Fatal(err)
@@ -138,12 +138,14 @@ func TestWindowButtons(t *testing.T) {
 	t.Cleanup(func() { drawsWindowButtons = own })
 	drawsWindowButtons = false
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	if tt.HasText("Minimize") {
 		t.Fatal("window buttons drawn where the system draws them")
 	}
 	drawsWindowButtons = true
+	a = newTestApp(t)
+	tt = testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	var right float32
 	for _, label := range []string{"Minimize", "Maximize", "Close"} {
@@ -160,13 +162,13 @@ func TestWindowButtons(t *testing.T) {
 		t.Fatalf("the buttons end at %v", right)
 	}
 	testutil.Snapshot(t, tt, "window-buttons")
-	a.main.maximized = true
+	a.main.maximized.Set(true)
 	tt.Frame()
 	if !tt.HasText("Restore") || tt.HasText("Maximize") {
 		t.Fatalf("maximized: texts %q", tt.Texts())
 	}
 	closeAt, _ := tt.Find("Close")
-	tt.Move(closeAt.X+closeAt.W/2, closeAt.Y+closeAt.H/2)
+	tt.MoveTo(ui.Point{X: closeAt.X + closeAt.W/2, Y: closeAt.Y + closeAt.H/2})
 	tt.Frame()
 	testutil.Snapshot(t, tt, "window-buttons-maximized")
 }

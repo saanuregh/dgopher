@@ -101,7 +101,7 @@ func TestIntegrationTunnelLoss(t *testing.T) {
 	cfg := testutil.PGConfig()
 	cfg.SSH = db.SSHConfig{Enabled: true, Host: s.Host, Port: s.Port, User: "tester", Password: "secret"}
 	cn := addConn(a, cfg)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	connectNow(t, a, tt, cn)
 	if cn.DB().RouteDone() == nil {
 		t.Fatal("connected without the tunnel")

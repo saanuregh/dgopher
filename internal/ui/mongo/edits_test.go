@@ -6,9 +6,9 @@ import (
 	"testing"
 
 	"dgopher/internal/db"
+	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dataview/dataviewtest"
 
-	"github.com/egoist/mygo/ui"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
@@ -184,13 +184,14 @@ func TestSavePlanRefusesUnsetIDAndCountsDeletedEditedOnce(t *testing.T) {
 	cn := h.AddConn(offlineConfig(t))
 	ct := NewCollection(h, cn, "shop", "orders")
 	h.AddTab(ct)
-	tt := ui.NewTester(h.View, 1200, 760)
+	tt := testutil.NewTester(t, h.View, 1200, 760)
 	ct.read = read
 	ct.readVer++
 	ct.loadErr = ""
 	ct.edits.edit(ct.read, 0, rawDoc(t, bson.D{{Key: "_id", Value: int32(1)}, {Key: "status", Value: "paid"}}))
+	ct.bump()
 	tt.Frame()
-	ct.view.grid.SelRow = 0
+	ct.view.grid.SetSelRow(&ct.view.src, 0)
 	ct.deleteChosen()
 	if got := ct.edits.count(); got != 1 {
 		t.Errorf("UI deleteChosen on edited doc: count = %d, want 1", got)

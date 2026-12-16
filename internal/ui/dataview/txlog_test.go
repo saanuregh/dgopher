@@ -29,7 +29,7 @@ func TestTxLogKeepsGridEdits(t *testing.T) {
 			cfg.Commit = db.CommitManual
 		}
 		cn := a.AddConn(cfg)
-		tt := testutil.NewTester(a.View, 1200, 700)
+		tt := testutil.NewTester(t, a.View, 1200, 700)
 		a.Connect(cn, nil)
 		testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 		tb := NewTableTab(a, cn, "", db.Object{Schema: "main", Name: "n", Kind: db.KindTable, Rows: -1}, PageData)

@@ -24,7 +24,24 @@ func failCatalog(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn, full 
 	}
 	delete(cn.Objects, key)
 	cn.LoadErr[key] = full
+	cn.Changed()
 	return key
+}
+
+// clearNavAlerts removes every queued alert through removeAlert so reactive
+// alert overlays unmount cleanly.
+func clearNavAlerts(a *App) {
+	for al := a.frontAlert(); al != nil; al = a.frontAlert() {
+		a.removeAlert(al)
+	}
+}
+
+// clearNavFlows removes every queued connect flow through dropFlow so reactive
+// connect overlays unmount cleanly.
+func clearNavFlows(a *App) {
+	for fl := a.frontFlow(); fl != nil; fl = a.frontFlow() {
+		a.dropFlow(fl)
+	}
 }
 
 // countAlerts counts the alerts queued with title.
@@ -44,7 +61,7 @@ func TestCatalogErrorRaisesDialogOnce(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	a.activate(navNode{kind: nodeConn, conn: cn.Config.ID})
 	key := failCatalog(t, a, tt, cn, "permission denied for schema main")
 	for range 4 {
@@ -56,7 +73,7 @@ func TestCatalogErrorRaisesDialogOnce(t *testing.T) {
 	if rep := a.frontAlert().report; rep.Detail != "permission denied for schema main" || len(rep.Actions) != 1 || rep.Actions[0].Label != "Refresh" {
 		t.Fatalf("the alert: %+v", rep)
 	}
-	a.alerts = nil
+	clearNavAlerts(a)
 	for range 4 {
 		tt.Frame()
 	}
@@ -79,11 +96,11 @@ func TestErrorRowTakesKeyboardSelection(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	a.activate(navNode{kind: nodeConn, conn: cn.Config.ID})
 	failCatalog(t, a, tt, cn, "permission denied for schema main")
 	tt.Frame()
-	a.alerts = nil
+	clearNavAlerts(a)
 	tt.Frame()
 	at := -1
 	for i := range a.nav.tree.Rows() {
@@ -95,13 +112,14 @@ func TestErrorRowTakesKeyboardSelection(t *testing.T) {
 		t.Fatalf("no error row in the tree")
 	}
 	testutil.Snapshot(t, tt, "sidebar-catalog-error")
-	a.nav.row, a.nav.chose = at-1, at-1
-	a.current.focusWant = host.FocusNav
+	a.nav.tree.selectIndex(at - 1)
+	a.nav.tree.chose = a.nav.tree.Item(at - 1)
+	a.focusedWindow().requestFocus(host.FocusNav)
 	tt.Frame()
 	tt.Key(0, ui.KeyDown)
 	tt.Frame()
-	if a.nav.row != at {
-		t.Fatalf("down chose row %d, want the error's %d", a.nav.row, at)
+	if got := a.nav.tree.indexOf(a.nav.tree.sel.Peek()); got != at {
+		t.Fatalf("down chose row %d, want the error's %d", got, at)
 	}
 	tt.Key(0, ui.KeyEnter)
 	testutil.WaitFor(t, tt, "the alert", func() bool { return a.frontAlert() != nil })
@@ -116,7 +134,7 @@ func TestFailedConnectionRowOpensErrorDialog(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	a.ConnectInline(cn, nil)
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
 	tt.Frame()
@@ -134,8 +152,9 @@ func TestFailedConnectionRowOpensErrorDialog(t *testing.T) {
 	if at < 0 {
 		t.Fatalf("no row of the connection")
 	}
-	a.nav.row, a.nav.chose = at, at
-	a.current.focusWant = host.FocusNav
+	a.nav.tree.selectIndex(at)
+	a.nav.tree.chose = a.nav.tree.Item(at)
+	a.focusedWindow().requestFocus(host.FocusNav)
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	testutil.WaitFor(t, tt, "the alert", func() bool { return a.frontAlert() != nil })
@@ -151,7 +170,7 @@ func TestFailedConnectionRowOpensErrorDialog(t *testing.T) {
 		}
 	}
 	check("Enter")
-	a.alerts = nil
+	clearNavAlerts(a)
 	tt.Frame()
 	if err := tt.Click("pg"); err != nil {
 		t.Fatal(err)
@@ -168,7 +187,7 @@ func TestFailedConnectionHasNoHintRow(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	a.nav.expand(navNode{kind: nodeConn, conn: cn.Config.ID})
 	a.ConnectInline(cn, nil)
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
@@ -190,7 +209,7 @@ func TestWelcomeCardShowsFailure(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	a.ConnectInline(cn, nil)
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
 	tt.Frame()
@@ -199,10 +218,10 @@ func TestWelcomeCardShowsFailure(t *testing.T) {
 		t.Fatalf("no Retry in %q: %v", tt.Texts(), err)
 	}
 	testutil.WaitFor(t, tt, "the alert", func() bool { return failureShown(a) != nil && len(a.flows) == 1 })
-	if n := a.current.tabs().Len(); n != 0 {
+	if n := a.focusedWindow().tabs().Len(); n != 0 {
 		t.Fatalf("Retry opened %d tabs", n)
 	}
-	a.flows = nil
+	clearNavFlows(a)
 	tt.Frame()
 	if err := tt.Click("Open pg"); err != nil {
 		t.Fatal(err)

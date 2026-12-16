@@ -56,7 +56,7 @@ func TestResetStopsContinueOnError(t *testing.T) {
 	a := newFakeQueryHost(t)
 	a.Settings().ContinueOnError = true
 	cn := a.AddConn(testutil.PGConfig())
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.view, 1200, 760)
 	q := newEditor(t, a, tt, cn, "SET search_path TO zz_fix_reset")
 	t.Cleanup(func() { q.Session().Close() })
 	runWith(t, tt, q, "SET", RunStatement)

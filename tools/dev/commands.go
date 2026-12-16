@@ -101,6 +101,9 @@ func check(s system) error {
 	if err := s.run(nil, "go", "vet", "./..."); err != nil {
 		return err
 	}
+	if err := s.run(nil, "go", "tool", "mygo", "vet", "."); err != nil {
+		return err
+	}
 	if err := s.run(nil, "go", "run", staticcheck, "./..."); err != nil {
 		return err
 	}

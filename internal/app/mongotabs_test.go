@@ -55,7 +55,7 @@ func TestMongoSavedTabsRestore(t *testing.T) {
 
 	a := newTestApp(t)
 	cn := addConn(a, cfg)
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	for _, s := range []savedTab{
 		{Kind: savedCollection, Connection: cn.Config.ID, Database: database, Name: "orders", Filter: `{ status: "paid" }`},
 		{Kind: savedConsole, Connection: cn.Config.ID, Database: database},

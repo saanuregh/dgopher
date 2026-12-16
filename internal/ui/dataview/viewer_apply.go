@@ -60,11 +60,16 @@ func (v *Viewer) apply(stmts, shown []db.Statement) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	v.applyCancel = cancel
 	v.applyStopped.Store(false)
-	v.applyStarted = time.Now()
+	v.applyStarted.Set(v.a.Now())
+	v.bump()
 	job := fmt.Sprintf("Applying %s to %s on %s: stopping it rolls them back, and nothing of it stays.", widgets.Count(len(stmts), "change"), v.TableName(), cfg.Name)
 	finishJob := v.a.StartJob(v.source.Conn, job, v.stopApply)
 	go func() {
-		defer host.RecoverBackground(v.a.Post, v.a.ShowReport, func() { v.applying = false })
+		defer host.RecoverBackground(v.a.Post, v.a.ShowReport, func() {
+			v.applying = false
+			v.applyStarted.Set(time.Time{})
+			v.bump()
+		})
 		defer finishJob()
 		defer cancel()
 		var err error
@@ -72,6 +77,8 @@ func (v *Viewer) apply(stmts, shown []db.Statement) {
 			if sess, err = connection.OpenSession(ctx, pool, database); err != nil {
 				v.a.Post(func() {
 					v.applying = false
+					v.applyStarted.Set(time.Time{})
+					v.bump()
 					if v.released {
 						return
 					}
@@ -80,7 +87,11 @@ func (v *Viewer) apply(stmts, shown []db.Statement) {
 				return
 			}
 			if adopt != nil && !adopt(sess) {
-				v.a.Post(func() { v.applying = false })
+				v.a.Post(func() {
+					v.applying = false
+					v.applyStarted.Set(time.Time{})
+					v.bump()
+				})
 				return
 			}
 		}
@@ -137,6 +148,7 @@ func (v *Viewer) apply(stmts, shown []db.Statement) {
 		}
 		v.a.Post(func() {
 			v.applying = false
+			v.applyStarted.Set(time.Time{})
 			if v.released {
 				return
 			}
@@ -153,6 +165,7 @@ func (v *Viewer) apply(stmts, shown []db.Statement) {
 			then := v.afterApply
 			v.afterApply = nil
 			if err != nil {
+				v.bump()
 				if errors.Is(err, db.ErrApplyStopped) && !res.RollbackFailed {
 					v.a.Toast(fmt.Sprintf("Stopped: none of the %s were applied (rolled back).", widgets.Count(len(stmts), "change")), "", nil)
 				} else {
@@ -165,6 +178,9 @@ func (v *Viewer) apply(stmts, shown []db.Statement) {
 				return
 			}
 			v.grid.edits.clear()
+			v.grid.bumpRows()
+			v.grid.bumpEdit()
+			v.bump()
 			if then == nil {
 				then = v.reload
 			}

@@ -14,6 +14,8 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/tsh"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // fakeTsh writes a tsh that answers status as expired until login ran,
@@ -127,9 +129,10 @@ func TestTeleportPopoverWritesCommand(t *testing.T) {
 	a, tt, f := openOnConnectSheet(t, db.Postgres)
 	f.runBefore = true
 	f.cfg.Password = "old"
+	f.sync()
 	tt.Frame()
 	if r, ok := tt.Find("Shown as"); ok {
-		tt.Scroll(r.X, r.Y, 0, 2000)
+		tt.Scroll(ui.Point{X: r.X, Y: r.Y}, 0, 2000)
 		tt.Frame()
 	}
 	if err := tt.Click("tsh proxy db…"); err != nil {
@@ -138,6 +141,7 @@ func TestTeleportPopoverWritesCommand(t *testing.T) {
 	tt.Frame()
 	tp := &f.teleport
 	tp.proxy, tp.database, tp.dbUser, tp.dbName, tp.local = "teleport.example.com", "orders-prod", "app", "orders", "16432"
+	f.sync()
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-sheet-teleport")
 	want := "tsh proxy db --tunnel --proxy=teleport.example.com --port 16432 --db-user app --db-name orders orders-prod"
@@ -160,12 +164,14 @@ func TestTeleportPopoverWritesCommand(t *testing.T) {
 	// yet agreed to may have set it: only the tsh on the PATH.
 	fake := fakeTsh(t, false)
 	f.cfg.OnConnect.Before, f.runBefore = fake+" proxy db --tunnel --port 16432 orders-prod", true
+	f.sync()
 	tt.Frame()
 	if f.teleportLoginNote(a) != "" || f.teleport.reading != "" {
 		t.Fatal("ran a tsh by its path")
 	}
 	t.Setenv("PATH", filepath.Dir(fake)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	f.cfg.OnConnect.Before = "tsh proxy db --tunnel --port 16432 orders-prod"
+	f.sync()
 	testutil.WaitFor(t, tt, "the login line", func() bool { return tt.HasText("Teleport: the login expired. Connecting offers to sign in.") })
 }
 

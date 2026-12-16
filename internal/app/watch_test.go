@@ -64,7 +64,7 @@ func TestProjectListUpdatesOnWatch(t *testing.T) {
 	watch := fakeWatches(t, false)
 	a := newBareApp(t)
 	p, _ := a.addProject(newProjectDir(t, "billing"))
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	w := watch(p.Queries)
 	if w == nil || !w.opts.Recursive {
 		t.Fatalf("the queries folder is not watched recursively: %+v", w)
@@ -97,7 +97,7 @@ func TestProjectListPollsWhenWatchFails(t *testing.T) {
 	fakeWatches(t, true)
 	a := newBareApp(t)
 	p, _ := a.addProject(newProjectDir(t, "billing"))
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	os.WriteFile(filepath.Join(p.Queries, "polled.sql"), []byte("SELECT 1;"), 0o644)
 	p.Scanned = time.Time{}
 	a.ScanQueries(p, false)

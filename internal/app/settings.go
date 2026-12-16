@@ -16,6 +16,7 @@ import (
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -26,7 +27,8 @@ var appearances = []string{"System", "Light", "Dark"}
 // settingsDialog is the settings dialog: its page (an index of
 // settingsPages), and whether a change waits to be saved.
 type settingsDialog struct {
-	page                  int
+	open                  *ui.Signal[bool]
+	page                  *ui.Signal[int]
 	dirty                 bool
 	auditRetentionDirty   bool
 	auditRetentionPending int
@@ -35,11 +37,14 @@ type settingsDialog struct {
 // openSettings opens the settings, the themes read again.
 func (a *App) openSettings() {
 	a.loadThemes()
-	if d := a.dialogSlots.settings; d != nil {
+	if d := a.dialogSlots.settings.Peek(); d != nil {
 		d.auditRetentionDirty = false
 		return
 	}
-	a.dialogSlots.settings = &settingsDialog{page: a.settingsPage}
+	a.dialogSlots.settings.Set(&settingsDialog{
+		open: ui.NewSignal(true),
+		page: ui.NewSignal(a.settingsPage),
+	})
 }
 
 // appearanceOf is the label of the setting's appearance.
@@ -128,51 +133,61 @@ func fontFamilySuggestions() (mono, all []string) {
 // The pages of the settings, as their tabs name them.
 var settingsPages = []string{"Appearance", "Editor", "Results", "Notifications", "Safety", "Storage"}
 
-func (d *settingsDialog) draw(a *App, c *ui.Context) bool {
-	th := c.Theme()
-	open := true
-	widgets.Dialog(c, &open, widgets.DialogMedium, func(panel ui.Element) {
-		_, winH := c.Size()
-		panel.Height(min(620, winH-40)).Role(ui.RoleDialog).Label("Settings")
-		widgets.DialogHeader(c, func() { widgets.DialogTitle(c, "Settings") })
-		ui.Row(c).Padding(0, widgets.DialogPad).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
-			ui.Tabs(c, &d.page, settingsPages...).Label("Settings pages")
+func (d *settingsDialog) view(a *App) *ui.Signal[bool] {
+	c := ui.Current()
+	size := c.Size()
+	if d.open == nil {
+		d.open = ui.NewSignal(true)
+	}
+	if d.page == nil {
+		d.page = ui.NewSignal(a.settingsPage)
+	}
+	widgets.Dialog(d.open, widgets.DialogMedium, func(panel ui.Element) {
+		panel.Style(style.Height(func() float32 { return min(620, size.Get().Height-40) })).Role(ui.RoleDialog).Label("Settings")
+		widgets.DialogHeader(func() { widgets.DialogTitle("Settings") })
+		ui.Row().Style(style.Padding(0, widgets.DialogPad), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+			ui.Tabs(d.page, settingsPages...).Label("Settings pages")
 		})
-		ui.Scroll(c).Grow(1).Shrink(1).Children(func() {
-			ui.Form(c, func() {
-				switch settingsPages[d.page] {
-				case "Appearance":
-					a.appearancePage(c, d)
-				case "Editor":
-					a.editorPage(c, &open)
-				case "Results":
-					a.resultsPage(c)
-				case "Notifications":
-					a.notificationsPage(c)
-				case "Safety":
-					a.safetyPage(c, d)
-				case "Storage":
-					a.storagePage(c)
-				}
-			}).Padding(16, 20)
+		ui.ScrollView().Style(style.Grow(1), style.Shrink(1)).Children(func() {
+			ui.DynamicOn(d.page.Get, func(page int) {
+				ui.Form(func() {
+					switch settingsPages[page] {
+					case "Appearance":
+						a.appearancePage(d)
+					case "Editor":
+						a.editorPage(d)
+					case "Results":
+						a.resultsPage()
+					case "Notifications":
+						a.notificationsPage()
+					case "Safety":
+						a.safetyPage(d)
+					case "Storage":
+						a.storagePage()
+					}
+				}).Style(style.Padding(16, 20))
+			})
 		})
-		widgets.DialogActions(c, func() {
-			ui.Spacer(c)
-			if widgets.Activated(c, ui.PrimaryButton(c, "Done")) {
-				open = false
-			}
+		widgets.DialogActions(func() {
+			ui.Spacer()
+			widgets.OnConfirm(ui.PrimaryButton("Done"), func() {
+				d.open.Set(false)
+			})
 		})
 	})
-	return open
+	return d.open
 }
 
 func (d *settingsDialog) onClose(a *App) {
-	a.settingsPage = d.page
+	if d.page != nil {
+		a.settingsPage = d.page.Peek()
+	}
 	if d.auditRetentionDirty {
 		a.settings.AuditRetentionDays = d.auditRetentionPending
 	}
 	if d.dirty || d.auditRetentionDirty {
 		a.SaveSettings()
+		a.notifySettingsChanged()
 	}
 	if d.auditRetentionDirty {
 		for _, p := range a.projects {
@@ -184,65 +199,77 @@ func (d *settingsDialog) onClose(a *App) {
 }
 
 // appearancePage chooses the theme and the fonts.
-func (a *App) appearancePage(c *ui.Context, d *settingsDialog) {
+func (a *App) appearancePage(d *settingsDialog) {
 	fontFamiliesMu.Lock()
 	if uiFamilies == nil {
 		monoFamilies, uiFamilies = fontFamilySuggestions()
 	}
 	mono, uiAll := monoFamilies, uiFamilies
 	fontFamiliesMu.Unlock()
-	appearance := appearanceOf(a.settings.Theme)
+	appearance := ui.NewSignal(appearanceOf(a.settings.Theme))
 	choices := slices.Clone(appearances)
 	for _, t := range a.themes {
 		choices = append(choices, t.Name)
 	}
-	ui.Field(c, "Theme", func() {
-		ui.Row(c).Gap(8).Children(func() {
-			if ui.Select(c, &appearance, choices).Label("Theme").Width(240).Changed() {
-				a.settings.Theme = appearance
-				if i := slices.Index(appearances, appearance); i >= 0 {
+	ui.Field("Theme", func() {
+		ui.Row().Style(style.Gap(8)).Children(func() {
+			ui.Select(appearance, choices).Label("Theme").Style(style.Width(240)).OnChange(func() {
+				sel := appearance.Peek()
+				a.settings.Theme = sel
+				if i := slices.Index(appearances, sel); i >= 0 {
 					a.settings.Theme = []string{"system", "light", "dark"}[i]
 				}
 				a.applyTheme()
+				a.notifySettingsChanged()
 				a.SaveSettings()
-			}
-			if ui.Button(c, "Themes Folder").Tooltip("Add a theme as a JSON file there: see the documentation").Clicked() {
+			})
+			ui.Button("Themes Folder").Tooltip("Add a theme as a JSON file there: see the documentation").OnClick(func() {
 				if dir, err := a.makeThemesFolder(); err != nil {
 					a.ShowReport(widgets.ErrorReportOf("Could not make the themes folder", err))
 				} else {
 					mygo.Shell.OpenPath(dir)
 				}
-			}
+			})
 		})
 	}).Description("System follows the system's appearance. A theme is light or dark; the themes folder's are read as Settings opens.")
-	ui.Field(c, "Editor font", func() {
-		if ui.Autocomplete(c, &a.settings.EditorFontFamily, mono).Placeholder("Monospace, the system's").Label("Editor font").Width(240).Changed() {
+	editorFontFamily := ui.NewSignal(a.settings.EditorFontFamily)
+	ui.Field("Editor font", func() {
+		ui.Autocomplete(editorFontFamily, mono).Placeholder("Monospace, the system's").Label("Editor font").Style(style.Width(240)).OnChange(func() {
+			a.settings.EditorFontFamily = editorFontFamily.Peek()
 			a.applyTheme()
+			a.notifySettingsChanged()
 			d.dirty = true
-		}
+			a.markSettingsDirty()
+		})
 	})
-	font := float64(a.settings.EditorFont)
-	ui.Field(c, "Editor font size", func() {
-		if ui.NumberInput(c, &font, settings.MinFontSize, settings.MaxEditorFont, 1).Changed() {
-			a.settings.EditorFont = float32(font)
+	font := ui.NewSignal(float64(a.settings.EditorFont))
+	ui.Field("Editor font size", func() {
+		ui.NumberInput(font, settings.MinFontSize, settings.MaxEditorFont, 1).Label("Editor font size").OnChange(func() {
+			a.settings.EditorFont = float32(font.Peek())
+			a.notifySettingsChanged()
 			a.SaveSettings()
-		}
+		})
 	})
 	// The grids' text had its size from keys and a pinch, which zoom the
 	// whole window now: it is set here, as the editors' is.
-	gridFont := float64(a.settings.GridFontSize())
-	ui.Field(c, "Grid font size", func() {
-		if ui.NumberInput(c, &gridFont, settings.MinFontSize, settings.MaxGridFont, 1).Label("Grid font size").Changed() {
-			a.settings.GridFont = float32(gridFont)
+	gridFont := ui.NewSignal(float64(a.settings.GridFontSize()))
+	ui.Field("Grid font size", func() {
+		ui.NumberInput(gridFont, settings.MinFontSize, settings.MaxGridFont, 1).Label("Grid font size").OnChange(func() {
+			a.settings.GridFont = float32(gridFont.Peek())
+			a.notifySettingsChanged()
 			a.SaveSettings()
-		}
+		})
 	})
-	ui.Field(c, "Interface font", func() {
-		if ui.Autocomplete(c, &a.settings.UIFontFamily, uiAll).Placeholder("The system's").Label("Interface font").Width(240).Changed() {
+	uiFontFamily := ui.NewSignal(a.settings.UIFontFamily)
+	ui.Field("Interface font", func() {
+		ui.Autocomplete(uiFontFamily, uiAll).Placeholder("The system's").Label("Interface font").Style(style.Width(240)).OnChange(func() {
+			a.settings.UIFontFamily = uiFontFamily.Peek()
+			a.notifySettingsChanged()
 			d.dirty = true
-		}
+			a.markSettingsDirty()
+		})
 	}).Description("A family the system lacks shows in its own font.")
-	a.hoverCardsSetting(c)
+	a.hoverCardsSetting()
 }
 
 // hoverSettings are the cards' settings as the user chose them.
@@ -268,41 +295,45 @@ var hoverCardSurfaces = []struct{ id, label string }{
 }
 
 // hoverCardsSetting sets whether, where and how soon hover cards show.
-func (a *App) hoverCardsSetting(c *ui.Context) {
+func (a *App) hoverCardsSetting() {
 	p := &a.settings.HoverCards
-	ui.Field(c, "Hover cards", func() {
-		ui.Column(c).Gap(6).Children(func() {
-			on := !p.Off
-			if ui.Checkbox(c, &on, "Show what the pointer rests on: tables, columns, functions, values").Changed() {
-				p.Off = !on
+	on := ui.NewSignal(!p.Off)
+	ui.Field("Hover cards", func() {
+		ui.Column().Style(style.Gap(6)).Children(func() {
+			ui.Checkbox(on, "Show what the pointer rests on: tables, columns, functions, values").OnChange(func() {
+				p.Off = !on.Peek()
+				a.notifySettingsChanged()
 				a.SaveSettings()
-			}
-			if p.Off {
-				return
-			}
-			ui.Row(c).Gap(12).Wrap().Children(func() {
-				for _, s := range hoverCardSurfaces {
-					shown := !slices.Contains(p.Hidden, s.id)
-					if ui.Checkbox(c.Key(s.id), &shown, s.label).Changed() {
-						p.Hidden = slices.DeleteFunc(p.Hidden, func(h string) bool { return h == s.id })
-						if !shown {
-							p.Hidden = append(p.Hidden, s.id)
-						}
-						a.SaveSettings()
-					}
-				}
 			})
-			delay := float64(widgets.DefaultHoverDelay.Milliseconds())
-			if p.DelayMs > 0 {
-				delay = float64(p.DelayMs)
-			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "Wait")
-				if ui.NumberInput(c, &delay, 100, 2000, 100).Label("Wait before a card shows, in milliseconds").Changed() {
-					p.DelayMs = int(delay)
-					a.SaveSettings()
+			ui.Show(on, func() {
+				ui.Row().Style(style.Gap(12), style.Wrap(true)).Children(func() {
+					for _, surf := range hoverCardSurfaces {
+						surf := surf
+						shown := ui.NewSignal(!slices.Contains(p.Hidden, surf.id))
+						ui.Checkbox(shown, surf.label).Key(surf.id).OnChange(func() {
+							p.Hidden = slices.DeleteFunc(p.Hidden, func(h string) bool { return h == surf.id })
+							if !shown.Peek() {
+								p.Hidden = append(p.Hidden, surf.id)
+							}
+							a.notifySettingsChanged()
+							a.SaveSettings()
+						})
+					}
+				})
+				delayVal := float64(widgets.DefaultHoverDelay.Milliseconds())
+				if p.DelayMs > 0 {
+					delayVal = float64(p.DelayMs)
 				}
-				ui.Text(c, "ms before a card shows").TextColor(widgets.PaletteOf(c).Muted)
+				delay := ui.NewSignal(delayVal)
+				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+					ui.Text("Wait")
+					ui.NumberInput(delay, 100, 2000, 100).Label("Wait before a card shows, in milliseconds").OnChange(func() {
+						p.DelayMs = int(delay.Peek())
+						a.notifySettingsChanged()
+						a.SaveSettings()
+					})
+					ui.Text("ms before a card shows").Style(style.TextColor(widgets.MutedColor()))
+				})
 			})
 		})
 	}).Description("Cards open once the pointer rests on a name, then at once on the next. " + keymap.Hint("In the editor", keymap.ShowHover) + " shows the card of the name at the caret.")
@@ -316,45 +347,52 @@ func (a *App) makeThemesFolder() (string, error) {
 }
 
 // editorPage sets how the SQL editor runs statements and takes keys.
-func (a *App) editorPage(c *ui.Context, open *bool) {
-	ui.Field(c, "Statements end", func() {
-		blank := !a.settings.SemicolonOnly
-		if ui.Checkbox(c, &blank, "At a blank line, as well as at ;").Changed() {
-			a.settings.SemicolonOnly = !blank
+func (a *App) editorPage(d *settingsDialog) {
+	ui.Field("Statements end", func() {
+		blank := ui.NewSignal(!a.settings.SemicolonOnly)
+		ui.Checkbox(blank, "At a blank line, as well as at ;").OnChange(func() {
+			a.settings.SemicolonOnly = !blank.Peek()
+			a.notifySettingsChanged()
 			a.SaveSettings()
-		}
+		})
 	}).Description("As in DBeaver: " + keymap.Hint("running a statement", keymap.Run) + " runs the one around the caret, up to the blank lines around it.")
-	ui.Field(c, "On error in a script", func() {
-		cont := 0
+	ui.Field("On error in a script", func() {
+		initCont := 0
 		if a.settings.ContinueOnError {
-			cont = 1
+			initCont = 1
 		}
-		if ui.Segmented(c, &cont, "Stop", "Continue").Changed() {
-			a.settings.ContinueOnError = cont == 1
+		cont := ui.NewSignal(initCont)
+		ui.Segmented(cont, "Stop", "Continue").Label("On error in a script").OnChange(func() {
+			a.settings.ContinueOnError = cont.Peek() == 1
+			a.notifySettingsChanged()
 			a.SaveSettings()
-		}
+		})
 	})
-	ui.Field(c, "Vim", func() {
-		if ui.Checkbox(c, &a.settings.Vim, "Vim key bindings").Changed() {
+	ui.Field("Vim", func() {
+		vim := ui.NewSignal(a.settings.Vim)
+		ui.Checkbox(vim, "Vim key bindings").OnChange(func() {
+			a.settings.Vim = vim.Peek()
+			a.notifySettingsChanged()
 			a.SaveSettings()
-		}
+		})
 	}).Description("Normal, insert and visual modes, motions, operators, text objects, . and :w.")
-	ui.Field(c, "Shortcuts", func() {
-		if ui.Button(c, "Customize Keyboard Shortcuts…").Clicked() {
-			*open = false
-			a.dialogSlots.keys = &keysEditor{open: true}
-		}
+	ui.Field("Shortcuts", func() {
+		ui.Button("Customize Keyboard Shortcuts…").OnClick(func() {
+			d.open.Set(false)
+			a.dialogSlots.keys.Set(newKeysEditor())
+		})
 	}).Description("Change the keys of the app's commands.")
 }
 
 // resultsPage sets how results read and tell they are done.
-func (a *App) resultsPage(c *ui.Context) {
-	page := float64(a.settings.PageSize)
-	ui.Field(c, "Rows per page", func() {
-		if ui.NumberInput(c, &page, 50, 10000, 50).Changed() {
-			a.settings.PageSize = int(page)
+func (a *App) resultsPage() {
+	page := ui.NewSignal(float64(a.settings.PageSize))
+	ui.Field("Rows per page", func() {
+		ui.NumberInput(page, 50, 10000, 50).Label("Rows per page").OnChange(func() {
+			a.settings.PageSize = int(page.Peek())
+			a.notifySettingsChanged()
 			a.SaveSettings()
-		}
+		})
 	}).Description("Results load this many rows at a time as you scroll.")
 }
 
@@ -371,69 +409,77 @@ var alertChoices = []struct {
 
 // notificationsPage sets how long work and work at risk tell of
 // themselves while DGopher is in the background.
-func (a *App) notificationsPage(c *ui.Context) {
-	ui.Field(c, "When long work ends", func() {
-		a.alertSetting(c, &a.settings.NotifyLongWork, "When long work ends")
+func (a *App) notificationsPage() {
+	ui.Field("When long work ends", func() {
+		a.alertSetting(&a.settings.NotifyLongWork, "When long work ends")
 	}).Description("Statements, scripts, Redis commands, AI chat replies, exports, imports, backups and copies that end while DGopher is in the background.")
-	if a.settings.NotifyLongWork.On() {
-		ui.Field(c, "Long work takes", func() {
-			a.numberSetting(c, &a.settings.NotifyAfter, 1, 3600, 5, "Seconds", "seconds or more")
+	ui.Show(func() bool {
+		a.settingsVer.Get()
+		return a.settings.NotifyLongWork.On()
+	}, func() {
+		ui.Field("Long work takes", func() {
+			a.numberSetting(&a.settings.NotifyAfter, 1, 3600, 5, "Seconds", "seconds or more")
 		})
-	}
-	ui.Field(c, "When work is at risk", func() {
-		a.alertSetting(c, &a.settings.NotifyAtRisk, "When work is at risk")
+	})
+	ui.Field("When work is at risk", func() {
+		a.alertSetting(&a.settings.NotifyAtRisk, "When work is at risk")
 	}).Description("Right away, while DGopher is in the background: an idle transaction about to roll back, a dropped SSH tunnel, work lost after sleep. With either, the taskbar button flashes; on macOS the Dock icon bounces.")
 }
 
 // alertSetting chooses an alert from a menu.
-func (a *App) alertSetting(c *ui.Context, setting *settings.Alert, label string) {
-	chosen := alertChoices[len(alertChoices)-1].label // an alert this version does not know tells as both
+func (a *App) alertSetting(setting *settings.Alert, label string) {
+	initial := alertChoices[len(alertChoices)-1].label // an alert this version does not know tells as both
 	labels := make([]string, len(alertChoices))
 	for i, ch := range alertChoices {
 		labels[i] = ch.label
 		if ch.alert == *setting {
-			chosen = ch.label
+			initial = ch.label
 		}
 	}
-	if ui.Select(c, &chosen, labels).Width(240).Label(label).Changed() {
+	chosen := ui.NewSignal(initial)
+	ui.Select(chosen, labels).Style(style.Width(240)).Label(label).OnChange(func() {
+		sel := chosen.Peek()
 		for _, ch := range alertChoices {
-			if ch.label == chosen {
+			if ch.label == sel {
 				*setting = ch.alert
 			}
 		}
+		a.notifySettingsChanged()
 		a.SaveSettings()
-	}
+	})
 }
 
 // numberSetting sets a whole-number setting, with its unit after it.
-func (a *App) numberSetting(c *ui.Context, setting *int, low, high, step float64, label, unit string) {
-	value := float64(*setting)
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		if ui.NumberInput(c, &value, low, high, step).Label(label).Changed() {
-			*setting = int(value)
+func (a *App) numberSetting(setting *int, low, high, step float64, label, unit string) {
+	value := ui.NewSignal(float64(*setting))
+	ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+		ui.NumberInput(value, low, high, step).Label(label).OnChange(func() {
+			*setting = int(value.Peek())
+			a.notifySettingsChanged()
 			a.SaveSettings()
-		}
-		ui.Text(c, unit).TextColor(widgets.PaletteOf(c).Muted)
+		})
+		ui.Text(unit).Style(style.TextColor(widgets.MutedColor()))
 	})
 }
 
 // safetyPage sets what asks before it changes rows, and what values hide.
-func (a *App) safetyPage(c *ui.Context, d *settingsDialog) {
-	ui.Field(c, "Large changes", func() {
-		a.numberSetting(c, &a.settings.ChangeLimit, 0, 1_000_000, 100, "Rows a change makes without asking", "rows, 0 for no limit")
+func (a *App) safetyPage(d *settingsDialog) {
+	ui.Field("Large changes", func() {
+		a.numberSetting(&a.settings.ChangeLimit, 0, 1_000_000, 100, "Rows a change makes without asking", "rows, 0 for no limit")
 	}).Description("On staging and production in auto-commit, an UPDATE, DELETE, MERGE, REPLACE or upsert that changes more rows than this asks before it commits; until then it is held in a transaction.")
-	ui.Field(c, "Large scans", func() {
-		a.numberSetting(c, &a.settings.ScanLimit, 0, 1_000_000_000, 100_000, "Rows a scan reads without asking", "rows, 0 for no limit")
+	ui.Field("Large scans", func() {
+		a.numberSetting(&a.settings.ScanLimit, 0, 1_000_000_000, 100_000, "Rows a scan reads without asking", "rows, 0 for no limit")
 	}).Description("On production, each statement is explained before it runs, and one whose plan reads more rows of a table than this asks first. SQLite plans give no row estimates and are not checked.")
-	ui.Field(c, "Sensitive values", func() {
-		hide := !a.settings.ShowSensitive
-		if ui.Checkbox(c, &hide, "Hide the values of columns that look sensitive").Changed() {
-			a.settings.ShowSensitive = !hide
+	ui.Field("Sensitive values", func() {
+		hide := ui.NewSignal(!a.settings.ShowSensitive)
+		ui.Checkbox(hide, "Hide the values of columns that look sensitive").OnChange(func() {
+			a.settings.ShowSensitive = !hide.Peek()
+			a.notifySettingsChanged()
 			a.SaveSettings()
-		}
+		})
 	}).Description("Passwords, tokens, keys and card numbers show as •••••• in the grids. Any column's values can be hidden or shown from its header's menu.")
-	ui.Field(c, "Audit retention", func() {
-		a.auditRetentionSetting(c, d)
+	ui.Field("Audit retention", func() {
+		a.auditRetentionSetting(d)
 	}).Description("Older audit entries automatically move to compressed archive files in .dgopher/audit/. Choosing a retention window removes entries older than that age when Settings closes.")
 }
 
@@ -447,50 +493,51 @@ var auditRetentionChoices = []struct {
 	{30, "30 days"},
 }
 
-func (a *App) auditRetentionSetting(c *ui.Context, d *settingsDialog) {
+func (a *App) auditRetentionSetting(d *settingsDialog) {
 	days := max(0, a.settings.AuditRetentionDays)
 	if d.auditRetentionDirty {
 		days = d.auditRetentionPending
 	}
 	labels := make([]string, 0, len(auditRetentionChoices)+1)
-	chosen := ""
+	initial := ""
 	for _, ch := range auditRetentionChoices {
 		labels = append(labels, ch.label)
 		if ch.days == days {
-			chosen = ch.label
+			initial = ch.label
 		}
 	}
-	if chosen == "" {
-		chosen = fmt.Sprintf("%d days", days)
+	if initial == "" {
+		initial = fmt.Sprintf("%d days", days)
 		if days == 1 {
-			chosen = "1 day"
+			initial = "1 day"
 		}
-		labels = append(labels, chosen)
+		labels = append(labels, initial)
 	}
-	if ui.Select(c, &chosen, labels).Width(240).Label("Audit retention").Changed() {
+	chosen := ui.NewSignal(initial)
+	ui.Select(chosen, labels).Style(style.Width(240)).Label("Audit retention").OnChange(func() {
+		sel := chosen.Peek()
 		next := days
 		for _, ch := range auditRetentionChoices {
-			if ch.label == chosen {
+			if ch.label == sel {
 				next = ch.days
 				break
 			}
 		}
 		d.auditRetentionPending = next
 		d.auditRetentionDirty = true
-	}
+	})
 }
 
 // storagePage says where the app keeps what it keeps.
-func (a *App) storagePage(c *ui.Context) {
-	pal := widgets.PaletteOf(c)
-	ui.Field(c, "Folder", func() {
-		ui.Column(c).Gap(6).Children(func() {
-			ui.Text(c, a.st.Dir()).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Selectable()
-			ui.Text(c, "App settings, the destinations you trusted, and SSH host keys. Everything else is in each project's folder: "+project.File+" and queries to share, and "+project.LocalDir+"/ (ignored by Git) for history, open files and the audit log.").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			ui.Row(c).Children(func() {
-				if ui.Button(c, "Show in Folder").Clicked() {
+func (a *App) storagePage() {
+	ui.Field("Folder", func() {
+		ui.Column().Style(style.Gap(6)).Children(func() {
+			ui.Text(a.st.Dir()).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall)).Selectable()
+			ui.Text("App settings, the destinations you trusted, and SSH host keys. Everything else is in each project's folder: "+project.File+" and queries to share, and "+project.LocalDir+"/ (ignored by Git) for history, open files and the audit log.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			ui.Row().Children(func() {
+				ui.Button("Show in Folder").OnClick(func() {
 					mygo.Shell.OpenPath(a.st.Dir())
-				}
+				})
 			})
 		})
 	})
@@ -498,7 +545,7 @@ func (a *App) storagePage(c *ui.Context) {
 	if !a.st.Secrets().Available() {
 		keychain = "No system keychain is available: passwords are never saved, and asked on connect."
 	}
-	ui.Field(c, "Passwords", func() {
-		ui.Text(c, keychain).FontSize(widgets.TextBody)
+	ui.Field("Passwords", func() {
+		ui.Text(keychain).Style(style.FontSize(widgets.TextBody))
 	})
 }

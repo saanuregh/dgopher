@@ -223,8 +223,18 @@ func openFakeAs(t *testing.T, f *fakeRedis, env db.Environment, engine db.Engine
 	p, _ := strconv.Atoi(port)
 	a := hosttest.NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "r", Name: "Cache", Engine: engine, Host: host, Port: p, Env: env})
-	tt := ui.NewTester(a.View, 1360, 860)
+	tt := testutil.NewTester(t, a.View, 1360, 860)
 	a.Connect(cn, func() { a.AddTab(New(a, cn)) })
 	testutil.WaitFor(t, tt, "redis tab", func() bool { return len(a.Tabs) == 1 })
 	return a, tt, cn, a.Tabs[0].(*Tab)
+}
+
+// confirmDialog closes FakeHost's open confirmation modal and runs its
+// OnConfirm callback so subsequent clicks reach the tab underneath.
+func confirmDialog(a *hosttest.FakeHost) {
+	c := a.Confirm
+	a.Confirm = nil
+	c.Answered = true
+	c.Open.Set(false)
+	c.OnConfirm()
 }

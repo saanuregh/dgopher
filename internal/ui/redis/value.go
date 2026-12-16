@@ -13,196 +13,244 @@ import (
 	"dgopher/internal/keymap"
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // keyDetail holds the selected key's metadata, value, decoded view and edit inputs.
 type keyDetail struct {
-	selected  string
-	info      db.KeyInfo
-	value     string
-	whole     bool // value is the whole string, not its start
-	truncated bool // value exceeds stringStart, so editValue holds only its start
+	selected  *ui.Signal[string]
+	info      *ui.Signal[db.KeyInfo]
+	value     *ui.Signal[string]
+	whole     *ui.Signal[bool] // value is the whole string, not its start
+	truncated *ui.Signal[bool] // value exceeds stringStart, so editValue holds only its start
 	strView   decodeView
 	itemView  decodeView // the chosen item's
 	itemName  string     // the item itemView and itemRaw were made for
 	itemValue string
-	itemRaw   string // the chosen item's value as stored, as shown
-	binaryHex string // a string that is not UTF-8, as hex; "" for text
+	itemRaw   *ui.Signal[string] // the chosen item's value as stored, as shown
+	binaryHex *ui.Signal[string] // a string that is not UTF-8, as hex; "" for text
 	// serverVersion is Redis's version, read once a string is saved.
 	serverVersion string
-	fields        []db.Field
+	fields        *ui.Signal[[]db.Field]
 	itemsPos      db.ItemsPos
-	itemsDone     bool
-	loadingKey    bool
-	keyErr        string
+	itemsDone     *ui.Signal[bool]
+	loadingKey    *ui.Signal[bool]
+	keyErr        *ui.Signal[string]
 	valueGen      int
 
-	editValue string
-	editDirty bool
+	editValue *ui.Signal[string]
+	editDirty *ui.Signal[bool]
 	// valueArea edits a string's editValue, jsonArea a JSON document's.
 	valueArea editor.CodeArea
 	jsonArea  editor.CodeArea
 	itemArea  editor.CodeArea // an item's value, read only
-	fieldList ui.ListState
-	fieldRow  int
-	newName   string
-	newValue  string
-	newScore  string
-	ttlIn     string
-	ttlErr    string // why the TTL typed was not set
-	fieldTTL  string // seconds, for the chosen hash field
-	renameIn  string
-	renaming  bool
+	fieldRow  *ui.Signal[int]
+	newName   *ui.Signal[string]
+	newValue  *ui.Signal[string]
+	newScore  *ui.Signal[string]
+	ttlIn     *ui.Signal[string]
+	ttlErr    *ui.Signal[string] // why the TTL typed was not set
+	fieldTTL  *ui.Signal[string] // seconds, for the chosen hash field
+	renameIn  *ui.Signal[string]
+	renaming  *ui.Signal[bool]
 }
 
-func (r *Tab) keyView(c *ui.Context, a Host) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	if r.selected == "" {
-		ui.Column(c).Fill().Center().Gap(6).Children(func() {
-			ui.Icon(c, widgets.IconKey).FontSize(widgets.IconDisplay).TextColor(pal.Muted)
-			ui.Text(c, "Choose a key").TextColor(pal.Muted)
-		})
+func (k *keyDetail) ensure() {
+	if k.selected != nil {
 		return
 	}
-	ui.Column(c).Fill().Children(func() {
-		ui.Column(c).Padding(widgets.PadSectionY, widgets.PadSectionX).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
-			ui.Row(c).Gap(8).Children(func() {
-				if r.info.Type != "" {
-					ui.Badge(c, strings.ToUpper(typeLabel(r.info.Type)))
-				}
-				if r.renaming {
-					in := ui.TextInput(c, &r.renameIn).AutoFocus().Grow(1).Font(widgets.MonoFont).Label("New key name")
-					if in.Submitted() && r.renameIn != "" && r.renameIn != r.selected {
-						from, to := r.selected, r.renameIn
-						// RENAMENX: never over a key that exists.
-						r.write([]string{"RENAMENX", from, to}, func() {
-							r.renaming = false
-							r.rescan()
-							r.open(to)
+	k.selected = ui.NewSignal("")
+	k.info = ui.NewSignal(db.KeyInfo{})
+	k.value = ui.NewSignal("")
+	k.whole = ui.NewSignal(false)
+	k.truncated = ui.NewSignal(false)
+	k.strView.ensure()
+	k.itemView.ensure()
+	k.itemRaw = ui.NewSignal("")
+	k.binaryHex = ui.NewSignal("")
+	k.fields = ui.NewSignalFunc[[]db.Field](nil, nil)
+	k.itemsDone = ui.NewSignal(false)
+	k.loadingKey = ui.NewSignal(false)
+	k.keyErr = ui.NewSignal("")
+	k.editValue = ui.NewSignal("")
+	k.editDirty = ui.NewSignal(false)
+	k.fieldRow = ui.NewSignal(-1)
+	k.newName = ui.NewSignal("")
+	k.newValue = ui.NewSignal("")
+	k.newScore = ui.NewSignal("")
+	k.ttlIn = ui.NewSignal("")
+	k.ttlErr = ui.NewSignal("")
+	k.fieldTTL = ui.NewSignal("")
+	k.renameIn = ui.NewSignal("")
+	k.renaming = ui.NewSignal(false)
+}
+
+func (r *Tab) keyView(a Host) {
+	ui.Show(func() bool { return r.selected.Get() == "" }, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
+			ui.Icon(widgets.IconKey).Style(s.FontSize(widgets.IconDisplay), s.TextColor(widgets.MutedColor()))
+			ui.Text("Choose a key").Style(s.TextColor(widgets.MutedColor()))
+		})
+	}, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(8), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+				ui.Row().Style(s.Gap(8)).Children(func() {
+					ui.Show(func() bool { return r.info.Get().Type != "" }, func() {
+						ui.Badge(func() string { return strings.ToUpper(typeLabel(r.info.Get().Type)) })
+					})
+					ui.Show(r.renaming, func() {
+						ui.TextInput(r.renameIn).OnSubmit(func() {
+							from, to := r.selected.Peek(), r.renameIn.Peek()
+							if to != "" && to != from {
+								// RENAMENX: never over a key that exists.
+								r.write([]string{"RENAMENX", from, to}, func() {
+									r.renaming.Set(false)
+									r.rescan()
+									r.open(to)
+								})
+							}
+						}).AutoFocus().Style(s.Grow(1), s.Font(widgets.MonoFont)).Label("New key name").OnShortcut(0, ui.KeyEscape, func() {
+							r.renaming.Set(false)
+						})
+					}, func() {
+						ui.Text(r.selected).Style(s.Font(widgets.MonoFont), s.FontWeight(s.Bold), s.SingleLine(true), s.Grow(1), s.Shrink(1)).Selectable()
+					})
+					widgets.IconButton(widgets.IconCopy, "Copy key name").OnClick(func() {
+						a.WriteClipboard(r.selected.Peek())
+					})
+					widgets.IconButton(widgets.IconRefresh, "Refresh the value").OnClick(r.loadKey)
+					if !r.conn.Config.ReadOnly {
+						widgets.IconButton(widgets.IconPencil, "Rename").OnClick(func() {
+							r.renameIn.Set(r.selected.Peek())
+							r.renaming.Set(true)
+						})
+						widgets.IconButton(widgets.IconTrash, keymap.Hint("Delete key", keymap.DeleteRows)).OnClick(func() {
+							r.askDelete(r.selected.Peek())
 						})
 					}
-					if in.Shortcut(0, ui.KeyEscape) {
-						r.renaming = false
+				})
+				ui.Row().Style(s.Gap(14)).Children(func() {
+					meta := func(label string, value func() string) {
+						ui.Row().Style(s.Gap(4)).Children(func() {
+							ui.Text(label).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+							ui.Text(value).Style(s.FontSize(widgets.TextSmall))
+						})
 					}
-				} else {
-					ui.Text(c, r.selected).Font(widgets.MonoFont).Bold().SingleLine().Grow(1).Shrink(1).Selectable()
-				}
-				if widgets.IconButton(c, widgets.IconCopy, "Copy key name").Clicked() {
-					a.WriteClipboard(r.selected)
-				}
-				if widgets.IconButton(c, widgets.IconRefresh, "Refresh the value").Clicked() {
-					r.loadKey()
-				}
-				if !r.conn.Config.ReadOnly {
-					if widgets.IconButton(c, widgets.IconPencil, "Rename").Clicked() {
-						r.renaming, r.renameIn = true, r.selected
-					}
-					if widgets.IconButton(c, widgets.IconTrash, keymap.Hint("Delete key", keymap.DeleteRows)).Clicked() {
-						r.askDelete(r.selected)
-					}
-				}
-			})
-			ui.Row(c).Gap(14).Children(func() {
-				meta := func(label, value string) {
-					ui.Row(c).Gap(4).Children(func() {
-						ui.Text(c, label).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-						ui.Text(c, value).FontSize(widgets.TextSmall)
-					})
-				}
-				unit := "items"
-				if r.info.Type == "string" {
-					unit = "bytes"
-				}
-				meta("Size", fmt.Sprintf("%d %s", r.info.Length, unit))
-				if r.info.Memory >= 0 {
-					meta("Memory", widgets.HumanBytes(r.info.Memory))
-				}
-				ttl := "none"
-				if r.info.TTL > 0 {
-					ttl = r.info.TTL.Round(time.Second).String()
-				}
-				meta("TTL", ttl)
-				if r.info.Type == "none" {
-					ui.Text(c, "This key no longer exists.").FontSize(widgets.TextSmall).TextColor(th.Warning)
-				}
-				ui.Spacer(c)
-				if r.ttlErr != "" {
-					ui.Text(c, r.ttlErr).FontSize(widgets.TextSmall).TextColor(th.Danger)
-				}
-				if !r.conn.Config.ReadOnly {
-					ui.TextInput(c, &r.ttlIn).Placeholder("TTL seconds").Width(110).FontSize(widgets.TextSmall).Label("TTL in seconds")
-					if ui.Button(c, "Set TTL").Clicked() {
-						r.ttlErr = ""
-						if secs, err := strconv.Atoi(strings.TrimSpace(r.ttlIn)); err == nil && secs > 0 {
-							r.write([]string{"EXPIRE", r.selected, strconv.Itoa(secs)}, r.loadKey)
-						} else if strings.TrimSpace(r.ttlIn) == "" {
-							r.write([]string{"PERSIST", r.selected}, r.loadKey)
-						} else {
-							r.ttlErr = ttlInvalid
+					meta("Size", func() string {
+						info := r.info.Get()
+						unit := "items"
+						if info.Type == "string" {
+							unit = "bytes"
 						}
+						return fmt.Sprintf("%d %s", info.Length, unit)
+					})
+					ui.Show(func() bool { return r.info.Get().Memory >= 0 }, func() {
+						meta("Memory", func() string { return widgets.HumanBytes(r.info.Get().Memory) })
+					})
+					meta("TTL", func() string {
+						if ttl := r.info.Get().TTL; ttl > 0 {
+							return ttl.Round(time.Second).String()
+						}
+						return "none"
+					})
+					ui.Show(func() bool { return r.info.Get().Type == "none" }, func() {
+						ui.Text("This key no longer exists.").Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Warning))
+					})
+					ui.Spacer()
+					ui.Show(func() bool { return r.ttlErr.Get() != "" }, func() {
+						ui.Text(r.ttlErr).Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Danger))
+					})
+					if !r.conn.Config.ReadOnly {
+						ui.TextInput(r.ttlIn).Placeholder("TTL seconds").Style(s.Width(110), s.FontSize(widgets.TextSmall)).Label("TTL in seconds")
+						ui.Button("Set TTL").OnClick(func() {
+							r.ttlErr.Set("")
+							trimmed := strings.TrimSpace(r.ttlIn.Peek())
+							if secs, err := strconv.Atoi(trimmed); err == nil && secs > 0 {
+								r.write([]string{"EXPIRE", r.selected.Peek(), strconv.Itoa(secs)}, r.loadKey)
+							} else if trimmed == "" {
+								r.write([]string{"PERSIST", r.selected.Peek()}, r.loadKey)
+							} else {
+								r.ttlErr.Set(ttlInvalid)
+							}
+						})
 					}
-				}
+				})
+			})
+			ui.Show(func() bool { return r.keyErr.Get() != "" }, func() {
+				ui.Text(r.keyErr).Style(s.TextColor(s.Palette.Danger), s.Padding(12))
+			}, func() {
+				ui.DynamicOn(func() string {
+					info := r.info.Get()
+					if r.loadingKey.Get() && info.Type == "" {
+						return ""
+					}
+					return info.Type
+				}, func(typ string) {
+					r.valueView(a, typ)
+				})
 			})
 		})
-		if r.keyErr != "" {
-			ui.Text(c, r.keyErr).TextColor(th.Danger).Padding(12)
-			return
-		}
-		if r.loadingKey && r.info.Type == "" {
-			return
-		}
-		r.valueView(c, a)
 	})
 }
 
-func (r *Tab) valueView(c *ui.Context, a Host) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
+func (r *Tab) valueView(a Host, typ string) {
 	ro := r.conn.Config.ReadOnly
-	key := r.selected
-	switch r.info.Type {
+	switch typ {
 	case "string":
-		r.stringView(c, a)
+		r.stringView(a)
 		return
 	case "ReJSON-RL":
-		r.jsonView(c, ro)
+		r.jsonView(ro)
 		return
 	case "TSDB-TYPE":
-		r.seriesView(c, ro)
+		r.seriesView(ro)
 		return
 	case "none", "":
 		return
 	}
-	if !slices.Contains(itemTypes, r.info.Type) {
-		ui.Text(c, "The browser has no viewer for a "+typeLabel(r.info.Type)+": read and change it with its commands in the console.").
-			FontSize(widgets.TextBody).TextColor(pal.Muted).Padding(12, 14)
+	if !slices.Contains(itemTypes, typ) {
+		ui.Text("The browser has no viewer for a "+typeLabel(typ)+": read and change it with its commands in the console.").
+			Style(s.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor()), s.Padding(12, 14))
 		return
 	}
-	if r.info.Type == "stream" {
-		ui.Row(c).Padding(6, 14).Children(func() {
-			if ui.Segmented(c, &r.stream.panel, "Entries", "Consumer Groups").Label("Stream view").Changed() && r.stream.panel == streamGroups {
-				r.loadGroups()
-			}
-		})
-		if r.stream.panel == streamGroups {
-			r.groupsView(c)
+	itemsBody := func() {
+		r.itemsTable(typ)
+		r.itemDetail(typ)
+		if ro {
 			return
 		}
+		// Add, change and remove items.
+		ui.Row().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(6), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+			r.addItemFields(typ)
+			ui.Show(func() bool {
+				row := r.fieldRow.Get()
+				return row >= 0 && row < len(r.fields.Get())
+			}, func() {
+				ui.Button("Remove Chosen").OnClick(func() {
+					row, fields := r.fieldRow.Peek(), r.fields.Peek()
+					if row >= 0 && row < len(fields) {
+						key := r.selected.Peek()
+						r.writeAsking(removeItemArgs(typ, key, fields[row]), "The chosen item is removed from "+key+".", r.loadKey)
+					}
+				})
+			})
+		})
 	}
-	r.itemsTable(c)
-	r.itemDetail(c)
-	if ro {
+	if typ == "stream" {
+		ui.Row().Style(s.Padding(6, 14)).Children(func() {
+			ui.Segmented(r.stream.panel, "Entries", "Consumer Groups").Label("Stream view").OnChange(func() {
+				if r.stream.panel.Peek() == streamGroups {
+					r.loadGroups()
+				}
+			})
+		})
+		ui.Show(func() bool { return r.stream.panel.Get() == streamGroups }, func() {
+			r.groupsView()
+		}, itemsBody)
 		return
 	}
-	// Add, change and remove items.
-	ui.Row(c).Padding(widgets.PadSectionY, widgets.PadSectionX).Gap(6).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
-		r.addItemFields(c, key)
-		if r.fieldRow >= 0 && r.fieldRow < len(r.fields) && ui.Button(c, "Remove Chosen").Clicked() {
-			r.writeAsking(removeItemArgs(r.info.Type, key, r.fields[r.fieldRow]), "The chosen item is removed from "+key+".", r.loadKey)
-		}
-	})
+	itemsBody()
 }
 
 // itemColumns are the columns of the items table of a key of type kind.
@@ -212,18 +260,18 @@ func (r *Tab) itemColumns(kind string) []ui.TableColumn {
 	case "hash":
 		cols = []ui.TableColumn{{Title: "Field", Width: 220}, {Title: "Value"}}
 		if r.conn.KV().FieldExpiry() {
-			cols = append(cols, ui.TableColumn{Title: "TTL", Width: 90, Align: ui.End})
+			cols = append(cols, ui.TableColumn{Title: "TTL", Width: 90, Align: s.End})
 		}
 	case "list":
-		cols = []ui.TableColumn{{Title: "Index", Width: 70, Align: ui.End}, {Title: "Value"}}
+		cols = []ui.TableColumn{{Title: "Index", Width: 70, Align: s.End}, {Title: "Value"}}
 	case "set":
 		cols = []ui.TableColumn{{Title: "Member"}}
 	case "zset":
-		cols = []ui.TableColumn{{Title: "Member"}, {Title: "Score", Width: 120, Align: ui.End}}
+		cols = []ui.TableColumn{{Title: "Member"}, {Title: "Score", Width: 120, Align: s.End}}
 	case "stream":
 		cols = []ui.TableColumn{{Title: "ID", Width: 200}, {Title: "Fields"}}
 	case "array":
-		cols = []ui.TableColumn{{Title: "Index", Width: 90, Align: ui.End}, {Title: "Value"}}
+		cols = []ui.TableColumn{{Title: "Index", Width: 90, Align: s.End}, {Title: "Value"}}
 	case "vectorset":
 		cols = []ui.TableColumn{{Title: "Element", Width: 260}, {Title: "Attributes"}}
 	}
@@ -231,110 +279,166 @@ func (r *Tab) itemColumns(kind string) []ui.TableColumn {
 }
 
 // itemsTable lists the key's items read so far, and reads more.
-func (r *Tab) itemsTable(c *ui.Context) {
-	pal := widgets.PaletteOf(c)
-	cols := r.itemColumns(r.info.Type)
-	r.fieldList.Selected = &r.fieldRow
-	ui.Table(c, &r.fieldList, cols, len(r.fields), func(row, col int) {
-		f := r.fields[row]
+func (r *Tab) itemsTable(typ string) {
+	cols := r.itemColumns(typ)
+	ui.Table(func() []indexedRow[db.Field] { return indexedRows(r.fields.Get()) }, func(it indexedRow[db.Field]) int { return it.index }, cols, func(it indexedRow[db.Field], col int) {
+		f := it.item
 		var text string
 		switch {
-		case r.info.Type == "zset" && col == 1:
+		case typ == "zset" && col == 1:
 			text = strconv.FormatFloat(f.Score, 'g', -1, 64)
-		case r.info.Type == "hash" && col == 2:
+		case typ == "hash" && col == 2:
 			if f.TTL > 0 {
 				text = f.TTL.Round(time.Second).String()
 			}
-		case r.info.Type == "set" || r.info.Type == "zset":
+		case typ == "set" || typ == "zset":
 			text = f.Value
 		case col == 0:
 			text = f.Name
 		default:
 			text = f.Value
 		}
-		ui.Text(c, widgets.OneLine(text, 300)).Font(widgets.MonoFont).FontSize(widgets.TextSmall).SingleLine()
-	}).Grow(1).Label("Items")
-	if !r.itemsDone {
-		ui.Row(c).Padding(4, 14).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, fmt.Sprintf("Showing %d of %d items.", len(r.fields), r.info.Length)).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			if widgets.Clicked(ui.Button(c, "Load More"), widgets.When(r.loadingKey, "The key is being read")) {
-				r.loadMore()
-			}
+		ui.Text(widgets.OneLine(text, 300)).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.SingleLine(true))
+	}).Select(r.fieldRow).Style(s.Grow(1)).Label("Items")
+	ui.Show(func() bool { return !r.itemsDone.Get() }, func() {
+		ui.Row().Style(s.Padding(4, 14), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Text(func() string {
+				return fmt.Sprintf("Showing %d of %d items.", len(r.fields.Get()), r.info.Get().Length)
+			}).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+			widgets.OnClick(ui.Button("Load More"), func() string {
+				return widgets.When(r.loadingKey.Get(), "The key is being read")
+			}, r.loadMore)
 		})
-	}
+	})
 }
 
 // addItemFields are the inputs and buttons that add an item to the key,
 // or change the chosen one, as its type does.
-func (r *Tab) addItemFields(c *ui.Context, key string) {
-	switch r.info.Type {
+func (r *Tab) addItemFields(typ string) {
+	switch typ {
 	case "hash":
-		ui.TextInput(c, &r.newName).Placeholder("Field").Width(160).Label("Field")
-		ui.TextInput(c, &r.newValue).Placeholder("Value").Grow(1).Label("Value")
-		if ui.Button(c, "Set").Clicked() && r.newName != "" {
-			args, then := []string{"HSET", key, r.newName, r.newValue}, func() { r.newName, r.newValue = "", ""; r.loadKey() }
-			if slices.ContainsFunc(r.fields, func(f db.Field) bool { return f.Name == r.newName }) {
-				r.writeAsking(args, "The field "+r.newName+" exists: its value is replaced.", then)
+		ui.TextInput(r.newName).Placeholder("Field").Style(s.Width(160)).Label("Field")
+		ui.TextInput(r.newValue).Placeholder("Value").Style(s.Grow(1)).Label("Value")
+		ui.Button("Set").OnClick(func() {
+			name := r.newName.Peek()
+			if name == "" {
+				return
+			}
+			key, val := r.selected.Peek(), r.newValue.Peek()
+			args, then := []string{"HSET", key, name, val}, func() {
+				r.newName.Set("")
+				r.newValue.Set("")
+				r.loadKey()
+			}
+			if slices.ContainsFunc(r.fields.Peek(), func(f db.Field) bool { return f.Name == name }) {
+				r.writeAsking(args, "The field "+name+" exists: its value is replaced.", then)
 			} else {
 				r.write(args, then)
 			}
-		}
-		if r.fieldRow >= 0 && r.fieldRow < len(r.fields) && r.conn.KV().FieldExpiry() {
-			field := r.fields[r.fieldRow].Name
-			ui.TextInput(c, &r.fieldTTL).Placeholder("TTL seconds").Width(100).Label("Field TTL in seconds")
-			if ui.Button(c, "Expire Field").Clicked() {
-				if secs, err := strconv.Atoi(strings.TrimSpace(r.fieldTTL)); err == nil && secs > 0 {
-					r.write([]string{"HEXPIRE", key, strconv.Itoa(secs), "FIELDS", "1", field}, func() { r.fieldTTL = ""; r.loadKey() })
-				}
+		})
+		if r.conn.KV().FieldExpiry() {
+			hasRow := func() bool {
+				row := r.fieldRow.Get()
+				return row >= 0 && row < len(r.fields.Get())
 			}
-			if r.fields[r.fieldRow].TTL > 0 && ui.Button(c, "Persist Field").Clicked() {
-				r.write([]string{"HPERSIST", key, "FIELDS", "1", field}, r.loadKey)
-			}
+			ui.Show(hasRow, func() {
+				ui.TextInput(r.fieldTTL).Placeholder("TTL seconds").Style(s.Width(100)).Label("Field TTL in seconds")
+				ui.Button("Expire Field").OnClick(func() {
+					row, fields := r.fieldRow.Peek(), r.fields.Peek()
+					if row < 0 || row >= len(fields) {
+						return
+					}
+					if secs, err := strconv.Atoi(strings.TrimSpace(r.fieldTTL.Peek())); err == nil && secs > 0 {
+						r.write([]string{"HEXPIRE", r.selected.Peek(), strconv.Itoa(secs), "FIELDS", "1", fields[row].Name}, func() {
+							r.fieldTTL.Set("")
+							r.loadKey()
+						})
+					}
+				})
+				ui.Show(func() bool {
+					row, fields := r.fieldRow.Get(), r.fields.Get()
+					return row >= 0 && row < len(fields) && fields[row].TTL > 0
+				}, func() {
+					ui.Button("Persist Field").OnClick(func() {
+						row, fields := r.fieldRow.Peek(), r.fields.Peek()
+						if row >= 0 && row < len(fields) {
+							r.write([]string{"HPERSIST", r.selected.Peek(), "FIELDS", "1", fields[row].Name}, r.loadKey)
+						}
+					})
+				})
+			})
 		}
 	case "list":
-		ui.TextInput(c, &r.newValue).Placeholder("Value").Grow(1).Label("Value")
-		if ui.Button(c, "Append").Clicked() {
-			r.write([]string{"RPUSH", key, r.newValue}, func() { r.newValue = ""; r.loadKey() })
-		}
-		if r.fieldRow >= 0 && r.fieldRow < len(r.fields) && ui.Button(c, "Replace Chosen").Clicked() {
-			f := r.fields[r.fieldRow]
-			r.write([]string{"EVAL", replaceListItem, "1", key, f.Name, f.Value, r.newValue}, func() { r.newValue = ""; r.loadKey() })
-		}
+		ui.TextInput(r.newValue).Placeholder("Value").Style(s.Grow(1)).Label("Value")
+		ui.Button("Append").OnClick(func() {
+			r.write([]string{"RPUSH", r.selected.Peek(), r.newValue.Peek()}, func() {
+				r.newValue.Set("")
+				r.loadKey()
+			})
+		})
+		ui.Show(func() bool {
+			row := r.fieldRow.Get()
+			return row >= 0 && row < len(r.fields.Get())
+		}, func() {
+			ui.Button("Replace Chosen").OnClick(func() {
+				row, fields := r.fieldRow.Peek(), r.fields.Peek()
+				if row >= 0 && row < len(fields) {
+					f := fields[row]
+					r.write([]string{"EVAL", replaceListItem, "1", r.selected.Peek(), f.Name, f.Value, r.newValue.Peek()}, func() {
+						r.newValue.Set("")
+						r.loadKey()
+					})
+				}
+			})
+		})
 	case "set":
-		ui.TextInput(c, &r.newValue).Placeholder("Member").Grow(1).Label("Member")
-		if ui.Button(c, "Add").Clicked() {
-			r.write([]string{"SADD", key, r.newValue}, func() { r.newValue = ""; r.loadKey() })
-		}
+		ui.TextInput(r.newValue).Placeholder("Member").Style(s.Grow(1)).Label("Member")
+		ui.Button("Add").OnClick(func() {
+			r.write([]string{"SADD", r.selected.Peek(), r.newValue.Peek()}, func() {
+				r.newValue.Set("")
+				r.loadKey()
+			})
+		})
 	case "zset":
-		ui.TextInput(c, &r.newValue).Placeholder("Member").Grow(1).Label("Member")
-		ui.TextInput(c, &r.newScore).Placeholder("Score").Width(90).Label("Score")
-		if ui.Button(c, "Add").Clicked() {
-			if _, err := strconv.ParseFloat(r.newScore, 64); err == nil {
-				r.write([]string{"ZADD", key, r.newScore, r.newValue}, func() { r.newValue, r.newScore = "", ""; r.loadKey() })
+		ui.TextInput(r.newValue).Placeholder("Member").Style(s.Grow(1)).Label("Member")
+		ui.TextInput(r.newScore).Placeholder("Score").Style(s.Width(90)).Label("Score")
+		ui.Button("Add").OnClick(func() {
+			score := r.newScore.Peek()
+			if _, err := strconv.ParseFloat(score, 64); err == nil {
+				r.write([]string{"ZADD", r.selected.Peek(), score, r.newValue.Peek()}, func() {
+					r.newValue.Set("")
+					r.newScore.Set("")
+					r.loadKey()
+				})
 			}
-		}
+		})
 	case "array":
-		ui.TextInput(c, &r.newName).Placeholder("Index").Width(100).Font(widgets.MonoFont).Label("Index")
-		ui.TextInput(c, &r.newValue).Placeholder("Value").Grow(1).Label("Value")
-		if widgets.Clicked(ui.Button(c, "Set"), widgets.When(strings.TrimSpace(r.newName) == "", "Type an index first")) {
-			r.write([]string{"ARSET", key, strings.TrimSpace(r.newName), r.newValue}, func() { r.newName, r.newValue = "", ""; r.loadKey() })
-		}
-		if ui.Button(c, "Insert").Tooltip("At the array's next index").Clicked() {
-			r.write([]string{"ARINSERT", key, r.newValue}, func() { r.newValue = ""; r.loadKey() })
-		}
+		ui.TextInput(r.newName).Placeholder("Index").Style(s.Width(100), s.Font(widgets.MonoFont)).Label("Index")
+		ui.TextInput(r.newValue).Placeholder("Value").Style(s.Grow(1)).Label("Value")
+		widgets.OnClick(ui.Button("Set"), func() string {
+			return widgets.When(strings.TrimSpace(r.newName.Get()) == "", "Type an index first")
+		}, func() {
+			r.write([]string{"ARSET", r.selected.Peek(), strings.TrimSpace(r.newName.Peek()), r.newValue.Peek()}, func() {
+				r.newName.Set("")
+				r.newValue.Set("")
+				r.loadKey()
+			})
+		})
+		ui.Button("Insert").Tooltip("At the array's next index").OnClick(func() {
+			r.write([]string{"ARINSERT", r.selected.Peek(), r.newValue.Peek()}, func() {
+				r.newValue.Set("")
+				r.loadKey()
+			})
+		})
 	case "vectorset":
-		ui.TextInput(c, &r.newName).Placeholder("Element").Width(140).Font(widgets.MonoFont).Label("Element")
-		ui.TextInput(c, &r.newValue).Placeholder("Vector, e.g. 0.1 0.5 0.2").Grow(1).Font(widgets.MonoFont).Label("Vector")
-		ui.TextInput(c, &r.newScore).Placeholder("Attributes as JSON").Width(180).Font(widgets.MonoFont).Label("Attributes")
-		if ui.Button(c, "Add").Clicked() {
-			r.addVector()
-		}
+		ui.TextInput(r.newName).Placeholder("Element").Style(s.Width(140), s.Font(widgets.MonoFont)).Label("Element")
+		ui.TextInput(r.newValue).Placeholder("Vector, e.g. 0.1 0.5 0.2").Style(s.Grow(1), s.Font(widgets.MonoFont)).Label("Vector")
+		ui.TextInput(r.newScore).Placeholder("Attributes as JSON").Style(s.Width(180), s.Font(widgets.MonoFont)).Label("Attributes")
+		ui.Button("Add").OnClick(r.addVector)
 	case "stream":
-		ui.TextInput(c, &r.newName).Placeholder("ID, * for the next").Width(140).Font(widgets.MonoFont).Label("Entry ID")
-		ui.TextInput(c, &r.newValue).Placeholder("field value field value").Font(widgets.MonoFont).Grow(1).Label("Entry fields")
-		if ui.Button(c, "Add Entry").Clicked() {
-			r.addEntry()
-		}
+		ui.TextInput(r.newName).Placeholder("ID, * for the next").Style(s.Width(140), s.Font(widgets.MonoFont)).Label("Entry ID")
+		ui.TextInput(r.newValue).Placeholder("field value field value").Style(s.Font(widgets.MonoFont), s.Grow(1)).Label("Entry fields")
+		ui.Button("Add Entry").OnClick(r.addEntry)
 	}
 }
 
@@ -364,28 +468,65 @@ func removeItemArgs(kind, key string, f db.Field) []string {
 
 // itemDetail shows the chosen item's value whole, decoded where its
 // first bytes name a format.
-func (r *Tab) itemDetail(c *ui.Context) {
-	if r.fieldRow < 0 || r.fieldRow >= len(r.fields) {
-		return
-	}
-	f := r.fields[r.fieldRow]
-	if r.info.Type == "vectorset" {
-		r.vectorDetail(c, f)
-		return
-	}
-	// Made once for each item: comparing the strings shared is cheap.
-	if r.itemName != f.Name || r.itemValue != f.Value {
-		r.itemName, r.itemValue = f.Name, f.Value
-		r.itemView, r.itemRaw = newDecodeView(f.Value), widgets.TextStart(decode.Text([]byte(f.Value)), stringStart)
-	}
-	th := c.Theme()
-	ui.Column(c).Height(200).Padding(widgets.PadSectionY, widgets.PadSectionX).Gap(6).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
-		if !r.itemView.view(c, f.Value, "Item", r.a.Background) {
-			area := &r.itemArea
-			area.Label, area.Language, area.ReadOnly, area.NoLineNumbers, area.NoFolding = "Item value", editor.LanguageDetected, true, true, true
-			el, _ := area.View(c, &r.itemRaw)
-			el.Grow(1)
+func (r *Tab) itemDetail(typ string) {
+	chosen := func() (db.Field, bool) {
+		row, fields := r.fieldRow.Get(), r.fields.Get()
+		if row < 0 || row >= len(fields) {
+			return db.Field{}, false
 		}
+		return fields[row], true
+	}
+	if typ == "vectorset" {
+		ui.Watch(func() db.Field {
+			f, ok := chosen()
+			if !ok {
+				return db.Field{}
+			}
+			return f
+		}, func(f, _ db.Field) {
+			if f.Name != "" && r.vector.element.Peek() != f.Name {
+				r.loadVector(f.Name)
+				r.vector.attrs.Set(f.Value)
+			}
+		})
+		ui.DynamicOn(func() db.Field {
+			f, ok := chosen()
+			if !ok {
+				return db.Field{}
+			}
+			return f
+		}, func(f db.Field) {
+			if f.Name != "" {
+				r.vectorDetail(f)
+			}
+		})
+		return
+	}
+	ui.Show(func() bool {
+		_, ok := chosen()
+		return ok
+	}, func() {
+		ui.Watch(func() db.Field {
+			f, _ := chosen()
+			return f
+		}, func(f, _ db.Field) {
+			// Made once for each item: comparing the strings shared is cheap.
+			if r.itemName != f.Name || r.itemValue != f.Value {
+				r.itemName, r.itemValue = f.Name, f.Value
+				r.itemView.reset(f.Value)
+				r.itemRaw.Set(widgets.TextStart(decode.Text([]byte(f.Value)), stringStart))
+			}
+		})
+		ui.Column().Style(s.Height(200), s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(6), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+			r.itemView.view(func() string {
+				f, _ := chosen()
+				return f.Value
+			}, "Item", r.a.Background, func() {
+				area := &r.itemArea
+				area.Label, area.Language, area.ReadOnly, area.NoLineNumbers, area.NoFolding = "Item value", editor.LanguageDetected, true, true, true
+				area.View(r.itemRaw).Style(s.Grow(1))
+			})
+		})
 	})
 }
 
@@ -407,7 +548,7 @@ return redis.call('LSET', KEYS[1], ARGV[1], ARGV[3])`
 // addEntry adds an entry to the stream shown: its fields typed as the
 // console takes arguments, by pairs.
 func (r *Tab) addEntry() {
-	fields, err := db.SplitCommand(r.newValue)
+	fields, err := db.SplitCommand(r.newValue.Peek())
 	switch {
 	case err != nil:
 		r.a.ShowReport(widgets.ErrorReportOf("Not added", err))
@@ -416,6 +557,10 @@ func (r *Tab) addEntry() {
 		r.a.ShowError("Not added", "An entry's fields go by pairs: a field, then its value.")
 		return
 	}
-	id := cmp.Or(strings.TrimSpace(r.newName), "*")
-	r.write(append([]string{"XADD", r.selected, id}, fields...), func() { r.newName, r.newValue = "", ""; r.loadKey() })
+	id := cmp.Or(strings.TrimSpace(r.newName.Peek()), "*")
+	r.write(append([]string{"XADD", r.selected.Peek(), id}, fields...), func() {
+		r.newName.Set("")
+		r.newValue.Set("")
+		r.loadKey()
+	})
 }

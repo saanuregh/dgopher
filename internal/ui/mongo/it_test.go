@@ -89,7 +89,7 @@ func openCollection(t *testing.T, cfg db.Config, database, coll string) (testHos
 	t.Helper()
 	h := testHost{dataviewtest.NewFakeHost(t)}
 	cn := h.AddConn(cfg)
-	tt := ui.NewTester(h.View, 1360, 820)
+	tt := testutil.NewTester(t, h.View, 1360, 820)
 	h.Connect(cn, func() { h.AddTab(NewCollection(h, cn, database, coll)) })
 	testutil.WaitFor(t, tt, "the collection tab", func() bool { return len(h.Tabs) == 1 })
 	ct := h.Tabs[0].(*CollectionTab)
@@ -123,20 +123,22 @@ func TestCollectionBrowse(t *testing.T) {
 	testutil.WaitFor(t, tt, "every document", func() bool { return ct.done && len(ct.read) == 450 })
 
 	finds := ct.readGen
-	ct.FilterIn = `{ status: }`
+	ct.FilterIn.Set(`{ status: }`)
 	ct.Find()
 	tt.Frame()
 	if ct.readGen != finds || !strings.HasPrefix(ct.inputErr, "Filter: 1:11: expected a value") || !slices.Contains(tt.Texts(), ct.inputErr) {
 		t.Fatalf("a filter that does not read: %q, finds %d → %d", ct.inputErr, finds, ct.readGen)
 	}
-	ct.FilterIn, ct.SortIn, ct.FieldsIn = `{ status: "paid" }`, "{ total: -1 }", "{ total: 1, status: 1 }"
+	ct.FilterIn.Set(`{ status: "paid" }`)
+	ct.SortIn.Set("{ total: -1 }")
+	ct.FieldsIn.Set("{ total: 1, status: 1 }")
 	ct.Find()
 	testutil.WaitFor(t, tt, "the documents found", func() bool { return !ct.loading && ct.total == 150 })
 	if ct.inputErr != "" || ct.read[0].Lookup("_id").Int32() != 447 || len(ct.view.cols) != 3 {
 		t.Fatalf("found %d documents, first %v, columns %+v", len(ct.read), ct.read[0], ct.view.cols)
 	}
 	for mode, name := range map[int]string{showJSON: "mongo-collection-json", showTree: "mongo-collection-tree"} {
-		ct.view.mode = mode
+		ct.view.mode.Set(mode)
 		tt.Frame()
 		testutil.Snapshot(t, tt, name)
 	}
@@ -151,19 +153,19 @@ func TestCollectionSave(t *testing.T) {
 	h, tt, ct := openCollection(t, cfg, database, "orders")
 
 	ct.openFieldEdit(1, "status")
-	if ct.field.text != `"open"` {
-		t.Fatalf("the field's text %q", ct.field.text)
+	if got := ct.field.Peek().text.Peek(); got != `"open"` {
+		t.Fatalf("the field's text %q", got)
 	}
-	ct.field.text = `"refunded"`
+	ct.field.Peek().text.Set(`"refunded"`)
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "mongo-field")
 	ct.keepField(false)
 	ct.openInsert(nil)
-	ct.insert.text = `{ status: "draft", total: 0, items: [] }`
+	ct.insert.Peek().text.Set(`{ status: "draft", total: 0, items: [] }`)
 	ct.keepInsert()
-	ct.view.grid.SelRow = 3
+	ct.view.grid.SetSelRow(&ct.view.src, 3)
 	ct.deleteChosen()
 	ct.showDetail(1)
 	tt.Frame()
@@ -174,10 +176,10 @@ func TestCollectionSave(t *testing.T) {
 		t.Errorf("the document beside the rows does not say what changed: %q", tt.Texts())
 	}
 	testutil.Snapshot(t, tt, "mongo-collection")
-	ct.detailJSON = true
+	ct.detailJSON.Set(true)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "mongo-collection-detail-json")
-	ct.detailJSON = false
+	ct.detailJSON.Set(false)
 
 	if err := tt.Click("Save…"); err != nil {
 		t.Fatal(err)
@@ -198,6 +200,8 @@ func TestCollectionSave(t *testing.T) {
 	tt.Advance(time.Second) // the question comes in
 	tt.Frame()
 	testutil.Snapshot(t, tt, "mongo-save")
+	req.Answered = true
+	req.Open.Set(false)
 	h.Confirm = nil
 	req.OnConfirm()
 	testutil.WaitFor(t, tt, "the documents saved and read again", func() bool { return !ct.saving && !ct.loading && ct.edits.count() == 0 && len(ct.read) == 6 })
@@ -225,15 +229,17 @@ func TestCollectionSave(t *testing.T) {
 	// A document deleted behind the tab's back: its change matches none,
 	// and the change before it rolls back with it.
 	ct.openFieldEdit(0, "total")
-	ct.field.text = "1.0"
+	ct.field.Peek().text.Set("1.0")
 	ct.keepField(false)
 	ct.openFieldEdit(4, "status")
-	ct.field.text = `"gone"`
+	ct.field.Peek().text.Set(`"gone"`)
 	ct.keepField(false)
 	if _, err := d.Client.Database(database).Collection("orders").DeleteOne(ctx, bson.D{{Key: "_id", Value: ct.read[4].Lookup("_id")}}); err != nil {
 		t.Fatal(err)
 	}
 	ct.Save()
+	h.Confirm.Answered = true
+	h.Confirm.Open.Set(false)
 	h.Confirm.OnConfirm()
 	h.Confirm = nil
 	testutil.WaitFor(t, tt, "the save to fail", func() bool { return !ct.saving && len(h.Errors) > 0 })
@@ -257,7 +263,7 @@ func TestCollectionSaveFieldsByName(t *testing.T) {
 				{Key: "$p", Value: int32(1)}, {Key: "n", Value: int32(1)}, {Key: "other", Value: "kept"}}})
 			h, tt, ct := openCollection(t, cfg, database, "named")
 			if fields != "" {
-				ct.FieldsIn = fields
+				ct.FieldsIn.Set(fields)
 				ct.Find()
 				testutil.WaitFor(t, tt, "the documents found", func() bool { return !ct.loading })
 				if ct.read[0].Lookup("other").Type != 0 {
@@ -325,10 +331,10 @@ func TestCollectionSaveOneByOne(t *testing.T) {
 	d := ct.conn.Doc()
 	ctx := context.Background()
 	ct.openFieldEdit(0, "status")
-	ct.field.text = `"first"`
+	ct.field.Peek().text.Set(`"first"`)
 	ct.keepField(false)
 	ct.openFieldEdit(2, "status")
-	ct.field.text = `"second"`
+	ct.field.Peek().text.Set(`"second"`)
 	ct.keepField(false)
 	if _, err := d.Client.Database(database).Collection("orders").DeleteOne(ctx, bson.D{{Key: "_id", Value: int32(2)}}); err != nil {
 		t.Fatal(err)
@@ -338,6 +344,8 @@ func TestCollectionSaveOneByOne(t *testing.T) {
 	if req == nil || !slices.Contains(req.Notes, oneByOneNote) {
 		t.Fatalf("asked %+v", req)
 	}
+	req.Answered = true
+	req.Open.Set(false)
 	h.Confirm = nil
 	req.OnConfirm()
 	testutil.WaitFor(t, tt, "the save to stop", func() bool { return !ct.saving && len(h.Errors) > 0 })
@@ -377,7 +385,7 @@ func openConsole(t *testing.T, cfg db.Config, database string) (testHost, *ui.Te
 	t.Helper()
 	h := testHost{dataviewtest.NewFakeHost(t)}
 	cn := h.AddConn(cfg)
-	tt := ui.NewTester(h.View, 1360, 820)
+	tt := testutil.NewTester(t, h.View, 1360, 820)
 	h.Connect(cn, func() { h.AddTab(NewConsole(h, cn, database)) })
 	testutil.WaitFor(t, tt, "the console", func() bool { return len(h.Tabs) == 1 })
 	return h, tt, h.Tabs[0].(*ConsoleTab)
@@ -442,6 +450,7 @@ func TestConsoleResults(t *testing.T) {
 		t.Errorf("count %d", n)
 	}
 	con.shown = 2
+	con.bump()
 	tt.Frame()
 	if err := tt.Click("Open in " + database + ".orders"); err != nil {
 		t.Fatal(err)
@@ -451,14 +460,16 @@ func TestConsoleResults(t *testing.T) {
 	}
 	tt.Frame() // the note comes once the bar's width is known
 	testutil.Snapshot(t, tt, "mongo-console")
-	narrow := ui.NewTester(h.View, 720, 820)
-	narrow.Frame()
-	narrow.Frame()
-	if slices.Contains(narrow.Texts(), readOnlyNote) {
+	tt.Resize(720, 820)
+	tt.Frame()
+	tt.Frame()
+	if slices.Contains(tt.Texts(), readOnlyNote) {
 		t.Error("the read-only note shows where there is no room for it")
 	}
-	testutil.Snapshot(t, narrow, "mongo-console-narrow")
+	testutil.Snapshot(t, tt, "mongo-console-narrow")
+	tt.Resize(1360, 820)
 	con.shown = 3
+	con.bump()
 	tt.Frame()
 	testutil.Snapshot(t, tt, "mongo-console-reply")
 
@@ -486,6 +497,8 @@ func TestConsoleResults(t *testing.T) {
 	if h.Confirm.Title != "Run deleteMany on catalog?" || !slices.Contains(h.Confirm.Notes, "It matches 87 documents of orders, counted just now.") {
 		t.Fatalf("asked %q %q", h.Confirm.Title, h.Confirm.Notes)
 	}
+	h.Confirm.Answered = true
+	h.Confirm.Open.Set(false)
 	h.Confirm.OnCancel()
 	h.Confirm = nil
 	if con.running {
@@ -512,7 +525,7 @@ func TestConsoleRecordsTyped(t *testing.T) {
 	database := seed(t, cfg, "orders", orders(3))
 	h := &typedHost{testHost: testHost{dataviewtest.NewFakeHost(t)}}
 	cn := h.AddConn(cfg)
-	tt := ui.NewTester(h.View, 1360, 820)
+	tt := testutil.NewTester(t, h.View, 1360, 820)
 	h.Connect(cn, func() { h.AddTab(NewConsole(h, cn, database)) })
 	testutil.WaitFor(t, tt, "the console", func() bool { return len(h.Tabs) == 1 })
 	con := h.Tabs[0].(*ConsoleTab)

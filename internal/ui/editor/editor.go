@@ -7,11 +7,14 @@ package editor
 import (
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"dgopher/internal/keymap"
 	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	code "github.com/egoist/mygo/ui/editor"
 )
@@ -20,19 +23,19 @@ import (
 // font's size.
 const LineHeight = 1.5
 
-// Editor edits SQL. Its owner sets the fields before View, in each
-// frame.
+// Editor edits SQL. Its owner sets the fields before View, and calls
+// Refresh after changing them while mounted.
 type Editor struct {
 	Dialect sqltext.Dialect
 	// SplitOptions end the statements that fold, as runs end them.
 	SplitOptions sqltext.SplitOptions
 	// State is the code editor's; owners set OnCompletion,
-	// OnAcceptCompletion and ContextMenu. View sets the options it owns:
-	// Bindings, OnInput, the theme, font, gutter buttons, line backgrounds
-	// and the block caret.
+	// OnAcceptCompletion and ContextMenu. View and Refresh set the options
+	// Editor owns: Bindings, OnInput, the theme, font, gutter buttons, line
+	// backgrounds and the block caret.
 	State code.State
-	// WantFocus gives the editor the keys, asked in each frame until it
-	// has them.
+	// WantFocus gives the editor the keyboard focus when View mounts (or on
+	// the next Refresh); call Focus to focus a mounted editor immediately.
 	WantFocus bool
 	// CurrentLines are the first and last lines, from 0, of the statement
 	// a run would send, shown behind them while HasCurrent.
@@ -60,7 +63,7 @@ type Editor struct {
 	Vim *Vim
 	// KeyHook takes input before Vim and the editor, as a snippet's Tab;
 	// it reports whether it took it.
-	KeyHook func(ev ui.InputEvent) bool
+	KeyHook func(ev code.InputEvent) bool
 
 	// text is the buffer's text of version textOf, fileText the same
 	// with the line ending of fileEnding.
@@ -82,12 +85,16 @@ type Editor struct {
 	shown       []Problem
 	shownOf     uint64
 	shownSet    bool
-	onInput     func(ui.InputEvent) bool
-	renderRun   func(*ui.Context, ui.Element, int)
+	onInput     func(code.InputEvent) bool
+	renderRun   func(ui.Element, int)
 	diagnostics []code.Diagnostic
 	// vimSel is the selection Vim last gave the editor, by which one the
 	// pointer or the owner moved is told from Vim's own.
 	vimSel code.Selection
+	// el is the mounted code.View element, cleared on unmount.
+	el  ui.Element
+	pal *widgets.Palette
+	rev *ui.Signal[uint64]
 }
 
 // Problem is a mistake in the text: Message says what; Fix, when set, is
@@ -228,33 +235,59 @@ func (e *Editor) ProblemAt(at int) (Problem, bool) {
 	return Problem{}, false
 }
 
-// View builds the editor, which grows in its parent, and returns it.
-func (e *Editor) View(c *ui.Context, fontSize float32) ui.Element {
-	pal := widgets.PaletteOf(c)
+func (e *Editor) ensureRev() {
+	if e.rev == nil {
+		e.rev = ui.NewSignal[uint64](0)
+	}
+}
+
+func (e *Editor) bumpRev() {
+	if e.rev != nil {
+		e.rev.Set(e.rev.Peek() + 1)
+	}
+}
+
+// Focus gives the editor the keyboard focus now if mounted, or as soon as
+// View mounts it.
+func (e *Editor) Focus() {
+	if e.el.Valid() {
+		e.WantFocus = false
+		e.el.Focus()
+		return
+	}
+	e.WantFocus = true
+}
+
+// SetFontSize updates the editor's font size and refreshes its view.
+func (e *Editor) SetFontSize(size float32) {
+	if size == e.fontSize && e.State.Font.Size == size {
+		return
+	}
+	e.fontSize = size
+	e.State.Font = code.Font{Family: widgets.MonoFont, Size: size}
+	e.bumpRev()
+	e.State.Refresh()
+}
+
+// Refresh pushes changes to Editor's fields (Dialect, SplitOptions,
+// CurrentLines, HasCurrent, RunLines, Run, RunTip, ShownLine, HasShown,
+// Landed, LandedStrength, Problems, Vim, WantFocus) into the mounted code
+// editor and its gutter buttons.
+func (e *Editor) Refresh() {
+	e.syncOptions(true)
+	e.bumpRev()
+	if e.WantFocus && e.el.Valid() {
+		e.WantFocus = false
+		e.el.Focus()
+	}
+	e.State.Refresh()
+}
+
+func (e *Editor) syncBands() {
 	st := &e.State
-	buf := e.buffer()
-	st.Font = ui.Font{Family: widgets.MonoFont, Size: fontSize}
-	st.LineHeight = LineHeight
-	st.Theme = themeFrom(c.Theme(), pal)
-	if st.Label == "" {
-		st.Label = "SQL editor"
-	}
-	e.syncBindings()
-	if e.onInput == nil {
-		e.onInput = e.input
-	}
-	st.OnInput = e.onInput
-	if st.RenderHover == nil {
-		st.RenderHover = cardHover
-	}
-	// Cards off for the editor leave the resting pointer none; the key
-	// still shows one.
-	hc := widgets.HoverCardsOf(c)
-	st.HoverDelay = hc.Delay
-	st.NoPointerHover = !hc.Shows(widgets.CardEditor)
 	st.LineBackgrounds = e.band[:0]
-	if e.HasCurrent {
-		st.LineBackgrounds = append(st.LineBackgrounds, code.LineBackground{First: e.CurrentLines[0], Last: e.CurrentLines[1], Color: pal.CurrentStatement})
+	if e.HasCurrent && e.pal != nil {
+		st.LineBackgrounds = append(st.LineBackgrounds, code.LineBackground{First: e.CurrentLines[0], Last: e.CurrentLines[1], Color: e.pal.CurrentStatement})
 	}
 	if e.LandedStrength > 0 {
 		tint := widgets.LandedTint
@@ -264,11 +297,28 @@ func (e *Editor) View(c *ui.Context, fontSize float32) ui.Element {
 	if len(st.LineBackgrounds) == 0 {
 		st.LineBackgrounds = nil
 	}
-	e.syncRunButtons(fontSize)
+}
+
+func (e *Editor) syncOptions(syncVim bool) {
+	st := &e.State
+	buf := e.buffer()
+	st.Font = code.Font{Family: widgets.MonoFont, Size: e.fontSize}
+	st.LineHeight = LineHeight
+	if st.Label == "" {
+		st.Label = "SQL editor"
+	}
+	if e.onInput == nil {
+		e.onInput = e.input
+	}
+	st.OnInput = e.onInput
+	if st.RenderHover == nil {
+		st.RenderHover = cardHover
+	}
+	e.syncBands()
+	e.syncRunButtons()
 	e.syncProblems(buf)
-	vim := e.Vim
-	commands := vim != nil && vim.Mode != VimInsert
-	if commands {
+	commands := e.Vim != nil && e.Vim.Mode != VimInsert
+	if syncVim && commands {
 		e.vimSync()
 	}
 	st.CursorShape = code.CursorBar
@@ -276,29 +326,81 @@ func (e *Editor) View(c *ui.Context, fontSize float32) ui.Element {
 		st.CursorShape = code.CursorBlock
 	}
 	st.NoInputMethod = commands // letters are Vim's commands, not text to compose
-	el := code.View(c, st).Grow(1).FillWidth()
-	if e.WantFocus {
-		el.Focus()
-		e.WantFocus = !el.Focused()
+}
+
+// View builds the editor, which grows in its parent, and returns it.
+func (e *Editor) View(fontSize float32) ui.Element {
+	c := ui.Current()
+	e.ensureRev()
+	e.fontSize = fontSize
+	st := &e.State
+	e.syncOptions(false)
+
+	type editorLook struct {
+		theme          *ui.Theme
+		pal            *widgets.Palette
+		hoverDelay     time.Duration
+		noPointerHover bool
 	}
-	if el.Focused() {
-		e.runFired(c)
-	}
-	if commands && el.Focused() {
-		// Vim's Control keys before the app's commands, which on Linux and
-		// Windows have the same keys, and the editor's.
-		for _, k := range vimCtrlKeys {
-			if c.Shortcut(ui.Ctrl, k.key) {
-				e.vimFeed([]string{k.token})
-			}
+	ui.Watch(func() editorLook {
+		hc := widgets.HoverCardsOf()
+		return editorLook{
+			theme:          c.Theme(),
+			pal:            widgets.PaletteOf(),
+			hoverDelay:     hc.Delay,
+			noPointerHover: !hc.Shows(widgets.CardEditor),
 		}
+	}, func(lk, prev editorLook) {
+		e.pal = lk.pal
+		st.Theme = themeFrom(lk.theme, lk.pal)
+		st.HoverDelay = lk.hoverDelay
+		st.NoPointerHover = lk.noPointerHover
+		e.syncBands()
+		if prev.pal != nil && prev.pal != lk.pal {
+			e.bumpRev()
+		}
+		st.Refresh()
+	})
+	ui.Watch(keymap.Version, func(_, _ uint64) {
+		e.syncBindings()
+		st.Refresh()
+	})
+
+	el := code.View(st).Style(style.Grow(1), style.Width(style.Fill))
+	e.el = el
+	ui.OnCleanup(func() {
+		if e.el == el {
+			e.el = ui.Element{}
+		}
+	})
+
+	// Key handler stack (prepended LIFO): InterceptPending -> vimCtrlKey ->
+	// editorActions -> Editor scope -> ui/editor (OnInput -> ed.key).
+	keymap.ScopeElement(el, keymap.Editor)
+	e.wireActions(el)
+	el.OnKey(e.vimCtrlKey)
+	keymap.InterceptPending(el)
+
+	ui.Watch(st.Selection, func(_, _ code.Selection) {
+		if e.Vim != nil && e.Vim.Mode != VimInsert {
+			e.vimSync()
+		}
+	})
+
+	if e.WantFocus {
+		e.WantFocus = false
+		el.AutoFocus()
 	}
 	return el
 }
 
-// input takes the editor's input before it: the owner's hook first, then
-// Vim's.
-func (e *Editor) input(ev ui.InputEvent) bool {
+// input takes the editor's input before it: pending second chords first,
+// then the owner's hook, then Vim's.
+func (e *Editor) input(ev code.InputEvent) bool {
+	if ev.Kind == code.InputKeyDown && e.el.Valid() &&
+		keymap.HandleSecond(ui.KeyEvent{Key: ev.Key, Code: ev.Code, Mods: ev.Mods, Repeat: ev.Repeat}) {
+		return true
+	}
 	if e.KeyHook != nil && e.KeyHook(ev) {
 		return true
 	}
@@ -312,7 +414,7 @@ func (e *Editor) input(ev ui.InputEvent) bool {
 // find bar. The carets and the selection are the user's, not something
 // Esc closes: it leaves them as they were, and the key to the window.
 func (e *Editor) Escape() bool {
-	ev := ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyEscape}
+	ev := code.InputEvent{Kind: code.InputKeyDown, Key: ui.KeyEscape}
 	if e.KeyHook != nil && e.KeyHook(ev) {
 		return true
 	}
@@ -331,13 +433,12 @@ func (e *Editor) Escape() bool {
 }
 
 // syncRunButtons puts a ▶ on the statements' lines, while there is Run.
-func (e *Editor) syncRunButtons(fontSize float32) {
+func (e *Editor) syncRunButtons() {
 	st := &e.State
 	if e.Run == nil {
 		st.GutterButtons, st.RenderGutterButton = nil, nil
 		return
 	}
-	e.fontSize = fontSize
 	if e.renderRun == nil {
 		e.renderRun = e.runButton
 	}
@@ -353,28 +454,60 @@ func (e *Editor) syncRunButtons(fontSize float32) {
 
 // runButton fills a run button, which runs its statement and gives the
 // editor back the keys.
-func (e *Editor) runButton(c *ui.Context, button ui.Element, line int) {
+func (e *Editor) runButton(button ui.Element, line int) {
+	e.ensureRev()
+	isShown := func() bool {
+		e.rev.Get()
+		return e.HasShown && line == e.ShownLine
+	}
+	tip := func() string {
+		e.rev.Get()
+		if e.HasShown && line == e.ShownLine {
+			return "Its result shows below. " + e.RunTip
+		}
+		return e.RunTip
+	}
 	// Quiet but for the statement a run would send, the one pointed at,
 	// and the one whose result shows: a column of green would say nothing.
-	t := c.Theme()
-	tip, color, icon := e.RunTip, widgets.PaletteOf(c).LineNumber, widgets.IconPlay
-	if e.HasCurrent && line == e.CurrentLines[0] || button.Hovered() {
-		color = t.Success
-	}
-	// The statement whose result shows: its ▶ filled, in the accent.
-	if e.HasShown && line == e.ShownLine {
-		tip, color, icon = "Its result shows below. "+e.RunTip, t.Accent, widgets.IconPlayFilled
-	}
 	// Off the editor's edge, into the room the line numbers leave before
 	// their digits.
-	button.Left(4).Center().Label(tip).Tooltip(tip).Cursor(ui.CursorPointer)
-	button.Children(func() {
-		ui.Icon(c, icon).FontSize(e.fontSize * 0.85).TextColor(color)
+	button.Style(
+		style.PaddingLeft(4),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.Cursor(style.CursorPointer),
+		style.Dynamic(func() style.Attr {
+			e.rev.Get()
+			if e.HasShown && line == e.ShownLine {
+				return style.TextColor(style.Palette.Accent)
+			}
+			if e.HasCurrent && line == e.CurrentLines[0] {
+				return style.TextColor(style.Palette.Success)
+			}
+			col := style.Palette.TextMuted
+			if e.pal != nil {
+				col = e.pal.LineNumber
+			}
+			return style.Of(
+				style.TextColor(col),
+				style.Hover(style.TextColor(style.Palette.Success)),
+			)
+		}),
+	).Label(tip).Tooltip(tip).OnClick(func() {
+		if e.Run != nil {
+			e.Run(line)
+			e.Focus()
+		}
 	})
-	if button.Clicked() && e.Run != nil {
-		e.Run(line)
-		e.WantFocus = true
+	size := func() float32 {
+		e.rev.Get()
+		return e.fontSize * 0.85
 	}
+	ui.Show(isShown, func() {
+		ui.Icon(widgets.IconPlayFilled).Style(style.FontSize(size))
+	}, func() {
+		ui.Icon(widgets.IconPlay).Style(style.FontSize(size))
+	})
 }
 
 // syncProblems gives the editor the problems as diagnostics, again as the

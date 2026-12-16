@@ -159,6 +159,7 @@ func (a *App) fileCacheNow() time.Time {
 func (a *App) invalidateFileLists() {
 	clear(a.projectFiles.fileLists)
 	clear(a.projectFiles.bookmarkMissing)
+	a.bumpProjects()
 }
 
 // readFiles are the files of a section of dashboards or models, with the

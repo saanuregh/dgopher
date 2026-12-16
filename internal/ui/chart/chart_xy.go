@@ -7,6 +7,7 @@ import (
 
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -125,10 +126,16 @@ func fmtAxisTime(ms float64, span float64) string {
 	return t.Format("15:04")
 }
 
+func drawText(p *ui.Painter, x, y float32, text string, size float32, col style.Color) {
+	if text == "" {
+		return
+	}
+	p.Text(p.ShapeText(text, style.FontSize(size), 0), x, y, col)
+}
+
 // xyPlot is one paint of a chart on x and y axes: its points, the area
 // they are drawn in and the scales that place them there.
 type xyPlot struct {
-	c          *ui.Context
 	p          *ui.Painter
 	kind       int
 	names      []string
@@ -143,8 +150,8 @@ type xyPlot struct {
 	hover    int // the point nearest the pointer, -1 for none
 }
 
-func drawXY(c *ui.Context, p *ui.Painter, r ui.Rect, kind int, names []string, pts []chartPoint, continuous, timeAxis bool, px, py float32, over bool) {
-	g := &xyPlot{c: c, p: p, kind: kind, names: names, pts: pts, continuous: continuous, hover: -1}
+func drawXY(p *ui.Painter, r ui.Rect, kind int, names []string, pts []chartPoint, continuous, timeAxis bool, px, py float32, over bool) {
+	g := &xyPlot{p: p, kind: kind, names: names, pts: pts, continuous: continuous, hover: -1}
 	g.below = stackSides(kind, names, pts)
 	lo, hi, ok := g.yRange()
 	if !ok {
@@ -269,12 +276,12 @@ func (g *xyPlot) base(i, j int) float64 {
 // draws the x labels, as many as fit, and the zero line.
 func (g *xyPlot) drawAxes(r ui.Rect, ticks []float64, timeAxis bool) {
 	p, pts, plot := g.p, g.pts, g.plot
-	pal := widgets.PaletteOf(g.c)
+	pal := widgets.PaletteIn(p)
 	muted := pal.Muted
 	for _, tv := range ticks {
 		y := g.yOf(tv)
 		p.Line(plot.X, y, plot.X+plot.W, y, 1, pal.GridLine)
-		p.Text(r.X+4, y-7, fmtNumber(tv), 11, muted)
+		drawText(p, r.X+4, y-7, fmtNumber(tv), 11, muted)
 	}
 	g.xlo, g.xhi = 0.0, float64(len(pts)-1)
 	if g.continuous {
@@ -295,7 +302,7 @@ func (g *xyPlot) drawAxes(r ui.Rect, ticks []float64, timeAxis bool) {
 	// series is not measured whole on every paint.
 	widest := float32(0)
 	for i := 0; i < len(pts); i += max(1, len(pts)/64) {
-		lw, _ := p.MeasureText(0, ui.Span{Text: axisLabel(i), Size: 11})
+		lw := p.ShapeText(axisLabel(i), style.FontSize(widgets.TextSmall), 0).Width
 		widest = max(widest, lw)
 	}
 	labelEvery := max(1, int(math.Ceil(float64(len(pts))*float64(widest+16)/float64(plot.W))))
@@ -305,13 +312,13 @@ func (g *xyPlot) drawAxes(r ui.Rect, ticks []float64, timeAxis bool) {
 				continue
 			}
 			x := plot.X + float32(frac(tv, xlo, xhi))*plot.W
-			p.Text(x-12, plot.Y+plot.H+8, fmtNumber(tv), 11, muted)
+			drawText(p, x-12, plot.Y+plot.H+8, fmtNumber(tv), 11, muted)
 		}
 	} else {
 		for i := 0; i < len(pts); i += labelEvery {
 			label := axisLabel(i)
-			lw, _ := p.MeasureText(0, ui.Span{Text: label, Size: 11})
-			p.Text(g.xOf(i)-lw/2, plot.Y+plot.H+8, label, 11, muted)
+			l := p.ShapeText(label, style.FontSize(widgets.TextSmall), 0)
+			p.Text(l, g.xOf(i)-l.Width/2, plot.Y+plot.H+8, muted)
 		}
 	}
 	p.Line(plot.X, g.yOf(0), plot.X+plot.W, g.yOf(0), 1, muted.Alpha(0.6))
@@ -319,8 +326,8 @@ func (g *xyPlot) drawAxes(r ui.Rect, ticks []float64, timeAxis bool) {
 
 // pointColor is series j's colour at point i, faded beside the point
 // hovered.
-func (g *xyPlot) pointColor(i, j int) ui.Color {
-	col := seriesColor(g.c, j)
+func (g *xyPlot) pointColor(i, j int) style.Color {
+	col := seriesColorFor(g.p.Theme().Dark, j)
 	if g.hover >= 0 && g.hover != i {
 		col = col.Alpha(0.55)
 	}
@@ -348,8 +355,9 @@ func (g *xyPlot) drawStackedBars() {
 // is zero in a stack, a gap otherwise.
 func (g *xyPlot) drawAreas() {
 	p, pts := g.p, g.pts
+	dark := p.Theme().Dark
 	for j := range g.names {
-		col := seriesColor(g.c, j)
+		col := seriesColorFor(dark, j)
 		value := func(i int) (float64, bool) {
 			if !pts[i].ok[j] {
 				return 0, stacked(g.kind)
@@ -430,9 +438,10 @@ func (g *xyPlot) drawBars() {
 // drawLines draws a line chart's lines and dots, or a scatter's dots.
 func (g *xyPlot) drawLines() {
 	p, pts := g.p, g.pts
-	background := g.c.Theme().Background
+	th := p.Theme()
+	background := th.Background
 	for j := range g.names {
-		col := seriesColor(g.c, j)
+		col := seriesColorFor(th.Dark, j)
 		if g.kind == chartLine {
 			// One path per run of values; a NULL breaks the line.
 			var path *ui.Path
@@ -476,8 +485,8 @@ func (g *xyPlot) drawLines() {
 // its values.
 func (g *xyPlot) drawTooltip(r ui.Rect, py float32) {
 	p, plot := g.p, g.plot
-	th := g.c.Theme()
-	muted := widgets.PaletteOf(g.c).Muted
+	th := p.Theme()
+	muted := widgets.PaletteIn(p).Muted
 	hx := g.xOf(g.hover)
 	p.Line(hx, plot.Y, hx, plot.Y+plot.H, 1, muted.Alpha(0.7))
 	lines := []string{g.pts[g.hover].label}
@@ -502,16 +511,16 @@ func (g *xyPlot) drawTooltip(r ui.Rect, py float32) {
 	}
 	ty := r.Y + py - th2/2
 	ty = max(r.Y, min(ty, r.Y+r.H-th2))
-	p.Shadow(ui.Rect{X: tx, Y: ty, W: tw, H: th2}, 6, 0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.18))
+	p.Shadow(ui.Rect{X: tx, Y: ty, W: tw, H: th2}, 6, 0, 2, 8, 0, style.RGBA(0, 0, 0, 0.18))
 	p.Fill(ui.Rect{X: tx, Y: ty, W: tw, H: th2}, th.Background, 6)
-	p.Stroke(ui.Rect{X: tx, Y: ty, W: tw, H: th2}, th.Border, 6, 1)
+	p.Border(ui.Rect{X: tx, Y: ty, W: tw, H: th2}, th.Border, 1, 6)
 	for i, l := range lines {
 		y := ty + 6 + float32(i)*17
 		x := tx + 10
 		if i > 0 {
-			p.Fill(ui.Rect{X: x, Y: y + 4, W: 8, H: 8}, seriesColor(g.c, i-1), 2)
+			p.Fill(ui.Rect{X: x, Y: y + 4, W: 8, H: 8}, seriesColorFor(th.Dark, i-1), 2)
 			x += 14
 		}
-		p.Text(x, y, l, 12, th.Text)
+		drawText(p, x, y, l, 12, th.Text)
 	}
 }

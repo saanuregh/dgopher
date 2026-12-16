@@ -19,8 +19,8 @@ func TestConnFormClickHouseProtocol(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	tt := testutil.NewTester(a.view, 1000, 1000)
-	f := a.dialogSlots.connForm
+	tt := testutil.NewTester(t, a.viewMain, 1000, 1000)
+	f := a.dialogSlots.connForm.Peek()
 	tt.Frame()
 	if tt.HasText("Protocol") {
 		t.Fatal("PostgreSQL offers a protocol")
@@ -56,19 +56,21 @@ func TestConnFormClickHouseProtocol(t *testing.T) {
 	cn := a.conns[0]
 	cn.Config.ClickHouseProtocol, cn.Config.Port = db.ClickHouseByPort, 8443
 	a.openConnForm(cn)
-	if a.dialogSlots.connForm.chProtocol != 1 {
+	f = a.dialogSlots.connForm.Peek()
+	if f.chProtocol != 1 {
 		t.Fatal("a legacy 8443 connection does not show HTTP")
 	}
-	a.dialogSlots.connForm.syncEngineChoice(db.Postgres)
-	if got := a.dialogSlots.connForm.config(); got.ClickHouseProtocol != db.ClickHouseByPort || got.Port != 0 {
+	f.syncEngineChoice(db.Postgres)
+	if got := f.config(); got.ClickHouseProtocol != db.ClickHouseByPort || got.Port != 0 {
 		t.Fatalf("PostgreSQL keeps protocol %q, port %d", got.ClickHouseProtocol, got.Port)
 	}
 
 	// A JDBC URL picks the protocol.
 	a.openConnForm(nil)
-	a.dialogSlots.connForm.query = "jdbc:clickhouse:https://ch.example.com/logs"
-	a.dialogSlots.connForm.fillFromURL()
-	if got := a.dialogSlots.connForm.config(); got.ClickHouseProtocol != db.ClickHouseHTTP || got.TLS != db.TLSVerifyFull {
+	f = a.dialogSlots.connForm.Peek()
+	f.query = "jdbc:clickhouse:https://ch.example.com/logs"
+	f.fillFromURL()
+	if got := f.config(); got.ClickHouseProtocol != db.ClickHouseHTTP || got.TLS != db.TLSVerifyFull {
 		t.Fatalf("from URL: %+v", got)
 	}
 }
@@ -80,7 +82,7 @@ func TestCloudIdentityForm(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.engine = db.MySQL.Label()
 	f.cfg.Name, f.cfg.Host, f.cfg.User, f.cfg.Password = "Orders", "orders.rds.amazonaws.com", "app", "typed"
 	f.envChosen = true

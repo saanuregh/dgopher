@@ -1,6 +1,7 @@
 package dataview
 
 import (
+	"slices"
 	"strings"
 
 	"dgopher/internal/connection"
@@ -46,7 +47,7 @@ type Relation struct {
 
 // TableCard fills a card about a table or a view: what it is, how big,
 // its comment, its columns, keys first, and the tables it joins.
-func TableCard(c *ui.Context, card *widgets.Card, h Host, cn *connection.Conn, database string, obj db.Object, o TableCardOptions) {
+func TableCard(card *widgets.Card, h Host, cn *connection.Conn, database string, obj db.Object, o TableCardOptions) {
 	icon, kind := widgets.IconTable, "Table"
 	switch obj.Kind {
 	case db.KindView:
@@ -56,9 +57,9 @@ func TableCard(c *ui.Context, card *widgets.Card, h Host, cn *connection.Conn, d
 	}
 	where := placeOf(cn, database, obj.Schema)
 	if o.Alias != "" && !strings.EqualFold(o.Alias, obj.Name) {
-		card.Header(c, icon, widgets.ToneTable, o.Alias, "alias of "+obj.Name)
+		card.Header(icon, widgets.ToneTable, o.Alias, "alias of "+obj.Name)
 	} else {
-		card.Header(c, icon, widgets.ToneTable, obj.Name, where)
+		card.Header(icon, widgets.ToneTable, obj.Name, where)
 	}
 	var rows, size string
 	if obj.Rows >= 0 && obj.Kind == db.KindTable {
@@ -70,65 +71,73 @@ func TableCard(c *ui.Context, card *widgets.Card, h Host, cn *connection.Conn, d
 	if o.Alias != "" && !strings.EqualFold(o.Alias, obj.Name) {
 		kind += " " + where
 	}
-	card.Meta(c, kind, rows, size, obj.Engine)
-	card.Comment(c, obj.Comment)
+	card.Meta(kind, rows, size, obj.Engine)
+	card.Comment(obj.Comment)
 
-	connected := cn.Status == connection.StatusConnected
+	c := ui.Current()
 	key := connection.ObjectKey{Database: database, Schema: obj.Schema, Name: obj.Name}
-	cols, haveCols := cn.Columns[key]
-	rel, haveRel := cn.Relations[key]
-	if connected {
-		cols, haveCols = connection.ColumnsOf(h, cn, database, obj.Schema, obj.Name)
-		if !haveRel {
-			connection.LoadRelations(h, cn, database, obj.Schema, obj.Name, nil)
-		}
-	}
-	switch {
-	case haveCols:
-		refs := map[string]string{}
-		for _, fk := range rel.FKs {
-			if len(fk.Columns) == 1 {
-				refs[strings.ToLower(fk.Columns[0])] = fk.RefTable
+	ui.Dynamic(func() {
+		h.TrackConn(cn)
+		connected := cn.Status == connection.StatusConnected
+		cols, haveCols := cn.Columns[key]
+		rel, haveRel := cn.Relations[key]
+		if connected {
+			if !haveCols && cn.LoadErr[key] == "" {
+				c.Post(func() { connection.ColumnsOf(h, cn, database, obj.Schema, obj.Name) })
+			}
+			if !haveRel {
+				c.Post(func() { connection.LoadRelations(h, cn, database, obj.Schema, obj.Name, nil) })
 			}
 		}
-		list := make([]widgets.CardColumn, len(cols))
-		for i, col := range cols {
-			lower := strings.ToLower(col.Name)
-			list[i] = widgets.CardColumn{Name: col.Name, Type: db.ShortType(col.Type), Key: col.PrimaryKey,
-				Ref: refs[lower], Used: o.Used[lower]}
+		switch {
+		case haveCols:
+			refs := map[string]string{}
+			for _, fk := range rel.FKs {
+				if len(fk.Columns) == 1 {
+					refs[strings.ToLower(fk.Columns[0])] = fk.RefTable
+				}
+			}
+			list := make([]widgets.CardColumn, len(cols))
+			for i, col := range cols {
+				lower := strings.ToLower(col.Name)
+				list[i] = widgets.CardColumn{Name: col.Name, Type: db.ShortType(col.Type), Key: col.PrimaryKey,
+					Ref: refs[lower], Used: o.Used[lower]}
+			}
+			card.Columns(list, widgets.ColumnsOptions{Insert: o.Insert})
+		case connected && cn.LoadErr[key] == "":
+			card.Placeholder(4)
+		case connected:
+			card.Note("Could not read its columns: " + widgets.FirstLine(cn.LoadErr[key])).Tooltip(cn.LoadErr[key])
+		default:
+			card.Note("Connect to see its columns.")
 		}
-		card.Columns(c, list, widgets.ColumnsOptions{Insert: o.Insert})
-	case connected && cn.LoadErr[key] == "":
-		card.Placeholder(c, 4)
-	case connected:
-		card.Note(c, "Could not read its columns: "+widgets.FirstLine(cn.LoadErr[key])).Tooltip(cn.LoadErr[key])
-	default:
-		card.Note(c, "Connect to see its columns.")
-	}
-	relations(c, card, h, cn, database, obj.Schema, rel, o)
+		relations(card, h, cn, database, obj.Schema, rel, o)
+	})
 
-	card.Actions(c, func(a *widgets.CardActions) {
-		if a.Button(c, "Open Data", "") {
+	card.Actions(func(a *widgets.CardActions) {
+		a.Button("Open Data", "", func() {
 			h.OpenTable(cn, database, obj, PageData)
-		}
-		if a.Button(c, "Structure", o.StructureKeys) {
+		})
+		a.Button("Structure", o.StructureKeys, func() {
 			h.OpenTable(cn, database, obj, PageStructure)
+		})
+		if o.Usages != nil {
+			a.Button("Usages", "", o.Usages)
 		}
-		if o.Usages != nil && a.Button(c, "Usages", "") {
-			o.Usages()
+		if o.NewQuery {
+			a.Button("New Query", "", func() {
+				quoted := db.QualifiedName(db.DialectOf(cn.Config.Engine), obj.Schema, obj.Name)
+				h.NewQueryTab(cn, database, db.LimitSQL(cn.Config.Engine, "SELECT *\nFROM "+quoted, "\n", 100)+";\n")
+			})
 		}
-		if o.NewQuery && a.Button(c, "New Query", "") {
-			quoted := db.QualifiedName(db.DialectOf(cn.Config.Engine), obj.Schema, obj.Name)
-			h.NewQueryTab(cn, database, db.LimitSQL(cn.Config.Engine, "SELECT *\nFROM "+quoted, "\n", 100)+";\n")
-		}
-		a.Copy(c, "Copy Name", obj.Name)
+		a.Copy("Copy Name", obj.Name)
 	})
 }
 
 // relations adds the tables a table joins: those it points at, then
 // those pointing at it, each opening the table, or writing the join
 // where the card offers that.
-func relations(c *ui.Context, card *widgets.Card, h Host, cn *connection.Conn, database, schema string, rel connection.Relations, o TableCardOptions) {
+func relations(card *widgets.Card, h Host, cn *connection.Conn, database, schema string, rel connection.Relations, o TableCardOptions) {
 	var list []Relation
 	for _, fk := range rel.FKs {
 		list = append(list, Relation{Schema: fk.RefSchema, Table: fk.RefTable, Columns: fk.Columns, RefColumns: fk.RefColumns})
@@ -158,7 +167,7 @@ func relations(c *ui.Context, card *widgets.Card, h Host, cn *connection.Conn, d
 		}
 		pills[i] = widgets.CardPill{Text: arrow + r.Table, Tone: widgets.PillLink, Open: open}
 	}
-	card.LabeledPills(c, "Joins", pills...)
+	card.LabeledPills("Joins", pills...)
 }
 
 // objectOf is a table of the catalog by its name, or one by that name
@@ -195,8 +204,8 @@ type ColumnCardOptions struct {
 // ColumnCard fills a card about a column of a table: its type and
 // constraints as pills, the table its foreign key points at, and its
 // comment.
-func ColumnCard(c *ui.Context, card *widgets.Card, h Host, cn *connection.Conn, database, schema, table string, col db.Column, o ColumnCardOptions) {
-	card.Header(c, widgets.IconColumns, widgets.ToneColumn, col.Name, table)
+func ColumnCard(card *widgets.Card, h Host, cn *connection.Conn, database, schema, table string, col db.Column, o ColumnCardOptions) {
+	card.Header(widgets.IconColumns, widgets.ToneColumn, col.Name, table)
 	pills := []widgets.CardPill{{Text: db.ShortType(col.Type), Mono: true}}
 	if col.PrimaryKey {
 		pills = append(pills, widgets.CardPill{Text: "PRIMARY KEY", Tone: widgets.PillKey})
@@ -209,34 +218,41 @@ func ColumnCard(c *ui.Context, card *widgets.Card, h Host, cn *connection.Conn, 
 	if col.HasDefault && col.Default != "" {
 		pills = append(pills, widgets.CardPill{Text: "default " + col.Default, Mono: true})
 	}
+	c := ui.Current()
 	key := connection.ObjectKey{Database: database, Schema: schema, Name: table}
-	rel, ok := cn.Relations[key]
-	if !ok && cn.Status == connection.StatusConnected {
-		connection.LoadRelations(h, cn, database, schema, table, nil)
-	}
-	for _, fk := range rel.FKs {
-		if len(fk.Columns) != 1 || !strings.EqualFold(fk.Columns[0], col.Name) {
-			continue
+	ui.Dynamic(func() {
+		h.TrackConn(cn)
+		all := slices.Clone(pills)
+		rel, ok := cn.Relations[key]
+		if !ok && cn.Status == connection.StatusConnected {
+			c.Post(func() { connection.LoadRelations(h, cn, database, schema, table, nil) })
 		}
-		ref := fk
-		target := ref.RefTable
-		if len(ref.RefColumns) == 1 {
-			target += "." + ref.RefColumns[0]
-		}
-		pills = append(pills, widgets.CardPill{Text: "→ " + target, Tone: widgets.PillLink, Open: func() {
-			s := ref.RefSchema
-			if s == "" {
-				s = schema
+		for _, fk := range rel.FKs {
+			if len(fk.Columns) != 1 || !strings.EqualFold(fk.Columns[0], col.Name) {
+				continue
 			}
-			h.OpenTable(cn, database, objectOf(cn, database, s, ref.RefTable), PageData)
-		}})
-	}
-	card.Pills(c, pills...)
-	card.Comment(c, col.Comment)
-	card.Actions(c, func(a *widgets.CardActions) {
-		if !o.NoOpen && a.Button(c, "Open "+table, "") {
-			h.OpenTable(cn, database, objectOf(cn, database, schema, table), PageData)
+			ref := fk
+			target := ref.RefTable
+			if len(ref.RefColumns) == 1 {
+				target += "." + ref.RefColumns[0]
+			}
+			all = append(all, widgets.CardPill{Text: "→ " + target, Tone: widgets.PillLink, Open: func() {
+				s := ref.RefSchema
+				if s == "" {
+					s = schema
+				}
+				h.OpenTable(cn, database, objectOf(cn, database, s, ref.RefTable), PageData)
+			}})
 		}
-		a.Copy(c, "Copy Name", col.Name)
+		card.Pills(all...)
+	})
+	card.Comment(col.Comment)
+	card.Actions(func(a *widgets.CardActions) {
+		if !o.NoOpen {
+			a.Button("Open "+table, "", func() {
+				h.OpenTable(cn, database, objectOf(cn, database, schema, table), PageData)
+			})
+		}
+		a.Copy("Copy Name", col.Name)
 	})
 }

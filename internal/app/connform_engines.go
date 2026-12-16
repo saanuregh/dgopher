@@ -15,6 +15,7 @@ import (
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -59,11 +60,13 @@ func (f *connForm) chooseEngine(choice string) {
 		p := &connectionPresets[i]
 		f.syncEngineChoice(p.engine)
 		f.preset, f.cfg.User, f.cfg.Database, f.tls = p, p.user, p.database, tlsLabels[db.TLSVerifyFull]
+		f.sync()
 		return
 	}
 	if i := slices.Index(engineOptions, choice); i >= 0 {
 		f.preset = nil
 		f.syncEngineChoice(db.Engines()[i])
+		f.sync()
 	}
 }
 
@@ -84,6 +87,7 @@ func (f *connForm) syncEngineChoice(e db.Engine) {
 	if e.IsFile() && !old.IsFile() || connectionFields(e).NoHost != connectionFields(old).NoHost {
 		f.cfg.Database = ""
 	}
+	f.sync()
 }
 
 // switchClickHouseProtocol chooses the protocol at idx of chProtocols,
@@ -93,6 +97,7 @@ func (f *connForm) switchClickHouseProtocol(idx int) {
 		f.port = ""
 	}
 	f.chProtocol = idx
+	f.sync()
 }
 
 // isClickHouseDefaultPort reports whether port is a default of one of
@@ -121,8 +126,9 @@ func (f *connForm) chooseFile(a *App, e db.Engine) {
 		Title:   "Open " + e.Label() + " Database",
 		Filters: []mygo.FileFilter{{Name: e.Label() + " databases", Extensions: exts}, {Name: "All files", Extensions: []string{"*"}}},
 	}, func(path string) {
-		if a.dialogSlots.connForm == f {
+		if a.dialogSlots.connForm.Peek() == f {
 			f.cfg.Database = path
+			f.sync()
 		}
 	})
 }
@@ -143,9 +149,10 @@ func (f *connForm) newDatabaseFile(a *App, e db.Engine) {
 			return
 		}
 		a.Post(func() {
-			if a.dialogSlots.connForm == f {
+			if a.dialogSlots.connForm.Peek() == f {
 				f.cfg.Database = path
 				f.fileErr = fileErrCache{}
+				f.sync()
 			}
 		})
 	})
@@ -263,84 +270,111 @@ func (f *connForm) chosenChoice() string {
 // engineList is the sheet's left part: a box that searches the engines
 // and takes a URL or a file's path, the engines by family, and the
 // import of DBeaver's connections.
-func (f *connForm) engineList(a *App, c *ui.Context) {
-	t := c.Theme()
-	pal := widgets.PaletteOf(c)
+func (f *connForm) engineList(a *App) {
 	all := engineChoices(f.editing == nil)
-	ui.Column(c).Width(engineListWidth).Shrink(0).Background(pal.Sidebar).BorderWidth(0, 1, 0, 0).BorderColor(t.Border).Children(func() {
-		var shown []engineChoice
-		ui.Column(c).Padding(10, 10, 6, 10).Gap(6).Children(func() {
-			before := f.query
-			in := widgets.SearchBox(c, &f.query, "Search, or paste a URL", 0).Tooltip(keyHint("Search the engines, or paste a URL or a file's path", searchKey))
+	shownChoices := func() []engineChoice {
+		if looksLikeURL(f.query) {
+			return all
+		}
+		return filterEngines(all, f.query)
+	}
+	ui.Column().Style(s.Width(engineListWidth), s.NoShrink(true), s.Background(widgets.SidebarColor()), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 1, 0, 0)).Children(func() {
+		ui.Column().Style(s.Padding(10, 10, 6, 10), s.Gap(6)).Children(func() {
+			querySig := bindStringEdit(&f.bind, &f.query, func(before, now string) {
+				f.urlErr = ""
+				if looksLikeURL(now) && len(now)-len(before) > 1 {
+					f.fillFromURL()
+				}
+				if !looksLikeURL(f.query) {
+					shown := filterEngines(all, f.query)
+					if len(shown) > 0 && !slices.ContainsFunc(shown, func(e engineChoice) bool { return e.choice() == f.chosenChoice() }) {
+						f.chooseEngine(shown[0].choice())
+					}
+				}
+			})
+			in := widgets.SearchBox(querySig, "Search, or paste a URL", 0)
+			in.Tooltip(keyHint("Search the engines, or paste a URL or a file's path", searchKey))
 			if f.focusSearch {
-				in.Focus()
+				in.AutoFocus()
 				f.focusSearch = false
 			}
-			url := looksLikeURL(f.query)
-			if in.Changed() {
-				f.urlErr = ""
-			}
-			if url && pastedOrEntered(in, before, f.query) {
-				f.fillFromURL()
-				url = looksLikeURL(f.query)
-			}
-			if !url {
-				shown = filterEngines(all, f.query)
-				if in.Changed() && len(shown) > 0 && !slices.ContainsFunc(shown, func(e engineChoice) bool { return e.choice() == f.chosenChoice() }) {
-					f.chooseEngine(shown[0].choice())
+			ui.Watch(f.focusVerSig().Get, func(_, _ uint64) {
+				if f.focusSearch {
+					f.focusSearch = false
+					in.Focus()
 				}
-			} else {
-				shown = all
-			}
-			switch {
-			case in.Submitted() && url: // read above, and kept with why
-			case in.Submitted(), in.Shortcut(0, ui.KeyTab):
-				f.focus = firstField(engineByLabel(f.engine))
-			case in.Shortcut(0, ui.KeyDown):
-				f.stepEngine(shown, 1)
-			case in.Shortcut(0, ui.KeyUp):
-				f.stepEngine(shown, -1)
-			}
-			if f.urlErr != "" {
-				widgets.FormError(c, f.urlErr)
-				ui.Text(c, "The list stays as it was; fix the URL, or Esc to clear it.").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			}
-		})
-		filtering := f.query != "" && !looksLikeURL(f.query)
-		ui.Scroll(c).Grow(1).Shrink(1).Children(func() {
-			ui.Column(c).Padding(0, 6, 8, 6).Role(ui.RoleListBox).Label("Engines").Children(func() {
-				if len(shown) == 0 {
-					ui.Column(c).Padding(10, 6).Gap(4).Children(func() {
-						ui.Text(c, "No engine matches “"+strings.TrimSpace(f.query)+"”.").FontWeight(600)
-						ui.Text(c, "A URL or a file path works here too.").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-					})
-				}
-				group := ""
-				for _, e := range shown {
-					if e.group != group {
-						group = e.group
-						navHeadingText(c, group, false).Padding(10, 8, 4, 8)
+			})
+			in.OnSubmit(func() {
+				if looksLikeURL(f.query) {
+					f.fillFromURL()
+					if looksLikeURL(f.query) {
+						return
 					}
-					f.engineRow(c, e)
 				}
-				if filtering {
-					ui.Text(c, strconv.Itoa(len(shown))+" of "+strconv.Itoa(len(all))+" · Esc clears").FontSize(widgets.TextSmall).TextColor(pal.Muted).Padding(10, 8)
+				f.focus = firstField(engineByLabel(f.engine))
+				f.bumpFocus()
+			})
+			in.OnTextKey(func(k ui.TextKey) bool {
+				if k.Key == ui.KeyTab && k.Mods == 0 {
+					f.focus = firstField(engineByLabel(f.engine))
+					f.bumpFocus()
+					return true
+				}
+				return false
+			})
+			in.OnShortcut(0, ui.KeyDown, func() {
+				f.stepEngine(shownChoices(), 1)
+			})
+			in.OnShortcut(0, ui.KeyUp, func() {
+				f.stepEngine(shownChoices(), -1)
+			})
+			ui.Dynamic(func() {
+				_ = f.verSig().Get()
+				if f.urlErr != "" {
+					widgets.FormError(f.urlErr)
+					ui.Text("The list stays as it was; fix the URL, or Esc to clear it.").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 				}
 			})
 		})
-		ui.Column(c).BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Padding(6).Children(func() {
+		ui.ScrollView().Style(s.Grow(1), s.Shrink(1)).Children(func() {
+			ui.Column().Style(s.Padding(0, 6, 8, 6)).Role(ui.RoleListBox).Label("Engines").Children(func() {
+				ui.Dynamic(func() {
+					_ = f.verSig().Get()
+					shown := shownChoices()
+					filtering := f.query != "" && !looksLikeURL(f.query)
+					if len(shown) == 0 {
+						ui.Column().Style(s.Padding(10, 6), s.Gap(4)).Children(func() {
+							ui.Text("No engine matches “" + strings.TrimSpace(f.query) + "”.").Style(s.FontWeight(600))
+							ui.Text("A URL or a file path works here too.").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+						})
+					}
+					group := ""
+					for _, e := range shown {
+						if e.group != group {
+							group = e.group
+							navHeadingText(group, false).Style(s.Padding(10, 8, 4, 8))
+						}
+						f.engineRow(e)
+					}
+					if filtering {
+						ui.Text(strconv.Itoa(len(shown))+" of "+strconv.Itoa(len(all))+" · Esc clears").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(10, 8))
+					}
+				})
+			})
+		})
+		ui.Column().Style(s.BorderColor(s.Palette.Border), s.Padding(widgets.PadBarY), s.BorderWidth(1, 0, 0, 0)).Children(func() {
 			footerRow := func(label string, icon *ui.SVG, then func(*project.Project)) {
-				b := widgets.RowButton(c, label, false)
+				b := widgets.RowButton(label, false)
 				b.Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, icon).FontSize(widgets.IconMedium).TextColor(pal.Muted)
-						ui.Text(c, label).TextColor(pal.Muted)
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Icon(icon).Style(s.FontSize(widgets.IconMedium), s.TextColor(widgets.MutedColor()))
+						ui.Text(label).Style(s.TextColor(widgets.MutedColor()))
 					})
 				})
-				if b.Clicked() {
+				b.OnClick(func() {
 					p := f.project
-					f.dismiss.Close(&f.open, f.inputs(), func() { then(p) })
-				}
+					f.dismiss.Close(f.open, f.inputs(), func() { then(p) })
+				})
 			}
 			if f.editing == nil {
 				footerRow("Find Local Databases…", widgets.IconSearch, a.openLocalDatabases)
@@ -351,34 +385,35 @@ func (f *connForm) engineList(a *App, c *ui.Context) {
 }
 
 // engineRow is a row of the engine list, which a click chooses.
-func (f *connForm) engineRow(c *ui.Context, e engineChoice) {
-	pal := widgets.PaletteOf(c)
+func (f *connForm) engineRow(e engineChoice) {
+	c := ui.Current()
 	chosen := e.choice() == f.chosenChoice()
 	label := e.engine.Label()
 	if e.preset != nil {
 		label = e.preset.label
 	}
-	row := ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(5, 8).Radius(widgets.RadiusMedium).
-		Role(ui.RoleOption).Label(e.choice()).AccessSelected(chosen)
-	switch {
-	case chosen:
-		row.Background(widgets.ChosenRow(c))
-	case row.Hovered():
-		row.Background(pal.Hover)
+	rowStyle := s.Dynamic(func() s.Attr {
+		return s.Hover(s.Background(widgets.PaletteFor(c).Hover))
+	})
+	if chosen {
+		rowStyle = s.Background(func() s.Color { return widgets.ChosenRowFor(c) })
 	}
+	row := ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Padding(5, 8), s.Radius(widgets.RadiusMedium), rowStyle).
+		Role(ui.RoleOption).Label(e.choice()).AccessSelected(chosen)
 	row.Children(func() {
-		widgets.EngineBadge(c, e.engine, true)
-		txt := ui.Text(c, label).FontSize(widgets.TextBody).SingleLine().Grow(1).Shrink(1).Tooltip(label)
+		widgets.EngineBadge(e.engine, true)
+		weight := 400
 		if chosen {
-			txt.FontWeight(600)
+			weight = 600
 		}
+		ui.Text(label).Style(s.FontSize(widgets.TextBody), s.FontWeight(weight), s.SingleLine(true), s.Grow(1), s.Shrink(1)).Tooltip(label)
 		if e.preset != nil {
-			ui.Text(c, e.engine.Label()).FontSize(widgets.TextMeta).TextColor(pal.Muted).SingleLine().Shrink(0)
+			ui.Text(e.engine.Label()).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.NoShrink(true))
 		}
 	})
-	if row.Clicked() {
+	row.OnClick(func() {
 		f.chooseEngine(e.choice())
-	}
+	})
 }
 
 // stepEngine chooses the row by from the one chosen, among those shown.

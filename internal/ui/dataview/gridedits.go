@@ -4,6 +4,8 @@ import (
 	"slices"
 
 	"dgopher/internal/db"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // unset marks a cell of a new row that the user left to its default.
@@ -41,9 +43,18 @@ func (p *pendingEdits) clear() {
 
 type cellEdit struct {
 	row, col int // data row, column
-	value    string
+	value    *ui.Signal[string]
 	initial  string // the text the edit started with
 	focused  bool
+}
+
+func (g *Grid) setEditing(e *cellEdit) {
+	g.editing.Set(e)
+	if e == nil {
+		g.editCell.Set(gridCell{-1, -1})
+	} else {
+		g.editCell.Set(gridCell{e.row, e.col})
+	}
 }
 
 func (g *Grid) startEdit(src *Source, row, col int) {
@@ -52,11 +63,12 @@ func (g *Grid) startEdit(src *Source, row, col int) {
 	}
 	v, _ := g.value(src, row, col)
 	text := editText(v)
-	g.editing = &cellEdit{row: row, col: col, value: text, initial: text}
+	g.setEditing(&cellEdit{row: row, col: col, value: ui.NewSignal(text), initial: text})
 	// The cell edited is the only one chosen, as in DBeaver.
 	order := g.ViewOrder(src)
 	if at := slices.Index(order, row); at >= 0 {
-		g.SelRow, g.selCol = at, col
+		g.selKey.Set(row)
+		g.setCursorCol(col)
 		g.collapse(order)
 	}
 }
@@ -77,30 +89,33 @@ func editText(v any) string {
 // stays NULL, unless submitted on a text column: Enter there sets it to
 // the empty text.
 func (g *Grid) commitEdit(src *Source, submitted bool) {
-	e := g.editing
-	g.editing = nil
+	e := g.editing.Peek()
+	g.setEditing(nil)
 	if e == nil || g.edits == nil {
 		return
 	}
-	if e.value == e.initial {
+	val := e.value.Peek()
+	if val == e.initial {
 		if v, _ := g.value(src, e.row, e.col); !submitted || v != nil || !holdsText(src.Cols[e.col].Type) {
 			return
 		}
 	}
 	g.checkpoint()
-	g.setValue(src, e.row, e.col, db.Typed(e.value))
+	g.setValue(src, e.row, e.col, db.Typed(val))
 }
 
 // openEditChanged says whether the cell editor open holds a value typed
 // and not yet kept.
 func (g *Grid) openEditChanged() bool {
-	return g.editing != nil && g.edits != nil && g.editing.value != g.editing.initial
+	e := g.editing.Get()
+	return e != nil && g.edits != nil && e.value.Get() != e.initial
 }
 
 // commitOpenEdit keeps what the cell editor open holds as a pending
 // change, before something counts, applies or drops the changes.
 func (g *Grid) commitOpenEdit(src *Source) {
-	if g.openEditChanged() {
+	e := g.editing.Peek()
+	if e != nil && g.edits != nil && e.value.Peek() != e.initial {
 		g.commitEdit(src, false)
 	}
 }
@@ -108,6 +123,7 @@ func (g *Grid) commitOpenEdit(src *Source) {
 // pendingCount is the number of pending changes, with a value typed in
 // the cell editor open.
 func (g *Grid) pendingCount() int {
+	g.editVer.Get()
 	n := g.edits.count()
 	if g.openEditChanged() {
 		n++
@@ -126,7 +142,7 @@ func (g *Grid) columnReadOnly(col int) string {
 
 // setValue records a new value of a cell, nil for NULL.
 func (g *Grid) setValue(src *Source, row, col int, v any) {
-	g.selGen++
+	defer g.bumpEdit()
 	if g.readOnlyCols[col] != "" {
 		return
 	}
@@ -178,6 +194,8 @@ func (g *Grid) deleteSelected(src *Source) {
 		}
 	}
 	g.invalidateOrder()
+	g.bumpRows()
+	g.bumpEdit()
 }
 
 // addRow adds a new row, left to its defaults, and starts editing it.
@@ -190,9 +208,13 @@ func (g *Grid) addRow(src *Source) {
 	g.edits.inserted = append(g.edits.inserted, row)
 	g.invalidateOrder()
 	order := g.ViewOrder(src)
-	g.SelRow = len(order) - 1
+	data := len(src.Rows) + len(g.edits.inserted) - 1
+	g.selKey.Set(data)
 	g.selection.Clear()
-	g.List.ScrollToEnd()
 	g.setCursorCol(0)
-	g.editing = &cellEdit{row: len(src.Rows) + len(g.edits.inserted) - 1, col: 0}
+	g.setEditing(&cellEdit{row: data, col: 0, value: ui.NewSignal("")})
+	g.bumpRows()
+	g.bumpEdit()
+	_ = order
+	g.ScrollToEnd()
 }

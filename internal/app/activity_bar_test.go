@@ -14,7 +14,7 @@ import (
 func TestActivityBar(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	tt.Frame()
 	before, ok := tt.Find("Take the Tour")
 	if !ok {
@@ -29,7 +29,7 @@ func TestActivityBar(t *testing.T) {
 	if tt.HasText("Working") {
 		t.Fatal("shown at once")
 	}
-	a.jobs.busySince = time.Now().Add(-time.Second)
+	tt.Advance(time.Second)
 	tt.Frame()
 	if !tt.HasText("Working") {
 		t.Fatalf("no bar while work goes on: %q", tt.Texts())
@@ -47,7 +47,7 @@ func TestActivityBar(t *testing.T) {
 func TestQuickRunKeepsTab(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "q.sqlite", "")})
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	connectNow(t, a, tt, cn)
 	q := newAppEditor(t, a, tt, cn, "WITH RECURSIVE g(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM g WHERE x < 300000) SELECT count(*) FROM g")
 	tt.Frame()

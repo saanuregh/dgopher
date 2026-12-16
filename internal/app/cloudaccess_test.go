@@ -31,6 +31,7 @@ func addCredential(t *testing.T, a *App, c cloudstorage.Credential) {
 	}
 	c.Secret = ""
 	p.StorageCredentials = append(p.StorageCredentials, c)
+	a.bumpProjects()
 }
 
 // filesConn is the project's Files (DuckDB) connection, in memory.
@@ -88,7 +89,7 @@ func TestFilesConnectionLoadsProjectSecrets(t *testing.T) {
 		t.Fatalf("keychain holds %q, %v", v, err)
 	}
 	cn := filesConn(a)
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	connectNow(t, a, tt, cn)
 	if got := queryStrings(t, cn, "SELECT name FROM duckdb_secrets() ORDER BY name"); !slices.Equal(got, []string{"dg_lake"}) {
 		t.Fatalf("secrets %q, want dg_lake", got)
@@ -112,7 +113,7 @@ func TestDuckDBFileWithoutOptInBlocksURLs(t *testing.T) {
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeKeys)
 	cn := duckFileConn(t, a)
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	connectNow(t, a, tt, cn)
 	_, err := cn.DB().SQL.Exec("SELECT * FROM read_csv('https://example.invalid/x.csv')")
 	if err == nil || !strings.Contains(err.Error(), "disabled by configuration") {
@@ -137,7 +138,7 @@ func TestOptInKeptInUserSettingsNotProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	connectNow(t, a, tt, cn)
 	// Nothing listens there: a read that may go out fails to connect.
 	const unreachable = "SELECT * FROM read_csv('http://127.0.0.1:1/x.csv')"
@@ -176,7 +177,7 @@ func TestAuditNamesCredentialsNotSecrets(t *testing.T) {
 	gcs := cloudstorage.Credential{ID: "gcs", Name: "Warehouse", Kind: cloudstorage.GCS, Scope: "gs://warehouse/", SignIn: cloudstorage.Keys, KeyID: "GOOG1", Secret: "gcs-hmac-secret"}
 	addCredential(t, a, gcs)
 	cn := filesConn(a)
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	connectNow(t, a, tt, cn)
 	events, err := a.projects[0].Audit.Read(0, true)
 	if err != nil {
@@ -221,7 +222,7 @@ func TestFilesConnectionReadsBucketWithCredential(t *testing.T) {
 	addCredential(t, a, cloudstorage.Credential{ID: "local", Name: "Local S3", Kind: cloudstorage.S3Compatible, Scope: "s3://lake/", SignIn: cloudstorage.Keys,
 		KeyID: s3server.KeyID, Secret: s3server.Secret, Region: s3server.Region, Endpoint: s.Endpoint, PathStyle: true, NoTLS: true})
 	cn := filesConn(a)
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	connectNow(t, a, tt, cn)
 	var n int
 	if err := cn.DB().SQL.QueryRow("SELECT count(*) FROM 's3://lake/2026/*.parquet'").Scan(&n); err != nil {

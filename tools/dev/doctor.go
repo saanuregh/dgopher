@@ -24,7 +24,7 @@ type doctorCheck struct {
 var checks = []doctorCheck{
 	{"Go", true, checkGo},
 	{"C compiler", true, checkCompiler},
-	{"GTK 3", true, checkGTK},
+	{"GTK 4", true, checkGTK},
 	{"Container engine", false, checkEngine},
 	{"pg_dump", false, checkPgDump},
 	{"rclone", false, checkRclone},
@@ -122,7 +122,7 @@ func checkGTK(s system) (bool, string, string) {
 	if s.goos != "linux" {
 		return true, "not needed on " + s.goos, ""
 	}
-	const lib = "libgtk-3.so.0"
+	const lib = "libgtk-4.so.1"
 	for _, dir := range filepath.SplitList(s.getenv("LD_LIBRARY_PATH")) {
 		if dir == "" {
 			continue
@@ -135,7 +135,7 @@ func checkGTK(s system) (bool, string, string) {
 		return true, "in the loader's cache", ""
 	}
 	return false, lib + " not found; the window cannot open",
-		"install GTK 3 (Debian/Ubuntu: libgtk-3-0), or on NixOS run nix develop"
+		"install GTK 4 (4.14 or newer; Debian/Ubuntu: libgtk-4-1), or on NixOS run nix develop"
 }
 
 var podmanCompose = regexp.MustCompile(`podman-compose version (\d+)\.(\d+)`)

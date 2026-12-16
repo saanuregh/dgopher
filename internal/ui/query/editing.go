@@ -92,74 +92,74 @@ func (q *Tab) toggleComment() {
 // editorMenu is the editor's context menu: running, editing, formatting.
 func (q *Tab) editorMenu(m *ui.Menu) {
 	m.Submenu("Run", func(m *ui.Menu) {
-		if keymap.Item(m.Item("Run Statement"), keymap.Run).Chosen() {
+		keymap.Item(m.Item("Run Statement"), keymap.Run).OnClick(func() {
 			q.Run(RunStatement)
-		}
-		if keymap.Item(m.Item("Run in New Tab"), keymap.RunInNewTab).Chosen() {
+		})
+		keymap.Item(m.Item("Run in New Tab"), keymap.RunInNewTab).OnClick(func() {
 			q.Run(RunNewTab)
-		}
-		if keymap.Item(m.Item("Run Script"), keymap.RunScript).Chosen() {
+		})
+		keymap.Item(m.Item("Run Script"), keymap.RunScript).OnClick(func() {
 			q.Run(RunScript)
-		}
-		if keymap.Item(m.Item("Explain Plan"), keymap.Explain).Chosen() {
+		})
+		keymap.Item(m.Item("Explain Plan"), keymap.Explain).OnClick(func() {
 			q.Run(RunExplain)
-		}
-		if keymap.Item(m.Item("Explain Analyze"), keymap.ExplainAnalyze).Chosen() {
+		})
+		keymap.Item(m.Item("Explain Analyze"), keymap.ExplainAnalyze).OnClick(func() {
 			q.Run(RunExplainAnalyze)
-		}
-		if keymap.Item(m.Item("Preview Changes"), keymap.PreviewChanges).Chosen() {
+		})
+		keymap.Item(m.Item("Preview Changes"), keymap.PreviewChanges).OnClick(func() {
 			q.Run(RunPreview)
-		}
+		})
 		m.Separator()
-		if m.Item("Export from Query…").Chosen() {
+		m.Item("Export from Query…").OnClick(func() {
 			q.exportFromQuery()
-		}
+		})
 	})
 	m.Separator()
-	if keymap.Item(m.Item("Find…"), keymap.Find).Chosen() {
+	keymap.Item(m.Item("Find…"), keymap.Find).OnClick(func() {
 		q.Editor.State.Run(code.Find)
-	}
-	if keymap.Item(m.Item("Replace…"), keymap.Replace).Chosen() {
+	})
+	keymap.Item(m.Item("Replace…"), keymap.Replace).OnClick(func() {
 		q.Editor.State.Run(code.FindReplace)
-	}
-	if keymap.Item(m.Item("Go to Statement…"), keymap.GoToStatement).Chosen() {
+	})
+	keymap.Item(m.Item("Go to Statement…"), keymap.GoToStatement).OnClick(func() {
 		q.openOutline()
-	}
-	if keymap.Item(m.Item("Go to Definition"), keymap.GoToDefinition).Chosen() {
+	})
+	keymap.Item(m.Item("Go to Definition"), keymap.GoToDefinition).OnClick(func() {
 		q.goToDefinition()
-	}
-	if keymap.Item(m.Item("Find Usages"), keymap.FindUsages).Chosen() {
+	})
+	keymap.Item(m.Item("Find Usages"), keymap.FindUsages).OnClick(func() {
 		q.findUsages()
-	}
-	if keymap.Item(m.Item("Rename in File…"), keymap.Rename).Chosen() {
+	})
+	keymap.Item(m.Item("Rename in File…"), keymap.Rename).OnClick(func() {
 		q.askRename()
-	}
+	})
 	m.Separator()
-	if keymap.Item(m.Item("Save As…"), keymap.SaveAs).Chosen() {
+	keymap.Item(m.Item("Save As…"), keymap.SaveAs).OnClick(func() {
 		q.a.SaveSQLFile(q, true)
-	}
+	})
 	start, end, ok := q.target()
 	noStmt := widgets.When(!ok, "Place the caret on a statement or select text first")
 	m.Submenu("Format", func(m *ui.Menu) {
-		if keymap.Item(m.Item("Format SQL"), keymap.Format).Chosen() {
+		keymap.Item(m.Item("Format SQL"), keymap.Format).OnClick(func() {
 			q.format()
-		}
-		if widgets.MenuItem(m.Item("To Upper Case"), noStmt).Chosen() {
+		})
+		widgets.MenuItem(m.Item("To Upper Case"), noStmt).OnClick(func() {
 			q.changeCase(true)
-		}
-		if widgets.MenuItem(m.Item("To Lower Case"), noStmt).Chosen() {
+		})
+		widgets.MenuItem(m.Item("To Lower Case"), noStmt).OnClick(func() {
 			q.changeCase(false)
-		}
-		if m.Item("Toggle Comment").Chosen() {
+		})
+		m.Item("Toggle Comment").OnClick(func() {
 			q.toggleComment()
-		}
+		})
 	})
-	if widgets.MenuItem(m.Item("Copy Statement"), noStmt).Chosen() {
+	widgets.MenuItem(m.Item("Copy Statement"), noStmt).OnClick(func() {
 		q.a.WriteClipboard(q.Editor.Text()[start:end])
-	}
-	if widgets.MenuItem(m.Item("Save as Snippet…"), noStmt).Chosen() {
+	})
+	widgets.MenuItem(m.Item("Save as Snippet…"), noStmt).OnClick(func() {
 		q.a.AskSnippet(q)
-	}
+	})
 }
 
 // lendSession lends the editor's session to an export of its statement,
@@ -170,11 +170,16 @@ func (q *Tab) lendSession() (sess *db.Session, done func(), why string) {
 	if why = q.cursorOpen(); why == "" {
 		why = q.sessionBusy(nil)
 	}
-	return host.LendSession(q.a, q.Session(), why, &q.exports, func(own, inside db.TxState) {
+	sess, done, why = host.LendSession(q.a, q.Session(), why, &q.exports, func(own, inside db.TxState) {
+		q.bumpRun()
 		if !q.closed {
 			q.setTx(own, inside)
 		}
 	})
+	if done != nil {
+		q.bumpRun()
+	}
+	return sess, done, why
 }
 
 // exportFromQuery exports the rows of the statement at the caret, or the

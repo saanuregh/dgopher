@@ -80,11 +80,11 @@ func TestCompleteFilter(t *testing.T) {
 // focusFilter clicks into the filter box.
 func focusFilter(t *testing.T, tt *ui.Tester) {
 	t.Helper()
-	box, ok := tt.Access("Filter")
+	box, ok := tt.AccessNamed("Filter")
 	if !ok {
 		t.Fatal("no filter box")
 	}
-	tt.ClickAt(box.Bounds.X+box.Bounds.W/2, box.Bounds.Y+box.Bounds.H/2)
+	tt.ClickAt(box.Bounds.Center())
 	tt.Frame()
 }
 
@@ -95,7 +95,7 @@ func openFilterTable(t *testing.T, column string) (*ui.Tester, *Viewer) {
 	a, _, tb, _ := openSQLite(t, 0, db.Object{Schema: "main", Name: "n", Kind: db.KindTable, Rows: -1}, func(d *db.DB) {
 		d.SQL.Exec(`CREATE TABLE n (id INTEGER PRIMARY KEY, "` + column + `" TEXT)`)
 	})
-	tt := testutil.NewTester(func(c *ui.Context) { a.View(c) }, 1200, 700)
+	tt := testutil.NewTester(t, func() { a.View() }, 1200, 700)
 	v := tb.view
 	testutil.WaitFor(t, tt, "the columns", func() bool { return !v.loading && len(v.src.Cols) == 2 })
 	return tt, v
@@ -123,8 +123,8 @@ func TestFilterCompletionPutsTheCaretAfterTheName(t *testing.T) {
 	tt, v := openFilterTable(t, "label")
 	focusFilter(t, tt)
 	typeAndComplete(tt, nil, "total > 0 AND la", " = 'x'")
-	if want := "total > 0 AND label = 'x'"; v.whereIn != want {
-		t.Fatalf("the filter reads %q, want %q", v.whereIn, want)
+	if want := "total > 0 AND label = 'x'"; v.whereIn.Peek() != want {
+		t.Fatalf("the filter reads %q, want %q", v.whereIn.Peek(), want)
 	}
 }
 
@@ -136,8 +136,8 @@ func TestFilterCompletesTheNameAtTheCaret(t *testing.T) {
 	focusFilter(t, tt)
 	tt.Type(" = 'x' AND id > 0")
 	typeAndComplete(tt, []ui.Key{ui.KeyHome}, "la", "!")
-	if want := "label! = 'x' AND id > 0"; v.whereIn != want {
-		t.Fatalf("the filter reads %q, want %q", v.whereIn, want)
+	if want := "label! = 'x' AND id > 0"; v.whereIn.Peek() != want {
+		t.Fatalf("the filter reads %q, want %q", v.whereIn.Peek(), want)
 	}
 }
 
@@ -148,7 +148,7 @@ func TestFilterCompletionQuotesTheName(t *testing.T) {
 	tt, v := openFilterTable(t, "Order Date")
 	focusFilter(t, tt)
 	typeAndComplete(tt, nil, "Ord", " IS NULL")
-	if want := `"Order Date" IS NULL`; v.whereIn != want {
-		t.Fatalf("the filter reads %q, want %q", v.whereIn, want)
+	if want := `"Order Date" IS NULL`; v.whereIn.Peek() != want {
+		t.Fatalf("the filter reads %q, want %q", v.whereIn.Peek(), want)
 	}
 }

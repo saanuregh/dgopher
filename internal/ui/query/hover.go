@@ -9,7 +9,6 @@ import (
 	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/widgets"
 
-	"github.com/egoist/mygo/ui"
 	code "github.com/egoist/mygo/ui/editor"
 )
 
@@ -91,9 +90,9 @@ func (q *Tab) hover(r code.HoverRequest) {
 		target.used = q.usedNames(target.start)
 	}
 	key := fmt.Sprintf("editor:%p:%d:%d", q, target.start, target.end)
-	q.Editor.State.ShowHover(target.start, target.end, "", func(c *ui.Context) {
-		widgets.CardContent(c, key, func() { q.Editor.State.Run(code.Cancel) }, func(c *ui.Context, card *widgets.Card) {
-			q.hoverCard(c, card, target)
+	q.Editor.State.ShowHover(target.start, target.end, "", func() {
+		widgets.CardContent(key, func() { q.Editor.State.Run(code.Cancel) }, func(card *widgets.Card) {
+			q.hoverCard(card, target)
 		})
 	})
 }

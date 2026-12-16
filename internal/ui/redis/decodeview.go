@@ -8,6 +8,7 @@ import (
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -29,36 +30,72 @@ var viewChoices = func() []string {
 // decodeView is how a value shows, with its decoding kept for the value
 // and the choice it was made for.
 type decodeView struct {
-	as      string // one of viewChoices
-	value   string // the value decoded, or being decoded
-	asFor   string // the choice it was decoded for
-	runs    int    // counts the decodings: a stale one's result is dropped
-	running bool
+	as      *ui.Signal[string] // one of viewChoices
+	value   string             // the value decoded, or being decoded
+	asFor   *ui.Signal[string] // the choice it was decoded for
+	runs    int                // counts the decodings: a stale one's result is dropped
+	running *ui.Signal[bool]
 	shown   decode.Decoded
-	steps   string // shown's steps, joined for the label
-	err     string
-	display string // what the text area shows: its start, past stringStart
+	steps   *ui.Signal[string] // shown's steps, joined for the label
+	err     *ui.Signal[string]
+	display *ui.Signal[string] // what the text area shows: its start, past stringStart
 	area    editor.CodeArea
 }
 
-// newDecodeView shows a value decoded when its first bytes name a format,
-// else as stored.
-func newDecodeView(value string) decodeView {
-	if decode.Detect([]byte(value)) != "" {
-		return decodeView{as: viewAuto}
+func (d *decodeView) ensure() {
+	if d.as == nil {
+		d.as = ui.NewSignal(viewRaw)
 	}
-	return decodeView{as: viewRaw}
+	if d.asFor == nil {
+		d.asFor = ui.NewSignal("")
+	}
+	if d.running == nil {
+		d.running = ui.NewSignal(false)
+	}
+	if d.steps == nil {
+		d.steps = ui.NewSignal("")
+	}
+	if d.err == nil {
+		d.err = ui.NewSignal("")
+	}
+	if d.display == nil {
+		d.display = ui.NewSignal("")
+	}
+}
+
+// reset shows a value decoded when its first bytes name a format,
+// else as stored.
+func (d *decodeView) reset(value string) {
+	d.ensure()
+	as := viewRaw
+	if decode.Detect([]byte(value)) != "" {
+		as = viewAuto
+	}
+	d.runs++
+	d.value = ""
+	d.asFor.Set("")
+	d.running.Set(false)
+	d.shown = decode.Decoded{}
+	d.steps.Set("")
+	d.err.Set("")
+	d.display.Set("")
+	d.as.Set(as)
 }
 
 // decode decodes the value as chosen, off the UI thread, once for each
 // value and choice: a value made to be slow does not hold the app up.
 func (d *decodeView) decode(value string, run func(work func() func())) {
-	if d.value == value && d.asFor == d.as {
+	d.ensure()
+	as := d.as.Peek()
+	if d.value == value && d.asFor.Peek() == as {
 		return
 	}
-	d.value, d.asFor, d.err, d.running = value, d.as, "", true
+	d.value = value
+	d.asFor.Set(as)
+	d.err.Set("")
+	d.running.Set(true)
 	d.runs++
-	as, at := d.as, d.runs
+	at := d.runs
 	run(func() func() {
 		var shown decode.Decoded
 		var err error
@@ -77,49 +114,64 @@ func (d *decodeView) decode(value string, run func(work func() func())) {
 				return
 			}
 			steps := lists.Map(shown.Steps, func(s decode.Format) string { return string(s) })
-			d.running, d.shown, d.display = false, shown, display
-			d.steps = strings.Join(steps, " → ")
+			d.shown = shown
+			d.display.Set(display)
+			d.steps.Set(strings.Join(steps, " → "))
 			if err != nil {
-				d.err = err.Error()
+				d.err.Set(err.Error())
 			}
+			d.running.Set(false)
 		}
 	})
 }
 
-// view draws the choice of how the value shows and, unless it is as
-// stored, the value decoded; it reports whether it drew the value. A
-// value that does not decode as its marks told shows as stored, which
-// text starting as a format's marks may be.
-func (d *decodeView) view(c *ui.Context, value, label string, run func(work func() func())) bool {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	if d.as != viewRaw {
-		d.decode(value, run)
-	}
-	fallBack := d.as == viewAuto && d.err != "" && !d.running
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Select(c, &d.as, viewChoices).Label(label + " view").Width(220)
-		if d.as == viewRaw {
-			return
-		}
-		switch {
-		case d.running:
-			ui.Text(c, "Decoding…").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-		case d.err != "":
-			ui.Text(c, d.err).FontSize(widgets.TextSmall).TextColor(th.Danger).SingleLine().Shrink(1)
-		case len(d.shown.Steps) == 0:
-			ui.Text(c, "Nothing to decode: shown as stored.").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-		default:
-			ui.Text(c, d.steps+", read only").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-		}
-	})
-	if d.as == viewRaw || fallBack {
+// showing reports whether the decoded view is active (rather than the raw view).
+func (d *decodeView) showing() bool {
+	as := d.as.Get()
+	if as == viewRaw {
 		return false
 	}
-	if !d.running {
-		d.area.Label, d.area.Language, d.area.ReadOnly = label+" decoded", editor.LanguageDetected, true
-		el, _ := d.area.View(c, &d.display)
-		el.Grow(1)
-	}
-	return true
+	fallBack := as == viewAuto && d.err.Get() != "" && !d.running.Get()
+	return !fallBack
+}
+
+// view draws the choice of how the value shows and either the decoded value
+// or raw(). A value that does not decode as its marks told shows as stored,
+// which text starting as a format's marks may be.
+func (d *decodeView) view(value func() string, label string, run func(work func() func()), raw func()) {
+	d.ensure()
+	ui.Watch(func() [2]string {
+		return [2]string{value(), d.as.Get()}
+	}, func(cur, _ [2]string) {
+		if cur[1] != viewRaw {
+			d.decode(cur[0], run)
+		}
+	})
+	ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+		ui.Select(d.as, viewChoices).Label(label + " view").Style(style.Width(220))
+		ui.Dynamic(func() {
+			if d.as.Get() == viewRaw {
+				return
+			}
+			running := d.running.Get()
+			errText := d.err.Get()
+			steps := d.steps.Get()
+			switch {
+			case running:
+				ui.Text("Decoding…").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			case errText != "":
+				ui.Text(errText).Style(style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.Shrink(1))
+			case steps == "":
+				ui.Text("Nothing to decode: shown as stored.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			default:
+				ui.Text(steps+", read only").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			}
+		})
+	})
+	ui.Show(d.showing, func() {
+		ui.Show(func() bool { return !d.running.Get() }, func() {
+			d.area.Label, d.area.Language, d.area.ReadOnly = label+" decoded", editor.LanguageDetected, true
+			d.area.View(d.display).Style(style.Grow(1))
+		})
+	}, raw)
 }

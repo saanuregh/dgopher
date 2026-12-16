@@ -19,7 +19,7 @@ func TestSearchEmptyNamesSource(t *testing.T) {
 		t.Run(string(engine), func(t *testing.T) {
 			f := newFakeRedis(t, func([]string) any { return unhandled{} })
 			_, tt, _, r := openFakeAs(t, f, db.Development, engine)
-			r.panel = panelSearch
+			r.panel.Set(panelSearch)
 			testutil.WaitFor(t, tt, "the note", func() bool { return testutil.HasTextContaining(tt, source) })
 		})
 	}
@@ -42,13 +42,13 @@ func TestCommandLogSwitchKeepsChosen(t *testing.T) {
 		return unhandled{}
 	})
 	_, tt, _, r := openFakeAs(t, f, db.Development, db.Valkey)
-	r.panel = panelSlowLog
+	r.panel.Set(panelSlowLog)
 	r.loadSlowLog()
-	r.slow.shown = slices.IndexFunc(commandLogs, func(l commandLogChoice) bool { return l.log == db.LogLargeRequest })
+	r.slow.shown.Set(slices.IndexFunc(commandLogs, func(l commandLogChoice) bool { return l.log == db.LogLargeRequest }))
 	r.loadSlowLog()
 	time.Sleep(500 * time.Millisecond)
 	tt.Frame()
-	if r.slow.loading || len(r.slow.entries) != 1 || r.slow.entries[0].Args[1] != "large" {
-		t.Fatalf("large requests shown as %+v, loading %v", r.slow.entries, r.slow.loading)
+	if entries := r.slow.entries.Peek(); r.slow.loading.Peek() || len(entries) != 1 || entries[0].Args[1] != "large" {
+		t.Fatalf("large requests shown as %+v, loading %v", entries, r.slow.loading.Peek())
 	}
 }

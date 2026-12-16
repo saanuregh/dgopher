@@ -33,7 +33,7 @@ func bucketEditor(t *testing.T, env db.Environment, text string) (*App, *ui.Test
 	cred := localCredential(s)
 	cred.Env = env
 	addCredential(t, a, cred)
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	cn, q := filesEditor(t, a, tt, text)
 	return a, tt, s, cn, q
 }
@@ -60,8 +60,8 @@ func TestCopyToProductionBucketAsksTypedName(t *testing.T) {
 	if !tt.HasText("COPY writes to s3://lake/out/answer.csv, signed by Local S3 (Production)") {
 		t.Errorf("no reason: %q", tt.Texts())
 	}
-	if a.confirm == nil || !a.confirm.TypeName || a.confirm.TypeWhat != "Local S3" {
-		t.Fatalf("the question: %+v", a.confirm)
+	if cf := a.confirm.Peek(); cf == nil || !cf.TypeName || cf.TypeWhat != "Local S3" {
+		t.Fatalf("the question: %+v", cf)
 	}
 	testutil.Snapshot(t, tt, "prod-bucket-confirm")
 	if err := tt.Click("Cancel"); err != nil {
@@ -81,7 +81,7 @@ func TestCopyToProductionBucketAsksTypedName(t *testing.T) {
 	if !tt.HasText(bucketTitle) || runs(t, a, cn, copyToLake) != 0 {
 		t.Fatal("the connection's name ran it")
 	}
-	a.confirm.Typed = ""
+	a.confirm.Peek().Typed.Set("")
 	tt.Frame()
 	tt.Type("Local S3")
 	tt.Frame()
@@ -98,8 +98,8 @@ func TestCopyToDevBucketRunsUnasked(t *testing.T) {
 	a, tt, s, cn, q := bucketEditor(t, db.Development, copyToLake)
 	startRun(t, tt, q)
 	testutil.WaitFor(t, tt, "the write", func() bool { return runs(t, a, cn, copyToLake) == 1 && !q.Running })
-	if a.confirm != nil || !written(s) {
-		t.Fatalf("asked %+v, written %v", a.confirm, written(s))
+	if a.confirm.Peek() != nil || !written(s) {
+		t.Fatalf("asked %+v, written %v", a.confirm.Peek(), written(s))
 	}
 }
 
@@ -115,7 +115,7 @@ func blockedFileEditor(t *testing.T) (*App, *ui.Tester, *connection.Conn, *query
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeKeys)
 	cn := duckFileConn(t, a)
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	connectNow(t, a, tt, cn)
 	return a, tt, cn, newAppEditor(t, a, tt, cn, blockedQuery)
 }
@@ -150,7 +150,7 @@ func TestBlockedFileShowsAllowButton(t *testing.T) {
 func TestBlockedInMemoryOffersNothing(t *testing.T) {
 	duckhome.Isolate(t, "httpfs")
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	_, q := filesEditor(t, a, tt, "SET disabled_filesystems='HTTPFileSystem';\n"+blockedQuery)
 	runAt(t, tt, q, "SET", query.RunScript)
 	testutil.WaitFor(t, tt, "the error", func() bool {
@@ -235,7 +235,7 @@ func TestTurnOffFromMenu(t *testing.T) {
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	cn := duckFileConn(t, a)
 	a.settings.AllowCloudAccess(cn.Config.Database)
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	connectNow(t, a, tt, cn)
 	pool := cn.DB()
 	if _, err := cn.DB().SQL.Exec(blockedQuery); err == nil || strings.Contains(err.Error(), "disabled by configuration") {
@@ -250,7 +250,7 @@ func TestTurnOffFromMenu(t *testing.T) {
 		t.Fatalf("no checked Cloud Access: %+v %v; %q", item, ok, tt.Texts())
 	}
 	testutil.Snapshot(t, tt, "cloud-access-menu")
-	if err := tt.ChooseMenuItem("Cloud Access"); err != nil {
+	if err := chooseMenuItem(tt, "Cloud Access"); err != nil {
 		t.Fatal(err)
 	}
 	testutil.WaitFor(t, tt, "the reconnect", func() bool {
@@ -270,7 +270,7 @@ func TestTurnOffFromMenu(t *testing.T) {
 	if item, ok := tt.AccessByRole(ui.RoleMenuItemCheckBox, "Cloud Access"); !ok || item.Checked {
 		t.Fatalf("Cloud Access: %+v %v", item, ok)
 	}
-	if err := tt.ChooseMenuItem("Cloud Access"); err != nil {
+	if err := chooseMenuItem(tt, "Cloud Access"); err != nil {
 		t.Fatal(err)
 	}
 	testutil.WaitFor(t, tt, "the dialog", func() bool { return tt.HasText("Allow cloud access for shared.duckdb?") })
@@ -284,12 +284,13 @@ func TestCloudMarkOnRow(t *testing.T) {
 	cn := duckFileConn(t, a)
 	filesConn(a)
 	addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: filepath.Join(t.TempDir(), "x.sqlite")})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	if tt.HasText(cloudMarkLabel) {
 		t.Fatal("a cloud mark without access")
 	}
 	a.settings.AllowCloudAccess(cn.Config.Database)
+	a.notifySettingsChanged()
 	tt.Frame()
 	if !tt.HasText(cloudMarkLabel) {
 		t.Fatalf("no cloud mark: %q", tt.Texts())
@@ -324,7 +325,7 @@ func TestTurnOffAppliesToSameFile(t *testing.T) {
 		ReadOnly: true, Env: db.Development})
 	other := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	a.settings.AllowCloudAccess(first.Config.Database)
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	for _, cn := range []*connection.Conn{first, second, other} {
 		connectNow(t, a, tt, cn)
 	}

@@ -6,8 +6,10 @@ import (
 
 	"dgopher/internal/cloudstorage"
 	"dgopher/internal/sqltext"
+	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	code "github.com/egoist/mygo/ui/editor"
 )
@@ -56,6 +58,32 @@ type pathCompletion struct {
 	// "/" typed: a notebook's cells each have their own.
 	buffer  *code.Buffer
 	version uint64
+
+	tick        *ui.Signal[uint64]
+	cancelTimer func()
+}
+
+func (ac *completion) pathTickSig() *ui.Signal[uint64] {
+	if ac.path.tick == nil {
+		ac.path.tick = ui.NewSignal[uint64](0)
+	}
+	return ac.path.tick
+}
+
+func (ac *completion) stopPathTimer() {
+	if ac.path.cancelTimer != nil {
+		ac.path.cancelTimer()
+		ac.path.cancelTimer = nil
+	}
+}
+
+func (ac *completion) schedulePathTick(c *ui.Context, wait time.Duration) {
+	ac.stopPathTimer()
+	ac.path.cancelTimer = c.After(wait, func() {
+		ac.path.cancelTimer = nil
+		sig := ac.pathTickSig()
+		sig.Set(sig.Peek() + 1)
+	})
 }
 
 // bucketPathAt finds, for a caret inside a string literal whose text
@@ -157,30 +185,29 @@ func (ac *completion) listAfterPause(folder string, running bool) {
 // its listing when the tab started it and it runs.
 func (ac *completion) stopPathListing() {
 	p := &ac.path
+	ac.stopPathTimer()
 	if p.started {
 		ac.q.a.StopBucketListing(ac.q.Conn, p.folder)
 	}
 	p.folder, p.armedAt, p.due, p.started = "", time.Time{}, false, false
 }
 
-// pathKeys follows, at each frame, the folder a completion waits for:
-// listed once typing paused, and shown once listed, while the caret stays
-// in it; else waited for no more. After a "/" typed in a cloud URL's
-// literal, which the editor does not complete after, it completes the
-// folder the "/" ends.
-func (ac *completion) pathKeys(c *ui.Context) {
+// pathSync follows the folder a completion waits for: listed once typing
+// paused, and shown once listed, while the caret stays in it; else waited
+// for no more. After a "/" typed in a cloud URL's literal, which the editor
+// does not complete after, it completes the folder the "/" ends.
+func (ac *completion) pathSync(c *ui.Context, e *editor.Editor, focused bool) {
 	q := ac.q
 	p := &ac.path
-	e := q.Editor
 	if p.folder != "" {
 		folder, at, ok := bucketPathAt(e.Text(), e.Caret(), e.Dialect)
 		switch {
-		case !ok || folder != p.folder || !e.HasFocus():
+		case !ok || folder != p.folder || !focused:
 			ac.stopPathListing()
 		default:
 			if !p.armedAt.IsZero() {
 				if wait := pathListDelay - q.a.Now().Sub(p.armedAt); wait > 0 {
-					c.After(wait)
+					ac.schedulePathTick(c, wait)
 					break
 				}
 				p.armedAt, p.due = time.Time{}, true
@@ -194,6 +221,7 @@ func (ac *completion) pathKeys(c *ui.Context) {
 				ac.showPaths(at, folder, paths)
 			case ListingRunning:
 				p.started = p.started || ask
+				ac.schedulePathTick(c, 50*time.Millisecond)
 			case ListingNotStarted:
 				switch {
 				case p.started:
@@ -213,7 +241,7 @@ func (ac *completion) pathKeys(c *ui.Context) {
 		edited := b == p.buffer
 		p.buffer, p.version = b, v
 		caret := e.Caret()
-		if edited && e.HasFocus() && caret > 0 && e.State.Buffer.Slice(caret-1, caret) == "/" && !e.State.CompletionsOpen() {
+		if edited && focused && caret > 0 && e.State.Buffer.Slice(caret-1, caret) == "/" && !e.State.CompletionsOpen() {
 			if _, _, ok := bucketPathAt(e.Text(), caret, e.Dialect); ok {
 				ac.suggest(caret, true)
 			}
@@ -221,7 +249,7 @@ func (ac *completion) pathKeys(c *ui.Context) {
 	}
 	if !p.armedAt.IsZero() {
 		if wait := pathListDelay - q.a.Now().Sub(p.armedAt); wait > 0 {
-			c.After(wait)
+			ac.schedulePathTick(c, wait)
 		}
 	}
 }
@@ -239,45 +267,51 @@ func (ac *completion) acceptPath(it code.Completion, start, end int) bool {
 
 // render builds the editor's completions as it would, but for a cloud
 // folder's paths, which show a folder's or a file's icon.
-func (ac *completion) render(c *ui.Context, panel ui.Element, m *code.CompletionMenu) {
+func (ac *completion) render(panel ui.Element, m *code.CompletionMenu) {
 	if ac.pathsOf == "" {
-		code.DefaultCompletions(c, panel, m)
+		code.DefaultCompletions(panel, m)
 		return
 	}
+	c := ui.Current()
 	t := c.Theme()
 	font := m.Font()
 	lh := m.LineHeight()
-	// The panel and rows of code.DefaultCompletions.
-	panel.Background(t.Surface).Border(1, t.Border).Radius(t.Radius).Shadow(0, 4, 16, 0, ui.RGBA(0, 0, 0, 0.2)).
-		Padding(t.Space(1)).MaxHeight(lh*9 + t.Space(2)).MinWidth(t.Space(60)).MaxWidth(t.Space(150))
+	panel.Style(
+		s.Padding(t.Space(1)),
+		s.MaxHeight(lh*9+t.Space(2)),
+		s.MinWidth(t.Space(60)),
+		s.MaxWidth(t.Space(150)),
+	)
 	items := m.Items()
-	panel.Children(func() {
-		ui.Scroll(c).Key("rows").MaxHeight(lh * 9).Children(func() {
-			for i, it := range items {
-				if i >= maxPathRows {
-					break
-				}
-				row := m.Item(i).Row().Justify(ui.Start).Gap(t.Space(2)).AlignItems(ui.Center).Padding(t.Space(0.5), t.Space(1.5)).
-					Radius(t.Radius - 2).Height(lh + 2)
-				if i == m.Selected() {
-					// The editor's own is 0.18 of the accent; the app names its tints.
-					row.Background(widgets.TintStrong(t.Accent))
-				}
-				row.Children(func() {
-					icon := widgets.IconFile
-					if strings.HasSuffix(it.Label, "/") {
-						icon = widgets.IconFolder
-					}
-					ui.Box(c).Width(t.Space(3)).Children(func() {
-						ui.Icon(c, icon).TextColor(t.TextMuted).FontSize(font.Size - 1)
-					})
-					ui.Text(c, it.Label).Font(font.Family).FontSize(font.Size).TextColor(m.Theme().Text).SingleLine().Shrink(1)
-					if it.Detail != "" {
-						ui.Text(c, it.Detail).FontSize(font.Size - 1).FontFeatures("tnum").TextColor(t.TextMuted).SingleLine().Shrink(1).Grow(1).TextAlign(ui.End)
-					}
-				})
+	rowStyle := s.Of(
+		s.Direction(s.Horizontal),
+		s.Justify(s.Start),
+		s.Gap(t.Space(2)),
+		s.Align(s.Center),
+		s.Padding(t.Space(0.5), t.Space(1.5)),
+		s.Radius(t.Radius-2),
+		s.Height(lh+2),
+		s.Checked(s.Background(widgets.TintStrong(s.Palette.Accent))),
+	)
+	ui.ScrollView().Key("rows").Style(s.MaxHeight(lh * 9)).Children(func() {
+		for i, it := range items {
+			if i >= maxPathRows {
+				break
 			}
-		})
+			m.Item(i).Style(rowStyle).Children(func() {
+				icon := widgets.IconFile
+				if strings.HasSuffix(it.Label, "/") {
+					icon = widgets.IconFolder
+				}
+				ui.Box().Style(s.Width(t.Space(3))).Children(func() {
+					ui.Icon(icon).Style(s.TextColor(s.Palette.TextMuted), s.FontSize(font.Size-1))
+				})
+				ui.Text(it.Label).Style(s.Font(font.Family), s.FontSize(font.Size), s.TextColor(m.Theme().Text), s.SingleLine(true), s.Shrink(1))
+				if it.Detail != "" {
+					ui.Text(it.Detail).Style(s.FontSize(font.Size-1), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Shrink(1), s.Grow(1), s.TextAlign(s.End))
+				}
+			})
+		}
 	})
 }
 

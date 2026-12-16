@@ -19,7 +19,7 @@ func serverApp(t *testing.T, cfg db.Config, setup, cleanup []string) (*App, *ui.
 	t.Helper()
 	a := newTestApp(t)
 	cn := addConn(a, cfg)
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	connectNow(t, a, tt, cn)
 	t.Cleanup(func() {
 		for _, s := range cleanup {
@@ -54,9 +54,9 @@ func TestSQLFileStopsAfterReset(t *testing.T) {
 		"CREATE TABLE zz_fix_file.zz_fix_file_rows (id int)", "CREATE TABLE public.zz_fix_file_rows (id int)"), drop)
 	path := writeSQL(t, "lost.sql", "SET search_path TO zz_fix_file;\nSELECT pg_terminate_backend(pg_backend_pid());\n"+
 		"INSERT INTO zz_fix_file_rows VALUES (1);\nINSERT INTO zz_fix_file_rows VALUES (2);\nINSERT INTO zz_fix_file_rows VALUES (3);\n")
-	x := runFile(t, a, tt, cn, path, func(x *sqlFileRun) { x.oneTx, x.stopOnError = false, false })
-	if !strings.Contains(x.err, "connection was lost") || len(x.failures) != 2 {
-		t.Fatalf("the end of the file: %q, failures %q", x.err, x.failures)
+	x := runFile(t, a, tt, cn, path, func(x *sqlFileRun) { x.oneTx.Set(false); x.stopOnError.Set(false) })
+	if !strings.Contains(x.err.Peek(), "connection was lost") || len(x.failures) != 2 {
+		t.Fatalf("the end of the file: %q, failures %q", x.err.Peek(), x.failures)
 	}
 	for _, table := range []string{"public.zz_fix_file_rows", "zz_fix_file.zz_fix_file_rows"} {
 		if n := fileRowCount(t, cn, table); n != 0 {
@@ -81,8 +81,8 @@ func TestSQLFileAutocommitOffCommitted(t *testing.T) {
 	a, tt, cn := mysqlFileApp(t)
 	path := writeSQL(t, "committed.sql", "set autocommit=0;\nINSERT INTO zz_fix_autocommit VALUES (1);\ncommit;\nSET @x=1;\n")
 	x := runFile(t, a, tt, cn, path, nil)
-	if x.err != "" || len(x.failures) != 0 {
-		t.Fatalf("the end of the file: %q, failures %q", x.err, x.failures)
+	if x.err.Peek() != "" || len(x.failures) != 0 {
+		t.Fatalf("the end of the file: %q, failures %q", x.err.Peek(), x.failures)
 	}
 	for _, e := range auditEvents(t, a) {
 		if e.Kind == audit.KindStatement && e.Statement == "ROLLBACK" {
@@ -102,8 +102,8 @@ func TestSQLFileAutocommitOffLeftOpen(t *testing.T) {
 	a, tt, cn := mysqlFileApp(t)
 	path := writeSQL(t, "open.sql", "set autocommit=0;\nINSERT INTO zz_fix_autocommit VALUES (1);\n")
 	x := runFile(t, a, tt, cn, path, nil)
-	if !strings.Contains(x.err, "the transaction begun at line 2 was never committed; its changes were rolled back") {
-		t.Fatalf("the end of the file: %q, failures %q", x.err, x.failures)
+	if !strings.Contains(x.err.Peek(), "the transaction begun at line 2 was never committed; its changes were rolled back") {
+		t.Fatalf("the end of the file: %q, failures %q", x.err.Peek(), x.failures)
 	}
 	if e := rollbackAudited(t, a, "line 2"); e == nil || e.Error != "" {
 		t.Fatalf("the rollback: %+v", e)

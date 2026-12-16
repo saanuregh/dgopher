@@ -17,7 +17,7 @@ func TestNewEditorWhileConnectionFails(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: filepath.Join(t.TempDir(), "no", "x.sqlite")})
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	tt.Frame()
 	a.NewQueryTab(cn, "", "")
 	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })

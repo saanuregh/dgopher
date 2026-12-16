@@ -56,12 +56,12 @@ func dbeaverFixture(t *testing.T, sqlite string) string {
 func openDBeaverFixture(t *testing.T, a *App, tt *ui.Tester, dir string) *dbeaverImport {
 	t.Helper()
 	a.openDBeaverImport(nil)
-	d := a.dialogSlots.dbeaverImport
+	d := a.dialogSlots.dbeaverImport.Peek()
 	if d == nil {
 		t.Fatal("the dialog did not open")
 	}
 	a.readDBeaver(d, dir)
-	testutil.WaitFor(t, tt, "DBeaver's connections", func() bool { return !d.loading && len(d.entries) == 4 })
+	testutil.WaitFor(t, tt, "DBeaver's connections", func() bool { return !d.loading.Peek() && len(d.entries) == 4 })
 	return d
 }
 
@@ -72,7 +72,7 @@ func TestImportFromDBeaver(t *testing.T) {
 	p := a.projects[0]
 	a.addConn(p, db.Config{Name: "Mine", Engine: db.SQLite, Database: sqlite})
 	a.addConn(p, db.Config{Name: "Old", Engine: db.SQLite, Database: filepath.Join(t.TempDir(), "old.db"), Folder: "prod"})
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	d := openDBeaverFixture(t, a, tt, dir)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "import-dbeaver")
@@ -88,17 +88,21 @@ func TestImportFromDBeaver(t *testing.T) {
 	}
 	// Its environment not chosen yet, not supported, already in the
 	// project, and the one to import.
-	if !slices.Equal(d.chosen, []bool{false, false, false, true}) {
-		t.Fatalf("chosen %v", d.chosen)
+	chosen := make([]bool, len(d.chosen))
+	for i, s := range d.chosen {
+		chosen[i] = s.Peek()
 	}
-	if d.passwords {
+	if !slices.Equal(chosen, []bool{false, false, false, true}) {
+		t.Fatalf("chosen %v", chosen)
+	}
+	if d.passwords.Peek() {
 		t.Fatal("the passwords were chosen without the user's consent")
 	}
 	if err := tt.Click("Import 1"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.dialogSlots.dbeaverImport != nil {
+	if a.dialogSlots.dbeaverImport.Peek() != nil {
 		t.Fatal("the dialog stayed open")
 	}
 	cn := a.connByName("Shop prod")
@@ -132,7 +136,7 @@ func TestImportFromDBeaver(t *testing.T) {
 func TestDBeaverUnsupportedShowsDriver(t *testing.T) {
 	a := newTestApp(t)
 	dir := dbeaverFixture(t, filepath.Join(t.TempDir(), "local.db"))
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	openDBeaverFixture(t, a, tt, dir)
 	tt.Frame()
 	if !tt.HasText("db2") {
@@ -143,13 +147,13 @@ func TestDBeaverUnsupportedShowsDriver(t *testing.T) {
 func TestImportFromDBeaverWithPasswords(t *testing.T) {
 	a := newTestApp(t)
 	dir := dbeaverFixture(t, filepath.Join(t.TempDir(), "local.db"))
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	d := openDBeaverFixture(t, a, tt, dir)
 	if err := tt.Click("Import saved passwords into the keychain"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !d.passwords {
+	if !d.passwords.Peek() {
 		t.Fatal("the consent was not given")
 	}
 	// A remote server DBeaver left on its default type waits for its
@@ -159,8 +163,8 @@ func TestImportFromDBeaverWithPasswords(t *testing.T) {
 	}
 	d.chooseDBeaverEnv(0, db.Staging.Label())
 	tt.Frame()
-	if !d.chosen[0] || d.needsEnv(0) {
-		t.Fatalf("chosen %v", d.chosen)
+	if !d.chosen[0].Peek() || d.needsEnv(0) {
+		t.Fatalf("chosen %v", d.chosen[0].Peek())
 	}
 	if err := tt.Click("Import 3"); err != nil {
 		t.Fatal(err)

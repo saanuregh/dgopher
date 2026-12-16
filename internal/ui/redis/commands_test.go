@@ -117,10 +117,10 @@ func TestRedisPostConfirmNilKVAndReadOnly(t *testing.T) {
 		}
 
 		// 2. runConsole
-		r.consoleLog = nil
+		r.consoleLog.Set(nil)
 		confirmWithNilKV("runConsole", func() { r.runConsole("SET k v") })
-		if len(r.consoleLog) == 0 || !strings.Contains(r.consoleLog[len(r.consoleLog)-1].text, "not connected") {
-			t.Fatalf("runConsole nil KV: log=%+v", r.consoleLog)
+		if log := r.consoleLog.Peek(); len(log) == 0 || !strings.Contains(log[len(log)-1].text, "not connected") {
+			t.Fatalf("runConsole nil KV: log=%+v", log)
 		}
 
 		// 3. startCommandFile
@@ -128,69 +128,71 @@ func TestRedisPostConfirmNilKVAndReadOnly(t *testing.T) {
 		if err := os.WriteFile(cmdPath, []byte("SET k v\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		r.consoleLog = nil
+		r.consoleLog.Set(nil)
 		confirmWithNilKV("startCommandFile", func() { r.runCommandFile(cmdPath) })
-		if r.file != nil || len(r.consoleLog) == 0 || !strings.Contains(r.consoleLog[len(r.consoleLog)-1].text, "not connected") {
-			t.Fatalf("startCommandFile nil KV: file=%v log=%+v", r.file, r.consoleLog)
+		if log := r.consoleLog.Peek(); r.file.Peek() != nil || len(log) == 0 || !strings.Contains(log[len(log)-1].text, "not connected") {
+			t.Fatalf("startCommandFile nil KV: file=%v log=%+v", r.file.Peek(), log)
 		}
 
 		// 4. deleteKeys
 		r.openBulk(bulkDelete)
-		b := r.bulk
-		b.counted, b.count = "k*", 2
+		b := r.bulk.Peek()
+		b.counted.Set("k*")
+		b.count.Set(2)
 		confirmWithNilKV("deleteKeys", func() { r.deleteKeys(b) })
-		if b.running || !strings.Contains(b.err, "not connected") {
-			t.Fatalf("deleteKeys nil KV: running=%v err=%q", b.running, b.err)
+		if b.running.Peek() || !strings.Contains(b.err.Peek(), "not connected") {
+			t.Fatalf("deleteKeys nil KV: running=%v err=%q", b.running.Peek(), b.err.Peek())
 		}
 
 		// 5. importKeys
 		r.openBulk(bulkImport)
-		b = r.bulk
+		b = r.bulk.Peek()
 		val := "v"
-		b.path = filepath.Join(t.TempDir(), "in.jsonl")
-		b.dumps = []db.KeyDump{{Key: "k", Type: "string", String: &val}}
-		b.replace = true
+		b.path.Set(filepath.Join(t.TempDir(), "in.jsonl"))
+		b.dumps.Set([]db.KeyDump{{Key: "k", Type: "string", String: &val}})
+		b.replace.Set(true)
 		confirmWithNilKV("importKeys", func() { r.importKeys(b) })
-		if b.running || !strings.Contains(b.err, "not connected") {
-			t.Fatalf("importKeys nil KV: running=%v err=%q", b.running, b.err)
+		if b.running.Peek() || !strings.Contains(b.err.Peek(), "not connected") {
+			t.Fatalf("importKeys nil KV: running=%v err=%q", b.running.Peek(), b.err.Peek())
 		}
 
 		// 6. resetSlowLog
-		r.slow.err = ""
+		r.slow.err.Set("")
 		confirmWithNilKV("resetSlowLog", func() { r.resetSlowLog() })
-		if !strings.Contains(r.slow.err, "not connected") {
-			t.Fatalf("resetSlowLog nil KV: err=%q", r.slow.err)
+		if !strings.Contains(r.slow.err.Peek(), "not connected") {
+			t.Fatalf("resetSlowLog nil KV: err=%q", r.slow.err.Peek())
 		}
 
 		// 7. runMonitor
-		r.monitor.err = ""
+		r.monitor.err.Set("")
 		confirmWithNilKV("startMonitor", func() { r.startMonitor() })
-		if r.monitor.cancel != nil || !strings.Contains(r.monitor.err, "not connected") {
-			t.Fatalf("runMonitor nil KV: cancel=%v err=%q", r.monitor.cancel != nil, r.monitor.err)
+		if r.monitor.cancel != nil || !strings.Contains(r.monitor.err.Peek(), "not connected") {
+			t.Fatalf("runMonitor nil KV: cancel=%v err=%q", r.monitor.cancel != nil, r.monitor.err.Peek())
 		}
 
 		// 8. analyseMemory
-		r.memory.err = ""
+		r.memory.err.Set("")
 		confirmWithNilKV("startAnalysis", func() { r.startAnalysis() })
-		if r.memory.cancel != nil || !strings.Contains(r.memory.err, "not connected") {
-			t.Fatalf("analyseMemory nil KV: cancel=%v err=%q", r.memory.cancel != nil, r.memory.err)
+		if r.memory.cancel != nil || !strings.Contains(r.memory.err.Peek(), "not connected") {
+			t.Fatalf("analyseMemory nil KV: cancel=%v err=%q", r.memory.cancel != nil, r.memory.err.Peek())
 		}
 
 		// 9. loadWhole
-		r.selected = "big"
-		r.info.Length = loadWholeAsk + 1
-		r.loadingKey, r.keyErr = false, ""
+		r.selected.Set("big")
+		r.info.Set(db.KeyInfo{Length: loadWholeAsk + 1})
+		r.loadingKey.Set(false)
+		r.keyErr.Set("")
 		confirmWithNilKV("askLoadWhole", func() { r.askLoadWhole() })
-		if r.loadingKey || !strings.Contains(r.keyErr, "not connected") {
-			t.Fatalf("loadWhole nil KV: loading=%v err=%q", r.loadingKey, r.keyErr)
+		if r.loadingKey.Peek() || !strings.Contains(r.keyErr.Peek(), "not connected") {
+			t.Fatalf("loadWhole nil KV: loading=%v err=%q", r.loadingKey.Peek(), r.keyErr.Peek())
 		}
 
 		// 10. listenTo
 		cn.Store = nil
-		r.pubsub.err = ""
+		r.pubsub.err.Set("")
 		r.listenTo("news")
-		if r.pubsub.cancel != nil || !strings.Contains(r.pubsub.err, "not connected") {
-			t.Fatalf("listenTo nil KV: cancel=%v err=%q", r.pubsub.cancel != nil, r.pubsub.err)
+		if r.pubsub.cancel != nil || !strings.Contains(r.pubsub.err.Peek(), "not connected") {
+			t.Fatalf("listenTo nil KV: cancel=%v err=%q", r.pubsub.cancel != nil, r.pubsub.err.Peek())
 		}
 
 		cn.Store = origStore
@@ -201,7 +203,7 @@ func TestRedisPostConfirmNilKVAndReadOnly(t *testing.T) {
 			return fakeStatus("OK")
 		})
 		a, tt, cn, r := openFake(t, f, db.Production)
-		testutil.WaitFor(t, tt, "initial scan", func() bool { return !r.scanning })
+		testutil.WaitFor(t, tt, "initial scan", func() bool { return !r.scanning.Peek() })
 
 		confirmWithReadOnly := func(name string, trigger func()) {
 			t.Helper()
@@ -232,37 +234,38 @@ func TestRedisPostConfirmNilKVAndReadOnly(t *testing.T) {
 		}
 
 		// 2. runConsole
-		r.consoleLog = nil
+		r.consoleLog.Set(nil)
 		confirmWithReadOnly("runConsole", func() { r.runConsole("SET k v") })
-		if len(r.consoleLog) == 0 || !strings.HasPrefix(r.consoleLog[len(r.consoleLog)-1].text, "(refused)") {
-			t.Fatalf("runConsole ReadOnly flip: log=%+v", r.consoleLog)
+		if log := r.consoleLog.Peek(); len(log) == 0 || !strings.HasPrefix(log[len(log)-1].text, "(refused)") {
+			t.Fatalf("runConsole ReadOnly flip: log=%+v", log)
 		}
 
 		// 3. deleteKeys
 		r.openBulk(bulkDelete)
-		b := r.bulk
-		b.counted, b.count = "k*", 2
+		b := r.bulk.Peek()
+		b.counted.Set("k*")
+		b.count.Set(2)
 		confirmWithReadOnly("deleteKeys", func() { r.deleteKeys(b) })
-		if b.running || b.err == "" {
-			t.Fatalf("deleteKeys ReadOnly flip: running=%v err=%q", b.running, b.err)
+		if b.running.Peek() || b.err.Peek() == "" {
+			t.Fatalf("deleteKeys ReadOnly flip: running=%v err=%q", b.running.Peek(), b.err.Peek())
 		}
 
 		// 4. importKeys
 		r.openBulk(bulkImport)
-		b = r.bulk
+		b = r.bulk.Peek()
 		val := "v"
-		b.path = filepath.Join(t.TempDir(), "in.jsonl")
-		b.dumps = []db.KeyDump{{Key: "k", Type: "string", String: &val}}
-		b.replace = true
+		b.path.Set(filepath.Join(t.TempDir(), "in.jsonl"))
+		b.dumps.Set([]db.KeyDump{{Key: "k", Type: "string", String: &val}})
+		b.replace.Set(true)
 		confirmWithReadOnly("importKeys", func() { r.importKeys(b) })
-		if b.running || b.err == "" {
-			t.Fatalf("importKeys ReadOnly flip: running=%v err=%q", b.running, b.err)
+		if b.running.Peek() || b.err.Peek() == "" {
+			t.Fatalf("importKeys ReadOnly flip: running=%v err=%q", b.running.Peek(), b.err.Peek())
 		}
 
 		// 5. resetSlowLog
-		r.slow.err = ""
+		r.slow.err.Set("")
 		confirmWithReadOnly("resetSlowLog", func() { r.resetSlowLog() })
-		if r.slow.err == "" {
+		if r.slow.err.Peek() == "" {
 			t.Fatal("resetSlowLog ReadOnly flip: expected error")
 		}
 

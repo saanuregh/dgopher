@@ -14,6 +14,7 @@ import (
 
 	"dgopher/internal/sqltext"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -27,39 +28,41 @@ type Theme struct {
 }
 
 // themeColor sets a color of the app's theme, or of the palette.
-type themeColor func(t *ui.Theme, p *Palette, c ui.Color)
+type themeColor func(t *ui.Theme, p *Palette, c s.Color)
 
 // themeColors are the colors a theme may set, by their names.
 var themeColors = map[string]themeColor{
-	"background":       func(t *ui.Theme, _ *Palette, c ui.Color) { t.Background = c },
-	"surface":          func(t *ui.Theme, _ *Palette, c ui.Color) { t.Surface = c },
-	"surfaceHover":     func(t *ui.Theme, _ *Palette, c ui.Color) { t.SurfaceHover = c },
-	"surfacePressed":   func(t *ui.Theme, _ *Palette, c ui.Color) { t.SurfacePressed = c },
-	"border":           func(t *ui.Theme, _ *Palette, c ui.Color) { t.Border = c },
-	"text":             func(t *ui.Theme, _ *Palette, c ui.Color) { t.Text = c },
-	"textMuted":        func(t *ui.Theme, _ *Palette, c ui.Color) { t.TextMuted = c },
-	"accent":           func(t *ui.Theme, _ *Palette, c ui.Color) { t.Accent = c },
-	"accentText":       func(t *ui.Theme, _ *Palette, c ui.Color) { t.AccentText = c },
-	"danger":           func(t *ui.Theme, _ *Palette, c ui.Color) { t.Danger = c },
-	"warning":          func(t *ui.Theme, _ *Palette, c ui.Color) { t.Warning = c },
-	"success":          func(t *ui.Theme, _ *Palette, c ui.Color) { t.Success = c },
-	"selection":        func(t *ui.Theme, _ *Palette, c ui.Color) { t.Selection = c },
-	"focus":            func(t *ui.Theme, _ *Palette, c ui.Color) { t.Focus = c },
-	"sidebar":          func(_ *ui.Theme, p *Palette, c ui.Color) { p.Sidebar = c },
-	"editor":           func(_ *ui.Theme, p *Palette, c ui.Color) { p.EditorBg = c },
-	"currentStatement": func(_ *ui.Theme, p *Palette, c ui.Color) { p.CurrentStatement = c },
+	"background":       func(t *ui.Theme, _ *Palette, c s.Color) { t.Background = c },
+	"surface":          func(t *ui.Theme, _ *Palette, c s.Color) { t.Surface = c },
+	"surfaceHover":     func(t *ui.Theme, _ *Palette, c s.Color) { t.SurfaceHover = c },
+	"surfacePressed":   func(t *ui.Theme, _ *Palette, c s.Color) { t.SurfacePressed = c },
+	"border":           func(t *ui.Theme, _ *Palette, c s.Color) { t.Border = c },
+	"borderStrong":     func(t *ui.Theme, _ *Palette, c s.Color) { t.BorderStrong = c },
+	"text":             func(t *ui.Theme, _ *Palette, c s.Color) { t.Text = c },
+	"textMuted":        func(t *ui.Theme, _ *Palette, c s.Color) { t.TextMuted = c },
+	"accent":           func(t *ui.Theme, _ *Palette, c s.Color) { t.Accent = c },
+	"accentText":       func(t *ui.Theme, _ *Palette, c s.Color) { t.AccentText = c },
+	"inactiveAccent":   func(t *ui.Theme, _ *Palette, c s.Color) { t.InactiveAccent = c },
+	"danger":           func(t *ui.Theme, _ *Palette, c s.Color) { t.Danger = c },
+	"warning":          func(t *ui.Theme, _ *Palette, c s.Color) { t.Warning = c },
+	"success":          func(t *ui.Theme, _ *Palette, c s.Color) { t.Success = c },
+	"selection":        func(t *ui.Theme, _ *Palette, c s.Color) { t.Selection = c },
+	"focus":            func(t *ui.Theme, _ *Palette, c s.Color) { t.Focus = c },
+	"sidebar":          func(_ *ui.Theme, p *Palette, c s.Color) { p.Sidebar = c },
+	"editor":           func(_ *ui.Theme, p *Palette, c s.Color) { p.EditorBg = c },
+	"currentStatement": func(_ *ui.Theme, p *Palette, c s.Color) { p.CurrentStatement = c },
 	// The gutter takes the editor's color now; themes that set it still load.
-	"gutter":           func(*ui.Theme, *Palette, ui.Color) {},
-	"lineNumber":       func(_ *ui.Theme, p *Palette, c ui.Color) { p.LineNumber = c },
-	"gridHeader":       func(_ *ui.Theme, p *Palette, c ui.Color) { p.GridHeader = c },
-	"gridLine":         func(_ *ui.Theme, p *Palette, c ui.Color) { p.GridLine = c },
-	"cellSelected":     func(_ *ui.Theme, p *Palette, c ui.Color) { p.CellSelected = c },
-	"null":             func(_ *ui.Theme, p *Palette, c ui.Color) { p.Null = c },
-	"modified":         func(_ *ui.Theme, p *Palette, c ui.Color) { p.Modified = c },
-	"inserted":         func(_ *ui.Theme, p *Palette, c ui.Color) { p.Inserted = c },
-	"deleted":          func(_ *ui.Theme, p *Palette, c ui.Color) { p.Deleted = c },
-	"muted":            func(_ *ui.Theme, p *Palette, c ui.Color) { p.Muted = c },
-	"hover":            func(_ *ui.Theme, p *Palette, c ui.Color) { p.Hover = c },
+	"gutter":           func(*ui.Theme, *Palette, s.Color) {},
+	"lineNumber":       func(_ *ui.Theme, p *Palette, c s.Color) { p.LineNumber = c },
+	"gridHeader":       func(_ *ui.Theme, p *Palette, c s.Color) { p.GridHeader = c },
+	"gridLine":         func(_ *ui.Theme, p *Palette, c s.Color) { p.GridLine = c },
+	"cellSelected":     func(_ *ui.Theme, p *Palette, c s.Color) { p.CellSelected = c },
+	"null":             func(_ *ui.Theme, p *Palette, c s.Color) { p.Null = c },
+	"modified":         func(_ *ui.Theme, p *Palette, c s.Color) { p.Modified = c },
+	"inserted":         func(_ *ui.Theme, p *Palette, c s.Color) { p.Inserted = c },
+	"deleted":          func(_ *ui.Theme, p *Palette, c s.Color) { p.Deleted = c },
+	"muted":            func(_ *ui.Theme, p *Palette, c s.Color) { p.Muted = c },
+	"hover":            func(_ *ui.Theme, p *Palette, c s.Color) { p.Hover = c },
 	"keyword":          syntaxColor(sqltext.Keyword),
 	"string":           syntaxColor(sqltext.String),
 	"number":           syntaxColor(sqltext.Number),
@@ -70,7 +73,7 @@ var themeColors = map[string]themeColor{
 }
 
 func syntaxColor(k sqltext.Kind) themeColor {
-	return func(_ *ui.Theme, p *Palette, c ui.Color) { p.Syntax[k] = c }
+	return func(_ *ui.Theme, p *Palette, c s.Color) { p.Syntax[k] = c }
 }
 
 var hexColor = regexp.MustCompile(`^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$`)
@@ -158,18 +161,21 @@ func LoadThemes(dir string) ([]Theme, []error) {
 	return out, errs
 }
 
-// look is the theme in use, as the app's theme and the palette made of
-// the base's with its colors; nil to follow the system's appearance.
-var look *struct {
+type themeLook struct {
 	theme ui.Theme
 	pal   Palette
 }
+
+// activeLook is the custom theme in use, as the app's theme and the palette
+// made of the base's with its colors; nil to follow the system's appearance.
+// Reading it subscribes PaletteOf and WatchTheme to theme changes.
+var activeLook = ui.NewSignal[*themeLook](nil)
 
 // UseTheme puts a theme to use, over the light or dark one as its Base
 // says; nil for none.
 func UseTheme(t *Theme) {
 	if t == nil {
-		look = nil
+		activeLook.Set(nil)
 		return
 	}
 	pal, th := lightPalette, *ui.LightTheme()
@@ -180,7 +186,7 @@ func UseTheme(t *Theme) {
 	legibleColors(&th)
 	pal.Syntax = maps.Clone(pal.Syntax)
 	for name, value := range t.Colors {
-		themeColors[name](&th, &pal, ui.Hex(value))
+		themeColors[name](&th, &pal, s.Hex(value))
 	}
 	// Hovered and pressed, as the accent the theme gave.
 	if _, ok := t.Colors["accent"]; ok {
@@ -191,27 +197,68 @@ func UseTheme(t *Theme) {
 			th.AccentText = legibleOn(th.Accent)
 		}
 	}
-	look = &struct {
-		theme ui.Theme
-		pal   Palette
-	}{th, pal}
+	// Keep inactive primary controls legible against the theme's AccentText.
+	if _, ok := t.Colors["inactiveAccent"]; !ok {
+		th.InactiveAccent = inactiveAccentFor(th.AccentText)
+	}
+	activeLook.Set(&themeLook{theme: th, pal: pal})
 }
 
-// ApplyTheme sets the window's theme for the frame: the theme in use,
-// whatever the window's darkness, which a system's dark appearance may
-// keep though a light one was asked for, as on Linux; with the interface
-// font, "" for the system's, and text of the body's size, which the
-// toolkit has differ from one system to the next.
-func ApplyTheme(c *ui.Context, font string) {
-	root := *c.Theme()
-	if look != nil {
-		root = look.theme
-	} else {
-		warmNeutrals(&root, c.Preferences().HighContrast)
-		legibleColors(&root)
+func inactiveAccentFor(accentText s.Color) s.Color {
+	if luminance(accentText) < 0.5 {
+		return s.Hex("#a8a29e")
 	}
-	root.Font, root.FontSize = font, TextBody
-	c.SetTheme(&root)
+	return s.Hex("#6f6863")
+}
+
+func baseTheme(dark, highContrast bool, font string) ui.Theme {
+	th := *ui.LightTheme()
+	if dark {
+		th = *ui.DarkTheme()
+	}
+	warmNeutrals(&th, highContrast)
+	legibleColors(&th)
+	th.Font, th.FontSize = font, TextBody
+	return th
+}
+
+type themeSpec struct {
+	look         *themeLook
+	highContrast bool
+	font         string
+}
+
+// WatchTheme keeps the current window's theme synced with UseTheme, the
+// system appearance and HighContrast preference, and font().
+func WatchTheme(font func() string) {
+	c := ui.Current()
+	ui.Watch(func() themeSpec {
+		f := ""
+		if font != nil {
+			f = font()
+		}
+		return themeSpec{
+			look:         activeLook.Get(),
+			highContrast: c.Preferences().HighContrast,
+			font:         f,
+		}
+	}, func(spec, _ themeSpec) {
+		if spec.look != nil {
+			th := spec.look.theme
+			th.Font, th.FontSize = spec.font, TextBody
+			c.SetTheme(&th)
+			return
+		}
+		light := baseTheme(false, spec.highContrast, spec.font)
+		dark := baseTheme(true, spec.highContrast, spec.font)
+		c.SetThemes(&light, &dark)
+	})
+}
+
+// ApplyTheme sets the window's theme and follows UseTheme and system
+// appearance changes, with font ("" for the system's) and TextBody size.
+func ApplyTheme(font string) {
+	WatchTheme(func() string { return font })
 }
 
 // warmNeutrals gives a base theme the palette's warm grays in place of
@@ -220,17 +267,17 @@ func ApplyTheme(c *ui.Context, font string) {
 // muted text stay as the toolkit made them.
 func warmNeutrals(t *ui.Theme, highContrast bool) {
 	if t.Dark {
-		t.Background, t.Surface, t.SurfaceHover, t.SurfacePressed = ui.Hex("#1a1918"), ui.Hex("#252321"), ui.Hex("#2e2b29"), ui.Hex("#383532")
-		t.Text = ui.Hex("#f5f5f4")
+		t.Background, t.Surface, t.SurfaceHover, t.SurfacePressed = s.Hex("#1a1918"), s.Hex("#252321"), s.Hex("#2e2b29"), s.Hex("#383532")
+		t.Text = s.Hex("#f5f5f4")
 		if !highContrast {
-			t.Border, t.TextMuted = ui.Hex("#34312e"), ui.Hex("#a8a29e")
+			t.Border, t.TextMuted = s.Hex("#34312e"), s.Hex("#a8a29e")
 		}
 		return
 	}
-	t.Surface, t.SurfaceHover, t.SurfacePressed = ui.Hex("#f5f5f4"), ui.Hex("#ebe9e7"), ui.Hex("#dedad7")
-	t.Text = ui.Hex("#1c1917")
+	t.Surface, t.SurfaceHover, t.SurfacePressed = s.Hex("#f5f5f4"), s.Hex("#ebe9e7"), s.Hex("#dedad7")
+	t.Text = s.Hex("#1c1917")
 	if !highContrast {
-		t.Border, t.TextMuted = ui.Hex("#e2dfdc"), ui.Hex("#6f6863")
+		t.Border, t.TextMuted = s.Hex("#e2dfdc"), s.Hex("#6f6863")
 	}
 }
 
@@ -241,10 +288,12 @@ func warmNeutrals(t *ui.Theme, highContrast bool) {
 // is as light, under text of OnDanger.
 func legibleColors(t *ui.Theme) {
 	if t.Dark {
-		t.Accent, t.AccentHover, t.AccentPressed = ui.Hex("#60a5fa"), ui.Hex("#93c5fd"), ui.Hex("#3b82f6")
+		t.Accent, t.AccentHover, t.AccentPressed = s.Hex("#60a5fa"), s.Hex("#93c5fd"), s.Hex("#3b82f6")
 		t.AccentText = legibleOn(t.Accent)
-		t.Danger = ui.Hex("#f87171")
+		t.InactiveAccent = inactiveAccentFor(t.AccentText)
+		t.Danger = s.Hex("#f87171")
 		return
 	}
-	t.Danger, t.Success, t.Warning = ui.Hex("#d11f1f"), ui.Hex("#15803d"), ui.Hex("#b45309")
+	t.InactiveAccent = inactiveAccentFor(t.AccentText)
+	t.Danger, t.Success, t.Warning = s.Hex("#d11f1f"), s.Hex("#15803d"), s.Hex("#b45309")
 }

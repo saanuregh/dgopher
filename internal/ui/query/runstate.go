@@ -8,6 +8,7 @@ import (
 	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -29,6 +30,10 @@ func (q *Tab) addRunResults(run *runState, results ...*result) {
 	}
 	q.results = append(q.results, results...)
 	run.results = append(run.results, results...)
+	if q.stale != nil && len(q.results) > q.staleFrom {
+		q.stale = nil
+	}
+	q.bumpResults()
 }
 
 // replaceResults makes way for a run's results, on the main thread, and
@@ -71,6 +76,7 @@ func (q *Tab) replaceResults(stmts []safety.Statement, newTab bool) []func() {
 	}
 	q.results = kept
 	q.resultIdx = len(kept)
+	q.bumpResults()
 	return closers
 }
 
@@ -134,18 +140,12 @@ func (q *Tab) showRunResults(run *runState, explain bool) {
 			q.resultIdx = i
 		}
 	}
+	q.bumpResults()
 }
 
-// cancelQueryKey stops the run at Cancel Query's key; its Esc goes to the
+// handleCancelQuery stops the run at Cancel Query's key; its Esc goes to the
 // editor first, which may have a use for it, as Vim's insert mode does.
-func (q *Tab) cancelQueryKey(c *ui.Context) {
-	if !q.a.KeysTo(q) || q.chat.focused {
-		return
-	}
-	b, ok := keymap.PressedWith(c, keymap.CancelQuery)
-	if !ok {
-		return
-	}
+func (q *Tab) handleCancelQuery(b keymap.Binding) {
 	if b.Keys == keymap.Of(0, ui.KeyEscape) && q.Editor.HasFocus() && q.Editor.Escape() {
 		return
 	}
@@ -164,23 +164,30 @@ func (q *Tab) stop() {
 	}
 	if q.nb != nil {
 		q.nb.queue = nil
+		q.nb.bump()
 	}
 	q.cancel()
 	q.stopping = true
+	q.bumpRun()
 }
 
 // stopButton is Run turned to Stop, once a run lasts; asked, it says it
 // stops until the run ends.
-func (q *Tab) stopButton(c *ui.Context, tip string) {
-	danger := c.Theme().Danger
-	if q.stopping {
-		widgets.Unavailable(widgets.LeadToolButton(c.Key("run"), widgets.IconStop, "Stopping…", "", danger), "Asked to stop: the run ends once the server stops it")
-		return
-	}
-	if q.readingPlan {
-		tip = "Reading the plan…"
-	}
-	if widgets.TimedToolButton(c.Key("run"), widgets.IconStop, "Stop", keymap.Hint(tip, keymap.CancelQuery), danger, q.StartedAt).Clicked() {
-		q.stop()
-	}
+func (q *Tab) stopButton(tip string) {
+	danger := style.Palette.Danger
+	ui.Show(func() bool {
+		q.trackRun()
+		return q.stopping
+	}, func() {
+		widgets.Unavailable(widgets.LeadToolButton(widgets.IconStop, "Stopping…", "", danger).Key("run"), "Asked to stop: the run ends once the server stops it")
+	}, func() {
+		widgets.TimedToolButton(widgets.IconStop, "Stop", "", danger, q.StartedAt).Key("run").Tooltip(func() string {
+			q.trackRun()
+			keymap.Version()
+			if q.readingPlan {
+				return "Reading the plan…"
+			}
+			return keymap.Hint(tip, keymap.CancelQuery)
+		}).OnClick(q.stop)
+	})
 }

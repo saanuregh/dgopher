@@ -2,6 +2,7 @@ package chart
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,14 +17,15 @@ import (
 // for categories, lines over time.
 func TestChartDetect(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	bars := &Source{
 		Cols: []db.ColumnInfo{{Name: "country", Type: "TEXT"}, {Name: "customers", Type: "INT8"}, {Name: "revenue", Type: "NUMERIC"}},
 		Rows: [][]any{{"BR", int64(2), "120.50"}, {"DE", int64(3), "99.10"}},
 	}
 	var s Chart
 	s.detect(bars)
-	if s.kind != chartBar || s.x != "country" || len(s.series()) != 2 {
-		t.Errorf("categories: kind %d, x %q, series %v", s.kind, s.x, s.series())
+	if s.kind.Peek() != chartBar || s.x.Peek() != "country" || len(s.series()) != 2 {
+		t.Errorf("categories: kind %d, x %q, series %v", s.kind.Peek(), s.x.Peek(), s.series())
 	}
 	lines := &Source{
 		Cols: []db.ColumnInfo{{Name: "day", Type: "TIMESTAMP"}, {Name: "orders", Type: "INT8"}, {Name: "avg_total", Type: "NUMERIC"}},
@@ -31,8 +33,8 @@ func TestChartDetect(t *testing.T) {
 	}
 	s = Chart{}
 	s.detect(lines)
-	if s.kind != chartLine || s.x != "day" || len(s.series()) != 2 {
-		t.Errorf("over time: kind %d, x %q, series %v", s.kind, s.x, s.series())
+	if s.kind.Peek() != chartLine || s.x.Peek() != "day" || len(s.series()) != 2 {
+		t.Errorf("over time: kind %d, x %q, series %v", s.kind.Peek(), s.x.Peek(), s.series())
 	}
 }
 
@@ -61,6 +63,7 @@ func TestHistogramBins(t *testing.T) {
 // NULLs, without failing.
 func TestChartKinds(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	src := &Source{
 		Cols: []db.ColumnInfo{{Name: "day", Type: "DATE"}, {Name: "gain", Type: "INT8"}, {Name: "loss", Type: "INT8"}},
 	}
@@ -72,18 +75,22 @@ func TestChartKinds(t *testing.T) {
 		src.Rows = append(src.Rows, []any{time.Date(2026, 1, 1+i, 0, 0, 0, 0, time.UTC), int64(i * i % 17), loss})
 	}
 	for kind, name := range chartKinds {
-		s := Chart{}
-		tt := testutil.NewTester(func(c *ui.Context) {
-			if s.colsOf == "" {
-				s.detect(src)
-				s.kind = kind
+		t.Run(name, func(t *testing.T) {
+			s := Chart{}
+			s.detect(src)
+			s.kind.Set(kind)
+			tt := testutil.NewTester(t, func() {
+				View(&s, src)
+			}, 800, 420)
+			tt.Frame()
+			before := len(tt.Remakes())
+			tt.MoveTo(ui.Point{X: 400, Y: 200}) // the tooltip too
+			tt.Frame()
+			if after := len(tt.Remakes()); after != before {
+				t.Errorf("pointer hover caused %d remakes, want 0", after-before)
 			}
-			View(c, &s, src)
-		}, 800, 420)
-		tt.Frame()
-		tt.Move(400, 200) // the tooltip too
-		tt.Frame()
-		testutil.Snapshot(t, tt, "chart-"+strings.ReplaceAll(strings.ToLower(name), " ", "-"))
+			testutil.Snapshot(t, tt, "chart-"+strings.ReplaceAll(strings.ToLower(name), " ", "-"))
+		})
 	}
 }
 
@@ -121,8 +128,8 @@ func TestChartDetectPostgres(t *testing.T) {
 		}
 		var ch Chart
 		ch.detect(&Source{Cols: cur.Columns, Rows: rows})
-		if ch.kind != c.kind || len(ch.series()) != 2 {
-			t.Errorf("%s: kind %d, series %v, x %q", c.sql, ch.kind, ch.series(), ch.x)
+		if ch.kind.Peek() != c.kind || len(ch.series()) != 2 {
+			t.Errorf("%s: kind %d, series %v, x %q", c.sql, ch.kind.Peek(), ch.series(), ch.x.Peek())
 		}
 	}
 }
@@ -146,7 +153,7 @@ func TestChartCaches(t *testing.T) {
 		},
 	}
 	var s Chart
-	tt := testutil.NewTester(func(c *ui.Context) { View(c, &s, src) }, 800, 420)
+	tt := testutil.NewTester(t, func() { View(&s, src) }, 800, 420)
 	tt.Frame()
 
 	numPtr := &s.numericCols[0]
@@ -161,6 +168,7 @@ func TestChartCaches(t *testing.T) {
 
 	// Adding a row invalidates both numericColumns and points.
 	src.Rows = append(src.Rows, []any{time.Date(2026, 1, 4, 0, 0, 0, 0, time.UTC), int64(40), int64(35), "w"})
+	s.Refresh(src)
 	tt.Frame()
 	if &s.numericCols[0] == numPtr {
 		t.Fatalf("numericColumns cache did not invalidate on new row")
@@ -171,7 +179,7 @@ func TestChartCaches(t *testing.T) {
 
 	// Changing x invalidates points.
 	ptsPtr = &s.pts[0]
-	s.x = "tag"
+	s.x.Set("tag")
 	tt.Frame()
 	if &s.pts[0] == ptsPtr || s.pts[0].label != "x" {
 		t.Fatalf("points cache did not invalidate on x change")
@@ -179,7 +187,7 @@ func TestChartCaches(t *testing.T) {
 
 	// Changing ys invalidates points.
 	ptsPtr = &s.pts[0]
-	s.ys[2] = false
+	s.ys[2].Set(false)
 	tt.Frame()
 	if &s.pts[0] == ptsPtr || len(s.pts[0].ys) != 1 {
 		t.Fatalf("points cache did not invalidate on ys change")
@@ -187,7 +195,7 @@ func TestChartCaches(t *testing.T) {
 
 	// Changing kind to Pie invalidates points and caches sorted pie slices.
 	ptsPtr = &s.pts[0]
-	s.kind = chartPie
+	s.kind.Set(chartPie)
 	tt.Frame()
 	if &s.pts[0] == ptsPtr || !s.pieValid || len(s.pieSlices) != 4 {
 		t.Fatalf("pie cache not populated: valid=%v len=%d", s.pieValid, len(s.pieSlices))
@@ -202,7 +210,7 @@ func TestChartCaches(t *testing.T) {
 	}
 
 	// Changing kind to Histogram caches histogram bins.
-	s.kind = chartHistogram
+	s.kind.Set(chartHistogram)
 	tt.Frame()
 	if !s.histValid || len(s.histBins) == 0 {
 		t.Fatalf("histogram cache not populated")
@@ -211,5 +219,71 @@ func TestChartCaches(t *testing.T) {
 	tt.Frame()
 	if &s.histBins[0] != histPtr {
 		t.Fatalf("histogram cache missed on unchanged frame")
+	}
+}
+
+// Interacting with Controls updates Settings reactively so ui.Watch callers
+// follow user edits, and Use updates mounted views cleanly.
+func TestChartControlsAndSettingsWatch(t *testing.T) {
+	t.Parallel()
+	src := &Source{
+		Cols: []db.ColumnInfo{
+			{Name: "country", Type: "TEXT"},
+			{Name: "a", Type: "INT8"},
+			{Name: "b", Type: "INT8"},
+		},
+		Rows: [][]any{
+			{"BR", int64(10), int64(5)},
+			{"DE", int64(30), int64(15)},
+		},
+	}
+	var s Chart
+	var seen []Settings
+	sameSettings := func(a, b Settings) bool {
+		return a.Kind == b.Kind && a.X == b.X && slices.Equal(a.Series, b.Series)
+	}
+	tt := testutil.NewTester(t, func() {
+		View(&s, src)
+		ui.WatchFunc(func() Settings { return s.Settings(src) }, func(v, _ Settings) {
+			seen = append(seen, v)
+		}, sameSettings)
+	}, 800, 420)
+	tt.Frame()
+	if len(seen) != 1 || seen[0].Kind != "Bar" || seen[0].X != "country" {
+		t.Fatalf("initial settings: %+v", seen)
+	}
+
+	if err := tt.Click("Pie"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := seen[len(seen)-1]; got.Kind != "Pie" || !slices.Equal(got.Series, []string{"a"}) {
+		t.Fatalf("after clicking Pie: %+v", seen)
+	}
+	if !tt.HasText("75.0%") {
+		t.Fatalf("pie chart did not render expected share; texts: %q", tt.Texts())
+	}
+
+	s.Use(Settings{Kind: "Line", X: "country", Series: []string{"b"}}, src)
+	tt.Frame()
+	if got := seen[len(seen)-1]; got.Kind != "Line" || !slices.Equal(got.Series, []string{"b"}) {
+		t.Fatalf("after Use: %+v", seen)
+	}
+
+	if err := tt.Click("a"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := seen[len(seen)-1]; !slices.Equal(got.Series, []string{"a", "b"}) {
+		t.Fatalf("after toggling series checkbox: %+v", seen)
+	}
+
+	// Replacing columns and calling Refresh re-detects axes and notifies views.
+	src.Cols = []db.ColumnInfo{{Name: "region", Type: "TEXT"}, {Name: "total", Type: "INT8"}}
+	src.Rows = [][]any{{"EU", int64(42)}}
+	s.Refresh(src)
+	tt.Frame()
+	if got := seen[len(seen)-1]; got.Kind != "Bar" || got.X != "region" || !slices.Equal(got.Series, []string{"total"}) {
+		t.Fatalf("after Refresh with new schema: %+v", seen)
 	}
 }

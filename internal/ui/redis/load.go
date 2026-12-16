@@ -12,25 +12,32 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/lists"
 	"dgopher/internal/ui/host"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // open shows a key.
 func (r *Tab) open(key string) {
-	r.selected = key
-	r.stream, r.vector, r.series = streamState{}, vectorState{}, seriesState{}
+	r.initSignals()
+	r.selected.Set(key)
+	r.stream.reset()
+	r.vector.reset()
+	r.series.reset()
 	r.loadKey()
 }
 
 func (r *Tab) loadKey() {
-	key := r.selected
+	r.keyDetail.ensure()
+	key := r.selected.Peek()
 	if key == "" {
 		return
 	}
-	r.loadingKey, r.keyErr = true, ""
+	r.loadingKey.Set(true)
+	r.keyErr.Set("")
 	r.valueGen++
 	gen := r.valueGen
 	kv, cfg := r.conn.KV(), r.conn.Config
-	r.loadLatest(func() bool { return gen == r.valueGen }, &r.loadingKey, &r.keyErr, 30*time.Second, func(ctx context.Context) (func(), error) {
+	r.loadLatest(func() bool { return gen == r.valueGen }, r.loadingKey, r.keyErr, 30*time.Second, func(ctx context.Context) (func(), error) {
 		start := time.Now()
 		info, err := kv.Info(ctx, key)
 		var value string
@@ -56,17 +63,22 @@ func (r *Tab) loadKey() {
 		return func() {
 			// Whole when read in full (RedisJSON) or shorter than asked:
 			// the length read before may be of another moment.
-			r.info = info
+			r.info.Set(info)
 			r.setStringValue(value, info.Type == "ReJSON-RL" || len(value) < stringStart)
-			r.strView = newDecodeView(value)
+			r.strView.reset(value)
 			// An element's vector and attributes, and a series' samples,
 			// are read again too.
-			r.vector, r.series.readFor = vectorState{}, ""
-			r.fields, r.itemsPos, r.itemsDone = nil, pos, done
+			r.vector.reset()
+			r.series.readFor = ""
+			r.fields.Set(nil)
+			r.itemsPos = pos
+			r.itemsDone.Set(done)
 			r.addItems(fields)
-			r.ttlIn, r.ttlErr = "", ""
+			r.ttlErr.Set("")
 			if info.TTL > 0 {
-				r.ttlIn = strconv.Itoa(int((info.TTL + time.Second - 1) / time.Second))
+				r.ttlIn.Set(strconv.Itoa(int((info.TTL + time.Second - 1) / time.Second)))
+			} else {
+				r.ttlIn.Set("")
 			}
 		}, err
 	})
@@ -92,31 +104,33 @@ func readPage(ctx context.Context, kv *db.KV, key, typ string, pos db.ItemsPos) 
 // addItems adds read items to those shown, but for those a scan gave
 // again; a hash's in the order of their names, a set's of their values.
 func (r *Tab) addItems(fields []db.Field) {
-	seen := make(map[string]bool, len(r.fields))
-	for _, f := range r.fields {
+	cur := slices.Clone(r.fields.Peek())
+	seen := make(map[string]bool, len(cur))
+	for _, f := range cur {
 		seen[f.Name+"\x00"+f.Value] = true
 	}
 	for _, f := range fields {
 		if id := f.Name + "\x00" + f.Value; !seen[id] {
 			seen[id] = true
-			r.fields = append(r.fields, f)
+			cur = append(cur, f)
 		}
 	}
 	// The chosen item stays chosen where the sort moves it: actions on
 	// it go by its row.
 	var chosen *db.Field
-	if r.fieldRow >= 0 && r.fieldRow < len(r.fields) {
-		f := r.fields[r.fieldRow]
+	if row := r.fieldRow.Peek(); row >= 0 && row < len(cur) {
+		f := cur[row]
 		chosen = &f
 	}
-	switch r.info.Type {
+	switch r.info.Peek().Type {
 	case "hash":
-		sort.SliceStable(r.fields, func(i, j int) bool { return r.fields[i].Name < r.fields[j].Name })
+		sort.SliceStable(cur, func(i, j int) bool { return cur[i].Name < cur[j].Name })
 	case "set":
-		sort.SliceStable(r.fields, func(i, j int) bool { return r.fields[i].Value < r.fields[j].Value })
+		sort.SliceStable(cur, func(i, j int) bool { return cur[i].Value < cur[j].Value })
 	}
+	r.fields.Set(cur)
 	if chosen != nil {
-		r.fieldRow = slices.IndexFunc(r.fields, func(f db.Field) bool { return f.Name == chosen.Name && f.Value == chosen.Value })
+		r.fieldRow.Set(slices.IndexFunc(cur, func(f db.Field) bool { return f.Name == chosen.Name && f.Value == chosen.Value }))
 	}
 }
 
@@ -128,18 +142,19 @@ func (r *Tab) recordRead(cfg db.Config, detail string, rows int64, start time.Ti
 
 // loadMore reads the next page of the key's items.
 func (r *Tab) loadMore() {
-	if r.loadingKey || r.itemsDone {
+	if r.loadingKey.Peek() || r.itemsDone.Peek() {
 		return
 	}
-	r.loadingKey = true
+	r.loadingKey.Set(true)
 	gen := r.valueGen
-	kv, cfg, key, typ, pos := r.conn.KV(), r.conn.Config, r.selected, r.info.Type, r.itemsPos
-	r.loadLatest(func() bool { return gen == r.valueGen }, &r.loadingKey, &r.keyErr, 30*time.Second, func(ctx context.Context) (func(), error) {
+	kv, cfg, key, typ, pos := r.conn.KV(), r.conn.Config, r.selected.Peek(), r.info.Peek().Type, r.itemsPos
+	r.loadLatest(func() bool { return gen == r.valueGen }, r.loadingKey, r.keyErr, 30*time.Second, func(ctx context.Context) (func(), error) {
 		start := time.Now()
 		fields, next, done, err := readPage(ctx, kv, key, typ, pos)
 		r.recordRead(cfg, "read more items of "+cmp.Or(typ, "the")+" key "+key, int64(len(fields)), start, err)
 		return func() {
-			r.itemsPos, r.itemsDone = next, done
+			r.itemsPos = next
+			r.itemsDone.Set(done)
 			r.addItems(fields)
 		}, err
 	})
@@ -147,17 +162,18 @@ func (r *Tab) loadMore() {
 
 // loadWhole reads all of a string shown in part.
 func (r *Tab) loadWhole() {
-	kv, cfg, key := r.conn.KV(), r.conn.Config, r.selected
+	kv, cfg, key := r.conn.KV(), r.conn.Config, r.selected.Peek()
 	if kv == nil {
-		r.keyErr = cfg.Name + " is not connected."
+		r.keyErr.Set(cfg.Name + " is not connected.")
 		return
 	}
 	if key == "" {
 		return
 	}
-	r.loadingKey, r.keyErr = true, ""
+	r.loadingKey.Set(true)
+	r.keyErr.Set("")
 	gen := r.valueGen
-	r.loadLatest(func() bool { return gen == r.valueGen }, &r.loadingKey, &r.keyErr, 60*time.Second, func(ctx context.Context) (func(), error) {
+	r.loadLatest(func() bool { return gen == r.valueGen }, r.loadingKey, r.keyErr, 60*time.Second, func(ctx context.Context) (func(), error) {
 		start := time.Now()
 		value, err := kv.ReadString(ctx, key, 0)
 		r.recordRead(cfg, "read the whole value of string key "+key, -1, start, err)
@@ -167,10 +183,10 @@ func (r *Tab) loadWhole() {
 
 // loadLatest runs read in the background within timeout; while current, its
 // result clears loading, then sets errText or applies.
-func (r *Tab) loadLatest(current func() bool, loading *bool, errText *string, timeout time.Duration, read func(context.Context) (apply func(), err error)) {
+func (r *Tab) loadLatest(current func() bool, loading *ui.Signal[bool], errText *ui.Signal[string], timeout time.Duration, read func(context.Context) (apply func(), err error)) {
 	host.BackgroundResetOnPanic(r.a, func() {
 		if current() {
-			*loading = false
+			loading.Set(false)
 		}
 	}, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -180,9 +196,9 @@ func (r *Tab) loadLatest(current func() bool, loading *bool, errText *string, ti
 			if !current() {
 				return
 			}
-			*loading = false
+			loading.Set(false)
 			if err != nil {
-				*errText = err.Error()
+				errText.Set(err.Error())
 				return
 			}
 			apply()

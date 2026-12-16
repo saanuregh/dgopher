@@ -30,6 +30,7 @@ func LoadRelations(r Runner, cn *Conn, database, schema, name string, then func(
 		return // a failed read waits for the catalog to be read again
 	}
 	cn.Loading[relationsKey(key)] = true
+	cn.Changed()
 	poolOf := cn.PoolFor(database) // read on the main thread
 	live := cn.sinceReset()
 	r.Background(func() func() {
@@ -50,12 +51,14 @@ func LoadRelations(r Runner, cn *Conn, database, schema, name string, then func(
 			delete(cn.Loading, relationsKey(key))
 			if err != nil {
 				cn.LoadErr[relationsKey(key)] = err.Error()
+				cn.Changed()
 				return
 			}
 			if cn.Relations == nil {
 				cn.Relations = map[ObjectKey]Relations{}
 			}
 			cn.Relations[key] = rel
+			cn.Changed()
 			if then != nil {
 				then(rel)
 			}

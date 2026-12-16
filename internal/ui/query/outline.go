@@ -2,11 +2,13 @@ package query
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -21,12 +23,11 @@ type outlineEntry struct {
 
 // outlineDialog lists the statements of an editor, to go to one.
 type outlineDialog struct {
-	open    bool
+	open    *ui.Signal[bool]
 	q       *Tab
-	filter  string
+	filter  *ui.Signal[string]
 	entries []outlineEntry
-	sel     int
-	list    ui.ListState
+	sel     *ui.Signal[int]
 }
 
 // outline lists the statements of a text: each by its first line of SQL,
@@ -64,19 +65,26 @@ func commentAbove(gap string) string {
 
 // openOutline lists the editor's statements, the one at the caret chosen.
 func (q *Tab) openOutline() {
-	d := &outlineDialog{open: true, q: q, entries: outline(q.Editor.Text(), q.Editor.Dialect, SplitOptions(q.a.Settings()))}
-	for i, e := range d.entries {
+	entries := outline(q.Editor.Text(), q.Editor.Dialect, SplitOptions(q.a.Settings()))
+	sel := 0
+	for i, e := range entries {
 		if e.start <= q.Editor.Caret() {
-			d.sel = i
+			sel = i
 		}
 	}
-	d.list.Selected = &d.sel
-	q.a.QueryDialogs().outline = d
+	d := &outlineDialog{
+		open:    ui.NewSignal(true),
+		q:       q,
+		filter:  ui.NewSignal(""),
+		entries: entries,
+		sel:     ui.NewSignal(sel),
+	}
+	q.a.QueryDialogs().outline.set(d)
 }
 
 // shown are the entries the filter keeps.
 func (d *outlineDialog) shown() []outlineEntry {
-	f := strings.ToLower(strings.TrimSpace(d.filter))
+	f := strings.ToLower(strings.TrimSpace(d.filter.Get()))
 	if f == "" {
 		return d.entries
 	}
@@ -89,55 +97,80 @@ func (d *outlineDialog) shown() []outlineEntry {
 	return out
 }
 
-func outlineView(a Host, c *ui.Context) {
-	d := a.QueryDialogs().outline
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	shown := d.shown()
-	d.sel = min(d.sel, max(0, len(shown)-1))
-	jump := func(i int) {
-		if i < 0 || i >= len(shown) {
+func outlineView(d *outlineDialog) {
+	shown := ui.NewMemoFunc(d.shown, slices.Equal)
+	initKey := -1
+	if list := shown.Peek(); len(list) > 0 {
+		idx := min(max(d.sel.Peek(), 0), len(list)-1)
+		initKey = list[idx].start
+	}
+	selKey := ui.NewSignal(initKey)
+
+	ui.Watch(d.filter.Get, func(_, _ string) {
+		list := shown.Peek()
+		if len(list) == 0 {
+			d.sel.Set(0)
+			selKey.Set(-1)
 			return
 		}
-		d.open = false
-		d.q.GoTo(shown[i].start)
+		idx := min(max(d.sel.Peek(), 0), len(list)-1)
+		d.sel.Set(idx)
+		selKey.Set(list[idx].start)
+	})
+	ui.Watch(d.sel.Get, func(idx, _ int) {
+		list := shown.Peek()
+		if idx >= 0 && idx < len(list) {
+			selKey.Set(list[idx].start)
+		}
+	})
+	ui.Watch(selKey.Get, func(k, _ int) {
+		if i := slices.IndexFunc(shown.Peek(), func(e outlineEntry) bool { return e.start == k }); i >= 0 {
+			d.sel.Set(i)
+		}
+	})
+
+	jump := func(i int) {
+		list := shown.Peek()
+		if i < 0 || i >= len(list) {
+			return
+		}
+		d.open.Set(false)
+		d.q.GoTo(list[i].start)
 	}
-	widgets.Picker(c, &d.open, func(panel ui.Element) {
+	widgets.Picker(d.open, func(panel ui.Element) {
 		panel.Label("Go to statement")
-		ui.Row(c).Padding(widgets.PadSectionY, widgets.PadSectionX).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
-			ui.Icon(c, widgets.IconSearch).TextColor(pal.Muted).FontSize(widgets.IconLarge)
-			in := ui.TextInputBase(c, &d.filter).Placeholder(fmt.Sprintf("Go to one of %d statements", len(d.entries))).
-				AutoFocus().Grow(1).FontSize(widgets.TextTitle).Label("Filter")
-			if widgets.ListKeys(in, &d.sel, len(shown), &d.list, 0) {
-				jump(d.sel)
-			}
+		var list *ui.ListElement[outlineEntry, int]
+		ui.Row().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(8), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+			ui.Icon(widgets.IconSearch).Style(s.TextColor(widgets.MutedColor()), s.FontSize(widgets.IconLarge))
+			in := ui.TextInputBase(d.filter).Placeholder(fmt.Sprintf("Go to one of %d statements", len(d.entries)))
+			in.AutoFocus().Style(s.Grow(1), s.FontSize(widgets.TextTitle)).Label("Filter")
+			widgets.ListKeys(in, d.sel, func() int { return len(shown.Peek()) }, func(i int) {
+				if entries := shown.Peek(); list != nil && list.Valid() && i >= 0 && i < len(entries) {
+					list.ScrollTo(entries[i].start, 0)
+				}
+			}, 0, func() {
+				jump(d.sel.Peek())
+			})
 		})
-		var list ui.Element
-		widgets.ChosenRows(c, func() {
-			list = ui.List(c, &d.list, len(shown), func(i int) {
-				e := shown[i]
-				row := ui.Row(c).Padding(6, 14).Gap(10)
-				muted := pal.Muted
-				row.Children(func() {
-					ui.Text(c, fmt.Sprint(e.line)).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(muted).Width(40).TextAlign(ui.End)
-					ui.Column(c).Gap(1).Grow(1).Shrink(1).Children(func() {
-						ui.Text(c, e.text).Font(widgets.MonoFont).FontSize(widgets.TextBody).SingleLine()
+		widgets.ChosenRows(func() {
+			list = ui.List(shown.Get, func(e outlineEntry) int { return e.start }, func(e outlineEntry, _ ui.ListRow) {
+				ui.Row().Style(s.Padding(6, 14), s.Gap(10)).Children(func() {
+					ui.Text(fmt.Sprint(e.line)).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Width(40), s.TextAlign(s.End))
+					ui.Column().Style(s.Gap(1), s.Grow(1), s.Shrink(1)).Children(func() {
+						ui.Text(e.text).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody), s.SingleLine(true))
 						if e.comment != "" {
-							ui.Text(c, e.comment).FontSize(widgets.TextMeta).TextColor(muted).SingleLine()
+							ui.Text(e.comment).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
 						}
 					})
 				})
-			}).MaxHeight(420).Children(func() {
-				if len(shown) == 0 {
-					ui.Text(c, "No statement matches.").TextColor(pal.Muted).Padding(14)
-				}
+			}).Select(selKey).OnActivate(func(e outlineEntry) {
+				d.open.Set(false)
+				d.q.GoTo(e.start)
+			})
+			list.Style(s.MaxHeight(420)).Label("Statements")
+			ui.Show(func() bool { return len(shown.Get()) == 0 }, func() {
+				ui.Text("No statement matches.").Style(s.TextColor(widgets.MutedColor()), s.Padding(14))
 			})
 		})
-		if list.Submitted() {
-			jump(d.sel)
-		}
 	})
-	if !d.open {
-		a.QueryDialogs().outline = nil
-	}
 }

@@ -13,6 +13,7 @@ import (
 	"dgopher/internal/ui/chart"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -29,31 +30,82 @@ const seriesPoints = 500
 
 // seriesState is a time series' chart, with what it was read for.
 type seriesState struct {
-	span      int // an index of seriesSpans
-	readFor   string
-	loading   bool
-	err       string
-	first     time.Time
-	last      time.Time
-	props     []db.Property
-	bucket    time.Duration
-	source    *chart.Source
-	chart     chart.Chart
-	newAt     string // the new sample's time, as typed
-	newValue  string
-	reads     int // counts the reads: a stale one's result is dropped
-	propsList ui.ListState
+	span     *ui.Signal[int] // an index of seriesSpans
+	readFor  string
+	loading  *ui.Signal[bool]
+	err      *ui.Signal[string]
+	first    *ui.Signal[time.Time]
+	last     *ui.Signal[time.Time]
+	props    *ui.Signal[[]db.Property]
+	bucket   *ui.Signal[time.Duration]
+	source   *ui.Signal[*chart.Source]
+	chart    chart.Chart
+	newAt    *ui.Signal[string] // the new sample's time, as typed
+	newValue *ui.Signal[string]
+	reads    int // counts the reads: a stale one's result is dropped
+}
+
+func (s *seriesState) ensure() {
+	if s.span == nil {
+		s.span = ui.NewSignal(0)
+	}
+	if s.loading == nil {
+		s.loading = ui.NewSignal(false)
+	}
+	if s.err == nil {
+		s.err = ui.NewSignal("")
+	}
+	if s.first == nil {
+		s.first = ui.NewSignal(time.Time{})
+	}
+	if s.last == nil {
+		s.last = ui.NewSignal(time.Time{})
+	}
+	if s.props == nil {
+		s.props = ui.NewSignalFunc[[]db.Property](nil, nil)
+	}
+	if s.bucket == nil {
+		s.bucket = ui.NewSignal[time.Duration](0)
+	}
+	if s.source == nil {
+		s.source = ui.NewSignal[*chart.Source](nil)
+	}
+	if s.newAt == nil {
+		s.newAt = ui.NewSignal("")
+	}
+	if s.newValue == nil {
+		s.newValue = ui.NewSignal("")
+	}
+}
+
+func (s *seriesState) reset() {
+	s.ensure()
+	s.reads++
+	s.span.Set(0)
+	s.readFor = ""
+	s.loading.Set(false)
+	s.err.Set("")
+	s.first.Set(time.Time{})
+	s.last.Set(time.Time{})
+	s.props.Set(nil)
+	s.bucket.Set(0)
+	s.source.Set(nil)
+	s.newAt.Set("")
+	s.newValue.Set("")
 }
 
 // loadSeries reads a series' description, then its samples over the span
 // chosen, by buckets.
 func (r *Tab) loadSeries() {
 	s := &r.series
-	s.loading, s.err = true, ""
+	s.ensure()
+	s.loading.Set(true)
+	s.err.Set("")
 	s.reads++
-	kv, cfg, key, span, read := r.conn.KV(), r.conn.Config, r.selected, seriesSpans[s.span].span, s.reads
-	s.readFor = key + "\x00" + seriesSpans[s.span].label
-	r.loadLatest(func() bool { return read == s.reads }, &s.loading, &s.err, 30*time.Second, func(ctx context.Context) (func(), error) {
+	spanIdx := s.span.Peek()
+	kv, cfg, key, span, read := r.conn.KV(), r.conn.Config, r.selected.Peek(), seriesSpans[spanIdx].span, s.reads
+	s.readFor = key + "\x00" + seriesSpans[spanIdx].label
+	r.loadLatest(func() bool { return read == s.reads }, s.loading, s.err, 30*time.Second, func(ctx context.Context) (func(), error) {
 		start := time.Now()
 		first, last, props, err := kv.SeriesInfo(ctx, key)
 		var samples []db.Sample
@@ -68,65 +120,79 @@ func (r *Tab) loadSeries() {
 		}
 		r.recordRead(cfg, "read the samples of time series key "+key, int64(len(samples)), start, err)
 		return func() {
-			s.first, s.last, s.props, s.bucket = first, last, props, bucket
+			s.first.Set(first)
+			s.last.Set(last)
+			s.props.Set(props)
+			s.bucket.Set(bucket)
 			rows := lists.Map(samples, func(p db.Sample) []any { return []any{p.At, p.Value} })
-			s.source = &chart.Source{Cols: []db.ColumnInfo{{Name: "time", Type: "TIMESTAMP"}, {Name: "average", Type: "DOUBLE"}}, Rows: rows}
+			src := &chart.Source{Cols: []db.ColumnInfo{{Name: "time", Type: "TIMESTAMP"}, {Name: "average", Type: "DOUBLE"}}, Rows: rows}
+			s.source.Set(src)
+			s.chart.Refresh(src)
 		}, err
 	})
 }
 
 // seriesView charts a time series, with its description, and adds
 // samples to it.
-func (r *Tab) seriesView(c *ui.Context, ro bool) {
+func (r *Tab) seriesView(ro bool) {
 	s := &r.series
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	if s.readFor != r.selected+"\x00"+seriesSpans[s.span].label && !s.loading {
-		r.loadSeries()
-	}
+	s.ensure()
+	ui.Watch(func() string {
+		return r.selected.Get() + "\x00" + seriesSpans[s.span.Get()].label
+	}, func(want, _ string) {
+		if s.readFor != want && !s.loading.Peek() {
+			r.loadSeries()
+		}
+	})
 	labels := make([]string, len(seriesSpans))
 	for i, sp := range seriesSpans {
 		labels[i] = sp.label
 	}
-	ui.Column(c).Grow(1).Children(func() {
-		ui.Row(c).Padding(6, 14).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Segmented(c, &s.span, labels...).Label("Span charted")
-			switch {
-			case s.loading:
-			case s.err != "":
-				ui.Text(c, s.err).FontSize(widgets.TextSmall).TextColor(th.Danger).SingleLine().Shrink(1)
-			case s.last.IsZero():
-				ui.Text(c, "No samples yet.").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			default:
-				ui.Text(c, fmt.Sprintf("From %s to %s, averaged by %s", s.first.Format(time.DateTime), s.last.Format(time.DateTime), s.bucket)).
-					FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Shrink(1)
-			}
-		})
-		ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
-			ui.Column(c).Grow(1).Children(func() {
-				if s.source != nil && len(s.source.Rows) > 0 {
-					chart.View(c, &s.chart, s.source)
+	ui.Column().Style(style.Grow(1)).Children(func() {
+		ui.Row().Style(style.Padding(6, 14), style.Gap(10), style.Align(style.Center)).Children(func() {
+			ui.Segmented(s.span, labels...).Label("Span charted")
+			ui.Dynamic(func() {
+				loading := s.loading.Get()
+				errText := s.err.Get()
+				first := s.first.Get()
+				last := s.last.Get()
+				bucket := s.bucket.Get()
+				switch {
+				case loading:
+				case errText != "":
+					ui.Text(errText).Style(style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.Shrink(1))
+				case last.IsZero():
+					ui.Text("No samples yet.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				default:
+					ui.Textf("From %s to %s, averaged by %s", first.Format(time.DateTime), last.Format(time.DateTime), bucket).
+						Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
 				}
 			})
-			ui.Column(c).Width(240).BorderWidth(0, 0, 0, 1).BorderColor(th.Border).Children(func() {
-				ui.List(c, &s.propsList, len(s.props), func(i int) {
-					p := s.props[i]
-					ui.Column(c).Padding(3, 10).Children(func() {
-						ui.Text(c, p.Name).FontSize(widgets.TextMeta).TextColor(pal.Muted)
-						ui.Text(c, p.Value).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Selectable()
+		})
+		ui.Row().Style(style.Grow(1), style.Align(style.Stretch)).Children(func() {
+			ui.Column().Style(style.Grow(1)).Children(func() {
+				ui.DynamicOn(s.source.Get, func(src *chart.Source) {
+					if src != nil && len(src.Rows) > 0 {
+						chart.View(&s.chart, src)
+					}
+				})
+			})
+			ui.Column().Style(style.Width(240), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 0, 1)).Children(func() {
+				ui.List(s.props, func(p db.Property) string { return p.Name }, func(p db.Property, _ ui.ListRow) {
+					ui.Column().Style(style.Padding(3, 10)).Children(func() {
+						ui.Text(p.Name).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
+						ui.Text(p.Value).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall)).Selectable()
 					})
-				}).Grow(1).Label("Series properties")
+				}).Style(style.Grow(1)).Label("Series properties")
 			})
 		})
 		if ro {
 			return
 		}
-		ui.Row(c).Padding(widgets.PadSectionY, widgets.PadSectionX).Gap(6).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
-			ui.TextInput(c, &s.newAt).Placeholder("Time in ms, * for now").Width(170).Font(widgets.MonoFont).Label("Sample time")
-			ui.TextInput(c, &s.newValue).Placeholder("Value").Width(140).Font(widgets.MonoFont).Label("Sample value")
-			if ui.Button(c, "Add Sample").Clicked() {
-				r.addSample()
-			}
+		ui.Row().Style(style.Padding(widgets.PadSectionY, widgets.PadSectionX), style.Gap(6), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+			ui.TextInput(s.newAt).Placeholder("Time in ms, * for now").Style(style.Width(170), style.Font(widgets.MonoFont)).Label("Sample time")
+			ui.TextInput(s.newValue).Placeholder("Value").Style(style.Width(140), style.Font(widgets.MonoFont)).Label("Sample value")
+			ui.Button("Add Sample").OnClick(r.addSample)
 		})
 	})
 }
@@ -134,8 +200,9 @@ func (r *Tab) seriesView(c *ui.Context, ro bool) {
 // addSample adds a sample to the series shown.
 func (r *Tab) addSample() {
 	s := &r.series
-	at := cmp.Or(strings.TrimSpace(s.newAt), "*")
-	value := strings.TrimSpace(s.newValue)
+	s.ensure()
+	at := cmp.Or(strings.TrimSpace(s.newAt.Peek()), "*")
+	value := strings.TrimSpace(s.newValue.Peek())
 	if _, err := strconv.ParseFloat(value, 64); err != nil {
 		r.a.ShowError("Not added", fmt.Sprintf("%q is not a number.", value))
 		return
@@ -144,8 +211,9 @@ func (r *Tab) addSample() {
 		r.a.ShowError("Not added", "A sample's time is milliseconds since 1970, or * for now.")
 		return
 	}
-	r.write([]string{"TS.ADD", r.selected, at, value}, func() {
-		s.newAt, s.newValue = "", ""
+	r.write([]string{"TS.ADD", r.selected.Peek(), at, value}, func() {
+		s.newAt.Set("")
+		s.newValue.Set("")
 		r.loadSeries()
 	})
 }

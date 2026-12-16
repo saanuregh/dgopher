@@ -10,6 +10,8 @@ import (
 
 	"dgopher/internal/redact"
 	"dgopher/internal/ui/host"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // modelList is the models an agent offers, as its command line lists
@@ -21,13 +23,28 @@ type modelList struct {
 }
 
 // modelLists are each agent's models, read once, by the agent's name;
-// read and written on the UI thread.
-var modelLists = map[string]*modelList{}
+// read and written on the UI thread. modelsVer notifies reactive views
+// when any list starts loading, finishes, or is forgotten.
+var (
+	modelLists = map[string]*modelList{}
+	modelsVer  = ui.NewSignal[uint64](0)
+)
+
+func bumpModelsVer() { modelsVer.Set(modelsVer.Peek() + 1) }
 
 // listed are the agent's models as read so far, without reading them:
-// listing starts the agent's command line.
+// listing starts the agent's command line. Subscribes to modelsVer and
+// t.provider.
 func (t *Chat) listed() *modelList {
-	if l := modelLists[t.provider]; l != nil {
+	_ = modelsVer.Get()
+	if l := modelLists[t.provider.Get()]; l != nil {
+		return l
+	}
+	return &modelList{}
+}
+
+func (t *Chat) listedPeek() *modelList {
+	if l := modelLists[t.provider.Peek()]; l != nil {
 		return l
 	}
 	return &modelList{}
@@ -36,14 +53,18 @@ func (t *Chat) listed() *modelList {
 // models are the agent's models, read when first asked, as the model
 // menu opens or the session starts: loading until they come.
 func (t *Chat) models() *modelList {
-	if l := modelLists[t.provider]; l != nil {
+	name := t.provider.Peek()
+	if l := modelLists[name]; l != nil {
 		return l
 	}
 	l := &modelList{loading: true}
-	modelLists[t.provider] = l
-	name := t.provider
+	modelLists[name] = l
+	bumpModelsVer()
 	go func() {
-		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, func() { l.loading = false })
+		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, func() {
+			l.loading = false
+			bumpModelsVer()
+		})
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		client, providerName, err := t.agentClient(ctx, name)
@@ -69,13 +90,17 @@ func (t *Chat) models() *modelList {
 			if err != nil {
 				l.err = redact.Secrets(err.Error())
 			}
+			bumpModelsVer()
 		})
 	}()
 	return l
 }
 
 // forgetModels has the agent's models read again.
-func forgetModels(provider string) { delete(modelLists, provider) }
+func forgetModels(provider string) {
+	delete(modelLists, provider)
+	bumpModelsVer()
+}
 
 // modelOf is the model of an ID among those listed, the default's for
 // "", nil for none.
@@ -90,7 +115,14 @@ func (l *modelList) modelOf(id string) *agent.Model {
 
 // efforts are the efforts the chosen model takes, none when unknown.
 func (t *Chat) efforts() []agent.Effort {
-	if m := t.listed().modelOf(t.modelID); m != nil {
+	if m := t.listed().modelOf(t.modelID.Get()); m != nil {
+		return m.Efforts
+	}
+	return nil
+}
+
+func (t *Chat) effortsPeek() []agent.Effort {
+	if m := t.listedPeek().modelOf(t.modelID.Peek()); m != nil {
 		return m.Efforts
 	}
 	return nil
@@ -98,34 +130,38 @@ func (t *Chat) efforts() []agent.Effort {
 
 // modelLabel is the model the chat uses, as its header shows it.
 func (t *Chat) modelLabel() string {
-	if t.modelID == "" {
-		if t.model != "" {
-			return t.model
+	id := t.modelID.Get()
+	if id == "" {
+		if m := t.model.Get(); m != "" {
+			return m
 		}
 		return "Default model"
 	}
-	if m := t.listed().modelOf(t.modelID); m != nil && m.DisplayName != "" {
+	if m := t.listed().modelOf(id); m != nil && m.DisplayName != "" {
 		return m.DisplayName
 	}
-	return t.modelID
+	return id
 }
 
 // chooseModel has the chat use a model, "" for the agent's default, and
 // an effort, from the next request on; the agent keeps both.
 func (t *Chat) chooseModel(id string, effort agent.Effort) {
-	if id == t.modelID && effort == t.effort {
+	curModel, curEffort := t.modelID.Peek(), t.effort.Peek()
+	if id == curModel && effort == curEffort {
 		return
 	}
-	if effort != "" && t.modelID != id {
-		if m := t.listed().modelOf(id); m != nil && !slices.Contains(m.Efforts, effort) {
+	if effort != "" && curModel != id {
+		if m := t.listedPeek().modelOf(id); m != nil && !slices.Contains(m.Efforts, effort) {
 			effort = "" // the model does not take it
 		}
 	}
-	modelChanged, effortChanged := id != t.modelID, effort != t.effort
-	t.modelID, t.effort = id, effort
+	modelChanged, effortChanged := id != curModel, effort != curEffort
+	t.modelID.Set(id)
+	t.effort.Set(effort)
+	provider := t.provider.Peek()
 	s := t.a.Settings()
-	s.ChatModels = setOrDelete(s.ChatModels, t.provider, id)
-	s.ChatEfforts = setOrDelete(s.ChatEfforts, t.provider, string(effort))
+	s.ChatModels = setOrDelete(s.ChatModels, provider, id)
+	s.ChatEfforts = setOrDelete(s.ChatEfforts, provider, string(effort))
 	t.a.SaveSettings()
 	sess, gen := t.sess, t.gen
 	if sess == nil {
@@ -147,7 +183,7 @@ func (t *Chat) chooseModel(id string, effort agent.Effort) {
 				if gen != t.gen || t.closed {
 					return
 				}
-				t.notices = append(t.notices, notice{text: "Not switched: " + redact.Secrets(err.Error()) + ". It takes effect when the chat starts over.", err: true})
+				t.addNotice("Not switched: "+redact.Secrets(err.Error())+". It takes effect when the chat starts over.", true)
 			})
 		}
 	}()

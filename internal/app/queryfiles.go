@@ -125,9 +125,7 @@ func (a *App) SwitchConnection(q *query.Tab, id string) {
 		nq.Path, nq.Saved = q.Path, text
 		g.Tabs.Insert(nq, at, pinned)
 		w.panes.Focus(g)
-		if a.drawing == nil {
-			a.current = w
-		}
+		a.setFocusedWindow(w)
 	})
 }
 
@@ -135,9 +133,13 @@ func (a *App) SwitchConnection(q *query.Tab, id string) {
 // written: as a script, or as a notebook where its header names that
 // view (query.New).
 func (a *App) openFileTab(cn *connection.Conn, database, path, text string) *query.Tab {
+	return a.openFileTabIn(a.focusedWindow(), cn, database, path, text)
+}
+
+func (a *App) openFileTabIn(w *window, cn *connection.Conn, database, path, text string) *query.Tab {
 	q := query.New(a, cn, database, filepath.Base(path), text)
 	q.Path, q.Saved = path, text
-	a.AddTab(q)
+	a.addTabTo(w, q)
 	return q
 }
 
@@ -182,6 +184,10 @@ func (a *App) newNotebook(cn *connection.Conn) {
 // opens an editor on it, which closed with only that removes the file;
 // nil when it could not be written.
 func (a *App) createQueryFile(cn *connection.Conn, folder, database, content string) *query.Tab {
+	return a.createQueryFileIn(a.focusedWindow(), cn, folder, database, content)
+}
+
+func (a *App) createQueryFileIn(w *window, cn *connection.Conn, folder, database, content string) *query.Tab {
 	p := cn.Project
 	dir := queriesSection.path(p, folder)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -211,10 +217,11 @@ func (a *App) createQueryFile(cn *connection.Conn, folder, database, content str
 	if rel, _ := queriesSection.rel(p, path); !slices.Contains(p.Files, rel) {
 		i, _ := slices.BinarySearch(p.Files, rel)
 		p.Files = slices.Insert(slices.Clone(p.Files), i, rel)
+		a.bumpProjects()
 	}
 	a.invalidateBookmarkMissing()
 	a.ScanQueries(p, true)
-	q := a.openFileTab(cn, database, path, content)
+	q := a.openFileTabIn(w, cn, database, path, content)
 	q.Created = content
 	return q
 }
@@ -225,7 +232,11 @@ func (a *App) createQueryFile(cn *connection.Conn, folder, database, content str
 // keeps its file when closed untouched: it may hold the only copy of what
 // the editor had, as when the editor then took its file's text instead.
 func (a *App) duplicateQuery(q *query.Tab) {
-	a.copyQuery(q.Conn, q.Database, q.FileText()) // its header names its view
+	a.duplicateQueryIn(a.focusedWindow(), q)
+}
+
+func (a *App) duplicateQueryIn(w *window, q *query.Tab) {
+	a.copyQueryIn(w, q.Conn, q.Database, q.FileText()) // its header names its view
 }
 
 // duplicateQueryFile opens a copy of a project's query file, as Duplicate
@@ -258,10 +269,14 @@ func (a *App) duplicateQueryFile(p *project.Project, rel string) {
 // copyQuery opens text in a new query file of the connection's project; a
 // text that names no connection takes the line naming cn.
 func (a *App) copyQuery(cn *connection.Conn, database, text string) {
+	a.copyQueryIn(a.focusedWindow(), cn, database, text)
+}
+
+func (a *App) copyQueryIn(w *window, cn *connection.Conn, database, text string) {
 	if project.HeaderConnection(text) == "" {
 		text = connection.HeaderLine(cn) + text
 	}
-	if d := a.createQueryFile(cn, "", database, text); d != nil {
+	if d := a.createQueryFileIn(w, cn, "", database, text); d != nil {
 		d.Created = ""
 	}
 }

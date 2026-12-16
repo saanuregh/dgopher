@@ -85,12 +85,13 @@ func TestIntegrationOracleNumberedBinds(t *testing.T) {
 	optionalserver.SkipUnless(t, "oracle")
 	a, tt, _, q := openEditor(t, oracleEditorConfig, 1000, 700, "SELECT :1 || 'x' AS a, :2 + 1 AS b FROM dual")
 	q.Run(RunStatement)
-	testutil.WaitFor(t, tt, "the question", func() bool { return a.dialogs.params != nil })
-	f := a.dialogs.params
+	testutil.WaitFor(t, tt, "the question", func() bool { return a.dialogs.params.peek() != nil })
+	f := a.dialogs.params.peek()
 	if len(f.fields) != 2 || f.fields[0].key != ":1" || f.fields[1].key != ":2" {
 		t.Fatalf("asked %+v", f.fields)
 	}
-	f.fields[0].value, f.fields[1].value = "ab", "41"
+	f.fields[0].value.Set("ab")
+	f.fields[1].value.Set("41")
 	f.submit()
 	testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running && q.current() != nil })
 	r := q.current()

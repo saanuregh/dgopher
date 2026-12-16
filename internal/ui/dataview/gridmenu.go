@@ -3,6 +3,7 @@ package dataview
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -28,15 +29,18 @@ func (g *Grid) duplicateRow(src *Source, row int, keys map[int]bool) {
 	}
 	g.edits.inserted = append(g.edits.inserted, copyRow)
 	g.invalidateOrder()
-	order := g.ViewOrder(src)
-	g.SelRow = len(order) - 1
+	g.ViewOrder(src)
+	g.selKey.Set(len(src.Rows) + len(g.edits.inserted) - 1)
 	g.selection.Clear()
-	g.List.ScrollToEnd()
+	g.bumpRows()
+	g.bumpEdit()
+	g.ScrollToEnd()
 }
 
 func (g *Grid) setCellDefault(src *Source, row, col int) {
 	if row >= len(src.Rows) {
 		g.edits.inserted[row-len(src.Rows)][col] = unset
+		g.bumpEdit()
 		return
 	}
 	g.setValue(src, row, col, db.Default)
@@ -57,9 +61,10 @@ func (g *Grid) revertCell(src *Source, row, col int) {
 func (g *Grid) forgetCell(src *Source, row, col int) {
 	if row >= len(src.Rows) {
 		g.edits.inserted[row-len(src.Rows)][col] = unset
-		return
+	} else {
+		delete(g.edits.updates[row], col)
 	}
-	delete(g.edits.updates[row], col)
+	g.bumpEdit()
 }
 
 func (g *Grid) forgetRow(src *Source, row int) {
@@ -71,6 +76,8 @@ func (g *Grid) forgetRow(src *Source, row int) {
 		delete(g.edits.deleted, row)
 	}
 	g.invalidateOrder()
+	g.bumpRows()
+	g.bumpEdit()
 }
 
 // editableSelection calls fn on every chosen cell that can be edited,
@@ -129,19 +136,21 @@ func (g *Grid) revertSelectedRows(src *Source) {
 // actions act on the whole selection, which always holds the clicked cell.
 func (g *Grid) editMenu(m *ui.Menu, src *Source, row, col int) {
 	m.Submenu("Edit", func(m *ui.Menu) {
-		if col != wholeRow && m.Item("Edit Cell").Shortcut(0, ui.KeyF2).Chosen() {
-			g.startEdit(src, row, col)
+		if col != wholeRow {
+			m.Item("Edit Cell").Shortcut(0, ui.KeyF2).OnClick(func() {
+				g.startEdit(src, row, col)
+			})
 		}
 		m.Separator()
-		if keymap.Item(m.Item("Add Row"), keymap.AddRow).Chosen() {
+		keymap.Item(m.Item("Add Row"), keymap.AddRow).OnClick(func() {
 			g.addRow(src)
-		}
-		if keymap.Item(m.Item("Duplicate Row"), keymap.DuplicateRow).Chosen() {
+		})
+		keymap.Item(m.Item("Duplicate Row"), keymap.DuplicateRow).OnClick(func() {
 			g.duplicateRow(src, row, g.keyCols)
-		}
-		if m.Item("Delete Row").Shortcut(0, ui.KeyDelete).Chosen() {
+		})
+		m.Item("Delete Row").Shortcut(0, ui.KeyDelete).OnClick(func() {
 			g.deleteSelected(src)
-		}
+		})
 		m.Separator()
 		rows := g.selectedRows(src)
 		cells := len(rows) * len(g.selectedCols(src))
@@ -151,43 +160,45 @@ func (g *Grid) editMenu(m *ui.Menu, src *Source, row, col int) {
 			}
 			return fmt.Sprintf(format, cells)
 		}
-		if m.Item(cellLabel("Set to NULL", "Set %d Cells to NULL")).Chosen() {
+		m.Item(cellLabel("Set to NULL", "Set %d Cells to NULL")).OnClick(func() {
 			g.setSelectedNull(src)
-		}
+		})
 		defaultOK := slices.ContainsFunc(rows, func(r int) bool { return g.defaultAllowed(src, r) })
 		// ⌘⌫ deletes rows here, as on a Mac keyboard without Delete: DEFAULT
 		// has no key of its own.
-		if widgets.MenuItem(m.Item(cellLabel("Set to DEFAULT", "Set %d Cells to DEFAULT")), widgets.When(!defaultOK, "This database only allows DEFAULT on new rows")).Chosen() {
+		widgets.MenuItem(m.Item(cellLabel("Set to DEFAULT", "Set %d Cells to DEFAULT")), widgets.When(!defaultOK, "This database only allows DEFAULT on new rows")).OnClick(func() {
 			g.setSelectedDefault(src)
-		}
+		})
 		m.Separator()
-		if m.Item(cellLabel("Revert Cell", "Revert %d Cells")).Chosen() {
+		m.Item(cellLabel("Revert Cell", "Revert %d Cells")).OnClick(func() {
 			g.revertSelectedCells(src)
-		}
+		})
 		rowLabel := "Revert Row"
 		if len(rows) > 1 {
 			rowLabel = fmt.Sprintf("Revert %d Rows", len(rows))
 		}
-		if m.Item(rowLabel).Chosen() {
+		m.Item(rowLabel).OnClick(func() {
 			g.revertSelectedRows(src)
-		}
+		})
 	})
 }
 
 // headerMenu is the context menu of a column's header.
 func (g *Grid) headerMenu(m *ui.Menu, a Host, src *Source, col int) {
 	name := src.Cols[col].Name
-	if m.Item("Show Card").Chosen() {
-		g.cardHeader, g.headerAsked = col, true
-	}
+	m.Item("Show Card").OnClick(func() {
+		g.showHeaderCard(col)
+	})
 	m.Separator()
-	if keymap.Item(m.Item("Select Column"), keymap.SelectColumn).Chosen() {
-		g.List.SelectColumns(colID(col), colID(col))
-	}
-	if m.Item("Copy Column Name").Chosen() {
+	keymap.Item(m.Item("Select Column"), keymap.SelectColumn).OnClick(func() {
+		if g.table != nil && g.table.Valid() {
+			g.table.SelectColumns(colID(col), colID(col))
+		}
+	})
+	m.Item("Copy Column Name").OnClick(func() {
 		a.WriteClipboard(name)
-	}
-	if m.Item("Copy All Column Names").Chosen() {
+	})
+	m.Item("Copy All Column Names").OnClick(func() {
 		var names []string
 		for i, c := range src.Cols {
 			if !g.hidden[i] {
@@ -195,7 +206,7 @@ func (g *Grid) headerMenu(m *ui.Menu, a Host, src *Source, col int) {
 			}
 		}
 		a.WriteClipboard(strings.Join(names, ", "))
-	}
+	})
 	m.Separator()
 	g.orderMenu(m, col)
 	m.Separator()
@@ -203,56 +214,68 @@ func (g *Grid) headerMenu(m *ui.Menu, a Host, src *Source, col int) {
 	if g.pinned[col] {
 		pin = "Unpin Column"
 	}
-	if m.Item(pin).Chosen() {
+	m.Item(pin).OnClick(func() {
 		if g.pinned == nil {
 			g.pinned = map[int]bool{}
 		}
 		g.pinned[col] = !g.pinned[col]
-	}
-	if m.Item("Fit Width to Values").Chosen() {
+		g.normalizeLayoutOrder(len(src.Cols))
+		g.bumpSchema()
+	})
+	m.Item("Fit Width to Values").OnClick(func() {
 		g.setWidth(col, g.fitWidth(a, src, col))
-	}
-	if m.Item("Fit All Columns to Screen").Chosen() {
+	})
+	m.Item("Fit All Columns to Screen").OnClick(func() {
 		g.fitToScreen(src)
-	}
+	})
 	m.Separator()
-	if m.Item("Hide Column").Chosen() {
-		g.hide(col)
-	}
+	m.Item("Hide Column").OnClick(func() {
+		g.hide(src, col)
+	})
 	if g.valuesMenu != nil {
 		g.valuesMenu(m, col)
 	}
-	if m.Item("Hide Columns with No Data").Chosen() {
+	m.Item("Hide Columns with No Data").OnClick(func() {
 		for i := range src.Cols {
 			if g.columnEmpty(src, i) {
-				g.hide(i)
+				g.hide(src, i)
 			}
 		}
-	}
-	g.showAllMenu(m)
+	})
+	g.showAllMenu(m, src)
 }
 
 // showAllMenu offers to show the hidden columns again.
-func (g *Grid) showAllMenu(m *ui.Menu) {
+func (g *Grid) showAllMenu(m *ui.Menu, src *Source) {
 	n := 0
 	for _, h := range g.hidden {
 		if h {
 			n++
 		}
 	}
-	if widgets.MenuItem(m.Item(fmt.Sprintf("Show All Columns (%d hidden)", n)), widgets.When(n == 0, "No columns are hidden")).Chosen() {
+	widgets.MenuItem(m.Item(fmt.Sprintf("Show All Columns (%d hidden)", n)), widgets.When(n == 0, "No columns are hidden")).OnClick(func() {
 		clear(g.hidden)
-	}
+		g.normalizeLayoutOrder(len(src.Cols))
+		g.bumpSchema()
+	})
 }
 
-func (g *Grid) hide(col int) {
+func (g *Grid) hide(src *Source, col int) {
 	if g.hidden == nil {
 		g.hidden = map[int]bool{}
 	}
 	g.hidden[col] = true
-	if g.selCol == col {
-		g.setCursorCol(0)
+	if g.selColPeek() == col {
+		next := -1
+		for i := range src.Cols {
+			if !g.hidden[i] {
+				next = i
+				break
+			}
+		}
+		g.setCursorCol(next)
 	}
+	g.bumpSchema()
 }
 
 // columnEmpty reports whether a column is NULL in every row read.
@@ -275,10 +298,14 @@ func (g *Grid) fitWidth(a Host, src *Source, col int) float32 {
 }
 
 func (g *Grid) setWidth(col int, w float32) {
-	if g.List.Columns.Widths == nil {
-		g.List.Columns.Widths = map[string]float32{}
+	lay := g.colLayout.Peek()
+	widths := maps.Clone(lay.Widths)
+	if widths == nil {
+		widths = map[string]float32{}
 	}
-	g.List.Columns.Widths[colID(col)] = w
+	widths[colID(col)] = w
+	lay.Widths = widths
+	g.colLayout.Set(lay)
 }
 
 // fitToScreen shares the table's width among its visible columns, as
@@ -297,71 +324,83 @@ func (g *Grid) fitToScreen(src *Source) {
 	if room <= 0 || want <= 0 {
 		return
 	}
-	for _, i := range cols {
-		g.setWidth(i, max(40, widths[i]*room/want))
+	lay := g.colLayout.Peek()
+	next := maps.Clone(lay.Widths)
+	if next == nil {
+		next = map[string]float32{}
 	}
+	for _, i := range cols {
+		next[colID(i)] = max(40, widths[i]*room/want)
+	}
+	lay.Widths = next
+	g.colLayout.Set(lay)
 }
 
 func (g *Grid) cellMenu(m *ui.Menu, a Host, src *Source, row, col int) {
 	if col != wholeRow && g.hasCard(src, row, col) {
-		if m.Item("Show Card").Chosen() {
-			g.cardCell, g.cardAsked = gridCell{row, col}, true
-		}
+		m.Item("Show Card").OnClick(func() {
+			g.showCellCard(row, col)
+		})
 		m.Separator()
 	}
-	if keymap.Item(m.Item("Copy"), keymap.Copy).Chosen() {
+	keymap.Item(m.Item("Copy"), keymap.Copy).OnClick(func() {
 		a.WriteClipboard(g.copySelection(src, export.TSV, false))
-	}
-	if m.Item("Copy with Header").Chosen() {
+	})
+	m.Item("Copy with Header").OnClick(func() {
 		a.WriteClipboard(g.copySelection(src, export.TSV, true))
-	}
-	if keymap.Item(m.Item("Advanced Copy…"), keymap.AdvancedCopy).Chosen() {
+	})
+	keymap.Item(m.Item("Advanced Copy…"), keymap.AdvancedCopy).OnClick(func() {
 		openAdvancedCopy(a, g, src)
-	}
+	})
 	editWhy := cmp.Or(g.readOnly, widgets.When(g.edits == nil, "This result cannot be edited"))
-	if col != wholeRow && keymap.Item(m.Item("Edit Value…"), keymap.EditValue).Chosen() {
-		openValueEditor(a, g, src, row, col)
+	if col != wholeRow {
+		keymap.Item(m.Item("Edit Value…"), keymap.EditValue).OnClick(func() {
+			openValueEditor(a, g, src, row, col)
+		})
 	}
-	if widgets.MenuItem(keymap.Item(m.Item("Paste"), keymap.Paste), editWhy).Chosen() {
+	widgets.MenuItem(keymap.Item(m.Item("Paste"), keymap.Paste), editWhy).OnClick(func() {
 		pasteInto(a, g, src, a.ReadClipboard(), pasteOptions{NullText: "NULL"})
-	}
-	if widgets.MenuItem(keymap.Item(m.Item("Advanced Paste…"), keymap.AdvancedPaste), editWhy).Chosen() {
+	})
+	widgets.MenuItem(keymap.Item(m.Item("Advanced Paste…"), keymap.AdvancedPaste), editWhy).OnClick(func() {
 		openAdvancedPaste(a, g, src)
-	}
+	})
 	m.Submenu("Copy as", func(m *ui.Menu) {
 		for _, f := range []export.Format{export.CSV, export.TSV, export.JSON, export.SQL, export.Markdown} {
-			if m.Item(f.Label()).Chosen() {
+			f := f
+			m.Item(f.Label()).OnClick(func() {
 				a.WriteClipboard(g.copyText(a, src, string(f)))
-			}
+			})
 		}
-		if m.Item("Plain Text Table").Chosen() {
+		m.Item("Plain Text Table").OnClick(func() {
 			a.WriteClipboard(g.copyText(a, src, "text"))
-		}
-		if widgets.MenuItem(m.Item("SQL IN List"), widgets.When(len(g.selectedCols(src)) != 1, "Select cells in a single column")).Chosen() {
+		})
+		widgets.MenuItem(m.Item("SQL IN List"), widgets.When(len(g.selectedCols(src)) != 1, "Select cells in a single column")).OnClick(func() {
 			inList, _ := g.copyInList(src)
 			a.WriteClipboard(inList)
-		}
-		if m.Item("Values List").Chosen() {
+		})
+		m.Item("Values List").OnClick(func() {
 			a.WriteClipboard(g.copyValuesList(src))
-		}
+		})
 	})
 	g.selectMenu(m, src, row, col)
 	m.Submenu("Panels", func(m *ui.Menu) {
 		for i, name := range panelNames {
-			if m.Item(name).Checked(g.ShowValue && g.panel == i).Chosen() {
-				g.ShowValue, g.panel = true, i
-			}
+			i := i
+			m.Item(name).Checked(g.ShowValue.Peek() && g.panel.Peek() == i).OnClick(func() {
+				g.ShowValue.Set(true)
+				g.panel.Set(i)
+			})
 		}
 		m.Separator()
-		if keymap.Item(m.Item("Show Panels").Checked(g.ShowValue), keymap.ValuePanel).Chosen() {
-			g.ShowValue = !g.ShowValue
-		}
+		keymap.Item(m.Item("Show Panels").Checked(g.ShowValue.Peek()), keymap.ValuePanel).OnClick(func() {
+			g.ShowValue.Set(!g.ShowValue.Peek())
+		})
 	})
-	formatMenu(a, m)
+	formatMenu(a, m, g.bumpEdit)
 	g.colorMenu(m, src, row, col)
-	if m.Item("Open in Spreadsheet App").Chosen() {
+	m.Item("Open in Spreadsheet App").OnClick(func() {
 		g.openWith(a, src)
-	}
+	})
 	if col != wholeRow {
 		apply, clearF := g.filterFuncs()
 		m.Separator()

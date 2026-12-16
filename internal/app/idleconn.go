@@ -6,8 +6,6 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // idleConnectionLimit is how long a connection may go unused before it is
@@ -15,25 +13,41 @@ import (
 var idleConnectionLimit = connection.IdleConnectionLimit
 
 // checkIdleConnections disconnects the connections unused past their
-// limit, keeping their editors, and wakes the frame loop when the next
-// one is due. Unused counts from the last time the pool sent something
-// (db.DB.LastUsed), or something held the connection (connectionHeld).
-func (a *App) checkIdleConnections(c *ui.Context) {
+// limit, keeping their editors, and returns how long until the next check
+// is due (0 when none). Unused counts from the last time the pool sent
+// something (db.DB.LastUsed, bridged onto the UI clock), or something
+// held the connection (connectionHeld).
+func (a *App) checkIdleConnections() time.Duration {
+	now := a.Now()
 	next := time.Duration(-1)
 	for _, cn := range a.conns {
 		limit := idleConnectionLimit(&cn.Config)
 		if cn.Status != connection.StatusConnected || limit <= 0 {
 			continue
 		}
+		if cn.HeldAt.IsZero() {
+			cn.HeldAt = now
+		}
 		held := a.connectionHeld(cn)
 		if held {
-			cn.HeldAt = a.now
+			cn.HeldAt = now
 		}
-		last := cn.HeldAt
-		if d := cn.DB(); d != nil && d.LastUsed().After(last) {
-			last = d.LastUsed()
+		// Bridge wall-clock db.DB.LastUsed onto the UI clock so tests using
+		// MyGo's virtual clock never compare epochs across clocks.
+		if d := cn.DB(); d != nil {
+			used := d.LastUsed()
+			prev, seen := a.connLastUsed[cn]
+			if !seen {
+				a.connLastUsed[cn] = used
+			} else if used.After(prev) {
+				a.connLastUsed[cn] = used
+				ago := max(0, time.Since(used))
+				if at := now.Add(-ago); at.After(cn.HeldAt) {
+					cn.HeldAt = at
+				}
+			}
 		}
-		idle := a.now.Sub(last)
+		idle := now.Sub(cn.HeldAt)
 		if idle >= limit {
 			a.disconnectIdle(cn, idle)
 			continue
@@ -48,8 +62,9 @@ func (a *App) checkIdleConnections(c *ui.Context) {
 		}
 	}
 	if next > 0 {
-		c.After(next)
+		return next
 	}
+	return 0
 }
 
 // connectionHeld reports whether something holds a connection now
@@ -80,13 +95,13 @@ func (w connectionWork) loses() bool { return len(w.txs)+len(w.changes)+len(w.ru
 // writes runs as jobs.
 func (a *App) connectionWork(cn *connection.Conn) connectionWork {
 	var w connectionWork
-	if d := a.dialogSlots.copying; d != nil && d.open && (d.from == cn || d.target.conn(a) == cn) {
+	if d := a.dialogSlots.copying.Peek(); d != nil && (d.from == cn || d.target.conn(a) == cn) {
 		w.held = true
 	}
-	if d := a.dialogSlots.rowCompare; d != nil && d.open && (d.from == cn || d.target.conn(a) == cn) {
+	if d := a.dialogSlots.rowCompare.Peek(); d != nil && (d.from == cn || d.target.conn(a) == cn) {
 		w.held = true
 	}
-	if d := a.dialogSlots.importing; d != nil && (d.open || d.running) && d.conn == cn {
+	if d := a.dialogSlots.importing.Peek(); d != nil && d.conn == cn {
 		w.held = true
 	}
 	for _, t := range a.everyTab() {

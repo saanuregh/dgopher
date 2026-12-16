@@ -19,15 +19,15 @@ func TestGenerateScript(t *testing.T) {
 		}
 	}
 	a.openGenerate(cn, "", "main", generateScript)
-	g := a.dialogSlots.generating
-	testutil.WaitFor(t, tt, "the objects", func() bool { return !g.loading && tt.HasText("scratch") })
+	g := a.dialogSlots.generating.Peek()
+	testutil.WaitFor(t, tt, "the objects", func() bool { return !g.loading.Peek() && tt.HasText("scratch") })
 	testutil.Snapshot(t, tt, "generate-script")
-	g.filter = "scr"
+	g.filter.Set("scr")
 	tt.Frame()
 	if err := tt.Click("None"); err != nil {
 		t.Fatal(err)
 	}
-	g.filter = ""
+	g.filter.Set("")
 	if err := tt.Click("Open in Editor"); err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestGenerateScript(t *testing.T) {
 	if strings.Contains(text, "scratch") || strings.Index(text, "CREATE TABLE orders") > strings.Index(text, "CREATE TABLE lines") {
 		t.Fatalf("script:\n%s", text)
 	}
-	if a.dialogSlots.generating != nil {
+	if a.dialogSlots.generating.Peek() != nil {
 		t.Fatal("the dialog stays open")
 	}
 }

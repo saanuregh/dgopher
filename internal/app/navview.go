@@ -8,119 +8,374 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+type navLayoutMode uint8
+
+const (
+	navModeSplit navLayoutMode = iota
+	navModeFilesOnly
+	navModeTreeOnly
+	navModeNoMatch
+)
+
+// trackNavData subscribes the running reactive scope to every signal that can
+// affect the navigator's trees.
+func (a *App) trackNavData() {
+	a.projectsVer.Get()
+	a.connsVer.Get()
+	a.connectVer.Get()
+	for _, cn := range a.conns {
+		a.TrackConn(cn)
+	}
+	a.layout.NavByModified.Get()
+	a.nav.schemasVer.Get()
+	a.nav.docsVer.Get()
+	a.nav.storageVer.Get()
+}
+
+// syncOpenConns connects idle connections newly expanded in the database tree
+// and forgets connections collapsed since the last sync.
+func (a *App) syncOpenConns() {
+	now := map[string]bool{}
+	for _, n := range a.nav.tree.open.PeekKeys() {
+		if n.kind != nodeConn {
+			continue
+		}
+		now[n.conn] = true
+		if a.nav.openConns[n.conn] {
+			continue
+		}
+		if cn := a.connByID(n.conn); cn != nil && cn.Status == connection.StatusIdle {
+			a.nav.openConns[n.conn] = true
+			a.Connect(cn, nil)
+		}
+	}
+	a.nav.openConns = now
+}
+
+// syncNavRows flattens both navigator panes into pane.rows and refreshes
+// a.nav.errors so row builders, reveal, drag, and split sizing read current
+// tree positions.
+func (a *App) syncNavRows() {
+	if a.nav.holds != nil {
+		clear(a.nav.holds)
+	}
+	if a.nav.errors != nil {
+		clear(a.nav.errors)
+	}
+	walkPane := func(pane *navPane, files bool) []flatNavRow {
+		var out []flatNavRow
+		var walk func(items []navNode, depth int)
+		walk = func(items []navNode, depth int) {
+			for _, it := range items {
+				kids := a.navShown(it)
+				out = append(out, flatNavRow{node: it, depth: depth})
+				if kids != nil && pane.open.PeekHas(it) {
+					walk(kids, depth+1)
+				}
+			}
+		}
+		walk(a.navShownRoots(files), 0)
+		return out
+	}
+	if a.nav.tree.setRows(walkPane(&a.nav.tree, false)) {
+		a.nav.notesRead = false
+	}
+	a.nav.files.setRows(walkPane(&a.nav.files, true))
+}
+
 // sidebar builds the navigator.
-func (a *App) sidebar(c *ui.Context) {
-	a.nav.notesRead = false
-	pal := widgets.PaletteOf(c)
-	side := ui.Column(c).FillHeight().Width(a.layout.SidebarWidth).Background(pal.Sidebar)
+func (a *App) sidebar(w *window) {
+	side := ui.Column().Style(s.Height(s.Fill), s.Width(s.Fill), s.Background(widgets.SidebarColor()))
 	a.tourPart(tourSidebar, side)
-	side.Children(func() {
-		defer a.sidebarFoot(c) // under the panes, or what stands for them
-		a.sidebarBar(c)
-		if len(a.projects) == 0 {
-			ui.Column(c).Padding(16).Gap(10).Children(func() {
-				ui.Text(c, "No projects yet. A project is a folder for Git: its connections, without passwords, and its .sql files.").TextColor(pal.Muted)
-				if ui.PrimaryButton(c, "New Project…").Clicked() {
-					a.openNewProject(nil)
-				}
-				if ui.Button(c, "Add Existing Folder…").Clicked() {
-					a.addExistingProject()
-				}
-			})
-			ui.Spacer(c)
+	keymap.ScopeElement(side, keymap.Navigator)
+
+	// Open default headings (Connections, Queries, Bookmarks, Storage) when
+	// projects load or change, outside any owned reactive scope.
+	ui.WatchFunc(func() uint64 {
+		v := a.projectsVer.Get()
+		a.layout.NavClosed.Get()
+		return v
+	}, func(_, _ uint64) {
+		a.syncHeadings()
+	}, nil)
+
+	// Sync filter text into expanded ancestor sets and storage prefix search.
+	ui.Watch(a.nav.filter.Get, func(_, _ string) {
+		a.navFilterSync()
+	})
+
+	// Connect idle connections newly opened in the database tree. Defer to
+	// the end of the turn so callers that expand a node and immediately
+	// start ConnectInline do not trigger an unwanted dialog Connect first.
+	syncOpenPending := false
+	ui.WatchFunc(func() struct{} {
+		a.connsVer.Get()
+		a.nav.tree.open.Len()
+		return struct{}{}
+	}, func(_, _ struct{}) {
+		if syncOpenPending {
 			return
 		}
-		a.navFilterBox(c)
-		a.nav.openConns, a.nav.openConnsNow = a.nav.openConnsNow, map[string]bool{}
-		clear(a.nav.errors)
-		a.navFilterSync()
-		a.followTab()
-		a.openToReveal()
-		roots, files := a.navShownRoots(false), a.navShownRoots(true)
-		// Under a filter a pane without a match does not show, nor the
-		// line between the two: the other has the sidebar.
-		noTree, noFiles := a.nav.needle != "" && len(roots) == 0, a.nav.needle != "" && len(files) == 0
-		panes := a.nav.panes()
-		var trees [2]ui.Element
-		pane := func(i int, roots []navNode, label string) {
-			// The pane worked in has the tint on its chosen row, the
-			// other a faint one: of two rows chosen, one is the current.
-			rows := widgets.ChosenRows
-			if (i == 1) != a.nav.inFiles {
-				rows = widgets.ChosenRowsElsewhere
-			}
-			rows(c, func() {
-				// Rows as dense as DBeaver's navigator: the theme's
-				// spacing sizes them.
-				chosen := c.Theme()
-				dense := *chosen
-				dense.Spacing = navSpacing
-				c.SetTheme(&dense)
-				defer c.SetTheme(chosen)
-				trees[i] = ui.Outline(c, panes[i].tree, roots, a.navShown, func(n navNode) {
-					a.navRow(c, n)
-				}).Fill().PaddingX(6).Label(label)
-			})
+		syncOpenPending = true
+		a.Post(func() {
+			syncOpenPending = false
+			a.syncOpenConns()
+		})
+	}, nil)
+
+	// Reveal the active tab's or bookmark's node, opening its ancestors as
+	// catalog data arrives, then snapshot both panes' flattened rows before
+	// ui.Tree mounts its visible rows.
+	ui.WatchFunc(func() struct{} {
+		a.trackNavData()
+		a.nav.needleSig.Get()
+		a.nav.tree.open.Len()
+		a.nav.files.open.Len()
+		a.revealVer.Get()
+		return struct{}{}
+	}, func(_, _ struct{}) {
+		if a.nav.reveal != nil {
+			a.openToReveal()
 		}
-		if noTree || noFiles {
-			if noTree && noFiles {
-				a.navNoMatch(c)
-			}
-			ui.Column(c).Grow(1).Children(func() {
-				pane(1, files, "Project files")
-				pane(0, roots, "Navigator")
+		a.syncNavRows()
+	}, nil)
+
+	side.Children(func() {
+		a.sidebarBar()
+		ui.Show(func() bool {
+			a.projectsVer.Get()
+			return len(a.projects) == 0
+		}, func() {
+			ui.Column().Style(s.Padding(16), s.Gap(10)).Children(func() {
+				ui.Text("No projects yet. A project is a folder for Git: its connections, without passwords, and its .sql files.").Style(s.TextColor(widgets.MutedColor()))
+				ui.PrimaryButton("New Project…").OnClick(func() {
+					a.openNewProject(nil)
+				})
+				ui.Button("Add Existing Folder…").OnClick(func() {
+					a.addExistingProject()
+				})
 			})
-			trees[0].Hidden(noTree)
-			trees[1].Hidden(noFiles)
-		} else {
-			a.navSplit(c, func() { pane(1, files, "Project files") }, func() { pane(0, roots, "Navigator") })
-			// As much room under the line between the two as over it.
-			trees[0].Padding(navTreeTop, 6, 0, 6)
-		}
+			ui.Spacer()
+		}, func() {
+			a.navFilterBox(w)
+			a.navPanes(w)
+		})
+		a.sidebarFoot() // under the panes, or what stands for them
+	})
+
+	// Post-tree housekeeping: persist closed headings & known databases,
+	// forget gone errors, pick filter match / revealed node, and keep
+	// selection off non-error info notes.
+	ui.WatchFunc(func() struct{} {
+		a.trackNavData()
+		a.nav.tree.rowsVer.Get()
+		a.nav.files.rowsVer.Get()
+		a.nav.tree.sel.Get()
+		a.nav.files.sel.Get()
+		a.nav.tree.open.Len()
+		a.nav.files.open.Len()
+		a.revealVer.Get()
+		return struct{}{}
+	}, func(_, _ struct{}) {
 		a.keepClosedHeadings()
 		a.keepKnownDatabases()
-		a.nav.hasKeys = trees[0].FocusWithin() || trees[1].FocusWithin()
-		if in := trees[1].FocusWithin(); (in || trees[0].FocusWithin()) && in != a.nav.inFiles {
-			a.nav.inFiles = in
-			c.Invalidate() // the panes' tints are of the pane worked in
-		}
-		a.navPickMatch()
 		a.forgetGoneErrors()
-		a.chooseRevealed(c)
-		for i, pn := range panes {
-			a.skipNotes(c, pn)
-			if n, ok := pn.chosen(); ok && trees[i].Submitted() {
-				a.activate(n)
-			}
-			a.nodeKeys(c, pn)
+		a.navPickMatch()
+		a.chooseRevealed()
+		if a.nav.inFilesSig.Peek() != a.nav.inFiles {
+			a.nav.inFilesSig.Set(a.nav.inFiles)
 		}
-		for i, want := range [2]host.FocusTarget{host.FocusNav, host.FocusNavFiles} {
-			if a.current.focusWant != want {
-				continue
-			}
-			if *panes[i].row < 0 && panes[i].tree.Rows() > 0 {
-				*panes[i].row = 0
-			}
-			if panes[i].tree.List.Focus(c) {
-				a.current.focusWant = host.FocusNone
-			}
+		for _, pane := range a.nav.panes() {
+			a.skipNotes(pane)
 		}
-		if n, ok := panes[0].chosen(); ok && keymap.ListPressed(c, &a.nav.tree.List, keymap.NavigatorRefresh) {
-			if cn := a.connByID(n.conn); cn != nil {
-				a.refresh(cn)
-			}
+	}, nil)
+}
+
+func (a *App) navPanes(w *window) {
+	mode := func() navLayoutMode {
+		a.trackNavData()
+		needle := a.nav.needleSig.Get()
+		if needle == "" {
+			return navModeSplit
 		}
-		// On a table: a new editor with its rows, the quickest look.
-		if n, ok := panes[0].chosen(); ok && n.kind == nodeObject && keymap.ListPressed(c, &a.nav.tree.List, keymap.NavigatorSelect) {
-			if cn, obj, ok := a.object(n); ok {
-				c.DisableAnimations() // by a key: the tab is there at once
-				a.NewQueryTab(cn, n.database, db.LimitSQL(cn.Config.Engine, "SELECT *\nFROM "+db.QualifiedName(cn.DB().Dialect, obj.Schema, obj.Name), "\n", 100)+";\n")
-			}
+		noTree := len(a.navShownRoots(false)) == 0
+		noFiles := len(a.navShownRoots(true)) == 0
+		switch {
+		case noTree && noFiles:
+			return navModeNoMatch
+		case noTree:
+			return navModeFilesOnly
+		case noFiles:
+			return navModeTreeOnly
+		default:
+			return navModeSplit
+		}
+	}
+	ui.DynamicOn(mode, func(m navLayoutMode) {
+		switch m {
+		case navModeNoMatch:
+			a.navNoMatch()
+			ui.Spacer()
+		case navModeFilesOnly:
+			ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+				a.mountNavPane(w, 1, "Project files", false)
+			})
+		case navModeTreeOnly:
+			ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+				a.mountNavPane(w, 0, "Navigator", false)
+			})
+		default:
+			a.navSplit(
+				func() { a.mountNavPane(w, 1, "Project files", false) },
+				func() { a.mountNavPane(w, 0, "Navigator", true) },
+			)
 		}
 	})
+}
+
+func (a *App) mountNavPane(w *window, i int, label string, splitBelow bool) {
+	c := ui.Current()
+	files := i == 1
+	pane := a.nav.panes()[i]
+	padTop := float32(0)
+	if splitBelow {
+		// As much room under the line between the two as over it.
+		padTop = navTreeTop
+	}
+	// The pane worked in has the tint on its chosen row, the other a faint
+	// one: of two rows chosen, one is the current. Rows are as dense as
+	// DBeaver's navigator via navSpacing.
+	ui.Themed(func() *ui.Theme {
+		prev := c.Theme()
+		t := *prev
+		t.Spacing = navSpacing
+		if files == a.nav.inFilesSig.Get() {
+			if prev.Dark {
+				t.Accent = prev.Accent.Alpha(0.24)
+				t.InactiveAccent = prev.Text.Alpha(0.24)
+			} else {
+				t.Accent = prev.Accent.Alpha(0.14)
+				t.InactiveAccent = prev.Text.Alpha(0.14)
+			}
+			t.AccentText = prev.Text
+		} else {
+			faint := prev.Text.Alpha(0.05)
+			if prev.Dark {
+				faint = prev.Text.Alpha(0.07)
+			}
+			t.Accent, t.AccentText, t.InactiveAccent = faint, prev.Text, faint
+		}
+		return &t
+	}).Style(s.Background(s.Transparent), s.Grow(1), s.MinHeight(0)).Children(func() {
+		roots := func() []navNode {
+			a.trackNavData()
+			a.nav.needleSig.Get()
+			if a.nav.holds != nil {
+				clear(a.nav.holds)
+			}
+			return a.navShownRoots(files)
+		}
+		tree := ui.Tree(roots, func(n navNode) navNode { return n }, a.navShown, func(n navNode, r ui.TreeRow) {
+			a.navRow(n, r, files)
+		}).Expanded(pane.open).Select(pane.sel).
+			Prefix(func(ui.TreeRow) {}).
+			OnActivate(func(n navNode) { a.activate(n) }).
+			Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(padTop, 6, 0, 6)).
+			Label(label)
+		if files {
+			tree.DragRows(func(rows []int) any {
+				if len(rows) != 1 || rows[0] < 0 || rows[0] >= a.nav.files.Rows() {
+					return nil
+				}
+				return a.fileDragNode(a.nav.files.Item(rows[0]))
+			})
+		} else {
+			tree.DragRows(a.navDragRows)
+		}
+		pane.tree = tree
+		ui.Watch(tree.FocusWithin, func(in, _ bool) {
+			if files {
+				a.nav.filesFocused = in
+			} else {
+				a.nav.treeFocused = in
+			}
+			a.nav.hasKeys = a.nav.treeFocused || a.nav.filesFocused
+			if in {
+				a.nav.setInFiles(files)
+			}
+		})
+		ui.OnCleanup(func() {
+			if pane.tree == tree {
+				pane.tree = nil
+			}
+			if files {
+				a.nav.filesFocused = false
+			} else {
+				a.nav.treeFocused = false
+			}
+			a.nav.hasKeys = a.nav.treeFocused || a.nav.filesFocused
+		})
+		target := [2]host.FocusTarget{host.FocusNav, host.FocusNavFiles}[i]
+		host.OnFocusTarget(a, target, func() bool {
+			if _, ok := pane.chosen(); !ok && pane.Rows() > 0 {
+				pane.selectIndex(0)
+			}
+			tree.Focus()
+			return true
+		})
+		a.registerNavKeys(w, tree, pane, files)
+	})
+}
+
+func (a *App) registerNavKeys(w *window, tree *ui.TreeElement[navNode, navNode], pane *navPane, files bool) {
+	el := tree.Element
+	if files {
+		el.OnKey(func(ev ui.KeyEvent) bool {
+			if ev.Mods == 0 && ev.Key == ui.KeyEscape {
+				if n, ok := pane.chosen(); ok {
+					if p := a.projectByDir(n.projectDir); p != nil {
+						return a.storageStopListing(p, n)
+					}
+				}
+			}
+			return false
+		})
+	}
+	for _, cmd := range []string{
+		keymap.NavigatorBookmark,
+		keymap.NavigatorStructure,
+		keymap.NavigatorDrop,
+		keymap.NavigatorRename,
+		keymap.NavigatorCopyName,
+		keymap.NavigatorInsert,
+		keymap.NavigatorRefresh,
+	} {
+		cmd := cmd
+		keymap.OnElement(el, cmd, func() {
+			if !a.nodeKey(cmd, pane) && !files && cmd == keymap.NavigatorRefresh {
+				if n, ok := pane.chosen(); ok {
+					if cn := a.connByID(n.conn); cn != nil {
+						a.refresh(cn)
+					}
+				}
+			}
+		})
+	}
+	if !files {
+		// On a table: a new editor with its rows, the quickest look.
+		keymap.OnElement(el, keymap.NavigatorSelect, func() {
+			if n, ok := pane.chosen(); ok && n.kind == nodeObject {
+				if cn, obj, ok := a.object(n); ok {
+					w.disableAnimations() // by a key: the tab is there at once
+					a.NewQueryTab(cn, n.database, db.LimitSQL(cn.Config.Engine, "SELECT *\nFROM "+db.QualifiedName(cn.DB().Dialect, obj.Schema, obj.Name), "\n", 100)+";\n")
+				}
+			}
+		})
+	}
 }
 
 // navSplit lays the navigator's two panes out: the projects' files above,
@@ -132,32 +387,80 @@ func (a *App) sidebar(c *ui.Context) {
 // rows, so that the tree follows them at once, up to the height dragged:
 // until one is, up to what the tree does not need, two fifths of the
 // sidebar at least.
-func (a *App) navSplit(c *ui.Context, files, tree func()) {
-	// The rows are counted as the panes build: as last drawn here, and
-	// drawn again when a count turns out another.
-	fileRows, treeRows := a.nav.files.tree.Rows(), a.nav.tree.Rows()
+func (a *App) navSplit(files, tree func()) {
 	paneH := func(rows int) float32 { return float32(max(rows, 1))*navRowHeight + navPaneChrome }
-	need, treeNeed := paneH(fileRows), paneH(treeRows)+navTreeTop
-	limit := a.layout.NavFilesHeight
-	if a.nav.sideH > 0 {
-		if limit == 0 {
-			limit = max(0.4*a.nav.sideH, a.nav.sideH-treeNeed)
+	ui.Watch(func() float32 {
+		a.nav.files.rowsVer.Get()
+		a.nav.tree.rowsVer.Get()
+		sideH := a.nav.sideH.Get()
+		limit := a.layout.NavFilesHeight.Get()
+		need, treeNeed := paneH(a.nav.files.Rows()), paneH(a.nav.tree.Rows())+navTreeTop
+		if sideH > 0 {
+			if limit == 0 {
+				limit = max(0.4*sideH, sideH-treeNeed)
+			}
+			// The tree keeps its least height, or its rows when they are fewer.
+			limit = min(limit, sideH-min(navTreeMinHeight, treeNeed))
 		}
-		// The tree keeps its least height, or its rows when they are fewer.
-		limit = min(limit, a.nav.sideH-min(navTreeMinHeight, treeNeed))
-	}
-	above := need
-	if limit > 0 {
-		above = min(need, limit)
-	}
-	split := ui.SplitVertical(c, &above, files, tree).
-		Grow(1).Draw(func(_ *ui.Painter, r ui.Rect) { a.nav.sideH = r.H })
-	if a.nav.files.tree.Rows() != fileRows || a.nav.tree.Rows() != treeRows {
-		c.Invalidate()
-	}
-	if split.Changed() {
-		a.layout.NavFilesHeight = max(navFilesMinHeight, above)
-	}
+		above := need
+		if limit > 0 {
+			above = min(need, limit)
+		}
+		return above
+	}, func(above, _ float32) {
+		a.nav.above.Set(above)
+	})
+	// Custom vertical split rather than ui.SplitVertical so a collapsed single
+	// heading row (30 DIPs) is not clamped up to ui.SplitVertical's 40 DIP min.
+	box := ui.Column().Style(s.Grow(1), s.MinHeight(0))
+	box.Draw(func(_ *ui.Painter, r ui.Rect) {
+		if r.H > 0 && r.H != a.nav.sideH.Peek() {
+			h := r.H
+			a.Post(func() { a.nav.sideH.Set(h) })
+		}
+	})
+	box.Children(func() {
+		ui.Column().Style(s.Height(a.nav.above.Get), s.NoShrink(true), s.MinHeight(0)).Children(files)
+		var dragStartY, dragStartH float32
+		dragging := ui.NewSignal(false)
+		div := ui.Box().Role(ui.RoleSeparator).Label("Divider").Style(
+			s.Height(1),
+			s.Width(s.Fill),
+			s.NoShrink(true),
+			s.Cursor(s.CursorResizeNS),
+			s.Background(func() s.Color {
+				if dragging.Get() {
+					return s.Palette.Accent
+				}
+				return s.Palette.Border
+			}),
+			s.Hover(s.Background(s.Palette.Accent)),
+		)
+		div.OnPointer(func(ev ui.PointerEvent) {
+			if ev.Button != 0 {
+				return
+			}
+			switch ev.Kind {
+			case ui.PointerPress:
+				dragging.Set(true)
+				dragStartY = ev.Window.Y
+				dragStartH = a.nav.above.Peek()
+			case ui.PointerMove:
+				if !dragging.Peek() {
+					return
+				}
+				next := max(navFilesMinHeight, dragStartH+(ev.Window.Y-dragStartY))
+				if sideH := a.nav.sideH.Peek(); sideH > 0 {
+					treeNeed := paneH(a.nav.tree.Rows()) + navTreeTop
+					next = min(next, sideH-min(navTreeMinHeight, treeNeed))
+				}
+				a.layout.NavFilesHeight.Set(max(navFilesMinHeight, next))
+			case ui.PointerRelease, ui.PointerCancel:
+				dragging.Set(false)
+			}
+		})
+		ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(tree)
+	})
 }
 
 // The heights of the navigator's panes: the least a drag leaves each, a
@@ -172,73 +475,81 @@ const (
 	navTreeTop        = 5
 )
 
-// nodeKeys handles the keys of the node chosen in the navigator, as its
-// menu's items: a table's, a connection's, or a project file's.
-func (a *App) nodeKeys(c *ui.Context, pane navPane) {
-	l := &pane.tree.List
+// nodeKey handles a navigator keymap command on the node chosen in pane,
+// as its menu's items: a table's, a connection's, or a project file's.
+func (a *App) nodeKey(cmd string, pane *navPane) bool {
 	n, ok := pane.chosen()
 	if !ok {
-		return
+		return false
 	}
-	if keymap.ListPressed(c, l, keymap.NavigatorBookmark) {
+	if cmd == keymap.NavigatorBookmark {
 		a.toggleBookmark(n)
-		return
+		return true
 	}
 	if n.kind == nodeConn {
 		// As DBeaver: F4 edits a connection, Delete deletes it once agreed.
 		if cn := a.connByID(n.conn); cn != nil {
-			switch {
-			case keymap.ListPressed(c, l, keymap.NavigatorStructure):
+			switch cmd {
+			case keymap.NavigatorStructure:
 				a.openConnForm(cn)
-			case keymap.ListPressed(c, l, keymap.NavigatorDrop):
+				return true
+			case keymap.NavigatorDrop:
 				a.askDeleteConn(cn)
+				return true
 			}
 		}
-		return
+		return false
 	}
 	if p := a.projectByDir(n.projectDir); p != nil {
 		switch n.kind {
 		case nodeConnFolder:
-			a.connFolderKeys(c, l, p, n)
-			return
+			return a.connFolderKey(cmd, p, n)
 		case nodeFileFolder:
-			a.fileFolderKeys(c, l, p, n)
-			return
+			return a.fileFolderKey(cmd, p, n)
 		case nodeBookmark:
-			a.bookmarkKeys(c, l, p, n)
-			return
+			return a.bookmarkKey(cmd, p, n)
 		case nodeCredential, nodeBucketFolder, nodeBucketFile:
-			a.storageKeys(c, l, p, n)
-			return
+			return a.storageKey(cmd, p, n)
 		}
 		if rename, del := a.fileActions(p, n); rename != nil {
-			switch {
-			case keymap.ListPressed(c, l, keymap.NavigatorRename):
+			switch cmd {
+			case keymap.NavigatorRename:
 				rename()
-			case keymap.ListPressed(c, l, keymap.NavigatorDrop):
+				return true
+			case keymap.NavigatorDrop:
 				del()
+				return true
 			}
 		}
-		return
+		return false
 	}
 	if n.kind != nodeObject {
-		return
+		return false
 	}
 	cn, obj, ok := a.object(n)
 	if !ok {
-		return
+		return false
 	}
 	quoted := db.QualifiedName(cn.DB().Dialect, obj.Schema, obj.Name)
-	switch {
-	case keymap.ListPressed(c, l, keymap.NavigatorCopyName):
+	switch cmd {
+	case keymap.NavigatorCopyName:
 		a.WriteClipboard(quoted)
-	case keymap.ListPressed(c, l, keymap.NavigatorRename) && renamable(cn, obj) && !cn.Config.ReadOnly:
-		a.renameObject(cn, n.database, obj)
-	case keymap.ListPressed(c, l, keymap.NavigatorStructure):
+		return true
+	case keymap.NavigatorRename:
+		if renamable(cn, obj) && !cn.Config.ReadOnly {
+			a.renameObject(cn, n.database, obj)
+			return true
+		}
+	case keymap.NavigatorStructure:
 		a.OpenTable(cn, n.database, obj, dataview.PageStructure)
-	case keymap.ListPressed(c, l, keymap.NavigatorDrop) && obj.Kind == db.KindTable:
-		a.NewQueryTab(cn, n.database, "DROP TABLE "+quoted+";\n")
+		return true
+	case keymap.NavigatorDrop:
+		if obj.Kind == db.KindTable {
+			a.NewQueryTab(cn, n.database, "DROP TABLE "+quoted+";\n")
+			return true
+		}
 	}
+	return false
 }
 
 // renamable reports whether the app can rename an object on its engine.
@@ -252,105 +563,4 @@ func (a *App) renameObject(cn *connection.Conn, database string, obj db.Object) 
 	a.askRenameInDatabase(cn, database, obj.Name, func(name string) (string, error) {
 		return db.RenameObjectSQL(cn.DB().Dialect, obj, name)
 	})
-}
-
-// activate does what a double click on a node does.
-func (a *App) activate(n navNode) {
-	if e, ok := a.nav.errors[n]; ok {
-		a.showNavError(e)
-		return
-	}
-	if cn := a.failedConn(n); cn != nil {
-		a.showConnError(cn)
-		return
-	}
-	switch n.kind {
-	case nodeProject, nodeConnections, nodeConnFolder, nodeQueries, nodeDashboards, nodeModels, nodeFileFolder, nodeBookmarks:
-		if a.nav.isOpen(n) {
-			a.nav.collapse(n)
-		} else {
-			a.nav.expand(n)
-		}
-		return
-	case nodeStorage, nodeCredential, nodeBucketFolder, nodeBucketFile:
-		a.activateStorage(n)
-		return
-	case nodeBookmark:
-		if p := a.projectByDir(n.projectDir); p != nil {
-			if b, ok := a.bookmark(p, n); ok {
-				a.openBookmark(p, b)
-			}
-		}
-		return
-	case nodeQueryFile, nodeDashboard, nodeModel:
-		p := a.projectByDir(n.projectDir)
-		switch {
-		case p == nil:
-		case n.kind == nodeQueryFile:
-			a.openQueryFile(p, n.name, nil)
-		case n.kind == nodeDashboard:
-			a.openDashboard(p, filePath(p, n))
-		default:
-			a.openModel(p, filePath(p, n))
-		}
-		return
-	}
-	cn := a.connByID(n.conn)
-	if cn == nil {
-		return
-	}
-	switch n.kind {
-	case nodeConn:
-		a.activateConnection(cn, n)
-	case nodeObject:
-		if cn, obj, ok := a.object(n); ok {
-			a.OpenTable(cn, n.database, obj, dataview.PageData)
-		}
-	case nodeItem:
-		if cn, it, ok := a.item(n); ok {
-			a.openItem(cn, n.database, it)
-		}
-	case nodeDocCollection:
-		a.openMongoCollection(cn, n.database, n.name)
-	case nodeDatabase, nodeSchema, nodeFolder, nodeDocDatabase, nodeDocFolder:
-		if a.nav.isOpen(n) {
-			a.nav.collapse(n)
-		} else {
-			a.nav.expand(n)
-		}
-	}
-}
-
-// activateConnection opens a connection's node: the key browser for a
-// key-value engine, which has no tree of schemas, the console for a
-// document engine, and otherwise connects and expands the node.
-func (a *App) activateConnection(cn *connection.Conn, n navNode) {
-	switch {
-	case cn.Config.Engine.IsKeyValue():
-		a.openRedis(cn)
-		return
-	case cn.Config.Engine.IsDocument():
-		a.openMongoConsole(cn, "")
-		return
-	}
-	a.connectNode(cn, n)
-}
-
-// connectNode connects cn, opening its node n and then where it starts.
-func (a *App) connectNode(cn *connection.Conn, n navNode) {
-	a.nav.expand(n)
-	a.Connect(cn, func() { a.expandDefaults(cn) })
-}
-
-// expandDefaults opens the database and schema the connection starts in.
-func (a *App) expandDefaults(cn *connection.Conn) {
-	a.nav.expand(navNode{kind: nodeConn, conn: cn.Config.ID})
-	if cn.DefaultSchema == "" && cn.Schemas[""] == nil {
-		cn.ExpandWhenLoaded = true // once the schemas arrive
-		return
-	}
-	if cn.DefaultSchema != "" {
-		a.nav.expand(navNode{kind: nodeSchema, conn: cn.Config.ID, schema: cn.DefaultSchema})
-		a.nav.expand(navNode{kind: nodeFolder, conn: cn.Config.ID, schema: cn.DefaultSchema})
-	}
 }

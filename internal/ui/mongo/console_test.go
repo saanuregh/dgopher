@@ -17,7 +17,6 @@ import (
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dataview/dataviewtest"
 
-	"github.com/egoist/mygo/ui"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	mongodrv "go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -46,7 +45,7 @@ func TestConsoleRunLinesFollowTheText(t *testing.T) {
 	h := testHost{dataviewtest.NewFakeHost(t)}
 	con := NewConsole(h, h.AddConn(offlineConfig(t)), "shop")
 	h.AddTab(con)
-	tt := ui.NewTester(h.View, 1200, 760)
+	tt := testutil.NewTester(t, h.View, 1200, 760)
 	con.Editor.SetText("db.a.find()\n\ndb.b.find()")
 	tt.Frame()
 	if !slices.Equal(con.Editor.RunLines, []int{0, 2}) {
@@ -212,7 +211,7 @@ func TestMongoUIRedactsTooltipAndErrors(t *testing.T) {
 
 	con := NewConsole(h, cn, "shop")
 	h.AddTab(con)
-	tt := ui.NewTester(h.View, 1200, 760)
+	tt := testutil.NewTester(t, h.View, 1200, 760)
 
 	// 1. Pill tooltip must redact passwords in res.op.Text.
 	op, err := mongosh.Parse(`db.users.find({ password: "` + secret + `" })`)
@@ -220,10 +219,13 @@ func TestMongoUIRedactsTooltipAndErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := &consoleResult{op: op, database: "shop", docs: []bson.Raw{}, done: true, view: newDocView()}
+	res.syncView()
 	con.results = []*consoleResult{res}
 	con.shown = 0
+	con.bumpResults()
+	con.bump()
 	tt.Frame()
-	if info, ok := tt.Access(res.title()); !ok {
+	if info, ok := tt.AccessNamed(res.title()); !ok {
 		t.Fatalf("result pill %q not found", res.title())
 	} else if strings.Contains(info.Description, secret) || !strings.Contains(info.Description, "•••") {
 		t.Errorf("pill tooltip leaked secret: %q", info.Description)
@@ -253,6 +255,8 @@ func TestMongoUIRedactsTooltipAndErrors(t *testing.T) {
 	if got := h.Confirm.Notes[len(h.Confirm.Notes)-1]; strings.Contains(got, secret) || !strings.Contains(got, "•••") {
 		t.Errorf("countThenAsk note leaked secret: %q", got)
 	}
+	h.Confirm.Answered = true
+	h.Confirm.Open.Set(false)
 	h.Confirm = nil
 	con.running = false
 	cn.Config.Env = db.Development
@@ -310,7 +314,7 @@ func TestCountThenAskNilDocAndCancel(t *testing.T) {
 	cn := h.AddConn(cfg)
 	con := NewConsole(h, cn, "shop")
 	h.AddTab(con)
-	tt := ui.NewTester(h.View, 1200, 760)
+	tt := testutil.NewTester(t, h.View, 1200, 760)
 
 	con.running = true
 	con.runGen++

@@ -1,60 +1,87 @@
 package dataview
 
-import (
-	"github.com/egoist/mygo/ui"
-)
+import "github.com/egoist/mygo/ui"
 
-// DialogsView draws the data view's open dialogs, but for the export
-// dialog, which the app draws under its own.
-func DialogsView(a Host, c *ui.Context) {
-	d := a.Dialogs()
-	if d.clip != nil {
-		clipView(a, c)
+// dialogSlot holds an optional open dialog pointer backed by a lazy signal so
+// Dialogs works from its zero value before a window mounts.
+type dialogSlot[T any] struct {
+	cur *T
+	sig *ui.Signal[*T]
+}
+
+func (s *dialogSlot[T]) ensure() *ui.Signal[*T] {
+	if s.sig == nil {
+		s.sig = ui.NewSignal(s.cur)
 	}
-	if d.sqlShown != nil {
-		sqlDialogView(a, c)
+	return s.sig
+}
+
+func (s *dialogSlot[T]) get() *T {
+	return s.ensure().Get()
+}
+
+func (s *dialogSlot[T]) peek() *T {
+	if s.sig != nil {
+		return s.sig.Peek()
 	}
-	if d.valueEdit != nil {
-		valueEditorView(a, c)
-	}
-	if d.goTo != nil {
-		goToView(a, c)
-	}
-	if d.filterPrompt != nil {
-		filterPromptView(a, c)
-	}
-	if d.distinct != nil {
-		distinctView(a, c)
-	}
-	if d.keyForm != nil {
-		keyFormView(a, c)
-	}
-	if d.refPicker != nil {
-		refPickerView(a, c)
+	return s.cur
+}
+
+func (s *dialogSlot[T]) set(v *T) {
+	s.cur = v
+	if s.sig != nil {
+		s.sig.Set(v)
 	}
 }
 
-// dropClosed clears a dialog's slot once the dialog d in it has closed.
-func dropClosed[T any](slot **T, d *T, open bool) {
-	if !open && *slot == d {
-		*slot = nil
-	}
+// mountSlot mounts a dialog slot reactively and clears it once its open signal
+// settles false (after any DismissGuard registered inside view has run).
+func mountSlot[T any](slot *dialogSlot[T], openOf func(*T) *ui.Signal[bool], view func(*T), onClose func(*T)) {
+	ui.DynamicOn(slot.get, func(v *T) {
+		if v == nil {
+			return
+		}
+		view(v)
+		open := openOf(v)
+		ui.Watch(open.Get, func(on, _ bool) {
+			if !on && !open.Peek() && slot.peek() == v {
+				if onClose != nil {
+					onClose(v)
+				}
+				slot.set(nil)
+			}
+		})
+	})
+}
+
+// DialogsView mounts the data view's open dialogs, but for the export
+// dialog, which the app mounts under its own.
+func DialogsView(a Host) {
+	d := a.Dialogs()
+	mountSlot(&d.clip, func(f *clipForm) *ui.Signal[bool] { return f.open }, func(f *clipForm) { clipView(a, f) }, nil)
+	mountSlot(&d.sqlShown, func(s *sqlDialog) *ui.Signal[bool] { return s.open }, func(s *sqlDialog) { sqlDialogView(a, s) }, nil)
+	mountSlot(&d.valueEdit, func(e *valueEditor) *ui.Signal[bool] { return e.open }, func(e *valueEditor) { valueEditorView(a, e) }, nil)
+	mountSlot(&d.goTo, func(f *goToForm) *ui.Signal[bool] { return f.open }, func(f *goToForm) { goToView(a, f) }, nil)
+	mountSlot(&d.filterPrompt, func(f *filterPrompt) *ui.Signal[bool] { return f.open }, func(f *filterPrompt) { filterPromptView(a, f) }, nil)
+	mountSlot(&d.distinct, func(f *distinctForm) *ui.Signal[bool] { return f.open }, func(f *distinctForm) { distinctView(a, f) }, nil)
+	mountSlot(&d.keyForm, func(f *keyForm) *ui.Signal[bool] { return f.open }, func(f *keyForm) { keyFormView(a, f) }, nil)
+	mountSlot(&d.refPicker, func(p *refPicker) *ui.Signal[bool] { return p.open }, func(p *refPicker) { refPickerView(a, p) }, nil)
 }
 
 // ExportOpen reports whether the export dialog is open.
-func ExportOpen(a Host) bool { return a.Dialogs().export != nil }
+func ExportOpen(a Host) bool { return a.Dialogs().export.get() != nil }
 
 // Dialogs are the data view's dialogs, one of each at a time.
 type Dialogs struct {
-	export       *exportState
-	clip         *clipForm
-	sqlShown     *sqlDialog
-	valueEdit    *valueEditor
-	goTo         *goToForm
-	filterPrompt *filterPrompt
-	distinct     *distinctForm
-	keyForm      *keyForm
-	refPicker    *refPicker
+	export       dialogSlot[exportState]
+	clip         dialogSlot[clipForm]
+	sqlShown     dialogSlot[sqlDialog]
+	valueEdit    dialogSlot[valueEditor]
+	goTo         dialogSlot[goToForm]
+	filterPrompt dialogSlot[filterPrompt]
+	distinct     dialogSlot[distinctForm]
+	keyForm      dialogSlot[keyForm]
+	refPicker    dialogSlot[refPicker]
 	// pinned are the rows kept to compare another result with.
 	pinned *rowSnapshot
 }

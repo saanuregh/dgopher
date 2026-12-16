@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 )
@@ -58,35 +59,54 @@ type Flash struct{ at time.Time }
 // Start has it show from now.
 func (f *Flash) Start(now time.Time) { f.at = now }
 
-// Strength is how much it glows now, 0 before it started, once done, or
-// with less motion asked; it keeps frames coming while it shows.
-func (f *Flash) Strength(c *ui.Context) float32 {
-	if f.at.IsZero() || c.Preferences().ReduceMotion {
-		return 0
+// Active reports whether the flash has not finished yet.
+func (f *Flash) Active() bool { return !f.at.IsZero() }
+
+// StrengthAt computes how much f glows at now (0 before Start, once done, or
+// under reduced motion) and whether the animation is still active.
+func (f *Flash) StrengthAt(now time.Time, reduceMotion bool) (float32, bool) {
+	if f.at.IsZero() || reduceMotion {
+		return 0, false
 	}
-	t := c.Now().Sub(f.at)
+	t := now.Sub(f.at)
 	if t < 0 {
-		return 0
+		return 0, true
 	}
 	if t >= flashTime {
 		f.at = time.Time{}
-		return 0
+		return 0, false
 	}
-	c.AnimationFrame()
 	x := float32(t) / float32(flashTime)
 	if x < 0.12 {
-		return x / 0.12
+		return x / 0.12, true
 	}
-	return 1 - (x-0.12)/0.88
+	return 1 - (x-0.12)/0.88, true
+}
+
+// Paint returns f's current strength during Draw and requests the next paint
+// frame while the flash is still active.
+func (f *Flash) Paint(p *ui.Painter) float32 {
+	strength, active := f.StrengthAt(p.Now(), p.Preferences().ReduceMotion)
+	if active {
+		p.RepaintNext()
+	}
+	return strength
+}
+
+// Strength returns f's strength at the current window clock.
+func (f *Flash) Strength() float32 {
+	c := ui.Current()
+	strength, _ := f.StrengthAt(c.Now(), c.Preferences().ReduceMotion)
+	return strength
 }
 
 // GlowLine draws in r, a thin line, the glow's colors with light
 // sweeping along them as t, in seconds, goes on: work going on in one
 // place, as a notebook's running cell. Without a GPU, a plain line of the
 // accent.
-func GlowLine(c *ui.Context, p *ui.Painter, r ui.Rect, t float32) {
+func GlowLine(p *ui.Painter, r ui.Rect, t float32) {
 	if !Accelerated(p) {
-		p.Fill(r, c.Theme().Accent, 0)
+		p.Fill(r, s.Palette.Accent, 0)
 		return
 	}
 	sweepShader.Draw(p, r, shader.Options{Values: sweepValues.Float(sweepTime, t)})
@@ -94,9 +114,14 @@ func GlowLine(c *ui.Context, p *ui.Painter, r ui.Rect, t float32) {
 
 // LandedTint is the color behind lines that just came, as the AI chat's
 // SQL, at full strength: the glow's violet, faint.
-var LandedTint = ui.RGBA(139, 92, 246, 0.16)
+var LandedTint = s.RGBA(139, 92, 246, 0.16)
 
 // GlowTime is the glow's clock, in seconds, which moves its colors.
-func GlowTime(c *ui.Context) float32 {
-	return float32(c.Now().UnixMilli()%1_000_000) / 1000
+func GlowTime() float32 {
+	return GlowTimeAt(ui.Current().Now())
+}
+
+// GlowTimeAt is the glow's clock at now, in seconds, for Draw callbacks.
+func GlowTimeAt(now time.Time) float32 {
+	return float32(now.UnixMilli()%1_000_000) / 1000
 }

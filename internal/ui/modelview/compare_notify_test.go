@@ -12,8 +12,6 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/host/hosttest"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // Comparing with a database and applying the migration each end in a
@@ -23,7 +21,7 @@ func TestModelCompareNotifies(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "shop.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	cn := h.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(h.View, 1280, 800)
+	tt := testutil.NewTester(t, h.View, 1280, 800)
 	h.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	if _, err := cn.DB().SQL.Exec(`CREATE TABLE customers (id INTEGER PRIMARY KEY)`); err != nil {
@@ -47,21 +45,22 @@ func TestModelCompareNotifies(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := newCompareForm(tab)
-	tab.comparing = f
+	tab.comparing.Set(f)
 	tab.runCompare(f)
-	testutil.WaitFor(t, tt, "the comparison", func() bool { return tab.result != nil })
-	tab.result.drop = true
+	testutil.WaitFor(t, tt, "the comparison", func() bool { return tab.result.Peek() != nil })
+	tab.result.Peek().drop.Set(true)
 	tab.applyMigration()
+	h.Confirm.Answered = true
 	h.Confirm.OnConfirm()
-	h.Confirm.Open = false
-	r := tab.result
-	testutil.WaitFor(t, tt, "the migration", func() bool { return tab.result != r && !tab.result.applying })
+	h.Confirm.Open.Set(false)
+	r := tab.result.Peek()
+	testutil.WaitFor(t, tt, "the migration", func() bool { return tab.result.Peek() != r && !tab.result.Peek().applying.Peek() })
 
 	f = newCompareForm(tab)
-	f.schema = "nosuch"
-	tab.comparing = f
+	f.schema.Set("nosuch")
+	tab.comparing.Set(f)
 	tab.runCompare(f)
-	testutil.WaitFor(t, tt, "the failure", func() bool { return !f.running && f.err != "" })
+	testutil.WaitFor(t, tt, "the failure", func() bool { return !f.running.Peek() && f.err.Peek() != "" })
 
 	var titles []string
 	for _, n := range h.Notified {

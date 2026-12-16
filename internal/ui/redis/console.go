@@ -11,6 +11,7 @@ import (
 
 	"dgopher/internal/audit"
 	"dgopher/internal/db"
+	"dgopher/internal/keymap"
 	"dgopher/internal/lists"
 	"dgopher/internal/redact"
 	"dgopher/internal/safety"
@@ -18,10 +19,12 @@ import (
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 type consoleLine struct {
+	id    uint64
 	input bool
 	text  string
 	err   bool
@@ -31,21 +34,39 @@ type consoleLine struct {
 type fileRun struct {
 	path   string
 	total  int
-	done   int
+	done   *ui.Signal[int]
 	cancel context.CancelFunc
 }
 
 // redisConsole holds the command console's input, log, history, command docs and running file.
 type redisConsole struct {
-	consoleIn   string
-	consoleLog  []consoleLine
-	history     []string
-	histIdx     int
-	consoleList ui.ListState
-	docs        map[string]db.CommandDoc // the commands' help; nil before it is read, or without it
-	docsAsked   time.Time                // when the help was asked for; zero before, and after it failed a while
-	caretToEnd  bool                     // the console's caret goes to the end of its line next frame
-	file        *fileRun
+	consoleIn  *ui.Signal[string]
+	consoleLog *ui.Signal[[]consoleLine]
+	consoleSeq uint64
+	history    []string
+	histIdx    int
+	docs       *ui.Signal[map[string]db.CommandDoc] // the commands' help; nil before it is read, or without it
+	docsAsked  time.Time                            // when the help was asked for; zero before, and after it failed a while
+	caretToEnd *ui.Signal[bool]                     // the console's caret goes to the end of its line
+	file       *ui.Signal[*fileRun]
+}
+
+func (c *redisConsole) ensure() {
+	if c.consoleIn == nil {
+		c.consoleIn = ui.NewSignal("")
+	}
+	if c.consoleLog == nil {
+		c.consoleLog = ui.NewSignalFunc[[]consoleLine](nil, nil)
+	}
+	if c.docs == nil {
+		c.docs = ui.NewSignalFunc[map[string]db.CommandDoc](nil, nil)
+	}
+	if c.caretToEnd == nil {
+		c.caretToEnd = ui.NewSignal(false)
+	}
+	if c.file == nil {
+		c.file = ui.NewSignal[*fileRun](nil)
+	}
 }
 
 // docsRetry is how long help that failed to load waits to be asked again.
@@ -54,7 +75,8 @@ const docsRetry = 30 * time.Second
 // loadDocs reads the commands' help for the console to show: once, but
 // again a while after it failed.
 func (r *Tab) loadDocs() {
-	if r.docs != nil || time.Since(r.docsAsked) < docsRetry {
+	r.redisConsole.ensure()
+	if r.docs.Peek() != nil || r.conn == nil || r.conn.KV() == nil || time.Since(r.docsAsked) < docsRetry {
 		return
 	}
 	r.docsAsked = time.Now()
@@ -67,7 +89,7 @@ func (r *Tab) loadDocs() {
 			if err == nil && docs == nil {
 				docs = map[string]db.CommandDoc{} // a server without help: not asked again
 			}
-			r.docs = docs
+			r.docs.Set(docs)
 		}
 	})
 }
@@ -78,7 +100,7 @@ func (r *Tab) complete(word string) string {
 	if strings.ContainsAny(word, " \t") {
 		return word
 	}
-	names := db.CompleteCommand(r.docs, word)
+	names := db.CompleteCommand(r.docs.Peek(), word)
 	if len(names) == 0 {
 		return word
 	}
@@ -99,80 +121,89 @@ func (r *Tab) complete(word string) string {
 
 // helpView shows the syntax of the command typed, or the commands its
 // first letters may start.
-func (r *Tab) helpView(c *ui.Context) {
-	pal := widgets.PaletteOf(c)
-	line := strings.TrimLeft(r.consoleIn, " ")
-	if line == "" || r.docs == nil {
-		return
-	}
-	args := strings.Fields(line)
-	// A command's help once its name is whole: past it, or the only one
-	// starting so; before, the commands it may be.
-	if d, ok := db.DocFor(r.docs, args); ok && (len(args) > 1 || strings.HasSuffix(line, " ") || len(db.CompleteCommand(r.docs, args[0])) == 1) {
-		ui.Column(c).Padding(4, 12).Gap(1).Children(func() {
-			ui.Text(c, d.Name+" "+d.Syntax).Font(widgets.MonoFont).FontSize(widgets.TextSmall).SingleLine()
-			summary := d.Summary
-			if d.Since != "" {
-				summary += " Since " + d.Since + "."
-			}
-			ui.Text(c, summary).FontSize(widgets.TextMeta).TextColor(pal.Muted).SingleLine()
-		})
-		return
-	}
-	if len(args) == 1 && !strings.HasSuffix(line, " ") {
-		names := db.CompleteCommand(r.docs, args[0])
-		if len(names) == 0 {
+func (r *Tab) helpView() {
+	ui.Dynamic(func() {
+		line := strings.TrimLeft(r.consoleIn.Get(), " ")
+		docs := r.docs.Get()
+		if line == "" || docs == nil {
 			return
 		}
-		shown := strings.Join(names[:min(len(names), 12)], "  ")
-		if len(names) > 12 {
-			shown += fmt.Sprintf("  … %d more", len(names)-12)
+		args := strings.Fields(line)
+		// A command's help once its name is whole: past it, or the only one
+		// starting so; before, the commands it may be.
+		if d, ok := db.DocFor(docs, args); ok && (len(args) > 1 || strings.HasSuffix(line, " ") || len(db.CompleteCommand(docs, args[0])) == 1) {
+			ui.Column().Style(s.Padding(4, 12), s.Gap(1)).Children(func() {
+				ui.Text(d.Name+" "+d.Syntax).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.SingleLine(true))
+				summary := d.Summary
+				if d.Since != "" {
+					summary += " Since " + d.Since + "."
+				}
+				ui.Text(summary).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
+			})
+			return
 		}
-		ui.Text(c, shown+"   Tab completes").Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(pal.Muted).Padding(4, 12).SingleLine()
-	}
+		if len(args) == 1 && !strings.HasSuffix(line, " ") {
+			names := db.CompleteCommand(docs, args[0])
+			if len(names) == 0 {
+				return
+			}
+			shown := strings.Join(names[:min(len(names), 12)], "  ")
+			if len(names) > 12 {
+				shown += fmt.Sprintf("  … %d more", len(names)-12)
+			}
+			ui.Text(shown+"   Tab completes").Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Padding(4, 12), s.SingleLine(true))
+		}
+	})
 }
 
 // consoleActions are the console's, in the panels' header.
-func (r *Tab) consoleActions(c *ui.Context) {
-	pal := widgets.PaletteOf(c)
-	if f := r.file; f != nil {
-		ui.Text(c, fmt.Sprintf("%s: %d of %d", filepath.Base(f.path), f.done, f.total)).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-		if widgets.Appear(ui.Link(c.Key("file-stop"), "Stop", "").FontSize(widgets.TextSmall)).Clicked() {
-			f.cancel()
+func (r *Tab) consoleActions() {
+	r.redisConsole.ensure()
+	ui.DynamicOn(r.file.Get, func(f *fileRun) {
+		if f == nil {
+			return
 		}
-	}
-	if ui.Link(c, "Clear", "").FontSize(widgets.TextSmall).Clicked() {
-		r.consoleLog = nil
-	}
+		ui.Text(func() string {
+			return fmt.Sprintf("%s: %d of %d", filepath.Base(f.path), f.done.Get(), f.total)
+		}).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+		widgets.Appear(ui.Link("Stop", "").Key("file-stop").Style(s.FontSize(widgets.TextSmall))).OnClick(func() {
+			f.cancel()
+		})
+	})
+	ui.Link("Clear", "").Style(s.FontSize(widgets.TextSmall)).OnClick(func() {
+		r.consoleLog.Set(nil)
+	})
 }
 
-func (r *Tab) consoleView(c *ui.Context) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
+func (r *Tab) consoleView() {
+	r.redisConsole.ensure()
 	r.loadDocs()
-	ui.Column(c).Grow(1).Children(func() {
-		ui.List(c, &r.consoleList, len(r.consoleLog), func(i int) {
-			l := r.consoleLog[i]
-			txt := ui.Text(c, l.text).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Padding(1, 12).Selectable()
+	ui.Column().Style(s.Grow(1)).Children(func() {
+		ui.List(r.consoleLog, func(l consoleLine) uint64 { return l.id }, func(l consoleLine, _ ui.ListRow) {
+			txt := ui.Text(l.text).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.Padding(1, 12)).Selectable()
 			switch {
 			case l.input:
-				txt.TextColor(th.Accent).Bold()
+				txt.Style(s.TextColor(s.Palette.Accent), s.FontWeight(s.Bold))
 			case l.err:
-				txt.TextColor(th.Danger)
+				txt.Style(s.TextColor(s.Palette.Danger))
 			}
-		}).Grow(1).Label("Console output")
+		}).FollowEnd().Style(s.Grow(1)).Label("Console output")
 		// In a box of its own, always built: the input after it keeps its
 		// place, and with it the focus, as help comes and goes.
-		ui.Column(c).Children(func() { r.helpView(c) })
-		ui.Row(c).Padding(widgets.PadBarY, widgets.PadBarX).Gap(6).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
-			ui.Text(c, ">").Font(widgets.MonoFont).TextColor(pal.Muted)
-			in := ui.TextInputBase(c, &r.consoleIn).Font(widgets.MonoFont).FontSize(widgets.TextBody).Grow(1).Placeholder("Type a command, e.g. GET user:1").Label("Command")
-			if r.caretToEnd {
-				// The text set last frame is the input's now.
-				end := utf8.RuneCountInString(r.consoleIn)
+		ui.Column().Children(func() { r.helpView() })
+		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(6), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+			ui.Text(">").Style(s.Font(widgets.MonoFont), s.TextColor(widgets.MutedColor()))
+			in := ui.TextInputBase(r.consoleIn).Placeholder("Type a command, e.g. GET user:1")
+			in.Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody), s.Grow(1)).Label("Command")
+			keymap.InterceptPending(in.Element)
+			ui.Watch(r.caretToEnd.Get, func(want, _ bool) {
+				if !want {
+					return
+				}
+				r.caretToEnd.Set(false)
+				end := utf8.RuneCountInString(r.consoleIn.Peek())
 				in.SetTextSelection(end, end)
-				r.caretToEnd = false
-			}
+			})
 			in.OnTextKey(func(k ui.TextKey) bool {
 				if k.Mods != 0 {
 					return false
@@ -194,24 +225,27 @@ func (r *Tab) consoleView(c *ui.Context) {
 					return false
 				}
 				if line != k.Text() {
-					// SetText leaves the caret where it was; the next frame moves it after the line.
+					// SetText leaves the caret where it was; the watch moves it after the line.
 					k.SetText(line)
-					r.caretToEnd = true
+					r.caretToEnd.Set(true)
 				}
 				return true
 			})
-			if in.Submitted() && r.file == nil {
-				r.runConsole(strings.TrimSpace(r.consoleIn))
-			}
+			in.OnSubmit(func() {
+				if r.file.Peek() == nil {
+					r.runConsole(strings.TrimSpace(r.consoleIn.Peek()))
+				}
+			})
 		})
 	})
 }
 
 func (r *Tab) runConsole(line string) {
+	r.redisConsole.ensure()
 	if line == "" {
 		return
 	}
-	r.consoleIn = ""
+	r.consoleIn.Set("")
 	args, err := db.SplitCommand(line)
 	if err == nil && len(args) == 0 {
 		return
@@ -259,7 +293,7 @@ func (r *Tab) runConsole(line string) {
 					return
 				}
 				r.logConsole(replyLines(out)...)
-				if rv.Writes && r.selected != "" {
+				if rv.Writes && r.selected.Peek() != "" {
 					r.loadKey()
 				}
 			}
@@ -332,6 +366,7 @@ func (r *Tab) runCommandFile(path string) {
 }
 
 func (r *Tab) startCommandFile(path string, cmds []db.CommandLine) {
+	r.redisConsole.ensure()
 	// Asked again: the connection may have changed while the user read.
 	kv, cfg := r.conn.KV(), r.conn.Config
 	if kv == nil {
@@ -346,12 +381,12 @@ func (r *Tab) startCommandFile(path string, cmds []db.CommandLine) {
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	f := &fileRun{path: path, total: len(cmds), cancel: cancel}
-	r.file = f
+	f := &fileRun{path: path, total: len(cmds), done: ui.NewSignal(0), cancel: cancel}
+	r.file.Set(f)
 	r.logConsole(consoleLine{input: true, text: "> run " + filepath.Base(path)})
 	began := time.Now()
 	go func() {
-		defer host.RecoverBackground(r.a.Post, r.a.ShowReport, func() { r.file = nil })
+		defer host.RecoverBackground(r.a.Post, r.a.ShowReport, func() { r.file.Set(nil) })
 		defer cancel()
 		var failed error
 		stopped := false
@@ -376,7 +411,7 @@ func (r *Tab) startCommandFile(path string, cmds []db.CommandLine) {
 			}
 			r.a.RecordTyped(cfg, audit.TypedRun{Kind: audit.KindCommand, Database: cfg.Database, Sent: logged, Rows: -1, Took: time.Since(start), Err: loggedErr, History: true})
 			r.a.Post(func() {
-				f.done = i + 1
+				f.done.Set(i + 1)
 				r.logConsole(consoleLine{input: true, text: fmt.Sprintf("%d> %s", cmd.Line, logged)})
 				if err != nil {
 					r.logConsole(consoleLine{text: "(error) " + errText, err: true})
@@ -390,7 +425,7 @@ func (r *Tab) startCommandFile(path string, cmds []db.CommandLine) {
 			}
 		}
 		r.a.Post(func() {
-			counted := fmt.Sprintf("%d of %d commands", f.done, f.total)
+			counted := fmt.Sprintf("%d of %d commands", f.done.Peek(), f.total)
 			title := "Command file finished"
 			switch {
 			case stopped:
@@ -398,13 +433,13 @@ func (r *Tab) startCommandFile(path string, cmds []db.CommandLine) {
 			case failed != nil:
 				title = "Command file failed"
 			}
-			r.file = nil
+			r.file.Set(nil)
 			if r.closed {
 				return
 			}
 			r.notify(began, title, counted)
 			r.rescan()
-			if r.selected != "" {
+			if r.selected.Peek() != "" {
 				r.loadKey()
 			}
 		})
@@ -428,10 +463,17 @@ const consoleLogLimit = 10_000
 
 // logConsole adds lines to the console, keeping the newest consoleLogLimit.
 func (r *Tab) logConsole(lines ...consoleLine) {
-	r.consoleLog = append(r.consoleLog, lines...)
-	if over := len(r.consoleLog) - consoleLogLimit; over > 0 {
-		r.consoleLog = r.consoleLog[over:]
+	r.redisConsole.ensure()
+	cur := r.consoleLog.Peek()
+	for i := range lines {
+		r.consoleSeq++
+		lines[i].id = r.consoleSeq
 	}
+	cur = append(cur, lines...)
+	if over := len(cur) - consoleLogLimit; over > 0 {
+		cur = append(cur[:0:0], cur[over:]...)
+	}
+	r.consoleLog.Set(cur)
 }
 
 // replyLines is a reply as the console shows it, a line each.

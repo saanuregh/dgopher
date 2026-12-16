@@ -7,6 +7,7 @@ import (
 
 	"dgopher/internal/project"
 	"dgopher/internal/sqltext"
+	"dgopher/internal/ui/editor"
 )
 
 // The notebook view shows an editor's SQL as cells, as Jupyter does: each
@@ -191,4 +192,31 @@ func joinCells(preamble string, cells []cellSource) string {
 		}
 	}
 	return b.String()
+}
+
+// setHeaderView has the file's header name the view it shows in, as one
+// change undo takes back, the caret staying where it was in the rest.
+func setHeaderView(ed *editor.Editor, notebook bool) {
+	old := ed.Text()
+	text := project.SetHeaderView(old, notebook)
+	if text == old {
+		return
+	}
+	pre := 0
+	for pre < len(old) && pre < len(text) && old[pre] == text[pre] {
+		pre++
+	}
+	suf := 0
+	for suf < len(old)-pre && suf < len(text)-pre && old[len(old)-1-suf] == text[len(text)-1-suf] {
+		suf++
+	}
+	start, end := ed.Selection()
+	ed.Replace(pre, len(old)-suf, text[pre:len(text)-suf])
+	shift := func(at int) int {
+		if at >= len(old)-suf {
+			return at + len(text) - len(old)
+		}
+		return at
+	}
+	ed.Select(shift(start), shift(end))
 }

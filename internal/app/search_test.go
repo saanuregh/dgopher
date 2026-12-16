@@ -20,15 +20,15 @@ func TestSearchObjects(t *testing.T) {
 	a.openSearch(cn, "")
 	testutil.WaitFor(t, tt, "the search tab", func() bool { _, ok := a.ActiveTab().(*searchTab); return ok })
 	st := a.ActiveTab().(*searchTab)
-	st.query = "custom"
+	st.query.Set("custom")
 	st.search()
-	testutil.WaitFor(t, tt, "the hits", func() bool { return !st.searching && tt.HasText("invoices.customer") })
+	testutil.WaitFor(t, tt, "the hits", func() bool { return !st.searching.Peek() && tt.HasText("invoices.customer") })
 	if len(st.hits) != 2 || st.hits[1].Name != "unpaid" { // its query names the column
 		t.Fatalf("hits %+v", st.hits)
 	}
-	st.query = "ACME"
+	st.query.Set("ACME")
 	st.search()
-	testutil.WaitFor(t, tt, "the view", func() bool { return !st.searching && st.searched == "ACME" })
+	testutil.WaitFor(t, tt, "the view", func() bool { return !st.searching.Peek() && st.searched == "ACME" })
 	if len(st.hits) != 1 || st.hits[0].Name != "unpaid" || !tt.HasText(st.hits[0].Excerpt) {
 		t.Fatalf("hits %+v", st.hits)
 	}
@@ -36,6 +36,6 @@ func TestSearchObjects(t *testing.T) {
 	st.open(st.hits[0])
 	testutil.WaitFor(t, tt, "the view's definition", func() bool {
 		v, ok := a.ActiveTab().(*dataview.TableTab)
-		return ok && v.Object.Name == "unpaid" && v.Page == dataview.PageDDL
+		return ok && v.Object.Name == "unpaid" && v.Page.Peek() == dataview.PageDDL
 	})
 }

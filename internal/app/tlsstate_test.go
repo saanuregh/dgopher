@@ -25,7 +25,7 @@ func TestTLSStateShown(t *testing.T) {
 	}{{pg, "no TLS"}, {my, "TLS"}} {
 		// One connection per app: the status bar shows the only one.
 		a := newTestApp(t)
-		tt := testutil.NewTester(a.view, 1200, 760)
+		tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 		cn := addConn(a, c.cfg)
 		a.activate(navNode{kind: nodeConn, conn: cn.Config.ID})
 		testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })

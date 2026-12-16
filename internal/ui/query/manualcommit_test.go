@@ -193,7 +193,8 @@ func TestManualCommitProductionSkipThenCancel(t *testing.T) {
 		t.Helper()
 		testutil.WaitFor(t, tt, "the question", func() bool { return a.Confirm != nil })
 		r := a.Confirm
-		r.Open, r.Answered, a.Confirm = false, true, nil
+		r.Answered, a.Confirm = true, nil
+		r.Open.Set(false)
 		choose(r)
 	}
 	answer(func(r *widgets.ConfirmRequest) { r.OnConfirm() })

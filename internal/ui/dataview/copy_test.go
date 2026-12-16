@@ -19,8 +19,8 @@ func chooseBlock(tt *ui.Tester, g *Grid, rows []int, from, to int) {
 	for _, r := range rows {
 		g.selection.Add(r)
 	}
-	g.SelRow, g.selCol = rows[len(rows)-1], to
-	g.List.Cells = ui.ColumnRange{Anchor: colID(from), Cursor: colID(to)}
+	g.selKey.Set(rows[len(rows)-1])
+	g.cells.Set(ui.ColumnRange{Anchor: colID(from), Cursor: colID(to)})
 	tt.Frame()
 }
 
@@ -48,10 +48,11 @@ func TestCopyRowsVisibleColumnsOnly(t *testing.T) {
 	t.Parallel()
 	tt, g, src := selectionGrid(t)
 	g.hidden = map[int]bool{1: true}
+	g.bumpSchema()
 	tt.Frame()
 	g.selection.Add(0)
 	g.selection.Add(1)
-	g.List.Cells = ui.ColumnRange{All: true}
+	g.cells.Set(ui.ColumnRange{All: true})
 	tt.Frame()
 	if got := g.copySelection(src, export.TSV, true); got != "id\tnote\n11\tn1\n12\tn2" {
 		t.Fatalf("copy rows %q", got)
@@ -106,6 +107,6 @@ func TestAdvancedCopyBlock(t *testing.T) {
 // click on the row numbers does.
 func chooseWholeRows(t *testing.T, g *Grid, src *Source) {
 	a := NewFakeHost(t)
-	g.List.Cells = ui.ColumnRange{All: true}
-	testutil.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 800, 300).Frame()
+	g.cells.Set(ui.ColumnRange{All: true})
+	testutil.NewTester(t, func() { g.View(a, src) }, 800, 300).Frame()
 }

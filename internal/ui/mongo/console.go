@@ -61,14 +61,17 @@ type ConsoleTab struct {
 	collections []string
 	collsOf     string
 	databases   []string
-	editorPct   float32
+	dbSig       *ui.Signal[string]
+	editorPct   *ui.Signal[float32]
+	ver         *ui.Signal[uint64]
+	resultsVer  *ui.Signal[uint64]
 	// The statements of linesText, and the lines they start on, for the
 	// ▶ before each.
 	linesText string
 	stmts     []statement
 	runLines  []int
 	// resultBarW is the width of the results' bar as last drawn.
-	resultBarW float32
+	resultBarW *ui.Signal[float32]
 }
 
 // outputLine is a line of the console's output: what ran, and errors.
@@ -104,7 +107,16 @@ func DatabaseFor(cn *connection.Conn, database string) string {
 // NewConsole opens a console on a database of cn, as DatabaseFor says.
 func NewConsole(h Host, cn *connection.Conn, database string) *ConsoleTab {
 	database = DatabaseFor(cn, database)
-	t := &ConsoleTab{a: h, conn: cn, Database: database, editorPct: 45}
+	t := &ConsoleTab{
+		a:          h,
+		conn:       cn,
+		Database:   database,
+		dbSig:      ui.NewSignal(database),
+		editorPct:  ui.NewSignal[float32](45),
+		ver:        ui.NewSignal[uint64](0),
+		resultsVer: ui.NewSignal[uint64](0),
+		resultBarW: ui.NewSignal[float32](0),
+	}
 	t.Editor = editor.New("", sqltext.Generic)
 	t.Editor.State.Label = "MongoDB console"
 	t.Editor.State.OnCompletion = t.complete
@@ -113,6 +125,9 @@ func NewConsole(h Host, cn *connection.Conn, database string) *ConsoleTab {
 	return t
 }
 
+func (t *ConsoleTab) bump()        { t.ver.Set(t.ver.Peek() + 1) }
+func (t *ConsoleTab) bumpResults() { t.resultsVer.Set(t.resultsVer.Peek() + 1) }
+
 func (t *ConsoleTab) Title() string { return t.conn.Config.Name + " · console" }
 
 func (t *ConsoleTab) Connection() *connection.Conn { return t.conn }
@@ -120,11 +135,13 @@ func (t *ConsoleTab) Connection() *connection.Conn { return t.conn }
 func (t *ConsoleTab) Icon() *ui.SVG { return widgets.IconTerminal }
 
 func (t *ConsoleTab) Places() []connection.Place {
+	t.ver.Get()
 	return []connection.Place{t.conn.PlaceOf(t.Database)}
 }
 
 // CloseReason says what closing stops: statements running.
 func (t *ConsoleTab) CloseReason() string {
+	t.ver.Get()
 	if t.running {
 		return t.Title() + " is running a statement: closing stops it."
 	}
@@ -134,7 +151,10 @@ func (t *ConsoleTab) CloseReason() string {
 // Mark is empty: a statement running is work passing.
 func (t *ConsoleTab) Mark() string { return "" }
 
-func (t *ConsoleTab) Busy() bool { return t.running }
+func (t *ConsoleTab) Busy() bool {
+	t.ver.Get()
+	return t.running
+}
 
 // HoldsConnection reports a statement running or a cursor open.
 func (t *ConsoleTab) HoldsConnection(cn *connection.Conn) bool {
@@ -178,6 +198,7 @@ func (t *ConsoleTab) closeResults() {
 
 func (t *ConsoleTab) log(text string, isErr bool) {
 	t.output = append(t.output, outputLine{text: text, err: isErr})
+	t.bump()
 }
 
 // statement is a statement of the editor's text and where it starts.
@@ -229,8 +250,8 @@ func (t *ConsoleTab) run(stmts []statement) {
 		return
 	}
 	if len(stmts) == 0 {
-		t.log("Nothing to run: write a statement, as db.orders.find().", true)
 		t.shown = len(t.results)
+		t.log("Nothing to run: write a statement, as db.orders.find().", true)
 		return
 	}
 	if t.conn.Doc() == nil {
@@ -240,7 +261,9 @@ func (t *ConsoleTab) run(stmts []statement) {
 	t.closeResults()
 	t.results, t.output, t.shown = nil, nil, 0
 	t.runGen++
-	t.running, t.runStart = true, time.Now()
+	t.running, t.runStart = true, t.a.Now()
+	t.bumpResults()
+	t.bump()
 	t.step(t.runGen, stmts, 0)
 }
 
@@ -326,6 +349,7 @@ func (t *ConsoleTab) countThenAsk(gen int, op mongosh.Op, filter any, ask func(n
 	host.BackgroundResetOnPanic(t.a, func() {
 		if gen == t.runGen {
 			t.running, t.cancel = false, nil
+			t.bump()
 		}
 	}, func() func() {
 		defer cancel()
@@ -370,6 +394,7 @@ func (t *ConsoleTab) exec(gen int, op mongosh.Op, next func()) {
 	host.BackgroundResetOnPanic(t.a, func() {
 		if gen == t.runGen {
 			t.running, t.cancel = false, nil
+			t.bump()
 		}
 	}, func() func() {
 		defer finish()
@@ -408,11 +433,14 @@ func (t *ConsoleTab) exec(gen int, op mongosh.Op, next func()) {
 			if op.Method == "use" && op.Collection == "" {
 				if name := res.Reply.Lookup("database"); name.Type == bson.TypeString {
 					t.Database = name.StringValue()
+					t.dbSig.Set(t.Database)
 					t.readNames()
 				}
 			}
+			r.syncView()
 			t.results = append(t.results, r)
 			t.shown = len(t.results) - 1
+			t.bumpResults()
 			t.log(fmt.Sprintf("%s · %s in %s", widgets.OneLine(shown, 80), r.summary(), widgets.FormatDuration(took)), false)
 			next()
 		}
@@ -421,8 +449,8 @@ func (t *ConsoleTab) exec(gen int, op mongosh.Op, next func()) {
 
 func (t *ConsoleTab) fail(text string) {
 	t.running = false
-	t.log(text, true)
 	t.shown = len(t.results)
+	t.log(text, true)
 }
 
 func (t *ConsoleTab) finish() {
@@ -430,41 +458,7 @@ func (t *ConsoleTab) finish() {
 	if len(t.results) == 0 {
 		t.shown = len(t.results)
 	}
-}
-
-// summary says what a result holds.
-func (r *consoleResult) summary() string {
-	switch {
-	case r.docs != nil || r.cursor != nil:
-		n := widgets.Count(len(r.docs), "document")
-		if !r.done {
-			n += " loaded"
-		}
-		return n
-	case r.affected >= 0:
-		return widgets.Count(r.affected, "document") + " changed"
-	case r.reply == nil:
-		return "no document"
-	}
-	return "a reply"
-}
-
-// title names a result's pill: what ran, and how many documents.
-func (r *consoleResult) title() string {
-	what := r.op.Method
-	if r.op.Collection != "" {
-		what = r.op.Collection + "." + what
-	}
-	if (r.op.Method == "show" || r.op.Method == "use") && r.op.Collection == "" && len(r.op.Args) > 0 {
-		what = r.op.Method + " " + fmt.Sprint(r.op.Args[0])
-	}
-	switch {
-	case r.docs != nil || r.cursor != nil:
-		return fmt.Sprintf("%s · %d", what, len(r.docs))
-	case r.affected >= 0:
-		return fmt.Sprintf("%s · %d", what, r.affected)
-	}
-	return what
+	t.bump()
 }
 
 // loadMore reads the next page of a result's documents, or every one
@@ -474,8 +468,12 @@ func (t *ConsoleTab) loadMore(r *consoleResult, all bool) {
 		return
 	}
 	r.loading = true
+	t.bump()
 	cur := r.cursor
-	host.BackgroundResetOnPanic(t.a, func() { r.loading = false }, func() func() {
+	host.BackgroundResetOnPanic(t.a, func() {
+		r.loading = false
+		t.bump()
+	}, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
 		defer cancel()
 		start := time.Now()
@@ -495,6 +493,7 @@ func (t *ConsoleTab) loadMore(r *consoleResult, all bool) {
 			r.loading = false
 			if err != nil {
 				r.err = redact.MongoError(err.Error(), r.op.Text)
+				t.bump()
 				return
 			}
 			r.docs = append(r.docs, docs...)
@@ -504,6 +503,9 @@ func (t *ConsoleTab) loadMore(r *consoleResult, all bool) {
 				r.cursor = nil
 				closeCursorAsync(t.a, cur)
 			}
+			r.syncView()
+			t.bumpResults()
+			t.bump()
 		}
 	})
 }
@@ -534,6 +536,7 @@ func (t *ConsoleTab) readNames() {
 					t.databases = append(t.databases, d.Name)
 				}
 			}
+			t.bump()
 		}
 	})
 }
@@ -541,9 +544,12 @@ func (t *ConsoleTab) readNames() {
 // SwitchDatabase makes statements run on database.
 func (t *ConsoleTab) SwitchDatabase(database string) {
 	if t.running {
+		t.dbSig.Set(t.Database)
 		t.a.ShowError("Not switched", t.Title()+" is still running a statement.")
 		return
 	}
 	t.Database = database
+	t.dbSig.Set(database)
+	t.bump()
 	t.readNames()
 }

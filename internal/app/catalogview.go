@@ -11,22 +11,27 @@ import (
 	"dgopher/internal/redact"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // catalogView shows the catalog queries the app ran on a connection, the
 // newest first.
 type catalogView struct {
-	open    bool
+	open    *ui.Signal[bool]
 	conn    *connection.Conn
-	filter  string
+	filter  *ui.Signal[string]
 	entries []db.CatalogQuery
-	read    time.Time // when entries were taken from the log
-	sel     int
-	list    ui.ListState
+	ver     *ui.Signal[uint64]
+	sel     *ui.Signal[int]
 	// redacted is each entry's SQL with its secrets hidden, kept for the
 	// entries last read so a frame does not redact every row again.
 	redacted map[string]string
+}
+
+type catalogRow struct {
+	idx   int
+	entry db.CatalogQuery
 }
 
 // redactedSQL is sql with its secrets hidden.
@@ -43,14 +48,37 @@ func (v *catalogView) redactedSQL(sql string) string {
 }
 
 func (a *App) openCatalogQueries(cn *connection.Conn) {
-	v := &catalogView{open: true, conn: cn}
-	v.list.Selected = &v.sel
-	a.dialogSlots.catalogQueries = v
+	v := &catalogView{
+		open:   ui.NewSignal(true),
+		conn:   cn,
+		filter: ui.NewSignal(""),
+		ver:    ui.NewSignal[uint64](0),
+		sel:    ui.NewSignal(0),
+	}
+	v.refresh()
+	a.dialogSlots.catalogQueries.Set(v)
+}
+
+func (v *catalogView) refresh() {
+	pool := v.conn.DB()
+	if pool == nil {
+		return
+	}
+	v.entries = pool.CatalogQueries()
+	kept := make(map[string]string, len(v.entries))
+	for _, e := range v.entries {
+		if s, ok := v.redacted[e.SQL]; ok {
+			kept[e.SQL] = s
+		}
+	}
+	v.redacted = kept
+	v.ver.Set(v.ver.Peek() + 1)
 }
 
 // shown are the entries the filter keeps.
 func (v *catalogView) shown() []db.CatalogQuery {
-	f := strings.ToLower(strings.TrimSpace(v.filter))
+	v.ver.Get()
+	f := strings.ToLower(strings.TrimSpace(v.filter.Get()))
 	if f == "" {
 		return v.entries
 	}
@@ -63,75 +91,113 @@ func (v *catalogView) shown() []db.CatalogQuery {
 	return out
 }
 
-func (v *catalogView) draw(a *App, c *ui.Context) bool {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	// The log grows as the app reads: taken again every second.
-	if pool := v.conn.DB(); pool != nil && time.Since(v.read) >= time.Second {
-		v.entries, v.read = pool.CatalogQueries(), time.Now()
-		kept := make(map[string]string, len(v.entries))
-		for _, e := range v.entries {
-			if s, ok := v.redacted[e.SQL]; ok {
-				kept[e.SQL] = s
-			}
-		}
-		v.redacted = kept
+func (v *catalogView) view(a *App) *ui.Signal[bool] {
+	c := ui.Current()
+	var stopTimer func()
+	var tick func()
+	tick = func() {
+		v.refresh()
+		stopTimer = c.After(time.Second, tick)
 	}
-	c.After(time.Second)
-	shown := v.shown()
-	v.sel = min(v.sel, max(0, len(shown)-1))
-	widgets.Dialog(c, &v.open, widgets.DialogLarge, func(panel ui.Element) {
-		panel.Height(600).Label("Catalog queries")
-		widgets.DialogHeader(c, func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Baseline).Grow(1).Shrink(1).Children(func() {
-				widgets.DialogTitle(c, "Catalog Queries · "+v.conn.Config.Name).SingleLine().Shrink(1)
-				ui.Text(c, fmt.Sprintf("the latest %d", len(v.entries))).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			})
-			widgets.SearchBox(c, &v.filter, "Filter by SQL", 220).AutoFocus()
-		})
-		ui.Text(c, "What the app reads on its own, as the navigator's tables and an editor's completions, beside the statements the audit log keeps.").
-			FontSize(widgets.TextSmall).TextColor(pal.Muted).Padding(8, widgets.DialogPad)
-		widgets.ChosenRows(c, func() {
-			ui.List(c, &v.list, len(shown), func(i int) {
-				e := shown[i]
-				ui.Row(c).Padding(5, widgets.DialogPad).Gap(10).Children(func() {
-					widgets.EventTime(c, e.At)
-					ui.Text(c, widgets.FormatDuration(e.Took)).FontSize(widgets.TextMeta).TextColor(pal.Muted).Width(56).TextAlign(ui.End)
-					if e.Err != "" {
-						ui.Text(c, "failed").FontSize(widgets.TextMeta).TextColor(th.Danger).Tooltip(e.Err)
-					}
-					ui.Text(c, widgets.OneLine(v.redactedSQL(e.SQL), 200)).Font(widgets.MonoFont).FontSize(widgets.TextSmall).SingleLine().Grow(1).Shrink(1)
-				})
-			}).Grow(1).Label("Catalog queries").Dividers(1, th.Border).Children(func() {
-				if len(shown) == 0 {
-					ui.Text(c, "No catalog query yet.").TextColor(pal.Muted).Padding(16)
-				}
-			})
-		})
-		if v.sel < len(shown) {
-			e := shown[v.sel]
-			text := v.redactedSQL(e.SQL)
-			if len(e.Args) > 0 {
-				args := lists.Map(e.Args, db.Display)
-				text += "\n-- arguments: " + strings.Join(args, ", ")
-			}
-			if e.Err != "" {
-				text += "\n-- " + e.Err
-			}
-			ui.Column(c).Padding(widgets.PadSectionY, widgets.PadSectionX).Gap(6).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
-				ui.Scroll(c).MaxHeight(150).Radius(widgets.RadiusMedium).Background(pal.EditorBg).Children(func() {
-					ui.Text(c, text).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Padding(8, 10).Selectable()
-				})
-				ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-					if ui.Button(c, "Copy").Clicked() {
-						a.WriteClipboard(text)
-					}
-					if ui.Button(c, "Close").Clicked() {
-						v.open = false
-					}
-				})
-			})
+	stopTimer = c.After(time.Second, tick)
+	ui.OnCleanup(func() {
+		if stopTimer != nil {
+			stopTimer()
+			stopTimer = nil
 		}
+	})
+
+	rows := func() []catalogRow {
+		list := v.shown()
+		out := make([]catalogRow, len(list))
+		for i, e := range list {
+			out[i] = catalogRow{idx: i, entry: e}
+		}
+		return out
+	}
+	ui.Watch(func() int { return len(v.shown()) }, func(n, _ int) {
+		if v.sel.Peek() >= n {
+			v.sel.Set(max(0, n-1))
+		}
+	})
+
+	widgets.Dialog(v.open, widgets.DialogLarge, func(panel ui.Element) {
+		panel.Style(style.Height(600)).Label("Catalog queries")
+		widgets.DialogHeader(func() {
+			ui.Row().Style(style.Gap(10), style.Align(style.Baseline), style.Grow(1), style.Shrink(1)).Children(func() {
+				widgets.DialogTitle("Catalog Queries · "+v.conn.Config.Name).Style(style.SingleLine(true), style.Shrink(1))
+				ui.Text(func() string {
+					v.ver.Get()
+					return fmt.Sprintf("the latest %d", len(v.entries))
+				}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			})
+			widgets.SearchBox(v.filter, "Filter by SQL", 220).AutoFocus()
+		})
+		ui.Text("What the app reads on its own, as the navigator's tables and an editor's completions, beside the statements the audit log keeps.").
+			Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(8, widgets.DialogPad))
+		widgets.ChosenRows(func() {
+			ui.List(rows, func(r catalogRow) int { return r.idx }, func(r catalogRow, _ ui.ListRow) {
+				e := r.entry
+				ui.Row().Style(style.Padding(5, widgets.DialogPad), style.Gap(10)).Children(func() {
+					widgets.EventTime(e.At)
+					ui.Text(widgets.FormatDuration(e.Took)).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.Width(56), style.TextAlign(style.End))
+					if e.Err != "" {
+						ui.Text("failed").Style(style.FontSize(widgets.TextMeta), style.TextColor(style.Palette.Danger)).Tooltip(e.Err)
+					}
+					ui.Text(widgets.OneLine(v.redactedSQL(e.SQL), 200)).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.SingleLine(true), style.Grow(1), style.Shrink(1))
+				})
+			}).Select(v.sel).Style(style.Grow(1)).Label("Catalog queries").Dividers(style.Rule{Width: 1, Color: style.Palette.Border}).Children(func() {
+				ui.Show(func() bool { return len(v.shown()) == 0 }, func() {
+					ui.Text("No catalog query yet.").Style(style.TextColor(widgets.MutedColor()), style.Padding(16))
+				})
+			})
+		})
+		ui.DynamicOn(func() int {
+			list := v.shown()
+			sel := v.sel.Get()
+			if sel < 0 || sel >= len(list) {
+				return -1
+			}
+			return sel
+		}, func(sel int) {
+			if sel < 0 {
+				return
+			}
+			// Re-read inside DynamicOn so detail refreshes when list content changes at same index.
+			ui.DynamicOn(func() string {
+				list := v.shown()
+				if sel >= len(list) {
+					return ""
+				}
+				e := list[sel]
+				text := v.redactedSQL(e.SQL)
+				if len(e.Args) > 0 {
+					args := lists.Map(e.Args, db.Display)
+					text += "\n-- arguments: " + strings.Join(args, ", ")
+				}
+				if e.Err != "" {
+					text += "\n-- " + e.Err
+				}
+				return text
+			}, func(text string) {
+				if text == "" {
+					return
+				}
+				ui.Column().Style(style.Padding(widgets.PadSectionY, widgets.PadSectionX), style.Gap(6), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+					ui.ScrollView().Style(style.MaxHeight(150), style.Radius(widgets.RadiusMedium), style.Background(widgets.EditorBgColor())).Children(func() {
+						ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.Padding(8, 10)).Selectable()
+					})
+					ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
+						ui.Button("Copy").OnClick(func() {
+							a.WriteClipboard(text)
+						})
+						ui.Button("Close").OnClick(func() {
+							v.open.Set(false)
+						})
+					})
+				})
+			})
+		})
 	})
 	return v.open
 }

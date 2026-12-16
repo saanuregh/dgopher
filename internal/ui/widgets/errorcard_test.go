@@ -19,9 +19,10 @@ const cardDetail = "dial tcp 10.0.0.5:5432: connect: connection refused\nis the 
 // Copy hands over the full text, every line of it, not the first.
 func TestErrorCardCopiesFullText(t *testing.T) {
 	r := widgets.ErrorReport{Title: "Could not connect", Hint: "The server refused the connection.", Detail: cardDetail}
-	var open bool
-	tt := ui.NewTester(func(c *ui.Context) {
-		widgets.ErrorCard(c, r, &open, c.WriteClipboard)
+	open := ui.NewSignal(false)
+	tt := testutil.NewTester(t, func() {
+		c := ui.Current()
+		widgets.ErrorCard(r, open, c.WriteClipboard, nil)
 	}, 600, 400)
 	testutil.Settled(t, tt, "Copy")
 	if err := tt.Click("Copy"); err != nil {
@@ -39,12 +40,10 @@ func TestErrorCardRunsAction(t *testing.T) {
 		{Label: "Edit connection", Run: func() { edits++ }},
 		{Label: "Retry", Run: func() { retries++ }},
 	}}
-	var open bool
+	open := ui.NewSignal(false)
 	clicked := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		if widgets.ErrorCard(c, r, &open, nil) {
-			clicked = true
-		}
+	tt := testutil.NewTester(t, func() {
+		widgets.ErrorCard(r, open, nil, func() { clicked = true })
 	}, 600, 400)
 	testutil.Settled(t, tt, "Retry")
 	if err := tt.Click("Retry"); err != nil {
@@ -58,10 +57,13 @@ func TestErrorCardRunsAction(t *testing.T) {
 // Without a hint the full text shows at once; with one it waits behind a
 // closed Details disclosure.
 func TestErrorCardOpensDetailsWithoutHint(t *testing.T) {
-	r := widgets.ErrorReport{Title: "Could not connect", Detail: cardDetail}
-	var open bool
-	tt := ui.NewTester(func(c *ui.Context) {
-		widgets.ErrorCard(c, r, &open, nil)
+	hint := ui.NewSignal("")
+	open := ui.NewSignal(false)
+	tt := testutil.NewTester(t, func() {
+		ui.DynamicOn(hint.Get, func(h string) {
+			r := widgets.ErrorReport{Title: "Could not connect", Hint: h, Detail: cardDetail}
+			widgets.ErrorCard(r, open, nil, nil)
+		})
 	}, 600, 400)
 	tt.Frame()
 	if !testutil.HasTextContaining(tt, "connection refused") {
@@ -69,7 +71,7 @@ func TestErrorCardOpensDetailsWithoutHint(t *testing.T) {
 	}
 	testutil.Snapshot(t, tt, "errorcard-no-hint")
 
-	r.Hint = "The server refused the connection."
+	hint.Set("The server refused the connection.")
 	tt.Frame()
 	if testutil.HasTextContaining(tt, "connection refused") || !tt.HasText("Details") {
 		t.Fatalf("hint, closed: %q", tt.Texts())
@@ -78,7 +80,7 @@ func TestErrorCardOpensDetailsWithoutHint(t *testing.T) {
 		t.Fatal(err)
 	}
 	testutil.WaitFor(t, tt, "the details", func() bool { return testutil.HasTextContaining(tt, "connection refused") })
-	if !open {
+	if !open.Peek() {
 		t.Fatal("Details did not open the caller's disclosure")
 	}
 	testutil.Snapshot(t, tt, "errorcard-hint-open")
@@ -108,8 +110,8 @@ func TestErrorBanner(t *testing.T) {
 	var shown *widgets.ErrorReport
 	r := widgets.ErrorReport{Title: "Could not count the rows", Detail: "ALTER USER app WITH PASSWORD 'hunter2'\nsecond line",
 		Actions: []widgets.ErrorAction{{Label: "Retry", Run: func() { retries++ }}}}
-	tt := ui.NewTester(func(c *ui.Context) {
-		widgets.ErrorBanner(c, r, func(r widgets.ErrorReport) { shown = &r })
+	tt := testutil.NewTester(t, func() {
+		widgets.ErrorBanner(r, func(r widgets.ErrorReport) { shown = &r })
 	}, 800, 200)
 	testutil.Settled(t, tt, "Retry")
 	for _, s := range tt.Texts() {
@@ -134,7 +136,7 @@ func TestErrorBanner(t *testing.T) {
 // With a hint, the banner leads with it rather than the raw text.
 func TestErrorBannerPrefersHint(t *testing.T) {
 	r := widgets.ErrorReport{Title: "Could not connect", Hint: "The server refused the connection.", Detail: cardDetail}
-	tt := ui.NewTester(func(c *ui.Context) { widgets.ErrorBanner(c, r, nil) }, 800, 200)
+	tt := testutil.NewTester(t, func() { widgets.ErrorBanner(r, nil) }, 800, 200)
 	testutil.Settled(t, tt, "Details")
 	found := false
 	for _, s := range tt.Texts() {

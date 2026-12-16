@@ -51,10 +51,10 @@ func TestConnectMismatchOffersSwitch(t *testing.T) {
 	testutil.Integration(t)
 	a := newTestApp(t)
 	cn := mismatchedConn(t, a)
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	// Test Connection says it too, and switches the form alone.
 	a.openConnForm(cn)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.testConnection(a)
 	testutil.WaitFor(t, tt, "the test", func() bool { return !f.testing })
 	if !strings.HasPrefix(f.testResult, "Connected to PostgreSQL ") || !strings.HasSuffix(f.testResult, ", but the connection is set to CockroachDB.") {
@@ -66,7 +66,7 @@ func TestConnectMismatchOffersSwitch(t *testing.T) {
 	if f.config().Engine != db.Postgres || cn.Config.Engine != db.CockroachDB {
 		t.Fatalf("the form is set to %q, the connection to %q", f.config().Engine, cn.Config.Engine)
 	}
-	f.open = false
+	f.open.Set(false)
 	tt.Frame()
 	connectNow(t, a, tt, cn)
 	testutil.WaitFor(t, tt, "the notice", func() bool { return tt.HasText("Use PostgreSQL") })
@@ -82,8 +82,8 @@ func TestConnectMismatchOffersSwitch(t *testing.T) {
 	testutil.WaitFor(t, tt, "the switch", func() bool {
 		return cn.Config.Engine == db.Postgres && cn.Status == connection.StatusConnected
 	})
-	if a.dialogSlots.connForm != nil && a.dialogSlots.connForm.open {
-		t.Fatalf("the form stays open: %q", a.dialogSlots.connForm.err)
+	if cf := a.dialogSlots.connForm.Peek(); cf != nil && cf.open.Peek() {
+		t.Fatalf("the form stays open: %q", cf.err)
 	}
 	saved, err := os.ReadFile(filepath.Join(cn.Project.Dir, project.File))
 	if err != nil || !strings.Contains(string(saved), `"engine": "postgres"`) {
@@ -108,7 +108,7 @@ func TestConnectRedisFamilyMismatch(t *testing.T) {
 	}
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "rf", Name: "Cache", Engine: other, Host: redisserver.Host, Port: s.Port})
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	connectNow(t, a, tt, cn)
 	use := "Use " + server.Label()
 	testutil.WaitFor(t, tt, "the notice", func() bool { return tt.HasText(use) })
@@ -134,7 +134,7 @@ func TestConnectMismatchDismissRemembered(t *testing.T) {
 	testutil.Integration(t)
 	a := newTestApp(t)
 	cn := mismatchedConn(t, a)
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	connectNow(t, a, tt, cn)
 	testutil.WaitFor(t, tt, "the notice", func() bool { return tt.HasText("Use PostgreSQL") })
 	// A notice that closes on its own asks again on the next connect.
@@ -214,11 +214,11 @@ func dismissedVersion(t *testing.T, cn *connection.Conn) string {
 func TestNewConnectionListsPresets(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 900)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 900)
 	a.openConnForm(nil)
 	tt.Frame()
 	for _, label := range append(engineLabels(), "Neon (PostgreSQL)", "Supabase (PostgreSQL)") {
-		if _, ok := tt.AccessByRole(ui.RoleOption, label); !ok {
+		if _, ok := tt.AccessByRole(ui.RoleListItem, label); !ok {
 			t.Errorf("the engine list has no %q: %q", label, tt.Texts())
 		}
 	}
@@ -227,15 +227,19 @@ func TestNewConnectionListsPresets(t *testing.T) {
 			t.Errorf("no row reads %q", label)
 		}
 	}
+	if r, ok := tt.AccessByRole(ui.RoleListItem, "PostgreSQL"); ok {
+		tt.Scroll(ui.Point{X: r.Bounds.X + r.Bounds.W/2, Y: r.Bounds.Y + r.Bounds.H/2}, 0, 2000)
+		tt.Frame()
+	}
 	if err := tt.Click("Supabase (PostgreSQL)"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	cfg := a.dialogSlots.connForm.config()
+	cfg := a.dialogSlots.connForm.Peek().config()
 	if cfg.Engine != db.Postgres || cfg.TLS != db.TLSVerifyFull || cfg.User != "postgres" || cfg.Database != "postgres" {
 		t.Fatalf("Supabase filled %+v", cfg)
 	}
-	if got := a.dialogSlots.connForm.hostPlaceholder(); got != "*.supabase.co" {
+	if got := a.dialogSlots.connForm.Peek().hostPlaceholder(); got != "*.supabase.co" {
 		t.Errorf("host placeholder %q", got)
 	}
 	if err := tt.Click("Supabase (PostgreSQL)"); err != nil {
@@ -246,10 +250,10 @@ func TestNewConnectionListsPresets(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if cfg := a.dialogSlots.connForm.config(); cfg.Engine != db.Postgres || cfg.TLS != db.TLSVerifyFull || cfg.Database != "neondb" {
+	if cfg := a.dialogSlots.connForm.Peek().config(); cfg.Engine != db.Postgres || cfg.TLS != db.TLSVerifyFull || cfg.Database != "neondb" {
 		t.Fatalf("Neon filled %+v", cfg)
 	}
-	if got := a.dialogSlots.connForm.hostPlaceholder(); got != "*.neon.tech" {
+	if got := a.dialogSlots.connForm.Peek().hostPlaceholder(); got != "*.neon.tech" {
 		t.Errorf("host placeholder %q", got)
 	}
 }
@@ -286,7 +290,7 @@ func TestIdentityNoticePerConnection(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	one, two := cockroachConn(a, "one"), cockroachConn(a, "two")
-	tt := testutil.NewTester(a.windowView(a.main), 1200, 760)
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
 	a.offerIdentifiedEngine(one, postgresServer)
 	a.offerIdentifiedEngine(two, postgresServer)
 	tt.Frame()
@@ -314,8 +318,8 @@ func TestIdentitySwitchAsksUnreadPassword(t *testing.T) {
 	a, _, cn := newLockedKeychainApp(t, cfg)
 	a.offerIdentifiedEngine(cn, postgresServer)
 	noticeAction(t, a, "pg", "Use PostgreSQL")()
-	f := a.dialogSlots.connForm
-	if f == nil || !f.open || !strings.Contains(f.err, "password") || f.engine != db.Postgres.Label() {
+	f := a.dialogSlots.connForm.Peek()
+	if f == nil || !f.open.Peek() || !strings.Contains(f.err, "password") || f.engine != db.Postgres.Label() {
 		t.Fatalf("form %+v", f)
 	}
 	if cn.Config.Engine != db.CockroachDB {
@@ -330,10 +334,10 @@ func TestIdentitySwitchKeepsOpenForm(t *testing.T) {
 	cn := cockroachConn(a, "crdb")
 	a.offerIdentifiedEngine(cn, postgresServer)
 	a.openConnForm(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.cfg.Name = "being typed"
 	noticeAction(t, a, "crdb", "Use PostgreSQL")()
-	if a.dialogSlots.connForm != f || !f.open || f.cfg.Name != "being typed" || cn.Config.Engine != db.CockroachDB {
+	if a.dialogSlots.connForm.Peek() != f || !f.open.Peek() || f.cfg.Name != "being typed" || cn.Config.Engine != db.CockroachDB {
 		t.Fatalf("the form was replaced, or the connection is %q", cn.Config.Engine)
 	}
 	if !slices.ContainsFunc(a.toasts, func(p pendingToast) bool { return strings.Contains(p.text, "connection form") }) {
@@ -353,7 +357,7 @@ func TestIdentitySwitchStale(t *testing.T) {
 	changed.Config.Engine = db.YugabyteDB
 	noticeAction(t, a, "moved", "Use PostgreSQL")()
 	noticeAction(t, a, "changed", "Use PostgreSQL")()
-	if moved.Config.Engine != db.CockroachDB || changed.Config.Engine != db.YugabyteDB || (a.dialogSlots.connForm != nil && a.dialogSlots.connForm.open) {
+	if moved.Config.Engine != db.CockroachDB || changed.Config.Engine != db.YugabyteDB || (a.dialogSlots.connForm.Peek() != nil && a.dialogSlots.connForm.Peek().open.Peek()) {
 		t.Fatalf("switched: %q, %q", moved.Config.Engine, changed.Config.Engine)
 	}
 }

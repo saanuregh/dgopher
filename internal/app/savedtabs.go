@@ -12,6 +12,7 @@ import (
 	"dgopher/internal/ui/redis"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -66,7 +67,7 @@ func savedTabOf(t widgets.Tab) (savedTab, bool) {
 			st.Filter = ""
 		}
 		s := savedTab{Kind: savedTable, Connection: t.Conn.Config.ID, Database: t.Database, Schema: t.Object.Schema,
-			Name: t.Object.Name, ObjectKind: string(t.Object.Kind), Page: t.Page, Filter: st.Filter, Row: st.Row, Column: st.Column}
+			Name: t.Object.Name, ObjectKind: string(t.Object.Kind), Page: t.Page.Peek(), Filter: st.Filter, Row: st.Row, Column: st.Column}
 		if len(st.Sort) > 0 {
 			sort, _ := json.Marshal(st.Sort) // of strings and bools: cannot fail
 			s.Sort = string(sort)
@@ -245,10 +246,17 @@ type waitingTab struct {
 	conn  *connection.Conn
 	saved savedTab
 	// opening is set once the tab itself is on its way.
-	opening bool
+	opening *ui.Signal[bool]
 	// unavailable is set when the connection, changed since, no longer
 	// has such a tab.
-	unavailable bool
+	unavailable *ui.Signal[bool]
+}
+
+func (t *waitingTab) init() {
+	if t.opening == nil {
+		t.opening = ui.NewSignal(false)
+		t.unavailable = ui.NewSignal(false)
+	}
 }
 
 func (t *waitingTab) Title() string {
@@ -283,54 +291,95 @@ func (t *waitingTab) connect() {
 // open puts the tab itself in this one's place, once; this one closes
 // when the tab was open already.
 func (t *waitingTab) open() {
-	if t.opening || t.unavailable {
+	t.init()
+	if t.opening.Peek() || t.unavailable.Peek() {
 		return
 	}
-	t.opening = true
+	t.opening.Set(true)
 	t.replace()
 }
 
-// replace opens the tab itself, unless this one was closed meanwhile.
+// replace opens the tab itself, unless this one was closed meanwhile or
+// its connection is no longer connected.
 func (t *waitingTab) replace() {
+	t.init()
 	if !t.a.holds(t) {
 		return
 	}
+	if t.conn.Status != connection.StatusConnected {
+		t.opening.Set(false)
+		return
+	}
 	if !t.a.openSaved(t.conn, t.saved) {
-		t.opening, t.unavailable = false, true
+		t.opening.Set(false)
+		t.unavailable.Set(true)
 		return
 	}
 	t.a.removeTab(t) // still there when the tab was open already, which shows instead
 }
 
-func (t *waitingTab) View(c *ui.Context) {
-	pal := widgets.PaletteOf(c)
-	if t.conn.Status == connection.StatusConnected && !t.opening && !t.unavailable {
-		// Connected elsewhere meanwhile, as from the sidebar: once.
-		t.opening = true
-		t.a.Post(t.replace)
-	}
-	if t.unavailable {
-		ui.Column(c).Grow(1).Center().Children(func() {
-			ui.Text(c, t.conn.Config.Name+" has no "+t.Title()+" now.").TextColor(pal.Muted)
-		})
-		return
-	}
-	ui.Column(c).Grow(1).Children(func() {
-		connecting := t.conn.Status == connection.StatusConnecting || t.opening
-		since, started := t.a.connectStarted(t.conn)
-		// Its button is the tab's own, taking ↵, as a dialog's default does.
-		asked := widgets.ConnectBar(c, t.conn, widgets.ConnectState{
-			Connecting: connecting, Cancellable: started && !t.opening, Since: since, Default: true})
-		switch {
-		case asked == widgets.CancelAsked:
-			t.a.CancelConnect(t.conn)
-		case asked == widgets.ConnectDetails:
-			t.a.ShowReport(t.a.connectionReport(t.conn, func(*connection.Conn) { t.connect() }))
-		case asked == widgets.ConnectAsked || !connecting && t.a.KeysTo(t) && c.Shortcut(0, ui.KeyEnter):
-			t.connect()
+func (t *waitingTab) View() {
+	t.init()
+	ui.Watch(func() connection.Status {
+		_ = t.a.TrackConn(t.conn)
+		return t.conn.Status
+	}, func(st, _ connection.Status) {
+		if st == connection.StatusConnected && !t.opening.Peek() && !t.unavailable.Peek() {
+			// Connected elsewhere meanwhile, as from the sidebar: once.
+			t.opening.Set(true)
+			t.a.Post(t.replace)
 		}
-		ui.Column(c).Grow(1).Center().Children(func() {
-			ui.Text(c, savedKinds[t.saved.Kind].what(t.saved)+" will open once "+t.conn.Config.Name+" is connected.").TextColor(pal.Muted)
+	})
+	ui.Show(t.unavailable, func() {
+		ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			ui.Text(t.conn.Config.Name + " has no " + t.Title() + " now.").Style(style.TextColor(widgets.MutedColor()))
+		})
+	}, func() {
+		col := ui.Column().Style(style.Grow(1)).Focusable().FocusRing(false)
+		col.Children(func() {
+			state := func() widgets.ConnectState {
+				_ = t.a.TrackConn(t.conn)
+				opening := t.opening.Get()
+				connecting := t.conn.Status == connection.StatusConnecting || opening
+				since, started := t.a.connectStarted(t.conn)
+				return widgets.ConnectState{
+					Connecting:  connecting,
+					Cancellable: started && !opening,
+					Since:       since,
+					Default:     true,
+					Offline:     !t.a.Online(),
+				}
+			}
+			// Move focus off Connect when connecting begins so ConnectStatus's
+			// DynamicOn cannot carry focus onto Cancel when it takes Connect's place.
+			ui.Watch(func() bool {
+				_ = t.a.TrackConn(t.conn)
+				return t.conn.Status == connection.StatusConnecting || t.opening.Get()
+			}, func(connecting, _ bool) {
+				if connecting && col.FocusWithin() {
+					col.Focus()
+				}
+			})
+			// Its button is the tab's own, taking ↵, as a dialog's default does.
+			widgets.ConnectBar(t.conn, state, func(asked widgets.ConnectAction) {
+				switch asked {
+				case widgets.CancelAsked:
+					t.a.CancelConnect(t.conn)
+				case widgets.ConnectDetails:
+					t.a.ShowReport(t.a.connectionReport(t.conn, func(*connection.Conn) { t.connect() }))
+				case widgets.ConnectAsked:
+					t.connect()
+				}
+			})
+			ui.Shortcut(0, ui.KeyEnter, func() {
+				connecting := t.conn.Status == connection.StatusConnecting || t.opening.Peek()
+				if !connecting && t.a.KeysTo(t) {
+					t.connect()
+				}
+			})
+			ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+				ui.Text(savedKinds[t.saved.Kind].what(t.saved) + " will open once " + t.conn.Config.Name + " is connected.").Style(style.TextColor(widgets.MutedColor()))
+			})
 		})
 	})
 }

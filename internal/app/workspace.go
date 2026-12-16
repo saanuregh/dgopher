@@ -157,10 +157,15 @@ func tabRef(list string, i int) string { return list + "/" + strconv.Itoa(i) }
 
 // saveWorkspace keeps the open editors of each project, when they changed.
 func (a *App) saveWorkspace(force bool) {
-	if !force && a.now.Sub(a.workspaceSaved) < 10*time.Second {
+	if force && a.cancelWorkspaceSave != nil {
+		a.cancelWorkspaceSave()
+		a.cancelWorkspaceSave = nil
+	}
+	now := a.Now()
+	if !force && now.Sub(a.workspaceSaved) < 10*time.Second {
 		return
 	}
-	a.workspaceSaved = a.now
+	a.workspaceSaved = now
 	for _, p := range a.projects {
 		if p.Err == "" {
 			a.saveWorkspaceOf(p)
@@ -343,8 +348,7 @@ func (a *App) SaveSQLFile(q *query.Tab, saveAs bool) {
 				a.ShowReport(widgets.ErrorReportOf("Could not save the script", err))
 				return
 			}
-			q.Path, q.Saved, q.Name = path, text, filepath.Base(path)
-			q.Created, q.DiskConflict = "", ""
+			q.SavedTo(path, text)
 			a.Toast("Saved "+filepath.Base(path), "", nil)
 		})
 	}

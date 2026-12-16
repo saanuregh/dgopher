@@ -54,7 +54,7 @@ func TestChart(t *testing.T) {
 	testutil.SeedPostgres(t)
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(testutil.PGConfig())
-	tt := testutil.NewTester(a.view, 1360, 820)
+	tt := testutil.NewTester(t, a.view, 1360, 820)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	// The kinds a chart picks are TestChartDetect's; these are its looks.
@@ -71,7 +71,7 @@ func TestChart(t *testing.T) {
 		if r.err != "" {
 			t.Fatal(r.err)
 		}
-		q.editorPercent = 20
+		q.editorPercent.Set(20)
 		tt.Frame()
 		if err := tt.Click("Chart"); err != nil {
 			t.Fatal(err)
@@ -88,7 +88,7 @@ func TestChart(t *testing.T) {
 			testutil.Snapshot(t, tt, c.name)
 			continue
 		}
-		tt.Move(900, 560)
+		tt.MoveTo(ui.Point{X: 900, Y: 560})
 		tt.Frame()
 		testutil.Snapshot(t, tt, c.name)
 	}
@@ -149,7 +149,7 @@ func TestFindInEditor(t *testing.T) {
 	t.Parallel()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.view, 1000, 700)
 	q := New(a, cn, "", "q", "SELECT éa FROM t;\nselect b FROM u;\n-- Select me")
 	q.Editor.Select(0, 0)
 	a.AddTab(q)
@@ -180,7 +180,7 @@ func TestFindRevealsFarMatch(t *testing.T) {
 	t.Parallel()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.view, 1000, 700)
 	text := strings.Repeat("SELECT 1;\n", 300) + "SELECT needle;"
 	q := New(a, cn, "", "q", text)
 	q.Editor.Select(0, 0)
@@ -206,13 +206,13 @@ func TestReplaceInEditor(t *testing.T) {
 	t.Parallel()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.view, 1000, 700)
 	q := New(a, cn, "", "q", "select a FROM t;\nselect b FROM u;\nselect c")
 	q.Editor.Select(0, 0)
 	var bar *code.FindBar
-	q.Editor.State.RenderFindBar = func(c *ui.Context, el ui.Element, f *code.FindBar) {
+	q.Editor.State.RenderFindBar = func(el ui.Element, f *code.FindBar) {
 		bar = f
-		code.DefaultFindBar(c, el, f)
+		code.DefaultFindBar(el, f)
 	}
 	a.AddTab(q)
 	testutil.WaitFor(t, tt, "the editor's focus", func() bool { return q.Editor.HasFocus() })
@@ -220,10 +220,10 @@ func TestReplaceInEditor(t *testing.T) {
 	tt.Frame()
 	tt.Type("select")
 	tt.Frame()
-	if n, _ := q.Editor.State.FindMatches(); bar == nil || !bar.Replacing() || n != 3 {
-		t.Fatalf("replacing %v, matches %d", bar != nil && bar.Replacing(), n)
+	if n, _ := q.Editor.State.FindMatches(); bar == nil || !bar.Replacing().Peek() || n != 3 {
+		t.Fatalf("replacing %v, matches %d", bar != nil && bar.Replacing().Peek(), n)
 	}
-	*bar.Replacement() = "SELECT DISTINCT"
+	bar.Replacement().Set("SELECT DISTINCT")
 	tt.Frame()
 	// The next match is the second statement's, after the replacement.
 	bar.Replace()
@@ -279,7 +279,7 @@ func TestFileRunsOnlyOnItsConnection(t *testing.T) {
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "alpha", Name: "Alpha", Engine: db.SQLite, Database: ":memory:"})
 	a.AddConn(db.Config{ID: "beta", Name: "Beta", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.view, 1000, 700)
 	q := newEditor(t, a, tt, cn, "-- connection: beta\n\nSELECT 1 AS one;")
 	tt.Frame()
 	testutil.Snapshot(t, tt, "header-another-connection")
@@ -323,7 +323,7 @@ func TestCompleteHeaderConnection(t *testing.T) {
 	cn := a.AddConn(db.Config{ID: "alpha", Name: "Alpha", Engine: db.SQLite, Database: ":memory:"})
 	a.AddConn(db.Config{ID: "billing-prod", Name: "Billing", Engine: db.SQLite, Database: ":memory:", Env: db.Production})
 	a.AddConn(db.Config{ID: "cache", Name: "Cache", Engine: db.Redis, Host: "localhost"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.view, 1000, 700)
 	q := newEditor(t, a, tt, cn, "-- connection: \n\nSELECT 1;")
 	testutil.SetCaret(tt, q.Editor, 15)
 	tt.Type("b")
@@ -362,7 +362,7 @@ func TestChangedKey(t *testing.T) {
 	keymap.SetBindings(keymap.Find, []keymap.Binding{{Keys: keymap.Of(ui.Alt, ui.KeyF)}})
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.view, 1000, 700)
 	q := New(a, cn, "", "q", "SELECT 1")
 	a.AddTab(q)
 	testutil.WaitFor(t, tt, "the editor's focus", func() bool { return q.Editor.HasFocus() })
@@ -386,7 +386,7 @@ func TestVimInEditor(t *testing.T) {
 	a := newFakeQueryHost(t)
 	a.Settings().Vim = true
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.view, 1000, 700)
 	q := New(a, cn, "", "q", "select a, b from t")
 	q.Editor.Select(0, 0)
 	a.AddTab(q)
@@ -433,6 +433,7 @@ func TestVimInEditor(t *testing.T) {
 		t.Fatalf("the run's end not announced: %q", said)
 	}
 	a.Settings().Vim = false
+	q.SyncSettings()
 	tt.Frame()
 	if q.Editor.Vim != nil {
 		t.Fatal("Vim kept after the setting went off")
@@ -446,7 +447,7 @@ func TestCursors(t *testing.T) {
 	t.Parallel()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.view, 1000, 700)
 	q := New(a, cn, "", "q", "select a;\nselect b;\nselect c;")
 	q.Editor.Select(0, 0)
 	a.AddTab(q)
@@ -506,7 +507,7 @@ func TestFolding(t *testing.T) {
 	t.Parallel()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.view, 1000, 700)
 	text := "select a,\n  b\nfrom t;\n\nselect 2;"
 	q := New(a, cn, "", "q", text)
 	q.Editor.Select(0, 0)
@@ -566,7 +567,7 @@ func TestLargeChangeAsks(t *testing.T) {
 		t.Fatal(err)
 	}
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file, Env: db.Staging})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.view, 1000, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, s := range []string{`CREATE TABLE t (id INTEGER PRIMARY KEY, a INTEGER)`, `INSERT INTO t VALUES (1, 0), (2, 0), (3, 0)`} {
@@ -594,7 +595,7 @@ func TestLargeChangeAsks(t *testing.T) {
 		} else {
 			a.Confirm.OnCancel()
 		}
-		a.Confirm.Open = false
+		a.Confirm.Open.Set(false)
 		testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running })
 		if want := map[bool]int{false: 0, true: 3}[commit]; sum() != want {
 			t.Fatalf("committed %v: sum %d", commit, sum())
@@ -616,7 +617,7 @@ func TestLargeChangeAsks(t *testing.T) {
 	q.Run(RunStatement)
 	testutil.WaitFor(t, tt, "the question", func() bool { return a.Confirm != nil })
 	a.Confirm.OnCancel()
-	a.Confirm.Open = false
+	a.Confirm.Open.Set(false)
 	testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running })
 	if sum() != 4 {
 		t.Fatalf("the declined upsert committed: sum %d", sum())
@@ -687,7 +688,7 @@ func TestIntegrationLargeChangeMySQL(t *testing.T) {
 	a.Settings().ChangeLimit = 2
 	cn := a.AddConn(db.Config{ID: "my", Name: "my", Engine: db.MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password,
 		Database: servers.MySQL.Database, Env: db.Staging})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.view, 1000, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, engine := range []string{"MyISAM", "InnoDB"} {
@@ -707,7 +708,7 @@ func TestIntegrationLargeChangeMySQL(t *testing.T) {
 		}
 		if a.Confirm != nil {
 			a.Confirm.OnCancel()
-			a.Confirm.Open = false
+			a.Confirm.Open.Set(false)
 			testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running })
 		}
 		var sum int
@@ -728,7 +729,7 @@ func TestIntegrationLargeChangeAutocommitOff(t *testing.T) {
 	a.Settings().ChangeLimit = 2
 	cn := a.AddConn(db.Config{ID: "my", Name: "my", Engine: db.MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password,
 		Database: servers.MySQL.Database, Env: db.Staging})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.view, 1000, 700)
 	q := newEditor(t, a, tt, cn, "SET autocommit = 0")
 	t.Cleanup(func() {
 		q.Session().Close()
@@ -773,7 +774,7 @@ func TestTransactionKeys(t *testing.T) {
 	}
 	cfg := db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: path, Env: db.Production}
 	cn := a.AddConn(cfg)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.view, 1000, 700)
 	q := newEditor(t, a, tt, cn, "")
 	run := func(sql string) {
 		q.execute(safety.Analyze(&cn.Config, []string{sql}), true, nil, nil)
@@ -859,7 +860,7 @@ func TestGutterRunButton(t *testing.T) {
 	}
 	testutil.Snapshot(t, tt, "run-buttons")
 	first, _ := tt.Find(tip)
-	tt.ClickAt(first.X+first.W/2, first.Y+first.H/2+2*first.H) // line 3's
+	tt.ClickAt(ui.Point{X: first.X + first.W/2, Y: first.Y + first.H/2 + 2*first.H}) // line 3's
 	testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running && len(q.results) == 1 })
 	if cols := q.results[0].view.Columns(); len(cols) != 1 || cols[0].Name != "two" {
 		t.Fatalf("ran another statement: %v", cols)
@@ -876,9 +877,9 @@ func TestEditorTakesLayoutPercent(t *testing.T) {
 	t.Parallel()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	a.Layout().EditorPercent = 60
-	if q := New(a, cn, "", "q", ""); q.editorPercent != 60 {
-		t.Fatalf("percent %v", q.editorPercent)
+	a.Layout().EditorPercent.Set(60)
+	if q := New(a, cn, "", "q", ""); q.editorPercent.Peek() != 60 {
+		t.Fatalf("percent %v", q.editorPercent.Peek())
 	}
 }
 
@@ -932,5 +933,26 @@ func TestNotifyCommit(t *testing.T) {
 	testutil.WaitFor(t, tt, "the commit", func() bool { return !q.Running && len(a.Notified) == 2 })
 	if n := a.Notified[1]; n.Title != "Committed" || !strings.HasPrefix(n.Body, "query on Lite") || n.Started.IsZero() || n.Tab != q {
 		t.Fatalf("notified %+v", n)
+	}
+}
+
+// Typing in the SQL editor updates the buffer without remaking any reactive
+// subtree of the query tab.
+func TestEditorTypingRemakesBudget(t *testing.T) {
+	t.Parallel()
+	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 1")
+	testutil.SetCaret(tt, q.Editor, len(q.Editor.Text()))
+	tt.Frame()
+	tt.Frame()
+	before := len(tt.Remakes())
+	for _, ch := range []string{" ", "+", " ", "2", " ", "+", " ", "3"} {
+		tt.Type(ch)
+		tt.Frame()
+	}
+	if got := q.Editor.Text(); got != "SELECT 1 + 2 + 3" {
+		t.Fatalf("text %q", got)
+	}
+	if after := tt.Remakes()[before:]; len(after) != 0 {
+		t.Fatalf("typing remade %d subtrees: %+v", len(after), after)
 	}
 }

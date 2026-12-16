@@ -21,7 +21,7 @@ func TestApplyChangeRefusedInSharedTx(t *testing.T) {
 	t.Parallel()
 	a := hosttest.NewFakeHost(t)
 	cn := a.AddConn(db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := testutil.NewTester(a.View, 1000, 700)
+	tt := testutil.NewTester(t, a.View, 1000, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	ctx := context.Background()

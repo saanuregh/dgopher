@@ -19,13 +19,13 @@ func TestSidebarShowsMemoryUsed(t *testing.T) {
 	if !a.nav.memory.ok {
 		t.Skip("this system cannot be asked")
 	}
-	foot, ok := tt.Access("Memory used")
+	foot, ok := tt.AccessNamed("Memory used")
 	// Megabytes, or gigabytes when the tests run together in one process.
 	if !ok || !testutil.HasTextContaining(tt, " MB") && !testutil.HasTextContaining(tt, " GB") {
 		t.Fatalf("the sidebar shows no memory: %q", tt.Texts())
 	}
 	// At the sidebar's foot, under the tree.
-	tree, _ := tt.Access("Navigator")
+	tree, _ := tt.AccessNamed("Navigator")
 	if foot.Bounds.Y < tree.Bounds.Y+tree.Bounds.H-1 || foot.Bounds.Y+foot.Bounds.H < 760-12 {
 		t.Errorf("the memory is at %v, the tree at %v: not at the sidebar's foot", foot.Bounds, tree.Bounds)
 	}
@@ -68,12 +68,12 @@ func TestMemoryDetails(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.nav.memory.at.After(read) || !a.nav.memory.shown {
-		t.Errorf("Free Memory read the memory again: %v, and left the details open: %v", a.nav.memory.at.After(read), a.nav.memory.shown)
+	if !a.nav.memory.at.After(read) || !a.nav.memory.shown.Peek() {
+		t.Errorf("Free Memory read the memory again: %v, and left the details open: %v", a.nav.memory.at.After(read), a.nav.memory.shown.Peek())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.nav.memory.shown {
+	if a.nav.memory.shown.Peek() {
 		t.Error("Esc left the details open")
 	}
 }

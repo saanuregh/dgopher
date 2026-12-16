@@ -151,9 +151,9 @@ func TestMongoErrorHidesStatementSecrets(t *testing.T) {
 func TestConnectionFormMongoFields(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1200, 1400)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 1400)
 	a.openConnForm(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.syncEngineChoice(db.MongoDB)
 	f.cfg.Name, f.cfg.Host, f.port = "mg", "h1", "27018"
 	testutil.Settled(t, tt, "DNS SRV")
@@ -172,6 +172,7 @@ func TestConnectionFormMongoFields(t *testing.T) {
 	f.cfg.Mongo.DirectConnection = true
 	f.cfg.Mongo.ReplicaSet, f.cfg.Mongo.AuthSource = " rs0 ", " admin "
 	f.mongo.auth, f.mongo.read = "SCRAM-SHA-256", "secondaryPreferred"
+	f.sync()
 	tt.Frame()
 	if tt.HasText("Direct connection: talk to this server alone, not to its replica set") {
 		t.Error("a direct connection is offered with more hosts")
@@ -186,6 +187,7 @@ func TestConnectionFormMongoFields(t *testing.T) {
 	}
 
 	f.cfg.Mongo.SRV = true
+	f.sync()
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connform-mongodb-srv")
 	if tt.HasText("More hosts") || tt.HasText("27017") {
@@ -201,13 +203,13 @@ func TestConnectionFormMongoFields(t *testing.T) {
 	if cfg := f.config(); !mongoEqual(cfg.Mongo, db.MongoConfig{}) {
 		t.Fatalf("postgres keeps %+v", cfg.Mongo)
 	}
-	a.dialogSlots.connForm = nil
+	a.dialogSlots.connForm.Clear()
 	tt.Frame()
 
 	// An edited connection shows what it has.
 	cn := addConn(a, db.Config{ID: "mg", Name: "mg", Engine: db.FerretDB, Host: "h", Mongo: db.MongoConfig{Hosts: []string{"h2"}, AuthMechanism: "PLAIN", ReadPreference: "nearest"}})
 	a.openConnForm(cn)
-	if f := a.dialogSlots.connForm; f.mongo.hosts != "h2" || f.mongo.auth != "PLAIN" || f.mongo.read != "nearest" || !mongoEqual(f.config().Mongo, cn.Config.Mongo) {
+	if f := a.dialogSlots.connForm.Peek(); f.mongo.hosts != "h2" || f.mongo.auth != "PLAIN" || f.mongo.read != "nearest" || !mongoEqual(f.config().Mongo, cn.Config.Mongo) {
 		t.Fatalf("edit form: hosts %q auth %q read %q", f.mongo.hosts, f.mongo.auth, f.mongo.read)
 	}
 }
@@ -217,14 +219,14 @@ func TestConnectionFormMongoFields(t *testing.T) {
 func TestConnectionFromMongoURL(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1200, 1400)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 1400)
 	for url, want := range map[string]string{
 		"mongodb+srv://app:pw@cluster0.example.net/shop?authSource=admin&readPreference=secondary":                 `engine=mongodb host="cluster0.example.net" port=0 user="app" pw=true db="shop" tls=verify-full ca="" mongo={SRV:true Hosts:[] ReplicaSet: AuthSource:admin AuthMechanism: ReadPreference:secondary DirectConnection:false}`,
 		"mongodb://app@h1:27018,h2:27019/shop?replicaSet=rs0&authMechanism=SCRAM-SHA-1&tls=true&tlsCAFile=/ca.pem": `engine=mongodb host="h1" port=27018 user="app" pw=false db="shop" tls=verify-full ca="/ca.pem" mongo={SRV:false Hosts:[h2:27019] ReplicaSet:rs0 AuthSource: AuthMechanism:SCRAM-SHA-1 ReadPreference: DirectConnection:false}`,
 		"mongodb://localhost/?directConnection=true":                                                               `engine=mongodb host="localhost" port=0 user="" pw=false db="" tls=prefer ca="" mongo={SRV:false Hosts:[] ReplicaSet: AuthSource: AuthMechanism: ReadPreference: DirectConnection:true}`,
 	} {
 		a.openConnForm(nil)
-		f := a.dialogSlots.connForm
+		f := a.dialogSlots.connForm.Peek()
 		f.query = url
 		f.fillFromURL()
 		if f.urlErr != "" {
@@ -239,7 +241,7 @@ func TestConnectionFromMongoURL(t *testing.T) {
 			t.Errorf("%s:\n got  %s\n want %s", url, got, want)
 		}
 		tt.Frame()
-		a.dialogSlots.connForm = nil
+		a.dialogSlots.connForm.Clear()
 	}
 
 	// An auth mechanism or read preference the form does not offer is
@@ -249,22 +251,22 @@ func TestConnectionFromMongoURL(t *testing.T) {
 		"mongodb://h/?readPreference=closest":     `the URL's readPreference "closest" is not one of`,
 	} {
 		a.openConnForm(nil)
-		f := a.dialogSlots.connForm
+		f := a.dialogSlots.connForm.Peek()
 		f.query = url
 		f.fillFromURL()
 		if !strings.Contains(f.urlErr, want) || f.cfg.Host == "h" {
 			t.Errorf("%s: error %q, host %q", url, f.urlErr, f.cfg.Host)
 		}
-		a.dialogSlots.connForm = nil
+		a.dialogSlots.connForm.Clear()
 	}
 	// One kept before is shown as it is, and Save refuses it.
 	cn := addConn(a, db.Config{ID: "old", Name: "old", Engine: db.MongoDB, Host: "h", Mongo: db.MongoConfig{AuthMechanism: "MONGODB-OIDC"}})
 	a.openConnForm(cn)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	if cfg := f.config(); f.mongo.auth != "MONGODB-OIDC" || cfg.Validate() == nil {
 		t.Errorf("a kept mechanism shows as %q", f.mongo.auth)
 	}
-	a.dialogSlots.connForm = nil
+	a.dialogSlots.connForm.Clear()
 }
 
 func mongoEqual(a, b db.MongoConfig) bool {

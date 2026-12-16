@@ -76,7 +76,7 @@ func (t *Chat) chartInEditor(ctx context.Context, args chartArgs) (agent.ToolRes
 		r.sql = formatSQL(&cn.Config, sql)
 		noRows = cn.Config.NoRowsToChat
 		r.detail = chartDetail(args, noRows)
-		t.requests = append(t.requests, r)
+		t.addRequest(r)
 		return ""
 	})
 	if err != nil {

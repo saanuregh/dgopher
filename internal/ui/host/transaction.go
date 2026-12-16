@@ -12,6 +12,7 @@ import (
 	"dgopher/internal/keymap"
 	"dgopher/internal/ui/widgets"
 
+	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -40,6 +41,40 @@ type SessionTxState struct {
 	sess       *db.Session
 	sessClosed bool
 	sessEpoch  uint64
+	txVer      *ui.Signal[uint64]
+}
+
+func (s *SessionTxState) ensureTx() {
+	if s.txVer == nil {
+		s.txVer = ui.NewSignal[uint64](0)
+	}
+}
+
+func (s *SessionTxState) trackTx() {
+	s.ensureTx()
+	s.txVer.Get()
+}
+
+func (s *SessionTxState) bumpTx() {
+	s.ensureTx()
+	s.txVer.Set(s.txVer.Peek() + 1)
+}
+
+// TxVersion returns a counter bumped whenever the transaction state changes,
+// for bindings that read Tx, InsideTx, or AutocommitOff directly.
+func (s *SessionTxState) TxVersion() uint64 {
+	s.ensureTx()
+	return s.txVer.Get()
+}
+
+// SetAutocommitOff sets AutocommitOff and notifies reactive readers when it
+// changes.
+func (s *SessionTxState) SetAutocommitOff(on bool) {
+	if s.AutocommitOff == on {
+		return
+	}
+	s.AutocommitOff = on
+	s.bumpTx()
 }
 
 // Session returns the tab's current database session, or nil until one is
@@ -76,7 +111,7 @@ func (s *SessionTxState) Adopter(a Base, resetAutocommit bool) func(*db.Session)
 		if resetAutocommit {
 			a.Post(func() {
 				if s.Session() == sess {
-					s.AutocommitOff = false
+					s.SetAutocommitOff(false)
 				}
 			})
 		}
@@ -106,10 +141,16 @@ func (s *SessionTxState) TakeSession() *db.Session {
 	return sess
 }
 
-func (s *SessionTxState) OpenTx() bool { return s.Tx != db.TxNone }
+func (s *SessionTxState) OpenTx() bool {
+	s.trackTx()
+	return s.Tx != db.TxNone
+}
 
 // TxFailed reports the session's transaction failed: it only rolls back.
-func (s *SessionTxState) TxFailed() bool { return s.Tx == db.TxFailed }
+func (s *SessionTxState) TxFailed() bool {
+	s.trackTx()
+	return s.Tx == db.TxFailed
+}
 
 func (s *SessionTxState) Times() *connection.TxTimes { return &s.times }
 
@@ -127,7 +168,10 @@ func (s *SessionTxState) LogRan(ran []connection.TxStatement, after db.TxState) 
 
 // InTx reports a transaction open on the session, its own or one it runs
 // inside.
-func (s *SessionTxState) InTx() bool { return s.Tx != db.TxNone || s.InsideTx != db.TxNone }
+func (s *SessionTxState) InTx() bool {
+	s.trackTx()
+	return s.Tx != db.TxNone || s.InsideTx != db.TxNone
+}
 
 // KeepTx keeps the session's transaction as last read (SessionTx), now.
 func (s *SessionTxState) KeepTx(own, inside db.TxState, now time.Time) {
@@ -136,6 +180,7 @@ func (s *SessionTxState) KeepTx(own, inside db.TxState, now time.Time) {
 	if own == db.TxNone && inside == db.TxNone {
 		s.log.End()
 	}
+	s.bumpTx()
 }
 
 // Finish ends the transaction sess began, for a tab's FinishTx: then is
@@ -228,6 +273,7 @@ func (s *SessionTxState) RefreshShared(a Base, sess *db.Session, busy func() boo
 // TxOwner reports whether the tab's statements run inside a transaction
 // another session began, and names the tab that began it, "" when unknown.
 func (s *SessionTxState) TxOwner() (name string, inside bool) {
+	s.trackTx()
 	return s.owner, s.InsideTx != db.TxNone
 }
 
@@ -239,6 +285,7 @@ func (s *SessionTxState) SetTxOwner(name string) {
 		s.InsideTx = db.TxNone
 	}
 	s.owner = name
+	s.bumpTx()
 }
 
 // RefuseEndInside says why a tab does not commit or roll back the
@@ -302,33 +349,75 @@ func endTitle(commit bool) string {
 // EndButtons are Commit and Roll Back of a tab's bar, in their place
 // whenever cfg leaves a transaction to end by hand, or one is open:
 // unavailable while there is none, so that one opening moves nothing.
-// Commit is filled once there is something to commit. busy says why
+// Commit is filled once there is something to commit. busy returns why
 // neither can be pressed now, "" when they can; end is told which was.
-func (s *SessionTxState) EndButtons(c *ui.Context, cfg *db.Config, busy string, end func(commit bool)) {
-	if !s.InTx() && !(cfg.Engine.Transactions() && cfg.ManualCommit()) {
-		return
-	}
-	commits := s.Tx == db.TxOpen || s.InsideTx == db.TxOpen
-	none := widgets.When(!s.InTx(), "No transaction is open")
-	// One button, filled or not: a primary button's heavier label would
-	// make it wider, and move it as the transaction opens.
-	commit := ui.Button(c.Key("commit"), "Commit")
-	if commits {
-		t := c.Theme()
-		fill := t.Accent
-		if commit.Hovered() {
-			fill = t.AccentHover
+func (s *SessionTxState) EndButtons(cfg *db.Config, busy func() string, end func(commit bool)) {
+	getBusy := func() string {
+		if busy == nil {
+			return ""
 		}
-		commit.Background(fill).TextColor(t.AccentText)
+		return busy()
 	}
-	commit.Tooltip(keymap.Hint("Commit the transaction: until then, others do not see its changes", keymap.Commit))
-	if widgets.Clicked(commit, cmp.Or(none, widgets.When(!commits, "The transaction failed: roll it back to go on"), busy)) {
-		end(true)
+	show := func() bool {
+		return s.InTx() || (cfg.Engine.Transactions() && cfg.ManualCommit())
 	}
-	back := ui.Button(c.Key("roll-back"), "Roll Back").Tooltip(keymap.Hint("Roll back the transaction", keymap.Rollback))
-	if widgets.Clicked(back, cmp.Or(none, busy)) {
-		end(false)
-	}
+	ui.Show(show, func() {
+		commits := func() bool {
+			s.trackTx()
+			return s.Tx == db.TxOpen || s.InsideTx == db.TxOpen
+		}
+		commitWhy := func() string {
+			none := widgets.When(!s.InTx(), "No transaction is open")
+			return cmp.Or(none, widgets.When(!commits(), "The transaction failed: roll it back to go on"), getBusy())
+		}
+		backWhy := func() string {
+			none := widgets.When(!s.InTx(), "No transaction is open")
+			return cmp.Or(none, getBusy())
+		}
+		wire := func(b ui.Element, why, tip func() string, run func()) {
+			b.AccessDisabled(func() bool { return why() != "" }).
+				Style(ui.LiveOpacity(func() float32 {
+					if why() != "" {
+						return 0.5
+					}
+					return 1
+				})).
+				Tooltip(func() string {
+					if w := why(); w != "" {
+						return w
+					}
+					keymap.Version()
+					return tip()
+				}).
+				OnClick(func() {
+					if ui.Untrack(why) == "" {
+						run()
+					}
+				})
+		}
+		// One button, filled or not: a primary button's heavier label would
+		// make it wider, and move it as the transaction opens.
+		commit := ui.Button("Commit").Key("commit").Style(
+			sty.Dynamic(func() sty.Attr {
+				if !commits() {
+					return sty.Attr{}
+				}
+				return sty.Of(
+					sty.Background(sty.Palette.Accent),
+					sty.TextColor(sty.Palette.AccentText),
+					sty.Hover(sty.Background(sty.Palette.AccentHover)),
+				)
+			}),
+		)
+		wire(commit, commitWhy, func() string {
+			return keymap.Hint("Commit the transaction: until then, others do not see its changes", keymap.Commit)
+		}, func() { end(true) })
+
+		back := ui.Button("Roll Back").Key("roll-back")
+		wire(back, backWhy, func() string {
+			return keymap.Hint("Roll back the transaction", keymap.Rollback)
+		}, func() { end(false) })
+	})
 }
 
 // Notice is the bar that says of a transaction what EndButtons cannot:
@@ -336,21 +425,33 @@ func (s *SessionTxState) EndButtons(c *ui.Context, cfg *db.Config, busy string, 
 // began. One that is open and the tab's own shows in those buttons
 // alone: a bar coming in on every first write would move the work under
 // the pointer.
-func (s *SessionTxState) Notice(c *ui.Context, conn string) {
-	t := c.Theme()
-	var label string
-	col := t.Warning
-	switch {
-	case s.InsideTx != db.TxNone:
-		label = InsideTxLabel(s.owner, conn, s.InsideTx)
-	case s.Tx == db.TxFailed:
-		label, col = "The transaction failed: roll it back to go on.", t.Danger
-	default:
-		return
+func (s *SessionTxState) Notice(conn string) {
+	mode := func() uint8 {
+		s.trackTx()
+		switch {
+		case s.InsideTx != db.TxNone:
+			return 1
+		case s.Tx == db.TxFailed:
+			return 2
+		default:
+			return 0
+		}
 	}
-	widgets.AppearBar(widgets.NoticeBar(c.Key("tx-bar"), col, func() {
-		ui.Text(c, label).Grow(1).Shrink(1)
-	}))
+	ui.DynamicOn(mode, func(m uint8) {
+		switch m {
+		case 1:
+			widgets.AppearBar(widgets.NoticeBar(sty.Palette.Warning, func() {
+				ui.Text(func() string {
+					owner, _ := s.TxOwner()
+					return InsideTxLabel(owner, conn, s.InsideTx)
+				}).Style(sty.Grow(1), sty.Shrink(1))
+			}).Key("tx-bar"))
+		case 2:
+			widgets.AppearBar(widgets.NoticeBar(sty.Palette.Danger, func() {
+				ui.Text("The transaction failed: roll it back to go on.").Style(sty.Grow(1), sty.Shrink(1))
+			}).Key("tx-bar"))
+		}
+	})
 }
 
 // SessionTx reads a session's transaction, off the main thread: own is the

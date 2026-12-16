@@ -12,7 +12,7 @@ import (
 // named is where the control of that name shows.
 func named(t *testing.T, tt *ui.Tester, name string) ui.Rect {
 	t.Helper()
-	info, ok := tt.Access(name)
+	info, ok := tt.AccessNamed(name)
 	if !ok {
 		t.Fatalf("nothing is named %q", name)
 	}
@@ -39,7 +39,7 @@ func TestEditorToolbarStartsWithTheConnection(t *testing.T) {
 		t.Error("the environment is not written beside Run")
 	}
 	for _, gone := range []string{"Save As", "Analyze"} {
-		if _, ok := tt.Access(gone); ok {
+		if _, ok := tt.AccessNamed(gone); ok {
 			t.Errorf("%s still takes room in the toolbar", gone)
 		}
 	}
@@ -55,7 +55,7 @@ func TestCommitAndRollBackKeepTheirSlots(t *testing.T) {
 		"create table t (id integer);\ninsert into t values (1);")
 	tt.Frame()
 	editor := named(t, tt, "SQL editor")
-	commit, _ := tt.Access("Commit")
+	commit, _ := tt.AccessNamed("Commit")
 	if !commit.Disabled || !commit.Focusable {
 		t.Fatalf("with no transaction, Commit is disabled %v, focusable %v", commit.Disabled, commit.Focusable)
 	}
@@ -66,7 +66,7 @@ func TestCommitAndRollBackKeepTheirSlots(t *testing.T) {
 	if after := named(t, tt, "SQL editor"); after != editor {
 		t.Errorf("the editor moved from %v to %v as the transaction opened", editor, after)
 	}
-	open, _ := tt.Access("Commit")
+	open, _ := tt.AccessNamed("Commit")
 	if open.Disabled || open.Bounds != commit.Bounds {
 		t.Errorf("with a transaction open, Commit is disabled %v, at %v from %v", open.Disabled, open.Bounds, commit.Bounds)
 	}
@@ -83,7 +83,7 @@ func TestAutoCommitShowsNoCommit(t *testing.T) {
 	t.Parallel()
 	_, tt, _, _ := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 1")
 	tt.Frame()
-	if _, ok := tt.Access("Commit"); ok {
+	if _, ok := tt.AccessNamed("Commit"); ok {
 		t.Error("Commit shows under auto-commit with no transaction open")
 	}
 }

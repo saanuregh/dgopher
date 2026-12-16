@@ -4,6 +4,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -55,23 +56,28 @@ func (a *App) showNavError(e navError) { a.ShowReport(navReport(e)) }
 // on hover; a click raises it. The first time it shows, a catalog error
 // (one Refresh reads again) is raised, the user's opening of its place
 // having asked for it; the others, read at startup, are only noted.
-func (a *App) errorNoteText(c *ui.Context, row ui.Element, n navNode, e navError) {
-	ui.Text(c, n.name).FontSize(widgets.TextSmall).TextColor(c.Theme().Danger).Italic().SingleLine().Tooltip(e.full)
+func (a *App) errorNoteText(row ui.Element, n navNode, e navError) {
+	ui.Text(n.name).Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Danger), s.Italic(true), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).Tooltip(e.full)
 	if a.nav.raised[n] != e.full {
 		if a.nav.raised == nil {
 			a.nav.raised = map[navNode]string{}
 		}
 		a.nav.raised[n] = e.full
-		if e.refresh != nil {
-			a.showNavError(e)
-		} else {
-			a.noteReport(navReport(e))
+		a.Post(func() {
+			if e.refresh != nil {
+				a.showNavError(e)
+			} else {
+				a.noteReport(navReport(e))
+			}
+		})
+	}
+	row.ObserveInput(func(ev ui.InputEvent) {
+		if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+			// Post past this PointerDown so DialogBase's layerOutside does not
+			// immediately dismiss the newly opened modal on the same press.
+			a.Post(func() { a.showNavError(e) })
 		}
-		c.Invalidate()
-	}
-	if row.Clicked() {
-		a.showNavError(e)
-	}
+	})
 }
 
 // forgetGoneErrors forgets the raised notes whose error the tree no longer

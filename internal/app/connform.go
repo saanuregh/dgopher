@@ -22,9 +22,12 @@ import (
 
 // connForm edits a connection.
 type connForm struct {
-	open    bool
-	editing *connection.Conn // nil for a new connection
-	cfg     db.Config
+	open     *ui.Signal[bool]
+	ver      *ui.Signal[uint64]
+	focusVer *ui.Signal[uint64]
+	bind     fieldBinder
+	editing  *connection.Conn // nil for a new connection
+	cfg      db.Config
 	// id is the edited connection's ID, without the project's prefix.
 	id string
 
@@ -190,11 +193,12 @@ type connFormOptions struct {
 // connFormValidation holds refusal, focus, input tracking, and file stat cache.
 type connFormValidation struct {
 	// err is why the form was refused, about the field errField, or about
-	// none: errShown is set in a frame whose field showed it, which the
-	// line over the buttons then does not.
-	err      string
-	errField formField
-	errShown bool
+	// none: errShown is set when its field is mounted on screen, which the
+	// line over the buttons then does not repeat.
+	err         string
+	errField    formField
+	errShown    bool
+	shownFields map[formField]int
 	// focus is the field to give the focus to in the next frame.
 	focus formField
 	// seenInputs are the inputs as the last frame saw them, to tell a
@@ -255,7 +259,14 @@ func engineByLabel(label string) db.Engine {
 // openConnForm edits a connection, or makes a new one in the current
 // project; without a project, in a new one, made on Save (saveIn).
 func (a *App) openConnForm(cn *connection.Conn) {
-	f := &connForm{open: true, editing: cn, project: a.currentProject()}
+	f := &connForm{
+		open:     ui.NewSignal(true),
+		ver:      ui.NewSignal[uint64](0),
+		focusVer: ui.NewSignal[uint64](0),
+		editing:  cn,
+		project:  a.currentProject(),
+	}
+	f.bind.onSet = f.onFieldChange
 	if cn != nil {
 		f.project = cn.Project
 		f.cfg = cn.Config
@@ -320,7 +331,8 @@ func (a *App) openConnForm(cn *connection.Conn) {
 	} else {
 		f.focusSearch = true
 	}
-	a.dialogSlots.connForm = f
+	f.followInputs()
+	a.dialogSlots.connForm.Set(f)
 }
 
 // firstField is the first field of an engine's form.
@@ -332,8 +344,8 @@ func firstField(e db.Engine) formField {
 }
 
 // textField is a labeled text input with a placeholder.
-func textField(c *ui.Context, label string, value *string, placeholder string) ui.Element {
-	return ui.Field(c, label, func() { ui.TextInput(c, value).Placeholder(placeholder) })
+func (f *connForm) textField(label string, value *string, placeholder string) *ui.FieldElement {
+	return ui.Field(label, func() { ui.TextInput(bindValue(&f.bind, value, nil)).Placeholder(placeholder).Label(label) })
 }
 
 // portText shows a port in the form, empty when unset.
@@ -554,6 +566,9 @@ func (f *connForm) refuse(err error) {
 	f.err, f.errField = err.Error(), fieldOf(err)
 	f.focus = f.errField
 	f.revealField(f.errField)
+	f.updateErrShown()
+	f.bump()
+	f.bumpFocus()
 }
 
 // fieldError is f.err when it is about field, capitalized as the field

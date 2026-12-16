@@ -23,7 +23,7 @@ func twoLiteApp(t *testing.T, a *App, tt *ui.Tester) (first, second string) {
 	testutil.WaitFor(t, tt, "the connection row", func() bool {
 		for i := range a.nav.tree.Rows() {
 			if a.nav.tree.Item(i) == node {
-				a.nav.row = i
+				a.nav.tree.selectIndex(i)
 				return true
 			}
 		}
@@ -34,10 +34,11 @@ func twoLiteApp(t *testing.T, a *App, tt *ui.Tester) (first, second string) {
 
 func pickerConns(a *App) []string {
 	var ids []string
-	if a.dialogSlots.palette == nil {
+	p := a.dialogSlots.palette.Peek()
+	if p == nil {
 		return nil
 	}
-	for _, it := range a.dialogSlots.palette.shown {
+	for _, it := range p.shown {
 		if it.conn != nil {
 			ids = append(ids, it.conn.Config.ID)
 		}
@@ -51,7 +52,7 @@ func TestImportURLPicksConnection(t *testing.T) {
 	duckhome.Isolate(t)
 	fakeInstall(t)
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	one, two := twoLiteApp(t, a, tt)
 	typeURL(t, a, tt, "s3://lake/orders.parquet")
 	tt.Key(ui.Alt, ui.KeyEnter)
@@ -59,15 +60,15 @@ func TestImportURLPicksConnection(t *testing.T) {
 	if got := pickerConns(a); len(got) != 2 || got[0] != two || got[1] != one {
 		t.Fatalf("picker rows %q, want [%s %s]", got, two, one)
 	}
-	if a.dialogSlots.palette.index != 0 {
-		t.Fatalf("chosen row %d", a.dialogSlots.palette.index)
+	if a.dialogSlots.palette.Peek().index.Peek() != 0 {
+		t.Fatalf("chosen row %d", a.dialogSlots.palette.Peek().index.Peek())
 	}
 	testutil.Snapshot(t, tt, "importurl-picker")
 	tt.Key(0, ui.KeyDown)
 	tt.Key(0, ui.KeyEnter)
-	testutil.WaitFor(t, tt, "the import dialog", func() bool { return a.dialogSlots.importing != nil })
-	if got := a.dialogSlots.importing.conn.Config.ID; got != one || a.dialogSlots.importing.path != "s3://lake/orders.parquet" {
-		t.Fatalf("import into %q of %q", got, a.dialogSlots.importing.path)
+	testutil.WaitFor(t, tt, "the import dialog", func() bool { return a.dialogSlots.importing.Peek() != nil })
+	if imp := a.dialogSlots.importing.Peek(); imp.conn.Config.ID != one || imp.path != "s3://lake/orders.parquet" {
+		t.Fatalf("import into %q of %q", imp.conn.Config.ID, imp.path)
 	}
 }
 
@@ -79,7 +80,7 @@ func TestImportURLPickerFromNavigator(t *testing.T) {
 	})
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	_, two := twoLiteApp(t, a, tt)
 	tt.Frame()
 	a.nav.expand(credNode(a, "lake"))
@@ -95,7 +96,7 @@ func TestImportURLPickerFromNavigator(t *testing.T) {
 	if got := pickerConns(a); len(got) != 2 || got[0] != two {
 		t.Fatalf("picker rows %q", got)
 	}
-	if a.dialogSlots.importing != nil {
+	if a.dialogSlots.importing.Peek() != nil {
 		t.Fatal("imported before a connection was picked")
 	}
 }
@@ -104,18 +105,18 @@ func TestImportURLPickerFromNavigator(t *testing.T) {
 func TestImportURLPickerEscCancels(t *testing.T) {
 	duckhome.Isolate(t)
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	twoLiteApp(t, a, tt)
 	typeURL(t, a, tt, "s3://lake/orders.parquet")
 	tt.Key(ui.Alt, ui.KeyEnter)
 	tt.Frame()
 	if len(pickerConns(a)) != 2 {
-		t.Fatalf("no picker: %+v", a.dialogSlots.palette)
+		t.Fatalf("no picker: %+v", a.dialogSlots.palette.Peek())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	tt.Frame()
-	if a.dialogSlots.palette != nil || a.dialogSlots.importing != nil {
-		t.Fatalf("palette %+v, importing %+v", a.dialogSlots.palette, a.dialogSlots.importing)
+	if a.dialogSlots.palette.Peek() != nil || a.dialogSlots.importing.Peek() != nil {
+		t.Fatalf("palette %+v, importing %+v", a.dialogSlots.palette.Peek(), a.dialogSlots.importing.Peek())
 	}
 }

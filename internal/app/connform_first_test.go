@@ -31,20 +31,20 @@ func firstSheet(t *testing.T) (*App, *ui.Tester, *connForm) {
 	t.Helper()
 	homeIn(t)
 	a := newBareApp(t)
-	tt := testutil.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 	a.openConnForm(nil)
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
-	return a, tt, a.dialogSlots.connForm
+	return a, tt, a.dialogSlots.connForm.Peek()
 }
 
 // The first connection opens the sheet at once: where it is kept is a
 // row of the form, not a dialog before it.
 func TestFirstConnectionOpensSheet(t *testing.T) {
 	a, tt, f := firstSheet(t)
-	if f == nil || a.dialogSlots.newProject != nil {
-		t.Fatalf("form %v, new project dialog %v", f != nil, a.dialogSlots.newProject != nil)
+	if f == nil || a.dialogSlots.newProject.Peek() != nil {
+		t.Fatalf("form %v, new project dialog %v", f != nil, a.dialogSlots.newProject.Peek() != nil)
 	}
 	want := filepath.Join("~", "dgopher-projects", "main")
 	if f.saveIn != want || !tt.HasText("Save in") || !tt.HasText("A new project folder, to keep in Git: connections without passwords, and your .sql files.") ||
@@ -68,14 +68,15 @@ func TestFirstConnectionOpensSheet(t *testing.T) {
 func TestFirstConnectionMakesProject(t *testing.T) {
 	a, tt, f := firstSheet(t)
 	f.cfg.Name, f.cfg.Host = "local", "localhost"
+	f.sync()
 	tt.Frame()
 	if err := tt.Click("Save"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	dir := filepath.Join(os.Getenv("HOME"), "dgopher-projects", "main")
-	if len(a.projects) != 1 || a.projects[0].Dir != dir || len(a.conns) != 1 || a.dialogSlots.connForm != nil {
-		t.Fatalf("projects %d, connections %d, sheet open %v, err %q", len(a.projects), len(a.conns), a.dialogSlots.connForm != nil, f.err)
+	if len(a.projects) != 1 || a.projects[0].Dir != dir || len(a.conns) != 1 || a.dialogSlots.connForm.Peek() != nil {
+		t.Fatalf("projects %d, connections %d, sheet open %v, err %q", len(a.projects), len(a.conns), a.dialogSlots.connForm.Peek() != nil, f.err)
 	}
 	if fi, err := os.Stat(filepath.Join(dir, "queries")); err != nil || !fi.IsDir() {
 		t.Fatalf("no queries folder: %v", err)
@@ -96,6 +97,7 @@ func TestSaveInRefusesExistingFolder(t *testing.T) {
 	taken := filepath.Join(os.Getenv("HOME"), "taken")
 	os.MkdirAll(taken, 0o755)
 	f.cfg.Name, f.cfg.Host, f.saveIn = "local", "localhost", taken
+	f.sync()
 	tt.Frame()
 	f.saveConnForm(a, false)
 	tt.Frame()
@@ -114,6 +116,7 @@ func TestSaveInRefusesBadName(t *testing.T) {
 	} {
 		a, tt, f := firstSheet(t)
 		f.cfg.Name, f.cfg.Host, f.saveIn = "local", "localhost", in
+		f.sync()
 		tt.Frame()
 		f.saveConnForm(a, false)
 		tt.Frame()
@@ -136,6 +139,7 @@ func TestFirstConnectionTestNeedsNoProject(t *testing.T) {
 	}
 	f.chooseEngine("SQLite")
 	f.cfg.Database = file
+	f.sync()
 	tt.Frame()
 	if err := tt.Click("Test Connection"); err != nil {
 		t.Fatal(err)
@@ -157,7 +161,7 @@ func TestSaveInPicksFreeName(t *testing.T) {
 	}
 	a := newBareApp(t)
 	a.openConnForm(nil)
-	if want := filepath.Join("~", "dgopher-projects", "main-3"); a.dialogSlots.connForm.saveIn != want {
-		t.Fatalf("save in %q, want %q", a.dialogSlots.connForm.saveIn, want)
+	if want := filepath.Join("~", "dgopher-projects", "main-3"); a.dialogSlots.connForm.Peek().saveIn != want {
+		t.Fatalf("save in %q, want %q", a.dialogSlots.connForm.Peek().saveIn, want)
 	}
 }

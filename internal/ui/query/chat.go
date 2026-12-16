@@ -11,17 +11,16 @@ import (
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // editorChat is an editor's AI chat, beside it: open is whether it
-// shows, focused whether it had the keys in the last frame, width the
-// width it and the editor shared then.
+// shows, inst the chat once created.
 type editorChat struct {
 	*chat.Chat
-	open    bool
-	focused bool
-	width   float32
+	open *ui.Signal[bool]
+	inst *ui.Signal[*chat.Chat]
 }
 
 // The chat's width, unless the user drags it to another, and the least
@@ -33,7 +32,12 @@ const (
 )
 
 // ChatOpen reports whether the editor's AI chat shows.
-func (q *Tab) ChatOpen() bool { return q.chat.Chat != nil && q.chat.open }
+func (q *Tab) ChatOpen() bool { return q.chat.inst.Get() != nil && q.chat.open.Get() }
+
+// chatHasFocus reports whether the AI chat is open and holds keyboard focus.
+func (q *Tab) chatHasFocus() bool {
+	return q.chat.Chat != nil && q.chat.open.Peek() && q.chat.HasFocus()
+}
 
 // Chat is the editor's AI chat, nil before it first opened.
 func (q *Tab) Chat() *chat.Chat { return q.chat.Chat }
@@ -44,7 +48,7 @@ func (q *Tab) ChatState() (provider, session string, open bool) {
 	if q.chat.Chat == nil {
 		return "", "", false
 	}
-	return q.chat.Provider(), q.chat.SessionID(), q.chat.open
+	return q.chat.Provider(), q.chat.SessionID(), q.chat.open.Get()
 }
 
 // RestoreChat brings back the editor's chat as a workspace kept it: its
@@ -55,14 +59,16 @@ func (q *Tab) RestoreChat(provider, session string, open bool) {
 	}
 	q.newChat(provider)
 	q.chat.Resume(session)
-	q.chat.open = open
+	q.chat.open.Set(open)
 }
 
 // newChat makes the editor's chat, with an agent, always working in the
 // app's private chat folder rather than the project directory.
 func (q *Tab) newChat(provider string) {
-	q.chat = editorChat{Chat: chat.New(q.a, q, provider, q.a.ChatDir())}
-	q.chat.OnHide = q.hideChat
+	ch := chat.New(q.a, q, provider, q.a.ChatDir())
+	ch.OnHide = q.hideChat
+	q.chat.Chat = ch
+	q.chat.inst.Set(ch)
 }
 
 // ToggleChat shows the editor's AI chat with the keys in its message
@@ -77,10 +83,10 @@ func (q *Tab) ToggleChat() {
 		q.newChat(provider)
 	}
 	switch {
-	case !q.chat.open:
-		q.chat.open = true
+	case !q.chat.open.Peek():
+		q.chat.open.Set(true)
 		q.chat.Focus()
-	case !q.chat.focused:
+	case !q.chat.HasFocus():
 		q.chat.Focus()
 	default:
 		q.hideChat()
@@ -90,12 +96,17 @@ func (q *Tab) ToggleChat() {
 // hideChat hides the editor's chat, which keeps its conversation, the
 // keys going back to the editor.
 func (q *Tab) hideChat() {
-	q.chat.open, q.chat.focused = false, false
-	q.Editor.WantFocus = true
+	q.chat.open.Set(false)
+	q.Editor.Focus()
 }
 
 // EditorContext is what the editor shows, for its chat.
 func (q *Tab) EditorContext() chat.EditorContext {
+	q.trackFile()
+	q.trackEnv()
+	q.trackResults()
+	q.Editor.State.Version()
+	q.Editor.State.Selection()
 	e := chat.EditorContext{File: q.Title(), Database: q.Database, Text: q.FileText()}
 	text := q.Editor.Text()
 	lines := func(start, end int) (int, int) {
@@ -120,7 +131,7 @@ func (q *Tab) EditorContext() chat.EditorContext {
 func (q *Tab) InsertSQL(sql string) {
 	start, end := q.Editor.Selection()
 	q.Editor.Replace(start, end, sql)
-	q.Editor.WantFocus = true
+	q.Editor.Focus()
 	q.landed(q.Editor, start, start+len(sql))
 }
 
@@ -130,6 +141,7 @@ func (q *Tab) landed(ed *editor.Editor, from, to int) {
 	first, last := lineSpan(ed, from, to)
 	q.landedIn, q.landedLines = ed, [2]int{first, last}
 	q.flash.Start(q.a.Now())
+	bumpVer(q.flashVer)
 }
 
 // lineSpan is the first and last lines, from 0, of the bytes of ed from
@@ -138,15 +150,6 @@ func lineSpan(ed *editor.Editor, from, to int) (first, last int) {
 	first, _ = ed.LineCol(from)
 	last, _ = ed.LineCol(max(from, to-1))
 	return first, last
-}
-
-// tintLanded has ed tint the lines where the chat's SQL landed, fading,
-// when they are its.
-func (q *Tab) tintLanded(c *ui.Context, ed *editor.Editor) {
-	ed.LandedStrength = 0
-	if ed == q.landedIn {
-		ed.Landed, ed.LandedStrength = q.landedLines, q.flash.Strength(c)
-	}
 }
 
 // chartAsk is a chart the AI chat asked for: the next run's rows drawn
@@ -246,45 +249,43 @@ func (q *Tab) chartSkipped() {
 }
 
 // chatPanel splits the tab: body, and the chat beside it when it shows,
-// as wide as it was last dragged to, whatever the window's width. The
-// frame around them is there either way, for its width to be known as
-// the chat opens.
-func (q *Tab) chatPanel(c *ui.Context, body func()) {
-	open := q.ChatOpen()
-	frame := ui.Column(c.Key("chat-frame")).Grow(1).MinWidth(0)
-	frame.Children(func() {
-		total := q.chat.width
-		if !open || total <= 0 {
-			q.chat.focused = false
-			body()
-			if open {
-				c.Invalidate() // the chat, once the width is known
-			}
-			return
+// as wide as it was last dragged to, whatever the window's width.
+func (q *Tab) chatPanel(body func()) {
+	l := q.a.Layout()
+	initW := l.ChatWidth.Peek()
+	if initW <= 0 {
+		initW = chatWidth
+	}
+	chatW := ui.NewSignal(initW)
+	var synced bool
+	ui.Watch(chatW.Get, func(w, prev float32) {
+		if synced && w != prev {
+			l.ChatWidth.Set(w)
 		}
-		l := q.a.Layout()
-		width := l.ChatWidth
-		if width <= 0 {
-			width = chatWidth
-		}
-		width = max(min(width, total-1-editorMinWide), min(chatMinWidth, total/2))
-		editor := total - 1 - width
-		th := c.Theme()
-		split := ui.Split(c.Key("chat-split"), &editor, func() {
-			ui.Column(c).Fill().Children(body)
-		}, func() {
-			panel := ui.Column(c.Key("chat")).Fill().Background(widgets.PaletteOf(c).Sidebar).BorderWidth(0, 0, 0, 1).BorderColor(th.Border)
-			panel.Children(func() {
-				q.chat.View(c, q.a.KeysTo(q) && q.chat.focused)
-			})
-			q.chat.focused = panel.FocusWithin()
-		}).Grow(1)
-		if split.Changed() {
-			l.ChatWidth = total - 1 - editor
+		synced = true
+	})
+	ui.Watch(l.ChatWidth.Get, func(w, _ float32) {
+		if w > 0 && w != chatW.Peek() {
+			chatW.Set(w)
 		}
 	})
-	if w := frame.Bounds().W; w != q.chat.width {
-		q.chat.width = w
-		c.Invalidate()
-	}
+	ui.Split(chatW, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(body)
+	}, func() {
+		ui.Column().Key("chat").Style(
+			s.Width(s.Fill), s.Height(s.Fill),
+			s.Background(widgets.SidebarColor()),
+			s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 0, 1),
+		).Children(func() {
+			ui.DynamicOn(q.chat.inst.Get, func(ch *chat.Chat) {
+				if ch != nil {
+					ch.View()
+				}
+			})
+		})
+	}).Second().
+		Limits(ui.SplitLimits{FirstMin: editorMinWide, SecondMin: chatMinWidth}).
+		Collapsed(func() bool { return !q.ChatOpen() }).
+		Key("chat-split").
+		Style(s.Grow(1))
 }

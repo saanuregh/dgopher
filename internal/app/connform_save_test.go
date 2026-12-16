@@ -23,9 +23,9 @@ import (
 func TestConnectionFormSavesWithoutPassword(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	a.openConnForm(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "local", "127.0.0.1", "s3cret"
 	f.saveConnForm(a, false)
 	tt.Frame()
@@ -47,12 +47,13 @@ func TestConnectionFormSavesWithoutPassword(t *testing.T) {
 func TestConnectionFormSavesOnTheDialogKey(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	a.openConnForm(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.engine = db.SQLite.Label()
 	f.cfg.Name, f.cfg.Database = "local", ":memory:"
 	f.envChosen = true
+	f.sync()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	tt.Frame()
@@ -60,7 +61,7 @@ func TestConnectionFormSavesOnTheDialogKey(t *testing.T) {
 		t.Fatalf("%d connections; the form's error %q", len(a.conns), f.err)
 	}
 	testutil.WaitFor(t, tt, "the connection", func() bool { return a.conns[0].Status == connection.StatusConnected })
-	if a.dialogSlots.connForm != nil && a.dialogSlots.connForm.open {
+	if cf := a.dialogSlots.connForm.Peek(); cf != nil && cf.open.Peek() {
 		t.Fatalf("the form stayed open after connecting; error %q", f.err)
 	}
 }
@@ -70,13 +71,15 @@ func TestConnectionFormSavesOnTheDialogKey(t *testing.T) {
 func TestDialogKeyStaysWithThePromptOverTheConnectionForm(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	a.openConnForm(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.engine = db.SQLite.Label()
+	f.sync()
 	tt.Frame()
 	f.cfg.Name, f.cfg.Database = "local", ":memory:"
 	f.envChosen = true
+	f.sync()
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -97,39 +100,43 @@ func TestEditingAConnectionKeepsWork(t *testing.T) {
 	a := newTestApp(t)
 	file := writeSQL(t, "k.sqlite", "")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file, Env: db.Development})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	connectNow(t, a, tt, cn)
 	q := query.New(a, cn, "", "q", "SELECT 1;")
 	q.Path, q.Saved = file+".sql", ""
 	q.DiskConflict = "changed on disk" // edits that cannot be saved
 	a.AddTab(q)
 	a.openConnForm(cn)
-	a.dialogSlots.connForm.cfg.Name = "renamed"
-	a.dialogSlots.connForm.env = 2
-	a.dialogSlots.connForm.saveConnForm(a, false)
-	if cn.Status != connection.StatusConnected || a.current.tabs().Len() != 1 || cn.Config.Env != db.Production {
-		t.Fatalf("a rename disconnected: status %v, tabs %d", cn.Status, a.current.tabs().Len())
+	f := a.dialogSlots.connForm.Peek()
+	f.cfg.Name = "renamed"
+	f.env = 2
+	f.saveConnForm(a, false)
+	w := a.focusedWindow()
+	if cn.Status != connection.StatusConnected || w.tabs().Len() != 1 || cn.Config.Env != db.Production {
+		t.Fatalf("a rename disconnected: status %v, tabs %d", cn.Status, w.tabs().Len())
 	}
 	// Changing the file reconnects: the editor stays, its text with it,
 	// so there is nothing to ask; with a transaction open, it asks first.
 	other := writeSQL(t, "other.sqlite", "")
 	a.openConnForm(cn)
-	a.dialogSlots.connForm.cfg.Database = other
-	a.dialogSlots.connForm.saveConnForm(a, false)
-	if a.closing != nil || a.current.tabs().Len() != 1 || a.current.tabs().At(0) != q || cn.Config.Database != other {
-		t.Fatalf("changing the file: closing %v, tabs %d, database %q", a.closing, a.current.tabs().Len(), cn.Config.Database)
+	f = a.dialogSlots.connForm.Peek()
+	f.cfg.Database = other
+	f.saveConnForm(a, false)
+	if a.closing.Peek() != nil || w.tabs().Len() != 1 || w.tabs().At(0) != q || cn.Config.Database != other {
+		t.Fatalf("changing the file: closing %v, tabs %d, database %q", a.closing.Peek(), w.tabs().Len(), cn.Config.Database)
 	}
 	connectNow(t, a, tt, cn)
 	q.Tx = db.TxOpen
 	a.openConnForm(cn)
-	a.dialogSlots.connForm.cfg.Database = file
-	a.dialogSlots.connForm.saveConnForm(a, false)
-	if a.closing == nil || cn.Config.Database != other {
-		t.Fatalf("with a transaction open: closing %v, database %q", a.closing, cn.Config.Database)
+	f = a.dialogSlots.connForm.Peek()
+	f.cfg.Database = file
+	f.saveConnForm(a, false)
+	if a.closing.Peek() == nil || cn.Config.Database != other {
+		t.Fatalf("with a transaction open: closing %v, database %q", a.closing.Peek(), cn.Config.Database)
 	}
-	a.closing.onClose()
-	if a.current.tabs().Len() != 1 || cn.Config.Database != file || q.Tx != db.TxNone {
-		t.Fatalf("after agreeing: tabs %d, database %q, transaction %v", a.current.tabs().Len(), cn.Config.Database, q.Tx)
+	a.closing.Peek().onClose()
+	if w.tabs().Len() != 1 || cn.Config.Database != file || q.Tx != db.TxNone {
+		t.Fatalf("after agreeing: tabs %d, database %q, transaction %v", w.tabs().Len(), cn.Config.Database, q.Tx)
 	}
 }
 
@@ -140,7 +147,7 @@ func TestRefusedSaveChangesNothing(t *testing.T) {
 	p := a.projects[0]
 	os.WriteFile(filepath.Join(p.Dir, project.File), []byte("{\"connections\": []}\n"), 0o644)
 	a.openConnForm(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "x", "db", "s3cret"
 	f.envChosen = true
 	trusted := len(a.settings.TrustedShared)
@@ -184,11 +191,12 @@ func TestFirstSaveKeychainRefusalStaysShown(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := startApp(t, st)
-	tt := testutil.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 	a.openConnForm(nil)
 	tt.Frame()
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.cfg.Name, f.cfg.Host, f.cfg.Password = "local", "localhost", "pw"
+	f.sync()
 	tt.Frame()
 	f.saveConnForm(a, false)
 	for range 4 {
@@ -205,6 +213,7 @@ func TestSaveAndConnectTwiceSavesOnce(t *testing.T) {
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Name, f.cfg.Host, f.port, f.envChosen = "Billing", "127.0.0.1", strconv.Itoa(listenAndHold(t)), true
 	f.tls = tlsLabels[db.TLSDisable]
+	f.sync()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	tt.Key(ui.Cmd, ui.KeyEnter)
@@ -233,9 +242,10 @@ func TestSaveAndConnectTwiceSavesOnce(t *testing.T) {
 func formWith(t *testing.T, a *App) *connForm {
 	t.Helper()
 	a.openConnForm(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	setFormEngine(f, db.Postgres)
 	f.cfg.Name, f.cfg.Host, f.cfg.User = "pg", "localhost", "u"
+	f.sync()
 	return f
 }
 
@@ -244,7 +254,7 @@ func formWith(t *testing.T, a *App) *connForm {
 func TestConnFormRefusesBadPorts(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 900)
 	for _, c := range []struct {
 		name  string
 		set   func(f *connForm)
@@ -275,7 +285,7 @@ func TestConnFormRefusesBadPorts(t *testing.T) {
 		if !strings.Contains(strings.Join(tt.Texts(), "\n"), "must be a number") {
 			t.Fatalf("%s: the field shows no error: %q", c.name, tt.Texts())
 		}
-		f.open = false
+		f.open.Set(false)
 		tt.Frame()
 	}
 }
@@ -285,9 +295,10 @@ func TestConnFormRefusesBadPorts(t *testing.T) {
 func TestConnFormSaveErrorShowsOnItsField(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 900)
 	f := formWith(t, a)
 	f.cfg.SSH = db.SSHConfig{Enabled: true, User: "u"}
+	f.sync()
 	tt.Frame()
 	f.saveConnForm(a, false)
 	if f.err == "" || f.errField != fieldSSHHost {

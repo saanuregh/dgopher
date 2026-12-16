@@ -14,6 +14,7 @@ import (
 	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -238,24 +239,23 @@ func (f *connForm) hopMore(h routeHop, state hopState) string {
 // runAfterHop draws the Run after command under the route, past a dashed
 // rule, as its own hop: it is not on the way in, but a test runs it once
 // it has closed what it opened, and it can fail.
-func runAfterHop(c *ui.Context, f *connForm, cfg *db.Config) {
+func runAfterHop(f *connForm, cfg *db.Config) {
 	if !cfg.RunsAfter() {
 		return
 	}
 	after := strings.TrimSpace(cfg.OnConnect.After)
-	pal := widgets.PaletteOf(c)
 	shown := f.testAfter
 	h := routeHop{title: "Run after", detail: after, mono: true}
 	if f.testAfterSkipped && f.passed() {
 		h.more = "not run: the connection is still open"
 	}
-	ui.Column(c).Margin(2, 0, 0, 0).PaddingY(8).Gap(6).BorderWidth(1, 0, 0, 0).BorderStyle(ui.BorderDashed).BorderColor(c.Theme().Border).Children(func() {
-		ui.Text(c, "After disconnecting").FontSize(widgets.TextMeta).FontWeight(700).TextColor(pal.Muted)
+	ui.Column().Style(style.Margin(2, 0, 0, 0), style.Padding(widgets.PadToolbarX, 0), style.Gap(6), style.BorderStyle(style.Dashed), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+		ui.Text("After disconnecting").Style(style.FontSize(widgets.TextMeta), style.FontWeight(700), style.TextColor(widgets.MutedColor()))
 		var below func()
 		if shown.state == hopFailed && f.testAfterErr != nil {
-			below = func() { failureBlock(c, f, f.testAfterErr, failureHint(f.testAfterErr)) }
+			below = func() { failureBlock(f, f.testAfterErr, failureHint(f.testAfterErr)) }
 		}
-		hopView(c, h, shown, "", ui.Color{}, true, hopTitleRoom, below)
+		hopView(h, shown, "", style.Transparent, true, hopTitleRoom, below)
 	})
 }
 
@@ -296,4 +296,128 @@ func statementRange(e db.Engine, text string, n int) (start, end int, ok bool) {
 	}
 	s := stmts[n-1]
 	return utf8.RuneCountInString(text[:s.Start]), utf8.RuneCountInString(text[:s.End]), true
+}
+
+// hopWords say a hop's state, for assistive technology and the tests.
+var hopWords = map[hopState]string{hopIdle: "not tested", hopRunning: "running", hopPassed: "passed", hopFailed: "failed", hopWaiting: "not run"}
+
+// hopTitleRoom is the width a hop's title line has in the route panel:
+// its content's, less the circle and its gap.
+const hopTitleRoom = routePanelWidth - 2*sheetPadX - 20 - 10
+
+// hopView draws a hop of the route: its circle, in its state, a line on
+// to the next unless it is the last, its title with its TLS mark and the
+// time it took, its detail, and below, what the test says of it. The
+// title is never cut: a mark that does not fit beside it starts the
+// detail's line instead. room is the width of the title's line.
+func hopView[C style.ColorValue](h routeHop, shown hopShown, mark string, markColor C, last bool, room float32, below func()) {
+	c := ui.Current()
+	took := ""
+	if shown.took > 0 {
+		took = hopDuration(shown.took)
+	}
+	if took != "" {
+		// The time, and the gaps on both sides of the spacer before it.
+		w := c.ShapeText(took, style.FontSize(widgets.TextMeta), 0).Width
+		room -= w + 12
+	}
+	titleW := c.ShapeText(h.title, style.Of(style.FontSize(widgets.TextBody), style.FontWeight(600)), 0).Width
+	markW := c.ShapeText(mark, style.FontSize(widgets.TextMeta), 0).Width
+	markBeside := mark == "" || titleW+6+widgets.TextMeta+3+markW <= room
+	tlsMark := func() {
+		if mark == "" {
+			return
+		}
+		ui.Row().Style(style.Gap(3), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+			ui.Icon(widgets.IconLock).Style(style.FontSize(widgets.TextMeta), style.TextColor(markColor))
+			ui.Text(mark).Style(style.FontSize(widgets.TextMeta), style.TextColor(markColor), style.SingleLine(true))
+		})
+	}
+	row := ui.Row().Style(style.Gap(10), style.Align(style.Stretch)).Label(h.title + ": " + hopWords[shown.state])
+	if shown.state == hopWaiting {
+		row.Style(ui.LiveOpacity(0.5))
+	}
+	row.Children(func() {
+		ui.Column().Style(style.Width(20), style.NoShrink(true), style.Align(style.Center)).Children(func() {
+			circle := ui.Box().Style(style.Width(20), style.Height(20), style.Radius(widgets.RadiusRound), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true))
+			switch shown.state {
+			case hopPassed:
+				circle.Style(style.Background(style.Palette.Success)).Children(func() {
+					ui.Icon(widgets.IconCheck).Style(style.FontSize(widgets.IconSmall), style.TextColor(style.RGB(255, 255, 255)))
+				})
+			case hopFailed:
+				circle.Style(style.Background(style.Palette.Danger)).Children(func() {
+					ui.Text("!").Style(style.FontSize(widgets.TextSmall), style.FontWeight(style.Bold), style.TextColor(func() style.Color { return widgets.OnDanger(c.Theme()) }))
+				})
+			case hopRunning:
+				circle.Children(func() { ui.Spinner().Style(style.FontSize(widgets.TextTitle), style.TextColor(style.Palette.Accent)) })
+			default:
+				circle.Style(style.BorderWidth(1.5), style.BorderColor(func() style.Color {
+					t := c.Theme()
+					return t.Resolve(t.Border).Mix(t.Resolve(t.Text), 0.25)
+				}))
+			}
+			if !last {
+				lineCol := style.Palette.Border
+				if shown.state == hopPassed {
+					lineCol = style.Palette.Success
+				}
+				ui.Box().Style(style.Width(1.5), style.Grow(1), style.MinHeight(8), style.Background(lineCol))
+			}
+		})
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2), style.Padding(1, 0, 1, 0)).Children(func() {
+			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+				ui.Text(h.title).Style(style.FontSize(widgets.TextBody), style.FontWeight(600), style.Shrink(1))
+				if markBeside {
+					tlsMark()
+				}
+				ui.Spacer()
+				if took != "" {
+					ui.Text(took).Style(style.FontSize(widgets.TextMeta), style.FontFeatures("tnum"), style.TextColor(widgets.MutedColor()), style.NoShrink(true))
+				}
+			})
+			// A hop listing its facts, as an agreement's, has no detail: its
+			// address is among them.
+			if h.detail != "" || !markBeside {
+				ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+					if !markBeside {
+						tlsMark()
+					}
+					if h.detail != "" {
+						d := ui.Text(h.detail).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Tooltip(cmp.Or(h.tip, h.detail))
+						if h.mono {
+							d.Style(style.Font(widgets.MonoFont))
+						}
+					}
+				})
+			}
+			if h.more != "" {
+				ui.Text(h.more).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Tooltip(h.more)
+			}
+			if below != nil {
+				below()
+			}
+			if !last {
+				ui.Box().Style(style.Height(10))
+			}
+		})
+	})
+}
+
+// tlsMark is what a hop's TLS says: what it will do until the hop
+// passes, then what it did, as the store opened says.
+func (f *connForm) tlsMark(h routeHop, state hopState) (string, func() style.Color) {
+	switch {
+	case h.tls == "":
+		return "", func() style.Color { return style.Transparent }
+	case state != hopPassed || f.testTLS == "":
+		return tlsNote(h), widgets.MutedColor()
+	case f.testTLS != "TLS":
+		return "no TLS", func() style.Color { return style.Palette.Warning }
+	case h.pinned:
+		return "TLS pinned", func() style.Color { return style.Palette.Success }
+	case h.tls == db.TLSVerifyFull:
+		return "TLS verified", func() style.Color { return style.Palette.Success }
+	}
+	return "TLS on", func() style.Color { return style.Palette.Success }
 }

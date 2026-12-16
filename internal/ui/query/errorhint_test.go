@@ -21,6 +21,7 @@ func TestErrorPanelShowsConnectionHint(t *testing.T) {
 	refused := fmt.Errorf("read: %w", syscall.ECONNREFUSED)
 	hint := db.ProblemRefused.Hint()
 	q.results[0].errHint = runErrorHint(refused, false)
+	q.bumpResults()
 	tt.Frame()
 	if !tt.HasText(hint) {
 		t.Fatalf("no hint %q: %q", hint, tt.Texts())

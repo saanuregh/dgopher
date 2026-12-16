@@ -13,17 +13,18 @@ import (
 func TestSampleShowsFifteenResultRows(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1280, 800)
 	if err := tt.Click("Try the sample"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
-	q := a.current.tabs().At(0).(*query.Tab)
+	w := a.focusedWindow()
+	testutil.WaitFor(t, tt, "sample editor", func() bool { return w.tabs().Len() == 1 })
+	q := w.tabs().At(0).(*query.Tab)
 	testutil.SetCaret(tt, q.Editor, 80)
 	q.Run(query.RunStatement)
 	testutil.WaitFor(t, tt, "the sample query's 8 rows", func() bool { return resultRows(tt, q, 8) })
 	tt.Frame()
-	grid, ok := tt.Access("Results")
+	grid, ok := tt.AccessNamed("Results")
 	if !ok {
 		t.Fatal("no grid of results")
 	}

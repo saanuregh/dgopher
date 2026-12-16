@@ -1,7 +1,6 @@
 package query
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +13,7 @@ import (
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -67,7 +67,7 @@ func (q *Tab) GoTo(at int) {
 	e := q.Editor
 	e.Select(at, at)
 	e.State.GoTo(e.State.Buffer.Pos(e.Caret()))
-	e.WantFocus = true
+	e.Focus()
 }
 
 // goToDefinition opens what the name at the caret names: a table's or a
@@ -164,12 +164,11 @@ type usage struct {
 
 // usagesDialog lists where a name is used, to go to one.
 type usagesDialog struct {
-	open   bool
+	open   *ui.Signal[bool]
 	q      *Tab
 	name   string
 	usages []usage
-	sel    int
-	list   ui.ListState
+	sel    *ui.Signal[int]
 }
 
 // usagesIn lists where a text names what id does.
@@ -199,7 +198,12 @@ func (q *Tab) findUsages() {
 		q.note("Put the caret in a name to find where it is used.", "", true)
 		return
 	}
-	d := &usagesDialog{open: true, q: q, name: id.name}
+	d := &usagesDialog{
+		open: ui.NewSignal(true),
+		q:    q,
+		name: id.name,
+		sel:  ui.NewSignal(0),
+	}
 	d.usages = usagesIn(e.Text(), id, "", q.Name, e.Dialect)
 	p := q.Conn.Project
 	for _, rel := range p.Files {
@@ -215,69 +219,75 @@ func (q *Tab) findUsages() {
 		text := strings.ReplaceAll(string(data), "\r\n", "\n")
 		d.usages = append(d.usages, usagesIn(text, id, path, rel, e.Dialect)...)
 	}
-	d.list.Selected = &d.sel
-	q.a.QueryDialogs().usages = d
+	q.a.QueryDialogs().usages.set(d)
 }
 
-func usagesView(a Host, c *ui.Context) {
-	d := a.QueryDialogs().usages
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
+func usagesView(a Host, d *usagesDialog) {
 	jump := func(i int) {
 		if i < 0 || i >= len(d.usages) {
 			return
 		}
 		u := d.usages[i]
-		d.open = false
+		d.open.Set(false)
 		if u.path == "" {
 			d.q.GoTo(u.at)
 			return
 		}
 		a.OpenQueryFile(u.path, u.at)
 	}
-	widgets.Picker(c, &d.open, func(panel ui.Element) {
+	indices := make([]int, len(d.usages))
+	for i := range indices {
+		indices[i] = i
+	}
+	accent := widgets.WindowAccent()
+	widgets.Picker(d.open, func(panel ui.Element) {
 		panel.Label("Usages")
-		ui.Row(c).Padding(widgets.PadSectionY, widgets.PadSectionX).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
-			ui.Text(c, d.name).Font(widgets.MonoFont).Bold()
+		ui.Row().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(8), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+			ui.Text(d.name).Style(s.Font(widgets.MonoFont), s.FontWeight(s.Bold))
 			files := map[string]bool{}
 			for _, u := range d.usages {
 				files[u.file] = true
 			}
-			ui.Text(c, fmt.Sprintf("used %d time%s, in %d file%s", len(d.usages), widgets.Plural(len(d.usages)), len(files), widgets.Plural(len(files)))).
-				FontSize(widgets.TextBody).TextColor(pal.Muted)
+			ui.Textf("used %d time%s, in %d file%s", len(d.usages), widgets.Plural(len(d.usages)), len(files), widgets.Plural(len(files))).
+				Style(s.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor()))
 		})
-		var list ui.Element
-		widgets.ChosenRows(c, func() {
-			list = ui.List(c, &d.list, len(d.usages), func(i int) {
+		widgets.ChosenRows(func() {
+			list := ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
 				u := d.usages[i]
-				row := ui.Row(c).Padding(6, 16).Gap(10)
-				row.Children(func() {
-					ui.Text(c, fmt.Sprintf("%s:%d", u.file, u.line)).FontSize(widgets.TextMeta).TextColor(pal.Muted).Width(180).SingleLine()
-					ui.Text(c, u.text).Font(widgets.MonoFont).FontSize(widgets.TextBody).SingleLine().Grow(1).Shrink(1).
-						TextRanges(ui.TextRange{Start: u.match[0], End: u.match[1], Color: th.Accent, Weight: 700})
+				ui.Row().Style(s.Padding(6, 16), s.Gap(10)).Children(func() {
+					ui.Textf("%s:%d", u.file, u.line).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Width(180), s.SingleLine(true))
+					runes := []rune(u.text)
+					from, to := max(0, min(u.match[0], len(runes))), max(0, min(u.match[1], len(runes)))
+					ui.Spans(func() []ui.Span {
+						var spans []ui.Span
+						if from > 0 {
+							spans = append(spans, ui.Span{Text: string(runes[:from])})
+						}
+						if to > from {
+							spans = append(spans, ui.Span{Text: string(runes[from:to]), Style: s.Of(s.TextColor(accent()), s.FontWeight(700))})
+						}
+						if to < len(runes) {
+							spans = append(spans, ui.Span{Text: string(runes[to:])})
+						}
+						return spans
+					}).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody), s.SingleLine(true), s.Grow(1), s.Shrink(1)).Label(u.text)
 				})
-			}).MaxHeight(440).Children(func() {
-				if len(d.usages) == 0 {
-					ui.Text(c, "Not used in the project's query files.").TextColor(pal.Muted).Padding(14)
-				}
-			})
+			}).Select(d.sel).OnActivate(jump)
+			list.AutoFocus().Style(s.MaxHeight(440)).Label("Usages list")
+			if len(d.usages) == 0 {
+				ui.Text("Not used in the project's query files.").Style(s.TextColor(widgets.MutedColor()), s.Padding(14))
+			}
 		})
-		if list.Submitted() {
-			jump(d.sel)
-		}
 	})
-	if !d.open {
-		a.QueryDialogs().usages = nil
-	}
 }
 
 // renameForm renames a name everywhere in the editor's text.
 type renameForm struct {
-	open bool
+	open *ui.Signal[bool]
 	q    *Tab
 	id   identifier
-	name string
-	err  string
+	name *ui.Signal[string]
+	err  *ui.Signal[string]
 }
 
 func (q *Tab) askRename() {
@@ -287,7 +297,13 @@ func (q *Tab) askRename() {
 		q.note("Put the caret in a name to rename it.", "", true)
 		return
 	}
-	q.a.QueryDialogs().rename = &renameForm{open: true, q: q, id: id, name: id.name}
+	q.a.QueryDialogs().rename.set(&renameForm{
+		open: ui.NewSignal(true),
+		q:    q,
+		id:   id,
+		name: ui.NewSignal(id.name),
+		err:  ui.NewSignal(""),
+	})
 }
 
 // renameInText renames every place a text names what id names, quoting
@@ -304,33 +320,28 @@ func renameInText(text string, id identifier, name string, d sqltext.Dialect, qu
 	return text
 }
 
-func renameView(a Host, c *ui.Context) {
-	f := a.QueryDialogs().rename
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
+func renameView(f *renameForm) {
 	q := f.q
 	n := len(occurrences(q.Editor.Text(), f.id, q.Editor.Dialect))
-	widgets.Modal(c, &f.open, widgets.DialogSmall, func() {
-		ui.Column(c).Gap(10).Children(func() {
-			widgets.DialogTitle(c, "Rename "+f.id.name)
-			submit := ui.TextInput(c, &f.name).AutoFocus().Label("New name").Font(widgets.MonoFont).Submitted()
-			ui.Text(c, fmt.Sprintf("Renames its %d place%s in %s, not in the database: the navigator's Rename renames there.", n, widgets.Plural(n), q.Name)).
-				FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			if f.err != "" {
-				ui.Text(c, f.err).FontSize(widgets.TextSmall).TextColor(th.Danger)
-			}
-			if widgets.DialogFooter(c, &f.open, "Rename", submit) {
-				name := strings.TrimSpace(f.name)
-				if name == "" {
-					f.err = "A name may not be empty."
-					return
-				}
-				q.Editor.SetText(renameInText(q.Editor.Text(), f.id, name, q.Editor.Dialect, db.DialectOf(q.Conn.Config.Engine).Quote))
-				f.open = false
-			}
+	confirm := func() {
+		name := strings.TrimSpace(f.name.Peek())
+		if name == "" {
+			f.err.Set("A name may not be empty.")
+			return
+		}
+		q.Editor.SetText(renameInText(q.Editor.Text(), f.id, name, q.Editor.Dialect, db.DialectOf(q.Conn.Config.Engine).Quote))
+		f.open.Set(false)
+	}
+	widgets.Modal(f.open, widgets.DialogSmall, func() {
+		ui.Column().Style(s.Gap(10)).Children(func() {
+			widgets.DialogTitle("Rename " + f.id.name)
+			ui.TextInput(f.name).OnSubmit(confirm).AutoFocus().Label("New name").Style(s.Font(widgets.MonoFont))
+			ui.Textf("Renames its %d place%s in %s, not in the database: the navigator's Rename renames there.", n, widgets.Plural(n), q.Name).
+				Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+			ui.Show(func() bool { return f.err.Get() != "" }, func() {
+				ui.Text(f.err).Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Danger))
+			})
+			widgets.DialogFooter(f.open, "Rename", confirm)
 		})
 	})
-	if !f.open {
-		a.QueryDialogs().rename = nil
-	}
 }

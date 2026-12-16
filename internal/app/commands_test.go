@@ -137,7 +137,7 @@ func TestMenuBarUnchanged(t *testing.T) {
 		if state == "sql" || state == "sql editor" || state == "read-only" {
 			continue
 		}
-		tt := testutil.NewTester(a.view, 1200, 800)
+		tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 		tt.Frame()
 		var b strings.Builder
 		for _, label := range []string{"Open SQL Script…", "Run SQL File…", "New SQL Notebook"} {
@@ -146,9 +146,9 @@ func TestMenuBarUnchanged(t *testing.T) {
 			}
 			tt.Frame()
 			if state == "no project" && label == "Open SQL Script…" {
-				fmt.Fprintf(&b, "title menu: %s\n", strings.Join(tt.Menu(), " | "))
+				fmt.Fprintf(&b, "title menu: %s\n", strings.Join(openMenuItems(tt), " | "))
 			}
-			if err := tt.ChooseMenuItem("File", label); err != nil {
+			if err := chooseMenuItem(tt, "File", label); err != nil {
 				t.Fatalf("%s %s: %v", state, label, err)
 			}
 			tt.Frame()
@@ -156,10 +156,10 @@ func TestMenuBarUnchanged(t *testing.T) {
 			switch {
 			case a.frontAlert() != nil:
 				outcome = "error " + a.frontAlert().report.Title + ": " + a.frontAlert().report.Detail
-				a.alerts = nil
-			case a.dialogSlots.palette != nil:
+				clearNavAlerts(a)
+			case a.dialogSlots.palette.Peek() != nil:
 				outcome = "palette"
-				a.dialogSlots.palette = nil
+				a.dialogSlots.palette.Clear()
 			}
 			fmt.Fprintf(&b, "%s: %s\n", label, outcome)
 			tt.Frame()
@@ -182,7 +182,7 @@ func TestNavigatorConnectionMenuUnchanged(t *testing.T) {
 			t.Fatalf("%s: %v: %q", state, err, tt.Texts())
 		}
 		tt.Frame()
-		menu := strings.Join(tt.Menu(), " | ")
+		menu := strings.Join(openMenuItems(tt), " | ")
 		texts := strings.Join(tt.Texts(), " | ")
 		for _, id := range []string{keymap.NavigatorRefresh, keymap.NewEditor} {
 			if k := keymap.First(id); k != "" && strings.Contains(texts, k) {
@@ -190,19 +190,35 @@ func TestNavigatorConnectionMenuUnchanged(t *testing.T) {
 			}
 		}
 		for _, label := range disabled {
-			err := tt.ChooseMenuItem(label)
-			if err == nil {
+			if tt.SystemMenu() != nil {
+				err := tt.ChooseMenuItem(label)
+				if err == nil {
+					t.Fatalf("%s: %s is enabled", state, label)
+				}
+				menu += "\n" + err.Error()
+				continue
+			}
+			it, ok := tt.AccessByRole(ui.RoleMenuItem, label)
+			if !ok {
+				t.Fatalf("%s: no menu item %q in %q", state, label, openMenuItems(tt))
+			}
+			if !it.Disabled {
 				t.Fatalf("%s: %s is enabled", state, label)
 			}
-			menu += "\n" + err.Error()
+			menu += fmt.Sprintf("\nui: the item %q is disabled", label)
 		}
-		tt.CloseMenu()
+		if tt.SystemMenu() != nil {
+			tt.CloseMenu()
+		} else {
+			tt.Key(0, ui.KeyEscape)
+			tt.Frame()
+		}
 		got[state] = menu
 	}
 
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	open("sql", a, cn, tt, "Catalog Queries")
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected && cn.DB() != nil && cn.Schemas[""] != nil })
@@ -210,12 +226,12 @@ func TestNavigatorConnectionMenuUnchanged(t *testing.T) {
 
 	a = newTestApp(t)
 	cn = addConn(a, db.Config{ID: "ro", Name: "ro", Engine: db.SQLite, Database: ":memory:", ReadOnly: true})
-	tt = testutil.NewTester(a.view, 1200, 800)
+	tt = testutil.NewTester(t, a.viewMain, 1200, 800)
 	open("read-only", a, cn, tt, "Catalog Queries", "Restore…")
 
 	a = newTestApp(t)
 	cn = addConn(a, db.Config{ID: "cache", Name: "cache", Engine: db.Redis, Host: "h"})
-	tt = testutil.NewTester(a.view, 1200, 800)
+	tt = testutil.NewTester(t, a.viewMain, 1200, 800)
 	open("redis", a, cn, tt)
 	pinText(t, "navigator menu", navigatorConnectionMenuPins, got)
 }

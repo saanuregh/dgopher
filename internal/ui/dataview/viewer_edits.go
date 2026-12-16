@@ -51,8 +51,11 @@ func (v *Viewer) Discard() { v.discard() }
 func (v *Viewer) discard() {
 	v.grid.checkpoint()
 	v.grid.edits.clear()
-	v.grid.editing = nil
+	v.grid.setEditing(nil)
 	v.grid.invalidateOrder()
+	v.grid.bumpRows()
+	v.grid.bumpEdit()
+	v.bump()
 }
 
 // changeStatements turns the pending edits into the database's changes,

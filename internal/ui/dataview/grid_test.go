@@ -21,6 +21,7 @@ import (
 // line up with its numbers.
 func TestNullTakesColumnAlignment(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	src := Source{
 		Cols: []db.ColumnInfo{{Name: "id"}, {Name: "n"}, {Name: "s"}, {Name: "typed", Type: "INTEGER"}, {Name: "empty"}},
 		Rows: [][]any{
@@ -37,7 +38,9 @@ func TestNullTakesColumnAlignment(t *testing.T) {
 	}
 }
 
-func editableGrid() (*Grid, *Source) {
+func editableGrid(t testing.TB) (*Grid, *Source) {
+	t.Helper()
+	ui.TakeTurn(t)
 	src := &Source{
 		Cols: []db.ColumnInfo{{Name: "id", Type: "INTEGER"}, {Name: "name", Type: "TEXT"}, {Name: "note", Type: "TEXT"}},
 		Rows: [][]any{{int64(1), "a", nil}, {int64(2), "b", "x"}},
@@ -52,8 +55,9 @@ func editableGrid() (*Grid, *Source) {
 // new rows.
 func TestPasteMakesPendingEdits(t *testing.T) {
 	t.Parallel()
-	g, src := editableGrid()
-	g.SelRow, g.selCol = 1, 1
+	g, src := editableGrid(t)
+	g.SetSelRow(src, 1)
+	g.setCursorCol(1)
 	rows, err := parseClipboard("bee\tnote b\ncee\tNULL\n", pasteOptions{NullText: "NULL"})
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +82,7 @@ func TestPasteMakesPendingEdits(t *testing.T) {
 // Advanced paste with a header matches columns by name, as new rows.
 func TestPasteAddsRows(t *testing.T) {
 	t.Parallel()
-	g, src := editableGrid()
+	g, src := editableGrid(t)
 	text := "note;id\n\"semi;colon\";7\n"
 	rows, err := parseClipboard(text, pasteOptions{Delimiter: ';', Header: true})
 	if err != nil {
@@ -96,7 +100,7 @@ func TestPasteAddsRows(t *testing.T) {
 
 func TestAdvancedCopyOptions(t *testing.T) {
 	t.Parallel()
-	g, src := editableGrid()
+	g, src := editableGrid(t)
 	g.selection.Add(0)
 	g.selection.Add(1)
 	chooseWholeRows(t, g, src)
@@ -109,7 +113,7 @@ func TestAdvancedCopyOptions(t *testing.T) {
 
 func TestDuplicateAndRevert(t *testing.T) {
 	t.Parallel()
-	g, src := editableGrid()
+	g, src := editableGrid(t)
 	g.keyCols = map[int]bool{0: true}
 	g.duplicateRow(src, 1, g.keyCols)
 	if len(g.edits.inserted) != 1 || g.edits.inserted[0][0] != unset || g.edits.inserted[0][1] != "b" {
@@ -136,14 +140,14 @@ func TestDuplicateAndRevert(t *testing.T) {
 
 func TestSelectionStats(t *testing.T) {
 	t.Parallel()
-	g, src := editableGrid()
-	g.selCol = 0
+	g, src := editableGrid(t)
+	g.setCursorCol(0)
 	g.selection.Add(0)
 	g.selection.Add(1)
 	if got := g.SelectionStats(src); got != "2 rows × 1 column · Count 2 · Sum 3 · Avg 1.5 · Min 1 · Max 2" {
 		t.Fatalf("numbers: %q", got)
 	}
-	g.selCol = 2 // one NULL, one text
+	g.setCursorCol(2) // one NULL, one text
 	if got := g.SelectionStats(src); got != "2 rows × 1 column · 1 NULL" {
 		t.Fatalf("text: %q", got)
 	}
@@ -156,6 +160,7 @@ func TestSelectionStats(t *testing.T) {
 // Filters on results act on the rows read; orders sort by several columns.
 func TestResultFilterClientSide(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	src := &Source{
 		Cols: []db.ColumnInfo{{Name: "n"}, {Name: "s"}},
 		Rows: [][]any{{int64(3), "Apple"}, {int64(1), nil}, {int64(2), "banana"}, {int64(2), "apricot"}},
@@ -182,7 +187,7 @@ func TestResultFilterClientSide(t *testing.T) {
 		t.Fatalf("in: %v", got)
 	}
 	g.clearConds(-1)
-	g.sort = []ui.SortOrder{{Column: colID(0)}, {Column: colID(1), Descending: true}}
+	g.sortSig.Set([]ui.SortOrder{{Column: colID(0)}, {Column: colID(1), Descending: true}})
 	if got := view(); !slices.Equal(got, []int{1, 2, 3, 0}) {
 		t.Fatalf("multi sort: %v", got)
 	}
@@ -223,7 +228,7 @@ func TestHeaderMenuHidesAndPins(t *testing.T) {
 		Rows: [][]any{{int64(1), nil, "a"}, {int64(2), nil, "b"}},
 	}
 	g := NewGrid()
-	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 800, 300)
+	tt := testutil.NewTester(t, func() { g.View(a, src) }, 800, 300)
 	tt.Frame()
 	if err := tt.RightClick("name"); err != nil {
 		t.Fatal(err)
@@ -255,8 +260,8 @@ func TestHeaderMenuHidesAndPins(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Key(0, ui.KeyLeft)
-	if g.selCol != 2 {
-		t.Fatalf("moved to %d", g.selCol)
+	if g.selColPeek() != 2 {
+		t.Fatalf("moved to %d", g.selColPeek())
 	}
 }
 
@@ -271,8 +276,8 @@ func TestOrderThenByThis(t *testing.T) {
 	}
 	g := NewGrid()
 	before := []ui.SortOrder{{Column: colID(0)}, {Column: colID(2)}, {Column: colID(1), Descending: true}}
-	g.sort = before
-	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 800, 300)
+	g.sortSig.Set(before)
+	tt := testutil.NewTester(t, func() { g.View(a, src) }, 800, 300)
 	tt.Frame()
 	choose := func(item string) {
 		t.Helper()
@@ -286,21 +291,21 @@ func TestOrderThenByThis(t *testing.T) {
 	}
 	choose("Then by This, Descending")
 	want := []ui.SortOrder{{Column: colID(0)}, {Column: colID(1), Descending: true}, {Column: colID(2), Descending: true}}
-	if !slices.Equal(g.sort, want) {
-		t.Fatalf("order %+v", g.sort)
+	if !slices.Equal(g.sortSig.Peek(), want) {
+		t.Fatalf("order %+v", g.sortSig.Peek())
 	}
 	if !slices.Equal(before, []ui.SortOrder{{Column: colID(0)}, {Column: colID(2)}, {Column: colID(1), Descending: true}}) {
 		t.Fatalf("the earlier order changed: %+v", before)
 	}
 	choose("Then by This, Ascending")
 	want = []ui.SortOrder{{Column: colID(0)}, {Column: colID(1), Descending: true}, {Column: colID(2)}}
-	if !slices.Equal(g.sort, want) {
-		t.Fatalf("order %+v", g.sort)
+	if !slices.Equal(g.sortSig.Peek(), want) {
+		t.Fatalf("order %+v", g.sortSig.Peek())
 	}
-	g.sort = []ui.SortOrder{{Column: colID(0)}}
+	g.sortSig.Set([]ui.SortOrder{{Column: colID(0)}})
 	choose("Then by This, Ascending")
-	if !slices.Equal(g.sort, []ui.SortOrder{{Column: colID(0)}, {Column: colID(2)}}) {
-		t.Fatalf("order %+v", g.sort)
+	if !slices.Equal(g.sortSig.Peek(), []ui.SortOrder{{Column: colID(0)}, {Column: colID(2)}}) {
+		t.Fatalf("order %+v", g.sortSig.Peek())
 	}
 	if got := withoutSort(nil, colID(2)); got != nil {
 		t.Fatalf("from no keys: %#v", got)
@@ -317,7 +322,7 @@ func TestFitWidths(t *testing.T) {
 	}
 	g.viewW = 560
 	g.fitToScreen(src)
-	if w := g.List.Columns.Widths[colID(0)]; w != 500 {
+	if w := g.colLayout.Peek().Widths[colID(0)]; w != 500 {
 		t.Fatalf("screen %v", w)
 	}
 }
@@ -325,7 +330,7 @@ func TestFitWidths(t *testing.T) {
 func TestTextViewAligned(t *testing.T) {
 	t.Parallel()
 	a := NewFakeHost(t)
-	g, src := editableGrid()
+	g, src := editableGrid(t)
 	order := g.ViewOrder(src)
 	got := g.plainText(a, src, order, 10)
 	want := "id | name | note\n---+------+-----\n 1 | a    | NULL\n 2 | b    | x   \n"
@@ -340,10 +345,10 @@ func TestTextViewAligned(t *testing.T) {
 func TestRecordViewEditsAndMoves(t *testing.T) {
 	t.Parallel()
 	a := NewFakeHost(t)
-	g, src := editableGrid()
-	g.SelRow = 0
-	g.mode = viewRecord
-	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 700, 400)
+	g, src := editableGrid(t)
+	g.SetSelRow(src, 0)
+	g.mode.Set(viewRecord)
+	tt := testutil.NewTester(t, func() { g.View(a, src) }, 700, 400)
 	tt.Frame()
 	if !tt.HasText("Row 1 of 2") || !tt.HasText("name") || !tt.HasText("a") {
 		t.Fatalf("record: %q", tt.Texts())
@@ -357,23 +362,23 @@ func TestRecordViewEditsAndMoves(t *testing.T) {
 		t.Fatalf("next: %q", tt.Texts())
 	}
 	g.startEdit(src, 1, 1)
-	g.editing.value = "bee"
+	g.editing.Peek().value.Set("bee")
 	g.commitEdit(src, true)
 	if g.edits.updates[1][1] != db.Typed("bee") {
 		t.Fatal("an edit in the record is not pending")
 	}
-	g.mode = viewText
+	g.mode.Set(viewText)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "text-view")
 }
 
 func TestUndoRedoPendingEdits(t *testing.T) {
 	t.Parallel()
-	g, src := editableGrid()
+	g, src := editableGrid(t)
 	g.checkpoint()
 	g.setValue(src, 0, 1, db.Typed("one"))
 	g.addRow(src) // checkpoints itself
-	g.editing = nil
+	g.setEditing(nil)
 	if g.edits.count() != 2 {
 		t.Fatalf("count %d", g.edits.count())
 	}
@@ -409,8 +414,9 @@ func TestUndoRedoPendingEdits(t *testing.T) {
 
 func TestCopyFromRowAbove(t *testing.T) {
 	t.Parallel()
-	g, src := editableGrid()
-	g.SelRow, g.selCol = 1, 1
+	g, src := editableGrid(t)
+	g.SetSelRow(src, 1)
+	g.setCursorCol(1)
 	g.copyFromNeighbour(src, -1)
 	if g.edits.updates[1][1] != "a" {
 		t.Fatalf("copied %#v", g.edits.updates[1][1])
@@ -420,17 +426,12 @@ func TestCopyFromRowAbove(t *testing.T) {
 func TestGridShortcuts(t *testing.T) {
 	t.Parallel()
 	a := NewFakeHost(t)
-	g, src := editableGrid()
-	view := func(c *ui.Context) {
-		g.View(c, a, src)
-		if a.dialogs.valueEdit != nil {
-			valueEditorView(a, c)
-		}
-		if a.dialogs.goTo != nil {
-			goToView(a, c)
-		}
+	g, src := editableGrid(t)
+	view := func() {
+		g.View(a, src)
+		DialogsView(a)
 	}
-	tt := testutil.NewTester(view, 800, 300)
+	tt := testutil.NewTester(t, view, 800, 300)
 	tt.Frame()
 	if err := tt.Click("a"); err != nil {
 		t.Fatal(err)
@@ -438,13 +439,13 @@ func TestGridShortcuts(t *testing.T) {
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyDown)
 	tt.Frame()
-	if g.SelRow != 1 {
-		t.Fatalf("⌘↓: row %d", g.SelRow)
+	if g.SelRow() != 1 {
+		t.Fatalf("⌘↓: row %d", g.SelRow())
 	}
 	tt.Key(ui.Cmd|ui.Alt, ui.KeyS)
 	tt.Frame()
-	if !slices.Equal(g.sort, []ui.SortOrder{{Column: colID(g.selCol)}}) {
-		t.Fatalf("⌘⌥S: %+v", g.sort)
+	if !slices.Equal(g.sortSig.Peek(), []ui.SortOrder{{Column: colID(g.selColPeek())}}) {
+		t.Fatalf("⌘⌥S: %+v", g.sortSig.Peek())
 	}
 	tt.Key(ui.Cmd, ui.KeyD) // the value of the row above
 	tt.Frame()
@@ -458,15 +459,15 @@ func TestGridShortcuts(t *testing.T) {
 	}
 	tt.Key(ui.Shift, ui.KeyEnter)
 	tt.Frame()
-	if a.dialogs.valueEdit == nil {
+	if a.dialogs.valueEdit.get() == nil {
 		t.Fatal("⇧↵: no value editor")
 	}
 	testutil.Snapshot(t, tt, "value-editor")
-	a.dialogs.valueEdit = nil
+	a.dialogs.valueEdit.set(nil)
 	g.goTo(src, "1", false)
 	g.goTo(src, "na", true)
-	if g.SelRow != 0 || g.selCol != 1 {
-		t.Fatalf("go to: row %d col %d", g.SelRow, g.selCol)
+	if g.SelRow() != 0 || g.selColPeek() != 1 {
+		t.Fatalf("go to: row %d col %d", g.SelRow(), g.selColPeek())
 	}
 }
 
@@ -507,6 +508,7 @@ func TestFilterHistory(t *testing.T) {
 
 func TestCalcPanel(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	src := &Source{Cols: []db.ColumnInfo{{Name: "n"}}, Rows: [][]any{{int64(4)}, {int64(1)}, {nil}, {int64(4)}, {int64(6)}}}
 	g := NewGrid()
 	for i := range src.Rows {
@@ -520,6 +522,7 @@ func TestCalcPanel(t *testing.T) {
 
 func TestGroupingPanel(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	src := &Source{Cols: []db.ColumnInfo{{Name: "a"}, {Name: "b"}}, Rows: [][]any{{"x", int64(1)}, {"y", int64(1)}, {"x", int64(1)}, {"x", int64(2)}}}
 	g := NewGrid()
 	got := g.groups(src, []int{0, 1})
@@ -538,21 +541,22 @@ func TestValuePanelViewers(t *testing.T) {
 		t.Fatalf("xml %q", got)
 	}
 	a := NewFakeHost(t)
-	g, src := editableGrid()
+	g, src := editableGrid(t)
 	src.Rows[0][2] = `{"k":[1,2]}`
-	g.SelRow, g.ShowValue = 0, true
+	g.SetSelRow(src, 0)
+	g.ShowValue.Set(true)
 	g.setCursorCol(2)
-	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 900, 360)
+	tt := testutil.NewTester(t, func() { g.View(a, src) }, 900, 360)
 	tt.Frame()
-	if g.viewer != "JSON" || g.valueArea.Language != editor.LanguageJSON {
-		t.Fatalf("viewer %q, area language %v", g.viewer, g.valueArea.Language)
+	if !tt.HasText("JSON") || g.valueArea.Language != editor.LanguageJSON {
+		t.Fatalf("viewer texts %q, area language %v", tt.Texts(), g.valueArea.Language)
 	}
 	testutil.Snapshot(t, tt, "value-panel")
 }
 
 func TestColorByValue(t *testing.T) {
 	t.Parallel()
-	g, src := editableGrid()
+	g, src := editableGrid(t)
 	g.colorRules = []colorRule{{Column: "name", Value: "b", Color: "#fde68a"}}
 	if c, ok := g.rowColor(src, 1); !ok || c != "#fde68a" {
 		t.Fatalf("row 2: %v %v", c, ok)
@@ -564,7 +568,7 @@ func TestColorByValue(t *testing.T) {
 
 func TestCopyAsFormats(t *testing.T) {
 	t.Parallel()
-	g, src := editableGrid()
+	g, src := editableGrid(t)
 	g.selection.Add(0)
 	chooseWholeRows(t, g, src)
 	if got := g.copySelection(src, export.TSV, true); got != "id\tname\tnote\n1\ta\tNULL" {
@@ -578,9 +582,10 @@ func TestCopyAsFormats(t *testing.T) {
 
 func TestPasteSkipsHiddenColumns(t *testing.T) {
 	t.Parallel()
-	g, src := editableGrid()
+	g, src := editableGrid(t)
 	g.hidden = map[int]bool{1: true}
-	g.SelRow, g.selCol = 0, 0
+	g.SetSelRow(src, 0)
+	g.setCursorCol(0)
 	rows, _ := parseClipboard("10\tnoted", pasteOptions{})
 	if _, err := g.paste(src, rows, pasteOptions{}); err != nil {
 		t.Fatal(err)
@@ -592,12 +597,12 @@ func TestPasteSkipsHiddenColumns(t *testing.T) {
 
 func TestDeleteAddedRows(t *testing.T) {
 	t.Parallel()
-	g, src := editableGrid()
+	g, src := editableGrid(t)
 	for i := range 3 {
 		g.addRow(src)
 		g.edits.inserted[i][1] = db.Typed(fmt.Sprint("new", i))
 	}
-	g.editing = nil
+	g.setEditing(nil)
 	g.selection.Clear()
 	g.selection.Add(2) // the first added row
 	g.selection.Add(3) // the second
@@ -614,18 +619,19 @@ func TestEnterEditsCell(t *testing.T) {
 	for _, key := range []ui.Key{ui.KeyF2, ui.KeyEnter} {
 		for _, mode := range []int{viewGrid, viewRecord} {
 			a := NewFakeHost(t)
-			g, src := editableGrid()
-			g.SelRow, g.mode = 0, mode
-			tt := testutil.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 700, 400)
+			g, src := editableGrid(t)
+			g.SetSelRow(src, 0)
+			g.mode.Set(mode)
+			tt := testutil.NewTester(t, func() { g.View(a, src) }, 700, 400)
 			tt.Frame()
 			at, ok := tt.Find("a")
 			if !ok {
 				t.Fatalf("mode %d: no cell a in %q", mode, tt.Texts())
 			}
-			tt.ClickAt(at.X+2, at.Y+at.H/2)
+			tt.ClickAt(ui.Point{X: at.X + 2, Y: at.Y + at.H/2})
 			tt.Key(0, key)
 			tt.Frame()
-			if g.editing == nil {
+			if g.editing.Peek() == nil {
 				t.Errorf("key %v, mode %d: no edit started", key, mode)
 			}
 		}
@@ -635,7 +641,7 @@ func TestEnterEditsCell(t *testing.T) {
 // Copy as SQL quotes the raw schema and table once.
 func TestCopyAsSQLNotDoubleQuoted(t *testing.T) {
 	t.Parallel()
-	g, src := editableGrid()
+	g, src := editableGrid(t)
 	g.selection.Add(0)
 	cn := &connection.Conn{Config: db.Config{Engine: db.MySQL}, Store: &db.DB{Dialect: db.DialectOf(db.MySQL)}}
 	g.SQLOpts = SQLOptionsFor(cn, "s", "t")
@@ -680,7 +686,7 @@ func TestFilterNotIn(t *testing.T) {
 // The values of the rows chosen, for IN and NOT IN: each once, NULL too,
 // and quickly for many rows.
 func TestChosenValues(t *testing.T) {
-	g, src := editableGrid()
+	g, src := editableGrid(t)
 	src.Rows = [][]any{{int64(1), "a", nil}, {int64(2), "a", nil}, {int64(3), "b", "x"}}
 	got := g.chosenValues(src, []int{0, 1, 2}, 1)
 	if !slices.Equal(got, []any{"a", "b"}) {
@@ -716,11 +722,13 @@ func TestGroupingCacheAndVirtualizedList(t *testing.T) {
 		src.Rows = append(src.Rows, []any{fmt.Sprintf("grp-%03d", i), fmt.Sprintf("sub-%02d", i%5)})
 	}
 	g := NewGrid()
-	g.ShowValue = true
-	g.panel = 4 // Grouping
+	g.ShowValue.Set(true)
+	g.panel.Set(4) // Grouping
 	g.groupCols = []int{0}
-	cur := src
-	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, a, cur) }, 900, 420)
+	cur := ui.NewSignal(src)
+	tt := testutil.NewTester(t, func() {
+		ui.Dynamic(func() { g.View(a, cur.Get()) })
+	}, 900, 420)
 	tt.Frame()
 	if len(g.groupRows) != 300 {
 		t.Fatalf("initial groups = %d, want 300", len(g.groupRows))
@@ -742,6 +750,7 @@ func TestGroupingCacheAndVirtualizedList(t *testing.T) {
 
 	// Appending a row invalidates the cache.
 	src.Rows = append(src.Rows, []any{"grp-000", "sub-00"})
+	g.Refresh(src)
 	tt.Frame()
 	if &g.groupRows[0] == firstPtr || g.groupRows[0].count != 2 {
 		t.Fatalf("grouping cache did not invalidate on new row: top=%+v", g.groupRows[0])
@@ -749,16 +758,17 @@ func TestGroupingCacheAndVirtualizedList(t *testing.T) {
 
 	// Changing groupCols invalidates the cache.
 	g.groupCols = []int{1}
+	g.groupVer.Set(g.groupVer.Peek() + 1)
 	tt.Frame()
 	if len(g.groupRows) != 5 {
 		t.Fatalf("groups by sub = %d, want 5", len(g.groupRows))
 	}
 
 	// Switching src pointer invalidates the cache.
-	cur = &Source{
+	cur.Set(&Source{
 		Cols: []db.ColumnInfo{{Name: "grp", Type: "TEXT"}, {Name: "sub", Type: "TEXT"}},
 		Rows: [][]any{{"only", "one"}},
-	}
+	})
 	tt.Frame()
 	if len(g.groupRows) != 1 || g.groupRows[0].vals[0] != "one" {
 		t.Fatalf("groups after switching src = %+v", g.groupRows)
@@ -769,6 +779,7 @@ func TestGroupingCacheAndVirtualizedList(t *testing.T) {
 // invalidate on data, sort, filter, edit, or column changes.
 func TestViewOrderAndColumnWidthsCache(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	src := &Source{
 		Cols: []db.ColumnInfo{{Name: "n", Type: "INT"}, {Name: "s", Type: "TEXT"}},
 		Rows: [][]any{{int64(2), "beta"}, {int64(1), "alpha"}},
@@ -785,7 +796,7 @@ func TestViewOrderAndColumnWidthsCache(t *testing.T) {
 		t.Fatalf("ViewOrder cache missed on unchanged call")
 	}
 	// Sort invalidates.
-	g.sort = []ui.SortOrder{{Column: "0"}}
+	g.sortSig.Set([]ui.SortOrder{{Column: "0"}})
 	order2 := g.ViewOrder(src)
 	if g.orderGen == gen1 || !slices.Equal(order2, []int{1, 0}) {
 		t.Fatalf("ViewOrder did not invalidate on sort: gen=%d order=%v", g.orderGen, order2)
@@ -796,13 +807,13 @@ func TestViewOrderAndColumnWidthsCache(t *testing.T) {
 		t.Fatalf("ViewOrder cache missed with active sort")
 	}
 	// Filter invalidates.
-	g.Filter = "alpha"
+	g.Filter.Set("alpha")
 	order3 := g.ViewOrder(src)
 	if g.orderGen == gen2 || !slices.Equal(order3, []int{1}) {
 		t.Fatalf("ViewOrder did not invalidate on filter: order=%v", order3)
 	}
 	// Condition invalidates.
-	g.Filter = ""
+	g.Filter.Set("")
 	g.addCond(rowCond{col: 0, op: "=", vals: []any{int64(2)}})
 	order4 := g.ViewOrder(src)
 	if !slices.Equal(order4, []int{0}) {

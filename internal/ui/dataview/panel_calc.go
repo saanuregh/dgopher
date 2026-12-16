@@ -8,6 +8,7 @@ import (
 	"dgopher/internal/settings"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,7 +26,7 @@ type calcStats struct {
 // calc works out the Calc of every column of the chosen block, again only
 // when the choice or the rows changed.
 func (g *Grid) calc(src *Source) []calcStats {
-	if g.List.DragSelecting() {
+	if g.dragSelecting() {
 		return g.stats.calc // as the status bar's sums: once the drag ends
 	}
 	cols := g.selectedCols(src)
@@ -83,35 +84,42 @@ func (g *Grid) calcColumn(src *Source, rows []int, col int) calcStats {
 	return s
 }
 
-func (g *Grid) calcPanel(c *ui.Context, src *Source) {
-	pal := widgets.PaletteOf(c)
-	stats := g.calc(src)
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(10, 12).Gap(6).Children(func() {
-			line := func(k, v string) {
-				ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
-					ui.Text(c, k).TextColor(pal.Muted).Width(110)
-					ui.Text(c, v).Font(widgets.MonoFont).FontSize(widgets.TextBody).Selectable()
-				})
-			}
-			for _, s := range stats {
-				ui.Text(c, src.Cols[s.col].Name+" over the chosen rows").Bold()
-				line("Count", fmt.Sprint(s.count))
-				line("Distinct", fmt.Sprint(s.distinct))
-				line("NULLs", fmt.Sprint(s.nulls))
-				if s.numeric && !g.isMasked(s.col) {
-					num := func(f float64) string { return settings.GroupDigits(fmt.Sprint(f)) }
-					line("Sum", num(s.sum))
-					line("Average", num(s.avg))
-					line("Minimum", num(s.min))
-					line("Maximum", num(s.max))
-					line("Median", num(s.median))
+func (g *Grid) calcPanel(src *Source) {
+	ui.ScrollView().Style(style.Grow(1)).Children(func() {
+		ui.Column().Style(style.Padding(10, 12), style.Gap(6)).Children(func() {
+			ui.Dynamic(func() {
+				g.selKey.Get()
+				g.selection.Len()
+				g.cells.Get()
+				g.rowsVer.Get()
+				g.editVer.Get()
+				g.schemaVer.Get()
+				stats := g.calc(src)
+				line := func(k, v string) {
+					ui.Row().Style(style.Gap(8), style.Align(style.Baseline)).Children(func() {
+						ui.Text(k).Style(style.TextColor(widgets.MutedColor()), style.Width(110))
+						ui.Text(v).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody)).Selectable()
+					})
 				}
-				if s.modeCount > 1 && !g.isMasked(s.col) {
-					line("Most frequent", fmt.Sprintf("%s (%d)", cellText(s.mode, 40), s.modeCount))
+				for _, st := range stats {
+					ui.Text(src.Cols[st.col].Name + " over the chosen rows").Style(style.FontWeight(style.Bold))
+					line("Count", fmt.Sprint(st.count))
+					line("Distinct", fmt.Sprint(st.distinct))
+					line("NULLs", fmt.Sprint(st.nulls))
+					if st.numeric && !g.isMasked(st.col) {
+						num := func(f float64) string { return settings.GroupDigits(fmt.Sprint(f)) }
+						line("Sum", num(st.sum))
+						line("Average", num(st.avg))
+						line("Minimum", num(st.min))
+						line("Maximum", num(st.max))
+						line("Median", num(st.median))
+					}
+					if st.modeCount > 1 && !g.isMasked(st.col) {
+						line("Most frequent", fmt.Sprintf("%s (%d)", cellText(st.mode, 40), st.modeCount))
+					}
 				}
-			}
-			ui.Text(c, "Choose cells with a click or a drag: ⇧ extends, ⌘ adds rows.").FontSize(widgets.TextSmall).TextColor(pal.Muted)
+				ui.Text("Choose cells with a click or a drag: ⇧ extends, ⌘ adds rows.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			})
 		})
 	})
 }

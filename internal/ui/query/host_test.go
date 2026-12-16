@@ -8,7 +8,6 @@ import (
 	"dgopher/internal/audit"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
-	"dgopher/internal/keymap"
 	"dgopher/internal/project"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dataview/dataviewtest"
@@ -57,7 +56,15 @@ func (h *fakeQueryHost) RecordTyped(cfg db.Config, t audit.TypedRun) {
 }
 
 func newFakeQueryHost(t *testing.T) *fakeQueryHost {
-	return &fakeQueryHost{FakeHost: dataviewtest.NewFakeHost(t), chatDir: t.TempDir()}
+	h := &fakeQueryHost{FakeHost: dataviewtest.NewFakeHost(t), chatDir: t.TempDir()}
+	prev := h.Overlay
+	h.Overlay = func() {
+		if prev != nil {
+			prev()
+		}
+		DialogsView(h)
+	}
+	return h
 }
 
 func (h *fakeQueryHost) QueryDialogs() *Dialogs { return &h.dialogs }
@@ -105,10 +112,8 @@ func (h *fakeQueryHost) OpenQueryFile(path string, at int) {
 }
 
 // view draws the window, and the query tab's dialogs over it.
-func (h *fakeQueryHost) view(c *ui.Context) {
-	keymap.Dispatch(c, h) // the keys of two in a row, as the app's window takes them
-	h.FakeHost.View(c)
-	DialogsView(h, c)
+func (h *fakeQueryHost) view() {
+	h.FakeHost.View()
 }
 
 // newEditor opens an editor on text, connected, as the active tab.
@@ -127,7 +132,7 @@ func openEditor(t *testing.T, cfg db.Config, w, h int, text string) (*fakeQueryH
 	t.Helper()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(cfg)
-	tt := testutil.NewTester(a.view, w, h)
+	tt := testutil.NewTester(t, a.view, float32(w), float32(h))
 	return a, tt, cn, newEditor(t, a, tt, cn, text)
 }
 
@@ -136,13 +141,16 @@ func applyEdits(t *testing.T, a *fakeQueryHost, tt *ui.Tester) {
 	t.Helper()
 	tt.Key(ui.Cmd, ui.KeyS)
 	testutil.WaitFor(t, tt, "the review", func() bool { return a.Confirm != nil })
-	a.Confirm.OnConfirm()
+	r := a.Confirm
+	r.Answered = true
+	r.Open.Set(false)
 	a.Confirm = nil
+	r.OnConfirm()
 }
 
 // commitOffered reports whether the toolbar's Commit can be pressed: a
 // transaction is open, and shows as one.
 func commitOffered(tt *ui.Tester) bool {
-	commit, ok := tt.Access("Commit")
+	commit, ok := tt.AccessNamed("Commit")
 	return ok && !commit.Disabled
 }

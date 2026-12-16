@@ -9,6 +9,7 @@ import (
 	"dgopher/internal/redact"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -42,64 +43,81 @@ var (
 // keyHint is a tooltip with a key after it, as "Save (Ctrl+S)".
 func keyHint(text string, k keymap.Chord) string { return text + " (" + k.Label() + ")" }
 
-// pressed reports whether k was pressed with the focus in e.
-func pressed(e ui.Element, k keymap.Chord) bool { return e.Shortcut(k.Mods, k.Key) }
-
-// draw builds the connection sheet: the engine list at its left, the
+// view mounts the connection sheet: the engine list at its left, the
 // form, and the route panel at its right, under a band of the
 // connection's color; a narrower window drops the panel, then the list.
-func (f *connForm) draw(a *App, c *ui.Context) bool {
-	f.adoptAddedProject(a)
-	f.followInputs()
-	f.followConnect()
-	asked := f.focus
-	engine := engineByLabel(f.engine)
-	cfg := f.config()
-	winW, winH := c.Size()
-	panel := winW >= sheetPanelMinWindow
-	listRoom := winW >= sheetListMinWindow
-	list := f.showList || f.editing == nil && listRoom
-	f.errShown = false
-	dlg := widgets.Dialog(c, &f.open, widgets.DialogWide, func(p ui.Element) {
+func (f *connForm) view(a *App) *ui.Signal[bool] {
+	c := ui.Current()
+	size := c.Size()
+	ui.Watch(a.projectsVer.Get, func(_, _ uint64) {
+		if f.adoptAddedProject(a) {
+			f.sync()
+		}
+	})
+	ui.WatchFunc(func() uint64 {
+		_ = f.verSig().Get()
+		_ = a.connectVer.Get()
+		if f.connecting != nil {
+			return a.TrackConn(f.connecting)
+		}
+		return 0
+	}, func(_, _ uint64) {
+		if f.followConnect() {
+			f.bump()
+		}
+	}, nil)
+	panelFn := func() bool { return size.Get().Width >= sheetPanelMinWindow }
+	listRoomFn := func() bool { return size.Get().Width >= sheetListMinWindow }
+	listFn := func() bool {
+		_ = f.verSig().Get()
+		return f.showList || f.editing == nil && listRoomFn()
+	}
+	widgets.Dialog(f.open, widgets.DialogWide, func(p ui.Element) {
 		// The whole panel, not its content, is DialogWide: the sheet lays
 		// its parts out edge to edge.
-		p.Width(min(widgets.DialogWide, winW-2*widgets.DialogPad)).Height(min(sheetMaxHeight, winH-2*widgets.DialogPad)).
-			Role(ui.RoleDialog).Label("Connection")
-		list = f.sheetKeys(a, p, list)
-		f.formWidth = float32(min(widgets.DialogWide, winW-2*widgets.DialogPad)) - 2*sheetPadX - 2 // the panel's border
-		if list {
-			f.formWidth -= engineListWidth
-		}
-		if panel {
-			f.formWidth -= routePanelWidth
-		}
+		p.Style(s.Dynamic(func() s.Attr {
+			sz := size.Get()
+			w := min(widgets.DialogWide, sz.Width-2*widgets.DialogPad)
+			h := min(sheetMaxHeight, sz.Height-2*widgets.DialogPad)
+			fw := float32(w) - 2*sheetPadX - 2 // the panel's border
+			if ui.Untrack(listFn) {
+				fw -= engineListWidth
+			}
+			if sz.Width >= sheetPanelMinWindow {
+				fw -= routePanelWidth
+			}
+			f.formWidth = fw
+			return s.Of(s.Width(w), s.Height(h))
+		})).Role(ui.RoleDialog).Label("Connection")
+		f.sheetKeys(a, listFn)
 		// Built, if clear, while the environment is to be chosen: what
 		// comes and goes before the form would move the focus out of it.
-		band := ui.Box(c).Height(3).Shrink(0)
-		if !f.environmentUnchosen(&cfg) {
-			band.Background(widgets.EnvColor(&cfg))
-		}
-		ui.Row(c).Grow(1).Shrink(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-			if list {
-				f.engineList(a, c)
+		ui.Box().Style(s.Height(3), s.NoShrink(true), s.Background(func() s.Color {
+			_ = f.verSig().Get()
+			cfg := f.config()
+			if f.environmentUnchosen(&cfg) {
+				return s.Transparent
 			}
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				f.sheetHeader(a, c, &cfg, list, listRoom)
-				ui.Row(c).Grow(1).Shrink(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-					ui.Scroll(c).Grow(1).Shrink(1).Children(func() { f.formSections(a, c, engine, &cfg) })
-					if panel {
-						f.routePanel(a, c, &cfg)
-					}
+			return widgets.EnvColor(&cfg)
+		}))
+		ui.Row().Style(s.Grow(1), s.Shrink(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
+			ui.Show(listFn, func() {
+				f.engineList(a)
+			})
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+				f.sheetHeader(a, listFn, listRoomFn)
+				ui.Row().Style(s.Grow(1), s.Shrink(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
+					ui.ScrollView().Style(s.Grow(1), s.Shrink(1)).Children(func() { f.formSections(a) })
+					ui.Show(panelFn, func() {
+						f.routePanel(a)
+					})
 				})
-				f.resultLine(a, c, panel, &cfg)
-				f.sheetFooter(a, c, panel, list)
+				f.resultLine(a, panelFn)
+				f.sheetFooter(a, p, panelFn, listFn)
 			})
 		})
 	})
-	if f.focus == asked {
-		f.focus = fieldNone // asked for a field not shown
-	}
-	f.dismiss.Keep(c, dlg, &f.open, f.inputs(), f.testing)
+	f.dismiss.Keep(f.open, f.inputs, func() bool { return f.testing })
 	return f.open
 }
 
@@ -111,179 +129,267 @@ func (f *connForm) onClose(a *App) {
 	}
 }
 
-// sheetKeys does what the sheet's keys ask, from anywhere in it: the
-// search box, which brings the engine list, the test, Save, and the field
-// of a failure. It reports whether the engine list is to show.
-func (f *connForm) sheetKeys(a *App, panel ui.Element, list bool) bool {
-	switch {
-	case pressed(panel, searchKey):
-		f.focusSearch, f.showList = true, f.showList || !list
-		return true
-	case pressed(panel, testKey):
+// sheetKeys wires the sheet's keys from anywhere in the modal dialog:
+// the search box, which brings the engine list, the test, Save, and the
+// field of a failure.
+func (f *connForm) sheetKeys(a *App, listFn func() bool) {
+	ui.Shortcut(searchKey.Mods, searchKey.Key, func() {
+		f.focusSearch = true
+		if !ui.Untrack(listFn) {
+			f.showList = true
+			f.bump()
+		}
+		f.bumpFocus()
+	})
+	ui.Shortcut(testKey.Mods, testKey.Key, func() {
 		f.testOrStop(a)
-	case pressed(panel, saveKey):
+	})
+	ui.Shortcut(saveKey.Mods, saveKey.Key, func() {
 		if !f.running() {
 			f.saveConnForm(a, false)
 		}
-	case pressed(panel, showFieldKey):
+	})
+	ui.Shortcut(showFieldKey.Mods, showFieldKey.Key, func() {
 		f.showFailedField()
-	}
-	return list
+	})
 }
 
 // sheetHeader names the connection over the form: its engine's badge, its
 // name, or what it will be, and Change engine where the list is not shown.
-func (f *connForm) sheetHeader(a *App, c *ui.Context, cfg *db.Config, list, listRoom bool) {
-	pal := widgets.PaletteOf(c)
-	widgets.DialogHeader(c, func() {
-		widgets.EngineBadge(c, cfg.Engine, true).Size(28, 20)
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
-			name := strings.TrimSpace(f.cfg.Name)
-			title, after := "New "+cfg.Engine.Label()+" Connection", ""
-			switch {
-			case f.editing != nil:
-				title, after = cmp.Or(name, f.editing.Config.Name), "· edit"
-			case name != "":
-				title = name
-			}
-			if f.preset != nil {
-				after = "· " + f.preset.label
-			}
-			widgets.DialogTitle(c, title).SingleLine().Shrink(1).Tooltip(title)
-			if after != "" {
-				ui.Text(c, after).FontSize(widgets.TextTitle).TextColor(pal.Muted).SingleLine().Shrink(0)
-			}
-			if f.foundIn != "" && f.editing == nil {
-				// Every source, wrapping: none is reachable only by hover.
-				ui.Text(c, "· found in "+f.foundIn).TextColor(pal.Muted).Shrink(1).MinWidth(0)
-			}
+func (f *connForm) sheetHeader(a *App, listFn, listRoomFn func() bool) {
+	widgets.DialogHeader(func() {
+		ui.DynamicOn(func() db.Engine {
+			_ = f.verSig().Get()
+			return engineByLabel(f.engine)
+		}, func(e db.Engine) {
+			widgets.EngineBadge(e, true).Style(s.Width(28), s.Height(20))
 		})
-		ui.Spacer(c)
-		if f.editing != nil && f.project != nil {
-			ui.Text(c, "in "+a.projectLabel(f.project)).TextColor(pal.Muted).SingleLine().Shrink(1).Tooltip(f.project.Dir)
-		}
-		if list && listRoom {
-			return
-		}
-		label := "Change engine"
-		if list {
-			label = "Hide engines"
-		}
-		b := widgets.RowButton(c, label, false)
-		b.Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, widgets.IconCompare).FontSize(widgets.IconMedium).TextColor(pal.Muted)
-				ui.Text(c, label).TextColor(pal.Muted)
+		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Shrink(1), s.MinWidth(0)).Children(func() {
+			titleFn := func() string {
+				_ = f.verSig().Get()
+				engine := engineByLabel(f.engine)
+				name := strings.TrimSpace(f.cfg.Name)
+				switch {
+				case f.editing != nil:
+					return cmp.Or(name, f.editing.Config.Name)
+				case name != "":
+					return name
+				}
+				return "New " + engine.Label() + " Connection"
+			}
+			afterFn := func() string {
+				_ = f.verSig().Get()
+				after := ""
+				if f.editing != nil {
+					after = "· edit"
+				}
+				if f.preset != nil {
+					after = "· " + f.preset.label
+				}
+				return after
+			}
+			ui.Text(titleFn).Style(s.FontSize(widgets.TextTitle), s.FontWeight(s.Bold), s.SingleLine(true), s.Shrink(1)).Tooltip(titleFn)
+			ui.Show(func() bool { return afterFn() != "" }, func() {
+				ui.Text(afterFn).Style(s.FontSize(widgets.TextTitle), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.NoShrink(true))
+			})
+			ui.Show(func() bool {
+				_ = f.verSig().Get()
+				return f.foundIn != "" && f.editing == nil
+			}, func() {
+				// Every source, wrapping: none is reachable only by hover.
+				ui.Text(func() string {
+					_ = f.verSig().Get()
+					return "· found in " + f.foundIn
+				}).Style(s.TextColor(widgets.MutedColor()), s.Shrink(1), s.MinWidth(0))
 			})
 		})
-		if b.Clicked() {
-			f.showList = !list
-			f.focusSearch = f.showList
-		}
+		ui.Spacer()
+		ui.Show(func() bool {
+			_ = f.verSig().Get()
+			return f.editing != nil && f.project != nil
+		}, func() {
+			ui.Text(func() string {
+				_ = f.verSig().Get()
+				_ = a.projectsVer.Get()
+				return "in " + a.projectLabel(f.project)
+			}).Style(s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Shrink(1)).Tooltip(func() string {
+				_ = f.verSig().Get()
+				if f.project == nil {
+					return ""
+				}
+				return f.project.Dir
+			})
+		})
+		ui.Show(func() bool { return !(listFn() && listRoomFn()) }, func() {
+			labelFn := func() string {
+				if listFn() {
+					return "Hide engines"
+				}
+				return "Change engine"
+			}
+			b := widgets.RowButton("", false).Label(labelFn)
+			b.Children(func() {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					ui.Icon(widgets.IconCompare).Style(s.FontSize(widgets.IconMedium), s.TextColor(widgets.MutedColor()))
+					ui.Text(labelFn).Style(s.TextColor(widgets.MutedColor()))
+				})
+			})
+			b.OnClick(func() {
+				f.showList = !ui.Untrack(listFn)
+				f.focusSearch = f.showList
+				f.bump()
+				if f.focusSearch {
+					f.bumpFocus()
+				}
+			})
+		})
 	})
 }
 
 // sheetFooter is the sheet's last bar: the keys at its left, or Test
 // Connection where the route panel is not shown, and its buttons. While
 // Save and Connect connects, it says so; Cancel reads Close once saved.
-func (f *connForm) sheetFooter(a *App, c *ui.Context, panel, list bool) {
-	pal := widgets.PaletteOf(c)
-	connecting := f.connecting != nil && f.running()
-	widgets.DialogActions(c, func() {
-		if panel {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(1).MinWidth(0).Clip().Children(func() {
-				hint := func(keys, what string) {
-					widgets.Keycap(c, keys)
-					ui.Text(c, what).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Shrink(0).MarginEnd(6)
-				}
-				if list {
-					hint("↑↓", "engine")
-					hint("Tab", "form")
-				}
-				hint(testKey.Label(), "test")
-				hint(keymap.First(keymap.ConfirmDialog), "save and connect")
+func (f *connForm) sheetFooter(a *App, p ui.Element, panelFn, listFn func() bool) {
+	connectingFn := func() bool {
+		_ = f.verSig().Get()
+		if f.connecting != nil {
+			_ = a.TrackConn(f.connecting)
+		}
+		return f.connecting != nil && f.running()
+	}
+	widgets.DialogActions(func() {
+		ui.DynamicOn(panelFn, func(panel bool) {
+			if panel {
+				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+					hint := func(keys, what string) {
+						widgets.Keycap(keys)
+						ui.Text(what).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.NoShrink(true), s.MarginEnd(6))
+					}
+					ui.Show(listFn, func() {
+						hint("↑↓", "engine")
+						hint("Tab", "form")
+					})
+					hint(testKey.Label(), "test")
+					hint(keymap.First(keymap.ConfirmDialog), "save and connect")
+				})
+			} else {
+				f.testButton(a)
+			}
+		})
+		ui.Spacer()
+		widgets.MorphButton(func() string {
+			_ = f.verSig().Get()
+			if f.saved {
+				return "Close"
+			}
+			return "Cancel"
+		}).Key("dismiss").OnClick(func() {
+			f.dismiss.AllowClose()
+			f.open.Set(false)
+		})
+		ui.Show(func() bool { return !connectingFn() }, func() {
+			ui.Button("Save").Tooltip(keyHint("Save", saveKey)).OnClick(func() {
+				f.saveConnForm(a, false)
 			})
-		} else {
-			f.testButton(a, c)
+		})
+		whyFn := func() string {
+			if connectingFn() {
+				return "Connecting to " + f.connecting.Config.Name + ": wait, or stop it on the route"
+			}
+			return ""
 		}
-		ui.Spacer(c)
-		if widgets.MorphButton(c.Key("dismiss"), map[bool]string{true: "Close", false: "Cancel"}[f.saved]).Clicked() {
-			f.open = false
-		}
-		if connecting {
-			widgets.ActivatedUnless(c, widgets.MorphPrimaryButton(c.Key("connect"), "Connecting…"), "Connecting to "+f.connecting.Config.Name+": wait, or stop it on the route")
-			return
-		}
-		if ui.Button(c, "Save").Tooltip(keyHint("Save", saveKey)).Clicked() {
-			f.saveConnForm(a, false)
-		}
-		if widgets.Activated(c, widgets.MorphPrimaryButton(c.Key("connect"), "Save and Connect")) {
+		canRun := func() bool { return ui.Untrack(whyFn) == "" }
+		connectBtn := widgets.MorphPrimaryButton(func() string {
+			if connectingFn() {
+				return "Connecting…"
+			}
+			return "Save and Connect"
+		}).Key("connect")
+		widgets.Unavailable(connectBtn, whyFn)
+		connectBtn.OnClick(func() {
+			if canRun() {
+				f.saveConnForm(a, true)
+			}
+		})
+		keymap.OnElementWhen(p, keymap.ConfirmDialog, canRun, func() {
 			f.saveConnForm(a, true)
-		}
+		})
 	})
 }
 
 // resultLine is the line over the buttons: a refusal no field shows,
 // and, where the route panel is not shown, how the test or the connect
 // went, its failure named by its hop.
-func (f *connForm) resultLine(a *App, c *ui.Context, panel bool, cfg *db.Config) {
-	t := c.Theme()
-	band := func(tint ui.Color, fn func()) {
+func (f *connForm) resultLine(a *App, panelFn func() bool) {
+	band := func(tint s.Color, fn func()) {
 		// Over the buttons: under them it would read as outside the
 		// sheet, and push them up as it came.
-		ui.Scroll(c).MaxHeight(140).Shrink(0).Background(widgets.TintNotice(tint)).Children(func() {
-			ui.Column(c).Padding(10, widgets.DialogPad).Gap(4).Children(fn)
+		ui.ScrollView().Style(s.MaxHeight(140), s.NoShrink(true), s.Background(widgets.TintNotice(tint))).Children(func() {
+			ui.Column().Style(s.Padding(10, widgets.DialogPad), s.Gap(4)).Children(fn)
 		})
 	}
-	if why := widgets.When(!f.errShown, f.err); why != "" {
-		band(t.Danger, func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-				ui.Icon(c, widgets.IconAlert).TextColor(t.Danger).FontSize(widgets.IconMedium).Margin(2, 0, 0, 0)
-				ui.Text(c, why).Selectable().Grow(1).Shrink(1)
-			})
-		})
-		return
-	}
-	if panel {
-		return
-	}
-	q := f.sheetQuestion(a)
-	if q != nil {
-		f.questionLine(a, c, q)
-		return
-	}
-	switch err := f.runError(); {
-	case err != nil, f.passed() && f.testAfterErr != nil:
-		var title string
-		if err == nil {
-			err, title = f.testAfterErr, "Run after"
-		} else {
-			_, stage := failureOf(err)
-			title = hopName(stage, cfg.Engine.IsFile())
-			if h, ok := hopAt(shownRoute(f, cfg), stage); ok {
-				title = h.title
-			}
+	ui.Dynamic(func() {
+		_ = f.verSig().Get()
+		_ = a.connectVer.Get()
+		if f.connecting != nil {
+			_ = a.TrackConn(f.connecting)
 		}
-		text := redact.Secrets(err.Error())
-		band(t.Danger, func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-				ui.Icon(c, widgets.IconAlert).TextColor(t.Danger).FontSize(widgets.IconMedium).Margin(2, 0, 0, 0)
-				ui.Text(c, title+": "+cmp.Or(failureHint(err), widgets.FirstLine(text))).FontWeight(600).Grow(1).Shrink(1)
-				failureButtons(c, f, text)
+		panel := panelFn()
+		f.updateErrShown()
+		if why := widgets.When(!f.errShown, f.err); why != "" {
+			band(s.Palette.Danger, func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Start)).Children(func() {
+					ui.Icon(widgets.IconAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(widgets.IconMedium), s.Margin(2, 0, 0, 0))
+					ui.Text(why).Selectable().Style(s.Grow(1), s.Shrink(1))
+				})
 			})
-			ui.Text(c, text).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(widgets.PaletteOf(c).Muted).Selectable().PaddingStart(widgets.IconMedium + 8)
-		})
-	case f.passed():
-		ui.Row(c).Shrink(0).Padding(8, widgets.DialogPad).Gap(8).AlignItems(ui.Center).Background(widgets.TintNotice(t.Success)).Children(func() {
-			ui.Icon(c, widgets.IconCheck).TextColor(t.Success).FontSize(widgets.IconMedium)
-			ui.Text(c, widgets.FirstLine(f.testResult)).SingleLine().Grow(1).Shrink(1).Tooltip(f.testResult)
-			if f.testServer.mismatches(engineByLabel(f.engine)) && ui.Button(c, "Use "+f.testServer.engine.Label()).Clicked() {
-				useServerEngine(f)
+			return
+		}
+		if panel {
+			return
+		}
+		cfg := f.config()
+		q := f.sheetQuestion(a)
+		if q != nil {
+			_ = q.verSig().Get()
+			f.questionLine(a, q)
+			return
+		}
+		switch err := f.runError(); {
+		case err != nil, f.passed() && f.testAfterErr != nil:
+			var title string
+			if err == nil {
+				err, title = f.testAfterErr, "Run after"
+			} else {
+				_, stage := failureOf(err)
+				title = hopName(stage, cfg.Engine.IsFile())
+				if h, ok := hopAt(shownRoute(f, &cfg), stage); ok {
+					title = h.title
+				}
 			}
-		})
-	case f.running(), f.testStopped:
-		ui.Row(c).Shrink(0).Padding(8, widgets.DialogPad).Children(func() { routeResult(c, f, nil, cfg) })
-	}
+			text := redact.Secrets(err.Error())
+			band(s.Palette.Danger, func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Start)).Children(func() {
+					ui.Icon(widgets.IconAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(widgets.IconMedium), s.Margin(2, 0, 0, 0))
+					ui.Text(title+": "+cmp.Or(failureHint(err), widgets.FirstLine(text))).Style(s.FontWeight(600), s.Grow(1), s.Shrink(1))
+					failureButtons(f, text)
+				})
+				ui.Text(text).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.PaddingStart(widgets.IconMedium+8)).Selectable()
+			})
+		case f.passed():
+			ui.Row().Style(s.NoShrink(true), s.Padding(8, widgets.DialogPad), s.Gap(8), s.Align(s.Center), s.Background(widgets.TintNotice(s.Palette.Success))).Children(func() {
+				ui.Icon(widgets.IconCheck).Style(s.TextColor(s.Palette.Success), s.FontSize(widgets.IconMedium))
+				ui.Text(widgets.FirstLine(f.testResult)).Style(s.SingleLine(true), s.Grow(1), s.Shrink(1)).Tooltip(f.testResult)
+				if f.testServer.mismatches(engineByLabel(f.engine)) {
+					ui.Button("Use " + f.testServer.engine.Label()).OnClick(func() {
+						useServerEngine(f)
+					})
+				}
+			})
+		case f.running(), f.testStopped:
+			ui.Row().Style(s.NoShrink(true), s.Padding(8, widgets.DialogPad)).Children(func() { routeResult(f, nil, &cfg) })
+		}
+	})
 }
 
 // gridCell is a part of a fieldRow: span of its 12 columns, and what
@@ -298,10 +404,10 @@ func span(n int, build func()) gridCell { return gridCell{n, build} }
 
 // fieldRow lays fields out side by side on a row of 12 columns, each
 // cell spanning its own; a cell of nil build leaves its columns empty.
-func fieldRow(c *ui.Context, cells ...gridCell) {
-	ui.Grid(c).Columns(12).GapX(12).AlignItems(ui.Start).Children(func() {
+func fieldRow(cells ...gridCell) {
+	ui.Box().Style(s.Columns(s.Repeat(12, s.Fr(1))), s.GapX(12), s.Align(s.Start)).Children(func() {
 		for _, cell := range cells {
-			col := ui.Column(c).ColumnSpan(cell.span).MinWidth(0)
+			col := ui.Column().Style(s.ColumnSpan(int16(cell.span)), s.MinWidth(0))
 			if cell.build != nil {
 				col.Children(cell.build)
 			}
@@ -312,11 +418,10 @@ func fieldRow(c *ui.Context, cells ...gridCell) {
 // sectionHeading is a section's name in small capitals, over a rule to
 // its end, with trailing after the rule: a choice of the section's, as a
 // topology, or a summary.
-func sectionHeading(c *ui.Context, label string, trailing func()) ui.Element {
-	return ui.Row(c).Gap(10).AlignItems(ui.Center).MinHeight(22).Children(func() {
-		ui.Text(c, strings.ToUpper(label)).Label(label).SingleLine().Shrink(0).
-			FontSize(widgets.TextMeta).FontWeight(600).LetterSpacing(0.6).TextColor(widgets.PaletteOf(c).Muted)
-		ui.Box(c).Height(1).Grow(1).Background(c.Theme().Border)
+func sectionHeading(label string, trailing func()) ui.Element {
+	return ui.Row().Style(s.Gap(10), s.Align(s.Center), s.MinHeight(22)).Children(func() {
+		ui.Text(strings.ToUpper(label)).Label(label).Style(s.SingleLine(true), s.NoShrink(true), s.FontSize(widgets.TextMeta), s.FontWeight(600), s.LetterSpacing(0.6), s.TextColor(widgets.MutedColor()))
+		ui.Box().Style(s.Height(1), s.Grow(1), s.Background(s.Palette.Border))
 		if trailing != nil {
 			trailing()
 		}
@@ -327,18 +432,25 @@ func sectionHeading(c *ui.Context, label string, trailing func()) ui.Element {
 // shows tip, and trailing at the end of the label's line, as the menu of
 // where a password comes from. It returns the field, for its Error and
 // Description.
-func sheetField(c *ui.Context, label, tip string, trailing func(), fn func()) ui.Element {
-	var field ui.Element
-	ui.Column(c).Children(func() {
-		field = ui.Field(c, label, fn)
+func sheetField(label, tip string, trailing func(), fn func()) *ui.FieldElement {
+	c := ui.Current()
+	var field *ui.FieldElement
+	ui.Column().Children(func() {
+		field = ui.Field(label, fn)
 		if tip != "" {
 			field.Tooltip(tip)
-			w, _ := c.MeasureText(0, ui.Span{Text: label, Size: c.Theme().FontSize, Weight: 500})
-			ui.Icon(c, widgets.IconInfo).FontSize(widgets.IconSmall).TextColor(widgets.PaletteOf(c).Muted).
-				Absolute().Left(w + 5).Top(3).Tooltip(tip)
+			ui.Icon(widgets.IconInfo).Style(
+				s.FontSize(widgets.IconSmall),
+				s.TextColor(widgets.MutedColor()),
+				s.Position(s.Absolute),
+				s.Left(func() float32 {
+					return c.ShapeText(label, s.Of(s.FontSize(c.Theme().FontSize), s.FontWeight(500)), 0).Width + 5
+				}),
+				s.Top(3),
+			).Tooltip(tip)
 		}
 		if trailing != nil {
-			ui.Row(c).Absolute().Right(0).Top(-1).AlignItems(ui.Center).Children(trailing)
+			ui.Row().Style(s.Position(s.Absolute), s.Right(0), s.Top(-1), s.Align(s.Center)).Children(trailing)
 		}
 	})
 	return field
@@ -346,8 +458,8 @@ func sheetField(c *ui.Context, label, tip string, trailing func(), fn func()) ui
 
 // fieldNote is a short line under a field, in col, saying more in its
 // tooltip.
-func fieldNote(c *ui.Context, text, tip string, col ui.Color) ui.Element {
-	n := ui.Text(c, text).FontSize(widgets.TextSmall).TextColor(col)
+func fieldNote[C s.ColorValue](text, tip string, col C) ui.Element {
+	n := ui.Text(text).Style(s.FontSize(widgets.TextSmall), s.TextColor(col))
 	if tip != "" {
 		n.Tooltip(tip)
 	}
@@ -357,42 +469,58 @@ func fieldNote(c *ui.Context, text, tip string, col ui.Color) ui.Element {
 // cellError shows msg, why in's value is refused, under it on one line
 // that may run past a narrow cell, as a port's does under its neighbour,
 // rather than wrapping in it.
-func cellError(c *ui.Context, in ui.Element, msg string) {
-	if msg == "" {
-		return
-	}
-	in.Invalid(true)
-	var text ui.Element
-	// The line keeps its height in the cell; the text, placed on it, takes
-	// the width it needs.
-	ui.Box(c).Height(16).Children(func() {
-		w, _ := c.MeasureText(0, ui.Span{Text: msg, Size: widgets.TextSmall})
-		text = widgets.FormError(c, msg).SingleLine().Absolute().Left(0).Top(0).Width(w + 1)
+func cellError(in ui.Element, msg func() string) {
+	c := ui.Current()
+	in.Invalid(func() bool { return msg() != "" })
+	ui.Dynamic(func() {
+		m := msg()
+		if m == "" {
+			return
+		}
+		var text ui.Element
+		// The line keeps its height in the cell; the text, placed on it, takes
+		// the width it needs.
+		ui.Box().Style(s.Height(16)).Children(func() {
+			w := c.ShapeText(m, s.FontSize(widgets.TextSmall), 0).Width
+			text = widgets.FormError(m).Style(s.SingleLine(true), s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(w+1))
+		})
+		in.ErrorMessage(text)
 	})
-	in.ErrorMessage(text)
 }
 
 // portCell is the Port field of a fieldRow cell, typed in port, with why
 // it is refused, as what, under it; label names it for a screen reader
 // where "Port" alone does not.
-func (f *connForm) portCell(c *ui.Context, field formField, port *string, placeholder, label, what string) {
+func (f *connForm) portCell(field formField, port *string, placeholder func() string, label, what string) {
 	var in ui.Element
-	ui.Field(c, "Port", func() {
-		in = ui.TextInput(c, port).Placeholder(placeholder)
+	ui.Field("Port", func() {
+		ti := ui.TextInput(bindValue(&f.bind, port, nil)).Placeholder(placeholder)
 		if label != "" {
-			in.Label(label)
+			ti.Label(label)
+		} else {
+			ti.Label("Port")
 		}
+		in = ti.Element
 		f.focusIf(field, in)
 	})
-	cellError(c, in, f.showError(field, portProblem(*port, what)))
+	cellError(in, f.showErrorFn(field, func() string { return portProblem(*port, what) }))
 }
 
 // focusIf gives in the focus when the form asks it for field, once.
 func (f *connForm) focusIf(field formField, in ui.Element) ui.Element {
-	if field != fieldNone && f.focus == field {
-		in.Focus()
+	if field == fieldNone {
+		return in
+	}
+	if f.focus == field {
+		in.AutoFocus()
 		f.focus = fieldNone
 	}
+	ui.Watch(f.focusVerSig().Get, func(_, _ uint64) {
+		if f.focus == field {
+			f.focus = fieldNone
+			in.Focus()
+		}
+	})
 	return in
 }
 

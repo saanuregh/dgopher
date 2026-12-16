@@ -41,7 +41,7 @@ func hoverEditor(t *testing.T, text string) (*fakeQueryHost, *ui.Tester, *connec
 		}
 	}
 	setup.Close()
-	tt := testutil.NewTester(a.view, 1100, 760)
+	tt := testutil.NewTester(t, a.view, 1100, 760)
 	q := newEditor(t, a, tt, cn, text)
 	connection.ObjectsOf(a, cn, "", "main")
 	testutil.WaitFor(t, tt, "the schema", func() bool { _, ok := cn.Objects[connection.SchemaKey{Schema: "main"}]; return ok })
@@ -137,7 +137,7 @@ func TestHoverJoin(t *testing.T) {
 	testutil.WaitFor(t, tt, "the relations", func() bool { return tt.HasText("Joins") })
 	// The pill after Joins, not the column's own "→ customers".
 	r, _ := tt.Find("Joins")
-	tt.ClickAt(r.X+r.W+30, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W + 30, Y: r.Y + r.H/2})
 	tt.Frame()
 	want := "SELECT *\nFROM orders o\nJOIN customers ON customers.id = o.customer_id\nWHERE o.total > 10"
 	if got := q.Editor.Text(); got != want {
@@ -282,9 +282,9 @@ func TestHoverJoinSelf(t *testing.T) {
 // editor is told (NoPointerHover, tested in MyGo); the key still shows one.
 func TestHoverEditorOff(t *testing.T) {
 	text := "SELECT * FROM orders"
-	_, tt, _, q := hoverEditor(t, text)
 	widgets.HoverCards = widgets.HoverSettings{Delay: widgets.DefaultHoverDelay, Hidden: map[string]bool{widgets.CardEditor: true}}
 	t.Cleanup(func() { widgets.HoverCards = widgets.HoverSettings{Delay: widgets.DefaultHoverDelay} })
+	_, tt, _, q := hoverEditor(t, text)
 	tt.Frame()
 	if !q.Editor.State.NoPointerHover {
 		t.Fatal("the editor still shows cards on a rest")

@@ -34,10 +34,10 @@ func TestQuitAsksAboutTabsWithoutConnection(t *testing.T) {
 	a := newTestApp(t)
 	a.AddTab(&reasonTab{plainTab{"orders model"}, "The table's changes are not saved to the model. Closing discards them."})
 	quit := false
-	if a.requestQuit(func() { quit = true }) || a.closing == nil {
-		t.Fatalf("quit without asking: %+v", a.closing)
+	if a.requestQuit(func() { quit = true }) || a.closing.Peek() == nil {
+		t.Fatalf("quit without asking: %+v", a.closing.Peek())
 	}
-	r := a.closing
+	r := a.closing.Peek()
 	if r.title != "Quit DGopher?" || r.action != "Quit" || !strings.Contains(r.reason, "orders model: The table's changes") {
 		t.Fatalf("the quit prompt: %+v", r)
 	}
@@ -54,17 +54,17 @@ func TestQuitAsksAboutCloseOnlyLosses(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	q := newAppEditor(t, a, tt, cn, "SELECT 1")
 	q.Path, q.Saved, q.DiskConflict = filepath.Join(t.TempDir(), "x.sql"), "SELECT 2", "changed on disk"
 	if q.DisconnectReason() != "" || q.CloseReason() == "" {
 		t.Fatalf("the fixture: disconnect %q, close %q", q.DisconnectReason(), q.CloseReason())
 	}
 	quit := false
-	if a.requestQuit(func() { quit = true }) || quit || a.closing == nil {
-		t.Fatalf("quit without asking: quit %v, %+v", quit, a.closing)
+	if a.requestQuit(func() { quit = true }) || quit || a.closing.Peek() == nil {
+		t.Fatalf("quit without asking: quit %v, %+v", quit, a.closing.Peek())
 	}
-	if r := a.closing.reason; !strings.Contains(r, "changed on disk") || !strings.Contains(r, "Quitting closes") {
+	if r := a.closing.Peek().reason; !strings.Contains(r, "changed on disk") || !strings.Contains(r, "Quitting closes") {
 		t.Fatalf("the quit prompt: %q", r)
 	}
 }
@@ -77,13 +77,13 @@ func TestQuitWhileAnotherQuestionIsOpen(t *testing.T) {
 	a.AddTab(&reasonTab{plainTab{"m"}, "Unsaved."})
 	discarded := false
 	a.AskDiscard("Discard the changes?", "They go.", "Discard", func() { discarded = true })
-	if a.requestQuit(func() {}) || a.closing == nil || a.closing.title != "Quit DGopher?" {
-		t.Fatalf("the quit was dropped: %+v", a.closing)
+	if a.requestQuit(func() {}) || a.closing.Peek() == nil || a.closing.Peek().title != "Quit DGopher?" {
+		t.Fatalf("the quit was dropped: %+v", a.closing.Peek())
 	}
 	// A second quit keeps the quit prompt.
-	r := a.closing
-	if a.requestQuit(func() {}) || a.closing != r {
-		t.Fatalf("a second quit: %+v", a.closing)
+	r := a.closing.Peek()
+	if a.requestQuit(func() {}) || a.closing.Peek() != r {
+		t.Fatalf("a second quit: %+v", a.closing.Peek())
 	}
 	if discarded {
 		t.Fatal("the replaced question ran")
@@ -145,10 +145,10 @@ func TestRemoveProjectClosesItsDashboardsAndModels(t *testing.T) {
 	p := a.projects[0]
 	projectViews(t, a, p)
 	a.removeProject(p)
-	if a.closing == nil {
+	if a.closing.Peek() == nil {
 		t.Fatalf("removed without asking: %d projects", len(a.projects))
 	}
-	r := a.closing
+	r := a.closing.Peek()
 	if r.title != "Remove "+p.Name+" from the sidebar?" || r.action != "Remove" || !strings.Contains(r.reason, "folder is not touched") {
 		t.Fatalf("the prompt: %+v", r)
 	}
@@ -169,8 +169,8 @@ func TestReloadProjectRebindsDashboardsAndModels(t *testing.T) {
 	p := a.projects[0]
 	projectViews(t, a, p)
 	a.reloadProject(p)
-	if a.closing != nil {
-		a.closing.onClose()
+	if cl := a.closing.Peek(); cl != nil {
+		cl.onClose()
 	}
 	if left := tabsOfProject(a, p); len(left) > 0 {
 		t.Fatalf("%d tabs keep the closed project", len(left))
@@ -191,13 +191,13 @@ func TestReloadProjectAsksAboutTabsWithoutConnection(t *testing.T) {
 	p := a.projects[0]
 	projectViews(t, a, p)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	q := newAppEditor(t, a, tt, cn, "SELECT 1")
 	q.Path, q.Saved, q.DiskConflict = filepath.Join(t.TempDir(), "x.sql"), "SELECT 2", "changed on disk"
 	a.reloadProject(p)
-	if a.closing == nil || a.closing.title != "Reload "+p.Name+"?" || !strings.Contains(a.closing.reason, "changed on disk") ||
-		!strings.Contains(a.closing.reason, "Reloading closes") {
-		t.Fatalf("the reload prompt: %+v", a.closing)
+	if cl := a.closing.Peek(); cl == nil || cl.title != "Reload "+p.Name+"?" || !strings.Contains(cl.reason, "changed on disk") ||
+		!strings.Contains(cl.reason, "Reloading closes") {
+		t.Fatalf("the reload prompt: %+v", cl)
 	}
 }
 
@@ -206,8 +206,8 @@ func TestDeleteConnectionOffersCommit(t *testing.T) {
 	t.Parallel()
 	a, tt, q, _ := txApp(t, 0)
 	a.askDeleteConn(q.Conn)
-	if a.closing == nil || len(a.closing.txs) != 1 || a.closing.txs[0] != q {
-		t.Fatalf("the delete prompt: %+v", a.closing)
+	if cl := a.closing.Peek(); cl == nil || len(cl.txs) != 1 || cl.txs[0] != q {
+		t.Fatalf("the delete prompt: %+v", cl)
 	}
 	tt.Frame()
 	if texts := strings.Join(tt.Texts(), "|"); !strings.HasSuffix(texts, "Cancel|Roll Back and Delete|Commit and Delete") {
@@ -226,8 +226,8 @@ func TestDeleteConnectionChecksProjectFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.askDeleteConn(cn)
-	if a.closing != nil || len(a.alerts) != 1 || !strings.Contains(a.alerts[0].report.Title, "Could not delete lite") {
-		t.Fatalf("asked %v, alerts %d", a.closing != nil, len(a.alerts))
+	if a.closing.Peek() != nil || len(a.alerts) != 1 || !strings.Contains(a.alerts[0].report.Title, "Could not delete lite") {
+		t.Fatalf("asked %v, alerts %d", a.closing.Peek() != nil, len(a.alerts))
 	}
 }
 
@@ -236,14 +236,15 @@ func TestDeleteConnectionChecksProjectFirst(t *testing.T) {
 func TestMiddleClickOnPinnedTabSaysWhy(t *testing.T) {
 	t.Parallel()
 	a, tt := tabsApp(t)
-	a.current.tabs().SetPinned(a.current.tabs().At(0), true)
+	w := a.focusedWindow()
+	w.tabs().SetPinned(w.tabs().At(0), true)
 	tt.Frame()
 	click(t, tt, middleButton, "a")
 	if !testutil.HasTextContaining(tt, "a is pinned") {
 		t.Fatalf("no toast: %q", tt.Texts())
 	}
-	if a.current.tabs().Len() != 4 {
-		t.Fatalf("%d tabs", a.current.tabs().Len())
+	if w.tabs().Len() != 4 {
+		t.Fatalf("%d tabs", w.tabs().Len())
 	}
 }
 
@@ -251,9 +252,9 @@ func TestEndPromptEnterCancels(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	p := a.projects[0]
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.removeProject(p)
-	if a.closing == nil {
+	if a.closing.Peek() == nil {
 		t.Fatal("expected remove project prompt")
 	}
 	tt.Frame()
@@ -261,8 +262,8 @@ func TestEndPromptEnterCancels(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.closing != nil {
-		t.Fatalf("Enter did not cancel remove project prompt: %+v", a.closing)
+	if a.closing.Peek() != nil {
+		t.Fatalf("Enter did not cancel remove project prompt: %+v", a.closing.Peek())
 	}
 	if len(a.projects) != 1 || a.projects[0] != p {
 		t.Fatalf("Enter removed project: projects=%d", len(a.projects))

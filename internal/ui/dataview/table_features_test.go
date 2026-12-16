@@ -22,13 +22,13 @@ func TestDeleteReviewListsReferences(t *testing.T) {
 	testutil.SeedPostgres(t)
 	a := NewFakeHost(t)
 	cn := a.AddConn(testutil.PGConfig())
-	tt := testutil.NewTester(a.View, 1360, 860)
+	tt := testutil.NewTester(t, a.View, 1360, 860)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "shop", Name: "customers", Kind: db.KindTable, Rows: -1}, PageData)
 	tb := a.Tabs[0].(*TableTab)
 	testutil.WaitFor(t, tt, "rows", func() bool { return tb.view.src.Rows != nil && tb.columns != nil })
-	tb.view.grid.SelRow = 0
+	tb.view.grid.SetSelRow(&tb.view.src, 0)
 	tb.view.grid.selection.Clear()
 	tb.view.grid.selection.Add(0)
 	tb.view.grid.deleteSelected(&tb.view.src)
@@ -46,7 +46,7 @@ func TestTableDiagramShowsNeighbours(t *testing.T) {
 	testutil.SeedPostgres(t)
 	a := NewFakeHost(t)
 	cn := a.AddConn(testutil.PGConfig())
-	tt := testutil.NewTester(a.View, 1360, 760)
+	tt := testutil.NewTester(t, a.View, 1360, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "shop", Name: "customers", Kind: db.KindTable, Rows: -1}, pageDiagram)
@@ -70,7 +70,7 @@ func TestShowReferencingRows(t *testing.T) {
 	testutil.SeedPostgres(t)
 	a := NewFakeHost(t)
 	cn := a.AddConn(testutil.PGConfig())
-	tt := testutil.NewTester(a.View, 1360, 760)
+	tt := testutil.NewTester(t, a.View, 1360, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "shop", Name: "customers", Kind: db.KindTable, Rows: -1}, PageData)
@@ -100,7 +100,7 @@ func TestTableFilterAndOrderMenus(t *testing.T) {
 	testutil.SeedPostgres(t)
 	a := NewFakeHost(t)
 	cn := a.AddConn(testutil.PGConfig())
-	tt := testutil.NewTester(a.View, 1360, 760)
+	tt := testutil.NewTester(t, a.View, 1360, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "shop", Name: "orders", Kind: db.KindTable, Rows: -1}, PageData)
@@ -117,7 +117,7 @@ func TestTableFilterAndOrderMenus(t *testing.T) {
 	}
 	tb.view.typedWhere, tb.view.where = "total > 0", "total > 0"
 	tb.view.addFilter(rowCond{col: col("status"), op: "=", vals: []any{"new"}})
-	if tb.view.where != `(total > 0) AND "status" = 'new'` || tb.view.whereIn != tb.view.where {
+	if tb.view.where != `(total > 0) AND "status" = 'new'` || tb.view.whereIn.Peek() != tb.view.where {
 		t.Fatalf("where %q", tb.view.where)
 	}
 	testutil.WaitFor(t, tt, "filtered rows", func() bool { return !tb.view.loading && tb.view.src.Rows != nil })
@@ -130,7 +130,7 @@ func TestTableFilterAndOrderMenus(t *testing.T) {
 	if tb.view.where != "total > 0" {
 		t.Fatalf("after removing the column's filter: %q", tb.view.where)
 	}
-	tb.view.grid.sort = []ui.SortOrder{{Column: colID(col("status"))}, {Column: colID(col("total")), Descending: true}}
+	tb.view.grid.sortSig.Set([]ui.SortOrder{{Column: colID(col("status"))}, {Column: colID(col("total")), Descending: true}})
 	if q := tb.view.selectSQL(); !strings.HasSuffix(q, `ORDER BY "status", "total" DESC`) {
 		t.Fatalf("order: %s", q)
 	}
@@ -143,7 +143,7 @@ func TestDistinctValuesFilter(t *testing.T) {
 	testutil.SeedPostgres(t)
 	a := NewFakeHost(t)
 	cn := a.AddConn(testutil.PGConfig())
-	tt := testutil.NewTester(a.View, 1360, 760)
+	tt := testutil.NewTester(t, a.View, 1360, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "shop", Name: "orders", Kind: db.KindTable, Rows: -1}, PageData)
@@ -157,21 +157,22 @@ func TestDistinctValuesFilter(t *testing.T) {
 	}
 	apply, _ := tb.view.grid.filterFuncs()
 	openDistinct(a, tb.view.grid, &tb.view.src, col, apply)
-	testutil.WaitFor(t, tt, "the values", func() bool { return a.dialogs.distinct != nil && !a.dialogs.distinct.loading })
-	if a.dialogs.distinct.err != "" || len(a.dialogs.distinct.values) == 0 {
-		t.Fatalf("values %+v %s", a.dialogs.distinct.values, a.dialogs.distinct.err)
+	testutil.WaitFor(t, tt, "the values", func() bool { d := a.dialogs.distinct.get(); return d != nil && !d.loading })
+	d := a.dialogs.distinct.get()
+	if d.err != "" || len(d.values) == 0 {
+		t.Fatalf("values %+v %s", d.values, d.err)
 	}
 	var total int64
-	for _, v := range a.dialogs.distinct.values {
+	for _, v := range d.values {
 		total += v.count
 	}
 	if total == 0 {
 		t.Fatal("no counts")
 	}
 	testutil.Snapshot(t, tt, "distinct-values")
-	first := a.dialogs.distinct.values[0]
-	a.dialogs.distinct.values[0].checked = true
-	a.dialogs.distinct.apply(rowCond{col: col, op: "in", vals: []any{first.v}})
+	first := d.values[0]
+	d.values[0].checked.Set(true)
+	d.apply(rowCond{col: col, op: "in", vals: []any{first.v}})
 	testutil.WaitFor(t, tt, "filtered rows", func() bool { return !tb.view.loading && strings.Contains(tb.view.where, "IN (") })
 	if int64(len(tb.view.src.Rows)) != min(first.count, int64(a.Settings().PageSize)) {
 		t.Fatalf("%d rows, want %d", len(tb.view.src.Rows), first.count)
@@ -185,13 +186,15 @@ func TestReferencesPanel(t *testing.T) {
 	testutil.SeedPostgres(t)
 	a := NewFakeHost(t)
 	cn := a.AddConn(testutil.PGConfig())
-	tt := testutil.NewTester(a.View, 1360, 760)
+	tt := testutil.NewTester(t, a.View, 1360, 760)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "shop", Name: "customers", Kind: db.KindTable, Rows: -1}, PageData)
 	tb := a.Tabs[0].(*TableTab)
 	testutil.WaitFor(t, tt, "rows", func() bool { return tb.view.src.Rows != nil && tb.columns != nil && !tb.view.loading })
-	tb.view.grid.SelRow, tb.view.grid.ShowValue, tb.view.grid.panel = 0, true, slices.Index(panelNames, "References")
+	tb.view.grid.SetSelRow(&tb.view.src, 0)
+	tb.view.grid.ShowValue.Set(true)
+	tb.view.grid.panel.Set(slices.Index(panelNames, "References"))
 	testutil.WaitFor(t, tt, "the references", func() bool { return !tb.view.grid.refsLoading && tb.view.grid.refsRow == tb.view.grid.Order[0] })
 	if tb.view.grid.refsErr != "" || len(tb.view.grid.refsShown) != 1 || tb.view.grid.refsShown[0].title != "shop.orders" || len(tb.view.grid.refsShown[0].rows) == 0 {
 		t.Fatalf("refs %+v %s", tb.view.grid.refsShown, tb.view.grid.refsErr)
@@ -237,7 +240,7 @@ func TestVirtualKeyMakesTableEditable(t *testing.T) {
 	setup.SQL.Exec("INSERT INTO log VALUES ('a', 'x'), ('b', 'y')")
 	setup.Close()
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(a.View, 1200, 700)
+	tt := testutil.NewTester(t, a.View, 1200, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "log", Kind: db.KindTable, Rows: -1}, PageData)
@@ -290,7 +293,7 @@ func TestRefusedFilterRunsNowhere(t *testing.T) {
 	setup.SQL.Exec("CREATE TABLE t (a INT)")
 	setup.Close()
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(a.View, 1000, 700)
+	tt := testutil.NewTester(t, a.View, 1000, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "t", Kind: db.KindTable, Rows: -1}, PageData)
@@ -301,7 +304,8 @@ func TestRefusedFilterRunsNowhere(t *testing.T) {
 		}
 	}
 	testutil.WaitFor(t, tt, "rows", func() bool { return tb.view.src.Cols != nil && !tb.view.loading })
-	tb.view.where, tb.view.whereIn = "1=1; DELETE FROM t", "1=1; DELETE FROM t"
+	tb.view.where = "1=1; DELETE FROM t"
+	tb.view.whereIn.Set("1=1; DELETE FROM t")
 	tb.view.reload()
 	tt.Frame()
 	if !testutil.HasTextContaining(tt, "Could not read the rows") {

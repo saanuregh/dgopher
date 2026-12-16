@@ -36,9 +36,10 @@ const (
 // connectAttempt is a connect under way since started: its context,
 // which cancel ends.
 type connectAttempt struct {
-	ctx     context.Context
-	cancel  context.CancelFunc
-	started time.Time
+	ctx       context.Context
+	cancel    context.CancelFunc
+	started   time.Time // wall clock for host.Notice
+	startedUI time.Time // UI clock for widgets.Lasted
 	// alert has a failure show on the connecting surface: unset while
 	// only views that show it themselves asked (ConnectInline).
 	alert bool
@@ -56,7 +57,7 @@ type connectAttempt struct {
 func (a *App) startAttempt(cn *connection.Conn, mode connectMode) *connectAttempt {
 	a.endAttempt(cn, nil)
 	ctx, cancel := context.WithCancel(context.Background())
-	at := &connectAttempt{ctx: ctx, cancel: cancel, started: time.Now(), alert: mode == connectAlert, quiet: mode == connectQuiet}
+	at := &connectAttempt{ctx: ctx, cancel: cancel, started: time.Now(), startedUI: a.Now(), alert: mode == connectAlert, quiet: mode == connectQuiet}
 	switch fl := a.flowOf(cn); {
 	case fl == nil:
 	case fl.step == stepFailed || fl.step == stepHostKeyChanged:
@@ -68,7 +69,7 @@ func (a *App) startAttempt(cn *connection.Conn, mode connectMode) *connectAttemp
 		a.connecting = map[*connection.Conn]*connectAttempt{}
 	}
 	a.connecting[cn] = at
-	a.invalidate()
+	a.connectVer.Set(a.connectVer.Peek() + 1)
 	return at
 }
 
@@ -81,16 +82,19 @@ func (a *App) endAttempt(cn *connection.Conn, at *connectAttempt) {
 	}
 	cur.cancel()
 	delete(a.connecting, cn)
+	a.connectVer.Set(a.connectVer.Peek() + 1)
 }
 
-// connectStarted is when connecting cn began, and whether it is under way
-// and not waiting for the user, as for a password: what Cancel stops.
+// connectStarted is when connecting cn began (on the UI clock), and whether it
+// is under way and not waiting for the user, as for a password: what Cancel stops.
 func (a *App) connectStarted(cn *connection.Conn) (time.Time, bool) {
+	_ = a.connectVer.Get()
+	_ = a.TrackConn(cn)
 	at := a.connecting[cn]
 	if cn.Status != connection.StatusConnecting || at == nil {
 		return time.Time{}, false
 	}
-	return at.started, true
+	return at.startedUI, true
 }
 
 // CancelConnect stops connecting cn, as the user asked: what it opens
@@ -172,6 +176,7 @@ func (a *App) connect(cn *connection.Conn, then func(), mode connectMode) {
 		return
 	}
 	cn.Status, cn.Err, cn.ErrKind, cn.Cause = connection.StatusConnecting, "", db.ProblemUnknown, nil
+	cn.Changed()
 	gen := cn.Generation
 	at := a.startAttempt(cn, mode)
 	host.BackgroundResetOnPanic(a, func() {
@@ -252,6 +257,7 @@ func (a *App) needExtensions(cn *connection.Conn, at *connectAttempt, missing []
 		a.connectFailed(cn, alert, at.started)
 	}
 	cn.Status = connection.StatusIdle
+	cn.Changed()
 	gen := cn.Generation
 	asked := a.askConnectExtensions(cn, missing, func() {
 		if gen == cn.Generation {
@@ -303,6 +309,7 @@ func (a *App) askPasswordOrOpen(cn *connection.Conn, cfg db.Config, lost, alert 
 // connecting surface when no attempt runs already, as after a question.
 func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 	cn.Status, cn.Err, cn.ErrKind, cn.Cause = connection.StatusConnecting, "", db.ProblemUnknown, nil
+	cn.Changed()
 	known := a.knownHosts()
 	// Every open, a reconnect too, takes up the opt-ins and credentials as
 	// they are now; the pool's later connections keep what it opened with.
@@ -410,15 +417,16 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 			close(ending)
 			cn.Reset()
 			cn.Status, cn.Store, cn.Version, cn.Command = connection.StatusConnected, opened, version, proc
+			cn.Changed()
 			if beforeRan {
 				a.Record(&cfg, beforeAudit(&cfg))
 			}
 			a.watchCommand(cn, cn.Generation, cfg, proc)
-			if a.now.IsZero() {
-				cn.HeldAt = time.Now()
-			} else {
-				cn.HeldAt = a.now
+			cn.HeldAt = a.Now()
+			if d := cn.DB(); d != nil {
+				a.connLastUsed[cn] = d.LastUsed()
 			}
+			a.keepAliveKick.Set(a.keepAliveKick.Peek() + 1)
 			// A file's pool has no route, whose RouteDone is nil; a DuckDB
 			// server's may, though all its sessions share one connection.
 			a.watchRoute(cn, cn.Generation, opened.RouteDone(), opened.RouteErr)
@@ -433,6 +441,7 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 			// Queued: offering here is an initialization cycle (savedKinds, open, saveConnForm).
 			if server.mismatches(cfg.Engine) {
 				a.identified = append(a.identified, identifiedConn{cn, server})
+				a.Post(func() { onIdentified(a) })
 			}
 		}
 	})
@@ -450,7 +459,7 @@ func (a *App) connectFailed(cn *connection.Conn, alert bool, started time.Time) 
 	if a.sheetConnects(cn) || !alert && (fl == nil || fl.inSheet) {
 		reason := failureReason(fl)
 		r.Hint = withReason(reason, r.Hint)
-		if f := a.dialogSlots.connForm; f != nil && f.connecting == cn {
+		if f := a.dialogSlots.connForm.Peek(); f != nil && f.connecting == cn {
 			f.testReason = reason
 		}
 		a.dropFlow(fl)

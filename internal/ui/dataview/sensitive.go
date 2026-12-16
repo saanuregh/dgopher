@@ -111,22 +111,22 @@ func (v *Viewer) valuesMenu(m *ui.Menu, col int) {
 	p := v.source.Conn.Project
 	listed := key != "" && slices.Contains(p.HiddenValues[key], name)
 	if col < len(v.grid.masked) && v.grid.masked[col] {
-		if m.Item("Show Values").Chosen() {
+		m.Item("Show Values").OnClick(func() {
 			if listed {
 				v.setHiddenValues(name, false)
 			} else {
 				v.chooseMask(name, false)
 			}
-		}
+		})
 		return
 	}
-	if m.Item("Hide Values").Chosen() {
+	m.Item("Hide Values").OnClick(func() {
 		if key != "" && p.Writable() == nil {
 			v.setHiddenValues(name, true)
 		} else {
 			v.chooseMask(name, true)
 		}
-	}
+	})
 }
 
 func (v *Viewer) chooseMask(name string, masked bool) {
@@ -135,6 +135,9 @@ func (v *Viewer) chooseMask(name string, masked bool) {
 	}
 	v.maskChosen[name] = masked
 	v.maskValid = false
+	v.maskColumns()
+	v.grid.bumpEdit()
+	v.bump()
 }
 
 // setHiddenValues adds a column to the table's hidden values in the
@@ -163,6 +166,9 @@ func (v *Viewer) setHiddenValues(name string, hide bool) {
 	}
 	delete(v.maskChosen, name)
 	v.maskValid = false
+	v.maskColumns()
+	v.grid.bumpEdit()
+	v.bump()
 	verb := "shown"
 	if hide {
 		verb = "hidden"

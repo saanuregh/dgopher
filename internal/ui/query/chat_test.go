@@ -29,7 +29,7 @@ func TestEditorChat(t *testing.T) {
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1400, 800, "SELECT 1;\n\nSELECT 41 + 1;\n")
 	q.Editor.Select(14, 14)
 	q.ToggleChat()
-	testutil.WaitFor(t, tt, "the chat's focus", func() bool { return q.ChatOpen() && q.chat.focused })
+	testutil.WaitFor(t, tt, "the chat's focus", func() bool { return q.ChatOpen() && q.chatHasFocus() })
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	tt.Frame()
 	if q.Running || len(q.results) != 0 {
@@ -48,6 +48,7 @@ func TestEditorChat(t *testing.T) {
 	q.Chat().Load([]agent.Item{{ID: "a1", Kind: agent.ItemKindAssistantMessage, Text: "```sql\nSELECT 2 AS two;\n```"}})
 	testutil.WaitFor(t, tt, "the SQL", func() bool { return tt.HasText("Insert") })
 	q.Editor.Select(0, 9)
+	q.Editor.State.Refresh()
 	tt.Frame()
 	if err := tt.Click("Replace Selection"); err != nil {
 		t.Fatal(err)
@@ -57,7 +58,7 @@ func TestEditorChat(t *testing.T) {
 	}
 	testutil.WaitFor(t, tt, "the editor's focus", func() bool { return q.Editor.HasFocus() })
 	q.ToggleChat()
-	testutil.WaitFor(t, tt, "the chat's focus", func() bool { return q.chat.focused })
+	testutil.WaitFor(t, tt, "the chat's focus", func() bool { return q.chatHasFocus() })
 	q.ToggleChat()
 	testutil.WaitFor(t, tt, "the editor's focus", func() bool { return !q.ChatOpen() && q.Editor.HasFocus() })
 	if q.Chat() == nil {

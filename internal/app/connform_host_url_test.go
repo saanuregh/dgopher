@@ -20,8 +20,10 @@ func TestBadURLInHostIsNotSaved(t *testing.T) {
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.focus = fieldHost
+	f.bumpFocus()
 	tt.Frame()
 	f.cfg.Host = "" // the field emptied, then the paste
+	f.sync()
 	tt.Frame()
 	tt.Type(leakyURL)
 	tt.Frame()
@@ -29,6 +31,7 @@ func TestBadURLInHostIsNotSaved(t *testing.T) {
 		t.Fatalf("host %q, reason %q", f.cfg.Host, f.hostURLErr)
 	}
 	f.env, f.envChosen = 2, true
+	f.sync()
 	tt.Frame()
 	f.saveConnForm(a, false)
 	tt.Frame()
@@ -62,6 +65,7 @@ func TestHostHoldingURLRefusesSave(t *testing.T) {
 		a := newTestApp(t)
 		tt, f := openSheet(t, a, 1200, 840, nil)
 		f.cfg.Host, f.envChosen = host, true
+		f.sync()
 		tt.Frame()
 		if strings.Contains(f.config().Name, "db.example.com") {
 			t.Errorf("%s: the derived name is %q", host, f.config().Name)
@@ -86,6 +90,8 @@ func TestTypingURLInHostDoesNotGarble(t *testing.T) {
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Host, f.focus = "", fieldHost
+	f.sync()
+	f.bumpFocus()
 	tt.Frame()
 	const typed = "postgres://db.example.com"
 	for _, r := range typed {

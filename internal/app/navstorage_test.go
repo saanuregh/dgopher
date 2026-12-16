@@ -28,6 +28,7 @@ import (
 type fakeInstalled struct {
 	mu    sync.Mutex
 	names map[string]bool
+	calls atomic.Int32
 }
 
 func installedAre(t *testing.T, names ...string) *fakeInstalled {
@@ -36,6 +37,7 @@ func installedAre(t *testing.T, names ...string) *fakeInstalled {
 	f.set(names...)
 	old := installedExtensions
 	installedExtensions = func(context.Context) (map[string]bool, error) {
+		f.calls.Add(1)
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		out := map[string]bool{}
@@ -75,8 +77,8 @@ func lakeCredential() cloudstorage.Credential {
 // filesRowOf is the row of n in the pane of the projects' files, -1 if
 // it does not show.
 func filesRowOf(a *App, n navNode) int {
-	for i := range a.nav.files.tree.Rows() {
-		if a.nav.files.tree.Item(i) == n {
+	for i := range a.nav.files.Rows() {
+		if a.nav.files.Item(i) == n {
 			return i
 		}
 	}
@@ -90,8 +92,9 @@ func chooseFilesRow(t *testing.T, a *App, tt *ui.Tester, n navNode) {
 	if at < 0 {
 		t.Fatalf("no row of %+v: %q", n, tt.Texts())
 	}
-	a.nav.files.row, a.nav.files.chose = at, at
-	a.current.focusWant = host.FocusNavFiles
+	a.nav.files.selectIndex(at)
+	a.nav.files.chose = n
+	a.focusedWindow().requestFocus(host.FocusNavFiles)
 	tt.Frame()
 	tt.Frame()
 }
@@ -105,7 +108,7 @@ func credNode(a *App, id string) navNode {
 func TestStorageGroupHiddenWithoutCredentials(t *testing.T) {
 	installedAre(t, "httpfs", "aws")
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	if tt.HasText("Storage") {
 		t.Fatalf("a project without credentials shows Storage: %q", tt.Texts())
@@ -120,11 +123,12 @@ func TestStorageGroupHiddenWithoutCredentials(t *testing.T) {
 		t.Fatalf("the + menu has no New Storage Credential…: %v; %q", err, tt.Texts())
 	}
 	settleSheet(tt)
-	if a.dialogSlots.storageSheet == nil || !a.dialogSlots.storageSheet.open {
+	if s := a.dialogSlots.storageSheet.Peek(); s == nil || !s.open.Peek() {
 		t.Fatal("the sheet did not open")
 	}
-	a.dialogSlots.storageSheet = nil
+	a.dialogSlots.storageSheet.Clear()
 	addCredential(t, a, lakeCredential())
+	a.bumpProjects()
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("Storage") || !tt.HasText("lake") || !tt.HasText("AWS chain") {
@@ -145,7 +149,7 @@ func TestExpandListsFoldersThenFiles(t *testing.T) {
 	}
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, localCredential(srv))
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	a.nav.expand(credNode(a, "local"))
 	testutil.WaitFor(t, tt, "the listing", func() bool { return tt.HasText("top.csv") })
@@ -171,7 +175,7 @@ func TestListingCapsAt10000(t *testing.T) {
 	})
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	a.nav.expand(credNode(a, "lake"))
 	testutil.WaitFor(t, tt, "the listing", func() bool { return tt.HasText("10,000+ objects · list incomplete") })
@@ -193,7 +197,7 @@ func TestEscStopsListing(t *testing.T) {
 	})
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	cred := credNode(a, "lake")
 	a.nav.expand(cred)
@@ -218,23 +222,23 @@ func TestListingFailureShowsError(t *testing.T) {
 	})
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	a.nav.expand(credNode(a, "lake"))
 	testutil.WaitFor(t, tt, "the error row", func() bool { return tt.HasText("Access denied (403)") })
-	a.alerts = nil
+	clearNavAlerts(a)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "storage-failed")
 	note := -1
-	for i := range a.nav.files.tree.Rows() {
-		if n := a.nav.files.tree.Item(i); n.kind == nodeInfo && n.name == "Access denied (403)" {
+	for i := range a.nav.files.Rows() {
+		if n := a.nav.files.Item(i); n.kind == nodeInfo && n.name == "Access denied (403)" {
 			note = i
 		}
 	}
 	if note < 0 {
 		t.Fatal("no error note")
 	}
-	chooseFilesRow(t, a, tt, a.nav.files.tree.Item(note))
+	chooseFilesRow(t, a, tt, a.nav.files.Item(note))
 	tt.Key(0, ui.KeyEnter)
 	testutil.WaitFor(t, tt, "the alert", func() bool { return a.frontAlert() != nil })
 	if rep := a.frontAlert().report; !strings.Contains(rep.Detail, "HTTP 403") {
@@ -245,7 +249,7 @@ func TestListingFailureShowsError(t *testing.T) {
 // Saving a credential, as after fixing its keys, lists its scope again:
 // the failure read with the old keys does not stay.
 func TestSavedCredentialListsAgain(t *testing.T) {
-	installedAre(t, "httpfs", "aws")
+	ext := installedAre(t, "httpfs", "aws")
 	var lists atomic.Int32
 	fakeLister(t, func(context.Context, string, *atomic.Int64) (bucketPage, error) {
 		if lists.Add(1) == 1 {
@@ -259,18 +263,20 @@ func TestSavedCredentialListsAgain(t *testing.T) {
 	if err := p.Save(a.ProjectConfigs(p)); err != nil {
 		t.Fatal(err)
 	}
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	a.nav.expand(credNode(a, "lake"))
 	testutil.WaitFor(t, tt, "the error row", func() bool { return tt.HasText("Access denied (403)") })
-	a.alerts = nil
+	clearNavAlerts(a)
 	a.openStorageSheet(p, "lake")
 	settleSheet(tt)
-	a.saveStorageSheet(a.dialogSlots.storageSheet)
-	if a.dialogSlots.storageSheet.open {
-		t.Fatalf("not saved: %q", a.dialogSlots.storageSheet.err)
+	s := a.dialogSlots.storageSheet.Peek()
+	beforeExt := ext.calls.Load()
+	a.saveStorageSheet(s)
+	if s.open.Peek() {
+		t.Fatalf("not saved: %q", s.err)
 	}
-	testutil.WaitFor(t, tt, "the listing again", func() bool { return tt.HasText("orders.parquet") })
+	testutil.WaitFor(t, tt, "the listing again", func() bool { return tt.HasText("orders.parquet") && ext.calls.Load() > beforeExt })
 	if tt.HasText("Access denied (403)") || lists.Load() != 2 {
 		t.Fatalf("listed %d times: %q", lists.Load(), tt.Texts())
 	}
@@ -285,7 +291,7 @@ func TestDeleteRemovesKeychainSecret(t *testing.T) {
 	c := cloudstorage.Credential{ID: "minio", Name: "local-minio", Kind: cloudstorage.S3Compatible, Scope: "s3://lake/", SignIn: cloudstorage.Keys,
 		Endpoint: "127.0.0.1:9000", KeyID: "k", Secret: "s3cret"}
 	addCredential(t, a, c)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	tt.Frame()
 	if err := tt.RightClick("local-minio"); err != nil {
@@ -329,7 +335,7 @@ func TestFileEnterOpensEditor(t *testing.T) {
 	}
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, localCredential(srv))
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	a.nav.expand(credNode(a, "local"))
 	testutil.WaitFor(t, tt, "the listing", func() bool { return tt.HasText("top.csv") })
@@ -363,7 +369,7 @@ func TestFolderMenu(t *testing.T) {
 	})
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	a.nav.expand(credNode(a, "lake"))
 	testutil.WaitFor(t, tt, "the listing", func() bool { return tt.HasText("2026/") })
@@ -397,7 +403,7 @@ func TestNeedsExtensionRow(t *testing.T) {
 	})
 	a := newTestAppOn(t, storetest.MemorySecrets())
 	addCredential(t, a, lakeCredential())
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	testutil.WaitFor(t, tt, "the row's state", func() bool { return tt.HasText("needs aws") })
 	testutil.Snapshot(t, tt, "storage-needs-extension")
 	a.nav.expand(credNode(a, "lake"))
@@ -417,7 +423,7 @@ func TestSecretMissingRow(t *testing.T) {
 	addCredential(t, a, cloudstorage.Credential{ID: "minio", Name: "local-minio", Kind: cloudstorage.S3Compatible, Scope: "s3://lake/", SignIn: cloudstorage.Keys,
 		Endpoint: "127.0.0.1:9000", KeyID: "k"})
 	addCredential(t, a, lakeCredential())
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	testutil.WaitFor(t, tt, "the row's state", func() bool { return tt.HasText("no secret") })
 	if testutil.HasTextContaining(tt, "needs") {
 		t.Fatalf("the chain credential shows a state: %q", tt.Texts())

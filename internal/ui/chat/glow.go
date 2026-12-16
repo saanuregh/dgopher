@@ -3,10 +3,12 @@ package chat
 import (
 	_ "embed"
 	"math"
+	"slices"
 	"time"
 
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 )
@@ -27,7 +29,7 @@ var (
 )
 
 // The glow comes up over glowIn seconds and goes over glowOut; the orb's
-// liveliness follows the work over liven. The ring glows ringPad DIPs
+// liveliness follows the work over liven. The ring glows ringPadding DIPs
 // around the field, whose corners are fieldRadius.
 const (
 	glowIn, glowOut, liven = 0.35, 0.9, 0.5
@@ -41,34 +43,89 @@ type glow struct {
 	now, glow, energy, phase float64
 	last                     time.Time
 	// focus is how much the ring glows for the field's focus.
-	focus    float64
-	still    bool
-	orb      *shader.Values
-	stillOrb *shader.Values
-	shimmer  *shader.Values
+	focus            float64
+	working, focused bool
+	still            bool
+	loop             *ui.FrameLoop
+	targets          []ui.Element
+	orb              *shader.Values
+	stillOrb         *shader.Values
+	shimmer          *shader.Values
 }
 
 func newGlow() glow {
 	return glow{orb: orbShader.NewValues(), stillOrb: orbShader.NewValues(), shimmer: shimmerShader.NewValues()}
 }
 
-// step moves the motion on to the frame's time, toward the work going on
-// and the field's focus, and keeps frames coming while something moves.
-func (g *glow) step(c *ui.Context, working, focused bool) {
-	g.still = c.Preferences().ReduceMotion
-	now := c.Now()
+// attach wires the glow's frame loop to reactive working and focused
+// predicates for the lifetime of the mounted chat view.
+func (g *glow) attach(working, focused func() bool) {
+	c := ui.Current()
+	loop := ui.OnFrame(func(f ui.Frame) bool {
+		g.stepAt(f.Now, c.Preferences().ReduceMotion)
+		g.repaintAll()
+		return g.moving()
+	})
+	g.loop = loop
+	ui.OnCleanup(func() {
+		if g.loop == loop {
+			g.loop = nil
+		}
+	})
+	ui.Watch(func() [2]bool {
+		return [2]bool{working(), focused()}
+	}, func(v, _ [2]bool) {
+		g.working, g.focused = v[0], v[1]
+		g.stepAt(c.Now(), c.Preferences().ReduceMotion)
+		g.repaintAll()
+		if g.moving() {
+			loop.Start()
+		} else {
+			loop.Stop()
+		}
+	})
+}
+
+func (g *glow) track(el ui.Element) {
+	g.targets = append(g.targets, el)
+	ui.OnCleanup(func() {
+		if i := slices.Index(g.targets, el); i >= 0 {
+			g.targets = slices.Delete(g.targets, i, i+1)
+		}
+	})
+}
+
+func (g *glow) repaintAll() {
+	for _, el := range g.targets {
+		if el.Valid() {
+			el.Repaint()
+		}
+	}
+}
+
+func (g *glow) moving() bool {
+	if g.still {
+		return false
+	}
+	focusGoal := boolf(g.focused)
+	return g.working || g.glow > 0.001 || g.energy > 0.01 || math.Abs(g.focus-focusGoal) > 0.01
+}
+
+// stepAt advances the motion to now toward g.working and g.focused.
+func (g *glow) stepAt(now time.Time, reduceMotion bool) {
+	g.still = reduceMotion
 	dt := 0.0
 	if !g.last.IsZero() {
 		dt = min(max(now.Sub(g.last).Seconds(), 0), 0.25)
 	}
 	g.last = now
 	g.now += dt
-	if working {
+	if g.working {
 		g.glow = min(1, g.glow+dt/glowIn)
 	} else {
 		g.glow = max(0, g.glow-dt/glowOut)
 	}
-	goal, focusGoal := boolf(working), boolf(focused)
+	goal, focusGoal := boolf(g.working), boolf(g.focused)
 	if g.still {
 		g.glow, g.energy, g.focus = goal, goal, focusGoal
 		return
@@ -76,9 +133,6 @@ func (g *glow) step(c *ui.Context, working, focused bool) {
 	g.energy += (goal - g.energy) * (1 - math.Exp(-dt/liven))
 	g.focus += (focusGoal - g.focus) * (1 - math.Exp(-dt/0.12))
 	g.phase += dt * (0.4 + 1.8*g.energy)
-	if working || g.glow > 0.001 || g.energy > 0.01 || math.Abs(g.focus-focusGoal) > 0.01 {
-		c.AnimationFrame()
-	}
 }
 
 func boolf(b bool) float64 {
@@ -91,13 +145,13 @@ func boolf(b bool) float64 {
 // ease is smoothstep's curve, slow at both ends, for the glow's fades.
 func ease(x float64) float64 { return x * x * (3 - 2*x) }
 
-// orb draws the agent's orb in a box of size DIPs: lively while it works,
+// orbView draws the agent's orb in a box of size DIPs: lively while it works,
 // at rest as it was otherwise.
-func (g *glow) orbView(c *ui.Context, size float32, live bool) ui.Element {
-	return ui.Box(c).Size(size, size).Shrink(0).Label("Agent").Draw(func(p *ui.Painter, r ui.Rect) {
+func (g *glow) orbView(size float32, live bool) ui.Element {
+	el := ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true)).Label("Agent").Draw(func(p *ui.Painter, r ui.Rect) {
 		if !widgets.Accelerated(p) {
 			s := min(r.W, r.H) / 1.2
-			p.Fill(ui.Rect{X: r.X + (r.W-s)/2, Y: r.Y + (r.H-s)/2, W: s, H: s}, c.Theme().Accent, s/2)
+			p.Fill(ui.Rect{X: r.X + (r.W-s)/2, Y: r.Y + (r.H-s)/2, W: s, H: s}, style.Palette.Accent, s/2)
 			return
 		}
 		if live {
@@ -106,6 +160,10 @@ func (g *glow) orbView(c *ui.Context, size float32, live bool) ui.Element {
 		}
 		orbShader.Draw(p, r, shader.Options{Values: g.stillOrb.Float(orbPhase, 1.3).Float(orbEnergy, 0)})
 	})
+	if live {
+		g.track(el)
+	}
+	return el
 }
 
 // drawRing draws the ring around the message field: faint with the
@@ -119,21 +177,35 @@ func (g *glow) drawRing() func(p *ui.Painter, r ui.Rect) {
 
 // shimmerText is a line of text with light sweeping across it while the
 // agent works; plain without a GPU, or with less motion asked.
-func (g *glow) shimmerText(c *ui.Context, text string, size float32) {
-	pal := widgets.PaletteOf(c)
-	if g.still {
-		ui.Text(c, text).FontSize(size).TextColor(pal.Muted)
-		return
-	}
-	c.AnimationFrame()
-	ui.Text(c, text).FontSize(size).TextColor(ui.Color{}).Label(text).Draw(func(p *ui.Painter, r ui.Rect) {
-		_, h := p.MeasureText(0, ui.Span{Text: text, Size: size})
-		y := r.Y + (r.H-h)/2
-		if !widgets.Accelerated(p) {
-			p.Text(r.X, y, text, size, pal.Muted)
+func shimmerText[V ui.StringValue](g *glow, text V, size float32) {
+	get := stringReader(text)
+	ui.Text(text).Style(style.FontSize(size), style.TextColor(style.Transparent)).Label(text).Draw(func(p *ui.Painter, r ui.Rect) {
+		txt := ui.Untrack(get)
+		pal := widgets.PaletteIn(p)
+		l := p.ShapeText(txt, style.FontSize(size), 0)
+		y := r.Y + (r.H-l.Height)/2
+		if p.Preferences().ReduceMotion || !widgets.Accelerated(p) {
+			p.Text(l, r.X, y, pal.Muted)
 			return
 		}
-		shimmerShader.Text(p, r.X, y, text, size, shader.Options{Values: g.shimmer.
-			Float(shimmerTime, float32(g.now)).Color(shimmerBase, pal.Muted).Color(shimmerShine, c.Theme().Text)})
+		p.RepaintNext()
+		shimmerShader.Text(p, r.X, y, txt, size, shader.Options{Values: g.shimmer.
+			Float(shimmerTime, widgets.GlowTimeAt(p.Now())).Color(shimmerBase, pal.Muted).Color(shimmerShine, p.Theme().Text)})
 	})
+}
+
+func stringReader[V ui.StringValue](v V) func() string {
+	switch x := any(v).(type) {
+	case string:
+		return func() string { return x }
+	case func() string:
+		return x
+	case *ui.Signal[string]:
+		return x.Get
+	case *ui.Memo[string]:
+		return x.Get
+	case *ui.Async[string]:
+		return x.Get
+	}
+	return func() string { return "" }
 }

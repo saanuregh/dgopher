@@ -17,15 +17,25 @@ import (
 // at, with why it failed.
 func TestConnectBar(t *testing.T) {
 	cn := &connection.Conn{Config: db.Config{Name: "prod"}, Status: connection.StatusIdle}
-	var s widgets.ConnectState
+	state := ui.NewSignal(widgets.ConnectState{})
+	ver := ui.NewSignal(0)
+	bump := func() { ver.Set(ver.Peek() + 1) }
+	var now func() time.Time
 	connects, cancels := 0, 0
-	tt := ui.NewTester(func(c *ui.Context) {
-		switch widgets.ConnectBar(c, cn, s) {
-		case widgets.ConnectAsked:
-			connects++
-		case widgets.CancelAsked:
-			cancels++
-		}
+	tt := testutil.NewTester(t, func() {
+		c := ui.Current()
+		now = c.Now
+		widgets.ConnectBar(cn, func() widgets.ConnectState {
+			ver.Get()
+			return state.Get()
+		}, func(a widgets.ConnectAction) {
+			switch a {
+			case widgets.ConnectAsked:
+				connects++
+			case widgets.CancelAsked:
+				cancels++
+			}
+		})
 	}, 600, 80)
 	tt.Frame()
 	if !tt.HasText("Not connected.") {
@@ -40,19 +50,21 @@ func TestConnectBar(t *testing.T) {
 	}
 
 	cn.Status, cn.Err = connection.StatusFailed, "password authentication failed"
-	s.Default = true
+	state.Set(widgets.ConnectState{Default: true})
+	bump()
 	tt.Frame()
 	if !tt.HasText("Not connected: password authentication failed") || !tt.HasText("Retry") || !tt.HasText(widgets.KeyLabel("↵")) {
 		t.Fatalf("failed: %q", tt.Texts())
 	}
 
 	cn.Status = connection.StatusConnecting
-	s = widgets.ConnectState{Connecting: true, Cancellable: true, Since: time.Now(), Default: true}
+	state.Set(widgets.ConnectState{Connecting: true, Cancellable: true, Since: now(), Default: true})
+	bump()
 	tt.Frame()
 	if !tt.HasText("Connecting to prod…") || tt.HasText("Cancel") {
 		t.Fatalf("connecting at once: %q", tt.Texts())
 	}
-	s.Since = time.Now().Add(-time.Second)
+	tt.Advance(time.Second)
 	testutil.Settled(t, tt, "Cancel")
 	if err := tt.Click("Cancel"); err != nil {
 		t.Fatal(err)
@@ -66,8 +78,13 @@ func TestConnectBar(t *testing.T) {
 // does not.
 func TestConnectBarShowsOffline(t *testing.T) {
 	cn := &connection.Conn{Config: db.Config{Name: "prod", Engine: db.Postgres}, Status: connection.StatusIdle}
-	s := widgets.ConnectState{Offline: true}
-	tt := ui.NewTester(func(c *ui.Context) { widgets.ConnectBar(c, cn, s) }, 600, 80)
+	ver := ui.NewSignal(0)
+	tt := testutil.NewTester(t, func() {
+		widgets.ConnectBar(cn, func() widgets.ConnectState {
+			ver.Get()
+			return widgets.ConnectState{Offline: true}
+		}, nil)
+	}, 600, 80)
 	tt.Frame()
 	if !tt.HasText("Offline: Connect works again once the computer is online.") {
 		t.Fatalf("offline: %q", tt.Texts())
@@ -75,6 +92,7 @@ func TestConnectBarShowsOffline(t *testing.T) {
 	testutil.Settled(t, tt, "Connect")
 
 	cn.Config.Engine = db.SQLite
+	ver.Set(1)
 	tt.Frame()
 	if !tt.HasText("Not connected.") {
 		t.Fatalf("a file offline: %q", tt.Texts())
@@ -87,19 +105,29 @@ func TestConnectBarShowsOffline(t *testing.T) {
 // with why.
 func TestConnectStatus(t *testing.T) {
 	cn := &connection.Conn{Config: db.Config{Name: "prod", Engine: db.Postgres}, Status: connection.StatusIdle}
-	var s widgets.ConnectState
+	state := ui.NewSignal(widgets.ConnectState{})
+	ver := ui.NewSignal(0)
+	bump := func() { ver.Set(ver.Peek() + 1) }
+	var now func() time.Time
 	var asked []widgets.ConnectAction
 	// In a row, as a toolbar's, where it takes its own width.
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Children(func() {
-			if a := widgets.ConnectStatus(c, cn, s); a != widgets.NoConnectAction {
-				asked = append(asked, a)
-			}
+	tt := testutil.NewTester(t, func() {
+		c := ui.Current()
+		now = c.Now
+		ui.Row().Children(func() {
+			widgets.ConnectStatus(cn, func() widgets.ConnectState {
+				ver.Get()
+				return state.Get()
+			}, func(a widgets.ConnectAction) {
+				if a != widgets.NoConnectAction {
+					asked = append(asked, a)
+				}
+			})
 		})
 	}, 600, 40)
 	// As wide as a toolbar button showing its widest label.
-	widest := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Children(func() { widgets.ToolButton(c, widgets.IconUnplug, "Disconnect", "") })
+	widest := testutil.NewTester(t, func() {
+		ui.Row().Children(func() { widgets.ToolButton(widgets.IconUnplug, "Disconnect", "") })
 	}, 600, 40)
 	widest.Frame()
 	r, _ := widest.Find("Disconnect")
@@ -122,6 +150,7 @@ func TestConnectStatus(t *testing.T) {
 	click("Connect", widgets.ConnectAsked)
 
 	cn.Status, cn.Err = connection.StatusFailed, "password authentication failed\nmore detail"
+	bump()
 	tt.Frame()
 	if _, ok := tt.Find("Connection failed: password authentication failed"); !ok {
 		t.Fatalf("failed: %q", tt.Texts())
@@ -129,7 +158,8 @@ func TestConnectStatus(t *testing.T) {
 	click("Retry", widgets.ConnectAsked)
 
 	cn.Status = connection.StatusConnecting
-	s = widgets.ConnectState{Connecting: true, Cancellable: true, Since: time.Now()}
+	state.Set(widgets.ConnectState{Connecting: true, Cancellable: true, Since: now()})
+	bump()
 	tt.Frame()
 	wide("Connect")
 	asked = nil
@@ -139,11 +169,13 @@ func TestConnectStatus(t *testing.T) {
 	if !tt.HasText("Connect") || tt.HasText("Cancel") || len(asked) != 0 {
 		t.Fatalf("connecting at once: asked %v, %q", asked, tt.Texts())
 	}
-	s.Since = time.Now().Add(-time.Second)
+	tt.Advance(time.Second)
 	testutil.Settled(t, tt, "Cancel")
 	click("Cancel", widgets.CancelAsked)
 
-	cn.Status, s = connection.StatusConnected, widgets.ConnectState{}
+	cn.Status = connection.StatusConnected
+	state.Set(widgets.ConnectState{})
+	bump()
 	testutil.Settled(t, tt, "Disconnect")
 	click("Disconnect", widgets.DisconnectAsked)
 }
@@ -154,11 +186,17 @@ func TestConnectStatus(t *testing.T) {
 func TestConnectBarDetails(t *testing.T) {
 	cn := &connection.Conn{Config: db.Config{Name: "prod", Engine: db.Postgres}, Status: connection.StatusFailed,
 		Err: "dial tcp 127.0.0.1:1: connect: connection refused", ErrKind: db.ProblemRefused}
+	ver := ui.NewSignal(0)
 	var asked []widgets.ConnectAction
-	tt := ui.NewTester(func(c *ui.Context) {
-		if a := widgets.ConnectBar(c, cn, widgets.ConnectState{}); a != widgets.NoConnectAction {
-			asked = append(asked, a)
-		}
+	tt := testutil.NewTester(t, func() {
+		widgets.ConnectBar(cn, func() widgets.ConnectState {
+			ver.Get()
+			return widgets.ConnectState{}
+		}, func(a widgets.ConnectAction) {
+			if a != widgets.NoConnectAction {
+				asked = append(asked, a)
+			}
+		})
 	}, 900, 80)
 	tt.Frame()
 	if !tt.HasText("Not connected: "+db.ProblemRefused.Hint()) || !tt.HasText("Retry") {
@@ -170,6 +208,7 @@ func TestConnectBarDetails(t *testing.T) {
 	}
 
 	cn.Status = connection.StatusIdle
+	ver.Set(1)
 	tt.Frame()
 	if tt.HasText("Details") {
 		t.Fatalf("idle offers Details: %q", tt.Texts())

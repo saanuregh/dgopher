@@ -29,7 +29,7 @@ import (
 // set, and what is inserted kept.
 type fakeEditor struct {
 	cn       *connection.Conn
-	ctx      EditorContext
+	ctx      *ui.Signal[EditorContext]
 	inserted []string
 	charted  []chart.Settings
 	// chartedSQL is the SQL each chart ran.
@@ -37,8 +37,15 @@ type fakeEditor struct {
 }
 
 func (e *fakeEditor) Connection() *connection.Conn { return e.cn }
-func (e *fakeEditor) EditorContext() EditorContext { return e.ctx }
+func (e *fakeEditor) EditorContext() EditorContext { return e.ctx.Get() }
 func (e *fakeEditor) InsertSQL(sql string)         { e.inserted = append(e.inserted, sql) }
+
+func (e *fakeEditor) setCtx(ctx EditorContext) { e.ctx.Set(ctx) }
+func (e *fakeEditor) updateCtx(fn func(*EditorContext)) {
+	ctx := e.ctx.Peek()
+	fn(&ctx)
+	e.ctx.Set(ctx)
+}
 
 func (e *fakeEditor) ChartSQL(sql string, s chart.Settings, done func(ChartResult)) string {
 	e.charted = append(e.charted, s)
@@ -52,7 +59,7 @@ type chatTab struct{ *Chat }
 
 func (t chatTab) Title() string                { return "chat" }
 func (t chatTab) Connection() *connection.Conn { return t.conn() }
-func (t chatTab) View(c *ui.Context)           { t.Chat.View(c, true) }
+func (t chatTab) View()                        { t.Chat.View() }
 
 // chatWith opens a chat about an editor on a connected SQLite in memory.
 // Its agent is the agent library's fake, which replies with the message
@@ -60,11 +67,12 @@ func (t chatTab) View(c *ui.Context)           { t.Chat.View(c, true) }
 func chatWith(t *testing.T, models ...agent.Model) (*hosttest.FakeHost, *ui.Tester, *fakeEditor, *Chat) {
 	t.Helper()
 	savedLists := modelLists
-	t.Cleanup(func() { modelLists = savedLists })
+	t.Cleanup(func() { modelLists = savedLists; bumpModelsVer() })
 	modelLists = map[string]*modelList{}
 	if models != nil {
 		modelLists["claude"] = &modelList{models: models}
 	}
+	bumpModelsVer()
 	saved := OpenClient
 	t.Cleanup(func() { OpenClient = saved })
 	OpenClient = func(ctx context.Context, _ string) (*agent.Client, string, error) {
@@ -73,10 +81,10 @@ func chatWith(t *testing.T, models ...agent.Model) (*hosttest.FakeHost, *ui.Test
 	}
 	h := hosttest.NewFakeHost(t)
 	cn := h.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	ed := &fakeEditor{cn: cn}
+	ed := &fakeEditor{cn: cn, ctx: ui.NewSignal(EditorContext{})}
 	tab := New(h, ed, "claude", t.TempDir())
 	h.AddTab(chatTab{tab})
-	tt := ui.NewTester(h.View, 760, 760)
+	tt := testutil.NewTester(t, h.View, 760, 760)
 	h.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	t.Cleanup(tab.Close)
@@ -102,7 +110,7 @@ func event(payload agent.EventPayload) agent.Event { return agent.Event{Payload:
 func TestConversation(t *testing.T) {
 	_, tt, ed, tab := chatWith(t)
 	testutil.WaitFor(t, tt, "the empty chat", func() bool { return testutil.HasTextContaining(tt, "about this editor") })
-	ed.ctx = EditorContext{File: "q.sql", Text: "SELECT 1;\nSELECT 2;\n", Statement: "SELECT 2;", From: 2, To: 2, LastError: "no such table: x"}
+	ed.setCtx(EditorContext{File: "q.sql", Text: "SELECT 1;\nSELECT 2;\n", Statement: "SELECT 2;", From: 2, To: 2, LastError: "no such table: x"})
 	tab.Send("why does this **fail**")
 	testutil.WaitFor(t, tt, "the reply", func() bool { return len(replies(tab)) == 1 && tt.HasText("fail") && !tab.Busy() })
 	sent := replies(tab)[0] // the fake's reply is the message
@@ -111,7 +119,7 @@ func TestConversation(t *testing.T) {
 			t.Fatalf("the message lacks %q:\n%s", want, sent)
 		}
 	}
-	tab.transcript.Apply(event(agent.ItemCompleted{Item: agent.Item{ID: "r1", Kind: agent.ItemKindReasoning, Text: "they ask why"}}))
+	tab.apply(nil, event(agent.ItemCompleted{Item: agent.Item{ID: "r1", Kind: agent.ItemKindReasoning, Text: "they ask why"}}))
 	tt.Frame()
 	if !tt.HasText("q.sql · statement, line 2 · lite") || !tt.HasText("Thinking ▸") {
 		t.Fatalf("texts %q", tt.Texts())
@@ -161,8 +169,8 @@ func TestModelAndEffort(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter) // the one match
 	tt.Frame()
-	if tab.modelID != "opus" || tab.picker.open {
-		t.Fatalf("chose %q, open %v", tab.modelID, tab.picker.open)
+	if tab.modelID.Peek() != "opus" || tab.picker.open.Peek() {
+		t.Fatalf("chose %q, open %v", tab.modelID.Peek(), tab.picker.open.Peek())
 	}
 	tt.Frame()
 	if err := tt.Click("default effort ▾"); err != nil {
@@ -172,8 +180,8 @@ func TestModelAndEffort(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if tab.effort != agent.EffortMax {
-		t.Fatalf("effort %q", tab.effort)
+	if tab.effort.Peek() != agent.EffortMax {
+		t.Fatalf("effort %q", tab.effort.Peek())
 	}
 	tab.Send("hi")
 	testutil.WaitFor(t, tt, "the reply", func() bool { return len(replies(tab)) == 1 && !tab.Busy() })
@@ -181,16 +189,16 @@ func TestModelAndEffort(t *testing.T) {
 		t.Fatalf("started with %q", model)
 	}
 	// Haiku takes no effort: the effort goes, and its menu.
-	tab.chooseModel("haiku", tab.effort)
+	tab.chooseModel("haiku", tab.effort.Peek())
 	testutil.WaitFor(t, tt, "the switch", func() bool { return tab.sess.Info().Model == "haiku" })
-	if tab.effort != "" || testutil.HasTextContaining(tt, "effort ▾") {
-		t.Fatalf("effort %q, texts %q", tab.effort, tt.Texts())
+	if tab.effort.Peek() != "" || testutil.HasTextContaining(tt, "effort ▾") {
+		t.Fatalf("effort %q, texts %q", tab.effort.Peek(), tt.Texts())
 	}
 	if s := h.Settings(); s.ChatModels["claude"] != "haiku" || len(s.ChatEfforts) != 0 {
 		t.Fatalf("kept %v %v", s.ChatModels, s.ChatEfforts)
 	}
-	if next := New(h, tab.ed, "claude", ""); next.modelID != "haiku" {
-		t.Fatalf("the next chat uses %q", next.modelID)
+	if next := New(h, tab.ed, "claude", ""); next.modelID.Peek() != "haiku" {
+		t.Fatalf("the next chat uses %q", next.modelID.Peek())
 	}
 }
 
@@ -205,7 +213,7 @@ func TestInsertSQL(t *testing.T) {
 	if !slices.Equal(ed.inserted, []string{"SELECT 42;"}) {
 		t.Fatalf("inserted %q", ed.inserted)
 	}
-	ed.ctx.Selection = "SELECT 1;"
+	ed.updateCtx(func(c *EditorContext) { c.Selection = "SELECT 1;" })
 	tt.Frame()
 	if !tt.HasText("Replace Selection") {
 		t.Fatalf("texts %q", tt.Texts())
@@ -217,8 +225,8 @@ func TestAgentPermission(t *testing.T) {
 	_, tt, _, tab := chatWith(t)
 	tab.Send("needs permission") // the fake asks to run a command
 	testutil.WaitFor(t, tt, "the reply", func() bool { return tt.HasText("permission denied") && !tab.Busy() })
-	if len(tab.requests) != 0 || !testutil.HasTextContaining(tt, "Refused: Run a command") {
-		t.Fatalf("%d cards, texts %q", len(tab.requests), tt.Texts())
+	if len(tab.requests.Peek()) != 0 || !testutil.HasTextContaining(tt, "Refused: Run a command") {
+		t.Fatalf("%d cards, texts %q", len(tab.requests.Peek()), tt.Texts())
 	}
 }
 
@@ -242,7 +250,7 @@ func TestReadQueryTool(t *testing.T) {
 	}
 	got := call("SELECT 41 + 1 AS answer")
 	testutil.WaitFor(t, tt, "the request", func() bool {
-		return len(tab.requests) == 1 && testutil.HasTextContaining(tt, "41 + 1 AS answer") && tt.HasText("Run a read on lite")
+		return len(tab.requests.Peek()) == 1 && testutil.HasTextContaining(tt, "41 + 1 AS answer") && tt.HasText("Run a read on lite")
 	})
 	if err := tt.Click("Allow"); err != nil {
 		t.Fatal(err)
@@ -265,7 +273,7 @@ func TestReadQueryTool(t *testing.T) {
 
 	// The statement checked is the one run and audited, not the text around it.
 	got = call("SELECT 7 AS seven;\n-- a note")
-	testutil.WaitFor(t, tt, "the second request", func() bool { return len(tab.requests) == 1 && tt.HasText("Run a read on lite") })
+	testutil.WaitFor(t, tt, "the second request", func() bool { return len(tab.requests.Peek()) == 1 && tt.HasText("Run a read on lite") })
 	// Allowed from the keys this time, as its button's tooltip says.
 	tt.Key(ui.Cmd, ui.KeyEnter)
 	testutil.WaitFor(t, tt, "the second rows", func() bool {
@@ -290,7 +298,7 @@ func TestReadQueryTool(t *testing.T) {
 				return false
 			}
 		})
-		if !a.res.IsError || len(tab.requests) != 0 {
+		if !a.res.IsError || len(tab.requests.Peek()) != 0 {
 			t.Fatalf("%s: %q", sql, a.res.Text())
 		}
 	}
@@ -316,15 +324,15 @@ func TestTwoRequests(t *testing.T) {
 	_, tt, _, tab := chatWith(t)
 	answers := []chan decision{make(chan decision, 1), make(chan decision, 1), make(chan decision, 1)}
 	for i, ch := range answers {
-		tab.requests = append(tab.requests, &request{id: fmt.Sprint("r", i), title: fmt.Sprint("request ", i), answer: ch})
+		tab.addRequest(&request{id: fmt.Sprint("r", i), title: fmt.Sprint("request ", i), answer: ch})
 	}
 	testutil.WaitFor(t, tt, "the cards", func() bool { return tt.HasText("request 2") })
 	if err := tt.Click("Allow"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the answer", func() bool { return len(tab.requests) == 2 })
-	if len(tab.requests) != 2 || <-answers[0] != allow {
-		t.Fatalf("%d requests left", len(tab.requests))
+	testutil.WaitFor(t, tt, "the answer", func() bool { return len(tab.requests.Peek()) == 2 })
+	if len(tab.requests.Peek()) != 2 || <-answers[0] != allow {
+		t.Fatalf("%d requests left", len(tab.requests.Peek()))
 	}
 	tab.denyAll("stopped")
 	for _, ch := range answers[1:] {
@@ -529,7 +537,7 @@ func TestChartTool(t *testing.T) {
 		t.Fatalf("charted SQL %q", ed.chartedSQL[0])
 	}
 	for _, args := range []chartArgs{{SQL: "DELETE FROM t", Kind: "Bar"}, {SQL: "SELECT 1", Kind: "Radar"}} {
-		if a := wait(call(args)); !a.res.IsError || len(tab.requests) != 0 {
+		if a := wait(call(args)); !a.res.IsError || len(tab.requests.Peek()) != 0 {
 			t.Fatalf("%+v: %q", args, a.res.Text())
 		}
 	}
@@ -610,7 +618,7 @@ func TestChartRevalidatesAfterApproval(t *testing.T) {
 func TestSentShownBack(t *testing.T) {
 	_, tt, _, tab := chatWith(t)
 	tab.sent = []sentMessage{{id: "dgopher-1", text: "hello"}}
-	tab.transcript.Apply(event(agent.ItemStarted{Item: agent.Item{ID: "u1", Kind: agent.ItemKindUserMessage, ClientID: "dgopher-1", Text: "hello"}}))
+	tab.apply(nil, event(agent.ItemStarted{Item: agent.Item{ID: "u1", Kind: agent.ItemKindUserMessage, ClientID: "dgopher-1", Text: "hello"}}))
 	tt.Frame()
 	if n := countText(tt, "hello"); n != 1 {
 		t.Fatalf("shown %d times", n)
@@ -650,8 +658,8 @@ func TestAskToConnect(t *testing.T) {
 	for range 5 {
 		tt.Frame()
 	}
-	if len(tab.requests) != 1 {
-		t.Fatalf("%d cards for one connection", len(tab.requests))
+	if len(tab.requests.Peek()) != 1 {
+		t.Fatalf("%d cards for one connection", len(tab.requests.Peek()))
 	}
 	if err := tt.Click("Not Now"); err != nil {
 		t.Fatal(err)
@@ -682,7 +690,7 @@ func TestAskToConnectNameRace(t *testing.T) {
 		_, _ = tab.listTables(context.Background(), place{Connection: "other"})
 	}()
 	testutil.WaitFor(t, tt, "the card", func() bool { return tt.HasText("Connect to other?") })
-	tab.answer(tab.requests[0], deny, "")
+	tab.answer(tab.requests.Peek()[0], deny, "")
 	other.Config.Name = "renamed"
 	testutil.WaitFor(t, tt, "tool done", func() bool {
 		select {
@@ -707,7 +715,7 @@ func TestModelPickerSearch(t *testing.T) {
 	if err := tt.Click("Default model ▾"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the picker", func() bool { return tt.HasText("Search models") || tab.picker.open })
+	testutil.WaitFor(t, tt, "the picker", func() bool { return tt.HasText("Search models") || tab.picker.open.Peek() })
 	tt.Frame()
 	if r, ok := tt.Find("Model 0"); !ok || r.H <= 0 {
 		t.Fatal("no model shown")
@@ -719,13 +727,13 @@ func TestModelPickerSearch(t *testing.T) {
 	}
 	tt.Type("haiku router")
 	tt.Frame()
-	if len(tab.pickEntries(tab.listed(), tab.picker.query)) != 1 || !tt.HasText("Anthropic: Claude Haiku 5.5") {
-		t.Fatalf("matches %v", tab.pickEntries(tab.listed(), tab.picker.query))
+	if len(tab.pickEntries(tab.listed(), tab.picker.query.Peek())) != 1 || !tt.HasText("Anthropic: Claude Haiku 5.5") {
+		t.Fatalf("matches %v", tab.pickEntries(tab.listed(), tab.picker.query.Peek()))
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if tab.modelID != "openrouter/anthropic/claude-haiku-5.5" {
-		t.Fatalf("chose %q", tab.modelID)
+	if tab.modelID.Peek() != "openrouter/anthropic/claude-haiku-5.5" {
+		t.Fatalf("chose %q", tab.modelID.Peek())
 	}
 }
 
@@ -748,8 +756,8 @@ func TestNoRowsToChat(t *testing.T) {
 			return false
 		}
 	})
-	if !res.IsError || !strings.Contains(res.Text(), "keeps its rows") || len(tab.requests) != 0 {
-		t.Fatalf("read: %q, %d cards", res.Text(), len(tab.requests))
+	if !res.IsError || !strings.Contains(res.Text(), "keeps its rows") || len(tab.requests.Peek()) != 0 {
+		t.Fatalf("read: %q, %d cards", res.Text(), len(tab.requests.Peek()))
 	}
 	got := make(chan agent.ToolResult, 1)
 	go func() {
@@ -773,7 +781,7 @@ func TestNoRowsToChat(t *testing.T) {
 		t.Fatalf("chart told %q", text)
 	}
 	// An error's message can hold values: the agent hears it failed.
-	ed.ctx.LastError = "Duplicate entry 'alice@corp.com' for key 'email'"
+	ed.updateCtx(func(c *EditorContext) { c.LastError = "Duplicate entry 'alice@corp.com' for key 'email'" })
 	if block := tab.withContext("why?"); strings.Contains(block, "alice@corp.com") || !strings.Contains(block, "it failed") {
 		t.Fatalf("block:\n%s", block)
 	}
@@ -809,7 +817,7 @@ func TestResumeChat(t *testing.T) {
 func TestRepeatedMessageIDs(t *testing.T) {
 	_, tt, _, tab := chatWith(t)
 	for i, text := range []string{"first", "second"} {
-		tab.transcript.Apply(event(agent.ItemCompleted{Item: agent.Item{ID: fmt.Sprint("u", i), Kind: agent.ItemKindUserMessage, ClientID: "dgopher-1", Text: text}}))
+		tab.apply(nil, event(agent.ItemCompleted{Item: agent.Item{ID: fmt.Sprint("u", i), Kind: agent.ItemKindUserMessage, ClientID: "dgopher-1", Text: text}}))
 	}
 	tt.Frame()
 	if !tt.HasText("first") || !tt.HasText("second") {
@@ -853,7 +861,7 @@ func TestCodexOff(t *testing.T) {
 // it as it is: the statement at the caret goes with each.
 func TestTextSentOnce(t *testing.T) {
 	_, tt, ed, tab := chatWith(t)
-	ed.ctx = EditorContext{Text: "SELECT 1;\nSELECT 2;\n", Statement: "SELECT 2;", From: 2, To: 2}
+	ed.setCtx(EditorContext{Text: "SELECT 1;\nSELECT 2;\n", Statement: "SELECT 2;", From: 2, To: 2})
 	next := func(msg string) string {
 		n := len(replies(tab))
 		tab.Send(msg)
@@ -865,7 +873,7 @@ func TestTextSentOnce(t *testing.T) {
 		!strings.Contains(second, "as in the last message") || !strings.Contains(second, "SELECT 2;") {
 		t.Fatalf("first:\n%s\nsecond:\n%s", first, second)
 	}
-	ed.ctx.Text = "SELECT 3;\n"
+	ed.updateCtx(func(c *EditorContext) { c.Text = "SELECT 3;\n" })
 	if third := next("three"); !strings.Contains(third, "SELECT 3;") || strings.Contains(third, "as in the last message") {
 		t.Fatalf("third:\n%s", third)
 	}
@@ -959,7 +967,7 @@ func TestFileReadersRefusesOraclePackages(t *testing.T) {
 func TestContextRedacted(t *testing.T) {
 	h, _, ed, tab := chatWith(t)
 	ed.cn = h.AddConn(db.Config{ID: "c1", Name: "prod postgres://u:connSecret99@h/db", Engine: db.SQLite, Database: ":memory:"})
-	ed.ctx = EditorContext{
+	ed.setCtx(EditorContext{
 		Database:  "postgres://u:dbSecret88@h/app",
 		File:      "https://u:fileSecret77@example.com/q.sql",
 		Text:      "ALTER ROLE app PASSWORD 'textSecret66';\n",
@@ -968,7 +976,7 @@ func TestContextRedacted(t *testing.T) {
 		From:      1,
 		To:        1,
 		LastError: "syntax error near 'stmtSecret55', 'selSecret44', 'textSecret66' and postgres://u:errSecret33@h/db",
-	}
+	})
 	block := tab.withContext("hi")
 	for _, secret := range []string{"connSecret99", "dbSecret88", "fileSecret77", "textSecret66", "stmtSecret55", "selSecret44", "errSecret33"} {
 		if strings.Contains(block, secret) {
@@ -1053,7 +1061,7 @@ func TestRequestCardFourBacktickSQL(t *testing.T) {
 		tab.runReadQuery(context.Background(), place{SQL: sql})
 	}()
 	testutil.WaitFor(t, tt, "approval card", func() bool {
-		return len(tab.requests) == 1 && testutil.HasTextContaining(tt, "not-a-fence-break")
+		return len(tab.requests.Peek()) == 1 && testutil.HasTextContaining(tt, "not-a-fence-break")
 	})
 	// Check the closing fence literal wasn't eaten as a fence delimiter.
 	if !testutil.HasTextContaining(tt, "````") {
@@ -1076,7 +1084,7 @@ func TestClipWholeCharacters(t *testing.T) {
 // A tool call left running by an agent that stopped shows as stopped.
 func TestToolLeftRunning(t *testing.T) {
 	_, tt, _, tab := chatWith(t)
-	tab.transcript.Apply(event(agent.ItemStarted{Item: agent.Item{ID: "t1", Kind: agent.ItemKindToolCall, Status: agent.ItemStatusInProgress, Tool: &agent.ToolCall{Name: "describe_table"}}}))
+	tab.apply(nil, event(agent.ItemStarted{Item: agent.Item{ID: "t1", Kind: agent.ItemKindToolCall, Status: agent.ItemStatusInProgress, Tool: &agent.ToolCall{Name: "describe_table"}}}))
 	tt.Frame()
 	if tab.Busy() || !tt.HasText("stopped") {
 		t.Fatalf("busy %v, texts %q", tab.Busy(), tt.Texts())
@@ -1091,9 +1099,9 @@ func TestNotInstalled(t *testing.T) {
 		return client, provider, err
 	}
 	tab.Send("hi")
-	testutil.WaitFor(t, tt, "the error", func() bool { return tab.startErr != "" })
-	if !strings.Contains(tab.startErr, "Claude Code is not installed") {
-		t.Fatalf("start error %q", tab.startErr)
+	testutil.WaitFor(t, tt, "the error", func() bool { return tab.startErr.Peek() != "" })
+	if !strings.Contains(tab.startErr.Peek(), "Claude Code is not installed") {
+		t.Fatalf("start error %q", tab.startErr.Peek())
 	}
 }
 
@@ -1151,7 +1159,7 @@ func TestToolErrorsRedacted(t *testing.T) {
 type tabEditor struct{ *fakeEditor }
 
 func (e tabEditor) Title() string       { return "orders.sql" }
-func (e tabEditor) View(*ui.Context)    {}
+func (e tabEditor) View()               {}
 func (e tabEditor) CloseReason() string { return "" }
 func (e tabEditor) Close()              {}
 
@@ -1174,7 +1182,7 @@ func TestChatTurnNotifies(t *testing.T) {
 	tab.apply(nil, event(agent.TurnCompleted{Result: agent.TurnResult{Status: agent.TurnStatusInterrupted, Error: &agent.ErrorInfo{Kind: agent.ErrorKindInterrupted}}}))
 	tab.apply(nil, event(agent.TurnStarted{}))
 	tab.apply(nil, event(agent.UserInputRequest{ID: "q", Title: "secret question", Questions: []agent.Question{{ID: "a", Text: "secret?"}}}))
-	tab.requests = nil // no session to answer it as the chat closes
+	tab.requests.Set(nil) // no session to answer it as the chat closes
 	var titles []string
 	for _, n := range h.Notified {
 		titles = append(titles, n.Title)
@@ -1205,13 +1213,13 @@ func TestChatUnhandledRequestsDeclined(t *testing.T) {
 	if got := replies(tab)[0]; !strings.Contains(got, "dialog cancelled") {
 		t.Fatalf("dialog reply = %q, want dialog cancelled", got)
 	}
-	if len(tab.requests) != 0 || len(tab.notices) == 0 {
-		t.Fatalf("dialog: requests=%d notices=%+v", len(tab.requests), tab.notices)
+	if len(tab.requests.Peek()) != 0 || len(tab.notices.Peek()) == 0 {
+		t.Fatalf("dialog: requests=%d notices=%+v", len(tab.requests.Peek()), tab.notices.Peek())
 	}
 
 	// Fake provider emits a NativeRequest when prompted with "native" and
 	// finishes once Fail(-32601, ...) is sent.
-	nNotices := len(tab.notices)
+	nNotices := len(tab.notices.Peek())
 	tab.Send("native")
 	testutil.WaitFor(t, tt, "native error reply", func() bool {
 		return len(replies(tab)) == 2 && !tab.Busy()
@@ -1219,13 +1227,13 @@ func TestChatUnhandledRequestsDeclined(t *testing.T) {
 	if got := replies(tab)[1]; !strings.Contains(got, "native error -32601 unsupported in DGopher chat") {
 		t.Fatalf("native reply = %q, want native error -32601 unsupported in DGopher chat", got)
 	}
-	if len(tab.requests) != 0 || len(tab.notices) <= nNotices {
-		t.Fatalf("native: requests=%d notices=%+v", len(tab.requests), tab.notices)
+	if len(tab.requests.Peek()) != 0 || len(tab.notices.Peek()) <= nNotices {
+		t.Fatalf("native: requests=%d notices=%+v", len(tab.requests.Peek()), tab.notices.Peek())
 	}
 
 	// ElicitationRequest (and secrets inside request fields) post a redacted
 	// notice and decline without hanging or adding a card.
-	tab.notices = nil
+	tab.clearNotices()
 	tab.apply(tab.sess, event(agent.ElicitationRequest{
 		ID:    "elicit-1",
 		Title: "Auth postgres://u:elicitSecret99@h/db",
@@ -1238,13 +1246,13 @@ func TestChatUnhandledRequestsDeclined(t *testing.T) {
 		ID:     "nat-1",
 		Method: "custom/postgres://u:nativeSecret77@h/db",
 	}))
-	if len(tab.requests) != 0 {
-		t.Fatalf("unexpected pending requests: %d", len(tab.requests))
+	if len(tab.requests.Peek()) != 0 {
+		t.Fatalf("unexpected pending requests: %d", len(tab.requests.Peek()))
 	}
-	if len(tab.notices) != 3 {
-		t.Fatalf("got %d notices, want 3: %+v", len(tab.notices), tab.notices)
+	if len(tab.notices.Peek()) != 3 {
+		t.Fatalf("got %d notices, want 3: %+v", len(tab.notices.Peek()), tab.notices.Peek())
 	}
-	for _, n := range tab.notices {
+	for _, n := range tab.notices.Peek() {
 		for _, secret := range []string{"elicitSecret99", "dialogSecret88", "nativeSecret77"} {
 			if strings.Contains(n.text, secret) {
 				t.Fatalf("notice leaked secret %q: %q", secret, n.text)
@@ -1282,8 +1290,8 @@ func TestChatRestartIgnoresStaleCallbacks(t *testing.T) {
 		tt.Frame()
 		time.Sleep(5 * time.Millisecond)
 	}
-	if len(tab.notices) != 0 {
-		t.Fatalf("stale notices leaked after Restart: %+v", tab.notices)
+	if len(tab.notices.Peek()) != 0 {
+		t.Fatalf("stale notices leaked after Restart: %+v", tab.notices.Peek())
 	}
 	if len(tab.sent) != 0 {
 		t.Fatalf("stale sent entries after Restart: %+v", tab.sent)
@@ -1322,8 +1330,8 @@ func TestChatRestartIgnoresStaleCallbacks(t *testing.T) {
 		t.Fatalf("stale list_tables = (%+v, %v), want canceled error result", a.res, a.err)
 	}
 	tt.Frame()
-	if len(tab.requests) != 0 || len(tab.connecting) != 0 || len(ed.charted) != 0 {
-		t.Fatalf("mutations after Restart: requests=%d connecting=%d charted=%d", len(tab.requests), len(tab.connecting), len(ed.charted))
+	if len(tab.requests.Peek()) != 0 || len(tab.connecting) != 0 || len(ed.charted) != 0 {
+		t.Fatalf("mutations after Restart: requests=%d connecting=%d charted=%d", len(tab.requests.Peek()), len(tab.connecting), len(ed.charted))
 	}
 
 	// After Close(), tool calls must not mutate requests, connecting, or editor.
@@ -1379,8 +1387,8 @@ func TestChatRestartIgnoresStaleCallbacks(t *testing.T) {
 		t.Fatalf("chartInEditor after Close = (%+v, %v), want context.Canceled", chartAns.res, chartAns.err)
 	}
 	tt.Frame()
-	if len(tab.requests) != 0 || len(tab.connecting) != 0 || len(ed.charted) != 0 {
-		t.Fatalf("mutations after Close: requests=%d connecting=%d charted=%d", len(tab.requests), len(tab.connecting), len(ed.charted))
+	if len(tab.requests.Peek()) != 0 || len(tab.connecting) != 0 || len(ed.charted) != 0 {
+		t.Fatalf("mutations after Close: requests=%d connecting=%d charted=%d", len(tab.requests.Peek()), len(tab.connecting), len(ed.charted))
 	}
 }
 
@@ -1401,8 +1409,8 @@ func TestAskToConnectSurvivesFirstCallerCancel(t *testing.T) {
 	for range 5 {
 		tt.Frame()
 	}
-	if len(tab.requests) != 1 {
-		t.Fatalf("expected 1 shared connect card, got %d", len(tab.requests))
+	if len(tab.requests.Peek()) != 1 {
+		t.Fatalf("expected 1 shared connect card, got %d", len(tab.requests.Peek()))
 	}
 
 	cancel1()
@@ -1483,5 +1491,60 @@ func TestAskToConnectSurvivesFirstCallerCancel(t *testing.T) {
 	}
 	if len(tab.connecting) != 0 {
 		t.Fatalf("tab.connecting not cleared on Close: %v", tab.connecting)
+	}
+}
+
+// Streaming chunks into an assistant reply updates the markdown view in place
+// without remaking the message list or the composer.
+func TestStreamingRemakesBudget(t *testing.T) {
+	_, tt, _, tab := chatWith(t)
+	tab.Focus()
+	tt.Frame()
+	tt.Type("draft follow-up")
+	tt.Frame()
+	fieldBefore := tab.field
+	if tab.input.Peek() != "draft follow-up" {
+		t.Fatalf("composer draft = %q", tab.input.Peek())
+	}
+
+	tab.apply(nil, event(agent.TurnStarted{}))
+	tab.apply(nil, event(agent.ItemStarted{Item: agent.Item{
+		ID:     "a1",
+		Kind:   agent.ItemKindAssistantMessage,
+		Status: agent.ItemStatusInProgress,
+		Text:   "Hello",
+	}}))
+	tt.Advance(350 * time.Millisecond)
+
+	before := len(tt.Remakes())
+	chunks := []string{" world", ", here is a ", "**streaming**", " reply:\n\n```sql\nSELECT 1;\n```\n", "more words."}
+	full := "Hello"
+	for _, ch := range chunks {
+		full += ch
+		tab.apply(nil, event(agent.TextDelta{ItemID: "a1", Delta: ch}))
+		tt.Advance(60 * time.Millisecond)
+	}
+	tab.apply(nil, event(agent.ItemCompleted{Item: agent.Item{
+		ID:     "a1",
+		Kind:   agent.ItemKindAssistantMessage,
+		Status: agent.ItemStatusCompleted,
+		Text:   full,
+	}}))
+	tab.apply(nil, event(agent.TurnCompleted{}))
+	tt.Advance(400 * time.Millisecond)
+
+	for _, r := range tt.Remakes()[before:] {
+		if r.Remade() {
+			t.Errorf("streaming remade %d nodes at %s (%s)", r.Made, r.At, r.Cause)
+		}
+	}
+	if tab.field != fieldBefore {
+		t.Fatal("composer TextArea was remounted during streaming")
+	}
+	if tab.input.Peek() != "draft follow-up" {
+		t.Fatalf("composer draft changed during streaming: %q", tab.input.Peek())
+	}
+	if !testutil.HasTextContaining(tt, "more words.") || !tt.HasText("Insert") {
+		t.Fatalf("streamed reply did not render: %q", tt.Texts())
 	}
 }

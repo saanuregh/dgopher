@@ -14,6 +14,7 @@ import (
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -48,17 +49,17 @@ const newDashboardChoice = "A new dashboard…"
 // addToDashboard adds an editor's statement to a dashboard of its
 // connection's project, as a panel.
 type addToDashboard struct {
-	open     bool
+	open     *ui.Signal[bool]
 	conn     *connection.Conn
 	database string
 	sql      string
-	target   string   // a dashboard's name, or newDashboardChoice
-	choices  []string // the project's dashboards, then newDashboardChoice
-	paths    []string // the dashboards' files, by choice
-	newName  string
-	title    string
-	view     int // an index of dashboard.Views
-	err      string
+	target   *ui.Signal[string] // a dashboard's name, or newDashboardChoice
+	choices  []string           // the project's dashboards, then newDashboardChoice
+	paths    []string           // the dashboards' files, by choice
+	newName  *ui.Signal[string]
+	title    *ui.Signal[string]
+	viewIdx  *ui.Signal[int] // an index of dashboard.Views
+	err      *ui.Signal[string]
 	dismiss  widgets.DismissGuard
 }
 
@@ -69,7 +70,16 @@ func (a *App) openAddToDashboard(q *query.Tab) {
 		return
 	}
 	first := strings.TrimSpace(strings.SplitN(strings.TrimSpace(sql), "\n", 2)[0])
-	x := &addToDashboard{open: true, conn: q.Conn, database: q.Database, sql: sql, title: widgets.OneLine(first, 40), target: newDashboardChoice}
+	x := &addToDashboard{
+		open:     ui.NewSignal(true),
+		conn:     q.Conn,
+		database: q.Database,
+		sql:      sql,
+		newName:  ui.NewSignal(""),
+		title:    ui.NewSignal(widgets.OneLine(first, 40)),
+		viewIdx:  ui.NewSignal(0),
+		err:      ui.NewSignal(""),
+	}
 	// A dashboard in a folder says which, after its name.
 	p := q.Conn.Project
 	names, paths := a.dashboardNames(p)
@@ -80,95 +90,98 @@ func (a *App) openAddToDashboard(q *query.Tab) {
 		x.choices = append(x.choices, name)
 	}
 	x.choices, x.paths = append(x.choices, newDashboardChoice), paths
-	x.target = x.choices[0]
-	a.dialogSlots.addingPanel = x
+	x.target = ui.NewSignal(x.choices[0])
+	a.dialogSlots.addingPanel.Set(x)
 }
 
 // addPanel adds the panel, making the dashboard when it is new, and opens
 // it.
 func (a *App) addPanel(x *addToDashboard) {
-	x.err = ""
+	x.err.Set("")
 	p := x.conn.Project
 	names, _ := a.dashboardNames(p)
 	if err := dashboard.CheckRead(x.conn, x.sql); err != nil {
-		x.err = "This statement cannot be a panel: " + err.Error() + "."
+		x.err.Set("This statement cannot be a panel: " + err.Error() + ".")
 		return
 	}
 	var path string
 	var d *dashboard.Dashboard
 	var was []byte
-	if i := slices.Index(x.choices, x.target); i >= 0 && i < len(x.paths) {
+	if i := slices.Index(x.choices, x.target.Peek()); i >= 0 && i < len(x.paths) {
 		path = x.paths[i]
 		var err error
 		if d, was, err = dashboard.LoadFile(path); err != nil {
-			x.err = err.Error()
+			x.err.Set(err.Error())
 			return
 		}
 	} else {
-		name := strings.TrimSpace(x.newName)
+		name := strings.TrimSpace(x.newName.Peek())
 		if name == "" {
-			x.err = "Name the new dashboard."
+			x.err.Set("Name the new dashboard.")
 			return
 		}
 		path = dashboard.File(p, "", name)
 		if _, err := os.Stat(path); err == nil || slices.Contains(names, name) {
-			x.err = "A dashboard of that name exists: choose it, or another name."
+			x.err.Set("A dashboard of that name exists: choose it, or another name.")
 			return
 		}
 		d = &dashboard.Dashboard{Name: name}
 	}
-	title := cmp.Or(strings.TrimSpace(x.title), "Panel")
+	title := cmp.Or(strings.TrimSpace(x.title.Peek()), "Panel")
 	d.Panels = append(d.Panels, dashboard.Panel{Title: title, Connection: strings.TrimPrefix(x.conn.Config.ID, p.Prefix),
-		Database: x.database, SQL: x.sql, View: dashboard.Views[x.view], Width: 2})
+		Database: x.database, SQL: x.sql, View: dashboard.Views[x.viewIdx.Peek()], Width: 2})
 	if _, err := d.Save(path, was); err != nil {
-		x.err = "Could not save the dashboard: " + err.Error()
+		x.err.Set("Could not save the dashboard: " + err.Error())
 		return
 	}
 	a.filesChanged(p, dashboardsSection)
-	x.open = false
+	x.dismiss.AllowClose()
+	x.open.Set(false)
 	a.openDashboard(p, path)
 }
 
-func (x *addToDashboard) draw(a *App, c *ui.Context) bool {
-	th := c.Theme()
-	dlg := widgets.Modal(c, &x.open, widgets.DialogMedium, func() {
-		ui.Column(c).Gap(12).Children(func() {
-			widgets.DialogTitle(c, "Add to Dashboard")
-			ui.Form(c, func() {
-				ui.Field(c, "Dashboard", func() {
-					ui.Select(c, &x.target, x.choices).Label("Dashboard")
+func (x *addToDashboard) view(a *App) *ui.Signal[bool] {
+	widgets.Modal(x.open, widgets.DialogMedium, func() {
+		ui.Column().Style(s.Gap(12)).Children(func() {
+			widgets.DialogTitle("Add to Dashboard")
+			ui.Form(func() {
+				ui.Field("Dashboard", func() {
+					ui.Select(x.target, x.choices).Label("Dashboard")
 				})
-				if x.target == newDashboardChoice {
-					ui.Field(c, "Name", func() {
-						ui.TextInput(c, &x.newName).Placeholder("Sales").AutoFocus().Label("New dashboard's name")
+				ui.Show(func() bool { return x.target.Get() == newDashboardChoice }, func() {
+					ui.Field("Name", func() {
+						ui.TextInput(x.newName).Placeholder("Sales").AutoFocus().Label("New dashboard's name")
 					}).Description("Kept in the project's " + dashboard.Folder + " folder, for its team.")
-				}
-				ui.Field(c, "Panel", func() {
-					ui.TextInput(c, &x.title).Label("Panel title")
 				})
-				ui.Field(c, "Shown as", func() {
-					ui.Segmented(c, &x.view, "Chart", "Table", "Value").Label("Shown as")
+				ui.Field("Panel", func() {
+					ui.TextInput(x.title).Label("Panel title")
+				})
+				ui.Field("Shown as", func() {
+					ui.Segmented(x.viewIdx, "Chart", "Table", "Value").Label("Shown as")
 				}).Description("A panel runs reads only, and on PostgreSQL and MySQL in a read-only transaction.")
 			})
-			ui.Text(c, widgets.OneLine(x.sql, 200)).Font(widgets.MonoFont).FontSize(widgets.TextSmall).TextColor(widgets.PaletteOf(c).Muted).SingleLine()
-			if x.err != "" {
-				ui.Text(c, x.err).TextColor(th.Danger)
-			}
-			ui.Row(c).Gap(8).Children(func() {
-				ui.Spacer(c)
-				if ui.Button(c, "Cancel").Clicked() {
-					x.open = false
-				}
-				if widgets.Activated(c, ui.PrimaryButton(c, "Add")) {
+			ui.Text(widgets.OneLine(x.sql, 200)).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
+			ui.Show(func() bool { return x.err.Get() != "" }, func() {
+				ui.Text(x.err).Style(s.TextColor(s.Palette.Danger))
+			})
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				ui.Spacer()
+				ui.Button("Cancel").OnClick(func() {
+					x.dismiss.AllowClose()
+					x.open.Set(false)
+				})
+				widgets.OnConfirm(ui.PrimaryButton("Add"), func() {
 					a.addPanel(x)
-				}
+				})
 			})
 		})
 	})
-	x.dismiss.Keep(c, dlg, &x.open, struct {
-		target, newName, title string
-		view                   int
-	}{x.target, x.newName, x.title, x.view}, false)
+	x.dismiss.Keep(x.open, func() any {
+		return struct {
+			target, newName, title string
+			view                   int
+		}{x.target.Peek(), x.newName.Peek(), x.title.Peek(), x.viewIdx.Peek()}
+	}, nil)
 	return x.open
 }
 
@@ -178,7 +191,7 @@ func (*addToDashboard) onClose(*App) {}
 // project's dashboards, "" for their top, and opens it. Names are unique
 // across the folders, as Add to Dashboard picks one by its name.
 func (a *App) newDashboard(p *project.Project, folder string) {
-	a.dialogSlots.renaming = &renameForm{open: true, title: "New Dashboard", action: "Create", rename: func(name string) error {
+	a.openRename("New Dashboard", "", "Create", func(name string) error {
 		name = strings.TrimSpace(name)
 		if name == "" {
 			return errors.New("Name the dashboard.")
@@ -194,7 +207,7 @@ func (a *App) newDashboard(p *project.Project, folder string) {
 		a.filesChanged(p, dashboardsSection)
 		a.openDashboard(p, path)
 		return nil
-	}}
+	})
 }
 
 // dashboardPaths are the files of a project's open dashboards, as the

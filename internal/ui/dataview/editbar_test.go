@@ -17,7 +17,7 @@ func TestEditBarKeepsRowsInPlace(t *testing.T) {
 	_, tt, tb, _ := openNumbers(t, 5, 100)
 	tt.Frame()
 	before, _ := tt.Find("row 2")
-	add, ok := tt.Access("Add Row")
+	add, ok := tt.AccessNamed("Add Row")
 	if !ok || add.Bounds.Y < before.Y {
 		t.Fatalf("Add Row at %v, above the rows at %v", add.Bounds, before)
 	}
@@ -49,9 +49,10 @@ func TestEditBarSaysWhyRowsAreReadOnly(t *testing.T) {
 	t.Parallel()
 	_, tt, tb, _ := openNumbers(t, 5, 100)
 	tb.view.source.Conn.Config.ReadOnly = true
+	tb.view.bump()
 	tt.Frame()
 	why, ok := tt.Find("The connection is read-only.")
-	add, _ := tt.Access("Add Row")
+	add, _ := tt.AccessNamed("Add Row")
 	if !ok || why.Y < add.Bounds.Y-8 || why.Y > add.Bounds.Y+add.Bounds.H {
 		t.Fatalf("the reason at %v (found %v), not beside Add Row at %v", why, ok, add.Bounds)
 	}
@@ -72,20 +73,25 @@ func TestEditBarSaysWhyRowsAreReadOnly(t *testing.T) {
 // disabled so the pending edits stay put, and Stop remains visible.
 func TestEditBarDisablesUndoDiscardWhileApplying(t *testing.T) {
 	t.Parallel()
-	_, tt, tb, _ := openNumbers(t, 5, 100)
+	a, tt, tb, _ := openNumbers(t, 5, 100)
 	v := tb.view
 	v.grid.checkpoint()
 	v.grid.setValue(&v.src, 0, 1, db.Typed("edited"))
 	v.applying = true
-	v.applyStarted = time.Now().Add(-time.Second)
-	defer func() { v.applying = false }()
+	v.applyStarted.Set(a.Now().Add(-time.Second))
+	v.bump()
+	defer func() {
+		v.applying = false
+		v.applyStarted.Set(time.Time{})
+		v.bump()
+	}()
 	tt.Frame()
 
-	undo, ok := tt.Access("Undo")
+	undo, ok := tt.AccessNamed("Undo")
 	if !ok || !undo.Disabled {
 		t.Fatalf("Undo while applying: ok=%v disabled=%v", ok, undo.Disabled)
 	}
-	discard, ok := tt.Access("Discard All")
+	discard, ok := tt.AccessNamed("Discard All")
 	if !ok || !discard.Disabled {
 		t.Fatalf("Discard All while applying: ok=%v disabled=%v", ok, discard.Disabled)
 	}
@@ -109,6 +115,7 @@ func TestEditBarDisablesUndoDiscardWhileApplying(t *testing.T) {
 
 	// Even with 0 pending edits while applying, Stop stays visible.
 	v.grid.edits.clear()
+	v.grid.bumpEdit()
 	tt.Frame()
 	if !tt.HasText("Stop") {
 		t.Fatalf("Stop missing while applying with 0 pending: %q", tt.Texts())

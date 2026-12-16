@@ -21,11 +21,11 @@ func TestQueryFileHeaderMustNameAConnection(t *testing.T) {
 	a := newTestApp(t)
 	p := a.projects[0]
 	prod := addConn(a, db.Config{ID: "prod", Name: "prod", Engine: db.SQLite, Database: ":memory:", Env: db.Production})
-	a.nav.row = -1
+	a.nav.tree.selectIndex(-1)
 	os.MkdirAll(p.Queries, 0o755)
 	os.WriteFile(p.Queries+"/q.sql", []byte("-- connection: staging\nDELETE FROM t;"), 0o644)
 	a.openQueryFile(p, "q.sql", nil)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	q, ok := a.ActiveTab().(*query.Tab)
 	if !ok || prod.Status != connection.StatusIdle || !tt.HasText("which is not a SQL connection of") {
@@ -43,7 +43,7 @@ func TestAutosave(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.NewQueryTab(cn, "", "SELECT 1;")
 	testutil.WaitFor(t, tt, "the editor", func() bool { _, ok := a.ActiveTab().(*query.Tab); return ok })
 	q := a.ActiveTab().(*query.Tab)
@@ -62,7 +62,7 @@ func TestAutosaveNeverOverwritesChangedFile(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.NewQueryTab(cn, "", "SELECT 1;")
 	testutil.WaitFor(t, tt, "the editor", func() bool { _, ok := a.ActiveTab().(*query.Tab); return ok })
 	q := a.ActiveTab().(*query.Tab)
@@ -90,12 +90,12 @@ func TestUntouchedEditorFileIsDeleted(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	look := newAppEditor(t, a, tt, cn, "SELECT * FROM t;")
 	kept := newAppEditor(t, a, tt, cn, "")
 	kept.Editor.Replace(len(kept.Editor.Text()), len(kept.Editor.Text()), "SELECT 'kept';")
-	a.closeTab(a.current.tabs().Index(widgets.Tab(look)))
-	a.closeTab(a.current.tabs().Index(widgets.Tab(kept)))
+	a.closeTab(a.focusedWindow().tabs().Index(widgets.Tab(look)))
+	a.closeTab(a.focusedWindow().tabs().Index(widgets.Tab(kept)))
 	if _, err := os.Stat(look.Path); err == nil {
 		t.Fatal("an untouched editor left its file")
 	}
@@ -109,11 +109,11 @@ func TestRenameQueryFile(t *testing.T) {
 	a := newTestApp(t)
 	p := a.projects[0]
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	q := newAppEditor(t, a, tt, cn, "SELECT 1;")
 	old := q.Path
 	a.askRename(p, old)
-	if err := a.dialogSlots.renaming.rename("monthly report"); err != nil {
+	if err := a.dialogSlots.renaming.Peek().rename("monthly report"); err != nil {
 		t.Fatal(err)
 	}
 	want := filepath.Join(p.Queries, "monthly report.sql")
@@ -131,7 +131,7 @@ func TestRenameQueryFile(t *testing.T) {
 	// A name in use is refused.
 	os.WriteFile(filepath.Join(p.Queries, "taken.sql"), nil, 0o644)
 	a.askRename(p, want)
-	if err := a.dialogSlots.renaming.rename("taken"); err == nil {
+	if err := a.dialogSlots.renaming.Peek().rename("taken"); err == nil {
 		t.Fatal("renamed over another file")
 	}
 }
@@ -142,7 +142,7 @@ func TestUntouchedEditorKeepsOthersContent(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	q := newAppEditor(t, a, tt, cn, "")
 	os.WriteFile(q.Path, []byte("SELECT 'someone else';"), 0o644)
 	a.closeTab(0)
@@ -163,14 +163,14 @@ func TestConflictedTextSurvivesRestart(t *testing.T) {
 	}
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	a.saveProject(a.projects[0])
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	q := newAppEditor(t, a, tt, cn, "SELECT 1;")
 	os.WriteFile(q.Path, []byte("SELECT 'pulled';"), 0o644)
 	q.Editor.SetText("SELECT 'mine';")
 	testutil.WaitFor(t, tt, "the conflict", func() bool { return q.DiskConflict != "" })
 	a.saveWorkspace(true) // as on quit
 	b := startApp(t, st)
-	r := b.current.tabs().At(0).(*query.Tab)
+	r := b.focusedWindow().tabs().At(0).(*query.Tab)
 	if r.Editor.Text() != "SELECT 'mine';" || r.Saved != "SELECT 'pulled';" || r.DiskConflict == "" {
 		t.Fatalf("restored %q over %q, conflict %q", r.Editor.Text(), r.Saved, r.DiskConflict)
 	}
@@ -184,17 +184,17 @@ func TestRestoredEditorWaitsToConnect(t *testing.T) {
 	file := writeSQL(t, "x.sqlite", "")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
 	a.saveProject(a.projects[0])
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.NewQueryTab(cn, "", "SELECT 1 AS one;")
 	testutil.WaitFor(t, tt, "the editor", func() bool { _, ok := a.ActiveTab().(*query.Tab); return ok })
 	a.saveWorkspace(true)
 
 	b := startApp(t, st)
-	tt = testutil.NewTester(b.view, 1000, 700)
+	tt = testutil.NewTester(t, b.viewMain, 1000, 700)
 	for range 5 {
 		tt.Frame()
 	}
-	q := b.current.tabs().At(0).(*query.Tab)
+	q := b.focusedWindow().tabs().At(0).(*query.Tab)
 	if q.Conn.Status != connection.StatusIdle || !hasExact(tt, "Connect") {
 		t.Fatalf("restored editor: status %v, %q", q.Conn.Status, tt.Texts())
 	}
@@ -211,7 +211,7 @@ func TestDuplicateEditor(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	a.saveProject(a.projects[0])
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	q := newAppEditor(t, a, tt, cn, "SELECT 1;")
 	saved := q.Editor.Text()
 	q.Editor.Replace(len(q.Editor.Text()), len(q.Editor.Text()), " -- edited")
@@ -237,22 +237,22 @@ func TestDuplicateEditor(t *testing.T) {
 	tt.Frame()
 	d = a.ActiveTab().(*query.Tab)
 	// From the tab's menu, the sidebar hidden: it names the file too.
-	a.layout.SidebarHidden = true
-	tt.Frame()
+	a.layout.SidebarHidden.Set(true)
+	testutil.Settled(t, tt, d.Title())
 	if err := tt.RightClick(d.Title()); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("Duplicate"); err != nil {
+	if err := chooseMenuItem(tt, "Duplicate"); err != nil {
 		t.Fatalf("%v: menu %q", err, tt.Menu())
 	}
-	testutil.WaitFor(t, tt, "the third copy", func() bool { return a.current.tabs().Len() == 3 })
+	testutil.WaitFor(t, tt, "the third copy", func() bool { return a.focusedWindow().tabs().Len() == 3 })
 	// From the palette.
 	for _, it := range a.paletteItems(false) {
 		if it.title == "Duplicate Editor" {
 			it.run()
 		}
 	}
-	testutil.WaitFor(t, tt, "the fourth copy", func() bool { return a.current.tabs().Len() == 4 })
+	testutil.WaitFor(t, tt, "the fourth copy", func() bool { return a.focusedWindow().tabs().Len() == 4 })
 }
 
 // The sidebar's menu of a query file duplicates it too: a file no editor
@@ -269,15 +269,15 @@ func TestDuplicateQueryFileFromSidebar(t *testing.T) {
 	os.WriteFile(filepath.Join(p.Queries, "report.sql"), []byte(text), 0o644)
 	a.ScanQueries(p, true)
 	a.nav.expand(navNode{kind: nodeQueries, projectDir: p.Dir})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	if err := tt.RightClick("report.sql"); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
 	}
-	if err := tt.ChooseMenuItem("Duplicate"); err != nil {
+	if err := chooseMenuItem(tt, "Duplicate"); err != nil {
 		t.Fatalf("%v: menu %q", err, tt.Menu())
 	}
-	testutil.WaitFor(t, tt, "the copy", func() bool { return a.current.tabs().Len() == 1 })
+	testutil.WaitFor(t, tt, "the copy", func() bool { return a.focusedWindow().tabs().Len() == 1 })
 	d := a.ActiveTab().(*query.Tab)
 	if d.Conn != cn || d.Editor.Text() != text || filepath.Base(d.Path) == "report.sql" {
 		t.Fatalf("the copy: %s on %s, %q", d.Path, d.Conn.Config.ID, d.Editor.Text())
@@ -298,7 +298,7 @@ func TestOpenQueryFileWaitsToConnect(t *testing.T) {
 	for name, id := range map[string]string{"uat.sql": "uat", "lite.sql": "lite"} {
 		os.WriteFile(filepath.Join(p.Queries, name), []byte("-- connection: "+id+"\n\nSELECT 1 AS one;"), 0o644)
 	}
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	var q *query.Tab
 	for _, name := range []string{"uat.sql", "lite.sql"} {
 		a.openQueryFile(p, name, nil)
@@ -325,13 +325,13 @@ func TestRestoredEditorFollowsItsHeader(t *testing.T) {
 	alpha := addConn(a, db.Config{ID: "alpha", Name: "alpha", Engine: db.SQLite, Database: ":memory:"})
 	addConn(a, db.Config{ID: "beta", Name: "beta", Engine: db.SQLite, Database: ":memory:"})
 	a.saveProject(a.projects[0])
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	q := newAppEditor(t, a, tt, alpha, "SELECT 1;")
 	a.saveWorkspace(true)
 	os.WriteFile(q.Path, []byte("-- connection: beta\n\nSELECT 1;"), 0o644)
 
 	b := startApp(t, st)
-	if b.current.tabs().Len() != 1 || b.current.tabs().At(0).Connection().Config.ID != b.projects[0].Prefix+"beta" {
-		t.Fatalf("restored %v", b.current.tabs().Tabs())
+	if b.focusedWindow().tabs().Len() != 1 || b.focusedWindow().tabs().At(0).Connection().Config.ID != b.projects[0].Prefix+"beta" {
+		t.Fatalf("restored %v", b.focusedWindow().tabs().Tabs())
 	}
 }

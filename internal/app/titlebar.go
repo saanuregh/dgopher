@@ -5,9 +5,11 @@ import (
 
 	"dgopher/internal/keymap"
 	"dgopher/internal/project"
+	"dgopher/internal/ui/panes"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/plugins/updater"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,83 +22,124 @@ import (
 // controls fill on Windows and are centered in on Linux.
 const titleBarHeight = 36
 
-// barHeight is the height of the rows the title bar is made of, never
-// less than the room the window controls take.
-func barHeight(c *ui.Context) float32 { return max(c.TitleBar().Height, titleBarHeight) }
+// barHeightFor is the reactive height of the rows the title bar is made of,
+// never less than the room the window controls take.
+func barHeightFor(c *ui.Context) float32 {
+	return max(c.TitleBar().Get().Height, titleBarHeight)
+}
 
 // sidebarBar is the sidebar's top row: the project, when it is the only
 // one, adding a project or a connection, and hiding the sidebar.
-func (a *App) sidebarBar(c *ui.Context) {
-	bar := c.TitleBar()
-	ui.Row(c).Height(barHeight(c)).Padding(0, 8, 0, bar.Left+12).Gap(2).DragWindow().Children(func() {
-		if len(a.projects) == 1 {
-			a.projectHeader(c, a.projects[0])
-		} else {
+func (a *App) sidebarBar() {
+	c := ui.Current()
+	tb := c.TitleBar()
+	ui.Row().Style(
+		s.Dynamic(func() s.Attr {
+			bar := tb.Get()
+			return s.Of(s.Height(max(bar.Height, titleBarHeight)), s.Padding(0, 8, 0, bar.Left+12))
+		}),
+		s.Gap(2),
+	).DragWindow().Children(func() {
+		onlyProject := func() *project.Project {
+			a.projectsVer.Get()
+			if len(a.projects) == 1 {
+				return a.projects[0]
+			}
+			return nil
+		}
+		ui.DynamicOn(onlyProject, func(p *project.Project) {
+			if p != nil {
+				a.projectHeader(p)
+				return
+			}
 			// What the tree under it holds, as the sections in it are
 			// named: the row is the projects', and so is its New….
-			ui.Text(c, "Projects").FontSize(widgets.TextSmall).FontWeight(600).TextColor(widgets.PaletteOf(c).Muted).
-				SingleLine().Grow(1).Shrink(1)
-		}
-		widgets.IconButton(c, widgets.IconPlus, "New…").Menu(a.addMenu)
-		if widgets.IconButton(c, widgets.IconSidebar, "Hide Sidebar").Clicked() {
-			a.layout.SidebarHidden = true
-		}
+			ui.Text("Projects").Style(s.FontSize(widgets.TextSmall), s.FontWeight(600), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+		})
+		widgets.IconButton(widgets.IconPlus, "New…").Menu(a.addMenu)
+		widgets.IconButton(widgets.IconSidebar, "Hide Sidebar").OnClick(func() {
+			a.layout.SidebarHidden.Set(true)
+		})
 	})
 }
 
 // workspaceBar is the workspace's top row: the tabs, the search of the
 // command palette and the app's menu.
-func (a *App) workspaceBar(c *ui.Context) {
-	t := c.Theme()
-	pal := widgets.PaletteOf(c)
-	bar := c.TitleBar()
-	hidden := a.current != a.main || a.layout.SidebarHidden
-	left := float32(0)
-	if hidden {
-		left = bar.Left + 8 // the sidebar holds the controls on the left
-	}
-	right := bar.Right + 8
-	if drawsWindowButtons {
-		right = 0 // the buttons go to the edge
-	}
-	ui.Row(c).Height(barHeight(c)).Padding(0, right, 0, left).Gap(2).
-		Background(pal.Sidebar).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).DragWindow().Children(func() {
-		if hidden && a.current == a.main {
-			if widgets.IconButton(c, widgets.IconSidebar, "Show Sidebar").Clicked() {
-				a.layout.SidebarHidden = false
+func (a *App) workspaceBar(w *window) {
+	c := ui.Current()
+	tb := c.TitleBar()
+	ui.Row().Style(
+		s.Dynamic(func() s.Attr {
+			bar := tb.Get()
+			hidden := w != a.main || a.layout.SidebarHidden.Get()
+			left := float32(0)
+			if hidden {
+				left = bar.Left + 8 // the sidebar holds the controls on the left
 			}
+			right := bar.Right + 8
+			if drawsWindowButtons {
+				right = 0 // the buttons go to the edge
+			}
+			return s.Of(s.Height(max(bar.Height, titleBarHeight)), s.Padding(0, right, 0, left))
+		}),
+		s.Gap(2),
+		s.Background(widgets.SidebarColor()),
+		s.BorderColor(s.Palette.Border),
+		s.BorderWidth(0, 0, 1, 0),
+	).DragWindow().Children(func() {
+		if w == a.main {
+			ui.Show(a.layout.SidebarHidden, func() {
+				widgets.IconButton(widgets.IconSidebar, "Show Sidebar").OnClick(func() {
+					a.layout.SidebarHidden.Set(false)
+				})
+			})
 		}
-		if !a.several() {
-			a.tabBar(c, a.current.panes.Focused()) // else each group has its own
-			ui.Spacer(c)
-		} else {
-			// What the keys go to, as each group's bar has the tabs.
-			ui.Spacer(c)
-			if t := a.ActiveTab(); t != nil {
-				title := t.Title()
-				if cn := t.Connection(); cn != nil {
-					title += " — " + cn.Config.Name
+		ui.Show(func() bool { return !w.several() }, func() {
+			ui.DynamicOn(w.panes.Focused, func(g *panes.Group) {
+				if g != nil {
+					a.tabBar(w, g)
 				}
-				ui.Text(c, title).FontSize(widgets.TextBody).TextColor(pal.Muted).SingleLine().Shrink(1)
+			})
+			ui.Spacer()
+		}, func() {
+			// What the keys go to, as each group's bar has the tabs.
+			ui.Spacer()
+			title := func() string {
+				t := w.ActiveTab()
+				if t == nil {
+					return ""
+				}
+				s := t.Title()
+				if cn := t.Connection(); cn != nil {
+					a.TrackConn(cn)
+					s += " — " + cn.Config.Name
+				}
+				return s
 			}
-			ui.Spacer(c)
-		}
+			ui.Show(func() bool { return title() != "" }, func() {
+				ui.Text(title).Style(s.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Shrink(1))
+			})
+			ui.Spacer()
+		})
 		// The window's own state: keys of two in a row, and transactions
 		// open anywhere.
-		if k := keymap.Pending(a.current); k != "" {
-			widgets.Keycap(c.Key("pending-key"), k+" …").Tooltip("Waiting for the second key; Esc forgets it")
-		}
-		a.txIndicator(c)
-		a.notificationsButton(c)
-		search := widgets.IconButton(c, widgets.IconSearch, "Search")
-		search.Tooltip("Search commands, tables and files (" + keymap.First(keymap.Palette) + ")")
-		if search.Clicked() {
-			a.openPalette(false)
-		}
-		widgets.IconButton(c, widgets.IconMenu, "Menu").Menu(a.titleMenu)
+		ui.DynamicOn(keymap.Pending, func(k string) {
+			if k != "" {
+				widgets.Keycap(k + " …").Key("pending-key").Tooltip("Waiting for the second key; Esc forgets it")
+			}
+		})
+		a.txIndicator()
+		a.notificationsButton()
+		widgets.IconButton(widgets.IconSearch, "Search").
+			Tooltip(func() string {
+				keymap.Version()
+				return "Search commands, tables and files (" + keymap.First(keymap.Palette) + ")"
+			}).
+			OnClick(func() { a.openPalette(false) })
+		widgets.IconButton(widgets.IconMenu, "Menu").Menu(a.titleMenu)
 		if drawsWindowButtons {
-			ui.Box(c).Width(6)
-			a.windowButtons(c)
+			ui.Box().Style(s.Width(6))
+			a.windowButtons(w)
 		}
 	})
 }
@@ -107,26 +150,43 @@ func (a *App) workspaceBar(c *ui.Context) {
 // lights, and Linux the desktop's buttons, which follow its button layout.
 var drawsWindowButtons = runtime.GOOS == "windows"
 
-// windowButtons draws the window's buttons at the end of its title bar,
+// windowButtons mounts the window's buttons at the end of its title bar,
 // as Windows 11's: as tall as the bar, the close button red under the
 // pointer, and the maximize button the one that shows the snap layouts.
-func (a *App) windowButtons(c *ui.Context) {
-	w := a.current
-	maximize, maximizeLabel := windowGlyphMaximize, "Maximize"
-	if w.maximized {
-		maximize, maximizeLabel = windowGlyphRestore, "Restore"
-	}
-	if windowButton(c, windowGlyphMinimize, "Minimize", false).Clicked() && w.native != nil {
-		w.native.Minimize()
-	}
-	if windowButton(c, maximize, maximizeLabel, false).MaximizeButton().Clicked() && w.native != nil {
-		w.native.ToggleMaximize()
-	}
+func (a *App) windowButtons(w *window) {
+	windowButton(func() windowGlyph { return windowGlyphMinimize }, func() string { return "Minimize" }, false).
+		OnClick(func() {
+			if w.native != nil {
+				w.native.Minimize()
+			}
+		})
+	windowButton(
+		func() windowGlyph {
+			if w.maximized.Get() {
+				return windowGlyphRestore
+			}
+			return windowGlyphMaximize
+		},
+		func() string {
+			if w.maximized.Get() {
+				return "Restore"
+			}
+			return "Maximize"
+		},
+		false,
+	).MaximizeButton().OnClick(func() {
+		if w.native != nil {
+			w.native.ToggleMaximize()
+		}
+	})
 	// As the system's close button: the window's OnClose asks first about
 	// what closing would lose.
-	if windowButton(c, windowGlyphClose, "Close", true).Clicked() && w.native != nil {
-		w.native.Close()
-	}
+	windowButton(func() windowGlyph { return windowGlyphClose }, func() string { return "Close" }, true).
+		OnClick(func() {
+			if w.native != nil {
+				w.native.Close()
+			}
+		})
 }
 
 // windowGlyph is the symbol of a window button.
@@ -141,32 +201,47 @@ const (
 
 // windowCloseRed is the background of Windows 11's close button under the
 // pointer, whatever the theme.
-var windowCloseRed = ui.Hex("#c42b1c")
+var windowCloseRed = s.Hex("#c42b1c")
 
 // windowButton is one of the window's buttons: 46 DIPs wide, its glyph
 // drawn in lines 10 DIPs across, as Windows draws its own.
-func windowButton(c *ui.Context, glyph windowGlyph, label string, closes bool) ui.Element {
-	t := c.Theme()
-	b := ui.ButtonBase(c).Width(46).Height(barHeight(c)).Label(label).Tooltip(label)
-	ink := t.Text
-	switch {
-	case closes && b.Hovered():
-		b.Background(windowCloseRed)
-		ink = ui.RGB(255, 255, 255)
-	case b.Hovered():
-		b.Background(t.Text.Alpha(0.08))
-	}
+func windowButton(glyph func() windowGlyph, label func() string, closes bool) ui.Element {
+	hovered := ui.NewSignal(false)
+	b := ui.ButtonBase().Style(
+		s.Width(46),
+		s.Height(s.Fill),
+		s.Dynamic(func() s.Attr {
+			if !hovered.Get() {
+				return s.Attr{}
+			}
+			if closes {
+				return s.Background(windowCloseRed)
+			}
+			return s.Background(s.Palette.Text.Alpha(0.08))
+		}),
+	).Label(label).Tooltip(label).OnHover(hovered.Set)
+
+	var curGlyph windowGlyph
+	ui.Effect(func() {
+		curGlyph = glyph()
+		hovered.Get()
+		b.Repaint()
+	})
 	b.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		const size, stroke = 10, 1
+		ink := p.Theme().Text
+		if closes && hovered.Peek() {
+			ink = s.RGB(255, 255, 255)
+		}
 		x, y := r.X+(r.W-size)/2, r.Y+(r.H-size)/2
-		switch glyph {
+		switch curGlyph {
 		case windowGlyphMinimize:
 			p.Line(x, y+size/2, x+size, y+size/2, stroke, ink)
 		case windowGlyphMaximize:
-			p.Stroke(ui.Rect{X: x, Y: y, W: size, H: size}, ink, 1, stroke)
+			p.Border(ui.Rect{X: x, Y: y, W: size, H: size}, ink, stroke, 1)
 		case windowGlyphRestore:
 			// A window in front of another, behind it to the top right.
-			p.Stroke(ui.Rect{X: x, Y: y + 2, W: size - 2, H: size - 2}, ink, 1, stroke)
+			p.Border(ui.Rect{X: x, Y: y + 2, W: size - 2, H: size - 2}, ink, stroke, 1)
 			p.Line(x+2, y, x+size, y, stroke, ink)
 			p.Line(x+size, y, x+size, y+size-2, stroke, ink)
 		case windowGlyphClose:
@@ -188,53 +263,68 @@ var availableUpdate = func() string { return "" }
 // updates and quitting, which macOS's menu bar has in the app's menu.
 func (a *App) titleMenu(m *ui.Menu) {
 	for _, g := range a.appMenus() {
+		g := g
 		m.Submenu(g.label, func(m *ui.Menu) {
 			for _, e := range g.items {
+				e := e
 				if e.label == "" {
 					m.Separator()
 				} else if e.openRecent {
 					m.Submenu(e.label, a.recentMenu)
-				} else if keymap.Item(m.Item(e.label), e.id).Chosen() {
-					e.run()
+				} else {
+					keymap.Item(m.Item(e.label), e.id).OnClick(e.run)
 				}
 			}
 		})
 	}
 	m.Separator()
-	if keymap.Item(m.Item("Settings…"), keymap.Settings).Chosen() {
-		a.openSettings()
-	}
+	keymap.Item(m.Item("Settings…"), keymap.Settings).OnClick(a.openSettings)
 	label := "Check for Updates…"
 	if v := availableUpdate(); v != "" {
 		label = "Update to " + v + "…"
 	}
-	if m.Item(label).Chosen() {
+	m.Item(label).OnClick(func() {
 		updater.CheckForUpdates()
-	}
-	if keymap.Item(m.Item("Quit"), keymap.Quit).Chosen() {
-		a.menuAction(keymap.Quit)()
-	}
+	})
+	keymap.Item(m.Item("Quit"), keymap.Quit).OnClick(a.menuAction(keymap.Quit))
 }
 
 // projectHeader names the only project, as its node would, with its menu.
-func (a *App) projectHeader(c *ui.Context, p *project.Project) {
-	head := ui.Row(c).Gap(6).Grow(1).Shrink(1)
-	head.Children(func() { a.projectName(c, p) })
+func (a *App) projectHeader(p *project.Project) {
+	head := ui.Row().Style(s.Gap(6), s.Grow(1), s.Shrink(1))
+	head.Children(func() { a.projectName(p) })
 	node := navNode{kind: nodeProject, projectDir: p.Dir}
 	head.ContextMenu(func(m *ui.Menu) { a.navMenu(m, node) })
 	// Its name takes what is dragged out of a folder, to the top level:
 	// the one project has no row of its own in the tree.
-	a.folderDropTarget(c, head, p, node)
+	a.folderDropTarget(head, p, node)
 }
 
 // projectName shows a project's folder and name, muted with why when it
 // cannot be read.
-func (a *App) projectName(c *ui.Context, p *project.Project) {
-	pal := widgets.PaletteOf(c)
-	ui.Icon(c, widgets.IconFolder).TextColor(pal.Muted).FontSize(widgets.IconMedium)
-	name := ui.Text(c, a.projectLabel(p)).Bold().SingleLine().Grow(1).Shrink(1).Tooltip(p.Dir)
-	if p.Err != "" {
-		name.TextColor(pal.Muted)
-		ui.Icon(c, widgets.IconAlert).TextColor(c.Theme().Danger).FontSize(widgets.IconSmall).Tooltip(p.Err)
-	}
+func (a *App) projectName(p *project.Project) {
+	c := ui.Current()
+	ui.Icon(widgets.IconFolder).Style(s.TextColor(widgets.MutedColor()), s.FontSize(widgets.IconMedium))
+	ui.Text(func() string {
+		a.projectsVer.Get()
+		return a.projectLabel(p)
+	}).Style(
+		s.FontWeight(s.Bold),
+		s.SingleLine(true),
+		s.Grow(1),
+		s.Shrink(1),
+		s.TextColor(func() s.Color {
+			a.projectsVer.Get()
+			if p.Err != "" {
+				return widgets.PaletteFor(c).Muted
+			}
+			return s.Palette.Text
+		}),
+	).Tooltip(p.Dir)
+	ui.Show(func() bool { a.projectsVer.Get(); return p.Err != "" }, func() {
+		ui.Icon(widgets.IconAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(widgets.IconSmall)).Tooltip(func() string {
+			a.projectsVer.Get()
+			return p.Err
+		})
+	})
 }

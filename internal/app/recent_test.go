@@ -70,12 +70,12 @@ func TestOpenRecentMenu(t *testing.T) {
 		t.Fatalf("Open Recent does not follow Open SQL Script…: %+v", file.items)
 	}
 
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	tt.Frame()
 	if err := tt.Click("Menu"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("File", "Open Recent", "a.sqlite"); err != nil {
+	if err := chooseMenuItem(tt, "File", "Open Recent", "a.sqlite"); err != nil {
 		t.Fatalf("%v; texts %q", err, tt.Texts())
 	}
 	tt.Frame()
@@ -86,7 +86,7 @@ func TestOpenRecentMenu(t *testing.T) {
 	if err := tt.Click("Menu"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.ChooseMenuItem("File", "Open Recent", "Clear Recent"); err != nil {
+	if err := chooseMenuItem(tt, "File", "Open Recent", "Clear Recent"); err != nil {
 		t.Fatalf("%v; texts %q", err, tt.Texts())
 	}
 	tt.Frame()

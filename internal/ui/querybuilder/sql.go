@@ -11,11 +11,13 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/widgets"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // The aggregates a column of a built query takes, as its select lists
-// them; noAggregate, shown for "", is none.
-var aggregates = []string{noAggregate, "count", "count distinct", "sum", "avg", "min", "max"}
+// them; "" is shown as noAggregate.
+var aggregates = []string{"", "count", "count distinct", "sum", "avg", "min", "max"}
 
 const noAggregate = "no aggregate"
 
@@ -28,10 +30,24 @@ type qbTable struct {
 	refs                []db.Reference
 	loading             bool
 	err                 string
-	fkErr               string // a failed read of its foreign keys, either way
-	chosen              []bool // its columns chosen, as cols
-	left                int    // 1 for a LEFT JOIN, else an inner one
-	on                  []qbOn
+	fkErr               string             // a failed read of its foreign keys, either way
+	chosen              []*ui.Signal[bool] // its columns chosen, as cols
+	left                *ui.Signal[int]    // 1 for a LEFT JOIN, else an inner one
+	on                  []*qbOnRow
+	onKeys              widgets.RowKeys
+}
+
+func (t *qbTable) addOn(o qbOn) {
+	widgets.AppendRow(&t.on, &t.onKeys, &qbOnRow{
+		column: ui.NewSignal(o.column),
+		other:  ui.NewSignal(o.other),
+	})
+}
+
+func (t *qbTable) removeOn(o *qbOnRow) {
+	if i := slices.Index(t.on, o); i >= 0 {
+		widgets.DeleteRow(&t.on, &t.onKeys, i)
+	}
 }
 
 // qbOn is a condition of a join: a column of the table equal to one of a
@@ -40,16 +56,66 @@ type qbOn struct {
 	column, other string
 }
 
+// qbOnRow holds the signals editing one join condition of a table.
+type qbOnRow struct {
+	column *ui.Signal[string]
+	other  *ui.Signal[string]
+}
+
+func (o *qbOnRow) pair(track bool) qbOn {
+	return qbOn{column: readSig(o.column, track), other: readSig(o.other, track)}
+}
+
 // qbColumn is a column of the query's result: a table's column, as
 // alias.column, and its aggregate.
 type qbColumn struct {
 	label string
-	agg   string
+	agg   *ui.Signal[string]
+}
+
+// qbCond holds the signals editing one WHERE condition of the query.
+type qbCond struct {
+	column *ui.Signal[string]
+	op     *ui.Signal[string]
+	value  *ui.Signal[string]
+	to     *ui.Signal[string]
+}
+
+func (c *qbCond) filterCond(track bool) dataview.FilterCond {
+	return dataview.FilterCond{
+		Column: readSig(c.column, track),
+		Op:     readSig(c.op, track),
+		Value:  readSig(c.value, track),
+		To:     readSig(c.to, track),
+	}
 }
 
 type qbSort struct {
-	label string
-	desc  int // 1 for descending
+	label *ui.Signal[string]
+	desc  *ui.Signal[int] // 1 for descending
+}
+
+func readSig[T any](sig *ui.Signal[T], track bool) T {
+	var zero T
+	if sig == nil {
+		return zero
+	}
+	if track {
+		return sig.Get()
+	}
+	return sig.Peek()
+}
+
+func readVer(sig *ui.Signal[uint64]) {
+	if sig != nil {
+		sig.Get()
+	}
+}
+
+func bumpVer(sig *ui.Signal[uint64]) {
+	if sig != nil {
+		sig.Set(sig.Peek() + 1)
+	}
 }
 
 // qbCandidate is a table a query may join, and how.
@@ -149,7 +215,7 @@ type qbOutput struct {
 // outputs are the result's columns as SQL, each named apart: an
 // aggregate as agg_column, a name two of them share with the alias of
 // its table before it, and a number after should that be taken too.
-func (b *Dialog) outputs() ([]qbOutput, error) {
+func (b *Dialog) outputsTracked(track bool) ([]qbOutput, error) {
 	out := make([]qbOutput, len(b.columns))
 	names := make([]string, len(b.columns))
 	count := map[string]int{}
@@ -159,15 +225,16 @@ func (b *Dialog) outputs() ([]qbOutput, error) {
 		if !ok {
 			return nil, fmt.Errorf("%s is no column of the tables chosen", col.label)
 		}
+		agg := readSig(col.agg, track)
 		names[i] = column
-		switch col.agg {
+		switch agg {
 		case "":
 		case "count distinct":
 			e, names[i] = "COUNT(DISTINCT "+e+")", "distinct_"+column
 		default:
-			e, names[i] = strings.ToUpper(col.agg)+"("+e+")", col.agg+"_"+column
+			e, names[i] = strings.ToUpper(agg)+"("+e+")", agg+"_"+column
 		}
-		out[i] = qbOutput{expr: e, aggregate: col.agg != ""}
+		out[i] = qbOutput{expr: e, aggregate: agg != ""}
 		count[names[i]]++
 	}
 	taken := map[string]bool{}
@@ -190,6 +257,16 @@ func (b *Dialog) outputs() ([]qbOutput, error) {
 
 // sql writes the query as the choices make it.
 func (b *Dialog) sql() (string, error) {
+	return b.sqlTracked(false)
+}
+
+func (b *Dialog) sqlTracked(track bool) (string, error) {
+	if track {
+		readVer(b.tablesVer)
+		readVer(b.colsVer)
+		readVer(b.condsVer)
+		readVer(b.sortsVer)
+	}
 	if b.conn.DB() == nil {
 		return "", errors.New(b.conn.Config.Name + " is not connected")
 	}
@@ -199,12 +276,12 @@ func (b *Dialog) sql() (string, error) {
 	}
 	var sb strings.Builder
 	sb.WriteString("SELECT ")
-	if b.distinct {
+	if readSig(b.distinct, track) {
 		sb.WriteString("DISTINCT ")
 	}
 	var outs, groups []string
 	aggregated := false
-	cols, err := b.outputs()
+	cols, err := b.outputsTracked(track)
 	if err != nil {
 		return "", err
 	}
@@ -235,21 +312,26 @@ func (b *Dialog) sql() (string, error) {
 		}
 		var on []string
 		for _, o := range t.on {
-			mine, ok1 := b.expr(t.alias + "." + o.column)
-			other, ok2 := b.expr(o.other)
+			pair := o.pair(track)
+			mine, ok1 := b.expr(t.alias + "." + pair.column)
+			other, ok2 := b.expr(pair.other)
 			if !ok1 || !ok2 {
 				return "", fmt.Errorf("choose the columns %s joins on", t.alias)
 			}
 			on = append(on, mine+" = "+other)
 		}
 		join := "\nJOIN "
-		if t.left == 1 {
+		if readSig(t.left, track) == 1 {
 			join = "\nLEFT JOIN "
 		}
 		sb.WriteString(join + table + " ON " + strings.Join(on, " AND "))
 	}
 	if len(b.conds) > 0 {
-		where, err := dataview.CondsSQL(e, b.any == 1, b.conds, b.expr)
+		conds := make([]dataview.FilterCond, len(b.conds))
+		for i, bc := range b.conds {
+			conds[i] = bc.filterCond(track)
+		}
+		where, err := dataview.CondsSQL(e, readSig(b.any, track) == 1, conds, b.expr)
 		if err != nil {
 			return "", err
 		}
@@ -261,18 +343,18 @@ func (b *Dialog) sql() (string, error) {
 	if len(b.sorts) > 0 {
 		var order []string
 		for _, s := range b.sorts {
-			expr, err := b.sortExpr(s.label)
+			expr, err := b.sortExprTracked(readSig(s.label, track), track)
 			if err != nil {
 				return "", err
 			}
-			if s.desc == 1 {
+			if readSig(s.desc, track) == 1 {
 				expr += " DESC"
 			}
 			order = append(order, expr)
 		}
 		sb.WriteString("\nORDER BY " + strings.Join(order, ", "))
 	}
-	if limit := strings.TrimSpace(b.limit); limit != "" {
+	if limit := strings.TrimSpace(readSig(b.limit, track)); limit != "" {
 		n, err := strconv.Atoi(limit)
 		if err != nil || n < 1 {
 			return "", errors.New("the limit is a number of rows, 1 or more")
@@ -285,10 +367,18 @@ func (b *Dialog) sql() (string, error) {
 // sortChoices are what the rows may be sorted by: the result's columns,
 // one named by its name, else every column of the tables.
 func (b *Dialog) sortChoices() []string {
+	return b.sortChoicesTracked(false)
+}
+
+func (b *Dialog) sortChoicesTracked(track bool) []string {
+	if track {
+		readVer(b.tablesVer)
+		readVer(b.colsVer)
+	}
 	if len(b.columns) == 0 {
 		return b.labels(nil)
 	}
-	cols, err := b.outputs()
+	cols, err := b.outputsTracked(track)
 	if err != nil {
 		return nil
 	}
@@ -302,10 +392,10 @@ func (b *Dialog) sortChoices() []string {
 	return out
 }
 
-// sortExpr writes what the rows are sorted by: a column named in the
+// sortExprTracked writes what the rows are sorted by: a column named in the
 // result by its name, else as alias.column.
-func (b *Dialog) sortExpr(choice string) (string, error) {
-	cols, err := b.outputs()
+func (b *Dialog) sortExprTracked(choice string, track bool) (string, error) {
+	cols, err := b.outputsTracked(track)
 	if err != nil {
 		return "", err
 	}
@@ -329,28 +419,70 @@ func (b *Dialog) pruneSorts(choices []string) {
 	if slices.ContainsFunc(b.tables, func(t *qbTable) bool { return t.loading }) {
 		return
 	}
-	widgets.DeleteRowsFunc(&b.sorts, &b.sortKeys, func(s qbSort) bool { return !slices.Contains(choices, s.label) })
+	before := len(b.sorts)
+	widgets.DeleteRowsFunc(&b.sorts, &b.sortKeys, func(s *qbSort) bool { return !slices.Contains(choices, readSig(s.label, false)) })
+	if len(b.sorts) != before {
+		bumpVer(b.sortsVer)
+	}
 }
 
 // setChosen adds a table's column to the result, or takes it out.
 func (b *Dialog) setChosen(label string, on bool) {
-	i := slices.IndexFunc(b.columns, func(c qbColumn) bool { return c.label == label })
+	i := slices.IndexFunc(b.columns, func(c *qbColumn) bool { return c.label == label })
 	switch {
 	case on && i < 0:
-		widgets.AppendRow(&b.columns, &b.colKeys, qbColumn{label: label})
+		widgets.AppendRow(&b.columns, &b.colKeys, &qbColumn{label: label, agg: ui.NewSignal("")})
+		bumpVer(b.colsVer)
 	case !on && i >= 0:
 		widgets.DeleteRow(&b.columns, &b.colKeys, i)
+		bumpVer(b.colsVer)
+	}
+}
+
+// unchoose removes label from the result and clears its table checkbox.
+func (b *Dialog) unchoose(label string) {
+	b.setChosen(label, false)
+	for _, t := range b.tables {
+		for k, col := range t.cols {
+			if t.alias+"."+col.Name == label && k < len(t.chosen) {
+				t.chosen[k].Set(false)
+			}
+		}
 	}
 }
 
 // addCond adds a condition on the rows.
 func (b *Dialog) addCond(c dataview.FilterCond) {
-	widgets.AppendRow(&b.conds, &b.condKeys, c)
+	widgets.AppendRow(&b.conds, &b.condKeys, &qbCond{
+		column: ui.NewSignal(c.Column),
+		op:     ui.NewSignal(c.Op),
+		value:  ui.NewSignal(c.Value),
+		to:     ui.NewSignal(c.To),
+	})
+	bumpVer(b.condsVer)
+}
+
+func (b *Dialog) removeCond(c *qbCond) {
+	if i := slices.Index(b.conds, c); i >= 0 {
+		widgets.DeleteRow(&b.conds, &b.condKeys, i)
+		bumpVer(b.condsVer)
+	}
 }
 
 // addSort sorts the rows by one more column.
-func (b *Dialog) addSort(s qbSort) {
-	widgets.AppendRow(&b.sorts, &b.sortKeys, s)
+func (b *Dialog) addSort(label string, desc int) {
+	widgets.AppendRow(&b.sorts, &b.sortKeys, &qbSort{
+		label: ui.NewSignal(label),
+		desc:  ui.NewSignal(desc),
+	})
+	bumpVer(b.sortsVer)
+}
+
+func (b *Dialog) removeSort(s *qbSort) {
+	if i := slices.Index(b.sorts, s); i >= 0 {
+		widgets.DeleteRow(&b.sorts, &b.sortKeys, i)
+		bumpVer(b.sortsVer)
+	}
 }
 
 // removeTable takes a table out, and what refers to it: the columns,
@@ -365,12 +497,12 @@ func (b *Dialog) removeTable(t *qbTable) {
 		owner, _, ok := b.find(label)
 		return ok && owner == t
 	}
-	widgets.DeleteRowsFunc(&b.columns, &b.colKeys, func(c qbColumn) bool { return mine(c.label) })
-	widgets.DeleteRowsFunc(&b.conds, &b.condKeys, func(c dataview.FilterCond) bool { return mine(c.Column) })
-	widgets.DeleteRowsFunc(&b.sorts, &b.sortKeys, func(s qbSort) bool { return mine(s.label) })
+	widgets.DeleteRowsFunc(&b.columns, &b.colKeys, func(c *qbColumn) bool { return mine(c.label) })
+	widgets.DeleteRowsFunc(&b.conds, &b.condKeys, func(c *qbCond) bool { return mine(c.column.Peek()) })
+	widgets.DeleteRowsFunc(&b.sorts, &b.sortKeys, func(s *qbSort) bool { return mine(readSig(s.label, false)) })
 	later := slices.Clone(b.tables[i+1:])
 	for _, o := range later {
-		o.on = slices.DeleteFunc(o.on, func(on qbOn) bool { return mine(on.other) })
+		widgets.DeleteRowsFunc(&o.on, &o.onKeys, func(on *qbOnRow) bool { return mine(on.other.Peek()) })
 	}
 	b.tables = slices.Delete(b.tables, i, i+1)
 	for _, o := range later {
@@ -378,4 +510,8 @@ func (b *Dialog) removeTable(t *qbTable) {
 			b.removeTable(o)
 		}
 	}
+	bumpVer(b.tablesVer)
+	bumpVer(b.colsVer)
+	bumpVer(b.condsVer)
+	bumpVer(b.sortsVer)
 }

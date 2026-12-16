@@ -21,6 +21,8 @@ import (
 	"dgopher/internal/redact"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // storageKinds are the kinds a credential is of, as the sheet's Kind
@@ -80,7 +82,9 @@ const testTimeout = 20 * time.Second
 // storageSheet is the storage credential sheet: a new credential of a
 // project, or one of its credentials edited.
 type storageSheet struct {
-	open    bool
+	open    *ui.Signal[bool]
+	ver     *ui.Signal[uint64]
+	bind    fieldBinder
 	project *project.Project
 	// id is the edited credential's, "" for a new one.
 	id string
@@ -111,6 +115,35 @@ type storageSheet struct {
 	test  *storageTest
 }
 
+func (s *storageSheet) verSig() *ui.Signal[uint64] {
+	if s.ver == nil {
+		s.ver = ui.NewSignal[uint64](0)
+	}
+	return s.ver
+}
+
+func (s *storageSheet) bump() {
+	if s.ver != nil {
+		s.ver.Set(s.ver.Peek() + 1)
+	}
+}
+
+func (s *storageSheet) sync() {
+	s.bind.sync()
+	if s.shared != nil {
+		s.shared.bind.sync()
+	}
+	s.bump()
+}
+
+func (s *storageSheet) onFieldChange() {
+	cred := s.credential()
+	if cred != s.shown {
+		s.err, s.shown = "", cred // a refusal is about what was typed then
+	}
+	s.bump()
+}
+
 type storageTestState int
 
 const (
@@ -136,8 +169,10 @@ type storageTest struct {
 // openStorageSheet opens the credential sheet on p's credential id, or on
 // a new one for id "".
 func (a *App) openStorageSheet(p *project.Project, id string) {
-	s := &storageSheet{open: true, project: p, https: true, shared: &connForm{}, profiles: awsProfiles(),
+	s := &storageSheet{open: ui.NewSignal(true), ver: ui.NewSignal[uint64](0), project: p, https: true, shared: &connForm{}, profiles: awsProfiles(),
 		cred: cloudstorage.Credential{Kind: cloudstorage.S3, SignIn: cloudstorage.AWSChain}}
+	s.bind.onSet = s.onFieldChange
+	s.shared.bind.onSet = s.onFieldChange
 	if i := slices.IndexFunc(p.StorageCredentials, func(c cloudstorage.Credential) bool { return c.ID == id }); id != "" && i >= 0 {
 		c := p.StorageCredentials[i]
 		s.id, s.cred = id, c
@@ -160,15 +195,18 @@ func (a *App) openStorageSheet(p *project.Project, id string) {
 	s.kind = kindLabel(s.cred.Kind)
 	s.shared.env = max(0, slices.Index(db.Environments(), cmp.Or(s.cred.Env, db.Development)))
 	s.shared.envChosen = true
-	a.dialogSlots.storageSheet = s
+	s.shown = s.credential()
+	a.dialogSlots.storageSheet.Set(s)
 }
 
 // openNewStorageSheet opens the sheet on a new credential of kind for
 // scope, as Open URL offers for a URL none signs.
 func (a *App) openNewStorageSheet(p *project.Project, kind cloudstorage.Kind, scope string) {
 	a.openStorageSheet(p, "")
-	s := a.dialogSlots.storageSheet
+	s := a.dialogSlots.storageSheet.Peek()
 	s.kind, s.cred.Kind, s.cred.Scope = kindLabel(kind), kind, scope
+	s.shown = s.credential()
+	s.sync()
 }
 
 // credential is the credential as the sheet has it: only the fields its
@@ -229,11 +267,13 @@ func (a *App) saveStorageSheet(s *storageSheet) {
 	c := s.credential()
 	if err := c.Validate(); err != nil {
 		s.err = sentence(err.Error())
+		s.bump()
 		return
 	}
 	p := s.project
 	if err := p.Writable(); err != nil {
 		s.err = "Could not save " + project.File + ": " + err.Error()
+		s.bump()
 		return
 	}
 	if c.ID == "" {
@@ -252,14 +292,17 @@ func (a *App) saveStorageSheet(s *storageSheet) {
 	if err := p.Save(a.ProjectConfigs(p)); err != nil {
 		p.StorageCredentials = was
 		s.err = "Could not save " + project.File + ": " + err.Error()
+		s.bump()
 		return
 	}
 	if err := a.saveStorageSecret(p, c); err != nil {
 		s.err = "Saved, but the secret could not be kept in the keychain: " + err.Error()
 		s.id = c.ID
+		s.bump()
 		return
 	}
-	s.open = false
+	s.open.Set(false)
+	a.bumpProjects()
 	a.refreshCloudAccess(p, c.ID, "storage credential "+c.Name+" saved")
 	a.askSavedExtensions(p, c)
 }
@@ -312,7 +355,7 @@ func (a *App) deleteStorageCredential(p *project.Project, id string) {
 		then = "will then use your AWS chain, or fail."
 	}
 	reason := "Its secret is removed from the keychain. Queries that read " + c.Scope + " " + then
-	a.closing = &closeRequest{open: true, title: "Delete storage credential " + c.Name + "?", reason: reason, action: "Delete", onClose: func() {
+	a.closing.Set(&closeRequest{open: ui.NewSignal(true), title: "Delete storage credential " + c.Name + "?", reason: reason, action: "Delete", onClose: func() {
 		if err := p.Writable(); err != nil {
 			a.ShowReport(widgets.ErrorReportOf("Could not delete "+c.Name, err))
 			return
@@ -327,8 +370,9 @@ func (a *App) deleteStorageCredential(p *project.Project, id string) {
 		if err := a.deleteStorageSecret(p, id); err != nil {
 			a.ShowError("Deleted "+c.Name+", but its secret stays in the keychain", err.Error())
 		}
+		a.bumpProjects()
 		a.refreshCloudAccess(p, id, "storage credential "+c.Name+" deleted")
-	}}
+	}})
 }
 
 // refreshCloudAccess loads p's credentials again into its connected
@@ -363,11 +407,13 @@ func (a *App) testStorageSheet(s *storageSheet) {
 	if t := s.test; t != nil && t.state == testRunning {
 		t.stop()
 		s.test = nil
+		s.bump()
 		return
 	}
 	c := s.credential()
 	if err := c.Validate(); err != nil {
 		s.err = sentence(err.Error())
+		s.bump()
 		return
 	}
 	s.err = ""
@@ -375,11 +421,13 @@ func (a *App) testStorageSheet(s *storageSheet) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	t := &storageTest{state: testRunning, scope: c.Scope, stop: cancel}
 	s.test = t
+	s.bump()
 	go func() {
 		defer cancel()
 		defer host.RecoverBackground(a.Post, a.ShowReport, func() {
 			if s.test == t {
 				t.state, t.title, t.hint, t.raw = testFailed, "Couldn't list "+c.Scope, "Stopped on an internal error.", "Stopped on an internal error."
+				s.bump()
 			}
 		})
 		started := time.Now()
@@ -409,6 +457,7 @@ func (a *App) testStorageSheet(s *storageSheet) {
 			default:
 				t.state = testListed
 			}
+			s.bump()
 		})
 	}()
 }
@@ -473,7 +522,7 @@ func (a *App) downloadAndTest(s *storageSheet) {
 		return
 	}
 	a.askExtensions(files, s.test.missing, "Test", func() {
-		if a.dialogSlots.storageSheet == s && s.open {
+		if a.dialogSlots.storageSheet.Peek() == s && s.open.Peek() {
 			s.test = nil
 			a.testStorageSheet(s)
 		}

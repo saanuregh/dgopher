@@ -12,15 +12,21 @@ import (
 // AddTab puts a tab last, in front; one a restored tab waits to be takes
 // that tab's place instead, in front only when that tab was not in view.
 func (a *App) AddTab(t widgets.Tab) {
+	a.addTabTo(a.focusedWindow(), t)
+}
+
+// addTabTo puts a tab last, in front, in w; one a restored tab waits to be
+// takes that tab's place instead, in front only when that tab was not in view.
+func (a *App) addTabTo(w *window, t widgets.Tab) {
 	if s, ok := savedTabOf(t); ok {
 		for win, o := range a.everyTab() {
-			w, ok := o.(*waitingTab)
+			wt, ok := o.(*waitingTab)
 			if !ok {
 				continue
 			}
-			if waits, _ := savedTabOf(w); waits.same(s) {
-				inView := win.panes.GroupOf(w).Tabs.Active() == w
-				a.ReplaceTab(w, t)
+			if waits, _ := savedTabOf(wt); waits.same(s) {
+				inView := win.panes.GroupOf(wt).Tabs.Active() == wt
+				a.ReplaceTab(wt, t)
 				if !inView {
 					a.findTab(func(o widgets.Tab) bool { return o == t })
 				}
@@ -28,7 +34,7 @@ func (a *App) AddTab(t widgets.Tab) {
 			}
 		}
 	}
-	a.current.tabs().Add(t)
+	w.tabs().Add(t)
 }
 
 // ReplaceTab puts a tab in the place of another, which closes. In view
@@ -36,12 +42,14 @@ func (a *App) AddTab(t widgets.Tab) {
 // which would connect a waiting tab again just disconnected.
 func (a *App) ReplaceTab(old, next widgets.Tab) {
 	for _, w := range a.windows {
-		if g := w.panes.GroupOf(old); g != nil && g.Tabs.Replace(old, next) {
+		if g := w.panes.GroupOf(old); g != nil {
 			if g.InView == old {
 				g.InView = next
 			}
-			old.Close()
-			return
+			if g.Tabs.Replace(old, next) {
+				old.Close()
+				return
+			}
 		}
 	}
 }
@@ -50,7 +58,7 @@ func (a *App) ReplaceTab(old, next widgets.Tab) {
 // front of the focused group.
 func (a *App) KeysTo(t widgets.Tab) bool { return t != nil && t == a.ActiveTab() }
 
-func (a *App) ActiveTab() widgets.Tab { return a.current.ActiveTab() }
+func (a *App) ActiveTab() widgets.Tab { return a.focusedWindow().ActiveTab() }
 
 // closeTabOf closes a tab of any window, once the user agrees to what
 // closing it loses; Reopen Closed Tab opens it again.
@@ -59,10 +67,11 @@ func (a *App) closeTabOf(t widgets.Tab) { a.closeTogether([]widgets.Tab{t}) }
 // closeActive closes the tab in front, as its key does: a pinned one
 // stays, closed from its menu.
 func (a *App) closeActive() {
-	t := a.ActiveTab()
+	w := a.focusedWindow()
+	t := w.ActiveTab()
 	switch {
 	case t == nil:
-	case a.current.tabs().Pinned(t):
+	case w.tabs().Pinned(t):
 		a.sayPinned(t)
 	default:
 		a.closeTabOf(t)
@@ -122,7 +131,7 @@ func (a *App) openTable(cn *connection.Conn, database string, obj db.Object, pag
 		tt, ok := t.(*dataview.TableTab)
 		return ok && tt.Conn == cn && tt.Database == database && tt.Object.Schema == obj.Schema && tt.Object.Name == obj.Name
 	}); ok {
-		t.(*dataview.TableTab).Page = page
+		t.(*dataview.TableTab).Page.Set(page)
 		return
 	}
 	a.Connect(cn, func() {

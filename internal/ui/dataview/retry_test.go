@@ -80,7 +80,9 @@ func TestFailedFilterOffersEdit(t *testing.T) {
 	cn := a.Conns[0]
 	tb := NewTableTab(a, cn, "", db.Object{Schema: "main", Name: "n", Kind: db.KindTable, Rows: -1}, PageData)
 	v := tb.view
-	v.where, v.typedWhere, v.whereIn = "missing = 1", "missing = 1", "missing = 1"
+	v.where, v.typedWhere = "missing = 1", "missing = 1"
+	v.whereIn.Set("missing = 1")
+	v.bump()
 	a.AddTab(tb)
 	testutil.WaitFor(t, tt, "the failed read", func() bool { return v.err != "" && !v.loading })
 	tt.Frame()
@@ -93,7 +95,7 @@ func TestFailedFilterOffersEdit(t *testing.T) {
 	if err := tt.Click("Edit Filter"); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
 	}
-	testutil.WaitFor(t, tt, "the WHERE box focused", func() bool { return *a.FocusWant() == host.FocusNone })
+	testutil.WaitFor(t, tt, "the WHERE box focused", func() bool { return a.FocusRequest().Target == host.FocusNone })
 	if err := tt.Click("Clear Filter"); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
 	}

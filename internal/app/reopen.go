@@ -55,25 +55,24 @@ func (a *App) reopenTab() {
 	}
 	c := a.closedTabs[n-1]
 	a.closedTabs = a.closedTabs[:n-1]
-	target := a.current
+	target := a.focusedWindow()
 	// Into its group, while the group is there.
 	if slices.Contains(a.windows, c.win) && c.win.panes.Index(c.group) >= 0 {
 		target = c.win
 		c.win.panes.Focus(c.group)
 	}
-	a.withCurrent(target, func() {
-		before := target.tabs().Tabs()
-		if why := c.open(); why != "" {
-			a.ShowError("Could not reopen "+c.title, why)
-			return
+	a.setFocusedWindow(target)
+	before := target.tabs().Tabs()
+	if why := c.open(); why != "" {
+		a.ShowError("Could not reopen "+c.title, why)
+		return
+	}
+	// One open in another window came forward there, and stays as it is.
+	for _, t := range target.tabs().Tabs() {
+		if !slices.Contains(before, t) {
+			target.tabs().Move(t, c.at)
 		}
-		// One open in another window came forward there, and stays as it is.
-		for _, t := range target.tabs().Tabs() {
-			if !slices.Contains(before, t) {
-				target.tabs().Move(t, c.at)
-			}
-		}
-	})
+	}
 }
 
 // reopener is how a tab opens again, by what it showed rather than the
@@ -103,7 +102,7 @@ func (a *App) reopener(t widgets.Tab) func() string {
 		}
 	case *waitingTab:
 		s, _ := savedTabOf(t)
-		return a.withConn(s.Connection, gone, func(cn *connection.Conn) { a.current.tabs().Add(&waitingTab{a: a, conn: cn, saved: s}) })
+		return a.withConn(s.Connection, gone, func(cn *connection.Conn) { a.AddTab(&waitingTab{a: a, conn: cn, saved: s}) })
 	case *dataview.TableTab:
 		// With the filter, sort and cell it closed with.
 		s, _ := savedTabOf(t)

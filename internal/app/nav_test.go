@@ -16,10 +16,10 @@ import (
 func TestNavigatorShallow(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.openSample()
-	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
-	cn := a.current.tabs().At(0).(*query.Tab).Conn
+	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.focusedWindow().tabs().Len() == 1 })
+	cn := a.focusedWindow().tabs().At(0).(*query.Tab).Conn
 	conn := navNode{kind: nodeConn, conn: cn.Config.ID}
 	a.nav.expand(conn)
 	testutil.WaitFor(t, tt, "the schema's folders", func() bool {
@@ -51,7 +51,7 @@ func TestNavigatorSkipsNotes(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	filesOfEveryKind(t, a)
-	tt := testutil.NewTester(a.view, 1000, 400)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 400)
 	tt.Frame()
 	files := a.nav.panes()[1]
 	chosen := func() navNode {
@@ -90,29 +90,30 @@ func TestNavigatorConnectionKeys(t *testing.T) {
 	a := newTestApp(t)
 	file := writeSQL(t, "n.sqlite", "")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1280, 800)
 	node := navNode{kind: nodeConn, conn: cn.Config.ID}
 	testutil.WaitFor(t, tt, "the connection row", func() bool {
 		for i := range a.nav.tree.Rows() {
 			if a.nav.tree.Item(i) == node {
-				a.nav.row = i
+				a.nav.tree.selectIndex(i)
 				return true
 			}
 		}
 		return false
 	})
-	a.current.focusWant = host.FocusNav
+	a.focusedWindow().requestFocus(host.FocusNav)
 	tt.Frame()
 	tt.Frame()
 	tt.Key(0, ui.KeyF4)
 	testutil.WaitFor(t, tt, "the form", func() bool {
-		return a.dialogSlots.connForm != nil && a.dialogSlots.connForm.open && a.dialogSlots.connForm.editing == cn
+		f := a.dialogSlots.connForm.Peek()
+		return f != nil && f.open.Peek() && f.editing == cn
 	})
-	a.dialogSlots.connForm.open = false
+	a.dialogSlots.connForm.Peek().open.Set(false)
 	tt.Frame()
-	a.current.focusWant = host.FocusNav
+	a.focusedWindow().requestFocus(host.FocusNav)
 	tt.Frame()
 	tt.Frame()
 	tt.Key(0, ui.KeyDelete)
-	testutil.WaitFor(t, tt, "the question", func() bool { return a.closing != nil && a.closing.title == "Delete lite?" })
+	testutil.WaitFor(t, tt, "the question", func() bool { return a.closing.Peek() != nil && a.closing.Peek().title == "Delete lite?" })
 }

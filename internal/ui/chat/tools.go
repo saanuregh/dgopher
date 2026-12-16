@@ -381,8 +381,8 @@ func (t *Chat) runReadQuery(ctx context.Context, p place) (agent.ToolResult, err
 		if t.allowReads[c.cfg.ID] {
 			return false
 		}
-		r.detail = "Up to " + fmt.Sprint(maxRows) + " of its rows go to " + providerLabel(t.provider) + "."
-		t.requests = append(t.requests, r)
+		r.detail = "Up to " + fmt.Sprint(maxRows) + " of its rows go to " + providerLabel(t.provider.Peek()) + "."
+		t.addRequest(r)
 		return true
 	})
 	if err != nil {

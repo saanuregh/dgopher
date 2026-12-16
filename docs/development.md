@@ -20,7 +20,7 @@ statements.
 ## Set up
 
 You need Go, a C compiler (cgo builds DuckDB and agent-cli-connector into
-the binary), and on Linux GTK 3. The integration tests also need Podman
+the binary), and on Linux GTK 4 (4.14 or newer). The integration tests also need Podman
 or Docker with compose, and PostgreSQL's client tools at the major
 version of `compose.yaml`'s `postgres` image. Install them for your OS
 below, then, from the repository's root:
@@ -43,8 +43,10 @@ Docker yourself; on NixOS, `virtualisation.podman.enable = true;`.
 
 ### Debian and Ubuntu
 
+Requires Ubuntu 24.04+, Debian 13+, or another distribution with GTK 4.14 or newer.
+
 ```sh
-sudo apt install golang build-essential libgtk-3-0 libsecret-1-0 libgl1 libxtst6 podman pipx
+sudo apt install golang build-essential libgtk-4-1 libvulkan1 libsecret-1-0 libgl1 libxtst6 podman pipx
 pipx install podman-compose==1.6.0
 ```
 
@@ -60,7 +62,7 @@ sudo apt install postgresql-client-19
 ### Fedora
 
 ```sh
-sudo dnf install golang gcc gcc-c++ gtk3 libsecret libglvnd-glx libXtst podman podman-compose
+sudo dnf install golang gcc gcc-c++ gtk4 vulkan-loader libsecret libglvnd-glx libXtst podman podman-compose
 ```
 
 For `pg_dump` 19, add PostgreSQL's repository as
@@ -70,7 +72,7 @@ shows, and install `postgresql19`.
 ### Arch
 
 ```sh
-sudo pacman -S --needed go base-devel gtk3 libsecret libglvnd libxtst podman podman-compose
+sudo pacman -S --needed go base-devel gtk4 vulkan-icd-loader libsecret libglvnd libxtst podman podman-compose
 ```
 
 For `pg_dump`, install `postgresql-libs` when its major matches
@@ -347,7 +349,6 @@ does not have yet:
 - the commits of its open pull requests to
   [egoist/mygo](https://github.com/egoist/mygo/pulls?q=author%3Asaanuregh),
   as they were sent;
-- frozen table columns;
 - the code editor's `GutterButtons`, `OnAcceptCompletion` and
   `CompletionsOpen`;
 - the code editor's `LinkAt` and `OnLink`, which show a name as a link

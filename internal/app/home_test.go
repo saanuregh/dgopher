@@ -11,6 +11,7 @@ import (
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -32,7 +33,7 @@ func TestStartPageLeadsWithWhatThereIsToOpen(t *testing.T) {
 		os.Chtimes(path, when, when)
 	}
 	a.ScanQueries(p, true)
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	testutil.WaitFor(t, tt, "the query files", func() bool { return len(p.Files) == 2 })
 	tt.Frame()
 	if tt.HasText("Dig into your databases.") || tt.HasText("Try the sample") {
@@ -62,7 +63,7 @@ func TestStartPageLeadsWithWhatThereIsToOpen(t *testing.T) {
 
 func named(t *testing.T, tt *ui.Tester, name string) ui.Rect {
 	t.Helper()
-	info, ok := tt.Access(name)
+	info, ok := tt.AccessNamed(name)
 	if !ok {
 		t.Fatalf("nothing is named %q in %q", name, tt.Texts())
 	}
@@ -75,26 +76,26 @@ func TestFrontTabCarriesALine(t *testing.T) {
 	a := newTestApp(t)
 	file := writeSQL(t, "p.sqlite", "")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	a.NewQueryTab(cn, "", "SELECT 1")
 	a.NewQueryTab(cn, "", "SELECT 2")
 	tt.Frame()
 	tt.Advance(time.Second) // the tabs have come in
 	tt.Frame()
-	var accent ui.Color
+	var accent s.Color
 	widgets.UseTheme(nil)
 	accent = ui.LightTheme().Accent
 	// A tab's item is the control of its title in the tab bar, along the
 	// window's top; the navigator lists the same title lower down.
-	line := func(tab string) ui.Color {
+	line := func(tab string) s.Color {
 		for _, info := range tt.AccessAll() {
 			if r := info.Bounds; info.Name == tab && r.Y < 10 && r.W > 0 {
 				p := tt.Image().RGBAAt(int(r.X+r.W/2), 1)
-				return ui.RGB(p.R, p.G, p.B)
+				return s.RGB(p.R, p.G, p.B)
 			}
 		}
 		t.Fatalf("no tab is named %q", tab)
-		return ui.Color{}
+		return s.Color{}
 	}
 	front := a.ActiveTab().Title()
 	if got := line(front); got != accent {

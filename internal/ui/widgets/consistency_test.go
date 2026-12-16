@@ -12,7 +12,7 @@ import (
 // strongly in one view as in another. Stronger fills, as a chart's or a
 // plan's bars, are drawings, not tints.
 func TestTintsAreNamed(t *testing.T) {
-	raw := regexp.MustCompile(`Background\([^()]*(Danger|Warning|Success|Accent|col)\.Alpha\(0\.[0-2][0-9]*\)\)`)
+	raw := regexp.MustCompile(`Background\((?:func\(\)[^{]*\{[^}]*)?[^()]*(Danger|Warning|Success|Accent|col)\.Alpha\(0\.[0-2][0-9]*\)\)`)
 	sourcetree.Lines(t, func(rel string, n int, line string) {
 		if rel != "ui/widgets/tints.go" && raw.MatchString(line) {
 			t.Errorf("%s:%d: a tint's strength as a number: %s", rel, n, strings.TrimSpace(line))
@@ -25,7 +25,7 @@ func TestTintsAreNamed(t *testing.T) {
 // line's. Two bars pad their sides unevenly for what they hold, and are
 // named here.
 func TestBarsUseNamedPaddings(t *testing.T) {
-	raw := regexp.MustCompile(`Padding\([0-9][0-9, ]*\).*BorderWidth\((0, 0, 1, 0|1, 0, 0, 0)\)`)
+	raw := regexp.MustCompile(`Padding\([0-9][0-9, ]*\).*BorderWidth\((0, 0, 1, 0|1, 0, 0, 0)\)|BorderWidth\((0, 0, 1, 0|1, 0, 0, 0)\).*Padding\([0-9][0-9, ]*\)`)
 	uneven := map[string]bool{
 		"ui/query/messages.go": true, // the Output's headline: flush with the log under it
 		"ui/chat/view.go":      true, // the chat's composer: more room under its buttons

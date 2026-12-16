@@ -87,7 +87,7 @@ func TestConnectFlowTrustThenPassword(t *testing.T) {
 	cfg.AskPassword = true
 	cn := addConn(a, cfg)
 	pulled(a)
-	tt := testutil.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 	before := reads.Load()
 	a.Connect(cn, nil)
 	tt.Frame()
@@ -116,7 +116,7 @@ func TestConnectFlowHostKey(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn, s := sshBehind(t, a)
-	tt := testutil.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "the host key", func() bool { return asked(a, stepHostKey) != nil })
 	fl := asked(a, stepHostKey)
@@ -154,7 +154,7 @@ func TestConnectFlowChangedHostKeyRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	was, _ := os.ReadFile(a.appKnownHosts)
-	tt := testutil.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 	a.ConnectInline(cn, nil)
 	testutil.WaitFor(t, tt, "the refusal", func() bool { return asked(a, stepHostKeyChanged) != nil })
 	tt.Frame()
@@ -197,7 +197,7 @@ func TestConnectFlowCancelFails(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			a := newTestApp(t)
 			cn := c.make(t, a)
-			tt := testutil.NewTester(a.view, 1200, 840)
+			tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 			ran := 0
 			a.Connect(cn, func() { ran++ })
 			testutil.WaitFor(t, tt, "the question", func() bool { return asked(a, c.step) != nil })
@@ -236,7 +236,7 @@ func TestConnectFlowQuietAsksNothing(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			a := newTestApp(t)
 			cn := c.make(t, a)
-			tt := testutil.NewTester(a.view, 1200, 840)
+			tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 			a.connect(cn, nil, connectQuiet)
 			testutil.WaitFor(t, tt, "the failure", func() bool { return len(a.flows) > 0 || cn.Status == connection.StatusFailed })
 			tt.Frame()
@@ -260,7 +260,7 @@ func TestConnectFlowQueuesSecondConnection(t *testing.T) {
 	first := addConn(a, cfg)
 	cfg.ID, cfg.Name = "pg2", "pg2"
 	second := addConn(a, cfg)
-	tt := testutil.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 	a.Connect(first, nil)
 	a.Connect(second, nil)
 	testutil.WaitFor(t, tt, "both asked", func() bool { return len(a.surfaceFlows()) == 2 })
@@ -288,7 +288,7 @@ func TestConnectFlowAsksOnce(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	pulled(a)
-	tt := testutil.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 	var first, second int
 	a.Connect(cn, func() { first++ })
 	a.Connect(cn, func() { second++ })
@@ -309,7 +309,7 @@ func TestConnectFlowSilentWhenNothingAsked(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
-	tt := testutil.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool {
 		if a.frontFlow() != nil {
@@ -333,7 +333,7 @@ func TestConnectFlowAnswerAfterDisconnectOrCancelIgnored(t *testing.T) {
 	cfg := refused
 	cfg.AskPassword = true
 	cn := addConn(a, cfg)
-	tt := testutil.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 	for _, end := range []struct {
 		name string
 		run  func()
@@ -374,7 +374,7 @@ func TestFailureClearsWhenLaterAttemptConnects(t *testing.T) {
 	a := newTestApp(t)
 	file := filepath.Join(t.TempDir(), "no", "x.sqlite")
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "the failure", func() bool { return failureShown(a) != nil })
 	os.MkdirAll(filepath.Dir(file), 0o755)
@@ -393,7 +393,7 @@ func TestInlineFailureAfterShownFailureStaysInline(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, refused)
-	tt := testutil.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "the failure", func() bool { return failureShown(a) != nil })
 	notes := len(a.notes.list)
@@ -417,7 +417,7 @@ func TestConnectFlowAuditUnchanged(t *testing.T) {
 	cfg.AskPassword = true
 	cn := addConn(a, cfg)
 	pulled(a)
-	tt := testutil.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 	a.Connect(cn, nil)
 	a.answerFlow(asked(a, stepAgree))
 	testutil.WaitFor(t, tt, "the password", func() bool { return asked(a, stepPassword) != nil })
@@ -464,7 +464,7 @@ func TestConnectFlowFailurePrimaryButton(t *testing.T) {
 		cn.Fail(err)
 		cn.ErrKind = k
 		a.connectFailed(cn, true, time.Now())
-		tt := testutil.NewTester(a.view, 1200, 840)
+		tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 		tt.Frame()
 		main, other := "Edit Connection", "Retry"
 		if slices.Contains(retry, k) {
@@ -487,7 +487,7 @@ func TestConnectFlowFailureRedacted(t *testing.T) {
 	err := errors.New("ERROR: near ALTER USER app WITH PASSWORD 'hunter2'")
 	cn.Fail(err)
 	a.connectFailed(cn, true, time.Now())
-	tt := testutil.NewTester(a.view, 1200, 840)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 	tt.Frame()
 	fl := failureShown(a)
 	if fl == nil || fl.report.Detail != redact.Secrets(cn.Err) || a.notes.list[len(a.notes.list)-1].detail != fl.report.Detail {
@@ -508,7 +508,7 @@ func TestConnectFlowWaitersPreservedAcrossTrustAndHostKey(t *testing.T) {
 		a := newTestApp(t)
 		cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "w.sqlite", "")})
 		pulled(a)
-		tt := testutil.NewTester(a.view, 1200, 840)
+		tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 		var w1, w2 int
 		a.Connect(cn, func() { w1++ })
 		a.Connect(cn, func() { w2++ })
@@ -526,7 +526,7 @@ func TestConnectFlowWaitersPreservedAcrossTrustAndHostKey(t *testing.T) {
 	t.Run("host key preserves waiter until trust or cancel", func(t *testing.T) {
 		a := newTestApp(t)
 		cn, _ := sshBehind(t, a)
-		tt := testutil.NewTester(a.view, 1200, 840)
+		tt := testutil.NewTester(t, a.viewMain, 1200, 840)
 		ran := 0
 		a.Connect(cn, func() { ran++ })
 		testutil.WaitFor(t, tt, "host key prompt", func() bool { return asked(a, stepHostKey) != nil })

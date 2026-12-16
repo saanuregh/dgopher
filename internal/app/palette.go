@@ -17,6 +17,7 @@ import (
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -47,14 +48,13 @@ type paletteItem struct {
 const paletteRows = 10
 
 type paletteState struct {
-	open   bool
-	query  string
+	open   *ui.Signal[bool]
+	query  *ui.Signal[string]
 	items  []paletteItem
 	shown  []paletteItem
 	shownQ string
-	index  int
-	row    int
-	list   ui.ListState
+	index  *ui.Signal[int]
+	ver    *ui.Signal[uint64]
 	tables bool // opened with ⌘P: tables first
 	places bool // opened to choose where a new editor opens (newEditor)
 	// placesOf is what the places listed were made of, to list them again
@@ -69,13 +69,66 @@ type paletteState struct {
 	label, hint string
 }
 
+type paletteRow struct {
+	idx  int
+	item paletteItem
+}
+
+func newPaletteState() *paletteState {
+	return &paletteState{
+		open:   ui.NewSignal(true),
+		query:  ui.NewSignal(""),
+		shownQ: "\x00",
+		index:  ui.NewSignal(0),
+		ver:    ui.NewSignal[uint64](0),
+	}
+}
+
+func (p *paletteState) ensure() {
+	if p.open == nil {
+		p.open = ui.NewSignal(true)
+	}
+	if p.query == nil {
+		p.query = ui.NewSignal("")
+	}
+	if p.index == nil {
+		p.index = ui.NewSignal(0)
+	}
+	if p.ver == nil {
+		p.ver = ui.NewSignal[uint64](0)
+	}
+}
+
 func (a *App) openPalette(tables bool) {
-	p := &paletteState{open: true, tables: tables, shownQ: "\x00"}
+	p := newPaletteState()
+	p.tables = tables
 	p.items = a.paletteItems(tables)
-	a.dialogSlots.palette = p
+	a.dialogSlots.palette.Set(p)
 	for _, pr := range a.projects {
 		a.ScanQueries(pr, false)
 	}
+}
+
+func (a *App) openURLsInPalette() {
+	p := newPaletteState()
+	p.urls = true
+	a.dialogSlots.palette.Set(p)
+}
+
+func (a *App) openPalettePicker(label, hint string, items []paletteItem) {
+	p := newPaletteState()
+	p.label, p.hint, p.items = label, hint, items
+	a.dialogSlots.palette.Set(p)
+}
+
+func (p *paletteState) refreshFiles(a *App) {
+	p.ensure()
+	if p.places || p.urls || p.label != "" {
+		return
+	}
+	p.items = a.paletteItems(p.tables)
+	p.shownQ = "\x00"
+	p.ver.Set(p.ver.Peek() + 1)
 }
 
 // paletteItems lists the commands, the tables of the connections and the
@@ -144,16 +197,16 @@ func (a *App) commandItems() []paletteItem {
 // tabItems are the palette's commands on the tabs and their groups.
 func (a *App) tabItems() []paletteItem {
 	var cmds []paletteItem
+	w := a.focusedWindow()
 	tab := a.ActiveTab()
 	if tab != nil {
-		g := a.current.panes.Focused()
-		for _, bulk := range bulkCloses(tab, a.current.tabs().ActiveIndex()) {
+		g := w.panes.Focused()
+		for _, bulk := range bulkCloses(tab, w.tabs().ActiveIndex()) {
 			if anyUnpinned(g, bulk.which) {
 				cmds = append(cmds, paletteItem{title: bulk.command, group: "Command", icon: widgets.IconX,
 					run: func() { a.closeTabs(g, bulk.which) }})
 			}
 		}
-		w := a.current
 		for _, s := range []struct {
 			title, id string
 			d         panes.Direction
@@ -167,7 +220,7 @@ func (a *App) tabItems() []paletteItem {
 				paletteItem{title: "Join All Groups", detail: "every tab in this group", key: keymap.JoinPanes, group: "Command", icon: widgets.IconColumns, run: func() { a.joinGroups(w) }},
 				paletteItem{title: "Focus Next Group", key: keymap.NextPane, group: "Command", icon: widgets.IconColumns, run: func() { w.focusGroup(w.panes.Next(g)) }})
 		}
-		pinned := a.current.tabs().Pinned(tab)
+		pinned := w.tabs().Pinned(tab)
 		title := "Pin Tab"
 		if pinned {
 			title = "Unpin Tab"
@@ -175,7 +228,7 @@ func (a *App) tabItems() []paletteItem {
 		cmds = append(cmds, paletteItem{title: title, group: "Command", icon: widgets.IconPin, run: func() { w.tabs().SetPinned(tab, !pinned) }})
 	}
 	cmds = append(cmds, a.commandRows(keymap.ReopenTab)...)
-	if tab != nil && (a.current == a.main || a.current.tabCount() > 1) {
+	if tab != nil && (w == a.main || w.tabCount() > 1) {
 		cmds = append(cmds, paletteItem{title: "Move Tab to New Window", group: "Command", icon: widgets.IconLayers, run: func() { a.Post(func() { a.moveToWindow(tab, nil) }) }})
 	}
 	if q, ok := tab.(*query.Tab); ok {
@@ -306,43 +359,77 @@ func fuzzyScore(query, text string) int {
 	return score - len(t)/8
 }
 
-func (p *paletteState) draw(a *App, c *ui.Context) bool {
-	t := c.Theme()
-	pal := widgets.PaletteOf(c)
-	if p.places {
-		a.listPlaces(p)
+func (p *paletteState) syncShown(a *App, q string) {
+	if p.urls {
+		if q != p.shownQ {
+			p.shownQ = q
+			p.shown, p.heading, p.message = a.urlRows(a.currentProject(), strings.TrimSpace(q))
+			p.index.Set(0)
+		}
+		return
 	}
-	if p.urls && p.query != p.shownQ {
-		p.shownQ = p.query
-		p.shown, p.heading, p.message = a.urlRows(a.currentProject(), strings.TrimSpace(p.query))
-		p.index = 0
-	}
-	if p.query != p.shownQ {
-		p.shownQ = p.query
+	if q != p.shownQ {
+		p.shownQ = q
 		p.shown = p.shown[:0]
 		for _, it := range p.items {
-			s := fuzzyScore(p.query, it.title+" "+it.detail)
+			s := fuzzyScore(q, it.title+" "+it.detail)
 			if s >= 0 {
 				it.score = s
 				p.shown = append(p.shown, it)
 			}
 		}
-		if p.query != "" {
+		if q != "" {
 			sort.SliceStable(p.shown, func(i, j int) bool { return p.shown[i].score > p.shown[j].score })
 		}
 		if len(p.shown) > 200 {
 			p.shown = p.shown[:200]
 		}
-		p.index = 0
+		p.index.Set(0)
 	}
+}
+
+func (p *paletteState) view(a *App) *ui.Signal[bool] {
+	p.ensure()
+	c := ui.Current()
+	if p.places {
+		ui.WatchFunc(func() uint64 {
+			v := a.connsVer.Get() + a.projectsVer.Get()
+			for _, cn := range a.conns {
+				v += a.TrackConn(cn)
+			}
+			return v
+		}, func(_, _ uint64) {
+			a.listPlaces(p)
+			if p.shownQ == "\x00" {
+				p.ver.Set(p.ver.Peek() + 1)
+			}
+		}, nil)
+	}
+	ui.Watch(func() struct {
+		q string
+		v uint64
+	} {
+		return struct {
+			q string
+			v uint64
+		}{p.query.Get(), p.ver.Get()}
+	}, func(st, _ struct {
+		q string
+		v uint64
+	}) {
+		p.syncShown(a, st.q)
+	})
+	p.syncShown(a, p.query.Peek())
+
 	run := func(i int) {
 		if i >= 0 && i < len(p.shown) {
-			p.open = p.shown[i].stay
-			a.instant = true // a picker's choice shows at once, as a key's
+			p.open.Set(p.shown[i].stay)
+			a.disableAnimations() // a picker's choice shows at once, as a key's
 			p.shown[i].run()
 		}
 	}
-	widgets.Picker(c, &p.open, func(panel ui.Element) {
+	var list *ui.ListElement[paletteRow, int]
+	widgets.Picker(p.open, func(panel ui.Element) {
 		label := "Command palette"
 		switch {
 		case p.places:
@@ -353,8 +440,8 @@ func (p *paletteState) draw(a *App, c *ui.Context) bool {
 			label = p.label
 		}
 		panel.Label(label)
-		ui.Row(c).Padding(widgets.PadSectionY, widgets.PadSectionX).Gap(8).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-			ui.Icon(c, widgets.IconSearch).TextColor(pal.Muted).FontSize(widgets.IconLarge)
+		ui.Row().Style(style.Padding(widgets.PadSectionY, widgets.PadSectionX), style.Gap(8), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+			ui.Icon(widgets.IconSearch).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconLarge))
 			placeholder := "Search commands, connections and tables"
 			switch {
 			case p.tables:
@@ -366,22 +453,31 @@ func (p *paletteState) draw(a *App, c *ui.Context) bool {
 			case p.hint != "":
 				placeholder = p.hint
 			}
-			in := ui.TextInputBase(c, &p.query).Placeholder(placeholder).AutoFocus().Grow(1).FontSize(widgets.TextTitle).Label("Search")
+			in := ui.TextInputBase(p.query).Placeholder(placeholder)
+			in.AutoFocus().Style(style.Grow(1), style.FontSize(widgets.TextTitle)).Label("Search")
 			// Alt+Enter imports the URL: Open URL's second row.
-			alt := p.urls && in.Shortcut(ui.Alt, ui.KeyEnter)
-			submitted := widgets.ListKeys(in, &p.index, len(p.shown), &p.list, paletteRows)
-			switch {
-			case alt || submitted && p.urls && c.Modifiers()&ui.Alt != 0:
-				if p.query != "" && len(p.shown) >= 2 {
-					run(1)
-				}
-			case submitted:
-				run(p.index)
+			if p.urls {
+				in.OnShortcut(ui.Alt, ui.KeyEnter, func() {
+					if p.query.Peek() != "" && len(p.shown) >= 2 {
+						run(1)
+					}
+				})
 			}
+			widgets.ListKeys(in, p.index, func() int { return len(p.shown) }, func(i int) {
+				if list != nil {
+					list.ScrollTo(i, style.Center)
+				}
+			}, paletteRows, func() {
+				if p.urls && c.Modifiers()&ui.Alt != 0 {
+					if p.query.Peek() != "" && len(p.shown) >= 2 {
+						run(1)
+					}
+					return
+				}
+				run(p.index.Peek())
+			})
 		})
-		p.row = p.index
-		p.list.Selected = &p.row
-		widgets.ChosenRows(c, func() { p.paletteList(c, run) })
+		widgets.ChosenRows(func() { list = p.paletteList(a, run) })
 	})
 	return p.open
 }
@@ -389,47 +485,83 @@ func (p *paletteState) draw(a *App, c *ui.Context) bool {
 func (*paletteState) onClose(*App) {}
 
 // paletteList is the palette's commands, the chosen one tinted.
-func (p *paletteState) paletteList(c *ui.Context, run func(int)) {
-	pal := widgets.PaletteOf(c)
-	if p.heading != "" {
-		ui.Text(c, p.heading).FontSize(widgets.TextMeta).Bold().TextColor(pal.Muted).Padding(10, 20, 0, 20)
+func (p *paletteState) paletteList(a *App, run func(int)) *ui.ListElement[paletteRow, int] {
+	ui.DynamicOn(func() string {
+		p.query.Get()
+		p.ver.Get()
+		return p.heading
+	}, func(heading string) {
+		if heading != "" {
+			ui.Text(heading).Style(style.FontSize(widgets.TextMeta), style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()), style.Padding(10, 20, 0, 20))
+		}
+	})
+	rows := func() []paletteRow {
+		p.query.Get()
+		p.ver.Get()
+		out := make([]paletteRow, len(p.shown))
+		for i, it := range p.shown {
+			out[i] = paletteRow{idx: i, item: it}
+		}
+		return out
 	}
-	ui.List(c, &p.list, len(p.shown), func(i int) {
-		it := p.shown[i]
-		row := ui.Row(c).Padding(7, 14).Gap(10)
+	list := ui.List(rows, func(r paletteRow) int { return r.idx }, func(r paletteRow, _ ui.ListRow) {
+		it := r.item
+		row := ui.Row().Style(style.Padding(7, 14), style.Gap(10))
 		row.Children(func() {
-			col := pal.Muted
 			switch {
 			case it.conn != nil:
-				widgets.ConnBadge(c, it.conn, c.Theme().Background)
+				cn := it.conn
+				widgets.ConnBadge(cn, func() connection.Status {
+					a.TrackConn(cn)
+					return cn.Status
+				}, style.Palette.Background)
 			case it.engine != "":
-				widgets.EngineBadge(c, it.engine, true)
+				widgets.EngineBadge(it.engine, true)
 			case it.icon != nil:
-				ui.Icon(c, it.icon).FontSize(widgets.IconMedium).TextColor(col)
+				ui.Icon(it.icon).Style(style.FontSize(widgets.IconMedium), style.TextColor(widgets.MutedColor()))
 			}
-			ui.Text(c, it.title).SingleLine().Shrink(1)
-			ui.Text(c, it.detail).FontSize(widgets.TextSmall).TextColor(col).SingleLine().Grow(1).Shrink(1)
+			ui.Text(it.title).Style(style.SingleLine(true), style.Shrink(1))
+			ui.Text(it.detail).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Grow(1), style.Shrink(1))
 			if k := cmp.Or(keymap.First(it.key), it.keys); k != "" {
-				widgets.Keycap(c, k)
+				widgets.Keycap(k)
 			}
 			// Commands are most of the list: only the other kinds say
 			// what they are.
 			if it.group != "Command" {
-				ui.Text(c, it.group).FontSize(widgets.TextMeta).TextColor(col)
+				ui.Text(it.group).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
 			}
 		})
-		if row.Clicked() {
-			run(i)
-		}
-	}).MaxHeight(380).Padding(6).Children(func() {
-		switch {
-		case p.message != "":
-			ui.Row(c).Padding(8).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, widgets.IconInfo).FontSize(widgets.IconMedium).TextColor(pal.Muted)
-				ui.Text(c, p.message).TextColor(pal.Muted).Shrink(1)
-			})
-		case len(p.shown) == 0:
-			ui.Text(c, "Nothing matches.").TextColor(pal.Muted).Padding(8)
-		}
+		row.OnClick(func() {
+			run(r.idx)
+		})
+	}).Select(p.index).OnActivate(func(r paletteRow) {
+		run(r.idx)
+	}).Style(style.MaxHeight(380), style.Padding(6))
+	list.Children(func() {
+		ui.DynamicOn(func() struct {
+			msg   string
+			empty bool
+		} {
+			p.query.Get()
+			p.ver.Get()
+			return struct {
+				msg   string
+				empty bool
+			}{p.message, len(p.shown) == 0}
+		}, func(st struct {
+			msg   string
+			empty bool
+		}) {
+			switch {
+			case st.msg != "":
+				ui.Row().Style(style.Padding(8), style.Gap(8), style.Align(style.Center)).Children(func() {
+					ui.Icon(widgets.IconInfo).Style(style.FontSize(widgets.IconMedium), style.TextColor(widgets.MutedColor()))
+					ui.Text(st.msg).Style(style.TextColor(widgets.MutedColor()), style.Shrink(1))
+				})
+			case st.empty:
+				ui.Text("Nothing matches.").Style(style.TextColor(widgets.MutedColor()), style.Padding(8))
+			}
+		})
 	})
+	return list
 }

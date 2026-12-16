@@ -10,8 +10,6 @@ import (
 	"dgopher/internal/ui/modelview"
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // followTab has the navigator show what the tab in front shows, as that
@@ -25,6 +23,7 @@ func (a *App) followTab() {
 	a.nav.revealNode(nil)
 	if n, ok := a.tabNode(t); ok {
 		a.nav.revealNode(&n)
+		a.bumpReveal()
 	}
 }
 
@@ -122,27 +121,20 @@ func (a *App) openToReveal() {
 	}
 }
 
-// chooseRevealed chooses the node to reveal once the tree drawn holds it,
-// which shows chosen in the next frame, asked at once.
-func (a *App) chooseRevealed(c *ui.Context) {
+// chooseRevealed chooses the node to reveal once the tree drawn holds it.
+func (a *App) chooseRevealed() {
 	target := a.nav.reveal
 	if target == nil {
 		return
 	}
 	pane := a.nav.paneOf(*target)
-	for i := range pane.tree.Rows() {
-		if pane.tree.Item(i) == *target {
-			*pane.row = i
-			pane.tree.List.ScrollIntoView(i)
-			// Its pane is the one worked in, unless the other has the keys.
-			a.nav.inFiles = inFilesPane(*target)
-			a.nav.reveal = nil
-			if open := a.nav.openRevealed; open != nil && *open == *target {
-				a.nav.openRevealed = nil
-				a.activate(*target)
-			}
-			c.Invalidate()
-			return
+	if pane.selectNode(*target) {
+		// Its pane is the one worked in, unless the other has the keys.
+		a.nav.inFiles = inFilesPane(*target)
+		a.nav.reveal = nil
+		if open := a.nav.openRevealed; open != nil && *open == *target {
+			a.nav.openRevealed = nil
+			a.activate(*target)
 		}
 	}
 }

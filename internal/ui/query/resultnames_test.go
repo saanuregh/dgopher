@@ -44,6 +44,7 @@ func TestResultTabsSayWhatRan(t *testing.T) {
 
 	r := q.results[len(q.results)-1]
 	r.pinned = true
+	q.bumpResults()
 	tt.Frame()
 	if _, ok := tt.Find("orders 2, pinned"); !ok || tt.HasText("orders 2 (pinned)") {
 		t.Errorf("pinned: %q", tt.Texts())

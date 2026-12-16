@@ -95,11 +95,11 @@ The SQL editor's tests wrap it in `fakeQueryHost`
 editor:
 
 ```go
-func openEditor(t *testing.T, cfg db.Config, w, h int, text string) (*fakeQueryHost, *ui.Tester, *connection.Conn, *Tab) {
+func openEditor(t *testing.T, cfg db.Config, w, h float32, text string) (*fakeQueryHost, *ui.Tester, *connection.Conn, *Tab) {
 	t.Helper()
 	a := newFakeQueryHost(t)
 	cn := a.AddConn(cfg)
-	tt := ui.NewTester(a.view, w, h)
+	tt := testutil.NewTester(t, a.view, w, h)
 	return a, tt, cn, newEditor(t, a, tt, cn, text)
 }
 ```
@@ -125,7 +125,9 @@ func TestRunsStatementAtCaretAcrossBlankLines(t *testing.T) {
 - **Checking text:** `tt.Texts()`, `testutil.HasTextContaining` and
   `testutil.Settled`.
 - **App-level tests** in `internal/app` build a real `App` with
-  `newBareApp(t)` and draw it with `ui.NewTester(a.windowView(a.main), w, h)`.
+  `newBareApp(t)` and draw it with `testutil.NewTester(t, a.viewMain, w, h)`
+  (which calls `ui.TakeTurn(t)`, closes the tester on cleanup, and asserts
+  zero MyGo 1.0 reactivity diagnostics).
 
 ## Integration tests
 

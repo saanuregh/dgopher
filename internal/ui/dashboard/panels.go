@@ -7,35 +7,36 @@ import (
 	"strings"
 
 	"dgopher/internal/db"
+	"dgopher/internal/keymap"
 	"dgopher/internal/settings"
 	"dgopher/internal/ui/chart"
 	"dgopher/internal/ui/widgets"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // chartView charts a panel's result; its chart's settings, changed while
 // the dashboard is edited, are kept.
-func (t *Tab) chartView(c *ui.Context, p *Panel, s *panelState) {
-	if !s.applied {
-		if p.Chart != nil {
-			s.chart.Use(*p.Chart, s.src)
-		}
-		s.applied, s.shown = true, s.chart.Settings(s.src)
-	}
-	if len(s.src.Rows) == 0 {
-		ui.Text(c, "No rows.").FontSize(widgets.TextBody).TextColor(widgets.PaletteOf(c).Muted).Padding(10)
+func (t *Tab) chartView(s *panelState, src *chart.Source) {
+	if len(src.Rows) == 0 {
+		ui.Text("No rows.").Style(style.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()), style.Padding(10))
 		return
 	}
-	if !t.editing {
-		chart.Plot(c, &s.chart, s.src)
-		return
-	}
-	chart.Controls(c, &s.chart, s.src)
-	chart.Plot(c, &s.chart, s.src)
-	if now := s.chart.Settings(s.src); !chartSettingsEqual(s.shown, now) {
-		p.Chart, s.shown = &now, now
-		t.save()
-	}
+	ui.Show(t.editing, func() {
+		chart.Controls(&s.chart, src)
+		ui.WatchFunc(func() chart.Settings {
+			return s.chart.Settings(src)
+		}, func(now, _ chart.Settings) {
+			if !chartSettingsEqual(s.shown, now) {
+				if p := t.panelOf(s); p != nil {
+					saved := now
+					p.Chart, s.shown = &saved, now
+					t.save()
+				}
+			}
+		}, chartSettingsEqual)
+	})
+	chart.Plot(&s.chart, src)
 }
 
 func chartSettingsEqual(a, b chart.Settings) bool {
@@ -43,39 +44,46 @@ func chartSettingsEqual(a, b chart.Settings) bool {
 }
 
 // tableView lists a panel's rows.
-func tableView(c *ui.Context, s *panelState) {
+func tableView(src *chart.Source) {
 	// Read rather than edited: numbers on the right, grouped, so their
 	// sizes compare down a column, as a report's.
-	cols := make([]ui.TableColumn, len(s.src.Cols))
-	numeric := make([]bool, len(s.src.Cols))
-	for i, col := range s.src.Cols {
+	cols := make([]ui.TableColumn, len(src.Cols))
+	numeric := make([]bool, len(src.Cols))
+	for i, col := range src.Cols {
 		cols[i] = ui.TableColumn{Title: col.Name}
-		for _, r := range s.src.Rows {
+		for _, r := range src.Rows {
 			if r[i] != nil {
 				numeric[i] = db.IsNumeric(r[i])
 				break
 			}
 		}
 		if numeric[i] {
-			cols[i].Align, cols[i].Width = ui.End, 110 // by its label, not across the panel
+			cols[i].Align, cols[i].Width = style.End, 110 // by its label, not across the panel
 		}
 	}
-	pal := widgets.PaletteOf(c)
-	ui.Table(c, &s.list, cols, len(s.src.Rows), func(row, col int) {
-		v := s.src.Rows[row][col]
+	rows := make([]int, len(src.Rows))
+	for i := range rows {
+		rows[i] = i
+	}
+	c := ui.Current()
+	nullColor := func() style.Color { return widgets.PaletteFor(c).Null }
+	tb := ui.Table(rows, func(i int) int { return i }, cols, func(row, col int) {
+		v := src.Rows[row][col]
 		switch {
 		case v == nil:
-			ui.Text(c, "NULL").FontSize(widgets.TextBody).Italic().TextColor(pal.Null).SingleLine()
+			ui.Text("NULL").Style(style.FontSize(widgets.TextBody), style.Italic(true), style.TextColor(nullColor), style.SingleLine(true))
 		case numeric[col] && db.IsNumeric(v):
 			text := db.Display(v)
-			if groupable(s.src.Cols[col].Name) {
+			if groupable(src.Cols[col].Name) {
 				text = settings.ReadableNumber(text)
 			}
-			ui.Text(c, text).FontSize(widgets.TextBody).FontFeatures("tnum").SingleLine()
+			ui.Text(text).Style(style.FontSize(widgets.TextBody), style.FontFeatures("tnum"), style.SingleLine(true))
 		default:
-			ui.Text(c, widgets.OneLine(db.Display(v), 200)).FontSize(widgets.TextBody).SingleLine()
+			ui.Text(widgets.OneLine(db.Display(v), 200)).Style(style.FontSize(widgets.TextBody), style.SingleLine(true))
 		}
-	}).Grow(1).Label("Panel rows").FontSize(widgets.TextSmall)
+	})
+	tb.Style(style.Grow(1), style.FontSize(widgets.TextSmall)).Label("Panel rows")
+	keymap.InterceptPending(tb.Rows.Element)
 }
 
 // groupable reports whether a column's numbers read better grouped by
@@ -94,27 +102,51 @@ func groupable(column string) bool {
 }
 
 // valueView shows a panel's first value, large, under its column's name.
-func valueView(c *ui.Context, s *panelState) {
-	pal := widgets.PaletteOf(c)
-	ui.Column(c).Grow(1).Center().Gap(4).Children(func() {
-		if len(s.src.Rows) == 0 || len(s.src.Cols) == 0 {
-			ui.Text(c, "No rows.").TextColor(pal.Muted)
-			return
+func valueView(s *panelState) {
+	ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Gap(4)).Children(func() {
+		hasValue := func() bool {
+			src := s.src.Get()
+			return src != nil && len(src.Rows) > 0 && len(src.Cols) > 0
 		}
-		v := s.src.Rows[0][0]
-		text := "NULL"
-		if v != nil {
-			text = db.Display(v)
-			if f, err := strconv.ParseFloat(text, 64); err == nil && !math.IsInf(f, 0) && !math.IsNaN(f) {
-				text = strconv.FormatFloat(f, 'f', -1, 64)
-				if groupable(s.src.Cols[0].Name) {
-					text = settings.ReadableNumber(text)
+		ui.Show(hasValue, func() {
+			// A refresh rolls the digits that changed, which says what moved.
+			ui.Text(func() string {
+				src := s.src.Get()
+				if src == nil || len(src.Rows) == 0 || len(src.Cols) == 0 {
+					return ""
 				}
+				return formatSingleValue(src)
+			}).Style(
+				style.FontSize(widgets.TextDisplay),
+				style.FontWeight(600),
+				style.LetterSpacing(-0.5),
+				style.FontFeatures("tnum"),
+				style.SingleLine(true),
+			).ContentTransition(ui.ContentTransition{Numeric: true})
+			ui.Text(func() string {
+				src := s.src.Get()
+				if src == nil || len(src.Cols) == 0 {
+					return ""
+				}
+				return src.Cols[0].Name
+			}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+		}, func() {
+			ui.Text("No rows.").Style(style.TextColor(widgets.MutedColor()))
+		})
+	})
+}
+
+func formatSingleValue(src *chart.Source) string {
+	v := src.Rows[0][0]
+	text := "NULL"
+	if v != nil {
+		text = db.Display(v)
+		if f, err := strconv.ParseFloat(text, 64); err == nil && !math.IsInf(f, 0) && !math.IsNaN(f) {
+			text = strconv.FormatFloat(f, 'f', -1, 64)
+			if groupable(src.Cols[0].Name) {
+				text = settings.ReadableNumber(text)
 			}
 		}
-		// A refresh rolls the digits that changed, which says what moved.
-		ui.Text(c, widgets.OneLine(text, 40)).FontSize(widgets.TextDisplay).FontWeight(600).LetterSpacing(-0.5).FontFeatures("tnum").SingleLine().
-			ContentTransition(ui.ContentTransition{Numeric: true})
-		ui.Text(c, s.src.Cols[0].Name).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-	})
+	}
+	return widgets.OneLine(text, 40)
 }

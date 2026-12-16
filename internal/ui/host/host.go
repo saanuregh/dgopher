@@ -20,8 +20,15 @@ import (
 )
 
 // FocusTarget is where a key asked the keyboard focus to go. The view that
-// holds that place takes it, and sets it back to FocusNone once it has it.
+// holds that place takes it via OnFocusTarget and clears the request.
 type FocusTarget string
+
+// FocusReq is a pending keyboard focus request, numbered so each request is
+// distinct even when asking for the same target twice in a row.
+type FocusReq struct {
+	Target FocusTarget
+	Seq    uint64
+}
 
 const (
 	FocusNone FocusTarget = ""
@@ -52,10 +59,11 @@ type Base interface {
 	SaveSettings()
 	// Layout is the windows' layout, which the app keeps as it changes.
 	Layout() *widgets.Layout
-	// ZoomInput gives the app input over a view that takes its own, as
-	// an editor or a grid: a pinch, or scrolling with ⌘ held, zooms the
-	// window. It reports whether ev was one, which the view then leaves.
-	ZoomInput(ev ui.InputEvent) bool
+	// ZoomPinch zooms the window from a pinch gesture.
+	ZoomPinch(ev ui.Pinch)
+	// ZoomScroll zooms the window from scrolling with ⌘ held, and reports
+	// whether ev was a zoom gesture, which the view then leaves.
+	ZoomScroll(ev ui.ScrollEvent) bool
 	ShowError(title, message string)
 	// ShowReport shows an error with its hint and actions.
 	ShowReport(r widgets.ErrorReport)
@@ -66,11 +74,19 @@ type Base interface {
 	Notify(n Notice)
 	WriteClipboard(text string)
 	ReadClipboard() string
-	// Now is the time the current frame started.
+	// Now is the UI clock's current time.
 	Now() time.Time
-	// FocusWant is where a key asked the keyboard focus to go; the view
-	// holding that place takes it and clears it.
-	FocusWant() *FocusTarget
+	// RequestFocus asks the view holding target to take keyboard focus.
+	RequestFocus(target FocusTarget)
+	// FocusRequest returns the pending focus request reactively.
+	FocusRequest() FocusReq
+	// ClearFocus clears the pending focus request when its sequence still
+	// matches seq.
+	ClearFocus(seq uint64)
+	// TrackConn subscribes the running reactive binding, memo, or Watch to
+	// live state changes on cn (status, errors, and catalog) and returns its
+	// change version; returns 0 for nil or untracked connections.
+	TrackConn(cn *connection.Conn) uint64
 	Connect(cn *connection.Conn, then func())
 	AddTab(t widgets.Tab)
 	// ReplaceTab puts next in the place of old, which closes.
@@ -97,6 +113,35 @@ type Base interface {
 	// connection list title, which says what the work does and what
 	// stopping it loses, and stop it with cancel.
 	StartJob(cn *connection.Conn, title string, cancel context.CancelFunc) (finish func())
+}
+
+// AttachZoom wires pinch and ⌘-scroll zoom gestures on el to a.
+func AttachZoom(a Base, el ui.Element) {
+	el.OnPinch(a.ZoomPinch)
+	el.OnScroll(a.ZoomScroll)
+}
+
+// OnFocusTarget watches h.FocusRequest() and invokes focus when a non-zero
+// request targets target. When focus returns true, OnFocusTarget clears
+// that request so no other view consumes it.
+func OnFocusTarget(h Base, target FocusTarget, focus func() bool) {
+	ui.Watch(h.FocusRequest, func(req, _ FocusReq) {
+		if req.Seq != 0 && req.Target == target && focus() {
+			h.ClearFocus(req.Seq)
+		}
+	})
+}
+
+// ConnStatus returns a reactive getter of cn's status for widgets.ConnDot,
+// widgets.ConnBadge, and widgets.ConnState.
+func ConnStatus(a Base, cn *connection.Conn) func() connection.Status {
+	return func() connection.Status {
+		a.TrackConn(cn)
+		if cn == nil {
+			return connection.StatusIdle
+		}
+		return cn.Status
+	}
 }
 
 // FileDialog runs the system's file dialogs for a, with a panic of their
@@ -135,6 +180,7 @@ type PendingRequest struct {
 
 // TB is what the test hosts need of a test: testing.TB's methods.
 type TB interface {
+	Name() string
 	Helper()
 	TempDir() string
 	Error(args ...any)

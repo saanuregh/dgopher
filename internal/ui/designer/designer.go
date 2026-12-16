@@ -14,6 +14,7 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -48,45 +49,79 @@ type Designer struct {
 	// save keeps the design in a model, nil when it is applied to a
 	// database.
 	save func(db.TableDesign) error
-	// was is the design read, nil for a new table; first is what the
-	// form started from.
+	// was is the design read, nil for a new table; base keeps immutable
+	// table metadata (Schema, PrimaryKeyName, engine-private fields);
+	// first is what the form started from.
 	was   *db.TableDesign
-	first db.TableDesign
-	now   db.TableDesign
+	base  db.TableDesign
+	first *ui.Signal[db.TableDesign]
 
-	section                  int
-	cols, indexes, fks, chks widgets.RowKeys
-	// actions are the labels the action selects of new foreign keys show,
-	// by row key: a select writes its choice where it was given.
-	actions  map[int]*[2]string
-	applying bool
+	name, comment *ui.Signal[string]
+	cols          *ui.Signal[[]*columnRow]
+	indexes       *ui.Signal[[]*indexRow]
+	fks           *ui.Signal[[]*fkRow]
+	chks          *ui.Signal[[]*checkRow]
+	nextID        int
+
+	section  *ui.Signal[int]
+	applying *ui.Signal[bool]
 	cancel   func()
 	// applied hears the design made, on the main thread.
 	applied func(db.TableDesign)
 }
 
+func newDesigner(a host.Base, cn *connection.Conn, database string, e db.Engine, was *db.TableDesign, start db.TableDesign, tables func() []string, columns func(table string) []string, save func(db.TableDesign) error, applied func(db.TableDesign)) *Designer {
+	base := CloneDesign(start)
+	base.Columns, base.Indexes, base.ForeignKeys, base.Checks = nil, nil, nil, nil
+	d := &Designer{
+		a:        a,
+		conn:     cn,
+		database: database,
+		engine:   e,
+		tables:   tables,
+		columns:  columns,
+		save:     save,
+		was:      was,
+		base:     base,
+		first:    ui.NewSignalFunc(CloneDesign(start), func(a, b db.TableDesign) bool { return reflect.DeepEqual(a, b) }),
+		name:     ui.NewSignal(""),
+		comment:  ui.NewSignal(""),
+		cols:     ui.NewSignalFunc([]*columnRow(nil), slices.Equal),
+		indexes:  ui.NewSignalFunc([]*indexRow(nil), slices.Equal),
+		fks:      ui.NewSignalFunc([]*fkRow(nil), slices.Equal),
+		chks:     ui.NewSignalFunc([]*checkRow(nil), slices.Equal),
+		section:  ui.NewSignal(designColumns),
+		applying: ui.NewSignal(false),
+		applied:  applied,
+	}
+	d.load(start)
+	d.first.Set(ui.Untrack(d.design))
+	return d
+}
+
 // New opens the table form for a database table, new (was == nil) or
 // existing (was != nil).
 func New(a host.Base, cn *connection.Conn, database string, was *db.TableDesign, start db.TableDesign, applied func(db.TableDesign)) *Designer {
-	d := &Designer{a: a, conn: cn, database: database, engine: cn.Config.Engine, was: was, first: CloneDesign(start), applied: applied}
-	d.tables = func() []string {
+	schema := start.Schema
+	tables := func() []string {
+		a.TrackConn(cn)
 		var out []string
-		for _, o := range cn.Objects[connection.SchemaKey{Database: database, Schema: d.now.Schema}] {
+		for _, o := range cn.Objects[connection.SchemaKey{Database: database, Schema: schema}] {
 			if o.Kind == db.KindTable {
 				out = append(out, o.Name)
 			}
 		}
 		return out
 	}
-	d.columns = func(table string) []string {
+	columns := func(table string) []string {
+		a.TrackConn(cn)
 		var out []string
-		for _, col := range cn.Columns[connection.ObjectKey{Database: database, Schema: d.now.Schema, Name: table}] {
+		for _, col := range cn.Columns[connection.ObjectKey{Database: database, Schema: schema, Name: table}] {
 			out = append(out, col.Name)
 		}
 		return out
 	}
-	d.discard()
-	return d
+	return newDesigner(a, cn, database, cn.Config.Engine, was, start, tables, columns, nil, applied)
 }
 
 // TableForm is the table form for a table of a data model.
@@ -101,24 +136,16 @@ func NewModelTableForm(a host.Base, e db.Engine, t db.TableDesign, tables func()
 	for i := range t.Indexes {
 		t.Indexes[i].Read = t.Indexes[i].Definition != ""
 	}
-	d := &Designer{a: a, engine: e, tables: tables, columns: columns, save: save, first: t}
-	d.discard()
-	return &TableForm{d}
+	return &TableForm{newDesigner(a, nil, "", e, nil, t, tables, columns, save, nil)}
 }
 
 // Changed reports whether the form holds what the model does not.
 func (f *TableForm) Changed() bool { return f.d.Changed() }
 
-func (f *TableForm) View(c *ui.Context) { f.d.View(c) }
+func (f *TableForm) View() { f.d.View() }
 
 // discard puts the form back as it started.
-func (d *Designer) discard() {
-	start := d.first
-	d.now = CloneDesign(start)
-	d.actions = map[int]*[2]string{}
-	d.cols, d.indexes = widgets.NewRowKeys(len(start.Columns)), widgets.NewRowKeys(len(start.Indexes))
-	d.fks, d.chks = widgets.NewRowKeys(len(start.ForeignKeys)), widgets.NewRowKeys(len(start.Checks))
-}
+func (d *Designer) discard() { d.load(d.first.Peek()) }
 
 // CloneDesign copies a design, so that changing one leaves the other.
 func CloneDesign(t db.TableDesign) db.TableDesign {
@@ -137,7 +164,7 @@ func CloneDesign(t db.TableDesign) db.TableDesign {
 }
 
 // Changed reports whether the form holds what it did not start from.
-func (d *Designer) Changed() bool { return !reflect.DeepEqual(d.first, d.now) }
+func (d *Designer) Changed() bool { return !reflect.DeepEqual(d.first.Get(), d.design()) }
 
 // Cancel stops an in-flight apply, if any.
 func (d *Designer) Cancel() {
@@ -148,11 +175,15 @@ func (d *Designer) Cancel() {
 
 // change is the statements making the design.
 func (d *Designer) change() (db.SchemaChange, error) {
+	return d.changeOf(d.design())
+}
+
+func (d *Designer) changeOf(now db.TableDesign) (db.SchemaChange, error) {
 	dialect := db.DialectOf(d.engine)
 	if d.was == nil {
-		return db.NewTableChange(dialect, d.now)
+		return db.NewTableChange(dialect, now)
 	}
-	return db.AlterTableChange(dialect, *d.was, d.now)
+	return db.AlterTableChange(dialect, *d.was, now)
 }
 
 // fixed says why an engine cannot change keys or checks of a table it
@@ -168,100 +199,161 @@ func (d *Designer) fixed() string {
 }
 
 func (d *Designer) apply() {
-	ch, err := d.change()
+	now := ui.Untrack(d.design)
+	ch, err := d.changeOf(now)
 	if err != nil || len(ch.Steps) == 0 {
 		return
 	}
 	if d.save != nil {
-		if err := d.save(d.now); err != nil {
+		if err := d.save(now); err != nil {
 			d.a.ShowReport(widgets.ErrorReportOf("Could not save the model", err))
 			return
 		}
-		d.first = CloneDesign(d.now)
+		d.first.Set(CloneDesign(now))
 		return
 	}
-	verb, title := "change", "Change table "+d.now.Name+"?"
+	verb, title := "change", "Change table "+now.Name+"?"
 	if d.was == nil {
-		verb, title = "create", "Create table "+d.now.Name+"?"
+		verb, title = "create", "Create table "+now.Name+"?"
 	}
 	host.ApplyChange(d.a, d.conn, d.database, title, ch, "Review the statements before they run.",
-		func(cancel func()) { d.applying, d.cancel = true, cancel },
+		func(cancel func()) { d.applying.Set(true); d.cancel = cancel },
 		func(err error) {
-			d.applying, d.cancel = false, nil
+			d.applying.Set(false)
+			d.cancel = nil
 			if err != nil {
-				d.a.ShowReport(widgets.ErrorReportOf("Could not "+verb+" "+d.now.Name, err))
+				d.a.ShowReport(widgets.ErrorReportOf("Could not "+verb+" "+now.Name, err))
 				return
 			}
 			d.conn.ForgetCatalog()
-			d.applied(d.now)
+			d.applied(now)
 		})
 }
 
-func (d *Designer) View(c *ui.Context) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
+type footerStatus struct {
+	changed bool
+	steps   int
+	stmts   int
+	errText string
+}
+
+type statusKind uint8
+
+const (
+	statusNone statusKind = iota
+	statusApplying
+	statusError
+	statusCount
+)
+
+func (d *Designer) View() {
 	r, ok := db.SQL(d.engine)
 	keepsComments, hasIndexes := !ok || r.HasComments(), !ok || r.HasSecondaryIndexes()
-	ui.Column(c).Grow(1).Children(func() {
-		widgets.Bar(c, "Table design", func() {
-			name := ui.TextInput(c, &d.now.Name).Placeholder("table name").Label("Table name").Font(widgets.MonoFont).Width(240)
+	ui.Column().Style(s.Grow(1)).Children(func() {
+		widgets.Bar("Table design", func() {
+			name := ui.TextInput(d.name).Placeholder("table name").Label("Table name").Style(s.Font(widgets.MonoFont), s.Width(240))
 			if d.was == nil {
 				name.AutoFocus()
 			}
 			if keepsComments {
-				ui.TextInput(c, &d.now.Comment).Placeholder("comment").Label("Table comment").Grow(1)
+				ui.TextInput(d.comment).Placeholder("comment").Label("Table comment").Style(s.Grow(1))
 			} else {
-				ui.Spacer(c)
+				ui.Spacer()
 			}
 			if hasIndexes {
-				ui.Segmented(c, &d.section, "Columns", "Indexes", "Foreign Keys", "Checks").Label("Section")
+				ui.Segmented(d.section, "Columns", "Indexes", "Foreign Keys", "Checks").Label("Section")
 			}
 		})
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(12, 16).Gap(8).Children(func() {
-				switch d.section {
-				case designColumns:
-					d.columnsView(c)
-				case designIndexes:
-					d.indexesView(c)
-				case designKeys:
-					d.keysView(c)
-				case designChecks:
-					d.checksView(c)
-				}
+		ui.ScrollView().Style(s.Grow(1)).Children(func() {
+			ui.Column().Style(s.Padding(12, 16), s.Gap(8)).Children(func() {
+				ui.DynamicOn(d.section.Get, func(sec int) {
+					switch sec {
+					case designColumns:
+						d.columnsView()
+					case designIndexes:
+						d.indexesView()
+					case designKeys:
+						d.keysView()
+					case designChecks:
+						d.checksView()
+					}
+				})
 			})
 		})
+		d.footerView()
+	})
+}
+
+func (d *Designer) footerView() {
+	status := ui.NewMemo(func() footerStatus {
 		ch, err := d.change()
-		ui.Row(c).Padding(widgets.PadSectionY, widgets.PadSectionX).Gap(10).BorderWidth(1, 0, 0, 0).BorderColor(th.Border).Children(func() {
-			switch {
-			case d.applying:
-				widgets.Appear(ui.Text(c.Key("applying"), "Applying…").TextColor(pal.Muted))
-			case err != nil && d.Changed():
-				ui.Icon(c, widgets.IconAlert).TextColor(th.Danger).FontSize(widgets.IconMedium)
-				ui.Text(c, widgets.Sentence(err.Error())).TextColor(th.Danger).FontSize(widgets.TextBody).Shrink(1)
-			case len(ch.Steps) > 0 && d.save == nil:
-				ui.Text(c, fmt.Sprintf("%d statement%s to run", len(ch.Statements()), widgets.Plural(len(ch.Statements())))).
-					FontSize(widgets.TextBody).TextColor(pal.Muted)
+		st := footerStatus{
+			changed: d.Changed(),
+			steps:   len(ch.Steps),
+			stmts:   len(ch.Statements()),
+		}
+		if err != nil {
+			st.errText = err.Error()
+		}
+		return st
+	})
+	kind := func() statusKind {
+		if d.applying.Get() {
+			return statusApplying
+		}
+		st := status.Get()
+		switch {
+		case st.errText != "" && st.changed:
+			return statusError
+		case st.steps > 0 && d.save == nil:
+			return statusCount
+		default:
+			return statusNone
+		}
+	}
+	ui.Row().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(10), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+		ui.DynamicOn(kind, func(k statusKind) {
+			switch k {
+			case statusApplying:
+				widgets.Appear(ui.Text("Applying…").Style(s.TextColor(widgets.MutedColor())))
+			case statusError:
+				ui.Icon(widgets.IconAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(widgets.IconMedium))
+				ui.Text(func() string { return widgets.Sentence(status.Get().errText) }).
+					Style(s.TextColor(s.Palette.Danger), s.FontSize(widgets.TextBody), s.Shrink(1))
+			case statusCount:
+				ui.Text(func() string {
+					n := status.Get().stmts
+					return fmt.Sprintf("%d statement%s to run", n, widgets.Plural(n))
+				}).Style(s.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor()))
 			}
-			ui.Spacer(c)
-			if d.applying {
-				if widgets.Appear(ui.Button(c.Key("cancel"), "Cancel")).Clicked() && d.cancel != nil {
-					d.cancel()
-				}
-				return
-			}
-			if (d.was != nil || d.save != nil) && widgets.Clicked(widgets.Appear(ui.Button(c.Key("discard"), "Discard Changes")), widgets.When(!d.Changed(), "Nothing has changed")) {
-				d.discard()
+		})
+		ui.Spacer()
+		ui.Show(d.applying.Get, func() {
+			widgets.Appear(ui.Button("Cancel")).OnClick(d.Cancel)
+		}, func() {
+			if d.was != nil || d.save != nil {
+				widgets.OnClick(
+					widgets.Appear(ui.Button("Discard Changes")),
+					func() string { return widgets.When(!status.Get().changed, "Nothing has changed") },
+					d.discard,
+				)
 			}
 			if d.save != nil {
-				if widgets.Clicked(widgets.Appear(ui.PrimaryButton(c.Key("main"), "Save to Model")), cmp.Or(widgets.WhyNot(err), widgets.When(!d.Changed(), "Nothing has changed"))) {
-					d.apply()
-				}
+				widgets.OnClick(
+					widgets.Appear(ui.PrimaryButton("Save to Model")),
+					func() string {
+						st := status.Get()
+						return cmp.Or(widgets.FirstLine(st.errText), widgets.When(!st.changed, "Nothing has changed"))
+					},
+					d.apply,
+				)
 				return
 			}
-			if widgets.Clicked(widgets.Appear(ui.PrimaryButton(c.Key("main"), "Review SQL…")).Tooltip("See the statements, then apply them"), cmp.Or(widgets.WhyNot(err), widgets.When(len(ch.Steps) == 0, "Nothing has changed"))) {
-				d.apply()
+			why := func() string {
+				st := status.Get()
+				return cmp.Or(widgets.FirstLine(st.errText), widgets.When(st.steps == 0, "Nothing has changed"))
 			}
+			widgets.OnClickTip(widgets.Appear(ui.PrimaryButton("Review SQL…")), "See the statements, then apply them", why, d.apply)
 		})
 	})
 }
@@ -299,8 +391,8 @@ func FirstColumn(e db.Engine) db.ColumnDesign {
 }
 
 func (t *TableDesignTab) Title() string {
-	if t.design.now.Name != "" {
-		return t.design.now.Name + " (new)"
+	if name := t.design.name.Get(); name != "" {
+		return name + " (new)"
 	}
 	return "New table"
 }
@@ -316,4 +408,4 @@ func (t *TableDesignTab) CloseReason() string {
 
 func (t *TableDesignTab) Close() { t.design.Cancel() }
 
-func (t *TableDesignTab) View(c *ui.Context) { t.design.View(c) }
+func (t *TableDesignTab) View() { t.design.View() }

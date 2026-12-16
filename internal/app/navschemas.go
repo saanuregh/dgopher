@@ -9,6 +9,7 @@ import (
 	"dgopher/internal/project"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -75,10 +76,16 @@ func (a *App) showSchemas(cn *connection.Conn, database string, schemas []string
 		choices[key] = slices.Clone(schemas)
 	}
 	if cn.Project.Local == nil {
+		if a.nav.schemasVer != nil {
+			a.nav.schemasVer.Set(a.nav.schemasVer.Peek() + 1)
+		}
 		return nil // kept for the session
 	}
 	if err := cn.Project.Local.SaveJSON(shownSchemasFile, choices); err != nil {
 		return fmt.Errorf("could not keep the schemas chosen: %w", err)
+	}
+	if a.nav.schemasVer != nil {
+		a.nav.schemasVer.Set(a.nav.schemasVer.Peek() + 1)
 	}
 	return nil
 }
@@ -95,84 +102,131 @@ func (a *App) schemaCount(cn *connection.Conn, database string) string {
 
 // schemaPicker is the dialog choosing the schemas to show.
 type schemaPicker struct {
-	open     bool
+	open     *ui.Signal[bool]
 	cn       *connection.Conn
 	database string
-	filter   string
-	ticked   map[string]bool
-	err      string
+	filter   *ui.Signal[string]
+	ticked   map[string]*ui.Signal[bool]
+	err      *ui.Signal[string]
 	dismiss  widgets.DismissGuard
 }
 
 // openSchemaPicker asks which schemas of a connection's database to show.
 func (a *App) openSchemaPicker(cn *connection.Conn, database string) {
-	p := &schemaPicker{open: true, cn: cn, database: database, ticked: map[string]bool{}}
+	shown := map[string]bool{}
 	for _, s := range a.shownSchemas(cn, database) {
-		p.ticked[s] = true
+		shown[s] = true
 	}
-	a.dialogSlots.schemaPicker = p
+	ticked := make(map[string]*ui.Signal[bool], len(cn.Schemas[database]))
+	for _, s := range cn.Schemas[database] {
+		ticked[s] = ui.NewSignal(shown[s])
+	}
+	p := &schemaPicker{
+		open:     ui.NewSignal(true),
+		cn:       cn,
+		database: database,
+		filter:   ui.NewSignal(""),
+		ticked:   ticked,
+		err:      ui.NewSignal(""),
+	}
+	a.dialogSlots.schemaPicker.Set(p)
 }
 
-func (p *schemaPicker) draw(a *App, c *ui.Context) bool {
-	pal := widgets.PaletteOf(c)
-	all := p.cn.Schemas[p.database]
-	var ticked []string
-	for _, s := range all {
-		if p.ticked[s] {
-			ticked = append(ticked, s)
+func (p *schemaPicker) tickedList(peek bool) []string {
+	var out []string
+	for _, s := range p.cn.Schemas[p.database] {
+		sig := p.ticked[s]
+		if sig == nil {
+			continue
+		}
+		on := false
+		if peek {
+			on = sig.Peek()
+		} else {
+			on = sig.Get()
+		}
+		if on {
+			out = append(out, s)
 		}
 	}
-	dlg := widgets.Modal(c, &p.open, widgets.DialogSmall, func() {
-		ui.Column(c).Gap(10).Children(func() {
-			widgets.DialogTitle(c, "Schemas of "+p.cn.Config.Name)
-			ui.Text(c, "The navigator and its filter show the schemas ticked. The others are untouched on the server: tick them here to see them again.").
-				FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				widgets.SearchBox(c, &p.filter, "Find a schema", 0).AutoFocus()
-				if ui.Button(c, "All").Clicked() {
+	return out
+}
+
+func (p *schemaPicker) view(a *App) *ui.Signal[bool] {
+	all := p.cn.Schemas[p.database]
+	widgets.Modal(p.open, widgets.DialogSmall, func() {
+		ui.Column().Style(style.Gap(10)).Children(func() {
+			widgets.DialogTitle("Schemas of " + p.cn.Config.Name)
+			ui.Text("The navigator and its filter show the schemas ticked. The others are untouched on the server: tick them here to see them again.").
+				Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				in := widgets.SearchBox(p.filter, "Find a schema", 0)
+				in.AutoFocus().Label("Find a schema")
+				ui.Button("All").OnClick(func() {
 					for _, s := range all {
-						p.ticked[s] = true
-					}
-				}
-				if ui.Button(c, "None").Clicked() {
-					clear(p.ticked)
-				}
-			})
-			needle := strings.ToLower(strings.TrimSpace(p.filter))
-			ui.Scroll(c).MaxHeight(320).Children(func() {
-				ui.Column(c).Gap(2).Children(func() {
-					for _, s := range all {
-						if needle != "" && !strings.Contains(strings.ToLower(s), needle) {
-							continue
+						if sig := p.ticked[s]; sig != nil {
+							sig.Set(true)
 						}
-						on := p.ticked[s]
-						if ui.Checkbox(c.Key("schema-"+s), &on, s).Changed() {
-							p.ticked[s] = on
+					}
+				})
+				ui.Button("None").OnClick(func() {
+					for _, s := range all {
+						if sig := p.ticked[s]; sig != nil {
+							sig.Set(false)
 						}
 					}
 				})
 			})
-			ui.Text(c, fmt.Sprintf("%d of %d ticked", len(ticked), len(all))).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			if p.err != "" {
-				widgets.FormError(c, p.err).Selectable()
-			}
-			ui.Row(c).Gap(8).Children(func() {
-				ui.Spacer(c)
-				if ui.Button(c, "Cancel").Clicked() {
-					p.open = false
+			matching := func() []string {
+				needle := strings.ToLower(strings.TrimSpace(p.filter.Get()))
+				if needle == "" {
+					return all
 				}
-				why := widgets.When(len(ticked) == 0, "Tick at least one schema")
-				if widgets.ActivatedUnless(c, ui.PrimaryButton(c, "Show"), why) {
-					if err := a.showSchemas(p.cn, p.database, ticked); err != nil {
-						p.err = err.Error()
-					} else {
-						p.open = false
+				var out []string
+				for _, s := range all {
+					if strings.Contains(strings.ToLower(s), needle) {
+						out = append(out, s)
 					}
 				}
+				return out
+			}
+			ui.ScrollView().Style(style.MaxHeight(320)).Children(func() {
+				ui.Column().Style(style.Gap(2)).Children(func() {
+					ui.For(matching, func(s string) string { return s }, func(s string) {
+						if sig := p.ticked[s]; sig != nil {
+							ui.Checkbox(sig, s).Key("schema-" + s)
+						}
+					})
+				})
+			})
+			ui.Text(func() string {
+				return fmt.Sprintf("%d of %d ticked", len(p.tickedList(false)), len(all))
+			}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			ui.DynamicOn(p.err.Get, func(e string) {
+				if e != "" {
+					widgets.FormError(e).Selectable()
+				}
+			})
+			ui.Row().Style(style.Gap(8)).Children(func() {
+				ui.Spacer()
+				ui.Button("Cancel").OnClick(func() {
+					p.dismiss.AllowClose()
+					p.open.Set(false)
+				})
+				widgets.ConfirmButton("Show", func() string {
+					return widgets.When(len(p.tickedList(false)) == 0, "Tick at least one schema")
+				}, func() {
+					if err := a.showSchemas(p.cn, p.database, p.tickedList(true)); err != nil {
+						p.err.Set(err.Error())
+					} else {
+						p.dismiss.AllowClose()
+						p.open.Set(false)
+					}
+				})
 			})
 		})
 	})
-	p.dismiss.Keep(c, dlg, &p.open, strings.Join(ticked, "\x00"), false)
+	p.dismiss.Keep(p.open, func() any { return strings.Join(p.tickedList(true), "\x00") }, nil)
 	return p.open
 }
 
@@ -181,14 +235,20 @@ func (*schemaPicker) onClose(*App) {}
 // schemaCountButton says on a connection's or a database's row how many
 // of its schemas show, once some are hidden, and opens the dialog that
 // chooses them: what is hidden is one press from being shown.
-func (a *App) schemaCountButton(c *ui.Context, cn *connection.Conn, database string) {
-	count := a.schemaCount(cn, database)
-	if count == "" {
-		return
-	}
-	b := widgets.Pill(c.Key("schemas-"+database), count, false).Padding(0, 5).Label("Schemas shown: " + count).
-		Tooltip("Showing " + count + " schemas: choose which")
-	if b.Clicked() {
-		a.openSchemaPicker(cn, database)
-	}
+func (a *App) schemaCountButton(cn *connection.Conn, database string) {
+	ui.DynamicOn(func() string {
+		a.TrackConn(cn)
+		a.nav.schemasVer.Get()
+		return a.schemaCount(cn, database)
+	}, func(count string) {
+		if count == "" {
+			return
+		}
+		widgets.Pill(count, false).Key("schemas-" + database).Style(style.Padding(0, 5)).
+			Label("Schemas shown: " + count).
+			Tooltip("Showing " + count + " schemas: choose which").
+			OnClick(func() {
+				a.openSchemaPicker(cn, database)
+			})
+	})
 }

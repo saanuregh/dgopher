@@ -19,7 +19,7 @@ import (
 func TestWindows(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	main := testutil.NewTester(a.windowView(a.main), 1000, 700)
+	main := testutil.NewTester(t, a.windowView(a.main), 1000, 700)
 	a.NewQueryTab(cn, "", "SELECT 1")
 	a.NewQueryTab(cn, "", "SELECT 2")
 	testutil.WaitFor(t, main, "the editors", func() bool { return a.main.tabs().Len() == 2 })
@@ -30,8 +30,8 @@ func TestWindows(t *testing.T) {
 		t.Fatalf("windows %d, main's tabs %d", len(a.windows), a.main.tabs().Len())
 	}
 	w := a.windows[1]
-	other := testutil.NewTester(a.windowView(w), 800, 600)
-	a.lastFocused = w
+	other := testutil.NewTester(t, a.windowView(w), 800, 600)
+	a.setFocusedWindow(w)
 	other.Frame()
 	if other.HasText("Projects") || !other.HasText(second.Title()) {
 		t.Fatalf("the other window shows %q", other.Texts())
@@ -43,10 +43,10 @@ func TestWindows(t *testing.T) {
 	if !other.HasText("Settings") || main.HasText("Customize Keyboard Shortcuts…") {
 		t.Fatal("the settings show in a window not used")
 	}
-	a.dialogSlots.settings = nil
+	a.dialogSlots.settings.Clear()
 
-	a.lastFocused = a.main
-	if !a.ActivateTab(func(t widgets.Tab) bool { return t == second }) || a.current != w || w.ActiveTab() != second {
+	a.setFocusedWindow(a.main)
+	if !a.ActivateTab(func(t widgets.Tab) bool { return t == second }) || a.focusedWindow() != w || w.ActiveTab() != second {
 		t.Fatal("the other window's tab did not come forward there")
 	}
 
@@ -71,13 +71,18 @@ func TestWindows(t *testing.T) {
 	}
 	first = w.tabs().At(0)
 
-	// Brought forward while another window draws, a tab stays in its
-	// window, and the window drawn stays the one drawn.
-	a.drawing, a.current = a.main, a.main
-	if !a.ActivateTab(func(t widgets.Tab) bool { return t == first }) || a.current != a.main {
-		t.Fatal("bringing a tab forward moved the window drawn")
+	// Brought forward while another window renders, a tab stays in its
+	// window and focuses it without disturbing the main window's view.
+	other2 := testutil.NewTester(t, a.windowView(w), 800, 600)
+	a.setFocusedWindow(a.main)
+	if !a.ActivateTab(func(t widgets.Tab) bool { return t == first }) || a.focusedWindow() != w || w.ActiveTab() != first || a.main.holds(first) {
+		t.Fatal("bringing a tab forward moved it out of its window")
 	}
-	a.drawing = nil
+	main.Frame()
+	other2.Frame()
+	if !main.HasText(second.Title()) || main.HasText(first.Title()) || !other2.HasText(first.Title()) {
+		t.Fatalf("after ActivateTab: main=%q other=%q", main.Texts(), other2.Texts())
+	}
 
 	a.closeConnection(cn)
 	main.Frame()
@@ -86,70 +91,71 @@ func TestWindows(t *testing.T) {
 	}
 }
 
-// Mid-frame calls to moveToWindow, reopenTab, splitTab, and SwitchConnection
-// must not leave a.current pointing away from a.drawing.
+// Multi-window calls to moveToWindow, reopenTab, splitTab, and SwitchConnection
+// keep each window rendering its own tabs and update focusedWindow cleanly.
 func TestWindowsMidFrameCurrentPreserved(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	main := testutil.NewTester(a.windowView(a.main), 1000, 700)
+	main := testutil.NewTester(t, a.windowView(a.main), 1000, 700)
 	a.NewQueryTab(cn, "", "SELECT 1")
 	a.NewQueryTab(cn, "", "SELECT 2")
 	a.NewQueryTab(cn, "", "SELECT 3")
 	testutil.WaitFor(t, main, "the editors", func() bool { return a.main.tabs().Len() == 3 })
 	t1, t2, t3 := a.main.tabs().At(0), a.main.tabs().At(1), a.main.tabs().At(2)
 
-	// moveToWindow mid-frame preserves a.current == a.drawing.
-	a.drawing, a.current = a.main, a.main
+	// moveToWindow moves t2 to a new window while main keeps rendering its own tabs.
+	a.setFocusedWindow(a.main)
 	a.moveToWindow(t2, nil)
-	if a.current != a.main {
-		t.Fatalf("moveToWindow mid-frame clobbered a.current: got %p, want main %p", a.current, a.main)
-	}
-	a.drawing = nil
 	w := a.windows[1]
+	other := testutil.NewTester(t, a.windowView(w), 800, 600)
+	main.Frame()
+	other.Frame()
+	if a.focusedWindow() != w || !main.HasText("Close "+t1.Title()) || main.HasText("Close "+t2.Title()) || !other.HasText("Close "+t2.Title()) {
+		t.Fatalf("moveToWindow: focused=%p (want %p), main=%q, other=%q", a.focusedWindow(), w, main.Texts(), other.Texts())
+	}
 
-	// Move t3 to w as well, close t3, then reopenTab mid-frame.
+	// Move t3 to w as well, close t3, then reopenTab while main is focused.
 	t3.(*query.Tab).Created = "" // keep file on disk when closed so reopenTab reopens it
 	a.moveToWindow(t3, w)
 	a.closeTabOf(t3)
 	if len(a.closedTabs) == 0 {
 		t.Fatal("expected closed tab to be remembered")
 	}
-	a.drawing, a.current = a.main, a.main
+	a.setFocusedWindow(a.main)
 	a.reopenTab()
-	if a.current != a.main {
-		t.Fatalf("reopenTab mid-frame clobbered a.current: got %p, want main %p", a.current, a.main)
+	main.Frame()
+	other.Frame()
+	if a.focusedWindow() != w || w.tabs().Len() != 2 || a.main.tabs().Len() != 1 {
+		t.Fatalf("reopenTab: focused=%p (want %p), w tabs=%d (want 2), main tabs=%d (want 1)", a.focusedWindow(), w, w.tabs().Len(), a.main.tabs().Len())
 	}
-	if w.tabs().Len() != 2 {
-		t.Fatalf("reopenTab did not reopen into w: len=%d, want 2", w.tabs().Len())
-	}
-	a.drawing = nil
 
-	// splitTab on a single-tab group in w mid-frame preserves a.current.
+	// splitTab on a single-tab group in w splits w without disturbing main.
 	a.closeTabOf(w.tabs().At(1))
-	a.drawing, a.current = a.main, a.main
+	a.setFocusedWindow(a.main)
 	a.splitTab(w, w.panes.Focused(), panes.Right)
-	if a.current != a.main {
-		t.Fatalf("splitTab mid-frame clobbered a.current: got %p, want main %p", a.current, a.main)
+	main.Frame()
+	other.Frame()
+	if w.panes.Len() != 2 || a.main.panes.Len() != 1 || a.focusedWindow() != a.main {
+		t.Fatalf("splitTab: w panes=%d, main panes=%d, focused=%p", w.panes.Len(), a.main.panes.Len(), a.focusedWindow())
 	}
-	a.drawing = nil
 
-	// SwitchConnection on a tab in w mid-frame preserves a.current.
+	// SwitchConnection on a tab in w replaces it in w while main keeps its own tab.
 	q := t2.(*query.Tab)
-	a.drawing, a.current = a.main, a.main
+	a.setFocusedWindow(a.main)
 	a.SwitchConnection(q, "lite")
-	if a.current != a.main {
-		t.Fatalf("SwitchConnection mid-frame clobbered a.current: got %p, want main %p", a.current, a.main)
+	main.Frame()
+	other.Frame()
+	if a.focusedWindow() != w || a.main.tabs().Len() != 1 || a.main.tabs().At(0) != t1 {
+		t.Fatalf("SwitchConnection: focused=%p (want %p), main tabs=%d", a.focusedWindow(), w, a.main.tabs().Len())
 	}
-	a.drawing = nil
-	_ = t1
 }
 
 // Native menu bar Click handlers route to the clicked *mygo.Window, or the
-// focused window when nil, rather than a stale a.current.
+// focused window when nil.
 func TestMenuBarTargetsClickedWindow(t *testing.T) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	main := testutil.NewTester(a.windowView(a.main), 1000, 700)
+	main := testutil.NewTester(t, a.windowView(a.main), 1000, 700)
 	a.NewQueryTab(cn, "", "SELECT 1")
 	a.NewQueryTab(cn, "", "SELECT 2")
 	a.NewQueryTab(cn, "", "SELECT 3")
@@ -179,20 +185,19 @@ func TestMenuBarTargetsClickedWindow(t *testing.T) {
 		t.Fatal("File -> Close Tab item missing")
 	}
 
-	// Clicking Close Tab with w.native targets w even when a.current/lastFocused is a.main.
-	a.current, a.lastFocused = a.main, a.main
+	// Clicking Close Tab with w.native targets w even when lastFocused is a.main.
+	a.setFocusedWindow(a.main)
 	closeItem.Click(closeItem, w.native)
 	a.drain()
 	if w.tabs().Len() != 1 || a.main.tabs().Len() != 2 {
 		t.Fatalf("Click(w.native): main tabs=%d (want 2), other tabs=%d (want 1)", a.main.tabs().Len(), w.tabs().Len())
 	}
-	if a.lastFocused != w {
+	if a.lastFocused.Peek() != w {
 		t.Fatalf("Click(w.native) did not update lastFocused to w")
 	}
 
-	// Clicking Close Tab with nil window targets focusedWindow(), not stale a.current.
-	a.lastFocused = a.main
-	a.current = w
+	// Clicking Close Tab with nil window targets focusedWindow().
+	a.setFocusedWindow(a.main)
 	closeItem.Click(closeItem, nil)
 	a.drain()
 	if a.main.tabs().Len() != 1 || w.tabs().Len() != 1 {

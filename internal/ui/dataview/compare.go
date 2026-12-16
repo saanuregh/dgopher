@@ -10,6 +10,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -49,20 +50,20 @@ func (v *Viewer) snapshot() *rowSnapshot {
 // pinned.
 func (v *Viewer) compareMenu(m *ui.Menu) {
 	pinned := v.a.Dialogs().pinned
-	if widgets.MenuItem(m.Item("Pin These Rows for Comparison"), widgets.When(len(v.src.Cols) == 0, "No rows to pin")).Chosen() {
+	widgets.MenuItem(m.Item("Pin These Rows for Comparison"), widgets.When(len(v.src.Cols) == 0, "No rows to pin")).OnClick(func() {
 		v.a.Dialogs().pinned = v.snapshot()
 		v.a.Toast("Pinned the rows: compare another result with them", "", nil)
-	}
+	})
 	if pinned == nil {
 		widgets.MenuItem(m.Item("Compare with Pinned Rows"), "Pin another result's rows first")
 		return
 	}
-	if m.Item("Compare with " + pinned.title).Chosen() {
+	m.Item("Compare with " + pinned.title).OnClick(func() {
 		v.a.AddTab(newCompareTab(pinned, v.snapshot()))
-	}
-	if m.Item("Unpin " + pinned.title).Chosen() {
+	})
+	m.Item("Unpin " + pinned.title).OnClick(func() {
 		v.a.Dialogs().pinned = nil
-	}
+	})
 }
 
 // Kinds of the rows of a comparison.
@@ -175,9 +176,11 @@ type CompareTab struct {
 	a, b *rowSnapshot
 	// matchBy is "" for the rows' position, else a column or "key"; the
 	// select shows its label.
-	matchBy, matchLabel string
+	matchBy    string
+	matchLabel *ui.Signal[string]
 	// shown is 0 for the differences, 1 for every row.
-	shown int
+	shown *ui.Signal[int]
+	ver   *ui.Signal[uint64]
 	cols  []string
 	diffs []rowDiff
 	lines []compareLine
@@ -194,13 +197,20 @@ type compareLine struct {
 }
 
 func newCompareTab(a, b *rowSnapshot) *CompareTab {
-	t := &CompareTab{a: a, b: b}
+	t := &CompareTab{
+		a:          a,
+		b:          b,
+		matchLabel: ui.NewSignal(""),
+		shown:      ui.NewSignal(0),
+		ver:        ui.NewSignal[uint64](0),
+	}
 	labels, values := t.matchChoices()
 	at := 0
 	if len(values) > 1 && values[1] == "key" {
 		at = 1 // the key of A, which B has
 	}
-	t.matchBy, t.matchLabel = values[at], labels[at]
+	t.matchBy = values[at]
+	t.matchLabel.Set(labels[at])
 	t.compare()
 	return t
 }
@@ -242,11 +252,12 @@ func (t *CompareTab) compare() {
 // differ, A's first.
 func (t *CompareTab) lay() {
 	t.lines = t.lines[:0]
+	showAll := t.shown.Peek() == 1
 	for i := range t.diffs {
 		d := &t.diffs[i]
 		switch d.kind {
 		case rowSame:
-			if t.shown == 1 {
+			if showAll {
 				t.lines = append(t.lines, compareLine{diff: d})
 			}
 		case rowChanged:
@@ -256,6 +267,9 @@ func (t *CompareTab) lay() {
 		case rowOnlyB:
 			t.lines = append(t.lines, compareLine{diff: d, side: 2})
 		}
+	}
+	if t.ver != nil {
+		t.ver.Set(t.ver.Peek() + 1)
 	}
 }
 
@@ -280,70 +294,78 @@ func (t *CompareTab) Connection() *connection.Conn { return nil }
 func (t *CompareTab) CloseReason() string          { return "" }
 func (t *CompareTab) Close()                       {}
 
-func (t *CompareTab) View(c *ui.Context) {
-	pal := widgets.PaletteOf(c)
-	same, changed, onlyA, onlyB := t.same, t.changed, t.onlyA, t.onlyB
-	ui.Column(c).Grow(1).Children(func() {
-		widgets.Bar(c, "Comparison", func() {
-			widgets.BarTitle(c, func() {
-				ui.Text(c, "A: "+t.a.title+"   B: "+t.b.title).Bold().SingleLine().Shrink(1)
-				ui.Text(c, fmt.Sprintf("%d the same · %d changed · %d only in A · %d only in B", same, changed, onlyA, onlyB)).
-					TextColor(pal.Muted).SingleLine().Shrink(1)
-			}).Grow(1)
+func (t *CompareTab) View() {
+	c := ui.Current()
+	ui.Column().Style(style.Grow(1)).Children(func() {
+		widgets.Bar("Comparison", func() {
+			widgets.BarTitle(func() {
+				ui.Text("A: "+t.a.title+"   B: "+t.b.title).Style(style.FontWeight(style.Bold), style.SingleLine(true), style.Shrink(1))
+				ui.Text(func() string {
+					t.ver.Get()
+					return fmt.Sprintf("%d the same · %d changed · %d only in A · %d only in B", t.same, t.changed, t.onlyA, t.onlyB)
+				}).Style(style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
+			}).Style(style.Grow(1))
 			labels, values := t.matchChoices()
-			ui.Text(c, "Match rows by").TextColor(pal.Muted)
-			ui.Select(c, &t.matchLabel, labels).Label("Match rows by").FontSize(widgets.TextBody)
-			if by := values[max(0, slices.Index(labels, t.matchLabel))]; by != t.matchBy {
-				t.matchBy = by
-				t.compare()
-			}
-			if ui.Segmented(c, &t.shown, "Differences", "All Rows").Label("Rows shown").FontSize(widgets.TextBody).Changed() {
-				t.lay()
-			}
-		})
-		if len(t.lines) == 0 {
-			ui.Text(c, "The rows are the same.").TextColor(pal.Muted).Padding(16)
-			return
-		}
-		cols := []ui.TableColumn{{Title: "", ID: "side", Width: 34, Fixed: true}}
-		for _, name := range t.cols {
-			cols = append(cols, ui.TableColumn{Title: name, Width: 150})
-		}
-		ui.Table(c, nil, cols, len(t.lines), func(r, col int) {
-			line := t.lines[r]
-			d := line.diff
-			if col == 0 {
-				marks := []string{"=", "A", "B"}
-				ui.Text(c, marks[line.side]).FontSize(widgets.TextMeta).Bold().TextColor(pal.Muted)
-				return
-			}
-			i := col - 1
-			values := d.a
-			if line.side == 2 {
-				values = d.b
-			}
-			box := ui.Box(c).FillWidth().Padding(0, 2)
-			switch {
-			case d.kind == rowOnlyA:
-				box.Background(pal.Deleted)
-			case d.kind == rowOnlyB:
-				box.Background(pal.Inserted)
-			case d.diff != nil && d.diff[i]:
-				box.Background(pal.Modified)
-			}
-			masked := t.maskedCol[i]
-			box.Children(func() {
-				switch v := values[i]; {
-				case v == missing:
-					ui.Text(c, "—").TextColor(pal.Muted)
-				case v == nil:
-					ui.Text(c, "NULL").TextColor(pal.Null).Italic()
-				case masked:
-					ui.Text(c, MaskedText).TextColor(pal.Muted)
-				default:
-					ui.Text(c, cellText(db.Display(v), 120)).SingleLine()
+			ui.Text("Match rows by").Style(style.TextColor(widgets.MutedColor()))
+			ui.Select(t.matchLabel, labels).Label("Match rows by").Style(style.FontSize(widgets.TextBody)).OnChange(func() {
+				if by := values[max(0, slices.Index(labels, t.matchLabel.Peek()))]; by != t.matchBy {
+					t.matchBy = by
+					t.compare()
 				}
 			})
-		}).Grow(1).Label("Compared rows")
+			ui.Segmented(t.shown, "Differences", "All Rows").Label("Rows shown").Style(style.FontSize(widgets.TextBody)).OnChange(func() {
+				t.lay()
+			})
+		})
+		ui.DynamicOn(t.ver.Get, func(uint64) {
+			if len(t.lines) == 0 {
+				ui.Text("The rows are the same.").Style(style.TextColor(widgets.MutedColor()), style.Padding(16))
+				return
+			}
+			cols := []ui.TableColumn{{Title: "", ID: "side", Width: 34, Fixed: true}}
+			for _, name := range t.cols {
+				cols = append(cols, ui.TableColumn{Title: name, Width: 150})
+			}
+			rows := make([]int, len(t.lines))
+			for i := range rows {
+				rows[i] = i
+			}
+			ui.Table(rows, func(r int) int { return r }, cols, func(r, col int) {
+				line := t.lines[r]
+				d := line.diff
+				if col == 0 {
+					marks := []string{"=", "A", "B"}
+					ui.Text(marks[line.side]).Style(style.FontSize(widgets.TextMeta), style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()))
+					return
+				}
+				i := col - 1
+				values := d.a
+				if line.side == 2 {
+					values = d.b
+				}
+				box := ui.Box().Style(style.Width(style.Fill), style.Padding(0, 2))
+				switch {
+				case d.kind == rowOnlyA:
+					box.Style(style.Background(func() style.Color { return widgets.PaletteFor(c).Deleted }))
+				case d.kind == rowOnlyB:
+					box.Style(style.Background(func() style.Color { return widgets.PaletteFor(c).Inserted }))
+				case d.diff != nil && d.diff[i]:
+					box.Style(style.Background(func() style.Color { return widgets.PaletteFor(c).Modified }))
+				}
+				masked := t.maskedCol[i]
+				box.Children(func() {
+					switch v := values[i]; {
+					case v == missing:
+						ui.Text("—").Style(style.TextColor(widgets.MutedColor()))
+					case v == nil:
+						ui.Text("NULL").Style(style.TextColor(func() style.Color { return widgets.PaletteFor(c).Null }), style.Italic(true))
+					case masked:
+						ui.Text(MaskedText).Style(style.TextColor(widgets.MutedColor()))
+					default:
+						ui.Text(cellText(db.Display(v), 120)).Style(style.SingleLine(true))
+					}
+				})
+			}).Style(style.Grow(1)).Label("Compared rows")
+		})
 	})
 }

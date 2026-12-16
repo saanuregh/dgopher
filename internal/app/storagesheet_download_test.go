@@ -20,12 +20,13 @@ func saveLakeSheet(t *testing.T, a *App, tt *ui.Tester) {
 	s := newSheet(t, a, tt)
 	s.cred.Name, s.cred.Scope, s.cred.Region = "local-lake", "s3://lake/", "eu-west-1"
 	setEnv(s, db.Development)
+	s.bump()
 	tt.Frame()
 	if err := tt.Click("Save"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.dialogSlots.storageSheet != nil {
+	if a.dialogSlots.storageSheet.Peek() != nil {
 		t.Fatalf("the sheet stayed open: %q", s.err)
 	}
 }
@@ -37,10 +38,10 @@ func TestSaveAsksForMissingExtensions(t *testing.T) {
 	installed := installedAre(t)
 	installs := fakeInstall(t)
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	saveLakeSheet(t, a, tt)
 	testutil.WaitFor(t, tt, "the question", func() bool { return tt.HasText(saveQuestion) })
-	if a.dialogSlots.extensions == nil || !tt.HasText("Later") || !tt.HasText("Download Now") || !tt.HasText("httpfs") || !tt.HasText("aws") {
+	if a.dialogSlots.extensions.Peek() == nil || !tt.HasText("Later") || !tt.HasText("Download Now") || !tt.HasText("httpfs") || !tt.HasText("aws") {
 		t.Fatalf("want the question listing httpfs and aws: %q", tt.Texts())
 	}
 	testutil.Snapshot(t, tt, "storage-save-needs-extensions")
@@ -49,7 +50,7 @@ func TestSaveAsksForMissingExtensions(t *testing.T) {
 		t.Fatal(err)
 	}
 	testutil.WaitFor(t, tt, "the download", func() bool {
-		return a.dialogSlots.extensions == nil && tt.HasText("local-lake") && !testutil.HasTextContaining(tt, "needs ")
+		return a.dialogSlots.extensions.Peek() == nil && tt.HasText("local-lake") && !testutil.HasTextContaining(tt, "needs ")
 	})
 	if len(installs.installed()) != 2 {
 		t.Fatalf("installs %q", installs.calls)
@@ -62,7 +63,7 @@ func TestSaveLaterKeepsRowState(t *testing.T) {
 	installedAre(t)
 	installs := fakeInstall(t)
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	saveLakeSheet(t, a, tt)
 	testutil.WaitFor(t, tt, "the question", func() bool { return tt.HasText(saveQuestion) })
 	if err := tt.Click("Later"); err != nil {
@@ -80,7 +81,7 @@ func TestSaveWithExtensionsInstalledAsksNothing(t *testing.T) {
 	duckhome.Isolate(t)
 	installedAre(t, "httpfs", "aws")
 	a := newTestAppOn(t, storetest.MemorySecrets())
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	saveLakeSheet(t, a, tt)
 	testutil.WaitFor(t, tt, "the row", func() bool {
 		return tt.HasText("local-lake") && !a.nav.storage.status.reading && a.nav.storage.status.read
@@ -96,7 +97,7 @@ func TestSaveWithExtensionsInstalledAsksNothing(t *testing.T) {
 	for range 5 {
 		tt.Frame()
 	}
-	if a.dialogSlots.extensions != nil || tt.HasText(extensionTitle) {
+	if a.dialogSlots.extensions.Peek() != nil || tt.HasText(extensionTitle) {
 		t.Fatalf("asked with everything installed: %q", tt.Texts())
 	}
 }

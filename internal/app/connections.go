@@ -40,6 +40,8 @@ func (a *App) askDeleteConn(cn *connection.Conn) {
 		}
 		a.deleteSecrets(&cn.Config)
 		a.forgetConn(cn)
+		a.forgetConnSig(cn)
+		a.bumpConns()
 		a.saveProject(cn.Project)
 		a.Record(&cn.Config, audit.Event{Kind: audit.KindConfig, Detail: "connection deleted"})
 	})
@@ -69,7 +71,9 @@ func (a *App) duplicateConn(cn *connection.Conn) {
 	}
 	dup := &connection.Conn{Config: withoutSecrets(cfg), Project: cn.Project}
 	dup.Reset()
+	a.ensureConnSig(dup)
 	a.conns = append(a.conns, dup)
+	a.bumpConns()
 	if a.trusted(cn) {
 		a.trust(dup)
 	}

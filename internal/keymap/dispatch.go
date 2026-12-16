@@ -1,6 +1,7 @@
 package keymap
 
 import (
+	"slices"
 	"sync"
 	"time"
 
@@ -10,251 +11,477 @@ import (
 // sequenceWait is how long the second of two keys is waited for.
 const sequenceWait = 1500 * time.Millisecond
 
-// frameState is what a window's keys did in its frame: the first of two
-// keys pressed and waiting for the second, the keystrokes of two keys
-// completed, and the contexts that asked for keys.
-type frameState struct {
-	waiting bool
-	pending Chord
-	since   time.Time
-	fired   map[Keystroke]bool
-	// asked are the contexts whose actions asked for their keys in this
-	// frame, askedLast those of the last: an action's keys anywhere give
-	// way to the same keys of a context that had them in the last frame.
-	asked, askedLast map[Scope]bool
-	services         ui.Services
+// scopeOrder is the precedence order for live scope resolution: narrowest
+// context first, matching Scope.contains (Notebook inside Editor; Dialog,
+// Grid, Chat and Navigator over Editor; Global last).
+var scopeOrder = [...]Scope{Dialog, Notebook, Grid, Chat, Navigator, Editor}
+
+// keymapVer increments on NotifyReload so mounted windows and reactive
+// readers re-sync their shortcuts and bindings. Use updates only the atomic
+// table pointer so non-UI tests never touch MyGo's reactive graph.
+var keymapVer = ui.NewSignal[uint64](0)
+
+// Version returns the current reactive keymap revision. Views, effects and
+// DynamicOn blocks read it to follow hot-reloaded keymaps.
+func Version() uint64 { return keymapVer.Get() }
+
+// NotifyReload notifies mounted windows and reactive readers that the active
+// keymap changed after Use, SetBindings or Reset. Call on the UI thread.
+func NotifyReload() { keymapVer.Set(keymapVer.Peek() + 1) }
+
+type scopeMount struct {
+	el    ui.Element
+	scope Scope
 }
 
-// frames keeps each window's key-sequence state by window, and by the
-// window's ui.Services so parallel headless test windows do not share
-// mutable dispatch state.
+// Window holds a window's retained keymap dispatch state: pending two-chord
+// sequence, timeout timer, mounted scope containers, and registered handlers.
+type Window struct {
+	ctx         *ui.Context
+	root        ui.Element
+	attached    bool
+	seqMounted  bool
+	pending     *ui.Signal[Chord]
+	cancelTimer func()
+	scopes      []*scopeMount
+	handlers    []*handlerReg
+	intercepted map[ui.Element]int
+	elKeys      map[ui.Element]int
+}
+
 var (
-	framesMu   sync.Mutex
-	frames     = map[any]*frameState{}
-	byServices = map[ui.Services]*frameState{}
+	byCtxMu sync.Mutex
+	byCtx   = map[*ui.Context]*Window{}
 )
 
-// frameOf returns the frame state for c's window, creating one on first
-// use so callers that read keys without calling Dispatch stay isolated.
-func frameOf(c *ui.Context) *frameState {
-	svc := c.Services()
-	framesMu.Lock()
-	defer framesMu.Unlock()
-	fs := byServices[svc]
-	if fs == nil {
-		fs = &frameState{services: svc}
-		byServices[svc] = fs
+func lookupWindow(c *ui.Context) *Window {
+	if c == nil {
+		return nil
 	}
-	return fs
+	byCtxMu.Lock()
+	w := byCtx[c]
+	byCtxMu.Unlock()
+	return w
 }
 
-// Forget lets a window closed go.
-func Forget(window any) {
-	framesMu.Lock()
-	defer framesMu.Unlock()
-	if fs := frames[window]; fs != nil {
-		if byServices[fs.services] == fs {
-			delete(byServices, fs.services)
-		}
-		delete(frames, window)
+func getOrCreateWindow(c *ui.Context) (*Window, bool) {
+	byCtxMu.Lock()
+	defer byCtxMu.Unlock()
+	if w := byCtx[c]; w != nil {
+		return w, false
 	}
+	w := &Window{
+		ctx:         c,
+		pending:     ui.NewSignal(Chord{}),
+		intercepted: map[ui.Element]int{},
+		elKeys:      map[ui.Element]int{},
+	}
+	byCtx[c] = w
+	return w, true
 }
 
-// Dispatch takes the keys of two in a row in a window's frame, once
-// before any action asks for its keys: the first key of each, then, once
-// one was pressed, the keys that can follow it, until one is, Esc, or a
-// while passes. What it keeps is the window's.
-func Dispatch(c *ui.Context, window any) {
-	svc := c.Services()
-	framesMu.Lock()
-	fs := frames[window]
-	if fs == nil {
-		fs = &frameState{}
-		frames[window] = fs
+func deleteWindow(c *ui.Context, w *Window) {
+	byCtxMu.Lock()
+	if byCtx[c] == w {
+		delete(byCtx, c)
 	}
-	fs.services = svc
-	byServices[svc] = fs
-	framesMu.Unlock()
-	fs.askedLast, fs.asked = fs.asked, map[Scope]bool{}
-	fs.fired = nil
-	t := cur()
-	now := c.Now()
-	if fs.waiting {
-		left := sequenceWait - now.Sub(fs.since)
-		if left <= 0 {
-			fs.waiting = false
-		} else {
-			for _, k := range t.sequences {
-				if k.First == fs.pending && c.Shortcut(k.Then.Mods, k.Then.Key) && fs.waiting {
-					fs.fired = map[Keystroke]bool{k: true}
-					fs.waiting = false
-				}
-			}
-			if fs.waiting && c.Shortcut(0, ui.KeyEscape) {
-				fs.waiting = false
-			}
-			if fs.waiting {
-				c.After(left)
-			}
-		}
-		if !fs.waiting {
-			c.Invalidate() // the status bar's pending key goes
-		}
+	byCtxMu.Unlock()
+}
+
+func ensureWindow() *Window {
+	c := ui.Current()
+	w, created := getOrCreateWindow(c)
+	if created {
+		ui.OnCleanup(func() {
+			w.stopTimer()
+			deleteWindow(c, w)
+		})
+	}
+	return w
+}
+
+// AttachWindow binds keymap dispatch to the current window's root element and
+// returns its Window controller. It mounts the window's first-chord, global
+// single-chord, and pending second-chord shortcuts inside ui.DynamicOn(Version)
+// so hot-reloads dispose old shortcuts cleanly, cancels pending chords on
+// timeout, Escape, reload or window deactivation, and removes itself
+// automatically via ui.OnCleanup when the window closes.
+func AttachWindow(root ui.Element) *Window {
+	w := ensureWindow()
+	w.root = root
+	w.attached = true
+	w.InterceptPending(root)
+	w.mountWindowShortcuts(true)
+	return w
+}
+
+func ensureWindowForMount() *Window {
+	w := ensureWindow()
+	if !w.seqMounted {
+		w.mountWindowShortcuts(false)
+	}
+	return w
+}
+
+func (w *Window) mountWindowShortcuts(includeGlobal bool) {
+	if w.seqMounted {
 		return
 	}
-	for _, ch := range t.firsts {
-		if c.Shortcut(ch.Mods, ch.Key) && !fs.waiting {
-			fs.waiting, fs.pending, fs.since = true, ch, now
-			c.After(sequenceWait)
-			c.Invalidate()
+	w.seqMounted = true
+	ui.OnCleanup(func() {
+		w.stopTimer()
+		w.seqMounted = false
+	})
+
+	active := w.ctx.WindowActive()
+	ui.Watch(active.Get, func(on, _ bool) {
+		if !on {
+			w.ClearPending()
 		}
+	})
+	ui.Watch(Version, func(_, prev uint64) {
+		if prev != 0 {
+			w.ClearPending()
+		}
+	})
+
+	ui.DynamicOn(Version, func(uint64) {
+		t := cur()
+		for _, ch := range t.firsts {
+			ch := ch
+			ui.Shortcut(ch.Mods, ch.Key, func() {
+				w.onFirstChord(ch)
+			})
+		}
+		if includeGlobal {
+			for _, ch := range t.globalChords() {
+				ch := ch
+				ui.Shortcut(ch.Mods, ch.Key, func() {
+					w.dispatchChord(ch, false)
+				})
+			}
+		}
+		ui.Show(w.Waiting, func() {
+			first := w.pending.Peek()
+			if first.Key == ui.KeyUnknown {
+				return
+			}
+			var seen []Chord
+			for _, k := range t.sequences {
+				if k.First != first || slices.Contains(seen, k.Then) {
+					continue
+				}
+				seen = append(seen, k.Then)
+				then := k.Then
+				ui.Shortcut(then.Mods, then.Key, func() {
+					w.finishPending(first, then)
+				})
+			}
+			ui.Shortcut(0, ui.KeyEscape, w.ClearPending)
+		})
+	})
+}
+
+func (w *Window) stopTimer() {
+	if w.cancelTimer != nil {
+		w.cancelTimer()
+		w.cancelTimer = nil
 	}
 }
 
-// Pending is the first of two keys pressed in window, waiting for the
-// second, as the platform shows it; "" when none waits.
-func Pending(window any) string {
-	framesMu.Lock()
-	fs := frames[window]
-	framesMu.Unlock()
-	if fs == nil || !fs.waiting {
+func (w *Window) waitingPeek() bool {
+	return w.pending.Peek().Key != ui.KeyUnknown
+}
+
+func (w *Window) onFirstChord(ch Chord) {
+	if w.waitingPeek() {
+		return
+	}
+	w.stopTimer()
+	w.pending.Set(ch)
+	w.cancelTimer = w.ctx.After(sequenceWait, func() {
+		w.cancelTimer = nil
+		w.pending.Set(Chord{})
+	})
+}
+
+// Waiting reports whether the window is waiting for the second chord of a
+// two-chord sequence. It reads a reactive signal and is safe to pass to
+// ui.Show.
+func (w *Window) Waiting() bool {
+	return w.pending.Get().Key != ui.KeyUnknown
+}
+
+// Pending returns the pending first chord formatted for the platform, or ""
+// when no two-chord sequence is waiting. It reads a reactive signal.
+func (w *Window) Pending() string {
+	ch := w.pending.Get()
+	if ch.Key == ui.KeyUnknown {
 		return ""
 	}
-	return fs.pending.Label()
+	return ch.Label()
 }
 
-// shadowed reports whether a binding does not work now: one anywhere
-// gives way to the same key of a context that asked for keys in the last
-// frame, which holds the focus, as the narrower context wins in Zed; and
-// an action of the window's bound in a narrower context works only while
-// that context has the focus.
-func shadowed(fs *frameState, id string, b Binding) bool {
-	if cmd, _ := Lookup(id); b.Scope != cmd.Scope && cmd.Scope == Global {
-		return !fs.askedLast[b.Scope]
+// ClearPending cancels any pending two-chord key sequence and its timeout.
+func (w *Window) ClearPending() {
+	w.stopTimer()
+	if w.pending.Peek().Key != ui.KeyUnknown {
+		w.pending.Set(Chord{})
 	}
-	if b.Scope != Global {
+}
+
+// Waiting reports whether the current window is waiting for the second chord
+// of a two-chord sequence. It reads a reactive signal.
+func Waiting() bool {
+	c := ui.Current()
+	w := lookupWindow(c)
+	if w == nil {
 		return false
 	}
+	return w.Waiting()
+}
+
+// Pending returns the current window's pending first chord formatted for the
+// platform, or "" when none waits. It reads a reactive signal for use in views
+// and bindings.
+func Pending() string {
+	c := ui.Current()
+	w := lookupWindow(c)
+	if w == nil {
+		return ""
+	}
+	return w.Pending()
+}
+
+// PendingIn returns ctx's pending first chord formatted for the platform, or
+// "" when none waits. It peeks without subscribing and is safe to call from
+// tests and outside views.
+func PendingIn(ctx *ui.Context) string {
+	w := lookupWindow(ctx)
+	if w == nil {
+		return ""
+	}
+	ch := w.pending.Peek()
+	if ch.Key == ui.KeyUnknown {
+		return ""
+	}
+	return ch.Label()
+}
+
+// InterceptPending attaches a prepended key listener to el so that while a
+// two-chord sequence is waiting, Escape cancels it and any matching second
+// chord runs before el's own key handler.
+func (w *Window) InterceptPending(el ui.Element) {
+	if !el.Valid() {
+		return
+	}
+	if w.intercepted[el] == 0 {
+		el.OnKey(w.HandleSecond)
+	}
+	w.intercepted[el]++
+	ui.OnCleanup(func() {
+		if w.intercepted[el]--; w.intercepted[el] <= 0 {
+			delete(w.intercepted, el)
+		}
+	})
+}
+
+// InterceptPending attaches a prepended key listener to el on the current
+// window so pending two-chord sequences preempt el's default key handling.
+func InterceptPending(el ui.Element) {
+	ensureWindowForMount().InterceptPending(el)
+}
+
+// HandleSecond processes ev when a two-chord key sequence is waiting for its
+// second key: Escape cancels the sequence, and any matching second chord
+// completes and dispatches it before the focused widget sees the key. Returns
+// false immediately when no sequence is pending or ev does not match.
+func (w *Window) HandleSecond(ev ui.KeyEvent) bool {
+	if ev.Key == ui.KeyUnknown {
+		return false
+	}
+	return w.handlePendingChord(Chord{Mods: ev.Mods, Key: ev.Key})
+}
+
+// HandleSecond processes ev against the current window's pending two-chord
+// sequence (for example, from editor.State.OnInput).
+func HandleSecond(ev ui.KeyEvent) bool {
+	w := lookupWindow(ui.Current())
+	if w == nil {
+		return false
+	}
+	return w.HandleSecond(ev)
+}
+
+func (w *Window) handlePendingChord(ch Chord) bool {
+	first := w.pending.Peek()
+	if first.Key == ui.KeyUnknown {
+		return false
+	}
+	if ch.Key == ui.KeyEscape && ch.Mods == 0 {
+		w.ClearPending()
+		return true
+	}
+	ks := Keystroke{First: first, Then: ch}
+	if !cur().seqSet[ks] {
+		return false
+	}
+	w.ClearPending()
+	w.dispatchKeystroke(ks, false)
+	return true
+}
+
+func (w *Window) finishPending(first, then Chord) {
+	if w.pending.Peek() != first {
+		return
+	}
+	w.ClearPending()
+	w.dispatchKeystroke(Keystroke{First: first, Then: then}, false)
+}
+
+// ScopeElement registers el as a container for scope in this window,
+// auto-unregistered via ui.OnCleanup. Its prepended key handler handles
+// pending second chords and single-chord bindings of scope while focus is
+// inside el.
+func (w *Window) ScopeElement(el ui.Element, scope Scope) {
+	if !el.Valid() {
+		return
+	}
+	sm := &scopeMount{el: el, scope: scope}
+	w.scopes = append(w.scopes, sm)
+	ui.OnCleanup(func() {
+		w.removeScope(sm)
+	})
+	el.OnKey(func(k ui.KeyEvent) bool {
+		return w.handleScopeKey(scope, k)
+	})
+	if scope == Dialog && w.waitingPeek() {
+		w.ctx.Post(w.ClearPending)
+	}
+}
+
+// ScopeElement registers el as a container for scope in the current window.
+func ScopeElement(el ui.Element, scope Scope) {
+	ensureWindowForMount().ScopeElement(el, scope)
+}
+
+func (w *Window) removeScope(sm *scopeMount) {
+	if i := slices.Index(w.scopes, sm); i >= 0 {
+		w.scopes = slices.Delete(w.scopes, i, i+1)
+	}
+}
+
+func (w *Window) handleScopeKey(scope Scope, k ui.KeyEvent) bool {
+	if w.HandleSecond(k) {
+		return true
+	}
+	if k.Key == ui.KeyUnknown {
+		return false
+	}
+	ch := Chord{Mods: k.Mods, Key: k.Key}
 	t := cur()
-	for s := range fs.askedLast {
-		if e, ok := t.bound[s][b.Keys]; s != Global && ok && e.id != id {
-			return true
-		}
+	if t.firstSet[ch] {
+		return false
 	}
-	return false
+	ks := Keystroke{First: ch}
+	e, ok := t.bound[scope][ks]
+	if !ok {
+		return false
+	}
+	b := Binding{Keys: ks, Scope: scope, Arg: e.arg}
+	return w.runCommand(e.id, b)
 }
 
-// pressedBinding reports whether a binding's keys were pressed: its one
-// key, as c.Shortcut does, or its two, as Dispatch took them.
-func pressedBinding(c *ui.Context, fs *frameState, b Binding) bool {
-	if b.Keys.Sequence() {
-		if fs.fired[b.Keys] {
-			delete(fs.fired, b.Keys)
-			return true
+func (w *Window) dispatchChord(ch Chord, dialogOnly bool) bool {
+	if !dialogOnly && w.waitingPeek() {
+		return w.handlePendingChord(ch)
+	}
+	return w.dispatchKeystroke(Keystroke{First: ch}, dialogOnly)
+}
+
+func (w *Window) dispatchKeystroke(ks Keystroke, dialogOnly bool) bool {
+	t := cur()
+	if dialogOnly {
+		for _, s := range []Scope{Dialog, Global} {
+			if e, ok := t.bound[s][ks]; ok {
+				if cmd, _ := Lookup(e.id); cmd.Scope == Dialog {
+					b := Binding{Keys: ks, Scope: s, Arg: e.arg}
+					if w.runCommand(e.id, b) {
+						return true
+					}
+				}
+			}
 		}
 		return false
 	}
-	return c.Shortcut(b.Keys.First.Mods, b.Keys.First.Key)
-}
 
-// ask notes that a context asked for an action's keys in this frame.
-func ask(fs *frameState, id string) {
-	if cmd, ok := Lookup(id); ok && fs.asked != nil {
-		fs.asked[cmd.Scope] = true
-	}
-}
-
-// Pressed reports whether a key of the action was pressed, as c.Shortcut
-// does for one.
-func Pressed(c *ui.Context, id string) bool {
-	_, ok := PressedArg(c, id)
-	return ok
-}
-
-// PressedArg reports whether a key of the action was pressed, and the
-// argument its binding gives, 0 for none.
-func PressedArg(c *ui.Context, id string) (int, bool) {
-	b, ok := PressedWith(c, id)
-	return b.Arg, ok
-}
-
-// PressedWith reports whether a key of the action was pressed, and the
-// binding whose key it was.
-func PressedWith(c *ui.Context, id string) (Binding, bool) {
-	fs := frameOf(c)
-	ask(fs, id)
-	for _, b := range Bindings(id) {
-		if !shadowed(fs, id, b) && pressedBinding(c, fs, b) {
-			return b, true
-		}
-	}
-	return Binding{}, false
-}
-
-// LaterPressed reports whether a key of the action but its first was
-// pressed: the menu bar takes the first.
-func LaterPressed(c *ui.Context, id string) bool {
-	fs := frameOf(c)
-	ask(fs, id)
-	primary, hasPrimary := Primary(id)
-	for _, b := range Bindings(id) {
-		if hasPrimary && !b.Keys.Sequence() && b.Arg == 0 && b.Keys.First == primary {
+	// Pass 1: focused scopes in narrowest-first precedence order.
+	focused := w.focusedScopes()
+	for _, s := range scopeOrder {
+		if !focused[s] {
 			continue
 		}
-		if !shadowed(fs, id, b) && pressedBinding(c, fs, b) {
-			return true
-		}
-	}
-	return false
-}
-
-// ListPressed reports whether a key of the action was pressed in a list,
-// as its Shortcut does for one; the action's keys of two, as Dispatch
-// took them.
-func ListPressed(c *ui.Context, l *ui.ListState, id string) bool {
-	fs := frameOf(c)
-	ask(fs, id)
-	for _, b := range Bindings(id) {
-		if b.Keys.Sequence() {
-			if pressedBinding(c, fs, b) {
+		if e, ok := t.bound[s][ks]; ok {
+			b := Binding{Keys: ks, Scope: s, Arg: e.arg}
+			if w.runCommand(e.id, b) {
 				return true
 			}
+		}
+	}
+
+	// Pass 2: Global scope.
+	if e, ok := t.bound[Global][ks]; ok {
+		b := Binding{Keys: ks, Scope: Global, Arg: e.arg}
+		if w.runCommand(e.id, b) {
+			return true
+		}
+	}
+
+	// Pass 3: non-element fallback for non-Global commands whose scope has no
+	// focused container (for example, TableTab handling Commit/Rollback, or a
+	// tab when focus == 0). A Global command narrowed to a scope never fires
+	// without that scope focused, and OnElement handlers require FocusWithin.
+	for _, s := range scopeOrder {
+		if focused[s] {
 			continue
 		}
-		// A list's key takes its press before Dispatch sees it: while a
-		// first key waits, the list leaves the keys that can follow it.
-		if follows(fs, b.Keys.First) {
+		e, ok := t.bound[s][ks]
+		if !ok {
 			continue
 		}
-		if l.Shortcut(c, b.Keys.First.Mods, b.Keys.First.Key) {
+		if cmd, _ := Lookup(e.id); cmd.Scope == Global {
+			continue
+		}
+		b := Binding{Keys: ks, Scope: s, Arg: e.arg}
+		if w.runNonElementCommand(e.id, b) {
 			return true
 		}
 	}
 	return false
 }
 
-// follows reports whether a key can follow the first of two waiting.
-func follows(fs *frameState, ch Chord) bool {
-	if !fs.waiting {
-		return false
-	}
-	for _, k := range cur().sequences {
-		if k.First == fs.pending && k.Then == ch {
-			return true
+func (w *Window) focusedScopes() map[Scope]bool {
+	var focused map[Scope]bool
+	mark := func(s Scope) {
+		if focused == nil {
+			focused = map[Scope]bool{}
+		}
+		focused[s] = true
+		if s == Notebook {
+			focused[Editor] = true
 		}
 	}
-	return false
-}
-
-// Fired reports whether the action's keys of two were pressed, as
-// Dispatch took them, for a widget that reads one key by itself.
-func Fired(c *ui.Context, id string) bool {
-	fs := frameOf(c)
-	for _, b := range Bindings(id) {
-		if b.Keys.Sequence() && fs.fired[b.Keys] {
-			delete(fs.fired, b.Keys)
-			return true
+	for _, sm := range w.scopes {
+		if sm.el.Valid() && sm.el.FocusWithin() {
+			mark(sm.scope)
 		}
 	}
-	return false
+	for _, h := range w.handlers {
+		if h.el.Valid() && h.el.FocusWithin() {
+			if cmd, ok := Lookup(h.id); ok && cmd.Scope != Global {
+				mark(cmd.Scope)
+			}
+		}
+	}
+	return focused
 }

@@ -27,7 +27,7 @@ func oracleApp(t *testing.T) (*App, *ui.Tester, *connection.Conn) {
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "ora", Name: "ora", Engine: db.Oracle, Host: servers.Host, Port: servers.OracleSystem.Port, User: servers.OracleSystem.User, Password: servers.OracleSystem.Password,
 		Database: servers.OracleSystem.Database, Env: db.Development})
-	tt := testutil.NewTester(a.view, 1300, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1300, 800)
 	connectNow(t, a, tt, cn)
 	return a, tt, cn
 }
@@ -48,45 +48,52 @@ func TestOracleUsersTab(t *testing.T) {
 	a.openUsers(cn)
 	testutil.WaitFor(t, tt, "the users", func() bool {
 		ut, ok := a.ActiveTab().(*usersTab)
-		return ok && !ut.loading && len(ut.accounts) > 0
+		return ok && !ut.loading.Peek() && len(ut.accounts) > 0
 	})
 	ut := a.ActiveTab().(*usersTab)
 	agree := func(what string) {
 		t.Helper()
-		testutil.WaitFor(t, tt, what+" confirmation", func() bool { return a.confirm != nil })
-		if strings.Contains(a.confirm.Preview, secret) {
-			t.Fatalf("the confirmation shows the password: %s", a.confirm.Preview)
+		testutil.WaitFor(t, tt, what+" confirmation", func() bool { return a.confirm.Peek() != nil })
+		if strings.Contains(a.confirm.Peek().Preview, secret) {
+			t.Fatalf("the confirmation shows the password: %s", a.confirm.Peek().Preview)
 		}
-		a.confirm.OnConfirm()
-		a.confirm = nil
+		a.confirm.Peek().OnConfirm()
+		a.confirm.Clear()
 	}
 	ut.openForm(formNewUser)
-	ut.form.name, ut.form.password, ut.form.repeated = "DGOPHER_IT_GRACE", secret, secret
-	ut.submit(ut.form)
+	f := ut.form.Peek()
+	f.name.Set("DGOPHER_IT_GRACE")
+	f.password.Set(secret)
+	f.repeated.Set(secret)
+	ut.submit(f)
 	agree("create")
-	testutil.WaitFor(t, tt, "the new user", func() bool { return !ut.loading && ut.sel >= 0 && ut.accounts[ut.sel].Name == "DGOPHER_IT_GRACE" })
-	if acc := ut.accounts[ut.sel]; acc.Role {
+	testutil.WaitFor(t, tt, "the new user", func() bool {
+		return !ut.loading.Peek() && ut.sel.Peek() >= 0 && ut.accounts[ut.sel.Peek()].Name == "DGOPHER_IT_GRACE"
+	})
+	if acc := ut.accounts[ut.sel.Peek()]; acc.Role {
 		t.Fatalf("listed %+v", acc)
 	}
 	ut.openForm(formGrant)
-	ut.form.schema, ut.form.table = "DGOPHER", "it_orders_users"
-	ut.submit(ut.form)
+	f = ut.form.Peek()
+	f.schema.Set("DGOPHER")
+	f.table.Set("it_orders_users")
+	ut.submit(f)
 	agree("grant")
 	const priv = `GRANT SELECT ON "DGOPHER"."it_orders_users"`
 	testutil.WaitFor(t, tt, "the privilege", func() bool {
-		return !ut.loading && slices.ContainsFunc(ut.privs, func(p db.Privilege) bool { return p.Text == priv }) && tt.HasText(priv)
+		return !ut.loading.Peek() && slices.ContainsFunc(ut.privs, func(p db.Privilege) bool { return p.Text == priv }) && tt.HasText(priv)
 	})
 	if err := tt.Click("Revoke " + priv); err != nil {
 		t.Fatal(err)
 	}
 	agree("revoke")
-	testutil.WaitFor(t, tt, "the revoke", func() bool { return !ut.loading && !tt.HasText(priv) })
+	testutil.WaitFor(t, tt, "the revoke", func() bool { return !ut.loading.Peek() && !tt.HasText(priv) })
 	if err := tt.Click("Drop…"); err != nil {
 		t.Fatal(err)
 	}
 	agree("drop")
 	testutil.WaitFor(t, tt, "the drop", func() bool {
-		return !ut.loading && !slices.ContainsFunc(ut.accounts, func(acc db.Account) bool { return acc.Name == "DGOPHER_IT_GRACE" })
+		return !ut.loading.Peek() && !slices.ContainsFunc(ut.accounts, func(acc db.Account) bool { return acc.Name == "DGOPHER_IT_GRACE" })
 	})
 	events, _ := a.projects[0].Audit.Read(0, true)
 	for _, e := range events {
@@ -106,7 +113,7 @@ func TestOracleBackupDialog(t *testing.T) {
 		if !tt.HasText("File on the server") || tt.HasText("Choose…") || !testutil.HasTextContaining(tt, "DATA_PUMP_DIR") {
 			t.Fatalf("restore %v: the server's file is not typed: %q", restore, tt.Texts())
 		}
-		a.dialogSlots.backup.open = false
+		a.dialogSlots.backup.Peek().open.Set(false)
 		tt.Frame()
 	}
 }
@@ -125,8 +132,8 @@ func TestOracleCopyTables(t *testing.T) {
 	defer drop()
 	mustExec(t, lite.DB(), `CREATE TABLE it_copy_items (id INTEGER PRIMARY KEY, name TEXT, price REAL, sold BOOLEAN, at DATE, raw BLOB)`,
 		`INSERT INTO it_copy_items VALUES (1, 'pen''s', 1.5, 1, '2026-01-31', x'0102'), (2, 'ink', NULL, 0, NULL, NULL)`)
-	if x := copyTables(t, a, tt, lite, "main", []string{"it_copy_items"}, ora, "DGOPHER", copyCreate); x.err != "" {
-		t.Fatal(x.err)
+	if x := copyTables(t, a, tt, lite, "main", []string{"it_copy_items"}, ora, "DGOPHER", copyCreate); x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
 	var name, at string
 	var price float64
@@ -136,8 +143,8 @@ func TestOracleCopyTables(t *testing.T) {
 		Scan(&name, &price, &sold, &at, &raw); err != nil || name != "pen's" || price != 1.5 || sold != 1 || at != "2026-01-31" || string(raw) != "\x01\x02" {
 		t.Fatalf("copied into Oracle %q %v %v %q %v: %v", name, price, sold, at, raw, err)
 	}
-	if x := copyTables(t, a, tt, ora, "DGOPHER", []string{"it_copy_items"}, duck, "main", copyCreate); x.err != "" {
-		t.Fatal(x.err)
+	if x := copyTables(t, a, tt, ora, "DGOPHER", []string{"it_copy_items"}, duck, "main", copyCreate); x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
 	var soldOut int
 	if err := duck.DB().SQL.QueryRow(`SELECT name, price, sold, strftime("at", '%Y-%m-%d'), raw FROM it_copy_items WHERE id = 1`).Scan(&name, &price, &soldOut, &at, &raw); err != nil ||
@@ -164,8 +171,8 @@ func TestOracleFill(t *testing.T) {
 			"lvl" NUMBER(3), "paid" NUMBER(1) NOT NULL, "total" NUMBER(12,2), "placed" TIMESTAMP WITH TIME ZONE,
 			"day" DATE, "note" CLOB, "raw" RAW(16), "twice" NUMBER GENERATED ALWAYS AS ("id" * 2) VIRTUAL)`)
 	x := fillTable(t, a, tt, cn, "DGOPHER", "it_fill_orders", "50", nil)
-	if x.err != "" {
-		t.Fatal(x.err)
+	if x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
 	if n := queryInt(t, cn.DB(), `SELECT COUNT(*) FROM "DGOPHER"."it_fill_orders" WHERE "customer_id" IN (1, 2) AND "twice" = "id" * 2 AND "paid" BETWEEN 0 AND 9`); n != 50 {
 		t.Fatalf("%d rows", n)
@@ -190,9 +197,9 @@ func TestOracleImportNewTable(t *testing.T) {
 	drop := func() { cn.DB().SQL.Exec(`DROP TABLE IF EXISTS "DGOPHER"."it_orders_import"`) }
 	drop()
 	defer drop()
-	x := importNew(t, a, tt, cn, "DGOPHER", path, func(x *importState) { x.table = "it_orders_import" })
-	if x.err != "" {
-		t.Fatal(x.err)
+	x := importNew(t, a, tt, cn, "DGOPHER", path, func(x *importState) { x.table.Set("it_orders_import") })
+	if x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
 	var n int
 	var note string
@@ -213,9 +220,9 @@ func TestOracleActivity(t *testing.T) {
 		if i > 0 {
 			at.showPage(i)
 		}
-		testutil.WaitFor(t, tt, page.Name, func() bool { return !at.loading && (at.src.Cols != nil || at.err != "") })
-		if at.err != "" {
-			t.Fatalf("%s: %s", page.Name, at.err)
+		testutil.WaitFor(t, tt, page.Name, func() bool { return !at.loading.Peek() && (at.src.Cols != nil || at.err.Peek() != "") })
+		if at.err.Peek() != "" {
+			t.Fatalf("%s: %s", page.Name, at.err.Peek())
 		}
 	}
 }

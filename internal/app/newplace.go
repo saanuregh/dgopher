@@ -31,9 +31,10 @@ func (a *App) newEditor() {
 	case len(places) == 1 && len(a.unlistedServers()) == 0:
 		a.NewQueryTab(places[0].Conn, places[0].Database, "")
 	default:
-		p := &paletteState{open: true, places: true, shownQ: "\x00"}
+		p := newPaletteState()
+		p.places = true
 		a.listPlaces(p)
-		a.dialogSlots.palette = p
+		a.dialogSlots.palette.Set(p)
 	}
 }
 

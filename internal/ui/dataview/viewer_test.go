@@ -45,7 +45,7 @@ func openSQLite(t *testing.T, pageSize int, obj db.Object, setup func(*db.DB)) (
 	setup(d)
 	d.Close()
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(a.View, 1200, 700)
+	tt := testutil.NewTester(t, a.View, 1200, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", obj, PageData)
@@ -114,7 +114,7 @@ func openCustomers(t *testing.T) (*FakeHost, *ui.Tester, *TableTab) {
 	a := NewFakeHost(t)
 	a.Settings().PageSize = 100
 	cn := a.AddConn(testutil.PGConfig())
-	tt := testutil.NewTester(a.View, 1360, 860)
+	tt := testutil.NewTester(t, a.View, 1360, 860)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "shop", Name: "customers", Kind: db.KindTable, Rows: -1}, PageData)
@@ -134,7 +134,7 @@ func TestSmartSort(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if v.cursor != cursor || v.loading || len(sortKeys(v.grid.sort, 2)) != 1 {
+	if v.cursor != cursor || v.loading || len(sortKeys(v.grid.sortSig.Peek(), 2)) != 1 {
 		t.Fatal("sorting rows all read went to the server, or did not sort")
 	}
 
@@ -153,15 +153,15 @@ func TestSmartSort(t *testing.T) {
 	}
 
 	v.grid.setValue(&v.src, 0, 1, db.Typed("edited"))
-	before := v.grid.sort
+	before := slices.Clone(v.grid.sortSig.Peek())
 	cursor = v.cursor
 	// As a header click leaves it: a second click right after the first
 	// would be a double click to the tester, whose clock does not move.
-	v.grid.sort, v.grid.sortChanged = []ui.SortOrder{{Column: colID(2)}}, true
+	v.grid.sortSig.Set([]ui.SortOrder{{Column: colID(2)}})
 	testutil.WaitFor(t, tt, "the question about the pending change", func() bool { return a.Pending != nil })
 	a.Pending.Cancel()
 	tt.Frame()
-	if !slices.Equal(v.grid.sort, before) || v.cursor != cursor || v.grid.edits.count() != 1 {
+	if !slices.Equal(v.grid.sortSig.Peek(), before) || v.cursor != cursor || v.grid.edits.count() != 1 {
 		t.Fatal("Cancel did not keep the order and the change")
 	}
 }
@@ -243,19 +243,21 @@ func TestSortWhileApplying(t *testing.T) {
 	v.truncated = true // the server sorts
 	v.grid.setValue(&v.src, 0, 1, db.Typed("edited"))
 	v.applying = true
+	v.bump()
 	after := false
 	v.afterApply = func() { after = true }
-	before := v.grid.sort
-	v.grid.sort, v.grid.sortChanged = []ui.SortOrder{{Column: colID(1)}}, true
+	before := slices.Clone(v.grid.sortSig.Peek())
+	v.grid.sortSig.Set([]ui.SortOrder{{Column: colID(1)}})
 	tt.Frame()
-	if a.Pending != nil || !slices.Equal(v.grid.sort, before) || v.grid.edits.count() != 1 {
-		t.Fatalf("a sort while applying: asked %v, sort %+v, %d changes", a.Pending != nil, v.grid.sort, v.grid.edits.count())
+	if a.Pending != nil || !slices.Equal(v.grid.sortSig.Peek(), before) || v.grid.edits.count() != 1 {
+		t.Fatalf("a sort while applying: asked %v, sort %+v, %d changes", a.Pending != nil, v.grid.sortSig.Peek(), v.grid.edits.count())
 	}
 	v.afterApply()
 	if !after {
 		t.Fatal("what runs after the apply was replaced")
 	}
 	v.applying = false
+	v.bump()
 }
 
 // Rows that stopped before the last, at the limit or closed by another
@@ -265,6 +267,7 @@ func TestSmartSortCutShort(t *testing.T) {
 	a, tt, tb, _ := openNumbers(t, 3, 100)
 	v := tb.view
 	v.truncated = true
+	v.bump()
 	cursor := v.cursor
 	if err := tt.Click("label"); err != nil {
 		t.Fatal(err)
@@ -294,8 +297,8 @@ func TestFilterCancelKeepsFilter(t *testing.T) {
 	a.Pending.Cancel()
 	a.Pending = nil
 	tt.Frame()
-	if v.where != "" || v.typedWhere != "" || v.whereIn != "" || v.count != -1 {
-		t.Fatalf("after Cancel: where %q, typed %q, box %q, count %d", v.where, v.typedWhere, v.whereIn, v.count)
+	if v.where != "" || v.typedWhere != "" || v.whereIn.Peek() != "" || v.count != -1 {
+		t.Fatalf("after Cancel: where %q, typed %q, box %q, count %d", v.where, v.typedWhere, v.whereIn.Peek(), v.count)
 	}
 	v.addFilter(rowCond{col: 0, op: "=", vals: []any{int64(2)}})
 	a.Pending.Cancel()
@@ -330,7 +333,7 @@ func TestFilterCannotLeaveReadOnly(t *testing.T) {
 	cfg := testutil.PGConfig()
 	cfg.ReadOnly = true
 	cn := a.AddConn(cfg)
-	tt := testutil.NewTester(a.View, 1360, 860)
+	tt := testutil.NewTester(t, a.View, 1360, 860)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", db.Object{Schema: "shop", Name: "customers", Kind: db.KindTable, Rows: -1}, PageData)
@@ -376,12 +379,14 @@ func TestNoEditWhileReading(t *testing.T) {
 	}
 	before, _ := tt.Find("Export…")
 	v.loading = true
+	v.bump()
 	tt.Frame()
 	// Disabled, it keeps its place: the toolbar does not move.
 	if at, _ := tt.Find("Export…"); at != before || v.grid.readOnly != "Reading the rows…" {
 		t.Fatalf("while reading: Export… at %v, was %v; read-only %q", at, before, v.grid.readOnly)
 	}
 	v.loading = false
+	v.bump()
 	tt.Frame()
 	if _, ok := tt.Find("Add Row"); !ok || v.grid.readOnly != "" {
 		t.Fatalf("after reading: Add Row shown %v, read-only %q", ok, v.grid.readOnly)

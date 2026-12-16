@@ -45,7 +45,7 @@ func TestNavigatorListsDocumentCatalog(t *testing.T) {
 		{Name: "_id_", Keys: bson.D{{Key: "_id", Value: int32(1)}}, Unique: true},
 		{Name: "status_1_createdAt_-1", Keys: bson.D{{Key: "status", Value: int32(1)}, {Key: "createdAt", Value: int32(-1)}}, ExpireAfter: &one},
 	}
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	conn := navNode{kind: nodeConn, conn: cn.Config.ID}
 	shop := navNode{kind: nodeDocDatabase, conn: cn.Config.ID, database: "shop"}
 	colls := navNode{kind: nodeDocFolder, conn: cn.Config.ID, database: "shop", folder: docCollections}
@@ -60,7 +60,7 @@ func TestNavigatorListsDocumentCatalog(t *testing.T) {
 	}
 	a.nav.expand(shop)
 	tt.Frame()
-	if got := navTexts(tt); !strings.Contains(got, "Collections|3|Views|1") {
+	if got := navTexts(tt); !strings.Contains(got, "Collections|COLLECTIONS|3|Views|VIEWS|1") {
 		t.Fatalf("folders: %s", got)
 	}
 	a.nav.expand(colls)
@@ -68,7 +68,7 @@ func TestNavigatorListsDocumentCatalog(t *testing.T) {
 	a.nav.expand(orders)
 	tt.Frame()
 	got := navTexts(tt)
-	for _, want := range []string{"customers|metrics|time series|orders|_id_|unique|status_1_createdAt_-1|Views|1|paid_orders|on orders"} {
+	for _, want := range []string{"customers|metrics|time series|orders|_id_|unique|status_1_createdAt_-1|Views|VIEWS|1|paid_orders|on orders"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("tree %s, want %s", got, want)
 		}
@@ -108,7 +108,7 @@ func TestNavigatorDocRefreshDropsReadsStartedBefore(t *testing.T) {
 	cn.HeldAt = time.Now().Add(time.Hour)
 	cn.Store = &db.Doc{}                 // never sent anything: the reads below are the test's
 	t.Cleanup(func() { cn.Store = nil }) // before the app's shutdown, which would close it
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	shop := navNode{kind: nodeDocDatabase, conn: cn.Config.ID, database: "shop"}
 	orders := navNode{kind: nodeDocCollection, conn: cn.Config.ID, database: "shop", name: "orders"}
 	read := func(release chan struct{}, colls []db.DocCollection, idx []db.DocIndex) func(context.Context, *db.Doc) (func(*docCatalog), error) {
@@ -217,7 +217,7 @@ func TestMongoNavigatorFromServer(t *testing.T) {
 
 	a := newTestApp(t)
 	cn := addConn(a, cfg)
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
 	conn := navNode{kind: nodeConn, conn: cn.Config.ID}
 	a.nav.expand(conn)
 	testutil.WaitFor(t, tt, "the connection", func() bool { return cn.Status == connection.StatusConnected })

@@ -31,14 +31,14 @@ func TestCopySourceReadAudited(t *testing.T) {
 	a := newTestApp(t)
 	lite := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	duck := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	for _, cn := range []*connection.Conn{lite, duck} {
 		connectNow(t, a, tt, cn)
 	}
 	mustExec(t, lite.DB(), `CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)`,
 		`INSERT INTO items VALUES (1, 'pen'), (2, 'ink')`)
-	if x := copyTables(t, a, tt, lite, "main", []string{"items"}, duck, "main", copyCreate); x.err != "" {
-		t.Fatal(x.err)
+	if x := copyTables(t, a, tt, lite, "main", []string{"items"}, duck, "main", copyCreate); x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
 	e := findEvent(t, a, "the source read", func(e audit.Event) bool {
 		return e.Kind == audit.KindStatement && strings.HasPrefix(e.Statement, "SELECT ") && e.ConnectionID == lite.Config.ID
@@ -55,20 +55,20 @@ func TestCompareRowsReadsAudited(t *testing.T) {
 	a := newTestApp(t)
 	lite := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
 	duck := addConn(a, db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	for _, cn := range []*connection.Conn{lite, duck} {
 		connectNow(t, a, tt, cn)
 	}
 	mustExec(t, lite.DB(), `CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)`, `INSERT INTO items VALUES (1, 'pen'), (2, 'ink'), (3, 'pad')`)
 	mustExec(t, duck.DB(), `CREATE TABLE items (id INTEGER PRIMARY KEY, name VARCHAR)`, `INSERT INTO items VALUES (1, 'pen'), (4, 'nib')`)
 	a.openRowCompare(lite, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable})
-	x := a.dialogSlots.rowCompare
-	x.target.label = targetLabel(duck)
-	testutil.WaitFor(t, tt, "the table chosen", func() bool { return x.table == "items" })
+	x := a.dialogSlots.rowCompare.Peek()
+	x.target.label.Set(targetLabel(duck))
+	testutil.WaitFor(t, tt, "the table chosen", func() bool { return x.table.Peek() == "items" })
 	a.startCompare(x)
-	testutil.WaitFor(t, tt, "the comparison", func() bool { return !x.running })
-	if x.err != "" {
-		t.Fatal(x.err)
+	testutil.WaitFor(t, tt, "the comparison", func() bool { return !x.running.Peek() })
+	if x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
 	for _, c := range []struct {
 		cn   *connection.Conn
@@ -89,15 +89,15 @@ func TestFillSamplesAudited(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	lite := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: writeSQL(t, "x.sqlite", "")})
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	connectNow(t, a, tt, lite)
 	mustExec(t, lite.DB(),
 		`CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT)`,
 		`INSERT INTO customers VALUES (1, 'a'), (2, 'b')`,
 		`CREATE TABLE orders (n BIGINT NOT NULL UNIQUE, customer_id INTEGER NOT NULL REFERENCES customers (id))`,
 	)
-	if x := fillTable(t, a, tt, lite, "main", "orders", "5", nil); x.err != "" {
-		t.Fatal(x.err)
+	if x := fillTable(t, a, tt, lite, "main", "orders", "5", nil); x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
 	values := findEvent(t, a, "the reference's values", func(e audit.Event) bool { return strings.Contains(e.Detail, "customers.id") })
 	if values.Kind != audit.KindStatement || values.Rows != 2 || values.Origin != audit.OriginApp {

@@ -8,6 +8,7 @@ import (
 	"dgopher/internal/lists"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -63,41 +64,51 @@ func (q *Tab) comparedWith(r *result) (planSide, []planSide, bool) {
 	if len(options) == 0 {
 		return planSide{}, nil, false
 	}
+	cw := r.compareWithSig()
+	cur := cw.Peek()
 	for _, o := range options {
-		if o.plan == r.compareWith {
+		if o.plan == cur {
 			return o, options, true
 		}
 	}
-	r.compareWith = options[0].plan
 	return options[0], options, true
 }
 
 // compareBar chooses the plan to compare with, and tells how the query
 // changed from it.
-func (q *Tab) compareBar(c *ui.Context, r *result) {
-	before, options, ok := q.comparedWith(r)
-	if !ok {
-		return
-	}
-	pal := widgets.PaletteOf(c)
-	names := lists.Map(options, func(o planSide) string { return o.name })
-	ui.Text(c, "with").FontSize(widgets.TextSmall).TextColor(pal.Muted).Margin(0, 0, 0, 8)
-	chosen := before.name
-	if ui.Select(c, &chosen, names).Label("Plan to compare with").FontSize(widgets.TextBody).Width(200).Changed() {
-		if i := slices.Index(names, chosen); i >= 0 {
-			r.compareWith = options[i].plan
+func (q *Tab) compareBar(r *result) {
+	c := ui.Current()
+	cw := r.compareWithSig()
+	ui.Dynamic(func() {
+		q.trackResults()
+		q.trackNB()
+		_ = cw.Get()
+		before, options, ok := q.comparedWith(r)
+		if !ok {
+			return
 		}
-	}
-	text, better := planChange(before.plan, r.plan)
-	col := pal.Muted
-	switch {
-	case better > 0:
-		col = c.Theme().Success
-	case better < 0:
-		col = c.Theme().Danger
-	}
-	ui.Text(c, text).FontSize(widgets.TextSmall).TextColor(col).SingleLine().Shrink(1).Margin(0, 0, 0, 8).
-		Tooltip("The time when both ran, else the planner's estimated cost, else the steps")
+		names := lists.Map(options, func(o planSide) string { return o.name })
+		ui.Text("with").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Margin(0, 0, 0, 8))
+		chosen := ui.NewSignal(before.name)
+		ui.Select(chosen, names).Label("Plan to compare with").Style(style.FontSize(widgets.TextBody), style.Width(200)).OnChange(func() {
+			if i := slices.Index(names, chosen.Peek()); i >= 0 {
+				cw.Set(options[i].plan)
+			}
+		})
+		text, better := planChange(before.plan, r.plan)
+		colFn := func() style.Color {
+			switch {
+			case better > 0:
+				return style.Palette.Success
+			case better < 0:
+				return style.Palette.Danger
+			default:
+				return widgets.PaletteFor(c).Muted
+			}
+		}
+		ui.Text(text).Style(style.FontSize(widgets.TextSmall), style.TextColor(colFn), style.SingleLine(true), style.Shrink(1), style.Margin(0, 0, 0, 8)).
+			Tooltip("The time when both ran, else the planner's estimated cost, else the steps")
+	})
 }
 
 // planChange tells how a query changed from one plan to another: in time
@@ -136,40 +147,60 @@ func planChange(before, after *db.Plan) (text string, better int) {
 
 // compareView shows the plan chosen to compare with beside the result's,
 // each with its advice and steps.
-func (q *Tab) compareView(c *ui.Context, r *result) {
-	pal := widgets.PaletteOf(c)
-	before, _, ok := q.comparedWith(r)
-	if !ok {
-		why := "Change the query or its tables, as with an index, and explain again: the plan before shows beside the new one. A pinned plan result can be compared too."
-		if q.nb != nil {
-			why = "A notebook keeps no plan before: compare plans in a script's results."
+func (q *Tab) compareView(r *result) {
+	cw := r.compareWithSig()
+	ui.Watch(func() *db.Plan {
+		q.trackResults()
+		q.trackNB()
+		before, _, ok := q.comparedWith(r)
+		if !ok {
+			return nil
 		}
-		ui.Column(c).Grow(1).Padding(24).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "No plan to compare with yet").Bold()
-			ui.Text(c, why).
-				FontSize(widgets.TextBody).TextColor(pal.Muted).TextAlign(ui.Center).MaxWidth(460)
-		})
-		return
-	}
-	th := c.Theme()
-	side := func(s planSide, sel **db.PlanNode, border bool) {
-		col := ui.Scroll(c.Key("compare-" + s.name)).Grow(1).Basis(0)
-		if border {
-			col.BorderWidth(0, 0, 0, 1).BorderColor(th.Border)
+		return before.plan
+	}, func(want, _ *db.Plan) {
+		if want != nil && cw.Peek() != want {
+			cw.Set(want)
 		}
-		col.Children(func() {
-			ui.Column(c).Padding(6, 0).Children(func() {
-				ui.Row(c).Padding(4, 12, 6, 12).Gap(8).AlignItems(ui.Baseline).Children(func() {
-					ui.Text(c, s.name).FontSize(widgets.TextBody).Bold().SingleLine().Shrink(1)
-					ui.Text(c, planSummary(s.plan)).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Shrink(1)
+	})
+	ui.Column().Style(style.Grow(1)).Children(func() {
+		ui.Dynamic(func() {
+			q.trackResults()
+			q.trackNB()
+			_ = cw.Get()
+			before, _, ok := q.comparedWith(r)
+			if !ok {
+				why := "Change the query or its tables, as with an index, and explain again: the plan before shows beside the new one. A pinned plan result can be compared too."
+				if q.nb != nil {
+					why = "A notebook keeps no plan before: compare plans in a script's results."
+				}
+				ui.Column().Style(style.Grow(1), style.Padding(24), style.Gap(6), style.Align(style.Center)).Children(func() {
+					ui.Text("No plan to compare with yet").Style(style.FontWeight(style.Bold))
+					ui.Text(why).
+						Style(style.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()), style.TextAlign(style.Center), style.MaxWidth(460))
 				})
-				q.adviceView(c, s.advice, sel)
-				treeView(c, s.plan, sel)
+				return
+			}
+
+			side := func(s planSide, sel *ui.Signal[*db.PlanNode], border bool) {
+				col := ui.ScrollView().Key("compare-"+s.name).Style(style.Grow(1), style.Basis(0))
+				if border {
+					col.Style(style.BorderWidth(0, 0, 0, 1), style.BorderColor(style.Palette.Border))
+				}
+				col.Children(func() {
+					ui.Column().Style(style.Padding(6, 0)).Children(func() {
+						ui.Row().Style(style.Padding(4, 12, 6, 12), style.Gap(8), style.Align(style.Baseline)).Children(func() {
+							ui.Text(s.name).Style(style.FontSize(widgets.TextBody), style.FontWeight(style.Bold), style.SingleLine(true), style.Shrink(1))
+							ui.Text(planSummary(s.plan)).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
+						})
+						q.adviceView(s.advice, sel)
+						treeView(s.plan, sel)
+					})
+				})
+			}
+			ui.Row().Style(style.Grow(1), style.Align(style.Stretch)).Children(func() {
+				side(before, r.compareSelSig(), false)
+				side(planSide{name: "This explain", plan: r.plan, advice: r.advice}, r.selSig(), true)
 			})
 		})
-	}
-	ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
-		side(before, &r.compareSel, false)
-		side(planSide{name: "This explain", plan: r.plan, advice: r.advice}, &r.planSel, true)
 	})
 }

@@ -18,6 +18,7 @@ import (
 	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -200,14 +201,14 @@ func (p *writePreview) dress(res *result) {
 
 // tint colours the cells a preview's statement changes: an UPDATE's new
 // values as pending edits, every row of a DELETE as a deleted row.
-func (p *writePreview) tint(row, col int, pal *widgets.Palette) (ui.Color, bool) {
+func (p *writePreview) tint(row, col int, pal *widgets.Palette) (style.Color, bool) {
 	switch {
 	case p.verb == "DELETE":
 		return pal.Deleted, true
 	case col < p.changed:
 		return pal.Modified, true
 	}
-	return ui.Color{}, false
+	return style.Color{}, false
 }
 
 // previewStale says why a preview's Run cannot run its statement, ""
@@ -225,43 +226,42 @@ func (q *Tab) previewStale(p *writePreview) string {
 
 // previewBar draws a preview's bar between its toolbar and its rows; nil
 // for a result that is no preview.
-func (q *Tab) previewBar(res *result) func(c *ui.Context) {
+func (q *Tab) previewBar(res *result) func() {
 	if res.preview == nil {
 		return nil
 	}
-	return func(c *ui.Context) { q.previewNotice(c, res) }
+	return func() { q.previewNotice(res) }
 }
 
 // previewNotice says how many rows the statement changes, and that it has
 // not run, with Cancel, which closes the preview, and Run, which runs it.
-func (q *Tab) previewNotice(c *ui.Context, res *result) {
+func (q *Tab) previewNotice(res *result) {
 	p := res.preview
-	widgets.NoticeBar(c.Key("preview-bar"), c.Theme().Warning, func() {
-		text := ui.Text(c, "").FontSize(widgets.TextBody).Grow(1).Shrink(1)
-		text.Children(func() {
+	widgets.NoticeBar(style.Palette.Warning, func() {
+		ui.RichText(func() {
 			if p.total < 0 {
-				ui.Text(c, "The rows could not be counted: "+p.countErr+".")
+				ui.Text("The rows could not be counted: " + p.countErr + ".")
 				return
 			}
-			ui.Text(c, settings.GroupDigits(strconv.Itoa(p.total))+" row"+widgets.Plural(p.total)).Bold()
+			ui.Text(settings.GroupDigits(strconv.Itoa(p.total)) + " row" + widgets.Plural(p.total)).Style(style.FontWeight(style.Bold))
 			done := "would change"
 			if p.verb == "DELETE" {
 				done = "would be deleted"
 			}
-			ui.Text(c, " of "+p.table+" "+done+". Nothing has run.")
-		})
-		busy := q.busyWhy()
-		if widgets.Clicked(ui.Button(c, "Cancel").Label("Close Preview").Tooltip("Close the preview: nothing runs"), busy) {
+			ui.Text(" of " + p.table + " " + done + ". Nothing has run.")
+		}).Style(style.FontSize(widgets.TextBody), style.Grow(1), style.Shrink(1))
+		widgets.OnClickTip(ui.Button("Cancel").Label("Close Preview"), "Close the preview: nothing runs", q.busyWhy, func() {
 			q.closeResult(res)
+		})
+		why := func() string {
+			q.trackEnv()
+			q.Editor.State.Version()
+			return cmp.Or(q.previewStale(p), q.busyWhy())
 		}
-		why := cmp.Or(q.previewStale(p), busy)
-		run := widgets.DangerButton(c, "Run", why).Label("Run Previewed Statement")
-		if why == "" {
-			run.Tooltip("Run the statement previewed, as Run does: it asks first where the connection asks")
-		}
-		if run.Clicked() && why == "" {
+		run := widgets.DangerButton("Run", "").Label("Run Previewed Statement")
+		widgets.OnClickTip(run, "Run the statement previewed, as Run does: it asks first where the connection asks", why, func() {
 			q.toRun = p
 			q.Run(runPreviewed)
-		}
-	})
+		})
+	}).Key("preview-bar")
 }

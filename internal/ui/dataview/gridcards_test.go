@@ -113,8 +113,8 @@ func TestJSONCardCopy(t *testing.T) {
 	g := NewGrid()
 	g.SQLOpts = export.Options{Engine: db.SQLite}
 	var copied string
-	tt := testutil.NewTester(func(c *ui.Context) {
-		g.View(c, h, src)
+	tt := testutil.NewTester(t, func() {
+		g.View(h, src)
 	}, 900, 600)
 	tt.Frame()
 	askCard(t, tt, `{"items":[{"sku":"A-1","qty":2}],"gift":true}`)
@@ -164,7 +164,7 @@ func refTable(t *testing.T, env db.Environment) (*FakeHost, *ui.Tester, *TableTa
 	}
 	setup.Close()
 	cn := h.AddConn(cfg)
-	tt := testutil.NewTester(h.View, 1100, 700)
+	tt := testutil.NewTester(t, h.View, 1100, 700)
 	h.OpenTable(cn, "", db.Object{Schema: "main", Name: "orders", Kind: db.KindTable, Rows: -1}, PageData)
 	testutil.WaitFor(t, tt, "the rows", func() bool {
 		tb, ok := h.ActiveTab().(*TableTab)
@@ -181,7 +181,9 @@ func askCard(t *testing.T, tt *ui.Tester, s string) {
 	if !ok {
 		t.Fatalf("no %q: %q", s, tt.Texts())
 	}
-	tt.ClickAtWith(ui.Alt, r.X+r.W/2, r.Y+r.H/2)
+	tt.HoldModifiers(ui.Alt)
+	tt.ClickAt(r.Center())
+	tt.HoldModifiers(0)
 	tt.Frame()
 	// Past the card's fade in (cardMotion), which a snapshot would catch
 	// unpainted.
@@ -235,7 +237,7 @@ func TestHeaderCard(t *testing.T) {
 	h := NewFakeHost(t)
 	src := &Source{Cols: []db.ColumnInfo{{Name: "total", Type: "numeric"}}, Rows: [][]any{{"1.5"}}}
 	g := NewGrid()
-	tt = testutil.NewTester(func(c *ui.Context) { g.View(c, h, src) }, 600, 300)
+	tt = testutil.NewTester(t, func() { g.View(h, src) }, 600, 300)
 	tt.Frame()
 	askCard(t, tt, "total")
 	if !tt.HasText("numeric") || !hasPart(tt, "not a column of one table") {
@@ -250,13 +252,14 @@ func TestJSONCardFollowsValue(t *testing.T) {
 	h := NewFakeHost(t)
 	src := &Source{Cols: []db.ColumnInfo{{Name: "doc", Type: "TEXT"}}, Rows: [][]any{{`{"oldkey":1}`}}}
 	g := NewGrid()
-	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, h, src) }, 700, 400)
+	tt := testutil.NewTester(t, func() { g.View(h, src) }, 700, 400)
 	tt.Frame()
 	askCard(t, tt, `{"oldkey":1}`)
 	if !tt.HasText(`"oldkey"`) {
 		t.Fatalf("no card: %q", tt.Texts())
 	}
 	src.Rows[0][0] = `{"newkey":2}`
+	g.Refresh(src)
 	tt.Frame()
 	tt.Frame()
 	if tt.HasText(`"oldkey"`) || !tt.HasText(`"newkey"`) {
@@ -287,11 +290,11 @@ func TestGridCardsOnlyWhenAsked(t *testing.T) {
 	h := NewFakeHost(t)
 	src := &Source{Cols: []db.ColumnInfo{{Name: "doc", Type: "TEXT"}}, Rows: [][]any{{`{"a":1}`}}}
 	g := NewGrid()
-	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, h, src); widgets.FinishCards(c) }, 700, 400)
+	tt := testutil.NewTester(t, func() { g.View(h, src) }, 700, 400)
 	tt.Frame()
 	for _, s := range []string{`{"a":1}`, "doc"} {
 		r, _ := tt.Find(s)
-		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		tt.MoveTo(r.Center())
 		tt.Frame()
 		tt.Advance(3 * widgets.DefaultHoverDelay)
 		tt.Frame()
@@ -318,14 +321,14 @@ func TestHeaderAltClickNoSort(t *testing.T) {
 	h := NewFakeHost(t)
 	src := &Source{Cols: []db.ColumnInfo{{Name: "total", Type: "numeric"}}, Rows: [][]any{{"2"}, {"1"}}}
 	g := NewGrid()
-	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, h, src); widgets.FinishCards(c) }, 600, 300)
+	tt := testutil.NewTester(t, func() { g.View(h, src) }, 600, 300)
 	tt.Frame()
 	askCard(t, tt, "total")
 	if !hasPart(tt, "its name and type only") {
 		t.Fatalf("no card: %q", tt.Texts())
 	}
-	if len(g.sort) != 0 {
-		t.Fatalf("Alt+click sorted: %+v", g.sort)
+	if len(g.sortSig.Peek()) != 0 {
+		t.Fatalf("Alt+click sorted: %+v", g.sortSig.Peek())
 	}
 }
 
@@ -336,7 +339,7 @@ func TestPlainCellCard(t *testing.T) {
 	h := NewFakeHost(t)
 	src := &Source{Cols: []db.ColumnInfo{{Name: "status", Type: "TEXT"}}, Rows: [][]any{{"paid"}, {nil}}}
 	g := NewGrid()
-	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, h, src); widgets.FinishCards(c) }, 700, 400)
+	tt := testutil.NewTester(t, func() { g.View(h, src) }, 700, 400)
 	tt.Frame()
 	if err := tt.RightClick("paid"); err != nil {
 		t.Fatal(err)

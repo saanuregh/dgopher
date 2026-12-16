@@ -168,7 +168,7 @@ func TestTreeFolderCountsAfterKeyUpdates(t *testing.T) {
 	})
 
 	// Delete one key in a nested folder.
-	r.selected = "app:auth:token:1"
+	r.selected.Set("app:auth:token:1")
 	r.askDelete("app:auth:token:1")
 	if a.Discard == nil {
 		t.Fatal("delete confirmation not requested")
@@ -186,7 +186,7 @@ func TestTreeFolderCountsAfterKeyUpdates(t *testing.T) {
 	})
 
 	// Delete the only key in app:cache:.
-	r.selected = "app:cache:1"
+	r.selected.Set("app:cache:1")
 	r.askDelete("app:cache:1")
 	if a.Discard == nil {
 		t.Fatal("delete confirmation not requested")
@@ -208,7 +208,7 @@ func TestTreeFolderCountsAfterKeyUpdates(t *testing.T) {
 	serverKeys = []string{"new:1", "new:sub:2"}
 	mu.Unlock()
 	r.rescan()
-	testutil.WaitFor(t, tt, "rescan", func() bool { return !r.scanning && r.scanDone && len(r.keys) == 2 })
+	testutil.WaitFor(t, tt, "rescan", func() bool { return !r.scanning.Peek() && r.scanDone.Peek() && len(r.keys) == 2 })
 	tt.Frame()
 
 	check("after rescan", map[string]int{

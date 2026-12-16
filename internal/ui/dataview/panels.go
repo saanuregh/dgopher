@@ -11,23 +11,23 @@ import (
 	"dgopher/internal/ui/chart"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // gridGroupPanel holds the Grouping panel's columns, cached groups, and
 // server-side grouping callback.
 type gridGroupPanel struct {
-	// The Grouping panel's columns, its cached groups (client or server),
-	// and its virtual list state; groupOnServer counts them on the server,
-	// for a table.
+	// The Grouping panel's columns and its cached groups (client or server);
+	// groupOnServer counts them on the server, for a table.
 	groupCols     []int
 	groupRows     []groupRow
 	groupKey      groupCacheKey
 	groupKeyCols  []int
-	groupList     ui.ListState
 	groupServer   bool
 	groupErr      string
 	groupOnServer func(cols []int, then func([]groupRow, error))
+	groupVer      *ui.Signal[uint64]
 }
 
 // gridRefsPanel holds the References panel's state and lookup callback.
@@ -39,6 +39,7 @@ type gridRefsPanel struct {
 	refsShown    []refRows
 	refsErr      string
 	refsLoading  bool
+	refsVer      *ui.Signal[uint64]
 }
 
 // The panels beside a grid, as DBeaver's: F7 shows them.
@@ -64,53 +65,82 @@ type refRows struct {
 	open  func()
 }
 
+// currentDataRow returns the chosen row's data index (-1 for none),
+// subscribing to selection and row order.
+func (g *Grid) currentDataRow(src *Source) int {
+	sel := g.SelRow()
+	order := g.ViewOrder(src)
+	if sel < 0 || sel >= len(order) {
+		return -1
+	}
+	return order[sel]
+}
+
+func (g *Grid) currentDataRowPeek(src *Source) int {
+	sel := g.selRowPeek()
+	order := g.ViewOrder(src)
+	if sel < 0 || sel >= len(order) {
+		return -1
+	}
+	return order[sel]
+}
+
 // panelsView shows the panel chosen at the grid's right; maximized, it
 // takes the grid's place.
-func (g *Grid) panelsView(c *ui.Context, a Host, src *Source, order []int) {
-	th := c.Theme()
+func (g *Grid) panelsView(a Host, src *Source) {
 	// The edge comes before the panel it sizes, between it and the grid.
-	var col ui.Element
-	if g.panelMax {
-		col = ui.Column(c).Grow(1).BorderWidth(0, 0, 0, 1).BorderColor(th.Border)
-	} else {
-		w := g.panelEdge(c, a)
-		col = ui.Column(c).Width(w)
-	}
+	ui.Show(func() bool { return !g.panelMax.Get() }, func() {
+		g.panelEdge(a)
+	})
+
+	col := ui.Column().Style(s.Dynamic(func() s.Attr {
+		if g.panelMax.Get() {
+			return s.Of(s.Grow(1), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 0, 1))
+		}
+		return s.Width(cmp.Or(a.Layout().GridPanelWidth.Get(), panelWidth))
+	}))
 	col.Children(func() {
-		ui.Row(c).Padding(widgets.PadBarY, widgets.PadBarX).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
-			name := panelNames[g.panel]
-			if ui.Select(c, &name, panelNames).Label("Panel").Grow(1).Changed() {
-				g.panel = slices.Index(panelNames, name)
-			}
-			label := "Maximize the panel"
-			if g.panelMax {
-				label = "Restore the panel"
-			}
-			if widgets.IconButton(c, widgets.IconColumns, label).Clicked() {
-				g.panelMax = !g.panelMax
-			}
-			if widgets.IconButton(c, widgets.IconX, keymap.Hint("Close the panels", keymap.ValuePanel)).Clicked() {
-				g.ShowValue = false
+		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(4), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+			panelName := ui.NewSignal(panelNames[g.panel.Peek()])
+			ui.Watch(g.panel.Get, func(i, _ int) {
+				if i >= 0 && i < len(panelNames) {
+					panelName.Set(panelNames[i])
+				}
+			})
+			ui.Select(panelName, panelNames).Label("Panel").Style(s.Grow(1)).OnChange(func() {
+				if i := slices.Index(panelNames, panelName.Peek()); i >= 0 {
+					g.panel.Set(i)
+				}
+			})
+			ui.DynamicOn(g.panelMax.Get, func(maxed bool) {
+				label := "Maximize the panel"
+				if maxed {
+					label = "Restore the panel"
+				}
+				widgets.IconButton(widgets.IconColumns, label).OnClick(func() {
+					g.panelMax.Set(!g.panelMax.Peek())
+				})
+			})
+			widgets.IconButton(widgets.IconX, keymap.Hint("Close the panels", keymap.ValuePanel)).OnClick(func() {
+				g.ShowValue.Set(false)
+			})
+		})
+		ui.DynamicOn(g.panel.Get, func(panel int) {
+			switch panel {
+			case 0:
+				g.valuePanel(a, src)
+			case 1:
+				g.calcPanel(src)
+			case 2:
+				g.profilePanel(a, src)
+			case 3:
+				g.metadataPanel(src)
+			case 4:
+				g.groupingPanel(a, src)
+			case 5:
+				g.referencesPanel(a, src)
 			}
 		})
-		row := -1
-		if g.SelRow >= 0 && g.SelRow < len(order) {
-			row = order[g.SelRow]
-		}
-		switch g.panel {
-		case 0:
-			g.valuePanel(c, a, src, row)
-		case 1:
-			g.calcPanel(c, src)
-		case 2:
-			g.profilePanel(c, a, src)
-		case 3:
-			g.metadataPanel(c, src)
-		case 4:
-			g.groupingPanel(c, a, src)
-		case 5:
-			g.referencesPanel(c, a, row)
-		}
 	})
 }
 
@@ -123,43 +153,70 @@ const (
 )
 
 // panelEdge is the line between the grid and its panel, dragged to make
-// the panel wider or narrower, every grid's alike; it returns the panel's
-// width. A long value, a JSON document or a column's profile needs more
-// than the width it starts with, a narrow window less.
-func (g *Grid) panelEdge(c *ui.Context, a Host) float32 {
-	th := c.Theme()
+// the panel wider or narrower, every grid's alike. A long value, a JSON
+// document or a column's profile needs more than the width it starts with,
+// a narrow window less.
+func (g *Grid) panelEdge(a Host) {
 	l := a.Layout()
-	w := cmp.Or(l.GridPanelWidth, panelWidth)
-	edge := ui.Box(c.Key("panel-edge")).Width(5).Cursor(ui.CursorResizeEW).Label("Panel width").Tooltip("Drag to resize the panel")
-	if dx, _, ok := edge.Dragged(); ok && dx != 0 {
-		// The grid's width as last drawn, and the panel's, are what there
-		// is to share.
-		most := max(panelMinWidth, g.viewW+w-gridMinWidth)
-		w = min(max(w-dx, panelMinWidth), most)
-		l.GridPanelWidth = w
-	}
-	line := th.Border
-	if edge.Hovered() || edge.Pressed() {
-		line = th.Accent
-	}
-	edge.Draw(func(p *ui.Painter, r ui.Rect) { p.Fill(ui.Rect{X: r.X + 2, Y: r.Y, W: 1, H: r.H}, line, 0) })
-	return w
+	edge := ui.Box().Key("panel-edge").Style(s.Width(5), s.Cursor(s.CursorResizeEW)).Label("Panel width").Tooltip("Drag to resize the panel")
+	var hovered, dragging bool
+	var startWinX, startW, avail float32
+	edge.OnHover(func(in bool) {
+		hovered = in
+		edge.Repaint()
+	})
+	edge.OnPointer(func(ev ui.PointerEvent) {
+		switch ev.Kind {
+		case ui.PointerPress:
+			if ev.Button != 0 {
+				return
+			}
+			dragging = true
+			startWinX = ev.Window.X
+			startW = cmp.Or(l.GridPanelWidth.Peek(), panelWidth)
+			// The grid's width as last drawn, and the panel's, are what there
+			// is to share.
+			avail = g.viewW + startW
+			edge.Repaint()
+		case ui.PointerMove:
+			if !dragging {
+				return
+			}
+			dx := ev.Window.X - startWinX
+			most := max(panelMinWidth, avail-gridMinWidth)
+			l.GridPanelWidth.Set(min(max(startW-dx, panelMinWidth), most))
+		case ui.PointerRelease, ui.PointerCancel:
+			if !dragging {
+				return
+			}
+			dragging = false
+			edge.Repaint()
+		}
+	})
+	edge.Draw(func(p *ui.Painter, r ui.Rect) {
+		line := p.Theme().Border
+		if hovered || dragging {
+			line = p.Theme().Accent
+		}
+		p.Fill(ui.Rect{X: r.X + 2, Y: r.Y, W: 1, H: r.H}, line, 0)
+	})
 }
 
-func (g *Grid) metadataPanel(c *ui.Context, src *Source) {
-	pal := widgets.PaletteOf(c)
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(8, 10).Gap(4).Children(func() {
-			for i, col := range src.Cols {
-				ui.Row(c).Gap(8).Children(func() {
-					ui.Text(c, fmt.Sprint(i+1)).FontSize(widgets.TextMeta).TextColor(pal.Muted).Width(24)
-					ui.Text(c, col.Name).Bold().SingleLine().Shrink(1)
-					ui.Text(c, col.Type).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine()
-					if g.keyCols[i] {
-						ui.Icon(c, widgets.IconKey).FontSize(widgets.IconSmall).TextColor(c.Theme().Warning)
-					}
-				})
-			}
+func (g *Grid) metadataPanel(src *Source) {
+	ui.ScrollView().Style(s.Grow(1)).Children(func() {
+		ui.Column().Style(s.Padding(8, 10), s.Gap(4)).Children(func() {
+			ui.DynamicOn(g.schemaVer.Get, func(_ uint64) {
+				for i, col := range src.Cols {
+					ui.Row().Style(s.Gap(8)).Children(func() {
+						ui.Text(fmt.Sprint(i+1)).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Width(24))
+						ui.Text(col.Name).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.Shrink(1))
+						ui.Text(col.Type).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
+						if g.keyCols[i] {
+							ui.Icon(widgets.IconKey).Style(s.FontSize(widgets.IconSmall), s.TextColor(s.Palette.Warning))
+						}
+					})
+				}
+			})
 		})
 	})
 }
@@ -212,86 +269,97 @@ func (g *Grid) cachedGroups(src *Source) []groupRow {
 	return g.groupRows
 }
 
-func (g *Grid) groupingPanel(c *ui.Context, a Host, src *Source) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	ui.Column(c).Grow(1).Children(func() {
-		ui.Row(c).Padding(widgets.PadBarY, widgets.PadBarX).Gap(6).Wrap().BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
-			ui.Text(c, "Group by").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			for i, col := range src.Cols {
-				on := slices.Contains(g.groupCols, i)
-				if widgets.Pill(c, col.Name, on).Clicked() {
-					if on {
-						g.groupCols = slices.DeleteFunc(g.groupCols, func(x int) bool { return x == i })
-					} else {
-						g.groupCols = append(g.groupCols, i)
-					}
-					g.groupRows, g.groupServer, g.groupErr = nil, false, ""
+func (g *Grid) groupingPanel(a Host, src *Source) {
+	ui.Column().Style(s.Grow(1)).Children(func() {
+		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(6), s.Wrap(true), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+			ui.Text("Group by").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+			ui.DynamicOn(g.schemaVer.Get, func(_ uint64) {
+				for i, col := range src.Cols {
+					colIdx := i
+					widgets.Pill(col.Name, func() bool {
+						g.groupVer.Get()
+						return slices.Contains(g.groupCols, colIdx)
+					}).OnClick(func() {
+						if slices.Contains(g.groupCols, colIdx) {
+							g.groupCols = slices.DeleteFunc(g.groupCols, func(x int) bool { return x == colIdx })
+						} else {
+							g.groupCols = append(g.groupCols, colIdx)
+						}
+						g.groupRows, g.groupServer, g.groupErr = nil, false, ""
+						g.groupVer.Set(g.groupVer.Peek() + 1)
+					})
 				}
-			}
-		})
-		if len(g.groupCols) == 0 {
-			ui.Text(c, "Choose the columns to group the rows by.").TextColor(pal.Muted).Padding(12)
-			return
-		}
-		ui.Row(c).Padding(4, 8).Gap(8).Children(func() {
-			label := "Counted in the rows read"
-			if g.groupServer {
-				label = "Counted on the server, over the whole table"
-			}
-			ui.Text(c, label).FontSize(widgets.TextSmall).TextColor(pal.Muted).Grow(1)
-			if g.groupOnServer != nil && ui.Button(c, "Group on the Server").Clicked() {
-				cols := slices.Clone(g.groupCols)
-				g.groupOnServer(cols, func(rows []groupRow, err error) {
-					if !slices.Equal(g.groupCols, cols) {
-						return
-					}
-					if rows == nil && err == nil {
-						rows = []groupRow{}
-					}
-					g.groupRows, g.groupServer, g.groupErr = rows, err == nil, ""
-					g.groupKey = groupCacheKey{SourceKey: src.CacheKey(), server: g.groupServer}
-					g.groupKeyCols = cols
-					if err != nil {
-						g.groupErr = err.Error()
-					}
-				})
-			}
-		})
-		rows := g.cachedGroups(src)
-		if g.groupErr != "" {
-			ui.Text(c, g.groupErr).TextColor(th.Danger).Padding(8).Selectable()
-		}
-		ui.List(c, &g.groupList, len(rows), func(i int) {
-			gr := rows[i]
-			ui.Row(c).Gap(8).Padding(2, 8).Children(func() {
-				parts := make([]string, len(gr.vals))
-				for j, v := range gr.vals {
-					parts[j] = cellText(a.Settings().ViewFormat.Format(v), 40)
-					if v != nil && j < len(g.groupCols) && g.isMasked(g.groupCols[j]) {
-						parts[j] = MaskedText
-					}
-				}
-				ui.Text(c, strings.Join(parts, " · ")).SingleLine().Grow(1).Shrink(1)
-				ui.Text(c, fmt.Sprint(gr.count)).Font(widgets.MonoFont).FontSize(widgets.TextSmall).TextColor(pal.Muted)
 			})
-		}).Grow(1).Label("Groups")
+		})
+		ui.Dynamic(func() {
+			g.groupVer.Get()
+			g.rowsVer.Get()
+			g.editVer.Get()
+			if len(g.groupCols) == 0 {
+				ui.Text("Choose the columns to group the rows by.").Style(s.TextColor(widgets.MutedColor()), s.Padding(12))
+				return
+			}
+			ui.Row().Style(s.Padding(4, 8), s.Gap(8)).Children(func() {
+				label := "Counted in the rows read"
+				if g.groupServer {
+					label = "Counted on the server, over the whole table"
+				}
+				ui.Text(label).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Grow(1))
+				if g.groupOnServer != nil {
+					ui.Button("Group on the Server").OnClick(func() {
+						cols := slices.Clone(g.groupCols)
+						g.groupOnServer(cols, func(rows []groupRow, err error) {
+							if !slices.Equal(g.groupCols, cols) {
+								return
+							}
+							if rows == nil && err == nil {
+								rows = []groupRow{}
+							}
+							g.groupRows, g.groupServer, g.groupErr = rows, err == nil, ""
+							g.groupKey = groupCacheKey{SourceKey: src.CacheKey(), server: g.groupServer}
+							g.groupKeyCols = cols
+							if err != nil {
+								g.groupErr = err.Error()
+							}
+							g.groupVer.Set(g.groupVer.Peek() + 1)
+						})
+					})
+				}
+			})
+			rows := g.cachedGroups(src)
+			if g.groupErr != "" {
+				ui.Text(g.groupErr).Style(s.TextColor(s.Palette.Danger), s.Padding(8)).Selectable()
+			}
+			idxs := make([]int, len(rows))
+			for i := range idxs {
+				idxs[i] = i
+			}
+			ui.List(idxs, func(i int) int { return i }, func(i int, _ ui.ListRow) {
+				gr := rows[i]
+				ui.Row().Style(s.Gap(8), s.Padding(2, 8)).Children(func() {
+					parts := make([]string, len(gr.vals))
+					for j, v := range gr.vals {
+						parts[j] = cellText(a.Settings().ViewFormat.Format(v), 40)
+						if v != nil && j < len(g.groupCols) && g.isMasked(g.groupCols[j]) {
+							parts[j] = MaskedText
+						}
+					}
+					ui.Text(strings.Join(parts, " · ")).Style(s.SingleLine(true), s.Grow(1), s.Shrink(1))
+					ui.Text(fmt.Sprint(gr.count)).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+				})
+			}).Style(s.Grow(1)).Label("Groups")
+		})
 	})
 }
 
-func (g *Grid) referencesPanel(c *ui.Context, a Host, row int) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	if g.referencesOf == nil {
-		ui.Text(c, "Open a table to see the rows of other tables that refer to its rows.").TextColor(pal.Muted).Padding(12)
-		return
-	}
-	if row < 0 {
-		ui.Text(c, "Choose a row.").TextColor(pal.Muted).Padding(12)
-		return
-	}
-	if g.refsRow != row {
+func (g *Grid) referencesPanel(a Host, src *Source) {
+	c := ui.Current()
+	loadFor := func(row int) {
+		if g.referencesOf == nil || row < 0 || g.refsRow == row {
+			return
+		}
 		g.refsRow, g.refsShown, g.refsErr, g.refsLoading = row, nil, "", true
+		g.refsVer.Set(g.refsVer.Peek() + 1)
 		g.referencesOf(row, func(refs []refRows, err error) {
 			if g.refsRow != row {
 				return
@@ -300,39 +368,60 @@ func (g *Grid) referencesPanel(c *ui.Context, a Host, row int) {
 			if err != nil {
 				g.refsErr = err.Error()
 			}
+			g.refsVer.Set(g.refsVer.Peek() + 1)
 		})
 	}
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(8, 10).Gap(12).Children(func() {
-			switch {
-			case g.refsLoading:
-				return
-			case g.refsErr != "":
-				ui.Text(c, g.refsErr).TextColor(th.Danger).Selectable()
-				return
-			case len(g.refsShown) == 0:
-				ui.Text(c, "No table refers to this row.").TextColor(pal.Muted)
-				return
-			}
-			for _, r := range g.refsShown {
-				ui.Column(c).Gap(4).Children(func() {
-					ui.Row(c).Gap(8).Children(func() {
-						ui.Text(c, fmt.Sprintf("%s (%d rows)", r.title, len(r.rows))).Bold().Grow(1).Shrink(1).SingleLine()
-						if ui.Link(c, "Open", "").FontSize(widgets.TextSmall).Clicked() {
-							r.open()
+	ui.Watch(func() int { return g.currentDataRow(src) }, func(row, _ int) {
+		loadFor(row)
+	})
+	if row := g.currentDataRowPeek(src); g.referencesOf != nil && row >= 0 && g.refsRow != row {
+		c.Post(func() { loadFor(g.currentDataRowPeek(src)) })
+	}
+
+	ui.Dynamic(func() {
+		if g.referencesOf == nil {
+			ui.Text("Open a table to see the rows of other tables that refer to its rows.").Style(s.TextColor(widgets.MutedColor()), s.Padding(12))
+			return
+		}
+		row := g.currentDataRow(src)
+		if row < 0 {
+			ui.Text("Choose a row.").Style(s.TextColor(widgets.MutedColor()), s.Padding(12))
+			return
+		}
+		g.refsVer.Get()
+		ui.ScrollView().Style(s.Grow(1)).Children(func() {
+			ui.Column().Style(s.Padding(8, 10), s.Gap(12)).Children(func() {
+				switch {
+				case g.refsLoading || g.refsRow != row:
+					return
+				case g.refsErr != "":
+					ui.Text(g.refsErr).Style(s.TextColor(s.Palette.Danger)).Selectable()
+					return
+				case len(g.refsShown) == 0:
+					ui.Text("No table refers to this row.").Style(s.TextColor(widgets.MutedColor()))
+					return
+				}
+				for _, r := range g.refsShown {
+					ref := r
+					ui.Column().Style(s.Gap(4)).Children(func() {
+						ui.Row().Style(s.Gap(8)).Children(func() {
+							ui.Textf("%s (%d rows)", ref.title, len(ref.rows)).Style(s.FontWeight(s.Bold), s.Grow(1), s.Shrink(1), s.SingleLine(true))
+							ui.Link("Open", "").Style(s.FontSize(widgets.TextSmall)).OnClick(func() {
+								ref.open()
+							})
+						})
+						sub := Source{Rows: ref.rows}
+						for _, name := range ref.cols {
+							sub.Cols = append(sub.Cols, db.ColumnInfo{Name: name})
 						}
+						mini := NewGrid()
+						text := mini.plainText(a, &sub, mini.ViewOrder(&sub), 50)
+						ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX)).Children(func() {
+							ui.Text(text).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.NoWrap(true)).Selectable()
+						})
 					})
-					src := Source{Rows: r.rows}
-					for _, name := range r.cols {
-						src.Cols = append(src.Cols, db.ColumnInfo{Name: name})
-					}
-					mini := NewGrid()
-					text := mini.plainText(a, &src, mini.ViewOrder(&src), 50)
-					ui.ScrollHorizontal(c).Children(func() {
-						ui.Text(c, text).Font(widgets.MonoFont).FontSize(widgets.TextMeta).Selectable().NoWrap()
-					})
-				})
-			}
+				}
+			})
 		})
 	})
 }

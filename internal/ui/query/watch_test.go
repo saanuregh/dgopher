@@ -69,6 +69,7 @@ func openFileEditor(t *testing.T, text string) (*ui.Tester, *Tab, *fakeWatch) {
 	os.WriteFile(path, []byte(text), 0o644)
 	q.Editor.SetFileText(text)
 	q.Path, q.Saved, q.Typed = path, text, text
+	q.NotifyFileChange()
 	var w *fakeWatch
 	testutil.WaitFor(t, tt, "the watch", func() bool {
 		select {
@@ -210,6 +211,7 @@ func TestConflictBarDoesNotReadEveryFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 	q.Path, q.Saved, q.DiskConflict = path, "SELECT 1;", "changed on disk"
+	q.NotifyFileChange()
 
 	// Frame 1 must show Reload immediately without reading the file.
 	tt.Frame()
@@ -240,6 +242,7 @@ func TestConflictBarDoesNotReadEveryFrame(t *testing.T) {
 
 	// If the file disappears before clicking Reload, clicking Reload marks it deleted.
 	q.DiskConflict = "changed on disk"
+	q.NotifyFileChange()
 	tt.Frame()
 	testutil.Settled(t, tt, "Reload")
 	if err := os.Remove(path); err != nil {

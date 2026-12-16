@@ -8,6 +8,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,11 +26,11 @@ func TestLargeResultFrameTime(t *testing.T) {
 		src.Rows = append(src.Rows, []any{int64(i), fmt.Sprintf("row %d", i), float64(i) * 1.5, day0.AddDate(0, 0, i%365).Format("2006-01-02")})
 	}
 	g := NewGrid()
-	tt := testutil.NewTester(func(c *ui.Context) { g.View(c, a, src) }, 1280, 800)
+	tt := testutil.NewTester(t, func() { g.View(a, src) }, 1280, 800)
 	start := time.Now()
 	const frames = 20
 	for i := range frames {
-		g.List.ScrollTo(i*9000, ui.Start)
+		g.ScrollTo(i*9000, s.Start)
 		tt.Frame()
 	}
 	per := time.Since(start) / frames
@@ -39,7 +40,7 @@ func TestLargeResultFrameTime(t *testing.T) {
 	}
 	// Sorting the rows on the client.
 	start = time.Now()
-	g.sort = []ui.SortOrder{{Column: "2", Descending: true}}
+	g.sortSig.Set([]ui.SortOrder{{Column: "2", Descending: true}})
 	tt.Frame()
 	t.Logf("sorting 200k rows: %v", time.Since(start))
 }

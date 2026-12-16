@@ -268,6 +268,7 @@ func (f *connForm) testConnection(a *App) {
 				f.testConnection(a)
 			}
 			f.question = q
+			f.bump()
 			return
 		}
 	}
@@ -282,6 +283,7 @@ func (f *connForm) testConnection(a *App) {
 			f.runTest(a, cfg)
 		}
 		f.question = q
+		f.bump()
 		return
 	}
 	f.runTest(a, cfg)
@@ -300,6 +302,7 @@ func (f *connForm) answerTest(a *App) {
 	}
 	q.answer()
 	q.password = ""
+	f.bump()
 }
 
 // testHostKey asks, on the route, whether to trust the SSH server the
@@ -316,6 +319,7 @@ func (f *connForm) testHostKey(a *App, cfg db.Config, hk *sshtunnel.HostKeyError
 		f.runTest(a, cfg)
 	}
 	f.question = q
+	f.bump()
 }
 
 // runTest connects with the form's settings, and says how it went, and
@@ -330,6 +334,7 @@ func (f *connForm) runTest(a *App, cfg db.Config) {
 		testStarted: map[db.ConnectStage]time.Time{},
 		saved:       f.saved,
 	}
+	f.bump()
 	orig := cfg
 	// While the connection tested is open, its Run before command runs
 	// for it: one the same is not started again, as a second would find
@@ -353,6 +358,7 @@ func (f *connForm) runTest(a *App, cfg db.Config) {
 		a.Post(func() {
 			if f.testRun == run && f.testStarted != nil {
 				f.testStage, f.testStarted[s] = s, at
+				f.bump()
 			}
 		})
 	}
@@ -364,7 +370,11 @@ func (f *connForm) runTest(a *App, cfg db.Config) {
 		if f.testPrompt == nil {
 			f.testPrompt = &connectFlow{step: stepConnecting, cfg: withoutSecrets(cfg)}
 		}
-		return f.testPrompt.showPrompt(p)
+		ok := f.testPrompt.showPrompt(p)
+		if ok {
+			f.bump()
+		}
+		return ok
 	}))
 	known := a.knownHosts()
 	// The command the test started, which the reset stops when the test
@@ -372,6 +382,7 @@ func (f *connForm) runTest(a *App, cfg db.Config) {
 	var proc *connectcmd.Process
 	host.BackgroundResetOnPanic(a, func() {
 		f.testing = false
+		f.bump()
 		a.endInBackground(ending, cfg, proc, false)
 	}, func() func() {
 		defer cancel()
@@ -386,8 +397,9 @@ func (f *connForm) runTest(a *App, cfg db.Config) {
 				err := &db.ExtensionsNeededError{Engine: cfg.Engine, Names: missing}
 				f.testing, f.testCancel, f.testPrompt = false, nil, nil
 				f.testErr, f.testResult, f.testOK, f.testEnded = err, err.Error(), false, time.Now()
+				f.bump()
 				a.askConnectExtensions(&connection.Conn{Config: withoutSecrets(orig)}, missing, func() {
-					if a.dialogSlots.connForm == f {
+					if a.dialogSlots.connForm.Peek() == f {
 						f.runTest(a, orig)
 					}
 				}, nil)
@@ -423,6 +435,7 @@ func (f *connForm) runTest(a *App, cfg db.Config) {
 			a.Post(func() {
 				if f.testRun == run {
 					f.testAfter = hopShown{state: hopRunning}
+					f.bump()
 				}
 			})
 		}
@@ -464,6 +477,7 @@ func (f *connForm) runTest(a *App, cfg db.Config) {
 			default:
 				f.testResult, f.testOK = "Connected to "+version+" in "+elapsed.String(), true
 			}
+			f.bump()
 		}
 	})
 }
@@ -481,6 +495,7 @@ func (f *connForm) stopTest() {
 	f.question = nil
 	f.dropTestPrompt()
 	f.testing, f.testCancel, f.testStopped, f.testResult, f.testOK = false, nil, true, "", false
+	f.bump()
 }
 
 // dropTestPrompt drops what the server asked the test, its question
@@ -525,6 +540,7 @@ func (f *connForm) answerSheet(a *App, q *connectFlow) {
 func (f *connForm) cancelSheet(a *App, q *connectFlow) {
 	if q == f.question {
 		f.question = nil
+		f.bump()
 		return
 	}
 	if q == f.testPrompt {

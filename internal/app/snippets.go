@@ -8,18 +8,19 @@ import (
 	"dgopher/internal/ui/query"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // snippetForm names the SQL of an editor to keep it as a snippet of its
 // project.
 type snippetForm struct {
-	open    bool
+	open    *ui.Signal[bool]
 	project *project.Project
-	name    string
-	keyword string
+	name    *ui.Signal[string]
+	keyword *ui.Signal[string]
 	sql     string
-	err     string
+	err     *ui.Signal[string]
 	dismiss widgets.DismissGuard
 }
 
@@ -36,51 +37,64 @@ func (a *App) AskSnippet(q *query.Tab) {
 		a.ShowError("Nothing to keep", "Select some SQL, or put the caret in a statement.")
 		return
 	}
-	a.dialogSlots.snippetForm = &snippetForm{open: true, project: q.Conn.Project, sql: text, name: widgets.OneLine(text, 40)}
+	a.dialogSlots.snippetForm.Set(&snippetForm{
+		open:    ui.NewSignal(true),
+		project: q.Conn.Project,
+		sql:     text,
+		name:    ui.NewSignal(widgets.OneLine(text, 40)),
+		keyword: ui.NewSignal(""),
+		err:     ui.NewSignal(""),
+	})
 }
 
-func (f *snippetForm) draw(a *App, c *ui.Context) bool {
-	pal := widgets.PaletteOf(c)
-	dlg := widgets.Modal(c, &f.open, widgets.DialogMedium, func() {
-		ui.Column(c).Gap(10).Children(func() {
-			widgets.DialogTitle(c, "Save as Snippet")
-			submit := ui.TextInput(c, &f.name).AutoFocus().Label("Name").Placeholder("Name").Submitted()
-			ui.TextInput(c, &f.keyword).Label("Keyword").Placeholder("Keyword that completes to it, as recent").Font(widgets.MonoFont)
-			ui.Scroll(c).MaxHeight(200).Radius(widgets.RadiusLarge).Background(pal.EditorBg).Children(func() {
-				ui.Text(c, f.sql).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Padding(10)
+func (f *snippetForm) view(a *App) *ui.Signal[bool] {
+	submit := func() {
+		name := strings.TrimSpace(f.name.Peek())
+		if name == "" {
+			return
+		}
+		keyword := strings.TrimSpace(f.keyword.Peek())
+		if strings.ContainsFunc(keyword, func(r rune) bool { return !query.IsIdentRune(r) }) {
+			f.err.Set("A keyword is one word: letters, digits and _.")
+			return
+		}
+		if err := f.project.Writable(); err != nil {
+			a.ShowReport(widgets.ErrorReportOf("Could not save the snippet", err))
+			return
+		}
+		replaced := false
+		p := f.project
+		for i := range p.Snippets {
+			if p.Snippets[i].Name == name {
+				p.Snippets[i].SQL, p.Snippets[i].Keyword, replaced = f.sql, keyword, true
+			}
+		}
+		if !replaced {
+			p.Snippets = append(p.Snippets, project.Snippet{Name: name, SQL: f.sql, Keyword: keyword})
+		}
+		a.saveProject(p)
+		f.dismiss.AllowClose()
+		f.open.Set(false)
+		a.Toast("Saved snippet "+name, "", nil)
+	}
+	widgets.Modal(f.open, widgets.DialogMedium, func() {
+		ui.Column().Style(style.Gap(10)).Children(func() {
+			widgets.DialogTitle("Save as Snippet")
+			ui.TextInput(f.name).Placeholder("Name").OnSubmit(submit).AutoFocus().Label("Name")
+			ui.TextInput(f.keyword).Placeholder("Keyword that completes to it, as recent").OnSubmit(submit).Label("Keyword").Style(style.Font(widgets.MonoFont))
+			ui.ScrollView().Style(style.MaxHeight(200), style.Radius(widgets.RadiusLarge), style.Background(widgets.EditorBgColor())).Children(func() {
+				ui.Text(f.sql).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.Padding(10))
 			})
-			ui.Text(c, "Saved in "+project.File+" of "+f.project.Name+", to share with the project; inserted from the command palette into any of its editors, or by typing its keyword. Fields to fill in are written ${1:default}, $2, and $0 where the caret ends; Tab goes from one to the next.").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			if f.err != "" {
-				widgets.FormError(c, f.err)
-			}
-			if widgets.DialogFooter(c, &f.open, "Save", submit) && strings.TrimSpace(f.name) != "" {
-				keyword := strings.TrimSpace(f.keyword)
-				if strings.ContainsFunc(keyword, func(r rune) bool { return !query.IsIdentRune(r) }) {
-					f.err = "A keyword is one word: letters, digits and _."
-					return
+			ui.Text("Saved in "+project.File+" of "+f.project.Name+", to share with the project; inserted from the command palette into any of its editors, or by typing its keyword. Fields to fill in are written ${1:default}, $2, and $0 where the caret ends; Tab goes from one to the next.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			ui.DynamicOn(f.err.Get, func(msg string) {
+				if msg != "" {
+					widgets.FormError(msg)
 				}
-				if err := f.project.Writable(); err != nil {
-					a.ShowReport(widgets.ErrorReportOf("Could not save the snippet", err))
-					return
-				}
-				name := strings.TrimSpace(f.name)
-				replaced := false
-				p := f.project
-				for i := range p.Snippets {
-					if p.Snippets[i].Name == name {
-						p.Snippets[i].SQL, p.Snippets[i].Keyword, replaced = f.sql, keyword, true
-					}
-				}
-				if !replaced {
-					p.Snippets = append(p.Snippets, project.Snippet{Name: name, SQL: f.sql, Keyword: keyword})
-				}
-				a.saveProject(p)
-				f.open = false
-				a.Toast("Saved snippet "+name, "", nil)
-			}
+			})
+			widgets.DialogFooter(f.open, "Save", submit)
 		})
 	})
-	f.dismiss.Keep(c, dlg, &f.open, [3]string{f.name, f.keyword, f.sql}, false)
+	f.dismiss.Keep(f.open, func() any { return [3]string{f.name.Peek(), f.keyword.Peek(), f.sql} }, nil)
 	return f.open
 }
 

@@ -7,9 +7,9 @@ import (
 	"strings"
 
 	"dgopher/internal/db"
-	"dgopher/internal/lists"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,9 +23,12 @@ const (
 // columnsView is the table's columns as a grid, a row each, dense as the
 // data grid's: a cell is typed in where it is, and the cells of text take
 // the window's width between them.
-func (d *Designer) columnsView(c *ui.Context) {
-	pal := widgets.PaletteOf(c)
-	th := c.Theme()
+func (d *Designer) columnsView() {
+	c := ui.Current()
+	gridLine := func() s.Color { return widgets.PaletteFor(c).GridLine }
+	gridHeader := func() s.Color { return widgets.PaletteFor(c).GridHeader }
+	hoverBg := s.Dynamic(func() s.Attr { return s.Hover(s.Background(widgets.PaletteFor(c).Hover)) })
+
 	keyFixed := d.fixed() != ""
 	r, ok := db.SQL(d.engine)
 	autoAllowed, keepsComments := ok && r.HasAutoNumbering(), !ok || r.HasComments()
@@ -33,35 +36,38 @@ func (d *Designer) columnsView(c *ui.Context) {
 	// A cell of the grid: of text, sharing the width by weight, or of a
 	// fixed width; a line at its right, as the data grid's cells have.
 	cell := func(weight, width float32, fn func()) {
-		box := ui.Row(c).Height(rowH).AlignItems(ui.Center).BorderWidth(0, 1, 0, 0).BorderColor(pal.GridLine)
+		var size s.Attr
 		if width > 0 {
-			box.Width(width).Justify(ui.Center).Shrink(0)
+			size = s.Of(s.Width(width), s.Justify(s.Center), s.NoShrink(true))
 		} else {
-			box.Grow(weight).Shrink(1).Basis(0).MinWidth(60)
+			size = s.Of(s.Grow(weight), s.Shrink(1), s.Basis(0), s.MinWidth(60))
 		}
-		box.Children(fn)
+		ui.Row().Style(
+			s.Height(rowH), s.Align(s.Center),
+			s.BorderColor(gridLine), s.BorderWidth(0, 1, 0, 0),
+			size,
+		).Children(fn)
 	}
 	header := func(text string, weight, width float32) {
 		cell(weight, width, func() {
-			ui.Text(c, text).FontSize(widgets.TextSmall).FontWeight(600).TextColor(pal.Muted).SingleLine().Padding(0, 8)
+			ui.Text(text).Style(s.FontSize(widgets.TextSmall), s.FontWeight(600), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Padding(0, 8))
 		})
 	}
 	// Text typed in a cell: the grid's own look, no box of its own; the
 	// cell it is in shows the focus.
-	text := func(value *string, placeholder, label string, mono bool) ui.Element {
-		in := ui.TextInputBase(c, value).Placeholder(placeholder).FontSize(widgets.TextBody).FillWidth().Padding(2, 8).Label(label)
+	text := func(value *ui.Signal[string], placeholder string, label func() string, mono bool) ui.Element {
+		in := ui.TextInputBase(value).Placeholder(placeholder).Style(
+			s.FontSize(widgets.TextBody), s.Width(s.Fill), s.Padding(2, 8),
+			s.BorderWidth(1), s.BorderColor(s.Transparent),
+			s.Focused(s.BorderColor(s.Palette.Focus), s.Radius(3)),
+		).Label(label)
 		if mono {
-			in.Font(widgets.MonoFont)
-		}
-		if in.Focused() {
-			in.Border(1, th.Focus).Radius(3)
-		} else {
-			in.Border(1, ui.Transparent)
+			in.Style(s.Font(widgets.MonoFont))
 		}
 		return in
 	}
-	ui.Column(c).Border(1, th.Border).Radius(widgets.RadiusMedium).Clip().Children(func() {
-		ui.Row(c).Background(pal.GridHeader).BorderWidth(0, 0, 1, 0).BorderColor(th.Border).Children(func() {
+	ui.Column().Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(widgets.RadiusMedium), s.Overflow(s.Clip)).Children(func() {
+		ui.Row().Style(s.Background(gridHeader), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
 			header("Name", 3, 0)
 			header("Type", 3, 0)
 			header("Null", 0, designTickWidth)
@@ -73,149 +79,170 @@ func (d *Designer) columnsView(c *ui.Context) {
 			if keepsComments {
 				header("Comment", 4, 0)
 			}
-			ui.Box(c).Width(designDropWidth)
+			ui.Box().Style(s.Width(designDropWidth))
 		})
 		var types []string
 		if ok {
 			types = r.CommonTypes()
 		}
-		remove := -1
-		for i := range d.now.Columns {
-			col := &d.now.Columns[i]
-			row := ui.Row(c.Key(d.cols.Key("column-", i))).BorderWidth(0, 0, 1, 0).BorderColor(pal.GridLine)
-			if row.Hovered() {
-				row.Background(pal.Hover)
-			}
-			row.Children(func() {
+		ui.For(d.cols, func(col *columnRow) int { return col.id }, func(col *columnRow) {
+			ui.Row().Style(s.BorderColor(gridLine), s.BorderWidth(0, 0, 1, 0), hoverBg).Children(func() {
 				cell(3, 0, func() {
-					name := text(&col.Name, "name", "Column name", true)
-					if col.Was != "" && col.Was != col.Name {
-						name.Tooltip("Renamed from " + col.Was)
+					name := text(col.name, "name", func() string { return "Column name" }, true)
+					if col.base.Was != "" {
+						name.Tooltip(func() string {
+							if col.base.Was != col.name.Get() {
+								return "Renamed from " + col.base.Was
+							}
+							return ""
+						})
 					}
 				})
 				cell(3, 0, func() {
-					typ := ui.Autocomplete(c, &col.Type, types).Font(widgets.MonoFont).FontSize(widgets.TextBody).FillWidth().Padding(2, 8).
-						Background(ui.Transparent).Border(1, ui.Transparent).Radius(3).Label("Type of " + col.Name).Disabled(col.Generated)
-					if typ.Focused() {
-						typ.Border(1, th.Focus)
-					}
+					ui.Autocomplete(col.typ, types).Style(
+						s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody), s.Width(s.Fill), s.Padding(2, 8),
+						s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(s.Transparent), s.Radius(3),
+						s.Focused(s.BorderColor(s.Palette.Focus)),
+					).Label(func() string { return "Type of " + col.name.Get() }).Disabled(col.base.Generated)
 				})
 				cell(0, designTickWidth, func() {
-					ui.Checkbox(c, &col.Nullable, "").Label("Null").Disabled(col.PrimaryKey || col.Generated)
+					ui.Checkbox(col.nullable, "").Label("Null").Disabled(func() bool { return col.primaryKey.Get() || col.base.Generated })
 				})
-				cell(3, 0, func() { text(&col.Default, "none", "Default of "+col.Name, true) })
+				cell(3, 0, func() {
+					text(col.def, "none", func() string { return "Default of " + col.name.Get() }, true)
+				})
 				cell(0, designTickWidth, func() {
-					if ui.Checkbox(c, &col.PrimaryKey, "").Label("Primary key").Disabled(keyFixed).Changed() && col.PrimaryKey {
-						col.Nullable = false // a key holds no NULL
-					}
+					ui.Checkbox(col.primaryKey, "").Label("Primary key").Disabled(keyFixed).OnChange(func() {
+						if col.primaryKey.Peek() {
+							col.nullable.Set(false) // a key holds no NULL
+						}
+					})
 				})
 				if autoAllowed {
 					cell(0, designTickWidth, func() {
 						// Whether an existing column numbers its rows changes in SQL.
-						ui.Checkbox(c, &col.AutoIncrement, "").Label("Numbers its rows").Disabled(col.Was != "")
+						ui.Checkbox(col.autoInc, "").Label("Numbers its rows").Disabled(col.base.Was != "")
 					})
 				}
 				if keepsComments {
-					cell(4, 0, func() { text(&col.Comment, "comment", "Comment of "+col.Name, false) })
+					cell(4, 0, func() {
+						text(col.comment, "comment", func() string { return "Comment of " + col.name.Get() }, false)
+					})
 				}
-				ui.Row(c).Width(designDropWidth).Height(rowH).Center().Children(func() {
-					if widgets.SmallIconButton(c, widgets.IconTrash, "Drop "+col.Name).Clicked() {
-						remove = i
-					}
+				ui.Row().Style(s.Width(designDropWidth), s.Height(rowH), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					widgets.SmallIconButton(widgets.IconTrash, "Drop").
+						Label(func() string { return "Drop " + col.name.Get() }).
+						OnClick(func() { deleteRow(d.cols, col) })
 				})
 			})
-		}
-		if remove >= 0 {
-			widgets.DeleteRow(&d.now.Columns, &d.cols, remove)
-		}
+		})
 	})
-	ui.Row(c).Gap(8).PaddingY(4).Children(func() {
-		if widgets.ToolButton(c, widgets.IconPlus, "Add Column", "Add a column at the end").Clicked() {
+	ui.Row().Style(s.Gap(8), s.Padding(4, 0)).Children(func() {
+		widgets.ToolButton(widgets.IconPlus, "Add Column", "Add a column at the end").OnClick(func() {
 			typ := ""
 			if r, ok := db.SQL(d.engine); ok {
 				if types := r.CommonTypes(); len(types) > 0 {
 					typ = types[0]
 				}
 			}
-			widgets.AppendRow(&d.now.Columns, &d.cols, db.ColumnDesign{Name: fmt.Sprint("column", len(d.now.Columns)+1), Type: typ, Nullable: true})
-		}
+			appendRow(d.cols, d.newColumnRow(db.ColumnDesign{
+				Name:     fmt.Sprint("column", len(d.cols.Peek())+1),
+				Type:     typ,
+				Nullable: true,
+			}))
+		})
 	})
 	if d.was != nil {
-		droppedRow(c, "Columns dropped", d.was.Columns, &d.now.Columns, &d.cols, func(w db.ColumnDesign) bool {
-			return slices.ContainsFunc(d.now.Columns, func(c db.ColumnDesign) bool { return c.Was == w.Name })
-		}, func(w db.ColumnDesign) string { return w.Name })
+		droppedRow("Columns dropped", d.was.Columns, func(w db.ColumnDesign) bool {
+			return slices.ContainsFunc(d.cols.Get(), func(c *columnRow) bool { return c.base.Was == w.Name })
+		}, func(w db.ColumnDesign) string { return w.Name }, func(w db.ColumnDesign) {
+			appendRow(d.cols, d.newColumnRow(w))
+		})
 	}
+}
+
+type droppedItem[T any] struct {
+	idx int
+	row T
 }
 
 // droppedRow lists what the form dropped of what was read, each with a
 // button bringing it back: the rows of was that kept does not report.
-func droppedRow[T any](c *ui.Context, title string, was []T, list *[]T, keys *widgets.RowKeys, kept func(T) bool, name func(T) string) {
-	dropped := slices.DeleteFunc(slices.Clone(was), kept)
-	if len(dropped) == 0 {
-		return
-	}
-	pal := widgets.PaletteOf(c)
-	ui.Row(c).Gap(8).PaddingY(6).Wrap().Children(func() {
-		ui.Text(c, title+":").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-		for _, row := range dropped {
-			if ui.Link(c, "Restore "+name(row), "").Clicked() {
-				widgets.AppendRow(list, keys, row)
+func droppedRow[T any](title string, was []T, kept func(T) bool, name func(T) string, restore func(T)) {
+	dropped := ui.NewMemoFunc(func() []droppedItem[T] {
+		var out []droppedItem[T]
+		for i, row := range was {
+			if !kept(row) {
+				out = append(out, droppedItem[T]{idx: i, row: row})
 			}
 		}
+		return out
+	}, func(a, b []droppedItem[T]) bool {
+		return slices.EqualFunc(a, b, func(x, y droppedItem[T]) bool { return x.idx == y.idx })
+	})
+	ui.Show(func() bool { return len(dropped.Get()) > 0 }, func() {
+		ui.Row().Style(s.Gap(8), s.Padding(6, 0), s.Wrap(true)).Children(func() {
+			ui.Text(title+":").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+			ui.For(dropped, func(it droppedItem[T]) int { return it.idx }, func(it droppedItem[T]) {
+				ui.Link("Restore "+name(it.row), "").OnClick(func() { restore(it.row) })
+			})
+		})
 	})
 }
 
 func (d *Designer) columnNames() []string {
-	return lists.Map(d.now.Columns, func(c db.ColumnDesign) string { return c.Name })
+	cols := d.cols.Get()
+	out := make([]string, len(cols))
+	for i, c := range cols {
+		out[i] = c.name.Get()
+	}
+	return out
 }
 
-func (d *Designer) indexesView(c *ui.Context) {
-	pal := widgets.PaletteOf(c)
+func (d *Designer) indexesView() {
 	if r, ok := db.SQL(d.engine); ok && !r.HasSecondaryIndexes() {
 		return
 	}
-	remove := -1
-	for i := range d.now.Indexes {
-		ix := &d.now.Indexes[i]
-		ui.Row(c.Key(d.indexes.Key("index-", i))).Gap(8).AlignItems(ui.Center).Children(func() {
-			if ix.Read {
-				ui.Text(c, ix.Name).Bold().Font(widgets.MonoFont).SingleLine().Shrink(1)
-				ui.Text(c, "("+strings.Join(ix.Columns, ", ")+")").TextColor(pal.Muted).SingleLine().Grow(1).Shrink(1)
+	ui.For(d.indexes, func(ix *indexRow) int { return ix.id }, func(ix *indexRow) {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			if ix.base.Read {
+				ui.Text(ix.base.Name).Style(s.FontWeight(s.Bold), s.Font(widgets.MonoFont), s.SingleLine(true), s.Shrink(1))
+				ui.Text("("+strings.Join(ix.base.Columns, ", ")+")").Style(s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 				switch {
-				case ix.Constraint:
-					ui.Badge(c, "UNIQUE CONSTRAINT")
-				case ix.Unique:
-					ui.Badge(c, "UNIQUE")
+				case ix.base.Constraint:
+					ui.Badge("UNIQUE CONSTRAINT")
+				case ix.base.Unique:
+					ui.Badge("UNIQUE")
 				}
 			} else {
-				ui.TextInput(c, &ix.Name).Font(widgets.MonoFont).Width(200).Label("Index name")
-				ui.TokenField(c, &ix.Columns, d.columnNames()).Grow(1).Label("Columns of " + ix.Name)
-				ui.Checkbox(c, &ix.Unique, "Unique")
+				ui.TextInput(ix.name).Label("Index name").Style(s.Font(widgets.MonoFont), s.Width(200))
+				ui.TokenField(ix.columns, d.columnNames).Label("Columns of " + ix.name.Peek()).Style(s.Grow(1))
+				ui.Checkbox(ix.unique, "Unique")
 			}
-			if widgets.IconButton(c, widgets.IconTrash, "Drop "+ix.Name).Clicked() {
-				remove = i
-			}
+			drop := func() string { return "Drop " + ix.name.Get() }
+			widgets.IconButton(widgets.IconTrash, "Drop").Label(drop).Tooltip(drop).
+				OnClick(func() { deleteRow(d.indexes, ix) })
 		})
-	}
-	if remove >= 0 {
-		widgets.DeleteRow(&d.now.Indexes, &d.indexes, remove)
-	}
-	if widgets.ToolButton(c, widgets.IconPlus, "Add Index", "Add an index of columns").Clicked() {
-		widgets.AppendRow(&d.now.Indexes, &d.indexes, db.IndexDesign{Name: d.freeName("idx", func(n string) bool {
-			return slices.ContainsFunc(d.now.Indexes, func(ix db.IndexDesign) bool { return ix.Name == n })
-		})})
-	}
+	})
+	widgets.ToolButton(widgets.IconPlus, "Add Index", "Add an index of columns").OnClick(func() {
+		cur := d.indexes.Peek()
+		appendRow(d.indexes, d.newIndexRow(db.IndexDesign{Name: d.freeName("idx", func(n string) bool {
+			return slices.ContainsFunc(cur, func(ix *indexRow) bool { return ix.name.Peek() == n })
+		})}))
+	})
 	if d.was != nil {
-		droppedRow(c, "Indexes dropped", d.was.Indexes, &d.now.Indexes, &d.indexes, func(ix db.IndexDesign) bool {
-			return slices.ContainsFunc(d.now.Indexes, func(n db.IndexDesign) bool { return n.Read && n.Name == ix.Name })
-		}, func(ix db.IndexDesign) string { return ix.Name })
+		droppedRow("Indexes dropped", d.was.Indexes, func(ix db.IndexDesign) bool {
+			return slices.ContainsFunc(d.indexes.Get(), func(n *indexRow) bool { return n.base.Read && n.base.Name == ix.Name })
+		}, func(ix db.IndexDesign) string { return ix.Name }, func(ix db.IndexDesign) {
+			appendRow(d.indexes, d.newIndexRow(ix))
+		})
 	}
 }
 
 // freeName is a name for a new object of the table, ending with suffix,
 // that taken does not refuse.
 func (d *Designer) freeName(suffix string, taken func(string) bool) string {
-	base := d.now.Name + "_" + suffix
+	base := d.name.Peek() + "_" + suffix
 	name := base
 	for n := 2; taken(name); n++ {
 		name = fmt.Sprint(base, n)
@@ -243,91 +270,90 @@ func actionLabel(action string) string {
 	return actionLabels[0]
 }
 
-func (d *Designer) keysView(c *ui.Context) {
-	pal := widgets.PaletteOf(c)
+func (d *Designer) keysView() {
 	fixed := d.fixed()
 	if fixed != "" {
-		ui.Text(c, fixed).FontSize(widgets.TextSmall).TextColor(pal.Muted)
+		ui.Text(fixed).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 	}
-	tables := d.tables()
-	remove := -1
-	for i := range d.now.ForeignKeys {
-		fk := &d.now.ForeignKeys[i]
-		ui.Row(c.Key(d.fks.Key("fk-", i))).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			if fk.Read {
-				ui.Text(c, fk.Name).Bold().Font(widgets.MonoFont).SingleLine()
-				ui.Text(c, fk.Definition).Font(widgets.MonoFont).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Grow(1).Shrink(1)
+	ui.For(d.fks, func(fk *fkRow) int { return fk.id }, func(fk *fkRow) {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+			if fk.base.Read {
+				ui.Text(fk.base.Name).Style(s.FontWeight(s.Bold), s.Font(widgets.MonoFont), s.SingleLine(true))
+				ui.Text(fk.base.Definition).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 			} else {
-				ui.TextInput(c, &fk.Name).Placeholder("name").Font(widgets.MonoFont).Width(170).Label("Foreign key name")
-				ui.TokenField(c, &fk.Columns, d.columnNames()).Width(180).Label("Columns")
-				ui.Text(c, "→").TextColor(pal.Muted)
-				ui.Autocomplete(c, &fk.RefTable, tables).Placeholder("table").Font(widgets.MonoFont).Width(160).Label("Table it points at")
-				ui.TokenField(c, &fk.RefColumns, d.columns(fk.RefTable)).Width(160).Label("Columns it points at")
-				labels := d.actions[d.fks.ID(i)]
-				if labels == nil {
-					labels = &[2]string{actionLabel(fk.OnDelete), actionLabel(fk.OnUpdate)}
-					d.actions[d.fks.ID(i)] = labels
-				}
-				ui.Text(c, "on delete").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-				ui.Select(c, &labels[0], actionLabels).Label("On delete")
-				ui.Text(c, "on update").FontSize(widgets.TextSmall).TextColor(pal.Muted)
-				ui.Select(c, &labels[1], actionLabels).Label("On update")
-				fk.OnDelete, fk.OnUpdate = actionOf(labels[0]), actionOf(labels[1])
+				ui.TextInput(fk.name).Placeholder("name").Label("Foreign key name").Style(s.Font(widgets.MonoFont), s.Width(170))
+				ui.TokenField(fk.columns, d.columnNames).Label("Columns").Style(s.Width(180))
+				ui.Text("→").Style(s.TextColor(widgets.MutedColor()))
+				ui.Autocomplete(fk.refTable, d.tables).Placeholder("table").Label("Table it points at").Style(s.Font(widgets.MonoFont), s.Width(160))
+				ui.TokenField(fk.refColumns, func() []string { return d.columns(fk.refTable.Get()) }).Label("Columns it points at").Style(s.Width(160))
+				ui.Text("on delete").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+				ui.Select(fk.onDelete, actionLabels).Label("On delete")
+				ui.Text("on update").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+				ui.Select(fk.onUpdate, actionLabels).Label("On update")
 			}
-			if widgets.Clicked(widgets.IconButton(c, widgets.IconTrash, "Drop "+fk.Name), widgets.When(fk.Read, fixed)) {
-				remove = i
-			}
+			drop := func() string { return "Drop " + fk.name.Get() }
+			widgets.OnClickTip(
+				widgets.IconButton(widgets.IconTrash, "Drop").Label(drop),
+				drop,
+				widgets.When(fk.base.Read, fixed),
+				func() { deleteRow(d.fks, fk) },
+			)
+		})
+	})
+	if fixed == "" {
+		widgets.ToolButton(widgets.IconPlus, "Add Foreign Key", "Point columns at another table's").OnClick(func() {
+			cur := d.fks.Peek()
+			appendRow(d.fks, d.newFKRow(db.ForeignKeyDesign{RefSchema: d.base.Schema, Name: d.freeName("fkey", func(n string) bool {
+				return slices.ContainsFunc(cur, func(fk *fkRow) bool { return fk.name.Peek() == n })
+			})}))
 		})
 	}
-	if remove >= 0 {
-		widgets.DeleteRow(&d.now.ForeignKeys, &d.fks, remove)
-	}
-	if fixed == "" && widgets.ToolButton(c, widgets.IconPlus, "Add Foreign Key", "Point columns at another table's").Clicked() {
-		widgets.AppendRow(&d.now.ForeignKeys, &d.fks, db.ForeignKeyDesign{RefSchema: d.now.Schema, Name: d.freeName("fkey", func(n string) bool {
-			return slices.ContainsFunc(d.now.ForeignKeys, func(fk db.ForeignKeyDesign) bool { return fk.Name == n })
-		})})
-	}
 	if d.was != nil {
-		droppedRow(c, "Foreign keys dropped", d.was.ForeignKeys, &d.now.ForeignKeys, &d.fks, func(fk db.ForeignKeyDesign) bool {
-			return slices.ContainsFunc(d.now.ForeignKeys, func(n db.ForeignKeyDesign) bool { return n.Read && n.Name == fk.Name })
-		}, func(fk db.ForeignKeyDesign) string { return fk.Name })
+		droppedRow("Foreign keys dropped", d.was.ForeignKeys, func(fk db.ForeignKeyDesign) bool {
+			return slices.ContainsFunc(d.fks.Get(), func(n *fkRow) bool { return n.base.Read && n.base.Name == fk.Name })
+		}, func(fk db.ForeignKeyDesign) string { return fk.Name }, func(fk db.ForeignKeyDesign) {
+			appendRow(d.fks, d.newFKRow(fk))
+		})
 	}
 }
 
-func (d *Designer) checksView(c *ui.Context) {
-	pal := widgets.PaletteOf(c)
+func (d *Designer) checksView() {
 	fixed := d.fixed()
 	if fixed != "" {
-		ui.Text(c, fixed).FontSize(widgets.TextSmall).TextColor(pal.Muted)
+		ui.Text(fixed).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 	}
-	remove := -1
-	for i := range d.now.Checks {
-		ch := &d.now.Checks[i]
-		ui.Row(c.Key(d.chks.Key("check-", i))).Gap(8).AlignItems(ui.Center).Children(func() {
-			if ch.Read {
-				name := cmp.Or(ch.Name, "unnamed")
-				ui.Text(c, name).Bold().Font(widgets.MonoFont).SingleLine()
-				ui.Text(c, ch.Expression).Font(widgets.MonoFont).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine().Grow(1).Shrink(1)
+	ui.For(d.chks, func(ch *checkRow) int { return ch.id }, func(ch *checkRow) {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			if ch.base.Read {
+				name := cmp.Or(ch.base.Name, "unnamed")
+				ui.Text(name).Style(s.FontWeight(s.Bold), s.Font(widgets.MonoFont), s.SingleLine(true))
+				ui.Text(ch.base.Expression).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 			} else {
-				ui.TextInput(c, &ch.Name).Placeholder("name").Font(widgets.MonoFont).Width(200).Label("Check name")
-				ui.TextInput(c, &ch.Expression).Placeholder("price > 0").Font(widgets.MonoFont).Grow(1).Label("Check expression")
+				ui.TextInput(ch.name).Placeholder("name").Label("Check name").Style(s.Font(widgets.MonoFont), s.Width(200))
+				ui.TextInput(ch.expression).Placeholder("price > 0").Label("Check expression").Style(s.Font(widgets.MonoFont), s.Grow(1))
 			}
-			if widgets.Clicked(widgets.IconButton(c, widgets.IconTrash, "Drop the check"), widgets.When(ch.Read, fixed)) {
-				remove = i
-			}
+			widgets.OnClick(
+				widgets.IconButton(widgets.IconTrash, "Drop the check"),
+				widgets.When(ch.base.Read, fixed),
+				func() { deleteRow(d.chks, ch) },
+			)
+		})
+	})
+	if fixed == "" {
+		widgets.ToolButton(widgets.IconPlus, "Add Check", "Add a condition every row must meet").OnClick(func() {
+			cur := d.chks.Peek()
+			appendRow(d.chks, d.newCheckRow(db.CheckDesign{Name: d.freeName("check", func(n string) bool {
+				return slices.ContainsFunc(cur, func(ch *checkRow) bool { return ch.name.Peek() == n })
+			})}))
 		})
 	}
-	if remove >= 0 {
-		widgets.DeleteRow(&d.now.Checks, &d.chks, remove)
-	}
-	if fixed == "" && widgets.ToolButton(c, widgets.IconPlus, "Add Check", "Add a condition every row must meet").Clicked() {
-		widgets.AppendRow(&d.now.Checks, &d.chks, db.CheckDesign{Name: d.freeName("check", func(n string) bool {
-			return slices.ContainsFunc(d.now.Checks, func(ch db.CheckDesign) bool { return ch.Name == n })
-		})})
-	}
 	if d.was != nil {
-		droppedRow(c, "Checks dropped", d.was.Checks, &d.now.Checks, &d.chks, func(ch db.CheckDesign) bool {
-			return slices.ContainsFunc(d.now.Checks, func(n db.CheckDesign) bool { return n.Read && n.Name == ch.Name && n.Expression == ch.Expression })
-		}, func(ch db.CheckDesign) string { return ch.Expression })
+		droppedRow("Checks dropped", d.was.Checks, func(ch db.CheckDesign) bool {
+			return slices.ContainsFunc(d.chks.Get(), func(n *checkRow) bool {
+				return n.base.Read && n.base.Name == ch.Name && n.base.Expression == ch.Expression
+			})
+		}, func(ch db.CheckDesign) string { return ch.Expression }, func(ch db.CheckDesign) {
+			appendRow(d.chks, d.newCheckRow(ch))
+		})
 	}
 }

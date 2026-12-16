@@ -83,7 +83,7 @@ func buildAppCommands() []command {
 		{id: keymap.ShowLatestError, title: "Show Latest Error", key: keymap.ShowLatestError, icon: widgets.IconAlert, run: (*App).showLatestError},
 		{id: keymap.ToggleNotifications, title: "Notifications", key: keymap.ToggleNotifications, detail: "every error and message of this session", icon: widgets.IconBell, run: (*App).toggleNotificationsByKey},
 		{id: keymap.Settings, title: "Settings…", key: keymap.Settings, icon: widgets.IconSettings, run: (*App).openSettings},
-		{id: keymap.ToggleSidebar, title: "Toggle Sidebar", key: keymap.ToggleSidebar, icon: widgets.IconColumns, run: func(a *App) { a.layout.SidebarHidden = !a.layout.SidebarHidden }},
+		{id: keymap.ToggleSidebar, title: "Toggle Sidebar", key: keymap.ToggleSidebar, icon: widgets.IconColumns, run: func(a *App) { a.layout.SidebarHidden.Set(!a.layout.SidebarHidden.Peek()) }},
 		{id: keymap.ZoomIn, title: "Zoom In", key: keymap.ZoomIn, icon: widgets.IconMaximize, run: func(a *App) { a.stepZoom(1) }},
 		{id: keymap.ZoomOut, title: "Zoom Out", key: keymap.ZoomOut, icon: widgets.IconMinimize, run: func(a *App) { a.stepZoom(-1) }},
 		{id: keymap.ZoomReset, title: "Actual Size", key: keymap.ZoomReset, icon: widgets.IconMaximize, run: func(a *App) { a.stepZoom(0) }},
@@ -101,7 +101,7 @@ func buildAppCommands() []command {
 		{id: keymap.ReopenTab, title: "Reopen Closed Tab", key: keymap.ReopenTab, icon: widgets.IconUndo,
 			inPalette: func(a *App) bool { return len(a.closedTabs) > 0 }, run: (*App).reopenTab},
 		{id: keymap.CloseTab, title: "Close Tab", key: keymap.CloseTab, icon: widgets.IconX,
-			inPalette: func(a *App) bool { return a.current.tabs().Len() > 0 }, run: (*App).closeActive},
+			inPalette: func(a *App) bool { return a.focusedWindow().tabs().Len() > 0 }, run: (*App).closeActive},
 		{id: keymap.CloseAllTabs, title: "Close All Tabs", key: keymap.CloseAllTabs, run: func(a *App) {
 			all := func(int, widgets.Tab) bool { return true }
 			a.closeTabs(a.focusedWindow().panes.Focused(), all)
@@ -109,14 +109,14 @@ func buildAppCommands() []command {
 		{id: keymap.Palette, title: "Command Palette", key: keymap.Palette, run: func(a *App) { a.openPalette(false) }},
 		{id: keymap.OpenTable, title: "Open Table…", key: keymap.OpenTable, run: func(a *App) { a.openPalette(true) }},
 		{id: keymap.FullScreen, title: "Toggle Full Screen", key: keymap.FullScreen, run: func(a *App) {
-			if w := a.current.native; w != nil {
+			if w := a.focusedWindow().native; w != nil {
 				w.SetFullScreen(!w.IsFullScreen())
 			}
 		}},
 		{id: keymap.Quit, title: "Quit", key: keymap.Quit, run: func(*App) { mygo.App.Quit() }}, // which asks first, in OnBeforeQuit
 		{id: tourCommand, title: "Take the Tour", detail: "a minute on how DGopher works", icon: widgets.IconWand, run: (*App).startTour},
 		{id: customizeKeysCommand, title: "Customize Keyboard Shortcuts…", detail: "change the keys of the commands", icon: widgets.IconSettings,
-			run: func(a *App) { a.dialogSlots.keys = &keysEditor{open: true} }},
+			run: func(a *App) { a.dialogSlots.keys.Set(newKeysEditor()) }},
 		{id: keymap.OpenKeymap, title: "Open keymap.json", key: keymap.OpenKeymap, detail: "the keys you set, as Zed keeps them", icon: widgets.IconFile, run: (*App).openKeymap},
 	}
 }
@@ -278,7 +278,7 @@ func (a *App) navCommandItem(m *ui.Menu, cn *connection.Conn, id, whyDisabled st
 		keymap.Item(it, c.navKey)
 	}
 	why := cmp.Or(whyDisabled, widgets.When(c.writes && cn.Config.ReadOnly, "The connection is read-only"))
-	if widgets.MenuItem(it, why).Chosen() {
+	widgets.MenuItem(it, why).OnClick(func() {
 		c.run(a, cn)
-	}
+	})
 }

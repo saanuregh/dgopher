@@ -51,8 +51,8 @@ func (g *Grid) statsKey(src *Source, cols []int) statsKey {
 		b = append(b, ',')
 	}
 	return statsKey{
-		src: src, selGen: g.selGen, gen: g.gen, chosen: g.selection.Len(), selRow: g.SelRow,
-		cells: g.List.Cells, cols: string(b), orderGen: g.orderGen,
+		src: src, selGen: g.selGen, gen: g.gen, chosen: g.selection.Len(), selRow: g.SelRow(),
+		cells: g.cells.Get(), cols: string(b), orderGen: g.orderGen,
 		edits: g.edits, editCount: g.edits.count(), undo: len(g.undoStack), redo: len(g.redoStack),
 	}
 }
@@ -61,8 +61,9 @@ func (g *Grid) statsKey(src *Source, cols []int) statsKey {
 // one: its size, then Excel's count, sum, average, minimum and maximum of
 // its numbers, and its NULLs.
 func (g *Grid) SelectionStats(src *Source) string {
-	if g.List.DragSelecting() {
-		return g.stats.status // a large block costs a frame or more: once the drag ends
+	g.editVer.Get()
+	if g.dragSelecting() {
+		return g.stats.status
 	}
 	cols := g.selectedCols(src)
 	if key := g.statsKey(src, cols); key != g.stats.statusKey {
@@ -127,28 +128,37 @@ func (g *Grid) blockStats(src *Source, cols []int) string {
 func cellText(s string, max int) string { return chart.CellText(s, max) }
 
 // formatMenu is the View/Format submenu: how every grid shows values.
-func formatMenu(a Host, m *ui.Menu) {
+func formatMenu(a Host, m *ui.Menu, onChange func()) {
 	f := &a.Settings().ViewFormat
+	save := func() {
+		a.SaveSettings()
+		if onChange != nil {
+			onChange()
+		}
+	}
 	m.Submenu("View/Format", func(m *ui.Menu) {
-		changed := false
 		toggle := func(label string, on *bool) {
-			if m.Item(label).Checked(*on).Chosen() {
-				*on, changed = !*on, true
-			}
+			m.Item(label).Checked(*on).OnClick(func() {
+				*on = !*on
+				save()
+			})
 		}
 		choose := func(label string, field *string, value string) {
-			if m.Item(label).Checked(*field == value).Chosen() {
-				*field, changed = value, true
-			}
+			m.Item(label).Checked(*field == value).OnClick(func() {
+				*field = value
+				save()
+			})
 		}
 		toggle("Raw Values, as Stored", &f.Raw)
 		m.Separator()
-		if m.Item("Group Thousands in Numbers").Checked(!f.UngroupedNumbers).Chosen() {
-			f.UngroupedNumbers, changed = !f.UngroupedNumbers, true
-		}
-		if m.Item("Numbers in Regional Format").Checked(!f.NonRegionalNumbers).Chosen() {
-			f.NonRegionalNumbers, changed = !f.NonRegionalNumbers, true
-		}
+		m.Item("Group Thousands in Numbers").Checked(!f.UngroupedNumbers).OnClick(func() {
+			f.UngroupedNumbers = !f.UngroupedNumbers
+			save()
+		})
+		m.Item("Numbers in Regional Format").Checked(!f.NonRegionalNumbers).OnClick(func() {
+			f.NonRegionalNumbers = !f.NonRegionalNumbers
+			save()
+		})
 		toggle("Booleans as ✓ and ✗", &f.BoolTicks)
 		m.Separator()
 		choose("Dates as ISO 8601", &f.Dates, "")
@@ -161,9 +171,6 @@ func formatMenu(a Host, m *ui.Menu) {
 		m.Separator()
 		choose("NULL as NULL", &f.NullText, "")
 		choose("NULL as [NULL]", &f.NullText, "[NULL]")
-		if changed {
-			a.SaveSettings()
-		}
 	})
 }
 
@@ -200,20 +207,25 @@ func (g *Grid) colorMenu(m *ui.Menu, src *Source, row, col int) {
 		name, value := src.Cols[col].Name, db.Display(src.Rows[row][col])
 		m.Submenu("Color Rows Where "+name+" = "+cellText(value, 24), func(m *ui.Menu) {
 			for _, c := range rowColors {
-				if m.Item(c.name).Chosen() {
+				c := c
+				m.Item(c.name).OnClick(func() {
 					g.colorRules = append([]colorRule{{Column: name, Value: value, Color: c.hex}}, g.colorRules...)
+					g.bumpEdit()
 					if g.colorsChanged != nil {
 						g.colorsChanged(g.colorRules)
 					}
-				}
+				})
 			}
 		})
 	}
-	if len(g.colorRules) > 0 && m.Item("Reset Row Colors").Chosen() {
-		g.colorRules = nil
-		if g.colorsChanged != nil {
-			g.colorsChanged(nil)
-		}
+	if len(g.colorRules) > 0 {
+		m.Item("Reset Row Colors").OnClick(func() {
+			g.colorRules = nil
+			g.bumpEdit()
+			if g.colorsChanged != nil {
+				g.colorsChanged(nil)
+			}
+		})
 	}
 }
 

@@ -32,15 +32,16 @@ func (a *App) ScanQueries(p *project.Project, now bool) {
 			connections[rel] = fileConnection(filepath.Join(root, filepath.FromSlash(rel)), known[rel])
 		}
 		return func() {
-			if pl := a.dialogSlots.palette; pl != nil && !slices.Equal(p.Files, listed.Files) {
+			if pl := a.dialogSlots.palette.Peek(); pl != nil && !slices.Equal(p.Files, listed.Files) {
 				// Files added since the palette opened are offered too.
-				defer func() { pl.items, pl.shownQ = a.paletteItems(pl.tables), "\x00" }()
+				defer func() { pl.refreshFiles(a) }()
 			}
 			p.Files, p.QueryFolders, p.FileConnections = listed.Files, listed.Folders, connections
 			p.ScanErr = ""
 			if err != nil {
 				p.ScanErr = err.Error()
 			}
+			a.bumpProjects()
 		}
 	})
 }

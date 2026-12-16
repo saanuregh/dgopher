@@ -9,18 +9,17 @@ import (
 	"dgopher/internal/lists"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // gridPresent holds the grid's presentation mode (grid, record, or text)
 // and per-presentation view state.
 type gridPresent struct {
-	// mode is the presentation: viewGrid, viewRecord or viewText; recList
-	// and recRow are the record's list and its chosen field, text the
-	// text view's, for textKey.
-	mode    int
-	recList ui.ListState
-	recRow  int
+	// mode is the presentation: viewGrid, viewRecord or viewText; recRow
+	// is the record's chosen field, text the text view's, for textKey.
+	mode    *ui.Signal[int]
+	recRow  *ui.Signal[int]
 	text    string
 	textKey textCacheKey
 	// viewW is the table's width in the last frame, which fitting the
@@ -38,10 +37,10 @@ const (
 
 // presentationButtons switches between the presentations, the chart
 // among them.
-func (v *Viewer) presentationButtons(c *ui.Context) {
+func (v *Viewer) presentationButtons() {
 	// One control of four choices, on a track as a segmented control's:
 	// apart, they read as four unrelated tools.
-	ui.Row(c.Key("presentation")).Gap(1).Padding(1).Radius(widgets.RadiusMedium).Background(c.Theme().Surface).AlignItems(ui.Center).Label("Show the rows as").Children(func() {
+	ui.Row().Key("presentation").Style(style.Gap(1), style.Padding(1), style.Radius(widgets.RadiusMedium), style.Background(style.Palette.Surface), style.Align(style.Center)).Label("Show the rows as").Children(func() {
 		for _, p := range []struct {
 			mode       int
 			icon       *ui.SVG
@@ -51,152 +50,334 @@ func (v *Viewer) presentationButtons(c *ui.Context) {
 			{viewRecord, widgets.IconFile, "Record", "Record: the chosen row as fields (Tab)"},
 			{viewText, widgets.IconCode, "Text", keymap.Hint("Text: the rows as plain text", keymap.NextPresentation)},
 		} {
-			if widgets.ToggleIconButton(c, p.icon, p.label, !v.showChart && v.grid.mode == p.mode).Tooltip(p.tip).Clicked() {
-				v.grid.mode, v.showChart = p.mode, false
-			}
+			p := p
+			widgets.ToggleIconButtonTip(p.icon, p.label, p.tip, func() bool {
+				return !v.showChart.Get() && v.grid.mode.Get() == p.mode
+			}).OnClick(func() {
+				v.grid.mode.Set(p.mode)
+				v.showChart.Set(false)
+			})
 		}
-		if widgets.ToggleIconButton(c, widgets.IconChart, "Chart", v.showChart).Tooltip(keymap.Hint("Chart: the rows drawn", keymap.ToggleChart)).Clicked() {
-			v.showChart = !v.showChart
+		widgets.ToggleIconButtonTip(widgets.IconChart, "Chart", keymap.Hint("Chart: the rows drawn", keymap.ToggleChart), v.showChart).OnClick(func() {
+			v.showChart.Set(!v.showChart.Peek())
+		})
+	})
+}
+
+// tablePresentation mounts the spreadsheet grid (keyed ONLY on schema/hidden/pinned)
+// and its side panels.
+func (g *Grid) tablePresentation(a Host, src *Source) {
+	ui.Box().Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
+		ui.DynamicOn(g.schemaVer.Get, func(uint64) {
+			g.tableView(a, src)
+		})
+		ui.Show(func() bool {
+			g.rowsVer.Get()
+			return len(g.ViewOrder(src)) == 0 && !g.reading.Get()
+		}, func() {
+			g.emptyView(a)
+		})
+	})
+	ui.Show(g.ShowValue, func() {
+		g.panelsView(a, src)
+	})
+}
+
+// tableView draws the spreadsheet grid table. It is remounted ONLY when
+// schema, hidden, or pinned columns change.
+func (g *Grid) tableView(a Host, src *Source) {
+	c := ui.Current()
+	cols, visible := g.tableColumns(src)
+	items := func() []int {
+		g.rowsVer.Get()
+		return g.ViewOrder(src)
+	}
+	accent := widgets.WindowAccent()
+	// Rows as dense as a spreadsheet's: the theme's spacing sizes them.
+	// Chosen cells tinted, as a spreadsheet's, their values in their own
+	// colors: NULL stays NULL-colored, a number a number's.
+	ui.Themed(func() *ui.Theme {
+		prev := c.Theme()
+		pal := widgets.PaletteFor(c)
+		dense := widgets.ChosenCells(*prev, prev.Background, pal.CellSelected)
+		dense.Spacing = 2.5
+		return &dense
+	}).Style(style.Grow(1), style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Transparent)).Children(func() {
+		var tb *ui.TableElement[int, int]
+		tb = ui.Table(items, func(data int) int { return data }, cols, func(data, col int) {
+			if col == 0 {
+				g.rowNumberCell(tb, src, data)
+				return
+			}
+			g.cell(a, src, data, visible[col-1])
+		}).
+			Select(g.selKey).
+			SelectMany(g.selection).
+			CellSelect(g.cells).
+			Columns(g.colLayout).
+			SortBy(g.sortSig).
+			RowHeight(widgets.RowHeight(a.Settings().GridFontSize())).
+			HeaderCell(func(cell ui.Element, col int) {
+				if col > 0 {
+					g.headerCard(src, cell, visible[col-1])
+					g.filterMark(src, visible[col-1], accent)
+				}
+			}).
+			HeaderMenu(func(m *ui.Menu, col int) {
+				if col > 0 {
+					g.headerMenu(m, a, src, visible[col-1])
+				} else {
+					g.showAllMenu(m, src)
+				}
+			}).
+			CellMenu(func(m *ui.Menu, data, col int) {
+				if col == 0 {
+					g.cellMenu(m, a, src, data, wholeRow)
+				} else {
+					g.cellMenu(m, a, src, data, visible[col-1])
+				}
+			}).
+			OnActivate(func(data int) {
+				col := g.selColPeek()
+				if g.edits != nil && g.readOnly == "" && g.columnReadOnly(col) == "" {
+					g.startEdit(src, data, col)
+				} else if col >= 0 && col < len(src.Cols) {
+					g.setCursorCol(col)
+					g.ShowValue.Set(true)
+				}
+			}).
+			Style(style.Grow(1), style.Width(style.Fill), style.Height(style.Fill), style.FontSize(widgets.TextSmall)).
+			Label("Results")
+
+		g.table = tb
+		ui.Watch(func() float32 {
+			g.editVer.Get()
+			_ = c.Theme()
+			return widgets.RowHeight(a.Settings().GridFontSize())
+		}, func(h, _ float32) {
+			tb.RowHeight(h)
+		})
+		if g.pendingScrollRow >= 0 {
+			row, align := g.pendingScrollRow, g.pendingScrollAlign
+			g.pendingScrollRow = -1
+			c.Post(func() { g.ScrollTo(row, align) })
+		}
+		ui.OnCleanup(func() {
+			if g.table == tb {
+				g.table = nil
+			}
+		})
+
+		tb.Rows.OnWidth(func(w float32) { g.viewW = w })
+		tb.OnChange(func() { g.selGen++ })
+
+		// Alt+click anywhere in a cell, its padding too, asks for its card:
+		// the click chose the cell.
+		tb.Rows.OnPressInside(func() {
+			if c.Modifiers()&ui.Alt != 0 && !g.headerPressed {
+				data := g.selKey.Peek()
+				col := g.selColPeek()
+				if data >= 0 && col >= 0 && col < len(src.Cols) && g.hasCard(src, data, col) {
+					g.showCellCard(data, col)
+				}
+			}
+			g.headerPressed = false
+		})
+
+		// Infinite scroll near-end detection.
+		ui.Watch(tb.Rows.AtEnd, func(atEnd, _ bool) {
+			if atEnd && g.onScroll != nil {
+				g.onScroll()
+			}
+		})
+		// Attach OnScroll on the outer Table element rather than tb.Rows so the
+		// virtual list keeps its own wheel/scroll handler intact.
+		tb.OnScroll(func(ev ui.ScrollEvent) bool {
+			if a.ZoomScroll(ev) {
+				return true
+			}
+			if g.onScroll != nil {
+				c.Post(g.onScroll)
+			}
+			return false
+		})
+
+		// Attach grid keymap scope, pending-chord interception, and shortcuts.
+		g.attachGridKeys(a, src, tb.Rows.Element)
+
+		if g.keysBack {
+			g.keysBack = false
+			c.Post(func() {
+				if tb.Valid() {
+					tb.Rows.Focus()
+				}
+			})
 		}
 	})
 }
 
-// tableView draws the spreadsheet grid presentation and its side panels.
-func (g *Grid) tableView(c *ui.Context, a Host, src *Source, order []int, cols []ui.TableColumn, visible []int) ui.Element {
-	pal := widgets.PaletteOf(c)
-	theme := c.Theme()
-	// Rows as dense as a spreadsheet's: the theme's spacing sizes them.
-	// Chosen cells tinted, as a spreadsheet's, their values in their own
-	// colors: NULL stays NULL-colored, a number a number's.
-	dense := widgets.ChosenCells(*theme, theme.Background, pal.CellSelected)
-	dense.Spacing = 2.5
-	c.SetTheme(&dense)
-	// The menu covers the whole cell, its padding too: a row number's
-	// is for whole rows.
-	g.List.CellMenu = func(m *ui.Menu, r, col int) {
-		switch {
-		case r >= len(order):
-		case col == 0:
-			g.cellMenu(m, a, src, order[r], wholeRow)
-		default:
-			g.cellMenu(m, a, src, order[r], visible[col-1])
-		}
-	}
-	table := ui.Table(c, &g.List, cols, len(order), func(r, col int) {
-		if r >= len(order) {
-			return
-		}
-		data := order[r]
-		if col == 0 {
-			g.rowNumberCell(c, pal, theme, src, r, data)
-			return
-		}
-		g.cell(c, a, src, data, visible[col-1])
-	}).Grow(1).Label("Results").Draw(func(_ *ui.Painter, r ui.Rect) { g.viewW = r.W }).
-		FontSize(widgets.TextSmall) // the header's, a step under the cells', which set their own
-	c.SetTheme(theme)
-	if len(order) == 0 && !g.reading {
-		g.emptyView(c)
-	}
-	if g.keysBack && g.List.Focus(c) {
-		g.keysBack = false
-	}
-	if table.Changed() {
-		g.selGen++
-	}
-	// The table moves the chosen cell's column with clicks and keys.
-	if col, ok := colIndex(g.List.Cells.Cursor, len(src.Cols)); ok {
-		g.selCol = col
-	}
-	if g.ShowValue {
-		g.panelsView(c, a, src, order)
-	}
-	return table
-}
-
-func (g *Grid) rowNumberCell(c *ui.Context, pal *widgets.Palette, theme *ui.Theme, src *Source, r, data int) {
-	numColor := pal.Muted
-	if g.List.CellSelected(r, 0) {
-		numColor = theme.Text
-	}
-	num := ui.Text(c, strconv.Itoa(r+1)).FontSize(widgets.TextMeta).FontFeatures("tnum").TextColor(numColor).SingleLine()
-	if g.edits != nil {
-		switch {
-		case data >= len(src.Rows):
-			num.Background(pal.Inserted)
-		case g.edits.deleted[data]:
-			num.Background(pal.Deleted)
-		}
-	}
+func (g *Grid) rowNumberCell(tb *ui.TableElement[int, int], src *Source, data int) {
+	c := ui.Current()
+	ui.Text(func() string {
+		g.rowsVer.Get()
+		return strconv.Itoa(g.viewPos(data) + 1)
+	}).Style(
+		style.FontSize(widgets.TextMeta),
+		style.FontFeatures("tnum"),
+		style.SingleLine(true),
+		style.TextColor(func() style.Color {
+			if tb.CellSelected(data, 0) {
+				return c.Theme().Text
+			}
+			return widgets.PaletteFor(c).Muted
+		}),
+		style.Background(func() style.Color {
+			g.editVer.Get()
+			if g.edits == nil {
+				return style.Color{}
+			}
+			pal := widgets.PaletteFor(c)
+			switch {
+			case data >= len(src.Rows):
+				return pal.Inserted
+			case g.edits.deleted[data]:
+				return pal.Deleted
+			}
+			return style.Color{}
+		}),
+	)
 }
 
 // recordView shows the chosen row as a list of its fields, editable as the
 // grid is.
-func (g *Grid) recordView(c *ui.Context, a Host, src *Source, order []int) {
-	pal := widgets.PaletteOf(c)
-	if g.SelRow < 0 && len(order) > 0 {
-		g.SelRow = 0
-	}
-	if g.SelRow < 0 || g.SelRow >= len(order) {
-		ui.Text(c, "No row to show.").TextColor(pal.Muted).Padding(12)
-		return
-	}
-	data := order[g.SelRow]
-	var fields []int
-	for i := range src.Cols {
-		if !g.hidden[i] {
-			fields = append(fields, i)
+func (g *Grid) recordView(a Host, src *Source) {
+	c := ui.Current()
+	ui.Dynamic(func() {
+		g.schemaVer.Get()
+		g.rowsVer.Get()
+		order := g.ViewOrder(src)
+		selRow := g.SelRow()
+		if selRow < 0 && len(order) > 0 {
+			selRow = 0
+			c.Post(func() {
+				if g.selKey.Peek() < 0 && len(order) > 0 {
+					g.selKey.Set(order[0])
+				}
+			})
 		}
-	}
-	ui.Column(c).Grow(1).Children(func() {
-		widgets.Bar(c, "Record", func() {
-			if widgets.Clicked(widgets.IconButton(c, widgets.IconPrev, "Previous row"), widgets.When(g.SelRow == 0, "This is the first row")) {
-				g.SelRow--
+		if selRow < 0 || selRow >= len(order) {
+			ui.Text("No row to show.").Style(style.TextColor(widgets.MutedColor()), style.Padding(12))
+			return
+		}
+		data := order[selRow]
+		var fields []int
+		for i := range src.Cols {
+			if !g.hidden[i] {
+				fields = append(fields, i)
 			}
-			ui.Text(c, "Row "+strconv.Itoa(g.SelRow+1)+" of "+strconv.Itoa(len(order))).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			if widgets.Clicked(widgets.IconButton(c, widgets.IconNext, "Next row"), widgets.When(g.SelRow >= len(order)-1, "This is the last row")) {
-				g.SelRow++
+		}
+		ui.Column().Style(style.Grow(1)).Children(func() {
+			widgets.Bar("Record", func() {
+				widgets.OnClick(widgets.IconButton(widgets.IconPrev, "Previous row"), func() string {
+					return widgets.When(g.SelRow() <= 0, "This is the first row")
+				}, func() {
+					if r := g.selRowPeek(); r > 0 {
+						g.SetSelRow(src, r-1)
+					}
+				})
+				ui.Text(func() string {
+					g.rowsVer.Get()
+					return "Row " + strconv.Itoa(g.SelRow()+1) + " of " + strconv.Itoa(len(g.ViewOrder(src)))
+				}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				widgets.OnClick(widgets.IconButton(widgets.IconNext, "Next row"), func() string {
+					g.rowsVer.Get()
+					return widgets.When(g.SelRow() >= len(g.ViewOrder(src))-1, "This is the last row")
+				}, func() {
+					ord := g.ViewOrder(src)
+					if r := g.selRowPeek(); r >= 0 && r < len(ord)-1 {
+						g.SetSelRow(src, r+1)
+					}
+				})
+			})
+			cols := []ui.TableColumn{{Title: "Field", ID: "field", Width: 200}, {Title: "Value", ID: "value"}}
+			fieldIdx := make([]int, len(fields))
+			for i := range fields {
+				fieldIdx[i] = i
+			}
+			tb := ui.Table(fieldIdx, func(i int) int { return i }, cols, func(r, col int) {
+				field := fields[r]
+				if col == 0 {
+					ui.Text(src.Cols[field].Name).Style(style.FontSize(widgets.TextBody), style.FontWeight(style.Bold), style.SingleLine(true))
+					return
+				}
+				g.cell(a, src, data, field)
+			}).
+				Select(g.recRow).
+				CellMenu(func(m *ui.Menu, r, col int) {
+					if col == 1 && r >= 0 && r < len(fields) {
+						g.cellMenu(m, a, src, data, fields[r])
+					}
+				}).
+				OnActivate(func(r int) {
+					if g.edits != nil && g.readOnly == "" && r >= 0 && r < len(fields) {
+						g.startEdit(src, data, fields[r])
+					}
+				}).
+				Style(style.Grow(1)).Label("Record")
+
+			g.recTable = tb
+			ui.OnCleanup(func() {
+				if g.recTable == tb {
+					g.recTable = nil
+				}
+			})
+
+			ui.Watch(g.recRow.Get, func(r, _ int) {
+				if r >= 0 && r < len(fields) && fields[r] != g.selColPeek() {
+					g.setCursorCol(fields[r])
+				}
+			})
+
+			keymap.ScopeElement(tb.Rows.Element, keymap.Grid)
+			keymap.InterceptPending(tb.Rows.Element)
+			keymap.OnElement(tb.Rows.Element, keymap.ValuePanel, func() {
+				g.ShowValue.Set(!g.ShowValue.Peek())
+			})
+			tb.Rows.OnShortcut(0, ui.KeyTab, func() {
+				g.keysBack = true
+				g.mode.Set(viewGrid)
+			})
+			tb.Rows.OnShortcut(0, ui.KeyF2, func() {
+				if r := g.recRow.Peek(); g.edits != nil && g.readOnly == "" && r >= 0 && r < len(fields) {
+					g.startEdit(src, data, fields[r])
+				}
+			})
+			if g.keysBack {
+				g.keysBack = false
+				c.Post(func() {
+					if tb.Valid() {
+						tb.Rows.Focus()
+					}
+				})
 			}
 		})
-		g.recList.Selected = &g.recRow
-		cols := []ui.TableColumn{{Title: "Field", ID: "field", Width: 200}, {Title: "Value", ID: "value"}}
-		g.recList.CellMenu = func(m *ui.Menu, r, col int) {
-			if col == 1 && r < len(fields) {
-				g.cellMenu(m, a, src, data, fields[r])
-			}
-		}
-		list := ui.Table(c, &g.recList, cols, len(fields), func(r, col int) {
-			field := fields[r]
-			if col == 0 {
-				ui.Text(c, src.Cols[field].Name).FontSize(widgets.TextBody).Bold().SingleLine()
-				return
-			}
-			g.cell(c, a, src, data, field)
-		}).Grow(1).Label("Record")
-		if g.keysBack && g.recList.Focus(c) {
-			g.keysBack = false
-		}
-		if g.recRow >= 0 && g.recRow < len(fields) && fields[g.recRow] != g.selCol {
-			g.setCursorCol(fields[g.recRow])
-		}
-		if list.Valid() && g.recList.Shortcut(c, 0, ui.KeyTab) {
-			g.mode, g.keysBack = viewGrid, true
-		}
-		if g.edits != nil && g.readOnly == "" && (g.recList.Shortcut(c, 0, ui.KeyF2) || list.Submitted()) && g.recRow >= 0 {
-			g.startEdit(src, data, fields[g.recRow])
-		}
 	})
 }
 
 // textView shows the rows as aligned plain text, as psql prints them.
-func (g *Grid) textView(c *ui.Context, a Host, src *Source, order []int) {
-	pal := widgets.PaletteOf(c)
-	key := textCacheKey{orderGen: g.orderGen, rows: len(order)}
-	if key != g.textKey {
-		g.textKey, g.text = key, g.plainText(a, src, order, 5000)
+func (g *Grid) textView(a Host, src *Source) {
+	text := func() string {
+		g.rowsVer.Get()
+		g.editVer.Get()
+		order := g.ViewOrder(src)
+		key := textCacheKey{orderGen: g.orderGen, rows: len(order)}
+		if key != g.textKey {
+			g.textKey, g.text = key, g.plainText(a, src, order, 5000)
+		}
+		return g.text
 	}
-	ui.ScrollBoth(c).Grow(1).Background(pal.EditorBg).Children(func() {
-		ui.Text(c, g.text).Font(widgets.MonoFont).FontSize(widgets.TextSmall).Padding(10, 12).Selectable().NoWrap()
+	ui.ScrollView().Style(style.Overflow(style.ScrollBoth), style.Grow(1), style.Background(widgets.EditorBgColor())).Children(func() {
+		ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.Padding(10, 12), style.NoWrap(true)).Selectable()
 	})
 }
 

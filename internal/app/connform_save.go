@@ -23,6 +23,7 @@ import (
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -244,10 +245,13 @@ func (f *connForm) finishConnForm(a *App, cfg db.Config, connect bool) {
 		cn = &connection.Conn{Project: f.project}
 		cn.Reset()
 		a.conns = append(a.conns, cn)
+		a.ensureConnSig(cn)
 	}
 	untrusted := f.editing != nil && !a.trusted(f.editing)
 	cn.Config = cfg
 	relabel(cn)
+	cn.Changed()
+	a.bumpConns()
 	// Typed here: the user chose where it goes and what it runs. A
 	// connection from the file that is only renamed is not.
 	if !untrusted || reconnectNeeded(f.loaded, cfg) {
@@ -260,7 +264,8 @@ func (f *connForm) finishConnForm(a *App, cfg db.Config, connect bool) {
 	}
 	a.Record(&cfg, audit.Event{Kind: audit.KindConfig, Detail: "connection " + verb + ": " + cfg.Env.Label() + ", " + connectionSummary(&cfg)})
 	if !connect {
-		f.open = false
+		f.dismiss.AllowClose()
+		f.open.Set(false)
 		return
 	}
 	typed := ""
@@ -276,9 +281,11 @@ func (f *connForm) finishConnForm(a *App, cfg db.Config, connect bool) {
 func (f *connForm) fillFromURL() {
 	if why := f.fillPasted(f.query); why != "" {
 		f.urlErr = why
+		f.bump()
 		return
 	}
 	f.urlErr, f.query = "", ""
+	f.sync()
 }
 
 // fillPasted fills the form from text, a URL or a database file's path
@@ -297,13 +304,6 @@ func (f *connForm) fillPasted(text string) string {
 		why = strings.ReplaceAll(why, pw, "•••")
 	}
 	return redact.Secrets(why)
-}
-
-// pastedOrEntered reports whether the text of in went from before to now
-// at once, as a paste, or was entered: what reads a URL then. Typed a key
-// at a time, it is left as typed.
-func pastedOrEntered(in ui.Element, before, now string) bool {
-	return in.Submitted() || in.Changed() && len(now)-len(before) > 1
 }
 
 // urlPassword is the password of a URL's user information, "" for none.
@@ -373,6 +373,7 @@ func (f *connForm) fill(cfg *db.Config) {
 	}
 	f.chProtocol = chProtocolOf(cfg)
 	f.fillMongo(cfg)
+	f.sync()
 }
 
 // usableProjects are the projects a connection may be added to.
@@ -483,43 +484,50 @@ func (f *connForm) makeSaveIn(a *App) error {
 
 // adoptAddedProject has a form waiting on Save in keep its connection in
 // the project added meanwhile, as by Add Existing Folder.
-func (f *connForm) adoptAddedProject(a *App) {
+func (f *connForm) adoptAddedProject(a *App) bool {
 	if f.project != nil || f.saveIn == "" {
-		return
+		return false
 	}
 	ps := a.usableProjects()
 	if len(ps) == 0 {
-		return
+		return false
 	}
 	f.project = ps[0]
 	if p := a.currentProject(); p != nil && p.Err == "" {
 		f.project = p
 	}
 	f.projectSel, f.saveIn = a.projectLabel(f.project), ""
+	return true
 }
 
 // saveInField is where a first connection's project goes: a folder made
 // on Save, chosen elsewhere, or one that exists, added instead.
-func (f *connForm) saveInField(a *App, c *ui.Context) {
-	full := f.saveInDir()
-	sheetField(c, "Save in", "The folder of a new project, made when you save: "+full, nil, func() {
-		ui.Row(c).Gap(6).Children(func() {
-			f.focusIf(fieldSaveIn, ui.TextInput(c, &f.saveIn).Font(widgets.MonoFont).FontSize(widgets.TextBody).Grow(1).Label("Save in").Tooltip(full))
-			if ui.Button(c, "Choose…").Tooltip("Choose the folder to make the project in").Clicked() {
+func (f *connForm) saveInField(a *App) {
+	fullFn := func() string {
+		_ = f.verSig().Get()
+		return f.saveInDir()
+	}
+	sheetField("Save in", "The folder of a new project, made when you save: "+f.saveInDir(), nil, func() {
+		ui.Row().Style(s.Gap(6)).Children(func() {
+			in := ui.TextInput(bindValue(&f.bind, &f.saveIn, nil)).Label("Save in").Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody), s.Grow(1)).Tooltip(fullFn)
+			f.focusIf(fieldSaveIn, in)
+			ui.Button("Choose…").Tooltip("Choose the folder to make the project in").OnClick(func() {
 				name := filepath.Base(strings.TrimSpace(f.saveIn))
 				opts := mygo.OpenDialogOptions{Title: "Create the Project In", Directory: true, CreateDirectories: true}
 				widgets.ChoosePath(host.FileDialog(a), opts, func(path string) {
-					if a.dialogSlots.connForm == f {
+					if a.dialogSlots.connForm.Peek() == f {
 						f.saveIn = homeRelative(filepath.Join(path, name))
+						f.sync()
 					}
 				})
-			}
-			if ui.Button(c, "Add Existing Folder…").Tooltip("List a folder as the project instead, as a Git repository").Clicked() {
+			})
+			ui.Button("Add Existing Folder…").Tooltip("List a folder as the project instead, as a Git repository").OnClick(func() {
 				a.addExistingProject()
-			}
+			})
 		})
-	}).Error(f.fieldError(fieldSaveIn))
-	fieldNote(c, "A new project folder, to keep in Git: connections without passwords, and your .sql files.", full, widgets.PaletteOf(c).Muted)
+	}).Error(f.fieldErrorFn(fieldSaveIn))
+	ui.Text("A new project folder, to keep in Git: connections without passwords, and your .sql files.").
+		Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor())).Tooltip(fullFn)
 }
 
 // topLevel is the folder choice of the top level: no folder's path
@@ -529,7 +537,7 @@ const topLevel = "/ (top level)"
 // folderField chooses the navigator folder of the form's connection, as
 // DBeaver's General page does; shown when its project has folders. A new
 // connection moved to another project leaves a folder of the one before.
-func folderField(c *ui.Context, f *connForm) {
+func folderField(f *connForm) {
 	if f.project == nil {
 		return
 	}
@@ -539,16 +547,29 @@ func folderField(c *ui.Context, f *connForm) {
 	if len(f.project.Folders) == 0 {
 		return
 	}
-	sel := f.cfg.Folder
-	if sel == "" {
-		sel = topLevel
-	}
-	ui.Field(c, "Folder", func() {
-		if ui.Select(c, &sel, slices.Concat([]string{topLevel}, f.project.Folders)).Label("Folder").Changed() {
-			f.cfg.Folder = sel
-			if sel == topLevel {
-				f.cfg.Folder = ""
-			}
+	selFor := func(folder string) string {
+		if folder == "" {
+			return topLevel
 		}
+		return folder
+	}
+	selSig := ui.NewSignal(selFor(f.cfg.Folder))
+	ui.Watch(selSig.Get, func(sel, _ string) {
+		folder := sel
+		if folder == topLevel {
+			folder = ""
+		}
+		if f.cfg.Folder != folder {
+			f.cfg.Folder = folder
+			f.onFieldChange()
+		}
+	})
+	ui.Watch(f.verSig().Get, func(_, _ uint64) {
+		if want := selFor(f.cfg.Folder); selSig.Peek() != want {
+			selSig.Set(want)
+		}
+	})
+	ui.Field("Folder", func() {
+		ui.Select(selSig, slices.Concat([]string{topLevel}, f.project.Folders)).Label("Folder")
 	}).Tooltip("Where it shows in the navigator.")
 }

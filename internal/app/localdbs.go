@@ -52,13 +52,15 @@ func (a *App) openLocalDatabases(p *project.Project) {
 	if p != nil {
 		where = "in " + a.projectLabel(p)
 	}
-	picker := &paletteState{open: true, shownQ: "\x00", label: "Local databases", hint: "Add a database found " + where + "…",
-		message: "Looking for databases " + where + " and running containers…"}
-	a.dialogSlots.palette = picker
+	picker := newPaletteState()
+	picker.label = "Local databases"
+	picker.hint = "Add a database found " + where + "…"
+	picker.message = "Looking for databases " + where + " and running containers…"
+	a.dialogSlots.palette.Set(picker)
 	a.Background(func() func() {
 		res := findLocal(p)
 		return func() {
-			if a.dialogSlots.palette != picker {
+			if a.dialogSlots.palette.Peek() != picker {
 				return
 			}
 			found, saved := a.unsavedFound(p, res.Found)
@@ -67,6 +69,7 @@ func (a *App) openLocalDatabases(p *project.Project) {
 			}
 			picker.message = localMessage(where, len(found), saved, res.Notes)
 			picker.shownQ = "\x00"
+			picker.ver.Set(picker.ver.Peek() + 1)
 		}
 	})
 }
@@ -174,7 +177,7 @@ func (a *App) listedProject(p *project.Project) *project.Project {
 func (a *App) openFoundConnection(p *project.Project, f localdb.Found) {
 	p = a.listedProject(p)
 	a.openConnForm(nil)
-	form := a.dialogSlots.connForm
+	form := a.dialogSlots.connForm.Peek()
 	if form == nil {
 		return
 	}
@@ -188,6 +191,8 @@ func (a *App) openFoundConnection(p *project.Project, f localdb.Found) {
 	}
 	form.foundIn = strings.Join(in, ", ")
 	form.focusSearch, form.focus = false, firstField(f.Config.Engine)
+	form.sync()
+	form.bumpFocus()
 }
 
 // offerLocalDatabases tells, once a folder is listed, of the servers on

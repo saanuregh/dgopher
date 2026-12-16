@@ -7,7 +7,6 @@ import (
 	"log"
 	"path/filepath"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"dgopher/internal/connection"
@@ -22,61 +21,53 @@ import (
 	"dgopher/internal/ui/querybuilder"
 	"dgopher/internal/ui/widgets"
 
-	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
 // App is the state of the app and its windows.
 type App struct {
-	// current is the window tabs open in and come forward in: the one
-	// being drawn, and while posted work runs, the one the user last used.
-	// It changes during a frame (drawing, lastFocused), so code acting on
-	// one window says which: a.current, or the window it was given.
-	current *window
-	// drawing is the window a frame is drawing, nil between frames: a tab
-	// brought forward then stays in its window, which comes to the front.
-	drawing     *window
 	main        *window
 	windows     []*window
-	lastFocused *window
+	windowsVer  *ui.Signal[uint64]
+	lastFocused *ui.Signal[*window]
 	system      systemHooks
 	st          *store.Store
 
-	settings settings.Settings
-	conns    []*connection.Conn
+	settings    settings.Settings
+	settingsVer *ui.Signal[uint64]
+	conns       []*connection.Conn
+	connsVer    *ui.Signal[uint64]
+	connVer     map[*connection.Conn]*ui.Signal[uint64]
+	// connLastUsed tracks the last observed wall-clock db.DB.LastUsed per
+	// connection so idle-connection checks stay on the UI clock.
+	connLastUsed map[*connection.Conn]time.Time
 	// offline is set while the system says the computer is offline.
-	offline bool
-	// idleClocksAfterWake has the next frame restart the idle limits'
-	// clocks (restartIdleClocksAfterWake).
+	offline *ui.Signal[bool]
+	// idleClocksAfterWake has housekeeping restart the idle limits' clocks
+	// (restartIdleClocksAfterWake).
 	idleClocksAfterWake bool
+	wakeVer             *ui.Signal[uint64]
+	txKick              *ui.Signal[uint64]
+	keepAliveKick       *ui.Signal[uint64]
 	// connecting are the connects under way, by connection, past their
 	// prompts: how far each is, and how to stop it.
 	connecting map[*connection.Conn]*connectAttempt
+	connectVer *ui.Signal[uint64]
 
-	// Work finished on other goroutines, applied as the next frame starts.
+	// Work finished on other goroutines, applied on the UI thread via c.Post.
 	queueMu sync.Mutex
 	queue   []func()
-	// wake is the main window's system window once Run made it. Post,
-	// called on any goroutine, wakes the main thread through it, since
-	// only the main thread may read the windows to draw them again.
-	wake atomic.Pointer[mygo.Window]
-	// waking is set from a wake until the main thread takes it, so a
-	// burst of posts wakes it once.
-	waking atomic.Bool
+	wakeCtx *ui.Context
+	waking  bool
 
 	jobs jobTracker
-	// instant has the next frame show what changed at once, as what a
-	// picker chose by its keys.
-	instant bool
 
-	nav navState
-	// cardWanted is the sidebar card a menu's Show Card or an Alt+click
-	// asked for, shown as its row is next built.
-	cardWanted   string
+	nav          navState
 	dialogSlots  dialogSlots
 	data         dataview.Dialogs
 	queries      query.Dialogs
-	queryBuilder *querybuilder.Dialog
-	confirm      *widgets.ConfirmRequest
+	queryBuilder overlaySlot[*querybuilder.Dialog]
+	confirm      overlaySlot[*widgets.ConfirmRequest]
 	// endings close, by connection (trustKey), once what its last session
 	// started on this computer has ended; a connect or a test waits for
 	// it. Kept apart from the connection, which a project's reload makes
@@ -88,9 +79,12 @@ type App struct {
 	// shows the first of those it shows (surfaceFlows), the others wait.
 	flows        []*connectFlow
 	alerts       []*alertRequest // the first is shown, the others wait
-	closing      *closeRequest
-	pending      *pendingAsk
+	alertsVer    *ui.Signal[uint64]
+	closing      overlaySlot[*closeRequest]
+	pending      overlaySlot[*pendingAsk]
 	projects     []*project.Project
+	projectsVer  *ui.Signal[uint64]
+	revealVer    *ui.Signal[uint64]
 	projectFiles projectFiles
 	// closedTabs are the tabs the user closed, the latest last (rememberClosed).
 	closedTabs []closedTab
@@ -98,39 +92,76 @@ type App struct {
 	themes     []widgets.Theme // the built-in and the user's
 	tour       tourState
 	quitting   bool // the user agreed to what quitting loses
-	idleWarn   *idleWarning
+	idleWarn   overlaySlot[*idleWarning]
 	// idleRolledBack is the transaction the idle limit rolled back last.
 	idleRolledBack idleRollback
-	toasts         []pendingToast // shown in the next frame
+	toasts         []pendingToast // pre-mount queue flushed to c.AddToast on mount
 	// identified are the servers found on connect to be other engines
-	// than their connections are set to, told of in the next frame.
+	// than their connections are set to, offered via onIdentified.
 	identified []identifiedConn
 	notes      notificationList
 
 	// settingsPage is the Settings tab last shown (an index of settingsPages).
 	settingsPage int
-	// layout is the windows' layout, which ui keeps, when there is one,
-	// as layoutSaved was last written to it.
-	layout, layoutSaved widgets.Layout
+	// layout is the windows' reactive layout, which ui keeps, when there is
+	// one, as layoutSaved was last written to it.
+	layout      *widgets.Layout
+	layoutSaved widgets.LayoutData
 	// zoomSteps adds the gestures that zoom the window up into steps.
 	zoomSteps widgets.ZoomSteps
 	ui        *state.DB
+
+	// Debounced persistence timers, cancelled and flushed synchronously in shutdown.
+	cancelWorkspaceSave func()
+	cancelLayoutSave    func()
+	cancelSettingsSave  func()
 
 	audit    auditRouting
 	draining sync.WaitGroup // removed projects finishing background teardown before closing
 
 	appKnownHosts  string
-	now            time.Time
 	workspaceSaved time.Time
+}
+
+// onIdentified breaks the package initialization cycle between savedKinds,
+// open, and offerIdentifiedEngine.
+var onIdentified func(*App)
+
+func init() {
+	onIdentified = (*App).drainIdentified
 }
 
 // newApp starts the app on st, with the windows' layout of uiState when
 // it has one.
 func newApp(st *store.Store, uiState *state.DB) *App {
-	a := &App{st: st, settings: settings.Default(), layout: widgets.DefaultLayout()}
-	a.layoutSaved = a.layout
-	a.main = newWindow()
-	a.current, a.windows = a.main, []*window{a.main}
+	defLayout := widgets.DefaultLayout()
+	mainWin := newWindow()
+	a := &App{
+		st:            st,
+		settings:      settings.Default(),
+		settingsVer:   ui.NewSignal[uint64](0),
+		main:          mainWin,
+		windows:       []*window{mainWin},
+		windowsVer:    ui.NewSignal[uint64](0),
+		lastFocused:   ui.NewSignal(mainWin),
+		connsVer:      ui.NewSignal[uint64](0),
+		connVer:       map[*connection.Conn]*ui.Signal[uint64]{},
+		connLastUsed:  map[*connection.Conn]time.Time{},
+		offline:       ui.NewSignal(false),
+		wakeVer:       ui.NewSignal[uint64](0),
+		txKick:        ui.NewSignal[uint64](0),
+		keepAliveKick: ui.NewSignal[uint64](0),
+		connectVer:    ui.NewSignal[uint64](0),
+		alertsVer:     ui.NewSignal[uint64](0),
+		projectsVer:   ui.NewSignal[uint64](0),
+		revealVer:     ui.NewSignal[uint64](0),
+		layout:        widgets.NewLayout(defLayout),
+		layoutSaved:   defLayout,
+	}
+	a.jobs.workingSig = ui.NewSignal[int64](0)
+	a.notes.init()
+	a.tour.init()
+	a.keymapFile.init()
 	err := st.LoadJSON("settings.json", &a.settings)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		log.Println("settings:", err)
@@ -150,8 +181,6 @@ func newApp(st *store.Store, uiState *state.DB) *App {
 	a.audit.projects = map[string]*project.Project{}
 	db.SetOnSend(a.recordSent)
 	a.nav.init()
-	a.nav.tree.List.DragRows = a.navDragRows
-	a.nav.files.tree.List.DragRows = a.fileDragRows
 	// Before the editors are restored, which take its height above their
 	// results.
 	if uiState != nil {
@@ -174,33 +203,44 @@ func newApp(st *store.Store, uiState *state.DB) *App {
 	return a
 }
 
-// Post runs fn on the main thread before the next frame.
+// takeWakeLocked claims the wake context to drain a non-empty queue.
+// Caller must hold a.queueMu.
+func (a *App) takeWakeLocked() *ui.Context {
+	if len(a.queue) > 0 && !a.waking && a.wakeCtx != nil {
+		a.waking = true
+		return a.wakeCtx
+	}
+	return nil
+}
+
+// Post runs fn on the main thread via c.Post.
 func (a *App) Post(fn func()) {
 	if fn == nil {
 		return
 	}
 	a.queueMu.Lock()
 	a.queue = append(a.queue, fn)
+	c := a.takeWakeLocked()
 	a.queueMu.Unlock()
-	if w := a.wake.Load(); w != nil && a.waking.CompareAndSwap(false, true) {
-		w.Update(func() {
-			a.waking.Store(false)
-			a.invalidate()
-		})
+	if c != nil {
+		c.Post(a.drainMain)
 	}
 }
 
-// drain applies the work posted since the last frame.
-func (a *App) drain() {
+// drainMain runs every queued Post callback on the UI thread, looping until
+// the queue is empty under queueMu so no wakeup can be lost.
+func (a *App) drainMain() {
 	for {
 		a.queueMu.Lock()
-		q := a.queue
-		a.queue = nil
-		a.queueMu.Unlock()
-		if len(q) == 0 {
+		if len(a.queue) == 0 {
+			a.waking = false
+			a.queueMu.Unlock()
 			return
 		}
-		for _, fn := range q {
+		batch := a.queue
+		a.queue = nil
+		a.queueMu.Unlock()
+		for _, fn := range batch {
 			if fn != nil {
 				fn()
 			}
@@ -208,12 +248,18 @@ func (a *App) drain() {
 	}
 }
 
+// drain applies any queued Post callbacks synchronously, for tests or
+// teardown without a mounted window.
+func (a *App) drain() {
+	a.drainMain()
+}
+
 // Background runs work on another goroutine; the function it returns
 // runs on the main thread. A panic of the work is shown, and the app goes
 // on.
 func (a *App) Background(work func() func()) {
 	if a.jobs.working.Add(1) == 1 {
-		a.invalidate() // started after the status bar was drawn, it shows next frame
+		a.Post(a.syncWorking)
 	}
 	go func() {
 		var apply func()
@@ -221,6 +267,7 @@ func (a *App) Background(work func() func()) {
 		// RecoverBackground below reports first.
 		defer a.Post(func() {
 			a.jobs.working.Add(-1)
+			a.syncWorking()
 			if apply != nil {
 				apply()
 			}
@@ -230,10 +277,20 @@ func (a *App) Background(work func() func()) {
 	}()
 }
 
+func (a *App) syncWorking() {
+	if a.jobs.workingSig != nil {
+		a.jobs.workingSig.Set(a.jobs.working.Load())
+	}
+}
+
 // busy reports whether the app works: background work, a connect under
 // way, or a tab that says it works.
 func (a *App) busy() bool {
-	if a.jobs.working.Load() > 0 || len(a.connecting) > 0 {
+	if a.jobs.workingSig.Get() > 0 || a.jobs.working.Load() > 0 {
+		return true
+	}
+	a.connectVer.Get()
+	if len(a.connecting) > 0 {
 		return true
 	}
 	for _, t := range a.everyTab() {
@@ -245,8 +302,103 @@ func (a *App) busy() bool {
 }
 
 func (a *App) SaveSettings() {
+	if a.cancelSettingsSave != nil {
+		a.cancelSettingsSave()
+		a.cancelSettingsSave = nil
+	}
 	if err := a.st.SaveJSON("settings.json", a.settings); err != nil {
 		log.Println("settings:", err)
+	}
+}
+
+// notifySettingsChanged updates reactive theme, hover-card, and tab readers
+// after a.settings changes live.
+func (a *App) notifySettingsChanged() {
+	a.settingsVer.Set(a.settingsVer.Peek() + 1)
+	for _, t := range a.everyTab() {
+		if q, ok := t.(*query.Tab); ok {
+			q.SyncSettings()
+		}
+	}
+}
+
+// markSettingsDirty schedules a debounced SaveSettings on the UI thread,
+// cancelled and flushed synchronously in shutdown.
+func (a *App) markSettingsDirty() {
+	if a.cancelSettingsSave != nil {
+		a.cancelSettingsSave()
+		a.cancelSettingsSave = nil
+	}
+	if c := a.activeWakeCtx(); c != nil {
+		a.cancelSettingsSave = c.After(300*time.Millisecond, func() {
+			a.cancelSettingsSave = nil
+			a.SaveSettings()
+		})
+		return
+	}
+	a.SaveSettings()
+}
+
+func (a *App) activeWakeCtx() *ui.Context {
+	a.queueMu.Lock()
+	c := a.wakeCtx
+	a.queueMu.Unlock()
+	return c
+}
+
+func (a *App) bumpConns() {
+	a.connsVer.Set(a.connsVer.Peek() + 1)
+}
+
+func (a *App) bumpProjects() {
+	a.projectsVer.Set(a.projectsVer.Peek() + 1)
+}
+
+func (a *App) bumpReveal() {
+	a.revealVer.Set(a.revealVer.Peek() + 1)
+}
+
+func (a *App) ensureConnSig(cn *connection.Conn) *ui.Signal[uint64] {
+	if cn == nil {
+		return nil
+	}
+	if a.connVer == nil {
+		a.connVer = map[*connection.Conn]*ui.Signal[uint64]{}
+	}
+	sig, ok := a.connVer[cn]
+	if !ok {
+		sig = ui.NewSignal[uint64](0)
+		a.connVer[cn] = sig
+		prev := cn.OnChange
+		cn.OnChange = func() {
+			if prev != nil {
+				prev()
+			}
+			sig.Set(sig.Peek() + 1)
+		}
+	}
+	return sig
+}
+
+func (a *App) forgetConnSig(cn *connection.Conn) {
+	delete(a.connVer, cn)
+	delete(a.connLastUsed, cn)
+}
+
+func (a *App) drainIdentified() {
+	list := a.identified
+	a.identified = nil
+	for _, ic := range list {
+		a.offerIdentifiedEngine(ic.conn, ic.server)
+	}
+	a.flushToasts()
+}
+
+// disableAnimations disables transitions for the upcoming change in the
+// focused window, as when a shortcut or palette chooses a tab.
+func (a *App) disableAnimations() {
+	if w := a.focusedWindow(); w != nil {
+		w.disableAnimations()
 	}
 }
 
@@ -264,13 +416,13 @@ func (a *App) connByID(id string) *connection.Conn {
 // pendingAsk asks what becomes of changes not applied yet before their
 // rows are read again.
 type pendingAsk struct {
-	open                   bool
+	open                   *ui.Signal[bool]
 	n                      int
 	apply, discard, cancel func()
 }
 
 type closeRequest struct {
-	open          bool
+	open          *ui.Signal[bool]
 	title, reason string
 	// quit marks the quit prompt, which a second quit keeps.
 	quit bool

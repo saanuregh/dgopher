@@ -18,6 +18,7 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -51,7 +52,7 @@ const (
 // extensionAsk is the question before DuckDB extensions are downloaded,
 // then the download and how it failed.
 type extensionAsk struct {
-	open  bool
+	open  *ui.Signal[bool]
 	cn    *connection.Conn
 	names []string
 	// reason says what needs the extensions; button is the download's.
@@ -60,16 +61,17 @@ type extensionAsk struct {
 	// cancel is the label of the button that declines.
 	cancel string
 	then   func()
-	stage  extensionStage
+	stage  *ui.Signal[extensionStage]
 	// connecting is set while the download waits for its connection to
-	// open: a failure to open ends it (extensionAsk.draw).
+	// open: a failure to open ends it (extensionAsk.view).
 	connecting bool
 	// step is the index in names of the extension downloading.
-	step int
-	stop context.CancelFunc
-	err  error
+	step   *ui.Signal[int]
+	stop   context.CancelFunc
+	err    error
+	errVer *ui.Signal[uint64]
 	// details is whether the failure's full text shows.
-	details bool
+	details *ui.Signal[bool]
 	// beforeConnect: the extensions are a connection's to connect, so they
 	// download on a DuckDB of their own, cn's database not open yet, and
 	// declined runs when the dialog closes without them.
@@ -94,10 +96,22 @@ func (a *App) askExtensions(cn *connection.Conn, names []string, verb string, th
 // askExtensionsAs is askExtensions with the question's sentence, reason,
 // and its buttons' labels: the download's, and cancel's.
 func (a *App) askExtensionsAs(cn *connection.Conn, names []string, reason, button, cancel string, then func()) {
-	if len(names) == 0 || a.dialogSlots.extensions != nil || a.cloudAccessFor(cn) == nil {
+	if len(names) == 0 || a.dialogSlots.extensions.Peek() != nil || a.cloudAccessFor(cn) == nil {
 		return
 	}
-	a.dialogSlots.extensions = &extensionAsk{open: true, cn: cn, names: names, reason: reason, button: button, cancel: cancel, then: then}
+	a.dialogSlots.extensions.Set(&extensionAsk{
+		open:    ui.NewSignal(true),
+		cn:      cn,
+		names:   names,
+		reason:  reason,
+		button:  button,
+		cancel:  cancel,
+		then:    then,
+		stage:   ui.NewSignal(extensionsAsking),
+		step:    ui.NewSignal(0),
+		errVer:  ui.NewSignal[uint64](0),
+		details: ui.NewSignal(false),
+	})
 }
 
 // askConnectExtensions asks to download the DuckDB extensions names, which
@@ -105,16 +119,35 @@ func (a *App) askExtensionsAs(cn *connection.Conn, names []string, reason, butto
 // once they are downloaded, declined when the dialog closes without them.
 // It reports false, asking nothing, while another such question is open.
 func (a *App) askConnectExtensions(cn *connection.Conn, names []string, then, declined func()) bool {
-	if len(names) == 0 || a.dialogSlots.extensions != nil {
+	if len(names) == 0 || a.dialogSlots.extensions.Peek() != nil {
 		return false
 	}
 	reason := fmt.Sprintf("Connecting to %s needs %d DuckDB extensions that aren't built into DGopher.", cn.Config.Name, len(names))
 	if len(names) == 1 {
 		reason = "Connecting to " + cn.Config.Name + " needs a DuckDB extension that isn't built into DGopher."
 	}
-	a.dialogSlots.extensions = &extensionAsk{open: true, cn: cn, names: names, reason: reason, button: "Download and Connect", cancel: "Cancel",
-		then: then, beforeConnect: true, declined: declined}
+	a.dialogSlots.extensions.Set(&extensionAsk{
+		open:          ui.NewSignal(true),
+		cn:            cn,
+		names:         names,
+		reason:        reason,
+		button:        "Download and Connect",
+		cancel:        "Cancel",
+		then:          then,
+		stage:         ui.NewSignal(extensionsAsking),
+		step:          ui.NewSignal(0),
+		errVer:        ui.NewSignal[uint64](0),
+		details:       ui.NewSignal(false),
+		beforeConnect: true,
+		declined:      declined,
+	})
 	return true
+}
+
+func (x *extensionAsk) fail(err error) {
+	x.err = err
+	x.errVer.Set(x.errVer.Peek() + 1)
+	x.stage.Set(extensionsFailed)
 }
 
 // downloadExtensions downloads x's extensions off the main thread: before
@@ -124,11 +157,14 @@ func (a *App) askConnectExtensions(cn *connection.Conn, names []string, then, de
 // disabled file systems are not what it downloads with, and LOAD loads
 // for the whole database. It stops after extensionsTimeout.
 func (a *App) downloadExtensions(x *extensionAsk) {
-	x.stage, x.err, x.details, x.step = extensionsDownloading, nil, false, 0
+	x.err = nil
+	x.details.Set(false)
+	x.step.Set(0)
+	x.stage.Set(extensionsDownloading)
 	cn := x.cn
 	if !x.beforeConnect && cn.Status != connection.StatusConnected {
 		a.Connect(cn, func() {
-			if a.dialogSlots.extensions == x {
+			if a.dialogSlots.extensions.Peek() == x {
 				x.connecting = false
 				a.downloadExtensions(x)
 			}
@@ -137,9 +173,9 @@ func (a *App) downloadExtensions(x *extensionAsk) {
 		case connection.StatusConnecting:
 			x.connecting = true
 		case connection.StatusFailed:
-			x.stage, x.err = extensionsFailed, errors.New(cn.Err)
+			x.fail(errors.New(cn.Err))
 		case connection.StatusIdle:
-			x.stage = extensionsAsking // the connect asks something first
+			x.stage.Set(extensionsAsking) // the connect asks something first
 		}
 		return
 	}
@@ -155,14 +191,14 @@ func (a *App) downloadExtensions(x *extensionAsk) {
 	go func() {
 		defer cancel()
 		defer host.RecoverBackground(a.Post, a.ShowReport, func() {
-			if a.dialogSlots.extensions == x {
-				x.stage, x.err = extensionsFailed, errors.New("stopped on an internal error")
+			if a.dialogSlots.extensions.Peek() == x {
+				x.fail(errors.New("stopped on an internal error"))
 			}
 		})
 		err := install(ctx, func(i int) {
 			a.Post(func() {
-				if a.dialogSlots.extensions == x {
-					x.step = i
+				if a.dialogSlots.extensions.Peek() == x {
+					x.step.Set(i)
 				}
 			})
 		})
@@ -184,14 +220,16 @@ func (a *App) downloadExtensions(x *extensionAsk) {
 			for c, note := range loaded {
 				a.Record(&c.Config, audit.Event{Kind: audit.KindConfig, Detail: "DuckDB extensions downloaded" + note})
 			}
-			if a.dialogSlots.extensions != x {
+			if a.dialogSlots.extensions.Peek() != x {
 				return // stopped
 			}
 			if err != nil {
-				x.stage, x.err = extensionsFailed, err
+				x.fail(err)
 				return
 			}
-			a.dialogSlots.extensions = nil
+			x.declined = nil
+			x.open.Set(false)
+			a.dialogSlots.extensions.Clear()
 			a.showReloadProblems(problems)
 			x.then()
 		})
@@ -328,49 +366,61 @@ func (a *App) showReloadProblems(problems []string) {
 	}
 }
 
-// draw builds the extension question, the download, or its
+// view builds the extension question, the download, or its
 // failure.
-func (x *extensionAsk) draw(a *App, c *ui.Context) bool {
-	if x.connecting && x.cn.Status != connection.StatusConnecting {
-		// Opened, the download follows; else it ends on the connect's error.
-		x.connecting = false
-		if x.cn.Status == connection.StatusFailed {
-			x.stage, x.err = extensionsFailed, errors.New(x.cn.Err)
+func (x *extensionAsk) view(a *App) *ui.Signal[bool] {
+	ui.Watch(func() uint64 { return a.TrackConn(x.cn) }, func(_, _ uint64) {
+		if x.connecting && x.cn.Status != connection.StatusConnecting {
+			// Opened, the download follows; else it ends on the connect's error.
+			x.connecting = false
+			if x.cn.Status == connection.StatusFailed {
+				x.fail(errors.New(x.cn.Err))
+			}
 		}
+	})
+	title := func() string {
+		if x.stage.Get() == extensionsDownloading {
+			return "Downloading DuckDB extensions"
+		}
+		return "Download DuckDB extensions?"
 	}
-	title := "Download DuckDB extensions?"
-	if x.stage == extensionsDownloading {
-		title = "Downloading DuckDB extensions"
-	}
-	widgets.Dialog(c, &x.open, widgets.DialogMedium, func(panel ui.Element) {
+	widgets.Dialog(x.open, widgets.DialogMedium, func(panel ui.Element) {
 		panel.Role(ui.RoleAlertDialog).Label(title)
-		switch x.stage {
-		case extensionsAsking:
-			a.extensionsQuestion(c, x, title)
-		case extensionsDownloading:
-			widgets.DialogBody(c, func() {
-				widgets.DialogTitle(c, title)
-				ui.Progress(c, -1).Height(4).Label("Downloading")
-				ui.Text(c, downloadStep(x)).FontSize(widgets.TextSmall).TextColor(widgets.PaletteOf(c).Muted)
-			})
-			widgets.DialogActions(c, func() {
-				ui.Spacer(c)
-				if ui.Button(c, "Stop").Tooltip("Stop the download").Clicked() {
-					x.open = false
-				}
-			})
-		case extensionsFailed:
-			ui.Column(c).Padding(18, widgets.DialogPad).Children(func() {
-				r := widgets.ErrorReport{Title: "Couldn't download " + failedExtension(x), Hint: db.DescribeError(x.err).Hint,
-					Detail: redact.Secrets(x.err.Error()), Actions: []widgets.ErrorAction{
-						{Label: "Cancel", Run: func() { x.open = false }},
-						{Label: "Retry", Run: func() { a.downloadExtensions(x) }},
-					}}
-				if !widgets.ErrorCard(c, r, &x.details, a.WriteClipboard) && keymap.Pressed(c, keymap.ConfirmDialog) {
-					a.downloadExtensions(x)
-				}
-			})
-		}
+		ui.DynamicOn(x.stage.Get, func(stage extensionStage) {
+			switch stage {
+			case extensionsAsking:
+				a.extensionsQuestion(x, "Download DuckDB extensions?")
+			case extensionsDownloading:
+				widgets.DialogBody(func() {
+					widgets.DialogTitle("Downloading DuckDB extensions")
+					ui.ProgressBar(-1).Style(style.Height(4)).Label("Downloading")
+					ui.Text(func() string { return downloadStep(x) }).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				})
+				widgets.DialogActions(func() {
+					ui.Spacer()
+					ui.Button("Stop").Tooltip("Stop the download").OnClick(func() {
+						x.open.Set(false)
+					})
+				})
+			case extensionsFailed:
+				ui.Column().Style(style.Padding(18, widgets.DialogPad)).Children(func() {
+					keymap.On(keymap.ConfirmDialog, func() {
+						a.downloadExtensions(x)
+					})
+					ui.DynamicOn(x.errVer.Get, func(uint64) {
+						if x.err == nil {
+							return
+						}
+						r := widgets.ErrorReport{Title: "Couldn't download " + failedExtension(x), Hint: db.DescribeError(x.err).Hint,
+							Detail: redact.Secrets(x.err.Error()), Actions: []widgets.ErrorAction{
+								{Label: "Cancel", Run: func() { x.open.Set(false) }},
+								{Label: "Retry", Run: func() { a.downloadExtensions(x) }},
+							}}
+						widgets.ErrorCard(r, x.details, a.WriteClipboard, nil)
+					})
+				})
+			}
+		})
 	})
 	return x.open
 }
@@ -387,42 +437,37 @@ func (x *extensionAsk) onClose(*App) {
 // extensionsQuestion is the question's body: each extension with what
 // it is for and its size, where they come from, Cancel and the button
 // that downloads them.
-func (a *App) extensionsQuestion(c *ui.Context, x *extensionAsk, title string) {
-	t := c.Theme()
-	pal := widgets.PaletteOf(c)
-	widgets.DialogBody(c, func() {
-		widgets.DialogTitle(c, title)
-		ui.Text(c, x.reason)
-		ui.Column(c).Radius(widgets.RadiusLarge).Border(1, t.Border).Children(func() {
+func (a *App) extensionsQuestion(x *extensionAsk, title string) {
+	widgets.DialogBody(func() {
+		widgets.DialogTitle(title)
+		ui.Text(x.reason)
+		ui.Column().Style(style.Radius(widgets.RadiusLarge), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).
+			Dividers(style.Rule{Width: 1, Color: style.Palette.Border}).Children(func() {
 			for i, n := range x.names {
-				row := ui.Row(c.Key(i)).Padding(8, 12).Gap(12).AlignItems(ui.Center)
-				if i > 0 {
-					row.BorderWidth(1, 0, 0, 0).BorderColor(t.Border)
-				}
-				row.Children(func() {
-					ui.Text(c, n).Bold().Width(64)
-					ui.Text(c, extensionUses[n]).TextColor(pal.Muted).Grow(1).Shrink(1)
-					ui.Text(c, db.ExtensionSize(n)).TextColor(pal.Muted)
+				ui.Row().Key(i).Style(style.Padding(8, 12), style.Gap(12), style.Align(style.Center)).Children(func() {
+					ui.Text(n).Style(style.FontWeight(style.Bold), style.Width(64))
+					ui.Text(extensionUses[n]).Style(style.TextColor(widgets.MutedColor()), style.Grow(1), style.Shrink(1))
+					ui.Text(db.ExtensionSize(n)).Style(style.TextColor(widgets.MutedColor()))
 				})
 			}
 		})
-		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-			ui.Icon(c, widgets.IconInfo).TextColor(pal.Muted).FontSize(widgets.IconMedium)
+		ui.Row().Style(style.Gap(8), style.Align(style.Start)).Children(func() {
+			ui.Icon(widgets.IconInfo).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconMedium))
 			note := "Downloaded once from extensions.duckdb.org to ~/.duckdb/extensions. DuckDB checks their signatures."
 			if size := total(x.names, ""); size != "" {
 				note = strings.ToUpper(size[:1]) + size[1:] + ", downloaded once from extensions.duckdb.org to ~/.duckdb/extensions. DuckDB checks their signatures."
 			}
-			ui.Text(c, note).TextColor(pal.Muted).Grow(1).Shrink(1)
+			ui.Text(note).Style(style.TextColor(widgets.MutedColor()), style.Grow(1), style.Shrink(1))
 		})
 	})
-	widgets.DialogActions(c, func() {
-		ui.Spacer(c)
-		if ui.Button(c, x.cancel).Clicked() {
-			x.open = false
-		}
-		if widgets.Activated(c, ui.PrimaryButton(c, x.button)) {
+	widgets.DialogActions(func() {
+		ui.Spacer()
+		ui.Button(x.cancel).OnClick(func() {
+			x.open.Set(false)
+		})
+		widgets.OnConfirm(ui.PrimaryButton(x.button), func() {
 			a.downloadExtensions(x)
-		}
+		})
 	})
 }
 
@@ -475,13 +520,14 @@ func failedExtension(x *extensionAsk) string {
 // downloadStep says which extension is downloading, with its size, and
 // which are done.
 func downloadStep(x *extensionAsk) string {
-	n := x.names[x.step]
+	step := x.step.Get()
+	n := x.names[step]
 	s := "Downloading " + n
 	if size := db.ExtensionSize(n); size != "" {
 		s += " (" + size + ")"
 	}
-	if x.step > 0 {
-		s += " · " + strings.Join(x.names[:x.step], ", ") + " done"
+	if step > 0 {
+		s += " · " + strings.Join(x.names[:step], ", ") + " done"
 	}
 	return s
 }

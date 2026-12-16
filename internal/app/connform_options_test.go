@@ -43,11 +43,12 @@ func TestIdleLimitText(t *testing.T) {
 
 // themedTester is a tester of a's window, w by h, in the dark theme when
 // dark is set.
-func themedTester(a *App, w, h int, dark bool) *ui.Tester {
+func themedTester(t *testing.T, a *App, w, h int, dark bool) *ui.Tester {
+	t.Helper()
 	if dark {
 		a.settings.Theme = "dark"
 	}
-	tt := testutil.NewTester(a.view, w, h)
+	tt := testutil.NewTester(t, a.viewMain, float32(w), float32(h))
 	tt.SetDark(dark)
 	return tt
 }
@@ -57,10 +58,11 @@ func themedTester(a *App, w, h int, dark bool) *ui.Tester {
 func openOptions(t *testing.T, env db.Environment, dark bool) (*App, *ui.Tester, *connForm) {
 	t.Helper()
 	a := newTestApp(t)
-	tt := themedTester(a, 1200, 840, dark)
+	tt := themedTester(t, a, 1200, 840, dark)
 	a.openConnForm(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.env, f.envChosen = map[db.Environment]int{db.Development: 0, db.Staging: 1, db.Production: 2}[env], true
+	f.sync()
 	tt.Frame()
 	tt.Advance(time.Second)
 	clickOptions(t, tt)
@@ -85,7 +87,7 @@ func TestOptionsNeverFromMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	box, _ := tt.Access("Disconnect when idle for, minutes")
+	box, _ := tt.AccessNamed("Disconnect when idle for, minutes")
 	if f.config().IdleConnectionTimeout != -1 || box.Value != "never" || strings.Count(strings.Join(tt.Texts(), "\n"), "\nmin\n") != units-1 {
 		t.Fatalf("Never: saved %d, box %q: %q", f.config().IdleConnectionTimeout, box.Value, tt.Texts())
 	}
@@ -97,7 +99,7 @@ func TestOptionsNeverFromMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	box, _ = tt.Access("Disconnect when idle for, minutes")
+	box, _ = tt.AccessNamed("Disconnect when idle for, minutes")
 	if f.config().IdleConnectionTimeout != 0 || box.Value != "" || box.Placeholder != "240" {
 		t.Fatalf("the default: saved %d, box %q, placeholder %q", f.config().IdleConnectionTimeout, box.Value, box.Placeholder)
 	}
@@ -115,7 +117,7 @@ func TestOptionsShowDefaultsOfEnvironment(t *testing.T) {
 	} {
 		_, tt, _ := openOptions(t, env, false)
 		for i, name := range []string{"Roll back when idle for, minutes", "Disconnect when idle for, minutes", "Keep-alive, seconds", "Statement timeout, seconds"} {
-			if box, ok := tt.Access(name); !ok || box.Placeholder != want[i] {
+			if box, ok := tt.AccessNamed(name); !ok || box.Placeholder != want[i] {
 				t.Errorf("%s, %s: placeholder %q (%v)", env, name, box.Placeholder, ok)
 			}
 		}
@@ -140,6 +142,7 @@ func TestOptionsRefuseNonNumber(t *testing.T) {
 	} {
 		f.keepAliveText, f.timeoutText, f.idleText, f.idleConnText = "", "", "", ""
 		c.set()
+		f.sync()
 		tt.Frame()
 		if !tt.HasText(c.why) {
 			t.Errorf("no reason %q: %q", c.why, tt.Texts())
@@ -164,6 +167,7 @@ func TestOptionsLooks(t *testing.T) {
 	testutil.Snapshot(t, tt, "options-a1-menu")
 	_, tt, f := openOptions(t, db.Production, true)
 	f.idleConnText, f.keepAliveText, f.timeoutText = "never", "60", "120"
+	f.sync()
 	tt.Frame()
 	if !tt.HasText("3 changed") {
 		t.Fatalf("heading: %q", tt.Texts())
@@ -180,13 +184,14 @@ func TestConnFormAutoConnect(t *testing.T) {
 	a := newTestApp(t)
 	file := writeSQL(t, "x.sqlite", "")
 	a.openConnForm(nil)
-	tt := testutil.NewTester(a.view, 1000, 1400)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 1400)
 	tt.Frame()
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	if f.cfg.AutoConnect {
 		t.Fatal("a new connection auto-connects")
 	}
 	f.cfg.Name, f.cfg.Engine, f.cfg.Database = "lite", db.SQLite, file
+	f.sync()
 	tt.Frame()
 	clickOptions(t, tt)
 	if err := tt.Click("Connect as DGopher starts"); err != nil {
@@ -213,7 +218,7 @@ func TestCommitModeRoundTrip(t *testing.T) {
 	} {
 		cn := &connection.Conn{Config: db.Config{ID: "c", Name: "c", Engine: db.SQLite, Database: ":memory:", Env: db.Development, Commit: c.in}, Project: a.projects[0]}
 		a.openConnForm(cn)
-		if got := a.dialogSlots.connForm.config().Commit; got != c.out {
+		if got := a.dialogSlots.connForm.Peek().config().Commit; got != c.out {
 			t.Errorf("commit %q saved as %q, want %q", c.in, got, c.out)
 		}
 	}
@@ -225,20 +230,20 @@ func TestConnFormColor(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	tt := testutil.NewTester(a.view, 1000, 900)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 900)
 	tt.Frame()
 	if err := tt.Click("Violet"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if got := a.dialogSlots.connForm.config().Color; got != "#7c3aed" {
+	if got := a.dialogSlots.connForm.Peek().config().Color; got != "#7c3aed" {
 		t.Fatalf("color %q", got)
 	}
 	if err := tt.Click("The environment's (Development)"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if got := a.dialogSlots.connForm.config().Color; got != "" {
+	if got := a.dialogSlots.connForm.Peek().config().Color; got != "" {
 		t.Fatalf("color %q after choosing the environment's", got)
 	}
 }
@@ -253,7 +258,7 @@ func TestMalformedColor(t *testing.T) {
 	}
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.cfg.Name, f.cfg.Color = "pg", "red"
 	f.saveConnForm(a, false)
 	if !strings.Contains(f.err, "#rrggbb") || len(a.conns) != 0 {
@@ -267,10 +272,11 @@ func TestConnFormSentinel(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	tt := testutil.NewTester(a.view, 1000, 1000)
-	f := a.dialogSlots.connForm
+	tt := testutil.NewTester(t, a.viewMain, 1000, 1000)
+	f := a.dialogSlots.connForm.Peek()
 	f.syncEngineChoice(db.Redis)
 	f.redisMode = slices.Index(redisModes, db.RedisSentinel)
+	f.sync()
 	tt.Frame()
 	if !tt.HasText("A sentinel") || !tt.HasText("Master name") || !tt.HasText("Sentinel password") {
 		t.Fatalf("sentinel form: %q", tt.Texts())
@@ -297,8 +303,9 @@ func TestConnFormSentinel(t *testing.T) {
 
 	// Back to one server: what only a topology used goes.
 	a.openConnForm(a.conns[0])
-	a.dialogSlots.connForm.redisMode = 0
-	if got := a.dialogSlots.connForm.config(); got.Redis != (db.RedisConfig{}) {
+	f = a.dialogSlots.connForm.Peek()
+	f.redisMode = 0
+	if got := f.config(); got.Redis != (db.RedisConfig{}) {
 		t.Fatalf("one server keeps %+v", got.Redis)
 	}
 }
@@ -310,13 +317,13 @@ func TestConnectionEnvironmentChosen(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	a.openConnForm(nil)
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	f.cfg.Name, f.cfg.Host = "orders", "orders.example.com"
 	f.saveConnForm(a, false)
 	if len(a.conns) != 0 || !f.envAsked || !strings.Contains(f.err, "orders.example.com") {
 		t.Fatalf("saved without an environment: conns %d, err %q", len(a.conns), f.err)
 	}
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	tt.Frame()
 	if err := tt.Click("Development"); err != nil { // the one shown, picked
 		t.Fatal(err)
@@ -329,14 +336,14 @@ func TestConnectionEnvironmentChosen(t *testing.T) {
 
 	// Editing what does not move it asks nothing; moving it asks again.
 	a.openConnForm(a.conns[0])
-	f = a.dialogSlots.connForm
+	f = a.dialogSlots.connForm.Peek()
 	f.cfg.Name = "orders 2"
 	f.saveConnForm(a, false)
 	if f.err != "" || a.conns[0].Config.Name != "orders 2" {
 		t.Fatalf("a rename asked: %q", f.err)
 	}
 	a.openConnForm(a.conns[0])
-	f = a.dialogSlots.connForm
+	f = a.dialogSlots.connForm.Peek()
 	f.cfg.Host = "orders-prod.example.com"
 	f.saveConnForm(a, false)
 	if a.conns[0].Config.Host != "orders.example.com" || !f.envAsked {
@@ -344,7 +351,7 @@ func TestConnectionEnvironmentChosen(t *testing.T) {
 	}
 
 	a.openConnForm(nil)
-	f = a.dialogSlots.connForm
+	f = a.dialogSlots.connForm.Peek()
 	f.cfg.Name, f.cfg.Host = "local", "127.0.0.1"
 	f.saveConnForm(a, false)
 	if f.err != "" || len(a.conns) != 2 {
@@ -372,6 +379,7 @@ func TestOptionsCancelWith(t *testing.T) {
 		t.Fatalf("the connection keeps %q", cfg.CancelWith)
 	}
 	f.engine = db.MySQL.Label()
+	f.sync()
 	tt.Frame()
 	if tt.HasText("Cancel with") {
 		t.Fatal("Cancel with shown for MySQL")

@@ -43,8 +43,8 @@ var (
 // back (checkConnectionsBackOnline), as no server could answer.
 func (a *App) checkConnectionsAfterWake() {
 	a.idleClocksAfterWake = true
-	a.invalidate()
-	if !a.offline {
+	a.wakeVer.Set(a.wakeVer.Peek() + 1)
+	if !a.offline.Peek() {
 		a.checkConnections(asleep)
 	}
 }
@@ -54,21 +54,23 @@ func (a *App) checkConnectionsAfterWake() {
 // and an open transaction held its locks.
 func (a *App) checkConnectionsBackOnline() { a.checkConnections(offline) }
 
-// restartIdleClocksAfterWake starts again, at the first frame after a
-// wake, the idle periods the idle limits count (checkIdleTransactions,
-// checkIdleConnections): at that frame's time, as the time read before it
-// is the last frame's, from before the sleep.
+// restartIdleClocksAfterWake starts again, after a wake, the idle periods
+// the idle limits count (checkIdleTransactions, checkIdleConnections).
 func (a *App) restartIdleClocksAfterWake() {
 	if !a.idleClocksAfterWake {
 		return
 	}
 	a.idleClocksAfterWake = false
+	now := a.Now()
 	for _, h := range a.openTxTabs() {
-		h.Times().Used = a.now
+		h.Times().Used = now
 	}
 	for _, cn := range a.conns {
 		if cn.Status == connection.StatusConnected {
-			cn.HeldAt = a.now
+			cn.HeldAt = now
+			if d := cn.DB(); d != nil {
+				a.connLastUsed[cn] = d.LastUsed()
+			}
 		}
 		cn.KeepAliveAt = time.Time{} // a whole interval after the wake (keepConnectionsAlive)
 	}

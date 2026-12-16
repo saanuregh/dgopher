@@ -8,6 +8,7 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -44,7 +45,11 @@ func (q *Tab) notifyRunEnd(stmts int, errText string, failed bool) {
 	case failed:
 		title = what + " failed"
 	}
-	q.notify(q.StartedAt, title, errText)
+	started := q.runWallStart
+	if started.IsZero() {
+		started = q.StartedAt
+	}
+	q.notify(started, title, errText)
 }
 
 // notify tells of the tab's work begun at started: the tab and where it
@@ -76,6 +81,10 @@ func (q *Tab) noteDetail(text, detail, sql string, isErr bool) {
 	if isErr {
 		q.resultIdx = len(q.results)
 	}
+	q.bumpResults()
+	if q.nb != nil {
+		q.nb.bumpBound()
+	}
 }
 
 // refuse says why nothing ran: in Output, and where the user looks, as a
@@ -87,58 +96,62 @@ func (q *Tab) refuse(why string) {
 	}
 }
 
-func (q *Tab) messagesView(c *ui.Context) {
-	t := c.Theme()
-	pal := widgets.PaletteOf(c)
-	if len(q.messages) == 0 {
-		// Nothing ran yet: what to press, in the middle of where its
-		// results will show.
-		ui.Column(c).Grow(1).Center().Gap(8).Children(func() {
-			for _, k := range []struct{ what, id string }{{"Run a statement", keymap.Run}, {"Run the script", keymap.RunScript}} {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, k.what).FontSize(widgets.TextBody).TextColor(pal.Muted)
-					if key := keymap.First(k.id); key != "" {
-						widgets.Keycap(c, key)
-					}
-				})
-			}
-		})
-		return
-	}
-	lead := q.outcome()
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(8, 12).Gap(8).Children(func() {
-			if lead >= 0 {
-				q.outcomeView(c, q.messages[lead])
-			}
-			for i := len(q.messages) - 1; i >= 0; i-- {
-				if i == lead {
-					continue
-				}
-				m := q.messages[i]
-				ui.Column(c).Gap(2).Children(func() {
-					ui.Row(c).Gap(8).Children(func() {
-						ui.Text(c, m.at.Format("15:04:05")).FontSize(widgets.TextMeta).TextColor(pal.Muted).Font(widgets.MonoFont)
-						ui.Column(c).Grow(1).Shrink(1).Gap(2).Children(func() {
-							txt := ui.Text(c, m.text).Selectable()
-							if m.err {
-								txt.TextColor(t.Danger)
-							}
-							if m.detail != "" {
-								txt.Tooltip(m.detail)
-							}
-							// A server's message may carry a link, as a
-							// notice's: opened only when clicked.
-							if link := widgets.FirstLink(m.text); link != "" && !m.err {
-								widgets.ServerLink(c.Key(fmt.Sprintf("link-%d", i)), link)
+func (q *Tab) messagesView() {
+	ui.Column().Style(s.Grow(1)).Children(func() {
+		ui.Dynamic(func() {
+			q.trackResults()
+			if len(q.messages) == 0 {
+				keymap.Version()
+				// Nothing ran yet: what to press, in the middle of where its
+				// results will show.
+				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+					for _, k := range []struct{ what, id string }{{"Run a statement", keymap.Run}, {"Run the script", keymap.RunScript}} {
+						ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+							ui.Text(k.what).Style(s.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor()))
+							if key := keymap.First(k.id); key != "" {
+								widgets.Keycap(key)
 							}
 						})
-					})
-					if m.sql != "" {
-						ui.Text(c, widgets.OneLine(m.sql, 160)).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(pal.Muted).SingleLine()
 					}
 				})
+				return
 			}
+			lead := q.outcome()
+			ui.ScrollView().Style(s.Grow(1)).Children(func() {
+				ui.Column().Style(s.Padding(8, 12), s.Gap(8)).Children(func() {
+					if lead >= 0 {
+						q.outcomeView(q.messages[lead])
+					}
+					for i := len(q.messages) - 1; i >= 0; i-- {
+						if i == lead {
+							continue
+						}
+						m := q.messages[i]
+						ui.Column().Style(s.Gap(2)).Children(func() {
+							ui.Row().Style(s.Gap(8)).Children(func() {
+								ui.Text(m.at.Format("15:04:05")).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Font(widgets.MonoFont))
+								ui.Column().Style(s.Grow(1), s.Shrink(1), s.Gap(2)).Children(func() {
+									txt := ui.Text(m.text).Selectable()
+									if m.err {
+										txt.Style(s.TextColor(s.Palette.Danger))
+									}
+									if m.detail != "" {
+										txt.Tooltip(m.detail)
+									}
+									// A server's message may carry a link, as a
+									// notice's: opened only when clicked.
+									if link := widgets.FirstLink(m.text); link != "" && !m.err {
+										widgets.ServerLink(link).Key(fmt.Sprintf("link-%d", i))
+									}
+								})
+							})
+							if m.sql != "" {
+								ui.Text(widgets.OneLine(m.sql, 160)).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
+							}
+						})
+					}
+				})
+			})
 		})
 	})
 }
@@ -160,16 +173,14 @@ func (q *Tab) outcome() int {
 
 // outcomeView is the Output's headline: what a statement did, to read at
 // a glance, as a statement that returns no rows shows nothing else.
-func (q *Tab) outcomeView(c *ui.Context, m message) {
-	t := c.Theme()
-	pal := widgets.PaletteOf(c)
-	ui.Row(c).Gap(10).Padding(6, 0, 10, 0).AlignItems(ui.Start).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-		ui.Icon(c, widgets.IconCheck).FontSize(widgets.IconLarge).TextColor(t.Success).Margin(3, 0, 0, 0)
-		ui.Column(c).Gap(2).Grow(1).Shrink(1).Children(func() {
-			ui.Text(c, m.head).FontSize(widgets.TextTitle).Bold().Selectable()
-			ui.Text(c, m.meta+" · "+m.at.Format("15:04:05")).FontSize(widgets.TextSmall).TextColor(pal.Muted).Selectable()
+func (q *Tab) outcomeView(m message) {
+	ui.Row().Style(s.Gap(10), s.Padding(6, 0, 10, 0), s.Align(s.Start), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Icon(widgets.IconCheck).Style(s.FontSize(widgets.IconLarge), s.TextColor(s.Palette.Success), s.Margin(3, 0, 0, 0))
+		ui.Column().Style(s.Gap(2), s.Grow(1), s.Shrink(1)).Children(func() {
+			ui.Text(m.head).Style(s.FontSize(widgets.TextTitle), s.FontWeight(s.Bold)).Selectable()
+			ui.Text(m.meta+" · "+m.at.Format("15:04:05")).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor())).Selectable()
 			if m.sql != "" {
-				ui.Text(c, widgets.OneLine(m.sql, 160)).Font(widgets.MonoFont).FontSize(widgets.TextSmall).TextColor(pal.Muted).SingleLine()
+				ui.Text(widgets.OneLine(m.sql, 160)).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
 			}
 		})
 	})

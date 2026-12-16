@@ -10,7 +10,7 @@ import (
 type Tab interface {
 	Title() string
 	Connection() *connection.Conn
-	View(c *ui.Context)
+	View()
 	// CloseReason says why closing the tab needs a confirmation, as an
 	// open transaction or changes not applied; "" when it does not.
 	CloseReason() string

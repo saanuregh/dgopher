@@ -10,6 +10,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/sqltext"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,79 +18,81 @@ import (
 // at 4.5 to 1 on what it is drawn on, line numbers at 3 to 1, which
 // TestBuiltInThemesMeetContrast holds them to.
 type Palette struct {
-	Sidebar  ui.Color
-	EditorBg ui.Color
+	Sidebar  s.Color
+	EditorBg s.Color
 	// CurrentStatement is behind the statement a run would send.
-	CurrentStatement ui.Color
-	LineNumber       ui.Color
-	GridHeader       ui.Color
-	GridLine         ui.Color
-	CellSelected     ui.Color
-	Null             ui.Color
-	Modified         ui.Color // a cell changed and not yet applied
-	Inserted         ui.Color
-	Deleted          ui.Color
-	Muted            ui.Color
-	Hover            ui.Color
-	Syntax           map[sqltext.Kind]ui.Color
+	CurrentStatement s.Color
+	LineNumber       s.Color
+	GridHeader       s.Color
+	GridLine         s.Color
+	CellSelected     s.Color
+	Null             s.Color
+	Modified         s.Color // a cell changed and not yet applied
+	Inserted         s.Color
+	Deleted          s.Color
+	Muted            s.Color
+	Hover            s.Color
+	Syntax           map[sqltext.Kind]s.Color
 }
 
 var lightPalette = Palette{
-	Sidebar:          ui.Hex("#f5f5f4"),
-	EditorBg:         ui.Hex("#ffffff"),
-	CurrentStatement: ui.Hex("#f4f7fd"),
-	LineNumber:       ui.Hex("#948e8a"),
-	GridHeader:       ui.Hex("#f5f5f4"),
-	GridLine:         ui.RGBA(0, 0, 0, 0.07),
-	CellSelected:     ui.RGBA(37, 99, 235, 0.16),
-	Null:             ui.Hex("#736c67"),
-	Modified:         ui.RGBA(234, 179, 8, 0.25),
-	Inserted:         ui.RGBA(34, 197, 94, 0.18),
-	Deleted:          ui.RGBA(239, 68, 68, 0.16),
-	Muted:            ui.Hex("#6f6863"),
-	Hover:            ui.RGBA(0, 0, 0, 0.05),
-	Syntax: map[sqltext.Kind]ui.Color{
-		sqltext.Keyword:     ui.Hex("#7c3aed"),
-		sqltext.String:      ui.Hex("#15803d"),
-		sqltext.Number:      ui.Hex("#c2410c"),
-		sqltext.Comment:     ui.Hex("#736c67"),
-		sqltext.QuotedIdent: ui.Hex("#0e7490"),
-		sqltext.Param:       ui.Hex("#be185d"),
-		sqltext.Operator:    ui.Hex("#57534e"),
+	Sidebar:          s.Hex("#f5f5f4"),
+	EditorBg:         s.Hex("#ffffff"),
+	CurrentStatement: s.Hex("#f4f7fd"),
+	LineNumber:       s.Hex("#948e8a"),
+	GridHeader:       s.Hex("#f5f5f4"),
+	GridLine:         s.RGBA(0, 0, 0, 0.07),
+	CellSelected:     s.RGBA(37, 99, 235, 0.16),
+	Null:             s.Hex("#736c67"),
+	Modified:         s.RGBA(234, 179, 8, 0.25),
+	Inserted:         s.RGBA(34, 197, 94, 0.18),
+	Deleted:          s.RGBA(239, 68, 68, 0.16),
+	Muted:            s.Hex("#6f6863"),
+	Hover:            s.RGBA(0, 0, 0, 0.05),
+	Syntax: map[sqltext.Kind]s.Color{
+		sqltext.Keyword:     s.Hex("#7c3aed"),
+		sqltext.String:      s.Hex("#15803d"),
+		sqltext.Number:      s.Hex("#c2410c"),
+		sqltext.Comment:     s.Hex("#736c67"),
+		sqltext.QuotedIdent: s.Hex("#0e7490"),
+		sqltext.Param:       s.Hex("#be185d"),
+		sqltext.Operator:    s.Hex("#57534e"),
 	},
 }
 
 var darkPalette = Palette{
 	// The chrome a step darker than the work, which comes forward.
-	Sidebar:          ui.Hex("#141312"),
-	EditorBg:         ui.Hex("#1a1918"),
-	CurrentStatement: ui.Hex("#1f2229"),
-	LineNumber:       ui.Hex("#706b66"),
-	GridHeader:       ui.Hex("#1f1d1b"),
-	GridLine:         ui.RGBA(255, 255, 255, 0.07),
-	CellSelected:     ui.RGBA(96, 165, 250, 0.22),
-	Null:             ui.Hex("#948e89"),
-	Modified:         ui.RGBA(234, 179, 8, 0.22),
-	Inserted:         ui.RGBA(34, 197, 94, 0.20),
-	Deleted:          ui.RGBA(239, 68, 68, 0.22),
-	Muted:            ui.Hex("#a8a29e"),
-	Hover:            ui.RGBA(255, 255, 255, 0.06),
-	Syntax: map[sqltext.Kind]ui.Color{
-		sqltext.Keyword:     ui.Hex("#c4b5fd"),
-		sqltext.String:      ui.Hex("#86efac"),
-		sqltext.Number:      ui.Hex("#fdba74"),
-		sqltext.Comment:     ui.Hex("#948e89"),
-		sqltext.QuotedIdent: ui.Hex("#67e8f9"),
-		sqltext.Param:       ui.Hex("#f9a8d4"),
-		sqltext.Operator:    ui.Hex("#d6d3d1"),
+	Sidebar:          s.Hex("#141312"),
+	EditorBg:         s.Hex("#1a1918"),
+	CurrentStatement: s.Hex("#1f2229"),
+	LineNumber:       s.Hex("#706b66"),
+	GridHeader:       s.Hex("#1f1d1b"),
+	GridLine:         s.RGBA(255, 255, 255, 0.07),
+	CellSelected:     s.RGBA(96, 165, 250, 0.22),
+	Null:             s.Hex("#948e89"),
+	Modified:         s.RGBA(234, 179, 8, 0.22),
+	Inserted:         s.RGBA(34, 197, 94, 0.20),
+	Deleted:          s.RGBA(239, 68, 68, 0.22),
+	Muted:            s.Hex("#a8a29e"),
+	Hover:            s.RGBA(255, 255, 255, 0.06),
+	Syntax: map[sqltext.Kind]s.Color{
+		sqltext.Keyword:     s.Hex("#c4b5fd"),
+		sqltext.String:      s.Hex("#86efac"),
+		sqltext.Number:      s.Hex("#fdba74"),
+		sqltext.Comment:     s.Hex("#948e89"),
+		sqltext.QuotedIdent: s.Hex("#67e8f9"),
+		sqltext.Param:       s.Hex("#f9a8d4"),
+		sqltext.Operator:    s.Hex("#d6d3d1"),
 	},
 }
 
-// PaletteOf is the palette of the frame's theme: the one in use, else
-// the window's darkness's.
-func PaletteOf(c *ui.Context) *Palette {
-	if look != nil {
-		return &look.pal
+// PaletteFor is the palette of c's current theme: the active custom theme's,
+// else c's light or dark palette. Capture c := ui.Current() when building a
+// view and call PaletteFor(c) inside style or text bindings, which may re-run
+// when a signal changes outside a window handler.
+func PaletteFor(c *ui.Context) *Palette {
+	if lk := activeLook.Get(); lk != nil {
+		return &lk.pal
 	}
 	if c.Theme().Dark {
 		return &darkPalette
@@ -97,18 +100,99 @@ func PaletteOf(c *ui.Context) *Palette {
 	return &lightPalette
 }
 
+// PaletteOf is PaletteFor(ui.Current()): the palette of the current theme.
+// Call it inside ui.Watch, ui.Effect, or a view body where ui.Current() is
+// active; inside style or text bindings, capture c := ui.Current() and call
+// PaletteFor(c) instead.
+func PaletteOf() *Palette {
+	return PaletteFor(ui.Current())
+}
+
+// PaletteIn returns the active palette during a Draw callback without
+// subscribing, using p.Theme() to follow the painted theme.
+func PaletteIn(p *ui.Painter) *Palette {
+	if lk := activeLook.Peek(); lk != nil {
+		return &lk.pal
+	}
+	if p.Theme().Dark {
+		return &darkPalette
+	}
+	return &lightPalette
+}
+
+// MutedColor, HoverColor, SidebarColor and EditorBgColor return reactive
+// palette color getters bound to the current window context, suitable for
+// passing to style attributes such as s.TextColor(widgets.MutedColor()) or
+// s.Background(widgets.SidebarColor()).
+func MutedColor() func() s.Color {
+	c := ui.Current()
+	return func() s.Color { return PaletteFor(c).Muted }
+}
+func HoverColor() func() s.Color {
+	c := ui.Current()
+	return func() s.Color { return PaletteFor(c).Hover }
+}
+func SidebarColor() func() s.Color {
+	c := ui.Current()
+	return func() s.Color { return PaletteFor(c).Sidebar }
+}
+func EditorBgColor() func() s.Color {
+	c := ui.Current()
+	return func() s.Color { return PaletteFor(c).EditorBg }
+}
+
+func hoverBg() s.Attr {
+	c := ui.Current()
+	return s.Dynamic(func() s.Attr { return s.Hover(s.Background(PaletteFor(c).Hover)) })
+}
+
+// BoolValue is a bool or a reactive source of one.
+type BoolValue interface {
+	bool | func() bool | *ui.Signal[bool] | *ui.Memo[bool]
+}
+
+func readBool[V BoolValue](v V) func() bool {
+	switch x := any(v).(type) {
+	case bool:
+		return func() bool { return x }
+	case func() bool:
+		return x
+	case *ui.Signal[bool]:
+		return x.Get
+	case *ui.Memo[bool]:
+		return x.Get
+	}
+	return func() bool { return false }
+}
+
+func stringReader[V ui.StringValue](v V) (get func() string, dynamic bool) {
+	switch x := any(v).(type) {
+	case string:
+		return func() string { return x }, false
+	case func() string:
+		return x, true
+	case *ui.Signal[string]:
+		return x.Get, true
+	case *ui.Memo[string]:
+		return x.Get, true
+	case *ui.Async[string]:
+		return x.Get, true
+	}
+	return func() string { return "" }, false
+}
+
 // EnvColor is the color of a connection: its own, or its environment's.
-func EnvColor(cfg *db.Config) ui.Color {
+func EnvColor(cfg *db.Config) s.Color {
 	// A color from a shared project file may be malformed, which ui.Hex
 	// would panic on.
 	if db.ValidColor(cfg.Color) {
-		return ui.Hex(cfg.Color)
+		return s.Hex(cfg.Color)
 	}
 	return EnvironmentColor(cfg.Env)
 }
 
 // HexColor writes an opaque color as a connection keeps it: #rrggbb.
-func HexColor(c ui.Color) string {
+func HexColor(c s.Color) string {
 	return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
 }
 
@@ -117,57 +201,80 @@ func HexColor(c ui.Color) string {
 // choice shows without outshouting the work, as in Linear's, Zed's and the
 // macOS sidebars. Lists' rows are what take the accent from the theme
 // here, so build nothing else in build that would.
-func ChosenRows(c *ui.Context, build func()) {
-	prev := c.Theme()
-	t := *prev
-	t.Accent, t.AccentText = ChosenRow(c), prev.Text
-	t.InactiveAccent = inactiveTint(prev)
-	c.SetTheme(&t)
-	defer c.SetTheme(prev)
-	build()
+func ChosenRows(build func()) ui.Element {
+	c := ui.Current()
+	return ui.Themed(func() *ui.Theme {
+		prev := c.Theme()
+		t := *prev
+		t.Accent, t.AccentText = chosenTint(prev), prev.Text
+		t.InactiveAccent = inactiveTint(prev)
+		return &t
+	}).Style(s.Background(s.Transparent), s.Grow(1), s.MinHeight(0)).Children(build)
 }
 
 // ChosenRowsElsewhere is ChosenRows for a list beside the one worked in,
 // as one of a sidebar's two: its chosen row keeps a faint tint, so that
 // of two rows chosen, one reads as the current one.
-func ChosenRowsElsewhere(c *ui.Context, build func()) {
-	prev := c.Theme()
-	t := *prev
-	faint := prev.Text.Alpha(0.07)
-	if !prev.Dark {
-		faint = prev.Text.Alpha(0.05)
-	}
-	t.Accent, t.AccentText, t.InactiveAccent = faint, prev.Text, faint
-	c.SetTheme(&t)
-	defer c.SetTheme(prev)
-	build()
+func ChosenRowsElsewhere(build func()) ui.Element {
+	c := ui.Current()
+	return ui.Themed(func() *ui.Theme {
+		prev := c.Theme()
+		t := *prev
+		faint := prev.Text.Alpha(0.07)
+		if !prev.Dark {
+			faint = prev.Text.Alpha(0.05)
+		}
+		t.Accent, t.AccentText, t.InactiveAccent = faint, prev.Text, faint
+		return &t
+	}).Style(s.Background(s.Transparent), s.Grow(1), s.MinHeight(0)).Children(build)
 }
 
 // ChosenCells is a table's theme with chosen cells in tint over bg, the
 // table's background, as ChosenRows has rows: opaque, so the
 // lines the table draws in its accent, as a column's resize edge, still
 // show, in the tint's color.
-func ChosenCells(t ui.Theme, bg, tint ui.Color) ui.Theme {
-	t.Accent = bg.Mix(ui.RGB(tint.R, tint.G, tint.B), float32(tint.A)/255)
+func ChosenCells(t ui.Theme, bg, tint s.Color) ui.Theme {
+	t.Accent = bg.Mix(s.RGB(tint.R, tint.G, tint.B), float32(tint.A)/255)
 	t.InactiveAccent = bg.Mix(t.Text, float32(tint.A)/255)
 	t.AccentText = t.Text
 	return t
 }
 
+// WindowTheme returns a reactive getter for the theme at the call site,
+// evaluated eagerly so an inner ChosenRows or ChosenCells ui.Themed scope
+// cannot shadow its Accent when children read it during build.
+func WindowTheme() func() *ui.Theme {
+	c := ui.Current()
+	m := ui.NewMemo(func() *ui.Theme { return c.Theme() })
+	_ = m.Peek()
+	return m.Get
+}
+
+// WindowAccent returns a reactive getter for the window's Accent color at
+// the call site, unaffected by an inner ChosenRows or ChosenCells scope.
+func WindowAccent() func() s.Color {
+	th := WindowTheme()
+	return func() s.Color { return th().Accent }
+}
+
 // ChosenRow is the tint behind a chosen row, for rows painted by hand.
-func ChosenRow(c *ui.Context) ui.Color { return chosenTint(c.Theme()) }
+func ChosenRow() s.Color { return ChosenRowFor(ui.Current()) }
+
+// ChosenRowFor is ChosenRow for a captured build context c, safe inside
+// reactive style closures.
+func ChosenRowFor(c *ui.Context) s.Color { return chosenTint(c.Theme()) }
 
 // inactiveTint is the chosen row's tint in a window that is not in front:
 // gray, as strong as the accent's. Left to MyGo, the accent fades to a gray
 // dark enough for text on it, much darker than the tint.
-func inactiveTint(t *ui.Theme) ui.Color {
+func inactiveTint(t *ui.Theme) s.Color {
 	if t.Dark {
 		return t.Text.Alpha(0.24)
 	}
 	return t.Text.Alpha(0.14)
 }
 
-func chosenTint(t *ui.Theme) ui.Color {
+func chosenTint(t *ui.Theme) s.Color {
 	if t.Dark {
 		return t.Accent.Alpha(0.24)
 	}
@@ -177,29 +284,29 @@ func chosenTint(t *ui.Theme) ui.Color {
 // SafetyColor is the color of where a connection's statements run: on
 // staging and production, the environment's whatever the connection's
 // own, which a shared project file may set; elsewhere, EnvColor.
-func SafetyColor(cfg *db.Config) ui.Color {
+func SafetyColor(cfg *db.Config) s.Color {
 	if cfg.Env == db.Staging || cfg.Env == db.Production {
 		return EnvironmentColor(cfg.Env)
 	}
 	return EnvColor(cfg)
 }
 
-func EnvironmentColor(e db.Environment) ui.Color {
+func EnvironmentColor(e db.Environment) s.Color {
 	switch e {
 	case db.Production:
-		return ui.Hex("#dc2626")
+		return s.Hex("#dc2626")
 	case db.Staging:
-		return ui.Hex("#d97706")
+		return s.Hex("#d97706")
 	}
-	return ui.Hex("#16a34a")
+	return s.Hex("#16a34a")
 }
 
 // LabelFill is col darkened until white text on it reads as WCAG AA asks
 // (4.5:1), for a label filled with an environment's or a connection's
 // color: the hue stays, so production still reads as red.
-func LabelFill(col ui.Color) ui.Color {
+func LabelFill(col s.Color) s.Color {
 	for i := 0; i < 20 && contrastWithWhite(col) < 4.5; i++ {
-		col = col.Mix(ui.RGB(0, 0, 0), 0.06)
+		col = col.Mix(s.RGB(0, 0, 0), 0.06)
 	}
 	return col
 }
@@ -207,10 +314,10 @@ func LabelFill(col ui.Color) ui.Color {
 // LabelInk is col for text on bg, lightened on a dark bg or darkened on
 // a light one until it reads as WCAG AA asks (4.5:1), as LabelFill is
 // for a fill under white text: production's name stays red, and legible.
-func LabelInk(col, bg ui.Color) ui.Color {
-	toward := ui.RGB(0, 0, 0)
+func LabelInk(col, bg s.Color) s.Color {
+	toward := s.RGB(0, 0, 0)
 	if luminance(bg) < 0.5 {
-		toward = ui.RGB(255, 255, 255)
+		toward = s.RGB(255, 255, 255)
 	}
 	for i := 0; i < 20 && contrast(col, bg) < 4.5; i++ {
 		col = col.Mix(toward, 0.08)
@@ -221,24 +328,24 @@ func LabelInk(col, bg ui.Color) ui.Color {
 // EnvironmentLabel is the fill and ink of a label in an environment's
 // color col on bg: staging and production solid, so that they stand out
 // the more; development a tint of it.
-func EnvironmentLabel(e db.Environment, col, bg ui.Color) (fill, ink ui.Color) {
+func EnvironmentLabel(e db.Environment, col, bg s.Color) (fill, ink s.Color) {
 	if e == db.Staging || e == db.Production {
-		return LabelFill(col), ui.RGB(255, 255, 255)
+		return LabelFill(col), s.RGB(255, 255, 255)
 	}
-	return TintNotice(col), LabelInk(col, bg.Mix(ui.RGB(col.R, col.G, col.B), tintNotice))
+	return TintNotice(col), LabelInk(col, bg.Mix(s.RGB(col.R, col.G, col.B), tintNotice))
 }
 
 // contrastWithWhite is the WCAG contrast ratio of white text on col.
-func contrastWithWhite(col ui.Color) float64 { return contrast(ui.RGB(255, 255, 255), col) }
+func contrastWithWhite(col s.Color) float64 { return contrast(s.RGB(255, 255, 255), col) }
 
 // contrast is the WCAG contrast ratio of a and b.
-func contrast(a, b ui.Color) float64 {
+func contrast(a, b s.Color) float64 {
 	la, lb := luminance(a), luminance(b)
 	return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
 }
 
 // luminance is a color's WCAG relative luminance, its alpha left out.
-func luminance(col ui.Color) float64 {
+func luminance(col s.Color) float64 {
 	lin := func(v uint8) float64 {
 		c := float64(v) / 255
 		if c <= 0.04045 {
@@ -250,7 +357,7 @@ func luminance(col ui.Color) float64 {
 }
 
 // EngineColor tints an engine's icon.
-func EngineColor(e db.Engine) ui.Color { return ui.Hex(e.ColorHex()) }
+func EngineColor(e db.Engine) s.Color { return s.Hex(e.ColorHex()) }
 
 // MonoFont is the family of the editor's and the grids' text: the user's,
 // or the system's monospaced one.
@@ -259,39 +366,47 @@ var MonoFont = DefaultMonoFont
 // DefaultMonoFont is the system's monospaced family.
 const DefaultMonoFont = "monospace"
 
-// BackdropOf dims the window behind a dialog, as ui.Modal does, or less
-// behind a picker that drops from the top. A light theme takes less: the
-// same black over white turns it to mud.
-func BackdropOf(c *ui.Context, picker bool) ui.Color {
-	switch dark := c.Theme().Dark; {
+func backdropColor(dark, picker bool) s.Color {
+	switch {
 	case dark && picker:
-		return ui.RGBA(0, 0, 0, 0.25)
+		return s.RGBA(0, 0, 0, 0.25)
 	case dark:
-		return ui.RGBA(0, 0, 0, 0.4)
+		return s.RGBA(0, 0, 0, 0.4)
 	case picker:
-		return ui.RGBA(0, 0, 0, 0.10)
+		return s.RGBA(0, 0, 0, 0.10)
 	}
-	return ui.RGBA(0, 0, 0, 0.18)
+	return s.RGBA(0, 0, 0, 0.18)
 }
 
 // EngineBadge is an engine's mark: its two letters on its color, which
 // tell a PostgreSQL connection from a ClickHouse one at a glance, where a
 // tinted icon of one shape for all did not. Not lit, as for a connection
 // that is not open, it is gray.
-func EngineBadge(c *ui.Context, e db.Engine, lit bool) ui.Element {
-	fill := EngineColor(e)
-	ink := legibleOn(fill)
-	if !lit {
-		fill, ink = c.Theme().Text.Alpha(0.10), PaletteOf(c).Muted
+func EngineBadge[V BoolValue](e db.Engine, lit V) ui.Element {
+	c := ui.Current()
+	isLit := readBool(lit)
+	litFill := EngineColor(e)
+	litInk := legibleOn(litFill)
+	fill := func() s.Color {
+		if isLit() {
+			return litFill
+		}
+		return s.Palette.Text.Alpha(0.10)
 	}
-	return letterBadge(c, e.Mark(), e.Label(), fill, ink)
+	ink := func() s.Color {
+		if isLit() {
+			return litInk
+		}
+		return PaletteFor(c).Muted
+	}
+	return letterBadge(e.Mark(), e.Label(), fill, ink)
 }
 
 // letterBadge is a badge of two letters, as an engine's, named label.
-func letterBadge(c *ui.Context, mark, label string, fill, ink ui.Color) ui.Element {
-	b := ui.Box(c).Size(20, 15).Radius(RadiusSmall).Background(fill).Center().Shrink(0).Label(label)
+func letterBadge[F, I s.ColorValue](mark, label string, fill F, ink I) ui.Element {
+	b := ui.Box().Style(s.Width(20), s.Height(15), s.Radius(RadiusSmall), s.Background(fill), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Label(label)
 	b.Children(func() {
-		ui.Text(c, mark).FontSize(TextMark).FontWeight(700).LetterSpacing(0.2).TextColor(ink)
+		ui.Text(mark).Style(s.FontSize(TextMark), s.FontWeight(700), s.LetterSpacing(0.2), s.TextColor(ink))
 	})
 	return b
 }
@@ -300,12 +415,12 @@ func letterBadge(c *ui.Context, mark, label string, fill, ink ui.Color) ui.Eleme
 // connection's: two letters, as S3 or GS, gray, since a credential is
 // never connected, with the dot of its environment's color on the corner.
 // label names it; under is the color the badge is on.
-func StorageBadge(c *ui.Context, mark, label string, env db.Environment, under ui.Color) ui.Element {
-	box := ui.Box(c).Size(26, 20).Shrink(0)
+func StorageBadge[V s.ColorValue](mark, label string, env db.Environment, under V) ui.Element {
+	box := ui.Box().Style(s.Width(26), s.Height(20), s.NoShrink(true))
 	box.Children(func() {
-		letterBadge(c, mark, label, c.Theme().Text.Alpha(0.10), PaletteOf(c).Muted).Absolute().Left(0).Top(1)
-		ui.Box(c).Absolute().Right(0).Bottom(0).Size(10, 10).Radius(RadiusRound).Background(under).Center().Children(func() {
-			ui.Box(c).Size(7, 7).Radius(RadiusRound).Background(EnvironmentColor(env))
+		letterBadge(mark, label, s.Palette.Text.Alpha(0.10), MutedColor()).Style(s.Position(s.Absolute), s.Left(0), s.Top(1))
+		ui.Box().Style(s.Position(s.Absolute), s.Right(0), s.Bottom(0), s.Width(10), s.Height(10), s.Radius(RadiusRound), s.Background(under), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(7), s.Height(7), s.Radius(RadiusRound), s.Background(EnvironmentColor(env)))
 		})
 	})
 	return box
@@ -315,51 +430,80 @@ func StorageBadge(c *ui.Context, mark, label string, env db.Environment, under u
 // its corner, as a person's picture carries their presence: one mark
 // before the name says what the connection is and how it stands, where a
 // dot and an icon side by side took the room of two. The dot is on the
-// corner, past the letters: over them, PG read as PC. under is the color
-// the badge is on, as the sidebar's.
-func ConnBadge(c *ui.Context, cn *connection.Conn, under ui.Color) ui.Element {
-	box := ui.Box(c).Size(26, 20).Shrink(0)
+// corner, past the letters: over them, PG read as PC. status returns the
+// connection's reactive status (nil reads cn.Status once); under is the
+// color the badge sits on, such as SidebarColor() or s.Palette.Background.
+func ConnBadge[V s.ColorValue](cn *connection.Conn, status func() connection.Status, under V) ui.Element {
+	if status == nil {
+		status = func() connection.Status { return cn.Status }
+	}
+	box := ui.Box().Style(s.Width(26), s.Height(20), s.NoShrink(true))
 	box.Children(func() {
-		EngineBadge(c, cn.Config.Engine, cn.Status == connection.StatusConnected).Absolute().Left(0).Top(1)
+		EngineBadge(cn.Config.Engine, func() bool { return status() == connection.StatusConnected }).Style(s.Position(s.Absolute), s.Left(0), s.Top(1))
 		// A ring of the color under it sets the dot apart from the badge.
-		ui.Box(c).Absolute().Right(0).Bottom(0).Size(10, 10).Radius(RadiusRound).Background(under).Center().Children(func() {
-			ConnDot(c, cn)
+		ui.Box().Style(s.Position(s.Absolute), s.Right(0), s.Bottom(0), s.Width(10), s.Height(10), s.Radius(RadiusRound), s.Background(under), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ConnDot(cn, status)
 		})
 	})
 	return box
 }
 
 // ConnState shows how a connection stands: its dot, with a warning when
-// it failed.
-func ConnState(c *ui.Context, cn *connection.Conn) {
-	ConnDot(c, cn)
-	if cn.Status == connection.StatusFailed {
-		ui.Icon(c, IconAlert).FontSize(IconSmall).TextColor(c.Theme().Danger)
+// it failed. status returns the connection's reactive status (nil reads
+// cn.Status once).
+func ConnState(cn *connection.Conn, status func() connection.Status) {
+	if status == nil {
+		status = func() connection.Status { return cn.Status }
 	}
+	ConnDot(cn, status)
+	ui.Show(func() bool { return status() == connection.StatusFailed }, func() {
+		ui.Icon(IconAlert).Style(s.FontSize(IconSmall), s.TextColor(s.Palette.Danger))
+	})
 }
 
 // ConnDot is a connection's dot, in its color: filled while the
 // connection is open, a ring while it is not, and a ring filling and
 // emptying while it connects, the work going on where its result shows.
-func ConnDot(c *ui.Context, cn *connection.Conn) ui.Element {
-	col := EnvColor(&cn.Config)
-	dot := ui.Box(c).Size(7, 7).Radius(RadiusRound)
-	switch cn.Status {
-	case connection.StatusConnected:
-		return dot.Background(col)
-	case connection.StatusConnecting:
-		if c.Preferences().ReduceMotion {
-			return dot.Background(col.Alpha(0.5)).Border(1.5, col)
-		}
-		// Painted from the clock: the frames it takes only paint.
-		dot.Draw(func(p *ui.Painter, r ui.Rect) {
-			p.AnimationFrameRate(pulseFrameRate)
-			phase := float64(p.Now().UnixMilli()%connectPulse) / connectPulse
-			fill := 0.5 - 0.5*math.Cos(2*math.Pi*phase)
-			p.Fill(r, col.Alpha(float32(fill)), r.W/2)
-		})
+// status returns the connection's reactive status (nil reads cn.Status once).
+func ConnDot(cn *connection.Conn, status func() connection.Status) ui.Element {
+	if status == nil {
+		status = func() connection.Status { return cn.Status }
 	}
-	return dot.Border(1.5, col)
+	c := ui.Current()
+	pulsing := func() bool {
+		return status() == connection.StatusConnecting && !c.Preferences().ReduceMotion
+	}
+	dot := ui.Box().Style(
+		s.Width(7), s.Height(7), s.Radius(RadiusRound),
+		s.Dynamic(func() s.Attr {
+			col := EnvColor(&cn.Config)
+			switch status() {
+			case connection.StatusConnected:
+				return s.Background(col)
+			case connection.StatusConnecting:
+				if c.Preferences().ReduceMotion {
+					return s.Of(s.Background(col.Alpha(0.5)), s.BorderWidth(1.5), s.BorderColor(col))
+				}
+				return s.Attr{}
+			default:
+				return s.Of(s.BorderWidth(1.5), s.BorderColor(col))
+			}
+		}),
+	)
+	dot.Children(func() {
+		ui.Show(pulsing, func() {
+			// Painted from the clock: the frames it takes only paint.
+			ui.Box().Style(s.Width(7), s.Height(7)).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.AnimationFrameRate(pulseFrameRate)
+				col := EnvColor(&cn.Config)
+				phase := float64(p.Now().UnixMilli()%connectPulse) / connectPulse
+				fill := 0.5 - 0.5*math.Cos(2*math.Pi*phase)
+				p.Fill(r, col.Alpha(float32(fill)), r.W/2)
+				p.Border(r, col, 1.5, r.W/2)
+			})
+		})
+	})
+	return dot
 }
 
 // connectPulse is how long, in milliseconds, a connecting dot takes to
@@ -373,13 +517,13 @@ const pulseFrameRate = 30
 
 // OnDanger is the color of text on a fill of the theme's Danger, as a
 // button that destroys.
-func OnDanger(t *ui.Theme) ui.Color { return legibleOn(t.Danger) }
+func OnDanger(t *ui.Theme) s.Color { return legibleOn(t.Danger) }
 
 // legibleOn is the color of text on a fill: white, or the dark of a dark
 // window, whichever reads better on it. A light fill, as the dark
 // theme's accent, takes dark text.
-func legibleOn(fill ui.Color) ui.Color {
-	white, dark := ui.RGB(255, 255, 255), ui.Hex("#1a1918")
+func legibleOn(fill s.Color) s.Color {
+	white, dark := s.RGB(255, 255, 255), s.Hex("#1a1918")
 	if contrast(dark, fill) > contrast(white, fill) {
 		return dark
 	}

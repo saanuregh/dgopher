@@ -10,6 +10,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
@@ -62,6 +63,12 @@ func (a *App) docCatalogOf(cn *connection.Conn) *docCatalog {
 	return cat
 }
 
+func (a *App) bumpDocs() {
+	if a.nav.docsVer != nil {
+		a.nav.docsVer.Set(a.nav.docsVer.Peek() + 1)
+	}
+}
+
 // loadDoc reads a part of the catalog once, keeping it with keep, or why
 // it could not be read.
 func (a *App) loadDoc(cn *connection.Conn, key docKey, read func(ctx context.Context, d *db.Doc) (keep func(*docCatalog), err error)) {
@@ -83,9 +90,11 @@ func (a *App) loadDoc(cn *connection.Conn, key docKey, read func(ctx context.Con
 			delete(cat.loading, key)
 			if err != nil {
 				cat.errs[key] = err.Error()
+				a.bumpDocs()
 				return
 			}
 			keep(cat)
+			a.bumpDocs()
 		}
 	})
 }
@@ -231,40 +240,42 @@ func (a *App) docIndex(cn *connection.Conn, n navNode) (db.DocIndex, bool) {
 
 // navDocRow is the row of a document database, folder, collection or
 // index.
-func (a *App) navDocRow(c *ui.Context, row ui.Element, cn *connection.Conn, n navNode, quiet ui.Color) {
-	muted := widgets.PaletteOf(c).Muted
-	meta := func(s string) ui.Element {
-		return ui.Text(c, s).FontSize(widgets.TextMeta).FontFeatures("tnum").TextColor(muted).SingleLine().Shrink(1)
+func (a *App) navDocRow(row ui.Element, cn *connection.Conn, n navNode, r ui.TreeRow) {
+	meta := func(s string, extra ...style.Attr) ui.Element {
+		attrs := append([]style.Attr{style.FontSize(widgets.TextMeta), style.FontFeatures("tnum"), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)}, extra...)
+		return ui.Text(s).Style(attrs...)
 	}
 	switch n.kind {
 	case nodeDocDatabase:
-		ui.Icon(c, widgets.IconDatabase).TextColor(muted).FontSize(widgets.IconMedium)
-		a.navNameText(c, n.database).SingleLine().Shrink(1)
-		ui.Spacer(c)
-		at, ok := a.nav.paneOf(n).chosen()
-		if rowAdd(c, row, ok && at == n, "Open Console on "+n.database) {
+		ui.Icon(widgets.IconDatabase).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconMedium))
+		a.navNameText(n.database).Style(style.SingleLine(true), style.Shrink(1))
+		ui.Spacer()
+		rowAdd(row, r.Selected, "Open Console on "+n.database, func() {
 			a.openMongoConsole(cn, n.database)
-		}
-		for _, d := range a.docCatalogOf(cn).databases {
-			if d.Name != n.database {
-				continue
+		})
+		ui.DynamicOn(a.nav.docsVer.Get, func(uint64) {
+			for _, d := range a.docCatalogOf(cn).databases {
+				if d.Name != n.database {
+					continue
+				}
+				if d.Empty {
+					meta("empty", style.NoShrink(true))
+				} else {
+					meta(widgets.HumanBytes(d.SizeOnDisk), style.NoShrink(true)).Tooltip("Its size on disk")
+				}
 			}
-			if d.Empty {
-				meta("empty").Shrink(0)
-			} else {
-				meta(widgets.HumanBytes(d.SizeOnDisk)).Shrink(0).Tooltip("Its size on disk")
-			}
-		}
+		})
 	case nodeDocFolder:
 		label := "Collections"
 		if n.folder == docViews {
 			label = "Views"
 		}
-		name := navHeadingText(c, label, false)
-		if quiet != ui.Transparent {
-			name.TextColor(c.Theme().Text)
-		}
-		meta(a.navCount(n, countDocColls(a.docCatalogOf(cn).colls[n.database], n.folder)))
+		navHeadingText(label, false, r.Selected)
+		ui.Text(func() string {
+			a.nav.docsVer.Get()
+			a.nav.needleSig.Get()
+			return a.navCount(n, countDocColls(a.docCatalogOf(cn).colls[n.database], n.folder))
+		}).Style(style.FontSize(widgets.TextMeta), style.FontFeatures("tnum"), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
 	case nodeDocCollection:
 		coll, _ := a.docCollection(cn, n)
 		ic, note := widgets.IconTable, ""
@@ -276,16 +287,16 @@ func (a *App) navDocRow(c *ui.Context, row ui.Element, cn *connection.Conn, n na
 		case coll.Capped:
 			note = "capped"
 		}
-		ui.Icon(c, ic).TextColor(muted).FontSize(widgets.IconMedium)
-		a.navNameText(c, n.name).SingleLine().Grow(1).Shrink(1)
+		ui.Icon(ic).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconMedium))
+		a.navNameText(n.name).Style(style.SingleLine(true), style.Grow(1), style.Shrink(1))
 		if note != "" {
 			meta(note)
 		}
 	case nodeDocIndex:
 		ix, _ := a.docIndex(cn, n)
-		ui.Icon(c, widgets.IconKey).TextColor(muted).FontSize(widgets.IconSmall)
-		ui.Text(c, ix.Name).SingleLine().Shrink(1).Tooltip(docIndexDetail(ix))
-		ui.Spacer(c)
+		ui.Icon(widgets.IconKey).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconSmall))
+		ui.Text(ix.Name).Style(style.SingleLine(true), style.Shrink(1)).Tooltip(docIndexDetail(ix))
+		ui.Spacer()
 		if ix.Unique {
 			meta("unique")
 		}
@@ -331,25 +342,26 @@ func docKeyValue(v any) any {
 // index.
 func (a *App) navDocMenu(m *ui.Menu, cn *connection.Conn, n navNode) {
 	if n.kind == nodeDocCollection {
-		if m.Item("Open Documents").Chosen() {
+		m.Item("Open Documents").OnClick(func() {
 			a.openMongoCollection(cn, n.database, n.name)
-		}
+		})
 	}
-	if m.Item("Open Console").Chosen() {
+	m.Item("Open Console").OnClick(func() {
 		a.openMongoConsole(cn, n.database)
-	}
+	})
 	if n.kind == nodeDocIndex {
 		return
 	}
-	if m.Item("Refresh").Chosen() {
+	m.Item("Refresh").OnClick(func() {
 		a.refreshDocNode(cn, n)
-	}
+	})
 }
 
 // refreshDocNode forgets what was read under a database, folder or
 // collection, for it to be read again; a read already running is
 // dropped when it ends.
 func (a *App) refreshDocNode(cn *connection.Conn, n navNode) {
+	defer a.bumpDocs()
 	cat := a.docCatalogOf(cn)
 	forget := func(k docKey) {
 		delete(cat.indexes, k)

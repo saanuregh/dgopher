@@ -11,6 +11,7 @@ import (
 	"dgopher/internal/keymap"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -53,8 +54,10 @@ func (g *Grid) swapHistory(from, to *[]*pendingEdits) {
 	*to = append(*to, g.edits.clone())
 	*g.edits = *(*from)[len(*from)-1]
 	*from = (*from)[:len(*from)-1]
-	g.editing = nil
+	g.setEditing(nil)
 	g.invalidateOrder()
+	g.bumpRows()
+	g.bumpEdit()
 }
 
 // copyFromNeighbour sets the chosen cell to the value of the row above
@@ -63,12 +66,14 @@ func (g *Grid) swapHistory(from, to *[]*pendingEdits) {
 // read row stays as it is.
 func (g *Grid) copyFromNeighbour(src *Source, step int) {
 	order := g.ViewOrder(src)
-	from := g.SelRow + step
-	if g.SelRow < 0 || g.SelRow >= len(order) || from < 0 || from >= len(order) {
+	sel := g.selRowPeek()
+	from := sel + step
+	if sel < 0 || sel >= len(order) || from < 0 || from >= len(order) {
 		return
 	}
-	row := order[g.SelRow]
-	v, _ := g.value(src, order[from], g.selCol)
+	row := order[sel]
+	col := g.selColPeek()
+	v, _ := g.value(src, order[from], col)
 	if v == unset || v == db.Default {
 		if row < len(src.Rows) {
 			return
@@ -76,73 +81,95 @@ func (g *Grid) copyFromNeighbour(src *Source, step int) {
 		v = unset
 	}
 	g.checkpoint()
-	g.setValue(src, row, g.selCol, v)
+	g.setValue(src, row, col, v)
 }
 
-// viewKeys handles the grid's presentation, navigation, clipboard and edit
-// shortcuts for a frame.
-func (g *Grid) viewKeys(c *ui.Context, a Host, src *Source, order []int, table ui.Element) {
-	// Tab shows the chosen row as a record, ⌘` switches presentations.
-	if g.mode == viewGrid && g.List.Shortcut(c, 0, ui.KeyTab) {
-		g.mode, g.keysBack = viewRecord, true
-	}
-	if g.keys && keymap.Pressed(c, keymap.NextPresentation) {
-		g.mode, g.keysBack = (g.mode+1)%3, true
-	}
-	g.moveKeys(c, a, src, order)
-	escaped := g.selectKeys(c, src, order)
-	if keymap.ListPressed(c, &g.List, keymap.ValuePanel) || keymap.ListPressed(c, &g.recList, keymap.ValuePanel) {
-		g.ShowValue = !g.ShowValue
-	}
-	if keymap.ListPressed(c, &g.List, keymap.Copy) {
-		a.WriteClipboard(g.copySelection(src, export.TSV, false))
-	}
-	if keymap.ListPressed(c, &g.List, keymap.AdvancedCopy) {
-		openAdvancedCopy(a, g, src)
-	}
-	if keymap.ListPressed(c, &g.List, keymap.Paste) {
-		pasteInto(a, g, src, c.ReadClipboard(), pasteOptions{NullText: "NULL"})
-	}
-	if keymap.ListPressed(c, &g.List, keymap.AdvancedPaste) {
-		openAdvancedPaste(a, g, src)
-	}
-	if g.edits != nil && g.readOnly == "" {
-		g.editKeys(c, src, order, escaped)
-		if g.List.Shortcut(c, 0, ui.KeyF2) || table.Submitted() {
-			if g.SelRow >= 0 && g.SelRow < len(order) {
-				g.startEdit(src, order[g.SelRow], g.selCol)
+// attachGridKeys attaches the grid's scope, pending-chord interception,
+// navigation, selection, clipboard and edit shortcuts to rows.
+func (g *Grid) attachGridKeys(a Host, src *Source, rows ui.Element) {
+	c := ui.Current()
+	keymap.ScopeElement(rows, keymap.Grid)
+	keymap.InterceptPending(rows)
+
+	// Tab shows the chosen row as a record.
+	rows.OnShortcut(0, ui.KeyTab, func() {
+		g.keysBack = true
+		g.mode.Set(viewRecord)
+	})
+
+	// Escape collapses a multi-cell selection, else reverts a changed cell;
+	// otherwise it propagates so overlays/dialogs still close.
+	rows.OnKey(func(ev ui.KeyEvent) bool {
+		if ev.Key != ui.KeyEscape || ev.Mods != 0 || g.editing.Peek() != nil {
+			return false
+		}
+		order := g.ViewOrder(src)
+		if g.multiCell(src) {
+			g.collapse(order)
+			return true
+		}
+		if g.edits != nil && g.readOnly == "" {
+			sel := g.selRowPeek()
+			col := g.selColPeek()
+			if sel >= 0 && sel < len(order) && g.changed(src, order[sel], col) {
+				g.revertCell(src, order[sel], col)
+				return true
 			}
 		}
+		return false
+	})
+
+	rows.OnShortcut(0, ui.KeyF2, func() {
+		if g.edits == nil || g.readOnly != "" {
+			return
+		}
+		order := g.ViewOrder(src)
+		if sel := g.selRowPeek(); sel >= 0 && sel < len(order) {
+			g.startEdit(src, order[sel], g.selColPeek())
+		}
+	})
+
+	g.attachMoveKeys(a, src, rows)
+	g.attachSelectKeys(src, rows)
+
+	keymap.OnElement(rows, keymap.ValuePanel, func() {
+		g.ShowValue.Set(!g.ShowValue.Peek())
+	})
+	keymap.OnElement(rows, keymap.Copy, func() {
+		a.WriteClipboard(g.copySelection(src, export.TSV, false))
+	})
+	keymap.OnElement(rows, keymap.AdvancedCopy, func() {
+		openAdvancedCopy(a, g, src)
+	})
+	keymap.OnElement(rows, keymap.Paste, func() {
+		pasteInto(a, g, src, c.Clipboard().Text(), pasteOptions{NullText: "NULL"})
+	})
+	keymap.OnElement(rows, keymap.AdvancedPaste, func() {
+		openAdvancedPaste(a, g, src)
+	})
+
+	g.attachEditKeys(src, rows)
+
+	if g.attachKeys != nil {
+		g.attachKeys(rows)
 	}
 }
 
-// editKeys are DBeaver's keys of an editable grid.
-func (g *Grid) editKeys(c *ui.Context, src *Source, order []int, escaped bool) {
-	pressed := func(id string) bool { return keymap.ListPressed(c, &g.List, id) }
-	row := -1
-	if g.SelRow >= 0 && g.SelRow < len(order) {
-		row = order[g.SelRow]
-	}
-	switch {
-	case pressed(keymap.Undo):
-		g.undo()
-	case pressed(keymap.Redo):
-		g.redo()
-	case pressed(keymap.AddRow):
-		g.addRow(src)
-	case row >= 0 && pressed(keymap.DuplicateRow):
-		g.duplicateRow(src, row, g.keyCols)
-	case pressed(keymap.DeleteRows):
-		g.deleteSelected(src)
-	case pressed(keymap.CopyAbove):
-		g.copyFromNeighbour(src, -1)
-	case pressed(keymap.CopyBelow):
-		g.copyFromNeighbour(src, 1)
-	case !escaped && row >= 0 && g.editing == nil && g.changed(src, row, g.selCol) && g.List.Shortcut(c, 0, ui.KeyEscape):
-		// Only a changed cell takes Escape, which otherwise closes what
-		// is open over the grid.
-		g.revertCell(src, row, g.selCol)
-	}
+// attachEditKeys registers DBeaver's shortcuts for an editable grid.
+func (g *Grid) attachEditKeys(src *Source, rows ui.Element) {
+	editable := func() bool { return g.edits != nil && g.readOnly == "" }
+	keymap.OnElementWhen(rows, keymap.Undo, editable, g.undo)
+	keymap.OnElementWhen(rows, keymap.Redo, editable, g.redo)
+	keymap.OnElementWhen(rows, keymap.AddRow, editable, func() { g.addRow(src) })
+	keymap.OnElementWhen(rows, keymap.DuplicateRow, editable, func() {
+		order := g.ViewOrder(src)
+		if sel := g.selRowPeek(); sel >= 0 && sel < len(order) {
+			g.duplicateRow(src, order[sel], g.keyCols)
+		}
+	})
+	keymap.OnElementWhen(rows, keymap.DeleteRows, editable, func() { g.deleteSelected(src) })
+	keymap.OnElementWhen(rows, keymap.CopyAbove, editable, func() { g.copyFromNeighbour(src, -1) })
+	keymap.OnElementWhen(rows, keymap.CopyBelow, editable, func() { g.copyFromNeighbour(src, 1) })
 }
 
 // changed reports whether a cell holds a value not applied yet.
@@ -151,46 +178,71 @@ func (g *Grid) changed(src *Source, row, col int) bool {
 	return changed
 }
 
-// moveKeys are DBeaver's keys of every grid: the value editor, going to a
-// row or a column, the first and last rows, the column's order.
-func (g *Grid) moveKeys(c *ui.Context, a Host, src *Source, order []int) {
-	pressed := func(id string) bool { return keymap.ListPressed(c, &g.List, id) }
-	switch {
-	case pressed(keymap.EditValue) && g.SelRow >= 0 && g.SelRow < len(order):
-		openValueEditor(a, g, src, order[g.SelRow], g.selCol)
-	case pressed(keymap.ShowCellCard) && g.SelRow >= 0 && g.SelRow < len(order) && g.selCol >= 0 && g.selCol < len(src.Cols) && g.hasCard(src, order[g.SelRow], g.selCol):
-		// As an Alt+click on the cell asks, for the hands on the keys.
-		g.cardCell, g.cardAsked = gridCell{order[g.SelRow], g.selCol}, true
-	case pressed(keymap.GoToRow):
-		openGoTo(a, g, src, false)
-	case pressed(keymap.GoToColumn):
-		openGoTo(a, g, src, true)
-	case pressed(keymap.FirstRow) && len(order) > 0:
-		g.SelRow = 0
-		g.List.ScrollIntoView(0)
-	case pressed(keymap.LastRow) && len(order) > 0:
-		g.SelRow = len(order) - 1
-		g.List.ScrollToEnd()
-	case pressed(keymap.DistinctValues) && g.selCol < len(src.Cols):
-		apply, _ := g.filterFuncs()
-		openDistinct(a, g, src, g.selCol, apply)
-	case pressed(keymap.FilterEquals) && g.SelRow >= 0 && g.SelRow < len(order) && g.selCol < len(src.Cols):
-		g.filterByCell(src, order[g.SelRow], g.selCol, false)
-	case pressed(keymap.FilterNotEquals) && g.SelRow >= 0 && g.SelRow < len(order) && g.selCol < len(src.Cols):
-		g.filterByCell(src, order[g.SelRow], g.selCol, true)
-	case pressed(keymap.SortColumn):
-		// Ascending, descending, none: the chosen column's order in turn.
-		id := colID(g.selCol)
-		switch {
-		case len(g.sort) == 0 || g.sort[0].Column != id:
-			g.sort = []ui.SortOrder{{Column: id}}
-		case !g.sort[0].Descending:
-			g.sort = slices.Clone(g.sort)
-			g.sort[0].Descending = true
-		default:
-			g.sort = nil
+// attachMoveKeys registers DBeaver's navigation/filter/sort shortcuts of every grid.
+func (g *Grid) attachMoveKeys(a Host, src *Source, rows ui.Element) {
+	keymap.OnElement(rows, keymap.EditValue, func() {
+		order := g.ViewOrder(src)
+		if sel := g.selRowPeek(); sel >= 0 && sel < len(order) {
+			openValueEditor(a, g, src, order[sel], g.selColPeek())
 		}
-	}
+	})
+	keymap.OnElement(rows, keymap.ShowCellCard, func() {
+		order := g.ViewOrder(src)
+		sel, col := g.selRowPeek(), g.selColPeek()
+		if sel >= 0 && sel < len(order) && col >= 0 && col < len(src.Cols) && g.hasCard(src, order[sel], col) {
+			// As an Alt+click on the cell asks, for the hands on the keys.
+			g.showCellCard(order[sel], col)
+		}
+	})
+	keymap.OnElement(rows, keymap.GoToRow, func() { openGoTo(a, g, src, false) })
+	keymap.OnElement(rows, keymap.GoToColumn, func() { openGoTo(a, g, src, true) })
+	keymap.OnElement(rows, keymap.FirstRow, func() {
+		if order := g.ViewOrder(src); len(order) > 0 {
+			g.selKey.Set(order[0])
+			g.ScrollIntoView(0)
+		}
+	})
+	keymap.OnElement(rows, keymap.LastRow, func() {
+		if order := g.ViewOrder(src); len(order) > 0 {
+			g.selKey.Set(order[len(order)-1])
+			g.ScrollToEnd()
+		}
+	})
+	keymap.OnElement(rows, keymap.DistinctValues, func() {
+		if col := g.selColPeek(); col < len(src.Cols) {
+			apply, _ := g.filterFuncs()
+			openDistinct(a, g, src, col, apply)
+		}
+	})
+	keymap.OnElement(rows, keymap.FilterEquals, func() {
+		order := g.ViewOrder(src)
+		sel, col := g.selRowPeek(), g.selColPeek()
+		if sel >= 0 && sel < len(order) && col < len(src.Cols) {
+			g.filterByCell(src, order[sel], col, false)
+		}
+	})
+	keymap.OnElement(rows, keymap.FilterNotEquals, func() {
+		order := g.ViewOrder(src)
+		sel, col := g.selRowPeek(), g.selColPeek()
+		if sel >= 0 && sel < len(order) && col < len(src.Cols) {
+			g.filterByCell(src, order[sel], col, true)
+		}
+	})
+	keymap.OnElement(rows, keymap.SortColumn, func() {
+		// Ascending, descending, none: the chosen column's order in turn.
+		id := colID(g.selColPeek())
+		cur := g.sortSig.Peek()
+		switch {
+		case len(cur) == 0 || cur[0].Column != id:
+			g.sortSig.Set([]ui.SortOrder{{Column: id}})
+		case !cur[0].Descending:
+			next := slices.Clone(cur)
+			next[0].Descending = true
+			g.sortSig.Set(next)
+		default:
+			g.sortSig.Set(nil)
+		}
+	})
 }
 
 // filterByCell filters the column by the cell's value, as the Filter
@@ -214,34 +266,33 @@ func cellCond(v any, col int, not bool) rowCond {
 
 // goToForm asks for a row number, or a column name.
 type goToForm struct {
-	open   bool
+	open   *ui.Signal[bool]
 	g      *Grid
 	src    *Source
 	column bool
-	text   string
+	text   *ui.Signal[string]
 }
 
 func openGoTo(a Host, g *Grid, src *Source, column bool) {
-	a.Dialogs().goTo = &goToForm{open: true, g: g, src: src, column: column}
+	a.Dialogs().goTo.set(&goToForm{open: ui.NewSignal(true), g: g, src: src, column: column, text: ui.NewSignal("")})
 }
 
-func goToView(a Host, c *ui.Context) {
-	f := a.Dialogs().goTo
+func goToView(a Host, f *goToForm) {
 	title, hint := "Go to Row", "Row number"
 	if f.column {
 		title, hint = "Go to Column", "Column name, or its start"
 	}
-	widgets.Modal(c, &f.open, widgets.DialogSmall, func() {
-		ui.Column(c).Gap(10).Children(func() {
-			widgets.DialogTitle(c, title)
-			submit := ui.TextInput(c, &f.text).Placeholder(hint).AutoFocus().Label(hint).Submitted()
-			if widgets.DialogFooter(c, &f.open, "Go", submit) {
-				f.open = false
-				f.g.goTo(f.src, f.text, f.column)
-			}
+	submit := func() {
+		f.open.Set(false)
+		f.g.goTo(f.src, f.text.Peek(), f.column)
+	}
+	widgets.Modal(f.open, widgets.DialogSmall, func() {
+		ui.Column().Style(s.Gap(10)).Children(func() {
+			widgets.DialogTitle(title)
+			ui.TextInput(f.text).Placeholder(hint).OnSubmit(submit).AutoFocus().Label(hint)
+			widgets.DialogFooter(f.open, "Go", submit)
 		})
 	})
-	dropClosed(&a.Dialogs().goTo, f, f.open)
 }
 
 // goTo chooses the row of a number, or the first column whose name starts
@@ -263,6 +314,6 @@ func (g *Grid) goTo(src *Source, text string, column bool) {
 		return
 	}
 	n = min(max(n, 1), len(order))
-	g.SelRow = n - 1
-	g.List.ScrollIntoView(n - 1)
+	g.selKey.Set(order[n-1])
+	g.ScrollIntoView(n - 1)
 }

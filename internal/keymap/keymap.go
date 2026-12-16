@@ -338,6 +338,10 @@ func (ch Chord) Accelerator() string {
 // user kept, then those the user gave it.
 func Bindings(id string) []Binding { return cur().byCommand[id] }
 
+// Firsts returns the first chords of all active two-chord sequences, each
+// once, in sorted order.
+func Firsts() []Chord { return slices.Clone(cur().firsts) }
+
 // Changed reports whether the user changed an action's keys.
 func Changed(id string) bool {
 	cmd, _ := Lookup(id)
@@ -471,8 +475,8 @@ func Conflict(id string, k Keystroke) (Command, bool) {
 // prefixConflict is an action of an overlapping context whose one key is
 // the first of k's two, or whose two begin with k alone.
 func prefixConflict(id string, k Keystroke) (Command, bool) {
-	// In any context: Dispatch claims the first key of a keystroke of two
-	// wherever the focus is (sequenceFrom).
+	// In any context: the window dispatcher claims the first key of a
+	// keystroke of two wherever the focus is (sequenceFrom).
 	for _, bound := range cur().bound {
 		for other, e := range bound {
 			if e.id == id {

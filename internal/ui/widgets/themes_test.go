@@ -8,6 +8,7 @@ import (
 
 	"dgopher/internal/sqltext"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -49,12 +50,17 @@ func TestLoadThemes(t *testing.T) {
 	mine := names["Mine"]
 	UseTheme(&mine)
 	defer UseTheme(nil)
-	var keyword ui.Color
-	var accent ui.Color
-	tt := ui.NewTester(func(c *ui.Context) {
-		ApplyTheme(c, "")
-		accent, keyword = c.Theme().Accent, PaletteOf(c).Syntax[sqltext.Keyword]
+	ui.TakeTurn(t)
+	var keyword s.Color
+	var accent s.Color
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		ApplyTheme("")
+		ui.Effect(func() {
+			accent, keyword = c.Theme().Accent, PaletteOf().Syntax[sqltext.Keyword]
+		})
 	}, 100, 100)
+	defer tt.Close()
 	tt.Frame()
 	if HexColor(accent) != "#ff0000" || HexColor(keyword) != "#00ff00" {
 		t.Fatalf("accent %s, keyword %s", HexColor(accent), HexColor(keyword))
@@ -67,18 +73,23 @@ func TestLoadThemes(t *testing.T) {
 // A light theme shows light though the window stays dark, as a dark
 // desktop keeps a window on Linux.
 func TestLightThemeOnDarkWindow(t *testing.T) {
+	ui.TakeTurn(t)
 	defer UseTheme(nil)
 	for _, theme := range []*Theme{{Base: "light"}, &BuiltinThemes[2]} {
 		UseTheme(theme)
 		var dark bool
 		var pal *Palette
-		tt := ui.NewTester(func(c *ui.Context) {
-			ApplyTheme(c, "")
-			dark, pal = c.Theme().Dark, PaletteOf(c)
-			ui.Text(c, "x")
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			ApplyTheme("")
+			ui.Effect(func() {
+				dark, pal = c.Theme().Dark, PaletteOf()
+			})
+			ui.Text("x")
 		}, 200, 100)
 		tt.SetDark(true)
 		tt.Frame()
+		tt.Close()
 		if dark || pal.EditorBg == darkPalette.EditorBg {
 			t.Errorf("%q showed dark", theme.Name)
 		}

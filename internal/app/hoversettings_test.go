@@ -34,8 +34,8 @@ func TestHoverSettings(t *testing.T) {
 func TestHoverDelayInputFits(t *testing.T) {
 	t.Parallel()
 	a := newBareApp(t)
-	tt := testutil.NewTester(func(c *ui.Context) {
-		ui.Form(c, func() { a.hoverCardsSetting(c) })
+	tt := testutil.NewTester(t, func() {
+		ui.Form(func() { a.hoverCardsSetting() })
 	}, 640, 200)
 	stepperClearOf(t, tt, "ms before a card shows")
 	testutil.Snapshot(t, tt, "settings-hover-cards")

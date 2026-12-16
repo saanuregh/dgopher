@@ -62,22 +62,22 @@ func TestFileBookmarks(t *testing.T) {
 	}
 
 	a.renameBookmark(p, node)
-	if err := a.dialogSlots.renaming.rename("Daily orders"); err != nil {
+	if err := a.dialogSlots.renaming.Peek().rename("Daily orders"); err != nil {
 		t.Fatal(err)
 	}
-	a.dialogSlots.renaming = nil
+	a.dialogSlots.renaming.Clear()
 	if got := bookmarkNames(a, p); !slices.Equal(got, []string{"Daily orders"}) {
 		t.Fatalf("renamed: %q", got)
 	}
 
 	// The filter finds a bookmark by its name.
-	a.nav.filter = "daily"
+	a.nav.filter.Set("daily")
 	tt.Frame()
 	tt.Frame()
 	if !slices.Contains(navNames(a), "Daily orders") {
 		t.Errorf("the filter hides the bookmark: %q", navNames(a))
 	}
-	a.nav.filter = ""
+	a.nav.filter.Set("")
 	tt.Frame()
 
 	// Moved outside the app, the file leaves its bookmark pointing nowhere.
@@ -93,8 +93,8 @@ func TestFileBookmarks(t *testing.T) {
 	// does the same.
 	a.closeTab(0)
 	a.askDeleteFileFolder(p, queriesSection, "reports")
-	a.closing.onClose()
-	a.closing = nil
+	a.closing.Peek().onClose()
+	a.closing.Clear()
 	if got := bookmarkNames(a, p); len(got) != 0 {
 		t.Fatalf("bookmarks of deleted files stay: %q", got)
 	}
@@ -108,10 +108,11 @@ func TestFileBookmarks(t *testing.T) {
 func TestTableBookmark(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1280, 800)
 	a.openSample()
-	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
-	cn := a.current.tabs().At(0).(*query.Tab).Conn
+	w := a.focusedWindow()
+	testutil.WaitFor(t, tt, "sample editor", func() bool { return w.tabs().Len() == 1 })
+	cn := w.tabs().At(0).(*query.Tab).Conn
 	p := cn.Project
 	key := connection.SchemaKey{Schema: "main"}
 	testutil.WaitFor(t, tt, "objects", func() bool { return cn.Objects[key] != nil })
@@ -162,7 +163,7 @@ func TestDashboardBookmarkFollowsRename(t *testing.T) {
 	tt.Frame()
 	a.toggleBookmark(dashboardsSection.fileNode(p, "Sales/ops.json"))
 	a.askRenameDashboard(p, path)
-	if err := a.dialogSlots.renaming.rename("Health"); err != nil {
+	if err := a.dialogSlots.renaming.Peek().rename("Health"); err != nil {
 		t.Fatal(err)
 	}
 	if b := a.bookmarks(p).list; len(b) != 1 || b[0].File != "dashboards/Sales/health.json" {

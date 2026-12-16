@@ -3,7 +3,6 @@ package dataview
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -14,13 +13,12 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/export"
-	"dgopher/internal/project"
-	"dgopher/internal/safety"
 	"dgopher/internal/settings"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -50,44 +48,46 @@ type ExportSource struct {
 
 // exportState is the export dialog.
 type exportState struct {
-	open bool
+	open *ui.Signal[bool]
 	src  ExportSource
 	// rerun is why the statement cannot run again, "" when it can.
 	rerun string
-	all   bool // every row, running the statement again; else the rows read
+	all   *ui.Signal[bool] // every row, running the statement again; else the rows read
 	// limited stops a statement run again after limit rows.
-	limited bool
-	limit   float64
+	limited *ui.Signal[bool]
+	limit   *ui.Signal[float64]
 
-	format    string
-	delim     int
-	quote     int // the quote character: 0 for ", 1 for '
-	quoteAll  bool
-	header    bool
-	nullText  string
-	bom       bool
-	guard     bool
-	schema    string
-	table     string
-	perInsert float64
+	format      *ui.Signal[string]
+	formatLabel *ui.Signal[string]
+	delim       *ui.Signal[int]
+	quote       *ui.Signal[int] // the quote character: 0 for ", 1 for '
+	quoteAll    *ui.Signal[bool]
+	header      *ui.Signal[bool]
+	nullText    *ui.Signal[string]
+	bom         *ui.Signal[bool]
+	guard       *ui.Signal[bool]
+	schema      *ui.Signal[string]
+	table       *ui.Signal[string]
+	perInsert   *ui.Signal[float64]
 
-	clipboard  bool
-	folder     string
-	pattern    string
-	openFolder bool
+	clipboard  *ui.Signal[bool]
+	folder     *ui.Signal[string]
+	pattern    *ui.Signal[string]
+	openFolder *ui.Signal[bool]
 
 	// tables, when set, are the tables of a schema to choose from, each
 	// exported to a file of its own; src is the first.
 	tables []exportTable
 	title  string
-	filter string
+	filter *ui.Signal[string]
 
-	running bool
-	written atomic.Int64
-	current atomic.Int64 // the index of the source being exported
-	cancel  context.CancelFunc
-	err     string
-	dismiss widgets.DismissGuard
+	running  *ui.Signal[bool]
+	written  atomic.Int64
+	current  atomic.Int64 // the index of the source being exported
+	progress *ui.Signal[string]
+	cancel   context.CancelFunc
+	err      *ui.Signal[string]
+	dismiss  widgets.DismissGuard
 }
 
 // exportInputs are what the user sets in the export dialog
@@ -104,26 +104,38 @@ type exportInputs struct {
 func (x *exportState) inputs() exportInputs {
 	chosen := make([]bool, len(x.tables))
 	for i, t := range x.tables {
-		chosen[i] = t.chosen
+		chosen[i] = t.chosen.Peek()
 	}
-	return exportInputs{x.all, x.limited, x.limit, x.perInsert, x.format, x.nullText, x.schema, x.table, x.folder, x.pattern,
-		x.delim, x.quote, x.quoteAll, x.header, x.bom, x.guard, x.clipboard, x.openFolder, chosen}
+	return exportInputs{
+		x.all.Peek(), x.limited.Peek(), x.limit.Peek(), x.perInsert.Peek(),
+		x.format.Peek(), x.nullText.Peek(), x.schema.Peek(), x.table.Peek(), x.folder.Peek(), x.pattern.Peek(),
+		x.delim.Peek(), x.quote.Peek(), x.quoteAll.Peek(), x.header.Peek(), x.bom.Peek(), x.guard.Peek(),
+		x.clipboard.Peek(), x.openFolder.Peek(), chosen,
+	}
 }
 
 // exportTable is a table the user may choose to export.
 type exportTable struct {
 	src    ExportSource
-	chosen bool
+	chosen *ui.Signal[bool]
 }
 
 // chosen is the sources of the tables chosen, or the one source.
 func (x *exportState) chosen() []ExportSource {
+	return x.chosenWith(false)
+}
+
+func (x *exportState) chosenWith(track bool) []ExportSource {
 	if x.tables == nil {
 		return []ExportSource{x.src}
 	}
 	var out []ExportSource
 	for _, t := range x.tables {
-		if t.chosen {
+		on := t.chosen.Peek()
+		if track {
+			on = t.chosen.Get()
+		}
+		if on {
 			out = append(out, t.src)
 		}
 	}
@@ -132,18 +144,47 @@ func (x *exportState) chosen() []ExportSource {
 
 const defaultExportPattern = "${table}_${timestamp}"
 
-func OpenExport(a Host, src ExportSource) {
+func newExportState(a Host, src ExportSource) *exportState {
 	p := a.Settings().Export
-	x := &exportState{open: true, src: src, format: cmp.Or(p.Format, string(export.CSV)), folder: p.Folder, pattern: cmp.Or(p.Pattern, defaultExportPattern),
-		openFolder: p.OpenFolder, header: true, guard: p.FormulaGuard, schema: src.Schema, table: src.Name, perInsert: 1, delim: delimiterIndex(','),
-		limited: p.Limit() > 0, limit: cmp.Or(float64(p.Limit()), settings.DefaultExportRowLimit)}
-	if x.folder == "" {
-		x.folder, _ = mygo.App.Path(mygo.PathDownloads)
+	fmtStr := cmp.Or(p.Format, string(export.CSV))
+	folder := p.Folder
+	if folder == "" {
+		folder, _ = mygo.App.Path(mygo.PathDownloads)
 	}
-	x.rerun = rerunReason(src)
-	x.all = x.rerun == ""
-	x.title = "Export " + src.Name
-	a.Dialogs().export = x
+	rerun := rerunReason(src)
+	return &exportState{
+		open:        ui.NewSignal(true),
+		src:         src,
+		rerun:       rerun,
+		all:         ui.NewSignal(rerun == ""),
+		limited:     ui.NewSignal(p.Limit() > 0),
+		limit:       ui.NewSignal(cmp.Or(float64(p.Limit()), settings.DefaultExportRowLimit)),
+		format:      ui.NewSignal(fmtStr),
+		formatLabel: ui.NewSignal(export.Format(fmtStr).Label()),
+		delim:       ui.NewSignal(delimiterIndex(',')),
+		quote:       ui.NewSignal(0),
+		quoteAll:    ui.NewSignal(false),
+		header:      ui.NewSignal(true),
+		nullText:    ui.NewSignal(""),
+		bom:         ui.NewSignal(false),
+		guard:       ui.NewSignal(p.FormulaGuard),
+		schema:      ui.NewSignal(src.Schema),
+		table:       ui.NewSignal(src.Name),
+		perInsert:   ui.NewSignal(float64(1)),
+		clipboard:   ui.NewSignal(false),
+		folder:      ui.NewSignal(folder),
+		pattern:     ui.NewSignal(cmp.Or(p.Pattern, defaultExportPattern)),
+		openFolder:  ui.NewSignal(p.OpenFolder),
+		title:       "Export " + src.Name,
+		filter:      ui.NewSignal(""),
+		running:     ui.NewSignal(false),
+		progress:    ui.NewSignal(""),
+		err:         ui.NewSignal(""),
+	}
+}
+
+func OpenExport(a Host, src ExportSource) {
+	a.Dialogs().export.set(newExportState(a, src))
 }
 
 // OpenExportTables opens the export of tables, each a source reading all
@@ -152,88 +193,59 @@ func OpenExportTables(a Host, title string, srcs []ExportSource, chosen []bool) 
 	if len(srcs) == 0 {
 		return
 	}
-	OpenExport(a, srcs[0])
-	x := a.Dialogs().export
+	x := newExportState(a, srcs[0])
 	x.title = title
 	x.tables = make([]exportTable, len(srcs))
 	for i, src := range srcs {
-		x.tables[i] = exportTable{src: src, chosen: chosen[i]}
+		x.tables[i] = exportTable{src: src, chosen: ui.NewSignal(chosen[i])}
 	}
-}
-
-// rerunReason says why an export cannot run its statement again for
-// every row: only a read safety.CheckRead lets run unasked.
-func rerunReason(src ExportSource) string {
-	if strings.TrimSpace(src.SQL) == "" {
-		return "There is no statement to run again."
-	}
-	err := safety.CheckRead(&src.Conn.Config, src.SQL)
-	if err == nil {
-		return ""
-	}
-	var r *safety.ReadRefusal
-	if !errors.As(err, &r) {
-		return err.Error()
-	}
-	switch r.Kind {
-	case safety.NotOneStatement:
-		return "It holds more than one statement: it is not run again for an export."
-	case safety.NotARead:
-		return r.Analysis.Verb + " changes the database: it is not run again for an export."
-	case safety.PolicyBlocks:
-		return r.Verdict.Blocked
-	default:
-		return "It needs your confirmation first: it is not run again for an export."
-	}
-}
-
-// expandPattern names an export's file from its pattern.
-func expandPattern(pattern, table, connection string, now time.Time) string {
-	clean := func(s string) string {
-		return strings.Map(func(r rune) rune {
-			if strings.ContainsRune(project.ForbiddenInFileNames, r) || r < ' ' {
-				return '_'
-			}
-			return r
-		}, s)
-	}
-	name := strings.NewReplacer("${table}", table, "${connection}", connection,
-		"${timestamp}", now.Format("20060102-150405"), "${date}", now.Format("2006-01-02")).Replace(pattern)
-	return clean(name)
+	a.Dialogs().export.set(x)
 }
 
 func (x *exportState) options() export.Options {
-	opt := export.Options{Header: x.header, NullText: x.nullText, BOM: x.bom, FormulaGuard: x.guard, Schema: x.schema, Table: x.table, RowsPerInsert: int(x.perInsert),
-		Engine: x.src.Conn.Config.Engine}
+	opt := export.Options{
+		Header: x.header.Peek(), NullText: x.nullText.Peek(), BOM: x.bom.Peek(), FormulaGuard: x.guard.Peek(),
+		Schema: x.schema.Peek(), Table: x.table.Peek(), RowsPerInsert: int(x.perInsert.Peek()),
+		Engine: x.src.Conn.Config.Engine,
+	}
 	if x.src.Conn.DB() != nil {
 		opt.Quote = x.src.Conn.DB().Dialect.Quote
 	}
-	if export.Format(x.format) == export.CSV {
-		opt.Delimiter = delimiterRunes[x.delim]
-		opt.QuoteChar, opt.QuoteAlways = []rune{'"', '\''}[x.quote], x.quoteAll
+	if export.Format(x.format.Peek()) == export.CSV {
+		opt.Delimiter = delimiterRunes[x.delim.Peek()]
+		opt.QuoteChar, opt.QuoteAlways = []rune{'"', '\''}[x.quote.Peek()], x.quoteAll.Peek()
 	}
 	return opt
 }
 
 // pathOf is the file a source named name is exported to.
 func (x *exportState) pathOf(name string) string {
-	f := export.Format(x.format)
-	return filepath.Join(db.ExpandPath(x.folder), expandPattern(x.pattern, name, x.src.Conn.Config.Name, time.Now())+"."+f.Extension())
+	f := export.Format(x.format.Peek())
+	return filepath.Join(db.ExpandPath(x.folder.Peek()), expandPattern(x.pattern.Peek(), name, x.src.Conn.Config.Name, time.Now())+"."+f.Extension())
+}
+
+func (x *exportState) pathOfTracked(name string) string {
+	f := export.Format(x.format.Get())
+	return filepath.Join(db.ExpandPath(x.folder.Get()), expandPattern(x.pattern.Get(), name, x.src.Conn.Config.Name, time.Now())+"."+f.Extension())
 }
 
 // fileNameProblem says why the sources cannot each have a file of their
 // own, "" when they can: tables sharing a file would write over each other.
 func (x *exportState) fileNameProblem(srcs []ExportSource) string {
-	if x.clipboard || len(srcs) < 2 {
+	return x.fileNameProblemWith(srcs, x.clipboard.Peek(), x.pattern.Peek(), x.format.Peek())
+}
+
+func (x *exportState) fileNameProblemWith(srcs []ExportSource, toClip bool, pattern, format string) string {
+	if toClip || len(srcs) < 2 {
 		return ""
 	}
-	if !strings.Contains(x.pattern, "${table}") {
+	if !strings.Contains(pattern, "${table}") {
 		return "With more than one table, the file name needs ${table}, for each table to have a file of its own."
 	}
-	now, ext := time.Now(), "."+export.Format(x.format).Extension()
+	now, ext := time.Now(), "."+export.Format(format).Extension()
 	seen := map[string]string{}
 	for _, src := range srcs {
-		name := expandPattern(x.pattern, src.Name, x.src.Conn.Config.Name, now)
+		name := expandPattern(pattern, src.Name, x.src.Conn.Config.Name, now)
 		if other, ok := seen[name]; ok {
 			return fmt.Sprintf("%s and %s would both write %s: choose one of them only.", other, src.Name, name+ext)
 		}
@@ -242,232 +254,310 @@ func (x *exportState) fileNameProblem(srcs []ExportSource) string {
 	return ""
 }
 
-func ExportView(a Host, c *ui.Context) {
-	x := a.Dialogs().export
-	th := c.Theme()
-	f := export.Format(x.format)
-	many := x.tables != nil
-	if export.NeedsFile(f) || many {
-		x.clipboard = false
-	}
-	chosen := x.chosen()
-	example := x.src // the source the file name shows for
-	if len(chosen) > 0 {
-		example = chosen[0]
-	}
-	nameProblem := x.fileNameProblem(chosen)
-	dlg := widgets.Modal(c, &x.open, widgets.DialogMedium, func() {
-		ui.Column(c).Gap(12).Children(func() {
-			widgets.DialogTitle(c, x.title).SingleLine()
-			if many {
-				exportTablesView(c, x, len(chosen))
-			}
-			ui.Form(c, func() {
-				exportFormatField(c, x)
-				exportFormatOptions(c, x, f, many)
-				if !many {
-					exportRowsField(c, x)
-				}
-				if x.all {
-					exportLimitField(c, x, f, many)
-				}
-				if !many {
-					ui.Field(c, "Output", func() {
-						ui.Checkbox(c, &x.clipboard, "Copy to the clipboard instead of a file").Disabled(export.NeedsFile(f))
-					})
-				}
-				if !x.clipboard {
-					exportFileFields(a, c, x, example, nameProblem)
-				}
-			})
-			if x.err != "" {
-				ui.Text(c, x.err).TextColor(th.Danger).Selectable()
-			}
-			exportButtons(a, c, x, len(chosen), nameProblem)
-		})
-	})
-	x.dismiss.Keep(c, dlg, &x.open, x.inputs(), x.running)
-	if !x.open && a.Dialogs().export == x {
+func ExportView(a Host) {
+	mountSlot(&a.Dialogs().export, func(x *exportState) *ui.Signal[bool] { return x.open }, func(x *exportState) {
+		exportDialogView(a, x)
+	}, func(x *exportState) {
 		if x.cancel != nil {
 			x.cancel()
 		}
-		a.Dialogs().export = nil
+	})
+}
+
+func exportDialogView(a Host, x *exportState) {
+	many := x.tables != nil
+	nameProblem := func() string {
+		chosen := x.chosenWith(true)
+		return x.fileNameProblemWith(chosen, x.clipboard.Get(), x.pattern.Get(), x.format.Get())
 	}
+	// Keep clipboard cleared whenever the chosen format requires a file or multiple tables are exported.
+	ui.Watch(x.format.Get, func(fmtStr, _ string) {
+		if (export.NeedsFile(export.Format(fmtStr)) || many) && x.clipboard.Peek() {
+			x.clipboard.Set(false)
+		}
+	})
+	widgets.Modal(x.open, widgets.DialogMedium, func() {
+		ui.Column().Style(style.Gap(12)).Children(func() {
+			widgets.DialogTitle(x.title).Style(style.SingleLine(true))
+			if many {
+				exportTablesView(x)
+			}
+			ui.Form(func() {
+				exportFormatField(x)
+				ui.DynamicOn(x.format.Get, func(fmtStr string) {
+					exportFormatOptions(x, export.Format(fmtStr), many)
+				})
+				if !many {
+					exportRowsField(x)
+				}
+				ui.Show(x.all, func() {
+					exportLimitField(x, many)
+				})
+				if !many {
+					ui.Field("Output", func() {
+						ui.Checkbox(x.clipboard, "Copy to the clipboard instead of a file").Disabled(func() bool {
+							return export.NeedsFile(export.Format(x.format.Get()))
+						})
+					})
+				}
+				ui.Show(func() bool { return !x.clipboard.Get() }, func() {
+					exportFileFields(a, x, nameProblem)
+				})
+			})
+			ui.Show(func() bool { return x.err.Get() != "" }, func() {
+				ui.Text(x.err).Style(style.TextColor(style.Palette.Danger)).Selectable()
+			})
+			exportButtons(a, x, nameProblem)
+		})
+	})
+	x.dismiss.Keep(x.open, func() any { return x.inputs() }, x.running.Peek)
 }
 
 // exportFormatField chooses the format the export writes.
-func exportFormatField(c *ui.Context, x *exportState) {
+func exportFormatField(x *exportState) {
 	formats := export.Formats()
 	labels := make([]string, len(formats))
-	label := ""
 	for i, f := range formats {
 		labels[i] = f.Label()
-		if string(f) == x.format {
-			label = labels[i]
-		}
 	}
-	ui.Field(c, "Format", func() {
-		if ui.Select(c, &label, labels).Label("Format").AutoFocus().Changed() {
-			x.format = string(formats[slices.Index(labels, label)])
-		}
+	ui.Field("Format", func() {
+		ui.Select(x.formatLabel, labels).Label("Format").AutoFocus().OnChange(func() {
+			if idx := slices.Index(labels, x.formatLabel.Peek()); idx >= 0 {
+				x.format.Set(string(formats[idx]))
+			}
+		})
 	})
 }
 
 // exportFormatOptions are the fields of the options of format f.
-func exportFormatOptions(c *ui.Context, x *exportState, f export.Format, many bool) {
+func exportFormatOptions(x *exportState, f export.Format, many bool) {
 	switch f {
 	case export.CSV:
-		ui.Field(c, "Delimiter", func() { ui.Segmented(c, &x.delim, delimiterLabels...).Label("Delimiter") })
-		ui.Field(c, "Quote", func() {
-			ui.Row(c).Gap(10).Children(func() {
-				ui.Segmented(c, &x.quote, `"`, "'").Label("Quote character")
-				ui.Checkbox(c, &x.quoteAll, "Quote every value")
+		ui.Field("Delimiter", func() {
+			ui.Segmented(x.delim, delimiterLabels...).Label("Delimiter")
+		})
+		ui.Field("Quote", func() {
+			ui.Row().Style(style.Gap(10)).Children(func() {
+				ui.Segmented(x.quote, `"`, "'").Label("Quote character")
+				ui.Checkbox(x.quoteAll, "Quote every value")
 			})
 		})
 		fallthrough
 	case export.TSV, export.Markdown:
-		ui.Field(c, "", func() { ui.Checkbox(c, &x.header, "Column names first") })
-		ui.Field(c, "NULL as", func() { ui.TextInput(c, &x.nullText).Placeholder("empty").Font(widgets.MonoFont) })
-		ui.Field(c, "", func() { ui.Checkbox(c, &x.bom, "Byte order mark, for Excel") })
+		ui.Field("", func() {
+			ui.Checkbox(x.header, "Column names first")
+		})
+		ui.Field("NULL as", func() {
+			ui.TextInput(x.nullText).Placeholder("empty").Style(style.Font(widgets.MonoFont))
+		})
+		ui.Field("", func() {
+			ui.Checkbox(x.bom, "Byte order mark, for Excel")
+		})
 		if f != export.Markdown {
-			ui.Field(c, "", func() { ui.Checkbox(c, &x.guard, "Guard against spreadsheet formulas") }).
+			ui.Field("", func() {
+				ui.Checkbox(x.guard, "Guard against spreadsheet formulas")
+			}).
 				Description("Text starting with =, +, -, @, a tab or a line break, or their full-width forms, gets a ' first, so that a spreadsheet shows it rather than runs it.")
 		}
 	case export.SQL:
 		if !many {
-			ui.Field(c, "Schema", func() { ui.TextInput(c, &x.schema).Placeholder("none").Font(widgets.MonoFont) })
-			ui.Field(c, "Table", func() { ui.TextInput(c, &x.table).Font(widgets.MonoFont) })
+			ui.Field("Schema", func() {
+				ui.TextInput(x.schema).Placeholder("none").Style(style.Font(widgets.MonoFont))
+			})
+			ui.Field("Table", func() {
+				ui.TextInput(x.table).Style(style.Font(widgets.MonoFont))
+			})
 		}
-		ui.Field(c, "Rows per INSERT", func() { ui.NumberInput(c, &x.perInsert, 1, 1000, 10) })
+		ui.Field("Rows per INSERT", func() {
+			ui.NumberInput(x.perInsert, 1, 1000, 10)
+		})
 	case export.XLSX:
 		if !many {
-			ui.Field(c, "Sheet", func() { ui.TextInput(c, &x.table) })
+			ui.Field("Sheet", func() {
+				ui.TextInput(x.table)
+			})
 		}
-		ui.Field(c, "", func() { ui.Checkbox(c, &x.header, "Column names first") })
-		ui.Field(c, "NULL as", func() { ui.TextInput(c, &x.nullText).Placeholder("an empty cell").Font(widgets.MonoFont) })
+		ui.Field("", func() {
+			ui.Checkbox(x.header, "Column names first")
+		})
+		ui.Field("NULL as", func() {
+			ui.TextInput(x.nullText).Placeholder("an empty cell").Style(style.Font(widgets.MonoFont))
+		})
 	case export.Parquet, export.DuckDBFile:
 		if !many {
-			ui.Field(c, "Table", func() { ui.TextInput(c, &x.table).Font(widgets.MonoFont) }).Description("Written through DuckDB, with the columns' types.")
+			ui.Field("Table", func() {
+				ui.TextInput(x.table).Style(style.Font(widgets.MonoFont))
+			}).Description("Written through DuckDB, with the columns' types.")
 		}
 	}
 }
 
 // exportLimitField caps the rows a statement run again is read for.
-func exportLimitField(c *ui.Context, x *exportState, f export.Format, many bool) {
-	pal := widgets.PaletteOf(c)
-	note := "Reading stops there, and the export says so."
-	if many {
-		note = "Reading each table stops there, and the export says so."
+func exportLimitField(x *exportState, many bool) {
+	note := func() string {
+		n := "Reading stops there, and the export says so."
+		if many {
+			n = "Reading each table stops there, and the export says so."
+		}
+		if export.Format(x.format.Get()) == export.XLSX {
+			n += fmt.Sprintf(" An Excel sheet holds at most %d rows below its header.", export.ExcelMaxRows)
+		}
+		return n
 	}
-	if f == export.XLSX {
-		note += fmt.Sprintf(" An Excel sheet holds at most %d rows below its header.", export.ExcelMaxRows)
-	}
-	ui.Field(c, "Limit", func() {
-		ui.Row(c).Gap(8).Children(func() {
-			ui.Checkbox(c, &x.limited, "At most")
-			ui.NumberInput(c, &x.limit, 1, 1e9, 10000).Label("Most rows").Disabled(!x.limited)
-			ui.Text(c, "rows").TextColor(pal.Muted)
+	ui.Field("Limit", func() {
+		ui.Row().Style(style.Gap(8)).Children(func() {
+			ui.Checkbox(x.limited, "At most")
+			ui.NumberInput(x.limit, 1, 1e9, 10000).Label("Most rows").Disabled(func() bool { return !x.limited.Get() })
+			ui.Text("rows").Style(style.TextColor(widgets.MutedColor()))
 		})
 	}).Description(note)
 }
 
 // exportFileFields choose the folder and the name of the files written.
-func exportFileFields(a Host, c *ui.Context, x *exportState, example ExportSource, nameProblem string) {
-	ui.Field(c, "Folder", func() {
-		ui.Row(c).Gap(6).Children(func() {
-			ui.TextInput(c, &x.folder).Grow(1).Font(widgets.MonoFont).FontSize(widgets.TextBody)
-			if ui.Button(c, "Choose…").Clicked() {
+func exportFileFields(a Host, x *exportState, nameProblem func() string) {
+	ui.Field("Folder", func() {
+		ui.Row().Style(style.Gap(6)).Children(func() {
+			ui.TextInput(x.folder).Style(style.Grow(1), style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody))
+			ui.Button("Choose…").OnClick(func() {
 				opts := mygo.OpenDialogOptions{Title: "Export to", Directory: true, CreateDirectories: true}
-				widgets.ChoosePath(host.FileDialog(a), opts, func(path string) { x.folder = path })
-			}
+				widgets.ChoosePath(host.FileDialog(a), opts, func(path string) { x.folder.Set(path) })
+			})
 		})
 	})
-	ui.Field(c, "File name", func() {
-		ui.TextInput(c, &x.pattern).Font(widgets.MonoFont).FontSize(widgets.TextBody)
-	}).Description(x.pathOf(example.Name) + "   (${table}, ${connection}, ${timestamp}, ${date})").Error(nameProblem)
-	ui.Field(c, "", func() { ui.Checkbox(c, &x.openFolder, "Show the file when done") })
+	ui.Field("File name", func() {
+		ui.TextInput(x.pattern).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody))
+	}).Description(func() string {
+		example := x.src
+		if chosen := x.chosenWith(true); len(chosen) > 0 {
+			example = chosen[0]
+		}
+		return x.pathOfTracked(example.Name) + "   (${table}, ${connection}, ${timestamp}, ${date})"
+	}).Error(nameProblem)
+	ui.Field("", func() {
+		ui.Checkbox(x.openFolder, "Show the file when done")
+	})
 }
 
 // exportButtons are the dialog's progress, Cancel and Export.
-func exportButtons(a Host, c *ui.Context, x *exportState, chosen int, nameProblem string) {
-	pal := widgets.PaletteOf(c)
+func exportButtons(a Host, x *exportState, nameProblem func() string) {
+	c := ui.Current()
 	many := x.tables != nil
-	ui.Row(c).Gap(8).Children(func() {
-		if x.running {
-			progress := widgets.Count(x.written.Load(), "row") + " written…"
-			if many {
-				progress = fmt.Sprintf("Table %d of %d · ", x.current.Load()+1, chosen) + progress
-			}
-			ui.Text(c, progress).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			c.After(200 * time.Millisecond)
+	var cancelPoll func()
+	stopPoll := func() {
+		if cancelPoll != nil {
+			cancelPoll()
+			cancelPoll = nil
 		}
-		ui.Spacer(c)
-		if ui.Button(c, "Cancel").Clicked() {
-			if x.running && x.cancel != nil {
+	}
+	ui.OnCleanup(stopPoll)
+	ui.Watch(x.running.Get, func(on, _ bool) {
+		stopPoll()
+		if !on {
+			return
+		}
+		var tick func()
+		tick = func() {
+			if !x.running.Peek() {
+				return
+			}
+			chosen := len(x.chosen())
+			p := widgets.Count(x.written.Load(), "row") + " written…"
+			if many {
+				p = fmt.Sprintf("Table %d of %d · ", x.current.Load()+1, chosen) + p
+			}
+			x.progress.Set(p)
+			cancelPoll = c.After(200*time.Millisecond, tick)
+		}
+		tick()
+	})
+	ui.Row().Style(style.Gap(8)).Children(func() {
+		ui.Show(x.running, func() {
+			ui.Text(x.progress).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+		})
+		ui.Spacer()
+		ui.Button("Cancel").OnClick(func() {
+			if x.running.Peek() && x.cancel != nil {
 				x.cancel()
 			} else {
-				x.open = false
+				x.dismiss.AllowClose()
+				x.open.Set(false)
 			}
+		})
+		why := func() string {
+			chosen := len(x.chosenWith(true))
+			return cmp.Or(
+				widgets.When(x.running.Get(), "The export is running"),
+				widgets.When(chosen == 0, "Choose what to export first"),
+				nameProblem(),
+				widgets.When(!x.all.Get() && x.src.RowsRead == nil, "The rows read are no longer kept: export every row"),
+			)
 		}
-		why := cmp.Or(widgets.When(x.running, "The export is running"), widgets.When(chosen == 0, "Choose what to export first"), nameProblem,
-			widgets.When(!x.all && x.src.RowsRead == nil, "The rows read are no longer kept: export every row"))
-		if widgets.ActivatedUnless(c, ui.PrimaryButton(c, "Export"), why) {
+		widgets.OnConfirmUnless(ui.PrimaryButton("Export"), why, func() {
 			runExport(a, x)
-		}
+		})
 	})
 }
 
 // exportTablesView chooses the tables to export.
-func exportTablesView(c *ui.Context, x *exportState, chosen int) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	filter := strings.ToLower(strings.TrimSpace(x.filter))
-	var shown []int
-	for i, t := range x.tables {
-		if filter == "" || strings.Contains(strings.ToLower(t.src.Name), filter) {
-			shown = append(shown, i)
+func exportTablesView(x *exportState) {
+	shown := func(track bool) []int {
+		raw := x.filter.Peek()
+		if track {
+			raw = x.filter.Get()
 		}
+		filter := strings.ToLower(strings.TrimSpace(raw))
+		var out []int
+		for i, t := range x.tables {
+			if filter == "" || strings.Contains(strings.ToLower(t.src.Name), filter) {
+				out = append(out, i)
+			}
+		}
+		return out
 	}
-	ui.Row(c).Gap(8).Children(func() {
-		widgets.SearchBox(c, &x.filter, "Filter tables", 0).Grow(1)
-		if widgets.Clicked(ui.Button(c, "All"), widgets.When(x.running, "The export is running")) {
-			for _, i := range shown {
-				x.tables[i].chosen = true
+	ui.Row().Style(style.Gap(8)).Children(func() {
+		widgets.SearchBox(x.filter, "Filter tables", 0).Style(style.Grow(1))
+		whyRunning := func() string { return widgets.When(x.running.Get(), "The export is running") }
+		widgets.OnClick(ui.Button("All"), whyRunning, func() {
+			for _, i := range shown(false) {
+				x.tables[i].chosen.Set(true)
 			}
-		}
-		if widgets.Clicked(ui.Button(c, "None"), widgets.When(x.running, "The export is running")) {
-			for _, i := range shown {
-				x.tables[i].chosen = false
-			}
-		}
-	})
-	ui.Scroll(c).Height(180).Border(1, th.Border).Radius(widgets.RadiusMedium).Children(func() {
-		ui.Column(c).Padding(4).Children(func() {
-			for _, i := range shown {
-				t := &x.tables[i]
-				ui.Checkbox(c.Key(fmt.Sprint("table-", i)), &t.chosen, t.src.Name).Disabled(x.running).Padding(3, 6)
+		})
+		widgets.OnClick(ui.Button("None"), whyRunning, func() {
+			for _, i := range shown(false) {
+				x.tables[i].chosen.Set(false)
 			}
 		})
 	})
-	ui.Text(c, fmt.Sprintf("%d of %d chosen, each to a file of its own", chosen, len(x.tables))).FontSize(widgets.TextSmall).TextColor(pal.Muted)
+	ui.ScrollView().Style(style.Height(180), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium)).Children(func() {
+		ui.Column().Style(style.Padding(4)).Children(func() {
+			ui.Dynamic(func() {
+				for _, i := range shown(true) {
+					t := &x.tables[i]
+					ui.Checkbox(t.chosen, t.src.Name).Key(fmt.Sprint("table-", i)).Disabled(x.running).Style(style.Padding(3, 6))
+				}
+			})
+		})
+	})
+	ui.Text(func() string {
+		return fmt.Sprintf("%d of %d chosen, each to a file of its own", len(x.chosenWith(true)), len(x.tables))
+	}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 }
 
 // exportRowsField chooses between running the statement again and the
 // rows read.
-func exportRowsField(c *ui.Context, x *exportState) {
-	pal := widgets.PaletteOf(c)
-	ui.Field(c, "Rows", func() {
-		ui.Column(c).Gap(4).Children(func() {
+func exportRowsField(x *exportState) {
+	ui.Field("Rows", func() {
+		ui.Column().Style(style.Gap(4)).Children(func() {
 			where := "on a session of its own"
 			if x.src.OnSession != nil {
 				where = "on the editor's session, which sees what the rows shown saw"
 			}
-			ui.Radio(c, &x.all, true, "Run the statement again, "+where).Disabled(x.rerun != "")
+			ui.Radio(x.all, true, "Run the statement again, "+where).Disabled(x.rerun != "")
 			if x.src.RowsRead != nil {
-				ui.Radio(c, &x.all, false, fmt.Sprintf("The %d rows read", x.src.Read))
+				ui.Radio(x.all, false, fmt.Sprintf("The %d rows read", x.src.Read))
 			}
 			if x.rerun != "" {
-				ui.Text(c, x.rerun).FontSize(widgets.TextSmall).TextColor(pal.Muted)
+				ui.Text(x.rerun).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			}
 		})
 	})

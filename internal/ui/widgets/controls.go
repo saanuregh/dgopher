@@ -1,85 +1,133 @@
 package widgets
 
 import (
+	"sync"
 	"time"
 
 	"dgopher/internal/keymap"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
+// baseTips records the static tooltip set by ToolButton/IconButton so
+// Unavailable and OnClick restore it whenever the control becomes available.
+var (
+	baseTipsMu sync.Mutex
+	baseTips   = map[ui.Element]string{}
+)
+
+func recordBaseTip(b ui.Element, tip string) {
+	if tip == "" {
+		return
+	}
+	baseTipsMu.Lock()
+	baseTips[b] = tip
+	baseTipsMu.Unlock()
+	ui.OnCleanup(func() {
+		baseTipsMu.Lock()
+		delete(baseTips, b)
+		baseTipsMu.Unlock()
+	})
+}
+
+func baseTipOf(b ui.Element) string {
+	baseTipsMu.Lock()
+	tip := baseTips[b]
+	baseTipsMu.Unlock()
+	return tip
+}
+
 // SearchBox is a search field with a placeholder of its own; Escape
 // clears it. It is width wide, or grows for 0. It returns the text input.
-func SearchBox(c *ui.Context, query *string, placeholder string, width float32) ui.Element {
-	t := c.Theme()
-	pal := PaletteOf(c)
-	var in ui.Element
-	box := ui.Row(c).Gap(6).Padding(4, 8).Radius(t.Radius).Border(1, t.Border).Background(t.Background)
+func SearchBox(query *ui.Signal[string], placeholder string, width float32) *ui.TextInputElement {
+	c := ui.Current()
+	var in *ui.TextInputElement
+	sizeAttr := s.Grow(1)
 	if width > 0 {
-		box.Width(width)
-	} else {
-		box.Grow(1)
+		sizeAttr = s.Width(width)
 	}
+	box := ui.Row().Style(
+		s.Gap(6), s.Padding(4, 8),
+		s.Radius(func() float32 { return c.Theme().Radius }),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.Background(s.Palette.Background),
+		s.FocusWithin(s.BorderColor(s.Palette.Accent)),
+		sizeAttr,
+	)
 	box.Children(func() {
-		ui.Icon(c, IconSearch).FontSize(IconSmall).TextColor(pal.Muted)
-		in = ui.TextInputBase(c, query).Placeholder(placeholder).Grow(1).FontSize(TextBody).Label(placeholder)
-		if *query != "" && in.Shortcut(0, ui.KeyEscape) {
-			*query = ""
-		}
+		ui.Icon(IconSearch).Style(s.FontSize(IconSmall), s.TextColor(MutedColor()))
+		in = ui.TextInputBase(query).Placeholder(placeholder)
+		in.Style(s.Grow(1), s.FontSize(TextBody)).Label(placeholder)
+		in.OnKey(func(ev ui.KeyEvent) bool {
+			if ev.Key == ui.KeyEscape && ev.Mods == 0 && query.Peek() != "" {
+				query.Set("")
+				return true
+			}
+			return false
+		})
 	})
-	if in.Focused() {
-		box.Border(1, t.Accent)
-	}
 	return in
 }
 
-// ListKeys lets the search box in steer a list of n rows: Down and Up move
-// *sel by one, PageDown and PageUp by page rows when page > 0, and the list
-// scrolls to it. It reports whether Enter was pressed.
-func ListKeys(in ui.Element, sel *int, n int, list *ui.ListState, page int) (submitted bool) {
-	step := 0
-	switch {
-	case in.Shortcut(0, ui.KeyDown):
-		step = 1
-	case in.Shortcut(0, ui.KeyUp):
-		step = -1
-	case page > 0 && in.Shortcut(0, ui.KeyPageDown):
-		step = page
-	case page > 0 && in.Shortcut(0, ui.KeyPageUp):
-		step = -page
-	case in.Submitted():
-		return true
+// ListKeys lets the search box in steer a list of count() rows: Down and Up
+// move sel by one, PageDown and PageUp by page rows when page > 0, scrollTo
+// (when non-nil) scrolls the list to it, and Enter runs onSubmit.
+func ListKeys(in *ui.TextInputElement, sel *ui.Signal[int], count func() int, scrollTo func(int), page int, onSubmit func()) {
+	move := func(step int) {
+		n := count()
+		if n <= 0 {
+			return
+		}
+		next := max(0, min(sel.Peek()+step, n-1))
+		sel.Set(next)
+		if scrollTo != nil {
+			scrollTo(next)
+		}
 	}
-	if step != 0 && n > 0 {
-		*sel = max(0, min(*sel+step, n-1))
-		list.ScrollIntoView(*sel)
+	in.OnShortcut(0, ui.KeyDown, func() { move(1) })
+	in.OnShortcut(0, ui.KeyUp, func() { move(-1) })
+	if page > 0 {
+		in.OnShortcut(0, ui.KeyPageDown, func() { move(page) })
+		in.OnShortcut(0, ui.KeyPageUp, func() { move(-page) })
 	}
-	return false
+	if onSubmit != nil {
+		in.OnSubmit(onSubmit)
+	}
 }
 
 // Pill is a small tab of the results.
-func Pill(c *ui.Context, label string, on bool) ui.Element {
-	return IconPill(c, nil, label, on)
+func Pill[V BoolValue](label string, on V) ui.Element {
+	return IconPill(nil, label, on)
 }
 
 // IconPill is a Pill with an icon after its label, none for nil.
-func IconPill(c *ui.Context, ic *ui.SVG, label string, on bool) ui.Element {
-	t := c.Theme()
-	b := ui.ButtonBase(c).Padding(3, 10).Radius(RadiusMedium).Label(label)
-	if on {
-		b.Background(t.Surface)
-	} else if b.Hovered() {
-		b.Background(PaletteOf(c).Hover)
-	}
-	b.Children(func() {
-		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			// The weight stays as another comes in front, so no pill moves.
-			txt := ui.Text(c, label).FontSize(TextSmall).FontWeight(500)
-			if !on {
-				txt.TextColor(PaletteOf(c).Muted)
+func IconPill[V BoolValue](ic *ui.SVG, label string, on V) ui.Element {
+	c := ui.Current()
+	isOn := readBool(on)
+	b := ui.ButtonBase().Style(
+		s.Padding(3, 10), s.Radius(RadiusMedium),
+		s.Dynamic(func() s.Attr {
+			if isOn() {
+				return s.Background(s.Palette.Surface)
 			}
+			return s.Hover(s.Background(PaletteFor(c).Hover))
+		}),
+	).Label(label)
+	b.Children(func() {
+		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+			// The weight stays as another comes in front, so no pill moves.
+			ui.Text(label).Style(
+				s.FontSize(TextSmall), s.FontWeight(500),
+				s.TextColor(func() s.Color {
+					if !isOn() {
+						return PaletteFor(c).Muted
+					}
+					return s.Palette.Text
+				}),
+			)
 			if ic != nil {
-				ui.Icon(c, ic).FontSize(IconSmall).TextColor(PaletteOf(c).Muted)
+				ui.Icon(ic).Style(s.FontSize(IconSmall), s.TextColor(MutedColor()))
 			}
 		})
 	})
@@ -90,37 +138,54 @@ func IconPill(c *ui.Context, ic *ui.SVG, label string, on bool) ui.Element {
 // A button whose label changes, as Run to Stop, changes in place: the
 // label and icon slide to the new ones, and the button eases to its new
 // width, rather than one button popping in for another.
-func ToolButton(c *ui.Context, ic *ui.SVG, label, tip string) ui.Element {
-	return toolButton(c, ic, label, "", tip, nil)
+func ToolButton(ic *ui.SVG, label, tip string) ui.Element {
+	return toolButton(ic, label, nil, tip, nil)
 }
 
 // LeadToolButton is the ToolButton of the toolbar's main action, as Run:
 // its icon in tint, its label a little heavier, the first the eye finds.
-func LeadToolButton(c *ui.Context, ic *ui.SVG, label, tip string, tint ui.Color) ui.Element {
-	return toolButton(c, ic, label, "", tip, &tint)
+func LeadToolButton(ic *ui.SVG, label, tip string, tint s.Color) ui.Element {
+	return toolButton(ic, label, nil, tip, &tint)
 }
 
 // TimedToolButton is LeadToolButton with how long its work has run since
 // since after its label, as a clock: Stop, of a run. The time is not part
 // of its name, which a screen reader would else hear change each second.
-func TimedToolButton(c *ui.Context, ic *ui.SVG, label, tip string, tint ui.Color, since time.Time) ui.Element {
-	ran := time.Since(since)
-	c.After(time.Second - ran%time.Second)
-	return toolButton(c, ic, label, Clock(ran), tip, &tint)
+func TimedToolButton(ic *ui.SVG, label, tip string, tint s.Color, since time.Time) ui.Element {
+	c := ui.Current()
+	elapsed := func() time.Duration { return max(0, c.Now().Sub(since)) }
+	ran := elapsed()
+	note := ui.NewSignal(Clock(ran))
+	var cancel func()
+	var tick func()
+	tick = func() {
+		d := elapsed()
+		note.Set(Clock(d))
+		cancel = c.After(time.Second-d%time.Second, tick)
+	}
+	cancel = c.After(time.Second-ran%time.Second, tick)
+	ui.OnCleanup(func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+	})
+	return toolButton(ic, label, note, tip, &tint)
 }
 
-func toolButton(c *ui.Context, ic *ui.SVG, label, note, tip string, tint *ui.Color) ui.Element {
-	b := ui.Button(c, "").Label(label).Tooltip(tip).Transition(morph)
+func toolButton(ic *ui.SVG, label string, note *ui.Signal[string], tip string, tint *s.Color) ui.Element {
+	b := ui.Button("").Label(label).Tooltip(tip).Style(ui.Animate(morph))
+	recordBaseTip(b, tip)
 	b.Children(func() {
-		ui.Row(c).Gap(5).Children(func() {
-			icon := ui.Icon(c, ic).FontSize(IconMedium).ContentTransition(ui.ContentTransition{})
-			txt := ui.Text(c, label).FontSize(TextBody).ContentTransition(ui.ContentTransition{})
+		ui.Row().Style(s.Gap(5)).Children(func() {
+			icon := ui.Icon(ic).Style(s.FontSize(IconMedium)).ContentTransition(ui.ContentTransition{})
+			txt := ui.Text(label).Style(s.FontSize(TextBody)).ContentTransition(ui.ContentTransition{})
 			if tint != nil {
-				icon.TextColor(*tint)
-				txt.FontWeight(600)
+				icon.Style(s.TextColor(*tint))
+				txt.Style(s.FontWeight(600))
 			}
-			if note != "" {
-				ui.Text(c, note).FontSize(TextSmall).FontFeatures("tnum").TextColor(PaletteOf(c).Muted)
+			if note != nil {
+				ui.Text(note).Style(s.FontSize(TextSmall), s.FontFeatures("tnum"), s.TextColor(MutedColor()))
 			}
 		})
 	})
@@ -129,17 +194,19 @@ func toolButton(c *ui.Context, ic *ui.SVG, label, note, tip string, tint *ui.Col
 
 // MorphButton is ui.Button whose label changes in place, as Cancel to
 // Close: the text slides to the new one and the button eases to its width.
-func MorphButton(c *ui.Context, label string) ui.Element {
-	return morphLabel(c, ui.Button(c, "").Label(label), label)
+func MorphButton[V ui.StringValue](label V) ui.Element {
+	return morphLabel(ui.Button("").Label(label), label)
 }
 
 // MorphPrimaryButton is ui.PrimaryButton as MorphButton is ui.Button.
-func MorphPrimaryButton(c *ui.Context, label string) ui.Element {
-	return morphLabel(c, ui.PrimaryButton(c, "").Label(label), label)
+func MorphPrimaryButton[V ui.StringValue](label V) ui.Element {
+	return morphLabel(ui.PrimaryButton("").Label(label), label)
 }
 
-func morphLabel(c *ui.Context, b ui.Element, label string) ui.Element {
-	b.Transition(morph).Children(func() { ui.Text(c, label).SingleLine().ContentTransition(ui.ContentTransition{}) })
+func morphLabel[V ui.StringValue](b ui.Element, label V) ui.Element {
+	b.Style(ui.Animate(morph)).Children(func() {
+		ui.Text(label).Style(s.SingleLine(true)).ContentTransition(ui.ContentTransition{})
+	})
 	return b
 }
 
@@ -147,124 +214,181 @@ func morphLabel(c *ui.Context, b ui.Element, label string) ui.Element {
 // while the job runs it reads Cancel and stops it; otherwise it closes the
 // dialog, reading Cancel before the job and Close once done. It morphs
 // between them.
-func DismissButton(c *ui.Context, running, done bool, stop, close func()) {
-	label := "Cancel"
-	if done && !running {
-		label = "Close"
+func DismissButton[R, D BoolValue](running R, done D, stop, close func()) ui.Element {
+	isRunning, isDone := readBool(running), readBool(done)
+	label := func() string {
+		if isDone() && !isRunning() {
+			return "Close"
+		}
+		return "Cancel"
 	}
-	if !MorphButton(c.Key("dismiss"), label).Clicked() {
-		return
-	}
-	switch {
-	case !running:
-		close()
-	case stop != nil:
-		stop()
-	}
+	return MorphButton(label).OnClick(func() {
+		switch {
+		case !ui.Untrack(isRunning):
+			if close != nil {
+				close()
+			}
+		case stop != nil:
+			stop()
+		}
+	})
 }
 
+var morphAnim = ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}
+
 // morph eases a button to its new width as its label changes.
-var morph = ui.ElementTransition{Size: true, Duration: 160 * time.Millisecond}
+var morph = &ui.Transition{Size: true, Animation: morphAnim}
+
+var appearStyle = s.Of(
+	ui.Animate(&ui.Transition{Size: true, Opacity: true, Pose: true, Animation: morphAnim}),
+	s.Enter(s.Opacity(0), s.Scale(0.9), s.Collapse(true)),
+	s.Exit(s.Opacity(0), s.Scale(0.9), s.Collapse(true)),
+)
+
+var appearBarStyle = s.Of(
+	ui.Animate(&ui.Transition{Opacity: true, Animation: morphAnim}),
+	s.Enter(s.Opacity(0), s.Collapse(true)),
+	s.Exit(s.Opacity(0), s.Collapse(true)),
+)
 
 // Appear has an element that comes and goes, as a Stop shown while work
 // lasts, fade and grow in and fade out, its room opening and closing
 // rather than pushing its neighbours at once; while there, it eases to a
 // new width as its content changes, as a morphing button does. For one as
 // wide as what holds it, as a bar, AppearBar.
-func Appear(e ui.Element) ui.Element {
-	return e.Transition(ui.ElementTransition{Size: true, Enter: appearing, Exit: appearing, Duration: morph.Duration})
-}
+func Appear(e ui.Element) ui.Element { return e.Style(appearStyle) }
 
 // AppearBar is Appear for an element as wide as what holds it, as a bar:
 // it does not ease its width, which would trail behind its parent's as a
 // panel opens or a splitter moves.
-func AppearBar(e ui.Element) ui.Element {
-	return e.Transition(ui.ElementTransition{Enter: barAppearing, Exit: barAppearing, Duration: morph.Duration})
-}
-
-// barAppearing is appearing without the scale, which would zoom a bar as
-// wide as the window.
-var barAppearing = &ui.Motion{Opacity: 0, Collapse: true}
-
-// appearing is how what Appear has comes and goes.
-var appearing = &ui.Motion{Opacity: 0, Scale: 0.9, Collapse: true}
+func AppearBar(e ui.Element) ui.Element { return e.Style(appearBarStyle) }
 
 // IconButton is a borderless button showing an icon, muted until pointed
 // at, so that the chrome stays behind the work.
-func IconButton(c *ui.Context, ic *ui.SVG, label string) ui.Element {
-	return iconButton(c, ic, label, label, false)
+func IconButton(ic *ui.SVG, label string) ui.Element {
+	return iconButton(ic, label, label, false)
 }
 
 // ToggleIconButton is an IconButton that shows whether what it switches
 // is on.
-func ToggleIconButton(c *ui.Context, ic *ui.SVG, label string, on bool) ui.Element {
-	return iconButton(c, ic, label, label, on)
+func ToggleIconButton[V BoolValue](ic *ui.SVG, label string, on V) ui.Element {
+	return iconButton(ic, label, label, on)
 }
 
 // ToggleIconButtonTip is ToggleIconButton whose tooltip says tip, where
 // label names it for assistive technology, as an action said in full.
-func ToggleIconButtonTip(c *ui.Context, ic *ui.SVG, label, tip string, on bool) ui.Element {
-	return iconButton(c, ic, label, tip, on)
+func ToggleIconButtonTip[V BoolValue](ic *ui.SVG, label, tip string, on V) ui.Element {
+	return iconButton(ic, label, tip, on)
 }
 
-func iconButton(c *ui.Context, ic *ui.SVG, label, tip string, on bool) ui.Element {
-	t := c.Theme()
-	b := ui.ButtonBase(c).Label(label).Tooltip(tip).Padding(4).Radius(RadiusMedium)
-	col := PaletteOf(c).Muted
-	switch {
-	case on:
-		b.Background(TintNotice(t.Accent))
-		col = t.Accent
-	case b.Hovered():
-		b.Background(PaletteOf(c).Hover)
-		col = t.Text
-	}
-	b.Children(func() { ui.Icon(c, ic).FontSize(IconMedium).TextColor(col) })
+func iconButton[V BoolValue](ic *ui.SVG, label, tip string, on V) ui.Element {
+	c := ui.Current()
+	isOn := readBool(on)
+	b := ui.ButtonBase().Label(label).Tooltip(tip).Style(
+		s.Padding(4), s.Radius(RadiusMedium),
+		s.Dynamic(func() s.Attr {
+			if isOn() {
+				return s.Of(s.Background(TintNotice(s.Palette.Accent)), s.TextColor(s.Palette.Accent))
+			}
+			return s.Of(s.TextColor(PaletteFor(c).Muted), s.Hover(s.Background(PaletteFor(c).Hover), s.TextColor(s.Palette.Text)))
+		}),
+	)
+	recordBaseTip(b, tip)
+	b.Children(func() {
+		ui.Icon(ic).Style(s.FontSize(IconMedium))
+	})
 	return b
 }
 
 // StatusButton is a small bordered button of a status bar, about as tall
 // as its text.
-func StatusButton(c *ui.Context, label string) ui.Element {
-	t := c.Theme()
-	b := ui.ButtonBase(c).Label(label).Padding(1, 8).Radius(t.Radius).Border(1, t.Border).Transition(morph)
-	if b.Hovered() {
-		b.Background(PaletteOf(c).Hover)
-	}
-	b.Children(func() { ui.Text(c, label).FontSize(TextSmall).ContentTransition(ui.ContentTransition{}) })
+func StatusButton[V ui.StringValue](label V) ui.Element {
+	c := ui.Current()
+	b := ui.ButtonBase().Label(label).Style(
+		s.Padding(1, 8),
+		s.Radius(func() float32 { return c.Theme().Radius }),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		ui.Animate(morph),
+		hoverBg(),
+	)
+	b.Children(func() { ui.Text(label).Style(s.FontSize(TextSmall)).ContentTransition(ui.ContentTransition{}) })
 	return b
 }
 
 // StatusPrimaryButton is StatusButton filled with the accent: a status
 // bar's main action.
-func StatusPrimaryButton(c *ui.Context, label string) ui.Element {
-	t := c.Theme()
-	b := ui.ButtonBase(c).Label(label).Padding(1, 8).Radius(t.Radius).Border(1, t.Accent).Background(t.Accent)
-	if b.Hovered() {
-		b.Background(t.AccentHover).Border(1, t.AccentHover)
-	}
-	b.Children(func() { ui.Text(c, label).FontSize(TextSmall).FontWeight(500).TextColor(t.AccentText) })
+func StatusPrimaryButton[V ui.StringValue](label V) ui.Element {
+	c := ui.Current()
+	b := ui.ButtonBase().Label(label).Style(
+		s.Padding(1, 8),
+		s.Radius(func() float32 { return c.Theme().Radius }),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Accent),
+		s.Background(s.Palette.Accent),
+		s.Hover(s.Background(s.Palette.AccentHover), s.BorderColor(s.Palette.AccentHover)),
+	)
+	b.Children(func() {
+		ui.Text(label).Style(s.FontSize(TextSmall), s.FontWeight(500), s.TextColor(s.Palette.AccentText))
+	})
 	return b
 }
 
 // DangerButton is the main button of what destroys data or trusts a
 // server: red, its label bold; unavailable while why is not "", as
 // Unavailable has it, and its clicks then for the caller to ignore.
-func DangerButton(c *ui.Context, label, why string) ui.Element {
-	b := ui.ButtonBase(c).Padding(6, 14).Radius(c.Theme().Radius).Label(label).Background(c.Theme().Danger)
-	b.Children(func() { ui.Text(c, label).TextColor(OnDanger(c.Theme())).Bold() })
+func DangerButton[V ui.StringValue](label string, why V) ui.Element {
+	c := ui.Current()
+	b := ui.ButtonBase().Style(
+		s.Padding(6, 14),
+		s.Radius(func() float32 { return c.Theme().Radius }),
+		s.Background(s.Palette.Danger),
+	).Label(label)
+	b.Children(func() {
+		ui.Text(label).Style(
+			s.TextColor(func() s.Color { return OnDanger(c.Theme()) }),
+			s.FontWeight(s.Bold),
+		)
+	})
 	return Unavailable(b, why)
 }
 
 // Unavailable marks b unavailable while why is not "", with why as its
-// tooltip. Unlike Disabled, it keeps b focusable, so the keyboard reaches
+// tooltip and restoring any built-in tooltip from ToolButton/IconButton when
+// available. Unlike Disabled, it keeps b focusable, so the keyboard reaches
 // the tooltip, and assistive technology reads b as unavailable
 // (AccessDisabled, aria-disabled); it dims as Disabled does. b still
-// reports its clicks, which the caller ignores while why is not "".
-func Unavailable(b ui.Element, why string) ui.Element {
-	if why != "" {
-		b.AccessDisabled(true).Opacity(0.5).Tooltip(why)
+// delivers clicks, which OnClick or the caller ignores while why is not "".
+func Unavailable[V ui.StringValue](b ui.Element, why V) ui.Element {
+	return UnavailableTip(b, baseTipOf(b), why)
+}
+
+// UnavailableTip is Unavailable with an explicit fallback tooltip shown while
+// why is "", binding a single Tooltip effect so why and tip never compete.
+func UnavailableTip[T, W ui.StringValue](b ui.Element, tip T, why W) ui.Element {
+	getTip, dynTip := stringReader(tip)
+	getWhy, dynWhy := stringReader(why)
+	if !dynWhy {
+		if w := getWhy(); w != "" {
+			b.AccessDisabled(true).Style(ui.LiveOpacity(0.5)).Tooltip(w)
+		} else if dynTip {
+			b.Tooltip(getTip)
+		} else if t := getTip(); t != "" && t != baseTipOf(b) {
+			b.Tooltip(t)
+		}
+		return b
 	}
+	b.AccessDisabled(func() bool { return getWhy() != "" }).
+		Style(ui.LiveOpacity(func() float32 {
+			if getWhy() != "" {
+				return 0.5
+			}
+			return 1
+		})).
+		Tooltip(func() string {
+			if w := getWhy(); w != "" {
+				return w
+			}
+			return getTip()
+		})
 	return b
 }
 
@@ -274,7 +398,7 @@ func Unavailable(b ui.Element, why string) ui.Element {
 type NameDrag struct{ Text string }
 
 // When is why while cond holds, and "" otherwise: a reason a control is
-// unavailable, for Unavailable and Clicked. Several are tried in turn
+// unavailable, for Unavailable and OnClick. Several are tried in turn
 // with cmp.Or, the first that holds given.
 func When(cond bool, why string) string {
 	if cond {
@@ -292,10 +416,24 @@ func WhyNot(err error) string {
 	return FirstLine(err.Error())
 }
 
-// Clicked reports a click on b while it is available: why says why it
-// is not, as Unavailable shows it, and is "" while it is.
-func Clicked(b ui.Element, why string) bool {
-	return Unavailable(b, why).Clicked() && why == ""
+// OnClick marks b unavailable while why is non-empty (as Unavailable does)
+// and runs fn when b is clicked while available.
+func OnClick[V ui.StringValue](b ui.Element, why V, fn func()) ui.Element {
+	return OnClickTip(b, baseTipOf(b), why, fn)
+}
+
+// OnClickTip is OnClick with an explicit fallback tooltip shown while why is "".
+func OnClickTip[T, W ui.StringValue](b ui.Element, tip T, why W, fn func()) ui.Element {
+	getWhy, _ := stringReader(why)
+	UnavailableTip(b, tip, why)
+	return b.OnClick(func() {
+		if ui.Untrack(getWhy) != "" {
+			return
+		}
+		if fn != nil {
+			fn()
+		}
+	})
 }
 
 // MenuItem disables it with why as its tooltip while why is not "".
@@ -306,52 +444,66 @@ func MenuItem(it *ui.MenuItem, why string) *ui.MenuItem {
 	return it
 }
 
-// ActivatedUnless is Activated of a dialog's main button that is
-// unavailable while why is not "", with why as its tooltip.
-func ActivatedUnless(c *ui.Context, b ui.Element, why string) bool {
-	return Activated(c, Unavailable(b, why)) && why == ""
+// OnConfirm wires a dialog's main button b so clicking it, or pressing
+// keymap.ConfirmDialog while the dialog is open, runs fn.
+func OnConfirm(b ui.Element, fn func()) ui.Element {
+	b.OnClick(fn)
+	keymap.On(keymap.ConfirmDialog, fn)
+	return b
 }
 
-// Activated reports whether a dialog's main button was clicked, or the
-// key that does what a dialog is for was pressed in it, the button
-// enabled.
-func Activated(c *ui.Context, b ui.Element) bool {
-	return b.Clicked() || !b.IsDisabled() && keymap.Pressed(c, keymap.ConfirmDialog)
+// OnConfirmUnless marks b unavailable while why is non-empty (as
+// Unavailable does) and runs fn when b is clicked or keymap.ConfirmDialog
+// is pressed while available.
+func OnConfirmUnless[V ui.StringValue](b ui.Element, why V, fn func()) ui.Element {
+	getWhy, _ := stringReader(why)
+	OnClick(b, why, fn)
+	keymap.OnWhen(keymap.ConfirmDialog, func() bool { return ui.Untrack(getWhy) == "" }, func() {
+		if fn != nil {
+			fn()
+		}
+	})
+	return b
+}
+
+// ConfirmButton is a dialog's primary button wired with OnConfirmUnless.
+func ConfirmButton[V ui.StringValue](label string, why V, fn func()) ui.Element {
+	return OnConfirmUnless(ui.PrimaryButton(label), why, fn)
 }
 
 // DialogFooter draws a dialog's Cancel and main buttons at its end;
-// Cancel sets *open false. It reports whether the main button was
-// activated, or submit is set.
-func DialogFooter(c *ui.Context, open *bool, action string, submit bool) bool {
-	activated := false
-	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-		if ui.Button(c, "Cancel").Clicked() {
-			*open = false
-		}
-		activated = Activated(c, ui.PrimaryButton(c, action)) || submit
+// Cancel sets open false, and clicking the main button or pressing
+// keymap.ConfirmDialog runs onConfirm.
+func DialogFooter(open *ui.Signal[bool], action string, onConfirm func()) {
+	ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+		ui.Button("Cancel").OnClick(func() {
+			open.Set(false)
+		})
+		OnConfirm(ui.PrimaryButton(action), onConfirm)
 	})
-	return activated
 }
 
 // Keycap shows a shortcut as the keys it is pressed with, as a key's cap.
-func Keycap(c *ui.Context, keys string) ui.Element {
-	pal := PaletteOf(c)
-	return ui.Text(c, KeyLabel(keys)).Font(MonoFont).FontSize(TextMeta).TextColor(pal.Muted).SingleLine().Shrink(0).
-		Padding(1, 5).Radius(RadiusSmall).Background(pal.Hover).Border(1, c.Theme().Border)
+func Keycap(keys string) ui.Element {
+	return ui.Text(KeyLabel(keys)).Style(
+		s.Font(MonoFont), s.FontSize(TextMeta), s.TextColor(MutedColor()),
+		s.SingleLine(true), s.NoShrink(true),
+		s.Padding(1, 5), s.Radius(RadiusSmall),
+		s.Background(HoverColor()), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+	)
 }
 
 // Bar is the row of a view's tools, as the editor's along its top: tools
 // without a face until pointed at, text the size of their labels, and a
 // line under it, so that every view's bar is as tall and reads alike.
 // Titles and notes in it take its size unless they set their own.
-func Bar(c *ui.Context, label string, fn func()) ui.Element {
-	return ui.Toolbar(c, fn).Label(label).Padding(PadToolbarY, PadToolbarX).FontSize(TextBody).
-		BorderWidth(0, 0, 1, 0).BorderColor(c.Theme().Border)
+func Bar(label string, fn func()) ui.Element {
+	return ui.Toolbar(fn).Label(label).Style(s.Padding(PadToolbarY, PadToolbarX), s.FontSize(TextBody), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0))
 }
 
 // BarTitle is the start of a Bar: what the view shows, its icon, name and
 // notes, apart from one another as words are, where the bar's tools sit
 // closer.
-func BarTitle(c *ui.Context, fn func()) ui.Element {
-	return ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(fn)
+func BarTitle(fn func()) ui.Element {
+	return ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Shrink(1), s.MinWidth(0)).Children(fn)
 }

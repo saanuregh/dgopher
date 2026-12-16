@@ -14,8 +14,8 @@ import (
 func dockAndFilter(t *testing.T, tt *ui.Tester) (dock, filter ui.Rect) {
 	t.Helper()
 	tt.Frame()
-	o, okO := tt.Access("Hide Results")
-	f, okF := tt.Access("Filter")
+	o, okO := tt.AccessNamed("Hide Results")
+	f, okF := tt.AccessNamed("Filter")
 	if !okO || !okF {
 		t.Fatalf("Hide Results shows %v, the WHERE box %v", okO, okF)
 	}
@@ -98,6 +98,7 @@ func TestResultsStepByKey(t *testing.T) {
 	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "select 1 as a where 1 = 1;\nselect 2 as b where 2 = 2;")
 	runWith(t, tt, q, "select 1", RunScript)
 	q.resultIdx = 0
+	q.bumpResults()
 	tt.Frame()
 	for _, want := range []int{1, 2, 0} { // the second, the Output, the first again
 		tt.Key(ui.Cmd|ui.Alt, ui.KeyPageDown)
@@ -111,7 +112,7 @@ func TestResultsStepByKey(t *testing.T) {
 	if q.current() != nil {
 		t.Errorf("the key back from the first result shows %d, not the Output", q.resultIdx)
 	}
-	if _, ok := tt.Access("All Results"); !ok {
+	if _, ok := tt.AccessNamed("All Results"); !ok {
 		t.Error("several results have no list of them all")
 	}
 }

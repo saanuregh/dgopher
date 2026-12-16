@@ -67,7 +67,7 @@ func (f *fake) system() system {
 }
 
 // gtkLib is where complete's GTK is, written as this OS writes paths.
-var gtkLib = filepath.Join("/gtk/lib", "libgtk-3.so.0")
+var gtkLib = filepath.Join("/gtk/lib", "libgtk-4.so.1")
 
 // complete is a Linux machine with everything doctor looks for.
 func complete() *fake {
@@ -241,13 +241,13 @@ func TestDoctorChecksGTKOnlyOnLinux(t *testing.T) {
 	f := complete()
 	delete(f.files, gtkLib)
 	got, ok := results(t, f)
-	if ok || got["GTK 3"] != "FAIL" {
-		t.Errorf("linux: passed %v, GTK %q", ok, got["GTK 3"])
+	if ok || got["GTK 4"] != "FAIL" {
+		t.Errorf("linux: passed %v, GTK %q", ok, got["GTK 4"])
 	}
 	f.goos = "darwin"
 	got, ok = results(t, f)
-	if !ok || got["GTK 3"] != "ok" {
-		t.Errorf("darwin: passed %v, GTK %q", ok, got["GTK 3"])
+	if !ok || got["GTK 4"] != "ok" {
+		t.Errorf("darwin: passed %v, GTK %q", ok, got["GTK 4"])
 	}
 }
 
@@ -255,9 +255,9 @@ func TestDoctorChecksGTKOnlyOnLinux(t *testing.T) {
 func TestDoctorFindsGTKThroughLdconfig(t *testing.T) {
 	f := complete()
 	delete(f.files, gtkLib)
-	f.outputs["ldconfig -p"] = "\tlibgtk-3.so.0 (libc6,x86-64) => /lib/x86_64-linux-gnu/libgtk-3.so.0\n"
-	if got, _ := results(t, f); got["GTK 3"] != "ok" {
-		t.Errorf("GTK %q", got["GTK 3"])
+	f.outputs["ldconfig -p"] = "\tlibgtk-4.so.1 (libc6,x86-64) => /lib/x86_64-linux-gnu/libgtk-4.so.1\n"
+	if got, _ := results(t, f); got["GTK 4"] != "ok" {
+		t.Errorf("GTK %q", got["GTK 4"])
 	}
 }
 
@@ -344,7 +344,7 @@ func TestCheckStopsAtUnformattedFiles(t *testing.T) {
 	if err := check(f.system()); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"go vet ./...", "go run " + staticcheck + " ./...", "go run ./tools/licenses -check", "go test -timeout 30m ./..."}; !slices.Equal(f.ran, want) {
+	if want := []string{"go vet ./...", "go tool mygo vet .", "go run " + staticcheck + " ./...", "go run ./tools/licenses -check", "go test -timeout 30m ./..."}; !slices.Equal(f.ran, want) {
 		t.Errorf("ran %q, want %q", f.ran, want)
 	}
 
@@ -397,7 +397,7 @@ func TestCheckStopsAtStaticcheck(t *testing.T) {
 	if err := check(f.system()); err == nil {
 		t.Fatal("check passed with a staticcheck finding")
 	}
-	if want := []string{"go vet ./...", f.failing}; !slices.Equal(f.ran, want) {
+	if want := []string{"go vet ./...", "go tool mygo vet .", f.failing}; !slices.Equal(f.ran, want) {
 		t.Errorf("ran %q, want %q", f.ran, want)
 	}
 }
@@ -411,7 +411,7 @@ func TestCheckStopsAtLicenses(t *testing.T) {
 	if err := check(f.system()); err == nil {
 		t.Fatal("check passed with a licenses failure")
 	}
-	if want := []string{"go vet ./...", "go run " + staticcheck + " ./...", f.failing}; !slices.Equal(f.ran, want) {
+	if want := []string{"go vet ./...", "go tool mygo vet .", "go run " + staticcheck + " ./...", f.failing}; !slices.Equal(f.ran, want) {
 		t.Errorf("ran %q, want %q", f.ran, want)
 	}
 }

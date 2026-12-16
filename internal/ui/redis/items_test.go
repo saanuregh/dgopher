@@ -43,7 +43,9 @@ func collections(hpttl any) func(args []string) any {
 func openKey(t *testing.T, tt *ui.Tester, r *Tab, key string) {
 	t.Helper()
 	r.open(key)
-	testutil.WaitFor(t, tt, key, func() bool { return !r.loadingKey && r.info.Type != "" && (len(r.fields) > 0 || r.keyErr != "") })
+	testutil.WaitFor(t, tt, key, func() bool {
+		return !r.loadingKey.Peek() && r.info.Peek().Type != "" && (len(r.fields.Peek()) > 0 || r.keyErr.Peek() != "")
+	})
 }
 
 // Replace Chosen changes the list's item only while it still holds the
@@ -52,7 +54,8 @@ func TestReplaceChosenChecksTheValue(t *testing.T) {
 	f := newFakeRedis(t, collections(nil))
 	a, tt, _, r := openFake(t, f, db.Development)
 	openKey(t, tt, r, "queue")
-	r.fieldRow, r.newValue = 0, "z"
+	r.fieldRow.Set(0)
+	r.newValue.Set("z")
 	tt.Frame()
 	if err := tt.Click("Replace Chosen"); err != nil {
 		t.Fatal(err)
@@ -74,8 +77,8 @@ func TestHashShowsFieldsWhenTTLsFail(t *testing.T) {
 	f.readOnly = []string{"HPTTL"}
 	_, tt, _, r := openFake(t, f, db.Development)
 	openKey(t, tt, r, "user")
-	if len(r.fields) != 2 || r.keyErr != "" {
-		t.Fatalf("fields %+v, error %q", r.fields, r.keyErr)
+	if len(r.fields.Peek()) != 2 || r.keyErr.Peek() != "" {
+		t.Fatalf("fields %+v, error %q", r.fields.Peek(), r.keyErr.Peek())
 	}
 }
 
@@ -97,7 +100,7 @@ func TestDeleteKeyUnlinks(t *testing.T) {
 		})
 		a, tt, _, r := openFake(t, f, db.Development)
 		testutil.WaitFor(t, tt, "the keys", func() bool { return len(r.keys) == 1 })
-		r.selected = "k"
+		r.selected.Set("k")
 		r.askDelete("k")
 		if a.Discard == nil {
 			t.Fatal("delete not asked")
@@ -116,11 +119,11 @@ func TestTTLInput(t *testing.T) {
 	f := newFakeRedis(t, stringKey("k", "v", 400))
 	_, tt, _, r := openFake(t, f, db.Development)
 	r.open("k")
-	testutil.WaitFor(t, tt, "the value", func() bool { return !r.loadingKey && r.info.Type == "string" })
-	if r.ttlIn != "1" {
-		t.Fatalf("a 400 ms TTL shows as %q", r.ttlIn)
+	testutil.WaitFor(t, tt, "the value", func() bool { return !r.loadingKey.Peek() && r.info.Peek().Type == "string" })
+	if r.ttlIn.Peek() != "1" {
+		t.Fatalf("a 400 ms TTL shows as %q", r.ttlIn.Peek())
 	}
-	r.ttlIn = "soon"
+	r.ttlIn.Set("soon")
 	tt.Frame()
 	if err := tt.Click("Set TTL"); err != nil {
 		t.Fatal(err)
@@ -128,7 +131,7 @@ func TestTTLInput(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("TTL is whole seconds: empty removes it.") {
-		t.Fatalf("no error for the TTL %q", r.ttlIn)
+		t.Fatalf("no error for the TTL %q", r.ttlIn.Peek())
 	}
 	if len(f.SentNamed("EXPIRE"))+len(f.SentNamed("PERSIST")) > 0 {
 		t.Fatalf("sent %q", f.Sent())
@@ -142,7 +145,7 @@ func TestItemChangesAsk(t *testing.T) {
 		f := newFakeRedis(t, collections(nil))
 		a, tt, _, r := openFake(t, f, env)
 		openKey(t, tt, r, "user")
-		r.fieldRow = 0
+		r.fieldRow.Set(0)
 		tt.Frame()
 		if err := tt.Click("Remove Chosen"); err != nil {
 			t.Fatal(err)
@@ -151,8 +154,7 @@ func TestItemChangesAsk(t *testing.T) {
 		if a.Confirm == nil || len(f.SentNamed("HDEL")) > 0 {
 			t.Fatalf("%s: Remove Chosen does not ask: %+v", env, a.Confirm)
 		}
-		a.Confirm.OnConfirm()
-		a.Confirm = nil
+		confirmDialog(a)
 		testutil.WaitFor(t, tt, "HDEL", func() bool { return len(f.SentNamed("HDEL")) == 1 })
 
 		for _, c := range []struct {
@@ -160,7 +162,8 @@ func TestItemChangesAsk(t *testing.T) {
 			asks  bool
 		}{{"f2", true}, {"new", env == db.Production}} {
 			sets := len(f.SentNamed("HSET"))
-			r.newName, r.newValue = c.field, "x"
+			r.newName.Set(c.field)
+			r.newValue.Set("x")
 			tt.Frame()
 			if err := tt.Click("Set"); err != nil {
 				t.Fatal(err)
@@ -170,10 +173,9 @@ func TestItemChangesAsk(t *testing.T) {
 				t.Fatalf("%s: setting the field %s asks %v", env, c.field, a.Confirm != nil)
 			}
 			if a.Confirm != nil {
-				a.Confirm.OnConfirm()
-				a.Confirm = nil
+				confirmDialog(a)
 			}
-			testutil.WaitFor(t, tt, "HSET "+c.field, func() bool { return len(f.SentNamed("HSET")) > sets && r.newName == "" })
+			testutil.WaitFor(t, tt, "HSET "+c.field, func() bool { return len(f.SentNamed("HSET")) > sets && r.newName.Peek() == "" })
 		}
 		testutil.WaitFor(t, tt, "HSET", func() bool { return len(f.SentNamed("HSET")) == 2 || len(a.Errors) > 0 })
 		if len(a.Errors) > 0 || len(f.SentNamed("HSET")) != 2 {

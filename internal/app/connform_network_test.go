@@ -18,6 +18,8 @@ func TestTLSRowOneLine(t *testing.T) {
 			a := newTestApp(t)
 			tt, f := openSheet(t, a, size[0], size[1], nil)
 			f.tls, f.focus = tlsLabels[mode], fieldTLS
+			f.sync()
+			f.bumpFocus()
 			tt.Frame()
 			tt.Advance(time.Second)
 			state, _ := tt.Find(tlsState(mode))
@@ -42,6 +44,7 @@ func TestTLSStateAlwaysShown(t *testing.T) {
 		db.TLSRequire: "not verified", db.TLSVerifyFull: "server checked",
 	} {
 		f.tls = tlsLabels[mode]
+		f.sync()
 		tt.Frame()
 		if !tt.HasText(want) {
 			t.Errorf("%s: no %q: %q", mode, want, tt.Texts())
@@ -56,6 +59,8 @@ func TestNetworkRowsSayWhatChanges(t *testing.T) {
 	a := newTestApp(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.focus = fieldTLS
+	f.sync()
+	f.bumpFocus()
 	tt.Frame()
 	tt.Advance(time.Second)
 	testutil.Snapshot(t, tt, "polish-network-default")
@@ -67,6 +72,8 @@ func TestNetworkRowsSayWhatChanges(t *testing.T) {
 	f.cfg.SSH = db.SSHConfig{Enabled: true, Host: "bastion.example.com", User: "deploy"}
 	f.proxy, f.cfg.Proxy.Host, f.proxyPort = 1, "proxy.example.com", "1080"
 	f.focus = fieldProxyHost
+	f.sync()
+	f.bumpFocus()
 	tt.Frame()
 	tt.Advance(time.Second)
 	testutil.Snapshot(t, tt, "polish-network-set")

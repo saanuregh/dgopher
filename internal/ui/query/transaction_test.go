@@ -100,7 +100,8 @@ func TestNonReadResultIsReadOnly(t *testing.T) {
 		if a.Confirm == nil || ranTimes(a, sql) != 1 {
 			t.Fatalf("Refresh ran %s without asking: %d runs", sql, ranTimes(a, sql))
 		}
-		a.Confirm.Open, a.Confirm = false, nil
+		a.Confirm.Open.Set(false)
+		a.Confirm = nil
 	}
 
 	t.Run("nextval", func(t *testing.T) {
@@ -180,7 +181,7 @@ func TestFailedApplyKeepsUserTransaction(t *testing.T) {
 		}
 		d.Close()
 		cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-		tt := testutil.NewTester(a.view, 1200, 760)
+		tt := testutil.NewTester(t, a.view, 1200, 760)
 		q := newEditor(t, a, tt, cn, text)
 		testutil.WaitFor(t, tt, "the schemas", func() bool { return cn.DefaultSchema != "" })
 		try(t, a, tt, q, func() string { return sqliteValue(t, file, "SELECT count(*) FROM u WHERE label = 'mine'") })
@@ -302,7 +303,8 @@ func TestEndsTransactionAsksInEditor(t *testing.T) {
 	if a.Confirm == nil || !slices.ContainsFunc(a.Confirm.Reasons, func(r string) bool { return strings.Contains(r, "commits the open transaction") }) {
 		t.Fatalf("no warning: %+v", a.Confirm)
 	}
-	a.Confirm.Open, a.Confirm = false, nil
+	a.Confirm.Open.Set(false)
+	a.Confirm = nil
 	tt.Frame()
 	if q.Running || q.Tx != db.TxOpen {
 		t.Fatalf("ran without agreeing: running %v, tx %v", q.Running, q.Tx)
@@ -687,7 +689,7 @@ func TestManualCommitReopensAfterImplicitCommit(t *testing.T) {
 	if a.Confirm == nil || !slices.ContainsFunc(a.Confirm.Reasons, func(r string) bool { return strings.Contains(r, "CREATE commits the writes before it") }) {
 		t.Fatalf("no warning: %+v", a.Confirm)
 	}
-	a.Confirm.Open = false
+	a.Confirm.Open.Set(false)
 	a.Confirm.OnConfirm()
 	a.Confirm = nil
 	testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running })
@@ -737,7 +739,7 @@ func TestTypedBeginAsksImplicitCommit(t *testing.T) {
 	if a.Confirm == nil || !slices.ContainsFunc(a.Confirm.Reasons, func(r string) bool { return strings.Contains(r, "CREATE commits the writes since BEGIN") }) {
 		t.Fatalf("no warning: %+v; messages %+v", a.Confirm, q.messages)
 	}
-	a.Confirm.Open = false
+	a.Confirm.Open.Set(false)
 	a.Confirm = nil
 	tt.Frame()
 	if q.Running || ranTimes(a, "BEGIN") != 0 || committedIDs(t, d, "rv_begun") != "" {
@@ -759,7 +761,8 @@ func TestProductionRunAllAsksImplicitCommit(t *testing.T) {
 	q.Run(RunScript)
 	testutil.WaitFor(t, tt, "the first question", func() bool { return a.Confirm != nil && strings.Contains(a.Confirm.Preview, "(1, 1)") })
 	r := a.Confirm
-	r.Open, r.Answered, a.Confirm = false, true, nil
+	r.Answered, a.Confirm = true, nil
+	r.Open.Set(false)
 	if r.OnRunAll == nil {
 		t.Fatal("no Run All")
 	}
@@ -769,7 +772,8 @@ func TestProductionRunAllAsksImplicitCommit(t *testing.T) {
 	if r == nil || !strings.Contains(r.Preview, "CREATE INDEX") || !slices.ContainsFunc(r.Reasons, func(s string) bool { return strings.Contains(s, "commits the open transaction") }) {
 		t.Fatalf("the CREATE did not ask after Run All: %+v; messages %+v", r, q.messages)
 	}
-	r.Open, r.Answered, a.Confirm = false, true, nil
+	r.Answered, a.Confirm = true, nil
+	r.Open.Set(false)
 	r.OnConfirm()
 	testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running })
 	if a.Confirm != nil || q.Tx != db.TxOpen {
@@ -837,7 +841,7 @@ func TestAutocommitOffHoldsWrites(t *testing.T) {
 	if a.Confirm == nil || !slices.ContainsFunc(a.Confirm.Reasons, func(r string) bool { return strings.Contains(r, "autocommit off holds") }) {
 		t.Fatalf("no warning: %+v", a.Confirm)
 	}
-	a.Confirm.Open = false
+	a.Confirm.Open.Set(false)
 	a.Confirm.OnConfirm()
 	a.Confirm = nil
 	testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running })
@@ -914,7 +918,7 @@ func TestYugabyteDBSchemaChangeOutsideManualTransaction(t *testing.T) {
 	if slices.ContainsFunc(a.Confirm.Reasons, func(r string) bool { return strings.Contains(r, "at once") }) {
 		t.Fatalf("warned with no transaction open: %+v", a.Confirm)
 	}
-	a.Confirm.Open = false
+	a.Confirm.Open.Set(false)
 	a.Confirm.OnConfirm()
 	a.Confirm = nil
 	testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running })
@@ -940,7 +944,8 @@ func TestYugabyteDBSchemaChangeOutsideManualTransaction(t *testing.T) {
 	}) {
 		t.Fatalf("no warning: %+v", a.Confirm)
 	}
-	a.Confirm.Open, a.Confirm = false, nil
+	a.Confirm.Open.Set(false)
+	a.Confirm = nil
 	tt.Frame()
 	if q.Running || q.Tx != db.TxOpen {
 		t.Fatalf("ran without agreeing: running %v, tx %v", q.Running, q.Tx)
@@ -965,7 +970,8 @@ func TestYugabyteDBProductionRunAllAsksSchemaChange(t *testing.T) {
 	q.Run(RunScript)
 	testutil.WaitFor(t, tt, "the first question", func() bool { return a.Confirm != nil && strings.Contains(a.Confirm.Preview, "(1, 1)") })
 	r := a.Confirm
-	r.Open, r.Answered, a.Confirm = false, true, nil
+	r.Answered, a.Confirm = true, nil
+	r.Open.Set(false)
 	if r.OnRunAll == nil {
 		t.Fatal("no Run All")
 	}
@@ -975,7 +981,8 @@ func TestYugabyteDBProductionRunAllAsksSchemaChange(t *testing.T) {
 	if r == nil || !strings.Contains(r.Preview, "ALTER") || !slices.ContainsFunc(r.Reasons, func(s string) bool { return strings.Contains(s, "takes effect at once") }) {
 		t.Fatalf("the ALTER did not ask after Run All: %+v; messages %+v", r, q.messages)
 	}
-	r.Open, r.Answered, a.Confirm = false, true, nil
+	r.Answered, a.Confirm = true, nil
+	r.Open.Set(false)
 	r.OnCancel()
 	testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running })
 	q.endTx(false, true)
@@ -1030,7 +1037,7 @@ func TestChangeGuardStatementsAreAudited(t *testing.T) {
 	q.Run(RunStatement)
 	testutil.WaitFor(t, tt, "the question", func() bool { return a.Confirm != nil })
 	a.Confirm.OnCancel()
-	a.Confirm.Open = false
+	a.Confirm.Open.Set(false)
 	testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running })
 	audited := func(sql, purpose string) bool {
 		return slices.ContainsFunc(a.Events, func(e audit.Event) bool {

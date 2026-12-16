@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
@@ -39,36 +40,40 @@ func TestLayoutPersists(t *testing.T) {
 		t.Cleanup(func() { db.Close() })
 		a := startApp(t, st)
 		a.useUIState(db)
-		return a, testutil.NewTester(a.view, 1000, 600)
+		return a, testutil.NewTester(t, a.viewMain, 1000, 600)
 	}
 
 	a, tt := run()
-	if a.layout.SidebarWidth != 333 {
-		t.Fatalf("the settings' sidebar width did not come over: %v", a.layout.SidebarWidth)
+	if a.layout.SidebarWidth.Peek() != 333 {
+		t.Fatalf("the settings' sidebar width did not come over: %v", a.layout.SidebarWidth.Peek())
 	}
 	tt.Frame()
 	if err := tt.Click("Hide Sidebar"); err != nil {
 		t.Fatal(err)
 	}
-	a.layout.EditorPercent, a.layout.RedisPanelHeight = 60, 300 // as dragged
+	a.layout.EditorPercent.Set(60)
+	a.layout.RedisPanelHeight.Set(300) // as dragged
 	// Values that start empty are kept as the others are.
-	a.layout.ChatWidth, a.layout.NavFilesHeight, a.layout.NavClosed = 420, 180, "connections:/p"
-	tt.Frame()
+	a.layout.ChatWidth.Set(420)
+	a.layout.NavFilesHeight.Set(180)
+	a.layout.NavClosed.Set("connections:/p")
+	tt.Advance(400 * time.Millisecond)
 
 	a, tt = run()
 	want := widgets.DefaultLayout()
 	want.SidebarWidth, want.SidebarHidden, want.EditorPercent, want.RedisPanelHeight = 333, true, 60, 300
 	want.ChatWidth, want.NavFilesHeight, want.NavClosed = 420, 180, "connections:/p"
-	if a.layout != want {
-		t.Fatalf("the next run's layout %+v, want %+v", a.layout, want)
+	if got := a.layout.Peek(); got != want {
+		t.Fatalf("the next run's layout %+v, want %+v", got, want)
 	}
 	// And one set back to empty is empty in the run after.
-	a.layout.ChatWidth, a.layout.NavClosed = 0, ""
-	tt.Frame()
+	a.layout.ChatWidth.Set(0)
+	a.layout.NavClosed.Set("")
+	tt.Advance(400 * time.Millisecond)
 	a, _ = run()
 	want.ChatWidth, want.NavClosed = 0, ""
-	if a.layout != want {
-		t.Fatalf("after two values were emptied, the next run's layout %+v, want %+v", a.layout, want)
+	if got := a.layout.Peek(); got != want {
+		t.Fatalf("after two values were emptied, the next run's layout %+v, want %+v", got, want)
 	}
 }
 
@@ -91,7 +96,7 @@ func TestRestoredEditorTakesSavedPercent(t *testing.T) {
 		t.Cleanup(func() { uiDB.Close() })
 		a := newApp(st, uiDB)
 		t.Cleanup(a.shutdown)
-		return a, testutil.NewTester(a.view, 1000, 700)
+		return a, testutil.NewTester(t, a.viewMain, 1000, 700)
 	}
 	// resultsTop is where the results under the editor start, once it
 	// connects.
@@ -113,13 +118,13 @@ func TestRestoredEditorTakesSavedPercent(t *testing.T) {
 	a.saveProject(p)
 	newAppEditor(t, a, tt, cn, "SELECT 1;")
 	before := resultsTop(a, tt)
-	a.layout.EditorPercent += 25 // as dragged
-	tt.Frame()
+	a.layout.EditorPercent.Set(a.layout.EditorPercent.Peek() + 25) // as dragged
+	tt.Advance(400 * time.Millisecond)
 	a.saveWorkspace(true)
 
 	b, tt2 := run()
-	if b.current.tabs().Len() != 1 {
-		t.Fatalf("restored %d tabs", b.current.tabs().Len())
+	if b.focusedWindow().tabs().Len() != 1 {
+		t.Fatalf("restored %d tabs", b.focusedWindow().tabs().Len())
 	}
 	// A quarter of a room some 600 high.
 	if after := resultsTop(b, tt2); after < before+100 || after > before+200 {

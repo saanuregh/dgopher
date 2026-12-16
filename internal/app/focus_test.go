@@ -18,10 +18,11 @@ import (
 func TestUnconsumedFocusFilterCleared(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	tt := testutil.NewTester(a.view, 1280, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1280, 800)
 	a.openSample()
-	testutil.WaitFor(t, tt, "sample editor", func() bool { return a.current.tabs().Len() == 1 })
-	cn := a.current.tabs().At(0).(*query.Tab).Conn
+	w := a.focusedWindow()
+	testutil.WaitFor(t, tt, "sample editor", func() bool { return w.tabs().Len() == 1 })
+	cn := w.tabs().At(0).(*query.Tab).Conn
 	testutil.WaitFor(t, tt, "objects", func() bool { return cn.Objects[connection.SchemaKey{Database: "", Schema: "main"}] != nil })
 	for _, o := range cn.Objects[connection.SchemaKey{Database: "", Schema: "main"}] {
 		if o.Name == "orders" {
@@ -34,19 +35,19 @@ func TestUnconsumedFocusFilterCleared(t *testing.T) {
 	tt.Key(ui.Cmd, ui.Key1)
 	tt.Frame()
 	tt.Frame()
-	if !a.current.tabs().At(0).(*query.Tab).Editor.HasFocus() {
+	if !w.tabs().At(0).(*query.Tab).Editor.HasFocus() {
 		t.Fatal("⌘1 did not focus the SQL editor")
 	}
 
 	// Request FocusFilter while on the SQL editor tab.
 	tt.Key(ui.Cmd, ui.KeyL)
 	tt.Frame()
-	if a.current.focusWant != host.FocusNone {
-		t.Fatalf("unconsumed FocusFilter lingered after frame: %q", a.current.focusWant)
+	if w.focusWant.Peek().Target != host.FocusNone {
+		t.Fatalf("unconsumed FocusFilter lingered after frame: %q", w.focusWant.Peek().Target)
 	}
 
 	// Switching to the table tab (as by clicking its tab) must not hijack focus to Filter.
-	a.current.tabs().SelectAt(1)
+	w.tabs().SelectAt(1)
 	tt.Frame()
 	tt.Frame()
 	if tt.Focused("Filter") {

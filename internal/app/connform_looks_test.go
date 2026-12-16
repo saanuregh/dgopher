@@ -118,12 +118,14 @@ func TestConnectionSheetLooks(t *testing.T) {
 				cn = addConn(a, *c.edit)
 			}
 			w, h := cmp.Or(c.w, 1200), cmp.Or(c.h, 840)
-			tt := testutil.NewTester(a.view, w, h)
+			tt := testutil.NewTester(t, a.viewMain, float32(w), float32(h))
 			tt.SetDark(c.dark)
 			a.openConnForm(cn)
-			f := a.dialogSlots.connForm
+			f := a.dialogSlots.connForm.Peek()
 			if c.set != nil {
 				c.set(a, f)
+				f.sync()
+				f.bumpFocus()
 			}
 			tt.Frame()
 			tt.Advance(time.Second)
@@ -161,12 +163,15 @@ func TestFeedbackLooks(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			a := newTestApp(t)
-			tt := themedTester(a, cmp.Or(c.w, 1200), cmp.Or(c.h, 840), c.dark)
+			tt := themedTester(t, a, cmp.Or(c.w, 1200), cmp.Or(c.h, 840), c.dark)
 			a.openConnForm(nil)
-			c.set(a.dialogSlots.connForm)
+			f := a.dialogSlots.connForm.Peek()
+			c.set(f)
+			f.sync()
+			f.bumpFocus()
 			tt.Frame()
 			tt.Advance(time.Second)
-			tt.Move(4, 4) // no tooltip in the picture
+			tt.MoveTo(ui.Point{X: 4, Y: 4}) // no tooltip in the picture
 			tt.Frame()
 			testutil.Snapshot(t, tt, c.name)
 		})
@@ -189,10 +194,12 @@ func TestEditShowsProjectInHeader(t *testing.T) {
 	for _, w := range []int{1200, 700} {
 		a := newTestApp(t)
 		cn := addConn(a, db.Config{ID: "billing", Name: "Billing", Engine: db.Postgres, Host: "db", Env: db.Staging, Color: "#7c3aed"})
-		tt := themedTester(a, w, 840, true)
+		tt := themedTester(t, a, w, 840, true)
 		a.openConnForm(cn)
-		f := a.dialogSlots.connForm
+		f := a.dialogSlots.connForm.Peek()
 		f.focus = fieldName
+		f.sync()
+		f.bumpFocus()
 		tt.Frame()
 		tt.Advance(time.Second)
 		if w == 1200 {

@@ -76,7 +76,7 @@ func addedToasts(t *testing.T, a *App, dir string) (*project.Project, []pendingT
 // waitForPicker waits for the local databases' search to land.
 func waitForPicker(t *testing.T, a *App, tt *ui.Tester) *paletteState {
 	t.Helper()
-	p := a.dialogSlots.palette
+	p := a.dialogSlots.palette.Peek()
 	if p == nil || p.label != "Local databases" {
 		t.Fatal("the picker did not open")
 	}
@@ -92,7 +92,7 @@ func TestFindLocalDatabases(t *testing.T) {
 	dir := localFixture(t, shopCompose)
 	a := newTestApp(t)
 	p, _ := addedToasts(t, a, dir)
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	a.openLocalDatabases(p)
 	pick := waitForPicker(t, a, tt)
 	tt.Frame()
@@ -120,7 +120,7 @@ func TestFindLocalDatabases(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	tt.Frame()
-	f := a.dialogSlots.connForm
+	f := a.dialogSlots.connForm.Peek()
 	if f == nil {
 		t.Fatal("the sheet did not open")
 	}
@@ -177,7 +177,7 @@ func TestAddFolderToastsFound(t *testing.T) {
 			dir := localFixture(t, tc.files)
 			a := newTestApp(t)
 			_, toasts := addedToasts(t, a, dir)
-			tt := testutil.NewTester(a.view, 1200, 800)
+			tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 			i := slices.IndexFunc(toasts, func(p pendingToast) bool { return strings.HasPrefix(p.text, "Found") })
 			if tc.text == "" {
 				if i >= 0 {
@@ -190,10 +190,10 @@ func TestAddFolderToastsFound(t *testing.T) {
 			}
 			toasts[i].run()
 			tt.Frame()
-			if tc.action == "Add…" && (a.dialogSlots.connForm == nil || a.dialogSlots.connForm.cfg.Engine != db.Redis) {
+			if tc.action == "Add…" && (a.dialogSlots.connForm.Peek() == nil || a.dialogSlots.connForm.Peek().cfg.Engine != db.Redis) {
 				t.Fatal("Add… did not open the sheet filled in")
 			}
-			if tc.action == "Show…" && (a.dialogSlots.palette == nil || a.dialogSlots.palette.label != "Local databases") {
+			if tc.action == "Show…" && (a.dialogSlots.palette.Peek() == nil || a.dialogSlots.palette.Peek().label != "Local databases") {
 				t.Fatal("Show… did not open the picker")
 			}
 		})
@@ -210,7 +210,7 @@ func TestFoundToastAfterReload(t *testing.T) {
 	if len(toasts) != 1 {
 		t.Fatalf("toasts %+v", toasts)
 	}
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	a.reloadProject(old)
 	tt.Frame()
 	live := a.projectByDir(dir)
@@ -219,14 +219,14 @@ func TestFoundToastAfterReload(t *testing.T) {
 	}
 	toasts[0].run()
 	tt.Frame()
-	if f := a.dialogSlots.connForm; f == nil || f.project != live {
+	if f := a.dialogSlots.connForm.Peek(); f == nil || f.project != live {
 		t.Fatalf("sheet in %v, want the reloaded project", f.project)
 	}
-	a.dialogSlots.connForm = nil
+	a.dialogSlots.connForm.Clear()
 	a.dropProject(live)
 	toasts[0].run()
 	tt.Frame()
-	if f := a.dialogSlots.connForm; f == nil || f.project == old || f.project == live {
+	if f := a.dialogSlots.connForm.Peek(); f == nil || f.project == old || f.project == live {
 		t.Fatal("the sheet took a removed project")
 	}
 }

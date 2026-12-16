@@ -14,7 +14,7 @@ type tab string
 
 func (t *tab) Title() string                { return string(*t) }
 func (t *tab) Connection() *connection.Conn { return nil }
-func (t *tab) View(*ui.Context)             {}
+func (t *tab) View()                        {}
 func (t *tab) CloseReason() string          { return "" }
 func (t *tab) Close()                       {}
 
@@ -156,5 +156,87 @@ func TestTakeAll(t *testing.T) {
 	got := l.TakeAll()
 	if len(got) != 2 || got[0] != by["b"] || l.Len() != 0 || l.Active() != nil || l.Pinned(by["b"]) {
 		t.Fatalf("took %v, left %s", got, order(l))
+	}
+}
+
+func TestReactiveSignals(t *testing.T) {
+	ui.TakeTurn(t)
+	l := &List{}
+	a, b, c := tab("a"), tab("b"), tab("c")
+
+	activeChanges := 0
+	var lastActive widgets.Tab
+	lenChanges := 0
+	lastLen := -1
+	pinChanges := 0
+	lastPinA := false
+
+	tt := ui.NewTester(func() {
+		ui.Watch(l.Active, func(v, _ widgets.Tab) {
+			activeChanges++
+			lastActive = v
+		})
+		ui.Watch(l.Len, func(v, _ int) {
+			lenChanges++
+			lastLen = v
+		})
+		ui.Watch(func() bool { return l.Pinned(&a) }, func(v, _ bool) {
+			pinChanges++
+			lastPinA = v
+		})
+	}, 100, 100)
+	t.Cleanup(tt.Close)
+
+	if activeChanges != 1 || lastActive != nil || lenChanges != 1 || lastLen != 0 || pinChanges != 1 || lastPinA {
+		t.Fatalf("initial: active=%d(%v) len=%d(%d) pin=%d(%v)", activeChanges, lastActive, lenChanges, lastLen, pinChanges, lastPinA)
+	}
+
+	l.Add(&a)
+	if activeChanges != 2 || lastActive != &a || lastLen != 1 {
+		t.Fatalf("after Add(a): active=%d(%v) len=%d", activeChanges, lastActive, lastLen)
+	}
+
+	// Append, Pin, and Move must not wake Active observers when the active tab stays the same.
+	l.Append(&b)
+	l.SetPinned(&a, true)
+	l.Append(&c)
+	l.Move(&c, 1)
+	if activeChanges != 2 || lastActive != &a {
+		t.Fatalf("unrelated ops woke Active: activeChanges=%d lastActive=%v", activeChanges, lastActive)
+	}
+	if !lastPinA || pinChanges != 2 {
+		t.Fatalf("pin watch: pinChanges=%d lastPinA=%v", pinChanges, lastPinA)
+	}
+	if lastLen != 3 {
+		t.Fatalf("len watch: got %d, want 3", lastLen)
+	}
+
+	// Replace active tab updates Active signal.
+	d := tab("d")
+	l.Replace(&a, &d)
+	if activeChanges != 3 || lastActive != &d || lastPinA {
+		t.Fatalf("after Replace(a, d): active=%d(%v) pinA=%v", activeChanges, lastActive, lastPinA)
+	}
+
+	// TakeAll notifies existing subscribers instead of discarding signals.
+	l.TakeAll()
+	if activeChanges != 4 || lastActive != nil || lastLen != 0 {
+		t.Fatalf("after TakeAll: active=%d(%v) len=%d", activeChanges, lastActive, lastLen)
+	}
+
+	if got := tt.Untracked(); len(got) != 0 {
+		t.Errorf("Untracked = %v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) != 0 {
+		t.Errorf("OwnedWrites = %v", got)
+	}
+	if got := tt.StaticEffects(); len(got) != 0 {
+		t.Errorf("StaticEffects = %v", got)
+	}
+	if got := tt.StoreWrites(); len(got) != 0 {
+		t.Errorf("StoreWrites = %v", got)
+	}
+	if got := tt.DisposedMemos(); len(got) != 0 {
+		t.Errorf("DisposedMemos = %v", got)
 	}
 }

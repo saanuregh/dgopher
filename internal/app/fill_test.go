@@ -16,7 +16,7 @@ func TestFillTables(t *testing.T) {
 	a := newTestApp(t)
 	file := writeSQL(t, "x.sqlite", "")
 	lite := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	connectNow(t, a, tt, lite)
 	mustExec(t, lite.DB(),
 		`PRAGMA foreign_keys = ON`,
@@ -24,20 +24,20 @@ func TestFillTables(t *testing.T) {
 		`CREATE TABLE orders (code TEXT PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customers (id), total NUMERIC(6,2))`,
 	)
 	x := fillTable(t, a, tt, lite, "main", "orders", "5", nil)
-	if !strings.Contains(x.err, "no rows to refer to") {
-		t.Fatalf("orders without customers: %q", x.err)
+	if !strings.Contains(x.err.Peek(), "no rows to refer to") {
+		t.Fatalf("orders without customers: %q", x.err.Peek())
 	}
-	a.dialogSlots.filling = nil
+	a.dialogSlots.filling.Clear()
 	x = fillTable(t, a, tt, lite, "main", "customers", "300", func(x *fillDialog) {
 		testutil.Snapshot(t, tt, "fill-table")
 		for i := range x.cols {
 			if x.cols[i].col.Name == "note" {
-				x.cols[i].nulls = "100"
+				x.cols[i].nulls.Set("100")
 			}
 		}
 	})
-	if x.err != "" {
-		t.Fatal(x.err)
+	if x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
 	d := lite.DB()
 	if n := queryInt(t, d, `SELECT count(DISTINCT email) FROM customers`); n != 300 {
@@ -47,15 +47,15 @@ func TestFillTables(t *testing.T) {
 		t.Fatalf("%d customers out of their ranges", n)
 	}
 	x = fillTable(t, a, tt, lite, "main", "orders", "1000", nil)
-	if x.err != "" {
-		t.Fatal(x.err)
+	if x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
 	if n := queryInt(t, d, `SELECT count(*) FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.total BETWEEN 0 AND 9999.99`); n != 1000 {
 		t.Fatalf("%d of 1000 orders refer to a customer, their totals in range", n)
 	}
 	// A second fill's unique values differ from the first's.
-	if x = fillTable(t, a, tt, lite, "main", "customers", "300", nil); x.err != "" {
-		t.Fatal(x.err)
+	if x = fillTable(t, a, tt, lite, "main", "customers", "300", nil); x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
 	if n := queryInt(t, d, `SELECT count(DISTINCT email) FROM customers`); n != 600 {
 		t.Fatalf("%d distinct e-mails of 600", n)
@@ -65,8 +65,8 @@ func TestFillTables(t *testing.T) {
 	if _, err := d.SQL.Exec(`CREATE TABLE spans (id INTEGER PRIMARY KEY, span INET NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}
-	if x = fillTable(t, a, tt, lite, "main", "spans", "5", nil); !strings.Contains(x.err, "span: it has no default") {
-		t.Fatalf("a column left out that must have a value: %q", x.err)
+	if x = fillTable(t, a, tt, lite, "main", "spans", "5", nil); !strings.Contains(x.err.Peek(), "span: it has no default") {
+		t.Fatalf("a column left out that must have a value: %q", x.err.Peek())
 	}
 }
 
@@ -78,7 +78,7 @@ func TestFillTablesOnServers(t *testing.T) {
 	a := newTestApp(t)
 	pg := addConn(a, testutil.PGConfig())
 	my := addConn(a, db.Config{ID: "my", Name: "my", Engine: db.MySQL, Host: servers.Host, Port: servers.MySQL.Port, User: servers.MySQL.User, Password: servers.MySQL.Password, Database: servers.MySQL.Database, Env: db.Development})
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	for _, cn := range []*connection.Conn{pg, my} {
 		connectNow(t, a, tt, cn)
 	}
@@ -97,8 +97,8 @@ func TestFillTablesOnServers(t *testing.T) {
 			}
 		}
 		schema := map[*connection.Conn]string{pg: "public", my: "shop"}[cn]
-		if x := fillTable(t, a, tt, cn, schema, "it_fill", "200", nil); x.err != "" {
-			t.Fatalf("%s: %s", cn.Config.Engine, x.err)
+		if x := fillTable(t, a, tt, cn, schema, "it_fill", "200", nil); x.err.Peek() != "" {
+			t.Fatalf("%s: %s", cn.Config.Engine, x.err.Peek())
 		}
 		if n := queryInt(t, cn.DB(), `SELECT count(*) FROM `+schema+`.it_fill WHERE id > 41 AND id <= 241 AND mood IS NOT NULL AND doc IS NOT NULL AND ok IS NOT NULL AND bin IS NOT NULL`); n != 200 {
 			t.Fatalf("%s: %d of 200 rows generated in full after the key 41", cn.Config.Engine, n)

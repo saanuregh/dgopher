@@ -26,7 +26,7 @@ func TestModelTab(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "shop.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	cn := h.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(h.View, 1280, 800)
+	tt := testutil.NewTester(t, h.View, 1280, 800)
 	h.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	exec := func(stmts ...string) {
@@ -57,44 +57,46 @@ func TestModelTab(t *testing.T) {
 	tt.Frame()
 	testutil.Snapshot(t, tt, "model-tab")
 
-	tab.generating = newGenerateForm(tab)
+	gen := newGenerateForm(tab)
+	tab.generating.Set(gen)
 	tt.Frame()
-	if !strings.Contains(tab.generating.text, `CREATE TABLE "main"."orders"`) {
-		t.Fatalf("the script:\n%s", tab.generating.text)
+	if !strings.Contains(gen.text, `CREATE TABLE "main"."orders"`) {
+		t.Fatalf("the script:\n%s", gen.text)
 	}
-	tab.generating.engine = db.Postgres.Label()
+	gen.engine.Set(db.Postgres.Label())
 	tt.Frame()
-	if !strings.Contains(tab.generating.text, "PostgreSQL") || !strings.Contains(tab.generating.text, "bigint") {
-		t.Fatalf("the script for PostgreSQL:\n%s", tab.generating.text)
+	if !strings.Contains(gen.text, "PostgreSQL") || !strings.Contains(gen.text, "bigint") {
+		t.Fatalf("the script for PostgreSQL:\n%s", gen.text)
 	}
-	tab.generating = nil
+	tab.generating.Set(nil)
 
 	// The schema changes: a column is added, and one table dropped.
 	exec(`ALTER TABLE customers ADD COLUMN email TEXT`)
 	f := newCompareForm(tab)
-	if f.conn != "lite" || f.schema != "main" {
-		t.Fatalf("compare with %q %q", f.conn, f.schema)
+	if f.conn.Peek() != "lite" || f.schema.Peek() != "main" {
+		t.Fatalf("compare with %q %q", f.conn.Peek(), f.schema.Peek())
 	}
-	tab.comparing = f
+	tab.comparing.Set(f)
 	tab.runCompare(f)
-	testutil.WaitFor(t, tt, "the comparison", func() bool { return tab.result != nil })
-	if d := tab.result.diffs[0]; d.Name != "customers" || d.State != datamodel.Changed {
-		t.Fatalf("diffs %+v", tab.result.diffs)
+	testutil.WaitFor(t, tt, "the comparison", func() bool { return tab.result.Peek() != nil })
+	if d := tab.result.Peek().diffs[0]; d.Name != "customers" || d.State != datamodel.Changed {
+		t.Fatalf("diffs %+v", tab.result.Peek().diffs)
 	}
 	testutil.Snapshot(t, tt, "model-compare")
 
-	tab.result.drop = true
+	tab.result.Peek().drop.Set(true)
 	tab.applyMigration()
 	if h.Confirm == nil || !strings.Contains(h.Confirm.Preview, "customers") {
 		t.Fatalf("not asked: %+v", h.Confirm)
 	}
+	h.Confirm.Answered = true
 	h.Confirm.OnConfirm()
-	h.Confirm.Open = false
-	r := tab.result
-	testutil.WaitFor(t, tt, "the migration", func() bool { return tab.result != r && !tab.result.applying })
-	for _, d := range tab.result.diffs {
+	h.Confirm.Open.Set(false)
+	r := tab.result.Peek()
+	testutil.WaitFor(t, tt, "the migration", func() bool { return tab.result.Peek() != r && !tab.result.Peek().applying.Peek() })
+	for _, d := range tab.result.Peek().diffs {
 		if d.State != datamodel.Same {
-			t.Fatalf("after the migration: %+v", tab.result.diffs)
+			t.Fatalf("after the migration: %+v", tab.result.Peek().diffs)
 		}
 	}
 	var name string
@@ -103,7 +105,7 @@ func TestModelTab(t *testing.T) {
 	}
 
 	// Designed in the model: a table added, changed, and dropped.
-	tab.result = nil
+	tab.result.Set(nil)
 	tab.edit(-1)
 	if err := tab.saveTable(db.TableDesign{Schema: "main", Name: "items", Columns: []db.ColumnDesign{designer.FirstColumn(db.SQLite)}}); err != nil {
 		t.Fatal(err)
@@ -111,10 +113,10 @@ func TestModelTab(t *testing.T) {
 	if err := tab.saveTable(db.TableDesign{Schema: "main", Name: "orders", Columns: []db.ColumnDesign{designer.FirstColumn(db.SQLite)}}); err == nil {
 		t.Fatal("two tables of one name")
 	}
-	tab.edit(tab.table)
-	items := tab.m.Tables[tab.table]
+	tab.edit(tab.table.Peek())
+	items := tab.m.Tables[tab.table.Peek()]
 	items.Columns = append(items.Columns, db.ColumnDesign{Name: "qty", Type: "INTEGER", Nullable: true})
-	if err := tab.saveTable(items); err != nil || tab.form != nil {
+	if err := tab.saveTable(items); err != nil || tab.form.Peek() != nil {
 		t.Fatal(err)
 	}
 	if saved, _ := datamodel.Load(path); len(saved.Tables) != 3 {
@@ -122,22 +124,22 @@ func TestModelTab(t *testing.T) {
 	} else if it, _ := saved.Table("main", "items"); len(it.Columns) != 2 {
 		t.Fatalf("items %+v", it)
 	}
-	tab.confirmDrop = true
+	tab.confirmDrop.Set(true)
 	testutil.WaitFor(t, tt, "the question", func() bool { return testutil.HasTextContaining(tt, "from the model?") })
 	if err := tt.Click("Drop"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if _, ok := tab.m.Table("main", "items"); ok || tab.confirmDrop {
+	if _, ok := tab.m.Table("main", "items"); ok || tab.confirmDrop.Peek() {
 		t.Fatalf("items not dropped: %+v", tab.m.Tables)
 	}
 
 	exec(`ALTER TABLE customers ADD COLUMN phone TEXT`)
 	tab.update()
-	testutil.WaitFor(t, tt, "the update", func() bool { return !tab.updating })
+	testutil.WaitFor(t, tt, "the update", func() bool { return !tab.updating.Peek() })
 	saved, err := datamodel.Load(path)
-	if err != nil || tab.err != "" {
-		t.Fatal(err, tab.err)
+	if err != nil || tab.err.Peek() != "" {
+		t.Fatal(err, tab.err.Peek())
 	}
 	if c, _ := saved.Table("main", "customers"); len(c.Columns) != 3 || c.Columns[2].Name != "phone" {
 		t.Fatalf("customers after the update: %+v", c.Columns)
@@ -150,7 +152,7 @@ func TestModelKeepsFlavorsConnection(t *testing.T) {
 	h := hosttest.NewFakeHost(t)
 	// Nothing listens on port 1: the update goes as far as connecting.
 	cn := h.AddConn(db.Config{ID: "maria", Name: "maria", Engine: db.MariaDB, Host: "127.0.0.1", Port: 1})
-	tt := ui.NewTester(h.View, 1280, 800)
+	tt := testutil.NewTester(t, h.View, 1280, 800)
 	m := &datamodel.Model{Name: "Shop", Engine: db.MySQL, Source: &datamodel.Source{Connection: "maria", Database: "shop", Schema: "shop"}}
 	path := datamodel.File(h.Project, "", m.Name)
 	if _, err := m.Save(path, nil); err != nil {
@@ -161,23 +163,23 @@ func TestModelKeepsFlavorsConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.AddTab(tab)
-	if f := newCompareForm(tab); len(f.conns) != 1 || f.conn != "maria" || f.schema != "shop" {
-		t.Fatalf("compare with %d connections, %q %q", len(f.conns), f.conn, f.schema)
+	if f := newCompareForm(tab); len(f.conns) != 1 || f.conn.Peek() != "maria" || f.schema.Peek() != "shop" {
+		t.Fatalf("compare with %d connections, %q %q", len(f.conns), f.conn.Peek(), f.schema.Peek())
 	}
 	tab.update()
-	if !tab.updating || tab.err != "" {
-		t.Fatalf("the update says %q", tab.err)
+	if !tab.updating.Peek() || tab.err.Peek() != "" {
+		t.Fatalf("the update says %q", tab.err.Peek())
 	}
 	testutil.WaitFor(t, tt, "the connection", func() bool { return cn.Status == connection.StatusFailed })
 }
 
 // Disabled buttons say why they are disabled.
 func TestDisabledReasons(t *testing.T) {
-	f := &compareForm{with: withDatabase}
+	f := &compareForm{with: ui.NewSignal(withDatabase), conn: ui.NewSignal(""), running: ui.NewSignal(false)}
 	if why := f.whyNotCompare(); !strings.Contains(why, "connection") {
 		t.Fatalf("Compare: %q", why)
 	}
-	f.running = true
+	f.running.Set(true)
 	if why := f.whyNotCompare(); why == "" {
 		t.Fatal("Compare while running: no reason")
 	}
@@ -206,7 +208,7 @@ func TestModelTabReloadAndUpdateResetState(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "shop.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	cn := h.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(h.View, 1280, 800)
+	tt := testutil.NewTester(t, h.View, 1280, 800)
 	h.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	exec := func(stmts ...string) {
@@ -238,13 +240,16 @@ func TestModelTabReloadAndUpdateResetState(t *testing.T) {
 	// Reload against an empty, no-source model must cancel in-flight migration
 	// and clear every modal, form, selection, and comparison state.
 	cancelled := false
-	tab.table = 1
+	tab.table.Set(1)
 	tab.edit(1)
-	tab.confirmUpdate = true
-	tab.confirmDrop = true
-	tab.comparing = newCompareForm(tab)
-	tab.generating = newGenerateForm(tab)
-	tab.result = &comparison{label: "lite, main", applying: true, cancel: func() { cancelled = true }}
+	tab.confirmUpdate.Set(true)
+	tab.confirmDrop.Set(true)
+	tab.comparing.Set(newCompareForm(tab))
+	tab.generating.Set(newGenerateForm(tab))
+	r := newComparison("lite, main", nil, nil, nil, "", "")
+	r.cancel = func() { cancelled = true }
+	r.applying.Set(true)
+	tab.result.Set(r)
 
 	empty := &datamodel.Model{Name: "Shop", Engine: db.SQLite}
 	if _, err := empty.Save(path, tab.was); err != nil {
@@ -254,24 +259,25 @@ func TestModelTabReloadAndUpdateResetState(t *testing.T) {
 	if !cancelled {
 		t.Fatal("Reload did not cancel running migration")
 	}
-	if tab.result != nil || tab.form != nil || tab.comparing != nil || tab.generating != nil {
-		t.Fatalf("Reload left transient state: result=%v form=%v comparing=%v generating=%v", tab.result, tab.form, tab.comparing, tab.generating)
+	if tab.result.Peek() != nil || tab.form.Peek() != nil || tab.comparing.Peek() != nil || tab.generating.Peek() != nil {
+		t.Fatalf("Reload left transient state: result=%v form=%v comparing=%v generating=%v", tab.result.Peek(), tab.form.Peek(), tab.comparing.Peek(), tab.generating.Peek())
 	}
-	if tab.editing != -1 || tab.confirmDrop || tab.confirmUpdate || tab.table != 0 {
-		t.Fatalf("Reload left flags/indices: editing=%d confirmDrop=%v confirmUpdate=%v table=%d", tab.editing, tab.confirmDrop, tab.confirmUpdate, tab.table)
+	if tab.editing.Peek() != -1 || tab.confirmDrop.Peek() || tab.confirmUpdate.Peek() || tab.table.Peek() != 0 {
+		t.Fatalf("Reload left flags/indices: editing=%d confirmDrop=%v confirmUpdate=%v table=%d", tab.editing.Peek(), tab.confirmDrop.Peek(), tab.confirmUpdate.Peek(), tab.table.Peek())
 	}
 	tt.Frame()
 
 	// Defensive modal and editing-index guards: even if flags/indices are stale, View must not panic.
-	tab.confirmUpdate = true
-	tab.confirmDrop = true
+	tab.confirmUpdate.Set(true)
+	tab.confirmDrop.Set(true)
 	tab.edit(-1)
-	tab.editing = 5
+	tab.editing.Set(5)
 	tt.Frame()
-	if tab.confirmUpdate || tab.confirmDrop {
-		t.Fatalf("stale confirm dialogs stayed open: confirmUpdate=%v confirmDrop=%v", tab.confirmUpdate, tab.confirmDrop)
+	if tab.confirmUpdate.Peek() || tab.confirmDrop.Peek() {
+		t.Fatalf("stale confirm dialogs stayed open: confirmUpdate=%v confirmDrop=%v", tab.confirmUpdate.Peek(), tab.confirmDrop.Peek())
 	}
-	tab.form, tab.editing = nil, -1
+	tab.form.Set(nil)
+	tab.editing.Set(-1)
 
 	// Restore the 2-table model with source, shrink the DB to 1 table, and run update()
 	// while editing the second table and confirmDrop is open.
@@ -283,36 +289,36 @@ func TestModelTabReloadAndUpdateResetState(t *testing.T) {
 		t.Fatalf("expected 2 tables after reload, got %d", len(tab.m.Tables))
 	}
 	exec(`DROP TABLE orders`)
-	tab.table = 1
+	tab.table.Set(1)
 	tab.edit(1)
-	tab.confirmDrop = true
-	tab.comparing = newCompareForm(tab)
-	tab.generating = newGenerateForm(tab)
+	tab.confirmDrop.Set(true)
+	tab.comparing.Set(newCompareForm(tab))
+	tab.generating.Set(newGenerateForm(tab))
 
 	tab.update()
-	testutil.WaitFor(t, tt, "update completes", func() bool { return !tab.updating })
-	if tab.err != "" {
-		t.Fatalf("update failed: %s", tab.err)
+	testutil.WaitFor(t, tt, "update completes", func() bool { return !tab.updating.Peek() })
+	if tab.err.Peek() != "" {
+		t.Fatalf("update failed: %s", tab.err.Peek())
 	}
 	if len(tab.m.Tables) != 1 {
 		t.Fatalf("expected 1 table after update, got %d", len(tab.m.Tables))
 	}
-	if tab.form != nil || tab.editing != -1 || tab.confirmDrop || tab.confirmUpdate || tab.comparing != nil || tab.generating != nil || tab.table != 0 {
+	if tab.form.Peek() != nil || tab.editing.Peek() != -1 || tab.confirmDrop.Peek() || tab.confirmUpdate.Peek() || tab.comparing.Peek() != nil || tab.generating.Peek() != nil || tab.table.Peek() != 0 {
 		t.Fatalf("update did not reset state: form=%v editing=%d confirmDrop=%v confirmUpdate=%v comparing=%v generating=%v table=%d",
-			tab.form, tab.editing, tab.confirmDrop, tab.confirmUpdate, tab.comparing, tab.generating, tab.table)
+			tab.form.Peek(), tab.editing.Peek(), tab.confirmDrop.Peek(), tab.confirmUpdate.Peek(), tab.comparing.Peek(), tab.generating.Peek(), tab.table.Peek())
 	}
 	tt.Frame()
 
 	// Dropping the last table clamps tab.table immediately and renders cleanly.
-	tab.table = 0
-	tab.confirmDrop = true
+	tab.table.Set(0)
+	tab.confirmDrop.Set(true)
 	testutil.WaitFor(t, tt, "drop prompt", func() bool { return testutil.HasTextContaining(tt, "from the model?") })
 	if err := tt.Click("Drop"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if len(tab.m.Tables) != 0 || tab.table != 0 || tab.confirmDrop {
-		t.Fatalf("after dropping last table: len=%d table=%d confirmDrop=%v", len(tab.m.Tables), tab.table, tab.confirmDrop)
+	if len(tab.m.Tables) != 0 || tab.table.Peek() != 0 || tab.confirmDrop.Peek() {
+		t.Fatalf("after dropping last table: len=%d table=%d confirmDrop=%v", len(tab.m.Tables), tab.table.Peek(), tab.confirmDrop.Peek())
 	}
 }
 
@@ -321,7 +327,7 @@ func TestModelTabCloseCancelsApply(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "shop.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	cn := h.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(h.View, 1280, 800)
+	tt := testutil.NewTester(t, h.View, 1280, 800)
 	h.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	if _, err := cn.DB().SQL.Exec(`CREATE TABLE customers (id INTEGER PRIMARY KEY)`); err != nil {
@@ -343,11 +349,11 @@ func TestModelTabCloseCancelsApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.AddTab(tab)
-	tab.updating = true
+	tab.updating.Set(true)
 	if reason := tab.CloseReason(); reason == "" {
 		t.Fatal("CloseReason returned empty while updating")
 	}
-	tab.updating = false
+	tab.updating.Set(false)
 	if reason := tab.CloseReason(); reason != "" {
 		t.Fatalf("CloseReason returned %q when idle", reason)
 	}
@@ -356,16 +362,16 @@ func TestModelTabCloseCancelsApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := newCompareForm(tab)
-	tab.comparing = f
+	tab.comparing.Set(f)
 	tab.runCompare(f)
-	testutil.WaitFor(t, tt, "comparison ready", func() bool { return tab.result != nil })
+	testutil.WaitFor(t, tt, "comparison ready", func() bool { return tab.result.Peek() != nil })
 	h.Notified = nil
 	h.Reports = nil
 
 	// While applying, CloseReason is non-empty and the comparison bar's Close button cannot drop tab.result.
-	r := tab.result
-	r.drop = true
-	r.applying = true
+	r := tab.result.Peek()
+	r.drop.Set(true)
+	r.applying.Set(true)
 	if reason := tab.CloseReason(); reason == "" {
 		t.Fatal("CloseReason returned empty while applying")
 	}
@@ -374,20 +380,21 @@ func TestModelTabCloseCancelsApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if tab.result == nil {
+	if tab.result.Peek() == nil {
 		t.Fatal("comparison bar Close button dropped tab.result while applying")
 	}
-	r.applying = false
+	r.applying.Set(false)
 
 	// Start a real applyMigration, wrap its cancel to verify Close() invokes it, then Close() immediately.
 	tab.applyMigration()
 	if h.Confirm == nil {
 		t.Fatal("expected migration confirmation")
 	}
+	h.Confirm.Answered = true
 	h.Confirm.OnConfirm()
-	h.Confirm.Open = false
-	if !r.applying || r.cancel == nil {
-		t.Fatalf("expected running apply with cancel func, applying=%v cancel=%v", r.applying, r.cancel != nil)
+	h.Confirm.Open.Set(false)
+	if !r.applying.Peek() || r.cancel == nil {
+		t.Fatalf("expected running apply with cancel func, applying=%v cancel=%v", r.applying.Peek(), r.cancel != nil)
 	}
 	applyCancelled := false
 	origCancel := r.cancel
@@ -399,7 +406,7 @@ func TestModelTabCloseCancelsApply(t *testing.T) {
 	if !applyCancelled {
 		t.Fatal("Close() did not cancel in-flight migration")
 	}
-	testutil.WaitFor(t, tt, "apply callback finishes", func() bool { return !r.applying })
+	testutil.WaitFor(t, tt, "apply callback finishes", func() bool { return !r.applying.Peek() })
 	if len(h.Notified) != 0 || len(h.Reports) != 0 {
 		t.Fatalf("Close() leaked post-close callbacks: notified=%+v reports=%+v", h.Notified, h.Reports)
 	}
@@ -411,18 +418,18 @@ func TestModelTabCloseCancelsApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.AddTab(tab3)
-	tab3.result = &comparison{label: "lite, main"}
+	tab3.result.Set(newComparison("lite, main", nil, nil, nil, "", ""))
 	tt.Frame()
 	if err := tt.Click("Close"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if tab3.result != nil {
+	if tab3.result.Peek() != nil {
 		t.Fatal("comparison bar Close did not clear tab3.result when idle")
 	}
 	tab3.update()
-	if !tab3.updating || tab3.updateCancel == nil {
-		t.Fatalf("expected running update with cancel func, updating=%v cancel=%v", tab3.updating, tab3.updateCancel != nil)
+	if !tab3.updating.Peek() || tab3.updateCancel == nil {
+		t.Fatalf("expected running update with cancel func, updating=%v cancel=%v", tab3.updating.Peek(), tab3.updateCancel != nil)
 	}
 	updateCancelled := false
 	origUpdateCancel := tab3.updateCancel
@@ -431,8 +438,8 @@ func TestModelTabCloseCancelsApply(t *testing.T) {
 		origUpdateCancel()
 	}
 	tab3.Close()
-	if !updateCancelled || tab3.updating {
-		t.Fatalf("Close() did not cancel in-flight update: cancelled=%v updating=%v", updateCancelled, tab3.updating)
+	if !updateCancelled || tab3.updating.Peek() {
+		t.Fatalf("Close() did not cancel in-flight update: cancelled=%v updating=%v", updateCancelled, tab3.updating.Peek())
 	}
 
 	// Closing while connect-backed compare/update is pending suppresses post-close callbacks.
@@ -448,14 +455,14 @@ func TestModelTabCloseCancelsApply(t *testing.T) {
 	}
 	h.AddTab(tab2)
 	f2 := newCompareForm(tab2)
-	tab2.comparing = f2
+	tab2.comparing.Set(f2)
 	tab2.runCompare(f2)
 	tab2.update()
 	tab2.Close()
 	testutil.WaitFor(t, tt, "cn2 connects", func() bool { return cn2.Status == connection.StatusConnected })
 	tt.Frame()
-	if tab2.result != nil || len(h.Notified) != 0 || len(h.Toasts) != 0 || len(h.Reports) != 0 {
+	if tab2.result.Peek() != nil || len(h.Notified) != 0 || len(h.Toasts) != 0 || len(h.Reports) != 0 {
 		t.Fatalf("post-close callbacks ran on tab2: result=%v notified=%+v toasts=%+v reports=%+v",
-			tab2.result, h.Notified, h.Toasts, h.Reports)
+			tab2.result.Peek(), h.Notified, h.Toasts, h.Reports)
 	}
 }

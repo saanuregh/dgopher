@@ -30,12 +30,12 @@ func importIntoNew(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn, tab
 	path := filepath.Join(t.TempDir(), table+".csv")
 	os.WriteFile(path, []byte(text), 0o600)
 	a.startImport(cn, "", "main", nil, path)
-	x := a.dialogSlots.importing
-	testutil.WaitFor(t, tt, "the file", func() bool { return !x.loading })
-	if x.err != "" {
-		t.Fatal(x.err)
+	x := a.dialogSlots.importing.Peek()
+	testutil.WaitFor(t, tt, "the file", func() bool { return !x.loading.Peek() })
+	if x.err.Peek() != "" {
+		t.Fatal(x.err.Peek())
 	}
-	x.table = table
+	x.table.Set(table)
 	return x
 }
 
@@ -46,23 +46,23 @@ func TestImportPreviewListsCompensatingDrop(t *testing.T) {
 	a, tt, cn := ddlCommitsApp(t, db.Production)
 	x := importIntoNew(t, a, tt, cn, "people", "id,name\n1,Ada\n")
 	a.confirmImport(x)
-	if a.confirm == nil {
-		t.Fatalf("an import on production did not ask: %q", x.err)
+	if a.confirm.Peek() == nil {
+		t.Fatalf("an import on production did not ask: %q", x.err.Peek())
 	}
 	want := `If this fails, a table it created is dropped: DROP TABLE "main"."people"`
-	if !strings.Contains(a.confirm.Preview, want) {
-		t.Fatalf("the preview does not name the DROP:\n%s", a.confirm.Preview)
+	if !strings.Contains(a.confirm.Peek().Preview, want) {
+		t.Fatalf("the preview does not name the DROP:\n%s", a.confirm.Peek().Preview)
 	}
-	a.confirm = nil
+	a.confirm.Clear()
 
 	a, tt, cn, _ = liteApp(t, db.Production)
 	x = importIntoNew(t, a, tt, cn, "people", "id,name\n1,Ada\n")
 	a.confirmImport(x)
-	if a.confirm == nil {
-		t.Fatalf("an import on production did not ask: %q", x.err)
+	if a.confirm.Peek() == nil {
+		t.Fatalf("an import on production did not ask: %q", x.err.Peek())
 	}
-	if strings.Contains(a.confirm.Preview, "DROP") {
-		t.Fatalf("SQLite rolls its CREATE back, yet the preview names a DROP:\n%s", a.confirm.Preview)
+	if strings.Contains(a.confirm.Peek().Preview, "DROP") {
+		t.Fatalf("SQLite rolls its CREATE back, yet the preview names a DROP:\n%s", a.confirm.Peek().Preview)
 	}
 }
 
@@ -72,12 +72,12 @@ func TestFailedImportAuditsDrop(t *testing.T) {
 	t.Parallel()
 	a, tt, cn := ddlCommitsApp(t, db.Development)
 	x := importIntoNew(t, a, tt, cn, "bad", "id\n1\n1\n")
-	x.newCols[0].typ = "INTEGER PRIMARY KEY"
+	x.newCols[0].typ.Set("INTEGER PRIMARY KEY")
 	a.confirmImport(x)
 	confirmIfAsked(a)
-	testutil.WaitFor(t, tt, "the import", func() bool { return !x.running })
-	if !strings.Contains(x.err, "the table was not created") {
-		t.Fatalf("a failing import: %q", x.err)
+	testutil.WaitFor(t, tt, "the import", func() bool { return !x.running.Peek() })
+	if !strings.Contains(x.err.Peek(), "the table was not created") {
+		t.Fatalf("a failing import: %q", x.err.Peek())
 	}
 	var n int
 	if err := cn.DB().SQL.QueryRow(`SELECT count(*) FROM bad`).Scan(&n); err == nil {
@@ -103,14 +103,14 @@ func TestFailedImportKeepsRollbackError(t *testing.T) {
 	os.WriteFile(path, []byte("a\n1\n1\n"), 0o600)
 	obj := db.Object{Schema: "main", Name: "t", Kind: db.KindTable}
 	a.startImport(cn, "", "main", &obj, path)
-	x := a.dialogSlots.importing
+	x := a.dialogSlots.importing.Peek()
 	testutil.WaitFor(t, tt, "the mapping", func() bool { return x.file != nil && len(x.mapping) == 1 && x.columns != nil })
 	a.confirmImport(x)
 	confirmIfAsked(a)
-	testutil.WaitFor(t, tt, "the import", func() bool { return !x.running && x.err != "" })
-	if strings.Contains(x.err, "rolled back") || !strings.Contains(x.err, "Rolling back the transaction failed") ||
-		!strings.Contains(x.err, "no transaction is active") {
-		t.Fatalf("the error of a failed rollback: %q", x.err)
+	testutil.WaitFor(t, tt, "the import", func() bool { return !x.running.Peek() && x.err.Peek() != "" })
+	if strings.Contains(x.err.Peek(), "rolled back") || !strings.Contains(x.err.Peek(), "Rolling back the transaction failed") ||
+		!strings.Contains(x.err.Peek(), "no transaction is active") {
+		t.Fatalf("the error of a failed rollback: %q", x.err.Peek())
 	}
 }
 
@@ -121,24 +121,25 @@ func TestCopyPreviewListsCompensatingDrop(t *testing.T) {
 	a := newTestApp(t)
 	from := addConn(a, db.Config{ID: "from", Name: "from", Engine: db.SQLite, Database: writeSQL(t, "from.sqlite", "")})
 	to := addConn(a, db.Config{ID: "to", Name: "to", Engine: db.SQLite, Database: writeSQL(t, "to.sqlite", ""), Env: db.Production})
-	tt := testutil.NewTester(a.view, 1200, 800)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
 	for _, cn := range []*connection.Conn{from, to} {
 		connectNow(t, a, tt, cn)
 	}
 	to.Config.Engine = db.MySQL
 	mustExec(t, from.DB(), `CREATE TABLE items (id INTEGER)`)
 	a.openCopy(from, "", "main", []string{"items"})
-	x := a.dialogSlots.copying
-	x.target.label = targetLabel(to)
+	x := a.dialogSlots.copying.Peek()
+	x.target.label.Set(targetLabel(to))
 	tt.Frame()
-	x.target.schema, x.mode = "shop", copyCreate
+	x.target.schema.Set("shop")
+	x.mode.Set(copyCreate)
 	tt.Frame()
 	a.startCopy(x)
-	if a.confirm == nil {
-		t.Fatalf("a copy into production did not ask: %q", x.err)
+	if a.confirm.Peek() == nil {
+		t.Fatalf("a copy into production did not ask: %q", x.err.Peek())
 	}
-	if want := "If this fails, a table it created is dropped: DROP TABLE `shop`.`items`"; !strings.Contains(a.confirm.Preview, want) {
-		t.Fatalf("the preview does not name the DROP:\n%s", a.confirm.Preview)
+	if want := "If this fails, a table it created is dropped: DROP TABLE `shop`.`items`"; !strings.Contains(a.confirm.Peek().Preview, want) {
+		t.Fatalf("the preview does not name the DROP:\n%s", a.confirm.Peek().Preview)
 	}
 }
 
@@ -150,8 +151,8 @@ func TestImportRefusedWhenDropIsBlocked(t *testing.T) {
 	cn.Config.ReadOnly = true
 	x := importIntoNew(t, a, tt, cn, "people", "id,name\n1,Ada\n")
 	a.confirmImport(x)
-	if a.confirm != nil || x.running || !strings.Contains(x.err, "read-only") {
-		t.Fatalf("an import whose DROP is refused: asked=%v running=%v error=%q", a.confirm != nil, x.running, x.err)
+	if a.confirm.Peek() != nil || x.running.Peek() || !strings.Contains(x.err.Peek(), "read-only") {
+		t.Fatalf("an import whose DROP is refused: asked=%v running=%v error=%q", a.confirm.Peek() != nil, x.running.Peek(), x.err.Peek())
 	}
 	var n int
 	if err := cn.DB().SQL.QueryRow(`SELECT count(*) FROM people`).Scan(&n); err == nil {

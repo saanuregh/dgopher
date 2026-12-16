@@ -14,8 +14,6 @@ import (
 	"dgopher/internal/params"
 	"dgopher/internal/project"
 	"dgopher/internal/testutil"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // A dashboard's panels run their reads, with the parameters they share,
@@ -26,7 +24,7 @@ func TestDashboardPanels(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "x.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	cn := h.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(h.View, 1280, 800)
+	tt := testutil.NewTester(t, h.View, 1280, 800)
 	h.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, q := range []string{`CREATE TABLE sales (region TEXT, amount INTEGER)`, `INSERT INTO sales VALUES ('north', 5), ('south', 7), ('north', 3)`} {
@@ -54,17 +52,17 @@ func TestDashboardPanels(t *testing.T) {
 	tab.syncFields()
 	h.AddTab(tab)
 	testutil.WaitFor(t, tt, "the panels", func() bool {
-		return tab.panels[0].src != nil && tab.panels[1].src != nil && !tab.panels[0].running
+		return tab.panels[0].src.Peek() != nil && tab.panels[1].src.Peek() != nil && !tab.panels[0].running.Peek()
 	})
-	if got := len(tab.panels[0].src.Rows); got != 2 {
+	if got := len(tab.panels[0].src.Peek().Rows); got != 2 {
 		t.Fatalf("by region: %d rows", got)
 	}
-	if v := tab.panels[1].src.Rows[0][0]; db.Display(v) != "2" {
+	if v := tab.panels[1].src.Peek().Rows[0][0]; db.Display(v) != "2" {
 		t.Fatalf("big sales at 5 or more: %v", v)
 	}
 	for i, want := range map[int]string{2: "reads only", 3: "one statement", 4: "no connection"} {
-		if !strings.Contains(tab.panels[i].err, want) {
-			t.Errorf("panel %q: %q, want %q", tab.d.Panels[i].Title, tab.panels[i].err, want)
+		if !strings.Contains(tab.panels[i].err.Peek(), want) {
+			t.Errorf("panel %q: %q, want %q", tab.d.Panels[i].Title, tab.panels[i].err.Peek(), want)
 		}
 	}
 	var n int
@@ -81,9 +79,11 @@ func TestDashboardPanels(t *testing.T) {
 
 	// A parameter applied runs the panels again, and is the user's own:
 	// kept apart from the file.
-	tab.fields[0].value = "3"
+	tab.fields[0].value.Set("3")
 	tab.applyParams()
-	testutil.WaitFor(t, tt, "the panel again", func() bool { return !tab.panels[1].running && db.Display(tab.panels[1].src.Rows[0][0]) == "3" })
+	testutil.WaitFor(t, tt, "the panel again", func() bool {
+		return !tab.panels[1].running.Peek() && tab.panels[1].src.Peek() != nil && db.Display(tab.panels[1].src.Peek().Rows[0][0]) == "3"
+	})
 	if now, _ := os.ReadFile(path); strings.Contains(string(now), `"3"`) {
 		t.Fatalf("a parameter's value went into the file:\n%s", now)
 	}
@@ -92,7 +92,7 @@ func TestDashboardPanels(t *testing.T) {
 	}
 
 	// Removed while its row is drawn, a panel goes once it is.
-	tab.editing = true
+	tab.editing.Set(true)
 	tt.Frame()
 	testutil.Settled(t, tt, "Remove")
 	panels := len(tab.d.Panels)
@@ -111,12 +111,12 @@ func TestDashboardPanels(t *testing.T) {
 	os.WriteFile(path, []byte(`{"name": "Sales", "panels": []}`+"\n"), 0o644)
 	tab.d.Panels[0].Width = 3
 	tab.save()
-	if !strings.Contains(tab.err, project.ErrChanged.Error()) {
-		t.Fatalf("a save over a changed file: %q", tab.err)
+	if !strings.Contains(tab.err.Peek(), project.ErrChanged.Error()) {
+		t.Fatalf("a save over a changed file: %q", tab.err.Peek())
 	}
 	tab.Reload()
-	if len(tab.d.Panels) != 0 || tab.err != "" {
-		t.Fatalf("reloaded: %d panels, %q", len(tab.d.Panels), tab.err)
+	if len(tab.d.Panels) != 0 || tab.err.Peek() != "" {
+		t.Fatalf("reloaded: %d panels, %q", len(tab.d.Panels), tab.err.Peek())
 	}
 }
 
@@ -124,7 +124,7 @@ func TestDashboardPanels(t *testing.T) {
 func TestDashboardConnectionFails(t *testing.T) {
 	h := newTestHost(t)
 	cn := h.AddConn(db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
-	tt := ui.NewTester(h.View, 1000, 600)
+	tt := testutil.NewTester(t, h.View, 1000, 600)
 	d := &Dashboard{Name: "Down", Panels: []Panel{{Title: "One", Connection: "pg", SQL: "SELECT 1", View: ViewValue, Width: 1}}}
 	path := File(h.Project, "", d.Name)
 	if _, err := d.Save(path, nil); err != nil {
@@ -155,7 +155,7 @@ func TestDashboardConnectionFails(t *testing.T) {
 func TestDashboardPanelRetry(t *testing.T) {
 	h := newTestHost(t)
 	cn := h.AddConn(db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
-	tt := ui.NewTester(h.View, 1000, 600)
+	tt := testutil.NewTester(t, h.View, 1000, 600)
 	d := &Dashboard{Name: "Down", Panels: []Panel{{Title: "One", Connection: "pg", SQL: "SELECT 1", View: ViewValue, Width: 1}}}
 	path := File(h.Project, "", d.Name)
 	if _, err := d.Save(path, nil); err != nil {
@@ -206,7 +206,7 @@ func TestPanelConnection(t *testing.T) {
 	for _, cn := range []*connection.Conn{lite, other} {
 		os.WriteFile(cn.Config.Database, nil, 0o600)
 	}
-	tt := ui.NewTester(h.View, 1280, 800)
+	tt := testutil.NewTester(t, h.View, 1280, 800)
 	d := &Dashboard{Name: "D", Panels: []Panel{{Title: "P", Connection: "lite", SQL: "SELECT 1 AS one", View: ViewTable, Width: Columns}}}
 	path := File(h.Project, "", d.Name)
 	if _, err := d.Save(path, nil); err != nil {
@@ -217,11 +217,11 @@ func TestPanelConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.AddTab(tab)
-	testutil.WaitFor(t, tt, "the panel", func() bool { return tab.panels[0].src != nil })
+	testutil.WaitFor(t, tt, "the panel", func() bool { return tab.panels[0].src.Peek() != nil })
 	if !tt.HasText("Lite DB") {
 		t.Fatalf("no connection shown: %q", tt.Texts())
 	}
-	tab.editing = true
+	tab.editing.Set(true)
 	tt.Frame()
 	testutil.Settled(t, tt, "Remove")
 	if err := tt.Click("SQL"); err != nil {
@@ -229,16 +229,18 @@ func TestPanelConnection(t *testing.T) {
 	}
 	tt.Frame()
 	s := tab.panels[0]
-	if s.connID != lite.Config.ID {
-		t.Fatalf("editing on %q", s.connID)
+	if s.connID.Peek() != lite.Config.ID {
+		t.Fatalf("editing on %q", s.connID.Peek())
 	}
-	s.connID = other.Config.ID // as the select chooses it
+	s.connID.Set(other.Config.ID) // as the select chooses it
 	tt.Frame()
 	testutil.Snapshot(t, tt, "dashboard-panel-connection")
 	if err := tt.Click("Save and Run"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the run on the other", func() bool { return other.Status == connection.StatusConnected && s.src != nil && !s.running })
+	testutil.WaitFor(t, tt, "the run on the other", func() bool {
+		return other.Status == connection.StatusConnected && s.src.Peek() != nil && !s.running.Peek()
+	})
 	saved, _ := os.ReadFile(path)
 	if tab.d.Panels[0].Connection != "other" || !strings.Contains(string(saved), `"connection": "other"`) {
 		t.Fatalf("panel %+v, file %s", tab.d.Panels[0], saved)
@@ -255,7 +257,7 @@ func TestPanelSameNameConnections(t *testing.T) {
 	for _, cn := range []*connection.Conn{first, second} {
 		os.WriteFile(cn.Config.Database, nil, 0o600)
 	}
-	tt := ui.NewTester(h.View, 1280, 800)
+	tt := testutil.NewTester(t, h.View, 1280, 800)
 	d := &Dashboard{Name: "D", Panels: []Panel{{Title: "P", Connection: "first", SQL: "SELECT 1 AS one", View: ViewTable, Width: Columns}}}
 	path := File(h.Project, "", d.Name)
 	if _, err := d.Save(path, nil); err != nil {
@@ -266,7 +268,7 @@ func TestPanelSameNameConnections(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.AddTab(tab)
-	tab.editing = true
+	tab.editing.Set(true)
 	tt.Frame()
 	testutil.Settled(t, tt, "Remove")
 	if err := tt.Click("SQL"); err != nil {
@@ -285,7 +287,9 @@ func TestPanelSameNameConnections(t *testing.T) {
 	if err := tt.Click("Save and Run"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the run on the second", func() bool { return second.Status == connection.StatusConnected && s.src != nil && !s.running })
+	testutil.WaitFor(t, tt, "the run on the second", func() bool {
+		return second.Status == connection.StatusConnected && s.src.Peek() != nil && !s.running.Peek()
+	})
 	if tab.d.Panels[0].Connection != "second" {
 		t.Fatalf("panel %+v", tab.d.Panels[0])
 	}
@@ -297,7 +301,7 @@ func TestPanelDatabase(t *testing.T) {
 	h := newTestHost(t)
 	cfg := testutil.PGConfig()
 	cn := h.AddConn(cfg)
-	tt := ui.NewTester(h.View, 1280, 800)
+	tt := testutil.NewTester(t, h.View, 1280, 800)
 	h.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	// Another database, gone after: other tests find one alone.
@@ -327,7 +331,7 @@ func TestPanelDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.AddTab(tab)
-	tab.editing = true
+	tab.editing.Set(true)
 	tt.Frame()
 	testutil.Settled(t, tt, "Remove")
 	if err := tt.Click("SQL"); err != nil {
@@ -338,13 +342,13 @@ func TestPanelDatabase(t *testing.T) {
 		t.Fatalf("no database to choose: %q", tt.Texts())
 	}
 	s := tab.panels[0]
-	s.database = other // as the select chooses it
+	s.database.Set(other) // as the select chooses it
 	if err := tt.Click("Save and Run"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the run", func() bool { return s.src != nil && !s.running })
-	if tab.d.Panels[0].Database != other || db.Display(s.src.Rows[0][0]) != other {
-		t.Fatalf("panel %+v, ran in %v", tab.d.Panels[0], s.src.Rows[0][0])
+	testutil.WaitFor(t, tt, "the run", func() bool { return s.src.Peek() != nil && !s.running.Peek() })
+	if tab.d.Panels[0].Database != other || db.Display(s.src.Peek().Rows[0][0]) != other {
+		t.Fatalf("panel %+v, ran in %v", tab.d.Panels[0], s.src.Peek().Rows[0][0])
 	}
 }
 
@@ -355,7 +359,7 @@ func TestNarrowPanelTools(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "n.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	h.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(h.View, 1280, 800)
+	tt := testutil.NewTester(t, h.View, 1280, 800)
 	d := &Dashboard{Name: "N", Panels: []Panel{{Title: "P", Connection: "lite", SQL: "SELECT 1 AS one", View: ViewTable, Width: 1}}}
 	path := File(h.Project, "", d.Name)
 	d.Save(path, nil)
@@ -364,7 +368,7 @@ func TestNarrowPanelTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.AddTab(tab)
-	tab.editing = true
+	tab.editing.Set(true)
 	tt.Frame()
 	testutil.Settled(t, tt, "Remove")
 	tt.Frame()
@@ -380,7 +384,7 @@ func TestNarrowPanelTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tab.panels[0].editSQL {
+	if !tab.panels[0].editSQL.Peek() {
 		t.Fatal("the SQL button took no click")
 	}
 	testutil.Snapshot(t, tt, "dashboard-narrow-panel-sql")
@@ -388,7 +392,7 @@ func TestNarrowPanelTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if tab.panels[0].editSQL {
+	if tab.panels[0].editSQL.Peek() {
 		t.Fatal("Save and Run took no click")
 	}
 }
@@ -400,7 +404,7 @@ func TestAddPanel(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "a.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	cn := h.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := ui.NewTester(h.View, 1280, 800)
+	tt := testutil.NewTester(t, h.View, 1280, 800)
 	d := &Dashboard{Name: "A", Panels: []Panel{}}
 	path := File(h.Project, "", d.Name)
 	d.Save(path, nil)
@@ -416,16 +420,16 @@ func TestAddPanel(t *testing.T) {
 			t.Fatalf("%v: %q", err, tt.Texts())
 		}
 		tt.Frame()
-		if len(tab.panels) != 1 || !tab.panels[0].editSQL || tab.panels[0].connID != cn.Config.ID || !tab.editing {
-			t.Fatalf("added: %d panels, editing %v", len(tab.panels), tab.editing)
+		if len(tab.panels) != 1 || !tab.panels[0].editSQL.Peek() || tab.panels[0].connID.Peek() != cn.Config.ID || !tab.editing.Peek() {
+			t.Fatalf("added: %d panels, editing %v", len(tab.panels), tab.editing.Peek())
 		}
 		return tab.panels[0]
 	}
 	added := add()
 	tab.refreshAll(true) // as a refresh while it is written
 	tt.Frame()
-	if added.running || added.err != "" {
-		t.Fatalf("ran with no query: %q", added.err)
+	if added.running.Peek() || added.err.Peek() != "" {
+		t.Fatalf("ran with no query: %q", added.err.Peek())
 	}
 	tab.save() // as another change saves the dashboard
 	if saved, _ := os.ReadFile(path); strings.Contains(string(saved), `"title"`) {
@@ -439,13 +443,13 @@ func TestAddPanel(t *testing.T) {
 		t.Fatalf("Cancel left %d panels", len(tab.d.Panels))
 	}
 	s := add()
-	s.sql = "SELECT 1 AS one"
+	s.sql.Set("SELECT 1 AS one")
 	tt.Frame()
 	testutil.Snapshot(t, tt, "dashboard-add-panel")
 	if err := tt.Click("Save and Run"); err != nil {
 		t.Fatal(err)
 	}
-	testutil.WaitFor(t, tt, "the panel's rows", func() bool { return s.src != nil && !s.running })
+	testutil.WaitFor(t, tt, "the panel's rows", func() bool { return s.src.Peek() != nil && !s.running.Peek() })
 	if saved, _ := os.ReadFile(path); !strings.Contains(string(saved), "SELECT 1 AS one") {
 		t.Fatalf("not saved: %s", saved)
 	}
@@ -466,7 +470,7 @@ func TestGroupable(t *testing.T) {
 func TestDashboardAskedRefreshAlerts(t *testing.T) {
 	h := newTestHost(t)
 	cn := h.AddConn(db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
-	tt := ui.NewTester(h.View, 1000, 600)
+	tt := testutil.NewTester(t, h.View, 1000, 600)
 	d := &Dashboard{Name: "Down", Panels: []Panel{{Title: "One", Connection: "pg", SQL: "SELECT 1", View: ViewValue, Width: 1}}}
 	path := File(h.Project, "", d.Name)
 	if _, err := d.Save(path, nil); err != nil {
@@ -519,5 +523,61 @@ func TestRunAndKeepWhy(t *testing.T) {
 	}
 	if why := whyNotSaveAndRun("SELECT 1", nil); !strings.Contains(why, "connection") {
 		t.Fatalf("no connection: %q", why)
+	}
+}
+
+// Auto-refresh runs on the UI clock via c.After, and chart control edits save.
+func TestDashboardAutoRefreshAndChartSettings(t *testing.T) {
+	h := newTestHost(t)
+	file := filepath.Join(t.TempDir(), "ar.sqlite")
+	os.WriteFile(file, nil, 0o600)
+	cn := h.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
+	tt := testutil.NewTester(t, h.View, 1280, 800)
+	h.Connect(cn, nil)
+	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
+	for _, q := range []string{`CREATE TABLE m (k TEXT, v INTEGER)`, `INSERT INTO m VALUES ('a', 1), ('b', 2)`} {
+		if _, err := cn.DB().SQL.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	d := &Dashboard{Name: "Live", Refresh: 60, Panels: []Panel{
+		{Title: "Metrics", Connection: "lite", SQL: "SELECT k, v FROM m ORDER BY k", View: ViewChart, Width: 2},
+	}}
+	path := File(h.Project, "", d.Name)
+	if _, err := d.Save(path, nil); err != nil {
+		t.Fatal(err)
+	}
+	tab, err := Open(h, h.Project, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.AddTab(tab)
+	testutil.WaitFor(t, tt, "initial chart", func() bool {
+		return tab.panels[0].src.Peek() != nil && !tab.panels[0].running.Peek()
+	})
+	if got := len(tab.panels[0].src.Peek().Rows); got != 2 {
+		t.Fatalf("initial rows: %d", got)
+	}
+
+	// Advancing the UI clock by the refresh interval triggers a refresh.
+	if _, err := cn.DB().SQL.Exec(`INSERT INTO m VALUES ('c', 3)`); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(60 * time.Second)
+	testutil.WaitFor(t, tt, "auto-refresh", func() bool {
+		src := tab.panels[0].src.Peek()
+		return src != nil && len(src.Rows) == 3 && !tab.panels[0].running.Peek()
+	})
+
+	// Changing chart kind in edit mode saves the updated chart settings.
+	tab.editing.Set(true)
+	tt.Frame()
+	if err := tt.Click("Line"); err != nil {
+		t.Fatalf("click Line: %v (texts: %q)", err, tt.Texts())
+	}
+	tt.Frame()
+	saved, err := Load(path)
+	if err != nil || saved.Panels[0].Chart == nil || saved.Panels[0].Chart.Kind != "Line" {
+		t.Fatalf("saved chart settings: %+v, err=%v", saved, err)
 	}
 }

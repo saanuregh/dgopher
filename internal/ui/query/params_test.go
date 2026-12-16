@@ -26,27 +26,27 @@ func TestParamsKeepEdits(t *testing.T) {
 	setup.SQL.Exec("CREATE TABLE n (i INTEGER)")
 	setup.Close()
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(a.view, 1100, 760)
+	tt := testutil.NewTester(t, a.view, 1100, 760)
 	q := newEditor(t, a, tt, cn, "-- connection: lite\n\nSELECT * FROM n WHERE i <= :last")
 	ask := func() {
 		q.withParams([]string{q.Editor.Text()}, func(map[string]params.Input) {})
 		tt.Frame()
-		if a.dialogs.params == nil {
+		if a.dialogs.params.peek() == nil {
 			t.Fatal("no parameters asked")
 		}
 	}
 	ask()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.dialogs.params != nil {
+	if a.dialogs.params.peek() != nil {
 		t.Fatalf("untouched parameters ask: %q", tt.Texts())
 	}
 	ask()
-	a.dialogs.params.fields[0].value = "10"
+	a.dialogs.params.peek().fields[0].value.Set("10")
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.dialogs.params == nil || !tt.HasText("Discard your changes?") {
+	if a.dialogs.params.peek() == nil || !tt.HasText("Discard your changes?") {
 		t.Fatalf("typed parameters closed: %q", tt.Texts())
 	}
 }
@@ -70,15 +70,15 @@ func TestParamsSavedSkipAsk(t *testing.T) {
 	var got map[string]params.Input
 	q.withParams([]string{q.Editor.Text()}, func(v map[string]params.Input) { got = v })
 	tt.Frame()
-	if a.dialogs.params != nil || got[":last"] != (params.Input{Value: "10", Kind: "number"}) {
-		t.Fatalf("asked %v, ran with %v", a.dialogs.params != nil, got)
+	if a.dialogs.params.peek() != nil || got[":last"] != (params.Input{Value: "10", Kind: "number"}) {
+		t.Fatalf("asked %v, ran with %v", a.dialogs.params.peek() != nil, got)
 	}
 	q.Run(RunStatement)
 	testutil.WaitFor(t, tt, "the run", func() bool {
 		return len(q.messages) > 0 && strings.HasSuffix(q.messages[len(q.messages)-1].text, " · :last = 10")
 	})
 	q.withParams([]string{"SELECT :more"}, func(map[string]params.Input) {})
-	if a.dialogs.params == nil {
+	if a.dialogs.params.peek() == nil {
 		t.Fatal("another connection's value taken")
 	}
 }
@@ -92,11 +92,11 @@ func TestParamsAskOnlyUnset(t *testing.T) {
 	var got map[string]params.Input
 	q.withParams([]string{q.Editor.Text()}, func(v map[string]params.Input) { got = v })
 	tt.Frame()
-	f := a.dialogs.params
+	f := a.dialogs.params.peek()
 	if f == nil || len(f.fields) != 1 || f.fields[0].key != ":b" {
 		t.Fatalf("asked %+v", f)
 	}
-	f.fields[0].value = "5"
+	f.fields[0].value.Set("5")
 	f.submit()
 	if got[":a"].Value != "1" || got[":b"].Value != "5" {
 		t.Fatalf("ran with %v", got)
@@ -126,10 +126,11 @@ func TestParamsBar(t *testing.T) {
 	testutil.WaitFor(t, tt, "the value kept", func() bool { return dataview.ParamValues(q.Conn.Project, "lite")[":id"].Value == "42" })
 	q.withParams([]string{q.Editor.Text()}, func(map[string]params.Input) {})
 	tt.Frame()
-	if a.dialogs.params != nil {
+	if a.dialogs.params.peek() != nil {
 		t.Fatal("asked a value typed in the bar")
 	}
 	dataview.SaveParamValue(q.Conn.Project, "lite", ":id", params.Input{Value: "7"})
+	bumpKeptParams()
 	tt.Frame()
 	if e := q.paramsBarState.edits[":id"]; e.now.Value != "7" {
 		t.Fatalf("the bar shows %+v, not the value kept from elsewhere", e)
@@ -146,7 +147,7 @@ func TestParamsBar(t *testing.T) {
 	tt.Frame()
 	var got map[string]params.Input
 	q.withParams([]string{q.Editor.Text()}, func(v map[string]params.Input) { got = v })
-	if a.dialogs.params != nil || got[":id"].Value != "9" {
+	if a.dialogs.params.peek() != nil || got[":id"].Value != "9" {
 		t.Fatalf("a run before typing stopped took %v", got)
 	}
 	q.Editor.SetText("SELECT 1")

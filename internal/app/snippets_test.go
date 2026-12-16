@@ -17,15 +17,15 @@ func TestSnippets(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
-	tt := testutil.NewTester(a.view, 1000, 700)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	q := query.New(a, cn, "", "q", "SELECT 1;\nSELECT count(*) FROM t;")
 	a.AddTab(q)
 	testutil.SetCaret(tt, q.Editor, 15)
 	a.AskSnippet(q)
-	if a.dialogSlots.snippetForm == nil || a.dialogSlots.snippetForm.sql != "SELECT count(*) FROM t" {
-		t.Fatalf("snippet form %+v", a.dialogSlots.snippetForm)
+	if f := a.dialogSlots.snippetForm.Peek(); f == nil || f.sql != "SELECT count(*) FROM t" {
+		t.Fatalf("snippet form %+v", f)
 	}
-	a.dialogSlots.snippetForm.name = "count t"
+	a.dialogSlots.snippetForm.Peek().name.Set("count t")
 	tt.Frame()
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
@@ -39,10 +39,10 @@ func TestSnippets(t *testing.T) {
 	}
 	// It is in the palette, and inserts at the caret.
 	a.openPalette(false)
-	a.dialogSlots.palette.query = "count t"
+	a.dialogSlots.palette.Peek().query.Set("count t")
 	tt.Frame()
-	if len(a.dialogSlots.palette.shown) == 0 || a.dialogSlots.palette.shown[0].group != "Snippet" {
-		t.Fatalf("palette %+v", a.dialogSlots.palette.shown)
+	if shown := a.dialogSlots.palette.Peek().shown; len(shown) == 0 || shown[0].group != "Snippet" {
+		t.Fatalf("palette %+v", shown)
 	}
 	testutil.SetCaret(tt, q.Editor, 0)
 	a.insertSnippet(p.Snippets[0])

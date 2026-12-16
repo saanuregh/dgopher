@@ -23,7 +23,7 @@ const (
 // openURLPalette opens the palette as Open URL: a URL typed or pasted
 // opens in an editor on Files (DuckDB), or is imported.
 func (a *App) openURLPalette() {
-	a.dialogSlots.palette = &paletteState{open: true, urls: true, shownQ: "\x00"}
+	a.openURLsInPalette()
 }
 
 // urlRows are Open URL's rows for what is typed in p, the current
@@ -159,8 +159,9 @@ func (a *App) importURL(p *project.Project, url string) {
 		into(conns[0])
 		return
 	}
-	picker := &paletteState{open: true, shownQ: "\x00", label: "Import " + name, hint: "Import " + name + " into…"}
+	var items []paletteItem
 	for _, cn := range conns {
+		cn := cn
 		detail, group := cn.Config.Database, cn.Config.Engine.Label()
 		if cn.Config.Engine.IsFile() {
 			detail = filepath.Base(detail)
@@ -168,10 +169,10 @@ func (a *App) importURL(p *project.Project, url string) {
 		if cn == a.activeConn() {
 			group = "where you are"
 		}
-		picker.items = append(picker.items, paletteItem{title: cn.Config.Name, detail: detail, group: group, conn: cn,
+		items = append(items, paletteItem{title: cn.Config.Name, detail: detail, group: group, conn: cn,
 			run: func() { into(cn) }})
 	}
-	a.dialogSlots.palette = picker
+	a.openPalettePicker("Import "+name, "Import "+name+" into…", items)
 }
 
 // importTargets are p's connections an import can go into, the SQL ones,

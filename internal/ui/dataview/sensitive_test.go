@@ -47,6 +47,8 @@ func TestHiddenValues(t *testing.T) {
 	}
 	a.Settings().ShowSensitive = true
 	v.maskChosen = nil
+	v.maskColumns()
+	v.grid.bumpEdit()
 	tt.Frame()
 	if !tt.HasText("tok-secret-1") {
 		t.Fatal("the setting does not show sensitive values")
@@ -76,6 +78,7 @@ func TestMaskColumnsCache(t *testing.T) {
 
 	// Toggling ShowSensitive invalidates the cache.
 	a.Settings().ShowSensitive = true
+	v.maskColumns()
 	tt.Frame()
 	if &v.grid.masked[0] == ptr || v.grid.isMasked(tok) {
 		t.Fatalf("maskColumns did not invalidate on ShowSensitive toggle")

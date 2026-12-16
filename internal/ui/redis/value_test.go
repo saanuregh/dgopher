@@ -40,7 +40,7 @@ func TestBinaryStringIsNotEditedRaw(t *testing.T) {
 	f := newFakeRedis(t, stringKey("blob", value, -1))
 	_, tt, _, r := openFake(t, f, db.Development)
 	r.open("blob")
-	testutil.WaitFor(t, tt, "the value", func() bool { return !r.loadingKey && r.info.Type == "string" })
+	testutil.WaitFor(t, tt, "the value", func() bool { return !r.loadingKey.Peek() && r.info.Peek().Type == "string" })
 	if err := tt.Click("Value"); err == nil {
 		tt.Type("x")
 		tt.Frame()
@@ -73,7 +73,7 @@ func TestSaveStringKeepsTTL(t *testing.T) {
 		f.version = c.version
 		a, tt, _, r := openFake(t, f, db.Development)
 		r.open("greeting")
-		testutil.WaitFor(t, tt, "the value", func() bool { return !r.loadingKey && r.info.Type == "string" })
+		testutil.WaitFor(t, tt, "the value", func() bool { return !r.loadingKey.Peek() && r.info.Peek().Type == "string" })
 		r.saveString("greeting", "hi")
 		testutil.WaitFor(t, tt, "the write", func() bool { return len(f.SentNamed(c.sent)) > 0 || len(a.Errors) > 0 })
 		if len(a.Errors) > 0 {
@@ -105,7 +105,7 @@ func TestLoadAllAsksAboveTenMiB(t *testing.T) {
 	})
 	a, tt, _, r := openFake(t, f, db.Development)
 	r.open("big")
-	testutil.WaitFor(t, tt, "the value", func() bool { return !r.loadingKey && r.info.Type == "string" })
+	testutil.WaitFor(t, tt, "the value", func() bool { return !r.loadingKey.Peek() && r.info.Peek().Type == "string" })
 	if err := tt.Click("Load All"); err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestLoadAllAsksAboveTenMiB(t *testing.T) {
 	}
 	a.Confirm.OnConfirm()
 	a.Confirm = nil
-	testutil.WaitFor(t, tt, "the whole string", func() bool { return r.whole })
+	testutil.WaitFor(t, tt, "the whole string", func() bool { return r.whole.Peek() })
 }
 
 // stringKeyRanged answers string commands honoring GETRANGE bounds.
@@ -140,14 +140,14 @@ func TestStringLoadAllAboveCapIsReadOnlyWithCopyAll(t *testing.T) {
 		f := newFakeRedis(t, stringKeyRanged("huge", full))
 		a, tt, _, r := openFake(t, f, db.Development)
 		r.open("huge")
-		testutil.WaitFor(t, tt, "the value", func() bool { return !r.loadingKey && r.info.Type == "string" })
-		if r.whole {
+		testutil.WaitFor(t, tt, "the value", func() bool { return !r.loadingKey.Peek() && r.info.Peek().Type == "string" })
+		if r.whole.Peek() {
 			t.Fatal("initial load marked >64 KiB string whole")
 		}
 		if err := tt.Click("Load All"); err != nil {
 			t.Fatal(err)
 		}
-		testutil.WaitFor(t, tt, "the whole string", func() bool { return !r.loadingKey && r.whole })
+		testutil.WaitFor(t, tt, "the whole string", func() bool { return !r.loadingKey.Peek() && r.whole.Peek() })
 		tt.Frame()
 
 		if !r.valueArea.ReadOnly {
@@ -166,7 +166,7 @@ func TestStringLoadAllAboveCapIsReadOnlyWithCopyAll(t *testing.T) {
 			t.Fatalf("Copy All copied %d bytes, want %d", len(a.Clipboard), len(full))
 		}
 		// Even if editDirty is set, Save must not show or fire on keymap.Save.
-		r.editDirty = true
+		r.editDirty.Set(true)
 		tt.Frame()
 		if tt.HasText("Save") {
 			t.Fatal("Save button shown for truncated >64 KiB string")
@@ -183,11 +183,11 @@ func TestStringLoadAllAboveCapIsReadOnlyWithCopyAll(t *testing.T) {
 		f := newFakeRedis(t, stringKeyRanged("exact", exact))
 		_, tt, _, r := openFake(t, f, db.Development)
 		r.open("exact")
-		testutil.WaitFor(t, tt, "the value", func() bool { return !r.loadingKey && r.info.Type == "string" })
+		testutil.WaitFor(t, tt, "the value", func() bool { return !r.loadingKey.Peek() && r.info.Peek().Type == "string" })
 		if err := tt.Click("Load All"); err != nil {
 			t.Fatal(err)
 		}
-		testutil.WaitFor(t, tt, "the whole string", func() bool { return !r.loadingKey && r.whole })
+		testutil.WaitFor(t, tt, "the whole string", func() bool { return !r.loadingKey.Peek() && r.whole.Peek() })
 		tt.Frame()
 
 		if r.valueArea.ReadOnly {
@@ -197,7 +197,8 @@ func TestStringLoadAllAboveCapIsReadOnlyWithCopyAll(t *testing.T) {
 			t.Fatal("Copy All should not appear for exact 64 KiB string")
 		}
 		edited := "z" + exact[1:]
-		r.editValue, r.editDirty = edited, true
+		r.editValue.Set(edited)
+		r.editDirty.Set(true)
 		testutil.Settled(t, tt, "Save")
 		if err := tt.Click("Save"); err != nil {
 			t.Fatalf("Save button missing for exact 64 KiB string: %v", err)
@@ -212,11 +213,12 @@ func TestStringLoadAllAboveCapIsReadOnlyWithCopyAll(t *testing.T) {
 		f := newFakeRedis(t, stringKeyRanged("small", "hello"))
 		_, tt, _, r := openFake(t, f, db.Development)
 		r.open("small")
-		testutil.WaitFor(t, tt, "the value", func() bool { return !r.loadingKey && r.whole })
+		testutil.WaitFor(t, tt, "the value", func() bool { return !r.loadingKey.Peek() && r.whole.Peek() })
 		tt.Frame()
 
 		pasted := strings.Repeat("p", stringStart+200)
-		r.editValue, r.editDirty = pasted, true
+		r.editValue.Set(pasted)
+		r.editDirty.Set(true)
 		testutil.Settled(t, tt, "Save")
 		if err := tt.Click("Save"); err != nil {
 			t.Fatalf("Save button missing after pasting past 64 KiB: %v", err)
@@ -246,10 +248,10 @@ func TestStringLoadAllAboveCapIsReadOnlyWithCopyAll(t *testing.T) {
 		})
 		a, tt, _, r := openFake(t, f, db.Development)
 		r.open("bigdoc")
-		testutil.WaitFor(t, tt, "json doc", func() bool { return !r.loadingKey && r.info.Type == "ReJSON-RL" })
+		testutil.WaitFor(t, tt, "json doc", func() bool { return !r.loadingKey.Peek() && r.info.Peek().Type == "ReJSON-RL" })
 		tt.Frame()
 
-		if !r.whole {
+		if !r.whole.Peek() {
 			t.Fatal("ReJSON-RL doc should be marked whole")
 		}
 		if !r.jsonArea.ReadOnly {
@@ -261,10 +263,10 @@ func TestStringLoadAllAboveCapIsReadOnlyWithCopyAll(t *testing.T) {
 		if err := tt.Click("Copy All"); err != nil {
 			t.Fatalf("Copy All button missing on truncated ReJSON-RL: %v", err)
 		}
-		if a.Clipboard != r.value || len(a.Clipboard) <= stringStart {
-			t.Fatalf("Copy All copied %d bytes, want full %d bytes", len(a.Clipboard), len(r.value))
+		if a.Clipboard != r.value.Peek() || len(a.Clipboard) <= stringStart {
+			t.Fatalf("Copy All copied %d bytes, want full %d bytes", len(a.Clipboard), len(r.value.Peek()))
 		}
-		r.editDirty = true
+		r.editDirty.Set(true)
 		tt.Frame()
 		tt.Key(ui.Ctrl, ui.KeyS)
 		tt.Frame()

@@ -5,6 +5,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/redact"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -24,74 +25,74 @@ type ErrorReport struct {
 
 // ErrorCard draws a report: title, hint, the full text selectable under a
 // Details disclosure (open when there is no hint), Copy, and the actions.
-// It runs the action clicked and reports whether one was.
-func ErrorCard(c *ui.Context, r ErrorReport, open *bool, copyText func(string)) bool {
-	t := c.Theme()
-	clicked := -1
-	ui.Column(c).Gap(12).Children(func() {
-		ui.Row(c).Gap(8).Children(func() {
-			ui.Icon(c, IconAlert).TextColor(t.Danger).FontSize(IconLarge)
-			ui.Text(c, r.Title).FontSize(TextTitle).Bold()
+// Clicking an action runs its Run callback and then onAction (if non-nil).
+func ErrorCard(r ErrorReport, open *ui.Signal[bool], copyText func(string), onAction func()) {
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Icon(IconAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(IconLarge))
+			ui.Text(r.Title).Style(s.FontSize(TextTitle), s.FontWeight(s.Bold))
 		})
 		details := func() {
-			ui.Scroll(c).MaxHeight(300).Children(func() {
-				ui.Text(c, r.Detail).Selectable()
+			ui.ScrollView().Style(s.MaxHeight(300)).Children(func() {
+				ui.Text(r.Detail).Selectable()
 			})
 		}
 		if r.Hint == "" {
 			// Without a hint the full text is all there is to read.
 			details()
 		} else {
-			ui.Text(c, r.Hint)
-			ui.Collapsible(c, "Details", open, details)
+			ui.Text(r.Hint)
+			ui.Collapsible("Details", open, details)
 		}
-		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-			if ui.Button(c, "Copy").Clicked() && copyText != nil {
-				copyText(r.Detail)
-			}
+		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+			ui.Button("Copy").OnClick(func() {
+				if copyText != nil {
+					copyText(r.Detail)
+				}
+			})
 			for i, a := range r.Actions {
+				a := a
 				var b ui.Element
 				if i == len(r.Actions)-1 {
-					b = ui.PrimaryButton(c.Key(i), a.Label)
+					b = ui.PrimaryButton(a.Label).Key(i)
 				} else {
-					b = ui.Button(c.Key(i), a.Label)
+					b = ui.Button(a.Label).Key(i)
 				}
-				if b.Clicked() {
-					clicked = i
-				}
+				b.OnClick(func() {
+					if a.Run != nil {
+						a.Run()
+					}
+					if onAction != nil {
+						onAction()
+					}
+				})
 			}
 		})
 	})
-	if clicked >= 0 && r.Actions[clicked].Run != nil {
-		r.Actions[clicked].Run()
-	}
-	return clicked >= 0
 }
 
 // ErrorBanner draws a report in a row where the failure happened: its
 // title and the first line of its hint, else of its text, with the text
 // whole on hover, the report's actions, and Details, which hands the report
 // to show. The text shown is redacted.
-func ErrorBanner(c *ui.Context, r ErrorReport, show func(ErrorReport)) {
-	t := c.Theme()
+func ErrorBanner(r ErrorReport, show func(ErrorReport)) {
 	r, line := bannerText(r)
-	NoticeBar(c, t.Danger, func() {
-		ui.Text(c, line).Grow(1).Shrink(1).Selectable().Tooltip(r.Detail)
-		reportButtons(c, r, show, false)
+	NoticeBar(s.Palette.Danger, func() {
+		ui.Text(line).Style(s.Grow(1), s.Shrink(1)).Selectable().Tooltip(r.Detail)
+		reportButtons(r, show, false)
 	})
 }
 
 // ErrorBlock draws a report as ErrorBanner does, stacked for a narrow
 // place such as a dashboard panel: the text above, the buttons under it.
-func ErrorBlock(c *ui.Context, r ErrorReport, show func(ErrorReport)) {
-	t := c.Theme()
+func ErrorBlock(r ErrorReport, show func(ErrorReport)) {
 	r, line := bannerText(r)
-	ui.Column(c).Padding(8, 12).Gap(6).Background(TintNotice(t.Danger)).Children(func() {
-		ui.Row(c).Gap(8).Children(func() {
-			ui.Icon(c, IconAlert).TextColor(t.Danger).FontSize(IconMedium)
-			ui.Text(c, line).FontSize(TextBody).Grow(1).Shrink(1).Selectable().Tooltip(r.Detail)
+	ui.Column().Style(s.Padding(8, 12), s.Gap(6), s.Background(TintNotice(s.Palette.Danger))).Children(func() {
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Icon(IconAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(IconMedium))
+			ui.Text(line).Style(s.FontSize(TextBody), s.Grow(1), s.Shrink(1)).Selectable().Tooltip(r.Detail)
 		})
-		ui.Row(c).Gap(8).Wrap().Children(func() { reportButtons(c, r, show, true) })
+		ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() { reportButtons(r, show, true) })
 	})
 }
 
@@ -107,22 +108,27 @@ func bannerText(r ErrorReport) (ErrorReport, string) {
 
 // reportButtons draws a report's actions and Details, which hands the
 // report to show; compact ones fit a short place.
-func reportButtons(c *ui.Context, r ErrorReport, show func(ErrorReport), compact bool) {
-	button := func(c *ui.Context, label string) ui.Element {
-		b := ui.Button(c, label)
+func reportButtons(r ErrorReport, show func(ErrorReport), compact bool) {
+	button := func(label string) ui.Element {
+		b := ui.Button(label)
 		if compact {
-			b.Padding(3, 10).FontSize(TextSmall)
+			b.Style(s.Padding(3, 10), s.FontSize(TextSmall))
 		}
 		return b
 	}
 	for i, a := range r.Actions {
-		if button(c.Key(i), a.Label).Clicked() && a.Run != nil {
-			a.Run()
+		a := a
+		button(a.Label).Key(i).OnClick(func() {
+			if a.Run != nil {
+				a.Run()
+			}
+		})
+	}
+	button("Details").OnClick(func() {
+		if show != nil {
+			show(r)
 		}
-	}
-	if button(c, "Details").Clicked() && show != nil {
-		show(r)
-	}
+	})
 }
 
 // ErrorReportOf is a database error's report: its text, and the hint

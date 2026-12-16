@@ -17,6 +17,7 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -33,12 +34,12 @@ type TableTab struct {
 	Conn     *connection.Conn
 	Database string
 	Object   db.Object
-	Page     int
+	Page     *ui.Signal[int]
 
 	// view is the Data page.
 	view *Viewer
 	// ending is set while a COMMIT or ROLLBACK is on its way.
-	ending bool
+	ending *ui.Signal[bool]
 	// diagram is the Diagram page, read when first shown.
 	diagram *er.Tab
 	host.SessionTxState
@@ -51,14 +52,15 @@ type TableTab struct {
 	// idxErr and fkErr are the failed reads of indexes and foreign keys.
 	idxErr  string
 	fkErr   string
-	ddl     string
+	ddl     *ui.Signal[string]
 	ddlArea editor.CodeArea
 	metaErr string
 	metaGen int
+	metaVer *ui.Signal[uint64]
 
 	// design is the table form, while the structure is being changed.
-	design        *designer.Designer
-	readingDesign bool
+	design        *ui.Signal[*designer.Designer]
+	readingDesign *ui.Signal[bool]
 }
 
 func NewTableTab(a Host, cn *connection.Conn, database string, obj db.Object, page int) *TableTab {
@@ -68,7 +70,18 @@ func NewTableTab(a Host, cn *connection.Conn, database string, obj db.Object, pa
 // NewTableTabWith opens a table's tab showing its rows as st does, as a
 // tab restored from the last run.
 func NewTableTabWith(a Host, cn *connection.Conn, database string, obj db.Object, page int, st TableState) *TableTab {
-	t := &TableTab{a: a, Conn: cn, Database: database, Object: obj, Page: page}
+	t := &TableTab{
+		a:             a,
+		Conn:          cn,
+		Database:      database,
+		Object:        obj,
+		Page:          ui.NewSignal(page),
+		ending:        ui.NewSignal(false),
+		ddl:           ui.NewSignal(""),
+		metaVer:       ui.NewSignal[uint64](0),
+		design:        ui.NewSignal[*designer.Designer](nil),
+		readingDesign: ui.NewSignal(false),
+	}
 	t.view = NewViewer(a, ViewerSource{
 		Keys:         func() bool { return a.KeysTo(t) },
 		Conn:         cn,
@@ -82,7 +95,7 @@ func NewTableTabWith(a Host, cn *connection.Conn, database string, obj db.Object
 		Logged:       t.LogRan,
 		TxOwner:      t.TxOwner,
 		Bars:         t.txBar,
-		ShowDDL:      func() { t.Page = PageDDL },
+		ShowDDL:      func() { t.Page.Set(PageDDL) },
 	})
 	t.view.restore(st)
 	// The rows wait for the columns, to be ordered by the primary key.
@@ -102,8 +115,9 @@ func (t *TableTab) RowsHeld() int { return t.view.RowsHeld() }
 func (t *TableTab) Places() []connection.Place { return []connection.Place{t.Conn.PlaceOf(t.Database)} }
 
 func (t *TableTab) CloseReason() string {
+	d := t.design.Get()
 	switch {
-	case t.design != nil && t.design.Changed():
+	case d != nil && d.Changed():
 		return "The changes to " + t.Object.Name + "'s structure have not been applied. Closing discards them."
 	case t.view.PendingCount() > 0:
 		return fmt.Sprintf("%s to %s not applied. Closing discards them.", widgets.Count(t.view.PendingCount(), "change"), t.Object.Name)
@@ -121,8 +135,8 @@ func (t *TableTab) Close() {
 	}
 	t.closed = true
 	closeCursor, sess, name := t.view.Release(), t.CloseSession(), t.Title()
-	if t.design != nil {
-		t.design.Cancel()
+	if d := t.design.Peek(); d != nil {
+		d.Cancel()
 	}
 	if t.Tx != db.TxNone {
 		t.a.Record(&t.Conn.Config, audit.Event{Kind: audit.KindStatement, Database: t.Database, Statement: "ROLLBACK", Detail: "the tab closed with its transaction open"})
@@ -176,13 +190,15 @@ func (t *TableTab) loadMeta(then func()) {
 			if err != nil {
 				t.metaErr = err.Error()
 			} else {
-				t.columns, t.indexes, t.fks, t.ddl = cols, ixs, fks, ddl
+				t.columns, t.indexes, t.fks = cols, ixs, fks
+				t.ddl.Set(ddl)
 				t.idxErr, t.fkErr = errText(idxErr), errText(fkErr)
 				t.view.fkErr = t.fkErr
 				cn.Columns[connection.ObjectKey{Database: database, Schema: obj.Schema, Name: obj.Name}] = cols
 				t.view.source.Statement = db.TableSelectSQL(d.Dialect, obj.Schema, obj.Name, cols)
 				t.view.SetColumns(cols, fks)
 			}
+			t.metaVer.Set(t.metaVer.Peek() + 1)
 			if then != nil {
 				then()
 			}
@@ -205,10 +221,10 @@ func (t *TableTab) endOpenTx(commit bool) {
 
 func (t *TableTab) endTx(commit bool) {
 	sess, cfg, database := t.Session(), t.Conn.Config, t.Database
-	if sess == nil || t.ending {
+	if sess == nil || t.ending.Peek() {
 		return
 	}
-	t.ending = true
+	t.ending.Set(true)
 	go func() {
 		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, t.endTxStopped)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -230,7 +246,7 @@ func (t *TableTab) endTx(commit bool) {
 		}
 		own, inside := host.SessionTx(sess)
 		t.a.Post(func() {
-			t.ending = false
+			t.ending.Set(false)
 			t.setTx(own, inside)
 			told := t.TellFinishTx(err)
 			if t.closed {
@@ -275,183 +291,219 @@ func tableHistoryKey(cn *connection.Conn, obj db.Object) string {
 
 // txBar says what the bar's Commit and Roll Back cannot of the session's
 // transaction (SessionTxState.Notice).
-func (t *TableTab) txBar(c *ui.Context) { t.Notice(c, t.Conn.Config.Name) }
+func (t *TableTab) txBar() { t.Notice(t.Conn.Config.Name) }
 
-func (t *TableTab) View(c *ui.Context) {
+func (t *TableTab) View() {
+	c := ui.Current()
 	a := t.a
-	pal := widgets.PaletteOf(c)
-	if want := a.FocusWant(); *want == host.FocusEditor && t.Page == PageData && a.KeysTo(t) {
-		*want = host.FocusResults // the tab chosen by its key: its rows take the keys
+
+	forwardEditorFocus := func() bool {
+		if t.Page.Peek() == PageData && a.KeysTo(t) {
+			// The tab chosen by its key: its rows take the keys.
+			a.RequestFocus(host.FocusResults)
+			return true
+		}
+		return false
 	}
-	if a.KeysTo(t) && keymap.Pressed(c, keymap.Commit) {
+	host.OnFocusTarget(a, host.FocusEditor, forwardEditorFocus)
+	if req := ui.Untrack(a.FocusRequest); req.Seq != 0 && req.Target == host.FocusEditor {
+		c.Post(func() {
+			if cur := ui.Untrack(a.FocusRequest); cur.Seq == req.Seq && forwardEditorFocus() {
+				a.ClearFocus(req.Seq)
+			}
+		})
+	}
+
+	keysToTab := func() bool { return a.KeysTo(t) }
+	keymap.OnWhen(keymap.Commit, keysToTab, func() {
 		t.endOpenTx(true)
-	}
-	if a.KeysTo(t) && keymap.Pressed(c, keymap.Rollback) {
+	})
+	keymap.OnWhen(keymap.Rollback, keysToTab, func() {
 		t.endOpenTx(false)
-	}
-	ui.Column(c).Grow(1).Children(func() {
-		widgets.Bar(c, "Table", func() {
+	})
+
+	ui.Column().Style(s.Grow(1)).Children(func() {
+		widgets.Bar("Table", func() {
 			// First, where the eye lands and nearest the navigator the
 			// pointer came from: what the tab shows of the table. Its name,
 			// which the tab's title says already, ends the bar.
-			ui.Segmented(c, &t.Page, "Data", "Structure", "DDL", "Diagram").Label("Table page").FontSize(widgets.TextBody)
-			ui.Spacer(c)
-			widgets.BarTitle(c, func() {
+			ui.Segmented(t.Page, "Data", "Structure", "DDL", "Diagram").Label("Table page").Style(s.FontSize(widgets.TextBody))
+			ui.Spacer()
+			widgets.BarTitle(func() {
 				ic := widgets.IconTable
 				if t.Object.Kind != db.KindTable {
 					ic = widgets.IconView
 				}
-				ui.Icon(c, ic).TextColor(pal.Muted).FontSize(widgets.IconMedium)
-				ui.Text(c, t.Object.Schema+"."+t.Object.Name).TextColor(pal.Muted).SingleLine().Shrink(1)
+				ui.Icon(ic).Style(s.TextColor(widgets.MutedColor()), s.FontSize(widgets.IconMedium))
+				ui.Text(t.Object.Schema+"."+t.Object.Name).Style(s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Shrink(1))
 				if t.Object.Engine != "" {
-					ui.Badge(c, t.Object.Engine)
+					ui.Badge(t.Object.Engine)
 				}
 			})
-			if t.InTx() || t.Conn.Config.Engine.Transactions() && t.Conn.Config.ManualCommit() {
-				ui.Divider(c).Margin(0, 4)
-				t.EndButtons(c, &t.Conn.Config, t.busyWhy(), t.endOpenTx)
+			showTx := func() bool {
+				return t.InTx() || t.Conn.Config.Engine.Transactions() && t.Conn.Config.ManualCommit()
 			}
+			ui.Show(showTx, func() {
+				ui.Divider().Style(s.Margin(0, 4))
+			})
+			t.EndButtons(&t.Conn.Config, t.busyWhy, t.endOpenTx)
 		})
-		switch t.Page {
-		case PageData:
-			t.view.View(c)
-		case PageStructure:
-			t.structureView(c, a)
-		case PageDDL:
-			t.ddlView(c, a)
-		case pageDiagram:
-			if t.diagram == nil {
-				t.diagram = er.NewTableDiagram(a, t.Conn, t.Database, t.Object)
-			}
-			t.diagram.View(c)
-		}
-	})
-}
-
-func (t *TableTab) structureView(c *ui.Context, a Host) {
-	th := c.Theme()
-	pal := widgets.PaletteOf(c)
-	if t.design != nil {
-		t.design.View(c)
-		return
-	}
-	if t.metaErr != "" {
-		ui.Text(c, t.metaErr).TextColor(th.Danger).Padding(12)
-		return
-	}
-	if t.Object.Kind == db.KindTable {
-		widgets.Bar(c, "Structure", func() {
-			why := t.editBlocked()
-			if widgets.Unavailable(widgets.ToolButton(c, widgets.IconPencil, "Edit Structure", "Change the columns, keys, indexes and checks"), why).Clicked() && why == "" {
-				t.editStructure()
-			}
-			if why != "" {
-				ui.Text(c, why).FontSize(widgets.TextSmall).TextColor(pal.Muted)
-			}
-		})
-	}
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(12, 16).Gap(16).Children(func() {
-			section := func(title string, n int) {
-				ui.Row(c).Gap(8).Children(func() {
-					ui.Text(c, title).Bold()
-					ui.Badge(c, fmt.Sprint(n))
-				})
-			}
-			failed := func(title, note, err string) {
-				ui.Row(c).Gap(8).Children(func() {
-					ui.Text(c, title).Bold()
-					ui.Text(c, note).TextColor(pal.Muted).Tooltip(err)
-				})
-			}
-			section("Columns", len(t.columns))
-			cols := []ui.TableColumn{{Title: "", ID: "k", Width: 28, Fixed: true}, {Title: "Name", Width: 200}, {Title: "Type", Width: 200}, {Title: "Null", Width: 90}, {Title: "Default", Width: 220}, {Title: "Comment"}}
-			ui.Table(c, nil, cols, len(t.columns), func(r, col int) {
-				cl := t.columns[r]
-				switch col {
-				case 0:
-					if cl.PrimaryKey {
-						ui.Icon(c, widgets.IconKey).TextColor(c.Theme().Warning).FontSize(widgets.IconSmall)
-					}
-				case 1:
-					ui.Text(c, cl.Name).Bold().SingleLine()
-				case 2:
-					ui.Text(c, cl.Type).Font(widgets.MonoFont).FontSize(widgets.TextSmall).SingleLine()
-				case 3:
-					if cl.Nullable {
-						ui.Text(c, "yes").TextColor(pal.Muted)
-					} else {
-						ui.Text(c, "NOT NULL").FontSize(widgets.TextMeta).SingleLine()
-					}
-				case 4:
-					if cl.HasDefault {
-						ui.Text(c, cl.Default).Font(widgets.MonoFont).FontSize(widgets.TextSmall).SingleLine()
-					}
-				case 5:
-					ui.Text(c, cl.Comment).TextColor(pal.Muted).SingleLine()
+		ui.DynamicOn(t.Page.Get, func(page int) {
+			switch page {
+			case PageData:
+				t.view.View()
+			case PageStructure:
+				t.structureView()
+			case PageDDL:
+				t.ddlView(a)
+			case pageDiagram:
+				if t.diagram == nil {
+					t.diagram = er.NewTableDiagram(a, t.Conn, t.Database, t.Object)
 				}
-			}).Height(float32(min(len(t.columns), 16)*34 + 40)).Label("Columns")
-			if t.idxErr != "" {
-				failed("Indexes", "Couldn't read indexes", t.idxErr)
-			} else {
-				section("Indexes", len(t.indexes))
-			}
-			for _, ix := range t.indexes {
-				ui.Row(c).Gap(8).Children(func() {
-					switch {
-					case ix.Primary:
-						ui.Badge(c, "PRIMARY")
-					case ix.Unique:
-						ui.Badge(c, "UNIQUE")
-					}
-					ui.Text(c, ix.Name).Bold()
-					ui.Text(c, strings.Join(ix.Columns, ", ")).TextColor(pal.Muted)
-				})
-				if ix.Definition != "" {
-					ui.Text(c, ix.Definition).Font(widgets.MonoFont).FontSize(widgets.TextMeta).TextColor(pal.Muted).Selectable()
-				}
-			}
-			if t.fkErr != "" {
-				failed("Foreign keys", "Couldn't read foreign keys", t.fkErr)
-			} else if r, ok := db.SQL(t.Conn.Config.Engine); len(t.fks) > 0 || !ok || r.HasForeignKeys() {
-				section("Foreign keys", len(t.fks))
-			}
-			for _, fk := range t.fks {
-				ui.Row(c).Gap(8).Children(func() {
-					ui.Text(c, strings.Join(fk.Columns, ", ")).Bold()
-					ui.Text(c, "→")
-					if ui.Link(c, fk.RefSchema+"."+fk.RefTable, "").Clicked() {
-						t.view.openRef(fk)
-					}
-					ui.Text(c, "("+strings.Join(fk.RefColumns, ", ")+")").TextColor(pal.Muted)
-				})
+				t.diagram.View()
 			}
 		})
 	})
 }
 
-func (t *TableTab) ddlView(c *ui.Context, a Host) {
-	widgets.Bar(c, "Definition", func() {
-		if widgets.ToolButton(c, widgets.IconCopy, "Copy", "Copy the definition").Clicked() {
-			a.WriteClipboard(t.ddl)
+func (t *TableTab) structureView() {
+	ui.Dynamic(func() {
+		if d := t.design.Get(); d != nil {
+			d.View()
+			return
 		}
-		if widgets.ToolButton(c, widgets.IconCode, "Open in Editor", "Open the definition in a SQL editor").Clicked() {
-			a.NewQueryTab(t.Conn, t.Database, t.ddl)
+		t.metaVer.Get()
+		if t.metaErr != "" {
+			ui.Text(t.metaErr).Style(s.TextColor(s.Palette.Danger), s.Padding(12))
+			return
 		}
+		if t.Object.Kind == db.KindTable {
+			widgets.Bar("Structure", func() {
+				why := func() string { return t.editBlocked() }
+				b := widgets.ToolButton(widgets.IconPencil, "Edit Structure", "Change the columns, keys, indexes and checks")
+				widgets.OnClick(b, why, t.editStructure)
+				ui.Show(func() bool { return why() != "" }, func() {
+					ui.Text(why).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+				})
+			})
+		}
+		ui.ScrollView().Style(s.Grow(1)).Children(func() {
+			ui.Column().Style(s.Padding(12, 16), s.Gap(16)).Children(func() {
+				section := func(title string, n int) {
+					ui.Row().Style(s.Gap(8)).Children(func() {
+						ui.Text(title).Style(s.FontWeight(s.Bold))
+						ui.Badge(fmt.Sprint(n))
+					})
+				}
+				failed := func(title, note, err string) {
+					ui.Row().Style(s.Gap(8)).Children(func() {
+						ui.Text(title).Style(s.FontWeight(s.Bold))
+						ui.Text(note).Style(s.TextColor(widgets.MutedColor())).Tooltip(err)
+					})
+				}
+				section("Columns", len(t.columns))
+				cols := []ui.TableColumn{
+					{Title: "", ID: "k", Width: 28, Fixed: true},
+					{Title: "Name", Width: 200},
+					{Title: "Type", Width: 200},
+					{Title: "Null", Width: 90},
+					{Title: "Default", Width: 220},
+					{Title: "Comment"},
+				}
+				rows := make([]int, len(t.columns))
+				for i := range rows {
+					rows[i] = i
+				}
+				ui.Table(rows, func(i int) int { return i }, cols, func(r, col int) {
+					cl := t.columns[r]
+					switch col {
+					case 0:
+						if cl.PrimaryKey {
+							ui.Icon(widgets.IconKey).Style(s.TextColor(s.Palette.Warning), s.FontSize(widgets.IconSmall))
+						}
+					case 1:
+						ui.Text(cl.Name).Style(s.FontWeight(s.Bold), s.SingleLine(true))
+					case 2:
+						ui.Text(cl.Type).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.SingleLine(true))
+					case 3:
+						if cl.Nullable {
+							ui.Text("yes").Style(s.TextColor(widgets.MutedColor()))
+						} else {
+							ui.Text("NOT NULL").Style(s.FontSize(widgets.TextMeta), s.SingleLine(true))
+						}
+					case 4:
+						if cl.HasDefault {
+							ui.Text(cl.Default).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.SingleLine(true))
+						}
+					case 5:
+						ui.Text(cl.Comment).Style(s.TextColor(widgets.MutedColor()), s.SingleLine(true))
+					}
+				}).Style(s.Height(float32(min(len(t.columns), 16)*34 + 40))).Label("Columns")
+				if t.idxErr != "" {
+					failed("Indexes", "Couldn't read indexes", t.idxErr)
+				} else {
+					section("Indexes", len(t.indexes))
+				}
+				for _, ix := range t.indexes {
+					ui.Row().Style(s.Gap(8)).Children(func() {
+						switch {
+						case ix.Primary:
+							ui.Badge("PRIMARY")
+						case ix.Unique:
+							ui.Badge("UNIQUE")
+						}
+						ui.Text(ix.Name).Style(s.FontWeight(s.Bold))
+						ui.Text(strings.Join(ix.Columns, ", ")).Style(s.TextColor(widgets.MutedColor()))
+					})
+					if ix.Definition != "" {
+						ui.Text(ix.Definition).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor())).Selectable()
+					}
+				}
+				if t.fkErr != "" {
+					failed("Foreign keys", "Couldn't read foreign keys", t.fkErr)
+				} else if r, ok := db.SQL(t.Conn.Config.Engine); len(t.fks) > 0 || !ok || r.HasForeignKeys() {
+					section("Foreign keys", len(t.fks))
+				}
+				for _, fk := range t.fks {
+					f := fk
+					ui.Row().Style(s.Gap(8)).Children(func() {
+						ui.Text(strings.Join(f.Columns, ", ")).Style(s.FontWeight(s.Bold))
+						ui.Text("→")
+						ui.Link(f.RefSchema+"."+f.RefTable, "").OnClick(func() {
+							t.view.openRef(f)
+						})
+						ui.Text("(" + strings.Join(f.RefColumns, ", ") + ")").Style(s.TextColor(widgets.MutedColor()))
+					})
+				}
+			})
+		})
 	})
-	if t.ddl == "" && t.metaErr == "" {
-		return
-	}
-	area := &t.ddlArea
-	area.Label, area.Language, area.Dialect = "Definition", editor.LanguageSQL, db.LexDialect(t.Conn.Config.Engine)
-	area.ReadOnly, area.FontSize, area.NoBorder = true, a.Settings().EditorFont, true
-	el, _ := area.View(c, &t.ddl)
-	el.Grow(1)
+}
+
+func (t *TableTab) ddlView(a Host) {
+	widgets.Bar("Definition", func() {
+		widgets.ToolButton(widgets.IconCopy, "Copy", "Copy the definition").OnClick(func() {
+			a.WriteClipboard(t.ddl.Peek())
+		})
+		widgets.ToolButton(widgets.IconCode, "Open in Editor", "Open the definition in a SQL editor").OnClick(func() {
+			a.NewQueryTab(t.Conn, t.Database, t.ddl.Peek())
+		})
+	})
+	ui.Show(func() bool {
+		t.metaVer.Get()
+		return t.ddl.Get() != "" || t.metaErr != ""
+	}, func() {
+		area := &t.ddlArea
+		area.Label, area.Language, area.Dialect = "Definition", editor.LanguageSQL, db.LexDialect(t.Conn.Config.Engine)
+		area.ReadOnly, area.FontSize, area.NoBorder = true, a.Settings().EditorFont, true
+		area.View(t.ddl).Style(s.Grow(1))
+	})
 }
 
 // editBlocked says why the structure cannot be changed now, "" when it
 // can.
 func (t *TableTab) editBlocked() string {
+	t.view.grid.editVer.Get()
 	switch {
 	case t.Conn.Config.ReadOnly:
 		return "The connection is read-only."
@@ -466,12 +518,12 @@ func (t *TableTab) editBlocked() string {
 
 // editStructure reads the table's design and opens the table form on it.
 func (t *TableTab) editStructure() {
-	if t.readingDesign || t.editBlocked() != "" {
+	if t.readingDesign.Peek() || t.editBlocked() != "" {
 		return
 	}
-	t.readingDesign = true
+	t.readingDesign.Set(true)
 	poolOf, obj := t.Conn.PoolFor(t.Database), t.Object
-	host.BackgroundResetOnPanic(t.a, func() { t.readingDesign = false }, func() func() {
+	host.BackgroundResetOnPanic(t.a, func() { t.readingDesign.Set(false) }, func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		d, err := poolOf(ctx)
@@ -480,7 +532,7 @@ func (t *TableTab) editStructure() {
 			design, err = db.ReadTableDesign(ctx, d, obj)
 		}
 		return func() {
-			t.readingDesign = false
+			t.readingDesign.Set(false)
 			if t.closed {
 				return
 			}
@@ -488,7 +540,7 @@ func (t *TableTab) editStructure() {
 				t.a.ShowReport(widgets.ErrorReportOf("Could not read the structure of "+obj.Name, err))
 				return
 			}
-			t.design = designer.New(t.a, t.Conn, t.Database, &design, design, t.structureChanged)
+			t.design.Set(designer.New(t.a, t.Conn, t.Database, &design, design, t.structureChanged))
 		}
 	})
 }

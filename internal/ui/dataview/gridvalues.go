@@ -50,16 +50,26 @@ func compareValues(a, b any) int {
 
 // value returns a cell's value as shown: pending changes included.
 func (g *Grid) value(src *Source, row, col int) (any, bool) {
+	if row < 0 || col < 0 {
+		return nil, false
+	}
 	if row >= len(src.Rows) {
 		if g.edits == nil {
 			return nil, false
 		}
-		return g.edits.inserted[row-len(src.Rows)][col], true
+		ins := row - len(src.Rows)
+		if ins >= len(g.edits.inserted) || col >= len(g.edits.inserted[ins]) {
+			return nil, false
+		}
+		return g.edits.inserted[ins][col], true
 	}
 	if g.edits != nil {
 		if v, ok := g.edits.updates[row][col]; ok {
 			return v, true
 		}
+	}
+	if col >= len(src.Rows[row]) {
+		return nil, false
 	}
 	return src.Rows[row][col], false
 }

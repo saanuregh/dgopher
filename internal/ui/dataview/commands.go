@@ -9,10 +9,10 @@ import (
 // Commands are what the palette offers on the rows.
 func (v *Viewer) Commands() []widgets.Command {
 	chart, panel := "Show Chart", "Show Value Panel"
-	if v.showChart {
+	if v.showChart.Peek() {
 		chart = "Hide Chart"
 	}
-	if v.grid.ShowValue {
+	if v.grid.ShowValue.Peek() {
 		panel = "Hide Value Panel"
 	}
 	refresh := widgets.Command{Title: "Refresh Rows", Key: keymap.Refresh, Icon: widgets.IconRefresh, Run: v.RequestReload}
@@ -22,8 +22,8 @@ func (v *Viewer) Commands() []widgets.Command {
 	cmds := []widgets.Command{
 		refresh,
 		{Title: "Export Rows…", Key: keymap.Export, Icon: widgets.IconDownload, Run: func() { OpenExport(v.a, v.exportSource()) }},
-		{Title: chart, Key: keymap.ToggleChart, Icon: widgets.IconChart, Run: func() { v.showChart = !v.showChart }},
-		{Title: panel, Key: keymap.ValuePanel, Icon: widgets.IconView, Run: func() { v.grid.ShowValue = !v.grid.ShowValue }},
+		{Title: chart, Key: keymap.ToggleChart, Icon: widgets.IconChart, Run: func() { v.showChart.Set(!v.showChart.Peek()) }},
+		{Title: panel, Key: keymap.ValuePanel, Icon: widgets.IconView, Run: func() { v.grid.ShowValue.Set(!v.grid.ShowValue.Peek()) }},
 	}
 	if !v.done && !v.loading {
 		cmds = append(cmds, widgets.Command{Title: "Fetch All Rows", Key: keymap.FetchAll, Icon: widgets.IconDownload, Run: v.FetchAll})
@@ -50,7 +50,7 @@ func (t *TableTab) Commands() []widgets.Command {
 		}
 		cmds = append(cmds, widgets.Command{Title: "Roll Back", Detail: "the open transaction", Key: keymap.Rollback, Icon: widgets.IconUndo, Run: func() { t.endOpenTx(false) }})
 	}
-	if t.Page == PageData {
+	if t.Page.Peek() == PageData {
 		cmds = append(cmds, t.view.Commands()...)
 	}
 	return cmds

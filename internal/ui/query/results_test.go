@@ -43,7 +43,7 @@ func numbersEditor(t *testing.T, rows int, text string, setup ...string) (*fakeQ
 	}
 	d.Close()
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(a.view, 1200, 760)
+	tt := testutil.NewTester(t, a.view, 1200, 760)
 	q := newEditor(t, a, tt, cn, text)
 	testutil.WaitFor(t, tt, "the schemas", func() bool { return cn.DefaultSchema != "" })
 	return a, tt, q, file
@@ -71,7 +71,7 @@ func editCell(t *testing.T, tt *ui.Tester, text, value string) {
 	if !ok {
 		t.Fatalf("no cell shows %q: %q", text, tt.Texts())
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Key(0, ui.KeyF2)
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type(value)
@@ -87,7 +87,7 @@ func distinctValues(t *testing.T, tt *ui.Tester, text string) {
 	if !ok {
 		t.Fatalf("no cell shows %q: %q", text, tt.Texts())
 	}
-	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	ch, _ := keymap.Primary(keymap.DistinctValues)
 	tt.Key(ch.Mods, ch.Key)
 	tt.Frame()
@@ -120,8 +120,11 @@ func TestQueryResultEditApply(t *testing.T) {
 	if a.saves != 0 {
 		t.Fatal("the file was saved before the changes were applied")
 	}
-	a.Confirm.OnConfirm()
+	req := a.Confirm
+	req.Answered = true
+	req.Open.Set(false)
 	a.Confirm = nil
+	req.OnConfirm()
 	testutil.WaitFor(t, tt, "applied, read again and saved", func() bool { return a.saves == 1 && !q.Busy() })
 	if got := sqliteValue(t, file, "SELECT label FROM n WHERE id = 12"); got != "edited" {
 		t.Fatalf("the database holds %q", got)
@@ -243,8 +246,8 @@ func TestQueryResultWhereFilter(t *testing.T) {
 	a, tt, q, _ := numbersEditor(t, 5, "SELECT * FROM n WHERE id <= :last")
 	testutil.SetCaret(tt, q.Editor, 0)
 	q.Run(RunStatement)
-	a.dialogs.params.fields[0].value = "13"
-	a.dialogs.params.submit()
+	a.dialogs.params.peek().fields[0].value.Set("13")
+	a.dialogs.params.peek().submit()
 	testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running && len(q.results) == 1 })
 	r := q.results[0]
 	if len(r.view.Rows()) != 3 {
@@ -340,8 +343,11 @@ func TestWriteResultNoFilter(t *testing.T) {
 	if got := sqliteValue(t, file, "SELECT count(*) FROM n"); got != "4" {
 		t.Fatalf("%s rows before the confirmation", got)
 	}
-	a.Confirm.OnConfirm()
+	req := a.Confirm
+	req.Answered = true
+	req.Open.Set(false)
 	a.Confirm = nil
+	req.OnConfirm()
 	testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running && len(q.results) == 1 && q.results[0] != r })
 	if got := sqliteValue(t, file, "SELECT count(*) FROM n"); got != "5" {
 		t.Fatalf("%s rows after the confirmed refresh", got)
@@ -738,7 +744,8 @@ func TestRunTurnsToStop(t *testing.T) {
 	if !q.Running || !tt.HasText("Run") || tt.HasText("Stop") {
 		t.Fatalf("a run just begun changed the button: running %v, %q", q.Running, tt.Texts())
 	}
-	q.StartedAt = time.Now().Add(-time.Second)
+	q.StartedAt = q.a.Now().Add(-time.Second)
+	q.bumpRun()
 	tt.Frame()
 	stop, ok := tt.Find("Stop")
 	if !ok || stop.X != run.X {
@@ -757,7 +764,8 @@ func TestStopShowsElapsedTime(t *testing.T) {
 		"WITH RECURSIVE g(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM g WHERE x < "+slowQueryLimit+") SELECT count(*) FROM g")
 	tt.Frame()
 	q.Run(RunStatement)
-	q.StartedAt = time.Now().Add(-67200 * time.Millisecond)
+	q.StartedAt = q.a.Now().Add(-67200 * time.Millisecond)
+	q.bumpRun()
 	tt.Frame()
 	if !q.Running {
 		t.Skip("the run ended before a frame showed it")
@@ -765,7 +773,7 @@ func TestStopShowsElapsedTime(t *testing.T) {
 	if !tt.HasText("1:07") {
 		t.Errorf("Stop shows no 1:07: %q", tt.Texts())
 	}
-	if _, ok := tt.Access("Stop"); !ok {
+	if _, ok := tt.AccessNamed("Stop"); !ok {
 		t.Error("the button's name is not Stop")
 	}
 	testutil.WaitFor(t, tt, "the run", func() bool { return !q.Running })
