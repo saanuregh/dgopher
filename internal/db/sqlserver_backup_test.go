@@ -52,6 +52,60 @@ func TestSQLServerRestoreMoves(t *testing.T) {
 	}
 }
 
+func TestSQLServerMovesSanitizesLogicalName(t *testing.T) {
+	backup := []sqlserverFile{
+		{logical: "/etc/passwd", kind: "D"},
+		{logical: `..\..\Windows\evil`, kind: "D"},
+		{logical: `C:\evil\file`, kind: "D"},
+		{logical: "a/b", kind: "L"},
+		{logical: `a\b`, kind: "L"},
+		{logical: "A/B", kind: "L"},
+		{logical: "a_b_2", kind: "L"},
+		{logical: "..", kind: "F"},
+		{logical: "...", kind: "F"},
+		{logical: "   ", kind: "F"},
+		{logical: "bad\x00name\r\n. ", kind: "F"},
+	}
+	moves := sqlserverMoves("../db:1", backup, nil, "/var/opt/mssql/data", "/var/opt/mssql/logs")
+	if len(moves) != len(backup) {
+		t.Fatalf("got %d moves, want %d", len(moves), len(backup))
+	}
+	seen := map[string]bool{}
+	for i, m := range moves {
+		wantPrefix := "MOVE " + sqlserverText(backup[i].logical) + " TO N'"
+		if !strings.HasPrefix(m, wantPrefix) || !strings.HasSuffix(m, "'") {
+			t.Fatalf("move[%d] = %q, want prefix %q", i, m, wantPrefix)
+		}
+		to := m[len(wantPrefix) : len(m)-1]
+		wantDir := "/var/opt/mssql/data/"
+		if backup[i].kind == "L" {
+			wantDir = "/var/opt/mssql/logs/"
+		}
+		if !strings.HasPrefix(to, wantDir) {
+			t.Errorf("move[%d] escaped dir: %q (want prefix %q)", i, to, wantDir)
+			continue
+		}
+		base := strings.TrimPrefix(to, wantDir)
+		if base == "" || strings.ContainsAny(base, `/\:`) || strings.Contains(base, "..") ||
+			strings.HasPrefix(base, ".") || strings.HasSuffix(base, ".") ||
+			strings.HasPrefix(base, " ") || strings.HasSuffix(base, " ") ||
+			strings.ContainsFunc(base, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+			t.Errorf("move[%d] unsafe filename %q (full %q)", i, base, to)
+		}
+		lower := strings.ToLower(to)
+		if seen[lower] {
+			t.Errorf("move[%d] duplicate physical path %q in %q", i, to, moves)
+		}
+		seen[lower] = true
+	}
+
+	// Windows directory separators are also kept inside dir without override.
+	winMoves := sqlserverMoves("..", []sqlserverFile{{logical: `D:\pwn\x`, kind: "D"}}, nil, `C:\Data\`, `C:\Logs\`)
+	if len(winMoves) != 1 || !strings.HasPrefix(winMoves[0], `MOVE N'D:\pwn\x' TO N'C:\Data\`) {
+		t.Fatalf("windows move escaped dir: %q", winMoves)
+	}
+}
+
 // A restore replaces the database in one batch on master: the database
 // is taken offline, ending its other sessions, so that none comes
 // between, and restored over. After, it is brought back online should the

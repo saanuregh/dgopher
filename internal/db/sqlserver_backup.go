@@ -175,6 +175,8 @@ func sqlserverMoves(database string, backup, existing []sqlserverFile, dataDir, 
 	}
 	var out []string
 	used, data := map[string]int{}, 0
+	seen := map[string]bool{}
+	dbPart := sqlserverSafeFilePart(database, "db")
 	for _, f := range backup {
 		var to string
 		if onto {
@@ -201,11 +203,36 @@ func sqlserverMoves(database string, backup, existing []sqlserverFile, dataDir, 
 			case "L":
 				dir, ext = logDir, ".ldf"
 			}
-			to = sqlserverServerPath(dir, database+"_"+f.logical+ext)
+			base := dbPart + "_" + sqlserverSafeFilePart(f.logical, "file")
+			to = sqlserverJoinPath(dir, base+ext)
+			for n := 2; seen[strings.ToLower(to)]; n++ {
+				to = sqlserverJoinPath(dir, fmt.Sprintf("%s_%d%s", base, n, ext))
+			}
+			seen[strings.ToLower(to)] = true
 		}
 		out = append(out, "MOVE "+sqlserverText(f.logical)+" TO "+sqlserverText(to))
 	}
 	return out
+}
+
+// sqlserverSafeFilePart turns an untrusted database or logical file
+// name into a single safe filename component, without separators, drive
+// colons, traversal or control characters.
+func sqlserverSafeFilePart(s, fallback string) string {
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || strings.ContainsRune(`/\:*?"<>|`, r) {
+			return '_'
+		}
+		return r
+	}, s)
+	for strings.Contains(s, "..") {
+		s = strings.ReplaceAll(s, "..", "_")
+	}
+	s = strings.Trim(s, ". ")
+	if s == "" || strings.Trim(s, "_") == "" {
+		return fallback
+	}
+	return s
 }
 
 // sqlserverDatabase is the database a backup is of: the one named, else
@@ -240,6 +267,12 @@ func sqlserverServerPath(dir, name string) string {
 	if strings.ContainsAny(name, `/\`) {
 		return name
 	}
+	return sqlserverJoinPath(dir, name)
+}
+
+// sqlserverJoinPath joins a filename component to a folder of the
+// server, in the folder's separators.
+func sqlserverJoinPath(dir, name string) string {
 	sep := "/"
 	if strings.Contains(dir, `\`) {
 		sep = `\`

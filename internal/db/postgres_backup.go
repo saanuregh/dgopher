@@ -136,6 +136,10 @@ func postgresTool(ctx context.Context, d *DB, tool, database string) (ToolRun, e
 	}
 	if cfg.CertFile != "" {
 		run.Env = append(run.Env, "PGSSLCERT="+ExpandPath(cfg.CertFile), "PGSSLKEY="+ExpandPath(cfg.KeyFile))
+	} else {
+		// libpq 16 and later otherwise read ~/.postgresql/postgresql.crt;
+		// older ones ignore the variable.
+		run.Env = append(run.Env, "PGSSLCERTMODE=disable")
 	}
 	return run, nil
 }

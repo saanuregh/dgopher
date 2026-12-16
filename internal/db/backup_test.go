@@ -209,6 +209,49 @@ func TestPgToolsSystemRoots(t *testing.T) {
 	}
 }
 
+func TestPostgresToolDisablesDefaultClientCert(t *testing.T) {
+	ctx := context.Background()
+	for _, cfg := range []Config{
+		{Engine: Postgres, Host: "db.example.com", Port: 5432, User: "app", Password: "pw", Database: "shop", TLS: TLSDisable},
+		{Engine: Postgres, Host: "db.example.com", Port: 5432, User: "app", Password: "pw", Database: "shop", TLS: TLSRequire},
+		{Engine: Postgres, Host: "db.example.com", Port: 5432, User: "app", Password: "pw", Database: "shop", TLS: TLSVerifyFull, CAFile: "/ca.pem"},
+	} {
+		d := &DB{Config: cfg}
+		backup, err := PlanBackup(ctx, d, BackupOptions{Format: BackupArchive, Path: "/tmp/x.dump"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		restore, err := PlanRestore(ctx, d, "", "/tmp/x.dump", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, run := range []ToolRun{backup, restore} {
+			if !slices.Contains(run.Env, "PGSSLCERTMODE=disable") {
+				t.Errorf("TLS=%s without CertFile: missing PGSSLCERTMODE=disable in %q", cfg.TLS, run.Env)
+			}
+			if cfg.TLS == TLSRequire && !slices.Contains(run.Env, "PGREQUIREAUTH=!password") {
+				t.Errorf("TLS=require: lost PGREQUIREAUTH=!password in %q", run.Env)
+			}
+			if cfg.CAFile != "" && !slices.Contains(run.Env, "PGSSLROOTCERT=/ca.pem") {
+				t.Errorf("CAFile set: lost PGSSLROOTCERT in %q", run.Env)
+			}
+		}
+	}
+	withCert := &DB{Config: Config{
+		Engine: Postgres, Host: "db.example.com", Port: 5432, User: "app", Password: "pw", Database: "shop",
+		TLS: TLSVerifyFull, CAFile: "/ca.pem", CertFile: "/client.crt", KeyFile: "/client.key",
+	}}
+	backup, err := PlanBackup(ctx, withCert, BackupOptions{Format: BackupArchive, Path: "/tmp/x.dump"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(backup.Env, "PGSSLCERTMODE=disable") ||
+		!slices.Contains(backup.Env, "PGSSLCERT=/client.crt") ||
+		!slices.Contains(backup.Env, "PGSSLKEY=/client.key") {
+		t.Errorf("with CertFile: %q", backup.Env)
+	}
+}
+
 // mysqldump checks the server's certificate only against a CA file:
 // verify-full without one is refused before it runs. Through a tunnel it
 // checks the CA alone, as the name it dials is not the server's.

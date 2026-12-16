@@ -78,6 +78,27 @@ func TestOracleDataPumpRun(t *testing.T) {
 	}
 }
 
+func TestOracleUserIDValidatesExpandedWallet(t *testing.T) {
+	base := Config{Engine: Oracle, Host: "db.example.com", Port: 1521, User: "ada", Password: "pw", Database: "SHOP", TLS: TLSVerifyFull}
+	base.Oracle.Wallet = filepath.Join("~", "wallet")
+
+	for _, badHome := range []string{"/tmp/home(1)", "/tmp/home)1", "/tmp/o'brien", `/tmp/a"b`, "/tmp/a=b"} {
+		t.Setenv("HOME", badHome)
+		t.Setenv("USERPROFILE", badHome)
+		if _, err := oracleUserID(base, base.Host, base.Port); err == nil {
+			t.Errorf("HOME=%q with wallet=%q: accepted, want refusal", badHome, base.Oracle.Wallet)
+		}
+	}
+
+	t.Setenv("HOME", "/tmp/cleanhome")
+	t.Setenv("USERPROFILE", "/tmp/cleanhome")
+	got, err := oracleUserID(base, base.Host, base.Port)
+	wantWallet := filepath.Join("/tmp/cleanhome", "wallet")
+	if err != nil || !strings.Contains(got, "(MY_WALLET_DIRECTORY="+wantWallet+")") {
+		t.Fatalf("clean HOME: got %q err %v, want wallet %q", got, err, wantWallet)
+	}
+}
+
 // fakeDataPump puts expdp and impdp on the PATH, which run the test
 // server's own in its container, reached there at its own port, and
 // keep their command lines in args.

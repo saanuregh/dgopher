@@ -84,7 +84,11 @@ func (quackEngine) attach(cfg Config, ep endpoint) remoteAttach {
 	useTLS := quackTLS(cfg)
 	opts := "DISABLE_SSL " + strconv.FormatBool(!useTLS)
 	if useTLS && cfg.TLSFingerprint != "" {
-		opts += ", SSL_FINGERPRINT " + Literal(DuckDB, cfg.TLSFingerprint)
+		fp := cfg.TLSFingerprint
+		if norm, err := NormalizeFingerprint(fp); err == nil {
+			fp = norm
+		}
+		opts += ", SSL_FINGERPRINT " + Literal(DuckDB, fp)
 	}
 	setup = append(setup, "ATTACH IF NOT EXISTS "+Literal(DuckDB, uri)+" AS "+quackCatalog+" (TYPE quack, "+opts+")")
 	return remoteAttach{setup: setup, use: quackCatalog}

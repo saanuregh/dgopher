@@ -406,8 +406,10 @@ func openPostgres(cfg Config, ep endpoint, tc *tls.Config, w wire, kept AskFunc)
 	if cfg.Identity != "" {
 		limit += secretcmd.Timeout
 	}
-	connector := w.connector(limitedConnect{stdlib.GetConnector(*pc, opts...), limit})
-	return sql.OpenDB(connector), connector, nil
+	inner := limitedConnect{stdlib.GetConnector(*pc, opts...), limit}
+	auxWire := w
+	auxWire.statements = nil
+	return sql.OpenDB(w.connector(inner)), auxWire.connector(inner), nil
 }
 
 // postgresConfig is the pgx configuration of a connection, made of the

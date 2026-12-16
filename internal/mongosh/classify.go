@@ -3,6 +3,7 @@ package mongosh
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -105,8 +106,7 @@ func classifyCollection(op Op) Class {
 		c.Writes = hasStageThatWrites(op.Args)
 	case "mapReduce":
 		opts, _ := arg(op.Args, 2).(bson.D)
-		out, _ := field(opts, "out")
-		c.Writes = !isInline(out)
+		c.Writes = !allInlineOut(opts)
 	case "validate":
 		opts, _ := arg(op.Args, 0).(bson.D)
 		c.Writes = truthyField(opts, "repair")
@@ -140,16 +140,17 @@ func classifyCollection(op Op) Class {
 		requests, _ := arg(op.Args, 0).(bson.A)
 		for _, r := range requests {
 			req, _ := r.(bson.D)
-			if len(req) == 0 {
-				continue
-			}
-			body, _ := req[0].Value.(bson.D)
-			filter, _ := field(body, "filter")
-			switch req[0].Key {
-			case "deleteMany":
-				c.Risk = emptyFilterRisk(op.Method, filter, true, name)
-			case "updateMany":
-				c.Risk = emptyFilterRisk(op.Method, filter, false, name)
+			for _, e := range req {
+				body, _ := e.Value.(bson.D)
+				switch e.Key {
+				case "deleteMany":
+					c.Risk = anyEmptyFilterRisk(op.Method, body, "filter", true, name)
+				case "updateMany":
+					c.Risk = anyEmptyFilterRisk(op.Method, body, "filter", false, name)
+				}
+				if c.Risk != "" {
+					break
+				}
 			}
 			if c.Risk != "" {
 				break
@@ -229,11 +230,23 @@ func classifyCommand(op Op, cmd Value) Class {
 	case "aggregate":
 		c.Writes = hasStageThatWrites(doc)
 	case "explain":
-		inner, ok := first.(bson.D)
-		c.Writes = !ok || classifyCommand(op, inner).Writes
+		if len(doc) == 0 {
+			c.Writes = true
+			break
+		}
+		c.Writes = false
+		for _, e := range doc {
+			if !strings.EqualFold(e.Key, "explain") {
+				continue
+			}
+			inner, ok := e.Value.(bson.D)
+			if !ok || classifyCommand(op, inner).Writes {
+				c.Writes = true
+				break
+			}
+		}
 	case "mapreduce":
-		out, _ := field(doc, "out")
-		c.Writes = !isInline(out)
+		c.Writes = !allInlineOut(doc)
 	case "validate":
 		c.Writes = truthyField(doc, "repair")
 	case "drop":
@@ -245,38 +258,61 @@ func classifyCommand(op Op, cmd Value) Class {
 	case "dropindexes", "deleteindexes":
 		c.Risk = name + " removes the indexes of " + target
 	case "delete":
-		deletes, _ := field(doc, "deletes")
-		for _, d := range asArray(deletes) {
-			stmt, _ := d.(bson.D)
-			q, _ := field(stmt, "q")
-			limit, _ := field(stmt, "limit")
-			if isZero(limit) && c.Risk == "" {
-				c.Risk = emptyFilterRisk(name, q, true, target)
+		for _, deletes := range fields(doc, "deletes") {
+			for _, d := range asArray(deletes) {
+				stmt, _ := d.(bson.D)
+				if slices.ContainsFunc(fields(stmt, "limit"), isZero) {
+					c.Risk = anyEmptyFilterRisk(name, stmt, "q", true, target)
+					if c.Risk != "" {
+						break
+					}
+				}
+			}
+			if c.Risk != "" {
+				break
 			}
 		}
 	case "update":
-		updates, _ := field(doc, "updates")
-		for _, u := range asArray(updates) {
-			stmt, _ := u.(bson.D)
-			q, _ := field(stmt, "q")
-			if truthyField(stmt, "multi") && c.Risk == "" {
-				c.Risk = emptyFilterRisk(name, q, false, target)
+		for _, updates := range fields(doc, "updates") {
+			for _, u := range asArray(updates) {
+				stmt, _ := u.(bson.D)
+				if truthyField(stmt, "multi") {
+					c.Risk = anyEmptyFilterRisk(name, stmt, "q", false, target)
+					if c.Risk != "" {
+						break
+					}
+				}
+			}
+			if c.Risk != "" {
+				break
 			}
 		}
 	case "bulkwrite":
 		nsInfo, _ := field(doc, "nsInfo")
 		nsList := asArray(nsInfo)
-		ops, _ := field(doc, "ops")
-		for _, o := range asArray(ops) {
-			stmt, _ := o.(bson.D)
-			if !truthyField(stmt, "multi") {
-				continue
-			}
-			filter, _ := field(stmt, "filter")
-			if idx, ok := field(stmt, "delete"); ok {
-				c.Risk = emptyFilterRisk(name, filter, true, bulkWriteNamespace(nsList, idx))
-			} else if idx, ok := field(stmt, "update"); ok {
-				c.Risk = emptyFilterRisk(name, filter, false, bulkWriteNamespace(nsList, idx))
+		for _, ops := range fields(doc, "ops") {
+			for _, o := range asArray(ops) {
+				stmt, _ := o.(bson.D)
+				if !truthyField(stmt, "multi") {
+					continue
+				}
+				for _, idx := range fields(stmt, "delete") {
+					if risk := anyEmptyFilterRisk(name, stmt, "filter", true, bulkWriteNamespace(nsList, idx)); risk != "" {
+						c.Risk = risk
+						break
+					}
+				}
+				if c.Risk == "" {
+					for _, idx := range fields(stmt, "update") {
+						if risk := anyEmptyFilterRisk(name, stmt, "filter", false, bulkWriteNamespace(nsList, idx)); risk != "" {
+							c.Risk = risk
+							break
+						}
+					}
+				}
+				if c.Risk != "" {
+					break
+				}
 			}
 			if c.Risk != "" {
 				break
@@ -319,6 +355,19 @@ func emptyFilterRisk(method string, filter Value, deletes bool, collection strin
 	return fmt.Sprintf("%s with an empty filter changes every document in %s", method, collection)
 }
 
+func anyEmptyFilterRisk(method string, doc bson.D, key string, deletes bool, collection string) string {
+	vals := fields(doc, key)
+	if len(vals) == 0 {
+		return emptyFilterRisk(method, nil, deletes, collection)
+	}
+	for _, v := range vals {
+		if risk := emptyFilterRisk(method, v, deletes, collection); risk != "" {
+			return risk
+		}
+	}
+	return ""
+}
+
 func dropDatabaseRisk(database string) string {
 	if database == "" {
 		return "dropDatabase removes the database and all of its collections"
@@ -340,7 +389,16 @@ func RemovesOne(v Value) bool {
 	case bool:
 		return v
 	case bson.D:
-		return truthyField(v, "justOne")
+		vals := fields(v, "justOne")
+		if len(vals) == 0 {
+			return false
+		}
+		for _, x := range vals {
+			if !truthy(x) {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }
@@ -350,6 +408,19 @@ func RemovesOne(v Value) bool {
 func isInline(out Value) bool {
 	d, ok := out.(bson.D)
 	return ok && len(d) == 1 && d[0].Key == "inline" && truthy(d[0].Value)
+}
+
+func allInlineOut(d bson.D) bool {
+	outs := fields(d, "out")
+	if len(outs) == 0 {
+		return false
+	}
+	for _, out := range outs {
+		if !isInline(out) {
+			return false
+		}
+	}
+	return true
 }
 
 // hasStageThatWrites reports whether a pipeline holds $out or $merge at any
@@ -379,8 +450,7 @@ func hasStageThatWrites(v Value) bool {
 }
 
 func truthyField(d bson.D, key string) bool {
-	v, _ := field(d, key)
-	return truthy(v)
+	return slices.ContainsFunc(fields(d, key), truthy)
 }
 
 func truthy(v Value) bool {

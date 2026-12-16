@@ -152,8 +152,20 @@ func Bind(sql string, e db.Engine, d sqltext.Dialect, values map[string]Input) (
 		case sqltext.ParamTyped:
 			b.WriteString(sql[p.Start:p.End])
 			v := in.Value
-			if in.Kind == KindNull || in.Kind == KindAuto && strings.EqualFold(strings.TrimSpace(v), "null") {
+			switch in.Kind {
+			case KindNull:
 				v = `\N`
+			case KindText:
+			case KindNumber:
+				trimmed := strings.TrimSpace(v)
+				if _, ok := NumberOf(trimmed); !ok {
+					return "", nil, "", fmt.Errorf("%s: %q is not a number", key, in.Value)
+				}
+				v = trimmed
+			default: // "", KindAuto
+				if strings.EqualFold(strings.TrimSpace(v), "null") {
+					v = `\N`
+				}
 			}
 			args = append(args, db.ServerParam{Name: p.Name, Value: v})
 			if !seen[key] {

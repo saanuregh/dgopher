@@ -296,3 +296,224 @@ func TestMongoshMapReduceInlineStrict(t *testing.T) {
 		}
 	}
 }
+
+func TestMongoshUTF8AndDuplicateKeys(t *testing.T) {
+	t.Run("LexerUTF8", func(t *testing.T) {
+		for _, c := range []struct {
+			src, wantErr string
+		}{
+			{`db.c.find(12é)`, `12é is not a number`},
+			{`db.c.find(12π)`, `12π is not a number`},
+			{`db.c.find(/a/é)`, `the regular expression flag "é" is not supported`},
+			{`db.c.find(/a/iπ)`, `the regular expression flag "π" is not supported`},
+		} {
+			_, err := Parse(c.src)
+			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+				t.Errorf("Parse(%q) err = %v, want substring %q", c.src, err, c.wantErr)
+			}
+		}
+		toks := lex(`12é, /a/π`)
+		if len(toks) != 3 || toks[0].kind != tokenNumber || toks[0].text != "12é" || toks[2].kind != tokenRegex || toks[2].text != "/a/π" {
+			t.Errorf("lex UTF-8 suffixes = %+v", toks)
+		}
+	})
+
+	t.Run("ParserDuplicateKeys", func(t *testing.T) {
+		for _, c := range []struct {
+			src, dupKey string
+		}{
+			{`db.c.find({a: 1, a: 2})`, `"a"`},
+			{`db.c.find({a: 1, "a": 2})`, `"a"`},
+			{`db.c.find({2: 1, "2": 2})`, `"2"`},
+			{`db.c.find({"\u0061": 1, a: 2})`, `"a"`},
+			{`db.c.find({nested: {x: 1, "x": 2}})`, `"x"`},
+		} {
+			_, err := Parse(c.src)
+			want := "duplicate key " + c.dupKey
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("Parse(%q) err = %v, want substring %q", c.src, err, want)
+			}
+		}
+		// Same key in nested documents or sibling array elements stays valid.
+		for _, src := range []string{
+			`db.c.find({a: {a: 1}})`,
+			`db.c.find([{a: 1}, {a: 2}])`,
+			`db.c.find({a: 1, b: {a: 2, b: 3}})`,
+		} {
+			if _, err := Parse(src); err != nil {
+				t.Errorf("Parse(%q) unexpected err: %v", src, err)
+			}
+		}
+	})
+
+	t.Run("ClassifierDefenseInDepth", func(t *testing.T) {
+		// truthyField: validate repair / update multi
+		if got := Classify(Op{Collection: "c", Method: "validate", Args: []Value{
+			bson.D{{Key: "repair", Value: false}, {Key: "repair", Value: true}},
+		}}); !got.Writes {
+			t.Errorf("validate duplicate repair = %+v, want Writes=true", got)
+		}
+		if got := Classify(Op{Collection: "c", Method: "update", Args: []Value{
+			bson.D{}, bson.D{{Key: "$set", Value: bson.D{{Key: "a", Value: int32(1)}}}},
+			bson.D{{Key: "multi", Value: false}, {Key: "multi", Value: true}},
+		}}); got.Risk == "" {
+			t.Errorf("update duplicate multi = %+v, want Risk", got)
+		}
+
+		// RemovesOne: true only if justOne present and every occurrence is truthy
+		if RemovesOne(bson.D{{Key: "justOne", Value: true}, {Key: "justOne", Value: false}}) {
+			t.Error("RemovesOne({justOne: true, justOne: false}) = true, want false")
+		}
+		if RemovesOne(bson.D{{Key: "justOne", Value: false}, {Key: "justOne", Value: true}}) {
+			t.Error("RemovesOne({justOne: false, justOne: true}) = true, want false")
+		}
+		if !RemovesOne(bson.D{{Key: "justOne", Value: true}, {Key: "justOne", Value: int32(1)}}) {
+			t.Error("RemovesOne({justOne: true, justOne: 1}) = false, want true")
+		}
+
+		// mapReduce out: inline only if out present and every occurrence is inline
+		if got := Classify(Op{Collection: "c", Method: "mapReduce", Args: []Value{
+			"f", "g", bson.D{{Key: "out", Value: bson.D{{Key: "inline", Value: int32(1)}}}, {Key: "out", Value: "dst"}},
+		}}); !got.Writes {
+			t.Errorf("collection mapReduce duplicate out = %+v, want Writes=true", got)
+		}
+		if got := Classify(Op{Method: "runCommand", Args: []Value{
+			bson.D{
+				{Key: "mapReduce", Value: "c"},
+				{Key: "out", Value: bson.D{{Key: "inline", Value: int32(1)}}},
+				{Key: "out", Value: "dst"},
+			},
+		}}); !got.Writes {
+			t.Errorf("command mapReduce duplicate out = %+v, want Writes=true", got)
+		}
+
+		// collection bulkWrite: check all entries of req and every filter
+		if got := Classify(Op{Collection: "c", Method: "bulkWrite", Args: []Value{
+			bson.A{bson.D{
+				{Key: "insertOne", Value: bson.D{{Key: "document", Value: bson.D{{Key: "a", Value: int32(1)}}}}},
+				{Key: "deleteMany", Value: bson.D{{Key: "filter", Value: bson.D{}}}},
+			}},
+		}}); got.Risk == "" {
+			t.Errorf("collection bulkWrite second key deleteMany = %+v, want Risk", got)
+		}
+		if got := Classify(Op{Collection: "c", Method: "bulkWrite", Args: []Value{
+			bson.A{bson.D{
+				{Key: "updateMany", Value: bson.D{
+					{Key: "filter", Value: bson.D{{Key: "a", Value: int32(1)}}},
+					{Key: "filter", Value: bson.D{}},
+				}},
+			}},
+		}}); got.Risk == "" {
+			t.Errorf("collection bulkWrite duplicate filter = %+v, want Risk", got)
+		}
+
+		// runCommand explain: every explain entry checked
+		if got := Classify(Op{Method: "runCommand", Args: []Value{
+			bson.D{
+				{Key: "explain", Value: bson.D{{Key: "find", Value: "c"}}},
+				{Key: "explain", Value: bson.D{{Key: "delete", Value: "c"}, {Key: "deletes", Value: bson.A{}}}},
+			},
+		}}); !got.Writes {
+			t.Errorf("command explain duplicate write = %+v, want Writes=true", got)
+		}
+		if got := Classify(Op{Method: "runCommand", Args: []Value{
+			bson.D{
+				{Key: "explain", Value: bson.D{{Key: "find", Value: "c"}}},
+				{Key: "explain", Value: int32(1)},
+			},
+		}}); !got.Writes {
+			t.Errorf("command explain duplicate non-doc = %+v, want Writes=true", got)
+		}
+
+		// runCommand delete: duplicate deletes, duplicate limit, duplicate q
+		for _, c := range []struct {
+			name string
+			doc  bson.D
+		}{
+			{"dup deletes", bson.D{
+				{Key: "delete", Value: "c"},
+				{Key: "deletes", Value: bson.A{bson.D{{Key: "q", Value: bson.D{{Key: "a", Value: int32(1)}}}, {Key: "limit", Value: int32(0)}}}},
+				{Key: "deletes", Value: bson.A{bson.D{{Key: "q", Value: bson.D{}}, {Key: "limit", Value: int32(0)}}}},
+			}},
+			{"dup limit", bson.D{
+				{Key: "delete", Value: "c"},
+				{Key: "deletes", Value: bson.A{bson.D{{Key: "q", Value: bson.D{}}, {Key: "limit", Value: int32(1)}, {Key: "limit", Value: int32(0)}}}},
+			}},
+			{"dup q", bson.D{
+				{Key: "delete", Value: "c"},
+				{Key: "deletes", Value: bson.A{bson.D{{Key: "q", Value: bson.D{{Key: "a", Value: int32(1)}}}, {Key: "q", Value: bson.D{}}, {Key: "limit", Value: int32(0)}}}},
+			}},
+		} {
+			if got := Classify(Op{Method: "runCommand", Args: []Value{c.doc}}); got.Risk == "" {
+				t.Errorf("command delete %s = %+v, want Risk", c.name, got)
+			}
+		}
+
+		// runCommand update: duplicate updates, duplicate multi, duplicate q
+		for _, c := range []struct {
+			name string
+			doc  bson.D
+		}{
+			{"dup updates", bson.D{
+				{Key: "update", Value: "c"},
+				{Key: "updates", Value: bson.A{bson.D{{Key: "q", Value: bson.D{{Key: "a", Value: int32(1)}}}, {Key: "multi", Value: true}}}},
+				{Key: "updates", Value: bson.A{bson.D{{Key: "q", Value: bson.D{}}, {Key: "multi", Value: true}}}},
+			}},
+			{"dup multi", bson.D{
+				{Key: "update", Value: "c"},
+				{Key: "updates", Value: bson.A{bson.D{{Key: "q", Value: bson.D{}}, {Key: "multi", Value: false}, {Key: "multi", Value: true}}}},
+			}},
+			{"dup q", bson.D{
+				{Key: "update", Value: "c"},
+				{Key: "updates", Value: bson.A{bson.D{{Key: "q", Value: bson.D{{Key: "a", Value: int32(1)}}}, {Key: "q", Value: bson.D{}}, {Key: "multi", Value: true}}}},
+			}},
+		} {
+			if got := Classify(Op{Method: "runCommand", Args: []Value{c.doc}}); got.Risk == "" {
+				t.Errorf("command update %s = %+v, want Risk", c.name, got)
+			}
+		}
+
+		// runCommand bulkWrite: duplicate ops, duplicate filter, duplicate multi, both delete & update
+		for _, c := range []struct {
+			name string
+			doc  bson.D
+		}{
+			{"dup ops", bson.D{
+				{Key: "bulkWrite", Value: int32(1)},
+				{Key: "ops", Value: bson.A{bson.D{{Key: "insert", Value: int32(0)}}}},
+				{Key: "ops", Value: bson.A{bson.D{{Key: "delete", Value: int32(0)}, {Key: "filter", Value: bson.D{}}, {Key: "multi", Value: true}}}},
+			}},
+			{"dup filter", bson.D{
+				{Key: "bulkWrite", Value: int32(1)},
+				{Key: "ops", Value: bson.A{bson.D{
+					{Key: "update", Value: int32(0)},
+					{Key: "filter", Value: bson.D{{Key: "a", Value: int32(1)}}},
+					{Key: "filter", Value: bson.D{}},
+					{Key: "multi", Value: true},
+				}}},
+			}},
+			{"dup multi", bson.D{
+				{Key: "bulkWrite", Value: int32(1)},
+				{Key: "ops", Value: bson.A{bson.D{
+					{Key: "delete", Value: int32(0)},
+					{Key: "filter", Value: bson.D{}},
+					{Key: "multi", Value: false},
+					{Key: "multi", Value: true},
+				}}},
+			}},
+			{"both delete and update", bson.D{
+				{Key: "bulkWrite", Value: int32(1)},
+				{Key: "ops", Value: bson.A{bson.D{
+					{Key: "delete", Value: int32(0)},
+					{Key: "update", Value: int32(0)},
+					{Key: "filter", Value: bson.D{}},
+					{Key: "multi", Value: true},
+				}}},
+			}},
+		} {
+			if got := Classify(Op{Method: "adminCommand", Args: []Value{c.doc}}); got.Risk == "" {
+				t.Errorf("command bulkWrite %s = %+v, want Risk", c.name, got)
+			}
+		}
+	})
+}
