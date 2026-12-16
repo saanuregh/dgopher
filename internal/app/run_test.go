@@ -4,10 +4,14 @@ import (
 	"context"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
+	"dgopher/internal/state"
+	"dgopher/internal/store"
+	"dgopher/internal/store/storetest"
 	"dgopher/internal/testutil"
 	"dgopher/internal/testutil/servers"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/query"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -236,4 +240,45 @@ func TestWheelReadsNextPage(t *testing.T) {
 		n, ok := resultCount(tt, q)
 		return ok && n > page
 	})
+}
+
+func TestShutdownClosesUIAndWatches(t *testing.T) {
+	watch := fakeWatches(t, false)
+	st, err := store.Open(t.TempDir(), storetest.MemorySecrets())
+	if err != nil {
+		t.Fatal(err)
+	}
+	uiDB, err := state.OpenUI(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = uiDB.Close() })
+	ui.TakeTurn(t)
+	a := newApp(st, uiDB)
+	p, err := a.addProject(newProjectDir(t, "billing"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := watch(p.Queries)
+	if w == nil {
+		t.Fatal("query folder watch was not started")
+	}
+	if err := uiDB.SaveJSON("probe", map[string]int{"x": 1}); err != nil {
+		t.Fatalf("ui state should be open before shutdown: %v", err)
+	}
+
+	a.shutdown()
+
+	select {
+	case <-w.closed:
+	default:
+		t.Fatal("shutdown did not close active query file watch")
+	}
+	if len(a.projectFiles.queryWatches) != 0 {
+		t.Fatalf("shutdown left %d query watches in map", len(a.projectFiles.queryWatches))
+	}
+	var got map[string]int
+	if err := uiDB.LoadJSON("probe", &got); !errors.Is(err, state.ErrClosed) {
+		t.Fatalf("ui state after shutdown: LoadJSON err = %v, want state.ErrClosed", err)
+	}
 }

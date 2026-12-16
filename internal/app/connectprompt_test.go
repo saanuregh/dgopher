@@ -248,3 +248,47 @@ func TestConnectPromptOverlappingClosesPrevious(t *testing.T) {
 		t.Fatal("showFailure did not close active prompt reply channel")
 	}
 }
+
+func TestOpenLinkAllowsOnlyHTTPAndHTTPS(t *testing.T) {
+	t.Parallel()
+	a := newBareApp(t)
+	var opened []string
+	a.system.openURL = func(u string) { opened = append(opened, u) }
+
+	allowed := []string{
+		"http://example.com/login",
+		"https://warpgate.example.com/@warpgate#/login/6b1f",
+		"HTTP://LOCALHOST:8080/auth",
+		"HTTPS://[::1]:8443/approve",
+	}
+	for _, u := range allowed {
+		opened = nil
+		a.openLink(u)
+		if len(opened) != 1 || opened[0] != u {
+			t.Errorf("openLink(%q) opened %q, want [%q]", u, opened, u)
+		}
+	}
+
+	refused := []string{
+		"",
+		"mailto:ops@example.com",
+		"MAILTO:ops@example.com",
+		"file:///etc/passwd",
+		"javascript:alert(1)",
+		"http://",
+		"https://",
+		"http:///path",
+		"https://:443/path",
+		"http:opaque",
+		"https://example.com\\evil",
+		"https://example.com/\nfoo",
+		"example.com/no-scheme",
+	}
+	for _, u := range refused {
+		opened = nil
+		a.openLink(u)
+		if len(opened) != 0 {
+			t.Errorf("openLink(%q) opened %q, want refused", u, opened)
+		}
+	}
+}
