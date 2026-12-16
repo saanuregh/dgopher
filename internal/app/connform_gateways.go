@@ -172,6 +172,7 @@ func (f *connForm) undoTeleport() {
 	}
 	f.cfg, f.runBefore, f.port, f.tls, f.readyWithinText = u.cfg, u.runBefore, u.port, u.tls, u.readyWithin
 	f.teleport.undo = nil
+	f.teleport.reading = ""
 	f.sync()
 }
 
