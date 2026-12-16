@@ -1,5 +1,5 @@
-// DGopher is a native database client for SQL databases and Redis, drawn
-// by MyGo without a webview. docs/engines.md lists the engines it supports.
+// DGopher is a native database client for SQL databases, Redis and MongoDB,
+// drawn by MyGo without a webview. docs/engines.md lists the engines it supports.
 package main
 
 import (

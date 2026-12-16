@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"dgopher/internal/connectcmd"
+	"dgopher/internal/testutil"
 )
 
 // helperEnv makes the test binary act as the command under test, with the
@@ -29,7 +30,7 @@ func TestMain(m *testing.M) {
 	if os.Getenv(helperEnv) != "" {
 		os.Exit(helper(os.Args[1:]))
 	}
-	os.Exit(m.Run())
+	os.Exit(testutil.Main(m))
 }
 
 func helper(args []string) int {

@@ -141,16 +141,13 @@ func test(s system, args []string) error {
 	return s.run(env, "go", testArgs(*it, serializedServers, fs.Args())...)
 }
 
-// testArgs returns go test's arguments. Integration tests get a longer
-// timeout, and run one package at a time where serverlock cannot make
-// them take turns.
+// testArgs returns go test's arguments. Tests get a longer timeout (matching
+// check), and integration tests run one package at a time where serverlock
+// cannot make them take turns.
 func testArgs(it, serialized bool, extra []string) []string {
-	args := []string{"test"}
-	if it {
-		args = append(args, "-timeout", "30m")
-		if !serialized {
-			args = append(args, "-p", "1")
-		}
+	args := []string{"test", "-timeout", "30m"}
+	if it && !serialized {
+		args = append(args, "-p", "1")
 	}
 	if len(extra) == 0 {
 		extra = []string{"./..."}

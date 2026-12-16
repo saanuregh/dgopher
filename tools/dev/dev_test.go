@@ -188,16 +188,32 @@ func TestDoctorWarnsOnPodmanWithoutSubuid(t *testing.T) {
 	}
 }
 
-// podman compose through docker-compose needs Podman's API socket.
+// podman compose through docker-compose needs Podman's API socket on Linux,
+// but not on macOS where Podman runs inside a VM (podman machine).
 func TestDoctorWarnsOnDockerComposeWithoutPodmanSocket(t *testing.T) {
 	f := complete()
 	f.outputs["podman compose version"] = ">>>> Executing external compose provider\nDocker Compose version v5.7.1\n"
-	if got, _ := results(t, f); got["Container engine"] != "warn" {
-		t.Errorf("without the socket: engine %q", got["Container engine"])
+	var out strings.Builder
+	doctor(f.system(), &out)
+	if !strings.Contains(out.String(), "systemctl --user enable --now podman.socket") {
+		t.Errorf("linux without socket: missing systemctl hint:\n%s", out.String())
 	}
+	if got, _ := results(t, f); got["Container engine"] != "warn" {
+		t.Errorf("linux without the socket: engine %q", got["Container engine"])
+	}
+	f.goos = "darwin"
+	out.Reset()
+	doctor(f.system(), &out)
+	if strings.Contains(out.String(), "systemctl") {
+		t.Errorf("darwin: unexpected systemctl hint:\n%s", out.String())
+	}
+	if got, _ := results(t, f); got["Container engine"] != "ok" {
+		t.Errorf("darwin without host socket: engine %q", got["Container engine"])
+	}
+	f.goos = "linux"
 	f.files["/run/user/1000/podman/podman.sock"] = ""
 	if got, _ := results(t, f); got["Container engine"] != "ok" {
-		t.Errorf("with the socket: engine %q", got["Container engine"])
+		t.Errorf("linux with the socket: engine %q", got["Container engine"])
 	}
 }
 
@@ -291,11 +307,11 @@ func TestTestArgs(t *testing.T) {
 		extra          []string
 		want           string
 	}{
-		{false, true, nil, "test ./..."},
-		{false, false, nil, "test ./..."},
+		{false, true, nil, "test -timeout 30m ./..."},
+		{false, false, nil, "test -timeout 30m ./..."},
 		{true, true, nil, "test -timeout 30m ./..."},
 		{true, false, nil, "test -timeout 30m -p 1 ./..."},
-		{false, true, []string{"./internal/sqltext", "-run", "TestSplit"}, "test ./internal/sqltext -run TestSplit"},
+		{false, true, []string{"./internal/sqltext", "-run", "TestSplit"}, "test -timeout 30m ./internal/sqltext -run TestSplit"},
 	} {
 		if got := strings.Join(testArgs(c.it, c.serialized, c.extra), " "); got != c.want {
 			t.Errorf("it %v serialized %v %v: got %q, want %q", c.it, c.serialized, c.extra, got, c.want)

@@ -13,6 +13,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"flag"
 	"fmt"
 	"io/fs"
@@ -20,6 +21,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -30,6 +32,48 @@ import (
 var platforms = []string{"linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64"}
 
 var legalFile = regexp.MustCompile(`(?i)^(licen[cs]e|copying|notices?|patents|unlicense)([-._].*)?$`)
+
+// legalExts is the allowlist of extensions for legal notice files, excluding
+// source files such as notice_response.go whose stem matches legalFile.
+var legalExts = map[string]bool{
+	"":          true,
+	".txt":      true,
+	".md":       true,
+	".markdown": true,
+	".rst":      true,
+	".adoc":     true,
+	".html":     true,
+	".htm":      true,
+	".mit":      true,
+	".bsd":      true,
+	".apache":   true,
+	".gpl":      true,
+	".lgpl":     true,
+	".mpl":      true,
+	".isc":      true,
+	".lesser":   true,
+	".lib":      true,
+}
+
+func isLegalFile(name string) bool {
+	if !legalFile.MatchString(name) {
+		return false
+	}
+	ext := strings.ToLower(filepath.Ext(name))
+	if legalExts[ext] {
+		return true
+	}
+	// Versioned filenames such as LICENSE-2.0 or COPYING.3.
+	if len(ext) > 1 {
+		for _, r := range ext[1:] {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
 
 const (
 	duckdbBindings = "github.com/duckdb/duckdb-go-bindings"
@@ -47,7 +91,10 @@ var duckdbDirs = []string{
 	"extension/parquet", "extension/tpcds", "extension/tpch",
 }
 
-type module struct{ path, version, dir string }
+type module struct {
+	path, version, dir string
+	pkgDirs            map[string]bool
+}
 
 func main() {
 	duckdbSource := flag.String("duckdb", "", "rewrite "+duckdbFile+" from this DuckDB source directory first")
@@ -113,7 +160,7 @@ func listModules() map[string]module {
 			// A module replaced by a directory keeps its own path: the
 			// directory is where it is on this machine, not what it is.
 			`{{with .Module}}{{if not .Main}}{{if and .Replace .Replace.Version}}{{with .Replace}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Dir}}{{end}}`+
-				`{{else if .Replace}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Replace.Dir}}{{else}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Dir}}{{end}}{{end}}{{end}}`, ".")
+				`{{else if .Replace}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Replace.Dir}}{{else}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Dir}}{{end}}{{"\t"}}{{$.Dir}}{{end}}{{end}}`, ".")
 		// Clear ambient GOFLAGS (such as -tags=mygo_nowebview on Windows CI) so
 		// cross-platform notice verification always inspects the real release graph.
 		cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=1", "GOFLAGS=")
@@ -123,8 +170,8 @@ func listModules() map[string]module {
 			log.Fatalf("go list for %s: %v", p, err)
 		}
 		for line := range strings.Lines(string(out)) {
-			f := strings.Split(strings.TrimSpace(line), "\t")
-			if len(f) != 3 {
+			f := strings.Split(strings.TrimRight(line, "\r\n"), "\t")
+			if len(f) != 4 {
 				continue
 			}
 			if f[2] == "" {
@@ -133,10 +180,21 @@ func listModules() map[string]module {
 			if strings.HasPrefix(f[1], "v0.0.0-00010101000000-") {
 				f[1] = "" // the version a module replaced by a directory has, which says nothing
 			}
-			modules[f[0]] = module{f[0], f[1], f[2]}
+			mergeModule(modules, f[0], f[1], f[2], f[3])
 		}
 	}
 	return modules
+}
+
+func mergeModule(modules map[string]module, modPath, version, dir, pkgDir string) {
+	m, ok := modules[modPath]
+	if !ok {
+		m = module{path: modPath, version: version, dir: dir, pkgDirs: map[string]bool{}}
+	}
+	if pkgDir != "" {
+		m.pkgDirs[pkgDir] = true
+	}
+	modules[modPath] = m
 }
 
 // writeStdlib writes the Go standard library license from goroot, or keeps the
@@ -144,7 +202,7 @@ func listModules() map[string]module {
 // from GOROOT (as nixpkgs's go does).
 func writeStdlib(b *bytes.Buffer, goroot, noticesFile string) {
 	if len(legalFiles(goroot)) > 0 {
-		writeModule(b, module{"Go standard library", "", goroot})
+		writeModule(b, module{path: "Go standard library", dir: goroot})
 		return
 	}
 	existing, err := os.ReadFile(noticesFile)
@@ -168,21 +226,52 @@ func legalFiles(dir string) []string {
 	}
 	var files []string
 	for _, e := range entries {
-		if !e.IsDir() && legalFile.MatchString(e.Name()) {
+		if !e.IsDir() && isLegalFile(e.Name()) {
 			files = append(files, e.Name())
 		}
 	}
 	return files
 }
 
+// moduleLegalFiles collects legal files from the module root and every
+// directory on the ancestor path from each linked package directory up to the
+// module root, ordered root-first then by depth and path with forward slashes.
+func moduleLegalFiles(m module) []string {
+	dirs := map[string]bool{"": true}
+	for pkgDir := range m.pkgDirs {
+		rel, err := filepath.Rel(m.dir, pkgDir)
+		if err != nil {
+			continue
+		}
+		rel = filepath.ToSlash(filepath.Clean(rel))
+		if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+			continue
+		}
+		for d := rel; d != "." && d != ""; d = path.Dir(d) {
+			dirs[d] = true
+		}
+	}
+	sortedDirs := slices.Collect(maps.Keys(dirs))
+	slices.SortFunc(sortedDirs, func(a, b string) int {
+		return cmp.Or(cmp.Compare(strings.Count(a, "/"), strings.Count(b, "/")), cmp.Compare(a, b))
+	})
+	var files []string
+	for _, d := range sortedDirs {
+		for _, name := range legalFiles(filepath.Join(m.dir, filepath.FromSlash(d))) {
+			files = append(files, path.Join(d, name))
+		}
+	}
+	return files
+}
+
 func writeModule(b *bytes.Buffer, m module) {
-	files := legalFiles(m.dir)
+	files := moduleLegalFiles(m)
 	if len(files) == 0 {
 		log.Fatalf("%s %s has no license file in %s", m.path, m.version, m.dir)
 	}
 	writeHeading(b, strings.TrimSpace(m.path+" "+m.version))
-	for _, name := range files {
-		writeFile(b, name, filepath.Join(m.dir, name))
+	for _, rel := range files {
+		writeFile(b, rel, filepath.Join(m.dir, filepath.FromSlash(rel)))
 	}
 }
 
@@ -192,15 +281,15 @@ func writeDuckDB(dir, bindingsVersion string) {
 	var b bytes.Buffer
 	b.WriteString(bindingsVersion + "\n")
 	for _, d := range duckdbDirs {
-		err := filepath.WalkDir(filepath.Join(dir, d), func(path string, e fs.DirEntry, err error) error {
-			if err != nil || e.IsDir() || !legalFile.MatchString(e.Name()) {
+		err := filepath.WalkDir(filepath.Join(dir, d), func(p string, e fs.DirEntry, err error) error {
+			if err != nil || e.IsDir() || !isLegalFile(e.Name()) {
 				return err
 			}
-			name, err := filepath.Rel(dir, path)
+			name, err := filepath.Rel(dir, p)
 			if err != nil {
 				return err
 			}
-			writeFile(&b, filepath.ToSlash(name), path)
+			writeFile(&b, filepath.ToSlash(name), p)
 			return nil
 		})
 		if err != nil {

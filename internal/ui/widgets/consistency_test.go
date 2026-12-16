@@ -39,6 +39,13 @@ func TestBarsUseNamedPaddings(t *testing.T) {
 			t.Errorf("%s:%d: a bar's padding as numbers: %s", rel, n, strings.TrimSpace(line))
 		}
 	})
+	for rel, ok := range uneven {
+		if !ok {
+			t.Errorf("%s is listed in uneven with false: drop it", rel)
+		} else if found[rel] == 0 {
+			t.Errorf("%s is listed in uneven but has no matching bar: drop it", rel)
+		}
+	}
 }
 
 // A button drawn by hand is one the shared widgets do not cover, as a
@@ -55,7 +62,6 @@ func TestHandBuiltButtonsAreCounted(t *testing.T) {
 		"app/navfoot.go":            1, // the sidebar's foot's chip of the memory used, an icon before its figure
 		"app/titlebar.go":           1, // a window button
 		"app/txsafety.go":           1, // the title bar's chip of open transactions
-		"ui/chat/modelpicker.go":    0,
 		"ui/chat/input.go":          2, // a reply's buttons, Send
 		"ui/chat/view.go":           4, // a suggestion, a reply's parts
 		"ui/dataview/jsontree.go":   2, // a JSON tree's fold and key
@@ -71,6 +77,15 @@ func TestHandBuiltButtonsAreCounted(t *testing.T) {
 	for rel, n := range got {
 		if n != want[rel] {
 			t.Errorf("%s builds %d buttons by hand, %d are counted", rel, n, want[rel])
+		}
+	}
+	for rel, n := range want {
+		if n <= 0 {
+			t.Errorf("%s has non-positive count %d in want: drop it", rel, n)
+			continue
+		}
+		if _, ok := got[rel]; !ok {
+			t.Errorf("%s is in want (%d) but not found under internal/: drop it", rel, n)
 		}
 	}
 }

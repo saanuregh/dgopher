@@ -330,9 +330,13 @@ of `install.sh` or of the extracted `.tar.gz` update themselves. The
 `.deb` and `.rpm` install into `/opt`, which the app cannot write, so they
 do not.
 
-`.github/workflows/ci.yml` runs `go run ./tools/dev check` on every push
-and pull request, on Linux, macOS and Windows. It does not run the
-integration tests.
+`.github/workflows/ci.yml` runs on every push and pull request: `lint`
+(formatting, local-replace check, `go vet`, `mygo vet`, `staticcheck`,
+license notices, advisory `govulncheck`, and `go build`) on Linux; `race`
+(race-detector tests for every package except `internal/app`) and six
+sharded `race-app` jobs (`internal/app` under `-race`) on Linux; and `test`
+(`go run ./tools/dev check`) on Linux, macOS and Windows. It does not run
+the integration tests.
 
 ## MyGo
 
