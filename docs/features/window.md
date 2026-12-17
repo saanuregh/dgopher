@@ -10,9 +10,9 @@ window buttons, without a row of its own:
 
 - The sidebar's top row adds a project or a connection, and hides the
   sidebar.
-- **Zoom.** ⌘= and ⌘- zoom the whole window, as a browser zooms a page:
+- **Zoom.** ⌘= (or ⌘⇧=) and ⌘- zoom the whole window, as a browser zooms a page:
   everything larger or smaller, laid out again at that size and as sharp.
-  A pinch and ⌘ with the mouse wheel zoom it too. ⌘K ⌘0 puts it back, and
+  A pinch and ⌘ with the mouse wheel zoom it too. ⌘0 puts it back, and
   the zoom is kept for the next start. The sizes of the editors' and the
   grids' text alone are in Settings.
 - **Memory.** The sidebar's foot shows the memory DGopher uses, as the
@@ -298,7 +298,7 @@ Settings (⌘,) has six pages:
 
 | Page | Settings |
 | --- | --- |
-| Appearance | theme; editor and interface fonts; editor font size (9–24, 13 by default), which ⌘= and ⌘- in the editor, ⌘K ⌘0, ⌘ with the mouse wheel and pinching a touchpad change too |
+| Appearance | theme; window zoom (⌘=, ⌘-, ⌘0, ⌘ with the mouse wheel, or pinching a touchpad); editor and interface fonts; editor and grid font sizes (9–24, 13 by default) |
 | Editor | where statements end; what a script does on an error; Vim; keyboard shortcuts |
 | Results | rows per page (50–10,000, 500 by default) |
 | Notifications | how long work and work at risk alert you: off, notifications only, sound only, or notifications with sound (the default); how long work takes (1–3,600 seconds, 10 by default) |

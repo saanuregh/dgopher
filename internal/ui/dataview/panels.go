@@ -95,7 +95,7 @@ func (g *Grid) panelsView(a Host, src *Source) {
 
 	col := ui.Column().Style(s.Dynamic(func() s.Attr {
 		if g.panelMax.Get() {
-			return s.Of(s.Grow(1), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 0, 1))
+			return s.Of(s.Grow(1), s.MinWidth(0))
 		}
 		return s.Width(cmp.Or(a.Layout().GridPanelWidth.Get(), panelWidth))
 	}))

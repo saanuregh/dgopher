@@ -283,12 +283,13 @@ func TestKeyboard(t *testing.T) {
 	if a.focusedWindow().tabs().ActiveIndex() != 1 {
 		t.Fatalf("⌘9: tab %d", a.focusedWindow().tabs().ActiveIndex())
 	}
-	// ⌘0: the navigator has the keyboard; ↵ connects and opens.
+	// ⌘K ⌘0: the navigator has the keyboard; ↵ connects and opens.
+	tt.Key(ui.Cmd, ui.KeyK)
 	tt.Key(ui.Cmd, ui.Key0)
 	tt.Frame()
 	tt.Frame()
 	if a.focusedWindow().focusWant.Peek().Target != host.FocusNone || !tt.Focused("Navigator") && !tt.Focused("lite") {
-		t.Fatalf("⌘0: focus still wanted %q", a.focusedWindow().focusWant.Peek().Target)
+		t.Fatalf("⌘K ⌘0: focus still wanted %q", a.focusedWindow().focusWant.Peek().Target)
 	}
 	// ⌘⇧J goes from the editor to the results and back.
 	tt.Key(ui.Cmd, ui.Key1)

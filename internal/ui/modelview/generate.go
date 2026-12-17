@@ -106,7 +106,11 @@ func (t *Tab) generateView(f *generateForm) {
 	}
 	widgets.Modal(f.open, widgets.DialogLarge, func() {
 		muted := widgets.MutedColor()
-		ui.Column().Style(style.Height(560), style.Gap(12)).Children(func() {
+		ui.Column().Style(
+			widgets.FlexFill,
+			style.Height(widgets.ModalMaxHeight(560)),
+			style.Gap(widgets.Space(widgets.SpaceMD)),
+		).Children(func() {
 			widgets.DialogTitle("Generate DDL")
 			ui.Row().Style(style.Gap(12)).Children(func() {
 				ui.Field("Engine", func() {
@@ -121,11 +125,11 @@ func (t *Tab) generateView(f *generateForm) {
 					return "The script leaves out what " + script.Get().to.Label() + " cannot have of the model; its first lines say what."
 				}).Style(style.FontSize(widgets.TextSmall), style.TextColor(muted))
 			})
-			ui.ScrollView().Style(style.Grow(1), style.Background(widgets.EditorBgColor()), style.Radius(widgets.RadiusSmall)).Children(func() {
+			widgets.ScrollPane(func() {
 				ui.Text(func() string {
 					return widgets.TextStart(script.Get().text, previewBytes)
-				}).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.Padding(8)).Selectable()
-			})
+				}).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.Padding(widgets.Pad(widgets.SpaceSM))).Selectable()
+			}).Style(style.Background(widgets.EditorBgColor()), style.Radius(widgets.RadiusSmall))
 			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 				connsMemo := ui.NewMemoFunc(func() []*connection.Conn {
 					return t.conns(f.target())

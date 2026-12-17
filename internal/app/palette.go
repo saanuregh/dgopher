@@ -163,9 +163,15 @@ func (a *App) commandItems() []paletteItem {
 	}
 	cmds = append(cmds, a.commandRows(keymap.NewConnection, findLocalCommand, importDBeaverCommand, keymap.History, keymap.AuditLog, keymap.PendingTransactions,
 		keymap.ShowLatestError, keymap.ToggleNotifications, keymap.Settings, keymap.ToggleSidebar)...)
-	zoomNow := fmt.Sprintf("the window, now at %.0f%%", a.zoom()*100)
+	pct := a.zoom() * 100
+	zoomNow := fmt.Sprintf("window zoom, now at %.0f%%", pct)
+	resetDetail := fmt.Sprintf("actual size (100%%), now at %.0f%%", pct)
 	for _, row := range a.commandRows(keymap.ZoomIn, keymap.ZoomOut, keymap.ZoomReset) {
-		row.detail = zoomNow
+		if row.key == keymap.ZoomReset {
+			row.detail = resetDetail
+		} else {
+			row.detail = zoomNow
+		}
 		cmds = append(cmds, row)
 	}
 	cmds = append(cmds, a.commandRows(keymap.ShortcutsList, whatsNewCommand, newProjectCommand, keymap.ToggleChat, keymap.AddFolder,

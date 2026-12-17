@@ -267,6 +267,30 @@ func (a *App) appearancePage(d *settingsDialog) {
 			a.markSettingsDirty()
 		})
 	}).Description("A family the system lacks shows in its own font.")
+	ui.Field("Window zoom", func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
+			widgets.OnClickTip(
+				widgets.IconButton(widgets.IconMinus, "Zoom out"),
+				keymap.HintFn("Zoom out", keymap.ZoomOut),
+				func() string { return widgets.When(a.zoom() <= zoomSteps[0], "Already at minimum zoom") },
+				func() { a.stepZoom(-1) },
+			)
+			ui.Text(func() string { return fmt.Sprintf("%.0f%%", a.zoom()*100) }).
+				Style(style.FontFeatures("tnum"), style.MinWidth(48), style.TextAlign(style.Center))
+			widgets.OnClickTip(
+				widgets.IconButton(widgets.IconPlus, "Zoom in"),
+				keymap.HintFn("Zoom in", keymap.ZoomIn),
+				func() string { return widgets.When(a.zoom() >= zoomSteps[len(zoomSteps)-1], "Already at maximum zoom") },
+				func() { a.stepZoom(1) },
+			)
+			widgets.OnClickTip(
+				ui.Button("Reset"),
+				keymap.HintFn("Reset zoom to 100%", keymap.ZoomReset),
+				func() string { return widgets.When(a.zoom() == 1, "Already at 100%") },
+				func() { a.stepZoom(0) },
+			)
+		})
+	}).Description("Scales the entire window, including menus, toolbars, and editors.")
 	a.hoverCardsSetting()
 }
 

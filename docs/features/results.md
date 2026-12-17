@@ -26,7 +26,7 @@ One viewer shows both a query's results and a table's data.
   region's format; row colors by value. The text's size is in Settings;
   ⌘= and ⌘- zoom the whole window.
 - **Refresh**, **Fetch All** (with Stop, which keeps the rows read), and on
-  a table **Count** (`SELECT COUNT(*)`, with Stop). The keys: F5, ⌘⇧= and
+  a table **Count** (`SELECT COUNT(*)`, with Stop). The keys: F5, ⌘⌥⇧N and
   ⌘⌥N for the next page.
 - Move with ⌘G (go to a row), ⌘⇧G (go to a column), and ⌘↑ and ⌘↓ (first and
   last row).

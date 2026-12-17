@@ -13,6 +13,7 @@ import (
 	"dgopher/internal/testutil"
 
 	"github.com/egoist/mygo/ui"
+	code "github.com/egoist/mygo/ui/editor"
 )
 
 // A notebook's text reads as its cells and writes back as it was; a
@@ -472,4 +473,152 @@ func TestRerunBindsCellAndRunsGuards(t *testing.T) {
 			t.Fatalf("rerun bypassed cloud scan sizing: estimates=%d confirm=%+v", estimates.Load(), a.Confirm)
 		}
 	})
+}
+
+// Focusing another cell in a notebook updates the Parameters bar immediately
+// and synchronizes Vim cursor/IME state across focused and unfocused cells.
+func TestNotebookParamsTrackFocusedCell(t *testing.T) {
+	t.Parallel()
+	text := "-- %%\nSELECT :first;\n\n-- %%\nSELECT :second;\n"
+	a, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1100, 900, text)
+	q.ToggleNotebook()
+	tt.Frame()
+	if len(q.nb.cells) != 2 {
+		t.Fatalf("cells %d", len(q.nb.cells))
+	}
+	if !tt.HasText(":first") || tt.HasText(":second") {
+		t.Fatalf("cell 0 params bar wrong: %q", tt.Texts())
+	}
+
+	// Focusing cell 2 updates Parameters bar via q.bumpNB() immediately.
+	q.nb.focusCell(q.nb.cells[1])
+	tt.Frame()
+	if !tt.HasText(":second") || tt.HasText(":first") {
+		t.Fatalf("cell 1 params bar stuck on cell 1: %q", tt.Texts())
+	}
+
+	// Turning Vim on and switching focus refreshes cursor shape and IME; turning
+	// Vim off clears both focused and unfocused cells.
+	a.Settings().Vim = true
+	a.SaveSettings()
+	tt.Frame()
+	if q.nb.cells[1].ed.Vim == nil || q.nb.cells[1].ed.State.CursorShape != code.CursorBlock || !q.nb.cells[1].ed.State.NoInputMethod {
+		t.Fatalf("cell 1 vim not active: vim=%v cursor=%v noIME=%v", q.nb.cells[1].ed.Vim != nil, q.nb.cells[1].ed.State.CursorShape, q.nb.cells[1].ed.State.NoInputMethod)
+	}
+	q.nb.focusCell(q.nb.cells[0])
+	tt.Frame()
+	if q.nb.cells[0].ed.Vim == nil || q.nb.cells[0].ed.State.CursorShape != code.CursorBlock || !q.nb.cells[0].ed.State.NoInputMethod {
+		t.Fatalf("cell 0 vim not refreshed on focusCell: vim=%v cursor=%v noIME=%v", q.nb.cells[0].ed.Vim != nil, q.nb.cells[0].ed.State.CursorShape, q.nb.cells[0].ed.State.NoInputMethod)
+	}
+	a.Settings().Vim = false
+	a.SaveSettings()
+	tt.Frame()
+	for i, cl := range q.nb.cells {
+		if cl.ed.Vim != nil || cl.ed.State.CursorShape != code.CursorBar || cl.ed.State.NoInputMethod {
+			t.Errorf("cell %d kept stale Vim state after disabling Vim: vim=%v cursor=%v noIME=%v", i, cl.ed.Vim != nil, cl.ed.State.CursorShape, cl.ed.State.NoInputMethod)
+		}
+	}
+}
+
+// Non-empty Markdown cells stay in view mode on load, auto-focus when clicked
+// into edit mode, exit on Escape and Cmd+Enter, and resize live with SQL cells
+// and cell results when Settings font sizes change.
+func TestNotebookMarkdownAutoFocusAndLiveHeight(t *testing.T) {
+	t.Parallel()
+	text := "-- %%\nSELECT 1 AS a;\n\n-- %% [markdown]\n-- # Title\n-- line 2\n-- line 3\n"
+	a, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1100, 900, text)
+	q.ToggleNotebook()
+	tt.Frame()
+	if len(q.nb.cells) != 2 || !q.nb.cells[1].markdown {
+		t.Fatalf("cells %d", len(q.nb.cells))
+	}
+	sqlCell, mdCell := q.nb.cells[0], q.nb.cells[1]
+	// Initial file load must not auto-edit or steal focus to the Markdown cell.
+	if mdCell.editing || mdCell.wantFocus {
+		t.Fatalf("markdown cell entered edit mode on load: editing=%v wantFocus=%v", mdCell.editing, mdCell.wantFocus)
+	}
+	testutil.WaitFor(t, tt, "markdown rendered", func() bool { return tt.HasText("Title") })
+
+	// Click once to focus, click again to enter edit mode: non-empty Markdown
+	// cell must auto-focus its TextArea.
+	if err := tt.Click("Markdown cell: click to edit"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if mdCell.editing {
+		t.Fatal("first click on unfocused markdown cell should only focus it")
+	}
+	if err := tt.Click("Markdown cell: click to edit"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if !mdCell.editing {
+		t.Fatal("second click did not enter Markdown edit mode")
+	}
+	mdInfo, ok := tt.AccessByRole(ui.RoleTextField, "Markdown")
+	if !ok || !mdInfo.Focused {
+		t.Fatalf("non-empty Markdown TextArea did not auto-focus: ok=%v info=%+v", ok, mdInfo)
+	}
+
+	// Escape exits Markdown edit mode cleanly.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if mdCell.editing {
+		t.Fatal("Escape did not exit Markdown edit mode")
+	}
+
+	// Re-enter edit mode and verify Cmd+Enter exits cleanly.
+	if err := tt.Click("Markdown cell: click to edit"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+	mdInfo, ok = tt.AccessByRole(ui.RoleTextField, "Markdown")
+	if !mdCell.editing || !ok || !mdInfo.Focused {
+		t.Fatalf("re-entering Markdown edit mode did not focus TextArea: editing=%v ok=%v focused=%v", mdCell.editing, ok, mdInfo.Focused)
+	}
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	tt.Frame()
+	if mdCell.editing {
+		t.Fatal("Cmd+Enter did not exit Markdown edit mode")
+	}
+
+	// Re-enter edit mode, run SQL cell to mount a result grid, then bump
+	// EditorFont and GridFont via SaveSettings and verify live height updates.
+	q.nb.runCells([]*cell{sqlCell})
+	testutil.WaitFor(t, tt, "sql cell run", func() bool { return !q.Running && sqlCell.count == 1 && tt.HasText("1") })
+	q.nb.focusCell(mdCell)
+	tt.Frame()
+	if err := tt.Click("Markdown cell: click to edit"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Frame()
+
+	sqlBefore, okS := tt.Find("SQL editor")
+	mdBeforeInfo, okM := tt.AccessByRole(ui.RoleTextField, "Markdown")
+	resBefore, okR := tt.Find("Results")
+	if !okS || !okM || !okR {
+		t.Fatalf("missing bounds: sql=%v md=%v res=%v", okS, okM, okR)
+	}
+
+	a.Settings().EditorFont = 22
+	a.Settings().GridFont = 20
+	a.SaveSettings()
+	tt.Frame()
+	tt.Frame()
+
+	sqlAfter, _ := tt.Find("SQL editor")
+	mdAfterInfo, _ := tt.AccessByRole(ui.RoleTextField, "Markdown")
+	resAfter, _ := tt.Find("Results")
+	if sqlAfter.H <= sqlBefore.H {
+		t.Errorf("SQL cell height did not grow on EditorFont change: before=%v after=%v", sqlBefore.H, sqlAfter.H)
+	}
+	if mdAfterInfo.Bounds.H <= mdBeforeInfo.Bounds.H {
+		t.Errorf("Markdown cell height did not grow on EditorFont change: before=%v after=%v", mdBeforeInfo.Bounds.H, mdAfterInfo.Bounds.H)
+	}
+	if resAfter.H <= resBefore.H {
+		t.Errorf("Notebook result height did not grow on GridFont change: before=%v after=%v", resBefore.H, resAfter.H)
+	}
 }

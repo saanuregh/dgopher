@@ -11,7 +11,6 @@ import (
 	"dgopher/internal/export"
 	"dgopher/internal/keymap"
 	"dgopher/internal/ui/chart"
-	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	s "github.com/egoist/mygo/style"
@@ -510,17 +509,23 @@ func (g *Grid) View(a Host, src *Source) ui.Element {
 	})
 
 	row := ui.Row().Style(s.Grow(1), s.Align(s.Stretch))
-	host.AttachZoom(a, row)
 	row.Children(func() {
-		ui.DynamicOn(g.mode.Get, func(mode int) {
-			switch mode {
-			case viewRecord:
-				g.recordView(a, src)
-			case viewText:
-				g.textView(a, src)
-			default:
-				g.tablePresentation(a, src)
-			}
+		ui.Box().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).
+			Hidden(func() bool { return g.ShowValue.Get() && g.panelMax.Get() }).
+			Children(func() {
+				ui.DynamicOn(g.mode.Get, func(mode int) {
+					switch mode {
+					case viewRecord:
+						g.recordView(a, src)
+					case viewText:
+						g.textView(a, src)
+					default:
+						g.tablePresentation(a, src)
+					}
+				})
+			})
+		ui.Show(g.ShowValue, func() {
+			g.panelsView(a, src)
 		})
 	})
 	return row
@@ -558,7 +563,7 @@ func (g *Grid) copySelection(src *Source, f export.Format, header bool) string {
 	rows, cols := g.selectedRows(src), g.selectedCols(src)
 	if len(rows) == 1 && len(cols) == 1 && !header && f == export.TSV {
 		v, _ := g.value(src, rows[0], cols[0])
-		if v == nil || v == unset {
+		if v == nil || v == unset || g.isMasked(cols[0]) {
 			return ""
 		}
 		return db.Display(v)

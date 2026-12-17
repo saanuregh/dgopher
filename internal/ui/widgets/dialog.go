@@ -32,6 +32,7 @@ const DialogPad = 20
 func Dialog(open *ui.Signal[bool], width float32, fn func(panel ui.Element)) {
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		keymap.ScopeElement(panel, keymap.Dialog)
+		AttachWindowZoom(backdrop)
 		dialogPanel(panel, width)
 		dialogLook(backdrop, panel)
 		fn(panel)
@@ -43,6 +44,7 @@ func Dialog(open *ui.Signal[bool], width float32, fn func(panel ui.Element)) {
 func Picker(open *ui.Signal[bool], fn func(panel ui.Element)) {
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		keymap.ScopeElement(panel, keymap.Dialog)
+		AttachWindowZoom(backdrop)
 		dialogPanel(panel, DialogMedium)
 		pickerLook(backdrop, panel)
 		fn(panel)
@@ -73,6 +75,19 @@ func dialogPanel(panel ui.Element, width float32) {
 // Modal is a Dialog whose content is one padded column.
 func Modal(open *ui.Signal[bool], width float32, fn func()) {
 	EnvModal(open, nil, width, fn)
+}
+
+// ModalMaxHeight returns a reactive height capped at the viewport space inside
+// a Modal's padding and border (and at cap when cap > 0).
+func ModalMaxHeight(cap float32) func() float32 {
+	size := ui.Current().Size()
+	return func() float32 {
+		avail := size.Get().Height - 4*DialogPad - 2
+		if cap > 0 {
+			avail = min(cap, avail)
+		}
+		return max(0, avail)
+	}
 }
 
 // EnvModal is Modal with EnvBand flush at the top of its panel, for a
@@ -135,6 +150,7 @@ func Prompt(open *ui.Signal[bool], title, message string, onAnswer func(int), bu
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		answered = false
 		keymap.ScopeElement(panel, keymap.Dialog)
+		AttachWindowZoom(backdrop)
 		dialogPanel(panel, DialogSmall)
 		dialogLook(backdrop, panel)
 		// Taking clicks on the backdrop keeps outside presses from dismissing

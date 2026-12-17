@@ -131,10 +131,8 @@ func (a *App) navConnRow(row ui.Element, cn *connection.Conn, n navNode) {
 			return redact.Secrets(cn.Err)
 		})
 	})
-	row.ObserveInput(func(ev ui.InputEvent) {
-		if ev.Kind == ui.InputPointerDown && ev.Button == 0 && cn.Status == connection.StatusFailed {
-			// Post past this PointerDown so DialogBase's layerOutside does not
-			// immediately dismiss the newly opened modal on the same press.
+	observeRowClick(row, func() {
+		if cn.Status == connection.StatusFailed {
 			a.Post(func() { a.showConnError(cn) })
 		}
 	})

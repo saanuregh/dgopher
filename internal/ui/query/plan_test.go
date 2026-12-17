@@ -1,6 +1,7 @@
 package query
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,9 @@ import (
 	"dgopher/internal/testutil/servers"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/widgets"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 // Explain shows the plan's steps with the advice about them, as a flame
@@ -347,4 +351,124 @@ func TestExplainAnalyzeRefusesBoundWriteParam(t *testing.T) {
 	if r := q.current(); r.err != "" || r.plan == nil || !r.plan.Analyzed {
 		t.Fatalf("read-only Explain Analyze failed: err=%q plan=%+v", r.err, r.plan)
 	}
+}
+
+func planContrast(a, b s.Color) float64 {
+	lum := func(col s.Color) float64 {
+		lin := func(v uint8) float64 {
+			c := float64(v) / 255
+			if c <= 0.04045 {
+				return c / 12.92
+			}
+			return math.Pow((c+0.055)/1.055, 2.4)
+		}
+		return 0.2126*lin(col.R) + 0.7152*lin(col.G) + 0.0722*lin(col.B)
+	}
+	la, lb := lum(a), lum(b)
+	return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+}
+
+// Plan tree indents only on the left, flame view uses clear copy and omits
+// " rows" when row estimates are missing, and flame bar ink meets WCAG AA
+// (4.5:1) across every built-in theme and HighContrast mode.
+func TestPlanIndentAndFlameContrast(t *testing.T) {
+	t.Run("tree indent and flame copy", func(t *testing.T) {
+		t.Parallel()
+		_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1200, 800, "SELECT 1")
+		leaf := &db.PlanNode{Op: "STEP", Target: "leaf_tbl_with_a_long_name_to_verify_right_edge", Rows: -1, ActualRows: -1, Time: -1, Loops: -1}
+		mid := &db.PlanNode{Op: "STEP", Target: "mid_tbl", Rows: -1, ActualRows: -1, Time: -1, Loops: -1, Children: []*db.PlanNode{leaf}}
+		root := &db.PlanNode{Op: "STEP", Target: "root_tbl", Rows: -1, ActualRows: -1, Time: -1, Loops: -1, Children: []*db.PlanNode{mid}}
+		r := &result{
+			sql:      "EXPLAIN SELECT 1",
+			rowsMode: true,
+			view:     dataview.NewViewer(q.a, dataview.ViewerSource{Conn: q.Conn}),
+			plan:     &db.Plan{Root: root},
+		}
+		q.results = []*result{r}
+		q.resultIdx = 0
+		q.bumpResults()
+		q.showResults()
+		tt.Frame()
+		tt.Frame()
+
+		rootRect, ok0 := tt.Find("root_tbl")
+		midRect, ok1 := tt.Find("mid_tbl")
+		leafRect, ok2 := tt.Find("leaf_tbl_with_a_long_name_to_verify_right_edge")
+		if !ok0 || !ok1 || !ok2 {
+			t.Fatalf("missing tree steps: root=%v mid=%v leaf=%v texts=%q", ok0, ok1, ok2, tt.Texts())
+		}
+		if got1, got2 := midRect.X-rootRect.X, leafRect.X-midRect.X; got1 < 15 || got1 > 17 || got2 < 15 || got2 > 17 {
+			t.Errorf("left indent per depth = %v, %v, want ~16", got1, got2)
+		}
+		if leafRect.W < 100 {
+			t.Errorf("leaf target crushed to width %v", leafRect.W)
+		}
+
+		// Flame view copy and unknown rows omission.
+		r.modeSig().Set(planFlame)
+		r.selSig().Set(leaf)
+		tt.Frame()
+		tt.Frame()
+		wantCopy := "Each step's width shows its share of the plan; click a step to inspect it."
+		if !tt.HasText(wantCopy) {
+			t.Fatalf("flame view copy missing %q: %q", wantCopy, tt.Texts())
+		}
+		if testutil.HasTextContaining(tt, " rows") {
+			t.Fatalf("unknown row count rendered %q: %q", " rows", tt.Texts())
+		}
+		// Known row count renders "<n> rows".
+		leaf.Rows = 42
+		r.selSig().Set(root)
+		tt.Frame()
+		r.selSig().Set(leaf)
+		tt.Frame()
+		if !tt.HasText("~42 rows") {
+			t.Fatalf("known row count missing %q: %q", "~42 rows", tt.Texts())
+		}
+	})
+
+	t.Run("flame contrast across all themes", func(t *testing.T) {
+		ui.TakeTurn(t)
+		defer widgets.UseTheme(nil)
+
+		type tc struct {
+			name   string
+			custom *widgets.Theme
+			dark   bool
+		}
+		cases := []tc{
+			{name: "Default Light", dark: false},
+			{name: "Default Dark", dark: true},
+		}
+		for i := range widgets.BuiltinThemes {
+			th := &widgets.BuiltinThemes[i]
+			cases = append(cases, tc{name: th.Name, custom: th, dark: th.Base == "dark"})
+		}
+		for _, c := range cases {
+			for _, hc := range []bool{false, true} {
+				widgets.UseTheme(c.custom)
+				var th ui.Theme
+				tt := ui.NewTester(func() {
+					ctx := ui.Current()
+					widgets.ApplyTheme("")
+					ui.Effect(func() { th = *ctx.Theme() })
+					ui.Text("x")
+				}, 200, 100)
+				tt.SetDark(c.dark)
+				tt.SetPreferences(ui.Preferences{HighContrast: hc, TextScale: 1})
+				tt.Frame()
+				tt.Close()
+
+				for _, share := range []float64{0.05, 0.3, 0.7} {
+					for _, selected := range []bool{false, true} {
+						fill, _, ink := flameBarColors(&th, share, selected)
+						if ratio := planContrast(ink, fill); ratio < 4.5 {
+							t.Errorf("%s (hc=%v) share=%.2f selected=%v: ink %s on fill %s has contrast %.2f:1, want >= 4.5",
+								c.name, hc, share, selected, widgets.HexColor(ink), widgets.HexColor(fill), ratio)
+						}
+					}
+				}
+			}
+		}
+	})
 }

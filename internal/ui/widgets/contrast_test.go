@@ -64,7 +64,10 @@ func TestThemeContrast(t *testing.T) {
 				tt.Frame()
 				tt.Close()
 
-				// 7 UI foregrounds on 8 grounds >= 4.5:1.
+				// 7 UI foregrounds on 9 grounds >= 4.5:1.
+				if !pal.PinnedCell.IsSet() {
+					t.Error("pal.PinnedCell is not set")
+				}
 				grounds := map[string]s.Color{
 					"background":        th.Background,
 					"surface":           th.Surface,
@@ -74,6 +77,7 @@ func TestThemeContrast(t *testing.T) {
 					"editor":            pal.EditorBg,
 					"current statement": pal.CurrentStatement,
 					"grid header":       pal.GridHeader,
+					"pinned cell":       pal.PinnedCell,
 				}
 				everywhere := map[string]s.Color{
 					"text":          th.Text,
@@ -108,6 +112,9 @@ func TestThemeContrast(t *testing.T) {
 							t.Errorf("%s %s on %s %s is %.2f:1, under 4.5", what, HexColor(col), where, HexColor(bg), r)
 						}
 					}
+				}
+				if r := contrast(pal.Null, pal.PinnedCell); r < 4.5 {
+					t.Errorf("NULL %s on pinned cell %s is %.2f:1, under 4.5", HexColor(pal.Null), HexColor(pal.PinnedCell), r)
 				}
 				if r := contrast(pal.LineNumber, pal.EditorBg); r < 3 {
 					t.Errorf("line numbers %s on editor %s are %.2f:1, under 3", HexColor(pal.LineNumber), HexColor(pal.EditorBg), r)
@@ -287,6 +294,18 @@ func TestCustomThemeDerivations(t *testing.T) {
 	UseTheme(&Theme{Name: "textMuted-only", Base: "light", Colors: map[string]string{"textMuted": "#5a5a60"}})
 	if got := HexColor(activeLook.Peek().pal.Muted); got != "#5a5a60" {
 		t.Errorf("textMuted-only: Palette.Muted = %s, want #5a5a60", got)
+	}
+
+	// Custom theme without pinnedCell derives Background.Mix(GridHeader, 0.6); explicit pinnedCell is kept.
+	UseTheme(&Theme{Name: "pinned-derived", Base: "dark", Colors: map[string]string{"background": "#202430", "gridHeader": "#303646"}})
+	lk := activeLook.Peek()
+	wantPinned := lk.theme.Background.Mix(lk.pal.GridHeader, 0.6)
+	if lk.pal.PinnedCell != wantPinned {
+		t.Errorf("derived PinnedCell = %s, want %s", HexColor(lk.pal.PinnedCell), HexColor(wantPinned))
+	}
+	UseTheme(&Theme{Name: "pinned-explicit", Base: "dark", Colors: map[string]string{"pinnedCell": "#2a2d3a"}})
+	if got := HexColor(activeLook.Peek().pal.PinnedCell); got != "#2a2d3a" {
+		t.Errorf("explicit PinnedCell = %s, want #2a2d3a", got)
 	}
 }
 

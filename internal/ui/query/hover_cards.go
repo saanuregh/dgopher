@@ -7,6 +7,7 @@ import (
 
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
+	"dgopher/internal/params"
 	"dgopher/internal/sqltext"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/widgets"
@@ -182,13 +183,18 @@ func arityDistance(args string, n int) int {
 // paramCard shows the value a parameter is sent with.
 func (q *Tab) paramCard(card *widgets.Card, h hoverTarget) {
 	card.Header(widgets.IconCode, widgets.ToneParam, h.param, "parameter")
-	q.readKeptParams()
-	in := q.paramsBarState.keptOf(h.param)
-	if in == blankParam || in.Value == "" {
-		card.Note("Asked when run: no value is kept for it on this connection.")
-	} else {
-		card.Rows([][2]string{{"value", in.Value}, {"sent as", in.Kind}})
-	}
+	ui.DynamicOn(func() params.Input {
+		keptParamsVer.Get()
+		q.a.TrackConn(q.Conn)
+		q.readKeptParams()
+		return q.paramsBarState.keptOf(h.param)
+	}, func(in params.Input) {
+		if in == blankParam || in.Value == "" {
+			card.Note("Asked when run: no value is kept for it on this connection.")
+		} else {
+			card.Rows([][2]string{{"value", in.Value}, {"sent as", in.Kind}})
+		}
+	})
 	card.Actions(func(a *widgets.CardActions) { a.Copy("Copy Name", h.param) })
 }
 

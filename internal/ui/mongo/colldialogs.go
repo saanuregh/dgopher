@@ -1,6 +1,7 @@
 package mongo
 
 import (
+	"bytes"
 	"strconv"
 	"strings"
 
@@ -62,11 +63,20 @@ func (t *CollectionTab) detailView() {
 			return
 		}
 		want := [2]int{t.readVer, t.edits.gen}
-		if t.detailOf != want {
-			t.detailOf = want
-			t.detailText.Set(mongosh.FormatDocument(shown[k.place]))
-			t.detailErr.Set("")
+		if t.detailOf == want {
+			return
 		}
+		// Keep unkept JSON edits intact when an unrelated edit (Insert, field
+		// edit, or delete of another row) bumped edits.gen without changing
+		// the open document.
+		if t.detailDoc != nil && bytes.Equal(t.detailDoc, shown[k.place]) {
+			t.detailOf = want
+			return
+		}
+		t.detailOf = want
+		t.detailDoc = shown[k.place]
+		t.detailText.Set(mongosh.FormatDocument(shown[k.place]))
+		t.detailErr.Set("")
 	})
 	ui.Watch(why, func(w, _ string) {
 		ro := w != ""
@@ -91,16 +101,27 @@ func (t *CollectionTab) detailView() {
 				widgets.ToggleIconButtonTip(widgets.IconSchema, "Tree", "Tree: its fields, and what edited ones were", func() bool {
 					return !t.detailJSON.Get()
 				}).OnClick(func() {
-					t.detailJSON.Set(false)
+					if !t.detailJSON.Peek() {
+						return
+					}
+					t.confirmDiscardDetail(func() {
+						t.resetDetailSync()
+						t.detailJSON.Set(false)
+					})
 				})
 				widgets.ToggleIconButtonTip(widgets.IconCode, "JSON", "JSON: the document as text, to edit", t.detailJSON).OnClick(func() {
-					t.detailOf = noDetailOf
+					if t.detailJSON.Peek() {
+						return
+					}
+					t.resetDetailSync()
 					t.detailJSON.Set(true)
 				})
 			})
 			widgets.IconButton(widgets.IconX, "Close").Tooltip("Close the document").OnClick(func() {
-				t.detailOf = noDetailOf
-				t.detail.Set(-1)
+				t.confirmDiscardDetail(func() {
+					t.resetDetailSync()
+					t.detail.Set(-1)
+				})
 			})
 		})
 		ui.Show(func() bool { return !t.detailJSON.Get() }, func() {
@@ -138,9 +159,12 @@ func (t *CollectionTab) detailView() {
 					ui.Spacer()
 					ui.Show(func() bool { return state() == "edited" }, func() {
 						widgets.StatusButton("Revert").Tooltip("Drop this document's changes").OnClick(func() {
-							delete(t.edits.changed, t.detail.Peek())
-							t.edits.gen++
-							t.bump()
+							t.confirmDiscardDetail(func() {
+								t.resetDetailSync()
+								delete(t.edits.changed, t.detail.Peek())
+								t.edits.gen++
+								t.bump()
+							})
 						})
 					})
 					widgets.StatusPrimaryButton("Keep Changes").Tooltip("Keep the text as the document's pending change").OnClick(func() {
@@ -150,6 +174,64 @@ func (t *CollectionTab) detailView() {
 			})
 		})
 	})
+}
+
+// detailDirty reports whether the document detail JSON editor holds edits
+// not kept yet. Reads are reactive so CloseReason and Mark update as the text
+// changes even when the detail watcher initializes detailOf after Mark runs.
+func (t *CollectionTab) detailDirty() bool {
+	t.ver.Get()
+	if !t.detailJSON.Get() {
+		return false
+	}
+	place := t.detail.Get()
+	text := t.detailText.Get()
+	if t.readOnly() != "" {
+		return false
+	}
+	shown := t.shownDocs()
+	if place < 0 || place >= len(shown) || t.detailState(place) == "deleted" {
+		return false
+	}
+	if t.detailDoc == nil || !bytes.Equal(t.detailDoc, shown[place]) {
+		return false
+	}
+	return text != mongosh.FormatDocument(shown[place])
+}
+
+// resetDetailSync forgets which document detailText was loaded from so the
+// next watcher run reloads it cleanly.
+func (t *CollectionTab) resetDetailSync() {
+	t.detailOf = noDetailOf
+	t.detailDoc = nil
+}
+
+// resetDetailText reverts detailText to the current stored document so
+// subsequent actions in the same flow do not prompt a second time.
+func (t *CollectionTab) resetDetailText() {
+	t.resetDetailSync()
+	if !t.detailJSON.Peek() {
+		return
+	}
+	place := t.detail.Peek()
+	shown := t.shownDocs()
+	if place < 0 || place >= len(shown) {
+		return
+	}
+	t.detailOf = [2]int{t.readVer, t.edits.gen}
+	t.detailDoc = shown[place]
+	t.detailText.Set(mongosh.FormatDocument(shown[place]))
+	t.detailErr.Set("")
+}
+
+// confirmDiscardDetail runs then directly when the detail JSON editor has no
+// unkept edits, or asks before discarding them.
+func (t *CollectionTab) confirmDiscardDetail(then func()) {
+	if !t.detailDirty() {
+		then()
+		return
+	}
+	t.a.AskDiscard("Discard JSON edits?", "What you edited in the document JSON is lost.", "Discard", then)
 }
 
 // keepDetail keeps the text edited as the document at place.
@@ -176,6 +258,9 @@ func (t *CollectionTab) setShown(place int, doc bson.Raw) {
 	if t.refused(t.readOnly()) {
 		return
 	}
+	if place == t.detail.Peek() {
+		t.resetDetailSync()
+	}
 	if place >= len(t.read) {
 		t.edits.inserted[place-len(t.read)] = doc
 		t.edits.gen++
@@ -188,27 +273,38 @@ func (t *CollectionTab) setShown(place int, doc bson.Raw) {
 
 // fieldEdit edits one top-level field of a document.
 type fieldEdit struct {
-	open  *ui.Signal[bool]
-	place int
-	key   string
-	text  *ui.Signal[string]
-	err   *ui.Signal[string]
-	had   bool // the document has the field
+	open    *ui.Signal[bool]
+	place   int
+	key     string
+	text    *ui.Signal[string]
+	err     *ui.Signal[string]
+	had     bool // the document has the field
+	dismiss widgets.DismissGuard
 }
 
 func (t *CollectionTab) openFieldEdit(place int, key string) {
-	f := &fieldEdit{
-		open:  ui.NewSignal(true),
-		place: place,
-		key:   key,
-		text:  ui.NewSignal(""),
-		err:   ui.NewSignal(""),
+	open := func() {
+		f := &fieldEdit{
+			open:  ui.NewSignal(true),
+			place: place,
+			key:   key,
+			text:  ui.NewSignal(""),
+			err:   ui.NewSignal(""),
+		}
+		if v, err := t.shownDocs()[place].LookupErr(key); err == nil {
+			f.text.Set(mongosh.FormatValue(v))
+			f.had = true
+		}
+		t.field.Set(f)
 	}
-	if v, err := t.shownDocs()[place].LookupErr(key); err == nil {
-		f.text.Set(mongosh.FormatValue(v))
-		f.had = true
+	if place == t.detail.Peek() {
+		t.confirmDiscardDetail(func() {
+			t.resetDetailText()
+			open()
+		})
+		return
 	}
-	t.field.Set(f)
+	open()
 }
 
 // keepField sets or removes the field edited.
@@ -255,15 +351,18 @@ func (t *CollectionTab) keepField(remove bool) {
 		return
 	}
 	t.setShown(f.place, raw)
+	f.dismiss.AllowClose()
+	f.open.Set(false)
 	t.field.Set(nil)
 }
 
 // insertDialog writes a new document.
 type insertDialog struct {
-	open *ui.Signal[bool]
-	text *ui.Signal[string]
-	area editor.CodeArea
-	err  *ui.Signal[string]
+	open    *ui.Signal[bool]
+	text    *ui.Signal[string]
+	area    editor.CodeArea
+	err     *ui.Signal[string]
+	dismiss widgets.DismissGuard
 }
 
 // openInsert opens the dialog on doc, or an empty document for nil.
@@ -307,6 +406,8 @@ func (t *CollectionTab) keepInsert() {
 	}
 	t.edits.inserted = append(t.edits.inserted, raw)
 	t.edits.gen++
+	in.dismiss.AllowClose()
+	in.open.Set(false)
 	t.insert.Set(nil)
 	t.bump()
 	g := t.view.grid
@@ -346,11 +447,6 @@ func (t *CollectionTab) dialogs() {
 		if f == nil {
 			return
 		}
-		ui.Watch(f.open.Get, func(open, _ bool) {
-			if !open && t.field.Peek() == f {
-				t.field.Set(nil)
-			}
-		})
 		widgets.Modal(f.open, widgets.DialogSmall, func() {
 			ui.DynamicOn(func() int {
 				t.ver.Get()
@@ -380,16 +476,17 @@ func (t *CollectionTab) dialogs() {
 				widgets.DialogFooter(f.open, "Keep", confirm)
 			})
 		})
+		f.dismiss.Keep(f.open, func() any { return f.text.Peek() }, nil)
+		ui.Watch(f.open.Get, func(open, _ bool) {
+			if !open && !f.open.Peek() && t.field.Peek() == f {
+				t.field.Set(nil)
+			}
+		})
 	})
 	ui.DynamicOn(t.insert.Get, func(in *insertDialog) {
 		if in == nil {
 			return
 		}
-		ui.Watch(in.open.Get, func(open, _ bool) {
-			if !open && t.insert.Peek() == in {
-				t.insert.Set(nil)
-			}
-		})
 		widgets.Modal(in.open, widgets.DialogMedium, func() {
 			widgets.DialogTitle("Insert into " + t.Title())
 			ui.Text("Written as the console writes documents. Without an _id, it gets a new ObjectId. Nothing is written until you save.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
@@ -400,6 +497,12 @@ func (t *CollectionTab) dialogs() {
 				}
 			})
 			widgets.DialogFooter(in.open, "Add", t.keepInsert)
+		})
+		in.dismiss.Keep(in.open, func() any { return in.text.Peek() }, nil)
+		ui.Watch(in.open.Get, func(open, _ bool) {
+			if !open && !in.open.Peek() && t.insert.Peek() == in {
+				t.insert.Set(nil)
+			}
 		})
 	})
 	ui.DynamicOn(t.statements.Get, func(s *statementsDialog) {

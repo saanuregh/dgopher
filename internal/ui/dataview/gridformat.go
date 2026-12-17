@@ -190,7 +190,7 @@ func (g *Grid) rowColor(src *Source, row int) (string, bool) {
 	}
 	for _, r := range g.colorRules {
 		for i, c := range src.Cols {
-			if c.Name == r.Column && db.Display(src.Rows[row][i]) == r.Value {
+			if !g.isMasked(i) && c.Name == r.Column && db.Display(src.Rows[row][i]) == r.Value {
 				return r.Color, true
 			}
 		}
@@ -203,7 +203,7 @@ func (g *Grid) colorMenu(m *ui.Menu, src *Source, row, col int) {
 	if row >= len(src.Rows) {
 		return
 	}
-	if col != wholeRow {
+	if col != wholeRow && !g.isMasked(col) {
 		name, value := src.Cols[col].Name, db.Display(src.Rows[row][col])
 		m.Submenu("Color Rows Where "+name+" = "+cellText(value, 24), func(m *ui.Menu) {
 			for _, c := range rowColors {

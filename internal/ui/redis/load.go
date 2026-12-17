@@ -36,7 +36,11 @@ func (r *Tab) loadKey() {
 	r.keyErr.Set("")
 	r.valueGen++
 	gen := r.valueGen
-	kv, cfg := r.conn.KV(), r.conn.Config
+	cfg := r.conn.Config
+	kv := r.requireKV(r.loadingKey, r.keyErr)
+	if kv == nil {
+		return
+	}
 	r.loadLatest(func() bool { return gen == r.valueGen }, r.loadingKey, r.keyErr, 30*time.Second, func(ctx context.Context) (func(), error) {
 		start := time.Now()
 		info, err := kv.Info(ctx, key)
@@ -148,7 +152,11 @@ func (r *Tab) loadMore() {
 	}
 	r.loadingKey.Set(true)
 	gen := r.valueGen
-	kv, cfg, key, typ, pos := r.conn.KV(), r.conn.Config, r.selected.Peek(), r.info.Peek().Type, r.itemsPos
+	cfg, key, typ, pos := r.conn.Config, r.selected.Peek(), r.info.Peek().Type, r.itemsPos
+	kv := r.requireKV(r.loadingKey, r.keyErr)
+	if kv == nil {
+		return
+	}
 	r.loadLatest(func() bool { return gen == r.valueGen }, r.loadingKey, r.keyErr, 30*time.Second, func(ctx context.Context) (func(), error) {
 		start := time.Now()
 		fields, next, done, err := readPage(ctx, kv, key, typ, pos)
@@ -180,6 +188,21 @@ func (r *Tab) loadWhole() {
 		r.recordRead(cfg, "read the whole value of string key "+key, -1, start, err)
 		return func() { r.setStringValue(value, true) }, err
 	})
+}
+
+// requireKV returns the connection's KV store, or clears loading (if non-nil),
+// sets errText to the disconnected message, and returns nil.
+func (r *Tab) requireKV(loading *ui.Signal[bool], errText *ui.Signal[string]) *db.KV {
+	if kv := r.conn.KV(); kv != nil {
+		return kv
+	}
+	if loading != nil {
+		loading.Set(false)
+	}
+	if errText != nil {
+		errText.Set(r.conn.Config.Name + " is not connected.")
+	}
+	return nil
 }
 
 // loadLatest runs read in the background within timeout; while current, its

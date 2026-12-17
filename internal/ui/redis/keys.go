@@ -414,7 +414,11 @@ func (r *Tab) typeButton() {
 			b = widgets.IconPill(widgets.IconDropdown, tf, true).Key("type").Label("Type").Tooltip("Only " + tf + " keys are listed")
 		}
 		b.Menu(func(m *ui.Menu) {
-			for _, t := range typeChoices(r.conn.KV().HasCommand) {
+			has := func(string) bool { return false }
+			if kv := r.conn.KV(); kv != nil {
+				has = kv.HasCommand
+			}
+			for _, t := range typeChoices(has) {
 				t := t
 				m.Item(t).Radio(t == r.typeFilter.Peek()).OnClick(func() {
 					r.typeFilter.Set(t)

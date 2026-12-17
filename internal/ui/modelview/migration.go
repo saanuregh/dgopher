@@ -106,7 +106,7 @@ func (t *Tab) comparisonView(r *comparison) {
 				func() { t.result.Set(nil) },
 			)
 		})
-		ui.ScrollView().Style(style.Grow(1)).Children(func() {
+		ui.ScrollView().Style(widgets.FlexFill, style.Overflow(style.ScrollBoth)).Children(func() {
 			ui.Column().Style(style.Padding(12, 16), style.Gap(10)).Children(func() {
 				ui.DynamicOn(r.showSame.Get, func(showSame bool) {
 					shown := 0
@@ -133,12 +133,12 @@ func (t *Tab) comparisonView(r *comparison) {
 							})
 							for _, ch := range d.Changes {
 								ui.Row().Style(style.Gap(12), style.Padding(0, 12, 0, 12)).Children(func() {
-									ui.Text(strings.TrimSpace(ch.What+" "+ch.Name)).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.Width(260), style.SingleLine(true))
+									ui.Text(strings.TrimSpace(ch.What+" "+ch.Name)).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.Width(260), style.NoShrink(true), style.SingleLine(true))
 									side := func(s, none string) {
 										if s == "" {
-											ui.Text(none).Style(style.FontSize(widgets.TextSmall), style.TextColor(muted), style.Width(320), style.SingleLine(true))
+											ui.Text(none).Style(style.FontSize(widgets.TextSmall), style.TextColor(muted), style.Width(320), style.NoShrink(true), style.SingleLine(true))
 										} else {
-											ui.Text(s).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.Width(320), style.SingleLine(true)).Tooltip(s)
+											ui.Text(s).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.Width(320), style.NoShrink(true), style.SingleLine(true)).Tooltip(s)
 										}
 									}
 									side(ch.A, "not in the model")

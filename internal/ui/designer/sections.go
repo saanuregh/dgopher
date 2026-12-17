@@ -32,7 +32,14 @@ func (d *Designer) columnsView() {
 	keyFixed := d.fixed() != ""
 	r, ok := db.SQL(d.engine)
 	autoAllowed, keepsComments := ok && r.HasAutoNumbering(), !ok || r.HasComments()
-	rowH := widgets.RowHeight(d.a.Settings().GridFontSize())
+	gridFont := func() float32 {
+		d.a.TrackSettings()
+		return d.a.Settings().GridFontSize()
+	}
+	rowH := func() float32 {
+		d.a.TrackSettings()
+		return widgets.RowHeight(d.a.Settings().GridFontSize())
+	}
 	// A cell of the grid: of text, sharing the width by weight, or of a
 	// fixed width; a line at its right, as the data grid's cells have.
 	cell := func(weight, width float32, fn func()) {
@@ -57,9 +64,9 @@ func (d *Designer) columnsView() {
 	// cell it is in shows the focus.
 	text := func(value *ui.Signal[string], placeholder string, label func() string, mono bool) ui.Element {
 		in := ui.TextInputBase(value).Placeholder(placeholder).Style(
-			s.FontSize(widgets.TextBody), s.Width(s.Fill), s.Padding(2, 8),
+			s.FontSize(gridFont), s.Width(s.Fill), s.Height(s.Fill), s.Padding(2, 8),
 			s.BorderWidth(1), s.BorderColor(s.Transparent),
-			s.Focused(s.BorderColor(s.Palette.Focus), s.Radius(3)),
+			s.Focused(s.BorderColor(s.Palette.Focus), s.Radius(widgets.RadiusSmall)),
 		).Label(label)
 		if mono {
 			in.Style(s.Font(widgets.MonoFont))
@@ -100,8 +107,8 @@ func (d *Designer) columnsView() {
 				})
 				cell(3, 0, func() {
 					ui.Autocomplete(col.typ, types).Style(
-						s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody), s.Width(s.Fill), s.Padding(2, 8),
-						s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(s.Transparent), s.Radius(3),
+						s.Font(widgets.MonoFont), s.FontSize(gridFont), s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Padding(2, 8),
+						s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(s.Transparent), s.Radius(widgets.RadiusSmall),
 						s.Focused(s.BorderColor(s.Palette.Focus)),
 					).Label(func() string { return "Type of " + col.name.Get() }).Disabled(col.base.Generated)
 				})

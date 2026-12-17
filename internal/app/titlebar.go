@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"runtime"
 
 	"dgopher/internal/keymap"
@@ -121,12 +122,27 @@ func (a *App) workspaceBar(w *window) {
 			})
 			ui.Spacer()
 		})
-		// The window's own state: keys of two in a row, and transactions
-		// open anywhere.
+		// The window's own state: keys of two in a row, non-default zoom,
+		// and transactions open anywhere.
 		ui.DynamicOn(keymap.Pending, func(k string) {
 			if k != "" {
 				widgets.Keycap(k + " …").Key("pending-key").Tooltip("Waiting for the second key; Esc forgets it")
 			}
+		})
+		ui.Show(func() bool { return a.zoom() != 1 }, func() {
+			widgets.StatusButton(func() string {
+				return fmt.Sprintf("%.0f%%", a.zoom()*100)
+			}).Key("zoom-indicator").
+				Style(s.FontFeatures("tnum")).
+				Label(func() string { return fmt.Sprintf("Reset zoom from %.0f%% to 100%%", a.zoom()*100) }).
+				Tooltip(keymap.HintFn("Window zoom — click to reset to 100%", keymap.ZoomReset)).
+				OnClick(func() { a.stepZoom(0) }).
+				ContextMenu(func(m *ui.Menu) {
+					keymap.Item(m.Item("Zoom In"), keymap.ZoomIn).OnClick(func() { a.stepZoom(1) })
+					keymap.Item(m.Item("Zoom Out"), keymap.ZoomOut).OnClick(func() { a.stepZoom(-1) })
+					m.Separator()
+					keymap.Item(m.Item("Reset Zoom (100%)"), keymap.ZoomReset).OnClick(func() { a.stepZoom(0) })
+				})
 		})
 		a.txIndicator()
 		a.notificationsButton()

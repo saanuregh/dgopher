@@ -4,12 +4,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"dgopher/internal/keymap"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/editor"
-	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	s "github.com/egoist/mygo/style"
@@ -94,26 +92,9 @@ func (nb *notebook) wireKeys() {
 // bar is the notebook's toolbar.
 func (nb *notebook) bar() {
 	q := nb.q
-	lasted := widgets.Lasted(func() time.Time {
-		q.trackRun()
-		if q.Running {
-			return q.StartedAt
-		}
-		return time.Time{}
-	})
-	ui.Show(func() bool {
-		q.trackRun()
-		return q.Running && lasted.Get()
-	}, func() {
-		q.stopButton("Stop the running cell; the cells after it do not run")
-	}, func() {
-		q.runButton("Run Cell", func() string {
-			keymap.Version()
-			return keymap.Hint("Run the cell", keymap.RunCellAdvance)
-		}, func() {
-			nb.runCell(nb.focused)
-		})
-	})
+	q.runControl("Run Cell", keymap.HintFn("Run the cell", keymap.RunCellAdvance), func() {
+		nb.runCell(nb.focused)
+	}, "Stop the running cell; the cells after it do not run")
 	widgets.ToolButton(widgets.IconLayers, "Run All", "").Key("run-all").Tooltip(func() string {
 		keymap.Version()
 		return keymap.Hint("Run every cell, from the first", keymap.RunAllCells)
@@ -320,13 +301,14 @@ func (nb *notebook) sqlCell(cl *cell) {
 	ed := cl.ed
 	height := func() float32 {
 		ed.State.Version()
+		a.TrackSettings()
+		q.trackEnv()
 		font := a.Settings().EditorFont
 		lines := strings.Count(ed.Text(), "\n") + 1
 		return float32(lines)*font*editor.LineHeight + 14
 	}
 	var edEl ui.Element
 	box := ui.Column().Style(s.Height(height))
-	host.AttachZoom(a, box)
 	box.Children(func() {
 		edEl = q.mountEditor(ed, false)
 		keymap.ScopeElement(edEl, keymap.Notebook)
@@ -424,6 +406,8 @@ func (nb *notebook) cellResultsView(cl *cell) {
 // resultHeight is how tall a cell's rows show: as many as there are, up
 // to a screenful, under the viewer's bars.
 func (q *Tab) resultHeight(r *result) float32 {
+	q.a.TrackSettings()
+	q.trackEnv()
 	rows := len(r.view.Rows())
 	return float32(min(max(rows, 3), 12))*widgets.RowHeight(q.a.Settings().GridFontSize()) + dataview.BarsHeight
 }
@@ -431,34 +415,55 @@ func (q *Tab) resultHeight(r *result) float32 {
 // markdownCell shows a Markdown cell as it reads; focused and clicked, or
 // new, as text to edit.
 func (nb *notebook) markdownCell(cl *cell) {
+	q := nb.q
+	a := q.a
+	done := func() {
+		cl.editing = false
+		cl.editSig.Set(false)
+		nb.bump()
+	}
+	fontSize := func() float32 {
+		a.TrackSettings()
+		q.trackEnv()
+		return a.Settings().EditorFont
+	}
+	areaHeight := func() float32 {
+		a.TrackSettings()
+		q.trackEnv()
+		font := a.Settings().EditorFont
+		lines := max(strings.Count(cl.mdSig.Get(), "\n")+1, 2)
+		return max(float32(lines)*font*editor.LineHeight+14, 48)
+	}
 	ui.Show(cl.editSig, func() {
-		ui.Column().Style(s.Padding(6), s.Gap(6)).Children(func() {
+		ui.Column().Style(s.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			area := ui.TextArea(cl.mdSig).OnChange(func() {
 				cl.md = cl.mdSig.Peek()
 				nb.sync()
+			}).OnSubmit(done).OnTextKey(func(k ui.TextKey) bool {
+				if k.Key == ui.KeyEscape && k.Mods == 0 {
+					done()
+					return true
+				}
+				return false
 			}).Key("md").Label("Markdown")
-			area.Style(s.Font(widgets.MonoFont), s.MinHeight(64), s.Width(s.Fill))
-			if nb.focused == cl && cl.md == "" {
+			area.Style(s.Font(widgets.MonoFont), s.FontSize(fontSize), s.MinHeight(0), s.Height(areaHeight), s.Width(s.Fill))
+			if cl.wantFocus {
+				cl.wantFocus = false
 				area.AutoFocus()
 			}
 			ui.Watch(area.Focused, func(in, prev bool) {
 				if in && !prev && nb.focused != cl {
-					nb.focused = cl
-					nb.bump()
+					nb.focusCell(cl)
 				}
 			})
-			ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				ui.Text("Markdown").Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 				ui.Spacer()
-				ui.Button("Done").Tooltip("Show it as it reads").OnClick(func() {
-					cl.editing = false
-					cl.editSig.Set(false)
-					nb.bump()
-				})
+				ui.Button("Done").Tooltip("Show it as it reads").OnClick(done)
 			})
 		})
 	}, func() {
-		view := ui.ButtonBase().Key("md-view").Style(s.Padding(8, 12), s.Align(s.Stretch)).Label("Markdown cell: click to edit")
+		view := ui.ButtonBase().Key("md-view").Style(s.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), s.Align(s.Stretch)).Label("Markdown cell: click to edit")
 		view.Children(func() {
 			ui.Column().Style(s.Grow(1), s.Align(s.Start)).Children(func() {
 				ui.DynamicOn(cl.mdSig.Get, func(md string) {
@@ -466,17 +471,17 @@ func (nb *notebook) markdownCell(cl *cell) {
 						ui.Text("Empty Markdown cell: click to write").Style(s.TextColor(widgets.MutedColor()), s.FontSize(widgets.TextBody))
 						return
 					}
-					markdown.View(md, nil).Style(s.Width(s.Fill))
+					markdown.View(md, &markdown.Options{ShareSelection: true}).Style(s.Width(s.Fill)).PassThrough(true)
 				})
 			})
 		})
 		view.OnClick(func() {
 			if nb.focused == cl {
 				cl.editing = true
+				cl.wantFocus = true
 				cl.editSig.Set(true)
 			} else {
-				nb.focused = cl
-				nb.bump()
+				nb.focusCell(cl)
 			}
 		})
 	})

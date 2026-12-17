@@ -189,7 +189,6 @@ func (q *Tab) body() {
 		})
 		editorPane := func() {
 			col := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill))
-			host.AttachZoom(a, col)
 			col.Children(func() {
 				q.mountEditor(q.Editor, true)
 				q.problemBar()
@@ -224,15 +223,16 @@ func (q *Tab) body() {
 }
 
 type editorSyncKey struct {
-	ver     uint64
-	sel     code.Selection
-	focused bool
-	conn    uint64
-	env     uint64
-	results uint64
-	layout  widgets.ResultsState
-	keys    uint64
-	path    uint64
+	ver      uint64
+	sel      code.Selection
+	focused  bool
+	conn     uint64
+	env      uint64
+	settings uint64
+	results  uint64
+	layout   widgets.ResultsState
+	keys     uint64
+	path     uint64
 }
 
 // mountEditor mounts ed with its drag-drop, completion/problem/vim/highlight
@@ -266,12 +266,13 @@ func (q *Tab) mountEditor(ed *editor.Editor, isScript bool) ui.Element {
 	// without remaking the editor subtree.
 	ui.Watch(func() editorSyncKey {
 		k := editorSyncKey{
-			ver:     ed.State.Version(),
-			sel:     ed.State.Selection(),
-			focused: el.Focused(),
-			conn:    a.TrackConn(q.Conn),
-			env:     q.envVer.Get(),
-			path:    q.ac.pathTickSig().Get(),
+			ver:      ed.State.Version(),
+			sel:      ed.State.Selection(),
+			focused:  el.Focused(),
+			conn:     a.TrackConn(q.Conn),
+			env:      q.envVer.Get(),
+			settings: a.TrackSettings(),
+			path:     q.ac.pathTickSig().Get(),
 		}
 		if isScript {
 			k.results = q.resultsVer.Get()
@@ -339,6 +340,7 @@ func (q *Tab) syncEditorOptions(ed *editor.Editor, isScript, focused bool) bool 
 	oldShown, oldHasShown := ed.ShownLine, ed.HasShown
 	oldProblems := ed.Problems
 
+	ed.SetFontSize(a.Settings().EditorFont)
 	ed.SplitOptions = SplitOptions(a.Settings())
 	vimChanged := false
 	if q.Editor == ed {
@@ -348,6 +350,10 @@ func (q *Tab) syncEditorOptions(ed *editor.Editor, isScript, focused bool) bool 
 		vimChanged = q.syncVim()
 	} else {
 		ed.HasCurrent = false
+		if !a.Settings().Vim && ed.Vim != nil {
+			ed.Vim = nil
+			vimChanged = true
+		}
 	}
 	if isScript {
 		ed.Run, ed.RunTip = q.runLine, keymap.Hint("Run the statement", keymap.Run)

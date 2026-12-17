@@ -335,7 +335,20 @@ func (t *CompareTab) View() {
 				d := line.diff
 				if col == 0 {
 					marks := []string{"=", "A", "B"}
-					ui.Text(marks[line.side]).Style(style.FontSize(widgets.TextMeta), style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()))
+					box := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center))
+					if d.kind == rowOnlyA || d.kind == rowOnlyB {
+						box.Draw(func(p *ui.Painter, r ui.Rect) {
+							pal := widgets.PaletteIn(p)
+							fill := pal.Inserted
+							if d.kind == rowOnlyA {
+								fill = pal.Deleted
+							}
+							widgets.PaintTableCellFill(p, r, fill, style.Color{})
+						})
+					}
+					box.Children(func() {
+						ui.Text(marks[line.side]).Style(style.FontSize(widgets.TextMeta), style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()))
+					})
 					return
 				}
 				i := col - 1
@@ -343,15 +356,23 @@ func (t *CompareTab) View() {
 				if line.side == 2 {
 					values = d.b
 				}
-				box := ui.Box().Style(style.Width(style.Fill), style.Padding(0, 2))
-				switch {
-				case d.kind == rowOnlyA:
-					box.Style(style.Background(func() style.Color { return widgets.PaletteFor(c).Deleted }))
-				case d.kind == rowOnlyB:
-					box.Style(style.Background(func() style.Color { return widgets.PaletteFor(c).Inserted }))
-				case d.diff != nil && d.diff[i]:
-					box.Style(style.Background(func() style.Color { return widgets.PaletteFor(c).Modified }))
-				}
+				box := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Justify(style.Center), style.Padding(0, 2))
+				box.Draw(func(p *ui.Painter, r ui.Rect) {
+					pal := widgets.PaletteIn(p)
+					var fill, bar style.Color
+					switch {
+					case d.kind == rowOnlyA:
+						fill = pal.Deleted
+					case d.kind == rowOnlyB:
+						fill = pal.Inserted
+					case d.diff != nil && d.diff[i]:
+						fill = pal.Modified
+						bar = widgets.ModifiedBarColor(pal)
+					default:
+						return
+					}
+					widgets.PaintTableCellFill(p, r, fill, bar)
+				})
 				masked := t.maskedCol[i]
 				box.Children(func() {
 					switch v := values[i]; {

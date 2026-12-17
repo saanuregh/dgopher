@@ -67,7 +67,25 @@ func (s *storageSheet) view(a *App) *ui.Signal[bool] {
 		a.storageStrip(s)
 		a.storageFooter(s)
 	})
+	s.dismiss.Keep(s.open, s.inputs, func() bool { return s.test != nil && s.test.state == testRunning })
 	return s.open
+}
+
+// inputs are what the user entered in the sheet, which Escape or a click
+// outside does not drop unasked.
+func (s *storageSheet) inputs() any {
+	return struct {
+		cred   cloudstorage.Credential
+		raw    cloudstorage.Credential
+		kind   string
+		s3     int
+		azure  int
+		host   int
+		https  bool
+		prof   string
+		env    int
+		secret string
+	}{s.credential(), s.cred, s.kind, s.s3, s.azure, s.hostStyle, s.https, s.profile, s.shared.env, s.secret}
 }
 
 func (s *storageSheet) onClose(*App) {
@@ -422,6 +440,7 @@ func (a *App) storageFooter(s *storageSheet) {
 		})
 		ui.Spacer()
 		ui.Button("Cancel").OnClick(func() {
+			s.dismiss.AllowClose()
 			s.open.Set(false)
 		})
 		save := ui.PrimaryButton("Save").Tooltip("Save (" + keymap.First(keymap.ConfirmDialog) + ")")

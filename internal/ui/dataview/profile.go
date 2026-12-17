@@ -196,20 +196,53 @@ func serverProfiles(e db.Engine, cols []db.ColumnInfo, names []string, rows [][]
 	}), nil
 }
 
+// profileSource returns src as edited when pending changes exist, or src
+// directly when there are none.
+func (g *Grid) profileSource(src *Source) *Source {
+	if g.edits == nil || g.edits.count() == 0 {
+		return src
+	}
+	rows := make([][]any, 0, len(src.Rows)+len(g.edits.inserted))
+	appendRow := func(r int) {
+		row := make([]any, len(src.Cols))
+		for c := range src.Cols {
+			v := g.plainValue(src, r, c)
+			if str, ok := v.(string); ok && g.numericColumn(src, c) {
+				if n, err := strconv.ParseFloat(str, 64); err == nil {
+					v = n
+				}
+			}
+			row[c] = v
+		}
+		rows = append(rows, row)
+	}
+	for r := range src.Rows {
+		if !g.edits.deleted[r] {
+			appendRow(r)
+		}
+	}
+	for i := range g.edits.inserted {
+		appendRow(len(src.Rows) + i)
+	}
+	return &Source{Cols: src.Cols, Rows: rows}
+}
+
 // profilePanel shows every column's profile at once: of the rows read, or
 // of every row, from the server; a click chooses the column in the grid.
 func (g *Grid) profilePanel(a Host, src *Source) {
 	ui.Column().Style(s.Grow(1)).Children(func() {
 		ui.Dynamic(func() {
-			g.rowsVer.Get()
-			g.editVer.Get()
+			rowsVer := g.rowsVer.Get()
+			editVer := g.editVer.Get()
 			g.schemaVer.Get()
 			g.profileVer.Get()
-			format := func(v any) string { return cellText(a.Settings().ViewFormat.Format(v), 40) }
-			key := fmt.Sprint(g.gen, "/", len(src.Rows), "/", len(src.Cols))
+			settingsVer := a.TrackSettings()
+			vf := a.Settings().ViewFormat
+			format := func(v any) string { return cellText(vf.Format(v), 40) }
+			key := fmt.Sprint(g.gen, "/", len(src.Rows), "/", len(src.Cols), "/", rowsVer, "/", editVer, "/", settingsVer, "/", vf)
 			if g.profileKey != key {
 				g.profileKey, g.profileServer, g.profileErr = key, nil, ""
-				g.profiles = withColumnIndexes(profileRows(src, format), src.Cols)
+				g.profiles = withColumnIndexes(profileRows(g.profileSource(src), format), src.Cols)
 			}
 			profiles := g.profiles
 			widgets.Bar("Profile", func() {

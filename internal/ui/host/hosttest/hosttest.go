@@ -211,6 +211,7 @@ func (h *FakeHost) View() {
 
 	root := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill))
 	keymap.AttachWindow(root)
+	host.AttachZoom(h, root)
 	root.Children(func() {
 		ui.DynamicOn(h.activeTab.Get, func(tab widgets.Tab) {
 			if tab != nil {

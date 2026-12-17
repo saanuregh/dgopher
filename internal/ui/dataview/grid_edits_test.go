@@ -2,12 +2,14 @@ package dataview
 
 import (
 	"context"
+	"math"
 	"strings"
 	"testing"
 
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -16,7 +18,7 @@ import (
 // into it, leaving the editor open.
 func openCellEditor(t *testing.T, tt *ui.Tester, v *Viewer, row, col int, text string) {
 	t.Helper()
-	v.grid.startEdit(&v.src, row, col)
+	v.grid.startEdit(v.a, &v.src, row, col)
 	tt.Frame()
 	tt.Frame()
 	tt.Type(text)
@@ -143,19 +145,19 @@ func TestApplyDeletesBeforeInserts(t *testing.T) {
 func TestEnterOnNullCellSetsEmptyText(t *testing.T) {
 	t.Parallel()
 	g, src := editableGrid(t)
-	g.startEdit(src, 0, 2)
+	g.startEdit(nil, src, 0, 2)
 	g.commitEdit(src, false)
 	if _, ok := g.edits.updates[0][2]; ok {
 		t.Fatal("leaving the editor changed NULL")
 	}
-	g.startEdit(src, 0, 2)
+	g.startEdit(nil, src, 0, 2)
 	g.commitEdit(src, true)
 	if v := g.edits.updates[0][2]; v != db.Typed("") {
 		t.Fatalf("Enter set %#v", v)
 	}
 	// A column of another type keeps NULL: '' is not a value of it.
 	src.Cols[0].Type, src.Rows[0][0] = "INTEGER", nil
-	g.startEdit(src, 0, 0)
+	g.startEdit(nil, src, 0, 0)
 	g.commitEdit(src, true)
 	if v, ok := g.edits.updates[0][0]; ok {
 		t.Fatalf("Enter on an INTEGER NULL set %#v", v)
@@ -313,4 +315,140 @@ func TestDataViewEdgeGuardsAndSerializedSessionFKCounts(t *testing.T) {
 			t.Fatalf("refs=%+v", refs)
 		}
 	})
+}
+
+func TestGridInlineEditZeroJump(t *testing.T) {
+	t.Parallel()
+	a := NewFakeHost(t)
+	src := &Source{
+		Cols: []db.ColumnInfo{{Name: "id", Type: "INTEGER"}, {Name: "name", Type: "TEXT"}},
+		Rows: [][]any{{int64(42), "alpha"}, {int64(99), "beta"}},
+	}
+	g := NewGrid()
+	g.edits = newPendingEdits()
+	tt := testutil.NewTester(t, func() { g.View(a, src) }, 700, 300)
+	tt.Frame()
+
+	dispText, ok := tt.Find("alpha")
+	if !ok {
+		t.Fatal("display cell 'alpha' not found")
+	}
+	if err := tt.Click("alpha"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+
+	// Start inline edit on text cell: editor box stays aligned with the cell row (no vertical jump).
+	tt.Key(0, ui.KeyF2)
+	tt.Frame()
+	inNode, ok := tt.AccessNamed("Cell value")
+	if !ok {
+		t.Fatal("inline cell editor not mounted")
+	}
+	if diff := math.Abs(float64((inNode.Bounds.Y + inNode.Bounds.H/2) - (dispText.Y + dispText.H/2))); diff > 3 {
+		t.Fatalf("inline editor vertically jumped: input=%+v display=%+v (center diff=%.2f)", inNode.Bounds, dispText, diff)
+	}
+	if img := tt.Image(); img == nil {
+		t.Fatal("render during text inline edit failed")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	// Numeric column inline edit also renders cleanly and commits.
+	if err := tt.Click("42"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Key(0, ui.KeyF2)
+	tt.Frame()
+	if _, ok := tt.AccessNamed("Cell value"); !ok {
+		t.Fatal("numeric inline cell editor not mounted")
+	}
+	if img := tt.Image(); img == nil {
+		t.Fatal("render during numeric inline edit failed")
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("77")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if got := g.edits.updates[0][0]; got != db.Typed("77") {
+		t.Fatalf("numeric edit committed %#v, want Typed(\"77\")", got)
+	}
+
+	// Live GridFontSize change updates row height and text size reactively via TrackSettings.
+	row0Before, _ := tt.Find("77")
+	row1Before, _ := tt.Find("99")
+	dyBefore := row1Before.Y - row0Before.Y
+	a.Settings().GridFont = 18
+	a.SaveSettings()
+	tt.Frame()
+	tt.Frame()
+	row0After, _ := tt.Find("77")
+	row1After, _ := tt.Find("99")
+	dyAfter := row1After.Y - row0After.Y
+	wantRowH := widgets.RowHeight(18)
+	if dyAfter <= dyBefore || math.Abs(float64(dyAfter-wantRowH)) > 1.5 {
+		t.Fatalf("GridFontSize change did not update RowHeight reactively: dyBefore=%.1f dyAfter=%.1f want=%.1f", dyBefore, dyAfter, wantRowH)
+	}
+}
+
+func TestGridModifiedBarAndCellsStyle(t *testing.T) {
+	t.Parallel()
+	a := NewFakeHost(t)
+	src := &Source{
+		Cols: []db.ColumnInfo{{Name: "id", Type: "INTEGER"}, {Name: "name", Type: "TEXT"}, {Name: "note", Type: "TEXT"}},
+		Rows: [][]any{{int64(1), "aa", "n1"}, {int64(2), "bb", "n2"}, {int64(3), "cc", "n3"}},
+	}
+	g := NewGrid()
+	g.edits = newPendingEdits()
+	var pal *widgets.Palette
+	tt := testutil.NewTester(t, func() {
+		pal = ui.Untrack(widgets.PaletteOf)
+		g.View(a, src)
+	}, 700, 300)
+	tt.Frame()
+
+	// Select cell (0, 1) and mark row 0 col 1 modified, row 1 deleted, plus an inserted row.
+	if err := tt.Click("aa"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	g.setValue(src, 0, 1, db.Typed("aa-mod"))
+	g.edits.deleted[1] = true
+	g.addRow(src)
+	g.setEditing(nil)
+	tt.Frame()
+
+	img := tt.Image()
+	if img == nil {
+		t.Fatal("grid render returned nil image")
+	}
+	// Verify the unclipped 2px modified accent bar appears at the modified cell's left edge.
+	modRect, ok := tt.Find("aa-mod")
+	if !ok {
+		t.Fatal("modified cell text not found")
+	}
+	barCol := widgets.ModifiedBarColor(pal)
+	foundBar := false
+	y := int(modRect.Y + modRect.H/2)
+	for x := max(0, int(modRect.X)-20); x < int(modRect.X)+2 && x < img.Bounds().Max.X; x++ {
+		px := img.RGBAAt(x, y)
+		if px.R == barCol.R && px.G == barCol.G && px.B == barCol.B {
+			foundBar = true
+			break
+		}
+	}
+	if !foundBar {
+		t.Fatalf("modified cell left accent bar (%v) not found near %+v", barCol, modRect)
+	}
+
+	// Verify CompareTab paints both col 0 and diff cells full-bleed cleanly.
+	snapA := &rowSnapshot{title: "A", cols: []string{"id", "val"}, rows: [][]any{{int64(1), "old"}, {int64(2), "onlyA"}}}
+	snapB := &rowSnapshot{title: "B", cols: []string{"id", "val"}, rows: [][]any{{int64(1), "new"}, {int64(3), "onlyB"}}}
+	ct := newCompareTab(snapA, snapB)
+	ctt := testutil.NewTester(t, func() { ct.View() }, 600, 260)
+	ctt.Frame()
+	if cImg := ctt.Image(); cImg == nil {
+		t.Fatal("CompareTab render returned nil image")
+	}
 }

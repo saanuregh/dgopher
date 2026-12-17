@@ -55,6 +55,7 @@ var themeColors = map[string]themeColor{
 	"gutter":           func(*ui.Theme, *Palette, s.Color) {},
 	"lineNumber":       func(_ *ui.Theme, p *Palette, c s.Color) { p.LineNumber = c },
 	"gridHeader":       func(_ *ui.Theme, p *Palette, c s.Color) { p.GridHeader = c },
+	"pinnedCell":       func(_ *ui.Theme, p *Palette, c s.Color) { p.PinnedCell = c },
 	"gridLine":         func(_ *ui.Theme, p *Palette, c s.Color) { p.GridLine = c },
 	"cellSelected":     func(_ *ui.Theme, p *Palette, c s.Color) { p.CellSelected = c },
 	"null":             func(_ *ui.Theme, p *Palette, c s.Color) { p.Null = c },
@@ -243,6 +244,9 @@ func UseTheme(t *Theme) {
 	// Keep inactive primary controls legible against the theme's AccentText.
 	if _, ok := t.Colors["inactiveAccent"]; !ok {
 		th.InactiveAccent = inactiveAccentFor(th.AccentText)
+	}
+	if _, ok := t.Colors["pinnedCell"]; !ok {
+		pal.PinnedCell = th.Background.Mix(pal.GridHeader, 0.6)
 	}
 	activeLook.Set(&themeLook{theme: th, pal: pal, palHC: highContrastPalette(pal, th.Text)})
 }

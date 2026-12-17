@@ -1,8 +1,6 @@
 package query
 
 import (
-	"time"
-
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
@@ -81,39 +79,12 @@ func (q *Tab) toolbar() {
 func (q *Tab) runTools() {
 	// One button: Run turns to Stop, in place, once a run lasts; a quick
 	// one leaves it as it is. A notebook has its own.
-	lasted := widgets.Lasted(func() time.Time {
-		q.trackRun()
-		if q.Running {
-			return q.StartedAt
-		}
-		return time.Time{}
-	})
-	mode := func() uint8 {
-		q.trackNB()
-		q.trackRun()
-		switch {
-		case q.nb != nil:
-			return 1
-		case q.Running && lasted.Get():
-			return 2
-		default:
-			return 0
-		}
-	}
-	ui.DynamicOn(mode, func(m uint8) {
-		switch m {
-		case 1:
-			q.nb.bar()
-		case 2:
-			q.stopButton("Stop the running statement")
-		default:
-			q.runButton("Run", func() string {
-				keymap.Version()
-				return keymap.Hint("Run statement", keymap.Run)
-			}, func() {
-				q.Run(RunStatement)
-			})
-		}
+	ui.Show(q.Notebook, func() {
+		q.nb.bar()
+	}, func() {
+		q.runControl("Run", keymap.HintFn("Run statement", keymap.Run), func() {
+			q.Run(RunStatement)
+		}, "Stop the running statement")
 	})
 	ui.Show(func() bool { return !q.Notebook() }, func() {
 		widgets.ToolButton(widgets.IconLayers, "Run Script", "").Key("run-script").Tooltip(func() string {

@@ -35,6 +35,20 @@ func (t *CollectionTab) Save() {
 		t.a.ShowError("Not saved", why)
 		return
 	}
+	if t.conn.Doc() == nil {
+		t.a.ShowError("Not saved", t.conn.Config.Name+" is not connected.")
+		return
+	}
+	t.confirmDiscardDetail(func() {
+		t.resetDetailText()
+		t.saveConfirmed()
+	})
+}
+
+func (t *CollectionTab) saveConfirmed() {
+	if t.saving || t.edits.count() == 0 {
+		return
+	}
 	d := t.conn.Doc()
 	if d == nil {
 		t.a.ShowError("Not saved", t.conn.Config.Name+" is not connected.")

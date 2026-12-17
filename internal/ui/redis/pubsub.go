@@ -192,7 +192,10 @@ func (r *Tab) loadChannels() {
 	p := &r.pubsub
 	p.ensure()
 	p.channelsAsked = true
-	kv := r.conn.KV()
+	kv := r.requireKV(nil, p.err)
+	if kv == nil {
+		return
+	}
 	r.a.Background(func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()

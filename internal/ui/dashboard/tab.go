@@ -85,6 +85,7 @@ type panelState struct {
 	title   *ui.Signal[string] // as edited
 	sql     *ui.Signal[string]
 	sqlArea editor.CodeArea // edits sql
+	sqlEl   ui.Element      // mounted SQL editor element
 	view    *ui.Signal[string]
 	editSQL *ui.Signal[bool]
 	// connID and database are the connection, by its ID, and the

@@ -76,11 +76,14 @@ const docsRetry = 30 * time.Second
 // again a while after it failed.
 func (r *Tab) loadDocs() {
 	r.redisConsole.ensure()
-	if r.docs.Peek() != nil || r.conn == nil || r.conn.KV() == nil || time.Since(r.docsAsked) < docsRetry {
+	if r.docs.Peek() != nil || r.conn == nil || time.Since(r.docsAsked) < docsRetry {
+		return
+	}
+	kv := r.conn.KV()
+	if kv == nil {
 		return
 	}
 	r.docsAsked = time.Now()
-	kv := r.conn.KV()
 	r.a.Background(func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -97,7 +100,7 @@ func (r *Tab) loadDocs() {
 // complete completes the command being typed: the one command starting so,
 // or as far as all of them agree.
 func (r *Tab) complete(word string) string {
-	if strings.ContainsAny(word, " \t") {
+	if word == "" || strings.ContainsAny(word, " \t") {
 		return word
 	}
 	names := db.CompleteCommand(r.docs.Peek(), word)
@@ -220,7 +223,11 @@ func (r *Tab) consoleView() {
 						line = r.history[r.histIdx]
 					}
 				case k.Key == ui.KeyTab:
-					line = r.complete(line)
+					next := r.complete(line)
+					if next == line {
+						return false
+					}
+					line = next
 				default:
 					return false
 				}

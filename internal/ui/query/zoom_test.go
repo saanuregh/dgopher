@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	code "github.com/egoist/mygo/ui/editor"
 )
 
 // A pinch over the editor or over the results, which take their own
@@ -36,7 +35,8 @@ func TestGesturesOverEditorAndResultsZoomTheWindow(t *testing.T) {
 	if a.Zoomed != 0 {
 		t.Fatalf("pinched in over the results: the window is %d steps from where it was, want 0", a.Zoomed)
 	}
-	if !q.editorInput(code.InputEvent{Kind: code.InputScroll, DY: -75, Mods: ui.Cmd}) || a.Zoomed != 1 {
+	tt.SendScroll(edPt, ui.ScrollEvent{DY: -75, Mods: ui.Cmd, Precise: true})
+	if a.Zoomed != 1 {
 		t.Fatalf("⌘ with the wheel up over the editor: the window zoomed %d steps, want 1", a.Zoomed)
 	}
 	if s.EditorFont != editorFont || s.GridFont != gridFont {

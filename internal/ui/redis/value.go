@@ -95,12 +95,12 @@ func (r *Tab) keyView(a Host) {
 	}, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(8), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
-				ui.Row().Style(s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 					ui.Show(func() bool { return r.info.Get().Type != "" }, func() {
 						ui.Badge(func() string { return strings.ToUpper(typeLabel(r.info.Get().Type)) })
 					})
 					ui.Show(r.renaming, func() {
-						ui.TextInput(r.renameIn).OnSubmit(func() {
+						ui.TextInputBase(r.renameIn).OnSubmit(func() {
 							from, to := r.selected.Peek(), r.renameIn.Peek()
 							if to != "" && to != from {
 								// RENAMENX: never over a key that exists.
@@ -110,11 +110,13 @@ func (r *Tab) keyView(a Host) {
 									r.open(to)
 								})
 							}
-						}).AutoFocus().Style(s.Grow(1), s.Font(widgets.MonoFont)).Label("New key name").OnShortcut(0, ui.KeyEscape, func() {
+						}).AutoFocus().Style(widgets.InlineEditStyle, s.Grow(1), s.Shrink(1), s.Font(widgets.MonoFont), s.FontWeight(s.Bold)).Label("New key name").OnShortcut(0, ui.KeyEscape, func() {
 							r.renaming.Set(false)
 						})
 					}, func() {
-						ui.Text(r.selected).Style(s.Font(widgets.MonoFont), s.FontWeight(s.Bold), s.SingleLine(true), s.Grow(1), s.Shrink(1)).Selectable()
+						ui.Row().Style(widgets.InlineDisplayStyle, s.Grow(1), s.Shrink(1), s.Align(s.Center)).Children(func() {
+							ui.Text(r.selected).Style(s.Font(widgets.MonoFont), s.FontWeight(s.Bold), s.SingleLine(true), s.Grow(1), s.Shrink(1)).Selectable()
+						})
 					})
 					widgets.IconButton(widgets.IconCopy, "Copy key name").OnClick(func() {
 						a.WriteClipboard(r.selected.Peek())
@@ -259,7 +261,7 @@ func (r *Tab) itemColumns(kind string) []ui.TableColumn {
 	switch kind {
 	case "hash":
 		cols = []ui.TableColumn{{Title: "Field", Width: 220}, {Title: "Value"}}
-		if r.conn.KV().FieldExpiry() {
+		if kv := r.conn.KV(); kv != nil && kv.FieldExpiry() {
 			cols = append(cols, ui.TableColumn{Title: "TTL", Width: 90, Align: s.End})
 		}
 	case "list":
@@ -336,7 +338,7 @@ func (r *Tab) addItemFields(typ string) {
 				r.write(args, then)
 			}
 		})
-		if r.conn.KV().FieldExpiry() {
+		if kv := r.conn.KV(); kv != nil && kv.FieldExpiry() {
 			hasRow := func() bool {
 				row := r.fieldRow.Get()
 				return row >= 0 && row < len(r.fields.Get())

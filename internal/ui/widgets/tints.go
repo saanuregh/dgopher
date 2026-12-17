@@ -117,9 +117,18 @@ func RowButton[V BoolValue](label string, on V) ui.Element {
 // SmallIconButton is an icon button of a tight place, as a tab's close
 // button: IconButton with a smaller icon and less room around it.
 func SmallIconButton(ic *ui.SVG, label string) ui.Element {
-	b := ui.ButtonBase().Style(s.Padding(3), s.Radius(RadiusSmall), hoverBg()).Label(label)
+	b := ui.ButtonBase().BaseStyle(s.TextColor(s.Palette.TextMuted)).Style(s.Padding(3), s.Radius(RadiusSmall), hoverBg()).Label(label)
 	b.Children(func() {
-		ui.Icon(ic).Style(s.FontSize(IconSmall), s.TextColor(MutedColor())).ContentTransition(ui.ContentTransition{})
+		ui.Icon(ic).Style(s.FontSize(IconSmall)).ContentTransition(ui.ContentTransition{})
 	})
 	return b
 }
+
+var gridCellsStyle = ui.CellsStyle{
+	Cell:     s.LightDark(s.Palette.Accent.Alpha(0.16), s.Palette.Accent.Alpha(0.22)),
+	CellText: s.Palette.Text,
+	Row:      s.LightDark(s.Palette.Text.Alpha(0.03), s.Palette.Text.Alpha(0.04)),
+}
+
+// GridCellsStyle is the selection style for data grids using CellSelect.
+func GridCellsStyle() ui.CellsStyle { return gridCellsStyle }

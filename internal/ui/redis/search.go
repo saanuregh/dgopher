@@ -98,7 +98,11 @@ func (r *Tab) loadIndexes() {
 	s.loading.Set(true)
 	s.err.Set("")
 	s.reads++
-	kv, chosen, read := r.conn.KV(), s.chosenPeek(), s.reads
+	chosen, read := s.chosenPeek(), s.reads
+	kv := r.requireKV(s.loading, s.err)
+	if kv == nil {
+		return
+	}
 	r.loadLatest(func() bool { return read == s.reads }, s.loading, s.err, 30*time.Second, func(ctx context.Context) (func(), error) {
 		indexes, err := kv.SearchIndexes(ctx)
 		var info *db.SearchIndex
@@ -137,7 +141,11 @@ func (r *Tab) runSearch() {
 	s.loading.Set(true)
 	s.err.Set("")
 	s.reads++
-	kv, cfg, query, read := r.conn.KV(), r.conn.Config, strings.TrimSpace(s.query.Peek()), s.reads
+	cfg, query, read := r.conn.Config, strings.TrimSpace(s.query.Peek()), s.reads
+	kv := r.requireKV(s.loading, s.err)
+	if kv == nil {
+		return
+	}
 	host.BackgroundResetOnPanic(r.a, func() {
 		if read == s.reads {
 			s.loading.Set(false)
@@ -196,10 +204,14 @@ func (r *Tab) searchView() {
 	c := ui.Current()
 	s := &r.search
 	s.ensure()
-	if !r.conn.KV().HasSearch() {
-		note := "This server has no search."
-		if rules, ok := db.KeyValue(r.conn.Config.Engine); ok {
-			note = rules.NoSearchNote()
+	kv := r.conn.KV()
+	if kv == nil || !kv.HasSearch() {
+		note := r.conn.Config.Name + " is not connected."
+		if kv != nil {
+			note = "This server has no search."
+			if rules, ok := db.KeyValue(r.conn.Config.Engine); ok {
+				note = rules.NoSearchNote()
+			}
 		}
 		ui.Text(note).Style(style.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()), style.Padding(8, 12))
 		return

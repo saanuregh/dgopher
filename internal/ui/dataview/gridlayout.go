@@ -40,7 +40,7 @@ func (g *Grid) viewOrderWith(src *Source, filterRaw string, sortOrder []ui.SortO
 	g.Order = g.Order[:0]
 	filter := strings.ToLower(strings.TrimSpace(filterRaw))
 	for i, row := range src.Rows {
-		if filter != "" && !rowMatches(row, filter) || !g.passes(row) {
+		if filter != "" && !g.rowMatches(row, filter) || !g.passes(row) {
 			continue
 		}
 		g.Order = append(g.Order, i)
@@ -209,11 +209,28 @@ func (g *Grid) cell(a Host, src *Source, data, col int) {
 			}
 		})
 		in.Style(
-			s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.Width(s.Fill), s.Padding(1, 4),
-			s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Focus), s.Radius(3),
+			s.FontFeatures("tnum"),
+			s.FontSize(func() float32 {
+				a.TrackSettings()
+				return a.Settings().GridFontSize()
+			}),
+			s.Width(s.Fill),
+			s.Height(s.Fill),
+			s.Padding(0, 2),
+			s.BorderWidth(0),
+			s.Background(s.Transparent),
 		).Label("Cell value").AutoFocus()
+		if g.numericColumn(src, col) {
+			in.Style(s.TextAlign(s.End))
+		}
+		in.Draw(func(p *ui.Painter, r ui.Rect) {
+			widgets.PaintTableCellFill(p, r, p.Theme().Background, s.Color{})
+		})
+		in.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			p.Border(widgets.TableCellRect(p.Theme(), r, true), p.Theme().Focus, 2, 0)
+		})
 	}, func() {
-		box := ui.Box().Style(s.Width(s.Fill), s.Padding(0, 2))
+		box := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.Center), s.Padding(0, 2))
 		if g.numericColumn(src, col) {
 			box.Style(s.Align(s.End))
 		}
@@ -221,26 +238,36 @@ func (g *Grid) cell(a Host, src *Source, data, col int) {
 			pal := widgets.PaletteIn(p)
 			_, changed := g.value(src, data, col)
 			fill := g.cellFill(src, pal, data, col, changed)
-			if !fill.IsSet() {
+			var bar s.Color
+			if changed {
+				bar = widgets.ModifiedBarColor(pal)
+			}
+			if !fill.IsSet() && !bar.IsSet() {
 				return
 			}
-			// The whole cell, past MyGo's Table cell horizontal padding (10 DIPs
-			// each side) around this box, which the cell clips; under the text.
-			// A changed one has a bar along its edge too, which shows on a chosen cell.
-			const padX = float32(10)
-			cell := ui.Rect{X: r.X - padX, Y: r.Y - 40, W: r.W + 2*padX, H: r.H + 80}
-			p.Fill(cell, fill, 0)
-			if changed {
-				p.Fill(ui.Rect{X: cell.X, Y: cell.Y, W: 2, H: cell.H}, pal.Modified.Alpha(1), 0)
+			widgets.PaintTableCellFill(p, r, fill, bar)
+		})
+		box.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if data == g.selKey.Peek() && col == g.selColPeek() && g.table != nil && g.table.Valid() && g.table.Rows.Focused() && g.editing.Peek() == nil {
+				p.Border(widgets.TableCellRect(p.Theme(), r, true), p.Theme().Accent, 1.5, 0)
 			}
 		})
 		ui.Effect(func() {
 			g.editVer.Get()
 			box.Repaint()
 		})
+		wasCursor := false
+		ui.Effect(func() {
+			cur := data == g.selKey.Get() && g.selCol() == col && g.table != nil && g.table.Valid() && g.table.Rows.Focused() && g.editing.Get() == nil
+			if cur != wasCursor {
+				wasCursor = cur
+				box.Repaint()
+			}
+		})
 		box.Children(func() {
 			textOf := func() string {
 				g.editVer.Get()
+				a.TrackSettings()
 				v, _ := g.value(src, data, col)
 				switch {
 				case v == unset || v == db.Default:
@@ -261,6 +288,7 @@ func (g *Grid) cell(a Host, src *Source, data, col int) {
 				s.FontFeatures("tnum"),
 				s.FontSize(func() float32 {
 					g.editVer.Get()
+					a.TrackSettings()
 					return a.Settings().GridFontSize()
 				}),
 				s.TextColor(func() s.Color {
@@ -292,7 +320,8 @@ func (g *Grid) cell(a Host, src *Source, data, col int) {
 }
 
 // cellFill is the fill under a cell: a pending edit's, else the tint set
-// from outside the grid, else its row's colour rule; none is zero.
+// from outside the grid, else its row's colour rule, else pinned column tint;
+// none is zero.
 func (g *Grid) cellFill(src *Source, pal *widgets.Palette, data, col int, changed bool) s.Color {
 	if g.edits != nil {
 		switch {
@@ -311,6 +340,9 @@ func (g *Grid) cellFill(src *Source, pal *widgets.Palette, data, col int, change
 	}
 	if color, ok := g.rowColor(src, data); ok {
 		return s.Hex(color).Alpha(0.45)
+	}
+	if g.pinned[col] {
+		return pal.PinnedCell
 	}
 	return s.Color{}
 }

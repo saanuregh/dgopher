@@ -69,7 +69,8 @@ type CollectionTab struct {
 	detail     *ui.Signal[int]
 	detailJSON *ui.Signal[bool]
 	detailText *ui.Signal[string]
-	detailOf   [2]int // {readVer, edits.gen} detailText was written at
+	detailOf   [2]int   // {readVer, edits.gen} detailText was written at
+	detailDoc  bson.Raw // document snapshot detailText was loaded from
 	detailErr  *ui.Signal[string]
 	detailArea editor.CodeArea
 	split      *ui.Signal[float32] // the percentage of the room the rows take beside it
@@ -140,22 +141,21 @@ func (t *CollectionTab) Places() []connection.Place {
 	return []connection.Place{t.conn.PlaceOf(t.Database)}
 }
 
-// CloseReason says what closing loses: changes not saved.
+// CloseReason says what closing loses: changes not saved or unkept JSON edits.
 func (t *CollectionTab) CloseReason() string {
 	t.ver.Get()
 	if n := t.edits.count(); n > 0 {
 		return fmt.Sprintf("%s has %s not saved: closing drops them.", t.Title(), widgets.Count(n, "change"))
+	}
+	if t.detailDirty() {
+		return fmt.Sprintf("%s has unkept document JSON edits: closing drops them.", t.Title())
 	}
 	return ""
 }
 
 // Mark is the changes not saved, which stay until saved or dropped.
 func (t *CollectionTab) Mark() string {
-	t.ver.Get()
-	if t.edits.count() > 0 {
-		return t.CloseReason()
-	}
-	return ""
+	return t.CloseReason()
 }
 
 // Busy reports documents being read or saved.
@@ -214,12 +214,25 @@ func (t *CollectionTab) Discard() {
 	if t.refused(t.savingWhy()) {
 		return
 	}
-	prevChosen := t.view.chosen()
-	t.edits.clear()
-	t.detailErr.Set("")
-	t.dropInsertedSelection()
-	t.syncViewSelection(prevChosen, len(t.read), 0)
-	t.bump()
+	apply := func(resetDetail bool) {
+		if t.refused(t.savingWhy()) {
+			return
+		}
+		if resetDetail {
+			t.resetDetailText()
+		}
+		prevChosen := t.view.chosen()
+		t.edits.clear()
+		t.detailErr.Set("")
+		t.dropInsertedSelection()
+		t.syncViewSelection(prevChosen, len(t.read), 0)
+		t.bump()
+	}
+	if d := t.detail.Peek(); d >= 0 && (d >= len(t.read) || t.edits.changed[d] != nil) {
+		t.confirmDiscardDetail(func() { apply(true) })
+		return
+	}
+	apply(false)
 }
 
 func (t *CollectionTab) syncViewSelection(prevChosen, from, delta int) {
@@ -230,14 +243,14 @@ func (t *CollectionTab) syncViewSelection(prevChosen, from, delta int) {
 
 func (t *CollectionTab) clearDetail() {
 	t.detail.Set(-1)
-	t.detailOf = noDetailOf
+	t.resetDetailSync()
 	t.field.Set(nil)
 }
 
 func (t *CollectionTab) dropInsertedSelection() {
 	if t.detail.Peek() >= len(t.read) {
 		t.detail.Set(-1)
-		t.detailOf = noDetailOf
+		t.resetDetailSync()
 	}
 	if f := t.field.Peek(); f != nil && f.place >= len(t.read) {
 		t.field.Set(nil)
@@ -358,11 +371,14 @@ func (t *CollectionTab) Find() {
 	}
 	t.inputErr = ""
 	t.bump()
-	if n := t.edits.count(); n > 0 {
-		t.a.AskPending(n, func() { t.Save() }, func() { t.Discard(); t.find(f) }, nil)
-		return
-	}
-	t.find(f)
+	t.confirmDiscardDetail(func() {
+		t.resetDetailText()
+		if n := t.edits.count(); n > 0 {
+			t.a.AskPending(n, func() { t.Save() }, func() { t.Discard(); t.find(f) }, nil)
+			return
+		}
+		t.find(f)
+	})
 }
 
 func (t *CollectionTab) find(f findArgs) {

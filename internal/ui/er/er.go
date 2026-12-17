@@ -68,6 +68,10 @@ type Tab struct {
 	connCacheSchema uint64
 	connCachePos    uint64
 	connCache       []erConnector
+
+	// exportLight forces canvas palette reads to stay on the scoped light
+	// theme during offscreen PNG export without mutating global activeLook.
+	exportLight bool
 }
 
 func (e *Tab) init() {
@@ -362,7 +366,18 @@ func (e *Tab) diagramBody(a Host) {
 		e.canvas(a)
 	})
 	// How the canvas works, in its corner rather than in the bar.
-	ui.Text("Drag a table by its name; double-click it to open its data.").Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Position(s.Absolute), s.Left(14), s.Bottom(10))
+	ui.Text("Drag a table by its name; double-click it to open its data.").Style(
+		s.FontSize(widgets.TextMeta),
+		s.TextColor(widgets.MutedColor()),
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+		s.Radius(widgets.RadiusSmall),
+		s.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceSM)),
+		s.Position(s.Absolute),
+		s.Left(14),
+		s.Bottom(10),
+	).PassThrough(true)
 }
 
 // dotGrid draws a dot every 20 DIPs, a DIP across, of Color, the grid

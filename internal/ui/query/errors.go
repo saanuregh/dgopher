@@ -182,35 +182,46 @@ func (q *Tab) errorPanel(r *result) {
 			}
 			field("Where", where)
 			ui.Text(r.sql).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.Padding(10), s.Radius(widgets.RadiusMedium), s.Background(widgets.EditorBgColor())).Selectable()
-			ui.Row().Style(s.Gap(8)).Children(func() {
-				// One main button: the panel's own fix when it has one.
-				fix, fixTip, fixRun := q.errorAction(r)
-				if where != "" {
-					var goTo ui.Element
-					if fixRun != nil {
-						goTo = ui.Button("Go to Error")
-					} else {
-						goTo = ui.PrimaryButton("Go to Error")
-					}
-					goTo.Tooltip(func() string {
-						keymap.Version()
-						return keymap.Hint("Put the caret where the statement failed", keymap.GoToError)
-					}).OnClick(func() {
-						q.goToError(r)
-					})
-				}
-				ui.Button("Copy Error").OnClick(func() {
-					text := info.Message
-					for _, f := range [][2]string{{"Code", info.Code}, {"Detail", info.Detail}, {"Hint", info.Hint}, {"Where", where}} {
-						if f[1] != "" {
-							text += "\n" + f[0] + ": " + f[1]
+			type errorActionKey struct {
+				label string
+				tip   string
+				has   bool
+			}
+			ui.DynamicOn(func() errorActionKey {
+				q.trackResults()
+				q.trackEnv()
+				q.a.TrackConn(q.Conn)
+				q.a.TrackSettings()
+				label, tip, run := q.errorAction(r)
+				return errorActionKey{label: label, tip: tip, has: run != nil}
+			}, func(k errorActionKey) {
+				_, _, fixRun := q.errorAction(r)
+				ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
+					// One main button: the panel's own fix when it has one.
+					if where != "" {
+						var goTo ui.Element
+						if fixRun != nil {
+							goTo = ui.Button("Go to Error")
+						} else {
+							goTo = ui.PrimaryButton("Go to Error")
 						}
+						goTo.Tooltip(keymap.HintFn("Put the caret where the statement failed", keymap.GoToError)).OnClick(func() {
+							q.goToError(r)
+						})
 					}
-					q.a.WriteClipboard(text + "\n\n" + r.sql)
+					ui.Button("Copy Error").OnClick(func() {
+						text := info.Message
+						for _, f := range [][2]string{{"Code", info.Code}, {"Detail", info.Detail}, {"Hint", info.Hint}, {"Where", where}} {
+							if f[1] != "" {
+								text += "\n" + f[0] + ": " + f[1]
+							}
+						}
+						q.a.WriteClipboard(text + "\n\n" + r.sql)
+					})
+					if fixRun != nil {
+						ui.PrimaryButton(k.label).Tooltip(k.tip).OnClick(fixRun)
+					}
 				})
-				if fixRun != nil {
-					ui.PrimaryButton(fix).Tooltip(fixTip).OnClick(fixRun)
-				}
 			})
 		})
 	})

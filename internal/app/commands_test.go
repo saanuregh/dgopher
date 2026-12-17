@@ -52,7 +52,7 @@ func iconName(icon *ui.SVG) string {
 		"clock": widgets.IconClock, "users": widgets.IconUsers, "refresh": widgets.IconRefresh, "unplug": widgets.IconUnplug,
 		"x": widgets.IconX, "pin": widgets.IconPin, "undo": widgets.IconUndo, "save": widgets.IconSave,
 		"database": widgets.IconDatabase, "pencil": widgets.IconPencil, "copy": widgets.IconCopy, "trash": widgets.IconTrash,
-		"download": widgets.IconDownload, "schema": widgets.IconSchema,
+		"download": widgets.IconDownload, "schema": widgets.IconSchema, "rotate-ccw": widgets.IconRotateCcw,
 	} {
 		if ic == icon {
 			return name
@@ -249,9 +249,9 @@ Show Latest Error ·  · Command · workspace::ShowLatestError · alert
 Notifications · every error and message of this session · Command · workspace::ToggleNotifications · bell
 Settings… ·  · Command · app::OpenSettings · settings
 Toggle Sidebar ·  · Command · workspace::ToggleLeftDock · columns
-Zoom In · the window, now at 100% · Command · workspace::ZoomIn · maximize
-Zoom Out · the window, now at 100% · Command · workspace::ZoomOut · minimize
-Actual Size · the window, now at 100% · Command · workspace::ResetZoom · maximize
+Zoom In · window zoom, now at 100% · Command · workspace::ZoomIn · maximize
+Zoom Out · window zoom, now at 100% · Command · workspace::ZoomOut · minimize
+Reset Zoom · actual size (100%), now at 100% · Command · workspace::ResetZoom · rotate-ccw
 Keyboard Shortcuts ·  · Command · app::ShowKeyBindings · code
 What's New in DGopher · this version's release notes · Command ·  · wand
 New Project… ·  · Command ·  · folder
@@ -273,9 +273,9 @@ Show Latest Error ·  · Command · workspace::ShowLatestError · alert
 Notifications · every error and message of this session · Command · workspace::ToggleNotifications · bell
 Settings… ·  · Command · app::OpenSettings · settings
 Toggle Sidebar ·  · Command · workspace::ToggleLeftDock · columns
-Zoom In · the window, now at 100% · Command · workspace::ZoomIn · maximize
-Zoom Out · the window, now at 100% · Command · workspace::ZoomOut · minimize
-Actual Size · the window, now at 100% · Command · workspace::ResetZoom · maximize
+Zoom In · window zoom, now at 100% · Command · workspace::ZoomIn · maximize
+Zoom Out · window zoom, now at 100% · Command · workspace::ZoomOut · minimize
+Reset Zoom · actual size (100%), now at 100% · Command · workspace::ResetZoom · rotate-ccw
 Keyboard Shortcuts ·  · Command · app::ShowKeyBindings · code
 What's New in DGopher · this version's release notes · Command ·  · wand
 New Project… ·  · Command ·  · folder
@@ -312,9 +312,9 @@ Show Latest Error ·  · Command · workspace::ShowLatestError · alert
 Notifications · every error and message of this session · Command · workspace::ToggleNotifications · bell
 Settings… ·  · Command · app::OpenSettings · settings
 Toggle Sidebar ·  · Command · workspace::ToggleLeftDock · columns
-Zoom In · the window, now at 100% · Command · workspace::ZoomIn · maximize
-Zoom Out · the window, now at 100% · Command · workspace::ZoomOut · minimize
-Actual Size · the window, now at 100% · Command · workspace::ResetZoom · maximize
+Zoom In · window zoom, now at 100% · Command · workspace::ZoomIn · maximize
+Zoom Out · window zoom, now at 100% · Command · workspace::ZoomOut · minimize
+Reset Zoom · actual size (100%), now at 100% · Command · workspace::ResetZoom · rotate-ccw
 Keyboard Shortcuts ·  · Command · app::ShowKeyBindings · code
 What's New in DGopher · this version's release notes · Command ·  · wand
 New Project… ·  · Command ·  · folder
@@ -346,9 +346,9 @@ Show Latest Error ·  · Command · workspace::ShowLatestError · alert
 Notifications · every error and message of this session · Command · workspace::ToggleNotifications · bell
 Settings… ·  · Command · app::OpenSettings · settings
 Toggle Sidebar ·  · Command · workspace::ToggleLeftDock · columns
-Zoom In · the window, now at 100% · Command · workspace::ZoomIn · maximize
-Zoom Out · the window, now at 100% · Command · workspace::ZoomOut · minimize
-Actual Size · the window, now at 100% · Command · workspace::ResetZoom · maximize
+Zoom In · window zoom, now at 100% · Command · workspace::ZoomIn · maximize
+Zoom Out · window zoom, now at 100% · Command · workspace::ZoomOut · minimize
+Reset Zoom · actual size (100%), now at 100% · Command · workspace::ResetZoom · rotate-ccw
 Keyboard Shortcuts ·  · Command · app::ShowKeyBindings · code
 What's New in DGopher · this version's release notes · Command ·  · wand
 New Project… ·  · Command ·  · folder
@@ -387,9 +387,9 @@ Show Latest Error ·  · Command · workspace::ShowLatestError · alert
 Notifications · every error and message of this session · Command · workspace::ToggleNotifications · bell
 Settings… ·  · Command · app::OpenSettings · settings
 Toggle Sidebar ·  · Command · workspace::ToggleLeftDock · columns
-Zoom In · the window, now at 100% · Command · workspace::ZoomIn · maximize
-Zoom Out · the window, now at 100% · Command · workspace::ZoomOut · minimize
-Actual Size · the window, now at 100% · Command · workspace::ResetZoom · maximize
+Zoom In · window zoom, now at 100% · Command · workspace::ZoomIn · maximize
+Zoom Out · window zoom, now at 100% · Command · workspace::ZoomOut · minimize
+Reset Zoom · actual size (100%), now at 100% · Command · workspace::ResetZoom · rotate-ccw
 Keyboard Shortcuts ·  · Command · app::ShowKeyBindings · code
 What's New in DGopher · this version's release notes · Command ·  · wand
 New Project… ·  · Command ·  · folder
@@ -458,7 +458,7 @@ View:
   -
   Zoom In [workspace::ZoomIn] runs=true
   Zoom Out [workspace::ZoomOut] runs=true
-  Actual Size [workspace::ResetZoom] runs=true
+  Reset Zoom [workspace::ResetZoom] runs=true
   Toggle Full Screen [app::ToggleFullScreen] runs=true
 Help:
   Keyboard Shortcuts [] runs=true

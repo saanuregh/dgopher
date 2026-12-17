@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
@@ -20,6 +21,8 @@ func TestTitleBar(t *testing.T) {
 	cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
 	tt := testutil.NewTester(t, a.viewMain, 1000, 700)
 	a.AddTab(query.New(a, cn, "", "q", "SELECT 1;"))
+	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
 	testutil.Snapshot(t, tt, "title-bar")
 

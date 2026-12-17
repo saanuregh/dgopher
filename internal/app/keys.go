@@ -267,8 +267,12 @@ func (k *keysEditor) record(a *App, ev ui.KeyEvent) bool {
 func (k *keysEditor) view(a *App) *ui.Signal[bool] {
 	c := ui.Current()
 	widgets.Modal(k.open, widgets.DialogLarge, func() {
-		ui.Column().Style(s.Height(620), s.Gap(10)).Children(func() {
-			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+		ui.Column().Style(
+			s.Height(widgets.ModalMaxHeight(620)),
+			widgets.FlexFill,
+			s.Gap(widgets.Space(widgets.SpaceSM)),
+		).Children(func() {
+			ui.Row().Style(s.Gap(10), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				widgets.DialogTitle("Customize Keyboard Shortcuts")
 				ui.Spacer()
 				ui.Button(func() string {
@@ -291,7 +295,7 @@ func (k *keysEditor) view(a *App) *ui.Signal[bool] {
 				filter string
 				ver    uint64
 			}
-			ui.ScrollView().Style(s.Grow(1)).Children(func() {
+			widgets.ScrollPane(func() {
 				ui.Column().Style(s.Gap(4), s.Padding(0, 2, 0, 2)).Children(func() {
 					ui.DynamicOn(func() listKey {
 						return listKey{
@@ -312,7 +316,7 @@ func (k *keysEditor) view(a *App) *ui.Signal[bool] {
 				})
 			})
 			ui.Text("Add records the next key, then a second for two in a row, or ↵ to keep one; Esc stops. Changes are written to "+keymap.FileName+", whose comments they do not keep.").
-				Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+				Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.NoShrink(true))
 		})
 	})
 	return k.open

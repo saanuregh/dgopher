@@ -372,8 +372,6 @@ func (a *App) runSync(x *rowCompareDialog, stmts, shown []db.Statement) {
 }
 
 func (x *rowCompareDialog) view(a *App) *ui.Signal[bool] {
-	c := ui.Current()
-	size := c.Size()
 	type targetKey struct {
 		to     *connection.Conn
 		db     string
@@ -389,70 +387,74 @@ func (x *rowCompareDialog) view(a *App) *ui.Signal[bool] {
 		}
 	})
 	widgets.Modal(x.open, widgets.DialogLarge, func() {
-		ui.Column().Style(style.MaxHeight(func() float32 { return size.Get().Height - 80 }), style.Gap(12)).Children(func() {
-			widgets.DialogTitle("Compare the Rows of " + x.fromSchema + "." + x.fromTable + " · " + x.from.Config.Name).Style(style.SingleLine(true))
-			ui.Form(func() {
-				x.target.fields(a, "With", x.running.Get)
-				type schemaTarget struct {
-					to     *connection.Conn
-					db     string
-					schema string
-				}
-				ui.DynamicOn(func() schemaTarget {
-					return schemaTarget{x.target.conn(a), x.target.database.Get(), x.target.schema.Get()}
-				}, func(st schemaTarget) {
-					if st.to == nil || st.schema == "" {
-						return
-					}
-					tables := func() []string {
-						a.TrackConn(st.to)
-						objs := st.to.Objects[connection.SchemaKey{Database: st.db, Schema: st.schema}]
-						var out []string
-						for _, o := range objs {
-							if o.Kind == db.KindTable {
-								out = append(out, o.Name)
+		ui.Column().Style(widgets.FlexFill, style.MaxHeight(widgets.ModalMaxHeight(0)), style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
+			widgets.DialogTitle("Compare the Rows of "+x.fromSchema+"."+x.fromTable+" · "+x.from.Config.Name).Style(style.SingleLine(true), style.NoShrink(true))
+			ui.ScrollView().Style(style.Shrink(1), style.MinHeight(0)).Children(func() {
+				ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
+					ui.Form(func() {
+						x.target.fields(a, "With", x.running.Get)
+						type schemaTarget struct {
+							to     *connection.Conn
+							db     string
+							schema string
+						}
+						ui.DynamicOn(func() schemaTarget {
+							return schemaTarget{x.target.conn(a), x.target.database.Get(), x.target.schema.Get()}
+						}, func(st schemaTarget) {
+							if st.to == nil || st.schema == "" {
+								return
 							}
-						}
-						return out
-					}
-					ui.Watch(func() uint64 { return a.TrackConn(st.to) }, func(_, _ uint64) {
-						objs, ok := st.to.Objects[connection.SchemaKey{Database: st.db, Schema: st.schema}]
-						if st.to.Status == connection.StatusConnected {
-							objs, ok = connection.ObjectsOf(a, st.to, st.db, st.schema)
-						}
-						var list []string
-						for _, o := range objs {
-							if o.Kind == db.KindTable {
-								list = append(list, o.Name)
+							tables := func() []string {
+								a.TrackConn(st.to)
+								objs := st.to.Objects[connection.SchemaKey{Database: st.db, Schema: st.schema}]
+								var out []string
+								for _, o := range objs {
+									if o.Kind == db.KindTable {
+										out = append(out, o.Name)
+									}
+								}
+								return out
 							}
-						}
-						cur := x.table.Peek()
-						if cur != "" && ok && !slices.Contains(list, cur) {
-							x.table.Set("")
-							cur = ""
-						}
-						if cur == "" && slices.Contains(list, x.fromTable) {
-							x.table.Set(x.fromTable)
+							ui.Watch(func() uint64 { return a.TrackConn(st.to) }, func(_, _ uint64) {
+								objs, ok := st.to.Objects[connection.SchemaKey{Database: st.db, Schema: st.schema}]
+								if st.to.Status == connection.StatusConnected {
+									objs, ok = connection.ObjectsOf(a, st.to, st.db, st.schema)
+								}
+								var list []string
+								for _, o := range objs {
+									if o.Kind == db.KindTable {
+										list = append(list, o.Name)
+									}
+								}
+								cur := x.table.Peek()
+								if cur != "" && ok && !slices.Contains(list, cur) {
+									x.table.Set("")
+									cur = ""
+								}
+								if cur == "" && slices.Contains(list, x.fromTable) {
+									x.table.Set(x.fromTable)
+								}
+							})
+							ui.Field("Table", func() {
+								ui.Select(x.table, tables).Label("Table").Disabled(x.running)
+							}).Description("Rows match by its primary key, over the columns both tables have. Values compare as values: 1.50 and 1.5 are alike, as are a time and the same time in UTC.")
+						})
+					})
+					ui.DynamicOn(x.resultVer.Get, func(uint64) {
+						if x.result != nil {
+							x.rowCompareResult()
 						}
 					})
-					ui.Field("Table", func() {
-						ui.Select(x.table, tables).Label("Table").Disabled(x.running)
-					}).Description("Rows match by its primary key, over the columns both tables have. Values compare as values: 1.50 and 1.5 are alike, as are a time and the same time in UTC.")
+					ui.DynamicOn(func() [2]string { return [2]string{x.err.Get(), x.applied.Get()} }, func(msg [2]string) {
+						if msg[0] != "" {
+							ui.Text(msg[0]).Style(style.TextColor(style.Palette.Danger)).Selectable()
+						} else if msg[1] != "" {
+							ui.Text(msg[1]).Style(style.TextColor(widgets.MutedColor()))
+						}
+					})
 				})
 			})
-			ui.DynamicOn(x.resultVer.Get, func(uint64) {
-				if x.result != nil {
-					x.rowCompareResult()
-				}
-			})
-			ui.DynamicOn(func() [2]string { return [2]string{x.err.Get(), x.applied.Get()} }, func(msg [2]string) {
-				if msg[0] != "" {
-					ui.Text(msg[0]).Style(style.TextColor(style.Palette.Danger)).Selectable()
-				} else if msg[1] != "" {
-					ui.Text(msg[1]).Style(style.TextColor(widgets.MutedColor()))
-				}
-			})
-			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 				ui.Show(x.running, func() {
 					ui.Text(x.progress).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 				})

@@ -24,6 +24,32 @@ type tableItem struct {
 // table form on it.
 func (t *Tab) tablesView() {
 	muted := widgets.MutedColor()
+	confirmDiscard := ui.NewSignal(false)
+	var pendingDiscard func()
+	lastTable := t.table.Peek()
+	ui.Watch(t.table.Get, func(now, _ int) {
+		if t.form.Peek() == nil {
+			lastTable = now
+		}
+	})
+	widgets.Prompt(
+		confirmDiscard,
+		"Discard your changes?",
+		"The table's unsaved changes will be lost.",
+		func(ans int) {
+			then := pendingDiscard
+			pendingDiscard = nil
+			if ans == 0 {
+				t.form.Set(nil)
+				t.editing.Set(-1)
+				if then != nil {
+					then()
+				}
+			}
+		},
+		widgets.PromptButton{Label: "Discard", Tone: widgets.PromptDanger},
+		widgets.PromptButton{Label: "Keep Editing", Tone: widgets.PromptPrimary, Focus: true},
+	)
 	ui.Row().Style(style.Grow(1), style.Align(style.Stretch)).Children(func() {
 		ui.Column().Style(style.Width(220), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 1, 0, 0)).Children(func() {
 			items := func() []tableItem {
@@ -41,10 +67,28 @@ func (t *Tab) tablesView() {
 						ui.Text(it.name).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody), style.SingleLine(true))
 					})
 				}).Select(t.table).RowLabel(func(it tableItem) string { return it.name }).OnChange(func() {
-					if f := t.form.Peek(); f != nil && !ui.Untrack(f.Changed) {
+					target := t.table.Peek()
+					f := t.form.Peek()
+					if f == nil {
+						lastTable = target
+						return
+					}
+					if !ui.Untrack(f.Changed) {
 						t.form.Set(nil)
 						t.editing.Set(-1)
+						lastTable = target
+						return
 					}
+					prev := lastTable
+					if ed := t.editing.Peek(); ed >= 0 && ed < len(t.m.Tables) {
+						prev = ed
+					}
+					t.table.Set(prev)
+					pendingDiscard = func() {
+						lastTable = target
+						t.table.Set(target)
+					}
+					confirmDiscard.Set(true)
 				}).Style(style.Grow(1)).Label("Tables")
 			})
 			ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
@@ -72,7 +116,12 @@ func (t *Tab) tablesView() {
 							return "New table of the model"
 						}).Style(style.FontSize(widgets.TextBody), style.TextColor(muted))
 						ui.Spacer()
-						ui.Button("Close").Tooltip("Back to the table, its unsaved changes discarded").OnClick(func() {
+						ui.Button("Close").Tooltip("Back to the table").OnClick(func() {
+							if f := t.form.Peek(); f != nil && ui.Untrack(f.Changed) {
+								pendingDiscard = nil
+								confirmDiscard.Set(true)
+								return
+							}
 							t.form.Set(nil)
 							t.editing.Set(-1)
 						})

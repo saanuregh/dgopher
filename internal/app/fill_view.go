@@ -14,41 +14,43 @@ import (
 )
 
 func (x *fillDialog) view(a *App) *ui.Signal[bool] {
-	c := ui.Current()
-	size := c.Size()
 	widgets.EnvModal(x.open, &x.conn.Config, widgets.DialogWide, func() {
-		ui.Column().Style(style.MaxHeight(func() float32 { return size.Get().Height - 80 }), style.Gap(12)).Children(func() {
-			widgets.DialogTitle("Generate Test Data for " + x.obj.Schema + "." + x.obj.Name).Style(style.SingleLine(true))
-			ui.Show(x.loading, func() {
-				ui.Row().Style(style.Gap(8)).Children(func() {
-					ui.Text("Reading the table…").Style(style.TextColor(widgets.MutedColor()))
-				})
-			})
-			ui.DynamicOn(x.colsVer.Get, func(uint64) {
-				if len(x.cols) == 0 {
-					return
-				}
-				ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
-					ui.Text("Rows to add")
-					ui.TextInput(x.count).Style(style.Width(120)).Label("Rows to add").Disabled(x.running).AutoFocus()
-					ui.Text("Keys continue from the highest; a column referring to another table takes the values it holds.").
-						Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Shrink(1))
-				})
-				ui.ScrollView().Style(style.MaxHeight(340), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium)).Children(func() {
-					ui.Column().Style(style.Padding(4, 0)).Children(func() {
-						for i := range x.cols {
-							x.fillColumnRow(&x.cols[i], fillKindLabels)
+		ui.Column().Style(widgets.FlexFill, style.MaxHeight(widgets.ModalMaxHeight(0)), style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
+			widgets.DialogTitle("Generate Test Data for "+x.obj.Schema+"."+x.obj.Name).Style(style.SingleLine(true), style.NoShrink(true))
+			ui.ScrollView().Style(style.Shrink(1), style.MinHeight(0)).Children(func() {
+				ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
+					ui.Show(x.loading, func() {
+						ui.Row().Style(style.Gap(8)).Children(func() {
+							ui.Text("Reading the table…").Style(style.TextColor(widgets.MutedColor()))
+						})
+					})
+					ui.DynamicOn(x.colsVer.Get, func(uint64) {
+						if len(x.cols) == 0 {
+							return
+						}
+						ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+							ui.Text("Rows to add")
+							ui.TextInput(x.count).Style(style.Width(120)).Label("Rows to add").Disabled(x.running).AutoFocus()
+							ui.Text("Keys continue from the highest; a column referring to another table takes the values it holds.").
+								Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Shrink(1))
+						})
+						ui.ScrollView().Style(style.MaxHeight(340), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium)).Children(func() {
+							ui.Column().Style(style.Padding(4, 0)).Children(func() {
+								for i := range x.cols {
+									x.fillColumnRow(&x.cols[i], fillKindLabels)
+								}
+							})
+						})
+						x.fillSample()
+					})
+					ui.DynamicOn(x.err.Get, func(msg string) {
+						if msg != "" {
+							ui.Text(msg).Style(style.TextColor(style.Palette.Danger)).Selectable()
 						}
 					})
 				})
-				x.fillSample()
 			})
-			ui.DynamicOn(x.err.Get, func(msg string) {
-				if msg != "" {
-					ui.Text(msg).Style(style.TextColor(style.Palette.Danger)).Selectable()
-				}
-			})
-			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 				ui.Show(x.running, func() {
 					ui.Text(func() string { return widgets.HumanCount(x.done.Get()) + " rows written…" }).
 						Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))

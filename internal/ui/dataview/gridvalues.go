@@ -14,8 +14,11 @@ import (
 	"dgopher/internal/ui/chart"
 )
 
-func rowMatches(row []any, filter string) bool {
-	for _, v := range row {
+func (g *Grid) rowMatches(row []any, filter string) bool {
+	for i, v := range row {
+		if g.isMasked(i) {
+			continue
+		}
 		if strings.Contains(strings.ToLower(db.Display(v)), filter) {
 			return true
 		}
@@ -87,6 +90,16 @@ func (g *Grid) plainValue(src *Source, row, col int) any {
 	return v
 }
 
+// visibleValue is plainValue with masked non-NULL values replaced by
+// MaskedText, for copy and spreadsheet export.
+func (g *Grid) visibleValue(src *Source, row, col int) any {
+	v := g.plainValue(src, row, col)
+	if v != nil && g.isMasked(col) {
+		return MaskedText
+	}
+	return v
+}
+
 // PrettyValue indents JSON, and leaves other text as it is.
 func PrettyValue(s string) string {
 	if isJSONDocument(s) {
@@ -152,6 +165,8 @@ type orderCacheKey struct {
 }
 
 type textCacheKey struct {
-	orderGen uint64
-	rows     int
+	orderGen    uint64
+	rows        int
+	editVer     uint64
+	settingsVer uint64
 }

@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -71,14 +70,14 @@ func (t *Tab) View() {
 				t.refreshSec.Set(t.d.Refresh)
 				t.save()
 			})
-			widgets.ToolButton(widgets.IconRefresh, "Refresh", keymap.Hint("Run every panel again", keymap.Refresh)).OnClick(func() {
+			widgets.ToolButton(widgets.IconRefresh, "Refresh", keymap.HintFn("Run every panel again", keymap.Refresh)).OnClick(func() {
 				t.refreshAll(true)
 			})
 			widgets.ToolButton(widgets.IconPlus, "Add Panel", "A panel of a query you write here").OnClick(func() {
 				t.addPanel()
 			})
 			ui.Show(t.editing, func() {
-				widgets.ToolButton(widgets.IconCheck, "Done", "Arrange, resize and change the panels").OnClick(func() {
+				widgets.ToolButton(widgets.IconCheck, "Done", "Finish editing the panels").OnClick(func() {
 					t.saveIfDirty()
 					t.editing.Set(false)
 				})
@@ -110,38 +109,20 @@ func (t *Tab) View() {
 				Style(style.TextColor(widgets.MutedColor()), style.Padding(16))
 		}, func() {
 			// The canvas as the chrome, so the panels on it come forward.
+			// Keyed ui.For over a CSS Grid reorders and resizes panels in
+			// place without remounting open inline SQL editors or scroll state.
 			ui.ScrollView().Style(style.Grow(1), style.Background(widgets.SidebarColor())).Children(func() {
-				ui.Column().Style(style.Padding(12), style.Gap(12)).Children(func() {
-					ui.DynamicOn(t.layoutVer.Get, func(uint64) {
-						// Panels flow in rows of Columns grid columns.
-						for start := 0; start < len(t.d.Panels); {
-							end, used := start, 0
-							for end < len(t.d.Panels) && used+t.d.Panels[end].Width <= Columns {
-								used += t.d.Panels[end].Width
-								end++
-							}
-							end = max(end, start+1)
-							first := start
-							rowPanels := slices.Clone(t.panels[first:end])
-							// A row is as high as its highest panel, every panel of it so.
-							rowHeight := func() float32 {
-								height := float32(0)
-								for _, s := range rowPanels {
-									height = max(height, t.panelHeight(s))
-								}
-								return height
-							}
-							ui.Row().Key(fmt.Sprint("row-", first)).Style(style.Gap(12)).Children(func() {
-								for i := first; i < end; i++ {
-									t.panelView(i, t.panels[i], rowHeight)
-								}
-								if rest := Columns - used; rest > 0 && used > 0 {
-									ui.Box().Style(style.Grow(float32(rest)))
-								}
-							})
-							start = end
-						}
-					})
+				ui.Box().Style(
+					style.Columns(style.Repeat(Columns, style.Fr(1))),
+					style.Padding(widgets.Pad(widgets.SpaceMD)),
+					style.Gap(widgets.Space(widgets.SpaceMD)),
+				).Children(func() {
+					ui.For(func() []*panelState {
+						t.layoutVer.Get()
+						return slices.Clone(t.panels)
+					}, func(s *panelState) string {
+						return s.key
+					}, t.panelView)
 				})
 			})
 		})
@@ -199,17 +180,59 @@ func (t *Tab) paramsBar() {
 	})
 }
 
+// panelFailed reports whether s is currently showing a query or connection
+// error, so a short ViewValue card expands to show its full error and actions.
+func (t *Tab) panelFailed(s *panelState) bool {
+	t.whereVer.Get()
+	t.layoutVer.Get()
+	if s.err.Get() != "" {
+		return true
+	}
+	p := t.panelOf(s)
+	if p == nil {
+		return false
+	}
+	if cn := t.conn(*p); cn != nil {
+		t.h.TrackConn(cn)
+	}
+	_, failed := t.connState(*p)
+	return failed != ""
+}
+
 // panelHeight is how high a panel draws its view: a single value less
-// high than a chart or rows, unless edited.
+// high than a chart or rows, unless edited or showing an error.
 func (t *Tab) panelHeight(s *panelState) float32 {
 	height := float32(panelHeight)
-	if s.view.Get() == ViewValue && !t.editing.Get() {
+	if s.view.Get() == ViewValue && !t.editing.Get() && !t.panelFailed(s) {
 		height = valuePanelHeight
 	}
 	if s.editSQL.Get() {
 		height += 160
 	}
 	return height
+}
+
+// panelRowHeight is the height of the grid row containing target: as high as
+// its highest panel, every panel of that row matching it.
+func (t *Tab) panelRowHeight(target *panelState) float32 {
+	t.layoutVer.Get()
+	for start := 0; start < len(t.d.Panels); {
+		end, used := start, 0
+		for end < len(t.d.Panels) && used+t.d.Panels[end].Width <= Columns {
+			used += t.d.Panels[end].Width
+			end++
+		}
+		end = max(end, start+1)
+		if slices.Contains(t.panels[start:end], target) {
+			height := float32(0)
+			for _, s := range t.panels[start:end] {
+				height = max(height, t.panelHeight(s))
+			}
+			return height
+		}
+		start = end
+	}
+	return t.panelHeight(target)
 }
 
 type panelBodyKey struct {
@@ -222,19 +245,24 @@ type panelBodyKey struct {
 
 // panelView draws a panel: its title and state, its result as its view
 // says, and, in edit mode, its settings.
-func (t *Tab) panelView(i int, s *panelState, rowHeight func() float32) {
-	p := &t.d.Panels[i]
+func (t *Tab) panelView(s *panelState) {
 	hovered := ui.NewSignal(false)
 	panel := ui.Column().Key(s.key).Style(
-		style.Grow(float32(p.Width)),
-		style.Basis(0),
-		style.Height(rowHeight),
+		style.ColumnSpan(func() int {
+			t.layoutVer.Get()
+			if p := t.panelOf(s); p != nil {
+				return max(1, min(p.Width, Columns))
+			}
+			return 1
+		}),
+		style.Height(func() float32 { return t.panelRowHeight(s) }),
+		style.MinWidth(0),
 		style.Radius(widgets.RadiusLarge),
 		style.Background(style.Palette.Background),
 		style.BorderWidth(1),
 		style.BorderColor(style.Palette.Border),
 		style.Overflow(style.Clip),
-		style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: style.RGBA(0, 0, 0, 0.08)}),
+		widgets.ShadowCard,
 	).OnHover(func(in bool) { hovered.Set(in) })
 	panel.Children(func() {
 		head := ui.Column().Style(
@@ -254,11 +282,15 @@ func (t *Tab) panelView(i int, s *panelState, rowHeight func() float32) {
 			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 				ui.Column().Style(style.Grow(1), style.Shrink(1)).Children(func() {
 					ui.Show(t.editing, func() {
-						in := ui.TextInput(s.title).OnChange(func() {
+						in := ui.TextInputBase(s.title).OnChange(func() {
 							if p := t.panelOf(s); p != nil {
 								p.Title, t.dirty = strings.TrimSpace(s.title.Peek()), true
 							}
-						}).Style(style.FontSize(widgets.TextBody)).Label("Panel title")
+						}).Style(
+							widgets.InlineEditStyle,
+							style.FontWeight(600),
+							style.FontSize(widgets.TextBody),
+						).Label("Panel title")
 						keymap.InterceptPending(in)
 					}, func() {
 						ui.Text(func() string {
@@ -267,7 +299,12 @@ func (t *Tab) panelView(i int, s *panelState, rowHeight func() float32) {
 								return p.Title
 							}
 							return ""
-						}).Style(style.FontWeight(600), style.FontSize(widgets.TextBody), style.SingleLine(true))
+						}).Style(
+							widgets.InlineDisplayStyle,
+							style.FontWeight(600),
+							style.FontSize(widgets.TextBody),
+							style.SingleLine(true),
+						)
 					})
 					// Where a panel runs, when the panels run in more than one place or it
 					// is not connected: otherwise the same line on every panel.
@@ -340,7 +377,7 @@ func (t *Tab) panelView(i int, s *panelState, rowHeight func() float32) {
 			// Under the title, wrapping in a narrow panel.
 			ui.Show(t.editing, func() {
 				widgets.AppearBar(ui.Row().Key("panel-tools").Style(style.Gap(6), style.Wrap(true), style.Align(style.Center))).Children(func() {
-					t.panelTools(i, s)
+					t.panelTools(s)
 				})
 			})
 		})
@@ -379,9 +416,13 @@ func (t *Tab) panelView(i int, s *panelState, rowHeight func() float32) {
 		}, func(k panelBodyKey) {
 			switch k.mode {
 			case 1:
-				widgets.ErrorBlock(t.h.ConnectionReport(k.cn), t.h.ShowReport)
+				widgets.ScrollPane(func() {
+					widgets.ErrorBlock(t.h.ConnectionReport(k.cn), t.h.ShowReport)
+				})
 			case 2:
-				widgets.ErrorBlock(widgets.ErrorReport{Title: "Could not run the panel", Detail: k.err}, t.h.ShowReport)
+				widgets.ScrollPane(func() {
+					widgets.ErrorBlock(widgets.ErrorReport{Title: "Could not run the panel", Detail: k.err}, t.h.ShowReport)
+				})
 			case 3:
 				valueView(s)
 			case 4:

@@ -93,6 +93,7 @@ func (v *catalogView) shown() []db.CatalogQuery {
 
 func (v *catalogView) view(a *App) *ui.Signal[bool] {
 	c := ui.Current()
+	size := c.Size()
 	var stopTimer func()
 	var tick func()
 	tick = func() {
@@ -121,8 +122,26 @@ func (v *catalogView) view(a *App) *ui.Signal[bool] {
 		}
 	})
 
+	selectedText := func() string {
+		list := v.shown()
+		sel := v.sel.Get()
+		if sel < 0 || sel >= len(list) {
+			return ""
+		}
+		e := list[sel]
+		text := v.redactedSQL(e.SQL)
+		if len(e.Args) > 0 {
+			args := lists.Map(e.Args, db.Display)
+			text += "\n-- arguments: " + strings.Join(args, ", ")
+		}
+		if e.Err != "" {
+			text += "\n-- " + e.Err
+		}
+		return text
+	}
+
 	widgets.Dialog(v.open, widgets.DialogLarge, func(panel ui.Element) {
-		panel.Style(style.Height(600)).Label("Catalog queries")
+		panel.Style(style.Height(func() float32 { return max(0, min(600, size.Get().Height-2*widgets.DialogPad)) })).Label("Catalog queries")
 		widgets.DialogHeader(func() {
 			ui.Row().Style(style.Gap(10), style.Align(style.Baseline), style.Grow(1), style.Shrink(1)).Children(func() {
 				widgets.DialogTitle("Catalog Queries · "+v.conn.Config.Name).Style(style.SingleLine(true), style.Shrink(1))
@@ -134,7 +153,7 @@ func (v *catalogView) view(a *App) *ui.Signal[bool] {
 			widgets.SearchBox(v.filter, "Filter by SQL", 220).AutoFocus()
 		})
 		ui.Text("What the app reads on its own, as the navigator's tables and an editor's completions, beside the statements the audit log keeps.").
-			Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(8, widgets.DialogPad))
+			Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(8, widgets.DialogPad), style.NoShrink(true))
 		widgets.ChosenRows(func() {
 			ui.List(rows, func(r catalogRow) int { return r.idx }, func(r catalogRow, _ ui.ListRow) {
 				e := r.entry
@@ -146,56 +165,33 @@ func (v *catalogView) view(a *App) *ui.Signal[bool] {
 					}
 					ui.Text(widgets.OneLine(v.redactedSQL(e.SQL), 200)).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.SingleLine(true), style.Grow(1), style.Shrink(1))
 				})
-			}).Select(v.sel).Style(style.Grow(1)).Label("Catalog queries").Dividers(style.Rule{Width: 1, Color: style.Palette.Border}).Children(func() {
+			}).Select(v.sel).Style(widgets.FlexFill).Label("Catalog queries").Dividers(style.Rule{Width: 1, Color: style.Palette.Border}).Children(func() {
 				ui.Show(func() bool { return len(v.shown()) == 0 }, func() {
 					ui.Text("No catalog query yet.").Style(style.TextColor(widgets.MutedColor()), style.Padding(16))
 				})
 			})
 		})
-		ui.DynamicOn(func() int {
-			list := v.shown()
-			sel := v.sel.Get()
-			if sel < 0 || sel >= len(list) {
-				return -1
-			}
-			return sel
-		}, func(sel int) {
-			if sel < 0 {
+		ui.DynamicOn(selectedText, func(text string) {
+			if text == "" {
 				return
 			}
-			// Re-read inside DynamicOn so detail refreshes when list content changes at same index.
-			ui.DynamicOn(func() string {
-				list := v.shown()
-				if sel >= len(list) {
-					return ""
-				}
-				e := list[sel]
-				text := v.redactedSQL(e.SQL)
-				if len(e.Args) > 0 {
-					args := lists.Map(e.Args, db.Display)
-					text += "\n-- arguments: " + strings.Join(args, ", ")
-				}
-				if e.Err != "" {
-					text += "\n-- " + e.Err
-				}
-				return text
-			}, func(text string) {
-				if text == "" {
-					return
-				}
-				ui.Column().Style(style.Padding(widgets.PadSectionY, widgets.PadSectionX), style.Gap(6), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
-					ui.ScrollView().Style(style.MaxHeight(150), style.Radius(widgets.RadiusMedium), style.Background(widgets.EditorBgColor())).Children(func() {
-						ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.Padding(8, 10)).Selectable()
-					})
-					ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
-						ui.Button("Copy").OnClick(func() {
-							a.WriteClipboard(text)
-						})
-						ui.Button("Close").OnClick(func() {
-							v.open.Set(false)
-						})
-					})
+			ui.Column().Style(style.Padding(widgets.PadSectionY, widgets.PadSectionX), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0), style.Shrink(1), style.MinHeight(0)).Children(func() {
+				ui.ScrollView().Style(style.MaxHeight(150), style.Shrink(1), style.MinHeight(0), style.Radius(widgets.RadiusMedium), style.Background(widgets.EditorBgColor())).Children(func() {
+					ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.ScaledFont(widgets.TextSmall)), style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceSM))).Selectable()
 				})
+			})
+		})
+		widgets.DialogActions(func() {
+			ui.Spacer()
+			widgets.OnClick(ui.Button("Copy"), func() string {
+				return widgets.When(selectedText() == "", "No catalog query selected")
+			}, func() {
+				if text := selectedText(); text != "" {
+					a.WriteClipboard(text)
+				}
+			})
+			ui.Button("Close").OnClick(func() {
+				v.open.Set(false)
 			})
 		})
 	})

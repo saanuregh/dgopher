@@ -151,3 +151,86 @@ func EmptyState(icon *ui.SVG, title, body string, actions func()) ui.Element {
 			}
 		})
 }
+
+// TableCellPadX returns the horizontal cell padding MyGo's Table applies under
+// th (10 DIPs at the default Spacing of 4, scaled with Theme.Spacing).
+func TableCellPadX(th *ui.Theme) float32 {
+	return 10 * (th.Space(1) / 4)
+}
+
+// TableCellRect expands inner cell rect r across MyGo's scaled Table cell
+// padding so full-bleed fills and borders align flush with the cell edges.
+// Pass fixedRow=true for tables using RowHeight(h > 0), where MyGo sets
+// vertical cell padding to 0 so vertical borders stay inside the cell clip.
+func TableCellRect(th *ui.Theme, r ui.Rect, fixedRow bool) ui.Rect {
+	f := th.Space(1) / 4
+	padX := 10 * f
+	padY := 6 * f
+	if fixedRow {
+		padY = 0
+	}
+	return ui.Rect{X: r.X - padX, Y: r.Y - padY, W: r.W + 2*padX, H: r.H + 2*padY}
+}
+
+// PaintTableCellFill expands r across MyGo's scaled Table cell padding to paint
+// a full-bleed background fill and, when bar is set, an unclipped 2px left edge
+// accent bar.
+func PaintTableCellFill(p *ui.Painter, r ui.Rect, fill, bar s.Color) {
+	cell := TableCellRect(p.Theme(), r, false)
+	if fill.IsSet() {
+		p.Fill(cell, fill, 0)
+	}
+	if bar.IsSet() {
+		p.Fill(ui.Rect{X: cell.X, Y: cell.Y, W: 2, H: cell.H}, bar, 0)
+	}
+}
+
+// ModifiedBarColor returns the opaque accent color for a modified cell's left
+// edge bar, derived from pal.Modified.
+func ModifiedBarColor(pal *Palette) s.Color {
+	return s.RGB(pal.Modified.R, pal.Modified.G, pal.Modified.B)
+}
+
+// PaintFreezeBoundary paints the vertical divider and right-cast shadow at the
+// edge of frozen table columns.
+func PaintFreezeBoundary(p *ui.Painter, x, y, h float32, scrolled bool) {
+	if h <= 0 {
+		return
+	}
+	th := p.Theme()
+	p.Fill(ui.Rect{X: x - 1, Y: y, W: 1.5, H: h}, th.Resolve(s.Palette.BorderStrong), 0)
+	alpha := float32(0.06)
+	switch {
+	case th.Dark && scrolled:
+		alpha = 0.34
+	case th.Dark:
+		alpha = 0.16
+	case scrolled:
+		alpha = 0.14
+	}
+	p.FillGradient(
+		ui.Rect{X: x, Y: y, W: 6, H: h},
+		ui.LinearGradient{From: s.RGBA(0, 0, 0, alpha), To: s.RGBA(0, 0, 0, 0), Angle: 90},
+		0,
+	)
+}
+
+// InlineDisplayStyle and InlineEditStyle keep inline-editable labels and text
+// inputs at identical box metrics across read and edit states (0px jump).
+var (
+	InlineDisplayStyle = s.Of(
+		s.Padding(2, 6),
+		s.BorderWidth(1),
+		s.BorderColor(s.Transparent),
+		s.Radius(RadiusSmall),
+		s.MinHeight(24),
+	)
+	InlineEditStyle = s.Of(
+		s.Padding(2, 6),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Focus),
+		s.Background(s.Palette.Surface),
+		s.Radius(RadiusSmall),
+		s.MinHeight(24),
+	)
+)

@@ -64,6 +64,7 @@ type CodeArea struct {
 	sqlOf    sqltext.Dialect
 	keys     []code.Binding
 	el       ui.Element
+	ctx      *ui.Context
 	rev      *ui.Signal[uint64]
 }
 
@@ -134,9 +135,11 @@ func (a *CodeArea) View(text *ui.Signal[string], onChange ...func(string)) ui.El
 		root = box
 	}
 	a.el = ed
+	a.ctx = c
 	ui.OnCleanup(func() {
 		if a.el == ed {
 			a.el = ui.Element{}
+			a.ctx = nil
 		}
 	})
 	keymap.InterceptPending(ed)
@@ -268,9 +271,13 @@ var dataKeys = []code.Binding{
 	{Key: ui.KeyEscape, Command: code.NoCommand},
 }
 
-// input types Enter as a line break alone, without the indentation the
-// editor would carry over.
+// input forwards ⌘-scroll window zoom and pending second chords, and types
+// Enter as a line break alone without carrying over indentation.
 func (a *CodeArea) input(ev code.InputEvent) bool {
+	if ev.Kind == code.InputScroll && ev.Mods == ui.Cmd &&
+		widgets.HandleZoomScroll(a.ctx, ui.ScrollEvent{DX: ev.DX, DY: ev.DY, Mods: ev.Mods, Precise: true}) {
+		return true
+	}
 	if ev.Kind == code.InputKeyDown && a.el.Valid() &&
 		keymap.HandleSecond(ui.KeyEvent{Key: ev.Key, Code: ev.Code, Mods: ev.Mods, Repeat: ev.Repeat}) {
 		return true

@@ -261,7 +261,11 @@ func (q *Tab) showResult(r *result, waiting, inCell bool, none func()) {
 	case r.plan != nil:
 		sized(360, func() { q.planView(r) })
 	default:
-		sized(q.resultHeight(r), func() { r.view.View() })
+		if inCell {
+			ui.Column().Style(s.Height(func() float32 { return q.resultHeight(r) })).Children(func() { r.view.View() })
+			return
+		}
+		r.view.View()
 	}
 }
 

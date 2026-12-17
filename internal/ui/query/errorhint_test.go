@@ -33,3 +33,34 @@ func TestErrorPanelShowsConnectionHint(t *testing.T) {
 		t.Errorf("an unknown error got the hint %q", got)
 	}
 }
+
+// The error panel's "Allow Cloud Access…" button disappears reactively once
+// cloud access is enabled for the DuckDB file.
+func TestErrorPanelCloudAccessReactive(t *testing.T) {
+	t.Parallel()
+	a, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "SELECT 1")
+	a.cloudAccessFile = "/tmp/lake.duckdb"
+	a.cloudAccessOn = false
+	q.results = []*result{{
+		sql:      "SELECT * FROM 's3://bucket/a.parquet'",
+		err:      "S3FileSystem has been disabled by configuration",
+		cloudOff: "S3",
+	}}
+	q.resultIdx = 0
+	q.bumpResults()
+	q.showResults()
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.AccessNamed("Allow Cloud Access…"); !ok {
+		t.Fatalf("missing Allow Cloud Access button: %q", tt.Texts())
+	}
+
+	// Enabling cloud access and notifying settings updates the mounted error panel.
+	a.cloudAccessOn = true
+	a.SaveSettings()
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.AccessNamed("Allow Cloud Access…"); ok {
+		t.Fatalf("Allow Cloud Access button stayed stale after enabling cloud access: %q", tt.Texts())
+	}
+}

@@ -20,11 +20,11 @@ type cell struct {
 	tag string
 	// ed is a SQL cell's editor; md a Markdown cell's text, editing
 	// whether it shows as text to edit rather than as it reads.
-	ed      *editor.Editor
-	md      string
-	mdSig   *ui.Signal[string]
-	editing bool
-	editSig *ui.Signal[bool]
+	ed                 *editor.Editor
+	md                 string
+	mdSig              *ui.Signal[string]
+	editing, wantFocus bool
+	editSig            *ui.Signal[bool]
 	// set is what the cell's last run brought, the tab's while the cell
 	// is bound (notebook.bindCell).
 	set    *resultSet
@@ -254,7 +254,7 @@ func (nb *notebook) addCell(i int, md bool, text string) *cell {
 	i = max(0, min(i, len(nb.cells)))
 	nb.cells = slices.Insert(nb.cells, i, cl)
 	if md {
-		cl.editing = true
+		cl.editing, cl.wantFocus = true, true
 		cl.editSig.Set(true)
 	}
 	nb.focusCell(cl)
@@ -313,11 +313,14 @@ func (nb *notebook) focusCell(cl *cell) {
 	if !cl.markdown {
 		if q.Editor != cl.ed {
 			q.Editor = cl.ed
-			q.syncVim()
+			if q.syncVim() {
+				cl.ed.Refresh()
+			}
 		}
 		cl.ed.Focus()
 	}
 	nb.bump()
+	q.bumpNB()
 }
 
 // resumeCell makes cl the running cell again, for a run that goes on
@@ -555,6 +558,10 @@ func (nb *notebook) changeCell(cl *cell, md bool) {
 		text := cl.text()
 		q.closeLater(nb.dropCell(cl))
 		next := nb.newCell(cellSource{Markdown: md, Text: text})
+		if md {
+			next.editing, next.wantFocus = true, true
+			next.editSig.Set(true)
+		}
 		nb.cells[i] = next
 		nb.focusCell(next)
 		nb.syncCells()

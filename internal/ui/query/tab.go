@@ -435,12 +435,9 @@ func (q *Tab) newEditor(text string) *editor.Editor {
 	return e
 }
 
-// editorInput takes an editor's input before it: the wheel with ⌘ held
-// zooms the window, and a snippet takes its keys.
+// editorInput takes an editor's input before it so an active snippet
+// handles its keys first.
 func (q *Tab) editorInput(ev code.InputEvent) bool {
-	if ev.Kind == code.InputScroll {
-		return q.a.ZoomScroll(ui.ScrollEvent{DX: ev.DX, DY: ev.DY, Mods: ev.Mods, Precise: true})
-	}
 	if q.snippet == nil {
 		return false
 	}

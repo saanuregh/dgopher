@@ -182,6 +182,63 @@ func TestFailedConnectionRowOpensErrorDialog(t *testing.T) {
 	}
 }
 
+// Pressing mouse-down on a failed connection row (e.g. starting a drag) must
+// not open the error dialog; a normal click (press + release without drag) does.
+func TestNavErrorOpensOnClickNotPointerDown(t *testing.T) {
+	t.Parallel()
+	a := newTestApp(t)
+	cn := addConn(a, db.Config{ID: "pg", Name: "pg", Engine: db.Postgres, Host: "127.0.0.1", Port: 1, User: "x", Database: "x"})
+	tt := testutil.NewTester(t, a.windowView(a.main), 1200, 760)
+	a.ConnectInline(cn, nil)
+	testutil.WaitFor(t, tt, "the failure", func() bool { return cn.Status == connection.StatusFailed })
+	tt.Frame()
+	r, ok := tt.Find("pg")
+	if !ok {
+		t.Fatalf("failed connection row not found: %q", tt.Texts())
+	}
+	center := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+
+	// PointerDown alone must not open the error dialog.
+	tt.Press(center, 0)
+	tt.Frame()
+	tt.Frame()
+	if a.frontAlert() != nil {
+		t.Fatalf("PointerDown alone opened error dialog: %+v", a.frontAlert().report)
+	}
+
+	// Dragging away and releasing must not open the error dialog.
+	tt.MoveTo(ui.Point{X: center.X + 40, Y: center.Y})
+	tt.Release(ui.Point{X: center.X + 40, Y: center.Y})
+	tt.Frame()
+	tt.Frame()
+	if a.frontAlert() != nil {
+		t.Fatalf("drag from failed connection row opened error dialog: %+v", a.frontAlert().report)
+	}
+
+	// Dragging outside the row and releasing outside must not leave a stale
+	// pressed state that fires on a later drag-in release from outside.
+	outside := ui.Point{X: center.X, Y: center.Y + 80}
+	tt.Press(center, 0)
+	tt.MoveTo(outside)
+	tt.Release(outside)
+	tt.Frame()
+	tt.Press(outside, 0)
+	tt.MoveTo(center)
+	tt.Release(center)
+	tt.Frame()
+	tt.Frame()
+	if a.frontAlert() != nil {
+		t.Fatalf("drag-out then drag-in release opened error dialog: %+v", a.frontAlert().report)
+	}
+
+	// A normal click (press + release at same point) opens the error dialog.
+	tt.ClickAt(center)
+	testutil.WaitFor(t, tt, "the alert", func() bool { return a.frontAlert() != nil })
+	if rep := a.frontAlert().report; rep.Title != "Could not connect to pg" {
+		t.Fatalf("unexpected alert on click: %+v", rep)
+	}
+}
+
 // A failed connection shows no note under its row: the ⚠ on it says it.
 func TestFailedConnectionHasNoHintRow(t *testing.T) {
 	t.Parallel()
