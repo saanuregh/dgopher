@@ -195,7 +195,7 @@ func (x *sqlFileRun) view(a *App) *ui.Signal[bool] {
 	widgets.EnvModal(x.open, &x.conn.Config, widgets.DialogMedium, func() {
 		ui.Column().Style(style.Gap(12)).Children(func() {
 			widgets.DialogTitle("Run " + filepath.Base(x.path) + " on " + x.conn.Config.Name)
-			ui.Text(x.path).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true)).TruncateStart()
+			ui.Text(x.path).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true)).TruncateStart()
 			ui.Show(x.reading, func() {
 				ui.Row().Style(style.Gap(8)).Children(func() {
 					ui.Text(func() string {
@@ -230,7 +230,7 @@ func (x *sqlFileRun) view(a *App) *ui.Signal[bool] {
 				}
 			})
 			ui.Show(func() bool { return x.err.Get() != "" }, func() {
-				ui.Text(x.err).Style(style.TextColor(style.Palette.Danger)).Selectable()
+				widgets.FormError(x.err).Selectable()
 			})
 			ui.Row().Style(style.Gap(8)).Children(func() {
 				ui.Spacer()
@@ -289,21 +289,28 @@ func (x *sqlFileRun) sqlFileSummary() {
 		return x.Verbs[verbs[i]] > x.Verbs[verbs[j]] || x.Verbs[verbs[i]] == x.Verbs[verbs[j]] && verbs[i] < verbs[j]
 	})
 	parts := lists.Map(verbs, func(v string) string { return fmt.Sprintf("%d %s", x.Verbs[v], v) })
-	ui.Textf("%s in %s: %s.", widgets.Count(x.Statements, "statement"), widgets.HumanBytes(x.size), strings.Join(parts, ", ")).Style(style.FontSize(widgets.TextBody))
+	ui.Textf("%s in %s: %s.", widgets.Count(x.Statements, "statement"), widgets.HumanBytes(x.size), strings.Join(parts, ", ")).Style(widgets.FontSize(widgets.TextBody))
 	if len(x.Dangerous) > 0 {
 		ui.Column().Style(style.Gap(2), style.Padding(8, 10), style.Radius(widgets.RadiusMedium), style.Background(widgets.TintNotice(style.Palette.Danger))).Children(func() {
-			ui.Text("It destroys data:").Style(style.FontWeight(style.Bold), style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Danger))
+			ui.Text("It destroys data:").Style(style.FontWeight(style.Bold), widgets.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Danger))
 			for _, d := range x.dangerousLines {
-				ui.Text(d).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextMeta), style.SingleLine(true))
+				ui.Text(d).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), style.SingleLine(true))
 			}
 			if x.More > 0 {
-				ui.Textf("and %d more", x.More).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				ui.Textf("and %d more", x.More).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			}
 		})
 	}
 	ui.Column().Style(style.Gap(6)).Children(func() {
-		ui.Checkbox(x.stopOnError, "Stop at the first error").Disabled(func() bool {
-			return x.oneTx.Get() || x.running.Get() || x.finished.Get()
+		stopCb := ui.Checkbox(x.stopOnError, "Stop at the first error").Disabled(func() bool {
+			return x.running.Get() || x.finished.Get()
+		}).OnChange(func() {
+			if x.oneTx.Peek() {
+				x.stopOnError.Set(true)
+			}
+		})
+		widgets.Unavailable(stopCb, func() string {
+			return widgets.When(x.oneTx.Get() && !x.running.Get() && !x.finished.Get(), "Running in one transaction always stops at the first error")
 		})
 		why := ""
 		switch {
@@ -312,11 +319,18 @@ func (x *sqlFileRun) sqlFileSummary() {
 		case x.TxControl:
 			why = "The file begins and ends transactions of its own."
 		}
-		ui.Checkbox(x.oneTx, "In one transaction: all or nothing").Disabled(func() bool {
-			return why != "" || x.running.Get() || x.finished.Get()
+		oneTxCb := ui.Checkbox(x.oneTx, "In one transaction: all or nothing").Disabled(func() bool {
+			return x.running.Get() || x.finished.Get()
+		}).OnChange(func() {
+			if why != "" {
+				x.oneTx.Set(false)
+			}
+		})
+		widgets.Unavailable(oneTxCb, func() string {
+			return widgets.When(why != "" && !x.running.Get() && !x.finished.Get(), why)
 		})
 		if why != "" {
-			ui.Text(why).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			ui.Text(why).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		}
 	})
 }

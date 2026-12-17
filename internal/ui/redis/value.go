@@ -88,10 +88,7 @@ func (k *keyDetail) ensure() {
 
 func (r *Tab) keyView(a Host) {
 	ui.Show(func() bool { return r.selected.Get() == "" }, func() {
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(6)).Children(func() {
-			ui.Icon(widgets.IconKey).Style(s.FontSize(widgets.IconDisplay), s.TextColor(widgets.MutedColor()))
-			ui.Text("Choose a key").Style(s.TextColor(widgets.MutedColor()))
-		})
+		widgets.EmptyState(widgets.IconKey, "Choose a key", "", nil)
 	}, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(8), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
@@ -122,21 +119,21 @@ func (r *Tab) keyView(a Host) {
 						a.WriteClipboard(r.selected.Peek())
 					})
 					widgets.IconButton(widgets.IconRefresh, "Refresh the value").OnClick(r.loadKey)
-					if !r.conn.Config.ReadOnly {
+					ui.Show(func() bool { return !r.isReadOnly() }, func() {
 						widgets.IconButton(widgets.IconPencil, "Rename").OnClick(func() {
 							r.renameIn.Set(r.selected.Peek())
 							r.renaming.Set(true)
 						})
-						widgets.IconButton(widgets.IconTrash, keymap.Hint("Delete key", keymap.DeleteRows)).OnClick(func() {
+						widgets.IconButton(widgets.IconTrash, "Delete key").Tooltip(keymap.HintFn("Delete key", keymap.DeleteRows)).OnClick(func() {
 							r.askDelete(r.selected.Peek())
 						})
-					}
+					})
 				})
 				ui.Row().Style(s.Gap(14)).Children(func() {
 					meta := func(label string, value func() string) {
 						ui.Row().Style(s.Gap(4)).Children(func() {
-							ui.Text(label).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
-							ui.Text(value).Style(s.FontSize(widgets.TextSmall))
+							ui.Text(label).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+							ui.Text(value).Style(widgets.FontSize(widgets.TextSmall))
 						})
 					}
 					meta("Size", func() string {
@@ -157,14 +154,14 @@ func (r *Tab) keyView(a Host) {
 						return "none"
 					})
 					ui.Show(func() bool { return r.info.Get().Type == "none" }, func() {
-						ui.Text("This key no longer exists.").Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Warning))
+						ui.Text("This key no longer exists.").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Warning))
 					})
 					ui.Spacer()
 					ui.Show(func() bool { return r.ttlErr.Get() != "" }, func() {
-						ui.Text(r.ttlErr).Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Danger))
+						widgets.FormError(r.ttlErr)
 					})
-					if !r.conn.Config.ReadOnly {
-						ui.TextInput(r.ttlIn).Placeholder("TTL seconds").Style(s.Width(110), s.FontSize(widgets.TextSmall)).Label("TTL in seconds")
+					ui.Show(func() bool { return !r.isReadOnly() }, func() {
+						ui.TextInput(r.ttlIn).Placeholder("TTL seconds").Style(s.Width(110), widgets.FontSize(widgets.TextSmall)).Label("TTL in seconds")
 						ui.Button("Set TTL").OnClick(func() {
 							r.ttlErr.Set("")
 							trimmed := strings.TrimSpace(r.ttlIn.Peek())
@@ -176,11 +173,11 @@ func (r *Tab) keyView(a Host) {
 								r.ttlErr.Set(ttlInvalid)
 							}
 						})
-					}
+					})
 				})
 			})
 			ui.Show(func() bool { return r.keyErr.Get() != "" }, func() {
-				ui.Text(r.keyErr).Style(s.TextColor(s.Palette.Danger), s.Padding(12))
+				widgets.FormError(r.keyErr).Style(s.Padding(widgets.Pad(widgets.SpaceMD)))
 			}, func() {
 				ui.DynamicOn(func() string {
 					info := r.info.Get()
@@ -197,44 +194,47 @@ func (r *Tab) keyView(a Host) {
 }
 
 func (r *Tab) valueView(a Host, typ string) {
-	ro := r.conn.Config.ReadOnly
 	switch typ {
 	case "string":
 		r.stringView(a)
 		return
 	case "ReJSON-RL":
-		r.jsonView(ro)
+		r.jsonView()
 		return
 	case "TSDB-TYPE":
-		r.seriesView(ro)
+		r.seriesView()
 		return
-	case "none", "":
+	case "":
+		ui.Column().Style(widgets.FlexFill, s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			widgets.DelayedSpinner(r.loadingKey, "Loading key")
+		})
+		return
+	case "none":
 		return
 	}
 	if !slices.Contains(itemTypes, typ) {
 		ui.Text("The browser has no viewer for a "+typeLabel(typ)+": read and change it with its commands in the console.").
-			Style(s.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor()), s.Padding(12, 14))
+			Style(s.TextColor(widgets.MutedColor()), s.Padding(12, 14))
 		return
 	}
 	itemsBody := func() {
 		r.itemsTable(typ)
 		r.itemDetail(typ)
-		if ro {
-			return
-		}
-		// Add, change and remove items.
-		ui.Row().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(6), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
-			r.addItemFields(typ)
-			ui.Show(func() bool {
-				row := r.fieldRow.Get()
-				return row >= 0 && row < len(r.fields.Get())
-			}, func() {
-				ui.Button("Remove Chosen").OnClick(func() {
-					row, fields := r.fieldRow.Peek(), r.fields.Peek()
-					if row >= 0 && row < len(fields) {
-						key := r.selected.Peek()
-						r.writeAsking(removeItemArgs(typ, key, fields[row]), "The chosen item is removed from "+key+".", r.loadKey)
-					}
+		ui.Show(func() bool { return !r.isReadOnly() }, func() {
+			// Add, change and remove items.
+			ui.Row().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(6), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+				r.addItemFields(typ)
+				ui.Show(func() bool {
+					row := r.fieldRow.Get()
+					return row >= 0 && row < len(r.fields.Get())
+				}, func() {
+					ui.Button("Remove Chosen").OnClick(func() {
+						row, fields := r.fieldRow.Peek(), r.fields.Peek()
+						if row >= 0 && row < len(fields) {
+							key := r.selected.Peek()
+							r.writeAsking(removeItemArgs(typ, key, fields[row]), "The chosen item is removed from "+key+".", r.loadKey)
+						}
+					})
 				})
 			})
 		})
@@ -300,13 +300,13 @@ func (r *Tab) itemsTable(typ string) {
 		default:
 			text = f.Value
 		}
-		ui.Text(widgets.OneLine(text, 300)).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.SingleLine(true))
+		ui.Text(widgets.OneLine(text, 300)).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.SingleLine(true))
 	}).Select(r.fieldRow).Style(s.Grow(1)).Label("Items")
 	ui.Show(func() bool { return !r.itemsDone.Get() }, func() {
 		ui.Row().Style(s.Padding(4, 14), s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Text(func() string {
 				return fmt.Sprintf("Showing %d of %d items.", len(r.fields.Get()), r.info.Get().Length)
-			}).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+			}).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 			widgets.OnClick(ui.Button("Load More"), func() string {
 				return widgets.When(r.loadingKey.Get(), "The key is being read")
 			}, r.loadMore)

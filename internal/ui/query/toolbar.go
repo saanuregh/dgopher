@@ -2,9 +2,9 @@ package query
 
 import (
 	"dgopher/internal/connection"
-	"dgopher/internal/db"
 	"dgopher/internal/keymap"
 	"dgopher/internal/ui/editor"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	s "github.com/egoist/mygo/style"
@@ -19,12 +19,9 @@ import (
 func (q *Tab) toolbar() {
 	a := q.a
 
-	ui.Row().Key("editor-bar").Style(s.Align(s.Center), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+	ui.Row().Key("editor-bar").Style(s.Align(s.Center), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
 		ui.Toolbar(func() {
-			widgets.RunsOn(func() *db.Config {
-				a.TrackConn(q.Conn)
-				return &q.Conn.Config
-			}, "editor")
+			widgets.RunsOn(host.ConnConfig(a, q.Conn), "editor")
 			widgets.ConnectStatus(q.Conn, func() widgets.ConnectState {
 				a.TrackConn(q.Conn)
 				return widgets.ConnectState{Connecting: q.Conn.Status == connection.StatusConnecting, Offline: !a.Online(), Compact: true}
@@ -38,7 +35,7 @@ func (q *Tab) toolbar() {
 					a.ShowReport(widgets.ConnectionReport(q.Conn, func() { a.Connect(q.Conn, nil) }, nil))
 				}
 			})
-		}).Label("Connection").Style(s.Padding(4, 0, 4, 8), s.FontSize(widgets.TextBody), s.NoShrink(true))
+		}).Label("Connection").Style(s.Padding(4, 0, 4, 8), widgets.FontSize(widgets.TextBody), s.NoShrink(true))
 		ui.Divider().Style(s.Margin(8, 6))
 		widgets.Bar("Editor", func() { q.runTools() }).Style(s.Grow(1), s.Padding(4, 0), s.BorderWidth(0, 0, 0, 0))
 		ui.Toolbar(func() {
@@ -70,7 +67,7 @@ func (q *Tab) toolbar() {
 					q.ToggleChat()
 				}
 			})
-		}).Label("View").Style(s.Padding(4, 8, 4, 4), s.FontSize(widgets.TextBody), s.NoShrink(true))
+		}).Label("View").Style(s.Padding(4, 8, 4, 4), widgets.FontSize(widgets.TextBody), s.NoShrink(true))
 	})
 }
 
@@ -104,7 +101,7 @@ func (q *Tab) runTools() {
 	}).Children(func() {
 		ui.Row().Style(s.Gap(5)).Children(func() {
 			ui.Icon(widgets.IconCode).Style(s.FontSize(widgets.IconMedium))
-			ui.Text("Explain").Style(s.FontSize(widgets.TextBody))
+			ui.Text("Explain").Style(widgets.FontSize(widgets.TextBody))
 		})
 	})
 	explain.Button.OnClick(func() {

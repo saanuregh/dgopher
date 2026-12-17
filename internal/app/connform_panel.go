@@ -100,13 +100,13 @@ func shownRoute(f *connForm, cfg *db.Config) []routeHop {
 // go to the field and to copy it.
 func failureBlock(f *connForm, err error, hint string) {
 	text := redact.Secrets(err.Error())
-	ui.Column().Style(style.Margin(6, 0, 0, 0), style.Padding(8, 10), style.Gap(4), style.Radius(widgets.RadiusMedium), style.Background(widgets.TintNotice(style.Palette.Danger))).Children(func() {
+	widgets.Callout(widgets.CalloutDanger, func() {
 		if hint != "" {
-			ui.Text(hint).Style(style.FontSize(widgets.TextSmall), style.FontWeight(600))
+			ui.Text(hint).Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(600))
 		}
-		ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor())).Selectable()
+		ui.Text(text).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor())).Selectable()
 		failureButtons(f, text)
-	})
+	}).Style(style.Margin(6, 0, 0, 0))
 }
 
 // failureButtons are Show Field and Copy, of a failure whose text is
@@ -127,14 +127,14 @@ func failureButtons(f *connForm, text string) {
 // than the form's, with the change one click away.
 func mismatchBlock(f *connForm) {
 	s := f.testServer
-	ui.Column().Style(style.Margin(6, 0, 0, 0), style.Padding(8, 10), style.Gap(6), style.Radius(widgets.RadiusMedium), style.Background(widgets.TintNotice(style.Palette.Warning))).Children(func() {
-		ui.Text("It is " + s.label() + ", not " + f.engine + ".").Style(style.FontSize(widgets.TextSmall))
+	widgets.Callout(widgets.CalloutWarning, func() {
+		ui.Text("It is " + s.label() + ", not " + f.engine + ".").Style(widgets.FontSize(widgets.TextSmall))
 		ui.Row().Children(func() {
 			widgets.StatusButton("Use " + s.engine.Label()).OnClick(func() {
 				useServerEngine(f)
 			})
 		})
-	})
+	}).Style(style.Margin(6, 0, 0, 0))
 }
 
 // useServerEngine sets the form to the engine the test found.
@@ -193,7 +193,7 @@ func routeResult(f *connForm, q *connectFlow, cfg *db.Config) {
 			}
 			ui.Icon(icon).Style(style.FontSize(widgets.IconMedium), style.TextColor(iconCol))
 		}
-		ui.Text(text).Style(style.FontSize(widgets.TextSmall), style.TextColor(col), style.Shrink(1)).Tooltip(text)
+		ui.Text(text).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(col), style.Shrink(1)).Tooltip(text)
 	})
 }
 
@@ -269,9 +269,9 @@ func (f *connForm) navigatorCard(cfg *db.Config) {
 	unchosen := f.environmentUnchosen(cfg)
 	card := ui.Column().Style(style.Radius(widgets.RadiusMedium), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Background(style.Palette.Background), style.Overflow(style.Clip))
 	card.Children(func() {
-		band := ui.Box().Style(style.Width(style.Fill), style.Height(3), style.NoShrink(true))
-		if !unchosen {
-			band.Style(style.Background(widgets.EnvColor(cfg)))
+		stripe := widgets.EnvStripe(func() *db.Config { return cfg })
+		if unchosen {
+			stripe.Style(ui.LiveOpacity(float32(0)))
 		}
 		ui.Column().Style(style.Padding(10, 12), style.Gap(4)).Children(func() {
 			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
@@ -280,7 +280,7 @@ func (f *connForm) navigatorCard(cfg *db.Config) {
 				} else {
 					widgets.EngineBadge(cfg.Engine, true)
 				}
-				name := ui.Text(cmp.Or(cfg.Name, "New connection")).Style(style.FontWeight(600), style.SingleLine(true), style.Shrink(1)).Tooltip(cfg.Name)
+				name := ui.Text(cmp.Or(cfg.Name, "New connection")).Style(style.FontWeight(600), style.SingleLine(true), style.Shrink(1)).TooltipTruncated()
 				if strings.TrimSpace(f.cfg.Name) == "" {
 					name.Style(style.FontWeight(400), style.TextColor(widgets.MutedColor()))
 				}
@@ -300,7 +300,7 @@ func (f *connForm) navigatorCard(cfg *db.Config) {
 			if f.project == nil && f.saveIn != "" {
 				line += " · " + filepath.Base(strings.TrimSpace(f.saveIn))
 			}
-			ui.Text(line).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.PaddingStart(34))
+			ui.Text(line).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.PaddingStart(34))
 		})
 	})
 }
@@ -332,8 +332,8 @@ func shownAgreement(route []routeHop, q *connectFlow) ([][]agreementRow, []agree
 // agreementSays says who set q's route and what agreeing sends along it.
 func agreementSays(f *connForm, q *connectFlow) {
 	verb := map[bool]string{true: "Testing", false: "Connecting"}[q == f.question]
-	ui.Text(q.project+"’s project file set this route.").Style(style.FontSize(widgets.TextSmall), style.FontWeight(600))
-	ui.Text(verb + " sends your password along it.").Style(style.FontSize(widgets.TextSmall))
+	ui.Text(q.project+"’s project file set this route.").Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(600))
+	ui.Text(verb + " sends your password along it.").Style(widgets.FontSize(widgets.TextSmall))
 }
 
 // panelAsk is what q, the sheet's question, shows under the route's hop
@@ -396,12 +396,11 @@ func (f *connForm) panelAsk(a *App, q *connectFlow, states []hopShown, i int, fa
 // questionLine asks q, the sheet's question, in the line over its
 // buttons, where the route panel is not shown.
 func (f *connForm) questionLine(a *App, q *connectFlow) {
-	tone, icon := style.Palette.Accent, widgets.IconInfo
+	tone := style.Palette.Accent
 	if q.step == stepAgree {
-		tone, icon = style.Palette.Warning, widgets.IconAlert
+		tone = style.Palette.Warning
 	}
-	ui.Row().Style(style.NoShrink(true), style.Padding(10, widgets.DialogPad), style.Gap(8), style.Align(style.Start), style.Background(widgets.TintNotice(tone))).Children(func() {
-		ui.Icon(icon).Style(style.TextColor(tone), style.FontSize(widgets.IconMedium), style.Margin(2, 0, 0, 0))
+	widgets.NoticeBar(tone, func() {
 		ui.Column().Style(style.Gap(4), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
 			switch q.step {
 			case stepPassword:
@@ -417,7 +416,7 @@ func (f *connForm) questionLine(a *App, q *connectFlow) {
 				a.panelPrompt(q)
 			case stepHostKey:
 				ui.Text("First time connecting to " + q.host + ". Compare its key:").Style(style.FontWeight(600))
-				ui.Text(q.fingerprint).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall)).Selectable()
+				ui.Text(q.fingerprint).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall)).Selectable()
 				unrecorded(f)
 			case stepAgree:
 				agreementSays(f, q)
@@ -483,6 +482,6 @@ func (a *App) panelPrompt(q *connectFlow) {
 // the trust while the form has no project yet.
 func unrecorded(f *connForm) {
 	if f.project == nil {
-		ui.Text("No project yet: this is not recorded in an audit log.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+		ui.Text("No project yet: this is not recorded in an audit log.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 	}
 }

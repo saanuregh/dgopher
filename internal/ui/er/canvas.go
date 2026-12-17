@@ -196,7 +196,13 @@ func (e *Tab) box(a Host, t *erTable) {
 		s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border),
 		s.Overflow(s.Clip),
-		s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: s.RGBA(0, 0, 0, 0.2)}, s.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: s.RGBA(0, 0, 0, 0.12)}),
+		s.Dynamic(func() s.Attr {
+			_ = e.posVer.Get()
+			if e.dragged == t {
+				return widgets.ShadowPopover
+			}
+			return widgets.ShadowCard
+		}),
 	).Label("Table " + t.obj.Name)
 
 	box.ContextMenu(func(m *ui.Menu) { e.tableMenu(m, t) })
@@ -207,8 +213,9 @@ func (e *Tab) box(a Host, t *erTable) {
 		header := ui.Row().Focusable().Label("Table " + t.obj.Name + ": ↵ opens its data, the arrows move it")
 		header.Style(
 			s.Height(erHeaderH),
-			s.Padding(0, 10),
+			s.Padding(widgets.PadBarY, widgets.PadBarX),
 			s.Gap(6),
+			s.Align(s.Center),
 			s.Background(func() s.Color {
 				if focused || header.Focused() {
 					return widgets.TintStrong(s.Palette.Accent)
@@ -282,15 +289,15 @@ func (e *Tab) box(a Host, t *erTable) {
 			if t.schema != e.schema {
 				name = t.schema + "." + name
 			}
-			ui.Text(name).Style(s.FontWeight(s.Bold), s.FontSize(widgets.TextBody), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+			ui.Text(name).Style(s.FontWeight(s.Bold), widgets.FontSize(widgets.TextBody), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 		})
 		ui.Column().Style(s.Padding(4, 0, 4, 0)).Children(func() {
 			if t.unreadable != "" {
-				ui.Text("Its columns could not be read").Style(s.FontSize(widgets.TextMeta), s.TextColor(s.Palette.Warning), s.Height(erRowH), s.Padding(3, 10), s.SingleLine(true)).Tooltip(t.unreadable)
+				ui.Text("Its columns could not be read").Style(widgets.FontSize(widgets.TextMeta), s.TextColor(s.Palette.Warning), s.Height(erRowH), s.Padding(3, 10), s.SingleLine(true)).Tooltip(t.unreadable)
 			}
 			for i, col := range t.cols {
 				if i == erMaxCols {
-					ui.Textf("+ %d more", len(t.cols)-erMaxCols).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Height(erRowH), s.Padding(3, 10))
+					ui.Textf("+ %d more", len(t.cols)-erMaxCols).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Height(erRowH), s.Padding(3, 10))
 					break
 				}
 				row := ui.Row().Style(s.Height(erRowH), s.Padding(0, 10), s.Gap(6))
@@ -299,26 +306,34 @@ func (e *Tab) box(a Host, t *erTable) {
 				if i%2 == 1 {
 					row.Style(s.Background(s.Palette.Surface))
 				}
-				if e.editable() == "" {
-					row.Style(s.Cursor(s.CursorPointer)).Tooltip("Drag onto another table to refer to it")
-				}
+				row.Style(s.Dynamic(func() s.Attr {
+					if e.trackEditable() == "" {
+						return s.Cursor(s.CursorPointer)
+					}
+					return s.Of()
+				})).Tooltip(func() string {
+					if e.trackEditable() == "" {
+						return "Drag onto another table to refer to it"
+					}
+					return ""
+				})
 				e.dragColumn(t, col.Name, row)
 				row.Children(func() {
 					switch {
 					case col.PrimaryKey:
 						ui.Icon(widgets.IconKey).Style(s.FontSize(widgets.IconSmall), s.TextColor(s.Palette.Warning), s.Width(12))
 					case isFKColumn(t, col.Name):
-						ui.Text("→").Style(s.FontSize(widgets.TextMeta), s.TextColor(s.Palette.Accent), s.Width(12))
+						ui.Text("→").Style(widgets.FontSize(widgets.TextMeta), s.TextColor(s.Palette.Accent), s.Width(12))
 					default:
 						ui.Box().Style(s.Width(12))
 					}
-					ui.Text(col.Name).Style(s.FontSize(widgets.TextSmall), s.SingleLine(true), s.Grow(1), s.Shrink(1))
-					ui.Text(db.ShortType(col.Type)).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.MaxWidth(130))
+					ui.Text(col.Name).Style(widgets.FontSize(widgets.TextSmall), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+					ui.Text(db.ShortType(col.Type)).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.MaxWidth(130))
 					// The exception named, not the rule, after the type as
 					// DDL writes it: most columns hold no NULL, which a
 					// weight on each would only repeat.
 					if col.Nullable && !col.PrimaryKey {
-						ui.Text("NULL").Style(s.FontSize(widgets.TextMeta), s.TextColor(func() s.Color { return c.Theme().TextMuted.Alpha(0.7) }), s.SingleLine(true), s.NoShrink(true))
+						ui.Text("NULL").Style(widgets.FontSize(widgets.TextMeta), s.TextColor(func() s.Color { return c.Theme().TextMuted.Alpha(0.7) }), s.SingleLine(true), s.NoShrink(true))
 					}
 				})
 			}

@@ -77,7 +77,7 @@ func (t *pendingTxTab) View() {
 		t.follow()
 	}, nil)
 
-	root := ui.Column().Style(style.Grow(1)).Focusable().FocusRing(false).AutoFocus().Label("Pending transactions")
+	root := ui.Column().Style(widgets.FlexFill).Focusable().FocusRing(false).AutoFocus().Label("Pending transactions")
 	t.keys(root)
 	root.Children(func() {
 		t.toolbar()
@@ -85,10 +85,7 @@ func (t *pendingTxTab) View() {
 			t.rowsVer.Get()
 			return len(t.rows) == 0
 		}, func() {
-			ui.Column().Style(style.Grow(1), style.Justify(style.Center), style.Align(style.Center), style.Gap(4)).Children(func() {
-				ui.Text("No open transactions").Style(style.FontWeight(600))
-				ui.Text("A transaction you open in any tab shows here.").Style(style.TextColor(widgets.MutedColor()))
-			})
+			widgets.EmptyState(nil, "No open transactions", "A transaction you open in any tab shows here.", nil)
 			t.statusLine()
 		}, func() {
 			t.header()
@@ -150,13 +147,13 @@ func (t *pendingTxTab) toolbar() {
 	widgets.Bar("Pending transactions", func() {
 		widgets.OnClickTip(
 			t.keyButton("commit", "Commit", count, "c"),
-			keymap.Hint("Commit the chosen transactions", keymap.Commit),
+			keymap.HintFn("Commit the chosen transactions", keymap.Commit),
 			func() string { return t.endWhy(true) },
 			func() { t.end(true) },
 		)
 		widgets.OnClickTip(
 			t.keyButton("roll-back", "Roll Back", count, "r"),
-			keymap.Hint("Roll back the chosen transactions", keymap.Rollback),
+			keymap.HintFn("Roll back the chosen transactions", keymap.Rollback),
 			func() string { return t.endWhy(false) },
 			func() { t.end(false) },
 		)
@@ -186,7 +183,7 @@ func (t *pendingTxTab) keyButton(key, label string, count func() int, keys strin
 			if count != nil {
 				ui.Text(func() string { return strconv.Itoa(count()) }).Style(style.Width(14), style.FontFeatures("tnum"))
 			}
-			ui.Text(keys).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
+			ui.Text(keys).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
 		})
 	})
 	return b
@@ -195,7 +192,7 @@ func (t *pendingTxTab) keyButton(key, label string, count func() int, keys strin
 func (t *pendingTxTab) header() {
 	c := ui.Current()
 	cell := func(s string, w float32, end bool) {
-		attrs := []style.Attr{style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true)}
+		attrs := []style.Attr{widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true)}
 		if w > 0 {
 			attrs = append(attrs, style.Width(w), style.Shrink(0))
 		} else {
@@ -206,7 +203,7 @@ func (t *pendingTxTab) header() {
 		}
 		ui.Text(s).Style(attrs...)
 	}
-	ui.Row().Style(style.Gap(8), style.Padding(3, 8, 3, 11), style.Background(func() style.Color {
+	ui.Row().Style(style.Gap(8), style.Padding(3, 8, 3, 11), style.NoShrink(true), style.Background(func() style.Color {
 		return widgets.PaletteFor(c).GridHeader
 	})).Children(func() {
 		cell("Env", pendingEnvWidth, false)
@@ -322,44 +319,16 @@ func numeric[V ui.StringValue, C style.ColorValue](s V, w float32, ink C) {
 
 // envShort is the short name of a connection's environment, in its
 // colors: production and staging solid.
-func envShort[V widgets.BoolValue](cfg *db.Config, dim V) {
-	c := ui.Current()
-	isDim := func() bool {
-		switch x := any(dim).(type) {
-		case bool:
-			return x
-		case func() bool:
-			return x()
-		case *ui.Signal[bool]:
-			return x.Get()
-		case *ui.Memo[bool]:
-			return x.Get()
-		}
-		return false
-	}
-	label := map[db.Environment]string{db.Production: "PROD", db.Staging: "STAGING"}[cfg.Env]
-	if label == "" {
-		label = "DEV"
-	}
-	col := widgets.SafetyColor(cfg)
-	ui.Text(label).Style(
-		style.FontSize(widgets.TextMeta), style.FontWeight(style.Bold),
-		style.TextColor(func() style.Color {
-			_, ink := widgets.EnvironmentLabel(cfg.Env, col, c.Theme().Background)
-			return ink
-		}),
-		style.Background(func() style.Color {
-			fill, _ := widgets.EnvironmentLabel(cfg.Env, col, c.Theme().Background)
-			return fill
-		}),
-		style.Padding(0, 5), style.Radius(widgets.RadiusSmall), style.SingleLine(true),
-		ui.LiveOpacity(func() float32 {
-			if isDim() {
+func envShort(cfg *db.Config, dim func() bool) {
+	b := widgets.EnvBadge(func() *db.Config { return cfg }, widgets.EnvBadgeCompact)
+	if dim != nil {
+		b.Style(ui.LiveOpacity(func() float32 {
+			if dim() {
 				return 0.5
 			}
 			return 1
-		}),
-	).Tooltip(cfg.Env.Label())
+		}))
+	}
 }
 
 // stateOf says how the row's transaction stands, blank when healthy, in
@@ -405,11 +374,11 @@ func (t *pendingTxTab) statementsPane() {
 		cfg := &r.h.Connection().Config
 		d := db.LexDialect(cfg.Engine)
 		ui.Row().Style(
-			style.Gap(4), style.Padding(widgets.PadStatusY, widgets.PadStatusX),
+			style.Gap(4), style.Padding(widgets.PadStatusY, widgets.PadStatusX), style.NoShrink(true),
 			style.Background(func() style.Color { return widgets.PaletteFor(c).GridHeader }),
 			style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0),
 		).Children(func() {
-			ui.Text(r.h.Title).Style(style.FontSize(widgets.TextSmall), style.FontWeight(600), style.SingleLine(true))
+			ui.Text(r.h.Title).Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(600), style.SingleLine(true))
 			ui.Text(func() string {
 				t.tickVer.Get()
 				ran, earlier := r.statements()
@@ -424,7 +393,7 @@ func (t *pendingTxTab) statementsPane() {
 					meta += " · since " + since.Format("15:04:05")
 				}
 				return meta
-			}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
+			}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
 		})
 		ui.Show(func() bool {
 			t.tickVer.Get()
@@ -432,7 +401,7 @@ func (t *pendingTxTab) statementsPane() {
 			return len(ran) == 0 && earlier == 0
 		}, func() {
 			ui.Text("No statements kept: it began before this tab could see them, or in a way it does not log.").
-				Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(6, 8))
+				Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(6, 8))
 			ui.Spacer()
 		}, func() {
 			items := func() []pendingStmtItem {
@@ -455,7 +424,7 @@ func (t *pendingTxTab) statementsPane() {
 			ui.List(items, func(it pendingStmtItem) int { return it.key }, func(it pendingStmtItem, _ ui.ListRow) {
 				if it.key < 0 {
 					ui.Textf("+%s earlier", settings.GroupDigits(strconv.Itoa(it.earlier))).
-						Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(2, 8, 2, 112))
+						Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(2, 8, 2, 112))
 					return
 				}
 				statementLine(it.stmt, it.num, d)
@@ -469,7 +438,7 @@ func (t *pendingTxTab) statementsPane() {
 // duration.
 func statementLine(s connection.TxStatement, n int, d sqltext.Dialect) {
 	mono := func(txt string, attrs ...style.Attr) ui.Element {
-		base := []style.Attr{style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.SingleLine(true)}
+		base := []style.Attr{style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.SingleLine(true)}
 		return ui.Text(txt).Style(append(base, attrs...)...)
 	}
 	ui.Row().Style(style.Gap(8), style.Padding(1, 8), style.Align(style.Center)).Children(func() {
@@ -482,10 +451,10 @@ func statementLine(s connection.TxStatement, n int, d sqltext.Dialect) {
 		if s.Control {
 			mono(widgets.OneLine(s.SQL, 400), style.TextColor(widgets.MutedColor()), style.Grow(1), style.Shrink(1), style.MinWidth(0))
 		} else {
-			widgets.SQLLine(s.SQL, d, 400).Style(style.FontSize(widgets.TextSmall), style.SingleLine(true), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Tooltip(s.SQL)
+			widgets.SQLLine(s.SQL, d, 400).Style(widgets.FontSize(widgets.TextSmall), style.SingleLine(true), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Tooltip(s.SQL)
 		}
 		if s.Tab != "" {
-			ui.Text(s.Tab).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.Padding(0, 4), style.Radius(widgets.RadiusSmall), style.BorderWidth(1), style.BorderColor(style.Palette.
+			ui.Text(s.Tab).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.Padding(0, 4), style.Radius(widgets.RadiusSmall), style.BorderWidth(1), style.BorderColor(style.Palette.
 				Border), style.SingleLine(true), style.NoShrink(true)).Tooltip("Ran in " + s.Tab + ", inside this transaction")
 		}
 		rowAttrs := []style.Attr{style.Width(110), style.Shrink(0), style.TextAlign(style.End)}
@@ -508,7 +477,7 @@ func statementLine(s connection.TxStatement, n int, d sqltext.Dialect) {
 }
 
 func (t *pendingTxTab) statusLine() {
-	ui.Row().Style(style.Gap(8), style.Padding(widgets.PadStatusY, widgets.PadStatusX), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+	ui.Row().Style(style.Gap(8), style.Padding(widgets.PadStatusY, widgets.PadStatusX), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 		ui.Text(func() string {
 			t.rowsVer.Get()
 			t.tickVer.Get()
@@ -523,13 +492,13 @@ func (t *pendingTxTab) statusLine() {
 				left += fmt.Sprintf(" · %d chosen", n)
 			}
 			return left
-		}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+		}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		ui.Spacer()
 		ui.DynamicOn(t.outcome.Get, func(out string) {
 			if out == "" {
 				return
 			}
-			ui.Text(widgets.FirstLine(out)).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).
+			ui.Text(widgets.FirstLine(out)).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).
 				Tooltip(func() string { return cmp.Or(t.outcomeDetail.Get(), t.outcome.Get()) })
 		})
 	})
@@ -552,7 +521,37 @@ func (t *pendingTxTab) askView(ask *pendingCommitAsk, root ui.Element) {
 			title = "Commit 1 transaction on production?"
 		}
 	}
-	widgets.Modal(ask.open, widgets.DialogSmall, func() {
+	bandCfg := func() *db.Config {
+		var first *connection.Conn
+		var maxEnv db.Environment
+		seen := map[*connection.Conn]bool{}
+		for _, r := range ask.rows {
+			cn := r.h.Connection()
+			if cn == nil {
+				continue
+			}
+			t.a.TrackConn(cn)
+			if first == nil {
+				first = cn
+				maxEnv = cn.Config.Env
+			}
+			seen[cn] = true
+			if envRisk(cn.Config.Env) > envRisk(maxEnv) {
+				maxEnv = cn.Config.Env
+			}
+		}
+		if first == nil {
+			return nil
+		}
+		if len(seen) == 1 {
+			return &first.Config
+		}
+		return &db.Config{
+			Name: fmt.Sprintf("%d connections", len(seen)),
+			Env:  maxEnv,
+		}
+	}
+	widgets.EnvModal(ask.open, bandCfg, widgets.DialogSmall, func() {
 		ui.Column().Style(style.Gap(12)).Children(func() {
 			widgets.DialogTitle(title)
 			ui.Column().Style(style.Gap(4)).Children(func() {
@@ -560,7 +559,7 @@ func (t *pendingTxTab) askView(ask *pendingCommitAsk, root ui.Element) {
 					r := r
 					cfg := &r.h.Connection().Config
 					ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-						ui.Row().Style(style.Width(pendingEnvWidth), style.NoShrink(true)).Children(func() { envShort(cfg, false) })
+						ui.Row().Style(style.Width(pendingEnvWidth), style.NoShrink(true)).Children(func() { envShort(cfg, nil) })
 						ui.Text(func() string {
 							_, changed := r.counts()
 							return cfg.Name + " · " + r.h.Title() + " · " + widgets.GroupedCount(changed, "row") + " changed"
@@ -577,7 +576,7 @@ func (t *pendingTxTab) askView(ask *pendingCommitAsk, root ui.Element) {
 				commit.Children(func() {
 					ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 						ui.Textf("Commit %d", n)
-						ui.Text(keymap.First(keymap.ConfirmDialog)).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
+						ui.Text(keymap.FirstFn(keymap.ConfirmDialog)).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
 					})
 				})
 				widgets.OnConfirm(commit, func() {

@@ -28,6 +28,7 @@ const (
 // compareForm asks what a model is compared with: a schema of one of the
 // project's connections of its engine, or another of its models.
 type compareForm struct {
+	h         Host
 	open      *ui.Signal[bool]
 	with      *ui.Signal[int]
 	conns     []*connection.Conn
@@ -86,6 +87,7 @@ func newCompareForm(t *Tab) *compareForm {
 		with = withModel
 	}
 	return &compareForm{
+		h:         t.h,
 		open:      ui.NewSignal(true),
 		with:      ui.NewSignal(with),
 		conns:     conns,
@@ -115,11 +117,15 @@ func (f *compareForm) whyNotCompare() string {
 
 func (f *compareForm) chosenConn() *connection.Conn {
 	name := f.conn.Get()
-	i := slices.IndexFunc(f.conns, func(cn *connection.Conn) bool { return cn.Config.Name == name })
-	if i < 0 {
-		return nil
+	for _, cn := range f.conns {
+		if f.h != nil {
+			f.h.TrackConn(cn)
+		}
+		if cn.Config.Name == name {
+			return cn
+		}
 	}
-	return f.conns[i]
+	return nil
 }
 
 func (t *Tab) compareView(f *compareForm) {
@@ -127,7 +133,17 @@ func (t *Tab) compareView(f *compareForm) {
 		f.dismiss.AllowClose()
 		f.open.Set(false)
 	}
-	widgets.Modal(f.open, widgets.DialogSmall, func() {
+	targetCfg := func() *db.Config {
+		if f.with.Get() != withDatabase {
+			return nil
+		}
+		cn := f.chosenConn()
+		if cn == nil {
+			return nil
+		}
+		return &cn.Config
+	}
+	widgets.EnvModal(f.open, targetCfg, widgets.DialogSmall, func() {
 		muted := widgets.MutedColor()
 		ui.Column().Style(style.Gap(12)).Children(func() {
 			widgets.DialogTitle("Compare " + t.m.Name)
@@ -139,9 +155,17 @@ func (t *Tab) compareView(f *compareForm) {
 							ui.Text("The project has no " + t.m.Engine.Label() + " connection.").Style(style.TextColor(muted))
 							return
 						}
-						names := lists.Map(f.conns, func(cn *connection.Conn) string { return cn.Config.Name })
+						names := func() []string {
+							return lists.Map(f.conns, func(cn *connection.Conn) string {
+								t.h.TrackConn(cn)
+								return cn.Config.Name
+							})
+						}
 						ui.Field("Connection", func() {
-							ui.Select(f.conn, names).Label("Connection")
+							ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
+								ui.Select(f.conn, names).Label("Connection").Style(style.Grow(1), style.Shrink(1))
+								widgets.EnvBadgeForSafety(targetCfg)
+							})
 						})
 						if t.m.Engine.DatabasesNeedOwnConnection() {
 							ui.Field("Database", func() {
@@ -151,9 +175,6 @@ func (t *Tab) compareView(f *compareForm) {
 						ui.Field("Schema", func() {
 							ui.TextInput(f.schema).Placeholder(func() string {
 								cn := f.chosenConn()
-								if cn != nil {
-									t.h.TrackConn(cn)
-								}
 								return defaultSchema(t.m.Engine, cn)
 							}).Style(style.Font(widgets.MonoFont)).Label("Schema")
 						})
@@ -162,7 +183,7 @@ func (t *Tab) compareView(f *compareForm) {
 				ui.Show(func() bool { return f.with.Get() == withModel }, func() {
 					ui.Column().Style(style.Gap(8)).Children(func() {
 						if f.modelsErr != "" {
-							ui.Text(f.modelsErr).Style(style.TextColor(style.Palette.Danger)).Selectable()
+							widgets.FormError(f.modelsErr).Selectable()
 						}
 						if len(f.models) == 0 {
 							ui.Text("The project has no other " + t.m.Engine.Label() + " model.").Style(style.TextColor(muted))
@@ -176,11 +197,12 @@ func (t *Tab) compareView(f *compareForm) {
 				})
 			})
 			ui.Show(func() bool { return f.err.Get() != "" }, func() {
-				ui.Text(f.err).Style(style.TextColor(style.Palette.Danger)).Selectable()
+				widgets.FormError(f.err).Selectable()
 			})
 			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				widgets.DelayedSpinner(f.running, "Reading the schema", 14)
 				ui.Show(f.running, func() {
-					ui.Text("Reading the schema…").Style(style.FontSize(widgets.TextBody), style.TextColor(muted))
+					ui.Text("Reading the schema…").Style(style.TextColor(muted))
 				})
 				ui.Spacer()
 				ui.Button("Cancel").OnClick(closeForm)

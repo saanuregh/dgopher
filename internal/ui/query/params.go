@@ -54,14 +54,14 @@ func paramsView(f *paramForm) {
 	widgets.Modal(f.open, widgets.DialogMedium, func() {
 		ui.Column().Style(style.Gap(12)).Children(func() {
 			widgets.DialogTitle("Parameters")
-			ui.Text(":name values are sent apart from the SQL, as text, numbers or NULL; ${name} values are written into it. They are kept for this connection's editors: change them in the Parameters bar.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			ui.Text(":name values are sent apart from the SQL, as text, numbers or NULL; ${name} values are written into it. They are kept for this connection's editors: change them in the Parameters bar.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			ui.Form(func() {
 				for i := range f.fields {
 					fl := &f.fields[i]
 					ui.Field(fl.key, func() {
 						ui.Row().Style(style.Gap(6)).Children(func() {
 							in := ui.TextInput(fl.value).OnSubmit(f.submit)
-							in.Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody), style.Grow(1)).Label(fl.key)
+							in.Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), style.Grow(1)).Label(fl.key)
 							if i == 0 {
 								in.AutoFocus()
 							}
@@ -219,24 +219,26 @@ func (q *Tab) paramsBar(keys []string) {
 		}
 	})
 
-	ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(10), style.Wrap(true), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
-		ui.Text("Parameters").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+	ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(10), style.Wrap(true), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Text("Parameters").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		for i, k := range keys {
 			k, e := k, edits[i]
 			ui.Row().Key("param-"+k).Style(style.Gap(4), style.Align(style.Center)).Children(func() {
-				ui.Text(k).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
-				ui.TextInput(e.val).Placeholder("asked when run").OnChange(scheduleKeep).Style(style.Width(140), style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody)).Label("Value of " + k)
+				ui.Text(k).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				ui.TextInput(e.val).Placeholder("asked when run").OnChange(scheduleKeep).Style(style.Width(140), style.Font(widgets.MonoFont)).Label("Value of " + k)
 				if !strings.HasPrefix(k, "${") {
 					ui.Select(e.kind, params.Kinds).Style(style.Width(90)).Label("Send " + k + " as").
 						OnChange(scheduleKeep)
 				}
-				ui.Show(func() bool {
-					return params.Input{Value: e.val.Get(), Kind: e.kind.Get()} != blankParam
-				}, func() {
-					widgets.IconButton(widgets.IconX, "Forget the value of "+k).OnClick(func() {
-						e.val.Set(blankParam.Value)
-						e.kind.Set(blankParam.Kind)
-						scheduleKeep()
+				ui.Box().Style(style.Width(24), style.Height(24), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					ui.Show(func() bool {
+						return params.Input{Value: e.val.Get(), Kind: e.kind.Get()} != blankParam
+					}, func() {
+						widgets.IconButton(widgets.IconX, "Forget the value of "+k).OnClick(func() {
+							e.val.Set(blankParam.Value)
+							e.kind.Set(blankParam.Kind)
+							scheduleKeep()
+						})
 					})
 				})
 			})

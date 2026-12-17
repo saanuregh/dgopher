@@ -4,10 +4,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -392,3 +394,161 @@ func TestSaveStringGuardsDeleteAndTypeChange(t *testing.T) {
 type fakeError string
 
 func (e fakeError) Error() string { return string(e) }
+
+// Format JSON debounces PrettyValue behind a fast prefix/size guard and reuses
+// the cached pretty text on click with zero reparse; blank key/vector loaders
+// show DelayedSpinner after ShowAfter; Production shows compact EnvBadge,
+// RunsOn, EnvModal, and reactive TrackConn updates.
+func TestRedisDebouncedFormatAndLoaders(t *testing.T) {
+	t.Run("debounced format JSON reuses cache and skips non-JSON", func(t *testing.T) {
+		origPretty := prettyValue
+		calls := 0
+		prettyValue = func(s string) string {
+			calls++
+			return origPretty(s)
+		}
+		defer func() { prettyValue = origPretty }()
+
+		f := newFakeRedis(t, stringKey("doc", `{"a":1}`, -1))
+		_, tt, cn, r := openFake(t, f, db.Development)
+		if tt.HasExactText("DEV") || tt.HasExactText("PROD") {
+			t.Fatalf("development toolbar showed compact env badge: %q", tt.Texts())
+		}
+		r.open("doc")
+		testutil.WaitFor(t, tt, "loaded", func() bool { return !r.loadingKey.Peek() && r.info.Peek().Type == "string" })
+		tt.Frame()
+
+		// Before 150ms debounce: zero PrettyValue calls and no Format JSON button.
+		if calls != 0 {
+			t.Fatalf("PrettyValue ran synchronously on load: calls=%d", calls)
+		}
+		if tt.HasText("Format JSON") {
+			t.Fatalf("Format JSON shown before debounce")
+		}
+
+		// Rapid keystrokes reset the debounce without synchronous parsing.
+		r.editValue.Set(`{"a":2}`)
+		tt.Frame()
+		tt.Advance(80 * time.Millisecond)
+		tt.Frame()
+		r.editValue.Set(`{"a":3}`)
+		tt.Frame()
+		if calls != 0 {
+			t.Fatalf("PrettyValue ran during rapid edits: calls=%d", calls)
+		}
+
+		// After 150ms idle, PrettyValue runs once and caches the result.
+		tt.Advance(formatDebounce + 20*time.Millisecond)
+		tt.Frame()
+		if calls != 1 {
+			t.Fatalf("after debounce: calls=%d, want 1", calls)
+		}
+		if !tt.HasText("Format JSON") {
+			t.Fatalf("Format JSON did not appear after debounce: %q", tt.Texts())
+		}
+
+		// Clicking Format JSON reuses cached pretty text with zero reparse.
+		if err := tt.Click("Format JSON"); err != nil {
+			t.Fatalf("click Format JSON: %v", err)
+		}
+		tt.Frame()
+		wantPretty := "{\n  \"a\": 3\n}"
+		if got := r.editValue.Peek(); got != wantPretty {
+			t.Fatalf("formatted value = %q, want %q", got, wantPretty)
+		}
+		tt.Advance(formatDebounce + 20*time.Millisecond)
+		tt.Frame()
+		if calls != 1 {
+			t.Fatalf("Format JSON click reparsed: calls=%d, want 1", calls)
+		}
+
+		// Non-JSON text bypasses PrettyValue completely via prefix guard.
+		r.editValue.Set("plain text value")
+		tt.Frame()
+		tt.Advance(formatDebounce + 20*time.Millisecond)
+		tt.Frame()
+		if calls != 1 || tt.HasText("Format JSON") {
+			t.Fatalf("non-JSON triggered PrettyValue or button: calls=%d texts=%q", calls, tt.Texts())
+		}
+
+		// Flipping ReadOnly reactively hides write controls via TrackConn.
+		cn.Config.ReadOnly = true
+		cn.OnChange()
+		tt.Frame()
+		if _, ok := tt.AccessNamed("Rename"); ok {
+			t.Fatalf("Rename still shown after ReadOnly=true")
+		}
+		if tt.HasText("Set TTL") {
+			t.Fatalf("Set TTL still shown after ReadOnly=true")
+		}
+	})
+
+	t.Run("delayed spinners, Production badge, RunsOn, and EnvModal", func(t *testing.T) {
+		f := newFakeRedis(t, stringKey("k", "v", -1))
+		_, tt, _, r := openFake(t, f, db.Production)
+		tt.Frame()
+
+		if !tt.HasExactText("PROD") {
+			t.Fatalf("Production toolbar missing compact PROD badge: %q", tt.Texts())
+		}
+		if _, ok := tt.AccessNamed("Runs on Cache, Production"); !ok {
+			t.Fatalf("console missing RunsOn Production badge: %q", tt.Texts())
+		}
+
+		// Empty key value panel uses EmptyState before selection.
+		if !tt.HasText("Choose a key") {
+			t.Fatalf("missing empty state: %q", tt.Texts())
+		}
+
+		// Blank key loading state shows DelayedSpinner only after ShowAfter.
+		r.selected.Set("slow")
+		r.info.Set(db.KeyInfo{})
+		r.loadingKey.Set(true)
+		tt.Frame()
+		if _, ok := tt.AccessNamed("Loading key"); ok {
+			t.Fatal("key loading spinner appeared before ShowAfter")
+		}
+		tt.Advance(widgets.ShowAfter + 50*time.Millisecond)
+		tt.Frame()
+		if _, ok := tt.AccessNamed("Loading key"); !ok {
+			t.Fatal("key loading spinner did not appear after ShowAfter")
+		}
+		r.loadingKey.Set(false)
+
+		// New Key and Bulk modals show EnvBand on Production.
+		r.newKey.Set(newNewKeyForm())
+		tt.Frame()
+		if !tt.HasText("Cache · Production") {
+			t.Fatalf("New Key modal missing EnvBand: %q", tt.Texts())
+		}
+		r.newKey.Set(nil)
+		tt.Frame()
+
+		r.openBulk(bulkDelete)
+		tt.Frame()
+		if !tt.HasText("Cache · Production") {
+			t.Fatalf("Bulk delete modal missing EnvBand: %q", tt.Texts())
+		}
+		r.bulk.Set(nil)
+		tt.Frame()
+
+		// Vector detail loading state shows DelayedSpinner only after ShowAfter.
+		r.selected.Set("vecs")
+		r.info.Set(db.KeyInfo{Type: "vectorset", Length: 1})
+		r.fields.Set([]db.Field{{Name: "item1", Value: `{"a":1}`}})
+		r.vector.element.Set("item1")
+		r.vector.loading.Set(true)
+		r.fieldRow.Set(0)
+		tt.Frame()
+		if _, ok := tt.AccessNamed("Loading vector"); ok {
+			t.Fatal("vector loading spinner appeared before ShowAfter")
+		}
+		tt.Advance(widgets.ShowAfter + 50*time.Millisecond)
+		tt.Frame()
+		if _, ok := tt.AccessNamed("Loading vector"); !ok {
+			t.Fatal("vector loading spinner did not appear after ShowAfter")
+		}
+		r.vector.loading.Set(false)
+		tt.Frame()
+	})
+}

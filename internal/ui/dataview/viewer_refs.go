@@ -70,6 +70,7 @@ func (v *Viewer) cellMenu(m *ui.Menu, row, col int) {
 			m.Item("No foreign keys from or to this cell").Disabled(true)
 		}
 	})
+	v.a.TrackConn(v.source.Conn)
 	if v.source.Table.Kind == db.KindTable && !v.source.Conn.Config.ReadOnly {
 		m.Submenu("Logical Structure", func(m *ui.Menu) {
 			m.Item("Virtual Key…").OnClick(func() {

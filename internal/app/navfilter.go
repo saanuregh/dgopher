@@ -368,7 +368,7 @@ func (a *App) navNoMatch() {
 				a.TrackConn(cn)
 			}
 			return a.navUnsearched()
-		}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.TextAlign(style.Center))
+		}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.TextAlign(style.Center))
 		ui.Row().Style(style.Gap(8), style.Margin(6, 0, 0, 0)).Children(func() {
 			ui.Button("Clear Filter").OnClick(func() {
 				a.nav.filter.Set("")

@@ -24,6 +24,17 @@ func (v *Viewer) View() {
 	c := ui.Current()
 	a := v.a
 
+	// Self-subscribe to live settings and connection config changes (including
+	// changes that happened while this view was unmounted in a background tab).
+	host.OnSettingsChange(a, &v.syncedSettings, v.SyncSettings)
+	ui.Watch(func() uint64 { return a.TrackConn(v.source.Conn) }, func(ver, _ uint64) {
+		if ver == v.syncedConn {
+			return
+		}
+		v.syncedConn = ver
+		v.bump()
+	})
+
 	keymap.OnWhen(keymap.Apply, v.keysActive, func() {
 		v.Review(nil)
 	})
@@ -71,11 +82,16 @@ func (v *Viewer) View() {
 	}
 
 	v.toolbar()
-	ui.Dynamic(func() {
+	type builderKey struct {
+		b       *filterBuilder
+		hasCols bool
+	}
+	ui.DynamicOn(func() builderKey {
 		v.ver.Get()
-		b := v.builder.Get()
-		if b != nil && v.source.Reads && len(v.src.Cols) > 0 {
-			v.builderView(b)
+		return builderKey{b: v.builder.Get(), hasCols: v.source.Reads && len(v.src.Cols) > 0}
+	}, func(k builderKey) {
+		if k.b != nil && k.hasCols {
+			v.builderView(k.b)
 		}
 	})
 	if v.source.Bars != nil {
@@ -161,7 +177,7 @@ func (v *Viewer) toolbar() {
 	a := v.a
 	var whereIn, quick *ui.TextInputElement
 
-	ui.Row().Style(style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+	ui.Row().Style(style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 		if v.source.Lead != nil {
 			v.source.Lead()
 		}
@@ -175,7 +191,10 @@ func (v *Viewer) toolbar() {
 			v.presentationButtons()
 			divider()
 			widgets.IconButton(widgets.IconDownload, "Export…").
-				Tooltip(widgets.KeyLabel(keymap.Hint("Export the rows", keymap.Export))).
+				Tooltip(func() string {
+					keymap.Version()
+					return widgets.KeyLabel(keymap.Hint("Export the rows", keymap.Export))
+				}).
 				OnClick(func() { OpenExport(a, v.exportSource()) })
 			widgets.IconButton(widgets.IconCompare, "Compare").
 				Tooltip("Compare these rows with another result's or another table's").
@@ -183,7 +202,7 @@ func (v *Viewer) toolbar() {
 			divider()
 			// The panels open at the right: their switch is there too.
 			widgets.ToggleIconButton(widgets.IconSidebar, "Value Panel", v.grid.ShowValue).
-				Tooltip(keymap.Hint("Show the chosen value, and more of the rows, in a panel at the right", keymap.ValuePanel)).
+				Tooltip(keymap.HintFn("Show the chosen value, and more of the rows, in a panel at the right", keymap.ValuePanel)).
 				OnClick(func() { v.grid.ShowValue.Set(!v.grid.ShowValue.Peek()) })
 		}).Style(style.Grow(1), style.BorderWidth(0, 0, 0, 0))
 		if v.source.Trail != nil {
@@ -220,14 +239,17 @@ func (v *Viewer) toolbar() {
 // input element when filtering on the server is enabled.
 func (v *Viewer) whereBox() *ui.TextInputElement {
 	c := ui.Current()
-	refreshTip := keymap.Hint("Read the rows again", keymap.Discard)
+	refreshMsg := "Read the rows again"
 	if !v.source.Reads {
-		refreshTip = keymap.Hint("Run the statement again, once confirmed", keymap.Discard)
+		refreshMsg = "Run the statement again, once confirmed"
 	}
 	// Refresh reads the rows again under the WHERE: it ends its box.
 	refresh := func() {
 		widgets.IconButton(widgets.IconRefresh, "Refresh").
-			Tooltip(widgets.KeyLabel(refreshTip)).
+			Tooltip(func() string {
+				keymap.Version()
+				return widgets.KeyLabel(keymap.Hint(refreshMsg, keymap.Discard))
+			}).
 			OnClick(v.RequestReload)
 	}
 
@@ -248,7 +270,7 @@ func (v *Viewer) whereBox() *ui.TextInputElement {
 			// Faint while there is no filter, so that an empty box does
 			// not read as one applied.
 			ui.Text("WHERE").Style(
-				style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody),
+				style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody),
 				style.TextColor(func() style.Color {
 					v.ver.Get()
 					kw := widgets.PaletteFor(c).Syntax[sqltext.Keyword].Alpha(0.4)
@@ -263,12 +285,12 @@ func (v *Viewer) whereBox() *ui.TextInputElement {
 		cb := ui.ComboboxBase(v.whereIn)
 		in = cb.Input
 		in.Placeholder(placeholder).Label("Filter").Style(
-			style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody),
+			style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody),
 			style.Grow(1), style.Padding(4, 2),
 		)
 		keymap.InterceptPending(in.Element)
 		if !v.source.Reads {
-			in.Disabled(true).Tooltip(writesNotReread)
+			in.ReadOnly(true).Tooltip(writesNotReread).Style(style.TextColor(widgets.MutedColor()), ui.LiveOpacity(0.75))
 			refresh()
 			return
 		}
@@ -297,7 +319,7 @@ func (v *Viewer) whereBox() *ui.TextInputElement {
 							in.SetTextSelection(caretAfter, caretAfter)
 						})
 						item.Children(func() {
-							ui.Text(sug).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody), style.SingleLine(true))
+							ui.Text(sug).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), style.SingleLine(true))
 						})
 					}
 				})

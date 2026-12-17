@@ -64,7 +64,7 @@ func (d *whatsNewDialog) view(_ *App) *ui.Signal[bool] {
 		panel.Style(s.MaxHeight(func() float32 { return min(680, size.Get().Height-60) })).Label("What's New in DGopher")
 		widgets.DialogHeader(func() {
 			widgets.DialogTitle("What's New in DGopher " + v).Style(s.Grow(1))
-			ui.Text("Esc to close").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+			ui.Text("Esc to close").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 		}).Style(s.Align(s.Baseline))
 		ui.ScrollView().Style(s.Shrink(1)).Children(func() {
 			widgets.DialogBody(func() {

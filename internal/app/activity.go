@@ -50,20 +50,22 @@ type activityTab struct {
 	metricsAt, beforeAt time.Time
 	// selID is the ID of the session chosen, which follows it across
 	// refreshes.
-	selID string
+	selID          string
+	syncedSettings uint64
 }
 
 func newActivityTab(a *App, cn *connection.Conn) *activityTab {
 	t := &activityTab{
-		a:       a,
-		conn:    cn,
-		page:    ui.NewSignal(0),
-		grid:    dataview.NewGrid(),
-		dataVer: ui.NewSignal[uint64](0),
-		err:     ui.NewSignal(""),
-		loading: ui.NewSignal(false),
-		auto:    ui.NewSignal(true),
-		pages:   cn.Config.Engine.ActivityPages(),
+		a:              a,
+		conn:           cn,
+		page:           ui.NewSignal(0),
+		grid:           dataview.NewGrid(),
+		dataVer:        ui.NewSignal[uint64](0),
+		err:            ui.NewSignal(""),
+		loading:        ui.NewSignal(false),
+		auto:           ui.NewSignal(true),
+		pages:          cn.Config.Engine.ActivityPages(),
+		syncedSettings: host.SettingsVersion(a),
 	}
 	t.refresh()
 	return t
@@ -289,12 +291,13 @@ func (t *activityTab) View() {
 		schedule()
 	})
 	ui.OnCleanup(stopAuto)
+	host.OnSettingsChange(t.a, &t.syncedSettings, t.SyncSettings)
 
-	ui.Column().Style(style.Grow(1)).Children(func() {
+	ui.Column().Style(widgets.FlexFill).Children(func() {
 		widgets.Bar("Server activity", func() {
 			if len(t.pages) > 1 {
 				names := lists.Map(t.pages, func(p db.ActivityPage) string { return p.Name })
-				ui.Segmented(t.page, names...).Label("Page").Style(style.FontSize(widgets.TextBody)).OnChange(func() {
+				ui.Segmented(t.page, names...).Label("Page").Style(widgets.FontSize(widgets.TextBody)).OnChange(func() {
 					t.showPage(t.page.Peek())
 				})
 			} else {
@@ -304,7 +307,7 @@ func (t *activityTab) View() {
 				ui.Text(func() string {
 					t.dataVer.Get()
 					return widgets.Count(len(t.src.Rows), "row")
-				}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			})
 			ui.Spacer()
 			ui.Show(func() bool { return t.pages[t.page.Get()].Live }, func() {
@@ -477,8 +480,8 @@ func tilesView(tiles [][2]string) {
 	ui.Row().Style(style.Padding(12), style.Gap(10), style.Wrap(true)).Children(func() {
 		for _, tl := range tiles {
 			ui.Column().Style(style.Width(170), style.Padding(10, 12), style.Gap(4), style.Radius(widgets.RadiusLarge), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Label(tl[0]).Children(func() {
-				ui.Text(tl[0]).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
-				ui.Text(tl[1]).Style(style.FontSize(widgets.TextHeading), style.FontWeight(style.Bold), style.SingleLine(true))
+				ui.Text(tl[0]).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
+				ui.Text(tl[1]).Style(widgets.FontSize(widgets.TextHeading), style.FontWeight(style.Bold), style.SingleLine(true))
 			})
 		}
 	})
@@ -487,7 +490,7 @@ func tilesView(tiles [][2]string) {
 // redisMetrics shows the figures of INFO that say how the server is.
 func (t *activityTab) redisMetrics() {
 	if t.conn.Config.Redis.Mode == db.RedisCluster {
-		ui.Text("These are the figures, and the clients, of one node of the cluster.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(12, 12, 0, 12))
+		ui.Text("These are the figures, and the clients, of one node of the cluster.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(12, 12, 0, 12))
 	}
 	tilesView([][2]string{
 		// As the connection identified it: Valkey's own, not the Redis it
@@ -509,7 +512,7 @@ func (t *activityTab) redisMetrics() {
 	}
 	sort.Strings(spaces)
 	if len(spaces) > 0 {
-		ui.Text(strings.Join(spaces, "\n")).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(0, 12, 8, 12))
+		ui.Text(strings.Join(spaces, "\n")).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(0, 12, 8, 12))
 	}
 }
 

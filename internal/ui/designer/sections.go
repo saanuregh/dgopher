@@ -34,11 +34,11 @@ func (d *Designer) columnsView() {
 	autoAllowed, keepsComments := ok && r.HasAutoNumbering(), !ok || r.HasComments()
 	gridFont := func() float32 {
 		d.a.TrackSettings()
-		return d.a.Settings().GridFontSize()
+		return widgets.ScaleDIP(c.Theme(), d.a.Settings().GridFontSize())
 	}
 	rowH := func() float32 {
 		d.a.TrackSettings()
-		return widgets.RowHeight(d.a.Settings().GridFontSize())
+		return widgets.RowHeight(widgets.ScaleDIP(c.Theme(), d.a.Settings().GridFontSize()))
 	}
 	// A cell of the grid: of text, sharing the width by weight, or of a
 	// fixed width; a line at its right, as the data grid's cells have.
@@ -57,7 +57,7 @@ func (d *Designer) columnsView() {
 	}
 	header := func(text string, weight, width float32) {
 		cell(weight, width, func() {
-			ui.Text(text).Style(s.FontSize(widgets.TextSmall), s.FontWeight(600), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Padding(0, 8))
+			ui.Text(text).Style(widgets.FontSize(widgets.TextSmall), s.FontWeight(600), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Padding(0, 8))
 		})
 	}
 	// Text typed in a cell: the grid's own look, no box of its own; the
@@ -106,29 +106,47 @@ func (d *Designer) columnsView() {
 					}
 				})
 				cell(3, 0, func() {
-					ui.Autocomplete(col.typ, types).Style(
+					typ := ui.Autocomplete(col.typ, types).Style(
 						s.Font(widgets.MonoFont), s.FontSize(gridFont), s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Padding(2, 8),
 						s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(s.Transparent), s.Radius(widgets.RadiusSmall),
 						s.Focused(s.BorderColor(s.Palette.Focus)),
-					).Label(func() string { return "Type of " + col.name.Get() }).Disabled(col.base.Generated)
+					).Label(func() string { return "Type of " + col.name.Get() })
+					if col.base.Generated {
+						typ.ReadOnly(true)
+						widgets.Unavailable(typ, "Generated column type cannot be changed")
+					}
 				})
 				cell(0, designTickWidth, func() {
-					ui.Checkbox(col.nullable, "").Label("Null").Disabled(func() bool { return col.primaryKey.Get() || col.base.Generated })
+					nullWhy := func() string {
+						return cmp.Or(
+							widgets.When(col.primaryKey.Get(), "Primary key columns cannot be NULL"),
+							widgets.When(col.base.Generated, "Generated column nullability is set by its expression"),
+						)
+					}
+					ui.Checkbox(col.nullable, "").Label("Null").
+						Disabled(func() bool { return nullWhy() != "" }).
+						Tooltip(nullWhy)
 				})
 				cell(3, 0, func() {
 					text(col.def, "none", func() string { return "Default of " + col.name.Get() }, true)
 				})
 				cell(0, designTickWidth, func() {
-					ui.Checkbox(col.primaryKey, "").Label("Primary key").Disabled(keyFixed).OnChange(func() {
+					pk := ui.Checkbox(col.primaryKey, "").Label("Primary key").Disabled(keyFixed).OnChange(func() {
 						if col.primaryKey.Peek() {
 							col.nullable.Set(false) // a key holds no NULL
 						}
 					})
+					if keyFixed {
+						pk.Tooltip(d.fixed())
+					}
 				})
 				if autoAllowed {
 					cell(0, designTickWidth, func() {
 						// Whether an existing column numbers its rows changes in SQL.
-						ui.Checkbox(col.autoInc, "").Label("Numbers its rows").Disabled(col.base.Was != "")
+						auto := ui.Checkbox(col.autoInc, "").Label("Numbers its rows").Disabled(col.base.Was != "")
+						if col.base.Was != "" {
+							auto.Tooltip("Auto-numbering cannot be changed on an existing column")
+						}
 					})
 				}
 				if keepsComments {
@@ -189,7 +207,7 @@ func droppedRow[T any](title string, was []T, kept func(T) bool, name func(T) st
 	})
 	ui.Show(func() bool { return len(dropped.Get()) > 0 }, func() {
 		ui.Row().Style(s.Gap(8), s.Padding(6, 0), s.Wrap(true)).Children(func() {
-			ui.Text(title+":").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+			ui.Text(title+":").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 			ui.For(dropped, func(it droppedItem[T]) int { return it.idx }, func(it droppedItem[T]) {
 				ui.Link("Restore "+name(it.row), "").OnClick(func() { restore(it.row) })
 			})
@@ -280,22 +298,22 @@ func actionLabel(action string) string {
 func (d *Designer) keysView() {
 	fixed := d.fixed()
 	if fixed != "" {
-		ui.Text(fixed).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+		ui.Text(fixed).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 	}
 	ui.For(d.fks, func(fk *fkRow) int { return fk.id }, func(fk *fkRow) {
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			if fk.base.Read {
 				ui.Text(fk.base.Name).Style(s.FontWeight(s.Bold), s.Font(widgets.MonoFont), s.SingleLine(true))
-				ui.Text(fk.base.Definition).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+				ui.Text(fk.base.Definition).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 			} else {
 				ui.TextInput(fk.name).Placeholder("name").Label("Foreign key name").Style(s.Font(widgets.MonoFont), s.Width(170))
 				ui.TokenField(fk.columns, d.columnNames).Label("Columns").Style(s.Width(180))
 				ui.Text("→").Style(s.TextColor(widgets.MutedColor()))
 				ui.Autocomplete(fk.refTable, d.tables).Placeholder("table").Label("Table it points at").Style(s.Font(widgets.MonoFont), s.Width(160))
 				ui.TokenField(fk.refColumns, func() []string { return d.columns(fk.refTable.Get()) }).Label("Columns it points at").Style(s.Width(160))
-				ui.Text("on delete").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+				ui.Text("on delete").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 				ui.Select(fk.onDelete, actionLabels).Label("On delete")
-				ui.Text("on update").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+				ui.Text("on update").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 				ui.Select(fk.onUpdate, actionLabels).Label("On update")
 			}
 			drop := func() string { return "Drop " + fk.name.Get() }
@@ -327,14 +345,14 @@ func (d *Designer) keysView() {
 func (d *Designer) checksView() {
 	fixed := d.fixed()
 	if fixed != "" {
-		ui.Text(fixed).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+		ui.Text(fixed).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 	}
 	ui.For(d.chks, func(ch *checkRow) int { return ch.id }, func(ch *checkRow) {
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 			if ch.base.Read {
 				name := cmp.Or(ch.base.Name, "unnamed")
 				ui.Text(name).Style(s.FontWeight(s.Bold), s.Font(widgets.MonoFont), s.SingleLine(true))
-				ui.Text(ch.base.Expression).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+				ui.Text(ch.base.Expression).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 			} else {
 				ui.TextInput(ch.name).Placeholder("name").Label("Check name").Style(s.Font(widgets.MonoFont), s.Width(200))
 				ui.TextInput(ch.expression).Placeholder("price > 0").Label("Check expression").Style(s.Font(widgets.MonoFont), s.Grow(1))

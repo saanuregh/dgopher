@@ -152,8 +152,9 @@ type Tab struct {
 	script        *editor.Editor
 	editorPercent *ui.Signal[float32]
 	// nb is the notebook view, nil for the script.
-	nb *notebook
-	ac completion
+	nb             *notebook
+	syncedSettings uint64
+	ac             completion
 	// snippet is the fields of a snippet being filled in, nil for none.
 	snippet *snippetSession
 
@@ -386,21 +387,22 @@ func (q *Tab) canTakeKeys(id string) bool {
 
 func New(a Host, cn *connection.Conn, database, name, text string) *Tab {
 	q := &Tab{
-		a:             a,
-		Conn:          cn,
-		Database:      database,
-		Name:          name,
-		editorPercent: ui.NewSignal(a.Layout().EditorPercent.Peek()),
-		runVer:        ui.NewSignal[uint64](0),
-		resultsVer:    ui.NewSignal[uint64](0),
-		fileVer:       ui.NewSignal[uint64](0),
-		envVer:        ui.NewSignal[uint64](0),
-		nbVer:         ui.NewSignal[uint64](0),
-		dockNarrow:    ui.NewSignal(false),
-		flashVer:      ui.NewSignal[uint64](0),
-		problemSig:    ui.NewSignal(problemState{}),
-		vimStatus:     ui.NewSignal(""),
-		resultSet:     &resultSet{},
+		a:              a,
+		Conn:           cn,
+		Database:       database,
+		Name:           name,
+		editorPercent:  ui.NewSignal(a.Layout().EditorPercent.Peek()),
+		runVer:         ui.NewSignal[uint64](0),
+		resultsVer:     ui.NewSignal[uint64](0),
+		fileVer:        ui.NewSignal[uint64](0),
+		envVer:         ui.NewSignal[uint64](0),
+		nbVer:          ui.NewSignal[uint64](0),
+		dockNarrow:     ui.NewSignal(false),
+		flashVer:       ui.NewSignal[uint64](0),
+		problemSig:     ui.NewSignal(problemState{}),
+		vimStatus:      ui.NewSignal(""),
+		resultSet:      &resultSet{},
+		syncedSettings: host.SettingsVersion(a),
 	}
 	q.chat.open = ui.NewSignal(false)
 	q.chat.inst = ui.NewSignal[*chat.Chat](nil)
@@ -520,8 +522,14 @@ func (q *Tab) Shown() {
 // mode, statement split rules, grid font/masking) to the tab, its editors,
 // and its result grids.
 func (q *Tab) SyncSettings() {
-	size := q.a.Settings().EditorFont
+	set := q.a.Settings()
+	size := set.EditorFont
+	split := SplitOptions(set)
 	q.script.SetFontSize(size)
+	if q.script.SplitOptions != split {
+		q.script.SplitOptions = split
+		q.script.Refresh()
+	}
 	syncResults := func(rs []*result) {
 		for _, r := range rs {
 			if r.view != nil {
@@ -534,6 +542,10 @@ func (q *Tab) SyncSettings() {
 		for _, cl := range q.nb.cells {
 			if cl.ed != nil {
 				cl.ed.SetFontSize(size)
+				if cl.ed.SplitOptions != split {
+					cl.ed.SplitOptions = split
+					cl.ed.Refresh()
+				}
 			}
 			if cl.set != nil {
 				syncResults(cl.set.results)

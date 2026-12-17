@@ -19,7 +19,7 @@ import (
 // the dashboard is edited, are kept.
 func (t *Tab) chartView(s *panelState, src *chart.Source) {
 	if len(src.Rows) == 0 {
-		ui.Text("No rows.").Style(style.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()), style.Padding(10))
+		ui.Text("No rows.").Style(widgets.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()), style.Padding(10))
 		return
 	}
 	ui.Show(t.editing, func() {
@@ -71,18 +71,18 @@ func tableView(src *chart.Source) {
 		v := src.Rows[row][col]
 		switch {
 		case v == nil:
-			ui.Text("NULL").Style(style.FontSize(widgets.TextBody), style.Italic(true), style.TextColor(nullColor), style.SingleLine(true))
+			ui.Text("NULL").Style(widgets.FontSize(widgets.TextBody), style.Italic(true), style.TextColor(nullColor), style.SingleLine(true))
 		case numeric[col] && db.IsNumeric(v):
 			text := db.Display(v)
 			if groupable(src.Cols[col].Name) {
 				text = settings.ReadableNumber(text)
 			}
-			ui.Text(text).Style(style.FontSize(widgets.TextBody), style.FontFeatures("tnum"), style.SingleLine(true))
+			ui.Text(text).Style(widgets.FontSize(widgets.TextBody), style.FontFeatures("tnum"), style.SingleLine(true))
 		default:
-			ui.Text(widgets.OneLine(db.Display(v), 200)).Style(style.FontSize(widgets.TextBody), style.SingleLine(true))
+			ui.Text(widgets.OneLine(db.Display(v), 200)).Style(widgets.FontSize(widgets.TextBody), style.SingleLine(true))
 		}
 	})
-	tb.Style(style.Grow(1), style.FontSize(widgets.TextSmall)).Label("Panel rows")
+	tb.Style(style.Grow(1), widgets.FontSize(widgets.TextSmall)).Label("Panel rows")
 	keymap.InterceptPending(tb.Rows.Element)
 }
 
@@ -117,7 +117,7 @@ func valueView(s *panelState) {
 				}
 				return formatSingleValue(src)
 			}).Style(
-				style.FontSize(widgets.TextDisplay),
+				widgets.FontSize(widgets.TextDisplay),
 				style.FontWeight(600),
 				style.LetterSpacing(-0.5),
 				style.FontFeatures("tnum"),
@@ -129,7 +129,7 @@ func valueView(s *panelState) {
 					return ""
 				}
 				return src.Cols[0].Name
-			}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		}, func() {
 			ui.Text("No rows.").Style(style.TextColor(widgets.MutedColor()))
 		})

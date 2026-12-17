@@ -221,13 +221,10 @@ func valueEditorView(a Host, e *valueEditor) {
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Row().Style(s.Gap(8), s.Align(s.Baseline), s.Grow(1)).Children(func() {
 					widgets.DialogTitle(e.src.Cols[e.col].Name)
-					ui.Text(e.info.Type).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+					ui.Text(e.info.Type).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 				})
-				ui.Dynamic(func() {
-					forms := e.forms.Get()
-					if len(forms) <= 1 {
-						return
-					}
+				ui.Show(func() bool { return len(e.forms.Get()) > 1 }, func() {
+					forms := e.forms.Peek()
 					ui.Segmented(e.formIdx, forms...).Label("Editor").OnChange(func() {
 						at := e.formIdx.Peek()
 						if at >= 0 && at < len(forms) {
@@ -261,7 +258,7 @@ func valueEditorView(a Host, e *valueEditor) {
 								ui.TimeInput(e.when).Label("Time").Disabled(!e.editable)
 							}
 						})
-						ui.Text(e.text).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor())).Selectable()
+						ui.Text(e.text).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor())).Selectable()
 					case formSwitch:
 						ui.Watch(e.truth.Get, func(next, _ int) {
 							e.text.Set(truthText(e.info.Engine, e.info.Type, next == 0))
@@ -355,7 +352,7 @@ const valueTreeLines = 2000
 func (e *valueEditor) treeView() {
 	e.tree.read(e.text.Peek(), 2)
 	if e.tree.node == nil {
-		ui.Text("Not JSON: " + e.tree.err.Error()).Style(s.TextColor(s.Palette.Danger))
+		widgets.FormError("Not JSON: " + e.tree.err.Error())
 		return
 	}
 	ui.ScrollView().Style(s.Grow(1), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(widgets.RadiusMedium), s.Padding(4)).Children(func() {
@@ -366,5 +363,5 @@ func (e *valueEditor) treeView() {
 			return "The document goes on: the Text editor shows it whole."
 		}
 		return e.tree.hint() + ". The Text editor changes the value."
-	}).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+	}).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 }

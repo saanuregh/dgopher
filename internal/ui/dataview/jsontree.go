@@ -115,7 +115,7 @@ func (t *jsonTree) view(engine db.Engine, column string, maxLines int) {
 	})
 	punct := func() style.Color { return widgets.PaletteFor(c).Syntax[sqltext.Operator] }
 	mono := func(s string, color func() style.Color) ui.Element {
-		return ui.Text(s).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.TextColor(color))
+		return ui.Text(s).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.TextColor(color))
 	}
 	hoverBg := style.Dynamic(func() style.Attr { return style.Hover(style.Background(widgets.PaletteFor(c).Hover)) })
 	ui.Dynamic(func() {
@@ -158,7 +158,7 @@ func (t *jsonTree) view(engine db.Engine, column string, maxLines int) {
 						}
 						return widgets.PaletteFor(c).Syntax[sqltext.QuotedIdent]
 					}
-					k := ui.ButtonBase().Key("key").Label(label).Style(style.Height(jsonLine), style.Padding(0, 2), style.Radius(3), style.Cursor(style.CursorPointer), hoverBg).Children(func() {
+					k := ui.ButtonBase().Key("key").Label(label).Style(style.Height(jsonLine), style.Padding(0, 2), style.Radius(widgets.RadiusSmall), style.Cursor(style.CursorPointer), hoverBg).Children(func() {
 						mono(label, keyColor)
 						mono(":", punct)
 					})
@@ -187,7 +187,7 @@ func (t *jsonTree) view(engine db.Engine, column string, maxLines int) {
 					mono(string(n.kind)+closer(n.kind)+comma, punct)
 				case folded:
 					mono(string(n.kind)+" … "+closer(n.kind)+comma, punct)
-					ui.Text("  "+n.size()).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
+					ui.Text("  "+n.size()).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
 				default:
 					mono(string(n.kind), punct)
 				}

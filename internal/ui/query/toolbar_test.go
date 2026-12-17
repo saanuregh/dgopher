@@ -201,3 +201,89 @@ func TestRunStopMorphPreservesKey(t *testing.T) {
 		})
 	}
 }
+
+// runControl uses MorphToolButton across all 5 states (Idle, early sizing,
+// post-300ms sizing Stop, running Stop with plan-reading tooltip, and busy
+// Stopping…), and Tab.View reacts to live Settings changes via TrackSettings.
+func TestRunControlMorphToolButton(t *testing.T) {
+	t.Parallel()
+	h, tt, _, q := openEditor(t, db.Config{ID: sizingTestConn, Name: sizingTestConn, Engine: db.SQLite, Database: ":memory:"}, 1100, 700, cloudRead+";\n")
+	tt.Frame()
+
+	// Idle state: enabled Run button with shortcut hint.
+	idle, ok := tt.AccessNamed("Run")
+	if !ok || idle.Disabled || !idle.Focusable || idle.Busy {
+		t.Fatalf("idle Run: ok=%v info=%+v", ok, idle)
+	}
+
+	// Early sizing: unavailable, focusable, Busy=true.
+	started, release := slowSizing(t, h)
+	q.Run(RunStatement)
+	<-started
+	tt.Frame()
+	early, ok := tt.AccessNamed("Run")
+	if !ok || !early.Disabled || !early.Focusable || !early.Busy || !strings.Contains(early.Description, sizingTooltip) {
+		t.Fatalf("early sizing: ok=%v info=%+v", ok, early)
+	}
+
+	// Post-300ms sizing: morphs to Stop with sizing label beside it; clicking cancels sizing.
+	q.scan.sizingSince = h.Now().Add(-time.Second)
+	q.bumpRun()
+	tt.Frame()
+	tt.Frame()
+	sizingStop, ok := tt.AccessNamed("Stop")
+	if !ok || sizingStop.Disabled || !sizingStop.Focusable || !tt.HasText(sizingLabel) {
+		t.Fatalf("post-300ms sizing Stop: ok=%v info=%+v texts=%q", ok, sizingStop, tt.Texts())
+	}
+	if err := tt.Click("Stop"); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	tt.Frame()
+	tt.Frame()
+	if q.scan.sizing {
+		t.Fatal("clicking Stop during post-300ms sizing did not cancel sizing")
+	}
+
+	// Running past 300ms with readingPlan sets the plan-reading tooltip, and
+	// Stopping… is busy, unavailable, and keeps focus on the same button.
+	q.Running = true
+	q.readingPlan = true
+	q.StartedAt = h.Now().Add(-time.Second)
+	q.cancel = func() {}
+	q.bumpRun()
+	tt.Frame()
+	tt.Frame()
+	stop, ok := tt.AccessNamed("Stop")
+	if !ok || stop.Disabled || !strings.Contains(stop.Description, "Reading the plan…") {
+		t.Fatalf("readingPlan Stop: ok=%v info=%+v", ok, stop)
+	}
+	if err := tt.Focus("Stop"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	q.stop()
+	tt.Frame()
+	tt.Frame()
+	stopping, ok := tt.AccessNamed("Stopping…")
+	if !ok || !stopping.Disabled || !stopping.Focusable || !stopping.Focused || !stopping.Busy {
+		t.Fatalf("Stopping…: ok=%v info=%+v", ok, stopping)
+	}
+	q.Running = false
+	q.readingPlan = false
+	q.stopping = false
+	q.cancel = nil
+	q.bumpRun()
+	tt.Frame()
+
+	// Live Settings changes propagate via TrackSettings even to unmounted script editor.
+	prevSize := q.script.State.Font.Size
+	q.ToggleNotebook()
+	tt.Frame()
+	h.Settings().EditorFont = 17
+	h.NotifySettingsChanged()
+	tt.Frame()
+	if q.script.State.Font.Size <= prevSize {
+		t.Fatalf("script font size = %v after TrackSettings update, want > %v", q.script.State.Font.Size, prevSize)
+	}
+}

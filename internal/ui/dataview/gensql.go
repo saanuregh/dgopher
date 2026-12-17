@@ -27,7 +27,7 @@ func sqlDialogView(a Host, d *sqlDialog) {
 		ui.Column().Style(s.Gap(12)).Children(func() {
 			widgets.DialogTitle(d.title)
 			ui.ScrollView().Style(s.MaxHeight(420), s.Radius(widgets.RadiusLarge), s.Background(widgets.EditorBgColor())).Children(func() {
-				ui.Text(d.text).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody), s.Padding(12)).Selectable()
+				ui.Text(d.text).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), s.Padding(12)).Selectable()
 			})
 			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
 				ui.Button("Copy").OnClick(func() {

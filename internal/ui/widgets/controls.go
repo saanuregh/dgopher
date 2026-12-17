@@ -80,32 +80,12 @@ func baseTipOf(b ui.Element) *baseTip {
 // SearchBox is a search field with a placeholder of its own; Escape
 // clears it. It is width wide, or grows for 0. It returns the text input.
 func SearchBox(query *ui.Signal[string], placeholder string, width float32) *ui.TextInputElement {
-	c := ui.Current()
-	var in *ui.TextInputElement
-	sizeAttr := s.Grow(1)
+	sizeAttr := s.Of(s.Grow(1), s.Shrink(1), s.MinWidth(0))
 	if width > 0 {
 		sizeAttr = s.Width(width)
 	}
-	box := ui.Row().Style(
-		s.Gap(6), s.Padding(4, 8),
-		s.Radius(func() float32 { return c.Theme().Radius }),
-		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-		s.Background(s.Palette.Background),
-		s.FocusWithin(s.BorderColor(s.Palette.Accent)),
-		sizeAttr,
-	)
-	box.Children(func() {
-		ui.Icon(IconSearch).Style(s.FontSize(IconSmall), s.TextColor(MutedColor()))
-		in = ui.TextInputBase(query).Placeholder(placeholder)
-		in.Style(s.Grow(1), s.FontSize(TextBody)).Label(placeholder)
-		in.OnKey(func(ev ui.KeyEvent) bool {
-			if ev.Key == ui.KeyEscape && ev.Mods == 0 && query.Peek() != "" {
-				query.Set("")
-				return true
-			}
-			return false
-		})
-	})
+	in := ui.SearchField(query).Placeholder(placeholder)
+	in.Style(s.Padding(4, 26, 4, 28), s.MinHeight(0), sizeAttr).Label(placeholder)
 	return in
 }
 
@@ -178,41 +158,78 @@ func IconPill[V BoolValue](ic *ui.SVG, label string, on V) ui.Element {
 // label and icon slide to the new ones, and the button eases to its new
 // width, rather than one button popping in for another.
 func ToolButton[T ui.StringValue](ic *ui.SVG, label string, tip T) ui.Element {
-	return toolButton(ic, label, nil, tip, nil)
+	return toolButton(ic, label, tip, nil)
 }
 
 // LeadToolButton is the ToolButton of the toolbar's main action, as Run:
 // its icon in tint, its label a little heavier, the first the eye finds.
 func LeadToolButton[T ui.StringValue](ic *ui.SVG, label string, tip T, tint s.Color) ui.Element {
-	return toolButton(ic, label, nil, tip, &tint)
+	return toolButton(ic, label, tip, &tint)
 }
 
-// TimedToolButton is LeadToolButton with how long its work has run since
-// since after its label, as a clock: Stop, of a run. The time is not part
-// of its name, which a screen reader would else hear change each second.
-func TimedToolButton[T ui.StringValue](ic *ui.SVG, label string, tip T, tint s.Color, since time.Time) ui.Element {
+// MorphToolState is the reactive state of a MorphToolButton.
+type MorphToolState struct {
+	Icon  *ui.SVG
+	Label string
+	Tip   string    // tooltip when Why == "" (call keymap.Version() when using keymap.Hint)
+	Why   string    // non-empty marks unavailable (AccessDisabled + tooltip override)
+	Tint  s.Color   // optional icon color + semibold label (lead-action emphasis)
+	Busy  bool      // Element.Busy for assistive technology
+	Since time.Time // non-zero displays a live tnum Clock(now - Since) beside Label
+}
+
+// MorphToolButton mounts one persistent keyed toolbar button that morphs in
+// place as state changes without tearing down or remounting the button element.
+func MorphToolButton(key string, state func() MorphToolState, onClick func()) ui.Element {
 	c := ui.Current()
-	elapsed := func() time.Duration { return max(0, c.Now().Sub(since)) }
-	ran := elapsed()
-	note := ui.NewSignal(Clock(ran))
-	var cancel func()
-	var tick func()
-	tick = func() {
-		d := elapsed()
-		note.Set(Clock(d))
-		cancel = c.After(time.Second-d%time.Second, tick)
-	}
-	cancel = c.After(time.Second-ran%time.Second, tick)
-	ui.OnCleanup(func() {
-		if cancel != nil {
-			cancel()
-			cancel = nil
+	st := ui.NewMemo(state)
+	label := func() string { return st.Get().Label }
+	iconColor := func() s.Color {
+		if t := st.Get().Tint; t.IsSet() {
+			return t
 		}
+		return s.Palette.Text
+	}
+	labelWeight := func() s.Weight {
+		if st.Get().Tint.IsSet() {
+			return s.Semibold
+		}
+		return s.Regular
+	}
+	b := ui.Button("").Key(key).Label(label).Style(ui.Animate(morph)).Busy(func() bool { return st.Get().Busy })
+	b.Children(func() {
+		ui.Row().Style(s.Gap(5)).Children(func() {
+			ui.Icon(func() *ui.SVG { return st.Get().Icon }).Style(s.FontSize(IconMedium), s.TextColor(iconColor)).ContentTransition(ui.ContentTransition{})
+			ui.Text(label).Style(s.FontWeight(labelWeight)).ContentTransition(ui.ContentTransition{})
+			ui.DynamicOn(func() time.Time { return st.Get().Since }, func(since time.Time) {
+				if since.IsZero() {
+					return
+				}
+				elapsed := func() time.Duration { return max(0, c.Now().Sub(since)) }
+				ran := elapsed()
+				note := ui.NewSignal(Clock(ran))
+				var cancel func()
+				var tick func()
+				tick = func() {
+					d := elapsed()
+					note.Set(Clock(d))
+					cancel = c.After(time.Second-d%time.Second, tick)
+				}
+				cancel = c.After(time.Second-ran%time.Second, tick)
+				ui.OnCleanup(func() {
+					if cancel != nil {
+						cancel()
+						cancel = nil
+					}
+				})
+				ui.Text(note).Style(FontSize(TextSmall), s.FontFeatures("tnum"), s.TextColor(MutedColor()))
+			})
+		})
 	})
-	return toolButton(ic, label, note, tip, &tint)
+	return OnClickTip(b, func() string { return st.Get().Tip }, func() string { return st.Get().Why }, onClick)
 }
 
-func toolButton[T ui.StringValue](ic *ui.SVG, label string, note *ui.Signal[string], tip T, tint *s.Color) ui.Element {
+func toolButton[T ui.StringValue](ic *ui.SVG, label string, tip T, tint *s.Color) ui.Element {
 	b := ui.Button("").Label(label).Style(ui.Animate(morph))
 	applyBaseTip(b, tip)
 	b.Children(func() {
@@ -222,9 +239,6 @@ func toolButton[T ui.StringValue](ic *ui.SVG, label string, note *ui.Signal[stri
 			if tint != nil {
 				icon.Style(s.TextColor(*tint))
 				txt.Style(s.FontWeight(600))
-			}
-			if note != nil {
-				ui.Text(note).Style(s.FontSize(ScaledFont(TextSmall)), s.FontFeatures("tnum"), s.TextColor(MutedColor()))
 			}
 		})
 	})

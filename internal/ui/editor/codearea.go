@@ -36,7 +36,7 @@ type CodeArea struct {
 	Label    string
 	Language AreaLanguage
 	Dialect  sqltext.Dialect
-	// FontSize is 12.5 when 0.
+	// FontSize uses widgets.EditorFontSize() when 0, scaled by OS TextScale.
 	FontSize      float32
 	ReadOnly      bool
 	NoLineNumbers bool
@@ -145,19 +145,21 @@ func (a *CodeArea) View(text *ui.Signal[string], onChange ...func(string)) ui.El
 	keymap.InterceptPending(ed)
 
 	type areaLook struct {
-		theme    *ui.Theme
-		pal      *widgets.Palette
-		monoFont string
-		focused  bool
-		rev      uint64
+		theme      *ui.Theme
+		pal        *widgets.Palette
+		monoFont   string
+		editorFont float32
+		focused    bool
+		rev        uint64
 	}
 	ui.Watch(func() areaLook {
 		return areaLook{
-			theme:    c.Theme(),
-			pal:      widgets.PaletteOf(),
-			monoFont: widgets.MonoFont(),
-			focused:  ed.Focused(),
-			rev:      a.rev.Get(),
+			theme:      c.Theme(),
+			pal:        widgets.PaletteOf(),
+			monoFont:   widgets.MonoFont(),
+			editorFont: widgets.EditorFontSize(),
+			focused:    ed.Focused(),
+			rev:        a.rev.Get(),
 		}
 	}, func(lk, _ areaLook) {
 		if l := a.language(); b.Language() != l {
@@ -165,9 +167,9 @@ func (a *CodeArea) View(text *ui.Signal[string], onChange ...func(string)) ui.El
 		}
 		size := a.FontSize
 		if size == 0 {
-			size = 12.5
+			size = lk.editorFont
 		}
-		st.Font = code.Font{Family: lk.monoFont, Size: size}
+		st.Font = code.Font{Family: lk.monoFont, Size: widgets.ScaleDIP(lk.theme, size)}
 		st.LineHeight = LineHeight
 		st.Theme = themeFrom(lk.theme, lk.pal)
 		if a.Disabled {

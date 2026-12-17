@@ -270,7 +270,10 @@ func CondsSQL(e db.Engine, orJoined bool, conds []FilterCond, expr func(column s
 // toolbar's above it.
 func (v *Viewer) builderView(b *filterBuilder) {
 	c := ui.Current()
-	columns := lists.Map(v.src.Cols, func(col db.ColumnInfo) string { return col.Name })
+	columns := func() []string {
+		v.ver.Get()
+		return lists.Map(v.src.Cols, func(col db.ColumnInfo) string { return col.Name })
+	}
 	ops := FilterOpLabels()
 	eval := func() (string, error) {
 		b.ver.Get()
@@ -295,9 +298,9 @@ func (v *Viewer) builderView(b *filterBuilder) {
 	const connectorWidth = 96
 	ui.Themed(func() *ui.Theme {
 		compact := *c.Theme()
-		compact.Spacing, compact.FontSize = 2.5, 12.5
+		compact.Spacing, compact.FontSize = 2.5, widgets.FontIn(c.Theme(), widgets.TextSmall)
 		return &compact
-	}).Style(style.Background(style.Transparent)).Children(func() {
+	}).Style(style.Background(style.Transparent), style.NoShrink(true)).Children(func() {
 		ui.Column().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(4), style.Background(style.Palette.Surface), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 			inset := float32(2.5*3.5 + 1)
 			ui.DynamicOn(b.ver.Get, func(uint64) {
@@ -308,15 +311,15 @@ func (v *Viewer) builderView(b *filterBuilder) {
 						ui.Row().Key(b.keys.Key("cond-", i)).Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 							builderConnector(b, i, inset, connectorWidth)
 							ui.Text(row.sql).Style(
-								style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody), style.SingleLine(true), style.Shrink(1), style.Grow(1),
+								style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), style.SingleLine(true), style.Shrink(1), style.Grow(1),
 								style.Padding(2.5*1.5, 2.5*2.5),
 								style.Radius(func() float32 { return c.Theme().Radius }),
 								style.BorderWidth(1), style.BorderColor(style.Palette.Border),
 							).Selectable().Tooltip("Typed in the filter bar: as SQL, it is kept as typed")
 							widgets.IconButton(widgets.IconX, "Remove the condition").OnClick(func() {
 								b.removeAt(i)
-								if len(b.rows) == 0 && len(columns) > 0 {
-									b.add(columns[0])
+								if len(b.rows) == 0 && len(v.src.Cols) > 0 {
+									b.add(v.src.Cols[0].Name)
 								}
 							})
 						})
@@ -339,17 +342,17 @@ func (v *Viewer) builderView(b *filterBuilder) {
 									return "a, b, c"
 								}
 								return "value"
-							}).OnSubmit(apply).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody), style.Grow(1)).Label("Value")
+							}).OnSubmit(apply).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), style.Grow(1)).Label("Value")
 						})
 						ui.Show(func() bool { return opInfo().Values == 2 }, func() {
 							ui.Text("and").Style(style.TextColor(widgets.MutedColor()))
-							ui.TextInput(row.to).Placeholder("value").OnSubmit(apply).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody), style.Grow(1)).Label("Second value")
+							ui.TextInput(row.to).Placeholder("value").OnSubmit(apply).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), style.Grow(1)).Label("Second value")
 						})
 						if len(b.rows) > 1 || row.sql != "" {
 							widgets.IconButton(widgets.IconX, "Remove the condition").OnClick(func() {
 								b.removeAt(i)
-								if len(b.rows) == 0 && len(columns) > 0 {
-									b.add(columns[0])
+								if len(b.rows) == 0 && len(v.src.Cols) > 0 {
+									b.add(v.src.Cols[0].Name)
 								}
 							})
 						}
@@ -358,7 +361,10 @@ func (v *Viewer) builderView(b *filterBuilder) {
 			})
 			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 				widgets.ToolButton(widgets.IconPlus, "Condition", "Add a condition").Style(style.Width(connectorWidth)).OnClick(func() {
-					column := columns[0]
+					if len(v.src.Cols) == 0 {
+						return
+					}
+					column := v.src.Cols[0].Name
 					if len(b.rows) > 0 {
 						if last := b.rows[len(b.rows)-1].col.Peek(); last != "" {
 							column = last

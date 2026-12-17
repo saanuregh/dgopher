@@ -316,7 +316,7 @@ func (a *App) idleWarningOverlay() {
 			return fmt.Sprintf("The transaction of %s on %s has been idle for %s. It holds its locks until it ends, so it will be rolled back in %d seconds.",
 				w.tab.Title(), cfg.Name, idle, left)
 		}
-		widgets.Modal(w.open, widgets.DialogSmall, func() {
+		widgets.EnvModal(w.open, host.ConnConfig(a, w.tab.Connection()), widgets.DialogSmall, func() {
 			ui.Column().Style(s.Gap(12)).Children(func() {
 				widgets.DialogTitle("Roll back the idle transaction?")
 				ui.Text(msg).Style(s.TextColor(widgets.MutedColor()))
@@ -416,14 +416,21 @@ func (a *App) txIndicator() {
 	ui.Show(func() bool { return len(a.openTxTabs()) > 0 }, func() {
 		labelFn := func() string { _, l, _, _ := summary(); return l }
 		tipFn := func() string { _, _, _, t := summary(); return t }
-		bgFn := func() s.Color { _, _, tone, _ := summary(); return widgets.TintStrong(tone) }
 		b := widgets.Appear(ui.ButtonBase().Key("open-transactions").Style(
 			s.Padding(1, 8),
 			s.Radius(widgets.RadiusSmall),
-			s.Background(bgFn),
+			s.BorderWidth(1),
+			s.BorderColor(s.Transparent),
+			s.Dynamic(func() s.Attr {
+				_, _, tone, _ := summary()
+				return s.Of(
+					s.Background(widgets.TintStrong(tone)),
+					s.Hover(s.BorderColor(tone)),
+				)
+			}),
 		).Label(labelFn).Tooltip(tipFn))
 		b.Children(func() {
-			ui.Text(labelFn).Style(s.FontSize(widgets.TextSmall), s.FontWeight(s.Bold)).ContentTransition(ui.ContentTransition{})
+			ui.Text(labelFn).Style(widgets.FontSize(widgets.TextSmall), s.FontWeight(s.Bold)).ContentTransition(ui.ContentTransition{})
 		})
 		b.Menu(func(m *ui.Menu) {
 			m.Item("Pending Transactions…").OnClick(func() {

@@ -74,7 +74,8 @@ type ConsoleTab struct {
 	stmts     []statement
 	runLines  []int
 	// resultBarW is the width of the results' bar as last drawn.
-	resultBarW *ui.Signal[float32]
+	resultBarW     *ui.Signal[float32]
+	syncedSettings uint64
 }
 
 // outputLine is a line of the console's output: what ran, and errors.
@@ -114,14 +115,15 @@ func DatabaseFor(cn *connection.Conn, database string) string {
 func NewConsole(h Host, cn *connection.Conn, database string) *ConsoleTab {
 	database = DatabaseFor(cn, database)
 	t := &ConsoleTab{
-		a:          h,
-		conn:       cn,
-		Database:   database,
-		dbSig:      ui.NewSignal(database),
-		editorPct:  ui.NewSignal[float32](45),
-		ver:        ui.NewSignal[uint64](0),
-		resultsVer: ui.NewSignal[uint64](0),
-		resultBarW: ui.NewSignal[float32](0),
+		a:              h,
+		conn:           cn,
+		Database:       database,
+		dbSig:          ui.NewSignal(database),
+		editorPct:      ui.NewSignal[float32](45),
+		ver:            ui.NewSignal[uint64](0),
+		resultsVer:     ui.NewSignal[uint64](0),
+		resultBarW:     ui.NewSignal[float32](0),
+		syncedSettings: host.SettingsVersion(h),
 	}
 	t.Editor = editor.New("", sqltext.Generic)
 	t.Editor.State.Label = "MongoDB console"
@@ -134,7 +136,12 @@ func NewConsole(h Host, cn *connection.Conn, database string) *ConsoleTab {
 func (t *ConsoleTab) bump()        { t.ver.Set(t.ver.Peek() + 1) }
 func (t *ConsoleTab) bumpResults() { t.resultsVer.Set(t.resultsVer.Peek() + 1) }
 
-func (t *ConsoleTab) Title() string { return t.conn.Config.Name + " · console" }
+func (t *ConsoleTab) Title() string {
+	if t.a != nil {
+		t.a.TrackConn(t.conn)
+	}
+	return t.conn.Config.Name + " · console"
+}
 
 func (t *ConsoleTab) Connection() *connection.Conn { return t.conn }
 

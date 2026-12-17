@@ -38,7 +38,7 @@ func (q *Tab) syncVim() bool {
 func (q *Tab) vimBar() {
 	ui.Show(func() bool { return q.vimStatus.Get() != "" }, func() {
 		ui.Row().Style(s.Padding(widgets.PadStatusY, widgets.PadStatusX), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
-			ui.Text(q.vimStatus).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
+			ui.Text(q.vimStatus).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
 		})
 	})
 }

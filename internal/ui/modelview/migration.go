@@ -88,8 +88,11 @@ func (t *Tab) comparisonView(r *comparison) {
 		widgets.Bar("Comparison", func() {
 			widgets.BarTitle(func() {
 				ui.Text("Compared with "+r.label).Style(style.FontWeight(style.Bold), style.SingleLine(true), style.Shrink(1))
+				if r.conn != nil {
+					widgets.EnvBadgeForSafety(host.ConnConfig(t.h, r.conn))
+				}
 				ui.Textf("%d missing · %d differ · %d not in the model · %d the same",
-					counts[datamodel.OnlyInA], counts[datamodel.Changed], counts[datamodel.OnlyInB], counts[datamodel.Same]).Style(style.FontSize(widgets.TextSmall), style.TextColor(muted), style.SingleLine(true))
+					counts[datamodel.OnlyInA], counts[datamodel.Changed], counts[datamodel.OnlyInB], counts[datamodel.Same]).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(muted), style.SingleLine(true))
 			})
 			ui.Spacer()
 			ui.Checkbox(r.showSame, "Show the same")
@@ -129,16 +132,16 @@ func (t *Tab) comparisonView(r *comparison) {
 								default:
 									colorAttr = style.TextColor(muted)
 								}
-								ui.Text(stateLabel(d.State)).Style(style.FontSize(widgets.TextSmall), colorAttr)
+								ui.Text(stateLabel(d.State)).Style(widgets.FontSize(widgets.TextSmall), colorAttr)
 							})
 							for _, ch := range d.Changes {
 								ui.Row().Style(style.Gap(12), style.Padding(0, 12, 0, 12)).Children(func() {
-									ui.Text(strings.TrimSpace(ch.What+" "+ch.Name)).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.Width(260), style.NoShrink(true), style.SingleLine(true))
+									ui.Text(strings.TrimSpace(ch.What+" "+ch.Name)).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.Width(260), style.NoShrink(true), style.SingleLine(true))
 									side := func(s, none string) {
 										if s == "" {
-											ui.Text(none).Style(style.FontSize(widgets.TextSmall), style.TextColor(muted), style.Width(320), style.NoShrink(true), style.SingleLine(true))
+											ui.Text(none).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(muted), style.Width(320), style.NoShrink(true), style.SingleLine(true))
 										} else {
-											ui.Text(s).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.Width(320), style.NoShrink(true), style.SingleLine(true)).Tooltip(s)
+											ui.Text(s).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.Width(320), style.NoShrink(true), style.SingleLine(true)).TooltipTruncated()
 										}
 									}
 									side(ch.A, "not in the model")
@@ -161,10 +164,11 @@ func (t *Tab) comparisonView(r *comparison) {
 // with like it: to run on the database, or as a script.
 func (t *Tab) migrationBar(r *comparison) {
 	differs := slices.ContainsFunc(r.diffs, func(d datamodel.TableDiff) bool { return d.State != datamodel.Same })
-	ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(10), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+	ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(10), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 		ui.Checkbox(r.drop, "Drop what the model lacks")
-		ui.Text("Otherwise kept: a column renamed reads as one dropped and one added.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
+		ui.Text("Otherwise kept: a column renamed reads as one dropped and one added.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
 		ui.Spacer()
+		widgets.DelayedSpinner(r.applying, "Running migration", 14)
 		ui.Show(func() bool { return r.applying.Get() && r.cancel != nil }, func() {
 			widgets.Appear(ui.Button("Cancel").Key("cancel")).OnClick(func() {
 				if r.cancel != nil {
@@ -197,10 +201,17 @@ func (t *Tab) migrationBar(r *comparison) {
 				}
 			},
 		)
-		why := func() string { return whyNoMigration(differs, r.applying.Get(), r.conn.Config.ReadOnly) }
+		why := func() string {
+			t.h.TrackConn(r.conn)
+			return whyNoMigration(differs, r.applying.Get(), r.conn.Config.ReadOnly)
+		}
+		tip := func() string {
+			t.h.TrackConn(r.conn)
+			return "Run the migration on " + r.conn.Config.Name + ", once you have reviewed it"
+		}
 		widgets.OnClickTip(
 			ui.PrimaryButton("Apply…"),
-			"Run the migration on "+r.conn.Config.Name+", once you have reviewed it",
+			tip,
 			why,
 			func() { t.applyMigration() },
 		)

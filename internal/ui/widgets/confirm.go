@@ -54,26 +54,75 @@ type ConfirmRequest struct {
 	Answered bool
 }
 
+// ConfigValue is a connection config or a reactive source of one.
+type ConfigValue interface {
+	*db.Config | func() *db.Config
+}
+
+func readConfig[V ConfigValue](v V) func() *db.Config {
+	switch x := any(v).(type) {
+	case *db.Config:
+		return func() *db.Config { return x }
+	case func() *db.Config:
+		if x != nil {
+			return x
+		}
+	}
+	return func() *db.Config { return nil }
+}
+
 // EnvBand is the band across the top of a dialog that names the
 // connection it acts on, in the colors of its environment. It sits flush
-// at the top of a panel without padding that clips its corners.
-func EnvBand(cfg *db.Config) {
+// at the top of a panel without padding that clips its corners. When cfg
+// is nil (or evaluates to nil), nothing shows.
+func EnvBand[V ConfigValue](cfg V) {
+	if p, ok := any(cfg).(*db.Config); ok && p == nil {
+		return
+	}
 	c := ui.Current()
-	envCol := SafetyColor(cfg)
-	fill := func() s.Color {
-		f, _ := EnvironmentLabel(cfg.Env, envCol, c.Theme().Background)
-		return f
-	}
-	ink := func() s.Color {
-		_, i := EnvironmentLabel(cfg.Env, envCol, c.Theme().Background)
-		return i
-	}
-	ui.Row().Style(s.Padding(10, 16), s.Gap(8), s.NoShrink(true), s.Background(fill), s.BorderColor(envCol), s.BorderWidth(3, 0, 0, 0)).Children(func() {
-		ui.Icon(IconShield).Style(s.TextColor(ink), s.FontSize(IconMedium))
-		ui.Text(cfg.Name+" · "+cfg.Env.Label()).Style(s.FontWeight(s.Bold), s.TextColor(ink))
-		if cfg.ReadOnly {
-			ui.Text("read-only").Style(s.TextColor(ink))
+	read := readConfig(cfg)
+	ui.Show(func() bool { return read() != nil }, func() {
+		envCol := func() s.Color {
+			cur := read()
+			if cur == nil {
+				return s.Transparent
+			}
+			return SafetyColor(cur)
 		}
+		fill := func() s.Color {
+			cur := read()
+			if cur == nil {
+				return s.Transparent
+			}
+			f, _ := EnvironmentLabel(cur.Env, SafetyColor(cur), c.Theme().Background)
+			return f
+		}
+		ink := func() s.Color {
+			cur := read()
+			if cur == nil {
+				return s.Palette.Text
+			}
+			_, i := EnvironmentLabel(cur.Env, SafetyColor(cur), c.Theme().Background)
+			return i
+		}
+		label := func() string {
+			cur := read()
+			if cur == nil {
+				return ""
+			}
+			return cur.Name + " · " + cur.Env.Label()
+		}
+		readOnly := func() bool {
+			cur := read()
+			return cur != nil && cur.ReadOnly
+		}
+		ui.Row().Style(s.Padding(10, 16), s.Gap(8), s.NoShrink(true), s.Background(fill), s.BorderColor(envCol), s.BorderWidth(3, 0, 0, 0)).Children(func() {
+			ui.Icon(IconShield).Style(s.TextColor(ink), s.FontSize(IconMedium))
+			ui.Text(label).Style(s.FontWeight(s.Bold), s.TextColor(ink))
+			ui.Show(readOnly, func() {
+				ui.Text("read-only").Style(s.TextColor(ink))
+			})
+		})
 	})
 }
 
@@ -109,12 +158,9 @@ func ConfirmView(r *ConfirmRequest) {
 				}
 			}
 			if len(risks) > 0 {
-				ui.Column().Style(s.Gap(6), s.Padding(10, 12), s.Radius(RadiusLarge), s.Background(TintNotice(s.Palette.Warning)), s.BorderWidth(1), s.BorderColor(s.Palette.Warning.Alpha(0.3))).Children(func() {
+				Callout(CalloutWarning, func() {
 					for _, reason := range risks {
-						ui.Row().Style(s.Gap(8), s.Align(s.Start)).Children(func() {
-							ui.Icon(IconAlert).Style(s.TextColor(s.Palette.Warning), s.FontSize(IconMedium))
-							ui.Text(reason).Style(s.Grow(1), s.Shrink(1))
-						})
+						ui.Text(reason)
 					}
 				})
 			}
@@ -126,7 +172,7 @@ func ConfirmView(r *ConfirmRequest) {
 			}
 			if r.Preview != "" {
 				ui.ScrollView().Style(s.MaxHeight(220), s.Radius(RadiusLarge), s.Background(EditorBgColor()), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
-					ui.Text(r.Preview).Style(s.Font(MonoFont), s.FontSize(TextSmall), s.Padding(10)).Selectable()
+					ui.Text(r.Preview).Style(s.Font(MonoFont), FontSize(TextSmall), s.Padding(10)).Selectable()
 				})
 			}
 			name, what, whose := r.Conn.Config.Name, "Connection name", "the connection's name"
@@ -140,7 +186,7 @@ func ConfirmView(r *ConfirmRequest) {
 				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
 					ui.Text("Type").Style(s.TextColor(MutedColor()))
 					// Not selectable: copied and pasted, it would not be typed.
-					ui.Text(name).Style(s.Font(MonoFont), s.FontSize(TextBody), s.Padding(1, 6), s.Radius(RadiusSmall), s.Background(HoverColor()))
+					ui.Text(name).Style(s.Font(MonoFont), FontSize(TextBody), s.Padding(1, 6), s.Radius(RadiusSmall), s.Background(HoverColor()))
 					ui.Text("to confirm.").Style(s.TextColor(MutedColor()))
 				})
 				// No placeholder: the name in it would look typed already.

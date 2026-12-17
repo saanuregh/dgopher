@@ -192,9 +192,9 @@ func refPickerView(a Host, p *refPicker) {
 			ui.Text(func() string { p.ver.Get(); return p.err }).Style(style.TextColor(style.Palette.Danger), style.Padding(10, widgets.DialogPad)).Selectable()
 		})
 		ui.DynamicOn(p.ver.Get, func(uint64) {
-			ui.Row().Style(style.Padding(6, widgets.DialogPad), style.Gap(12), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+			ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(12), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 				for i, name := range p.cols {
-					t := ui.Text(name).Style(style.FontSize(widgets.TextSmall), style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
+					t := ui.Text(name).Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 					if i == 0 {
 						t.Style(style.Width(140))
 					} else {
@@ -243,7 +243,7 @@ func refPickerView(a Host, p *refPicker) {
 		})
 		widgets.DialogActions(func() {
 			note := "The first " + strconv.Itoa(refPickerRows) + " rows by key are listed."
-			ui.Text(note).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Grow(1))
+			ui.Text(note).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Grow(1))
 			ui.Button("Cancel").OnClick(func() {
 				p.open.Set(false)
 			})

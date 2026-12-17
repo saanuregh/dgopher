@@ -182,13 +182,10 @@ const (
 	runModeStopping
 )
 
-var runMorph = &ui.Transition{Size: true, Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}}
-
 // runControl mounts one keyed toolbar button that morphs in place across Run,
 // cloud-file sizing, Stop (with an elapsed clock), and Stopping… without
 // tearing down and remounting the button element.
 func (q *Tab) runControl(runLabel string, runTip func() string, onRun func(), stopTip string) {
-	c := ui.Current()
 	runLasted := widgets.Lasted(func() time.Time {
 		q.trackRun()
 		if q.Running {
@@ -220,101 +217,56 @@ func (q *Tab) runControl(runLabel string, runTip func() string, onRun func(), st
 			return runModeIdle
 		}
 	}
-	label := func() string {
+
+	widgets.MorphToolButton("run", func() widgets.MorphToolState {
 		switch mode() {
 		case runModeStopping:
-			return "Stopping…"
-		case runModeStop, runModeSizingStop:
-			return "Stop"
-		default:
-			return runLabel
-		}
-	}
-	icon := func() *ui.SVG {
-		switch mode() {
-		case runModeStop, runModeStopping, runModeSizingStop:
-			return widgets.IconStop
-		default:
-			return widgets.IconPlay
-		}
-	}
-	tint := func() style.Color {
-		switch mode() {
-		case runModeStop, runModeStopping, runModeSizingStop:
-			return style.Palette.Danger
-		default:
-			return style.Palette.Success
-		}
-	}
-	why := func() string {
-		switch mode() {
-		case runModeStopping:
-			return "Asked to stop: the run ends once the server stops it"
-		case runModeSizingEarly:
-			return sizingLabel
-		default:
-			return ""
-		}
-	}
-	tip := func() string {
-		switch mode() {
+			return widgets.MorphToolState{
+				Icon:  widgets.IconStop,
+				Label: "Stopping…",
+				Why:   "Asked to stop: the run ends once the server stops it",
+				Tint:  style.Palette.Danger,
+				Busy:  true,
+			}
+		case runModeStop:
+			keymap.Version()
+			tip := keymap.Hint(stopTip, keymap.CancelQuery)
+			if q.readingPlan {
+				tip = "Reading the plan…"
+			}
+			return widgets.MorphToolState{
+				Icon:  widgets.IconStop,
+				Label: "Stop",
+				Tip:   tip,
+				Tint:  style.Palette.Danger,
+				Since: q.StartedAt,
+			}
 		case runModeSizingStop:
 			keymap.Version()
-			return keymap.Hint("Stop sizing the cloud files; the run does not start", keymap.CancelQuery)
-		case runModeStop:
-			q.trackRun()
-			keymap.Version()
-			if q.readingPlan {
-				return "Reading the plan…"
+			return widgets.MorphToolState{
+				Icon:  widgets.IconStop,
+				Label: "Stop",
+				Tip:   keymap.Hint("Stop sizing the cloud files; the run does not start", keymap.CancelQuery),
+				Tint:  style.Palette.Danger,
+				Since: q.scan.sizingSince,
 			}
-			return keymap.Hint(stopTip, keymap.CancelQuery)
+		case runModeSizingEarly:
+			return widgets.MorphToolState{
+				Icon:  widgets.IconPlay,
+				Label: runLabel,
+				Why:   sizingLabel,
+				Tint:  style.Palette.Success,
+				Busy:  true,
+			}
 		default:
-			return runTip()
+			return widgets.MorphToolState{
+				Icon:  widgets.IconPlay,
+				Label: runLabel,
+				Tip:   runTip(),
+				Tint:  style.Palette.Success,
+			}
 		}
-	}
-
-	b := ui.Button("").Key("run").Label(label).Style(ui.Animate(runMorph)).Busy(func() bool {
-		return mode() == runModeSizingEarly
-	})
-	b.Children(func() {
-		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
-			ui.Icon(icon).Style(style.FontSize(widgets.IconMedium), style.TextColor(tint)).ContentTransition(ui.ContentTransition{})
-			ui.Text(label).Style(style.FontWeight(600)).ContentTransition(ui.ContentTransition{})
-			ui.DynamicOn(func() time.Time {
-				switch mode() {
-				case runModeStop:
-					return q.StartedAt
-				case runModeSizingStop:
-					return q.scan.sizingSince
-				default:
-					return time.Time{}
-				}
-			}, func(since time.Time) {
-				if since.IsZero() {
-					return
-				}
-				elapsed := func() time.Duration { return max(0, c.Now().Sub(since)) }
-				ran := elapsed()
-				note := ui.NewSignal(widgets.Clock(ran))
-				var cancel func()
-				var tick func()
-				tick = func() {
-					d := elapsed()
-					note.Set(widgets.Clock(d))
-					cancel = c.After(time.Second-d%time.Second, tick)
-				}
-				cancel = c.After(time.Second-ran%time.Second, tick)
-				ui.OnCleanup(func() {
-					if cancel != nil {
-						cancel()
-						cancel = nil
-					}
-				})
-				ui.Text(note).Style(style.FontSize(widgets.ScaledFont(widgets.TextSmall)), style.FontFeatures("tnum"), style.TextColor(widgets.MutedColor()))
-			})
-		})
-	})
-	widgets.OnClickTip(b, tip, why, func() {
+	}, func() {
 		switch ui.Untrack(mode) {
 		case runModeSizingStop:
 			q.scan.cancel()
@@ -325,6 +277,6 @@ func (q *Tab) runControl(runLabel string, runTip func() string, onRun func(), st
 		}
 	})
 	ui.Show(func() bool { return mode() == runModeSizingStop }, func() {
-		ui.Text(sizingLabel).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+		ui.Text(sizingLabel).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 	})
 }

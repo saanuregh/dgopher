@@ -171,10 +171,10 @@ func (f *connForm) pinFields(a *App) {
 		}
 		return ""
 	}
-	sheetField("Certificate fingerprint (SHA-256)", "The SHA-256 of the server's certificate: DuckDB trusts the certificate that has it, whatever names or signed it.", nil, func() {
+	sheetFieldFor("Certificate fingerprint (SHA-256)", "The SHA-256 of the server's certificate: DuckDB trusts the certificate that has it, whatever names or signed it.", nil, func(bind func(ui.Element)) {
 		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-			in := ui.TextInput(bindValue(&f.bind, &f.cfg.TLSFingerprint, nil)).Placeholder("64 hex digits, from the server's administrator").Label("Certificate fingerprint").Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody), style.Grow(1))
-			f.focusIf(fieldFingerprint, in)
+			in := ui.TextInput(bindValue(&f.bind, &f.cfg.TLSFingerprint, nil)).Placeholder("64 hex digits, from the server's administrator").Label("Certificate fingerprint").Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), style.Grow(1))
+			bind(f.focusIf(fieldFingerprint, in))
 			widgets.OnClick(ui.Button("Read from server"), func() string {
 				return cmp.Or(whyFn(), busyFn())
 			}, func() {
@@ -229,7 +229,7 @@ func pinReadingNote(where string, started time.Time) {
 			cancel = nil
 		}
 	})
-	ui.Text(label).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+	ui.Text(label).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 }
 
 // pinQuestion shows the certificate read, to compare before it is used,
@@ -238,13 +238,13 @@ func (f *connForm) pinQuestion(a *App, r *pinRead) {
 	cert := r.cert
 	askBox(func() {
 		ui.Text(r.from + " presented this certificate").Style(style.FontWeight(600))
-		ui.Text("Read " + r.where + ". Compare it with the one from the server's administrator:").Style(style.FontSize(widgets.TextSmall))
-		ui.Text(groupHex(cert.Fingerprint)).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall)).Selectable()
+		ui.Text("Read " + r.where + ". Compare it with the one from the server's administrator:").Style(widgets.FontSize(widgets.TextSmall))
+		ui.Text(groupHex(cert.Fingerprint)).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall)).Selectable()
 		about := cert.Subject
 		if cert.SelfSigned {
 			about = "Self-signed · " + about
 		}
-		ui.Text(about+" · expires "+cert.NotAfter.Format("2006-01-02")).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+		ui.Text(about+" · expires "+cert.NotAfter.Format("2006-01-02")).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		ui.Row().Style(style.Gap(6), style.Margin(2, 0, 0, 0)).Children(func() {
 			use := widgets.StatusButton("Use This Fingerprint")
 			if r.focusUse {

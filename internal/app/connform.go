@@ -57,10 +57,7 @@ type connForm struct {
 	saveIn   string
 	source   string // where the password comes from: a passwordSources label
 	identity string // the cloud identity's label, when the source is one
-	// formWidth is the width the form's content has in the window, for
-	// what lays itself out by it.
-	formWidth float32
-	dismiss   widgets.DismissGuard
+	dismiss  widgets.DismissGuard
 
 	loaded db.Config // the connection as it was, secrets included
 

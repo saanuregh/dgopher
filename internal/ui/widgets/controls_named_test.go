@@ -4,13 +4,14 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"strconv"
 	"testing"
 )
 
 // namedControls are MyGo's controls that need a name for assistive
 // technology, which they have no text of their own to give.
-var namedControls = []string{"TextInput", "TextAreaBase", "TextArea", "Select", "Autocomplete", "NumberInput", "TokenField",
-	"Segmented", "Slider", "Switch", "DateInput", "ColorPicker", "ButtonBase", "Spinner"}
+var namedControls = []string{"TextInput", "SearchField", "TextAreaBase", "TextArea", "Select", "Autocomplete", "NumberInput", "TokenField",
+	"Segmented", "Slider", "Switch", "DateInput", "ColorPicker", "ButtonBase", "Spinner", "Meter"}
 
 // Every control the screen reader announces has a name: its Label, or
 // the Field it is the first control of.
@@ -18,17 +19,12 @@ var namedControls = []string{"TextInput", "TextAreaBase", "TextArea", "Select", 
 // A wrapper that names its control with one of its parameters, as
 // widgets.ToolButton's label, passes the name on to its callers: a call
 // of it with "" there is unnamed too. Not checked: a name that is a
-// variable or an expression empty at run time, and a control built in
-// one statement and named in another.
+// variable or an expression empty at run time, or a control labelled in
+// a different function.
 func TestControlsAreNamed(t *testing.T) {
 	tree := parsedInternal(t)
 	got, details := checkControlsAreNamed(tree)
-	want := map[string]int{
-		"app/connform_route.go":    1,
-		"app/navstorage.go":        1,
-		"app/storagesheet_view.go": 1,
-	}
-	checkRatchet(t, "TestControlsAreNamed", got, want, details)
+	checkRatchet(t, "TestControlsAreNamed", got, nil, details)
 }
 
 func checkControlsAreNamed(tree *parsedTree) (map[string]int, map[string][]string) {
@@ -39,6 +35,17 @@ func checkControlsAreNamed(tree *parsedTree) (map[string]int, map[string][]strin
 	got := map[string]int{}
 	details := map[string][]string{}
 	for _, pf := range tree.files {
+		labeledByVar := map[string]bool{}
+		walkScopedWidgetCalls(pf, func(call *ast.CallExpr) string {
+			if control(pf, call) != "" {
+				return strconv.Itoa(int(call.Pos()))
+			}
+			return ""
+		}, func(kind string, call *ast.CallExpr, method string) {
+			if method == "Label" {
+				labeledByVar[kind] = true
+			}
+		})
 		var stack []ast.Node
 		ast.Inspect(pf.file, func(n ast.Node) bool {
 			if n == nil {
@@ -50,7 +57,7 @@ func checkControlsAreNamed(tree *parsedTree) (map[string]int, map[string][]strin
 			if !ok {
 				return true
 			}
-			if ctrl := control(pf, call); ctrl != "" && !named(stack) && !firstInField(pf, stack) {
+			if ctrl := control(pf, call); ctrl != "" && !named(stack) && !labeledByVar[strconv.Itoa(int(call.Pos()))] && !firstInField(pf, stack) {
 				recordViolation(got, details, tree.fset, pf.rel, call.Pos(), fmt.Sprintf("ui.%s has no name: give it a Label, or put it first in a Field", ctrl))
 			}
 			if name, i, ok := wrapperCall(pf, call, wrappers); ok && i < len(call.Args) && emptyString(call.Args[i]) && !named(stack) && !firstInField(pf, stack) {
@@ -82,45 +89,29 @@ func labelWrappers(pf *parsedFile, wrappers map[string]int) {
 				i++
 			}
 		}
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			if _, ok := n.(*ast.FuncLit); ok {
-				return false
-			}
-			// A control's chain: ui.X(...).A(...).Label(param)...
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "Label" || len(call.Args) != 1 || !chainOfControl(pf, sel.X) {
-				return true
-			}
-			if id, ok := call.Args[0].(*ast.Ident); ok {
-				if at, ok := params[id.Name]; ok {
-					wrappers[pf.pkgPath+"."+fn.Name.Name] = at
+		w := &scopedWalker{
+			matchCtor: func(call *ast.CallExpr) string {
+				if control(pf, call) != "" {
+					return "ctrl"
 				}
-			}
-			return true
-		})
-	}
-}
-
-// chainOfControl reports whether e is a control's call, or calls chained
-// on one.
-func chainOfControl(pf *parsedFile, e ast.Expr) bool {
-	for {
-		call, ok := e.(*ast.CallExpr)
-		if !ok {
-			return false
+				return ""
+			},
+			onMethod: func(_ string, call *ast.CallExpr, method string) {
+				if method != "Label" || len(call.Args) != 1 {
+					return
+				}
+				if id, ok := call.Args[0].(*ast.Ident); ok {
+					if at, ok := params[id.Name]; ok {
+						wrappers[pf.pkgPath+"."+fn.Name.Name] = at
+					}
+				}
+			},
 		}
-		if control(pf, call) != "" {
-			return true
+		w.push()
+		for _, stmt := range fn.Body.List {
+			w.walkNode(stmt)
 		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return false
-		}
-		e = sel.X
+		w.pop()
 	}
 }
 
@@ -222,22 +213,31 @@ func TestControlsAreNamedGuard(t *testing.T) {
 		"ui/widgets/progress.go": `package widgets
 import "github.com/egoist/mygo/ui"
 func Spinner(label string) ui.Element { return ui.Spinner().Label(label) }
+func SearchBox(q *ui.Signal[string], placeholder string) *ui.TextInputElement {
+	in := ui.SearchField(q).Placeholder(placeholder)
+	in.Label(placeholder)
+	return in
+}
 `,
 		"app/bad.go": `package app
 import (
 	u "github.com/egoist/mygo/ui"
 	w "dgopher/internal/ui/widgets"
 )
-func f() {
+func f(q *u.Signal[string]) {
 	u.Spinner()
 	w.Spinner("")
+	u.SearchField(q)
+	w.SearchBox(q, "")
 	// Valid:
 	u.Spinner().Label("Working")
 	w.Spinner("Working")
+	u.SearchField(q).Label("Filter")
+	w.SearchBox(q, "Filter")
 }
 `,
 	})
-	if got, details := checkControlsAreNamed(tree); got["app/bad.go"] != 2 {
-		t.Fatalf("ControlsAreNamed got %d, want 2: %v", got["app/bad.go"], details["app/bad.go"])
+	if got, details := checkControlsAreNamed(tree); got["app/bad.go"] != 4 {
+		t.Fatalf("ControlsAreNamed got %d, want 4: %v", got["app/bad.go"], details["app/bad.go"])
 	}
 }

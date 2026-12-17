@@ -572,6 +572,10 @@ func TestDashboardAutoRefreshAndChartSettings(t *testing.T) {
 	// Changing chart kind in edit mode saves the updated chart settings.
 	tab.editing.Set(true)
 	tt.Frame()
+	if err := tt.Click("Chart type"); err != nil {
+		t.Fatalf("open Chart type select: %v (texts: %q)", err, tt.Texts())
+	}
+	tt.Frame()
 	if err := tt.Click("Line"); err != nil {
 		t.Fatalf("click Line: %v (texts: %q)", err, tt.Texts())
 	}

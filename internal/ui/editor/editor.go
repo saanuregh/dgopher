@@ -92,10 +92,11 @@ type Editor struct {
 	// pointer or the owner moved is told from Vim's own.
 	vimSel code.Selection
 	// el is the mounted code.View element, cleared on unmount.
-	el  ui.Element
-	ctx *ui.Context
-	pal *widgets.Palette
-	rev *ui.Signal[uint64]
+	el    ui.Element
+	ctx   *ui.Context
+	theme *ui.Theme
+	pal   *widgets.Palette
+	rev   *ui.Signal[uint64]
 }
 
 // Problem is a mistake in the text: Message says what; Fix, when set, is
@@ -259,14 +260,19 @@ func (e *Editor) Focus() {
 	e.WantFocus = true
 }
 
-// SetFontSize updates the editor's font size and family and refreshes its view.
+func (e *Editor) scaledFontSize(size float32) float32 {
+	return widgets.ScaleDIP(e.theme, size)
+}
+
+// SetFontSize updates the editor's 1× DIP font size and family and refreshes its view.
 func (e *Editor) SetFontSize(size float32) {
 	mono := widgets.MonoFontPeek()
-	if size == e.fontSize && e.State.Font.Size == size && e.State.Font.Family == mono {
+	scaled := e.scaledFontSize(size)
+	if size == e.fontSize && e.State.Font.Size == scaled && e.State.Font.Family == mono {
 		return
 	}
 	e.fontSize = size
-	e.State.Font = code.Font{Family: mono, Size: size}
+	e.State.Font = code.Font{Family: mono, Size: scaled}
 	e.bumpRev()
 	e.State.Refresh()
 }
@@ -304,7 +310,7 @@ func (e *Editor) syncBands() {
 func (e *Editor) syncOptions(syncVim bool) {
 	st := &e.State
 	buf := e.buffer()
-	st.Font = code.Font{Family: widgets.MonoFontPeek(), Size: e.fontSize}
+	st.Font = code.Font{Family: widgets.MonoFontPeek(), Size: e.scaledFontSize(e.fontSize)}
 	st.LineHeight = LineHeight
 	if st.Label == "" {
 		st.Label = "SQL editor"
@@ -341,6 +347,7 @@ func (e *Editor) View(fontSize float32) ui.Element {
 	type editorLook struct {
 		theme          *ui.Theme
 		pal            *widgets.Palette
+		monoFont       string
 		hoverDelay     time.Duration
 		noPointerHover bool
 	}
@@ -349,16 +356,19 @@ func (e *Editor) View(fontSize float32) ui.Element {
 		return editorLook{
 			theme:          c.Theme(),
 			pal:            widgets.PaletteOf(),
+			monoFont:       widgets.MonoFont(),
 			hoverDelay:     hc.Delay,
 			noPointerHover: !hc.Shows(widgets.CardEditor),
 		}
 	}, func(lk, prev editorLook) {
+		e.theme = lk.theme
 		e.pal = lk.pal
 		st.Theme = themeFrom(lk.theme, lk.pal)
+		st.Font = code.Font{Family: lk.monoFont, Size: widgets.ScaleDIP(lk.theme, e.fontSize)}
 		st.HoverDelay = lk.hoverDelay
 		st.NoPointerHover = lk.noPointerHover
 		e.syncBands()
-		if prev.pal != nil && prev.pal != lk.pal {
+		if prev.pal != nil && (prev.pal != lk.pal || prev.theme != lk.theme) {
 			e.bumpRev()
 		}
 		st.Refresh()
@@ -509,7 +519,7 @@ func (e *Editor) runButton(button ui.Element, line int) {
 	})
 	size := func() float32 {
 		e.rev.Get()
-		return e.fontSize * 0.85
+		return e.scaledFontSize(e.fontSize) * 0.85
 	}
 	ui.Show(isShown, func() {
 		ui.Icon(widgets.IconPlayFilled).Style(style.FontSize(size))

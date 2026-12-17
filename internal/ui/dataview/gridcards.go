@@ -268,6 +268,7 @@ type cellCardRead struct {
 	cell  gridCell
 	value string
 	width float32
+	font  float32
 	kind  cellCardKind
 }
 
@@ -302,10 +303,11 @@ func (g *Grid) cellCard(a Host, src *Source, box ui.Element, data, col int) {
 			shown = cellText(a.Settings().ViewFormat.Format(sv), cellTextRunes)
 		}
 		width := box.Bounds().W
+		fontSize := widgets.ScaleDIP(ui.Untrack(c.Theme), a.Settings().GridFontSize())
 		r := &g.cardRead
-		if r.cell != cell || r.value != text || r.width != width {
-			tw := c.ShapeText(shown, style.FontSize(a.Settings().GridFontSize()), 0).Width
-			*r = cellCardRead{cell: cell, value: text, width: width, kind: cellCardOf(v, name, typ, width > 0 && tw > width-4)}
+		if r.cell != cell || r.value != text || r.width != width || r.font != fontSize {
+			tw := c.ShapeText(shown, style.FontSize(fontSize), 0).Width
+			*r = cellCardRead{cell: cell, value: text, width: width, font: fontSize, kind: cellCardOf(v, name, typ, width > 0 && tw > width-4)}
 			if r.kind != cardJSON && g.hasRefPreview != nil && g.hasRefPreview(col) {
 				r.kind = cardRef
 			}
@@ -324,6 +326,7 @@ func (g *Grid) cellCard(a Host, src *Source, box ui.Element, data, col int) {
 			ui.Dynamic(func() {
 				g.editVer.Get()
 				g.rowsVer.Get()
+				a.TrackSettings()
 				if col < 0 || col >= len(src.Cols) || data < 0 || data >= len(src.Rows) {
 					return
 				}
@@ -381,7 +384,7 @@ func (g *Grid) valueCard(card *widgets.Card, a Host, src *Source, data, col int,
 			ui.Text("NULL").Style(style.TextColor(func() style.Color { return widgets.PaletteFor(c).Null }), style.Italic(true))
 			return
 		}
-		ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody)).Selectable()
+		ui.Text(text).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody)).Selectable()
 	})
 	card.Actions(func(ac *widgets.CardActions) {
 		if v != nil {
@@ -398,7 +401,7 @@ func (g *Grid) textCard(card *widgets.Card, a Host, src *Source, data, col int, 
 	card.Header(widgets.IconFile, widgets.ToneValue, src.Cols[col].Name,
 		widgets.Count(utf8.RuneCountInString(text), "character")+lineCount(text))
 	shown := text[:min(len(text), jsonCardMax)]
-	card.Section(func() { ui.Text(shown).Selectable().Style(style.FontSize(widgets.TextBody)) })
+	card.Section(func() { ui.Text(shown).Selectable().Style(widgets.FontSize(widgets.TextBody)) })
 	if len(shown) < len(text) {
 		card.Note("The value goes on: the value editor shows it whole.")
 	}
@@ -442,7 +445,7 @@ func (g *Grid) jsonCard(card *widgets.Card, a Host, src *Source, data, col int, 
 	ui.Text(tree.hint).Style(style.TextColor(widgets.MutedColor()), style.Padding(0, 12, 8, 30))
 	if tree.node == nil {
 		card.Section(func() {
-			ui.Text(text[:min(len(text), 4096)]).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall)).Selectable()
+			ui.Text(text[:min(len(text), 4096)]).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall)).Selectable()
 		})
 		card.Note("Too long to show here: the value editor shows it whole.")
 	} else {

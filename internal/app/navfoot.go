@@ -92,8 +92,8 @@ func (a *App) sidebarFoot() {
 		}
 	})
 
-	// A status line's padding, as the one under the work has.
-	ui.Row().Style(s.NoShrink(true), s.Padding(widgets.PadStatusY, widgets.PadStatusX), s.Align(s.Center), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+	// Shared status bar style so the hairline aligns with the workspace status bar.
+	ui.Row().Key("nav-foot").Label("Sidebar footer").Style(widgets.StatusBarStyle).Children(func() {
 		// Its figure is a button of its own: a status line's chip without
 		// a border, an icon before its text, which no shared one is.
 		figure := ui.ButtonBase().Key("memory").Style(
@@ -115,7 +115,7 @@ func (a *App) sidebarFoot() {
 				ui.Text(func() string {
 					m.ver.Get()
 					return memoryText(m.used)
-				}).Style(s.FontSize(widgets.TextSmall), s.FontFeatures("tnum"), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
+				}).Style(widgets.FontSize(widgets.TextSmall), s.FontFeatures("tnum"), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
 			})
 		})
 		figure.OnClick(func() {
@@ -138,7 +138,7 @@ func (a *App) memoryDetails() {
 			ui.Text(value).Style(s.FontFeatures("tnum"), s.SingleLine(true))
 		})
 	}
-	ui.Column().Style(s.Width(290), s.Padding(12, 14), s.Gap(5), s.FontSize(widgets.TextSmall)).Label("Memory").Children(func() {
+	ui.Column().Style(s.Width(290), s.Padding(12, 14), s.Gap(5), widgets.FontSize(widgets.TextSmall)).Label("Memory").Children(func() {
 		ui.Dynamic(func() {
 			m.ver.Get()
 			a.connsVer.Get()

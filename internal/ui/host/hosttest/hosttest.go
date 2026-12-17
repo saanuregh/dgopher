@@ -125,6 +125,7 @@ func NewFakeHost(t host.TB) *FakeHost {
 			tab.Close()
 		}
 		h.settle()
+		widgets.SetEditorFontSize(settings.Default().EditorFont)
 		files := []string{filepath.Join(dir, project.LocalDir, state.FileName)}
 		for _, cn := range h.Conns {
 			if cn.Store != nil {
@@ -333,6 +334,7 @@ func (h *FakeHost) TrackSettings() uint64 { return h.settingsVer.Get() }
 
 // NotifySettingsChanged wakes reactive TrackSettings subscribers.
 func (h *FakeHost) NotifySettingsChanged() {
+	widgets.SetEditorFontSize(h.settings.EditorFont)
 	h.settingsVer.Set(h.settingsVer.Peek() + 1)
 }
 

@@ -503,10 +503,13 @@ func f(sz float32) {
 	ui.Text("b").Style(sty.FontSize(sz - 1))
 	ui.Text("c").Style(sty.FontSize(func() float32 { return 11.5 }))
 	ui.Text("d").Style(sty.FontSize(w.ScaledFont(14)))
+	ui.Text("e").Style(w.FontSize(12))
+	ui.Text("f").Style(sty.FontSize(float32(w.TextSmall)))
 	// Valid:
-	ui.Text("ok1").Style(sty.FontSize(w.TextSmall))
+	ui.Text("ok1").Style(w.FontSize(w.TextSmall))
 	ui.Text("ok2").Style(sty.FontSize(w.ScaledFont(w.TextSmall)))
-	ui.Text("ok3").Style(sty.FontSize(sz))
+	ui.Text("ok3").Style(sty.FontSize(w.FontIn(nil, w.TextSmall)))
+	ui.Text("ok4").Style(sty.FontSize(sz))
 }
 `,
 			"ui/widgets/sizes.go": `package widgets
@@ -515,8 +518,8 @@ func exempt() { _ = s.FontSize(13) }
 `,
 		})
 		got, _ := checkRawFontSizes(tree)
-		if got["app/bad.go"] != 4 {
-			t.Fatalf("FontSize got %d for app/bad.go, want 4", got["app/bad.go"])
+		if got["app/bad.go"] != 6 {
+			t.Fatalf("FontSize got %d for app/bad.go, want 6", got["app/bad.go"])
 		}
 		if got["ui/widgets/sizes.go"] != 0 {
 			t.Fatalf("FontSize should exempt sizes.go, got %d", got["ui/widgets/sizes.go"])
@@ -532,10 +535,10 @@ import (
 	w "dgopher/internal/ui/widgets"
 )
 func f(ic *u.SVG) {
-	u.Icon(ic).Style(sty.FontSize(w.TextMeta))
+	u.Icon(ic).Style(w.FontSize(w.TextMeta))
 	i := u.Icon(ic)
 	i.Style(sty.FontSize(w.ScaledFont(w.TextSmall)))
-	u.Spinner().Style(sty.FontSize(w.TextMeta))
+	u.Spinner().Style(w.FontSize(w.TextMeta))
 	sp := u.Spinner()
 	sp.BaseStyle(sty.FontSize(w.IconSmall))
 	u.Text("hi").Style(sty.FontSize(w.IconMedium))
@@ -543,7 +546,7 @@ func f(ic *u.SVG) {
 	// Valid:
 	u.Icon(ic).Style(sty.FontSize(w.IconSmall))
 	u.Spinner().BaseStyle(sty.Width(w.IconSmall), sty.Height(w.IconSmall))
-	u.Text("ok").Style(sty.FontSize(w.ScaledFont(w.TextSmall)))
+	u.Text("ok").Style(w.FontSize(w.TextSmall))
 }
 `,
 		})

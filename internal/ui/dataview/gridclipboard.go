@@ -307,7 +307,7 @@ func clipView(a Host, f *clipForm) {
 				})
 			})
 			if f.paste {
-				ui.Text("Pasted cells are pending changes: review them as SQL before they are applied.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				ui.Text("Pasted cells are pending changes: review them as SQL before they are applied.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			}
 			label := "Copy"
 			if f.paste {

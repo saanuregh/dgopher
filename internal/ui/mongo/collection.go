@@ -310,6 +310,9 @@ func (t *CollectionTab) readKind() {
 
 // readOnly says why the documents cannot be edited, "" when they can.
 func (t *CollectionTab) readOnly() string {
+	if t.a != nil {
+		t.a.TrackConn(t.conn)
+	}
 	cfg := &t.conn.Config
 	switch {
 	case cfg.ReadOnly:

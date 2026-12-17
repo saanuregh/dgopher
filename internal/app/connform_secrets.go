@@ -124,7 +124,7 @@ func sourceMenu(b *fieldBinder, label string, shown func() string, open *bool, s
 	el := widgets.RowButton(label, openSig).Style(style.Padding(1, 4))
 	el.Children(func() {
 		ui.Row().Style(style.Gap(3), style.Align(style.Center)).Children(func() {
-			ui.Text(shown).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			ui.Text(shown).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			ui.Icon(widgets.IconDropdown).Style(style.FontSize(widgets.IconSmall), style.TextColor(widgets.MutedColor()))
 		})
 	})
@@ -198,7 +198,7 @@ func (f *connForm) passwordField(a *App, engine db.Engine) {
 		cfg := f.config()
 		return f.storageNote(a, &cfg)
 	}
-	sheetField(label, "", menu, func() {
+	sheetFieldFor(label, "", menu, func(bind func(ui.Element)) {
 		ui.DynamicOn(func() trust.PasswordSource {
 			_ = f.verSig().Get()
 			return f.passwordSource()
@@ -215,9 +215,9 @@ func (f *connForm) passwordField(a *App, engine db.Engine) {
 				}
 				in = a.keychainInput(&f.bind, &f.cfg.Password, label, placeholder, noteFn)
 			case trust.SourceEnv:
-				in = ui.TextInput(bindValue(&f.bind, &f.cfg.PasswordEnv, nil)).Placeholder("DGOPHER_BILLING_PASSWORD").Label("Variable").Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody))
+				in = ui.TextInput(bindValue(&f.bind, &f.cfg.PasswordEnv, nil)).Placeholder("DGOPHER_BILLING_PASSWORD").Label("Variable").Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody))
 			case trust.SourceCommand:
-				in = ui.TextInput(bindValue(&f.bind, &f.cfg.PasswordCommand, nil)).Placeholder(`op read "op://Vault/Billing DB/password"`).Label("Command").Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody))
+				in = ui.TextInput(bindValue(&f.bind, &f.cfg.PasswordCommand, nil)).Placeholder(`op read "op://Vault/Billing DB/password"`).Label("Command").Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody))
 			case trust.SourceAsk:
 				asked := ui.NewSignal("")
 				in = ui.TextInput(asked).Placeholder("Asked when you connect").Label(label).Disabled(true)
@@ -228,7 +228,7 @@ func (f *connForm) passwordField(a *App, engine db.Engine) {
 				}
 				in = ui.Select(bindValue(&f.bind, &f.identity, nil), labels).Label("Identity")
 			}
-			f.focusIf(fieldPassword, in)
+			bind(f.focusIf(fieldPassword, in))
 		})
 	}).Error(f.showErrorFn(fieldPassword, liveFn))
 	ui.Dynamic(func() {
@@ -270,8 +270,8 @@ func (f *connForm) sentinelFields(a *App) {
 			_ = f.verSig().Get()
 			return f.optionalSecretNote(a, f.cfg.Redis.SentinelPassword, "sentinel-password", "Not needed when the sentinels ask for no password.")
 		}
-		sheetField("Sentinel password", "Sentinels may keep a password of their own, apart from the servers'.", nil, func() {
-			f.focusIf(fieldSentinelPassword, a.keychainInput(&f.bind, &f.cfg.Redis.SentinelPassword, "Sentinel password", "If the sentinels ask for one", noteFn))
+		sheetFieldFor("Sentinel password", "Sentinels may keep a password of their own, apart from the servers'.", nil, func(bind func(ui.Element)) {
+			bind(f.focusIf(fieldSentinelPassword, a.keychainInput(&f.bind, &f.cfg.Redis.SentinelPassword, "Sentinel password", "If the sentinels ask for one", noteFn)))
 		}).Error(f.fieldErrorFn(fieldSentinelPassword))
 		ui.Dynamic(func() {
 			_ = f.verSig().Get()
@@ -312,6 +312,6 @@ func unreadSecretNote(f *connForm, name, value, what string) {
 	note := "Couldn't read the saved " + what + " from the keychain: " + why.Error() + ". Leave this empty to keep it."
 	ui.Row().Style(style.Gap(5), style.Align(style.Start)).Children(func() {
 		ui.Icon(widgets.IconAlert).Style(style.FontSize(widgets.IconSmall), style.TextColor(style.Palette.Warning), style.Margin(2, 0, 0, 0))
-		ui.Text(note).Style(style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Warning), style.Grow(1), style.Shrink(1)).Selectable()
+		ui.Text(note).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Warning), style.Grow(1), style.Shrink(1)).Selectable()
 	})
 }

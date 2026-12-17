@@ -70,25 +70,34 @@ func (d *shortcutsDialog) view(_ *App) *ui.Signal[bool] {
 		panel.Style(s.Height(func() float32 { return min(680, size.Get().Height-60) })).Label("Keyboard shortcuts")
 		widgets.DialogHeader(func() {
 			widgets.DialogTitle("Keyboard Shortcuts").Style(s.Grow(1))
-			ui.Text("Change them in Settings · "+keymap.Label(keymap.ShortcutsList)+" or Esc to close").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+			ui.Text(func() string {
+				keymap.Version()
+				return "Change them in Settings · " + keymap.Label(keymap.ShortcutsList) + " or Esc to close"
+			}).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 		}).Style(s.Align(s.Baseline))
 		ui.Row().Style(s.Padding(10, 20, 0, 20)).Children(func() {
 			widgets.SearchBox(d.find, "Find a key or a command", 0).AutoFocus()
 		})
+		type shortcutsKey struct {
+			find string
+			ver  uint64
+		}
 		ui.ScrollView().Style(s.Grow(1)).Children(func() {
-			ui.DynamicOn(d.find.Get, func(find string) {
+			ui.DynamicOn(func() shortcutsKey {
+				return shortcutsKey{find: d.find.Get(), ver: keymap.Version()}
+			}, func(sk shortcutsKey) {
 				ui.Box().Style(s.Columns(s.Repeat(2, s.Fr(1))), s.GapX(28), s.GapY(18), s.Padding(16, 20)).Children(func() {
 					for _, scope := range keymap.Scopes {
-						rows := shortcutRows(scope, find)
+						rows := shortcutRows(scope, sk.find)
 						if len(rows) == 0 {
 							continue
 						}
 						ui.Column().Style(s.Gap(6)).Children(func() {
-							ui.Text(scope.Label()).Style(s.FontWeight(s.Bold), s.TextColor(widgets.MutedColor()), s.FontSize(widgets.TextSmall))
+							widgets.SectionHeading(scope.Label(), widgets.HeadingSection)
 							for _, k := range rows {
 								ui.Row().Style(s.Gap(10), s.Align(s.Start)).Children(func() {
-									ui.Text(k[0]).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.Padding(2, 6), s.Radius(widgets.RadiusSmall), s.Background(widgets.HoverColor()), s.MinWidth(64))
-									ui.Text(widgets.KeyLabel(k[1])).Style(s.FontSize(widgets.TextBody), s.Grow(1), s.Shrink(1))
+									ui.Text(k[0]).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.Padding(2, 6), s.Radius(widgets.RadiusSmall), s.Background(widgets.HoverColor()), s.MinWidth(64))
+									ui.Text(widgets.KeyLabel(k[1])).Style(widgets.FontSize(widgets.TextBody), s.Grow(1), s.Shrink(1))
 								})
 							}
 						})

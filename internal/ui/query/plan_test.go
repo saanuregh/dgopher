@@ -472,3 +472,79 @@ func TestPlanIndentAndFlameContrast(t *testing.T) {
 		}
 	})
 }
+
+// Plan tree renders share bars with ui.Meter (RoleMeter), keeps rows to 2
+// typography tiers (Detail/Rows/Share% share TextSmall height), and
+// compareBar keeps its Select mounted without losing focus on result updates.
+func TestPlanMeterAndTypography(t *testing.T) {
+	t.Parallel()
+	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1200, 800, "SELECT 1")
+	child := &db.PlanNode{Op: "Index Scan", Target: "orders", Detail: "using idx_orders", Rows: 20, ActualRows: 20, Cost: 30, Time: -1, Loops: -1}
+	root := &db.PlanNode{
+		Op: "Seq Scan", Target: "items", Detail: "filter active", Rows: 100, ActualRows: 100, Cost: 100, Time: -1, Loops: -1,
+		Children: []*db.PlanNode{child},
+	}
+	prevPlan := &db.Plan{Root: &db.PlanNode{Op: "Seq Scan", Target: "items", Rows: 100, ActualRows: -1, Cost: 200, Time: -1, Loops: -1}}
+	q.previousPlan = &planSide{name: previousPlanName, plan: prevPlan}
+	r := &result{
+		sql:      "EXPLAIN SELECT 1",
+		rowsMode: true,
+		view:     dataview.NewViewer(q.a, dataview.ViewerSource{Conn: q.Conn}),
+		plan:     &db.Plan{Root: root},
+		advice:   []db.Advice{{Node: root, Text: "Full scan on items", SQL: "CREATE INDEX idx_items ON items (active);"}},
+	}
+	q.results = []*result{r}
+	q.resultIdx = 0
+	q.bumpResults()
+	q.showResults()
+	tt.Frame()
+	tt.Frame()
+
+	// Share meter levels match the expected normal/warning/critical thresholds
+	// and ui.Meter exposes RoleMeter when mounted outside a presentational button.
+	if planShareLevels.Warning != 0.2 || planShareLevels.Critical != 0.5 || planShareLevels.NormalColor != s.Palette.Accent {
+		t.Fatalf("unexpected planShareLevels: %+v", planShareLevels)
+	}
+	meterT := ui.NewTester(func() {
+		ui.Meter(0.6, 0, 1, planShareLevels).Label("Seq Scan share").Style(s.Width(100), s.Height(6), s.Radius(widgets.RadiusRound))
+	}, 200, 40)
+	meterT.Frame()
+	if meter, ok := meterT.AccessByRole(ui.RoleMeter, "Seq Scan share"); !ok || meter.Now != 0.6 || meter.Max != 1 {
+		t.Fatalf("Seq Scan share meter: ok=%v info=%+v", ok, meter)
+	}
+	meterT.Close()
+
+	// Detail, Rows, and Share% all render at the same secondary (TextSmall) height.
+	detailRect, okD := tt.Find("filter active")
+	rowsRect, okR := tt.Find("100 → 100")
+	shareRect, okS := tt.Find("100%")
+	if !okD || !okR || !okS {
+		t.Fatalf("missing row text: detail=%v rows=%v share=%v texts=%q", okD, okR, okS, tt.Texts())
+	}
+	if detailRect.H != rowsRect.H || shareRect.H != rowsRect.H {
+		t.Errorf("3-size row mismatch: detail.H=%v rows.H=%v share.H=%v", detailRect.H, rowsRect.H, shareRect.H)
+	}
+
+	// Advice click still selects its node, and Insert into Editor works.
+	if err := tt.Click("Full scan on items"); err != nil {
+		t.Fatal(err)
+	}
+	if r.selSig().Peek() != root {
+		t.Fatalf("advice click selected %+v, want root", r.selSig().Peek())
+	}
+
+	// Compare bar Select stays mounted and preserves focus across result updates.
+	r.modeSig().Set(planCompare)
+	tt.Frame()
+	tt.Frame()
+	if err := tt.Focus("Plan to compare with"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	q.bumpResults()
+	tt.Frame()
+	tt.Frame()
+	if selInfo, ok := tt.AccessNamed("Plan to compare with"); !ok || !selInfo.Focused {
+		t.Fatalf("compare Select lost focus on results update (remounted): ok=%v info=%+v", ok, selInfo)
+	}
+}

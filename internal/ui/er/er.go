@@ -290,7 +290,7 @@ func (e *Tab) View() {
 				ui.Text(func() string {
 					_ = e.schemaVer.Get()
 					return widgets.Count(len(e.tables), "table")
-				}).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+				}).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 				ui.Show(func() bool {
 					_ = e.schemaVer.Get()
 					return e.more > 0
@@ -298,13 +298,13 @@ func (e *Tab) View() {
 					ui.Text(func() string {
 						_ = e.schemaVer.Get()
 						return fmt.Sprintf("(%d more not drawn)", e.more)
-					}).Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Warning))
+					}).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Warning))
 				})
 				ui.Show(func() bool {
 					_ = e.schemaVer.Get()
 					return len(e.notes) > 0
 				}, func() {
-					ui.Text("Some links could not be read").Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Warning)).Tooltip(func() string {
+					ui.Text("Some links could not be read").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Warning)).Tooltip(func() string {
 						_ = e.schemaVer.Get()
 						return strings.Join(e.notes, "\n")
 					})
@@ -328,16 +328,17 @@ func (e *Tab) View() {
 		}, func(kind bodyKind) {
 			switch kind {
 			case bodyLoading:
-				ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
+					widgets.DelayedSpinner(true, "Reading the schema", 16)
 					ui.Text("Reading the schema…").Style(s.TextColor(widgets.MutedColor()))
 				})
 			case bodyError:
 				ui.Text(func() string {
 					_ = e.schemaVer.Get()
 					return e.err
-				}).Style(s.TextColor(s.Palette.Danger), s.Padding(12)).Selectable()
+				}).Style(s.TextColor(s.Palette.Danger), s.Padding(widgets.Pad(widgets.SpaceMD))).Selectable()
 			case bodyEmpty:
-				ui.Text("No tables in this schema.").Style(s.TextColor(widgets.MutedColor()), s.Padding(12))
+				widgets.EmptyState(widgets.IconSchema, "No tables in this schema.", "", nil)
 			case bodyDiagram:
 				e.diagramBody(a)
 			}
@@ -351,10 +352,7 @@ func (e *Tab) diagramBody(a Host) {
 		// placed on, and moved about. Where the window draws on the
 		// CPU, as tests do, a shader costs seconds: none there.
 		if p.Accelerated() {
-			dots := s.RGBA(255, 255, 255, 0.05)
-			if !p.Theme().Dark {
-				dots = s.RGBA(0, 0, 0, 0.07)
-			}
+			dots := p.Theme().Resolve(s.Palette.Text).Alpha(0.06)
 			var sx, sy float32
 			ui.Untrack(func() int {
 				sx, sy = e.scroll.X(), e.scroll.Y()
@@ -367,7 +365,7 @@ func (e *Tab) diagramBody(a Host) {
 	})
 	// How the canvas works, in its corner rather than in the bar.
 	ui.Text("Drag a table by its name; double-click it to open its data.").Style(
-		s.FontSize(widgets.TextMeta),
+		widgets.FontSize(widgets.TextMeta),
 		s.TextColor(widgets.MutedColor()),
 		s.Background(s.Palette.Surface),
 		s.BorderWidth(1),
@@ -408,11 +406,11 @@ func (e *Tab) tools(a Host) {
 			e.save(exportSVG)
 		})
 	})
-	if e.editable() == "" {
+	ui.Show(func() bool { return e.trackEditable() == "" }, func() {
 		widgets.ToolButton(widgets.IconPlus, "New Table", "Design a new table in "+e.schema).OnClick(func() {
 			designer.OpenNewTable(a, e.conn, e.database, e.schema)
 		})
-	}
+	})
 	widgets.ToolButton(widgets.IconRefresh, "Refresh", "Read the schema again, the tables staying where they are").OnClick(func() {
 		e.reload()
 	})

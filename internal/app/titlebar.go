@@ -55,7 +55,7 @@ func (a *App) sidebarBar() {
 			}
 			// What the tree under it holds, as the sections in it are
 			// named: the row is the projects', and so is its New….
-			ui.Text("Projects").Style(s.FontSize(widgets.TextSmall), s.FontWeight(600), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+			ui.Text("Projects").Style(widgets.FontSize(widgets.TextSmall), s.FontWeight(600), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 		})
 		widgets.IconButton(widgets.IconPlus, "New…").Menu(a.addMenu)
 		widgets.IconButton(widgets.IconSidebar, "Hide Sidebar").OnClick(func() {
@@ -118,7 +118,7 @@ func (a *App) workspaceBar(w *window) {
 				return s
 			}
 			ui.Show(func() bool { return title() != "" }, func() {
-				ui.Text(title).Style(s.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Shrink(1))
+				ui.Text(title).Style(widgets.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Shrink(1))
 			})
 			ui.Spacer()
 		})
@@ -233,7 +233,7 @@ func windowButton(glyph func() windowGlyph, label func() string, closes bool) ui
 			if closes {
 				return s.Background(windowCloseRed)
 			}
-			return s.Background(s.Palette.Text.Alpha(0.08))
+			return s.Background(widgets.TintSubtle(s.Palette.Text))
 		}),
 	).Label(label).Tooltip(label).OnHover(hovered.Set)
 

@@ -4,11 +4,16 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/ui/widgets"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // TestDashboardFailedPanelScrollsAndKeepsSQLEditor verifies:
@@ -124,5 +129,141 @@ func TestDashboardFailedPanelScrollsAndKeepsSQLEditor(t *testing.T) {
 	}
 	if _, ok := tt.Find("Save and Run"); !ok {
 		t.Fatalf("SQL editor controls disappeared after reorder: %q", tt.Texts())
+	}
+}
+
+func TestDashboardMorphEditAndLoaders(t *testing.T) {
+	h := newTestHost(t)
+	dir := t.TempDir()
+	prodFile := filepath.Join(dir, "prod.sqlite")
+	devFile := filepath.Join(dir, "dev.sqlite")
+	os.WriteFile(prodFile, nil, 0o600)
+	os.WriteFile(devFile, nil, 0o600)
+
+	prodConn := h.AddConn(db.Config{ID: "prod", Name: "Prod DB", Engine: db.SQLite, Env: db.Production, Database: prodFile})
+	devConn := h.AddConn(db.Config{ID: "dev", Name: "Dev DB", Engine: db.SQLite, Env: db.Development, Database: devFile})
+
+	// 1. Empty dashboard uses widgets.EmptyState.
+	emptyDash := &Dashboard{Name: "Empty", Panels: []Panel{}}
+	emptyPath := File(h.Project, "", emptyDash.Name)
+	if _, err := emptyDash.Save(emptyPath, nil); err != nil {
+		t.Fatal(err)
+	}
+	emptyTab, err := Open(h, h.Project, emptyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt := testutil.NewTester(t, h.View, 1100, 700)
+	h.AddTab(emptyTab)
+	tt.Frame()
+	if !tt.HasText("No panels yet") {
+		t.Fatalf("empty dashboard missing EmptyState title: %q", tt.Texts())
+	}
+
+	// 2. Single-connection Production dashboard shows PROD badge in toolbar,
+	//    at-rest muted timing without hover, and morphs Edit <-> Done in place.
+	singleDash := &Dashboard{Name: "ProdOps", Panels: []Panel{
+		{Title: "Count", Connection: "prod", SQL: "SELECT 1 AS n WHERE coalesce(:p, '') != 'never'", View: ViewValue, Width: 1},
+	}}
+	singlePath := File(h.Project, "", singleDash.Name)
+	if _, err := singleDash.Save(singlePath, nil); err != nil {
+		t.Fatal(err)
+	}
+	tab, err := Open(h, h.Project, singlePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.ReplaceTab(emptyTab, tab)
+	testutil.WaitFor(t, tt, "prod panel run", func() bool {
+		return prodConn.Status == connection.StatusConnected && tab.panels[0].src.Peek() != nil && !tab.panels[0].running.Peek()
+	})
+	tt.Frame()
+
+	if !tt.HasText("PROD") {
+		t.Fatalf("single-connection Production dashboard missing PROD badge: %q", tt.Texts())
+	}
+	// Panel timing is rendered at rest without hovering, with "Read at" tooltip.
+	foundTiming := false
+	for _, n := range tt.AccessAll() {
+		if strings.Contains(n.Name, "1 row ·") {
+			foundTiming = true
+			if !strings.HasPrefix(n.Description, "Read at ") {
+				t.Fatalf("timing tooltip = %q, want Read at ...", n.Description)
+			}
+		}
+	}
+	if !foundTiming {
+		t.Fatalf("panel timing missing at rest: %q", tt.Texts())
+	}
+
+	// Edit <-> Done MorphToolButton preserves focus across toggle without remounting.
+	if err := tt.Click("Edit"); err != nil {
+		t.Fatalf("click Edit: %v", err)
+	}
+	tt.Frame()
+	if !tab.editing.Peek() {
+		t.Fatal("Edit click did not enter edit mode")
+	}
+	if !tt.Focused("Done") {
+		t.Fatalf("MorphToolButton lost focus when morphing Edit -> Done")
+	}
+	tt.Key(0, ui.KeySpace)
+	tt.Frame()
+	if tab.editing.Peek() {
+		t.Fatal("Space on focused Done button did not exit edit mode")
+	}
+	if !tt.Focused("Edit") {
+		t.Fatalf("MorphToolButton lost focus when morphing Done -> Edit")
+	}
+
+	// Typing in paramsBar does not remount the parameter input.
+	if err := tt.Click("Parameter :p"); err != nil {
+		t.Fatalf("click param input: %v", err)
+	}
+	tt.Type("1")
+	tt.Frame()
+	if !tt.Focused("Parameter :p") || tab.fields[0].value.Peek() != "1" {
+		t.Fatalf("paramsBar input lost focus or value on typing: focused=%v val=%q", tt.Focused("Parameter :p"), tab.fields[0].value.Peek())
+	}
+
+	// Blank loading panel shows DelayedSpinner only after widgets.ShowAfter (300ms).
+	p0 := tab.panels[0]
+	p0.src.Set(nil)
+	p0.running.Set(true)
+	tt.Frame()
+	if _, ok := tt.AccessNamed("Running panel"); ok {
+		t.Fatal("DelayedSpinner appeared before 300ms delay")
+	}
+	tt.Advance(widgets.ShowAfter + 50*time.Millisecond)
+	tt.Frame()
+	if _, ok := tt.AccessNamed("Running panel"); !ok {
+		t.Fatalf("DelayedSpinner did not appear after ShowAfter: %q", tt.Texts())
+	}
+	p0.running.Set(false)
+	tt.Frame()
+
+	// 3. Multi-connection dashboard shows compact EnvBadge on Staging/Production panel subtitles only.
+	multiDash := &Dashboard{Name: "Multi", Panels: []Panel{
+		{Title: "Prod Metric", Connection: "prod", SQL: "SELECT 1 AS n", View: ViewValue, Width: 1},
+		{Title: "Dev Metric", Connection: "dev", SQL: "SELECT 2 AS n", View: ViewValue, Width: 1},
+	}}
+	multiPath := File(h.Project, "", multiDash.Name)
+	if _, err := multiDash.Save(multiPath, nil); err != nil {
+		t.Fatal(err)
+	}
+	multiTab, err := Open(h, h.Project, multiPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.ReplaceTab(tab, multiTab)
+	testutil.WaitFor(t, tt, "multi panels run", func() bool {
+		return devConn.Status == connection.StatusConnected && multiTab.panels[0].src.Peek() != nil && multiTab.panels[1].src.Peek() != nil
+	})
+	tt.Frame()
+	if !tt.HasText("PROD") {
+		t.Fatalf("multi-connection dashboard missing PROD badge on Production panel: %q", tt.Texts())
+	}
+	if tt.HasText("DEV") {
+		t.Fatalf("multi-connection dashboard should not show DEV badge: %q", tt.Texts())
 	}
 }

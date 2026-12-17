@@ -353,11 +353,15 @@ func (r *Tab) importKeys(b *bulkDialog) {
 }
 
 func (r *Tab) bulkView(b *bulkDialog) {
-	ro := r.conn.Config.ReadOnly
-	widgets.Modal(b.open, widgets.DialogMedium, func() {
+	widgets.EnvModal(b.open, host.ConnConfig(r.a, r.conn), widgets.DialogMedium, func() {
 		ui.Column().Style(s.Gap(12)).Children(func() {
 			title := map[bulkKind]string{bulkDelete: "Delete Keys", bulkExport: "Export Keys", bulkImport: "Import Keys"}[b.kind]
-			widgets.DialogTitle(title + " · " + r.conn.Config.Name)
+			ui.DynamicOn(func() string {
+				r.a.TrackConn(r.conn)
+				return r.conn.Config.Name
+			}, func(name string) {
+				widgets.DialogTitle(title + " · " + name)
+			})
 			ui.Form(func() {
 				if b.kind != bulkImport {
 					ui.Field("Matching", func() {
@@ -368,7 +372,7 @@ func (r *Tab) bulkView(b *bulkDialog) {
 				} else {
 					ui.Field("File", func() {
 						ui.Row().Style(s.Gap(6)).Children(func() {
-							ui.Text(b.path).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.SingleLine(true), s.Grow(1), s.Shrink(1)).TruncateStart()
+							ui.Text(b.path).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.SingleLine(true), s.Grow(1), s.Shrink(1)).TruncateStart()
 							widgets.OnClick(ui.Button("Choose…"), func() string {
 								return widgets.When(b.running.Get(), "Wait for the work on the keys to end")
 							}, func() {
@@ -393,17 +397,17 @@ func (r *Tab) bulkView(b *bulkDialog) {
 							text += ", as " + strings.Join(b.sample, ", ")
 						}
 						return text + "."
-					}).Style(s.FontSize(widgets.TextBody), s.SingleLine(true))
+					}).Style(s.SingleLine(true))
 				})
 			case bulkImport:
 				ui.Show(func() bool { return b.dumps.Get() != nil }, func() {
 					ui.Text(func() string {
 						return fmt.Sprintf("%s keys in the file.", widgets.HumanCount(int64(len(b.dumps.Get()))))
-					}).Style(s.FontSize(widgets.TextBody))
+					})
 				})
 			}
 			ui.Show(func() bool { return b.err.Get() != "" }, func() {
-				ui.Text(b.err).Style(s.TextColor(s.Palette.Danger)).Selectable()
+				widgets.FormError(b.err).Selectable()
 			}, func() {
 				ui.Show(func() bool { return b.result.Get() != "" }, func() {
 					ui.Text(b.result).Style(s.TextColor(widgets.MutedColor()))
@@ -413,7 +417,7 @@ func (r *Tab) bulkView(b *bulkDialog) {
 				ui.Show(func() bool { return b.running.Get() && b.done.Get() > 0 }, func() {
 					ui.Text(func() string {
 						return widgets.HumanCount(b.done.Get()) + " keys…"
-					}).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+					}).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 				})
 				ui.Spacer()
 				widgets.DismissButton(b.running, true, func() {
@@ -447,7 +451,7 @@ func (r *Tab) bulkView(b *bulkDialog) {
 						}), func() string {
 							return cmp.Or(
 								widgets.When(b.running.Get(), "Wait for the work on the keys to end"),
-								widgets.When(ro, "The connection is read-only"),
+								widgets.When(r.isReadOnly(), "The connection is read-only"),
 								widgets.When(b.count.Get() == 0, "No key matches the pattern"),
 							)
 						}, func() {
@@ -467,7 +471,7 @@ func (r *Tab) bulkView(b *bulkDialog) {
 					widgets.OnClick(ui.PrimaryButton("Import"), func() string {
 						return cmp.Or(
 							widgets.When(b.running.Get(), "Wait for the work on the keys to end"),
-							widgets.When(ro, "The connection is read-only"),
+							widgets.When(r.isReadOnly(), "The connection is read-only"),
 							widgets.When(len(b.dumps.Get()) == 0, "Choose a file of keys first"),
 						)
 					}, func() {

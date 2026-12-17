@@ -83,9 +83,9 @@ func (f *snippetForm) view(a *App) *ui.Signal[bool] {
 			ui.TextInput(f.name).Placeholder("Name").OnSubmit(submit).AutoFocus().Label("Name")
 			ui.TextInput(f.keyword).Placeholder("Keyword that completes to it, as recent").OnSubmit(submit).Label("Keyword").Style(style.Font(widgets.MonoFont))
 			ui.ScrollView().Style(style.MaxHeight(200), style.Radius(widgets.RadiusLarge), style.Background(widgets.EditorBgColor())).Children(func() {
-				ui.Text(f.sql).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.Padding(10))
+				ui.Text(f.sql).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.Padding(10))
 			})
-			ui.Text("Saved in "+project.File+" of "+f.project.Name+", to share with the project; inserted from the command palette into any of its editors, or by typing its keyword. Fields to fill in are written ${1:default}, $2, and $0 where the caret ends; Tab goes from one to the next.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			ui.Text("Saved in "+project.File+" of "+f.project.Name+", to share with the project; inserted from the command palette into any of its editors, or by typing its keyword. Fields to fill in are written ${1:default}, $2, and $0 where the caret ends; Tab goes from one to the next.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			ui.DynamicOn(f.err.Get, func(msg string) {
 				if msg != "" {
 					widgets.FormError(msg)

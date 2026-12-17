@@ -171,9 +171,9 @@ func (f *connForm) sshSignIn(a *App) {
 // sshCommandField is the command that prints the key's passphrase, or
 // the SSH password without a key, as resolveCommandSecrets runs it.
 func (f *connForm) sshCommandField(label string) {
-	sheetField(label, "", nil, func() {
-		in := ui.TextInput(bindValue(&f.bind, &f.cfg.SSH.PasswordCommand, nil)).Placeholder(`op read "op://Vault/Bastion/password"`).Label("SSH command").Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody))
-		f.focusIf(fieldSSHSecret, in)
+	sheetFieldFor(label, "", nil, func(bind func(ui.Element)) {
+		in := ui.TextInput(bindValue(&f.bind, &f.cfg.SSH.PasswordCommand, nil)).Placeholder(`op read "op://Vault/Bastion/password"`).Label("SSH command").Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody))
+		bind(f.focusIf(fieldSSHSecret, in))
 	}).Description("Not stored. Prints the key's passphrase when a key is set, else the SSH password.").Error(f.fieldErrorFn(fieldSSHSecret)).
 		Tooltip("Prints the key's passphrase when a key is set, else the SSH password. Not stored: it runs each time you connect, without a shell, once you approve it on this computer.")
 }
@@ -251,7 +251,7 @@ func signInChip(b *fieldBinder, name string, on *bool, quiet bool, whyFn func() 
 				ui.Icon(widgets.IconCheck).Style(style.FontSize(widgets.IconSmall), style.TextColor(style.Palette.Accent))
 			})
 			ui.Text(name).Style(
-				style.FontSize(widgets.TextBody), style.SingleLine(true),
+				widgets.FontSize(widgets.TextBody), style.SingleLine(true),
 				style.TextColor(func() style.Color {
 					if quiet && !sig.Get() {
 						return widgets.PaletteFor(c).Muted
@@ -400,7 +400,7 @@ func (f *connForm) aliasLine() {
 		parts = append(parts, "through "+strings.Join(h.Jumps, ", "))
 	}
 	text := "From ~/.ssh/config: " + strings.Join(parts, " · ")
-	ui.Text(text).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true)).Tooltip(text)
+	ui.Text(text).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true)).TooltipTruncated()
 }
 
 // aliasPlaceholder is what an SSH field shows empty: the alias's value

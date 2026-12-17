@@ -55,23 +55,28 @@ func TableCard(card *widgets.Card, h Host, cn *connection.Conn, database string,
 	case db.KindMaterializedView:
 		icon, kind = widgets.IconView, "Materialized view"
 	}
-	where := placeOf(cn, database, obj.Schema)
-	if o.Alias != "" && !strings.EqualFold(o.Alias, obj.Name) {
-		card.Header(icon, widgets.ToneTable, o.Alias, "alias of "+obj.Name)
-	} else {
-		card.Header(icon, widgets.ToneTable, obj.Name, where)
-	}
-	var rows, size string
-	if obj.Rows >= 0 && obj.Kind == db.KindTable {
-		rows = "≈ " + widgets.HumanCount(obj.Rows) + " rows (estimate)"
-	}
-	if obj.Bytes > 0 {
-		size = widgets.HumanBytes(obj.Bytes)
-	}
-	if o.Alias != "" && !strings.EqualFold(o.Alias, obj.Name) {
-		kind += " " + where
-	}
-	card.Meta(kind, rows, size, obj.Engine)
+	ui.DynamicOn(func() string {
+		h.TrackConn(cn)
+		return placeOf(cn, database, obj.Schema)
+	}, func(where string) {
+		if o.Alias != "" && !strings.EqualFold(o.Alias, obj.Name) {
+			card.Header(icon, widgets.ToneTable, o.Alias, "alias of "+obj.Name)
+		} else {
+			card.Header(icon, widgets.ToneTable, obj.Name, where)
+		}
+		var rows, size string
+		if obj.Rows >= 0 && obj.Kind == db.KindTable {
+			rows = "≈ " + widgets.HumanCount(obj.Rows) + " rows (estimate)"
+		}
+		if obj.Bytes > 0 {
+			size = widgets.HumanBytes(obj.Bytes)
+		}
+		k := kind
+		if o.Alias != "" && !strings.EqualFold(o.Alias, obj.Name) {
+			k += " " + where
+		}
+		card.Meta(k, rows, size, obj.Engine)
+	})
 	card.Comment(obj.Comment)
 
 	c := ui.Current()

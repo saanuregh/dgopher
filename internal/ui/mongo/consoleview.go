@@ -7,10 +7,10 @@ import (
 	"time"
 
 	"dgopher/internal/connection"
-	"dgopher/internal/db"
 	"dgopher/internal/keymap"
 	"dgopher/internal/mongosh"
 	"dgopher/internal/redact"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/style"
@@ -42,6 +42,7 @@ func (t *ConsoleTab) View() {
 			t.Disconnected()
 		}
 	})
+	host.OnSettingsChange(t.a, &t.syncedSettings, t.SyncSettings)
 
 	ui.Column().Style(style.Grow(1)).Children(func() {
 		t.toolbar()
@@ -101,12 +102,9 @@ func (t *ConsoleTab) toolbar() {
 		return time.Time{}
 	})
 
-	ui.Row().Key("console-bar").Style(style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+	ui.Row().Key("console-bar").Style(style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 		ui.Toolbar(func() {
-			widgets.RunsOn(func() *db.Config {
-				a.TrackConn(t.conn)
-				return &t.conn.Config
-			}, "console")
+			widgets.RunsOn(host.ConnConfig(a, t.conn), "console")
 			widgets.ConnectStatus(t.conn, func() widgets.ConnectState {
 				a.TrackConn(t.conn)
 				return widgets.ConnectState{
@@ -124,15 +122,36 @@ func (t *ConsoleTab) toolbar() {
 					a.ShowReport(widgets.ConnectionReport(t.conn, func() { a.Connect(t.conn, nil) }, nil))
 				}
 			})
-		}).Label("Connection").Style(style.Padding(4, 0, 4, 8), style.FontSize(widgets.TextBody), style.NoShrink(true))
+		}).Label("Connection").Style(style.Padding(4, 0, 4, 8), style.NoShrink(true))
 		ui.Divider().Style(style.Margin(8, 6))
 		widgets.Bar("Console", func() {
-			ui.Show(runLasted, func() {
-				widgets.TimedToolButton(widgets.IconStop, "Stop", "Stop the running statement", style.Palette.Danger, t.runStart).Key("run").OnClick(t.Stop)
+			widgets.MorphToolButton("run", func() widgets.MorphToolState {
+				keymap.Version()
+				if runLasted.Get() {
+					t.ver.Get()
+					return widgets.MorphToolState{
+						Icon:  widgets.IconStop,
+						Label: "Stop",
+						Tip:   "Stop the running statement",
+						Tint:  style.Palette.Danger,
+						Busy:  true,
+						Since: t.runStart,
+					}
+				}
+				return widgets.MorphToolState{
+					Icon:  widgets.IconPlay,
+					Label: "Run",
+					Tip:   keymap.Hint("Run the statement at the caret, or those selected", keymap.Run),
+					Tint:  style.Palette.Success,
+				}
 			}, func() {
-				widgets.LeadToolButton(widgets.IconPlay, "Run", keymap.Hint("Run the statement at the caret, or those selected", keymap.Run), style.Palette.Success).Key("run").OnClick(t.Run)
+				if runLasted.Peek() {
+					t.Stop()
+				} else {
+					t.Run()
+				}
 			})
-			widgets.ToolButton(widgets.IconLayers, "Run Script", keymap.Hint("Run all statements", keymap.RunScript)).Key("run-script").OnClick(t.RunScript)
+			widgets.ToolButton(widgets.IconLayers, "Run Script", keymap.HintFn("Run all statements", keymap.RunScript)).Key("run-script").OnClick(t.RunScript)
 			ui.Spacer()
 			ui.Show(func() bool {
 				a.TrackConn(t.conn)
@@ -148,9 +167,9 @@ func (t *ConsoleTab) toolbar() {
 					return opts
 				}
 				ui.Select(t.dbSig, options).Label("Database").Tooltip("The database statements run on, as use switches it").
-					Style(style.FontSize(widgets.TextBody)).OnChange(func() {
-					t.SwitchDatabase(t.dbSig.Peek())
-				})
+					OnChange(func() {
+						t.SwitchDatabase(t.dbSig.Peek())
+					})
 			})
 		}).Style(style.Grow(1), style.Padding(4, 0), style.BorderWidth(0, 0, 0, 0))
 	})
@@ -230,7 +249,7 @@ func (t *ConsoleTab) resultsView() {
 	// The pills scroll in what the bar leaves them; the switch and Open
 	// in keep their place, and the note shows only where there is room
 	// for it besides the pills, else in Open in's tooltip.
-	ui.Row().Key("result-bar").Style(style.Padding(widgets.PadToolbarY, widgets.PadToolbarX), style.Gap(4), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).
+	ui.Row().Key("result-bar").Style(style.Padding(widgets.PadToolbarY, widgets.PadToolbarX), style.Gap(4), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).
 		Draw(func(_ *ui.Painter, rect ui.Rect) {
 			if rect.W != t.resultBarW.Peek() {
 				w := rect.W
@@ -284,7 +303,7 @@ func (t *ConsoleTab) resultsView() {
 				}
 				return t.resultBarW.Get()-pillsW-modeSwitchWidth-pillWidth(openIn)-readOnlyNoteWidth > 0
 			}, func() {
-				ui.Text(readOnlyNote).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.NoShrink(true))
+				ui.Text(readOnlyNote).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.NoShrink(true))
 			})
 			if openIn != "" {
 				widgets.ToolButton(widgets.IconArrowRight, openIn, "Browse and edit "+coll+"'s documents: these are read-only").
@@ -301,7 +320,7 @@ func (t *ConsoleTab) resultsView() {
 			return
 		}
 		if r.reply == nil && r.docs == nil && r.cursor == nil {
-			ui.Text(r.summary()).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(10))
+			ui.Text(r.summary()).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(10))
 			ui.Spacer()
 		} else {
 			roots := func() []treeRoot {
@@ -326,7 +345,7 @@ func (t *ConsoleTab) resultsView() {
 		if r.docs == nil && r.cursor == nil {
 			return
 		}
-		ui.Row().Key("result-status").Style(style.Padding(widgets.PadStatusY, widgets.PadStatusX), style.Gap(6), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+		ui.Row().Key("result-status").Style(style.Padding(widgets.PadStatusY, widgets.PadStatusX), style.Gap(6), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 			ui.Spacer()
 			ui.Text(func() string {
 				t.ver.Get()
@@ -335,7 +354,7 @@ func (t *ConsoleTab) resultsView() {
 					status += " loaded"
 				}
 				return status + " in " + widgets.FormatDuration(r.elapsed)
-			}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
+			}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 			ui.Show(func() bool {
 				t.ver.Get()
 				return r.loading || t.canLoadMore(r)
@@ -346,8 +365,8 @@ func (t *ConsoleTab) resultsView() {
 				}, func() {
 					widgets.StatusButton("Stop").Key("stop-load").Tooltip("Stop reading more documents").OnClick(func() { t.stopLoadMore(r) })
 				}, func() {
-					widgets.StatusButton("Load More").Key("load-more").Tooltip(keymap.Hint("Read the next documents", keymap.FetchNext)).OnClick(func() { t.loadMore(r, false) })
-					widgets.StatusButton("Fetch All").Key("fetch-all").Tooltip(keymap.Hint("Read every document", keymap.FetchAll)).OnClick(func() { t.loadMore(r, true) })
+					widgets.StatusButton("Load More").Key("load-more").Tooltip(keymap.HintFn("Read the next documents", keymap.FetchNext)).OnClick(func() { t.loadMore(r, false) })
+					widgets.StatusButton("Fetch All").Key("fetch-all").Tooltip(keymap.HintFn("Read every document", keymap.FetchAll)).OnClick(func() { t.loadMore(r, true) })
 				})
 			})
 		})
@@ -414,19 +433,24 @@ func (t *ConsoleTab) outputView() {
 		ui.Dynamic(func() {
 			t.ver.Get()
 			if len(t.output) == 0 {
-				ui.Text("Write a statement, as db.orders.find({ status: \"paid\" }), and run it with "+widgets.KeyLabel(keymap.Hint("", keymap.Run))+".").
-					Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				ui.Text(func() string {
+					keymap.Version()
+					if k := widgets.KeyLabel(keymap.First(keymap.Run)); k != "" {
+						return `Write a statement, as db.orders.find({ status: "paid" }), and run it with ` + k + "."
+					}
+					return `Write a statement, as db.orders.find({ status: "paid" }), and run it with Run.`
+				}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 				return
 			}
 			for i, l := range t.output {
-				st := style.Of(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall))
+				st := style.Of(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall))
 				if l.err {
 					st = style.Of(st, style.TextColor(style.Palette.Danger))
 				}
 				ui.Text(l.text).Key("line" + strconv.Itoa(i)).Style(st).Selectable()
 			}
 			if t.running {
-				ui.Text("Running…").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				ui.Text("Running…").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			}
 		})
 	})

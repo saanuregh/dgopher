@@ -249,13 +249,13 @@ func usagesView(a Host, d *usagesDialog) {
 				files[u.file] = true
 			}
 			ui.Textf("used %d time%s, in %d file%s", len(d.usages), widgets.Plural(len(d.usages)), len(files), widgets.Plural(len(files))).
-				Style(s.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor()))
+				Style(widgets.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor()))
 		})
 		widgets.ChosenRows(func() {
 			list := ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
 				u := d.usages[i]
 				ui.Row().Style(s.Padding(6, 16), s.Gap(10)).Children(func() {
-					ui.Textf("%s:%d", u.file, u.line).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Width(180), s.SingleLine(true))
+					ui.Textf("%s:%d", u.file, u.line).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Width(180), s.SingleLine(true))
 					runes := []rune(u.text)
 					from, to := max(0, min(u.match[0], len(runes))), max(0, min(u.match[1], len(runes)))
 					ui.Spans(func() []ui.Span {
@@ -270,7 +270,7 @@ func usagesView(a Host, d *usagesDialog) {
 							spans = append(spans, ui.Span{Text: string(runes[to:])})
 						}
 						return spans
-					}).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody), s.SingleLine(true), s.Grow(1), s.Shrink(1)).Label(u.text)
+					}).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), s.SingleLine(true), s.Grow(1), s.Shrink(1)).Label(u.text)
 				})
 			}).Select(d.sel).OnActivate(jump)
 			list.AutoFocus().Style(s.MaxHeight(440)).Label("Usages list")
@@ -337,9 +337,9 @@ func renameView(f *renameForm) {
 			widgets.DialogTitle("Rename " + f.id.name)
 			ui.TextInput(f.name).OnSubmit(confirm).AutoFocus().Label("New name").Style(s.Font(widgets.MonoFont))
 			ui.Textf("Renames its %d place%s in %s, not in the database: the navigator's Rename renames there.", n, widgets.Plural(n), q.Name).
-				Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+				Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 			ui.Show(func() bool { return f.err.Get() != "" }, func() {
-				ui.Text(f.err).Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Danger))
+				widgets.FormError(f.err)
 			})
 			widgets.DialogFooter(f.open, "Rename", confirm)
 		})

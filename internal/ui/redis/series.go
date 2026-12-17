@@ -138,7 +138,7 @@ func (r *Tab) loadSeries() {
 
 // seriesView charts a time series, with its description, and adds
 // samples to it.
-func (r *Tab) seriesView(ro bool) {
+func (r *Tab) seriesView() {
 	s := &r.series
 	s.ensure()
 	ui.Watch(func() string {
@@ -164,12 +164,12 @@ func (r *Tab) seriesView(ro bool) {
 				switch {
 				case loading:
 				case errText != "":
-					ui.Text(errText).Style(style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.Shrink(1))
+					widgets.FormError(errText).Style(style.SingleLine(true), style.Shrink(1))
 				case last.IsZero():
-					ui.Text("No samples yet.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+					ui.Text("No samples yet.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 				default:
 					ui.Textf("From %s to %s, averaged by %s", first.Format(time.DateTime), last.Format(time.DateTime), bucket).
-						Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
+						Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
 				}
 			})
 		})
@@ -184,19 +184,18 @@ func (r *Tab) seriesView(ro bool) {
 			ui.Column().Style(style.Width(240), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 0, 1)).Children(func() {
 				ui.List(s.props, func(p db.Property) string { return p.Name }, func(p db.Property, _ ui.ListRow) {
 					ui.Column().Style(style.Padding(3, 10)).Children(func() {
-						ui.Text(p.Name).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
-						ui.Text(p.Value).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall)).Selectable()
+						ui.Text(p.Name).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
+						ui.Text(p.Value).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall)).Selectable()
 					})
 				}).Style(style.Grow(1)).Label("Series properties")
 			})
 		})
-		if ro {
-			return
-		}
-		ui.Row().Style(style.Padding(widgets.PadSectionY, widgets.PadSectionX), style.Gap(6), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
-			ui.TextInput(s.newAt).Placeholder("Time in ms, * for now").Style(style.Width(170), style.Font(widgets.MonoFont)).Label("Sample time")
-			ui.TextInput(s.newValue).Placeholder("Value").Style(style.Width(140), style.Font(widgets.MonoFont)).Label("Sample value")
-			ui.Button("Add Sample").OnClick(r.addSample)
+		ui.Show(func() bool { return !r.isReadOnly() }, func() {
+			ui.Row().Style(style.Padding(widgets.PadSectionY, widgets.PadSectionX), style.Gap(6), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+				ui.TextInput(s.newAt).Placeholder("Time in ms, * for now").Style(style.Width(170), style.Font(widgets.MonoFont)).Label("Sample time")
+				ui.TextInput(s.newValue).Placeholder("Value").Style(style.Width(140), style.Font(widgets.MonoFont)).Label("Sample value")
+				ui.Button("Add Sample").OnClick(r.addSample)
+			})
 		})
 	})
 }

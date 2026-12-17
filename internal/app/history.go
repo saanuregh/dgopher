@@ -167,7 +167,7 @@ func (a *App) queriesTab(h *historyState) {
 		}
 		return out
 	}
-	ui.Row().Style(s.Padding(widgets.PadBarY, widgets.DialogPad), s.Gap(10), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+	ui.Row().Style(s.Padding(widgets.PadBarY, widgets.DialogPad), s.Gap(10), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
 		widgets.SearchBox(h.filter, "Filter by SQL or connection", 0).AutoFocus()
 	})
 	ui.DynamicOn(h.err.Get, func(msg string) {
@@ -180,26 +180,26 @@ func (a *App) queriesTab(h *historyState) {
 			e := r.entry
 			ui.Column().Style(s.Padding(8, widgets.DialogPad), s.Gap(3)).Children(func() {
 				ui.Row().Style(s.Gap(8)).Children(func() {
-					ui.Text(e.Time.Local().Format("Jan 2 15:04:05")).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
-					ui.Text(e.Connection).Style(s.FontSize(widgets.TextMeta), s.FontWeight(s.Bold))
-					ui.Text(widgets.FormatDuration(e.Duration)).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
+					ui.Text(e.Time.Local().Format("Jan 2 15:04:05")).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
+					ui.Text(e.Connection).Style(widgets.FontSize(widgets.TextMeta), s.FontWeight(s.Bold))
+					ui.Text(widgets.FormatDuration(e.Duration)).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 					if e.Error != "" {
-						ui.Text("failed").Style(s.FontSize(widgets.TextMeta), s.TextColor(s.Palette.Danger)).Tooltip(e.Error)
+						ui.Text("failed").Style(widgets.FontSize(widgets.TextMeta), s.TextColor(s.Palette.Danger)).Tooltip(e.Error)
 					}
 				})
 				if cn := a.connByID(e.ConnectionID); cn != nil && cn.Config.Engine.IsSQL() {
-					widgets.SQLLine(e.SQL, db.LexDialect(cn.Config.Engine), 220).Style(s.FontSize(widgets.TextSmall), s.SingleLine(true))
+					widgets.SQLLine(e.SQL, db.LexDialect(cn.Config.Engine), 220).Style(widgets.FontSize(widgets.TextSmall), s.SingleLine(true))
 				} else {
 					// Redis and MongoDB commands, and those of a connection since removed.
-					ui.Text(widgets.OneLine(e.SQL, 220)).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.SingleLine(true))
+					ui.Text(widgets.OneLine(e.SQL, 220)).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.SingleLine(true))
 				}
 			})
 		}).Select(h.row).OnActivate(func(r historyRow) {
 			a.openStatement(h, r.entry.ConnectionID, r.entry.Database, r.entry.SQL)
-		}).Style(s.Grow(1)).Label("History").Dividers(s.Rule{Width: 1, Color: s.Palette.Border})
+		}).Style(s.Grow(1), s.Padding(widgets.Pad(0, widgets.SpaceXS))).Label("History").Dividers(s.Rule{Width: 1, Color: s.Palette.Border})
 	})
 	widgets.DialogActions(func() {
-		ui.Text("Enter opens the query in a new editor of its connection. Clearing the history leaves the audit log as it is.").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Grow(1), s.Shrink(1))
+		ui.Text("Enter opens the query in a new editor of its connection. Clearing the history leaves the audit log as it is.").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Grow(1), s.Shrink(1))
 		selectedSeq := func() int64 {
 			shown := h.shown()
 			row := h.row.Get()

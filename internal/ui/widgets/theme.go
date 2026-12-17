@@ -461,7 +461,7 @@ func EngineBadge[V BoolValue](e db.Engine, lit V) ui.Element {
 func letterBadge[F, I s.ColorValue](mark, label string, fill F, ink I) ui.Element {
 	b := ui.Box().Style(s.Width(20), s.Height(15), s.Radius(RadiusSmall), s.Background(fill), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Label(label)
 	b.Children(func() {
-		ui.Text(mark).Style(s.FontSize(TextMark), s.FontWeight(700), s.LetterSpacing(0.2), s.TextColor(ink))
+		ui.Text(mark).Style(s.FontSize(float32(TextMark)), s.FontWeight(700), s.LetterSpacing(0.2), s.TextColor(ink))
 	})
 	return b
 }

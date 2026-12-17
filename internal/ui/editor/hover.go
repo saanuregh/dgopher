@@ -23,7 +23,7 @@ func cardHover(panel ui.Element, h *code.HoverCard) {
 			ui.Column().Style(s.Gap(6), s.Padding(10, 12)).Children(func() {
 				for _, d := range diags {
 					ui.Row().Style(s.Gap(8)).Children(func() {
-						ui.Box().Style(s.Width(3), s.Radius(1.5), s.Background(ct.SeverityColor(d.Severity)), s.AlignSelf(s.Stretch))
+						ui.Box().Style(s.Width(3), s.Radius(widgets.RadiusRound), s.Background(ct.SeverityColor(d.Severity)), s.AlignSelf(s.Stretch))
 						ui.Text(d.Message).Style(s.Shrink(1)).Selectable()
 					})
 				}

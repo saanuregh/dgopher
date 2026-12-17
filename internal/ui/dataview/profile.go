@@ -251,7 +251,7 @@ func (g *Grid) profilePanel(a Host, src *Source) {
 					profiles = g.profileServer
 					label = "Profile of every row, made on the server"
 				}
-				ui.Text(label).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Grow(1), s.Shrink(1))
+				ui.Text(label).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Grow(1), s.Shrink(1))
 				if g.profileOnServer != nil {
 					widgets.OnClick(ui.Button("Profile Every Row"), widgets.When(g.profiling, "The rows are being profiled"), func() {
 						g.profiling = true
@@ -297,10 +297,10 @@ func (g *Grid) profileRow(i int, p columnProfile) {
 		ui.Column().Style(s.Gap(3), s.Grow(1)).Children(func() {
 			ui.Row().Style(s.Gap(8)).Children(func() {
 				ui.Text(p.name).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.Shrink(1))
-				ui.Text(p.typ).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Shrink(1))
+				ui.Text(p.typ).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Shrink(1))
 				ui.Spacer()
 				if p.count > 0 {
-					ui.Textf("%.0f%% NULL", float64(p.nulls)/float64(p.count)*100).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
+					ui.Textf("%.0f%% NULL", float64(p.nulls)/float64(p.count)*100).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 				}
 			})
 			masked := g.isMasked(p.col)
@@ -324,11 +324,11 @@ func (g *Grid) profileRow(i int, p columnProfile) {
 			if p.median != "" {
 				figures = append(figures, "median "+p.median)
 			}
-			ui.Text(strings.Join(figures, " · ")).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
+			ui.Text(strings.Join(figures, " · ")).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 			for _, t := range p.top {
 				ui.Row().Style(s.Gap(6)).Children(func() {
-					ui.Text(t.text).Style(s.FontSize(widgets.TextMeta), s.SingleLine(true), s.Grow(1), s.Shrink(1))
-					ui.Text(strconv.FormatInt(t.count, 10)).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
+					ui.Text(t.text).Style(widgets.FontSize(widgets.TextMeta), s.SingleLine(true), s.Grow(1), s.Shrink(1))
+					ui.Text(strconv.FormatInt(t.count, 10)).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 				})
 			}
 		})

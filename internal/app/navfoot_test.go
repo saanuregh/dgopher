@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"dgopher/internal/connection"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/query"
 
@@ -76,4 +77,61 @@ func TestMemoryDetails(t *testing.T) {
 	if a.nav.memory.shown.Peek() {
 		t.Error("Esc left the details open")
 	}
+}
+
+// The sidebar footer and the workspace status bar share widgets.StatusBarStyle
+// so their top hairlines align pixel-for-pixel at rest and when a StatusButton
+// (such as Cancel) is visible.
+func TestStatusBarAndNavFootParity(t *testing.T) {
+	t.Parallel()
+	a, tt, cn := filterApp(t)
+	newAppEditor(t, a, tt, cn, "SELECT 1;")
+	tt.Frame()
+	if !a.nav.memory.ok {
+		t.Skip("this system cannot be asked for process memory")
+	}
+	checkAligned := func(label string) {
+		t.Helper()
+		statusInfo, okS := tt.AccessNamed("Status bar")
+		footInfo, okF := tt.AccessNamed("Sidebar footer")
+		if !okS || !okF {
+			t.Fatalf("%s: missing bars: status=%v foot=%v", label, okS, okF)
+		}
+		statusRect, footRect := statusInfo.Bounds, footInfo.Bounds
+		diffY := statusRect.Y - footRect.Y
+		if diffY < 0 {
+			diffY = -diffY
+		}
+		diffH := statusRect.H - footRect.H
+		if diffH < 0 {
+			diffH = -diffH
+		}
+		if diffY > 1 || diffH > 1 {
+			t.Errorf("%s: hairline mismatch: status=%+v foot=%+v", label, statusRect, footRect)
+		}
+		if statusRect.H < 27 || footRect.H < 27 {
+			t.Errorf("%s: expected height >= 27, got status=%v foot=%v", label, statusRect.H, footRect.H)
+		}
+	}
+	checkAligned("idle")
+	// Simulate an active connection attempt long enough for Cancel StatusButton to appear.
+	if a.connecting == nil {
+		a.connecting = map[*connection.Conn]*connectAttempt{}
+	}
+	cn.Status = connection.StatusConnecting
+	a.connecting[cn] = &connectAttempt{startedUI: a.Now().Add(-time.Second), cancel: func() {}}
+	cn.Changed()
+	a.connectVer.Set(a.connectVer.Peek() + 1)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if !tt.HasText("Cancel") {
+		t.Fatalf("expected Cancel status button to appear: %q", tt.Texts())
+	}
+	checkAligned("with-cancel-button")
+	delete(a.connecting, cn)
+	cn.Status = connection.StatusConnected
+	cn.Changed()
+	a.connectVer.Set(a.connectVer.Peek() + 1)
+	tt.Frame()
 }

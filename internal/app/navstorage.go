@@ -256,10 +256,10 @@ func (a *App) storageRow(p *project.Project, n navNode) {
 				why = "Its secret is not in this computer's keychain: edit it (F4) to enter it"
 			}
 			if warn != "" {
-				ui.Text(warn).Style(style.FontSize(widgets.TextMeta), style.TextColor(style.Palette.Warning), style.SingleLine(true), style.Shrink(fileConnectionShrink)).Tooltip(why + ". Signs in with " + meta + ".")
+				ui.Text(warn).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(style.Palette.Warning), style.SingleLine(true), style.Shrink(fileConnectionShrink)).Tooltip(why + ". Signs in with " + meta + ".")
 				return
 			}
-			ui.Text(meta).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(fileConnectionShrink))
+			ui.Text(meta).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(fileConnectionShrink))
 		})
 	case nodeBucketFolder:
 		ui.Icon(widgets.IconFolder).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconMedium))
@@ -278,14 +278,16 @@ func (a *App) storageRow(p *project.Project, n navNode) {
 					return widgets.HumanBytes(size)
 				}
 				return ""
-			}).Style(style.FontSize(widgets.TextMeta), style.FontFeatures("tnum"), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
+			}).Style(widgets.FontSize(widgets.TextMeta), style.FontFeatures("tnum"), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 		})
 	}
 }
 
 // noteSpinner is the spinner a note of a listing still running shows.
 func noteSpinner() {
-	ui.Box().Style(style.Width(widgets.IconSmall), style.Height(widgets.IconSmall), style.Align(style.Center), style.Justify(style.Center)).Children(func() { ui.Spinner().Style(style.FontSize(widgets.TextMeta)) })
+	ui.Box().Style(style.Width(widgets.IconSmall), style.Height(widgets.IconSmall), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+		widgets.DelayedSpinner(true, "Loading storage", widgets.IconSmall)
+	})
 }
 
 // bucketSize is the size of a file's object as its listing read it, -1
@@ -343,16 +345,16 @@ func (a *App) storageNoteRow(row ui.Element, n navNode) {
 				return noteListing + " " + groupedInt(int(seen)) + " objects"
 			}
 			return noteListing
-		}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true)).Tooltip("Esc stops")
+		}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true)).Tooltip("Esc stops")
 	case noteCapped:
 		ui.Icon(widgets.IconInfo).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconSmall))
-		ui.Text(n.name).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true)).Tooltip(cappedTip)
+		ui.Text(n.name).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true)).Tooltip(cappedTip)
 	default:
 		if isMatchesNote(n) {
 			a.matchesNoteRow(n)
 			return
 		}
-		ui.Text(n.name).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Italic(true), style.SingleLine(true))
+		ui.Text(n.name).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Italic(true), style.SingleLine(true))
 	}
 }
 

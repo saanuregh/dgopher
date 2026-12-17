@@ -79,26 +79,22 @@ func (f *connForm) view(a *App) *ui.Signal[bool] {
 			sz := size.Get()
 			w := min(widgets.DialogWide, sz.Width-2*widgets.DialogPad)
 			h := min(sheetMaxHeight, sz.Height-2*widgets.DialogPad)
-			fw := float32(w) - 2*sheetPadX - 2 // the panel's border
-			if ui.Untrack(listFn) {
-				fw -= engineListWidth
-			}
-			if sz.Width >= sheetPanelMinWindow {
-				fw -= routePanelWidth
-			}
-			f.formWidth = fw
 			return s.Of(s.Width(w), s.Height(h))
 		})).Role(ui.RoleDialog).Label("Connection")
 		f.sheetKeys(a, listFn)
 		// Built, if clear, while the environment is to be chosen: what
 		// comes and goes before the form would move the focus out of it.
-		ui.Box().Style(s.Width(s.Fill), s.Height(3), s.NoShrink(true), s.Background(func() s.Color {
+		widgets.EnvStripe(func() *db.Config {
+			_ = f.verSig().Get()
+			cfg := f.config()
+			return &cfg
+		}).Style(ui.LiveOpacity(func() float32 {
 			_ = f.verSig().Get()
 			cfg := f.config()
 			if f.environmentUnchosen(&cfg) {
-				return s.Transparent
+				return 0
 			}
-			return widgets.EnvColor(&cfg)
+			return 1
 		}))
 		ui.Row().Style(s.Grow(1), s.Shrink(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
 			ui.Show(listFn, func() {
@@ -188,9 +184,9 @@ func (f *connForm) sheetHeader(a *App, listFn, listRoomFn func() bool) {
 				}
 				return after
 			}
-			ui.Text(titleFn).Style(s.FontSize(widgets.TextTitle), s.FontWeight(s.Bold), s.SingleLine(true), s.Shrink(1)).Tooltip(titleFn)
+			ui.Text(titleFn).Style(widgets.FontSize(widgets.TextTitle), s.FontWeight(s.Bold), s.SingleLine(true), s.Shrink(1)).TooltipTruncated()
 			ui.Show(func() bool { return afterFn() != "" }, func() {
-				ui.Text(afterFn).Style(s.FontSize(widgets.TextTitle), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.NoShrink(true))
+				ui.Text(afterFn).Style(widgets.FontSize(widgets.TextTitle), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.NoShrink(true))
 			})
 			ui.Show(func() bool {
 				_ = f.verSig().Get()
@@ -263,14 +259,16 @@ func (f *connForm) sheetFooter(a *App, p ui.Element, panelFn, listFn func() bool
 				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
 					hint := func(keys, what string) {
 						widgets.Keycap(keys)
-						ui.Text(what).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.NoShrink(true), s.MarginEnd(6))
+						ui.Text(what).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.NoShrink(true), s.MarginEnd(6))
 					}
 					ui.Show(listFn, func() {
 						hint("↑↓", "engine")
 						hint("Tab", "form")
 					})
 					hint(testKey.Label(), "test")
-					hint(keymap.First(keymap.ConfirmDialog), "save and connect")
+					ui.DynamicOn(keymap.Version, func(uint64) {
+						hint(keymap.First(keymap.ConfirmDialog), "save and connect")
+					})
 				})
 			} else {
 				f.testButton(a)
@@ -324,8 +322,8 @@ func (f *connForm) resultLine(a *App, panelFn func() bool) {
 	band := func(tint s.Color, fn func()) {
 		// Over the buttons: under them it would read as outside the
 		// sheet, and push them up as it came.
-		ui.ScrollView().Style(s.MaxHeight(140), s.NoShrink(true), s.Background(widgets.TintNotice(tint))).Children(func() {
-			ui.Column().Style(s.Padding(10, widgets.DialogPad), s.Gap(4)).Children(fn)
+		ui.ScrollView().Style(s.MaxHeight(140), s.NoShrink(true)).Children(func() {
+			widgets.NoticeBar(tint, fn)
 		})
 	}
 	ui.Dynamic(func() {
@@ -338,10 +336,7 @@ func (f *connForm) resultLine(a *App, panelFn func() bool) {
 		f.updateErrShown()
 		if why := widgets.When(!f.errShown, f.err); why != "" {
 			band(s.Palette.Danger, func() {
-				ui.Row().Style(s.Gap(8), s.Align(s.Start)).Children(func() {
-					ui.Icon(widgets.IconAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(widgets.IconMedium), s.Margin(2, 0, 0, 0))
-					ui.Text(why).Selectable().Style(s.Grow(1), s.Shrink(1))
-				})
+				ui.Text(why).Selectable().Style(s.Grow(1), s.Shrink(1))
 			})
 			return
 		}
@@ -369,16 +364,16 @@ func (f *connForm) resultLine(a *App, panelFn func() bool) {
 			}
 			text := redact.Secrets(err.Error())
 			band(s.Palette.Danger, func() {
-				ui.Row().Style(s.Gap(8), s.Align(s.Start)).Children(func() {
-					ui.Icon(widgets.IconAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(widgets.IconMedium), s.Margin(2, 0, 0, 0))
-					ui.Text(title+": "+cmp.Or(failureHint(err), widgets.FirstLine(text))).Style(s.FontWeight(600), s.Grow(1), s.Shrink(1))
-					failureButtons(f, text)
+				ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceXS)), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+					ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Start)).Children(func() {
+						ui.Text(title+": "+cmp.Or(failureHint(err), widgets.FirstLine(text))).Style(s.FontWeight(600), s.Grow(1), s.Shrink(1))
+						failureButtons(f, text)
+					})
+					ui.Text(text).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor())).Selectable()
 				})
-				ui.Text(text).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.PaddingStart(widgets.IconMedium+8)).Selectable()
 			})
 		case f.passed():
-			ui.Row().Style(s.NoShrink(true), s.Padding(8, widgets.DialogPad), s.Gap(8), s.Align(s.Center), s.Background(widgets.TintNotice(s.Palette.Success))).Children(func() {
-				ui.Icon(widgets.IconCheck).Style(s.TextColor(s.Palette.Success), s.FontSize(widgets.IconMedium))
+			widgets.NoticeBar(s.Palette.Success, func() {
 				ui.Text(widgets.FirstLine(f.testResult)).Style(s.SingleLine(true), s.Grow(1), s.Shrink(1)).Tooltip(f.testResult)
 				if f.testServer.mismatches(engineByLabel(f.engine)) {
 					ui.Button("Use " + f.testServer.engine.Label()).OnClick(func() {
@@ -387,7 +382,7 @@ func (f *connForm) resultLine(a *App, panelFn func() bool) {
 				}
 			})
 		case f.running(), f.testStopped:
-			ui.Row().Style(s.NoShrink(true), s.Padding(8, widgets.DialogPad)).Children(func() { routeResult(f, nil, &cfg) })
+			ui.Row().Style(s.NoShrink(true), s.Padding(widgets.PadBarY, widgets.DialogPad)).Children(func() { routeResult(f, nil, &cfg) })
 		}
 	})
 }
@@ -418,9 +413,9 @@ func fieldRow(cells ...gridCell) {
 // sectionHeading is a section's name in small capitals, over a rule to
 // its end, with trailing after the rule: a choice of the section's, as a
 // topology, or a summary.
-func sectionHeading(label string, trailing func()) ui.Element {
+func sectionHeading[V ui.StringValue](label V, trailing func()) ui.Element {
 	return ui.Row().Style(s.Gap(10), s.Align(s.Center), s.MinHeight(22)).Children(func() {
-		ui.Text(strings.ToUpper(label)).Label(label).Style(s.SingleLine(true), s.NoShrink(true), s.FontSize(widgets.TextMeta), s.FontWeight(600), s.LetterSpacing(0.6), s.TextColor(widgets.MutedColor()))
+		widgets.SectionHeading(label, widgets.HeadingOverline)
 		ui.Box().Style(s.Height(1), s.Grow(1), s.Background(s.Palette.Border))
 		if trailing != nil {
 			trailing()
@@ -428,38 +423,100 @@ func sectionHeading(label string, trailing func()) ui.Element {
 	})
 }
 
-// sheetField is a ui.Field whose label has an info mark after it that
-// shows tip, and trailing at the end of the label's line, as the menu of
-// where a password comes from. It returns the field, for its Error and
-// Description.
-func sheetField(label, tip string, trailing func(), fn func()) *ui.FieldElement {
-	c := ui.Current()
-	var field *ui.FieldElement
-	ui.Column().Children(func() {
-		field = ui.Field(label, fn)
-		if tip != "" {
-			field.Tooltip(tip)
-			ui.Icon(widgets.IconInfo).Style(
-				s.FontSize(widgets.IconSmall),
-				s.TextColor(widgets.MutedColor()),
-				s.Position(s.Absolute),
-				s.Left(func() float32 {
-					return c.ShapeText(label, s.Of(s.FontSize(c.Theme().FontSize), s.FontWeight(500)), 0).Width + 5
-				}),
-				s.Top(3),
-			).Tooltip(tip)
+// sheetFieldBox is a flex field layout with an inline label, optional info
+// icon, optional trailing control, and chainable Description/Error lines
+// wired to the field's control for Invalid, ErrorMessage, and DescribedBy.
+type sheetFieldBox struct {
+	ui.Element
+	control ui.Element
+	desc    ui.Element
+	errMsg  func() string
+	errEl   ui.Element
+}
+
+func (b *sheetFieldBox) bind(el ui.Element) {
+	b.control = el
+	if !el.Valid() {
+		return
+	}
+	if b.desc.Valid() {
+		el.DescribedBy(b.desc)
+	}
+	if b.errMsg != nil {
+		el.Invalid(ui.Untrack(func() bool { return b.errMsg() != "" }))
+		if b.errEl.Valid() {
+			el.ErrorMessage(b.errEl)
 		}
-		if trailing != nil {
-			ui.Row().Style(s.Position(s.Absolute), s.Right(0), s.Top(-1), s.Align(s.Center)).Children(trailing)
-		}
+	}
+}
+
+func (b *sheetFieldBox) Description(text string) *sheetFieldBox {
+	if text != "" {
+		b.Children(func() {
+			b.desc = ui.Text(text).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+			if b.control.Valid() {
+				b.control.DescribedBy(b.desc)
+			}
+		})
+	}
+	return b
+}
+
+func (b *sheetFieldBox) Error(msg func() string) *sheetFieldBox {
+	if msg != nil {
+		b.errMsg = msg
+		ui.Watch(func() bool { return msg() != "" }, func(inv, _ bool) {
+			if b.control.Valid() {
+				b.control.Invalid(inv)
+			}
+		})
+		b.Children(func() {
+			ui.Show(func() bool { return msg() != "" }, func() {
+				b.errEl = widgets.FormError(msg)
+				if b.control.Valid() {
+					b.control.ErrorMessage(b.errEl)
+				}
+			})
+		})
+	}
+	return b
+}
+
+// sheetField is a flex field whose label has an inline info mark after it
+// that shows tip, and trailing at the end of the label's line.
+func sheetField(label, tip string, trailing func(), fn func()) *sheetFieldBox {
+	return sheetFieldFor(label, tip, trailing, func(func(ui.Element)) { fn() })
+}
+
+// sheetFieldFor is sheetField with a bind callback that links the field's
+// primary control to Invalid, ErrorMessage, and DescribedBy.
+func sheetFieldFor(label, tip string, trailing func(), fn func(bind func(ui.Element))) *sheetFieldBox {
+	col := ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceXS)))
+	if tip != "" {
+		col.Tooltip(tip)
+	}
+	box := &sheetFieldBox{Element: col}
+	col.Children(func() {
+		ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceXS)), s.Align(s.Center)).Children(func() {
+			lbl := ui.Text(label).Style(s.FontWeight(500), s.SingleLine(true))
+			if tip != "" {
+				lbl.Tooltip(tip)
+				ui.Icon(widgets.IconInfo).Style(s.FontSize(widgets.IconSmall), s.TextColor(widgets.MutedColor())).Tooltip(tip)
+			}
+			ui.Spacer()
+			if trailing != nil {
+				ui.Row().Style(s.Align(s.Center), s.NoShrink(true)).Children(trailing)
+			}
+		})
+		fn(box.bind)
 	})
-	return field
+	return box
 }
 
 // fieldNote is a short line under a field, in col, saying more in its
 // tooltip.
 func fieldNote[C s.ColorValue](text, tip string, col C) ui.Element {
-	n := ui.Text(text).Style(s.FontSize(widgets.TextSmall), s.TextColor(col))
+	n := ui.Text(text).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(col))
 	if tip != "" {
 		n.Tooltip(tip)
 	}
@@ -481,7 +538,7 @@ func cellError(in ui.Element, msg func() string) {
 		// The line keeps its height in the cell; the text, placed on it, takes
 		// the width it needs.
 		ui.Box().Style(s.Height(16)).Children(func() {
-			w := c.ShapeText(m, s.FontSize(widgets.TextSmall), 0).Width
+			w := c.ShapeText(m, s.FontSize(widgets.FontIn(ui.Untrack(c.Theme), widgets.TextSmall)), 0).Width
 			text = widgets.FormError(m).Style(s.SingleLine(true), s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(w+1))
 		})
 		in.ErrorMessage(text)

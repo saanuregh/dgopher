@@ -212,7 +212,7 @@ func (g *Grid) cell(a Host, src *Source, data, col int) {
 			s.FontFeatures("tnum"),
 			s.FontSize(func() float32 {
 				a.TrackSettings()
-				return a.Settings().GridFontSize()
+				return widgets.ScaleDIP(c.Theme(), a.Settings().GridFontSize())
 			}),
 			s.Width(s.Fill),
 			s.Height(s.Fill),
@@ -289,7 +289,7 @@ func (g *Grid) cell(a Host, src *Source, data, col int) {
 				s.FontSize(func() float32 {
 					g.editVer.Get()
 					a.TrackSettings()
-					return a.Settings().GridFontSize()
+					return widgets.ScaleDIP(c.Theme(), a.Settings().GridFontSize())
 				}),
 				s.TextColor(func() s.Color {
 					g.editVer.Get()

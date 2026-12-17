@@ -415,3 +415,29 @@ func TestQueryBuilderCancelRespectsDismissGuard(t *testing.T) {
 		t.Fatalf("builder did not close after Discard: %q", tt.Texts())
 	}
 }
+
+// QueryBuilder groups its four sections with ui.Fieldset so assistive
+// technology exposes each section as a named RoleGroup.
+func TestQueryBuilderFieldsets(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "fs.sqlite")
+	os.WriteFile(file, nil, 0o600)
+	a := newQBHost(t)
+	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
+	tt := testutil.NewTester(t, a.View, 1200, 800)
+	a.Connect(cn, nil)
+	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
+	if _, err := cn.DB().SQL.Exec(`CREATE TABLE orders (id INTEGER PRIMARY KEY, total REAL)`); err != nil {
+		t.Fatal(err)
+	}
+	b := Open(a, cn, "", db.Object{Schema: "main", Name: "orders", Kind: db.KindTable})
+	a.builder.Set(b)
+	testutil.WaitFor(t, tt, "the table", func() bool { return !b.tables[0].loading })
+	tt.Frame()
+
+	for _, legend := range []string{"Tables", "Columns", "Rows where", "Order and limit"} {
+		if grp, ok := tt.AccessByRole(ui.RoleGroup, legend); !ok || grp.Bounds.W == 0 {
+			t.Errorf("missing ui.Fieldset RoleGroup %q: ok=%v info=%+v", legend, ok, grp)
+		}
+	}
+}

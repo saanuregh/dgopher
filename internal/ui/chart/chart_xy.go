@@ -126,13 +126,6 @@ func fmtAxisTime(ms float64, span float64) string {
 	return t.Format("15:04")
 }
 
-func drawText(p *ui.Painter, x, y float32, text string, size float32, col style.Color) {
-	if text == "" {
-		return
-	}
-	p.Text(p.ShapeText(text, style.FontSize(size), 0), x, y, col)
-}
-
 // xyPlot is one paint of a chart on x and y axes: its points, the area
 // they are drawn in and the scales that place them there.
 type xyPlot struct {
@@ -150,7 +143,7 @@ type xyPlot struct {
 	hover    int // the point nearest the pointer, -1 for none
 }
 
-func drawXY(p *ui.Painter, r ui.Rect, kind int, names []string, pts []chartPoint, continuous, timeAxis bool, px, py float32, over bool) {
+func drawXY(p *ui.Painter, r ui.Rect, kind int, names []string, pts []chartPoint, continuous, timeAxis bool, px, py float32, over bool, keyHover int) {
 	g := &xyPlot{p: p, kind: kind, names: names, pts: pts, continuous: continuous, hover: -1}
 	g.below = stackSides(kind, names, pts)
 	lo, hi, ok := g.yRange()
@@ -162,12 +155,21 @@ func drawXY(p *ui.Painter, r ui.Rect, kind int, names []string, pts []chartPoint
 	}
 	ticks := niceTicks(lo, hi, 5)
 	g.lo, g.hi = min(lo, ticks[0]), max(hi, ticks[len(ticks)-1])
-	left, bottom := float32(56), float32(28)
+	tickSize := widgets.FontIn(p.Theme(), widgets.TextMeta)
+	widestY := float32(0)
+	yLayouts := make([]*ui.TextLayout, len(ticks))
+	for i, tv := range ticks {
+		l := p.ShapeText(fmtNumber(tv), style.FontSize(tickSize), 0)
+		yLayouts[i] = l
+		widestY = max(widestY, l.Width)
+	}
+	left := max(float32(48), widestY+12)
+	bottom := max(float32(28), tickSize+16)
 	g.plot = ui.Rect{X: r.X + left, Y: r.Y + 8, W: r.W - left - 8, H: r.H - bottom - 8}
 	if g.plot.W < 40 || g.plot.H < 40 {
 		return
 	}
-	g.drawAxes(r, ticks, timeAxis)
+	g.drawAxes(ticks, yLayouts, tickSize, timeAxis)
 	if over && px >= left && px <= r.W-8 {
 		best := float32(math.MaxFloat32)
 		for i := range pts {
@@ -175,6 +177,9 @@ func drawXY(p *ui.Painter, r ui.Rect, kind int, names []string, pts []chartPoint
 				best, g.hover = d, i
 			}
 		}
+	} else if keyHover >= 0 && keyHover < len(pts) {
+		g.hover = keyHover
+		py = g.plot.Y + g.plot.H/2 - r.Y
 	}
 	switch kind {
 	case chartStackedBar:
@@ -274,14 +279,16 @@ func (g *xyPlot) base(i, j int) float64 {
 
 // drawAxes draws the y ticks' grid lines and labels, sets the x scale and
 // draws the x labels, as many as fit, and the zero line.
-func (g *xyPlot) drawAxes(r ui.Rect, ticks []float64, timeAxis bool) {
+func (g *xyPlot) drawAxes(ticks []float64, yLayouts []*ui.TextLayout, tickSize float32, timeAxis bool) {
 	p, pts, plot := g.p, g.pts, g.plot
 	pal := widgets.PaletteIn(p)
 	muted := pal.Muted
-	for _, tv := range ticks {
+	for i, tv := range ticks {
 		y := g.yOf(tv)
 		p.Line(plot.X, y, plot.X+plot.W, y, 1, pal.GridLine)
-		drawText(p, r.X+4, y-7, fmtNumber(tv), 11, muted)
+		if l := yLayouts[i]; l != nil {
+			p.Text(l, plot.X-l.Width-8, y-l.Height/2, muted)
+		}
 	}
 	g.xlo, g.xhi = 0.0, float64(len(pts)-1)
 	if g.continuous {
@@ -302,7 +309,7 @@ func (g *xyPlot) drawAxes(r ui.Rect, ticks []float64, timeAxis bool) {
 	// series is not measured whole on every paint.
 	widest := float32(0)
 	for i := 0; i < len(pts); i += max(1, len(pts)/64) {
-		lw := p.ShapeText(axisLabel(i), style.FontSize(widgets.TextSmall), 0).Width
+		lw := p.ShapeText(axisLabel(i), style.FontSize(tickSize), 0).Width
 		widest = max(widest, lw)
 	}
 	labelEvery := max(1, int(math.Ceil(float64(len(pts))*float64(widest+16)/float64(plot.W))))
@@ -312,12 +319,13 @@ func (g *xyPlot) drawAxes(r ui.Rect, ticks []float64, timeAxis bool) {
 				continue
 			}
 			x := plot.X + float32(frac(tv, xlo, xhi))*plot.W
-			drawText(p, x-12, plot.Y+plot.H+8, fmtNumber(tv), 11, muted)
+			l := p.ShapeText(fmtNumber(tv), style.FontSize(tickSize), 0)
+			p.Text(l, x-l.Width/2, plot.Y+plot.H+8, muted)
 		}
 	} else {
 		for i := 0; i < len(pts); i += labelEvery {
 			label := axisLabel(i)
-			l := p.ShapeText(label, style.FontSize(widgets.TextSmall), 0)
+			l := p.ShapeText(label, style.FontSize(tickSize), 0)
 			p.Text(l, g.xOf(i)-l.Width/2, plot.Y+plot.H+8, muted)
 		}
 	}
@@ -489,7 +497,9 @@ func (g *xyPlot) drawTooltip(r ui.Rect, py float32) {
 	muted := widgets.PaletteIn(p).Muted
 	hx := g.xOf(g.hover)
 	p.Line(hx, plot.Y, hx, plot.Y+plot.H, 1, muted.Alpha(0.7))
-	lines := []string{g.pts[g.hover].label}
+	lines := make([]string, 0, len(g.names)+1)
+	lines = append(lines, g.pts[g.hover].label)
+	colors := make([]style.Color, len(g.names))
 	for j, name := range g.names {
 		v := "NULL"
 		if g.pts[g.hover].ok[j] {
@@ -498,29 +508,49 @@ func (g *xyPlot) drawTooltip(r ui.Rect, py float32) {
 			v = "NULL, stacked as 0"
 		}
 		lines = append(lines, name+": "+v)
+		colors[j] = seriesColorFor(th.Dark, j)
 	}
+	drawTooltipCard(p, r, hx, py, lines, colors)
+}
+
+// drawTooltipCard measures lines with ShapeText, clamps the card within r,
+// and draws it beside (anchorX, r.Y+py) with optional per-value swatches.
+func drawTooltipCard(p *ui.Painter, r ui.Rect, anchorX, py float32, lines []string, colors []style.Color) {
+	th := p.Theme()
+	tipSize := widgets.FontIn(th, widgets.TextSmall)
+	layouts := make([]*ui.TextLayout, len(lines))
 	tw := float32(0)
-	for _, l := range lines {
-		tw = max(tw, float32(len([]rune(l)))*6.6)
+	lineH := float32(0)
+	for i, line := range lines {
+		l := p.ShapeText(line, style.FontSize(tipSize), 0)
+		layouts[i] = l
+		extra := float32(0)
+		if i > 0 && i-1 < len(colors) && colors[i-1].IsSet() {
+			extra = 14
+		}
+		tw = max(tw, l.Width+extra)
+		lineH = max(lineH, l.Height)
 	}
-	tw += 28
-	th2 := float32(len(lines))*17 + 12
-	tx := hx + 12
+	lineStep := max(float32(17), lineH+4)
+	tw += 20
+	th2 := float32(len(lines))*lineStep + 12
+	tx := anchorX + 12
 	if tx+tw > r.X+r.W {
-		tx = hx - 12 - tw
+		tx = anchorX - 12 - tw
 	}
+	tx = max(r.X+4, tx)
 	ty := r.Y + py - th2/2
 	ty = max(r.Y, min(ty, r.Y+r.H-th2))
-	p.Shadow(ui.Rect{X: tx, Y: ty, W: tw, H: th2}, 6, 0, 2, 8, 0, style.RGBA(0, 0, 0, 0.18))
-	p.Fill(ui.Rect{X: tx, Y: ty, W: tw, H: th2}, th.Background, 6)
-	p.Border(ui.Rect{X: tx, Y: ty, W: tw, H: th2}, th.Border, 1, 6)
-	for i, l := range lines {
-		y := ty + 6 + float32(i)*17
+	p.Shadow(ui.Rect{X: tx, Y: ty, W: tw, H: th2}, widgets.RadiusMedium, 0, 2, 8, 0, th.Resolve(style.Palette.Text).Alpha(0.18))
+	p.Fill(ui.Rect{X: tx, Y: ty, W: tw, H: th2}, th.Background, widgets.RadiusMedium)
+	p.Border(ui.Rect{X: tx, Y: ty, W: tw, H: th2}, th.Border, 1, widgets.RadiusMedium)
+	for i, l := range layouts {
+		y := ty + 6 + float32(i)*lineStep
 		x := tx + 10
-		if i > 0 {
-			p.Fill(ui.Rect{X: x, Y: y + 4, W: 8, H: 8}, seriesColorFor(th.Dark, i-1), 2)
+		if i > 0 && i-1 < len(colors) && colors[i-1].IsSet() {
+			p.Fill(ui.Rect{X: x, Y: y + (lineStep-8)/2 - 1, W: 8, H: 8}, colors[i-1], widgets.RadiusMicro)
 			x += 14
 		}
-		drawText(p, x, y, l, 12, th.Text)
+		p.Text(l, x, y, th.Text)
 	}
 }

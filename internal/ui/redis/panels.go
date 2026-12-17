@@ -139,7 +139,7 @@ func (r *Tab) panelView() {
 			if kv := r.conn.KV(); kv != nil && kv.HasCommand("COMMANDLOG") {
 				slow = "Command Log"
 			}
-			ui.Segmented(r.panel, "Console", "Monitor", slow, "Memory", "Pub/Sub", "Search").Label("Panel").Style(style.FontSize(widgets.TextBody))
+			ui.Segmented(r.panel, "Console", "Monitor", slow, "Memory", "Pub/Sub", "Search").Label("Panel")
 			ui.Spacer()
 			ui.DynamicOn(r.panel.Get, func(p int) {
 				if p >= 0 && p < len(panels) {
@@ -227,7 +227,7 @@ func (r *Tab) monitorActions() {
 	ui.Show(m.running, func() {
 		ui.Text(func() string {
 			return widgets.Count(len(m.lines.Get()), "command")
-		}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+		}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 	})
 	label := func() string {
 		if m.running.Get() {
@@ -242,7 +242,7 @@ func (r *Tab) monitorActions() {
 			r.startMonitor()
 		}
 	})
-	ui.Link("Clear", "").Style(style.FontSize(widgets.TextSmall)).OnClick(func() {
+	ui.Link("Clear", "").Style(widgets.FontSize(widgets.TextSmall)).OnClick(func() {
 		m.lines.Set(nil)
 	})
 }
@@ -250,20 +250,21 @@ func (r *Tab) monitorActions() {
 func (r *Tab) monitorView() {
 	m := &r.monitor
 	m.ensure()
-	ownDB := cmp.Or(r.conn.Config.Database, "0")
 	ui.Column().Style(style.Grow(1)).Children(func() {
 		ui.Row().Style(style.Padding(6, 10), style.Gap(10), style.Align(style.Center)).Children(func() {
 			widgets.SearchBox(m.filter, "Filter commands", 260)
 			ui.Checkbox(m.allDBs, "Every database")
 		})
 		ui.Show(func() bool { return m.err.Get() != "" }, func() {
-			ui.Text(m.err).Style(style.TextColor(style.Palette.Danger), style.Padding(4, 12)).Selectable()
+			widgets.FormError(m.err).Style(style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD))).Selectable()
 		})
 		ui.Show(func() bool { return !m.running.Get() && len(m.lines.Get()) == 0 }, func() {
 			ui.Text("Start shows each command the server runs as it runs it, from every client. It slows a busy server while it watches.").
-				Style(style.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()), style.Padding(8, 12))
+				Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)))
 		}, func() {
 			shown := func() []monitorItem {
+				r.a.TrackConn(r.conn)
+				ownDB := cmp.Or(r.conn.Config.Database, "0")
 				lines := m.lines.Get()
 				allDBs := m.allDBs.Get()
 				filter := strings.ToLower(m.filter.Get())
@@ -283,8 +284,8 @@ func (r *Tab) monitorView() {
 							return "db" + l.DB + " " + l.Client
 						}
 						return l.Client
-					}).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.Width(170), style.SingleLine(true))
-					ui.Text(l.Command).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.SingleLine(true), style.Grow(1), style.Shrink(1)).Selectable()
+					}).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.Width(170), style.SingleLine(true))
+					ui.Text(l.Command).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.SingleLine(true), style.Grow(1), style.Shrink(1)).Selectable()
 				})
 			}).FollowEnd().Style(style.Grow(1)).Label("Commands monitored")
 		})
@@ -313,15 +314,15 @@ func (r *Tab) loadSlowLog() {
 func (r *Tab) slowLogActions() {
 	r.slow.ensure()
 	if kv := r.conn.KV(); kv != nil && kv.HasCommand("COMMANDLOG") {
-		ui.Segmented(r.slow.shown, commandLogLabels...).Label("Log").Style(style.FontSize(widgets.TextSmall)).OnChange(func() {
+		ui.Segmented(r.slow.shown, commandLogLabels...).Label("Log").Style(widgets.FontSize(widgets.TextSmall)).OnChange(func() {
 			r.slow.entries.Set(nil)
 			r.loadSlowLog()
 		})
 	}
-	ui.Link("Refresh", "").Style(style.FontSize(widgets.TextSmall)).OnClick(r.loadSlowLog)
-	if !r.conn.Config.ReadOnly {
-		ui.Link("Reset", "").Style(style.FontSize(widgets.TextSmall)).OnClick(r.resetSlowLog)
-	}
+	ui.Link("Refresh", "").Style(widgets.FontSize(widgets.TextSmall)).OnClick(r.loadSlowLog)
+	ui.Show(func() bool { return !r.isReadOnly() }, func() {
+		ui.Link("Reset", "").Style(widgets.FontSize(widgets.TextSmall)).OnClick(r.resetSlowLog)
+	})
 }
 
 // resetSlowLog empties the log shown of every master, as the policy says.
@@ -377,12 +378,12 @@ func (r *Tab) slowLogView() {
 		})
 	}
 	ui.Show(func() bool { return s.err.Get() != "" }, func() {
-		ui.Text(s.err).Style(style.TextColor(style.Palette.Danger), style.Padding(8, 12)).Selectable()
+		widgets.FormError(s.err).Style(style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD))).Selectable()
 	}, func() {
 		ui.DynamicOn(s.shown.Get, func(idx int) {
 			shown := commandLogs[idx]
 			ui.Show(func() bool { return !s.loading.Get() && len(s.entries.Get()) == 0 }, func() {
-				ui.Text(shown.empty).Style(style.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()), style.Padding(8, 12))
+				ui.Text(shown.empty).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)))
 			}, func() {
 				first := "Took"
 				if shown.log != db.LogSlow {
@@ -407,7 +408,7 @@ func (r *Tab) slowLogView() {
 					case 3:
 						text = e.Client
 					}
-					ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.SingleLine(true))
+					ui.Text(text).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.SingleLine(true))
 				}).Style(style.Grow(1)).Label("Slow commands")
 			})
 		})

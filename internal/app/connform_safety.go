@@ -32,7 +32,7 @@ func safetySection(f *connForm, engine db.Engine) {
 			name: "Environment", mark: true,
 			extra: func() {
 				ui.Show(unchosenFn, func() {
-					ui.Text("choose one").Style(style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Accent), style.SingleLine(true)).Tooltip(whyFn)
+					ui.Text("choose one").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Accent), style.SingleLine(true)).Tooltip(whyFn)
 				})
 			},
 			problemFn: f.fieldErrorFn(fieldEnvironment),
@@ -92,11 +92,10 @@ func environmentChoiceOf(f *connForm, unchosenFn func() bool, whyFn func() strin
 					return style.Hover(style.Background(style.Palette.SurfaceHover))
 				}),
 			).Tooltip(envHelp(env))
-			r.OnClick(func() {
+			r.OnChange(func() {
 				changed := !f.envChosen || f.env != idx
 				f.envChosen = true
 				f.env = idx
-				chosenSig.Set(idx)
 				if changed && f.bind.onSet != nil {
 					f.bind.onSet()
 				}

@@ -76,6 +76,7 @@ func (t *searchTab) Title() string {
 	return t.conn.Config.Name + " · search"
 }
 func (t *searchTab) Connection() *connection.Conn { return t.conn }
+func (t *searchTab) Icon() *ui.SVG                { return widgets.IconSearch }
 func (t *searchTab) CloseReason() string          { return "" }
 func (t *searchTab) Close()                       {}
 
@@ -142,8 +143,8 @@ func (t *searchTab) View() {
 		}
 		return out
 	}
-	ui.Column().Style(s.Grow(1)).Children(func() {
-		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(10), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+	ui.Column().Style(widgets.FlexFill).Children(func() {
+		widgets.Bar("Search database", func() {
 			in := widgets.SearchBox(t.query, "Find tables, columns, routines… by name or definition", 0)
 			in.AutoFocus().Label("Search")
 			widgets.ListKeys(in, t.row, func() int { return len(t.hits) }, func(i int) {
@@ -169,21 +170,35 @@ func (t *searchTab) View() {
 				)
 			}, t.search)
 		})
-		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(8), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
-			ui.Text(t.status).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Grow(1), s.Shrink(1), s.SingleLine(true))
+		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(8), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+			ui.Text(t.status).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Grow(1), s.Shrink(1), s.SingleLine(true))
 		})
 		ui.DynamicOn(t.err.Get, func(msg string) {
 			if msg != "" {
 				ui.Text(msg).Style(s.TextColor(s.Palette.Danger), s.Padding(10, 12)).Selectable()
 			}
 		})
-		widgets.ChosenRows(func() {
-			list = ui.List(rows, func(r searchRow) int { return r.idx }, func(r searchRow, _ ui.ListRow) {
-				t.hitRow(r.hit)
-			}).Select(t.row).OnActivate(func(r searchRow) {
-				t.open(r.hit)
-			}).Style(s.Grow(1)).Label("Objects found")
-			list.Dividers(s.Rule{Width: 1, Color: s.Palette.Border})
+		ui.Show(func() bool {
+			t.ver.Get()
+			return len(t.hits) == 0 && t.err.Get() == "" && !t.searching.Get()
+		}, func() {
+			emptyTitle := func() string {
+				t.ver.Get()
+				if t.searched == "" {
+					return "Search database objects"
+				}
+				return "No matching objects"
+			}
+			widgets.EmptyState(widgets.IconSearch, emptyTitle, t.status, nil)
+		}, func() {
+			widgets.ChosenRows(func() {
+				list = ui.List(rows, func(r searchRow) int { return r.idx }, func(r searchRow, _ ui.ListRow) {
+					t.hitRow(r.hit)
+				}).Select(t.row).OnActivate(func(r searchRow) {
+					t.open(r.hit)
+				}).Style(s.Grow(1)).Label("Objects found")
+				list.Dividers(s.Rule{Width: 1, Color: s.Palette.Border})
+			})
 		})
 	})
 }
@@ -220,14 +235,14 @@ func (t *searchTab) hitRow(h db.SearchHit) {
 			}
 			ui.Text(name).Style(s.SingleLine(true), s.Shrink(1))
 			if h.Kind == db.KindColumn {
-				ui.Text(h.Detail).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Shrink(1))
+				ui.Text(h.Detail).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Shrink(1))
 			}
 			ui.Spacer()
-			ui.Text(h.Kind).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
-			ui.Text(h.Schema).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
+			ui.Text(h.Kind).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
+			ui.Text(h.Schema).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
 		})
 		if h.Excerpt != "" {
-			ui.Text(h.Excerpt).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Padding(0, 21, 0, 21))
+			ui.Text(h.Excerpt).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Padding(0, 21, 0, 21))
 		}
 	})
 }

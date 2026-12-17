@@ -59,7 +59,7 @@ func (q *Tab) switcherView() {
 				q.a.TrackConn(cn)
 				return cn.Databases
 			}).Label("Database").Tooltip("The database the editor works in").
-				Style(s.FontSize(widgets.TextBody), s.Padding(5, 10)).OnChange(func() { // as the toolbar's buttons, as tall
+				Style(widgets.FontSize(widgets.TextBody), s.Padding(5, 10)).OnChange(func() { // as the toolbar's buttons, as tall
 				next := dbSig.Peek()
 				dbSig.Set(q.currentDatabase())
 				q.switchDatabase(next)
@@ -97,7 +97,7 @@ func (q *Tab) switcherView() {
 			q.trackEnv()
 			return cn.Schemas[q.Database]
 		}).Label("Schema").Tooltip("The schema unqualified names are found in").
-			Style(s.FontSize(widgets.TextBody), s.Padding(5, 10)).OnChange(func() {
+			Style(widgets.FontSize(widgets.TextBody), s.Padding(5, 10)).OnChange(func() {
 			next := schemaSig.Peek()
 			schemaSig.Set(q.currentSchema())
 			q.switchSchema(next)

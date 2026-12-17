@@ -507,10 +507,10 @@ func (f *connForm) saveInField(a *App) {
 		_ = f.verSig().Get()
 		return f.saveInDir()
 	}
-	sheetField("Save in", "The folder of a new project, made when you save: "+f.saveInDir(), nil, func() {
+	sheetFieldFor("Save in", "The folder of a new project, made when you save: "+f.saveInDir(), nil, func(bind func(ui.Element)) {
 		ui.Row().Style(s.Gap(6)).Children(func() {
-			in := ui.TextInput(bindValue(&f.bind, &f.saveIn, nil)).Label("Save in").Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody), s.Grow(1)).Tooltip(fullFn)
-			f.focusIf(fieldSaveIn, in)
+			in := ui.TextInput(bindValue(&f.bind, &f.saveIn, nil)).Label("Save in").Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), s.Grow(1)).Tooltip(fullFn)
+			bind(f.focusIf(fieldSaveIn, in))
 			ui.Button("Choose…").Tooltip("Choose the folder to make the project in").OnClick(func() {
 				name := filepath.Base(strings.TrimSpace(f.saveIn))
 				opts := mygo.OpenDialogOptions{Title: "Create the Project In", Directory: true, CreateDirectories: true}
@@ -527,7 +527,7 @@ func (f *connForm) saveInField(a *App) {
 		})
 	}).Error(f.fieldErrorFn(fieldSaveIn))
 	ui.Text("A new project folder, to keep in Git: connections without passwords, and your .sql files.").
-		Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor())).Tooltip(fullFn)
+		Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor())).Tooltip(fullFn)
 }
 
 // topLevel is the folder choice of the top level: no folder's path

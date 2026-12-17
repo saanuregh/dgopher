@@ -386,7 +386,7 @@ func (x *rowCompareDialog) view(a *App) *ui.Signal[bool] {
 			x.resultVer.Set(x.resultVer.Peek() + 1)
 		}
 	})
-	widgets.Modal(x.open, widgets.DialogLarge, func() {
+	widgets.EnvModal(x.open, x.target.config(a), widgets.DialogLarge, func() {
 		ui.Column().Style(widgets.FlexFill, style.MaxHeight(widgets.ModalMaxHeight(0)), style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle("Compare the Rows of "+x.fromSchema+"."+x.fromTable+" · "+x.from.Config.Name).Style(style.SingleLine(true), style.NoShrink(true))
 			ui.ScrollView().Style(style.Shrink(1), style.MinHeight(0)).Children(func() {
@@ -404,9 +404,7 @@ func (x *rowCompareDialog) view(a *App) *ui.Signal[bool] {
 							if st.to == nil || st.schema == "" {
 								return
 							}
-							tables := func() []string {
-								a.TrackConn(st.to)
-								objs := st.to.Objects[connection.SchemaKey{Database: st.db, Schema: st.schema}]
+							tableNames := func(objs []db.Object) []string {
 								var out []string
 								for _, o := range objs {
 									if o.Kind == db.KindTable {
@@ -415,17 +413,16 @@ func (x *rowCompareDialog) view(a *App) *ui.Signal[bool] {
 								}
 								return out
 							}
+							tables := func() []string {
+								a.TrackConn(st.to)
+								return tableNames(st.to.Objects[connection.SchemaKey{Database: st.db, Schema: st.schema}])
+							}
 							ui.Watch(func() uint64 { return a.TrackConn(st.to) }, func(_, _ uint64) {
 								objs, ok := st.to.Objects[connection.SchemaKey{Database: st.db, Schema: st.schema}]
 								if st.to.Status == connection.StatusConnected {
 									objs, ok = connection.ObjectsOf(a, st.to, st.db, st.schema)
 								}
-								var list []string
-								for _, o := range objs {
-									if o.Kind == db.KindTable {
-										list = append(list, o.Name)
-									}
-								}
+								list := tableNames(objs)
 								cur := x.table.Peek()
 								if cur != "" && ok && !slices.Contains(list, cur) {
 									x.table.Set("")
@@ -447,7 +444,7 @@ func (x *rowCompareDialog) view(a *App) *ui.Signal[bool] {
 					})
 					ui.DynamicOn(func() [2]string { return [2]string{x.err.Get(), x.applied.Get()} }, func(msg [2]string) {
 						if msg[0] != "" {
-							ui.Text(msg[0]).Style(style.TextColor(style.Palette.Danger)).Selectable()
+							widgets.FormError(msg[0]).Selectable()
 						} else if msg[1] != "" {
 							ui.Text(msg[1]).Style(style.TextColor(widgets.MutedColor()))
 						}
@@ -456,7 +453,7 @@ func (x *rowCompareDialog) view(a *App) *ui.Signal[bool] {
 			})
 			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 				ui.Show(x.running, func() {
-					ui.Text(x.progress).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+					ui.Text(x.progress).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 				})
 				ui.Spacer()
 				widgets.DismissButton(x.running, true, func() {
@@ -508,7 +505,7 @@ func (x *rowCompareDialog) rowCompareResult() {
 			n     int64
 			label string
 		}{{r.Same, "alike"}, {r.Changed, "changed"}, {r.OnlyInSource, "only in " + src}, {r.OnlyInTarget, "only in " + dst}} {
-			ui.Text(widgets.HumanCount(s.n) + " " + s.label).Style(style.FontSize(widgets.TextBody))
+			ui.Text(widgets.HumanCount(s.n) + " " + s.label)
 		}
 	})
 	if len(r.Differences) == 0 {
@@ -519,7 +516,7 @@ func (x *rowCompareDialog) rowCompareResult() {
 	if !r.Complete() {
 		note += fmt.Sprintf(" The first %s differences are kept.", widgets.HumanCount(db.DifferenceLimit))
 	}
-	ui.Text(note).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+	ui.Text(note).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 	indices := make([]int, len(r.Differences))
 	for i := range indices {
 		indices[i] = i
@@ -534,12 +531,12 @@ func (x *rowCompareDialog) rowCompareResult() {
 			kind, color = "Only in "+dst, style.Palette.Danger
 		}
 		ui.Row().Style(style.Padding(4, 10), style.Gap(12)).Children(func() {
-			ui.Text(kind).Style(style.FontSize(widgets.TextSmall), style.TextColor(color), style.Width(150), style.SingleLine(true))
+			ui.Text(kind).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(color), style.Width(150), style.SingleLine(true))
 			row := d.Source
 			if row == nil {
 				row = d.Target
 			}
-			ui.Text(x.cellsText(row, r.Key)).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.Width(140), style.SingleLine(true))
+			ui.Text(x.cellsText(row, r.Key)).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.Width(140), style.SingleLine(true))
 			detail := ""
 			if d.Kind == db.ChangeUpdate {
 				var parts []string
@@ -556,14 +553,24 @@ func (x *rowCompareDialog) rowCompareResult() {
 				}
 				detail = x.cellsText(row, rest)
 			}
-			ui.Text(detail).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Grow(1), style.Shrink(1))
+			ui.Text(detail).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Grow(1), style.Shrink(1))
 		})
 	}).Style(style.MaxHeight(320), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium))
 	ui.Column().Style(style.Gap(4)).Children(func() {
-		ui.Text("Make " + dst + " as " + src + ":").Style(style.FontSize(widgets.TextBody))
-		ui.Checkbox(x.add, fmt.Sprintf("Add the %s rows only in %s", widgets.HumanCount(r.OnlyInSource), src)).Disabled(func() bool { return x.running.Get() || r.OnlyInSource == 0 })
-		ui.Checkbox(x.update, fmt.Sprintf("Update the %s changed rows", widgets.HumanCount(r.Changed))).Disabled(func() bool { return x.running.Get() || r.Changed == 0 })
-		ui.Checkbox(x.remove, fmt.Sprintf("Delete the %s rows only in %s", widgets.HumanCount(r.OnlyInTarget), dst)).Disabled(func() bool { return x.running.Get() || r.OnlyInTarget == 0 })
+		ui.Text("Make " + dst + " as " + src + ":")
+		syncOpt := func(sig *ui.Signal[bool], label string, count int64, noneWhy string) {
+			cb := ui.Checkbox(sig, label).Disabled(x.running).OnChange(func() {
+				if count == 0 {
+					sig.Set(false)
+				}
+			})
+			widgets.Unavailable(cb, func() string {
+				return widgets.When(count == 0 && !x.running.Get(), noneWhy)
+			})
+		}
+		syncOpt(x.add, fmt.Sprintf("Add the %s rows only in %s", widgets.HumanCount(r.OnlyInSource), src), r.OnlyInSource, "No rows only in "+src)
+		syncOpt(x.update, fmt.Sprintf("Update the %s changed rows", widgets.HumanCount(r.Changed)), r.Changed, "No changed rows")
+		syncOpt(x.remove, fmt.Sprintf("Delete the %s rows only in %s", widgets.HumanCount(r.OnlyInTarget), dst), r.OnlyInTarget, "No rows only in "+dst)
 	})
 }
 

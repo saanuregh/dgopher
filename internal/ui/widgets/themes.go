@@ -284,6 +284,12 @@ func inactiveAccentFor(accentText s.Color) s.Color {
 	return s.Hex("#6f6863")
 }
 
+// LightTheme returns the app's base light theme with warm neutrals, WCAG AA
+// colors, and TextBody font size.
+func LightTheme() ui.Theme {
+	return baseTheme(false, "")
+}
+
 func baseTheme(dark bool, font string) ui.Theme {
 	th := *ui.LightTheme()
 	if dark {
@@ -291,7 +297,7 @@ func baseTheme(dark bool, font string) ui.Theme {
 	}
 	warmNeutrals(&th)
 	legibleColors(&th)
-	th.Font, th.FontSize = font, TextBody
+	th.Font, th.FontSize = font, float32(TextBody)
 	return th
 }
 
@@ -323,7 +329,7 @@ func WatchTheme(font func() string) {
 		prefs := ui.Preferences{HighContrast: spec.highContrast, TextScale: spec.textScale}
 		if spec.look != nil {
 			th := spec.look.theme
-			th.Font, th.FontSize = spec.font, TextBody
+			th.Font, th.FontSize = spec.font, float32(TextBody)
 			c.SetTheme(th.WithPreferences(prefs))
 			return
 		}

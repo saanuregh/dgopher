@@ -66,7 +66,7 @@ func (t *CollectionTab) View() {
 				ui.Text(func() string {
 					t.ver.Get()
 					return t.inputErr
-				}).Style(style.FontSize(widgets.TextSmall), style.Shrink(1)).Selectable()
+				}).Style(widgets.FontSize(widgets.TextSmall), style.Shrink(1)).Selectable()
 			}).Label("The find does not read")
 		})
 		t.toolsBar()
@@ -110,9 +110,9 @@ func (t *CollectionTab) findBar() {
 			sizeAttr,
 		)
 		box.Children(func() {
-			ui.Text(label).Style(style.FontSize(widgets.TextMeta), style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()), style.NoShrink(true))
+			ui.Text(label).Style(widgets.FontSize(widgets.TextMeta), style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()), style.NoShrink(true))
 			in := ui.TextInputBase(value).Placeholder(placeholder).OnSubmit(t.Find)
-			in.Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody), style.Grow(1), style.Padding(4, 2)).Label(label)
+			in.Style(style.Font(widgets.MonoFont), style.Grow(1), style.Padding(4, 2)).Label(label)
 			keymap.InterceptPending(in.Element)
 			if key == "filter" {
 				host.OnFocusTarget(t.a, host.FocusFilter, func() bool {
@@ -130,6 +130,7 @@ func (t *CollectionTab) findBar() {
 		return t.savingWhy()
 	}
 	widgets.Bar("Find", func() {
+		widgets.EnvBadgeForSafety(host.ConnConfig(t.a, t.conn))
 		field("filter", "FILTER", `{ status: "paid" }`, t.FilterIn, 0)
 		field("sort", "SORT", "{ _id: -1 }", t.SortIn, 190)
 		field("fields", "FIELDS", "{ name: 1 }", t.FieldsIn, 150)
@@ -173,15 +174,15 @@ func (t *CollectionTab) toolsBar() {
 			ui.Text(func() string {
 				keymap.Version()
 				return keymap.Hint("Nested values show compact; a double click opens one beside the rows", keymap.EditValue)
-			}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
+			}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
 		})
 		ui.Spacer()
-		tool := func(key string, ic *ui.SVG, label, tip string, why func() string, run func()) {
+		tool := func(key string, ic *ui.SVG, label string, tip func() string, why func() string, run func()) {
 			widgets.OnClick(widgets.ToolButton(ic, label, tip).Key(key), why, run)
 		}
-		tool("insert", widgets.IconPlus, "Insert…", keymap.Hint("Insert a document", keymap.AddRow), readOnly, func() { t.openInsert(nil) })
-		tool("duplicate", widgets.IconCopy, "Duplicate", keymap.Hint("Insert a copy of the chosen document", keymap.DuplicateRow), rowWhy, t.duplicate)
-		tool("delete", widgets.IconTrash, "Delete", keymap.Hint("Mark the chosen documents for deletion", keymap.DeleteRows), rowWhy, t.deleteChosen)
+		tool("insert", widgets.IconPlus, "Insert…", keymap.HintFn("Insert a document", keymap.AddRow), readOnly, func() { t.openInsert(nil) })
+		tool("duplicate", widgets.IconCopy, "Duplicate", keymap.HintFn("Insert a copy of the chosen document", keymap.DuplicateRow), rowWhy, t.duplicate)
+		tool("delete", widgets.IconTrash, "Delete", keymap.HintFn("Mark the chosen documents for deletion", keymap.DeleteRows), rowWhy, t.deleteChosen)
 	})
 }
 
@@ -216,7 +217,7 @@ func (t *CollectionTab) statusBar() {
 	})
 	bar := ui.Row().Key("status").Style(
 		style.Padding(widgets.PadStatusY, widgets.PadStatusX),
-		style.Gap(8), style.Align(style.Center),
+		style.Gap(8), style.Align(style.Center), style.NoShrink(true),
 		style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0),
 		style.Dynamic(func() style.Attr {
 			if hasPending() {
@@ -230,17 +231,17 @@ func (t *CollectionTab) statusBar() {
 			ui.Text(func() string {
 				t.ver.Get()
 				return t.edits.summary()
-			}).Style(style.FontWeight(style.Bold), style.FontSize(widgets.TextSmall), style.SingleLine(true), style.NoShrink(true)).
+			}).Style(style.FontWeight(style.Bold), widgets.FontSize(widgets.TextSmall), style.SingleLine(true), style.NoShrink(true)).
 				Tooltip("Nothing is written until you save.")
 			widgets.OnClickTip(
 				widgets.StatusPrimaryButton("Save…").Key("save"),
-				keymap.Hint("Review the statements, then save them", keymap.Apply),
+				keymap.HintFn("Review the statements, then save them", keymap.Apply),
 				busyWhy,
 				t.Save,
 			)
 			widgets.OnClickTip(
 				widgets.StatusButton("Discard").Key("discard"),
-				keymap.Hint("Drop every pending change", keymap.Discard),
+				keymap.HintFn("Drop every pending change", keymap.Discard),
 				savingWhy,
 				t.Discard,
 			)
@@ -253,7 +254,7 @@ func (t *CollectionTab) statusBar() {
 				ui.Row().Style(style.Gap(4), style.Shrink(1), style.MinWidth(0)).Children(func() {
 					ui.Icon(widgets.IconLock).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconSmall))
 					ui.Text(func() string { return widgets.FirstLine(readOnlyNote()) }).
-						Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).
+						Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).
 						Tooltip(readOnlyNote)
 				})
 			})
@@ -274,7 +275,7 @@ func (t *CollectionTab) statusBar() {
 			return status
 		}
 		ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
-			ui.Text(statusText).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
+			ui.Text(statusText).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 			ui.Show(func() bool {
 				t.ver.Get()
 				return len(t.read) > 0 || !t.loading
@@ -282,7 +283,7 @@ func (t *CollectionTab) statusBar() {
 				ui.Text(func() string {
 					t.ver.Get()
 					return "in " + widgets.FormatDuration(t.elapsed)
-				}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true)).
+				}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true)).
 					Tooltip("The time the documents took to read")
 			})
 			ui.Show(func() bool {
@@ -291,7 +292,7 @@ func (t *CollectionTab) statusBar() {
 			}, func() {
 				widgets.OnClickTip(
 					widgets.Appear(widgets.StatusButton("Load More").Key("load-more")),
-					keymap.Hint("Read the next documents", keymap.FetchNext),
+					keymap.HintFn("Read the next documents", keymap.FetchNext),
 					busyWhy,
 					t.LoadMore,
 				)
@@ -303,7 +304,7 @@ func (t *CollectionTab) statusBar() {
 				}, func() {
 					widgets.OnClickTip(
 						widgets.Appear(widgets.StatusButton("Fetch All").Key("fetch-all")),
-						keymap.Hint("Read every document", keymap.FetchAll),
+						keymap.HintFn("Read every document", keymap.FetchAll),
 						busyWhy,
 						t.FetchAll,
 					)

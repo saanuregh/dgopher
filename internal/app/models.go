@@ -87,7 +87,7 @@ func (f *newModelForm) view(a *App) *ui.Signal[bool] {
 				}).Description("Its tables are typed as this engine types them; its DDL can be written for any.")
 			})
 			ui.Show(func() bool { return f.err.Get() != "" }, func() {
-				ui.Text(f.err).Style(s.TextColor(s.Palette.Danger))
+				widgets.FormError(f.err)
 			})
 			ui.Row().Style(s.Gap(8)).Children(func() {
 				ui.Spacer()
@@ -231,20 +231,20 @@ func (f *saveModelForm) view(a *App) *ui.Signal[bool] {
 		ui.Column().Style(s.Gap(12)).Children(func() {
 			widgets.DialogTitle("Save as Data Model")
 			ui.Text("The tables of "+f.schema+", with their columns, keys, indexes and checks, in a file of the project's "+datamodel.Folder+
-				" folder, for its team.").Style(s.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor()))
+				" folder, for its team.").Style(widgets.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor()))
 			ui.Form(func() {
 				ui.Field("Name", func() {
 					ui.TextInput(f.name).AutoFocus().Label("Model name")
 				})
 			})
 			ui.Show(func() bool { return f.err.Get() != "" }, func() {
-				ui.Text(f.err).Style(s.TextColor(s.Palette.Danger)).Selectable()
+				widgets.FormError(f.err).Selectable()
 			})
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Show(f.building, func() {
 					ui.Text(func() string {
 						return widgets.Count(f.read.Get(), "table") + " read…"
-					}).Style(s.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor()))
+					}).Style(widgets.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor()))
 				})
 				ui.Spacer()
 				ui.Button("Cancel").OnClick(func() {

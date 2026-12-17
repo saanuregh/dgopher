@@ -320,7 +320,7 @@ func (g *generateState) view(a *App) *ui.Signal[bool] {
 						ch := &g.choices[i]
 						ui.Row().Key(fmt.Sprint("choice-", i)).Style(style.Padding(3, 6), style.Gap(8)).Children(func() {
 							ui.Checkbox(ch.chosen, ch.label()).Disabled(g.running).Style(style.Grow(1), style.Shrink(1))
-							ui.Text(ch.kind()).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
+							ui.Text(ch.kind()).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
 						})
 					})
 					ui.Show(func() bool { return !g.loading.Get() && len(g.shown()) == 0 }, func() {
@@ -334,10 +334,10 @@ func (g *generateState) view(a *App) *ui.Signal[bool] {
 					return fmt.Sprintf("Reading %d of %d objects…", g.done.Load(), g.total.Load())
 				}
 				return fmt.Sprintf("%d of %d objects chosen", g.chosenCount(), len(g.choices))
-			}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			ui.DynamicOn(g.err.Get, func(msg string) {
 				if msg != "" {
-					ui.Text(msg).Style(style.TextColor(style.Palette.Danger)).Selectable()
+					widgets.FormError(msg).Selectable()
 				}
 			})
 			ui.Row().Style(style.Gap(8)).Children(func() {

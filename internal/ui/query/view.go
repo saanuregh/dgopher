@@ -26,6 +26,12 @@ func (q *Tab) View() {
 		}
 	})
 
+	host.OnSettingsChange(a, &q.syncedSettings, func() {
+		if !q.closed {
+			q.SyncSettings()
+		}
+	})
+
 	// A screen reader hears a run end, as a sighted user sees its result.
 	ui.Watch(func() bool {
 		q.trackRun()

@@ -27,6 +27,8 @@ func (v *Viewer) statusBar() {
 	bar := ui.Row().Style(
 		style.Padding(widgets.PadStatusY, widgets.PadStatusX),
 		style.Gap(8),
+		style.NoShrink(true),
+		style.Align(style.Center),
 		style.BorderColor(style.Palette.Border),
 		style.BorderWidth(1, 0, 0, 0),
 		style.Background(func() style.Color {
@@ -43,29 +45,37 @@ func (v *Viewer) statusBar() {
 			v.source.Note()
 		}
 		v.editButtons()
-		ui.Dynamic(func() {
+		hasPendingOrApplying := func() bool {
 			v.ver.Get()
 			v.grid.editVer.Get()
-			pending := v.grid.edits.count()
-			if pending > 0 || v.applying {
-				v.pendingButtons(pending, applyLasted)
-				return
+			return v.grid.edits.count() > 0 || v.applying
+		}
+		ui.Show(hasPendingOrApplying, func() {
+			v.pendingButtons(applyLasted)
+		}, func() {
+			readOnly := func() string {
+				v.ver.Get()
+				v.grid.editVer.Get()
+				ro := v.grid.readOnly
+				if ro == "" {
+					ro = v.grid.readOnlyCols[v.grid.selCol()]
+				}
+				return ro
 			}
-			readOnly := v.grid.readOnly
-			if readOnly == "" {
-				readOnly = v.grid.readOnlyCols[v.grid.selCol()]
-			}
-			if readOnly != "" && !passing(readOnly) {
-				ui.Row().Style(style.Gap(4), style.Shrink(1), style.MinWidth(0)).Children(func() {
+			ui.Show(func() bool {
+				ro := readOnly()
+				return ro != "" && !passing(ro)
+			}, func() {
+				ui.Row().Style(style.Gap(4), style.Align(style.Center), style.Shrink(1), style.MinWidth(0)).Children(func() {
 					ui.Icon(widgets.IconLock).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconSmall))
-					ui.Text(widgets.FirstLine(readOnly)).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Tooltip(readOnly)
-					if strings.Contains(readOnly, "virtual key") {
-						ui.Link("Define a Virtual Key…", "").Style(style.FontSize(widgets.TextSmall)).OnClick(func() {
+					ui.Text(func() string { return widgets.FirstLine(readOnly()) }).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Tooltip(readOnly)
+					ui.Show(func() bool { return strings.Contains(readOnly(), "virtual key") }, func() {
+						ui.Link("Define a Virtual Key…", "").Style(widgets.FontSize(widgets.TextSmall)).OnClick(func() {
 							openKeyForm(a, v)
 						})
-					}
+					})
 				})
-			}
+			})
 		})
 		ui.Spacer()
 		ui.Show(func() bool {
@@ -73,7 +83,7 @@ func (v *Viewer) statusBar() {
 		}, func() {
 			ui.Text(func() string {
 				return v.grid.SelectionStats(&v.src)
-			}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Selectable()
+			}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Selectable()
 		})
 		// The phrase, then what more there is to do with the rows.
 		ui.Row().Style(style.Gap(6)).Children(func() {
@@ -92,7 +102,7 @@ func (v *Viewer) statusBar() {
 						Truncated: v.truncated, HeldBack: v.heldBack.Get(), Done: v.done,
 						Filter: v.grid.Filter.Get(), Matching: len(v.grid.ViewOrder(&v.src)),
 					})
-				}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 				ui.Show(func() bool {
 					v.ver.Get()
 					return !v.truncated
@@ -100,7 +110,7 @@ func (v *Viewer) statusBar() {
 					ui.Text(func() string {
 						v.ver.Get()
 						return "in " + widgets.FormatDuration(v.elapsed)
-					}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor())).Tooltip("The time the rows took to read")
+					}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor())).Tooltip("The time the rows took to read")
 				})
 			})
 			// One button for Fetch All, there while pages are read, turning
@@ -131,6 +141,7 @@ func (v *Viewer) statusBar() {
 					if stopping() {
 						return "Stop after the page being read; Fetch All goes on from there"
 					}
+					keymap.Version()
 					return keymap.Hint("Fetch every row", keymap.FetchAll)
 				}, why, func() {
 					if ui.Untrack(stopping) {
@@ -183,10 +194,6 @@ func (v *Viewer) statusBar() {
 			})
 		})
 	})
-}
-
-func wireStatusAction(b ui.Element, hint string, why func() string, run func()) {
-	widgets.OnClickTip(b, hint, why, run)
 }
 
 // rowCountFacts are what the status bar's phrase on the rows says.
@@ -255,40 +262,46 @@ func (v *Viewer) editButtons() {
 		}
 		return ""
 	}
-	wireStatusAction(widgets.IconButton(widgets.IconPlus, "Add Row"), keymap.Hint("Add a row", keymap.AddRow), readOnly, func() {
+	widgets.OnClickTip(widgets.IconButton(widgets.IconPlus, "Add Row"), keymap.HintFn("Add a row", keymap.AddRow), readOnly, func() {
 		v.grid.addRow(&v.src)
 	})
-	duplicate := keymap.Hint("Duplicate the chosen row", keymap.DuplicateRow)
-	wireStatusAction(widgets.IconButton(widgets.IconCopy, duplicate), duplicate, rowWhy, func() {
+	widgets.OnClickTip(widgets.IconButton(widgets.IconCopy, "Duplicate the chosen row"), keymap.HintFn("Duplicate the chosen row", keymap.DuplicateRow), rowWhy, func() {
 		if rows := v.grid.selectedRows(&v.src); len(rows) > 0 {
 			v.grid.duplicateRow(&v.src, rows[0], v.grid.keyCols)
 		}
 	})
-	wireStatusAction(widgets.IconButton(widgets.IconTrash, "Delete"), keymap.Hint("Mark the chosen rows for deletion", keymap.DeleteRows), rowWhy, func() {
+	widgets.OnClickTip(widgets.IconButton(widgets.IconTrash, "Delete"), keymap.HintFn("Mark the chosen rows for deletion", keymap.DeleteRows), rowWhy, func() {
 		v.grid.deleteSelected(&v.src)
 	})
 }
 
-// pendingButtons are the bar's count of the n changes not applied yet and
+// pendingButtons are the bar's count of the changes not applied yet and
 // what is done with them. The keys are in the tooltips: labels short
 // enough to scan.
-func (v *Viewer) pendingButtons(n int, applyLasted *ui.Signal[bool]) {
+func (v *Viewer) pendingButtons(applyLasted *ui.Signal[bool]) {
 	applyWhy := func() string {
 		v.ver.Get()
 		return widgets.When(v.applying, "The changes are being applied")
 	}
-	if n > 0 {
-		ui.Textf("%d pending change%s", n, widgets.Plural(n)).Style(style.FontWeight(style.Bold), style.FontSize(widgets.TextSmall), style.SingleLine(true), style.NoShrink(true)).
+	ui.Show(func() bool {
+		v.grid.editVer.Get()
+		return v.grid.edits.count() > 0
+	}, func() {
+		ui.Text(func() string {
+			v.grid.editVer.Get()
+			n := v.grid.edits.count()
+			return fmt.Sprintf("%d pending change%s", n, widgets.Plural(n))
+		}).Style(style.FontWeight(style.Bold), widgets.FontSize(widgets.TextSmall), style.SingleLine(true), style.NoShrink(true)).
 			Tooltip("Nothing is written until you review and apply.")
 		undoWhy := func() string {
 			v.grid.editVer.Get()
 			return cmp.Or(applyWhy(), widgets.When(len(v.grid.undoStack) == 0, "Nothing to undo"))
 		}
-		wireStatusAction(widgets.StatusButton("Undo"), keymap.Hint("Undo the last change", keymap.Undo), undoWhy, func() {
+		widgets.OnClickTip(widgets.StatusButton("Undo"), keymap.HintFn("Undo the last change", keymap.Undo), undoWhy, func() {
 			v.grid.undo()
 		})
-		wireStatusAction(widgets.StatusButton("Discard All"), keymap.Hint("Drop every pending change", keymap.Discard), applyWhy, v.discard)
-	}
+		widgets.OnClickTip(widgets.StatusButton("Discard All"), keymap.HintFn("Drop every pending change", keymap.Discard), applyWhy, v.discard)
+	})
 	ui.Show(func() bool {
 		v.ver.Get()
 		return v.applying && applyLasted.Get()
@@ -297,7 +310,7 @@ func (v *Viewer) pendingButtons(n int, applyLasted *ui.Signal[bool]) {
 			Tooltip("Stop before the next change: every change rolls back").
 			OnClick(v.stopApply)
 	})
-	wireStatusAction(widgets.StatusPrimaryButton("Review and Apply"), keymap.Hint("Review the statements, then write them", keymap.Apply), applyWhy, func() {
+	widgets.OnClickTip(widgets.StatusPrimaryButton("Review and Apply"), keymap.HintFn("Review the statements, then write them", keymap.Apply), applyWhy, func() {
 		v.Review(nil)
 	})
 }

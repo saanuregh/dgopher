@@ -60,9 +60,11 @@ func (v *Viewer) refPreviewCard(card *widgets.Card, src *Source, row, col int, v
 	}
 	p.ensure()
 	where := v.dialect().Quote(fk.RefColumns[0]) + " = " + literal
-	production := cn.Config.Env == db.Production
 	ui.Dynamic(func() {
 		p.ver.Get()
+		v.a.TrackConn(cn)
+		v.a.TrackSettings()
+		production := cn.Config.Env == db.Production
 		switch {
 		case production && !p.asked && !p.read:
 			card.Note("Production: the row is read only when you ask.")

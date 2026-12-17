@@ -104,15 +104,17 @@ func (q *Tab) messagesView() {
 				keymap.Version()
 				// Nothing ran yet: what to press, in the middle of where its
 				// results will show.
-				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-					for _, k := range []struct{ what, id string }{{"Run a statement", keymap.Run}, {"Run the script", keymap.RunScript}} {
-						ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-							ui.Text(k.what).Style(s.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor()))
-							if key := keymap.First(k.id); key != "" {
-								widgets.Keycap(key)
-							}
-						})
-					}
+				widgets.EmptyState(nil, "", "", func() {
+					ui.Column().Style(s.Align(s.Center), s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
+						for _, k := range []struct{ what, id string }{{"Run a statement", keymap.Run}, {"Run the script", keymap.RunScript}} {
+							ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
+								ui.Text(k.what).Style(s.TextColor(widgets.MutedColor()))
+								if key := keymap.First(k.id); key != "" {
+									widgets.Keycap(key)
+								}
+							})
+						}
+					})
 				})
 				return
 			}
@@ -129,7 +131,7 @@ func (q *Tab) messagesView() {
 						m := q.messages[i]
 						ui.Column().Style(s.Gap(2)).Children(func() {
 							ui.Row().Style(s.Gap(8)).Children(func() {
-								ui.Text(m.at.Format("15:04:05")).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Font(widgets.MonoFont))
+								ui.Text(m.at.Format("15:04:05")).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Font(widgets.MonoFont))
 								ui.Column().Style(s.Grow(1), s.Shrink(1), s.Gap(2)).Children(func() {
 									txt := ui.Text(m.text).Selectable()
 									if m.err {
@@ -146,7 +148,7 @@ func (q *Tab) messagesView() {
 								})
 							})
 							if m.sql != "" {
-								ui.Text(widgets.OneLine(m.sql, 160)).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
+								ui.Text(widgets.OneLine(m.sql, 160)).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
 							}
 						})
 					}
@@ -177,10 +179,10 @@ func (q *Tab) outcomeView(m message) {
 	ui.Row().Style(s.Gap(10), s.Padding(6, 0, 10, 0), s.Align(s.Start), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
 		ui.Icon(widgets.IconCheck).Style(s.FontSize(widgets.IconLarge), s.TextColor(s.Palette.Success), s.Margin(3, 0, 0, 0))
 		ui.Column().Style(s.Gap(2), s.Grow(1), s.Shrink(1)).Children(func() {
-			ui.Text(m.head).Style(s.FontSize(widgets.TextTitle), s.FontWeight(s.Bold)).Selectable()
-			ui.Text(m.meta+" · "+m.at.Format("15:04:05")).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor())).Selectable()
+			ui.Text(m.head).Style(widgets.FontSize(widgets.TextTitle), s.FontWeight(s.Bold)).Selectable()
+			ui.Text(m.meta+" · "+m.at.Format("15:04:05")).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor())).Selectable()
 			if m.sql != "" {
-				ui.Text(widgets.OneLine(m.sql, 160)).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
+				ui.Text(widgets.OneLine(m.sql, 160)).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
 			}
 		})
 	})

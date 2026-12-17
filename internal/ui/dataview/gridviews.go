@@ -42,13 +42,14 @@ func (v *Viewer) presentationButtons() {
 	// apart, they read as four unrelated tools.
 	ui.Row().Key("presentation").Style(style.Gap(1), style.Padding(1), style.Radius(widgets.RadiusMedium), style.Background(style.Palette.Surface), style.Align(style.Center)).Label("Show the rows as").Children(func() {
 		for _, p := range []struct {
-			mode       int
-			icon       *ui.SVG
-			label, tip string
+			mode  int
+			icon  *ui.SVG
+			label string
+			tip   func() string
 		}{
-			{viewGrid, widgets.IconTable, "Grid", "Grid: the rows as a table"},
-			{viewRecord, widgets.IconFile, "Record", "Record: the chosen row as fields (Tab)"},
-			{viewText, widgets.IconCode, "Text", keymap.Hint("Text: the rows as plain text", keymap.NextPresentation)},
+			{viewGrid, widgets.IconTable, "Grid", func() string { return "Grid: the rows as a table" }},
+			{viewRecord, widgets.IconFile, "Record", func() string { return "Record: the chosen row as fields (Tab)" }},
+			{viewText, widgets.IconCode, "Text", keymap.HintFn("Text: the rows as plain text", keymap.NextPresentation)},
 		} {
 			p := p
 			widgets.ToggleIconButtonTip(p.icon, p.label, p.tip, func() bool {
@@ -58,7 +59,7 @@ func (v *Viewer) presentationButtons() {
 				v.showChart.Set(false)
 			})
 		}
-		widgets.ToggleIconButtonTip(widgets.IconChart, "Chart", keymap.Hint("Chart: the rows drawn", keymap.ToggleChart), v.showChart).OnClick(func() {
+		widgets.ToggleIconButtonTip(widgets.IconChart, "Chart", keymap.HintFn("Chart: the rows drawn", keymap.ToggleChart), v.showChart).OnClick(func() {
 			v.showChart.Set(!v.showChart.Peek())
 		})
 	})
@@ -98,12 +99,24 @@ func (g *Grid) tableView(a Host, src *Source) {
 	}).Style(style.Grow(1), style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Transparent)).Children(func() {
 		var tb *ui.TableElement[int, int]
 		var pinnedHeads, scrollHeads []ui.Element
+		// Workaround for MyGo TableElement.VirtualColumns: cells made lazily
+		// during layout get a detached reactive.NewRoot() owner that
+		// engine.close() does not dispose on window close. Tearing down cell
+		// children in tableView's OnCleanup disposes every cell binding before
+		// MyGo clears e.nodes; the proper fix belongs in MyGo (dispose cell
+		// owners in virtual/table cleanup or engine.close).
+		alive := ui.NewSignal(true)
+		ui.OnCleanup(func() {
+			alive.Set(false)
+		})
 		tb = ui.Table(items, func(data int) int { return data }, cols, func(data, col int) {
-			if col == 0 {
-				g.rowNumberCell(tb, src, data)
-				return
-			}
-			g.cell(a, src, data, visible[col-1])
+			ui.Show(alive, func() {
+				if col == 0 {
+					g.rowNumberCell(tb, src, data)
+					return
+				}
+				g.cell(a, src, data, visible[col-1])
+			})
 		}).
 			Select(g.selKey).
 			SelectMany(g.selection).
@@ -111,7 +124,8 @@ func (g *Grid) tableView(a Host, src *Source) {
 			CellsStyle(widgets.GridCellsStyle()).
 			Columns(g.colLayout).
 			SortBy(g.sortSig).
-			RowHeight(widgets.RowHeight(a.Settings().GridFontSize())).
+			VirtualColumns().
+			RowHeight(widgets.RowHeight(widgets.ScaleDIP(ui.Untrack(c.Theme), a.Settings().GridFontSize()))).
 			HeaderCell(func(cell ui.Element, col int) {
 				if col > 0 {
 					srcCol := visible[col-1]
@@ -154,7 +168,7 @@ func (g *Grid) tableView(a Host, src *Source) {
 					g.ShowValue.Set(true)
 				}
 			}).
-			Style(style.Grow(1), style.Width(style.Fill), style.Height(style.Fill), style.FontSize(widgets.TextSmall)).
+			Style(style.Grow(1), style.Width(style.Fill), style.Height(style.Fill), widgets.FontSize(widgets.TextSmall)).
 			Label("Results")
 
 		if len(pinnedHeads) > 0 {
@@ -200,8 +214,7 @@ func (g *Grid) tableView(a Host, src *Source) {
 		ui.Watch(func() float32 {
 			g.editVer.Get()
 			a.TrackSettings()
-			_ = c.Theme()
-			return widgets.RowHeight(a.Settings().GridFontSize())
+			return widgets.RowHeight(widgets.ScaleDIP(c.Theme(), a.Settings().GridFontSize()))
 		}, func(h, _ float32) {
 			tb.RowHeight(h)
 		})
@@ -292,7 +305,7 @@ func (g *Grid) rowNumberCell(tb *ui.TableElement[int, int], src *Source, data in
 			g.rowsVer.Get()
 			return strconv.Itoa(g.viewPos(data) + 1)
 		}).Style(
-			style.FontSize(widgets.TextMeta),
+			widgets.FontSize(widgets.TextSmall),
 			style.FontFeatures("tnum"),
 			style.SingleLine(true),
 			style.TextColor(func() style.Color {
@@ -309,8 +322,12 @@ func (g *Grid) rowNumberCell(tb *ui.TableElement[int, int], src *Source, data in
 // grid is.
 func (g *Grid) recordView(a Host, src *Source) {
 	c := ui.Current()
-	ui.Dynamic(func() {
-		g.schemaVer.Get()
+	type recordKey struct {
+		schemaVer uint64
+		hasRow    bool
+	}
+	ui.DynamicOn(func() recordKey {
+		sv := g.schemaVer.Get()
 		g.rowsVer.Get()
 		order := g.ViewOrder(src)
 		selRow := g.SelRow()
@@ -322,16 +339,40 @@ func (g *Grid) recordView(a Host, src *Source) {
 				}
 			})
 		}
-		if selRow < 0 || selRow >= len(order) {
-			ui.Text("No row to show.").Style(style.TextColor(widgets.MutedColor()), style.Padding(12))
+		return recordKey{schemaVer: sv, hasRow: selRow >= 0 && selRow < len(order)}
+	}, func(k recordKey) {
+		if !k.hasRow {
+			widgets.EmptyState(widgets.IconFile, "No row to show.", "", nil)
 			return
 		}
-		data := order[selRow]
 		var fields []int
 		for i := range src.Cols {
 			if !g.hidden[i] {
 				fields = append(fields, i)
 			}
+		}
+		curData := func() int {
+			g.rowsVer.Get()
+			order := g.ViewOrder(src)
+			selRow := g.SelRow()
+			if selRow < 0 && len(order) > 0 {
+				return order[0]
+			}
+			if selRow < 0 || selRow >= len(order) {
+				return -1
+			}
+			return order[selRow]
+		}
+		curDataPeek := func() int {
+			order := g.ViewOrder(src)
+			selRow := g.selRowPeek()
+			if selRow < 0 && len(order) > 0 {
+				return order[0]
+			}
+			if selRow < 0 || selRow >= len(order) {
+				return -1
+			}
+			return order[selRow]
 		}
 		ui.Column().Style(style.Grow(1)).Children(func() {
 			widgets.Bar("Record", func() {
@@ -345,7 +386,7 @@ func (g *Grid) recordView(a Host, src *Source) {
 				ui.Text(func() string {
 					g.rowsVer.Get()
 					return "Row " + strconv.Itoa(g.SelRow()+1) + " of " + strconv.Itoa(len(g.ViewOrder(src)))
-				}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 				widgets.OnClick(widgets.IconButton(widgets.IconNext, "Next row"), func() string {
 					g.rowsVer.Get()
 					return widgets.When(g.SelRow() >= len(g.ViewOrder(src))-1, "This is the last row")
@@ -364,19 +405,23 @@ func (g *Grid) recordView(a Host, src *Source) {
 			tb := ui.Table(fieldIdx, func(i int) int { return i }, cols, func(r, col int) {
 				field := fields[r]
 				if col == 0 {
-					ui.Text(src.Cols[field].Name).Style(style.FontSize(widgets.TextBody), style.FontWeight(style.Bold), style.SingleLine(true))
+					ui.Text(src.Cols[field].Name).Style(style.FontWeight(style.Bold), style.SingleLine(true))
 					return
 				}
-				g.cell(a, src, data, field)
+				ui.DynamicOn(curData, func(data int) {
+					if data >= 0 {
+						g.cell(a, src, data, field)
+					}
+				})
 			}).
 				Select(g.recRow).
 				CellMenu(func(m *ui.Menu, r, col int) {
-					if col == 1 && r >= 0 && r < len(fields) {
+					if data := curDataPeek(); data >= 0 && col == 1 && r >= 0 && r < len(fields) {
 						g.cellMenu(m, a, src, data, fields[r])
 					}
 				}).
 				OnActivate(func(r int) {
-					if g.edits != nil && g.readOnly == "" && r >= 0 && r < len(fields) {
+					if data := curDataPeek(); data >= 0 && g.edits != nil && g.readOnly == "" && r >= 0 && r < len(fields) {
 						g.startEdit(a, src, data, fields[r])
 					}
 				}).
@@ -405,7 +450,7 @@ func (g *Grid) recordView(a Host, src *Source) {
 				g.mode.Set(viewGrid)
 			})
 			tb.Rows.OnShortcut(0, ui.KeyF2, func() {
-				if r := g.recRow.Peek(); g.edits != nil && g.readOnly == "" && r >= 0 && r < len(fields) {
+				if data, r := curDataPeek(), g.recRow.Peek(); data >= 0 && g.edits != nil && g.readOnly == "" && r >= 0 && r < len(fields) {
 					g.startEdit(a, src, data, fields[r])
 				}
 			})
@@ -442,7 +487,7 @@ func (g *Grid) textView(a Host, src *Source) {
 		g.ShowValue.Set(!g.ShowValue.Peek())
 	})
 	sv.Children(func() {
-		ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.Padding(10, 12), style.NoWrap(true)).Selectable()
+		ui.Text(text).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.Padding(10, 12), style.NoWrap(true)).Selectable()
 	})
 	if g.keysBack {
 		g.keysBack = false
@@ -468,6 +513,7 @@ func (g *Grid) plainText(a Host, src *Source, order []int, limit int) string {
 // plainTextColumns writes up to limit rows of some columns as an aligned
 // text table.
 func (g *Grid) plainTextColumns(a Host, src *Source, order, cols []int, limit int) string {
+	a.TrackSettings()
 	rows := order[:min(len(order), limit)]
 	cells := make([][]string, len(rows))
 	widths := lists.Map(cols, func(col int) int { return utf8.RuneCountInString(src.Cols[col].Name) })

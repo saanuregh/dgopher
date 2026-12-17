@@ -17,28 +17,18 @@ func TestTintsAreNamed(t *testing.T) {
 
 	t.Run("AlphaTints", func(t *testing.T) {
 		got, details := checkAlphaTints(tree)
-		want := map[string]int{
-			"app/titlebar.go":    1,
-			"ui/widgets/card.go": 2,
-		}
-		checkRatchet(t, "AlphaTints", got, want, details)
+		checkRatchet(t, "AlphaTints", got, nil, details)
 	})
 
 	t.Run("RawColorsAndShadows", func(t *testing.T) {
 		got, details := checkRawColorsAndShadows(tree)
+		// Explicit allowlist of genuine non-theme domain colors only:
 		want := map[string]int{
-			"app/connform_route.go":     1,
-			"app/connform_sections.go":  4,
-			"app/startpage.go":          3,
-			"app/statusbar.go":          1,
-			"app/titlebar.go":           2,
-			"app/tour.go":               2,
-			"ui/chart/chart_view.go":    2,
-			"ui/chart/chart_xy.go":      1,
-			"ui/chat/input.go":          2,
-			"ui/dataview/gridlayout.go": 1,
-			"ui/er/canvas.go":           4,
-			"ui/er/er.go":               2,
+			"app/connform_sections.go":  1, // user custom hex color swatch
+			"app/startpage.go":          2, // brand mark gradient (#2563eb -> #7c3aed)
+			"app/titlebar.go":           2, // Windows close-button red (#c42b1c) + white glyph
+			"ui/chart/chart_view.go":    2, // CVD-validated categorical dataviz series palette
+			"ui/dataview/gridlayout.go": 1, // user-configured conditional row hex color
 		}
 		checkRatchet(t, "RawColorsAndShadows", got, want, details)
 	})
@@ -121,15 +111,8 @@ func TestBarsUseNamedPaddings(t *testing.T) {
 	tree := parsedInternal(t)
 	got, details := checkBarPaddings(tree)
 	want := map[string]int{
-		"app/connectflow_view.go":   1,
-		"app/statusbar.go":          1,
-		"ui/chat/view.go":           1, // the chat's composer: more room under its buttons
-		"ui/dashboard/panelview.go": 1,
-		"ui/dataview/refpicker.go":  1,
-		"ui/er/canvas.go":           1,
-		"ui/query/messages.go":      1, // the Output's headline: flush with the log under it
-		"ui/widgets/card.go":        1,
-		"ui/widgets/dialog.go":      2,
+		"ui/chat/view.go":      1, // the chat's composer: more room under its buttons
+		"ui/query/messages.go": 1, // the Output's headline: flush with the log under it
 	}
 	checkRatchet(t, "TestBarsUseNamedPaddings", got, want, details)
 }
@@ -192,7 +175,7 @@ func TestHandBuiltButtonsAreCounted(t *testing.T) {
 		"app/connform_sections.go":  1, // the swatch of a color of the user's own, which opens a picker
 		"app/startpage.go":          2, // a start page's cards
 		"app/statusbar.go":          2, // the status bar's chips
-		"app/tabbar.go":             2, // a tab, its close button
+		"app/tabbar.go":             1, // a tab's close button (tabs use ui.TabsBase)
 		"app/navfoot.go":            1, // the sidebar's foot's chip of the memory used, an icon before its figure
 		"app/titlebar.go":           1, // a window button
 		"app/txsafety.go":           1, // the title bar's chip of open transactions
@@ -236,24 +219,12 @@ func TestNoMyGoHandlerOverwrites(t *testing.T) {
 
 	t.Run("ToggleOnClick", func(t *testing.T) {
 		got, details := checkToggleOnClick(tree)
-		want := map[string]int{
-			"app/connform_safety.go": 1,
-		}
-		checkRatchet(t, "ToggleOnClick", got, want, details)
+		checkRatchet(t, "ToggleOnClick", got, nil, details)
 	})
 
 	t.Run("UnsubscribedKeymapTooltips", func(t *testing.T) {
 		got, details := checkUnsubscribedKeymapTooltips(tree)
-		want := map[string]int{
-			"app/pendingtx_view.go":        2,
-			"app/storagesheet_view.go":     1,
-			"ui/dataview/gridviews.go":     1,
-			"ui/dataview/viewer_status.go": 1,
-			"ui/dataview/viewer_view.go":   2,
-			"ui/mongo/collview.go":         4,
-			"ui/mongo/consoleview.go":      4,
-		}
-		checkRatchet(t, "UnsubscribedKeymapTooltips", got, want, details)
+		checkRatchet(t, "UnsubscribedKeymapTooltips", got, nil, details)
 	})
 }
 
@@ -315,9 +286,9 @@ func tooltipArg(pf *parsedFile, call *ast.CallExpr) ast.Expr {
 	if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Tooltip" && len(call.Args) >= 1 {
 		return call.Args[0]
 	}
-	if fn, ok := isPkgCall(pf, call, pkgWidgets, "ToolButton", "LeadToolButton", "TimedToolButton", "ToggleIconButtonTip", "OnClickTip", "UnavailableTip"); ok {
+	if fn, ok := isPkgCall(pf, call, pkgWidgets, "ToolButton", "LeadToolButton", "MorphToolButton", "ToggleIconButtonTip", "OnClickTip", "UnavailableTip"); ok {
 		switch fn {
-		case "OnClickTip", "UnavailableTip":
+		case "MorphToolButton", "OnClickTip", "UnavailableTip":
 			if len(call.Args) > 1 {
 				return call.Args[1]
 			}
@@ -478,16 +449,23 @@ func f(b ui.Element, ic *ui.SVG) {
 	b.Tooltip(func() string { return km.First(km.Run) })
 	w.ToolButton(ic, "Run", km.Hint("Run", km.Run))
 	w.OnClickTip(b, km.Label(km.Run), "", nil)
+	w.MorphToolButton("run", func() w.MorphToolState {
+		return w.MorphToolState{Tip: km.Hint("Run", km.Run)}
+	}, nil)
 	// Valid:
 	b.Tooltip(func() string { km.Version(); return km.Hint("Run", km.Run) })
 	b.Tooltip(km.HintFn("Run", km.Run))
 	b.Tooltip(km.FirstFn(km.Run))
 	w.ToolButton(ic, "Run", km.HintDynamic(func() string { return "Run" }, km.Run))
+	w.MorphToolButton("run", func() w.MorphToolState {
+		km.Version()
+		return w.MorphToolState{Tip: km.Hint("Run", km.Run)}
+	}, nil)
 }
 `,
 		})
-		if got, details := checkUnsubscribedKeymapTooltips(tree); got["app/bad.go"] != 4 {
-			t.Fatalf("UnsubscribedKeymapTooltips got %d, want 4: %v", got["app/bad.go"], details["app/bad.go"])
+		if got, details := checkUnsubscribedKeymapTooltips(tree); got["app/bad.go"] != 5 {
+			t.Fatalf("UnsubscribedKeymapTooltips got %d, want 5: %v", got["app/bad.go"], details["app/bad.go"])
 		}
 	})
 }

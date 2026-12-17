@@ -169,12 +169,11 @@ func (r *Tab) groupWrite(args ...string) {
 func (r *Tab) groupsView() {
 	s := &r.stream
 	s.ensure()
-	connRO := r.conn.Config.ReadOnly
 	// Actions wait for the rows they act on.
-	canAct := func() bool { return !connRO && !s.loading.Get() }
+	canAct := func() bool { return !r.isReadOnly() && !s.loading.Get() }
 	ui.Column().Style(style.Grow(1), style.Gap(6), style.Padding(0, 14, 8, 14)).Children(func() {
 		ui.Show(func() bool { return s.err.Get() != "" }, func() {
-			ui.Text(s.err).Style(style.TextColor(style.Palette.Danger)).Selectable()
+			widgets.FormError(s.err).Selectable()
 		})
 		cols := []ui.TableColumn{{Title: "Group"}, {Title: "Consumers", Width: 90, Align: style.End}, {Title: "Pending", Width: 80, Align: style.End},
 			{Title: "Last delivered", Width: 160}, {Title: "Lag", Width: 70, Align: style.End}}
@@ -194,7 +193,7 @@ func (r *Tab) groupsView() {
 					text = fmt.Sprint(g.Lag)
 				}
 			}
-			ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.SingleLine(true))
+			ui.Text(text).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.SingleLine(true))
 		}).Select(s.group).Style(style.Height(140)).Label("Consumer groups")
 		t.OnChange(func() {
 			// The rows below are the last group's until the new one's come.
@@ -235,11 +234,11 @@ func (r *Tab) groupsView() {
 			})
 		})
 		ui.Show(func() bool { return s.chosenGroup() == "" }, func() {
-			ui.Text("Choose a group to see its consumers and the entries pending with them.").Style(style.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()))
+			ui.Text("Choose a group to see its consumers and the entries pending with them.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		}, func() {
 			ui.Row().Style(style.Grow(1), style.Gap(12), style.Align(style.Stretch)).Children(func() {
 				ui.Column().Style(style.Width(300), style.Gap(4)).Children(func() {
-					ui.Text(func() string { return "Consumers of " + s.chosenGroup() }).Style(style.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
+					ui.Text(func() string { return "Consumers of " + s.chosenGroup() }).Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
 					cols := []ui.TableColumn{{Title: "Consumer"}, {Title: "Pending", Width: 70, Align: style.End}, {Title: "Idle", Width: 80, Align: style.End}}
 					ui.Table(func() []indexedRow[db.StreamConsumer] { return indexedRows(s.consumers.Get()) }, func(it indexedRow[db.StreamConsumer]) int { return it.index }, cols, func(it indexedRow[db.StreamConsumer], col int) {
 						cs := it.item
@@ -250,7 +249,7 @@ func (r *Tab) groupsView() {
 						case 2:
 							text = cs.Idle.Round(time.Second).String()
 						}
-						ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.SingleLine(true))
+						ui.Text(text).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.SingleLine(true))
 					}).Select(s.consumer).Style(style.Grow(1)).Label("Consumers")
 					ui.Show(func() bool {
 						idx := s.consumer.Get()
@@ -271,7 +270,7 @@ func (r *Tab) groupsView() {
 					})
 				})
 				ui.Column().Style(style.Grow(1), style.Gap(4)).Children(func() {
-					ui.Text("Pending entries").Style(style.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
+					ui.Text("Pending entries").Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
 					cols := []ui.TableColumn{{Title: "ID", Width: 170}, {Title: "Consumer"}, {Title: "Idle", Width: 80, Align: style.End}, {Title: "Deliveries", Width: 80, Align: style.End}}
 					ui.Table(func() []indexedRow[db.PendingEntry] { return indexedRows(s.pending.Get()) }, func(it indexedRow[db.PendingEntry]) int { return it.index }, cols, func(it indexedRow[db.PendingEntry], col int) {
 						p := it.item
@@ -284,7 +283,7 @@ func (r *Tab) groupsView() {
 						case 3:
 							text = fmt.Sprint(p.Deliveries)
 						}
-						ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.SingleLine(true))
+						ui.Text(text).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.SingleLine(true))
 					}).Select(s.entry).Style(style.Grow(1)).Label("Pending entries")
 					ui.Show(func() bool {
 						idx := s.entry.Get()

@@ -55,7 +55,7 @@ func (f *connForm) kubectlPopover(a *App) {
 				ui.Field(label, func() {
 					in := ui.TextInput(bindValue(&f.bind, value, nil)).Placeholder(placeholder).Label(label)
 					if mono {
-						in.Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody))
+						in.Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody))
 					}
 				})
 			}
@@ -65,10 +65,10 @@ func (f *connForm) kubectlPopover(a *App) {
 		fieldRow(span(6, field("Service or pod", static("svc/postgres"), &k.target, true)),
 			span(3, field("Its port", func() string { _ = f.verSig().Get(); return strconv.Itoa(f.remotePort()) }, &k.port, false)),
 			span(3, field("Local port", func() string { _ = f.verSig().Get(); return strconv.Itoa(f.localPort()) }, &k.local, false)))
-		ui.Text(func() string { _ = f.verSig().Get(); return f.kubectlLine() }).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody)).Selectable()
-		ui.Text(func() string { _ = f.verSig().Get(); return f.kubectlAlso() }).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+		ui.Text(func() string { _ = f.verSig().Get(); return f.kubectlLine() }).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody)).Selectable()
+		ui.Text(func() string { _ = f.verSig().Get(); return f.kubectlAlso() }).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 		ui.Show(func() bool { _ = f.verSig().Get(); return f.kubectlWarning() != "" }, func() {
-			ui.Text(func() string { _ = f.verSig().Get(); return f.kubectlWarning() }).Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Warning))
+			ui.Text(func() string { _ = f.verSig().Get(); return f.kubectlWarning() }).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Warning))
 		})
 		ui.Row().Style(s.Gap(8)).Children(func() {
 			ui.Spacer()

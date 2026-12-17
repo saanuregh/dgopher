@@ -394,7 +394,7 @@ func (x *extensionAsk) view(a *App) *ui.Signal[bool] {
 				widgets.DialogBody(func() {
 					widgets.DialogTitle("Downloading DuckDB extensions")
 					ui.ProgressBar(-1).Style(style.Height(4)).Label("Downloading")
-					ui.Text(func() string { return downloadStep(x) }).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+					ui.Text(func() string { return downloadStep(x) }).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 				})
 				widgets.DialogActions(func() {
 					ui.Spacer()
@@ -403,7 +403,7 @@ func (x *extensionAsk) view(a *App) *ui.Signal[bool] {
 					})
 				})
 			case extensionsFailed:
-				ui.Column().Style(style.Padding(18, widgets.DialogPad)).Children(func() {
+				widgets.DialogBody(func() {
 					keymap.On(keymap.ConfirmDialog, func() {
 						a.downloadExtensions(x)
 					})

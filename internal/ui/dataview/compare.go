@@ -17,6 +17,7 @@ import (
 // rowSnapshot is the rows of a result kept to compare with another's.
 type rowSnapshot struct {
 	title string
+	place connection.Place
 	cols  []string
 	rows  [][]any
 	// key names the columns that tell the rows apart, when they are a
@@ -28,6 +29,9 @@ type rowSnapshot struct {
 // snapshot keeps the rows read, which later reads leave as they are.
 func (v *Viewer) snapshot() *rowSnapshot {
 	s := &rowSnapshot{title: "result", rows: slices.Clone(v.src.Rows)}
+	if v.source.Conn != nil {
+		s.place = v.source.Conn.PlaceOf(v.source.Database)
+	}
 	if v.source.Table != nil {
 		s.title = v.source.Table.Name
 	}
@@ -291,8 +295,18 @@ func (t *CompareTab) counts() (same, changed, onlyA, onlyB int) {
 
 func (t *CompareTab) Title() string                { return t.a.title + " ↔ " + t.b.title }
 func (t *CompareTab) Connection() *connection.Conn { return nil }
-func (t *CompareTab) CloseReason() string          { return "" }
-func (t *CompareTab) Close()                       {}
+func (t *CompareTab) Places() []connection.Place {
+	var out []connection.Place
+	if t.a != nil && t.a.place.Conn != nil {
+		out = append(out, t.a.place)
+	}
+	if t.b != nil && t.b.place.Conn != nil {
+		out = append(out, t.b.place)
+	}
+	return out
+}
+func (t *CompareTab) CloseReason() string { return "" }
+func (t *CompareTab) Close()              {}
 
 func (t *CompareTab) View() {
 	c := ui.Current()
@@ -307,19 +321,19 @@ func (t *CompareTab) View() {
 			}).Style(style.Grow(1))
 			labels, values := t.matchChoices()
 			ui.Text("Match rows by").Style(style.TextColor(widgets.MutedColor()))
-			ui.Select(t.matchLabel, labels).Label("Match rows by").Style(style.FontSize(widgets.TextBody)).OnChange(func() {
+			ui.Select(t.matchLabel, labels).Label("Match rows by").OnChange(func() {
 				if by := values[max(0, slices.Index(labels, t.matchLabel.Peek()))]; by != t.matchBy {
 					t.matchBy = by
 					t.compare()
 				}
 			})
-			ui.Segmented(t.shown, "Differences", "All Rows").Label("Rows shown").Style(style.FontSize(widgets.TextBody)).OnChange(func() {
+			ui.Segmented(t.shown, "Differences", "All Rows").Label("Rows shown").OnChange(func() {
 				t.lay()
 			})
 		})
 		ui.DynamicOn(t.ver.Get, func(uint64) {
 			if len(t.lines) == 0 {
-				ui.Text("The rows are the same.").Style(style.TextColor(widgets.MutedColor()), style.Padding(16))
+				widgets.EmptyState(widgets.IconTable, "The rows are the same.", "", nil)
 				return
 			}
 			cols := []ui.TableColumn{{Title: "", ID: "side", Width: 34, Fixed: true}}
@@ -347,7 +361,7 @@ func (t *CompareTab) View() {
 						})
 					}
 					box.Children(func() {
-						ui.Text(marks[line.side]).Style(style.FontSize(widgets.TextMeta), style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()))
+						ui.Text(marks[line.side]).Style(widgets.FontSize(widgets.TextMeta), style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()))
 					})
 					return
 				}

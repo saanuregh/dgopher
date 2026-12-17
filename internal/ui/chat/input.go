@@ -23,7 +23,7 @@ func smallButton[V ui.StringValue](icon *ui.SVG, label V) ui.Element {
 	).Label(label).Children(func() {
 		ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
 			ui.Icon(icon).Style(s.FontSize(widgets.IconSmall), s.TextColor(s.Palette.Accent))
-			ui.Text(label).Style(s.FontSize(widgets.TextSmall))
+			ui.Text(label).Style(widgets.FontSize(widgets.TextSmall))
 		})
 	})
 }
@@ -48,7 +48,7 @@ func (t *Chat) requestCard(r *request) {
 			})
 		}
 		if r.detail != "" {
-			ui.Text(clip(r.detail)).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor())).Selectable()
+			ui.Text(clip(r.detail)).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor())).Selectable()
 		}
 		if q := r.question; q != nil {
 			for _, question := range q.Questions {
@@ -119,14 +119,14 @@ func (t *Chat) inputView(edCtx *ui.Memo[EditorContext], askReset func(func())) u
 			s.Radius(fieldRadius), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 			s.FocusWithin(s.BorderColor(s.Palette.Accent.Alpha(0.55))),
 			s.Background(s.Palette.Background), s.Padding(6, 6, 5, 6), s.Gap(2),
-			s.Shadow(s.BoxShadow{X: 0, Y: 2, Blur: 10, Spread: 0, Color: s.RGBA(0, 0, 0, 0.06)}),
+			widgets.ShadowCard,
 		)
 		box.Children(func() {
 			summary := ui.NewMemo(func() string { return t.contextSummary(edCtx.Get()) })
 			ui.Show(func() bool { return summary.Get() != "" }, func() {
 				ui.Row().Style(s.Gap(5), s.Padding(1, 4), s.Align(s.Center)).Tooltip("What the next message carries of the editor").Children(func() {
 					ui.Icon(widgets.IconCode).Style(s.FontSize(widgets.IconSmall), s.TextColor(s.Palette.Accent))
-					ui.Text(summary).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Shrink(1))
+					ui.Text(summary).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Shrink(1))
 				})
 			})
 			ui.DynamicOn(t.inputKey.Get, func(uint64) {

@@ -57,7 +57,7 @@ func (a *App) showNavError(e navError) { a.ShowReport(navReport(e)) }
 // (one Refresh reads again) is raised, the user's opening of its place
 // having asked for it; the others, read at startup, are only noted.
 func (a *App) errorNoteText(row ui.Element, n navNode, e navError) {
-	ui.Text(n.name).Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Danger), s.Italic(true), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).Tooltip(e.full)
+	ui.Text(n.name).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Danger), s.Italic(true), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).Tooltip(e.full)
 	if a.nav.raised[n] != e.full {
 		if a.nav.raised == nil {
 			a.nav.raised = map[navNode]string{}

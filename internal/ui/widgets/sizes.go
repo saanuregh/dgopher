@@ -7,15 +7,20 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// TextSize is a named font size from the app's type scale. Using a defined
+// type prevents passing a text token raw to style.FontSize, which would bypass
+// OS TextScale scaling.
+type TextSize float32
+
 // The sizes of text: every text in the app has one of them.
 const (
-	TextMark    = 9  // the two letters of an engine's badge
-	TextMeta    = 11 // counts, times, badges, types
-	TextSmall   = 12 // secondary text, labels, status, help
-	TextBody    = 13 // what is read and pressed: toolbars, rows, code in boxes
-	TextTitle   = 15 // a dialog's or a card's title
-	TextHeading = 18
-	TextDisplay = 28
+	TextMark    TextSize = 9  // the two letters of an engine's badge
+	TextMeta    TextSize = 11 // counts, times, badges, types
+	TextSmall   TextSize = 12 // secondary text, labels, status, help
+	TextBody    TextSize = 13 // what is read and pressed: toolbars, rows, code in boxes
+	TextTitle   TextSize = 15 // a dialog's or a card's title
+	TextHeading TextSize = 18
+	TextDisplay TextSize = 28
 )
 
 // The sizes of icons.
@@ -31,6 +36,7 @@ const (
 // that of what is round whatever its size, as a dot, a round button or a
 // pill.
 const (
+	RadiusMicro  = 2
 	RadiusSmall  = 4
 	RadiusMedium = 6
 	RadiusLarge  = 10
@@ -53,16 +59,51 @@ func RowHeight(fontSize float32) float32 {
 	return float32(math.Round(float64(fontSize) * 1.7))
 }
 
-// ScaledFont returns a reactive font-size getter that returns dip unchanged at
+// FontSize returns a reactive style attribute sizing text to sz scaled by the
+// window theme's OS TextScale. For static ShapeText or Painter.Draw calls,
+// use style.FontSize(FontIn(th, sz)).
+func FontSize(sz TextSize) s.Attr {
+	return s.FontSize(ScaledFont(sz))
+}
+
+// ScaledFont returns a reactive font-size getter that returns sz unchanged at
 // 1× (Theme.FontSize == TextBody) and scales proportionally with OS TextScale.
-func ScaledFont(dip float32) func() float32 {
+func ScaledFont(sz TextSize) func() float32 {
 	c := ui.Current()
 	return func() float32 {
-		th := c.Theme()
-		if th.FontSize == TextBody {
-			return dip
-		}
-		return th.Rem(dip / TextBody)
+		return FontIn(c.Theme(), sz)
+	}
+}
+
+// FontIn resolves sz in DIPs under th, scaling proportionally with OS TextScale.
+// Use it in Painter.Draw and Context.ShapeText where reactive attributes cannot run.
+func FontIn(th *ui.Theme, sz TextSize) float32 {
+	return ScaleDIP(th, float32(sz))
+}
+
+// ScaleDIP scales a 1× DIP font size (such as user-configured GridFontSize or
+// EditorFontSize) proportionally with th's OS TextScale.
+func ScaleDIP(th *ui.Theme, dip float32) float32 {
+	if th == nil || th.FontSize == float32(TextBody) {
+		return dip
+	}
+	return th.Rem(dip / float32(TextBody))
+}
+
+var editorFontSize = ui.NewSignal(float32(TextBody))
+
+// EditorFontSize returns the reactive 1× DIP font size of code areas and
+// editors, defaulting to TextBody.
+func EditorFontSize() float32 { return editorFontSize.Get() }
+
+// SetEditorFontSize updates the reactive 1× DIP font size of code areas and
+// editors, falling back to TextBody when size <= 0.
+func SetEditorFontSize(size float32) {
+	if size <= 0 {
+		size = float32(TextBody)
+	}
+	if editorFontSize.Peek() != size {
+		editorFontSize.Set(size)
 	}
 }
 
@@ -71,11 +112,12 @@ func ScaledFont(dip float32) func() float32 {
 type SpaceUnit float32
 
 const (
-	SpaceXS SpaceUnit = 1 // 4 DIPs
-	SpaceSM SpaceUnit = 2 // 8 DIPs
-	SpaceMD SpaceUnit = 3 // 12 DIPs
-	SpaceLG SpaceUnit = 4 // 16 DIPs
-	SpaceXL SpaceUnit = 5 // 20 DIPs
+	SpaceXXS SpaceUnit = 0.5 // 2 DIPs
+	SpaceXS  SpaceUnit = 1   // 4 DIPs
+	SpaceSM  SpaceUnit = 2   // 8 DIPs
+	SpaceMD  SpaceUnit = 3   // 12 DIPs
+	SpaceLG  SpaceUnit = 4   // 16 DIPs
+	SpaceXL  SpaceUnit = 5   // 20 DIPs
 )
 
 // Space returns a reactive getter for u units of the window theme's Spacing.
@@ -119,9 +161,32 @@ var (
 	)
 )
 
+// BackdropDim is the dimming scrim over the window behind modal overlays such
+// as guided tours, matching dialog backdrop opacity in light and dark themes.
+var BackdropDim = s.LightDark(s.RGBA(0, 0, 0, 0.18), s.RGBA(0, 0, 0, 0.4))
+
+// SwatchRing draws the double-ring selection indicator around a chosen color
+// swatch (inner background cutout plus outer text-colored spread ring).
+var SwatchRing = s.Of(
+	s.BorderWidth(2),
+	s.BorderColor(s.Palette.Background),
+	s.Shadow(s.BoxShadow{Spread: 2, Color: s.Palette.Text}),
+)
+
 // FlexFill grows and shrinks an element to fill its parent without letting
 // intrinsic content size prevent shrinking.
 var FlexFill = s.Of(s.Grow(1), s.Shrink(1), s.MinHeight(0), s.MinWidth(0))
+
+// StatusBarStyle styles a bottom status bar so window status bars and sidebar
+// footers share identical hairline height across every TextScale.
+var StatusBarStyle = s.Of(
+	s.MinHeight(27),
+	s.Padding(PadStatusY, PadStatusX),
+	s.NoShrink(true),
+	s.Align(s.Center),
+	s.BorderColor(s.Palette.Border),
+	s.BorderWidth(1, 0, 0, 0),
+)
 
 // ScrollPane is a ui.ScrollView with FlexFill in BaseStyle. Preserves
 // s.Overflow(s.Scroll) because Element.BaseStyle replaces prior base style.

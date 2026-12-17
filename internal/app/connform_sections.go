@@ -142,9 +142,7 @@ func (f *connForm) serverSection(a *App, engine db.Engine) {
 		}
 		return "Server"
 	}
-	ui.Row().Style(style.Gap(10), style.Align(style.Center), style.MinHeight(22)).Children(func() {
-		ui.Text(func() string { return strings.ToUpper(titleFn()) }).Label(titleFn).Style(style.SingleLine(true), style.NoShrink(true), style.FontSize(widgets.TextMeta), style.FontWeight(600), style.LetterSpacing(0.6), style.TextColor(widgets.MutedColor()))
-		ui.Box().Style(style.Height(1), style.Grow(1), style.Background(style.Palette.Border))
+	sectionHeading(titleFn, func() {
 		if engine.WarpgatePort() != 0 || engine.IsKeyValue() || engine.IsDocument() {
 			f.warpgateLink(a)
 		}
@@ -198,9 +196,9 @@ func (f *connForm) serverSection(a *App, engine db.Engine) {
 	dbLabel, dbPlaceholder := engine.DatabaseField()
 	database := func(label, tip string) func() {
 		return func() {
-			sheetField(label, tip, nil, func() {
+			sheetFieldFor(label, tip, nil, func(bind func(ui.Element)) {
 				in := ui.TextInput(bindValue(&f.bind, &f.cfg.Database, nil)).Placeholder(dbPlaceholder).Label(dbLabel)
-				f.focusIf(fieldDatabase, in)
+				bind(f.focusIf(fieldDatabase, in))
 			}).Error(f.fieldErrorFn(fieldDatabase))
 		}
 	}
@@ -242,9 +240,9 @@ func (f *connForm) redisServerFields(engine db.Engine, mode db.RedisMode, host f
 	more := func(label, tip string) func() {
 		return func() {
 			p := strconv.Itoa(defaultPort)
-			sheetField(label, tip, nil, func() {
-				in := ui.TextInput(bindValue(&f.bind, &f.cfg.Redis.Nodes, nil)).Placeholder("10.0.0.2:"+p+", 10.0.0.3:"+p).Label(label).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody))
-				f.focusIf(fieldNodes, in)
+			sheetFieldFor(label, tip, nil, func(bind func(ui.Element)) {
+				in := ui.TextInput(bindValue(&f.bind, &f.cfg.Redis.Nodes, nil)).Placeholder("10.0.0.2:"+p+", 10.0.0.3:"+p).Label(label).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody))
+				bind(f.focusIf(fieldNodes, in))
 			}).Error(f.fieldErrorFn(fieldNodes))
 		}
 	}
@@ -260,9 +258,9 @@ func (f *connForm) redisServerFields(engine db.Engine, mode db.RedisMode, host f
 		}
 	case db.RedisSentinel:
 		fieldRow(span(6, host("A sentinel")), span(2, port), span(4, func() {
-			sheetField("Master name", "The master the sentinels watch: the connection follows it to its replacement after a failover.", nil, func() {
+			sheetFieldFor("Master name", "The master the sentinels watch: the connection follows it to its replacement after a failover.", nil, func(bind func(ui.Element)) {
 				in := ui.TextInput(bindValue(&f.bind, &f.cfg.Redis.Master, nil)).Placeholder("mymaster").Label("Master name")
-				f.focusIf(fieldMaster, in)
+				bind(f.focusIf(fieldMaster, in))
 			}).Error(f.fieldErrorFn(fieldMaster))
 		}))
 		fieldRow(span(8, more("More sentinels", anyOne)), span(2, database("Database", "")), span(2, separator))
@@ -276,9 +274,9 @@ func (f *connForm) redisServerFields(engine db.Engine, mode db.RedisMode, host f
 func serviceSection(f *connForm, engine db.Engine) {
 	sectionHeading("Server", nil)
 	label, placeholder := engine.DatabaseField()
-	sheetField(label, "One of the account's databases, or, empty, all of them: the connection opens its default one, and the others are reached by their names.", nil, func() {
+	sheetFieldFor(label, "One of the account's databases, or, empty, all of them: the connection opens its default one, and the others are reached by their names.", nil, func(bind func(ui.Element)) {
 		in := ui.TextInput(bindValue(&f.bind, &f.cfg.Database, nil)).Placeholder(placeholder).Label(label)
-		f.focusIf(fieldDatabase, in)
+		bind(f.focusIf(fieldDatabase, in))
 	}).Error(f.fieldErrorFn(fieldDatabase))
 }
 
@@ -334,7 +332,7 @@ func (f *connForm) signInSection(a *App, engine db.Engine) {
 func (f *connForm) shownAsSection(a *App) {
 	sectionHeading("Shown as", nil)
 	name := func() {
-		sheetField("Name", "An empty name takes the host's, or the file's.", nil, func() {
+		sheetFieldFor("Name", "An empty name takes the host's, or the file's.", nil, func(bind func(ui.Element)) {
 			in := ui.TextInput(bindValue(&f.bind, &f.cfg.Name, nil)).Placeholder(func() string {
 				_ = f.verSig().Get()
 				derived := f.config().Name
@@ -343,7 +341,7 @@ func (f *connForm) shownAsSection(a *App) {
 				}
 				return derived
 			}).Label("Name")
-			f.focusIf(fieldName, in)
+			bind(f.focusIf(fieldName, in))
 		}).Error(f.fieldErrorFn(fieldName))
 	}
 	if f.editing == nil {
@@ -401,10 +399,10 @@ func (f *connForm) shownAsSection(a *App) {
 // idField is the ID of a connection being edited, which query files name
 // it by, with a button that makes it from the name.
 func (f *connForm) idField(a *App) {
-	sheetField("ID", "Query files name the connection by it, in their first lines: -- connection: "+f.id, nil, func() {
+	sheetFieldFor("ID", "Query files name the connection by it, in their first lines: -- connection: "+f.id, nil, func(bind func(ui.Element)) {
 		ui.Row().Style(style.Gap(6)).Children(func() {
 			in := ui.TextInput(bindValue(&f.bind, &f.id, nil)).Label("ID").Style(style.Font(widgets.MonoFont), style.Grow(1))
-			f.focusIf(fieldID, in)
+			bind(f.focusIf(fieldID, in))
 			fromName := func() string {
 				_ = f.verSig().Get()
 				return a.idFromName(f.editing.Project, f.cfg.Name, f.editing)
@@ -443,11 +441,7 @@ func colorField(f *connForm) {
 	ringAttr := func(on func() bool) style.Attr {
 		return style.Dynamic(func() style.Attr {
 			if on() {
-				return style.Of(
-					style.BorderWidth(2),
-					style.BorderColor(style.Palette.Background),
-					style.Shadow(style.BoxShadow{Spread: 2, Color: style.Palette.Text}),
-				)
+				return widgets.SwatchRing
 			}
 			return style.Of(style.BorderWidth(0), style.Shadow(style.BoxShadow{}))
 		})
@@ -463,7 +457,7 @@ func colorField(f *connForm) {
 					ringAttr(func() bool { return colorSig.Get() == "" }),
 				).Label(autoLabel).Tooltip(autoLabel)
 				r.Children(func() {
-					ui.Text("Auto").Style(style.FontSize(widgets.TextMeta), style.FontWeight(600), style.TextColor(style.RGB(255, 255, 255)))
+					ui.Text("Auto").Style(widgets.FontSize(widgets.TextMeta), style.FontWeight(600), style.TextColor(widgets.LightTheme().AccentText))
 				})
 				for _, cc := range connectionColors {
 					hex, name := cc.hex, cc.name
@@ -486,9 +480,7 @@ func colorField(f *connForm) {
 						custom := widgets.EnvColor(&db.Config{Color: colorSig.Get(), Env: envFn()})
 						return style.Of(
 							style.Background(custom),
-							style.BorderWidth(2),
-							style.BorderColor(style.Palette.Background),
-							style.Shadow(style.BoxShadow{Spread: 2, Color: style.Palette.Text}),
+							widgets.SwatchRing,
 						)
 					}
 					t := c.Theme()

@@ -48,7 +48,7 @@ func popoverLink(b *fieldBinder, label, tip string, open *bool, onOpen, body fun
 	openSig := bindValue(b, open, nil)
 	link := widgets.RowButton(label, openSig).Style(s.Padding(1, 4)).Tooltip(tip)
 	link.Children(func() {
-		ui.Text(label).Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Accent))
+		ui.Text(label).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Accent))
 	})
 	link.OnClick(func() {
 		if !openSig.Peek() {
@@ -79,11 +79,11 @@ func (f *connForm) teleportPopover(a *App) {
 		fieldRow(span(6, popoverField(&f.bind, "Database", "orders-prod", &tp.database)), span(6, popoverField(&f.bind, "Database user", "app", &tp.dbUser)))
 		fieldRow(span(8, popoverField(&f.bind, "Database name", "the user's default", &tp.dbName)),
 			span(4, popoverField(&f.bind, "Local port", func() string { _ = f.verSig().Get(); return strconv.Itoa(f.teleportPort()) }, &tp.local)))
-		ui.Text(func() string { _ = f.verSig().Get(); return f.teleportLine() }).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody)).Selectable()
-		ui.Text(func() string { _ = f.verSig().Get(); return f.teleportAlso() }).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+		ui.Text(func() string { _ = f.verSig().Get(); return f.teleportLine() }).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody)).Selectable()
+		ui.Text(func() string { _ = f.verSig().Get(); return f.teleportAlso() }).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 		ui.Show(func() bool { _ = f.verSig().Get(); return f.cfg.SSH.Enabled }, func() {
 			ui.Text("The SSH tunnel is on, so 127.0.0.1 would be the SSH server's, not this computer's. Turn the tunnel off.").
-				Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Warning))
+				Style(widgets.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Warning))
 		})
 		ui.Row().Style(s.Gap(8)).Children(func() {
 			ui.Spacer()
@@ -274,10 +274,10 @@ func (f *connForm) warpgatePopover(a *App) {
 		ui.Text("Warpgate").Style(s.FontWeight(600))
 		fieldRow(span(12, popoverField(&f.bind, "Warpgate host", "warpgate.example.com", &w.host)))
 		fieldRow(span(6, popoverField(&f.bind, "Your Warpgate user", "alice", &w.user)), span(6, popoverField(&f.bind, "Target", "billing-prod", &w.target)))
-		ui.Text(func() string { _ = f.verSig().Get(); return f.warpgateLine() }).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody)).Selectable()
-		ui.Text(warpgateAlso(engine)).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+		ui.Text(func() string { _ = f.verSig().Get(); return f.warpgateLine() }).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody)).Selectable()
+		ui.Text(warpgateAlso(engine)).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 		if warn := warpgateWarning(engine); warn != "" {
-			ui.Text(warn).Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Warning))
+			ui.Text(warn).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Warning))
 		}
 		ui.Row().Style(s.Gap(8)).Children(func() {
 			ui.Spacer()

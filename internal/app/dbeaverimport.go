@@ -313,7 +313,7 @@ func (d *dbeaverImport) view(a *App) *ui.Signal[bool] {
 					})
 					ui.DynamicOn(d.err.Get, func(msg string) {
 						if msg != "" {
-							ui.Text(msg).Style(style.TextColor(style.Palette.Danger)).Selectable()
+							widgets.FormError(msg).Selectable()
 						}
 					})
 					ui.Checkbox(d.passwords, "Import saved passwords into the keychain").
@@ -357,13 +357,13 @@ func (*dbeaverImport) onClose(*App) {}
 // dbeaverHeader names dbeaverRow's columns, in the same widths.
 func dbeaverHeader() {
 	label := func(s string, width float32) {
-		ui.Text(s).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Width(width))
+		ui.Text(s).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Width(width))
 	}
 	ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Padding(3, 10)).Children(func() {
 		// The checkbox and the colour bar.
 		ui.Box().Style(style.Width(16))
 		ui.Box().Style(style.Width(4))
-		ui.Text("Name").Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Grow(1), style.Shrink(1))
+		ui.Text("Name").Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Grow(1), style.Shrink(1))
 		label("Engine", 90)
 		label("Where", 200)
 		label("Environment", 140)
@@ -388,7 +388,7 @@ func (a *App) dbeaverRow(d *dbeaverImport, i int) {
 				}
 				return ""
 			})
-		ui.Box().Style(style.Width(4), style.Height(16), style.Radius(2), style.Background(func() style.Color {
+		ui.Box().Style(style.Width(4), style.Height(16), style.Radius(widgets.RadiusMicro), style.Background(func() style.Color {
 			d.envs[i].Get()
 			return widgets.EnvColor(&e.Config)
 		}))
@@ -401,27 +401,27 @@ func (a *App) dbeaverRow(d *dbeaverImport, i int) {
 		}
 		ui.Text(name).Style(style.SingleLine(true), style.Grow(1), style.Shrink(1))
 		if e.Config.Engine != "" {
-			ui.Text(e.Config.Engine.Label()).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.EngineColor(e.Config.Engine)), style.SingleLine(true), style.Width(90))
+			ui.Text(e.Config.Engine.Label()).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.EngineColor(e.Config.Engine)), style.SingleLine(true), style.Width(90))
 		} else {
-			ui.Text(e.Driver).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Width(90))
+			ui.Text(e.Driver).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Width(90))
 		}
-		ui.Text(dbeaverWhere(&e.Config)).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Width(200))
+		ui.Text(dbeaverWhere(&e.Config)).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Width(200))
 		if d.asksEnv(i) {
 			// DBeaver's default type says nothing of the server: chosen here.
 			ui.Select(d.envs[i], dbeaverEnvLabels).Key("env").Label("Environment of "+e.Config.Name).
-				Style(style.FontSize(widgets.TextSmall), style.Width(140), style.Height(22), style.Padding(0, 8)).OnChange(func() {
+				Style(widgets.FontSize(widgets.TextSmall), style.Width(140)).OnChange(func() {
 				d.chooseDBeaverEnv(i, d.envs[i].Peek())
 			})
 		} else {
-			ui.Text(e.Config.Env.Label()).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Width(140))
+			ui.Text(e.Config.Env.Label()).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Width(140))
 		}
 		switch {
 		case e.Skip != "":
-			ui.Text("Not supported").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Width(100)).Tooltip(e.Skip)
+			ui.Text("Not supported").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Width(100)).Tooltip(e.Skip)
 		case dup != "":
-			ui.Text("Already here").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Width(100)).Tooltip("The project has it as " + dup)
+			ui.Text("Already here").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Width(100)).Tooltip("The project has it as " + dup)
 		case len(e.Notes) > 0:
-			ui.Text("Partly").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Width(100)).Tooltip(strings.Join(e.Notes, "\n"))
+			ui.Text("Partly").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Width(100)).Tooltip(strings.Join(e.Notes, "\n"))
 		default:
 			ui.Box().Style(style.Width(100))
 		}

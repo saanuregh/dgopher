@@ -132,7 +132,7 @@ func navHeadingText(label string, section bool, chosen ...func() bool) ui.Elemen
 	return ui.Text(strings.ToUpper(label)).Label(label).Style(
 		style.SingleLine(true),
 		style.Grow(1),
-		style.FontSize(widgets.TextMeta),
+		widgets.FontSize(widgets.TextMeta),
 		style.FontWeight(weight),
 		style.LetterSpacing(0.6),
 		style.TextColor(color),
@@ -164,7 +164,12 @@ func rowAdd(row ui.Element, chosen func() bool, label string, onClick func()) {
 			if chosen != nil && chosen() {
 				return style.Opacity(1)
 			}
-			return style.Of(style.Opacity(0), style.GroupHover(style.Opacity(1)))
+			return style.Of(
+				style.Opacity(0),
+				style.GroupHover(style.Opacity(1)),
+				style.GroupFocusWithin(style.Opacity(1)),
+				style.Focused(style.Opacity(1)),
+			)
 		}),
 	)
 	add.OnClick(onClick)

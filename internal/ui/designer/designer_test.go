@@ -38,7 +38,10 @@ func designHost(t *testing.T) (*hosttest.FakeHost, *ui.Tester, *connection.Conn)
 	file := filepath.Join(t.TempDir(), "x.sqlite")
 	os.WriteFile(file, nil, 0o600)
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(t, a.View, 1300, 800)
+	tt := testutil.NewTester(t, func() {
+		widgets.ApplyTheme("")
+		a.View()
+	}, 1300, 800)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	for _, q := range []string{`CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT, price TEXT)`,
@@ -437,5 +440,91 @@ func TestDesignerGridFontReactive(t *testing.T) {
 	}
 	if nameAfter.Bounds.H != wantLarge || typeAfter.Bounds.H != wantLarge {
 		t.Fatalf("updated heights name=%v type=%v, want %v", nameAfter.Bounds.H, typeAfter.Bounds.H, wantLarge)
+	}
+}
+
+func TestDesignerEnvBadgeAndTooltips(t *testing.T) {
+	t.Parallel()
+	a := hosttest.NewFakeHost(t)
+	cn := a.AddConn(db.Config{ID: "db1", Name: "orders-db", Engine: db.Postgres, Env: db.Development})
+	start := db.TableDesign{
+		Schema: "public",
+		Name:   "items",
+		Columns: []db.ColumnDesign{
+			{Was: "id", Name: "id", Type: "bigint", PrimaryKey: true, Nullable: false, AutoIncrement: true},
+			{Was: "total", Name: "total", Type: "numeric", Generated: true, Nullable: true},
+		},
+	}
+	was := CloneDesign(start)
+	d := New(a, cn, "", &was, start, func(db.TableDesign) {})
+	a.AddTab(&designerTab{cn: cn, d: d})
+	tt := testutil.NewTester(t, func() {
+		widgets.ApplyTheme("")
+		a.View()
+	}, 1300, 800)
+	tt.Frame()
+
+	// Development does not show compact EnvBadge.
+	if tt.HasText("DEV") || tt.HasText("STAGING") || tt.HasText("PROD") {
+		t.Fatalf("Development designer showed unexpected env badge: %q", tt.Texts())
+	}
+
+	// Changing environment to Staging and Production updates the toolbar reactively via TrackConn.
+	cn.Config.Env = db.Staging
+	cn.OnChange()
+	tt.Frame()
+	if !tt.HasText("STAGING") {
+		t.Fatalf("Staging designer missing STAGING badge: %q", tt.Texts())
+	}
+	cn.Config.Env = db.Production
+	cn.OnChange()
+	tt.Frame()
+	if !tt.HasText("PROD") || tt.HasText("STAGING") {
+		t.Fatalf("Production designer badge wrong: %q", tt.Texts())
+	}
+
+	// Generated column Type is focusable (ReadOnly + Unavailable) with an explanatory tooltip.
+	typInfo, ok := tt.AccessNamed("Type of total")
+	if !ok {
+		t.Fatal("Type of total autocomplete not found")
+	}
+	if !typInfo.Focusable || !typInfo.Disabled || !strings.Contains(typInfo.Description, "Generated") {
+		t.Fatalf("Type of total access = %+v, want focusable+disabled with generated tooltip", typInfo)
+	}
+
+	// Domain-constrained checkboxes carry explanatory tooltips.
+	var nullTips, autoTips []string
+	for _, n := range tt.AccessAll() {
+		if n.Role != ui.RoleCheckBox {
+			continue
+		}
+		switch n.Name {
+		case "Null":
+			nullTips = append(nullTips, n.Description)
+		case "Numbers its rows":
+			autoTips = append(autoTips, n.Description)
+		}
+	}
+	if len(nullTips) != 2 || !strings.Contains(nullTips[0], "Primary key") || !strings.Contains(nullTips[1], "Generated") {
+		t.Fatalf("Null tooltips = %q, want Primary key and Generated reasons", nullTips)
+	}
+	if len(autoTips) != 2 || !strings.Contains(autoTips[0], "existing column") {
+		t.Fatalf("Auto tooltips = %q, want existing column reason", autoTips)
+	}
+
+	// DuckDB existing table Primary key checkbox carries engine FixedKeysNote tooltip.
+	aDuck := hosttest.NewFakeHost(t)
+	cnDuck := aDuck.AddConn(db.Config{ID: "duck", Name: "duck", Engine: db.DuckDB, Database: ":memory:"})
+	duckWas := CloneDesign(start)
+	dDuck := New(aDuck, cnDuck, "", &duckWas, start, func(db.TableDesign) {})
+	aDuck.AddTab(&designerTab{cn: cnDuck, d: dDuck})
+	ttDuck := testutil.NewTester(t, aDuck.View, 1300, 800)
+	ttDuck.Frame()
+	pkInfo, ok := ttDuck.AccessNamed("Primary key")
+	if !ok {
+		t.Fatal("DuckDB Primary key checkbox not found")
+	}
+	if !pkInfo.Disabled || !strings.Contains(pkInfo.Description, "DuckDB") {
+		t.Fatalf("DuckDB existing Primary key access = %+v, want disabled with FixedKeysNote tooltip", pkInfo)
 	}
 }

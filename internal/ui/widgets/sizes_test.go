@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,7 +19,7 @@ func TestUnsizedTextIsThirteen(t *testing.T) {
 			ApplyTheme("")
 			ui.Column().Children(func() {
 				ui.Text("unsized")
-				ui.Text("sized").Style(s.FontSize(TextBody))
+				ui.Text("sized").Style(FontSize(TextBody))
 				ui.Button("pressed")
 			})
 		}, 300, 200)
@@ -51,27 +50,12 @@ func TestSizesAreNamed(t *testing.T) {
 
 	t.Run("CrossCategory", func(t *testing.T) {
 		got, details := checkCrossCategorySizes(tree)
-		want := map[string]int{
-			"app/connform_route.go":    2,
-			"app/navstorage.go":        1,
-			"app/storagesheet_view.go": 1,
-		}
-		checkRatchet(t, "CrossCategory", got, want, details)
+		checkRatchet(t, "CrossCategory", got, nil, details)
 	})
 
 	t.Run("Radius", func(t *testing.T) {
 		got, details := checkRawRadii(tree)
-		want := map[string]int{
-			"app/dbeaverimport.go":    1,
-			"app/navrows.go":          1,
-			"app/startpage.go":        1,
-			"app/tabbar.go":           1,
-			"ui/chart/chart_view.go":  2,
-			"ui/dataview/jsontree.go": 1,
-			"ui/editor/hover.go":      1,
-			"ui/query/plan.go":        2,
-		}
-		checkRatchet(t, "Radius", got, want, details)
+		checkRatchet(t, "Radius", got, nil, details)
 	})
 
 	t.Run("Padding", func(t *testing.T) {
@@ -81,27 +65,26 @@ func TestSizesAreNamed(t *testing.T) {
 			"app/auditview.go":                2,
 			"app/backup.go":                   1,
 			"app/catalogview.go":              3,
-			"app/cloudoptin.go":               2,
-			"app/connectflow_view.go":         6,
+			"app/cloudoptin.go":               1,
+			"app/connectflow_view.go":         3,
 			"app/connectprompt.go":            1,
 			"app/connform_engines.go":         6,
 			"app/connform_gateways.go":        3,
 			"app/connform_kubectl.go":         1,
 			"app/connform_options.go":         1,
-			"app/connform_panel.go":           4,
+			"app/connform_panel.go":           1,
 			"app/connform_route.go":           1,
 			"app/connform_safety.go":          2,
 			"app/connform_secrets.go":         1,
 			"app/connform_sections.go":        1,
 			"app/connform_ssh.go":             1,
-			"app/connform_view.go":            3,
-			"app/dbeaverimport.go":            4,
-			"app/extensions.go":               2,
+			"app/dbeaverimport.go":            3,
+			"app/extensions.go":               1,
 			"app/fill_view.go":                5,
 			"app/generate.go":                 3,
 			"app/history.go":                  2,
 			"app/importfile_view.go":          2,
-			"app/keys.go":                     5,
+			"app/keys.go":                     4,
 			"app/navfilter.go":                2,
 			"app/navfoot.go":                  2,
 			"app/navrowstart.go":              1,
@@ -109,16 +92,15 @@ func TestSizesAreNamed(t *testing.T) {
 			"app/navview.go":                  2,
 			"app/notifications.go":            3,
 			"app/palette.go":                  5,
-			"app/pendingtx_view.go":           7,
+			"app/pendingtx_view.go":           6,
 			"app/rowcompare.go":               1,
 			"app/search.go":                   3,
 			"app/settings.go":                 1,
 			"app/shortcuts.go":                3,
 			"app/snippets.go":                 1,
 			"app/sqlfile.go":                  1,
-			"app/startpage.go":                7,
-			"app/statusbar.go":                4,
-			"app/storagesheet_view.go":        1,
+			"app/startpage.go":                6,
+			"app/statusbar.go":                2,
 			"app/tabbar.go":                   2,
 			"app/teleport.go":                 1,
 			"app/titlebar.go":                 1,
@@ -126,35 +108,32 @@ func TestSizesAreNamed(t *testing.T) {
 			"app/transfer.go":                 2,
 			"app/txsafety.go":                 1,
 			"app/users.go":                    4,
-			"ui/chart/chart_view.go":          7,
+			"ui/chart/chart_view.go":          3,
 			"ui/chat/input.go":                4,
-			"ui/chat/modelpicker.go":          5,
-			"ui/chat/view.go":                 10,
+			"ui/chat/modelpicker.go":          4,
+			"ui/chat/view.go":                 8,
 			"ui/dashboard/panels.go":          1,
-			"ui/dashboard/panelview.go":       4,
-			"ui/dataview/compare.go":          2,
+			"ui/dataview/compare.go":          1,
 			"ui/dataview/exportui.go":         2,
 			"ui/dataview/gensql.go":           1,
 			"ui/dataview/gridcards.go":        1,
 			"ui/dataview/gridlayout.go":       2,
-			"ui/dataview/gridviews.go":        3,
+			"ui/dataview/gridviews.go":        2,
 			"ui/dataview/jsontree.go":         1,
 			"ui/dataview/panel_calc.go":       1,
-			"ui/dataview/panel_value.go":      3,
-			"ui/dataview/panels.go":           8,
+			"ui/dataview/panel_value.go":      1,
+			"ui/dataview/panels.go":           6,
 			"ui/dataview/profile.go":          2,
-			"ui/dataview/refpicker.go":        4,
+			"ui/dataview/refpicker.go":        3,
 			"ui/dataview/table.go":            2,
 			"ui/dataview/valueeditor.go":      3,
 			"ui/dataview/viewer_view.go":      4,
 			"ui/designer/designer.go":         1,
 			"ui/designer/sections.go":         5,
 			"ui/editor/hover.go":              2,
-			"ui/er/canvas.go":                 5,
-			"ui/er/er.go":                     2,
+			"ui/er/canvas.go":                 4,
 			"ui/modelview/detail.go":          5,
 			"ui/modelview/migration.go":       2,
-			"ui/modelview/tab.go":             1,
 			"ui/mongo/colldialogs.go":         4,
 			"ui/mongo/collview.go":            2,
 			"ui/mongo/consoleview.go":         4,
@@ -165,22 +144,21 @@ func TestSizesAreNamed(t *testing.T) {
 			"ui/query/navigate.go":            2,
 			"ui/query/notebook_view.go":       7,
 			"ui/query/outline.go":             2,
-			"ui/query/plan.go":                10,
+			"ui/query/plan.go":                8,
 			"ui/query/plancompare.go":         3,
 			"ui/query/switcher.go":            2,
 			"ui/query/toolbar.go":             3,
-			"ui/querybuilder/querybuilder.go": 5,
+			"ui/querybuilder/querybuilder.go": 4,
 			"ui/redis/console.go":             3,
-			"ui/redis/keys.go":                1,
-			"ui/redis/memory.go":              3,
+			"ui/redis/memory.go":              1,
 			"ui/redis/modules.go":             1,
-			"ui/redis/panels.go":              6,
-			"ui/redis/pubsub.go":              4,
-			"ui/redis/search.go":              4,
+			"ui/redis/panels.go":              2,
+			"ui/redis/pubsub.go":              3,
+			"ui/redis/search.go":              2,
 			"ui/redis/series.go":              2,
 			"ui/redis/stream.go":              1,
 			"ui/redis/stringvalue.go":         1,
-			"ui/redis/value.go":               4,
+			"ui/redis/value.go":               3,
 		}
 		checkRatchet(t, "Padding", got, want, details)
 	})
@@ -189,11 +167,11 @@ func TestSizesAreNamed(t *testing.T) {
 		got, details := checkRawGap(tree)
 		want := map[string]int{
 			"app/activity.go":                 2,
-			"app/auditview.go":                5,
+			"app/auditview.go":                4,
 			"app/backup.go":                   3,
 			"app/catalogview.go":              2,
-			"app/cloudoptin.go":               2,
-			"app/connectflow_view.go":         14,
+			"app/cloudoptin.go":               1,
+			"app/connectflow_view.go":         12,
 			"app/connectprompt.go":            2,
 			"app/connform_engines.go":         4,
 			"app/connform_gateways.go":        4,
@@ -201,15 +179,15 @@ func TestSizesAreNamed(t *testing.T) {
 			"app/connform_network.go":         5,
 			"app/connform_onconnect.go":       2,
 			"app/connform_options.go":         4,
-			"app/connform_panel.go":           13,
+			"app/connform_panel.go":           10,
 			"app/connform_pin.go":             2,
 			"app/connform_route.go":           6,
 			"app/connform_safety.go":          2,
 			"app/connform_save.go":            1,
 			"app/connform_secrets.go":         2,
-			"app/connform_sections.go":        7,
+			"app/connform_sections.go":        6,
 			"app/connform_ssh.go":             3,
-			"app/connform_view.go":            8,
+			"app/connform_view.go":            4,
 			"app/dashboards.go":               2,
 			"app/dbeaverimport.go":            4,
 			"app/dropfiles.go":                1,
@@ -217,7 +195,7 @@ func TestSizesAreNamed(t *testing.T) {
 			"app/fill_view.go":                8,
 			"app/generate.go":                 5,
 			"app/history.go":                  3,
-			"app/importfile_view.go":          10,
+			"app/importfile_view.go":          9,
 			"app/keys.go":                     4,
 			"app/models.go":                   4,
 			"app/navfilter.go":                2,
@@ -228,28 +206,28 @@ func TestSizesAreNamed(t *testing.T) {
 			"app/newproject.go":               2,
 			"app/notifications.go":            3,
 			"app/palette.go":                  3,
-			"app/pendingtx_view.go":           12,
+			"app/pendingtx_view.go":           11,
 			"app/renameform.go":               1,
 			"app/rowcompare.go":               4,
-			"app/search.go":                   4,
+			"app/search.go":                   3,
 			"app/settings.go":                 6,
 			"app/shortcuts.go":                2,
 			"app/snippets.go":                 1,
 			"app/sqlfile.go":                  6,
 			"app/startpage.go":                14,
-			"app/statusbar.go":                4,
-			"app/storagesheet_view.go":        10,
+			"app/statusbar.go":                3,
+			"app/storagesheet_view.go":        9,
 			"app/tabbar.go":                   2,
 			"app/teleport.go":                 1,
 			"app/titlebar.go":                 3,
 			"app/tour.go":                     2,
-			"app/transfer.go":                 3,
+			"app/transfer.go":                 1,
 			"app/txsafety.go":                 2,
 			"app/users.go":                    6,
 			"ui/chart/chart_view.go":          6,
 			"ui/chat/input.go":                8,
 			"ui/chat/modelpicker.go":          3,
-			"ui/chat/view.go":                 16,
+			"ui/chat/view.go":                 13,
 			"ui/dashboard/paneledit.go":       3,
 			"ui/dashboard/panels.go":          1,
 			"ui/dashboard/panelview.go":       8,
@@ -274,7 +252,6 @@ func TestSizesAreNamed(t *testing.T) {
 			"ui/designer/sections.go":         5,
 			"ui/editor/hover.go":              2,
 			"ui/er/canvas.go":                 2,
-			"ui/er/er.go":                     1,
 			"ui/modelview/compare.go":         4,
 			"ui/modelview/detail.go":          7,
 			"ui/modelview/generate.go":        2,
@@ -287,16 +264,16 @@ func TestSizesAreNamed(t *testing.T) {
 			"ui/mongo/tree.go":                2,
 			"ui/query/dock.go":                5,
 			"ui/query/errors.go":              3,
-			"ui/query/messages.go":            8,
+			"ui/query/messages.go":            6,
 			"ui/query/navigate.go":            3,
 			"ui/query/notebook_view.go":       6,
 			"ui/query/outline.go":             3,
 			"ui/query/params.go":              4,
-			"ui/query/plan.go":                10,
+			"ui/query/plan.go":                8,
 			"ui/query/plancompare.go":         2,
 			"ui/query/scansize.go":            1,
 			"ui/query/toolbar.go":             1,
-			"ui/querybuilder/querybuilder.go": 13,
+			"ui/querybuilder/querybuilder.go": 12,
 			"ui/redis/bulk.go":                3,
 			"ui/redis/console.go":             2,
 			"ui/redis/decodeview.go":          1,
@@ -310,7 +287,7 @@ func TestSizesAreNamed(t *testing.T) {
 			"ui/redis/series.go":              2,
 			"ui/redis/stream.go":              6,
 			"ui/redis/stringvalue.go":         3,
-			"ui/redis/value.go":               8,
+			"ui/redis/value.go":               7,
 		}
 		checkRatchet(t, "Gap", got, want, details)
 	})
@@ -328,9 +305,17 @@ func checkRawFontSizes(tree *parsedTree) (map[string]int, map[string][]string) {
 			if !ok || len(call.Args) == 0 {
 				return true
 			}
+			if !strings.HasPrefix(pf.rel, "ui/widgets/") {
+				if id, ok := call.Fun.(*ast.Ident); ok && (id.Name == "float32" || id.Name == "float64") && len(call.Args) == 1 {
+					if tok := findSizeToken(pf, call.Args[0], "Text"); tok != "" {
+						recordViolation(got, details, tree.fset, pf.rel, call.Pos(), fmt.Sprintf("%s(widgets.%s) bypasses TextSize scaling; use widgets.FontSize or widgets.FontIn", id.Name, tok))
+						return true
+					}
+				}
+			}
 			fn, matched := isPkgCall(pf, call, pkgStyle, "FontSize")
 			if !matched {
-				fn, matched = isPkgCall(pf, call, pkgWidgets, "ScaledFont")
+				fn, matched = isPkgCall(pf, call, pkgWidgets, "FontSize", "ScaledFont")
 			}
 			if !matched {
 				return true
@@ -360,7 +345,7 @@ func checkCrossCategorySizes(tree *parsedTree) (map[string]int, map[string][]str
 	details := map[string][]string{}
 	for _, pf := range tree.files {
 		matchWidget := func(call *ast.CallExpr) string {
-			name, ok := isPkgCall(pf, call, pkgUI, "Icon", "Spinner", "Text", "Textf", "TextInput", "TextInputBase")
+			name, ok := isPkgCall(pf, call, pkgUI, "Icon", "Spinner", "Text", "Textf", "TextInput", "TextInputBase", "SearchField")
 			if !ok {
 				return ""
 			}
@@ -378,7 +363,9 @@ func checkCrossCategorySizes(tree *parsedTree) (map[string]int, map[string][]str
 				return
 			}
 			for _, attr := range flattenStyleAttrs(pf, call.Args, true) {
-				if _, ok := isPkgCall(pf, attr, pkgStyle, "FontSize"); !ok || len(attr.Args) == 0 {
+				_, isStyleFont := isPkgCall(pf, attr, pkgStyle, "FontSize")
+				_, isWidgetsFont := isPkgCall(pf, attr, pkgWidgets, "FontSize")
+				if (!isStyleFont && !isWidgetsFont) || len(attr.Args) == 0 {
 					continue
 				}
 				switch kind {

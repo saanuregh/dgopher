@@ -224,7 +224,8 @@ func (x *exportState) pathOf(name string) string {
 	return filepath.Join(db.ExpandPath(x.folder.Peek()), expandPattern(x.pattern.Peek(), name, x.src.Conn.Config.Name, time.Now())+"."+f.Extension())
 }
 
-func (x *exportState) pathOfTracked(name string) string {
+func (x *exportState) pathOfTracked(a Host, name string) string {
+	a.TrackConn(x.src.Conn)
 	f := export.Format(x.format.Get())
 	return filepath.Join(db.ExpandPath(x.folder.Get()), expandPattern(x.pattern.Get(), name, x.src.Conn.Config.Name, time.Now())+"."+f.Extension())
 }
@@ -267,6 +268,7 @@ func ExportView(a Host) {
 func exportDialogView(a Host, x *exportState) {
 	many := x.tables != nil
 	nameProblem := func() string {
+		a.TrackConn(x.src.Conn)
 		chosen := x.chosenWith(true)
 		return x.fileNameProblemWith(chosen, x.clipboard.Get(), x.pattern.Get(), x.format.Get())
 	}
@@ -305,7 +307,7 @@ func exportDialogView(a Host, x *exportState) {
 				})
 			})
 			ui.Show(func() bool { return x.err.Get() != "" }, func() {
-				ui.Text(x.err).Style(style.TextColor(style.Palette.Danger)).Selectable()
+				widgets.FormError(x.err).Selectable()
 			})
 			exportButtons(a, x, nameProblem)
 		})
@@ -417,7 +419,7 @@ func exportLimitField(x *exportState, many bool) {
 func exportFileFields(a Host, x *exportState, nameProblem func() string) {
 	ui.Field("Folder", func() {
 		ui.Row().Style(style.Gap(6)).Children(func() {
-			ui.TextInput(x.folder).Style(style.Grow(1), style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody))
+			ui.TextInput(x.folder).Style(style.Grow(1), style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody))
 			ui.Button("Choose…").OnClick(func() {
 				opts := mygo.OpenDialogOptions{Title: "Export to", Directory: true, CreateDirectories: true}
 				widgets.ChoosePath(host.FileDialog(a), opts, func(path string) { x.folder.Set(path) })
@@ -425,13 +427,13 @@ func exportFileFields(a Host, x *exportState, nameProblem func() string) {
 		})
 	})
 	ui.Field("File name", func() {
-		ui.TextInput(x.pattern).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody))
+		ui.TextInput(x.pattern).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody))
 	}).Description(func() string {
 		example := x.src
 		if chosen := x.chosenWith(true); len(chosen) > 0 {
 			example = chosen[0]
 		}
-		return x.pathOfTracked(example.Name) + "   (${table}, ${connection}, ${timestamp}, ${date})"
+		return x.pathOfTracked(a, example.Name) + "   (${table}, ${connection}, ${timestamp}, ${date})"
 	}).Error(nameProblem)
 	ui.Field("", func() {
 		ui.Checkbox(x.openFolder, "Show the file when done")
@@ -472,7 +474,7 @@ func exportButtons(a Host, x *exportState, nameProblem func() string) {
 	})
 	ui.Row().Style(style.Gap(8)).Children(func() {
 		ui.Show(x.running, func() {
-			ui.Text(x.progress).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			ui.Text(x.progress).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		})
 		ui.Spacer()
 		ui.Button("Cancel").OnClick(func() {
@@ -530,17 +532,15 @@ func exportTablesView(x *exportState) {
 	})
 	ui.ScrollView().Style(style.Height(180), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium)).Children(func() {
 		ui.Column().Style(style.Padding(4)).Children(func() {
-			ui.Dynamic(func() {
-				for _, i := range shown(true) {
-					t := &x.tables[i]
-					ui.Checkbox(t.chosen, t.src.Name).Key(fmt.Sprint("table-", i)).Disabled(x.running).Style(style.Padding(3, 6))
-				}
+			ui.For(func() []int { return shown(true) }, func(i int) int { return i }, func(i int) {
+				t := &x.tables[i]
+				ui.Checkbox(t.chosen, t.src.Name).Disabled(x.running).Style(style.Padding(3, 6))
 			})
 		})
 	})
 	ui.Text(func() string {
 		return fmt.Sprintf("%d of %d chosen, each to a file of its own", len(x.chosenWith(true)), len(x.tables))
-	}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+	}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 }
 
 // exportRowsField chooses between running the statement again and the
@@ -552,12 +552,15 @@ func exportRowsField(x *exportState) {
 			if x.src.OnSession != nil {
 				where = "on the editor's session, which sees what the rows shown saw"
 			}
-			ui.Radio(x.all, true, "Run the statement again, "+where).Disabled(x.rerun != "")
+			r := widgets.Unavailable(ui.Radio(x.all, true, "Run the statement again, "+where), x.rerun)
+			if x.rerun != "" {
+				r.OnChange(func() { x.all.Set(false) })
+			}
 			if x.src.RowsRead != nil {
 				ui.Radio(x.all, false, fmt.Sprintf("The %d rows read", x.src.Read))
 			}
 			if x.rerun != "" {
-				ui.Text(x.rerun).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				ui.Text(x.rerun).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			}
 		})
 	})

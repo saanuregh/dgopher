@@ -148,22 +148,22 @@ func (v *catalogView) view(a *App) *ui.Signal[bool] {
 				ui.Text(func() string {
 					v.ver.Get()
 					return fmt.Sprintf("the latest %d", len(v.entries))
-				}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			})
 			widgets.SearchBox(v.filter, "Filter by SQL", 220).AutoFocus()
 		})
 		ui.Text("What the app reads on its own, as the navigator's tables and an editor's completions, beside the statements the audit log keeps.").
-			Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(8, widgets.DialogPad), style.NoShrink(true))
+			Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(8, widgets.DialogPad), style.NoShrink(true))
 		widgets.ChosenRows(func() {
 			ui.List(rows, func(r catalogRow) int { return r.idx }, func(r catalogRow, _ ui.ListRow) {
 				e := r.entry
 				ui.Row().Style(style.Padding(5, widgets.DialogPad), style.Gap(10)).Children(func() {
 					widgets.EventTime(e.At)
-					ui.Text(widgets.FormatDuration(e.Took)).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.Width(56), style.TextAlign(style.End))
+					ui.Text(widgets.FormatDuration(e.Took)).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.Width(56), style.TextAlign(style.End))
 					if e.Err != "" {
-						ui.Text("failed").Style(style.FontSize(widgets.TextMeta), style.TextColor(style.Palette.Danger)).Tooltip(e.Err)
+						ui.Text("failed").Style(widgets.FontSize(widgets.TextMeta), style.TextColor(style.Palette.Danger)).Tooltip(e.Err)
 					}
-					ui.Text(widgets.OneLine(v.redactedSQL(e.SQL), 200)).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.SingleLine(true), style.Grow(1), style.Shrink(1))
+					ui.Text(widgets.OneLine(v.redactedSQL(e.SQL), 200)).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.SingleLine(true), style.Grow(1), style.Shrink(1))
 				})
 			}).Select(v.sel).Style(widgets.FlexFill).Label("Catalog queries").Dividers(style.Rule{Width: 1, Color: style.Palette.Border}).Children(func() {
 				ui.Show(func() bool { return len(v.shown()) == 0 }, func() {

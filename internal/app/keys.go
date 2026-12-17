@@ -281,14 +281,14 @@ func (k *keysEditor) view(a *App) *ui.Signal[bool] {
 				}).Tooltip("The keys you set, as Zed keeps them: contexts, keys of two, actions").OnClick(func() {
 					a.openKeymap()
 				})
-				ui.TextInput(k.filter).Placeholder("Search actions or keys").Style(s.Width(240)).Label("Search actions").AutoFocus()
+				widgets.SearchBox(k.filter, "Search actions or keys", 240).Label("Search actions").AutoFocus()
 			})
 			ui.Show(func() bool { return k.err.Get() != "" }, func() {
-				ui.Text(k.err).Style(s.TextColor(s.Palette.Danger), s.FontSize(widgets.TextBody))
+				widgets.FormError(k.err)
 			})
 			ui.DynamicOn(func() uint64 { return a.keymapFile.ver.Get() }, func(uint64) {
 				for _, e := range a.keymapFile.errs {
-					ui.Text(keymap.FileName+": "+e).Style(s.TextColor(s.Palette.Warning), s.FontSize(widgets.TextSmall))
+					ui.Text(keymap.FileName+": "+e).Style(s.TextColor(s.Palette.Warning), widgets.FontSize(widgets.TextSmall))
 				}
 			})
 			type listKey struct {
@@ -304,7 +304,7 @@ func (k *keysEditor) view(a *App) *ui.Signal[bool] {
 						}
 					}, func(lk listKey) {
 						for _, scope := range keymap.Scopes {
-							ui.Text(scope.Label()+" · "+string(scope)).Style(s.FontWeight(s.Bold), s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(8, 0, 2, 0))
+							widgets.SectionHeading(scope.Label()+" · "+string(scope), widgets.HeadingSection).Style(s.Padding(widgets.Pad(widgets.SpaceSM, 0, widgets.SpaceXXS, 0)))
 							for _, cmd := range keymap.Commands {
 								if cmd.Scope != scope || lk.filter != "" && !strings.Contains(strings.ToLower(cmd.Title+" "+cmd.ID+" "+keymap.Label(cmd.ID)), lk.filter) {
 									continue
@@ -316,7 +316,7 @@ func (k *keysEditor) view(a *App) *ui.Signal[bool] {
 				})
 			})
 			ui.Text("Add records the next key, then a second for two in a row, or ↵ to keep one; Esc stops. Changes are written to "+keymap.FileName+", whose comments they do not keep.").
-				Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.NoShrink(true))
+				Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.NoShrink(true))
 		})
 	})
 	return k.open
@@ -328,12 +328,12 @@ func (k *keysEditor) commandRow(a *App, c *ui.Context, cmd keymap.Command) {
 	changed := keymap.Changed(cmd.ID)
 	ui.Row().Key("key-"+cmd.ID).Style(s.Gap(8), s.Align(s.Center), s.Padding(3, 0)).Children(func() {
 		ui.Column().Style(s.Grow(1), s.Shrink(1)).Children(func() {
-			titleStyle := []s.Attr{s.FontSize(widgets.TextBody)}
+			titleStyle := []s.Attr{widgets.FontSize(widgets.TextBody)}
 			if changed {
 				titleStyle = append(titleStyle, s.FontWeight(s.Bold))
 			}
 			ui.Text(cmd.Title).Style(titleStyle...)
-			ui.Text(cmd.ID).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
+			ui.Text(cmd.ID).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 		})
 		bindings := keymap.Bindings(cmd.ID)
 		for i, b := range bindings {
@@ -346,7 +346,7 @@ func (k *keysEditor) commandRow(a *App, c *ui.Context, cmd keymap.Command) {
 				label += " (" + b.Scope.Label() + ")"
 			}
 			ui.Row().Style(s.Gap(2), s.Align(s.Center), s.Padding(1, 2, 1, 6), s.Radius(widgets.RadiusSmall), s.Background(widgets.HoverColor())).Children(func() {
-				ui.Text(label).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta))
+				ui.Text(label).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta))
 				widgets.IconButton(widgets.IconX, "Remove "+label).OnClick(func() {
 					a.setBindings(cmd.ID, slices.Delete(slices.Clone(bindings), idx, idx+1))
 				})
@@ -363,7 +363,7 @@ func (k *keysEditor) commandRow(a *App, c *ui.Context, cmd keymap.Command) {
 						return k.first.Get().Label() + " — a second key, or ↵"
 					}
 					return "Press a key…"
-				}).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
+				}).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 			})
 			c.Post(func() {
 				if box.Valid() && !box.Focused() {

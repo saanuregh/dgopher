@@ -34,13 +34,15 @@ func (s *storageSheet) view(a *App) *ui.Signal[bool] {
 		ui.Shortcut(testKey.Mods, testKey.Key, func() {
 			a.testStorageSheet(s)
 		})
-		ui.Box().Style(style.Width(style.Fill), style.Height(3), style.NoShrink(true), style.Background(func() style.Color {
+		widgets.EnvStripe(func() *db.Config {
 			_ = s.verSig().Get()
-			return widgets.EnvironmentColor(s.credential().Env)
-		}))
-		ui.ScrollView().Style(style.Grow(1), style.Shrink(1)).Children(func() {
+			return &db.Config{Env: s.credential().Env}
+		})
+		widgets.DialogHeader(func() {
+			widgets.DialogTitle(title)
+		})
+		ui.ScrollView().Style(style.Grow(1), style.Shrink(1), style.MinHeight(0)).Children(func() {
 			widgets.DialogBody(func() {
-				widgets.DialogTitle(title)
 				s.storageFields(narrowFn)
 				type shapeKey struct {
 					kind   cloudstorage.Kind
@@ -116,14 +118,14 @@ func hintNote(text string) {
 func warnNote(text string) {
 	ui.Row().Style(style.Gap(5), style.Align(style.Start)).Children(func() {
 		ui.Icon(widgets.IconAlert).Style(style.FontSize(widgets.IconSmall), style.TextColor(style.Palette.Warning), style.Margin(2, 0, 0, 0))
-		ui.Text(text).Style(style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Warning), style.Grow(1), style.Shrink(1)).Selectable()
+		ui.Text(text).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Warning), style.Grow(1), style.Shrink(1)).Selectable()
 	})
 }
 
 // optional is the muted word after an optional field's label.
 func optional() func() {
 	return func() {
-		ui.Text("optional").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+		ui.Text("optional").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 	}
 }
 
@@ -329,23 +331,14 @@ func (a *App) secretField(s *storageSheet, cred cloudstorage.Credential, label, 
 	})
 }
 
-// strip is the result strip's band, in the tint of col, as the
-// connection sheet's.
-func strip(col style.Color, fn func()) {
-	ui.Row().Style(style.NoShrink(true), style.Padding(10, widgets.DialogPad), style.Gap(8), style.Align(style.Start), style.Background(widgets.TintNotice(col))).Children(fn)
-}
-
 // storageStrip is the line over the buttons: why Save or Test refused,
 // else how Test goes.
 func (a *App) storageStrip(s *storageSheet) {
-	icon := func(ic *ui.SVG, col style.Color) {
-		ui.Icon(ic).Style(style.TextColor(col), style.FontSize(widgets.IconMedium), style.Margin(2, 0, 0, 0))
-	}
 	message := func(title, detail, tip string) {
 		ui.Column().Style(style.Gap(2), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
 			ui.Text(title).Style(style.FontWeight(600))
 			if detail != "" {
-				d := ui.Text(detail).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor())).Selectable()
+				d := ui.Text(detail).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor())).Selectable()
 				if tip != "" {
 					d.Tooltip(tip)
 				}
@@ -355,8 +348,7 @@ func (a *App) storageStrip(s *storageSheet) {
 	ui.Dynamic(func() {
 		_ = s.verSig().Get()
 		if s.err != "" {
-			strip(style.Palette.Danger, func() {
-				icon(widgets.IconAlert, style.Palette.Danger)
+			widgets.NoticeBar(style.Palette.Danger, func() {
 				ui.Text(s.err).Selectable().Style(style.Grow(1), style.Shrink(1))
 			})
 			return
@@ -367,16 +359,21 @@ func (a *App) storageStrip(s *storageSheet) {
 		}
 		switch x.state {
 		case testRunning:
-			strip(style.Palette.Accent, func() {
-				ui.Box().Style(style.Width(widgets.IconMedium), style.Height(widgets.IconMedium), style.Align(style.Center), style.Justify(style.Center)).Children(func() { ui.Spinner().Style(style.FontSize(widgets.TextMeta)) })
+			ui.Row().Style(
+				style.Padding(widgets.PadBarY, widgets.PadBarX),
+				style.Gap(widgets.Space(widgets.SpaceSM)),
+				style.Align(style.Center),
+				style.NoShrink(true),
+				style.Background(widgets.TintNotice(style.Palette.Accent)),
+			).Children(func() {
+				widgets.Spinner("Loading storage", widgets.IconMedium)
 				message("Listing "+x.scope+" …", "", "")
 				ui.Button("Stop").OnClick(func() {
 					a.testStorageSheet(s)
 				})
 			})
 		case testListed:
-			strip(style.Palette.Success, func() {
-				icon(widgets.IconCheck, style.Palette.Success)
+			widgets.NoticeBar(style.Palette.Success, func() {
 				if len(x.listed.names) == 0 {
 					message("Listed "+x.scope+": empty", "", "")
 					return
@@ -392,16 +389,14 @@ func (a *App) storageStrip(s *storageSheet) {
 				message(fmt.Sprintf("Listed %s in %d ms", x.scope, x.took.Milliseconds()), detail, "")
 			})
 		case testFailed:
-			strip(style.Palette.Danger, func() {
-				icon(widgets.IconAlert, style.Palette.Danger)
+			widgets.NoticeBar(style.Palette.Danger, func() {
 				message(x.title, cmp.Or(x.hint, widgets.FirstLine(x.raw)), x.raw)
 				ui.Button("Copy").Tooltip("Copy the error").OnClick(func() {
 					a.WriteClipboard(x.raw)
 				})
 			})
 		case testNeedsExtensions:
-			strip(style.Palette.Accent, func() {
-				ui.Icon(widgets.IconDownload).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconMedium), style.Margin(2, 0, 0, 0))
+			widgets.NoticeBar(style.Palette.Accent, func() {
 				names := strings.Join(x.missing, " and ")
 				title := "Testing needs DuckDB's " + names + " extension"
 				if len(x.missing) > 1 {
@@ -443,7 +438,7 @@ func (a *App) storageFooter(s *storageSheet) {
 			s.dismiss.AllowClose()
 			s.open.Set(false)
 		})
-		save := ui.PrimaryButton("Save").Tooltip("Save (" + keymap.First(keymap.ConfirmDialog) + ")")
+		save := ui.PrimaryButton("Save").Tooltip(keymap.HintFn("Save", keymap.ConfirmDialog))
 		save.OnClick(func() {
 			a.saveStorageSheet(s)
 		})

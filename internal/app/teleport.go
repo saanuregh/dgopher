@@ -276,15 +276,15 @@ func (a *App) teleportAsk(fl *connectFlow) {
 			case run != nil && run.failed != "":
 				text = "Signing in failed: " + run.failed
 			}
-			ui.Text(title).Style(s.FontSize(widgets.TextSmall), s.FontWeight(600))
-			ui.Text(text).Style(s.FontSize(widgets.TextSmall)).Selectable()
+			ui.Text(title).Style(widgets.FontSize(widgets.TextSmall), s.FontWeight(600))
+			ui.Text(text).Style(widgets.FontSize(widgets.TextSmall)).Selectable()
 			shown, mono := command, true
 			if run != nil && run.running {
 				shown, mono = run.url, false
 			}
 			if shown != "" {
 				ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Padding(4, 8), s.Radius(widgets.RadiusSmall), s.Background(s.Palette.Background)).Children(func() {
-					t := ui.Text(shown).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.SingleLine(true), s.Shrink(1)).Tooltip(shown)
+					t := ui.Text(shown).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.SingleLine(true), s.Shrink(1)).TooltipTruncated()
 					if !mono {
 						t.Style(s.TextColor(s.Palette.Accent))
 					}
@@ -309,7 +309,7 @@ func (a *App) teleportAsk(fl *connectFlow) {
 						stop = nil
 					}
 				})
-				ui.Text(waited).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+				ui.Text(waited).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 			}
 		})
 	})

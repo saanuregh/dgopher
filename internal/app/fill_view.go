@@ -32,7 +32,7 @@ func (x *fillDialog) view(a *App) *ui.Signal[bool] {
 							ui.Text("Rows to add")
 							ui.TextInput(x.count).Style(style.Width(120)).Label("Rows to add").Disabled(x.running).AutoFocus()
 							ui.Text("Keys continue from the highest; a column referring to another table takes the values it holds.").
-								Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Shrink(1))
+								Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Shrink(1))
 						})
 						ui.ScrollView().Style(style.MaxHeight(340), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium)).Children(func() {
 							ui.Column().Style(style.Padding(4, 0)).Children(func() {
@@ -45,7 +45,7 @@ func (x *fillDialog) view(a *App) *ui.Signal[bool] {
 					})
 					ui.DynamicOn(x.err.Get, func(msg string) {
 						if msg != "" {
-							ui.Text(msg).Style(style.TextColor(style.Palette.Danger)).Selectable()
+							widgets.FormError(msg).Selectable()
 						}
 					})
 				})
@@ -53,7 +53,7 @@ func (x *fillDialog) view(a *App) *ui.Signal[bool] {
 			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 				ui.Show(x.running, func() {
 					ui.Text(func() string { return widgets.HumanCount(x.done.Get()) + " rows written…" }).
-						Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+						Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 				})
 				ui.Spacer()
 				widgets.DismissButton(x.running, false, func() {
@@ -102,8 +102,8 @@ func (fc *fillColumn) kindValue() datagen.Kind {
 func (x *fillDialog) fillColumnRow(fc *fillColumn, labels []string) {
 	ui.Row().Key("fill-"+fc.col.Name).Style(style.Padding(4, 10), style.Gap(10), style.Align(style.Center)).Children(func() {
 		ui.Column().Style(style.Width(200)).Children(func() {
-			ui.Text(fc.col.Name).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody), style.SingleLine(true))
-			ui.Text(fc.col.Type).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
+			ui.Text(fc.col.Name).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), style.SingleLine(true))
+			ui.Text(fc.col.Type).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 		})
 		ui.Select(fc.kind, labels).Style(style.Width(170)).Label(fc.col.Name + " generator").Disabled(x.running)
 		ui.Row().Style(style.Gap(6), style.Grow(1), style.Shrink(1), style.Align(style.Center)).Children(func() {
@@ -121,13 +121,13 @@ func (x *fillDialog) fillColumnRow(fc *fillColumn, labels []string) {
 				case kind == datagen.OneOf:
 					ui.TextInput(fc.values).Placeholder("values, by commas").Label(fc.col.Name + " values").Style(style.Grow(1)).Disabled(x.running)
 				case kind == datagen.Reference:
-					ui.Textf("%s values of %s", widgets.HumanCount(int64(len(fc.gen.Values))), fc.refTo).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+					ui.Textf("%s values of %s", widgets.HumanCount(int64(len(fc.gen.Values))), fc.refTo).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 				case kind == datagen.Default:
-					ui.Text("Left out: the database fills it.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+					ui.Text("Left out: the database fills it.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 				case fc.unique && (kind.Textual() || kind == datagen.UUID):
-					ui.Text("Each unique.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+					ui.Text("Each unique.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 				case fc.unique:
-					ui.Text("Values may repeat, which the column refuses.").Style(style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Warning))
+					ui.Text("Values may repeat, which the column refuses.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Warning))
 				}
 			})
 			ui.DynamicOn(func() string {
@@ -148,7 +148,7 @@ func (x *fillDialog) fillColumnRow(fc *fillColumn, labels []string) {
 				if errMsg != "" {
 					widgets.FormError(errMsg).Style(style.Shrink(1))
 				} else if fc.note != "" {
-					ui.Text(fc.note).Style(style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Warning), style.Shrink(1))
+					ui.Text(fc.note).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Warning), style.Shrink(1))
 				}
 			})
 		})
@@ -158,7 +158,7 @@ func (x *fillDialog) fillColumnRow(fc *fillColumn, labels []string) {
 		}, func() {
 			ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
 				ui.TextInput(fc.nulls).Style(style.Width(56)).Label(fc.col.Name + " NULL percent").Disabled(x.running)
-				ui.Text("% NULL").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				ui.Text("% NULL").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			})
 		})
 	})
@@ -189,12 +189,12 @@ func (x *fillDialog) fillSample() {
 			}
 		}
 		const cellW = 150
-		ui.Text("Sample").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+		ui.Text("Sample").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium)).Children(func() {
 			ui.Column().Style(style.Padding(4, 0)).Children(func() {
 				ui.Row().Style(style.Padding(2, 10), style.Gap(10)).Children(func() {
 					for _, col := range p.cols {
-						ui.Text(col.Name).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextMeta), style.FontWeight(style.Bold), style.Width(cellW), style.SingleLine(true))
+						ui.Text(col.Name).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), style.FontWeight(style.Bold), style.Width(cellW), style.SingleLine(true))
 					}
 				})
 				for _, row := range rows {
@@ -204,7 +204,7 @@ func (x *fillDialog) fillSample() {
 							if v != nil {
 								text = db.Display(db.ValueText(v, p.canonical[j]))
 							}
-							ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextMeta), style.Width(cellW), style.SingleLine(true))
+							ui.Text(text).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), style.Width(cellW), style.SingleLine(true))
 						}
 					})
 				}

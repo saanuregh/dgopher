@@ -460,7 +460,7 @@ func (p *paletteState) view(a *App) *ui.Signal[bool] {
 				placeholder = p.hint
 			}
 			in := ui.TextInputBase(p.query).Placeholder(placeholder)
-			in.AutoFocus().Style(style.Grow(1), style.FontSize(widgets.TextTitle)).Label("Search")
+			in.AutoFocus().Style(style.Grow(1), widgets.FontSize(widgets.TextTitle)).Label("Search")
 			// Alt+Enter imports the URL: Open URL's second row.
 			if p.urls {
 				in.OnShortcut(ui.Alt, ui.KeyEnter, func() {
@@ -498,7 +498,7 @@ func (p *paletteState) paletteList(a *App, run func(int)) *ui.ListElement[palett
 		return p.heading
 	}, func(heading string) {
 		if heading != "" {
-			ui.Text(heading).Style(style.FontSize(widgets.TextMeta), style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()), style.Padding(10, 20, 0, 20))
+			ui.Text(heading).Style(widgets.FontSize(widgets.TextMeta), style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()), style.Padding(10, 20, 0, 20))
 		}
 	})
 	rows := func() []paletteRow {
@@ -527,14 +527,16 @@ func (p *paletteState) paletteList(a *App, run func(int)) *ui.ListElement[palett
 				ui.Icon(it.icon).Style(style.FontSize(widgets.IconMedium), style.TextColor(widgets.MutedColor()))
 			}
 			ui.Text(it.title).Style(style.SingleLine(true), style.Shrink(1))
-			ui.Text(it.detail).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Grow(1), style.Shrink(1))
-			if k := cmp.Or(keymap.First(it.key), it.keys); k != "" {
-				widgets.Keycap(k)
-			}
+			ui.Text(it.detail).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Grow(1), style.Shrink(1))
+			ui.DynamicOn(keymap.Version, func(uint64) {
+				if k := cmp.Or(keymap.First(it.key), it.keys); k != "" {
+					widgets.Keycap(k)
+				}
+			})
 			// Commands are most of the list: only the other kinds say
 			// what they are.
 			if it.group != "Command" {
-				ui.Text(it.group).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
+				ui.Text(it.group).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
 			}
 		})
 		row.OnClick(func() {
