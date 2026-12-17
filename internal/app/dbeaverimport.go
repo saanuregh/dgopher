@@ -257,77 +257,79 @@ func (d *dbeaverImport) withSecrets() bool {
 }
 
 func (d *dbeaverImport) view(a *App) *ui.Signal[bool] {
-	c := ui.Current()
-	size := c.Size()
 	keychain := a.st.Secrets().Available()
 	widgets.Modal(d.open, widgets.DialogLarge, func() {
-		ui.Column().Style(style.MaxHeight(func() float32 { return size.Get().Height - 80 }), style.Gap(12)).Children(func() {
-			widgets.DialogTitle("Import from DBeaver")
-			ui.Form(func() {
-				ui.Field("DBeaver folder", func() {
-					ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-						ui.Select(d.dir, func() []string {
-							d.dirsVer.Get()
-							return d.dirs
-						}).Label("DBeaver folder").Style(style.Grow(1), style.Shrink(1)).OnChange(func() {
-							a.readDBeaver(d, d.dir.Peek())
+		ui.Column().Style(widgets.FlexFill, style.MaxHeight(widgets.ModalMaxHeight(0)), style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
+			widgets.DialogTitle("Import from DBeaver").Style(style.NoShrink(true))
+			ui.ScrollView().Style(style.Shrink(1), style.MinHeight(0)).Children(func() {
+				ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
+					ui.Form(func() {
+						ui.Field("DBeaver folder", func() {
+							ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+								ui.Select(d.dir, func() []string {
+									d.dirsVer.Get()
+									return d.dirs
+								}).Label("DBeaver folder").Style(style.Grow(1), style.Shrink(1)).OnChange(func() {
+									a.readDBeaver(d, d.dir.Peek())
+								})
+								ui.Button("Choose…").Tooltip("A DBeaverData, workspace6 or project folder").OnClick(func() {
+									a.chooseDBeaverFolder(d)
+								})
+							})
 						})
-						ui.Button("Choose…").Tooltip("A DBeaverData, workspace6 or project folder").OnClick(func() {
-							a.chooseDBeaverFolder(d)
+						ui.Field("Into project", func() {
+							ui.Select(d.projectSel, func() []string {
+								a.projectsVer.Get()
+								return a.projectLabels()
+							}).Label("Into project").OnChange(func() {
+								if p := a.projectByLabel(d.projectSel.Peek()); p != nil {
+									d.project = p
+									a.untickDBeaverDuplicates(d)
+									d.entriesVer.Set(d.entriesVer.Peek() + 1)
+								}
+							})
 						})
 					})
-				})
-				ui.Field("Into project", func() {
-					ui.Select(d.projectSel, func() []string {
-						a.projectsVer.Get()
-						return a.projectLabels()
-					}).Label("Into project").OnChange(func() {
-						if p := a.projectByLabel(d.projectSel.Peek()); p != nil {
-							d.project = p
-							a.untickDBeaverDuplicates(d)
-							d.entriesVer.Set(d.entriesVer.Peek() + 1)
+					ui.DynamicOn(func() uint64 {
+						if d.loading.Get() {
+							return 0
+						}
+						return d.entriesVer.Get() + 1
+					}, func(state uint64) {
+						if state == 0 {
+							ui.Text("Reading DBeaver's connections…").Style(style.TextColor(widgets.MutedColor()))
+							return
+						}
+						if len(d.entries) > 0 {
+							ui.ScrollView().Style(style.MaxHeight(360), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium)).Children(func() {
+								ui.Column().Style(style.Padding(4, 0)).Children(func() {
+									dbeaverHeader()
+									for i := range d.entries {
+										a.dbeaverRow(d, i)
+									}
+								})
+							})
 						}
 					})
-				})
-			})
-			ui.DynamicOn(func() uint64 {
-				if d.loading.Get() {
-					return 0
-				}
-				return d.entriesVer.Get() + 1
-			}, func(state uint64) {
-				if state == 0 {
-					ui.Text("Reading DBeaver's connections…").Style(style.TextColor(widgets.MutedColor()))
-					return
-				}
-				if len(d.entries) > 0 {
-					ui.ScrollView().Style(style.MaxHeight(360), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium)).Children(func() {
-						ui.Column().Style(style.Padding(4, 0)).Children(func() {
-							dbeaverHeader()
-							for i := range d.entries {
-								a.dbeaverRow(d, i)
-							}
-						})
+					ui.DynamicOn(d.err.Get, func(msg string) {
+						if msg != "" {
+							ui.Text(msg).Style(style.TextColor(style.Palette.Danger)).Selectable()
+						}
 					})
-				}
-			})
-			ui.DynamicOn(d.err.Get, func(msg string) {
-				if msg != "" {
-					ui.Text(msg).Style(style.TextColor(style.Palette.Danger)).Selectable()
-				}
-			})
-			ui.Checkbox(d.passwords, "Import saved passwords into the keychain").
-				Disabled(func() bool { return !keychain || !d.withSecrets() }).
-				Tooltip(func() string {
-					switch {
-					case !keychain:
-						return "No system keychain is available: each connection asks for its password."
-					case !d.withSecrets():
-						return "DBeaver saved no password for the connections chosen."
-					}
-					return "DBeaver keeps them encrypted with a key written in its source. They go to the system keychain, never to " + project.File + "."
+					ui.Checkbox(d.passwords, "Import saved passwords into the keychain").
+						Disabled(func() bool { return !keychain || !d.withSecrets() }).
+						Tooltip(func() string {
+							switch {
+							case !keychain:
+								return "No system keychain is available: each connection asks for its password."
+							case !d.withSecrets():
+								return "DBeaver saved no password for the connections chosen."
+							}
+							return "DBeaver keeps them encrypted with a key written in its source. They go to the system keychain, never to " + project.File + "."
+						})
 				})
-			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			})
+			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 				ui.Spacer()
 				ui.Button("Cancel").OnClick(func() {
 					d.open.Set(false)

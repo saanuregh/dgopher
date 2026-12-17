@@ -225,7 +225,9 @@ func (x *importState) importColumns() {
 			return create + ";"
 		}, func(sql string) {
 			if sql != "" {
-				ui.Text(sql).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.Padding(8, 10), s.Radius(widgets.RadiusMedium), s.Background(widgets.HoverColor()), s.MaxHeight(160)).Selectable()
+				ui.ScrollView().Style(s.MaxHeight(160), s.Shrink(1), s.MinHeight(0), s.Radius(widgets.RadiusMedium), s.Background(widgets.HoverColor())).Children(func() {
+					ui.Text(sql).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.Padding(8, 10)).Selectable()
+				})
 			}
 		})
 	}

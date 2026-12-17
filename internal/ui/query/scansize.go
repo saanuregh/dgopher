@@ -10,7 +10,6 @@ import (
 	"dgopher/internal/cloudstorage"
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
-	"dgopher/internal/keymap"
 	"dgopher/internal/safety"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
@@ -75,44 +74,6 @@ func (q *Tab) refuseWhileSizing() bool {
 // sizingLabel is what the tab shows doing while a run's cloud files are
 // sized.
 const sizingLabel = "Sizing cloud files…"
-
-// runButton is the toolbar's Run, labelled label: busy, and not to be
-// pressed, while the cloud files of a run are sized; once the sizing
-// lasts, a Stop, as for a run, and what is being done.
-func (q *Tab) runButton(label string, tip func() string, onRun func()) {
-	lasted := widgets.Lasted(func() time.Time {
-		q.trackRun()
-		if q.scan.sizing {
-			return q.scan.sizingSince
-		}
-		return time.Time{}
-	})
-	ui.Show(func() bool {
-		q.trackRun()
-		return q.scan.sizing && lasted.Get()
-	}, func() {
-		widgets.TimedToolButton(widgets.IconStop, "Stop", "", style.Palette.Danger, q.scan.sizingSince).Key("run").
-			Tooltip(func() string {
-				keymap.Version()
-				return keymap.Hint("Stop sizing the cloud files; the run does not start", keymap.CancelQuery)
-			}).OnClick(q.scan.cancel)
-		ui.Text(sizingLabel).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
-	}, func() {
-		sizing := func() bool {
-			q.trackRun()
-			return q.scan.sizing
-		}
-		widgets.LeadToolButton(widgets.IconPlay, label, "", style.Palette.Success).Key("run").
-			Tooltip(func() string {
-				if sizing() {
-					return sizingLabel
-				}
-				return tip()
-			}).
-			Disabled(sizing).Busy(sizing).
-			OnClick(onRun)
-	})
-}
 
 // check sizes, before a run, the cloud files its statements name, then
 // runs then: at once when the total is within the limit or unknown,

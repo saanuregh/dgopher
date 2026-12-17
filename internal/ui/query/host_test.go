@@ -38,7 +38,9 @@ type fakeQueryHost struct {
 	// paths are the cloud folders listed, by URL, for any connection.
 	paths map[string][]BucketPath
 	// pathAsks counts the calls of BucketPaths.
-	pathAsks int
+	pathAsks        int
+	cloudAccessFile string
+	cloudAccessOn   bool
 }
 
 func (h *fakeQueryHost) RecordRun(cfg db.Config, kind, database, stmt string, rows int64, d time.Duration, err error) {
@@ -97,7 +99,9 @@ func (h *fakeQueryHost) StorageSigner(*connection.Conn) func(string) (string, db
 	return nil
 }
 
-func (h *fakeQueryHost) CloudAccessFile(*connection.Conn) (string, bool) { return "", false }
+func (h *fakeQueryHost) CloudAccessFile(*connection.Conn) (string, bool) {
+	return h.cloudAccessFile, h.cloudAccessOn
+}
 
 func (h *fakeQueryHost) AskCloudAccess(*connection.Conn) {}
 

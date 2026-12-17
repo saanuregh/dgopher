@@ -23,6 +23,7 @@ var (
 	IconPlus         = Icon(`<path d="M5 12h14M12 5v14"/>`)
 	IconX            = Icon(`<path d="M18 6 6 18M6 6l12 12"/>`)
 	IconRefresh      = Icon(`<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>`)
+	IconRotateCcw    = Icon(`<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>`)
 	IconSearch       = Icon(`<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>`)
 	IconLock         = Icon(`<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>`)
 	IconPlug         = Icon(`<path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>`)

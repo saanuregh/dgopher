@@ -103,7 +103,11 @@ func (r *Tab) loadSeries() {
 	s.err.Set("")
 	s.reads++
 	spanIdx := s.span.Peek()
-	kv, cfg, key, span, read := r.conn.KV(), r.conn.Config, r.selected.Peek(), seriesSpans[spanIdx].span, s.reads
+	cfg, key, span, read := r.conn.Config, r.selected.Peek(), seriesSpans[spanIdx].span, s.reads
+	kv := r.requireKV(s.loading, s.err)
+	if kv == nil {
+		return
+	}
 	s.readFor = key + "\x00" + seriesSpans[spanIdx].label
 	r.loadLatest(func() bool { return read == s.reads }, s.loading, s.err, 30*time.Second, func(ctx context.Context) (func(), error) {
 		start := time.Now()

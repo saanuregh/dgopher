@@ -71,11 +71,42 @@ func (a *App) errorNoteText(row ui.Element, n navNode, e navError) {
 			}
 		})
 	}
+	observeRowClick(row, func() {
+		a.Post(func() { a.showNavError(e) })
+	})
+}
+
+// observeRowClick runs fn when row receives a primary-button click (press and
+// release without dragging), using ObserveInput so ui.Tree retains row
+// selection and DragRows handling.
+func observeRowClick(row ui.Element, fn func()) {
+	const dragSlop = 6
+	var pressed bool
+	var downX, downY float32
+	row.OnPressOutside(func() { pressed = false })
 	row.ObserveInput(func(ev ui.InputEvent) {
-		if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-			// Post past this PointerDown so DialogBase's layerOutside does not
-			// immediately dismiss the newly opened modal on the same press.
-			a.Post(func() { a.showNavError(e) })
+		if ev.Button != 0 {
+			if ev.Kind == ui.InputPointerDown {
+				pressed = false
+			}
+			return
+		}
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			pressed = true
+			downX, downY = ev.X, ev.Y
+		case ui.InputPointerUp:
+			if !pressed {
+				return
+			}
+			pressed = false
+			if ev.Canceled {
+				return
+			}
+			dx, dy := ev.X-downX, ev.Y-downY
+			if dx*dx+dy*dy <= dragSlop*dragSlop {
+				fn()
+			}
 		}
 	})
 }

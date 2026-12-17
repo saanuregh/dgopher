@@ -69,9 +69,34 @@ func (t *Chat) View() {
 	})
 	keymap.InterceptPending(root)
 
+	confirmReset := ui.NewSignal(false)
+	var pendingReset func()
+	widgets.Prompt(
+		confirmReset,
+		"Start a new chat?",
+		"The AI chat is still answering. Starting over stops and clears the current conversation.",
+		func(ans int) {
+			fn := pendingReset
+			pendingReset = nil
+			if ans == 0 && fn != nil {
+				fn()
+			}
+		},
+		widgets.PromptButton{Label: "Start Over", Tone: widgets.PromptDanger},
+		widgets.PromptButton{Label: "Keep Waiting", Tone: widgets.PromptPrimary, Focus: true},
+	)
+	askReset := func(fn func()) {
+		if t.running.Peek() || t.starting.Peek() {
+			pendingReset = fn
+			confirmReset.Set(true)
+			return
+		}
+		fn()
+	}
+
 	var box ui.Element
 	root.Children(func() {
-		t.header()
+		t.header(askReset)
 		ui.ScrollView().TrackScroll(t.scroll).Style(style.Grow(1), style.Shrink(1)).Children(func() {
 			ui.Column().Style(style.Padding(12, 14), style.Gap(12), style.Width(style.Fill)).Children(func() {
 				t.transcriptView(edCtx, mdOpts)
@@ -84,7 +109,7 @@ func (t *Chat) View() {
 					ui.For(t.requests, func(r *request) string { return r.id }, t.requestCard)
 				})
 			})
-			box = t.inputView(edCtx)
+			box = t.inputView(edCtx, askReset)
 		})
 	})
 	t.fx.attach(t.Busy, box.FocusWithin)
@@ -93,7 +118,7 @@ func (t *Chat) View() {
 // header is the chat's bar: what it is, the cost so far, and what
 // starts over or hides it. The agent, model and effort are chosen under
 // the message field, where they apply.
-func (t *Chat) header() {
+func (t *Chat) header(askReset func(func())) {
 	widgets.Bar("AI Chat", func() {
 		t.fx.orbView(18, true)
 		ui.Text("AI Chat").Style(style.FontSize(widgets.TextBody), style.FontWeight(style.Bold), style.SingleLine(true))
@@ -110,7 +135,11 @@ func (t *Chat) header() {
 			widgets.IconButton(widgets.IconPlus, "New Chat"),
 			"Start the conversation over",
 			newWhy,
-			func() { t.Restart(t.provider.Peek()) },
+			func() {
+				askReset(func() {
+					t.Restart(t.provider.Peek())
+				})
+			},
 		)
 		if t.OnHide != nil {
 			widgets.IconButton(widgets.IconX, "Hide Chat").Tooltip(func() string {
@@ -123,7 +152,7 @@ func (t *Chat) header() {
 
 // pickers choose the agent, its model and its effort, small, under the
 // message field.
-func (t *Chat) pickers() {
+func (t *Chat) pickers(askReset func(func())) {
 	picker := func(label func() string, tip string) ui.Element {
 		return ui.ButtonBase().Style(
 			style.Padding(2, 6), style.Radius(widgets.RadiusMedium),
@@ -142,10 +171,12 @@ func (t *Chat) pickers() {
 			p := p
 			m.Item(p.Label).Checked(p.Name == cur).OnClick(func() {
 				if p.Name != t.provider.Peek() {
-					t.Restart(p.Name)
-					s := t.a.Settings()
-					s.ChatProvider = p.Name
-					t.a.SaveSettings()
+					askReset(func() {
+						t.Restart(p.Name)
+						s := t.a.Settings()
+						s.ChatProvider = p.Name
+						t.a.SaveSettings()
+					})
 				}
 			})
 		}
@@ -357,22 +388,22 @@ func (t *Chat) rowView(r *transcriptRow, mdOpts *markdown.Options) {
 	case agent.ItemKindReasoning:
 		open := t.expandedSig(r.itemID)
 		ui.Show(func() bool { return strings.TrimSpace(r.text.Get()) != "" }, func() {
-			b := ui.ButtonBase().Label("Thinking").Style(style.Align(style.Start), entering)
-			b.Children(func() {
-				ui.Column().Style(style.Gap(4), style.Grow(1)).Children(func() {
+			ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Grow(1), entering).Children(func() {
+				b := ui.ButtonBase().Label("Thinking").Expanded(open).Style(style.AlignSelf(style.Start))
+				b.Children(func() {
 					ui.Text(func() string {
 						if open.Get() {
 							return "Thinking ▾"
 						}
 						return "Thinking ▸"
 					}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
-					ui.Show(open, func() {
-						ui.Text(r.text).Style(style.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor())).Selectable()
-					})
 				})
-			})
-			b.OnClick(func() {
-				open.Set(!open.Peek())
+				b.OnClick(func() {
+					open.Set(!open.Peek())
+				})
+				ui.Show(open, func() {
+					ui.Text(r.text).Style(style.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor())).Selectable()
+				})
 			})
 		})
 	case agent.ItemKindToolCall:

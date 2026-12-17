@@ -361,7 +361,7 @@ func TestRecordViewEditsAndMoves(t *testing.T) {
 	if !tt.HasText("Row 2 of 2") || !tt.HasText("b") {
 		t.Fatalf("next: %q", tt.Texts())
 	}
-	g.startEdit(src, 1, 1)
+	g.startEdit(a, src, 1, 1)
 	g.editing.Peek().value.Set("bee")
 	g.commitEdit(src, true)
 	if g.edits.updates[1][1] != db.Typed("bee") {

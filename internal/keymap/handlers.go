@@ -186,3 +186,33 @@ func (w *Window) runNonElementCommand(id string, b Binding) bool {
 	}
 	return false
 }
+
+// mountModalSafeShortcuts registers OverlayShortcuts on a Dialog scope element
+// for every ModalSafe command's single-chord bindings so zoom and similar
+// commands remain reachable over modal overlays while still letting focused
+// OnKey handlers (such as ShortcutRecorder) run first.
+func (w *Window) mountModalSafeShortcuts(el ui.Element) {
+	ui.DynamicOn(Version, func(uint64) {
+		t := cur()
+		var seen []Chord
+		for _, cmd := range Commands {
+			if !cmd.ModalSafe {
+				continue
+			}
+			for _, b := range t.byCommand[cmd.ID] {
+				if b.Keys.Sequence() || (b.Scope != Global && b.Scope != Dialog) {
+					continue
+				}
+				ch := b.Keys.First
+				if t.firstSet[ch] || slices.Contains(seen, ch) {
+					continue
+				}
+				seen = append(seen, ch)
+				id, binding := cmd.ID, b
+				el.OverlayShortcut(ch.Mods, ch.Key, func() {
+					w.runCommand(id, binding)
+				})
+			}
+		}
+	})
+}

@@ -367,9 +367,7 @@ func (a *App) auditList(h *historyState, shown *ui.Memo[[]audit.Event]) {
 	now := time.Now()
 	winTheme := widgets.WindowTheme()
 	ui.Themed(func() *ui.Theme {
-		prev := c.Theme()
-		pal := widgets.PaletteFor(c)
-		dense := widgets.ChosenCells(*prev, prev.Background, pal.CellSelected)
+		dense := widgets.ChosenRowsTheme(c.Theme())
 		dense.Spacing = 2.5
 		return &dense
 	}).Style(style.Grow(1), style.MinHeight(0)).Children(func() {

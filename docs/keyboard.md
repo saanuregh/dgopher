@@ -42,10 +42,10 @@ action by the name keymap.json gives it, as `editor::Run`.
 | ⌘, | Settings |
 | ⌘K ⌘S | Open keymap.json |
 | ⌘B | Show or hide the sidebar |
-| ⌘=, ⌘- | Zoom the whole window in or out, as a browser zooms a page; so do a pinch and ⌘ with the mouse wheel. The zoom is kept |
-| ⌘K ⌘0 | The window at its actual size |
+| ⌘=, ⌘⇧=, ⌘- | Zoom the whole window in or out, as a browser zooms a page; so do a pinch and ⌘ with the mouse wheel. The zoom is kept |
+| ⌘0 | Reset zoom to actual size (100%) |
 | F11 | Enter or leave full screen |
-| ⌘0 | Focus the navigator |
+| ⌘K ⌘0 | Focus the navigator |
 | ⌘L | Focus the filter of the current view: a table's `WHERE`, then its quick filter; the navigator's filter while the navigator has the keys, or no tab is open |
 | F1 | The list of keys |
 | ⇧F10, Menu key | Open the context menu of what has focus |
@@ -189,7 +189,7 @@ A notebook's cells are editors: the SQL editor's keys work in them too.
 | ⌘R | Discard the pending changes; without any, read the rows again |
 | F5 | Read the rows again |
 | ⌘⌥N | Fetch the next page of rows |
-| ⌘⇧= | Fetch every row |
+| ⌘⌥⇧N | Fetch every row |
 | ⌘K ⌘X | Export the rows |
 | (none) | Show or hide the chart of the rows |
 
@@ -208,7 +208,7 @@ A notebook's cells are editors: the SQL editor's keys work in them too.
 | MongoDB collection | Delete, ⌘⌫, ⌥Delete | Mark the chosen documents for deletion |
 | MongoDB collection | ⌘S | Review and save the pending changes |
 | MongoDB collection | ⌘R | Discard the pending changes |
-| MongoDB collection, console | ⌘⌥N, ⌘⇧= | Load more documents, or fetch them all |
+| MongoDB collection, console | ⌘⌥N, ⌘⌥⇧N | Load more documents, or fetch them all |
 | MongoDB console | ⌘↵, F5 | Run the statement at the caret, or those selected |
 | MongoDB console | ⌘⇧↵, ⌥X | Run every statement |
 | Dashboard | F5 | Run the panels again |

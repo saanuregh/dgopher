@@ -64,8 +64,7 @@ func (v *Viewer) presentationButtons() {
 	})
 }
 
-// tablePresentation mounts the spreadsheet grid (keyed ONLY on schema/hidden/pinned)
-// and its side panels.
+// tablePresentation mounts the spreadsheet grid (keyed ONLY on schema/hidden/pinned).
 func (g *Grid) tablePresentation(a Host, src *Source) {
 	ui.Box().Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
 		ui.DynamicOn(g.schemaVer.Get, func(uint64) {
@@ -78,9 +77,6 @@ func (g *Grid) tablePresentation(a Host, src *Source) {
 			g.emptyView(a)
 		})
 	})
-	ui.Show(g.ShowValue, func() {
-		g.panelsView(a, src)
-	})
 }
 
 // tableView draws the spreadsheet grid table. It is remounted ONLY when
@@ -92,18 +88,16 @@ func (g *Grid) tableView(a Host, src *Source) {
 		g.rowsVer.Get()
 		return g.ViewOrder(src)
 	}
-	accent := widgets.WindowAccent()
 	// Rows as dense as a spreadsheet's: the theme's spacing sizes them.
-	// Chosen cells tinted, as a spreadsheet's, their values in their own
+	// Chosen cells tinted via GridCellsStyle, keeping values in their own
 	// colors: NULL stays NULL-colored, a number a number's.
 	ui.Themed(func() *ui.Theme {
-		prev := c.Theme()
-		pal := widgets.PaletteFor(c)
-		dense := widgets.ChosenCells(*prev, prev.Background, pal.CellSelected)
+		dense := *c.Theme()
 		dense.Spacing = 2.5
 		return &dense
 	}).Style(style.Grow(1), style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Transparent)).Children(func() {
 		var tb *ui.TableElement[int, int]
+		var pinnedHeads, scrollHeads []ui.Element
 		tb = ui.Table(items, func(data int) int { return data }, cols, func(data, col int) {
 			if col == 0 {
 				g.rowNumberCell(tb, src, data)
@@ -114,13 +108,27 @@ func (g *Grid) tableView(a Host, src *Source) {
 			Select(g.selKey).
 			SelectMany(g.selection).
 			CellSelect(g.cells).
+			CellsStyle(widgets.GridCellsStyle()).
 			Columns(g.colLayout).
 			SortBy(g.sortSig).
 			RowHeight(widgets.RowHeight(a.Settings().GridFontSize())).
 			HeaderCell(func(cell ui.Element, col int) {
 				if col > 0 {
-					g.headerCard(src, cell, visible[col-1])
-					g.filterMark(src, visible[col-1], accent)
+					srcCol := visible[col-1]
+					g.headerCard(src, cell, srcCol)
+					if g.pinned[srcCol] {
+						pinnedHeads = append(pinnedHeads, cell)
+						cell.Draw(func(p *ui.Painter, r ui.Rect) {
+							p.Fill(r, p.Theme().Resolve(widgets.TintSubtle(style.Palette.Accent)), 0)
+						})
+						widgets.SmallIconButton(widgets.IconPin, "Unpin "+src.Cols[srcCol].Name).
+							Tooltip("Pinned column — click to unpin").
+							Style(style.TextColor(style.Palette.Accent), style.NoShrink(true), style.Margin(widgets.Pad(0, widgets.SpaceXS, 0, 0))).
+							OnClick(func() { g.togglePin(src, srcCol) })
+					} else {
+						scrollHeads = append(scrollHeads, cell)
+					}
+					g.filterMark(src, srcCol)
 				}
 			}).
 			HeaderMenu(func(m *ui.Menu, col int) {
@@ -140,7 +148,7 @@ func (g *Grid) tableView(a Host, src *Source) {
 			OnActivate(func(data int) {
 				col := g.selColPeek()
 				if g.edits != nil && g.readOnly == "" && g.columnReadOnly(col) == "" {
-					g.startEdit(src, data, col)
+					g.startEdit(a, src, data, col)
 				} else if col >= 0 && col < len(src.Cols) {
 					g.setCursorCol(col)
 					g.ShowValue.Set(true)
@@ -149,9 +157,49 @@ func (g *Grid) tableView(a Host, src *Source) {
 			Style(style.Grow(1), style.Width(style.Fill), style.Height(style.Fill), style.FontSize(widgets.TextSmall)).
 			Label("Results")
 
+		if len(pinnedHeads) > 0 {
+			tb.DrawOver(func(p *ui.Painter, r ui.Rect) {
+				var maxEdge float32
+				havePinned := false
+				for _, h := range pinnedHeads {
+					if !h.Valid() {
+						continue
+					}
+					b := h.Bounds()
+					edge := b.X + b.W
+					if !havePinned || edge > maxEdge {
+						maxEdge = edge
+						havePinned = true
+					}
+				}
+				if !havePinned {
+					return
+				}
+				dx := maxEdge - tb.Bounds().X
+				if dx <= 0 || dx >= r.W {
+					return
+				}
+				var minScroll float32
+				haveScroll := false
+				for _, sh := range scrollHeads {
+					if !sh.Valid() {
+						continue
+					}
+					sx := sh.Bounds().X
+					if !haveScroll || sx < minScroll {
+						minScroll = sx
+						haveScroll = true
+					}
+				}
+				scrolled := haveScroll && minScroll < maxEdge-0.5
+				widgets.PaintFreezeBoundary(p, r.X+dx, r.Y, r.H, scrolled)
+			})
+		}
+
 		g.table = tb
 		ui.Watch(func() float32 {
 			g.editVer.Get()
+			a.TrackSettings()
 			_ = c.Theme()
 			return widgets.RowHeight(a.Settings().GridFontSize())
 		}, func(h, _ float32) {
@@ -218,34 +266,43 @@ func (g *Grid) tableView(a Host, src *Source) {
 
 func (g *Grid) rowNumberCell(tb *ui.TableElement[int, int], src *Source, data int) {
 	c := ui.Current()
-	ui.Text(func() string {
-		g.rowsVer.Get()
-		return strconv.Itoa(g.viewPos(data) + 1)
-	}).Style(
-		style.FontSize(widgets.TextMeta),
-		style.FontFeatures("tnum"),
-		style.SingleLine(true),
-		style.TextColor(func() style.Color {
-			if tb.CellSelected(data, 0) {
-				return c.Theme().Text
-			}
-			return widgets.PaletteFor(c).Muted
-		}),
-		style.Background(func() style.Color {
-			g.editVer.Get()
-			if g.edits == nil {
-				return style.Color{}
-			}
-			pal := widgets.PaletteFor(c)
-			switch {
-			case data >= len(src.Rows):
-				return pal.Inserted
-			case g.edits.deleted[data]:
-				return pal.Deleted
-			}
-			return style.Color{}
-		}),
-	)
+	box := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.End), style.Justify(style.Center))
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		if g.edits == nil {
+			return
+		}
+		pal := widgets.PaletteIn(p)
+		var fill style.Color
+		switch {
+		case data >= len(src.Rows):
+			fill = pal.Inserted
+		case g.edits.deleted[data]:
+			fill = pal.Deleted
+		default:
+			return
+		}
+		widgets.PaintTableCellFill(p, r, fill, style.Color{})
+	})
+	ui.Effect(func() {
+		g.editVer.Get()
+		box.Repaint()
+	})
+	box.Children(func() {
+		ui.Text(func() string {
+			g.rowsVer.Get()
+			return strconv.Itoa(g.viewPos(data) + 1)
+		}).Style(
+			style.FontSize(widgets.TextMeta),
+			style.FontFeatures("tnum"),
+			style.SingleLine(true),
+			style.TextColor(func() style.Color {
+				if tb.CellSelected(data, 0) {
+					return c.Theme().Text
+				}
+				return widgets.PaletteFor(c).Muted
+			}),
+		)
+	})
 }
 
 // recordView shows the chosen row as a list of its fields, editable as the
@@ -320,7 +377,7 @@ func (g *Grid) recordView(a Host, src *Source) {
 				}).
 				OnActivate(func(r int) {
 					if g.edits != nil && g.readOnly == "" && r >= 0 && r < len(fields) {
-						g.startEdit(src, data, fields[r])
+						g.startEdit(a, src, data, fields[r])
 					}
 				}).
 				Style(style.Grow(1)).Label("Record")
@@ -349,7 +406,7 @@ func (g *Grid) recordView(a Host, src *Source) {
 			})
 			tb.Rows.OnShortcut(0, ui.KeyF2, func() {
 				if r := g.recRow.Peek(); g.edits != nil && g.readOnly == "" && r >= 0 && r < len(fields) {
-					g.startEdit(src, data, fields[r])
+					g.startEdit(a, src, data, fields[r])
 				}
 			})
 			if g.keysBack {
@@ -366,19 +423,35 @@ func (g *Grid) recordView(a Host, src *Source) {
 
 // textView shows the rows as aligned plain text, as psql prints them.
 func (g *Grid) textView(a Host, src *Source) {
+	c := ui.Current()
 	text := func() string {
 		g.rowsVer.Get()
-		g.editVer.Get()
+		editVer := g.editVer.Get()
+		settingsVer := a.TrackSettings()
 		order := g.ViewOrder(src)
-		key := textCacheKey{orderGen: g.orderGen, rows: len(order)}
+		key := textCacheKey{orderGen: g.orderGen, rows: len(order), editVer: editVer, settingsVer: settingsVer}
 		if key != g.textKey {
 			g.textKey, g.text = key, g.plainText(a, src, order, 5000)
 		}
 		return g.text
 	}
-	ui.ScrollView().Style(style.Overflow(style.ScrollBoth), style.Grow(1), style.Background(widgets.EditorBgColor())).Children(func() {
+	sv := ui.ScrollView().Style(style.Overflow(style.ScrollBoth), style.Grow(1), style.Background(widgets.EditorBgColor())).Focusable()
+	keymap.ScopeElement(sv, keymap.Grid)
+	keymap.InterceptPending(sv)
+	keymap.OnElement(sv, keymap.ValuePanel, func() {
+		g.ShowValue.Set(!g.ShowValue.Peek())
+	})
+	sv.Children(func() {
 		ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.Padding(10, 12), style.NoWrap(true)).Selectable()
 	})
+	if g.keysBack {
+		g.keysBack = false
+		c.Post(func() {
+			if sv.Valid() {
+				sv.Focus()
+			}
+		})
+	}
 }
 
 // plainText writes up to limit rows as an aligned text table.
@@ -405,7 +478,12 @@ func (g *Grid) plainTextColumns(a Host, src *Source, order, cols []int, limit in
 			if v == unset {
 				v = nil
 			}
-			s := cellText(a.Settings().ViewFormat.Format(v), 60)
+			var s string
+			if v != nil && g.isMasked(col) {
+				s = MaskedText
+			} else {
+				s = cellText(a.Settings().ViewFormat.Format(v), 60)
+			}
 			cells[i][j] = s
 			widths[j] = max(widths[j], utf8.RuneCountInString(s))
 		}

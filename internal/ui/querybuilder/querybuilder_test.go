@@ -308,3 +308,110 @@ GROUP BY "CUSTOMERS"."NAME"`
 		t.Fatalf("built\n%s\nwant\n%s", got, want)
 	}
 }
+
+// Cancel respects DismissGuard on edited QueryBuilder dialogs, async join
+// candidates do not steal focus, and BETWEEN rows stay within narrow dialogs.
+func TestQueryBuilderCancelRespectsDismissGuard(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "qb.sqlite")
+	os.WriteFile(file, nil, 0o600)
+	a := newQBHost(t)
+	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
+	const winW = 760
+	tt := testutil.NewTester(t, a.View, winW, 800)
+	a.Connect(cn, nil)
+	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
+	for _, q := range []string{
+		`CREATE TABLE orders (id INTEGER PRIMARY KEY, total REAL)`,
+		`CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT)`,
+	} {
+		if _, err := cn.DB().SQL.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+
+	open := func() *Dialog {
+		b := Open(a, cn, "", db.Object{Schema: "main", Name: "orders", Kind: db.KindTable})
+		a.builder.Set(b)
+		testutil.WaitFor(t, tt, "the table", func() bool { return !b.tables[0].loading && len(b.schemaTables) > 0 })
+		tt.Frame()
+		return b
+	}
+
+	// Untouched dialog closes cleanly on Cancel without prompting.
+	open()
+	if err := tt.Click("Cancel"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.builder.Peek() != nil {
+		t.Fatalf("untouched builder stayed open after Cancel: %q", tt.Texts())
+	}
+
+	// Edited dialog asks before discarding when Cancel is clicked.
+	b := open()
+	b.tables[0].chosen[1].Set(true)
+	b.setChosen("orders.total", true)
+	tt.Frame()
+	if err := tt.Click("Cancel"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.builder.Peek() != b || !tt.HasText("Discard your changes?") {
+		t.Fatalf("Cancel bypassed DismissGuard on edited builder: builder=%v texts=%q", a.builder.Peek(), tt.Texts())
+	}
+	if err := tt.Click("Keep Editing"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.builder.Peek() != b {
+		t.Fatal("Keep Editing closed the builder")
+	}
+
+	// Async candidate arrival does not steal focus from the user's active control.
+	lim, ok := tt.AccessByRole(ui.RoleTextField, "Limit")
+	if !ok {
+		t.Fatal("Limit text field not found")
+	}
+	tt.ClickAt(ui.Point{X: lim.Bounds.X + lim.Bounds.W/2, Y: lim.Bounds.Y + lim.Bounds.H/2})
+	tt.Frame()
+	if got, ok := tt.AccessByRole(ui.RoleTextField, "Limit"); !ok || !got.Focused {
+		t.Fatalf("Limit did not take focus: ok=%v info=%+v", ok, got)
+	}
+	savedSchema := b.schemaTables
+	b.schemaTables = nil
+	bumpVer(b.tablesVer)
+	tt.Frame()
+	b.schemaTables = savedSchema
+	bumpVer(b.tablesVer)
+	tt.Frame()
+	tt.Frame()
+	if got, ok := tt.AccessByRole(ui.RoleTextField, "Limit"); !ok || !got.Focused {
+		t.Fatalf("async Table to join Select stole focus from Limit: ok=%v info=%+v", ok, got)
+	}
+
+	// BETWEEN condition row wraps cleanly within the narrow dialog width.
+	b.addCond(dataview.FilterCond{Column: "orders.total", Op: "is between", Value: "10", To: "50"})
+	tt.Frame()
+	tt.Frame()
+	secondVal, ok := tt.AccessNamed("Second value")
+	if !ok {
+		t.Fatalf("missing Second value input: %q", tt.Texts())
+	}
+	if secondVal.Bounds.W == 0 || secondVal.Bounds.X+secondVal.Bounds.W > winW {
+		t.Errorf("BETWEEN Second value overflowed %dpx dialog: %+v", winW, secondVal.Bounds)
+	}
+
+	// Confirming Discard on Cancel closes the dialog.
+	if err := tt.Click("Cancel"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("Discard"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.builder.Peek() != nil {
+		t.Fatalf("builder did not close after Discard: %q", tt.Texts())
+	}
+}

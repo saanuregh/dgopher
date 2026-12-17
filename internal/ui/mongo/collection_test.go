@@ -366,3 +366,269 @@ func TestDocTreeCapsCollapsedRoots(t *testing.T) {
 		t.Fatal("docTree.view walked array elements past maxLines")
 	}
 }
+
+// Unsaved edits in the MongoDB document detail JSON view, insert dialog, and
+// field edit dialog prompt before being discarded.
+func TestMongoDialogsDismissGuard(t *testing.T) {
+	h := testHost{dataviewtest.NewFakeHost(t)}
+	cn := h.AddConn(offlineConfig(t))
+	ct := NewCollection(h, cn, "shop", "orders")
+	h.AddTab(ct)
+	var reactiveMark string
+	tt := testutil.NewTester(t, func() {
+		// Mirror tabbar.go: subscribe to ct.Mark() before detailView mounts.
+		ui.Effect(func() {
+			reactiveMark = ct.Mark()
+		})
+		h.View()
+	}, 1360, 820)
+
+	ct.read = []bson.Raw{
+		rawDoc(t, bson.D{{Key: "_id", Value: int32(1)}, {Key: "status", Value: "open"}}),
+		rawDoc(t, bson.D{{Key: "_id", Value: int32(2)}, {Key: "status", Value: "shipped"}}),
+	}
+	ct.readVer++
+	ct.loadErr, ct.loading = "", false
+	ct.bump()
+	tt.Frame()
+
+	// clickDetail clicks the detail pane's button named label (rightmost match,
+	// since the collection toolbar also has Tree and JSON mode buttons).
+	clickDetail := func(label string) {
+		t.Helper()
+		var best ui.Rect
+		found := false
+		for _, n := range tt.AccessAll() {
+			if n.Name == label && (!found || n.Bounds.X > best.X) {
+				best, found = n.Bounds, true
+			}
+		}
+		if !found {
+			t.Fatalf("detail button %q not found", label)
+		}
+		tt.ClickAt(ui.Point{X: best.X + best.W/2, Y: best.Y + best.H/2})
+		tt.Frame()
+	}
+
+	// 1. Document detail JSON -> Tree & Close prompt only when JSON is dirty.
+	ct.showDetail(0)
+	tt.Frame()
+	clickDetail("JSON")
+	if !ct.detailJSON.Peek() {
+		t.Fatal("did not switch to JSON mode")
+	}
+	// Clean JSON -> Tree switches immediately without prompting.
+	clickDetail("Tree")
+	if ct.detailJSON.Peek() || h.Discard != nil {
+		t.Fatalf("clean Tree switch: detailJSON=%v discard=%v", ct.detailJSON.Peek(), h.Discard != nil)
+	}
+
+	// Dirty JSON: re-clicking JSON must not disarm detailDirty; CloseReason/Mark
+	// and a tab-bar-style reactive Mark() effect mounted before detailView report it.
+	clickDetail("JSON")
+	ct.detailText.Set(`{ _id: 1, status: "paid" }`)
+	tt.Frame()
+	if reactiveMark == "" {
+		t.Fatal("reactive Mark() effect did not fire when detail JSON became dirty")
+	}
+	clickDetail("JSON")
+	if ct.CloseReason() == "" || ct.Mark() == "" {
+		t.Fatalf("dirty JSON not reported by CloseReason=%q Mark=%q after re-clicking JSON", ct.CloseReason(), ct.Mark())
+	}
+	// Unrelated pending edits (Insert or field edit on doc 1) must preserve
+	// doc 0's unkept JSON edits.
+	const dirtyDoc0 = `{ _id: 1, status: "paid" }`
+	ct.openInsert(nil)
+	ct.insert.Peek().text.Set(`{ status: "new" }`)
+	ct.keepInsert()
+	tt.Frame()
+	if got := ct.detailText.Peek(); got != dirtyDoc0 {
+		t.Fatalf("unrelated keepInsert overwrote dirty detailText: got %q, want %q", got, dirtyDoc0)
+	}
+	ct.openFieldEdit(1, "status")
+	if ct.field.Peek() == nil {
+		t.Fatal("openFieldEdit on unrelated doc 1 did not open")
+	}
+	ct.field.Peek().text.Set(`"delivered"`)
+	ct.keepField(false)
+	tt.Frame()
+	if got := ct.detailText.Peek(); got != dirtyDoc0 {
+		t.Fatalf("unrelated keepField overwrote dirty detailText: got %q, want %q", got, dirtyDoc0)
+	}
+	// Editing a field on the open dirty doc 0 itself prompts before discarding.
+	ct.openFieldEdit(0, "status")
+	if h.Discard == nil || ct.field.Peek() != nil {
+		t.Fatalf("openFieldEdit on dirty doc 0 did not guard: discard=%v field=%v", h.Discard != nil, ct.field.Peek() != nil)
+	}
+	h.Discard = nil
+	// Find (F5 / Refresh) prompts before AskPending even when kept edits exist.
+	ct.Find()
+	if h.Discard == nil {
+		t.Fatal("Find() with kept edits did not guard unkept detail JSON edits")
+	}
+	h.Discard = nil
+	// Clear kept edits so subsequent CloseReason/Mark assertions test detailDirty
+	// alone; reactiveMark must stay non-empty even when edits.count() drops to 0.
+	ct.edits.clear()
+	ct.bump()
+	tt.Frame()
+	if reactiveMark == "" {
+		t.Fatal("reactive Mark() dropped to empty when unrelated kept edits cleared while detail JSON was dirty")
+	}
+	// Discard prompts when discarding kept edits on the open dirty document.
+	ct.edits.edit(ct.read, 0, rawDoc(t, bson.D{{Key: "_id", Value: int32(1)}, {Key: "status", Value: "pending"}}))
+	ct.detailDoc = ct.shownDocs()[0]
+	ct.detailOf = [2]int{ct.readVer, ct.edits.gen}
+	ct.bump()
+	tt.Frame()
+	ct.Discard()
+	if h.Discard == nil {
+		t.Fatal("Discard() did not guard unkept detail JSON edits on edited document")
+	}
+	h.Discard = nil
+	ct.edits.clear()
+	ct.detailDoc = ct.shownDocs()[0]
+	ct.detailOf = [2]int{ct.readVer, ct.edits.gen}
+	ct.bump()
+	tt.Frame()
+	// Keeping whitespace-only JSON edits reformats detailText and clears dirty state.
+	ct.detailText.Set(`{ _id: 1, status: "open" }`)
+	tt.Frame()
+	if !ct.detailDirty() {
+		t.Fatal("whitespace-only edit did not register as detailDirty")
+	}
+	ct.keepDetail(0)
+	tt.Frame()
+	if ct.detailDirty() || reactiveMark != "" {
+		t.Fatalf("keepDetail on whitespace-only JSON left dirty=%v reactiveMark=%q", ct.detailDirty(), reactiveMark)
+	}
+	// Restore dirty state for Find and subsequent showDetail/Tree/Close checks.
+	ct.detailText.Set(dirtyDoc0)
+	tt.Frame()
+	// Find (F5 / Refresh) also prompts when no kept edits exist.
+	ct.Find()
+	if h.Discard == nil {
+		t.Fatal("Find() did not guard unkept detail JSON edits")
+	}
+	h.Discard = nil
+	// Switching to another document via showDetail prompts before discarding,
+	// and reactive Mark() keeps tracking edits on the new document.
+	ct.showDetail(1)
+	if ct.detail.Peek() != 0 || h.Discard == nil {
+		t.Fatalf("dirty showDetail(1) did not guard: detail=%d discard=%v", ct.detail.Peek(), h.Discard != nil)
+	}
+	switchDoc := h.Discard
+	h.Discard = nil
+	switchDoc()
+	tt.Frame()
+	if ct.detail.Peek() != 1 || reactiveMark != "" {
+		t.Fatalf("after confirmed switch to doc 1: detail=%d reactiveMark=%q", ct.detail.Peek(), reactiveMark)
+	}
+	ct.detailText.Set(`{ _id: 2, status: "refunded" }`)
+	tt.Frame()
+	if reactiveMark == "" {
+		t.Fatal("reactive Mark() effect did not fire after editing switched document JSON")
+	}
+	// Dirty JSON -> Tree asks before discarding.
+	clickDetail("Tree")
+	if !ct.detailJSON.Peek() || h.Discard == nil {
+		t.Fatalf("dirty Tree switch did not guard: detailJSON=%v discard=%v", ct.detailJSON.Peek(), h.Discard != nil)
+	}
+	// Confirming discard completes the switch to Tree and clears CloseReason/Mark.
+	discard := h.Discard
+	h.Discard = nil
+	discard()
+	tt.Frame()
+	if ct.detailJSON.Peek() {
+		t.Fatal("confirmed Tree switch stayed in JSON mode")
+	}
+	if ct.CloseReason() != "" || ct.Mark() != "" || reactiveMark != "" {
+		t.Fatalf("after discard, CloseReason=%q Mark=%q reactiveMark=%q, want empty", ct.CloseReason(), ct.Mark(), reactiveMark)
+	}
+
+	// Dirty JSON -> Close asks before closing detail pane.
+	clickDetail("JSON")
+	ct.detailText.Set(`{ _id: 2, status: "cancelled" }`)
+	tt.Frame()
+	clickDetail("Close")
+	if ct.detail.Peek() != 1 || h.Discard == nil {
+		t.Fatalf("dirty Close did not guard: detail=%d discard=%v", ct.detail.Peek(), h.Discard != nil)
+	}
+	discard = h.Discard
+	h.Discard = nil
+	discard()
+	tt.Frame()
+	if ct.detail.Peek() != -1 {
+		t.Fatalf("confirmed Close left detail=%d", ct.detail.Peek())
+	}
+
+	// 2. Insert document dialog DismissGuard.
+	ct.openInsert(nil)
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if ct.insert.Peek() != nil {
+		t.Fatal("untouched insert dialog stayed open on Escape")
+	}
+
+	ct.openInsert(nil)
+	tt.Frame()
+	ct.insert.Peek().text.Set(`{ status: "draft" }`)
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if ct.insert.Peek() == nil || !ct.insert.Peek().open.Peek() || !tt.HasText("Discard your changes?") {
+		t.Fatalf("dirty insert dialog closed without asking: insert=%v texts=%q", ct.insert.Peek() != nil, tt.Texts())
+	}
+	if err := tt.Click("Keep Editing"); err != nil {
+		t.Fatalf("click Keep Editing on insert: %v", err)
+	}
+	tt.Frame()
+	if ct.insert.Peek() == nil || tt.HasText("Discard your changes?") {
+		t.Fatal("Keep Editing did not keep insert dialog open")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if err := tt.Click("Discard"); err != nil {
+		t.Fatalf("click Discard on insert: %v", err)
+	}
+	tt.Frame()
+	if ct.insert.Peek() != nil {
+		t.Fatal("Discard did not close insert dialog")
+	}
+
+	// 3. Field edit dialog DismissGuard.
+	ct.openFieldEdit(0, "status")
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if ct.field.Peek() != nil {
+		t.Fatal("untouched field edit dialog stayed open on Escape")
+	}
+
+	ct.openFieldEdit(0, "status")
+	tt.Frame()
+	ct.field.Peek().text.Set(`"paid"`)
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if ct.field.Peek() == nil || !ct.field.Peek().open.Peek() || !tt.HasText("Discard your changes?") {
+		t.Fatalf("dirty field edit dialog closed without asking: field=%v texts=%q", ct.field.Peek() != nil, tt.Texts())
+	}
+	if err := tt.Click("Keep Editing"); err != nil {
+		t.Fatalf("click Keep Editing on field: %v", err)
+	}
+	tt.Frame()
+	if ct.field.Peek() == nil || tt.HasText("Discard your changes?") {
+		t.Fatal("Keep Editing did not keep field dialog open")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if err := tt.Click("Discard"); err != nil {
+		t.Fatalf("click Discard on field: %v", err)
+	}
+	tt.Frame()
+	if ct.field.Peek() != nil {
+		t.Fatal("Discard did not close field edit dialog")
+	}
+}

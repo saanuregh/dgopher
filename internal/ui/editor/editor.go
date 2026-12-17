@@ -93,6 +93,7 @@ type Editor struct {
 	vimSel code.Selection
 	// el is the mounted code.View element, cleared on unmount.
 	el  ui.Element
+	ctx *ui.Context
 	pal *widgets.Palette
 	rev *ui.Signal[uint64]
 }
@@ -369,9 +370,11 @@ func (e *Editor) View(fontSize float32) ui.Element {
 
 	el := code.View(st).Style(style.Grow(1), style.Width(style.Fill))
 	e.el = el
+	e.ctx = c
 	ui.OnCleanup(func() {
 		if e.el == el {
 			e.el = ui.Element{}
+			e.ctx = nil
 		}
 	})
 
@@ -395,9 +398,13 @@ func (e *Editor) View(fontSize float32) ui.Element {
 	return el
 }
 
-// input takes the editor's input before it: pending second chords first,
-// then the owner's hook, then Vim's.
+// input takes the editor's input before it: ⌘-scroll window zoom and pending
+// second chords first, then the owner's hook, then Vim's.
 func (e *Editor) input(ev code.InputEvent) bool {
+	if ev.Kind == code.InputScroll && ev.Mods == ui.Cmd &&
+		widgets.HandleZoomScroll(e.ctx, ui.ScrollEvent{DX: ev.DX, DY: ev.DY, Mods: ev.Mods, Precise: true}) {
+		return true
+	}
 	if ev.Kind == code.InputKeyDown && e.el.Valid() &&
 		keymap.HandleSecond(ui.KeyEvent{Key: ev.Key, Code: ev.Code, Mods: ev.Mods, Repeat: ev.Repeat}) {
 		return true

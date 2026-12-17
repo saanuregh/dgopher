@@ -110,7 +110,7 @@ func (t *Chat) requestCard(r *request) {
 // focus and flows while the agent works: what the message will carry of
 // the editor above the field, the agent, model and effort under it. ↵
 // sends, ⇧↵ starts a new line.
-func (t *Chat) inputView(edCtx *ui.Memo[EditorContext]) ui.Element {
+func (t *Chat) inputView(edCtx *ui.Memo[EditorContext], askReset func(func())) ui.Element {
 	var box ui.Element
 	ring := ui.Column().Style(s.Padding(ringPadding)).Draw(t.fx.drawRing())
 	t.fx.track(ring)
@@ -153,7 +153,7 @@ func (t *Chat) inputView(edCtx *ui.Memo[EditorContext]) ui.Element {
 				})
 			})
 			ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
-				t.pickers()
+				t.pickers(askReset)
 				ui.Spacer()
 				t.sendButton()
 			})
@@ -182,7 +182,7 @@ func (t *Chat) sendButton() {
 		if !ready() {
 			return "Type a message first"
 		}
-		return "Send (↵); ⇧↵ for a new line"
+		return widgets.KeyLabel("Send (↵); ⇧↵ for a new line")
 	}
 	b := ui.ButtonBase().Style(
 		s.Width(28), s.Height(28), s.Radius(widgets.RadiusRound),

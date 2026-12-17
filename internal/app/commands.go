@@ -86,7 +86,7 @@ func buildAppCommands() []command {
 		{id: keymap.ToggleSidebar, title: "Toggle Sidebar", key: keymap.ToggleSidebar, icon: widgets.IconColumns, run: func(a *App) { a.layout.SidebarHidden.Set(!a.layout.SidebarHidden.Peek()) }},
 		{id: keymap.ZoomIn, title: "Zoom In", key: keymap.ZoomIn, icon: widgets.IconMaximize, run: func(a *App) { a.stepZoom(1) }},
 		{id: keymap.ZoomOut, title: "Zoom Out", key: keymap.ZoomOut, icon: widgets.IconMinimize, run: func(a *App) { a.stepZoom(-1) }},
-		{id: keymap.ZoomReset, title: "Actual Size", key: keymap.ZoomReset, icon: widgets.IconMaximize, run: func(a *App) { a.stepZoom(0) }},
+		{id: keymap.ZoomReset, title: "Reset Zoom", key: keymap.ZoomReset, icon: widgets.IconRotateCcw, run: func(a *App) { a.stepZoom(0) }},
 		{id: keymap.ShortcutsList, title: "Keyboard Shortcuts", key: keymap.ShortcutsList, icon: widgets.IconCode, run: (*App).openShortcuts},
 		{id: whatsNewCommand, title: "What's New in DGopher", detail: "this version's release notes", icon: widgets.IconWand, run: (*App).openWhatsNew},
 		{id: newProjectCommand, title: "New Project…", icon: widgets.IconFolder, run: func(a *App) { a.openNewProject(nil) }},

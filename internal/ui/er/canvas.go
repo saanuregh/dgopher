@@ -213,6 +213,9 @@ func (e *Tab) box(a Host, t *erTable) {
 				if focused || header.Focused() {
 					return widgets.TintStrong(s.Palette.Accent)
 				}
+				if e.exportLight {
+					return s.Palette.Surface
+				}
 				return widgets.PaletteFor(c).GridHeader
 			}),
 			s.BorderColor(s.Palette.Border),
@@ -315,7 +318,7 @@ func (e *Tab) box(a Host, t *erTable) {
 					// DDL writes it: most columns hold no NULL, which a
 					// weight on each would only repeat.
 					if col.Nullable && !col.PrimaryKey {
-						ui.Text("NULL").Style(s.FontSize(widgets.TextMeta), s.TextColor(func() s.Color { return widgets.PaletteFor(c).Muted.Alpha(0.7) }), s.SingleLine(true), s.NoShrink(true))
+						ui.Text("NULL").Style(s.FontSize(widgets.TextMeta), s.TextColor(func() s.Color { return c.Theme().TextMuted.Alpha(0.7) }), s.SingleLine(true), s.NoShrink(true))
 					}
 				})
 			}

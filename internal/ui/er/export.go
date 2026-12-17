@@ -84,13 +84,20 @@ func (e *Tab) snapshot() *Tab {
 	return c
 }
 
-// png draws the diagram as the app does, at erExportScale, in a light
-// theme.
+// png draws the diagram as the app does, at erExportScale, in an explicit
+// light theme without mutating the window's active theme.
 func (e *Tab) png() ([]byte, error) {
 	w, h := e.extent()
 	scale := min(erExportScale, erExportMax/max(w, h))
+	th := *ui.LightTheme()
+	th.FontSize = widgets.TextBody
+	prev := e.exportLight
+	e.exportLight = true
+	defer func() { e.exportLight = prev }()
 	img := ui.Render(func() {
-		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Hex("#ffffff"))).Children(func() { e.canvas(e.a) })
+		ui.Themed(&th).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
+			e.canvas(e.a)
+		})
 	}, int(w), int(h), scale)
 	var b bytes.Buffer
 	if err := png.Encode(&b, img); err != nil {

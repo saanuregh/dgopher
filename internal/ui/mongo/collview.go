@@ -381,12 +381,14 @@ func (t *CollectionTab) chosenColumn() int {
 
 // showDetail shows the document at place beside the rows.
 func (t *CollectionTab) showDetail(place int) {
-	if place < 0 {
+	if place < 0 || place == t.detail.Peek() {
 		return
 	}
-	t.detailOf = noDetailOf
-	t.detailErr.Set("")
-	t.detail.Set(place)
+	t.confirmDiscardDetail(func() {
+		t.resetDetailSync()
+		t.detailErr.Set("")
+		t.detail.Set(place)
+	})
 }
 
 // deleteChosen marks the documents chosen for deletion, or keeps them
@@ -402,28 +404,58 @@ func (t *CollectionTab) deleteChosen() {
 			restore = false
 		}
 	}
-	var gone []int
-	for _, r := range rows {
-		switch {
-		case r >= len(t.read):
-			gone = append(gone, r-len(t.read))
-		case restore:
-			delete(t.edits.deleted, r)
-		default:
-			t.edits.deleted[r] = true
+	apply := func() {
+		var gone []int
+		for _, r := range rows {
+			switch {
+			case r >= len(t.read):
+				gone = append(gone, r-len(t.read))
+			case restore:
+				delete(t.edits.deleted, r)
+			default:
+				t.edits.deleted[r] = true
+			}
 		}
+		prevChosen := t.view.chosen()
+		slices.Sort(gone)
+		for _, j := range slices.Backward(gone) {
+			t.edits.inserted = slices.Delete(t.edits.inserted, j, j+1)
+		}
+		t.edits.gen++
+		if len(gone) > 0 {
+			if d := t.detail.Peek(); d >= len(t.read) {
+				removedBefore := 0
+				removed := false
+				for _, j := range gone {
+					p := len(t.read) + j
+					if p == d {
+						removed = true
+					} else if p < d {
+						removedBefore++
+					}
+				}
+				if removed {
+					t.clearDetail()
+				} else if removedBefore > 0 {
+					t.detail.Set(d - removedBefore)
+				}
+			}
+			if f := t.field.Peek(); f != nil && f.place >= len(t.read) {
+				t.field.Set(nil)
+			}
+			t.syncViewSelection(prevChosen, len(t.read), 0)
+		}
+		t.bump()
 	}
-	prevChosen := t.view.chosen()
-	slices.Sort(gone)
-	for _, j := range slices.Backward(gone) {
-		t.edits.inserted = slices.Delete(t.edits.inserted, j, j+1)
+	d := t.detail.Peek()
+	if d >= 0 && slices.Contains(rows, d) && (d >= len(t.read) || !restore) {
+		t.confirmDiscardDetail(func() {
+			t.resetDetailText()
+			apply()
+		})
+		return
 	}
-	t.edits.gen++
-	if len(gone) > 0 {
-		t.clearDetail()
-		t.syncViewSelection(prevChosen, len(t.read), 0)
-	}
-	t.bump()
+	apply()
 }
 
 // duplicate opens the insert dialog on a copy of the chosen document,

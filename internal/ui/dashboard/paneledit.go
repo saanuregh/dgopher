@@ -35,6 +35,7 @@ func (t *Tab) panelSQLEditor(s *panelState) {
 		setDialect(ui.Untrack(chosen), false)
 		el := area.View(s.sql)
 		el.Style(style.Grow(1))
+		s.sqlEl = el
 		ui.Watch(chosen, func(cn, _ *connection.Conn) {
 			setDialect(cn, true)
 		})
@@ -166,8 +167,7 @@ func (t *Tab) connLabels(conns []*connection.Conn) []string {
 
 // panelTools are a panel's settings in edit mode: its view, its width,
 // its place, its query, and its removal.
-func (t *Tab) panelTools(i int, s *panelState) {
-	p := &t.d.Panels[i]
+func (t *Tab) panelTools(s *panelState) {
 	ui.Select(s.view, Views).Style(style.Width(90)).Label("Panel view").OnChange(func() {
 		if p := t.panelOf(s); p != nil {
 			p.View = s.view.Peek()
@@ -178,19 +178,27 @@ func (t *Tab) panelTools(i int, s *panelState) {
 	// size, its place, and its query and removal. As bare signs ("−",
 	// "+", "←", "→") they said nothing, and with the words beside them
 	// they wrapped in a narrow panel.
-	tool := func(ic *ui.SVG, label, tip, why string, fn func()) {
+	tool := func(ic *ui.SVG, label, tip string, why func() string, fn func()) {
 		widgets.OnClickTip(widgets.IconButton(ic, label), tip, why, fn)
 	}
 	divider := func() { ui.Divider().Style(style.Margin(4, 2)) }
 	divider()
-	tool(widgets.IconMinus, "Narrower", "Make the panel narrower", widgets.When(p.Width <= 1, "The panel is as narrow as it gets"), func() {
+	tool(widgets.IconMinus, "Narrower", "Make the panel narrower", func() string {
+		t.layoutVer.Get()
+		p := t.panelOf(s)
+		return widgets.When(p == nil || p.Width <= 1, "The panel is as narrow as it gets")
+	}, func() {
 		if p := t.panelOf(s); p != nil && p.Width > 1 {
 			p.Width--
 			t.bumpLayout()
 			t.save()
 		}
 	})
-	tool(widgets.IconPlus, "Wider", "Make the panel wider", widgets.When(p.Width >= Columns, "The panel is as wide as the dashboard"), func() {
+	tool(widgets.IconPlus, "Wider", "Make the panel wider", func() string {
+		t.layoutVer.Get()
+		p := t.panelOf(s)
+		return widgets.When(p == nil || p.Width >= Columns, "The panel is as wide as the dashboard")
+	}, func() {
 		if p := t.panelOf(s); p != nil && p.Width < Columns {
 			p.Width++
 			t.bumpLayout()
@@ -198,10 +206,17 @@ func (t *Tab) panelTools(i int, s *panelState) {
 		}
 	})
 	divider()
-	tool(widgets.IconArrowLeft, "Earlier", "Move the panel earlier", widgets.When(i == 0, "The panel is the first"), func() {
+	tool(widgets.IconArrowLeft, "Earlier", "Move the panel earlier", func() string {
+		t.layoutVer.Get()
+		return widgets.When(slices.Index(t.panels, s) <= 0, "The panel is the first")
+	}, func() {
 		t.swap(s, -1)
 	})
-	tool(widgets.IconArrowRight, "Later", "Move the panel later", widgets.When(i == len(t.d.Panels)-1, "The panel is the last"), func() {
+	tool(widgets.IconArrowRight, "Later", "Move the panel later", func() string {
+		t.layoutVer.Get()
+		i := slices.Index(t.panels, s)
+		return widgets.When(i < 0 || i >= len(t.panels)-1, "The panel is the last")
+	}, func() {
 		t.swap(s, 1)
 	})
 	divider()

@@ -437,8 +437,11 @@ func (w *Window) ScopeElement(el ui.Element, scope Scope) {
 			delete(w.elState, el)
 		}
 	})
-	if scope == Dialog && w.waitingPeek() {
-		w.ctx.Post(w.ClearPending)
+	if scope == Dialog {
+		w.mountModalSafeShortcuts(el)
+		if w.waitingPeek() {
+			w.ctx.Post(w.ClearPending)
+		}
 	}
 }
 

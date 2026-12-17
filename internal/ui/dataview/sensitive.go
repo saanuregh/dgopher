@@ -90,10 +90,19 @@ func (v *Viewer) maskColumns() {
 	v.maskChosenCache = maps.Clone(v.maskChosen)
 }
 
+// toastMasked tells the user why an action on a masked column was refused.
+func (g *Grid) toastMasked(a Host, src *Source, col int, action string) {
+	if a != nil && col >= 0 && col < len(src.Cols) {
+		a.Toast("Values in "+src.Cols[col].Name+" are hidden — choose Show Values in the column header menu to "+action, "", nil)
+	}
+}
+
 // SyncSettings refreshes column masking and grid appearance after user
 // settings (ShowSensitive, GridFont, ViewFormat) change live.
 func (v *Viewer) SyncSettings() {
 	v.maskColumns()
+	v.grid.invalidateOrder()
+	v.grid.bumpRows()
 	v.grid.bumpEdit()
 }
 
@@ -142,8 +151,7 @@ func (v *Viewer) chooseMask(name string, masked bool) {
 	}
 	v.maskChosen[name] = masked
 	v.maskValid = false
-	v.maskColumns()
-	v.grid.bumpEdit()
+	v.SyncSettings()
 	v.bump()
 }
 
@@ -173,8 +181,7 @@ func (v *Viewer) setHiddenValues(name string, hide bool) {
 	}
 	delete(v.maskChosen, name)
 	v.maskValid = false
-	v.maskColumns()
-	v.grid.bumpEdit()
+	v.SyncSettings()
 	v.bump()
 	verb := "shown"
 	if hide {

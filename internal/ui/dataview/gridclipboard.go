@@ -351,12 +351,38 @@ func (g *Grid) copyText(a Host, src *Source, format string) string {
 	return g.copySelection(src, export.Format(format), true)
 }
 
+// maskedSingleCell reports whether the selection is a single non-NULL cell
+// in a masked column, returning its column index when true.
+func (g *Grid) maskedSingleCell(src *Source) (int, bool) {
+	rows, cols := g.selectedRows(src), g.selectedCols(src)
+	if len(rows) != 1 || len(cols) != 1 || !g.isMasked(cols[0]) {
+		return -1, false
+	}
+	v, _ := g.value(src, rows[0], cols[0])
+	if v == nil || v == unset || v == db.Default {
+		return -1, false
+	}
+	return cols[0], true
+}
+
+// copyToClipboard writes the selected cells to the clipboard, refusing with
+// a toast when copying a single non-NULL cell from a masked column.
+func (g *Grid) copyToClipboard(a Host, src *Source, f export.Format, header bool) {
+	if !header && f == export.TSV {
+		if col, blocked := g.maskedSingleCell(src); blocked {
+			g.toastMasked(a, src, col, "copy")
+			return
+		}
+	}
+	a.WriteClipboard(g.copySelection(src, f, header))
+}
+
 // blockData returns the names of columns and the values of rows in them.
 func (g *Grid) blockData(src *Source, rows, cols []int) ([]string, [][]any) {
 	names := lists.Map(cols, func(col int) string { return src.Cols[col].Name })
 	data := make([][]any, 0, len(rows))
 	for _, r := range rows {
-		data = append(data, lists.Map(cols, func(col int) any { return g.plainValue(src, r, col) }))
+		data = append(data, lists.Map(cols, func(col int) any { return g.visibleValue(src, r, col) }))
 	}
 	return names, data
 }
@@ -376,7 +402,7 @@ func (g *Grid) copyInList(src *Source) (string, bool) {
 	seen := map[string]bool{}
 	var vals []any
 	for _, r := range g.selectedRows(src) {
-		v := g.plainValue(src, r, cols[0])
+		v := g.visibleValue(src, r, cols[0])
 		if lit := db.Literal(e, v); !seen[lit] {
 			seen[lit] = true
 			vals = append(vals, v)
@@ -490,7 +516,7 @@ func (g *Grid) shownRows(src *Source) (names []string, rows [][]any) {
 		if g.edits != nil && g.edits.deleted[r] {
 			continue
 		}
-		rows = append(rows, lists.Map(cols, func(col int) any { return g.plainValue(src, r, col) }))
+		rows = append(rows, lists.Map(cols, func(col int) any { return g.visibleValue(src, r, col) }))
 	}
 	return names, rows
 }

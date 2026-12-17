@@ -36,11 +36,9 @@ func TestTintsAreNamed(t *testing.T) {
 			"ui/chart/chart_view.go":    2,
 			"ui/chart/chart_xy.go":      1,
 			"ui/chat/input.go":          2,
-			"ui/dashboard/panelview.go": 2,
 			"ui/dataview/gridlayout.go": 1,
 			"ui/er/canvas.go":           4,
 			"ui/er/er.go":               2,
-			"ui/er/export.go":           1,
 		}
 		checkRatchet(t, "RawColorsAndShadows", got, want, details)
 	})
@@ -249,7 +247,6 @@ func TestNoMyGoHandlerOverwrites(t *testing.T) {
 		want := map[string]int{
 			"app/pendingtx_view.go":        2,
 			"app/storagesheet_view.go":     1,
-			"ui/dashboard/panelview.go":    1,
 			"ui/dataview/gridviews.go":     1,
 			"ui/dataview/viewer_status.go": 1,
 			"ui/dataview/viewer_view.go":   2,

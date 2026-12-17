@@ -116,19 +116,32 @@ func (r *Tab) Connection() *connection.Conn { return r.conn }
 
 func (r *Tab) Icon() *ui.SVG { return widgets.IconKey }
 
-// CloseReason says what closing the tab stops: a file of commands running.
+// CloseReason says what closing the tab stops or loses: a file of commands
+// running, or unsaved edits to the selected key's value.
 func (r *Tab) CloseReason() string {
 	if r.file != nil {
 		if f := r.file.Get(); f != nil {
 			return fmt.Sprintf("%s is running, %d of its %d commands done: closing stops it.", filepath.Base(f.path), f.done.Get(), f.total)
 		}
 	}
-	return ""
+	return r.Mark()
 }
 
-// Mark is empty: a file of commands running is work passing, which the
-// status bar shows.
-func (r *Tab) Mark() string { return "" }
+// Mark is unsaved edits to the selected key's value; a file of commands
+// running is work passing, which the status bar shows.
+func (r *Tab) Mark() string {
+	if r.editDirty != nil && r.editDirty.Get() {
+		key := ""
+		if r.selected != nil {
+			key = r.selected.Get()
+		}
+		if key != "" {
+			return fmt.Sprintf("%s has unsaved edits: closing drops them.", key)
+		}
+		return "This key has unsaved edits: closing drops them."
+	}
+	return ""
+}
 
 // Busy reports a file of commands running, which runs on its own.
 func (r *Tab) Busy() bool { return r.file != nil && r.file.Get() != nil }

@@ -97,6 +97,9 @@ type Command struct {
 	// TakesArg says the action reads an argument: a binding gives it as
 	// ["action", n].
 	TakesArg bool
+	// ModalSafe marks a Global command whose single-chord shortcuts also work
+	// while a modal Dialog scope is open (for example, window zoom).
+	ModalSafe bool
 	// written are the default keys as the registry writes them, where cmd
 	// and ctrl differ, as they do on macOS alone.
 	written []string

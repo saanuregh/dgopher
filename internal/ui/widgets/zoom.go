@@ -1,6 +1,86 @@
 package widgets
 
-import "github.com/egoist/mygo/ui"
+import (
+	"slices"
+	"sync"
+
+	"github.com/egoist/mygo/ui"
+)
+
+type windowZoom struct {
+	onScroll func(ui.ScrollEvent) bool
+	onPinch  func(ui.Pinch)
+}
+
+var (
+	windowZoomMu sync.Mutex
+	windowZoomBy = map[*ui.Context][]*windowZoom{}
+)
+
+// RegisterWindowZoom registers the window's scroll and pinch zoom handlers for
+// the current UI context, auto-removed via ui.OnCleanup. Registrations stack
+// LIFO so nested mounts do not clear the root registration when they unmount.
+func RegisterWindowZoom(onScroll func(ui.ScrollEvent) bool, onPinch func(ui.Pinch)) {
+	c := ui.Current()
+	if c == nil {
+		return
+	}
+	h := &windowZoom{onScroll: onScroll, onPinch: onPinch}
+	windowZoomMu.Lock()
+	windowZoomBy[c] = append(windowZoomBy[c], h)
+	windowZoomMu.Unlock()
+	ui.OnCleanup(func() {
+		windowZoomMu.Lock()
+		list := windowZoomBy[c]
+		if i := slices.Index(list, h); i >= 0 {
+			list = slices.Delete(list, i, i+1)
+			if len(list) == 0 {
+				delete(windowZoomBy, c)
+			} else {
+				windowZoomBy[c] = list
+			}
+		}
+		windowZoomMu.Unlock()
+	})
+}
+
+func lookupWindowZoom(c *ui.Context) *windowZoom {
+	if c == nil {
+		return nil
+	}
+	windowZoomMu.Lock()
+	list := windowZoomBy[c]
+	var h *windowZoom
+	if len(list) > 0 {
+		h = list[len(list)-1]
+	}
+	windowZoomMu.Unlock()
+	return h
+}
+
+// HandleZoomScroll forwards ev to c's registered window scroll zoom handler
+// and reports whether it consumed the scroll event.
+func HandleZoomScroll(c *ui.Context, ev ui.ScrollEvent) bool {
+	if h := lookupWindowZoom(c); h != nil && h.onScroll != nil {
+		return h.onScroll(ev)
+	}
+	return false
+}
+
+// HandleZoomPinch forwards ev to c's registered window pinch zoom handler.
+func HandleZoomPinch(c *ui.Context, ev ui.Pinch) {
+	if h := lookupWindowZoom(c); h != nil && h.onPinch != nil {
+		h.onPinch(ev)
+	}
+}
+
+// AttachWindowZoom attaches OnScroll and OnPinch handlers to el delegating to
+// the current window context's registered zoom handlers.
+func AttachWindowZoom(el ui.Element) {
+	c := ui.Current()
+	el.OnPinch(func(ev ui.Pinch) { HandleZoomPinch(c, ev) })
+	el.OnScroll(func(ev ui.ScrollEvent) bool { return HandleZoomScroll(c, ev) })
+}
 
 // ZoomSteps turns what zooms a window by gesture, a touchpad's pinch and
 // scrolling with ⌘ (Ctrl elsewhere) held, into steps of zoom. A pinch

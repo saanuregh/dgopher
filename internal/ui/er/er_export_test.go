@@ -11,6 +11,9 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/host/hosttest"
+	"dgopher/internal/ui/widgets"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // A diagram saves as SVG, its tables, columns and links in it, and as
@@ -73,5 +76,100 @@ func TestERSaveFailureNotifies(t *testing.T) {
 	// The error's own wording is the system's; its path names the folder.
 	if b := a.Notified[0].Body; !strings.Contains(b, "\n") || !strings.Contains(b[strings.Index(b, "\n"):], "missing") {
 		t.Errorf("failure body %q", b)
+	}
+}
+
+// TestERHintPassThroughAndDarkPNGExport verifies:
+//   - UI-22a: the bottom-left ER hint pill uses PassThrough so clicks/drags on
+//     a table positioned beneath it still reach the table header.
+//   - UI-22b: PNG export under dark custom themes (Nord, Dracula) paints light
+//     headers onto the white canvas without mutating global activeLook.
+func TestERHintPassThroughAndDarkPNGExport(t *testing.T) {
+	a := hosttest.NewFakeHost(t)
+	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"})
+	e := &Tab{a: a, conn: cn, schema: "main", byName: map[string]*erTable{}}
+	e.init()
+	tb := &erTable{
+		schema: "main",
+		obj:    db.Object{Schema: "main", Name: "customers", Kind: db.KindTable},
+		cols: []db.Column{
+			{Name: "id", Type: "INTEGER", PrimaryKey: true},
+			{Name: "notes", Type: "TEXT", Nullable: true},
+		},
+	}
+	e.tables = []*erTable{tb}
+	e.byName[erKey("main", "customers")] = tb
+	e.layout()
+
+	a.AddTab(e)
+	tt := testutil.NewTester(t, a.View, 900, 600)
+	tt.Frame()
+
+	// Place the table's header directly underneath the bottom-left hint pill.
+	hint, ok := tt.Find("Drag a table by its name; double-click it to open its data.")
+	if !ok {
+		t.Fatalf("bottom-left hint not found in %q", tt.Texts())
+	}
+	canvas, ok := tt.Find("ER diagram of main")
+	if !ok {
+		t.Fatalf("canvas not found")
+	}
+	tb.x = max(0, hint.X-canvas.X)
+	tb.y = max(0, hint.Y-canvas.Y-4)
+	e.bumpPos()
+	tt.Frame()
+
+	// Drag starting directly on top of the hint pill must hit the table header underneath.
+	start := ui.Point{X: hint.X + 20, Y: hint.Y + hint.H/2}
+	origX, origY := tb.x, tb.y
+	tt.Press(start, 0)
+	tt.Frame()
+	tt.MoveTo(ui.Point{X: start.X + 60, Y: start.Y - 80})
+	tt.Frame()
+	if e.dragged != tb {
+		t.Fatalf("hint intercepted drag: dragged=%v, want customers table", e.dragged)
+	}
+	tt.Release(ui.Point{X: start.X + 60, Y: start.Y - 80})
+	tt.Frame()
+	if tb.x == origX && tb.y == origY {
+		t.Fatal("table did not move when dragged through hint pill")
+	}
+
+	// Dark-theme PNG export: activate Nord and Dracula (dark themes) and verify
+	// PNG export renders light table headers on the white canvas while leaving
+	// global theme state untouched.
+	t.Cleanup(func() { widgets.UseTheme(nil) })
+	for _, themeName := range []string{"Nord", "Dracula"} {
+		var chosen *widgets.Theme
+		for i := range widgets.BuiltinThemes {
+			if widgets.BuiltinThemes[i].Name == themeName {
+				chosen = &widgets.BuiltinThemes[i]
+				break
+			}
+		}
+		if chosen == nil {
+			t.Fatalf("built-in theme %q not found", themeName)
+		}
+		widgets.UseTheme(chosen)
+		tt.SetDark(true)
+		tt.Frame()
+
+		e.layout()
+		data, err := e.snapshot().png()
+		if err != nil {
+			t.Fatalf("%s png export: %v", themeName, err)
+		}
+		img, err := png.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatalf("%s png decode: %v", themeName, err)
+		}
+		// Sample the right side of the table header bar (away from icon/title text).
+		sx := int((tb.x + erBoxW - 14) * erExportScale)
+		sy := int((tb.y + erHeaderH/2) * erExportScale)
+		r, g, b, _ := img.At(sx, sy).RGBA()
+		r8, g8, b8 := uint8(r>>8), uint8(g>>8), uint8(b>>8)
+		if r8 < 210 || g8 < 210 || b8 < 210 {
+			t.Fatalf("%s PNG export painted dark header pixel (%d,%d,%d) at (%d,%d); want light header", themeName, r8, g8, b8, sx, sy)
+		}
 	}
 }

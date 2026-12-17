@@ -3,6 +3,10 @@ package dataview
 import (
 	"testing"
 
+	"dgopher/internal/db"
+	"dgopher/internal/keymap"
+	"dgopher/internal/testutil"
+
 	"github.com/egoist/mygo/ui"
 )
 
@@ -176,5 +180,87 @@ func TestGridPanelIsResizedByItsEdge(t *testing.T) {
 	tt.Frame()
 	if got := a.Layout().GridPanelWidth.Peek(); got != panelMinWidth {
 		t.Errorf("dragged past its least width, the panel is %v wide, want %v", got, panelMinWidth)
+	}
+}
+
+func TestPanelMaxAndShowValueInAllViews(t *testing.T) {
+	t.Parallel()
+	a := NewFakeHost(t)
+	src := &Source{
+		Cols: []db.ColumnInfo{{Name: "id", Type: "INTEGER"}, {Name: "label", Type: "TEXT"}},
+		Rows: [][]any{{int64(1), "alpha"}, {int64(2), "beta"}},
+	}
+	g := NewGrid()
+	g.SetSelRow(src, 0)
+	g.setCursorCol(1)
+	tt := testutil.NewTester(t, func() {
+		keymap.AttachWindow(ui.Current().Root())
+		g.View(a, src)
+	}, 800, 360)
+	tt.Frame()
+
+	tableBefore := g.table
+	// Open side panel and maximize: grid is hidden and panel takes full width (not 50/50).
+	g.ShowValue.Set(true)
+	tt.Frame()
+	if err := tt.Click("Maximize the panel"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.HasText("alpha") {
+		t.Fatalf("grid text still visible while panel is maximized: %q", tt.Texts())
+	}
+	restoreBtn, ok := tt.AccessNamed("Restore the panel")
+	if !ok {
+		t.Fatal("Restore the panel button not found")
+	}
+	panelSel, ok := tt.AccessNamed("Panel")
+	if !ok {
+		t.Fatal("Panel select not found")
+	}
+	if panelW := (restoreBtn.Bounds.X + restoreBtn.Bounds.W) - panelSel.Bounds.X; panelW < 600 {
+		t.Fatalf("maximized panel width=%.1f, expected full window width (~750+, not 50/50 split)", panelW)
+	}
+	if err := tt.Click("Restore the panel"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("alpha") {
+		t.Fatal("grid did not reappear after restoring panel")
+	}
+	if g.table != tableBefore {
+		t.Fatal("maximizing and restoring panel remounted ui.Table")
+	}
+
+	// ShowValue (F7) works in Record presentation.
+	g.ShowValue.Set(false)
+	g.mode.Set(viewRecord)
+	tt.Frame()
+	if err := tt.Click("label"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Key(0, ui.KeyF7)
+	tt.Frame()
+	if !g.ShowValue.Peek() {
+		t.Fatal("F7 did not toggle ShowValue in Record presentation")
+	}
+	if _, ok := tt.AccessNamed("Panel"); !ok {
+		t.Fatal("side panel did not mount in Record presentation")
+	}
+
+	// ShowValue (F7) works in Text presentation.
+	g.ShowValue.Set(false)
+	g.keysBack = true
+	g.mode.Set(viewText)
+	tt.Frame()
+	tt.Frame()
+	tt.Key(0, ui.KeyF7)
+	tt.Frame()
+	if !g.ShowValue.Peek() {
+		t.Fatal("F7 did not toggle ShowValue in Text presentation")
+	}
+	if _, ok := tt.AccessNamed("Panel"); !ok {
+		t.Fatal("side panel did not mount in Text presentation")
 	}
 }

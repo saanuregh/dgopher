@@ -173,6 +173,13 @@ func command(id string, scope Scope, title string, keys ...string) Command {
 	return cmd
 }
 
+// modalSafe marks a command so its single-chord shortcuts stay active over
+// modal dialogs via OverlayShortcut.
+func modalSafe(c Command) Command {
+	c.ModalSafe = true
+	return c
+}
+
 // numbered makes an action taking a number of its keys: the keys before
 // the number, and the number, from 1 to n.
 func numbered(id string, scope Scope, title, before string, n int) Command {
@@ -212,12 +219,12 @@ var Commands = []Command{
 	command(Settings, Global, "Settings", "cmd-,"),
 	command(OpenKeymap, Global, "Open keymap.json, the keys you set", "cmd-k cmd-s"),
 	command(ToggleSidebar, Global, "Show or hide the sidebar", "cmd-b"),
-	command(ZoomIn, Global, "Zoom the window in: everything larger", "cmd-="),
-	command(ZoomOut, Global, "Zoom the window out: everything smaller", "cmd--"),
-	command(ZoomReset, Global, "The window at its actual size", "cmd-k cmd-0"),
+	modalSafe(command(ZoomIn, Global, "Zoom the window in: everything larger", "cmd-=", "cmd-shift-=")),
+	modalSafe(command(ZoomOut, Global, "Zoom the window out: everything smaller", "cmd--")),
+	modalSafe(command(ZoomReset, Global, "Reset zoom to actual size (100%)", "cmd-0")),
 	command(FullScreen, Global, "Enter or leave full screen", "f11"),
 	command(Quit, Global, "Quit DGopher, asking first about what it would lose", "cmd-q"),
-	command(FocusNavigator, Global, "Focus the navigator", "cmd-0"),
+	command(FocusNavigator, Global, "Focus the navigator", "cmd-k cmd-0"),
 	command(FocusFilter, Global, "Focus the filter of the current view", "cmd-l"),
 	command(ShortcutsList, Global, "The list of keys", "f1"),
 	command(NextTab, Global, "Next tab of the group", "ctrl-tab"),
@@ -349,7 +356,7 @@ var Commands = []Command{
 	command(PickReference, Grid, "Choose the cell's value from the table its foreign key points at", "alt-down"),
 	command(ValuePanel, Grid, "Show or hide the value panel", "f7"),
 	command(FetchNext, Grid, "Fetch the next page of rows", "cmd-alt-n"),
-	command(FetchAll, Grid, "Fetch every row", "cmd-shift-="),
+	command(FetchAll, Grid, "Fetch every row", "cmd-alt-shift-n"),
 	command(Apply, Grid, "Review and apply the pending changes", "cmd-s"),
 	command(Discard, Grid, "Discard the pending changes; without any, read the rows again", "cmd-r"),
 	command(Refresh, Grid, "Read a table's rows again; scan the Redis keys, or run a dashboard's panels, again", "f5"),

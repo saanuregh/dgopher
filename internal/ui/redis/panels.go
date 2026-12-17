@@ -136,7 +136,7 @@ func (r *Tab) panelView() {
 	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(widgets.EditorBgColor())).Children(func() {
 		widgets.Bar("Panels", func() {
 			slow := "Slow Log"
-			if r.conn.KV().HasCommand("COMMANDLOG") {
+			if kv := r.conn.KV(); kv != nil && kv.HasCommand("COMMANDLOG") {
 				slow = "Command Log"
 			}
 			ui.Segmented(r.panel, "Console", "Monitor", slow, "Memory", "Pub/Sub", "Search").Label("Panel").Style(style.FontSize(widgets.TextBody))
@@ -299,7 +299,11 @@ func (r *Tab) loadSlowLog() {
 	s.loading.Set(true)
 	s.err.Set("")
 	s.reads++
-	kv, log, read := r.conn.KV(), commandLogs[s.shown.Peek()].log, s.reads
+	log, read := commandLogs[s.shown.Peek()].log, s.reads
+	kv := r.requireKV(s.loading, s.err)
+	if kv == nil {
+		return
+	}
 	r.loadLatest(func() bool { return read == s.reads }, s.loading, s.err, 30*time.Second, func(ctx context.Context) (func(), error) {
 		entries, err := kv.CommandLog(ctx, log, slowLogRead)
 		return func() { s.entries.Set(entries) }, err
@@ -308,7 +312,7 @@ func (r *Tab) loadSlowLog() {
 
 func (r *Tab) slowLogActions() {
 	r.slow.ensure()
-	if r.conn.KV().HasCommand("COMMANDLOG") {
+	if kv := r.conn.KV(); kv != nil && kv.HasCommand("COMMANDLOG") {
 		ui.Segmented(r.slow.shown, commandLogLabels...).Label("Log").Style(style.FontSize(widgets.TextSmall)).OnChange(func() {
 			r.slow.entries.Set(nil)
 			r.loadSlowLog()

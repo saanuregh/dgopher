@@ -394,3 +394,114 @@ func TestToolButtonReactiveTip(t *testing.T) {
 		t.Fatalf("unexpected untracked reads: %v", untracked)
 	}
 }
+
+func TestTableCellFillAndFreezeBoundary(t *testing.T) {
+	// TableCellPadX scales linearly from 10 DIPs at Spacing=4.
+	defTh := *ui.LightTheme()
+	if got := widgets.TableCellPadX(&defTh); got != 10 {
+		t.Fatalf("TableCellPadX(default) = %v, want 10", got)
+	}
+	denseTh := defTh
+	denseTh.Spacing = 2.5
+	if got := widgets.TableCellPadX(&denseTh); math.Abs(float64(got-6.25)) > 1e-4 {
+		t.Fatalf("TableCellPadX(2.5) = %v, want 6.25", got)
+	}
+	sample := ui.Rect{X: 20, Y: 10, W: 80, H: 20}
+	if got := widgets.TableCellRect(&denseTh, sample, true); got.X != 13.75 || got.W != 92.5 || got.Y != 10 || got.H != 20 {
+		t.Fatalf("TableCellRect(fixedRow=true) = %+v, want X=13.75 Y=10 W=92.5 H=20", got)
+	}
+	if got := widgets.TableCellRect(&denseTh, sample, false); got.Y != 6.25 || got.H != 27.5 {
+		t.Fatalf("TableCellRect(fixedRow=false) = %+v, want Y=6.25 H=27.5", got)
+	}
+
+	// GridCellsStyle is stable and populated.
+	cs1, cs2 := widgets.GridCellsStyle(), widgets.GridCellsStyle()
+	if cs1 != cs2 || !cs1.Cell.IsSet() || !cs1.CellText.IsSet() || !cs1.Row.IsSet() {
+		t.Fatalf("GridCellsStyle() = %+v, want stable non-zero Cell/CellText/Row", cs1)
+	}
+
+	// Render a dense box with PaintTableCellFill + PaintFreezeBoundary across rest & scrolled states.
+	scrolled := ui.NewSignal(false)
+	var barCol s.Color
+	tt := testutil.NewTester(t, func() {
+		c := ui.Current()
+		widgets.ApplyTheme("")
+		ui.Themed(func() *ui.Theme {
+			d := *c.Theme()
+			d.Spacing = 2.5
+			return &d
+		}).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.DynamicOn(scrolled.Get, func(sc bool) {
+				ui.Box().Style(s.Width(200), s.Height(80), s.Padding(4, 6)).Draw(func(p *ui.Painter, r ui.Rect) {
+					pal := widgets.PaletteIn(p)
+					barCol = widgets.ModifiedBarColor(pal)
+					// Simulate inner cell content rect inset by dense cell padding (6.25, 3.75).
+					inner := ui.Rect{X: 20 + 6.25, Y: 10 + 3.75, W: 80, H: 20}
+					widgets.PaintTableCellFill(p, inner, pal.Modified, barCol)
+				}).DrawOver(func(p *ui.Painter, r ui.Rect) {
+					widgets.PaintFreezeBoundary(p, 120, r.Y, r.H, sc)
+				})
+			})
+		})
+	}, 200, 80)
+	tt.SetDark(false)
+	tt.Frame()
+
+	if barCol.A != 255 {
+		t.Fatalf("ModifiedBarColor alpha = %d, want 255 (opaque)", barCol.A)
+	}
+
+	restImg := tt.Image()
+	// Left edge of the unclipped 2px modified bar is at x=20..22, y=20.
+	barPx := restImg.RGBAAt(20, 20)
+	if barPx.R != barCol.R || barPx.G != barCol.G || barPx.B != barCol.B {
+		t.Fatalf("modified bar pixel at (20,20) = %+v, want RGB (%d,%d,%d)", barPx, barCol.R, barCol.G, barCol.B)
+	}
+	restShadow := restImg.RGBAAt(121, 20)
+
+	// Scrolled freeze boundary casts a stronger shadow to the right of x=120.
+	scrolled.Set(true)
+	tt.Frame()
+	scrolledImg := tt.Image()
+	scrolledShadow := scrolledImg.RGBAAt(121, 20)
+	if scrolledShadow.R >= restShadow.R {
+		t.Fatalf("scrolled shadow at (121,20) R=%d not darker than rest R=%d", scrolledShadow.R, restShadow.R)
+	}
+
+	// Dark theme renders cleanly too.
+	tt.SetDark(true)
+	tt.Frame()
+	_ = tt.Image()
+}
+
+func TestInlineEditStyles(t *testing.T) {
+	editing := ui.NewSignal(false)
+	val := ui.NewSignal("users_table")
+	var displayEl, editEl ui.Element
+
+	tt := testutil.NewTester(t, func() {
+		widgets.ApplyTheme("")
+		ui.Column().Style(s.Width(260), s.Padding(8)).Children(func() {
+			ui.Show(func() bool { return !editing.Get() }, func() {
+				displayEl = ui.Row().Style(widgets.InlineDisplayStyle, s.Align(s.Center)).Children(func() {
+					ui.Text(val.Get).Style(s.SingleLine(true))
+				})
+			})
+			ui.Show(editing.Get, func() {
+				editEl = ui.TextInput(val).Label("Inline value").Style(widgets.InlineEditStyle)
+			})
+		})
+	}, 300, 120)
+	tt.Frame()
+
+	dispH := displayEl.Bounds().H
+	if dispH < 24 {
+		t.Fatalf("InlineDisplayStyle height = %v, want >= 24", dispH)
+	}
+	editing.Set(true)
+	tt.Frame()
+	editH := editEl.Bounds().H
+	if math.Abs(float64(editH-dispH)) > 1 {
+		t.Fatalf("inline edit height jump: display=%v edit=%v", dispH, editH)
+	}
+}

@@ -118,8 +118,10 @@ type Base interface {
 	StartJob(cn *connection.Conn, title string, cancel context.CancelFunc) (finish func())
 }
 
-// AttachZoom wires pinch and ⌘-scroll zoom gestures on el to a.
+// AttachZoom wires pinch and ⌘-scroll zoom gestures on el to a and registers
+// a's zoom handlers for the current window context.
 func AttachZoom(a Base, el ui.Element) {
+	widgets.RegisterWindowZoom(a.ZoomScroll, a.ZoomPinch)
 	el.OnPinch(a.ZoomPinch)
 	el.OnScroll(a.ZoomScroll)
 }

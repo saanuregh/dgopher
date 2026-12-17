@@ -10,6 +10,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/keymap"
+	"dgopher/internal/params"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dataview"
 	"dgopher/internal/ui/widgets"
@@ -297,5 +298,23 @@ func TestHoverEditorOff(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("Open Data") {
 		t.Fatalf("the key shows no card: %q", tt.Texts())
+	}
+}
+
+// A mounted parameter hover card updates reactively when the parameter's kept
+// value changes.
+func TestHoverParamCardUpdatesLive(t *testing.T) {
+	t.Parallel()
+	text := "SELECT * FROM orders WHERE id = :id"
+	_, tt, _, q := hoverEditor(t, text)
+	showHoverAt(tt, q, len(text)-1)
+	if !hasTextPart(tt, "Asked when run") {
+		t.Fatalf("initial param card texts: %q", tt.Texts())
+	}
+	q.keepParam(q.connID(), ":id", params.Input{Value: "42", Kind: "Number"})
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("42") || !tt.HasText("Number") || hasTextPart(tt, "Asked when run") {
+		t.Fatalf("param card did not update after saving value: %q", tt.Texts())
 	}
 }

@@ -148,3 +148,37 @@ func TestProfileHistogramExtremeDatesAndFloats(t *testing.T) {
 		t.Fatalf("mixed non-finite total = %d, want 2", mixedTotal)
 	}
 }
+
+func TestProfileCacheInvalidatesOnEdit(t *testing.T) {
+	t.Parallel()
+	a := NewFakeHost(t)
+	src := &Source{
+		Cols: []db.ColumnInfo{{Name: "amount", Type: "INTEGER"}},
+		Rows: [][]any{{int64(10)}, {int64(20)}},
+	}
+	g := NewGrid()
+	g.edits = newPendingEdits()
+	g.ShowValue.Set(true)
+	g.panel.Set(slices.Index(panelNames, "Profile"))
+	tt := testutil.NewTester(t, func() { g.View(a, src) }, 900, 400)
+	tt.Frame()
+
+	if !testutil.HasTextContaining(tt, "10 … 20") {
+		t.Fatalf("initial profile missing bounds 10 … 20: %q", tt.Texts())
+	}
+
+	// Editing a cell invalidates the profile cache immediately.
+	g.setValue(src, 0, 0, db.Typed("1000"))
+	tt.Frame()
+	if !testutil.HasTextContaining(tt, "20 … 1,000") && !testutil.HasTextContaining(tt, "20 … 1000") {
+		t.Fatalf("profile cache did not refresh after edit: %q", tt.Texts())
+	}
+
+	// Changing ViewFormat invalidates the profile cache via TrackSettings().
+	a.Settings().ViewFormat.UngroupedNumbers = true
+	a.SaveSettings()
+	tt.Frame()
+	if !testutil.HasTextContaining(tt, "20 … 1000") {
+		t.Fatalf("profile cache did not refresh after ViewFormat change: %q", tt.Texts())
+	}
+}

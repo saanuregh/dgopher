@@ -322,7 +322,7 @@ func TestElementHookLIFOAndInterceptOrder(t *testing.T) {
 			preBox = ui.Box().Style(s.Width(40), s.Height(20)).Focusable()
 			InterceptPending(preBox)
 			OnElement(preBox, Run, func() { onElHits++ })
-			On(ZoomReset, func() { secondHits++ })
+			On(FocusNavigator, func() { secondHits++ })
 		})
 	})
 	tt.Frame()
@@ -350,7 +350,7 @@ func TestElementHookLIFOAndInterceptOrder(t *testing.T) {
 	tt.Key(ui.Cmd, ui.Key0)
 	tt.Frame()
 	if secondHits != 1 {
-		t.Fatalf("ZoomReset second chord hits = %d, want 1", secondHits)
+		t.Fatalf("FocusNavigator second chord hits = %d, want 1", secondHits)
 	}
 
 	// Narrower scope mounted after OnElement (Notebook cell over Editor) prepends
@@ -428,5 +428,112 @@ func TestKeymapHintFnReactive(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("Format") || tt.HasText("Format ("+wantKey+")") || !tt.HasText("Pretty Print") {
 		t.Fatalf("after unbind: texts = %q", tt.Texts())
+	}
+}
+
+func TestModalZoomShortcuts(t *testing.T) {
+	t.Cleanup(func() {
+		Use(nil)
+		NotifyReload()
+	})
+	Use(nil)
+	NotifyReload()
+
+	var (
+		open        = ui.NewSignal(true)
+		recording   = ui.NewSignal(false)
+		zoomIn      int
+		zoomOut     int
+		zoomReset   int
+		sidebarHits int
+		recordedKey int
+		normalBtn   ui.Element
+		recorderBox ui.Element
+	)
+
+	tt := newKeymapTester(t, func() {
+		c := ui.Current()
+		AttachWindow(c.Root())
+		On(ZoomIn, func() { zoomIn++ })
+		On(ZoomOut, func() { zoomOut++ })
+		On(ZoomReset, func() { zoomReset++ })
+		On(ToggleSidebar, func() { sidebarHits++ })
+
+		ui.DialogBase(open, func(_, panel ui.Element) {
+			ScopeElement(panel, Dialog)
+			ui.Column().Children(func() {
+				normalBtn = ui.Button("OK")
+				recorderBox = ui.Box().Label("Shortcut recorder").Focusable().Style(s.Width(80), s.Height(24)).OnKey(func(k ui.KeyEvent) bool {
+					if recording.Peek() && k.Mods == ui.Cmd && k.Key == ui.Key0 {
+						recordedKey++
+						return true
+					}
+					return false
+				})
+			})
+		})
+	})
+	tt.Frame()
+
+	// All zoom shortcuts work while a modal Dialog scope is open.
+	normalBtn.Focus()
+	tt.Key(ui.Cmd, ui.KeyEqual)
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyEqual)
+	tt.Key(ui.Cmd, ui.KeyMinus)
+	tt.Key(ui.Cmd, ui.Key0)
+	tt.Key(ui.Cmd, ui.KeyB) // non-ModalSafe global command must remain blocked by modal
+	tt.Frame()
+	if zoomIn != 2 || zoomOut != 1 || zoomReset != 1 || sidebarHits != 0 {
+		t.Fatalf("modal shortcuts: zoomIn=%d zoomOut=%d zoomReset=%d sidebar=%d, want 2, 1, 1, 0",
+			zoomIn, zoomOut, zoomReset, sidebarHits)
+	}
+
+	// A focused OnKey handler (like ShortcutRecorder) still runs BEFORE OverlayShortcut.
+	recording.Set(true)
+	recorderBox.Focus()
+	tt.Key(ui.Cmd, ui.Key0)
+	tt.Frame()
+	if recordedKey != 1 || zoomReset != 1 {
+		t.Fatalf("ShortcutRecorder precedence: recordedKey=%d zoomReset=%d, want 1, 1", recordedKey, zoomReset)
+	}
+	recording.Set(false)
+
+	// Rebinding ZoomReset updates modal OverlayShortcuts reactively via DynamicOn(Version).
+	SetBindings(ZoomReset, []Binding{{Keys: Of(ui.Cmd|ui.Alt, ui.Key0)}})
+	NotifyReload()
+	tt.Frame()
+	normalBtn.Focus()
+	tt.Key(ui.Cmd, ui.Key0)
+	tt.Key(ui.Cmd|ui.Alt, ui.Key0)
+	tt.Frame()
+	if zoomReset != 2 {
+		t.Fatalf("after hot-reload rebind: zoomReset=%d, want 2", zoomReset)
+	}
+
+	// OnLater (macOS native menu bar dedup) still skips Primary binding inside modal,
+	// while firing secondary binding (Cmd+Shift+=).
+	Use(nil)
+	NotifyReload()
+	var laterIn, laterReset int
+	open2 := ui.NewSignal(true)
+	var btn2 ui.Element
+	tt2 := newKeymapTester(t, func() {
+		c := ui.Current()
+		AttachWindow(c.Root())
+		OnLater(ZoomIn, func() { laterIn++ })
+		OnLater(ZoomReset, func() { laterReset++ })
+		ui.DialogBase(open2, func(_, panel ui.Element) {
+			ScopeElement(panel, Dialog)
+			btn2 = ui.Button("OK")
+		})
+	})
+	tt2.Frame()
+	btn2.Focus()
+	tt2.Key(ui.Cmd, ui.KeyEqual)          // primary -> skipped by OnLater
+	tt2.Key(ui.Cmd|ui.Shift, ui.KeyEqual) // secondary -> fires OnLater
+	tt2.Key(ui.Cmd, ui.Key0)              // primary -> skipped by OnLater
+	tt2.Frame()
+	if laterIn != 1 || laterReset != 0 {
+		t.Fatalf("OnLater dedup in modal: laterIn=%d laterReset=%d, want 1, 0", laterIn, laterReset)
 	}
 }

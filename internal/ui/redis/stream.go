@@ -124,7 +124,11 @@ func (r *Tab) loadGroups() {
 	s.loading.Set(true)
 	s.err.Set("")
 	s.loads++
-	kv, key, chosen, load := r.conn.KV(), r.selected.Peek(), s.chosenGroupPeek(), s.loads
+	key, chosen, load := r.selected.Peek(), s.chosenGroupPeek(), s.loads
+	kv := r.requireKV(s.loading, s.err)
+	if kv == nil {
+		return
+	}
 	gen := r.valueGen
 	r.loadLatest(func() bool { return gen == r.valueGen && load == s.loads }, s.loading, s.err, 30*time.Second, func(ctx context.Context) (func(), error) {
 		groups, err := kv.StreamGroups(ctx, key)

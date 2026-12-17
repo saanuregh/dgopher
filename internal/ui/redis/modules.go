@@ -206,7 +206,11 @@ func (r *Tab) loadVector(element string) {
 	v.err.Set("")
 	v.vector.Set(nil)
 	v.similar.Set(nil)
-	kv, cfg, key, gen := r.conn.KV(), r.conn.Config, r.selected.Peek(), r.valueGen
+	cfg, key, gen := r.conn.Config, r.selected.Peek(), r.valueGen
+	kv := r.requireKV(v.loading, v.err)
+	if kv == nil {
+		return
+	}
 	r.loadLatest(func() bool { return gen == r.valueGen && v.element.Peek() == element }, v.loading, v.err, 30*time.Second, func(ctx context.Context) (func(), error) {
 		start := time.Now()
 		vector, err := kv.VectorOf(ctx, key, element)

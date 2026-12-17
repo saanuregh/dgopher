@@ -25,6 +25,7 @@ type Palette struct {
 	CurrentStatement s.Color
 	LineNumber       s.Color
 	GridHeader       s.Color
+	PinnedCell       s.Color
 	GridLine         s.Color
 	CellSelected     s.Color
 	Null             s.Color
@@ -42,6 +43,7 @@ var lightPalette = Palette{
 	CurrentStatement: s.Hex("#f4f7fd"),
 	LineNumber:       s.Hex("#948e8a"),
 	GridHeader:       s.Hex("#f5f5f4"),
+	PinnedCell:       s.Hex("#f9f9f8"),
 	GridLine:         s.RGBA(0, 0, 0, 0.07),
 	CellSelected:     s.RGBA(29, 78, 216, 0.16),
 	Null:             s.Hex("#736c67"),
@@ -68,6 +70,7 @@ var darkPalette = Palette{
 	CurrentStatement: s.Hex("#1f2229"),
 	LineNumber:       s.Hex("#706b66"),
 	GridHeader:       s.Hex("#1f1d1b"),
+	PinnedCell:       s.Hex("#1d1b1a"),
 	GridLine:         s.RGBA(255, 255, 255, 0.07),
 	CellSelected:     s.RGBA(96, 165, 250, 0.22),
 	Null:             s.Hex("#948e89"),
@@ -222,6 +225,15 @@ func HexColor(c s.Color) string {
 	return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
 }
 
+// ChosenRowsTheme returns a copy of prev with row selection tinted instead of
+// solid accent, matching ChosenRows.
+func ChosenRowsTheme(prev *ui.Theme) ui.Theme {
+	t := *prev
+	t.Accent, t.AccentText = chosenTint(prev), prev.Text
+	t.InactiveAccent = inactiveTint(prev)
+	return t
+}
+
 // ChosenRows builds lists whose chosen row is tinted with the accent
 // rather than filled with it, its text and icons in their own colors: the
 // choice shows without outshouting the work, as in Linear's, Zed's and the
@@ -230,10 +242,7 @@ func HexColor(c s.Color) string {
 func ChosenRows(build func()) ui.Element {
 	c := ui.Current()
 	return ui.Themed(func() *ui.Theme {
-		prev := c.Theme()
-		t := *prev
-		t.Accent, t.AccentText = chosenTint(prev), prev.Text
-		t.InactiveAccent = inactiveTint(prev)
+		t := ChosenRowsTheme(c.Theme())
 		return &t
 	}).Style(s.Background(s.Transparent), s.Grow(1), s.MinHeight(0)).Children(build)
 }
@@ -255,20 +264,9 @@ func ChosenRowsElsewhere(build func()) ui.Element {
 	}).Style(s.Background(s.Transparent), s.Grow(1), s.MinHeight(0)).Children(build)
 }
 
-// ChosenCells is a table's theme with chosen cells in tint over bg, the
-// table's background, as ChosenRows has rows: opaque, so the
-// lines the table draws in its accent, as a column's resize edge, still
-// show, in the tint's color.
-func ChosenCells(t ui.Theme, bg, tint s.Color) ui.Theme {
-	t.Accent = bg.Mix(s.RGB(tint.R, tint.G, tint.B), float32(tint.A)/255)
-	t.InactiveAccent = bg.Mix(t.Text, float32(tint.A)/255)
-	t.AccentText = t.Text
-	return t
-}
-
 // WindowTheme returns a reactive getter for the theme at the call site,
-// evaluated eagerly so an inner ChosenRows or ChosenCells ui.Themed scope
-// cannot shadow its Accent when children read it during build.
+// evaluated eagerly so an inner ChosenRows ui.Themed scope cannot shadow its
+// Accent when children read it during build.
 func WindowTheme() func() *ui.Theme {
 	c := ui.Current()
 	m := ui.NewMemo(func() *ui.Theme { return c.Theme() })
@@ -277,7 +275,7 @@ func WindowTheme() func() *ui.Theme {
 }
 
 // WindowAccent returns a reactive getter for the window's Accent color at
-// the call site, unaffected by an inner ChosenRows or ChosenCells scope.
+// the call site, unaffected by an inner ChosenRows scope.
 func WindowAccent() func() s.Color {
 	th := WindowTheme()
 	return func() s.Color { return th().Accent }

@@ -22,6 +22,26 @@ func TestTour(t *testing.T) {
 		t.Fatal(err)
 	}
 	testutil.WaitFor(t, tt, "the first stop", func() bool { return tt.HasText("Welcome to DGopher") })
+
+	// The tour overlay is modal: global shortcuts like Cmd+T must not leak behind it,
+	// while Cmd+Scroll still zooms the window.
+	tabsBefore := a.focusedWindow().tabs().Len()
+	tt.Key(ui.Cmd, ui.KeyT)
+	tt.Frame()
+	if a.focusedWindow().tabs().Len() != tabsBefore || a.dialogSlots.palette.Peek() != nil {
+		t.Fatalf("Cmd+T leaked behind tour modal: tabs=%d palette=%v", a.focusedWindow().tabs().Len(), a.dialogSlots.palette.Peek() != nil)
+	}
+	tt.SendScroll(ui.Point{X: 20, Y: 20}, ui.ScrollEvent{DY: -1, Mods: ui.Cmd})
+	tt.Frame()
+	if a.layout.Zoom.Peek() != 1.1 {
+		t.Fatalf("Cmd+Scroll over tour backdrop did not zoom: got %v, want 1.1", a.layout.Zoom.Peek())
+	}
+	tt.Key(ui.Cmd, ui.Key0)
+	tt.Frame()
+	if a.layout.Zoom.Peek() != 1 {
+		t.Fatalf("Cmd+0 over tour modal did not reset zoom: got %v, want 1", a.layout.Zoom.Peek())
+	}
+
 	if err := tt.Click("Next"); err != nil {
 		t.Fatal(err)
 	}

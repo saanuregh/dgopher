@@ -391,3 +391,51 @@ func TestDesignerInputsDisabledWhileApplying(t *testing.T) {
 		t.Fatalf("Add Column did not work after applying finished: %d", len(d.cols.Peek()))
 	}
 }
+
+// Changing GridFont in settings reactively updates the Table Designer column
+// row height and cell editor heights without remounting.
+func TestDesignerGridFontReactive(t *testing.T) {
+	t.Parallel()
+	a, tt, cn := designHost(t)
+	obj := db.Object{Schema: "main", Name: "items", Kind: db.KindTable, Rows: -1}
+	design, err := db.ReadTableDesign(context.Background(), cn.DB(), obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := New(a, cn, "", &design, design, nil)
+	a.AddTab(&designerTab{cn: cn, d: d})
+	tt.Frame()
+
+	nameBefore, ok := tt.AccessNamed("Column name")
+	if !ok {
+		t.Fatal("Column name input not found")
+	}
+	typeBefore, ok := tt.AccessNamed("Type of id")
+	if !ok {
+		t.Fatal("Type of id autocomplete not found")
+	}
+	wantSmall := widgets.RowHeight(a.Settings().GridFontSize())
+	if nameBefore.Bounds.H != wantSmall || typeBefore.Bounds.H != wantSmall {
+		t.Fatalf("initial heights name=%v type=%v, want %v", nameBefore.Bounds.H, typeBefore.Bounds.H, wantSmall)
+	}
+
+	a.Settings().GridFont = 22
+	a.NotifySettingsChanged()
+	tt.Frame()
+
+	nameAfter, ok := tt.AccessNamed("Column name")
+	if !ok {
+		t.Fatal("Column name input missing after font change")
+	}
+	typeAfter, ok := tt.AccessNamed("Type of id")
+	if !ok {
+		t.Fatal("Type of id autocomplete missing after font change")
+	}
+	wantLarge := widgets.RowHeight(22)
+	if wantLarge <= wantSmall {
+		t.Fatalf("expected RowHeight(22)=%v > RowHeight(default)=%v", wantLarge, wantSmall)
+	}
+	if nameAfter.Bounds.H != wantLarge || typeAfter.Bounds.H != wantLarge {
+		t.Fatalf("updated heights name=%v type=%v, want %v", nameAfter.Bounds.H, typeAfter.Bounds.H, wantLarge)
+	}
+}

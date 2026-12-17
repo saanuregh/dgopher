@@ -312,7 +312,7 @@ func (b *Dialog) View(a host.Base) {
 			})
 			ui.Row().Style(style.Gap(8)).Children(func() {
 				ui.Spacer()
-				ui.Button("Cancel").OnClick(closeDialog)
+				ui.Button("Cancel").OnClick(func() { open.Set(false) })
 				widgets.OnClick(ui.Button("Copy SQL"), whyNot, func() {
 					a.WriteClipboard(preview.Peek().sql)
 				})
@@ -411,7 +411,7 @@ func (b *Dialog) tablesView(a host.Base) {
 	}, slices.Equal)
 	ui.Show(func() bool { return len(candLabels.Get()) > 0 }, func() {
 		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-			ui.Select(b.add, candLabels).Style(style.Width(520)).Label("Table to join").AutoFocus()
+			ui.Select(b.add, candLabels).Style(style.Width(520), style.Shrink(1), style.MinWidth(0)).Label("Table to join")
 			ui.Button("Join").OnClick(func() {
 				cands := candsMemo.Peek()
 				labels := candLabels.Peek()
@@ -472,9 +472,9 @@ func (b *Dialog) condsView(allCols *ui.Memo[[]string]) {
 	ui.DynamicOn(b.condsVer.Get, func(uint64) {
 		for i, bc := range b.conds {
 			bc := bc
-			ui.Row().Key(b.condKeys.Key("qb-cond-", i)).Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-				ui.Select(bc.column, allCols).Style(style.Width(260)).Label("Column")
-				ui.Select(bc.op, ops).Style(style.Width(150)).Label("Operator")
+			ui.Row().Key(b.condKeys.Key("qb-cond-", i)).Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+				ui.Select(bc.column, allCols).Style(style.Width(260), style.Shrink(1), style.MinWidth(0)).Label("Column")
+				ui.Select(bc.op, ops).Style(style.Width(150), style.Shrink(1), style.MinWidth(0)).Label("Operator")
 				opInfo := func() dataview.FilterOp {
 					lbl := bc.op.Get()
 					if idx := slices.IndexFunc(dataview.FilterOps, func(o dataview.FilterOp) bool { return o.Label == lbl }); idx >= 0 {
@@ -488,11 +488,11 @@ func (b *Dialog) condsView(allCols *ui.Memo[[]string]) {
 							return "a, b, c"
 						}
 						return "value"
-					}).Style(style.Font(widgets.MonoFont), style.Width(200)).Label("Value")
+					}).Style(style.Font(widgets.MonoFont), style.Width(200), style.Shrink(1), style.MinWidth(0)).Label("Value")
 				})
 				ui.Show(func() bool { return opInfo().Values == 2 }, func() {
 					ui.Text("and").Style(style.FontSize(widgets.TextSmall), style.TextColor(muted))
-					ui.TextInput(bc.to).Placeholder("value").Style(style.Font(widgets.MonoFont), style.Width(200)).Label("Second value")
+					ui.TextInput(bc.to).Placeholder("value").Style(style.Font(widgets.MonoFont), style.Width(200), style.Shrink(1), style.MinWidth(0)).Label("Second value")
 				})
 				widgets.IconButton(widgets.IconX, "Remove the condition").OnClick(func() {
 					b.removeCond(bc)

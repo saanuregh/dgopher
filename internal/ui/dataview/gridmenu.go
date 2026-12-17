@@ -134,11 +134,14 @@ func (g *Grid) revertSelectedRows(src *Source) {
 
 // editMenu is the Edit submenu of a cell of an editable grid. Its value
 // actions act on the whole selection, which always holds the clicked cell.
-func (g *Grid) editMenu(m *ui.Menu, src *Source, row, col int) {
+func (g *Grid) editMenu(m *ui.Menu, a Host, src *Source, row, col int) {
 	m.Submenu("Edit", func(m *ui.Menu) {
 		if col != wholeRow {
-			m.Item("Edit Cell").Shortcut(0, ui.KeyF2).OnClick(func() {
-				g.startEdit(src, row, col)
+			widgets.MenuItem(
+				m.Item("Edit Cell").Shortcut(0, ui.KeyF2),
+				widgets.When(g.isMasked(col), "Show the column's values to edit it"),
+			).OnClick(func() {
+				g.startEdit(a, src, row, col)
 			})
 		}
 		m.Separator()
@@ -215,12 +218,7 @@ func (g *Grid) headerMenu(m *ui.Menu, a Host, src *Source, col int) {
 		pin = "Unpin Column"
 	}
 	m.Item(pin).OnClick(func() {
-		if g.pinned == nil {
-			g.pinned = map[int]bool{}
-		}
-		g.pinned[col] = !g.pinned[col]
-		g.normalizeLayoutOrder(len(src.Cols))
-		g.bumpSchema()
+		g.togglePin(src, col)
 	})
 	m.Item("Fit Width to Values").OnClick(func() {
 		g.setWidth(col, g.fitWidth(a, src, col))
@@ -243,6 +241,16 @@ func (g *Grid) headerMenu(m *ui.Menu, a Host, src *Source, col int) {
 		}
 	})
 	g.showAllMenu(m, src)
+}
+
+// togglePin pins or unpins col and normalizes the frozen column prefix.
+func (g *Grid) togglePin(src *Source, col int) {
+	if g.pinned == nil {
+		g.pinned = map[int]bool{}
+	}
+	g.pinned[col] = !g.pinned[col]
+	g.normalizeLayoutOrder(len(src.Cols))
+	g.bumpSchema()
 }
 
 // showAllMenu offers to show the hidden columns again.
@@ -344,7 +352,7 @@ func (g *Grid) cellMenu(m *ui.Menu, a Host, src *Source, row, col int) {
 		m.Separator()
 	}
 	keymap.Item(m.Item("Copy"), keymap.Copy).OnClick(func() {
-		a.WriteClipboard(g.copySelection(src, export.TSV, false))
+		g.copyToClipboard(a, src, export.TSV, false)
 	})
 	m.Item("Copy with Header").OnClick(func() {
 		a.WriteClipboard(g.copySelection(src, export.TSV, true))
@@ -412,6 +420,6 @@ func (g *Grid) cellMenu(m *ui.Menu, a Host, src *Source, row, col int) {
 	}
 	if g.edits != nil && g.readOnly == "" {
 		m.Separator()
-		g.editMenu(m, src, row, col)
+		g.editMenu(m, a, src, row, col)
 	}
 }

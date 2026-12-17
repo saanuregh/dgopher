@@ -528,3 +528,35 @@ func TestStorageSheetNarrow(t *testing.T) {
 	}
 	testutil.Snapshot(t, tt, "storage-narrow")
 }
+
+// Dirtying a field in storageSheet and pressing Escape asks before discarding.
+func TestStorageSheetDismissGuard(t *testing.T) {
+	t.Parallel()
+	a := newTestAppOn(t, storetest.MemorySecrets())
+	tt := testutil.NewTester(t, a.viewMain, 1000, 800)
+	s := newSheet(t, a, tt)
+	s.cred.Name = "unsaved-lake"
+	s.bump()
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.dialogSlots.storageSheet.Peek() == nil || !tt.HasText("Discard your changes?") {
+		t.Fatalf("Escape on dirty storageSheet did not ask to discard: open=%v texts=%q", a.dialogSlots.storageSheet.Peek() != nil, tt.Texts())
+	}
+	if err := tt.Click("Keep Editing"); err != nil {
+		t.Fatalf("click Keep Editing: %v", err)
+	}
+	tt.Frame()
+	if a.dialogSlots.storageSheet.Peek() == nil || !tt.HasText("New Storage Credential") {
+		t.Fatal("Keep Editing did not keep storageSheet open")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if err := tt.Click("Discard"); err != nil {
+		t.Fatalf("click Discard: %v", err)
+	}
+	tt.Frame()
+	if a.dialogSlots.storageSheet.Peek() != nil {
+		t.Fatal("Discard did not close storageSheet")
+	}
+}

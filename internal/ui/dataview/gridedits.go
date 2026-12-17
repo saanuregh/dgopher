@@ -57,8 +57,12 @@ func (g *Grid) setEditing(e *cellEdit) {
 	}
 }
 
-func (g *Grid) startEdit(src *Source, row, col int) {
+func (g *Grid) startEdit(a Host, src *Source, row, col int) {
 	if g.edits != nil && g.edits.deleted[row] || g.readOnlyCols[col] != "" {
+		return
+	}
+	if g.isMasked(col) {
+		g.toastMasked(a, src, col, "edit")
 		return
 	}
 	v, _ := g.value(src, row, col)

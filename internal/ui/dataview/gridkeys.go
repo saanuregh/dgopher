@@ -125,7 +125,7 @@ func (g *Grid) attachGridKeys(a Host, src *Source, rows ui.Element) {
 		}
 		order := g.ViewOrder(src)
 		if sel := g.selRowPeek(); sel >= 0 && sel < len(order) {
-			g.startEdit(src, order[sel], g.selColPeek())
+			g.startEdit(a, src, order[sel], g.selColPeek())
 		}
 	})
 
@@ -136,7 +136,7 @@ func (g *Grid) attachGridKeys(a Host, src *Source, rows ui.Element) {
 		g.ShowValue.Set(!g.ShowValue.Peek())
 	})
 	keymap.OnElement(rows, keymap.Copy, func() {
-		a.WriteClipboard(g.copySelection(src, export.TSV, false))
+		g.copyToClipboard(a, src, export.TSV, false)
 	})
 	keymap.OnElement(rows, keymap.AdvancedCopy, func() {
 		openAdvancedCopy(a, g, src)
@@ -218,14 +218,14 @@ func (g *Grid) attachMoveKeys(a Host, src *Source, rows ui.Element) {
 		order := g.ViewOrder(src)
 		sel, col := g.selRowPeek(), g.selColPeek()
 		if sel >= 0 && sel < len(order) && col < len(src.Cols) {
-			g.filterByCell(src, order[sel], col, false)
+			g.filterByCell(a, src, order[sel], col, false)
 		}
 	})
 	keymap.OnElement(rows, keymap.FilterNotEquals, func() {
 		order := g.ViewOrder(src)
 		sel, col := g.selRowPeek(), g.selColPeek()
 		if sel >= 0 && sel < len(order) && col < len(src.Cols) {
-			g.filterByCell(src, order[sel], col, true)
+			g.filterByCell(a, src, order[sel], col, true)
 		}
 	})
 	keymap.OnElement(rows, keymap.SortColumn, func() {
@@ -247,9 +247,14 @@ func (g *Grid) attachMoveKeys(a Host, src *Source, rows ui.Element) {
 
 // filterByCell filters the column by the cell's value, as the Filter
 // submenu does: = or <>, IS NULL or IS NOT NULL for a NULL cell.
-func (g *Grid) filterByCell(src *Source, row, col int, not bool) {
+func (g *Grid) filterByCell(a Host, src *Source, row, col int, not bool) {
+	v := g.plainValue(src, row, col)
+	if g.isMasked(col) && v != nil {
+		g.toastMasked(a, src, col, "filter by cell value")
+		return
+	}
 	apply, _ := g.filterFuncs()
-	apply(cellCond(g.plainValue(src, row, col), col, not))
+	apply(cellCond(v, col, not))
 }
 
 func cellCond(v any, col int, not bool) rowCond {

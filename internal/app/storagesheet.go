@@ -111,8 +111,9 @@ type storageSheet struct {
 	// err is why Save or Test refused, shown on the result strip.
 	err string
 	// shown is the credential as last drawn, to clear err once it changes.
-	shown cloudstorage.Credential
-	test  *storageTest
+	shown   cloudstorage.Credential
+	test    *storageTest
+	dismiss widgets.DismissGuard
 }
 
 func (s *storageSheet) verSig() *ui.Signal[uint64] {
@@ -302,6 +303,7 @@ func (a *App) saveStorageSheet(s *storageSheet) {
 		s.bump()
 		return
 	}
+	s.dismiss.AllowClose()
 	s.open.Set(false)
 	a.bumpProjects()
 	a.refreshCloudAccess(p, c.ID, "storage credential "+c.Name+" saved")
