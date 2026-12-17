@@ -471,8 +471,7 @@ func CardPanel(panel ui.Element, wide bool) {
 		style.Background(style.Palette.Background),
 		style.BorderWidth(1),
 		style.BorderColor(style.Palette.Border),
-		style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 28, Spread: 0, Color: style.RGBA(0, 0, 0, 0.22)}),
-		style.FontSize(TextBody),
+		ShadowPopover,
 		cardMotion,
 	).Role(ui.RoleDialog)
 }

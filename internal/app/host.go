@@ -24,6 +24,8 @@ import (
 
 func (a *App) Settings() *settings.Settings { return &a.settings }
 
+func (a *App) TrackSettings() uint64 { return a.settingsVer.Get() }
+
 func (a *App) Online() bool { return !a.offline.Get() }
 
 func (a *App) Disconnect(cn *connection.Conn) { a.askDisconnect(cn) }

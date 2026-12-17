@@ -10,19 +10,53 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// baseTips records the static tooltip set by ToolButton/IconButton so
+// baseTip records the built-in tooltip set by ToolButton/IconButton so
 // Unavailable and OnClick restore it whenever the control becomes available.
+// For dynamic tooltips (such as keymap.HintFn), a single Tooltip binding reads
+// ver and switches to over when Unavailable/UnavailableTip overrides it, so
+// reactive sources never compete.
+type baseTip struct {
+	get  func() string
+	dyn  bool
+	raw  string
+	ver  *ui.Signal[uint64]
+	over func() string
+}
+
 var (
 	baseTipsMu sync.Mutex
-	baseTips   = map[ui.Element]string{}
+	baseTips   = map[ui.Element]*baseTip{}
 )
 
-func recordBaseTip(b ui.Element, tip string) {
-	if tip == "" {
+func applyBaseTip[T ui.StringValue](b ui.Element, tip T) {
+	getTip, dynTip := stringReader(tip)
+	if !dynTip {
+		raw := getTip()
+		b.Tooltip(raw)
+		if raw == "" {
+			return
+		}
+		recordBaseTip(b, &baseTip{get: getTip, raw: raw})
 		return
 	}
+	bt := &baseTip{
+		get: getTip,
+		dyn: true,
+		ver: ui.NewSignal(uint64(0)).OwnedWrite(),
+	}
+	recordBaseTip(b, bt)
+	b.Tooltip(func() string {
+		_ = bt.ver.Get()
+		if bt.over != nil {
+			return bt.over()
+		}
+		return bt.get()
+	})
+}
+
+func recordBaseTip(b ui.Element, bt *baseTip) {
 	baseTipsMu.Lock()
-	baseTips[b] = tip
+	baseTips[b] = bt
 	baseTipsMu.Unlock()
 	ui.OnCleanup(func() {
 		baseTipsMu.Lock()
@@ -31,11 +65,16 @@ func recordBaseTip(b ui.Element, tip string) {
 	})
 }
 
-func baseTipOf(b ui.Element) string {
+func (bt *baseTip) override(fn func() string) {
+	bt.over = fn
+	bt.ver.Set(bt.ver.Peek() + 1)
+}
+
+func baseTipOf(b ui.Element) *baseTip {
 	baseTipsMu.Lock()
-	tip := baseTips[b]
+	bt := baseTips[b]
 	baseTipsMu.Unlock()
-	return tip
+	return bt
 }
 
 // SearchBox is a search field with a placeholder of its own; Escape
@@ -118,7 +157,7 @@ func IconPill[V BoolValue](ic *ui.SVG, label string, on V) ui.Element {
 		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 			// The weight stays as another comes in front, so no pill moves.
 			ui.Text(label).Style(
-				s.FontSize(TextSmall), s.FontWeight(500),
+				s.FontSize(ScaledFont(TextSmall)), s.FontWeight(500),
 				s.TextColor(func() s.Color {
 					if !isOn() {
 						return PaletteFor(c).Muted
@@ -138,20 +177,20 @@ func IconPill[V BoolValue](ic *ui.SVG, label string, on V) ui.Element {
 // A button whose label changes, as Run to Stop, changes in place: the
 // label and icon slide to the new ones, and the button eases to its new
 // width, rather than one button popping in for another.
-func ToolButton(ic *ui.SVG, label, tip string) ui.Element {
+func ToolButton[T ui.StringValue](ic *ui.SVG, label string, tip T) ui.Element {
 	return toolButton(ic, label, nil, tip, nil)
 }
 
 // LeadToolButton is the ToolButton of the toolbar's main action, as Run:
 // its icon in tint, its label a little heavier, the first the eye finds.
-func LeadToolButton(ic *ui.SVG, label, tip string, tint s.Color) ui.Element {
+func LeadToolButton[T ui.StringValue](ic *ui.SVG, label string, tip T, tint s.Color) ui.Element {
 	return toolButton(ic, label, nil, tip, &tint)
 }
 
 // TimedToolButton is LeadToolButton with how long its work has run since
 // since after its label, as a clock: Stop, of a run. The time is not part
 // of its name, which a screen reader would else hear change each second.
-func TimedToolButton(ic *ui.SVG, label, tip string, tint s.Color, since time.Time) ui.Element {
+func TimedToolButton[T ui.StringValue](ic *ui.SVG, label string, tip T, tint s.Color, since time.Time) ui.Element {
 	c := ui.Current()
 	elapsed := func() time.Duration { return max(0, c.Now().Sub(since)) }
 	ran := elapsed()
@@ -173,19 +212,19 @@ func TimedToolButton(ic *ui.SVG, label, tip string, tint s.Color, since time.Tim
 	return toolButton(ic, label, note, tip, &tint)
 }
 
-func toolButton(ic *ui.SVG, label string, note *ui.Signal[string], tip string, tint *s.Color) ui.Element {
-	b := ui.Button("").Label(label).Tooltip(tip).Style(ui.Animate(morph))
-	recordBaseTip(b, tip)
+func toolButton[T ui.StringValue](ic *ui.SVG, label string, note *ui.Signal[string], tip T, tint *s.Color) ui.Element {
+	b := ui.Button("").Label(label).Style(ui.Animate(morph))
+	applyBaseTip(b, tip)
 	b.Children(func() {
 		ui.Row().Style(s.Gap(5)).Children(func() {
 			icon := ui.Icon(ic).Style(s.FontSize(IconMedium)).ContentTransition(ui.ContentTransition{})
-			txt := ui.Text(label).Style(s.FontSize(TextBody)).ContentTransition(ui.ContentTransition{})
+			txt := ui.Text(label).ContentTransition(ui.ContentTransition{})
 			if tint != nil {
 				icon.Style(s.TextColor(*tint))
 				txt.Style(s.FontWeight(600))
 			}
 			if note != nil {
-				ui.Text(note).Style(s.FontSize(TextSmall), s.FontFeatures("tnum"), s.TextColor(MutedColor()))
+				ui.Text(note).Style(s.FontSize(ScaledFont(TextSmall)), s.FontFeatures("tnum"), s.TextColor(MutedColor()))
 			}
 		})
 	})
@@ -277,14 +316,14 @@ func ToggleIconButton[V BoolValue](ic *ui.SVG, label string, on V) ui.Element {
 
 // ToggleIconButtonTip is ToggleIconButton whose tooltip says tip, where
 // label names it for assistive technology, as an action said in full.
-func ToggleIconButtonTip[V BoolValue](ic *ui.SVG, label, tip string, on V) ui.Element {
+func ToggleIconButtonTip[T ui.StringValue, V BoolValue](ic *ui.SVG, label string, tip T, on V) ui.Element {
 	return iconButton(ic, label, tip, on)
 }
 
-func iconButton[V BoolValue](ic *ui.SVG, label, tip string, on V) ui.Element {
+func iconButton[T ui.StringValue, V BoolValue](ic *ui.SVG, label string, tip T, on V) ui.Element {
 	c := ui.Current()
 	isOn := readBool(on)
-	b := ui.ButtonBase().Label(label).Tooltip(tip).Style(
+	b := ui.ButtonBase().Label(label).Style(
 		s.Padding(4), s.Radius(RadiusMedium),
 		s.Dynamic(func() s.Attr {
 			if isOn() {
@@ -293,7 +332,7 @@ func iconButton[V BoolValue](ic *ui.SVG, label, tip string, on V) ui.Element {
 			return s.Of(s.TextColor(PaletteFor(c).Muted), s.Hover(s.Background(PaletteFor(c).Hover), s.TextColor(s.Palette.Text)))
 		}),
 	)
-	recordBaseTip(b, tip)
+	applyBaseTip(b, tip)
 	b.Children(func() {
 		ui.Icon(ic).Style(s.FontSize(IconMedium))
 	})
@@ -311,7 +350,9 @@ func StatusButton[V ui.StringValue](label V) ui.Element {
 		ui.Animate(morph),
 		hoverBg(),
 	)
-	b.Children(func() { ui.Text(label).Style(s.FontSize(TextSmall)).ContentTransition(ui.ContentTransition{}) })
+	b.Children(func() {
+		ui.Text(label).Style(s.FontSize(ScaledFont(TextSmall))).ContentTransition(ui.ContentTransition{})
+	})
 	return b
 }
 
@@ -327,7 +368,7 @@ func StatusPrimaryButton[V ui.StringValue](label V) ui.Element {
 		s.Hover(s.Background(s.Palette.AccentHover), s.BorderColor(s.Palette.AccentHover)),
 	)
 	b.Children(func() {
-		ui.Text(label).Style(s.FontSize(TextSmall), s.FontWeight(500), s.TextColor(s.Palette.AccentText))
+		ui.Text(label).Style(s.FontSize(ScaledFont(TextSmall)), s.FontWeight(500), s.TextColor(s.Palette.AccentText))
 	})
 	return b
 }
@@ -358,7 +399,13 @@ func DangerButton[V ui.StringValue](label string, why V) ui.Element {
 // (AccessDisabled, aria-disabled); it dims as Disabled does. b still
 // delivers clicks, which OnClick or the caller ignores while why is not "".
 func Unavailable[V ui.StringValue](b ui.Element, why V) ui.Element {
-	return UnavailableTip(b, baseTipOf(b), why)
+	getWhy, dynWhy := stringReader(why)
+	bt := baseTipOf(b)
+	getTip := func() string { return "" }
+	if bt != nil {
+		getTip = bt.get
+	}
+	return unavailableTip(b, bt, getTip, false, true, getWhy, dynWhy)
 }
 
 // UnavailableTip is Unavailable with an explicit fallback tooltip shown while
@@ -366,13 +413,33 @@ func Unavailable[V ui.StringValue](b ui.Element, why V) ui.Element {
 func UnavailableTip[T, W ui.StringValue](b ui.Element, tip T, why W) ui.Element {
 	getTip, dynTip := stringReader(tip)
 	getWhy, dynWhy := stringReader(why)
+	return unavailableTip(b, baseTipOf(b), getTip, dynTip, false, getWhy, dynWhy)
+}
+
+func unavailableTip(b ui.Element, bt *baseTip, getTip func() string, dynTip, fromBase bool, getWhy func() string, dynWhy bool) ui.Element {
+	setTip := func(fn func() string) {
+		if bt != nil && bt.dyn {
+			bt.override(fn)
+			return
+		}
+		b.Tooltip(fn)
+	}
 	if !dynWhy {
 		if w := getWhy(); w != "" {
-			b.AccessDisabled(true).Style(ui.LiveOpacity(0.5)).Tooltip(w)
-		} else if dynTip {
-			b.Tooltip(getTip)
-		} else if t := getTip(); t != "" && t != baseTipOf(b) {
-			b.Tooltip(t)
+			b.AccessDisabled(true).Style(ui.LiveOpacity(0.5))
+			if bt != nil && bt.dyn {
+				bt.override(func() string { return w })
+			} else {
+				b.Tooltip(w)
+			}
+		} else if !fromBase {
+			if dynTip {
+				setTip(getTip)
+			} else if t := getTip(); t != "" && bt != nil && bt.dyn {
+				bt.override(func() string { return t })
+			} else if t != "" && (bt == nil || t != bt.raw) {
+				b.Tooltip(t)
+			}
 		}
 		return b
 	}
@@ -382,13 +449,13 @@ func UnavailableTip[T, W ui.StringValue](b ui.Element, tip T, why W) ui.Element 
 				return 0.5
 			}
 			return 1
-		})).
-		Tooltip(func() string {
-			if w := getWhy(); w != "" {
-				return w
-			}
-			return getTip()
-		})
+		}))
+	setTip(func() string {
+		if w := getWhy(); w != "" {
+			return w
+		}
+		return getTip()
+	})
 	return b
 }
 
@@ -419,13 +486,19 @@ func WhyNot(err error) string {
 // OnClick marks b unavailable while why is non-empty (as Unavailable does)
 // and runs fn when b is clicked while available.
 func OnClick[V ui.StringValue](b ui.Element, why V, fn func()) ui.Element {
-	return OnClickTip(b, baseTipOf(b), why, fn)
+	getWhy, _ := stringReader(why)
+	Unavailable(b, why)
+	return guardClick(b, getWhy, fn)
 }
 
 // OnClickTip is OnClick with an explicit fallback tooltip shown while why is "".
 func OnClickTip[T, W ui.StringValue](b ui.Element, tip T, why W, fn func()) ui.Element {
 	getWhy, _ := stringReader(why)
 	UnavailableTip(b, tip, why)
+	return guardClick(b, getWhy, fn)
+}
+
+func guardClick(b ui.Element, getWhy func() string, fn func()) ui.Element {
 	return b.OnClick(func() {
 		if ui.Untrack(getWhy) != "" {
 			return
@@ -486,7 +559,7 @@ func DialogFooter(open *ui.Signal[bool], action string, onConfirm func()) {
 // Keycap shows a shortcut as the keys it is pressed with, as a key's cap.
 func Keycap(keys string) ui.Element {
 	return ui.Text(KeyLabel(keys)).Style(
-		s.Font(MonoFont), s.FontSize(TextMeta), s.TextColor(MutedColor()),
+		s.Font(MonoFont), s.FontSize(ScaledFont(TextMeta)), s.TextColor(MutedColor()),
 		s.SingleLine(true), s.NoShrink(true),
 		s.Padding(1, 5), s.Radius(RadiusSmall),
 		s.Background(HoverColor()), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
@@ -498,7 +571,7 @@ func Keycap(keys string) ui.Element {
 // line under it, so that every view's bar is as tall and reads alike.
 // Titles and notes in it take its size unless they set their own.
 func Bar(label string, fn func()) ui.Element {
-	return ui.Toolbar(fn).Label(label).Style(s.Padding(PadToolbarY, PadToolbarX), s.FontSize(TextBody), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0))
+	return ui.Toolbar(fn).Label(label).Style(s.Padding(PadToolbarY, PadToolbarX), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0))
 }
 
 // BarTitle is the start of a Bar: what the view shows, its icon, name and

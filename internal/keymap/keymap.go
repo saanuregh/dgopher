@@ -372,6 +372,15 @@ func First(id string) string {
 	return ""
 }
 
+// FirstFn returns a reactive getter for id's first key label that updates when
+// the active keymap reloads.
+func FirstFn(id string) func() string {
+	return func() string {
+		Version()
+		return First(id)
+	}
+}
+
 // Hint is a tooltip or a label with an action's first key after it, as
 // "Format SQL (⌘⇧F)"; the text alone for an action without keys.
 func Hint(text, id string) string {
@@ -379,6 +388,28 @@ func Hint(text, id string) string {
 		return text + " (" + k + ")"
 	}
 	return text
+}
+
+// HintFn returns a reactive getter for Hint(text, id) that updates when the
+// active keymap reloads.
+func HintFn(text, id string) func() string {
+	return func() string {
+		Version()
+		return Hint(text, id)
+	}
+}
+
+// HintDynamic returns a reactive getter for Hint(text(), id) that updates when
+// either text or the active keymap changes.
+func HintDynamic(text func() string, id string) func() string {
+	return func() string {
+		Version()
+		var s string
+		if text != nil {
+			s = text()
+		}
+		return Hint(s, id)
+	}
 }
 
 // sameBindings reports whether two lists hold the same keys, in any

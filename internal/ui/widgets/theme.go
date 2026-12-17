@@ -5,6 +5,7 @@ package widgets
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
@@ -16,7 +17,7 @@ import (
 
 // Palette is the colors the app adds to the theme's. Text in them reads
 // at 4.5 to 1 on what it is drawn on, line numbers at 3 to 1, which
-// TestBuiltInThemesMeetContrast holds them to.
+// TestThemeContrast holds them to.
 type Palette struct {
 	Sidebar  s.Color
 	EditorBg s.Color
@@ -42,12 +43,12 @@ var lightPalette = Palette{
 	LineNumber:       s.Hex("#948e8a"),
 	GridHeader:       s.Hex("#f5f5f4"),
 	GridLine:         s.RGBA(0, 0, 0, 0.07),
-	CellSelected:     s.RGBA(37, 99, 235, 0.16),
+	CellSelected:     s.RGBA(29, 78, 216, 0.16),
 	Null:             s.Hex("#736c67"),
 	Modified:         s.RGBA(234, 179, 8, 0.25),
 	Inserted:         s.RGBA(34, 197, 94, 0.18),
 	Deleted:          s.RGBA(239, 68, 68, 0.16),
-	Muted:            s.Hex("#6f6863"),
+	Muted:            s.Hex("#615b56"),
 	Hover:            s.RGBA(0, 0, 0, 0.05),
 	Syntax: map[sqltext.Kind]s.Color{
 		sqltext.Keyword:     s.Hex("#7c3aed"),
@@ -86,18 +87,44 @@ var darkPalette = Palette{
 	},
 }
 
-// PaletteFor is the palette of c's current theme: the active custom theme's,
-// else c's light or dark palette. Capture c := ui.Current() when building a
-// view and call PaletteFor(c) inside style or text bindings, which may re-run
-// when a signal changes outside a window handler.
-func PaletteFor(c *ui.Context) *Palette {
-	if lk := activeLook.Get(); lk != nil {
-		return &lk.pal
-	}
-	if c.Theme().Dark {
+var (
+	lightPaletteHC = highContrastPalette(lightPalette, s.Hex("#1c1917"))
+	darkPaletteHC  = highContrastPalette(darkPalette, s.Hex("#f5f5f4"))
+)
+
+// highContrastPalette boosts low-emphasis palette colors 40% toward text,
+// matching MyGo's Theme.WithPreferences HighContrast adjustment.
+func highContrastPalette(pal Palette, text s.Color) Palette {
+	pal.Muted = pal.Muted.Mix(text, 0.4)
+	pal.Null = pal.Null.Mix(text, 0.4)
+	pal.LineNumber = pal.LineNumber.Mix(text, 0.4)
+	return pal
+}
+
+func basePalette(dark, hc bool) *Palette {
+	if dark {
+		if hc {
+			return &darkPaletteHC
+		}
 		return &darkPalette
 	}
+	if hc {
+		return &lightPaletteHC
+	}
 	return &lightPalette
+}
+
+// PaletteFor is the palette of c's current theme: the active custom theme's,
+// else c's light or dark palette, boosted when HighContrast is active.
+// Capture c := ui.Current() when building a view and call PaletteFor(c)
+// inside style or text bindings, which may re-run when a signal changes
+// outside a window handler.
+func PaletteFor(c *ui.Context) *Palette {
+	hc := c.Preferences().HighContrast
+	if lk := activeLook.Get(); lk != nil {
+		return lk.palette(hc)
+	}
+	return basePalette(c.Theme().Dark, hc)
 }
 
 // PaletteOf is PaletteFor(ui.Current()): the palette of the current theme.
@@ -109,24 +136,23 @@ func PaletteOf() *Palette {
 }
 
 // PaletteIn returns the active palette during a Draw callback without
-// subscribing, using p.Theme() to follow the painted theme.
+// subscribing, using p.Theme() and p.Preferences() to follow the painted theme.
 func PaletteIn(p *ui.Painter) *Palette {
+	hc := p.Preferences().HighContrast
 	if lk := activeLook.Peek(); lk != nil {
-		return &lk.pal
+		return lk.palette(hc)
 	}
-	if p.Theme().Dark {
-		return &darkPalette
-	}
-	return &lightPalette
+	return basePalette(p.Theme().Dark, hc)
 }
 
 // MutedColor, HoverColor, SidebarColor and EditorBgColor return reactive
-// palette color getters bound to the current window context, suitable for
-// passing to style attributes such as s.TextColor(widgets.MutedColor()) or
-// s.Background(widgets.SidebarColor()).
+// color getters bound to the current window context, suitable for passing to
+// style attributes such as s.TextColor(widgets.MutedColor()) or
+// s.Background(widgets.SidebarColor()). MutedColor reads Theme().TextMuted so
+// it tracks HighContrast and ui.Themed scopes.
 func MutedColor() func() s.Color {
 	c := ui.Current()
-	return func() s.Color { return PaletteFor(c).Muted }
+	return func() s.Color { return c.Theme().TextMuted }
 }
 func HoverColor() func() s.Color {
 	c := ui.Current()
@@ -315,14 +341,27 @@ func LabelFill(col s.Color) s.Color {
 // a light one until it reads as WCAG AA asks (4.5:1), as LabelFill is
 // for a fill under white text: production's name stays red, and legible.
 func LabelInk(col, bg s.Color) s.Color {
+	if contrast(col, bg) >= 4.5 {
+		return col
+	}
 	toward := s.RGB(0, 0, 0)
-	if luminance(bg) < 0.5 {
+	if contrast(s.RGB(255, 255, 255), bg) > contrast(toward, bg) {
 		toward = s.RGB(255, 255, 255)
 	}
-	for i := 0; i < 20 && contrast(col, bg) < 4.5; i++ {
-		col = col.Mix(toward, 0.08)
+	return mixForContrast(col, toward, bg, 4.55)
+}
+
+func mixForContrast(col, toward, against s.Color, target float64) s.Color {
+	lo, hi := float32(0), float32(1)
+	for range 12 {
+		mid := (lo + hi) / 2
+		if contrast(col.Mix(toward, mid), against) >= target {
+			hi = mid
+		} else {
+			lo = mid
+		}
 	}
-	return col
+	return col.Mix(toward, hi)
 }
 
 // EnvironmentLabel is the fill and ink of a label in an environment's
@@ -359,9 +398,27 @@ func luminance(col s.Color) float64 {
 // EngineColor tints an engine's icon.
 func EngineColor(e db.Engine) s.Color { return s.Hex(e.ColorHex()) }
 
-// MonoFont is the family of the editor's and the grids' text: the user's,
-// or the system's monospaced one.
-var MonoFont = DefaultMonoFont
+var monoFont = ui.NewSignal(DefaultMonoFont)
+
+// MonoFont returns the reactive monospaced font family of the editor and grids:
+// the user's choice, or DefaultMonoFont. Pass widgets.MonoFont directly to
+// style.Font so elements update when EditorFontFamily changes.
+func MonoFont() string { return monoFont.Get() }
+
+// MonoFontPeek returns the current monospaced font family without subscribing.
+func MonoFontPeek() string { return monoFont.Peek() }
+
+// SetMonoFont sets the monospaced font family, falling back to DefaultMonoFont
+// when family is empty or whitespace.
+func SetMonoFont(family string) {
+	family = strings.TrimSpace(family)
+	if family == "" {
+		family = DefaultMonoFont
+	}
+	if monoFont.Peek() != family {
+		monoFont.Set(family)
+	}
+}
 
 // DefaultMonoFont is the system's monospaced family.
 const DefaultMonoFont = "monospace"

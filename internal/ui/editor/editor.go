@@ -260,11 +260,12 @@ func (e *Editor) Focus() {
 
 // SetFontSize updates the editor's font size and family and refreshes its view.
 func (e *Editor) SetFontSize(size float32) {
-	if size == e.fontSize && e.State.Font.Size == size && e.State.Font.Family == widgets.MonoFont {
+	mono := widgets.MonoFontPeek()
+	if size == e.fontSize && e.State.Font.Size == size && e.State.Font.Family == mono {
 		return
 	}
 	e.fontSize = size
-	e.State.Font = code.Font{Family: widgets.MonoFont, Size: size}
+	e.State.Font = code.Font{Family: mono, Size: size}
 	e.bumpRev()
 	e.State.Refresh()
 }
@@ -302,7 +303,7 @@ func (e *Editor) syncBands() {
 func (e *Editor) syncOptions(syncVim bool) {
 	st := &e.State
 	buf := e.buffer()
-	st.Font = code.Font{Family: widgets.MonoFont, Size: e.fontSize}
+	st.Font = code.Font{Family: widgets.MonoFontPeek(), Size: e.fontSize}
 	st.LineHeight = LineHeight
 	if st.Label == "" {
 		st.Label = "SQL editor"

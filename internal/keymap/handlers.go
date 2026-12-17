@@ -36,15 +36,14 @@ func (w *Window) attachElementKey(el ui.Element) {
 	if !el.Valid() {
 		return
 	}
-	if w.elKeys[el] == 0 {
-		el.OnKey(func(k ui.KeyEvent) bool {
-			return w.handleElementKey(el, k)
-		})
-	}
-	w.elKeys[el]++
+	st := w.ensureHandlerHook(el)
+	st.handlers++
 	ui.OnCleanup(func() {
-		if w.elKeys[el]--; w.elKeys[el] <= 0 {
-			delete(w.elKeys, el)
+		if st.handlers > 0 {
+			st.handlers--
+		}
+		if !el.Valid() {
+			delete(w.elState, el)
 		}
 	})
 }
@@ -132,10 +131,7 @@ func OnElementWhen(el ui.Element, id string, when func() bool, fn func()) {
 	registerHandler(&handlerReg{id: id, el: el, when: when, fn: func(Binding) { fn() }})
 }
 
-func (w *Window) handleElementKey(el ui.Element, k ui.KeyEvent) bool {
-	if w.HandleSecond(k) {
-		return true
-	}
+func (w *Window) handleElementKeyOnly(el ui.Element, k ui.KeyEvent) bool {
 	if k.Key == ui.KeyUnknown {
 		return false
 	}

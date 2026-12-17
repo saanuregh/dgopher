@@ -30,17 +30,18 @@ import (
 // toasts, confirmations and audit records are kept to check. Connections
 // open as the app opens them, without its prompts.
 type FakeHost struct {
-	tb        host.TB
-	settings  settings.Settings
-	layout    *widgets.Layout
-	Project   *project.Project
-	Conns     []*connection.Conn
-	Tabs      []widgets.Tab
-	active    int
-	activeTab *ui.Signal[widgets.Tab]
-	focusWant *ui.Signal[host.FocusReq]
-	focusSeq  uint64
-	connVer   map[*connection.Conn]*ui.Signal[uint64]
+	tb          host.TB
+	settings    settings.Settings
+	settingsVer *ui.Signal[uint64]
+	layout      *widgets.Layout
+	Project     *project.Project
+	Conns       []*connection.Conn
+	Tabs        []widgets.Tab
+	active      int
+	activeTab   *ui.Signal[widgets.Tab]
+	focusWant   *ui.Signal[host.FocusReq]
+	focusSeq    uint64
+	connVer     map[*connection.Conn]*ui.Signal[uint64]
 	// Zoomed is the steps the window would have zoomed by (ZoomPinch/ZoomScroll).
 	Zoomed    int
 	zoomSteps widgets.ZoomSteps
@@ -103,14 +104,15 @@ func NewFakeHost(t host.TB) *FakeHost {
 		t.Fatal(err)
 	}
 	h := &FakeHost{
-		tb:         t,
-		settings:   settings.Default(),
-		layout:     widgets.NewLayout(widgets.DefaultLayout()),
-		Project:    p,
-		activeTab:  ui.NewSignal[widgets.Tab](nil),
-		focusWant:  ui.NewSignal(host.FocusReq{}),
-		connVer:    map[*connection.Conn]*ui.Signal[uint64]{},
-		confirmSig: ui.NewSignal[*widgets.ConfirmRequest](nil),
+		tb:          t,
+		settings:    settings.Default(),
+		settingsVer: ui.NewSignal[uint64](0),
+		layout:      widgets.NewLayout(widgets.DefaultLayout()),
+		Project:     p,
+		activeTab:   ui.NewSignal[widgets.Tab](nil),
+		focusWant:   ui.NewSignal(host.FocusReq{}),
+		connVer:     map[*connection.Conn]*ui.Signal[uint64]{},
+		confirmSig:  ui.NewSignal[*widgets.ConfirmRequest](nil),
 	}
 	// As the app quits: the work going on and what it posts first, as it
 	// may hand a tab its session, then the tabs, as their sessions hold a
@@ -324,7 +326,14 @@ func (h *FakeHost) Settings() *settings.Settings { return &h.settings }
 
 func (h *FakeHost) Layout() *widgets.Layout { return h.layout }
 
-func (h *FakeHost) SaveSettings() {}
+func (h *FakeHost) SaveSettings() { h.NotifySettingsChanged() }
+
+func (h *FakeHost) TrackSettings() uint64 { return h.settingsVer.Get() }
+
+// NotifySettingsChanged wakes reactive TrackSettings subscribers.
+func (h *FakeHost) NotifySettingsChanged() {
+	h.settingsVer.Set(h.settingsVer.Peek() + 1)
+}
 
 // ZoomPinch counts the steps the pinch gesture zooms by, in Zoomed.
 func (h *FakeHost) ZoomPinch(ev ui.Pinch) {

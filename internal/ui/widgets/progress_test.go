@@ -94,3 +94,107 @@ func TestDismissButton(t *testing.T) {
 		t.Fatalf("with no stop: %v, closed %d", err, closed)
 	}
 }
+
+func TestDelayedSpinnerAndLastedBool(t *testing.T) {
+	mounted := ui.NewSignal(true)
+	active := ui.NewSignal(false)
+	var shown *ui.Signal[bool]
+
+	tt := testutil.NewTester(t, func() {
+		ui.Row().Style(s.Gap(10)).Children(func() {
+			ui.Show(mounted.Get, func() {
+				shown = widgets.LastedBool(active)
+				widgets.DelayedSpinner(active, "Fetching rows", widgets.IconSmall)
+			})
+			ui.Text("after")
+		})
+	}, 300, 100)
+
+	tt.Frame()
+	afterHidden, ok := tt.Find("after")
+	if !ok {
+		t.Fatal("after text not found")
+	}
+	if shown.Peek() {
+		t.Fatal("LastedBool true while inactive")
+	}
+	if _, found := tt.AccessByRole(ui.RoleProgress, "Fetching rows"); found {
+		t.Fatal("DelayedSpinner mounted while inactive")
+	}
+
+	// Activate and advance less than ShowAfter: still hidden, no phantom gap.
+	active.Set(true)
+	tt.Frame()
+	tt.Advance(widgets.ShowAfter - 50*time.Millisecond)
+	tt.Frame()
+	if shown.Peek() {
+		t.Fatal("LastedBool true before ShowAfter")
+	}
+	if _, found := tt.AccessByRole(ui.RoleProgress, "Fetching rows"); found {
+		t.Fatal("DelayedSpinner visible before ShowAfter")
+	}
+	if afterStillHidden, _ := tt.Find("after"); afterStillHidden.X != afterHidden.X {
+		t.Fatalf("hidden DelayedSpinner shifted sibling: X=%v, want %v", afterStillHidden.X, afterHidden.X)
+	}
+
+	// Reset before ShowAfter cancels timer: advancing past original deadline stays false.
+	active.Set(false)
+	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+	if shown.Peek() {
+		t.Fatal("LastedBool fired after active cleared before ShowAfter")
+	}
+
+	// Activate and hold for full ShowAfter -> visible with requested IconSmall size.
+	active.Set(true)
+	tt.Frame()
+	tt.Advance(widgets.ShowAfter)
+	tt.Frame()
+	if !shown.Peek() {
+		t.Fatal("LastedBool false after ShowAfter")
+	}
+	sp, found := tt.AccessByRole(ui.RoleProgress, "Fetching rows")
+	if !found {
+		t.Fatal("DelayedSpinner not visible after ShowAfter")
+	}
+	if sp.Bounds.W != widgets.IconSmall || sp.Bounds.H != widgets.IconSmall {
+		t.Fatalf("Spinner bounds = (%v, %v), want (%v, %v)", sp.Bounds.W, sp.Bounds.H, widgets.IconSmall, widgets.IconSmall)
+	}
+
+	// Resets immediately when active turns false.
+	active.Set(false)
+	tt.Frame()
+	if shown.Peek() {
+		t.Fatal("LastedBool did not reset immediately on false")
+	}
+	if _, found := tt.AccessByRole(ui.RoleProgress, "Fetching rows"); found {
+		t.Fatal("DelayedSpinner remained mounted after active turned false")
+	}
+
+	// Timer cleanup on unmount: start a pending timer, unmount before ShowAfter,
+	// verify pending timers return to zero.
+	active.Set(true)
+	tt.Frame()
+	if tt.Timers() == 0 {
+		t.Fatal("expected pending timer while active before ShowAfter")
+	}
+	mounted.Set(false)
+	tt.Frame()
+	if got := tt.Timers(); got != 0 {
+		t.Fatalf("unmounted LastedBool/DelayedSpinner leaked %d timers", got)
+	}
+
+	// Spinner with empty label falls back to "Loading" and allows Style override.
+	tt2 := testutil.NewTester(t, func() {
+		widgets.Spinner("", widgets.IconLarge).Style(s.TextColor(s.Palette.Accent))
+	}, 100, 100)
+	tt2.Frame()
+	def, found := tt2.AccessByRole(ui.RoleProgress, "Loading")
+	if !found {
+		t.Fatal("Spinner with empty label did not default to Loading")
+	}
+	if def.Bounds.W != widgets.IconLarge || def.Bounds.H != widgets.IconLarge {
+		t.Fatalf("Spinner(IconLarge) bounds = (%v, %v), want (%v, %v)", def.Bounds.W, def.Bounds.H, widgets.IconLarge, widgets.IconLarge)
+	}
+}

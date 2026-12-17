@@ -34,6 +34,14 @@ type scopeMount struct {
 	scope Scope
 }
 
+type elKeyState struct {
+	handlerHooked   bool
+	interceptHooked bool
+	intercepts      int
+	handlers        int
+	scopes          map[Scope]int // key present = listener attached; value = active mount count
+}
+
 // Window holds a window's retained keymap dispatch state: pending two-chord
 // sequence, timeout timer, mounted scope containers, and registered handlers.
 type Window struct {
@@ -45,8 +53,8 @@ type Window struct {
 	cancelTimer func()
 	scopes      []*scopeMount
 	handlers    []*handlerReg
-	intercepted map[ui.Element]int
-	elKeys      map[ui.Element]int
+	elState     map[ui.Element]*elKeyState
+	sweepAt     int
 }
 
 var (
@@ -71,10 +79,9 @@ func getOrCreateWindow(c *ui.Context) (*Window, bool) {
 		return w, false
 	}
 	w := &Window{
-		ctx:         c,
-		pending:     ui.NewSignal(Chord{}),
-		intercepted: map[ui.Element]int{},
-		elKeys:      map[ui.Element]int{},
+		ctx:     c,
+		pending: ui.NewSignal(Chord{}),
+		elState: map[ui.Element]*elKeyState{},
 	}
 	byCtx[c] = w
 	return w, true
@@ -268,6 +275,66 @@ func PendingIn(ctx *ui.Context) string {
 	return ch.Label()
 }
 
+func (w *Window) elementState(el ui.Element) *elKeyState {
+	if w.elState == nil {
+		w.elState = map[ui.Element]*elKeyState{}
+	}
+	if w.sweepAt == 0 {
+		w.sweepAt = 64
+	}
+	if len(w.elState) > w.sweepAt {
+		for k := range w.elState {
+			if !k.Valid() {
+				delete(w.elState, k)
+			}
+		}
+		w.sweepAt = max(64, len(w.elState)*2)
+	}
+	st := w.elState[el]
+	if st == nil {
+		st = &elKeyState{}
+		w.elState[el] = st
+	}
+	return st
+}
+
+func (w *Window) ensureHandlerHook(el ui.Element) *elKeyState {
+	st := w.elementState(el)
+	if !st.handlerHooked {
+		st.handlerHooked = true
+		el.OnKey(func(k ui.KeyEvent) bool {
+			if st.handlers <= 0 {
+				return false
+			}
+			if w.HandleSecond(k) {
+				return true
+			}
+			return w.handleElementKeyOnly(el, k)
+		})
+	}
+	return st
+}
+
+func (w *Window) ensureScopeHook(el ui.Element, scope Scope) *elKeyState {
+	st := w.elementState(el)
+	if st.scopes == nil {
+		st.scopes = map[Scope]int{}
+	}
+	if _, attached := st.scopes[scope]; !attached {
+		st.scopes[scope] = 0
+		el.OnKey(func(k ui.KeyEvent) bool {
+			if st.scopes[scope] <= 0 {
+				return false
+			}
+			if w.HandleSecond(k) {
+				return true
+			}
+			return w.handleScopeKeyOnly(scope, k)
+		})
+	}
+	return st
+}
+
 // InterceptPending attaches a prepended key listener to el so that while a
 // two-chord sequence is waiting, Escape cancels it and any matching second
 // chord runs before el's own key handler.
@@ -275,13 +342,23 @@ func (w *Window) InterceptPending(el ui.Element) {
 	if !el.Valid() {
 		return
 	}
-	if w.intercepted[el] == 0 {
-		el.OnKey(w.HandleSecond)
+	st := w.elementState(el)
+	if !st.interceptHooked {
+		st.interceptHooked = true
+		el.OnKey(func(k ui.KeyEvent) bool {
+			if st.intercepts <= 0 {
+				return false
+			}
+			return w.HandleSecond(k)
+		})
 	}
-	w.intercepted[el]++
+	st.intercepts++
 	ui.OnCleanup(func() {
-		if w.intercepted[el]--; w.intercepted[el] <= 0 {
-			delete(w.intercepted, el)
+		if st.intercepts > 0 {
+			st.intercepts--
+		}
+		if !el.Valid() {
+			delete(w.elState, el)
 		}
 	})
 }
@@ -349,11 +426,16 @@ func (w *Window) ScopeElement(el ui.Element, scope Scope) {
 	}
 	sm := &scopeMount{el: el, scope: scope}
 	w.scopes = append(w.scopes, sm)
+	st := w.ensureScopeHook(el, scope)
+	st.scopes[scope]++
 	ui.OnCleanup(func() {
 		w.removeScope(sm)
-	})
-	el.OnKey(func(k ui.KeyEvent) bool {
-		return w.handleScopeKey(scope, k)
+		if st.scopes[scope] > 0 {
+			st.scopes[scope]--
+		}
+		if !el.Valid() {
+			delete(w.elState, el)
+		}
 	})
 	if scope == Dialog && w.waitingPeek() {
 		w.ctx.Post(w.ClearPending)
@@ -371,10 +453,7 @@ func (w *Window) removeScope(sm *scopeMount) {
 	}
 }
 
-func (w *Window) handleScopeKey(scope Scope, k ui.KeyEvent) bool {
-	if w.HandleSecond(k) {
-		return true
-	}
+func (w *Window) handleScopeKeyOnly(scope Scope, k ui.KeyEvent) bool {
 	if k.Key == ui.KeyUnknown {
 		return false
 	}

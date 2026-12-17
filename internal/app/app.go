@@ -310,7 +310,7 @@ func (a *App) SaveSettings() {
 		log.Println("settings:", err)
 	}
 	if a.activeWakeCtx() != nil {
-		a.syncTabsSettings()
+		a.notifySettingsChanged()
 	}
 }
 

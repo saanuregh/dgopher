@@ -1,23 +1,118 @@
 package widgets
 
 import (
-	"regexp"
+	"fmt"
+	"go/ast"
 	"strings"
 	"testing"
-
-	"dgopher/internal/testutil/sourcetree"
 )
 
 // A tinted fill takes its strength by name (tints.go): a notice reads as
 // strongly in one view as in another. Stronger fills, as a chart's or a
-// plan's bars, are drawings, not tints.
+// plan's bars, are drawings, not tints. Raw colors and shadows outside
+// ui/widgets/ are ratcheted so new call sites use theme tokens and shadow
+// presets.
 func TestTintsAreNamed(t *testing.T) {
-	raw := regexp.MustCompile(`Background\((?:func\(\)[^{]*\{[^}]*)?[^()]*(Danger|Warning|Success|Accent|col)\.Alpha\(0\.[0-2][0-9]*\)\)`)
-	sourcetree.Lines(t, func(rel string, n int, line string) {
-		if rel != "ui/widgets/tints.go" && raw.MatchString(line) {
-			t.Errorf("%s:%d: a tint's strength as a number: %s", rel, n, strings.TrimSpace(line))
+	tree := parsedInternal(t)
+
+	t.Run("AlphaTints", func(t *testing.T) {
+		got, details := checkAlphaTints(tree)
+		want := map[string]int{
+			"app/titlebar.go":    1,
+			"ui/widgets/card.go": 2,
 		}
+		checkRatchet(t, "AlphaTints", got, want, details)
 	})
+
+	t.Run("RawColorsAndShadows", func(t *testing.T) {
+		got, details := checkRawColorsAndShadows(tree)
+		want := map[string]int{
+			"app/connform_route.go":     1,
+			"app/connform_sections.go":  4,
+			"app/startpage.go":          3,
+			"app/statusbar.go":          1,
+			"app/titlebar.go":           2,
+			"app/tour.go":               2,
+			"ui/chart/chart_view.go":    2,
+			"ui/chart/chart_xy.go":      1,
+			"ui/chat/input.go":          2,
+			"ui/dashboard/panelview.go": 2,
+			"ui/dataview/gridlayout.go": 1,
+			"ui/er/canvas.go":           4,
+			"ui/er/er.go":               2,
+			"ui/er/export.go":           1,
+		}
+		checkRatchet(t, "RawColorsAndShadows", got, want, details)
+	})
+}
+
+func checkAlphaTints(tree *parsedTree) (map[string]int, map[string][]string) {
+	got := map[string]int{}
+	details := map[string][]string{}
+	for _, pf := range tree.files {
+		if pf.rel == "ui/widgets/tints.go" || pf.rel == "ui/widgets/theme.go" {
+			continue
+		}
+		ast.Inspect(pf.file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) == 0 {
+				return true
+			}
+			if _, ok := isPkgCall(pf, call, pkgStyle, "Background"); !ok {
+				return true
+			}
+			for _, arg := range call.Args {
+				ast.Inspect(arg, func(inner ast.Node) bool {
+					ac, ok := inner.(*ast.CallExpr)
+					if !ok || len(ac.Args) != 1 {
+						return true
+					}
+					sel, ok := ac.Fun.(*ast.SelectorExpr)
+					if !ok || sel.Sel.Name != "Alpha" {
+						return true
+					}
+					if v, ok := isNumericLit(ac.Args[0]); ok && v > 0 && v <= 0.25 {
+						recordViolation(got, details, tree.fset, pf.rel, ac.Pos(), fmt.Sprintf("style.Background uses raw .Alpha(%g); use widgets.Tint*", v))
+					}
+					return true
+				})
+			}
+			return true
+		})
+	}
+	return got, details
+}
+
+func checkRawColorsAndShadows(tree *parsedTree) (map[string]int, map[string][]string) {
+	got := map[string]int{}
+	details := map[string][]string{}
+	for _, pf := range tree.files {
+		if strings.HasPrefix(pf.rel, "ui/widgets/") {
+			continue
+		}
+		ast.Inspect(pf.file, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.CallExpr:
+				if fn, ok := isPkgCall(pf, x, pkgStyle, "Hex", "RGB", "RGBA"); ok {
+					recordViolation(got, details, tree.fset, pf.rel, x.Pos(), fmt.Sprintf("raw color via style.%s", fn))
+				}
+			case *ast.CompositeLit:
+				if name, ok := isPkgIdent(pf, x.Type, pkgStyle); ok && name == "BoxShadow" && len(x.Elts) > 0 {
+					recordViolation(got, details, tree.fset, pf.rel, x.Pos(), "raw style.BoxShadow literal; use widgets.Shadow*")
+				} else if at, ok := x.Type.(*ast.ArrayType); ok {
+					if name, ok := isPkgIdent(pf, at.Elt, pkgStyle); ok && name == "BoxShadow" {
+						for _, elt := range x.Elts {
+							if sub, ok := elt.(*ast.CompositeLit); ok && sub.Type == nil && len(sub.Elts) > 0 {
+								recordViolation(got, details, tree.fset, pf.rel, sub.Pos(), "raw style.BoxShadow literal; use widgets.Shadow*")
+							}
+						}
+					}
+				}
+			}
+			return true
+		})
+	}
+	return got, details
 }
 
 // A bar, which is a row with a rule under or over it, takes its padding
@@ -25,27 +120,67 @@ func TestTintsAreNamed(t *testing.T) {
 // line's. Two bars pad their sides unevenly for what they hold, and are
 // named here.
 func TestBarsUseNamedPaddings(t *testing.T) {
-	raw := regexp.MustCompile(`Padding\([0-9][0-9, ]*\).*BorderWidth\((0, 0, 1, 0|1, 0, 0, 0)\)|BorderWidth\((0, 0, 1, 0|1, 0, 0, 0)\).*Padding\([0-9][0-9, ]*\)`)
-	uneven := map[string]bool{
-		"ui/query/messages.go": true, // the Output's headline: flush with the log under it
-		"ui/chat/view.go":      true, // the chat's composer: more room under its buttons
+	tree := parsedInternal(t)
+	got, details := checkBarPaddings(tree)
+	want := map[string]int{
+		"app/connectflow_view.go":   1,
+		"app/statusbar.go":          1,
+		"ui/chat/view.go":           1, // the chat's composer: more room under its buttons
+		"ui/dashboard/panelview.go": 1,
+		"ui/dataview/refpicker.go":  1,
+		"ui/er/canvas.go":           1,
+		"ui/query/messages.go":      1, // the Output's headline: flush with the log under it
+		"ui/widgets/card.go":        1,
+		"ui/widgets/dialog.go":      2,
 	}
-	found := map[string]int{}
-	sourcetree.Lines(t, func(rel string, n int, line string) {
-		if !raw.MatchString(line) {
-			return
-		}
-		if found[rel]++; !uneven[rel] || found[rel] > 1 {
-			t.Errorf("%s:%d: a bar's padding as numbers: %s", rel, n, strings.TrimSpace(line))
-		}
-	})
-	for rel, ok := range uneven {
+	checkRatchet(t, "TestBarsUseNamedPaddings", got, want, details)
+}
+
+func checkBarPaddings(tree *parsedTree) (map[string]int, map[string][]string) {
+	got := map[string]int{}
+	details := map[string][]string{}
+	for _, pf := range tree.files {
+		ast.Inspect(pf.file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || (sel.Sel.Name != "Style" && sel.Sel.Name != "BaseStyle") {
+				return true
+			}
+			attrs := flattenStyleAttrs(pf, call.Args, false)
+			var hasBarBorder, hasNumPad bool
+			for _, attr := range attrs {
+				if _, ok := isPkgCall(pf, attr, pkgStyle, "BorderWidth"); ok && isBarBorderWidth(attr.Args) {
+					hasBarBorder = true
+				}
+				if _, ok := isPkgCall(pf, attr, pkgStyle, "Padding"); ok && hasNonZeroNumericArg(attr.Args) {
+					hasNumPad = true
+				}
+			}
+			if hasBarBorder && hasNumPad {
+				recordViolation(got, details, tree.fset, pf.rel, call.Pos(), "bar with horizontal rule uses numeric style.Padding")
+			}
+			return true
+		})
+	}
+	return got, details
+}
+
+func isBarBorderWidth(args []ast.Expr) bool {
+	if len(args) != 4 {
+		return false
+	}
+	var vals [4]float64
+	for i, arg := range args {
+		v, ok := isNumericLit(arg)
 		if !ok {
-			t.Errorf("%s is listed in uneven with false: drop it", rel)
-		} else if found[rel] == 0 {
-			t.Errorf("%s is listed in uneven but has no matching bar: drop it", rel)
+			return false
 		}
+		vals[i] = v
 	}
+	return vals == [4]float64{0, 0, 1, 0} || vals == [4]float64{1, 0, 0, 0}
 }
 
 // A button drawn by hand is one the shared widgets do not cover, as a
@@ -53,6 +188,7 @@ func TestBarsUseNamedPaddings(t *testing.T) {
 // new one is either built from a widget (IconButton, RowButton, Pill,
 // StatusButton, SmallIconButton) or added on purpose.
 func TestHandBuiltButtonsAreCounted(t *testing.T) {
+	tree := parsedInternal(t)
 	want := map[string]int{
 		"app/connform_options.go":   1, // the Options heading, which opens its section
 		"app/connform_sections.go":  1, // the swatch of a color of the user's own, which opens a picker
@@ -68,24 +204,293 @@ func TestHandBuiltButtonsAreCounted(t *testing.T) {
 		"ui/query/notebook_view.go": 1, // a Markdown cell, pressed to edit it
 		"ui/query/plan.go":          3, // a plan's advice, step and flame bar
 	}
+	got, details := checkHandBuiltButtons(tree)
+	checkRatchet(t, "TestHandBuiltButtonsAreCounted", got, want, details)
+}
+
+func checkHandBuiltButtons(tree *parsedTree) (map[string]int, map[string][]string) {
 	got := map[string]int{}
-	sourcetree.Lines(t, func(rel string, _ int, line string) {
-		if !strings.HasPrefix(rel, "ui/widgets/") {
-			got[rel] += strings.Count(line, "ui.ButtonBase(")
-		}
-	})
-	for rel, n := range got {
-		if n != want[rel] {
-			t.Errorf("%s builds %d buttons by hand, %d are counted", rel, n, want[rel])
-		}
-	}
-	for rel, n := range want {
-		if n <= 0 {
-			t.Errorf("%s has non-positive count %d in want: drop it", rel, n)
+	details := map[string][]string{}
+	for _, pf := range tree.files {
+		if strings.HasPrefix(pf.rel, "ui/widgets/") {
 			continue
 		}
-		if _, ok := got[rel]; !ok {
-			t.Errorf("%s is in want (%d) but not found under internal/: drop it", rel, n)
+		ast.Inspect(pf.file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if _, ok := isPkgCall(pf, call, pkgUI, "ButtonBase"); ok {
+				recordViolation(got, details, tree.fset, pf.rel, call.Pos(), "hand-built ui.ButtonBase")
+			}
+			return true
+		})
+	}
+	return got, details
+}
+
+// MyGo toggle/radio/checkbox controls install their own click handler, so
+// chaining OnClick overwrites it; tooltips that read keymap.Hint/First/Label
+// must subscribe to keymap.Version() (or use HintFn/HintDynamic/FirstFn) so
+// keymap reloads update them.
+func TestNoMyGoHandlerOverwrites(t *testing.T) {
+	tree := parsedInternal(t)
+
+	t.Run("ToggleOnClick", func(t *testing.T) {
+		got, details := checkToggleOnClick(tree)
+		want := map[string]int{
+			"app/connform_safety.go": 1,
+		}
+		checkRatchet(t, "ToggleOnClick", got, want, details)
+	})
+
+	t.Run("UnsubscribedKeymapTooltips", func(t *testing.T) {
+		got, details := checkUnsubscribedKeymapTooltips(tree)
+		want := map[string]int{
+			"app/pendingtx_view.go":        2,
+			"app/storagesheet_view.go":     1,
+			"ui/dashboard/panelview.go":    1,
+			"ui/dataview/gridviews.go":     1,
+			"ui/dataview/viewer_status.go": 1,
+			"ui/dataview/viewer_view.go":   2,
+			"ui/mongo/collview.go":         4,
+			"ui/mongo/consoleview.go":      4,
+		}
+		checkRatchet(t, "UnsubscribedKeymapTooltips", got, want, details)
+	})
+}
+
+var toggleConstructors = []string{
+	"RadioBase", "Radio",
+	"CheckboxBase", "CheckboxStateBase", "Checkbox",
+	"SwitchBase", "Switch",
+}
+
+func checkToggleOnClick(tree *parsedTree) (map[string]int, map[string][]string) {
+	got := map[string]int{}
+	details := map[string][]string{}
+	for _, pf := range tree.files {
+		matchToggle := func(call *ast.CallExpr) string {
+			name, ok := isPkgCall(pf, call, pkgUI, toggleConstructors...)
+			if !ok {
+				return ""
+			}
+			return name
+		}
+		walkScopedWidgetCalls(pf, matchToggle, func(kind string, call *ast.CallExpr, method string) {
+			if method == "OnClick" {
+				recordViolation(got, details, tree.fset, pf.rel, call.Pos(), fmt.Sprintf("ui.%s.OnClick overwrites MyGo's internal toggle handler", kind))
+			}
+		})
+	}
+	return got, details
+}
+
+func checkUnsubscribedKeymapTooltips(tree *parsedTree) (map[string]int, map[string][]string) {
+	got := map[string]int{}
+	details := map[string][]string{}
+	for _, pf := range tree.files {
+		ast.Inspect(pf.file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			tipArg := tooltipArg(pf, call)
+			if tipArg == nil {
+				return true
+			}
+			if lit, ok := tipArg.(*ast.FuncLit); ok {
+				if lit.Body != nil && funcLitHasUnsubscribedKeymap(pf, lit.Body) {
+					recordViolation(got, details, tree.fset, pf.rel, call.Pos(), "tooltip closure calls keymap.Hint/First/Label without keymap.Version()")
+				}
+				return true
+			}
+			if exprHasStaticKeymapRead(pf, tipArg) {
+				recordViolation(got, details, tree.fset, pf.rel, call.Pos(), "static keymap.Hint/First/Label in tooltip; use keymap.HintFn/HintDynamic/FirstFn")
+			}
+			return true
+		})
+	}
+	return got, details
+}
+
+func tooltipArg(pf *parsedFile, call *ast.CallExpr) ast.Expr {
+	if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Tooltip" && len(call.Args) >= 1 {
+		return call.Args[0]
+	}
+	if fn, ok := isPkgCall(pf, call, pkgWidgets, "ToolButton", "LeadToolButton", "TimedToolButton", "ToggleIconButtonTip", "OnClickTip", "UnavailableTip"); ok {
+		switch fn {
+		case "OnClickTip", "UnavailableTip":
+			if len(call.Args) > 1 {
+				return call.Args[1]
+			}
+		default:
+			if len(call.Args) > 2 {
+				return call.Args[2]
+			}
 		}
 	}
+	return nil
+}
+
+func exprHasStaticKeymapRead(pf *parsedFile, expr ast.Expr) bool {
+	found := false
+	ast.Inspect(expr, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if _, ok := isPkgCall(pf, call, pkgKeymap, "HintFn", "HintDynamic", "FirstFn"); ok {
+			return false
+		}
+		if _, ok := isPkgCall(pf, call, pkgKeymap, "Hint", "First", "Label"); ok {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func funcLitHasUnsubscribedKeymap(pf *parsedFile, body *ast.BlockStmt) bool {
+	var hasRead, hasVersion bool
+	ast.Inspect(body, func(n ast.Node) bool {
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if _, ok := isPkgCall(pf, call, pkgKeymap, "HintFn", "HintDynamic", "FirstFn"); ok {
+			return false
+		}
+		if _, ok := isPkgCall(pf, call, pkgKeymap, "Version"); ok {
+			hasVersion = true
+			return true
+		}
+		if _, ok := isPkgCall(pf, call, pkgKeymap, "Hint", "First", "Label"); ok {
+			hasRead = true
+		}
+		return true
+	})
+	return hasRead && !hasVersion
+}
+
+func TestConsistencyGuardsCatchViolations(t *testing.T) {
+	t.Run("AlphaTintsAndRawColors", func(t *testing.T) {
+		tree := parseTestTree(t, map[string]string{
+			"app/bad.go": `package app
+import (
+	sty "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+func f() {
+	ui.Box().Style(
+		sty.Background(func() sty.Color {
+			return sty.Palette.Danger.Alpha(0.15)
+		}),
+		sty.Hover(sty.Background(sty.Palette.Accent.Alpha(0.20))),
+		sty.Background(sty.Palette.Accent.Alpha(0.50)), // strong drawing, not a tint
+		sty.Background(sty.Hex("#ff0000")),
+		sty.TextColor(sty.RGB(1, 2, 3)),
+		sty.Shadow(sty.BoxShadow{Y: 2, Blur: 4, Color: sty.RGBA(0, 0, 0, 0.2)}),
+		sty.Shadow(sty.BoxShadow{}), // empty zero-value shadow allowed
+	)
+}
+`,
+		})
+		if got, details := checkAlphaTints(tree); got["app/bad.go"] != 2 {
+			t.Fatalf("AlphaTints got %d, want 2: %v", got["app/bad.go"], details["app/bad.go"])
+		}
+		if got, details := checkRawColorsAndShadows(tree); got["app/bad.go"] != 4 {
+			t.Fatalf("RawColorsAndShadows got %d, want 4: %v", got["app/bad.go"], details["app/bad.go"])
+		}
+	})
+
+	t.Run("MultilineBarPadding", func(t *testing.T) {
+		tree := parseTestTree(t, map[string]string{
+			"app/bad.go": `package app
+import (
+	sty "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	w "dgopher/internal/ui/widgets"
+)
+func f() {
+	ui.Row().Style(
+		sty.Padding(4, 8),
+		sty.BorderWidth(0, 0, 1, 0),
+	)
+	ui.Row().Style(
+		sty.Of(sty.BorderWidth(1, 0, 0, 0)),
+		sty.Dynamic(func() sty.Attr { return sty.Padding(6, 12) }),
+	)
+	// Valid:
+	ui.Row().Style(
+		sty.Padding(w.PadToolbarY, w.PadToolbarX),
+		sty.BorderWidth(0, 0, 1, 0),
+	)
+}
+`,
+		})
+		if got, details := checkBarPaddings(tree); got["app/bad.go"] != 2 {
+			t.Fatalf("BarPaddings got %d, want 2: %v", got["app/bad.go"], details["app/bad.go"])
+		}
+	})
+
+	t.Run("ToggleOnClick", func(t *testing.T) {
+		tree := parseTestTree(t, map[string]string{
+			"app/bad.go": `package app
+import u "github.com/egoist/mygo/ui"
+func f(ok bool) {
+	r := u.RadioBase(nil, 1)
+	r.Style().OnClick(func() {})
+	u.Radio("a", nil, 1).OnClick(func() {})
+	u.CheckboxBase(nil).OnClick(func() {})
+	u.CheckboxStateBase(nil).OnClick(func() {})
+	u.Checkbox("b", nil).OnClick(func() {})
+	u.SwitchBase(nil).OnClick(func() {})
+	u.Switch("c", nil).OnClick(func() {})
+	// Valid: shadowed local variable and OnChange
+	if ok {
+		r := u.Button("ok")
+		r.OnClick(func() {})
+	}
+	u.RadioBase(nil, 2).OnChange(func() {})
+}
+`,
+		})
+		if got, details := checkToggleOnClick(tree); got["app/bad.go"] != 7 {
+			t.Fatalf("ToggleOnClick got %d, want 7: %v", got["app/bad.go"], details["app/bad.go"])
+		}
+	})
+
+	t.Run("UnsubscribedKeymapTooltips", func(t *testing.T) {
+		tree := parseTestTree(t, map[string]string{
+			"app/bad.go": `package app
+import (
+	"github.com/egoist/mygo/ui"
+	km "dgopher/internal/keymap"
+	w "dgopher/internal/ui/widgets"
+)
+func f(b ui.Element, ic *ui.SVG) {
+	b.Tooltip(km.Hint("Run", km.Run))
+	b.Tooltip(func() string { return km.First(km.Run) })
+	w.ToolButton(ic, "Run", km.Hint("Run", km.Run))
+	w.OnClickTip(b, km.Label(km.Run), "", nil)
+	// Valid:
+	b.Tooltip(func() string { km.Version(); return km.Hint("Run", km.Run) })
+	b.Tooltip(km.HintFn("Run", km.Run))
+	b.Tooltip(km.FirstFn(km.Run))
+	w.ToolButton(ic, "Run", km.HintDynamic(func() string { return "Run" }, km.Run))
+}
+`,
+		})
+		if got, details := checkUnsubscribedKeymapTooltips(tree); got["app/bad.go"] != 4 {
+			t.Fatalf("UnsubscribedKeymapTooltips got %d, want 4: %v", got["app/bad.go"], details["app/bad.go"])
+		}
+	})
 }

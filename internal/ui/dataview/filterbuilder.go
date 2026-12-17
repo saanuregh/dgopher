@@ -377,7 +377,7 @@ func (v *Viewer) builderView(b *filterBuilder) {
 						if _, err := eval(); err != nil {
 							return ""
 						}
-						return widgets.MonoFont
+						return widgets.MonoFont()
 					}),
 					style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1),
 				).Tooltip(func() string {

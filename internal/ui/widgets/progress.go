@@ -75,6 +75,69 @@ func Lasted[V TimeValue](since V) *ui.Signal[bool] {
 	return shown
 }
 
+// LastedBool returns a reactive signal that turns true once active has stayed
+// true for ShowAfter, and resets immediately to false when active turns false.
+// It uses the window clock (c.After) and cancels any pending timer on cleanup.
+func LastedBool[V BoolValue](active V) *ui.Signal[bool] {
+	c := ui.Current()
+	if on, ok := any(active).(bool); ok {
+		if !on {
+			return ui.NewSignal(false)
+		}
+		shown := ui.NewSignal(false)
+		cancel := c.After(ShowAfter, func() { shown.Set(true) })
+		ui.OnCleanup(cancel)
+		return shown
+	}
+	shown := ui.NewSignal(false)
+	var cancel func()
+	stop := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+	}
+	ui.OnCleanup(stop)
+	apply := func(on, _ bool) {
+		stop()
+		shown.Set(false)
+		if !on {
+			return
+		}
+		cancel = c.After(ShowAfter, func() {
+			cancel = nil
+			shown.Set(true)
+		})
+	}
+	ui.Watch(readBool(active), apply)
+	return shown
+}
+
+// Spinner is an indeterminate activity indicator with a required accessible
+// label (defaulting to "Loading" when empty). When size is given and positive,
+// it sets Width and Height while keeping NoShrink and TextMuted in BaseStyle
+// so callers can override color via Style.
+func Spinner(label string, size ...float32) ui.Element {
+	if label == "" {
+		label = "Loading"
+	}
+	el := ui.Spinner().Label(label)
+	if len(size) > 0 && size[0] > 0 {
+		sz := size[0]
+		el.BaseStyle(s.Width(sz), s.Height(sz), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+	}
+	return el
+}
+
+// DelayedSpinner mounts Spinner(label, size...) only once active has stayed
+// true for ShowAfter, so hidden spinners add zero flex gap.
+func DelayedSpinner[V BoolValue](active V, label string, size ...float32) {
+	shown := LastedBool(active)
+	ui.Show(shown, func() {
+		Spinner(label, size...)
+	})
+}
+
 // ActivityBar is the app's one sign of work going on: a thin bar, moving,
 // along the top of what holds it.
 func ActivityBar() {
