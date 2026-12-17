@@ -82,9 +82,8 @@ func TestFrontTabCarriesALine(t *testing.T) {
 	tt.Frame()
 	tt.Advance(time.Second) // the tabs have come in
 	tt.Frame()
-	var accent s.Color
 	widgets.UseTheme(nil)
-	accent = ui.LightTheme().Accent
+	accent := a.main.ctx.Theme().Accent
 	// A tab's item is the control of its title in the tab bar, along the
 	// window's top; the navigator lists the same title lower down.
 	line := func(tab string) s.Color {

@@ -1,19 +1,16 @@
 package widgets
 
 import (
+	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
-	"slices"
 	"testing"
-
-	"dgopher/internal/testutil/sourcetree"
 )
 
 // namedControls are MyGo's controls that need a name for assistive
 // technology, which they have no text of their own to give.
 var namedControls = []string{"TextInput", "TextAreaBase", "TextArea", "Select", "Autocomplete", "NumberInput", "TokenField",
-	"Segmented", "Slider", "Switch", "DateInput", "ColorPicker", "ButtonBase"}
+	"Segmented", "Slider", "Switch", "DateInput", "ColorPicker", "ButtonBase", "Spinner"}
 
 // Every control the screen reader announces has a name: its Label, or
 // the Field it is the first control of.
@@ -24,22 +21,26 @@ var namedControls = []string{"TextInput", "TextAreaBase", "TextArea", "Select", 
 // variable or an expression empty at run time, and a control built in
 // one statement and named in another.
 func TestControlsAreNamed(t *testing.T) {
-	fset := token.NewFileSet()
-	files := map[string]*ast.File{}
-	sourcetree.Files(t, func(rel string, src []byte) {
-		f, err := parser.ParseFile(fset, "internal/"+rel, src, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files[rel] = f
-	})
-	wrappers := map[string]int{}
-	for _, f := range files {
-		labelWrappers(f, wrappers)
+	tree := parsedInternal(t)
+	got, details := checkControlsAreNamed(tree)
+	want := map[string]int{
+		"app/connform_route.go":    1,
+		"app/navstorage.go":        1,
+		"app/storagesheet_view.go": 1,
 	}
-	for _, f := range files {
+	checkRatchet(t, "TestControlsAreNamed", got, want, details)
+}
+
+func checkControlsAreNamed(tree *parsedTree) (map[string]int, map[string][]string) {
+	wrappers := map[string]int{}
+	for _, pf := range tree.files {
+		labelWrappers(pf, wrappers)
+	}
+	got := map[string]int{}
+	details := map[string][]string{}
+	for _, pf := range tree.files {
 		var stack []ast.Node
-		ast.Inspect(f, func(n ast.Node) bool {
+		ast.Inspect(pf.file, func(n ast.Node) bool {
 			if n == nil {
 				stack = stack[:len(stack)-1]
 				return true
@@ -49,22 +50,23 @@ func TestControlsAreNamed(t *testing.T) {
 			if !ok {
 				return true
 			}
-			if control(call) != "" && !named(stack) && !firstInField(stack) {
-				t.Errorf("%s: ui.%s has no name: give it a Label, or put it first in a Field", fset.Position(call.Pos()), control(call))
+			if ctrl := control(pf, call); ctrl != "" && !named(stack) && !firstInField(pf, stack) {
+				recordViolation(got, details, tree.fset, pf.rel, call.Pos(), fmt.Sprintf("ui.%s has no name: give it a Label, or put it first in a Field", ctrl))
 			}
-			if name, i, ok := wrapperCall(f, call, wrappers); ok && i < len(call.Args) && emptyString(call.Args[i]) && !named(stack) && !firstInField(stack) {
-				t.Errorf("%s: %s names its control with an empty label: give it one", fset.Position(call.Pos()), name)
+			if name, i, ok := wrapperCall(pf, call, wrappers); ok && i < len(call.Args) && emptyString(call.Args[i]) && !named(stack) && !firstInField(pf, stack) {
+				recordViolation(got, details, tree.fset, pf.rel, call.Pos(), fmt.Sprintf("%s names its control with an empty label: give it one", name))
 			}
 			return true
 		})
 	}
+	return got, details
 }
 
-// labelWrappers adds to wrappers the functions of f that return a control
-// named by one of their parameters, as "package.Function", with that
+// labelWrappers adds to wrappers the functions of pf that return a control
+// named by one of their parameters, as "packagePath.Function", with that
 // parameter's index.
-func labelWrappers(f *ast.File, wrappers map[string]int) {
-	for _, decl := range f.Decls {
+func labelWrappers(pf *parsedFile, wrappers map[string]int) {
+	for _, decl := range pf.file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok || fn.Recv != nil || fn.Body == nil {
 			continue
@@ -90,12 +92,12 @@ func labelWrappers(f *ast.File, wrappers map[string]int) {
 				return true
 			}
 			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "Label" || len(call.Args) != 1 || !chainOfControl(sel.X) {
+			if !ok || sel.Sel.Name != "Label" || len(call.Args) != 1 || !chainOfControl(pf, sel.X) {
 				return true
 			}
 			if id, ok := call.Args[0].(*ast.Ident); ok {
 				if at, ok := params[id.Name]; ok {
-					wrappers[f.Name.Name+"."+fn.Name.Name] = at
+					wrappers[pf.pkgPath+"."+fn.Name.Name] = at
 				}
 			}
 			return true
@@ -105,13 +107,13 @@ func labelWrappers(f *ast.File, wrappers map[string]int) {
 
 // chainOfControl reports whether e is a control's call, or calls chained
 // on one.
-func chainOfControl(e ast.Expr) bool {
+func chainOfControl(pf *parsedFile, e ast.Expr) bool {
 	for {
 		call, ok := e.(*ast.CallExpr)
 		if !ok {
 			return false
 		}
-		if control(call) != "" {
+		if control(pf, call) != "" {
 			return true
 		}
 		sel, ok := call.Fun.(*ast.SelectorExpr)
@@ -123,23 +125,29 @@ func chainOfControl(e ast.Expr) bool {
 }
 
 // wrapperCall reports whether call is of a wrapper, from its package or
-// another, with its name and the index of its label parameter.
-func wrapperCall(f *ast.File, call *ast.CallExpr, wrappers map[string]int) (string, int, bool) {
-	var name string
-	switch fun := call.Fun.(type) {
+// another, with its display name and the index of its label parameter.
+func wrapperCall(pf *parsedFile, call *ast.CallExpr, wrappers map[string]int) (string, int, bool) {
+	var key, display string
+	switch fun := unwrapGeneric(call.Fun).(type) {
 	case *ast.Ident:
-		name = f.Name.Name + "." + fun.Name
+		key = pf.pkgPath + "." + fun.Name
+		display = pf.file.Name.Name + "." + fun.Name
 	case *ast.SelectorExpr:
 		pkg, ok := fun.X.(*ast.Ident)
 		if !ok {
 			return "", 0, false
 		}
-		name = pkg.Name + "." + fun.Sel.Name
+		importPath, ok := pf.aliases[pkg.Name]
+		if !ok {
+			return "", 0, false
+		}
+		key = importPath + "." + fun.Sel.Name
+		display = pkg.Name + "." + fun.Sel.Name
 	default:
 		return "", 0, false
 	}
-	i, ok := wrappers[name]
-	return name, i, ok
+	i, ok := wrappers[key]
+	return display, i, ok
 }
 
 // emptyString reports whether e is the literal "".
@@ -149,15 +157,12 @@ func emptyString(e ast.Expr) bool {
 }
 
 // control is the name of the control a call makes, "" for another call.
-func control(call *ast.CallExpr) string {
-	sel, ok := call.Fun.(*ast.SelectorExpr)
+func control(pf *parsedFile, call *ast.CallExpr) string {
+	name, ok := isPkgCall(pf, call, pkgUI, namedControls...)
 	if !ok {
 		return ""
 	}
-	if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "ui" || !slices.Contains(namedControls, sel.Sel.Name) {
-		return ""
-	}
-	return sel.Sel.Name
+	return name
 }
 
 // named reports whether the control at the top of the stack has a Label
@@ -185,7 +190,7 @@ func named(stack []ast.Node) bool {
 // firstInField reports whether the control at the top of the stack is the
 // first control the function of a ui.Field builds, in it or in rows and
 // columns within it, which the field's text names.
-func firstInField(stack []ast.Node) bool {
+func firstInField(pf *parsedFile, stack []ast.Node) bool {
 	call := stack[len(stack)-1].(*ast.CallExpr)
 	for i := len(stack) - 2; i > 0; i-- {
 		fn, ok := stack[i].(*ast.FuncLit)
@@ -197,12 +202,12 @@ func firstInField(stack []ast.Node) bool {
 		if !ok {
 			continue
 		}
-		if sel, ok := field.Fun.(*ast.SelectorExpr); !ok || sel.Sel.Name != "Field" || len(field.Args) != 2 || field.Args[1] != fn {
+		if _, ok := isPkgCall(pf, field, pkgUI, "Field"); !ok || len(field.Args) != 2 || field.Args[1] != fn {
 			continue
 		}
 		var first *ast.CallExpr
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			if c, ok := n.(*ast.CallExpr); ok && first == nil && control(c) != "" {
+			if c, ok := n.(*ast.CallExpr); ok && first == nil && control(pf, c) != "" {
 				first = c
 			}
 			return first == nil
@@ -210,4 +215,29 @@ func firstInField(stack []ast.Node) bool {
 		return first == call
 	}
 	return false
+}
+
+func TestControlsAreNamedGuard(t *testing.T) {
+	tree := parseTestTree(t, map[string]string{
+		"ui/widgets/progress.go": `package widgets
+import "github.com/egoist/mygo/ui"
+func Spinner(label string) ui.Element { return ui.Spinner().Label(label) }
+`,
+		"app/bad.go": `package app
+import (
+	u "github.com/egoist/mygo/ui"
+	w "dgopher/internal/ui/widgets"
+)
+func f() {
+	u.Spinner()
+	w.Spinner("")
+	// Valid:
+	u.Spinner().Label("Working")
+	w.Spinner("Working")
+}
+`,
+	})
+	if got, details := checkControlsAreNamed(tree); got["app/bad.go"] != 2 {
+		t.Fatalf("ControlsAreNamed got %d, want 2: %v", got["app/bad.go"], details["app/bad.go"])
+	}
 }

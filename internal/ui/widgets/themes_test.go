@@ -95,3 +95,107 @@ func TestLightThemeOnDarkWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestMonoFontReactive(t *testing.T) {
+	ui.TakeTurn(t)
+	prev := MonoFontPeek()
+	t.Cleanup(func() { SetMonoFont(prev) })
+	SetMonoFont("")
+
+	var observed []string
+	var peekedDuringBuild string
+	tt := ui.NewTester(func() {
+		ApplyTheme("")
+		peekedDuringBuild = MonoFontPeek()
+		ui.Text(MonoFont).Style(s.Font(MonoFont))
+		ui.Effect(func() {
+			observed = append(observed, MonoFont())
+		})
+	}, 200, 100)
+	defer tt.Close()
+
+	tt.Frame()
+	if peekedDuringBuild != DefaultMonoFont {
+		t.Fatalf("MonoFontPeek() = %q, want %q", peekedDuringBuild, DefaultMonoFont)
+	}
+	if !tt.HasText(DefaultMonoFont) {
+		t.Fatalf("initial text missing %q: %q", DefaultMonoFont, tt.Texts())
+	}
+
+	SetMonoFont("  JetBrains Mono  ")
+	tt.Frame()
+	if got := MonoFontPeek(); got != "JetBrains Mono" {
+		t.Fatalf("MonoFontPeek() after SetMonoFont = %q, want JetBrains Mono", got)
+	}
+	if !tt.HasText("JetBrains Mono") {
+		t.Fatalf("reactive text did not update to JetBrains Mono: %q", tt.Texts())
+	}
+
+	SetMonoFont("   ")
+	tt.Frame()
+	if got := MonoFontPeek(); got != DefaultMonoFont {
+		t.Fatalf("blank SetMonoFont = %q, want %q", got, DefaultMonoFont)
+	}
+	if len(observed) != 3 || observed[0] != DefaultMonoFont || observed[1] != "JetBrains Mono" || observed[2] != DefaultMonoFont {
+		t.Fatalf("reactive MonoFont observations = %v, want [%q JetBrains Mono %q]", observed, DefaultMonoFont, DefaultMonoFont)
+	}
+	if untracked := tt.Untracked(); len(untracked) != 0 {
+		t.Fatalf("unexpected untracked reads: %v", untracked)
+	}
+}
+
+func TestCalloutAndNoticeBar(t *testing.T) {
+	ui.TakeTurn(t)
+	defer UseTheme(nil)
+
+	for _, dark := range []bool{false, true} {
+		var th ui.Theme
+		var inks [4]s.Color
+		tones := []CalloutTone{CalloutInfo, CalloutSuccess, CalloutWarning, CalloutDanger}
+		toneColors := []s.Color{s.Palette.Accent, s.Palette.Success, s.Palette.Warning, s.Palette.Danger}
+
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			ApplyTheme("")
+			var getters [4]func() s.Color
+			for i, col := range toneColors {
+				getters[i] = NoticeInk(col)
+			}
+			ui.Effect(func() {
+				th = *c.Theme()
+				for i, g := range getters {
+					inks[i] = g()
+				}
+			})
+			ui.Column().Style(s.Gap(8)).Children(func() {
+				NoticeBar(s.Palette.Warning, func() {
+					ui.Text("Notice message")
+				})
+				for _, tone := range tones {
+					Callout(tone, func() {
+						ui.Text("Callout body")
+					})
+				}
+			})
+		}, 400, 300)
+		tt.SetDark(dark)
+		tt.Frame()
+		if !tt.HasText("Notice message") || !tt.HasText("Callout body") {
+			t.Fatalf("dark=%v: missing rendered text: %q", dark, tt.Texts())
+		}
+		if untracked := tt.Untracked(); len(untracked) != 0 {
+			t.Fatalf("dark=%v: unexpected untracked reads: %v", dark, untracked)
+		}
+		tt.Close()
+
+		for i, col := range toneColors {
+			c := th.Resolve(col)
+			for _, bg := range []s.Color{th.Background, th.Surface} {
+				comp := bg.Mix(s.RGB(c.R, c.G, c.B), tintNotice)
+				if r := contrast(inks[i], comp); r < 4.5 {
+					t.Errorf("dark=%v tone=%d: NoticeInk %s on %s is %.2f:1, under 4.5", dark, i, HexColor(inks[i]), HexColor(comp), r)
+				}
+			}
+		}
+	}
+}

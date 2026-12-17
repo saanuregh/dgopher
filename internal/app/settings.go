@@ -1,12 +1,10 @@
 package app
 
 import (
-	"cmp"
 	"fmt"
 	"log"
 	"os"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -91,7 +89,7 @@ func (a *App) applyTheme() {
 	}
 	widgets.UseTheme(theme)
 	mygo.Theme.SetSource(source)
-	widgets.MonoFont = cmp.Or(strings.TrimSpace(a.settings.EditorFontFamily), widgets.DefaultMonoFont)
+	widgets.SetMonoFont(a.settings.EditorFontFamily)
 }
 
 // fallbackMonoFamilies and fallbackUIFamilies are suggested when the

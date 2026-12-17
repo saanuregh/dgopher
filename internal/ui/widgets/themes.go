@@ -100,31 +100,31 @@ func (t Theme) Check() error {
 // BuiltinThemes are the themes the app comes with.
 var BuiltinThemes = []Theme{
 	{Name: "Nord", Base: "dark", Colors: map[string]string{
-		"background": "#2e3440", "surface": "#3b4252", "surfaceHover": "#434c5e", "surfacePressed": "#4c566a",
-		"border": "#4c566a", "text": "#eceff4", "textMuted": "#a3acbd", "accent": "#88c0d0", "accentText": "#2e3440",
-		"danger": "#bf616a", "warning": "#ebcb8b", "success": "#a3be8c", "selection": "#5e81ac66", "focus": "#88c0d0",
-		"sidebar": "#2b303b", "editor": "#2e3440", "lineNumber": "#616e88", "currentStatement": "#353c4a",
-		"gridHeader": "#3b4252", "muted": "#a3acbd", "null": "#616e88",
-		"keyword": "#81a1c1", "string": "#a3be8c", "number": "#b48ead", "comment": "#616e88",
-		"quotedIdentifier": "#8fbcbb", "parameter": "#d08770", "operator": "#d8dee9",
+		"background": "#2e3440", "surface": "#3b4252", "surfaceHover": "#40485a", "surfacePressed": "#434c5e",
+		"border": "#4c566a", "text": "#eceff4", "textMuted": "#b8c1d1", "accent": "#91c9d9", "accentText": "#2e3440",
+		"danger": "#f5adb4", "warning": "#ebcb8b", "success": "#b0cc99", "selection": "#5e81ac66", "focus": "#91c9d9",
+		"sidebar": "#2b303b", "editor": "#2e3440", "lineNumber": "#7584a0", "currentStatement": "#353c4a",
+		"gridHeader": "#3b4252", "muted": "#b8c1d1", "null": "#9aa8c0",
+		"keyword": "#90b2d4", "string": "#a3be8c", "number": "#c5a0be", "comment": "#9aa8c0",
+		"quotedIdentifier": "#8fbcbb", "parameter": "#e09c86", "operator": "#d8dee9",
 	}},
 	{Name: "Dracula", Base: "dark", Colors: map[string]string{
-		"background": "#282a36", "surface": "#343746", "surfaceHover": "#3e4152", "surfacePressed": "#44475a",
-		"border": "#44475a", "text": "#f8f8f2", "textMuted": "#9ea8c7", "accent": "#bd93f9", "accentText": "#282a36",
-		"danger": "#ff5555", "warning": "#f1fa8c", "success": "#50fa7b", "selection": "#44475acc", "focus": "#bd93f9",
-		"sidebar": "#21222c", "editor": "#282a36", "lineNumber": "#6272a4", "currentStatement": "#2f3242",
-		"gridHeader": "#343746", "muted": "#9ea8c7", "null": "#6272a4",
-		"keyword": "#ff79c6", "string": "#f1fa8c", "number": "#bd93f9", "comment": "#6272a4",
+		"background": "#282a36", "surface": "#343746", "surfaceHover": "#3b3e4f", "surfacePressed": "#414456",
+		"border": "#44475a", "text": "#f8f8f2", "textMuted": "#b0bad8", "accent": "#c8a3fb", "accentText": "#282a36",
+		"danger": "#ff9696", "warning": "#f1fa8c", "success": "#50fa7b", "selection": "#44475acc", "focus": "#c8a3fb",
+		"sidebar": "#21222c", "editor": "#282a36", "lineNumber": "#6b7cae", "currentStatement": "#2f3242",
+		"gridHeader": "#343746", "muted": "#b0bad8", "null": "#8b9cc9",
+		"keyword": "#ff79c6", "string": "#f1fa8c", "number": "#bd93f9", "comment": "#8b9cc9",
 		"quotedIdentifier": "#8be9fd", "parameter": "#ffb86c", "operator": "#f8f8f2",
 	}},
 	{Name: "Solarized Light", Base: "light", Colors: map[string]string{
 		"background": "#fdf6e3", "surface": "#eee8d5", "surfaceHover": "#e6dfca", "surfacePressed": "#ddd6c1",
-		"border": "#d6cdb5", "text": "#586e75", "textMuted": "#839496", "accent": "#268bd2", "accentText": "#fdf6e3",
-		"danger": "#dc322f", "warning": "#b58900", "success": "#859900", "selection": "#268bd233", "focus": "#268bd2",
-		"sidebar": "#eee8d5", "editor": "#fdf6e3", "lineNumber": "#93a1a1", "currentStatement": "#f5eedb",
-		"gridHeader": "#eee8d5", "muted": "#839496", "null": "#93a1a1",
-		"keyword": "#859900", "string": "#2aa198", "number": "#d33682", "comment": "#93a1a1",
-		"quotedIdentifier": "#268bd2", "parameter": "#cb4b16", "operator": "#657b83",
+		"border": "#d6cdb5", "text": "#3f5359", "textMuted": "#4c5e63", "accent": "#155f94", "accentText": "#fdf6e3",
+		"danger": "#b0221f", "warning": "#785700", "success": "#516100", "selection": "#155f9433", "focus": "#155f94",
+		"sidebar": "#eee8d5", "editor": "#fdf6e3", "lineNumber": "#768484", "currentStatement": "#f5eedb",
+		"gridHeader": "#eee8d5", "muted": "#4c5e63", "null": "#5a6c6e",
+		"keyword": "#516100", "string": "#16736c", "number": "#ae2367", "comment": "#5a6c6e",
+		"quotedIdentifier": "#155f94", "parameter": "#a4380d", "operator": "#4b6066",
 	}},
 }
 
@@ -164,6 +164,14 @@ func LoadThemes(dir string) ([]Theme, []error) {
 type themeLook struct {
 	theme ui.Theme
 	pal   Palette
+	palHC Palette
+}
+
+func (lk *themeLook) palette(hc bool) *Palette {
+	if hc {
+		return &lk.palHC
+	}
+	return &lk.pal
 }
 
 // activeLook is the custom theme in use, as the app's theme and the palette
@@ -182,41 +190,102 @@ func UseTheme(t *Theme) {
 	if t.Base == "dark" {
 		pal, th = darkPalette, *ui.DarkTheme()
 	}
-	warmNeutrals(&th, false)
+	warmNeutrals(&th)
 	legibleColors(&th)
 	pal.Syntax = maps.Clone(pal.Syntax)
 	for name, value := range t.Colors {
 		themeColors[name](&th, &pal, s.Hex(value))
 	}
-	// Hovered and pressed, as the accent the theme gave.
+	_, hasMuted := t.Colors["muted"]
+	_, hasTextMuted := t.Colors["textMuted"]
+	if hasMuted && !hasTextMuted {
+		th.TextMuted = pal.Muted
+	} else if hasTextMuted && !hasMuted {
+		pal.Muted = th.TextMuted
+	}
+	// Hovered, pressed, selection, and focus states derived from a custom accent.
 	if _, ok := t.Colors["accent"]; ok {
-		th.AccentHover, th.AccentPressed = th.Accent.Mix(th.Text, 0.12), th.Accent.Mix(th.Text, 0.24)
 		// A theme that gives an accent and no text for it gets the text
 		// that reads on it, not the base's, made for the base's accent.
 		if _, ok := t.Colors["accentText"]; !ok {
 			th.AccentText = legibleOn(th.Accent)
+		}
+		black, white := s.RGB(0, 0, 0), s.RGB(255, 255, 255)
+		if th.Dark {
+			th.AccentHover = deriveAccentState(th.Accent, th.AccentText, white, 0.16)
+			th.AccentPressed = deriveAccentState(th.Accent, th.AccentText, black, 0.12)
+		} else {
+			th.AccentHover = deriveAccentState(th.Accent, th.AccentText, black, 0.12)
+			th.AccentPressed = deriveAccentState(th.Accent, th.AccentText, black, 0.22)
+		}
+		if _, ok := t.Colors["cellSelected"]; !ok {
+			if th.Dark {
+				pal.CellSelected = th.Accent.Alpha(0.22)
+			} else {
+				pal.CellSelected = th.Accent.Alpha(0.16)
+			}
+		}
+		if _, ok := t.Colors["selection"]; !ok {
+			if th.Dark {
+				th.Selection = th.Accent.Alpha(0.40)
+			} else {
+				th.Selection = th.Accent.Alpha(0.25)
+			}
+		}
+		if _, ok := t.Colors["focus"]; !ok {
+			if th.Dark {
+				th.Focus = th.Accent.Mix(white, 0.2).Alpha(0.60)
+			} else {
+				th.Focus = th.Accent.Alpha(0.55)
+			}
 		}
 	}
 	// Keep inactive primary controls legible against the theme's AccentText.
 	if _, ok := t.Colors["inactiveAccent"]; !ok {
 		th.InactiveAccent = inactiveAccentFor(th.AccentText)
 	}
-	activeLook.Set(&themeLook{theme: th, pal: pal})
+	activeLook.Set(&themeLook{theme: th, pal: pal, palHC: highContrastPalette(pal, th.Text)})
+}
+
+// deriveAccentState mixes accent toward toward by amount while preserving
+// WCAG AA contrast (>= 4.5:1) against accentText.
+func deriveAccentState(accent, accentText, toward s.Color, amount float32) s.Color {
+	out := accent.Mix(toward, amount)
+	if contrast(accentText, out) >= 4.5 {
+		return out
+	}
+	if contrast(accentText, accent) >= 4.5 {
+		lo, hi := float32(0), amount
+		for range 12 {
+			mid := (lo + hi) / 2
+			if contrast(accentText, accent.Mix(toward, mid)) >= 4.55 {
+				lo = mid
+			} else {
+				hi = mid
+			}
+		}
+		return accent.Mix(toward, lo)
+	}
+	pole := s.RGB(0, 0, 0)
+	if contrast(s.RGB(255, 255, 255), accentText) > contrast(pole, accentText) {
+		pole = s.RGB(255, 255, 255)
+	}
+	return mixForContrast(out, pole, accentText, 4.55)
 }
 
 func inactiveAccentFor(accentText s.Color) s.Color {
-	if luminance(accentText) < 0.5 {
+	if contrast(s.RGB(255, 255, 255), accentText) > contrast(s.RGB(0, 0, 0), accentText) {
 		return s.Hex("#a8a29e")
 	}
 	return s.Hex("#6f6863")
 }
 
-func baseTheme(dark, highContrast bool, font string) ui.Theme {
+func baseTheme(dark bool, font string) ui.Theme {
 	th := *ui.LightTheme()
 	if dark {
 		th = *ui.DarkTheme()
 	}
-	warmNeutrals(&th, highContrast)
+	warmNeutrals(&th)
 	legibleColors(&th)
 	th.Font, th.FontSize = font, TextBody
 	return th
@@ -225,11 +294,12 @@ func baseTheme(dark, highContrast bool, font string) ui.Theme {
 type themeSpec struct {
 	look         *themeLook
 	highContrast bool
+	textScale    float32
 	font         string
 }
 
 // WatchTheme keeps the current window's theme synced with UseTheme, the
-// system appearance and HighContrast preference, and font().
+// system appearance, HighContrast and TextScale preferences, and font().
 func WatchTheme(font func() string) {
 	c := ui.Current()
 	ui.Watch(func() themeSpec {
@@ -237,21 +307,25 @@ func WatchTheme(font func() string) {
 		if font != nil {
 			f = font()
 		}
+		prefs := c.Preferences()
 		return themeSpec{
 			look:         activeLook.Get(),
-			highContrast: c.Preferences().HighContrast,
+			highContrast: prefs.HighContrast,
+			textScale:    prefs.TextScale,
 			font:         f,
 		}
 	}, func(spec, _ themeSpec) {
+		// Leave Accent zero so OS accents never overwrite curated or custom theme accents.
+		prefs := ui.Preferences{HighContrast: spec.highContrast, TextScale: spec.textScale}
 		if spec.look != nil {
 			th := spec.look.theme
 			th.Font, th.FontSize = spec.font, TextBody
-			c.SetTheme(&th)
+			c.SetTheme(th.WithPreferences(prefs))
 			return
 		}
-		light := baseTheme(false, spec.highContrast, spec.font)
-		dark := baseTheme(true, spec.highContrast, spec.font)
-		c.SetThemes(&light, &dark)
+		light := baseTheme(false, spec.font)
+		dark := baseTheme(true, spec.font)
+		c.SetThemes(light.WithPreferences(prefs), dark.WithPreferences(prefs))
 	})
 }
 
@@ -263,22 +337,17 @@ func ApplyTheme(font string) {
 
 // warmNeutrals gives a base theme the palette's warm grays in place of
 // MyGo's cool ones, so the controls and the panels around them are of one
-// family; with the desktop's higher contrast asked for, its borders and
-// muted text stay as the toolkit made them.
-func warmNeutrals(t *ui.Theme, highContrast bool) {
+// family; HighContrast boosts borders and muted text via Theme.WithPreferences.
+func warmNeutrals(t *ui.Theme) {
 	if t.Dark {
 		t.Background, t.Surface, t.SurfaceHover, t.SurfacePressed = s.Hex("#1a1918"), s.Hex("#252321"), s.Hex("#2e2b29"), s.Hex("#383532")
 		t.Text = s.Hex("#f5f5f4")
-		if !highContrast {
-			t.Border, t.TextMuted = s.Hex("#34312e"), s.Hex("#a8a29e")
-		}
+		t.Border, t.TextMuted = s.Hex("#34312e"), s.Hex("#a8a29e")
 		return
 	}
 	t.Surface, t.SurfaceHover, t.SurfacePressed = s.Hex("#f5f5f4"), s.Hex("#ebe9e7"), s.Hex("#dedad7")
 	t.Text = s.Hex("#1c1917")
-	if !highContrast {
-		t.Border, t.TextMuted = s.Hex("#e2dfdc"), s.Hex("#6f6863")
-	}
+	t.Border, t.TextMuted = s.Hex("#e2dfdc"), s.Hex("#615b56")
 }
 
 // legibleColors gives a base theme colors that read as text, at 4.5 to 1
@@ -291,9 +360,11 @@ func legibleColors(t *ui.Theme) {
 		t.Accent, t.AccentHover, t.AccentPressed = s.Hex("#60a5fa"), s.Hex("#93c5fd"), s.Hex("#3b82f6")
 		t.AccentText = legibleOn(t.Accent)
 		t.InactiveAccent = inactiveAccentFor(t.AccentText)
-		t.Danger = s.Hex("#f87171")
+		t.Danger = s.Hex("#f98080")
 		return
 	}
+	t.Accent, t.AccentHover, t.AccentPressed = s.Hex("#1d4ed8"), s.Hex("#1e40af"), s.Hex("#1e3a8a")
+	t.Selection, t.Focus = t.Accent.Alpha(0.25), t.Accent.Alpha(0.55)
 	t.InactiveAccent = inactiveAccentFor(t.AccentText)
-	t.Danger, t.Success, t.Warning = s.Hex("#d11f1f"), s.Hex("#15803d"), s.Hex("#b45309")
+	t.Danger, t.Success, t.Warning = s.Hex("#b91c1c"), s.Hex("#166534"), s.Hex("#92400e")
 }

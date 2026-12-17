@@ -41,7 +41,7 @@ func ConnectBar(cn *connection.Conn, state func() ConnectState, onAction func(Co
 	// A toolbar's look, its button in one, its message beside it: in the
 	// toolbar, a long message, as why it failed, would go out of sight
 	// into its overflow menu.
-	ui.Row().Key("connect-bar").Style(style.Padding(PadToolbarY, PadToolbarX), style.Gap(4), style.Align(style.Center), style.FontSize(TextBody), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+	ui.Row().Key("connect-bar").Style(style.Padding(PadToolbarY, PadToolbarX), style.Gap(4), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 		ui.Toolbar(func() {
 			ConnectStatus(cn, state, func(a ConnectAction) {
 				if a != DisconnectAsked && onAction != nil {
@@ -182,7 +182,7 @@ func ConnectStatus(cn *connection.Conn, state func() ConnectState, onAction func
 				// A spinner in the icon's room, the button as wide as the others.
 				b := ui.ButtonBase().Key("connect").Style(style.Padding(4), style.Radius(RadiusMedium)).Label("Connect")
 				b.Children(func() {
-					ui.Box().Style(style.Width(IconMedium), style.Height(IconMedium), style.Align(style.Center), style.Justify(style.Center)).Children(func() { ui.Spinner().Style(style.FontSize(TextMeta)) })
+					ui.Box().Style(style.Width(IconMedium), style.Height(IconMedium), style.Align(style.Center), style.Justify(style.Center)).Children(func() { Spinner("Connecting", IconSmall) })
 				})
 				b.AccessDisabled(true).Tooltip("Connecting to " + cn.Config.Name + "…")
 				return
@@ -203,7 +203,7 @@ func ConnectStatus(cn *connection.Conn, state func() ConnectState, onAction func
 			}
 			button(m, IconRefresh, "Retry", tip, ConnectAsked)
 			ui.Text(func() string { state(); return FailureText(cn) }).
-				Style(style.FontSize(TextSmall), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).
+				Style(style.FontSize(ScaledFont(TextSmall)), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).
 				Label(why).Tooltip(func() string { state(); return cn.Err })
 			var details ui.Element
 			if m.compact {
@@ -233,16 +233,16 @@ func connectButton(ic *ui.SVG, label string, tip func() string) ui.Element {
 	b.Children(func() {
 		ui.Row().Style(style.Gap(5), style.Invisible(true)).Children(func() {
 			ui.Box().Style(style.Width(IconMedium), style.Height(IconMedium))
-			ui.Text("Disconnect").Style(style.FontSize(TextBody))
+			ui.Text("Disconnect")
 		})
 		ui.Row().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0), style.Gap(5), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 			if ic == nil {
-				// A spinner takes more than its font size: in the icon's room.
-				ui.Box().Style(style.Width(IconMedium), style.Height(IconMedium), style.Align(style.Center), style.Justify(style.Center)).Children(func() { ui.Spinner().Style(style.FontSize(TextMeta)) })
+				// Size the spinner within the icon's room.
+				ui.Box().Style(style.Width(IconMedium), style.Height(IconMedium), style.Align(style.Center), style.Justify(style.Center)).Children(func() { Spinner("Connecting", IconSmall) })
 			} else {
 				ui.Icon(ic).Style(style.FontSize(IconMedium)).ContentTransition(ui.ContentTransition{})
 			}
-			ui.Text(label).Style(style.FontSize(TextBody)).ContentTransition(ui.ContentTransition{})
+			ui.Text(label).ContentTransition(ui.ContentTransition{})
 		})
 	})
 	return b

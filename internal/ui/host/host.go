@@ -57,6 +57,9 @@ type Base interface {
 	connection.Runner
 	Settings() *settings.Settings
 	SaveSettings()
+	// TrackSettings subscribes the running reactive binding, memo, or Watch to
+	// live settings changes and returns the current settings change version.
+	TrackSettings() uint64
 	// Layout is the windows' layout, which the app keeps as it changes.
 	Layout() *widgets.Layout
 	// ZoomPinch zooms the window from a pinch gesture.

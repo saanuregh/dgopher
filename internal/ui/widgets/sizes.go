@@ -1,6 +1,11 @@
 package widgets
 
-import "math"
+import (
+	"math"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 // The sizes of text: every text in the app has one of them.
 const (
@@ -46,4 +51,80 @@ const (
 // DBeaver's, 22 high, at the default one.
 func RowHeight(fontSize float32) float32 {
 	return float32(math.Round(float64(fontSize) * 1.7))
+}
+
+// ScaledFont returns a reactive font-size getter that returns dip unchanged at
+// 1× (Theme.FontSize == TextBody) and scales proportionally with OS TextScale.
+func ScaledFont(dip float32) func() float32 {
+	c := ui.Current()
+	return func() float32 {
+		th := c.Theme()
+		if th.FontSize == TextBody {
+			return dip
+		}
+		return th.Rem(dip / TextBody)
+	}
+}
+
+// SpaceUnit is a typed multiple of Theme.Spacing so spacing tokens cannot be
+// passed raw where DIPs are expected.
+type SpaceUnit float32
+
+const (
+	SpaceXS SpaceUnit = 1 // 4 DIPs
+	SpaceSM SpaceUnit = 2 // 8 DIPs
+	SpaceMD SpaceUnit = 3 // 12 DIPs
+	SpaceLG SpaceUnit = 4 // 16 DIPs
+	SpaceXL SpaceUnit = 5 // 20 DIPs
+)
+
+// Space returns a reactive getter for u units of the window theme's Spacing.
+func Space(u SpaceUnit) func() float32 {
+	c := ui.Current()
+	return func() float32 { return c.Theme().Space(float32(u)) }
+}
+
+// Pad returns a reactive s.Edges getter for 1..4 CSS-order SpaceUnit values.
+func Pad(sides ...SpaceUnit) func() s.Edges {
+	c := ui.Current()
+	return func() s.Edges {
+		th := c.Theme()
+		switch len(sides) {
+		case 1:
+			return s.Pad(th.Space(float32(sides[0])))
+		case 2:
+			return s.Pad(th.Space(float32(sides[0])), th.Space(float32(sides[1])))
+		case 3:
+			return s.Pad(th.Space(float32(sides[0])), th.Space(float32(sides[1])), th.Space(float32(sides[2])))
+		case 4:
+			return s.Pad(th.Space(float32(sides[0])), th.Space(float32(sides[1])), th.Space(float32(sides[2])), th.Space(float32(sides[3])))
+		default:
+			return s.Edges{}
+		}
+	}
+}
+
+// Shadow tokens for raised surfaces at card, popover, and modal elevations.
+var (
+	ShadowCard = s.Shadow(
+		s.BoxShadow{X: 0, Y: 1, Blur: 2, Color: s.RGBA(0, 0, 0, 0.08)},
+	)
+	ShadowPopover = s.Shadow(
+		s.BoxShadow{X: 0, Y: 1, Blur: 3, Color: s.RGBA(0, 0, 0, 0.12)},
+		s.BoxShadow{X: 0, Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, 0.22)},
+	)
+	ShadowModal = s.Shadow(
+		s.BoxShadow{X: 0, Y: 1, Blur: 3, Color: s.RGBA(0, 0, 0, 0.12)},
+		s.BoxShadow{X: 0, Y: 16, Blur: 40, Color: s.RGBA(0, 0, 0, 0.32)},
+	)
+)
+
+// FlexFill grows and shrinks an element to fill its parent without letting
+// intrinsic content size prevent shrinking.
+var FlexFill = s.Of(s.Grow(1), s.Shrink(1), s.MinHeight(0), s.MinWidth(0))
+
+// ScrollPane is a ui.ScrollView with FlexFill in BaseStyle. Preserves
+// s.Overflow(s.Scroll) because Element.BaseStyle replaces prior base style.
+func ScrollPane(fn func()) ui.Element {
+	return ui.ScrollView().BaseStyle(s.Overflow(s.Scroll), FlexFill).Children(fn)
 }

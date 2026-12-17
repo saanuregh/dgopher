@@ -176,9 +176,9 @@ func TestLiveSettingsSyncOpenTabs(t *testing.T) {
 	// already-open SQL editor even when EditorFont size is unchanged.
 	q := newAppEditor(t, a, tt, cn, "SELECT 1;")
 	tt.Frame()
-	prevMono := widgets.MonoFont
-	t.Cleanup(func() { widgets.MonoFont = prevMono })
-	widgets.MonoFont = "JetBrains Mono"
+	prevMono := widgets.MonoFontPeek()
+	t.Cleanup(func() { widgets.SetMonoFont(prevMono) })
+	widgets.SetMonoFont("JetBrains Mono")
 	a.notifySettingsChanged()
 	tt.Frame()
 	if got := q.Editor.State.Font.Family; got != "JetBrains Mono" {

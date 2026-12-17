@@ -58,8 +58,8 @@ func dialogPanel(panel ui.Element, width float32) {
 		style.Dynamic(func() style.Attr {
 			sz := size.Get()
 			return style.Of(
-				style.Width(min(width+2*(DialogPad+1), sz.Width-2*DialogPad)),
-				style.MaxHeight(sz.Height-2*DialogPad),
+				style.Width(max(0, min(width+2*(DialogPad+1), sz.Width-2*DialogPad))),
+				style.MaxHeight(max(0, sz.Height-2*DialogPad)),
 			)
 		}),
 		style.Radius(RadiusLarge),
@@ -88,6 +88,8 @@ func EnvModal(open *ui.Signal[bool], cfg *db.Config, width float32, fn func()) {
 			style.Padding(DialogPad),
 			style.Gap(func() float32 { return c.Theme().Space(3) }),
 			style.Shrink(1),
+			style.MinHeight(0),
+			style.MinWidth(0),
 		).Children(fn)
 	})
 }
@@ -179,18 +181,18 @@ func Prompt(open *ui.Signal[bool], title, message string, onAnswer func(int), bu
 
 // DialogTitle is a dialog's title.
 func DialogTitle(title string) ui.Element {
-	return ui.Text(title).Style(style.FontSize(TextTitle), style.FontWeight(style.Bold))
+	return ui.Text(title).Style(style.FontSize(ScaledFont(TextTitle)), style.FontWeight(style.Bold))
 }
 
 // FormError is a form's or dialog's error, under what it is about.
 func FormError(text string) ui.Element {
-	return ui.Text(text).Style(style.FontSize(TextSmall), style.TextColor(style.Palette.Danger))
+	return ui.Text(text).Style(style.FontSize(ScaledFont(TextSmall)), style.TextColor(style.Palette.Danger))
 }
 
 // DialogHeader is a sectioned dialog's first bar, over a line: its
 // DialogTitle, and what stands beside it.
 func DialogHeader(fn func()) ui.Element {
-	return ui.Row().Style(style.Padding(14, DialogPad), style.Gap(10), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(fn)
+	return ui.Row().Style(style.Padding(14, DialogPad), style.Gap(10), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(fn)
 }
 
 // DialogBody is a sectioned dialog's padded content.
@@ -200,13 +202,15 @@ func DialogBody(fn func()) ui.Element {
 		style.Padding(16, DialogPad),
 		style.Gap(func() float32 { return c.Theme().Space(3) }),
 		style.Shrink(1),
+		style.MinHeight(0),
+		style.MinWidth(0),
 	).Children(fn)
 }
 
 // DialogActions is a sectioned dialog's last bar: its buttons, under a
 // line.
 func DialogActions(fn func()) ui.Element {
-	return ui.Row().Style(style.Padding(12, DialogPad), style.Gap(8), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(fn)
+	return ui.Row().Style(style.Padding(12, DialogPad), style.Gap(8), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(fn)
 }
 
 // dialogLook dims the window behind a dialog and lifts its panel, which
@@ -260,10 +264,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 // dialogShadow lifts a dialog off the window: a tight shadow for its edge
 // and a wide one for its height, as light falls on a raised sheet.
 func dialogShadow(panel ui.Element) {
-	panel.Style(style.Shadow(
-		style.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: style.RGBA(0, 0, 0, 0.12)},
-		style.BoxShadow{X: 0, Y: 16, Blur: 40, Spread: 0, Color: style.RGBA(0, 0, 0, 0.32)},
-	))
+	panel.Style(ShadowModal)
 }
 
 var dialogComeIn = style.Of(

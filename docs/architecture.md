@@ -43,7 +43,7 @@ Tests there read the source and fail on a second way.
 | A pressed row of a list | `tints.go` (`RowButton`) | `TestHandBuiltButtonsAreCounted` |
 | A button that cannot be pressed | `controls.go` (`Unavailable`, `Clicked`, `When`): it says why | `TestUnavailableButtonsSayWhy` |
 | Commit and Roll Back of a tab | `dataview` (`SessionTxState.EndButtons`) | review |
-| Text colors in the light and dark themes | `theme.go`, `themes.go` | `TestBuiltInThemesMeetContrast` |
+| Text colors in the light and dark themes | `theme.go`, `themes.go` | `TestThemeContrast` |
 
 Words, one for each action:
 

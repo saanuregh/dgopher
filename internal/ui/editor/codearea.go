@@ -142,17 +142,19 @@ func (a *CodeArea) View(text *ui.Signal[string], onChange ...func(string)) ui.El
 	keymap.InterceptPending(ed)
 
 	type areaLook struct {
-		theme   *ui.Theme
-		pal     *widgets.Palette
-		focused bool
-		rev     uint64
+		theme    *ui.Theme
+		pal      *widgets.Palette
+		monoFont string
+		focused  bool
+		rev      uint64
 	}
 	ui.Watch(func() areaLook {
 		return areaLook{
-			theme:   c.Theme(),
-			pal:     widgets.PaletteOf(),
-			focused: ed.Focused(),
-			rev:     a.rev.Get(),
+			theme:    c.Theme(),
+			pal:      widgets.PaletteOf(),
+			monoFont: widgets.MonoFont(),
+			focused:  ed.Focused(),
+			rev:      a.rev.Get(),
 		}
 	}, func(lk, _ areaLook) {
 		if l := a.language(); b.Language() != l {
@@ -162,7 +164,7 @@ func (a *CodeArea) View(text *ui.Signal[string], onChange ...func(string)) ui.El
 		if size == 0 {
 			size = 12.5
 		}
-		st.Font = code.Font{Family: widgets.MonoFont, Size: size}
+		st.Font = code.Font{Family: lk.monoFont, Size: size}
 		st.LineHeight = LineHeight
 		st.Theme = themeFrom(lk.theme, lk.pal)
 		if a.Disabled {

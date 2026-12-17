@@ -27,11 +27,11 @@ func RunsOn(cfg func() *db.Config, holder string) {
 		guarded := cur.Env == db.Staging || cur.Env == db.Production
 		col := SafetyColor(&cur)
 		fill := func() s.Color {
-			f, _ := EnvironmentLabel(cur.Env, col, c.Theme().Background)
+			f, _ := EnvironmentLabel(cur.Env, col, c.Theme().Surface)
 			return f
 		}
 		ink := func() s.Color {
-			_, i := EnvironmentLabel(cur.Env, col, c.Theme().Background)
+			_, i := EnvironmentLabel(cur.Env, col, c.Theme().Surface)
 			return i
 		}
 		label, tip := "Runs on "+cur.Name, "Statements of this "+holder+" run on "+cur.Name
@@ -42,9 +42,9 @@ func RunsOn(cfg func() *db.Config, holder string) {
 		ui.Row().Key("runs-on").Style(s.Gap(6), s.Padding(3, 8), s.Radius(RadiusSmall), s.Background(fill), s.Align(s.Center), s.NoShrink(true)).
 			Label(label).Tooltip(tip).Children(func() {
 			if guarded {
-				ui.Text(cur.Env.Label()).Style(s.FontSize(TextMeta), s.FontWeight(s.Bold), s.TextColor(ink))
+				ui.Text(cur.Env.Label()).Style(s.FontSize(ScaledFont(TextMeta)), s.FontWeight(s.Bold), s.TextColor(ink))
 			}
-			ui.Text(cur.Name).Style(s.FontSize(TextSmall), s.FontWeight(600), s.TextColor(ink), s.SingleLine(true), s.MaxWidth(180))
+			ui.Text(cur.Name).Style(s.FontSize(ScaledFont(TextSmall)), s.FontWeight(600), s.TextColor(ink), s.SingleLine(true), s.MaxWidth(180))
 		})
 	})
 }
