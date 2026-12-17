@@ -132,7 +132,7 @@ func (a *App) connectSurfaceDialog(open *ui.Signal[bool], fl *connectFlow) {
 	}
 	widgets.Dialog(open, connectSurfaceWidth, func(panel ui.Element) {
 		panel.Role(ui.RoleAlertDialog).Label(titleFn)
-		ui.Box().Style(style.Height(3), style.NoShrink(true), style.Background(func() style.Color {
+		ui.Box().Style(style.Width(style.Fill), style.Height(3), style.NoShrink(true), style.Background(func() style.Color {
 			_ = fl.verSig().Get()
 			return widgets.EnvColor(&fl.cfg)
 		}))

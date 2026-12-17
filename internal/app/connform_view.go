@@ -92,7 +92,7 @@ func (f *connForm) view(a *App) *ui.Signal[bool] {
 		f.sheetKeys(a, listFn)
 		// Built, if clear, while the environment is to be chosen: what
 		// comes and goes before the form would move the focus out of it.
-		ui.Box().Style(s.Height(3), s.NoShrink(true), s.Background(func() s.Color {
+		ui.Box().Style(s.Width(s.Fill), s.Height(3), s.NoShrink(true), s.Background(func() s.Color {
 			_ = f.verSig().Get()
 			cfg := f.config()
 			if f.environmentUnchosen(&cfg) {

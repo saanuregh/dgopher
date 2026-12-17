@@ -269,7 +269,7 @@ func (f *connForm) navigatorCard(cfg *db.Config) {
 	unchosen := f.environmentUnchosen(cfg)
 	card := ui.Column().Style(style.Radius(widgets.RadiusMedium), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Background(style.Palette.Background), style.Overflow(style.Clip))
 	card.Children(func() {
-		band := ui.Box().Style(style.Height(3))
+		band := ui.Box().Style(style.Width(style.Fill), style.Height(3), style.NoShrink(true))
 		if !unchosen {
 			band.Style(style.Background(widgets.EnvColor(cfg)))
 		}

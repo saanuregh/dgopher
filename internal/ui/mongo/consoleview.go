@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"dgopher/internal/connection"
+	"dgopher/internal/db"
 	"dgopher/internal/keymap"
 	"dgopher/internal/mongosh"
 	"dgopher/internal/redact"
@@ -102,7 +103,10 @@ func (t *ConsoleTab) toolbar() {
 
 	ui.Row().Key("console-bar").Style(style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 		ui.Toolbar(func() {
-			widgets.RunsOn(&t.conn.Config, "console")
+			widgets.RunsOn(func() *db.Config {
+				a.TrackConn(t.conn)
+				return &t.conn.Config
+			}, "console")
 			widgets.ConnectStatus(t.conn, func() widgets.ConnectState {
 				a.TrackConn(t.conn)
 				return widgets.ConnectState{

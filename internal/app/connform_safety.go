@@ -57,33 +57,15 @@ func environmentChoice(f *connForm, unchosen bool, why string) {
 
 func environmentChoiceOf(f *connForm, unchosenFn func() bool, whyFn func() string) {
 	c := ui.Current()
-	initial := f.env
-	if ui.Untrack(unchosenFn) {
-		initial = -1
-	}
-	chosenSig := ui.NewSignal(initial)
-	lastSynced := initial
-	ui.Watch(chosenSig.Get, func(v, _ int) {
-		if v < 0 || v == lastSynced {
-			return
-		}
-		lastSynced = v
-		if f.env != v || !f.envChosen {
-			f.env = v
-			f.envChosen = true
-			if f.bind.onSet != nil {
-				f.bind.onSet()
-			}
-		}
-	})
-	ui.Watch(func() int {
+	current := func() int {
 		_ = f.verSig().Get()
 		if unchosenFn() {
 			return -1
 		}
 		return f.env
-	}, func(v, _ int) {
-		lastSynced = v
+	}
+	chosenSig := ui.NewSignal(ui.Untrack(current))
+	ui.Watch(current, func(v, _ int) {
 		if chosenSig.Peek() != v {
 			chosenSig.Set(v)
 		}
@@ -111,14 +93,12 @@ func environmentChoiceOf(f *connForm, unchosenFn func() bool, whyFn func() strin
 				}),
 			).Tooltip(envHelp(env))
 			r.OnClick(func() {
-				if !f.envChosen {
-					f.envChosen = true
-					f.env = idx
-					lastSynced = idx
-					chosenSig.Set(idx)
-					if f.bind.onSet != nil {
-						f.bind.onSet()
-					}
+				changed := !f.envChosen || f.env != idx
+				f.envChosen = true
+				f.env = idx
+				chosenSig.Set(idx)
+				if changed && f.bind.onSet != nil {
+					f.bind.onSet()
 				}
 			})
 			r.Children(func() {
