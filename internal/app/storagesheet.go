@@ -169,7 +169,8 @@ type storageTest struct {
 // openStorageSheet opens the credential sheet on p's credential id, or on
 // a new one for id "".
 func (a *App) openStorageSheet(p *project.Project, id string) {
-	s := &storageSheet{open: ui.NewSignal(true), ver: ui.NewSignal[uint64](0), project: p, https: true, shared: &connForm{}, profiles: awsProfiles(),
+	ver := ui.NewSignal[uint64](0)
+	s := &storageSheet{open: ui.NewSignal(true), ver: ver, project: p, https: true, shared: &connForm{ver: ver}, profiles: awsProfiles(),
 		cred: cloudstorage.Credential{Kind: cloudstorage.S3, SignIn: cloudstorage.AWSChain}}
 	s.bind.onSet = s.onFieldChange
 	s.shared.bind.onSet = s.onFieldChange

@@ -34,7 +34,7 @@ func (s *storageSheet) view(a *App) *ui.Signal[bool] {
 		ui.Shortcut(testKey.Mods, testKey.Key, func() {
 			a.testStorageSheet(s)
 		})
-		ui.Box().Style(style.Height(3), style.NoShrink(true), style.Background(func() style.Color {
+		ui.Box().Style(style.Width(style.Fill), style.Height(3), style.NoShrink(true), style.Background(func() style.Color {
 			_ = s.verSig().Get()
 			return widgets.EnvironmentColor(s.credential().Env)
 		}))

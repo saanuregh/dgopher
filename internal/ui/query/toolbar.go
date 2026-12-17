@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"dgopher/internal/connection"
+	"dgopher/internal/db"
 	"dgopher/internal/keymap"
 	"dgopher/internal/ui/editor"
 	"dgopher/internal/ui/widgets"
@@ -22,7 +23,10 @@ func (q *Tab) toolbar() {
 
 	ui.Row().Key("editor-bar").Style(s.Align(s.Center), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
 		ui.Toolbar(func() {
-			widgets.RunsOn(&q.Conn.Config, "editor")
+			widgets.RunsOn(func() *db.Config {
+				a.TrackConn(q.Conn)
+				return &q.Conn.Config
+			}, "editor")
 			widgets.ConnectStatus(q.Conn, func() widgets.ConnectState {
 				a.TrackConn(q.Conn)
 				return widgets.ConnectState{Connecting: q.Conn.Status == connection.StatusConnecting, Offline: !a.Online(), Compact: true}
@@ -41,6 +45,7 @@ func (q *Tab) toolbar() {
 		widgets.Bar("Editor", func() { q.runTools() }).Style(s.Grow(1), s.Padding(4, 0), s.BorderWidth(0, 0, 0, 0))
 		ui.Toolbar(func() {
 			ui.Show(func() bool {
+				a.TrackConn(q.Conn)
 				return q.InTx() || cfgManual(q.Conn)
 			}, func() {
 				q.EndButtons(&q.Conn.Config, q.busyWhy, q.endOpenTx)

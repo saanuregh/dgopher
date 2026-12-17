@@ -12,28 +12,39 @@ import (
 // color, with its name, where a development connection takes a tint of
 // its own color. It is no menu: the holder names its connection. holder
 // is what the tooltip calls it, such as "editor" or "console".
-func RunsOn(cfg *db.Config, holder string) {
-	c := ui.Current()
-	guarded := cfg.Env == db.Staging || cfg.Env == db.Production
-	col := SafetyColor(cfg)
-	fill := func() s.Color {
-		f, _ := EnvironmentLabel(cfg.Env, col, c.Theme().Background)
-		return f
+func RunsOn(cfg func() *db.Config, holder string) {
+	type runsOnKey struct {
+		name  string
+		env   db.Environment
+		color string
 	}
-	ink := func() s.Color {
-		_, i := EnvironmentLabel(cfg.Env, col, c.Theme().Background)
-		return i
-	}
-	label, tip := "Runs on "+cfg.Name, "Statements of this "+holder+" run on "+cfg.Name
-	if guarded {
-		label += ", " + cfg.Env.Label()
-		tip += ", a " + cfg.Env.Label() + " connection"
-	}
-	ui.Row().Key("runs-on").Style(s.Gap(6), s.Padding(3, 8), s.Radius(RadiusSmall), s.Background(fill), s.Align(s.Center), s.NoShrink(true)).
-		Label(label).Tooltip(tip).Children(func() {
-		if guarded {
-			ui.Text(cfg.Env.Label()).Style(s.FontSize(TextMeta), s.FontWeight(s.Bold), s.TextColor(ink))
+	ui.DynamicOn(func() runsOnKey {
+		c := cfg()
+		return runsOnKey{name: c.Name, env: c.Env, color: c.Color}
+	}, func(k runsOnKey) {
+		c := ui.Current()
+		cur := db.Config{Name: k.name, Env: k.env, Color: k.color}
+		guarded := cur.Env == db.Staging || cur.Env == db.Production
+		col := SafetyColor(&cur)
+		fill := func() s.Color {
+			f, _ := EnvironmentLabel(cur.Env, col, c.Theme().Background)
+			return f
 		}
-		ui.Text(cfg.Name).Style(s.FontSize(TextSmall), s.FontWeight(600), s.TextColor(ink), s.SingleLine(true), s.MaxWidth(180))
+		ink := func() s.Color {
+			_, i := EnvironmentLabel(cur.Env, col, c.Theme().Background)
+			return i
+		}
+		label, tip := "Runs on "+cur.Name, "Statements of this "+holder+" run on "+cur.Name
+		if guarded {
+			label += ", " + cur.Env.Label()
+			tip += ", a " + cur.Env.Label() + " connection"
+		}
+		ui.Row().Key("runs-on").Style(s.Gap(6), s.Padding(3, 8), s.Radius(RadiusSmall), s.Background(fill), s.Align(s.Center), s.NoShrink(true)).
+			Label(label).Tooltip(tip).Children(func() {
+			if guarded {
+				ui.Text(cur.Env.Label()).Style(s.FontSize(TextMeta), s.FontWeight(s.Bold), s.TextColor(ink))
+			}
+			ui.Text(cur.Name).Style(s.FontSize(TextSmall), s.FontWeight(600), s.TextColor(ink), s.SingleLine(true), s.MaxWidth(180))
+		})
 	})
 }

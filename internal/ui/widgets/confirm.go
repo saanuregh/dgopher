@@ -68,7 +68,7 @@ func EnvBand(cfg *db.Config) {
 		_, i := EnvironmentLabel(cfg.Env, envCol, c.Theme().Background)
 		return i
 	}
-	ui.Row().Style(s.Padding(10, 16), s.Gap(8), s.Background(fill), s.BorderColor(envCol), s.BorderWidth(3, 0, 0, 0)).Children(func() {
+	ui.Row().Style(s.Padding(10, 16), s.Gap(8), s.NoShrink(true), s.Background(fill), s.BorderColor(envCol), s.BorderWidth(3, 0, 0, 0)).Children(func() {
 		ui.Icon(IconShield).Style(s.TextColor(ink), s.FontSize(IconMedium))
 		ui.Text(cfg.Name+" · "+cfg.Env.Label()).Style(s.FontWeight(s.Bold), s.TextColor(ink))
 		if cfg.ReadOnly {

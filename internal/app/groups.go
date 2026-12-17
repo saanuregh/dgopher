@@ -184,14 +184,14 @@ func (a *App) pane(w *window, g *panes.Group, t widgets.Tab) {
 			if cn != nil {
 				// The environment's color all along the top of the work: the
 				// first thing to see before typing into production.
-				ui.Box().Style(s.Width(s.Fill), s.Height(3), s.Background(func() s.Color {
+				ui.Box().Style(s.Width(s.Fill), s.Height(3), s.NoShrink(true), s.Background(func() s.Color {
 					a.TrackConn(cn)
 					return widgets.SafetyColor(&cn.Config)
 				}))
 			}
 		})
 		ui.Show(w.several, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(2), s.Background(func() s.Color {
+			ui.Box().Style(s.Width(s.Fill), s.Height(2), s.NoShrink(true), s.Background(func() s.Color {
 				if w.panes.Focused() == g {
 					return s.Palette.Accent
 				}

@@ -348,4 +348,61 @@ func TestEnvironmentUnchosenShown(t *testing.T) {
 	}
 }
 
+// Clicking environment choices repeatedly or moving with the arrow keys updates
+// the connection form's selected environment and radio state.
+func TestEnvironmentChoiceSwitchesRepeatedly(t *testing.T) {
+	t.Parallel()
+	a := newTestApp(t)
+	tt, f := openSheet(t, a, 1200, 840, nil)
+
+	clickAndCheck := func(label string, want db.Environment) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("click %s: %v", label, err)
+		}
+		tt.Frame()
+		if got := f.config().Env; got != want {
+			t.Fatalf("after clicking %s: config().Env = %s, want %s (envChosen=%v)", label, got, want, f.envChosen)
+		}
+		if r, ok := tt.AccessByRole(ui.RoleRadio, label); !ok || !r.Checked {
+			t.Fatalf("after clicking %s: radio ok=%v checked=%v", label, ok, r.Checked)
+		}
+	}
+
+	clickAndCheck("Staging", db.Staging)
+	clickAndCheck("Production", db.Production)
+	clickAndCheck("Development", db.Development)
+	clickAndCheck("Production", db.Production)
+
+	// Arrow keys in the radio group also switch environment after one is chosen.
+	tt.Key(0, ui.KeyLeft)
+	tt.Frame()
+	if got := f.config().Env; got != db.Staging {
+		t.Fatalf("after KeyLeft from Production: config().Env = %s, want staging", got)
+	}
+}
+
+// Clicking environment choices in the storage credential sheet updates the
+// credential's environment.
+func TestStorageSheetEnvironmentChoiceSwitches(t *testing.T) {
+	t.Parallel()
+	a := newTestApp(t)
+	tt := testutil.NewTester(t, a.viewMain, 1000, 800)
+	s := newSheet(t, a, tt)
+	if err := tt.Click("Production"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := s.credential().Env; got != db.Production {
+		t.Fatalf("storage sheet after clicking Production: got %s, want production", got)
+	}
+	if err := tt.Click("Staging"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := s.credential().Env; got != db.Staging {
+		t.Fatalf("storage sheet after clicking Staging: got %s, want staging", got)
+	}
+}
+
 func ptr[T any](v T) *T { return &v }
