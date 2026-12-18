@@ -415,7 +415,19 @@ func TestRedisDebouncedFormatAndLoaders(t *testing.T) {
 			t.Fatalf("development toolbar showed compact env badge: %q", tt.Texts())
 		}
 		r.open("doc")
-		testutil.WaitFor(t, tt, "loaded", func() bool { return !r.loadingKey.Peek() && r.info.Peek().Type == "string" })
+		// Wait for the background GET without testutil.WaitFor's 300ms settle
+		// advance, which exceeds formatDebounce (150ms) when a frame is pending.
+		deadline := time.Now().Add(5 * time.Second)
+		for r.loadingKey.Peek() || r.info.Peek().Type != "string" {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for doc to load")
+			}
+			if tt.FrameRequested() {
+				tt.Frame()
+			} else {
+				time.Sleep(time.Millisecond)
+			}
+		}
 		tt.Frame()
 
 		// Before 150ms debounce: zero PrettyValue calls and no Format JSON button.
