@@ -301,14 +301,14 @@ func (v *Viewer) builderView(b *filterBuilder) {
 		compact.Spacing, compact.FontSize = 2.5, widgets.FontIn(c.Theme(), widgets.TextSmall)
 		return &compact
 	}).Style(style.Background(style.Transparent), style.NoShrink(true)).Children(func() {
-		ui.Column().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(4), style.Background(style.Palette.Surface), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Column().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(widgets.Space(widgets.SpaceXS)), style.Background(style.Palette.Surface), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 			inset := float32(2.5*3.5 + 1)
 			ui.DynamicOn(b.ver.Get, func(uint64) {
 				for i, row := range b.rows {
 					i, row := i, row
 					if row.col.Peek() == "" {
 						// A filter typed: its SQL, which only its removal changes.
-						ui.Row().Key(b.keys.Key("cond-", i)).Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+						ui.Row().Key(b.keys.Key("cond-", i)).Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 							builderConnector(b, i, inset, connectorWidth)
 							ui.Text(row.sql).Style(
 								style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), style.SingleLine(true), style.Shrink(1), style.Grow(1),
@@ -325,7 +325,7 @@ func (v *Viewer) builderView(b *filterBuilder) {
 						})
 						continue
 					}
-					ui.Row().Key(b.keys.Key("cond-", i)).Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+					ui.Row().Key(b.keys.Key("cond-", i)).Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 						builderConnector(b, i, inset, connectorWidth)
 						ui.Select(row.col, columns).Label("Column").Style(style.Width(180))
 						ui.Select(row.op, ops).Label("Operator").Style(style.Width(130))
@@ -359,7 +359,7 @@ func (v *Viewer) builderView(b *filterBuilder) {
 					})
 				}
 			})
-			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 				widgets.ToolButton(widgets.IconPlus, "Condition", "Add a condition").Style(style.Width(connectorWidth)).OnClick(func() {
 					if len(v.src.Cols) == 0 {
 						return

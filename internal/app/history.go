@@ -167,19 +167,19 @@ func (a *App) queriesTab(h *historyState) {
 		}
 		return out
 	}
-	ui.Row().Style(s.Padding(widgets.PadBarY, widgets.DialogPad), s.Gap(10), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+	ui.Row().Style(s.Padding(widgets.PadBarY, widgets.DialogPad), s.Gap(widgets.Space(widgets.SpaceMD)), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
 		widgets.SearchBox(h.filter, "Filter by SQL or connection", 0).AutoFocus()
 	})
 	ui.DynamicOn(h.err.Get, func(msg string) {
 		if msg != "" {
-			ui.Text(msg).Style(s.TextColor(s.Palette.Danger), s.Padding(12))
+			ui.Text(msg).Style(s.TextColor(s.Palette.Danger), s.Padding(widgets.Pad(widgets.SpaceMD)))
 		}
 	})
 	widgets.ChosenRows(func() {
 		ui.List(rows, func(r historyRow) int { return r.idx }, func(r historyRow, _ ui.ListRow) {
 			e := r.entry
-			ui.Column().Style(s.Padding(8, widgets.DialogPad), s.Gap(3)).Children(func() {
-				ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Column().Style(s.Padding(widgets.Space(widgets.SpaceSM), widgets.DialogPad), s.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
+				ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 					ui.Text(e.Time.Local().Format("Jan 2 15:04:05")).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 					ui.Text(e.Connection).Style(widgets.FontSize(widgets.TextMeta), s.FontWeight(s.Bold))
 					ui.Text(widgets.FormatDuration(e.Duration)).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))

@@ -131,11 +131,12 @@ func (nb *notebook) view() {
 	scroll := ui.ScrollView().Key("cells").Style(s.Grow(1))
 	keymap.ScopeElement(scroll, keymap.Notebook)
 	scroll.Children(func() {
-		ui.Column().Style(s.Padding(12, 16, 24, 8), s.Gap(10)).Children(func() {
+		ui.Column().Style(s.Padding(widgets.Pad(widgets.SpaceMD, widgets.SpaceLG, widgets.SpaceXXL, widgets.SpaceSM)), s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			ui.For(nb.cellsSig, func(cl *cell) int { return cl.id }, func(cl *cell) {
 				nb.cellView(cl)
 			})
-			ui.Row().Style(s.Gap(8), s.Padding(0, 0, 0, 52)).Children(func() {
+			const addBarIndent = 52 // aligns with cell body past the run gutter
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.PaddingStart(addBarIndent)).Children(func() {
 				ui.Button("+ SQL").Tooltip("Add a SQL cell at the end").OnClick(func() {
 					nb.addCell(len(nb.cells), false, "")
 				})
@@ -170,10 +171,10 @@ func (nb *notebook) cellView(cl *cell) {
 		return slices.Contains(nb.queue, cl)
 	}
 	hovered := ui.NewSignal(false)
-	row := ui.Row().Key(fmt.Sprintf("cell-%d", cl.id)).Style(s.Gap(8), s.Align(s.Start)).OnHover(hovered.Set)
+	row := ui.Row().Key(fmt.Sprintf("cell-%d", cl.id)).Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Start)).OnHover(hovered.Set)
 	row.Children(func() {
 		// The gutter: the run's number, as Jupyter's [n], and Run.
-		ui.Column().Style(s.Width(44), s.Gap(4), s.Align(s.End), s.Padding(6, 0, 0, 0)).Children(func() {
+		ui.Column().Style(s.Width(44), s.Gap(widgets.Space(widgets.SpaceXS)), s.Align(s.End), s.PaddingTop(widgets.Space(widgets.SpaceSM))).Children(func() {
 			if cl.markdown {
 				return
 			}
@@ -256,7 +257,7 @@ func (nb *notebook) cellView(cl *cell) {
 // cellActions are a cell's actions, at its top right while it is focused
 // or pointed at.
 func (nb *notebook) cellActions(cl *cell) {
-	ui.Row().Key("actions").Style(s.Position(s.Absolute), s.Top(3), s.Right(6), s.Gap(1), s.Padding(1, 2), s.Radius(widgets.RadiusMedium), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+	ui.Row().Key("actions").Style(s.Position(s.Absolute), s.Top(3), s.Right(6), s.Gap(widgets.Space(widgets.SpaceXXS)), s.Padding(widgets.Pad(widgets.SpaceXXS)), s.Radius(widgets.RadiusMedium), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
 		widgets.IconButton(widgets.IconArrowUp, "Move Cell Up").Key("up").Tooltip(func() string {
 			keymap.Version()
 			return keymap.Hint("Move up", keymap.MoveCellUp)
@@ -363,7 +364,7 @@ func (nb *notebook) cellResultsView(cl *cell) {
 				}
 			}
 			if shown > 1 {
-				ui.Row().Style(s.Padding(4, 8), s.Gap(2), s.Overflow(s.ClipX)).Children(func() {
+				ui.Row().Style(s.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceSM)), s.Gap(widgets.Space(widgets.SpaceXXS)), s.Overflow(s.ClipX)).Children(func() {
 					names := resultNames(results)
 					for i, r := range results {
 						if !r.rowsMode && r.err == "" {
@@ -387,12 +388,12 @@ func (nb *notebook) cellResultsView(cl *cell) {
 					continue
 				}
 				ui.Text(verbLabel(r.verb)+" · "+affectedLabel(r.affected)+" · "+widgets.FormatDuration(r.elapsed)).
-					Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(4, 10))
+					Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD)))
 			}
 			q.showResult(resultAt(results, idx), k.running && q.runReads, true, func() {
 				if n := len(messages); n > 0 && (messages[n-1].err || len(results) == 0) {
 					m := messages[n-1]
-					txt := ui.Text(m.text).Style(widgets.FontSize(widgets.TextSmall), s.Padding(4, 10))
+					txt := ui.Text(m.text).Style(widgets.FontSize(widgets.TextSmall), s.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD)))
 					if m.err {
 						txt.Style(s.TextColor(s.Palette.Danger))
 					} else {

@@ -139,8 +139,8 @@ func sheetRow(r rowOf) {
 		probGet = func() string { return r.problem }
 	}
 	ui.Column().Style(style.BorderColor(style.Palette.Border), style.Padding(widgets.PadToolbarY, 0), style.BorderWidth(0, 0, 1, 0)).Children(func() {
-		ui.Row().Style(style.Gap(12), style.Align(style.Center), style.MinHeight(30)).Children(func() {
-			ui.Row().Style(style.Gap(5), style.Align(style.Center), style.MinWidth(networkNameWidth), style.NoShrink(true)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceMD)), style.Align(style.Center), style.MinHeight(30)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Center), style.MinWidth(networkNameWidth), style.NoShrink(true)).Children(func() {
 				n := ui.Text(r.name).Style(style.FontWeight(500), style.SingleLine(true))
 				if r.tip != "" {
 					n.Tooltip(r.tip)
@@ -290,7 +290,7 @@ const networkNameWidth = 92
 
 // fieldsUnder holds the fields a network row opens, under it.
 func fieldsUnder(fn func()) {
-	ui.Column().Style(style.Gap(8), style.Padding(widgets.PadToolbarX, 0), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(fn)
+	ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Padding(widgets.PadToolbarX, 0), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(fn)
 }
 
 // jumpField is the SSH servers reached before the SSH host.
@@ -310,7 +310,7 @@ func (f *connForm) keyField(a *App) {
 
 // walletField is a wallet's folder typed, or chosen by its cwallet.sso.
 func (f *connForm) walletField(a *App, dir *string) {
-	ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Center)).Children(func() {
 		ui.TextInput(bindValue(&f.bind, dir, nil)).Placeholder("~/wallet_mydb").Style(style.Grow(1)).Label("Wallet folder")
 		widgets.IconButton(widgets.IconFolder, "Choose the Wallet's cwallet.sso").OnClick(func() {
 			start := db.ExpandPath(*dir)
@@ -332,7 +332,7 @@ func (f *connForm) walletField(a *App, dir *string) {
 // It returns the input.
 func (f *connForm) fileField(a *App, path *string, placeholder, title string) ui.Element {
 	var in ui.Element
-	ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Center)).Children(func() {
 		in = ui.TextInput(bindValue(&f.bind, path, nil)).Placeholder(placeholder).Label(title).Style(style.Grow(1))
 		widgets.IconButton(widgets.IconFolder, title).OnClick(func() {
 			start := filepath.Dir(db.ExpandPath(*path))

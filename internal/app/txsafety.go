@@ -317,10 +317,10 @@ func (a *App) idleWarningOverlay() {
 				w.tab.Title(), cfg.Name, idle, left)
 		}
 		widgets.EnvModal(w.open, host.ConnConfig(a, w.tab.Connection()), widgets.DialogSmall, func() {
-			ui.Column().Style(s.Gap(12)).Children(func() {
+			ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 				widgets.DialogTitle("Roll back the idle transaction?")
 				ui.Text(msg).Style(s.TextColor(widgets.MutedColor()))
-				ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+				ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Justify(s.End)).Children(func() {
 					ui.Button("Keep Open").OnClick(func() {
 						w.answered = true
 						w.tab.Times().Used = a.Now() // a new idle period starts
@@ -417,7 +417,7 @@ func (a *App) txIndicator() {
 		labelFn := func() string { _, l, _, _ := summary(); return l }
 		tipFn := func() string { _, _, _, t := summary(); return t }
 		b := widgets.Appear(ui.ButtonBase().Key("open-transactions").Style(
-			s.Padding(1, 8),
+			s.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceSM)),
 			s.Radius(widgets.RadiusSmall),
 			s.BorderWidth(1),
 			s.BorderColor(s.Transparent),

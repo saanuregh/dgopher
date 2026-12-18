@@ -158,7 +158,7 @@ func (t *jsonTree) view(engine db.Engine, column string, maxLines int) {
 						}
 						return widgets.PaletteFor(c).Syntax[sqltext.QuotedIdent]
 					}
-					k := ui.ButtonBase().Key("key").Label(label).Style(style.Height(jsonLine), style.Padding(0, 2), style.Radius(widgets.RadiusSmall), style.Cursor(style.CursorPointer), hoverBg).Children(func() {
+					k := ui.ButtonBase().Key("key").Label(label).Style(style.Height(jsonLine), style.Padding(widgets.Pad(0, widgets.SpaceXXS)), style.Radius(widgets.RadiusSmall), style.Cursor(style.CursorPointer), hoverBg).Children(func() {
 						mono(label, keyColor)
 						mono(":", punct)
 					})

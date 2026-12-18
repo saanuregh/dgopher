@@ -451,7 +451,7 @@ func (x *rowCompareDialog) view(a *App) *ui.Signal[bool] {
 					})
 				})
 			})
-			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 				ui.Show(x.running, func() {
 					ui.Text(x.progress).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 				})
@@ -500,7 +500,7 @@ func (x *rowCompareDialog) rowCompareResult() {
 	if src == dst {
 		src, dst = "the source", x.toTable+" of "+x.to.Config.Name
 	}
-	ui.Row().Style(style.Gap(16)).Children(func() {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceLG))).Children(func() {
 		for _, s := range []struct {
 			n     int64
 			label string
@@ -530,7 +530,7 @@ func (x *rowCompareDialog) rowCompareResult() {
 		case db.ChangeDelete:
 			kind, color = "Only in "+dst, style.Palette.Danger
 		}
-		ui.Row().Style(style.Padding(4, 10), style.Gap(12)).Children(func() {
+		ui.Row().Style(style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD)), style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			ui.Text(kind).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(color), style.Width(150), style.SingleLine(true))
 			row := d.Source
 			if row == nil {
@@ -556,7 +556,7 @@ func (x *rowCompareDialog) rowCompareResult() {
 			ui.Text(detail).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Grow(1), style.Shrink(1))
 		})
 	}).Style(style.MaxHeight(320), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium))
-	ui.Column().Style(style.Gap(4)).Children(func() {
+	ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 		ui.Text("Make " + dst + " as " + src + ":")
 		syncOpt := func(sig *ui.Signal[bool], label string, count int64, noneWhy string) {
 			cb := ui.Checkbox(sig, label).Disabled(x.running).OnChange(func() {

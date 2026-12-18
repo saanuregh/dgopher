@@ -122,7 +122,7 @@ func (t *ConsoleTab) toolbar() {
 					a.ShowReport(widgets.ConnectionReport(t.conn, func() { a.Connect(t.conn, nil) }, nil))
 				}
 			})
-		}).Label("Connection").Style(style.Padding(4, 0, 4, 8), style.NoShrink(true))
+		}).Label("Connection").Style(style.Padding(widgets.Pad(widgets.SpaceXS, 0, widgets.SpaceXS, widgets.SpaceSM)), style.NoShrink(true))
 		ui.Divider().Style(style.Margin(8, 6))
 		widgets.Bar("Console", func() {
 			widgets.MorphToolButton("run", func() widgets.MorphToolState {
@@ -171,7 +171,7 @@ func (t *ConsoleTab) toolbar() {
 						t.SwitchDatabase(t.dbSig.Peek())
 					})
 			})
-		}).Style(style.Grow(1), style.Padding(4, 0), style.BorderWidth(0, 0, 0, 0))
+		}).Style(style.Grow(1), style.Padding(widgets.Pad(widgets.SpaceXS, 0)), style.BorderWidth(0, 0, 0, 0))
 	})
 }
 
@@ -249,7 +249,7 @@ func (t *ConsoleTab) resultsView() {
 	// The pills scroll in what the bar leaves them; the switch and Open
 	// in keep their place, and the note shows only where there is room
 	// for it besides the pills, else in Open in's tooltip.
-	ui.Row().Key("result-bar").Style(style.Padding(widgets.PadToolbarY, widgets.PadToolbarX), style.Gap(4), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).
+	ui.Row().Key("result-bar").Style(style.Padding(widgets.PadToolbarY, widgets.PadToolbarX), style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).
 		Draw(func(_ *ui.Painter, rect ui.Rect) {
 			if rect.W != t.resultBarW.Peek() {
 				w := rect.W
@@ -257,7 +257,7 @@ func (t *ConsoleTab) resultsView() {
 			}
 		}).Children(func() {
 		ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Key("result-pills").Children(func() {
-			ui.Row().Style(style.Gap(2)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXXS))).Children(func() {
 				ui.DynamicOn(t.resultsVer.Get, func(uint64) {
 					for i, res := range t.results {
 						i, res := i, res
@@ -320,7 +320,7 @@ func (t *ConsoleTab) resultsView() {
 			return
 		}
 		if r.reply == nil && r.docs == nil && r.cursor == nil {
-			ui.Text(r.summary()).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(10))
+			ui.Text(r.summary()).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(widgets.Pad(widgets.SpaceMD)))
 			ui.Spacer()
 		} else {
 			roots := func() []treeRoot {
@@ -345,7 +345,7 @@ func (t *ConsoleTab) resultsView() {
 		if r.docs == nil && r.cursor == nil {
 			return
 		}
-		ui.Row().Key("result-status").Style(style.Padding(widgets.PadStatusY, widgets.PadStatusX), style.Gap(6), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+		ui.Row().Key("result-status").Style(style.Padding(widgets.PadStatusY, widgets.PadStatusX), style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 			ui.Spacer()
 			ui.Text(func() string {
 				t.ver.Get()
@@ -429,7 +429,7 @@ func findCollection(op mongosh.Op) string {
 
 // outputView lists what ran and what failed.
 func (t *ConsoleTab) outputView() {
-	ui.ScrollView().Style(style.Grow(1), style.Width(style.Fill), style.Padding(8, 12)).Children(func() {
+	ui.ScrollView().Style(style.Grow(1), style.Width(style.Fill), style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD))).Children(func() {
 		ui.Dynamic(func() {
 			t.ver.Get()
 			if len(t.output) == 0 {

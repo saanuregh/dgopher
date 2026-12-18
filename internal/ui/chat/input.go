@@ -16,12 +16,12 @@ import (
 func smallButton[V ui.StringValue](icon *ui.SVG, label V) ui.Element {
 	c := ui.Current()
 	return ui.ButtonBase().Style(
-		s.Padding(3, 8), s.Radius(widgets.RadiusMedium),
+		s.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceSM)), s.Radius(widgets.RadiusMedium),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 		s.Background(s.Palette.Background),
 		s.Dynamic(func() s.Attr { return s.Hover(s.Background(widgets.PaletteFor(c).Hover)) }),
 	).Label(label).Children(func() {
-		ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceXS)), s.Align(s.Center)).Children(func() {
 			ui.Icon(icon).Style(s.FontSize(widgets.IconSmall), s.TextColor(s.Palette.Accent))
 			ui.Text(label).Style(widgets.FontSize(widgets.TextSmall))
 		})
@@ -32,11 +32,11 @@ func smallButton[V ui.StringValue](icon *ui.SVG, label V) ui.Element {
 // or to answer a question. All fields of r are immutable once queued.
 func (t *Chat) requestCard(r *request) {
 	widgets.Appear(ui.Column().Style(
-		s.Gap(8), s.Padding(10, 12), s.Radius(widgets.RadiusLarge),
+		s.Gap(widgets.Space(widgets.SpaceSM)), s.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), s.Radius(widgets.RadiusLarge),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Warning),
 		s.Background(widgets.TintSubtle(s.Palette.Warning)),
 	)).Children(func() {
-		ui.Row().Style(s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			ui.Icon(widgets.IconShield).Style(s.TextColor(s.Palette.Warning), s.FontSize(widgets.IconMedium))
 			ui.Text(r.title).Style(s.FontWeight(s.Bold), s.Grow(1), s.Shrink(1))
 		})
@@ -54,7 +54,7 @@ func (t *Chat) requestCard(r *request) {
 			for _, question := range q.Questions {
 				question := question
 				ui.Text(cmp.Or(question.Text, question.Header)).Selectable()
-				ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
+				ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Wrap(true)).Children(func() {
 					for _, o := range question.Options {
 						o := o
 						ui.Button(o.Label).Tooltip(o.Description).OnClick(func() {
@@ -70,7 +70,7 @@ func (t *Chat) requestCard(r *request) {
 			})
 			return
 		}
-		ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
+		ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Wrap(true)).Children(func() {
 			if r.connect {
 				ui.PrimaryButton("Connect").OnClick(func() {
 					t.answer(r, allow, "")
@@ -118,13 +118,13 @@ func (t *Chat) inputView(edCtx *ui.Memo[EditorContext], askReset func(func())) u
 		box = ui.Column().Style(
 			s.Radius(fieldRadius), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 			s.FocusWithin(s.BorderColor(s.Palette.Accent.Alpha(0.55))),
-			s.Background(s.Palette.Background), s.Padding(6, 6, 5, 6), s.Gap(2),
+			s.Background(s.Palette.Background), s.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceSM, widgets.SpaceXS)), s.Gap(widgets.Space(widgets.SpaceXXS)),
 			widgets.ShadowCard,
 		)
 		box.Children(func() {
 			summary := ui.NewMemo(func() string { return t.contextSummary(edCtx.Get()) })
 			ui.Show(func() bool { return summary.Get() != "" }, func() {
-				ui.Row().Style(s.Gap(5), s.Padding(1, 4), s.Align(s.Center)).Tooltip("What the next message carries of the editor").Children(func() {
+				ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceXS)), s.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceXS)), s.Align(s.Center)).Tooltip("What the next message carries of the editor").Children(func() {
 					ui.Icon(widgets.IconCode).Style(s.FontSize(widgets.IconSmall), s.TextColor(s.Palette.Accent))
 					ui.Text(summary).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Shrink(1))
 				})
@@ -152,7 +152,7 @@ func (t *Chat) inputView(edCtx *ui.Memo[EditorContext], askReset func(func())) u
 					}
 				})
 			})
-			ui.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceXXS)), s.Align(s.Center)).Children(func() {
 				t.pickers(askReset)
 				ui.Spacer()
 				t.sendButton()

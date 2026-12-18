@@ -158,7 +158,7 @@ func (a *App) dropZone(root ui.Element) {
 		ui.Overlay(func() {
 			ui.Column().Style(
 				s.Position(s.Absolute), s.Left(12), s.Top(12), s.Right(12), s.Bottom(12),
-				s.Align(s.Center), s.Justify(s.Center), s.Gap(6), s.Radius(widgets.RadiusLarge),
+				s.Align(s.Center), s.Justify(s.Center), s.Gap(widgets.Space(widgets.SpaceSM)), s.Radius(widgets.RadiusLarge),
 				s.BorderWidth(2), s.BorderColor(s.Palette.Accent), s.BorderStyle(s.Dashed),
 				s.Background(widgets.TintSubtle(s.Palette.Accent)),
 			).PassThrough(true).Children(func() {

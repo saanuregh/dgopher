@@ -135,7 +135,7 @@ func (r *Tab) helpView() {
 		// A command's help once its name is whole: past it, or the only one
 		// starting so; before, the commands it may be.
 		if d, ok := db.DocFor(docs, args); ok && (len(args) > 1 || strings.HasSuffix(line, " ") || len(db.CompleteCommand(docs, args[0])) == 1) {
-			ui.Column().Style(s.Padding(4, 12), s.Gap(1)).Children(func() {
+			ui.Column().Style(s.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD)), s.Gap(widgets.Space(widgets.SpaceXXS))).Children(func() {
 				ui.Text(d.Name+" "+d.Syntax).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.SingleLine(true))
 				summary := d.Summary
 				if d.Since != "" {
@@ -154,7 +154,7 @@ func (r *Tab) helpView() {
 			if len(names) > 12 {
 				shown += fmt.Sprintf("  … %d more", len(names)-12)
 			}
-			ui.Text(shown+"   Tab completes").Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Padding(4, 12), s.SingleLine(true))
+			ui.Text(shown+"   Tab completes").Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD)), s.SingleLine(true))
 		}
 	})
 }
@@ -183,7 +183,7 @@ func (r *Tab) consoleView() {
 	r.loadDocs()
 	ui.Column().Style(s.Grow(1)).Children(func() {
 		ui.List(r.consoleLog, func(l consoleLine) uint64 { return l.id }, func(l consoleLine, _ ui.ListRow) {
-			txt := ui.Text(l.text).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.Padding(1, 12)).Selectable()
+			txt := ui.Text(l.text).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceMD))).Selectable()
 			switch {
 			case l.input:
 				txt.Style(s.TextColor(s.Palette.Accent), s.FontWeight(s.Bold))
@@ -194,7 +194,7 @@ func (r *Tab) consoleView() {
 		// In a box of its own, always built: the input after it keeps its
 		// place, and with it the focus, as help comes and goes.
 		ui.Column().Children(func() { r.helpView() })
-		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(6), s.Align(s.Center), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
 			if r.a != nil && r.conn != nil {
 				widgets.RunsOn(host.ConnConfig(r.a, r.conn), "console")
 			}

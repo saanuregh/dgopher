@@ -144,8 +144,8 @@ func (q *Tab) errorPanel(r *result) {
 	}
 	hint := q.cloudOffCard(r, &info)
 	ui.ScrollView().Style(s.Grow(1)).Children(func() {
-		ui.Column().Style(s.Padding(16, 20), s.Gap(12), s.MaxWidth(900)).Children(func() {
-			ui.Row().Style(s.Gap(10)).Children(func() {
+		ui.Column().Style(s.Padding(widgets.Pad(widgets.SpaceLG, widgets.SpaceXL)), s.Gap(widgets.Space(widgets.SpaceMD)), s.MaxWidth(900)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 				ui.Icon(widgets.IconAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(widgets.IconLarge))
 				ui.Text(info.Message).Style(widgets.FontSize(widgets.TextTitle), s.FontWeight(s.Bold), s.Grow(1), s.Shrink(1)).Selectable()
 			})
@@ -163,7 +163,7 @@ func (q *Tab) errorPanel(r *result) {
 				if value == "" {
 					return
 				}
-				ui.Row().Style(s.Gap(12)).Children(func() {
+				ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 					ui.Text(label).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Width(70))
 					v := ui.Text(value).Style(widgets.FontSize(widgets.TextBody), s.Grow(1), s.Shrink(1)).Selectable()
 					// A detail that points with a caret needs its columns.
@@ -181,7 +181,7 @@ func (q *Tab) errorPanel(r *result) {
 				where = fmt.Sprintf("line %d, column %d", line+1, col+1)
 			}
 			field("Where", where)
-			ui.Text(r.sql).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.Padding(10), s.Radius(widgets.RadiusMedium), s.Background(widgets.EditorBgColor())).Selectable()
+			ui.Text(r.sql).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.Padding(widgets.Pad(widgets.SpaceMD)), s.Radius(widgets.RadiusMedium), s.Background(widgets.EditorBgColor())).Selectable()
 			type errorActionKey struct {
 				label string
 				tip   string

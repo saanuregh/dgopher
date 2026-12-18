@@ -112,7 +112,7 @@ func (t *Chat) modelPickerView(button ui.Element) {
 	})
 	ui.Popover(button, p.open, func(panel ui.Element) {
 		panel.Role(ui.RoleMenu).Label("Models").Style(
-			s.Width(340), s.Padding(6), s.Gap(4),
+			s.Width(340), s.Padding(widgets.Pad(widgets.SpaceSM)), s.Gap(widgets.Space(widgets.SpaceXS)),
 			s.Radius(func() float32 { return c.Theme().Radius + 2 }),
 		)
 		entries := ui.NewMemoFunc(func() []pickEntry {
@@ -144,15 +144,15 @@ func (t *Chat) modelPickerView(button ui.Element) {
 		search.OnShortcut(0, ui.KeyUp, func() { move(-1) })
 		keymap.InterceptPending(search)
 		ui.ScrollView().Style(s.MaxHeight(pickerHeight), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.Gap(1)).Children(func() {
+			ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceXXS))).Children(func() {
 				ui.For(entries, func(e pickEntry) string { return e.id }, func(e pickEntry) {
 					if e.header != "" {
-						ui.Text(e.header).Style(widgets.FontSize(widgets.TextMeta), s.FontWeight(s.Bold), s.TextColor(widgets.MutedColor()), s.Padding(8, 8, 2, 8))
+						ui.Text(e.header).Style(widgets.FontSize(widgets.TextMeta), s.FontWeight(s.Bold), s.TextColor(widgets.MutedColor()), s.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceSM, widgets.SpaceXXS)))
 					}
 					t.pickRow(e, entries)
 				})
 				ui.Show(func() bool { return t.listed().loading }, func() {
-					ui.Text("Listing the models…").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(6, 8))
+					ui.Text("Listing the models…").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(widgets.Pad(widgets.SpaceSM)))
 				})
 				ui.Show(func() bool { l := t.listed(); return !l.loading && l.err != "" }, func() {
 					widgets.FormError(func() string { return "Not listed: " + widgets.OneLine(t.listed().err, 120) }).
@@ -164,7 +164,7 @@ func (t *Chat) modelPickerView(button ui.Element) {
 					})
 				})
 				ui.Show(func() bool { l := t.listed(); return !l.loading && l.err == "" && len(entries.Get()) == 0 }, func() {
-					ui.Text("No model matches.").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(6, 8))
+					ui.Text("No model matches.").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(widgets.Pad(widgets.SpaceSM)))
 				})
 			})
 		})
@@ -187,7 +187,7 @@ func (t *Chat) pickRow(e pickEntry, entries *ui.Memo[[]pickEntry]) {
 		}
 	})
 	row.Children(func() {
-		ui.Row().Style(s.Gap(8), s.Grow(1), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Grow(1), s.Align(s.Center)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
 				ui.Text(e.label).Style(widgets.FontSize(widgets.TextBody), s.SingleLine(true))
 				if e.detail != "" && e.detail != e.label {

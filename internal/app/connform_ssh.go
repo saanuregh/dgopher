@@ -100,7 +100,7 @@ func (f *connForm) sshSignIn(a *App) {
 		})
 	}
 	sheetField("Sign in with", "", menu, func() {
-		ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 			signInChip(&f.bind, "SSH agent", &f.cfg.SSH.UseAgent, false, nil)
 			signInChip(&f.bind, "Key file", &f.sshKey, false, nil)
 			signInChip(&f.bind, "Password", &f.sshPassword, false, func() string {
@@ -214,7 +214,7 @@ func signInChip(b *fieldBinder, name string, on *bool, quiet bool, whyFn func() 
 		ui.OnCleanup(func() { delete(b.syncs, id) })
 	}
 	el := ui.CheckboxBase(sig).Label(name).Style(
-		style.Padding(3, 10), style.Radius(widgets.RadiusRound), style.BorderWidth(1),
+		style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD)), style.Radius(widgets.RadiusRound), style.BorderWidth(1),
 		style.Dynamic(func() style.Attr {
 			if sig.Get() {
 				return style.Of(
@@ -246,7 +246,7 @@ func signInChip(b *fieldBinder, name string, on *bool, quiet bool, whyFn func() 
 	)
 	widgets.Unavailable(el, whyFn)
 	el.Children(func() {
-		ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Center)).Children(func() {
 			ui.Show(sig.Get, func() {
 				ui.Icon(widgets.IconCheck).Style(style.FontSize(widgets.IconSmall), style.TextColor(style.Palette.Accent))
 			})
@@ -273,7 +273,8 @@ func (a *App) keychainInput[P, N ui.StringValue](b *fieldBinder, value *string, 
 		if !a.st.Secrets().Available() {
 			return
 		}
-		in.Style(style.PaddingEnd(30)).Tooltip(note)
+		const keychainIconReserve = 30 // room for the trailing lock icon
+		in.Style(style.PaddingEnd(keychainIconReserve)).Tooltip(note)
 		ui.Row().Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Right(10), style.Align(style.Center)).Children(func() {
 			ui.Icon(widgets.IconLock).Style(style.FontSize(widgets.IconSmall), style.TextColor(widgets.MutedColor())).Tooltip(note)
 		})
@@ -332,7 +333,7 @@ func aliasButtonWhy(file *sshconfig.File) string {
 func (f *connForm) sshHostInput() {
 	file := sshConfigFile()
 	menuSig := bindValue(&f.bind, &f.aliasMenu, nil)
-	ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Center)).Children(func() {
 		in := ui.TextInput(bindValue(&f.bind, &f.cfg.SSH.Host, nil)).Placeholder("bastion.example.com, or a Host of ~/.ssh/config").Label("SSH host").Style(style.Grow(1))
 		f.focusIf(fieldSSHHost, in)
 		why := aliasButtonWhy(file)

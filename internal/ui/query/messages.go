@@ -120,7 +120,7 @@ func (q *Tab) messagesView() {
 			}
 			lead := q.outcome()
 			ui.ScrollView().Style(s.Grow(1)).Children(func() {
-				ui.Column().Style(s.Padding(8, 12), s.Gap(8)).Children(func() {
+				ui.Column().Style(s.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 					if lead >= 0 {
 						q.outcomeView(q.messages[lead])
 					}
@@ -129,10 +129,10 @@ func (q *Tab) messagesView() {
 							continue
 						}
 						m := q.messages[i]
-						ui.Column().Style(s.Gap(2)).Children(func() {
-							ui.Row().Style(s.Gap(8)).Children(func() {
+						ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceXXS))).Children(func() {
+							ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 								ui.Text(m.at.Format("15:04:05")).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Font(widgets.MonoFont))
-								ui.Column().Style(s.Grow(1), s.Shrink(1), s.Gap(2)).Children(func() {
+								ui.Column().Style(s.Grow(1), s.Shrink(1), s.Gap(widgets.Space(widgets.SpaceXXS))).Children(func() {
 									txt := ui.Text(m.text).Selectable()
 									if m.err {
 										txt.Style(s.TextColor(s.Palette.Danger))
@@ -176,9 +176,9 @@ func (q *Tab) outcome() int {
 // outcomeView is the Output's headline: what a statement did, to read at
 // a glance, as a statement that returns no rows shows nothing else.
 func (q *Tab) outcomeView(m message) {
-	ui.Row().Style(s.Gap(10), s.Padding(6, 0, 10, 0), s.Align(s.Start), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+	ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceMD)), s.Padding(widgets.Pad(widgets.SpaceSM, 0, widgets.SpaceMD)), s.Align(s.Start), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
 		ui.Icon(widgets.IconCheck).Style(s.FontSize(widgets.IconLarge), s.TextColor(s.Palette.Success), s.Margin(3, 0, 0, 0))
-		ui.Column().Style(s.Gap(2), s.Grow(1), s.Shrink(1)).Children(func() {
+		ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceXXS)), s.Grow(1), s.Shrink(1)).Children(func() {
 			ui.Text(m.head).Style(widgets.FontSize(widgets.TextTitle), s.FontWeight(s.Bold)).Selectable()
 			ui.Text(m.meta+" · "+m.at.Format("15:04:05")).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor())).Selectable()
 			if m.sql != "" {

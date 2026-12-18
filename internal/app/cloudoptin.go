@@ -134,13 +134,13 @@ func (x *cloudOptIn) view(a *App) *ui.Signal[bool] {
 			widgets.DialogTitle(title)
 			ui.Text(file).Style(
 				s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall),
-				s.Padding(7, 10), s.Radius(widgets.RadiusLarge),
+				s.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), s.Radius(widgets.RadiusLarge),
 				s.Background(widgets.EditorBgColor()), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 			).Selectable()
 			widgets.Callout(widgets.CalloutWarning, func() {
 				ui.Text(cloudReadsText(credentialNames(x.cn)))
 			})
-			ui.Row().Style(s.Gap(8), s.Align(s.Start)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Start)).Children(func() {
 				ui.Icon(widgets.IconInfo).Style(s.TextColor(widgets.MutedColor()), s.FontSize(widgets.IconMedium))
 				ui.Text("Kept in your own settings for this file only, never in the project. Turn it off from the connection's menu.").
 					Style(s.TextColor(widgets.MutedColor()), s.Grow(1), s.Shrink(1))

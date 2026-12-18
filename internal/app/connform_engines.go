@@ -279,7 +279,7 @@ func (f *connForm) engineList(a *App) {
 		return filterEngines(all, f.query)
 	}
 	ui.Column().Style(s.Width(engineListWidth), s.NoShrink(true), s.Background(widgets.SidebarColor()), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 1, 0, 0)).Children(func() {
-		ui.Column().Style(s.Padding(10, 10, 6, 10), s.Gap(6)).Children(func() {
+		ui.Column().Style(s.Padding(widgets.Pad(widgets.SpaceMD, widgets.SpaceMD, widgets.SpaceSM)), s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			querySig := bindStringEdit(&f.bind, &f.query, func(before, now string) {
 				f.urlErr = ""
 				if looksLikeURL(now) && len(now)-len(before) > 1 {
@@ -340,13 +340,13 @@ func (f *connForm) engineList(a *App) {
 			})
 		})
 		ui.ScrollView().Style(s.Grow(1), s.Shrink(1)).Children(func() {
-			ui.Column().Style(s.Padding(0, 6, 8, 6)).Role(ui.RoleListBox).Label("Engines").Children(func() {
+			ui.Column().Style(s.Padding(widgets.Pad(0, widgets.SpaceSM, widgets.SpaceSM))).Role(ui.RoleListBox).Label("Engines").Children(func() {
 				ui.Dynamic(func() {
 					_ = f.verSig().Get()
 					shown := shownChoices()
 					filtering := f.query != "" && !looksLikeURL(f.query)
 					if len(shown) == 0 {
-						ui.Column().Style(s.Padding(10, 6), s.Gap(4)).Children(func() {
+						ui.Column().Style(s.Padding(widgets.Pad(widgets.SpaceMD, widgets.SpaceSM)), s.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 							ui.Text("No engine matches “" + strings.TrimSpace(f.query) + "”.").Style(s.FontWeight(600))
 							ui.Text("A URL or a file path works here too.").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 						})
@@ -355,12 +355,12 @@ func (f *connForm) engineList(a *App) {
 					for _, e := range shown {
 						if e.group != group {
 							group = e.group
-							navHeadingText(group, false).Style(s.Padding(10, 8, 4, 8))
+							navHeadingText(group, false).Style(s.Padding(widgets.Pad(widgets.SpaceMD, widgets.SpaceSM, widgets.SpaceXS)))
 						}
 						f.engineRow(e)
 					}
 					if filtering {
-						ui.Text(strconv.Itoa(len(shown))+" of "+strconv.Itoa(len(all))+" · Esc clears").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(10, 8))
+						ui.Text(strconv.Itoa(len(shown))+" of "+strconv.Itoa(len(all))+" · Esc clears").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(widgets.Pad(widgets.SpaceMD, widgets.SpaceSM)))
 					}
 				})
 			})
@@ -369,7 +369,7 @@ func (f *connForm) engineList(a *App) {
 			footerRow := func(label string, icon *ui.SVG, then func(*project.Project)) {
 				b := widgets.RowButton(label, false)
 				b.Children(func() {
-					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
 						ui.Icon(icon).Style(s.FontSize(widgets.IconMedium), s.TextColor(widgets.MutedColor()))
 						ui.Text(label).Style(s.TextColor(widgets.MutedColor()))
 					})
@@ -401,7 +401,7 @@ func (f *connForm) engineRow(e engineChoice) {
 	if chosen {
 		rowStyle = s.Background(func() s.Color { return widgets.ChosenRowFor(c) })
 	}
-	row := ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Padding(5, 8), s.Radius(widgets.RadiusMedium), rowStyle).
+	row := ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center), s.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceSM)), s.Radius(widgets.RadiusMedium), rowStyle).
 		Role(ui.RoleOption).Label(e.choice()).AccessSelected(chosen)
 	row.Children(func() {
 		widgets.EngineBadge(e.engine, true)

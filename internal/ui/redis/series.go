@@ -153,7 +153,7 @@ func (r *Tab) seriesView() {
 		labels[i] = sp.label
 	}
 	ui.Column().Style(style.Grow(1)).Children(func() {
-		ui.Row().Style(style.Padding(6, 14), style.Gap(10), style.Align(style.Center)).Children(func() {
+		ui.Row().Style(style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceLG)), style.Gap(widgets.Space(widgets.SpaceMD)), style.Align(style.Center)).Children(func() {
 			ui.Segmented(s.span, labels...).Label("Span charted")
 			ui.Dynamic(func() {
 				loading := s.loading.Get()
@@ -183,7 +183,7 @@ func (r *Tab) seriesView() {
 			})
 			ui.Column().Style(style.Width(240), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 0, 1)).Children(func() {
 				ui.List(s.props, func(p db.Property) string { return p.Name }, func(p db.Property, _ ui.ListRow) {
-					ui.Column().Style(style.Padding(3, 10)).Children(func() {
+					ui.Column().Style(style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD))).Children(func() {
 						ui.Text(p.Name).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
 						ui.Text(p.Value).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall)).Selectable()
 					})
@@ -191,7 +191,7 @@ func (r *Tab) seriesView() {
 			})
 		})
 		ui.Show(func() bool { return !r.isReadOnly() }, func() {
-			ui.Row().Style(style.Padding(widgets.PadSectionY, widgets.PadSectionX), style.Gap(6), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+			ui.Row().Style(style.Padding(widgets.PadSectionY, widgets.PadSectionX), style.Gap(widgets.Space(widgets.SpaceSM)), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 				ui.TextInput(s.newAt).Placeholder("Time in ms, * for now").Style(style.Width(170), style.Font(widgets.MonoFont)).Label("Sample time")
 				ui.TextInput(s.newValue).Placeholder("Value").Style(style.Width(140), style.Font(widgets.MonoFont)).Label("Sample value")
 				ui.Button("Add Sample").OnClick(r.addSample)

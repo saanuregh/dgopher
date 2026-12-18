@@ -37,7 +37,7 @@ var newKeyTypes = []string{"string", "hash", "list", "set", "zset"}
 
 func (r *Tab) newKeyView(f *newKeyForm) {
 	widgets.EnvModal(f.open, host.ConnConfig(r.a, r.conn), widgets.DialogSmall, func() {
-		ui.Column().Style(s.Gap(10)).Children(func() {
+		ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle("New Key")
 			ui.Select(f.typ, newKeyTypes).Label("Type").OnChange(func() {
 				f.err.Set("")

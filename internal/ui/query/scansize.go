@@ -271,7 +271,7 @@ func (sc *scanCheck) note(cs *CloudScan, engine db.Engine, sql string) func() {
 			return ui.Text(s).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 		}
 		// A rule parts it from the grid's buttons, which follow.
-		ui.Row().Style(style.Gap(4), style.Shrink(1), style.MinWidth(0), style.PaddingEnd(8), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 1, 0, 0)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Shrink(1), style.MinWidth(0), style.PaddingEnd(widgets.Space(widgets.SpaceSM)), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 1, 0, 0)).Children(func() {
 			if tip == "" {
 				muted(text).Style(style.Shrink(1))
 				return

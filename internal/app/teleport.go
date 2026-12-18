@@ -283,7 +283,7 @@ func (a *App) teleportAsk(fl *connectFlow) {
 				shown, mono = run.url, false
 			}
 			if shown != "" {
-				ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Padding(4, 8), s.Radius(widgets.RadiusSmall), s.Background(s.Palette.Background)).Children(func() {
+				ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center), s.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceSM)), s.Radius(widgets.RadiusSmall), s.Background(s.Palette.Background)).Children(func() {
 					t := ui.Text(shown).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.SingleLine(true), s.Shrink(1)).TooltipTruncated()
 					if !mono {
 						t.Style(s.TextColor(s.Palette.Accent))

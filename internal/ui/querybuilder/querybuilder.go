@@ -267,11 +267,11 @@ func (b *Dialog) View(a host.Base) {
 		// A height of its own, for its sections to scroll in.
 		ui.Column().Style(
 			style.Height(func() float32 { return min(winSize.Get().Height-60, 860) }),
-			style.Gap(8),
+			style.Gap(widgets.Space(widgets.SpaceSM)),
 		).Children(func() {
 			widgets.DialogTitle("Build a Query · " + b.conn.Config.Name)
 			ui.ScrollView().Style(style.Grow(1)).Children(func() {
-				ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Padding(0, 0, 8, 0)).Children(func() {
+				ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.PaddingBottom(widgets.Space(widgets.SpaceSM))).Children(func() {
 					ui.Fieldset("Tables", func() {
 						b.tablesView(a)
 					}).Style(style.Gap(widgets.Space(widgets.SpaceXS)))
@@ -299,19 +299,19 @@ func (b *Dialog) View(a host.Base) {
 						ui.Text(func() string { return widgets.Sentence(preview.Get().err) }).Style(
 							widgets.FontSize(widgets.TextBody),
 							style.TextColor(muted),
-							style.Padding(8, 10),
+							style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)),
 						)
 					},
 					func() {
 						ui.Text(func() string { return preview.Get().sql }).Style(
 							style.Font(widgets.MonoFont),
 							widgets.FontSize(widgets.TextSmall),
-							style.Padding(8, 10),
+							style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)),
 						).Selectable()
 					},
 				)
 			})
-			ui.Row().Style(style.Gap(8)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				ui.Spacer()
 				ui.Button("Cancel").OnClick(func() { open.Set(false) })
 				widgets.OnClick(ui.Button("Copy SQL"), whyNot, func() {
@@ -332,8 +332,8 @@ func (b *Dialog) tablesView(a host.Base) {
 	ui.DynamicOn(b.tablesVer.Get, func(uint64) {
 		for i, t := range b.tables {
 			i, t := i, t
-			ui.Column().Key(fmt.Sprintf("qb-table-%p", t)).Style(style.Gap(4)).Children(func() {
-				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Column().Key(fmt.Sprintf("qb-table-%p", t)).Style(style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
+				ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 					ui.Text(t.alias).Style(style.Font(widgets.MonoFont), style.FontWeight(style.Bold))
 					ui.Text(t.schema+"."+t.name).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(muted))
 					if t.err != "" {
@@ -358,7 +358,7 @@ func (b *Dialog) tablesView(a host.Base) {
 				others := b.labels(t)
 				for k, on := range t.on {
 					k, on := k, on
-					ui.Row().Key(t.onKeys.Key("on-", k)).Style(style.Gap(6), style.Align(style.Center), style.Padding(0, 24)).Children(func() {
+					ui.Row().Key(t.onKeys.Key("on-", k)).Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center), style.Padding(widgets.Pad(0, widgets.SpaceXXL))).Children(func() {
 						if k == 0 {
 							ui.Text("on").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(muted), style.Width(28))
 						} else {
@@ -411,7 +411,7 @@ func (b *Dialog) tablesView(a host.Base) {
 		}
 	}, slices.Equal)
 	ui.Show(func() bool { return len(candLabels.Get()) > 0 }, func() {
-		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 			ui.Select(b.add, candLabels).Style(style.Width(520), style.Shrink(1), style.MinWidth(0)).Label("Table to join")
 			ui.Button("Join").OnClick(func() {
 				cands := candsMemo.Peek()
@@ -430,7 +430,7 @@ func (b *Dialog) columnsView() {
 	ui.DynamicOn(b.tablesVer.Get, func(uint64) {
 		for _, t := range b.tables {
 			t := t
-			ui.Row().Key(fmt.Sprintf("qb-cols-%p", t)).Style(style.Gap(10), style.Wrap(true), style.Align(style.Center)).Children(func() {
+			ui.Row().Key(fmt.Sprintf("qb-cols-%p", t)).Style(style.Gap(widgets.Space(widgets.SpaceMD)), style.Wrap(true), style.Align(style.Center)).Children(func() {
 				ui.Text(t.alias).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.TextColor(muted), style.Width(120))
 				for k, col := range t.cols {
 					k, label := k, t.alias+"."+col.Name
@@ -448,7 +448,7 @@ func (b *Dialog) columnsView() {
 		}
 		for i, col := range b.columns {
 			col := col
-			ui.Row().Key(b.colKeys.Key("qb-col-", i)).Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Row().Key(b.colKeys.Key("qb-col-", i)).Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 				ui.Text(col.label).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), style.Width(260), style.SingleLine(true))
 				ui.SelectNamed(col.agg, aggregates, func(v string) string {
 					return cmp.Or(v, noAggregate)
@@ -473,7 +473,7 @@ func (b *Dialog) condsView(allCols *ui.Memo[[]string]) {
 	ui.DynamicOn(b.condsVer.Get, func(uint64) {
 		for i, bc := range b.conds {
 			bc := bc
-			ui.Row().Key(b.condKeys.Key("qb-cond-", i)).Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+			ui.Row().Key(b.condKeys.Key("qb-cond-", i)).Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center), style.Wrap(true)).Children(func() {
 				ui.Select(bc.column, allCols).Style(style.Width(260), style.Shrink(1), style.MinWidth(0)).Label("Column")
 				ui.Select(bc.op, ops).Style(style.Width(150), style.Shrink(1), style.MinWidth(0)).Label("Operator")
 				opInfo := func() dataview.FilterOp {
@@ -501,7 +501,7 @@ func (b *Dialog) condsView(allCols *ui.Memo[[]string]) {
 			})
 		}
 	})
-	ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 		ui.Show(func() bool { return len(allCols.Get()) > 0 }, func() {
 			widgets.ToolButton(widgets.IconPlus, "Condition", "Add a condition").OnClick(func() {
 				if cols := allCols.Peek(); len(cols) > 0 {
@@ -523,7 +523,7 @@ func (b *Dialog) orderView(sortChoices *ui.Memo[[]string]) {
 	ui.DynamicOn(b.sortsVer.Get, func(uint64) {
 		for i, s := range b.sorts {
 			s := s
-			ui.Row().Key(b.sortKeys.Key("qb-sort-", i)).Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Row().Key(b.sortKeys.Key("qb-sort-", i)).Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 				ui.Select(s.label, sortChoices).Style(style.Width(260)).Label("Sorted by")
 				ui.Segmented(s.desc, "Ascending", "Descending").Label("Direction")
 				widgets.IconButton(widgets.IconX, "Remove the order").OnClick(func() {
@@ -532,7 +532,7 @@ func (b *Dialog) orderView(sortChoices *ui.Memo[[]string]) {
 			})
 		}
 	})
-	ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceMD)), style.Align(style.Center)).Children(func() {
 		ui.Show(func() bool { return len(sortChoices.Get()) > 0 }, func() {
 			widgets.ToolButton(widgets.IconPlus, "Order", "Sort the rows by a column").OnClick(func() {
 				if choices := sortChoices.Peek(); len(choices) > 0 {

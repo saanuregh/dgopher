@@ -235,7 +235,7 @@ func (a *App) promptAsk(fl *connectFlow, onSubmit func()) {
 			ui.Text(text).Style(widgets.FontSize(widgets.TextSmall)).Selectable()
 		}
 		if link != "" {
-			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Padding(4, 8), style.Radius(widgets.RadiusSmall), style.Background(style.Palette.Background)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center), style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceSM)), style.Radius(widgets.RadiusSmall), style.Background(style.Palette.Background)).Children(func() {
 				ui.Text(link).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Accent), style.SingleLine(true), style.Shrink(1)).TooltipTruncated()
 				ui.Spacer()
 				widgets.StatusButton("Copy").Key("copy-link").OnClick(func() {
@@ -244,7 +244,7 @@ func (a *App) promptAsk(fl *connectFlow, onSubmit func()) {
 			})
 		}
 		if key != "" {
-			ui.Row().Style(style.Gap(6)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				ui.Text("Security key:").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 				ui.Text(key).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.FontWeight(600)).Selectable()
 			})

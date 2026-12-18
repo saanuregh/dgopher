@@ -142,7 +142,7 @@ func (a *App) addPanel(x *addToDashboard) {
 
 func (x *addToDashboard) view(a *App) *ui.Signal[bool] {
 	widgets.Modal(x.open, widgets.DialogMedium, func() {
-		ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle("Add to Dashboard")
 			ui.Form(func() {
 				ui.Field("Dashboard", func() {
@@ -164,7 +164,7 @@ func (x *addToDashboard) view(a *App) *ui.Signal[bool] {
 			ui.Show(func() bool { return x.err.Get() != "" }, func() {
 				widgets.FormError(x.err)
 			})
-			ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				ui.Spacer()
 				ui.Button("Cancel").OnClick(func() {
 					x.dismiss.AllowClose()

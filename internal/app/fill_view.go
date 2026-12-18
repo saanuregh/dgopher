@@ -20,7 +20,7 @@ func (x *fillDialog) view(a *App) *ui.Signal[bool] {
 			ui.ScrollView().Style(style.Shrink(1), style.MinHeight(0)).Children(func() {
 				ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 					ui.Show(x.loading, func() {
-						ui.Row().Style(style.Gap(8)).Children(func() {
+						ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 							ui.Text("Reading the table…").Style(style.TextColor(widgets.MutedColor()))
 						})
 					})
@@ -28,14 +28,14 @@ func (x *fillDialog) view(a *App) *ui.Signal[bool] {
 						if len(x.cols) == 0 {
 							return
 						}
-						ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+						ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceMD)), style.Align(style.Center)).Children(func() {
 							ui.Text("Rows to add")
 							ui.TextInput(x.count).Style(style.Width(120)).Label("Rows to add").Disabled(x.running).AutoFocus()
 							ui.Text("Keys continue from the highest; a column referring to another table takes the values it holds.").
 								Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Shrink(1))
 						})
 						ui.ScrollView().Style(style.MaxHeight(340), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium)).Children(func() {
-							ui.Column().Style(style.Padding(4, 0)).Children(func() {
+							ui.Column().Style(style.Padding(widgets.Pad(widgets.SpaceXS, 0))).Children(func() {
 								for i := range x.cols {
 									x.fillColumnRow(&x.cols[i], fillKindLabels)
 								}
@@ -50,7 +50,7 @@ func (x *fillDialog) view(a *App) *ui.Signal[bool] {
 					})
 				})
 			})
-			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 				ui.Show(x.running, func() {
 					ui.Text(func() string { return widgets.HumanCount(x.done.Get()) + " rows written…" }).
 						Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
@@ -100,13 +100,13 @@ func (fc *fillColumn) kindValue() datagen.Kind {
 // fillColumnRow shows a column with its generator and the generator's
 // settings.
 func (x *fillDialog) fillColumnRow(fc *fillColumn, labels []string) {
-	ui.Row().Key("fill-"+fc.col.Name).Style(style.Padding(4, 10), style.Gap(10), style.Align(style.Center)).Children(func() {
+	ui.Row().Key("fill-"+fc.col.Name).Style(style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD)), style.Gap(widgets.Space(widgets.SpaceMD)), style.Align(style.Center)).Children(func() {
 		ui.Column().Style(style.Width(200)).Children(func() {
 			ui.Text(fc.col.Name).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), style.SingleLine(true))
 			ui.Text(fc.col.Type).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 		})
 		ui.Select(fc.kind, labels).Style(style.Width(170)).Label(fc.col.Name + " generator").Disabled(x.running)
-		ui.Row().Style(style.Gap(6), style.Grow(1), style.Shrink(1), style.Align(style.Center)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Grow(1), style.Shrink(1), style.Align(style.Center)).Children(func() {
 			input := func(value *ui.Signal[string], label string, width float32) {
 				ui.TextInput(value).Placeholder(label).Label(fc.col.Name + " " + label).Style(style.Width(width)).Disabled(x.running)
 			}
@@ -156,7 +156,7 @@ func (x *fillDialog) fillColumnRow(fc *fillColumn, labels []string) {
 			k := fc.kindValue()
 			return fc.col.Nullable && k != datagen.Default && k != datagen.Null
 		}, func() {
-			ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Center)).Children(func() {
 				ui.TextInput(fc.nulls).Style(style.Width(56)).Label(fc.col.Name + " NULL percent").Disabled(x.running)
 				ui.Text("% NULL").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			})
@@ -191,14 +191,14 @@ func (x *fillDialog) fillSample() {
 		const cellW = 150
 		ui.Text("Sample").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium)).Children(func() {
-			ui.Column().Style(style.Padding(4, 0)).Children(func() {
-				ui.Row().Style(style.Padding(2, 10), style.Gap(10)).Children(func() {
+			ui.Column().Style(style.Padding(widgets.Pad(widgets.SpaceXS, 0))).Children(func() {
+				ui.Row().Style(style.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceMD)), style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 					for _, col := range p.cols {
 						ui.Text(col.Name).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), style.FontWeight(style.Bold), style.Width(cellW), style.SingleLine(true))
 					}
 				})
 				for _, row := range rows {
-					ui.Row().Style(style.Padding(2, 10), style.Gap(10)).Children(func() {
+					ui.Row().Style(style.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceMD)), style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 						for j, v := range row {
 							text := "NULL"
 							if v != nil {

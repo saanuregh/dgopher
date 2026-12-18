@@ -101,7 +101,7 @@ func (t *CollectionTab) findBar() {
 			sizeAttr = style.Of(style.Width(width), style.Shrink(1))
 		}
 		box := ui.Row().Key(key).Style(
-			style.Gap(6), style.Padding(0, 6),
+			style.Gap(widgets.Space(widgets.SpaceSM)), style.Padding(widgets.Pad(0, widgets.SpaceSM)),
 			style.Radius(func() float32 { return c.Theme().Radius }),
 			style.Background(style.Palette.Surface),
 			style.BorderWidth(1), style.BorderColor(style.Palette.Border),
@@ -112,7 +112,7 @@ func (t *CollectionTab) findBar() {
 		box.Children(func() {
 			ui.Text(label).Style(widgets.FontSize(widgets.TextMeta), style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()), style.NoShrink(true))
 			in := ui.TextInputBase(value).Placeholder(placeholder).OnSubmit(t.Find)
-			in.Style(style.Font(widgets.MonoFont), style.Grow(1), style.Padding(4, 2)).Label(label)
+			in.Style(style.Font(widgets.MonoFont), style.Grow(1), style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceXXS))).Label(label)
 			keymap.InterceptPending(in.Element)
 			if key == "filter" {
 				host.OnFocusTarget(t.a, host.FocusFilter, func() bool {
@@ -148,7 +148,7 @@ func (t *CollectionTab) findBar() {
 			savingWhy,
 			t.Find,
 		)
-	}).Style(style.Gap(8))
+	}).Style(style.Gap(widgets.Space(widgets.SpaceSM)))
 }
 
 // toolsBar switches the presentation and adds, duplicates and deletes
@@ -217,7 +217,7 @@ func (t *CollectionTab) statusBar() {
 	})
 	bar := ui.Row().Key("status").Style(
 		style.Padding(widgets.PadStatusY, widgets.PadStatusX),
-		style.Gap(8), style.Align(style.Center), style.NoShrink(true),
+		style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center), style.NoShrink(true),
 		style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0),
 		style.Dynamic(func() style.Attr {
 			if hasPending() {
@@ -251,7 +251,7 @@ func (t *CollectionTab) statusBar() {
 			})
 		}, func() {
 			ui.Show(func() bool { return readOnlyNote() != "" }, func() {
-				ui.Row().Style(style.Gap(4), style.Shrink(1), style.MinWidth(0)).Children(func() {
+				ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Shrink(1), style.MinWidth(0)).Children(func() {
 					ui.Icon(widgets.IconLock).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconSmall))
 					ui.Text(func() string { return widgets.FirstLine(readOnlyNote()) }).
 						Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).
@@ -274,7 +274,7 @@ func (t *CollectionTab) statusBar() {
 			}
 			return status
 		}
-		ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 			ui.Text(statusText).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 			ui.Show(func() bool {
 				t.ver.Get()

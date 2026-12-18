@@ -32,7 +32,7 @@ func (a *App) navRow(n navNode, r ui.TreeRow, files bool) {
 		return
 	}
 	row := ui.Row().Style(
-		style.Gap(6),
+		style.Gap(widgets.Space(widgets.SpaceSM)),
 		style.Grow(1),
 		style.Shrink(1),
 		style.MinWidth(0),
@@ -330,7 +330,7 @@ func (a *App) projectRow(n navNode, r ui.TreeRow) {
 		return
 	}
 	row := ui.Row().Style(
-		style.Gap(6),
+		style.Gap(widgets.Space(widgets.SpaceSM)),
 		style.Grow(1),
 		style.Shrink(1),
 		style.MinWidth(0),

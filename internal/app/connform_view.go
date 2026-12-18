@@ -160,7 +160,7 @@ func (f *connForm) sheetHeader(a *App, listFn, listRoomFn func() bool) {
 		}, func(e db.Engine) {
 			widgets.EngineBadge(e, true).Style(s.Width(28), s.Height(20))
 		})
-		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Shrink(1), s.MinWidth(0)).Children(func() {
+		ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center), s.Shrink(1), s.MinWidth(0)).Children(func() {
 			titleFn := func() string {
 				_ = f.verSig().Get()
 				engine := engineByLabel(f.engine)
@@ -225,7 +225,7 @@ func (f *connForm) sheetHeader(a *App, listFn, listRoomFn func() bool) {
 			}
 			b := widgets.RowButton("", false).Label(labelFn)
 			b.Children(func() {
-				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
 					ui.Icon(widgets.IconCompare).Style(s.FontSize(widgets.IconMedium), s.TextColor(widgets.MutedColor()))
 					ui.Text(labelFn).Style(s.TextColor(widgets.MutedColor()))
 				})
@@ -256,7 +256,7 @@ func (f *connForm) sheetFooter(a *App, p ui.Element, panelFn, listFn func() bool
 	widgets.DialogActions(func() {
 		ui.DynamicOn(panelFn, func(panel bool) {
 			if panel {
-				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
+				ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center), s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
 					hint := func(keys, what string) {
 						widgets.Keycap(keys)
 						ui.Text(what).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.NoShrink(true), s.MarginEnd(6))
@@ -400,7 +400,7 @@ func span(n int, build func()) gridCell { return gridCell{n, build} }
 // fieldRow lays fields out side by side on a row of 12 columns, each
 // cell spanning its own; a cell of nil build leaves its columns empty.
 func fieldRow(cells ...gridCell) {
-	ui.Box().Style(s.Columns(s.Repeat(12, s.Fr(1))), s.GapX(12), s.Align(s.Start)).Children(func() {
+	ui.Box().Style(s.Columns(s.Repeat(12, s.Fr(1))), s.GapX(widgets.Space(widgets.SpaceMD)), s.Align(s.Start)).Children(func() {
 		for _, cell := range cells {
 			col := ui.Column().Style(s.ColumnSpan(int16(cell.span)), s.MinWidth(0))
 			if cell.build != nil {
@@ -414,7 +414,7 @@ func fieldRow(cells ...gridCell) {
 // its end, with trailing after the rule: a choice of the section's, as a
 // topology, or a summary.
 func sectionHeading[V ui.StringValue](label V, trailing func()) ui.Element {
-	return ui.Row().Style(s.Gap(10), s.Align(s.Center), s.MinHeight(22)).Children(func() {
+	return ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceMD)), s.Align(s.Center), s.MinHeight(22)).Children(func() {
 		widgets.SectionHeading(label, widgets.HeadingOverline)
 		ui.Box().Style(s.Height(1), s.Grow(1), s.Background(s.Palette.Border))
 		if trailing != nil {

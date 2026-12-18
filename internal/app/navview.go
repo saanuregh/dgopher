@@ -150,7 +150,7 @@ func (a *App) sidebar(w *window) {
 			a.projectsVer.Get()
 			return len(a.projects) == 0
 		}, func() {
-			ui.Column().Style(s.Padding(16), s.Gap(10)).Children(func() {
+			ui.Column().Style(s.Padding(widgets.Pad(widgets.SpaceLG)), s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 				ui.Text("No projects yet. A project is a folder for Git: its connections, without passwords, and its .sql files.").Style(s.TextColor(widgets.MutedColor()))
 				ui.PrimaryButton("New Project…").OnClick(func() {
 					a.openNewProject(nil)
@@ -279,12 +279,13 @@ func (a *App) mountNavPane(w *window, i int, label string, splitBelow bool) {
 			}
 			return a.navShownRoots(files)
 		}
+		const navTreePadX = 6
 		tree := ui.Tree(roots, func(n navNode) navNode { return n }, a.navShown, func(n navNode, r ui.TreeRow) {
 			a.navRow(n, r, files)
 		}).Expanded(pane.open).Select(pane.sel).
 			Prefix(func(ui.TreeRow) {}).
 			OnActivate(func(n navNode) { a.activate(n) }).
-			Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(padTop, 6, 0, 6)).
+			Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(padTop, navTreePadX, 0)).
 			Label(label)
 		if files {
 			tree.DragRows(func(rows []int) any {

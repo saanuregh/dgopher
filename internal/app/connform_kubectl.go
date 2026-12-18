@@ -48,7 +48,7 @@ func (f *connForm) kubectlLink(a *App) {
 // it makes and what else it changes, and writes it.
 func (f *connForm) kubectlPopover(a *App) {
 	k := &f.kubectl
-	ui.Column().Style(s.Width(400), s.Padding(14), s.Gap(10)).Children(func() {
+	ui.Column().Style(s.Width(400), s.Padding(widgets.Pad(widgets.SpaceLG)), s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 		ui.Text("kubectl port-forward").Style(s.FontWeight(600))
 		field := func(label string, placeholder func() string, value *string, mono bool) func() {
 			return func() {
@@ -70,7 +70,7 @@ func (f *connForm) kubectlPopover(a *App) {
 		ui.Show(func() bool { _ = f.verSig().Get(); return f.kubectlWarning() != "" }, func() {
 			ui.Text(func() string { _ = f.verSig().Get(); return f.kubectlWarning() }).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Warning))
 		})
-		ui.Row().Style(s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			ui.Spacer()
 			ui.Button("Cancel").OnClick(func() {
 				k.open = false

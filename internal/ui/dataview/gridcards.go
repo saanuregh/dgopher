@@ -442,7 +442,8 @@ func (g *Grid) jsonCard(card *widgets.Card, a Host, src *Source, data, col int, 
 		}
 	}
 	card.Header(widgets.IconCode, widgets.ToneValue, name, what)
-	ui.Text(tree.hint).Style(style.TextColor(widgets.MutedColor()), style.Padding(0, 12, 8, 30))
+	const cardHeaderIndent = 30 // aligns hint text under the header title past its icon
+	ui.Text(tree.hint).Style(style.TextColor(widgets.MutedColor()), style.Padding(widgets.Pad(0, widgets.SpaceMD, widgets.SpaceSM, 0)), style.PaddingStart(cardHeaderIndent))
 	if tree.node == nil {
 		card.Section(func() {
 			ui.Text(text[:min(len(text), 4096)]).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall)).Selectable()

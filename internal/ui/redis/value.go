@@ -91,8 +91,8 @@ func (r *Tab) keyView(a Host) {
 		widgets.EmptyState(widgets.IconKey, "Choose a key", "", nil)
 	}, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			ui.Column().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(8), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
-				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Column().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(widgets.Space(widgets.SpaceSM)), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+				ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
 					ui.Show(func() bool { return r.info.Get().Type != "" }, func() {
 						ui.Badge(func() string { return strings.ToUpper(typeLabel(r.info.Get().Type)) })
 					})
@@ -129,9 +129,9 @@ func (r *Tab) keyView(a Host) {
 						})
 					})
 				})
-				ui.Row().Style(s.Gap(14)).Children(func() {
+				ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceLG))).Children(func() {
 					meta := func(label string, value func() string) {
-						ui.Row().Style(s.Gap(4)).Children(func() {
+						ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 							ui.Text(label).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 							ui.Text(value).Style(widgets.FontSize(widgets.TextSmall))
 						})
@@ -214,7 +214,7 @@ func (r *Tab) valueView(a Host, typ string) {
 	}
 	if !slices.Contains(itemTypes, typ) {
 		ui.Text("The browser has no viewer for a "+typeLabel(typ)+": read and change it with its commands in the console.").
-			Style(s.TextColor(widgets.MutedColor()), s.Padding(12, 14))
+			Style(s.TextColor(widgets.MutedColor()), s.Padding(widgets.Pad(widgets.SpaceMD, widgets.SpaceLG)))
 		return
 	}
 	itemsBody := func() {
@@ -222,7 +222,7 @@ func (r *Tab) valueView(a Host, typ string) {
 		r.itemDetail(typ)
 		ui.Show(func() bool { return !r.isReadOnly() }, func() {
 			// Add, change and remove items.
-			ui.Row().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(6), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+			ui.Row().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(widgets.Space(widgets.SpaceSM)), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
 				r.addItemFields(typ)
 				ui.Show(func() bool {
 					row := r.fieldRow.Get()
@@ -240,7 +240,7 @@ func (r *Tab) valueView(a Host, typ string) {
 		})
 	}
 	if typ == "stream" {
-		ui.Row().Style(s.Padding(6, 14)).Children(func() {
+		ui.Row().Style(s.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceLG))).Children(func() {
 			ui.Segmented(r.stream.panel, "Entries", "Consumer Groups").Label("Stream view").OnChange(func() {
 				if r.stream.panel.Peek() == streamGroups {
 					r.loadGroups()
@@ -303,7 +303,7 @@ func (r *Tab) itemsTable(typ string) {
 		ui.Text(widgets.OneLine(text, 300)).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.SingleLine(true))
 	}).Select(r.fieldRow).Style(s.Grow(1)).Label("Items")
 	ui.Show(func() bool { return !r.itemsDone.Get() }, func() {
-		ui.Row().Style(s.Padding(4, 14), s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceLG)), s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
 			ui.Text(func() string {
 				return fmt.Sprintf("Showing %d of %d items.", len(r.fields.Get()), r.info.Get().Length)
 			}).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
@@ -519,7 +519,7 @@ func (r *Tab) itemDetail(typ string) {
 				r.itemRaw.Set(widgets.TextStart(decode.Text([]byte(f.Value)), stringStart))
 			}
 		})
-		ui.Column().Style(s.Height(200), s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(6), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+		ui.Column().Style(s.Height(200), s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(widgets.Space(widgets.SpaceSM)), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
 			r.itemView.view(func() string {
 				f, _ := chosen()
 				return f.Value

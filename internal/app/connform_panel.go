@@ -21,7 +21,7 @@ import (
 func (f *connForm) routePanel(a *App) {
 	ui.Column().Style(style.Width(routePanelWidth), style.NoShrink(true), style.Background(widgets.SidebarColor()), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 0, 1)).Children(func() {
 		ui.ScrollView().Style(style.Grow(1), style.Shrink(1)).Children(func() {
-			ui.Column().Style(style.Padding(sheetPadY, sheetPadX), style.Gap(10)).Children(func() {
+			ui.Column().Style(style.Padding(sheetPadY, sheetPadX), style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 				ui.Dynamic(func() {
 					_ = f.verSig().Get()
 					_ = a.connectVer.Get()
@@ -113,7 +113,7 @@ func failureBlock(f *connForm, err error, hint string) {
 // text.
 func failureButtons(f *connForm, text string) {
 	c := ui.Current()
-	ui.Row().Style(style.Gap(6), style.Margin(2, 0, 0, 0)).Children(func() {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Margin(2, 0, 0, 0)).Children(func() {
 		widgets.StatusButton("Show Field").Key("show-field").Tooltip(keyHint("Go to the field the failure is about", showFieldKey)).OnClick(func() {
 			f.showFailedField()
 		})
@@ -185,7 +185,7 @@ func routeResult(f *connForm, q *connectFlow, cfg *db.Config) {
 	case f.testStale:
 		text = "Not tested since the last change"
 	}
-	ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 		if icon != nil {
 			iconCol := col
 			if icon == widgets.IconCheck {
@@ -273,8 +273,8 @@ func (f *connForm) navigatorCard(cfg *db.Config) {
 		if unchosen {
 			stripe.Style(ui.LiveOpacity(float32(0)))
 		}
-		ui.Column().Style(style.Padding(10, 12), style.Gap(4)).Children(func() {
-			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+		ui.Column().Style(style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 				if f.editing != nil {
 					widgets.ConnBadge(&connection.Conn{Config: *cfg, Status: f.editing.Status}, nil, style.Palette.Background)
 				} else {
@@ -300,7 +300,8 @@ func (f *connForm) navigatorCard(cfg *db.Config) {
 			if f.project == nil && f.saveIn != "" {
 				line += " · " + filepath.Base(strings.TrimSpace(f.saveIn))
 			}
-			ui.Text(line).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.PaddingStart(34))
+			const summaryBadgeIndent = 34 // aligns subtitle past the engine badge and gap
+			ui.Text(line).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.PaddingStart(summaryBadgeIndent))
 		})
 	})
 }
@@ -358,7 +359,7 @@ func (f *connForm) panelAsk(a *App, q *connectFlow, states []hopShown, i int, fa
 			if len(care) > 0 {
 				factRowsNarrow(care, q.changed())
 			}
-			askBox(func() { agreementSays(f, q) }).Style(style.Gap(2))
+			askBox(func() { agreementSays(f, q) }).Style(style.Gap(widgets.Space(widgets.SpaceXXS)))
 		}
 	case stepPassword:
 		if !last {
@@ -401,11 +402,11 @@ func (f *connForm) questionLine(a *App, q *connectFlow) {
 		tone = style.Palette.Warning
 	}
 	widgets.NoticeBar(tone, func() {
-		ui.Column().Style(style.Gap(4), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
 			switch q.step {
 			case stepPassword:
 				passwordFields(q, 320, func(label string) {
-					ui.Row().Style(style.Gap(4)).Children(func() {
+					ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 						ui.Text(label).Style(style.FontWeight(600))
 						if q == f.question {
 							ui.Text("· for this test only; not kept").Style(style.TextColor(widgets.MutedColor()))
@@ -432,7 +433,7 @@ func (f *connForm) questionLine(a *App, q *connectFlow) {
 				})
 			}
 		})
-		ui.Row().Style(style.Gap(6), style.NoShrink(true)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.NoShrink(true)).Children(func() {
 			bg := style.Background(style.Palette.Background)
 			switch q.step {
 			case stepPassword:
@@ -463,7 +464,7 @@ func (a *App) panelPrompt(q *connectFlow) {
 			q.answerPrompt()
 		}
 	})
-	ui.Row().Style(style.Gap(6)).Children(func() {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 		bg := style.Background(style.Palette.Background)
 		if q.step == stepChallenge {
 			widgets.StatusButton("Continue").Key("continue").Style(bg).OnClick(func() {

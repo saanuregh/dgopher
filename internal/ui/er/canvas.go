@@ -214,7 +214,7 @@ func (e *Tab) box(a Host, t *erTable) {
 		header.Style(
 			s.Height(erHeaderH),
 			s.Padding(widgets.PadBarY, widgets.PadBarX),
-			s.Gap(6),
+			s.Gap(widgets.Space(widgets.SpaceSM)),
 			s.Align(s.Center),
 			s.Background(func() s.Color {
 				if focused || header.Focused() {
@@ -291,16 +291,16 @@ func (e *Tab) box(a Host, t *erTable) {
 			}
 			ui.Text(name).Style(s.FontWeight(s.Bold), widgets.FontSize(widgets.TextBody), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 		})
-		ui.Column().Style(s.Padding(4, 0, 4, 0)).Children(func() {
+		ui.Column().Style(s.Padding(widgets.Pad(widgets.SpaceXS, 0))).Children(func() {
 			if t.unreadable != "" {
-				ui.Text("Its columns could not be read").Style(widgets.FontSize(widgets.TextMeta), s.TextColor(s.Palette.Warning), s.Height(erRowH), s.Padding(3, 10), s.SingleLine(true)).Tooltip(t.unreadable)
+				ui.Text("Its columns could not be read").Style(widgets.FontSize(widgets.TextMeta), s.TextColor(s.Palette.Warning), s.Height(erRowH), s.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD)), s.SingleLine(true)).Tooltip(t.unreadable)
 			}
 			for i, col := range t.cols {
 				if i == erMaxCols {
-					ui.Textf("+ %d more", len(t.cols)-erMaxCols).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Height(erRowH), s.Padding(3, 10))
+					ui.Textf("+ %d more", len(t.cols)-erMaxCols).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Height(erRowH), s.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD)))
 					break
 				}
-				row := ui.Row().Style(s.Height(erRowH), s.Padding(0, 10), s.Gap(6))
+				row := ui.Row().Style(s.Height(erRowH), s.Padding(widgets.Pad(0, widgets.SpaceMD)), s.Gap(widgets.Space(widgets.SpaceSM)))
 				// Every other row tinted, so that a name reads across to
 				// its type.
 				if i%2 == 1 {

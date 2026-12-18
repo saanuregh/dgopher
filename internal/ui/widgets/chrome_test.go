@@ -19,7 +19,7 @@ func TestScaledFontAndSpaceUnit(t *testing.T) {
 		metaFn, smallFn, bodyFn, titleFn func() float32
 		metaVal, smallVal, bodyVal       float32
 		titleVal                         float32
-		spaceVals                        [5]float32
+		spaceVals                        [7]float32
 		pad1, pad2, pad3, pad4, pad0     s.Edges
 	)
 
@@ -30,32 +30,24 @@ func TestScaledFontAndSpaceUnit(t *testing.T) {
 		bodyFn = widgets.ScaledFont(widgets.TextBody)
 		titleFn = widgets.ScaledFont(widgets.TextTitle)
 
-		units := [5]widgets.SpaceUnit{
-			widgets.SpaceXS, widgets.SpaceSM, widgets.SpaceMD, widgets.SpaceLG, widgets.SpaceXL,
+		units := [7]widgets.SpaceUnit{
+			widgets.SpaceXXS, widgets.SpaceXS, widgets.SpaceSM, widgets.SpaceMD,
+			widgets.SpaceLG, widgets.SpaceXL, widgets.SpaceXXL,
 		}
-		var spaceFns [5]func() float32
 		for i, u := range units {
-			spaceFns[i] = widgets.Space(u)
+			spaceVals[i] = widgets.Space(u)
 		}
-		p1 := widgets.Pad(widgets.SpaceSM)
-		p2 := widgets.Pad(widgets.SpaceXS, widgets.SpaceMD)
-		p3 := widgets.Pad(widgets.SpaceXS, widgets.SpaceSM, widgets.SpaceLG)
-		p4 := widgets.Pad(widgets.SpaceXS, widgets.SpaceSM, widgets.SpaceMD, widgets.SpaceXL)
-		p0 := widgets.Pad()
+		pad1 = widgets.Pad(widgets.SpaceSM)
+		pad2 = widgets.Pad(widgets.SpaceXS, widgets.SpaceMD)
+		pad3 = widgets.Pad(widgets.SpaceXS, widgets.SpaceSM, widgets.SpaceLG)
+		pad4 = widgets.Pad(widgets.SpaceXS, widgets.SpaceSM, widgets.SpaceMD, widgets.SpaceXL)
+		pad0 = widgets.Pad()
 
 		ui.Effect(func() {
 			metaVal = metaFn()
 			smallVal = smallFn()
 			bodyVal = bodyFn()
 			titleVal = titleFn()
-			for i, fn := range spaceFns {
-				spaceVals[i] = fn()
-			}
-			pad1 = p1()
-			pad2 = p2()
-			pad3 = p3()
-			pad4 = p4()
-			pad0 = p0()
 		})
 
 		ui.Column().Style(s.Width(s.Fill)).Children(func() {
@@ -77,10 +69,10 @@ func TestScaledFontAndSpaceUnit(t *testing.T) {
 			widgets.TextMeta, widgets.TextSmall, widgets.TextBody, widgets.TextTitle)
 	}
 
-	// SpaceXS..SpaceXL = 4, 8, 12, 16, 20 at default Spacing=4.
-	wantSpaces := [5]float32{4, 8, 12, 16, 20}
+	// SpaceXXS..SpaceXXL = 2, 4, 8, 12, 16, 20, 24 on the 4-DIP grid.
+	wantSpaces := [7]float32{2, 4, 8, 12, 16, 20, 24}
 	if spaceVals != wantSpaces {
-		t.Fatalf("Space(XS..XL) = %v, want %v", spaceVals, wantSpaces)
+		t.Fatalf("Space(XXS..XXL) = %v, want %v", spaceVals, wantSpaces)
 	}
 	if pad1 != s.Pad(8) {
 		t.Fatalf("Pad(SM) = %+v, want %+v", pad1, s.Pad(8))

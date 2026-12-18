@@ -60,7 +60,7 @@ func (r *Tab) binaryView(loadAll func()) {
 	area := &r.valueArea
 	area.Label, area.Language, area.ReadOnly = "Value", editor.LanguagePlain, true
 	area.View(r.binaryHex).Style(s.Grow(1))
-	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+	ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
 		ui.Text(binaryNote).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Shrink(1))
 		loadAll()
 	})
@@ -281,7 +281,7 @@ func (r *Tab) stringView(a Host) {
 				r.saveString(r.selected.Peek(), r.editValue.Peek())
 			})
 			prettyCache := watchPrettyJSON(r.editValue, editable)
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
 				ui.Show(func() bool { return !r.whole.Get() }, func() {
 					ui.Text(func() string {
 						val := r.value.Get()
@@ -322,7 +322,7 @@ func (r *Tab) stringView(a Host) {
 			})
 		})
 	}
-	ui.Column().Style(s.Grow(1), s.Padding(10, 14), s.Gap(8)).Children(func() {
+	ui.Column().Style(s.Grow(1), s.Padding(widgets.Pad(widgets.SpaceMD, widgets.SpaceLG)), s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 		// Decoded, a value is read only; shown in part, it is not
 		// decoded, as its start alone does not decode.
 		ui.Show(r.whole, func() {

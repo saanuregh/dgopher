@@ -52,14 +52,14 @@ func (f *paramForm) submit() {
 
 func paramsView(f *paramForm) {
 	widgets.Modal(f.open, widgets.DialogMedium, func() {
-		ui.Column().Style(style.Gap(12)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle("Parameters")
 			ui.Text(":name values are sent apart from the SQL, as text, numbers or NULL; ${name} values are written into it. They are kept for this connection's editors: change them in the Parameters bar.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			ui.Form(func() {
 				for i := range f.fields {
 					fl := &f.fields[i]
 					ui.Field(fl.key, func() {
-						ui.Row().Style(style.Gap(6)).Children(func() {
+						ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 							in := ui.TextInput(fl.value).OnSubmit(f.submit)
 							in.Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), style.Grow(1)).Label(fl.key)
 							if i == 0 {
@@ -219,11 +219,11 @@ func (q *Tab) paramsBar(keys []string) {
 		}
 	})
 
-	ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(10), style.Wrap(true), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+	ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(widgets.Space(widgets.SpaceMD)), style.Wrap(true), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 		ui.Text("Parameters").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		for i, k := range keys {
 			k, e := k, edits[i]
-			ui.Row().Key("param-"+k).Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+			ui.Row().Key("param-"+k).Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Center)).Children(func() {
 				ui.Text(k).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 				ui.TextInput(e.val).Placeholder("asked when run").OnChange(scheduleKeep).Style(style.Width(140), style.Font(widgets.MonoFont)).Label("Value of " + k)
 				if !strings.HasPrefix(k, "${") {

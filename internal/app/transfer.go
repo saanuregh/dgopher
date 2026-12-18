@@ -295,7 +295,7 @@ func (x *copyDialog) view(a *App) *ui.Signal[bool] {
 		widgets.DialogBody(func() {
 			widgets.DialogTitle("Copy Tables of " + x.fromSchema + " · " + x.from.Config.Name).Style(style.SingleLine(true))
 			ui.ScrollView().Style(style.MaxHeight(200), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium)).Children(func() {
-				ui.Column().Style(style.Padding(4)).Children(func() {
+				ui.Column().Style(style.Padding(widgets.Pad(widgets.SpaceXS))).Children(func() {
 					ui.For(func() []int {
 						x.tablesVer.Get()
 						idx := make([]int, len(x.tables))
@@ -305,7 +305,7 @@ func (x *copyDialog) view(a *App) *ui.Signal[bool] {
 						return idx
 					}, func(i int) string { return x.tables[i].name }, func(i int) {
 						t := &x.tables[i]
-						ui.Row().Key("copy-"+t.name).Style(style.Gap(8), style.Padding(2, 6)).Children(func() {
+						ui.Row().Key("copy-"+t.name).Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceSM))).Children(func() {
 							ui.Checkbox(t.chosen, t.name).Disabled(x.running).Style(style.Grow(1), style.Shrink(1))
 							ui.Text(t.status).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 						})

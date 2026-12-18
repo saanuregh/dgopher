@@ -24,12 +24,12 @@ func showSQL(a Host, title, text string, cn *connection.Conn, database string) {
 func sqlDialogView(a Host, d *sqlDialog) {
 	c := ui.Current()
 	widgets.Modal(d.open, widgets.DialogLarge, func() {
-		ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle(d.title)
 			ui.ScrollView().Style(s.MaxHeight(420), s.Radius(widgets.RadiusLarge), s.Background(widgets.EditorBgColor())).Children(func() {
-				ui.Text(d.text).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), s.Padding(12)).Selectable()
+				ui.Text(d.text).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), s.Padding(widgets.Pad(widgets.SpaceMD))).Selectable()
 			})
-			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Justify(s.End)).Children(func() {
 				ui.Button("Copy").OnClick(func() {
 					a.WriteClipboard(d.text)
 					c.Toast("Copied")

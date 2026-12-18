@@ -40,7 +40,7 @@ const (
 func (v *Viewer) presentationButtons() {
 	// One control of four choices, on a track as a segmented control's:
 	// apart, they read as four unrelated tools.
-	ui.Row().Key("presentation").Style(style.Gap(1), style.Padding(1), style.Radius(widgets.RadiusMedium), style.Background(style.Palette.Surface), style.Align(style.Center)).Label("Show the rows as").Children(func() {
+	ui.Row().Key("presentation").Style(style.Gap(widgets.Space(widgets.SpaceXXS)), style.Padding(widgets.Pad(widgets.SpaceXXS)), style.Radius(widgets.RadiusMedium), style.Background(style.Palette.Surface), style.Align(style.Center)).Label("Show the rows as").Children(func() {
 		for _, p := range []struct {
 			mode  int
 			icon  *ui.SVG
@@ -487,7 +487,7 @@ func (g *Grid) textView(a Host, src *Source) {
 		g.ShowValue.Set(!g.ShowValue.Peek())
 	})
 	sv.Children(func() {
-		ui.Text(text).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.Padding(10, 12), style.NoWrap(true)).Selectable()
+		ui.Text(text).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), style.NoWrap(true)).Selectable()
 	})
 	if g.keysBack {
 		g.keysBack = false

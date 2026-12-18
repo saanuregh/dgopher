@@ -272,7 +272,7 @@ func (k *keysEditor) view(a *App) *ui.Signal[bool] {
 			widgets.FlexFill,
 			s.Gap(widgets.Space(widgets.SpaceSM)),
 		).Children(func() {
-			ui.Row().Style(s.Gap(10), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceMD)), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				widgets.DialogTitle("Customize Keyboard Shortcuts")
 				ui.Spacer()
 				ui.Button(func() string {
@@ -296,7 +296,7 @@ func (k *keysEditor) view(a *App) *ui.Signal[bool] {
 				ver    uint64
 			}
 			widgets.ScrollPane(func() {
-				ui.Column().Style(s.Gap(4), s.Padding(0, 2, 0, 2)).Children(func() {
+				ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceXS)), s.Padding(widgets.Pad(0, widgets.SpaceXXS))).Children(func() {
 					ui.DynamicOn(func() listKey {
 						return listKey{
 							filter: strings.ToLower(strings.TrimSpace(k.filter.Get())),
@@ -304,7 +304,7 @@ func (k *keysEditor) view(a *App) *ui.Signal[bool] {
 						}
 					}, func(lk listKey) {
 						for _, scope := range keymap.Scopes {
-							widgets.SectionHeading(scope.Label()+" · "+string(scope), widgets.HeadingSection).Style(s.Padding(widgets.Pad(widgets.SpaceSM, 0, widgets.SpaceXXS, 0)))
+							widgets.SectionHeading(scope.Label()+" · "+string(scope), widgets.HeadingSection).Style(s.Padding(widgets.Pad(widgets.SpaceSM, 0, widgets.SpaceXXS)))
 							for _, cmd := range keymap.Commands {
 								if cmd.Scope != scope || lk.filter != "" && !strings.Contains(strings.ToLower(cmd.Title+" "+cmd.ID+" "+keymap.Label(cmd.ID)), lk.filter) {
 									continue
@@ -326,7 +326,7 @@ func (*keysEditor) onClose(*App) {}
 
 func (k *keysEditor) commandRow(a *App, c *ui.Context, cmd keymap.Command) {
 	changed := keymap.Changed(cmd.ID)
-	ui.Row().Key("key-"+cmd.ID).Style(s.Gap(8), s.Align(s.Center), s.Padding(3, 0)).Children(func() {
+	ui.Row().Key("key-"+cmd.ID).Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center), s.Padding(widgets.Pad(widgets.SpaceXS, 0))).Children(func() {
 		ui.Column().Style(s.Grow(1), s.Shrink(1)).Children(func() {
 			titleStyle := []s.Attr{widgets.FontSize(widgets.TextBody)}
 			if changed {
@@ -345,7 +345,7 @@ func (k *keysEditor) commandRow(a *App, c *ui.Context, cmd keymap.Command) {
 			if b.Scope != cmd.Scope {
 				label += " (" + b.Scope.Label() + ")"
 			}
-			ui.Row().Style(s.Gap(2), s.Align(s.Center), s.Padding(1, 2, 1, 6), s.Radius(widgets.RadiusSmall), s.Background(widgets.HoverColor())).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceXXS)), s.Align(s.Center), s.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceXXS, widgets.SpaceXXS, widgets.SpaceSM)), s.Radius(widgets.RadiusSmall), s.Background(widgets.HoverColor())).Children(func() {
 				ui.Text(label).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta))
 				widgets.IconButton(widgets.IconX, "Remove "+label).OnClick(func() {
 					a.setBindings(cmd.ID, slices.Delete(slices.Clone(bindings), idx, idx+1))
@@ -354,7 +354,7 @@ func (k *keysEditor) commandRow(a *App, c *ui.Context, cmd keymap.Command) {
 		}
 		ui.Show(func() bool { return k.recording.Get() == cmd.ID }, func() {
 			box := widgets.Appear(ui.Box().Key("recording").Focusable().AutoFocus().
-				Style(s.Padding(2, 8), s.Radius(widgets.RadiusSmall), s.BorderWidth(1), s.BorderColor(s.Palette.Accent)).
+				Style(s.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceSM)), s.Radius(widgets.RadiusSmall), s.BorderWidth(1), s.BorderColor(s.Palette.Accent)).
 				Label("Press the key for " + cmd.Title))
 			box.OnKey(func(ev ui.KeyEvent) bool { return k.record(a, ev) })
 			box.Children(func() {

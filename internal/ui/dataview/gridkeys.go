@@ -292,7 +292,7 @@ func goToView(a Host, f *goToForm) {
 		f.g.goTo(f.src, f.text.Peek(), f.column)
 	}
 	widgets.Modal(f.open, widgets.DialogSmall, func() {
-		ui.Column().Style(s.Gap(10)).Children(func() {
+		ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle(title)
 			ui.TextInput(f.text).Placeholder(hint).OnSubmit(submit).AutoFocus().Label(hint)
 			widgets.DialogFooter(f.open, "Go", submit)

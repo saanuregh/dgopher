@@ -189,10 +189,10 @@ func refPickerView(a Host, p *refPicker) {
 			})
 		})
 		ui.Show(func() bool { p.ver.Get(); return p.err != "" }, func() {
-			ui.Text(func() string { p.ver.Get(); return p.err }).Style(style.TextColor(style.Palette.Danger), style.Padding(10, widgets.DialogPad)).Selectable()
+			ui.Text(func() string { p.ver.Get(); return p.err }).Style(style.TextColor(style.Palette.Danger), style.Padding(widgets.Space(widgets.SpaceMD), widgets.DialogPad)).Selectable()
 		})
 		ui.DynamicOn(p.ver.Get, func(uint64) {
-			ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(12), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+			ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(widgets.Space(widgets.SpaceMD)), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 				for i, name := range p.cols {
 					t := ui.Text(name).Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 					if i == 0 {
@@ -216,7 +216,7 @@ func refPickerView(a Host, p *refPicker) {
 				if i >= len(p.rows) {
 					return
 				}
-				ui.Row().Style(style.Padding(5, widgets.DialogPad), style.Gap(12)).Children(func() {
+				ui.Row().Style(style.Padding(widgets.Space(widgets.SpaceXS), widgets.DialogPad), style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 					for j, v := range p.rows[i] {
 						text := cellText(db.Display(v), 80)
 						switch {
@@ -238,7 +238,7 @@ func refPickerView(a Host, p *refPicker) {
 			})
 			list.Dividers(style.Rule{Width: 1, Color: style.Palette.Border}).Style(style.Grow(1)).Label("Rows")
 			ui.Show(func() bool { p.ver.Get(); return !p.loading && len(p.rows) == 0 && p.err == "" }, func() {
-				ui.Text("No rows match.").Style(style.TextColor(widgets.MutedColor()), style.Padding(16))
+				ui.Text("No rows match.").Style(style.TextColor(widgets.MutedColor()), style.Padding(widgets.Pad(widgets.SpaceLG)))
 			})
 		})
 		widgets.DialogActions(func() {

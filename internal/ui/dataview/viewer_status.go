@@ -26,7 +26,7 @@ func (v *Viewer) statusBar() {
 
 	bar := ui.Row().Style(
 		style.Padding(widgets.PadStatusY, widgets.PadStatusX),
-		style.Gap(8),
+		style.Gap(widgets.Space(widgets.SpaceSM)),
 		style.NoShrink(true),
 		style.Align(style.Center),
 		style.BorderColor(style.Palette.Border),
@@ -66,7 +66,7 @@ func (v *Viewer) statusBar() {
 				ro := readOnly()
 				return ro != "" && !passing(ro)
 			}, func() {
-				ui.Row().Style(style.Gap(4), style.Align(style.Center), style.Shrink(1), style.MinWidth(0)).Children(func() {
+				ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Center), style.Shrink(1), style.MinWidth(0)).Children(func() {
 					ui.Icon(widgets.IconLock).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconSmall))
 					ui.Text(func() string { return widgets.FirstLine(readOnly()) }).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Tooltip(readOnly)
 					ui.Show(func() bool { return strings.Contains(readOnly(), "virtual key") }, func() {
@@ -86,9 +86,9 @@ func (v *Viewer) statusBar() {
 			}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Selectable()
 		})
 		// The phrase, then what more there is to do with the rows.
-		ui.Row().Style(style.Gap(6)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			// The time ends the phrase, a word's space after it.
-			ui.Row().Style(style.Gap(4)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 				ui.Text(func() string {
 					v.ver.Get()
 					v.grid.rowsVer.Get()

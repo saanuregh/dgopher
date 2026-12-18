@@ -565,9 +565,9 @@ import (
 	w "dgopher/internal/ui/widgets"
 )
 func f() {
-	ui.Row().Style(sty.Radius(2), sty.Padding(4, 8), sty.Gap(6))
+	ui.Row().Style(sty.Radius(2), sty.Padding(4, 8), sty.PaddingEnd(8), sty.Gap(6), sty.GapX(12))
 	// Valid:
-	ui.Row().Style(sty.Radius(0), sty.Radius(w.RadiusSmall), sty.Padding(0), sty.Padding(w.Pad(w.SpaceSM)), sty.Gap(0), sty.Gap(w.Space(w.SpaceSM)))
+	ui.Row().Style(sty.Radius(0), sty.Radius(w.RadiusSmall), sty.Padding(0), sty.Padding(w.Pad(w.SpaceSM)), sty.PaddingEnd(w.Space(w.SpaceSM)), sty.Gap(0), sty.Gap(w.Space(w.SpaceSM)), sty.GapX(w.Space(w.SpaceMD)))
 }
 `,
 			"ui/widgets/internal.go": `package widgets
@@ -579,11 +579,11 @@ func f() { ui.Row().Style(s.Radius(2), s.Padding(4, 8), s.Gap(6)) }
 		if got, _ := checkRawRadii(tree); got["app/bad.go"] != 1 || got["ui/widgets/internal.go"] != 0 {
 			t.Fatalf("Radius got %v, want app/bad.go=1 only", got)
 		}
-		if got, _ := checkRawPadding(tree); got["app/bad.go"] != 1 || got["ui/widgets/internal.go"] != 0 {
-			t.Fatalf("Padding got %v, want app/bad.go=1 only", got)
+		if got, _ := checkRawPadding(tree); got["app/bad.go"] != 2 || got["ui/widgets/internal.go"] != 0 {
+			t.Fatalf("Padding got %v, want app/bad.go=2 only", got)
 		}
-		if got, _ := checkRawGap(tree); got["app/bad.go"] != 1 || got["ui/widgets/internal.go"] != 0 {
-			t.Fatalf("Gap got %v, want app/bad.go=1 only", got)
+		if got, _ := checkRawGap(tree); got["app/bad.go"] != 2 || got["ui/widgets/internal.go"] != 0 {
+			t.Fatalf("Gap got %v, want app/bad.go=2 only", got)
 		}
 	})
 }

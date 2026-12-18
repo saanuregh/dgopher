@@ -444,14 +444,14 @@ func (a *App) extensionsQuestion(x *extensionAsk, title string) {
 		ui.Column().Style(style.Radius(widgets.RadiusLarge), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).
 			Dividers(style.Rule{Width: 1, Color: style.Palette.Border}).Children(func() {
 			for i, n := range x.names {
-				ui.Row().Key(i).Style(style.Padding(8, 12), style.Gap(12), style.Align(style.Center)).Children(func() {
+				ui.Row().Key(i).Style(style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), style.Gap(widgets.Space(widgets.SpaceMD)), style.Align(style.Center)).Children(func() {
 					ui.Text(n).Style(style.FontWeight(style.Bold), style.Width(64))
 					ui.Text(extensionUses[n]).Style(style.TextColor(widgets.MutedColor()), style.Grow(1), style.Shrink(1))
 					ui.Text(db.ExtensionSize(n)).Style(style.TextColor(widgets.MutedColor()))
 				})
 			}
 		})
-		ui.Row().Style(style.Gap(8), style.Align(style.Start)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Start)).Children(func() {
 			ui.Icon(widgets.IconInfo).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconMedium))
 			note := "Downloaded once from extensions.duckdb.org to ~/.duckdb/extensions. DuckDB checks their signatures."
 			if size := total(x.names, ""); size != "" {

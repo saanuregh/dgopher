@@ -279,7 +279,7 @@ func exportDialogView(a Host, x *exportState) {
 		}
 	})
 	widgets.Modal(x.open, widgets.DialogMedium, func() {
-		ui.Column().Style(style.Gap(12)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle(x.title).Style(style.SingleLine(true))
 			if many {
 				exportTablesView(x)
@@ -339,7 +339,7 @@ func exportFormatOptions(x *exportState, f export.Format, many bool) {
 			ui.Segmented(x.delim, delimiterLabels...).Label("Delimiter")
 		})
 		ui.Field("Quote", func() {
-			ui.Row().Style(style.Gap(10)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 				ui.Segmented(x.quote, `"`, "'").Label("Quote character")
 				ui.Checkbox(x.quoteAll, "Quote every value")
 			})
@@ -407,7 +407,7 @@ func exportLimitField(x *exportState, many bool) {
 		return n
 	}
 	ui.Field("Limit", func() {
-		ui.Row().Style(style.Gap(8)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			ui.Checkbox(x.limited, "At most")
 			ui.NumberInput(x.limit, 1, 1e9, 10000).Label("Most rows").Disabled(func() bool { return !x.limited.Get() })
 			ui.Text("rows").Style(style.TextColor(widgets.MutedColor()))
@@ -418,7 +418,7 @@ func exportLimitField(x *exportState, many bool) {
 // exportFileFields choose the folder and the name of the files written.
 func exportFileFields(a Host, x *exportState, nameProblem func() string) {
 	ui.Field("Folder", func() {
-		ui.Row().Style(style.Gap(6)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			ui.TextInput(x.folder).Style(style.Grow(1), style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody))
 			ui.Button("Choose…").OnClick(func() {
 				opts := mygo.OpenDialogOptions{Title: "Export to", Directory: true, CreateDirectories: true}
@@ -472,7 +472,7 @@ func exportButtons(a Host, x *exportState, nameProblem func() string) {
 		}
 		tick()
 	})
-	ui.Row().Style(style.Gap(8)).Children(func() {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 		ui.Show(x.running, func() {
 			ui.Text(x.progress).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		})
@@ -516,7 +516,7 @@ func exportTablesView(x *exportState) {
 		}
 		return out
 	}
-	ui.Row().Style(style.Gap(8)).Children(func() {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 		widgets.SearchBox(x.filter, "Filter tables", 0).Style(style.Grow(1))
 		whyRunning := func() string { return widgets.When(x.running.Get(), "The export is running") }
 		widgets.OnClick(ui.Button("All"), whyRunning, func() {
@@ -531,10 +531,10 @@ func exportTablesView(x *exportState) {
 		})
 	})
 	ui.ScrollView().Style(style.Height(180), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium)).Children(func() {
-		ui.Column().Style(style.Padding(4)).Children(func() {
+		ui.Column().Style(style.Padding(widgets.Pad(widgets.SpaceXS))).Children(func() {
 			ui.For(func() []int { return shown(true) }, func(i int) int { return i }, func(i int) {
 				t := &x.tables[i]
-				ui.Checkbox(t.chosen, t.src.Name).Disabled(x.running).Style(style.Padding(3, 6))
+				ui.Checkbox(t.chosen, t.src.Name).Disabled(x.running).Style(style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceSM)))
 			})
 		})
 	})
@@ -547,7 +547,7 @@ func exportTablesView(x *exportState) {
 // rows read.
 func exportRowsField(x *exportState) {
 	ui.Field("Rows", func() {
-		ui.Column().Style(style.Gap(4)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 			where := "on a session of its own"
 			if x.src.OnSession != nil {
 				where = "on the editor's session, which sees what the rows shown saw"

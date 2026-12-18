@@ -189,7 +189,7 @@ func (a *App) tourView() {
 				})
 				ui.Column().Style(
 					s.Position(s.Absolute), cardPos, s.Width(cardW),
-					s.Padding(18), s.Gap(10), s.Radius(widgets.RadiusLarge),
+					s.Padding(widgets.Pad(widgets.SpaceLG)), s.Gap(widgets.Space(widgets.SpaceMD)), s.Radius(widgets.RadiusLarge),
 					s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 				).Role(ui.RoleDialog).Label(stop.title).Children(func() {
 					ui.Textf("%d of %d", idx+1, len(stops)).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
@@ -204,7 +204,7 @@ func (a *App) tourView() {
 							stop.run(a)
 						})
 					}
-					ui.Row().Style(s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
+					ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.PaddingTop(widgets.Space(widgets.SpaceXS))).Children(func() {
 						ui.Button("End Tour").OnClick(a.endTour)
 						ui.Spacer()
 						if idx > 0 {

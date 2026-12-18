@@ -249,7 +249,7 @@ func runAfterHop(f *connForm, cfg *db.Config) {
 	if f.testAfterSkipped && f.passed() {
 		h.more = "not run: the connection is still open"
 	}
-	ui.Column().Style(style.Margin(2, 0, 0, 0), style.Padding(widgets.PadToolbarX, 0), style.Gap(6), style.BorderStyle(style.Dashed), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+	ui.Column().Style(style.Margin(2, 0, 0, 0), style.Padding(widgets.PadToolbarX, 0), style.Gap(widgets.Space(widgets.SpaceSM)), style.BorderStyle(style.Dashed), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 		ui.Text("After disconnecting").Style(widgets.FontSize(widgets.TextMeta), style.FontWeight(700), style.TextColor(widgets.MutedColor()))
 		var below func()
 		if shown.state == hopFailed && f.testAfterErr != nil {
@@ -329,12 +329,12 @@ func hopView[C style.ColorValue](h routeHop, shown hopShown, mark string, markCo
 		if mark == "" {
 			return
 		}
-		ui.Row().Style(style.Gap(3), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 			ui.Icon(widgets.IconLock).Style(style.FontSize(widgets.IconSmall), style.TextColor(markColor))
 			ui.Text(mark).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(markColor), style.SingleLine(true))
 		})
 	}
-	row := ui.Row().Style(style.Gap(10), style.Align(style.Stretch)).Label(h.title + ": " + hopWords[shown.state])
+	row := ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceMD)), style.Align(style.Stretch)).Label(h.title + ": " + hopWords[shown.state])
 	if shown.state == hopWaiting {
 		row.Style(ui.LiveOpacity(0.5))
 	}
@@ -371,8 +371,8 @@ func hopView[C style.ColorValue](h routeHop, shown hopShown, mark string, markCo
 				ui.Box().Style(style.Width(1.5), style.Grow(1), style.MinHeight(8), style.Background(lineCol))
 			}
 		})
-		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2), style.Padding(1, 0, 1, 0)).Children(func() {
-			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(widgets.Space(widgets.SpaceXXS)), style.Padding(widgets.Pad(widgets.SpaceXXS, 0))).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 				ui.Text(h.title).Style(widgets.FontSize(widgets.TextBody), style.FontWeight(600), style.Shrink(1))
 				if markBeside {
 					tlsMark()
@@ -385,7 +385,7 @@ func hopView[C style.ColorValue](h routeHop, shown hopShown, mark string, markCo
 			// A hop listing its facts, as an agreement's, has no detail: its
 			// address is among them.
 			if h.detail != "" || !markBeside {
-				ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+				ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 					if !markBeside {
 						tlsMark()
 					}

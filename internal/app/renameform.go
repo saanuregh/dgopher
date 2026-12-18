@@ -76,7 +76,7 @@ func (f *renameForm) view(a *App) *ui.Signal[bool] {
 		}
 	}
 	widgets.Modal(f.open, widgets.DialogSmall, func() {
-		ui.Column().Style(s.Gap(10)).Children(func() {
+		ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle(f.title)
 			ui.TextInput(f.name).OnSubmit(submit).AutoFocus().Label("Name").Style(s.Font(widgets.MonoFont))
 			ui.DynamicOn(f.err.Get, func(msg string) {

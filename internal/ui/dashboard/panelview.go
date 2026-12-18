@@ -54,7 +54,7 @@ func (t *Tab) View() {
 						t.h.TrackConn(cn)
 					}
 					where := t.where(p0)
-					ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
+					ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Center)).Children(func() {
 						if cn != nil {
 							widgets.ConnState(cn, host.ConnStatus(t.h, cn))
 							widgets.EnvBadgeForSafety(host.ConnConfig(t.h, cn))
@@ -109,7 +109,7 @@ func (t *Tab) View() {
 			}
 		})
 		ui.Show(func() bool { return t.err.Get() != "" }, func() {
-			ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+			ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 				ui.Text(t.err).Style(style.TextColor(style.Palette.Danger), style.Grow(1), style.Shrink(1)).Selectable()
 				ui.Show(func() bool { return strings.Contains(t.err.Get(), project.ErrChanged.Error()) }, func() {
 					ui.Button("Reload").OnClick(t.Reload)
@@ -185,10 +185,10 @@ func (t *Tab) autoRefresh(c *ui.Context) {
 // paramsBar edits the parameters the panels take, applied on Enter or
 // Apply.
 func (t *Tab) paramsBar() {
-	ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(10), style.Wrap(true), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+	ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(widgets.Space(widgets.SpaceMD)), style.Wrap(true), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 		for i := range t.fields {
 			f := &t.fields[i]
-			ui.Row().Key("param-"+f.key).Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+			ui.Row().Key("param-"+f.key).Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Center)).Children(func() {
 				ui.Text(f.key).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 				in := ui.TextInput(f.value).OnSubmit(t.applyParams).Style(style.Width(140)).Label("Parameter " + f.key)
 				keymap.InterceptPending(in)
@@ -284,7 +284,7 @@ func (t *Tab) panelView(s *panelState) {
 	)
 	panel.Children(func() {
 		head := ui.Column().Style(
-			style.Gap(6),
+			style.Gap(widgets.Space(widgets.SpaceSM)),
 			style.Dynamic(func() style.Attr {
 				if t.editing.Get() || s.editSQL.Get() {
 					return style.Of(
@@ -293,11 +293,11 @@ func (t *Tab) panelView(s *panelState) {
 						style.BorderColor(style.Palette.Border),
 					)
 				}
-				return style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD, widgets.SpaceXS, widgets.SpaceMD))
+				return style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD, widgets.SpaceXS))
 			}),
 		)
 		head.Children(func() {
-			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 				ui.Column().Style(style.Grow(1), style.Shrink(1)).Children(func() {
 					ui.Show(t.editing, func() {
 						in := ui.TextInputBase(s.title).OnChange(func() {
@@ -348,7 +348,7 @@ func (t *Tab) panelView(s *panelState) {
 							}
 							return nil
 						}, func(cn *connection.Conn) {
-							ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
+							ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Center)).Children(func() {
 								if cn != nil {
 									widgets.ConnState(cn, host.ConnStatus(t.h, cn))
 									cfg := host.ConnConfig(t.h, cn)
@@ -399,7 +399,7 @@ func (t *Tab) panelView(s *panelState) {
 			})
 			// Under the title, wrapping in a narrow panel.
 			ui.Show(t.editing, func() {
-				widgets.AppearBar(ui.Row().Key("panel-tools").Style(style.Gap(6), style.Wrap(true), style.Align(style.Center))).Children(func() {
+				widgets.AppearBar(ui.Row().Key("panel-tools").Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Wrap(true), style.Align(style.Center))).Children(func() {
 					t.panelTools(s)
 				})
 			})

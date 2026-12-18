@@ -98,14 +98,14 @@ func (t *Chat) View() {
 	root.Children(func() {
 		t.header(askReset)
 		ui.ScrollView().TrackScroll(t.scroll).Style(style.Grow(1), style.Shrink(1)).Children(func() {
-			ui.Column().Style(style.Padding(12, 14), style.Gap(12), style.Width(style.Fill)).Children(func() {
+			ui.Column().Style(style.Padding(widgets.Pad(widgets.SpaceMD, widgets.SpaceLG)), style.Gap(widgets.Space(widgets.SpaceMD)), style.Width(style.Fill)).Children(func() {
 				t.transcriptView(edCtx, mdOpts)
 			})
 		})
 		t.followEnd()
-		ui.Column().Style(style.Padding(0, 12-ringPadding, 10-ringPadding, 12-ringPadding), style.Gap(8), style.Width(style.Fill)).Children(func() {
+		ui.Column().Style(style.Padding(0, 12-ringPadding, 10-ringPadding, 12-ringPadding), style.Gap(widgets.Space(widgets.SpaceSM)), style.Width(style.Fill)).Children(func() {
 			ui.Show(func() bool { return len(t.requests.Get()) > 0 }, func() {
-				ui.Column().Style(style.Gap(8), style.Padding(0, ringPadding)).Children(func() {
+				ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Padding(0, ringPadding)).Children(func() {
 					ui.For(t.requests, func(r *request) string { return r.id }, t.requestCard)
 				})
 			})
@@ -155,7 +155,7 @@ func (t *Chat) header(askReset func(func())) {
 func (t *Chat) pickers(askReset func(func())) {
 	picker := func(label func() string, tip string) ui.Element {
 		return ui.ButtonBase().Style(
-			style.Padding(2, 6), style.Radius(widgets.RadiusMedium),
+			style.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceSM)), style.Radius(widgets.RadiusMedium),
 			style.Shrink(1), style.MinWidth(0),
 		).Label(label).Tooltip(tip).Children(func() {
 			ui.Text(func() string { return label() + " ▾" }).Style(
@@ -292,7 +292,7 @@ func (t *Chat) transcriptView(edCtx *ui.Memo[EditorContext], mdOpts *markdown.Op
 // status is the agent at work: its orb, lively, and what it does,
 // shimmering.
 func (t *Chat) status(text func() string) {
-	ui.Row().Style(style.Gap(8), style.Align(style.Center), entering).Children(func() {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center), entering).Children(func() {
 		t.fx.orbView(16, true)
 		shimmerText(&t.fx, text, widgets.TextBody)
 	})
@@ -301,8 +301,8 @@ func (t *Chat) status(text func() string) {
 // emptyView is a new chat: what it sees and does, and a few questions
 // to start with.
 func (t *Chat) emptyView(edCtx *ui.Memo[EditorContext]) {
-	ui.Column().Style(style.Gap(14), style.Padding(24, 4)).Children(func() {
-		ui.Column().Style(style.Gap(6)).Children(func() {
+	ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceLG)), style.Padding(widgets.Pad(widgets.SpaceXXL, widgets.SpaceXS))).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			t.fx.orbView(48, true).Style(style.Margin(0, 0, 6, 0))
 			ui.Text("Ask about this editor").Style(widgets.FontSize(widgets.TextTitle), style.FontWeight(style.Bold))
 			ui.Text(func() string {
@@ -310,10 +310,10 @@ func (t *Chat) emptyView(edCtx *ui.Memo[EditorContext]) {
 					providerLabel(t.provider.Get()) + " reads the schema and runs only the reads you allow; it cannot change files or data."
 			}).Style(style.TextColor(widgets.MutedColor()))
 		})
-		ui.Column().Style(style.Gap(6)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			suggest := func(icon *ui.SVG, label, prompt string, send bool, n int) {
 				b := ui.ButtonBase().Style(
-					style.Padding(7, 12), style.Radius(widgets.RadiusRound),
+					style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), style.Radius(widgets.RadiusRound),
 					style.BorderWidth(1), style.BorderColor(style.Palette.Border),
 					style.Background(style.Palette.Background), style.AlignSelf(style.Start),
 					style.Hover(style.Background(widgets.TintSubtle(style.Palette.Accent)), style.BorderColor(style.Palette.Accent.Alpha(0.5))),
@@ -326,7 +326,7 @@ func (t *Chat) emptyView(edCtx *ui.Memo[EditorContext]) {
 					style.Enter(style.Opacity(0), style.Y(6)),
 				).Label(label)
 				b.Children(func() {
-					ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+					ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 						ui.Icon(icon).Style(style.FontSize(widgets.IconMedium), style.TextColor(style.Palette.Accent))
 						ui.Text(label).Style(style.SingleLine(true), style.Shrink(1))
 					})
@@ -360,13 +360,13 @@ func userBubble(text *ui.Signal[string]) {
 		msg, summary := splitContext(text.Get())
 		return [2]string{msg, summary}
 	})
-	ui.Column().Style(style.Align(style.End), style.Gap(3), userEntering).Children(func() {
+	ui.Column().Style(style.Align(style.End), style.Gap(widgets.Space(widgets.SpaceXS)), userEntering).Children(func() {
 		ui.Text(func() string { return parsed.Get()[0] }).Style(
-			style.Padding(8, 12), style.Radius(widgets.RadiusLarge),
+			style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), style.Radius(widgets.RadiusLarge),
 			style.Background(widgets.TintNotice(style.Palette.Accent)), style.MaxWidth(620),
 		).Selectable()
 		ui.Show(func() bool { return parsed.Get()[1] != "" }, func() {
-			ui.Row().Style(style.Gap(4), style.Align(style.Center)).Tooltip("What the message carried of the editor").Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Center)).Tooltip("What the message carried of the editor").Children(func() {
 				ui.Icon(widgets.IconCode).Style(style.FontSize(widgets.IconSmall), style.TextColor(widgets.MutedColor()))
 				ui.Text(func() string { return parsed.Get()[1] }).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 			})
@@ -461,9 +461,9 @@ func (t *Chat) toolView(r *transcriptRow) {
 		style.BorderColor(style.Palette.Border), style.Background(style.Palette.Background),
 		style.Overflow(style.Clip), entering,
 	).Children(func() {
-		head := ui.ButtonBase().Style(style.Padding(5, 10)).Label(func() string { return "Tool call " + toolName(call()) })
+		head := ui.ButtonBase().Style(style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD))).Label(func() string { return "Tool call " + toolName(call()) })
 		head.Children(func() {
-			ui.Row().Style(style.Gap(8), style.Grow(1), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Grow(1), style.Align(style.Center)).Children(func() {
 				ui.DynamicOn(func() agent.ToolKind { return call().Kind }, func(k agent.ToolKind) {
 					ui.Icon(toolIcon(k)).Style(style.FontSize(widgets.IconSmall), style.TextColor(widgets.MutedColor()))
 				})
@@ -496,7 +496,7 @@ func (t *Chat) toolView(r *transcriptRow) {
 			open.Set(!open.Peek())
 		})
 		ui.Show(open, func() {
-			ui.Column().Style(style.Gap(6), style.Padding(6, 10, 8, 10), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+			ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 				ui.Show(func() bool { in := call().Input; return len(in) > 0 && string(in) != "{}" }, func() {
 					ui.Text(func() string { return widgets.OneLine(string(call().Input), 2000) }).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall)).Selectable()
 				})
@@ -523,7 +523,7 @@ func (t *Chat) codeBlock(edCtx *ui.Memo[EditorContext], b *markdown.CodeBlockVie
 		return
 	}
 	ui.Show(func() bool { return !b.Open() }, func() {
-		ui.Row().Style(style.Gap(4), style.Padding(4, 0, 0, 0)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.PaddingTop(widgets.Space(widgets.SpaceXS))).Children(func() {
 			label := func() string {
 				if edCtx.Get().Selection != "" {
 					return "Replace Selection"

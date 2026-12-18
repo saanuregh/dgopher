@@ -75,7 +75,7 @@ func (d *shortcutsDialog) view(_ *App) *ui.Signal[bool] {
 				return "Change them in Settings · " + keymap.Label(keymap.ShortcutsList) + " or Esc to close"
 			}).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 		}).Style(s.Align(s.Baseline))
-		ui.Row().Style(s.Padding(10, 20, 0, 20)).Children(func() {
+		ui.Row().Style(s.Padding(widgets.Pad(widgets.SpaceMD, widgets.SpaceXL, 0))).Children(func() {
 			widgets.SearchBox(d.find, "Find a key or a command", 0).AutoFocus()
 		})
 		type shortcutsKey struct {
@@ -86,17 +86,17 @@ func (d *shortcutsDialog) view(_ *App) *ui.Signal[bool] {
 			ui.DynamicOn(func() shortcutsKey {
 				return shortcutsKey{find: d.find.Get(), ver: keymap.Version()}
 			}, func(sk shortcutsKey) {
-				ui.Box().Style(s.Columns(s.Repeat(2, s.Fr(1))), s.GapX(28), s.GapY(18), s.Padding(16, 20)).Children(func() {
+				ui.Box().Style(s.Columns(s.Repeat(2, s.Fr(1))), s.GapX(widgets.Space(widgets.SpaceXXL)), s.GapY(widgets.Space(widgets.SpaceLG)), s.Padding(widgets.Pad(widgets.SpaceLG, widgets.SpaceXL))).Children(func() {
 					for _, scope := range keymap.Scopes {
 						rows := shortcutRows(scope, sk.find)
 						if len(rows) == 0 {
 							continue
 						}
-						ui.Column().Style(s.Gap(6)).Children(func() {
+						ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 							widgets.SectionHeading(scope.Label(), widgets.HeadingSection)
 							for _, k := range rows {
-								ui.Row().Style(s.Gap(10), s.Align(s.Start)).Children(func() {
-									ui.Text(k[0]).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.Padding(2, 6), s.Radius(widgets.RadiusSmall), s.Background(widgets.HoverColor()), s.MinWidth(64))
+								ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceMD)), s.Align(s.Start)).Children(func() {
+									ui.Text(k[0]).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceSM)), s.Radius(widgets.RadiusSmall), s.Background(widgets.HoverColor()), s.MinWidth(64))
 									ui.Text(widgets.KeyLabel(k[1])).Style(widgets.FontSize(widgets.TextBody), s.Grow(1), s.Shrink(1))
 								})
 							}

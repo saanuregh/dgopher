@@ -274,7 +274,7 @@ func clipView(a Host, f *clipForm) {
 		title = "Advanced Paste"
 	}
 	widgets.Modal(f.open, widgets.DialogSmall, func() {
-		ui.Column().Style(style.Gap(12)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle(title)
 			ui.Form(func() {
 				ui.Field("Delimiter", func() {
@@ -313,7 +313,7 @@ func clipView(a Host, f *clipForm) {
 			if f.paste {
 				label = "Paste"
 			}
-			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Justify(style.End)).Children(func() {
 				ui.Button("Cancel").OnClick(func() {
 					f.dismiss.AllowClose()
 					f.open.Set(false)

@@ -217,9 +217,9 @@ func truthText(e db.Engine, typ string, truth bool) string {
 
 func valueEditorView(a Host, e *valueEditor) {
 	widgets.Modal(e.open, widgets.DialogMedium, func() {
-		ui.Column().Style(s.Gap(10)).Children(func() {
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.Row().Style(s.Gap(8), s.Align(s.Baseline), s.Grow(1)).Children(func() {
+		ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
+				ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Baseline), s.Grow(1)).Children(func() {
 					widgets.DialogTitle(e.src.Cols[e.col].Name)
 					ui.Text(e.info.Type).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 				})
@@ -242,17 +242,17 @@ func valueEditorView(a Host, e *valueEditor) {
 						ui.ScrollView().Style(s.Grow(1), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(widgets.RadiusMedium)).Children(func() {
 							ui.RadioGroup(func() {
 								for _, v := range e.enum {
-									ui.Radio(e.choice, v, v).Disabled(!e.editable).Style(s.Padding(4, 8)).OnChange(func() {
+									ui.Radio(e.choice, v, v).Disabled(!e.editable).Style(s.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceSM))).OnChange(func() {
 										e.text.Set(e.choice.Peek())
 									})
 								}
-							}).Label("Values").Style(s.Padding(4))
+							}).Label("Values").Style(s.Padding(widgets.Pad(widgets.SpaceXS)))
 						})
 					case formCalendar:
 						ui.Watch(e.when.Get, func(next, _ time.Time) {
 							e.text.Set(e.date.text(next))
 						})
-						ui.Row().Style(s.Gap(16)).Children(func() {
+						ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceLG))).Children(func() {
 							ui.Calendar(e.when).Browse().Disabled(!e.editable)
 							if e.date.sep != 0 {
 								ui.TimeInput(e.when).Label("Time").Disabled(!e.editable)
@@ -271,7 +271,7 @@ func valueEditorView(a Host, e *valueEditor) {
 					}
 				})
 			})
-			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Justify(s.End)).Children(func() {
 				widgets.OnClick(ui.Button("Copy"), func() string {
 					return widgets.When(e.text.Get() == MaskedText, "The value is hidden: show the column's values to copy it")
 				}, func() {
@@ -355,7 +355,7 @@ func (e *valueEditor) treeView() {
 		widgets.FormError("Not JSON: " + e.tree.err.Error())
 		return
 	}
-	ui.ScrollView().Style(s.Grow(1), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(widgets.RadiusMedium), s.Padding(4)).Children(func() {
+	ui.ScrollView().Style(s.Grow(1), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(widgets.RadiusMedium), s.Padding(widgets.Pad(widgets.SpaceXS))).Children(func() {
 		e.tree.view(e.g.SQLOpts.Engine, e.src.Cols[e.col].Name, valueTreeLines)
 	})
 	ui.Text(func() string {

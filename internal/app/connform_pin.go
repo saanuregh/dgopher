@@ -172,7 +172,7 @@ func (f *connForm) pinFields(a *App) {
 		return ""
 	}
 	sheetFieldFor("Certificate fingerprint (SHA-256)", "The SHA-256 of the server's certificate: DuckDB trusts the certificate that has it, whatever names or signed it.", nil, func(bind func(ui.Element)) {
-		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 			in := ui.TextInput(bindValue(&f.bind, &f.cfg.TLSFingerprint, nil)).Placeholder("64 hex digits, from the server's administrator").Label("Certificate fingerprint").Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), style.Grow(1))
 			bind(f.focusIf(fieldFingerprint, in))
 			widgets.OnClick(ui.Button("Read from server"), func() string {
@@ -245,7 +245,7 @@ func (f *connForm) pinQuestion(a *App, r *pinRead) {
 			about = "Self-signed · " + about
 		}
 		ui.Text(about+" · expires "+cert.NotAfter.Format("2006-01-02")).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
-		ui.Row().Style(style.Gap(6), style.Margin(2, 0, 0, 0)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Margin(2, 0, 0, 0)).Children(func() {
 			use := widgets.StatusButton("Use This Fingerprint")
 			if r.focusUse {
 				use.AutoFocus()

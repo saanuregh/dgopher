@@ -365,7 +365,7 @@ func (t *Tab) View() {
 			})
 		})
 		ui.Show(func() bool { return t.err.Get() != "" }, func() {
-			ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+			ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 				ui.Text(t.err).Style(style.TextColor(style.Palette.Danger), style.Grow(1), style.Shrink(1)).Selectable()
 				ui.Button("Reload").OnClick(func() {
 					t.Reload()
@@ -416,10 +416,10 @@ func (t *Tab) confirmUpdateView() {
 		if s == nil {
 			return
 		}
-		ui.Column().Style(style.Gap(12)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle("Update the model?")
 			ui.Text("Its tables are read again from " + s.Connection + ", " + s.Schema + ", in place of those it holds.")
-			ui.Row().Style(style.Gap(8)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				ui.Spacer()
 				ui.Button("Cancel").OnClick(func() {
 					t.confirmUpdate.Set(false)

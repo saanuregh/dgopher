@@ -107,8 +107,8 @@ func SetEditorFontSize(size float32) {
 	}
 }
 
-// SpaceUnit is a typed multiple of Theme.Spacing so spacing tokens cannot be
-// passed raw where DIPs are expected.
+// SpaceUnit is a typed multiple of the 4-DIP spacing grid so spacing tokens
+// cannot be passed raw where DIPs are expected.
 type SpaceUnit float32
 
 const (
@@ -118,31 +118,33 @@ const (
 	SpaceMD  SpaceUnit = 3   // 12 DIPs
 	SpaceLG  SpaceUnit = 4   // 16 DIPs
 	SpaceXL  SpaceUnit = 5   // 20 DIPs
+	SpaceXXL SpaceUnit = 6   // 24 DIPs
 )
 
-// Space returns a reactive getter for u units of the window theme's Spacing.
-func Space(u SpaceUnit) func() float32 {
-	c := ui.Current()
-	return func() float32 { return c.Theme().Space(float32(u)) }
+const spaceGridDIP float32 = 4
+
+// Space returns u units of the 4-DIP spacing grid in DIPs. Because window
+// themes share a constant 4-DIP spacing unit, returning float32 avoids
+// subscribing every container to theme changes and prevents dense ui.Themed
+// scopes (whose Spacing is tuned for toolkit controls) from jumping on theme
+// switches.
+func Space(u SpaceUnit) float32 {
+	return float32(u) * spaceGridDIP
 }
 
-// Pad returns a reactive s.Edges getter for 1..4 CSS-order SpaceUnit values.
-func Pad(sides ...SpaceUnit) func() s.Edges {
-	c := ui.Current()
-	return func() s.Edges {
-		th := c.Theme()
-		switch len(sides) {
-		case 1:
-			return s.Pad(th.Space(float32(sides[0])))
-		case 2:
-			return s.Pad(th.Space(float32(sides[0])), th.Space(float32(sides[1])))
-		case 3:
-			return s.Pad(th.Space(float32(sides[0])), th.Space(float32(sides[1])), th.Space(float32(sides[2])))
-		case 4:
-			return s.Pad(th.Space(float32(sides[0])), th.Space(float32(sides[1])), th.Space(float32(sides[2])), th.Space(float32(sides[3])))
-		default:
-			return s.Edges{}
-		}
+// Pad returns s.Edges for 1..4 CSS-order SpaceUnit values on the 4-DIP grid.
+func Pad(sides ...SpaceUnit) s.Edges {
+	switch len(sides) {
+	case 1:
+		return s.Pad(Space(sides[0]))
+	case 2:
+		return s.Pad(Space(sides[0]), Space(sides[1]))
+	case 3:
+		return s.Pad(Space(sides[0]), Space(sides[1]), Space(sides[2]))
+	case 4:
+		return s.Pad(Space(sides[0]), Space(sides[1]), Space(sides[2]), Space(sides[3]))
+	default:
+		return s.Edges{}
 	}
 }
 

@@ -187,7 +187,7 @@ func agreementNotice(fl *connectFlow) {
 		sets, ask = "changed", "Agree to the route below, or cancel and ask whoever changed it."
 	}
 	widgets.NoticeBar(style.Palette.Warning, func() {
-		ui.Column().Style(style.Gap(2), style.Grow(1), style.Shrink(1)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXXS)), style.Grow(1), style.Shrink(1)).Children(func() {
 			ui.Text(fl.project + "’s project file " + sets + " " + what + ".").Style(style.FontWeight(600))
 			ui.Text(ask).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		})
@@ -243,7 +243,8 @@ func (a *App) surfaceRoute(fl *connectFlow, route []routeHop, states []hopShown)
 	if len(care) > 0 {
 		ui.Box().Style(style.Height(14))
 		sectionHeading("Care taken", nil)
-		ui.Column().Style(style.PaddingStart(30)).Children(func() { factRows(care, fl.changed()) })
+		const careTrackIndent = 30 // aligns under hop rows past the 30-DIP route rail
+		ui.Column().Style(style.PaddingStart(careTrackIndent)).Children(func() { factRows(care, fl.changed()) })
 	}
 }
 
@@ -281,7 +282,7 @@ func (a *App) surfaceFooter(fl *connectFlow) {
 		ui.Text(what).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.NoShrink(true), style.MarginEnd(6))
 	}
 	widgets.DialogActions(func() {
-		ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Shrink(1), style.MinWidth(0), style.Overflow(style.Clip)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center), style.Shrink(1), style.MinWidth(0), style.Overflow(style.Clip)).Children(func() {
 			switch fl.step {
 			case stepAgree:
 				ui.DynamicOn(keymap.Version, func(uint64) {
@@ -375,11 +376,11 @@ func (a *App) surfaceFooter(fl *connectFlow) {
 // factRows lists rows of what the user agrees to, a label and a value
 // each.
 func factRows(rows []agreementRow, quiet bool) {
-	ui.Column().Style(style.Gap(3), style.Margin(6, 0, 0, 0)).Children(func() {
+	ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Margin(6, 0, 0, 0)).Children(func() {
 		for _, d := range rows {
-			ui.Row().Style(style.Gap(10), style.Align(style.Start)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceMD)), style.Align(style.Start)).Children(func() {
 				ui.Text(d.Label).Style(widgets.FontSize(widgets.TextSmall), style.Width(130), style.NoShrink(true), style.TextColor(widgets.MutedColor()))
-				ui.Row().Style(style.Gap(6), style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Align(style.Start)).Children(func() { factValue(d, quiet) })
+				ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Align(style.Start)).Children(func() { factValue(d, quiet) })
 			})
 		}
 	})
@@ -388,11 +389,11 @@ func factRows(rows []agreementRow, quiet bool) {
 // factRowsNarrow lists rows as factRows does, for a narrow column: each
 // label over its value.
 func factRowsNarrow(rows []agreementRow, quiet bool) {
-	ui.Column().Style(style.Gap(4), style.Margin(6, 0, 0, 0)).Children(func() {
+	ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Margin(6, 0, 0, 0)).Children(func() {
 		for _, d := range rows {
-			ui.Column().Style(style.Gap(1)).Children(func() {
+			ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXXS))).Children(func() {
 				ui.Text(d.Label).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
-				ui.Row().Style(style.Gap(6), style.Align(style.Start), style.Wrap(true)).Children(func() { factValue(d, quiet) })
+				ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Start), style.Wrap(true)).Children(func() { factValue(d, quiet) })
 			})
 		}
 	})
@@ -405,7 +406,7 @@ func factValue(d agreementRow, quiet bool) {
 	switch {
 	case d.Changed:
 		value.Style(style.FontWeight(600))
-		ui.Text("changed").Style(widgets.FontSize(widgets.TextMeta), style.FontWeight(600), style.TextColor(style.Palette.Warning), style.Padding(0, 6), style.Radius(widgets.RadiusSmall), style.Background(widgets.TintNotice(style.Palette.
+		ui.Text("changed").Style(widgets.FontSize(widgets.TextMeta), style.FontWeight(600), style.TextColor(style.Palette.Warning), style.Padding(widgets.Pad(0, widgets.SpaceSM)), style.Radius(widgets.RadiusSmall), style.Background(widgets.TintNotice(style.Palette.
 			Warning)), style.NoShrink(true))
 	case quiet:
 		value.Style(style.TextColor(widgets.MutedColor()))
@@ -414,7 +415,7 @@ func factValue(d agreementRow, quiet bool) {
 
 // askBox is the box a question sits in under its hop.
 func askBox(fn func()) ui.Element {
-	return ui.Column().Style(style.Margin(8, 0, 0, 0), style.Padding(10, 12), style.Gap(6), style.Radius(widgets.RadiusMedium), style.Background(widgets.TintNotice(style.Palette.
+	return ui.Column().Style(style.Margin(8, 0, 0, 0), style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), style.Gap(widgets.Space(widgets.SpaceSM)), style.Radius(widgets.RadiusMedium), style.Background(widgets.TintNotice(style.Palette.
 		Accent))).Children(fn)
 }
 
@@ -460,7 +461,7 @@ func passwordFields(fl *connectFlow, maxWidth float32, title func(label string),
 func hostKeyAsk(fl *connectFlow, short bool, buttons func()) {
 	askBox(func() {
 		if short {
-			ui.Row().Style(style.Gap(4), style.Wrap(true)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Wrap(true)).Children(func() {
 				ui.Text("First time here.").Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(600))
 				ui.Text("Compare its key:").Style(widgets.FontSize(widgets.TextSmall))
 			})
@@ -470,7 +471,7 @@ func hostKeyAsk(fl *connectFlow, short bool, buttons func()) {
 		}
 		ui.Text(fl.fingerprint).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall)).Selectable()
 		if buttons != nil {
-			ui.Row().Style(style.Gap(6), style.Margin(2, 0, 0, 0)).Children(buttons)
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Margin(2, 0, 0, 0)).Children(buttons)
 		}
 	})
 }
@@ -478,7 +479,7 @@ func hostKeyAsk(fl *connectFlow, short bool, buttons func()) {
 // refusalBlock says under a hop why it failed: hint in bold, then text,
 // as the error or the refusal said it, and mono, a key to compare.
 func refusalBlock(hint, text, mono string) {
-	ui.Column().Style(style.Margin(8, 0, 0, 0), style.Padding(10, 12), style.Gap(4), style.Radius(widgets.RadiusMedium), style.Background(widgets.TintNotice(style.Palette.Danger))).Children(func() {
+	ui.Column().Style(style.Margin(8, 0, 0, 0), style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), style.Gap(widgets.Space(widgets.SpaceXS)), style.Radius(widgets.RadiusMedium), style.Background(widgets.TintNotice(style.Palette.Danger))).Children(func() {
 		if hint != "" {
 			ui.Text(hint).Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(600))
 		}

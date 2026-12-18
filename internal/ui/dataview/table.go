@@ -383,7 +383,7 @@ func (t *TableTab) structureView() {
 		}
 		t.metaVer.Get()
 		if t.metaErr != "" {
-			ui.Text(t.metaErr).Style(s.TextColor(s.Palette.Danger), s.Padding(12))
+			ui.Text(t.metaErr).Style(s.TextColor(s.Palette.Danger), s.Padding(widgets.Pad(widgets.SpaceMD)))
 			return
 		}
 		if t.Object.Kind == db.KindTable {
@@ -397,15 +397,15 @@ func (t *TableTab) structureView() {
 			})
 		}
 		ui.ScrollView().Style(s.Grow(1)).Children(func() {
-			ui.Column().Style(s.Padding(12, 16), s.Gap(16)).Children(func() {
+			ui.Column().Style(s.Padding(widgets.Pad(widgets.SpaceMD, widgets.SpaceLG)), s.Gap(widgets.Space(widgets.SpaceLG))).Children(func() {
 				section := func(title string, n int) {
-					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
 						widgets.SectionHeading(title, widgets.HeadingSection)
 						ui.Badge(fmt.Sprint(n))
 					})
 				}
 				failed := func(title, note, err string) {
-					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
 						widgets.SectionHeading(title, widgets.HeadingSection)
 						ui.Text(note).Style(s.TextColor(widgets.MutedColor())).Tooltip(err)
 					})
@@ -454,7 +454,7 @@ func (t *TableTab) structureView() {
 					section("Indexes", len(t.indexes))
 				}
 				for _, ix := range t.indexes {
-					ui.Row().Style(s.Gap(8)).Children(func() {
+					ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 						switch {
 						case ix.Primary:
 							ui.Badge("PRIMARY")
@@ -475,7 +475,7 @@ func (t *TableTab) structureView() {
 				}
 				for _, fk := range t.fks {
 					f := fk
-					ui.Row().Style(s.Gap(8)).Children(func() {
+					ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 						ui.Text(strings.Join(f.Columns, ", ")).Style(s.FontWeight(s.Bold))
 						ui.Text("→")
 						ui.Link(f.RefSchema+"."+f.RefTable, "").OnClick(func() {

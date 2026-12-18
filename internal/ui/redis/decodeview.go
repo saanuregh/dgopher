@@ -147,7 +147,7 @@ func (d *decodeView) view(value func() string, label string, run func(work func(
 			d.decode(cur[0], run)
 		}
 	})
-	ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 		ui.Select(d.as, viewChoices).Label(label + " view").Style(style.Width(220))
 		ui.Dynamic(func() {
 			if d.as.Get() == viewRaw {

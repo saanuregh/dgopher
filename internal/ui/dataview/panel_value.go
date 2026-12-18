@@ -105,7 +105,7 @@ func (g *Grid) valuePanel(a Host, src *Source) {
 			}
 		})
 		ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
-			ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(6), style.NoShrink(true), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+			ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(widgets.Space(widgets.SpaceSM)), style.NoShrink(true), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 				ui.Text(func() string {
 					g.schemaVer.Get()
 					col := g.selCol()
@@ -191,7 +191,7 @@ func (g *Grid) formatValueText(a Host, viewer string, v any, raw []byte) string 
 // valueBody shows text, or the image, in the viewer chosen.
 func (g *Grid) valueBody(viewer, text string) {
 	if viewer == "Image" && g.bitmap != nil {
-		ui.ScrollView().Style(style.Grow(1)).Children(func() { ui.Image(g.bitmap).Style(style.Padding(10)) })
+		ui.ScrollView().Style(style.Grow(1)).Children(func() { ui.Image(g.bitmap).Style(style.Padding(widgets.Pad(widgets.SpaceMD))) })
 		return
 	}
 	area := &g.valueArea
@@ -211,7 +211,7 @@ func (g *Grid) valueBody(viewer, text string) {
 
 // valueActions are the panel's buttons that copy, save and load the value.
 func (g *Grid) valueActions(a Host, src *Source, readCell func() valueCell) {
-	ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(6), style.NoShrink(true), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+	ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(widgets.Space(widgets.SpaceSM)), style.NoShrink(true), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 		widgets.IconButton(widgets.IconCopy, "Copy the value").OnClick(func() {
 			cell := ui.Untrack(readCell)
 			if cell.row < 0 {

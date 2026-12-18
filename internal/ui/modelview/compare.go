@@ -145,12 +145,12 @@ func (t *Tab) compareView(f *compareForm) {
 	}
 	widgets.EnvModal(f.open, targetCfg, widgets.DialogSmall, func() {
 		muted := widgets.MutedColor()
-		ui.Column().Style(style.Gap(12)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle("Compare " + t.m.Name)
 			ui.Segmented(f.with, "A Database", "Another Model").Label("Compare with").AutoFocus()
 			ui.Form(func() {
 				ui.Show(func() bool { return f.with.Get() == withDatabase }, func() {
-					ui.Column().Style(style.Gap(8)).Children(func() {
+					ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 						if len(f.conns) == 0 {
 							ui.Text("The project has no " + t.m.Engine.Label() + " connection.").Style(style.TextColor(muted))
 							return
@@ -181,7 +181,7 @@ func (t *Tab) compareView(f *compareForm) {
 					})
 				})
 				ui.Show(func() bool { return f.with.Get() == withModel }, func() {
-					ui.Column().Style(style.Gap(8)).Children(func() {
+					ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 						if f.modelsErr != "" {
 							widgets.FormError(f.modelsErr).Selectable()
 						}
@@ -199,7 +199,7 @@ func (t *Tab) compareView(f *compareForm) {
 			ui.Show(func() bool { return f.err.Get() != "" }, func() {
 				widgets.FormError(f.err).Selectable()
 			})
-			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 				widgets.DelayedSpinner(f.running, "Reading the schema", 14)
 				ui.Show(f.running, func() {
 					ui.Text("Reading the schema…").Style(style.TextColor(muted))

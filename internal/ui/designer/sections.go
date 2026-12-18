@@ -57,14 +57,14 @@ func (d *Designer) columnsView() {
 	}
 	header := func(text string, weight, width float32) {
 		cell(weight, width, func() {
-			ui.Text(text).Style(widgets.FontSize(widgets.TextSmall), s.FontWeight(600), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Padding(0, 8))
+			ui.Text(text).Style(widgets.FontSize(widgets.TextSmall), s.FontWeight(600), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Padding(widgets.Pad(0, widgets.SpaceSM)))
 		})
 	}
 	// Text typed in a cell: the grid's own look, no box of its own; the
 	// cell it is in shows the focus.
 	text := func(value *ui.Signal[string], placeholder string, label func() string, mono bool) ui.Element {
 		in := ui.TextInputBase(value).Placeholder(placeholder).Style(
-			s.FontSize(gridFont), s.Width(s.Fill), s.Height(s.Fill), s.Padding(2, 8),
+			s.FontSize(gridFont), s.Width(s.Fill), s.Height(s.Fill), s.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceSM)),
 			s.BorderWidth(1), s.BorderColor(s.Transparent),
 			s.Focused(s.BorderColor(s.Palette.Focus), s.Radius(widgets.RadiusSmall)),
 		).Label(label)
@@ -107,7 +107,7 @@ func (d *Designer) columnsView() {
 				})
 				cell(3, 0, func() {
 					typ := ui.Autocomplete(col.typ, types).Style(
-						s.Font(widgets.MonoFont), s.FontSize(gridFont), s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Padding(2, 8),
+						s.Font(widgets.MonoFont), s.FontSize(gridFont), s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceSM)),
 						s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(s.Transparent), s.Radius(widgets.RadiusSmall),
 						s.Focused(s.BorderColor(s.Palette.Focus)),
 					).Label(func() string { return "Type of " + col.name.Get() })
@@ -162,7 +162,7 @@ func (d *Designer) columnsView() {
 			})
 		})
 	})
-	ui.Row().Style(s.Gap(8), s.Padding(4, 0)).Children(func() {
+	ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Padding(widgets.Pad(widgets.SpaceXS, 0))).Children(func() {
 		widgets.ToolButton(widgets.IconPlus, "Add Column", "Add a column at the end").OnClick(func() {
 			typ := ""
 			if r, ok := db.SQL(d.engine); ok {
@@ -206,7 +206,7 @@ func droppedRow[T any](title string, was []T, kept func(T) bool, name func(T) st
 		return slices.EqualFunc(a, b, func(x, y droppedItem[T]) bool { return x.idx == y.idx })
 	})
 	ui.Show(func() bool { return len(dropped.Get()) > 0 }, func() {
-		ui.Row().Style(s.Gap(8), s.Padding(6, 0), s.Wrap(true)).Children(func() {
+		ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Padding(widgets.Pad(widgets.SpaceSM, 0)), s.Wrap(true)).Children(func() {
 			ui.Text(title+":").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 			ui.For(dropped, func(it droppedItem[T]) int { return it.idx }, func(it droppedItem[T]) {
 				ui.Link("Restore "+name(it.row), "").OnClick(func() { restore(it.row) })
@@ -229,7 +229,7 @@ func (d *Designer) indexesView() {
 		return
 	}
 	ui.For(d.indexes, func(ix *indexRow) int { return ix.id }, func(ix *indexRow) {
-		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
 			if ix.base.Read {
 				ui.Text(ix.base.Name).Style(s.FontWeight(s.Bold), s.Font(widgets.MonoFont), s.SingleLine(true), s.Shrink(1))
 				ui.Text("("+strings.Join(ix.base.Columns, ", ")+")").Style(s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Grow(1), s.Shrink(1))
@@ -301,7 +301,7 @@ func (d *Designer) keysView() {
 		ui.Text(fixed).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 	}
 	ui.For(d.fks, func(fk *fkRow) int { return fk.id }, func(fk *fkRow) {
-		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+		ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			if fk.base.Read {
 				ui.Text(fk.base.Name).Style(s.FontWeight(s.Bold), s.Font(widgets.MonoFont), s.SingleLine(true))
 				ui.Text(fk.base.Definition).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Grow(1), s.Shrink(1))
@@ -348,7 +348,7 @@ func (d *Designer) checksView() {
 		ui.Text(fixed).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 	}
 	ui.For(d.chks, func(ch *checkRow) int { return ch.id }, func(ch *checkRow) {
-		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
 			if ch.base.Read {
 				name := cmp.Or(ch.base.Name, "unnamed")
 				ui.Text(name).Style(s.FontWeight(s.Bold), s.Font(widgets.MonoFont), s.SingleLine(true))

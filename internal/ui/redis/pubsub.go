@@ -236,7 +236,7 @@ func (r *Tab) pubSubView() {
 	}
 	ui.Row().Style(style.Grow(1), style.Align(style.Stretch)).Children(func() {
 		ui.Column().Style(style.Grow(1)).Children(func() {
-			ui.Row().Style(style.Padding(6, 10), style.Gap(6), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 				ui.Show(p.running, func() {
 					ui.Text(func() string {
 						return "Listening to " + p.listening.Get()
@@ -271,7 +271,7 @@ func (r *Tab) pubSubView() {
 				widgets.FormError(p.err).Style(style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD))).Selectable()
 			})
 			ui.List(p.messages, func(m pubSubItem) uint64 { return m.id }, func(m pubSubItem, _ ui.ListRow) {
-				ui.Row().Style(style.Padding(1, 12), style.Gap(10)).Children(func() {
+				ui.Row().Style(style.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceMD)), style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 					widgets.EventTime(m.At)
 					channel := m.Channel
 					if m.Pattern != "" {
@@ -282,7 +282,7 @@ func (r *Tab) pubSubView() {
 				})
 			}).FollowEnd().Style(style.Grow(1)).Label("Messages")
 			ui.Show(func() bool { return !r.isReadOnly() }, func() {
-				ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(6), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+				ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(widgets.Space(widgets.SpaceSM)), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 					ui.TextInput(p.channel).Placeholder("Channel").Style(style.Font(widgets.MonoFont), style.Width(180)).Label("Channel to publish to")
 					ui.TextInput(p.message).Placeholder("Message").OnSubmit(r.publish).Style(style.Font(widgets.MonoFont), style.Grow(1)).Label("Message to publish")
 					widgets.OnClick(ui.Button("Publish"), func() string {
@@ -292,14 +292,14 @@ func (r *Tab) pubSubView() {
 			})
 		})
 		ui.Column().Style(style.Width(240), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 0, 1)).Children(func() {
-			ui.Row().Style(style.Padding(6, 10), style.Gap(6)).Children(func() {
+			ui.Row().Style(style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				ui.Text("Channels listened to").Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(style.Bold), style.Grow(1))
 				ui.Link("Refresh", "").Style(widgets.FontSize(widgets.TextSmall)).OnClick(r.loadChannels)
 			})
 			ui.List(p.channels, func(ch db.ChannelInfo) string { return ch.Name }, func(ch db.ChannelInfo, _ ui.ListRow) {
 				row := widgets.RowButton(ch.Name, false)
 				row.Children(func() {
-					ui.Row().Style(style.Gap(6), style.Width(style.Fill)).Children(func() {
+					ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Width(style.Fill)).Children(func() {
 						ui.Text(ch.Name).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.SingleLine(true), style.Grow(1), style.Shrink(1))
 						ui.Text(fmt.Sprint(ch.Subscribers)).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
 					})

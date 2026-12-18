@@ -204,13 +204,13 @@ func (t *usersTab) View() {
 		})
 		ui.DynamicOn(t.err.Get, func(msg string) {
 			if msg != "" {
-				ui.Text(msg).Style(s.TextColor(s.Palette.Danger), s.Padding(10)).Selectable()
+				ui.Text(msg).Style(s.TextColor(s.Palette.Danger), s.Padding(widgets.Pad(widgets.SpaceMD))).Selectable()
 			}
 		})
 		ui.Row().Style(widgets.FlexFill, s.Align(s.Stretch)).Children(func() {
 			ui.ScrollView().Style(s.Width(280), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 1, 0, 0)).Children(func() {
 				ui.DynamicOn(t.accountsVer.Get, func(uint64) {
-					ui.Column().Style(s.Padding(6), s.Gap(2)).Children(func() {
+					ui.Column().Style(s.Padding(widgets.Pad(widgets.SpaceSM)), s.Gap(widgets.Space(widgets.SpaceXXS))).Children(func() {
 						for i, acc := range t.accounts {
 							t.accountRow(i, acc)
 						}
@@ -231,7 +231,7 @@ func (t *usersTab) View() {
 					ver uint64
 				}) {
 					if st.sel < 0 || st.sel >= len(t.accounts) {
-						ui.Text("Choose a user or a role.").Style(s.TextColor(widgets.MutedColor()), s.Padding(16))
+						ui.Text("Choose a user or a role.").Style(s.TextColor(widgets.MutedColor()), s.Padding(widgets.Pad(widgets.SpaceLG)))
 						return
 					}
 					t.accountView(t.accounts[st.sel])
@@ -272,7 +272,7 @@ func (t *usersTab) accountRow(i int, acc db.Account) {
 // what it may do, each privilege with the means to take it back.
 func (t *usersTab) accountView(acc db.Account) {
 	d := t.conn.DB().Dialect
-	ui.Row().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(8), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+	ui.Row().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(widgets.Space(widgets.SpaceSM)), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
 		ui.Text(acc.Label()).Style(widgets.FontSize(widgets.TextTitle), s.FontWeight(s.Bold), s.Grow(1), s.Shrink(1))
 		if !acc.Role {
 			ui.Button("Change Password…").OnClick(func() {
@@ -290,7 +290,7 @@ func (t *usersTab) accountView(acc db.Account) {
 		})
 	})
 	ui.ScrollView().Style(s.Grow(1)).Children(func() {
-		ui.Column().Style(s.Padding(12, 16), s.Gap(10)).Children(func() {
+		ui.Column().Style(s.Padding(widgets.Pad(widgets.SpaceMD, widgets.SpaceLG)), s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			if len(acc.Attributes) > 0 {
 				ui.Text(strings.Join(acc.Attributes, " · ")).Style(s.TextColor(widgets.MutedColor()))
 			}
@@ -308,7 +308,7 @@ func (t *usersTab) accountView(acc db.Account) {
 				}
 				for i, p := range t.privs {
 					p := p
-					ui.Row().Key(fmt.Sprint("priv-", i)).Style(s.Gap(8)).Children(func() {
+					ui.Row().Key(fmt.Sprint("priv-", i)).Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 						ui.Text(p.Text).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.Grow(1), s.Shrink(1)).Selectable()
 						if p.Revoke != "" {
 							ui.Button("Revoke").Label("Revoke " + p.Text).OnClick(func() {
@@ -364,7 +364,7 @@ func (t *usersTab) formView(f *accountForm) {
 		formPassword: "Change the Password of " + f.account.Label(), formGrant: "Grant to " + f.account.Label(),
 		formJoinRole: "Add " + f.account.Label() + " to a Role"}
 	widgets.EnvModal(f.open, host.ConnConfig(t.a, t.conn), widgets.DialogMedium, func() {
-		ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle(titles[f.kind])
 			ui.Form(func() {
 				switch f.kind {
@@ -392,7 +392,7 @@ func (t *usersTab) formView(f *accountForm) {
 					t.passwordFields(f)
 				case formGrant:
 					ui.Field("Privileges", func() {
-						ui.Row().Style(s.Gap(10), s.Wrap(true)).Children(func() {
+						ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceMD)), s.Wrap(true)).Children(func() {
 							for _, p := range privileges {
 								sig := f.privileges[p]
 								if sig == nil {

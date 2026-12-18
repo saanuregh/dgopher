@@ -325,7 +325,7 @@ func filterPromptView(a Host, f *filterPrompt) {
 		f.apply(f.value.Peek())
 	}
 	widgets.Modal(f.open, widgets.DialogSmall, func() {
-		ui.Column().Style(style.Gap(10)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle("Filter: " + f.label)
 			ui.TextInput(f.value).OnSubmit(submit).AutoFocus().Style(style.Font(widgets.MonoFont)).Label("Value")
 			ui.Text("A number when it reads as one, else text.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
@@ -429,7 +429,7 @@ func (g *Grid) emptyView(a Host) {
 		a.TrackSettings()
 		return widgets.RowHeight(widgets.ScaleDIP(c.Theme(), a.Settings().GridFontSize())) + 28
 	}
-	ui.Column().Key("no-rows").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(top), style.Gap(8), style.Align(style.Center)).Children(func() {
+	ui.Column().Key("no-rows").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(top), style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 		ui.Dynamic(func() {
 			g.filterVer.Get()
 			here := g.Filter.Get() != "" || len(g.conds) > 0
