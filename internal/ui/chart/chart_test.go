@@ -90,6 +90,26 @@ func TestChartKinds(t *testing.T) {
 			if after := len(tt.Remakes()); after != before {
 				t.Errorf("pointer hover caused %d remakes, want 0", after-before)
 			}
+			if kind == chartPie {
+				tb, okT := tt.Find("Series")
+				var pieY, pieH float64
+				var okP bool
+				for _, n := range tt.Access().Nodes {
+					if n.Role == ui.RoleImage && strings.HasPrefix(n.Label, "Pie chart of ") {
+						pieY, pieH, okP = n.Bounds.Y, n.Bounds.H, true
+						break
+					}
+				}
+				if !okT || !okP {
+					t.Fatalf("missing pie layout nodes: toolbar=%v pie=%v", okT, okP)
+				}
+				if pieY < float64(tb.Y+tb.H) {
+					t.Fatalf("pie canvas overlaps toolbar: pie.Y=%v < toolbar bottom=%v", pieY, tb.Y+tb.H)
+				}
+				if pieY+pieH > 420 {
+					t.Fatalf("pie canvas overflows viewport bottom: pie bottom=%v > 420", pieY+pieH)
+				}
+			}
 			testutil.Snapshot(t, tt, "chart-"+strings.ReplaceAll(strings.ToLower(name), " ", "-"))
 		})
 	}

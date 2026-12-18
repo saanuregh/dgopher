@@ -192,7 +192,7 @@ func refPickerView(a Host, p *refPicker) {
 			ui.Text(func() string { p.ver.Get(); return p.err }).Style(style.TextColor(style.Palette.Danger), style.Padding(widgets.Space(widgets.SpaceMD), widgets.DialogPad)).Selectable()
 		})
 		ui.DynamicOn(p.ver.Get, func(uint64) {
-			ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(widgets.Space(widgets.SpaceMD)), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+			ui.Row().Style(style.Padding(widgets.PadBarY, widgets.DialogPad), style.Gap(widgets.Space(widgets.SpaceMD)), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 				for i, name := range p.cols {
 					t := ui.Text(name).Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 					if i == 0 {

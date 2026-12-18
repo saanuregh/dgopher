@@ -199,14 +199,14 @@ func (a *App) notificationKeys(panel ui.Element) {
 // notificationsList lists the notifications, newest first; clicking one
 // shows it whole.
 func (a *App) notificationsList() {
-	list := ui.Column().Style(s.Width(420), s.Gap(widgets.Space(widgets.SpaceXS)))
+	list := ui.Column().Style(s.Width(420), s.Padding(widgets.Pad(widgets.SpaceXS)), s.Gap(widgets.Space(widgets.SpaceXS)))
 	if a.notes.byKey {
 		// Opened by its key, the list takes the focus, so that the arrows
 		// left by the focused view reach it.
 		list.Focusable().FocusRing(false).AutoFocus()
 	}
 	list.Children(func() {
-		ui.Row().Style(s.Align(s.Center), s.Padding(widgets.Pad(0, 0, widgets.SpaceXS, widgets.SpaceSM))).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Padding(widgets.Pad(0, widgets.SpaceXS, widgets.SpaceXS))).Children(func() {
 			ui.Text("Notifications").Style(s.FontWeight(s.Bold))
 			ui.Spacer()
 			ui.Show(func() bool {

@@ -86,9 +86,9 @@ func (v *Viewer) statusBar() {
 			}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Selectable()
 		})
 		// The phrase, then what more there is to do with the rows.
-		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center), style.Shrink(1), style.MinWidth(0)).Children(func() {
 			// The time ends the phrase, a word's space after it.
-			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Center), style.Shrink(1), style.MinWidth(0)).Children(func() {
 				ui.Text(func() string {
 					v.ver.Get()
 					v.grid.rowsVer.Get()
@@ -102,7 +102,7 @@ func (v *Viewer) statusBar() {
 						Truncated: v.truncated, HeldBack: v.heldBack.Get(), Done: v.done,
 						Filter: v.grid.Filter.Get(), Matching: len(v.grid.ViewOrder(&v.src)),
 					})
-				}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).TooltipTruncated()
 				ui.Show(func() bool {
 					v.ver.Get()
 					return !v.truncated
@@ -110,7 +110,7 @@ func (v *Viewer) statusBar() {
 					ui.Text(func() string {
 						v.ver.Get()
 						return "in " + widgets.FormatDuration(v.elapsed)
-					}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor())).Tooltip("The time the rows took to read")
+					}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.NoShrink(true)).Tooltip("The time the rows took to read")
 				})
 			})
 			// One button for Fetch All, there while pages are read, turning

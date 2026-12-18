@@ -241,13 +241,13 @@ func pieView(c *ui.Context, s *Chart, src *Source, col int, pts []chartPoint) {
 		widgets.EmptyState(widgets.IconChart, "No positive values", "A pie needs positive values.", nil)
 		return
 	}
-	ui.Row().Style(style.Grow(1), style.Padding(widgets.Pad(widgets.SpaceLG)), style.Gap(widgets.Space(widgets.SpaceXXL))).Children(func() {
+	ui.Row().Style(style.Grow(1), style.MinHeight(0), style.Align(style.Stretch), style.Padding(widgets.Pad(widgets.SpaceLG)), style.Gap(widgets.Space(widgets.SpaceXXL))).Children(func() {
 		var parts []string
 		for _, sl := range pieSlices {
 			parts = append(parts, fmt.Sprintf("%s %.0f%%", sl.label, 100*sl.share))
 		}
 		desc := "Pie chart of " + src.Cols[col].Name + ": " + strings.Join(parts, ", ")
-		pie := ui.Box().Focusable().Style(style.Grow(1), style.AspectRatio(1), style.MaxWidth(420)).Role(ui.RoleImage).Label(desc)
+		pie := ui.Box().Focusable().Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.MaxWidth(420), style.Overflow(style.Clip)).Role(ui.RoleImage).Label(desc)
 		wireChartCanvas(c, s, pie, len(pieSlices), func(p *ui.Painter, r ui.Rect, px, py float32, over bool) {
 			th := p.Theme()
 			size := min(r.W, r.H)
@@ -317,7 +317,7 @@ func pieView(c *ui.Context, s *Chart, src *Source, col int, pts []chartPoint) {
 				drawTooltipCard(p, r, ax, ay, []string{sl.label, val}, []style.Color{seriesColorFor(th.Dark, hover)})
 			}
 		})
-		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
+		ui.Column().Style(style.Justify(style.Center), style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			ui.Text(src.Cols[col].Name).Style(style.FontWeight(style.Bold))
 			for i, sl := range pieSlices {
 				ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {

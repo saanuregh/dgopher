@@ -36,6 +36,14 @@ func TestRefPicker(t *testing.T) {
 	if !p.masked[2] || tt.HasText("x1") {
 		t.Fatalf("the token shows: %v", p.masked)
 	}
+	hdrName, okH := tt.Find("name")
+	rowAlice, okR := tt.Find("Alice")
+	if !okH || !okR {
+		t.Fatalf("missing ref picker header/row: hdr=%v row=%v", okH, okR)
+	}
+	if hdrName.X != rowAlice.X {
+		t.Fatalf("ref picker column header misaligned with row: header X=%v row X=%v", hdrName.X, rowAlice.X)
+	}
 	testutil.Snapshot(t, tt, "ref-picker")
 	p.search.Set("ali")
 	p.query()

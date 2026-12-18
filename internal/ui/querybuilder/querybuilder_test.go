@@ -103,6 +103,11 @@ LIMIT 10`
 		t.Fatalf("ran as %q %v: %v", name, total, err)
 	}
 	tt.Frame()
+	if btn, ok := tt.Find("Open in Editor"); !ok {
+		t.Fatalf("missing Open in Editor button: %q", tt.Texts())
+	} else if bottom := btn.Y + btn.H; bottom > 900-2*widgets.DialogPad {
+		t.Fatalf("Query Builder action bar overflows Modal bottom padding: btn bottom=%v > %v", bottom, 900-2*widgets.DialogPad)
+	}
 	testutil.Snapshot(t, tt, "query-builder")
 
 	// The joined table goes with its column and its condition.
