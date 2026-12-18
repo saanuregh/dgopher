@@ -212,8 +212,6 @@ type sqlPreview struct {
 
 // View mounts the query builder modal.
 func (b *Dialog) View(a host.Base) {
-	c := ui.Current()
-	winSize := c.Size()
 	muted := widgets.MutedColor()
 	open := b.OpenSignal()
 
@@ -266,7 +264,7 @@ func (b *Dialog) View(a host.Base) {
 	widgets.Modal(open, widgets.DialogWide, func() {
 		// A height of its own, for its sections to scroll in.
 		ui.Column().Style(
-			style.Height(func() float32 { return min(winSize.Get().Height-60, 860) }),
+			style.Height(widgets.ModalMaxHeight(860)),
 			style.Gap(widgets.Space(widgets.SpaceSM)),
 		).Children(func() {
 			widgets.DialogTitle("Build a Query · " + b.conn.Config.Name)
