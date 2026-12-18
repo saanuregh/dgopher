@@ -443,7 +443,7 @@ func (q *Tab) problemBar() {
 		}
 		p := ps.prob
 		widgets.NoticeBar(style.Palette.Danger, func() {
-			ui.Text(p.Message).Style(style.FontSize(widgets.TextBody), style.Grow(1), style.Shrink(1), style.SingleLine(true))
+			ui.Text(p.Message).Style(widgets.FontSize(widgets.TextBody), style.Grow(1), style.Shrink(1), style.SingleLine(true))
 			if p.Fix != "" {
 				ui.Button(func() string {
 					keymap.Version()

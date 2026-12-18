@@ -189,3 +189,52 @@ func TestParamsBarPendingEdits(t *testing.T) {
 		t.Fatalf("after the new ID: %v, %v", kept, dataview.ParamValues(p, "lite"))
 	}
 }
+
+// Typing the first character into a parameter input reveals its clear button
+// inside a reserved slot with 0px horizontal jump on neighboring parameters,
+// and an empty slot leaves no invisible Tab stop in the accessibility tree.
+func TestParamsZeroJumpClearSlot(t *testing.T) {
+	t.Parallel()
+	_, tt, _ := paramsEditor(t, "SELECT :a, :b")
+	tt.Frame()
+
+	if _, ok := tt.AccessNamed("Forget the value of :a"); ok {
+		t.Fatal("empty clear slot mounted a button / Tab stop")
+	}
+	before, ok := tt.AccessNamed("Value of :b")
+	if !ok {
+		t.Fatalf("missing Value of :b: %q", tt.Texts())
+	}
+
+	if err := tt.Click("Value of :a"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("1")
+	tt.Frame()
+
+	if _, ok := tt.AccessNamed("Forget the value of :a"); !ok {
+		t.Fatal("clear button did not appear after typing")
+	}
+	after, ok := tt.AccessNamed("Value of :b")
+	if !ok {
+		t.Fatal("missing Value of :b after typing")
+	}
+	if after.Bounds.X != before.Bounds.X || after.Bounds.Y != before.Bounds.Y {
+		t.Fatalf("neighboring parameter jumped on first character: before=%v after=%v", before.Bounds, after.Bounds)
+	}
+
+	if err := tt.Click("Forget the value of :a"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, ok := tt.AccessNamed("Forget the value of :a"); ok {
+		t.Fatal("clear button stayed mounted after clearing")
+	}
+	cleared, ok := tt.AccessNamed("Value of :b")
+	if !ok {
+		t.Fatal("missing Value of :b after clearing")
+	}
+	if cleared.Bounds.X != before.Bounds.X || cleared.Bounds.Y != before.Bounds.Y {
+		t.Fatalf("neighboring parameter jumped on clear: before=%v cleared=%v", before.Bounds, cleared.Bounds)
+	}
+}

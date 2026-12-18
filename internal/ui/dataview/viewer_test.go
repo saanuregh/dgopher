@@ -13,6 +13,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -45,7 +46,10 @@ func openSQLite(t *testing.T, pageSize int, obj db.Object, setup func(*db.DB)) (
 	setup(d)
 	d.Close()
 	cn := a.AddConn(db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
-	tt := testutil.NewTester(t, a.View, 1200, 700)
+	tt := testutil.NewTester(t, func() {
+		widgets.ApplyTheme("")
+		a.View()
+	}, 1200, 700)
 	a.Connect(cn, nil)
 	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
 	a.OpenTable(cn, "", obj, PageData)
@@ -445,5 +449,132 @@ func TestMaskedValuesNotShownOrAudited(t *testing.T) {
 	}
 	if got := labelOf(t, file, 1); got != "hunter2-b" {
 		t.Errorf("row 1 holds %q", got)
+	}
+}
+
+// Viewer self-subscribes to live Settings/Conn changes via TrackSettings/TrackConn,
+// TableTab shows compact EnvBadge only for Staging/Production, and status bar /
+// filter builder / record view preserve controls across selection & refresh.
+func TestViewerReactiveSettings(t *testing.T) {
+	t.Parallel()
+	a := NewFakeHost(t)
+	file := filepath.Join(t.TempDir(), "s.sqlite")
+	os.WriteFile(file, nil, 0o600)
+	d, err := db.Open(context.Background(), db.Config{Name: "s", Engine: db.SQLite, Database: file}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.SQL.Exec("CREATE TABLE users (id INTEGER PRIMARY KEY, password TEXT, note TEXT)")
+	d.SQL.Exec("INSERT INTO users VALUES (1, 'secret123', NULL), (2, 'secret456', 'hello')")
+	d.Close()
+
+	cn := a.AddConn(db.Config{ID: "prod", Name: "prod", Engine: db.SQLite, Database: file, Env: db.Production})
+	tt := testutil.NewTester(t, func() {
+		widgets.ApplyTheme("")
+		a.View()
+	}, 1200, 700)
+	a.Connect(cn, nil)
+	testutil.WaitFor(t, tt, "connect", func() bool { return cn.Status == connection.StatusConnected })
+	a.OpenTable(cn, "", db.Object{Schema: "main", Name: "users", Kind: db.KindTable, Rows: -1}, PageData)
+	tb := a.Tabs[0].(*TableTab)
+	v := tb.view
+	testutil.WaitFor(t, tt, "rows", func() bool { return v.src.Rows != nil && tb.columns != nil && !v.loading })
+	tt.Frame()
+
+	// Production TableTab shows compact PROD EnvBadge; switching to Development hides it.
+	if !tt.HasText("PROD") {
+		t.Fatalf("Production TableTab missing PROD EnvBadge; texts: %q", tt.Texts())
+	}
+	cn.Config.Env = db.Development
+	cn.OnChange()
+	tt.Frame()
+	if tt.HasText("PROD") || tt.HasText("DEV") {
+		t.Fatalf("Development TableTab should not show EnvBadge; texts: %q", tt.Texts())
+	}
+
+	// Initially password is masked and NULL displays as "NULL".
+	if tt.HasText("secret123") || !tt.HasText(MaskedText) || !tt.HasText("NULL") {
+		t.Fatalf("initial masking/format wrong; texts: %q", tt.Texts())
+	}
+
+	// Changing ShowSensitive, ViewFormat, and GridFont via SaveSettings updates
+	// Viewer reactively without any manual SyncSettings() call.
+	a.Settings().ShowSensitive = true
+	a.Settings().ViewFormat.NullText = "<nil>"
+	a.Settings().GridFont = 18
+	a.SaveSettings()
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("secret123") || !tt.HasText("<nil>") {
+		t.Fatalf("Viewer did not react to live SaveSettings; texts: %q", tt.Texts())
+	}
+
+	// Clicking another cell with pending edits does not remount status bar Apply/Discard.
+	v.grid.setValue(&v.src, 0, 2, db.Typed("edited"))
+	tt.Frame()
+	if !tt.HasText("Review and Apply") {
+		t.Fatalf("Review and Apply missing")
+	}
+	remakesBefore := len(tt.Remakes())
+	if err := tt.Click("secret456"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	for _, r := range tt.Remakes()[remakesBefore:] {
+		if r.Remade() {
+			t.Errorf("clicking cell with pending edits caused remake: %s (%s)", r.At, r.Cause)
+		}
+	}
+
+	// Open filter builder stays mounted across query version bumps.
+	v.builder.Set(v.newFilterBuilder())
+	tt.Frame()
+	if !tt.HasText("Condition") {
+		t.Fatal("filter builder did not mount")
+	}
+	remakesBefore = len(tt.Remakes())
+	v.bump()
+	tt.Frame()
+	for _, r := range tt.Remakes()[remakesBefore:] {
+		if r.Remade() {
+			t.Errorf("query bump remounted filter builder: %s (%s)", r.At, r.Cause)
+		}
+	}
+	v.builder.Set(nil)
+	v.discard()
+	tt.Frame()
+
+	// Record view preserves Next row button focus when advancing rows.
+	v.grid.mode.Set(viewRecord)
+	tt.Frame()
+	if err := tt.Click("Next row"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if v.grid.SelRow() != 1 || !tt.HasText("Row 2 of 2") {
+		t.Fatalf("Next row did not advance: selRow=%d texts=%q", v.grid.SelRow(), tt.Texts())
+	}
+	if !tt.Focused("Next row") {
+		t.Fatalf("Next row lost focus on row change")
+	}
+
+	// Unmounting Viewer (switching to Structure), then toggling ShowSensitive=false
+	// and ReadOnly=true while hidden, must reconcile immediately upon remounting Data.
+	v.grid.mode.Set(viewGrid)
+	tb.Page.Set(PageStructure)
+	tt.Frame()
+	a.Settings().ShowSensitive = false
+	a.SaveSettings()
+	cn.Config.ReadOnly = true
+	cn.OnChange()
+	tt.Frame()
+	tb.Page.Set(PageData)
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText("secret123") || !tt.HasText(MaskedText) {
+		t.Fatalf("remounted Viewer exposed sensitive column after ShowSensitive=false while hidden; texts: %q", tt.Texts())
+	}
+	if v.grid.readOnly == "" {
+		t.Fatal("remounted Viewer kept editable grid after connection became ReadOnly while hidden")
 	}
 }

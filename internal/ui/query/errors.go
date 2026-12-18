@@ -147,7 +147,7 @@ func (q *Tab) errorPanel(r *result) {
 		ui.Column().Style(s.Padding(16, 20), s.Gap(12), s.MaxWidth(900)).Children(func() {
 			ui.Row().Style(s.Gap(10)).Children(func() {
 				ui.Icon(widgets.IconAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(widgets.IconLarge))
-				ui.Text(info.Message).Style(s.FontSize(widgets.TextTitle), s.FontWeight(s.Bold), s.Grow(1), s.Shrink(1)).Selectable()
+				ui.Text(info.Message).Style(widgets.FontSize(widgets.TextTitle), s.FontWeight(s.Bold), s.Grow(1), s.Shrink(1)).Selectable()
 			})
 			hintText := func() string {
 				q.trackResults()
@@ -157,18 +157,18 @@ func (q *Tab) errorPanel(r *result) {
 				return r.errHint
 			}
 			ui.Show(func() bool { return hintText() != "" }, func() {
-				ui.Text(hintText).Style(s.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor())).Selectable()
+				ui.Text(hintText).Style(widgets.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor())).Selectable()
 			})
 			field := func(label, value string) {
 				if value == "" {
 					return
 				}
 				ui.Row().Style(s.Gap(12)).Children(func() {
-					ui.Text(label).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Width(70))
-					v := ui.Text(value).Style(s.FontSize(widgets.TextBody), s.Grow(1), s.Shrink(1)).Selectable()
+					ui.Text(label).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Width(70))
+					v := ui.Text(value).Style(widgets.FontSize(widgets.TextBody), s.Grow(1), s.Shrink(1)).Selectable()
 					// A detail that points with a caret needs its columns.
 					if strings.Contains(value, "\n") {
-						v.Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall))
+						v.Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall))
 					}
 				})
 			}
@@ -181,7 +181,7 @@ func (q *Tab) errorPanel(r *result) {
 				where = fmt.Sprintf("line %d, column %d", line+1, col+1)
 			}
 			field("Where", where)
-			ui.Text(r.sql).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.Padding(10), s.Radius(widgets.RadiusMedium), s.Background(widgets.EditorBgColor())).Selectable()
+			ui.Text(r.sql).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.Padding(10), s.Radius(widgets.RadiusMedium), s.Background(widgets.EditorBgColor())).Selectable()
 			type errorActionKey struct {
 				label string
 				tip   string

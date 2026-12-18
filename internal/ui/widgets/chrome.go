@@ -66,13 +66,28 @@ func EnvBadge(cfg func() *db.Config, kind EnvBadgeKind) ui.Element {
 				fill, ink := EnvironmentLabel(cur.Env, SafetyColor(&cur), c.Theme().Surface)
 				return s.Of(s.Background(fill), s.TextColor(ink))
 			}),
-			s.FontSize(ScaledFont(TextMeta)),
+			FontSize(TextMeta),
 		)
 	if kind == EnvBadgeCompact {
 		full := func() string { return configOrDefault(cfg).Env.Label() }
 		el.Label(full).Tooltip(full)
 	}
 	return el
+}
+
+// EnvBadgeForSafety shows a compact EnvBadge only when cfg resolves to
+// Staging or Production, for structured write toolbars and multi-connection
+// headers.
+func EnvBadgeForSafety(cfg func() *db.Config) {
+	if cfg == nil {
+		return
+	}
+	ui.Show(func() bool {
+		cur := cfg()
+		return cur != nil && (cur.Env == db.Staging || cur.Env == db.Production)
+	}, func() {
+		EnvBadge(cfg, EnvBadgeCompact)
+	})
 }
 
 // EnvStripe is a 3px full-width safety bar colored by cfg's SafetyColor.
@@ -114,7 +129,7 @@ func SectionHeading[V ui.StringValue](title V, kind HeadingKind) ui.Element {
 				s.NoShrink(true),
 			).
 			Style(
-				s.FontSize(ScaledFont(TextMeta)),
+				FontSize(TextMeta),
 				s.TextColor(MutedColor()),
 			)
 	}
@@ -127,7 +142,9 @@ func SectionHeading[V ui.StringValue](title V, kind HeadingKind) ui.Element {
 
 // EmptyState is a centered placeholder for an empty view or list, with an
 // optional icon, body copy, and action buttons.
-func EmptyState(icon *ui.SVG, title, body string, actions func()) ui.Element {
+func EmptyState[T, B ui.StringValue](icon *ui.SVG, title T, body B, actions func()) ui.Element {
+	getTitle, dynTitle := stringReader(title)
+	getBody, dynBody := stringReader(body)
 	return ui.Column().
 		BaseStyle(FlexFill, s.Align(s.Center), s.Justify(s.Center)).
 		Style(s.Padding(Pad(SpaceXL)), s.Gap(Space(SpaceSM))).
@@ -135,17 +152,24 @@ func EmptyState(icon *ui.SVG, title, body string, actions func()) ui.Element {
 			if icon != nil {
 				ui.Icon(icon).Style(s.FontSize(IconDisplay), s.TextColor(MutedColor()))
 			}
-			if title != "" {
-				ui.Text(title).Style(s.FontWeight(600), s.TextAlign(s.Center))
+			showNonEmpty := func(get func() string, dyn bool, build func()) {
+				if dyn {
+					ui.Show(func() bool { return get() != "" }, build)
+				} else if get() != "" {
+					build()
+				}
 			}
-			if body != "" {
+			showNonEmpty(getTitle, dynTitle, func() {
+				ui.Text(title).Style(s.FontWeight(600), s.TextAlign(s.Center))
+			})
+			showNonEmpty(getBody, dynBody, func() {
 				ui.Text(body).Style(
-					s.FontSize(ScaledFont(TextSmall)),
+					FontSize(TextSmall),
 					s.TextColor(MutedColor()),
 					s.MaxWidth(360),
 					s.TextAlign(s.Center),
 				)
-			}
+			})
 			if actions != nil {
 				ui.Row().Style(s.Gap(Space(SpaceSM)), s.Wrap(true), s.Justify(s.Center)).Children(actions)
 			}

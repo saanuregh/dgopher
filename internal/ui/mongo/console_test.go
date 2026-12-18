@@ -16,6 +16,7 @@ import (
 	"dgopher/internal/mongosh"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/dataview/dataviewtest"
+	"dgopher/internal/ui/widgets"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	mongodrv "go.mongodb.org/mongo-driver/v2/mongo"
@@ -598,5 +599,76 @@ func TestMongoConsoleLoadMoreRaceAndStop(t *testing.T) {
 	}
 	if len(res3.docs) != 1 || res3.done || res3.err != "" {
 		t.Fatalf("stale completion applied after Close: docs=%d done=%v err=%q", len(res3.docs), res3.done, res3.err)
+	}
+}
+
+// The MongoDB console's Run/Stop action uses MorphToolButton so it morphs in
+// place without unmounting (preserving keyboard focus and ticking its clock),
+// fixes the empty-output double space, and reacts live to TrackSettings.
+func TestMongoConsoleMorphToolButton(t *testing.T) {
+	h := testHost{dataviewtest.NewFakeHost(t)}
+	cn := h.AddConn(offlineConfig(t))
+	con := NewConsole(h, cn, "shop")
+	h.AddTab(con)
+	tt := testutil.NewTester(t, h.View, 1200, 760)
+	tt.Frame()
+
+	// Empty output hint has no double space before shortcut.
+	for _, txt := range tt.Texts() {
+		if strings.Contains(txt, "with  (") {
+			t.Fatalf("empty output hint has double space: %q", txt)
+		}
+	}
+
+	// Idle state shows Run; clicking focuses the persistent button.
+	info, ok := tt.AccessNamed("Run")
+	if !ok || info.Busy {
+		t.Fatalf("idle Run button access = (%+v, %v)", info, ok)
+	}
+	if err := tt.Click("Run"); err != nil {
+		t.Fatalf("click Run: %v", err)
+	}
+	tt.Frame()
+	if !tt.Focused("Run") {
+		t.Fatal("Run button did not receive focus")
+	}
+
+	// Start a run: button stays Run before ShowAfter, then morphs to Stop in place
+	// while keeping focus and ticking elapsed time without polluting accessible Name.
+	con.running = true
+	con.runStart = h.Now()
+	con.bump()
+	tt.Frame()
+	if _, ok := tt.AccessNamed("Stop"); ok {
+		t.Fatal("Stop appeared before ShowAfter")
+	}
+	tt.Advance(widgets.ShowAfter + 50*time.Millisecond)
+	tt.Frame()
+	stopInfo, ok := tt.AccessNamed("Stop")
+	if !ok || !stopInfo.Busy || stopInfo.Name != "Stop" {
+		t.Fatalf("morphed Stop button access = (%+v, %v)", stopInfo, ok)
+	}
+	if !tt.Focused("Stop") {
+		t.Fatal("morphing Run -> Stop lost keyboard focus")
+	}
+	if !tt.HasExactText("0:00") {
+		t.Fatalf("morphed Stop missing elapsed clock: %q", tt.Texts())
+	}
+
+	// Ending the run morphs Stop -> Run in place while preserving focus.
+	con.running = false
+	con.bump()
+	tt.Frame()
+	if !tt.Focused("Run") {
+		t.Fatal("morphing Stop -> Run lost keyboard focus")
+	}
+
+	// Live TrackSettings updates console editor font size without manual SyncSettings.
+	beforeFont := con.Editor.State.Font.Size
+	h.Settings().EditorFont = 18
+	h.NotifySettingsChanged()
+	tt.Frame()
+	if got := con.Editor.State.Font.Size; got <= beforeFont {
+		t.Fatalf("Editor font size after NotifySettingsChanged = %v, want > %v", got, beforeFont)
 	}
 }

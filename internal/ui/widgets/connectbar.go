@@ -77,7 +77,7 @@ func ConnectBar(cn *connection.Conn, state func() ConnectState, onAction func(Co
 			}
 			return PaletteFor(c).Muted
 		}
-		ui.Text(label).Style(style.TextColor(color), style.Grow(1), style.Shrink(1), style.SingleLine(true)).Tooltip(label)
+		ui.Text(label).Style(style.TextColor(color), style.Grow(1), style.Shrink(1), style.SingleLine(true)).TooltipTruncated()
 	})
 }
 
@@ -203,7 +203,7 @@ func ConnectStatus(cn *connection.Conn, state func() ConnectState, onAction func
 			}
 			button(m, IconRefresh, "Retry", tip, ConnectAsked)
 			ui.Text(func() string { state(); return FailureText(cn) }).
-				Style(style.FontSize(ScaledFont(TextSmall)), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).
+				Style(FontSize(TextSmall), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).
 				Label(why).Tooltip(func() string { state(); return cn.Err })
 			var details ui.Element
 			if m.compact {

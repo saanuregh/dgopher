@@ -143,7 +143,7 @@ func outlineView(d *outlineDialog) {
 		ui.Row().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(8), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
 			ui.Icon(widgets.IconSearch).Style(s.TextColor(widgets.MutedColor()), s.FontSize(widgets.IconLarge))
 			in := ui.TextInputBase(d.filter).Placeholder(fmt.Sprintf("Go to one of %d statements", len(d.entries)))
-			in.AutoFocus().Style(s.Grow(1), s.FontSize(widgets.TextTitle)).Label("Filter")
+			in.AutoFocus().Style(s.Grow(1), widgets.FontSize(widgets.TextTitle)).Label("Filter")
 			widgets.ListKeys(in, d.sel, func() int { return len(shown.Peek()) }, func(i int) {
 				if entries := shown.Peek(); list != nil && list.Valid() && i >= 0 && i < len(entries) {
 					list.ScrollTo(entries[i].start, 0)
@@ -155,11 +155,11 @@ func outlineView(d *outlineDialog) {
 		widgets.ChosenRows(func() {
 			list = ui.List(shown.Get, func(e outlineEntry) int { return e.start }, func(e outlineEntry, _ ui.ListRow) {
 				ui.Row().Style(s.Padding(6, 14), s.Gap(10)).Children(func() {
-					ui.Text(fmt.Sprint(e.line)).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Width(40), s.TextAlign(s.End))
+					ui.Text(fmt.Sprint(e.line)).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Width(40), s.TextAlign(s.End))
 					ui.Column().Style(s.Gap(1), s.Grow(1), s.Shrink(1)).Children(func() {
-						ui.Text(e.text).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody), s.SingleLine(true))
+						ui.Text(e.text).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), s.SingleLine(true))
 						if e.comment != "" {
-							ui.Text(e.comment).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
+							ui.Text(e.comment).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
 						}
 					})
 				})

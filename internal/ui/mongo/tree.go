@@ -96,7 +96,7 @@ func (t *docTree) viewNote(roots []treeRoot, maxLines int, note string) bool {
 		t.ver.Get()
 		truncated = t.render(roots, maxLines)
 		if truncated && note != "" {
-			ui.Text(note).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			ui.Text(note).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		}
 	})
 	return truncated
@@ -107,7 +107,7 @@ func (t *docTree) render(roots []treeRoot, maxLines int) bool {
 	keyColor := func() style.Color { return widgets.PaletteFor(c).Syntax[sqltext.QuotedIdent] }
 	mutedColor := widgets.MutedColor()
 	mono := func(s string, color func() style.Color) ui.Element {
-		return ui.Text(s).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.TextColor(color), style.SingleLine(true))
+		return ui.Text(s).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.TextColor(color), style.SingleLine(true))
 	}
 	lines := 0
 	truncated := false
@@ -151,9 +151,9 @@ func (t *docTree) render(roots []treeRoot, maxLines int) bool {
 			}
 			switch {
 			case was != nil && was.Type == 0:
-				ui.Text("new").Style(style.FontSize(widgets.TextMeta), style.TextColor(mutedColor), style.SingleLine(true))
+				ui.Text("new").Style(widgets.FontSize(widgets.TextMeta), style.TextColor(mutedColor), style.SingleLine(true))
 			case was != nil:
-				ui.Text("was "+widgets.OneLine(mongosh.FormatValue(*was), 40)).Style(style.FontSize(widgets.TextMeta), style.TextColor(mutedColor), style.Strikethrough(true), style.SingleLine(true), style.Shrink(1))
+				ui.Text("was "+widgets.OneLine(mongosh.FormatValue(*was), 40)).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(mutedColor), style.Strikethrough(true), style.SingleLine(true), style.Shrink(1))
 			}
 		})
 		if !open {
@@ -224,9 +224,9 @@ func (t *docTree) rootRow(index int, id, label string, v bson.RawValue, open boo
 			t.flipped[id] = !t.flipped[id]
 			t.bump()
 		})
-		ui.Text(label).Style(style.FontSize(widgets.TextSmall), style.FontWeight(600), style.SingleLine(true))
+		ui.Text(label).Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(600), style.SingleLine(true))
 		if !open {
-			ui.Text(t.rootPreview(index, v)).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
+			ui.Text(t.rootPreview(index, v)).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
 		}
 	})
 }

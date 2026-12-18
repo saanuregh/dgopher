@@ -158,13 +158,13 @@ func (d *decodeView) view(value func() string, label string, run func(work func(
 			steps := d.steps.Get()
 			switch {
 			case running:
-				ui.Text("Decoding…").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				ui.Text("Decoding…").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			case errText != "":
-				ui.Text(errText).Style(style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.Shrink(1))
+				widgets.FormError(errText).Style(style.SingleLine(true), style.Shrink(1))
 			case steps == "":
-				ui.Text("Nothing to decode: shown as stored.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				ui.Text("Nothing to decode: shown as stored.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			default:
-				ui.Text(steps+", read only").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				ui.Text(steps+", read only").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			}
 		})
 	})

@@ -291,7 +291,14 @@ func tableHistoryKey(cn *connection.Conn, obj db.Object) string {
 
 // txBar says what the bar's Commit and Roll Back cannot of the session's
 // transaction (SessionTxState.Notice).
-func (t *TableTab) txBar() { t.Notice(t.Conn.Config.Name) }
+func (t *TableTab) txBar() {
+	ui.DynamicOn(func() string {
+		t.a.TrackConn(t.Conn)
+		return t.Conn.Config.Name
+	}, func(name string) {
+		t.Notice(name)
+	})
+}
 
 func (t *TableTab) View() {
 	c := ui.Current()
@@ -327,7 +334,7 @@ func (t *TableTab) View() {
 			// First, where the eye lands and nearest the navigator the
 			// pointer came from: what the tab shows of the table. Its name,
 			// which the tab's title says already, ends the bar.
-			ui.Segmented(t.Page, "Data", "Structure", "DDL", "Diagram").Label("Table page").Style(s.FontSize(widgets.TextBody))
+			ui.Segmented(t.Page, "Data", "Structure", "DDL", "Diagram").Label("Table page")
 			ui.Spacer()
 			widgets.BarTitle(func() {
 				ic := widgets.IconTable
@@ -339,8 +346,10 @@ func (t *TableTab) View() {
 				if t.Object.Engine != "" {
 					ui.Badge(t.Object.Engine)
 				}
+				widgets.EnvBadgeForSafety(host.ConnConfig(a, t.Conn))
 			})
 			showTx := func() bool {
+				a.TrackConn(t.Conn)
 				return t.InTx() || t.Conn.Config.Engine.Transactions() && t.Conn.Config.ManualCommit()
 			}
 			ui.Show(showTx, func() {
@@ -383,21 +392,21 @@ func (t *TableTab) structureView() {
 				b := widgets.ToolButton(widgets.IconPencil, "Edit Structure", "Change the columns, keys, indexes and checks")
 				widgets.OnClick(b, why, t.editStructure)
 				ui.Show(func() bool { return why() != "" }, func() {
-					ui.Text(why).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+					ui.Text(why).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 				})
 			})
 		}
 		ui.ScrollView().Style(s.Grow(1)).Children(func() {
 			ui.Column().Style(s.Padding(12, 16), s.Gap(16)).Children(func() {
 				section := func(title string, n int) {
-					ui.Row().Style(s.Gap(8)).Children(func() {
-						ui.Text(title).Style(s.FontWeight(s.Bold))
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						widgets.SectionHeading(title, widgets.HeadingSection)
 						ui.Badge(fmt.Sprint(n))
 					})
 				}
 				failed := func(title, note, err string) {
-					ui.Row().Style(s.Gap(8)).Children(func() {
-						ui.Text(title).Style(s.FontWeight(s.Bold))
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						widgets.SectionHeading(title, widgets.HeadingSection)
 						ui.Text(note).Style(s.TextColor(widgets.MutedColor())).Tooltip(err)
 					})
 				}
@@ -424,19 +433,19 @@ func (t *TableTab) structureView() {
 					case 1:
 						ui.Text(cl.Name).Style(s.FontWeight(s.Bold), s.SingleLine(true))
 					case 2:
-						ui.Text(cl.Type).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.SingleLine(true))
+						ui.Text(cl.Type).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.SingleLine(true))
 					case 3:
 						if cl.Nullable {
-							ui.Text("yes").Style(s.TextColor(widgets.MutedColor()))
+							ui.Text("yes").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 						} else {
-							ui.Text("NOT NULL").Style(s.FontSize(widgets.TextMeta), s.SingleLine(true))
+							ui.Text("NOT NULL").Style(widgets.FontSize(widgets.TextSmall), s.SingleLine(true))
 						}
 					case 4:
 						if cl.HasDefault {
-							ui.Text(cl.Default).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.SingleLine(true))
+							ui.Text(cl.Default).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.SingleLine(true))
 						}
 					case 5:
-						ui.Text(cl.Comment).Style(s.TextColor(widgets.MutedColor()), s.SingleLine(true))
+						ui.Text(cl.Comment).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
 					}
 				}).Style(s.Height(float32(min(len(t.columns), 16)*34 + 40))).Label("Columns")
 				if t.idxErr != "" {
@@ -456,7 +465,7 @@ func (t *TableTab) structureView() {
 						ui.Text(strings.Join(ix.Columns, ", ")).Style(s.TextColor(widgets.MutedColor()))
 					})
 					if ix.Definition != "" {
-						ui.Text(ix.Definition).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor())).Selectable()
+						ui.Text(ix.Definition).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor())).Selectable()
 					}
 				}
 				if t.fkErr != "" {
@@ -495,21 +504,20 @@ func (t *TableTab) ddlView(a Host) {
 	}, func() {
 		area := &t.ddlArea
 		area.Label, area.Language, area.Dialect = "Definition", editor.LanguageSQL, db.LexDialect(t.Conn.Config.Engine)
-		area.ReadOnly, area.FontSize, area.NoBorder = true, a.Settings().EditorFont, true
+		area.ReadOnly, area.NoBorder = true, true
 		area.View(t.ddl).Style(s.Grow(1))
 	})
 }
 
-// SyncSettings applies updated user settings to the table's grid and DDL view.
+// SyncSettings applies updated user settings to the table's grid.
 func (t *TableTab) SyncSettings() {
 	t.view.SyncSettings()
-	t.ddlArea.FontSize = t.a.Settings().EditorFont
-	t.ddlArea.Refresh()
 }
 
 // editBlocked says why the structure cannot be changed now, "" when it
 // can.
 func (t *TableTab) editBlocked() string {
+	t.a.TrackConn(t.Conn)
 	t.view.grid.editVer.Get()
 	switch {
 	case t.Conn.Config.ReadOnly:

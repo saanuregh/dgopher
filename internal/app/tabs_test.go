@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -686,5 +687,73 @@ func TestTabBarUpdatesDoNotRemountActiveTab(t *testing.T) {
 	}
 	if after := tt.Remakes()[before:]; len(after) != 0 {
 		t.Fatalf("tab title/busy updates remade %d subtrees: %+v", len(after), after)
+	}
+}
+
+// The tab bar exposes RoleTabList/RoleTab and supports Left/Right/Home/End
+// keyboard navigation via ui.TabsBase while keeping active tab selection synced.
+func TestTabBarKeyboardNavigation(t *testing.T) {
+	t.Parallel()
+	a := newTestApp(t)
+	a.AddTab(&plainTab{title: "alpha"})
+	a.AddTab(&plainTab{title: "beta"})
+	a.AddTab(&plainTab{title: "gamma"})
+	a.focusedWindow().tabs().SelectAt(0)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 700)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	if _, ok := tt.AccessByRole(ui.RoleTabList, "Open tabs"); !ok {
+		t.Fatalf("tab bar missing RoleTabList 'Open tabs'")
+	}
+	alphaTab, ok := tt.AccessByRole(ui.RoleTab, "alpha")
+	if !ok || !alphaTab.Selected {
+		t.Fatalf("alpha tab not found or not selected: found=%v selected=%v", ok, alphaTab.Selected)
+	}
+
+	// Click beta to focus inside the tab list, then steer with keyboard.
+	if err := tt.Click("beta"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := a.ActiveTab().Title(); got != "beta" {
+		t.Fatalf("after clicking beta, active=%q", got)
+	}
+
+	// Give the active RoleTab keyboard focus and navigate with arrows, Home, End.
+	betaInfo, ok := tt.AccessByRole(ui.RoleTab, "beta")
+	if !ok {
+		t.Fatal("beta RoleTab missing")
+	}
+	tt.ClickAt(ui.Point{X: betaInfo.Bounds.X + betaInfo.Bounds.W/2, Y: betaInfo.Bounds.Y + betaInfo.Bounds.H/2})
+	tt.Frame()
+
+	// Ensure focus is on the tab bar (click focuses tab in TabsBase).
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	if got := a.ActiveTab().Title(); got != "gamma" {
+		t.Fatalf("after KeyRight from beta, active=%q, want gamma", got)
+	}
+
+	tt.Key(0, ui.KeyHome)
+	tt.Frame()
+	if got := a.ActiveTab().Title(); got != "alpha" {
+		t.Fatalf("after KeyHome, active=%q, want alpha", got)
+	}
+
+	tt.Key(0, ui.KeyEnd)
+	tt.Frame()
+	if got := a.ActiveTab().Title(); got != "gamma" {
+		t.Fatalf("after KeyEnd, active=%q, want gamma", got)
+	}
+
+	tt.Key(0, ui.KeyLeft)
+	tt.Frame()
+	if got := a.ActiveTab().Title(); got != "beta" {
+		t.Fatalf("after KeyLeft from gamma, active=%q, want beta", got)
+	}
+	if betaInfo, ok := tt.AccessByRole(ui.RoleTab, "beta"); !ok || !betaInfo.Selected {
+		t.Fatalf("beta RoleTab not selected after keyboard navigation: found=%v selected=%v", ok, betaInfo.Selected)
 	}
 }

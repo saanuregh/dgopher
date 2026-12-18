@@ -138,7 +138,7 @@ func sheetRow(r rowOf) {
 	if probGet == nil {
 		probGet = func() string { return r.problem }
 	}
-	ui.Column().Style(style.BorderColor(style.Palette.Border), style.Padding(widgets.PadStatusY, 0), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+	ui.Column().Style(style.BorderColor(style.Palette.Border), style.Padding(widgets.PadToolbarY, 0), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 		ui.Row().Style(style.Gap(12), style.Align(style.Center), style.MinHeight(30)).Children(func() {
 			ui.Row().Style(style.Gap(5), style.Align(style.Center), style.MinWidth(networkNameWidth), style.NoShrink(true)).Children(func() {
 				n := ui.Text(r.name).Style(style.FontWeight(500), style.SingleLine(true))
@@ -151,7 +151,7 @@ func sheetRow(r rowOf) {
 			})
 			ui.Row().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
 				ui.Show(func() bool { return noteGet() != "" }, func() {
-					n := ui.Text(noteGet).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Tooltip(tipGet)
+					n := ui.Text(noteGet).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Tooltip(tipGet)
 					if r.mono {
 						n.Style(style.Font(widgets.MonoFont))
 					}
@@ -163,7 +163,7 @@ func sheetRow(r rowOf) {
 			ui.Row().Style(style.NoShrink(true)).Children(r.control)
 		})
 		ui.Show(func() bool { return probGet() != "" }, func() {
-			ui.Text(probGet).Style(style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Danger))
+			widgets.FormError(probGet)
 		})
 	})
 }
@@ -230,8 +230,8 @@ func (f *connForm) tlsFields(a *App, engine db.Engine) {
 				})
 			}
 			cert := func() {
-				sheetField("Client certificate", "A PEM certificate the server may ask the connection to log in with.", nil, func() {
-					f.focusIf(fieldClientCert, f.fileField(a, &f.cfg.CertFile, "none", "Choose the Client Certificate"))
+				sheetFieldFor("Client certificate", "A PEM certificate the server may ask the connection to log in with.", nil, func(bind func(ui.Element)) {
+					bind(f.focusIf(fieldClientCert, f.fileField(a, &f.cfg.CertFile, "none", "Choose the Client Certificate")))
 				}).Error(f.fieldErrorFn(fieldClientCert))
 			}
 			key := func() {
@@ -295,9 +295,9 @@ func fieldsUnder(fn func()) {
 
 // jumpField is the SSH servers reached before the SSH host.
 func (f *connForm) jumpField() {
-	sheetField("Jump hosts", "SSH servers reached in turn before the SSH host, as ssh -J does; each logs in with the private key or the SSH agent, never the SSH password, and its host key is checked.", nil, func() {
+	sheetFieldFor("Jump hosts", "SSH servers reached in turn before the SSH host, as ssh -J does; each logs in with the private key or the SSH agent, never the SSH password, and its host key is checked.", nil, func(bind func(ui.Element)) {
 		in := ui.TextInput(bindValue(&f.bind, &f.cfg.SSH.Jump, nil)).Placeholder("none, or user@jump.example.com").Label("Jump hosts")
-		f.focusIf(fieldSSHJump, in)
+		bind(f.focusIf(fieldSSHJump, in))
 	}).Error(f.fieldErrorFn(fieldSSHJump))
 }
 
@@ -557,14 +557,14 @@ func mongoServerFields(f *connForm, host, port, database func(), defaultPort int
 	if f.cfg.Mongo.SRV {
 		// Kept with SRV too, as a mongodb+srv:// URL's replicaSet sets it.
 		fieldRow(span(6, host), span(3, replicaSet), span(3, database))
-		ui.Text("The record names the servers and their ports.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+		ui.Text("The record names the servers and their ports.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		return
 	}
 	fieldRow(span(7, host), span(2, port), span(3, replicaSet))
 	p := strconv.Itoa(defaultPort)
 	fieldRow(span(8, func() {
 		sheetField("More hosts", "Other members of the replica set or routers of the cluster: any one that answers is enough.", nil, func() {
-			ui.TextInput(bindValue(&f.bind, &f.mongo.hosts, nil)).Placeholder("10.0.0.2:"+p+", 10.0.0.3:"+p).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody)).Label("More hosts")
+			ui.TextInput(bindValue(&f.bind, &f.mongo.hosts, nil)).Placeholder("10.0.0.2:"+p+", 10.0.0.3:"+p).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody)).Label("More hosts")
 		})
 	}), span(4, database))
 }

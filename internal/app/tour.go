@@ -140,10 +140,7 @@ func (a *App) tourView() {
 			stops := tourStops()
 			idx := min(max(a.tour.stop.Peek(), 0), len(stops)-1)
 			part, shown := a.tour.partRect(stops[idx].part)
-			dim := s.RGBA(0, 0, 0, 0.18)
-			if p.Theme().Dark {
-				dim = s.RGBA(0, 0, 0, 0.4)
-			}
+			dim := p.Theme().Resolve(widgets.BackdropDim)
 			if !shown {
 				p.Fill(r, dim, 0)
 				return
@@ -195,9 +192,9 @@ func (a *App) tourView() {
 					s.Padding(18), s.Gap(10), s.Radius(widgets.RadiusLarge),
 					s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 				).Role(ui.RoleDialog).Label(stop.title).Children(func() {
-					ui.Textf("%d of %d", idx+1, len(stops)).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
-					ui.Text(stop.title).Style(s.FontSize(widgets.TextTitle), s.FontWeight(s.Bold))
-					ui.Text(stop.text).Style(s.FontSize(widgets.TextBody))
+					ui.Textf("%d of %d", idx+1, len(stops)).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
+					ui.Text(stop.title).Style(widgets.FontSize(widgets.TextTitle), s.FontWeight(s.Bold))
+					ui.Text(stop.text).Style(widgets.FontSize(widgets.TextBody))
 					// A stop's own button has a line of its own: beside End Tour,
 					// Back and Next it did not fit the card, and they keep their
 					// places from stop to stop.

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"dgopher/internal/connection"
+	"dgopher/internal/db"
 	"dgopher/internal/keymap"
 	"dgopher/internal/lists"
 	"dgopher/internal/params"
@@ -49,23 +50,27 @@ func (t *Tab) View() {
 					}
 					p0 := t.d.Panels[0]
 					cn := t.conn(p0)
+					if cn != nil {
+						t.h.TrackConn(cn)
+					}
 					where := t.where(p0)
 					ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
 						if cn != nil {
 							widgets.ConnState(cn, host.ConnStatus(t.h, cn))
+							widgets.EnvBadgeForSafety(host.ConnConfig(t.h, cn))
 						}
-						ui.Text(where).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
+						ui.Text(where).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 					})
 				})
 				ui.Show(func() bool { return !t.lastRun.Get().IsZero() }, func() {
 					ui.Text(func() string {
 						return "Read at " + t.lastRun.Get().Format(time.TimeOnly)
-					}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+					}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 				})
 			})
 			ui.Spacer()
 			labels := lists.Map(Refreshes, refreshLabel)
-			ui.Select(t.refresh, labels).Label("Refresh").Style(style.FontSize(widgets.TextBody)).OnChange(func() {
+			ui.Select(t.refresh, labels).Label("Refresh").OnChange(func() {
 				t.d.Refresh = Refreshes[max(slices.Index(labels, t.refresh.Peek()), 0)]
 				t.refreshSec.Set(t.d.Refresh)
 				t.save()
@@ -76,25 +81,35 @@ func (t *Tab) View() {
 			widgets.ToolButton(widgets.IconPlus, "Add Panel", "A panel of a query you write here").OnClick(func() {
 				t.addPanel()
 			})
-			ui.Show(t.editing, func() {
-				widgets.ToolButton(widgets.IconCheck, "Done", "Finish editing the panels").OnClick(func() {
+			widgets.MorphToolButton("edit", func() widgets.MorphToolState {
+				if t.editing.Get() {
+					return widgets.MorphToolState{
+						Icon:  widgets.IconCheck,
+						Label: "Done",
+						Tip:   "Finish editing the panels",
+					}
+				}
+				return widgets.MorphToolState{
+					Icon:  widgets.IconPencil,
+					Label: "Edit",
+					Tip:   "Arrange, resize and change the panels",
+				}
+			}, func() {
+				if t.editing.Peek() {
 					t.saveIfDirty()
 					t.editing.Set(false)
-				})
-			}, func() {
-				widgets.ToolButton(widgets.IconPencil, "Edit", "Arrange, resize and change the panels").OnClick(func() {
+				} else {
 					t.editing.Set(true)
-				})
+				}
 			})
 		})
-		ui.Dynamic(func() {
-			t.fieldsVer.Get()
+		ui.DynamicOn(t.fieldsVer.Get, func(uint64) {
 			if len(t.fields) > 0 {
 				t.paramsBar()
 			}
 		})
 		ui.Show(func() bool { return t.err.Get() != "" }, func() {
-			ui.Row().Style(style.Padding(6, 12), style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 				ui.Text(t.err).Style(style.TextColor(style.Palette.Danger), style.Grow(1), style.Shrink(1)).Selectable()
 				ui.Show(func() bool { return strings.Contains(t.err.Get(), project.ErrChanged.Error()) }, func() {
 					ui.Button("Reload").OnClick(t.Reload)
@@ -105,8 +120,12 @@ func (t *Tab) View() {
 			t.layoutVer.Get()
 			return len(t.panels) == 0
 		}, func() {
-			ui.Text("No panels yet: Add Panel writes one's query here, or, in an editor, Add to Dashboard puts the statement at its caret here.").
-				Style(style.TextColor(widgets.MutedColor()), style.Padding(16))
+			widgets.EmptyState(
+				widgets.IconLayers,
+				"No panels yet",
+				"Add Panel writes one's query here, or, in an editor, Add to Dashboard puts the statement at its caret here.",
+				nil,
+			)
 		}, func() {
 			// The canvas as the chrome, so the panels on it come forward.
 			// Keyed ui.For over a CSS Grid reorders and resizes panels in
@@ -166,12 +185,12 @@ func (t *Tab) autoRefresh(c *ui.Context) {
 // paramsBar edits the parameters the panels take, applied on Enter or
 // Apply.
 func (t *Tab) paramsBar() {
-	ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(10), style.Wrap(true), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+	ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(10), style.Wrap(true), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 		for i := range t.fields {
 			f := &t.fields[i]
 			ui.Row().Key("param-"+f.key).Style(style.Gap(4), style.Align(style.Center)).Children(func() {
-				ui.Text(f.key).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
-				in := ui.TextInput(f.value).OnSubmit(t.applyParams).Style(style.Width(140), style.FontSize(widgets.TextBody)).Label("Parameter " + f.key)
+				ui.Text(f.key).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				in := ui.TextInput(f.value).OnSubmit(t.applyParams).Style(style.Width(140)).Label("Parameter " + f.key)
 				keymap.InterceptPending(in)
 				ui.Select(f.kind, params.Kinds).Style(style.Width(90)).Label("Kind of " + f.key)
 			})
@@ -246,7 +265,6 @@ type panelBodyKey struct {
 // panelView draws a panel: its title and state, its result as its view
 // says, and, in edit mode, its settings.
 func (t *Tab) panelView(s *panelState) {
-	hovered := ui.NewSignal(false)
 	panel := ui.Column().Key(s.key).Style(
 		style.ColumnSpan(func() int {
 			t.layoutVer.Get()
@@ -263,19 +281,19 @@ func (t *Tab) panelView(s *panelState) {
 		style.BorderColor(style.Palette.Border),
 		style.Overflow(style.Clip),
 		widgets.ShadowCard,
-	).OnHover(func(in bool) { hovered.Set(in) })
+	)
 	panel.Children(func() {
 		head := ui.Column().Style(
 			style.Gap(6),
 			style.Dynamic(func() style.Attr {
 				if t.editing.Get() || s.editSQL.Get() {
 					return style.Of(
-						style.Padding(8, 12),
+						style.Padding(widgets.PadBarY, widgets.PadBarX),
 						style.BorderWidth(0, 0, 1, 0),
 						style.BorderColor(style.Palette.Border),
 					)
 				}
-				return style.Padding(8, 12, 4, 12)
+				return style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD, widgets.SpaceXS, widgets.SpaceMD))
 			}),
 		)
 		head.Children(func() {
@@ -289,7 +307,7 @@ func (t *Tab) panelView(s *panelState) {
 						}).Style(
 							widgets.InlineEditStyle,
 							style.FontWeight(600),
-							style.FontSize(widgets.TextBody),
+							widgets.FontSize(widgets.TextBody),
 						).Label("Panel title")
 						keymap.InterceptPending(in)
 					}, func() {
@@ -302,7 +320,7 @@ func (t *Tab) panelView(s *panelState) {
 						}).Style(
 							widgets.InlineDisplayStyle,
 							style.FontWeight(600),
-							style.FontSize(widgets.TextBody),
+							widgets.FontSize(widgets.TextBody),
 							style.SingleLine(true),
 						)
 					})
@@ -333,28 +351,32 @@ func (t *Tab) panelView(s *panelState) {
 							ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
 								if cn != nil {
 									widgets.ConnState(cn, host.ConnStatus(t.h, cn))
+									cfg := host.ConnConfig(t.h, cn)
+									widgets.EnvBadgeForSafety(func() *db.Config {
+										t.layoutVer.Get()
+										t.whereVer.Get()
+										if t.oneWhere() {
+											return nil
+										}
+										return cfg()
+									})
 								}
 								ui.Text(func() string {
 									t.whereVer.Get()
 									t.layoutVer.Get()
+									if cn != nil {
+										t.h.TrackConn(cn)
+									}
 									if p := t.panelOf(s); p != nil {
 										return t.where(*p)
 									}
 									return ""
-								}).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
+								}).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
 							})
 						})
 					})
 				})
 				ui.Show(func() bool { return s.src.Get() != nil }, func() {
-					// How much and how fast, on every panel: there when
-					// pointed at, as a detail.
-					shown := ui.AnimateTo(func() float32 {
-						if hovered.Get() || t.editing.Get() {
-							return 1
-						}
-						return 0
-					}, ui.Animation{Duration: 120 * time.Millisecond})
 					ui.Text(func() string {
 						src := s.src.Get()
 						if src == nil {
@@ -362,10 +384,11 @@ func (t *Tab) panelView(s *panelState) {
 						}
 						return widgets.Count(len(src.Rows), "row") + " · " + s.took.Round(time.Millisecond).String()
 					}).Style(
-						style.FontSize(widgets.TextMeta),
+						widgets.FontSize(widgets.TextMeta),
 						style.FontFeatures("tnum"),
 						style.TextColor(widgets.MutedColor()),
-						ui.LiveOpacity(shown),
+						style.SingleLine(true),
+						style.NoShrink(true),
 					).Tooltip(func() string {
 						if s.src.Get() == nil {
 							return ""
@@ -415,6 +438,26 @@ func (t *Tab) panelView(s *panelState) {
 			}
 		}, func(k panelBodyKey) {
 			switch k.mode {
+			case 0:
+				active := func() bool {
+					if s.running.Get() {
+						return true
+					}
+					t.whereVer.Get()
+					t.layoutVer.Get()
+					p := t.panelOf(s)
+					if p == nil {
+						return false
+					}
+					if cn := t.conn(*p); cn != nil {
+						t.h.TrackConn(cn)
+					}
+					connecting, _ := t.connState(*p)
+					return connecting
+				}
+				ui.Column().Style(widgets.FlexFill, style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					widgets.DelayedSpinner(active, "Running panel", 16)
+				})
 			case 1:
 				widgets.ScrollPane(func() {
 					widgets.ErrorBlock(t.h.ConnectionReport(k.cn), t.h.ShowReport)

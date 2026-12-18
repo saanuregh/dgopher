@@ -10,6 +10,7 @@ import (
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/ui/chart"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	s "github.com/egoist/mygo/style"
@@ -187,24 +188,28 @@ type Viewer struct {
 	keyMissing string
 
 	// ver bumps whenever viewer state shown in the UI changes.
-	ver *ui.Signal[uint64]
+	ver            *ui.Signal[uint64]
+	syncedSettings uint64
+	syncedConn     uint64
 }
 
 func NewViewer(a Host, src ViewerSource) *Viewer {
 	v := &Viewer{
-		a:            a,
-		source:       src,
-		grid:         NewGrid(),
-		count:        -1,
-		ver:          ui.NewSignal[uint64](0),
-		whereIn:      ui.NewSignal(""),
-		builder:      ui.NewSignal[*filterBuilder](nil),
-		showChart:    ui.NewSignal(false),
-		loadStarted:  ui.NewSignal(time.Time{}),
-		countStarted: ui.NewSignal(time.Time{}),
-		applyStarted: ui.NewSignal(time.Time{}),
-		fetchStarted: ui.NewSignal(time.Time{}),
-		heldBack:     ui.NewSignal(false),
+		a:              a,
+		source:         src,
+		grid:           NewGrid(),
+		count:          -1,
+		ver:            ui.NewSignal[uint64](0),
+		syncedSettings: host.SettingsVersion(a),
+		syncedConn:     host.ConnVersion(a, src.Conn),
+		whereIn:        ui.NewSignal(""),
+		builder:        ui.NewSignal[*filterBuilder](nil),
+		showChart:      ui.NewSignal(false),
+		loadStarted:    ui.NewSignal(time.Time{}),
+		countStarted:   ui.NewSignal(time.Time{}),
+		applyStarted:   ui.NewSignal(time.Time{}),
+		fetchStarted:   ui.NewSignal(time.Time{}),
+		heldBack:       ui.NewSignal(false),
 	}
 	cn := src.Conn
 	v.grid.keys = v.keysActive
@@ -355,6 +360,9 @@ func (v *Viewer) sessionBusy() string {
 
 // readOnlyReason says why the rows cannot be edited, "" when they can.
 func (v *Viewer) readOnlyReason() string {
+	if v.a != nil {
+		v.a.TrackConn(v.source.Conn)
+	}
 	if v.source.Conn.Config.ReadOnly {
 		return "The connection is read-only."
 	}

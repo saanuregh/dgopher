@@ -71,7 +71,7 @@ func TestScaledFontAndSpaceUnit(t *testing.T) {
 	approx := func(a, b float32) bool { return math.Abs(float64(a-b)) < 1e-3 }
 
 	// 1x exact values.
-	if metaVal != widgets.TextMeta || smallVal != widgets.TextSmall || bodyVal != widgets.TextBody || titleVal != widgets.TextTitle {
+	if metaVal != float32(widgets.TextMeta) || smallVal != float32(widgets.TextSmall) || bodyVal != float32(widgets.TextBody) || titleVal != float32(widgets.TextTitle) {
 		t.Fatalf("1x ScaledFont = (%v, %v, %v, %v), want (%v, %v, %v, %v)",
 			metaVal, smallVal, bodyVal, titleVal,
 			widgets.TextMeta, widgets.TextSmall, widgets.TextBody, widgets.TextTitle)
@@ -108,13 +108,13 @@ func TestScaledFontAndSpaceUnit(t *testing.T) {
 	tt.SetPreferences(ui.Preferences{TextScale: 1.25})
 	tt.Frame()
 
-	if !approx(metaVal, widgets.TextMeta*1.25) ||
-		!approx(smallVal, widgets.TextSmall*1.25) ||
-		!approx(bodyVal, widgets.TextBody*1.25) ||
-		!approx(titleVal, widgets.TextTitle*1.25) {
+	if !approx(metaVal, float32(widgets.TextMeta)*1.25) ||
+		!approx(smallVal, float32(widgets.TextSmall)*1.25) ||
+		!approx(bodyVal, float32(widgets.TextBody)*1.25) ||
+		!approx(titleVal, float32(widgets.TextTitle)*1.25) {
 		t.Fatalf("1.25x ScaledFont = (%v, %v, %v, %v), want (%v, %v, %v, %v)",
 			metaVal, smallVal, bodyVal, titleVal,
-			widgets.TextMeta*1.25, widgets.TextSmall*1.25, widgets.TextBody*1.25, widgets.TextTitle*1.25)
+			float32(widgets.TextMeta)*1.25, float32(widgets.TextSmall)*1.25, float32(widgets.TextBody)*1.25, float32(widgets.TextTitle)*1.25)
 	}
 	if !(metaVal < smallVal && smallVal < bodyVal && bodyVal < titleVal) {
 		t.Fatalf("1.25x ScaledFont inverted: (%v, %v, %v, %v)", metaVal, smallVal, bodyVal, titleVal)
@@ -320,7 +320,16 @@ func TestToolButtonReactiveTip(t *testing.T) {
 				widgets.LeadToolButton(widgets.IconLayers, "Script", keymap.HintFn("Run script", keymap.RunScript), s.Palette.Success),
 				why,
 			)
-			widgets.TimedToolButton(widgets.IconStop, "Stop", keymap.HintFn("Stop query", keymap.CancelQuery), s.Palette.Danger, started)
+			widgets.MorphToolButton("stop", func() widgets.MorphToolState {
+				_ = keymap.Version()
+				return widgets.MorphToolState{
+					Icon:  widgets.IconStop,
+					Label: "Stop",
+					Tip:   keymap.Hint("Stop query", keymap.CancelQuery),
+					Tint:  s.Palette.Danger,
+					Since: started,
+				}
+			}, func() {})
 			widgets.ToggleIconButtonTip(widgets.IconChart, "Chart", keymap.HintFn("Toggle chart", keymap.ToggleChart), toggleOn)
 		})
 	}, 600, 120)

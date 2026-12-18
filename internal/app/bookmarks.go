@@ -270,7 +270,7 @@ func (a *App) bookmarkRow(p *project.Project, n navNode) {
 		name.Tooltip(missing)
 	}
 	ui.Spacer()
-	ui.Text(a.bookmarkPlace(p, b)).Style(style.SingleLine(true), style.Shrink(fileConnectionShrink), style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
+	ui.Text(a.bookmarkPlace(p, b)).Style(style.SingleLine(true), style.Shrink(fileConnectionShrink), widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
 }
 
 // bookmarkPlace says where what a bookmark links to is: an object's

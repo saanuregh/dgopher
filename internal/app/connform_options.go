@@ -50,10 +50,10 @@ func optionsSection(f *connForm, engine db.Engine) {
 			ui.Dynamic(func() {
 				_ = f.verSig().Get()
 				if n := f.optionsChanged(); n > 0 {
-					ui.Text(strconv.Itoa(n)+" changed").Style(style.FontSize(widgets.TextMeta), style.FontWeight(500), style.TextColor(style.Palette.Accent), style.Padding(1, 8), style.Radius(widgets.RadiusRound), style.Background(widgets.TintNotice(style.Palette.
+					ui.Text(strconv.Itoa(n)+" changed").Style(widgets.FontSize(widgets.TextMeta), style.FontWeight(500), style.TextColor(style.Palette.Accent), style.Padding(1, 8), style.Radius(widgets.RadiusRound), style.Background(widgets.TintNotice(style.Palette.
 						Accent)))
 				} else if !f.optionsOpen {
-					ui.Text("Auto-connect, commit, idle limits, keep-alive, timeout").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
+					ui.Text("Auto-connect, commit, idle limits, keep-alive, timeout").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 				}
 			})
 			ui.Icon(widgets.IconDropdown).Style(
@@ -341,7 +341,7 @@ func (f *connForm) optionBox(name string, text *string, unit string, placeholder
 			}
 			return unit
 		}).Style(
-			style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()),
+			widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()),
 			style.Width(optionUnitWidth), style.SingleLine(true),
 		)
 	})
@@ -362,7 +362,7 @@ func optionRow[T ui.StringValue](name string, tip T, problem func() string, cont
 		})
 		if problem != nil {
 			ui.Show(func() bool { return problem() != "" }, func() {
-				ui.Text(problem).Style(style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Danger), style.AlignSelf(style.End))
+				widgets.FormError(problem).Style(style.AlignSelf(style.End))
 			})
 		}
 	})

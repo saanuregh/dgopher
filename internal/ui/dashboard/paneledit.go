@@ -18,7 +18,7 @@ func (t *Tab) panelSQLEditor(s *panelState) {
 	ui.Column().Style(style.Height(196), style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(6), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 		chosen := t.whereView(s)
 		area := &s.sqlArea
-		area.Label, area.Language, area.FontSize = "Panel query", editor.LanguageSQL, 12
+		area.Label, area.Language, area.FontSize = "Panel query", editor.LanguageSQL, 0
 		area.NoLineNumbers, area.NoFolding = true, true
 		setDialect := func(cn *connection.Conn, refresh bool) {
 			d := db.LexDialect(db.Postgres)
@@ -117,9 +117,13 @@ func (t *Tab) whereView(s *panelState) func() *connection.Conn {
 		}
 	})
 	ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
-		ui.Text("Runs on").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+		ui.Text("Runs on").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		ui.Select(labelSig, func() []string {
-			return t.connLabels(sqlConns())
+			conns := sqlConns()
+			for _, cn := range conns {
+				t.h.TrackConn(cn)
+			}
+			return t.connLabels(conns)
 		}).Style(style.Width(220)).Label("Panel connection").OnChange(func() {
 			conns := sqlConns()
 			labels := t.connLabels(conns)

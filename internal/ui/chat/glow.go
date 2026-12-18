@@ -177,19 +177,20 @@ func (g *glow) drawRing() func(p *ui.Painter, r ui.Rect) {
 
 // shimmerText is a line of text with light sweeping across it while the
 // agent works; plain without a GPU, or with less motion asked.
-func shimmerText[V ui.StringValue](g *glow, text V, size float32) {
+func shimmerText[V ui.StringValue](g *glow, text V, size widgets.TextSize) {
 	get := stringReader(text)
-	ui.Text(text).Style(style.FontSize(size), style.TextColor(style.Transparent)).Label(text).Draw(func(p *ui.Painter, r ui.Rect) {
+	ui.Text(text).Style(widgets.FontSize(size), style.TextColor(style.Transparent)).Label(text).Draw(func(p *ui.Painter, r ui.Rect) {
 		txt := ui.Untrack(get)
 		pal := widgets.PaletteIn(p)
-		l := p.ShapeText(txt, style.FontSize(size), 0)
+		px := widgets.FontIn(p.Theme(), size)
+		l := p.ShapeText(txt, style.FontSize(px), 0)
 		y := r.Y + (r.H-l.Height)/2
 		if p.Preferences().ReduceMotion || !widgets.Accelerated(p) {
 			p.Text(l, r.X, y, pal.Muted)
 			return
 		}
 		p.RepaintNext()
-		shimmerShader.Text(p, r.X, y, txt, size, shader.Options{Values: g.shimmer.
+		shimmerShader.Text(p, r.X, y, txt, px, shader.Options{Values: g.shimmer.
 			Float(shimmerTime, widgets.GlowTimeAt(p.Now())).Color(shimmerBase, pal.Muted).Color(shimmerShine, p.Theme().Text)})
 	})
 }

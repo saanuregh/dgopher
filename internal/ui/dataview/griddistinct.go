@@ -131,21 +131,24 @@ func distinctView(a Host, f *distinctForm) {
 				switch {
 				case f.loading:
 				case f.err != "":
-					ui.Text(f.err).Style(style.TextColor(style.Palette.Danger)).Selectable()
+					widgets.FormError(f.err).Selectable()
 				default:
 					ui.List(func() []int { return shown(true) }, func(idx int) int { return idx }, func(idx int, _ ui.ListRow) {
 						v := &f.values[idx]
 						ui.Row().Style(style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceSM)), style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 							ui.Checkbox(v.checked, "")
-							text := ui.Text(cellText(a.Settings().ViewFormat.Format(v.v), 80)).Style(style.Grow(1), style.Shrink(1), style.SingleLine(true))
+							text := ui.Text(func() string {
+								a.TrackSettings()
+								return cellText(a.Settings().ViewFormat.Format(v.v), 80)
+							}).Style(style.Grow(1), style.Shrink(1), style.SingleLine(true))
 							if v.v == nil {
 								text.Style(style.TextColor(func() style.Color { return widgets.PaletteFor(c).Null }), style.Italic(true))
 							}
-							ui.Text(fmt.Sprint(v.count)).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+							ui.Text(fmt.Sprint(v.count)).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 						})
 					}).Style(style.Grow(1), style.MinHeight(0), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium))
 					if len(f.values) == maxDistinct {
-						ui.Textf("The %d most frequent values.", maxDistinct).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.NoShrink(true))
+						ui.Textf("The %d most frequent values.", maxDistinct).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.NoShrink(true))
 					}
 				}
 			})

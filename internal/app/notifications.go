@@ -142,22 +142,25 @@ func (a *App) captureLog() (restore func()) {
 // errors, opening the list of notifications.
 func (a *App) notificationsButton() {
 	a.notes.init()
-	bell := widgets.IconButton(widgets.IconBell, "Notifications").OnClick(func() {
-		a.toggleNotifications(false)
+	var bell ui.Element
+	ui.Box().Style(s.NoShrink(true)).Children(func() {
+		bell = widgets.IconButton(widgets.IconBell, "Notifications").OnClick(func() {
+			a.toggleNotifications(false)
+		})
+		ui.Show(func() bool { return a.unread() > 0 }, func() {
+			ui.Badge(func() string {
+				unread := a.unread()
+				if unread > 99 {
+					return "99+"
+				}
+				return fmt.Sprint(unread)
+			}).Style(s.Position(s.Absolute), s.Top(-2), s.Right(-4))
+		})
 	})
 	ui.Watch(a.notes.shown.Get, func(shown, _ bool) {
 		if shown {
 			a.markNotesSeen()
 		}
-	})
-	ui.Show(func() bool { return a.unread() > 0 }, func() {
-		ui.Badge(func() string {
-			unread := a.unread()
-			if unread > 99 {
-				return "99+"
-			}
-			return fmt.Sprint(unread)
-		})
 	})
 	ui.Popover(bell, a.notes.shown, func(panel ui.Element) {
 		a.notificationKeys(panel)
@@ -278,7 +281,7 @@ func (a *App) notificationRow(n notification) {
 		})
 		row.Children(func() {
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.Text(n.at.Format("15:04:05")).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
+				ui.Text(n.at.Format("15:04:05")).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 				if n.isError {
 					ui.Icon(widgets.IconAlert).Style(s.FontSize(widgets.IconMedium), s.TextColor(s.Palette.Danger))
 				} else {
@@ -287,7 +290,7 @@ func (a *App) notificationRow(n notification) {
 				ui.Column().Style(s.Shrink(1)).Children(func() {
 					ui.Text(n.title).Style(s.SingleLine(true))
 					if d := widgets.FirstLine(n.detail); d != "" {
-						ui.Text(d).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
+						ui.Text(d).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
 					}
 				})
 			})

@@ -125,7 +125,7 @@ func (k *Card) close() {
 
 // Mono adds a line in the monospaced font, as a function's signature.
 func (k *Card) Mono(s string) {
-	ui.Text(s).Style(style.Font(MonoFont), style.FontSize(TextBody), style.Padding(2, cardPadX, 8, cardIndent+cardPadX-12)).Selectable()
+	ui.Text(s).Style(style.Font(MonoFont), FontSize(TextBody), style.Padding(2, cardPadX, 8, cardIndent+cardPadX-12)).Selectable()
 }
 
 // Meta adds a muted line of facts, joined by dots; empty ones are left
@@ -183,7 +183,7 @@ func (k *Card) Pills(pills ...CardPill) { k.LabeledPills("", pills...) }
 func (k *Card) LabeledPills(label string, pills ...CardPill) {
 	ui.Row().Style(style.Wrap(true), style.Gap(5), style.Align(style.Center), style.Padding(0, cardPadX, 10, cardIndent+cardPadX-12)).Children(func() {
 		if label != "" {
-			ui.Text(label).Style(style.FontSize(TextMeta), style.TextColor(MutedColor()), style.Margin(0, 3, 0, 0))
+			ui.Text(label).Style(FontSize(TextMeta), style.TextColor(MutedColor()), style.Margin(0, 3, 0, 0))
 		}
 		for i, p := range pills {
 			p := p
@@ -208,11 +208,11 @@ func (k *Card) LabeledPills(label string, pills ...CardPill) {
 			}
 			el.Style(style.Padding(1, 7), style.Radius(RadiusLarge), style.BorderWidth(1), style.BorderColor(line))
 			if p.Mono {
-				el.Style(style.Background(style.Palette.Text.Alpha(0.05)))
+				el.Style(style.Background(TintSubtle(style.Palette.Text)))
 				ink = func() style.Color { return style.Palette.Text }
 			}
 			el.Children(func() {
-				txt := ui.Text(p.Text).Style(style.FontSize(TextMeta), style.TextColor(ink), style.SingleLine(true))
+				txt := ui.Text(p.Text).Style(FontSize(TextMeta), style.TextColor(ink), style.SingleLine(true))
 				if p.Mono {
 					txt.Style(style.Font(MonoFont))
 				}
@@ -223,7 +223,7 @@ func (k *Card) LabeledPills(label string, pills ...CardPill) {
 
 // Section adds a part below a line, which fn builds.
 func (k *Card) Section(fn func()) {
-	ui.Column().Style(style.Gap(3), style.Padding(8, cardPadX), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(fn)
+	ui.Column().Style(style.Gap(Space(SpaceXS)), style.Padding(Pad(SpaceSM, SpaceMD)), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(fn)
 }
 
 // Placeholder adds bars where content is being read, as it will lie,
@@ -232,7 +232,7 @@ func (k *Card) Placeholder(lines int) {
 	k.Section(func() {
 		for i := range lines {
 			w := float32(220 - 50*(i%3))
-			ui.Box().Key(i).Style(style.Height(9), style.Width(w), style.Radius(RadiusSmall), style.Background(style.Palette.Text.Alpha(0.08)), style.Margin(3, 0))
+			ui.Box().Key(i).Style(style.Height(9), style.Width(w), style.Radius(RadiusSmall), style.Background(TintSubtle(style.Palette.Text)), style.Margin(3, 0))
 		}
 	})
 }
@@ -290,7 +290,7 @@ func (k *Card) Columns(cols []CardColumn, o ColumnsOptions) {
 	filter := *Keep(k, "filter", func() *ui.Signal[string] { return ui.NewSignal("") })
 	k.Section(func() {
 		ui.Show(func() bool { return len(ordered) >= filterColumnsFrom && expanded.Get() }, func() {
-			ui.SearchField(filter).Placeholder("Filter columns").Style(style.FontSize(TextSmall), style.Margin(0, 0, 4, 0))
+			ui.SearchField(filter).Placeholder("Filter columns").Label("Filter columns").Style(FontSize(TextSmall), style.Margin(0, 0, 4, 0))
 		})
 		ui.Dynamic(func() {
 			list := ordered
@@ -339,15 +339,15 @@ func (k *Card) Columns(cols []CardColumn, o ColumnsOptions) {
 						name.Style(style.FontWeight(600))
 					}
 					if col.Ref != "" {
-						ui.Text("→ "+col.Ref).Style(style.FontSize(TextMeta), style.TextColor(style.Palette.Accent), style.SingleLine(true), style.Shrink(1))
+						ui.Text("→ "+col.Ref).Style(FontSize(TextSmall), style.TextColor(style.Palette.Accent), style.SingleLine(true), style.Shrink(1))
 					}
 					ui.Box().Style(style.Grow(1))
-					ui.Text(col.Type).Style(style.Font(MonoFont), style.FontSize(TextMeta), style.TextColor(MutedColor()), style.SingleLine(true), style.NoShrink(true))
+					ui.Text(col.Type).Style(style.Font(MonoFont), FontSize(TextSmall), style.TextColor(MutedColor()), style.SingleLine(true), style.NoShrink(true))
 				})
 			}
 			if more := len(list) - len(shown); more > 0 {
 				ui.ButtonBase().Key("more").Label("Show every column").Style(style.Cursor(style.CursorPointer)).Children(func() {
-					ui.Text("+ "+Count(more, "more column")).Style(style.FontSize(TextMeta), style.TextColor(MutedColor()))
+					ui.Text("+ "+Count(more, "more column")).Style(FontSize(TextSmall), style.TextColor(MutedColor()))
 				}).OnClick(func() {
 					expanded.Set(true)
 				})
@@ -360,17 +360,18 @@ func (k *Card) Columns(cols []CardColumn, o ColumnsOptions) {
 // a record shows; a value Masked shows dots.
 func (k *Card) Rows(rows [][2]string) {
 	c := ui.Current()
+	th := ui.Untrack(c.Theme)
 	width := float32(0)
 	for _, r := range rows {
-		w := c.ShapeText(r[0], style.FontSize(TextSmall), 0).Width
+		w := c.ShapeText(r[0], style.FontSize(FontIn(th, TextSmall)), 0).Width
 		width = max(width, w)
 	}
 	width = min(width+2, 140)
 	k.Section(func() {
 		for i, r := range rows {
 			ui.Row().Key(i).Style(style.Gap(12)).Children(func() {
-				ui.Text(r[0]).Style(style.FontSize(TextSmall), style.TextColor(MutedColor()), style.Width(width), style.TextAlign(style.End), style.SingleLine(true), style.NoShrink(true))
-				ui.Text(r[1]).Style(style.Font(MonoFont), style.FontSize(TextMeta), style.SingleLine(true), style.Shrink(1)).Selectable()
+				ui.Text(r[0]).Style(FontSize(TextSmall), style.TextColor(MutedColor()), style.Width(width), style.TextAlign(style.End), style.SingleLine(true), style.NoShrink(true))
+				ui.Text(r[1]).Style(style.Font(MonoFont), FontSize(TextSmall), style.SingleLine(true), style.Shrink(1)).Selectable()
 			})
 		}
 	})
@@ -394,7 +395,7 @@ func (k *Card) Pages(n int) *ui.Signal[int] {
 		})
 		ui.Text(func() string {
 			return strconv.Itoa(clamped()+1) + " of " + strconv.Itoa(n)
-		}).Style(style.FontSize(TextMeta), style.TextColor(MutedColor()))
+		}).Style(FontSize(TextMeta), style.TextColor(MutedColor()))
 		OnClick(IconButton(IconNext, "The next one"), func() string {
 			return When(clamped() >= n-1, "This is the last")
 		}, func() {
@@ -449,7 +450,7 @@ func (a *CardActions) KeepOpen(label string, onClick func()) ui.Element {
 func (a *CardActions) button(label, keys string, onClick func()) ui.Element {
 	b := a.actionButton(label)
 	b.Style(style.Gap(6)).Children(func() {
-		ui.Text(label).Style(style.FontSize(TextSmall))
+		ui.Text(label).Style(FontSize(TextSmall))
 		if keys != "" {
 			Keycap(keys)
 		}
@@ -488,9 +489,9 @@ func (a *CardActions) CopyFunc(label string, text func() string) {
 	b.Style(style.Gap(5)).Children(func() {
 		ui.Show(copied, func() {
 			ui.Icon(IconCheck).Style(style.FontSize(IconSmall), style.TextColor(style.Palette.Success))
-			ui.Text("Copied").Style(style.FontSize(TextSmall))
+			ui.Text("Copied").Style(FontSize(TextSmall))
 		}, func() {
-			ui.Text(label).Style(style.FontSize(TextSmall))
+			ui.Text(label).Style(FontSize(TextSmall))
 		})
 	})
 	b.OnClick(func() {

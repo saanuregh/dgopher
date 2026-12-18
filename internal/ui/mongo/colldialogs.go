@@ -8,6 +8,7 @@ import (
 	"dgopher/internal/mongosh"
 	"dgopher/internal/redact"
 	"dgopher/internal/ui/editor"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/style"
@@ -93,7 +94,7 @@ func (t *CollectionTab) detailView() {
 					return "Document " + strconv.Itoa(t.detail.Get()+1)
 				}).Style(style.FontWeight(600), style.SingleLine(true))
 				ui.Show(func() bool { return state() != "" }, func() {
-					ui.Text(func() string { return "· " + state() }).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
+					ui.Text(func() string { return "· " + state() }).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 				})
 			})
 			ui.Spacer()
@@ -149,11 +150,11 @@ func (t *CollectionTab) detailView() {
 					widgets.FormError(msg).Style(style.Padding(0, 10)).Selectable()
 				}
 			})
-			ui.Row().Style(style.Padding(widgets.PadStatusY, widgets.PadStatusX), style.Gap(8), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+			ui.Row().Style(style.Padding(widgets.PadStatusY, widgets.PadStatusX), style.Gap(8), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 				ui.Show(func() bool { return why() != "" }, func() {
 					ui.Icon(widgets.IconLock).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconSmall))
 					ui.Text(func() string { return widgets.FirstLine(why()) }).
-						Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).
+						Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).
 						Tooltip(why)
 				}, func() {
 					ui.Spacer()
@@ -447,14 +448,14 @@ func (t *CollectionTab) dialogs() {
 		if f == nil {
 			return
 		}
-		widgets.Modal(f.open, widgets.DialogSmall, func() {
+		widgets.EnvModal(f.open, host.ConnConfig(t.a, t.conn), widgets.DialogSmall, func() {
 			ui.DynamicOn(func() int {
 				t.ver.Get()
 				return f.place
 			}, func(place int) {
 				widgets.DialogTitle(f.key + " of document " + strconv.Itoa(place+1))
 			})
-			ui.Text(`As the console writes values: "paid", 259.0, NumberLong(7), ISODate("2026-01-31T12:00:00Z"), null.`).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			ui.Text(`As the console writes values: "paid", 259.0, NumberLong(7), ISODate("2026-01-31T12:00:00Z"), null.`).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			confirm := func() {
 				if t.field.Peek() == f {
 					t.keepField(false)
@@ -487,9 +488,9 @@ func (t *CollectionTab) dialogs() {
 		if in == nil {
 			return
 		}
-		widgets.Modal(in.open, widgets.DialogMedium, func() {
+		widgets.EnvModal(in.open, host.ConnConfig(t.a, t.conn), widgets.DialogMedium, func() {
 			widgets.DialogTitle("Insert into " + t.Title())
-			ui.Text("Written as the console writes documents. Without an _id, it gets a new ObjectId. Nothing is written until you save.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			ui.Text("Written as the console writes documents. Without an _id, it gets a new ObjectId. Nothing is written until you save.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			in.area.View(in.text).Style(style.Height(260), style.Width(style.Fill))
 			ui.DynamicOn(in.err.Get, func(msg string) {
 				if msg != "" {
@@ -514,7 +515,7 @@ func (t *CollectionTab) dialogs() {
 				t.statements.Set(nil)
 			}
 		})
-		widgets.Modal(s.open, widgets.DialogLarge, func() {
+		widgets.EnvModal(s.open, host.ConnConfig(t.a, t.conn), widgets.DialogLarge, func() {
 			widgets.DialogTitle("The statements Save runs")
 			s.area.View(s.text).Style(style.Height(240), style.Width(style.Fill))
 			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {

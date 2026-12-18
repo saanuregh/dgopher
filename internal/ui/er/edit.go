@@ -38,18 +38,23 @@ func (e *Tab) editable() string {
 	return ""
 }
 
+// trackEditable is editable with a reactive subscription to e.conn's config.
+func (e *Tab) trackEditable() string {
+	if e.a != nil {
+		e.a.TrackConn(e.conn)
+	}
+	return e.editable()
+}
+
 // dragColumn follows a column dragged out of its table; dropped on another
 // table, it offers to refer to it.
 func (e *Tab) dragColumn(t *erTable, column string, row ui.Element) {
-	if e.editable() != "" {
-		return
-	}
 	var pressing bool
 	var startX, startY float32
 	row.OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
 		case ui.PointerPress:
-			if ev.Button != 0 {
+			if ev.Button != 0 || e.editable() != "" {
 				return
 			}
 			pressing = true

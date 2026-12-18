@@ -161,8 +161,8 @@ func (f *connForm) onConnectSection(a *App, engine db.Engine) {
 			})
 			ui.Show(func() bool { _ = f.verSig().Get(); return f.runAfter }, func() {
 				fieldsUnder(func() {
-					sheetField("Command", "", nil, func() {
-						f.focusIf(fieldAfter, f.monoInput(&o.After, "a command, as wg-quick down corp", "Run after command"))
+					sheetFieldFor("Command", "", nil, func(bind func(ui.Element)) {
+						bind(f.focusIf(fieldAfter, f.monoInput(&o.After, "a command, as wg-quick down corp", "Run after command")))
 					}).Description("Runs after every disconnect, idle ones too, and as DGopher quits.").Error(f.fieldErrorFn(fieldAfter))
 				})
 			})
@@ -191,7 +191,7 @@ func (f *connForm) onConnectSection(a *App, engine db.Engine) {
 							}
 						})
 						area := ui.TextAreaBuffer(buf).Placeholder("SET search_path = app, public;")
-						area.Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody), style.MinHeight(56)).Label("Statements")
+						area.Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), style.MinHeight(56)).Label("Statements")
 						f.focusIf(fieldStatements, area.Element)
 						selectStmt := func() {
 							if n := f.selectStatement; n > 0 {
@@ -225,13 +225,13 @@ func (f *connForm) onConnectSection(a *App, engine db.Engine) {
 func (f *connForm) beforeFields(a *App) {
 	o := &f.cfg.OnConnect
 	fieldsUnder(func() {
-		sheetField("Command", "", func() {
+		sheetFieldFor("Command", "", func() {
 			ui.Row().Style(style.Gap(4)).Children(func() {
 				f.kubectlLink(a)
 				f.teleportLink(a)
 			})
-		}, func() {
-			f.focusIf(fieldBefore, f.monoInput(&o.Before, "a command, as wg-quick up corp", "Run before command"))
+		}, func(bind func(ui.Element)) {
+			bind(f.focusIf(fieldBefore, f.monoInput(&o.Before, "a command, as wg-quick up corp", "Run before command")))
 		}).Description("Started without a shell; for pipes, write sh -c '…'.").Error(f.fieldErrorFn(fieldBefore))
 		ui.Dynamic(func() {
 			_ = f.verSig().Get()
@@ -283,7 +283,7 @@ func (f *connForm) beforeFields(a *App) {
 
 // monoInput is a text box in the code font, as for a command line.
 func (f *connForm) monoInput(value *string, placeholder, label string) ui.Element {
-	return ui.TextInput(bindValue(&f.bind, value, nil)).Placeholder(placeholder).Label(label).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody))
+	return ui.TextInput(bindValue(&f.bind, value, nil)).Placeholder(placeholder).Label(label).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody))
 }
 
 // shownWhen is text, trimmed, when on, else "".

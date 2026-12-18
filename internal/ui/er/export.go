@@ -89,8 +89,7 @@ func (e *Tab) snapshot() *Tab {
 func (e *Tab) png() ([]byte, error) {
 	w, h := e.extent()
 	scale := min(erExportScale, erExportMax/max(w, h))
-	th := *ui.LightTheme()
-	th.FontSize = widgets.TextBody
+	th := widgets.LightTheme()
 	prev := e.exportLight
 	e.exportLight = true
 	defer func() { e.exportLight = prev }()

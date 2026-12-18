@@ -259,6 +259,9 @@ func (d *Designer) View() {
 	keepsComments, hasIndexes := !ok || r.HasComments(), !ok || r.HasSecondaryIndexes()
 	ui.Column().Style(s.Grow(1)).Children(func() {
 		widgets.Bar("Table design", func() {
+			if d.conn != nil {
+				widgets.EnvBadgeForSafety(host.ConnConfig(d.a, d.conn))
+			}
 			name := ui.TextInput(d.name).Placeholder("table name").Label("Table name").Disabled(d.applying).Style(s.Font(widgets.MonoFont), s.Width(240))
 			if d.was == nil {
 				name.AutoFocus()
@@ -319,7 +322,7 @@ func (d *Designer) footerView() {
 			return statusNone
 		}
 	}
-	ui.Row().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(10), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+	ui.Row().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(10), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
 		ui.DynamicOn(kind, func(k statusKind) {
 			switch k {
 			case statusApplying:
@@ -327,12 +330,12 @@ func (d *Designer) footerView() {
 			case statusError:
 				ui.Icon(widgets.IconAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(widgets.IconMedium))
 				ui.Text(func() string { return widgets.Sentence(status.Get().errText) }).
-					Style(s.TextColor(s.Palette.Danger), s.FontSize(widgets.TextBody), s.Shrink(1))
+					Style(s.TextColor(s.Palette.Danger), s.Shrink(1))
 			case statusCount:
 				ui.Text(func() string {
 					n := status.Get().stmts
 					return fmt.Sprintf("%d statement%s to run", n, widgets.Plural(n))
-				}).Style(s.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor()))
+				}).Style(s.TextColor(widgets.MutedColor()))
 			}
 		})
 		ui.Spacer()

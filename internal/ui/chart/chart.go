@@ -71,6 +71,7 @@ type Chart struct {
 	pieTotal      float64
 	histValid     bool
 	histBins      []chartPoint
+	keyHover      int // keyboard-selected point or slice index (-1 for none)
 }
 
 func (s *Chart) init() {
@@ -78,6 +79,7 @@ func (s *Chart) init() {
 		s.kind = ui.NewSignal(0)
 		s.x = ui.NewSignal("")
 		s.rev = ui.NewSignal[uint64](0)
+		s.keyHover = -1
 	}
 }
 
@@ -200,6 +202,7 @@ func (s *Chart) ensureCols(src *Source) {
 	s.kind = ui.NewSignal(kind)
 	s.x = ui.NewSignal(x)
 	s.rev = ui.NewSignal[uint64](0)
+	s.keyHover = -1
 	s.ys = make([]*ui.Signal[bool], len(ys))
 	for i, on := range ys {
 		s.ys[i] = ui.NewSignal(on)
@@ -225,19 +228,71 @@ func (s *Chart) xIndex(src *Source) int {
 	return slices.IndexFunc(src.Cols, func(c db.ColumnInfo) bool { return c.Name == x })
 }
 
-// series lists the columns charted, in order, up to the kind's limit.
-func (s *Chart) series() []int {
+func (s *Chart) seriesLimitFor(kind int) int {
+	switch kind {
+	case chartScatter:
+		return 3 // the slots that stay apart whatever pair sits together
+	case chartPie, chartHistogram:
+		return 1
+	default:
+		return 8
+	}
+}
+
+// seriesLimit returns the maximum number of series drawn by the current chart kind.
+func (s *Chart) seriesLimit() int {
 	kind := 0
 	if s.kind != nil {
 		kind = s.kind.Get()
 	}
-	limit := 8
-	switch kind {
-	case chartScatter:
-		limit = 3 // the slots that stay apart whatever pair sits together
-	case chartPie, chartHistogram:
-		limit = 1
+	return s.seriesLimitFor(kind)
+}
+
+func (s *Chart) seriesLimitPeek() int {
+	kind := 0
+	if s.kind != nil {
+		kind = s.kind.Peek()
 	}
+	return s.seriesLimitFor(kind)
+}
+
+func (s *Chart) selectedSeriesCount(src *Source) int {
+	xName := ""
+	if s.x != nil {
+		xName = s.x.Get()
+	}
+	n := 0
+	for i, on := range s.ys {
+		if src != nil && i < len(src.Cols) && src.Cols[i].Name == xName {
+			continue
+		}
+		if on.Get() {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *Chart) selectedSeriesCountPeek(src *Source) int {
+	xName := ""
+	if s.x != nil {
+		xName = s.x.Peek()
+	}
+	n := 0
+	for i, on := range s.ys {
+		if src != nil && i < len(src.Cols) && src.Cols[i].Name == xName {
+			continue
+		}
+		if on.Peek() {
+			n++
+		}
+	}
+	return n
+}
+
+// series lists the columns charted, in order, up to the kind's limit.
+func (s *Chart) series() []int {
+	limit := s.seriesLimit()
 	var out []int
 	for i, on := range s.ys {
 		if on.Get() && len(out) < limit {

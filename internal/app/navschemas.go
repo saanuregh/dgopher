@@ -158,7 +158,7 @@ func (p *schemaPicker) view(a *App) *ui.Signal[bool] {
 		ui.Column().Style(style.Gap(10)).Children(func() {
 			widgets.DialogTitle("Schemas of " + p.cn.Config.Name)
 			ui.Text("The navigator and its filter show the schemas ticked. The others are untouched on the server: tick them here to see them again.").
-				Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 				in := widgets.SearchBox(p.filter, "Find a schema", 0)
 				in.AutoFocus().Label("Find a schema")
@@ -201,7 +201,7 @@ func (p *schemaPicker) view(a *App) *ui.Signal[bool] {
 			})
 			ui.Text(func() string {
 				return fmt.Sprintf("%d of %d ticked", len(p.tickedList(false)), len(all))
-			}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			ui.DynamicOn(p.err.Get, func(e string) {
 				if e != "" {
 					widgets.FormError(e).Selectable()

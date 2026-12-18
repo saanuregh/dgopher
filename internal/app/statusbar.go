@@ -78,7 +78,7 @@ func (a *App) statusBar(_ *window) {
 	ui.Show(show, func() {
 		widgets.ActivityBar()
 	}, func() {
-		ui.Box().Style(style.Height(2), style.Background(widgets.SidebarColor()), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0))
+		ui.Box().Style(style.Height(2), style.NoShrink(true), style.Background(widgets.SidebarColor()), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0))
 	})
 }
 
@@ -109,15 +109,11 @@ func (a *App) tabStatus(tab widgets.Tab) {
 // statusOf is a status bar of the connections of groups, and the
 // transaction of tab, nil for none.
 func (a *App) statusOf(tab widgets.Tab, groups []connPlaces) {
-	ui.Row().Key("tab-status").Style(
-		style.Height(24),
-		style.Padding(0, 10),
+	ui.Row().Key("tab-status").Label("Status bar").Style(
+		widgets.StatusBarStyle,
 		style.Gap(10),
-		style.Align(style.Center),
 		style.Overflow(style.Clip),
 		style.Background(widgets.SidebarColor()),
-		style.BorderColor(style.Palette.Border),
-		style.BorderWidth(1, 0, 0, 0),
 	).Children(func() {
 		a.connectionStatus(tab, groups)
 	})
@@ -128,7 +124,7 @@ func (a *App) statusOf(tab widgets.Tab, groups []connPlaces) {
 func (a *App) connectionStatus(tab widgets.Tab, groups []connPlaces) {
 	switch len(groups) {
 	case 0:
-		ui.Text("No connection").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+		ui.Text("No connection").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		ui.Spacer()
 		return
 	case 1:
@@ -141,7 +137,7 @@ func (a *App) connectionStatus(tab widgets.Tab, groups []connPlaces) {
 	cn := g.conn
 	a.connBadge(cn)
 	if w := g.where(); w != "" {
-		ui.Text("· "+w).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
+		ui.Text("· "+w).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 	}
 	statusText := func() string {
 		a.TrackConn(cn)
@@ -167,16 +163,16 @@ func (a *App) connectionStatus(tab widgets.Tab, groups []connPlaces) {
 	}
 	ui.Show(func() bool { return statusText() != "" }, func() {
 		// The first to give way as the group narrows.
-		ui.Text(statusText).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).ContentTransition(ui.ContentTransition{})
+		ui.Text(statusText).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).ContentTransition(ui.ContentTransition{})
 	})
 	ui.Show(func() bool { a.TrackConn(cn); return cn.Config.ReadOnly }, func() {
-		ui.Row().Style(style.Gap(4)).Children(func() {
+		ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
 			ui.Icon(widgets.IconLock).Style(style.FontSize(widgets.IconSmall))
-			ui.Text("read-only").Style(style.FontSize(widgets.TextSmall))
+			ui.Text("read-only").Style(widgets.FontSize(widgets.TextSmall))
 		})
 	})
 	ui.Show(func() bool { a.TrackConn(cn); return cn.Config.SSH.Enabled }, func() {
-		ui.Text(func() string { a.TrackConn(cn); return "SSH " + cn.Config.SSH.Host }).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+		ui.Text(func() string { a.TrackConn(cn); return "SSH " + cn.Config.SSH.Host }).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 	})
 	ui.Spacer()
 	// After the spacer, Cancel moves nothing as it comes and goes.
@@ -200,9 +196,9 @@ func (a *App) connectionStatus(tab widgets.Tab, groups []connPlaces) {
 		ui.DynamicOn(txState, func(st db.TxState) {
 			switch st {
 			case db.TxOpen:
-				widgets.Appear(ui.Text("● transaction open").Key("transaction-state").Style(style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Warning)).ContentTransition(ui.ContentTransition{}))
+				widgets.Appear(ui.Text("● transaction open").Key("transaction-state").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Warning)).ContentTransition(ui.ContentTransition{}))
 			case db.TxFailed:
-				widgets.Appear(ui.Text("● transaction failed").Key("transaction-state").Style(style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Danger)).ContentTransition(ui.ContentTransition{}))
+				widgets.Appear(ui.Text("● transaction failed").Key("transaction-state").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Danger)).ContentTransition(ui.ContentTransition{}))
 			}
 		})
 	}
@@ -221,7 +217,7 @@ func (a *App) connectionStatus(tab widgets.Tab, groups []connPlaces) {
 			}
 			return ""
 		}
-		ui.Text(commitText).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor())).Tooltip(commitTip)
+		ui.Text(commitText).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor())).Tooltip(commitTip)
 	}
 }
 
@@ -261,7 +257,7 @@ func (a *App) connChips(tab widgets.Tab, groups []connPlaces) {
 				})
 				a.connName(g.conn)
 				if w := g.where(); w != "" {
-					ui.Text("· "+w).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
+					ui.Text("· "+w).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 				}
 			})
 		})
@@ -269,14 +265,20 @@ func (a *App) connChips(tab widgets.Tab, groups []connPlaces) {
 	}
 	if rest := groups[len(shown):]; len(rest) > 0 {
 		label := fmt.Sprintf("+%d more", len(rest))
-		more := ui.ButtonBase().Style(style.Padding(1, 6), style.Radius(widgets.RadiusSmall)).Label(label).Tooltip(func() string {
+		more := ui.ButtonBase().Style(
+			style.Padding(1, 6),
+			style.Radius(widgets.RadiusSmall),
+			style.Dynamic(func() style.Attr {
+				return style.Hover(style.Background(widgets.PaletteFor(c).Hover))
+			}),
+		).Label(label).Tooltip(func() string {
 			for _, g := range rest {
 				a.TrackConn(g.conn)
 			}
 			return placesTooltip(rest)
 		})
 		more.Children(func() {
-			ui.Text(label).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			ui.Text(label).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		})
 		more.Menu(func(m *ui.Menu) {
 			for _, g := range rest {
@@ -328,20 +330,7 @@ func (a *App) connBadge(cn *connection.Conn) {
 
 // envBadge names a connection's environment in its color.
 func (a *App) envBadge(cn *connection.Conn) {
-	ui.Row().Style(
-		style.Gap(5),
-		style.Padding(1, 8),
-		style.Radius(widgets.RadiusSmall),
-		style.Background(func() style.Color {
-			a.TrackConn(cn)
-			return widgets.LabelFill(widgets.EnvironmentColor(cn.Config.Env))
-		}),
-	).Children(func() {
-		ui.Text(func() string {
-			a.TrackConn(cn)
-			return cn.Config.Env.Label()
-		}).Style(style.FontSize(widgets.TextMeta), style.FontWeight(style.Bold), style.TextColor(style.RGB(255, 255, 255)))
-	})
+	widgets.EnvBadge(host.ConnConfig(a, cn), widgets.EnvBadgeFull)
 }
 
 // connName is a connection's name as the status bar shows it.
@@ -349,5 +338,5 @@ func (a *App) connName(cn *connection.Conn) {
 	ui.Text(func() string {
 		a.TrackConn(cn)
 		return cn.Config.Name
-	}).Style(style.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
+	}).Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
 }

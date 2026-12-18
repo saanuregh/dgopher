@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/query"
@@ -68,6 +69,80 @@ func TestWritingDialogsShowEnvBand(t *testing.T) {
 	testutil.WaitFor(t, tt, "the Copy Tables target band", func() bool { return showsText(tt, band) })
 	testutil.Snapshot(t, tt, "copy-tables-env-band")
 	closeAll()
+
+	// Row Compare dialog shows reactive EnvBand once a target connection is chosen.
+	a.openRowCompare(dev, "", db.Object{Schema: "main", Name: "items", Kind: db.KindTable})
+	tt.Frame()
+	tt.Frame()
+	if showsText(tt, band) {
+		t.Fatalf("row compare showed Production band before target was chosen: %q", tt.Texts())
+	}
+	a.dialogSlots.rowCompare.Peek().target.label.Set(targetLabel(cn))
+	testutil.WaitFor(t, tt, "the Row Compare target band", func() bool { return showsText(tt, band) })
+	a.dialogSlots.rowCompare.Clear()
+	tt.Frame()
+
+	// Idle transaction rollback dialog shows EnvBand for its connection.
+	qProd := query.New(a, cn, "", "tx-tab", "BEGIN;")
+	a.idleWarn.Set(&idleWarning{
+		open:     ui.NewSignal(true),
+		tab:      qProd,
+		deadline: a.Now().Add(30 * time.Second),
+	})
+	testutil.WaitFor(t, tt, "the idle tx EnvBand", func() bool { return showsText(tt, band) })
+	a.idleWarn.Clear()
+	tt.Frame()
+
+	// Pending Transactions commit confirmation shows EnvBand for its target connection.
+	pt := newPendingTxTab(a)
+	a.AddTab(pt)
+	pt.ask.Set(&pendingCommitAsk{
+		open: ui.NewSignal(true),
+		rows: []*pendingRow{{h: qProd}},
+	})
+	testutil.WaitFor(t, tt, "the pending tx commit EnvBand", func() bool { return showsText(tt, band) })
+	pt.ask.Set(nil)
+	a.closeTabOf(pt)
+	tt.Frame()
+
+	// Users & Roles account form shows EnvBand for its connection.
+	ut := newUsersTab(a, cn)
+	a.AddTab(ut)
+	ut.openForm(formNewUser)
+	testutil.WaitFor(t, tt, "the users form EnvBand", func() bool { return showsText(tt, band) })
+	ut.form.Set(nil)
+	a.closeTabOf(ut)
+	tt.Frame()
+}
+
+type placedTestTab struct {
+	places []connection.Place
+}
+
+func (*placedTestTab) Title() string                { return "Multi" }
+func (*placedTestTab) Connection() *connection.Conn { return nil }
+func (*placedTestTab) CloseReason() string          { return "" }
+func (*placedTestTab) Close()                       {}
+func (*placedTestTab) View()                        { ui.Text("multi-placed") }
+func (t *placedTestTab) Places() []connection.Place { return t.places }
+
+// A Placed tab without a single Connection() shows the highest-risk EnvStripe
+// across its places when any place is Staging or Production.
+func TestWorkspaceTopEnvBarMultiPlacedHighestRisk(t *testing.T) {
+	t.Parallel()
+	a := newTestApp(t)
+	dev := addConn(a, db.Config{ID: "dev", Name: "dev", Engine: db.SQLite, Database: ":memory:", Env: db.Development})
+	prod := addConn(a, db.Config{ID: "prod", Name: "prod", Engine: db.SQLite, Database: ":memory:", Env: db.Production})
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
+	a.AddTab(&placedTestTab{places: []connection.Place{{Conn: dev}, {Conn: prod}}})
+	tt.Frame()
+	img := tt.Image()
+	maxX := min(1100, img.Bounds().Max.X-20)
+	got := countBandPixels(img, widgets.EnvironmentColor(db.Production), 400, maxX, 34, 46)
+	wantPixels := (maxX - 400) * 2
+	if got < wantPixels {
+		t.Fatalf("multi-placed dev+prod tab expected >=%d Production stripe pixels, got %d", wantPixels, got)
+	}
 }
 
 func countBandPixels(img image.Image, want style.Color, minX, maxX, minY, maxY int) int {

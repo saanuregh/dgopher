@@ -250,7 +250,7 @@ func runAfterHop(f *connForm, cfg *db.Config) {
 		h.more = "not run: the connection is still open"
 	}
 	ui.Column().Style(style.Margin(2, 0, 0, 0), style.Padding(widgets.PadToolbarX, 0), style.Gap(6), style.BorderStyle(style.Dashed), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
-		ui.Text("After disconnecting").Style(style.FontSize(widgets.TextMeta), style.FontWeight(700), style.TextColor(widgets.MutedColor()))
+		ui.Text("After disconnecting").Style(widgets.FontSize(widgets.TextMeta), style.FontWeight(700), style.TextColor(widgets.MutedColor()))
 		var below func()
 		if shown.state == hopFailed && f.testAfterErr != nil {
 			below = func() { failureBlock(f, f.testAfterErr, failureHint(f.testAfterErr)) }
@@ -316,21 +316,22 @@ func hopView[C style.ColorValue](h routeHop, shown hopShown, mark string, markCo
 	if shown.took > 0 {
 		took = hopDuration(shown.took)
 	}
+	th := ui.Untrack(c.Theme)
 	if took != "" {
 		// The time, and the gaps on both sides of the spacer before it.
-		w := c.ShapeText(took, style.FontSize(widgets.TextMeta), 0).Width
+		w := c.ShapeText(took, style.FontSize(widgets.FontIn(th, widgets.TextMeta)), 0).Width
 		room -= w + 12
 	}
-	titleW := c.ShapeText(h.title, style.Of(style.FontSize(widgets.TextBody), style.FontWeight(600)), 0).Width
-	markW := c.ShapeText(mark, style.FontSize(widgets.TextMeta), 0).Width
-	markBeside := mark == "" || titleW+6+widgets.TextMeta+3+markW <= room
+	titleW := c.ShapeText(h.title, style.Of(style.FontSize(widgets.FontIn(th, widgets.TextBody)), style.FontWeight(600)), 0).Width
+	markW := c.ShapeText(mark, style.FontSize(widgets.FontIn(th, widgets.TextMeta)), 0).Width
+	markBeside := mark == "" || titleW+6+widgets.IconSmall+3+markW <= room
 	tlsMark := func() {
 		if mark == "" {
 			return
 		}
 		ui.Row().Style(style.Gap(3), style.Align(style.Center), style.NoShrink(true)).Children(func() {
-			ui.Icon(widgets.IconLock).Style(style.FontSize(widgets.TextMeta), style.TextColor(markColor))
-			ui.Text(mark).Style(style.FontSize(widgets.TextMeta), style.TextColor(markColor), style.SingleLine(true))
+			ui.Icon(widgets.IconLock).Style(style.FontSize(widgets.IconSmall), style.TextColor(markColor))
+			ui.Text(mark).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(markColor), style.SingleLine(true))
 		})
 	}
 	row := ui.Row().Style(style.Gap(10), style.Align(style.Stretch)).Label(h.title + ": " + hopWords[shown.state])
@@ -343,14 +344,19 @@ func hopView[C style.ColorValue](h routeHop, shown hopShown, mark string, markCo
 			switch shown.state {
 			case hopPassed:
 				circle.Style(style.Background(style.Palette.Success)).Children(func() {
-					ui.Icon(widgets.IconCheck).Style(style.FontSize(widgets.IconSmall), style.TextColor(style.RGB(255, 255, 255)))
+					ui.Icon(widgets.IconCheck).Style(style.FontSize(widgets.IconSmall), style.TextColor(func() style.Color {
+						th := c.Theme()
+						return widgets.LabelInk(th.Background, th.Success)
+					}))
 				})
 			case hopFailed:
 				circle.Style(style.Background(style.Palette.Danger)).Children(func() {
-					ui.Text("!").Style(style.FontSize(widgets.TextSmall), style.FontWeight(style.Bold), style.TextColor(func() style.Color { return widgets.OnDanger(c.Theme()) }))
+					ui.Text("!").Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(style.Bold), style.TextColor(func() style.Color { return widgets.OnDanger(c.Theme()) }))
 				})
 			case hopRunning:
-				circle.Children(func() { ui.Spinner().Style(style.FontSize(widgets.TextTitle), style.TextColor(style.Palette.Accent)) })
+				circle.Children(func() {
+					widgets.Spinner("Testing "+h.title, widgets.IconLarge).Style(style.TextColor(style.Palette.Accent))
+				})
 			default:
 				circle.Style(style.BorderWidth(1.5), style.BorderColor(func() style.Color {
 					t := c.Theme()
@@ -367,13 +373,13 @@ func hopView[C style.ColorValue](h routeHop, shown hopShown, mark string, markCo
 		})
 		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2), style.Padding(1, 0, 1, 0)).Children(func() {
 			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
-				ui.Text(h.title).Style(style.FontSize(widgets.TextBody), style.FontWeight(600), style.Shrink(1))
+				ui.Text(h.title).Style(widgets.FontSize(widgets.TextBody), style.FontWeight(600), style.Shrink(1))
 				if markBeside {
 					tlsMark()
 				}
 				ui.Spacer()
 				if took != "" {
-					ui.Text(took).Style(style.FontSize(widgets.TextMeta), style.FontFeatures("tnum"), style.TextColor(widgets.MutedColor()), style.NoShrink(true))
+					ui.Text(took).Style(widgets.FontSize(widgets.TextMeta), style.FontFeatures("tnum"), style.TextColor(widgets.MutedColor()), style.NoShrink(true))
 				}
 			})
 			// A hop listing its facts, as an agreement's, has no detail: its
@@ -384,7 +390,7 @@ func hopView[C style.ColorValue](h routeHop, shown hopShown, mark string, markCo
 						tlsMark()
 					}
 					if h.detail != "" {
-						d := ui.Text(h.detail).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Tooltip(cmp.Or(h.tip, h.detail))
+						d := ui.Text(h.detail).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Tooltip(cmp.Or(h.tip, h.detail))
 						if h.mono {
 							d.Style(style.Font(widgets.MonoFont))
 						}
@@ -392,7 +398,7 @@ func hopView[C style.ColorValue](h routeHop, shown hopShown, mark string, markCo
 				})
 			}
 			if h.more != "" {
-				ui.Text(h.more).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Tooltip(h.more)
+				ui.Text(h.more).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).TooltipTruncated()
 			}
 			if below != nil {
 				below()

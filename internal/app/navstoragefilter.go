@@ -153,5 +153,5 @@ func (a *App) matchesNoteRow(n navNode) {
 	} else {
 		ui.Icon(widgets.IconSearch).Style(s.TextColor(widgets.MutedColor()), s.FontSize(widgets.IconSmall))
 	}
-	ui.Text(n.name).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true)).Tooltip(tip)
+	ui.Text(n.name).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true)).Tooltip(tip)
 }

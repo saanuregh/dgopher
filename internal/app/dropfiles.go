@@ -165,7 +165,7 @@ func (a *App) dropZone(root ui.Element) {
 				// Each part passes the pointer too: a drop on one goes to
 				// the window, not to the overlay.
 				ui.Icon(widgets.IconDownload).Style(s.FontSize(widgets.IconDisplay), s.TextColor(s.Palette.Accent)).PassThrough(true)
-				ui.Text("Drop to open").Style(s.FontSize(widgets.TextTitle), s.FontWeight(s.Bold)).PassThrough(true)
+				ui.Text("Drop to open").Style(widgets.FontSize(widgets.TextTitle), s.FontWeight(s.Bold)).PassThrough(true)
 				ui.Text("SQLite or DuckDB databases, .sql scripts, CSV, Parquet or JSON files to query, Excel or XML files to import").Style(s.TextColor(widgets.MutedColor())).PassThrough(true)
 			})
 		})

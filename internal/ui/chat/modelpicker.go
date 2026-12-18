@@ -147,16 +147,16 @@ func (t *Chat) modelPickerView(button ui.Element) {
 			ui.Column().Style(s.Gap(1)).Children(func() {
 				ui.For(entries, func(e pickEntry) string { return e.id }, func(e pickEntry) {
 					if e.header != "" {
-						ui.Text(e.header).Style(s.FontSize(widgets.TextMeta), s.FontWeight(s.Bold), s.TextColor(widgets.MutedColor()), s.Padding(8, 8, 2, 8))
+						ui.Text(e.header).Style(widgets.FontSize(widgets.TextMeta), s.FontWeight(s.Bold), s.TextColor(widgets.MutedColor()), s.Padding(8, 8, 2, 8))
 					}
 					t.pickRow(e, entries)
 				})
 				ui.Show(func() bool { return t.listed().loading }, func() {
-					ui.Text("Listing the models…").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(6, 8))
+					ui.Text("Listing the models…").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(6, 8))
 				})
 				ui.Show(func() bool { l := t.listed(); return !l.loading && l.err != "" }, func() {
-					ui.Text(func() string { return "Not listed: " + widgets.OneLine(t.listed().err, 120) }).
-						Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Danger), s.Padding(6, 8)).
+					widgets.FormError(func() string { return "Not listed: " + widgets.OneLine(t.listed().err, 120) }).
+						Style(s.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceSM))).
 						Tooltip(func() string { return t.listed().err })
 					ui.Button("Try Again").OnClick(func() {
 						forgetModels(t.provider.Peek())
@@ -164,7 +164,7 @@ func (t *Chat) modelPickerView(button ui.Element) {
 					})
 				})
 				ui.Show(func() bool { l := t.listed(); return !l.loading && l.err == "" && len(entries.Get()) == 0 }, func() {
-					ui.Text("No model matches.").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(6, 8))
+					ui.Text("No model matches.").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(6, 8))
 				})
 			})
 		})
@@ -189,9 +189,9 @@ func (t *Chat) pickRow(e pickEntry, entries *ui.Memo[[]pickEntry]) {
 	row.Children(func() {
 		ui.Row().Style(s.Gap(8), s.Grow(1), s.Align(s.Center)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
-				ui.Text(e.label).Style(s.FontSize(widgets.TextBody), s.SingleLine(true))
+				ui.Text(e.label).Style(widgets.FontSize(widgets.TextBody), s.SingleLine(true))
 				if e.detail != "" && e.detail != e.label {
-					ui.Text(e.detail).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
+					ui.Text(e.detail).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
 				}
 			})
 			ui.Show(func() bool { return e.id == t.modelID.Get() }, func() {

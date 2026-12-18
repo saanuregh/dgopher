@@ -106,7 +106,7 @@ func ShortDuration(d time.Duration) string {
 // EventTime is when an event of a live list happened, to the
 // millisecond, as a log's lines show it.
 func EventTime(t time.Time) ui.Element {
-	return ui.Text(t.Format("15:04:05.000")).Style(style.Font(MonoFont), style.FontSize(TextMeta), style.TextColor(MutedColor()))
+	return ui.Text(t.Format("15:04:05.000")).Style(style.Font(MonoFont), FontSize(TextMeta), style.TextColor(MutedColor()))
 }
 
 // Clock writes how long something has run as a clock does, in minutes and

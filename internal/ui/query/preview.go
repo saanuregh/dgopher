@@ -249,7 +249,7 @@ func (q *Tab) previewNotice(res *result) {
 				done = "would be deleted"
 			}
 			ui.Text(" of " + p.table + " " + done + ". Nothing has run.")
-		}).Style(style.FontSize(widgets.TextBody), style.Grow(1), style.Shrink(1))
+		}).Style(widgets.FontSize(widgets.TextBody), style.Grow(1), style.Shrink(1))
 		widgets.OnClickTip(ui.Button("Cancel").Label("Close Preview"), "Close the preview: nothing runs", q.busyWhy, func() {
 			q.closeResult(res)
 		})

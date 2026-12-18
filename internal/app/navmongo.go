@@ -242,7 +242,7 @@ func (a *App) docIndex(cn *connection.Conn, n navNode) (db.DocIndex, bool) {
 // index.
 func (a *App) navDocRow(row ui.Element, cn *connection.Conn, n navNode, r ui.TreeRow) {
 	meta := func(s string, extra ...style.Attr) ui.Element {
-		attrs := append([]style.Attr{style.FontSize(widgets.TextMeta), style.FontFeatures("tnum"), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)}, extra...)
+		attrs := append([]style.Attr{widgets.FontSize(widgets.TextMeta), style.FontFeatures("tnum"), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)}, extra...)
 		return ui.Text(s).Style(attrs...)
 	}
 	switch n.kind {
@@ -275,7 +275,7 @@ func (a *App) navDocRow(row ui.Element, cn *connection.Conn, n navNode, r ui.Tre
 			a.nav.docsVer.Get()
 			a.nav.needleSig.Get()
 			return a.navCount(n, countDocColls(a.docCatalogOf(cn).colls[n.database], n.folder))
-		}).Style(style.FontSize(widgets.TextMeta), style.FontFeatures("tnum"), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
+		}).Style(widgets.FontSize(widgets.TextMeta), style.FontFeatures("tnum"), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
 	case nodeDocCollection:
 		coll, _ := a.docCollection(cn, n)
 		ic, note := widgets.IconTable, ""

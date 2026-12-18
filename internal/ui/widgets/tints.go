@@ -44,13 +44,24 @@ func NoticeInk(tone s.Color) func() s.Color {
 	}
 }
 
+func noticeIcon(tone s.Color) *ui.SVG {
+	switch tone {
+	case s.Palette.Success:
+		return IconCheck
+	case s.Palette.Accent:
+		return IconInfo
+	default:
+		return IconAlert
+	}
+}
+
 // NoticeBar is a bar across a view that says something of it, as that a
-// file changed on disk or a transaction failed: an alert in tone, then
+// file changed on disk or a transaction failed: a tone-matched icon, then
 // what fn builds, its text and its buttons, on a tint of tone. Every such
 // bar is this one, as tall and as strong wherever it shows.
 func NoticeBar(tone s.Color, fn func()) ui.Element {
 	return ui.Row().Style(s.Padding(PadBarY, PadBarX), s.Gap(10), s.Align(s.Center), s.NoShrink(true), s.Background(TintNotice(tone))).Children(func() {
-		ui.Icon(IconAlert).Style(s.TextColor(NoticeInk(tone)), s.FontSize(IconMedium), s.NoShrink(true))
+		ui.Icon(noticeIcon(tone)).Style(s.TextColor(NoticeInk(tone)), s.FontSize(IconMedium), s.NoShrink(true))
 		fn()
 	})
 }

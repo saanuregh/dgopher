@@ -328,7 +328,7 @@ func filterPromptView(a Host, f *filterPrompt) {
 		ui.Column().Style(style.Gap(10)).Children(func() {
 			widgets.DialogTitle("Filter: " + f.label)
 			ui.TextInput(f.value).OnSubmit(submit).AutoFocus().Style(style.Font(widgets.MonoFont)).Label("Value")
-			ui.Text("A number when it reads as one, else text.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			ui.Text("A number when it reads as one, else text.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			widgets.DialogFooter(f.open, "Filter", submit)
 		})
 	})
@@ -423,10 +423,11 @@ func (g *Grid) filterMark(src *Source, col int) {
 // filter, and the button that clears it: the one that hides rows here
 // first, as the nearer cause.
 func (g *Grid) emptyView(a Host) {
+	c := ui.Current()
 	top := func() float32 {
 		g.editVer.Get()
 		a.TrackSettings()
-		return widgets.RowHeight(a.Settings().GridFontSize()) + 28
+		return widgets.RowHeight(widgets.ScaleDIP(c.Theme(), a.Settings().GridFontSize())) + 28
 	}
 	ui.Column().Key("no-rows").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(top), style.Gap(8), style.Align(style.Center)).Children(func() {
 		ui.Dynamic(func() {

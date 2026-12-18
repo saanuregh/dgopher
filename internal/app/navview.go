@@ -423,19 +423,26 @@ func (a *App) navSplit(files, tree func()) {
 		ui.Column().Style(s.Height(a.nav.above.Get), s.NoShrink(true), s.MinHeight(0)).Children(files)
 		var dragStartY, dragStartH float32
 		dragging := ui.NewSignal(false)
+		hovered := ui.NewSignal(false)
 		div := ui.Box().Role(ui.RoleSeparator).Label("Divider").Style(
-			s.Height(1),
+			s.Height(7),
+			s.Margin(-3, 0),
 			s.Width(s.Fill),
 			s.NoShrink(true),
 			s.Cursor(s.CursorResizeNS),
-			s.Background(func() s.Color {
-				if dragging.Get() {
-					return s.Palette.Accent
-				}
-				return s.Palette.Border
-			}),
-			s.Hover(s.Background(s.Palette.Accent)),
-		)
+		).OnHover(hovered.Set)
+		ui.Effect(func() {
+			dragging.Get()
+			hovered.Get()
+			div.Repaint()
+		})
+		div.Draw(func(p *ui.Painter, r ui.Rect) {
+			col := p.Theme().Border
+			if dragging.Peek() || hovered.Peek() {
+				col = p.Theme().Accent
+			}
+			p.Fill(ui.Rect{X: r.X, Y: r.Y + (r.H-1)/2, W: r.W, H: 1}, col, 0)
+		})
 		div.OnPointer(func(ev ui.PointerEvent) {
 			if ev.Button != 0 {
 				return

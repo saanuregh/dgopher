@@ -136,12 +136,12 @@ func (r *Tab) helpView() {
 		// starting so; before, the commands it may be.
 		if d, ok := db.DocFor(docs, args); ok && (len(args) > 1 || strings.HasSuffix(line, " ") || len(db.CompleteCommand(docs, args[0])) == 1) {
 			ui.Column().Style(s.Padding(4, 12), s.Gap(1)).Children(func() {
-				ui.Text(d.Name+" "+d.Syntax).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.SingleLine(true))
+				ui.Text(d.Name+" "+d.Syntax).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.SingleLine(true))
 				summary := d.Summary
 				if d.Since != "" {
 					summary += " Since " + d.Since + "."
 				}
-				ui.Text(summary).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
+				ui.Text(summary).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
 			})
 			return
 		}
@@ -154,7 +154,7 @@ func (r *Tab) helpView() {
 			if len(names) > 12 {
 				shown += fmt.Sprintf("  … %d more", len(names)-12)
 			}
-			ui.Text(shown+"   Tab completes").Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Padding(4, 12), s.SingleLine(true))
+			ui.Text(shown+"   Tab completes").Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Padding(4, 12), s.SingleLine(true))
 		}
 	})
 }
@@ -168,12 +168,12 @@ func (r *Tab) consoleActions() {
 		}
 		ui.Text(func() string {
 			return fmt.Sprintf("%s: %d of %d", filepath.Base(f.path), f.done.Get(), f.total)
-		}).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
-		widgets.Appear(ui.Link("Stop", "").Key("file-stop").Style(s.FontSize(widgets.TextSmall))).OnClick(func() {
+		}).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+		widgets.Appear(ui.Link("Stop", "").Key("file-stop").Style(widgets.FontSize(widgets.TextSmall))).OnClick(func() {
 			f.cancel()
 		})
 	})
-	ui.Link("Clear", "").Style(s.FontSize(widgets.TextSmall)).OnClick(func() {
+	ui.Link("Clear", "").Style(widgets.FontSize(widgets.TextSmall)).OnClick(func() {
 		r.consoleLog.Set(nil)
 	})
 }
@@ -183,7 +183,7 @@ func (r *Tab) consoleView() {
 	r.loadDocs()
 	ui.Column().Style(s.Grow(1)).Children(func() {
 		ui.List(r.consoleLog, func(l consoleLine) uint64 { return l.id }, func(l consoleLine, _ ui.ListRow) {
-			txt := ui.Text(l.text).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.Padding(1, 12)).Selectable()
+			txt := ui.Text(l.text).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.Padding(1, 12)).Selectable()
 			switch {
 			case l.input:
 				txt.Style(s.TextColor(s.Palette.Accent), s.FontWeight(s.Bold))
@@ -194,10 +194,13 @@ func (r *Tab) consoleView() {
 		// In a box of its own, always built: the input after it keeps its
 		// place, and with it the focus, as help comes and goes.
 		ui.Column().Children(func() { r.helpView() })
-		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(6), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(6), s.Align(s.Center), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+			if r.a != nil && r.conn != nil {
+				widgets.RunsOn(host.ConnConfig(r.a, r.conn), "console")
+			}
 			ui.Text(">").Style(s.Font(widgets.MonoFont), s.TextColor(widgets.MutedColor()))
 			in := ui.TextInputBase(r.consoleIn).Placeholder("Type a command, e.g. GET user:1")
-			in.Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody), s.Grow(1)).Label("Command")
+			in.Style(s.Font(widgets.MonoFont), s.Grow(1)).Label("Command")
 			keymap.InterceptPending(in.Element)
 			ui.Watch(r.caretToEnd.Get, func(want, _ bool) {
 				if !want {

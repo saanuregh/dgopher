@@ -428,7 +428,7 @@ func (b *backupDialog) view(a *App) *ui.Signal[bool] {
 				}, func(label string) {
 					ui.Field(label, func() {
 						ui.Row().Style(s.Gap(6)).Children(func() {
-							ui.TextInput(b.path).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody), s.Grow(1)).Label(label).Disabled(b.running).AutoFocus()
+							ui.TextInput(b.path).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), s.Grow(1)).Label(label).Disabled(b.running).AutoFocus()
 							ui.Show(func() bool { return !isOnServer() }, func() {
 								widgets.OnClick(ui.Button("Choose…"), func() string {
 									return widgets.When(b.running.Get(), "The work is running")
@@ -446,12 +446,12 @@ func (b *backupDialog) view(a *App) *ui.Signal[bool] {
 					ui.Text(func() string {
 						b.linesVer.Get()
 						return strings.Join(b.lines, "\n")
-					}).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.Padding(8, 10)).Selectable()
+					}).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.Padding(8, 10)).Selectable()
 				})
 			})
 			ui.DynamicOn(b.err.Get, func(msg string) {
 				if msg != "" {
-					ui.Text(msg).Style(s.TextColor(s.Palette.Danger)).Selectable()
+					widgets.FormError(msg).Selectable()
 				}
 			})
 			ui.Row().Style(s.Gap(8)).Children(func() {

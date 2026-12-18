@@ -160,9 +160,9 @@ func (x *addToDashboard) view(a *App) *ui.Signal[bool] {
 					ui.Segmented(x.viewIdx, "Chart", "Table", "Value").Label("Shown as")
 				}).Description("A panel runs reads only, and on PostgreSQL and MySQL in a read-only transaction.")
 			})
-			ui.Text(widgets.OneLine(x.sql, 200)).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
+			ui.Text(widgets.OneLine(x.sql, 200)).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
 			ui.Show(func() bool { return x.err.Get() != "" }, func() {
-				ui.Text(x.err).Style(s.TextColor(s.Palette.Danger))
+				widgets.FormError(x.err)
 			})
 			ui.Row().Style(s.Gap(8)).Children(func() {
 				ui.Spacer()

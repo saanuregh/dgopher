@@ -632,3 +632,74 @@ func TestMongoDialogsDismissGuard(t *testing.T) {
 		t.Fatal("Discard did not close field edit dialog")
 	}
 }
+
+// CollectionTab shows compact EnvBadge only for Staging/Production, renders
+// EnvModal bands on Insert, Field Edit, and Save Statements dialogs, and
+// reacts live to TrackConn config changes.
+func TestMongoDialogsEnvModal(t *testing.T) {
+	h := testHost{dataviewtest.NewFakeHost(t)}
+	cfg := offlineConfig(t)
+	cfg.Name = "ProdMongo"
+	cfg.Env = db.Production
+	cn := h.AddConn(cfg)
+	ct := NewCollection(h, cn, "shop", "orders")
+	h.AddTab(ct)
+	tt := testutil.NewTester(t, h.View, 1360, 820)
+	ct.read = []bson.Raw{rawDoc(t, bson.D{{Key: "_id", Value: int32(1)}, {Key: "status", Value: "open"}})}
+	ct.readVer++
+	ct.loadErr = ""
+	ct.bump()
+	tt.Frame()
+
+	// Production toolbar shows compact PROD badge.
+	if !tt.HasExactText("PROD") {
+		t.Fatalf("Production collection toolbar missing compact PROD badge: %q", tt.Texts())
+	}
+
+	// 1. Field Edit modal shows EnvBand.
+	ct.openFieldEdit(0, "status")
+	tt.Frame()
+	if !tt.HasText("ProdMongo · Production") {
+		t.Fatalf("Field Edit modal missing EnvBand: %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	// 2. Insert modal shows EnvBand.
+	ct.openInsert(nil)
+	tt.Frame()
+	if !tt.HasText("ProdMongo · Production") {
+		t.Fatalf("Insert modal missing EnvBand: %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	// 3. Save Statements modal shows EnvBand.
+	ct.edits.edit(ct.read, 0, rawDoc(t, bson.D{{Key: "_id", Value: int32(1)}, {Key: "status", Value: "paid"}}))
+	ct.bump()
+	ct.openStatements()
+	tt.Frame()
+	if !tt.HasText("ProdMongo · Production") {
+		t.Fatalf("Save Statements modal missing EnvBand: %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	ct.Discard()
+	tt.Frame()
+
+	// Switching to Development hides the compact toolbar badge reactively.
+	cn.Config.Env = db.Development
+	cn.OnChange()
+	tt.Frame()
+	if tt.HasExactText("PROD") || tt.HasExactText("STAGING") || tt.HasExactText("DEV") {
+		t.Fatalf("Development collection toolbar showed compact env badge: %q", tt.Texts())
+	}
+
+	// Switching to ReadOnly updates the status bar reactively via TrackConn.
+	cn.Config.ReadOnly = true
+	cn.OnChange()
+	tt.Frame()
+	if !tt.HasText("ProdMongo is read-only. Edit the connection to allow writes.") {
+		t.Fatalf("read-only note missing after TrackConn update: %q", tt.Texts())
+	}
+}

@@ -146,7 +146,7 @@ func (nb *notebook) view() {
 				ui.Text(func() string {
 					keymap.Version()
 					return keymap.Hint("Run a cell and go on", keymap.RunCellAdvance)
-				}).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+				}).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 			})
 		})
 	})
@@ -199,7 +199,7 @@ func (nb *notebook) cellView(cl *cell) {
 				}
 				return ""
 			}
-			ui.Text(label).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor())).Tooltip(tip)
+			ui.Text(label).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor())).Tooltip(tip)
 			ui.Show(running, func() {
 				widgets.OnClick(widgets.IconButton(widgets.IconStop, "Stop the cell").Key("stop"), func() string {
 					q.trackRun()
@@ -296,6 +296,7 @@ func (nb *notebook) cellActions(cl *cell) {
 // sqlCell shows a SQL cell's editor, as tall as its lines, and its
 // results.
 func (nb *notebook) sqlCell(cl *cell) {
+	c := ui.Current()
 	q := nb.q
 	a := q.a
 	ed := cl.ed
@@ -303,7 +304,7 @@ func (nb *notebook) sqlCell(cl *cell) {
 		ed.State.Version()
 		a.TrackSettings()
 		q.trackEnv()
-		font := a.Settings().EditorFont
+		font := widgets.ScaleDIP(c.Theme(), a.Settings().EditorFont)
 		lines := strings.Count(ed.Text(), "\n") + 1
 		return float32(lines)*font*editor.LineHeight + 14
 	}
@@ -386,12 +387,12 @@ func (nb *notebook) cellResultsView(cl *cell) {
 					continue
 				}
 				ui.Text(verbLabel(r.verb)+" · "+affectedLabel(r.affected)+" · "+widgets.FormatDuration(r.elapsed)).
-					Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(4, 10))
+					Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(4, 10))
 			}
 			q.showResult(resultAt(results, idx), k.running && q.runReads, true, func() {
 				if n := len(messages); n > 0 && (messages[n-1].err || len(results) == 0) {
 					m := messages[n-1]
-					txt := ui.Text(m.text).Style(s.FontSize(widgets.TextSmall), s.Padding(4, 10))
+					txt := ui.Text(m.text).Style(widgets.FontSize(widgets.TextSmall), s.Padding(4, 10))
 					if m.err {
 						txt.Style(s.TextColor(s.Palette.Danger))
 					} else {
@@ -405,16 +406,17 @@ func (nb *notebook) cellResultsView(cl *cell) {
 
 // resultHeight is how tall a cell's rows show: as many as there are, up
 // to a screenful, under the viewer's bars.
-func (q *Tab) resultHeight(r *result) float32 {
+func (q *Tab) resultHeight(c *ui.Context, r *result) float32 {
 	q.a.TrackSettings()
 	q.trackEnv()
 	rows := len(r.view.Rows())
-	return float32(min(max(rows, 3), 12))*widgets.RowHeight(q.a.Settings().GridFontSize()) + dataview.BarsHeight
+	return float32(min(max(rows, 3), 12))*widgets.RowHeight(widgets.ScaleDIP(c.Theme(), q.a.Settings().GridFontSize())) + dataview.BarsHeight
 }
 
 // markdownCell shows a Markdown cell as it reads; focused and clicked, or
 // new, as text to edit.
 func (nb *notebook) markdownCell(cl *cell) {
+	c := ui.Current()
 	q := nb.q
 	a := q.a
 	done := func() {
@@ -425,12 +427,12 @@ func (nb *notebook) markdownCell(cl *cell) {
 	fontSize := func() float32 {
 		a.TrackSettings()
 		q.trackEnv()
-		return a.Settings().EditorFont
+		return widgets.ScaleDIP(c.Theme(), a.Settings().EditorFont)
 	}
 	areaHeight := func() float32 {
 		a.TrackSettings()
 		q.trackEnv()
-		font := a.Settings().EditorFont
+		font := widgets.ScaleDIP(c.Theme(), a.Settings().EditorFont)
 		lines := max(strings.Count(cl.mdSig.Get(), "\n")+1, 2)
 		return max(float32(lines)*font*editor.LineHeight+14, 48)
 	}
@@ -457,7 +459,7 @@ func (nb *notebook) markdownCell(cl *cell) {
 				}
 			})
 			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
-				ui.Text("Markdown").Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
+				ui.Text("Markdown").Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 				ui.Spacer()
 				ui.Button("Done").Tooltip("Show it as it reads").OnClick(done)
 			})
@@ -468,7 +470,7 @@ func (nb *notebook) markdownCell(cl *cell) {
 			ui.Column().Style(s.Grow(1), s.Align(s.Start)).Children(func() {
 				ui.DynamicOn(cl.mdSig.Get, func(md string) {
 					if strings.TrimSpace(md) == "" {
-						ui.Text("Empty Markdown cell: click to write").Style(s.TextColor(widgets.MutedColor()), s.FontSize(widgets.TextBody))
+						ui.Text("Empty Markdown cell: click to write").Style(s.TextColor(widgets.MutedColor()), widgets.FontSize(widgets.TextBody))
 						return
 					}
 					markdown.View(md, &markdown.Options{ShareSelection: true}).Style(s.Width(s.Fill)).PassThrough(true)

@@ -143,7 +143,7 @@ func (r *Tab) memoryActions() {
 	ui.Show(m.running, func() {
 		ui.Text(func() string {
 			return widgets.HumanCount(m.read.Get()) + " keys read"
-		}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+		}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 	}, func() {
 		ui.Segmented(m.limit, labels...).Label("Keys to read")
 	})
@@ -166,13 +166,13 @@ func (r *Tab) memoryView() {
 	m := &r.memory
 	m.ensure()
 	ui.Show(func() bool { return m.err.Get() != "" }, func() {
-		ui.Text(m.err).Style(style.TextColor(style.Palette.Danger), style.Padding(8, 12)).Selectable()
+		widgets.FormError(m.err).Style(style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD))).Selectable()
 	})
 	ui.DynamicOn(m.report.Get, func(rep *db.MemoryReport) {
 		if rep == nil {
 			ui.Show(func() bool { return !m.running.Get() }, func() {
 				ui.Text("Analyse reads each key's type, size and TTL, as SCAN finds them, and sums them: the largest keys, the namespaces before the key separator, and when keys expire.").
-					Style(style.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()), style.Padding(8, 12))
+					Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)))
 			})
 			return
 		}
@@ -195,10 +195,10 @@ func (r *Tab) memoryView() {
 				summary := fmt.Sprintf("%s of %s keys read, taking %s. %s expire: %s within an hour, %s within a day, %s within a week, %s later.",
 					widgets.HumanCount(rep.Keys), widgets.HumanCount(rep.Total), widgets.HumanBytes(rep.Memory), widgets.HumanCount(rep.Expiring),
 					widgets.HumanCount(w[0]), widgets.HumanCount(w[1]), widgets.HumanCount(w[2]), widgets.HumanCount(w[3]))
-				ui.Text(summary).Style(style.FontSize(widgets.TextBody))
+				ui.Text(summary).Style(widgets.FontSize(widgets.TextSmall))
 				ui.Row().Style(widgets.FlexFill, style.MinHeight(240), style.Gap(12), style.Align(style.Stretch)).Children(func() {
 					ui.Column().Style(style.Grow(2), style.Shrink(1), style.MinHeight(0), style.MinWidth(0), style.Gap(4)).Children(func() {
-						ui.Text("Largest keys").Style(style.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
+						ui.Text("Largest keys").Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
 						cols := []ui.TableColumn{{Title: "Key"}, {Title: "Type", Width: 60}, {Title: "Size", Width: 80, Align: style.End}, {Title: "TTL", Width: 90, Align: style.End}}
 						ui.Table(rep.Largest, func(k db.KeyStat) string { return k.Key }, cols, func(k db.KeyStat, col int) {
 							text := k.Key
@@ -213,7 +213,7 @@ func (r *Tab) memoryView() {
 									text = k.TTL.Round(time.Second).String()
 								}
 							}
-							ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.SingleLine(true))
+							ui.Text(text).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.SingleLine(true))
 						}).Select(m.row).Style(widgets.FlexFill).Label("Largest keys").OnChange(func() {
 							if k := m.row.Peek(); k != "" {
 								r.open(k)
@@ -221,10 +221,17 @@ func (r *Tab) memoryView() {
 						})
 					})
 					ui.Column().Style(widgets.FlexFill, style.Gap(4)).Children(func() {
-						ui.Text("Namespaces").Style(style.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
+						ui.Text("Namespaces").Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
 						cols := []ui.TableColumn{{Title: "Prefix"}, {Title: "Keys", Width: 70, Align: style.End}, {Title: "Size", Width: 80, Align: style.End}, {Title: "Share", Width: 60, Align: style.End}}
 						ui.Table(rep.Namespaces, func(ns db.NamespaceStat) string { return ns.Prefix }, cols, func(ns db.NamespaceStat, col int) {
-							text := ns.Prefix + r.conn.Config.Separator()
+							if col == 0 && ns.Prefix != "" && ns.Prefix != db.OtherNamespaces {
+								ui.Text(func() string {
+									r.a.TrackConn(r.conn)
+									return ns.Prefix + r.conn.Config.Separator()
+								}).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.SingleLine(true))
+								return
+							}
+							var text string
 							switch {
 							case col == 0 && ns.Prefix == "":
 								text = "(no separator)"
@@ -237,9 +244,9 @@ func (r *Tab) memoryView() {
 							case col == 3:
 								text = share(ns.Memory)
 							}
-							ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.SingleLine(true))
+							ui.Text(text).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.SingleLine(true))
 						}).Style(widgets.FlexFill, style.MinHeight(100)).Label("Namespaces")
-						ui.Text("Types").Style(style.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
+						ui.Text("Types").Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
 						cols = []ui.TableColumn{{Title: "Type"}, {Title: "Keys", Width: 70, Align: style.End}, {Title: "Size", Width: 80, Align: style.End}, {Title: "Share", Width: 60, Align: style.End}}
 						ui.Table(m.byType, func(t string) string { return t }, cols, func(typ string, col int) {
 							sum := rep.ByType[typ]
@@ -252,7 +259,7 @@ func (r *Tab) memoryView() {
 							case 3:
 								text = share(sum.Memory)
 							}
-							ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.SingleLine(true))
+							ui.Text(text).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.SingleLine(true))
 						}).Style(widgets.FlexFill, style.MinHeight(100)).Label("Types")
 					})
 				})

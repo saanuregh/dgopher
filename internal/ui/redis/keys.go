@@ -255,7 +255,8 @@ func (r *Tab) keysView(a Host) {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		var tree *ui.TreeElement[treeNode, treeNode]
 		ui.Column().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(6), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
-			ui.Row().Style(s.Gap(6)).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				widgets.EnvBadgeForSafety(host.ConnConfig(a, r.conn))
 				search := widgets.SearchBox(r.patternIn, "Pattern, e.g. user:*", 0)
 				search.OnSubmit(func() {
 					r.pattern = r.patternIn.Peek()
@@ -270,7 +271,7 @@ func (r *Tab) keysView(a Host) {
 					return search.Focused()
 				})
 				r.typeButton()
-				widgets.IconButton(widgets.IconRefresh, keymap.Hint("Refresh the keys", keymap.Refresh)).OnClick(func() {
+				widgets.IconButton(widgets.IconRefresh, "Refresh the keys").Tooltip(keymap.HintFn("Refresh the keys", keymap.Refresh)).OnClick(func() {
 					r.pattern = r.patternIn.Peek()
 					r.rescan()
 				})
@@ -278,7 +279,7 @@ func (r *Tab) keysView(a Host) {
 					r.newKey.Set(newNewKeyForm())
 				})
 				widgets.IconButton(widgets.IconMore, "More").Menu(func(m *ui.Menu) {
-					ro := widgets.When(r.conn.Config.ReadOnly, "The connection is read-only")
+					ro := widgets.When(r.isReadOnly(), "The connection is read-only")
 					widgets.MenuItem(m.Item("Delete Keys Matching…"), ro).OnClick(func() {
 						r.openBulk(bulkDelete)
 					})
@@ -295,7 +296,7 @@ func (r *Tab) keysView(a Host) {
 			})
 		})
 		ui.Show(func() bool { return r.scanErr.Get() != "" }, func() {
-			ui.Text(r.scanErr).Style(s.TextColor(s.Palette.Danger), s.Padding(8))
+			widgets.FormError(r.scanErr).Style(s.Padding(widgets.Pad(widgets.SpaceSM)))
 		})
 		widgets.ChosenRows(func() {
 			roots := func() []treeNode {
@@ -326,7 +327,7 @@ func (r *Tab) keysView(a Host) {
 							_ = a.TrackConn(r.conn)
 							r.buildTree()
 							return strconv.Itoa(r.countUnder(n.path))
-						}).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
+						}).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 						return
 					}
 					name := n.path
@@ -358,7 +359,7 @@ func (r *Tab) keysView(a Host) {
 		})
 		keymap.OnElementWhen(tree.Element, keymap.DeleteRows, func() bool {
 			sel := r.selected.Peek()
-			return !r.conn.Config.ReadOnly && sel != "" && r.treeSel.Peek() == keyNode(sel)
+			return !r.isReadOnly() && sel != "" && r.treeSel.Peek() == keyNode(sel)
 		}, func() {
 			r.askDelete(r.selected.Peek())
 		})
@@ -366,7 +367,7 @@ func (r *Tab) keysView(a Host) {
 		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(6), s.Align(s.Center), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
 			done := func() bool { return r.scanDone.Get() && !r.scanning.Get() }
 			ui.Show(done, func() {
-				widgets.Appear(ui.Text("Scan complete").Key("scan-complete").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor())))
+				widgets.Appear(ui.Text("Scan complete").Key("scan-complete").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor())))
 			}, func() {
 				// One button, so its label eases from Scan More to Scanning….
 				label := func() string {
@@ -387,7 +388,7 @@ func (r *Tab) keysView(a Host) {
 					return fmt.Sprintf("%d keys; total unknown: %s", len(r.keys), widgets.OneLine(errText, 80))
 				}
 				return fmt.Sprintf("%d of %d keys", len(r.keys), r.dbsize.Get())
-			}).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+			}).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 		})
 	})
 	ui.DynamicOn(r.newKey.Get, func(f *newKeyForm) {

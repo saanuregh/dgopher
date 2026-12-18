@@ -121,11 +121,11 @@ func (t *Chat) View() {
 func (t *Chat) header(askReset func(func())) {
 	widgets.Bar("AI Chat", func() {
 		t.fx.orbView(18, true)
-		ui.Text("AI Chat").Style(style.FontSize(widgets.TextBody), style.FontWeight(style.Bold), style.SingleLine(true))
+		ui.Text("AI Chat").Style(style.FontWeight(style.Bold), style.SingleLine(true))
 		ui.Spacer()
 		ui.Show(func() bool { return t.cost.Get() > 0 }, func() {
 			ui.Text(func() string { return fmt.Sprintf("$%.2f", t.cost.Get()) }).
-				Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor())).
+				Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor())).
 				Tooltip("What the replies cost so far, as the agent reports it")
 		})
 		newWhy := func() string {
@@ -159,7 +159,7 @@ func (t *Chat) pickers(askReset func(func())) {
 			style.Shrink(1), style.MinWidth(0),
 		).Label(label).Tooltip(tip).Children(func() {
 			ui.Text(func() string { return label() + " ▾" }).Style(
-				style.FontSize(widgets.TextMeta),
+				widgets.FontSize(widgets.TextMeta),
 				style.TextColor(widgets.MutedColor()),
 				style.SingleLine(true),
 			)
@@ -247,19 +247,18 @@ func (t *Chat) transcriptView(edCtx *ui.Memo[EditorContext], mdOpts *markdown.Op
 		t.rowView(r, mdOpts)
 	})
 	ui.For(t.notices, func(n notice) int64 { return n.id }, func(n notice) {
-		col := style.Palette.Warning
+		tone := widgets.CalloutWarning
 		if n.err {
-			col = style.Palette.Danger
+			tone = widgets.CalloutDanger
 		}
-		ui.Row().Style(style.Gap(8), style.Padding(6, 10), style.Radius(widgets.RadiusLarge), style.Background(widgets.TintNotice(col)), entering).Children(func() {
-			ui.Icon(widgets.IconAlert).Style(style.TextColor(col), style.FontSize(widgets.IconMedium))
-			ui.Text(n.text).Style(style.FontSize(widgets.TextBody), style.Grow(1), style.Shrink(1)).Selectable()
-		})
+		widgets.Callout(tone, func() {
+			ui.Text(n.text).Selectable()
+		}).Style(entering)
 	})
 	ui.Show(func() bool { return t.startErr.Get() != "" }, func() {
-		ui.Column().Style(style.Gap(8), style.Padding(10, 12), style.Radius(widgets.RadiusLarge), style.Background(widgets.TintNotice(style.Palette.Danger))).Children(func() {
+		widgets.Callout(widgets.CalloutDanger, func() {
 			ui.Text(t.startErr).Selectable()
-			ui.Row().Style(style.Gap(8)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				ui.Button("Try Again").OnClick(func() {
 					t.start()
 				})
@@ -295,7 +294,7 @@ func (t *Chat) transcriptView(edCtx *ui.Memo[EditorContext], mdOpts *markdown.Op
 func (t *Chat) status(text func() string) {
 	ui.Row().Style(style.Gap(8), style.Align(style.Center), entering).Children(func() {
 		t.fx.orbView(16, true)
-		shimmerText(&t.fx, text, 12.5)
+		shimmerText(&t.fx, text, widgets.TextBody)
 	})
 }
 
@@ -305,11 +304,11 @@ func (t *Chat) emptyView(edCtx *ui.Memo[EditorContext]) {
 	ui.Column().Style(style.Gap(14), style.Padding(24, 4)).Children(func() {
 		ui.Column().Style(style.Gap(6)).Children(func() {
 			t.fx.orbView(48, true).Style(style.Margin(0, 0, 6, 0))
-			ui.Text("Ask about this editor").Style(style.FontSize(widgets.TextTitle), style.FontWeight(style.Bold))
+			ui.Text("Ask about this editor").Style(widgets.FontSize(widgets.TextTitle), style.FontWeight(style.Bold))
 			ui.Text(func() string {
 				return "Each message carries the editor's connection, the statement at the caret or the selection, and the last error. " +
 					providerLabel(t.provider.Get()) + " reads the schema and runs only the reads you allow; it cannot change files or data."
-			}).Style(style.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()))
+			}).Style(style.TextColor(widgets.MutedColor()))
 		})
 		ui.Column().Style(style.Gap(6)).Children(func() {
 			suggest := func(icon *ui.SVG, label, prompt string, send bool, n int) {
@@ -329,7 +328,7 @@ func (t *Chat) emptyView(edCtx *ui.Memo[EditorContext]) {
 				b.Children(func() {
 					ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 						ui.Icon(icon).Style(style.FontSize(widgets.IconMedium), style.TextColor(style.Palette.Accent))
-						ui.Text(label).Style(style.FontSize(widgets.TextBody), style.SingleLine(true), style.Shrink(1))
+						ui.Text(label).Style(style.SingleLine(true), style.Shrink(1))
 					})
 				})
 				b.OnClick(func() {
@@ -369,7 +368,7 @@ func userBubble(text *ui.Signal[string]) {
 		ui.Show(func() bool { return parsed.Get()[1] != "" }, func() {
 			ui.Row().Style(style.Gap(4), style.Align(style.Center)).Tooltip("What the message carried of the editor").Children(func() {
 				ui.Icon(widgets.IconCode).Style(style.FontSize(widgets.IconSmall), style.TextColor(widgets.MutedColor()))
-				ui.Text(func() string { return parsed.Get()[1] }).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
+				ui.Text(func() string { return parsed.Get()[1] }).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 			})
 		})
 	})
@@ -396,13 +395,13 @@ func (t *Chat) rowView(r *transcriptRow, mdOpts *markdown.Options) {
 							return "Thinking ▾"
 						}
 						return "Thinking ▸"
-					}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+					}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 				})
 				b.OnClick(func() {
 					open.Set(!open.Peek())
 				})
 				ui.Show(open, func() {
-					ui.Text(r.text).Style(style.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor())).Selectable()
+					ui.Text(r.text).Style(style.TextColor(widgets.MutedColor())).Selectable()
 				})
 			})
 		})
@@ -411,7 +410,7 @@ func (t *Chat) rowView(r *transcriptRow, mdOpts *markdown.Options) {
 	case agent.ItemKindError:
 		ui.Text(r.text).Style(style.TextColor(style.Palette.Danger)).Selectable()
 	case agent.ItemKindCompaction:
-		ui.Text("The conversation was summarized to make room.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+		ui.Text("The conversation was summarized to make room.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 	}
 }
 
@@ -469,12 +468,12 @@ func (t *Chat) toolView(r *transcriptRow) {
 					ui.Icon(toolIcon(k)).Style(style.FontSize(widgets.IconSmall), style.TextColor(widgets.MutedColor()))
 				})
 				ui.Show(running, func() {
-					shimmerText(&t.fx, func() string { return toolName(call()) }, 12.5)
+					shimmerText(&t.fx, func() string { return toolName(call()) }, widgets.TextBody)
 				}, func() {
-					ui.Text(func() string { return toolName(call()) }).Style(style.FontSize(widgets.TextBody), style.FontWeight(style.Bold))
+					ui.Text(func() string { return toolName(call()) }).Style(style.FontWeight(style.Bold))
 				})
 				ui.Text(func() string { return toolSummary(call()) }).Style(
-					style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()),
+					widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()),
 					style.SingleLine(true), style.Shrink(1), style.Grow(1),
 				)
 				ui.DynamicOn(badge, func(b toolBadge) {
@@ -482,7 +481,7 @@ func (t *Chat) toolView(r *transcriptRow) {
 					case badgeRunning:
 						t.fx.orbView(12, true)
 					case badgeStopped:
-						ui.Text("stopped").Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
+						ui.Text("stopped").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 					case badgeFailed:
 						ui.Icon(widgets.IconX).Style(style.FontSize(widgets.IconSmall), style.TextColor(style.Palette.Danger))
 					case badgeWarn:
@@ -499,16 +498,16 @@ func (t *Chat) toolView(r *transcriptRow) {
 		ui.Show(open, func() {
 			ui.Column().Style(style.Gap(6), style.Padding(6, 10, 8, 10), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 				ui.Show(func() bool { in := call().Input; return len(in) > 0 && string(in) != "{}" }, func() {
-					ui.Text(func() string { return widgets.OneLine(string(call().Input), 2000) }).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextMeta)).Selectable()
+					ui.Text(func() string { return widgets.OneLine(string(call().Input), 2000) }).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall)).Selectable()
 				})
 				ui.For(func() []agent.FileChange { return call().Changes }, func(ch agent.FileChange) string { return string(ch.Kind) + "\x00" + ch.Path }, func(ch agent.FileChange) {
-					ui.Text(string(ch.Kind) + " " + ch.Path).Style(style.FontSize(widgets.TextSmall)).Selectable()
+					ui.Text(string(ch.Kind) + " " + ch.Path).Style(widgets.FontSize(widgets.TextSmall)).Selectable()
 					if ch.Diff != "" {
-						ui.Text(clip(ch.Diff)).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextMeta)).Selectable()
+						ui.Text(clip(ch.Diff)).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall)).Selectable()
 					}
 				})
 				ui.Show(func() bool { return call().Output != "" }, func() {
-					ui.Text(func() string { return clip(call().Output) }).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor())).Selectable()
+					ui.Text(func() string { return clip(call().Output) }).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor())).Selectable()
 				})
 			})
 		})
@@ -543,6 +542,7 @@ func (t *Chat) codeBlock(edCtx *ui.Memo[EditorContext], b *markdown.CodeBlockVie
 			ui.Show(func() bool { return t.conn() != nil }, func() {
 				smallButton(widgets.IconFile, "New Editor").Tooltip(func() string {
 					if cn := t.conn(); cn != nil {
+						t.a.TrackConn(cn)
 						return "A new editor on " + cn.Config.Name + " with this SQL"
 					}
 					return ""

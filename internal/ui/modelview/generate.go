@@ -123,22 +123,25 @@ func (t *Tab) generateView(f *generateForm) {
 			ui.Show(func() bool { return script.Get().notes }, func() {
 				ui.Text(func() string {
 					return "The script leaves out what " + script.Get().to.Label() + " cannot have of the model; its first lines say what."
-				}).Style(style.FontSize(widgets.TextSmall), style.TextColor(muted))
+				}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(muted))
 			})
 			widgets.ScrollPane(func() {
 				ui.Text(func() string {
 					return widgets.TextStart(script.Get().text, previewBytes)
-				}).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.Padding(widgets.Pad(widgets.SpaceSM))).Selectable()
+				}).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.Padding(widgets.Pad(widgets.SpaceSM))).Selectable()
 			}).Style(style.Background(widgets.EditorBgColor()), style.Radius(widgets.RadiusSmall))
 			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 				connsMemo := ui.NewMemoFunc(func() []*connection.Conn {
 					return t.conns(f.target())
 				}, slices.Equal)
 				namesMemo := ui.NewMemoFunc(func() []string {
-					return lists.Map(connsMemo.Get(), func(cn *connection.Conn) string { return cn.Config.Name })
+					return lists.Map(connsMemo.Get(), func(cn *connection.Conn) string {
+						t.h.TrackConn(cn)
+						return cn.Config.Name
+					})
 				}, slices.Equal)
 				ui.Show(func() bool { return len(connsMemo.Get()) > 0 }, func() {
-					ui.Text("Open in an editor of").Style(style.FontSize(widgets.TextBody), style.TextColor(muted))
+					ui.Text("Open in an editor of").Style(widgets.FontSize(widgets.TextBody), style.TextColor(muted))
 					ui.Select(f.conn, namesMemo).Label("Connection").Style(style.Width(200))
 				})
 				ui.Spacer()

@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -35,7 +36,7 @@ func newNewKeyForm() *newKeyForm {
 var newKeyTypes = []string{"string", "hash", "list", "set", "zset"}
 
 func (r *Tab) newKeyView(f *newKeyForm) {
-	widgets.Modal(f.open, widgets.DialogSmall, func() {
+	widgets.EnvModal(f.open, host.ConnConfig(r.a, r.conn), widgets.DialogSmall, func() {
 		ui.Column().Style(s.Gap(10)).Children(func() {
 			widgets.DialogTitle("New Key")
 			ui.Select(f.typ, newKeyTypes).Label("Type").OnChange(func() {
@@ -50,7 +51,7 @@ func (r *Tab) newKeyView(f *newKeyForm) {
 			})
 			ui.TextArea(f.value).Placeholder("Value").Lines(2, 8).Label("Value")
 			ui.Show(func() bool { return f.err.Get() != "" }, func() {
-				ui.Text(f.err).Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Danger))
+				widgets.FormError(f.err)
 			})
 			widgets.DialogFooter(f.open, "Create", func() {
 				key := f.key.Peek()

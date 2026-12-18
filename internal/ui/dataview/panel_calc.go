@@ -98,7 +98,7 @@ func (g *Grid) calcPanel(src *Source) {
 				line := func(k, v string) {
 					ui.Row().Style(style.Gap(8), style.Align(style.Baseline)).Children(func() {
 						ui.Text(k).Style(style.TextColor(widgets.MutedColor()), style.Width(110))
-						ui.Text(v).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody)).Selectable()
+						ui.Text(v).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody)).Selectable()
 					})
 				}
 				for _, st := range stats {
@@ -118,7 +118,7 @@ func (g *Grid) calcPanel(src *Source) {
 						line("Most frequent", fmt.Sprintf("%s (%d)", cellText(st.mode, 40), st.modeCount))
 					}
 				}
-				ui.Text("Choose cells with a click or a drag: ⇧ extends, ⌘ adds rows.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+				ui.Text("Choose cells with a click or a drag: ⇧ extends, ⌘ adds rows.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			})
 		})
 	})

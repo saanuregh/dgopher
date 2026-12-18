@@ -178,7 +178,7 @@ func TestLiveSettingsSyncOpenTabs(t *testing.T) {
 	tt.Frame()
 	prevMono := widgets.MonoFontPeek()
 	t.Cleanup(func() { widgets.SetMonoFont(prevMono) })
-	widgets.SetMonoFont("JetBrains Mono")
+	a.settings.EditorFontFamily = "JetBrains Mono"
 	a.notifySettingsChanged()
 	tt.Frame()
 	if got := q.Editor.State.Font.Family; got != "JetBrains Mono" {

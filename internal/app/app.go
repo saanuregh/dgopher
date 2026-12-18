@@ -317,16 +317,9 @@ func (a *App) SaveSettings() {
 // notifySettingsChanged updates reactive theme, hover-card, and tab readers
 // after a.settings changes live.
 func (a *App) notifySettingsChanged() {
+	widgets.SetMonoFont(a.settings.EditorFontFamily)
+	widgets.SetEditorFontSize(a.settings.EditorFont)
 	a.settingsVer.Set(a.settingsVer.Peek() + 1)
-	a.syncTabsSettings()
-}
-
-func (a *App) syncTabsSettings() {
-	for _, t := range a.everyTab() {
-		if s, ok := t.(interface{ SyncSettings() }); ok {
-			s.SyncSettings()
-		}
-	}
 }
 
 // markSettingsDirty schedules a debounced SaveSettings on the UI thread,

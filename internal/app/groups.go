@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"dgopher/internal/connection"
+	"dgopher/internal/db"
 	"dgopher/internal/keymap"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/panes"
@@ -61,6 +62,7 @@ func (a *App) groupView(w *window, g *panes.Group) {
 		ui.Show(w.several, func() {
 			bar := ui.Row().Style(
 				s.Height(func() float32 { return barHeightFor(c) }),
+				s.NoShrink(true),
 				s.Background(widgets.SidebarColor()),
 				s.BorderColor(s.Palette.Border),
 				s.BorderWidth(0, 0, 1, 0),
@@ -116,9 +118,7 @@ func (a *App) groupView(w *window, g *panes.Group) {
 					return
 				}
 				a.Post(func() { a.dropEmptyGroup(w, g) }) // as a restored group no tab came back to
-				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Text("No tabs in this group").Style(s.TextColor(widgets.MutedColor()))
-				})
+				widgets.EmptyState(nil, "No tabs in this group", "", nil)
 			})
 			ui.DynamicOn(g.Dropping.Get, func(t widgets.Tab) {
 				if t != nil {
@@ -155,7 +155,7 @@ func (a *App) dropZones(w *window, g *panes.Group, t widgets.Tab, setDropOver fu
 			a.Post(func() { then(d.tab) })
 		})
 		b.Children(func() {
-			ui.Text(label).Style(s.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Accent))
+			ui.Text(label).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Accent))
 		})
 	}
 	split := func(d panes.Direction) func(widgets.Tab) {
@@ -180,15 +180,11 @@ func (a *App) dropZones(w *window, g *panes.Group, t widgets.Tab, setDropOver fu
 func (a *App) pane(w *window, g *panes.Group, t widgets.Tab) {
 	// Keyed by a string: a pointer as the key loses the focus within.
 	ui.Column().Key(tabKey(t)).Style(s.Grow(1), s.Shrink(1), s.MinHeight(0)).Children(func() {
-		ui.DynamicOn(t.Connection, func(cn *connection.Conn) {
-			if cn != nil {
-				// The environment's color all along the top of the work: the
-				// first thing to see before typing into production.
-				ui.Box().Style(s.Width(s.Fill), s.Height(3), s.NoShrink(true), s.Background(func() s.Color {
-					a.TrackConn(cn)
-					return widgets.SafetyColor(&cn.Config)
-				}))
-			}
+		// The environment's color all along the top of the work: the
+		// first thing to see before typing into production.
+		stripeCfg := func() *db.Config { return a.tabStripeConfig(t) }
+		ui.Show(func() bool { return stripeCfg() != nil }, func() {
+			widgets.EnvStripe(stripeCfg)
 		})
 		ui.Show(w.several, func() {
 			ui.Box().Style(s.Width(s.Fill), s.Height(2), s.NoShrink(true), s.Background(func() s.Color {
@@ -201,6 +197,58 @@ func (a *App) pane(w *window, g *panes.Group, t widgets.Tab) {
 		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinHeight(0)).Children(func() { t.View() })
 		a.tabStatus(t)
 	})
+}
+
+// tabStripeConfig returns the connection config for t's top environment stripe,
+// tracking every contributing connection. For multi-connection Placed tabs
+// without a single Connection(), it picks the highest-risk connection when any
+// is Staging or Production, or the single shared connection when all places
+// belong to one connection.
+func (a *App) tabStripeConfig(t widgets.Tab) *db.Config {
+	if cn := t.Connection(); cn != nil {
+		a.TrackConn(cn)
+		return &cn.Config
+	}
+	places := tabPlaces(t)
+	if len(places) == 0 {
+		return nil
+	}
+	var best *connection.Conn
+	same := true
+	for _, pl := range places {
+		if pl.Conn == nil {
+			continue
+		}
+		a.TrackConn(pl.Conn)
+		if best == nil {
+			best = pl.Conn
+			continue
+		}
+		if pl.Conn != best {
+			same = false
+		}
+		if envRisk(pl.Conn.Config.Env) > envRisk(best.Config.Env) {
+			best = pl.Conn
+		}
+	}
+	if best == nil {
+		return nil
+	}
+	if same || best.Config.Env == db.Staging || best.Config.Env == db.Production {
+		return &best.Config
+	}
+	return nil
+}
+
+func envRisk(e db.Environment) int {
+	switch e {
+	case db.Production:
+		return 2
+	case db.Staging:
+		return 1
+	default:
+		return 0
+	}
 }
 
 // chooseTab brings the tab at i of a group in front, as a click on it

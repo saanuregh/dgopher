@@ -252,9 +252,6 @@ func (b *Dialog) View(a host.Base) {
 		return x.loading == y.loading && slices.Equal(x.choices, y.choices)
 	})
 
-	section := func(title string) {
-		ui.Text(title).Style(style.FontSize(widgets.TextSmall), style.FontWeight(style.Bold), style.TextColor(muted), style.Padding(6, 0, 0, 0))
-	}
 	whyNot := func() string {
 		if e := preview.Get().err; e != "" {
 			return widgets.FirstLine(e)
@@ -274,15 +271,19 @@ func (b *Dialog) View(a host.Base) {
 		).Children(func() {
 			widgets.DialogTitle("Build a Query · " + b.conn.Config.Name)
 			ui.ScrollView().Style(style.Grow(1)).Children(func() {
-				ui.Column().Style(style.Gap(6), style.Padding(0, 0, 8, 0)).Children(func() {
-					section("Tables")
-					b.tablesView(a)
-					section("Columns")
-					b.columnsView()
-					section("Rows where")
-					b.condsView(allCols)
-					section("Order and limit")
-					b.orderView(sortChoices)
+				ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Padding(0, 0, 8, 0)).Children(func() {
+					ui.Fieldset("Tables", func() {
+						b.tablesView(a)
+					}).Style(style.Gap(widgets.Space(widgets.SpaceXS)))
+					ui.Fieldset("Columns", func() {
+						b.columnsView()
+					}).Style(style.Gap(widgets.Space(widgets.SpaceXS)))
+					ui.Fieldset("Rows where", func() {
+						b.condsView(allCols)
+					}).Style(style.Gap(widgets.Space(widgets.SpaceXS)))
+					ui.Fieldset("Order and limit", func() {
+						b.orderView(sortChoices)
+					}).Style(style.Gap(widgets.Space(widgets.SpaceXS)))
 				})
 			})
 			ui.ScrollView().Style(
@@ -296,7 +297,7 @@ func (b *Dialog) View(a host.Base) {
 					func() bool { return preview.Get().err != "" },
 					func() {
 						ui.Text(func() string { return widgets.Sentence(preview.Get().err) }).Style(
-							style.FontSize(widgets.TextBody),
+							widgets.FontSize(widgets.TextBody),
 							style.TextColor(muted),
 							style.Padding(8, 10),
 						)
@@ -304,7 +305,7 @@ func (b *Dialog) View(a host.Base) {
 					func() {
 						ui.Text(func() string { return preview.Get().sql }).Style(
 							style.Font(widgets.MonoFont),
-							style.FontSize(widgets.TextSmall),
+							widgets.FontSize(widgets.TextSmall),
 							style.Padding(8, 10),
 						).Selectable()
 					},
@@ -334,12 +335,12 @@ func (b *Dialog) tablesView(a host.Base) {
 			ui.Column().Key(fmt.Sprintf("qb-table-%p", t)).Style(style.Gap(4)).Children(func() {
 				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 					ui.Text(t.alias).Style(style.Font(widgets.MonoFont), style.FontWeight(style.Bold))
-					ui.Text(t.schema+"."+t.name).Style(style.FontSize(widgets.TextSmall), style.TextColor(muted))
+					ui.Text(t.schema+"."+t.name).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(muted))
 					if t.err != "" {
 						widgets.FormError(t.err).Style(style.Shrink(1))
 					}
 					if t.fkErr != "" {
-						ui.Text("Couldn't read foreign keys").Style(style.FontSize(widgets.TextSmall), style.TextColor(muted)).Tooltip(t.fkErr)
+						ui.Text("Couldn't read foreign keys").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(muted)).Tooltip(t.fkErr)
 					}
 					if i == 0 {
 						return
@@ -359,11 +360,11 @@ func (b *Dialog) tablesView(a host.Base) {
 					k, on := k, on
 					ui.Row().Key(t.onKeys.Key("on-", k)).Style(style.Gap(6), style.Align(style.Center), style.Padding(0, 24)).Children(func() {
 						if k == 0 {
-							ui.Text("on").Style(style.FontSize(widgets.TextSmall), style.TextColor(muted), style.Width(28))
+							ui.Text("on").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(muted), style.Width(28))
 						} else {
-							ui.Text("and").Style(style.FontSize(widgets.TextSmall), style.TextColor(muted), style.Width(28))
+							ui.Text("and").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(muted), style.Width(28))
 						}
-						ui.Text(t.alias+".").Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall))
+						ui.Text(t.alias+".").Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall))
 						ui.Select(on.column, names).Style(style.Width(180)).Label("Column of " + t.alias)
 						ui.Text("=").Style(style.TextColor(muted))
 						ui.Select(on.other, others).Style(style.Width(240)).Label("Column it equals")
@@ -378,7 +379,7 @@ func (b *Dialog) tablesView(a host.Base) {
 					})
 				}
 				if len(names) > 0 && len(others) > 0 {
-					ui.Link("and on another column", "").Style(style.FontSize(widgets.TextSmall)).OnClick(func() {
+					ui.Link("and on another column", "").Style(widgets.FontSize(widgets.TextSmall)).OnClick(func() {
 						t.addOn(qbOn{column: names[0], other: others[0]})
 						bumpVer(b.tablesVer)
 					})
@@ -430,7 +431,7 @@ func (b *Dialog) columnsView() {
 		for _, t := range b.tables {
 			t := t
 			ui.Row().Key(fmt.Sprintf("qb-cols-%p", t)).Style(style.Gap(10), style.Wrap(true), style.Align(style.Center)).Children(func() {
-				ui.Text(t.alias).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.TextColor(muted), style.Width(120))
+				ui.Text(t.alias).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.TextColor(muted), style.Width(120))
 				for k, col := range t.cols {
 					k, label := k, t.alias+"."+col.Name
 					ui.Checkbox(t.chosen[k], col.Name).OnChange(func() {
@@ -442,13 +443,13 @@ func (b *Dialog) columnsView() {
 	})
 	ui.DynamicOn(b.colsVer.Get, func(uint64) {
 		if len(b.columns) == 0 {
-			ui.Text("None chosen: every column, *.").Style(style.FontSize(widgets.TextSmall), style.TextColor(muted))
+			ui.Text("None chosen: every column, *.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(muted))
 			return
 		}
 		for i, col := range b.columns {
 			col := col
 			ui.Row().Key(b.colKeys.Key("qb-col-", i)).Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-				ui.Text(col.label).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody), style.Width(260), style.SingleLine(true))
+				ui.Text(col.label).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), style.Width(260), style.SingleLine(true))
 				ui.SelectNamed(col.agg, aggregates, func(v string) string {
 					return cmp.Or(v, noAggregate)
 				}).Style(style.Width(160)).Label("Aggregate of " + col.label)
@@ -462,7 +463,7 @@ func (b *Dialog) columnsView() {
 		readVer(b.colsVer)
 		return slices.ContainsFunc(b.columns, func(col *qbColumn) bool { return readSig(col.agg, true) != "" })
 	}, func() {
-		ui.Text("With an aggregate, the rows are grouped by the other columns.").Style(style.FontSize(widgets.TextSmall), style.TextColor(muted))
+		ui.Text("With an aggregate, the rows are grouped by the other columns.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(muted))
 	})
 }
 
@@ -491,7 +492,7 @@ func (b *Dialog) condsView(allCols *ui.Memo[[]string]) {
 					}).Style(style.Font(widgets.MonoFont), style.Width(200), style.Shrink(1), style.MinWidth(0)).Label("Value")
 				})
 				ui.Show(func() bool { return opInfo().Values == 2 }, func() {
-					ui.Text("and").Style(style.FontSize(widgets.TextSmall), style.TextColor(muted))
+					ui.Text("and").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(muted))
 					ui.TextInput(bc.to).Placeholder("value").Style(style.Font(widgets.MonoFont), style.Width(200), style.Shrink(1), style.MinWidth(0)).Label("Second value")
 				})
 				widgets.IconButton(widgets.IconX, "Remove the condition").OnClick(func() {
@@ -539,7 +540,7 @@ func (b *Dialog) orderView(sortChoices *ui.Memo[[]string]) {
 				}
 			})
 		})
-		ui.Text("Limit").Style(style.FontSize(widgets.TextSmall), style.TextColor(muted))
+		ui.Text("Limit").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(muted))
 		ui.TextInput(b.limit).Placeholder("none").Style(style.Width(90)).Label("Limit")
 		ui.Checkbox(b.distinct, "Distinct rows")
 	})

@@ -61,7 +61,7 @@ func (r *Tab) binaryView(loadAll func()) {
 	area.Label, area.Language, area.ReadOnly = "Value", editor.LanguagePlain, true
 	area.View(r.binaryHex).Style(s.Grow(1))
 	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-		ui.Text(binaryNote).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Shrink(1))
+		ui.Text(binaryNote).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Shrink(1))
 		loadAll()
 	})
 }
@@ -152,11 +152,108 @@ func versionBefore(version string, wantMajor, wantMinor int) bool {
 // ttlInvalid says how a key's TTL is typed.
 const ttlInvalid = "TTL is whole seconds: empty removes it."
 
+const (
+	maxFormatJSONBytes = 256 << 10
+	formatDebounce     = 150 * time.Millisecond
+)
+
+// prettyValue is replaced in tests to count JSON formatting passes.
+var prettyValue = dataview.PrettyValue
+
+func looksLikeJSON(v string) bool {
+	if len(v) < 2 || len(v) > maxFormatJSONBytes {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		switch v[i] {
+		case ' ', '\t', '\n', '\r':
+			continue
+		case '{', '[':
+			return true
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+type prettyJSONState struct {
+	raw    string
+	pretty string
+	can    bool
+}
+
+type prettyJSONCache struct {
+	source *ui.Signal[string]
+	state  *ui.Signal[prettyJSONState]
+}
+
+// watchPrettyJSON debounces JSON pretty-printing behind a fast prefix/size
+// guard and caches {raw, pretty} so clicking Format reuses the formatted text
+// without reparsing.
+func watchPrettyJSON(source *ui.Signal[string], active func() bool) prettyJSONCache {
+	c := ui.Current()
+	state := ui.NewSignal(prettyJSONState{})
+	var cancel func()
+	stopTimer := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+	}
+	ui.OnCleanup(stopTimer)
+	type watchKey struct {
+		on  bool
+		raw string
+	}
+	ui.Watch(func() watchKey {
+		if !active() {
+			return watchKey{}
+		}
+		return watchKey{on: true, raw: source.Get()}
+	}, func(cur, _ watchKey) {
+		stopTimer()
+		if !cur.on || !looksLikeJSON(cur.raw) {
+			state.Set(prettyJSONState{})
+			return
+		}
+		if st := state.Peek(); st.raw == cur.raw {
+			return
+		}
+		raw := cur.raw
+		cancel = c.After(formatDebounce, func() {
+			cancel = nil
+			if !ui.Untrack(active) || source.Peek() != raw {
+				return
+			}
+			pretty := prettyValue(raw)
+			state.Set(prettyJSONState{raw: raw, pretty: pretty, can: pretty != raw})
+		})
+	})
+	return prettyJSONCache{source: source, state: state}
+}
+
+func (p prettyJSONCache) canFormat() bool {
+	st := p.state.Get()
+	return st.can && st.raw == p.source.Get()
+}
+
+func (p prettyJSONCache) format() string {
+	raw := p.source.Peek()
+	var pretty string
+	if st := p.state.Peek(); st.raw == raw && st.can {
+		pretty = st.pretty
+	} else {
+		pretty = prettyValue(raw)
+	}
+	p.state.Set(prettyJSONState{raw: pretty, pretty: pretty, can: false})
+	return pretty
+}
+
 // stringView shows a string key's value, editable where it is UTF-8,
 // read whole, within stringStart and the connection is not read-only.
 func (r *Tab) stringView(a Host) {
-	ro := r.conn.Config.ReadOnly
-	editable := func() bool { return !ro && r.whole.Get() && !r.truncated.Get() }
+	editable := func() bool { return !r.isReadOnly() && r.whole.Get() && !r.truncated.Get() }
 	loadAll := func() {
 		ui.Show(func() bool { return !r.whole.Get() }, func() {
 			widgets.OnClick(ui.Button("Load All"), func() string {
@@ -179,10 +276,11 @@ func (r *Tab) stringView(a Host) {
 				area.Refresh()
 			})
 			keymap.OnWhen(keymap.Save, func() bool {
-				return a.KeysTo(r) && r.editDirty.Peek() && !ro && r.whole.Peek() && !r.truncated.Peek()
+				return a.KeysTo(r) && r.editDirty.Peek() && !r.conn.Config.ReadOnly && r.whole.Peek() && !r.truncated.Peek()
 			}, func() {
 				r.saveString(r.selected.Peek(), r.editValue.Peek())
 			})
+			prettyCache := watchPrettyJSON(r.editValue, editable)
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Show(func() bool { return !r.whole.Get() }, func() {
 					ui.Text(func() string {
@@ -192,27 +290,21 @@ func (r *Tab) stringView(a Host) {
 							note += " It looks like " + string(f) + ": loaded whole, it shows decoded."
 						}
 						return note
-					}).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Shrink(1))
+					}).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Shrink(1))
 				}, func() {
 					ui.Show(r.truncated, func() {
 						ui.Text(func() string {
 							return fmt.Sprintf("Loaded %s (first %s shown): too large to edit here; copy it or set it with SET in the console.", widgets.HumanBytes(int64(len(r.value.Get()))), widgets.HumanBytes(stringStart))
-						}).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Shrink(1))
+						}).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Shrink(1))
 						ui.Button("Copy All").OnClick(func() {
 							a.WriteClipboard(r.value.Peek())
 						})
 					})
 				})
 				loadAll()
-				ui.Show(func() bool {
-					if !editable() {
-						return false
-					}
-					v := r.editValue.Get()
-					return dataview.PrettyValue(v) != v
-				}, func() {
+				ui.Show(prettyCache.canFormat, func() {
 					ui.Button("Format JSON").OnClick(func() {
-						pretty := dataview.PrettyValue(r.editValue.Peek())
+						pretty := prettyCache.format()
 						r.editValue.Set(pretty)
 						r.editDirty.Set(pretty != r.value.Peek())
 					})

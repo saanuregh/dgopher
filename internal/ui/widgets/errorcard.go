@@ -30,7 +30,7 @@ func ErrorCard(r ErrorReport, open *ui.Signal[bool], copyText func(string), onAc
 	ui.Column().Style(s.Gap(12)).Children(func() {
 		ui.Row().Style(s.Gap(8)).Children(func() {
 			ui.Icon(IconAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(IconLarge))
-			ui.Text(r.Title).Style(s.FontSize(TextTitle), s.FontWeight(s.Bold))
+			ui.Text(r.Title).Style(FontSize(TextTitle), s.FontWeight(s.Bold))
 		})
 		details := func() {
 			ui.ScrollView().Style(s.MaxHeight(300)).Children(func() {
@@ -87,13 +87,12 @@ func ErrorBanner(r ErrorReport, show func(ErrorReport)) {
 // place such as a dashboard panel: the text above, the buttons under it.
 func ErrorBlock(r ErrorReport, show func(ErrorReport)) {
 	r, line := bannerText(r)
-	ui.Column().Style(s.Padding(8, 12), s.Gap(6), s.Background(TintNotice(s.Palette.Danger))).Children(func() {
-		ui.Row().Style(s.Gap(8)).Children(func() {
-			ui.Icon(IconAlert).Style(s.TextColor(s.Palette.Danger), s.FontSize(IconMedium))
-			ui.Text(line).Style(s.FontSize(TextBody), s.Grow(1), s.Shrink(1)).Selectable().Tooltip(r.Detail)
+	NoticeBar(s.Palette.Danger, func() {
+		ui.Column().Style(s.Gap(6), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+			ui.Text(line).Style(s.Grow(1), s.Shrink(1)).Selectable().Tooltip(r.Detail)
+			ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() { reportButtons(r, show, true) })
 		})
-		ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() { reportButtons(r, show, true) })
-	})
+	}).Style(s.Align(s.Start))
 }
 
 // bannerText redacts a report and gives the line a banner shows of it.
@@ -112,7 +111,7 @@ func reportButtons(r ErrorReport, show func(ErrorReport), compact bool) {
 	button := func(label string) ui.Element {
 		b := ui.Button(label)
 		if compact {
-			b.Style(s.Padding(3, 10), s.FontSize(TextSmall))
+			b.Style(s.Padding(3, 10), FontSize(TextSmall))
 		}
 		return b
 	}

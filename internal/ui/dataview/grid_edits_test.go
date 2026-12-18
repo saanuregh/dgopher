@@ -326,7 +326,10 @@ func TestGridInlineEditZeroJump(t *testing.T) {
 	}
 	g := NewGrid()
 	g.edits = newPendingEdits()
-	tt := testutil.NewTester(t, func() { g.View(a, src) }, 700, 300)
+	tt := testutil.NewTester(t, func() {
+		widgets.ApplyTheme("")
+		g.View(a, src)
+	}, 700, 300)
 	tt.Frame()
 
 	dispText, ok := tt.Find("alpha")

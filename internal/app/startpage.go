@@ -35,15 +35,15 @@ func (a *App) welcomeEmpty() {
 			ui.Row().Style(style.Gap(16)).Children(func() {
 				ui.Box().Style(style.Width(56), style.Height(56), style.Radius(widgets.RadiusLarge), style.Align(style.Center), style.Justify(style.Center), ui.GradientFill(ui.LinearGradient{From: style.Hex("#2563eb"), To: style.Hex("#7c3aed"), Angle: 135})).
 					Children(func() {
-						ui.Icon(widgets.IconDatabase).Style(style.FontSize(widgets.IconDisplay), style.TextColor(style.RGB(255, 255, 255)))
+						ui.Icon(widgets.IconDatabase).Style(style.FontSize(widgets.IconDisplay), style.TextColor(widgets.LightTheme().AccentText))
 					})
 				ui.Column().Style(style.Gap(4)).Children(func() {
-					ui.Text("DGopher").Style(style.FontSize(widgets.TextDisplay), style.FontWeight(style.Bold))
-					ui.Text("Dig into your databases.").Style(style.FontSize(widgets.TextTitle))
-					ui.Text("PostgreSQL, MySQL, ClickHouse, SQLite, DuckDB, Redis and their kin: fast, keyboard-first, careful with production.").Style(style.TextColor(widgets.MutedColor()))
+					ui.Text("DGopher").Style(widgets.FontSize(widgets.TextDisplay), style.FontWeight(style.Bold))
+					ui.Text("Dig into your databases.").Style(widgets.FontSize(widgets.TextTitle))
+					ui.Text("PostgreSQL, MySQL, SQL Server, Oracle, ClickHouse, SQLite, DuckDB, Redis, MongoDB and their kin: fast, keyboard-first, careful with production.").Style(style.TextColor(widgets.MutedColor()))
 				})
 			})
-			ui.Box().Style(style.Columns(style.Repeat(4, style.Fr(1))), style.GapX(12)).Children(func() {
+			ui.Box().Key("start-cards").Label("Quick actions").Style(style.Columns(style.Repeat(3, style.Fr(1))), style.GapX(12)).Children(func() {
 				card := func(ic *ui.SVG, title, detail, key string, onClick func()) {
 					b := ui.ButtonBase().Style(
 						style.Padding(14),
@@ -74,7 +74,7 @@ func (a *App) welcomeEmpty() {
 								}
 							})
 							ui.Text(title).Style(style.FontWeight(style.Bold))
-							ui.Text(detail).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+							ui.Text(detail).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 						})
 					})
 					b.OnClick(onClick)
@@ -115,7 +115,7 @@ func (a *App) home() {
 					return
 				}
 				ui.Column().Style(style.Gap(4)).Children(func() {
-					ui.Text("Recent Queries").Style(style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()), style.FontSize(widgets.TextSmall), style.Padding(0, 0, 4, 0))
+					widgets.SectionHeading("Recent Queries", widgets.HeadingSection).Style(style.Padding(widgets.Pad(0, 0, widgets.SpaceXS, 0)))
 					for _, r := range recent {
 						r := r
 						row := widgets.RowButton("Open "+r.file, false).Key("recent-" + r.project.Prefix + r.file)
@@ -125,9 +125,9 @@ func (a *App) home() {
 								ui.Text(r.file).Style(style.SingleLine(true), style.Shrink(1))
 								ui.Spacer()
 								if r.conn != "" {
-									ui.Text(r.conn).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
+									ui.Text(r.conn).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 								}
-								ui.Text(widgets.RelativeTime(time.Since(r.mod))).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Width(96), style.TextAlign(style.End))
+								ui.Text(widgets.RelativeTime(time.Since(r.mod))).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Width(96), style.TextAlign(style.End))
 							})
 						})
 						row.OnClick(func() {
@@ -198,74 +198,78 @@ func (a *App) recentQueries(n int) []recentQuery {
 func (a *App) connectionCards() {
 	c := ui.Current()
 	ui.Column().Style(style.Gap(8)).Children(func() {
-		ui.Text("Connections").Style(style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()), style.FontSize(widgets.TextSmall))
+		widgets.SectionHeading("Connections", widgets.HeadingSection)
 		ui.Box().Style(style.Columns(style.Repeat(2, style.Fr(1))), style.GapX(10), style.GapY(8)).Children(func() {
 			ui.For(func() []*connection.Conn {
 				_ = a.connsVer.Get()
 				return slices.Clone(a.conns)
 			}, func(cn *connection.Conn) any { return cn }, func(cn *connection.Conn) {
-				retryClicked := false
-				row := ui.ButtonBase().Key("welcome-"+cn.Config.ID).Style(
-					style.Padding(10, 14),
+				card := ui.Row().Key("welcome-"+cn.Config.ID).Style(
 					style.Radius(widgets.RadiusLarge),
 					style.BorderWidth(1),
 					style.BorderColor(style.Palette.Border),
+					style.Align(style.Center),
+					style.Overflow(style.Clip),
 					style.Dynamic(func() style.Attr {
 						return style.Hover(style.Background(widgets.PaletteFor(c).Hover))
 					}),
-				).Label(func() string {
-					_ = a.TrackConn(cn)
-					return "Open " + cn.Config.Name
-				})
-				row.Children(func() {
-					ui.Row().Style(style.Gap(10), style.Grow(1)).Children(func() {
-						// The environment's color down the card's side, which
-						// tells production at a glance, then the connection's
-						// mark as the navigator has it: its engine, gray until
-						// it is open, and its dot.
-						ui.Box().Style(style.Width(4), style.Height(32), style.Radius(2), style.Background(func() style.Color {
-							_ = a.TrackConn(cn)
-							return widgets.EnvColor(&cn.Config)
-						}))
-						widgets.ConnBadge(cn, host.ConnStatus(a, cn), style.Palette.Background)
-						ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(2)).Children(func() {
-							ui.Text(func() string {
+				)
+				card.Children(func() {
+					row := ui.ButtonBase().Style(
+						style.Grow(1),
+						style.Shrink(1),
+						style.MinWidth(0),
+						style.Padding(10, 14),
+					).Label(func() string {
+						_ = a.TrackConn(cn)
+						return "Open " + cn.Config.Name
+					})
+					row.Children(func() {
+						ui.Row().Style(style.Gap(10), style.Grow(1), style.Align(style.Center)).Children(func() {
+							// The environment's color down the card's side, which
+							// tells production at a glance, then the connection's
+							// mark as the navigator has it: its engine, gray until
+							// it is open, and its dot.
+							ui.Box().Style(style.Width(4), style.Height(32), style.Radius(widgets.RadiusMicro), style.Background(func() style.Color {
 								_ = a.TrackConn(cn)
-								return cn.Config.Name
-							}).Style(style.FontWeight(style.Bold), style.SingleLine(true))
-							ui.Text(func() string {
+								return widgets.EnvColor(&cn.Config)
+							}))
+							widgets.ConnBadge(cn, host.ConnStatus(a, cn), style.Palette.Background)
+							ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+								ui.Text(func() string {
+									_ = a.TrackConn(cn)
+									return cn.Config.Name
+								}).Style(style.FontWeight(style.Bold), style.SingleLine(true))
+								ui.Text(func() string {
+									_ = a.TrackConn(cn)
+									return connSummary(&cn.Config)
+								}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
+							})
+							ui.Show(func() bool {
 								_ = a.TrackConn(cn)
-								return connSummary(&cn.Config)
-							}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
+								return cn.Config.ReadOnly
+							}, func() {
+								ui.Icon(widgets.IconLock).Style(style.FontSize(widgets.IconSmall), style.TextColor(widgets.MutedColor()))
+							})
 						})
-						ui.Show(func() bool {
-							_ = a.TrackConn(cn)
-							return cn.Status == connection.StatusFailed
-						}, func() {
+					})
+					row.OnClick(func() {
+						a.NewQueryTab(cn, "", "") // the key browser for a key-value engine
+					})
+					ui.Show(func() bool {
+						_ = a.TrackConn(cn)
+						return cn.Status == connection.StatusFailed
+					}, func() {
+						ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Padding(widgets.Pad(0, widgets.SpaceMD, 0, 0)), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 							ui.Icon(widgets.IconAlert).Style(style.FontSize(widgets.IconMedium), style.TextColor(style.Palette.Danger)).Tooltip(func() string {
 								_ = a.TrackConn(cn)
 								return widgets.FirstLine(cmp.Or(cn.ErrKind.Hint(), redact.Secrets(cn.Err)))
 							})
-							ui.Button("Retry").Key("retry-"+cn.Config.ID).Style(style.Padding(3, 10), style.FontSize(widgets.TextSmall)).OnClick(func() {
-								retryClicked = true
-								c.Post(func() { retryClicked = false })
+							ui.Button("Retry").Key("retry-"+cn.Config.ID).Style(style.Padding(3, 10), widgets.FontSize(widgets.TextSmall)).OnClick(func() {
 								a.Connect(cn, nil)
 							})
 						})
-						ui.Show(func() bool {
-							_ = a.TrackConn(cn)
-							return cn.Config.ReadOnly
-						}, func() {
-							ui.Icon(widgets.IconLock).Style(style.FontSize(widgets.IconSmall), style.TextColor(widgets.MutedColor()))
-						})
 					})
-				})
-				row.OnClick(func() {
-					if retryClicked {
-						retryClicked = false
-						return
-					}
-					a.NewQueryTab(cn, "", "") // the key browser for a key-value engine
 				})
 			})
 		})
@@ -282,13 +286,13 @@ func (a *App) shortcutTips() {
 				}
 				ui.Row().Style(style.Gap(6)).Children(func() {
 					widgets.Keycap(keys)
-					ui.Text(what).Style(style.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()))
+					ui.Text(what).Style(widgets.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()))
 				})
 			}
 			tip(keymap.First(keymap.Palette), "every command")
 			tip(keymap.First(keymap.OpenTable), "open a table")
 			tip(keymap.First(keymap.Run), "run")
-			ui.Link(keymap.Hint("All shortcuts", keymap.ShortcutsList), "").Style(style.FontSize(widgets.TextBody)).OnClick(func() {
+			ui.Link(keymap.Hint("All shortcuts", keymap.ShortcutsList), "").Style(widgets.FontSize(widgets.TextBody)).OnClick(func() {
 				a.openShortcuts()
 			})
 		})

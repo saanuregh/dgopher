@@ -90,6 +90,7 @@ func (a *App) applyTheme() {
 	widgets.UseTheme(theme)
 	mygo.Theme.SetSource(source)
 	widgets.SetMonoFont(a.settings.EditorFontFamily)
+	widgets.SetEditorFontSize(a.settings.EditorFont)
 }
 
 // fallbackMonoFamilies and fallbackUIFamilies are suggested when the
@@ -358,7 +359,10 @@ func (a *App) hoverCardsSetting() {
 				})
 			})
 		})
-	}).Description("Cards open once the pointer rests on a name, then at once on the next. " + keymap.Hint("In the editor", keymap.ShowHover) + " shows the card of the name at the caret.")
+	}).Description(func() string {
+		keymap.Version()
+		return "Cards open once the pointer rests on a name, then at once on the next. " + keymap.Hint("In the editor", keymap.ShowHover) + " shows the card of the name at the caret."
+	})
 }
 
 // makeThemesFolder makes the folder of the user's themes, when it is
@@ -377,7 +381,10 @@ func (a *App) editorPage(d *settingsDialog) {
 			a.notifySettingsChanged()
 			a.SaveSettings()
 		})
-	}).Description("As in DBeaver: " + keymap.Hint("running a statement", keymap.Run) + " runs the one around the caret, up to the blank lines around it.")
+	}).Description(func() string {
+		keymap.Version()
+		return "As in DBeaver: " + keymap.Hint("running a statement", keymap.Run) + " runs the one around the caret, up to the blank lines around it."
+	})
 	ui.Field("On error in a script", func() {
 		initCont := 0
 		if a.settings.ContinueOnError {
@@ -554,8 +561,8 @@ func (a *App) auditRetentionSetting(d *settingsDialog) {
 func (a *App) storagePage() {
 	ui.Field("Folder", func() {
 		ui.Column().Style(style.Gap(6)).Children(func() {
-			ui.Text(a.st.Dir()).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall)).Selectable()
-			ui.Text("App settings, the destinations you trusted, and SSH host keys. Everything else is in each project's folder: "+project.File+" and queries to share, and "+project.LocalDir+"/ (ignored by Git) for history, open files and the audit log.").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+			ui.Text(a.st.Dir()).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall)).Selectable()
+			ui.Text("App settings, the destinations you trusted, and SSH host keys. Everything else is in each project's folder: "+project.File+" and queries to share, and "+project.LocalDir+"/ (ignored by Git) for history, open files and the audit log.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			ui.Row().Children(func() {
 				ui.Button("Show in Folder").OnClick(func() {
 					mygo.Shell.OpenPath(a.st.Dir())
@@ -568,6 +575,6 @@ func (a *App) storagePage() {
 		keychain = "No system keychain is available: passwords are never saved, and asked on connect."
 	}
 	ui.Field("Passwords", func() {
-		ui.Text(keychain).Style(style.FontSize(widgets.TextBody))
+		ui.Text(keychain).Style(widgets.FontSize(widgets.TextBody))
 	})
 }

@@ -1,6 +1,7 @@
 package dataview
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -261,5 +262,96 @@ func TestPinnedColumnIndicationAndUnpin(t *testing.T) {
 	}
 	if len(g.sortSig.Peek()) != 0 {
 		t.Fatalf("clicking Unpin button unexpectedly sorted: %+v", g.sortSig.Peek())
+	}
+}
+
+// VirtualColumns virtualizes wide tables (60 columns) while preserving pinned
+// column freeze boundary painting, horizontal scroll, keyboard cursor movement,
+// and inline editing of far-right cells.
+func TestGridVirtualColumnsWideTable(t *testing.T) {
+	t.Parallel()
+	const ncols = 60
+	a := NewFakeHost(t)
+	cols := make([]db.ColumnInfo, ncols)
+	for i := range ncols {
+		cols[i] = db.ColumnInfo{Name: fmt.Sprintf("col_%02d", i), Type: "TEXT"}
+	}
+	rows := make([][]any, 4)
+	for r := range rows {
+		row := make([]any, ncols)
+		for c := range ncols {
+			row[c] = fmt.Sprintf("r%dc%02d", r, c)
+		}
+		rows[r] = row
+	}
+	src := &Source{Cols: cols, Rows: rows}
+	g := NewGrid()
+	g.edits = newPendingEdits()
+	tt := testutil.NewTester(t, func() {
+		widgets.ApplyTheme("")
+		g.View(a, src)
+	}, 640, 300)
+	tt.Frame()
+
+	// Leftmost cells are mounted while far-right cells are virtualized away.
+	if !tt.HasText("r0c00") {
+		t.Fatalf("leftmost cell r0c00 not visible")
+	}
+	if tt.HasText("r0c59") {
+		t.Fatalf("far-right cell r0c59 should be virtualized out of initial viewport")
+	}
+
+	// Pin col_00 and verify the pinned header and freeze divider paint cleanly.
+	if err := tt.RightClick("col_00"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("Pin Column"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !g.pinned[0] {
+		t.Fatal("col_00 was not pinned")
+	}
+	if _, ok := tt.AccessNamed("Unpin col_00"); !ok {
+		t.Fatal("missing Unpin col_00 button after pin")
+	}
+
+	// Scroll horizontally to the far right: pinned col_00 stays visible while
+	// far-right col_59 mounts and freeze divider renders cleanly.
+	for range 12 {
+		tt.Scroll(ui.Point{X: 400, Y: 140}, 1200, 0)
+		tt.Frame()
+		if tt.HasText("r0c59") {
+			break
+		}
+	}
+	if !tt.HasText("r0c00") {
+		t.Fatal("pinned col_00 cell r0c00 disappeared after horizontal scroll")
+	}
+	if !tt.HasText("r0c59") {
+		t.Fatal("far-right cell r0c59 did not mount after horizontal scroll")
+	}
+	if img := tt.Image(); img == nil {
+		t.Fatal("wide table render after scroll returned nil image")
+	}
+
+	// Click r0c58, move keyboard cursor right to col_59, and inline-edit it.
+	if err := tt.Click("r0c58"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	if got := g.selColPeek(); got != 59 {
+		t.Fatalf("keyboard right moved to col %d, want 59", got)
+	}
+	tt.Key(0, ui.KeyF2)
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("far-right-edit")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if got := g.edits.updates[0][59]; got != db.Typed("far-right-edit") {
+		t.Fatalf("far-right edit committed %#v, want Typed(\"far-right-edit\")", got)
 	}
 }

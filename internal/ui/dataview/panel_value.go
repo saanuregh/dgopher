@@ -36,22 +36,24 @@ type gridValuePanel struct {
 	valueShown valueShown
 }
 
+type valueCell struct {
+	row, col int
+	v        any
+	raw      []byte
+	key      string
+	viewer   string
+}
+
 // valuePanel shows the whole value of the chosen cell, in the viewer its
 // content asks for.
 func (g *Grid) valuePanel(a Host, src *Source) {
-	ui.Dynamic(func() {
+	readCell := func() valueCell {
 		g.schemaVer.Get()
 		g.editVer.Get()
 		row := g.currentDataRow(src)
 		col := g.selCol()
-		if row < 0 || col >= len(src.Cols) {
-			ui.Text("Choose a cell.").Style(style.TextColor(widgets.MutedColor()), style.Padding(12))
-			return
-		}
-		if g.isMasked(col) {
-			ui.Text("The values of "+src.Cols[col].Name+" are hidden: Show Values, in its header's menu, shows them.").
-				Style(style.TextColor(widgets.MutedColor()), style.Padding(12))
-			return
+		if row < 0 || col < 0 || col >= len(src.Cols) || g.isMasked(col) {
+			return valueCell{row: -1, col: -1}
 		}
 		v, _ := g.value(src, row, col)
 		if typed, ok := v.(db.Typed); ok {
@@ -65,22 +67,75 @@ func (g *Grid) valuePanel(a Host, src *Source) {
 			raw = []byte(x)
 		}
 		key, viewer := g.effectiveViewer(row, col, v, raw)
-		text := g.formatValueText(a, viewer, v, raw)
-		ui.Column().Style(style.Grow(1)).Children(func() {
-			ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(6), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
-				ui.Text(src.Cols[col].Name).Style(style.FontWeight(style.Bold), style.SingleLine(true), style.Grow(1), style.Shrink(1))
-				viewers := []string{"Text", "JSON", "XML", "Hex"}
-				if g.bitmap != nil {
-					viewers = append(viewers, "Image")
+		return valueCell{row: row, col: col, v: v, raw: raw, key: key, viewer: viewer}
+	}
+	panelMode := func() uint8 {
+		g.schemaVer.Get()
+		g.editVer.Get()
+		row := g.currentDataRow(src)
+		col := g.selCol()
+		if row < 0 || col < 0 || col >= len(src.Cols) {
+			return 0
+		}
+		if g.isMasked(col) {
+			return 1
+		}
+		return 2
+	}
+	ui.DynamicOn(panelMode, func(mode uint8) {
+		switch mode {
+		case 0:
+			widgets.EmptyState(widgets.IconTable, "No cell chosen", "Choose a cell.", nil)
+			return
+		case 1:
+			widgets.EmptyState(widgets.IconLock, "Values hidden", func() string {
+				g.schemaVer.Get()
+				col := g.selCol()
+				if col >= 0 && col < len(src.Cols) {
+					return "The values of " + src.Cols[col].Name + " are hidden: Show Values, in its header's menu, shows them."
 				}
-				selViewer := ui.NewSignal(viewer)
-				ui.Select(selViewer, viewers).Label("Viewer").OnChange(func() {
-					g.viewerKey = key
+				return ""
+			}, nil)
+			return
+		}
+		selViewer := ui.NewSignal(ui.Untrack(func() string { return readCell().viewer }))
+		ui.Watch(func() string { return readCell().viewer }, func(vw, _ string) {
+			if vw != "" && selViewer.Peek() != vw {
+				selViewer.Set(vw)
+			}
+		})
+		ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+			ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(6), style.NoShrink(true), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+				ui.Text(func() string {
+					g.schemaVer.Get()
+					col := g.selCol()
+					if col >= 0 && col < len(src.Cols) {
+						return src.Cols[col].Name
+					}
+					return ""
+				}).Style(style.FontWeight(style.Bold), style.SingleLine(true), style.Grow(1), style.Shrink(1))
+				ui.Select(selViewer, func() []string {
+					_ = readCell()
+					viewers := []string{"Text", "JSON", "XML", "Hex"}
+					if g.bitmap != nil {
+						viewers = append(viewers, "Image")
+					}
+					return viewers
+				}).Label("Viewer").OnChange(func() {
+					cell := ui.Untrack(readCell)
+					g.viewerKey = cell.key
 					g.viewer.Set(selViewer.Peek())
 				})
 			})
-			g.valueBody(viewer, text)
-			g.valueActions(a, src, row, col, v, raw, text)
+			ui.Dynamic(func() {
+				cell := readCell()
+				if cell.row < 0 {
+					return
+				}
+				text := g.formatValueText(a, cell.viewer, cell.v, cell.raw)
+				g.valueBody(cell.viewer, text)
+			})
+			g.valueActions(a, src, readCell)
 		})
 	})
 }
@@ -126,6 +181,7 @@ func (g *Grid) formatValueText(a Host, viewer string, v any, raw []byte) string 
 			}
 			text = g.valueShown.text
 		default:
+			a.TrackSettings()
 			text = a.Settings().ViewFormat.Format(v)
 		}
 	}
@@ -154,25 +210,46 @@ func (g *Grid) valueBody(viewer, text string) {
 }
 
 // valueActions are the panel's buttons that copy, save and load the value.
-func (g *Grid) valueActions(a Host, src *Source, row, col int, v any, raw []byte, text string) {
-	ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(6), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+func (g *Grid) valueActions(a Host, src *Source, readCell func() valueCell) {
+	ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(6), style.NoShrink(true), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 		widgets.IconButton(widgets.IconCopy, "Copy the value").OnClick(func() {
-			a.WriteClipboard(text)
-		})
-		widgets.OnClick(widgets.IconButton(widgets.IconDownload, "Save the value to a file…"), widgets.When(v == nil, "The value is NULL"), func() {
-			data := raw
-			if data == nil {
-				data = []byte(db.Display(v))
+			cell := ui.Untrack(readCell)
+			if cell.row < 0 {
+				return
 			}
-			name := src.Cols[col].Name
+			a.WriteClipboard(ui.Untrack(func() string { return g.formatValueText(a, cell.viewer, cell.v, cell.raw) }))
+		})
+		widgets.OnClick(widgets.IconButton(widgets.IconDownload, "Save the value to a file…"), func() string {
+			cell := readCell()
+			return widgets.When(cell.v == nil, "The value is NULL")
+		}, func() {
+			cell := ui.Untrack(readCell)
+			if cell.row < 0 || cell.col < 0 || cell.col >= len(src.Cols) {
+				return
+			}
+			data := cell.raw
+			if data == nil {
+				data = []byte(db.Display(cell.v))
+			}
+			name := src.Cols[cell.col].Name
 			host.FileDialog(a).SaveFile(mygo.SaveDialogOptions{Title: "Save the Value", DefaultPath: name}, 0o600, data, func(_ string, err error) {
 				if err != nil {
 					a.ShowReport(widgets.ErrorReportOf("Could not save the value", err))
 				}
 			})
 		})
-		if g.edits != nil && g.columnReadOnly(col) == "" {
+		ui.Show(func() bool {
+			g.schemaVer.Get()
+			g.editVer.Get()
+			col := g.selCol()
+			return g.edits != nil && col >= 0 && col < len(src.Cols) && g.columnReadOnly(col) == ""
+		}, func() {
 			ui.Button("Load from File…").OnClick(func() {
+				cell := ui.Untrack(readCell)
+				if cell.row < 0 || cell.col < 0 {
+					return
+				}
+				row, col := cell.row, cell.col
 				gen := g.gen
 				host.FileDialog(a).Open(mygo.OpenDialogOptions{Title: "Load the Value"}, func(path string) {
 					data, err := readCapped(path, 64<<20)
@@ -193,7 +270,7 @@ func (g *Grid) valueActions(a Host, src *Source, row, col int, v any, raw []byte
 					})
 				})
 			})
-		}
+		})
 	})
 }
 

@@ -7,6 +7,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/fileimport"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -15,7 +16,7 @@ import (
 func (x *importState) view(a *App) *ui.Signal[bool] {
 	widgets.Dialog(x.open, widgets.DialogLarge, func(panel ui.Element) {
 		panel.Label("Import")
-		widgets.EnvBand(&x.conn.Config)
+		widgets.EnvBand(host.ConnConfig(a, x.conn))
 		widgets.DialogBody(func() {
 			title := "Import " + fileimport.Name(x.path) + " into "
 			if x.obj != nil {
@@ -27,7 +28,7 @@ func (x *importState) view(a *App) *ui.Signal[bool] {
 			format, _ := fileimport.FormatOf(x.path)
 			ui.Row().Style(s.Gap(8)).Children(func() {
 				ui.Badge(format.Label())
-				ui.Text(importSource(x.path)).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Shrink(1)).TruncateStart()
+				ui.Text(importSource(x.path)).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Shrink(1)).TruncateStart()
 			})
 			a.importOptions(x, format)
 			if x.obj == nil {
@@ -67,40 +68,40 @@ func (x *importState) view(a *App) *ui.Signal[bool] {
 				return x.columnsError()
 			}, func(why string) {
 				if why != "" {
-					ui.Text("The table's columns could not be read: " + why).Style(s.TextColor(s.Palette.Danger)).Selectable()
+					widgets.FormError("The table's columns could not be read: " + why).Selectable()
 				}
 			})
 			ui.DynamicOn(x.err.Get, func(msg string) {
 				if msg != "" {
-					ui.Text(msg).Style(s.TextColor(s.Palette.Danger)).Selectable()
+					widgets.FormError(msg).Selectable()
 				}
 			})
-			ui.Row().Style(s.Gap(8)).Children(func() {
-				ui.Text(func() string {
-					if x.running.Get() {
-						return fmt.Sprintf("%d of %d rows…", x.done.Get(), x.total)
-					}
-					x.fileVer.Get()
-					if x.file != nil {
-						return widgets.Count(x.total, "row")
-					}
-					return ""
-				}).Style(s.TextColor(widgets.MutedColor()))
-				ui.Spacer()
-				widgets.DismissButton(x.running, false, func() {
-					if x.cancel != nil {
-						x.cancel()
-					}
-				}, func() { x.open.Set(false) })
-				widgets.OnClick(ui.PrimaryButton("Import").Key("import"), func() string {
-					x.fileVer.Get()
-					return cmp.Or(
-						widgets.When(x.running.Get(), "The import is running"),
-						widgets.When(x.loading.Get(), "The file is being read"),
-						widgets.When(x.file == nil, "Choose a file first"),
-					)
-				}, func() { a.confirmImport(x) })
-			})
+		})
+		widgets.DialogActions(func() {
+			ui.Text(func() string {
+				if x.running.Get() {
+					return fmt.Sprintf("%d of %d rows…", x.done.Get(), x.total)
+				}
+				x.fileVer.Get()
+				if x.file != nil {
+					return widgets.Count(x.total, "row")
+				}
+				return ""
+			}).Style(s.TextColor(widgets.MutedColor()))
+			ui.Spacer()
+			widgets.DismissButton(x.running, false, func() {
+				if x.cancel != nil {
+					x.cancel()
+				}
+			}, func() { x.open.Set(false) })
+			widgets.OnClick(ui.PrimaryButton("Import").Key("import"), func() string {
+				x.fileVer.Get()
+				return cmp.Or(
+					widgets.When(x.running.Get(), "The import is running"),
+					widgets.When(x.loading.Get(), "The file is being read"),
+					widgets.When(x.file == nil, "Choose a file first"),
+				)
+			}, func() { a.confirmImport(x) })
 		})
 	})
 	x.dismiss.Keep(x.open, x.inputs, x.running.Peek)
@@ -182,13 +183,13 @@ func (x *importState) importColumns() {
 	if x.obj == nil {
 		what = "Each of the file's columns kept becomes a column of the new table, with the name and type below it."
 	}
-	ui.Text(what).Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+	ui.Text(what).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 	ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill)).Children(func() {
 		ui.Row().Style(s.Gap(10), s.Align(s.Start), s.Padding(0, 0, 6, 0)).Children(func() {
 			for i, fc := range x.file.Columns {
 				ui.Column().Style(s.Width(170), s.Gap(4)).Children(func() {
-					ui.Text(fc.Name).Style(s.FontWeight(s.Bold), s.FontSize(widgets.TextSmall), s.SingleLine(true)).Tooltip(fc.Name)
-					ui.Text(fc.Type).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
+					ui.Text(fc.Name).Style(s.FontWeight(s.Bold), s.SingleLine(true)).TooltipTruncated()
+					ui.Text(fc.Type).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
 					switch {
 					case x.obj != nil && i < len(x.mapping):
 						ui.Select(x.mapping[i], options).Label("Column for " + fc.Name)
@@ -196,15 +197,15 @@ func (x *importState) importColumns() {
 						nc := &x.newCols[i]
 						ui.Checkbox(nc.keep, "Keep").Label("Keep " + fc.Name)
 						disabled := func() bool { return !nc.keep.Get() }
-						ui.TextInput(nc.name).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall)).Disabled(disabled).Label("Name of " + fc.Name)
-						ui.TextInput(nc.typ).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextSmall)).Disabled(disabled).Label("Type of " + fc.Name)
+						ui.TextInput(nc.name).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall)).Disabled(disabled).Label("Name of " + fc.Name)
+						ui.TextInput(nc.typ).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall)).Disabled(disabled).Label("Type of " + fc.Name)
 					}
 					for _, row := range x.preview {
 						v := "NULL"
 						if row[i] != nil {
 							v = fmt.Sprint(db.ValueText(row[i], fc.Type))
 						}
-						ui.Text(widgets.OneLine(v, 40)).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
+						ui.Text(widgets.OneLine(v, 40)).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
 					}
 				})
 			}
@@ -226,7 +227,7 @@ func (x *importState) importColumns() {
 		}, func(sql string) {
 			if sql != "" {
 				ui.ScrollView().Style(s.MaxHeight(160), s.Shrink(1), s.MinHeight(0), s.Radius(widgets.RadiusMedium), s.Background(widgets.HoverColor())).Children(func() {
-					ui.Text(sql).Style(s.Font(widgets.MonoFont), s.FontSize(widgets.TextMeta), s.Padding(8, 10)).Selectable()
+					ui.Text(sql).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.Padding(8, 10)).Selectable()
 				})
 			}
 		})

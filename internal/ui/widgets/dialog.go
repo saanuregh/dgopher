@@ -74,7 +74,7 @@ func dialogPanel(panel ui.Element, width float32) {
 
 // Modal is a Dialog whose content is one padded column.
 func Modal(open *ui.Signal[bool], width float32, fn func()) {
-	EnvModal(open, nil, width, fn)
+	EnvModal(open, (*db.Config)(nil), width, fn)
 }
 
 // ModalMaxHeight returns a reactive height capped at the viewport space inside
@@ -91,14 +91,12 @@ func ModalMaxHeight(cap float32) func() float32 {
 }
 
 // EnvModal is Modal with EnvBand flush at the top of its panel, for a
-// dialog that writes to or restores into cfg's connection; with cfg nil,
-// no band shows and the content keeps its place.
-func EnvModal(open *ui.Signal[bool], cfg *db.Config, width float32, fn func()) {
+// dialog that writes to or restores into cfg's connection; when cfg is nil
+// (or evaluates to nil), no band shows and the content keeps its place.
+func EnvModal[V ConfigValue](open *ui.Signal[bool], cfg V, width float32, fn func()) {
 	c := ui.Current()
 	Dialog(open, width, func(ui.Element) {
-		if cfg != nil {
-			EnvBand(cfg)
-		}
+		EnvBand(cfg)
 		ui.Column().Style(
 			style.Padding(DialogPad),
 			style.Gap(func() float32 { return c.Theme().Space(3) }),
@@ -197,25 +195,25 @@ func Prompt(open *ui.Signal[bool], title, message string, onAnswer func(int), bu
 
 // DialogTitle is a dialog's title.
 func DialogTitle(title string) ui.Element {
-	return ui.Text(title).Style(style.FontSize(ScaledFont(TextTitle)), style.FontWeight(style.Bold))
+	return ui.Text(title).Style(FontSize(TextTitle), style.FontWeight(style.Bold))
 }
 
 // FormError is a form's or dialog's error, under what it is about.
-func FormError(text string) ui.Element {
-	return ui.Text(text).Style(style.FontSize(ScaledFont(TextSmall)), style.TextColor(style.Palette.Danger))
+func FormError[V ui.StringValue](text V) ui.Element {
+	return ui.Text(text).Style(FontSize(TextSmall), style.TextColor(style.Palette.Danger))
 }
 
 // DialogHeader is a sectioned dialog's first bar, over a line: its
 // DialogTitle, and what stands beside it.
 func DialogHeader(fn func()) ui.Element {
-	return ui.Row().Style(style.Padding(14, DialogPad), style.Gap(10), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(fn)
+	return ui.Row().Style(style.Padding(Pad(SpaceMD, SpaceXL)), style.Gap(10), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(fn)
 }
 
 // DialogBody is a sectioned dialog's padded content.
 func DialogBody(fn func()) ui.Element {
 	c := ui.Current()
 	return ui.Column().Style(
-		style.Padding(16, DialogPad),
+		style.Padding(Pad(SpaceLG, SpaceXL)),
 		style.Gap(func() float32 { return c.Theme().Space(3) }),
 		style.Shrink(1),
 		style.MinHeight(0),
@@ -226,7 +224,7 @@ func DialogBody(fn func()) ui.Element {
 // DialogActions is a sectioned dialog's last bar: its buttons, under a
 // line.
 func DialogActions(fn func()) ui.Element {
-	return ui.Row().Style(style.Padding(12, DialogPad), style.Gap(8), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(fn)
+	return ui.Row().Style(style.Padding(Pad(SpaceMD, SpaceXL)), style.Gap(8), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(fn)
 }
 
 // dialogLook dims the window behind a dialog and lifts its panel, which

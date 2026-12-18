@@ -64,7 +64,7 @@ func (t *Tab) tablesView() {
 				ui.List(items, func(it tableItem) int { return it.idx }, func(it tableItem, _ ui.ListRow) {
 					ui.Row().Style(style.Gap(6), style.Padding(3, 10), style.Align(style.Center)).Children(func() {
 						ui.Icon(widgets.IconTable).Style(style.FontSize(widgets.IconSmall), style.TextColor(muted))
-						ui.Text(it.name).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody), style.SingleLine(true))
+						ui.Text(it.name).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), style.SingleLine(true))
 					})
 				}).Select(t.table).RowLabel(func(it tableItem) string { return it.name }).OnChange(func() {
 					target := t.table.Peek()
@@ -91,7 +91,7 @@ func (t *Tab) tablesView() {
 					confirmDiscard.Set(true)
 				}).Style(style.Grow(1)).Label("Tables")
 			})
-			ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+			ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 				whyNot := func() string {
 					f := t.form.Get()
 					return widgets.When(f != nil && f.Changed(), "Save or discard the table being designed first")
@@ -114,7 +114,7 @@ func (t *Tab) tablesView() {
 								return "Editing " + t.m.Tables[ed].Name
 							}
 							return "New table of the model"
-						}).Style(style.FontSize(widgets.TextBody), style.TextColor(muted))
+						}).Style(widgets.FontSize(widgets.TextBody), style.TextColor(muted))
 						ui.Spacer()
 						ui.Button("Close").Tooltip("Back to the table").OnClick(func() {
 							if f := t.form.Peek(); f != nil && ui.Untrack(f.Changed) {
@@ -280,10 +280,10 @@ func (t *Tab) confirmDropView() {
 func tableDetail(e db.Engine, tb db.TableDesign) {
 	muted := widgets.MutedColor()
 	heading := func(s string) {
-		ui.Text(s).Style(style.FontWeight(style.Bold), style.FontSize(widgets.TextBody), style.Padding(8, 0, 2, 0))
+		ui.Text(s).Style(style.FontWeight(style.Bold), widgets.FontSize(widgets.TextBody), style.Padding(8, 0, 2, 0))
 	}
 	mono := func(s string) ui.Element {
-		return ui.Text(s).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextBody))
+		return ui.Text(s).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody))
 	}
 	pair := func(name, what string) {
 		ui.Row().Style(style.Gap(12)).Children(func() {
@@ -293,9 +293,9 @@ func tableDetail(e db.Engine, tb db.TableDesign) {
 	}
 	ui.Column().Style(style.Padding(12, 16), style.Gap(4)).Children(func() {
 		ui.Row().Style(style.Gap(8), style.Align(style.Baseline)).Children(func() {
-			ui.Text(tb.Name).Style(style.FontWeight(style.Bold), style.FontSize(widgets.TextTitle), style.Font(widgets.MonoFont))
+			ui.Text(tb.Name).Style(style.FontWeight(style.Bold), widgets.FontSize(widgets.TextTitle), style.Font(widgets.MonoFont))
 			if tb.Schema != "" {
-				ui.Text("in "+tb.Schema).Style(style.FontSize(widgets.TextSmall), style.TextColor(muted))
+				ui.Text("in "+tb.Schema).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(muted))
 			}
 		})
 		if tb.Comment != "" {
@@ -328,7 +328,7 @@ func tableDetail(e db.Engine, tb db.TableDesign) {
 				if col.Comment != "" {
 					more = append(more, "— "+col.Comment)
 				}
-				ui.Text(strings.Join(more, " · ")).Style(style.FontSize(widgets.TextSmall), style.TextColor(muted), style.SingleLine(true), style.Shrink(1))
+				ui.Text(strings.Join(more, " · ")).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(muted), style.SingleLine(true), style.Shrink(1))
 			})
 		}
 		if len(tb.Indexes) > 0 {
@@ -365,6 +365,6 @@ func tableDetail(e db.Engine, tb db.TableDesign) {
 		if ch, err := db.NewTableChange(db.DialectOf(e), tb); err == nil {
 			text = ch.Text()
 		}
-		ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.Padding(8), style.Background(widgets.EditorBgColor()), style.Radius(widgets.RadiusSmall)).Selectable()
+		ui.Text(text).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.Padding(8), style.Background(widgets.EditorBgColor()), style.Radius(widgets.RadiusSmall)).Selectable()
 	})
 }

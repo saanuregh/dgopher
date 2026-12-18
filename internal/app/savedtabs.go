@@ -260,6 +260,7 @@ func (t *waitingTab) init() {
 }
 
 func (t *waitingTab) Title() string {
+	_ = t.a.TrackConn(t.conn)
 	return savedKinds[t.saved.Kind].title(t.conn.Config.Name, t.saved)
 }
 
@@ -331,9 +332,10 @@ func (t *waitingTab) View() {
 		}
 	})
 	ui.Show(t.unavailable, func() {
-		ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-			ui.Text(t.conn.Config.Name + " has no " + t.Title() + " now.").Style(style.TextColor(widgets.MutedColor()))
-		})
+		widgets.EmptyState(nil, "", func() string {
+			_ = t.a.TrackConn(t.conn)
+			return t.conn.Config.Name + " has no " + t.Title() + " now."
+		}, nil)
 	}, func() {
 		col := ui.Column().Style(style.Grow(1)).Focusable().FocusRing(false)
 		col.Children(func() {
@@ -377,9 +379,10 @@ func (t *waitingTab) View() {
 					t.connect()
 				}
 			})
-			ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-				ui.Text(savedKinds[t.saved.Kind].what(t.saved) + " will open once " + t.conn.Config.Name + " is connected.").Style(style.TextColor(widgets.MutedColor()))
-			})
+			widgets.EmptyState(nil, "", func() string {
+				_ = t.a.TrackConn(t.conn)
+				return savedKinds[t.saved.Kind].what(t.saved) + " will open once " + t.conn.Config.Name + " is connected."
+			}, nil)
 		})
 	})
 }

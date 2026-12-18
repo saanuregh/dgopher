@@ -32,10 +32,19 @@ func (a *App) tabBar(w *window, g *panes.Group) {
 		}
 		return false
 	}
+	sel := ui.NewSignal(max(0, ui.Untrack(l.ActiveIndex)))
+	ui.Watch(l.ActiveIndex, func(i, _ int) {
+		if i >= 0 && sel.Peek() != i {
+			sel.Set(i)
+		}
+	})
 	ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Shrink(1)).TrackScroll(g.TabScroll).Children(func() {
-		ui.Row().Style(style.Align(style.Stretch)).Children(func() {
+		tabs := ui.TabsBase(sel)
+		tabs.List.Label("Open tabs").Style(style.Align(style.Stretch)).OnChange(func() {
+			a.chooseTab(w, g, sel.Peek())
+		}).Children(func() {
 			ui.For(l.Tabs, func(tb widgets.Tab) widgets.Tab { return tb }, func(tb widgets.Tab) {
-				a.tabItem(w, g, tb, dupTitle)
+				a.tabItem(w, g, tabs, tb, dupTitle)
 			})
 		})
 	})
@@ -45,7 +54,7 @@ func (a *App) tabBar(w *window, g *panes.Group) {
 }
 
 // tabItem mounts the tab tb in group g of window w.
-func (a *App) tabItem(w *window, g *panes.Group, tb widgets.Tab, dupTitle func(string) bool) {
+func (a *App) tabItem(w *window, g *panes.Group, tabs *ui.TabsParts, tb widgets.Tab, dupTitle func(string) bool) {
 	c := ui.Current()
 	l := &g.Tabs
 	hovered := ui.NewSignal(false)
@@ -54,7 +63,7 @@ func (a *App) tabItem(w *window, g *panes.Group, tb widgets.Tab, dupTitle func(s
 	isOn := func() bool { return l.Active() == tb }
 	isPinned := func() bool { return l.Pinned(tb) }
 
-	item := ui.ButtonBase().Key(tabKey(tb)).Style(
+	item := tabs.Tab().Key(tabKey(tb)).Style(
 		style.Padding(0, 6, 0, 12),
 		style.Height(func() float32 { return barHeightFor(c) }),
 		style.MaxWidth(260),
@@ -163,11 +172,6 @@ func (a *App) tabItem(w *window, g *panes.Group, tb widgets.Tab, dupTitle func(s
 			a.tabContents(g, tb, dupTitle, isOn, hovered, isPinned)
 		})
 	})
-	item.OnClick(func() {
-		if i := l.Index(tb); i >= 0 {
-			a.chooseTab(w, g, i)
-		}
-	})
 	item.ContextMenu(func(m *ui.Menu) { a.tabMenu(m, w, g, tb) })
 }
 
@@ -190,7 +194,7 @@ func (a *App) tabContents(g *panes.Group, tb widgets.Tab, dupTitle func(string) 
 		// another comes in front.
 		ui.Text(tb.Title).Style(
 			style.SingleLine(true),
-			style.FontSize(widgets.TextBody),
+			widgets.FontSize(widgets.TextBody),
 			style.FontWeight(500),
 			style.TextColor(func() style.Color {
 				if !isOn() && !hovered.Get() {
@@ -214,7 +218,7 @@ func (a *App) tabContents(g *panes.Group, tb widgets.Tab, dupTitle func(string) 
 			// as the sidebar's.
 			ui.Text(subText).Style(
 				style.SingleLine(true),
-				style.FontSize(widgets.TextMeta),
+				widgets.FontSize(widgets.TextMeta),
 				style.TextColor(func() style.Color {
 					col := widgets.PaletteFor(c).Muted
 					groups := byConnection(tabPlaces(tb))
@@ -242,7 +246,7 @@ func (a *App) tabContents(g *panes.Group, tb widgets.Tab, dupTitle func(string) 
 		return tb.CloseReason()
 	}
 	ui.Show(func() bool { return markReason() != "" }, func() {
-		ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(style.Palette.Warning)).Tooltip(markReason)
+		ui.Box().Style(style.Width(6), style.Height(6), style.Radius(widgets.RadiusRound), style.Background(style.Palette.Warning)).Tooltip(markReason)
 	})
 
 	ui.Show(isPinned, func() {
@@ -339,7 +343,7 @@ func (a *App) tabDotsView(tb widgets.Tab) {
 				widgets.ConnDot(grp.conn, host.ConnStatus(a, grp.conn))
 			}
 			if n := len(groups) - maxChips; n > 0 {
-				ui.Textf("+%d", n).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
+				ui.Textf("+%d", n).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
 			}
 		})
 	})

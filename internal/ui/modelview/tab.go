@@ -339,7 +339,7 @@ func (t *Tab) View() {
 						about += " · from " + s.Connection + ", " + s.Schema
 					}
 					return about
-				}).Style(style.FontSize(widgets.TextSmall), style.TextColor(muted), style.SingleLine(true), style.Shrink(1))
+				}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(muted), style.SingleLine(true), style.Shrink(1))
 			})
 			ui.Spacer()
 			ui.Show(func() bool {
@@ -350,6 +350,7 @@ func (t *Tab) View() {
 					t.rev.Get()
 					return whyNotUpdate(t.updating.Get(), t.source() != nil)
 				}
+				widgets.DelayedSpinner(t.updating, "Updating the model", 14)
 				widgets.OnClick(
 					widgets.ToolButton(widgets.IconRefresh, "Update", "Read the model's tables again from the schema it was built from"),
 					whyNot,
@@ -364,7 +365,7 @@ func (t *Tab) View() {
 			})
 		})
 		ui.Show(func() bool { return t.err.Get() != "" }, func() {
-			ui.Row().Style(style.Padding(6, 12), style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 				ui.Text(t.err).Style(style.TextColor(style.Palette.Danger), style.Grow(1), style.Shrink(1)).Selectable()
 				ui.Button("Reload").OnClick(func() {
 					t.Reload()
@@ -402,7 +403,15 @@ func (t *Tab) confirmUpdateView() {
 			t.confirmUpdate.Set(false)
 		}
 	})
-	widgets.Modal(t.confirmUpdate, widgets.DialogSmall, func() {
+	widgets.EnvModal(t.confirmUpdate, func() *db.Config {
+		t.rev.Get()
+		cn := t.source()
+		if cn == nil {
+			return nil
+		}
+		t.h.TrackConn(cn)
+		return &cn.Config
+	}, widgets.DialogSmall, func() {
 		s := t.m.Source
 		if s == nil {
 			return

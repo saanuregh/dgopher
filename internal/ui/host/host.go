@@ -137,6 +137,34 @@ func OnFocusTarget(h Base, target FocusTarget, focus func() bool) {
 	})
 }
 
+// SettingsVersion returns the current settings version without subscribing.
+func SettingsVersion(a Base) uint64 {
+	if a == nil {
+		return 0
+	}
+	return ui.Untrack(a.TrackSettings)
+}
+
+// ConnVersion returns the current connection version without subscribing.
+func ConnVersion(a Base, cn *connection.Conn) uint64 {
+	if a == nil {
+		return 0
+	}
+	return ui.Untrack(func() uint64 { return a.TrackConn(cn) })
+}
+
+// OnSettingsChange invokes fn whenever live settings differ from *synced,
+// including when an unmounted view remounts after settings changed while hidden.
+func OnSettingsChange(a Base, synced *uint64, fn func()) {
+	ui.Watch(a.TrackSettings, func(ver, _ uint64) {
+		if ver == *synced {
+			return
+		}
+		*synced = ver
+		fn()
+	})
+}
+
 // ConnStatus returns a reactive getter of cn's status for widgets.ConnDot,
 // widgets.ConnBadge, and widgets.ConnState.
 func ConnStatus(a Base, cn *connection.Conn) func() connection.Status {
@@ -146,6 +174,18 @@ func ConnStatus(a Base, cn *connection.Conn) func() connection.Status {
 			return connection.StatusIdle
 		}
 		return cn.Status
+	}
+}
+
+// ConnConfig returns a reactive getter of cn's config for widgets.RunsOn,
+// widgets.EnvBadge, widgets.EnvStripe, and widgets.EnvModal.
+func ConnConfig(a Base, cn *connection.Conn) func() *db.Config {
+	return func() *db.Config {
+		a.TrackConn(cn)
+		if cn == nil {
+			return nil
+		}
+		return &cn.Config
 	}
 }
 

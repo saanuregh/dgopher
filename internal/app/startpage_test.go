@@ -49,3 +49,36 @@ func TestWelcome(t *testing.T) {
 	tt.Frame()
 	testutil.Snapshot(t, tt, "connection-form")
 }
+
+// The empty start page lays out its three action cards in a balanced 3-column
+// grid and mentions SQL Server, Oracle, and MongoDB in its tagline.
+func TestStartPageThreeColumnGrid(t *testing.T) {
+	t.Parallel()
+	a := newBareApp(t)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 760)
+	tt.Frame()
+	for _, eng := range []string{"SQL Server", "Oracle", "MongoDB"} {
+		if !testutil.HasTextContaining(tt, eng) {
+			t.Errorf("start page tagline missing %q: %q", eng, tt.Texts())
+		}
+	}
+	grid := named(t, tt, "Quick actions")
+	c1 := named(t, tt, "New connection")
+	c2 := named(t, tt, "Try the sample")
+	c3 := named(t, tt, "Add a project folder")
+	if c1.Y != c2.Y || c2.Y != c3.Y {
+		t.Fatalf("cards not on one row: %+v %+v %+v", c1, c2, c3)
+	}
+	if diff := c1.W - c2.W; diff < -2 || diff > 2 {
+		t.Errorf("card widths differ: c1=%v c2=%v", c1.W, c2.W)
+	}
+	if diff := c2.W - c3.W; diff < -2 || diff > 2 {
+		t.Errorf("card widths differ: c2=%v c3=%v", c2.W, c3.W)
+	}
+	// In a 3-column grid (unlike the old 4-column grid), card 3 reaches the
+	// right edge of start-cards rather than leaving a 25% empty slot.
+	rightGap := (grid.X + grid.W) - (c3.X + c3.W)
+	if rightGap > 4 || rightGap < -4 {
+		t.Errorf("3rd card does not fill 3-column grid: grid=%+v c3=%+v rightGap=%v", grid, c3, rightGap)
+	}
+}

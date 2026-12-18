@@ -122,7 +122,7 @@ func (a *App) navConnRow(row ui.Element, cn *connection.Conn, n navNode) {
 			a.TrackConn(cn)
 			sn, _ := schemaOf(cn, n)
 			return sn.schema
-		}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Grow(1), style.Shrink(1)).Tooltip("Its schema")
+		}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Grow(1), style.Shrink(1)).Tooltip("Its schema")
 	})
 	a.schemaCountButton(cn, "")
 	ui.Show(func() bool { return status() == connection.StatusFailed }, func() {
@@ -171,7 +171,7 @@ func (a *App) navDatabaseRow(row ui.Element, cn *connection.Conn, n navNode, r u
 			a.TrackConn(cn)
 			sn, _ := schemaOf(cn, n)
 			return sn.schema
-		}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Tooltip("Its schema")
+		}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Tooltip("Its schema")
 	})
 	ui.Spacer()
 	// An editor on it, for the pointer: its menu has the same.
@@ -225,7 +225,7 @@ func (a *App) navGroupRow(cn *connection.Conn, n navNode, r ui.TreeRow) {
 		a.TrackConn(cn)
 		a.nav.needleSig.Get()
 		return a.navCount(n, groupCount(cn, n))
-	}).Style(style.FontSize(widgets.TextMeta), style.FontFeatures("tnum"), style.TextColor(widgets.MutedColor()))
+	}).Style(widgets.FontSize(widgets.TextMeta), style.FontFeatures("tnum"), style.TextColor(widgets.MutedColor()))
 }
 
 // navObjectRow is a table's or a view's row, with its rows' count.
@@ -246,7 +246,7 @@ func (a *App) navObjectRow(cn *connection.Conn, n navNode) {
 			a.TrackConn(cn)
 			_, cur, _ := a.object(n)
 			return widgets.HumanCount(cur.Rows)
-		}).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
+		}).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
 	})
 }
 
@@ -269,7 +269,7 @@ func navColumnRow(cn *connection.Conn, n navNode) {
 	}
 	// The standard's long names by their short ones, which leave
 	// the column's name its room; the whole type on hover.
-	ui.Text(db.ShortType(column.Type)).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Tooltip(column.Type)
+	ui.Text(db.ShortType(column.Type)).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Tooltip(column.Type)
 }
 
 // navItemRow is the row of a routine, a partition or another item.
@@ -280,9 +280,9 @@ func (a *App) navItemRow(n navNode) {
 	if it.Kind == db.ItemPartition {
 		label = it.Name
 	}
-	a.navNameText(label).Style(style.SingleLine(true), style.Grow(1), style.Shrink(1)).Tooltip(label)
+	a.navNameText(label).Style(style.SingleLine(true), style.Grow(1), style.Shrink(1)).TooltipTruncated()
 	if it.Kind != db.ItemFunction && it.Kind != db.ItemProcedure && it.Detail != "" {
-		ui.Text(it.Detail).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
+		ui.Text(it.Detail).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
 	}
 }
 
@@ -292,7 +292,7 @@ func (a *App) navNoteRow(row ui.Element, n navNode) {
 		a.errorNoteText(row, n, e)
 		return
 	}
-	ui.Text(n.name).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Italic(true), style.SingleLine(true))
+	ui.Text(n.name).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Italic(true), style.SingleLine(true))
 }
 
 // objectCard gives a table's or a view's row its card, at the sidebar's
@@ -375,7 +375,7 @@ func (a *App) projectRow(n navNode, r ui.TreeRow) {
 				a.nav.needleSig.Get()
 				_, _, count := a.section(p, n.kind)
 				return a.navCount(n, count)
-			}).Style(style.FontSize(widgets.TextMeta), style.FontFeatures("tnum"), style.TextColor(widgets.MutedColor()), style.MinWidth(14), style.TextAlign(style.End))
+			}).Style(widgets.FontSize(widgets.TextMeta), style.FontFeatures("tnum"), style.TextColor(widgets.MutedColor()), style.MinWidth(14), style.TextAlign(style.End))
 		case nodeConnFolder:
 			a.connFolderRow(p, n)
 		case nodeQueryFile:
@@ -397,7 +397,7 @@ func (a *App) projectRow(n navNode, r ui.TreeRow) {
 				ui.Box().Style(
 					style.Width(6),
 					style.Height(6),
-					style.Radius(3),
+					style.Radius(widgets.RadiusRound),
 					style.NoShrink(true),
 					style.Background(func() style.Color {
 						if _, runsOn := runsOnFn(); runsOn != nil {
@@ -441,9 +441,9 @@ func (a *App) projectRow(n navNode, r ui.TreeRow) {
 				switch {
 				case st.id == "":
 				case !st.has:
-					ui.Text(st.id).Style(style.SingleLine(true), style.Shrink(fileConnectionShrink), style.FontSize(widgets.TextMeta), style.TextColor(style.Palette.Warning)).Tooltip("No connection of " + p.Name + " has this ID")
+					ui.Text(st.id).Style(style.SingleLine(true), style.Shrink(fileConnectionShrink), widgets.FontSize(widgets.TextMeta), style.TextColor(style.Palette.Warning)).Tooltip("No connection of " + p.Name + " has this ID")
 				default:
-					ui.Text(st.name).Style(style.SingleLine(true), style.Shrink(fileConnectionShrink), style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor())).Tooltip("Runs on " + st.name)
+					ui.Text(st.name).Style(style.SingleLine(true), style.Shrink(fileConnectionShrink), widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor())).Tooltip("Runs on " + st.name)
 				}
 			})
 		case nodeDashboard, nodeModel:
@@ -465,7 +465,7 @@ func (a *App) projectRow(n navNode, r ui.TreeRow) {
 				a.errorNoteText(row, n, e)
 				break
 			}
-			ui.Text(n.name).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Italic(true), style.SingleLine(true))
+			ui.Text(n.name).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Italic(true), style.SingleLine(true))
 		}
 	})
 	// A folder takes what is dragged onto it; a project's row in the

@@ -2,6 +2,7 @@ package app
 
 import (
 	"dgopher/internal/connection"
+	"dgopher/internal/db"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -43,6 +44,19 @@ func (p *targetPicker) conn(a *App) *connection.Conn {
 		}
 	}
 	return nil
+}
+
+// config returns a reactive getter for the chosen connection's config,
+// tracking both the picker selection and live edits to that connection.
+func (p *targetPicker) config(a *App) func() *db.Config {
+	return func() *db.Config {
+		cn := p.conn(a)
+		if cn == nil {
+			return nil
+		}
+		a.TrackConn(cn)
+		return &cn.Config
+	}
 }
 
 // connPeek reads the chosen connection without subscribing.

@@ -4,7 +4,6 @@ import (
 	"regexp"
 	"strings"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -21,7 +20,7 @@ func FirstLink(text string) string {
 // when it is safe to open there (ui.SafeToOpen).
 func ServerLink(url string) ui.Element {
 	c := ui.Current()
-	return ui.Link(url, "").Style(s.FontSize(TextSmall)).Tooltip("Open in the browser").OnClick(func() {
+	return ui.Link(url, "").Style(FontSize(TextSmall)).Tooltip("Open in the browser").OnClick(func() {
 		if ui.SafeToOpen(url) {
 			c.OpenURL(url)
 		}

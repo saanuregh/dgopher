@@ -110,7 +110,19 @@ func (r *Tab) initSignals() {
 	r.search.ensure()
 }
 
-func (r *Tab) Title() string { return r.conn.Config.Name + " · keys" }
+func (r *Tab) isReadOnly() bool {
+	if r.a != nil {
+		r.a.TrackConn(r.conn)
+	}
+	return r.conn.Config.ReadOnly
+}
+
+func (r *Tab) Title() string {
+	if r.a != nil {
+		r.a.TrackConn(r.conn)
+	}
+	return r.conn.Config.Name + " · keys"
+}
 
 func (r *Tab) Connection() *connection.Conn { return r.conn }
 

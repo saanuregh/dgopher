@@ -99,14 +99,14 @@ func (f *newProjectForm) view(a *App) *ui.Signal[bool] {
 	widgets.Modal(f.open, widgets.DialogMedium, func() {
 		ui.Column().Style(s.Gap(12)).Children(func() {
 			widgets.DialogTitle("New Project")
-			ui.Text("A project is a folder to keep in Git: its "+project.File+" lists connections without passwords, and its queries are .sql files.").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+			ui.Text("A project is a folder to keep in Git: its "+project.File+" lists connections without passwords, and its queries are .sql files.").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 			ui.Form(func() {
 				ui.Field("Name", func() {
 					ui.TextInput(f.name).Placeholder("billing").OnSubmit(submit).AutoFocus()
 				})
 				ui.Field("Create in", func() {
 					ui.Row().Style(s.Gap(6)).Children(func() {
-						ui.TextInput(f.parent).OnSubmit(submit).Style(s.Grow(1), s.Font(widgets.MonoFont), s.FontSize(widgets.TextBody))
+						ui.TextInput(f.parent).OnSubmit(submit).Style(s.Grow(1), s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody))
 						ui.Button("Choose…").OnClick(func() {
 							opts := mygo.OpenDialogOptions{Title: "Create the Project In", Directory: true, CreateDirectories: true}
 							widgets.ChoosePath(host.FileDialog(a), opts, func(path string) { f.parent.Set(path) })

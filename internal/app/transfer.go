@@ -290,62 +290,51 @@ func (a *App) copyTableSnap(ctx context.Context, fromCfg db.Config, fromPool fun
 }
 
 func (x *copyDialog) view(a *App) *ui.Signal[bool] {
-	c := ui.Current()
 	widgets.Dialog(x.open, widgets.DialogMedium, func(ui.Element) {
-		ui.DynamicOn(func() *connection.Conn { return x.target.conn(a) }, func(to *connection.Conn) {
-			if to != nil {
-				widgets.EnvBand(&to.Config)
-			}
-		})
-		ui.Column().Style(
-			style.Padding(widgets.DialogPad),
-			style.Gap(func() float32 { return c.Theme().Space(3) }),
-			style.Shrink(1),
-		).Children(func() {
-			ui.Column().Style(style.Gap(12)).Children(func() {
-				widgets.DialogTitle("Copy Tables of " + x.fromSchema + " · " + x.from.Config.Name).Style(style.SingleLine(true))
-				ui.ScrollView().Style(style.MaxHeight(200), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium)).Children(func() {
-					ui.Column().Style(style.Padding(4)).Children(func() {
-						ui.For(func() []int {
-							x.tablesVer.Get()
-							idx := make([]int, len(x.tables))
-							for i := range x.tables {
-								idx[i] = i
-							}
-							return idx
-						}, func(i int) string { return x.tables[i].name }, func(i int) {
-							t := &x.tables[i]
-							ui.Row().Key("copy-"+t.name).Style(style.Gap(8), style.Padding(2, 6)).Children(func() {
-								ui.Checkbox(t.chosen, t.name).Disabled(x.running).Style(style.Grow(1), style.Shrink(1))
-								ui.Text(t.status).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
-							})
+		widgets.EnvBand(x.target.config(a))
+		widgets.DialogBody(func() {
+			widgets.DialogTitle("Copy Tables of " + x.fromSchema + " · " + x.from.Config.Name).Style(style.SingleLine(true))
+			ui.ScrollView().Style(style.MaxHeight(200), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium)).Children(func() {
+				ui.Column().Style(style.Padding(4)).Children(func() {
+					ui.For(func() []int {
+						x.tablesVer.Get()
+						idx := make([]int, len(x.tables))
+						for i := range x.tables {
+							idx[i] = i
+						}
+						return idx
+					}, func(i int) string { return x.tables[i].name }, func(i int) {
+						t := &x.tables[i]
+						ui.Row().Key("copy-"+t.name).Style(style.Gap(8), style.Padding(2, 6)).Children(func() {
+							ui.Checkbox(t.chosen, t.name).Disabled(x.running).Style(style.Grow(1), style.Shrink(1))
+							ui.Text(t.status).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 						})
 					})
 				})
-				ui.Form(func() {
-					x.target.fields(a, "Into", x.running.Get)
-					ui.Field("If the table exists", func() {
-						ui.Segmented(x.mode, "Stop", "Add the Rows", "Replace the Rows").Label("If the table exists").Disabled(x.running)
-					}).Description("A table that does not exist is made, its columns typed as the target holds their values. Each table copies in one transaction where the target has them.")
-				})
-				ui.DynamicOn(x.err.Get, func(msg string) {
-					if msg != "" {
-						ui.Text(msg).Style(style.TextColor(style.Palette.Danger)).Selectable()
-					}
-				})
-				ui.Row().Style(style.Gap(8)).Children(func() {
-					ui.Spacer()
-					widgets.DismissButton(x.running, x.done, func() {
-						if x.cancel != nil {
-							x.cancel()
-						}
-					}, func() { x.open.Set(false) })
-					ui.Show(func() bool { return !x.done.Get() }, func() {
-						widgets.OnClick(widgets.Appear(ui.PrimaryButton("Copy").Key("copy")), func() string {
-							return widgets.When(x.running.Get(), "The copy is running")
-						}, func() { a.startCopy(x) })
-					})
-				})
+			})
+			ui.Form(func() {
+				x.target.fields(a, "Into", x.running.Get)
+				ui.Field("If the table exists", func() {
+					ui.Segmented(x.mode, "Stop", "Add the Rows", "Replace the Rows").Label("If the table exists").Disabled(x.running)
+				}).Description("A table that does not exist is made, its columns typed as the target holds their values. Each table copies in one transaction where the target has them.")
+			})
+			ui.DynamicOn(x.err.Get, func(msg string) {
+				if msg != "" {
+					widgets.FormError(msg).Selectable()
+				}
+			})
+		})
+		widgets.DialogActions(func() {
+			ui.Spacer()
+			widgets.DismissButton(x.running, x.done, func() {
+				if x.cancel != nil {
+					x.cancel()
+				}
+			}, func() { x.open.Set(false) })
+			ui.Show(func() bool { return !x.done.Get() }, func() {
+				widgets.OnClick(widgets.Appear(ui.PrimaryButton("Copy").Key("copy")), func() string {
+					return widgets.When(x.running.Get(), "The copy is running")
+				}, func() { a.startCopy(x) })
 			})
 		})
 	})

@@ -292,7 +292,10 @@ func (f *connForm) engineList(a *App) {
 					}
 				}
 			})
-			in := widgets.SearchBox(querySig, "Search, or paste a URL", 0)
+			var in *ui.TextInputElement
+			ui.Row().Style(s.NoShrink(true)).Children(func() {
+				in = widgets.SearchBox(querySig, "Search, or paste a URL", 0)
+			})
 			in.Tooltip(keyHint("Search the engines, or paste a URL or a file's path", searchKey))
 			if f.focusSearch {
 				in.AutoFocus()
@@ -332,7 +335,7 @@ func (f *connForm) engineList(a *App) {
 				_ = f.verSig().Get()
 				if f.urlErr != "" {
 					widgets.FormError(f.urlErr)
-					ui.Text("The list stays as it was; fix the URL, or Esc to clear it.").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+					ui.Text("The list stays as it was; fix the URL, or Esc to clear it.").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 				}
 			})
 		})
@@ -345,7 +348,7 @@ func (f *connForm) engineList(a *App) {
 					if len(shown) == 0 {
 						ui.Column().Style(s.Padding(10, 6), s.Gap(4)).Children(func() {
 							ui.Text("No engine matches “" + strings.TrimSpace(f.query) + "”.").Style(s.FontWeight(600))
-							ui.Text("A URL or a file path works here too.").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
+							ui.Text("A URL or a file path works here too.").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 						})
 					}
 					group := ""
@@ -357,7 +360,7 @@ func (f *connForm) engineList(a *App) {
 						f.engineRow(e)
 					}
 					if filtering {
-						ui.Text(strconv.Itoa(len(shown))+" of "+strconv.Itoa(len(all))+" · Esc clears").Style(s.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(10, 8))
+						ui.Text(strconv.Itoa(len(shown))+" of "+strconv.Itoa(len(all))+" · Esc clears").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(10, 8))
 					}
 				})
 			})
@@ -406,9 +409,9 @@ func (f *connForm) engineRow(e engineChoice) {
 		if chosen {
 			weight = 600
 		}
-		ui.Text(label).Style(s.FontSize(widgets.TextBody), s.FontWeight(weight), s.SingleLine(true), s.Grow(1), s.Shrink(1)).Tooltip(label)
+		ui.Text(label).Style(s.FontWeight(weight), s.SingleLine(true), s.Grow(1), s.Shrink(1)).TooltipTruncated()
 		if e.preset != nil {
-			ui.Text(e.engine.Label()).Style(s.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.NoShrink(true))
+			ui.Text(e.engine.Label()).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.NoShrink(true))
 		}
 	})
 	row.OnClick(func() {

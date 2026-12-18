@@ -9,6 +9,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
+	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -253,6 +254,10 @@ func TestChartControlsAndSettingsWatch(t *testing.T) {
 		t.Fatalf("initial settings: %+v", seen)
 	}
 
+	if err := tt.Click("Chart type"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
 	if err := tt.Click("Pie"); err != nil {
 		t.Fatal(err)
 	}
@@ -285,5 +290,197 @@ func TestChartControlsAndSettingsWatch(t *testing.T) {
 	tt.Frame()
 	if got := seen[len(seen)-1]; got.Kind != "Bar" || got.X != "region" || !slices.Equal(got.Series, []string{"total"}) {
 		t.Fatalf("after Refresh with new schema: %+v", seen)
+	}
+}
+
+// Chart UI-30 polish: compact Chart type Select, seriesLimit() with Unavailable
+// checkboxes and overflow note, focusable XY & Pie keyboard hover nav with zero
+// remakes, theme repaint, and shared EmptyState.
+func TestChartPolishAndKeyboardNav(t *testing.T) {
+	t.Parallel()
+	src := &Source{
+		Cols: []db.ColumnInfo{
+			{Name: "day", Type: "TEXT"},
+			{Name: "s1", Type: "INT8"},
+			{Name: "s2", Type: "INT8"},
+			{Name: "s3", Type: "INT8"},
+			{Name: "s4", Type: "INT8"},
+			{Name: "s5", Type: "INT8"},
+		},
+		Rows: [][]any{
+			{"Mon", int64(100000), int64(20), int64(30), int64(40), int64(50)},
+			{"Tue", int64(250000), int64(35), int64(15), int64(25), int64(10)},
+			{"Wed", int64(180000), int64(10), int64(45), int64(30), int64(20)},
+		},
+	}
+	var s Chart
+	tt := testutil.NewTester(t, func() {
+		widgets.ApplyTheme("")
+		View(&s, src)
+	}, 720, 420)
+	tt.Frame()
+
+	// detect selects first 4 numeric series (s1..s4), leaving s5 unchecked.
+	if s.selectedSeriesCountPeek(src) != 4 || s.ys[5].Peek() {
+		t.Fatalf("initial selection: count=%d s5=%v", s.selectedSeriesCountPeek(src), s.ys[5].Peek())
+	}
+
+	// Switch to Scatter (seriesLimit == 3) via Chart type Select.
+	if err := tt.Click("Chart type"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("Scatter"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if s.seriesLimitPeek() != 3 {
+		t.Fatalf("scatter seriesLimit = %d, want 3", s.seriesLimitPeek())
+	}
+	if !tt.HasText("Showing first 3 of 4 selected series") {
+		t.Fatalf("missing series overflow note; texts: %q", tt.Texts())
+	}
+	// Unchecked s5 checkbox is marked Unavailable (AccessDisabled + Focusable) and cannot be checked.
+	s5Node, ok := tt.AccessNamed("s5")
+	if !ok || !s5Node.Disabled || !s5Node.Focusable {
+		t.Fatalf("s5 at cap: ok=%v disabled=%v focusable=%v", ok, s5Node.Disabled, s5Node.Focusable)
+	}
+	if err := tt.Click("s5"); err == nil {
+		tt.Frame()
+	}
+	if s.ys[5].Peek() {
+		t.Fatal("clicking capped s5 checkbox unexpectedly enabled it")
+	}
+
+	// Switch to Bar and test XY plot keyboard Left/Right/Escape hover navigation.
+	if err := tt.Click("Chart type"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("Bar"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	var plotName string
+	for _, n := range tt.Access().Nodes {
+		if strings.Contains(n.Label, "Bar chart") {
+			plotName = n.Label
+			if info, ok := tt.AccessNamed(plotName); !ok || !info.Focusable {
+				t.Fatalf("XY plot image is not focusable: ok=%v info=%+v", ok, info)
+			}
+			break
+		}
+	}
+	if plotName == "" {
+		t.Fatal("XY plot RoleImage not found")
+	}
+	if err := tt.Focus(plotName); err != nil {
+		t.Fatal(err)
+	}
+	remakes := len(tt.Remakes())
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	if s.keyHover != 0 {
+		t.Fatalf("after first Right: keyHover=%d, want 0", s.keyHover)
+	}
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	if s.keyHover != 1 {
+		t.Fatalf("after second Right: keyHover=%d, want 1", s.keyHover)
+	}
+	if img := tt.Image(); img == nil {
+		t.Fatal("XY plot with keyboard tooltip rendered nil image")
+	}
+	tt.Key(0, ui.KeyLeft)
+	tt.Frame()
+	if s.keyHover != 0 {
+		t.Fatalf("after Left: keyHover=%d, want 0", s.keyHover)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if s.keyHover != -1 {
+		t.Fatalf("after Escape: keyHover=%d, want -1", s.keyHover)
+	}
+	if after := len(tt.Remakes()); after != remakes {
+		t.Errorf("keyboard hover nav caused %d remakes, want 0", after-remakes)
+	}
+
+	// Switch to Pie (seriesLimit == 1), check overflow note, dark theme repaint, and keyboard hover.
+	if err := tt.Click("Chart type"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("Pie"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("Showing first 1 of 4 selected series") {
+		t.Fatalf("missing Pie overflow note; texts: %q", tt.Texts())
+	}
+	tt.SetDark(true)
+	tt.Frame()
+	if img := tt.Image(); img == nil {
+		t.Fatal("Pie dark theme render returned nil image")
+	}
+	var pieName string
+	for _, n := range tt.Access().Nodes {
+		if strings.Contains(n.Label, "Pie chart") {
+			pieName = n.Label
+			break
+		}
+	}
+	if pieName == "" {
+		t.Fatal("Pie RoleImage not found")
+	}
+	if err := tt.Focus(pieName); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	if s.keyHover != 0 {
+		t.Fatalf("Pie Right keyHover=%d, want 0", s.keyHover)
+	}
+	if img := tt.Image(); img == nil {
+		t.Fatal("Pie with keyboard hover tooltip rendered nil image")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if s.keyHover != -1 {
+		t.Fatalf("Pie Escape keyHover=%d, want -1", s.keyHover)
+	}
+
+	// In Pie mode (limit 1), switching X onto the checked series column clears it
+	// so another series checkbox can be selected without locking out the user.
+	for _, sig := range s.ys {
+		sig.Set(false)
+	}
+	s.ys[1].Set(true) // s1 checked
+	tt.Frame()
+	if err := tt.Click("X axis"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("s1"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if s.ys[1].Peek() {
+		t.Fatal("switching X to checked column s1 left s.ys[1] checked")
+	}
+	if err := tt.Click("s2"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !s.ys[2].Peek() {
+		t.Fatal("after switching X to s1, selecting s2 in Pie mode was blocked")
+	}
+
+	// Unchecking all series shows widgets.EmptyState.
+	for _, sig := range s.ys {
+		sig.Set(false)
+	}
+	tt.Frame()
+	if !tt.HasText("No series selected") || !tt.HasText("Choose a numeric column as a series.") {
+		t.Fatalf("missing EmptyState when no series selected; texts: %q", tt.Texts())
 	}
 }

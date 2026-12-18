@@ -79,34 +79,83 @@ func (q *Tab) comparedWith(r *result) (planSide, []planSide, bool) {
 func (q *Tab) compareBar(r *result) {
 	c := ui.Current()
 	cw := r.compareWithSig()
-	ui.Dynamic(func() {
+	type compareState struct {
+		ok      bool
+		before  planSide
+		options []planSide
+		names   []string
+	}
+	state := ui.NewMemoFunc(func() compareState {
 		q.trackResults()
 		q.trackNB()
 		_ = cw.Get()
 		before, options, ok := q.comparedWith(r)
 		if !ok {
-			return
+			return compareState{}
 		}
-		names := lists.Map(options, func(o planSide) string { return o.name })
-		ui.Text("with").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Margin(0, 0, 0, 8))
-		chosen := ui.NewSignal(before.name)
-		ui.Select(chosen, names).Label("Plan to compare with").Style(style.FontSize(widgets.TextBody), style.Width(200)).OnChange(func() {
-			if i := slices.Index(names, chosen.Peek()); i >= 0 {
-				cw.Set(options[i].plan)
+		return compareState{
+			ok:      true,
+			before:  before,
+			options: options,
+			names:   lists.Map(options, func(o planSide) string { return o.name }),
+		}
+	}, func(a, b compareState) bool {
+		if a.ok != b.ok || a.before.plan != b.before.plan || a.before.name != b.before.name || len(a.options) != len(b.options) {
+			return false
+		}
+		for i := range a.options {
+			if a.options[i].plan != b.options[i].plan || a.options[i].name != b.options[i].name {
+				return false
+			}
+		}
+		return true
+	})
+	initial := ""
+	if st := state.Peek(); st.ok {
+		initial = st.before.name
+	}
+	chosen := ui.NewSignal(initial)
+	ui.Watch(func() string {
+		if st := state.Get(); st.ok {
+			return st.before.name
+		}
+		return ""
+	}, func(name, _ string) {
+		if chosen.Peek() != name {
+			chosen.Set(name)
+		}
+	})
+	type changeState struct {
+		text   string
+		better int
+	}
+	change := ui.NewMemo(func() changeState {
+		st := state.Get()
+		if !st.ok {
+			return changeState{}
+		}
+		text, better := planChange(st.before.plan, r.plan)
+		return changeState{text: text, better: better}
+	})
+	ui.Show(func() bool { return state.Get().ok }, func() {
+		ui.Text("with").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Margin(0, 0, 0, 8))
+		ui.Select(chosen, func() []string { return state.Get().names }).Label("Plan to compare with").Style(style.Width(200)).OnChange(func() {
+			st := state.Peek()
+			if i := slices.Index(st.names, chosen.Peek()); i >= 0 {
+				cw.Set(st.options[i].plan)
 			}
 		})
-		text, better := planChange(before.plan, r.plan)
 		colFn := func() style.Color {
-			switch {
-			case better > 0:
+			switch b := change.Get().better; {
+			case b > 0:
 				return style.Palette.Success
-			case better < 0:
+			case b < 0:
 				return style.Palette.Danger
 			default:
 				return widgets.PaletteFor(c).Muted
 			}
 		}
-		ui.Text(text).Style(style.FontSize(widgets.TextSmall), style.TextColor(colFn), style.SingleLine(true), style.Shrink(1), style.Margin(0, 0, 0, 8)).
+		ui.Text(func() string { return change.Get().text }).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(colFn), style.SingleLine(true), style.Shrink(1), style.Margin(0, 0, 0, 8)).
 			Tooltip("The time when both ran, else the planner's estimated cost, else the steps")
 	})
 }
@@ -176,7 +225,7 @@ func (q *Tab) compareView(r *result) {
 				ui.Column().Style(style.Grow(1), style.Padding(24), style.Gap(6), style.Align(style.Center)).Children(func() {
 					ui.Text("No plan to compare with yet").Style(style.FontWeight(style.Bold))
 					ui.Text(why).
-						Style(style.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()), style.TextAlign(style.Center), style.MaxWidth(460))
+						Style(widgets.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()), style.TextAlign(style.Center), style.MaxWidth(460))
 				})
 				return
 			}
@@ -189,8 +238,8 @@ func (q *Tab) compareView(r *result) {
 				col.Children(func() {
 					ui.Column().Style(style.Padding(6, 0)).Children(func() {
 						ui.Row().Style(style.Padding(4, 12, 6, 12), style.Gap(8), style.Align(style.Baseline)).Children(func() {
-							ui.Text(s.name).Style(style.FontSize(widgets.TextBody), style.FontWeight(style.Bold), style.SingleLine(true), style.Shrink(1))
-							ui.Text(planSummary(s.plan)).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
+							ui.Text(s.name).Style(widgets.FontSize(widgets.TextBody), style.FontWeight(style.Bold), style.SingleLine(true), style.Shrink(1))
+							ui.Text(planSummary(s.plan)).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
 						})
 						q.adviceView(s.advice, sel)
 						treeView(s.plan, sel)

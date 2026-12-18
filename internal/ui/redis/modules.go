@@ -88,8 +88,8 @@ func readJSON(ctx context.Context, kv *db.KV, key string) (string, error) {
 
 // jsonView edits a RedisJSON document: whole and within stringStart,
 // saved with JSON.SET once it is JSON.
-func (r *Tab) jsonView(ro bool) {
-	editable := func() bool { return !ro && r.whole.Get() && !r.truncated.Get() }
+func (r *Tab) jsonView() {
+	editable := func() bool { return !r.isReadOnly() && r.whole.Get() && !r.truncated.Get() }
 	valid := func() bool { return editable() && json.Valid([]byte(r.editValue.Get())) }
 	saveJSON := func() {
 		var compact bytes.Buffer
@@ -107,28 +107,26 @@ func (r *Tab) jsonView(ro bool) {
 			area.Refresh()
 		})
 		keymap.OnWhen(keymap.Save, func() bool {
-			return r.a.KeysTo(r) && r.editDirty.Peek() && !ro && r.whole.Peek() && !r.truncated.Peek() && json.Valid([]byte(r.editValue.Peek()))
+			return r.a.KeysTo(r) && r.editDirty.Peek() && !r.conn.Config.ReadOnly && r.whole.Peek() && !r.truncated.Peek() && json.Valid([]byte(r.editValue.Peek()))
 		}, saveJSON)
+		prettyCache := watchPrettyJSON(r.editValue, editable)
 		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 			ui.Show(r.truncated, func() {
 				// A document longer than the editor shows is not saved from it.
 				ui.Text(func() string {
 					return fmt.Sprintf("Loaded %s (first %s shown): too large to edit here; copy it or edit it with JSON.SET in the console.", widgets.HumanBytes(int64(len(r.value.Get()))), widgets.HumanBytes(stringStart))
-				}).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Shrink(1))
+				}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Shrink(1))
 				ui.Button("Copy All").OnClick(func() {
 					r.a.WriteClipboard(r.value.Peek())
 				})
 			}, func() {
 				ui.Show(editable, func() {
 					ui.Show(func() bool { return !valid() }, func() {
-						widgets.Appear(ui.Text("Not JSON.").Key("json-invalid").Style(style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Danger)))
+						widgets.Appear(widgets.FormError("Not JSON.").Key("json-invalid"))
 					}, func() {
-						ui.Show(func() bool {
-							v := r.editValue.Get()
-							return dataview.PrettyValue(v) != v
-						}, func() {
+						ui.Show(prettyCache.canFormat, func() {
 							widgets.Appear(ui.Button("Format").Key("json-format")).OnClick(func() {
-								pretty := dataview.PrettyValue(r.editValue.Peek())
+								pretty := prettyCache.format()
 								r.editValue.Set(pretty)
 								r.editDirty.Set(pretty != r.value.Peek())
 							})
@@ -232,21 +230,24 @@ func (r *Tab) loadVector(element string) {
 func (r *Tab) vectorDetail(f db.Field) {
 	v := &r.vector
 	v.ensure()
-	ro := r.conn.Config.ReadOnly
 	ui.Row().Style(style.Height(220), style.Padding(widgets.PadSectionY, widgets.PadSectionX), style.Gap(12), style.Align(style.Stretch), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.Gap(6)).Children(func() {
-			ui.Text("Attributes of "+f.Name).Style(style.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
-			v.area.Label, v.area.Language, v.area.ReadOnly = "Element attributes", editor.LanguageJSON, ro
+			ui.Text("Attributes of "+f.Name).Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
+			v.area.Label, v.area.Language, v.area.ReadOnly = "Element attributes", editor.LanguageJSON, r.conn.Config.ReadOnly
 			v.area.NoLineNumbers, v.area.NoFolding = true, true
 			v.area.View(v.attrs).Style(style.Grow(1))
-			ui.Show(func() bool { return !ro && v.attrs.Get() != f.Value }, func() {
+			ui.Watch(r.isReadOnly, func(ro, _ bool) {
+				v.area.ReadOnly = ro
+				v.area.Refresh()
+			})
+			ui.Show(func() bool { return !r.isReadOnly() && v.attrs.Get() != f.Value }, func() {
 				valid := func() bool {
 					a := strings.TrimSpace(v.attrs.Get())
 					return a == "" || json.Valid([]byte(a))
 				}
 				ui.Row().Style(style.Gap(8)).Children(func() {
 					ui.Show(func() bool { return !valid() }, func() {
-						ui.Text("Not JSON.").Style(style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Danger))
+						widgets.FormError("Not JSON.")
 					})
 					ui.Spacer()
 					// Empty, they are removed, as VSETATTR does.
@@ -259,24 +260,28 @@ func (r *Tab) vectorDetail(f db.Field) {
 			})
 		})
 		ui.Column().Style(style.Width(320), style.Gap(6)).Children(func() {
-			ui.Show(v.loading, func() {}, func() {
+			ui.Show(v.loading, func() {
+				ui.Column().Style(widgets.FlexFill, style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					widgets.DelayedSpinner(v.loading, "Loading vector")
+				})
+			}, func() {
 				ui.Show(func() bool { return v.err.Get() != "" }, func() {
-					ui.Text(v.err).Style(style.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Danger)).Selectable()
+					widgets.FormError(v.err).Selectable()
 				}, func() {
 					ui.Text(func() string {
 						return fmt.Sprintf("Vector, %d dimensions", len(v.vector.Get()))
-					}).Style(style.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
+					}).Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
 					ui.Text(func() string {
 						parts := lists.Map(v.vector.Get(), func(x float64) string { return strconv.FormatFloat(x, 'g', 4, 64) })
 						return "[" + widgets.OneLine(strings.Join(parts, ", "), 400) + "]"
-					}).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor())).Selectable()
-					ui.Text("Most like it").Style(style.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
+					}).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor())).Selectable()
+					ui.Text("Most like it").Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
 					ui.List(v.similar, func(s db.Field) string { return s.Name }, func(s db.Field, _ ui.ListRow) {
 						row := widgets.RowButton(s.Name, false)
 						row.Children(func() {
 							ui.Row().Style(style.Gap(8), style.Width(style.Fill)).Children(func() {
-								ui.Text(s.Name).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.TextSmall), style.SingleLine(true), style.Grow(1), style.Shrink(1))
-								ui.Text(strconv.FormatFloat(s.Score, 'f', 3, 64)).Style(style.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
+								ui.Text(s.Name).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.SingleLine(true), style.Grow(1), style.Shrink(1))
+								ui.Text(strconv.FormatFloat(s.Score, 'f', 3, 64)).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
 							})
 						})
 						row.OnClick(func() {

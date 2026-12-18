@@ -3,6 +3,7 @@ package chart
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"dgopher/internal/db"
@@ -51,13 +52,30 @@ type controlsKey struct {
 // series.
 func Controls(s *Chart, src *Source) {
 	s.ensureCols(src)
-	ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(10), style.Wrap(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
-		ui.Segmented(s.kind, chartKinds...).Label("Chart type")
-		ui.Text("X").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+	kindLabel := ui.NewSignal(chartKinds[s.kind.Peek()])
+	ui.Watch(s.kind.Get, func(k, _ int) {
+		if k >= 0 && k < len(chartKinds) && kindLabel.Peek() != chartKinds[k] {
+			kindLabel.Set(chartKinds[k])
+		}
+	})
+	ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(10), style.Wrap(true), style.NoShrink(true), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Select(kindLabel, chartKinds).Label("Chart type").OnChange(func() {
+			if idx := slices.Index(chartKinds, kindLabel.Peek()); idx >= 0 {
+				s.kind.Set(idx)
+			}
+		})
+		ui.Text("X").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		ui.Select(s.x, func() []string {
 			return lists.Map(src.Cols, func(col db.ColumnInfo) string { return col.Name })
-		}).Label("X axis")
-		ui.Text("Series").Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+		}).Label("X axis").OnChange(func() {
+			chosen := s.x.Peek()
+			for i, col := range src.Cols {
+				if col.Name == chosen && i < len(s.ys) && s.ys[i].Peek() {
+					s.ys[i].Set(false)
+				}
+			}
+		})
+		ui.Text("Series").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		ui.DynamicOn(func() controlsKey {
 			return controlsKey{rev: s.rev.Get(), x: s.x.Get()}
 		}, func(k controlsKey) {
@@ -66,8 +84,36 @@ func Controls(s *Chart, src *Source) {
 				if col.Name == k.x || !numeric[i] || i >= len(s.ys) {
 					continue
 				}
-				ui.Checkbox(s.ys[i], col.Name)
+				idx := i
+				sig := s.ys[idx]
+				cb := ui.Checkbox(sig, col.Name)
+				why := func() string {
+					if idx >= len(s.ys) || s.ys[idx] != sig {
+						return ""
+					}
+					limit := s.seriesLimit()
+					if !sig.Get() && s.selectedSeriesCount(src) >= limit {
+						kind := s.kind.Get()
+						return fmt.Sprintf("%s charts show at most %d series", chartKinds[kind], limit)
+					}
+					return ""
+				}
+				widgets.Unavailable(cb, why)
+				cb.OnChange(func() {
+					if idx < len(s.ys) && s.ys[idx] == sig && sig.Peek() && s.selectedSeriesCountPeek(src) > s.seriesLimitPeek() {
+						sig.Set(false)
+					}
+				})
 			}
+		})
+		ui.Show(func() bool {
+			_ = s.rev.Get()
+			return s.selectedSeriesCount(src) > s.seriesLimit()
+		}, func() {
+			ui.Text(func() string {
+				_ = s.rev.Get()
+				return fmt.Sprintf("Showing first %d of %d selected series", s.seriesLimit(), s.selectedSeriesCount(src))
+			}).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.NoShrink(true))
 		})
 	})
 }
@@ -84,26 +130,26 @@ func Plot(s *Chart, src *Source) {
 			xCol := s.x.Get()
 			series := s.series()
 			if len(series) == 0 {
-				ui.Text("Choose a numeric column as a series.").Style(style.TextColor(widgets.MutedColor()), style.Padding(16))
+				widgets.EmptyState(widgets.IconChart, "No series selected", "Choose a numeric column as a series.", nil)
 				return
 			}
 			pts, continuous, timeAxis := s.points(src, series)
 			if len(pts) == 0 {
-				ui.Text("No rows to chart.").Style(style.TextColor(widgets.MutedColor()), style.Padding(16))
+				widgets.EmptyState(widgets.IconChart, "No rows to chart", "", nil)
 				return
 			}
 			if len(series) > 1 && kind != chartPie {
-				ui.Row().Style(style.Padding(6, 16, 0, 16), style.Gap(14)).Children(func() {
+				ui.Row().Style(style.Padding(6, 16, 0, 16), style.Gap(14), style.Wrap(true)).Children(func() {
 					for j, col := range series {
-						ui.Row().Style(style.Gap(6)).Children(func() {
-							ui.Box().Style(style.Width(10), style.Height(10), style.Radius(2), style.Background(seriesColorAttr(c, j)))
-							ui.Text(src.Cols[col].Name).Style(style.FontSize(widgets.TextSmall))
+						ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+							ui.Box().Style(style.Width(10), style.Height(10), style.Radius(widgets.RadiusMicro), style.Background(seriesColorAttr(c, j)))
+							ui.Text(src.Cols[col].Name).Style(widgets.FontSize(widgets.TextSmall))
 						})
 					}
 				})
 			}
 			if len(src.Rows) > maxChartPoints {
-				ui.Textf("Charting the first %d rows.", maxChartPoints).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(4, 16))
+				ui.Textf("Charting the first %d rows.", maxChartPoints).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(4, 16))
 			}
 			names := lists.Map(series, func(col int) string { return src.Cols[col].Name })
 			drawKind := kind
@@ -113,30 +159,67 @@ func Plot(s *Chart, src *Source) {
 				return
 			case chartHistogram:
 				if pts = s.histData(pts); len(pts) == 0 {
-					ui.Text("No values to count.").Style(style.TextColor(widgets.MutedColor()), style.Padding(16))
+					widgets.EmptyState(widgets.IconChart, "No values to count", "", nil)
 					return
 				}
 				names, drawKind, continuous, timeAxis = []string{"rows of " + names[0]}, chartBar, false, false
 			}
-			var px, py float32
-			var over bool
-			plot := ui.Box().Style(style.Grow(1), style.Margin(8, 12, 12, 8)).Role(ui.RoleImage).Label(chartDescription(chartKinds[kind], names, xCol, len(pts)))
-			plot.OnPointerMove(func(x, y float32) {
-				px, py, over = x, y, true
-				plot.Repaint()
-			}).OnHover(func(in bool) {
-				if !in && over {
-					over = false
-					plot.Repaint()
-				}
-			}).Draw(func(p *ui.Painter, r ui.Rect) {
-				drawXY(p, r, drawKind, names, pts, continuous, timeAxis, px, py, over)
-			})
-			ui.Effect(func() {
-				_ = widgets.PaletteFor(c)
-				plot.Repaint()
+			plot := ui.Box().Focusable().Style(style.Grow(1), style.Margin(8, 12, 12, 8)).Role(ui.RoleImage).Label(chartDescription(chartKinds[kind], names, xCol, len(pts)))
+			wireChartCanvas(c, s, plot, len(pts), func(p *ui.Painter, r ui.Rect, px, py float32, over bool) {
+				drawXY(p, r, drawKind, names, pts, continuous, timeAxis, px, py, over, s.keyHover)
 			})
 		})
+	})
+}
+
+// wireChartCanvas attaches pointer hover, Left/Right/Escape keyboard
+// navigation, and theme-change repaint to a chart canvas element.
+func wireChartCanvas(c *ui.Context, s *Chart, el ui.Element, count int, draw func(p *ui.Painter, r ui.Rect, px, py float32, over bool)) {
+	var px, py float32
+	var over bool
+	s.keyHover = -1
+	el.OnPointerMove(func(x, y float32) {
+		px, py, over = x, y, true
+		s.keyHover = -1
+		el.Repaint()
+	}).OnHover(func(in bool) {
+		if !in && over {
+			over = false
+			el.Repaint()
+		}
+	}).OnShortcut(0, ui.KeyRight, func() {
+		if count == 0 {
+			return
+		}
+		over = false
+		if s.keyHover < 0 {
+			s.keyHover = 0
+		} else if s.keyHover < count-1 {
+			s.keyHover++
+		}
+		el.Repaint()
+	}).OnShortcut(0, ui.KeyLeft, func() {
+		if count == 0 {
+			return
+		}
+		over = false
+		if s.keyHover < 0 {
+			s.keyHover = count - 1
+		} else if s.keyHover > 0 {
+			s.keyHover--
+		}
+		el.Repaint()
+	}).OnShortcut(0, ui.KeyEscape, func() {
+		if s.keyHover >= 0 || over {
+			s.keyHover, over = -1, false
+			el.Repaint()
+		}
+	}).Draw(func(p *ui.Painter, r ui.Rect) {
+		draw(p, r, px, py, over)
+	})
+	ui.Effect(func() {
+		_ = widgets.PaletteFor(c)
+		el.Repaint()
 	})
 }
 
@@ -153,57 +236,98 @@ func chartDescription(kind string, names []string, x string, points int) string 
 // pieView draws the shares of one series, the largest seven slices and
 // the rest as "Other".
 func pieView(c *ui.Context, s *Chart, src *Source, col int, pts []chartPoint) {
-	slices, total := s.pieData(pts)
-	if len(slices) == 0 {
-		ui.Text("A pie needs positive values.").Style(style.TextColor(widgets.MutedColor()), style.Padding(16))
+	pieSlices, total := s.pieData(pts)
+	if len(pieSlices) == 0 {
+		widgets.EmptyState(widgets.IconChart, "No positive values", "A pie needs positive values.", nil)
 		return
 	}
 	ui.Row().Style(style.Grow(1), style.Padding(16), style.Gap(24)).Children(func() {
 		var parts []string
-		for _, sl := range slices {
+		for _, sl := range pieSlices {
 			parts = append(parts, fmt.Sprintf("%s %.0f%%", sl.label, 100*sl.share))
 		}
 		desc := "Pie chart of " + src.Cols[col].Name + ": " + strings.Join(parts, ", ")
-		ui.Box().Style(style.Grow(1), style.AspectRatio(1), style.MaxWidth(420)).Role(ui.RoleImage).Label(desc).Draw(func(p *ui.Painter, r ui.Rect) {
+		pie := ui.Box().Focusable().Style(style.Grow(1), style.AspectRatio(1), style.MaxWidth(420)).Role(ui.RoleImage).Label(desc)
+		wireChartCanvas(c, s, pie, len(pieSlices), func(p *ui.Painter, r ui.Rect, px, py float32, over bool) {
 			th := p.Theme()
 			size := min(r.W, r.H)
 			cx, cy := r.X+r.W/2, r.Y+r.H/2
 			radius := size / 2
+			hover := -1
+			if over {
+				dx, dy := (r.X+px)-cx, (r.Y+py)-cy
+				dist := float32(math.Hypot(float64(dx), float64(dy)))
+				if dist >= radius*0.55 && dist <= radius {
+					ang := math.Mod(math.Atan2(float64(dy), float64(dx))+math.Pi/2+2*math.Pi, 2*math.Pi)
+					acc := 0.0
+					for i, sl := range pieSlices {
+						acc += sl.share * 2 * math.Pi
+						if ang <= acc || i == len(pieSlices)-1 {
+							hover = i
+							break
+						}
+					}
+				}
+			} else if s.keyHover >= 0 && s.keyHover < len(pieSlices) {
+				hover = s.keyHover
+			}
 			start := -math.Pi / 2
-			for i, sl := range slices {
+			var hoverMid float64
+			for i, sl := range pieSlices {
 				sweep := sl.share * 2 * math.Pi
+				if i == hover {
+					hoverMid = start + sweep/2
+				}
 				steps := max(2, int(sweep*24))
 				wedge := new(ui.Path).MoveTo(cx, cy)
 				for k := 0; k <= steps; k++ {
 					a := start + sweep*float64(k)/float64(steps)
 					wedge.LineTo(cx+radius*float32(math.Cos(a)), cy+radius*float32(math.Sin(a)))
 				}
-				p.FillPath(wedge.Close(), seriesColorFor(th.Dark, i))
+				col := seriesColorFor(th.Dark, i)
+				if hover >= 0 && hover != i {
+					col = col.Alpha(0.55)
+				}
+				p.FillPath(wedge.Close(), col)
 				start += sweep
 			}
 			// A gap of the surface between the slices.
 			start = -math.Pi / 2
-			for _, sl := range slices {
+			for _, sl := range pieSlices {
 				edge := new(ui.Path).MoveTo(cx, cy).LineTo(cx+radius*float32(math.Cos(start)), cy+radius*float32(math.Sin(start)))
 				p.StrokePath(edge, 2, th.Background)
 				start += sl.share * 2 * math.Pi
 			}
 			p.Fill(ui.Rect{X: cx - radius*0.55, Y: cy - radius*0.55, W: radius * 1.1, H: radius * 1.1}, th.Background, radius*0.55)
 			if center := fmtNumber(total); center != "" {
-				drawText(p, cx-30, cy-8, center, 14, th.Text)
+				l := p.ShapeText(center, style.FontSize(widgets.FontIn(th, widgets.TextTitle)), 0)
+				p.Text(l, cx-l.Width/2, cy-l.Height/2, th.Text)
+			}
+			if hover >= 0 {
+				sl := pieSlices[hover]
+				val := fmt.Sprintf("%.1f%%", sl.share*100)
+				if num := fmtNumber(sl.v); num != "" {
+					val = num + " · " + val
+				}
+				ax, ay := r.X+px, py
+				if !over {
+					ax = cx + radius*0.78*float32(math.Cos(hoverMid))
+					ay = (cy + radius*0.78*float32(math.Sin(hoverMid))) - r.Y
+				}
+				drawTooltipCard(p, r, ax, ay, []string{sl.label, val}, []style.Color{seriesColorFor(th.Dark, hover)})
 			}
 		})
 		ui.Column().Style(style.Gap(8)).Children(func() {
 			ui.Text(src.Cols[col].Name).Style(style.FontWeight(style.Bold))
-			for i, sl := range slices {
-				ui.Row().Style(style.Gap(8)).Children(func() {
-					ui.Box().Style(style.Width(10), style.Height(10), style.Radius(2), style.Background(seriesColorAttr(c, i)))
-					ui.Text(sl.label).Style(style.FontSize(widgets.TextBody), style.SingleLine(true), style.MaxWidth(200))
+			for i, sl := range pieSlices {
+				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+					ui.Box().Style(style.Width(10), style.Height(10), style.Radius(widgets.RadiusMicro), style.Background(seriesColorAttr(c, i)))
+					ui.Text(sl.label).Style(style.SingleLine(true), style.MaxWidth(200))
 					val := fmt.Sprintf("%.1f%%", sl.share*100)
 					if num := fmtNumber(sl.v); num != "" {
 						val = num + " · " + val
 					}
-					ui.Text(val).Style(style.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
+					ui.Text(val).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 				})
 			}
 		})
