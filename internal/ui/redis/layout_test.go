@@ -169,6 +169,7 @@ func TestRedisCloseReasonEditDirty(t *testing.T) {
 func TestRedisConsoleTabNoTrap(t *testing.T) {
 	f := newFakeRedis(t, stringKey("k", "v", -1))
 	_, tt, _, r := openFake(t, f, db.Development)
+	testutil.WaitFor(t, tt, "initial docs load", func() bool { return r.docs.Peek() != nil })
 	r.docs.Set(map[string]db.CommandDoc{
 		"HGET":    {Name: "HGET"},
 		"HGETALL": {Name: "HGETALL"},

@@ -91,7 +91,9 @@ func (a *App) dropConnectionWith(cn *connection.Conn, detail string, tabDone []<
 		return nil
 	}
 	done := make(chan struct{})
+	a.storeOps.Add(1)
 	go func() {
+		defer a.storeOps.Done()
 		defer close(done)
 		defer host.RecoverBackground(a.Post, a.ShowReport, nil)
 		if ended != nil {
@@ -102,6 +104,53 @@ func (a *App) dropConnectionWith(cn *connection.Conn, detail string, tabDone []<
 		closeStore(opened)
 	}()
 	return done
+}
+
+func (a *App) trackOpened(s db.Store) {
+	if s == nil {
+		return
+	}
+	a.openMu.Lock()
+	if a.openStores == nil {
+		a.openStores = map[db.Store]struct{}{}
+	}
+	a.openStores[s] = struct{}{}
+	a.openMu.Unlock()
+}
+
+func (a *App) claimOpened(s db.Store) bool {
+	if s == nil {
+		return false
+	}
+	a.openMu.Lock()
+	_, ok := a.openStores[s]
+	delete(a.openStores, s)
+	a.openMu.Unlock()
+	return ok
+}
+
+func (a *App) closeUnclaimedOpens() {
+	a.openMu.Lock()
+	stores := make([]db.Store, 0, len(a.openStores))
+	for s := range a.openStores {
+		stores = append(stores, s)
+	}
+	clear(a.openStores)
+	a.openMu.Unlock()
+	for _, s := range stores {
+		closeStore(s)
+	}
+}
+
+func (a *App) closeStoreAsync(s db.Store) {
+	if s == nil {
+		return
+	}
+	a.storeOps.Add(1)
+	host.Go(a.Post, a.ShowReport, func() {
+		defer a.storeOps.Done()
+		closeStore(s)
+	})
 }
 
 // closeStore closes a connection's store, if one opened.

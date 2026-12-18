@@ -12,7 +12,40 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
+
+const writeBusyRetryWait = 15 * time.Second
+
+func isSQLiteBusy(err error) bool {
+	var se *sqlite.Error
+	return errors.As(err, &se) && se.Code()&0xff == sqlite3.SQLITE_BUSY
+}
+
+// beginWriteTx opens a write transaction, retrying transient SQLITE_BUSY
+// beyond SQLite's per-statement busy_timeout when multiple windows contend on
+// the same state file on slow disks.
+func (l *Log) beginWriteTx(ctx context.Context) (*sql.Tx, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	deadline := time.Now().Add(writeBusyRetryWait)
+	for {
+		tx, err := l.db.BeginTx(ctx, nil)
+		if err == nil || !isSQLiteBusy(err) || time.Now().After(deadline) {
+			return tx, err
+		}
+		timer := time.NewTimer(20 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
 
 // ErrClosed is returned when an operation is attempted on a closed audit Log.
 var ErrClosed = errors.New("audit log is closed")
@@ -62,7 +95,9 @@ func (l *Log) Close() error {
 		defer l.closeMu.Unlock()
 		l.write.Lock()
 		defer l.write.Unlock()
-		l.closeErr = l.flushLocked(false)
+		closeCtx, closeCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer closeCancel()
+		l.closeErr = l.flushLocked(closeCtx, false)
 		l.dbClosed = true
 	})
 	return l.closeErr
@@ -90,12 +125,16 @@ func (l *Log) Record(e Event) (int64, error) {
 	l.write.Lock()
 	defer l.write.Unlock()
 	traffic, dropped := l.takeTraffic()
-	seq, err := l.append(append(withDropped(traffic, dropped), e))
+	ctx := l.readCtx()
+	seq, err := l.append(ctx, append(withDropped(traffic, dropped), e))
 	if err != nil && len(traffic)+dropped > 0 {
 		// The entry is not lost with the traffic: it is written alone,
-		// and the traffic counted as not kept.
+		// and the traffic counted as not kept — unless the whole database
+		// is busy or closing, where retrying immediately only doubles the wait.
 		l.countDropped(len(traffic) + dropped)
-		seq, err = l.append([]Event{e})
+		if !isSQLiteBusy(err) && !errors.Is(err, context.Canceled) {
+			seq, err = l.append(ctx, []Event{e})
+		}
 	}
 	return seq, err
 }
@@ -174,15 +213,15 @@ func (l *Log) flushPending(allowMaintain bool) error {
 	}
 	l.write.Lock()
 	defer l.write.Unlock()
-	return l.flushLocked(allowMaintain)
+	return l.flushLocked(l.readCtx(), allowMaintain)
 }
 
-func (l *Log) flushLocked(allowMaintain bool) error {
+func (l *Log) flushLocked(ctx context.Context, allowMaintain bool) error {
 	traffic, dropped := l.takeTraffic()
 	if len(traffic)+dropped == 0 {
 		return nil
 	}
-	_, err := l.appendLocked(withDropped(traffic, dropped), allowMaintain)
+	_, err := l.appendLocked(ctx, withDropped(traffic, dropped), allowMaintain)
 	if err != nil {
 		l.countDropped(len(traffic) + dropped)
 	}
@@ -228,12 +267,12 @@ func (l *Log) countDropped(n int) {
 
 // append writes events after the last entry, in one transaction, and
 // returns the number of the last.
-func (l *Log) append(events []Event) (int64, error) {
-	return l.appendLocked(events, true)
+func (l *Log) append(ctx context.Context, events []Event) (int64, error) {
+	return l.appendLocked(ctx, events, true)
 }
 
-func (l *Log) appendLocked(events []Event, allowMaintain bool) (int64, error) {
-	tx, err := l.db.Begin()
+func (l *Log) appendLocked(ctx context.Context, events []Event, allowMaintain bool) (int64, error) {
+	tx, err := l.beginWriteTx(ctx)
 	if err != nil {
 		return 0, err
 	}

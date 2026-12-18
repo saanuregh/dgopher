@@ -324,7 +324,7 @@ func (l *Log) rotateOnce(ctx context.Context) (bool, error) {
 		}
 	}()
 
-	tx, err := l.db.Begin()
+	tx, err := l.beginWriteTx(ctx)
 	if err != nil {
 		return false, err
 	}

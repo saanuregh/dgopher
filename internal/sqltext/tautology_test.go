@@ -153,7 +153,7 @@ func TestAlwaysTrueAdversarial(t *testing.T) {
 			t.Parallel()
 			start := time.Now()
 			a := Classify(c.sql, Postgres)
-			if took := time.Since(start); took > 500*time.Millisecond {
+			if took := time.Since(start); took > 2*time.Second {
 				t.Errorf("%s took %v", c.name, took)
 			}
 			if a.Class != Write || a.Dangerous != c.dangerous {

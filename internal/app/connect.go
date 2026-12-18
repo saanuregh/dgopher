@@ -125,6 +125,9 @@ func (a *App) ConnectInline(cn *connection.Conn, then func()) { a.connect(cn, th
 
 // connect connects cn in mode, then runs then.
 func (a *App) connect(cn *connection.Conn, then func(), mode connectMode) {
+	if a.shuttingDown.Load() {
+		return
+	}
 	switch cn.Status {
 	case connection.StatusConnected:
 		if then != nil {
@@ -219,8 +222,9 @@ func (a *App) connect(cn *connection.Conn, then func(), mode connectMode) {
 		}
 		lost := a.passwordLost(&cfg)
 		return func() {
-			if gen != cn.Generation {
-				return // disconnected meanwhile
+			if gen != cn.Generation || a.shuttingDown.Load() {
+				a.endAttempt(cn, at)
+				return // disconnected or shutting down meanwhile
 			}
 			a.askPasswordOrOpen(cn, cfg, lost, at.alert)
 		}
@@ -308,6 +312,10 @@ func (a *App) askPasswordOrOpen(cn *connection.Conn, cfg db.Config, lost, alert 
 // open connects cn with cfg; alert is whether a failure shows on the
 // connecting surface when no attempt runs already, as after a question.
 func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
+	if a.shuttingDown.Load() {
+		a.endAttempt(cn, nil)
+		return
+	}
 	cn.Status, cn.Err, cn.ErrKind, cn.Cause = connection.StatusConnecting, "", db.ProblemUnknown, nil
 	cn.Changed()
 	known := a.knownHosts()
@@ -335,8 +343,11 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 	// the last session's: it closes once the commands it started ended.
 	prior, ending := a.nextEnding(cn)
 	ask := a.connectPrompter(cn)
+	a.storeOps.Add(1)
 	host.BackgroundResetOnPanic(a, func() {
-		host.Go(a.Post, a.ShowReport, func() { closeStore(opened) })
+		if a.claimOpened(opened) {
+			a.closeStoreAsync(opened)
+		}
 		a.endInBackground(ending, cfg, proc, beforeRan || opened != nil)
 		a.endAttempt(cn, at)
 		if gen == cn.Generation {
@@ -344,6 +355,7 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 			cn.Waiters = nil
 		}
 	}, func() func() {
+		defer a.storeOps.Done()
 		ctx, cancel := connectwait.Context(at.ctx, 45*time.Second+secretcmd.Timeout+readyWait(&cfg))
 		defer cancel()
 		ctx = db.WithConnectProgress(ctx, progress)
@@ -359,6 +371,9 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 		if err == nil {
 			cfg.Cloud, cloudNames = cloud.access(a.st.Secrets())
 			opened, err = db.OpenStore(ctx, cfg, known)
+			if err == nil {
+				a.trackOpened(opened)
+			}
 		}
 		if err == nil {
 			if d, ok := opened.(*db.DB); ok {
@@ -367,12 +382,23 @@ func (a *App) open(cn *connection.Conn, cfg db.Config, alert bool) {
 			server = identifyStore(ctx, opened)
 			version = server.shownVersion(cfg.Engine, opened.ServerVersion(ctx))
 		}
+		if a.shuttingDown.Load() {
+			if a.claimOpened(opened) {
+				closeStore(opened)
+			}
+			a.recordCommandsEnded(cfg, endCommands(cfg, proc, beforeRan || opened != nil))
+			close(ending)
+			return nil
+		}
 		return func() {
 			a.endAttempt(cn, at)
-			if gen != cn.Generation {
-				// Disconnected, or edited, meanwhile: this pool is not the
-				// connection's any more.
-				host.Go(a.Post, a.ShowReport, func() { closeStore(opened) })
+			claimed := a.claimOpened(opened)
+			if gen != cn.Generation || (err == nil && !claimed) {
+				// Disconnected, edited, or closed by shutdown meanwhile:
+				// this pool is not the connection's any more.
+				if claimed {
+					a.closeStoreAsync(opened)
+				}
 				a.endInBackground(ending, cfg, proc, beforeRan || opened != nil)
 				return
 			}
