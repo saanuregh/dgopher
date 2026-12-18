@@ -276,7 +276,7 @@ func (d *Designer) View() {
 			}
 		})
 		ui.ScrollView().Style(s.Grow(1)).Children(func() {
-			ui.Column().Disabled(d.applying).Style(s.Padding(12, 16), s.Gap(8)).Children(func() {
+			ui.Column().Disabled(d.applying).Style(s.Padding(widgets.Pad(widgets.SpaceMD, widgets.SpaceLG)), s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				ui.DynamicOn(d.section.Get, func(sec int) {
 					switch sec {
 					case designColumns:
@@ -322,7 +322,7 @@ func (d *Designer) footerView() {
 			return statusNone
 		}
 	}
-	ui.Row().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(10), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+	ui.Row().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(widgets.Space(widgets.SpaceMD)), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
 		ui.DynamicOn(kind, func(k statusKind) {
 			switch k {
 			case statusApplying:

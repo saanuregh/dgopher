@@ -490,7 +490,7 @@ func (e *Editor) runButton(button ui.Element, line int) {
 	// Off the editor's edge, into the room the line numbers leave before
 	// their digits.
 	button.Style(
-		style.PaddingLeft(4),
+		style.PaddingLeft(widgets.Space(widgets.SpaceXS)),
 		style.Align(style.Center),
 		style.Justify(style.Center),
 		style.Cursor(style.CursorPointer),

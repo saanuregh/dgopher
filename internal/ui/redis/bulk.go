@@ -354,7 +354,7 @@ func (r *Tab) importKeys(b *bulkDialog) {
 
 func (r *Tab) bulkView(b *bulkDialog) {
 	widgets.EnvModal(b.open, host.ConnConfig(r.a, r.conn), widgets.DialogMedium, func() {
-		ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			title := map[bulkKind]string{bulkDelete: "Delete Keys", bulkExport: "Export Keys", bulkImport: "Import Keys"}[b.kind]
 			ui.DynamicOn(func() string {
 				r.a.TrackConn(r.conn)
@@ -371,7 +371,7 @@ func (r *Tab) bulkView(b *bulkDialog) {
 					}).Description("A glob, as SCAN takes: * any characters, ? one, [abc] one of them.")
 				} else {
 					ui.Field("File", func() {
-						ui.Row().Style(s.Gap(6)).Children(func() {
+						ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 							ui.Text(b.path).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.SingleLine(true), s.Grow(1), s.Shrink(1)).TruncateStart()
 							widgets.OnClick(ui.Button("Choose…"), func() string {
 								return widgets.When(b.running.Get(), "Wait for the work on the keys to end")
@@ -413,7 +413,7 @@ func (r *Tab) bulkView(b *bulkDialog) {
 					ui.Text(b.result).Style(s.TextColor(widgets.MutedColor()))
 				})
 			})
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
 				ui.Show(func() bool { return b.running.Get() && b.done.Get() > 0 }, func() {
 					ui.Text(func() string {
 						return widgets.HumanCount(b.done.Get()) + " keys…"

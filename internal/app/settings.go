@@ -164,7 +164,7 @@ func (d *settingsDialog) view(a *App) *ui.Signal[bool] {
 					case "Storage":
 						a.storagePage()
 					}
-				}).Style(style.Padding(16, 20))
+				}).Style(style.Padding(widgets.Pad(widgets.SpaceLG, widgets.SpaceXL)))
 			})
 		})
 		widgets.DialogActions(func() {
@@ -211,7 +211,7 @@ func (a *App) appearancePage(d *settingsDialog) {
 		choices = append(choices, t.Name)
 	}
 	ui.Field("Theme", func() {
-		ui.Row().Style(style.Gap(8)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			ui.Select(appearance, choices).Label("Theme").Style(style.Width(240)).OnChange(func() {
 				sel := appearance.Peek()
 				a.settings.Theme = sel
@@ -322,14 +322,14 @@ func (a *App) hoverCardsSetting() {
 	p := &a.settings.HoverCards
 	on := ui.NewSignal(!p.Off)
 	ui.Field("Hover cards", func() {
-		ui.Column().Style(style.Gap(6)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			ui.Checkbox(on, "Show what the pointer rests on: tables, columns, functions, values").OnChange(func() {
 				p.Off = !on.Peek()
 				a.notifySettingsChanged()
 				a.SaveSettings()
 			})
 			ui.Show(on, func() {
-				ui.Row().Style(style.Gap(12), style.Wrap(true)).Children(func() {
+				ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceMD)), style.Wrap(true)).Children(func() {
 					for _, surf := range hoverCardSurfaces {
 						surf := surf
 						shown := ui.NewSignal(!slices.Contains(p.Hidden, surf.id))
@@ -348,7 +348,7 @@ func (a *App) hoverCardsSetting() {
 					delayVal = float64(p.DelayMs)
 				}
 				delay := ui.NewSignal(delayVal)
-				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 					ui.Text("Wait")
 					ui.NumberInput(delay, 100, 2000, 100).Label("Wait before a card shows, in milliseconds").OnChange(func() {
 						p.DelayMs = int(delay.Peek())
@@ -481,7 +481,7 @@ func (a *App) alertSetting(setting *settings.Alert, label string) {
 // numberSetting sets a whole-number setting, with its unit after it.
 func (a *App) numberSetting(setting *int, low, high, step float64, label, unit string) {
 	value := ui.NewSignal(float64(*setting))
-	ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 		ui.NumberInput(value, low, high, step).Label(label).OnChange(func() {
 			*setting = int(value.Peek())
 			a.notifySettingsChanged()
@@ -560,7 +560,7 @@ func (a *App) auditRetentionSetting(d *settingsDialog) {
 // storagePage says where the app keeps what it keeps.
 func (a *App) storagePage() {
 	ui.Field("Folder", func() {
-		ui.Column().Style(style.Gap(6)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			ui.Text(a.st.Dir()).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall)).Selectable()
 			ui.Text("App settings, the destinations you trusted, and SSH host keys. Everything else is in each project's folder: "+project.File+" and queries to share, and "+project.LocalDir+"/ (ignored by Git) for history, open files and the audit log.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			ui.Row().Children(func() {

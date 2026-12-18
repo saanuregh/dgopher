@@ -86,7 +86,7 @@ func (g *Grid) calcColumn(src *Source, rows []int, col int) calcStats {
 
 func (g *Grid) calcPanel(src *Source) {
 	ui.ScrollView().Style(style.Grow(1)).Children(func() {
-		ui.Column().Style(style.Padding(10, 12), style.Gap(6)).Children(func() {
+		ui.Column().Style(style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			ui.Dynamic(func() {
 				g.selKey.Get()
 				g.selection.Len()
@@ -96,7 +96,7 @@ func (g *Grid) calcPanel(src *Source) {
 				g.schemaVer.Get()
 				stats := g.calc(src)
 				line := func(k, v string) {
-					ui.Row().Style(style.Gap(8), style.Align(style.Baseline)).Children(func() {
+					ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Baseline)).Children(func() {
 						ui.Text(k).Style(style.TextColor(widgets.MutedColor()), style.Width(110))
 						ui.Text(v).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody)).Selectable()
 					})

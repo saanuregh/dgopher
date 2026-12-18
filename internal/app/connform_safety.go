@@ -84,7 +84,7 @@ func environmentChoiceOf(f *connForm, unchosenFn func() bool, whyFn func() strin
 				return ink
 			}
 			r := ui.RadioBase(chosenSig, idx).Style(
-				style.Padding(4, 10), style.Radius(widgets.RadiusMedium), style.Align(style.Center), style.Justify(style.Center),
+				style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD)), style.Radius(widgets.RadiusMedium), style.Align(style.Center), style.Justify(style.Center),
 				style.Dynamic(func() style.Attr {
 					if isOn() {
 						return style.Background(fillFn())
@@ -101,7 +101,7 @@ func environmentChoiceOf(f *connForm, unchosenFn func() bool, whyFn func() strin
 				}
 			})
 			r.Children(func() {
-				ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+				ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 					ui.Box().Style(style.Width(8), style.Height(8), style.Radius(widgets.RadiusRound), style.Background(func() style.Color {
 						// On a solid fill the dot would vanish in it.
 						if isOn() && (env == db.Staging || env == db.Production) {
@@ -119,7 +119,7 @@ func environmentChoiceOf(f *connForm, unchosenFn func() bool, whyFn func() strin
 			})
 		}
 	}).Style(
-		style.Direction(style.Horizontal), style.Gap(2), style.Padding(2), style.Radius(widgets.RadiusLarge), style.Background(style.Palette.Surface),
+		style.Direction(style.Horizontal), style.Gap(widgets.Space(widgets.SpaceXXS)), style.Padding(widgets.Pad(widgets.SpaceXXS)), style.Radius(widgets.RadiusLarge), style.Background(style.Palette.Surface),
 		style.Dynamic(func() style.Attr {
 			if unchosenFn() {
 				return style.Of(style.BorderWidth(1), style.BorderColor(style.Palette.Accent))

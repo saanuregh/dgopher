@@ -122,7 +122,7 @@ func (t *docTree) render(roots []treeRoot, maxLines int) bool {
 		keys, vals := children(v)
 		open := nested && len(vals) > 0 && startsOpen != t.flipped[id]
 		rowID := id
-		ui.Row().Key(id).Style(style.Height(treeLine), style.Align(style.Center), style.Gap(4), style.Padding(0, 0, 0, float32(depth*16))).Children(func() {
+		ui.Row().Key(id).Style(style.Height(treeLine), style.Align(style.Center), style.Gap(widgets.Space(widgets.SpaceXS)), style.Padding(0, 0, 0, float32(depth*16))).Children(func() {
 			if nested && len(vals) > 0 {
 				icon, label := widgets.IconChevronRight, "Unfold "+key
 				if open {
@@ -215,7 +215,7 @@ func (t *docTree) render(roots []treeRoot, maxLines int) bool {
 // rootRow is the line of a document of the tree: its label, and its text
 // while folded.
 func (t *docTree) rootRow(index int, id, label string, v bson.RawValue, open bool) {
-	ui.Row().Key(id).Style(style.Height(treeLine), style.Align(style.Center), style.Gap(4)).Children(func() {
+	ui.Row().Key(id).Style(style.Height(treeLine), style.Align(style.Center), style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 		icon, name := widgets.IconChevronRight, "Unfold "+label
 		if open {
 			icon, name = widgets.IconDropdown, "Fold "+label

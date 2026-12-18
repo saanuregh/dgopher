@@ -143,7 +143,7 @@ func (v *catalogView) view(a *App) *ui.Signal[bool] {
 	widgets.Dialog(v.open, widgets.DialogLarge, func(panel ui.Element) {
 		panel.Style(style.Height(func() float32 { return max(0, min(600, size.Get().Height-2*widgets.DialogPad)) })).Label("Catalog queries")
 		widgets.DialogHeader(func() {
-			ui.Row().Style(style.Gap(10), style.Align(style.Baseline), style.Grow(1), style.Shrink(1)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceMD)), style.Align(style.Baseline), style.Grow(1), style.Shrink(1)).Children(func() {
 				widgets.DialogTitle("Catalog Queries · "+v.conn.Config.Name).Style(style.SingleLine(true), style.Shrink(1))
 				ui.Text(func() string {
 					v.ver.Get()
@@ -153,11 +153,11 @@ func (v *catalogView) view(a *App) *ui.Signal[bool] {
 			widgets.SearchBox(v.filter, "Filter by SQL", 220).AutoFocus()
 		})
 		ui.Text("What the app reads on its own, as the navigator's tables and an editor's completions, beside the statements the audit log keeps.").
-			Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(8, widgets.DialogPad), style.NoShrink(true))
+			Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(widgets.Space(widgets.SpaceSM), widgets.DialogPad), style.NoShrink(true))
 		widgets.ChosenRows(func() {
 			ui.List(rows, func(r catalogRow) int { return r.idx }, func(r catalogRow, _ ui.ListRow) {
 				e := r.entry
-				ui.Row().Style(style.Padding(5, widgets.DialogPad), style.Gap(10)).Children(func() {
+				ui.Row().Style(style.Padding(widgets.Space(widgets.SpaceXS), widgets.DialogPad), style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 					widgets.EventTime(e.At)
 					ui.Text(widgets.FormatDuration(e.Took)).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.Width(56), style.TextAlign(style.End))
 					if e.Err != "" {
@@ -167,7 +167,7 @@ func (v *catalogView) view(a *App) *ui.Signal[bool] {
 				})
 			}).Select(v.sel).Style(widgets.FlexFill).Label("Catalog queries").Dividers(style.Rule{Width: 1, Color: style.Palette.Border}).Children(func() {
 				ui.Show(func() bool { return len(v.shown()) == 0 }, func() {
-					ui.Text("No catalog query yet.").Style(style.TextColor(widgets.MutedColor()), style.Padding(16))
+					ui.Text("No catalog query yet.").Style(style.TextColor(widgets.MutedColor()), style.Padding(widgets.Pad(widgets.SpaceLG)))
 				})
 			})
 		})
@@ -177,7 +177,7 @@ func (v *catalogView) view(a *App) *ui.Signal[bool] {
 			}
 			ui.Column().Style(style.Padding(widgets.PadSectionY, widgets.PadSectionX), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0), style.Shrink(1), style.MinHeight(0)).Children(func() {
 				ui.ScrollView().Style(style.MaxHeight(150), style.Shrink(1), style.MinHeight(0), style.Radius(widgets.RadiusMedium), style.Background(widgets.EditorBgColor())).Children(func() {
-					ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.ScaledFont(widgets.TextSmall)), style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceSM))).Selectable()
+					ui.Text(text).Style(style.Font(widgets.MonoFont), style.FontSize(widgets.ScaledFont(widgets.TextSmall)), style.Padding(widgets.Pad(widgets.SpaceSM))).Selectable()
 				})
 			})
 		})

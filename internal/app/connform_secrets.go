@@ -121,9 +121,9 @@ var passwordSourceNames = []string{"Keychain", "Variable", "Command", "Ask", "Cl
 // sources by their full ones, the chosen ticked.
 func sourceMenu(b *fieldBinder, label string, shown func() string, open *bool, sources func() []string, chosen func() string, choose func(string)) {
 	openSig := bindValue(b, open, nil)
-	el := widgets.RowButton(label, openSig).Style(style.Padding(1, 4))
+	el := widgets.RowButton(label, openSig).Style(style.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceXS)))
 	el.Children(func() {
-		ui.Row().Style(style.Gap(3), style.Align(style.Center)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Center)).Children(func() {
 			ui.Text(shown).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			ui.Icon(widgets.IconDropdown).Style(style.FontSize(widgets.IconSmall), style.TextColor(widgets.MutedColor()))
 		})
@@ -310,7 +310,7 @@ func unreadSecretNote(f *connForm, name, value, what string) {
 		return
 	}
 	note := "Couldn't read the saved " + what + " from the keychain: " + why.Error() + ". Leave this empty to keep it."
-	ui.Row().Style(style.Gap(5), style.Align(style.Start)).Children(func() {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Start)).Children(func() {
 		ui.Icon(widgets.IconAlert).Style(style.FontSize(widgets.IconSmall), style.TextColor(style.Palette.Warning), style.Margin(2, 0, 0, 0))
 		ui.Text(note).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Warning), style.Grow(1), style.Shrink(1)).Selectable()
 	})

@@ -216,7 +216,7 @@ func (g *Grid) cell(a Host, src *Source, data, col int) {
 			}),
 			s.Width(s.Fill),
 			s.Height(s.Fill),
-			s.Padding(0, 2),
+			s.Padding(widgets.Pad(0, widgets.SpaceXXS)),
 			s.BorderWidth(0),
 			s.Background(s.Transparent),
 		).Label("Cell value").AutoFocus()
@@ -230,7 +230,7 @@ func (g *Grid) cell(a Host, src *Source, data, col int) {
 			p.Border(widgets.TableCellRect(p.Theme(), r, true), p.Theme().Focus, 2, 0)
 		})
 	}, func() {
-		box := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.Center), s.Padding(0, 2))
+		box := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.Center), s.Padding(widgets.Pad(0, widgets.SpaceXXS)))
 		if g.numericColumn(src, col) {
 			box.Style(s.Align(s.End))
 		}

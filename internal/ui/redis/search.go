@@ -246,7 +246,7 @@ func (r *Tab) searchView() {
 		ui.Row().Style(style.Grow(1), style.Align(style.Stretch)).Children(func() {
 			ui.Column().Style(style.Width(200), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 1, 0, 0)).Children(func() {
 				list := ui.List(func() []indexedRow[string] { return indexedRows(s.indexes.Get()) }, func(it indexedRow[string]) int { return it.index }, func(it indexedRow[string], _ ui.ListRow) {
-					ui.Text(it.item).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.Padding(3, 10), style.SingleLine(true))
+					ui.Text(it.item).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD)), style.SingleLine(true))
 				}).Select(s.index).Style(style.Grow(1)).Label("Search indexes")
 				list.OnChange(func() {
 					s.hits.Set(nil)
@@ -255,7 +255,7 @@ func (r *Tab) searchView() {
 					r.loadIndexes()
 				})
 			})
-			ui.Column().Style(style.Grow(1), style.Padding(6, 12), style.Gap(6)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				ui.Show(func() bool { return s.err.Get() != "" }, func() {
 					widgets.FormError(s.err).Selectable()
 				})
@@ -276,7 +276,7 @@ func (r *Tab) searchView() {
 					fields := lists.Map(info.Fields, func(f db.IndexField) string { return f.As + " " + f.Type })
 					ui.Textf("%s keys starting %s · %s documents · %s", info.On, strings.Join(info.Prefixes, ", "), widgets.HumanCount(info.Docs), strings.Join(fields, ", ")).
 						Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true)).Tooltip(strings.Join(fields, ", "))
-					ui.Row().Style(style.Gap(6)).Children(func() {
+					ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 						ui.TextInput(s.query).Placeholder("A query, e.g. hello @n:[1 10], * for every document").
 							OnSubmit(r.runSearch).
 							Style(style.Font(widgets.MonoFont), style.Grow(1)).
@@ -291,7 +291,7 @@ func (r *Tab) searchView() {
 					ui.List(s.hits, func(h db.IndexHit) string { return h.Key }, func(h db.IndexHit, _ ui.ListRow) {
 						row := widgets.RowButton(h.Key, false)
 						row.Children(func() {
-							ui.Row().Style(style.Gap(10), style.Width(style.Fill)).Children(func() {
+							ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceMD)), style.Width(style.Fill)).Children(func() {
 								ui.Text(h.Key).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.Width(220), style.SingleLine(true))
 								parts := lists.Map(h.Fields, func(f [2]string) string { return f[0] + "=" + f[1] })
 								ui.Text(widgets.OneLine(strings.Join(parts, "  "), 300)).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Grow(1), style.Shrink(1))

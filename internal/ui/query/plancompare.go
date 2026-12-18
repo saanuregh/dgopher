@@ -222,7 +222,7 @@ func (q *Tab) compareView(r *result) {
 				if q.nb != nil {
 					why = "A notebook keeps no plan before: compare plans in a script's results."
 				}
-				ui.Column().Style(style.Grow(1), style.Padding(24), style.Gap(6), style.Align(style.Center)).Children(func() {
+				ui.Column().Style(style.Grow(1), style.Padding(widgets.Pad(widgets.SpaceXXL)), style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 					ui.Text("No plan to compare with yet").Style(style.FontWeight(style.Bold))
 					ui.Text(why).
 						Style(widgets.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()), style.TextAlign(style.Center), style.MaxWidth(460))
@@ -236,8 +236,8 @@ func (q *Tab) compareView(r *result) {
 					col.Style(style.BorderWidth(0, 0, 0, 1), style.BorderColor(style.Palette.Border))
 				}
 				col.Children(func() {
-					ui.Column().Style(style.Padding(6, 0)).Children(func() {
-						ui.Row().Style(style.Padding(4, 12, 6, 12), style.Gap(8), style.Align(style.Baseline)).Children(func() {
+					ui.Column().Style(style.Padding(widgets.Pad(widgets.SpaceSM, 0))).Children(func() {
+						ui.Row().Style(style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD, widgets.SpaceSM)), style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Baseline)).Children(func() {
 							ui.Text(s.name).Style(widgets.FontSize(widgets.TextBody), style.FontWeight(style.Bold), style.SingleLine(true), style.Shrink(1))
 							ui.Text(planSummary(s.plan)).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
 						})

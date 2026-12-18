@@ -155,11 +155,11 @@ func (p *schemaPicker) tickedList(peek bool) []string {
 func (p *schemaPicker) view(a *App) *ui.Signal[bool] {
 	all := p.cn.Schemas[p.database]
 	widgets.Modal(p.open, widgets.DialogSmall, func() {
-		ui.Column().Style(style.Gap(10)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle("Schemas of " + p.cn.Config.Name)
 			ui.Text("The navigator and its filter show the schemas ticked. The others are untouched on the server: tick them here to see them again.").
 				Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
-			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 				in := widgets.SearchBox(p.filter, "Find a schema", 0)
 				in.AutoFocus().Label("Find a schema")
 				ui.Button("All").OnClick(func() {
@@ -191,7 +191,7 @@ func (p *schemaPicker) view(a *App) *ui.Signal[bool] {
 				return out
 			}
 			ui.ScrollView().Style(style.MaxHeight(320)).Children(func() {
-				ui.Column().Style(style.Gap(2)).Children(func() {
+				ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXXS))).Children(func() {
 					ui.For(matching, func(s string) string { return s }, func(s string) {
 						if sig := p.ticked[s]; sig != nil {
 							ui.Checkbox(sig, s).Key("schema-" + s)
@@ -207,7 +207,7 @@ func (p *schemaPicker) view(a *App) *ui.Signal[bool] {
 					widgets.FormError(e).Selectable()
 				}
 			})
-			ui.Row().Style(style.Gap(8)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				ui.Spacer()
 				ui.Button("Cancel").OnClick(func() {
 					p.dismiss.AllowClose()
@@ -244,7 +244,7 @@ func (a *App) schemaCountButton(cn *connection.Conn, database string) {
 		if count == "" {
 			return
 		}
-		widgets.Pill(count, false).Key("schemas-" + database).Style(style.Padding(0, 5)).
+		widgets.Pill(count, false).Key("schemas-" + database).Style(style.Padding(widgets.Pad(0, widgets.SpaceXS))).
 			Label("Schemas shown: " + count).
 			Tooltip("Showing " + count + " schemas: choose which").
 			OnClick(func() {

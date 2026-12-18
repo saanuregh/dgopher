@@ -110,7 +110,7 @@ func (t *Tab) comparisonView(r *comparison) {
 			)
 		})
 		ui.ScrollView().Style(widgets.FlexFill, style.Overflow(style.ScrollBoth)).Children(func() {
-			ui.Column().Style(style.Padding(12, 16), style.Gap(10)).Children(func() {
+			ui.Column().Style(style.Padding(widgets.Pad(widgets.SpaceMD, widgets.SpaceLG)), style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 				ui.DynamicOn(r.showSame.Get, func(showSame bool) {
 					shown := 0
 					for i, d := range r.diffs {
@@ -118,8 +118,8 @@ func (t *Tab) comparisonView(r *comparison) {
 							continue
 						}
 						shown++
-						ui.Column().Key(fmt.Sprint("diff-", i)).Style(style.Gap(3)).Children(func() {
-							ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+						ui.Column().Key(fmt.Sprint("diff-", i)).Style(style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
+							ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 								ui.Text(d.Name).Style(style.FontWeight(style.Bold), style.Font(widgets.MonoFont))
 								var colorAttr style.Attr
 								switch d.State {
@@ -135,7 +135,7 @@ func (t *Tab) comparisonView(r *comparison) {
 								ui.Text(stateLabel(d.State)).Style(widgets.FontSize(widgets.TextSmall), colorAttr)
 							})
 							for _, ch := range d.Changes {
-								ui.Row().Style(style.Gap(12), style.Padding(0, 12, 0, 12)).Children(func() {
+								ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceMD)), style.Padding(widgets.Pad(0, widgets.SpaceMD))).Children(func() {
 									ui.Text(strings.TrimSpace(ch.What+" "+ch.Name)).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.Width(260), style.NoShrink(true), style.SingleLine(true))
 									side := func(s, none string) {
 										if s == "" {
@@ -164,7 +164,7 @@ func (t *Tab) comparisonView(r *comparison) {
 // with like it: to run on the database, or as a script.
 func (t *Tab) migrationBar(r *comparison) {
 	differs := slices.ContainsFunc(r.diffs, func(d datamodel.TableDiff) bool { return d.State != datamodel.Same })
-	ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(10), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+	ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(widgets.Space(widgets.SpaceMD)), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 		ui.Checkbox(r.drop, "Drop what the model lacks")
 		ui.Text("Otherwise kept: a column renamed reads as one dropped and one added.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1))
 		ui.Spacer()

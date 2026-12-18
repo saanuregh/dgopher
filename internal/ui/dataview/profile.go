@@ -268,10 +268,10 @@ func (g *Grid) profilePanel(a Host, src *Source) {
 				}
 			})
 			if g.profileErr != "" {
-				ui.Text(g.profileErr).Style(s.TextColor(s.Palette.Danger), s.Padding(8)).Selectable()
+				ui.Text(g.profileErr).Style(s.TextColor(s.Palette.Danger), s.Padding(widgets.Pad(widgets.SpaceSM))).Selectable()
 			}
 			ui.ScrollView().Style(s.Grow(1)).Children(func() {
-				ui.Column().Style(s.Padding(6, 8), s.Gap(4)).Children(func() {
+				ui.Column().Style(s.Padding(widgets.Pad(widgets.SpaceSM)), s.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 					for i, p := range profiles {
 						g.profileRow(i, p)
 					}
@@ -294,8 +294,8 @@ func withColumnIndexes(ps []columnProfile, cols []db.ColumnInfo) []columnProfile
 func (g *Grid) profileRow(i int, p columnProfile) {
 	row := widgets.RowButton("Column "+p.name, func() bool { return p.col == g.selCol() }).Key("profile-" + strconv.Itoa(i))
 	row.Children(func() {
-		ui.Column().Style(s.Gap(3), s.Grow(1)).Children(func() {
-			ui.Row().Style(s.Gap(8)).Children(func() {
+		ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceXS)), s.Grow(1)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				ui.Text(p.name).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.Shrink(1))
 				ui.Text(p.typ).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Shrink(1))
 				ui.Spacer()
@@ -326,7 +326,7 @@ func (g *Grid) profileRow(i int, p columnProfile) {
 			}
 			ui.Text(strings.Join(figures, " · ")).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 			for _, t := range p.top {
-				ui.Row().Style(s.Gap(6)).Children(func() {
+				ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 					ui.Text(t.text).Style(widgets.FontSize(widgets.TextMeta), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 					ui.Text(strconv.FormatInt(t.count, 10)).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 				})

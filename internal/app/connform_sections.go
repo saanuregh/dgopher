@@ -22,7 +22,7 @@ import (
 // DynamicOn only on the shape properties that change its structure so
 // arrowing through engines does not tear down the whole form.
 func (f *connForm) formSections(a *App) {
-	section := func(build func()) { ui.Column().Style(style.Gap(6)).Children(build) }
+	section := func(build func()) { ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(build) }
 	curEngine := func() db.Engine {
 		_ = f.verSig().Get()
 		return engineByLabel(f.engine)
@@ -36,7 +36,7 @@ func (f *connForm) formSections(a *App) {
 	type optionsKey struct {
 		tx, isFile, keepAlive, cancel, isSQL bool
 	}
-	ui.Column().Style(style.Padding(sheetPadY, sheetPadX), style.Gap(12)).Children(func() {
+	ui.Column().Style(style.Padding(sheetPadY, sheetPadX), style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 		ui.DynamicOn(curEngine, func(engine db.Engine) {
 			noHost := connectionFields(engine).NoHost
 			switch {
@@ -90,7 +90,7 @@ func (f *connForm) formSections(a *App) {
 func (f *connForm) fileSection(a *App, engine db.Engine) {
 	sectionHeading("File", nil)
 	ui.Field("Database file", func() {
-		ui.Row().Style(style.Gap(6)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			in := ui.TextInput(bindValue(&f.bind, &f.cfg.Database, nil)).Placeholder("/path/to/database").Label("Database file").Style(style.Grow(1))
 			f.focusIf(fieldDatabase, in)
 			ui.Button("Choose…").OnClick(func() {
@@ -400,7 +400,7 @@ func (f *connForm) shownAsSection(a *App) {
 // it by, with a button that makes it from the name.
 func (f *connForm) idField(a *App) {
 	sheetFieldFor("ID", "Query files name the connection by it, in their first lines: -- connection: "+f.id, nil, func(bind func(ui.Element)) {
-		ui.Row().Style(style.Gap(6)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			in := ui.TextInput(bindValue(&f.bind, &f.id, nil)).Label("ID").Style(style.Font(widgets.MonoFont), style.Grow(1))
 			bind(f.focusIf(fieldID, in))
 			fromName := func() string {
@@ -447,11 +447,11 @@ func colorField(f *connForm) {
 		})
 	}
 	sheetField("Color", "Marks the connection in the navigator and its tabs, and the band above its work. On staging and production, the band and the questions before a write keep the environment's color, and the status bar names it whatever the color.", nil, func() {
-		ui.Row().Style(style.Gap(4), style.Align(style.Center), style.MinHeight(30)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Center), style.MinHeight(30)).Children(func() {
 			ui.RadioGroup(func() {
 				autoLabel := func() string { return "The environment's (" + envFn().Label() + ")" }
 				r := ui.RadioBase(colorSig, "").Style(
-					style.Height(20), style.Padding(0, 7), style.Radius(widgets.RadiusRound),
+					style.Height(20), style.Padding(widgets.Pad(0, widgets.SpaceSM)), style.Radius(widgets.RadiusRound),
 					style.Align(style.Center), style.Justify(style.Center),
 					style.Background(func() style.Color { return widgets.EnvironmentColor(envFn()) }),
 					ringAttr(func() bool { return colorSig.Get() == "" }),
@@ -467,7 +467,7 @@ func colorField(f *connForm) {
 						ringAttr(func() bool { return colorSig.Get() == hex }),
 					).Label(name).Tooltip(name)
 				}
-			}).Style(style.Direction(style.Horizontal), style.Gap(4)).Label("Color")
+			}).Style(style.Direction(style.Horizontal), style.Gap(widgets.Space(widgets.SpaceXS))).Label("Color")
 			ownFn := func() bool {
 				col := colorSig.Get()
 				return col != "" && !slices.ContainsFunc(connectionColors, func(cc struct{ name, hex string }) bool { return cc.hex == col })

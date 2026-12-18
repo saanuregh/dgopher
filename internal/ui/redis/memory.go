@@ -190,14 +190,14 @@ func (r *Tab) memoryView() {
 				}
 				return max(280, h)
 			}
-			ui.Column().Style(style.Width(style.Fill), style.MinHeight(minH), style.Padding(8, 12), style.Gap(8)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.MinHeight(minH), style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				w := rep.ExpiringWithin
 				summary := fmt.Sprintf("%s of %s keys read, taking %s. %s expire: %s within an hour, %s within a day, %s within a week, %s later.",
 					widgets.HumanCount(rep.Keys), widgets.HumanCount(rep.Total), widgets.HumanBytes(rep.Memory), widgets.HumanCount(rep.Expiring),
 					widgets.HumanCount(w[0]), widgets.HumanCount(w[1]), widgets.HumanCount(w[2]), widgets.HumanCount(w[3]))
 				ui.Text(summary).Style(widgets.FontSize(widgets.TextSmall))
-				ui.Row().Style(widgets.FlexFill, style.MinHeight(240), style.Gap(12), style.Align(style.Stretch)).Children(func() {
-					ui.Column().Style(style.Grow(2), style.Shrink(1), style.MinHeight(0), style.MinWidth(0), style.Gap(4)).Children(func() {
+				ui.Row().Style(widgets.FlexFill, style.MinHeight(240), style.Gap(widgets.Space(widgets.SpaceMD)), style.Align(style.Stretch)).Children(func() {
+					ui.Column().Style(style.Grow(2), style.Shrink(1), style.MinHeight(0), style.MinWidth(0), style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 						ui.Text("Largest keys").Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
 						cols := []ui.TableColumn{{Title: "Key"}, {Title: "Type", Width: 60}, {Title: "Size", Width: 80, Align: style.End}, {Title: "TTL", Width: 90, Align: style.End}}
 						ui.Table(rep.Largest, func(k db.KeyStat) string { return k.Key }, cols, func(k db.KeyStat, col int) {
@@ -220,7 +220,7 @@ func (r *Tab) memoryView() {
 							}
 						})
 					})
-					ui.Column().Style(widgets.FlexFill, style.Gap(4)).Children(func() {
+					ui.Column().Style(widgets.FlexFill, style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 						ui.Text("Namespaces").Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
 						cols := []ui.TableColumn{{Title: "Prefix"}, {Title: "Keys", Width: 70, Align: style.End}, {Title: "Size", Width: 80, Align: style.End}, {Title: "Share", Width: 60, Align: style.End}}
 						ui.Table(rep.Namespaces, func(ns db.NamespaceStat) string { return ns.Prefix }, cols, func(ns db.NamespaceStat, col int) {

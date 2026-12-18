@@ -242,7 +242,7 @@ func usagesView(a Host, d *usagesDialog) {
 	accent := widgets.WindowAccent()
 	widgets.Picker(d.open, func(panel ui.Element) {
 		panel.Label("Usages")
-		ui.Row().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(8), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Row().Style(s.Padding(widgets.PadSectionY, widgets.PadSectionX), s.Gap(widgets.Space(widgets.SpaceSM)), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
 			ui.Text(d.name).Style(s.Font(widgets.MonoFont), s.FontWeight(s.Bold))
 			files := map[string]bool{}
 			for _, u := range d.usages {
@@ -254,7 +254,7 @@ func usagesView(a Host, d *usagesDialog) {
 		widgets.ChosenRows(func() {
 			list := ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
 				u := d.usages[i]
-				ui.Row().Style(s.Padding(6, 16), s.Gap(10)).Children(func() {
+				ui.Row().Style(s.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceLG)), s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 					ui.Textf("%s:%d", u.file, u.line).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.Width(180), s.SingleLine(true))
 					runes := []rune(u.text)
 					from, to := max(0, min(u.match[0], len(runes))), max(0, min(u.match[1], len(runes)))
@@ -275,7 +275,7 @@ func usagesView(a Host, d *usagesDialog) {
 			}).Select(d.sel).OnActivate(jump)
 			list.AutoFocus().Style(s.MaxHeight(440)).Label("Usages list")
 			if len(d.usages) == 0 {
-				ui.Text("Not used in the project's query files.").Style(s.TextColor(widgets.MutedColor()), s.Padding(14))
+				ui.Text("Not used in the project's query files.").Style(s.TextColor(widgets.MutedColor()), s.Padding(widgets.Pad(widgets.SpaceLG)))
 			}
 		})
 	})
@@ -333,7 +333,7 @@ func renameView(f *renameForm) {
 		f.open.Set(false)
 	}
 	widgets.Modal(f.open, widgets.DialogSmall, func() {
-		ui.Column().Style(s.Gap(10)).Children(func() {
+		ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle("Rename " + f.id.name)
 			ui.TextInput(f.name).OnSubmit(confirm).AutoFocus().Label("New name").Style(s.Font(widgets.MonoFont))
 			ui.Textf("Renames its %d place%s in %s, not in the database: the navigator's Rename renames there.", n, widgets.Plural(n), q.Name).

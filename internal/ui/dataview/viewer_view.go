@@ -255,7 +255,7 @@ func (v *Viewer) whereBox() *ui.TextInputElement {
 
 	var in *ui.TextInputElement
 	box := ui.Row().Style(
-		style.Gap(6), style.Grow(1), style.Padding(0, 6),
+		style.Gap(widgets.Space(widgets.SpaceSM)), style.Grow(1), style.Padding(widgets.Pad(0, widgets.SpaceSM)),
 		style.Radius(func() float32 { return c.Theme().Radius }),
 		style.Background(style.Palette.Surface),
 		style.BorderWidth(1), style.BorderColor(style.Palette.Border),
@@ -286,7 +286,7 @@ func (v *Viewer) whereBox() *ui.TextInputElement {
 		in = cb.Input
 		in.Placeholder(placeholder).Label("Filter").Style(
 			style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody),
-			style.Grow(1), style.Padding(4, 2),
+			style.Grow(1), style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceXXS)),
 		)
 		keymap.InterceptPending(in.Element)
 		if !v.source.Reads {
@@ -296,7 +296,7 @@ func (v *Viewer) whereBox() *ui.TextInputElement {
 		}
 		cb.Popup(func(panel ui.Element) {
 			panel.Style(
-				style.Padding(4), style.Background(style.Palette.Background),
+				style.Padding(widgets.Pad(widgets.SpaceXS)), style.Background(style.Palette.Background),
 				style.BorderWidth(1), style.BorderColor(style.Palette.Border),
 				style.Radius(widgets.RadiusMedium), style.MaxHeight(260),
 			)
@@ -312,7 +312,7 @@ func (v *Viewer) whereBox() *ui.TextInputElement {
 						spliced := string(runes[:start]) + ins + string(runes[end:])
 						caretAfter := start + utf8.RuneCountInString(ins)
 						item := cb.Item(spliced).Style(
-							style.Padding(4, 8), style.Radius(widgets.RadiusSmall),
+							style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceSM)), style.Radius(widgets.RadiusSmall),
 							style.Checked(style.Background(style.Palette.Accent)),
 						)
 						item.OnClick(func() {

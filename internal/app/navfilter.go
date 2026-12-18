@@ -330,7 +330,7 @@ func (a *App) navShownUnder(heading navNode) int {
 // navFilterBox is the navigator's filter, under its bar: ↵ opens the row
 // chosen, ↓ goes on to its pane, Esc clears it.
 func (a *App) navFilterBox(w *window) {
-	ui.Row().Style(style.Padding(0, 8, 6, 8)).Children(func() {
+	ui.Row().Style(style.Padding(widgets.Pad(0, widgets.SpaceSM, widgets.SpaceSM))).Children(func() {
 		in := widgets.SearchBox(a.nav.filter, "Filter by name", 0)
 		in.Label("Filter the navigator").
 			Tooltip("Show the connections, tables, files, dashboards and models whose names hold what you type")
@@ -357,7 +357,7 @@ func (a *App) navFilterBox(w *window) {
 // navNoMatch says that the filter leaves nothing, what it did not search,
 // and the way out: in place of the two panes, which have no rows to show.
 func (a *App) navNoMatch() {
-	ui.Column().Style(style.Padding(28, 16, 16, 16), style.Gap(6), style.Align(style.Center)).Children(func() {
+	ui.Column().Style(style.Padding(widgets.Pad(widgets.SpaceXXL, widgets.SpaceLG, widgets.SpaceLG)), style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 		ui.Icon(widgets.IconSearch).Style(style.FontSize(widgets.IconLarge), style.TextColor(widgets.MutedColor()), style.Margin(0, 0, 4, 0))
 		ui.Text(func() string {
 			return "No matches for “" + strings.TrimSpace(a.nav.filter.Get()) + "”"
@@ -369,7 +369,7 @@ func (a *App) navNoMatch() {
 			}
 			return a.navUnsearched()
 		}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.TextAlign(style.Center))
-		ui.Row().Style(style.Gap(8), style.Margin(6, 0, 0, 0)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Margin(6, 0, 0, 0)).Children(func() {
 			ui.Button("Clear Filter").OnClick(func() {
 				a.nav.filter.Set("")
 			})

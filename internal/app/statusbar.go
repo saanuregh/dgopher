@@ -111,7 +111,7 @@ func (a *App) tabStatus(tab widgets.Tab) {
 func (a *App) statusOf(tab widgets.Tab, groups []connPlaces) {
 	ui.Row().Key("tab-status").Label("Status bar").Style(
 		widgets.StatusBarStyle,
-		style.Gap(10),
+		style.Gap(widgets.Space(widgets.SpaceMD)),
 		style.Overflow(style.Clip),
 		style.Background(widgets.SidebarColor()),
 	).Children(func() {
@@ -166,7 +166,7 @@ func (a *App) connectionStatus(tab widgets.Tab, groups []connPlaces) {
 		ui.Text(statusText).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).ContentTransition(ui.ContentTransition{})
 	})
 	ui.Show(func() bool { a.TrackConn(cn); return cn.Config.ReadOnly }, func() {
-		ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Center)).Children(func() {
 			ui.Icon(widgets.IconLock).Style(style.FontSize(widgets.IconSmall))
 			ui.Text("read-only").Style(widgets.FontSize(widgets.TextSmall))
 		})
@@ -234,7 +234,7 @@ func (a *App) connChips(tab widgets.Tab, groups []connPlaces) {
 	for _, g := range shown {
 		g := g
 		chip := ui.ButtonBase().Style(
-			style.Padding(1, 4),
+			style.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceXS)),
 			style.Radius(widgets.RadiusSmall),
 			style.Dynamic(func() style.Attr {
 				return style.Hover(style.Background(widgets.PaletteFor(c).Hover))
@@ -244,7 +244,7 @@ func (a *App) connChips(tab widgets.Tab, groups []connPlaces) {
 			return placesTooltip([]connPlaces{g})
 		})
 		chip.Children(func() {
-			ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Center)).Children(func() {
 				// Staging and production keep their word, which the safety
 				// model leans on; the default environment needs none.
 				widgets.ConnState(g.conn, host.ConnStatus(a, g.conn))
@@ -266,7 +266,7 @@ func (a *App) connChips(tab widgets.Tab, groups []connPlaces) {
 	if rest := groups[len(shown):]; len(rest) > 0 {
 		label := fmt.Sprintf("+%d more", len(rest))
 		more := ui.ButtonBase().Style(
-			style.Padding(1, 6),
+			style.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceSM)),
 			style.Radius(widgets.RadiusSmall),
 			style.Dynamic(func() style.Attr {
 				return style.Hover(style.Background(widgets.PaletteFor(c).Hover))

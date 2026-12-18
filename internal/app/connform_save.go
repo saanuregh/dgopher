@@ -508,7 +508,7 @@ func (f *connForm) saveInField(a *App) {
 		return f.saveInDir()
 	}
 	sheetFieldFor("Save in", "The folder of a new project, made when you save: "+f.saveInDir(), nil, func(bind func(ui.Element)) {
-		ui.Row().Style(s.Gap(6)).Children(func() {
+		ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			in := ui.TextInput(bindValue(&f.bind, &f.saveIn, nil)).Label("Save in").Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), s.Grow(1)).Tooltip(fullFn)
 			bind(f.focusIf(fieldSaveIn, in))
 			ui.Button("Choose…").Tooltip("Choose the folder to make the project in").OnClick(func() {

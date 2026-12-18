@@ -64,7 +64,7 @@ func (a *App) tabItem(w *window, g *panes.Group, tabs *ui.TabsParts, tb widgets.
 	isPinned := func() bool { return l.Pinned(tb) }
 
 	item := tabs.Tab().Key(tabKey(tb)).Style(
-		style.Padding(0, 6, 0, 12),
+		style.Padding(widgets.Pad(0, widgets.SpaceSM, 0, widgets.SpaceMD)),
 		style.Height(func() float32 { return barHeightFor(c) }),
 		style.MaxWidth(260),
 		tabMotion,
@@ -168,7 +168,7 @@ func (a *App) tabItem(w *window, g *panes.Group, tabs *ui.TabsParts, tb widgets.
 			}
 			ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), edge, style.Width(2), style.Background(style.Palette.Accent))
 		})
-		ui.Row().Style(style.Gap(7), style.Grow(1)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Grow(1)).Children(func() {
 			a.tabContents(g, tb, dupTitle, isOn, hovered, isPinned)
 		})
 	})
@@ -257,7 +257,7 @@ func (a *App) tabContents(g *panes.Group, tb widgets.Tab, dupTitle func(string) 
 		unsavedTab, hasUnsaved := tb.(interface{ Unsaved() bool })
 		isUnsaved := func() bool { return hasUnsaved && unsavedTab.Unsaved() && !hovered.Get() }
 		x := ui.ButtonBase().Style(
-			style.Padding(3),
+			style.Padding(widgets.Pad(widgets.SpaceXS)),
 			style.Radius(widgets.RadiusSmall),
 			ui.LiveOpacity(func() float32 {
 				if !isOn() && !hovered.Get() && !isUnsaved() {
@@ -338,7 +338,7 @@ func (a *App) tabDotsView(tb widgets.Tab) {
 			return
 		}
 		groups := ui.Untrack(func() []connPlaces { return byConnection(tabPlaces(tb)) })
-		ui.Row().Style(style.Gap(2), style.Align(style.Center)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXXS)), style.Align(style.Center)).Children(func() {
 			for _, grp := range groups[:min(maxChips, len(groups))] {
 				widgets.ConnDot(grp.conn, host.ConnStatus(a, grp.conn))
 			}

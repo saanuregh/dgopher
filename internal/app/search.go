@@ -170,12 +170,12 @@ func (t *searchTab) View() {
 				)
 			}, t.search)
 		})
-		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(8), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(widgets.Space(widgets.SpaceSM)), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
 			ui.Text(t.status).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Grow(1), s.Shrink(1), s.SingleLine(true))
 		})
 		ui.DynamicOn(t.err.Get, func(msg string) {
 			if msg != "" {
-				ui.Text(msg).Style(s.TextColor(s.Palette.Danger), s.Padding(10, 12)).Selectable()
+				ui.Text(msg).Style(s.TextColor(s.Palette.Danger), s.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD))).Selectable()
 			}
 		})
 		ui.Show(func() bool {
@@ -223,8 +223,8 @@ func (t *searchTab) status() string {
 
 // hitRow is a hit of the search.
 func (t *searchTab) hitRow(h db.SearchHit) {
-	ui.Column().Style(s.Padding(6, 12), s.Gap(2)).Children(func() {
-		ui.Row().Style(s.Gap(8)).Children(func() {
+	ui.Column().Style(s.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), s.Gap(widgets.Space(widgets.SpaceXXS))).Children(func() {
+		ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			ui.Icon(searchIcon(h)).Style(s.TextColor(widgets.MutedColor()), s.FontSize(widgets.IconMedium))
 			name := h.Name
 			switch {
@@ -242,7 +242,8 @@ func (t *searchTab) hitRow(h db.SearchHit) {
 			ui.Text(h.Schema).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
 		})
 		if h.Excerpt != "" {
-			ui.Text(h.Excerpt).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Padding(0, 21, 0, 21))
+			excerptIndent := float32(widgets.IconMedium) + widgets.Space(widgets.SpaceSM) // icon width + row gap
+			ui.Text(h.Excerpt).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Padding(0, excerptIndent))
 		}
 	})
 }

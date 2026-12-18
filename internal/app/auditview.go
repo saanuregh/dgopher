@@ -214,7 +214,7 @@ func (a *App) auditTab(h *historyState) {
 	a.auditFilterBar(v)
 	ui.DynamicOn(func() string { return cmp.Or(v.err.Get(), v.missing.Get()) }, func(msg string) {
 		if msg != "" {
-			ui.Text(msg).Style(style.TextColor(style.Palette.Danger), style.Padding(10, 16)).Selectable()
+			ui.Text(msg).Style(style.TextColor(style.Palette.Danger), style.Padding(widgets.Pad(widgets.SpaceMD, widgets.SpaceLG))).Selectable()
 		}
 	})
 	a.auditList(h, shown)
@@ -251,7 +251,7 @@ func (a *App) auditTab(h *historyState) {
 
 // auditFilterBar draws the filters over the entries.
 func (a *App) auditFilterBar(v *auditState) {
-	ui.Row().Style(style.Padding(widgets.PadSectionY, widgets.PadSectionX), style.Gap(10), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+	ui.Row().Style(style.Padding(widgets.PadSectionY, widgets.PadSectionX), style.Gap(widgets.Space(widgets.SpaceMD)), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 		ui.Icon(widgets.IconShield).Style(style.FontSize(widgets.IconLarge), style.TextColor(style.Palette.Accent)).Tooltip(auditAbout)
 		widgets.SearchBox(v.filter, "Filter by statement, connection, user or error", 0).AutoFocus()
 		ui.Select(v.kind, auditKinds).Label("Kind")
@@ -395,7 +395,7 @@ func (a *App) auditList(h *historyState, shown *ui.Memo[[]audit.Event]) {
 						if col, ok := kindColor(winTheme(), e.Kind); ok {
 							return style.Of(
 								style.TextColor(col), style.FontWeight(500),
-								style.Padding(0, 6), style.Radius(widgets.RadiusSmall),
+								style.Padding(widgets.Pad(0, widgets.SpaceSM)), style.Radius(widgets.RadiusSmall),
 								style.Background(widgets.TintNotice(col)),
 							)
 						}
@@ -407,7 +407,7 @@ func (a *App) auditList(h *historyState, shown *ui.Memo[[]audit.Event]) {
 					ui.Text(e.Origin).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
 				}
 			case 3:
-				ui.Row().Style(style.Gap(6)).Children(func() {
+				ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 					if e.Environment != "" {
 						ui.Box().Style(style.Width(7), style.Height(7), style.Radius(widgets.RadiusRound), style.Background(widgets.EnvironmentColor(dbEnv(e.Environment))))
 					}
@@ -446,9 +446,9 @@ func (a *App) auditList(h *historyState, shown *ui.Memo[[]audit.Event]) {
 
 // auditDetail draws the whole of the entry chosen.
 func auditDetail(e audit.Event) {
-	ui.Column().Style(style.Padding(widgets.PadSectionY, widgets.PadSectionX), style.Gap(4), style.MaxHeight(220), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+	ui.Column().Style(style.Padding(widgets.PadSectionY, widgets.PadSectionX), style.Gap(widgets.Space(widgets.SpaceXS)), style.MaxHeight(220), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 		ui.ScrollView().Children(func() {
-			ui.Column().Style(style.Gap(4)).Children(func() {
+			ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 				ui.Textf("#%d · %s · %s · %s", e.Seq, e.Time.Local().Format(time.RFC3339), e.User, e.Kind).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor())).Selectable()
 				if e.Purpose != "" {
 					ui.Text("Sent by the app " + e.Purpose).Selectable()

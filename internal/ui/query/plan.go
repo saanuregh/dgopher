@@ -96,7 +96,7 @@ func (q *Tab) planView(r *result) {
 			default:
 				ui.Row().Style(s.Grow(1), s.Align(s.Stretch)).Children(func() {
 					ui.ScrollView().Style(s.Grow(1)).Children(func() {
-						ui.Column().Style(s.Padding(6, 0)).Children(func() {
+						ui.Column().Style(s.Padding(widgets.Pad(widgets.SpaceSM, 0))).Children(func() {
 							q.adviceView(r.advice, sel)
 							treeView(r.plan, sel)
 						})
@@ -116,7 +116,7 @@ func (q *Tab) adviceView(advice []db.Advice, sel *ui.Signal[*db.PlanNode]) {
 		return
 	}
 
-	ui.Column().Style(s.Padding(4, 12, 8, 12), s.Gap(4)).Children(func() {
+	ui.Column().Style(s.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD, widgets.SpaceSM)), s.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 		for i, a := range advice {
 			a := a
 			key := fmt.Sprintf("advice-%p-%d", a.Node, i)
@@ -183,14 +183,14 @@ func treeView(plan *db.Plan, sel *ui.Signal[*db.PlanNode]) {
 	c := ui.Current()
 	metric := planMetric(plan)
 	total := max(metric(plan.Root), 1e-9)
-	ui.Row().Style(s.Padding(4, 12), s.Gap(10)).Children(func() {
+	ui.Row().Style(s.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD)), s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 		ui.Text("Step").Style(widgets.FontSize(widgets.TextMeta), s.FontWeight(s.Bold), s.TextColor(widgets.MutedColor()), s.Grow(1))
 		ui.Text("Rows").Style(widgets.FontSize(widgets.TextMeta), s.FontWeight(s.Bold), s.TextColor(widgets.MutedColor()), s.Width(140), s.TextAlign(s.End))
 		ui.Text("Share").Style(widgets.FontSize(widgets.TextMeta), s.FontWeight(s.Bold), s.TextColor(widgets.MutedColor()), s.Width(160))
 	})
 	plan.Root.Walk(func(n *db.PlanNode, depth int) {
 		row := ui.ButtonBase().Key(fmt.Sprintf("step-%p", n)).Style(
-			s.Padding(4, 12),
+			s.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD)),
 			s.Dynamic(func() s.Attr {
 				if n == sel.Get() {
 					return s.Background(widgets.TintNotice(s.Palette.Accent))
@@ -199,8 +199,8 @@ func treeView(plan *db.Plan, sel *ui.Signal[*db.PlanNode]) {
 			}),
 		).Label(n.Op)
 		row.Children(func() {
-			ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
-				ui.Row().Style(s.Gap(6), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.PaddingStart(float32(depth)*16), s.Align(s.Baseline)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceMD)), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
+				ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.PaddingStart(float32(depth)*16), s.Align(s.Baseline)).Children(func() {
 					ui.Text(n.Op).Style(s.Font(widgets.MonoFont), s.FontWeight(s.Bold), s.SingleLine(true), s.NoShrink(true))
 					if n.Target != "" && !opNames(n) {
 						ui.Text(n.Target).Style(s.SingleLine(true), s.Shrink(1))
@@ -211,7 +211,7 @@ func treeView(plan *db.Plan, sel *ui.Signal[*db.PlanNode]) {
 				})
 				ui.Text(rowsLabel(n)).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Width(140), s.TextAlign(s.End), s.SingleLine(true))
 				share := metric(n) / total
-				ui.Row().Style(s.Width(160), s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Row().Style(s.Width(160), s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
 					ui.Meter(min(share, 1), 0, 1, planShareLevels).Label(n.Op+" share").Style(s.Width(100), s.Height(6), s.Radius(widgets.RadiusRound), s.Background(widgets.HoverColor()))
 					ui.Textf("%.0f%%", share*100).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 				})
@@ -254,7 +254,7 @@ func rowsLabel(n *db.PlanNode) string {
 func stepView(r *result) {
 	sel := r.selSig()
 	ui.ScrollView().Style(s.Width(340), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 0, 1)).Children(func() {
-		ui.Column().Style(s.Padding(10, 12), s.Gap(6)).Children(func() {
+		ui.Column().Style(s.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			ui.DynamicOn(sel.Get, func(n *db.PlanNode) {
 				if n == nil {
 					ui.Text("Choose a step to see what the server tells of it.").Style(s.TextColor(widgets.MutedColor()))
@@ -262,7 +262,7 @@ func stepView(r *result) {
 				}
 				ui.Text(n.Op).Style(s.Font(widgets.MonoFont), s.FontWeight(s.Bold))
 				for _, p := range n.Props {
-					ui.Column().Style(s.Gap(1)).Children(func() {
+					ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceXXS))).Children(func() {
 						ui.Text(p[0]).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 						ui.Text(p[1]).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall)).Selectable()
 					})
@@ -306,9 +306,9 @@ func flameView(r *result) {
 	r.plan.Root.Walk(func(_ *db.PlanNode, d int) { depth = max(depth, d+1) })
 	ui.Column().Style(s.Grow(1)).Children(func() {
 		ui.Text("Each step's width shows its share of the plan; click a step to inspect it.").
-			Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(6, 12))
+			Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)))
 		ui.ScrollView().Style(s.Grow(1)).Children(func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(float32(depth*rowH+8)), s.Padding(0, 12)).Children(func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(float32(depth*rowH+8)), s.Padding(widgets.Pad(0, widgets.SpaceMD))).Children(func() {
 				var lay func(n *db.PlanNode, d int, from, to float64)
 				lay = func(n *db.PlanNode, d int, from, to float64) {
 					if to-from < 0.15 {
@@ -327,7 +327,7 @@ func flameView(r *result) {
 						s.Top(float32(d*rowH)),
 						s.Height(rowH-2),
 						s.Radius(widgets.RadiusSmall),
-						s.Padding(0, 6),
+						s.Padding(widgets.Pad(0, widgets.SpaceSM)),
 						s.Overflow(s.ClipX),
 						s.Dynamic(func() s.Attr {
 							fill, border, ink := flameBarColors(c.Theme(), share, n == sel.Get())
@@ -357,7 +357,7 @@ func flameView(r *result) {
 			if n == nil {
 				return
 			}
-			ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(10), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+			ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(widgets.Space(widgets.SpaceMD)), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
 				ui.Text(n.Op).Style(s.Font(widgets.MonoFont), s.FontWeight(s.Bold))
 				if n.Target != "" {
 					ui.Text(n.Target).Style(s.SingleLine(true), s.Shrink(1))

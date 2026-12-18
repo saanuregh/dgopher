@@ -112,7 +112,7 @@ func (t *Tab) generateView(f *generateForm) {
 			style.Gap(widgets.Space(widgets.SpaceMD)),
 		).Children(func() {
 			widgets.DialogTitle("Generate DDL")
-			ui.Row().Style(style.Gap(12)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 				ui.Field("Engine", func() {
 					ui.Select(f.engine, f.engines).Label("Engine").Style(style.Width(180)).AutoFocus()
 				})
@@ -130,7 +130,7 @@ func (t *Tab) generateView(f *generateForm) {
 					return widgets.TextStart(script.Get().text, previewBytes)
 				}).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.Padding(widgets.Pad(widgets.SpaceSM))).Selectable()
 			}).Style(style.Background(widgets.EditorBgColor()), style.Radius(widgets.RadiusSmall))
-			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 				connsMemo := ui.NewMemoFunc(func() []*connection.Conn {
 					return t.conns(f.target())
 				}, slices.Equal)

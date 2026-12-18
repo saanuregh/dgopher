@@ -37,9 +37,9 @@ func (a *App) sidebarBar() {
 	ui.Row().Style(
 		s.Dynamic(func() s.Attr {
 			bar := tb.Get()
-			return s.Of(s.Height(max(bar.Height, titleBarHeight)), s.Padding(0, 8, 0, bar.Left+12))
+			return s.Of(s.Height(max(bar.Height, titleBarHeight)), s.Padding(0, widgets.Space(widgets.SpaceSM), 0, bar.Left+widgets.Space(widgets.SpaceMD)))
 		}),
-		s.Gap(2),
+		s.Gap(widgets.Space(widgets.SpaceXXS)),
 	).DragWindow().Children(func() {
 		onlyProject := func() *project.Project {
 			a.projectsVer.Get()
@@ -75,15 +75,15 @@ func (a *App) workspaceBar(w *window) {
 			hidden := w != a.main || a.layout.SidebarHidden.Get()
 			left := float32(0)
 			if hidden {
-				left = bar.Left + 8 // the sidebar holds the controls on the left
+				left = bar.Left + widgets.Space(widgets.SpaceSM) // the sidebar holds the controls on the left
 			}
-			right := bar.Right + 8
+			right := bar.Right + widgets.Space(widgets.SpaceSM)
 			if drawsWindowButtons {
 				right = 0 // the buttons go to the edge
 			}
 			return s.Of(s.Height(max(bar.Height, titleBarHeight)), s.Padding(0, right, 0, left))
 		}),
-		s.Gap(2),
+		s.Gap(widgets.Space(widgets.SpaceXXS)),
 		s.Background(widgets.SidebarColor()),
 		s.BorderColor(s.Palette.Border),
 		s.BorderWidth(0, 0, 1, 0),
@@ -307,7 +307,7 @@ func (a *App) titleMenu(m *ui.Menu) {
 
 // projectHeader names the only project, as its node would, with its menu.
 func (a *App) projectHeader(p *project.Project) {
-	head := ui.Row().Style(s.Gap(6), s.Grow(1), s.Shrink(1))
+	head := ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Grow(1), s.Shrink(1))
 	head.Children(func() { a.projectName(p) })
 	node := navNode{kind: nodeProject, projectDir: p.Dir}
 	head.ContextMenu(func(m *ui.Menu) { a.navMenu(m, node) })

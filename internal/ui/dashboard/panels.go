@@ -19,7 +19,7 @@ import (
 // the dashboard is edited, are kept.
 func (t *Tab) chartView(s *panelState, src *chart.Source) {
 	if len(src.Rows) == 0 {
-		ui.Text("No rows.").Style(widgets.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()), style.Padding(10))
+		ui.Text("No rows.").Style(widgets.FontSize(widgets.TextBody), style.TextColor(widgets.MutedColor()), style.Padding(widgets.Pad(widgets.SpaceMD)))
 		return
 	}
 	ui.Show(t.editing, func() {
@@ -103,7 +103,7 @@ func groupable(column string) bool {
 
 // valueView shows a panel's first value, large, under its column's name.
 func valueView(s *panelState) {
-	ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Gap(4)).Children(func() {
+	ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 		hasValue := func() bool {
 			src := s.src.Get()
 			return src != nil && len(src.Rows) > 0 && len(src.Cols) > 0

@@ -158,7 +158,7 @@ var (
 func rowAdd(row ui.Element, chosen func() bool, label string, onClick func()) {
 	row.Group()
 	add := widgets.IconButton(widgets.IconPlus, label).Style(
-		style.Padding(1),
+		style.Padding(widgets.Pad(widgets.SpaceXXS)),
 		rowAddAnim,
 		style.Dynamic(func() style.Attr {
 			if chosen != nil && chosen() {

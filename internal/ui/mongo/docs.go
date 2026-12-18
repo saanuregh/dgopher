@@ -111,7 +111,7 @@ func (v *docView) chosen() int {
 // modeButtons switch the presentation, on a track as a segmented
 // control's.
 func (v *docView) modeButtons() {
-	ui.Row().Key("presentation").Style(s.Gap(1), s.Padding(1), s.Radius(widgets.RadiusMedium), s.Background(s.Palette.Surface), s.Align(s.Center), s.NoShrink(true)).
+	ui.Row().Key("presentation").Style(s.Gap(widgets.Space(widgets.SpaceXXS)), s.Padding(widgets.Pad(widgets.SpaceXXS)), s.Radius(widgets.RadiusMedium), s.Background(s.Palette.Surface), s.Align(s.Center), s.NoShrink(true)).
 		Label("Show the documents as").Children(func() {
 		for _, p := range []struct {
 			mode       int
@@ -149,7 +149,7 @@ func (v *docView) body(a Host, roots func() []treeRoot, onGrid func(gridEl ui.El
 		case showJSON:
 			v.textArea.View(v.text).Style(s.Grow(1), s.Width(s.Fill))
 		case showTree:
-			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.Padding(6, 10)).Children(func() {
+			ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD))).Children(func() {
 				ui.Dynamic(func() {
 					v.docVer.Get()
 					v.tree.viewNote(roots(), treeLines, "The tree stops here: open one document, or show the documents as JSON.")

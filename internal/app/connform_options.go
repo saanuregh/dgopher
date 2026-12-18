@@ -50,7 +50,7 @@ func optionsSection(f *connForm, engine db.Engine) {
 			ui.Dynamic(func() {
 				_ = f.verSig().Get()
 				if n := f.optionsChanged(); n > 0 {
-					ui.Text(strconv.Itoa(n)+" changed").Style(widgets.FontSize(widgets.TextMeta), style.FontWeight(500), style.TextColor(style.Palette.Accent), style.Padding(1, 8), style.Radius(widgets.RadiusRound), style.Background(widgets.TintNotice(style.Palette.
+					ui.Text(strconv.Itoa(n)+" changed").Style(widgets.FontSize(widgets.TextMeta), style.FontWeight(500), style.TextColor(style.Palette.Accent), style.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceSM)), style.Radius(widgets.RadiusRound), style.Background(widgets.TintNotice(style.Palette.
 						Accent)))
 				} else if !f.optionsOpen {
 					ui.Text("Auto-connect, commit, idle limits, keep-alive, timeout").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true))
@@ -305,7 +305,7 @@ func (f *connForm) optionBox(name string, text *string, unit string, placeholder
 		_ = f.verSig().Get()
 		return strings.EqualFold(strings.TrimSpace(*text), "never")
 	}
-	ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 		ui.Box().Style(style.Width(optionBoxWidth), style.NoShrink(true)).Children(func() {
 			in := ui.TextInput(bindValue(&f.bind, text, nil)).Placeholder(placeholder).Label(name + ", " + word)
 			in.Style(style.TextAlign(style.End), style.Width(optionBoxWidth))
@@ -316,7 +316,7 @@ func (f *connForm) optionBox(name string, text *string, unit string, placeholder
 			if menu == nil {
 				return
 			}
-			in.Style(style.PaddingEnd(24))
+			in.Style(style.PaddingEnd(widgets.Space(widgets.SpaceXXL)))
 			menuSig := ui.NewSignal(false)
 			in.OnShortcut(ui.Alt, ui.KeyDown, func() {
 				menuSig.Set(true)
@@ -352,13 +352,13 @@ func (f *connForm) optionBox(name string, text *string, unit string, placeholder
 // label; problem, why its value is refused, shows under the control.
 func optionRow[T ui.StringValue](name string, tip T, problem func() string, control func(name ui.Element)) {
 	ui.Column().Style(style.Padding(widgets.PadToolbarY, 0), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
-		ui.Row().Style(style.Gap(12), style.Align(style.Center), style.MinHeight(30)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceMD)), style.Align(style.Center), style.MinHeight(30)).Children(func() {
 			var label ui.Element
-			ui.Row().Style(style.Gap(5), style.Align(style.Center), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Center), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
 				label = ui.Text(name).Style(style.FontWeight(500), style.SingleLine(true), style.Shrink(1)).Tooltip(tip)
 				ui.Icon(widgets.IconInfo).Style(style.FontSize(widgets.IconSmall), style.TextColor(widgets.MutedColor())).Tooltip(tip)
 			})
-			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() { control(label) })
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center), style.NoShrink(true)).Children(func() { control(label) })
 		})
 		if problem != nil {
 			ui.Show(func() bool { return problem() != "" }, func() {

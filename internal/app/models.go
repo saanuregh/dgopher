@@ -76,7 +76,7 @@ func (f *newModelForm) view(a *App) *ui.Signal[bool] {
 		}
 	}
 	widgets.Modal(f.open, widgets.DialogSmall, func() {
-		ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle("New Data Model")
 			ui.Form(func() {
 				ui.Field("Name", func() {
@@ -89,7 +89,7 @@ func (f *newModelForm) view(a *App) *ui.Signal[bool] {
 			ui.Show(func() bool { return f.err.Get() != "" }, func() {
 				widgets.FormError(f.err)
 			})
-			ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				ui.Spacer()
 				ui.Button("Cancel").OnClick(func() {
 					f.dismiss.AllowClose()
@@ -228,7 +228,7 @@ func (a *App) buildModel(f *saveModelForm) {
 
 func (f *saveModelForm) view(a *App) *ui.Signal[bool] {
 	widgets.Modal(f.open, widgets.DialogSmall, func() {
-		ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle("Save as Data Model")
 			ui.Text("The tables of "+f.schema+", with their columns, keys, indexes and checks, in a file of the project's "+datamodel.Folder+
 				" folder, for its team.").Style(widgets.FontSize(widgets.TextBody), s.TextColor(widgets.MutedColor()))
@@ -240,7 +240,7 @@ func (f *saveModelForm) view(a *App) *ui.Signal[bool] {
 			ui.Show(func() bool { return f.err.Get() != "" }, func() {
 				widgets.FormError(f.err).Selectable()
 			})
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
 				ui.Show(f.building, func() {
 					ui.Text(func() string {
 						return widgets.Count(f.read.Get(), "table") + " read…"

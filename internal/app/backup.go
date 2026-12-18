@@ -389,7 +389,7 @@ func (b *backupDialog) view(a *App) *ui.Signal[bool] {
 		note += " Through the tunnel or proxy, verify-full checks the server's certificate against the CA file only, not the server's name, which mysqldump cannot be told."
 	}
 	widgets.EnvModal(b.open, &b.conn.Config, widgets.DialogMedium, func() {
-		ui.Column().Style(s.Gap(12)).Children(func() {
+		ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			title := "Back Up " + b.what()
 			if b.restore {
 				title = "Restore into " + b.what()
@@ -427,7 +427,7 @@ func (b *backupDialog) view(a *App) *ui.Signal[bool] {
 					return "File"
 				}, func(label string) {
 					ui.Field(label, func() {
-						ui.Row().Style(s.Gap(6)).Children(func() {
+						ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 							ui.TextInput(b.path).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), s.Grow(1)).Label(label).Disabled(b.running).AutoFocus()
 							ui.Show(func() bool { return !isOnServer() }, func() {
 								widgets.OnClick(ui.Button("Choose…"), func() string {
@@ -446,7 +446,7 @@ func (b *backupDialog) view(a *App) *ui.Signal[bool] {
 					ui.Text(func() string {
 						b.linesVer.Get()
 						return strings.Join(b.lines, "\n")
-					}).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.Padding(8, 10)).Selectable()
+					}).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD))).Selectable()
 				})
 			})
 			ui.DynamicOn(b.err.Get, func(msg string) {
@@ -454,7 +454,7 @@ func (b *backupDialog) view(a *App) *ui.Signal[bool] {
 					widgets.FormError(msg).Selectable()
 				}
 			})
-			ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				ui.Spacer()
 				widgets.DismissButton(b.running, b.done, func() {
 					if b.cancel != nil {

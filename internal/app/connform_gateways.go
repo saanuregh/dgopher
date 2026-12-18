@@ -46,7 +46,7 @@ const teleportFirstPort = 16432
 // onOpen once as it opens.
 func popoverLink(b *fieldBinder, label, tip string, open *bool, onOpen, body func()) {
 	openSig := bindValue(b, open, nil)
-	link := widgets.RowButton(label, openSig).Style(s.Padding(1, 4)).Tooltip(tip)
+	link := widgets.RowButton(label, openSig).Style(s.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceXS))).Tooltip(tip)
 	link.Children(func() {
 		ui.Text(label).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Accent))
 	})
@@ -73,7 +73,7 @@ func (f *connForm) teleportLink(a *App) {
 // the command it makes and what else it changes, and writes it.
 func (f *connForm) teleportPopover(a *App) {
 	tp := &f.teleport
-	ui.Column().Style(s.Width(410), s.Padding(14), s.Gap(10)).Children(func() {
+	ui.Column().Style(s.Width(410), s.Padding(widgets.Pad(widgets.SpaceLG)), s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 		ui.Text("tsh proxy db").Style(s.FontWeight(600))
 		fieldRow(span(6, popoverField(&f.bind, "Teleport proxy", "your tsh login's", &tp.proxy)), span(6, popoverField(&f.bind, "Cluster", "current", &tp.cluster)))
 		fieldRow(span(6, popoverField(&f.bind, "Database", "orders-prod", &tp.database)), span(6, popoverField(&f.bind, "Database user", "app", &tp.dbUser)))
@@ -85,7 +85,7 @@ func (f *connForm) teleportPopover(a *App) {
 			ui.Text("The SSH tunnel is on, so 127.0.0.1 would be the SSH server's, not this computer's. Turn the tunnel off.").
 				Style(widgets.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Warning))
 		})
-		ui.Row().Style(s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			ui.Spacer()
 			ui.Button("Cancel").OnClick(func() {
 				tp.open = false
@@ -270,7 +270,7 @@ func (f *connForm) warpgateLink(a *App) {
 func (f *connForm) warpgatePopover(a *App) {
 	w := &f.warpgate
 	engine := engineByLabel(f.engine)
-	ui.Column().Style(s.Width(410), s.Padding(14), s.Gap(10)).Children(func() {
+	ui.Column().Style(s.Width(410), s.Padding(widgets.Pad(widgets.SpaceLG)), s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 		ui.Text("Warpgate").Style(s.FontWeight(600))
 		fieldRow(span(12, popoverField(&f.bind, "Warpgate host", "warpgate.example.com", &w.host)))
 		fieldRow(span(6, popoverField(&f.bind, "Your Warpgate user", "alice", &w.user)), span(6, popoverField(&f.bind, "Target", "billing-prod", &w.target)))
@@ -279,7 +279,7 @@ func (f *connForm) warpgatePopover(a *App) {
 		if warn := warpgateWarning(engine); warn != "" {
 			ui.Text(warn).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(s.Palette.Warning))
 		}
-		ui.Row().Style(s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			ui.Spacer()
 			ui.Button("Cancel").OnClick(func() {
 				w.open = false

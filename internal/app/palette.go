@@ -446,7 +446,7 @@ func (p *paletteState) view(a *App) *ui.Signal[bool] {
 			label = p.label
 		}
 		panel.Label(label)
-		ui.Row().Style(style.Padding(widgets.PadSectionY, widgets.PadSectionX), style.Gap(8), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Row().Style(style.Padding(widgets.PadSectionY, widgets.PadSectionX), style.Gap(widgets.Space(widgets.SpaceSM)), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 			ui.Icon(widgets.IconSearch).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconLarge))
 			placeholder := "Search commands, connections and tables"
 			switch {
@@ -498,7 +498,7 @@ func (p *paletteState) paletteList(a *App, run func(int)) *ui.ListElement[palett
 		return p.heading
 	}, func(heading string) {
 		if heading != "" {
-			ui.Text(heading).Style(widgets.FontSize(widgets.TextMeta), style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()), style.Padding(10, 20, 0, 20))
+			ui.Text(heading).Style(widgets.FontSize(widgets.TextMeta), style.FontWeight(style.Bold), style.TextColor(widgets.MutedColor()), style.Padding(widgets.Pad(widgets.SpaceMD, widgets.SpaceXL, 0)))
 		}
 	})
 	rows := func() []paletteRow {
@@ -512,7 +512,7 @@ func (p *paletteState) paletteList(a *App, run func(int)) *ui.ListElement[palett
 	}
 	list := ui.List(rows, func(r paletteRow) int { return r.idx }, func(r paletteRow, _ ui.ListRow) {
 		it := r.item
-		row := ui.Row().Style(style.Padding(7, 14), style.Gap(10))
+		row := ui.Row().Style(style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceLG)), style.Gap(widgets.Space(widgets.SpaceMD)))
 		row.Children(func() {
 			switch {
 			case it.conn != nil:
@@ -544,7 +544,7 @@ func (p *paletteState) paletteList(a *App, run func(int)) *ui.ListElement[palett
 		})
 	}).Select(p.index).OnActivate(func(r paletteRow) {
 		run(r.idx)
-	}).Style(style.MaxHeight(380), style.Padding(6))
+	}).Style(style.MaxHeight(380), style.Padding(widgets.Pad(widgets.SpaceSM)))
 	list.Children(func() {
 		ui.DynamicOn(func() struct {
 			msg   string
@@ -562,12 +562,12 @@ func (p *paletteState) paletteList(a *App, run func(int)) *ui.ListElement[palett
 		}) {
 			switch {
 			case st.msg != "":
-				ui.Row().Style(style.Padding(8), style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Row().Style(style.Padding(widgets.Pad(widgets.SpaceSM)), style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 					ui.Icon(widgets.IconInfo).Style(style.FontSize(widgets.IconMedium), style.TextColor(widgets.MutedColor()))
 					ui.Text(st.msg).Style(style.TextColor(widgets.MutedColor()), style.Shrink(1))
 				})
 			case st.empty:
-				ui.Text("Nothing matches.").Style(style.TextColor(widgets.MutedColor()), style.Padding(8))
+				ui.Text("Nothing matches.").Style(style.TextColor(widgets.MutedColor()), style.Padding(widgets.Pad(widgets.SpaceSM)))
 			}
 		})
 	})

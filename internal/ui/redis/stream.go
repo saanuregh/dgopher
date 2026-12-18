@@ -171,7 +171,7 @@ func (r *Tab) groupsView() {
 	s.ensure()
 	// Actions wait for the rows they act on.
 	canAct := func() bool { return !r.isReadOnly() && !s.loading.Get() }
-	ui.Column().Style(style.Grow(1), style.Gap(6), style.Padding(0, 14, 8, 14)).Children(func() {
+	ui.Column().Style(style.Grow(1), style.Gap(widgets.Space(widgets.SpaceSM)), style.Padding(widgets.Pad(0, widgets.SpaceLG, widgets.SpaceSM))).Children(func() {
 		ui.Show(func() bool { return s.err.Get() != "" }, func() {
 			widgets.FormError(s.err).Selectable()
 		})
@@ -204,7 +204,7 @@ func (r *Tab) groupsView() {
 			r.loadGroups()
 		})
 		ui.Show(canAct, func() {
-			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 				ui.TextInput(s.newGroup).Placeholder("New group").Style(style.Font(widgets.MonoFont), style.Width(180)).Label("New group's name")
 				ui.Checkbox(s.fromAll, "Reads the entries there already")
 				widgets.OnClick(ui.Button("Create Group"), func() string {
@@ -236,8 +236,8 @@ func (r *Tab) groupsView() {
 		ui.Show(func() bool { return s.chosenGroup() == "" }, func() {
 			ui.Text("Choose a group to see its consumers and the entries pending with them.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		}, func() {
-			ui.Row().Style(style.Grow(1), style.Gap(12), style.Align(style.Stretch)).Children(func() {
-				ui.Column().Style(style.Width(300), style.Gap(4)).Children(func() {
+			ui.Row().Style(style.Grow(1), style.Gap(widgets.Space(widgets.SpaceMD)), style.Align(style.Stretch)).Children(func() {
+				ui.Column().Style(style.Width(300), style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 					ui.Text(func() string { return "Consumers of " + s.chosenGroup() }).Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
 					cols := []ui.TableColumn{{Title: "Consumer"}, {Title: "Pending", Width: 70, Align: style.End}, {Title: "Idle", Width: 80, Align: style.End}}
 					ui.Table(func() []indexedRow[db.StreamConsumer] { return indexedRows(s.consumers.Get()) }, func(it indexedRow[db.StreamConsumer]) int { return it.index }, cols, func(it indexedRow[db.StreamConsumer], col int) {
@@ -269,7 +269,7 @@ func (r *Tab) groupsView() {
 						})
 					})
 				})
-				ui.Column().Style(style.Grow(1), style.Gap(4)).Children(func() {
+				ui.Column().Style(style.Grow(1), style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 					ui.Text("Pending entries").Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
 					cols := []ui.TableColumn{{Title: "ID", Width: 170}, {Title: "Consumer"}, {Title: "Idle", Width: 80, Align: style.End}, {Title: "Deliveries", Width: 80, Align: style.End}}
 					ui.Table(func() []indexedRow[db.PendingEntry] { return indexedRows(s.pending.Get()) }, func(it indexedRow[db.PendingEntry]) int { return it.index }, cols, func(it indexedRow[db.PendingEntry], col int) {
@@ -289,7 +289,7 @@ func (r *Tab) groupsView() {
 						idx := s.entry.Get()
 						return canAct() && idx >= 0 && idx < len(s.pending.Get())
 					}, func() {
-						ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+						ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 							ui.Button("Acknowledge").OnClick(func() {
 								idx, pending, group := s.entry.Peek(), s.pending.Peek(), s.chosenGroupPeek()
 								if idx >= 0 && idx < len(pending) && group != "" {

@@ -35,9 +35,9 @@ func (q *Tab) toolbar() {
 					a.ShowReport(widgets.ConnectionReport(q.Conn, func() { a.Connect(q.Conn, nil) }, nil))
 				}
 			})
-		}).Label("Connection").Style(s.Padding(4, 0, 4, 8), widgets.FontSize(widgets.TextBody), s.NoShrink(true))
+		}).Label("Connection").Style(s.Padding(widgets.Pad(widgets.SpaceXS, 0, widgets.SpaceXS, widgets.SpaceSM)), widgets.FontSize(widgets.TextBody), s.NoShrink(true))
 		ui.Divider().Style(s.Margin(8, 6))
-		widgets.Bar("Editor", func() { q.runTools() }).Style(s.Grow(1), s.Padding(4, 0), s.BorderWidth(0, 0, 0, 0))
+		widgets.Bar("Editor", func() { q.runTools() }).Style(s.Grow(1), s.Padding(widgets.Pad(widgets.SpaceXS, 0)), s.BorderWidth(0, 0, 0, 0))
 		ui.Toolbar(func() {
 			ui.Show(func() bool {
 				a.TrackConn(q.Conn)
@@ -67,7 +67,7 @@ func (q *Tab) toolbar() {
 					q.ToggleChat()
 				}
 			})
-		}).Label("View").Style(s.Padding(4, 8, 4, 4), widgets.FontSize(widgets.TextBody), s.NoShrink(true))
+		}).Label("View").Style(s.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceSM, widgets.SpaceXS, widgets.SpaceXS)), widgets.FontSize(widgets.TextBody), s.NoShrink(true))
 	})
 }
 
@@ -99,7 +99,7 @@ func (q *Tab) runTools() {
 		keymap.Version()
 		return keymap.Hint("Explain plan", keymap.Explain)
 	}).Children(func() {
-		ui.Row().Style(s.Gap(5)).Children(func() {
+		ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 			ui.Icon(widgets.IconCode).Style(s.FontSize(widgets.IconMedium))
 			ui.Text("Explain").Style(widgets.FontSize(widgets.TextBody))
 		})

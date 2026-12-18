@@ -177,7 +177,7 @@ func (f *connForm) onConnectSection(a *App, engine db.Engine) {
 			})
 			ui.Show(func() bool { _ = f.verSig().Get(); return f.runStatements }, func() {
 				fieldsUnder(func() {
-					ui.Column().Style(style.Gap(5)).Children(func() {
+					ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 						buf := ui.NewTextBuffer(o.Statements)
 						ui.Watch(buf.Edits, func(_, _ uint64) {
 							if v := buf.String(); o.Statements != v {
@@ -226,7 +226,7 @@ func (f *connForm) beforeFields(a *App) {
 	o := &f.cfg.OnConnect
 	fieldsUnder(func() {
 		sheetFieldFor("Command", "", func() {
-			ui.Row().Style(style.Gap(4)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 				f.kubectlLink(a)
 				f.teleportLink(a)
 			})

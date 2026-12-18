@@ -359,9 +359,9 @@ func (t *activityTab) View() {
 			return [2]string{}
 		}, func(msg [2]string) {
 			if msg[0] != "" {
-				ui.Text(msg[0]).Style(style.TextColor(style.Palette.Danger), style.Padding(12)).Selectable()
+				ui.Text(msg[0]).Style(style.TextColor(style.Palette.Danger), style.Padding(widgets.Pad(widgets.SpaceMD))).Selectable()
 			} else if msg[1] != "" {
-				ui.Text(msg[1]).Style(style.TextColor(widgets.MutedColor()), style.Padding(12)).Selectable()
+				ui.Text(msg[1]).Style(style.TextColor(widgets.MutedColor()), style.Padding(widgets.Pad(widgets.SpaceMD))).Selectable()
 			}
 		})
 		ui.DynamicOn(func() struct {
@@ -477,9 +477,9 @@ func (t *activityTab) metricsView() {
 
 // tilesView shows figures as tiles, a name above each.
 func tilesView(tiles [][2]string) {
-	ui.Row().Style(style.Padding(12), style.Gap(10), style.Wrap(true)).Children(func() {
+	ui.Row().Style(style.Padding(widgets.Pad(widgets.SpaceMD)), style.Gap(widgets.Space(widgets.SpaceMD)), style.Wrap(true)).Children(func() {
 		for _, tl := range tiles {
-			ui.Column().Style(style.Width(170), style.Padding(10, 12), style.Gap(4), style.Radius(widgets.RadiusLarge), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Label(tl[0]).Children(func() {
+			ui.Column().Style(style.Width(170), style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), style.Gap(widgets.Space(widgets.SpaceXS)), style.Radius(widgets.RadiusLarge), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Label(tl[0]).Children(func() {
 				ui.Text(tl[0]).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
 				ui.Text(tl[1]).Style(widgets.FontSize(widgets.TextHeading), style.FontWeight(style.Bold), style.SingleLine(true))
 			})
@@ -490,7 +490,7 @@ func tilesView(tiles [][2]string) {
 // redisMetrics shows the figures of INFO that say how the server is.
 func (t *activityTab) redisMetrics() {
 	if t.conn.Config.Redis.Mode == db.RedisCluster {
-		ui.Text("These are the figures, and the clients, of one node of the cluster.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(12, 12, 0, 12))
+		ui.Text("These are the figures, and the clients, of one node of the cluster.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(widgets.Pad(widgets.SpaceMD, widgets.SpaceMD, 0)))
 	}
 	tilesView([][2]string{
 		// As the connection identified it: Valkey's own, not the Redis it
@@ -512,7 +512,7 @@ func (t *activityTab) redisMetrics() {
 	}
 	sort.Strings(spaces)
 	if len(spaces) > 0 {
-		ui.Text(strings.Join(spaces, "\n")).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(0, 12, 8, 12))
+		ui.Text(strings.Join(spaces, "\n")).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(widgets.Pad(0, widgets.SpaceMD, widgets.SpaceSM)))
 	}
 }
 

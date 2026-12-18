@@ -131,7 +131,7 @@ func (q *Tab) maximizeResults() {
 // autocommitBar says that MySQL's autocommit is off with no transaction
 // open: nothing waits to be committed yet, so it offers nothing to end.
 func (q *Tab) autocommitBar() {
-	widgets.AppearBar(ui.Row().Key("autocommit-bar").Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(10), s.Background(s.Palette.Surface), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0))).Children(func() {
+	widgets.AppearBar(ui.Row().Key("autocommit-bar").Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(widgets.Space(widgets.SpaceMD)), s.Background(s.Palette.Surface), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0))).Children(func() {
 		ui.Icon(widgets.IconClock).Style(s.TextColor(widgets.MutedColor()), s.FontSize(widgets.IconMedium))
 		ui.Text("Autocommit is off: the next statement that reads or writes a table begins a transaction.").Style(s.Grow(1), s.Shrink(1))
 	})
@@ -182,8 +182,8 @@ func (q *Tab) resultsView(a Host) {
 	})
 	panel.Children(func() {
 		ui.Show(func() bool { return !q.stripMerged() }, func() {
-			ui.Row().Style(s.Padding(widgets.PadToolbarY, widgets.PadToolbarX), s.Gap(4), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
-				ui.Row().Style(s.Gap(2), s.Grow(1), s.Shrink(1), s.Overflow(s.ClipX)).Children(func() {
+			ui.Row().Style(s.Padding(widgets.PadToolbarY, widgets.PadToolbarX), s.Gap(widgets.Space(widgets.SpaceXS)), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+				ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceXXS)), s.Grow(1), s.Shrink(1), s.Overflow(s.ClipX)).Children(func() {
 					ui.Dynamic(func() {
 						q.trackResults()
 						results, idx := q.shownResults()
@@ -455,7 +455,7 @@ func (q *Tab) dockButtons() {
 // result (stripMerged).
 func (q *Tab) toolbarTabs() {
 	ui.Show(q.stripMerged, func() {
-		ui.Row().Style(s.Gap(2), s.NoShrink(true), s.Padding(0, 0, 0, 8), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceXXS)), s.NoShrink(true), s.PaddingStart(widgets.Space(widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
 			ui.Dynamic(func() {
 				q.trackResults()
 				results, idx := q.shownResults()
@@ -469,7 +469,7 @@ func (q *Tab) toolbarTabs() {
 // toolbarDock ends it with the dock's buttons.
 func (q *Tab) toolbarDock() {
 	ui.Show(q.stripMerged, func() {
-		ui.Row().Style(s.Gap(4), s.NoShrink(true), s.Padding(0, 8, 0, 0)).Children(func() {
+		ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceXS)), s.NoShrink(true), s.PaddingEnd(widgets.Space(widgets.SpaceSM))).Children(func() {
 			// Apart from the grid's own: these are the dock's.
 			ui.Divider().Style(s.Margin(0, 4, 0, 0))
 			q.dockButtons()

@@ -62,7 +62,7 @@ func (t *Tab) tablesView() {
 			}
 			widgets.ChosenRows(func() {
 				ui.List(items, func(it tableItem) int { return it.idx }, func(it tableItem, _ ui.ListRow) {
-					ui.Row().Style(style.Gap(6), style.Padding(3, 10), style.Align(style.Center)).Children(func() {
+					ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD)), style.Align(style.Center)).Children(func() {
 						ui.Icon(widgets.IconTable).Style(style.FontSize(widgets.IconSmall), style.TextColor(muted))
 						ui.Text(it.name).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody), style.SingleLine(true))
 					})
@@ -143,7 +143,7 @@ func (t *Tab) tablesView() {
 					return detailKey{rev: rev, table: idx}
 				}, func(k detailKey) {
 					if k.empty {
-						ui.Text("The model has no tables: New Table designs one.").Style(style.TextColor(muted), style.Padding(16))
+						ui.Text("The model has no tables: New Table designs one.").Style(style.TextColor(muted), style.Padding(widgets.Pad(widgets.SpaceLG)))
 						return
 					}
 					widgets.Bar("Table", func() {
@@ -246,10 +246,10 @@ func (t *Tab) confirmDropView() {
 			return
 		}
 		name := t.m.Tables[idx].Name
-		ui.Column().Style(style.Gap(12)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle("Drop " + name + " from the model?")
 			ui.Text("The model's file loses the table; no database changes.")
-			ui.Row().Style(style.Gap(8)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				ui.Spacer()
 				ui.Button("Cancel").OnClick(func() {
 					t.confirmDrop.Set(false)
@@ -280,19 +280,19 @@ func (t *Tab) confirmDropView() {
 func tableDetail(e db.Engine, tb db.TableDesign) {
 	muted := widgets.MutedColor()
 	heading := func(s string) {
-		ui.Text(s).Style(style.FontWeight(style.Bold), widgets.FontSize(widgets.TextBody), style.Padding(8, 0, 2, 0))
+		ui.Text(s).Style(style.FontWeight(style.Bold), widgets.FontSize(widgets.TextBody), style.Padding(widgets.Pad(widgets.SpaceSM, 0, widgets.SpaceXXS)))
 	}
 	mono := func(s string) ui.Element {
 		return ui.Text(s).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody))
 	}
 	pair := func(name, what string) {
-		ui.Row().Style(style.Gap(12)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			mono(name).Style(style.Width(200), style.SingleLine(true))
 			mono(what).Style(style.TextColor(muted), style.SingleLine(true), style.Shrink(1))
 		})
 	}
-	ui.Column().Style(style.Padding(12, 16), style.Gap(4)).Children(func() {
-		ui.Row().Style(style.Gap(8), style.Align(style.Baseline)).Children(func() {
+	ui.Column().Style(style.Padding(widgets.Pad(widgets.SpaceMD, widgets.SpaceLG)), style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Baseline)).Children(func() {
 			ui.Text(tb.Name).Style(style.FontWeight(style.Bold), widgets.FontSize(widgets.TextTitle), style.Font(widgets.MonoFont))
 			if tb.Schema != "" {
 				ui.Text("in "+tb.Schema).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(muted))
@@ -303,7 +303,7 @@ func tableDetail(e db.Engine, tb db.TableDesign) {
 		}
 		heading("Columns")
 		for _, col := range tb.Columns {
-			ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceMD)), style.Align(style.Center)).Children(func() {
 				name := mono(col.Name).Style(style.Width(200), style.SingleLine(true))
 				if col.PrimaryKey {
 					name.Style(style.FontWeight(style.Bold))
@@ -365,6 +365,6 @@ func tableDetail(e db.Engine, tb db.TableDesign) {
 		if ch, err := db.NewTableChange(db.DialectOf(e), tb); err == nil {
 			text = ch.Text()
 		}
-		ui.Text(text).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.Padding(8), style.Background(widgets.EditorBgColor()), style.Radius(widgets.RadiusSmall)).Selectable()
+		ui.Text(text).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.Padding(widgets.Pad(widgets.SpaceSM)), style.Background(widgets.EditorBgColor()), style.Radius(widgets.RadiusSmall)).Selectable()
 	})
 }

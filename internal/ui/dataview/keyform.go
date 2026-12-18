@@ -87,11 +87,11 @@ func (f *keyForm) inputs() []bool {
 
 func keyFormView(a Host, f *keyForm) {
 	widgets.Modal(f.open, widgets.DialogSmall, func() {
-		ui.Column().Style(s.Gap(10)).Children(func() {
+		ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle("Virtual Key of " + f.v.source.Table.Name)
 			ui.Text("Choose the columns whose values tell each row apart. The key is kept in "+project.File+" for the team; each change must still match exactly one row.").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 			ui.ScrollView().Style(s.MaxHeight(300)).Children(func() {
-				ui.Column().Style(s.Gap(4)).Children(func() {
+				ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 					for i, col := range f.v.columns {
 						ui.Checkbox(f.on[i], col.Name+"  "+col.Type)
 					}
@@ -100,7 +100,7 @@ func keyFormView(a Host, f *keyForm) {
 			ui.Show(func() bool { return f.err.Get() != "" }, func() {
 				widgets.FormError(f.err)
 			})
-			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Justify(s.End)).Children(func() {
 				ui.Button("Remove the Key").OnClick(func() {
 					if err := setVirtualKey(a, f.v, nil); err != nil {
 						f.err.Set(err.Error())

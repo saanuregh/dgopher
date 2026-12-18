@@ -254,8 +254,8 @@ func (r *Tab) countUnder(prefix string) int {
 func (r *Tab) keysView(a Host) {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		var tree *ui.TreeElement[treeNode, treeNode]
-		ui.Column().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(6), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
-			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+		ui.Column().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(widgets.Space(widgets.SpaceSM)), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
 				widgets.EnvBadgeForSafety(host.ConnConfig(a, r.conn))
 				search := widgets.SearchBox(r.patternIn, "Pattern, e.g. user:*", 0)
 				search.OnSubmit(func() {
@@ -311,7 +311,7 @@ func (r *Tab) keysView(a Host) {
 				}
 				return nil
 			}, func(n treeNode, _ ui.TreeRow) {
-				ui.Row().Style(s.Gap(6), s.Grow(1)).Children(func() {
+				ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Grow(1)).Children(func() {
 					sep := r.treeSep
 					if n.kind == nodeFolder {
 						parent := strings.TrimSuffix(n.path, sep)
@@ -364,7 +364,7 @@ func (r *Tab) keysView(a Host) {
 			r.askDelete(r.selected.Peek())
 		})
 		// How many keys show, of how many, with the way to read more.
-		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(6), s.Align(s.Center), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
+		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center), s.BorderColor(s.Palette.Border), s.BorderWidth(1, 0, 0, 0)).Children(func() {
 			done := func() bool { return r.scanDone.Get() && !r.scanning.Get() }
 			ui.Show(done, func() {
 				widgets.Appear(ui.Text("Scan complete").Key("scan-complete").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor())))

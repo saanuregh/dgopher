@@ -265,7 +265,7 @@ func (d *dbeaverImport) view(a *App) *ui.Signal[bool] {
 				ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 					ui.Form(func() {
 						ui.Field("DBeaver folder", func() {
-							ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+							ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 								ui.Select(d.dir, func() []string {
 									d.dirsVer.Get()
 									return d.dirs
@@ -302,7 +302,7 @@ func (d *dbeaverImport) view(a *App) *ui.Signal[bool] {
 						}
 						if len(d.entries) > 0 {
 							ui.ScrollView().Style(style.MaxHeight(360), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium)).Children(func() {
-								ui.Column().Style(style.Padding(4, 0)).Children(func() {
+								ui.Column().Style(style.Padding(widgets.Pad(widgets.SpaceXS, 0))).Children(func() {
 									dbeaverHeader()
 									for i := range d.entries {
 										a.dbeaverRow(d, i)
@@ -329,7 +329,7 @@ func (d *dbeaverImport) view(a *App) *ui.Signal[bool] {
 						})
 				})
 			})
-			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 				ui.Spacer()
 				ui.Button("Cancel").OnClick(func() {
 					d.open.Set(false)
@@ -359,7 +359,7 @@ func dbeaverHeader() {
 	label := func(s string, width float32) {
 		ui.Text(s).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Width(width))
 	}
-	ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Padding(3, 10)).Children(func() {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center), style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD))).Children(func() {
 		// The checkbox and the colour bar.
 		ui.Box().Style(style.Width(16))
 		ui.Box().Style(style.Width(4))
@@ -379,7 +379,7 @@ func (a *App) dbeaverRow(d *dbeaverImport, i int) {
 	if e.Skip == "" {
 		dup = a.dbeaverDuplicate(d, i)
 	}
-	ui.Row().Key("dbeaver-"+d.from[i]+"/"+e.ID).Style(style.Gap(8), style.Align(style.Center), style.Padding(3, 10)).Children(func() {
+	ui.Row().Key("dbeaver-"+d.from[i]+"/"+e.ID).Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center), style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD))).Children(func() {
 		ui.Checkbox(d.chosen[i], "").Label("Import " + e.Config.Name).
 			Disabled(func() bool { return e.Skip != "" || d.needsEnv(i) }).
 			Tooltip(func() string {

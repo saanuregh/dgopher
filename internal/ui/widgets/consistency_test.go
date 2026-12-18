@@ -111,8 +111,9 @@ func TestBarsUseNamedPaddings(t *testing.T) {
 	tree := parsedInternal(t)
 	got, details := checkBarPaddings(tree)
 	want := map[string]int{
-		"ui/chat/view.go":      1, // the chat's composer: more room under its buttons
-		"ui/query/messages.go": 1, // the Output's headline: flush with the log under it
+		"ui/chat/view.go":           1, // the chat's composer: more room under its buttons
+		"ui/dashboard/panelview.go": 1, // uses PadBarY/X when bordered; Pad(...) only in the unbordered branch
+		"ui/query/messages.go":      1, // the Output's headline: flush with the log under it
 	}
 	checkRatchet(t, "TestBarsUseNamedPaddings", got, want, details)
 }
@@ -121,6 +122,9 @@ func checkBarPaddings(tree *parsedTree) (map[string]int, map[string][]string) {
 	got := map[string]int{}
 	details := map[string][]string{}
 	for _, pf := range tree.files {
+		if strings.HasPrefix(pf.rel, "ui/widgets/") {
+			continue
+		}
 		ast.Inspect(pf.file, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
@@ -131,22 +135,36 @@ func checkBarPaddings(tree *parsedTree) (map[string]int, map[string][]string) {
 				return true
 			}
 			attrs := flattenStyleAttrs(pf, call.Args, false)
-			var hasBarBorder, hasNumPad bool
+			var hasBarBorder, hasUnnamedPad bool
 			for _, attr := range attrs {
 				if _, ok := isPkgCall(pf, attr, pkgStyle, "BorderWidth"); ok && isBarBorderWidth(attr.Args) {
 					hasBarBorder = true
 				}
-				if _, ok := isPkgCall(pf, attr, pkgStyle, "Padding"); ok && hasNonZeroNumericArg(attr.Args) {
-					hasNumPad = true
+				if _, ok := isPkgCall(pf, attr, pkgStyle, paddingStyleFns...); ok && isUnnamedBarPadding(pf, attr.Args) {
+					hasUnnamedPad = true
 				}
 			}
-			if hasBarBorder && hasNumPad {
-				recordViolation(got, details, tree.fset, pf.rel, call.Pos(), "bar with horizontal rule uses numeric style.Padding")
+			if hasBarBorder && hasUnnamedPad {
+				recordViolation(got, details, tree.fset, pf.rel, call.Pos(), "bar with horizontal rule uses ad-hoc style.Padding*; use widgets.PadToolbar*/PadBar*/PadSection*/PadStatus*")
 			}
 			return true
 		})
 	}
 	return got, details
+}
+
+func isUnnamedBarPadding(pf *parsedFile, args []ast.Expr) bool {
+	if hasNonZeroNumericArg(args) {
+		return true
+	}
+	for _, arg := range args {
+		if call, ok := arg.(*ast.CallExpr); ok {
+			if _, ok := isPkgCall(pf, call, pkgWidgets, "Pad", "Space"); ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func isBarBorderWidth(args []ast.Expr) bool {
@@ -396,6 +414,10 @@ func f() {
 		sty.Of(sty.BorderWidth(1, 0, 0, 0)),
 		sty.Dynamic(func() sty.Attr { return sty.Padding(6, 12) }),
 	)
+	ui.Row().Style(
+		sty.Padding(w.Pad(w.SpaceLG, w.SpaceXL)),
+		sty.BorderWidth(0, 0, 1, 0),
+	)
 	// Valid:
 	ui.Row().Style(
 		sty.Padding(w.PadToolbarY, w.PadToolbarX),
@@ -404,8 +426,8 @@ func f() {
 }
 `,
 		})
-		if got, details := checkBarPaddings(tree); got["app/bad.go"] != 2 {
-			t.Fatalf("BarPaddings got %d, want 2: %v", got["app/bad.go"], details["app/bad.go"])
+		if got, details := checkBarPaddings(tree); got["app/bad.go"] != 3 {
+			t.Fatalf("BarPaddings got %d, want 3: %v", got["app/bad.go"], details["app/bad.go"])
 		}
 	})
 

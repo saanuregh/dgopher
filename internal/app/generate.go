@@ -292,15 +292,15 @@ func (g *generateState) view(a *App) *ui.Signal[bool] {
 	ui.OnCleanup(stopTimer)
 
 	widgets.Modal(g.open, widgets.DialogMedium, func() {
-		ui.Column().Style(style.Gap(12)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle("Generate from " + g.title()).Style(style.SingleLine(true))
-			ui.Row().Style(style.Gap(12)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 				ui.Segmented(g.output, "SQL Script", "Documentation").Label("Output")
 				ui.Show(func() bool { return g.output.Get() == generateDocs }, func() {
 					ui.Segmented(g.format, "HTML", "Markdown").Label("Format")
 				})
 			})
-			ui.Row().Style(style.Gap(8)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				widgets.SearchBox(g.filter, "Filter objects", 0).Style(style.Grow(1))
 				whyRunning := func() string { return widgets.When(g.running.Get(), "The script is being written") }
 				widgets.OnClick(ui.Button("All"), whyRunning, func() {
@@ -315,16 +315,16 @@ func (g *generateState) view(a *App) *ui.Signal[bool] {
 				})
 			})
 			ui.ScrollView().Style(style.Height(320), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(widgets.RadiusMedium)).Children(func() {
-				ui.Column().Style(style.Padding(4)).Children(func() {
+				ui.Column().Style(style.Padding(widgets.Pad(widgets.SpaceXS))).Children(func() {
 					ui.For(g.shown, func(i int) int { return i }, func(i int) {
 						ch := &g.choices[i]
-						ui.Row().Key(fmt.Sprint("choice-", i)).Style(style.Padding(3, 6), style.Gap(8)).Children(func() {
+						ui.Row().Key(fmt.Sprint("choice-", i)).Style(style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceSM)), style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 							ui.Checkbox(ch.chosen, ch.label()).Disabled(g.running).Style(style.Grow(1), style.Shrink(1))
 							ui.Text(ch.kind()).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
 						})
 					})
 					ui.Show(func() bool { return !g.loading.Get() && len(g.shown()) == 0 }, func() {
-						ui.Text("No objects.").Style(style.TextColor(widgets.MutedColor()), style.Padding(12))
+						ui.Text("No objects.").Style(style.TextColor(widgets.MutedColor()), style.Padding(widgets.Pad(widgets.SpaceMD)))
 					})
 				})
 			})
@@ -340,7 +340,7 @@ func (g *generateState) view(a *App) *ui.Signal[bool] {
 					widgets.FormError(msg).Selectable()
 				}
 			})
-			ui.Row().Style(style.Gap(8)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				ui.Spacer()
 				ui.Button("Cancel").OnClick(func() {
 					if g.running.Peek() {

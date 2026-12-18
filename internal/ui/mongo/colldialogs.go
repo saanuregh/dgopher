@@ -98,7 +98,7 @@ func (t *CollectionTab) detailView() {
 				})
 			})
 			ui.Spacer()
-			ui.Row().Key("detail-mode").Style(style.Gap(1), style.Padding(1), style.Radius(widgets.RadiusMedium), style.Background(style.Palette.Surface)).Label("Show the document as").Children(func() {
+			ui.Row().Key("detail-mode").Style(style.Gap(widgets.Space(widgets.SpaceXXS)), style.Padding(widgets.Pad(widgets.SpaceXXS)), style.Radius(widgets.RadiusMedium), style.Background(style.Palette.Surface)).Label("Show the document as").Children(func() {
 				widgets.ToggleIconButtonTip(widgets.IconSchema, "Tree", "Tree: its fields, and what edited ones were", func() bool {
 					return !t.detailJSON.Get()
 				}).OnClick(func() {
@@ -126,7 +126,7 @@ func (t *CollectionTab) detailView() {
 			})
 		})
 		ui.Show(func() bool { return !t.detailJSON.Get() }, func() {
-			ui.ScrollView().Style(style.Grow(1), style.Width(style.Fill), style.Padding(6, 10)).Children(func() {
+			ui.ScrollView().Style(style.Grow(1), style.Width(style.Fill), style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD))).Children(func() {
 				ui.Dynamic(func() {
 					t.ver.Get()
 					place := t.detail.Get()
@@ -142,15 +142,15 @@ func (t *CollectionTab) detailView() {
 				})
 			})
 		}, func() {
-			ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Padding(6)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.Padding(widgets.Pad(widgets.SpaceSM))).Children(func() {
 				t.detailArea.View(t.detailText).Style(style.Grow(1), style.Width(style.Fill))
 			})
 			ui.DynamicOn(t.detailErr.Get, func(msg string) {
 				if msg != "" {
-					widgets.FormError(msg).Style(style.Padding(0, 10)).Selectable()
+					widgets.FormError(msg).Style(style.Padding(widgets.Pad(0, widgets.SpaceMD))).Selectable()
 				}
 			})
-			ui.Row().Style(style.Padding(widgets.PadStatusY, widgets.PadStatusX), style.Gap(8), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+			ui.Row().Style(style.Padding(widgets.PadStatusY, widgets.PadStatusX), style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 				ui.Show(func() bool { return why() != "" }, func() {
 					ui.Icon(widgets.IconLock).Style(style.TextColor(widgets.MutedColor()), style.FontSize(widgets.IconSmall))
 					ui.Text(func() string { return widgets.FirstLine(why()) }).
@@ -467,7 +467,7 @@ func (t *CollectionTab) dialogs() {
 					widgets.FormError(msg).Selectable()
 				}
 			})
-			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 				if f.had {
 					ui.Button("Remove Field").Tooltip("Remove " + f.key + " from the document").OnClick(func() {
 						t.keepField(true)
@@ -518,7 +518,7 @@ func (t *CollectionTab) dialogs() {
 		widgets.EnvModal(s.open, host.ConnConfig(t.a, t.conn), widgets.DialogLarge, func() {
 			widgets.DialogTitle("The statements Save runs")
 			s.area.View(s.text).Style(style.Height(240), style.Width(style.Fill))
-			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Justify(style.End)).Children(func() {
 				ui.Button("Copy").OnClick(func() {
 					t.a.WriteClipboard(s.text.Peek())
 				})

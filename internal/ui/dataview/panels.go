@@ -100,7 +100,7 @@ func (g *Grid) panelsView(a Host, src *Source) {
 		return s.Width(cmp.Or(a.Layout().GridPanelWidth.Get(), panelWidth))
 	}))
 	col.Children(func() {
-		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(4), s.NoShrink(true), s.Align(s.Center), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(widgets.Space(widgets.SpaceXS)), s.NoShrink(true), s.Align(s.Center), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
 			panelName := ui.NewSignal(panelNames[g.panel.Peek()])
 			ui.Watch(g.panel.Get, func(i, _ int) {
 				if i >= 0 && i < len(panelNames) {
@@ -206,10 +206,10 @@ func (g *Grid) panelEdge(a Host) {
 
 func (g *Grid) metadataPanel(src *Source) {
 	ui.ScrollView().Style(s.Grow(1)).Children(func() {
-		ui.Column().Style(s.Padding(8, 10), s.Gap(4)).Children(func() {
+		ui.Column().Style(s.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), s.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 			ui.DynamicOn(g.schemaVer.Get, func(_ uint64) {
 				for i, col := range src.Cols {
-					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
 						ui.Text(fmt.Sprint(i+1)).Style(widgets.FontSize(widgets.TextSmall), s.FontFeatures("tnum"), s.TextColor(widgets.MutedColor()), s.Width(24))
 						ui.Text(col.Name).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.Shrink(1))
 						ui.Text(col.Type).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
@@ -273,7 +273,7 @@ func (g *Grid) cachedGroups(src *Source) []groupRow {
 
 func (g *Grid) groupingPanel(a Host, src *Source) {
 	ui.Column().Style(s.Grow(1)).Children(func() {
-		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(6), s.Wrap(true), s.NoShrink(true), s.Align(s.Center), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Row().Style(s.Padding(widgets.PadBarY, widgets.PadBarX), s.Gap(widgets.Space(widgets.SpaceSM)), s.Wrap(true), s.NoShrink(true), s.Align(s.Center), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0)).Children(func() {
 			ui.Text("Group by").Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 			ui.DynamicOn(g.schemaVer.Get, func(_ uint64) {
 				for i, col := range src.Cols {
@@ -301,7 +301,7 @@ func (g *Grid) groupingPanel(a Host, src *Source) {
 				widgets.EmptyState(widgets.IconTable, "No grouping columns", "Choose the columns to group the rows by.", nil)
 				return
 			}
-			ui.Row().Style(s.Padding(4, 8), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceSM)), s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				label := "Counted in the rows read"
 				if g.groupServer {
 					label = "Counted on the server, over the whole table"
@@ -330,7 +330,7 @@ func (g *Grid) groupingPanel(a Host, src *Source) {
 			})
 			rows := g.cachedGroups(src)
 			if g.groupErr != "" {
-				widgets.FormError(g.groupErr).Style(s.Padding(8)).Selectable()
+				widgets.FormError(g.groupErr).Style(s.Padding(widgets.Pad(widgets.SpaceSM))).Selectable()
 			}
 			idxs := make([]int, len(rows))
 			for i := range idxs {
@@ -338,7 +338,7 @@ func (g *Grid) groupingPanel(a Host, src *Source) {
 			}
 			ui.List(idxs, func(i int) int { return i }, func(i int, _ ui.ListRow) {
 				gr := rows[i]
-				ui.Row().Style(s.Gap(8), s.Padding(2, 8), s.Align(s.Center)).Children(func() {
+				ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
 					ui.Text(func() string {
 						a.TrackSettings()
 						parts := make([]string, len(gr.vals))
@@ -398,7 +398,7 @@ func (g *Grid) referencesPanel(a Host, src *Source) {
 			return
 		}
 		if g.refsErr != "" {
-			widgets.FormError(g.refsErr).Style(s.Padding(8, 10)).Selectable()
+			widgets.FormError(g.refsErr).Style(s.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD))).Selectable()
 			return
 		}
 		if len(g.refsShown) == 0 {
@@ -406,11 +406,11 @@ func (g *Grid) referencesPanel(a Host, src *Source) {
 			return
 		}
 		ui.ScrollView().Style(s.Grow(1)).Children(func() {
-			ui.Column().Style(s.Padding(8, 10), s.Gap(12)).Children(func() {
+			ui.Column().Style(s.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 				for _, r := range g.refsShown {
 					ref := r
-					ui.Column().Style(s.Gap(4)).Children(func() {
-						ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
+						ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
 							widgets.SectionHeading(fmt.Sprintf("%s (%d rows)", ref.title, len(ref.rows)), widgets.HeadingSection).Style(s.Grow(1), s.Shrink(1))
 							ui.Link("Open", "").Style(widgets.FontSize(widgets.TextSmall)).OnClick(func() {
 								ref.open()

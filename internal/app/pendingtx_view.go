@@ -178,7 +178,7 @@ func (t *pendingTxTab) keyButton(key, label string, count func() int, keys strin
 	}
 	b := ui.Button("").Key(key).Label(full)
 	b.Children(func() {
-		ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 			ui.Text(label)
 			if count != nil {
 				ui.Text(func() string { return strconv.Itoa(count()) }).Style(style.Width(14), style.FontFeatures("tnum"))
@@ -203,7 +203,7 @@ func (t *pendingTxTab) header() {
 		}
 		ui.Text(s).Style(attrs...)
 	}
-	ui.Row().Style(style.Gap(8), style.Padding(3, 8, 3, 11), style.NoShrink(true), style.Background(func() style.Color {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceSM, widgets.SpaceXS, widgets.SpaceMD)), style.NoShrink(true), style.Background(func() style.Color {
 		return widgets.PaletteFor(c).GridHeader
 	})).Children(func() {
 		cell("Env", pendingEnvWidth, false)
@@ -228,7 +228,7 @@ func (t *pendingTxTab) row(r *pendingRow) {
 		return style.Palette.Text
 	}
 	row := ui.Row().Style(
-		style.Height(pendingRowHeight), style.Gap(8), style.Padding(0, 8, 0, 0), style.Align(style.Center),
+		style.Height(pendingRowHeight), style.Gap(widgets.Space(widgets.SpaceSM)), style.PaddingEnd(widgets.Space(widgets.SpaceSM)), style.Align(style.Center),
 		style.BorderWidth(1),
 		style.Dynamic(func() style.Attr {
 			t.chosenVer.Get()
@@ -374,7 +374,7 @@ func (t *pendingTxTab) statementsPane() {
 		cfg := &r.h.Connection().Config
 		d := db.LexDialect(cfg.Engine)
 		ui.Row().Style(
-			style.Gap(4), style.Padding(widgets.PadStatusY, widgets.PadStatusX), style.NoShrink(true),
+			style.Gap(widgets.Space(widgets.SpaceXS)), style.Padding(widgets.PadStatusY, widgets.PadStatusX), style.NoShrink(true),
 			style.Background(func() style.Color { return widgets.PaletteFor(c).GridHeader }),
 			style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0),
 		).Children(func() {
@@ -401,7 +401,7 @@ func (t *pendingTxTab) statementsPane() {
 			return len(ran) == 0 && earlier == 0
 		}, func() {
 			ui.Text("No statements kept: it began before this tab could see them, or in a way it does not log.").
-				Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(6, 8))
+				Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(widgets.Pad(widgets.SpaceSM)))
 			ui.Spacer()
 		}, func() {
 			items := func() []pendingStmtItem {
@@ -423,8 +423,10 @@ func (t *pendingTxTab) statementsPane() {
 			// A virtual list: only the lines in view are drawn, of thousands.
 			ui.List(items, func(it pendingStmtItem) int { return it.key }, func(it pendingStmtItem, _ ui.ListRow) {
 				if it.key < 0 {
+					// Align under the statement SQL column past the index and time columns.
+					earlierIndent := widgets.Space(widgets.SpaceSM)*3 + 30 + 62
 					ui.Textf("+%s earlier", settings.GroupDigits(strconv.Itoa(it.earlier))).
-						Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(2, 8, 2, 112))
+						Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceSM)), style.PaddingStart(earlierIndent))
 					return
 				}
 				statementLine(it.stmt, it.num, d)
@@ -441,7 +443,7 @@ func statementLine(s connection.TxStatement, n int, d sqltext.Dialect) {
 		base := []style.Attr{style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.SingleLine(true)}
 		return ui.Text(txt).Style(append(base, attrs...)...)
 	}
-	ui.Row().Style(style.Gap(8), style.Padding(1, 8), style.Align(style.Center)).Children(func() {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 		num := ""
 		if !s.Control {
 			num = strconv.Itoa(n)
@@ -454,7 +456,7 @@ func statementLine(s connection.TxStatement, n int, d sqltext.Dialect) {
 			widgets.SQLLine(s.SQL, d, 400).Style(widgets.FontSize(widgets.TextSmall), style.SingleLine(true), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Tooltip(s.SQL)
 		}
 		if s.Tab != "" {
-			ui.Text(s.Tab).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.Padding(0, 4), style.Radius(widgets.RadiusSmall), style.BorderWidth(1), style.BorderColor(style.Palette.
+			ui.Text(s.Tab).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()), style.Padding(widgets.Pad(0, widgets.SpaceXS)), style.Radius(widgets.RadiusSmall), style.BorderWidth(1), style.BorderColor(style.Palette.
 				Border), style.SingleLine(true), style.NoShrink(true)).Tooltip("Ran in " + s.Tab + ", inside this transaction")
 		}
 		rowAttrs := []style.Attr{style.Width(110), style.Shrink(0), style.TextAlign(style.End)}
@@ -477,7 +479,7 @@ func statementLine(s connection.TxStatement, n int, d sqltext.Dialect) {
 }
 
 func (t *pendingTxTab) statusLine() {
-	ui.Row().Style(style.Gap(8), style.Padding(widgets.PadStatusY, widgets.PadStatusX), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Padding(widgets.PadStatusY, widgets.PadStatusX), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
 		ui.Text(func() string {
 			t.rowsVer.Get()
 			t.tickVer.Get()
@@ -552,13 +554,13 @@ func (t *pendingTxTab) askView(ask *pendingCommitAsk, root ui.Element) {
 		}
 	}
 	widgets.EnvModal(ask.open, bandCfg, widgets.DialogSmall, func() {
-		ui.Column().Style(style.Gap(12)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle(title)
-			ui.Column().Style(style.Gap(4)).Children(func() {
+			ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 				for _, r := range ask.rows {
 					r := r
 					cfg := &r.h.Connection().Config
-					ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+					ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 						ui.Row().Style(style.Width(pendingEnvWidth), style.NoShrink(true)).Children(func() { envShort(cfg, nil) })
 						ui.Text(func() string {
 							_, changed := r.counts()
@@ -568,13 +570,13 @@ func (t *pendingTxTab) askView(ask *pendingCommitAsk, root ui.Element) {
 				}
 			})
 			ui.Text("A commit cannot be undone.").Style(style.TextColor(widgets.MutedColor()))
-			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Justify(style.End)).Children(func() {
 				ui.Button("Cancel").AutoFocus().OnClick(func() {
 					ask.open.Set(false)
 				})
 				commit := ui.Button("").Key("ask-commit").Label(fmt.Sprintf("Commit %d", n))
 				commit.Children(func() {
-					ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+					ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 						ui.Textf("Commit %d", n)
 						ui.Text(keymap.FirstFn(keymap.ConfirmDialog)).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
 					})

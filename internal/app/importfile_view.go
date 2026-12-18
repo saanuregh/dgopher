@@ -26,7 +26,7 @@ func (x *importState) view(a *App) *ui.Signal[bool] {
 			}
 			widgets.DialogTitle(title)
 			format, _ := fileimport.FormatOf(x.path)
-			ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				ui.Badge(format.Label())
 				ui.Text(importSource(x.path)).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Shrink(1)).TruncateStart()
 			})
@@ -34,7 +34,7 @@ func (x *importState) view(a *App) *ui.Signal[bool] {
 			if x.obj == nil {
 				ui.Form(func() {
 					ui.Field("New table", func() {
-						ui.Row().Style(s.Gap(6)).Children(func() {
+						ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 							if x.schema != "" {
 								ui.Text(x.schema+".").Style(s.Font(widgets.MonoFont), s.TextColor(widgets.MutedColor()))
 							}
@@ -50,7 +50,7 @@ func (x *importState) view(a *App) *ui.Signal[bool] {
 				return x.fileVer.Get() + 1
 			}, func(state uint64) {
 				if state == 0 {
-					ui.Row().Style(s.Gap(8)).Children(func() {
+					ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 						ui.Text("Reading the file…").Style(s.TextColor(widgets.MutedColor()))
 					})
 					return
@@ -122,10 +122,10 @@ func (a *App) importOptions(x *importState, format fileimport.Format) {
 			a.readImportFile(x)
 		}
 	}
-	ui.Row().Style(s.Gap(14), s.Wrap(true)).Children(func() {
+	ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceLG)), s.Wrap(true)).Children(func() {
 		switch format {
 		case fileimport.CSV:
-			ui.Row().Style(s.Gap(6)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				ui.Text("Delimiter")
 				ui.Select(x.delimiter, delimiterChoices).Label("Delimiter").OnChange(func() {
 					x.opt.Delimiter = []rune(strings.Replace(x.delimiter.Peek(), "Tab", "\t", 1))[0]
@@ -135,7 +135,7 @@ func (a *App) importOptions(x *importState, format fileimport.Format) {
 		case fileimport.Excel:
 			ui.DynamicOn(x.fileVer.Get, func(uint64) {
 				if x.file != nil && len(x.file.Sheets) > 1 {
-					ui.Row().Style(s.Gap(6)).Children(func() {
+					ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 						ui.Text("Sheet")
 						ui.Select(x.sheet, x.file.Sheets).Label("Sheet").OnChange(func() {
 							x.opt.Sheet = x.sheet.Peek()
@@ -145,7 +145,7 @@ func (a *App) importOptions(x *importState, format fileimport.Format) {
 				}
 			})
 		case fileimport.XML:
-			ui.Row().Style(s.Gap(6)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				ui.Text("Rows are the elements")
 				ui.TextInput(x.xmlRows).OnSubmit(func() {
 					x.opt.Rows = x.xmlRows.Peek()
@@ -185,9 +185,9 @@ func (x *importState) importColumns() {
 	}
 	ui.Text(what).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()))
 	ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill)).Children(func() {
-		ui.Row().Style(s.Gap(10), s.Align(s.Start), s.Padding(0, 0, 6, 0)).Children(func() {
+		ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceMD)), s.Align(s.Start), s.PaddingBottom(widgets.Space(widgets.SpaceSM))).Children(func() {
 			for i, fc := range x.file.Columns {
-				ui.Column().Style(s.Width(170), s.Gap(4)).Children(func() {
+				ui.Column().Style(s.Width(170), s.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 					ui.Text(fc.Name).Style(s.FontWeight(s.Bold), s.SingleLine(true)).TooltipTruncated()
 					ui.Text(fc.Type).Style(widgets.FontSize(widgets.TextSmall), s.TextColor(widgets.MutedColor()), s.SingleLine(true))
 					switch {
@@ -227,7 +227,7 @@ func (x *importState) importColumns() {
 		}, func(sql string) {
 			if sql != "" {
 				ui.ScrollView().Style(s.MaxHeight(160), s.Shrink(1), s.MinHeight(0), s.Radius(widgets.RadiusMedium), s.Background(widgets.HoverColor())).Children(func() {
-					ui.Text(sql).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.Padding(8, 10)).Selectable()
+					ui.Text(sql).Style(s.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), s.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD))).Selectable()
 				})
 			}
 		})

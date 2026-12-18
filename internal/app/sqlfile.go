@@ -193,11 +193,11 @@ func (x *sqlFileRun) view(a *App) *ui.Signal[bool] {
 	ui.OnCleanup(stop)
 
 	widgets.EnvModal(x.open, &x.conn.Config, widgets.DialogMedium, func() {
-		ui.Column().Style(style.Gap(12)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 			widgets.DialogTitle("Run " + filepath.Base(x.path) + " on " + x.conn.Config.Name)
 			ui.Text(x.path).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true)).TruncateStart()
 			ui.Show(x.reading, func() {
-				ui.Row().Style(style.Gap(8)).Children(func() {
+				ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 					ui.Text(func() string {
 						_ = x.tick.Get()
 						return "Reading the file: " + widgets.HumanBytes(x.progress.Load())
@@ -211,7 +211,7 @@ func (x *sqlFileRun) view(a *App) *ui.Signal[bool] {
 				})
 			})
 			ui.Show(func() bool { return x.running.Get() || x.finished.Get() }, func() {
-				ui.Row().Style(style.Gap(8)).Children(func() {
+				ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 					ui.Text(func() string {
 						_ = x.tick.Get()
 						_ = x.running.Get()
@@ -232,7 +232,7 @@ func (x *sqlFileRun) view(a *App) *ui.Signal[bool] {
 			ui.Show(func() bool { return x.err.Get() != "" }, func() {
 				widgets.FormError(x.err).Selectable()
 			})
-			ui.Row().Style(style.Gap(8)).Children(func() {
+			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 				ui.Spacer()
 				busy := func() bool { return x.running.Get() || x.reading.Get() }
 				widgets.DismissButton(busy, x.finished, func() {
@@ -291,7 +291,7 @@ func (x *sqlFileRun) sqlFileSummary() {
 	parts := lists.Map(verbs, func(v string) string { return fmt.Sprintf("%d %s", x.Verbs[v], v) })
 	ui.Textf("%s in %s: %s.", widgets.Count(x.Statements, "statement"), widgets.HumanBytes(x.size), strings.Join(parts, ", ")).Style(widgets.FontSize(widgets.TextBody))
 	if len(x.Dangerous) > 0 {
-		ui.Column().Style(style.Gap(2), style.Padding(8, 10), style.Radius(widgets.RadiusMedium), style.Background(widgets.TintNotice(style.Palette.Danger))).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXXS)), style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), style.Radius(widgets.RadiusMedium), style.Background(widgets.TintNotice(style.Palette.Danger))).Children(func() {
 			ui.Text("It destroys data:").Style(style.FontWeight(style.Bold), widgets.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Danger))
 			for _, d := range x.dangerousLines {
 				ui.Text(d).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextMeta), style.SingleLine(true))
@@ -301,7 +301,7 @@ func (x *sqlFileRun) sqlFileSummary() {
 			}
 		})
 	}
-	ui.Column().Style(style.Gap(6)).Children(func() {
+	ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 		stopCb := ui.Checkbox(x.stopOnError, "Stop at the first error").Disabled(func() bool {
 			return x.running.Get() || x.finished.Get()
 		}).OnChange(func() {

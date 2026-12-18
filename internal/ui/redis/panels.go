@@ -251,7 +251,7 @@ func (r *Tab) monitorView() {
 	m := &r.monitor
 	m.ensure()
 	ui.Column().Style(style.Grow(1)).Children(func() {
-		ui.Row().Style(style.Padding(6, 10), style.Gap(10), style.Align(style.Center)).Children(func() {
+		ui.Row().Style(style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), style.Gap(widgets.Space(widgets.SpaceMD)), style.Align(style.Center)).Children(func() {
 			widgets.SearchBox(m.filter, "Filter commands", 260)
 			ui.Checkbox(m.allDBs, "Every database")
 		})
@@ -277,7 +277,7 @@ func (r *Tab) monitorView() {
 				return out
 			}
 			ui.List(shown, func(l monitorItem) uint64 { return l.id }, func(l monitorItem, _ ui.ListRow) {
-				ui.Row().Style(style.Padding(1, 12), style.Gap(10)).Children(func() {
+				ui.Row().Style(style.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceMD)), style.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 					widgets.EventTime(l.At)
 					ui.Text(func() string {
 						if m.allDBs.Get() {

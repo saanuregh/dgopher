@@ -370,7 +370,7 @@ func (t *CompareTab) View() {
 				if line.side == 2 {
 					values = d.b
 				}
-				box := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Justify(style.Center), style.Padding(0, 2))
+				box := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Justify(style.Center), style.Padding(widgets.Pad(0, widgets.SpaceXXS)))
 				box.Draw(func(p *ui.Painter, r ui.Rect) {
 					pal := widgets.PaletteIn(p)
 					var fill, bar style.Color

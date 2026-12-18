@@ -15,7 +15,7 @@ import (
 
 // panelSQLEditor draws the inline query and connection editor for a panel.
 func (t *Tab) panelSQLEditor(s *panelState) {
-	ui.Column().Style(style.Height(196), style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(6), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+	ui.Column().Style(style.Height(196), style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(widgets.Space(widgets.SpaceSM)), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 		chosen := t.whereView(s)
 		area := &s.sqlArea
 		area.Label, area.Language, area.FontSize = "Panel query", editor.LanguageSQL, 0
@@ -39,7 +39,7 @@ func (t *Tab) panelSQLEditor(s *panelState) {
 		ui.Watch(chosen, func(cn, _ *connection.Conn) {
 			setDialect(cn, true)
 		})
-		ui.Row().Style(style.Gap(6)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			ui.Spacer()
 			ui.Button("Cancel").OnClick(func() {
 				if p := t.panelOf(s); p != nil {
@@ -116,7 +116,7 @@ func (t *Tab) whereView(s *panelState) func() *connection.Conn {
 			}
 		}
 	})
-	ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 		ui.Text("Runs on").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 		ui.Select(labelSig, func() []string {
 			conns := sqlConns()

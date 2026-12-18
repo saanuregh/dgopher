@@ -20,9 +20,9 @@ func cardHover(panel ui.Element, h *code.HoverCard) {
 	}))
 	widgets.CardScroll().Children(func() {
 		if diags := h.Diagnostics(); len(diags) > 0 {
-			ui.Column().Style(s.Gap(6), s.Padding(10, 12)).Children(func() {
+			ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD))).Children(func() {
 				for _, d := range diags {
-					ui.Row().Style(s.Gap(8)).Children(func() {
+					ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 						ui.Box().Style(s.Width(3), s.Radius(widgets.RadiusRound), s.Background(ct.SeverityColor(d.Severity)), s.AlignSelf(s.Stretch))
 						ui.Text(d.Message).Style(s.Shrink(1)).Selectable()
 					})
@@ -30,7 +30,7 @@ func cardHover(panel ui.Element, h *code.HoverCard) {
 			})
 		}
 		if text := h.Text(); text != "" {
-			ui.Text(text).Style(s.Font(h.Font().Family), s.FontSize(h.Font().Size), s.Padding(10, 12)).Selectable()
+			ui.Text(text).Style(s.Font(h.Font().Family), s.FontSize(h.Font().Size), s.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD))).Selectable()
 		}
 		h.Content()
 	})

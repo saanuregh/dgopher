@@ -116,7 +116,7 @@ func hintNote(text string) {
 
 // warnNote is a warning under a field, with its mark.
 func warnNote(text string) {
-	ui.Row().Style(style.Gap(5), style.Align(style.Start)).Children(func() {
+	ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceXS)), style.Align(style.Start)).Children(func() {
 		ui.Icon(widgets.IconAlert).Style(style.FontSize(widgets.IconSmall), style.TextColor(style.Palette.Warning), style.Margin(2, 0, 0, 0))
 		ui.Text(text).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(style.Palette.Warning), style.Grow(1), style.Shrink(1)).Selectable()
 	})
@@ -156,7 +156,7 @@ func (s *storageSheet) storageFields(narrowFn func() bool) {
 				})
 			}))
 	})
-	ui.Column().Style(style.Gap(4)).Children(func() {
+	ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 		ui.Field("Scope", func() {
 			ui.TextInput(bindValue(&s.bind, &s.cred.Scope, nil)).Placeholder(scopeHolder).Style(style.Font(widgets.MonoFont)).Label("Scope")
 		})
@@ -168,7 +168,7 @@ func (s *storageSheet) storageFields(narrowFn func() bool) {
 			}
 		})
 	})
-	ui.Column().Style(style.Gap(4)).Children(func() {
+	ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 		ui.Field("Environment", func() { environmentChoice(s.shared, false, "") })
 		ui.Show(func() bool {
 			_ = s.verSig().Get()
@@ -199,7 +199,7 @@ func (a *App) storageService(s *storageSheet, cred cloudstorage.Credential, narr
 			span(7, func() { s.regionField(true) }),
 			span(5, func() {
 				ui.Field("HTTPS", func() {
-					ui.Row().Style(style.Gap(8), style.Align(style.Center), style.MinHeight(30)).Children(func() {
+					ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center), style.MinHeight(30)).Children(func() {
 						httpsSig := bindValue(&s.bind, &s.https, nil)
 						ui.Switch(httpsSig, "").Label("HTTPS")
 						ui.Text(func() string {
@@ -220,7 +220,7 @@ func (a *App) storageService(s *storageSheet, cred cloudstorage.Credential, narr
 			}
 		})
 	case cloudstorage.R2:
-		ui.Column().Style(style.Gap(4)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 			ui.Field("Account ID", func() {
 				ui.TextInput(bindValue(&s.bind, &s.cred.Account, nil)).Placeholder("Cloudflare account ID").Style(style.Font(widgets.MonoFont)).Label("Account ID")
 			})
@@ -249,7 +249,7 @@ func (a *App) storageSignIn(s *storageSheet, cred cloudstorage.Credential, narro
 	sectionHeading("Sign in", nil)
 	switch cred.Kind {
 	case cloudstorage.S3:
-		ui.Column().Style(style.Gap(4)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 			ui.Segmented(bindValue(&s.bind, &s.s3, nil), "AWS chain", "Access keys").Label("Sign in")
 			if cred.SignIn == cloudstorage.AWSChain {
 				hintNote("Profile, environment, SSO or instance role, in the AWS CLI's order. No key is kept.")
@@ -272,7 +272,7 @@ func (a *App) storageSignIn(s *storageSheet, cred cloudstorage.Credential, narro
 	case cloudstorage.R2:
 		a.keyFields(s, cred, narrow, "Access key ID", "Secret access key")
 	case cloudstorage.Azure:
-		ui.Column().Style(style.Gap(4)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 			ui.Segmented(bindValue(&s.bind, &s.azure, nil), "Azure CLI", "Managed identity", "Connection string").Label("Sign in")
 			switch cred.SignIn {
 			case cloudstorage.AzureCLI:
@@ -313,7 +313,7 @@ func (a *App) keyFields(s *storageSheet, cred cloudstorage.Credential, narrow bo
 // an edit, it keeps the saved one; its notes say when the keychain has
 // none or could not be read.
 func (a *App) secretField(s *storageSheet, cred cloudstorage.Credential, label, what string) {
-	ui.Column().Style(style.Gap(4)).Children(func() {
+	ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 		ui.Field(label, func() {
 			placeholder := ""
 			if s.saved != "" {
@@ -335,7 +335,7 @@ func (a *App) secretField(s *storageSheet, cred cloudstorage.Credential, label, 
 // else how Test goes.
 func (a *App) storageStrip(s *storageSheet) {
 	message := func(title, detail, tip string) {
-		ui.Column().Style(style.Gap(2), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceXXS)), style.Grow(1), style.Shrink(1), style.MinWidth(0)).Children(func() {
 			ui.Text(title).Style(style.FontWeight(600))
 			if detail != "" {
 				d := ui.Text(detail).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor())).Selectable()

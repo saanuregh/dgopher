@@ -96,7 +96,7 @@ func (r *Tab) jsonView() {
 		json.Compact(&compact, []byte(r.editValue.Peek()))
 		r.write([]string{"JSON.SET", r.selected.Peek(), "$", compact.String()}, r.loadKey)
 	}
-	ui.Column().Style(style.Grow(1), style.Padding(10, 14), style.Gap(8)).Children(func() {
+	ui.Column().Style(style.Grow(1), style.Padding(widgets.Pad(widgets.SpaceMD, widgets.SpaceLG)), style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 		area := &r.jsonArea
 		area.Label, area.Language, area.ReadOnly = "Document", editor.LanguageJSON, !ui.Untrack(editable)
 		area.View(r.editValue, func(v string) {
@@ -110,7 +110,7 @@ func (r *Tab) jsonView() {
 			return r.a.KeysTo(r) && r.editDirty.Peek() && !r.conn.Config.ReadOnly && r.whole.Peek() && !r.truncated.Peek() && json.Valid([]byte(r.editValue.Peek()))
 		}, saveJSON)
 		prettyCache := watchPrettyJSON(r.editValue, editable)
-		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+		ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 			ui.Show(r.truncated, func() {
 				// A document longer than the editor shows is not saved from it.
 				ui.Text(func() string {
@@ -230,8 +230,8 @@ func (r *Tab) loadVector(element string) {
 func (r *Tab) vectorDetail(f db.Field) {
 	v := &r.vector
 	v.ensure()
-	ui.Row().Style(style.Height(220), style.Padding(widgets.PadSectionY, widgets.PadSectionX), style.Gap(12), style.Align(style.Stretch), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
-		ui.Column().Style(style.Grow(1), style.Gap(6)).Children(func() {
+	ui.Row().Style(style.Height(220), style.Padding(widgets.PadSectionY, widgets.PadSectionX), style.Gap(widgets.Space(widgets.SpaceMD)), style.Align(style.Stretch), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			ui.Text("Attributes of "+f.Name).Style(widgets.FontSize(widgets.TextSmall), style.FontWeight(style.Bold))
 			v.area.Label, v.area.Language, v.area.ReadOnly = "Element attributes", editor.LanguageJSON, r.conn.Config.ReadOnly
 			v.area.NoLineNumbers, v.area.NoFolding = true, true
@@ -245,7 +245,7 @@ func (r *Tab) vectorDetail(f db.Field) {
 					a := strings.TrimSpace(v.attrs.Get())
 					return a == "" || json.Valid([]byte(a))
 				}
-				ui.Row().Style(style.Gap(8)).Children(func() {
+				ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 					ui.Show(func() bool { return !valid() }, func() {
 						widgets.FormError("Not JSON.")
 					})
@@ -259,7 +259,7 @@ func (r *Tab) vectorDetail(f db.Field) {
 				})
 			})
 		})
-		ui.Column().Style(style.Width(320), style.Gap(6)).Children(func() {
+		ui.Column().Style(style.Width(320), style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			ui.Show(v.loading, func() {
 				ui.Column().Style(widgets.FlexFill, style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 					widgets.DelayedSpinner(v.loading, "Loading vector")
@@ -279,7 +279,7 @@ func (r *Tab) vectorDetail(f db.Field) {
 					ui.List(v.similar, func(s db.Field) string { return s.Name }, func(s db.Field, _ ui.ListRow) {
 						row := widgets.RowButton(s.Name, false)
 						row.Children(func() {
-							ui.Row().Style(style.Gap(8), style.Width(style.Fill)).Children(func() {
+							ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Width(style.Fill)).Children(func() {
 								ui.Text(s.Name).Style(style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextSmall), style.SingleLine(true), style.Grow(1), style.Shrink(1))
 								ui.Text(strconv.FormatFloat(s.Score, 'f', 3, 64)).Style(widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor()))
 							})

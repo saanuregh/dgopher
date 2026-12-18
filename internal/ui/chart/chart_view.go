@@ -58,7 +58,7 @@ func Controls(s *Chart, src *Source) {
 			kindLabel.Set(chartKinds[k])
 		}
 	})
-	ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(10), style.Wrap(true), style.NoShrink(true), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+	ui.Row().Style(style.Padding(widgets.PadBarY, widgets.PadBarX), style.Gap(widgets.Space(widgets.SpaceMD)), style.Wrap(true), style.NoShrink(true), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 		ui.Select(kindLabel, chartKinds).Label("Chart type").OnChange(func() {
 			if idx := slices.Index(chartKinds, kindLabel.Peek()); idx >= 0 {
 				s.kind.Set(idx)
@@ -139,9 +139,9 @@ func Plot(s *Chart, src *Source) {
 				return
 			}
 			if len(series) > 1 && kind != chartPie {
-				ui.Row().Style(style.Padding(6, 16, 0, 16), style.Gap(14), style.Wrap(true)).Children(func() {
+				ui.Row().Style(style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceLG, 0)), style.Gap(widgets.Space(widgets.SpaceLG)), style.Wrap(true)).Children(func() {
 					for j, col := range series {
-						ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+						ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 							ui.Box().Style(style.Width(10), style.Height(10), style.Radius(widgets.RadiusMicro), style.Background(seriesColorAttr(c, j)))
 							ui.Text(src.Cols[col].Name).Style(widgets.FontSize(widgets.TextSmall))
 						})
@@ -149,7 +149,7 @@ func Plot(s *Chart, src *Source) {
 				})
 			}
 			if len(src.Rows) > maxChartPoints {
-				ui.Textf("Charting the first %d rows.", maxChartPoints).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(4, 16))
+				ui.Textf("Charting the first %d rows.", maxChartPoints).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceLG)))
 			}
 			names := lists.Map(series, func(col int) string { return src.Cols[col].Name })
 			drawKind := kind
@@ -241,7 +241,7 @@ func pieView(c *ui.Context, s *Chart, src *Source, col int, pts []chartPoint) {
 		widgets.EmptyState(widgets.IconChart, "No positive values", "A pie needs positive values.", nil)
 		return
 	}
-	ui.Row().Style(style.Grow(1), style.Padding(16), style.Gap(24)).Children(func() {
+	ui.Row().Style(style.Grow(1), style.Padding(widgets.Pad(widgets.SpaceLG)), style.Gap(widgets.Space(widgets.SpaceXXL))).Children(func() {
 		var parts []string
 		for _, sl := range pieSlices {
 			parts = append(parts, fmt.Sprintf("%s %.0f%%", sl.label, 100*sl.share))
@@ -317,10 +317,10 @@ func pieView(c *ui.Context, s *Chart, src *Source, col int, pts []chartPoint) {
 				drawTooltipCard(p, r, ax, ay, []string{sl.label, val}, []style.Color{seriesColorFor(th.Dark, hover)})
 			}
 		})
-		ui.Column().Style(style.Gap(8)).Children(func() {
+		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {
 			ui.Text(src.Cols[col].Name).Style(style.FontWeight(style.Bold))
 			for i, sl := range pieSlices {
-				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 					ui.Box().Style(style.Width(10), style.Height(10), style.Radius(widgets.RadiusMicro), style.Background(seriesColorAttr(c, i)))
 					ui.Text(sl.label).Style(style.SingleLine(true), style.MaxWidth(200))
 					val := fmt.Sprintf("%.1f%%", sl.share*100)

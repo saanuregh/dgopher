@@ -97,7 +97,7 @@ func (a *App) sidebarFoot() {
 		// Its figure is a button of its own: a status line's chip without
 		// a border, an icon before its text, which no shared one is.
 		figure := ui.ButtonBase().Key("memory").Style(
-			s.Padding(1, 4),
+			s.Padding(widgets.Pad(widgets.SpaceXXS, widgets.SpaceXS)),
 			s.Radius(widgets.RadiusSmall),
 			s.Dynamic(func() s.Attr {
 				if m.shown.Get() {
@@ -110,7 +110,7 @@ func (a *App) sidebarFoot() {
 			return "Memory DGopher uses: " + memoryText(m.used) + "\nOf that, Go's: " + memoryText(m.inGo) + "\nClick for more"
 		})
 		figure.Children(func() {
-			ui.Row().Style(s.Gap(7), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
 				ui.Icon(widgets.IconChip).Style(s.FontSize(widgets.IconSmall), s.TextColor(widgets.MutedColor()))
 				ui.Text(func() string {
 					m.ver.Get()
@@ -133,19 +133,19 @@ func (a *App) memoryDetails() {
 	c := ui.Current()
 	m := &a.nav.memory
 	line := func(label, value string, indent float32) {
-		ui.Row().Style(s.Gap(12), s.Padding(0, 0, 0, indent)).Children(func() {
+		ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceMD)), s.Padding(0, 0, 0, indent)).Children(func() {
 			ui.Text(label).Style(s.TextColor(widgets.MutedColor()), s.SingleLine(true), s.Grow(1), s.Shrink(1))
 			ui.Text(value).Style(s.FontFeatures("tnum"), s.SingleLine(true))
 		})
 	}
-	ui.Column().Style(s.Width(290), s.Padding(12, 14), s.Gap(5), widgets.FontSize(widgets.TextSmall)).Label("Memory").Children(func() {
+	ui.Column().Style(s.Width(290), s.Padding(widgets.Pad(widgets.SpaceMD, widgets.SpaceLG)), s.Gap(widgets.Space(widgets.SpaceXS)), widgets.FontSize(widgets.TextSmall)).Label("Memory").Children(func() {
 		ui.Dynamic(func() {
 			m.ver.Get()
 			a.connsVer.Get()
 			for _, cn := range a.conns {
 				a.TrackConn(cn)
 			}
-			ui.Row().Style(s.Gap(12)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceMD))).Children(func() {
 				ui.Text("Memory").Style(s.FontWeight(s.Bold), s.Grow(1))
 				ui.Text(memoryText(m.used)).Style(s.FontWeight(s.Bold), s.FontFeatures("tnum"))
 			})

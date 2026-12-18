@@ -199,14 +199,14 @@ func (a *App) notificationKeys(panel ui.Element) {
 // notificationsList lists the notifications, newest first; clicking one
 // shows it whole.
 func (a *App) notificationsList() {
-	list := ui.Column().Style(s.Width(420), s.Gap(4))
+	list := ui.Column().Style(s.Width(420), s.Gap(widgets.Space(widgets.SpaceXS)))
 	if a.notes.byKey {
 		// Opened by its key, the list takes the focus, so that the arrows
 		// left by the focused view reach it.
 		list.Focusable().FocusRing(false).AutoFocus()
 	}
 	list.Children(func() {
-		ui.Row().Style(s.Align(s.Center), s.Padding(0, 0, 4, 8)).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Padding(widgets.Pad(0, 0, widgets.SpaceXS, widgets.SpaceSM))).Children(func() {
 			ui.Text("Notifications").Style(s.FontWeight(s.Bold))
 			ui.Spacer()
 			ui.Show(func() bool {
@@ -225,10 +225,10 @@ func (a *App) notificationsList() {
 			_ = a.notes.ver.Get()
 			return len(a.notes.list) == 0
 		}, func() {
-			ui.Text("No notifications").Style(s.TextColor(widgets.MutedColor()), s.Padding(8, 0))
+			ui.Text("No notifications").Style(s.TextColor(widgets.MutedColor()), s.Padding(widgets.Pad(widgets.SpaceSM, 0)))
 		}, func() {
 			ui.ScrollView().Style(s.MaxHeight(420)).Children(func() {
-				ui.Column().Style(s.Gap(2)).Children(func() {
+				ui.Column().Style(s.Gap(widgets.Space(widgets.SpaceXXS))).Children(func() {
 					ui.For(func() []notification {
 						_ = a.notes.ver.Get()
 						rev := slices.Clone(a.notes.list)
@@ -248,7 +248,7 @@ func (a *App) notificationRow(n notification) {
 	isHighlighted := func() bool { return a.notes.cursor.Get() == n.seq }
 	ui.Show(func() bool { return a.notes.open.Get() == n.seq }, func() {
 		card := ui.Column().Key(n.seq).Style(
-			s.Padding(8),
+			s.Padding(widgets.Pad(widgets.SpaceSM)),
 			s.Radius(widgets.RadiusMedium),
 			s.Background(widgets.HoverColor()),
 			s.Dynamic(func() s.Attr {
@@ -280,7 +280,7 @@ func (a *App) notificationRow(n notification) {
 			}
 		})
 		row.Children(func() {
-			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceSM)), s.Align(s.Center)).Children(func() {
 				ui.Text(n.at.Format("15:04:05")).Style(widgets.FontSize(widgets.TextMeta), s.TextColor(widgets.MutedColor()))
 				if n.isError {
 					ui.Icon(widgets.IconAlert).Style(s.FontSize(widgets.IconMedium), s.TextColor(s.Palette.Danger))
