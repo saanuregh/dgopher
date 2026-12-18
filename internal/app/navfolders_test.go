@@ -278,10 +278,12 @@ func TestConnectionFormFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.dialogSlots.connForm.Peek().project = other
+	f := a.dialogSlots.connForm.Peek()
+	f.project, f.projectSel = other, a.projectLabel(other)
+	f.bump()
 	tt.Frame()
-	if a.dialogSlots.connForm.Peek().cfg.Folder != "" {
-		t.Errorf("kept Prod in another project: %q", a.dialogSlots.connForm.Peek().cfg.Folder)
+	if f.cfg.Folder != "" {
+		t.Errorf("kept Prod in another project: %q", f.cfg.Folder)
 	}
 }
 

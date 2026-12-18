@@ -7,6 +7,7 @@ import (
 	"log"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"dgopher/internal/connection"
@@ -116,8 +117,12 @@ type App struct {
 	cancelLayoutSave    func()
 	cancelSettingsSave  func()
 
-	audit    auditRouting
-	draining sync.WaitGroup // removed projects finishing background teardown before closing
+	audit        auditRouting
+	draining     sync.WaitGroup // removed projects finishing background teardown before closing
+	shuttingDown atomic.Bool
+	storeOps     sync.WaitGroup // in-flight store opens and async closes finishing before shutdown returns
+	openMu       sync.Mutex
+	openStores   map[db.Store]struct{} // stores opened in background not yet taken onto cn.Store or closed
 
 	appKnownHosts  string
 	workspaceSaved time.Time

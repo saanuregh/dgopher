@@ -265,6 +265,7 @@ func wireSystemEvents(a *App, win *mygo.Window) {
 // open, then closes the connections, query watchers, project state files,
 // and UI state file.
 func (a *App) shutdown() {
+	a.shuttingDown.Store(true)
 	if a.cancelSettingsSave != nil {
 		a.cancelSettingsSave()
 		a.cancelSettingsSave = nil
@@ -308,12 +309,14 @@ func (a *App) shutdown() {
 	}
 	ends.Go(stopLiveCommands)
 	ends.Go(a.draining.Wait)
+	ends.Go(a.storeOps.Wait)
 	ended := make(chan struct{})
 	go func() { ends.Wait(); close(ended) }()
 	select {
 	case <-ended:
 	case <-time.After(quitCommandsWait):
 	}
+	a.closeUnclaimedOpens()
 	for len(results) > 0 {
 		r := <-results
 		a.commandsEnded(r.cfg, r.end, false)

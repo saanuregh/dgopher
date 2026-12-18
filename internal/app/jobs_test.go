@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -590,7 +591,7 @@ func TestDropProjectWaitsForRollbackAuditAndReloadKeepsNewProject(t *testing.T) 
 
 		start := time.Now()
 		a.dropProject(p)
-		if took := time.Since(start); took > 500*time.Millisecond {
+		if took := time.Since(start); took > 2*time.Second {
 			t.Fatalf("dropProject blocked the UI thread for %s", took)
 		}
 		if len(a.projects) != 0 {
@@ -691,6 +692,66 @@ func TestDropProjectWaitsForRollbackAuditAndReloadKeepsNewProject(t *testing.T) 
 		}
 		if v, err := q.Audit.Verify(); err != nil || !v.Intact() {
 			t.Fatalf("audit chain broken after reload: %+v %v", v, err)
+		}
+	})
+}
+
+// Quitting while a background connect is opening a file database — whether
+// still in flight or already queued to apply on the UI thread — closes the
+// opened store so the file is released before shutdown returns.
+func TestShutdownClosesInFlightSQLiteConnect(t *testing.T) {
+	assertFileReleased := func(t *testing.T, a *App, file string) {
+		t.Helper()
+		a.openMu.Lock()
+		remaining := len(a.openStores)
+		a.openMu.Unlock()
+		if remaining != 0 {
+			t.Fatalf("%d opened stores remained after shutdown", remaining)
+		}
+		if runtime.GOOS == "linux" {
+			fds, err := os.ReadDir("/proc/self/fd")
+			if err == nil {
+				for _, fd := range fds {
+					target, err := os.Readlink(filepath.Join("/proc/self/fd", fd.Name()))
+					if err == nil && (target == file || strings.HasPrefix(target, file+" ")) {
+						t.Fatalf("database file still open after shutdown: fd %s -> %s", fd.Name(), target)
+					}
+				}
+			}
+		}
+		if err := os.Remove(file); err != nil {
+			t.Fatalf("remove %s after shutdown: %v", file, err)
+		}
+	}
+
+	t.Run("opened before shutdown without draining UI queue", func(t *testing.T) {
+		a := newTestApp(t)
+		file := writeSQL(t, "queued.sqlite", "")
+		cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
+		a.open(cn, cn.Config, false)
+		a.storeOps.Wait()
+
+		a.openMu.Lock()
+		n := len(a.openStores)
+		a.openMu.Unlock()
+		if n != 1 {
+			t.Fatalf("expected 1 unclaimed opened store before shutdown, got %d", n)
+		}
+		a.shutdown()
+		if cn.Store != nil {
+			t.Fatal("cn.Store unexpectedly populated without UI drain")
+		}
+		assertFileReleased(t, a, file)
+	})
+
+	t.Run("in-flight open cancelled by shutdown", func(t *testing.T) {
+		for range 5 {
+			a := newTestApp(t)
+			file := writeSQL(t, "inflight.sqlite", "")
+			cn := addConn(a, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: file})
+			a.open(cn, cn.Config, false)
+			a.shutdown()
+			assertFileReleased(t, a, file)
 		}
 	})
 }

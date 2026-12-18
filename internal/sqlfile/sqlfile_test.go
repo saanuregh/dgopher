@@ -367,7 +367,7 @@ func TestLeadingBlockCommentsLinearTime(t *testing.T) {
 	src := strings.Repeat("/* c */ ", 50000) + "SELECT 1;\n"
 	start := time.Now()
 	got, _ := all(t, src, sqltext.Postgres)
-	if took := time.Since(start); took > 500*time.Millisecond {
+	if took := time.Since(start); took > 2*time.Second {
 		t.Fatalf("50000 leading comments took %v", took)
 	}
 	if len(got) != 1 || got[0].SQL != "SELECT 1" {

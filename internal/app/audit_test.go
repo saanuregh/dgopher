@@ -67,6 +67,10 @@ func TestAuditTrail(t *testing.T) {
 	a.clearAlerts()
 	cn.Config = ro
 
+	testutil.WaitFor(t, tt, "catalog reads to finish", func() bool { return len(cn.Loading) == 0 })
+	tt.Frame()
+	testutil.WaitFor(t, tt, "catalog reads settled", func() bool { return len(cn.Loading) == 0 })
+
 	events := auditEvents(t, a)
 	kinds := map[string]int{}
 	for _, e := range events {

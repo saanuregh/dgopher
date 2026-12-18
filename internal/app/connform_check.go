@@ -326,6 +326,9 @@ func (f *connForm) testHostKey(a *App, cfg db.Config, hk *sshtunnel.HostKeyError
 // what the server is when it is another engine than the form's. It notes
 // each stage of the route as it starts; stopTest ends it.
 func (f *connForm) runTest(a *App, cfg db.Config) {
+	if a.shuttingDown.Load() {
+		return
+	}
 	run := f.testRun + 1
 	f.connFormTest = connFormTest{
 		testing:     true,
@@ -380,11 +383,13 @@ func (f *connForm) runTest(a *App, cfg db.Config) {
 	// The command the test started, which the reset stops when the test
 	// stops on a panic.
 	var proc *connectcmd.Process
+	a.storeOps.Add(1)
 	host.BackgroundResetOnPanic(a, func() {
 		f.testing = false
 		f.bump()
 		a.endInBackground(ending, cfg, proc, false)
 	}, func() func() {
+		defer a.storeOps.Done()
 		defer cancel()
 		// As a connect, it asks for the extensions it needs first; the
 		// test runs again once they are there.
@@ -422,10 +427,12 @@ func (f *connForm) runTest(a *App, cfg db.Config) {
 			var store db.Store
 			if store, err = db.OpenStore(ctx, cfg, known); err == nil {
 				opened = true
-				server = identifyStore(ctx, store)
-				version = cfg.Engine.Label() + " " + server.shownVersion(cfg.Engine, store.ServerVersion(ctx))
-				tlsState = store.TLSState()
-				store.Close()
+				func() {
+					defer store.Close()
+					server = identifyStore(ctx, store)
+					version = cfg.Engine.Label() + " " + server.shownVersion(cfg.Engine, store.ServerVersion(ctx))
+					tlsState = store.TLSState()
+				}()
 			}
 		}
 		ended := time.Now()

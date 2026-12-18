@@ -604,3 +604,72 @@ func TestArchiveExpiryGuards(t *testing.T) {
 		}
 	})
 }
+
+func TestRecordRetriesSQLiteBusyPastBusyTimeout(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	d1, d2 := openState(t, dir), openState(t, dir)
+	if _, err := d2.SQL().Exec("PRAGMA busy_timeout = 50"); err != nil {
+		t.Fatal(err)
+	}
+	l2 := openLogWith(t, d2)
+
+	tx, err := d1.SQL().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		time.Sleep(150 * time.Millisecond)
+		_ = tx.Rollback()
+	}()
+
+	seq, err := l2.Record(audit.Event{Kind: audit.KindStatement, Statement: "SELECT 1"})
+	<-done
+	if err != nil {
+		t.Fatalf("Record failed under transient SQLITE_BUSY: %v", err)
+	}
+	if seq != 1 {
+		t.Fatalf("seq = %d, want 1", seq)
+	}
+}
+
+func TestCloseInterruptsSQLiteBusyRetry(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	d1, d2 := openState(t, dir), openState(t, dir)
+	if _, err := d2.SQL().Exec("PRAGMA busy_timeout = 50"); err != nil {
+		t.Fatal(err)
+	}
+	l2 := openLogWith(t, d2)
+
+	tx, err := d1.SQL().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+
+	recErr := make(chan error, 1)
+	go func() {
+		_, err := l2.Record(audit.Event{Kind: audit.KindStatement, Statement: "SELECT 1"})
+		recErr <- err
+	}()
+
+	time.Sleep(100 * time.Millisecond)
+	start := time.Now()
+	if err := l2.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("Close waited %v instead of interrupting busy retry", took)
+	}
+	select {
+	case err := <-recErr:
+		if err == nil {
+			t.Fatal("Record succeeded while another connection held BEGIN IMMEDIATE")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Record did not stop after Close")
+	}
+}

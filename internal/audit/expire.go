@@ -300,7 +300,7 @@ func (l *Log) commitPruneArchive(ctx context.Context, a archiveFile, seg segChec
 	l.write.Lock()
 	defer l.write.Unlock()
 
-	tx, err := l.db.Begin()
+	tx, err := l.beginWriteTx(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -444,7 +444,7 @@ func (l *Log) expireLive(ctx context.Context, days int, cutoff time.Time) (bool,
 	l.write.Lock()
 	defer l.write.Unlock()
 
-	tx, err := l.db.Begin()
+	tx, err := l.beginWriteTx(ctx)
 	if err != nil {
 		return false, err
 	}
