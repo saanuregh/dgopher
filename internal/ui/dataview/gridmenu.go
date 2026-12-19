@@ -303,12 +303,14 @@ func (g *Grid) fitWidthFor(c *ui.Context, a Host, src *Source, col int) float32 
 }
 
 func (g *Grid) setWidth(col int, w float32) {
+	id := colID(col)
+	g.markUserResized(id)
 	lay := g.colLayout.Peek()
 	widths := maps.Clone(lay.Widths)
 	if widths == nil {
 		widths = map[string]float32{}
 	}
-	widths[colID(col)] = w
+	widths[id] = w
 	lay.Widths = widths
 	g.colLayout.Set(lay)
 }
@@ -335,7 +337,9 @@ func (g *Grid) fitToScreenFor(c *ui.Context, a Host, src *Source) {
 		next = map[string]float32{}
 	}
 	for _, i := range cols {
-		next[colID(i)] = max(40, widths[i]*room/want)
+		id := colID(i)
+		g.markUserResized(id)
+		next[id] = max(40, widths[i]*room/want)
 	}
 	lay.Widths = next
 	g.colLayout.Set(lay)

@@ -278,6 +278,13 @@ func (g *Grid) rowNumberWidth(c *ui.Context, a Host, src *Source) float32 {
 	return float32(math.Ceil(float64(float32(digits)*headerFont*0.7 + 20)))
 }
 
+func (g *Grid) markUserResized(id string) {
+	if g.userResized == nil {
+		g.userResized = map[string]bool{}
+	}
+	g.userResized[id] = true
+}
+
 // recordUserResizes marks any column whose layout width differs from the last
 // auto-measured width so live font/format width updates preserve user drags.
 func (g *Grid) recordUserResizes(lay ui.TableLayout) {
@@ -289,10 +296,7 @@ func (g *Grid) recordUserResizes(lay ui.TableLayout) {
 			continue
 		}
 		if autoW, ok := g.lastAutoWidths[id]; !ok || math.Abs(float64(w-autoW)) > 0.5 {
-			if g.userResized == nil {
-				g.userResized = map[string]bool{}
-			}
-			g.userResized[id] = true
+			g.markUserResized(id)
 		}
 	}
 }
@@ -321,9 +325,8 @@ func (g *Grid) snapshotUserLayout() ui.TableLayout {
 // fresh mount widths take effect.
 func (g *Grid) seedAutoWidths(c *ui.Context, src *Source, widths []float32) {
 	lay := g.colLayout.Peek()
-	if len(g.lastAutoWidths) > 0 {
-		g.recordUserResizes(lay)
-	} else {
+	g.recordUserResizes(lay)
+	if g.lastAutoWidths == nil {
 		g.lastAutoWidths = make(map[string]float32, len(src.Cols))
 	}
 	hasStaleAuto := false

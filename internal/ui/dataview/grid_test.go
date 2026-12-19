@@ -955,6 +955,28 @@ func TestColumnWidthsMeasuredAndLiveSync(t *testing.T) {
 	if img.At(divX, rowY) == img.At(divX-3, rowY) {
 		t.Fatalf("vertical GridLine clipped after GridFontSize 13->18 at x=%d y=%d: got %v == bg %v", divX, rowY, img.At(divX, rowY), img.At(divX-3, rowY))
 	}
+
+	// Explicit setWidth matching the current auto-width (e.g. Fit Width to Values
+	// when content already fits under the 240-DIP cap) must survive remounts.
+	autoNodeW := g.lastAutoWidths[colID(1)]
+	g.setWidth(1, autoNodeW)
+	g.bumpSchema()
+	tt.Frame()
+	tt.Frame()
+	if got := g.colLayout.Peek().Widths[colID(1)]; math.Abs(float64(got-autoNodeW)) > 0.5 {
+		t.Fatalf("explicit setWidth equal to auto-width wiped across remount: got %v, want %v", got, autoNodeW)
+	}
+
+	// Batched Refresh (snapshot -> reset -> restore in same batch, then remount)
+	// must keep user-resized widths instead of pruning them in seedAutoWidths.
+	refreshed := g.snapshotUserLayout()
+	g.reset()
+	g.colLayout.Set(refreshed)
+	tt.Frame()
+	tt.Frame()
+	if got := g.colLayout.Peek().Widths[colID(2)]; math.Abs(float64(got-180)) > 0.5 {
+		t.Fatalf("user-resized width wiped after Refresh remount: got %v, want 180", got)
+	}
 }
 
 func TestGridHeaderAndRowNumberScaleWithGridFont(t *testing.T) {
