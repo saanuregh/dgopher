@@ -192,42 +192,48 @@ func (g *Grid) cell(a Host, src *Source, data, col int) {
 		if e == nil {
 			return
 		}
-		in := ui.TextInputBase(e.value)
-		in.OnShortcut(0, ui.KeyEscape, func() {
-			g.setEditing(nil)
-			g.focusActiveRows()
-		})
-		in.OnSubmit(func() {
-			g.commitEdit(src, true)
-			g.focusActiveRows()
-		})
-		in.OnFocus(func(on bool) {
-			if on {
-				e.focused = true
-			} else if e.focused && g.editing.Peek() == e {
-				g.commitEdit(src, false)
-			}
-		})
-		in.Style(
-			s.FontFeatures("tnum"),
-			s.FontSize(func() float32 {
-				a.TrackSettings()
-				return widgets.ScaleDIP(c.Theme(), a.Settings().GridFontSize())
-			}),
-			s.Width(s.Fill),
-			s.Height(s.Fill),
-			s.Padding(widgets.Pad(0, widgets.SpaceXXS)),
-			s.BorderWidth(0),
-			s.Background(s.Transparent),
-		).Label("Cell value").AutoFocus()
-		if g.numericColumn(src, col) {
-			in.Style(s.TextAlign(s.End))
-		}
-		in.Draw(func(p *ui.Painter, r ui.Rect) {
+		// Wrap the TextInputBase so Draw/DrawOver paint the full-bleed cell
+		// background and focus border without replacing TextInputBase's own
+		// internal textEdit.draw callback.
+		wrap := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
+		wrap.Draw(func(p *ui.Painter, r ui.Rect) {
 			widgets.PaintTableCellFill(p, r, p.Theme().Background, s.Color{})
 		})
-		in.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		wrap.DrawOver(func(p *ui.Painter, r ui.Rect) {
 			p.Border(widgets.TableCellRect(p.Theme(), r, true), p.Theme().Focus, 2, 0)
+		})
+		wrap.Children(func() {
+			in := ui.TextInputBase(e.value)
+			in.OnShortcut(0, ui.KeyEscape, func() {
+				g.setEditing(nil)
+				g.focusActiveRows()
+			})
+			in.OnSubmit(func() {
+				g.commitEdit(src, true)
+				g.focusActiveRows()
+			})
+			in.OnFocus(func(on bool) {
+				if on {
+					e.focused = true
+				} else if e.focused && g.editing.Peek() == e {
+					g.commitEdit(src, false)
+				}
+			})
+			in.Style(
+				s.FontFeatures("tnum"),
+				s.FontSize(func() float32 {
+					a.TrackSettings()
+					return widgets.ScaleDIP(c.Theme(), a.Settings().GridFontSize())
+				}),
+				s.Width(s.Fill),
+				s.Height(s.Fill),
+				s.Padding(widgets.Pad(0, widgets.SpaceXXS)),
+				s.BorderWidth(0),
+				s.Background(s.Transparent),
+			).Label("Cell value").AutoFocus()
+			if g.numericColumn(src, col) {
+				in.Style(s.TextAlign(s.End))
+			}
 		})
 	}, func() {
 		box := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.Center), s.Padding(widgets.Pad(0, widgets.SpaceXXS)))

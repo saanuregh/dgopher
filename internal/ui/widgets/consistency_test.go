@@ -240,6 +240,11 @@ func TestNoMyGoHandlerOverwrites(t *testing.T) {
 		checkRatchet(t, "ToggleOnClick", got, nil, details)
 	})
 
+	t.Run("TextInputDraw", func(t *testing.T) {
+		got, details := checkTextInputDraw(tree)
+		checkRatchet(t, "TextInputDraw", got, nil, details)
+	})
+
 	t.Run("UnsubscribedKeymapTooltips", func(t *testing.T) {
 		got, details := checkUnsubscribedKeymapTooltips(tree)
 		checkRatchet(t, "UnsubscribedKeymapTooltips", got, nil, details)
@@ -252,20 +257,39 @@ var toggleConstructors = []string{
 	"SwitchBase", "Switch",
 }
 
+var drawnTextConstructors = []string{
+	"TextInput", "TextInputBase", "TextInputBuffer", "TextInputBufferBase",
+	"TextArea", "TextAreaBase", "TextAreaBuffer", "TextAreaBufferBase",
+	"OneTimeCodeInput",
+	"SearchField", "Autocomplete", "Combobox",
+}
+
 func checkToggleOnClick(tree *parsedTree) (map[string]int, map[string][]string) {
+	return checkForbiddenWidgetMethod(tree, map[string][]string{pkgUI: toggleConstructors}, "OnClick", "overwrites MyGo's internal toggle handler")
+}
+
+func checkTextInputDraw(tree *parsedTree) (map[string]int, map[string][]string) {
+	return checkForbiddenWidgetMethod(tree, map[string][]string{
+		pkgUI:      drawnTextConstructors,
+		pkgWidgets: {"SearchBox"},
+	}, "Draw", "overwrites MyGo's internal textEdit.draw and blanks the field; wrap in a ui.Box instead")
+}
+
+func checkForbiddenWidgetMethod(tree *parsedTree, constructors map[string][]string, forbidden, reason string) (map[string]int, map[string][]string) {
 	got := map[string]int{}
 	details := map[string][]string{}
 	for _, pf := range tree.files {
-		matchToggle := func(call *ast.CallExpr) string {
-			name, ok := isPkgCall(pf, call, pkgUI, toggleConstructors...)
-			if !ok {
-				return ""
+		match := func(call *ast.CallExpr) string {
+			for pkg, names := range constructors {
+				if name, ok := isPkgCall(pf, call, pkg, names...); ok {
+					return name
+				}
 			}
-			return name
+			return ""
 		}
-		walkScopedWidgetCalls(pf, matchToggle, func(kind string, call *ast.CallExpr, method string) {
-			if method == "OnClick" {
-				recordViolation(got, details, tree.fset, pf.rel, call.Pos(), fmt.Sprintf("ui.%s.OnClick overwrites MyGo's internal toggle handler", kind))
+		walkScopedWidgetCalls(pf, match, func(kind string, call *ast.CallExpr, method string) {
+			if method == forbidden {
+				recordViolation(got, details, tree.fset, pf.rel, call.Pos(), fmt.Sprintf("%s.%s %s", kind, forbidden, reason))
 			}
 		})
 	}
@@ -455,6 +479,34 @@ func f(ok bool) {
 		})
 		if got, details := checkToggleOnClick(tree); got["app/bad.go"] != 7 {
 			t.Fatalf("ToggleOnClick got %d, want 7: %v", got["app/bad.go"], details["app/bad.go"])
+		}
+	})
+
+	t.Run("TextInputDraw", func(t *testing.T) {
+		tree := parseTestTree(t, map[string]string{
+			"app/bad.go": `package app
+import (
+	u "github.com/egoist/mygo/ui"
+	w "dgopher/internal/ui/widgets"
+)
+func f() {
+	u.TextInput(nil).Draw(nil)
+	in := u.TextInputBase(nil)
+	in.Style().Draw(nil)
+	ta := u.TextArea(nil)
+	ta.Draw(nil)
+	u.SearchField(nil).Draw(nil)
+	u.Autocomplete(nil, nil).Draw(nil)
+	u.Combobox(nil, nil).Draw(nil)
+	w.SearchBox(nil, "Filter", 0).Draw(nil)
+	// Valid: DrawOver and wrapper Box.Draw do not overwrite textEdit.draw.
+	in.DrawOver(nil)
+	u.Box().Draw(nil)
+}
+`,
+		})
+		if got, details := checkTextInputDraw(tree); got["app/bad.go"] != 7 {
+			t.Fatalf("TextInputDraw got %d, want 7: %v", got["app/bad.go"], details["app/bad.go"])
 		}
 	})
 

@@ -455,3 +455,69 @@ func TestGridModifiedBarAndCellsStyle(t *testing.T) {
 		t.Fatal("CompareTab render returned nil image")
 	}
 }
+
+// Inline cell editing must actually paint the cell's text pixels inside the
+// focused input in both light and dark themes (calling Element.Draw on a
+// TextInputBase replaces MyGo's textEdit.draw and blanks the cell).
+func TestCellEditorRendersTextPixels(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		dark bool
+	}{
+		{"light", false},
+		{"dark", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := NewFakeHost(t)
+			src := &Source{
+				Cols: []db.ColumnInfo{{Name: "id", Type: "INTEGER"}, {Name: "symbol", Type: "TEXT"}},
+				Rows: [][]any{{int64(422), "NIFTY26AUG22"}, {int64(424), "NIFTY26AUG24"}},
+			}
+			g := NewGrid()
+			g.edits = newPendingEdits()
+			tt := testutil.NewTester(t, func() {
+				g.View(a, src)
+			}, 700, 260)
+			tt.SetDark(tc.dark)
+			tt.Frame()
+
+			g.startEdit(a, src, 0, 1)
+			tt.Frame()
+			tt.Frame()
+
+			r, ok := tt.Find("Cell value")
+			if !ok {
+				t.Fatalf("Cell value editor not found: %q", tt.Texts())
+			}
+			testutil.Snapshot(t, tt, "cell-edit-"+tc.name)
+			img := tt.Image()
+			if img == nil {
+				t.Fatal("grid render returned nil image")
+			}
+			x0, y0 := max(0, int(r.X)+4), max(0, int(r.Y)+4)
+			x1, y1 := min(img.Bounds().Max.X, int(r.X+r.W)-4), min(img.Bounds().Max.Y, int(r.Y+r.H)-4)
+			if x1 <= x0 || y1 <= y0 {
+				t.Fatalf("cell editor interior rect empty: %+v", r)
+			}
+			bg := img.RGBAAt(x1-1, y1-1)
+			diff := func(a, b uint8) int {
+				if a > b {
+					return int(a - b)
+				}
+				return int(b - a)
+			}
+			fg := 0
+			for y := y0; y < y1; y++ {
+				for x := x0; x < x1; x++ {
+					px := img.RGBAAt(x, y)
+					if diff(px.R, bg.R) >= 40 || diff(px.G, bg.G) >= 40 || diff(px.B, bg.B) >= 40 {
+						fg++
+					}
+				}
+			}
+			if fg < 20 {
+				t.Fatalf("%s theme: edited cell painted only %d foreground pixels inside %+v (bg=%v) — text disappeared", tc.name, fg, r, bg)
+			}
+		})
+	}
+}
