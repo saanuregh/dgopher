@@ -267,17 +267,17 @@ func (v *Viewer) whereBox() *ui.TextInputElement {
 		if v.source.Reads {
 			// The keyword the filter goes after, as the statement would
 			// read, and an example in the place of the condition.
-			// Faint while there is no filter, so that an empty box does
-			// not read as one applied.
+			// Muted while there is no filter so an empty box does not
+			// read as one applied; accented once a filter is present.
 			ui.Text("WHERE").Style(
 				style.Font(widgets.MonoFont), widgets.FontSize(widgets.TextBody),
 				style.TextColor(func() style.Color {
 					v.ver.Get()
-					kw := widgets.PaletteFor(c).Syntax[sqltext.Keyword].Alpha(0.4)
+					th := c.Theme()
 					if v.whereIn.Get() != "" || v.where != "" {
-						kw = kw.Alpha(0.8)
+						return widgets.LabelInk(widgets.PaletteFor(c).Syntax[sqltext.Keyword], th.Surface)
 					}
-					return kw
+					return th.TextMuted
 				}),
 			)
 			placeholder = "e.g. status = 'active'"

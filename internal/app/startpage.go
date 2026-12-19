@@ -239,7 +239,7 @@ func (a *App) connectionCards() {
 								_ = a.TrackConn(cn)
 								return widgets.EnvColor(&cn.Config)
 							}))
-							widgets.ConnBadge(cn, host.ConnStatus(a, cn), style.Palette.Background)
+							widgets.ConnBadge(cn, host.ConnStatus(a, cn))
 							ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(widgets.Space(widgets.SpaceXXS))).Children(func() {
 								ui.Text(func() string {
 									_ = a.TrackConn(cn)

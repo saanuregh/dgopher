@@ -132,7 +132,7 @@ func (g *Grid) valuePanel(a Host, src *Source) {
 				if cell.row < 0 {
 					return
 				}
-				text := g.formatValueText(a, cell.viewer, cell.v, cell.raw)
+				text := g.formatValueText(a, src, cell.col, cell.viewer, cell.v, cell.raw)
 				g.valueBody(cell.viewer, text)
 			})
 			g.valueActions(a, src, readCell)
@@ -161,7 +161,7 @@ func (g *Grid) effectiveViewer(row, col int, v any, raw []byte) (string, string)
 }
 
 // formatValueText is the value as the viewer chosen shows it.
-func (g *Grid) formatValueText(a Host, viewer string, v any, raw []byte) string {
+func (g *Grid) formatValueText(a Host, src *Source, col int, viewer string, v any, raw []byte) string {
 	text := "NULL"
 	if v != nil && v != unset && v != db.Default {
 		switch viewer {
@@ -182,7 +182,7 @@ func (g *Grid) formatValueText(a Host, viewer string, v any, raw []byte) string 
 			text = g.valueShown.text
 		default:
 			a.TrackSettings()
-			text = a.Settings().ViewFormat.Format(v)
+			text = g.formatCell(a, src, col, v)
 		}
 	}
 	return text
@@ -217,7 +217,7 @@ func (g *Grid) valueActions(a Host, src *Source, readCell func() valueCell) {
 			if cell.row < 0 {
 				return
 			}
-			a.WriteClipboard(ui.Untrack(func() string { return g.formatValueText(a, cell.viewer, cell.v, cell.raw) }))
+			a.WriteClipboard(ui.Untrack(func() string { return g.formatValueText(a, src, cell.col, cell.viewer, cell.v, cell.raw) }))
 		})
 		widgets.OnClick(widgets.IconButton(widgets.IconDownload, "Save the value to a file…"), func() string {
 			cell := readCell()

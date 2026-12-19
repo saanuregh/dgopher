@@ -520,7 +520,7 @@ func (p *paletteState) paletteList(a *App, run func(int)) *ui.ListElement[palett
 				widgets.ConnBadge(cn, func() connection.Status {
 					a.TrackConn(cn)
 					return cn.Status
-				}, style.Palette.Background)
+				})
 			case it.engine != "":
 				widgets.EngineBadge(it.engine, true)
 			case it.icon != nil:

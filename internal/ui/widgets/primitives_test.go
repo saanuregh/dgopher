@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"dgopher/internal/connection"
 	"dgopher/internal/db"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/widgets"
@@ -300,5 +301,118 @@ func TestEnvModalReactive(t *testing.T) {
 	}
 	if untracked := tt.Untracked(); len(untracked) != 0 {
 		t.Fatalf("unexpected untracked reads: %v", untracked)
+	}
+}
+
+func TestConnBadgeNotchTransparentOnArbitraryBackground(t *testing.T) {
+	bg := s.Hex("#3a4b5c")
+	cn := &connection.Conn{
+		Config: db.Config{ID: "c1", Name: "prod", Engine: db.Postgres, Env: db.Staging},
+		Status: connection.StatusConnected,
+	}
+	var badgeEl ui.Element
+
+	tt := testutil.NewTester(t, func() {
+		widgets.ApplyTheme("")
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(bg), s.Padding(12), s.Gap(12), s.Align(s.Center)).Children(func() {
+			badgeEl = widgets.ConnBadge(cn, nil)
+			widgets.StorageBadge("S3", "S3 storage", db.Production)
+		})
+	}, 160, 60)
+	tt.SetDark(true)
+	tt.Frame()
+
+	b := badgeEl.Bounds()
+	img := tt.Image()
+	// Ring sample sits on the diagonal between badge top-left and dot center (21, 15):
+	// at offset (18, 12) from badge top-left, distance to dot center (21, 15) is sqrt(18) ~= 4.24 DIPs,
+	// which is outside the 3.5-DIP dot and inside the 4.4-DIP transparent notch cutout.
+	// It is also inside the 20×15 engine badge (0..20, 1..16), so without a transparent mask it
+	// would show either the engine blue or a dark cutout smudge instead of bg (#3a4b5c).
+	ringX, ringY := int(math.Round(float64(b.X+18))), int(math.Round(float64(b.Y+12)))
+	ringPx := img.RGBAAt(ringX, ringY)
+	absDiff := func(a, c uint8) int {
+		if a > c {
+			return int(a - c)
+		}
+		return int(c - a)
+	}
+	if absDiff(ringPx.R, bg.R) > 12 || absDiff(ringPx.G, bg.G) > 12 || absDiff(ringPx.B, bg.B) > 12 {
+		t.Fatalf("ConnBadge notch pixel at (%d,%d) = RGB(%d,%d,%d), want arbitrary background RGB(%d,%d,%d)",
+			ringX, ringY, ringPx.R, ringPx.G, ringPx.B, bg.R, bg.G, bg.B)
+	}
+	// Verify badge fill itself is intact away from the notch (top-left interior of 20×15 badge).
+	pgCol := widgets.EngineColor(db.Postgres)
+	fillX, fillY := int(math.Round(float64(b.X+2))), int(math.Round(float64(b.Y+3)))
+	fillPx := img.RGBAAt(fillX, fillY)
+	if absDiff(fillPx.R, pgCol.R) > 16 || absDiff(fillPx.G, pgCol.G) > 16 || absDiff(fillPx.B, pgCol.B) > 16 {
+		t.Fatalf("ConnBadge engine fill at (%d,%d) = RGB(%d,%d,%d), want Postgres RGB(%d,%d,%d)",
+			fillX, fillY, fillPx.R, fillPx.G, fillPx.B, pgCol.R, pgCol.G, pgCol.B)
+	}
+	// Verify dot center at (21, 15) is colored with Staging env color.
+	dotCol := widgets.EnvironmentColor(db.Staging)
+	dotX, dotY := int(math.Round(float64(b.X+21))), int(math.Round(float64(b.Y+15)))
+	dotPx := img.RGBAAt(dotX, dotY)
+	if absDiff(dotPx.R, dotCol.R) > 16 || absDiff(dotPx.G, dotCol.G) > 16 || absDiff(dotPx.B, dotCol.B) > 16 {
+		t.Fatalf("ConnBadge dot at (%d,%d) = RGB(%d,%d,%d), want Staging RGB(%d,%d,%d)",
+			dotX, dotY, dotPx.R, dotPx.G, dotPx.B, dotCol.R, dotCol.G, dotCol.B)
+	}
+}
+
+func TestSplitToolButtonLayoutAndDivider(t *testing.T) {
+	var split ui.SplitButtonParts
+	var nextBtn ui.Element
+	clicked := 0
+
+	tt := testutil.NewTester(t, func() {
+		widgets.ApplyTheme("")
+		widgets.Bar("Editor", func() {
+			split = widgets.SplitToolButton(widgets.IconCode, "Explain", "Explain query")
+			split.Button.OnClick(func() { clicked++ })
+			split.Arrow.Menu(func(m *ui.Menu) {
+				m.Item("Explain Analyze").OnClick(func() {})
+			})
+			nextBtn = widgets.ToolButton(widgets.IconWand, "Format", "Format SQL")
+		})
+	}, 400, 80)
+	tt.SetDark(true)
+	tt.Frame()
+
+	explainText, ok1 := tt.Find("Explain")
+	formatText, ok2 := tt.Find("Format")
+	if !ok1 || !ok2 {
+		t.Fatalf("missing toolbar labels: explain=%v format=%v texts=%q", ok1, ok2, tt.Texts())
+	}
+	arrowBounds := split.Arrow.Bounds()
+	nextBounds := nextBtn.Bounds()
+	// Inner distance from Explain label right edge to chevron segment left edge
+	// must be tighter than outer distance from chevron right edge to Format label.
+	innerGap := arrowBounds.X - (explainText.X + explainText.W)
+	outerGap := formatText.X - (arrowBounds.X + arrowBounds.W)
+	if innerGap >= outerGap {
+		t.Fatalf("SplitToolButton inner gap (%.1f) should be tighter than outer gap to Format (%.1f); arrow=%+v next=%+v",
+			innerGap, outerGap, arrowBounds, nextBounds)
+	}
+
+	// Verify resting 1px centered divider is drawn at arrowBounds.X - 1.
+	img := tt.Image()
+	divX := int(math.Round(float64(arrowBounds.X - 1)))
+	midY := int(math.Round(float64(arrowBounds.Y + arrowBounds.H/2)))
+	divPx := img.RGBAAt(divX, midY)
+	bgPx := img.RGBAAt(divX-3, midY)
+	if divPx == bgPx {
+		t.Fatalf("resting divider not painted at (%d,%d): div=%+v same as bg=%+v", divX, midY, divPx, bgPx)
+	}
+
+	// Action segment click works and accessible label/tooltip are preserved.
+	if info, ok := tt.AccessNamed("Explain"); !ok || info.Description != "Explain query" {
+		t.Fatalf("Explain access = (%+v, %v), want Description='Explain query'", info, ok)
+	}
+	if err := tt.Click("Explain"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if clicked != 1 {
+		t.Fatalf("Explain click count = %d, want 1", clicked)
 	}
 }

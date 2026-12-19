@@ -93,17 +93,8 @@ func (q *Tab) runTools() {
 	})
 	// One control: Explain, and beside it its other way, the plan measured
 	// by a run.
-	explain := ui.SplitButton("") // its label is built below, with its icon
+	explain := widgets.SplitToolButton(widgets.IconCode, "Explain", keymap.HintFn("Explain plan", keymap.Explain))
 	explain.Group.Key("explain")
-	explain.Button.Label("Explain").Tooltip(func() string {
-		keymap.Version()
-		return keymap.Hint("Explain plan", keymap.Explain)
-	}).Children(func() {
-		ui.Row().Style(s.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
-			ui.Icon(widgets.IconCode).Style(s.FontSize(widgets.IconMedium))
-			ui.Text("Explain").Style(widgets.FontSize(widgets.TextBody))
-		})
-	})
 	explain.Button.OnClick(func() {
 		q.Run(RunExplain)
 	})

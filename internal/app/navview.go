@@ -251,24 +251,13 @@ func (a *App) mountNavPane(w *window, i int, label string, splitBelow bool) {
 	// DBeaver's navigator via navSpacing.
 	ui.Themed(func() *ui.Theme {
 		prev := c.Theme()
-		t := *prev
-		t.Spacing = navSpacing
+		var t ui.Theme
 		if files == a.nav.inFilesSig.Get() {
-			if prev.Dark {
-				t.Accent = prev.Accent.Alpha(0.24)
-				t.InactiveAccent = prev.Text.Alpha(0.24)
-			} else {
-				t.Accent = prev.Accent.Alpha(0.14)
-				t.InactiveAccent = prev.Text.Alpha(0.14)
-			}
-			t.AccentText = prev.Text
+			t = widgets.ChosenRowsTheme(prev)
 		} else {
-			faint := prev.Text.Alpha(0.05)
-			if prev.Dark {
-				faint = prev.Text.Alpha(0.07)
-			}
-			t.Accent, t.AccentText, t.InactiveAccent = faint, prev.Text, faint
+			t = widgets.ChosenRowsElsewhereTheme(prev)
 		}
+		t.Spacing = navSpacing
 		return &t
 	}).Style(s.Background(s.Transparent), s.Grow(1), s.MinHeight(0)).Children(func() {
 		roots := func() []navNode {

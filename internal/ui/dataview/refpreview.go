@@ -75,7 +75,8 @@ func (v *Viewer) refPreviewCard(card *widgets.Card, src *Source, row, col int, v
 		case p.read:
 			rows := make([][2]string, 0, refPreviewColumns)
 			for i, c := range p.cols[:min(len(p.cols), refPreviewColumns)] {
-				text := v.a.Settings().ViewFormat.Format(p.row[i])
+				isKey := len(fk.RefColumns) > 0 && c == fk.RefColumns[0]
+				text := v.a.Settings().ViewFormat.FormatColumn(p.row[i], c, isKey)
 				switch {
 				case i < len(p.masked) && p.masked[i]:
 					text = MaskedText

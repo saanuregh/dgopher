@@ -12,6 +12,7 @@ import (
 
 	"dgopher/internal/db"
 	"dgopher/internal/project"
+	"dgopher/internal/settings"
 	"dgopher/internal/ui/chart"
 	"dgopher/internal/ui/widgets"
 
@@ -127,6 +128,47 @@ func (g *Grid) blockStats(src *Source, cols []int) string {
 // max runes.
 func cellText(s string, max int) string { return chart.CellText(s, max) }
 
+// isKeyCol reports whether col is a primary, virtual, or foreign key column.
+func (g *Grid) isKeyCol(col int) bool {
+	if g.keyCols[col] {
+		return true
+	}
+	return g.hasRefPreview != nil && g.hasRefPreview(col)
+}
+
+// formatCell formats a cell value consistently using ViewFormat.FormatColumn,
+// unwrapping db.Typed values and falling back to zero ViewFormat when a is nil.
+func (g *Grid) formatCell(a Host, src *Source, col int, v any) string {
+	if typed, ok := v.(db.Typed); ok {
+		v = string(typed)
+	}
+	colName := ""
+	if src != nil && col >= 0 && col < len(src.Cols) {
+		colName = src.Cols[col].Name
+	}
+	var vf settings.ViewFormat
+	if a != nil {
+		vf = a.Settings().ViewFormat
+	}
+	return vf.FormatColumn(v, colName, g.isKeyCol(col))
+}
+
+// cellDisplayText returns the single-line text shown in a grid cell (up to
+// maxRunes runes), handling DEFAULT, NULL, masking, db.Typed, and ViewFormat.
+func (g *Grid) cellDisplayText(a Host, src *Source, data, col, maxRunes int) string {
+	v, _ := g.value(src, data, col)
+	switch {
+	case v == unset || v == db.Default:
+		return "DEFAULT"
+	case v == nil:
+		return g.formatCell(a, src, col, nil)
+	case g.isMasked(col):
+		return MaskedText
+	default:
+		return cellText(g.formatCell(a, src, col, v), maxRunes)
+	}
+}
+
 // formatMenu is the View/Format submenu: how every grid shows values.
 func formatMenu(a Host, m *ui.Menu, onChange func()) {
 	f := &a.Settings().ViewFormat
@@ -151,10 +193,7 @@ func formatMenu(a Host, m *ui.Menu, onChange func()) {
 		}
 		toggle("Raw Values, as Stored", &f.Raw)
 		m.Separator()
-		m.Item("Group Thousands in Numbers").Checked(!f.UngroupedNumbers).OnClick(func() {
-			f.UngroupedNumbers = !f.UngroupedNumbers
-			save()
-		})
+		toggle("Group Thousands in Numbers", &f.GroupNumbers)
 		m.Item("Numbers in Regional Format").Checked(!f.NonRegionalNumbers).OnClick(func() {
 			f.NonRegionalNumbers = !f.NonRegionalNumbers
 			save()

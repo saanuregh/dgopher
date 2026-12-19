@@ -101,6 +101,7 @@ func highContrastPalette(pal Palette, text s.Color) Palette {
 	pal.Muted = pal.Muted.Mix(text, 0.4)
 	pal.Null = pal.Null.Mix(text, 0.4)
 	pal.LineNumber = pal.LineNumber.Mix(text, 0.4)
+	pal.GridLine = text.Alpha(0.18)
 	return pal
 }
 
@@ -247,21 +248,41 @@ func ChosenRows(build func()) ui.Element {
 	}).Style(s.Background(s.Transparent), s.Grow(1), s.MinHeight(0)).Children(build)
 }
 
+// ChosenRowsElsewhereTheme returns a copy of prev with a faint selection tint
+// for an inactive list beside the active one, matching ChosenRowsElsewhere.
+func ChosenRowsElsewhereTheme(prev *ui.Theme) ui.Theme {
+	t := *prev
+	faint := prev.Text.Alpha(0.07)
+	if !prev.Dark {
+		faint = prev.Text.Alpha(0.05)
+	}
+	t.Accent, t.AccentText, t.InactiveAccent = faint, prev.Text, faint
+	return t
+}
+
 // ChosenRowsElsewhere is ChosenRows for a list beside the one worked in,
 // as one of a sidebar's two: its chosen row keeps a faint tint, so that
 // of two rows chosen, one reads as the current one.
 func ChosenRowsElsewhere(build func()) ui.Element {
 	c := ui.Current()
 	return ui.Themed(func() *ui.Theme {
-		prev := c.Theme()
-		t := *prev
-		faint := prev.Text.Alpha(0.07)
-		if !prev.Dark {
-			faint = prev.Text.Alpha(0.05)
-		}
-		t.Accent, t.AccentText, t.InactiveAccent = faint, prev.Text, faint
+		t := ChosenRowsElsewhereTheme(c.Theme())
 		return &t
 	}).Style(s.Background(s.Transparent), s.Grow(1), s.MinHeight(0)).Children(build)
+}
+
+// RowSecondaryColor returns a reactive color getter for secondary metadata in a
+// list row: stepped toward Text while selected so it stays legible on selection
+// tints, and TextMuted otherwise.
+func RowSecondaryColor(selected func() bool) func() s.Color {
+	c := ui.Current()
+	return func() s.Color {
+		th := c.Theme()
+		if selected != nil && selected() {
+			return th.Text.Mix(th.TextMuted, 0.25)
+		}
+		return th.TextMuted
+	}
 }
 
 // WindowTheme returns a reactive getter for the theme at the call site,
@@ -289,18 +310,14 @@ func ChosenRow() s.Color { return ChosenRowFor(ui.Current()) }
 func ChosenRowFor(c *ui.Context) s.Color { return chosenTint(c.Theme()) }
 
 // inactiveTint is the chosen row's tint in a window that is not in front:
-// gray, as strong as the accent's. Left to MyGo, the accent fades to a gray
-// dark enough for text on it, much darker than the tint.
+// gray, kept faint enough for muted text to hold WCAG AA contrast over it.
 func inactiveTint(t *ui.Theme) s.Color {
-	if t.Dark {
-		return t.Text.Alpha(0.24)
-	}
 	return t.Text.Alpha(0.14)
 }
 
 func chosenTint(t *ui.Theme) s.Color {
 	if t.Dark {
-		return t.Accent.Alpha(0.24)
+		return t.Accent.Alpha(0.18)
 	}
 	return t.Accent.Alpha(0.14)
 }
@@ -466,19 +483,41 @@ func letterBadge[F, I s.ColorValue](mark, label string, fill F, ink I) ui.Elemen
 	return b
 }
 
+// badgeCornerNotch masks a circular corner notch out of a 20×15 letterBadge
+// around the 7×7 dot centered at (21, 15) inside the 26×20 badge box.
+var badgeCornerNotch = ui.Mask{
+	Image: ui.RadialGradient{
+		Center: ui.Point{X: 21.0 / 20.0, Y: 14.0 / 15.0},
+		Radius: 5.0,
+		Stops: []ui.GradientStop{
+			{Color: s.Transparent, At: 0.88},
+			{Color: s.RGB(0, 0, 0), At: 1.0},
+		},
+	},
+}
+
+func notchedBadge(badge func() ui.Element, dot func()) ui.Element {
+	box := ui.Box().Style(s.Width(26), s.Height(20), s.NoShrink(true))
+	box.Children(func() {
+		badge().Style(s.Position(s.Absolute), s.Left(0), s.Top(1)).Mask(badgeCornerNotch)
+		ui.Box().Style(s.Position(s.Absolute), s.Right(0), s.Bottom(0), s.Width(10), s.Height(10), s.Align(s.Center), s.Justify(s.Center)).Children(dot)
+	})
+	return box
+}
+
 // StorageBadge is a storage credential's mark, drawn as ConnBadge draws a
 // connection's: two letters, as S3 or GS, gray, since a credential is
 // never connected, with the dot of its environment's color on the corner.
-// label names it; under is the color the badge is on.
-func StorageBadge[V s.ColorValue](mark, label string, env db.Environment, under V) ui.Element {
-	box := ui.Box().Style(s.Width(26), s.Height(20), s.NoShrink(true))
-	box.Children(func() {
-		letterBadge(mark, label, s.Palette.Text.Alpha(0.10), MutedColor()).Style(s.Position(s.Absolute), s.Left(0), s.Top(1))
-		ui.Box().Style(s.Position(s.Absolute), s.Right(0), s.Bottom(0), s.Width(10), s.Height(10), s.Radius(RadiusRound), s.Background(under), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+// label names it.
+func StorageBadge(mark, label string, env db.Environment) ui.Element {
+	return notchedBadge(
+		func() ui.Element {
+			return letterBadge(mark, label, s.Palette.Text.Alpha(0.10), MutedColor())
+		},
+		func() {
 			ui.Box().Style(s.Width(7), s.Height(7), s.Radius(RadiusRound), s.Background(EnvironmentColor(env)))
-		})
-	})
-	return box
+		},
+	)
 }
 
 // ConnBadge is a connection's engine badge with the connection's dot on
@@ -486,21 +525,19 @@ func StorageBadge[V s.ColorValue](mark, label string, env db.Environment, under 
 // before the name says what the connection is and how it stands, where a
 // dot and an icon side by side took the room of two. The dot is on the
 // corner, past the letters: over them, PG read as PC. status returns the
-// connection's reactive status (nil reads cn.Status once); under is the
-// color the badge sits on, such as SidebarColor() or s.Palette.Background.
-func ConnBadge[V s.ColorValue](cn *connection.Conn, status func() connection.Status, under V) ui.Element {
+// connection's reactive status (nil reads cn.Status once).
+func ConnBadge(cn *connection.Conn, status func() connection.Status) ui.Element {
 	if status == nil {
 		status = func() connection.Status { return cn.Status }
 	}
-	box := ui.Box().Style(s.Width(26), s.Height(20), s.NoShrink(true))
-	box.Children(func() {
-		EngineBadge(cn.Config.Engine, func() bool { return status() == connection.StatusConnected }).Style(s.Position(s.Absolute), s.Left(0), s.Top(1))
-		// A ring of the color under it sets the dot apart from the badge.
-		ui.Box().Style(s.Position(s.Absolute), s.Right(0), s.Bottom(0), s.Width(10), s.Height(10), s.Radius(RadiusRound), s.Background(under), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+	return notchedBadge(
+		func() ui.Element {
+			return EngineBadge(cn.Config.Engine, func() bool { return status() == connection.StatusConnected })
+		},
+		func() {
 			ConnDot(cn, status)
-		})
-	})
-	return box
+		},
+	)
 }
 
 // ConnState shows how a connection stands: its dot, with a warning when

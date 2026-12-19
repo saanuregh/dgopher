@@ -23,6 +23,7 @@ type distinctValue struct {
 type distinctForm struct {
 	open    *ui.Signal[bool]
 	name    string
+	isKey   bool
 	values  []distinctValue
 	loading bool
 	err     string
@@ -46,6 +47,7 @@ func openDistinct(a Host, g *Grid, src *Source, col int, apply func(rowCond)) {
 	f := &distinctForm{
 		open:    ui.NewSignal(true),
 		name:    src.Cols[col].Name,
+		isKey:   g.isKeyCol(col),
 		apply:   apply,
 		col:     col,
 		loading: true,
@@ -139,7 +141,7 @@ func distinctView(a Host, f *distinctForm) {
 							ui.Checkbox(v.checked, "")
 							text := ui.Text(func() string {
 								a.TrackSettings()
-								return cellText(a.Settings().ViewFormat.Format(v.v), 80)
+								return cellText(a.Settings().ViewFormat.FormatColumn(v.v, f.name, f.isKey), 80)
 							}).Style(style.Grow(1), style.Shrink(1), style.SingleLine(true))
 							if v.v == nil {
 								text.Style(style.TextColor(func() style.Color { return widgets.PaletteFor(c).Null }), style.Italic(true))

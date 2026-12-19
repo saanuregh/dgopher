@@ -243,7 +243,7 @@ func (v *Viewer) reload() {
 			// The same rows read again: their order, column layout, and hidden
 			// and pinned columns stay.
 			sortBefore := slices.Clone(v.grid.sortSig.Peek())
-			colLayout := v.grid.colLayout.Peek()
+			colLayout := v.grid.snapshotUserLayout()
 			hidden, pinned := v.grid.hidden, v.grid.pinned
 			kept := v.keepSelection()
 			v.grid.reset()

@@ -166,7 +166,13 @@ func (t *ConsoleTab) toolbar() {
 					}
 					return opts
 				}
-				ui.Select(t.dbSig, options).Label("Database").Tooltip("The database statements run on, as use switches it").
+				ui.Select(t.dbSig, options).Label("Database").Tooltip(func() string {
+					t.ver.Get()
+					if t.Database != "" {
+						return "Database: " + t.Database + " — statements run on this database"
+					}
+					return "The database statements run on, as use switches it"
+				}).Style(widgets.ToolbarSelectStyle()).
 					OnChange(func() {
 						t.SwitchDatabase(t.dbSig.Peek())
 					})

@@ -167,6 +167,57 @@ func LeadToolButton[T ui.StringValue](ic *ui.SVG, label string, tip T, tint s.Co
 	return toolButton(ic, label, tip, &tint)
 }
 
+// SplitToolButton is a toolbar split button with an icon and label on its
+// action segment and a tightly coupled menu chevron beside it. It leaves
+// Group's base style intact so ui.Toolbar flattens it and includes both parts
+// in overflow menus, while painting a centered 1px resting hairline at the
+// exact slot ui.Toolbar highlights on hover.
+func SplitToolButton[T ui.StringValue](ic *ui.SVG, label string, tip T) ui.SplitButtonParts {
+	p := ui.SplitButton("")
+	p.Button.Label(label).Style(s.Gap(0), s.Padding(6, 5, 6, 10))
+	applyBaseTip(p.Button, tip)
+	p.Button.Children(func() {
+		ui.Row().Style(s.Gap(Space(SpaceXS)), s.Align(s.Center)).Children(func() {
+			ui.Icon(ic).Style(s.FontSize(IconMedium))
+			ui.Text(label)
+		})
+	})
+	p.Arrow.Style(s.Padding(6, 5, 6, 4))
+	p.Group.Draw(func(pt *ui.Painter, r ui.Rect) {
+		if !p.Arrow.Valid() || !p.Group.Valid() {
+			return
+		}
+		ab := p.Arrow.Bounds()
+		gb := p.Group.Bounds()
+		if ab.W <= 0 || gb.W <= 0 {
+			return
+		}
+		h := max(float32(0), r.H-12)
+		if h <= 0 {
+			return
+		}
+		x := r.X + (ab.X - gb.X) - 1
+		if ab.X < gb.X+1 {
+			x = r.X + (ab.X - gb.X) + ab.W
+		}
+		y := r.Y + (r.H-h)/2
+		pt.Fill(ui.Rect{X: x, Y: y, W: 1, H: h}, pt.Theme().Resolve(s.Palette.Border), 0)
+	})
+	return p
+}
+
+// ToolbarSelectStyle tunes ui.Select for compact toolbars, removing MyGo's
+// default 140 DIP minimum width while capping very long names.
+func ToolbarSelectStyle() s.Attr {
+	return s.Of(
+		FontSize(TextBody),
+		s.Padding(Pad(SpaceXS, SpaceSM)),
+		s.Gap(Space(SpaceSM)),
+		s.MinWidth(0),
+		s.MaxWidth(200),
+	)
+}
+
 // MorphToolState is the reactive state of a MorphToolButton.
 type MorphToolState struct {
 	Icon  *ui.SVG

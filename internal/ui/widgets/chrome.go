@@ -196,16 +196,36 @@ func TableCellRect(th *ui.Theme, r ui.Rect, fixedRow bool) ui.Rect {
 	return ui.Rect{X: r.X - padX, Y: r.Y - padY, W: r.W + 2*padX, H: r.H + 2*padY}
 }
 
-// PaintTableCellFill expands r across MyGo's scaled Table cell padding to paint
-// a full-bleed background fill and, when bar is set, an unclipped 2px left edge
-// accent bar.
-func PaintTableCellFill(p *ui.Painter, r ui.Rect, fill, bar s.Color) {
-	cell := TableCellRect(p.Theme(), r, false)
+// PaintTableCellChrome expands r across MyGo's scaled Table cell padding to
+// paint an optional full-bleed background fill, an optional 2px left edge
+// accent bar, and an optional 1px right-edge vertical hairline.
+func PaintTableCellChrome(p *ui.Painter, r ui.Rect, fixedRow bool, fill, bar, rightRule s.Color) {
+	cell := TableCellRect(p.Theme(), r, fixedRow)
 	if fill.IsSet() {
 		p.Fill(cell, fill, 0)
 	}
 	if bar.IsSet() {
 		p.Fill(ui.Rect{X: cell.X, Y: cell.Y, W: 2, H: cell.H}, bar, 0)
+	}
+	if rightRule.IsSet() {
+		p.Fill(ui.Rect{X: cell.X + cell.W - 1, Y: cell.Y, W: 1, H: cell.H}, rightRule, 0)
+	}
+}
+
+// PaintTableCellFill expands r across MyGo's scaled Table cell padding to paint
+// a full-bleed background fill and, when bar is set, an unclipped 2px left edge
+// accent bar.
+func PaintTableCellFill(p *ui.Painter, r ui.Rect, fill, bar s.Color) {
+	PaintTableCellChrome(p, r, false, fill, bar, s.Color{})
+}
+
+// GridScrollbarStyle returns the slim theme-aware overlay scrollbar style for
+// data grids and text result views with persistent scrollbars.
+func GridScrollbarStyle() ui.ScrollbarStyle {
+	return ui.ScrollbarStyle{
+		ThumbWidth: 6,
+		TrackWidth: 12,
+		Thumb:      s.Palette.Scrollbar,
 	}
 }
 

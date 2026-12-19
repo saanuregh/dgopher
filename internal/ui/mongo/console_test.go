@@ -672,3 +672,42 @@ func TestMongoConsoleMorphToolButton(t *testing.T) {
 		t.Fatalf("Editor font size after NotifySettingsChanged = %v, want > %v", got, beforeFont)
 	}
 }
+
+// The MongoDB console's database picker uses ToolbarSelectStyle (compact width
+// for short names, capped for long names) and shows the active database in its
+// tooltip.
+func TestMongoConsoleDatabaseSelectCompactWidthAndTooltip(t *testing.T) {
+	h := testHost{dataviewtest.NewFakeHost(t)}
+	cn := h.AddConn(offlineConfig(t))
+	cn.Store = fakeDoc(t, 50, func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("offline")
+	})
+	con := NewConsole(h, cn, "app")
+	con.collsOf = "app"
+	con.databases = []string{"app", "very_long_production_analytics_database_name"}
+	h.AddTab(con)
+	tt := testutil.NewTester(t, h.View, 1200, 760)
+	tt.Frame()
+	tt.Frame()
+
+	dbInfo, ok := tt.AccessNamed("Database")
+	if !ok {
+		t.Fatalf("Database picker not found; texts=%q", tt.Texts())
+	}
+	if dbInfo.Bounds.W >= 120 {
+		t.Errorf("short Mongo database picker width = %.1f DIPs, want < 120", dbInfo.Bounds.W)
+	}
+	if !strings.Contains(dbInfo.Description, "app") {
+		t.Errorf("Database tooltip %q does not include active database 'app'", dbInfo.Description)
+	}
+
+	longDB := "very_long_production_analytics_database_name"
+	con.Database = longDB
+	con.dbSig.Set(longDB)
+	con.collsOf = longDB
+	con.bump()
+	tt.Frame()
+	if got, _ := tt.AccessNamed("Database"); !strings.Contains(got.Description, longDB) {
+		t.Errorf("updated Database tooltip %q does not include %q", got.Description, longDB)
+	}
+}

@@ -6,7 +6,7 @@ import (
 )
 
 func TestValueFormats(t *testing.T) {
-	f := ViewFormat{BoolTicks: true, Binary: "base64", NullText: "[NULL]", Dates: "short"}
+	f := ViewFormat{GroupNumbers: true, BoolTicks: true, Binary: "base64", NullText: "[NULL]", Dates: "short"}
 	when := time.Date(2026, 10, 8, 14, 5, 0, 0, time.UTC)
 	cases := []struct {
 		v    any
@@ -26,11 +26,71 @@ func TestValueFormats(t *testing.T) {
 			t.Errorf("%#v: %q, want %q", tc.v, got, tc.want)
 		}
 	}
-	if got := (ViewFormat{UngroupedNumbers: true}).Format(int64(1234567)); got != "1234567" {
-		t.Errorf("ungrouped: %q", got)
+	if got := (ViewFormat{}).Format(int64(1234567)); got != "1234567" {
+		t.Errorf("default ungrouped: %q", got)
 	}
 	if got := (ViewFormat{Binary: "hex"}).Format([]byte("hi")); got != `\x6869` {
 		t.Errorf("hex: %q", got)
+	}
+}
+
+func TestViewFormatDefaultUngroupedAndIdentifierColumns(t *testing.T) {
+	withRegion(t, "")
+
+	// Default ViewFormat leaves numbers ungrouped.
+	if got := (ViewFormat{}).Format(int64(10000001)); got != "10000001" {
+		t.Fatalf("default Format(10000001) = %q, want 10000001", got)
+	}
+	// Opt-in GroupNumbers formats with thousands separators.
+	grouped := ViewFormat{GroupNumbers: true}
+	if got := grouped.Format(int64(10000001)); got != "10,000,001" {
+		t.Fatalf("grouped Format(10000001) = %q, want 10,000,001", got)
+	}
+
+	// IsIdentifierColumn matches identifier/code/year/port/sequence suffixes only.
+	for _, name := range []string{
+		"id", "ID", "cycle_id", "scrip_code", "order_no", "userId", "userID",
+		"fiscal_year", "port", "HTTPPort", "zip", "postal", "order-num",
+		"invoiceNumber", "row_seq", "api_key", "parent_fk", "table_pk",
+		"order_ref", "row_hash", "unix_epoch", "created_ts", "updated_ms", "event_ns",
+		"worker_pid", "tag_ids", "region_codes",
+	} {
+		if !IsIdentifierColumn(name) {
+			t.Errorf("IsIdentifierColumn(%q) = false, want true", name)
+		}
+	}
+	for _, name := range []string{
+		"", "quantity", "margin", "underlying", "amount", "price",
+		"count", "total", "balance", "revenue", "valid", "paid", "id_count", "year_revenue",
+	} {
+		if IsIdentifierColumn(name) {
+			t.Errorf("IsIdentifierColumn(%q) = true, want false", name)
+		}
+	}
+
+	// FormatColumn skips grouping for integer PK/FK and identifier columns when GroupNumbers is on.
+	for _, tc := range []struct {
+		v     any
+		col   string
+		isKey bool
+		want  string
+	}{
+		{int64(10000001), "cycle_id", false, "10000001"},
+		{int64(221920), "scrip_code", false, "221920"},
+		{int64(42000), "id", false, "42000"},
+		{int64(98765), "userId", false, "98765"},
+		{int64(5432), "port", false, "5432"},
+		{int64(2026), "year", false, "2026"},
+		{int64(10000001), "amount", true, "10000001"},
+		{int64(25139250), "underlying", false, "25,139,250"},
+		{int64(150000), "margin", false, "150,000"},
+		{int64(99000), "amount", false, "99,000"},
+		{float64(12345.67), "cycle_id", false, "12,345.67"},
+		{float64(12345.67), "id", true, "12,345.67"},
+	} {
+		if got := grouped.FormatColumn(tc.v, tc.col, tc.isKey); got != tc.want {
+			t.Errorf("FormatColumn(%#v, %q, key=%v) = %q, want %q", tc.v, tc.col, tc.isKey, got, tc.want)
+		}
 	}
 }
 

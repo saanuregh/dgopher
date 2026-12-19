@@ -90,6 +90,12 @@ func ScaleDIP(th *ui.Theme, dip float32) float32 {
 	return th.Rem(dip / float32(TextBody))
 }
 
+// GridHeaderFontSize returns the scaled font size for grid column headers and
+// row numbers, one DIP smaller than gridDIP with a floor of TextMeta.
+func GridHeaderFontSize(th *ui.Theme, gridDIP float32) float32 {
+	return ScaleDIP(th, max(float32(TextMeta), gridDIP-1))
+}
+
 var editorFontSize = ui.NewSignal(float32(TextBody))
 
 // EditorFontSize returns the reactive 1× DIP font size of code areas and

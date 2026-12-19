@@ -54,7 +54,7 @@ func TestFrozenColumnDragAcrossBoundaryNormalizesOrder(t *testing.T) {
 	}
 	tt.Frame()
 
-	cols, vis := g.tableColumns(src)
+	cols, vis := g.tableColumnsFor(nil, nil, src)
 	if !cols[0].Fixed || !cols[0].Frozen || !cols[0].RowHeader {
 		t.Fatalf("row header descriptor = %+v, want Fixed+Frozen+RowHeader", cols[0])
 	}

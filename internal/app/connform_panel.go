@@ -276,7 +276,7 @@ func (f *connForm) navigatorCard(cfg *db.Config) {
 		ui.Column().Style(style.Padding(widgets.Pad(widgets.SpaceSM, widgets.SpaceMD)), style.Gap(widgets.Space(widgets.SpaceXS))).Children(func() {
 			ui.Row().Style(style.Gap(widgets.Space(widgets.SpaceSM)), style.Align(style.Center)).Children(func() {
 				if f.editing != nil {
-					widgets.ConnBadge(&connection.Conn{Config: *cfg, Status: f.editing.Status}, nil, style.Palette.Background)
+					widgets.ConnBadge(&connection.Conn{Config: *cfg, Status: f.editing.Status}, nil)
 				} else {
 					widgets.EngineBadge(cfg.Engine, true)
 				}

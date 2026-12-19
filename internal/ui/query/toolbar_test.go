@@ -1,6 +1,7 @@
 package query
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -285,5 +286,62 @@ func TestRunControlMorphToolButton(t *testing.T) {
 	tt.Frame()
 	if q.script.State.Font.Size <= prevSize {
 		t.Fatalf("script font size = %v after TrackSettings update, want > %v", q.script.State.Font.Size, prevSize)
+	}
+}
+
+// Explain uses SplitToolButton so its action segment and menu chevron stay
+// tightly coupled with a resting divider, clicking Explain runs Explain Plan,
+// and clicking the chevron opens all three explain menu items.
+func TestExplainSplitToolButtonInToolbar(t *testing.T) {
+	t.Parallel()
+	_, tt, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1100, 700, "SELECT 1;")
+	tt.SetDark(true)
+	tt.Frame()
+
+	explainText, ok1 := tt.Find("Explain")
+	formatText, ok2 := tt.Find("Format")
+	if !ok1 || !ok2 {
+		t.Fatalf("missing toolbar labels: explain=%v format=%v texts=%q", ok1, ok2, tt.Texts())
+	}
+	explainInfo, ok := tt.AccessNamed("Explain")
+	if !ok || !strings.Contains(explainInfo.Description, "Explain plan") {
+		t.Fatalf("Explain access = (%+v, %v), want Description containing 'Explain plan'", explainInfo, ok)
+	}
+	arrowInfo, ok := tt.AccessNamed("More ways to explain")
+	if !ok {
+		t.Fatalf("missing split arrow 'More ways to explain'")
+	}
+
+	// Inner gap from Explain label to chevron must be tighter than outer gap to Format.
+	innerGap := arrowInfo.Bounds.X - (explainText.X + explainText.W)
+	outerGap := formatText.X - (arrowInfo.Bounds.X + arrowInfo.Bounds.W)
+	if innerGap >= outerGap {
+		t.Fatalf("Explain split inner gap (%.1f) should be tighter than outer gap to Format (%.1f)", innerGap, outerGap)
+	}
+
+	// Resting 1px divider is painted between the action button and chevron.
+	img := tt.Image()
+	divX := int(math.Round(float64(arrowInfo.Bounds.X - 1)))
+	midY := int(math.Round(float64(arrowInfo.Bounds.Y + arrowInfo.Bounds.H/2)))
+	if divPx, bgPx := img.RGBAAt(divX, midY), img.RGBAAt(divX-3, midY); divPx == bgPx {
+		t.Fatalf("resting split divider not painted at (%d,%d): div=%+v same as bg=%+v", divX, midY, divPx, bgPx)
+	}
+
+	// Clicking Explain runs Explain Plan.
+	if err := tt.Click("Explain"); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WaitFor(t, tt, "explain result", func() bool { return !q.Running && len(q.results) > 0 })
+
+	// Clicking the chevron opens the menu with all three explain actions.
+	if err := tt.Click("More ways to explain"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	menu := strings.Join(tt.Menu(), "|")
+	for _, item := range []string{"Explain Plan", "Explain Analyze", "Preview Changes"} {
+		if !strings.Contains(menu, item) {
+			t.Fatalf("split menu missing %q; menu=%q", item, tt.Menu())
+		}
 	}
 }
