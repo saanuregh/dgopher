@@ -140,7 +140,7 @@ func (a *App) askDeleteFile(path, what, name string, after func()) {
 				tab.Close() // which may save it first: it goes after
 			}
 		}
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := a.withProjectFileWrite(func() error { return os.Remove(path) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			a.ShowReport(widgets.ErrorReportOf("Could not delete "+name, err))
 			return
 		}

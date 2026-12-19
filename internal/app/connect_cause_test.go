@@ -2,7 +2,6 @@ package app
 
 import (
 	"errors"
-	"net"
 	"path/filepath"
 	"testing"
 
@@ -12,18 +11,13 @@ import (
 	"dgopher/internal/sshtunnel"
 	"dgopher/internal/sshtunnel/sshtest"
 	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/servers"
 )
 
 // closedPort is a port of 127.0.0.1 nothing listens on.
 func closedPort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := l.Addr().(*net.TCPAddr).Port
-	l.Close()
-	return port
+	return servers.DeadPort(t)
 }
 
 // A failed Save and Connect marks the hop its error came from, as the

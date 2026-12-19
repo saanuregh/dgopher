@@ -2,6 +2,7 @@ package localdb
 
 import (
 	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/servers"
 
 	"context"
 	"crypto/sha256"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -247,12 +249,7 @@ func TestContainers(t *testing.T) {
 	})
 
 	t.Run("missing socket and refused port are silent", func(t *testing.T) {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		closed := l.Addr().String()
-		_ = l.Close()
+		closed := net.JoinHostPort(servers.Host, strconv.Itoa(servers.DeadPort(t)))
 		r := All(context.Background(), "", []Endpoint{{"unix", filepath.Join(testutil.SocketDir(t), "none.sock")}, {"tcp", closed}})
 		if len(r.Found) > 0 || len(r.Notes) > 0 {
 			t.Errorf("got %q, notes %q", describeAll(r), r.Notes)

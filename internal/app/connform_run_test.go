@@ -11,6 +11,7 @@ import (
 	"dgopher/internal/sshtunnel"
 	"dgopher/internal/sshtunnel/sshtest"
 	"dgopher/internal/testutil"
+	"dgopher/internal/testutil/servers"
 	"errors"
 	"fmt"
 	"net"
@@ -443,12 +444,7 @@ func TestSaveAndConnectClosesWhenConnected(t *testing.T) {
 func TestSaveAndConnectFailureStays(t *testing.T) {
 	t.Parallel()
 	a := newTestApp(t)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
+	port := servers.DeadPort(t)
 	tt, f := openSheet(t, a, 1200, 840, nil)
 	f.cfg.Name, f.cfg.Host, f.port, f.envChosen = "Billing", "127.0.0.1", strconv.Itoa(port), true
 	f.tls = tlsLabels[db.TLSDisable]

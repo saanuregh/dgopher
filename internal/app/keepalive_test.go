@@ -52,7 +52,7 @@ func TestKeepConnectionsAlive(t *testing.T) {
 	if !cn.DB().LastUsed().Equal(used) {
 		t.Fatal("keep-alive pings counted as use")
 	}
-	advanceIdle(t, tt, cn, 5*time.Second)
+	advanceIdle(t, a, tt, cn, 5*time.Second)
 }
 
 // While the system is offline, nothing is pinged: no server could answer,

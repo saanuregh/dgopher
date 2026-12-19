@@ -330,7 +330,11 @@ func (a *App) shutdown() {
 		}
 		delete(a.projectFiles.queryWatches, p)
 	}
+	// Wait for any in-flight ScanQueries / offerLocalDatabases reads to release
+	// project folder handles before closing projects and returning.
+	a.projectFiles.scanMu.Lock()
 	clear(a.projectFiles.queryWatchAt)
+	a.projectFiles.scanMu.Unlock()
 	for _, p := range a.projects {
 		p.Close()
 	}

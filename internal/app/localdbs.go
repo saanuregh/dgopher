@@ -200,8 +200,15 @@ func (a *App) openFoundConnection(p *project.Project, f localdb.Found) {
 // to. It reads only the files: a container any project may use is not
 // this folder's news.
 func (a *App) offerLocalDatabases(p *project.Project) {
+	if a.shuttingDown.Load() {
+		return
+	}
+	dir := p.Dir
 	a.Background(func() func() {
-		res := localdb.Files(p.Dir)
+		res, ok := a.scanLocalDatabases(dir)
+		if !ok {
+			return nil
+		}
 		return func() {
 			found, _ := a.unsavedFound(p, res.Found)
 			var local []localdb.Found
@@ -221,4 +228,13 @@ func (a *App) offerLocalDatabases(p *project.Project) {
 			}
 		}
 	})
+}
+
+func (a *App) scanLocalDatabases(dir string) (localdb.Result, bool) {
+	a.projectFiles.scanMu.RLock()
+	defer a.projectFiles.scanMu.RUnlock()
+	if a.shuttingDown.Load() {
+		return localdb.Result{}, false
+	}
+	return localdb.Files(dir), true
 }

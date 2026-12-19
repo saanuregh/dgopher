@@ -5,6 +5,7 @@ import (
 	"log"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 
 	"dgopher/internal/connection"
@@ -33,6 +34,10 @@ type projectFiles struct {
 	bookmarkMissing map[string]bookmarkFileStat
 	// now overrides time.Now for file-cache TTL tests; nil uses time.Now.
 	now func() time.Time
+	// scanMu keeps background ScanQueries reads (RLock) from holding open
+	// handles inside project folders while rename/delete (Lock) runs, which
+	// fails with a sharing violation on Windows.
+	scanMu sync.RWMutex
 }
 
 // loadProjects lists the projects of the last run, those that fail too.
