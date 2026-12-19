@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"net"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -19,13 +18,7 @@ import (
 // deadPort is a port on 127.0.0.1 nothing listens on.
 func deadPort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := l.Addr().(*net.TCPAddr).Port
-	l.Close()
-	return port
+	return servers.DeadPort(t)
 }
 
 // proxyOf is a connection's proxy setting for a test proxy.

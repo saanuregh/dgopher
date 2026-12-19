@@ -19,17 +19,16 @@ import (
 // ScanQueries lists the .sql files of the project: when its folder
 // changes, or, when it cannot be watched, every few seconds.
 func (a *App) ScanQueries(p *project.Project, now bool) {
-	if p.Err != "" || !now && (a.projectFiles.queryWatches[p] != nil || time.Since(p.Scanned) < 3*time.Second) {
+	if a.shuttingDown.Load() || p.Err != "" || !now && (a.projectFiles.queryWatches[p] != nil || time.Since(p.Scanned) < 3*time.Second) {
 		return
 	}
 	a.watchQueries(p)
 	p.Scanned = time.Now()
 	root, known := p.Queries, p.FileConnections // replaced, never changed
 	a.Background(func() func() {
-		listed, err := project.List(root, ".sql")
-		connections := map[string]project.FileConnection{}
-		for _, rel := range listed.Files {
-			connections[rel] = fileConnection(filepath.Join(root, filepath.FromSlash(rel)), known[rel])
+		listed, connections, err, ok := a.scanQueryDir(root, known)
+		if !ok {
+			return nil
 		}
 		return func() {
 			if pl := a.dialogSlots.palette.Peek(); pl != nil && !slices.Equal(p.Files, listed.Files) {
@@ -44,6 +43,20 @@ func (a *App) ScanQueries(p *project.Project, now bool) {
 			a.bumpProjects()
 		}
 	})
+}
+
+func (a *App) scanQueryDir(root string, known map[string]project.FileConnection) (project.Listing, map[string]project.FileConnection, error, bool) {
+	a.projectFiles.scanMu.RLock()
+	defer a.projectFiles.scanMu.RUnlock()
+	if a.shuttingDown.Load() {
+		return project.Listing{}, nil, nil, false
+	}
+	listed, err := project.List(root, ".sql")
+	connections := map[string]project.FileConnection{}
+	for _, rel := range listed.Files {
+		connections[rel] = fileConnection(filepath.Join(root, filepath.FromSlash(rel)), known[rel])
+	}
+	return listed, connections, err, true
 }
 
 // watchProjects follows the query folders of the projects loaded before

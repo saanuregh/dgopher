@@ -2,6 +2,7 @@ package query
 
 import (
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -108,6 +109,8 @@ func (h *fakeQueryHost) AskCloudAccess(*connection.Conn) {}
 func (h *fakeQueryHost) SaveSQLFile(*Tab, bool) { h.saves++ }
 
 func (h *fakeQueryHost) ScanQueries(*project.Project, bool) {}
+
+func (h *fakeQueryHost) RemoveQueryFile(path string) error { return os.Remove(path) }
 
 func (h *fakeQueryHost) SwitchConnection(q *Tab, id string) { h.switched = append(h.switched, id) }
 

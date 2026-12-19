@@ -4,9 +4,12 @@
 package servers
 
 import (
+	"math/rand/v2"
 	"net"
 	"os"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"dgopher/internal/testutil/serverlock"
@@ -137,4 +140,36 @@ func Integration(t testing.TB) {
 	// The packages' tests run in parallel processes, and seed and change
 	// the same schemas: one test at a time uses the servers.
 	serverlock.Lock(t)
+}
+
+var (
+	deadPortOnce sync.Once
+	deadPortNext atomic.Int32
+)
+
+// DeadPort returns a port on 127.0.0.1 nothing listens on, chosen outside the
+// OS ephemeral ranges (Linux 32768–60999, macOS/Windows 49152–65535) with a
+// random per-process starting offset so concurrent tests and package test
+// binaries cannot rebind the closed port while another test dials it.
+func DeadPort(t testing.TB) int {
+	t.Helper()
+	const base, span = 29100, 900
+	deadPortOnce.Do(func() {
+		deadPortNext.Store(int32(rand.IntN(span)))
+	})
+	for range span {
+		p := base + int(deadPortNext.Add(1)-1)%span
+		l, err := net.Listen("tcp", net.JoinHostPort(Host, strconv.Itoa(p)))
+		if err == nil {
+			l.Close()
+			return p
+		}
+	}
+	l, err := net.Listen("tcp", net.JoinHostPort(Host, "0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	return port
 }

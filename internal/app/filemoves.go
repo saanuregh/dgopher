@@ -85,7 +85,7 @@ func (a *App) movePath(p *project.Project, src, dst string) error {
 			q.Flush(false)
 		}
 	}
-	if err := os.Rename(src, dst); err != nil {
+	if err := a.withProjectFileWrite(func() error { return os.Rename(src, dst) }); err != nil {
 		return err
 	}
 	a.invalidateBookmarkMissing()
@@ -161,7 +161,7 @@ func (a *App) askDeleteFileFolder(p *project.Project, s fileSection, folder stri
 				t.Close() // which may save it first: the folder goes after
 			}
 		}
-		if err := os.RemoveAll(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := a.withProjectFileWrite(func() error { return os.RemoveAll(path) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			a.ShowReport(widgets.ErrorReportOf("Could not delete the folder "+base, err))
 		} else if err := a.dropBookmarks(p, path); err != nil {
 			a.ShowReport(widgets.ErrorReportOf("Could not remove the bookmarks of the folder "+base, err))
@@ -174,6 +174,18 @@ func (a *App) askDeleteFileFolder(p *project.Project, s fileSection, folder stri
 		}
 	}
 	a.closing.Set(req)
+}
+
+func (a *App) withProjectFileWrite(fn func() error) error {
+	a.projectFiles.scanMu.Lock()
+	defer a.projectFiles.scanMu.Unlock()
+	return fn()
+}
+
+// RemoveQueryFile deletes an untouched query file while holding scanMu so
+// background query scans do not hold it open on Windows.
+func (a *App) RemoveQueryFile(path string) error {
+	return a.withProjectFileWrite(func() error { return os.Remove(path) })
 }
 
 // countOf says how many of a thing there are: "no queries", "1 query",

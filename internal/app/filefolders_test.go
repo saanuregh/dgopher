@@ -252,3 +252,41 @@ func TestQueriesFolderOfTheProject(t *testing.T) {
 	}
 	scanned(t, a, tt, p, "folder queries", "folder reports", "file top")
 }
+
+// RemoveQueryFile waits for an in-flight background project scan (scanMu.RLock)
+// before removing the file so Windows does not fail with a sharing violation.
+func TestRemoveQueryFileWaitsForProjectScan(t *testing.T) {
+	t.Parallel()
+	a := newTestApp(t)
+	p := a.projects[0]
+	writeFiles(t, p.Queries, "temp.sql")
+	path := filepath.Join(p.Queries, "temp.sql")
+
+	a.projectFiles.scanMu.RLock()
+	done := make(chan error, 1)
+	go func() { done <- a.RemoveQueryFile(path) }()
+
+	select {
+	case err := <-done:
+		a.projectFiles.scanMu.RUnlock()
+		t.Fatalf("RemoveQueryFile finished while scanMu.RLock was held: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	if _, err := os.Stat(path); err != nil {
+		a.projectFiles.scanMu.RUnlock()
+		t.Fatalf("file vanished while scanMu.RLock was held: %v", err)
+	}
+	a.projectFiles.scanMu.RUnlock()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("RemoveQueryFile: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("RemoveQueryFile did not finish after scanMu.RUnlock")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("file still exists after RemoveQueryFile: %v", err)
+	}
+}

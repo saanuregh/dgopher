@@ -83,11 +83,13 @@ func stillConnectedWall(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn
 
 // advanceIdle moves the tester's clock past limit so checkIdleConnections
 // disconnects an unheld connection without sleeping.
-func advanceIdle(t *testing.T, tt *ui.Tester, cn *connection.Conn, limit time.Duration) {
+func advanceIdle(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn, limit time.Duration) {
 	t.Helper()
 	// Wait for any background catalog read (which holds the connection) to
-	// settle before advancing virtual time past the idle limit.
+	// settle, then sync connLastUsed at the pre-advance UI clock so a fast
+	// query's wall-clock LastUsed is not replayed onto the advanced virtual time.
 	testutil.WaitFor(t, tt, "catalog reads to finish", func() bool { return len(cn.Loading) == 0 })
+	a.checkIdleConnections()
 	tt.Advance(limit + time.Second)
 	tt.Frame()
 	if cn.Status != connection.StatusIdle {
@@ -105,7 +107,7 @@ func TestIdleConnectionDisconnects(t *testing.T) {
 	text := q.Editor.Text()
 	runAt(t, tt, q, "SELECT", query.RunStatement)
 	testutil.WaitFor(t, tt, "the result", func() bool { return resultRows(tt, q, 2) })
-	advanceIdle(t, tt, cn, 10*time.Second)
+	advanceIdle(t, a, tt, cn, 10*time.Second)
 	if a.ActiveTab() != q || q.Editor.Text() != text || !resultRows(tt, q, 2) {
 		t.Fatalf("the editor or its rows went: %q", tt.Texts())
 	}
@@ -156,7 +158,7 @@ func TestIdleConnectionConfirmedRunConnects(t *testing.T) {
 	q := newAppEditor(t, a, tt, cn, "CREATE TABLE u (a INT)")
 	runAt(t, tt, q, "CREATE", query.RunStatement)
 	testutil.WaitFor(t, tt, "the confirmation", func() bool { return a.confirm.Peek() != nil })
-	advanceIdle(t, tt, cn, 10*time.Second)
+	advanceIdle(t, a, tt, cn, 10*time.Second)
 	a.confirm.Peek().OnConfirm()
 	a.confirm.Clear()
 	testutil.WaitFor(t, tt, "the create", func() bool {
@@ -168,11 +170,11 @@ func TestIdleConnectionConfirmedRunConnects(t *testing.T) {
 // An open transaction holds the connection open, however long unused.
 func TestIdleConnectionWaitsForTransaction(t *testing.T) {
 	idleAfter(t, time.Second)
-	_, tt, q, _ := txApp(t, 0)
+	a, tt, q, _ := txApp(t, 0)
 	stillConnected(t, tt, q.Conn, 2500*time.Millisecond, "with a transaction open")
 	q.FinishTx(false, func(error) {})
 	testutil.WaitFor(t, tt, "the transaction closed", func() bool { return !q.OpenTx() })
-	advanceIdle(t, tt, q.Conn, time.Second)
+	advanceIdle(t, a, tt, q.Conn, time.Second)
 }
 
 // A tab other than an editor keeps its connection, which it cannot do
@@ -186,7 +188,7 @@ func TestIdleConnectionKeptByOtherTab(t *testing.T) {
 	testutil.WaitFor(t, tt, "the table", func() bool { return a.focusedWindow().tabs().Len() == 1 })
 	stillConnected(t, tt, cn, 2500*time.Millisecond, "under an open table")
 	a.closeTab(a.focusedWindow().tabs().ActiveIndex())
-	advanceIdle(t, tt, cn, time.Second)
+	advanceIdle(t, a, tt, cn, time.Second)
 	sidebarStaysDisconnected(t, a, tt, cn)
 }
 
@@ -228,7 +230,7 @@ func TestIdleConnectionKeptByDialog(t *testing.T) {
 	a.openCopy(cn, "", "main", []string{"t"})
 	stillConnected(t, tt, cn, 2500*time.Millisecond, "under an open copy dialog")
 	a.dialogSlots.copying.Clear()
-	advanceIdle(t, tt, cn, time.Second)
+	advanceIdle(t, a, tt, cn, time.Second)
 }
 
 // The idle time counts from the last statement.
@@ -240,7 +242,7 @@ func TestIdleConnectionCountsRecentUse(t *testing.T) {
 	stillConnectedWall(t, a, tt, cn, 2*time.Second, "within the limit")
 	runAt(t, tt, q, "SELECT", query.RunStatement)
 	stillConnectedWall(t, a, tt, cn, 2*time.Second, "soon after a statement")
-	advanceIdle(t, tt, cn, 3*time.Second)
+	advanceIdle(t, a, tt, cn, 3*time.Second)
 }
 
 // The form keeps a connection's idle limit in minutes, Never as -1, for

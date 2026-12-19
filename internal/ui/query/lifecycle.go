@@ -95,7 +95,7 @@ func (q *Tab) Close() {
 	q.keepParamEdits()
 	if q.Created != "" && q.DiskConflict == "" && q.Saved == q.Created && q.FileText() == q.Created {
 		// Only what the app wrote goes: someone may have written there since.
-		if disk, err := os.ReadFile(q.Path); err == nil && string(disk) == q.Created && os.Remove(q.Path) == nil {
+		if disk, err := os.ReadFile(q.Path); err == nil && string(disk) == q.Created && q.a.RemoveQueryFile(q.Path) == nil {
 			q.a.ScanQueries(q.Conn.Project, true)
 		}
 	}
