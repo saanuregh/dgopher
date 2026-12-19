@@ -49,13 +49,13 @@ func ProfileSQL(d Dialect, cols []ColumnInfo, from, where string) string {
 }
 
 // ReadProfiles reads the rows of ProfileSQL, given their columns' names,
-// its values formatted by format.
-func ReadProfiles(e Engine, cols []ColumnInfo, names []string, rows [][]any, format func(any) string) ([]ColumnProfile, error) {
-	text := func(v any) string {
+// its values formatted by format(colName, value).
+func ReadProfiles(e Engine, cols []ColumnInfo, names []string, rows [][]any, format func(colName string, v any) string) ([]ColumnProfile, error) {
+	text := func(colName string, v any) string {
 		if v == nil {
 			return ""
 		}
-		return format(v)
+		return format(colName, v)
 	}
 	num := func(v any) int64 {
 		n, _ := strconv.ParseInt(Display(v), 10, 64)
@@ -70,8 +70,9 @@ func ReadProfiles(e Engine, cols []ColumnInfo, names []string, rows [][]any, for
 		}
 		out := make([]ColumnProfile, 0, len(rows))
 		for _, r := range rows {
-			p := ColumnProfile{Name: Display(r[at["column_name"]]), Type: Display(r[at["column_type"]]),
-				Min: text(r[at["min"]]), Max: text(r[at["max"]]), Avg: text(r[at["avg"]]), Median: text(r[at["q50"]]),
+			name := Display(r[at["column_name"]])
+			p := ColumnProfile{Name: name, Type: Display(r[at["column_type"]]),
+				Min: text(name, r[at["min"]]), Max: text(name, r[at["max"]]), Avg: text(name, r[at["avg"]]), Median: text(name, r[at["q50"]]),
 				Count: num(r[at["count"]]), Distinct: num(r[at["approx_unique"]])}
 			pct, _ := strconv.ParseFloat(Display(r[at["null_percentage"]]), 64)
 			p.Nulls = int64(math.Round(pct / 100 * float64(p.Count)))
@@ -88,7 +89,7 @@ func ReadProfiles(e Engine, cols []ColumnInfo, names []string, rows [][]any, for
 	for i, c := range cols {
 		v := r[1+5*i:]
 		p := ColumnProfile{Name: c.Name, Type: c.Type, Count: total, Nulls: total - num(v[0]), Distinct: -1,
-			Min: text(v[2]), Max: text(v[3]), Avg: text(v[4])}
+			Min: text(c.Name, v[2]), Max: text(c.Name, v[3]), Avg: text(c.Name, v[4])}
 		if v[1] != nil {
 			p.Distinct = num(v[1])
 		}

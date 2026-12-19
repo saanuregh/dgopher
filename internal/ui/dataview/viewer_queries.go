@@ -198,7 +198,16 @@ func (v *Viewer) profileOnServer(then func([]columnProfile, error)) {
 		}
 	}
 	q := db.ProfileSQL(v.dialect(), cols, v.from(), strings.TrimSpace(v.where))
-	format := func(x any) string { return cellText(v.a.Settings().ViewFormat.Format(x), 40) }
+	vf := v.a.Settings().ViewFormat
+	keyByName := make(map[string]bool, len(cols))
+	for i, c := range cols {
+		if v.grid.isKeyCol(i) {
+			keyByName[c.Name] = true
+		}
+	}
+	format := func(colName string, x any) string {
+		return cellText(vf.FormatColumn(x, colName, keyByName[colName]), 40)
+	}
 	v.queryRows(q, v.source.Args, 10_000, func(names []string, rows [][]any, err error) {
 		if err != nil {
 			then(nil, err)

@@ -3,8 +3,10 @@ package settings
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"math/big"
 	"strings"
 	"time"
+	"unicode"
 
 	"dgopher/internal/db"
 
@@ -12,13 +14,12 @@ import (
 )
 
 // ViewFormat is how the grids show values; the zero value is the default:
-// numbers with the regional separators and grouped, as DBeaver shows them,
-// and the rest as the database gives them. The number fields are inverted
-// so that the default is the zero value and turning one off is what gets
-// saved.
+// numbers ungrouped (with the regional decimal separator when known), and the
+// rest as the database gives them.
 type ViewFormat struct {
-	// UngroupedNumbers leaves out the thousands separators in numbers.
-	UngroupedNumbers bool `json:"ungroupedNumbers,omitempty"`
+	// GroupNumbers adds thousands separators to numeric values. When formatted
+	// via FormatColumn, integer keys and identifier/code columns stay ungrouped.
+	GroupNumbers bool `json:"groupNumbers,omitempty"`
 	// NonRegionalNumbers writes numbers with "." and "," rather than the
 	// regional decimal and grouping separators. Regional numbers keep
 	// every digit.
@@ -37,6 +38,21 @@ type ViewFormat struct {
 }
 
 func (f ViewFormat) Format(v any) string {
+	return f.format(v, f.GroupNumbers)
+}
+
+// FormatColumn formats v like Format, except when GroupNumbers is enabled and v
+// is an integer in a primary/foreign key or identifier-named column, thousands
+// grouping is skipped so IDs, codes, years, and ports stay ungrouped.
+func (f ViewFormat) FormatColumn(v any, colName string, isKey bool) string {
+	group := f.GroupNumbers
+	if group && !f.Raw && isIntegerValue(v) && (isKey || IsIdentifierColumn(colName)) {
+		group = false
+	}
+	return f.format(v, group)
+}
+
+func (f ViewFormat) format(v any, group bool) string {
 	if f.Raw {
 		return db.Display(v)
 	}
@@ -76,13 +92,71 @@ func (f ViewFormat) Format(v any) string {
 		}
 	}
 	s := db.Display(v)
-	if !f.NonRegionalNumbers && RegionLocale != "" && db.IsNumeric(v) {
-		return regionalNumber(s, !f.UngroupedNumbers)
-	}
-	if !f.UngroupedNumbers && db.IsNumeric(v) {
-		return GroupDigits(s)
+	if db.IsNumeric(v) {
+		if !f.NonRegionalNumbers && RegionLocale != "" {
+			return regionalNumber(s, group)
+		}
+		if group {
+			return GroupDigits(s)
+		}
 	}
 	return s
+}
+
+var identifierTokens = map[string]bool{
+	"id": true, "ids": true,
+	"code": true, "codes": true,
+	"year": true, "port": true, "pid": true,
+	"zip": true, "postal": true,
+	"no": true, "num": true, "number": true,
+	"seq": true, "key": true, "fk": true, "pk": true,
+	"ref": true, "hash": true,
+	"epoch": true, "ts": true, "ms": true, "ns": true,
+}
+
+// IsIdentifierColumn reports whether a column name names an identifier, code,
+// year, port, or sequence (as the whole name or final word after splitting on
+// _, -, ., whitespace, and camelCase boundaries).
+func IsIdentifierColumn(name string) bool {
+	runes := []rune(name)
+	start, lastStart, lastEnd := -1, -1, -1
+	flush := func(end int) {
+		if start >= 0 && end > start {
+			lastStart, lastEnd = start, end
+		}
+		start = -1
+	}
+	for i, r := range runes {
+		if r == '_' || r == '-' || r == '.' || unicode.IsSpace(r) {
+			flush(i)
+			continue
+		}
+		if start >= 0 && unicode.IsUpper(r) {
+			prev := runes[i-1]
+			nextLower := i+1 < len(runes) && unicode.IsLower(runes[i+1])
+			if unicode.IsLower(prev) || unicode.IsDigit(prev) || (unicode.IsUpper(prev) && nextLower) {
+				flush(i)
+			}
+		}
+		if start < 0 {
+			start = i
+		}
+	}
+	flush(len(runes))
+	if lastStart < 0 {
+		return false
+	}
+	return identifierTokens[strings.ToLower(string(runes[lastStart:lastEnd]))]
+}
+
+func isIntegerValue(v any) bool {
+	switch x := v.(type) {
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		return true
+	case *big.Int:
+		return x != nil
+	}
+	return false
 }
 
 // ReadableNumber writes a decimal number's text to be read at a glance:

@@ -28,7 +28,7 @@ func TestProfileRows(t *testing.T) {
 		}
 		src.Rows = append(src.Rows, []any{int64(i), s, day.Add(time.Duration(i) * time.Hour)})
 	}
-	ps := profileRows(src, func(v any) string { return db.Display(v) })
+	ps := profileRowsCol(src, func(_ int, v any) string { return db.Display(v) })
 	n, s, tm := ps[0], ps[1], ps[2]
 	if n.min != "0" || n.max != "99" || n.avg != "49.5" || n.median != "49.5" || n.distinct != 100 || len(n.bins) != profileBins || n.bins[0] != 5 {
 		t.Errorf("numbers %+v", n)
@@ -60,6 +60,11 @@ func TestProfileOnServer(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			// Enable GroupNumbers to verify server profiling skips thousands
+			// grouping on integer primary-key/identifier column "id" (1000)
+			// while still formatting non-key numeric columns consistently.
+			a.Settings().ViewFormat.GroupNumbers = true
+			a.SaveSettings()
 			a.OpenTable(cn, "", db.Object{Schema: "main", Name: "p", Kind: db.KindTable, Rows: -1}, PageData)
 			tb := a.Tabs[0].(*TableTab)
 			testutil.WaitFor(t, tt, "rows", func() bool { return len(tb.view.src.Rows) > 0 })
@@ -79,8 +84,8 @@ func TestProfileOnServer(t *testing.T) {
 				byName[p.name] = p
 			}
 			id, note := byName["id"], byName["note"]
-			if id.count != 1000 || id.min != "1" || !strings.HasPrefix(id.max, "1") || note.nulls != 500 {
-				t.Fatalf("profiles %+v", g.profileServer)
+			if id.count != 1000 || id.min != "1" || id.max != "1000" || note.nulls != 500 {
+				t.Fatalf("profiles %+v (want id.max ungrouped \"1000\")", g.profileServer)
 			}
 			testutil.Snapshot(t, tt, fmt.Sprint("profile-", engine))
 		})
@@ -104,7 +109,7 @@ func TestProfileHistogramExtremeDatesAndFloats(t *testing.T) {
 			{dateMid, 0.0, nil},
 		},
 	}
-	ps := profileRows(src, func(v any) string { return db.Display(v) })
+	ps := profileRowsCol(src, func(_ int, v any) string { return db.Display(v) })
 
 	ts, spread, huge := ps[0], ps[1], ps[2]
 	if len(ts.bins) != profileBins || ts.bins[0] != 1 || ts.bins[profileBins-1] != 1 {
@@ -175,10 +180,10 @@ func TestProfileCacheInvalidatesOnEdit(t *testing.T) {
 	}
 
 	// Changing ViewFormat invalidates the profile cache via TrackSettings().
-	a.Settings().ViewFormat.UngroupedNumbers = true
+	a.Settings().ViewFormat.GroupNumbers = true
 	a.SaveSettings()
 	tt.Frame()
-	if !testutil.HasTextContaining(tt, "20 … 1000") {
+	if !testutil.HasTextContaining(tt, "20 … 1,000") && !testutil.HasTextContaining(tt, "20 … 1.000") {
 		t.Fatalf("profile cache did not refresh after ViewFormat change: %q", tt.Texts())
 	}
 }

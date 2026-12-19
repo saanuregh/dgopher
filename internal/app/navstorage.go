@@ -233,7 +233,7 @@ func (a *App) storageRow(p *project.Project, n navNode) {
 		}
 		env := cmp.Or(cred.Env, db.Development)
 		tip := kindLabel(cred.Kind) + " · " + cred.Scope + " · " + env.Label()
-		widgets.StorageBadge(storageMark(cred.Kind), kindLabel(cred.Kind), env, widgets.SidebarColor()).
+		widgets.StorageBadge(storageMark(cred.Kind), kindLabel(cred.Kind), env).
 			Tooltip(tip)
 		a.navNameText(cred.Name).Style(style.SingleLine(true), style.Shrink(1)).Tooltip(tip)
 		ui.Spacer()

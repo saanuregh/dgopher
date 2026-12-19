@@ -475,6 +475,70 @@ func TestTableCellFillAndFreezeBoundary(t *testing.T) {
 	_ = tt.Image()
 }
 
+func TestPaintTableCellChrome(t *testing.T) {
+	// GridHeaderFontSize stays 1 DIP below gridDIP with a TextMeta floor and tracks TextScale.
+	th := *ui.LightTheme()
+	th.FontSize = float32(widgets.TextBody)
+	if got := widgets.GridHeaderFontSize(&th, 13); got != 12 {
+		t.Fatalf("GridHeaderFontSize(1x, 13) = %v, want 12", got)
+	}
+	if got := widgets.GridHeaderFontSize(&th, 10); got != float32(widgets.TextMeta) {
+		t.Fatalf("GridHeaderFontSize(1x, 10) = %v, want %v", got, widgets.TextMeta)
+	}
+	th.FontSize = float32(widgets.TextBody) * 1.5
+	if got := widgets.GridHeaderFontSize(&th, 15); math.Abs(float64(got-21)) > 1e-3 {
+		t.Fatalf("GridHeaderFontSize(1.5x, 15) = %v, want 21", got)
+	}
+
+	// GridScrollbarStyle is a slim theme-aware overlay style with transparent track.
+	sb := widgets.GridScrollbarStyle()
+	if sb.ThumbWidth != 6 || sb.TrackWidth != 12 || sb.Track.IsSet() || !sb.Thumb.IsSet() {
+		t.Fatalf("GridScrollbarStyle() = %+v, want ThumbWidth=6 TrackWidth=12 transparent Track and set Thumb", sb)
+	}
+
+	fillCol := s.RGB(210, 230, 250)
+	ruleCol := s.RGB(200, 40, 40)
+	tt := testutil.NewTester(t, func() {
+		c := ui.Current()
+		widgets.ApplyTheme("")
+		ui.Themed(func() *ui.Theme {
+			d := *c.Theme()
+			d.Spacing = 2.5 // padX = 6.25
+			return &d
+		}).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255))).Children(func() {
+			ui.Box().Style(s.Width(200), s.Height(60)).Draw(func(p *ui.Painter, _ ui.Rect) {
+				// Inner rect X=26.25..106.25, Y=10..32 -> fixedRow=true expands X to 20..112.5, keeps Y=10..32.
+				inner := ui.Rect{X: 26.25, Y: 10, W: 80, H: 22}
+				widgets.PaintTableCellChrome(p, inner, true, fillCol, s.Color{}, ruleCol)
+			})
+		})
+	}, 200, 60)
+	tt.SetDark(false)
+	tt.Frame()
+
+	img := tt.Image()
+	// Full-bleed fill starts at x=20 and stays strictly within Y=[10, 32) when fixedRow=true.
+	if px := img.RGBAAt(21, 20); px.R != fillCol.R || px.G != fillCol.G || px.B != fillCol.B {
+		t.Fatalf("cell fill at (21,20) = %+v, want RGB (%d,%d,%d)", px, fillCol.R, fillCol.G, fillCol.B)
+	}
+	if px := img.RGBAAt(21, 8); px.R != 255 || px.G != 255 || px.B != 255 {
+		t.Fatalf("fixedRow=true bled above cell at (21,8): %+v, want white", px)
+	}
+	// 1px right-edge hairline sits at cell.X + cell.W - 1 = 111.5 (pixels 111..112).
+	hasRule := false
+	for x := 111; x <= 113; x++ {
+		px := img.RGBAAt(x, 20)
+		if px.R > 150 && px.G < 120 && px.B < 120 {
+			hasRule = true
+			break
+		}
+	}
+	if !hasRule {
+		t.Fatalf("missing right-edge vertical hairline near x=112: pixels=(%v, %v, %v)",
+			img.RGBAAt(111, 20), img.RGBAAt(112, 20), img.RGBAAt(113, 20))
+	}
+}
+
 func TestInlineEditStyles(t *testing.T) {
 	editing := ui.NewSignal(false)
 	val := ui.NewSignal("users_table")

@@ -188,6 +188,7 @@ func (g *Grid) editMenu(m *ui.Menu, a Host, src *Source, row, col int) {
 
 // headerMenu is the context menu of a column's header.
 func (g *Grid) headerMenu(m *ui.Menu, a Host, src *Source, col int) {
+	c := ui.Current()
 	name := src.Cols[col].Name
 	m.Item("Show Card").OnClick(func() {
 		g.showHeaderCard(col)
@@ -221,10 +222,10 @@ func (g *Grid) headerMenu(m *ui.Menu, a Host, src *Source, col int) {
 		g.togglePin(src, col)
 	})
 	m.Item("Fit Width to Values").OnClick(func() {
-		g.setWidth(col, g.fitWidth(a, src, col))
+		g.setWidth(col, g.fitWidthFor(c, a, src, col))
 	})
 	m.Item("Fit All Columns to Screen").OnClick(func() {
-		g.fitToScreen(src)
+		g.fitToScreenFor(c, a, src)
 	})
 	m.Separator()
 	m.Item("Hide Column").OnClick(func() {
@@ -296,30 +297,28 @@ func (g *Grid) columnEmpty(src *Source, col int) bool {
 	return len(src.Rows) > 0
 }
 
-// fitWidth is the width that shows a column's values read, up to a limit.
-func (g *Grid) fitWidth(a Host, src *Source, col int) float32 {
-	n := len([]rune(src.Cols[col].Name)) + 2
-	for r := 0; r < len(src.Rows) && r < 2000; r++ {
-		n = max(n, len([]rune(cellText(a.Settings().ViewFormat.Format(src.Rows[r][col]), 200))))
-	}
-	return float32(min(max(n*7+28, 60), 900))
+// fitWidthFor is the width that shows a column's values read, up to a limit.
+func (g *Grid) fitWidthFor(c *ui.Context, a Host, src *Source, col int) float32 {
+	return g.measureColumnWidth(c, a, src, col, 2000, 200, 60, 900)
 }
 
 func (g *Grid) setWidth(col int, w float32) {
+	id := colID(col)
+	g.markUserResized(id)
 	lay := g.colLayout.Peek()
 	widths := maps.Clone(lay.Widths)
 	if widths == nil {
 		widths = map[string]float32{}
 	}
-	widths[colID(col)] = w
+	widths[id] = w
 	lay.Widths = widths
 	g.colLayout.Set(lay)
 }
 
-// fitToScreen shares the table's width among its visible columns, as
+// fitToScreenFor shares the table's width among its visible columns, as
 // they ask for room.
-func (g *Grid) fitToScreen(src *Source) {
-	widths := g.columnWidths(src)
+func (g *Grid) fitToScreenFor(c *ui.Context, a Host, src *Source) {
+	widths := g.columnWidthsFor(c, a, src)
 	var want float32
 	var cols []int
 	for i := range src.Cols {
@@ -338,7 +337,9 @@ func (g *Grid) fitToScreen(src *Source) {
 		next = map[string]float32{}
 	}
 	for _, i := range cols {
-		next[colID(i)] = max(40, widths[i]*room/want)
+		id := colID(i)
+		g.markUserResized(id)
+		next[id] = max(40, widths[i]*room/want)
 	}
 	lay.Widths = next
 	g.colLayout.Set(lay)

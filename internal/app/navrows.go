@@ -44,7 +44,7 @@ func (a *App) navRow(n navNode, r ui.TreeRow, files bool) {
 	row.Children(func() {
 		switch n.kind {
 		case nodeConn:
-			a.navConnRow(row, cn, n)
+			a.navConnRow(row, cn, n, r)
 		case nodeDatabase:
 			a.navDatabaseRow(row, cn, n, r)
 		case nodeSchema:
@@ -71,7 +71,7 @@ func (a *App) navRow(n navNode, r ui.TreeRow, files bool) {
 
 // navConnRow is a connection's row: its badge, its name, heavier as a
 // heading's, its one schema, and how it stands.
-func (a *App) navConnRow(row ui.Element, cn *connection.Conn, n navNode) {
+func (a *App) navConnRow(row ui.Element, cn *connection.Conn, n navNode, r ui.TreeRow) {
 	c := ui.Current()
 	status := host.ConnStatus(a, cn)
 	connected := func() bool { return status() == connection.StatusConnected }
@@ -83,7 +83,7 @@ func (a *App) navConnRow(row ui.Element, cn *connection.Conn, n navNode) {
 	// One mark before the name: the engine's badge, gray until
 	// connected as the explorers of DataGrip and VS Code have it,
 	// with the connection's dot on its corner.
-	widgets.ConnBadge(cn, status, widgets.SidebarColor()).Tooltip(func() string {
+	widgets.ConnBadge(cn, status).Tooltip(func() string {
 		a.TrackConn(cn)
 		if cn.Status == connection.StatusConnected {
 			tip := cn.Config.Engine.Label() + " " + cn.Version
@@ -122,7 +122,7 @@ func (a *App) navConnRow(row ui.Element, cn *connection.Conn, n navNode) {
 			a.TrackConn(cn)
 			sn, _ := schemaOf(cn, n)
 			return sn.schema
-		}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Grow(1), style.Shrink(1)).Tooltip("Its schema")
+		}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.RowSecondaryColor(r.Selected)), style.SingleLine(true), style.Grow(1), style.Shrink(1)).Tooltip("Its schema")
 	})
 	a.schemaCountButton(cn, "")
 	ui.Show(func() bool { return status() == connection.StatusFailed }, func() {
@@ -171,7 +171,7 @@ func (a *App) navDatabaseRow(row ui.Element, cn *connection.Conn, n navNode, r u
 			a.TrackConn(cn)
 			sn, _ := schemaOf(cn, n)
 			return sn.schema
-		}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()), style.SingleLine(true), style.Shrink(1)).Tooltip("Its schema")
+		}).Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.RowSecondaryColor(r.Selected)), style.SingleLine(true), style.Shrink(1)).Tooltip("Its schema")
 	})
 	ui.Spacer()
 	// An editor on it, for the pointer: its menu has the same.
@@ -443,7 +443,7 @@ func (a *App) projectRow(n navNode, r ui.TreeRow) {
 				case !st.has:
 					ui.Text(st.id).Style(style.SingleLine(true), style.Shrink(fileConnectionShrink), widgets.FontSize(widgets.TextMeta), style.TextColor(style.Palette.Warning)).Tooltip("No connection of " + p.Name + " has this ID")
 				default:
-					ui.Text(st.name).Style(style.SingleLine(true), style.Shrink(fileConnectionShrink), widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.MutedColor())).Tooltip("Runs on " + st.name)
+					ui.Text(st.name).Style(style.SingleLine(true), style.Shrink(fileConnectionShrink), widgets.FontSize(widgets.TextMeta), style.TextColor(widgets.RowSecondaryColor(r.Selected))).Tooltip("Runs on " + st.name)
 				}
 			})
 		case nodeDashboard, nodeModel:

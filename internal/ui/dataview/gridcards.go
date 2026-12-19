@@ -288,19 +288,10 @@ func (g *Grid) cellCard(a Host, src *Source, box ui.Element, data, col int) {
 			return
 		}
 		name, typ := src.Cols[col].Name, src.Cols[col].Type
-		text := a.Settings().ViewFormat.Format(v)
-		if t, ok := v.(db.Typed); ok {
-			text = string(t)
-		} else if s, ok := v.(string); ok {
-			text = s
-		}
+		text := g.formatCell(a, src, col, v)
 		shown := ""
 		if v != nil {
-			sv := v
-			if typed, ok := sv.(db.Typed); ok {
-				sv = string(typed)
-			}
-			shown = cellText(a.Settings().ViewFormat.Format(sv), cellTextRunes)
+			shown = cellText(text, cellTextRunes)
 		}
 		width := box.Bounds().W
 		fontSize := widgets.ScaleDIP(ui.Untrack(c.Theme), a.Settings().GridFontSize())
@@ -335,12 +326,7 @@ func (g *Grid) cellCard(a Host, src *Source, box ui.Element, data, col int) {
 					return
 				}
 				curName, curTyp := src.Cols[col].Name, src.Cols[col].Type
-				curText := a.Settings().ViewFormat.Format(curV)
-				if t, ok := curV.(db.Typed); ok {
-					curText = string(t)
-				} else if s, ok := curV.(string); ok {
-					curText = s
-				}
+				curText := g.formatCell(a, src, col, curV)
 				curKind := cellCardOf(curV, curName, curTyp, kind == cardText)
 				if curKind != cardJSON && g.hasRefPreview != nil && g.hasRefPreview(col) {
 					curKind = cardRef

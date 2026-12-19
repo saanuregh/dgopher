@@ -2,6 +2,8 @@ package dataview
 
 import (
 	"fmt"
+	"image/color"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	"dgopher/internal/settings"
 	"dgopher/internal/testutil"
 	"dgopher/internal/ui/editor"
+	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -317,11 +320,17 @@ func TestFitWidths(t *testing.T) {
 	a := NewFakeHost(t)
 	src := &Source{Cols: []db.ColumnInfo{{Name: "a"}}, Rows: [][]any{{strings.Repeat("x", 80)}}}
 	g := NewGrid()
-	if w := g.fitWidth(a, src, 0); w != float32(80*7+28) {
-		t.Fatalf("fit %v", w)
+	w13 := g.fitWidthFor(nil, a, src, 0)
+	if w13 < 500 || w13 > 900 {
+		t.Fatalf("fit width at 13 DIP = %v, want in [500, 900]", w13)
 	}
+	a.Settings().GridFont = 18
+	if w18 := g.fitWidthFor(nil, a, src, 0); w18 <= w13 || w18 > 900 {
+		t.Fatalf("fit width at 18 DIP = %v, want > %v and <= 900", w18, w13)
+	}
+	a.Settings().GridFont = 13
 	g.viewW = 560
-	g.fitToScreen(src)
+	g.fitToScreenFor(nil, nil, src)
 	if w := g.colLayout.Peek().Widths[colID(0)]; w != 500 {
 		t.Fatalf("screen %v", w)
 	}
@@ -841,5 +850,375 @@ func TestViewOrderAndColumnWidthsCache(t *testing.T) {
 	w3 := g.columnWidths(src)
 	if &w3[0] == wPtr || len(w3) != 3 {
 		t.Fatalf("columnWidths did not invalidate on new col: len=%d", len(w3))
+	}
+}
+
+func TestColumnWidthsMeasuredAndLiveSync(t *testing.T) {
+	t.Parallel()
+	a := NewFakeHost(t)
+	uuid := "550e8400-e29b-41d4-a716-446655440000"
+	src := &Source{
+		Cols: []db.ColumnInfo{
+			{Name: "cycle_id", Type: "INTEGER"},
+			{Name: "node_id", Type: "TEXT"},
+			{Name: "broker_order_id", Type: "TEXT"},
+			{Name: "request_uuid", Type: "TEXT"},
+		},
+		Rows: [][]any{
+			{int64(10000001), "QSwGXL4a", "212117894827104", uuid},
+		},
+	}
+	g := NewGrid()
+	tt := testutil.NewTester(t, func() {
+		widgets.ApplyTheme("")
+		g.View(a, src)
+	}, 1200, 260)
+	tt.Frame()
+
+	for _, tc := range []struct {
+		col   int
+		head  string
+		value string
+	}{
+		{0, "cycle_id", "10000001"},
+		{1, "node_id", "QSwGXL4a"},
+		{2, "broker_order_id", "212117894827104"},
+	} {
+		hRect, okH := tt.Find(tc.head)
+		vRect, okV := tt.Find(tc.value)
+		if !okH || !okV {
+			t.Fatalf("missing header %q (%v) or value %q (%v); texts=%q", tc.head, okH, tc.value, okV, tt.Texts())
+		}
+		if vRect.X+vRect.W > hRect.X+hRect.W-1 {
+			t.Errorf("column %q truncated value %q: value right=%v > header right=%v (colW=%v)", tc.head, tc.value, vRect.X+vRect.W, hRect.X+hRect.W, hRect.W)
+		}
+	}
+	uuidHead, ok := tt.Find("request_uuid")
+	if !ok {
+		t.Fatalf("request_uuid header not found: %q", tt.Texts())
+	}
+	if uuidHead.W > 240.5 || uuidHead.W < 239 {
+		t.Fatalf("36-char UUID column width = %v, want clamped at 240 DIPs", uuidHead.W)
+	}
+
+	tbBefore := g.table
+	nodeBefore, _ := tt.Find("node_id")
+	// User resizes broker_order_id to 180 DIPs; auto-sync must preserve it.
+	g.setWidth(2, 180)
+	tt.Frame()
+
+	// ViewFormat change updates widths live without remounting ui.Table.
+	a.Settings().ViewFormat.GroupNumbers = true
+	a.SaveSettings()
+	tt.Frame()
+	tt.Frame()
+	if g.table != tbBefore {
+		t.Fatal("ViewFormat change remounted ui.Table instead of updating widths live")
+	}
+	if g.userResized[colID(1)] {
+		t.Fatal("auto-synced column node_id was falsely marked userResized")
+	}
+
+	// Refresh snapshot keeps only user-resized widths, not auto-synced widths.
+	saved := g.snapshotUserLayout()
+	if _, ok := saved.Widths[colID(2)]; !ok {
+		t.Fatalf("snapshotUserLayout dropped user-resized broker_order_id: %+v", saved.Widths)
+	}
+	if _, ok := saved.Widths[colID(1)]; ok {
+		t.Fatalf("snapshotUserLayout kept auto-synced node_id as user-resized: %+v", saved.Widths)
+	}
+
+	// GridFontSize bump remounts cleanly with scaled header spacing (avoiding
+	// restyleTree padding drift), growing auto-sized columns while preserving
+	// the user-resized broker_order_id width and unclipped right-edge dividers.
+	a.Settings().GridFont = 18
+	a.SaveSettings()
+	tt.Frame()
+	tt.Frame()
+
+	nodeAfter, _ := tt.Find("node_id")
+	if nodeAfter.W <= nodeBefore.W {
+		t.Fatalf("node_id width did not grow on GridFontSize 13->18: before=%v after=%v", nodeBefore.W, nodeAfter.W)
+	}
+	brokerAfter, _ := tt.Find("broker_order_id")
+	if math.Abs(float64(brokerAfter.W-180)) > 1 {
+		t.Fatalf("user-resized broker_order_id width changed on font bump: got %v, want 180", brokerAfter.W)
+	}
+	uuidAfter, _ := tt.Find("request_uuid")
+	if uuidAfter.W > 240.5 {
+		t.Fatalf("request_uuid exceeded 240 DIP cap after font bump: got %v", uuidAfter.W)
+	}
+	// Verify vertical right-edge GridLine stays unclipped at GridFontSize=18.
+	img := tt.Image()
+	rowY := int(math.Round(float64(nodeAfter.Y + nodeAfter.H + 10)))
+	divX := int(math.Round(float64(nodeAfter.X + nodeAfter.W - 1)))
+	if img.At(divX, rowY) == img.At(divX-3, rowY) {
+		t.Fatalf("vertical GridLine clipped after GridFontSize 13->18 at x=%d y=%d: got %v == bg %v", divX, rowY, img.At(divX, rowY), img.At(divX-3, rowY))
+	}
+
+	// Explicit setWidth matching the current auto-width (e.g. Fit Width to Values
+	// when content already fits under the 240-DIP cap) must survive remounts.
+	autoNodeW := g.lastAutoWidths[colID(1)]
+	g.setWidth(1, autoNodeW)
+	g.bumpSchema()
+	tt.Frame()
+	tt.Frame()
+	if got := g.colLayout.Peek().Widths[colID(1)]; math.Abs(float64(got-autoNodeW)) > 0.5 {
+		t.Fatalf("explicit setWidth equal to auto-width wiped across remount: got %v, want %v", got, autoNodeW)
+	}
+
+	// Batched Refresh (snapshot -> reset -> restore in same batch, then remount)
+	// must keep user-resized widths instead of pruning them in seedAutoWidths.
+	refreshed := g.snapshotUserLayout()
+	g.reset()
+	g.colLayout.Set(refreshed)
+	tt.Frame()
+	tt.Frame()
+	if got := g.colLayout.Peek().Widths[colID(2)]; math.Abs(float64(got-180)) > 0.5 {
+		t.Fatalf("user-resized width wiped after Refresh remount: got %v, want 180", got)
+	}
+}
+
+func TestGridHeaderAndRowNumberScaleWithGridFont(t *testing.T) {
+	t.Parallel()
+	a := NewFakeHost(t)
+	src := &Source{
+		Cols: []db.ColumnInfo{{Name: "amount", Type: "INTEGER"}, {Name: "symbol", Type: "TEXT"}},
+		Rows: [][]any{{int64(42), "NIFTY"}},
+	}
+	g := NewGrid()
+	tt := testutil.NewTester(t, func() {
+		widgets.ApplyTheme("")
+		g.View(a, src)
+	}, 700, 260)
+	tt.Frame()
+
+	head13, okH := tt.Find("amount")
+	rn13, okR := tt.Find("1")
+	if !okH || !okR {
+		t.Fatalf("missing header (%v) or row number (%v): %q", okH, okR, tt.Texts())
+	}
+
+	a.Settings().GridFont = 18
+	a.SaveSettings()
+	tt.Frame()
+	tt.Frame()
+
+	head18, _ := tt.Find("amount")
+	rn18, _ := tt.Find("1")
+	if head18.H <= head13.H+2 {
+		t.Fatalf("header height did not scale with GridFontSize 13->18: h13=%v h18=%v", head13.H, head18.H)
+	}
+	if rn18.H <= rn13.H+1 {
+		t.Fatalf("row number text height did not scale with GridFontSize 13->18: rn13=%v rn18=%v", rn13.H, rn18.H)
+	}
+}
+
+func TestGridVerticalDividersAndPersistentScrollbar(t *testing.T) {
+	t.Parallel()
+	colorDist := func(a, b color.RGBA) int {
+		d := func(x, y uint8) int {
+			if x > y {
+				return int(x - y)
+			}
+			return int(y - x)
+		}
+		return max(d(a.R, b.R), max(d(a.G, b.G), d(a.B, b.B)))
+	}
+
+	// Overflowing grid: 8 wide columns in a 500x240 viewport.
+	a := NewFakeHost(t)
+	cols := make([]db.ColumnInfo, 8)
+	row := make([]any, 8)
+	for i := range cols {
+		cols[i] = db.ColumnInfo{Name: fmt.Sprintf("column_name_%d", i), Type: "TEXT"}
+		row[i] = fmt.Sprintf("value_text_%d", i)
+	}
+	src := &Source{Cols: cols, Rows: [][]any{row, row, row}}
+	g := NewGrid()
+	tt := testutil.NewTester(t, func() {
+		widgets.ApplyTheme("")
+		g.View(a, src)
+	}, 500, 240)
+	tt.SetDark(true)
+	tt.Frame()
+
+	img := tt.Image()
+	if img == nil {
+		t.Fatal("overflowing grid rendered nil image")
+	}
+	h0, okH := tt.Find("column_name_0")
+	c0, okC := tt.Find("value_text_0")
+	if !okH || !okC {
+		t.Fatalf("missing col 0 header (%v) or cell (%v)", okH, okC)
+	}
+	// Check 1px vertical GridLine right-edge divider on column 0's data cell.
+	rowY := int(c0.Y + c0.H/2)
+	edgeX := int(math.Round(float64(h0.X+h0.W))) - 1
+	bgSample := img.RGBAAt(max(0, edgeX-4), rowY)
+	foundRule := false
+	for x := max(0, edgeX-1); x <= min(img.Bounds().Max.X-1, edgeX+1); x++ {
+		if colorDist(img.RGBAAt(x, rowY), bgSample) >= 8 {
+			foundRule = true
+			break
+		}
+	}
+	if !foundRule {
+		t.Fatalf("vertical column divider not painted near right edge x=%d y=%d (bg=%v, edge=%v)", edgeX, rowY, bgSample, img.RGBAAt(edgeX, rowY))
+	}
+
+	// Check persistent horizontal scrollbar thumb at rest along the bottom strip.
+	barBg := img.RGBAAt(495, 239)
+	thumbPx := 0
+	for y := 228; y < 240; y++ {
+		for x := 10; x < 480; x++ {
+			if colorDist(img.RGBAAt(x, y), barBg) >= 15 {
+				thumbPx++
+			}
+		}
+	}
+	if thumbPx < 20 {
+		t.Fatalf("persistent horizontal scrollbar thumb not visible at rest on overflowing grid (diff pixels=%d)", thumbPx)
+	}
+
+	// Non-overflowing grid: 2 narrow columns fit comfortably in 500x240 -> no horizontal scrollbar.
+	aFit := NewFakeHost(t)
+	srcFit := &Source{
+		Cols: []db.ColumnInfo{{Name: "id", Type: "INT"}, {Name: "k", Type: "TEXT"}},
+		Rows: [][]any{{int64(1), "ok"}},
+	}
+	gFit := NewGrid()
+	ttFit := testutil.NewTester(t, func() {
+		widgets.ApplyTheme("")
+		gFit.View(aFit, srcFit)
+	}, 500, 240)
+	ttFit.SetDark(true)
+	ttFit.Frame()
+	fitImg := ttFit.Image()
+	fitBg := fitImg.RGBAAt(495, 239)
+	fitThumbPx := 0
+	for y := 228; y < 240; y++ {
+		for x := 10; x < 480; x++ {
+			if colorDist(fitImg.RGBAAt(x, y), fitBg) >= 15 {
+				fitThumbPx++
+			}
+		}
+	}
+	if fitThumbPx > 0 {
+		t.Fatalf("unexpected horizontal scrollbar pixels (%d) on non-overflowing grid", fitThumbPx)
+	}
+}
+
+func TestGridIdentifierColumnsSkipGrouping(t *testing.T) {
+	t.Parallel()
+	a := NewFakeHost(t)
+	a.Settings().ViewFormat.NonRegionalNumbers = true
+	src := &Source{
+		Cols: []db.ColumnInfo{
+			{Name: "cycle_id", Type: "INTEGER"},
+			{Name: "scrip_code", Type: "INTEGER"},
+			{Name: "underlying", Type: "INTEGER"},
+		},
+		Rows: [][]any{
+			{int64(10000001), int64(221920), int64(25139250)},
+		},
+	}
+	g := NewGrid()
+	tt := testutil.NewTester(t, func() {
+		widgets.ApplyTheme("")
+		g.View(a, src)
+	}, 700, 240)
+	tt.Frame()
+
+	// Default ViewFormat{} has GroupNumbers == false: all numbers render ungrouped.
+	for _, want := range []string{"10000001", "221920", "25139250"} {
+		if !slices.Contains(tt.Texts(), want) {
+			t.Fatalf("default ViewFormat missing ungrouped %q in %q", want, tt.Texts())
+		}
+	}
+
+	// Opt-in GroupNumbers skips identifier columns (cycle_id, scrip_code) while grouping underlying.
+	a.Settings().ViewFormat.GroupNumbers = true
+	a.SaveSettings()
+	tt.Frame()
+
+	for _, want := range []string{"10000001", "221920", "25,139,250"} {
+		if !slices.Contains(tt.Texts(), want) {
+			t.Fatalf("GroupNumbers=true missing %q in %q", want, tt.Texts())
+		}
+	}
+	if slices.Contains(tt.Texts(), "10,000,001") || slices.Contains(tt.Texts(), "221,920") {
+		t.Fatalf("identifier columns were grouped: %q", tt.Texts())
+	}
+	plain := g.plainText(a, src, g.ViewOrder(src), 10)
+	if !strings.Contains(plain, "10000001") || !strings.Contains(plain, "221920") || !strings.Contains(plain, "25,139,250") {
+		t.Fatalf("plainText did not format identifier/quantity columns consistently:\n%s", plain)
+	}
+}
+
+func TestWhereKeywordContrast(t *testing.T) {
+	t.Parallel()
+	_, tt, tb, _ := openNumbers(t, 2, 100)
+	v := tb.view
+	tt.SetDark(true)
+	tt.Frame()
+
+	peakContrast := func(r ui.Rect) (color.RGBA, float64) {
+		img := tt.Image()
+		bg := img.RGBAAt(max(0, int(r.X)), max(0, int(r.Y)))
+		lum := func(c color.RGBA) float64 {
+			ch := func(v uint8) float64 {
+				f := float64(v) / 255.0
+				if f <= 0.03928 {
+					return f / 12.92
+				}
+				return math.Pow((f+0.055)/1.055, 2.4)
+			}
+			return 0.2126*ch(c.R) + 0.7152*ch(c.G) + 0.0722*ch(c.B)
+		}
+		ratio := func(a, b color.RGBA) float64 {
+			la, lb := lum(a), lum(b)
+			if la < lb {
+				la, lb = lb, la
+			}
+			return (la + 0.05) / (lb + 0.05)
+		}
+		best := bg
+		bestRatio := 1.0
+		for y := max(0, int(r.Y)); y < min(img.Bounds().Max.Y, int(math.Ceil(float64(r.Y+r.H)))); y++ {
+			for x := max(0, int(r.X)); x < min(img.Bounds().Max.X, int(math.Ceil(float64(r.X+r.W)))); x++ {
+				px := img.RGBAAt(x, y)
+				if cr := ratio(px, bg); cr > bestRatio {
+					bestRatio, best = cr, px
+				}
+			}
+		}
+		return best, bestRatio
+	}
+
+	whereRect, ok := tt.Find("WHERE")
+	if !ok {
+		t.Fatalf("WHERE label not found: %q", tt.Texts())
+	}
+	emptyPx, emptyCR := peakContrast(whereRect)
+	if emptyCR < 4.5 {
+		t.Fatalf("empty WHERE contrast = %.2f (px=%v), want >= 4.5 (WCAG AA TextMuted)", emptyCR, emptyPx)
+	}
+
+	v.whereIn.Set("id = 1")
+	tt.Frame()
+	activePx, activeCR := peakContrast(whereRect)
+	if activeCR < 4.5 {
+		t.Fatalf("active WHERE contrast = %.2f (px=%v), want >= 4.5 (WCAG AA LabelInk)", activeCR, activePx)
+	}
+	// Active WHERE uses chromatic keyword ink (LabelInk(Syntax[Keyword], Surface)),
+	// never dimmer than empty and never the broken 0.4*0.8 alpha.
+	chroma := func(c color.RGBA) int {
+		hi := max(c.R, max(c.G, c.B))
+		lo := min(c.R, min(c.G, c.B))
+		return int(hi - lo)
+	}
+	if chroma(activePx) <= chroma(emptyPx)+10 {
+		t.Fatalf("active WHERE did not switch to chromatic keyword ink: empty=%v active=%v (Syntax[Keyword] check)", emptyPx, activePx)
 	}
 }

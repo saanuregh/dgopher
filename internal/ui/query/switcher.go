@@ -17,7 +17,6 @@ import (
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -58,8 +57,14 @@ func (q *Tab) switcherView() {
 			ui.Select(dbSig, func() []string {
 				q.a.TrackConn(cn)
 				return cn.Databases
-			}).Label("Database").Tooltip("The database the editor works in").
-				Style(widgets.FontSize(widgets.TextBody), s.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD))).OnChange(func() { // as the toolbar's buttons, as tall
+			}).Label("Database").Tooltip(func() string {
+				q.a.TrackConn(cn)
+				q.trackEnv()
+				if db := q.currentDatabase(); db != "" {
+					return "Database: " + db + " — the database the editor works in"
+				}
+				return "The database the editor works in"
+			}).Style(widgets.ToolbarSelectStyle()).OnChange(func() {
 				next := dbSig.Peek()
 				dbSig.Set(q.currentDatabase())
 				q.switchDatabase(next)
@@ -96,8 +101,14 @@ func (q *Tab) switcherView() {
 			q.a.TrackConn(cn)
 			q.trackEnv()
 			return cn.Schemas[q.Database]
-		}).Label("Schema").Tooltip("The schema unqualified names are found in").
-			Style(widgets.FontSize(widgets.TextBody), s.Padding(widgets.Pad(widgets.SpaceXS, widgets.SpaceMD))).OnChange(func() {
+		}).Label("Schema").Tooltip(func() string {
+			q.a.TrackConn(cn)
+			q.trackEnv()
+			if schema := q.currentSchema(); schema != "" {
+				return "Schema: " + schema + " — the schema unqualified names are found in"
+			}
+			return "The schema unqualified names are found in"
+		}).Style(widgets.ToolbarSelectStyle()).OnChange(func() {
 			next := schemaSig.Peek()
 			schemaSig.Set(q.currentSchema())
 			q.switchSchema(next)

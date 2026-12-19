@@ -10,6 +10,7 @@ import (
 	"dgopher/internal/db"
 	"dgopher/internal/export"
 	"dgopher/internal/keymap"
+	"dgopher/internal/settings"
 	"dgopher/internal/ui/chart"
 	"dgopher/internal/ui/widgets"
 
@@ -39,13 +40,15 @@ type Grid struct {
 	pendingScrollAlign s.Alignment
 
 	// Reactive selection, layout, sort, filter, presentation, and editing state.
-	selKey    *ui.Signal[int]            // chosen cursor data row key (-1 for none)
-	selection *ui.Set[int]               // multi-selected data row keys
-	cells     *ui.Signal[ui.ColumnRange] // selected column block
-	colLayout *ui.Signal[ui.TableLayout] // column order & user widths
-	sortSig   *ui.Signal[[]ui.SortOrder] // multi-column sort order
-	Filter    *ui.Signal[string]         // quick filter text
-	ShowValue *ui.Signal[bool]           // whether side panels are shown
+	selKey         *ui.Signal[int]            // chosen cursor data row key (-1 for none)
+	selection      *ui.Set[int]               // multi-selected data row keys
+	cells          *ui.Signal[ui.ColumnRange] // selected column block
+	colLayout      *ui.Signal[ui.TableLayout] // column order & user widths
+	lastAutoWidths map[string]float32         // last auto-measured width per column ID
+	userResized    map[string]bool            // columns explicitly resized by user
+	sortSig        *ui.Signal[[]ui.SortOrder] // multi-column sort order
+	Filter         *ui.Signal[string]         // quick filter text
+	ShowValue      *ui.Signal[bool]           // whether side panels are shown
 
 	// serverSort leaves the order to the database: the grid reports a new
 	// sort via onSort instead of sorting the rows itself.
@@ -144,6 +147,14 @@ type Grid struct {
 	gridPresent
 }
 
+type widthsCacheKey struct {
+	hasRows    bool
+	cellFont   float32
+	headerFont float32
+	format     settings.ViewFormat
+	measured   bool
+}
+
 // gridOrderCache holds the cached view order, numeric column flags, and
 // measured column widths for a Grid.
 type gridOrderCache struct {
@@ -153,12 +164,14 @@ type gridOrderCache struct {
 	numericFrom *db.ColumnInfo
 	numericRows int
 
-	orderKey   orderCacheKey
-	orderSort  []ui.SortOrder
-	orderConds []rowCond
-	orderGen   uint64
-	widths     []float32
-	widthsCols []db.ColumnInfo
+	orderKey     orderCacheKey
+	orderSort    []ui.SortOrder
+	orderConds   []rowCond
+	orderGen     uint64
+	widths       []float32
+	widthsCols   []db.ColumnInfo
+	widthsKey    widthsCacheKey
+	widthSyncGen uint64
 }
 
 func NewGrid() *Grid {
@@ -436,7 +449,10 @@ func (g *Grid) reset() {
 	g.setCursorCol(0)
 	g.selection.Clear()
 	g.colLayout.Set(ui.TableLayout{})
+	g.lastAutoWidths, g.userResized = nil, nil
+	g.widthSyncGen++
 	g.Order, g.orderPos, g.widths, g.widthsCols = nil, nil, nil, nil
+	g.widthsKey = widthsCacheKey{}
 	g.invalidateOrder()
 	g.hidden, g.pinned, g.conds = nil, nil, nil
 	g.refsRow, g.refsShown, g.groupRows, g.groupServer, g.valueKey = -1, nil, nil, false, ""
@@ -473,8 +489,9 @@ func (g *Grid) View(a Host, src *Source) ui.Element {
 	g.cardCellSel = ui.NewSelector[gridCell](g.cardCell)
 
 	// Re-normalize column order whenever the user finishes dragging a header
-	// across the frozen/unfrozen boundary.
-	ui.WatchFunc(g.colLayout.Get, func(_, _ ui.TableLayout) {
+	// across the frozen/unfrozen boundary, and record explicit width drags.
+	ui.WatchFunc(g.colLayout.Get, func(next, _ ui.TableLayout) {
+		g.recordUserResizes(next)
 		g.normalizeLayoutOrder(len(src.Cols))
 	}, ui.TableLayout.Equal)
 

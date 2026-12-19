@@ -33,7 +33,7 @@ func TestRegionalNumbersKeepEveryDigit(t *testing.T) {
 	}
 	for _, c := range cases {
 		withRegion(t, c.locale)
-		if got := (ViewFormat{}).Format(c.v); got != c.want {
+		if got := (ViewFormat{GroupNumbers: true}).Format(c.v); got != c.want {
 			t.Errorf("%s %v: got %q, want %q", c.locale, c.v, got, c.want)
 		}
 	}
@@ -46,12 +46,12 @@ func TestNumberToggles(t *testing.T) {
 		f      ViewFormat
 		want   string
 	}{
-		{"de-DE", ViewFormat{}, "1.234.567,89"},
-		{"de-DE", ViewFormat{UngroupedNumbers: true}, "1234567,89"},
-		{"de-DE", ViewFormat{NonRegionalNumbers: true}, "1,234,567.89"},
-		{"de-DE", ViewFormat{NonRegionalNumbers: true, UngroupedNumbers: true}, "1234567.89"},
-		{"", ViewFormat{}, "1,234,567.89"}, // no region known: grouped with "," and "."
-		{"", ViewFormat{UngroupedNumbers: true}, "1234567.89"},
+		{"de-DE", ViewFormat{GroupNumbers: true}, "1.234.567,89"},
+		{"de-DE", ViewFormat{}, "1234567,89"},
+		{"de-DE", ViewFormat{NonRegionalNumbers: true, GroupNumbers: true}, "1,234,567.89"},
+		{"de-DE", ViewFormat{NonRegionalNumbers: true}, "1234567.89"},
+		{"", ViewFormat{GroupNumbers: true}, "1,234,567.89"}, // no region known: grouped with "," and "."
+		{"", ViewFormat{}, "1234567.89"},
 	}
 	for _, c := range cases {
 		withRegion(t, c.locale)

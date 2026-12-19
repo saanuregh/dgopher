@@ -68,7 +68,7 @@ func openValueEditor(a Host, g *Grid, src *Source, row, col int) {
 	case editable:
 		text = PrettyValue(editText(v))
 	default:
-		text = PrettyValue(a.Settings().ViewFormat.Format(v))
+		text = PrettyValue(g.formatCell(a, src, col, v))
 	}
 	if g.isMasked(col) {
 		text = MaskedText

@@ -55,8 +55,14 @@ type topValue struct {
 	count int64
 }
 
-// profileRows profiles the columns of the rows read.
-func profileRows(src *Source, format func(any) string) []columnProfile {
+// profileRowsCol profiles the columns of the rows read.
+func profileRowsCol(src *Source, format func(col int, v any) string) []columnProfile {
+	formatNum := func(col int, n float64) string {
+		if n == math.Trunc(n) && n >= -9007199254740992 && n <= 9007199254740992 {
+			return format(col, int64(n))
+		}
+		return format(col, n)
+	}
 	out := make([]columnProfile, len(src.Cols))
 	for c, col := range src.Cols {
 		p := columnProfile{name: col.Name, typ: col.Type, count: int64(len(src.Rows))}
@@ -101,18 +107,18 @@ func profileRows(src *Source, format func(any) string) []columnProfile {
 					avg += n / denom
 				}
 			}
-			p.min, p.max = format(nums[0]), format(nums[len(nums)-1])
-			p.avg = format(avg)
+			p.min, p.max = formatNum(c, nums[0]), formatNum(c, nums[len(nums)-1])
+			p.avg = formatNum(c, avg)
 			if m := len(nums) / 2; len(nums)%2 == 1 {
-				p.median = format(nums[m])
+				p.median = formatNum(c, nums[m])
 			} else {
-				p.median = format(nums[m-1]/2 + nums[m]/2)
+				p.median = formatNum(c, nums[m-1]/2+nums[m]/2)
 			}
 			p.bins = histogram(nums)
 		case !other && len(nums) == 0 && len(times) > 0:
 			slices.SortFunc(times, func(a, b time.Time) int { return a.Compare(b) })
-			p.min, p.max = format(times[0]), format(times[len(times)-1])
-			p.median = format(times[len(times)/2])
+			p.min, p.max = format(c, times[0]), format(c, times[len(times)-1])
+			p.median = format(c, times[len(times)/2])
 			secs := lists.Map(times, func(t time.Time) float64 { return float64(t.Unix()) + float64(t.Nanosecond())/1e9 })
 			p.bins = histogram(secs)
 		default:
@@ -185,7 +191,7 @@ func topValues(counts map[string]int64, n int) []topValue {
 }
 
 // serverProfiles reads the rows of db.ProfileSQL.
-func serverProfiles(e db.Engine, cols []db.ColumnInfo, names []string, rows [][]any, format func(any) string) ([]columnProfile, error) {
+func serverProfiles(e db.Engine, cols []db.ColumnInfo, names []string, rows [][]any, format func(colName string, v any) string) ([]columnProfile, error) {
 	ps, err := db.ReadProfiles(e, cols, names, rows, format)
 	if err != nil {
 		return nil, err
@@ -238,11 +244,11 @@ func (g *Grid) profilePanel(a Host, src *Source) {
 			g.profileVer.Get()
 			settingsVer := a.TrackSettings()
 			vf := a.Settings().ViewFormat
-			format := func(v any) string { return cellText(vf.Format(v), 40) }
+			format := func(col int, v any) string { return cellText(g.formatCell(a, src, col, v), 40) }
 			key := fmt.Sprint(g.gen, "/", len(src.Rows), "/", len(src.Cols), "/", rowsVer, "/", editVer, "/", settingsVer, "/", vf)
 			if g.profileKey != key {
 				g.profileKey, g.profileServer, g.profileErr = key, nil, ""
-				g.profiles = withColumnIndexes(profileRows(g.profileSource(src), format), src.Cols)
+				g.profiles = withColumnIndexes(profileRowsCol(g.profileSource(src), format), src.Cols)
 			}
 			profiles := g.profiles
 			widgets.Bar("Profile", func() {

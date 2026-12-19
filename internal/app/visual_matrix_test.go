@@ -167,4 +167,39 @@ func TestVisualMatrixThemesZoomHighContrast(t *testing.T) {
 	if tt.HasExactText("125%") {
 		t.Fatalf("125%% zoom button stayed visible after reset: %q", tt.Texts())
 	}
+
+	// Capture a Staging query tab with wide numeric+text results, Explain split
+	// button, RunsOn badge, and selected connection badge in dark and light.
+	cn.Config.Env = db.Staging
+	cn.Changed()
+	a.connsVer.Set(a.connsVer.Peek() + 1)
+	qt := a.focusedWindow().tabs().At(0).(*query.Tab)
+	a.focusedWindow().tabs().Select(qt)
+	qt.Editor.SetText(`SELECT
+  printf('01a1d451-12f4-7142-a029-%012d', o.id) AS order_id,
+  0 AS slice_number,
+  'bkzrd' AS broker,
+  10000000 + o.id AS cycle_id,
+  printf('QSwGXL%02d', o.id % 100) AS node_id,
+  221900 + o.id AS scrip_code,
+  -65 AS quantity,
+  'nrml' AS product_type,
+  0 AS margin,
+  25139250 AS underlying,
+  o.ordered_at AS created_at,
+  o.status AS status
+FROM orders o LIMIT 15;`)
+	qt.Run(query.RunStatement)
+	testutil.WaitFor(t, tt, "staging query rows", func() bool { return testutil.HasTextContaining(tt, "10000001") })
+	a.nav.tree.sel.Set(navNode{kind: nodeConn, conn: cn.Config.ID})
+	for _, m := range []struct {
+		slug string
+		dark bool
+	}{{"dark", true}, {"light", false}} {
+		applyMatrixTheme(m.slug, m.dark)
+		tt.Frame()
+		tt.Advance(250 * time.Millisecond)
+		tt.Frame()
+		testutil.Snapshot(t, tt, "matrix-query-staging-"+m.slug)
+	}
 }

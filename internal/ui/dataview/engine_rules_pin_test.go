@@ -270,7 +270,7 @@ func TestPinProfile(t *testing.T) {
 				names = []string{"column_name", "column_type", "min", "max", "approx_unique", "avg", "q50", "count", "null_percentage"}
 				rows = [][]any{{"n", "INTEGER", "1", "5", int64(3), "2.5", "2", int64(10), "10.0"}}
 			}
-			ps, err := serverProfiles(e, cols, names, rows, db.Display)
+			ps, err := serverProfiles(e, cols, names, rows, func(_ string, v any) string { return db.Display(v) })
 			add(string(e)+" server profiles", fmt.Sprintf("%+v %v", ps, err))
 		}
 		for _, e := range sqlDialectEngines {

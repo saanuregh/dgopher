@@ -7,6 +7,7 @@ import (
 
 	"dgopher/internal/keymap"
 	"dgopher/internal/lists"
+	"dgopher/internal/settings"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo/style"
@@ -65,11 +66,24 @@ func (v *Viewer) presentationButtons() {
 	})
 }
 
-// tablePresentation mounts the spreadsheet grid (keyed ONLY on schema/hidden/pinned).
+// tablePresentation mounts the spreadsheet grid, remounting only when schema,
+// hidden/pinned columns, or the header spacing scale (GridFontSize / OS
+// TextScale) changes. Keeping dense.Spacing constant per mounted tableView
+// prevents MyGo's Themed.restyleTree from rescaling mounted CellSelect cells'
+// unscaled 10-DIP padding or clearing active cell selections.
 func (g *Grid) tablePresentation(a Host, src *Source) {
+	c := ui.Current()
+	type tableMountKey struct {
+		schema  uint64
+		spacing float32
+	}
 	ui.Box().Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
-		ui.DynamicOn(g.schemaVer.Get, func(uint64) {
-			g.tableView(a, src)
+		ui.DynamicOn(func() tableMountKey {
+			a.TrackSettings()
+			rowH := widgets.RowHeight(widgets.ScaleDIP(c.Theme(), a.Settings().GridFontSize()))
+			return tableMountKey{schema: g.schemaVer.Get(), spacing: max(float32(2.5), rowH/8)}
+		}, func(k tableMountKey) {
+			g.tableView(a, src, k.spacing)
 		})
 		ui.Show(func() bool {
 			g.rowsVer.Get()
@@ -80,23 +94,26 @@ func (g *Grid) tablePresentation(a Host, src *Source) {
 	})
 }
 
-// tableView draws the spreadsheet grid table. It is remounted ONLY when
-// schema, hidden, or pinned columns change.
-func (g *Grid) tableView(a Host, src *Source) {
-	c := ui.Current()
-	cols, visible := g.tableColumns(src)
+// tableView draws the spreadsheet grid table with a fixed header spacing for
+// its mount lifetime.
+func (g *Grid) tableView(a Host, src *Source, spacing float32) {
+	outer := ui.Current()
 	items := func() []int {
 		g.rowsVer.Get()
 		return g.ViewOrder(src)
 	}
-	// Rows as dense as a spreadsheet's: the theme's spacing sizes them.
+	// Rows as dense as a spreadsheet's: spacing is fixed per mount (scaled in
+	// tablePresentation) so header height tracks RowHeight without firing
+	// restyleTree on mounted CellSelect cells.
 	// Chosen cells tinted via GridCellsStyle, keeping values in their own
 	// colors: NULL stays NULL-colored, a number a number's.
 	ui.Themed(func() *ui.Theme {
-		dense := *c.Theme()
-		dense.Spacing = 2.5
+		dense := *outer.Theme()
+		dense.Spacing = spacing
 		return &dense
 	}).Style(style.Grow(1), style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Transparent)).Children(func() {
+		c := ui.Current()
+		cols, visible := g.tableColumnsFor(c, a, src)
 		var tb *ui.TableElement[int, int]
 		var pinnedHeads, scrollHeads []ui.Element
 		// Workaround for MyGo TableElement.VirtualColumns: cells made lazily
@@ -112,10 +129,10 @@ func (g *Grid) tableView(a Host, src *Source) {
 		tb = ui.Table(items, func(data int) int { return data }, cols, func(data, col int) {
 			ui.Show(alive, func() {
 				if col == 0 {
-					g.rowNumberCell(tb, src, data)
+					g.rowNumberCell(a, tb, src, data)
 					return
 				}
-				g.cell(a, src, data, visible[col-1])
+				g.cell(a, src, data, visible[col-1], true)
 			})
 		}).
 			Select(g.selKey).
@@ -125,6 +142,8 @@ func (g *Grid) tableView(a Host, src *Source) {
 			Columns(g.colLayout).
 			SortBy(g.sortSig).
 			VirtualColumns().
+			KeepScrollbars(true).
+			ScrollbarStyle(widgets.GridScrollbarStyle()).
 			RowHeight(widgets.RowHeight(widgets.ScaleDIP(ui.Untrack(c.Theme), a.Settings().GridFontSize()))).
 			HeaderCell(func(cell ui.Element, col int) {
 				if col > 0 {
@@ -168,7 +187,10 @@ func (g *Grid) tableView(a Host, src *Source) {
 					g.ShowValue.Set(true)
 				}
 			}).
-			Style(style.Grow(1), style.Width(style.Fill), style.Height(style.Fill), widgets.FontSize(widgets.TextSmall)).
+			Style(style.Grow(1), style.Width(style.Fill), style.Height(style.Fill), style.FontSize(func() float32 {
+				a.TrackSettings()
+				return widgets.GridHeaderFontSize(c.Theme(), a.Settings().GridFontSize())
+			})).
 			Label("Results")
 
 		if len(pinnedHeads) > 0 {
@@ -211,12 +233,26 @@ func (g *Grid) tableView(a Host, src *Source) {
 		}
 
 		g.table = tb
-		ui.Watch(func() float32 {
+		type tableMetricsKey struct {
+			gridFont, textScale float32
+			viewFormat          settings.ViewFormat
+			hasRows             bool
+		}
+		ui.Watch(func() tableMetricsKey {
 			g.editVer.Get()
+			g.rowsVer.Get()
 			a.TrackSettings()
-			return widgets.RowHeight(widgets.ScaleDIP(c.Theme(), a.Settings().GridFontSize()))
-		}, func(h, _ float32) {
-			tb.RowHeight(h)
+			th := c.Theme()
+			return tableMetricsKey{a.Settings().GridFontSize(), th.FontSize, a.Settings().ViewFormat, len(src.Rows) > 0}
+		}, func(next, prev tableMetricsKey) {
+			tb.RowHeight(widgets.RowHeight(widgets.ScaleDIP(ui.Untrack(c.Theme), next.gridFont)))
+			if prev.gridFont == 0 {
+				return
+			}
+			if next.gridFont != prev.gridFont || next.textScale != prev.textScale ||
+				next.viewFormat != prev.viewFormat || (next.hasRows && !prev.hasRows) {
+				g.syncAutoWidths(c, a, src)
+			}
 		})
 		if g.pendingScrollRow >= 0 {
 			row, align := g.pendingScrollRow, g.pendingScrollAlign
@@ -277,24 +313,21 @@ func (g *Grid) tableView(a Host, src *Source) {
 	})
 }
 
-func (g *Grid) rowNumberCell(tb *ui.TableElement[int, int], src *Source, data int) {
+func (g *Grid) rowNumberCell(a Host, tb *ui.TableElement[int, int], src *Source, data int) {
 	c := ui.Current()
 	box := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.End), style.Justify(style.Center))
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
-		if g.edits == nil {
-			return
-		}
-		pal := widgets.PaletteIn(p)
 		var fill style.Color
-		switch {
-		case data >= len(src.Rows):
-			fill = pal.Inserted
-		case g.edits.deleted[data]:
-			fill = pal.Deleted
-		default:
-			return
+		if g.edits != nil {
+			pal := widgets.PaletteIn(p)
+			switch {
+			case data >= len(src.Rows):
+				fill = pal.Inserted
+			case g.edits.deleted[data]:
+				fill = pal.Deleted
+			}
 		}
-		widgets.PaintTableCellFill(p, r, fill, style.Color{})
+		widgets.PaintTableCellChrome(p, cellChromeRect(p.Theme(), r), true, fill, style.Color{}, p.Theme().Border)
 	})
 	ui.Effect(func() {
 		g.editVer.Get()
@@ -305,7 +338,10 @@ func (g *Grid) rowNumberCell(tb *ui.TableElement[int, int], src *Source, data in
 			g.rowsVer.Get()
 			return strconv.Itoa(g.viewPos(data) + 1)
 		}).Style(
-			widgets.FontSize(widgets.TextSmall),
+			style.FontSize(func() float32 {
+				a.TrackSettings()
+				return widgets.GridHeaderFontSize(c.Theme(), a.Settings().GridFontSize())
+			}),
 			style.FontFeatures("tnum"),
 			style.SingleLine(true),
 			style.TextColor(func() style.Color {
@@ -410,7 +446,7 @@ func (g *Grid) recordView(a Host, src *Source) {
 				}
 				ui.DynamicOn(curData, func(data int) {
 					if data >= 0 {
-						g.cell(a, src, data, field)
+						g.cell(a, src, data, field, false)
 					}
 				})
 			}).
@@ -480,7 +516,7 @@ func (g *Grid) textView(a Host, src *Source) {
 		}
 		return g.text
 	}
-	sv := ui.ScrollView().Style(style.Overflow(style.ScrollBoth), style.Grow(1), style.Background(widgets.EditorBgColor())).Focusable()
+	sv := ui.ScrollView().KeepScrollbars(true).ScrollbarStyle(widgets.GridScrollbarStyle()).Style(style.Overflow(style.ScrollBoth), style.Grow(1), style.Background(widgets.EditorBgColor())).Focusable()
 	keymap.ScopeElement(sv, keymap.Grid)
 	keymap.InterceptPending(sv)
 	keymap.OnElement(sv, keymap.ValuePanel, func() {
@@ -528,7 +564,7 @@ func (g *Grid) plainTextColumns(a Host, src *Source, order, cols []int, limit in
 			if v != nil && g.isMasked(col) {
 				s = MaskedText
 			} else {
-				s = cellText(a.Settings().ViewFormat.Format(v), 60)
+				s = cellText(g.formatCell(a, src, col, v), 60)
 			}
 			cells[i][j] = s
 			widths[j] = max(widths[j], utf8.RuneCountInString(s))

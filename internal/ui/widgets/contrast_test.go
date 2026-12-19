@@ -175,6 +175,35 @@ func TestThemeContrast(t *testing.T) {
 						}
 					}
 				}
+
+				// Active WHERE keyword ink on Surface meets >= 4.5:1.
+				kwInk := LabelInk(pal.Syntax[sqltext.Keyword], th.Surface)
+				if r := contrast(kwInk, th.Surface); r < 4.5 {
+					t.Errorf("keyword LabelInk %s on surface %s is %.2f:1, under 4.5", HexColor(kwInk), HexColor(th.Surface), r)
+				}
+
+				// Selected and inactive row tints on Background and Sidebar keep Text and TextMuted >= 4.5:1.
+				rowTints := map[string]s.Color{
+					"chosenTint":   chosenTint(&th),
+					"inactiveTint": inactiveTint(&th),
+				}
+				rowBgs := map[string]s.Color{
+					"background": th.Background,
+					"sidebar":    pal.Sidebar,
+				}
+				for tintName, tint := range rowTints {
+					a := float32(tint.A) / 255
+					rgb := s.RGB(tint.R, tint.G, tint.B)
+					for bgName, bg := range rowBgs {
+						comp := bg.Mix(rgb, a)
+						if r := contrast(th.Text, comp); r < 4.5 {
+							t.Errorf("text %s on %s+%s %s is %.2f:1, under 4.5", HexColor(th.Text), bgName, tintName, HexColor(comp), r)
+						}
+						if r := contrast(th.TextMuted, comp); r < 4.5 {
+							t.Errorf("textMuted %s on %s+%s %s is %.2f:1, under 4.5", HexColor(th.TextMuted), bgName, tintName, HexColor(comp), r)
+						}
+					}
+				}
 			})
 		}
 	}
@@ -239,6 +268,9 @@ func TestThemeWithPreferencesTextScaleAndHighContrast(t *testing.T) {
 			}
 			if pal.LineNumber == basePal.LineNumber {
 				t.Errorf("HighContrast did not boost PaletteFor.LineNumber (%s)", HexColor(pal.LineNumber))
+			}
+			if pal.GridLine == basePal.GridLine {
+				t.Errorf("HighContrast did not boost PaletteFor.GridLine (%s)", HexColor(pal.GridLine))
 			}
 		})
 	}

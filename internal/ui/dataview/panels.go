@@ -343,9 +343,12 @@ func (g *Grid) groupingPanel(a Host, src *Source) {
 						a.TrackSettings()
 						parts := make([]string, len(gr.vals))
 						for j, v := range gr.vals {
-							parts[j] = cellText(a.Settings().ViewFormat.Format(v), 40)
 							if v != nil && j < len(g.groupCols) && g.isMasked(g.groupCols[j]) {
 								parts[j] = MaskedText
+							} else if j < len(g.groupCols) {
+								parts[j] = cellText(g.formatCell(a, src, g.groupCols[j], v), 40)
+							} else {
+								parts[j] = cellText(a.Settings().ViewFormat.Format(v), 40)
 							}
 						}
 						return strings.Join(parts, " · ")

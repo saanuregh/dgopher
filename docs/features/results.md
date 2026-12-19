@@ -20,11 +20,12 @@ One viewer shows both a query's results and a table's data.
 - A table's tab starts with what it shows of the table: Data, Structure,
   DDL or Diagram. In manual commit, Commit and Roll Back end its bar, as
   they end an editor's.
-- Formats: numbers show in your region's format with thousands
-  separators by default, as in DBeaver, and either can be turned off
-  (every digit is kept); dates, booleans, binary and NULL; dates in your
+- Formats: numbers show ungrouped by default (with your region's decimal
+  separator when known), and thousands separators can be turned on in
+  View/Format (skipping integer keys and identifier/code columns; every
+  digit is kept); dates, booleans, binary and NULL; dates in your
   region's format; row colors by value. The text's size is in Settings;
-  ⌘= and ⌘- zoom the whole window.
+  ⌘= and ⌘- zoom the whole window (⌘0 resets zoom).
 - **Refresh**, **Fetch All** (with Stop, which keeps the rows read), and on
   a table **Count** (`SELECT COUNT(*)`, with Stop). The keys: F5, ⌘⌥⇧N and
   ⌘⌥N for the next page.
