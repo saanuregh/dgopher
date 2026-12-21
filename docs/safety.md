@@ -19,6 +19,7 @@ statement the policy cannot classify counts as a write.
 - [Grid edits](#grid-edits)
 - [How statements are classified](#how-statements-are-classified)
 - [What the policy cannot catch](#what-the-policy-cannot-catch)
+- [The AI chat's agents](#the-ai-chats-agents)
 - [Secrets](#secrets)
 
 ## The policy at a glance
@@ -662,6 +663,24 @@ has only read privileges.
 DuckDB also reads local files and, by default, installs extensions from the
 network on first use. A shared `.duckdb` file can hold views that read your
 files or fetch a fixed URL when you query them.
+
+## The AI chat's agents
+
+The chat's agent reaches your databases only through DGopher's tools: they
+read schemas, and run a read only once you allow it, never on production
+and never on a connection that keeps its rows from the chat.
+
+- **Claude Code, pi and Codex** start with their own tools switched off,
+  so they cannot read files or run commands.
+- **ACP agents** (Gemini CLI, GitHub Copilot, Cursor, Goose and those you
+  add) keep their own tools: ACP has no way to switch them off. DGopher
+  refuses everything they ask permission for, except its own tools, does
+  not lend them its own file access or terminals, runs them in a folder of
+  its own (not your project's), and removes `DGOPHER_*` variables from
+  their environment. What an agent does without asking, such as reading a file,
+  still happens. The chat asks once per agent before it runs one, and marks
+  its header "Own tools". A project's workspace never starts an agent you
+  have not allowed.
 
 ## Secrets
 

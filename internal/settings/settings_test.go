@@ -1,6 +1,9 @@
 package settings
 
 import (
+	"encoding/json"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 )
@@ -124,5 +127,62 @@ func TestGridTextDefaultsToThirteen(t *testing.T) {
 	}
 	if got := (Settings{GridFont: 12.5}).GridFontSize(); got != 12.5 {
 		t.Errorf("a size set to 12.5 reads %v", got)
+	}
+}
+
+// An added ACP agent gets a unique name from its label; removing it
+// takes its consent, model and effort with it.
+func TestChatAgents(t *testing.T) {
+	preset := func(name string) bool { return name == "acp:gemini" }
+	var s Settings
+	for _, tc := range []struct{ label, want string }{
+		{"Gemini CLI", "acp:gemini-cli"},
+		{"Gemini CLI", "acp:gemini-cli-2"},
+		{"gemini", "acp:gemini-2"}, // a preset holds acp:gemini
+		{"!!", "acp:agent"},
+		{"", "acp:agent-2"},
+	} {
+		a := s.AddChatAgent(tc.label, []string{"x", "--acp"}, preset)
+		if a.Name != tc.want {
+			t.Errorf("AddChatAgent(%q) named %q, want %q", tc.label, a.Name, tc.want)
+		}
+	}
+	if len(s.ChatAgents) != 5 || s.ChatAgents[0].Label != "Gemini CLI" || !slices.Equal(s.ChatAgents[0].Command, []string{"x", "--acp"}) {
+		t.Fatalf("agents %+v", s.ChatAgents)
+	}
+
+	if s.ChatAgentAllowed("acp:gemini-cli") {
+		t.Fatal("allowed before consent")
+	}
+	if !s.AllowChatAgent("acp:gemini-cli") || s.AllowChatAgent("acp:gemini-cli") {
+		t.Fatal("AllowChatAgent reports no change once allowed")
+	}
+	if !s.ChatAgentAllowed("acp:gemini-cli") {
+		t.Fatal("not allowed after consent")
+	}
+
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back Settings
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(back.ChatAgents, s.ChatAgents) || !slices.Equal(back.ChatAgentsAllowed, s.ChatAgentsAllowed) {
+		t.Fatalf("round trip: %+v %v", back.ChatAgents, back.ChatAgentsAllowed)
+	}
+
+	s.ChatModels = map[string]string{"acp:gemini-cli": "m", "claude": "opus"}
+	s.ChatEfforts = map[string]string{"acp:gemini-cli": "high"}
+	s.ChatProvider = "acp:gemini-cli"
+	if !s.RemoveChatAgent("acp:gemini-cli") || s.RemoveChatAgent("acp:gemini-cli") {
+		t.Fatal("RemoveChatAgent reports no change once removed")
+	}
+	if s.ChatAgentAllowed("acp:gemini-cli") || s.ChatProvider != "" || s.ChatModels["acp:gemini-cli"] != "" || s.ChatEfforts["acp:gemini-cli"] != "" || s.ChatModels["claude"] != "opus" {
+		t.Fatalf("after remove: allowed %v, models %v, efforts %v", s.ChatAgentsAllowed, s.ChatModels, s.ChatEfforts)
+	}
+	if len(s.ChatAgents) != 4 || s.ChatAgents[0].Name != "acp:gemini-cli-2" {
+		t.Fatalf("after remove: %+v", s.ChatAgents)
 	}
 }

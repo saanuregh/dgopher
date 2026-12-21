@@ -57,6 +57,10 @@ func (t *Chat) models() *modelList {
 	if l := modelLists[name]; l != nil {
 		return l
 	}
+	info, err := t.agentFor(name)
+	if err != nil {
+		return &modelList{} // the agent may not run, to list them
+	}
 	l := &modelList{loading: true}
 	modelLists[name] = l
 	bumpModelsVer()
@@ -67,7 +71,7 @@ func (t *Chat) models() *modelList {
 		})
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		p, err := t.agentProvider(ctx, name)
+		p, err := t.agentProvider(ctx, info)
 		var models []agent.Model
 		if err == nil {
 			models, err = p.ListModels(ctx, agent.ListModelsOptions{})

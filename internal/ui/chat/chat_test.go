@@ -75,7 +75,7 @@ func chatWith(t *testing.T, models ...agent.Model) (*hosttest.FakeHost, *ui.Test
 	bumpModelsVer()
 	saved := OpenClient
 	t.Cleanup(func() { OpenClient = saved })
-	OpenClient = func(ctx context.Context, _ string) (*agent.Client, string, error) {
+	OpenClient = func(ctx context.Context, _ ProviderInfo) (*agent.Client, string, error) {
 		client, err := agent.Open(ctx, agent.WithProviders(map[string]any{"fake": nil}))
 		return client, "fake", err
 	}
@@ -1132,9 +1132,9 @@ func TestToolLeftRunning(t *testing.T) {
 // An agent whose command line is not there says to install it.
 func TestNotInstalled(t *testing.T) {
 	_, tt, _, tab := chatWith(t)
-	tab.openClient = func(ctx context.Context, provider string) (*agent.Client, string, error) {
-		client, err := agent.Open(ctx, agent.WithProviders(map[string]any{provider: agent.ClaudeOptions{Path: filepath.Join(t.TempDir(), "claude")}}))
-		return client, provider, err
+	tab.openClient = func(ctx context.Context, p ProviderInfo) (*agent.Client, string, error) {
+		client, err := agent.Open(ctx, agent.WithProviders(map[string]any{p.Name: agent.ClaudeOptions{Path: filepath.Join(t.TempDir(), "claude")}}))
+		return client, p.Name, err
 	}
 	tab.Send("hi")
 	testutil.WaitFor(t, tt, "the error", func() bool { return tab.startErr.Peek() != "" })

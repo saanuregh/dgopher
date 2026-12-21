@@ -58,9 +58,15 @@ func (t *Chat) connLabel() (name, detail string) {
 	return "", ""
 }
 
-// splitContext takes the editor's block off a message, and returns the
-// message and the block's summary, "" without one.
+// instructionsPrefix matches the system prompt an ACP agent's first
+// message carries (instructionsBlock).
+var instructionsPrefix = regexp.MustCompile(`(?s)\A<instructions>\n.*?\n</instructions>\n`)
+
+// splitContext takes the editor's block, and the system prompt before it,
+// off a message, and returns the message and the block's summary, ""
+// without one.
 func splitContext(text string) (message, summary string) {
+	text = instructionsPrefix.ReplaceAllLiteralString(text, "")
 	m := contextBlock.FindStringSubmatchIndex(text)
 	if m == nil {
 		return text, ""

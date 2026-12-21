@@ -94,6 +94,8 @@ func (t *Chat) View() {
 		fn()
 	}
 
+	t.acpDialogs()
+
 	var box ui.Element
 	root.Children(func() {
 		t.header(askReset)
@@ -122,6 +124,7 @@ func (t *Chat) header(askReset func(func())) {
 	widgets.Bar("AI Chat", func() {
 		t.fx.orbView(18, true)
 		ui.Text("AI Chat").Style(style.FontWeight(style.Bold), style.SingleLine(true))
+		t.ownToolsTag()
 		ui.Spacer()
 		ui.Show(func() bool { return t.cost.Get() > 0 }, func() {
 			ui.Text(func() string { return fmt.Sprintf("$%.2f", t.cost.Get()) }).
@@ -165,21 +168,12 @@ func (t *Chat) pickers(askReset func(func())) {
 			)
 		})
 	}
-	picker(func() string { return providerLabel(t.provider.Get()) }, "The agent the chat talks to; another starts over").Menu(func(m *ui.Menu) {
+	picker(func() string { return t.providerLabel(t.provider.Get()) }, "The agent the chat talks to; another starts over").Menu(func(m *ui.Menu) {
 		cur := t.provider.Peek()
 		for _, p := range Providers {
-			p := p
-			m.Item(p.Label).Checked(p.Name == cur).OnClick(func() {
-				if p.Name != t.provider.Peek() {
-					askReset(func() {
-						t.Restart(p.Name)
-						s := t.a.Settings()
-						s.ChatProvider = p.Name
-						t.a.SaveSettings()
-					})
-				}
-			})
+			m.Item(p.Label).Checked(p.Name == cur).OnClick(func() { t.chooseAgent(p.Name, askReset) })
 		}
+		t.acpMenu(m, cur, askReset)
 	})
 	t.modelPickerView(picker(func() string { return widgets.OneLine(t.modelLabel(), 28) }, "The model, from the next message on"))
 	ui.Show(func() bool { return len(t.efforts()) > 0 }, func() {
@@ -266,7 +260,7 @@ func (t *Chat) transcriptView(edCtx *ui.Memo[EditorContext], mdOpts *markdown.Op
 		})
 	})
 	ui.Show(func() bool { return t.startErr.Get() == "" && t.starting.Get() }, func() {
-		t.status(func() string { return "Starting " + providerLabel(t.provider.Get()) + "…" })
+		t.status(func() string { return "Starting " + t.providerLabel(t.provider.Get()) + "…" })
 	})
 	ui.Show(func() bool {
 		return t.startErr.Get() == "" && !t.starting.Get() && t.running.Get() && !t.writingSig.Get()
@@ -306,8 +300,12 @@ func (t *Chat) emptyView(edCtx *ui.Memo[EditorContext]) {
 			t.fx.orbView(48, true).Style(style.Margin(0, 0, 6, 0))
 			ui.Text("Ask about this editor").Style(widgets.FontSize(widgets.TextTitle), style.FontWeight(style.Bold))
 			ui.Text(func() string {
+				limit := "it cannot change files or data."
+				if isACP(t.provider.Get()) {
+					limit = "it keeps its own tools, which DGopher cannot switch off."
+				}
 				return "Each message carries the editor's connection, the statement at the caret or the selection, and the last error. " +
-					providerLabel(t.provider.Get()) + " reads the schema and runs only the reads you allow; it cannot change files or data."
+					t.providerLabel(t.provider.Get()) + " reads the schema and runs only the reads you allow; " + limit
 			}).Style(style.TextColor(widgets.MutedColor()))
 		})
 		ui.Column().Style(style.Gap(widgets.Space(widgets.SpaceSM))).Children(func() {

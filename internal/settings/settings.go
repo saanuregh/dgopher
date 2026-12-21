@@ -5,6 +5,8 @@ package settings
 import (
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 
 	"dgopher/internal/db"
 )
@@ -80,12 +82,20 @@ type Settings struct {
 	// (internal/keymap), and they go from here.
 	Keys map[string][]string `json:"keys,omitempty"`
 	// ChatProvider is the agent a new AI chat talks to, as named in
-	// internal/ui/chat: "claude", "codex" or "pi".
+	// internal/ui/chat: "claude", "codex", "pi", or an ACP agent's
+	// "acp:" name.
 	ChatProvider string `json:"chatProvider,omitempty"`
 	// ChatModels and ChatEfforts are the model and reasoning effort an
 	// AI chat uses, by agent; none for the agent's default.
 	ChatModels  map[string]string `json:"chatModels,omitempty"`
 	ChatEfforts map[string]string `json:"chatEfforts,omitempty"`
+	// ChatAgents are the ACP agents the user added to the AI chat, in
+	// the picker's order.
+	ChatAgents []ChatAgent `json:"chatAgents,omitempty"`
+	// ChatAgentsAllowed are the ACP agents, by name, the user agreed to
+	// chat with. Kept here, as TrustedShared is, for a project's
+	// workspace not to start an agent on its own.
+	ChatAgentsAllowed []string `json:"chatAgentsAllowed,omitempty"`
 	// TrustedShared holds the connections the user agreed to connect
 	// to, by where they go and how they get the password
 	// (trust.Fingerprint). It is kept here, not in a project, for a
@@ -139,6 +149,86 @@ func (s *Settings) RemoveCloudAccess(path string) bool {
 		return false
 	}
 	s.CloudAccessFiles = slices.Delete(s.CloudAccessFiles, i, i+1)
+	return true
+}
+
+// ChatAgent is an ACP agent the user added to the AI chat.
+type ChatAgent struct {
+	// Name is "acp:" and a slug, unique among the chat's agents.
+	Name  string `json:"name"`
+	Label string `json:"label"`
+	// Command is the agent's command line, run without a shell.
+	Command []string `json:"command"`
+}
+
+// AddChatAgent adds an ACP agent, named from its label, and returns it.
+// taken says whether another agent (a preset) already has a name.
+func (s *Settings) AddChatAgent(label string, command []string, taken func(name string) bool) ChatAgent {
+	base := "acp:" + agentSlug(label)
+	name := base
+	for n := 2; taken(name) || slices.ContainsFunc(s.ChatAgents, func(a ChatAgent) bool { return a.Name == name }); n++ {
+		name = base + "-" + strconv.Itoa(n)
+	}
+	a := ChatAgent{Name: name, Label: label, Command: command}
+	s.ChatAgents = append(s.ChatAgents, a)
+	return a
+}
+
+// agentSlug is label lowercased, with each run of other characters than
+// a-z and 0-9 as one "-"; "agent" when nothing is left.
+func agentSlug(label string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(label) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			if dash && b.Len() > 0 {
+				b.WriteByte('-')
+			}
+			b.WriteRune(r)
+			dash = false
+		} else {
+			dash = true
+		}
+	}
+	if b.Len() == 0 {
+		return "agent"
+	}
+	return b.String()
+}
+
+// RemoveChatAgent removes an added ACP agent with the consent, model and
+// effort kept for it, and its being the agent new chats start on; it says
+// whether that changed the settings.
+func (s *Settings) RemoveChatAgent(name string) bool {
+	i := slices.IndexFunc(s.ChatAgents, func(a ChatAgent) bool { return a.Name == name })
+	if i < 0 {
+		return false
+	}
+	s.ChatAgents = slices.Delete(s.ChatAgents, i, i+1)
+	if j := slices.Index(s.ChatAgentsAllowed, name); j >= 0 {
+		s.ChatAgentsAllowed = slices.Delete(s.ChatAgentsAllowed, j, j+1)
+	}
+	delete(s.ChatModels, name)
+	delete(s.ChatEfforts, name)
+	if s.ChatProvider == name {
+		s.ChatProvider = ""
+	}
+	return true
+}
+
+// ChatAgentAllowed says whether the user agreed to chat with the ACP
+// agent named name.
+func (s Settings) ChatAgentAllowed(name string) bool {
+	return slices.Contains(s.ChatAgentsAllowed, name)
+}
+
+// AllowChatAgent records the user's consent to chat with an ACP agent,
+// and says whether that changed the settings.
+func (s *Settings) AllowChatAgent(name string) bool {
+	if s.ChatAgentAllowed(name) {
+		return false
+	}
+	s.ChatAgentsAllowed = append(s.ChatAgentsAllowed, name)
 	return true
 }
 
