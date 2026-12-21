@@ -11,6 +11,7 @@ import (
 	"dgopher/internal/keymap"
 	"dgopher/internal/project"
 	"dgopher/internal/settings"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
 	"github.com/egoist/mygo"
@@ -226,7 +227,7 @@ func (a *App) appearancePage(d *settingsDialog) {
 				if dir, err := a.makeThemesFolder(); err != nil {
 					a.ShowReport(widgets.ErrorReportOf("Could not make the themes folder", err))
 				} else {
-					mygo.Shell.OpenPath(dir)
+					host.OpenPath(a, "Could not open the themes folder", dir)
 				}
 			})
 		})
@@ -565,7 +566,7 @@ func (a *App) storagePage() {
 			ui.Text("App settings, the destinations you trusted, and SSH host keys. Everything else is in each project's folder: "+project.File+" and queries to share, and "+project.LocalDir+"/ (ignored by Git) for history, open files and the audit log.").Style(widgets.FontSize(widgets.TextSmall), style.TextColor(widgets.MutedColor()))
 			ui.Row().Children(func() {
 				ui.Button("Show in Folder").OnClick(func() {
-					mygo.Shell.OpenPath(a.st.Dir())
+					host.OpenPath(a, "Could not open DGopher's folder", a.st.Dir())
 				})
 			})
 		})

@@ -16,6 +16,7 @@ import (
 	"dgopher/internal/settings"
 	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -201,6 +202,34 @@ func FileDialog(a interface {
 		Panicked: func(p any) { reportPanic(a.Post, a.ShowReport, nil, p) },
 		Failed:   func(err error) { a.ShowReport(widgets.ErrorReportOf("The file dialog did not open", err)) },
 	}
+}
+
+// The system's calls; tests replace them.
+var (
+	openPath   = mygo.Shell.OpenPath
+	revealItem = mygo.Shell.RevealItem
+)
+
+// OpenPath opens path in the system's app for it, a folder in the file
+// manager, and tells the user when it could not, under title.
+func OpenPath(a interface{ ShowReport(widgets.ErrorReport) }, title, path string) {
+	if err := openPath(path); err != nil {
+		a.ShowReport(widgets.ErrorReportOf(title, err))
+	}
+}
+
+// RevealItem shows the file at path selected in the system's file
+// manager, off the main thread, and tells the user when it could not.
+func RevealItem(a interface {
+	connection.Runner
+	ShowReport(widgets.ErrorReport)
+}, path string) {
+	a.Background(func() func() {
+		if err := revealItem(path); err != nil {
+			return func() { a.ShowReport(widgets.ErrorReportOf("Could not show the file in its folder", err)) }
+		}
+		return nil
+	})
 }
 
 // CloseSession closes sess, off the main thread, and tells the user when

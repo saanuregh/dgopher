@@ -12,6 +12,9 @@ The changes of each version of DGopher.
   installing GTK 4 (`libgtk-4-1`) first.
 - Upgraded UI engine to MyGo 1.0 (`v1.0.0-beta.14`) retained signal architecture,
   with native frozen columns and hardened single-instance Unix socket locking.
+- **Show in Folder, Show File, Show in Files, Themes Folder and Open in
+  Spreadsheet App** say when the system could not open or show the file,
+  instead of doing nothing.
 
 ## 0.11.0
 

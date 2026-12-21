@@ -20,8 +20,6 @@ import (
 	"dgopher/internal/settings"
 	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
-
-	"github.com/egoist/mygo"
 )
 
 // exportPage is how many rows an export reads at a time.
@@ -258,9 +256,9 @@ func (x *exportState) finished(a Host, r exportResult) {
 	if srcs > 1 {
 		what = fmt.Sprintf("Exported %s of %d tables%s", widgets.Count(n, "row"), srcs, note)
 	}
-	a.Toast(what, "Show in Folder", func() { mygo.Shell.ShowItemInFolder(r.last) })
+	a.Toast(what, "Show in Folder", func() { host.RevealItem(a, r.last) })
 	if x.openFolder.Peek() {
-		mygo.Shell.ShowItemInFolder(r.last)
+		host.RevealItem(a, r.last)
 	}
 }
 

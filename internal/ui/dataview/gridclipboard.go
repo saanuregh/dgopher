@@ -15,9 +15,9 @@ import (
 	"dgopher/internal/export"
 	"dgopher/internal/lists"
 	"dgopher/internal/settings"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -437,7 +437,7 @@ func (g *Grid) openWith(a Host, src *Source) {
 	if g.Exported != nil {
 		g.Exported("opened as CSV in the system's app: "+path, n)
 	}
-	mygo.Shell.OpenPath(path)
+	host.OpenPath(a, "Could not open the rows", path)
 }
 
 // spreadsheetDir holds the files opened in the spreadsheet app; tests
