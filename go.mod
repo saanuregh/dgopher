@@ -15,7 +15,7 @@ require (
 	github.com/otan/gopgkrb5 v1.0.6
 	github.com/pierrec/lz4/v4 v4.1.35
 	github.com/redis/rueidis v1.0.80
-	github.com/saanuregh/agent-cli-connector/bindings/go v0.4.1
+	github.com/saanuregh/agent-cli-connector/bindings/go v0.7.0
 	github.com/sijms/go-ora/v3 v3.0.1
 	github.com/zalando/go-keyring v0.2.8
 	go.mongodb.org/mongo-driver/v2 v2.11.0
@@ -65,11 +65,11 @@ require (
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/paulmach/orb v0.14.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
-	github.com/saanuregh/agent-cli-connector/bindings/go/lib/darwin-amd64 v0.4.1 // indirect
-	github.com/saanuregh/agent-cli-connector/bindings/go/lib/darwin-arm64 v0.4.1 // indirect
-	github.com/saanuregh/agent-cli-connector/bindings/go/lib/linux-amd64 v0.4.1 // indirect
-	github.com/saanuregh/agent-cli-connector/bindings/go/lib/linux-arm64 v0.4.1 // indirect
-	github.com/saanuregh/agent-cli-connector/bindings/go/lib/windows-amd64 v0.4.1 // indirect
+	github.com/saanuregh/agent-cli-connector/bindings/go/lib/darwin-amd64 v0.7.0 // indirect
+	github.com/saanuregh/agent-cli-connector/bindings/go/lib/darwin-arm64 v0.7.0 // indirect
+	github.com/saanuregh/agent-cli-connector/bindings/go/lib/linux-amd64 v0.7.0 // indirect
+	github.com/saanuregh/agent-cli-connector/bindings/go/lib/linux-arm64 v0.7.0 // indirect
+	github.com/saanuregh/agent-cli-connector/bindings/go/lib/windows-amd64 v0.7.0 // indirect
 	github.com/segmentio/asm v1.2.1 // indirect
 	github.com/shopspring/decimal v1.6.0 // indirect
 	github.com/ulikunitz/xz v0.5.17 // indirect

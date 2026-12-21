@@ -110,7 +110,7 @@ type Chat struct {
 	rows       *ui.Signal[[]*transcriptRow]
 	writingSig *ui.Signal[bool]
 	// sent are the messages sent that the agent did not show back yet,
-	// by their client ID.
+	// by their turn ID.
 	sent []sentMessage
 	// waiting are the messages typed before the session started.
 	waiting []waitingMessage
@@ -156,15 +156,15 @@ type Chat struct {
 
 	// clientMu guards the chat's own client of the agent library, opened
 	// off the UI thread and shared with no other chat; clientOpenedFor is
-	// the provider it was opened for, and clientProviderName that
-	// provider's name in it. clientClosed is set as the chat closes, before
-	// its client does, so that nothing opens or uses one after.
-	clientMu           sync.Mutex
-	client             *agent.Client
-	clientOpenedFor    string
-	clientProviderName string
-	clientClosed       atomic.Bool
-	openClient         func(ctx context.Context, provider string) (*agent.Client, string, error)
+	// the provider it was opened for, and clientProvider that provider in
+	// it. clientClosed is set as the chat closes, before its client does,
+	// so that nothing opens or uses one after.
+	clientMu        sync.Mutex
+	client          *agent.Client
+	clientOpenedFor string
+	clientProvider  *agent.Provider
+	clientClosed    atomic.Bool
+	openClient      func(ctx context.Context, provider string) (*agent.Client, string, error)
 }
 
 // New is a chat about an editor with the agent of a provider, working in
@@ -286,10 +286,10 @@ func (t *Chat) Resume(session string) {
 		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		client, providerName, err := t.agentClient(ctx, name)
+		p, err := t.agentProvider(ctx, name)
 		var items []agent.Item
 		if err == nil {
-			items, err = client.ReadHistory(ctx, providerName, session, agent.ReadHistoryOptions{Cwd: t.dir, Limit: historyItems})
+			items, err = p.ReadHistory(ctx, session, agent.ReadHistoryOptions{Cwd: t.dir, Limit: historyItems})
 		}
 		if errors.Is(err, agent.ErrUnsupported) {
 			return
@@ -385,13 +385,13 @@ func (t *Chat) start() {
 		})
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		client, providerName, err := t.agentClient(ctx, name)
+		p, err := t.agentProvider(ctx, name)
 		var sess *agent.Session
 		installed := true
 		if err == nil {
-			sess, err = client.Start(ctx, providerName, cfg, agent.WithTools(tools...))
+			sess, err = p.Start(ctx, cfg, agent.WithTools(tools...))
 			if err != nil {
-				if st, checkErr := client.Check(ctx, providerName); checkErr == nil && !st.Installed {
+				if st, checkErr := p.Check(ctx); checkErr == nil && !st.Installed {
 					installed = false
 				}
 			}
@@ -491,7 +491,7 @@ func (t *Chat) apply(sess *agent.Session, ev agent.Event) {
 		t.turnAt = time.Time{} // ended: a later event without its own start tells nothing
 	case agent.ItemCompleted:
 		if p.Item.Kind == agent.ItemKindUserMessage {
-			t.sent = slices.DeleteFunc(t.sent, func(s sentMessage) bool { return s.id == p.Item.ClientID || s.text == p.Item.Text })
+			t.sent = slices.DeleteFunc(t.sent, func(s sentMessage) bool { return s.id == p.Item.InputTurnID || s.text == p.Item.Text })
 		}
 	case agent.Notice:
 		if p.Level != agent.NoticeLevelInfo {
@@ -509,9 +509,6 @@ func (t *Chat) apply(sess *agent.Session, ev agent.Event) {
 	case agent.ElicitationRequest:
 		req := p
 		t.refuseAgentRequest(sess, cmp.Or(req.Title, req.Message, req.Server, "an input request"), "DGopher's chat does not support elicitation forms.", func(ctx context.Context) { _ = req.Decline(ctx, sess) })
-	case agent.DialogRequest:
-		req := p
-		t.refuseAgentRequest(sess, cmp.Or(req.Kind, "a dialog"), "DGopher's chat does not support agent dialogs.", func(ctx context.Context) { _ = req.Cancel(ctx, sess) })
 	case agent.NativeRequest:
 		req := p
 		t.refuseAgentRequest(sess, cmp.Or(req.Method, "a native request"), "DGopher's chat does not support native requests.", func(ctx context.Context) { _ = req.Fail(ctx, sess, -32601, "unsupported in DGopher chat") })
@@ -547,7 +544,7 @@ func (t *Chat) sendNow(text string) {
 	t.sent = append(t.sent, sentMessage{id: id, text: text})
 	t.syncTranscript()
 	in := agent.Text(text)
-	in.ClientID = id
+	in.TurnID = id
 	go func() {
 		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -573,7 +570,7 @@ func (t *Chat) Stop() {
 		return
 	}
 	t.denyAll("the user stopped the reply")
-	t.goWithin(10*time.Second, func(ctx context.Context) { sess.Interrupt(ctx) })
+	t.goWithin(10*time.Second, func(ctx context.Context) { sess.Interrupt(ctx, "") })
 }
 
 // Restart ends the conversation and starts a new one, with the same
