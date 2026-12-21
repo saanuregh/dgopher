@@ -358,10 +358,10 @@ func hopView[C style.ColorValue](h routeHop, shown hopShown, mark string, markCo
 					widgets.Spinner("Testing "+h.title, widgets.IconLarge).Style(style.TextColor(style.Palette.Accent))
 				})
 			default:
-				circle.Style(style.BorderWidth(1.5), style.BorderColor(func() style.Color {
-					t := c.Theme()
-					return t.Resolve(t.Border).Mix(t.Resolve(t.Text), 0.25)
-				}))
+				// A dot, not a ring: a ring reads as a radio button to press.
+				circle.Children(func() {
+					ui.Box().Style(style.Width(8), style.Height(8), style.Radius(widgets.RadiusRound), style.Background(widgets.MutedColor()))
+				})
 			}
 			if !last {
 				lineCol := style.Palette.Border
