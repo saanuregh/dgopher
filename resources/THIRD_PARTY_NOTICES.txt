@@ -5531,7 +5531,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-github.com/saanuregh/mygo v0.3.4-0.20261215162907-97044a545767
+github.com/saanuregh/mygo v0.3.4-0.20261221023248-89d8fa8fca1a
 ==============================================================================
 
 --- LICENSE ---

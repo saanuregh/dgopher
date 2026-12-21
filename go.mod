@@ -6,7 +6,7 @@ require (
 	github.com/ClickHouse/clickhouse-go/v2 v2.52.0
 	github.com/andybalholm/brotli v1.3.0
 	github.com/duckdb/duckdb-go/v2 v2.20001.0
-	github.com/egoist/mygo v1.0.0-beta.13
+	github.com/egoist/mygo v1.0.0-beta.14
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/kevinburke/ssh_config v1.6.0
@@ -97,4 +97,4 @@ require (
 
 tool github.com/egoist/mygo/cmd/mygo
 
-replace github.com/egoist/mygo => github.com/saanuregh/mygo v0.3.4-0.20261215162907-97044a545767
+replace github.com/egoist/mygo => github.com/saanuregh/mygo v0.3.4-0.20261221023248-89d8fa8fca1a

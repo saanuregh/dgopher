@@ -10,7 +10,7 @@ The changes of each version of DGopher.
   or NixOS) and Vulkan (with OpenGL/EGL fallback). Existing Linux installs on
   older GTK 3-only distributions should not auto-update to this release without
   installing GTK 4 (`libgtk-4-1`) first.
-- Upgraded UI engine to MyGo 1.0 (`v1.0.0-beta.13`) retained signal architecture,
+- Upgraded UI engine to MyGo 1.0 (`v1.0.0-beta.14`) retained signal architecture,
   with native frozen columns and hardened single-instance Unix socket locking.
 
 ## 0.11.0
