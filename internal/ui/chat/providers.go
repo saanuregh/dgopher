@@ -53,17 +53,17 @@ var OpenClient = func(ctx context.Context, provider string) (*agent.Client, stri
 	return client, provider, err
 }
 
-// agentClient is the chat's client, opened for provider when it has none
-// or one of another provider, with provider's name in it. Off the UI
-// thread: opening it may run the agent's command line.
-func (t *Chat) agentClient(ctx context.Context, provider string) (*agent.Client, string, error) {
+// agentProvider is provider in the chat's client, which is opened when the
+// chat has none or one of another provider. Off the UI thread: opening it
+// may run the agent's command line.
+func (t *Chat) agentProvider(ctx context.Context, provider string) (*agent.Provider, error) {
 	t.clientMu.Lock()
 	defer t.clientMu.Unlock()
 	if t.clientClosed.Load() {
-		return nil, "", agent.ErrClosed
+		return nil, agent.ErrClosed
 	}
 	if t.client != nil && t.clientOpenedFor == provider {
-		return t.client, t.clientProviderName, nil
+		return t.clientProvider, nil
 	}
 	if old := t.client; old != nil {
 		t.client = nil
@@ -71,10 +71,10 @@ func (t *Chat) agentClient(ctx context.Context, provider string) (*agent.Client,
 	}
 	client, name, err := t.openClient(ctx, provider)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	t.client, t.clientOpenedFor, t.clientProviderName = client, provider, name
-	return client, name, nil
+	t.client, t.clientOpenedFor, t.clientProvider = client, provider, client.Provider(name)
+	return t.clientProvider, nil
 }
 
 // Dir is the working directory the chat's agent runs in.

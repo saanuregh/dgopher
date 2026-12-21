@@ -618,7 +618,7 @@ func TestChartRevalidatesAfterApproval(t *testing.T) {
 func TestSentShownBack(t *testing.T) {
 	_, tt, _, tab := chatWith(t)
 	tab.sent = []sentMessage{{id: "dgopher-1", text: "hello"}}
-	tab.apply(nil, event(agent.ItemStarted{Item: agent.Item{ID: "u1", Kind: agent.ItemKindUserMessage, ClientID: "dgopher-1", Text: "hello"}}))
+	tab.apply(nil, event(agent.ItemStarted{Item: agent.Item{ID: "u1", Kind: agent.ItemKindUserMessage, InputTurnID: "dgopher-1", Text: "hello"}}))
 	tt.Frame()
 	if n := countText(tt, "hello"); n != 1 {
 		t.Fatalf("shown %d times", n)
@@ -708,9 +708,9 @@ func TestModelPickerSearch(t *testing.T) {
 	var models []agent.Model
 	for i := range 300 {
 		provider := []string{"openrouter", "deepseek", "google"}[i%3]
-		models = append(models, agent.Model{ID: fmt.Sprintf("%s/model-%d", provider, i), DisplayName: fmt.Sprintf("Model %d", i), Provider: provider})
+		models = append(models, agent.Model{ID: fmt.Sprintf("%s/model-%d", provider, i), DisplayName: fmt.Sprintf("Model %d", i), Vendor: provider})
 	}
-	models = append(models, agent.Model{ID: "openrouter/anthropic/claude-haiku-5.5", DisplayName: "Anthropic: Claude Haiku 5.5", Provider: "openrouter"})
+	models = append(models, agent.Model{ID: "openrouter/anthropic/claude-haiku-5.5", DisplayName: "Anthropic: Claude Haiku 5.5", Vendor: "openrouter"})
 	_, tt, _, tab := chatWith(t, models...)
 	if err := tt.Click("Default model ▾"); err != nil {
 		t.Fatal(err)
@@ -817,7 +817,7 @@ func TestResumeChat(t *testing.T) {
 func TestRepeatedMessageIDs(t *testing.T) {
 	_, tt, _, tab := chatWith(t)
 	for i, text := range []string{"first", "second"} {
-		tab.apply(nil, event(agent.ItemCompleted{Item: agent.Item{ID: fmt.Sprint("u", i), Kind: agent.ItemKindUserMessage, ClientID: "dgopher-1", Text: text}}))
+		tab.apply(nil, event(agent.ItemCompleted{Item: agent.Item{ID: fmt.Sprint("u", i), Kind: agent.ItemKindUserMessage, InputTurnID: "dgopher-1", Text: text}}))
 	}
 	tt.Frame()
 	if !tt.HasText("first") || !tt.HasText("second") {
@@ -1144,13 +1144,13 @@ func TestNotInstalled(t *testing.T) {
 }
 
 // The models are listed through the chat's own client: the fake lists
-// none, which is no error. Closing the chat while they load leaves no
-// error for the other chats.
+// one, "echo". Closing the chat while they load leaves no error for the
+// other chats.
 func TestModelsListed(t *testing.T) {
 	_, tt, _, tab := chatWith(t)
 	l := tab.models()
 	testutil.WaitFor(t, tt, "the models", func() bool { return !l.loading })
-	if l.err != "" || len(l.models) != 0 || modelLists["claude"] != l {
+	if l.err != "" || len(l.models) != 1 || l.models[0].ID != "echo" || modelLists["claude"] != l {
 		t.Fatalf("listed %v, error %q", l.models, l.err)
 	}
 	forgetModels("claude")
@@ -1242,14 +1242,14 @@ func TestChatTurnNotifies(t *testing.T) {
 func TestChatUnhandledRequestsDeclined(t *testing.T) {
 	_, tt, _, tab := chatWith(t)
 
-	// Fake provider emits a DialogRequest when prompted with "dialog" and
-	// finishes once Cancel is sent.
+	// Fake provider emits a request_user_dialog NativeRequest when prompted
+	// with "dialog", as Claude does, and replies with the answer.
 	tab.Send("dialog")
-	testutil.WaitFor(t, tt, "dialog cancelled reply", func() bool {
+	testutil.WaitFor(t, tt, "dialog refused reply", func() bool {
 		return len(replies(tab)) == 1 && !tab.Busy()
 	})
-	if got := replies(tab)[0]; !strings.Contains(got, "dialog cancelled") {
-		t.Fatalf("dialog reply = %q, want dialog cancelled", got)
+	if got := replies(tab)[0]; !strings.Contains(got, "native error -32601 unsupported in DGopher chat") {
+		t.Fatalf("dialog reply = %q, want native error -32601 unsupported in DGopher chat", got)
 	}
 	if len(tab.requests.Peek()) != 0 || len(tab.notices.Peek()) == 0 {
 		t.Fatalf("dialog: requests=%d notices=%+v", len(tab.requests.Peek()), tab.notices.Peek())
@@ -1276,10 +1276,6 @@ func TestChatUnhandledRequestsDeclined(t *testing.T) {
 		ID:    "elicit-1",
 		Title: "Auth postgres://u:elicitSecret99@h/db",
 	}))
-	tab.apply(tab.sess, event(agent.DialogRequest{
-		ID:   "dlg-1",
-		Kind: "confirm postgres://u:dialogSecret88@h/db",
-	}))
 	tab.apply(tab.sess, event(agent.NativeRequest{
 		ID:     "nat-1",
 		Method: "custom/postgres://u:nativeSecret77@h/db",
@@ -1287,11 +1283,11 @@ func TestChatUnhandledRequestsDeclined(t *testing.T) {
 	if len(tab.requests.Peek()) != 0 {
 		t.Fatalf("unexpected pending requests: %d", len(tab.requests.Peek()))
 	}
-	if len(tab.notices.Peek()) != 3 {
-		t.Fatalf("got %d notices, want 3: %+v", len(tab.notices.Peek()), tab.notices.Peek())
+	if len(tab.notices.Peek()) != 2 {
+		t.Fatalf("got %d notices, want 2: %+v", len(tab.notices.Peek()), tab.notices.Peek())
 	}
 	for _, n := range tab.notices.Peek() {
-		for _, secret := range []string{"elicitSecret99", "dialogSecret88", "nativeSecret77"} {
+		for _, secret := range []string{"elicitSecret99", "nativeSecret77"} {
 			if strings.Contains(n.text, secret) {
 				t.Fatalf("notice leaked secret %q: %q", secret, n.text)
 			}

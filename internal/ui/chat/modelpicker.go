@@ -55,8 +55,8 @@ func (t *Chat) pickEntries(l *modelList, query string) []pickEntry {
 	all := []pickEntry{def}
 	var groups []string
 	for _, md := range l.models {
-		if md.Provider != "" && !slices.Contains(groups, md.Provider) {
-			groups = append(groups, md.Provider)
+		if md.Vendor != "" && !slices.Contains(groups, md.Vendor) {
+			groups = append(groups, md.Vendor)
 		}
 	}
 	add := func(md agent.Model, group string) {
@@ -72,7 +72,7 @@ func (t *Chat) pickEntries(l *modelList, query string) []pickEntry {
 	} else {
 		for _, g := range groups {
 			for _, md := range l.models {
-				if md.Provider == g {
+				if md.Vendor == g {
 					add(md, g)
 				}
 			}

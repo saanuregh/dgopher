@@ -67,10 +67,10 @@ func (t *Chat) models() *modelList {
 		})
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		client, providerName, err := t.agentClient(ctx, name)
+		p, err := t.agentProvider(ctx, name)
 		var models []agent.Model
 		if err == nil {
-			models, err = client.ListModels(ctx, providerName)
+			models, err = p.ListModels(ctx, agent.ListModelsOptions{})
 		}
 		if errors.Is(err, agent.ErrUnsupported) {
 			err = nil // the agent lists none

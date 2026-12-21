@@ -91,7 +91,7 @@ func (t *Chat) syncTranscript() {
 				// Keyed as it was sent, so that it stays in place as the
 				// agent shows it back; by its item where an earlier chat's
 				// conversation holds the same ID twice.
-				key := "msg-" + cmp.Or(it.ClientID, it.ID)
+				key := "msg-" + cmp.Or(it.InputTurnID, it.ID)
 				if userKeys[key] {
 					key = "item-" + it.ID
 				}

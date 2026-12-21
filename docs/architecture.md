@@ -240,9 +240,10 @@ The session's events are read on a goroutine and posted, in order, to the
 main thread, where `agent.Transcript` folds them into items to draw.
 Requests that need the user, the agent's permissions and questions and the
 app's tools' reads, wait in `Chat.requests` until answered. The models come
-from the client's `ListModels`, read once per agent as the model menu
-opens or a session starts; the model and effort chosen go into the
-session's `Config`, or to `SetModel` and `SetEffort` once it runs.
+from the agent's `agent.Provider` (`ListModels`), read once per agent as
+the model menu opens or a session starts; the model and effort chosen go
+into the session's `Config`, or to `SetModel` and `SetEffort` once it
+runs.
 
 The app's tools (`tools.go`) run on the connector's goroutines: they read
 app state through `onMain`, which posts and waits; catalog reads go to the
