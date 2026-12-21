@@ -11,10 +11,26 @@ import (
 // disconnect closes a connection the user disconnected, keeping its tabs:
 // editors connect again at their next run, and the tabs showing what the
 // connection holds wait for it, as at start, where they were. The table
-// designer, with nothing to wait with, closes.
-func (a *App) disconnect(cn *connection.Conn) {
+// designer, with nothing to wait with, closes. It returns a channel that
+// closes once the pool has closed, or nil when nothing needed closing.
+func (a *App) disconnect(cn *connection.Conn) <-chan struct{} {
 	a.releaseTabs(cn)
-	a.dropConnection(cn, "")
+	return a.dropConnectionWith(cn, "", nil)
+}
+
+// afterClosed runs then on the main thread once every channel of
+// closing, as disconnect returns them, has closed; nil ones are already.
+// A DuckDB file is opened again only after: DuckDB hands back a file
+// still open as it was opened, and refuses it other settings.
+func (a *App) afterClosed(closing []<-chan struct{}, then func()) {
+	host.Go(a.Post, a.ShowReport, func() {
+		for _, done := range closing {
+			if done != nil {
+				<-done
+			}
+		}
+		a.Post(then)
+	})
 }
 
 // releaseTabs lets the tabs of a connection that closes give up their

@@ -97,10 +97,20 @@ func (a *App) setCloudAccess(cn *connection.Conn, on bool) {
 	}
 	a.requestDisconnect(title, "Reconnect", open, func() {
 		change()
-		for _, c := range open {
-			a.disconnect(c)
-			a.Connect(c, nil)
+		closing := make([]<-chan struct{}, len(open))
+		gens := make([]int, len(open))
+		for i, c := range open {
+			closing[i], gens[i] = a.disconnect(c), c.Generation
 		}
+		// Every old pool closes before any opens: one left open would
+		// keep its reads refused.
+		a.afterClosed(closing, func() {
+			for i, c := range open {
+				if c.Generation == gens[i] { // not deleted or closed meanwhile
+					a.Connect(c, nil)
+				}
+			}
+		})
 	})
 }
 

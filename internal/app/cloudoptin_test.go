@@ -1,11 +1,13 @@
 package app
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
@@ -225,6 +227,80 @@ func TestAllowReconnectsWithAccess(t *testing.T) {
 	tt.Frame()
 	if tt.HasText(blockedTitle) || testutil.HasTextContaining(tt, "has been disabled by configuration") {
 		t.Fatalf("still refused: %q", tt.Texts())
+	}
+}
+
+// slowToStop starts work on cn that ends a while after it is stopped,
+// holding cn's pool open past a disconnect.
+func slowToStop(a *App, cn *connection.Conn) {
+	ctx, cancel := context.WithCancel(context.Background())
+	finish := a.StartJob(cn, "Slow: stopping it loses nothing.", cancel)
+	go func() {
+		<-ctx.Done()
+		time.Sleep(300 * time.Millisecond)
+		finish()
+	}()
+}
+
+// Allowed while work on one of two connections to the file is slow to
+// stop, the connection reconnects only once every old pool closed:
+// DuckDB hands a file still open back as it is, with its reads still
+// refused. The other, deleted meanwhile, does not connect again.
+func TestAllowWaitsForOldPoolsToClose(t *testing.T) {
+	duckhome.Isolate(t, "httpfs")
+	a := newTestAppOn(t, storetest.MemorySecrets())
+	cn := duckFileConn(t, a)
+	other := addConn(a, db.Config{ID: "other", Name: "other", Engine: db.DuckDB, Database: cn.Config.Database, Env: db.Development})
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
+	connectNow(t, a, tt, cn)
+	connectNow(t, a, tt, other)
+	slowToStop(a, other)
+	pool := cn.DB()
+	a.setCloudAccess(cn, true)
+	testutil.WaitFor(t, tt, "the question", func() bool { return tt.HasText("Reconnect") })
+	if err := tt.Click("Reconnect"); err != nil {
+		t.Fatal(err)
+	}
+	a.closeConnection(other)
+	testutil.WaitFor(t, tt, "the reconnect", func() bool {
+		return cn.Status == connection.StatusConnected && cn.DB() != nil && cn.DB() != pool
+	})
+	if _, err := cn.DB().SQL.Exec(blockedQuery); err == nil || strings.Contains(err.Error(), "disabled by configuration") {
+		t.Errorf("with access: %v", err)
+	}
+	if other.Status != connection.StatusIdle || other.Store != nil {
+		t.Errorf("the deleted connection connected again: %v", other.Status)
+	}
+}
+
+// A DuckDB file turned read-only and saved with Connect, while work on
+// it is slow to stop, connects once its old pool closed: DuckDB refuses
+// to open again, read-only, a file still open to write.
+func TestApplyReadOnlyWaitsForOldPool(t *testing.T) {
+	duckhome.Isolate(t)
+	a := newTestAppOn(t, storetest.MemorySecrets())
+	cn := duckFileConn(t, a)
+	tt := testutil.NewTester(t, a.viewMain, 1200, 800)
+	connectNow(t, a, tt, cn)
+	slowToStop(a, cn)
+	pool := cn.DB()
+	a.openConnForm(cn)
+	tt.Frame()
+	f := a.dialogSlots.connForm.Peek()
+	f.cfg.ReadOnly = true
+	f.saveConnForm(a, true)
+	testutil.WaitFor(t, tt, "the question", func() bool { return tt.HasText("Apply the changes to shared?") })
+	if err := tt.Click("Apply"); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WaitFor(t, tt, "the connect", func() bool {
+		return cn.Status == connection.StatusFailed || cn.Status == connection.StatusConnected && cn.DB() != pool
+	})
+	if cn.Status != connection.StatusConnected {
+		t.Fatalf("not connected: %s", cn.Err)
+	}
+	if _, err := cn.DB().SQL.Exec("CREATE TABLE t (a INT)"); err == nil {
+		t.Fatal("wrote to the read-only file")
 	}
 }
 

@@ -146,12 +146,15 @@ func (f *connForm) saveConnForm(a *App, connect bool) {
 	if cn != nil && cn.Status != connection.StatusIdle && reconnectNeeded(f.loaded, cfg) {
 		// The open connection no longer matches: it closes, its tabs wait.
 		a.requestDisconnect("Apply the changes to "+cn.Config.Name+"?", "Apply", []*connection.Conn{cn}, func() {
-			a.disconnect(cn)
-			f.finishConnForm(a, cfg, connect)
+			closed := a.disconnect(cn)
+			if file, _ := duckDBFile(cn); file == "" {
+				closed = nil // only a DuckDB file hands its old pool back
+			}
+			f.finishConnForm(a, cfg, connect, closed)
 		})
 		return
 	}
-	f.finishConnForm(a, cfg, connect)
+	f.finishConnForm(a, cfg, connect, nil)
 }
 
 // destination is where a connection goes: its host and port, and a Redis
@@ -204,7 +207,9 @@ func reconnectNeeded(old, cfg db.Config) bool {
 	return !reflect.DeepEqual(strip(old), strip(cfg))
 }
 
-func (f *connForm) finishConnForm(a *App, cfg db.Config, connect bool) {
+// finishConnForm saves the connection and, when connect is set, connects
+// it once closed, from disconnect, has closed; at once when it is nil.
+func (f *connForm) finishConnForm(a *App, cfg db.Config, connect bool, closed <-chan struct{}) {
 	if err := f.project.Writable(); err != nil {
 		f.refuse(fmt.Errorf("Could not save %s: %w", project.File, err))
 		return
@@ -272,7 +277,16 @@ func (f *connForm) finishConnForm(a *App, cfg db.Config, connect bool) {
 	if cfg.AskPassword {
 		typed = password // typed just now: used once, not kept
 	}
-	f.connectSaved(a, cn, typed)
+	if closed == nil {
+		f.connectSaved(a, cn, typed)
+		return
+	}
+	gen := cn.Generation
+	a.afterClosed([]<-chan struct{}{closed}, func() {
+		if cn.Generation == gen { // not deleted or closed meanwhile
+			f.connectSaved(a, cn, typed)
+		}
+	})
 }
 
 // fillFromURL fills the form from the URL or the path in the search box,
