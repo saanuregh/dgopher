@@ -267,17 +267,17 @@ func TestRestoreChatACP(t *testing.T) {
 			t.Fatalf("%s restored before consent", name)
 		}
 	}
-	s.ChatProvider = "acp:unknown"
-	q.ToggleChat()
-	if q.Chat() == nil || q.Chat().Provider() != chat.Providers[0].Name {
-		t.Fatalf("toggled onto %v", q.Chat())
-	}
-	q.chat.Chat.Close()
-	q.chat.Chat = nil
-
 	s.AllowChatAgent("acp:mine")
 	q.RestoreChat("acp:mine", "s1", true)
 	if q.Chat() == nil || q.Chat().Provider() != "acp:mine" {
 		t.Fatal("an allowed agent was not restored")
+	}
+
+	// A tab of its own: the app never gives a tab a second chat.
+	a, _, _, q = openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "")
+	a.Settings().ChatProvider = "acp:unknown"
+	q.ToggleChat()
+	if q.Chat() == nil || q.Chat().Provider() != chat.Providers[0].Name {
+		t.Fatalf("toggled onto %v", q.Chat())
 	}
 }
