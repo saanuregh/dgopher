@@ -45,7 +45,7 @@ func TestKeepConnectionsAlive(t *testing.T) {
 	a, tt, cn := idleApp(t, true)
 	q := newAppEditor(t, a, tt, cn, "SELECT a FROM t")
 	runAt(t, tt, q, "SELECT", query.RunStatement)
-	testutil.WaitFor(t, tt, "the result", func() bool { return resultRows(tt, q, 2) && len(cn.Loading) == 0 })
+	testutil.WaitFor(t, tt, "the result", func() bool { return resultRows(tt, q, 2) && a.jobs.working.Load() == 0 })
 	used := cn.DB().LastUsed()
 	before := pings(t, a)
 	testutil.WaitFor(t, tt, "two keep-alive pings", func() bool { return pings(t, a) >= before+2 })

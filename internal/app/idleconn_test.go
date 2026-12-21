@@ -85,10 +85,11 @@ func stillConnectedWall(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn
 // disconnects an unheld connection without sleeping.
 func advanceIdle(t *testing.T, a *App, tt *ui.Tester, cn *connection.Conn, limit time.Duration) {
 	t.Helper()
-	// Wait for any background catalog read (which holds the connection) to
-	// settle, then sync connLastUsed at the pre-advance UI clock so a fast
-	// query's wall-clock LastUsed is not replayed onto the advanced virtual time.
-	testutil.WaitFor(t, tt, "catalog reads to finish", func() bool { return len(cn.Loading) == 0 })
+	// Wait for all background work to settle (catalog reads, and reads no
+	// hold counts, such as a result binding its table), then sync
+	// connLastUsed at the pre-advance UI clock so a pool use's wall-clock
+	// LastUsed is not replayed onto the advanced virtual time.
+	settle(t, a, tt)
 	a.checkIdleConnections()
 	tt.Advance(limit + time.Second)
 	tt.Frame()
