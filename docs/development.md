@@ -350,9 +350,6 @@ and so on when it is rebuilt on the same release. A branch on upstream's
 The branch is upstream MyGo plus the changes DGopher needs that upstream
 does not have yet:
 
-- the commits of its open pull requests to
-  [egoist/mygo](https://github.com/egoist/mygo/pulls?q=author%3Asaanuregh),
-  as they were sent;
 - the code editor's `GutterButtons`, `OnAcceptCompletion` and
   `CompletionsOpen`;
 - the code editor's `LinkAt` and `OnLink`, which show a name as a link

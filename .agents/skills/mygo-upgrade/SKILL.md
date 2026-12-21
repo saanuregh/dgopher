@@ -30,6 +30,12 @@ commit hash at the end of `replace`. When PIN is on a `dbgopher-main-<date>` bra
 starts at its base on upstream (`git -C ../mygo merge-base PIN upstream/main`), not at vOLD. Make
 DGopher's changes in a worktree from `origin/main`.
 
+Run every `go` command, MyGo's included, inside `nix develop`: outside it the UI tests fail on a
+missing `libgobject-2.0.so.0` and draw no text. If `go test` or `go tool mygo` fails with
+`fork/exec …: no such file or directory` on a file that exists, the build cache holds cgo objects
+linked against a glibc that Nix has since collected: rerun with `GOCACHE=$(mktemp -d)`, and ask
+the user before `go clean -cache`.
+
 Look for patch work that PIN doesn't include: commits on the fork branch after PIN, local
 `dbgopher-*` branches that were never pushed, and uncommitted changes in `../mygo`, its worktrees,
 or `/tmp/mygo-*` copies. Ask before treating any of it as a patch.
@@ -40,8 +46,9 @@ Release notes alone miss things, so read all of it:
 
 - `gh release view vX -R egoist/mygo` for every release from OLD to NEW
 - `git -C ../mygo log --reverse --oneline vOLD..vNEW` and `git diff --stat` for the same range
-- the public API of each MyGo package DGopher imports, at both tags (`go doc -all`, or the diff of
-  the generated `ui/api_gen.go`), and the diff of `docs/`
+- the public API of each MyGo package DGopher imports: diff `go doc -all` at both tags (the
+  generated `ui/api_gen.go` can show no change across a range that adds APIs), and the diff of
+  `docs/`
 - breaking changes: build DGopher against vNEW with a copy of `go.mod`
   (`go build -gcflags=-e -modfile=/tmp/dg.mod ./...`, then `go vet` the same way for the tests),
   so the repo isn't touched. If the fork patches apply cleanly, apply them on a detached commit in
@@ -49,6 +56,10 @@ Release notes alone miss things, so read all of it:
   vNEW, add our fork's APIs as no-op stand-ins (fields on the structs, methods returning zero) and
   build against that. What still fails is upstream's change. `go test ./...` on it shows changed
   behaviour too; failures in the stubbed features are expected.
+- a DGopher test that fails only on vNEW: run it alone a few times on both versions, then find
+  the upstream commit with `scripts/bisect.go` (its header says how). It runs the test from the
+  checkout you start it in, so start it in one without a fix to that test. A failure in a test
+  that clicks may be the test's own: print what the press hit before blaming MyGo.
 
 Read these closely:
 
@@ -138,8 +149,10 @@ separate decisions. The user can approve just the upgrade.
    can still fail to build, as when both sides add a field or method of the same name: the
    drawn-menus patch's `engine.drawMenu` met upstream's `PopoverMenu` one in v0.7.4, and was
    renamed `handMenuToApp`; after 0.7.4 its `engine.drawn` field meets upstream's repaint one,
-   and upstream PR #422 renames it `appMenu`. Resolve each conflict inside its own patch's commit. Never rewrite an
-   old `dbgopher-v*` branch: old pins must keep working.
+   and upstream PR #422 renames it `appMenu`. Resolve each conflict inside its own patch's commit,
+   with `git -c rerere.enabled=true` on both `cherry-pick` and `cherry-pick --continue`, so
+   `scripts/bisect.go` can replay the resolution later. Never rewrite an old `dbgopher-v*` branch:
+   old pins must keep working.
 2. Run `go vet ./...` and
    `go test ./ui/... -skip 'TestStrokePolylineGPU|TestOpenGL|TestDiffFrameAllocs'` there. Those GPU
    tests panic without a display and stop the whole package; compare any other failure against
@@ -153,7 +166,8 @@ separate decisions. The user can approve just the upgrade.
 5. Take screenshots again into `/tmp/snaps-after` and compare them:
    `go run .agents/skills/mygo-upgrade/scripts/pngdiff.go /tmp/snaps-before /tmp/snaps-after /tmp/snaps-diff`
    prints how many pixels changed in each, and where, and writes the changes in red. Many differ
-   only by data that changes between runs: times, temporary paths, random rows. To set those
+   only by data that changes between runs: times, temporary paths, random rows, and the status
+   bar's memory readout, which differs in most. To set those
    aside, take a second set on each version (the old one with `-modfile` and a copy of the
    committed `go.mod` and `go.sum`), diff each version against itself, and drop the screenshots
    that change on the old version anyway. Treat every other change as a bug until shown otherwise:
@@ -164,7 +178,8 @@ separate decisions. The user can approve just the upgrade.
    so check what the change touches there by hand. Then start the app and click through a connection, a query,
    a table and a context menu. To drive it from the shell, build it with a throwaway file
    `//go:build e2e` importing `github.com/egoist/mygo/plugins/automation` (delete it afterwards),
-   run it under `Xvfb` with `DGOPHER_CONFIG_DIR` set to a scratch folder and
+   run it under `Xvfb` and `dbus-run-session` (else the app reaches the user's own session bus,
+   and Show in Folder opens their file manager) with `DGOPHER_CONFIG_DIR` set to a scratch folder and
    `MYGO_AUTOMATION=$XDG_RUNTIME_DIR/dg-e2e.sock` (a Unix socket path must stay under about 108
    characters), and use `mygo-automation` from `plugins/automation/cmd`. The dev shell has no
    `Xvfb`: `nix build --no-link --print-out-paths nixpkgs#xvfb` gives it, then
@@ -172,18 +187,24 @@ separate decisions. The user can approve just the upgrade.
    session from `export MYGO_AUTOMATION_SESSION=<name>`; a `--session` flag goes after the
    command, never before it. The tool's guide says context menus can't be driven, but that is
    about the system's: DGopher draws its menus in the window, so `click <ref> --button right`
-   opens one and `pointer move <ref>` opens a submenu. "Try the sample" creates
-   a project in `~/dgopher-projects` by default: fill in a scratch folder instead.
+   opens one and `pointer move <ref>` opens a submenu; `click <ref> --clicks 2` double-clicks, as
+   opening a table in the navigator needs. Typing a newline into the SQL editor with `key Enter`
+   accepts an open completion instead: send `key Escape Enter`. "Try the sample" and New
+   Connection's "Save in" put a project in `~/dgopher-projects` by default: fill in a scratch
+   folder instead.
 6. Make the approved changes, each with a test, plus any `flake.nix`, Go or packaging updates from
    step 1.
 7. Push the fork branch once the user says so, then pin it:
    `go mod edit -replace=github.com/egoist/mygo=github.com/saanuregh/mygo@<commit> && go mod tidy && go mod verify`.
    CI fetches through the default module proxy, so check that it serves the new commit too:
    `GOMODCACHE=$(mktemp -d) GOFLAGS=-modcacherw go mod download github.com/saanuregh/mygo@<version>`,
-   with the version `go.mod` now names; remove that cache afterwards.
+   with the version `go.mod` now names; remove that cache afterwards, after `chmod -R u+w`, since
+   a Go toolchain it fetched is read-only.
 8. Run `go run ./tools/licenses` to update the license notices, only after step 7: with a local
    path in `go.mod` it names MyGo as `egoist/mygo` instead of the fork's version. Nix's Go has
-   no `LICENSE` in its GOROOT, so the tool stops there. Point `GOROOT` at a scratch folder of links to
+   no `LICENSE` in its GOROOT, so the tool stops there. When `go env GOROOT` is already a cached
+   `~/go/pkg/mod/golang.org/toolchain@*` (`go.mod` asks for a newer Go than Nix's), it has one and
+   the tool runs as is. Otherwise point `GOROOT` at a scratch folder of links to
    `$(go env GOROOT)/*` plus `LICENSE` and `PATENTS` from a cached
    `~/go/pkg/mod/golang.org/toolchain@*` of the same Go version, run it, and remove the folder.
 9. Update the patch list in `docs/development.md`, and anything in `docs/`, `README.md` or

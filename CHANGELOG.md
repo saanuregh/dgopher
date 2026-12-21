@@ -4,14 +4,23 @@ The changes of each version of DGopher.
 
 ## Unreleased
 
+### Added
+
+- **Sticky scroll** in every code editor: while you scroll, the line that
+  opens each subquery, parenthesis or JSON object around the top line stays
+  pinned above it. Turn it off in Settings → Editor.
+
 ### Changed
 
 - **Linux requires GTK 4.14 or newer** (Ubuntu 24.04+, Debian 13+, Fedora 40+,
   or NixOS) and Vulkan (with OpenGL/EGL fallback). Existing Linux installs on
   older GTK 3-only distributions should not auto-update to this release without
   installing GTK 4 (`libgtk-4-1`) first.
-- Upgraded UI engine to MyGo 1.0 (`v1.0.0-beta.13`) retained signal architecture,
+- Upgraded UI engine to MyGo 1.0 (`v1.0.0-beta.14`) retained signal architecture,
   with native frozen columns and hardened single-instance Unix socket locking.
+- **Show in Folder, Show File, Show in Files, Themes Folder and Open in
+  Spreadsheet App** say when the system could not open or show the file,
+  instead of doing nothing.
 
 ## 0.11.0
 

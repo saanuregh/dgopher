@@ -62,13 +62,14 @@ func TestURLCompletionNotOnCellFocus(t *testing.T) {
 		tt.Frame()
 	}
 	// A click past the end of the first cell's line puts its caret there
-	// and focuses it in one frame.
+	// and focuses it in one frame. It lands left of the cell's actions,
+	// which show at its top right once the pointer is on it.
 	r, ok := tt.Find("SQL editor")
 	if !ok {
 		t.Fatal("no cell editor")
 	}
 	asks := a.pathAsks
-	tt.ClickAt(ui.Point{X: float32(r.X + r.W - 10), Y: float32(r.Y) + 8})
+	tt.ClickAt(ui.Point{X: float32(r.X + r.W/2), Y: float32(r.Y) + 8})
 	testutil.WaitFor(t, tt, "the first cell's focus", func() bool { return first.ed.HasFocus() && q.Editor == first.ed })
 	if first.ed.Caret() != len(first.ed.Text()) {
 		t.Fatalf("caret %d of %q", first.ed.Caret(), first.ed.Text())

@@ -154,7 +154,8 @@ func TestSettingsAuditRetentionAppliedOnClose(t *testing.T) {
 }
 
 // Live settings changes update already-open grids (ShowSensitive masking) and
-// SQL editors (EditorFontFamily under the default "system" theme).
+// SQL editors (EditorFontFamily under the default "system" theme, and sticky
+// scroll).
 func TestLiveSettingsSyncOpenTabs(t *testing.T) {
 	a, tt, cn, _ := liteApp(t, db.Development)
 	if _, err := cn.DB().SQL.Exec(`CREATE TABLE secrets (id INTEGER PRIMARY KEY, password TEXT); INSERT INTO secrets VALUES (1, 's3cret-val')`); err != nil {
@@ -183,5 +184,16 @@ func TestLiveSettingsSyncOpenTabs(t *testing.T) {
 	tt.Frame()
 	if got := q.Editor.State.Font.Family; got != "JetBrains Mono" {
 		t.Fatalf("open editor font family = %q, want %q", got, "JetBrains Mono")
+	}
+
+	// Turning sticky scroll off and on again reaches the open SQL editor.
+	t.Cleanup(func() { widgets.SetStickyScroll(true) })
+	for _, off := range []bool{true, false} {
+		a.settings.NoStickyScroll = off
+		a.notifySettingsChanged()
+		tt.Frame()
+		if got := q.Editor.State.NoStickyScroll; got != off {
+			t.Fatalf("open editor NoStickyScroll = %v, want %v", got, off)
+		}
 	}
 }

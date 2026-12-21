@@ -327,7 +327,7 @@ func (a *App) auditActions(v *auditState) {
 				a.exportAudit(l)
 			})
 			m.Item("Show File").OnClick(func() {
-				mygo.Shell.ShowItemInFolder(v.file)
+				host.RevealItem(a, v.file)
 			})
 		})
 	}

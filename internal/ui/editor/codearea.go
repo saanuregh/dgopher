@@ -149,6 +149,7 @@ func (a *CodeArea) View(text *ui.Signal[string], onChange ...func(string)) ui.El
 		pal        *widgets.Palette
 		monoFont   string
 		editorFont float32
+		sticky     bool
 		focused    bool
 		rev        uint64
 	}
@@ -158,6 +159,7 @@ func (a *CodeArea) View(text *ui.Signal[string], onChange ...func(string)) ui.El
 			pal:        widgets.PaletteOf(),
 			monoFont:   widgets.MonoFont(),
 			editorFont: widgets.EditorFontSize(),
+			sticky:     widgets.StickyScroll(),
 			focused:    ed.Focused(),
 			rev:        a.rev.Get(),
 		}
@@ -186,6 +188,7 @@ func (a *CodeArea) View(text *ui.Signal[string], onChange ...func(string)) ui.El
 		}
 		st.NoFolding = a.NoFolding
 		st.SoftWrap = a.SoftWrap
+		st.NoStickyScroll = !lk.sticky
 		// Text only shown marks neither the caret's line nor the brackets
 		// around it until the user clicks into it; the editor has no switch
 		// for the brackets, whose outline then takes the background's color.

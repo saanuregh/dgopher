@@ -1,12 +1,17 @@
 package host
 
 import (
+	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"dgopher/internal/connection"
 	"dgopher/internal/db"
+	"dgopher/internal/ui/widgets"
 
+	"github.com/egoist/mygo"
 	sty "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -202,4 +207,47 @@ func TestSessionTxStateUI(t *testing.T) {
 	}
 
 	checkClean(t, tt)
+}
+
+type shellHost struct{ reports []widgets.ErrorReport }
+
+func (h *shellHost) Post(fn func()) { fn() }
+func (h *shellHost) Background(work func() func()) {
+	if apply := work(); apply != nil {
+		apply()
+	}
+}
+func (h *shellHost) ShowReport(r widgets.ErrorReport) { h.reports = append(h.reports, r) }
+
+// Opening or showing a file says when the system could not, and nothing
+// when it could.
+func TestShellCallsReportFailure(t *testing.T) {
+	var asked []string
+	var fail error
+	call := func(path string) error { asked = append(asked, path); return fail }
+	revealItem, openPath = call, call
+	t.Cleanup(func() { revealItem, openPath = mygo.Shell.RevealItem, mygo.Shell.OpenPath })
+
+	h := &shellHost{}
+	RevealItem(h, "/exports/orders.csv")
+	OpenPath(h, "Could not open the project folder", "/projects/main")
+	if len(h.reports) != 0 {
+		t.Fatalf("reported calls that worked: %+v", h.reports)
+	}
+	fail = os.ErrNotExist
+	RevealItem(h, "/exports/gone.csv")
+	OpenPath(h, "Could not open the project folder", "/projects/gone")
+	if !slices.Equal(asked, []string{"/exports/orders.csv", "/projects/main", "/exports/gone.csv", "/projects/gone"}) {
+		t.Fatalf("asked for %q", asked)
+	}
+	var titles []string
+	for _, r := range h.reports {
+		titles = append(titles, r.Title)
+		if !strings.Contains(r.Hint+r.Detail, "not exist") {
+			t.Errorf("%q does not say why: %+v", r.Title, r)
+		}
+	}
+	if !slices.Equal(titles, []string{"Could not show the file in its folder", "Could not open the project folder"}) {
+		t.Fatalf("reports %q", titles)
+	}
 }

@@ -3,8 +3,8 @@ package app
 import (
 	"dgopher/internal/keymap"
 	"dgopher/internal/project"
+	"dgopher/internal/ui/host"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -72,7 +72,7 @@ func (a *App) projectMenu(m *ui.Menu, n navNode) {
 		})
 	}
 	m.Item("Show in Files").OnClick(func() {
-		mygo.Shell.OpenPath(p.Dir)
+		host.OpenPath(a, "Could not open the project folder", p.Dir)
 	})
 	if n.kind == nodeProject {
 		m.Separator()
