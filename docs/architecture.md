@@ -223,7 +223,24 @@ the config's MCP servers too (`codexConfig`), and it runs in the
 `readOnly` mode, its read-only sandbox. Code mode stays, as its models
 reach DGopher's tools through it, and with it `apply_patch`, which asks
 first. Whatever an agent asks the user to allow, the chat refuses unasked
-(`apply`): that refusal is what keeps Codex's patches out. `chart_in_editor` asks `chat.Editor.ChartSQL` to put a read in the
+(`apply`): that refusal is what keeps Codex's patches out.
+
+ACP agents (`acp.go`) are the presets in `acpPresets`, listed when their
+command is on the PATH (looked for once a run, `presetsOnPath`), and those
+the user adds (`Settings.ChatAgents`),
+named `acp:` and a slug. They keep their own tools, which ACP has no switch
+for, nor a permission mode to refuse with. So the chat gives them
+DGopher's tools through the connector's stdio relay (`main.go` calls
+`agent.EnableToolRelay()` first, and the agent runs `dgopher` as an MCP
+server), leaves the client's file system and terminals off (`acpOptions`),
+runs them in the chat folder without `DGOPHER_*` variables, and refuses
+what they ask, except a call of DGopher's own tools (`hostToolCall`). One
+runs only once the user allowed it (`Settings.ChatAgentsAllowed`): every
+start, model list and history read goes through `agentFor` first, as each
+runs the agent's command line, and a workspace restores an ACP agent only
+when `chat.Available`. An agent that takes no system prompt gets it in its
+first message, in an `<instructions>` block that `splitContext` strips
+with the editor's block. `chart_in_editor` asks `chat.Editor.ChartSQL` to put a read in the
 editor and run it through `query.Tab.Run`; the run's end (`runEnded`)
 shows its first result's rows in the Chart view with the agent's
 `chart.Settings` (`Viewer.ShowChart`) and tells the tool of the

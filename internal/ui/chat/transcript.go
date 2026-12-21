@@ -3,13 +3,17 @@ package chat
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"time"
 
+	"dgopher/internal/redact"
+	"dgopher/internal/ui/host"
 	"dgopher/internal/ui/widgets"
 	"github.com/egoist/mygo/ui"
 	agent "github.com/saanuregh/agent-cli-connector/bindings/go"
@@ -338,4 +342,52 @@ func toolIcon(k agent.ToolKind) *ui.SVG {
 		return widgets.IconDatabase
 	}
 	return widgets.IconCode
+}
+
+// historyItems is how much of an earlier conversation shows again.
+const historyItems = 400
+
+// Resume has the chat continue an earlier run's session: its messages
+// show again now, read from the agent's store; the agent starts with the
+// next message.
+func (t *Chat) Resume(session string) {
+	if session == "" || t.sess != nil || t.starting.Peek() {
+		return
+	}
+	info, err := t.agentFor(t.provider.Peek())
+	if err != nil {
+		return // the agent may not run, so the conversation does not show
+	}
+	t.resume = session
+	gen := t.gen
+	go func() {
+		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		p, err := t.agentProvider(ctx, info)
+		var items []agent.Item
+		if err == nil {
+			items, err = p.ReadHistory(ctx, session, agent.ReadHistoryOptions{Cwd: t.dir, Limit: historyItems})
+		}
+		if errors.Is(err, agent.ErrUnsupported) {
+			return
+		}
+		t.a.Post(func() {
+			if gen != t.gen || t.closed || !t.transcriptEmptyPeek() {
+				return // started over, or written in, meanwhile
+			}
+			if err != nil {
+				t.addNotice("The earlier conversation did not show: "+redact.Secrets(err.Error()), false)
+				return
+			}
+			t.Load(items)
+		})
+	}()
+}
+
+// Load shows a conversation in place of the chat's, as one resumed
+// shows.
+func (t *Chat) Load(items []agent.Item) {
+	t.transcript.Load(items)
+	t.syncTranscript()
 }

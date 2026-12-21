@@ -1,7 +1,6 @@
 package query
 
 import (
-	"slices"
 	"strings"
 
 	"dgopher/internal/db"
@@ -52,9 +51,11 @@ func (q *Tab) ChatState() (provider, session string, open bool) {
 }
 
 // RestoreChat brings back the editor's chat as a workspace kept it: its
-// conversation shows again, and continues with the next message.
+// conversation shows again, and continues with the next message. A
+// workspace can come from a shared project, so an agent the user has not
+// allowed does not come back.
 func (q *Tab) RestoreChat(provider, session string, open bool) {
-	if !slices.ContainsFunc(chat.Providers, func(p chat.ProviderInfo) bool { return p.Name == provider }) {
+	if !chat.Available(q.a.Settings(), provider) {
 		return
 	}
 	q.newChat(provider)
@@ -77,8 +78,8 @@ func (q *Tab) newChat(provider string) {
 func (q *Tab) ToggleChat() {
 	if q.chat.Chat == nil {
 		provider := q.a.Settings().ChatProvider
-		if provider == "" {
-			provider = chat.Providers[0].Name
+		if !chat.Available(q.a.Settings(), provider) {
+			provider = chat.Providers[0].Name // none chosen, or an ACP agent gone
 		}
 		q.newChat(provider)
 	}

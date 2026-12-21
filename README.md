@@ -30,12 +30,14 @@ Valkey and FerretDB as engines of their own, DuckDB servers over Quack
   open transaction is never closed silently. See the
   [Safety model](docs/safety.md).
 - **AI that works with your query.** Ask Claude Code, Codex or pi beside
-  any editor. It runs the `claude`, `codex` or `pi` command line you have
-  installed, so it uses your existing subscription and its models, with no
-  API key to give DGopher. It sees your statement and its last error, reads the
-  schema, and writes SQL you insert with a click. It runs a query on its
-  own only after you allow it, only reads, never on production, and has
-  no access to your files or shell.
+  any editor, or an ACP agent such as Gemini CLI, GitHub Copilot, Cursor or
+  Goose. It runs the command line you have installed, so it uses your
+  existing subscription and its models, with no API key to give DGopher. It
+  sees your statement and its last error, reads the schema, and writes SQL
+  you insert with a click. It runs a query on its own only after you allow
+  it, only reads, and never on production. Claude Code, Codex and pi have
+  no access to your files or shell; an ACP agent keeps its own tools (see
+  the [Safety model](docs/safety.md#the-ai-chats-agents)).
 - **SQL, Redis, MongoDB and files in one app.** Query SQL databases,
   browse and edit Redis on one server, a cluster or through Sentinel,
   browse and edit MongoDB documents through the same safety policy, and

@@ -255,7 +255,7 @@ Reset Zoom · actual size (100%), now at 100% · Command · workspace::ResetZoom
 Keyboard Shortcuts ·  · Command · app::ShowKeyBindings · code
 What's New in DGopher · this version's release notes · Command ·  · wand
 New Project… ·  · Command ·  · folder
-AI Chat · Claude Code, Codex or pi, beside the editor · Command · chat::Toggle · sparkles
+AI Chat · Claude Code, Codex, pi or an ACP agent, beside the editor · Command · chat::Toggle · sparkles
 Add Existing Folder… · list a project folder · Command · workspace::AddFolderToProject · folder
 Open URL… · a file of s3://, gs://, r2://, az:// or https:// · Command · workspace::OpenURL · table
 New Storage Credential… · signs reads of s3://, gs://, r2:// or az:// · Command ·  · key
@@ -279,7 +279,7 @@ Reset Zoom · actual size (100%), now at 100% · Command · workspace::ResetZoom
 Keyboard Shortcuts ·  · Command · app::ShowKeyBindings · code
 What's New in DGopher · this version's release notes · Command ·  · wand
 New Project… ·  · Command ·  · folder
-AI Chat · Claude Code, Codex or pi, beside the editor · Command · chat::Toggle · sparkles
+AI Chat · Claude Code, Codex, pi or an ACP agent, beside the editor · Command · chat::Toggle · sparkles
 Add Existing Folder… · list a project folder · Command · workspace::AddFolderToProject · folder
 Open URL… · a file of s3://, gs://, r2://, az:// or https:// · Command · workspace::OpenURL · table
 New Storage Credential… · signs reads of s3://, gs://, r2:// or az:// · Command ·  · key
@@ -318,7 +318,7 @@ Reset Zoom · actual size (100%), now at 100% · Command · workspace::ResetZoom
 Keyboard Shortcuts ·  · Command · app::ShowKeyBindings · code
 What's New in DGopher · this version's release notes · Command ·  · wand
 New Project… ·  · Command ·  · folder
-AI Chat · Claude Code, Codex or pi, beside the editor · Command · chat::Toggle · sparkles
+AI Chat · Claude Code, Codex, pi or an ACP agent, beside the editor · Command · chat::Toggle · sparkles
 Add Existing Folder… · list a project folder · Command · workspace::AddFolderToProject · folder
 Open URL… · a file of s3://, gs://, r2://, az:// or https:// · Command · workspace::OpenURL · table
 New Storage Credential… · signs reads of s3://, gs://, r2:// or az:// · Command ·  · key
@@ -352,7 +352,7 @@ Reset Zoom · actual size (100%), now at 100% · Command · workspace::ResetZoom
 Keyboard Shortcuts ·  · Command · app::ShowKeyBindings · code
 What's New in DGopher · this version's release notes · Command ·  · wand
 New Project… ·  · Command ·  · folder
-AI Chat · Claude Code, Codex or pi, beside the editor · Command · chat::Toggle · sparkles
+AI Chat · Claude Code, Codex, pi or an ACP agent, beside the editor · Command · chat::Toggle · sparkles
 Add Existing Folder… · list a project folder · Command · workspace::AddFolderToProject · folder
 Open URL… · a file of s3://, gs://, r2://, az:// or https:// · Command · workspace::OpenURL · table
 New Storage Credential… · signs reads of s3://, gs://, r2:// or az:// · Command ·  · key
@@ -393,7 +393,7 @@ Reset Zoom · actual size (100%), now at 100% · Command · workspace::ResetZoom
 Keyboard Shortcuts ·  · Command · app::ShowKeyBindings · code
 What's New in DGopher · this version's release notes · Command ·  · wand
 New Project… ·  · Command ·  · folder
-AI Chat · Claude Code, Codex or pi, beside the editor · Command · chat::Toggle · sparkles
+AI Chat · Claude Code, Codex, pi or an ACP agent, beside the editor · Command · chat::Toggle · sparkles
 Add Existing Folder… · list a project folder · Command · workspace::AddFolderToProject · folder
 Open URL… · a file of s3://, gs://, r2://, az:// or https:// · Command · workspace::OpenURL · table
 New Storage Credential… · signs reads of s3://, gs://, r2:// or az:// · Command ·  · key

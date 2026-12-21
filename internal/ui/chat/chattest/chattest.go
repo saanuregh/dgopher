@@ -16,7 +16,7 @@ import (
 func FakeAgent(t host.TB) {
 	saved := chat.OpenClient
 	t.Cleanup(func() { chat.OpenClient = saved })
-	chat.OpenClient = func(ctx context.Context, _ string) (*agent.Client, string, error) {
+	chat.OpenClient = func(ctx context.Context, _ chat.ProviderInfo) (*agent.Client, string, error) {
 		client, err := agent.Open(ctx, agent.WithProviders(map[string]any{"fake": nil}))
 		return client, "fake", err
 	}

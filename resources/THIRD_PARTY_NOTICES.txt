@@ -5363,7 +5363,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-github.com/saanuregh/agent-cli-connector/bindings/go v0.7.0
+github.com/saanuregh/agent-cli-connector/bindings/go v0.8.0
 ==============================================================================
 
 --- LICENSE ---
@@ -5391,7 +5391,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-github.com/saanuregh/agent-cli-connector/bindings/go/lib/darwin-amd64 v0.7.0
+github.com/saanuregh/agent-cli-connector/bindings/go/lib/darwin-amd64 v0.8.0
 ==============================================================================
 
 --- LICENSE ---
@@ -5419,7 +5419,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-github.com/saanuregh/agent-cli-connector/bindings/go/lib/darwin-arm64 v0.7.0
+github.com/saanuregh/agent-cli-connector/bindings/go/lib/darwin-arm64 v0.8.0
 ==============================================================================
 
 --- LICENSE ---
@@ -5447,7 +5447,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-github.com/saanuregh/agent-cli-connector/bindings/go/lib/linux-amd64 v0.7.0
+github.com/saanuregh/agent-cli-connector/bindings/go/lib/linux-amd64 v0.8.0
 ==============================================================================
 
 --- LICENSE ---
@@ -5475,7 +5475,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-github.com/saanuregh/agent-cli-connector/bindings/go/lib/linux-arm64 v0.7.0
+github.com/saanuregh/agent-cli-connector/bindings/go/lib/linux-arm64 v0.8.0
 ==============================================================================
 
 --- LICENSE ---
@@ -5503,7 +5503,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-github.com/saanuregh/agent-cli-connector/bindings/go/lib/windows-amd64 v0.7.0
+github.com/saanuregh/agent-cli-connector/bindings/go/lib/windows-amd64 v0.8.0
 ==============================================================================
 
 --- LICENSE ---

@@ -90,7 +90,7 @@ func buildAppCommands() []command {
 		{id: keymap.ShortcutsList, title: "Keyboard Shortcuts", key: keymap.ShortcutsList, icon: widgets.IconCode, run: (*App).openShortcuts},
 		{id: whatsNewCommand, title: "What's New in DGopher", detail: "this version's release notes", icon: widgets.IconWand, run: (*App).openWhatsNew},
 		{id: newProjectCommand, title: "New Project…", icon: widgets.IconFolder, run: func(a *App) { a.openNewProject(nil) }},
-		{id: keymap.ToggleChat, title: "AI Chat", key: keymap.ToggleChat, detail: "Claude Code, Codex or pi, beside the editor", icon: widgets.IconSparkles, run: (*App).toggleChat},
+		{id: keymap.ToggleChat, title: "AI Chat", key: keymap.ToggleChat, detail: "Claude Code, Codex, pi or an ACP agent, beside the editor", icon: widgets.IconSparkles, run: (*App).toggleChat},
 		{id: keymap.AddFolder, title: "Add Existing Folder…", key: keymap.AddFolder, detail: "list a project folder", icon: widgets.IconFolder, run: (*App).addExistingProject},
 		{id: keymap.OpenURL, title: "Open URL…", key: keymap.OpenURL, detail: "a file of s3://, gs://, r2://, az:// or https://", icon: widgets.IconTable, run: (*App).openURLPalette},
 		{id: storageCredentialCommand, title: "New Storage Credential…", detail: "signs reads of s3://, gs://, r2:// or az://", icon: widgets.IconKey, run: func(a *App) {

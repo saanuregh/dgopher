@@ -60,7 +60,7 @@ func (t *Chat) notify(title, detail string) {
 	if t.turnAt.IsZero() {
 		return
 	}
-	n := host.Notice{Started: t.turnAt, Title: title, Body: providerLabel(t.provider.Peek())}
+	n := host.Notice{Started: t.turnAt, Title: title, Body: t.providerLabel(t.provider.Peek())}
 	if tab, ok := t.ed.(widgets.Tab); ok {
 		n.Tab, n.Body = tab, n.Body+" · "+tab.Title()
 	}

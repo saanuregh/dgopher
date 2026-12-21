@@ -144,7 +144,7 @@ func TestChatNewChatConfirmsWhileStreaming(t *testing.T) {
 		if other.Name == curProv {
 			other = Providers[1]
 		}
-		if err := tt.Click(providerLabel(curProv)); err != nil {
+		if err := tt.Click(tab.providerLabel(curProv)); err != nil {
 			t.Fatalf("open provider menu: %v", err)
 		}
 		tt.Frame()

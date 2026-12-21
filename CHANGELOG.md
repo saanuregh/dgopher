@@ -9,6 +9,12 @@ The changes of each version of DGopher.
 - **Sticky scroll** in every code editor: while you scroll, the line that
   opens each subquery, parenthesis or JSON object around the top line stays
   pinned above it. Turn it off in Settings → Editor.
+- **ACP agents in the AI chat:** Gemini CLI, GitHub Copilot, Cursor and
+  Goose show in the agent menu when their command is installed, and Add
+  ACP Agent… adds any other agent that speaks the Agent Client Protocol.
+  They get DGopher's tools, under the same safety policy. An ACP agent
+  keeps its own tools, so the chat asks before it first runs one and marks
+  it "Own tools".
 
 ### Changed
 

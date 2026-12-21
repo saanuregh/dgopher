@@ -33,7 +33,7 @@ func (t *Chat) askToConnect(ctx context.Context, cn *connection.Conn) error {
 		r := &request{
 			id:      fmt.Sprintf("connect-%d", t.nextID.Add(1)),
 			title:   "Connect to " + cn.Config.Name + "?",
-			detail:  providerLabel(t.provider.Peek()) + " needs " + cn.Config.Name + " (" + cn.Config.Env.Label() + ") to answer: its tables, and the reads you allow. DGopher connects as it always does, asking for a password where it needs one.",
+			detail:  t.providerLabel(t.provider.Peek()) + " needs " + cn.Config.Name + " (" + cn.Config.Env.Label() + ") to answer: its tables, and the reads you allow. DGopher connects as it always does, asking for a password where it needs one.",
 			connect: true,
 			answer:  make(chan decision, 1),
 		}

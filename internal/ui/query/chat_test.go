@@ -252,3 +252,32 @@ func TestLockDownIsolatesContextEnvAndChatDir(t *testing.T) {
 		t.Fatalf("chat dir = %q, want private ChatDir %q (not project dir %q)", got, h.ChatDir(), projDir)
 	}
 }
+
+// A workspace brings back a chat on an ACP agent only when DGopher knows
+// it and the user allowed it: a project's workspace names any agent.
+// A saved agent no longer there gives a new chat the first agent.
+func TestRestoreChatACP(t *testing.T) {
+	chattest.FakeAgent(t)
+	a, _, _, q := openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "")
+	s := a.Settings()
+	s.AddChatAgent("Mine", []string{"mine"}, func(string) bool { return false })
+	for _, name := range []string{"acp:unknown", "acp:mine", "acp:gemini"} {
+		q.RestoreChat(name, "s1", true)
+		if q.Chat() != nil {
+			t.Fatalf("%s restored before consent", name)
+		}
+	}
+	s.AllowChatAgent("acp:mine")
+	q.RestoreChat("acp:mine", "s1", true)
+	if q.Chat() == nil || q.Chat().Provider() != "acp:mine" {
+		t.Fatal("an allowed agent was not restored")
+	}
+
+	// A tab of its own: the app never gives a tab a second chat.
+	a, _, _, q = openEditor(t, db.Config{ID: "lite", Name: "lite", Engine: db.SQLite, Database: ":memory:"}, 1000, 700, "")
+	a.Settings().ChatProvider = "acp:unknown"
+	q.ToggleChat()
+	if q.Chat() == nil || q.Chat().Provider() != chat.Providers[0].Name {
+		t.Fatalf("toggled onto %v", q.Chat())
+	}
+}

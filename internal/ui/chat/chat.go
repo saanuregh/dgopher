@@ -1,17 +1,18 @@
 // Package chat is a SQL editor's AI chat: a conversation with a coding
-// agent's command line, Claude Code, Codex or pi, through agent-cli-connector,
-// beside the editor. Each message carries what the editor shows: its
-// connection, the selection or the statement at the caret, its text and
-// its last error. The agent has none of its own tools, settings, hooks,
-// plugins or MCP servers (lockDown): only the app's, which read the
-// connections and their schemas, and run reads only once the user allows
-// each. SQL it writes, the user puts in the editor.
+// agent's command line, Claude Code, Codex, pi or an ACP agent, through
+// agent-cli-connector, beside the editor. Each message carries what the
+// editor shows: its connection, the selection or the statement at the
+// caret, its text and its last error. The agent has the app's tools, which
+// read the connections and their schemas, and run reads only once the user
+// allows each. Claude Code, Codex and pi have none of their own tools,
+// settings, hooks, plugins or MCP servers (lockDown); an ACP agent keeps
+// its own, which the user agrees to before it runs (acp.go). SQL it
+// writes, the user puts in the editor.
 package chat
 
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -91,6 +92,9 @@ type Chat struct {
 	// textSent is the editor's text as the last message carried it, nil
 	// before one did in this session.
 	textSent *string
+	// instructions are the system prompt the session's next message
+	// carries, "" once one did or where the agent took it as one.
+	instructions string
 
 	sess       *agent.Session
 	hasSess    *ui.Signal[bool]
@@ -161,10 +165,15 @@ type Chat struct {
 	// so that nothing opens or uses one after.
 	clientMu        sync.Mutex
 	client          *agent.Client
-	clientOpenedFor string
+	clientOpenedFor ProviderInfo
 	clientProvider  *agent.Provider
 	clientClosed    atomic.Bool
-	openClient      func(ctx context.Context, provider string) (*agent.Client, string, error)
+	openClient      func(ctx context.Context, p ProviderInfo) (*agent.Client, string, error)
+
+	// asking is a question about an ACP agent waiting for the user, and
+	// adding the Add ACP Agent form, nil for none.
+	asking *ui.Signal[*acpAsk]
+	adding *ui.Signal[*acpForm]
 }
 
 // New is a chat about an editor with the agent of a provider, working in
@@ -204,8 +213,11 @@ func New(a Host, ed Editor, provider, dir string) *Chat {
 		connecting: map[string]*connectAsk{},
 		idPrefix:   fmt.Sprintf("dgopher-%08x-", rand.Uint32()),
 		openClient: OpenClient,
+		asking:     ui.NewSignal[*acpAsk](nil),
+		adding:     ui.NewSignal[*acpForm](nil),
 	}
 	t.setProvider(provider)
+	go presetsOnPath() // for the agent menu, which would wait for it
 	return t
 }
 
@@ -270,50 +282,6 @@ func (t *Chat) SessionID() string {
 	return t.resume
 }
 
-// historyItems is how much of an earlier conversation shows again.
-const historyItems = 400
-
-// Resume has the chat continue an earlier run's session: its messages
-// show again now, read from the agent's store; the agent starts with the
-// next message.
-func (t *Chat) Resume(session string) {
-	if session == "" || t.sess != nil || t.starting.Peek() {
-		return
-	}
-	t.resume = session
-	gen, name := t.gen, t.provider.Peek()
-	go func() {
-		defer host.RecoverBackground(t.a.Post, t.a.ShowReport, nil)
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		p, err := t.agentProvider(ctx, name)
-		var items []agent.Item
-		if err == nil {
-			items, err = p.ReadHistory(ctx, session, agent.ReadHistoryOptions{Cwd: t.dir, Limit: historyItems})
-		}
-		if errors.Is(err, agent.ErrUnsupported) {
-			return
-		}
-		t.a.Post(func() {
-			if gen != t.gen || t.closed || !t.transcriptEmptyPeek() {
-				return // started over, or written in, meanwhile
-			}
-			if err != nil {
-				t.addNotice("The earlier conversation did not show: "+redact.Secrets(err.Error()), false)
-				return
-			}
-			t.Load(items)
-		})
-	}()
-}
-
-// Load shows a conversation in place of the chat's, as one resumed
-// shows.
-func (t *Chat) Load(items []agent.Item) {
-	t.transcript.Load(items)
-	t.syncTranscript()
-}
-
 // Busy reports a reply being written.
 func (t *Chat) Busy() bool { return t.running.Get() || t.starting.Get() }
 
@@ -347,18 +315,15 @@ func (t *Chat) Close() {
 	}()
 }
 
-// systemPrompt tells the agent where it is and what the app's tools do.
-const systemPrompt = `You are the assistant inside a SQL editor of DGopher, a desktop database client. The user asks about the SQL in the editor, its connection's data, and SQL to write.
-You cannot read or change files, or run commands: your only tools are DGopher's, below.
-Each user message begins with an <editor> block: the editor's connection, its file, the selection or else the statement at the caret with its lines, the editor's text, and the last run's error. It is what the user sees now; "this", "the query" and "the error" refer to it. Where it says the editor's text is as in the last message, it is the text the last block gave. Do not repeat the block back.
-A connection listed with noRowsToAgent keeps its data from you: run_read_query refuses it, and a chart of it tells you its columns and count only. Help from the schema, and write SQL for the user to run.
-When a tool needs a connection that is not open, DGopher asks the user to connect it, and the tool goes on once it is; if the user does not, answer without it.
-DGopher's own tools: list_connections, list_tables and describe_table read the connections and their schemas; run_read_query runs one read-only statement once the user allows it, on a connection that is not production, and returns at most a few hundred rows. Without a connection named, they use the editor's. chart_in_editor charts a read in the editor itself, once the user allows it: use it when the user asks for a chart or a plot, aggregating in SQL so that the chart has few rows.
-Write SQL in fenced sql code blocks, one statement or script per block, for the editor's connection: the user inserts a block in the editor with a click, and runs it there. Never run statements that change data or schema yourself. Do not ask for passwords: DGopher keeps them.`
-
 // start starts the agent's session, then sends what was typed meanwhile.
 func (t *Chat) start() {
 	if t.sess != nil || t.starting.Peek() || t.closed {
+		return
+	}
+	name := t.provider.Peek()
+	info, err := t.agentFor(name)
+	if err != nil {
+		t.startErr.Set(startError(info, err, true))
 		return
 	}
 	t.starting.Set(true)
@@ -366,13 +331,12 @@ func (t *Chat) start() {
 	t.models() // for the effort menu, which shows once they come
 	t.gen++
 	gen := t.gen
-	name := t.provider.Peek()
 	cfg := agent.Config{
 		Cwd:                t.dir,
 		ResumeID:           t.resume,
 		Model:              t.modelID.Peek(),
 		Effort:             t.effort.Peek(),
-		AppendSystemPrompt: systemPrompt + t.contextPrompt(),
+		AppendSystemPrompt: systemPromptFor(isACP(name)) + t.contextPrompt(),
 		Title:              "DGopher chat",
 	}
 	lockDown(name, &cfg)
@@ -385,7 +349,7 @@ func (t *Chat) start() {
 		})
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		p, err := t.agentProvider(ctx, name)
+		p, err := t.agentProvider(ctx, info)
 		var sess *agent.Session
 		installed := true
 		if err == nil {
@@ -413,10 +377,14 @@ func (t *Chat) start() {
 				return
 			}
 			if err != nil {
-				t.startErr.Set(startError(t.provider.Peek(), err, installed))
+				t.startErr.Set(startError(info, err, installed))
 				return
 			}
 			t.setSess(sess)
+			t.checkHostTools(sess.Capabilities())
+			if isACP(name) && !sess.Capabilities().SystemPrompt && cfg.ResumeID == "" {
+				t.instructions = cfg.AppendSystemPrompt // the first message carries it
+			}
 			// Events keeps only what comes after its first call: before the
 			// first message, so that no reply goes unseen.
 			go t.watch(sess, sess.Events(), gen)
@@ -428,16 +396,6 @@ func (t *Chat) start() {
 			t.syncTranscript()
 		})
 	}()
-}
-
-// contextPrompt names the editor's connection.
-func (t *Chat) contextPrompt() string {
-	cn := t.conn()
-	if cn == nil {
-		return ""
-	}
-	cfg := cn.Config
-	return fmt.Sprintf("\nThe editor is on the connection %q (%s, %s).", cfg.Name, cfg.Engine.Label(), cfg.Env.Label())
 }
 
 // watch hands the session's events to the UI thread, in order, until it
@@ -457,9 +415,9 @@ func (t *Chat) watch(sess *agent.Session, events <-chan agent.Event, gen int) {
 		}
 		t.setSess(nil)
 		t.running.Set(false)
-		t.textSent = nil // a new session has had nothing
+		t.textSent, t.instructions = nil, "" // a new session has had nothing; its start sets them
 		if err := sess.Err(); err != nil && !t.closed {
-			t.addNotice(providerLabel(t.provider.Peek())+" stopped: "+redact.Secrets(err.Error()), true)
+			t.addNotice(t.providerLabel(t.provider.Peek())+" stopped: "+redact.Secrets(err.Error()), true)
 		}
 		t.denyAll("the agent stopped")
 	})
@@ -494,10 +452,19 @@ func (t *Chat) apply(sess *agent.Session, ev agent.Event) {
 			t.sent = slices.DeleteFunc(t.sent, func(s sentMessage) bool { return s.id == p.Item.InputTurnID || s.text == p.Item.Text })
 		}
 	case agent.Notice:
+		// On an ACP agent, the settings it ignores are the system prompt,
+		// which the chat sends another way, and the title: nothing to say.
+		if p.Code == "config_ignored" && t.isACP() {
+			break
+		}
 		if p.Level != agent.NoticeLevelInfo {
 			t.addNotice(redact.Secrets(p.Message), p.Level == agent.NoticeLevelError)
 		}
 	case agent.PermissionRequest:
+		if t.hostToolCall(&p) {
+			t.answer(&request{id: p.ID, perm: &p, sess: sess}, allow, "")
+			break
+		}
 		// The agent's own tools are not the chat's (lockDown): what one
 		// still asks is refused, unasked.
 		t.addNotice("Refused: "+redact.Secrets(permissionTitle(&p))+". The chat uses DGopher's tools alone.", false)
@@ -541,6 +508,11 @@ func (t *Chat) Send(text string) {
 func (t *Chat) sendNow(text string) {
 	sess, gen := t.sess, t.gen
 	id := t.idPrefix + strconv.FormatInt(t.nextID.Add(1), 10)
+	instructions := t.instructions
+	t.instructions = ""
+	if instructions != "" {
+		text = instructionsBlock(instructions) + text
+	}
 	t.sent = append(t.sent, sentMessage{id: id, text: text})
 	t.syncTranscript()
 	in := agent.Text(text)
@@ -557,6 +529,9 @@ func (t *Chat) sendNow(text string) {
 				t.sent = slices.DeleteFunc(t.sent, func(s sentMessage) bool { return s.id == id })
 				t.addNotice("Not sent: "+redact.Secrets(err.Error()), true)
 				t.textSent = nil // the agent did not get it
+				if t.instructions == "" && t.sess == sess {
+					t.instructions = instructions
+				}
 				t.syncTranscript()
 			})
 		}
@@ -589,7 +564,7 @@ func (t *Chat) Restart(provider string) {
 	t.gen++
 	t.resetSessionCtx(!t.closed)
 	t.connecting = map[string]*connectAsk{}
-	t.resume, t.textSent = "", nil
+	t.resume, t.textSent, t.instructions = "", nil, ""
 	t.setProvider(provider)
 	t.transcript.Reset()
 	clear(t.expanded)

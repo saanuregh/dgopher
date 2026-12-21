@@ -14,11 +14,23 @@ explain the statement at the caret, make it faster, say why the last run
 failed, or write a query. With no editor in front,
 ⌘K ⌘I opens a new one on the connection in front, with its chat. The chat
 talks to [Claude Code](https://claude.com/claude-code),
-[Codex](https://github.com/openai/codex) or
-[pi](https://github.com/earendil-works/pi), running the agent's own
-command line, signed in as you, through
+[Codex](https://github.com/openai/codex),
+[pi](https://github.com/earendil-works/pi), or an agent that speaks the
+[Agent Client Protocol](https://agentclientprotocol.com) (ACP), running the
+agent's own command line, signed in as you, through
 [agent-cli-connector](https://github.com/saanuregh/agent-cli-connector):
-install `claude`, `codex` or `pi` first.
+install the agent's command line first (`claude`, `codex`, `pi`, or an
+ACP agent's).
+
+- **ACP agents.** Gemini CLI (`gemini --acp`), GitHub Copilot
+  (`copilot --acp`), Cursor (`cursor-agent acp`) and Goose (`goose acp`)
+  show in the agent menu when their command is on the PATH (DGopher looks
+  once a run, so one installed meanwhile shows after a restart). Add ACP
+  Agent… adds any other by its command line, and Remove ACP Agent takes
+  one away. An ACP agent keeps its own tools, which ACP has no way to
+  switch off: picking one the first time asks you to allow it, and the
+  chat's bar marks it "Own tools". See
+  [the safety model](../safety.md#the-ai-chats-agents).
 
 - **What it knows.** Each message carries what the editor shows: its
   connection, its file, the selection or else the statement at the caret
@@ -26,11 +38,11 @@ install `claude`, `codex` or `pi` first.
   last message, to spare tokens), and the last run's error. A line
   under your message says what went, such as `query-1.sql · statement,
   line 3 · pg_prime`. "This query" and "the error" mean the editor's.
-- **Only DGopher's tools.** The agent cannot read or change files, run
-  shell commands, or browse: its own tools are turned off, and nothing
-  from your or the project's agent settings loads (hooks, plugins,
-  skills, extensions, MCP servers). Anything else it tries is refused
-  without asking, with a line in the chat saying so. Codex, which has no
+- **Only DGopher's tools** for Claude Code, Codex and pi. The agent cannot
+  read or change files, run shell commands, or browse: its own tools are
+  turned off, and nothing from your or the project's agent settings loads
+  (hooks, plugins, skills, extensions, MCP servers). Anything else it
+  tries is refused without asking, with a line in the chat saying so. Codex, which has no
   switch for all of its tools, has its shell, patches, web search,
   plugins and the rest turned off one by one, runs in its read-only
   sandbox, and has every approval it asks for refused. It always runs in the

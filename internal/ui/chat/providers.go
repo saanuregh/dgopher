@@ -2,7 +2,9 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -22,58 +24,58 @@ var Providers = []ProviderInfo{
 
 // ProviderInfo names an agent's command line.
 type ProviderInfo struct {
+	// Command is the executable, which "not installed" names.
 	Name, Label, Command string
+	// Argv is an ACP agent's command line, and Env what it adds to the
+	// agent's environment, fixed by a preset.
+	Argv []string
+	Env  map[string]string
 }
 
-// providerInfo is the provider of a name; one unknown is named, and
-// run, as it is.
-func providerInfo(name string) ProviderInfo {
-	for _, p := range Providers {
-		if p.Name == name {
-			return p
-		}
-	}
-	return ProviderInfo{Name: name, Label: name, Command: name}
+// same says whether p runs the same command line as o: an ACP agent
+// removed and added again keeps its name, not its command.
+func (o ProviderInfo) same(p ProviderInfo) bool {
+	return o.Name == p.Name && o.Command == p.Command && slices.Equal(o.Argv, p.Argv) && maps.Equal(o.Env, p.Env)
 }
-
-func providerLabel(name string) string { return providerInfo(name).Label }
 
 // OpenClient opens a client of the agent library for a provider, and
 // names the provider within it; tests open the library's fake in its
 // place.
-var OpenClient = func(ctx context.Context, provider string) (*agent.Client, string, error) {
+var OpenClient = func(ctx context.Context, p ProviderInfo) (*agent.Client, string, error) {
 	var options any
-	switch provider {
-	case "claude":
+	switch {
+	case p.Name == "claude":
 		options = agent.ClaudeOptions{ClientApp: "dgopher"}
-	case "codex":
+	case p.Name == "codex":
 		options = agent.CodexOptions{Disable: codexOff(codexKnown()), Config: codexConfig, UnsetEnv: dgopherEnvNames()}
+	case isACP(p.Name):
+		options = acpOptions(p)
 	}
-	client, err := agent.Open(ctx, agent.WithProviders(map[string]any{provider: options}))
-	return client, provider, err
+	client, err := agent.Open(ctx, agent.WithProviders(map[string]any{p.Name: options}))
+	return client, p.Name, err
 }
 
-// agentProvider is provider in the chat's client, which is opened when the
-// chat has none or one of another provider. Off the UI thread: opening it
-// may run the agent's command line.
-func (t *Chat) agentProvider(ctx context.Context, provider string) (*agent.Provider, error) {
+// agentProvider is the agent p in the chat's client, which is opened when
+// the chat has none or one of another agent; p comes from agentFor. Off
+// the UI thread: opening it may run the agent's command line.
+func (t *Chat) agentProvider(ctx context.Context, p ProviderInfo) (*agent.Provider, error) {
 	t.clientMu.Lock()
 	defer t.clientMu.Unlock()
 	if t.clientClosed.Load() {
 		return nil, agent.ErrClosed
 	}
-	if t.client != nil && t.clientOpenedFor == provider {
+	if t.client != nil && t.clientOpenedFor.same(p) {
 		return t.clientProvider, nil
 	}
 	if old := t.client; old != nil {
 		t.client = nil
 		host.Go(t.a.Post, t.a.ShowReport, func() { old.Close() }) // the chat started over with another agent
 	}
-	client, name, err := t.openClient(ctx, provider)
+	client, name, err := t.openClient(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	t.client, t.clientOpenedFor, t.clientProvider = client, provider, client.Provider(name)
+	t.client, t.clientOpenedFor, t.clientProvider = client, p, client.Provider(name)
 	return t.clientProvider, nil
 }
 
@@ -96,10 +98,15 @@ func (t *Chat) closeClient() {
 // project's settings add, as hooks, plugins, skills, extensions, context
 // files and MCP servers, and strips DGOPHER_* environment variables.
 // Whatever is left that is not the app's, it refuses without asking
-// (dontAsk).
+// (dontAsk). An ACP agent keeps its own tools: it has no such switches,
+// nor a permission mode to refuse with, so the chat refuses what it asks
+// (apply), and its client has no file system or terminals (acpOptions).
 func lockDown(provider string, cfg *agent.Config) {
-	cfg.PermissionMode = agent.PermissionModeDontAsk
 	cfg.UnsetEnv = dgopherEnvNames()
+	if isACP(provider) {
+		return
+	}
+	cfg.PermissionMode = agent.PermissionModeDontAsk
 	switch provider {
 	case "codex":
 		// Codex has no switch for all of its tools: its shell, patches,
@@ -155,11 +162,17 @@ var codexConfig = map[string]string{
 
 // startError says why the agent did not start, with what to do; installed
 // is false where the agent's command line was not found.
-func startError(provider string, err error, installed bool) string {
+func startError(p ProviderInfo, err error, installed bool) string {
+	if errors.Is(err, errACPNotAllowed) {
+		return fmt.Sprintf("%s has not been allowed, or was removed: choose it, or another agent, in the agent menu.", p.Label)
+	}
 	msg := redact.Secrets(err.Error())
-	p := providerInfo(provider)
 	if !installed {
-		return fmt.Sprintf("%s is not installed, or not on the PATH: the chat runs its command line, %s. Install it, sign in, then try again.", p.Label, p.Command)
+		command := p.Command
+		if len(p.Argv) > 0 {
+			command = strings.Join(p.Argv, " ")
+		}
+		return fmt.Sprintf("%s is not installed, or not on the PATH: the chat runs its command line, %s. Install it, sign in, then try again.", p.Label, command)
 	}
 	return p.Label + " did not start: " + msg
 }
