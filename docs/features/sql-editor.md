@@ -24,6 +24,11 @@ Keys are written as on macOS; on Linux and Windows, ⌘ is Ctrl and ⌥ is Alt.
   several lines folds to its first line and a ⋯. Use the gutter's markers,
   or ⌘⌥[ and ⌘⌥] at the caret (add ⇧ for every block). Folded text stays in
   the file, and runs.
+- **Sticky scroll.** While you scroll, the line that opens each subquery,
+  parenthesis or JSON object around the top line stays pinned above it, in
+  every code editor. Turn it off in Settings → Editor. DBeaver's SQL editor
+  documents no such option; DataGrip's sticky lines work this way and are on
+  by default too.
 - **Find and replace** (⌘F, ⌘⌥F): match case, whole words or a regular
   expression, in the selection or the whole text, one match at a time or
   all at once. ⌘Z undoes a Replace All.

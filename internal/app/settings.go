@@ -90,8 +90,7 @@ func (a *App) applyTheme() {
 	}
 	widgets.UseTheme(theme)
 	mygo.Theme.SetSource(source)
-	widgets.SetMonoFont(a.settings.EditorFontFamily)
-	widgets.SetEditorFontSize(a.settings.EditorFont)
+	a.applyEditorLook()
 }
 
 // fallbackMonoFamilies and fallbackUIFamilies are suggested when the
@@ -373,7 +372,8 @@ func (a *App) makeThemesFolder() (string, error) {
 	return dir, os.MkdirAll(dir, 0o700)
 }
 
-// editorPage sets how the SQL editor runs statements and takes keys.
+// editorPage sets how the SQL editor runs statements, how code editors
+// scroll, and the keys they take.
 func (a *App) editorPage(d *settingsDialog) {
 	ui.Field("Statements end", func() {
 		blank := ui.NewSignal(!a.settings.SemicolonOnly)
@@ -398,6 +398,14 @@ func (a *App) editorPage(d *settingsDialog) {
 			a.SaveSettings()
 		})
 	})
+	ui.Field("Sticky scroll", func() {
+		on := ui.NewSignal(!a.settings.NoStickyScroll)
+		ui.Checkbox(on, "Pin the line that opens each subquery or object you're in").OnChange(func() {
+			a.settings.NoStickyScroll = !on.Peek()
+			a.notifySettingsChanged()
+			a.SaveSettings()
+		})
+	}).Description("While you scroll, the lines that open the subqueries, parentheses and JSON objects around the top line stay pinned above it. Every code editor: SQL tabs, notebooks, JSON documents and value editors.")
 	ui.Field("Vim", func() {
 		vim := ui.NewSignal(a.settings.Vim)
 		ui.Checkbox(vim, "Vim key bindings").OnChange(func() {

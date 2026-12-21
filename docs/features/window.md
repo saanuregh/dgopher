@@ -299,7 +299,7 @@ Settings (⌘,) has six pages:
 | Page | Settings |
 | --- | --- |
 | Appearance | theme; window zoom (⌘=, ⌘-, ⌘0, ⌘ with the mouse wheel, or pinching a touchpad); editor and interface fonts; editor and grid font sizes (9–24, 13 by default) |
-| Editor | where statements end; what a script does on an error; Vim; keyboard shortcuts |
+| Editor | where statements end; what a script does on an error; sticky scroll (on by default); Vim; keyboard shortcuts |
 | Results | rows per page (50–10,000, 500 by default) |
 | Notifications | how long work and work at risk alert you: off, notifications only, sound only, or notifications with sound (the default); how long work takes (1–3,600 seconds, 10 by default) |
 | Safety | the large-change limit (1,000 rows by default); showing sensitive values |

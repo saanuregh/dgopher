@@ -113,6 +113,19 @@ func SetEditorFontSize(size float32) {
 	}
 }
 
+var stickyScroll = ui.NewSignal(true)
+
+// StickyScroll reports, reactively, whether code areas and editors pin the
+// lines that open the parentheses around their top line.
+func StickyScroll() bool { return stickyScroll.Get() }
+
+// SetStickyScroll turns code areas' and editors' sticky lines on or off.
+func SetStickyScroll(on bool) {
+	if stickyScroll.Peek() != on {
+		stickyScroll.Set(on)
+	}
+}
+
 // SpaceUnit is a typed multiple of the 4-DIP spacing grid so spacing tokens
 // cannot be passed raw where DIPs are expected.
 type SpaceUnit float32

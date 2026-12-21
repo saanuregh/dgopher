@@ -4,6 +4,12 @@ The changes of each version of DGopher.
 
 ## Unreleased
 
+### Added
+
+- **Sticky scroll** in every code editor: while you scroll, the line that
+  opens each subquery, parenthesis or JSON object around the top line stays
+  pinned above it. Turn it off in Settings → Editor.
+
 ### Changed
 
 - **Linux requires GTK 4.14 or newer** (Ubuntu 24.04+, Debian 13+, Fedora 40+,

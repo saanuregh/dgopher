@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"dgopher/internal/sqltext"
+	"dgopher/internal/ui/widgets"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -104,6 +105,25 @@ func TestCodeAreaDisabled(t *testing.T) {
 	at.frames()
 	if at.text.Peek() != "one" || at.changes != 0 || at.area.state.Focused() {
 		t.Fatalf("disabled: %q, %d changes, focused %v", at.text.Peek(), at.changes, at.area.state.Focused())
+	}
+}
+
+// The sticky scroll setting reaches an open area, read-only ones too.
+func TestCodeAreaStickyScroll(t *testing.T) {
+	t.Cleanup(func() { widgets.SetStickyScroll(true) })
+	at := newCodeAreaTest(t, "{\n  \"a\": 1\n}", &CodeArea{Language: LanguageJSON, ReadOnly: true})
+	if at.area.state.NoStickyScroll {
+		t.Fatal("sticky scroll off by default")
+	}
+	widgets.SetStickyScroll(false)
+	at.frames()
+	if !at.area.state.NoStickyScroll {
+		t.Fatal("turning sticky scroll off did not reach the open area")
+	}
+	widgets.SetStickyScroll(true)
+	at.frames()
+	if at.area.state.NoStickyScroll {
+		t.Fatal("turning sticky scroll back on did not reach the open area")
 	}
 }
 

@@ -350,6 +350,7 @@ func (e *Editor) View(fontSize float32) ui.Element {
 		monoFont       string
 		hoverDelay     time.Duration
 		noPointerHover bool
+		sticky         bool
 	}
 	ui.Watch(func() editorLook {
 		hc := widgets.HoverCardsOf()
@@ -359,6 +360,7 @@ func (e *Editor) View(fontSize float32) ui.Element {
 			monoFont:       widgets.MonoFont(),
 			hoverDelay:     hc.Delay,
 			noPointerHover: !hc.Shows(widgets.CardEditor),
+			sticky:         widgets.StickyScroll(),
 		}
 	}, func(lk, prev editorLook) {
 		e.theme = lk.theme
@@ -367,6 +369,7 @@ func (e *Editor) View(fontSize float32) ui.Element {
 		st.Font = code.Font{Family: lk.monoFont, Size: widgets.ScaleDIP(lk.theme, e.fontSize)}
 		st.HoverDelay = lk.hoverDelay
 		st.NoPointerHover = lk.noPointerHover
+		st.NoStickyScroll = !lk.sticky
 		e.syncBands()
 		if prev.pal != nil && (prev.pal != lk.pal || prev.theme != lk.theme) {
 			e.bumpRev()

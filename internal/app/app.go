@@ -322,9 +322,16 @@ func (a *App) SaveSettings() {
 // notifySettingsChanged updates reactive theme, hover-card, and tab readers
 // after a.settings changes live.
 func (a *App) notifySettingsChanged() {
+	a.applyEditorLook()
+	a.settingsVer.Set(a.settingsVer.Peek() + 1)
+}
+
+// applyEditorLook hands the code editors' settings to the values every
+// editor and code area reads.
+func (a *App) applyEditorLook() {
 	widgets.SetMonoFont(a.settings.EditorFontFamily)
 	widgets.SetEditorFontSize(a.settings.EditorFont)
-	a.settingsVer.Set(a.settingsVer.Peek() + 1)
+	widgets.SetStickyScroll(!a.settings.NoStickyScroll)
 }
 
 // markSettingsDirty schedules a debounced SaveSettings on the UI thread,
