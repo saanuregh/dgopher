@@ -182,8 +182,11 @@ or `pin` (in any case style, `camelCase` too) show `••••••`:
 
 A column's header menu hides or shows any column's values. For a table's
 rows, this choice is kept in `dgopher.json` for the team. A setting
-(Settings → Safety) shows the sensitive ones. Copies and exports keep the
-real values.
+(Settings → Safety) shows the sensitive ones.
+
+Hidden values stay hidden when you copy them or open them in a spreadsheet
+app. To edit them or filter by a cell's value, choose **Show Values** first.
+**Export…** still writes the real values.
 
 ## Comparing results
 
