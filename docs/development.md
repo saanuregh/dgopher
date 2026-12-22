@@ -46,7 +46,7 @@ Docker yourself; on NixOS, `virtualisation.podman.enable = true;`.
 Requires Ubuntu 24.04+, Debian 13+, or another distribution with GTK 4.14 or newer.
 
 ```sh
-sudo apt install golang build-essential libgtk-4-1 libvulkan1 libsecret-1-0 libgl1 libxtst6 podman pipx
+sudo apt install golang build-essential libgtk-4-1 libvulkan1 libsecret-1-0 podman pipx
 pipx install podman-compose==1.6.0
 ```
 
@@ -62,7 +62,7 @@ sudo apt install postgresql-client-19
 ### Fedora
 
 ```sh
-sudo dnf install golang gcc gcc-c++ gtk4 vulkan-loader libsecret libglvnd-glx libXtst podman podman-compose
+sudo dnf install golang gcc gcc-c++ gtk4 vulkan-loader libsecret podman podman-compose
 ```
 
 For `pg_dump` 19, add PostgreSQL's repository as
@@ -72,7 +72,7 @@ shows, and install `postgresql19`.
 ### Arch
 
 ```sh
-sudo pacman -S --needed go base-devel gtk4 vulkan-icd-loader libsecret libglvnd libxtst podman podman-compose
+sudo pacman -S --needed go base-devel gtk4 vulkan-icd-loader libsecret podman podman-compose
 ```
 
 For `pg_dump`, install `postgresql-libs` when its major matches

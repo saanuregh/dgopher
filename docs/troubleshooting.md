@@ -25,11 +25,19 @@ The builds are not signed yet. Choose **More info → Run anyway** once.
 
 ### Linux: the window does not open
 
-DGopher draws its window with GTK 4 (4.14 or newer; Ubuntu 24.04+, Debian 13+,
-Fedora 40+) and Vulkan (with OpenGL/EGL fallback). The `.deb` and `.rpm`
-packages install what they need. With the `.tar.gz`, install GTK 4
-(`libgtk-4-1`), Vulkan (`libvulkan1`), Pango, Cairo, HarfBuzz, Fontconfig and
-libepoxy from your distribution.
+DGopher needs GTK 4.14 or newer (Ubuntu 24.04+, Debian 13+, Fedora 40+). The
+`.deb` and `.rpm` packages install it, and recommend libsecret for the
+[system keychain](#passwords-and-the-keychain). With the `.tar.gz`, install both
+from your distribution:
+
+```sh
+sudo apt install libgtk-4-1 libsecret-1-0   # Debian and Ubuntu
+sudo dnf install gtk4 libsecret             # Fedora
+```
+
+DGopher draws on the GPU with Vulkan, and on the CPU without a Vulkan driver.
+For the GPU, install its driver: `mesa-vulkan-drivers` for AMD and Intel, or
+NVIDIA's own.
 
 ## Passwords and the keychain
 

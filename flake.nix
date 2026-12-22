@@ -26,12 +26,9 @@
             gdk-pixbuf
             cairo
             vulkan-loader
-            libepoxy
             fontconfig
             harfbuzz
-            libglvnd
             libx11
-            libxtst
             glib
             libsecret # the system keychain, where saved passwords go
           ];
