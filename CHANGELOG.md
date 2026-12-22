@@ -2,10 +2,23 @@
 
 The changes of each version of DGopher.
 
-## Unreleased
+## 0.12.0
 
 ### Added
 
+- **DuckDB servers over Quack (beta):** connect to a DuckDB that runs
+  `quack_serve`, with its token in the keychain, and TLS verified or pinned
+  to the server's certificate.
+- **MotherDuck,** through DuckDB's own extension: give a token, and a
+  database or none for all of them. The app asks before it downloads the
+  extension.
+- **Find Local Databases…,** in the command palette and the connection
+  sheet: lists the databases in a project's compose and `.env` files and in
+  running Docker or Podman containers. Choosing one fills in the connection
+  sheet; nothing is saved until you save it.
+- **Audit log rotation and retention:** past 50,000 entries, the oldest
+  move to compressed archives, which Verify Integrity still checks. They
+  are kept forever unless you set Settings → Safety → Audit retention.
 - **Sticky scroll** in every code editor: while you scroll, the line that
   opens each subquery, parenthesis or JSON object around the top line stays
   pinned above it. Turn it off in Settings → Editor.
@@ -23,11 +36,48 @@ The changes of each version of DGopher.
   Vulkan driver. Existing Linux installs on older GTK 3-only distributions
   should not auto-update to this release without installing GTK 4
   (`libgtk-4-1`) first.
+- **Shortcuts:** ⌘0 now resets the zoom, ⌘K ⌘0 focuses the navigator (they
+  swapped), and ⌘⌥⇧N fetches every row, because ⌘⇧= now zooms in.
+- **Numbers show without thousands separators** by default. Turn them on
+  with Group Thousands in Numbers in the grid's format menu.
+- **Hidden sensitive values** stay hidden when you copy them or open them
+  in a spreadsheet app, and cannot be edited or filtered by until you
+  choose Show Values. Export… still writes the real values.
+- **MongoDB's `PLAIN` and `MONGODB-AWS` sign-ins** need verified TLS, and a
+  SQLite file path holding `?` or `#` is refused.
+- The built-in themes have stronger contrast, pinned columns are tinted,
+  and disabled menu items say why they are unavailable.
+- Questions about pending changes, open transactions and destructive
+  actions start on Cancel, so a stray Enter does not commit or discard.
 - Upgraded UI engine to MyGo 1.0 (`v1.0.0-beta.14`) retained signal architecture,
   with native frozen columns and hardened single-instance Unix socket locking.
 - **Show in Folder, Show File, Show in Files, Themes Folder and Open in
   Spreadsheet App** say when the system could not open or show the file,
   instead of doing nothing.
+
+### Fixed
+
+- **Safety checks** catch more statements that write: TiDB's versioned
+  comments, DuckDB's lockdown settings, MySQL's parenthesized
+  `UNION … INTO OUTFILE`, Oracle packages with side effects, and MongoDB's
+  `bulkWrite` and `mapReduce`. Explain Analyze checks the statement again
+  with its variables filled in.
+- **Secrets** are hidden in more places: the Redis console and its errors,
+  unquoted passwords and tokens, and failed statements of an SQL file.
+- **Shared projects:** files that link outside the project's folder are
+  refused, and a changed Oracle wallet or MongoDB sign-in asks for trust
+  again.
+- Cancelling while a MongoDB or import commit is being sent no longer
+  interrupts it.
+- A Redis string longer than 64 KiB stays read-only when shown in part, so
+  saving cannot cut it short.
+- Loading more MongoDB documents while inserts are pending no longer moves
+  edits onto another document.
+- Turning cloud access or read-only on or off for a DuckDB file reconnects
+  only once the old connection has closed, so the change always applies.
+- Damaged or hostile files (Excel, XML, Pickle, protobuf, compose, `.env`
+  and Oracle wallets) no longer exhaust memory or crash the app.
+- Large grids, charts and Redis key trees redraw with less work.
 
 ## 0.11.0
 
