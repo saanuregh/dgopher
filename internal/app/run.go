@@ -120,6 +120,10 @@ func Run(args []string) error {
 		wireSystemEvents(a, win)
 	})
 	mygo.App.OnQuit(a.shutdown)
+	// Not fatal: without GLib, Run fails with its own error.
+	if err := setProgramName(); err != nil {
+		log.Println("window app id:", err)
+	}
 	return mygo.App.Run()
 }
 

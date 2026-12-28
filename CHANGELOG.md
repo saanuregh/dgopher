@@ -2,6 +2,15 @@
 
 The changes of each version of DGopher.
 
+## Unreleased
+
+### Fixed
+
+- **Linux:** the window's app id, and its class on X11, is `dgopher` also
+  when the dynamic loader starts the binary, as the NixOS package does. The
+  desktop now matches the window to DGopher's entry, for its icon and
+  window rules.
+
 ## 0.12.0
 
 ### Added
