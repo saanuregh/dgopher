@@ -2,7 +2,10 @@ package chat
 
 import (
 	"errors"
+	"log"
+	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -116,7 +119,30 @@ func (t *Chat) agentFor(name string) (ProviderInfo, error) {
 // for every run of it, and leave off the client's file system and
 // terminals, which would hand it DGopher's.
 func acpOptions(p ProviderInfo) agent.AcpOptions {
-	return agent.AcpOptions{Command: p.Argv, Env: p.Env, UnsetEnv: dgopherEnvNames()}
+	return agent.AcpOptions{Command: p.Argv, Env: p.Env, UnsetEnv: dgopherEnvNames(), ToolRelay: toolRelay()}
+}
+
+// toolRelay is the command an ACP agent runs for DGopher's tools when the
+// dynamic loader started DGopher, as the NixOS package does; nil otherwise.
+// The connector's own is the running executable, which is then the loader
+// without a program to run.
+func toolRelay() []string {
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	data, err := os.ReadFile("/proc/self/cmdline")
+	if err != nil {
+		log.Println("ACP tool relay:", err)
+		return nil
+	}
+	// The kernel has the loader's command line; os.Args is what the loader
+	// passed on, with the program's name in place of its path.
+	line := strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
+	program := len(line) - len(os.Args)
+	if program <= 0 {
+		return nil
+	}
+	return line[:program+1]
 }
 
 // hostToolCall says whether a permission request asks to run one of

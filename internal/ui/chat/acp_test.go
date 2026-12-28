@@ -2,6 +2,12 @@ package chat
 
 import (
 	"context"
+	"debug/elf"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -113,6 +119,77 @@ func TestACPLockDown(t *testing.T) {
 	if cfg.PermissionMode != agent.PermissionModeDontAsk {
 		t.Fatalf("claude: %+v", cfg)
 	}
+}
+
+// The command an ACP agent runs for DGopher's tools starts DGopher again,
+// also when the dynamic loader started it, as the NixOS package does: the
+// running executable is then the loader. A normal start leaves the command
+// to the connector.
+func TestACPToolRelayThroughLoader(t *testing.T) {
+	const child = "RELAY_TEST_CHILD"
+	const prefix = "relay: "
+	if os.Getenv(child) != "" {
+		line, err := json.Marshal(acpOptions(ProviderInfo{}).ToolRelay)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Println(prefix + string(line))
+		return
+	}
+	if relay := acpOptions(ProviderInfo{}).ToolRelay; relay != nil {
+		t.Fatalf("started normally, the relay is %q, want the connector's own", relay)
+	}
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux runs a program through its loader")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	loader := elfLoader(t, self)
+	relayOf := func(command []string) []string {
+		t.Helper()
+		cmd := exec.Command(command[0], append(slices.Clone(command[1:]), "-test.run=^"+t.Name()+"$", "")...)
+		cmd.Env = append(os.Environ(), child+"=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%q: %v\n%s", command, err, out)
+		}
+		_, rest, _ := strings.Cut(string(out), prefix)
+		line, _, _ := strings.Cut(rest, "\n")
+		var relay []string
+		if err := json.Unmarshal([]byte(line), &relay); err != nil {
+			t.Fatalf("%q printed %q: %v", command, out, err)
+		}
+		return relay
+	}
+	started := []string{loader, "--argv0", "dgopher", self}
+	relay := relayOf(started)
+	if !slices.Equal(relay, started) {
+		t.Fatalf("started by %q, the relay is %q", started, relay)
+	}
+	if again := relayOf(relay); !slices.Equal(again, relay) {
+		t.Fatalf("the relay started a program whose relay is %q, want %q", again, relay)
+	}
+}
+
+// elfLoader is the dynamic loader the program at path names.
+func elfLoader(t *testing.T, path string) string {
+	t.Helper()
+	f, err := elf.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	interp := f.Section(".interp")
+	if interp == nil {
+		t.Skip("the test binary is linked statically")
+	}
+	data, err := interp.Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimRight(string(data), "\x00")
 }
 
 // An ACP agent asks before each call of DGopher's own tools: that is
