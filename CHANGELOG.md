@@ -10,6 +10,8 @@ The changes of each version of DGopher.
   when the dynamic loader starts the binary, as the NixOS package does. The
   desktop now matches the window to DGopher's entry, for its icon and
   window rules.
+- **ACP agents in the AI chat** reach DGopher's tools also when the dynamic
+  loader starts the binary, as the NixOS package does.
 
 ## 0.12.0
 

@@ -232,7 +232,8 @@ named `acp:` and a slug. They keep their own tools, which ACP has no switch
 for, nor a permission mode to refuse with. So the chat gives them
 DGopher's tools through the connector's stdio relay (`main.go` calls
 `agent.EnableToolRelay()` first, and the agent runs `dgopher` as an MCP
-server), leaves the client's file system and terminals off (`acpOptions`),
+server, through the dynamic loader when that started DGopher: `toolRelay`),
+leaves the client's file system and terminals off (`acpOptions`),
 runs them in the chat folder without `DGOPHER_*` variables, and refuses
 what they ask, except a call of DGopher's own tools (`hostToolCall`). One
 runs only once the user allowed it (`Settings.ChatAgentsAllowed`): every
